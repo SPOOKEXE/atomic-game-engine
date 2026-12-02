@@ -38,6 +38,7 @@ state until v0.19.
 | `ecs.InstanceProjection` | 16 | 8 | yes | . | yes | . | Viewer-local source identity for a projected instance, used to remap reads between a canonical row and its local copy; restored metadata is inactive until rebuilt. |
 | `ecs.NotArchivable` | 0 | 1 | . | . | . | . | A tag meaning this instance is left out of a save. `Archivable` is `!Has<NotArchivable>`, which is the same fact read the cheap way round. |
 | `ecs.Replicate` | 1 | 1 | yes | yes | . | . | Present on an instance under a client-visible service, kept current by `scene::SyncReplicate`; `Replicates` is the author's `Instance.Replicates`, and false keeps the instance and its subtree on the server. |
+| `ecs.WithholdDescendants` | 0 | 1 | . | . | . | . | A tag meaning `Instance.ReplicateDescendants` is false: the instance replicates and `scene::SyncReplicate` places everything under it as not shown, so clients forget the subtree. The author's alone, kept wherever the instance moves. |
 | `ecs.WorldTime` | 32 | 8 | yes | yes | . | . | Per-world singleton clock: simulated seconds elapsed, the fixed tick delta, completed ticks, and the frame's wall delta and interpolation alpha. |
 
 ## `effects`
@@ -226,14 +227,15 @@ state until v0.19.
 | `scene.InputState` | 56 | 8 | yes | yes | . | . | Resource: this host's keyboard, mouse and focus state for the current frame, with last-frame copies and sticky press edges. It is a machine's own input, never another's. |
 | `scene.IntValue` | 8 | 8 | yes | yes | . | . | The signed 64-bit integer stored by an `IntValue` instance. |
 | `scene.JointInstance` | 80 | 8 | yes | yes | . | . | The two parts, local C0 and C1 frames, and enabled state shared by legacy rigid joints such as Weld. |
-| `scene.LODAuto` | 36 | 4 | yes | . | . | . | Automatically produced coarse mesh artifacts, their triangle ratios, generation strategy, level count, projected quad-area target, and optional final billboard texture. |
+| `scene.LODAuto` | 36 | 4 | yes | . | . | . | Automatically produced coarse mesh artifacts, their triangle ratios, generation strategy, level count, projected quad-area target, and optional final billboard texture. On a container its policy reaches every drawable descendant without a nearer row. |
 | `scene.LODCustom` | 36 | 4 | yes | . | . | . | Per-level authored mesh overrides and an optional final billboard texture. Nil fields inherit the matching `scene.LODAuto` field and valid fields take precedence. |
-| `scene.LODSettings` | 12 | 4 | yes | . | . | . | Per-item LOD distance floors. An all-zero row inherits the renderer's default mesh LOD distances. |
+| `scene.LODHider` | 4 | 4 | yes | yes | . | . | The distance from each view's eye past which an item is not drawn. Applies to every drawable below its holder unless a nearer row overrides; zero never hides. |
+| `scene.LODSettings` | 12 | 4 | yes | . | . | . | Per-item LOD distance floors, inherited by drawable descendants. An all-zero row inherits the active view's default mesh LOD distances. |
 | `scene.LayeredShaders` | 112 | 8 | yes | . | . | . | Per-world singleton holding the surfaces `ResolveMaterials` generates from layer stacks, and what each part's stack was built from. Derived and never saved. |
 | `scene.Light` | 28 | 4 | yes | yes | . | . | A point, spot or surface light: colour, brightness, range, cone angle, face and enabled flag. The client walks these rows and fills its lighting uniforms. |
+| `scene.LightEmitter` | 24 | 4 | yes | yes | . | . | A glow placed by its parent part or attachment: colour, brightness, reach and whether it peaks at the centre or on the inscribed sphere. Resolved into the lens snapshot and drawn additively after every lens, so a glow needs no lens and a lens never glows. |
 | `scene.LightingService` | 44 | 4 | yes | yes | . | . | On the single `Lighting` service instance: ambient and outdoor ambient colour, sun brightness, time of day, geographic latitude and the default render feature policy. |
 | `scene.LocalPlayer` | 8 | 8 | yes | yes | . | . | Resource: the `Player` this host is looking through, or null on a server. It backs the `Players.LocalPlayer` property. |
-| `scene.LightEmitter` | 24 | 4 | yes | yes | . | . | A glow placed by its parent part or attachment: colour, brightness, reach and whether it peaks at the centre or on the inscribed sphere. Resolved into the lens snapshot and drawn additively after every lens, so a glow needs no lens and a lens never glows. |
 | `scene.LocalTransparency` | 4 | 4 | yes | . | . | . | A per-viewer override of `Visual::Transparency`, written only through `SetLocalTransparency`, that fades a part standing between the camera and what it is watching. |
 | `scene.MaterialCatalogue` | 104 | 8 | yes | . | . | . | Resource: the derived table of texture sets per material name, filled by the content pump and read by `ResolveMaterials`. It is not authored and not saved. |
 | `scene.MaterialLayer` | 20 | 4 | yes | . | . | . | On a `MaterialLayer` instance: the shader module holding its Layer function, the mask it reads, and how it blends over the layers below it. |
@@ -382,4 +384,4 @@ state until v0.19.
 
 ---
 
-295 components registered by the engine, 0 without a purpose line.
+297 components registered by the engine, 0 without a purpose line.

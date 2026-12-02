@@ -1431,6 +1431,7 @@ declare const MeshKernels: {
 declare interface Instance {
 	Name: string;
 	Parent: Instance;
+	ReplicateDescendants: boolean;
 	Replicates: boolean;
 	readonly Changed: ChangedSignal;
 	IsA(className: string): boolean;
@@ -1584,6 +1585,17 @@ declare interface Instance {
 }
 
 declare interface Folder extends Instance {
+	AutoLod1Ratio: number;
+	AutoLod2Ratio: number;
+	AutoLod3Ratio: number;
+	AutoLodEnabled: boolean;
+	AutoLodLevels: number;
+	AutoLodStrategy: Enum.AutoMeshLODStrategy;
+	AutoLodTargetQuadArea: number;
+	LODHideDistance: number;
+	Lod1Distance: number;
+	Lod2Distance: number;
+	Lod3Distance: number;
 }
 
 declare interface PVInstance extends Instance {
@@ -1631,6 +1643,13 @@ declare interface BasePart extends PVInstance {
 	AlphaMode: Enum.AlphaMode;
 	Anchored: boolean;
 	AngularDamping: number;
+	AutoLod1Ratio: number;
+	AutoLod2Ratio: number;
+	AutoLod3Ratio: number;
+	AutoLodEnabled: boolean;
+	AutoLodLevels: number;
+	AutoLodStrategy: Enum.AutoMeshLODStrategy;
+	AutoLodTargetQuadArea: number;
 	CanCollide: boolean;
 	CanQuery: boolean;
 	CanTouch: boolean;
@@ -1647,9 +1666,13 @@ declare interface BasePart extends PVInstance {
 	EmissiveTint: Color3;
 	Friction: number;
 	Kinematic: boolean;
+	LODHideDistance: number;
 	LinearDamping: number;
 	readonly LocalTransparency: number;
 	Locked: boolean;
+	Lod1Distance: number;
+	Lod2Distance: number;
+	Lod3Distance: number;
 	readonly Mass: number;
 	PostProcessEffectNode: string;
 	RenderFeatureDisableMask: number;
@@ -1672,6 +1695,17 @@ declare interface SpawnLocation extends Part {
 }
 
 declare interface Model extends PVInstance {
+	AutoLod1Ratio: number;
+	AutoLod2Ratio: number;
+	AutoLod3Ratio: number;
+	AutoLodEnabled: boolean;
+	AutoLodLevels: number;
+	AutoLodStrategy: Enum.AutoMeshLODStrategy;
+	AutoLodTargetQuadArea: number;
+	LODHideDistance: number;
+	Lod1Distance: number;
+	Lod2Distance: number;
+	Lod3Distance: number;
 }
 
 declare interface BreakGroup extends Model {
@@ -1692,15 +1726,9 @@ declare interface Accessory extends Model {
 
 declare interface MeshPart extends BasePart {
 	AutoLod1MeshId: string;
-	AutoLod1Ratio: number;
 	AutoLod2MeshId: string;
-	AutoLod2Ratio: number;
 	AutoLod3MeshId: string;
-	AutoLod3Ratio: number;
 	AutoLodBillboardTexture: string;
-	AutoLodLevels: number;
-	AutoLodStrategy: Enum.AutoMeshLODStrategy;
-	AutoLodTargetQuadArea: number;
 	CustomLod1MeshId: string;
 	CustomLod1Ratio: number;
 	CustomLod2MeshId: string;
@@ -1713,13 +1741,10 @@ declare interface MeshPart extends BasePart {
 	EmissiveMap: string;
 	HeightMap: string;
 	IndexOfRefraction: number;
-	Lod1Distance: number;
 	Lod1MeshId: string;
 	Lod1Ratio: number;
-	Lod2Distance: number;
 	Lod2MeshId: string;
 	Lod2Ratio: number;
-	Lod3Distance: number;
 	Lod3MeshId: string;
 	Lod3Ratio: number;
 	LodBillboardTexture: string;
@@ -2202,6 +2227,14 @@ declare interface StarsEffect extends Instance {
 	Twinkle: number;
 }
 
+declare interface LightEmitter extends Instance {
+	Brightness: number;
+	Color: Color3;
+	Enabled: boolean;
+	Range: number;
+	ShapeStyle: Enum.LightEmitterShapeStyle;
+}
+
 declare interface ShaderScript extends Instance {
 	readonly CompileError: string;
 	readonly Revision: number;
@@ -2227,14 +2260,6 @@ declare interface MaterialGraph extends Instance {
 	readonly CompileError: string;
 	readonly Revision: number;
 	Source: string;
-declare interface LightEmitter extends Instance {
-	Brightness: number;
-	Color: Color3;
-	Enabled: boolean;
-	Range: number;
-	ShapeStyle: Enum.LightEmitterShapeStyle;
-}
-
 }
 
 declare interface RenderPass extends Instance {
@@ -3031,6 +3056,7 @@ declare interface Service extends Instance {
 
 declare interface Workspace extends WorldRoot {
 	CurrentCamera: Instance;
+	Gravity: number;
 	MaxSurfaces: number;
 	SurfaceBounces: number;
 	readonly Terrain: Terrain;
@@ -3056,7 +3082,6 @@ declare interface Lighting extends Service {
 }
 
 declare interface ReplicatedFirst extends Service {
-	Gravity: number;
 }
 
 declare interface ReplicatedStorage extends Service {
@@ -4181,6 +4206,7 @@ declare const Instance: {
 		(className: "FogEffect", parent?: Instance): FogEffect;
 		(className: "WeatherCompute", parent?: Instance): WeatherCompute;
 		(className: "StarsEffect", parent?: Instance): StarsEffect;
+		(className: "LightEmitter", parent?: Instance): LightEmitter;
 		(className: "ShaderScript", parent?: Instance): ShaderScript;
 		(className: "ShaderModule", parent?: Instance): ShaderModule;
 		(className: "MaterialLayer", parent?: Instance): MaterialLayer;
@@ -4206,7 +4232,6 @@ declare const Instance: {
 		(className: "BoxHandleAdornment", parent?: Instance): BoxHandleAdornment;
 		(className: "SphereHandleAdornment", parent?: Instance): SphereHandleAdornment;
 		(className: "CylinderHandleAdornment", parent?: Instance): CylinderHandleAdornment;
-		(className: "LightEmitter", parent?: Instance): LightEmitter;
 		(className: "LineHandleAdornment", parent?: Instance): LineHandleAdornment;
 		(className: "ConeHandleAdornment", parent?: Instance): ConeHandleAdornment;
 		(className: "Handles", parent?: Instance): Handles;

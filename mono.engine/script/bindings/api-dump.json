@@ -111,6 +111,7 @@
 				{"kind":"method","name":"RemoveComponent","parameters":[{"name":"component","type":"string"}],"returns":"()"},
 				{"kind":"method","name":"RemoveTag","parameters":[{"name":"tag","type":"string"}],"returns":"boolean"},
 				{"kind":"method","name":"RemoveTriangle","parameters":[{"name":"triangle","type":"number"}],"returns":"boolean"},
+				{"kind":"property","name":"ReplicateDescendants","type":"boolean","writable":true,"valueType":"bool","storage":"computed"},
 				{"kind":"property","name":"Replicates","type":"boolean","writable":true,"valueType":"bool","storage":"computed"},
 				{"kind":"method","name":"Resize","parameters":[{"name":"width","type":"number"},{"name":"height","type":"number"}],"returns":"boolean"},
 				{"kind":"method","name":"Sample","parameters":[{"name":"positionMetres","type":"Vector3"},{"name":"groundHeightMetres","type":"number?"}],"returns":"WeatherSample?"},
@@ -152,7 +153,19 @@
 			"name": "Folder",
 			"superclass": "Instance",
 			"tags": [],
-			"members": []
+			"members": [
+				{"kind":"property","name":"AutoLod1Ratio","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"AutoLod2Ratio","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"AutoLod3Ratio","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"AutoLodEnabled","type":"boolean","writable":true,"valueType":"bool","storage":"structural"},
+				{"kind":"property","name":"AutoLodLevels","type":"number","writable":true,"valueType":"int32","storage":"structural"},
+				{"kind":"property","name":"AutoLodStrategy","type":"Enum.AutoMeshLODStrategy","writable":true,"valueType":"Enum.AutoMeshLODStrategy","storage":"structural"},
+				{"kind":"property","name":"AutoLodTargetQuadArea","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"LODHideDistance","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"Lod1Distance","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"Lod2Distance","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"Lod3Distance","type":"number","writable":true,"valueType":"float","storage":"structural"}
+			]
 		},
 		{
 			"name": "PVInstance",
@@ -219,6 +232,13 @@
 				{"kind":"property","name":"AlphaMode","type":"Enum.AlphaMode","writable":true,"valueType":"Enum.AlphaMode","storage":"field"},
 				{"kind":"property","name":"Anchored","type":"boolean","writable":true,"valueType":"bool","storage":"structural"},
 				{"kind":"property","name":"AngularDamping","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"AutoLod1Ratio","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"AutoLod2Ratio","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"AutoLod3Ratio","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"AutoLodEnabled","type":"boolean","writable":true,"valueType":"bool","storage":"structural"},
+				{"kind":"property","name":"AutoLodLevels","type":"number","writable":true,"valueType":"int32","storage":"structural"},
+				{"kind":"property","name":"AutoLodStrategy","type":"Enum.AutoMeshLODStrategy","writable":true,"valueType":"Enum.AutoMeshLODStrategy","storage":"structural"},
+				{"kind":"property","name":"AutoLodTargetQuadArea","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"CanCollide","type":"boolean","writable":true,"valueType":"bool","storage":"computed"},
 				{"kind":"property","name":"CanQuery","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"CanTouch","type":"boolean","writable":true,"valueType":"bool","storage":"computed"},
@@ -235,9 +255,13 @@
 				{"kind":"property","name":"EmissiveTint","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
 				{"kind":"property","name":"Friction","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Kinematic","type":"boolean","writable":true,"valueType":"bool","storage":"structural"},
+				{"kind":"property","name":"LODHideDistance","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"LinearDamping","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"LocalTransparency","type":"number","writable":false,"valueType":"float","storage":"computed"},
 				{"kind":"property","name":"Locked","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Lod1Distance","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"Lod2Distance","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"Lod3Distance","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"Mass","type":"number","writable":false,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"PostProcessEffectNode","type":"string","writable":true,"valueType":"Name","storage":"structural"},
 				{"kind":"property","name":"RenderFeatureDisableMask","type":"number","writable":true,"valueType":"int32","storage":"computed"},
@@ -270,7 +294,19 @@
 			"name": "Model",
 			"superclass": "PVInstance",
 			"tags": [],
-			"members": []
+			"members": [
+				{"kind":"property","name":"AutoLod1Ratio","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"AutoLod2Ratio","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"AutoLod3Ratio","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"AutoLodEnabled","type":"boolean","writable":true,"valueType":"bool","storage":"structural"},
+				{"kind":"property","name":"AutoLodLevels","type":"number","writable":true,"valueType":"int32","storage":"structural"},
+				{"kind":"property","name":"AutoLodStrategy","type":"Enum.AutoMeshLODStrategy","writable":true,"valueType":"Enum.AutoMeshLODStrategy","storage":"structural"},
+				{"kind":"property","name":"AutoLodTargetQuadArea","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"LODHideDistance","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"Lod1Distance","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"Lod2Distance","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"Lod3Distance","type":"number","writable":true,"valueType":"float","storage":"structural"}
+			]
 		},
 		{
 			"name": "BreakGroup",
@@ -310,15 +346,9 @@
 			"tags": [],
 			"members": [
 				{"kind":"property","name":"AutoLod1MeshId","type":"string","writable":true,"valueType":"Name","storage":"structural"},
-				{"kind":"property","name":"AutoLod1Ratio","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"AutoLod2MeshId","type":"string","writable":true,"valueType":"Name","storage":"structural"},
-				{"kind":"property","name":"AutoLod2Ratio","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"AutoLod3MeshId","type":"string","writable":true,"valueType":"Name","storage":"structural"},
-				{"kind":"property","name":"AutoLod3Ratio","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"AutoLodBillboardTexture","type":"string","writable":true,"valueType":"Name","storage":"structural"},
-				{"kind":"property","name":"AutoLodLevels","type":"number","writable":true,"valueType":"int32","storage":"structural"},
-				{"kind":"property","name":"AutoLodStrategy","type":"Enum.AutoMeshLODStrategy","writable":true,"valueType":"Enum.AutoMeshLODStrategy","storage":"structural"},
-				{"kind":"property","name":"AutoLodTargetQuadArea","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"CustomLod1MeshId","type":"string","writable":true,"valueType":"Name","storage":"structural"},
 				{"kind":"property","name":"CustomLod1Ratio","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"CustomLod2MeshId","type":"string","writable":true,"valueType":"Name","storage":"structural"},
@@ -331,13 +361,10 @@
 				{"kind":"property","name":"EmissiveMap","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"HeightMap","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"IndexOfRefraction","type":"number","writable":true,"valueType":"float","storage":"field"},
-				{"kind":"property","name":"Lod1Distance","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"Lod1MeshId","type":"string","writable":true,"valueType":"Name","storage":"structural"},
 				{"kind":"property","name":"Lod1Ratio","type":"number","writable":true,"valueType":"float","storage":"structural"},
-				{"kind":"property","name":"Lod2Distance","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"Lod2MeshId","type":"string","writable":true,"valueType":"Name","storage":"structural"},
 				{"kind":"property","name":"Lod2Ratio","type":"number","writable":true,"valueType":"float","storage":"structural"},
-				{"kind":"property","name":"Lod3Distance","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"Lod3MeshId","type":"string","writable":true,"valueType":"Name","storage":"structural"},
 				{"kind":"property","name":"Lod3Ratio","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"LodBillboardTexture","type":"string","writable":true,"valueType":"Name","storage":"structural"},
@@ -1037,6 +1064,18 @@
 			]
 		},
 		{
+			"name": "LightEmitter",
+			"superclass": "Instance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"Brightness","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Color","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Range","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"ShapeStyle","type":"Enum.LightEmitterShapeStyle","writable":true,"valueType":"Enum.LightEmitterShapeStyle","storage":"field"}
+			]
+		},
+		{
 			"name": "ShaderScript",
 			"superclass": "Instance",
 			"tags": [],
@@ -1063,18 +1102,6 @@
 				{"kind":"property","name":"Blend","type":"Enum.LayerBlend","writable":true,"valueType":"Enum.LayerBlend","storage":"computed"},
 				{"kind":"property","name":"Channels","type":"string","writable":true,"valueType":"String","storage":"computed"},
 				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
-		{
-			"name": "LightEmitter",
-			"superclass": "Instance",
-			"tags": [],
-			"members": [
-				{"kind":"property","name":"Brightness","type":"number","writable":true,"valueType":"float","storage":"field"},
-				{"kind":"property","name":"Color","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
-				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
-				{"kind":"property","name":"Range","type":"number","writable":true,"valueType":"float","storage":"field"},
-				{"kind":"property","name":"ShapeStyle","type":"Enum.LightEmitterShapeStyle","writable":true,"valueType":"Enum.LightEmitterShapeStyle","storage":"field"}
-			]
-		},
 				{"kind":"property","name":"Mask","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"Opacity","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Order","type":"number","writable":true,"valueType":"int32","storage":"field"},
@@ -2226,6 +2253,7 @@
 				{"kind":"method","name":"BlockCast","parameters":[{"name":"from","type":"CFrame"},{"name":"size","type":"Vector3"},{"name":"motion","type":"Vector3"},{"name":"params","type":"RaycastParams?"}],"returns":"{Instance}"},
 				{"kind":"property","name":"CurrentCamera","type":"Instance","writable":true,"valueType":"Instance","storage":"resource"},
 				{"kind":"method","name":"GetServerTimeNow","parameters":[],"returns":"number"},
+				{"kind":"property","name":"Gravity","type":"number","writable":true,"valueType":"float","storage":"resource"},
 				{"kind":"property","name":"MaxSurfaces","type":"number","writable":true,"valueType":"int32","storage":"resource"},
 				{"kind":"method","name":"OverlapBox","parameters":[{"name":"centre","type":"Vector3"},{"name":"size","type":"Vector3"},{"name":"params","type":"RaycastParams?"}],"returns":"{Instance}"},
 				{"kind":"method","name":"OverlapSphere","parameters":[{"name":"centre","type":"Vector3"},{"name":"radius","type":"number"},{"name":"params","type":"RaycastParams?"}],"returns":"{Instance}"},
@@ -2253,7 +2281,6 @@
 			]
 		},
 		{
-				{"kind":"property","name":"Gravity","type":"number","writable":true,"valueType":"float","storage":"resource"},
 			"name": "ReplicatedFirst",
 			"superclass": "Service",
 			"tags": ["NotCreatable","Service"],
@@ -3715,6 +3742,13 @@
 			]
 		},
 		{
+			"name": "LightEmitterShapeStyle",
+			"items": [
+				{"name":"Volume","value":0},
+				{"name":"Surface","value":1}
+			]
+		},
+		{
 			"name": "LineJoinMode",
 			"items": [
 				{"name":"Round","value":0},
@@ -3741,13 +3775,6 @@
 			"name": "MouseBehavior",
 			"items": [
 				{"name":"Default","value":0},
-		{
-			"name": "LightEmitterShapeStyle",
-			"items": [
-				{"name":"Volume","value":0},
-				{"name":"Surface","value":1}
-			]
-		},
 				{"name":"LockCenter","value":1},
 				{"name":"LockCurrentPosition","value":2}
 			]
@@ -4976,6 +5003,7 @@
 				{"name":"IntValue","type":"IntValue"},
 				{"name":"LensShader","type":"LensShader"},
 				{"name":"Light","type":"Light"},
+				{"name":"LightEmitter","type":"LightEmitter"},
 				{"name":"LineHandleAdornment","type":"LineHandleAdornment"},
 				{"name":"LocalScript","type":"LocalScript"},
 				{"name":"LocalizationTable","type":"LocalizationTable"},
@@ -5003,7 +5031,6 @@
 				{"name":"RenderPass","type":"RenderPass"},
 				{"name":"RigKeypoint","type":"RigKeypoint"},
 				{"name":"RopeConstraint","type":"RopeConstraint"},
-				{"name":"LightEmitter","type":"LightEmitter"},
 				{"name":"ScreenGui","type":"ScreenGui"},
 				{"name":"Script","type":"Script"},
 				{"name":"ScrollingFrame","type":"ScrollingFrame"},

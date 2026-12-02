@@ -1639,6 +1639,7 @@ declare extern type Instance with
 	read Name: string
 	write Name: string?
 	Parent: Instance
+	ReplicateDescendants: boolean
 	Replicates: boolean
 	Changed: ChangedSignal
 	function IsA(self, className: string): boolean
@@ -1793,6 +1794,17 @@ declare extern type Instance with
 end
 
 declare extern type Folder extends Instance with
+	AutoLod1Ratio: number
+	AutoLod2Ratio: number
+	AutoLod3Ratio: number
+	AutoLodEnabled: boolean
+	AutoLodLevels: number
+	AutoLodStrategy: Enum_AutoMeshLODStrategy
+	AutoLodTargetQuadArea: number
+	LODHideDistance: number
+	Lod1Distance: number
+	Lod2Distance: number
+	Lod3Distance: number
 end
 
 declare extern type PVInstance extends Instance with
@@ -1841,6 +1853,13 @@ declare extern type BasePart extends PVInstance with
 	AlphaMode: Enum_AlphaMode
 	Anchored: boolean
 	AngularDamping: number
+	AutoLod1Ratio: number
+	AutoLod2Ratio: number
+	AutoLod3Ratio: number
+	AutoLodEnabled: boolean
+	AutoLodLevels: number
+	AutoLodStrategy: Enum_AutoMeshLODStrategy
+	AutoLodTargetQuadArea: number
 	CanCollide: boolean
 	CanQuery: boolean
 	CanTouch: boolean
@@ -1860,9 +1879,13 @@ declare extern type BasePart extends PVInstance with
 	EmissiveTint: Color3
 	Friction: number
 	Kinematic: boolean
+	LODHideDistance: number
 	LinearDamping: number
 	read LocalTransparency: number
 	Locked: boolean
+	Lod1Distance: number
+	Lod2Distance: number
+	Lod3Distance: number
 	read Mass: number
 	read PostProcessEffectNode: string
 	write PostProcessEffectNode: string?
@@ -1886,6 +1909,17 @@ declare extern type SpawnLocation extends Part with
 end
 
 declare extern type Model extends PVInstance with
+	AutoLod1Ratio: number
+	AutoLod2Ratio: number
+	AutoLod3Ratio: number
+	AutoLodEnabled: boolean
+	AutoLodLevels: number
+	AutoLodStrategy: Enum_AutoMeshLODStrategy
+	AutoLodTargetQuadArea: number
+	LODHideDistance: number
+	Lod1Distance: number
+	Lod2Distance: number
+	Lod3Distance: number
 end
 
 declare extern type BreakGroup extends Model with
@@ -1907,18 +1941,12 @@ end
 declare extern type MeshPart extends BasePart with
 	read AutoLod1MeshId: string
 	write AutoLod1MeshId: string?
-	AutoLod1Ratio: number
 	read AutoLod2MeshId: string
 	write AutoLod2MeshId: string?
-	AutoLod2Ratio: number
 	read AutoLod3MeshId: string
 	write AutoLod3MeshId: string?
-	AutoLod3Ratio: number
 	read AutoLodBillboardTexture: string
 	write AutoLodBillboardTexture: string?
-	AutoLodLevels: number
-	AutoLodStrategy: Enum_AutoMeshLODStrategy
-	AutoLodTargetQuadArea: number
 	read CustomLod1MeshId: string
 	write CustomLod1MeshId: string?
 	CustomLod1Ratio: number
@@ -1937,15 +1965,12 @@ declare extern type MeshPart extends BasePart with
 	read HeightMap: string
 	write HeightMap: string?
 	IndexOfRefraction: number
-	Lod1Distance: number
 	read Lod1MeshId: string
 	write Lod1MeshId: string?
 	Lod1Ratio: number
-	Lod2Distance: number
 	read Lod2MeshId: string
 	write Lod2MeshId: string?
 	Lod2Ratio: number
-	Lod3Distance: number
 	read Lod3MeshId: string
 	write Lod3MeshId: string?
 	Lod3Ratio: number
@@ -2459,6 +2484,14 @@ declare extern type StarsEffect extends Instance with
 	Twinkle: number
 end
 
+declare extern type LightEmitter extends Instance with
+	Brightness: number
+	Color: Color3
+	Enabled: boolean
+	Range: number
+	ShapeStyle: Enum_LightEmitterShapeStyle
+end
+
 declare extern type ShaderScript extends Instance with
 	read CompileError: string
 	read Revision: number
@@ -2484,14 +2517,6 @@ end
 
 declare extern type MaterialGraph extends Instance with
 	read CompileError: string
-declare extern type LightEmitter extends Instance with
-	Brightness: number
-	Color: Color3
-	Enabled: boolean
-	Range: number
-	ShapeStyle: Enum_LightEmitterShapeStyle
-end
-
 	read Revision: number
 	Source: string
 end
@@ -3332,6 +3357,7 @@ end
 
 declare extern type Workspace extends WorldRoot with
 	CurrentCamera: Instance
+	Gravity: number
 	MaxSurfaces: number
 	SurfaceBounces: number
 	read Terrain: Terrain
@@ -3357,7 +3383,6 @@ declare extern type Workspace extends WorldRoot with
 end
 
 declare extern type Lighting extends Service with
-	Gravity: number
 	Ambient: Color3
 	AmbientOcclusionQuality: Enum_AmbientOcclusionQuality
 	Brightness: number
@@ -4652,6 +4677,7 @@ type CreatableInstances = {
 	FogEffect: FogEffect,
 	WeatherCompute: WeatherCompute,
 	StarsEffect: StarsEffect,
+	LightEmitter: LightEmitter,
 	ShaderScript: ShaderScript,
 	ShaderModule: ShaderModule,
 	MaterialLayer: MaterialLayer,
@@ -4677,7 +4703,6 @@ type CreatableInstances = {
 	BoxHandleAdornment: BoxHandleAdornment,
 	SphereHandleAdornment: SphereHandleAdornment,
 	CylinderHandleAdornment: CylinderHandleAdornment,
-	LightEmitter: LightEmitter,
 	LineHandleAdornment: LineHandleAdornment,
 	ConeHandleAdornment: ConeHandleAdornment,
 	Handles: Handles,
