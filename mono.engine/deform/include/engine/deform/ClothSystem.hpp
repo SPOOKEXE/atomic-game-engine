@@ -7,8 +7,8 @@
 // `ParticleSystem`, kept per world (by `Store::Identity`) outside the store, and
 // rebuilt whenever any of their authored rows changes. Anchors follow their
 // targets: a part's `Transform`, an attachment's world frame, a bone's resolved
-// frame, or a tracked vertex. Parts with a `Collider` near the group push cloth
-// out when `CollideWithParts` is on.
+// frame, or a TrackedVertex or TrackedTriangle on a posed mesh. Parts with a
+// `Collider` near the group push cloth out when `CollideWithParts` is on.
 //
 // `present` is the presenting side's flag: only then does a step write each
 // lattice's EditableMesh, `Transform` and `Bounds`, so a server simulates for

@@ -1846,6 +1846,10 @@ declare extern type Instance with
 	function GetParticle(self, column: number, row: number): Vector3?
 	function PushParticle(self, column: number, row: number, velocity: Vector3): boolean
 	function PlaceParticle(self, column: number, row: number, position: Vector3): boolean
+	function TrackVertex(self, vertex: number): Instance
+	function TrackTriangle(self, triangle: number, weights: Vector3?, normalOffset: number?): Instance
+	function TrackClosest(self, point: Vector3): Instance?
+	function RaycastMesh(self, origin: Vector3, direction: Vector3, limit: number?): { Triangle: number, A: number, B: number, C: number, Distance: number, Position: Vector3, Normal: Vector3, U: number, V: number, Color: Color3 }?
 	function Resize(self, width: number, height: number): boolean
 	function DrawRectangle(self, position: Vector2, size: Vector2, colour: Color3, transparency: number?): boolean
 	function DrawLine(self, from: Vector2, to: Vector2, colour: Color3, transparency: number?): boolean
@@ -2660,6 +2664,43 @@ declare extern type ClothAnchor extends Instance with
 	Row: unknown
 	Strength: number
 	Target: Instance
+end
+
+declare extern type MeshTracker extends Instance with
+	Mesh: Instance
+	read MeshAlive: boolean
+	TrackColors: boolean
+	TrackNormals: boolean
+	read TriangleCount: number
+	read VertexCount: number
+end
+
+declare extern type TrackedVertex extends Instance with
+	read Color: Color3
+	read Frame: CFrame
+	read Metalness: number
+	read Normal: Vector3
+	read Position: Vector3
+	read Roughness: number
+	read Transparency: number
+	read UV: Vector2
+	read Valid: boolean
+	Vertex: number
+end
+
+declare extern type TrackedTriangle extends Instance with
+	read Color: Color3
+	read Frame: CFrame
+	read Metalness: number
+	read Normal: Vector3
+	NormalOffset: number
+	read Position: Vector3
+	read Roughness: number
+	read Transparency: number
+	Triangle: number
+	read UV: Vector2
+	read Valid: boolean
+	Weights: Vector3
 end
 
 declare extern type ShaderScript extends Instance with
@@ -4899,6 +4940,9 @@ type CreatableInstances = {
 	ClothLattice: ClothLattice,
 	ClothSeam: ClothSeam,
 	ClothAnchor: ClothAnchor,
+	MeshTracker: MeshTracker,
+	TrackedVertex: TrackedVertex,
+	TrackedTriangle: TrackedTriangle,
 	ShaderScript: ShaderScript,
 	ShaderModule: ShaderModule,
 	MaterialLayer: MaterialLayer,

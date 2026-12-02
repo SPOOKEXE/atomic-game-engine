@@ -3225,6 +3225,13 @@ declare task: {
 				out << "\tfunction GetParticle(self, column: number, row: number): Vector3?\n";
 				out << "\tfunction PushParticle(self, column: number, row: number, velocity: Vector3): boolean\n";
 				out << "\tfunction PlaceParticle(self, column: number, row: number, position: Vector3): boolean\n";
+				// MeshTracker: indices count from 0; Track* creates the child.
+				out << "\tfunction TrackVertex(self, vertex: number): Instance\n";
+				out << "\tfunction TrackTriangle(self, triangle: number, weights: Vector3?, normalOffset: number?): Instance\n";
+				out << "\tfunction TrackClosest(self, point: Vector3): Instance?\n";
+				out << "\tfunction RaycastMesh(self, origin: Vector3, direction: Vector3, limit: number?): { Triangle: number, "
+					   "A: number, B: number, C: number, Distance: number, Position: Vector3, Normal: Vector3, U: number, "
+					   "V: number, Color: Color3 }?\n";
 
 				// The `EditableImage` core, declared the same way.
 				out << "\tfunction Resize(self, width: number, height: number): boolean\n";
@@ -5770,6 +5777,13 @@ declare const task: {
 				out << "\tGetParticle(column: number, row: number): Vector3 | undefined;\n";
 				out << "\tPushParticle(column: number, row: number, velocity: Vector3): boolean;\n";
 				out << "\tPlaceParticle(column: number, row: number, position: Vector3): boolean;\n";
+				// MeshTracker, matching the Luau half.
+				out << "\tTrackVertex(vertex: number): Instance;\n";
+				out << "\tTrackTriangle(triangle: number, weights?: Vector3, normalOffset?: number): Instance;\n";
+				out << "\tTrackClosest(point: Vector3): Instance | undefined;\n";
+				out << "\tRaycastMesh(origin: Vector3, direction: Vector3, limit?: number): { Triangle: number; A: number; "
+					   "B: number; C: number; Distance: number; Position: Vector3; Normal: Vector3; U: number; V: number; "
+					   "Color: Color3 } | undefined;\n";
 
 				// The `EditableImage` core, matching the Luau half.
 				out << "\tResize(width: number, height: number): boolean;\n";

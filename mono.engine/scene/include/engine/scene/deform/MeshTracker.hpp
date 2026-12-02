@@ -1,0 +1,116 @@
+#pragma once
+
+// Where a mesh's vertices and surface points are right now.
+//
+//   MeshTracker      names a mesh-bearing instance (`Mesh`): a MeshPart, a
+//                    SkinnedMeshPart, or a part drawing an EditableMesh
+//   TrackedVertex    under a tracker: one vertex
+//   TrackedTriangle  under a tracker: a surface point, a triangle and the
+//                    barycentric weights of a spot on it, lifted NormalOffset
+//                    along its normal (the same spot in every pose)
+//
+// Tracked points are computed when read, so only what is tracked costs
+// anything and a read is never a frame stale: the part's transform, its
+// Size, and for a skinned mesh its bones as they stand. Position, Normal,
+// Frame, UV, Color, Transparency, Roughness and Metalness are read-only
+// properties; `Valid` is false when the mesh is gone or the index is out of
+// range. Color multiplies the vertex colour, the part's tint, the surface
+// colour and the ColourMap texel when that map is an EditableImage; Roughness
+// and Metalness sample their maps the same way.
+//
+// Asset meshes only have geometry where content was loaded (clients and
+// studio). An EditableMesh has geometry everywhere.
+//
+// @tier L7 · shared
+
+#include <engine/core/Geometry.hpp>
+#include <engine/core/types/CFrame.hpp>
+#include <engine/core/types/Color3.hpp>
+#include <engine/core/types/Vector2.hpp>
+#include <engine/core/types/Vector3.hpp>
+#include <engine/ecs/ClassId.hpp>
+#include <engine/ecs/Entity.hpp>
+#include <engine/ecs/StoreFwd.hpp>
+
+#include <cstdint>
+#include <optional>
+
+namespace engine::scene {
+
+	struct MeshTracker {
+		ecs::Entity Mesh = ecs::NULL_ENTITY;
+		// Skip the work a reader does not need.
+		bool TrackNormals = true;
+		bool TrackColors = true;
+		uint8_t Reserved[6] = {};
+	};
+
+	struct TrackedVertex {
+		int32_t Vertex = 0;
+	};
+
+	struct TrackedTriangle {
+		int32_t Triangle = 0;
+		float NormalOffset = 0.0f;
+		// Barycentric weights of the triangle's corners, normalised on read.
+		core::Vector3 Weights{1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f};
+	};
+
+	// One point on a mesh as it stands.
+	struct MeshPoint {
+		core::Vector3 Position;
+		core::Vector3 Normal{0.0f, 1.0f, 0.0f};
+		core::Vector2 UV;
+		core::Color3 Color{1.0f, 1.0f, 1.0f};
+		float Transparency = 0.0f;
+		float Roughness = 0.5f;
+		float Metalness = 0.0f;
+
+		// At Position, its up vector along Normal.
+		core::CFrame Frame() const;
+	};
+
+	struct MeshHit {
+		uint32_t Triangle = 0;
+		core::geometry::Barycentric Weights;
+		float Distance = 0.0f;
+		MeshPoint Point;
+	};
+
+	// Whether `mesh` is alive and has geometry here.
+	bool MeshAlive(const ecs::Store &store, ecs::Entity mesh);
+
+	uint32_t MeshVertexCount(const ecs::Store &store, ecs::Entity mesh);
+	uint32_t MeshTriangleCount(const ecs::Store &store, ecs::Entity mesh);
+
+	std::optional<MeshPoint>
+	EvaluateMeshVertex(const ecs::Store &store, ecs::Entity mesh, uint32_t vertex, bool normals = true, bool colors = true);
+
+	std::optional<MeshPoint> EvaluateMeshTriangle(
+		const ecs::Store &store,
+		ecs::Entity mesh,
+		uint32_t triangle,
+		const core::Vector3 &weights,
+		float normalOffset,
+		bool normals = true,
+		bool colors = true
+	);
+
+	// The nearest triangle the ray meets on the mesh as it stands.
+	std::optional<MeshHit> RaycastMesh(
+		const ecs::Store &store, ecs::Entity mesh, const core::Vector3 &origin, const core::Vector3 &direction, float limit
+	);
+
+	// The surface point of the mesh as it stands nearest `point`.
+	std::optional<MeshHit> ClosestOnMesh(const ecs::Store &store, ecs::Entity mesh, const core::Vector3 &point);
+
+	// A TrackedVertex or TrackedTriangle's point, through its MeshTracker.
+	std::optional<MeshPoint> EvaluateTracked(const ecs::Store &store, ecs::Entity tracked);
+
+	ecs::ClassId MeshTrackerClass();
+	ecs::ClassId TrackedVertexClass();
+	ecs::ClassId TrackedTriangleClass();
+
+	void RegisterMeshTrackerComponents();
+	void RegisterMeshTrackerClasses(ecs::ClassId instance);
+}

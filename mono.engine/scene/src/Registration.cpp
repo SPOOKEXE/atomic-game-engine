@@ -58,6 +58,7 @@
 #include <engine/scene/portals/CameraPortalView.hpp>
 #include <engine/scene/portals/PortalCrossing.hpp>
 #include <engine/scene/deform/Cloth.hpp>
+#include <engine/scene/deform/MeshTracker.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -2596,6 +2597,8 @@ namespace engine::scene {
 		ecs::Components::Register<LODHider>("scene.LODHider");
 		// Appended for the same reason: the four authored cloth rows.
 		RegisterClothComponents();
+		// Appended for the same reason: mesh trackers and their tracked points.
+		RegisterMeshTrackerComponents();
 	}
 
 	void RegisterSceneClasses() {

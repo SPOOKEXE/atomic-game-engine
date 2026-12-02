@@ -191,6 +191,9 @@ scene.ClothGroup | One cloth simulation: the gravity, wind, damping, thickness, 
 scene.ClothLattice | One authored cloth grid: where it is built, its size, particle columns and rows, mass, elasticity, rigidity and tear stretch. Its particles live in the deform runtime, not in this row.
 scene.ClothSeam | Joins an edge of one ClothLattice to an edge of another, pulling them together or keeping their gap, with its own elasticity.
 scene.ClothAnchor | Holds a point, edge, corner or the whole of its parent ClothLattice to a target instance, or to where it was built, with a strength from a pull to a pin.
+scene.MeshTracker | Names the mesh-bearing instance whose vertices and surface points its TrackedVertex and TrackedTriangle children report, and whether they compute normals and colours.
+scene.TrackedVertex | One vertex index of its parent MeshTracker's mesh. Its world position, normal, UV, colour and PBR values are computed when read.
+scene.TrackedTriangle | A surface point on its parent MeshTracker's mesh: a triangle, barycentric weights and an offset along the normal, the same spot in every pose. Computed when read.
 scene.Simulated | Tag meaning physics owns this body's motion. `Anchored = false` adds it and `Anchored = true` removes it; every dynamic query filters on its presence.
 scene.SkyboxCompute | Procedural sky controls on a `SkyboxCompute` instance: zenith, horizon and ground colours, deterministic stars and sun size, generated into one resident environment texture.
 scene.SkyboxTextures | Six CDN texture names on a `SkyboxTextures` instance, one per cube face. Only the first such instance below `Lighting` is selected and demanded.

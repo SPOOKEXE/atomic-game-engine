@@ -10,6 +10,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/deform/Cloth.hpp>
+#include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -88,4 +89,36 @@ TEST_CASE("changing an authored row rebuilds the lattice", "[deform]") {
 	CHECK(deform::Place(world.Store, world.Lattice, 0, 0, core::Vector3(1, 2, 3)));
 	CHECK(deform::ParticlesOf(world.Store, world.Lattice)->Positions[0].Z == 3.0f);
 	CHECK_FALSE(deform::Place(world.Store, world.Lattice, 99, 0, core::Vector3()));
+}
+
+TEST_CASE("an anchor on a tracked vertex follows the mesh", "[deform]") {
+	Scene world;
+	scene::RegisterSceneClasses();
+	ecs::Store &store = world.Store;
+	const ecs::Entity mesh = store.CreateInstance(ecs::Classes::Find(core::Name("EditableMesh")));
+	scene::EditableMeshGeometry geometry;
+	geometry.Positions = {{0, 0, 0}, {2, 0, 0}, {0, 2, 0}};
+	geometry.Normals.assign(3, core::Vector3(0, 0, 1));
+	geometry.UVs.assign(3, core::Vector2());
+	geometry.Colours.assign(3, core::Color3(1, 1, 1));
+	geometry.Alphas.assign(3, 1.0f);
+	geometry.Indices = {0, 1, 2};
+	REQUIRE(scene::ReplaceEditableMesh(store, mesh, geometry) == scene::EditableMeshCommit::Applied);
+	const ecs::Entity part = store.CreateInstance(ecs::Classes::Find(core::Name("MeshPart")));
+	store.GetMutable<scene::Visual>(part)->Mesh = scene::EditableMeshContentName(store, mesh);
+	store.GetMutable<scene::Bounds>(part)->HalfExtent = core::Vector3(1, 1, 0.5f);
+	store.GetMutable<scene::Transform>(part)->Frame = core::CFrame(core::Vector3(0, 11, 0));
+	const ecs::Entity tracker = store.CreateInstance(scene::MeshTrackerClass());
+	store.GetMutable<scene::MeshTracker>(tracker)->Mesh = part;
+	const ecs::Entity vertex = store.CreateInstance(scene::TrackedVertexClass());
+	store.SetParent(vertex, tracker);
+	auto *anchor = store.GetMutable<scene::ClothAnchor>(world.Anchor);
+	anchor->Target = vertex;
+	anchor->Region = scene::ClothAnchorRegion::Corner;
+	world.Run(1, false);
+	// Vertex 0 starts at (-1, 10, 0); moving the part carries the corner with it.
+	store.GetMutable<scene::Transform>(part)->Frame = core::CFrame(core::Vector3(3, 11, 0));
+	world.Run(1, false);
+	const auto particles = deform::ParticlesOf(store, world.Lattice);
+	CHECK(particles->Positions[5 * 6].X == Approx(2).margin(1e-3));
 }

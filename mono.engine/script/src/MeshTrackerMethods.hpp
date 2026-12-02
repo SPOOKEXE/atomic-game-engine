@@ -1,0 +1,22 @@
+#pragma once
+
+// The `MeshTracker` instance methods. Vertex and triangle indices count from
+// 0, like the index stream. The `Track*` methods create a child the way
+// `Instance.new` would on this side, so a client tracker's children are local.
+namespace engine::script {
+	class ScriptCall;
+
+	// `tracker:TrackVertex(vertex)` -> TrackedVertex
+	void TrackerTrackVertex(ScriptCall &call);
+
+	// `tracker:TrackTriangle(triangle, weights?, normalOffset?)` -> TrackedTriangle
+	void TrackerTrackTriangle(ScriptCall &call);
+
+	// `tracker:TrackClosest(point)` -> TrackedTriangle?, the surface point of
+	// the mesh as it stands nearest `point`
+	void TrackerTrackClosest(ScriptCall &call);
+
+	// `tracker:RaycastMesh(origin, direction, limit?)` ->
+	// { Triangle, A, B, C, Distance, Position, Normal, U, V, Color }?
+	void TrackerRaycastMesh(ScriptCall &call);
+}

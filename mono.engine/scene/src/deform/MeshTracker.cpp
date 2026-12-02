@@ -1,0 +1,573 @@
+// See `engine/scene/deform/MeshTracker.hpp`.
+//
+// Local to world follows the renderer exactly (`InstancePacking.hpp`'s
+// `ToGpu`): world = Frame.Position + R * (scale * (local - centre)), where the
+// part's Size is the box the mesh's own extent is stretched into. A skinned
+// vertex is first blended in part space by the palette the renderer builds:
+// Frame^-1 * bone world * inverse bind, its translation divided by PoseScale.
+
+#include "../PropertyTags.hpp"
+
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Components.hpp>
+#include <engine/ecs/Property.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/content/MeshCatalogue.hpp>
+#include <engine/scene/deform/MeshTracker.hpp>
+#include <engine/scene/editable/EditableImage.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
+
+#include <glm/gtc/quaternion.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <unordered_map>
+
+namespace engine::scene {
+
+	namespace {
+		using core::CFrame;
+		using core::Color3;
+		using core::Vector2;
+		using core::Vector3;
+
+		// One mesh's local geometry, from an EditableMesh or a loaded source.
+		struct Geometry {
+			std::shared_ptr<const MeshSource> Source;
+			const EditableMesh *Editable = nullptr;
+
+			size_t Vertices() const { return Editable ? Editable->Positions.size() : (Source ? Source->VertexCount : 0); }
+			size_t Indices() const { return Editable ? Editable->Indices.size() : (Source ? Source->Indices.size() : 0); }
+			uint32_t Index(size_t i) const { return Editable ? Editable->Indices[i] : Source->Indices[i]; }
+
+			Vector3 Position(size_t v) const {
+				if (Editable) return Editable->Positions[v];
+				return {Source->Positions[v * 3], Source->Positions[v * 3 + 1], Source->Positions[v * 3 + 2]};
+			}
+
+			Vector3 Normal(size_t v) const {
+				if (Editable) return v < Editable->Normals.size() ? Editable->Normals[v] : Vector3(0, 1, 0);
+				if (Source->Normals.size() < (v + 1) * 3) return Vector3(0, 1, 0);
+				return {Source->Normals[v * 3], Source->Normals[v * 3 + 1], Source->Normals[v * 3 + 2]};
+			}
+
+			Vector2 UV(size_t v) const {
+				if (Editable) return v < Editable->UVs.size() ? Editable->UVs[v] : Vector2();
+				if (Source->UVs.size() < (v + 1) * 2) return Vector2();
+				return {Source->UVs[v * 2], Source->UVs[v * 2 + 1]};
+			}
+
+			Color3 Colour(size_t v) const {
+				return Editable && v < Editable->Colours.size() ? Editable->Colours[v] : Color3(1, 1, 1);
+			}
+
+			float Alpha(size_t v) const { return Editable && v < Editable->Alphas.size() ? Editable->Alphas[v] : 1.0f; }
+
+			// The four joint slots and weights of a vertex, or false when unskinned.
+			bool Skin(size_t v, std::array<uint16_t, 4> &joints, std::array<float, 4> &weights) const {
+				if (Editable) {
+					if (v >= Editable->Joints.size()) return false;
+					joints = Editable->Joints[v];
+					weights = Editable->Weights[v];
+					return true;
+				}
+				if (Source->Joints.size() < (v + 1) * 4 || Source->Weights.size() < (v + 1) * 4) return false;
+				for (int k = 0; k < 4; ++k) {
+					joints[size_t(k)] = Source->Joints[v * 4 + size_t(k)];
+					weights[size_t(k)] = Source->Weights[v * 4 + size_t(k)];
+				}
+				return true;
+			}
+		};
+
+		// The AABB centre and half extent of a mesh's local positions, cached
+		// by source (immutable) or by editable entity and revision.
+		struct Extent {
+			Vector3 Centre;
+			Vector3 Half;
+		};
+
+		Extent ExtentOf(const Geometry &geometry, uint64_t key, uint32_t revision) {
+			static std::mutex lock;
+			static std::unordered_map<uint64_t, std::pair<uint32_t, Extent>> cache;
+			{
+				std::lock_guard guard(lock);
+				const auto found = cache.find(key);
+				if (found != cache.end() && found->second.first == revision) return found->second.second;
+			}
+			Extent extent;
+			const size_t n = geometry.Vertices();
+			if (n > 0) {
+				Vector3 low = geometry.Position(0), high = low;
+				for (size_t v = 1; v < n; ++v) {
+					const Vector3 p = geometry.Position(v);
+					low = Vector3(std::min(low.X, p.X), std::min(low.Y, p.Y), std::min(low.Z, p.Z));
+					high = Vector3(std::max(high.X, p.X), std::max(high.Y, p.Y), std::max(high.Z, p.Z));
+				}
+				extent.Centre = (low + high) * 0.5f;
+				extent.Half = (high - low) * 0.5f;
+			}
+			std::lock_guard guard(lock);
+			if (cache.size() > 4096) cache.clear();
+			cache[key] = {revision, extent};
+			return extent;
+		}
+
+		const EditableMesh *EditableNamed(const ecs::Store &store, const core::Name &name, ecs::Entity &owner) {
+			const EditableMesh *found = nullptr;
+			const_cast<ecs::Store &>(store).Query<const EditableMesh>().Each([&](ecs::Entity e, const EditableMesh &mesh) {
+				if (found == nullptr && EditableMeshContentName(store, e) == name) {
+					found = &mesh;
+					owner = e;
+				}
+			});
+			return found;
+		}
+
+		// A mesh-bearing instance, resolved to its geometry and placement.
+		struct Resolved {
+			Geometry Mesh;
+			CFrame Frame;
+			Vector3 Scale{1, 1, 1};
+			Vector3 Centre;
+			ecs::Entity Part;
+			// Joint slot to bone entity, for a skinned part.
+			std::vector<ecs::Entity> Bones;
+			float PoseScale = 1.0f;
+			mutable std::vector<std::optional<CFrame>> Palette;
+
+			// The palette entry the renderer would use for `joint`.
+			const std::optional<CFrame> &PaletteAt(const ecs::Store &store, uint16_t joint) const {
+				if (Palette.size() < Bones.size()) Palette.resize(Bones.size());
+				static const std::optional<CFrame> none;
+				if (joint >= Bones.size() || Bones[joint] == ecs::NULL_ENTITY) return none;
+				if (!Palette[joint]) {
+					const Bone *bone = store.Get<Bone>(Bones[joint]);
+					CFrame frame = Frame.Inverse() * (ResolveBone(store, Bones[joint]) * bone->InverseBind);
+					frame.Position = frame.Position * (1.0f / std::max(PoseScale, 1e-6f));
+					Palette[joint] = frame;
+				}
+				return Palette[joint];
+			}
+		};
+
+		std::optional<Resolved> Resolve(const ecs::Store &store, ecs::Entity mesh) {
+			if (!store.Alive(mesh)) return std::nullopt;
+			Resolved out;
+			out.Part = mesh;
+			uint64_t key = 0;
+			uint32_t revision = 0;
+			ecs::Entity editableOwner = ecs::NULL_ENTITY;
+			if (const EditableMesh *own = store.Get<EditableMesh>(mesh)) {
+				out.Mesh.Editable = own;
+				editableOwner = mesh;
+			} else if (const Visual *visual = store.Get<Visual>(mesh)) {
+				out.Mesh.Source = MeshSourceOf(store, visual->Mesh);
+				if (!out.Mesh.Source) out.Mesh.Editable = EditableNamed(store, visual->Mesh, editableOwner);
+			}
+			if (out.Mesh.Editable) {
+				key = editableOwner.Id;
+				revision = out.Mesh.Editable->Revision;
+			} else if (out.Mesh.Source) {
+				key = uint64_t(reinterpret_cast<uintptr_t>(out.Mesh.Source.get()));
+			} else {
+				return std::nullopt;
+			}
+			if (out.Mesh.Vertices() == 0) return std::nullopt;
+
+			const Transform *transform = store.Get<Transform>(mesh);
+			out.Frame = transform ? transform->Frame : CFrame();
+			const Extent extent = ExtentOf(out.Mesh, key, revision);
+			out.Centre = extent.Centre;
+			if (const Bounds *bounds = store.Get<Bounds>(mesh)) {
+				auto axis = [](float half, float ext) { return ext > 1e-6f ? half / ext : half * 2.0f; };
+				out.Scale = Vector3(
+					axis(bounds->HalfExtent.X, extent.Half.X),
+					axis(bounds->HalfExtent.Y, extent.Half.Y),
+					axis(bounds->HalfExtent.Z, extent.Half.Z)
+				);
+			}
+			if (const Skeleton *skeleton = store.Get<Skeleton>(mesh)) {
+				out.PoseScale = skeleton->PoseScale;
+				out.Bones.assign(std::max<size_t>(skeleton->JointCount, 1), ecs::NULL_ENTITY);
+				store.EachDescendant(mesh, [&](ecs::Entity e) {
+					if (const Bone *bone = store.Get<Bone>(e)) {
+						if (bone->Joint >= out.Bones.size()) out.Bones.resize(size_t(bone->Joint) + 1, ecs::NULL_ENTITY);
+						out.Bones[bone->Joint] = e;
+					}
+				});
+			}
+			return out;
+		}
+
+		// A vertex's position and normal in world space.
+		void Place(const ecs::Store &store, const Resolved &r, size_t v, bool normals, Vector3 &position, Vector3 &normal) {
+			Vector3 local = r.Mesh.Position(v);
+			Vector3 localNormal = normals ? r.Mesh.Normal(v) : Vector3(0, 1, 0);
+			std::array<uint16_t, 4> joints{};
+			std::array<float, 4> weights{};
+			if (!r.Bones.empty() && r.Mesh.Skin(v, joints, weights)) {
+				Vector3 blended, blendedNormal;
+				float total = 0.0f;
+				for (int k = 0; k < 4; ++k) {
+					const float w = weights[size_t(k)];
+					if (w <= 0.0f) continue;
+					const std::optional<CFrame> &palette = r.PaletteAt(store, joints[size_t(k)]);
+					if (!palette) continue;
+					blended = blended + palette->PointToWorldSpace(local) * w;
+					blendedNormal = blendedNormal + palette->VectorToWorldSpace(localNormal) * w;
+					total += w;
+				}
+				if (total > 0.0f) {
+					local = blended / total;
+					localNormal = blendedNormal;
+				}
+			}
+			const Vector3 scaled = (local - r.Centre) * r.Scale;
+			position = r.Frame.Position + r.Frame.VectorToWorldSpace(scaled);
+			// Normals take the inverse scale, so a stretched mesh still faces right.
+			auto inverse = [](float s) { return std::abs(s) > 1e-9f ? 1.0f / s : 0.0f; };
+			const Vector3 n = r.Frame.VectorToWorldSpace(
+				localNormal * Vector3(inverse(r.Scale.X), inverse(r.Scale.Y), inverse(r.Scale.Z))
+			);
+			const float length = std::sqrt(n.MagnitudeSquared());
+			normal = length > 1e-12f ? n / length : Vector3(0, 1, 0);
+		}
+
+		// The texel of an EditableImage-backed map at `uv`, or nullopt.
+		std::optional<std::array<float, 4>> Texel(const ecs::Store &store, const core::Name &map, const Vector2 &uv) {
+			if (!map.IsValid()) return std::nullopt;
+			std::optional<std::array<float, 4>> out;
+			const_cast<ecs::Store &>(store).Query<const EditableImage>().Each([&](ecs::Entity e, const EditableImage &image) {
+				if (out || EditableImageContentName(store, e) != map || image.Width == 0 || image.Height == 0) return;
+				const float u = uv.X - std::floor(uv.X), v = uv.Y - std::floor(uv.Y);
+				const uint32_t x = std::min(image.Width - 1, uint32_t(u * float(image.Width)));
+				const uint32_t y = std::min(image.Height - 1, uint32_t(v * float(image.Height)));
+				const size_t at = (size_t(y) * image.Width + x) * 4;
+				if (at + 3 >= image.Pixels.size()) return;
+				out = std::array<float, 4>{
+					image.Pixels[at] / 255.0f, image.Pixels[at + 1] / 255.0f, image.Pixels[at + 2] / 255.0f,
+					image.Pixels[at + 3] / 255.0f
+				};
+			});
+			return out;
+		}
+
+		float Channel(const std::array<float, 4> &texel, uint8_t channel) {
+			return channel < 4 ? texel[channel] : texel[0];
+		}
+
+		// Colour and PBR values at a point with vertex colour `colour`, alpha
+		// `alpha` and texture coordinate `uv`.
+		void Shade(const ecs::Store &store, const Resolved &r, MeshPoint &point, const Color3 &colour, float alpha) {
+			Color3 c = colour;
+			float shown = alpha;
+			if (const Visual *visual = store.Get<Visual>(r.Part)) {
+				c = Color3(c.R * visual->Tint.R, c.G * visual->Tint.G, c.B * visual->Tint.B);
+				shown *= 1.0f - visual->Transparency;
+			}
+			if (const SurfaceAppearance *surface = store.Get<SurfaceAppearance>(r.Part)) {
+				c = Color3(c.R * surface->Colour.R, c.G * surface->Colour.G, c.B * surface->Colour.B);
+				if (const auto texel = Texel(store, surface->ColourMap, point.UV)) {
+					c = Color3(c.R * (*texel)[0], c.G * (*texel)[1], c.B * (*texel)[2]);
+					shown *= (*texel)[3];
+				}
+				if (const auto texel = Texel(store, surface->RoughnessMap, point.UV))
+					point.Roughness = Channel(*texel, surface->RoughnessChannel);
+				if (const auto texel = Texel(store, surface->MetalnessMap, point.UV))
+					point.Metalness = Channel(*texel, surface->MetalnessChannel);
+			}
+			point.Color = c;
+			point.Transparency = std::clamp(1.0f - shown, 0.0f, 1.0f);
+		}
+
+		// Every vertex placed, for casts and closest-point searches.
+		std::vector<Vector3> Posed(const ecs::Store &store, const Resolved &r) {
+			std::vector<Vector3> out(r.Mesh.Vertices());
+			Vector3 unused;
+			for (size_t v = 0; v < out.size(); ++v)
+				Place(store, r, v, false, out[v], unused);
+			return out;
+		}
+
+		std::optional<MeshPoint> AtTriangle(
+			const ecs::Store &store, const Resolved &r, uint32_t triangle, const Vector3 &weights, float offset, bool normals,
+			bool colors
+		) {
+			if (size_t(triangle) * 3 + 2 >= r.Mesh.Indices()) return std::nullopt;
+			const float sum = weights.X + weights.Y + weights.Z;
+			if (!(std::abs(sum) > 1e-9f)) return std::nullopt;
+			const float w[3] = {weights.X / sum, weights.Y / sum, weights.Z / sum};
+			MeshPoint point;
+			Vector3 corners[3], cornerNormals[3];
+			Vector2 uv;
+			Color3 colour(0, 0, 0);
+			float alpha = 0.0f;
+			for (int k = 0; k < 3; ++k) {
+				const uint32_t v = r.Mesh.Index(size_t(triangle) * 3 + size_t(k));
+				if (v >= r.Mesh.Vertices()) return std::nullopt;
+				Place(store, r, v, normals, corners[k], cornerNormals[k]);
+				const Vector2 vuv = r.Mesh.UV(v);
+				uv = Vector2(uv.X + vuv.X * w[k], uv.Y + vuv.Y * w[k]);
+				const Color3 vc = r.Mesh.Colour(v);
+				colour = Color3(colour.R + vc.R * w[k], colour.G + vc.G * w[k], colour.B + vc.B * w[k]);
+				alpha += r.Mesh.Alpha(v) * w[k];
+			}
+			// The face normal, so a point lifted off the surface lifts straight.
+			Vector3 normal = core::geometry::Normal(corners[0], corners[1], corners[2]);
+			if (normal.MagnitudeSquared() < 0.5f) normal = cornerNormals[0];
+			point.Normal = normal;
+			point.Position = corners[0] * w[0] + corners[1] * w[1] + corners[2] * w[2] + normal * offset;
+			point.UV = uv;
+			if (colors) Shade(store, r, point, colour, alpha);
+			return point;
+		}
+	}
+
+	CFrame MeshPoint::Frame() const {
+		return CFrame(Position) * CFrame::FromRotationBetweenVectors(Vector3(0, 1, 0), Normal);
+	}
+
+	bool MeshAlive(const ecs::Store &store, ecs::Entity mesh) {
+		return Resolve(store, mesh).has_value();
+	}
+
+	uint32_t MeshVertexCount(const ecs::Store &store, ecs::Entity mesh) {
+		const auto r = Resolve(store, mesh);
+		return r ? uint32_t(r->Mesh.Vertices()) : 0;
+	}
+
+	uint32_t MeshTriangleCount(const ecs::Store &store, ecs::Entity mesh) {
+		const auto r = Resolve(store, mesh);
+		return r ? uint32_t(r->Mesh.Indices() / 3) : 0;
+	}
+
+	std::optional<MeshPoint> EvaluateMeshVertex(const ecs::Store &store, ecs::Entity mesh, uint32_t vertex, bool normals, bool colors) {
+		const auto r = Resolve(store, mesh);
+		if (!r || vertex >= r->Mesh.Vertices()) return std::nullopt;
+		MeshPoint point;
+		Place(store, *r, vertex, normals, point.Position, point.Normal);
+		point.UV = r->Mesh.UV(vertex);
+		if (colors) Shade(store, *r, point, r->Mesh.Colour(vertex), r->Mesh.Alpha(vertex));
+		return point;
+	}
+
+	std::optional<MeshPoint> EvaluateMeshTriangle(
+		const ecs::Store &store, ecs::Entity mesh, uint32_t triangle, const Vector3 &weights, float normalOffset, bool normals,
+		bool colors
+	) {
+		const auto r = Resolve(store, mesh);
+		if (!r) return std::nullopt;
+		return AtTriangle(store, *r, triangle, weights, normalOffset, normals, colors);
+	}
+
+	std::optional<MeshHit>
+	RaycastMesh(const ecs::Store &store, ecs::Entity mesh, const Vector3 &origin, const Vector3 &direction, float limit) {
+		const auto r = Resolve(store, mesh);
+		if (!r) return std::nullopt;
+		const std::vector<Vector3> posed = Posed(store, *r);
+		std::optional<MeshHit> best;
+		float bound = limit;
+		for (size_t t = 0; t * 3 + 2 < r->Mesh.Indices(); ++t) {
+			const uint32_t a = r->Mesh.Index(t * 3), b = r->Mesh.Index(t * 3 + 1), c = r->Mesh.Index(t * 3 + 2);
+			if (a >= posed.size() || b >= posed.size() || c >= posed.size()) continue;
+			const auto hit = core::geometry::Raycast(origin, direction, posed[a], posed[b], posed[c], bound, true);
+			if (!hit) continue;
+			bound = hit->Distance;
+			best = MeshHit{uint32_t(t), hit->Weights, hit->Distance, {}};
+		}
+		if (best) {
+			const auto point = AtTriangle(
+				store, *r, best->Triangle, Vector3(best->Weights.A, best->Weights.B, best->Weights.C), 0.0f, true, true
+			);
+			if (point) best->Point = *point;
+		}
+		return best;
+	}
+
+	std::optional<MeshHit> ClosestOnMesh(const ecs::Store &store, ecs::Entity mesh, const Vector3 &point) {
+		const auto r = Resolve(store, mesh);
+		if (!r) return std::nullopt;
+		const std::vector<Vector3> posed = Posed(store, *r);
+		std::optional<MeshHit> best;
+		float bestDistance = INFINITY;
+		for (size_t t = 0; t * 3 + 2 < r->Mesh.Indices(); ++t) {
+			const uint32_t a = r->Mesh.Index(t * 3), b = r->Mesh.Index(t * 3 + 1), c = r->Mesh.Index(t * 3 + 2);
+			if (a >= posed.size() || b >= posed.size() || c >= posed.size()) continue;
+			const auto w = core::geometry::ClosestBarycentric(point, posed[a], posed[b], posed[c]);
+			const float d = (core::geometry::Evaluate(posed[a], posed[b], posed[c], w) - point).MagnitudeSquared();
+			if (d < bestDistance) {
+				bestDistance = d;
+				best = MeshHit{uint32_t(t), w, std::sqrt(d), {}};
+			}
+		}
+		if (best) {
+			const auto at = AtTriangle(store, *r, best->Triangle, Vector3(best->Weights.A, best->Weights.B, best->Weights.C), 0.0f, true, true);
+			if (at) best->Point = *at;
+		}
+		return best;
+	}
+
+	std::optional<MeshPoint> EvaluateTracked(const ecs::Store &store, ecs::Entity tracked) {
+		const MeshTracker *tracker = store.Get<MeshTracker>(store.ParentOf(tracked));
+		if (tracker == nullptr) return std::nullopt;
+		if (const TrackedVertex *vertex = store.Get<TrackedVertex>(tracked)) {
+			if (vertex->Vertex < 0) return std::nullopt;
+			return EvaluateMeshVertex(store, tracker->Mesh, uint32_t(vertex->Vertex), tracker->TrackNormals, tracker->TrackColors);
+		}
+		if (const TrackedTriangle *triangle = store.Get<TrackedTriangle>(tracked)) {
+			if (triangle->Triangle < 0) return std::nullopt;
+			return EvaluateMeshTriangle(
+				store, tracker->Mesh, uint32_t(triangle->Triangle), triangle->Weights, triangle->NormalOffset,
+				tracker->TrackNormals, tracker->TrackColors
+			);
+		}
+		return std::nullopt;
+	}
+
+	ecs::ClassId MeshTrackerClass() {
+		return ecs::Classes::Find(core::Name("MeshTracker"));
+	}
+
+	ecs::ClassId TrackedVertexClass() {
+		return ecs::Classes::Find(core::Name("TrackedVertex"));
+	}
+
+	ecs::ClassId TrackedTriangleClass() {
+		return ecs::Classes::Find(core::Name("TrackedTriangle"));
+	}
+
+	void RegisterMeshTrackerComponents() {
+		ecs::Components::Register<MeshTracker>("scene.MeshTracker");
+		ecs::Components::Register<TrackedVertex>("scene.TrackedVertex");
+		ecs::Components::Register<TrackedTriangle>("scene.TrackedTriangle");
+	}
+
+	namespace {
+		// A read-only computed property of a tracked point. `Field` picks the
+		// value out of the evaluated point; `Valid` is the only one that answers
+		// when evaluation fails.
+		template <class Value, ecs::PropertyType Type, Value (*Field)(const MeshPoint &), class Row>
+		ecs::PropertyDescriptor Tracked(const char *name) {
+			ecs::PropertyDescriptor property;
+			property.Name = core::Name(name);
+			property.Type = Type;
+			property.Size = sizeof(Value);
+			property.Kind = ecs::PropertyKind::Computed;
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Row>(), ecs::Components::Of<ecs::Hierarchy>()});
+			property.Writes = &ecs::ComponentSet::Intern({});
+			property.Writable = false;
+			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+				const std::optional<MeshPoint> point = EvaluateTracked(store, instance);
+				*static_cast<Value *>(out) = point ? Field(*point) : Value{};
+				return true;
+			};
+			return property;
+		}
+
+		Vector3 PositionOf(const MeshPoint &p) { return p.Position; }
+		Vector3 NormalOf(const MeshPoint &p) { return p.Normal; }
+		CFrame FrameOf(const MeshPoint &p) { return p.Frame(); }
+		Vector2 UVOf(const MeshPoint &p) { return p.UV; }
+		Color3 ColorOf(const MeshPoint &p) { return p.Color; }
+		float TransparencyOf(const MeshPoint &p) { return p.Transparency; }
+		float RoughnessOf(const MeshPoint &p) { return p.Roughness; }
+		float MetalnessOf(const MeshPoint &p) { return p.Metalness; }
+
+		template <class Row> ecs::PropertyDescriptor ValidProperty() {
+			ecs::PropertyDescriptor property;
+			property.Name = core::Name("Valid");
+			property.Type = ecs::PropertyType::Bool;
+			property.Size = sizeof(bool);
+			property.Kind = ecs::PropertyKind::Computed;
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Row>(), ecs::Components::Of<ecs::Hierarchy>()});
+			property.Writes = &ecs::ComponentSet::Intern({});
+			property.Writable = false;
+			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+				*static_cast<bool *>(out) = EvaluateTracked(store, instance).has_value();
+				return true;
+			};
+			return property;
+		}
+
+		template <class Row> void DeclarePointProperties(ecs::ClassId owner) {
+			using T = ecs::PropertyType;
+			ecs::Classes::Computed(owner, Tracked<Vector3, T::Vector3, PositionOf, Row>("Position"));
+			ecs::Classes::Computed(owner, Tracked<Vector3, T::Vector3, NormalOf, Row>("Normal"));
+			ecs::Classes::Computed(owner, Tracked<CFrame, T::CFrame, FrameOf, Row>("Frame"));
+			ecs::Classes::Computed(owner, Tracked<Vector2, T::Vector2, UVOf, Row>("UV"));
+			ecs::Classes::Computed(owner, Tracked<Color3, T::Color3, ColorOf, Row>("Color"));
+			ecs::Classes::Computed(owner, Tracked<float, T::Float, TransparencyOf, Row>("Transparency"));
+			ecs::Classes::Computed(owner, Tracked<float, T::Float, RoughnessOf, Row>("Roughness"));
+			ecs::Classes::Computed(owner, Tracked<float, T::Float, MetalnessOf, Row>("Metalness"));
+			ecs::Classes::Computed(owner, ValidProperty<Row>());
+		}
+
+		ecs::PropertyDescriptor MeshAliveProperty() {
+			ecs::PropertyDescriptor property;
+			property.Name = core::Name("MeshAlive");
+			property.Type = ecs::PropertyType::Bool;
+			property.Size = sizeof(bool);
+			property.Kind = ecs::PropertyKind::Computed;
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<MeshTracker>()});
+			property.Writes = &ecs::ComponentSet::Intern({});
+			property.Writable = false;
+			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+				const MeshTracker *tracker = store.Get<MeshTracker>(instance);
+				*static_cast<bool *>(out) = tracker != nullptr && MeshAlive(store, tracker->Mesh);
+				return true;
+			};
+			return property;
+		}
+
+		template <uint32_t (*Count)(const ecs::Store &, ecs::Entity)> ecs::PropertyDescriptor CountProperty(const char *name) {
+			ecs::PropertyDescriptor property;
+			property.Name = core::Name(name);
+			property.Type = ecs::PropertyType::Int32;
+			property.Size = sizeof(int32_t);
+			property.Kind = ecs::PropertyKind::Computed;
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<MeshTracker>()});
+			property.Writes = &ecs::ComponentSet::Intern({});
+			property.Writable = false;
+			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+				const MeshTracker *tracker = store.Get<MeshTracker>(instance);
+				*static_cast<int32_t *>(out) = tracker ? int32_t(Count(store, tracker->Mesh)) : 0;
+				return true;
+			};
+			return property;
+		}
+	}
+
+	void RegisterMeshTrackerClasses(ecs::ClassId instance) {
+		const ecs::ClassId tracker =
+			ecs::Classes::Register("MeshTracker", instance, std::array{ecs::Components::Of<MeshTracker>()});
+		ecs::Classes::Property<&MeshTracker::Mesh>(tracker, "Mesh");
+		ecs::Classes::Property<&MeshTracker::TrackNormals>(tracker, "TrackNormals");
+		ecs::Classes::Property<&MeshTracker::TrackColors>(tracker, "TrackColors");
+		ecs::Classes::Computed(tracker, MeshAliveProperty());
+		ecs::Classes::Computed(tracker, CountProperty<MeshVertexCount>("VertexCount"));
+		ecs::Classes::Computed(tracker, CountProperty<MeshTriangleCount>("TriangleCount"));
+		TagDeclaredProperties(tracker, core::Name("Geometry"));
+
+		const ecs::ClassId vertex =
+			ecs::Classes::Register("TrackedVertex", instance, std::array{ecs::Components::Of<TrackedVertex>()});
+		ecs::Classes::Property<&TrackedVertex::Vertex>(vertex, "Vertex");
+		DeclarePointProperties<TrackedVertex>(vertex);
+		TagDeclaredProperties(vertex, core::Name("Geometry"));
+
+		const ecs::ClassId triangle =
+			ecs::Classes::Register("TrackedTriangle", instance, std::array{ecs::Components::Of<TrackedTriangle>()});
+		ecs::Classes::Property<&TrackedTriangle::Triangle>(triangle, "Triangle");
+		ecs::Classes::Property<&TrackedTriangle::Weights>(triangle, "Weights");
+		ecs::Classes::Property<&TrackedTriangle::NormalOffset>(triangle, "NormalOffset");
+		DeclarePointProperties<TrackedTriangle>(triangle);
+		TagDeclaredProperties(triangle, core::Name("Geometry"));
+	}
+}

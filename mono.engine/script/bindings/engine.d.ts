@@ -1642,6 +1642,10 @@ declare interface Instance {
 	GetParticle(column: number, row: number): Vector3 | undefined;
 	PushParticle(column: number, row: number, velocity: Vector3): boolean;
 	PlaceParticle(column: number, row: number, position: Vector3): boolean;
+	TrackVertex(vertex: number): Instance;
+	TrackTriangle(triangle: number, weights?: Vector3, normalOffset?: number): Instance;
+	TrackClosest(point: Vector3): Instance | undefined;
+	RaycastMesh(origin: Vector3, direction: Vector3, limit?: number): { Triangle: number; A: number; B: number; C: number; Distance: number; Position: Vector3; Normal: Vector3; U: number; V: number; Color: Color3 } | undefined;
 	Resize(width: number, height: number): boolean;
 	DrawRectangle(position: Vector2, size: Vector2, colour: Color3, transparency?: number): boolean;
 	DrawLine(from: Vector2, to: Vector2, colour: Color3, transparency?: number): boolean;
@@ -2407,6 +2411,43 @@ declare interface ClothAnchor extends Instance {
 	Row: unknown;
 	Strength: number;
 	Target: Instance;
+}
+
+declare interface MeshTracker extends Instance {
+	Mesh: Instance;
+	readonly MeshAlive: boolean;
+	TrackColors: boolean;
+	TrackNormals: boolean;
+	readonly TriangleCount: number;
+	readonly VertexCount: number;
+}
+
+declare interface TrackedVertex extends Instance {
+	readonly Color: Color3;
+	readonly Frame: CFrame;
+	readonly Metalness: number;
+	readonly Normal: Vector3;
+	readonly Position: Vector3;
+	readonly Roughness: number;
+	readonly Transparency: number;
+	readonly UV: Vector2;
+	readonly Valid: boolean;
+	Vertex: number;
+}
+
+declare interface TrackedTriangle extends Instance {
+	readonly Color: Color3;
+	readonly Frame: CFrame;
+	readonly Metalness: number;
+	readonly Normal: Vector3;
+	NormalOffset: number;
+	readonly Position: Vector3;
+	readonly Roughness: number;
+	readonly Transparency: number;
+	Triangle: number;
+	readonly UV: Vector2;
+	readonly Valid: boolean;
+	Weights: Vector3;
 }
 
 declare interface ShaderScript extends Instance {
@@ -4429,6 +4470,9 @@ declare const Instance: {
 		(className: "ClothLattice", parent?: Instance): ClothLattice;
 		(className: "ClothSeam", parent?: Instance): ClothSeam;
 		(className: "ClothAnchor", parent?: Instance): ClothAnchor;
+		(className: "MeshTracker", parent?: Instance): MeshTracker;
+		(className: "TrackedVertex", parent?: Instance): TrackedVertex;
+		(className: "TrackedTriangle", parent?: Instance): TrackedTriangle;
 		(className: "ShaderScript", parent?: Instance): ShaderScript;
 		(className: "ShaderModule", parent?: Instance): ShaderModule;
 		(className: "MaterialLayer", parent?: Instance): MaterialLayer;

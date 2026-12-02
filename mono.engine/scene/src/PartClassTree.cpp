@@ -907,6 +907,8 @@ namespace engine::scene {
 
 			// Cloth groups, lattices, seams and anchors. Appended to keep existing class ids.
 			RegisterClothClasses(instance);
+			// Mesh trackers and tracked points. Appended to keep existing class ids.
+			RegisterMeshTrackerClasses(instance);
 
 			return part;
 		}
