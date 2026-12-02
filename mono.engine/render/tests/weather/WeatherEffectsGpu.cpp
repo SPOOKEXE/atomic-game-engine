@@ -134,9 +134,14 @@ TEST_CASE("authoritative weather lightning renders distinct branches and expires
 	controls.TurbulenceMetresPerSecond = 0;
 	controls.ShearMetresPerSecond = 0;
 	store.Set(provider, controls);
-	store.SetResource(weather::WeatherGroundQuery{[](const ecs::Store &, core::Vector3, float) {
-		return std::optional(0.0f);
-	}});
+	store.SetResource(
+		weather::WeatherGroundQuery{[](const ecs::Store &,
+									   std::span<const weather::WeatherGroundProbe>,
+									   std::span<std::optional<float>> heights) {
+			for (std::optional<float> &height : heights)
+				height = 0.0f;
+		}}
+	);
 	store.AdvanceTick(1.0f);
 	weather::UpdateWeatherClocks(store);
 	weather::UpdateWeatherRuntime(store);
