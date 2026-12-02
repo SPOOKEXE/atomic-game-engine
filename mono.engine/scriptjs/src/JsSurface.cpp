@@ -1539,6 +1539,22 @@ namespace engine::script {
 				break;
 			}
 
+			case gui::EventKind::NodeInsertRequested: {
+				// The Luau pump's five: node position, pointer, then the port or null.
+				JSValue arguments[5]{
+					JS_NewFloat64(context, event.Local.X),
+					JS_NewFloat64(context, event.Local.Y),
+					JS_NewFloat64(context, event.Position.X),
+					JS_NewFloat64(context, event.Position.Y),
+					event.Port != ecs::NULL_ENTITY && InstanceAlive(*bound.World, event.Port)
+						? MakeJsInstance(context, event.Port)
+						: JS_NULL,
+				};
+				note(FireJsSignal(context, SignalKind::GuiNodeInsertRequested, event.Instance, 5, arguments));
+				JS_FreeValue(context, arguments[4]);
+				break;
+			}
+
 			case gui::EventKind::FocusReleased: {
 				// The Luau pump's `enterPressed`, off the event for the reason
 				// `SignalKind::GuiFocusLost` gives.
@@ -1578,22 +1594,6 @@ namespace engine::script {
 			}
 
 			JS_FreeValue(context, result);
-			case gui::EventKind::NodeInsertRequested: {
-				// The Luau pump's five: node position, pointer, then the port or null.
-				JSValue arguments[5]{
-					JS_NewFloat64(context, event.Local.X),
-					JS_NewFloat64(context, event.Local.Y),
-					JS_NewFloat64(context, event.Position.X),
-					JS_NewFloat64(context, event.Position.Y),
-					event.Port != ecs::NULL_ENTITY && InstanceAlive(*bound.World, event.Port)
-						? MakeJsInstance(context, event.Port)
-						: JS_NULL,
-				};
-				note(FireJsSignal(context, SignalKind::GuiNodeInsertRequested, event.Instance, 5, arguments));
-				JS_FreeValue(context, arguments[4]);
-				break;
-			}
-
 			JS_FreeValue(context, argument);
 			Release(context, reference);
 		};
@@ -1712,6 +1712,10 @@ namespace engine::script {
 			JS_CGETSET_DEF("DragStart", InstanceTreeSignal<SignalKind::GuiDragBegan>, nullptr),
 			JS_CGETSET_DEF("DragContinue", InstanceTreeSignal<SignalKind::GuiDragContinue>, nullptr),
 			JS_CGETSET_DEF("DragEnd", InstanceTreeSignal<SignalKind::GuiDragEnded>, nullptr),
+			// A `NodeCanvas`'s request for an insert menu, inert anywhere else.
+			JS_CGETSET_DEF(
+				"InsertRequested", InstanceTreeSignal<SignalKind::GuiNodeInsertRequested>, nullptr
+			),
 
 			// A `TextBox`'s pair. On every instance and inert anywhere else, for
 			// the reason the six above are - `LuauInstances.cpp` says the same
@@ -1751,10 +1755,6 @@ namespace engine::script {
 		JsContext &bound = JsOf(context);
 		JSValue global = JS_GetGlobalObject(context);
 
-			// A `NodeCanvas`'s request for an insert menu, inert anywhere else.
-			JS_CGETSET_DEF(
-				"InsertRequested", InstanceTreeSignal<SignalKind::GuiNodeInsertRequested>, nullptr
-			),
 		// The two enums this vocabulary needs. Shared with the Luau surface and
 		// with the bindings generator rather than listed again here: process-wide
 		// registration takes a second declaration as agreement, which is what
@@ -1803,6 +1803,7 @@ namespace engine::script {
 
 		InstallJsDatatypes(context, global);
 		InstallJsMeshKernels(context, global);
+		InstallJsGeometry(context, global);
 
 		// **Before the services, because one of them produces it.** A bound
 		// action's handler is handed an `InputObject`, and a class registered
@@ -1839,4 +1840,3 @@ namespace engine::script {
 		JS_FreeValue(context, global);
 	}
 }
-		InstallJsGeometry(context, global);

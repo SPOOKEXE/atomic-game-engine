@@ -1912,6 +1912,7 @@ export type NodeGraphView = {
 	Parent: Instance?,
 	Paint: ((commands: { NodeGraphDrawCommand }, graph: NodeGraphGraph) -> ())?,
 	Size: Vector2?,
+	read Canvas: NodeCanvas?,
 	SetTheme: (self: NodeGraphView, options: { [string]: any }) -> (),
 	GetDrawCommands: (self: NodeGraphView, size: Vector2?) -> { NodeGraphDrawCommand },
 	Refresh: (self: NodeGraphView) -> (),
@@ -1942,7 +1943,6 @@ declare extern type NodeGraphService with
 	function AddNode(self, graph: NodeGraphHandle, def: string, params: any?, x: number?, y: number?, id: string?): string
 	function RemoveNode(self, graph: NodeGraphHandle, node: string): boolean
 	function Link(self, graph: NodeGraphHandle, from: string, fromPort: string, to: string, toPort: string): ()
-	read Canvas: NodeCanvas?,
 	function Unlink(self, graph: NodeGraphHandle, from: string, fromPort: string, to: string, toPort: string): boolean
 	function SetParam(self, graph: NodeGraphHandle, node: string, name: string, value: any): ()
 	function MoveNode(self, graph: NodeGraphHandle, node: string, x: number, y: number): ()
@@ -1969,6 +1969,8 @@ declare extern type NodeGraphService with
 	function RenderView(self, view: NodeGraphHandle, canvas: Instance): NodeCanvas?
 	function SyncView(self, view: NodeGraphHandle): ()
 	function ResetView(self, view: NodeGraphHandle): ()
+	function InsertMatches(self, view: NodeGraphHandle, filter: string?, port: Instance?): { { Id: string, Label: string } }
+	function LinkInserted(self, view: NodeGraphHandle, node: string, port: Instance?): boolean
 	function Destroy(self, handle: NodeGraphHandle): ()
 	function ObjectCount(self): number
 	function ThemeNames(self): { string }
@@ -1999,8 +2001,6 @@ export type ProceduralRegion = { X: number, Z: number, Cells: number }
 export type ProceduralSourceKey = { Kind: "Village" | "Entrance", Name: string }
 export type ProceduralSource = {
 	Kind: "Village" | "Entrance",
-	function InsertMatches(self, view: NodeGraphHandle, filter: string?, port: Instance?): { { Id: string, Label: string } }
-	function LinkInserted(self, view: NodeGraphHandle, node: string, port: Instance?): boolean
 	Name: string,
 	X: number,
 	Z: number,
@@ -3309,6 +3309,7 @@ declare task: {
 					   "NodeCanvasLink\n";
 				out << "\tfunction Disconnect(self, input: NodeCanvasPort): boolean\n";
 				out << "\tfunction RefreshGroups(self): number\n";
+				out << "\tInsertRequested: NodeInsertSignal\n";
 			}
 			if (name == "GuiButton") {
 				// This is narrower than the shared method table on purpose. The
@@ -3339,7 +3340,6 @@ declare task: {
 			if (name == "TextBox") {
 				out << "\tfunction VirtualFocus(self): ()\n";
 				out << "\tfunction VirtualUnfocus(self): ()\n";
-				out << "\tInsertRequested: NodeInsertSignal\n";
 				out << "\tfunction VirtualText(self, text: string): ()\n";
 				out << "\tfunction VirtualSubmit(self): ()\n";
 			}
@@ -4024,6 +4024,13 @@ declare interface FocusLostSignal {
 	Equals(other: FocusLostSignal): boolean;
 }
 
+// `nodeCanvas.InsertRequested`. See the Luau half for the arguments.
+declare interface NodeInsertSignal {
+	Connect(handler: (x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort | undefined) => void): RBXScriptConnection;
+	Once(handler: (x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort | undefined) => void): RBXScriptConnection;
+	Equals(other: NodeInsertSignal): boolean;
+}
+
 // --- queries ---------------------------------------------------------------
 
 declare interface RaycastParams {
@@ -4053,13 +4060,6 @@ declare interface RaycastResult {
 }
 
 )TS";
-
-// `nodeCanvas.InsertRequested`. See the Luau half for the arguments.
-declare interface NodeInsertSignal {
-	Connect(handler: (x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort | undefined) => void): RBXScriptConnection;
-	Once(handler: (x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort | undefined) => void): RBXScriptConnection;
-	Equals(other: NodeInsertSignal): boolean;
-}
 
 	// The rest of the datatype vocabulary.
 	//
@@ -4766,6 +4766,7 @@ declare class NodeGraphView {
 	Parent: Instance | undefined;
 	Paint: ((commands: any[], graph: NodeGraphGraph) => void) | undefined;
 	Size: { X: number; Y: number } | undefined;
+	readonly Canvas: NodeCanvas | undefined;
 	SetTheme(options: Record<string, any>): void;
 	GetDrawCommands(size?: { X: number; Y: number }): any[];
 	Refresh(): void;
@@ -4813,6 +4814,8 @@ declare interface NodeGraphService {
 	RenderView(view: NodeGraphHandle, canvas: Instance): NodeCanvas | undefined;
 	SyncView(view: NodeGraphHandle): void;
 	ResetView(view: NodeGraphHandle): void;
+	InsertMatches(view: NodeGraphHandle, filter?: string, port?: Instance): { Id: string; Label: string }[];
+	LinkInserted(view: NodeGraphHandle, node: string, port?: Instance): boolean;
 	Destroy(handle: NodeGraphHandle): void;
 	ObjectCount(): number;
 	ThemeNames(): string[];
@@ -4845,7 +4848,6 @@ interface ProceduralSourceKey { Kind: "Village" | "Entrance"; Name: string; }
 interface ProceduralSource extends ProceduralSourceKey {
 	X: number;
 	Z: number;
-	readonly Canvas: NodeCanvas | undefined;
 	TargetVillage?: string;
 }
 interface ProceduralParameter { Node: string; Name: string; Value: number; }
@@ -4893,8 +4895,6 @@ declare interface ProceduralService {
 	Progress(ticket: ProceduralTicket): ProceduralProgress;
 	Cancel(ticket: ProceduralTicket): boolean;
 	Publish(tickets: ProceduralTicket[]): boolean;
-	InsertMatches(view: NodeGraphHandle, filter?: string, port?: Instance): { Id: string; Label: string }[];
-	LinkInserted(view: NodeGraphHandle, node: string, port?: Instance): boolean;
 	Release(ticket: ProceduralTicket): boolean;
 }
 
@@ -5730,6 +5730,7 @@ declare const task: {
 				out << "\tConnect(output: NodeCanvasPort, input: NodeCanvasPort): NodeCanvasLink;\n";
 				out << "\tDisconnect(input: NodeCanvasPort): boolean;\n";
 				out << "\tRefreshGroups(): number;\n";
+				out << "\treadonly InsertRequested: NodeInsertSignal;\n";
 			}
 			if (name == "GuiButton") {
 				// This is narrower than the shared method table on purpose. The
@@ -5809,7 +5810,6 @@ declare const task: {
 					   "string, allowBinding?: boolean): PluginAction;\n";
 				out << "\tCreatePluginMenu(id: string, title?: string, icon?: string): PluginMenu;\n";
 				out << "\tCreateDockWidgetPluginGui(pluginGuiId: string, info: DockWidgetPluginGuiInfo): "
-				out << "\treadonly InsertRequested: NodeInsertSignal;\n";
 					   "DockWidgetPluginGui;\n";
 				out << "\tCreateDockWidgetPluginGuiAsync(pluginGuiId: string, info: "
 					   "DockWidgetPluginGuiInfo): "

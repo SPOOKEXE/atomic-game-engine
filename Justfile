@@ -3180,6 +3180,15 @@ gui-pointer-bench samples="101" memory="0":
     cmake --build "$pointer_build" --target bench_client --parallel 2
     VK_DRIVER_FILES=/dev/null VK_ICD_FILENAMES=/dev/null VK_LOADER_DRIVERS_DISABLE='*' VK_LOADER_LAYERS_DISABLE='~all~' MONO_GUI_POINTER_MEMORY={{memory}} MONO_BENCH_LATENCY=1 "$pointer_build/bench/bench_client" --suite client.bench.gui-pointer --samples {{samples}} --warmup-samples 8
 
+# A 1,000-node, 2,000-wire NodeCanvas: idle, pan, hover, press, drag and wire
+# pull frames, with real fonts. No GPU. Output stays on the terminal.
+[group('bench-ui')]
+[doc("Measure a large NodeCanvas's idle, pan, drag and wire frames.")]
+node-canvas-bench samples="7":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_gui
+    ./.cache/build/bench/bench/bench_gui --suite engine.gui.bench.nodecanvas --samples {{samples}}
+
 # Measure ordinary GUI copy refresh with a real 1080p EditableImage payload.
 # Heap counters cover C++ allocations; reports remain on the terminal.
 [group('bench-ui')]
@@ -3195,15 +3204,6 @@ playergui-projection-bench samples="5":
 viewport-queries-bench trials="101" warmups="3" build_preset="bench" memory="0":
     #!/usr/bin/env bash
     set -euo pipefail
-# A 1,000-node, 2,000-wire NodeCanvas: idle, pan, hover, press, drag and wire
-# pull frames, with real fonts. No GPU. Output stays on the terminal.
-[group('bench-ui')]
-[doc("Measure a large NodeCanvas's idle, pan, drag and wire frames.")]
-node-canvas-bench samples="7":
-    cmake --preset bench > /dev/null
-    cmake --build --preset bench --target bench_gui
-    ./.cache/build/bench/bench/bench_gui --suite engine.gui.bench.nodecanvas --samples {{samples}}
-
     case "{{memory}}" in
         0) caller_heap=OFF ;;
         1) caller_heap=ON ;;

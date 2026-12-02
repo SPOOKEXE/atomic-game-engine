@@ -2779,6 +2779,11 @@ namespace studio {
 		request.Hovered = GuiRouters[index].Hovered();
 		request.Pressed = GuiRouters[index].Pressed();
 		request.Wire = GuiRouters[index].NodeWire();
+		request.Drag = GuiRouters[index].NodeDrag();
+		{
+			const auto selection = GuiRouters[index].NodeSelection();
+			request.NodeSelection.assign(selection.begin(), selection.end());
+		}
 		if (preview.State != GuiPreviewState::None && SelectionWorld == shown && Selection.size() == 1) {
 			const Entity selectedGui = Selection.front();
 			if (preview.State == GuiPreviewState::Hovered) {
@@ -2800,17 +2805,16 @@ namespace studio {
 		// selected, which the same click does before this runs.
 		const bool selected = FocusedIsViewport && FocusedViewport == index;
 		pointer.Down = selected && ImGui::IsMouseDown(ImGuiMouseButton_Left);
+		pointer.SecondaryDown = selected && ImGui::IsMouseDown(ImGuiMouseButton_Right);
+		pointer.Shift = ImGui::GetIO().KeyShift;
+		pointer.Control = ImGui::GetIO().KeyCtrl;
+		pointer.Alt = ImGui::GetIO().KeyAlt;
 		pointer.ScreenOnly = true;
 
 		// **imgui owns the mouse whenever it is over its own chrome**, so a
 		// panel docked over the viewport takes the pointer from the game's UI.
 		// `IsWindowHovered` is also false while any item is active, and the
 		// item active through a click here is this panel's own `##surface`, so
-		request.Drag = GuiRouters[index].NodeDrag();
-		{
-			const auto selection = GuiRouters[index].NodeSelection();
-			request.NodeSelection.assign(selection.begin(), selection.end());
-		}
 		// this panel's drag (`driving`) is the one blocked item seen through.
 		const bool driving = viewport != nullptr ? viewport->Active : ViewportActive;
 		const bool previewControlsCapture =
@@ -2832,10 +2836,6 @@ namespace studio {
 			}
 			if (const auto *local = store.Resource<engine::scene::LocalPlayer>(); local != nullptr) {
 				request.Viewer = local->Instance;
-		pointer.SecondaryDown = selected && ImGui::IsMouseDown(ImGuiMouseButton_Right);
-		pointer.Shift = ImGui::GetIO().KeyShift;
-		pointer.Control = ImGui::GetIO().KeyCtrl;
-		pointer.Alt = ImGui::GetIO().KeyAlt;
 			}
 
 			// **Per panel, because a panel is a canvas with its own camera.**
