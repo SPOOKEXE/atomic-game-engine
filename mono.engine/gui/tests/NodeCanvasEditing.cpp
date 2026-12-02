@@ -526,3 +526,43 @@ TEST_CASE("a group draws its title", "[gui][nodecanvas][editing]") {
 			  return command.Kind == DrawKind::Text && command.Source == group && command.Text == "Inputs";
 		  }) == 1);
 }
+
+namespace {
+	// The node copies editors hold for undo and the clipboard, which live under
+	// client-local roots named for their editor.
+	size_t Backups(Scene &scene) {
+		size_t count = 0;
+		scene.Data.EachRoot([&](Entity root) {
+			if (scene.Data.InstanceNameOf(root).Text().starts_with("NodeCanvasEditor:")) {
+				scene.Data.EachChild(root, [&](Entity) { count++; });
+			}
+		});
+		return count;
+	}
+}
+
+TEST_CASE("undo copies are bounded and released with their canvas or their router", "[gui][nodecanvas][editing]") {
+	Scene scene;
+	scene.Click(100.0f, 95.0f);
+	// Each duplicate keeps a copy to redo it with; the oldest edits go past the budget.
+	for (int step = 0; step < 300; step++) {
+		scene.Command(NodeCanvasAction::Duplicate);
+	}
+	CHECK(Backups(scene) > 0);
+	CHECK(Backups(scene) <= 256);
+
+	// A router that goes away leaves its copies for the next one to release.
+	scene.Route = Router{};
+	scene.Send(500.0f, 300.0f, false);
+	scene.Send(500.0f, 300.0f, true);
+	scene.Send(500.0f, 300.0f, false);
+	CHECK(Backups(scene) == 0);
+
+	// A canvas that is destroyed takes its history with it.
+	scene.Click(100.0f, 95.0f);
+	scene.Command(NodeCanvasAction::Delete);
+	REQUIRE(Backups(scene) == 1);
+	scene.Data.DestroyInstance(scene.Canvas);
+	scene.Send(500.0f, 300.0f, false);
+	CHECK(Backups(scene) == 0);
+}

@@ -7,8 +7,10 @@
 #include <engine/gui/Registration.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <limits>
+#include <mutex>
 #include <string>
 #include <unordered_set>
 
@@ -19,8 +21,25 @@ namespace engine::gui::detail {
 		using core::Vector2;
 		using ecs::Entity;
 
-		// How many edits a canvas can undo.
+		// How many edits a canvas can undo, and how many node copies its
+		// history may hold for them; the oldest edits go first past either.
 		constexpr size_t HISTORY = 100;
+		constexpr size_t MAXIMUM_BACKUPS = 256;
+		// The name a backup holder carries, followed by its editor's token.
+		constexpr std::string_view HOLDER = "NodeCanvasEditor:";
+
+		// Editors that exist, so a store's backups can be told from ones an
+		// editor left behind. The generation moves when one goes away.
+		std::mutex &RegistryLock() {
+			static std::mutex lock;
+			return lock;
+		}
+		std::unordered_set<uint64_t> &LiveEditors() {
+			static std::unordered_set<uint64_t> live;
+			return live;
+		}
+		std::atomic<uint64_t> NextToken{1};
+		std::atomic<uint64_t> DeadGeneration{0};
 		// How far Duplicate and a blind Paste shift the copies, in node coordinates.
 		constexpr float COPY_OFFSET = 24.0f;
 		// Room left around the nodes Frame fits, in screen pixels.
@@ -34,15 +53,6 @@ namespace engine::gui::detail {
 
 		bool Local(const ecs::Store &store, Entity canvas) {
 			return ecs::IsClientLocalInstance(store, canvas);
-		}
-
-		// A detached copy nothing replicates, which an undo or a paste clones from.
-		Entity Backup(ecs::Store &store, Entity node) {
-			const Entity copy = store.ClonePredictedInstance(node);
-			if (copy != ecs::NULL_ENTITY) {
-				store.Set(copy, ecs::ClientLocal{});
-			}
-			return copy;
 		}
 
 		// A copy of `source` for `canvas`, local exactly when the canvas is.
@@ -112,6 +122,65 @@ namespace engine::gui::detail {
 		}
 	}
 
+	// --- lifetime ------------------------------------------------------------------------------
+
+	NodeCanvasEditor::NodeCanvasEditor() : Token(NextToken++) {
+		const std::lock_guard lock(RegistryLock());
+		LiveEditors().insert(Token);
+	}
+
+	NodeCanvasEditor::~NodeCanvasEditor() {
+		const std::lock_guard lock(RegistryLock());
+		LiveEditors().erase(Token);
+		DeadGeneration++;
+	}
+
+	// A copy nothing replicates or draws, which an undo or a paste clones
+	// from. It sits under a client-local root named for this editor, so the
+	// copies are released as one when the editor goes.
+	Entity NodeCanvasEditor::Backup(ecs::Store &store, Entity node) {
+		Entity &holder = Holders[store.Identity()];
+		if (!store.Alive(holder)) {
+			RegisterGuiClasses();
+			const ecs::ClassId folder = ecs::Classes::Find(Name("Folder"));
+			holder = store.CreatePredictedInstance(
+				folder.IsValid() ? folder : ecs::Classes::Find(Name("Instance")),
+				std::string(HOLDER) + std::to_string(Token)
+			);
+			if (holder == ecs::NULL_ENTITY) {
+				return ecs::NULL_ENTITY;
+			}
+			store.Set(holder, ecs::ClientLocal{});
+			store.Set(holder, ecs::NotArchivable{});
+		}
+		const Entity copy = store.ClonePredictedInstance(node);
+		if (copy != ecs::NULL_ENTITY) {
+			store.Set(copy, ecs::ClientLocal{});
+			store.SetParent(copy, holder);
+		}
+		return copy;
+	}
+
+	void NodeCanvasEditor::Bound(ecs::Store &store, Session &session) {
+		const auto held = [](const Record &record) {
+			return static_cast<size_t>(std::count_if(record.Nodes.begin(), record.Nodes.end(), [](const Change &change) {
+				return change.Backup != ecs::NULL_ENTITY;
+			}));
+		};
+		size_t total = 0;
+		for (const Record &record : session.Undo) {
+			total += held(record);
+		}
+		for (const Record &record : session.Redo) {
+			total += held(record);
+		}
+		while (!session.Undo.empty() && (session.Undo.size() > HISTORY || total > MAXIMUM_BACKUPS)) {
+			total -= held(session.Undo.front());
+			Forget(store, session.Undo.front());
+			session.Undo.pop_front();
+		}
+	}
+
 	// --- sessions ------------------------------------------------------------------------------
 
 	NodeCanvasEditor::Session *NodeCanvasEditor::Find(Entity canvas) {
@@ -148,8 +217,50 @@ namespace engine::gui::detail {
 		Flatten();
 	}
 
-	void NodeCanvasEditor::Prune(const ecs::Store &store) {
+	void NodeCanvasEditor::Prune(ecs::Store &store) {
+		// Backups an editor left in this store when it went away. Only looked
+		// for when an editor has gone since this one last looked here.
+		const uint64_t generation = DeadGeneration.load();
+		if (auto [swept, fresh] = Swept.try_emplace(store.Identity(), generation); fresh || swept->second != generation) {
+			swept->second = generation;
+			std::vector<Entity> orphans;
+			{
+				const std::lock_guard lock(RegistryLock());
+				store.EachRoot([&](Entity root) {
+					const std::string_view name = store.InstanceNameOf(root).Text();
+					if (!name.starts_with(HOLDER)) {
+						return;
+					}
+					const uint64_t owner = std::strtoull(std::string(name.substr(HOLDER.size())).c_str(), nullptr, 10);
+					if (!LiveEditors().contains(owner)) {
+						orphans.push_back(root);
+					}
+				});
+			}
+			for (const Entity orphan : orphans) {
+				store.DestroyInstance(orphan);
+			}
+		}
+
+		// A canvas that was destroyed takes its history with it.
 		bool changed = false;
+		for (auto session = Sessions.begin(); session != Sessions.end();) {
+			if (store.Alive(session->Canvas)) {
+				++session;
+				continue;
+			}
+			for (Record &record : session->Undo) {
+				Forget(store, record);
+			}
+			for (Record &record : session->Redo) {
+				Forget(store, record);
+			}
+			if (Keyboard == session->Canvas) {
+				Keyboard = ecs::NULL_ENTITY;
+			}
+			changed = changed || !session->Selected.empty();
+			session = Sessions.erase(session);
+		}
 		for (Session &session : Sessions) {
 			const size_t before = session.Selected.size();
 			const bool alive = store.Alive(session.Canvas);
@@ -284,17 +395,14 @@ namespace engine::gui::detail {
 		record.SelectedBefore = std::move(selectedBefore);
 		record.SelectedAfter = SelectedIds(store, session);
 		for (Record &dropped : session.Redo) {
-			Forget(store, dropped, session);
+			Forget(store, dropped);
 		}
 		session.Redo.clear();
 		session.Undo.push_back(std::move(record));
-		while (session.Undo.size() > HISTORY) {
-			Forget(store, session.Undo.front(), session);
-			session.Undo.pop_front();
-		}
+		Bound(store, session);
 	}
 
-	void NodeCanvasEditor::Forget(ecs::Store &store, Record &record, const Session &) {
+	void NodeCanvasEditor::Forget(ecs::Store &store, Record &record) {
 		for (Change &change : record.Nodes) {
 			if (change.Backup != ecs::NULL_ENTITY && store.Alive(change.Backup)) {
 				store.DestroyInstance(change.Backup);

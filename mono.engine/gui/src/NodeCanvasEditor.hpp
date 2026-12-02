@@ -25,6 +25,14 @@ namespace engine::gui::detail {
 
 	class NodeCanvasEditor {
 	  public:
+		NodeCanvasEditor();
+		// Marks this editor's backups for release. They live in a store this
+		// object cannot reach once it is gone, so the next editor to touch that
+		// store destroys them (see `Prune`).
+		~NodeCanvasEditor();
+		NodeCanvasEditor(const NodeCanvasEditor &) = delete;
+		NodeCanvasEditor &operator=(const NodeCanvasEditor &) = delete;
+
 		// --- pointer ---------------------------------------------------------
 
 		// A press landed on `canvas` at logical `point`. The canvas takes the keyboard.
@@ -80,8 +88,10 @@ namespace engine::gui::detail {
 			return Flat;
 		}
 		void Select(const ecs::Store &store, ecs::Entity canvas, std::vector<ecs::Entity> nodes);
-		// Drops selected nodes that were destroyed or moved off their canvas.
-		void Prune(const ecs::Store &store);
+		// Drops selected nodes that were destroyed or moved off their canvas,
+		// releases the history of a canvas that was destroyed, and destroys the
+		// backups an editor that no longer exists left in this store.
+		void Prune(ecs::Store &store);
 
 	  private:
 		// A node's or group's place: what it is under and its rectangle.
@@ -142,7 +152,11 @@ namespace engine::gui::detail {
 			std::vector<core::Name> selectedBefore,
 			std::unordered_map<core::Name, ecs::Entity> removedBackups = {}
 		);
-		void Forget(ecs::Store &store, Record &record, const Session &session);
+		void Forget(ecs::Store &store, Record &record);
+		// A detached client-local copy of `node` under this editor's holder.
+		ecs::Entity Backup(ecs::Store &store, ecs::Entity node);
+		// Drops the oldest undo records until the backups fit their budget.
+		void Bound(ecs::Store &store, Session &session);
 		void Restore(ecs::Store &store, Session &session, const Record &record, bool forward);
 
 		void Delete(ecs::Store &store, Session &session);
@@ -161,6 +175,14 @@ namespace engine::gui::detail {
 		std::vector<Session> Sessions;
 		std::vector<ecs::Entity> Flat;
 		ecs::Entity Keyboard;
+
+		// This editor's name in the live-editor registry, and the root instance
+		// per store that its backups are parented under, so they are found and
+		// released together.
+		uint64_t Token = 0;
+		std::unordered_map<uint64_t, ecs::Entity> Holders;
+		// The registry generation this editor last swept each store at.
+		std::unordered_map<uint64_t, uint64_t> Swept;
 
 		// Detached client-local copies, their store and the canvas they came from.
 		std::vector<ecs::Entity> Clipboard;
