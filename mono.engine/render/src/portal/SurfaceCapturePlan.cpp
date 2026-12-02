@@ -52,6 +52,51 @@ namespace engine::render {
 		}
 	}
 
+	uint32_t MirrorCaptureExtent(uint32_t authored, uint32_t needed, uint32_t held) {
+		const uint32_t floor = std::max(needed, MIN_MIRROR_CAPTURE_EXTENT);
+		uint32_t extent = authored;
+		while (extent / 2 >= floor) {
+			extent /= 2;
+		}
+		if (held > extent && held <= authored && uint64_t(needed) * 4 > held) {
+			return held;
+		}
+		return extent;
+	}
+
+	uint32_t PaneScreenExtent(
+		const glm::mat4 &viewProjection,
+		const core::Vector3 &centre,
+		const core::Vector3 &first,
+		const core::Vector3 &second,
+		uint32_t width,
+		uint32_t height
+	) {
+		float least[2] = {std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
+		float most[2] = {-std::numeric_limits<float>::max(), -std::numeric_limits<float>::max()};
+		for (const float a : {-1.0f, 1.0f}) {
+			for (const float b : {-1.0f, 1.0f}) {
+				const core::Vector3 corner = centre + first * a + second * b;
+				const glm::vec4 clip = viewProjection * glm::vec4(corner.X, corner.Y, corner.Z, 1.0f);
+				if (!(clip.w > 1.0e-6f)) {
+					return UINT32_MAX;
+				}
+				for (int axis = 0; axis < 2; ++axis) {
+					const float ndc = clip[axis] / clip.w;
+					least[axis] = std::min(least[axis], ndc);
+					most[axis] = std::max(most[axis], ndc);
+				}
+			}
+		}
+		const float across = (most[0] - least[0]) * 0.5f * float(width);
+		const float down = (most[1] - least[1]) * 0.5f * float(height);
+		const float extent = std::ceil(std::max(across, down));
+		if (!std::isfinite(extent) || extent >= float(UINT32_MAX)) {
+			return UINT32_MAX;
+		}
+		return uint32_t(extent);
+	}
+
 	uint64_t SurfaceCaptureSignature(const SurfaceCaptureRequest &request) {
 		ENGINE_PROFILE_CAT("surface capture signature", core::ProfileCategory::Render);
 		uint64_t signature = 0;
@@ -62,6 +107,10 @@ namespace engine::render {
 		signature = scene::MixSignature(signature, request.Height);
 		signature = scene::MixSignature(signature, request.Depth);
 		signature = scene::MixSignature(signature, request.MirrorDepth);
+		signature = scene::MixSignature(signature, request.Held.size());
+		for (const uint32_t held : request.Held) {
+			signature = scene::MixSignature(signature, held);
+		}
 		signature = scene::MixSignature(signature, request.Mirrors.size());
 		for (const SurfaceView &mirror : request.Mirrors) {
 			signature = scene::MixSignature(signature, static_cast<uint16_t>(mirror.Index));
@@ -232,8 +281,24 @@ namespace engine::render {
 					entry.Matrices = scene::ResolveSurfaceCamera(
 						entry.Frame, scene::SurfaceProjection(reflected.Lens, entry.Frame)
 					);
+					// Sized to the pane's footprint on the image it appears in,
+					// with the authored size as the ceiling.
+					const uint32_t authored = std::max(mirror.Width, mirror.Height);
+					const uint32_t held =
+						parent == NO_SURFACE_CAPTURE && slot < request.Held.size() ? request.Held[slot] : 0;
+					const uint32_t extent = MirrorCaptureExtent(
+						authored,
+						PaneScreenExtent(
+							viewProjection, mirror.PaneCentre, mirror.PaneFirst, mirror.PaneSecond, width, height
+						),
+						held
+					);
 					entry.Width = mirror.Width;
 					entry.Height = mirror.Height;
+					if (extent < authored) {
+						entry.Width = std::max(1u, uint32_t(uint64_t(mirror.Width) * extent / authored));
+						entry.Height = std::max(1u, uint32_t(uint64_t(mirror.Height) * extent / authored));
+					}
 					if (entry.Width > width || entry.Height > height) {
 						if (uint64_t(entry.Width) * height > uint64_t(entry.Height) * width) {
 							entry.Height =

@@ -17,6 +17,9 @@ namespace engine::render {
 	inline constexpr uint16_t NO_SURFACE_CAPTURE = UINT16_MAX;
 	inline constexpr size_t MAX_SURFACE_CAPTURES = 512;
 
+	// The smallest side a mirror capture is shrunk to for its screen footprint.
+	inline constexpr uint32_t MIN_MIRROR_CAPTURE_EXTENT = 16;
+
 	struct SurfaceCaptureEntry {
 		core::CFrame Frame;
 		scene::CameraMatrices Matrices;
@@ -50,6 +53,10 @@ namespace engine::render {
 		uint32_t Depth = 0;
 		// Mirror captures along one path; the total path remains bounded by Depth.
 		uint32_t MirrorDepth = 32;
+		// The larger side of the texture each root slot holds now, indexed by
+		// slot; zero or a missing entry means none. A root mirror keeps a held
+		// size while it still covers more than a quarter of it on screen.
+		std::span<const uint32_t> Held;
 	};
 
 	struct CaptureBlendSlot {
@@ -67,6 +74,31 @@ namespace engine::render {
 		uint32_t count,
 		const core::Vector3 &eye,
 		std::vector<CaptureBlendSlot> &output
+	);
+
+	// The larger side of a mirror capture whose authored larger side is
+	// `authored`, when its pane spans `needed` pixels on its parent's image.
+	//
+	// A capture maps its whole pane onto its texture, so the texture needs no
+	// more texels than the pane covers pixels. The result is the authored size
+	// halved until one more halving would drop below `needed`, and never below
+	// MIN_MIRROR_CAPTURE_EXTENT: the authored size is a ceiling, and the steps are
+	// powers of two so a moving pane reallocates its targets rarely. A `held`
+	// size larger than that is kept until `needed` falls to a quarter of it, so a
+	// pane hovering at one step's edge does not reallocate every frame.
+	uint32_t MirrorCaptureExtent(uint32_t authored, uint32_t needed, uint32_t held);
+
+	// How many pixels the larger axis of a pane's projected bounding box spans
+	// on a `width` x `height` image seen through `viewProjection`. A pane with a
+	// corner at or behind the eye's plane returns UINT32_MAX, since its
+	// footprint has no bound.
+	uint32_t PaneScreenExtent(
+		const glm::mat4 &viewProjection,
+		const core::Vector3 &centre,
+		const core::Vector3 &first,
+		const core::Vector3 &second,
+		uint32_t width,
+		uint32_t height
 	);
 
 	// Failure clears the partial plan before any target can be allocated. The

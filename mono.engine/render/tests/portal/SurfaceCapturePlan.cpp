@@ -439,3 +439,75 @@ TEST_CASE(
 	CHECK(excluded.w > 0);
 	CHECK(excluded.z < 0);
 }
+
+TEST_CASE("mirror captures shrink to their screen footprint in power-of-two steps", "[render][surface-capture-plan]") {
+	using engine::render::MirrorCaptureExtent;
+	using engine::render::MIN_MIRROR_CAPTURE_EXTENT;
+	CHECK(MirrorCaptureExtent(512, 41, 0) == 64);
+	CHECK(MirrorCaptureExtent(512, 64, 0) == 64);
+	CHECK(MirrorCaptureExtent(512, 65, 0) == 128);
+	CHECK(MirrorCaptureExtent(512, 900, 0) == 512);
+	CHECK(MirrorCaptureExtent(512, UINT32_MAX, 0) == 512);
+	CHECK(MirrorCaptureExtent(512, 2, 0) == MIN_MIRROR_CAPTURE_EXTENT);
+	CHECK(MirrorCaptureExtent(8, 2, 0) == 8);
+
+	// A held size is kept until the footprint falls to a quarter of it, and a
+	// footprint above it grows at once.
+	CHECK(MirrorCaptureExtent(512, 60, 128) == 128);
+	CHECK(MirrorCaptureExtent(512, 33, 128) == 128);
+	CHECK(MirrorCaptureExtent(512, 32, 128) == 32);
+	CHECK(MirrorCaptureExtent(512, 129, 128) == 256);
+	CHECK(MirrorCaptureExtent(512, 60, 1024) == 64);
+}
+
+TEST_CASE("a root mirror capture follows the pane's projected size", "[render][surface-capture-plan]") {
+	MixedCaptures scene;
+	scene.Mirrors[0].Width = 512;
+	scene.Mirrors[0].Height = 256;
+	scene.Request.Portals = {};
+	scene.Request.Width = 1024;
+	scene.Request.Height = 512;
+	scene.Request.Depth = 1;
+	scene.Request.PixelBudget = UINT64_MAX;
+	SurfaceCapturePlan plan;
+
+	const auto captureAt = [&](float distance) {
+		scene.Mirrors[0].PaneCentre = {0, 0, -distance};
+		REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
+		REQUIRE(plan.Roots[0] != NO_SURFACE_CAPTURE);
+		const auto &entry = plan.Entries[plan.Roots[0]];
+		const uint32_t needed = PaneScreenExtent(
+			scene.Request.Projection * glm::inverse(scene.Request.Frame.ToMatrix()),
+			scene.Mirrors[0].PaneCentre,
+			scene.Mirrors[0].PaneFirst,
+			scene.Mirrors[0].PaneSecond,
+			scene.Request.Width,
+			scene.Request.Height
+		);
+		INFO("distance " << distance << " needs " << needed << " and got " << entry.Width << "x" << entry.Height);
+		// Never coarser than the screen, and the authored aspect is kept.
+		CHECK(std::max(entry.Width, entry.Height) >= std::min(needed, 512u));
+		CHECK(entry.Width == entry.Height * 2);
+		return entry.Width;
+	};
+
+	const uint32_t near = captureAt(3);
+	const uint32_t far = captureAt(60);
+	CHECK(near == 512);
+	CHECK(far < near);
+	CHECK(far >= MIN_MIRROR_CAPTURE_EXTENT);
+	CHECK(plan.Pixels == uint64_t(far) * (far / 2));
+
+	// A held larger texture survives a small step back.
+	std::array<uint32_t, engine::scene::MAX_SURFACES> held{};
+	held[0] = far * 2;
+	scene.Request.Held = held;
+	CHECK(captureAt(60) == far * 2);
+}
+
+TEST_CASE("a pane reaching behind the eye has an unbounded footprint", "[render][surface-capture-plan]") {
+	MixedCaptures scene;
+	const glm::mat4 viewProjection = scene.Request.Projection * glm::inverse(scene.Request.Frame.ToMatrix());
+	CHECK(PaneScreenExtent(viewProjection, {0, 0, -3}, {2, 0, 0}, {0, 2, 0}, 32, 16) == 11);
+	CHECK(PaneScreenExtent(viewProjection, {0, 0, 0}, {0, 0, 2}, {0, 2, 0}, 32, 16) == UINT32_MAX);
+}
