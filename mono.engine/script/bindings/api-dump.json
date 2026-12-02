@@ -2735,6 +2735,16 @@
 			]
 		},
 		{
+			"name": "GltfService",
+			"members": [
+				{"kind":"method","name":"Decode","parameters":[{"name":"glb","type":"buffer"},{"name":"scale","type":"number?"}],"returns":"{ [string]: any }"},
+				{"kind":"method","name":"Encode","parameters":[{"name":"scene","type":"{ [string]: any }"}],"returns":"buffer"},
+				{"kind":"method","name":"ReadAccessor","parameters":[{"name":"glb","type":"buffer"},{"name":"accessor","type":"number"}],"returns":"{number}"},
+				{"kind":"method","name":"ReadDocument","parameters":[{"name":"glb","type":"buffer"}],"returns":"{ Binary: buffer, Document: { [string]: any } }"}
+			],
+			"tags": ["Service"]
+		},
+		{
 			"name": "GuiSignal",
 			"tags": ["Signal"],
 			"members": [
@@ -4297,6 +4307,13 @@
 			"languages": ["luau","javascript"]
 		},
 		{
+			"name": "GltfService",
+			"type": "GltfService",
+			"capabilities": ["world"],
+			"availability": "always",
+			"languages": ["luau","javascript"]
+		},
+		{
 			"name": "HttpService",
 			"type": "HttpService",
 			"capabilities": ["world"],
@@ -4584,6 +4601,11 @@
 		{
 			"name": "Enum",
 			"kind": "enums"
+		},
+		{
+			"name": "GltfService",
+			"kind": "value",
+			"type": "GltfService"
 		},
 		{
 			"name": "HttpService",
@@ -5153,7 +5175,7 @@
 		{
 			"name": "DataModel",
 			"fields": [
-				{"name":"GetService","type":"<T>(self: DataModel, service: (\"ChangeHistoryService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"HttpService\" | \"Lighting\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"Workspace\") & T) -> index<Services, T>"},
+				{"name":"GetService","type":"<T>(self: DataModel, service: (\"ChangeHistoryService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"GltfService\" | \"HttpService\" | \"Lighting\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"Workspace\") & T) -> index<Services, T>"},
 				{"name":"JobId","type":"string"},
 				{"name":"Workspace","type":"Workspace"}
 			]
@@ -5572,6 +5594,7 @@
 				{"name":"DataSceneService","type":"DataSceneService"},
 				{"name":"DataStoreService","type":"DataStoreService"},
 				{"name":"Debris","type":"Debris"},
+				{"name":"GltfService","type":"GltfService"},
 				{"name":"HttpService","type":"HttpService"},
 				{"name":"Lighting","type":"Lighting"},
 				{"name":"MemoryStoreService","type":"MemoryStoreService"},

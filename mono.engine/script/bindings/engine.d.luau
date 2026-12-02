@@ -4176,6 +4176,24 @@ end
 -- whose runs have to replay. `GenerateGUID` is *deterministic* for that reason -
 -- read its note before using one as a name anything outside this world has to
 -- agree is unique.
+-- Binary glTF 2.0 (`.glb`) to and from a scene table. The scene's shape:
+--   Meshes = { { Name, Positions, Normals?, Uvs?, Joints?, Weights?, Indices?,
+--               Targets? = { { Name, Positions } }, Material? } }
+--   Skeleton? = { { Name, Parent, Rest: CFrame, World: CFrame } }
+--   Materials? = { { Name, BaseColor?, Normal?, BaseColorFactor?: Color3,
+--                    Roughness?, Metalness? } }
+--   Scale? (metres per unit, default 1), Extras? (any JSON value)
+-- Streams are flat number arrays; indices, parents and materials count from 0.
+-- `script/GltfCodec.hpp` has every rule. Malformed input raises.
+declare extern type GltfService with
+	function Encode(self, scene: { [string]: any }): buffer
+	-- The scene in Encode's shape, positions divided by scale (default 1).
+	function Decode(self, glb: buffer, scale: number?): { [string]: any }
+	function ReadDocument(self, glb: buffer): { Document: { [string]: any }, Binary: buffer }
+	-- One accessor's values, components in order.
+	function ReadAccessor(self, glb: buffer, accessor: number): { number }
+end
+
 declare extern type HttpService with
 	-- **The same rules `MessagingService` encodes by**, because it is the same
 	-- table walk: an array is a table keyed exactly 1 to `#t` and writes as a
@@ -4418,6 +4436,7 @@ declare DataSceneService: DataSceneService
 declare ContentService: ContentService
 declare CollectionService: CollectionService
 declare HttpService: HttpService
+declare GltfService: GltfService
 declare SoundService: SoundService
 declare PhysicsService: PhysicsService
 declare TweenService: TweenService
@@ -4668,6 +4687,7 @@ type Services = {
 	DataSceneService: DataSceneService,
 	CollectionService: CollectionService,
 	HttpService: HttpService,
+	GltfService: GltfService,
 	CrossWorldService: CrossWorldService,
 	ContextActionService: ContextActionServiceType,
 	SettingsService: SettingsServiceType,

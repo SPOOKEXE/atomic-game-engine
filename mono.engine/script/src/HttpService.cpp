@@ -84,6 +84,7 @@
 #include <engine/core/Chars.hpp>
 #include <engine/core/Random.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/script/Json.hpp>
 #include <engine/script/Codec.hpp>
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/ServiceSurface.hpp>
@@ -1036,5 +1037,25 @@ namespace engine::script {
 			return surface;
 		}();
 		return SURFACE;
+	}
+
+	const char *WriteJsonText(ScriptValue &value, std::string &out) {
+		return WriteJson(value, out);
+	}
+
+	bool ReadJsonText(std::string_view text, ScriptValue &out, std::string &failure) {
+		JsonReader reader{.Text = text};
+		ScriptValue value;
+		if (!reader.Read(value, 0)) {
+			failure = reader.Failure;
+			return false;
+		}
+		reader.SkipSpace();
+		if (!reader.Done()) {
+			failure = "there is text after the value";
+			return false;
+		}
+		out = std::move(value);
+		return true;
 	}
 }

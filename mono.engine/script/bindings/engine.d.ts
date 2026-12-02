@@ -3807,6 +3807,18 @@ declare interface CollectionService {
 // JSON, a GUID and a URL escape - and **no `RequestAsync`, `GetAsync` or
 // `PostAsync`**, which are absent on purpose rather than missing. See the Luau
 // half, which carries the whole argument.
+// Binary glTF 2.0 (`.glb`) to and from a scene object, in the shape the Luau
+// declaration gives. `script/GltfCodec.hpp` has every rule. Malformed input
+// throws.
+declare interface GltfService {
+	Encode(scene: Record<string, unknown>): ArrayBuffer;
+	// The scene in Encode's shape, positions divided by scale (default 1).
+	Decode(glb: ArrayBuffer | ArrayBufferView, scale?: number): Record<string, unknown>;
+	ReadDocument(glb: ArrayBuffer | ArrayBufferView): { Document: Record<string, unknown>; Binary: ArrayBuffer };
+	// One accessor's values, components in order.
+	ReadAccessor(glb: ArrayBuffer | ArrayBufferView, accessor: number): number[];
+}
+
 declare interface HttpService {
 	// The same rules `MessagingService` encodes by, because it is the same table
 	// walk. Keys are written in sorted order. Throws for a cycle, for nesting
@@ -3979,6 +3991,7 @@ declare const CrossWorldService: CrossWorldService;
 declare const ContentService: ContentService;
 declare const CollectionService: CollectionService;
 declare const HttpService: HttpService;
+declare const GltfService: GltfService;
 declare const ContextActionService: ContextActionService;
 declare const SettingsService: SettingsService;
 declare const UserInputService: UserInputService;
@@ -4216,6 +4229,7 @@ declare const game: {
 		(service: "ContentService"): ContentService;
 		(service: "CollectionService"): CollectionService;
 		(service: "HttpService"): HttpService;
+		(service: "GltfService"): GltfService;
 		(service: "ContextActionService"): ContextActionService;
 		(service: "UserInputService"): UserInputService;
 		(service: "SoundService"): SoundService;

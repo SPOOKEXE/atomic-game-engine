@@ -285,6 +285,10 @@ namespace engine::script {
 	// @since v0.15
 	const ServiceSurface &HttpServiceSurface();
 
+	// `GltfService`, binary glTF bytes to and from a scene table
+	// (`GltfCodec.hpp`). Pure data in and out: no world state.
+	const ServiceSurface &GltfServiceSurface();
+
 	// `CrossWorldService`, the addressed route out of a world.
 	//
 	// **`MessagingService` is a fan-out and this is a channel**, which is the

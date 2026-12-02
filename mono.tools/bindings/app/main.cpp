@@ -2176,6 +2176,24 @@ end
 -- whose runs have to replay. `GenerateGUID` is *deterministic* for that reason -
 -- read its note before using one as a name anything outside this world has to
 -- agree is unique.
+-- Binary glTF 2.0 (`.glb`) to and from a scene table. The scene's shape:
+--   Meshes = { { Name, Positions, Normals?, Uvs?, Joints?, Weights?, Indices?,
+--               Targets? = { { Name, Positions } }, Material? } }
+--   Skeleton? = { { Name, Parent, Rest: CFrame, World: CFrame } }
+--   Materials? = { { Name, BaseColor?, Normal?, BaseColorFactor?: Color3,
+--                    Roughness?, Metalness? } }
+--   Scale? (metres per unit, default 1), Extras? (any JSON value)
+-- Streams are flat number arrays; indices, parents and materials count from 0.
+-- `script/GltfCodec.hpp` has every rule. Malformed input raises.
+declare extern type GltfService with
+	function Encode(self, scene: { [string]: any }): buffer
+	-- The scene in Encode's shape, positions divided by scale (default 1).
+	function Decode(self, glb: buffer, scale: number?): { [string]: any }
+	function ReadDocument(self, glb: buffer): { Document: { [string]: any }, Binary: buffer }
+	-- One accessor's values, components in order.
+	function ReadAccessor(self, glb: buffer, accessor: number): { number }
+end
+
 declare extern type HttpService with
 	-- **The same rules `MessagingService` encodes by**, because it is the same
 	-- table walk: an array is a table keyed exactly 1 to `#t` and writes as a
@@ -2420,6 +2438,7 @@ declare DataSceneService: DataSceneService
 declare ContentService: ContentService
 declare CollectionService: CollectionService
 declare HttpService: HttpService
+declare GltfService: GltfService
 declare SoundService: SoundService
 declare PhysicsService: PhysicsService
 declare TweenService: TweenService
@@ -3498,6 +3517,7 @@ declare task: {
 		out << "\tDataSceneService: DataSceneService,\n";
 		out << "\tCollectionService: CollectionService,\n";
 		out << "\tHttpService: HttpService,\n";
+		out << "\tGltfService: GltfService,\n";
 		out << "\tCrossWorldService: CrossWorldService,\n";
 		out << "\tContextActionService: ContextActionServiceType,\n";
 		out << "\tSettingsService: SettingsServiceType,\n";
@@ -5006,6 +5026,18 @@ declare interface CollectionService {
 // JSON, a GUID and a URL escape - and **no `RequestAsync`, `GetAsync` or
 // `PostAsync`**, which are absent on purpose rather than missing. See the Luau
 // half, which carries the whole argument.
+// Binary glTF 2.0 (`.glb`) to and from a scene object, in the shape the Luau
+// declaration gives. `script/GltfCodec.hpp` has every rule. Malformed input
+// throws.
+declare interface GltfService {
+	Encode(scene: Record<string, unknown>): ArrayBuffer;
+	// The scene in Encode's shape, positions divided by scale (default 1).
+	Decode(glb: ArrayBuffer | ArrayBufferView, scale?: number): Record<string, unknown>;
+	ReadDocument(glb: ArrayBuffer | ArrayBufferView): { Document: Record<string, unknown>; Binary: ArrayBuffer };
+	// One accessor's values, components in order.
+	ReadAccessor(glb: ArrayBuffer | ArrayBufferView, accessor: number): number[];
+}
+
 declare interface HttpService {
 	// The same rules `MessagingService` encodes by, because it is the same table
 	// walk. Keys are written in sorted order. Throws for a cycle, for nesting
@@ -5178,6 +5210,7 @@ declare const CrossWorldService: CrossWorldService;
 declare const ContentService: ContentService;
 declare const CollectionService: CollectionService;
 declare const HttpService: HttpService;
+declare const GltfService: GltfService;
 declare const ContextActionService: ContextActionService;
 declare const SettingsService: SettingsService;
 declare const UserInputService: UserInputService;
@@ -5984,6 +6017,7 @@ declare const task: {
 		out << "\t\t(service: \"ContentService\"): ContentService;\n";
 		out << "\t\t(service: \"CollectionService\"): CollectionService;\n";
 		out << "\t\t(service: \"HttpService\"): HttpService;\n";
+		out << "\t\t(service: \"GltfService\"): GltfService;\n";
 		out << "\t\t(service: \"ContextActionService\"): ContextActionService;\n";
 		out << "\t\t(service: \"UserInputService\"): UserInputService;\n";
 		out << "\t\t(service: \"SoundService\"): SoundService;\n";
