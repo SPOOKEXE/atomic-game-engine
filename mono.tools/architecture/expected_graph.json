@@ -819,6 +819,10 @@
       "tier": "shared",
       "links": []
     },
+    "smellscan": {
+      "tier": "shared",
+      "links": []
+    },
     "sourcecheck": {
       "tier": "shared",
       "links": []
