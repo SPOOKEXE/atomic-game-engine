@@ -1,0 +1,78 @@
+#pragma once
+
+// Building cloth lattices into a `ParticleSystem`, and joining them.
+//
+// A lattice is a grid of `Columns` x `Rows` particles laid in its frame's XY
+// plane, column-major from the -X, -Y corner: particle (c, r) sits at
+// `First + r * Columns + c`. It links its rows and columns (Stretch), its cell
+// diagonals (Shear) and every second particle (Bend), and lists two triangles
+// per cell for drawing.
+//
+// Material is given the way an author thinks of cloth: `Elasticity` 0 to 1
+// (0 barely stretches) and `Rigidity` 0 to 1 (1 hardly folds), turned into
+// compliances here so every caller maps them the same way.
+//
+// @tier L9 · shared
+
+#include <engine/deform/ParticleSystem.hpp>
+
+#include <cstdint>
+#include <vector>
+
+namespace engine::deform {
+
+	enum class LatticeEdge : uint8_t {
+		Bottom,
+		Top,
+		Left,
+		Right,
+	};
+
+	struct LatticeShape {
+		uint32_t Columns = 16;
+		uint32_t Rows = 16;
+		// The lattice's full width (X) and height (Y).
+		float Width = 4.0f;
+		float Height = 4.0f;
+		CFrame Frame;
+		// Total mass, shared evenly between particles.
+		float Mass = 1.0f;
+		float Elasticity = 0.1f;
+		float Rigidity = 0.2f;
+	};
+
+	struct Lattice {
+		uint32_t First = 0;
+		uint32_t Columns = 0;
+		uint32_t Rows = 0;
+		// Three particle indices per triangle, counter-clockwise seen from the
+		// frame's +Z.
+		std::vector<uint32_t> Triangles;
+
+		uint32_t Particle(uint32_t column, uint32_t row) const { return First + row * Columns + column; }
+
+		// The particles along `edge`, in increasing column or row.
+		std::vector<uint32_t> Edge(LatticeEdge edge) const;
+	};
+
+	// The link compliances `Elasticity` and `Rigidity` mean.
+	float StretchCompliance(float elasticity);
+	float BendCompliance(float rigidity);
+
+	// Adds a lattice's particles and links to `system`. Columns and rows are
+	// clamped to 2..256.
+	Lattice BuildLattice(ParticleSystem &system, const LatticeShape &shape);
+
+	// Seam links between two particle runs, matched by their fraction along
+	// each run (so runs of different lengths join end to end). `reversed` runs
+	// `b` backwards. Rest length 0 pulls the edges together; otherwise the
+	// current distance is kept.
+	void Seam(
+		ParticleSystem &system,
+		const std::vector<uint32_t> &a,
+		const std::vector<uint32_t> &b,
+		bool reversed,
+		float compliance,
+		bool closeGap
+	);
+}

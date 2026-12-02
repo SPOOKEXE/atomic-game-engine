@@ -1,0 +1,13 @@
+# L9. Deformable bodies: XPBD cloth lattices and soft bodies.
+#
+# Above `physics` because a cloth particle is pushed out of real colliders, the
+# exact shapes `physics` owns. `script` reaches this laterally to bind its
+# instance methods; nothing here knows a script exists.
+mono_add_library(deform
+	TIER shared
+	DEPS
+		Engine::core
+		Engine::ecs
+		Engine::scene
+		Engine::physics
+)

@@ -269,6 +269,19 @@
       "tier": "shared",
       "links": []
     },
+    "deform": {
+      "tier": "shared",
+      "layer": 9,
+      "links": [
+        "collision",
+        "core",
+        "ecs",
+        "parallel",
+        "physics",
+        "scene",
+        "spatial"
+      ]
+    },
     "delivery": {
       "tier": "shared",
       "layer": 11,
