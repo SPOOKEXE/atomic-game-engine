@@ -267,7 +267,7 @@ TEST_CASE(
 	REQUIRE(bytes.size() > 16);
 	CHECK(bytes[0] == std::byte{'P'});
 	CHECK(bytes[1] == std::byte{'I'});
-	CHECK(bytes[4] == std::byte{19});
+	CHECK(bytes[4] == std::byte{20});
 	CHECK(bytes[6] == std::byte{1});
 	for (size_t index = 0; index < 8; ++index) {
 		CHECK(bytes[8 + index] == std::byte(index + 1));

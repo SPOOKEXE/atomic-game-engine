@@ -574,7 +574,6 @@ namespace engine::scene::part_detail {
 		TagProperty(volumeClass, "Bounds", "Geometry");
 	}
 
-}
 	void RegisterLightEmitterProperties(ecs::ClassId lightEmitterClass) {
 		ecs::Classes::Property<&LightEmitter::Colour>(lightEmitterClass, "Color");
 		ecs::Classes::ClampedProperty<&LightEmitter::Brightness, 0.0f, 10000.0f>(
@@ -592,3 +591,4 @@ namespace engine::scene::part_detail {
 		TagProperty(lightEmitterClass, "ShapeStyle", "Geometry");
 		TagProperty(lightEmitterClass, "Enabled", "Behavior");
 	}
+}
