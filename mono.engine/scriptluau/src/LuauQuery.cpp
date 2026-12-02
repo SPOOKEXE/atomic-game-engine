@@ -181,16 +181,19 @@ namespace engine::script {
 			// like to touch" is the question an author asks a hit result. A part
 			// nobody gave a surface reads back an empty string, which is the same
 			// nothing an unregistered name has always meant.
-			if (const auto *surface = world.Get<scene::Surface>(hit.Owner); surface != nullptr) {
-				// **The empty view's pointer is null, and Luau asserts on one.**
-				// An invalid `core::Name` reads back a default `string_view`, so
-				// pushing `.data()` unchecked traps inside the VM rather than
-				// pushing an empty string - a part with no surface is the common
-				// case, not the edge one.
-				const std::string_view material = surface->Material.Text();
-				lua_pushlstring(state, material.empty() ? "" : material.data(), material.size());
-				lua_setfield(state, -2, "Material");
-			}
+			//
+			// **Always present**, as the declaration says and the JavaScript half
+			// does: a collider with no `Surface` reads back an empty string rather
+			// than leaving the field nil.
+			const auto *surface = world.Get<scene::Surface>(hit.Owner);
+			const std::string_view material =
+				surface != nullptr ? surface->Material.Text() : std::string_view{};
+			// **The empty view's pointer is null, and Luau asserts on one.** An
+			// invalid `core::Name` reads back a default `string_view`, so pushing
+			// `.data()` unchecked traps inside the VM rather than pushing an empty
+			// string.
+			lua_pushlstring(state, material.empty() ? "" : material.data(), material.size());
+			lua_setfield(state, -2, "Material");
 		}
 
 		// The entities an overlap or a cast found, as a one-based array.
