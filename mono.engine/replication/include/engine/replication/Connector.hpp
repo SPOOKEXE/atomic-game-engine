@@ -469,6 +469,13 @@ namespace engine::replication {
 		bool IdentitySent = false;
 		std::vector<std::byte> PendingIdentity;
 
+		// The last acknowledgement the session took, and when. An unchanged
+		// one is sent again only after `ACKNOWLEDGEMENT_REPEAT_SECONDS`, which
+		// stays well inside QUIC's twenty-second idle timeout.
+		std::vector<std::byte> LastAcknowledgement;
+		double LastAcknowledgedAt = 0.0;
+		static constexpr double ACKNOWLEDGEMENT_REPEAT_SECONDS = 1.0;
+
 		std::vector<std::byte> Datagram;
 
 		// Whoever else is sharing this socket. See SetForeign.

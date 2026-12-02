@@ -49,6 +49,7 @@ namespace engine::replication {
 		Spoken = false;
 		IdentitySent = false;
 		PendingIdentity.clear();
+		LastAcknowledgement.clear();
 		Cookie_ = {};
 		Mine = {};
 		Exchange.reset();
@@ -503,7 +504,18 @@ namespace engine::replication {
 			acknowledgement.assign(writer.Bytes().begin(), writer.Bytes().end());
 		}
 
-		SendCounted(acknowledgement, nowSeconds);
+		// **Only news, and a heartbeat.** `Applied` rides a reliable channel on
+		// both wires, so repeating one the server already holds tells it
+		// nothing, and on a quiet link each repeat would cost a packet and its
+		// answer every poll. An unchanged one is still sent once a second,
+		// because on QUIC it is what keeps an otherwise silent connection
+		// inside its idle timeout.
+		const bool repeat = acknowledgement == LastAcknowledgement &&
+							nowSeconds - LastAcknowledgedAt < ACKNOWLEDGEMENT_REPEAT_SECONDS;
+		if (!repeat && SendCounted(acknowledgement, nowSeconds)) {
+			LastAcknowledgement = std::move(acknowledgement);
+			LastAcknowledgedAt = nowSeconds;
+		}
 
 		// After the acknowledgement, because it is the message the server needs
 		// and this is the message it can wait a tick for.
