@@ -1236,18 +1236,20 @@ namespace engine::scene {
 		// copyable and the row stays the size it was.
 		NormalId Face = NormalId::Front;
 
-		// **There is no `Reserved` here any more, and that is the reserve having
-		// done its job rather than the rule being dropped.** It held one byte;
-		// `Surface` widening to sixteen bits at v0.17 took it, and the field
-		// moved up above `Effect` so that its two-byte alignment came out of the
-		// order rather than out of a fourth word. The row is twenty bytes with
-		// no hole in it, which is what the reserve existed to guarantee - and
-		// `ecs::AuditComponents` is what will say so the moment that stops being
-		// true.
+		// Whether a mirror reflects from behind its face as well as in front.
 		//
-		// The next byte-wide field costs four. That is the honest price and it
-		// is better paid by whoever wants the field than pre-paid here by
-		// widening a row every mirror in a world carries.
+		// True, the default, keeps a thin pane a mirror on both sides: a viewer
+		// behind the face sees the reflection of their own side on the part's
+		// back. False makes the face the only reflective side, so no capture is
+		// rendered for a viewer behind its plane and the part draws plainly from
+		// there. A closed shell of mirrors, whose facets can never be seen from
+		// behind, sets it false and halves its captures. Portals ignore it.
+		//
+		// @since v0.26
+		bool DoubleSided = true;
+
+		// Pads the row to a whole word, so a raw writer has no hole to leak.
+		uint8_t Reserved[3] = {};
 	};
 
 	// Where a surface camera sends the other end of its hole.

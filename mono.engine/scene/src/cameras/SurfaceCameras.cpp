@@ -803,6 +803,15 @@ namespace engine::scene {
 			return blank;
 		}
 
+		// **A one-sided mirror renders nothing for a viewer behind its face**, so
+		// it costs no capture there and its part draws plainly.
+		if (!pane.DoubleSided && distance < 0.0f) {
+			MirrorEye blank;
+			blank.Lens.NearPlane = pane.NearPlane;
+			blank.Lens.FarPlane = pane.FarPlane;
+			return blank;
+		}
+
 		const float facing = distance >= 0.0f ? 1.0f : -1.0f;
 
 		// **Mirrored through the plane.** The same distance behind the face as
@@ -885,6 +894,7 @@ namespace engine::scene {
 				pane.Camera = entity;
 				pane.Surface = target.Surface;
 				pane.TagFilter = target.TagFilter;
+				pane.DoubleSided = target.DoubleSided;
 				pane.NearPlane = lens.NearPlane;
 				pane.FarPlane = lens.FarPlane;
 
@@ -1054,6 +1064,7 @@ namespace engine::scene {
 					pane.Camera = entity;
 					pane.Surface = target.Surface;
 					pane.TagFilter = target.TagFilter;
+					pane.DoubleSided = target.DoubleSided;
 					pane.NearPlane = lens.NearPlane;
 					pane.FarPlane = lens.FarPlane;
 

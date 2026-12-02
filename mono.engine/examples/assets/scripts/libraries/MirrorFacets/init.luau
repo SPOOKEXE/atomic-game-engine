@@ -288,6 +288,9 @@ function MirrorFacets.Build(options: Options): ({ Facet }, number)
 			eye.Name = `FacetCamera_{index}`
 			eye.SurfaceSize = options.SurfaceSize
 			eye.Face = Enum.NormalId.Front
+			-- Only the outer face reflects: a closed shell is never seen from
+			-- behind a facet, so a viewer there costs no capture.
+			eye.DoubleSided = false
 			eye.Parent = part
 			mirrored += 1
 		end

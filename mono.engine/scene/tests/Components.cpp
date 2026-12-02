@@ -139,9 +139,13 @@ TEST_CASE("no component carries unnamed padding", "[scene][components]") {
 	// more because there is no padding to name - `AuditComponents` in
 	// `tests/Registration.cpp` is what proves that rather than this line, and it
 	// is what fails if a byte-wide field is appended without paying for it.
+	//
+	// `DoubleSided` paid for its byte with a named three-byte reserve, so the
+	// row is a whole word longer and still has no hole.
 	CHECK(
 		sizeof(SurfaceCamera) == 2 * sizeof(uint16_t) + 2 * sizeof(float) + sizeof(uint32_t) +
-									 sizeof(int16_t) + sizeof(NormalId) + sizeof(SurfaceEffect)
+									 sizeof(int16_t) + sizeof(NormalId) + sizeof(SurfaceEffect) + sizeof(bool) +
+									 3 * sizeof(uint8_t)
 	);
 
 	// **A portal is a handle, a world, two flags, a rim width and a reserve.** Which

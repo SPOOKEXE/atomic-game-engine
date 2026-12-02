@@ -1042,6 +1042,7 @@ namespace engine::scene::part_detail {
 		// a script that computes one gets the uncapped behaviour instead of
 		// a surface that never draws again.
 		ecs::Classes::Property<&SurfaceCamera::FPS>(surfaceCameraClass, "FPS");
+		ecs::Classes::Property<&SurfaceCamera::DoubleSided>(surfaceCameraClass, "DoubleSided");
 		ecs::Classes::Computed(surfaceCameraClass, FaceProperty());
 		ecs::Classes::Computed(surfaceCameraClass, SurfaceEffectProperty());
 		ecs::Classes::Computed(surfaceCameraClass, TagFilterProperty());

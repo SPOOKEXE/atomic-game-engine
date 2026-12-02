@@ -556,3 +556,77 @@ TEST_CASE("a capture keeps only the world slots its frustum can see", "[render][
 	CHECK(bounds.Slots.empty());
 	CHECK(bounds.Blocks.empty());
 }
+
+TEST_CASE("a one-sided mirror seen from behind gets no capture", "[render][surface-capture-plan]") {
+	MixedCaptures scene;
+	scene.Request.Portals = {};
+	scene.Request.Depth = 1;
+	// The pane at z = -3 faces away from the eye at the origin.
+	scene.Mirrors[0].PaneNormal = {0, 0, -1};
+	SurfaceCapturePlan plan;
+	REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
+	CHECK(plan.Roots[0] != NO_SURFACE_CAPTURE);
+	scene.Mirrors[0].DoubleSided = false;
+	REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
+	CHECK(plan.Roots[0] == NO_SURFACE_CAPTURE);
+	CHECK(plan.Entries.empty());
+	// Facing the eye, the same one-sided mirror captures.
+	scene.Mirrors[0].PaneNormal = {0, 0, 1};
+	REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
+	CHECK(plan.Roots[0] != NO_SURFACE_CAPTURE);
+}
+
+TEST_CASE("a mirror outside every shown frustum gets no capture", "[render][surface-capture-plan]") {
+	MixedCaptures scene;
+	scene.Request.Portals = {};
+	scene.Request.MirrorDepth = 2;
+	SurfaceCapturePlan plan;
+	SECTION("behind the eye") {
+		scene.Mirrors[0].PaneCentre = {0, 0, 6};
+		scene.Mirrors[0].PaneNormal = {0, 0, -1};
+	}
+	SECTION("beside the view") {
+		scene.Mirrors[0].PaneCentre = {40, 0, -3};
+	}
+	REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
+	CHECK(plan.Entries.empty());
+	CHECK(plan.Roots[0] == NO_SURFACE_CAPTURE);
+}
+
+TEST_CASE("a mirror seen only through another mirror is captured inside it", "[render][surface-capture-plan]") {
+	MixedCaptures scene;
+	scene.Request.Portals = {};
+	scene.Request.PixelBudget = UINT64_MAX;
+	scene.Request.MirrorDepth = 2;
+	// The second mirror is behind the eye, facing the first, so only the
+	// first mirror's picture shows it.
+	std::array mirrors{scene.Mirrors[0], scene.Mirrors[0]};
+	mirrors[1].Index = 1;
+	mirrors[1].PaneCentre = {0, 0, 3};
+	mirrors[1].PaneNormal = {0, 0, -1};
+	scene.Request.Mirrors = mirrors;
+	SurfaceCapturePlan plan;
+	REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
+	CHECK(plan.Roots[1] == NO_SURFACE_CAPTURE);
+	REQUIRE(plan.Roots[0] != NO_SURFACE_CAPTURE);
+	const uint16_t child = plan.Entries[plan.Roots[0]].Children[1];
+	REQUIRE(child != NO_SURFACE_CAPTURE);
+	CHECK(plan.Entries[child].Depth == 2);
+	CHECK(plan.Entries[child].Slot == 1);
+}
+
+TEST_CASE("a mirror seen only through a portal is captured inside it", "[render][surface-capture-plan]") {
+	MixedCaptures scene;
+	// Moved to the portal's far side, where only the portal's picture shows it.
+	scene.Mirrors[0].PaneCentre = {20, 0, -3};
+	scene.Portals[0].Centre = {0, 0, -1};
+	scene.Portals[0].Normal = {0, 0, 1};
+	scene.Portals[0].Warp.Frame = core::CFrame(core::Vector3(20, 0, 0));
+	scene.Request.Portals = std::span(scene.Portals).first(1);
+	scene.Request.PixelBudget = UINT64_MAX;
+	SurfaceCapturePlan plan;
+	REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
+	CHECK(plan.Roots[0] == NO_SURFACE_CAPTURE);
+	REQUIRE(plan.Roots[1] != NO_SURFACE_CAPTURE);
+	CHECK(plan.Entries[plan.Roots[1]].Children[0] != NO_SURFACE_CAPTURE);
+}

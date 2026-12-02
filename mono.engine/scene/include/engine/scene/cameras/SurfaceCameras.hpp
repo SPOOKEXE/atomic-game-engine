@@ -318,6 +318,10 @@ namespace engine::scene {
 		float NearPlane = 0.1f;
 		float FarPlane = 500.0f;
 		//@}
+
+		// `SurfaceCamera::DoubleSided`: false makes `ReflectCamera` refuse a
+		// viewer behind the face.
+		bool DoubleSided = true;
 	};
 
 	// The camera one mirror pane must be rendered from, for one viewer.

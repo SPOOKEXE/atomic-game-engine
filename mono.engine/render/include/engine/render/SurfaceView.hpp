@@ -175,6 +175,10 @@ namespace engine::render {
 		// screen pass would then draw the group instead of the world.
 		uint32_t TagFilter = 0;
 
+		// From `scene::SurfaceCamera::DoubleSided`. False skips the capture for
+		// any viewer behind the pane, at every level of the recursion.
+		bool DoubleSided = true;
+
 		// How many times a second this surface may redraw, or zero for every
 		// frame.
 		//

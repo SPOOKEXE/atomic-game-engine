@@ -1095,3 +1095,22 @@ TEST_CASE("coplanar panes reflect one world ray whatever their in-plane rotation
 		}
 	}
 }
+
+TEST_CASE("a one-sided mirror renders nothing for a viewer behind its face", "[scene][surfacecameras]") {
+	// The fixture's eye is at z = +20 and the pane's front face looks down -Z,
+	// so the eye is behind it.
+	Mirror mirror;
+	REQUIRE(AimSurfaceCameras(mirror.World) == 1);
+
+	mirror.World.GetMutable<SurfaceCamera>(mirror.Reflection)->DoubleSided = false;
+	std::vector<engine::scene::SurfacePane> panes;
+	REQUIRE(engine::scene::GatherSurfacePanes(mirror.World, panes) == 1);
+	CHECK_FALSE(panes[0].DoubleSided);
+	CHECK(AimSurfaceCameras(mirror.World) == 0);
+	CHECK_FALSE(engine::scene::ReflectCamera(panes[0], CFrame(Vector3{0.0f, 0.0f, 20.0f}), {}).Renders);
+
+	// In front of the face it reflects as before.
+	mirror.World.GetMutable<Transform>(mirror.Eye)->Frame = CFrame(Vector3{0.0f, 0.0f, -20.0f});
+	CHECK(AimSurfaceCameras(mirror.World) == 1);
+	CHECK(engine::scene::ReflectCamera(panes[0], CFrame(Vector3{0.0f, 0.0f, -20.0f}), {}).Renders);
+}

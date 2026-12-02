@@ -179,6 +179,7 @@ namespace engine::render {
 			signature = MixCaptureMatrix(signature, mirror.Projection);
 			signature = scene::MixSignature(signature, mirror.Width);
 			signature = scene::MixSignature(signature, mirror.Height);
+			signature = scene::MixSignature(signature, mirror.DoubleSided);
 		}
 		signature = scene::MixSignature(signature, request.Portals.size());
 		for (const PortalView &portal : request.Portals) {
@@ -328,6 +329,7 @@ namespace engine::render {
 					pane.Second = mirror.PaneSecond;
 					pane.NearPlane = mirror.PaneNear;
 					pane.FarPlane = mirror.PaneFar;
+					pane.DoubleSided = mirror.DoubleSided;
 					const auto reflected = scene::ReflectCamera(pane, frame, {});
 					if (!reflected.Renders) {
 						continue;

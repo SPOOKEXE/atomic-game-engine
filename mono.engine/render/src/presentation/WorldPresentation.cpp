@@ -2059,6 +2059,7 @@ namespace engine::render {
 					view.PaneSecond = pane.Second;
 					view.PaneNear = pane.NearPlane;
 					view.PaneFar = pane.FarPlane;
+					view.DoubleSided = pane.DoubleSided;
 					if (viewer != nullptr) {
 						const auto reflected =
 							scene::ReflectCamera(pane, viewer->VisibilityCameraFrame(), {});
