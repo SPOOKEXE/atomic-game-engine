@@ -86,6 +86,9 @@ namespace engine::script {
 			ecs::Entity Source;
 		};
 		std::unordered_map<JSAtom, SourceOrigin> SourceOrigins;
+		// The world layout the last dead-source reap saw; see `ReapJsScripts`.
+		uint64_t ReapedIdentity = 0;
+		uint64_t ReapedLayout = 0;
 		HostRole ClientFallback{false, true, false};
 		bool HasClientSource = false;
 		// Host result marshalling retains returned functions after their JS frame has unwound.

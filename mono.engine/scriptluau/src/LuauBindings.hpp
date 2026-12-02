@@ -234,6 +234,11 @@ namespace engine::script {
 		CallbackRef NextRetainedValue = 0;
 		std::unordered_map<lua_State *, ecs::Entity> ThreadSources;
 		std::unordered_map<lua_State *, ecs::Entity> InvocationSources;
+		// The world layout the last dead-source reap saw. Destroying an
+		// instance moves the layout, so a reap at the same layout finds nothing
+		// and a burst of script starts does not walk every value per start.
+		uint64_t ReapedIdentity = 0;
+		uint64_t ReapedLayout = 0;
 
 		// How many ticks a `task.wait` asked for, so the resume can report how
 		// long it actually waited.

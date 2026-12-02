@@ -1805,6 +1805,14 @@ namespace engine::script {
 
 	void ReapJsScripts(JSContext *context, ecs::Entity stopped) {
 		auto &bound = JsOf(context);
+		// Destroying an instance moves the layout, so a reap at the same
+		// layout finds no dead source and a burst of starts skips the walk.
+		const uint64_t identity = bound.World->Identity();
+		const uint64_t layout = bound.World->LayoutRevision();
+		if (stopped == ecs::NULL_ENTITY && bound.ReapedIdentity == identity && bound.ReapedLayout == layout)
+			return;
+		bound.ReapedIdentity = identity;
+		bound.ReapedLayout = layout;
 		for (size_t slot = 0; slot < bound.Callables.size(); ++slot) {
 			const auto &callable = bound.Callables[slot];
 			if (JS_IsUndefined(callable.Value) || callable.Source == ecs::NULL_ENTITY ||

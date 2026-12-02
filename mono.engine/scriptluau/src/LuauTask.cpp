@@ -80,6 +80,12 @@ namespace engine::script {
 
 	void ReapLuauSources(lua_State *state, ecs::Entity stopped) {
 		LuauContext &context = ContextOf(state);
+		const uint64_t identity = context.World->Identity();
+		const uint64_t layout = context.World->LayoutRevision();
+		if (stopped == ecs::NULL_ENTITY && context.ReapedIdentity == identity && context.ReapedLayout == layout)
+			return;
+		context.ReapedIdentity = identity;
+		context.ReapedLayout = layout;
 		std::vector<CallbackRef> dead;
 		for (const auto &[reference, value] : context.RetainedValues)
 			if (value.Source != ecs::NULL_ENTITY &&
