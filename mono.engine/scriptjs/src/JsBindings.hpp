@@ -73,7 +73,8 @@ namespace engine::script {
 	std::string RegisterJsSource(JSContext *, std::string_view name, const HostRole &, ecs::Entity source);
 	const HostRole &JsExecutionRole(JSContext *);
 	JSValue MakeJsInstanceConstructor(JSContext *, bool clientExecution);
-	void ReapJsScripts(JSContext *);
+	// Releases every callback whose source script is destroyed, or is `stopped`.
+	void ReapJsScripts(JSContext *, ecs::Entity stopped = ecs::NULL_ENTITY);
 	bool JsCallbackAlive(JSContext *, CallbackRef);
 	uint64_t JsCallbackGeneration(JSContext *, CallbackRef);
 	JSValue InvokeJsCallback(JSContext *, CallbackRef, int count, JSValueConst *arguments);

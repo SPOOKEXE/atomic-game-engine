@@ -1380,6 +1380,10 @@ namespace engine::script {
 		return ok;
 	}
 
+	void LuauRuntime::StopScript(ecs::Entity instance) {
+		if (instance != ecs::NULL_ENTITY) ReapLuauSources(State, instance);
+	}
+
 	bool LuauRuntime::Heartbeat(float delta) {
 		ReapLuauSources(State);
 		Runtime::StackGuard guard(*this);

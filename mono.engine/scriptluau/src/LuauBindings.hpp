@@ -400,7 +400,9 @@ namespace engine::script {
 	bool PushLuauValue(lua_State *state, CallbackRef reference);
 	void ReleaseLuauValue(lua_State *state, CallbackRef reference);
 	int CallLuauValue(lua_State *state, int arguments, int results, int errorFunction);
-	void ReapLuauSources(lua_State *state);
+	// Releases every retained value whose source script is destroyed, or is
+	// `stopped`: connections, tasks, waiting threads and host callbacks.
+	void ReapLuauSources(lua_State *state, ecs::Entity stopped = ecs::NULL_ENTITY);
 	void TrackLuauThread(lua_State *parent, lua_State *thread);
 
 	// The context on a bound function's first upvalue.

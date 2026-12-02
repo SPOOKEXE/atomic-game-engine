@@ -551,7 +551,8 @@ namespace engine::script {
 		// one file; a game has many, each parented somewhere, and this is the
 		// call that starts them - in creation order, skipping disabled ones, and
 		// filtered by `RuntimeLimits::Role` so a `LocalScript` does not run on a
-		// dedicated server.
+		// dedicated server. In a replica the selection is `ClientScriptsIn`, as
+		// it is for `UpdateScripts`.
 		//
 		// Every script runs even when one fails, for the reason every heartbeat
 		// connection does: a game where half the scripts silently did not start
@@ -579,10 +580,54 @@ namespace engine::script {
 		// Every script runs even when one fails, and the first failure is in
 		// `LastError` - `RunWorldScripts`' reason exactly.
 		//
+		// Hosts call `UpdateScripts` each tick, which selects and calls this;
+		// calling it directly starts one known instance now.
+		//
 		// @param wanted The instances to consider, in the order to run them.
 		// @return How many started on this call.
 		// @since v0.15
 		size_t RunNewScripts(std::span<const ecs::Entity> wanted);
+
+		// Starts the scripts this world gained and stops the ones it lost.
+		//
+		// **The one per-tick discovery pass, for every role.** A server whose
+		// script clones a `Script` into `Workspace`, a single-player host, a
+		// Studio Play authority and a replica the wire is filling all ask the
+		// same question here: which scripts should be running now that are
+		// not, and which are running that should not be. Each host's
+		// `script-heartbeat` calls it right before `Heartbeat`, so a script
+		// added on one tick connects in time for the next beat.
+		//
+		// **The selection is `ScriptsIn` for a world this host owns and
+		// `ClientScriptsIn` for a replica** (`ecs::Store::AdoptOnly`), the same
+		// one `RunWorldScripts` makes, so the start-up pass and this one never
+		// disagree about what belongs.
+		//
+		// **A started script that left the selection is stopped**: disabled,
+		// moved somewhere scripts do not run, or destroyed. Its connections,
+		// tasks and waits are released through `StopScript`; enabling it or
+		// moving it back starts it again from the top, once. A script that
+		// failed at its top level is `Disabled`, so it is stopped the same way.
+		//
+		// **Cheap when nothing moved.** The walk only happens when the layout,
+		// a parent, a class, a name, the local player or the replica's join
+		// state changed since the last call; a value write leaves all of those
+		// still, so a steady tick costs a handful of compares. Changing a
+		// script's source path does not restart it.
+		//
+		// @return How many started on this call.
+		size_t UpdateScripts();
+
+		// Releases everything one script instance left running in this VM.
+		//
+		// Its signal connections, scheduled tasks, waiting threads and retained
+		// callbacks go, exactly as they do when the instance is destroyed. The
+		// default releases nothing, for a runtime that never runs instances.
+		//
+		// @param instance The script instance to stop.
+		virtual void StopScript(ecs::Entity instance) {
+			(void)instance;
+		}
 
 		// Calls everything connected to `RunService.Heartbeat`.
 		//
@@ -1143,6 +1188,26 @@ namespace engine::script {
 		// @param instance The script instance.
 		// @return `true` the first time this runtime is asked about it.
 		bool RememberStarted(ecs::Entity instance);
+
+		// The scripts this host should be running in its world right now:
+		// `ClientScriptsIn` for a replica, `ScriptsIn` by role otherwise.
+		std::vector<ecs::Entity> WantedScripts();
+
+		// What `UpdateScripts` last walked against. A repeat means nothing it
+		// reads can have changed, so the walk would find what it found then.
+		struct DiscoveryKey {
+			uint64_t Identity = 0;
+			uint64_t Layout = 0;
+			uint64_t Classes = 0;
+			uint64_t Parents = 0;
+			uint64_t Names = 0;
+			uint64_t Projections = 0;
+			uint64_t ClassRevision = 0;
+			ecs::Entity LocalPlayer;
+			bool Joining = false;
+			bool operator==(const DiscoveryKey &) const = default;
+		};
+		std::optional<DiscoveryKey> LastDiscovery;
 
 		// Which script instances this runtime has already run, by entity id.
 		//

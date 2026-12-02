@@ -767,6 +767,10 @@ namespace engine::script {
 		return RunSource(program, named.empty() ? std::string(path.Text()) : named, execution, instance);
 	}
 
+	void JavaScriptRuntime::StopScript(ecs::Entity instance) {
+		if (instance != ecs::NULL_ENTITY) ReapJsScripts(Context, instance);
+	}
+
 	bool JavaScriptRuntime::Heartbeat(float delta) {
 		EntryGuard guard(*this);
 		if (!guard) {

@@ -522,7 +522,9 @@ namespace engine::game {
 
 	// The "script-heartbeat" system `StartWorldScripts` installs, for a host
 	// that replaces a world's runtime and must point the heartbeat at the new
-	// one. `client` also runs newly arrived client scripts first.
+	// one. Each tick it starts and stops scripts through
+	// `script::Runtime::UpdateScripts` before the beat; `client` also refreshes
+	// the local player's PlayerGui projection first.
 	ecs::Scheduler::System WorldScriptHeartbeat(std::shared_ptr<script::Runtime> runtime, bool client);
 
 	// --- the whole game ----------------------------------------------------

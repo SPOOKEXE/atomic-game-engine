@@ -36,6 +36,7 @@ namespace engine::script {
 		) override;
 
 		bool RunInstance(ecs::Entity instance) override;
+		void StopScript(ecs::Entity instance) override;
 
 		bool Heartbeat(float delta) override;
 		bool DeliverRemoteEvent(std::span<const std::byte> message, ecs::Entity sender) override;

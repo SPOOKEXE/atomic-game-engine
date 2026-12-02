@@ -2000,8 +2000,10 @@ namespace engine::game {
 					(void)gui::RefreshPlayerGuiProjection(
 						world, local->Instance, scene::CharacterOf(world, local->Instance)
 					);
-				(void)runtime->RunNewScripts(script::ClientScriptsIn(world));
 			}
+			// Every role: a server `Script` cloned in at runtime starts here
+			// exactly as a `LocalScript` arriving in a replica does.
+			(void)runtime->UpdateScripts();
 			std::optional<float> delta = script::TakeScriptUpdate(world);
 			while (delta) {
 				if (!runtime->Heartbeat(*delta)) {

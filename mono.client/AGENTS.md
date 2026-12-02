@@ -222,8 +222,9 @@ build:
   host is deliberately not filtered that way; it owns the world it is in.
 - **The scripts arrive after the VM.** Every other host starts a world's scripts
   in one pass over a world it has already built. This one is empty when its
-  runtime opens, so `replica-scripts` asks each tick what has arrived and
-  `Runtime::RunNewScripts` starts each instance exactly once.
+  runtime opens, so the heartbeat's `Runtime::UpdateScripts` asks each tick
+  what has arrived and starts each instance exactly once - the same pass a
+  server runs for a `Script` cloned in at runtime.
 - **The refusals are `ecs::Store`'s and this directory adds none.** A client
   script cannot write a property - `Store::SetProperty` refuses in an adopt-only
   store - and cannot mint an instance, and both refusals reach the author as a

@@ -528,8 +528,8 @@ this module always had.
 
 **What is missing is the ordering over the scripts, not the scripts.** Roblox
 also runs `ReplicatedFirst`'s scripts before the rest of the tree arrives.
-`client::BuildReplicatedWorld` opens a `script::Runtime` and `replica-scripts`
-runs every client-side `LocalScript` as it lands, so a client does run scripts
+`client::BuildReplicatedWorld` opens a `script::Runtime` and its
+`Runtime::UpdateScripts` runs every client-side `LocalScript` as it lands, so a client does run scripts
 out of its replica - what nothing states is which of them may run before the
 world's first chunk has. The preface is the half that exists; the guarantee that
 a named script goes ahead of it is the half that does not.

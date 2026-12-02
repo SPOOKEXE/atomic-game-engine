@@ -389,7 +389,8 @@ namespace engine::examples {
 			"script-heartbeat",
 			Phase::Simulation,
 			[runtime](Store &world) {
-				if (runtime->Role().Client) runtime->RunNewScripts(script::ClientScriptsIn(world));
+				// Starts scripts added since the last tick and stops removed ones.
+				(void)runtime->UpdateScripts();
 				// **The fixed tick delta, never a frame time.** A script
 				// integrating against wall time puts the scene somewhere else
 				// on a busy machine, and the recording stops replaying - which

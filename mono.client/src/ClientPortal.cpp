@@ -96,9 +96,8 @@ namespace client {
 				return revision != 0 && revision != std::numeric_limits<uint64_t>::max() &&
 					   systems.Replace(name, revision + 1, [](ecs::Store &) {});
 			};
-			const bool stoppedStarts = stop("replica-scripts");
-			const bool stoppedHeartbeat = stop("script-heartbeat");
-			scriptsStopped = stoppedStarts && stoppedHeartbeat;
+			// The heartbeat also starts arriving scripts, so this retires both.
+			scriptsStopped = stop("script-heartbeat");
 			if (auto *input = store.ResourceMutable<scene::InputState>()) *input = {};
 			if (auto *controllers = store.ResourceMutable<scene::ControllerState>()) *controllers = {};
 			scene::ReleaseCameraCharacterHold(store);

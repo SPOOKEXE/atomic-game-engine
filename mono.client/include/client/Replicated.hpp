@@ -266,9 +266,9 @@ namespace client {
 	// way a replica differs from every other world that runs scripts. A host
 	// calls `game::StartWorldScripts` over a world it has already built, so
 	// `RunWorldScripts` starts everything in one pass; this world is empty when
-	// its runtime opens and fills from the wire, so `replica-scripts` starts
-	// what arrived on the tick it arrives - `script::ClientScriptsIn` decides
-	// which, and `script::Runtime::RunNewScripts` starts each exactly once.
+	// its runtime opens and fills from the wire, so the heartbeat's
+	// `script::Runtime::UpdateScripts` starts what arrived on the tick it
+	// arrives - `script::ClientScriptsIn` decides which, and each starts once.
 	//
 	// **Through `game::StartWorldScripts` and not a loader of its own**, so the
 	// heartbeat is installed on the fixed tick delta by the same call the studio
@@ -300,7 +300,7 @@ namespace client {
 	// between ticks until `settled` turns true: once client scripts with source
 	// have arrived. When they are in another language and none in the current
 	// one exists, a fresh runtime runs them and replaces the old one in the
-	// "script-heartbeat" and "replica-scripts" systems.
+	// "script-heartbeat" system.
 	//
 	// @return The fresh runtime for the caller to hold instead, or nullptr
 	//         when nothing changed.

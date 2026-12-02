@@ -78,11 +78,12 @@ namespace engine::script {
 		return status;
 	}
 
-	void ReapLuauSources(lua_State *state) {
+	void ReapLuauSources(lua_State *state, ecs::Entity stopped) {
 		LuauContext &context = ContextOf(state);
 		std::vector<CallbackRef> dead;
 		for (const auto &[reference, value] : context.RetainedValues)
-			if (value.Source != ecs::NULL_ENTITY && !context.World->Alive(value.Source))
+			if (value.Source != ecs::NULL_ENTITY &&
+				(value.Source == stopped || !context.World->Alive(value.Source)))
 				dead.push_back(reference);
 		for (const CallbackRef reference : dead) {
 			context.Signals.DropCallback(reference);

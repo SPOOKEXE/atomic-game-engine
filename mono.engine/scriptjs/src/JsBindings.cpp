@@ -1803,12 +1803,12 @@ namespace engine::script {
 		return result;
 	}
 
-	void ReapJsScripts(JSContext *context) {
+	void ReapJsScripts(JSContext *context, ecs::Entity stopped) {
 		auto &bound = JsOf(context);
 		for (size_t slot = 0; slot < bound.Callables.size(); ++slot) {
 			const auto &callable = bound.Callables[slot];
 			if (JS_IsUndefined(callable.Value) || callable.Source == ecs::NULL_ENTITY ||
-				bound.World->Alive(callable.Source))
+				(callable.Source != stopped && bound.World->Alive(callable.Source)))
 				continue;
 			const auto reference = static_cast<CallbackRef>(slot);
 			bound.Signals.DropCallback(reference);

@@ -599,16 +599,6 @@ namespace client {
 		);
 	}
 
-	namespace {
-		// Runs client scripts as they arrive over the wire, once each.
-		Scheduler::System ReplicaScripts(std::shared_ptr<engine::script::Runtime> runtime) {
-			return [runtime = std::move(runtime)](Store &world) {
-				ParentReplicaCamera(world);
-				(void)runtime->RunNewScripts(engine::script::ClientScriptsIn(world));
-			};
-		}
-	}
-
 	std::shared_ptr<engine::script::Runtime> BuildReplicatedWorld(
 		Store &store,
 		Scheduler &scheduler,
@@ -789,20 +779,14 @@ namespace client {
 		}
 		if (!runtime) return nullptr;
 
-		// **The one thing about a replica's scripts that is not a host's.** A
-		// host starts a world's scripts once because the world is already built;
-		// this one fills from the wire, so what has to be asked every tick is
-		// what arrived - and `RunNewScripts` is what makes asking repeatedly
-		// cost one binary search per script rather than a second run of it.
-		//
-		// Before the heartbeat, because `StartWorldScripts` installs that in
-		// `Phase::Simulation`: a script that arrived this tick connects to
-		// `RunService.Heartbeat` in time to be beaten on the same tick, which is
-		// the ordering every other loader already gives.
+		// The scripts that arrive over the wire are started by the heartbeat
+		// `StartWorldScripts` installed, through `Runtime::UpdateScripts`, the
+		// same per-tick pass every host runs. The camera is parented ahead of
+		// it, so a script that arrived this tick finds it under `Workspace`.
 		scheduler.Add(
-			"replica-scripts",
+			"replica-camera",
 			Phase::PreSimulation,
-			ReplicaScripts(runtime),
+			[](Store &world) { ParentReplicaCamera(world); },
 			{},
 			engine::ecs::SystemLifetime::WorldBound
 		);
@@ -847,10 +831,7 @@ namespace client {
 			scheduler.SystemRevision("script-heartbeat") + 1,
 			engine::game::WorldScriptHeartbeat(fresh, true)
 		);
-		const bool scripts = scheduler.Replace(
-			"replica-scripts", scheduler.SystemRevision("replica-scripts") + 1, ReplicaScripts(fresh)
-		);
-		if (!beat || !scripts) {
+		if (!beat) {
 			ENGINE_ERROR("replica '{}': could not switch its scripts to the server's language", store.Name());
 			return nullptr;
 		}

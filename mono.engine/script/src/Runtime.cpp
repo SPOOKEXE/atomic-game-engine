@@ -1,5 +1,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/scene/Services.hpp>
@@ -10,6 +12,7 @@
 #include <engine/script/ProceduralService.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -369,7 +372,7 @@ namespace engine::script {
 				);
 		}
 
-		const std::vector<ecs::Entity> scripts = ScriptsIn(Store, HostRoleValue.Server, HostRoleValue.Client);
+		const std::vector<ecs::Entity> scripts = WantedScripts();
 
 		size_t ran = 0;
 		std::string firstError;
@@ -450,6 +453,72 @@ namespace engine::script {
 
 		StartedScripts.insert(at, instance);
 		return true;
+	}
+
+	std::vector<ecs::Entity> Runtime::WantedScripts() {
+		return Store.AdoptOnly() ? ClientScriptsIn(Store)
+								 : ScriptsIn(Store, HostRoleValue.Server, HostRoleValue.Client);
+	}
+
+	size_t Runtime::UpdateScripts() {
+		// Everything the selection reads: membership, the Disabled tag and
+		// creation move the layout; a snapshot apply writes parents, classes,
+		// names and projections as values, which move their mutation versions.
+		// An escaped pointer to any of them could write without a version, so
+		// the walk then runs every time.
+		const ecs::ComponentId watched[] = {
+			ecs::Components::Of<ecs::InstanceClass>(),
+			ecs::Components::Of<ecs::Hierarchy>(),
+			ecs::Components::Of<ecs::InstanceName>(),
+			ecs::Components::Of<ecs::InstanceProjection>(),
+		};
+		bool escaped = false;
+		for (const ecs::ComponentId id : watched)
+			escaped = escaped || Store.ComponentMutationEscaped(id);
+		const auto *local = Store.Resource<scene::LocalPlayer>();
+		const auto *replica = Store.Resource<world::Replica>();
+		const DiscoveryKey key{
+			.Identity = Store.Identity(),
+			.Layout = Store.LayoutRevision(),
+			.Classes = Store.ComponentMutationVersion(watched[0]),
+			.Parents = Store.ComponentMutationVersion(watched[1]),
+			.Names = Store.ComponentMutationVersion(watched[2]),
+			.Projections = Store.ComponentMutationVersion(watched[3]),
+			.ClassRevision = ecs::Classes::Revision(),
+			.LocalPlayer = local != nullptr ? local->Instance : ecs::NULL_ENTITY,
+			.Joining = replica != nullptr && replica->Active && !replica->Joined,
+		};
+		if (!escaped && LastDiscovery == key) {
+			Error.clear();
+			return 0;
+		}
+		LastDiscovery = key;
+
+		const std::vector<ecs::Entity> wanted = WantedScripts();
+
+		// Both lists are sorted by id, so one merge finds every started script
+		// that is no longer wanted. A destroyed one is only forgotten: the VM
+		// already releases what a dead instance owned on its next entry.
+		std::vector<ecs::Entity> stopping;
+		std::vector<ecs::Entity> kept;
+		kept.reserve(StartedScripts.size());
+		auto next = wanted.begin();
+		for (const ecs::Entity started : StartedScripts) {
+			while (next != wanted.end() && next->Id < started.Id)
+				++next;
+			if (next != wanted.end() && *next == started) {
+				kept.push_back(started);
+				continue;
+			}
+			if (Store.Alive(started)) stopping.push_back(started);
+		}
+		StartedScripts = std::move(kept);
+		for (const ecs::Entity instance : stopping) {
+			MarkWorldSwapUsed();
+			StopScript(instance);
+		}
+
+		return RunNewScripts(wanted);
 	}
 
 	size_t Runtime::RunNewScripts(std::span<const ecs::Entity> wanted) {
