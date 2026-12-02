@@ -564,6 +564,64 @@ TEST_CASE(
 	CHECK(greenDisplay[1] > greenDisplay[2] + 40);
 }
 
+// Fog is authored as a display colour. Opaque surfaces are fogged in the
+// deferred pass and blended surfaces in the forward transparent pass; both must
+// reach the same display colour, or a far glass pane reads brighter than the
+// fogged ground behind it.
+TEST_CASE("blended surfaces fog to the same display colour as opaque ones", "[render][gpu][colour][.]") {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	InstallFixture(fixture.Render);
+	// Every plane is far past the fog end, so each is pure fog colour.
+	const std::array planes{
+		Plane{0.0f, 0.0f, 12.0f, 8.0f, 8.0f, 0xFF00FF00u},
+		Plane{-1.2f, 0.0f, 6.0f, .8f, 1.0f, 0xFF0000FFu},
+		Plane{1.2f, 0.0f, 6.0f, .8f, 1.0f, 0xFFFF0000u},
+	};
+	auto instances = DrawPlanes(planes);
+	instances[2].Transparency = .5f;
+	render::SceneTarget target{96, 64};
+	render::View view;
+	view.World = 906;
+	view.WorldName = core::Name("fixture.blended-fog");
+	view.Pipeline = core::Name("fixture.pbr");
+	view.Target = &target;
+	view.Camera.FieldOfViewRadians = 1.5707963267948966f;
+	view.Camera.NearPlane = .25f;
+	view.Camera.FarPlane = 32.0f;
+	view.Instances = instances;
+	view.OverrideLighting = true;
+	view.Lighting.FogColor = {.6f, .3f, .2f};
+	view.Lighting.FogStart = 1.0f;
+	view.Lighting.FogEnd = 2.0f;
+	render::OverlayImage overlay;
+	const auto frame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+	REQUIRE(frame.Ran(core::Name("deferred-lighting")));
+	REQUIRE(frame.Ran(core::Name("transparent")));
+
+	const CapturedImage display = CapturePresentationResource(
+		fixture.Render, core::Name("tonemapped"), view.Slot, target.Width, target.Height
+	);
+	const auto sample = [&display](uint32_t x, uint32_t y) {
+		const std::byte *pixel = display.Bytes.data() + y * display.RowStrideBytes + x * 4;
+		return std::array{
+			int(std::to_integer<uint8_t>(pixel[0])),
+			int(std::to_integer<uint8_t>(pixel[1])),
+			int(std::to_integer<uint8_t>(pixel[2])),
+		};
+	};
+	const auto opaque = sample(38, 32);
+	const auto blended = sample(58, 32);
+	const auto behind = sample(48, 20);
+	INFO("opaque=" << opaque[0] << ',' << opaque[1] << ',' << opaque[2]);
+	INFO("blended=" << blended[0] << ',' << blended[1] << ',' << blended[2]);
+	INFO("behind=" << behind[0] << ',' << behind[1] << ',' << behind[2]);
+	for (size_t channel = 0; channel < 3; channel++) {
+		CHECK(std::abs(opaque[channel] - behind[channel]) <= 2);
+		CHECK(std::abs(blended[channel] - opaque[channel]) <= 3);
+	}
+}
+
 TEST_CASE("completed camera submission publishes bounded visibility facts", "[render][gpu][visibility][.]") {
 	FixtureDevice fixture;
 	fixture.Initialise();

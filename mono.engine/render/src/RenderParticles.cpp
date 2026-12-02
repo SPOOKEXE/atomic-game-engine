@@ -1870,7 +1870,17 @@ namespace engine::render {
 				state.SoftParticles ? 1.0f : 0.0f,
 			};
 			material.Illumination = Ambient + OutdoorAmbient * 0.5f + Direct * 0.5f;
+			// An HDR target is tone mapped later, so its fog blends in working space
+			// as the deferred and surface passes do; a display target takes it as authored.
 			material.FogColour = FogColour;
+			if (target == WorldColourTarget::Hdr) {
+				material.FogColour = glm::vec4{
+					WorkingFromDisplay(FogColour.r),
+					WorkingFromDisplay(FogColour.g),
+					WorkingFromDisplay(FogColour.b),
+					1.0f
+				};
+			}
 			material.Fog = glm::vec4{FogStart, FogEnd, 0.0f, 0.0f};
 			material.Eye = glm::vec4{eye.Position.X, eye.Position.Y, eye.Position.Z, 0.0f};
 			SDL_PushGPUFragmentUniformData(command, 0, &material, sizeof(material));
@@ -2249,7 +2259,12 @@ namespace engine::render {
 			 lighting.Ambient.G + lighting.OutdoorAmbient.G * .5f + lighting.Direct.G * .5f,
 			 lighting.Ambient.B + lighting.OutdoorAmbient.B * .5f + lighting.Direct.B * .5f,
 			 1},
-			{lighting.FogColor.R, lighting.FogColor.G, lighting.FogColor.B, 1},
+			target == WorldColourTarget::Hdr
+				? glm::vec4{WorkingFromDisplay(lighting.FogColor.R),
+							WorkingFromDisplay(lighting.FogColor.G),
+							WorkingFromDisplay(lighting.FogColor.B),
+							1}
+				: glm::vec4{lighting.FogColor.R, lighting.FogColor.G, lighting.FogColor.B, 1},
 			{lighting.FogStart, lighting.FogEnd, 0, 0},
 			vector(eye.Position, 0)
 		};

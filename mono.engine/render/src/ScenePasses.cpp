@@ -14,6 +14,7 @@
 // own draws look like once it is, and those were written out twice side by side
 // before v0.15, so every bug in one was available to the other.
 
+#include "DisplayColour.hpp"
 #include "SsaoSettings.hpp"
 #include "capture/ViewRecording.hpp"
 #include "pipeline/GraphHistory.hpp"
@@ -656,10 +657,12 @@ namespace engine::render {
 			worldLighting.OutdoorAmbient.B,
 			1.0f,
 		};
+		// Forward and blended surfaces blend toward the same working-space fog
+		// as the deferred pass, so a far pane fogs to the authored display colour.
 		lighting.FogColour = glm::vec4{
-			worldLighting.FogColor.R,
-			worldLighting.FogColor.G,
-			worldLighting.FogColor.B,
+			WorkingFromDisplay(worldLighting.FogColor.R),
+			WorkingFromDisplay(worldLighting.FogColor.G),
+			WorkingFromDisplay(worldLighting.FogColor.B),
 			1.0f,
 		};
 		lighting.Fog = glm::vec4{worldLighting.FogStart, worldLighting.FogEnd, 0.0f, 0.0f};
