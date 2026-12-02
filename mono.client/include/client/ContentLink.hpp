@@ -99,6 +99,38 @@ namespace client {
 		std::string_view relayLabel
 	);
 
+	// The sources this client names and the publisher key it builds with.
+	struct ContentTrust {
+		// This client's own sources, as `dir:PATH` or `HOST:PORT`.
+		std::vector<std::string> Configured;
+
+		// The key manifests must verify against, as 64 hex characters.
+		std::string PublisherKey;
+	};
+
+	// Decides which of this client's sources and which publisher key a delivery
+	// client is built from.
+	//
+	// A key this client pinned always wins, so a pinned client refuses rather
+	// than downgrades. A client that pinned nothing takes the key the server
+	// named. The development defaults are not a pin: when a server names a
+	// publisher they give way entirely, the key because it cannot verify the
+	// server's content and the local store because it would shadow the
+	// server's catalogue.
+	//
+	// @param configured This client's own sources.
+	// @param pinnedKey The key this client was configured with, or empty.
+	// @param developmentDefaults Whether `configured` and `pinnedKey` are only
+	//        the development defaults (`Options::ContentDevelopmentDefaults`).
+	// @param offeredKey The key the server named, or empty.
+	// @since v0.26
+	ContentTrust ChooseContentTrust(
+		const std::vector<std::string> &configured,
+		std::string_view pinnedKey,
+		bool developmentDefaults,
+		std::string_view offeredKey
+	);
+
 	// The most bytes one relayed route may claim to be.
 	//
 	// **A bound on what a message can make this process allocate.** A server is

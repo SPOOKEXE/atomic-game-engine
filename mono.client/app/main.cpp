@@ -558,7 +558,7 @@ int main(int argc, char **argv) {
 	}
 	if (auto key = arguments.Get("publisher-key")) {
 		options.ContentPublisherKey = std::string(*key);
-	} else if (options.ContentSources.size() == 1 &&
+	} else if (options.ContentPublisherKey.empty() && options.ContentSources.size() == 1 &&
 			   options.ContentSources.front() ==
 				   "dir:" + engine::assets::DefaultLocalPaths().Processed.string()) {
 		// **The development key, and only for the store on this machine.** A
@@ -575,7 +575,12 @@ int main(int argc, char **argv) {
 		// everybody knows is not a trust boundary and must never become one for
 		// content somebody else served. `engine::assets::DevelopmentSigningKey` carries the
 		// same argument from the publishing end.
+		//
+		// **And never a pin.** A server that names its own publisher replaces
+		// this key and this store together, because its content is what the
+		// session is about and the development key cannot verify it.
 		options.ContentPublisherKey = engine::assets::DevelopmentPublisher().ToHex();
+		options.ContentDevelopmentDefaults = true;
 	}
 
 	if (auto tab = arguments.Get("profiler-tab")) {

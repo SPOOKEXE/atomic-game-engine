@@ -390,6 +390,13 @@ namespace client {
 		// pinned here.
 		std::string ContentPublisherKey;
 
+		// True when `ContentSources` and `ContentPublisherKey` are only the
+		// development defaults: the local store on this machine and its
+		// well-known key, filled in because nobody named either. They are not a
+		// pin, so a server that names a publisher replaces both - see
+		// `ChooseContentTrust`.
+		bool ContentDevelopmentDefaults = false;
+
 		// The hosts a server-named content origin may live on. Empty allows all.
 		//
 		// **Empty is right for a list a person typed and wrong for one that

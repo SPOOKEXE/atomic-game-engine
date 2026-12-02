@@ -17,6 +17,8 @@ TEST_DEPENDS("engine.game.content")
 TEST_DEPENDS("engine.delivery.relay")
 
 using client::AcceptOfferedContent;
+using client::ChooseContentTrust;
+using client::ContentTrust;
 using client::ContentLink;
 using client::MAXIMUM_RELAYED_ROUTE_BYTES;
 using client::MergeContentSources;
@@ -274,4 +276,33 @@ TEST_CASE("a relay is never written to", "[client][content]") {
 	// that tried would be asking a game server to publish on its behalf.
 	CHECK(merged.front().Readable());
 	CHECK_FALSE(merged.front().Writable());
+}
+
+TEST_CASE("a pinned publisher key is kept over the one a server names", "[client][content]") {
+	const std::vector<std::string> configured{"dir:/home/me/store"};
+	const ContentTrust trust = ChooseContentTrust(configured, "aa", false, "bb");
+	CHECK(trust.PublisherKey == "aa");
+	CHECK(trust.Configured == configured);
+}
+
+TEST_CASE("a client that pinned no key takes the server's", "[client][content]") {
+	const ContentTrust trust = ChooseContentTrust({"127.0.0.1:9080"}, {}, false, "bb");
+	CHECK(trust.PublisherKey == "bb");
+	CHECK(trust.Configured.size() == 1);
+}
+
+TEST_CASE("the development defaults give way to a server-named publisher", "[client][content]") {
+	// The local store and its well-known key fill in for a client that named
+	// nothing. Kept, they verified a relayed manifest against the development
+	// key and refused every server's content.
+	const std::vector<std::string> configured{"dir:/home/me/Documents/atomic-game-engine/cdn/processed"};
+
+	const ContentTrust served = ChooseContentTrust(configured, "dev", true, "bb");
+	CHECK(served.PublisherKey == "bb");
+	CHECK(served.Configured.empty());
+
+	// A server that names no publisher leaves the local store as it was.
+	const ContentTrust alone = ChooseContentTrust(configured, "dev", true, {});
+	CHECK(alone.PublisherKey == "dev");
+	CHECK(alone.Configured == configured);
 }

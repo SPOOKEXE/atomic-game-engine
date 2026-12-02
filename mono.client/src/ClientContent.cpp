@@ -197,8 +197,18 @@ namespace client {
 		engine::delivery::DeliverySettings settings;
 		settings.CachePath = Settings.ContentCache;
 		settings.AllowedHosts = Settings.ContentAllowedHosts;
-		settings.Sources = MergeContentSources(
+		// **A key pinned here is kept and a server's is only ever a fallback.** A
+		// pinned client refuses rather than downgrades, which is the same position
+		// `ConnectorSettings::ServerIdentity` takes one module along. The
+		// development defaults are not a pin and give way to a server's key.
+		const ContentTrust trust = ChooseContentTrust(
 			Settings.ContentSources,
+			Settings.ContentPublisherKey,
+			Settings.ContentDevelopmentDefaults,
+			content.PublisherKey
+		);
+		settings.Sources = MergeContentSources(
+			trust.Configured,
 			content.OfferedSources,
 			content.Relay ? std::string_view(content.RelayName) : std::string_view()
 		);
@@ -209,12 +219,7 @@ namespace client {
 			settings.Sources = engine::delivery::DeliverySettings::Default(Settings.ContentCache).Sources;
 		}
 
-		// **A key pinned here is kept and a server's is only ever a fallback.** A
-		// pinned client refuses rather than downgrades, which is the same position
-		// `ConnectorSettings::ServerIdentity` takes one module along.
-		const std::string &publisher =
-			Settings.ContentPublisherKey.empty() ? content.PublisherKey : Settings.ContentPublisherKey;
-		if (const auto key = engine::assets::PublicKey::FromHex(publisher)) {
+		if (const auto key = engine::assets::PublicKey::FromHex(trust.PublisherKey)) {
 			settings.Publisher = *key;
 		} else {
 			ENGINE_ERROR("content delivery needs --publisher-key, 64 hex characters");
