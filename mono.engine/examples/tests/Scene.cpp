@@ -1719,8 +1719,8 @@ TEST_CASE("the node graph scene drags nodes, pans and pulls wires", "[examples][
 	std::string error;
 	REQUIRE(LoadScene(store, systems, ExamplePath("NodeGraph.luau"), error));
 	const Entity canvas = FirstElement(store, "ScriptGraph");
-	const Entity add = store.FindFirstChild(canvas, "add1");
-	const Entity scale = store.FindFirstChild(canvas, "scale1");
+	const Entity add = store.FindFirstChild(canvas, "add");
+	const Entity scale = store.FindFirstChild(canvas, "scale");
 	REQUIRE(add != engine::ecs::NULL_ENTITY);
 	REQUIRE(scale != engine::ecs::NULL_ENTITY);
 
@@ -1733,6 +1733,7 @@ TEST_CASE("the node graph scene drags nodes, pans and pulls wires", "[examples][
 		request.Hovered = router.Hovered();
 		request.Pressed = router.Pressed();
 		request.Wire = router.NodeWire();
+		request.Drag = router.NodeDrag();
 		list.Rebuild(store, request);
 		engine::gui::Pointer pointer;
 		pointer.Position = at;
@@ -1762,6 +1763,13 @@ TEST_CASE("the node graph scene drags nodes, pans and pulls wires", "[examples][
 	};
 	send({0.0f, 0.0f}, false);
 
+	// A click on a node selects it.
+	send(centre(add), false);
+	send(centre(add), true);
+	send(centre(add), false);
+	REQUIRE(router.NodeSelection().size() == 1);
+	CHECK(router.NodeSelection().front() == add);
+
 	const float before = store.Get<engine::gui::Element>(add)->Position.X.Offset;
 	const Vector2 grab = centre(add) + Vector2{0.0f, 30.0f};
 	drag(grab, grab + Vector2{60.0f, 0.0f});
@@ -1773,10 +1781,16 @@ TEST_CASE("the node graph scene drags nodes, pans and pulls wires", "[examples][
 	CHECK(store.Get<engine::gui::NodeCanvas>(canvas)->Pan.X == Approx(50.0f));
 	CHECK(store.Get<engine::gui::NodeCanvas>(canvas)->Pan.Y == Approx(30.0f));
 
+	// Cut the wire from Add to Scale, then pull it again from port to port.
 	std::vector<Entity> links;
-	REQUIRE(engine::gui::NodeCanvasLinks(store, canvas, links) == 1);
-	store.DestroyInstance(links.front());
-	REQUIRE(engine::gui::NodeCanvasLinks(store, canvas, links) == 0);
+	REQUIRE(engine::gui::NodeCanvasLinks(store, canvas, links) == 6);
+	for (const Entity link : links) {
+		const auto *wire = store.Get<engine::gui::NodeCanvasLink>(link);
+		if (wire->FromNode == engine::core::Name("add") && wire->ToNode == engine::core::Name("scale")) {
+			store.DestroyInstance(link);
+		}
+	}
+	REQUIRE(engine::gui::NodeCanvasLinks(store, canvas, links) == 5);
 	send({0.0f, 0.0f}, false);
 	Entity output = engine::ecs::NULL_ENTITY;
 	Entity input = engine::ecs::NULL_ENTITY;
@@ -1793,7 +1807,7 @@ TEST_CASE("the node graph scene drags nodes, pans and pulls wires", "[examples][
 	REQUIRE(output != engine::ecs::NULL_ENTITY);
 	REQUIRE(input != engine::ecs::NULL_ENTITY);
 	drag(centre(output), centre(input));
-	REQUIRE(engine::gui::NodeCanvasLinks(store, canvas, links) == 1);
+	REQUIRE(engine::gui::NodeCanvasLinks(store, canvas, links) == 6);
 }
 
 TEST_CASE("the node graph scene draws a script graph two ways", "[examples][scene][gui][nodecanvas]") {
@@ -1810,12 +1824,24 @@ TEST_CASE("the node graph scene draws a script graph two ways", "[examples][scen
 		nodes += store.Get<engine::gui::NodeCanvasNode>(child) != nullptr ? 1 : 0;
 		links += store.Get<engine::gui::NodeCanvasLink>(child) != nullptr ? 1 : 0;
 	});
-	CHECK(nodes == 2);
-	CHECK(links == 1);
-	// Blueprint paints the canvas blue rather than the default black.
+	CHECK(nodes == 7);
+	CHECK(links == 6);
+	// The Dark theme paints the canvas true black, and the view names each
+	// node's def and draws a label per port.
 	const auto *background = store.Get<engine::gui::Background>(canvas);
 	REQUIRE(background != nullptr);
-	CHECK(background->Color.B > background->Color.R);
+	CHECK(background->Color == engine::core::Color3{0.0f, 0.0f, 0.0f});
+	const Entity add = store.FindFirstChild(canvas, "add");
+	REQUIRE(add != engine::ecs::NULL_ENTITY);
+	CHECK(store.Get<engine::gui::NodeCanvasNode>(add)->Type == engine::core::Name("math.add"));
+	CHECK(store.FindFirstChild(add, "label:in:a") != engine::ecs::NULL_ENTITY);
+	// The Divide node divides by zero, so its run failed and says why.
+	const Entity divide = store.FindFirstChild(canvas, "divide");
+	REQUIRE(divide != engine::ecs::NULL_ENTITY);
+	const auto *status = store.Get<engine::gui::NodeCanvasNodeStatus>(divide);
+	REQUIRE(status != nullptr);
+	CHECK(status->State == engine::gui::NodeState::Failed);
+	CHECK(status->Text.find("divide by zero") != std::string::npos);
 	const Entity painted = FirstElement(store, "PaintedGraph");
 	REQUIRE(painted != engine::ecs::NULL_ENTITY);
 	size_t boxes = 0;

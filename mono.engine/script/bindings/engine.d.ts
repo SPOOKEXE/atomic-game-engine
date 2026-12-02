@@ -465,6 +465,13 @@ declare interface FocusLostSignal {
 	Equals(other: FocusLostSignal): boolean;
 }
 
+// `nodeCanvas.InsertRequested`. See the Luau half for the arguments.
+declare interface NodeInsertSignal {
+	Connect(handler: (x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort | undefined) => void): RBXScriptConnection;
+	Once(handler: (x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort | undefined) => void): RBXScriptConnection;
+	Equals(other: NodeInsertSignal): boolean;
+}
+
 // --- queries ---------------------------------------------------------------
 
 declare interface RaycastParams {
@@ -535,6 +542,7 @@ declare namespace Enum {
 	interface NodeGroupLayout extends EnumItem { readonly __enum: "NodeGroupLayout"; }
 	interface NodePortDirection extends EnumItem { readonly __enum: "NodePortDirection"; }
 	interface NodePortEdge extends EnumItem { readonly __enum: "NodePortEdge"; }
+	interface NodeState extends EnumItem { readonly __enum: "NodeState"; }
 	interface NormalId extends EnumItem { readonly __enum: "NormalId"; }
 	interface ParticleChannel extends EnumItem { readonly __enum: "ParticleChannel"; }
 	interface ParticleEmitterShape extends EnumItem { readonly __enum: "ParticleEmitterShape"; }
@@ -868,6 +876,14 @@ declare namespace Enum {
 		readonly Top: NodePortEdge;
 		readonly Bottom: NodePortEdge;
 		readonly Corner: NodePortEdge;
+	};
+	const NodeState: {
+		readonly Idle: NodeState;
+		readonly Running: NodeState;
+		readonly Succeeded: NodeState;
+		readonly Warning: NodeState;
+		readonly Failed: NodeState;
+		readonly Bypassed: NodeState;
 	};
 	const NormalId: {
 		readonly Right: NormalId;
@@ -1426,6 +1442,55 @@ declare const MeshKernels: {
 	readonly Scatter: (out: MeshStream, input: MeshStream, indices: MeshStream, width: number) => boolean;
 };
 
+// A hit on a triangle tree. Triangle counts from 0, like the index stream;
+// A, B and C are the barycentric weights of the hit point.
+interface TriangleHit {
+	Triangle: number;
+	Distance: number;
+	Position: Vector3;
+	A: number;
+	B: number;
+	C: number;
+}
+
+// Triangle math, and trees over packed streams (f32 xyz positions, u32 ijk
+// triangles). A tree is a self-contained ArrayBuffer: it copies the corners, so
+// it is rebuilt after the positions move. `script/Geometry.hpp` has the layout.
+declare const Triangle: {
+	// Weights of the point on triangle abc closest to p.
+	readonly ClosestBarycentric: (p: Vector3, a: Vector3, b: Vector3, c: Vector3) => [number, number, number];
+	// That point, its weights and its squared distance from p.
+	readonly Closest: (
+		p: Vector3,
+		a: Vector3,
+		b: Vector3,
+		c: Vector3,
+	) => { Position: Vector3; A: number; B: number; C: number; DistanceSquared: number };
+	// The point at weights (wa, wb, wc) on abc.
+	readonly Evaluate: (a: Vector3, b: Vector3, c: Vector3, wa: number, wb: number, wc: number) => Vector3;
+	// Unit normal by the right-hand rule, or zero for a degenerate triangle.
+	readonly Normal: (a: Vector3, b: Vector3, c: Vector3) => Vector3;
+	readonly Area: (a: Vector3, b: Vector3, c: Vector3) => number;
+	// twoSided defaults to true; false skips back faces.
+	readonly Raycast: (
+		origin: Vector3,
+		direction: Vector3,
+		a: Vector3,
+		b: Vector3,
+		c: Vector3,
+		limit?: number,
+		twoSided?: boolean,
+	) => { Distance: number; A: number; B: number; C: number } | null;
+	// null when a stream is too short or an index names no vertex.
+	readonly BuildTree: (positions: MeshStream, triangles: MeshStream, count: number) => ArrayBuffer | null;
+	readonly TreeTriangleCount: (tree: MeshStream) => number;
+	readonly CastTree: (tree: MeshStream, origin: Vector3, direction: Vector3, limit?: number, twoSided?: boolean) => TriangleHit | null;
+	// Every hit along the ray, nearest first.
+	readonly CastTreeAll: (tree: MeshStream, origin: Vector3, direction: Vector3, limit?: number, twoSided?: boolean) => TriangleHit[];
+	// The closest surface point within limit; Distance is straight-line.
+	readonly NearestInTree: (tree: MeshStream, point: Vector3, limit?: number) => TriangleHit | null;
+};
+
 // --- the class tree -------------------------------------------------------
 
 declare interface Instance {
@@ -1794,6 +1859,7 @@ declare interface WorldCamera extends Camera {
 }
 
 declare interface SurfaceCamera extends Camera {
+	DoubleSided: boolean;
 	Effect: Enum.SurfaceEffect;
 	FPS: number;
 	Face: Enum.NormalId;
@@ -2647,10 +2713,12 @@ declare interface NodeCanvas extends Frame {
 	GridVisible: boolean;
 	MaximumZoom: number;
 	MinimumZoom: number;
+	SnapToGrid: boolean;
 	Zoom: number;
 	Connect(output: NodeCanvasPort, input: NodeCanvasPort): NodeCanvasLink;
 	Disconnect(input: NodeCanvasPort): boolean;
 	RefreshGroups(): number;
+	readonly InsertRequested: NodeInsertSignal;
 }
 
 declare interface NodeCanvasNode extends Frame {
@@ -2662,7 +2730,10 @@ declare interface NodeCanvasNode extends Frame {
 	MinimumSize: Vector2;
 	NodeId: string;
 	NodeType: string;
+	Progress: number;
 	Resizable: boolean;
+	State: Enum.NodeState;
+	StatusText: string;
 	Title: string;
 }
 
@@ -3466,7 +3537,7 @@ declare class NodeGraphRegistry {
 	DefineType(id: string, spec?: { Label?: string; Wire?: Color3 }): void;
 	DefineNode(spec: { Id: string; Version?: number; Category?: string; Label?: string; Inputs?: any[]; Outputs?: any[];
 		Params?: any[]; Pure?: boolean; Bypass?: { Input: string; Output: string }[];
-		Evaluate?: (ctx: { Node: string }, inputs: Record<string, any>) => Record<string, any> | undefined }): void;
+		Evaluate?: (ctx: { Node: string; Params: Record<string, any> }, inputs: Record<string, any>) => Record<string, any> | undefined }): void;
 	Destroy(): void;
 }
 declare class NodeGraphGraph {
@@ -3512,6 +3583,7 @@ declare class NodeGraphView {
 	Parent: Instance | undefined;
 	Paint: ((commands: any[], graph: NodeGraphGraph) => void) | undefined;
 	Size: { X: number; Y: number } | undefined;
+	readonly Canvas: NodeCanvas | undefined;
 	SetTheme(options: Record<string, any>): void;
 	GetDrawCommands(size?: { X: number; Y: number }): any[];
 	Refresh(): void;
@@ -3556,9 +3628,11 @@ declare interface NodeGraphService {
 	SetViewTheme(view: NodeGraphHandle, options: any): void;
 	SetViewRun(view: NodeGraphHandle, runner: NodeGraphHandle): void;
 	GetDrawCommands(view: NodeGraphHandle, width: number, height: number): any[];
-	RenderView(view: NodeGraphHandle, canvas: Instance): void;
+	RenderView(view: NodeGraphHandle, canvas: Instance): NodeCanvas | undefined;
 	SyncView(view: NodeGraphHandle): void;
 	ResetView(view: NodeGraphHandle): void;
+	InsertMatches(view: NodeGraphHandle, filter?: string, port?: Instance): { Id: string; Label: string }[];
+	LinkInserted(view: NodeGraphHandle, node: string, port?: Instance): boolean;
 	Destroy(handle: NodeGraphHandle): void;
 	ObjectCount(): number;
 	ThemeNames(): string[];

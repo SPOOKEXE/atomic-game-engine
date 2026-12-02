@@ -181,6 +181,56 @@ assert(#g:GetLinks() == 0, "pulled unlink")
 )");
 }
 
+TEST_CASE("a view reads nodes removed and copied on its canvas back into the graph", "[scripthost][nodegraph]") {
+	Store store("nodegraph_luau_canvas_edits");
+	const auto runtime = Make(store, Language::Luau);
+	MustRun(*runtime, std::string(LUAU_SETUP) + R"(
+local g = NG.Graph.new(reg)
+local a = g:AddNode("math.add", { b = 5 }, Vector2.new(0, 0))
+local b = g:AddNode("math.add", nil, Vector2.new(300, 0))
+local view = NG.View.new(g)
+local canvas = Instance.new("NodeCanvas")
+view.Parent = canvas
+local node = canvas:FindFirstChild(a)
+assert(node.NodeType == "math.add", "drawn with its def")
+-- What the canvas editor does for a duplicate: a clone with a fresh id.
+local copy = node:Clone()
+copy.NodeId = a .. "_2"
+copy.Name = a .. "_2"
+copy.Parent = canvas
+canvas:FindFirstChild(b):Destroy()
+view:Refresh()
+local ids = {}
+for _, n in g:GetNodes() do
+	ids[n.Id] = n
+end
+assert(ids[b] == nil, "removed on the canvas")
+assert(ids[a .. "_2"] ~= nil, "copied on the canvas")
+assert(ids[a .. "_2"].Params.b == 5, "the copy keeps its params")
+-- The insert menu's rows, filtered by name and by what a dropped wire could reach.
+local rows = NodeGraphService:InsertMatches(view._handle, "add", nil)
+assert(#rows == 1 and rows[1].Id == "math.add", "matched by name")
+local output = canvas:FindFirstChild(a):FindFirstChild("out:sum")
+assert(#NodeGraphService:InsertMatches(view._handle, "", output) == 1, "only math.add takes a number")
+local made = g:AddNode("math.add", nil, Vector2.new(0, 200))
+assert(NodeGraphService:LinkInserted(view._handle, made, output), "wired to the new node")
+assert(#g:GetLinks() == 1)
+-- A script node reads its params, defaults filled in, from ctx.Params.
+reg:DefineNode({
+	Id = "value.number",
+	Params = { { Name = "value", Type = "number", Default = 7 } },
+	Outputs = { { Name = "value", Type = "number" } },
+	Evaluate = function(ctx) return { value = ctx.Params.value } end,
+})
+local p = NG.Graph.new(reg)
+local seven = p:AddNode("value.number")
+local nine = p:AddNode("value.number", { value = 9 })
+local run = NG.Runner.new(p)
+run:Run()
+assert(run:Output(seven, "value") == 7 and run:Output(nine, "value") == 9, "params")
+)");
+}
+
 TEST_CASE("JavaScript builds, runs, hooks and refuses", "[scripthost][nodegraph]") {
 	Store store("nodegraph_js");
 	const auto runtime = Make(store, Language::JavaScript);

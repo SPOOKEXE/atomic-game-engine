@@ -303,11 +303,137 @@ end
 
 local View = {}
 
+-- The insert menu a canvas asks for: a search box over the node types that
+-- fit, at the pointer. Choosing one adds it where the canvas asked and wires a
+-- dropped wire to it. Built from ordinary gui instances on the canvas's screen.
+local MENU_WIDTH = 220
+local MENU_ROW = 22
+local MENU_ROWS = 12
+
+local function closeMenu(view)
+	local open = rawget(view, "_menu")
+	if open ~= nil then
+		rawset(view, "_menu", nil)
+		open:Destroy()
+	end
+end
+
+local function openMenu(view, canvas, x, y, screenX, screenY, port)
+	closeMenu(view)
+	local screen = canvas:FindFirstAncestorWhichIsA("LayerCollector")
+	if screen == nil then
+		return
+	end
+	local frame = Instance.new("Frame")
+	frame.Name = "NodeGraphInsert"
+	frame.Position = UDim2.fromOffset(screenX, screenY)
+	frame.BackgroundColor3 = Color3.new(0.04, 0.04, 0.04)
+	frame.BorderColor3 = Color3.new(0.3, 0.3, 0.3)
+	frame.ZIndex = 1000
+	local box = Instance.new("TextBox")
+	box.Name = "Search"
+	box.Size = UDim2.fromOffset(MENU_WIDTH, MENU_ROW + 2)
+	box.BackgroundColor3 = Color3.new(0.1, 0.1, 0.1)
+	box.BorderSizePixel = 0
+	box.TextColor3 = Color3.new(1, 1, 1)
+	box.PlaceholderText = "Add node"
+	box.PlaceholderColor3 = Color3.new(0.5, 0.5, 0.5)
+	box.Text = ""
+	box.TextXAlignment = Enum.TextXAlignment.Left
+	box.ClearTextOnFocus = false
+	box.ZIndex = 1001
+	box.Parent = frame
+	local rows = {}
+	local chosen = false
+	local function choose(def)
+		if chosen then
+			return
+		end
+		chosen = true
+		closeMenu(view)
+		local graph = view.Graph
+		local made = graph:AddNode(def, nil, Vector2.new(x, y))
+		if port ~= nil and Service:LinkInserted(view._handle, made, port) then
+			changed(graph)
+		end
+	end
+	local function fill()
+		for _, row in rows do
+			row:Destroy()
+		end
+		table.clear(rows)
+		for index, match in Service:InsertMatches(view._handle, box.Text, port) do
+			if index > MENU_ROWS then
+				break
+			end
+			local row = Instance.new("TextButton")
+			row.Name = match.Id
+			row.Position = UDim2.fromOffset(0, MENU_ROW + 2 + (index - 1) * MENU_ROW)
+			row.Size = UDim2.fromOffset(MENU_WIDTH, MENU_ROW)
+			row.BackgroundColor3 = if index == 1 then Color3.new(0.16, 0.16, 0.16) else Color3.new(0.04, 0.04, 0.04)
+			row.BorderSizePixel = 0
+			row.TextColor3 = Color3.new(1, 1, 1)
+			row.TextXAlignment = Enum.TextXAlignment.Left
+			row.Text = "  " .. match.Label
+			row.ZIndex = 1001
+			-- On the press: the release would come after the search box lost
+			-- the keyboard and closed the menu.
+			row.InputBegan:Connect(function()
+				choose(match.Id)
+			end)
+			row.Parent = frame
+			table.insert(rows, row)
+		end
+		frame.Size = UDim2.fromOffset(MENU_WIDTH, MENU_ROW + 2 + #rows * MENU_ROW)
+	end
+	box:GetPropertyChangedSignal("Text"):Connect(fill)
+	box.FocusLost:Connect(function(enterPressed)
+		if enterPressed then
+			local first = Service:InsertMatches(view._handle, box.Text, port)[1]
+			if first ~= nil then
+				choose(first.Id)
+				return
+			end
+		end
+		task.defer(function()
+			if not chosen and rawget(view, "_menu") == frame then
+				closeMenu(view)
+			end
+		end)
+	end)
+	fill()
+	frame.Parent = screen
+	rawset(view, "_menu", frame)
+	box:VirtualFocus()
+end
+
+-- Listens to the canvas the view last drew on for insert requests.
+local function watch(view, canvas)
+	if rawget(view, "_watched") == canvas then
+		return
+	end
+	local held = rawget(view, "_watch")
+	if held ~= nil then
+		held:Disconnect()
+	end
+	rawset(view, "_watch", nil)
+	rawset(view, "_watched", canvas)
+	-- Only a client hears pointer input, so only a client listens.
+	if canvas ~= nil and game:GetService("RunService"):IsClient() then
+		rawset(view, "_watch", canvas.InsertRequested:Connect(function(x, y, screenX, screenY, port)
+			openMenu(view, canvas, x, y, screenX, screenY, port)
+		end))
+	end
+end
+
 local function viewIndex(view, key)
 	if key == "Parent" then
 		return rawget(view, "_parent")
 	elseif key == "Paint" then
 		return rawget(view, "_paint")
+	elseif key == "Canvas" then
+		-- The canvas last drawn on: a client's own copy of the one it named.
+		return rawget(view, "_watched")
 	end
 	return View[key]
 end
@@ -353,11 +479,16 @@ function View:Refresh()
 	end
 	local parent = rawget(self, "_parent")
 	if parent ~= nil then
-		Service:RenderView(self._handle, parent)
+		local drawn = Service:RenderView(self._handle, parent)
+		if drawn ~= nil then
+			watch(self, drawn)
+		end
 	end
 end
 
 function View:Destroy()
+	closeMenu(self)
+	watch(self, nil)
 	self.Graph._views[self] = nil
 	Service:Destroy(self._handle)
 end
@@ -598,6 +729,11 @@ return table.freeze({
 		}
 	}
 
+	// The insert menu a canvas asks for; the Luau half says how it behaves.
+	const MENU_WIDTH = 220;
+	const MENU_ROW = 22;
+	const MENU_ROWS = 12;
+
 	class View {
 		constructor(graph, options) {
 			this._handle = Service.CreateView(graph._handle, options);
@@ -617,6 +753,10 @@ return table.freeze({
 		get Paint() {
 			return this._paint;
 		}
+		// The canvas last drawn on: a client's own copy of the one it named.
+		get Canvas() {
+			return this._watched;
+		}
 		set Paint(value) {
 			this._paint = value;
 			this.Refresh();
@@ -634,9 +774,103 @@ return table.freeze({
 				this._paint(this.GetDrawCommands(), this.Graph);
 				return;
 			}
-			if (this._parent) Service.RenderView(this._handle, this._parent);
+			if (this._parent) {
+				const drawn = Service.RenderView(this._handle, this._parent);
+				if (drawn) this._watch(drawn);
+			}
+		}
+		_watch(canvas) {
+			if (this._watched === canvas) return;
+			if (this._watching) this._watching.Disconnect();
+			this._watching = undefined;
+			this._watched = canvas;
+			// Only a client hears pointer input, so only a client listens.
+			if (canvas && game.GetService("RunService").IsClient()) {
+				this._watching = canvas.InsertRequested.Connect((x, y, screenX, screenY, port) =>
+					this._openMenu(canvas, x, y, screenX, screenY, port)
+				);
+			}
+		}
+		_closeMenu() {
+			const open = this._menu;
+			this._menu = undefined;
+			if (open) open.Destroy();
+		}
+		_openMenu(canvas, x, y, screenX, screenY, port) {
+			this._closeMenu();
+			const screen = canvas.FindFirstAncestorWhichIsA("LayerCollector");
+			if (!screen) return;
+			const frame = Instance.new("Frame");
+			frame.Name = "NodeGraphInsert";
+			frame.Position = UDim2.fromOffset(screenX, screenY);
+			frame.BackgroundColor3 = Color3.new(0.04, 0.04, 0.04);
+			frame.BorderColor3 = Color3.new(0.3, 0.3, 0.3);
+			frame.ZIndex = 1000;
+			const box = Instance.new("TextBox");
+			box.Name = "Search";
+			box.Size = UDim2.fromOffset(MENU_WIDTH, MENU_ROW + 2);
+			box.BackgroundColor3 = Color3.new(0.1, 0.1, 0.1);
+			box.BorderSizePixel = 0;
+			box.TextColor3 = Color3.new(1, 1, 1);
+			box.PlaceholderText = "Add node";
+			box.PlaceholderColor3 = Color3.new(0.5, 0.5, 0.5);
+			box.Text = "";
+			box.TextXAlignment = Enum.TextXAlignment.Left;
+			box.ClearTextOnFocus = false;
+			box.ZIndex = 1001;
+			box.Parent = frame;
+			const rows = [];
+			let chosen = false;
+			const choose = (def) => {
+				if (chosen) return;
+				chosen = true;
+				this._closeMenu();
+				const graph = this.Graph;
+				const made = graph.AddNode(def, undefined, Vector2.new(x, y));
+				if (port && Service.LinkInserted(this._handle, made, port)) graph._changed();
+			};
+			const fill = () => {
+				for (const row of rows) row.Destroy();
+				rows.length = 0;
+				const matches = Service.InsertMatches(this._handle, box.Text, port);
+				matches.slice(0, MENU_ROWS).forEach((match, index) => {
+					const row = Instance.new("TextButton");
+					row.Name = match.Id;
+					row.Position = UDim2.fromOffset(0, MENU_ROW + 2 + index * MENU_ROW);
+					row.Size = UDim2.fromOffset(MENU_WIDTH, MENU_ROW);
+					row.BackgroundColor3 = index === 0 ? Color3.new(0.16, 0.16, 0.16) : Color3.new(0.04, 0.04, 0.04);
+					row.BorderSizePixel = 0;
+					row.TextColor3 = Color3.new(1, 1, 1);
+					row.TextXAlignment = Enum.TextXAlignment.Left;
+					row.Text = "  " + match.Label;
+					row.ZIndex = 1001;
+					row.InputBegan.Connect(() => choose(match.Id));
+					row.Parent = frame;
+					rows.push(row);
+				});
+				frame.Size = UDim2.fromOffset(MENU_WIDTH, MENU_ROW + 2 + rows.length * MENU_ROW);
+			};
+			box.GetPropertyChangedSignal("Text").Connect(fill);
+			box.FocusLost.Connect((enterPressed) => {
+				if (enterPressed) {
+					const first = Service.InsertMatches(this._handle, box.Text, port)[0];
+					if (first) {
+						choose(first.Id);
+						return;
+					}
+				}
+				task.defer(() => {
+					if (!chosen && this._menu === frame) this._closeMenu();
+				});
+			});
+			fill();
+			frame.Parent = screen;
+			this._menu = frame;
+			box.VirtualFocus();
 		}
 		Destroy() {
+			this._closeMenu();
+			this._watch(undefined);
 			this.Graph._views.delete(this);
 			Service.Destroy(this._handle);
 		}

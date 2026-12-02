@@ -429,6 +429,7 @@
 			"superclass": "Camera",
 			"tags": [],
 			"members": [
+				{"kind":"property","name":"DoubleSided","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Effect","type":"Enum.SurfaceEffect","writable":true,"valueType":"Enum.SurfaceEffect","storage":"field"},
 				{"kind":"property","name":"FPS","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Face","type":"Enum.NormalId","writable":true,"valueType":"Enum.NormalId","storage":"field"},
@@ -1670,9 +1671,11 @@
 				{"kind":"method","name":"Disconnect","parameters":[{"name":"input","type":"NodeCanvasPort"}],"returns":"boolean"},
 				{"kind":"property","name":"GridSize","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"GridVisible","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"event","name":"InsertRequested","type":"NodeInsertSignal","parameters":[{"name":"x","type":"number"},{"name":"y","type":"number"},{"name":"screenX","type":"number"},{"name":"screenY","type":"number"},{"name":"port","type":"NodeCanvasPort?"}]},
 				{"kind":"property","name":"MaximumZoom","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"MinimumZoom","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"method","name":"RefreshGroups","parameters":[],"returns":"number"},
+				{"kind":"property","name":"SnapToGrid","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Zoom","type":"number","writable":true,"valueType":"float","storage":"field"}
 			]
 		},
@@ -1689,7 +1692,10 @@
 				{"kind":"property","name":"MinimumSize","type":"Vector2","writable":true,"valueType":"Vector2","storage":"field"},
 				{"kind":"property","name":"NodeId","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"NodeType","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"Progress","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Resizable","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"State","type":"Enum.NodeState","writable":true,"valueType":"Enum.NodeState","storage":"field"},
+				{"kind":"property","name":"StatusText","type":"string","writable":true,"valueType":"String","storage":"field"},
 				{"kind":"property","name":"Title","type":"string","writable":true,"valueType":"String","storage":"field"}
 			]
 		},
@@ -2830,7 +2836,9 @@
 				{"kind":"method","name":"GetLinks","parameters":[{"name":"graph","type":"number"}],"returns":"any"},
 				{"kind":"method","name":"GetNodes","parameters":[{"name":"graph","type":"number"}],"returns":"any"},
 				{"kind":"method","name":"HostGraphNames","parameters":[],"returns":"{string}"},
+				{"kind":"method","name":"InsertMatches","parameters":[{"name":"view","type":"number"},{"name":"filter","type":"string?"},{"name":"port","type":"Instance?"}],"returns":"{{ Id: string, Label: string }}"},
 				{"kind":"method","name":"Link","parameters":[{"name":"graph","type":"number"},{"name":"from","type":"string"},{"name":"fromPort","type":"string"},{"name":"to","type":"string"},{"name":"toPort","type":"string"}],"returns":"()"},
+				{"kind":"method","name":"LinkInserted","parameters":[{"name":"view","type":"number"},{"name":"node","type":"string"},{"name":"port","type":"Instance?"}],"returns":"boolean"},
 				{"kind":"method","name":"Load","parameters":[{"name":"graph","type":"number"},{"name":"text","type":"string"}],"returns":"()"},
 				{"kind":"method","name":"MoveNode","parameters":[{"name":"graph","type":"number"},{"name":"node","type":"string"},{"name":"x","type":"number"},{"name":"y","type":"number"}],"returns":"()"},
 				{"kind":"method","name":"ObjectCount","parameters":[],"returns":"number"},
@@ -2839,7 +2847,7 @@
 				{"kind":"method","name":"OpenProcedural","parameters":[],"returns":"{ Graph: number, Registry: number }"},
 				{"kind":"method","name":"Output","parameters":[{"name":"runner","type":"number"},{"name":"node","type":"string"},{"name":"port","type":"string"}],"returns":"any"},
 				{"kind":"method","name":"RemoveNode","parameters":[{"name":"graph","type":"number"},{"name":"node","type":"string"}],"returns":"boolean"},
-				{"kind":"method","name":"RenderView","parameters":[{"name":"view","type":"number"},{"name":"canvas","type":"Instance"}],"returns":"()"},
+				{"kind":"method","name":"RenderView","parameters":[{"name":"view","type":"number"},{"name":"canvas","type":"Instance"}],"returns":"NodeCanvas?"},
 				{"kind":"method","name":"ResetView","parameters":[{"name":"view","type":"number"}],"returns":"()"},
 				{"kind":"method","name":"Run","parameters":[{"name":"runner","type":"number"},{"name":"inputs","type":"any?"}],"returns":"NodeGraphReport"},
 				{"kind":"method","name":"Save","parameters":[{"name":"graph","type":"number"}],"returns":"string"},
@@ -2856,6 +2864,14 @@
 				{"kind":"method","name":"WriteImageGraph","parameters":[{"name":"graph","type":"number"}],"returns":"string"}
 			],
 			"tags": ["Service"]
+		},
+		{
+			"name": "NodeInsertSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort?) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort?) -> ()"}],"returns":"RBXScriptConnection"}
+			]
 		},
 		{
 			"name": "NumberRange",
@@ -3810,6 +3826,17 @@
 			]
 		},
 		{
+			"name": "NodeState",
+			"items": [
+				{"name":"Idle","value":0},
+				{"name":"Running","value":1},
+				{"name":"Succeeded","value":2},
+				{"name":"Warning","value":3},
+				{"name":"Failed","value":4},
+				{"name":"Bypassed","value":5}
+			]
+		},
+		{
 			"name": "NormalId",
 			"items": [
 				{"name":"Right","value":0},
@@ -4694,6 +4721,24 @@
 			"type": "TeleportService"
 		},
 		{
+			"name": "Triangle",
+			"kind": "library",
+			"functions": [
+				{"name":"Area","parameters":[{"name":"a","type":"Vector3"},{"name":"b","type":"Vector3"},{"name":"c","type":"Vector3"}],"returns":"number"},
+				{"name":"BuildTree","parameters":[{"name":"positions","type":"buffer"},{"name":"triangles","type":"buffer"},{"name":"count","type":"number"}],"returns":"buffer?"},
+				{"name":"CastTree","parameters":[{"name":"tree","type":"buffer"},{"name":"origin","type":"Vector3"},{"name":"direction","type":"Vector3"},{"name":"limit","type":"number?"},{"name":"twoSided","type":"boolean?"}],"returns":"TriangleHit?"},
+				{"name":"CastTreeAll","parameters":[{"name":"tree","type":"buffer"},{"name":"origin","type":"Vector3"},{"name":"direction","type":"Vector3"},{"name":"limit","type":"number?"},{"name":"twoSided","type":"boolean?"}],"returns":"{TriangleHit}"},
+				{"name":"Closest","parameters":[{"name":"p","type":"Vector3"},{"name":"a","type":"Vector3"},{"name":"b","type":"Vector3"},{"name":"c","type":"Vector3"}],"returns":"(Vector3, number, number, number, number)"},
+				{"name":"ClosestBarycentric","parameters":[{"name":"p","type":"Vector3"},{"name":"a","type":"Vector3"},{"name":"b","type":"Vector3"},{"name":"c","type":"Vector3"}],"returns":"(number, number, number)"},
+				{"name":"Evaluate","parameters":[{"name":"a","type":"Vector3"},{"name":"b","type":"Vector3"},{"name":"c","type":"Vector3"},{"name":"wa","type":"number"},{"name":"wb","type":"number"},{"name":"wc","type":"number"}],"returns":"Vector3"},
+				{"name":"NearestInTree","parameters":[{"name":"tree","type":"buffer"},{"name":"point","type":"Vector3"},{"name":"limit","type":"number?"}],"returns":"TriangleHit?"},
+				{"name":"Normal","parameters":[{"name":"a","type":"Vector3"},{"name":"b","type":"Vector3"},{"name":"c","type":"Vector3"}],"returns":"Vector3"},
+				{"name":"Raycast","parameters":[{"name":"origin","type":"Vector3"},{"name":"direction","type":"Vector3"},{"name":"a","type":"Vector3"},{"name":"b","type":"Vector3"},{"name":"c","type":"Vector3"},{"name":"limit","type":"number?"},{"name":"twoSided","type":"boolean?"}],"returns":"(number?, number?, number?, number?)"},
+				{"name":"TreeTriangleCount","parameters":[{"name":"tree","type":"buffer"}],"returns":"number"}
+			],
+			"values": []
+		},
+		{
 			"name": "TweenInfo",
 			"kind": "library",
 			"datatype": "TweenInfo"
@@ -5274,7 +5319,7 @@
 			"fields": [
 				{"name":"Bypass","type":"{{ Input: string, Output: string }}?"},
 				{"name":"Category","type":"string?"},
-				{"name":"Evaluate","type":"((ctx: { Node: string }, inputs: { [string]: any }) -> { [string]: any }?)?"},
+				{"name":"Evaluate","type":"((ctx: { Node: string, Params: { [string]: any } }, inputs: { [string]: any }) -> { [string]: any }?)?"},
 				{"name":"Id","type":"string"},
 				{"name":"Inputs","type":"{NodeGraphPort}?"},
 				{"name":"Label","type":"string?"},
@@ -5360,6 +5405,7 @@
 		{
 			"name": "NodeGraphView",
 			"fields": [
+				{"name":"Canvas","type":"NodeCanvas?"},
 				{"name":"Destroy","type":"(self: NodeGraphView) -> ()"},
 				{"name":"GetDrawCommands","type":"(self: NodeGraphView, size: Vector2?) -> {NodeGraphDrawCommand}"},
 				{"name":"Graph","type":"NodeGraphGraph"},
@@ -5541,6 +5587,17 @@
 				{"name":"UpdateCadenceService","type":"UpdateCadenceService"},
 				{"name":"UserInputService","type":"UserInputServiceType"},
 				{"name":"Workspace","type":"Workspace"}
+			]
+		},
+		{
+			"name": "TriangleHit",
+			"fields": [
+				{"name":"A","type":"number"},
+				{"name":"B","type":"number"},
+				{"name":"C","type":"number"},
+				{"name":"Distance","type":"number"},
+				{"name":"Position","type":"Vector3"},
+				{"name":"Triangle","type":"number"}
 			]
 		}
 	]

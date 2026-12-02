@@ -1152,6 +1152,14 @@ declare extern type FocusLostSignal with
 	function Once(self, handler: (enterPressed: boolean) -> ()): RBXScriptConnection
 end
 
+-- `nodeCanvas.InsertRequested`: where a new node goes in the canvas's node
+-- coordinates, where the pointer is, and the port a dropped wire came from or
+-- nil. The canvas asks; the script decides what to insert.
+declare extern type NodeInsertSignal with
+	function Connect(self, handler: (x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort?) -> ()): RBXScriptConnection
+	function Once(self, handler: (x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort?) -> ()): RBXScriptConnection
+end
+
 -- --- queries ---------------------------------------------------------------
 
 declare extern type RaycastParams with
@@ -1453,6 +1461,36 @@ declare MeshKernels: {
 	Gather: (out: buffer, input: buffer, indices: buffer, width: number) -> boolean,
 	-- out[indices[i]] = input[i]; a later entry wins a shared slot.
 	Scatter: (out: buffer, input: buffer, indices: buffer, width: number) -> boolean,
+}
+
+-- A hit on a triangle tree. Triangle counts from 0, like the index stream;
+-- A, B and C are the barycentric weights of the hit point.
+export type TriangleHit = { Triangle: number, Distance: number, Position: Vector3, A: number, B: number, C: number }
+
+-- Triangle math, and trees over packed streams (f32 xyz positions, u32 ijk
+-- triangles). A tree is a self-contained buffer: it copies the corners, so it
+-- is rebuilt after the positions move. `script/Geometry.hpp` has the layout.
+declare Triangle: {
+	-- Weights of the point on triangle abc closest to p.
+	ClosestBarycentric: (p: Vector3, a: Vector3, b: Vector3, c: Vector3) -> (number, number, number),
+	-- That point, its weights and its squared distance from p.
+	Closest: (p: Vector3, a: Vector3, b: Vector3, c: Vector3) -> (Vector3, number, number, number, number),
+	-- The point at weights (wa, wb, wc) on abc.
+	Evaluate: (a: Vector3, b: Vector3, c: Vector3, wa: number, wb: number, wc: number) -> Vector3,
+	-- Unit normal by the right-hand rule, or zero for a degenerate triangle.
+	Normal: (a: Vector3, b: Vector3, c: Vector3) -> Vector3,
+	Area: (a: Vector3, b: Vector3, c: Vector3) -> number,
+	-- Distance (in multiples of direction) and weights where the ray meets abc.
+	-- twoSided defaults to true; false skips back faces.
+	Raycast: (origin: Vector3, direction: Vector3, a: Vector3, b: Vector3, c: Vector3, limit: number?, twoSided: boolean?) -> (number?, number?, number?, number?),
+	-- nil when a stream is too short or an index names no vertex.
+	BuildTree: (positions: buffer, triangles: buffer, count: number) -> buffer?,
+	TreeTriangleCount: (tree: buffer) -> number,
+	CastTree: (tree: buffer, origin: Vector3, direction: Vector3, limit: number?, twoSided: boolean?) -> TriangleHit?,
+	-- Every hit along the ray, nearest first.
+	CastTreeAll: (tree: buffer, origin: Vector3, direction: Vector3, limit: number?, twoSided: boolean?) -> { TriangleHit },
+	-- The closest surface point within limit; Distance is straight-line.
+	NearestInTree: (tree: buffer, point: Vector3, limit: number?) -> TriangleHit?,
 }
 
 )LUAU";
@@ -1823,7 +1861,7 @@ export type NodeGraphParam = { Name: string, Type: string?, Default: any?, Label
 	Minimum: number?, Maximum: number? }
 export type NodeGraphNodeSpec = { Id: string, Version: number?, Category: string?, Label: string?,
 	Inputs: { NodeGraphPort }?, Outputs: { NodeGraphPort }?, Params: { NodeGraphParam }?, Pure: boolean?,
-	Bypass: { { Input: string, Output: string } }?, Evaluate: ((ctx: { Node: string }, inputs: { [string]: any }) -> { [string]: any }?)? }
+	Bypass: { { Input: string, Output: string } }?, Evaluate: ((ctx: { Node: string, Params: { [string]: any } }, inputs: { [string]: any }) -> { [string]: any }?)? }
 export type NodeGraphNodeReport = { Status: string, Note: string, Milliseconds: number, Bytes: number }
 export type NodeGraphReport = { RunNumber: number, Ran: number, Cached: number, Skipped: number, Waiting: number,
 	Failed: number, Bypassed: number, Budget: number, Milliseconds: number, Complete: boolean, PeakBytes: number,
@@ -1904,6 +1942,7 @@ declare extern type NodeGraphService with
 	function AddNode(self, graph: NodeGraphHandle, def: string, params: any?, x: number?, y: number?, id: string?): string
 	function RemoveNode(self, graph: NodeGraphHandle, node: string): boolean
 	function Link(self, graph: NodeGraphHandle, from: string, fromPort: string, to: string, toPort: string): ()
+	read Canvas: NodeCanvas?,
 	function Unlink(self, graph: NodeGraphHandle, from: string, fromPort: string, to: string, toPort: string): boolean
 	function SetParam(self, graph: NodeGraphHandle, node: string, name: string, value: any): ()
 	function MoveNode(self, graph: NodeGraphHandle, node: string, x: number, y: number): ()
@@ -1927,7 +1966,7 @@ declare extern type NodeGraphService with
 	function SetViewTheme(self, view: NodeGraphHandle, options: any): ()
 	function SetViewRun(self, view: NodeGraphHandle, runner: NodeGraphHandle): ()
 	function GetDrawCommands(self, view: NodeGraphHandle, width: number, height: number): { NodeGraphDrawCommand }
-	function RenderView(self, view: NodeGraphHandle, canvas: Instance): ()
+	function RenderView(self, view: NodeGraphHandle, canvas: Instance): NodeCanvas?
 	function SyncView(self, view: NodeGraphHandle): ()
 	function ResetView(self, view: NodeGraphHandle): ()
 	function Destroy(self, handle: NodeGraphHandle): ()
@@ -1960,6 +1999,8 @@ export type ProceduralRegion = { X: number, Z: number, Cells: number }
 export type ProceduralSourceKey = { Kind: "Village" | "Entrance", Name: string }
 export type ProceduralSource = {
 	Kind: "Village" | "Entrance",
+	function InsertMatches(self, view: NodeGraphHandle, filter: string?, port: Instance?): { { Id: string, Label: string } }
+	function LinkInserted(self, view: NodeGraphHandle, node: string, port: Instance?): boolean
 	Name: string,
 	X: number,
 	Z: number,
@@ -3298,6 +3339,7 @@ declare task: {
 			if (name == "TextBox") {
 				out << "\tfunction VirtualFocus(self): ()\n";
 				out << "\tfunction VirtualUnfocus(self): ()\n";
+				out << "\tInsertRequested: NodeInsertSignal\n";
 				out << "\tfunction VirtualText(self, text: string): ()\n";
 				out << "\tfunction VirtualSubmit(self): ()\n";
 			}
@@ -4012,6 +4054,13 @@ declare interface RaycastResult {
 
 )TS";
 
+// `nodeCanvas.InsertRequested`. See the Luau half for the arguments.
+declare interface NodeInsertSignal {
+	Connect(handler: (x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort | undefined) => void): RBXScriptConnection;
+	Once(handler: (x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort | undefined) => void): RBXScriptConnection;
+	Equals(other: NodeInsertSignal): boolean;
+}
+
 	// The rest of the datatype vocabulary.
 	//
 	// **Four of these carry less than the Luau half, and none of it is an
@@ -4323,6 +4372,55 @@ declare const MeshKernels: {
 	readonly Scatter: (out: MeshStream, input: MeshStream, indices: MeshStream, width: number) => boolean;
 };
 
+// A hit on a triangle tree. Triangle counts from 0, like the index stream;
+// A, B and C are the barycentric weights of the hit point.
+interface TriangleHit {
+	Triangle: number;
+	Distance: number;
+	Position: Vector3;
+	A: number;
+	B: number;
+	C: number;
+}
+
+// Triangle math, and trees over packed streams (f32 xyz positions, u32 ijk
+// triangles). A tree is a self-contained ArrayBuffer: it copies the corners, so
+// it is rebuilt after the positions move. `script/Geometry.hpp` has the layout.
+declare const Triangle: {
+	// Weights of the point on triangle abc closest to p.
+	readonly ClosestBarycentric: (p: Vector3, a: Vector3, b: Vector3, c: Vector3) => [number, number, number];
+	// That point, its weights and its squared distance from p.
+	readonly Closest: (
+		p: Vector3,
+		a: Vector3,
+		b: Vector3,
+		c: Vector3,
+	) => { Position: Vector3; A: number; B: number; C: number; DistanceSquared: number };
+	// The point at weights (wa, wb, wc) on abc.
+	readonly Evaluate: (a: Vector3, b: Vector3, c: Vector3, wa: number, wb: number, wc: number) => Vector3;
+	// Unit normal by the right-hand rule, or zero for a degenerate triangle.
+	readonly Normal: (a: Vector3, b: Vector3, c: Vector3) => Vector3;
+	readonly Area: (a: Vector3, b: Vector3, c: Vector3) => number;
+	// twoSided defaults to true; false skips back faces.
+	readonly Raycast: (
+		origin: Vector3,
+		direction: Vector3,
+		a: Vector3,
+		b: Vector3,
+		c: Vector3,
+		limit?: number,
+		twoSided?: boolean,
+	) => { Distance: number; A: number; B: number; C: number } | null;
+	// null when a stream is too short or an index names no vertex.
+	readonly BuildTree: (positions: MeshStream, triangles: MeshStream, count: number) => ArrayBuffer | null;
+	readonly TreeTriangleCount: (tree: MeshStream) => number;
+	readonly CastTree: (tree: MeshStream, origin: Vector3, direction: Vector3, limit?: number, twoSided?: boolean) => TriangleHit | null;
+	// Every hit along the ray, nearest first.
+	readonly CastTreeAll: (tree: MeshStream, origin: Vector3, direction: Vector3, limit?: number, twoSided?: boolean) => TriangleHit[];
+	// The closest surface point within limit; Distance is straight-line.
+	readonly NearestInTree: (tree: MeshStream, point: Vector3, limit?: number) => TriangleHit | null;
+};
+
 )TS";
 
 	// The TypeScript globals, emitted after the class tree they reach.
@@ -4622,7 +4720,7 @@ declare class NodeGraphRegistry {
 	DefineType(id: string, spec?: { Label?: string; Wire?: Color3 }): void;
 	DefineNode(spec: { Id: string; Version?: number; Category?: string; Label?: string; Inputs?: any[]; Outputs?: any[];
 		Params?: any[]; Pure?: boolean; Bypass?: { Input: string; Output: string }[];
-		Evaluate?: (ctx: { Node: string }, inputs: Record<string, any>) => Record<string, any> | undefined }): void;
+		Evaluate?: (ctx: { Node: string; Params: Record<string, any> }, inputs: Record<string, any>) => Record<string, any> | undefined }): void;
 	Destroy(): void;
 }
 declare class NodeGraphGraph {
@@ -4712,7 +4810,7 @@ declare interface NodeGraphService {
 	SetViewTheme(view: NodeGraphHandle, options: any): void;
 	SetViewRun(view: NodeGraphHandle, runner: NodeGraphHandle): void;
 	GetDrawCommands(view: NodeGraphHandle, width: number, height: number): any[];
-	RenderView(view: NodeGraphHandle, canvas: Instance): void;
+	RenderView(view: NodeGraphHandle, canvas: Instance): NodeCanvas | undefined;
 	SyncView(view: NodeGraphHandle): void;
 	ResetView(view: NodeGraphHandle): void;
 	Destroy(handle: NodeGraphHandle): void;
@@ -4747,6 +4845,7 @@ interface ProceduralSourceKey { Kind: "Village" | "Entrance"; Name: string; }
 interface ProceduralSource extends ProceduralSourceKey {
 	X: number;
 	Z: number;
+	readonly Canvas: NodeCanvas | undefined;
 	TargetVillage?: string;
 }
 interface ProceduralParameter { Node: string; Name: string; Value: number; }
@@ -4794,6 +4893,8 @@ declare interface ProceduralService {
 	Progress(ticket: ProceduralTicket): ProceduralProgress;
 	Cancel(ticket: ProceduralTicket): boolean;
 	Publish(tickets: ProceduralTicket[]): boolean;
+	InsertMatches(view: NodeGraphHandle, filter?: string, port?: Instance): { Id: string; Label: string }[];
+	LinkInserted(view: NodeGraphHandle, node: string, port?: Instance): boolean;
 	Release(ticket: ProceduralTicket): boolean;
 }
 
@@ -5708,6 +5809,7 @@ declare const task: {
 					   "string, allowBinding?: boolean): PluginAction;\n";
 				out << "\tCreatePluginMenu(id: string, title?: string, icon?: string): PluginMenu;\n";
 				out << "\tCreateDockWidgetPluginGui(pluginGuiId: string, info: DockWidgetPluginGuiInfo): "
+				out << "\treadonly InsertRequested: NodeInsertSignal;\n";
 					   "DockWidgetPluginGui;\n";
 				out << "\tCreateDockWidgetPluginGuiAsync(pluginGuiId: string, info: "
 					   "DockWidgetPluginGuiInfo): "

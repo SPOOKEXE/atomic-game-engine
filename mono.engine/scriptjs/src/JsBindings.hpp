@@ -439,6 +439,9 @@ namespace engine::script {
 	// vertex streams (`script/MeshKernels.hpp`). Twin of `OpenMeshKernels`.
 	void InstallJsMeshKernels(JSContext *context, JSValueConst global);
 
+	// Installs the frozen `Triangle` object (`script/Geometry.hpp`).
+	void InstallJsGeometry(JSContext *context, JSValueConst global);
+
 	// Every service this language binds, from the catalogue.
 	//
 	// **The list is `ServiceCatalogue.cpp`'s and not this file's**, which is what

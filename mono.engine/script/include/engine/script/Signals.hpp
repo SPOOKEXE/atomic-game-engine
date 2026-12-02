@@ -210,6 +210,16 @@ namespace engine::script {
 		GuiDragContinue,
 		GuiDragEnded,
 
+		// `nodeCanvas.InsertRequested(x, y, screenX, screenY, port)` - the canvas
+		// asks for an insert menu: a wire was dropped on empty canvas, the
+		// secondary button clicked there, or the insert command was given.
+		// `(x, y)` is where the new node goes in the canvas's node coordinates,
+		// `(screenX, screenY)` is the pointer, and `port` is the port a dropped
+		// wire came from, or nil.
+		//
+		// @since v0.26
+		GuiNodeInsertRequested,
+
 		// `textBox.Focused` - a press landed on it and the keyboard is now its.
 		//
 		// **The only pair here that is about the keyboard rather than the

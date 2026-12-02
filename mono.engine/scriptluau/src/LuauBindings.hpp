@@ -1254,6 +1254,12 @@ namespace engine::script {
 	// Installs the read-only `MeshKernels` table: bulk, deterministic kernels
 	// over packed `buffer` vertex streams (`script/MeshKernels.hpp`).
 	//
+
+	// Installs the read-only `Triangle` table: closest points, ray hits and
+	// buffer-packed triangle trees (`script/Geometry.hpp`).
+	//
+	// @param state The VM.
+	void OpenGeometry(lua_State *state);
 	// @param state The VM.
 	void OpenMeshKernels(lua_State *state);
 }

@@ -534,6 +534,14 @@ declare extern type FocusLostSignal with
 	function Once(self, handler: (enterPressed: boolean) -> ()): RBXScriptConnection
 end
 
+-- `nodeCanvas.InsertRequested`: where a new node goes in the canvas's node
+-- coordinates, where the pointer is, and the port a dropped wire came from or
+-- nil. The canvas asks; the script decides what to insert.
+declare extern type NodeInsertSignal with
+	function Connect(self, handler: (x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort?) -> ()): RBXScriptConnection
+	function Once(self, handler: (x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort?) -> ()): RBXScriptConnection
+end
+
 -- --- queries ---------------------------------------------------------------
 
 declare extern type RaycastParams with
@@ -673,6 +681,9 @@ declare extern type Enum_NodePortDirection extends EnumItem with
 end
 
 declare extern type Enum_NodePortEdge extends EnumItem with
+end
+
+declare extern type Enum_NodeState extends EnumItem with
 end
 
 declare extern type Enum_NormalId extends EnumItem with
@@ -1098,6 +1109,14 @@ declare Enum: {
 		Top: Enum_NodePortEdge,
 		Bottom: Enum_NodePortEdge,
 		Corner: Enum_NodePortEdge,
+	},
+	NodeState: {
+		Idle: Enum_NodeState,
+		Running: Enum_NodeState,
+		Succeeded: Enum_NodeState,
+		Warning: Enum_NodeState,
+		Failed: Enum_NodeState,
+		Bypassed: Enum_NodeState,
 	},
 	NormalId: {
 		Right: Enum_NormalId,
@@ -1633,6 +1652,36 @@ declare MeshKernels: {
 	Scatter: (out: buffer, input: buffer, indices: buffer, width: number) -> boolean,
 }
 
+-- A hit on a triangle tree. Triangle counts from 0, like the index stream;
+-- A, B and C are the barycentric weights of the hit point.
+export type TriangleHit = { Triangle: number, Distance: number, Position: Vector3, A: number, B: number, C: number }
+
+-- Triangle math, and trees over packed streams (f32 xyz positions, u32 ijk
+-- triangles). A tree is a self-contained buffer: it copies the corners, so it
+-- is rebuilt after the positions move. `script/Geometry.hpp` has the layout.
+declare Triangle: {
+	-- Weights of the point on triangle abc closest to p.
+	ClosestBarycentric: (p: Vector3, a: Vector3, b: Vector3, c: Vector3) -> (number, number, number),
+	-- That point, its weights and its squared distance from p.
+	Closest: (p: Vector3, a: Vector3, b: Vector3, c: Vector3) -> (Vector3, number, number, number, number),
+	-- The point at weights (wa, wb, wc) on abc.
+	Evaluate: (a: Vector3, b: Vector3, c: Vector3, wa: number, wb: number, wc: number) -> Vector3,
+	-- Unit normal by the right-hand rule, or zero for a degenerate triangle.
+	Normal: (a: Vector3, b: Vector3, c: Vector3) -> Vector3,
+	Area: (a: Vector3, b: Vector3, c: Vector3) -> number,
+	-- Distance (in multiples of direction) and weights where the ray meets abc.
+	-- twoSided defaults to true; false skips back faces.
+	Raycast: (origin: Vector3, direction: Vector3, a: Vector3, b: Vector3, c: Vector3, limit: number?, twoSided: boolean?) -> (number?, number?, number?, number?),
+	-- nil when a stream is too short or an index names no vertex.
+	BuildTree: (positions: buffer, triangles: buffer, count: number) -> buffer?,
+	TreeTriangleCount: (tree: buffer) -> number,
+	CastTree: (tree: buffer, origin: Vector3, direction: Vector3, limit: number?, twoSided: boolean?) -> TriangleHit?,
+	-- Every hit along the ray, nearest first.
+	CastTreeAll: (tree: buffer, origin: Vector3, direction: Vector3, limit: number?, twoSided: boolean?) -> { TriangleHit },
+	-- The closest surface point within limit; Distance is straight-line.
+	NearestInTree: (tree: buffer, point: Vector3, limit: number?) -> TriangleHit?,
+}
+
 -- --- the class tree -------------------------------------------------------
 
 declare extern type Instance with
@@ -2032,6 +2081,7 @@ declare extern type WorldCamera extends Camera with
 end
 
 declare extern type SurfaceCamera extends Camera with
+	DoubleSided: boolean
 	Effect: Enum_SurfaceEffect
 	FPS: number
 	Face: Enum_NormalId
@@ -2926,10 +2976,12 @@ declare extern type NodeCanvas extends Frame with
 	GridVisible: boolean
 	MaximumZoom: number
 	MinimumZoom: number
+	SnapToGrid: boolean
 	Zoom: number
 	function Connect(self, output: NodeCanvasPort, input: NodeCanvasPort): NodeCanvasLink
 	function Disconnect(self, input: NodeCanvasPort): boolean
 	function RefreshGroups(self): number
+	InsertRequested: NodeInsertSignal
 end
 
 declare extern type NodeCanvasNode extends Frame with
@@ -2945,7 +2997,10 @@ declare extern type NodeCanvasNode extends Frame with
 	write NodeId: string?
 	read NodeType: string
 	write NodeType: string?
+	Progress: number
 	Resizable: boolean
+	State: Enum_NodeState
+	StatusText: string
 	Title: string
 end
 
@@ -3807,7 +3862,7 @@ export type NodeGraphParam = { Name: string, Type: string?, Default: any?, Label
 	Minimum: number?, Maximum: number? }
 export type NodeGraphNodeSpec = { Id: string, Version: number?, Category: string?, Label: string?,
 	Inputs: { NodeGraphPort }?, Outputs: { NodeGraphPort }?, Params: { NodeGraphParam }?, Pure: boolean?,
-	Bypass: { { Input: string, Output: string } }?, Evaluate: ((ctx: { Node: string }, inputs: { [string]: any }) -> { [string]: any }?)? }
+	Bypass: { { Input: string, Output: string } }?, Evaluate: ((ctx: { Node: string, Params: { [string]: any } }, inputs: { [string]: any }) -> { [string]: any }?)? }
 export type NodeGraphNodeReport = { Status: string, Note: string, Milliseconds: number, Bytes: number }
 export type NodeGraphReport = { RunNumber: number, Ran: number, Cached: number, Skipped: number, Waiting: number,
 	Failed: number, Bypassed: number, Budget: number, Milliseconds: number, Complete: boolean, PeakBytes: number,
@@ -3858,6 +3913,7 @@ export type NodeGraphView = {
 	Parent: Instance?,
 	Paint: ((commands: { NodeGraphDrawCommand }, graph: NodeGraphGraph) -> ())?,
 	Size: Vector2?,
+	read Canvas: NodeCanvas?,
 	SetTheme: (self: NodeGraphView, options: { [string]: any }) -> (),
 	GetDrawCommands: (self: NodeGraphView, size: Vector2?) -> { NodeGraphDrawCommand },
 	Refresh: (self: NodeGraphView) -> (),
@@ -3911,9 +3967,11 @@ declare extern type NodeGraphService with
 	function SetViewTheme(self, view: NodeGraphHandle, options: any): ()
 	function SetViewRun(self, view: NodeGraphHandle, runner: NodeGraphHandle): ()
 	function GetDrawCommands(self, view: NodeGraphHandle, width: number, height: number): { NodeGraphDrawCommand }
-	function RenderView(self, view: NodeGraphHandle, canvas: Instance): ()
+	function RenderView(self, view: NodeGraphHandle, canvas: Instance): NodeCanvas?
 	function SyncView(self, view: NodeGraphHandle): ()
 	function ResetView(self, view: NodeGraphHandle): ()
+	function InsertMatches(self, view: NodeGraphHandle, filter: string?, port: Instance?): { { Id: string, Label: string } }
+	function LinkInserted(self, view: NodeGraphHandle, node: string, port: Instance?): boolean
 	function Destroy(self, handle: NodeGraphHandle): ()
 	function ObjectCount(self): number
 	function ThemeNames(self): { string }

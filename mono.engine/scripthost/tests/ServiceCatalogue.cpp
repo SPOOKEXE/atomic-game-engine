@@ -432,7 +432,9 @@ TEST_CASE("every service member is reachable in both languages", "[scripting][se
 		  "OpenProcedural",
 		  "HostGraphNames",
 		  "OpenHostGraph",
-		  "ResetView"},
+		  "ResetView",
+		  "InsertMatches",
+		  "LinkInserted"},
 		 {}},
 	};
 

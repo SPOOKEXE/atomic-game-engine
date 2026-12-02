@@ -1,10 +1,12 @@
 #include <engine/ang/Document.hpp>
 #include <engine/core/types/UDim.hpp>
+#include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/NodeCanvas.hpp>
+#include <engine/gui/PlayerGui.hpp>
 #include <engine/imagegraph/AngGraph.hpp>
 #include <engine/procedural/AngGraph.hpp>
 #include <engine/script/NodeGraphService.hpp>
@@ -12,10 +14,12 @@
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/ServiceSurface.hpp>
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
 #include <map>
+#include <optional>
 #include <mutex>
 #include <unordered_map>
 #include <unordered_set>
@@ -300,6 +304,8 @@ namespace engine::script {
 			std::shared_ptr<Callbacks> Retained = std::make_shared<Callbacks>();
 			std::shared_ptr<HookQueue> Queue = std::make_shared<HookQueue>();
 			bool Running = false;
+			// The last run's report, notes included, for views that show it.
+			ang::RunReport Last;
 		};
 
 		struct ViewObject {
@@ -662,7 +668,11 @@ namespace engine::script {
 				for (const ang::PortDef &port : def.Inputs) {
 					inputs.push_back(port.Name);
 				}
-				def.Evaluate = [state, evaluate, readOnly, inputs, outputs, outputTypes](
+				std::vector<std::string> params;
+				for (const ang::ParamDef &param : def.Params) {
+					params.push_back(param.Name);
+				}
+				def.Evaluate = [state, evaluate, readOnly, inputs, outputs, outputTypes, params](
 								   ang::EvalContext &context
 							   ) {
 					if (state->ActiveCall == nullptr) {
@@ -672,7 +682,12 @@ namespace engine::script {
 					for (const std::string &input : inputs) {
 						given.Entries.emplace_back(input, ToScript(*state, context.Input(input)));
 					}
-					ScriptValue info = MapOf({{"Node", Text(context.NodeId())}});
+					// `ctx.Params`: the node's params, defaults filled in.
+					ScriptValue values(ValueTag::Map);
+					for (const std::string &param : params) {
+						values.Entries.emplace_back(param, ToScript(*state, context.Param(param)));
+					}
+					ScriptValue info = MapOf({{"Node", Text(context.NodeId())}, {"Params", std::move(values)}});
 					const std::array arguments{std::move(info), std::move(given)};
 					ScriptValue result;
 					std::string error;
@@ -1162,6 +1177,7 @@ namespace engine::script {
 				const ActiveScope scope(state, call, *runner);
 				report = runner->Run->Run(inputs);
 			}
+			runner->Last = report;
 			// Deliver the hook events on the script thread, in firing order.
 			std::vector<HookEvent> events;
 			{
@@ -1257,7 +1273,12 @@ namespace engine::script {
 			auto runner = Find<RunnerObject>(call, 1, "runner");
 			const ang::RunTimeline &timeline = runner->Run->Timeline();
 			view->Interaction->SetTimeline(timeline);
-			// Rebuild the per-node statuses from the latest timeline samples.
+			// The last run's own report carries failure notes; without one, the
+			// per-node statuses are rebuilt from the latest timeline samples.
+			if (runner->Last.Nodes.size() == runner->Run->CurrentPlan().Nodes.size() && !runner->Last.Nodes.empty()) {
+				view->Interaction->SetRunReport(runner->Run->CurrentPlan(), runner->Last);
+				return;
+			}
 			ang::RunReport report;
 			report.Nodes.resize(runner->Run->CurrentPlan().Nodes.size());
 			if (const ang::TimelineRun *latest = timeline.Latest()) {
@@ -1385,28 +1406,88 @@ namespace engine::script {
 			store.Set(entity, background);
 		}
 
+		// The attribute a node instance carries its params in, so a copy the
+		// canvas made of it (duplicate, paste, undo of a delete) comes back into
+		// the graph with them.
+		const core::Name PARAMS_ATTRIBUTE{"NodeGraphParams"};
+
+		// A one-node document holding `node`'s def and params, or empty.
+		std::string ParamsText(const ang::NodeInstance &node) {
+			if (node.Params.empty()) {
+				return {};
+			}
+			ang::Graph single;
+			single.Apply(ang::edit::AddNode{{.Id = node.Id, .Def = node.Def, .Params = node.Params}});
+			std::string text;
+			std::string error;
+			return ang::WriteGraph(single, text, error) ? text : std::string{};
+		}
+
+		// The params a copied node should start with: its own attribute, then
+		// the node it was copied from by its `_N` stem, then none.
+		std::map<std::string, ang::Value>
+		CopiedParams(const ecs::Store &store, ecs::Entity entity, const ang::Graph &document, const std::string &id) {
+			if (ecs::AttributeValue value; ecs::GetAttribute(store, entity, PARAMS_ATTRIBUTE, value) &&
+											value.Type == ecs::PropertyType::String) {
+				ang::Graph single;
+				std::string error;
+				if (ang::ReadGraph(value.String, single, error) && single.Nodes().size() == 1) {
+					return single.Nodes().front().Params;
+				}
+			}
+			const size_t underscore = id.rfind('_');
+			if (underscore != std::string::npos) {
+				if (const ang::NodeInstance *source = document.FindNode(id.substr(0, underscore))) {
+					return source->Params;
+				}
+			}
+			return {};
+		}
+
 		// Takes the canvas edits made since the last render into the graph:
-		// moved nodes, wires a player made and wires a player removed.
+		// moved nodes, nodes a player removed or copied, wires a player made
+		// and wires a player removed.
 		void Pull(ViewObject &view, ecs::Store &store) {
 			if (view.Source->ReadOnly || view.Canvas == ecs::NULL_ENTITY || !store.Alive(view.Canvas)) {
 				return;
 			}
 			ang::Graph &document = view.Source->Document;
+			std::unordered_set<std::string> onCanvasNodes;
 			store.EachChild(view.Canvas, [&](ecs::Entity child) {
 				const gui::NodeCanvasNode *node = store.Get<gui::NodeCanvasNode>(child);
 				const gui::Element *element = store.Get<gui::Element>(child);
-				if (node == nullptr || element == nullptr) {
+				if (node == nullptr || element == nullptr || !node->Id.IsValid()) {
 					return;
 				}
 				const std::string id(node->Id.Text());
-				const auto rendered = view.RenderedPositions.find(id);
+				onCanvasNodes.insert(id);
 				const core::Vector2 now{element->Position.X.Offset, element->Position.Y.Offset};
+				if (document.FindNode(id) == nullptr) {
+					// A node the canvas made: its type is the def it was drawn from.
+					if (!view.RenderedPositions.contains(id) && node->Type.IsValid() &&
+						view.Source->Types->Types.FindNode(node->Type.Text()) != nullptr) {
+						document.Apply(
+							ang::edit::AddNode{
+								{.Id = id,
+								 .Def = std::string(node->Type.Text()),
+								 .Params = CopiedParams(store, child, document, id),
+								 .Position = now}
+							}
+						);
+					}
+					return;
+				}
+				const auto rendered = view.RenderedPositions.find(id);
 				if (rendered != view.RenderedPositions.end() &&
-					(rendered->second.X != now.X || rendered->second.Y != now.Y) &&
-					document.FindNode(id) != nullptr) {
+					(rendered->second.X != now.X || rendered->second.Y != now.Y)) {
 					document.Apply(ang::edit::MoveNode{id, now});
 				}
 			});
+			for (const auto &[id, position] : view.RenderedPositions) {
+				if (!onCanvasNodes.contains(id) && document.FindNode(id) != nullptr) {
+					document.Apply(ang::edit::RemoveNode{id});
+				}
+			}
 			std::vector<ang::Link> onCanvas;
 			store.EachChild(view.Canvas, [&](ecs::Entity child) {
 				if (const gui::NodeCanvasLink *link = store.Get<gui::NodeCanvasLink>(child)) {
@@ -1432,11 +1513,75 @@ namespace engine::script {
 			}
 		}
 
+		// A run note as one short line under a node: the first line, without
+		// the `chunk:line:` a script error starts with.
+		std::string ShortNote(std::string_view note) {
+			note = note.substr(0, note.find('\n'));
+			for (size_t colon = note.find(':'); colon != std::string_view::npos; colon = note.find(':', colon + 1)) {
+				size_t digits = colon + 1;
+				while (digits < note.size() && note[digits] >= '0' && note[digits] <= '9') {
+					digits++;
+				}
+				if (digits > colon + 1 && digits + 1 < note.size() && note[digits] == ':' && note[digits + 1] == ' ') {
+					return std::string(note.substr(digits + 2));
+				}
+			}
+			return std::string(note);
+		}
+
+		// The canvas state for an ang run outcome.
+		gui::NodeState StateOf(ang::NodeStatus status) {
+			switch (status) {
+			case ang::NodeStatus::Idle:
+				return gui::NodeState::Idle;
+			case ang::NodeStatus::Ran:
+			case ang::NodeStatus::Cached:
+				return gui::NodeState::Succeeded;
+			case ang::NodeStatus::Waiting:
+				return gui::NodeState::Running;
+			case ang::NodeStatus::Skipped:
+			case ang::NodeStatus::Cancelled:
+				return gui::NodeState::Warning;
+			case ang::NodeStatus::Failed:
+			case ang::NodeStatus::Budget:
+				return gui::NodeState::Failed;
+			case ang::NodeStatus::Bypassed:
+				return gui::NodeState::Bypassed;
+			}
+			return gui::NodeState::Idle;
+		}
+
+		// A small label inside a node, transparent, in the theme's dim text.
+		void Caption(
+			ecs::Store &store,
+			ecs::Entity label,
+			core::Vector2 position,
+			core::Vector2 size,
+			const std::string &text,
+			const angview::Theme &theme,
+			gui::TextXAlignment alignment,
+			bool dim
+		) {
+			Box(store, label, position, size);
+			Fill(store, label, angview::Rgba{0, 0, 0, 0}, angview::Rgba{0, 0, 0, 0}, 0);
+			gui::Label state = store.Get<gui::Label>(label) != nullptr ? *store.Get<gui::Label>(label) : gui::Label{};
+			state.Text = text;
+			const angview::Rgba &colour = dim ? theme.TextDim : theme.Text;
+			state.Color = {colour.R, colour.G, colour.B};
+			state.Size = static_cast<int32_t>(std::lround(theme.FontSize * theme.FontScale * (dim ? 0.85f : 1.0f)));
+			state.XAlignment = alignment;
+			state.Truncate = gui::TextTruncate::AtEnd;
+			store.Set(label, state);
+		}
+
 		// Writes the graph onto a NodeCanvas as its nodes, ports and links,
-		// coloured by the view's theme; stale children are removed.
+		// coloured by the view's theme; stale children are removed. A node
+		// carries its def as its `NodeType`, a header with its title, a label
+		// per port, and its last run as its state and status line.
 		void Push(ViewObject &view, ecs::Store &store) {
 			const angview::Theme &theme = view.Interaction->CurrentTheme();
 			const angview::Layout &layout = view.Interaction->Geometry();
+			const ang::Graph &document = view.Source->Document;
 			if (gui::NodeCanvas *canvas = store.GetMutable<gui::NodeCanvas>(view.Canvas)) {
 				canvas->GridVisible = theme.ShowGrid;
 				canvas->GridSize = theme.GridSpacing;
@@ -1446,6 +1591,7 @@ namespace engine::script {
 			view.RenderedPositions.clear();
 			for (const angview::NodeLayout &node : layout.Nodes()) {
 				nodes.insert(node.Id);
+				const ang::NodeInstance *instance = document.FindNode(node.Id);
 				const ecs::Entity entity = ChildNamed(store, view.Canvas, node.Id, "NodeCanvasNode");
 				const core::Vector2 size = node.Bounds.Max - node.Bounds.Min;
 				Box(store, entity, node.Bounds.Min, size);
@@ -1458,33 +1604,63 @@ namespace engine::script {
 												: gui::NodeCanvasNode{};
 				state.Id = core::Name(node.Id);
 				state.Title = node.Title;
-				store.Set(entity, state);
-				const ecs::Entity title = ChildNamed(store, entity, "Title", "TextLabel");
-				Box(store,
-					title,
-					{theme.NodePadding, 0.0f},
-					{size.X - theme.NodePadding * 2.0f, theme.HeaderHeight});
-				Fill(
-					store,
-					title,
-					theme.ShowHeaders ? theme.NodeHeader : angview::Rgba{0, 0, 0, 0},
-					theme.NodeHeader,
-					0
-				);
-				gui::Label label =
-					store.Get<gui::Label>(title) != nullptr ? *store.Get<gui::Label>(title) : gui::Label{};
-				std::string text = node.Title;
-				if (const angview::NodeStatusView *status = view.Interaction->StatusOf(node.Id);
-					status != nullptr && theme.ShowTimings) {
-					char timing[32];
-					std::snprintf(timing, sizeof(timing), "  %.2f ms", status->Milliseconds);
-					text += timing;
+				if (instance != nullptr) {
+					state.Type = core::Name(instance->Def);
 				}
-				label.Text = text;
-				label.Color = {theme.Text.R, theme.Text.G, theme.Text.B};
-				label.Size = static_cast<int32_t>(theme.FontSize * theme.FontScale);
-				label.XAlignment = gui::TextXAlignment::Left;
-				store.Set(title, label);
+				state.MinimumSize = size;
+				state.Resizable = false;
+				store.Set(entity, state);
+				if (instance != nullptr) {
+					const std::string params = ParamsText(*instance);
+					ecs::AttributeValue held;
+					const bool has = ecs::GetAttribute(store, entity, PARAMS_ATTRIBUTE, held);
+					const bool same = params.empty() ? !has
+													 : has && held.Type == ecs::PropertyType::String &&
+														   held.String == params;
+					if (!same) {
+						ecs::AttributeValue value;
+						if (!params.empty()) {
+							value.Type = ecs::PropertyType::String;
+							value.String = params;
+						}
+						ecs::SetAttribute(store, entity, PARAMS_ATTRIBUTE, value);
+					}
+				}
+
+				// The run, when there is one, as the node's state and status line.
+				// A node with no feedback keeps whatever a script set.
+				if (const angview::NodeStatusView *status = view.Interaction->StatusOf(node.Id)) {
+					gui::NodeCanvasNodeStatus shown = store.Get<gui::NodeCanvasNodeStatus>(entity) != nullptr
+														  ? *store.Get<gui::NodeCanvasNodeStatus>(entity)
+														  : gui::NodeCanvasNodeStatus{};
+					shown.State = StateOf(status->Status);
+					if (!status->Note.empty()) {
+						shown.Text = ShortNote(status->Note);
+					} else if (theme.ShowTimings && status->Status != ang::NodeStatus::Idle) {
+						char timing[32];
+						std::snprintf(timing, sizeof(timing), "%.2f ms", status->Milliseconds);
+						shown.Text = timing;
+					} else {
+						shown.Text.clear();
+					}
+					store.Set(entity, shown);
+				}
+
+				const ecs::Entity header = ChildNamed(store, entity, "Header", "Frame");
+				Box(store, header, {0.0f, 0.0f}, {size.X, theme.HeaderHeight});
+				const angview::Rgba headerColour = theme.ShowHeaders ? theme.NodeHeader : angview::Rgba{0, 0, 0, 0};
+				Fill(store, header, headerColour, headerColour, 0);
+				Caption(
+					store,
+					ChildNamed(store, entity, "Title", "TextLabel"),
+					{theme.NodePadding, 0.0f},
+					{size.X - theme.NodePadding * 2.0f, theme.HeaderHeight},
+					node.Title,
+					theme,
+					gui::TextXAlignment::Left,
+					false
+				);
+
 				std::unordered_set<std::string> ports;
 				for (const auto *list : {&node.Inputs, &node.Outputs}) {
 					for (const angview::PortLayout &port : *list) {
@@ -1493,10 +1669,8 @@ namespace engine::script {
 						ports.insert(name);
 						const ecs::Entity portEntity = ChildNamed(store, entity, name, "NodeCanvasPort");
 						const float radius = theme.PortRadius;
-						Box(store,
-							portEntity,
-							port.Centre - node.Bounds.Min - core::Vector2{radius, radius},
-							{radius * 2.0f, radius * 2.0f});
+						const core::Vector2 centre = port.Centre - node.Bounds.Min;
+						Box(store, portEntity, centre - core::Vector2{radius, radius}, {radius * 2.0f, radius * 2.0f});
 						const ang::DataType *type = view.Source->Types->Types.FindType(port.Type);
 						const angview::Rgba colour = type != nullptr && port.Type != ang::ANY_TYPE
 														 ? angview::FromColor3(type->Wire)
@@ -1504,6 +1678,10 @@ namespace engine::script {
 						Fill(store, portEntity, colour, colour, 0);
 						if (gui::Element *element = store.GetMutable<gui::Element>(portEntity)) {
 							element->Active = true;
+						}
+						if (theme.DefaultPortShape == angview::PortShape::Circle) {
+							const ecs::Entity round = ChildNamed(store, portEntity, "Round", "UICorner");
+							store.Set(round, gui::Corner{core::UDim{0.5f, 0.0f}});
 						}
 						store.Set(
 							portEntity,
@@ -1513,13 +1691,30 @@ namespace engine::script {
 								input ? gui::NodePortDirection::Input : gui::NodePortDirection::Output
 							}
 						);
+						// The port's name beside it, inside the node.
+						const float labelWidth = size.X * 0.5f - radius - theme.NodePadding;
+						const core::Vector2 labelAt =
+							input ? core::Vector2{centre.X + radius + 4.0f, centre.Y - theme.RowHeight * 0.5f}
+								  : core::Vector2{centre.X - radius - 4.0f - labelWidth, centre.Y - theme.RowHeight * 0.5f};
+						ports.insert("label:" + name);
+						Caption(
+							store,
+							ChildNamed(store, entity, "label:" + name, "TextLabel"),
+							labelAt,
+							{labelWidth, theme.RowHeight},
+							port.Name,
+							theme,
+							input ? gui::TextXAlignment::Left : gui::TextXAlignment::Right,
+							true
+						);
 					}
 				}
 				std::vector<ecs::Entity> stale;
 				store.EachChild(entity, [&](ecs::Entity child) {
 					const auto *name = store.Get<ecs::InstanceName>(child);
-					if (store.Get<gui::NodeCanvasPort>(child) != nullptr &&
-						(name == nullptr || !ports.contains(std::string(name->Value.Text())))) {
+					const bool generated = store.Get<gui::NodeCanvasPort>(child) != nullptr ||
+										   (name != nullptr && name->Value.Text().starts_with("label:"));
+					if (generated && (name == nullptr || !ports.contains(std::string(name->Value.Text())))) {
 						stale.push_back(child);
 					}
 				});
@@ -1527,31 +1722,49 @@ namespace engine::script {
 					store.DestroyInstance(child);
 				}
 			}
+
+			// Nodes the graph no longer has go; wires are matched by value, so
+			// one that is still in the graph keeps its instance.
+			std::vector<ang::Link> wanted(document.Links().begin(), document.Links().end());
 			std::vector<ecs::Entity> stale;
+			std::vector<std::pair<ecs::Entity, size_t>> kept;
 			store.EachChild(view.Canvas, [&](ecs::Entity child) {
 				const gui::NodeCanvasNode *node = store.Get<gui::NodeCanvasNode>(child);
-				if ((node != nullptr && !nodes.contains(std::string(node->Id.Text()))) ||
-					store.Get<gui::NodeCanvasLink>(child) != nullptr) {
+				if (node != nullptr && !nodes.contains(std::string(node->Id.Text()))) {
 					stale.push_back(child);
+					return;
+				}
+				const gui::NodeCanvasLink *link = store.Get<gui::NodeCanvasLink>(child);
+				if (link == nullptr) {
+					return;
+				}
+				const ang::Link value{
+					std::string(link->FromNode.Text()),
+					std::string(link->FromPort.Text()),
+					std::string(link->ToNode.Text()),
+					std::string(link->ToPort.Text())
+				};
+				const auto match = std::find(wanted.begin(), wanted.end(), value);
+				if (match == wanted.end()) {
+					stale.push_back(child);
+				} else {
+					kept.emplace_back(child, static_cast<size_t>(match - wanted.begin()));
+					match->FromNode.clear();
 				}
 			});
 			for (const ecs::Entity child : stale) {
 				store.DestroyInstance(child);
 			}
-			view.RenderedLinks.clear();
-			for (const ang::Link &wire : view.Source->Document.Links()) {
-				const ecs::Entity link = MakeChild(store, view.Canvas, "NodeCanvasLink", "Link");
-				gui::NodeCanvasLink state;
+			const auto style = [&](ecs::Entity entity, const ang::Link &wire) {
+				gui::NodeCanvasLink state = store.Get<gui::NodeCanvasLink>(entity) != nullptr
+												? *store.Get<gui::NodeCanvasLink>(entity)
+												: gui::NodeCanvasLink{};
 				state.FromNode = core::Name(wire.FromNode);
 				state.FromPort = core::Name(wire.FromPort);
 				state.ToNode = core::Name(wire.ToNode);
 				state.ToPort = core::Name(wire.ToPort);
 				const ang::TypeId type = ang::PortType(
-					view.Source->Document,
-					view.Source->Types->Types,
-					wire.FromNode,
-					wire.FromPort,
-					ang::Direction::Output
+					document, view.Source->Types->Types, wire.FromNode, wire.FromPort, ang::Direction::Output
 				);
 				const ang::DataType *data = view.Source->Types->Types.FindType(type);
 				state.LineColor =
@@ -1559,19 +1772,45 @@ namespace engine::script {
 						? data->Wire
 						: core::Color3{theme.WireFallback.R, theme.WireFallback.G, theme.WireFallback.B};
 				state.LineThickness = theme.WireWidth;
-				store.Set(link, state);
-				view.RenderedLinks.push_back(wire);
+				store.Set(entity, state);
+			};
+			const auto links = document.Links();
+			for (const auto &[entity, index] : kept) {
+				style(entity, links[index]);
 			}
+			for (size_t index = 0; index < wanted.size(); index++) {
+				if (!wanted[index].FromNode.empty()) {
+					style(MakeChild(store, view.Canvas, "NodeCanvasLink", "Link"), links[index]);
+				}
+			}
+			view.RenderedLinks.assign(links.begin(), links.end());
 		}
 
 		void RenderView(ScriptCall &call) {
 			auto view = Find<ViewObject>(call, 0, "view");
-			const ecs::Entity canvas = call.AsInstance(1);
+			ecs::Entity canvas = call.AsInstance(1);
 			ecs::Store &store = call.World();
 			if (store.Get<gui::NodeCanvas>(canvas) == nullptr) {
 				call.Raise("NodeGraph: a view is parented to a NodeCanvas");
 			}
 			const bool client = (call.Role().Client && !call.Role().Server) || store.AdoptOnly();
+			if (client) {
+				// A client draws on its own copy of a PlayerGui canvas. A script
+				// that found the template before the copy was made holds the
+				// template; it draws on the copy once there is one, and until then
+				// the next refresh tries again.
+				if (const ecs::Entity copy = gui::FindPlayerGuiCopy(store, canvas); copy != ecs::NULL_ENTITY) {
+					canvas = copy;
+				} else if (!ecs::IsClientLocalInstance(store, canvas)) {
+					for (ecs::Entity cursor = store.ParentOf(canvas); cursor != ecs::NULL_ENTITY;
+						 cursor = store.ParentOf(cursor)) {
+						if (store.InstanceNameOf(cursor) == core::Name("PlayerGui")) {
+							call.ReturnNil();
+							return;
+						}
+					}
+				}
+			}
 			const bool local = ecs::IsClientLocalInstance(store, canvas);
 			if (client != local) {
 				call.Raise(
@@ -1588,6 +1827,114 @@ namespace engine::script {
 			}
 			view->Interaction->GraphChanged();
 			Push(*view, store);
+			// The canvas actually drawn on, which the library listens to for
+			// insert requests: a client's copy rather than the template it named.
+			call.ReturnInstance(canvas);
+		}
+
+		// The port a canvas port instance names in graph terms, for an insert
+		// that should take a dropped wire.
+		struct PulledPort {
+			std::string Node;
+			std::string Port;
+			ang::Direction Dir = ang::Direction::Output;
+			ang::TypeId Type;
+		};
+
+		std::optional<PulledPort> PulledFrom(ScriptCall &call, const GraphObject &graph, size_t argument) {
+			if (call.IsNil(argument)) {
+				return std::nullopt;
+			}
+			const ecs::Store &store = call.World();
+			const ecs::Entity entity = call.AsInstance(argument);
+			const gui::NodeCanvasPort *port = store.Get<gui::NodeCanvasPort>(entity);
+			const gui::NodeCanvasNode *node = store.Get<gui::NodeCanvasNode>(store.ParentOf(entity));
+			if (port == nullptr || node == nullptr || !node->Id.IsValid() || !port->Id.IsValid()) {
+				return std::nullopt;
+			}
+			PulledPort pulled{
+				std::string(node->Id.Text()),
+				std::string(port->Id.Text()),
+				port->Direction == gui::NodePortDirection::Input ? ang::Direction::Input : ang::Direction::Output,
+				{},
+			};
+			pulled.Type = ang::PortType(graph.Document, graph.Types->Types, pulled.Node, pulled.Port, pulled.Dir);
+			return pulled;
+		}
+
+		// `Service:InsertMatches(view, filter, port)`: the node types an insert
+		// menu offers, as `{ Id, Label }` rows. Filtered by name, and by whether
+		// a port of the type could take the wire from `port` when one is given.
+		void InsertMatches(ScriptCall &call) {
+			auto view = Find<ViewObject>(call, 0, "view");
+			const ang::Registry &types = view->Source->Types->Types;
+			const std::string filter = [&] {
+				std::string text = call.IsNil(1) ? std::string{} : call.AsBoundedString(1, 128);
+				std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) {
+					return static_cast<char>(std::tolower(c));
+				});
+				return text;
+			}();
+			const std::optional<PulledPort> pulled = PulledFrom(call, *view->Source, 2);
+			const auto lower = [](std::string text) {
+				std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) {
+					return static_cast<char>(std::tolower(c));
+				});
+				return text;
+			};
+			ScriptValue rows(ValueTag::Array);
+			for (const auto &def : types.Nodes()) {
+				const bool named = filter.empty() || lower(def->Id).find(filter) != std::string::npos ||
+								   lower(def->Label).find(filter) != std::string::npos ||
+								   lower(def->Category).find(filter) != std::string::npos;
+				if (!named) {
+					continue;
+				}
+				if (pulled) {
+					const bool fromOutput = pulled->Dir == ang::Direction::Output;
+					const auto &ports = fromOutput ? def->Inputs : def->Outputs;
+					const bool fits = std::any_of(ports.begin(), ports.end(), [&](const ang::PortDef &port) {
+						if (!port.Generic.empty()) {
+							return port.Constraints.empty() ||
+								   std::find(port.Constraints.begin(), port.Constraints.end(), pulled->Type) !=
+									   port.Constraints.end();
+						}
+						return fromOutput ? types.CheckLink(pulled->Type, port.Type).Ok
+										  : types.CheckLink(port.Type, pulled->Type).Ok;
+					});
+					if (!fits) {
+						continue;
+					}
+				}
+				rows.Items.push_back(MapOf({{"Id", Text(def->Id)}, {"Label", Text(def->Label.empty() ? def->Id : def->Label)}}));
+			}
+			call.ReturnValue(rows);
+		}
+
+		// `Service:LinkInserted(view, node, port)`: wires the dropped wire's
+		// `port` to the first port of the new `node` that takes it. True when linked.
+		void LinkInserted(ScriptCall &call) {
+			auto view = Find<ViewObject>(call, 0, "view");
+			GraphObject &graph = *view->Source;
+			const std::string node = call.AsBoundedString(1, 128);
+			const std::optional<PulledPort> pulled = PulledFrom(call, graph, 2);
+			const ang::NodeInstance *instance = graph.Document.FindNode(node);
+			if (!pulled || instance == nullptr || graph.ReadOnly) {
+				call.ReturnBoolean(false);
+				return;
+			}
+			const bool fromOutput = pulled->Dir == ang::Direction::Output;
+			for (const ang::PortDef &port :
+				 angview::PortsOf(graph.Document, graph.Types->Types, *instance, fromOutput ? ang::Direction::Input : ang::Direction::Output)) {
+				const ang::Link candidate = fromOutput ? ang::Link{pulled->Node, pulled->Port, node, port.Name}
+													   : ang::Link{node, port.Name, pulled->Node, pulled->Port};
+				if (ang::CheckNewLink(graph.Document, graph.Types->Types, candidate).Ok) {
+					Edit(call, graph, ang::edit::AddLink{candidate});
+					call.ReturnBoolean(true);
+					return;
+				}
+			}
+			call.ReturnBoolean(false);
 		}
 
 		void SyncView(ScriptCall &call) {
@@ -1609,7 +1956,7 @@ namespace engine::script {
 			call.ReturnNumber(static_cast<double>(StateOf(call).Objects.size()));
 		}
 
-		constexpr std::array<ServiceMethod, 37> METHODS{{
+		constexpr std::array<ServiceMethod, 39> METHODS{{
 			{"CreateRegistry", CreateRegistry},
 			{"DefineType", DefineType},
 			{"DefineNode", DefineNode},
@@ -1641,6 +1988,8 @@ namespace engine::script {
 			{"SetViewRun", SetViewRun},
 			{"GetDrawCommands", GetDrawCommands},
 			{"RenderView", RenderView},
+			{"InsertMatches", InsertMatches},
+			{"LinkInserted", LinkInserted},
 			{"SyncView", SyncView},
 			{"ResetView", ResetView},
 			{"Destroy", Destroy},

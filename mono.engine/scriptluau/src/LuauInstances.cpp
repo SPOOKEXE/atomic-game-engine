@@ -206,6 +206,56 @@ namespace engine::script {
 		constexpr std::string_view SIGNALS[] = {
 			"Changed",
 			"ChildAdded",
+		constexpr SignalMember SIGNAL_MEMBERS[] = {
+			{"Activated", SignalKind::GuiActivated},
+			{"AncestryChanged", SignalKind::AncestryChanged},
+			{"CharacterAdded", SignalKind::CharacterAdded},
+			{"CharacterRemoving", SignalKind::CharacterRemoving},
+			{"ChildAdded", SignalKind::ChildAdded},
+			{"ChildRemoved", SignalKind::ChildRemoved},
+			{"DescendantAdded", SignalKind::DescendantAdded},
+			{"DescendantRemoving", SignalKind::DescendantRemoving},
+			{"DragContinue", SignalKind::GuiDragContinue},
+			{"DragEnd", SignalKind::GuiDragEnded},
+			{"DragStart", SignalKind::GuiDragBegan},
+			{"FocusLost", SignalKind::GuiFocusLost},
+			{"Focused", SignalKind::GuiFocused},
+			{"InputBegan", SignalKind::GuiInputBegan},
+			{"InputEnded", SignalKind::GuiInputEnded},
+			{"InsertRequested", SignalKind::GuiNodeInsertRequested},
+			{"MouseButton1Click", SignalKind::GuiActivated},
+			{"MouseButton1Down", SignalKind::GuiMouseButton1Down},
+			{"MouseButton1Up", SignalKind::GuiMouseButton1Up},
+			{"MouseButton2Click", SignalKind::GuiMouseButton2Click},
+			{"MouseButton2Down", SignalKind::GuiMouseButton2Down},
+			{"MouseButton2Up", SignalKind::GuiMouseButton2Up},
+			{"MouseEnter", SignalKind::GuiMouseEnter},
+			{"MouseLeave", SignalKind::GuiMouseLeave},
+			{"MouseMoved", SignalKind::GuiMouseMoved},
+			{"OnMouse1Changed", SignalKind::GuiMouseButton1Changed},
+			{"OnMouse1Down", SignalKind::GuiMouseButton1Down},
+			{"OnMouse1Up", SignalKind::GuiMouseButton1Up},
+			{"OnMouse2Changed", SignalKind::GuiMouseButton2Changed},
+			{"OnMouse2Down", SignalKind::GuiMouseButton2Down},
+			{"OnMouse2Up", SignalKind::GuiMouseButton2Up},
+			{"OnParticleCollision", SignalKind::ParticleCollision},
+			{"PlayerAdded", SignalKind::PlayerAdded},
+			{"PlayerRemoving", SignalKind::PlayerRemoving},
+		};
+
+		static_assert(
+			std::ranges::is_sorted(SIGNAL_MEMBERS, {}, &SignalMember::Name),
+			"SIGNAL_MEMBERS must stay sorted by name for FindSignal"
+		);
+
+		// The signal a member name means, or null when it names none. A binary
+		// search over `SIGNAL_MEMBERS`: about five comparisons on the path every
+		// property read takes, where a chain of ifs took one per signal.
+		const SignalMember *FindSignal(std::string_view name) {
+			const auto found = std::ranges::lower_bound(SIGNAL_MEMBERS, name, {}, &SignalMember::Name);
+			return found != std::end(SIGNAL_MEMBERS) && found->Name == name ? found : nullptr;
+		}
+
 			"ChildRemoved",
 			"DescendantAdded",
 			"DescendantRemoving",
@@ -1092,6 +1142,22 @@ namespace engine::script {
 	std::string PumpChildWaiters(lua_State *state) {
 		LuauContext &context = ContextOf(state);
 		if (context.Waiters.Empty()) {
+			case gui::EventKind::NodeInsertRequested: {
+				// Where the node goes in the canvas's node coordinates, the
+				// pointer, then the port a dropped wire came from or nil.
+				lua_pushnumber(state, event.Local.X);
+				lua_pushnumber(state, event.Local.Y);
+				lua_pushnumber(state, event.Position.X);
+				lua_pushnumber(state, event.Position.Y);
+				if (event.Port != ecs::NULL_ENTITY && InstanceAlive(*context.World, event.Port)) {
+					PushInstance(state, event.Port);
+				} else {
+					lua_pushnil(state);
+				}
+				note(FireSignal(state, SignalKind::GuiNodeInsertRequested, event.Instance, 5));
+				break;
+			}
+
 			return {};
 		}
 
