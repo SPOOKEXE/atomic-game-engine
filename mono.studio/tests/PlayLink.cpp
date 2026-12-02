@@ -1419,6 +1419,101 @@ TEST_CASE("what the server holds arrives on every client", "[studio][playlink]")
 	second.Stop(fixture.Worlds);
 }
 
+// `ReplicateDescendants` over a real link: the instance stays on every client
+// while its subtree is forgotten, resent, reparented through, and kept from a
+// client that joins while it is withheld.
+TEST_CASE("ReplicateDescendants withholds a subtree from every client", "[studio][playlink]") {
+	Fixture fixture;
+	Entity workspace;
+	Entity gate;
+	Entity inner;
+	Entity outside;
+	fixture.Worlds.Enter(fixture.Authority, [&](Store &store) {
+		engine::scene::RegisterSceneClasses();
+		workspace = engine::scene::InstallServices(store);
+		const auto part = engine::ecs::Classes::Find(Name("Part"));
+		gate = store.CreateInstance(engine::ecs::Classes::Find(Name("Folder")), "Gate");
+		inner = store.CreateInstance(part, "Inner");
+		outside = store.CreateInstance(part, "Outside");
+		REQUIRE(store.SetParent(gate, workspace));
+		REQUIRE(store.SetParent(inner, gate));
+		REQUIRE(store.SetParent(outside, workspace));
+	});
+
+	// Written through the property, as a script or the properties panel would.
+	const auto withhold = [&](bool withheld) {
+		fixture.Worlds.Enter(fixture.Authority, [&](Store &store) {
+			for (const auto &property : engine::ecs::Classes::Describe(store.ClassOf(gate)).Properties) {
+				if (property.Name != Name("ReplicateDescendants")) continue;
+				const bool value = !withheld;
+				REQUIRE(property.Set(store, gate, &value));
+			}
+		});
+	};
+	const auto reparent = [&](Entity entity, Entity parent) {
+		fixture.Worlds.Enter(fixture.Authority, [&](Store &store) { REQUIRE(store.SetParent(entity, parent)); });
+	};
+	const auto holds = [&](const PlayLink &link, Entity entity) {
+		bool alive = false;
+		fixture.Worlds.Enter(link.ReplicaWorld(), [&](Store &store) { alive = store.Alive(entity); });
+		return alive;
+	};
+	// Steps until the client agrees, so a pass never depends on a tick count.
+	const auto until = [&](PlayLink &link, Entity entity, bool alive) {
+		for (int step = 0; step < 64 && holds(link, entity) != alive; step++)
+			fixture.Step(link);
+		return holds(link, entity) == alive;
+	};
+
+	PlayLink first;
+	std::string error;
+	REQUIRE(first.Start(fixture.Worlds, fixture.Authority, TICK_RATE, error, "client 1"));
+	fixture.Step(first, 32);
+	REQUIRE(holds(first, gate));
+	REQUIRE(holds(first, inner));
+
+	// Off: what the client already held is forgotten, and the instance stays.
+	withhold(true);
+	REQUIRE(until(first, inner, false));
+	CHECK(holds(first, gate));
+	CHECK(holds(first, outside));
+
+	// A write to the withheld row sends nothing.
+	fixture.Worlds.Enter(fixture.Authority, [&](Store &store) {
+		store.Set<Transform>(inner, Transform{CFrame(Vector3{5.0f, 0.0f, 0.0f})});
+	});
+	fixture.Step(first, 8);
+	CHECK_FALSE(holds(first, inner));
+
+	// A late joiner is never shown the withheld subtree.
+	PlayLink second;
+	REQUIRE(second.Start(fixture.Worlds, fixture.Authority, TICK_RATE, error, "client 2"));
+	fixture.Step(second, 32);
+	REQUIRE(holds(second, gate));
+	CHECK_FALSE(holds(second, inner));
+
+	// Reparented into the withheld subtree it is forgotten; out of it, resent.
+	reparent(outside, gate);
+	REQUIRE(until(first, outside, false));
+	reparent(inner, workspace);
+	REQUIRE(until(first, inner, true));
+	REQUIRE(until(second, inner, true));
+	reparent(inner, gate);
+	REQUIRE(until(first, inner, false));
+
+	// On: the subtree arrives again as a fresh spawn, at the server's values.
+	withhold(false);
+	REQUIRE(until(first, inner, true));
+	REQUIRE(until(first, outside, true));
+	REQUIRE(until(second, outside, true));
+	const std::optional<float> moved = fixture.ReplicaX(first, inner);
+	REQUIRE(moved.has_value());
+	CHECK_THAT(*moved, Catch::Matchers::WithinAbs(5.0f, WIRE_POSITION_TOLERANCE_METRES));
+
+	first.Stop(fixture.Worlds);
+	second.Stop(fixture.Worlds);
+}
+
 TEST_CASE("a play link admits a player and gives it a body", "[studio][playlink]") {
 	// **What made Play "both halves" rather than one half wearing both hats.**
 	// A link has held an authority and a replica since v0.7 and nobody was in

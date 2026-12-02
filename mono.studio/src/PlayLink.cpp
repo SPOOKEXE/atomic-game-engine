@@ -520,6 +520,9 @@ namespace studio {
 					step.Report.LargestMessage = std::max(step.Report.LargestMessage, message.size());
 					(void)link.Client.Receive(store, message);
 				}
+				// Out of view on the authority, so out of this world too.
+				client::ForgetReplicatedRows(store, link.Client.Forgotten());
+				link.Client.ClearForgotten();
 				for (const auto &anchor : step.ClockAnchors) {
 					++step.Report.Messages;
 					step.Report.Bytes += anchor.size();
@@ -735,6 +738,9 @@ namespace studio {
 						step.Report.LargestMessage = std::max(step.Report.LargestMessage, message.size());
 						link.Client.Receive(store, message);
 					}
+					// Out of view on the authority, so out of this world too.
+					client::ForgetReplicatedRows(store, link.Client.Forgotten());
+					link.Client.ClearForgotten();
 					for (const auto &anchor : step.ClockAnchors) {
 						++step.Report.Messages;
 						step.Report.Bytes += anchor.size();
