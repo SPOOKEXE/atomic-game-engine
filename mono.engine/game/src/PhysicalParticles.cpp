@@ -168,21 +168,26 @@ namespace engine::game {
 			}
 		}
 
-		// The nearest anchored part along a segment. A moving body can be in a
+		// The segment from `from` to `to` as one batched ray. A zero-length
+		// segment asks for nothing.
+		physics::RaycastRequest Segment(core::Vector3 from, core::Vector3 to) {
+			const core::Vector3 segment = to - from;
+			const float length = segment.Magnitude();
+			if (!(length > 0.0f)) return physics::RaycastRequest{core::Ray{from, core::Vector3{}}, 0.0f};
+			return physics::RaycastRequest{core::Ray{from, segment / length}, length};
+		}
+
+		// Particles stop on anchored parts only. A moving body can be in a
 		// different place on another machine at the same tick, so every
 		// simulated body is passed through inside the query and the ray finds
 		// whatever still part is behind them.
-		std::optional<physics::ColliderHit>
-		StaticHit(const ecs::Store &store, core::Vector3 from, core::Vector3 to) {
-			const core::Vector3 segment = to - from;
-			const float length = segment.Magnitude();
-			if (!(length > 0.0f)) return std::nullopt;
+		physics::RaycastFilter StaticFilter() {
 			physics::RaycastFilter filter;
 			filter.IncludeTriggers = false;
 			filter.Accept = [](const ecs::Store &reader, ecs::Entity collider) {
 				return !reader.Has<scene::Simulated>(collider);
 			};
-			return physics::Raycast(store, core::Ray{from, segment / length}, length, filter);
+			return filter;
 		}
 
 		int64_t Dot(const Q3 &a, const Q3 &b) {
@@ -261,7 +266,25 @@ namespace engine::game {
 			const uint32_t lifetime = LifetimeTicks(field, record.TickRate);
 			uint32_t reported = 0;
 
-			for (PhysicalParticle &particle : record.Particles) {
+			// Three passes so every particle's rays go to the index as one batch:
+			// move and gather the sweeps, then gather the surface probes of the
+			// rolling particles the sweep did not stop, then apply both in
+			// particle order. Particles never test each other, so a particle's
+			// rays do not depend on another's result within a step, and the
+			// collision events still come out in particle order.
+			static thread_local std::vector<size_t> moving;
+			static thread_local std::vector<Q3> targets;
+			static thread_local std::vector<physics::RaycastRequest> sweeps;
+			static thread_local std::vector<std::optional<physics::ColliderHit>> sweepHits;
+			static thread_local std::vector<physics::RaycastRequest> probes;
+			static thread_local std::vector<std::optional<physics::ColliderHit>> probeHits;
+			moving.clear();
+			targets.clear();
+			sweeps.clear();
+			probes.clear();
+
+			for (size_t index = 0; index < record.Particles.size(); ++index) {
+				PhysicalParticle &particle = record.Particles[index];
 				particle.Previous = particle.Position;
 				++particle.Age;
 				if (particle.Resting) continue;
@@ -276,19 +299,39 @@ namespace engine::game {
 				Q3 next;
 				for (int axis = 0; axis < 3; ++axis)
 					next[axis] = particle.Position[axis] + particle.Velocity[axis] / rate;
+				moving.push_back(index);
+				targets.push_back(next);
+				sweeps.push_back(
+					Segment(FromQ(particle.Position), FromQ(Reach(particle, next, acceleration, radius)))
+				);
+			}
+			const physics::RaycastFilter filter = StaticFilter();
+			sweepHits.assign(sweeps.size(), std::nullopt);
+			physics::RaycastBatch(store, sweeps, filter, sweepHits);
 
-				const Q3 reach = Reach(particle, next, acceleration, radius);
-				const auto hit = StaticHit(store, FromQ(particle.Position), FromQ(reach));
+			// Follow the surface: a rolling particle the sweep did not stop looks
+			// for its ground under the new position.
+			const int64_t depth = radius + radius * CONTACT_SKIN / ONE;
+			for (size_t slot = 0; slot < moving.size(); ++slot) {
+				const PhysicalParticle &particle = record.Particles[moving[slot]];
+				if (sweepHits[slot] || !particle.Rolling) continue;
+				Q3 below;
+				for (int axis = 0; axis < 3; ++axis)
+					below[axis] = targets[slot][axis] - particle.Contact[axis] * depth / ONE;
+				probes.push_back(Segment(FromQ(targets[slot]), FromQ(below)));
+			}
+			probeHits.assign(probes.size(), std::nullopt);
+			physics::RaycastBatch(store, probes, filter, probeHits);
+
+			size_t probed = 0;
+			for (size_t slot = 0; slot < moving.size(); ++slot) {
+				PhysicalParticle &particle = record.Particles[moving[slot]];
+				Q3 next = targets[slot];
+				const std::optional<physics::ColliderHit> &hit = sweepHits[slot];
 				if (!hit) {
 					if (particle.Rolling) {
-						// Follow the surface: find it under the new position and
-						// sit one radius off it, or fall when it has dropped away.
-						const Q3 &normal = particle.Contact;
-						const int64_t depth = radius + radius * CONTACT_SKIN / ONE;
-						Q3 below;
-						for (int axis = 0; axis < 3; ++axis)
-							below[axis] = next[axis] - normal[axis] * depth / ONE;
-						const auto ground = StaticHit(store, FromQ(next), FromQ(below));
+						// Sit one radius off the ground, or fall when it has dropped away.
+						const std::optional<physics::ColliderHit> &ground = probeHits[probed++];
 						const Q3 surface = ground ? ToQ(ground->Normal) : Q3{};
 						if (ground && Pressing(acceleration, surface) > 0) {
 							const Q3 at = ToQ(ground->Position);

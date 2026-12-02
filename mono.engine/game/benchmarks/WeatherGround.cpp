@@ -191,9 +191,11 @@ namespace {
 		}
 		void Call(Fixture &value) {
 			const auto *query = value.Store.Resource<weather::WeatherGroundQuery>();
-			Require(query && query->Height, "real weather height binding absent");
-			for (size_t index = 0; index < CALLS; ++index)
-				Actual[index] = query->Height(value.Store, Origins[index], Ranges[index]);
+			Require(query && query->Heights, "real weather height binding absent");
+			for (size_t index = 0; index < CALLS; ++index) {
+				const weather::WeatherGroundProbe probe{Origins[index], Ranges[index]};
+				query->Heights(value.Store, {&probe, 1}, {&Actual[index], 1});
+			}
 		}
 		size_t Verify(double queries) const {
 			Require(queries == CALLS, "weather actual query count differs");
@@ -378,8 +380,12 @@ namespace {
 			[](Fixture &value, double queries, double syncs) {
 				Require(queries == 0 && syncs == 1, "weather cold preparation sync count differs");
 				const auto *query = value.Store.Resource<weather::WeatherGroundQuery>();
-				Require(query && query->Height, "timed weather preparation did not install its real binding");
-				const auto height = query->Height(value.Store, {0, 250, 0}, 300);
+				Require(
+					query && query->Heights, "timed weather preparation did not install its real binding"
+				);
+				const weather::WeatherGroundProbe probe{{0, 250, 0}, 300};
+				std::optional<float> height;
+				query->Heights(value.Store, {&probe, 1}, {&height, 1});
 				Require(
 					height && std::abs(*height - value.Top) < .001f,
 					"timed weather preparation height differs before runtime verification"

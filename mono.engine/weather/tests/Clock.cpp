@@ -1,3 +1,5 @@
+#include "fixtures/GroundProbe.hpp"
+
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
@@ -47,7 +49,7 @@ namespace {
 		controls.IceFraction = 1;
 		controls.PrecipitationRate = 20;
 		store.Set(provider, controls);
-		store.SetResource(weather::WeatherGroundQuery{EpochGround});
+		store.SetResource(weather::WeatherGroundQuery{weather::testing::PerProbe<EpochGround>});
 		return provider;
 	}
 	std::optional<weather::StormEvent> NextEpochLightning(ecs::Store &store, ecs::Entity provider) {

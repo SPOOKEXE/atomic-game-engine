@@ -572,7 +572,7 @@ namespace engine::weather {
 			std::vector<float> terrain(
 				static_cast<size_t>(definition->Grid.Cells[0]) * definition->Grid.Cells[2], NO_TERRAIN_HEIGHT
 			);
-			if (const auto *query = store.Resource<WeatherGroundQuery>(); query && query->Height) {
+			if (const auto *query = store.Resource<WeatherGroundQuery>(); query && query->Heights) {
 				const float rayHeight = std::max(
 					1000000.0f,
 					(definition->Grid.Origin[1] + static_cast<float>(definition->Grid.Cells[1]) + 1) *
@@ -580,22 +580,27 @@ namespace engine::weather {
 				);
 				const float bottom =
 					std::min(-1000000.0f, (definition->Grid.Origin[1] - 1) * definition->Grid.CellSizeMetres);
+				// Every column in one call, so the host casts the grid as one batch.
+				std::vector<WeatherGroundProbe> probes;
+				probes.reserve(terrain.size());
 				for (uint32_t z = 0; z < definition->Grid.Cells[2]; ++z)
-					for (uint32_t x = 0; x < definition->Grid.Cells[0]; ++x) {
-						const auto height = query->Height(
-							store,
-							{(definition->Grid.Origin[0] + static_cast<float>(x) + 0.5f) *
-								 definition->Grid.CellSizeMetres,
-							 rayHeight,
-							 (definition->Grid.Origin[2] + static_cast<float>(z) + 0.5f) *
-								 definition->Grid.CellSizeMetres},
-							rayHeight - bottom
+					for (uint32_t x = 0; x < definition->Grid.Cells[0]; ++x)
+						probes.push_back(
+							{{(definition->Grid.Origin[0] + static_cast<float>(x) + 0.5f) *
+								  definition->Grid.CellSizeMetres,
+							  rayHeight,
+							  (definition->Grid.Origin[2] + static_cast<float>(z) + 0.5f) *
+								  definition->Grid.CellSizeMetres},
+							 rayHeight - bottom}
 						);
-						if (height) {
-							if (!std::isfinite(*height) || std::abs(*height) > 1e9f) return std::nullopt;
-							terrain[x + definition->Grid.Cells[0] * z] = *height;
-						}
-					}
+				std::vector<std::optional<float>> heights(probes.size());
+				query->Heights(store, probes, heights);
+				for (size_t column = 0; column < heights.size(); ++column) {
+					const std::optional<float> &height = heights[column];
+					if (!height) continue;
+					if (!std::isfinite(*height) || std::abs(*height) > 1e9f) return std::nullopt;
+					terrain[column] = *height;
+				}
 			}
 			auto simulation = CreateSimulation(*definition, uniform, forcing, terrain);
 			if (!simulation) return std::nullopt;

@@ -15,19 +15,33 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <span>
+#include <vector>
 
 namespace engine::game {
 	namespace {
 		constexpr uint32_t Q16_ONE = 65536;
 		constexpr uint64_t MAX_WEATHER_CATCH_UP_TICKS = 32;
 
-		std::optional<float>
-		GroundHeight(const ecs::Store &store, core::Vector3 origin, float maximumDistance) {
-			core::Metrics::Count("weather.ground.height_queries", 1);
+		// Every probe straight down as one physics ray batch; triggers are not ground.
+		void GroundHeights(
+			const ecs::Store &store,
+			std::span<const weather::WeatherGroundProbe> probes,
+			std::span<std::optional<float>> heights
+		) {
+			const size_t count = std::min(probes.size(), heights.size());
+			core::Metrics::Count("weather.ground.height_queries", static_cast<double>(count));
+			static thread_local std::vector<physics::RaycastRequest> rays;
+			static thread_local std::vector<std::optional<physics::ColliderHit>> hits;
+			rays.clear();
+			for (size_t at = 0; at < count; ++at)
+				rays.push_back({core::Ray{probes[at].Origin, {0, -1, 0}}, probes[at].MaximumDistance});
+			hits.assign(count, std::nullopt);
 			physics::RaycastFilter filter;
 			filter.IncludeTriggers = false;
-			const auto hit = physics::Raycast(store, {origin, {0, -1, 0}}, maximumDistance, filter);
-			return hit ? std::optional(hit->Position.Y) : std::nullopt;
+			physics::RaycastBatch(store, rays, filter, hits);
+			for (size_t at = 0; at < count; ++at)
+				heights[at] = hits[at] ? std::optional(hits[at]->Position.Y) : std::nullopt;
 		}
 
 		bool MayImpact(const ecs::Store &store, ecs::Entity provider) {
@@ -85,7 +99,7 @@ namespace engine::game {
 			const uint64_t checkpointMembership =
 				store.ComponentMembershipVersion<weather::StatefulWeatherCheckpoint>();
 			const auto *previous = store.Resource<weather::WeatherGroundQuery>();
-			if (previous && previous->Height && previous->PreparedDefinitionWrites == definitions &&
+			if (previous && previous->Heights && previous->PreparedDefinitionWrites == definitions &&
 				previous->PreparedDefinitionMembership == definitionMembership &&
 				previous->PreparedAcceptedWrites == accepted &&
 				previous->PreparedAcceptedMembership == acceptedMembership &&
@@ -134,7 +148,7 @@ namespace engine::game {
 	void InstallWeatherGround(ecs::Store &store) {
 		if (store.AdoptOnly()) return;
 		const auto *installed = store.Resource<weather::WeatherGroundQuery>();
-		if (!installed || !installed->Height) store.SetResource(weather::WeatherGroundQuery{GroundHeight});
+		if (!installed || !installed->Heights) store.SetResource(weather::WeatherGroundQuery{GroundHeights});
 	}
 
 	void RegisterWeatherGroundSystem(ecs::Scheduler &scheduler) {

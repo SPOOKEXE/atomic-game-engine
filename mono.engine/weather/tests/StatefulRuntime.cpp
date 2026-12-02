@@ -431,8 +431,11 @@ TEST_CASE("replica terrain and precipitation queries use saved falling water", "
 	controls.FogStrength = 1;
 	authority.Set(provider, controls);
 	authority.SetResource(
-		weather::WeatherGroundQuery{[](const ecs::Store &, core::Vector3, float) -> std::optional<float> {
-			return 64;
+		weather::WeatherGroundQuery{[](const ecs::Store &,
+									   std::span<const weather::WeatherGroundProbe>,
+									   std::span<std::optional<float>> heights) {
+			for (std::optional<float> &height : heights)
+				height = 64;
 		}}
 	);
 	Tick(authority, 0);

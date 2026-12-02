@@ -267,7 +267,7 @@ namespace engine::weather {
 		) {
 			if (state.NextSequence == UINT64_MAX) return false;
 			const auto *groundQuery = store.Resource<WeatherGroundQuery>();
-			if (!groundQuery || !groundQuery->Height) return false;
+			if (!groundQuery || !groundQuery->Heights) return false;
 			StormEvent event;
 			event.Layer = layer.Layer;
 			event.Id = {state.Epoch, state.NextSequence, state.Seed};
@@ -285,8 +285,9 @@ namespace engine::weather {
 			};
 			// The source cell and seed stay canonical. Only the authority resolves the copied impact
 			// endpoint.
-			const auto height =
-				groundQuery->Height(store, event.StartMetres, MAX_GROUND_QUERY_DISTANCE_METRES);
+			const WeatherGroundProbe probe{event.StartMetres, MAX_GROUND_QUERY_DISTANCE_METRES};
+			std::optional<float> height;
+			groundQuery->Heights(store, {&probe, 1}, {&height, 1});
 			if (!height || !std::isfinite(*height) || *height > event.StartMetres.Y ||
 				event.StartMetres.Y - *height > MAX_GROUND_QUERY_DISTANCE_METRES)
 				return false;

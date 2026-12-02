@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace engine::ecs {
@@ -79,12 +80,22 @@ namespace engine::weather {
 		// Listener-local scheduling state, independent of authoritative storm generation.
 		ThunderQueue Thunder;
 	};
+	// One downward ground probe: where it starts and how far below it may look, in metres.
+	struct WeatherGroundProbe {
+		// Where the probe starts, in world metres.
+		core::Vector3 Origin;
+		// How far below the origin a hit may be, in metres.
+		float MaximumDistance = 0.0f;
+	};
 	// Intraworld host binding to its accepted physics index. The callback never enters weather payloads or
 	// saves. The save reader clears it; each host reinstalls its own function before running weather.runtime.
 	struct WeatherGroundQuery {
-		// Downward first-hit height from the cloud origin, within the supplied distance, in metres.
-		// No captured context is permitted: the owning store supplies all query state.
-		std::optional<float> (*Height)(const ecs::Store &, core::Vector3, float) = nullptr;
+		// Downward first-hit height under each probe, written to the matching slot, in metres.
+		// One call for a whole terrain grid lets the host batch the rays. No captured context is
+		// permitted: the owning store supplies all query state.
+		void (*Heights)(
+			const ecs::Store &, std::span<const WeatherGroundProbe>, std::span<std::optional<float>>
+		) = nullptr;
 		// Derived terrain preparation watermarks reset on load, alongside the local callback.
 		//@{
 		uint64_t PreparedDefinitionWrites = UINT64_MAX;
