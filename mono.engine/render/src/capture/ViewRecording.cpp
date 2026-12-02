@@ -729,6 +729,7 @@ namespace engine::render {
 			pane.TagFilter = view.TagFilter;
 			pane.NearPlane = view.PaneNear;
 			pane.FarPlane = view.PaneFar;
+			pane.DoubleSided = view.DoubleSided;
 
 			paneWidth[accepted[index].Index] = view.Width;
 			paneHeight[accepted[index].Index] = view.Height;
@@ -1469,8 +1470,26 @@ namespace engine::render {
 				const bool changed = !state.Ready || state.Signature != surfaceSignature || liveStream;
 				const bool due = DueToDraw(state.Drawn, accepted[index].View->FPS, frameSeconds);
 
+				// **And a fourth: the pane covered no pixels when last measured.**
+				// A root capture is sampled by its own pane in this view and by
+				// nothing else, so a pane the GPU saw hidden behind other
+				// geometry may keep its old picture. `SkipOccludedCapture` holds
+				// the wake-up rules that keep a pane from appearing late.
+				const SurfaceView &shown = *accepted[index].View;
+				const SurfaceSighting *sighting =
+					State->SurfaceVisibility.Sighting(uint32_t(targetSlot), int16_t(accepted[index].Index));
+				const bool occluded = sharedCaptures && state.Ready && sighting != nullptr &&
+									  SkipOccludedCapture(
+										  *sighting,
+										  State->FrameCounter,
+										  frameSeconds - state.Drawn,
+										  behaviourFrame,
+										  shown.PaneCentre,
+										  shown.PaneNormal
+									  );
+
 				accepted[index].Refresh =
-					(sharedCaptures || surfaceVisible[accepted[index].Index]) && changed && due;
+					(sharedCaptures || surfaceVisible[accepted[index].Index]) && changed && due && !occluded;
 
 				refreshCount += accepted[index].Refresh ? 1u : 0u;
 			}

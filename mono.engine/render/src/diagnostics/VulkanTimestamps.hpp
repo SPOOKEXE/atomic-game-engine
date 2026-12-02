@@ -27,6 +27,17 @@ namespace engine::render {
 
 		bool Probe(SDL_GPUDevice *device, uint32_t queue = 0);
 
+		// The Vulkan device and a device-level function, for another query
+		// type sharing this probe's access to SDL's Vulkan backend. Null until
+		// `Probe` succeeds.
+		void *DeviceHandle() const {
+			return Device;
+		}
+		void *DeviceFunction(const char *name) const;
+
+		// The `VkCommandBuffer` behind an SDL command buffer, or null.
+		void *NativeCommand(SDL_GPUCommandBuffer *command) const;
+
 		bool Ready() const {
 			return Pools[0] != nullptr;
 		}
@@ -67,5 +78,6 @@ namespace engine::render {
 		void *CmdResetQueryPool = nullptr;
 		void *CmdWriteTimestamp = nullptr;
 		void *GetQueryPoolResults = nullptr;
+		void *GetDeviceProcAddr = nullptr;
 	};
 }

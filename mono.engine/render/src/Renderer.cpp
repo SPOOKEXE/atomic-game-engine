@@ -834,6 +834,9 @@ namespace engine::render {
 		const char *driver = SDL_GetGPUDeviceDriver(State->Device);
 		State->Backend = driver ? driver : "unknown";
 		const bool hasTimestamps = State->Timestamps.Probe(State->Device);
+		if (hasTimestamps) {
+			(void)State->SurfaceVisibility.Probe(State->Timestamps);
+		}
 		State->Caps = ProbeCapabilities(State->Device, State->Binary, hasTimestamps);
 		if (State->GpuQueues.Initialise(State->Device)) {
 			const auto *queues = State->GpuQueues.Api();
@@ -1056,6 +1059,7 @@ namespace engine::render {
 		State->PortalImportStagingBytes = 0;
 		State->PortalImportUsage.StagingBytes = 0;
 		State->ReportPortalImportUsage();
+		State->SurfaceVisibility.Shutdown();
 		State->Timestamps.Shutdown();
 		if (State->Preview.Fence != nullptr) {
 			SDL_ReleaseGPUFence(device, State->Preview.Fence);

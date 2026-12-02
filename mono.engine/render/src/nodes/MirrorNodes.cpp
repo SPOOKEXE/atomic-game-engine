@@ -1008,6 +1008,20 @@ namespace engine::render {
 		depthTarget.cycle = false;
 
 		recording.InvalidateBackgroundTexture(depthTarget.texture);
+		// Each pane's covered pixels are counted, outside the pass for the
+		// pool reset, so a pane nothing sees can skip its capture later.
+		SurfaceOcclusion &visibility = State->SurfaceVisibility;
+		visibility.Collect();
+		const bool measure = visibility.Begin(
+			command, uint32_t(recording.Request.TargetSlot), State->FrameCounter, behaviourFrame
+		);
+		struct EndMeasure {
+			SurfaceOcclusion &Visibility;
+			bool Active;
+			~EndMeasure() {
+				if (Active) Visibility.End();
+			}
+		} endMeasure{visibility, measure};
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(command, &colourTarget, 1, &depthTarget);
 		if (pass == nullptr) return false;
 		SDL_PushGPUFragmentUniformData(command, 1, &lightUniforms, sizeof(lightUniforms));
@@ -1037,6 +1051,16 @@ namespace engine::render {
 			const ShadowBinding shadow = shadowBinding();
 			const bool surfaceImagesEnabled = graphEnabled(core::Name("mirror-capture"));
 			LightingUniforms mirroredUniforms{};
+
+			// Each slot's view, for the pane rectangle its measurement records.
+			static thread_local std::vector<const SurfaceView *> viewOf;
+			viewOf.assign(scene::MAX_SURFACES, nullptr);
+			for (const SurfaceView &candidate : recording.Request.Surfaces) {
+				if (candidate.Index >= 0 && size_t(candidate.Index) < viewOf.size() &&
+					viewOf[size_t(candidate.Index)] == nullptr) {
+					viewOf[size_t(candidate.Index)] = &candidate;
+				}
+			}
 
 			const auto drawMirrors = [&](bool blended) {
 				for (size_t index = 0; index < scene::MAX_SURFACES; index++) {
@@ -1081,6 +1105,10 @@ namespace engine::render {
 						result.SurfaceInstances += count;
 					}
 
+					const SurfaceView *view = viewOf[index];
+					const uint32_t query = measure && view != nullptr
+											   ? visibility.Open(command, int16_t(index), view->PaneCentre, view->PaneNormal)
+											   : SurfaceOcclusion::QUERIES;
 					result.DrawCalls += State->DrawSlots(
 						command,
 						pass,
@@ -1098,6 +1126,7 @@ namespace engine::render {
 						Impl::VisibilityPass::MainCamera,
 						Pipeline->Name
 					);
+					visibility.Close(command, query);
 					SDL_PushGPUVertexUniformData(command, 0, &frameUniforms, sizeof(frameUniforms));
 				}
 			};

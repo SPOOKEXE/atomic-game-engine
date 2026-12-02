@@ -20,6 +20,7 @@
 #include "RenderTypes.hpp"
 #include "compute/ImageGraphGpu.hpp"
 #include "diagnostics/RenderStageProbe.hpp"
+#include "capture/SurfaceOcclusion.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "pipeline/PipelineCompiler.hpp"
 #include "portal/PortalCaptureTreeImport.hpp"
@@ -524,6 +525,11 @@ namespace engine::render {
 		};
 
 		VulkanTimestamps Timestamps;
+
+		// Per-mirror pixel counts from the main views' mirror passes, which
+		// let an unseen mirror skip its capture. Shares the timers' Vulkan
+		// access, so it is off wherever they are.
+		SurfaceOcclusion SurfaceVisibility;
 		std::array<std::vector<PassMarks>, VulkanTimestamps::SLOTS> PendingMarks;
 		std::array<std::vector<CaptureTimingMarks>, VulkanTimestamps::SLOTS> PendingCaptureTimings;
 		std::unordered_map<uint64_t, CaptureTiming> CaptureTimings;

@@ -571,6 +571,46 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 		}
 	}
 
+	SECTION("an occluded mirror stops capturing and resumes when uncovered") {
+		if (!renderer.Timed()) {
+			SKIP("GPU occlusion queries need the Vulkan timestamp access");
+		}
+		std::vector<scene::DrawInstance> rows(instances.begin(), instances.end());
+		// A wall between the eye and the mirror, and a far cube that moves each
+		// frame so the mirror's picture is never unchanged.
+		auto wall = instances[0];
+		wall.Source = 10;
+		wall.Surface = -1;
+		wall.Frame = core::CFrame({0, 0, -2});
+		wall.HalfExtent = {20, 20, .01f};
+		rows.push_back(wall);
+		const size_t wallRow = rows.size() - 1;
+		auto mover = instances[0];
+		mover.Source = 11;
+		mover.Surface = -1;
+		mover.HalfExtent = {.1f, .1f, .1f};
+		rows.push_back(mover);
+		render::OverlayImage overlay;
+		int step = 0;
+		// Renders until the mirror's capture runs (or stops) as wanted, and
+		// returns how many frames that took, or -1.
+		const auto renderUntil = [&](bool capturing) {
+			for (int frame = 0; frame < 240; ++frame) {
+				rows.back().Frame = core::CFrame({50.0f + float(++step) * 0.01f, 0, 50});
+				view.Instances = rows;
+				const auto result = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
+				if ((result.SurfacePasses > 0) == capturing) {
+					return frame;
+				}
+				SDL_Delay(2);
+			}
+			return -1;
+		};
+		CHECK(renderUntil(false) >= 0);
+		rows[wallRow].Frame = core::CFrame({0, 0, 40});
+		CHECK(renderUntil(true) >= 0);
+	}
+
 	SECTION("visible mirrors refuse insufficient depth or pixels") {
 		for (const render::View::SurfaceCaptureBudget budget :
 			 {render::View::SurfaceCaptureBudget{0, 65 * 37}, render::View::SurfaceCaptureBudget{1, 1}}) {

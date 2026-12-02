@@ -111,6 +111,22 @@ namespace engine::render {
 		CmdResetQueryPool = nullptr;
 		CmdWriteTimestamp = nullptr;
 		GetQueryPoolResults = nullptr;
+		GetDeviceProcAddr = nullptr;
+	}
+
+	void *VulkanTimestamps::DeviceFunction(const char *name) const {
+		if (Device == nullptr || GetDeviceProcAddr == nullptr) {
+			return nullptr;
+		}
+		auto get = reinterpret_cast<PFN_vkGetDeviceProcAddr>(GetDeviceProcAddr);
+		return reinterpret_cast<void *>(get(static_cast<VkDevice>(Device), name));
+	}
+
+	void *VulkanTimestamps::NativeCommand(SDL_GPUCommandBuffer *command) const {
+		if (!Ready() || command == nullptr) {
+			return nullptr;
+		}
+		return CommandHandle(command, QueueApi);
 	}
 
 	bool VulkanTimestamps::Probe(SDL_GPUDevice *device, uint32_t queue) {
@@ -200,6 +216,7 @@ namespace engine::render {
 			SDL_SubmitGPUCommandBuffer(probe);
 		}
 		Queue = queue;
+		GetDeviceProcAddr = reinterpret_cast<void *>(getDeviceProcAddr);
 
 		auto create =
 			reinterpret_cast<PFN_vkCreateQueryPool>(getDeviceProcAddr(logical, "vkCreateQueryPool"));
