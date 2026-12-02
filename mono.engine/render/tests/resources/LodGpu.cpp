@@ -281,7 +281,13 @@ TEST_CASE("gpu projected area selects an authored mesh level", "[render][gpu][lo
 	// Distance limits are a coarse-level floor. Keep projected area on level
 	// zero, then prove the same mesh reaches its last resident page by distance.
 	instance.LodTargetQuadArea = 1.0f;
-	view.LodMinimumDistances = {30.0f, 60.0f, 120.0f};
+	const uint64_t beforeDefaults = fixture.Render.ResourceRevision();
+	fixture.Render.SetMeshLodDefaults({30.0f, 60.0f, 120.0f}, true);
+	// A change redraws retained views once; repeating the same values does not.
+	CHECK(fixture.Render.ResourceRevision() != beforeDefaults);
+	const uint64_t afterDefaults = fixture.Render.ResourceRevision();
+	fixture.Render.SetMeshLodDefaults({30.0f, 60.0f, 120.0f}, true);
+	CHECK(fixture.Render.ResourceRevision() == afterDefaults);
 	view.Damage.Objects = true;
 	const auto nearbyFrame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
 	REQUIRE(nearbyFrame.Ran(core::Name("select-lod")));
@@ -291,7 +297,7 @@ TEST_CASE("gpu projected area selects an authored mesh level", "[render][gpu][lo
 	CHECK(redPixels(nearby) == detailedPixels);
 	CHECK(nearbyFrame.Triangles == detailedFrame.Triangles);
 
-	view.LodMinimumDistances = {1.0f, 2.0f, 3.0f};
+	fixture.Render.SetMeshLodDefaults({1.0f, 2.0f, 3.0f}, true);
 	view.Damage.Objects = true;
 	const auto farFrame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
 	REQUIRE(farFrame.Ran(core::Name("select-lod")));
@@ -301,7 +307,7 @@ TEST_CASE("gpu projected area selects an authored mesh level", "[render][gpu][lo
 	CHECK(redPixels(distant) == coarsePixels);
 	CHECK(farFrame.Triangles == coarseFrame.Triangles);
 
-	view.LodMinimumDistances = {4.2f, 4.3f, 4.4f};
+	fixture.Render.SetMeshLodDefaults({4.2f, 4.3f, 4.4f}, true);
 	view.VisibilityFrame = core::CFrame{};
 	view.CameraFrame = core::CFrame(core::Vector3{2, 0, 0});
 	view.Damage.Objects = true;
@@ -400,8 +406,8 @@ TEST_CASE(
 		return signature;
 	};
 
-	// Zero is inheritance, so the view's last threshold selects the narrow LOD 3 page.
-	view.LodMinimumDistances = {1.0f, 2.0f, 3.0f};
+	// Zero is inheritance, so the renderer default's last threshold selects the narrow LOD 3 page.
+	fixture.Render.SetMeshLodDefaults({1.0f, 2.0f, 3.0f}, true);
 	const size_t inherited = redPixels(render());
 
 	// A complete item override selects its LOD 2 page despite the inherited ladder.
@@ -423,7 +429,7 @@ TEST_CASE(
 	instance.LodMinimumDistances[0] = 0.0f;
 	instance.LodMinimumDistances[1] = 0.0f;
 	instance.LodMinimumDistances[2] = 0.0f;
-	view.LodMinimumDistances = {};
+	fixture.Render.SetMeshLodDefaults({}, true);
 	instance.Frame = core::CFrame::Angles(0.0f, 0.0f, 0.7853981633974483f);
 	instance.Frame.Position = {0.0f, 0.0f, -4.0f};
 	instance.HalfExtent = {3.0f, 0.2f, 0.01f};

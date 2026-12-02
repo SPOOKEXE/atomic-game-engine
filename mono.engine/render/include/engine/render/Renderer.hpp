@@ -55,6 +55,7 @@
 #include <glm/mat4x4.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -631,6 +632,21 @@ namespace engine::render {
 		//         the renderer has a device.
 		// @since v0.19
 		bool Untextured() const;
+
+		// Default mesh LOD distance floors and offscreen cluster culling for
+		// every view this renderer draws, including surface, portal and
+		// viewport-frame captures.
+		//
+		// A part's own `scene::LODSettings` still wins over these distances.
+		// Distances that are not positive and strictly increasing leave the
+		// projected-area choice alone. A change advances `ResourceRevision`, so
+		// retained presentations redraw once with the new values; an unchanged
+		// call costs nothing.
+		//
+		// @param minimumDistances World distances that force levels one, two and three.
+		// @param cullOffscreen    Whether offscreen LOD clusters are dropped before drawing.
+		// @since v0.26
+		void SetMeshLodDefaults(std::array<float, 3> minimumDistances, bool cullOffscreen);
 
 		// What it is set to: zero for automatic, and zero before the renderer has
 		// a device.

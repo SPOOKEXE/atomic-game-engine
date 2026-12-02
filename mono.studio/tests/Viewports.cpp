@@ -17,6 +17,7 @@
 
 #include <engine/assets/ContentHash.hpp>
 #include <engine/assets/LocalStore.hpp>
+#include <engine/assets/Mesh.hpp>
 #include <engine/control/Surface.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -33,6 +34,7 @@
 #include <engine/render/interface/SpatialCanvas.hpp>
 #include <engine/render/portal/PortalImageDemand.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/LevelOfDetail.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -628,6 +630,18 @@ namespace studio {
 				frame = transform->Frame;
 			});
 			return frame;
+		}
+
+		// Edits the LOD distance preferences the way the Settings page does.
+		static void SetLodDistances(Editor &editor, std::array<float, 3> distances) {
+			editor.Prefs.LOD1Distance = distances[0];
+			editor.Prefs.LOD2Distance = distances[1];
+			editor.Prefs.LOD3Distance = distances[2];
+			ApplyLodPreferences(editor.Prefs, editor.Renderer);
+		}
+
+		static uint64_t PresentedTriangles(const Editor &editor) {
+			return editor.LastFrame.Triangles;
 		}
 
 		static engine::world::WorldId ViewerWorld(const Editor &editor, size_t viewport) {
@@ -4651,4 +4665,67 @@ TEST_CASE("Weather demo Play keeps retained resident slots valid", "[studio][vie
 		studio::ViewportCameraProbe::TickPlay(editor);
 		studio::ViewportCameraProbe::PresentFrame(editor);
 	}
+}
+
+TEST_CASE(
+	"changing the LOD distance preferences reaches the next viewport frame",
+	"[studio][viewports][lod][render][gpu]"
+) {
+	using namespace engine;
+	studio::Editor editor;
+	REQUIRE(studio::ViewportCameraProbe::Initialise(editor, 1));
+	editor.WorldTarget = {96, 96};
+
+	// Level zero is a two-triangle quad and every coarser level one triangle,
+	// so the frame's triangle count names the level drawn.
+	const auto mesh = [](bool quad) {
+		assets::MeshData data;
+		data.Vertices = {
+			{{-0.5f, -0.5f, 0}, {0, 0, 1}, {0, 1}},
+			{{0.5f, -0.5f, 0}, {0, 0, 1}, {1, 1}},
+			{{0.5f, 0.5f, 0}, {0, 0, 1}, {1, 0}},
+			{{-0.5f, 0.5f, 0}, {0, 0, 1}, {0, 0}},
+		};
+		data.Indices = quad ? std::vector<uint32_t>{0, 1, 2, 0, 2, 3} : std::vector<uint32_t>{0, 1, 3};
+		data.ComputeBounds();
+		return data;
+	};
+	const std::array names = {
+		core::Name("studio.lod-prefs.quad"),
+		core::Name("studio.lod-prefs.1"),
+		core::Name("studio.lod-prefs.2"),
+		core::Name("studio.lod-prefs.3"),
+	};
+	REQUIRE(editor.Renderer.AddMesh(names[0], mesh(true)));
+	for (size_t level = 1; level < names.size(); ++level)
+		REQUIRE(editor.Renderer.AddMesh(names[level], mesh(false)));
+
+	editor.Universe->Enter(editor.Active, [&](ecs::Store &store) {
+		const ecs::Entity part = store.CreateInstance(scene::PartClass(), "LodPart");
+		store.SetParent(part, scene::WorkspaceOf(store));
+		store.GetMutable<scene::Transform>(part)->Frame = core::CFrame(core::Vector3{0.0f, 0.0f, -4.0f});
+		store.GetMutable<scene::Bounds>(part)->HalfExtent = {1.0f, 1.0f, 0.01f};
+		store.GetMutable<scene::Visual>(part)->Mesh = names[0];
+		scene::LODCustom custom;
+		for (size_t level = 1; level < names.size(); ++level)
+			custom.Meshes[level - 1] = names[level];
+		custom.TargetQuadArea = 1.0f;
+		store.Set(part, custom);
+	});
+	studio::ViewportCameraProbe::SetInspectionFrame(editor, core::CFrame{});
+
+	studio::ViewportCameraProbe::SetLodDistances(editor, {30.0f, 60.0f, 120.0f});
+	studio::ViewportCameraProbe::Present(editor, 0);
+	studio::ViewportCameraProbe::Present(editor, 0);
+	const uint64_t nearby = studio::ViewportCameraProbe::PresentedTriangles(editor);
+
+	studio::ViewportCameraProbe::SetLodDistances(editor, {1.0f, 2.0f, 3.0f});
+	studio::ViewportCameraProbe::Present(editor, 0);
+	const uint64_t distant = studio::ViewportCameraProbe::PresentedTriangles(editor);
+	INFO("nearby " << nearby << " distant " << distant);
+	CHECK(distant + 1 == nearby);
+
+	studio::ViewportCameraProbe::SetLodDistances(editor, {30.0f, 60.0f, 120.0f});
+	studio::ViewportCameraProbe::Present(editor, 0);
+	CHECK(studio::ViewportCameraProbe::PresentedTriangles(editor) == nearby);
 }

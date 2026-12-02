@@ -72,8 +72,6 @@ namespace engine::render {
 			Command,
 			visibility.ViewProjection,
 			Request.VisibilityCameraFrame.Position,
-			Request.Source->LodMinimumDistances,
-			Request.Source->EnableLODCulling,
 			SceneWidth,
 			SceneHeight
 		);

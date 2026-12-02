@@ -66,6 +66,10 @@
 #include <string>
 #include <vector>
 
+namespace engine::render {
+	class Renderer;
+}
+
 namespace studio {
 	// A supported way to open a staged source document.
 	enum class ExternalEditorKind : uint8_t {
@@ -533,13 +537,22 @@ namespace studio {
 		bool Save() const;
 	};
 
-	// The minimum-coarse-level distances exactly as a render view and its Studio
+	// The minimum-coarse-level distances exactly as the renderer and Studio's
 	// overlays consume them.
 	// Keeping this conversion shared makes a live preference edit reach rendering,
 	// debug rings, and active-LOD labels through the same ordered values.
 	//
 	// @param preferences The current Studio preferences.
-	// @return The LOD 1, 2, and 3 minimum-coarse-level distances in render-view order.
+	// @return The LOD 1, 2, and 3 minimum-coarse-level distances in render order.
 	// @since v0.25
 	std::array<float, 3> LodMinimumDistances(const Preferences &preferences);
+
+	// Pushes the mesh LOD preferences into the renderer, which every view it
+	// draws then uses. Called when the preferences load and whenever the
+	// Settings page edits them, never per frame.
+	//
+	// @param preferences The current Studio preferences.
+	// @param renderer    The renderer drawing Studio's viewports.
+	// @since v0.26
+	void ApplyLodPreferences(const Preferences &preferences, engine::render::Renderer &renderer);
 }

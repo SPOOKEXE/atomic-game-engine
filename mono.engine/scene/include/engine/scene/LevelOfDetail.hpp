@@ -140,7 +140,7 @@ namespace engine::scene {
 
 	// Per-item distance floors for the LOD selector.
 	//
-	// A zero in every slot inherits the active view's default mesh LOD distances.
+	// A zero in every slot inherits the renderer's default mesh LOD distances.
 	// Partial overrides are refused at resolution time, so a malformed saved row
 	// cannot make one threshold apply with the other two guessed.
 	//

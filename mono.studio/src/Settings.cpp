@@ -261,7 +261,8 @@ namespace studio {
 		ImGui::TextDisabled("ceilings on it rather than as separate clocks");
 
 		ImGui::SeparatorText("Default Mesh LOD distances");
-		ImGui::Checkbox("Enable LOD culling", &Prefs.EnableLODCulling);
+		// Pushed to the renderer only on an edit, which redraws every view once.
+		bool lodEdited = ImGui::Checkbox("Enable LOD culling", &Prefs.EnableLODCulling);
 		if (ImGui::IsItemHovered()) {
 			ImGui::SetTooltip("Skip mesh LOD clusters outside the viewport.");
 		}
@@ -269,7 +270,7 @@ namespace studio {
 
 		constexpr float LOD_DISTANCE_GAP = 0.001f;
 		ImGui::SetNextItemWidth(engine::ui::Scaled(160.0f));
-		ImGui::DragFloat(
+		lodEdited |= ImGui::DragFloat(
 			"LOD 1 distance",
 			&Prefs.LOD1Distance,
 			1.0f,
@@ -279,7 +280,7 @@ namespace studio {
 			ImGuiSliderFlags_AlwaysClamp
 		);
 		ImGui::SetNextItemWidth(engine::ui::Scaled(160.0f));
-		ImGui::DragFloat(
+		lodEdited |= ImGui::DragFloat(
 			"LOD 2 distance",
 			&Prefs.LOD2Distance,
 			1.0f,
@@ -289,7 +290,7 @@ namespace studio {
 			ImGuiSliderFlags_AlwaysClamp
 		);
 		ImGui::SetNextItemWidth(engine::ui::Scaled(160.0f));
-		ImGui::DragFloat(
+		lodEdited |= ImGui::DragFloat(
 			"LOD 3 distance",
 			&Prefs.LOD3Distance,
 			1.0f,
@@ -298,6 +299,7 @@ namespace studio {
 			"%.1f studs",
 			ImGuiSliderFlags_AlwaysClamp
 		);
+		if (lodEdited) ApplyLodPreferences(Prefs, Renderer);
 
 		ImGui::SeparatorText("Viewport");
 		ImGui::SetNextItemWidth(engine::ui::Scaled(160.0f));

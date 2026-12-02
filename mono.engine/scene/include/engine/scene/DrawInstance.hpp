@@ -357,7 +357,7 @@ namespace engine::scene {
 		float LodRatios[LOD_LEVELS - 1] = {0.5f, 0.25f, 0.125f};
 		// Target projected quad area for automatic LOD choice.
 		float LodTargetQuadArea = 0.0f;
-		// Per-item distance floors. An all-zero row inherits the active view.
+		// Per-item distance floors. An all-zero row inherits the renderer's defaults.
 		float LodMinimumDistances[LOD_LEVELS - 1] = {};
 		// Inherited `LODHider::Distance`. Zero never hides; each view compares it
 		// with its own eye in `HideByDistance`.

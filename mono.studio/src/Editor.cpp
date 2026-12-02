@@ -3351,8 +3351,6 @@ namespace studio {
 			view.Slot = viewport;
 			view.Portals = Portals;
 			view.Pipeline = selectedPipeline;
-			view.LodMinimumDistances = LodMinimumDistances(Prefs);
-			view.EnableLODCulling = Prefs.EnableLODCulling;
 			view.World = visual.IsValid() ? visual.Index : 0;
 			view.WorldName = visual.IsValid() ? Universe->NameOf(visual) : engine::core::Name{};
 			view.ImageGraphWorldName = IsReplicaWorld(shown) ? Universe->NameOf(shown) : view.WorldName;
@@ -3449,8 +3447,6 @@ namespace studio {
 			remote.EyePlayer = view.EyePlayer;
 			remote.Target = view.Target;
 			remote.Slot = view.Slot;
-			remote.LodMinimumDistances = view.LodMinimumDistances;
-			remote.EnableLODCulling = view.EnableLODCulling;
 			const auto now = std::chrono::steady_clock::now();
 			(void)PortalImages->SubmitEye(
 				shown,

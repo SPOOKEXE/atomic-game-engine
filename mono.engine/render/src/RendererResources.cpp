@@ -369,6 +369,15 @@ namespace engine::render {
 		return State != nullptr && State->UntexturedMode;
 	}
 
+	void Renderer::SetMeshLodDefaults(std::array<float, 3> minimumDistances, bool cullOffscreen) {
+		if (State == nullptr) return;
+		Impl::LodState &lod = State->Lod;
+		if (lod.DefaultDistances == minimumDistances && lod.CullOffscreen == cullOffscreen) return;
+		lod.DefaultDistances = minimumDistances;
+		lod.CullOffscreen = cullOffscreen;
+		++State->ResourceEpoch;
+	}
+
 	void Renderer::SetPortalDepth(uint32_t depth) {
 		if (State != nullptr) {
 			// **Clamped rather than floored**, which is the opposite of the

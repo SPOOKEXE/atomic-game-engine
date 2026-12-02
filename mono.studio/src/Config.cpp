@@ -22,6 +22,10 @@ namespace studio {
 		return {preferences.LOD1Distance, preferences.LOD2Distance, preferences.LOD3Distance};
 	}
 
+	void ApplyLodPreferences(const Preferences &preferences, engine::render::Renderer &renderer) {
+		renderer.SetMeshLodDefaults(LodMinimumDistances(preferences), preferences.EnableLODCulling);
+	}
+
 	namespace {
 		using nlohmann::json;
 
@@ -843,6 +847,7 @@ namespace studio {
 		ShowCursor = Prefs.ShowCursor;
 		OrbitCamera = Prefs.OrbitCamera;
 		DirectionLocked = Prefs.DirectionLocked;
+		ApplyLodPreferences(Prefs, Renderer);
 
 		// Armed here rather than when the panel first draws, because the panel
 		// may never be opened and a rule is worth arming either way - the point

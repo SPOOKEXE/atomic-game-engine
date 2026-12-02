@@ -348,11 +348,6 @@ namespace engine::render {
 		// presentation signing hashes a list once and every camera sharing it
 		// reuses that value until the revision moves. Zero hashes every call.
 		uint64_t InstanceRevision = 0;
-		// Studio may force distant meshes to a coarser level than the projected-area
-		// selector asks for. Negative first distance leaves the area rule alone.
-		std::array<float, 3> LodMinimumDistances{-1.0f, -1.0f, -1.0f};
-		// Whether offscreen LOD clusters are dropped before indirect drawing.
-		bool EnableLODCulling = true;
 		std::span<const DataCaptureObjectLabel> ObjectLabels;
 		std::span<const DataCaptureSemanticLabel> SemanticLabels;
 		std::span<const DataCapturePartLabel> PartLabels;

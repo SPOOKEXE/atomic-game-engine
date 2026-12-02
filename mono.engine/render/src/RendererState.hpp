@@ -1696,6 +1696,11 @@ namespace engine::render {
 			// CPU mirror of the selected pages for FrameResult's triangle estimate.
 			std::vector<uint8_t> SelectedLevels;
 			bool Ready = false;
+			// Distance floors every view uses where a part has none. Set by
+			// `Renderer::SetMeshLodDefaults`; negative leaves the area rule alone.
+			std::array<float, 3> DefaultDistances{-1.0f, -1.0f, -1.0f};
+			// Whether offscreen LOD clusters are dropped before indirect drawing.
+			bool CullOffscreen = true;
 		};
 		LodState Lod;
 		LodPlan LodFrame;
@@ -1705,8 +1710,6 @@ namespace engine::render {
 			SDL_GPUCommandBuffer *command,
 			const glm::mat4 &viewProjection,
 			core::Vector3 eye,
-			std::array<float, 3> minimumDistances,
-			bool cullOffscreen,
 			uint32_t width,
 			uint32_t height
 		);
