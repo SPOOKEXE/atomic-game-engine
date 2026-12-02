@@ -46,6 +46,8 @@ Each version remains active until its outstanding validation and optimization ga
 ### v0.26.2
 
 STUDIO:
+- [_] Add AutoLOD to Models and Folders so it auto-applies to items underneath (maybe make the component generalised for any).
+- [_] Add a "AutoLODHider" component with three-level thresholds to "hide" objects as well instead of rendering them.
 - [_] Start a server `Script` added at runtime. Only the client role runs new scripts (`Runtime::RunNewScripts`), so a server script cloned or parented in while the game runs never starts; `StressScripts.luau` uses closures for this reason. Maybe just don't replicate server scripts altogether.
 - [_] Add team test (run server on team create host machine, everyone can join team test, when host stops server all disconnect / cancel connecting).
 - [_] Add a team create chat if not already done
