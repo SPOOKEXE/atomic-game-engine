@@ -369,6 +369,7 @@ TEST_CASE("every service member is reachable in both languages", "[scripting][se
 		{"CollectionService", {"AddTag", "RemoveTag", "HasTag", "GetTagged", "GetTags", "GetAllTags"}, {}},
 		{"HttpService", {"JSONEncode", "JSONDecode", "GenerateGUID", "UrlEncode"}, {}},
 		{"GltfService", {"Encode", "Decode", "ReadDocument", "ReadAccessor"}, {}},
+		{"KinematicsService", {"Forward", "ToLocal", "TwoBone", "Fabrik", "Ccd", "Aim"}, {}},
 		{"TweenService", {"GetValue", "Create"}, {}},
 		{"Debris", {"AddItem"}, {}},
 		{"UpdateCadenceService",

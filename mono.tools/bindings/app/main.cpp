@@ -2185,6 +2185,23 @@ end
 --   Scale? (metres per unit, default 1), Extras? (any JSON value)
 -- Streams are flat number arrays; indices, parents and materials count from 0.
 -- `script/GltfCodec.hpp` has every rule. Malformed input raises.
+-- Forward and inverse kinematics over bone chains. A chain is joint positions
+-- (root first) or local frames, locals[i] being bone i in bone i - 1 and
+-- locals[1] the root bone in base. Deterministic. `script/Kinematics.hpp`.
+-- options = { Iterations?, Tolerance?, Pole?: Vector3, MaxBend?: { number } }
+-- (MaxBend in radians per joint; a negative entry is unlimited).
+declare extern type KinematicsService with
+	function Forward(self, base: CFrame, locals: { CFrame }): { CFrame }
+	function ToLocal(self, base: CFrame, worlds: { CFrame }): { CFrame }
+	-- Analytic three-joint solve; the knee bends toward pole.
+	function TwoBone(self, root: Vector3, mid: Vector3, tip: Vector3, target: Vector3, pole: Vector3?): { Mid: Vector3, Tip: Vector3, Reached: boolean }
+	function Fabrik(self, joints: { Vector3 }, target: Vector3, options: { [string]: any }?): { Joints: { Vector3 }, Error: number, Iterations: number }
+	-- Turns local rotations only, so bone twist is kept.
+	function Ccd(self, base: CFrame, locals: { CFrame }, target: Vector3, options: { [string]: any }?): { Locals: { CFrame }, Error: number, Iterations: number }
+	-- World frames moved onto solved joints, each turned the least way.
+	function Aim(self, worlds: { CFrame }, joints: { Vector3 }): { CFrame }
+end
+
 declare extern type GltfService with
 	function Encode(self, scene: { [string]: any }): buffer
 	-- The scene in Encode's shape, positions divided by scale (default 1).
@@ -2439,6 +2456,7 @@ declare ContentService: ContentService
 declare CollectionService: CollectionService
 declare HttpService: HttpService
 declare GltfService: GltfService
+declare KinematicsService: KinematicsService
 declare SoundService: SoundService
 declare PhysicsService: PhysicsService
 declare TweenService: TweenService
@@ -3518,6 +3536,7 @@ declare task: {
 		out << "\tCollectionService: CollectionService,\n";
 		out << "\tHttpService: HttpService,\n";
 		out << "\tGltfService: GltfService,\n";
+		out << "\tKinematicsService: KinematicsService,\n";
 		out << "\tCrossWorldService: CrossWorldService,\n";
 		out << "\tContextActionService: ContextActionServiceType,\n";
 		out << "\tSettingsService: SettingsServiceType,\n";
@@ -5029,6 +5048,26 @@ declare interface CollectionService {
 // Binary glTF 2.0 (`.glb`) to and from a scene object, in the shape the Luau
 // declaration gives. `script/GltfCodec.hpp` has every rule. Malformed input
 // throws.
+// Forward and inverse kinematics over bone chains, as the Luau declaration
+// describes. Arrays here are zero-based like every JavaScript array.
+declare interface KinematicsService {
+	Forward(base: CFrame, locals: CFrame[]): CFrame[];
+	ToLocal(base: CFrame, worlds: CFrame[]): CFrame[];
+	TwoBone(root: Vector3, mid: Vector3, tip: Vector3, target: Vector3, pole?: Vector3): { Mid: Vector3; Tip: Vector3; Reached: boolean };
+	Fabrik(
+		joints: Vector3[],
+		target: Vector3,
+		options?: { Iterations?: number; Tolerance?: number; Pole?: Vector3; MaxBend?: number[] },
+	): { Joints: Vector3[]; Error: number; Iterations: number };
+	Ccd(
+		base: CFrame,
+		locals: CFrame[],
+		target: Vector3,
+		options?: { Iterations?: number; Tolerance?: number; Pole?: Vector3; MaxBend?: number[] },
+	): { Locals: CFrame[]; Error: number; Iterations: number };
+	Aim(worlds: CFrame[], joints: Vector3[]): CFrame[];
+}
+
 declare interface GltfService {
 	Encode(scene: Record<string, unknown>): ArrayBuffer;
 	// The scene in Encode's shape, positions divided by scale (default 1).
@@ -5211,6 +5250,7 @@ declare const ContentService: ContentService;
 declare const CollectionService: CollectionService;
 declare const HttpService: HttpService;
 declare const GltfService: GltfService;
+declare const KinematicsService: KinematicsService;
 declare const ContextActionService: ContextActionService;
 declare const SettingsService: SettingsService;
 declare const UserInputService: UserInputService;
@@ -6018,6 +6058,7 @@ declare const task: {
 		out << "\t\t(service: \"CollectionService\"): CollectionService;\n";
 		out << "\t\t(service: \"HttpService\"): HttpService;\n";
 		out << "\t\t(service: \"GltfService\"): GltfService;\n";
+		out << "\t\t(service: \"KinematicsService\"): KinematicsService;\n";
 		out << "\t\t(service: \"ContextActionService\"): ContextActionService;\n";
 		out << "\t\t(service: \"UserInputService\"): UserInputService;\n";
 		out << "\t\t(service: \"SoundService\"): SoundService;\n";

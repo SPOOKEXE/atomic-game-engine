@@ -289,6 +289,10 @@ namespace engine::script {
 	// (`GltfCodec.hpp`). Pure data in and out: no world state.
 	const ServiceSurface &GltfServiceSurface();
 
+	// `KinematicsService`, forward and inverse kinematics over bone chains
+	// (`Kinematics.hpp`). Pure math: no world state.
+	const ServiceSurface &KinematicsServiceSurface();
+
 	// `CrossWorldService`, the addressed route out of a world.
 	//
 	// **`MessagingService` is a fan-out and this is a channel**, which is the

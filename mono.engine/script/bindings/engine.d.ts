@@ -3810,6 +3810,26 @@ declare interface CollectionService {
 // Binary glTF 2.0 (`.glb`) to and from a scene object, in the shape the Luau
 // declaration gives. `script/GltfCodec.hpp` has every rule. Malformed input
 // throws.
+// Forward and inverse kinematics over bone chains, as the Luau declaration
+// describes. Arrays here are zero-based like every JavaScript array.
+declare interface KinematicsService {
+	Forward(base: CFrame, locals: CFrame[]): CFrame[];
+	ToLocal(base: CFrame, worlds: CFrame[]): CFrame[];
+	TwoBone(root: Vector3, mid: Vector3, tip: Vector3, target: Vector3, pole?: Vector3): { Mid: Vector3; Tip: Vector3; Reached: boolean };
+	Fabrik(
+		joints: Vector3[],
+		target: Vector3,
+		options?: { Iterations?: number; Tolerance?: number; Pole?: Vector3; MaxBend?: number[] },
+	): { Joints: Vector3[]; Error: number; Iterations: number };
+	Ccd(
+		base: CFrame,
+		locals: CFrame[],
+		target: Vector3,
+		options?: { Iterations?: number; Tolerance?: number; Pole?: Vector3; MaxBend?: number[] },
+	): { Locals: CFrame[]; Error: number; Iterations: number };
+	Aim(worlds: CFrame[], joints: Vector3[]): CFrame[];
+}
+
 declare interface GltfService {
 	Encode(scene: Record<string, unknown>): ArrayBuffer;
 	// The scene in Encode's shape, positions divided by scale (default 1).
@@ -3992,6 +4012,7 @@ declare const ContentService: ContentService;
 declare const CollectionService: CollectionService;
 declare const HttpService: HttpService;
 declare const GltfService: GltfService;
+declare const KinematicsService: KinematicsService;
 declare const ContextActionService: ContextActionService;
 declare const SettingsService: SettingsService;
 declare const UserInputService: UserInputService;
@@ -4230,6 +4251,7 @@ declare const game: {
 		(service: "CollectionService"): CollectionService;
 		(service: "HttpService"): HttpService;
 		(service: "GltfService"): GltfService;
+		(service: "KinematicsService"): KinematicsService;
 		(service: "ContextActionService"): ContextActionService;
 		(service: "UserInputService"): UserInputService;
 		(service: "SoundService"): SoundService;

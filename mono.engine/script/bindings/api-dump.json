@@ -2805,6 +2805,18 @@
 			]
 		},
 		{
+			"name": "KinematicsService",
+			"members": [
+				{"kind":"method","name":"Aim","parameters":[{"name":"worlds","type":"{CFrame}"},{"name":"joints","type":"{Vector3}"}],"returns":"{CFrame}"},
+				{"kind":"method","name":"Ccd","parameters":[{"name":"base","type":"CFrame"},{"name":"locals","type":"{CFrame}"},{"name":"target","type":"Vector3"},{"name":"options","type":"{ [string]: any }?"}],"returns":"{ Error: number, Iterations: number, Locals: {CFrame} }"},
+				{"kind":"method","name":"Fabrik","parameters":[{"name":"joints","type":"{Vector3}"},{"name":"target","type":"Vector3"},{"name":"options","type":"{ [string]: any }?"}],"returns":"{ Error: number, Iterations: number, Joints: {Vector3} }"},
+				{"kind":"method","name":"Forward","parameters":[{"name":"base","type":"CFrame"},{"name":"locals","type":"{CFrame}"}],"returns":"{CFrame}"},
+				{"kind":"method","name":"ToLocal","parameters":[{"name":"base","type":"CFrame"},{"name":"worlds","type":"{CFrame}"}],"returns":"{CFrame}"},
+				{"kind":"method","name":"TwoBone","parameters":[{"name":"root","type":"Vector3"},{"name":"mid","type":"Vector3"},{"name":"tip","type":"Vector3"},{"name":"target","type":"Vector3"},{"name":"pole","type":"Vector3?"}],"returns":"{ Mid: Vector3, Reached: boolean, Tip: Vector3 }"}
+			],
+			"tags": ["Service"]
+		},
+		{
 			"name": "LastInputTypeSignal",
 			"tags": ["Signal"],
 			"members": [
@@ -4321,6 +4333,13 @@
 			"languages": ["luau","javascript"]
 		},
 		{
+			"name": "KinematicsService",
+			"type": "KinematicsService",
+			"capabilities": ["world"],
+			"availability": "always",
+			"languages": ["luau","javascript"]
+		},
+		{
 			"name": "Lighting",
 			"type": "Lighting",
 			"capabilities": [],
@@ -4619,6 +4638,11 @@
 				{"name":"new","parameters":[{"name":"className","type":"(\"Accessory\" | \"Animation\" | \"AnimationBuffer\" | \"AnimationTrack\" | \"Animator\" | \"ArcHandles\" | \"Atmosphere\" | \"AtmosphereComponent\" | \"AtmosphereProcedural\" | \"Attachment\" | \"BallSocketConstraint\" | \"Beam\" | \"BillboardGui\" | \"BindableEvent\" | \"BloomEffect\" | \"Bone\" | \"BoolValue\" | \"BoxHandleAdornment\" | \"BreakGroup\" | \"CFrameValue\" | \"Camera\" | \"CanvasGroup\" | \"CloudCompute\" | \"CloudShadows\" | \"Color3Value\" | \"ConeHandleAdornment\" | \"CylinderHandleAdornment\" | \"CylindricalConstraint\" | \"Decal\" | \"DepthOfFieldEffect\" | \"DockWidgetPluginGui\" | \"EditableImage\" | \"EditableMesh\" | \"FaceInstance\" | \"FogEffect\" | \"Folder\" | \"Frame\" | \"GodRaysEffect\" | \"GpuParticleField\" | \"GravitationalLens\" | \"Handles\" | \"HingeConstraint\" | \"Humanoid\" | \"ImageButton\" | \"ImageGraph\" | \"ImageLabel\" | \"IntValue\" | \"LensShader\" | \"Light\" | \"LightEmitter\" | \"LineHandleAdornment\" | \"LocalScript\" | \"LocalizationTable\" | \"Material\" | \"MaterialGraph\" | \"MaterialLayer\" | \"MeshPart\" | \"Model\" | \"ModuleScript\" | \"NodeCanvas\" | \"NodeCanvasGroup\" | \"NodeCanvasLink\" | \"NodeCanvasNode\" | \"NodeCanvasPort\" | \"NumberValue\" | \"ObjectValue\" | \"Part\" | \"ParticleEmitter\" | \"PhysicalParticleField\" | \"Player\" | \"PointLight\" | \"Portal\" | \"PrismaticConstraint\" | \"RemoteEvent\" | \"RenderPass\" | \"RigKeypoint\" | \"RopeConstraint\" | \"ScreenGui\" | \"Script\" | \"ScrollingFrame\" | \"SelectionBox\" | \"SelectionSphere\" | \"ShaderLens\" | \"ShaderModule\" | \"ShaderScript\" | \"SkinnedMeshPart\" | \"SkyboxCompute\" | \"SkyboxTextures\" | \"Sound\" | \"SoundGroup\" | \"SpawnLocation\" | \"SphereHandleAdornment\" | \"SpotLight\" | \"SpringConstraint\" | \"StarsEffect\" | \"StringValue\" | \"SurfaceCamera\" | \"SurfaceGui\" | \"SurfaceLight\" | \"Team\" | \"TextBox\" | \"TextButton\" | \"TextLabel\" | \"Texture\" | \"Tool\" | \"Trail\" | \"UIAnimation\" | \"UIAspectRatioConstraint\" | \"UIBinding\" | \"UICorner\" | \"UIDragDetector\" | \"UIFlexItem\" | \"UIGradient\" | \"UIGridLayout\" | \"UIListLayout\" | \"UIMask\" | \"UIModalScope\" | \"UIPadding\" | \"UIPageLayout\" | \"UIScale\" | \"UISizeConstraint\" | \"UIStroke\" | \"UIStyle\" | \"UITableLayout\" | \"UITextSizeConstraint\" | \"UITheme\" | \"UIVirtualCollection\" | \"Vector3Value\" | \"VectorField2D\" | \"VectorField3D\" | \"ViewportFrame\" | \"Volume\" | \"WeatherCompute\" | \"Weld\" | \"WeldConstraint\" | \"WorldModel\") & T"},{"name":"parent","type":"Instance?"}],"returns":"index<CreatableInstances, T>"}
 			],
 			"values": []
+		},
+		{
+			"name": "KinematicsService",
+			"kind": "value",
+			"type": "KinematicsService"
 		},
 		{
 			"name": "MemoryStoreService",
@@ -5175,7 +5199,7 @@
 		{
 			"name": "DataModel",
 			"fields": [
-				{"name":"GetService","type":"<T>(self: DataModel, service: (\"ChangeHistoryService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"GltfService\" | \"HttpService\" | \"Lighting\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"Workspace\") & T) -> index<Services, T>"},
+				{"name":"GetService","type":"<T>(self: DataModel, service: (\"ChangeHistoryService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"GltfService\" | \"HttpService\" | \"KinematicsService\" | \"Lighting\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"Workspace\") & T) -> index<Services, T>"},
 				{"name":"JobId","type":"string"},
 				{"name":"Workspace","type":"Workspace"}
 			]
@@ -5596,6 +5620,7 @@
 				{"name":"Debris","type":"Debris"},
 				{"name":"GltfService","type":"GltfService"},
 				{"name":"HttpService","type":"HttpService"},
+				{"name":"KinematicsService","type":"KinematicsService"},
 				{"name":"Lighting","type":"Lighting"},
 				{"name":"MemoryStoreService","type":"MemoryStoreService"},
 				{"name":"MessagingService","type":"MessagingService"},
