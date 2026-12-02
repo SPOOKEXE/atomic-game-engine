@@ -3152,6 +3152,28 @@
 			"tags": ["Service"]
 		},
 		{
+			"name": "Spline",
+			"members": [
+				{"kind":"property","name":"Closed","type":"boolean","writable":false},
+				{"kind":"method","name":"ClosestParameter","parameters":[{"name":"point","type":"Vector3"}],"returns":"number"},
+				{"kind":"method","name":"DistanceAtParameter","parameters":[{"name":"t","type":"number"}],"returns":"number"},
+				{"kind":"method","name":"FrameAt","parameters":[{"name":"t","type":"number"},{"name":"up","type":"Vector3?"}],"returns":"CFrame"},
+				{"kind":"property","name":"Kind","type":"EnumItem","writable":false},
+				{"kind":"property","name":"Length","type":"number","writable":false},
+				{"kind":"method","name":"ParameterAtDistance","parameters":[{"name":"distance","type":"number"}],"returns":"number"},
+				{"kind":"property","name":"Points","type":"{Vector3}","writable":false},
+				{"kind":"method","name":"Position","parameters":[{"name":"t","type":"number"}],"returns":"Vector3"},
+				{"kind":"method","name":"PositionAtDistance","parameters":[{"name":"distance","type":"number"}],"returns":"Vector3"},
+				{"kind":"method","name":"Sample","parameters":[{"name":"count","type":"number"}],"returns":"{Vector3}"},
+				{"kind":"property","name":"SegmentCount","type":"number","writable":false},
+				{"kind":"method","name":"Tangent","parameters":[{"name":"t","type":"number"}],"returns":"Vector3"}
+			],
+			"constructors": [
+				{"name":"new","parameters":[{"name":"points","type":"{Vector3}"},{"name":"kind","type":"(\"BSpline\" | \"Bezier\" | \"CatmullRom\" | \"Linear\" | EnumItem)?"},{"name":"closed","type":"boolean?"}],"returns":"Spline"}
+			],
+			"constants": []
+		},
+		{
 			"name": "StormDamage",
 			"members": [
 				{"kind":"property","name":"Band","type":"number","writable":true},
@@ -4048,6 +4070,15 @@
 			]
 		},
 		{
+			"name": "SplineKind",
+			"items": [
+				{"name":"Linear","value":0},
+				{"name":"CatmullRom","value":1},
+				{"name":"Bezier","value":2},
+				{"name":"BSpline","value":3}
+			]
+		},
+		{
 			"name": "StartCorner",
 			"items": [
 				{"name":"TopLeft","value":0},
@@ -4768,6 +4799,11 @@
 			"name": "SoundService",
 			"kind": "value",
 			"type": "SoundService"
+		},
+		{
+			"name": "Spline",
+			"kind": "library",
+			"datatype": "Spline"
 		},
 		{
 			"name": "Storm",

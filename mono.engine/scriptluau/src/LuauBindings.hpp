@@ -1266,6 +1266,12 @@ namespace engine::script {
 	// Installs the read-only `Png` table: PNG bytes to and from RGBA8 pixels
 	// as a buffer, a flat array or rows (`imagecodec`).
 	//
+
+	// Installs the `Spline` datatype and its `new` constructor
+	// (`core/types/Spline.hpp`).
+	//
+	// @param state The VM.
+	void OpenSpline(lua_State *state);
 	// @param state The VM.
 	void OpenPng(lua_State *state);
 }

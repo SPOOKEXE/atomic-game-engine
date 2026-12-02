@@ -4359,6 +4359,7 @@
 		{"name": "SizeConstraint", "members": ["RelativeXY", "RelativeXX", "RelativeYY"]},
 		{"name": "SkyboxComputeShader", "members": ["Gradient", "Sunset", "Night", "Nebula", "Voxel"]},
 		{"name": "SortOrder", "members": ["Name", "Custom", "LayoutOrder"]},
+		{"name": "SplineKind", "members": ["Linear", "CatmullRom", "Bezier", "BSpline"]},
 		{"name": "StartCorner", "members": ["TopLeft", "TopRight", "BottomLeft", "BottomRight"]},
 		{"name": "StrokeSizingMode", "members": ["FixedSize", "ScaledSize"]},
 		{"name": "SurfaceEffect", "members": ["None", "NightVision", "Thermal", "Cctv", "Swirl"]},

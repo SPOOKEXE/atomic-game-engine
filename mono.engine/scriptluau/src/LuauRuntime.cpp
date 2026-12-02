@@ -808,6 +808,7 @@ namespace engine::script {
 		OpenMeshKernels(State);
 		OpenGeometry(State);
 		OpenPng(State);
+		OpenSpline(State);
 
 		// **After every engine surface and before `OpenRequire`**, so a host
 		// cannot replace one of the engine's globals by naming it - the table is

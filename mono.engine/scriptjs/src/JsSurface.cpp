@@ -899,6 +899,7 @@ namespace engine::script {
 				}
 				if (const char *text = JS_ToCString(context, argv[index]); text != nullptr) {
 					line += text;
+				{bound.SplineClass, "Spline"},
 					JS_FreeCString(context, text);
 				}
 			}
@@ -1841,3 +1842,5 @@ namespace engine::script {
 	}
 }
 		InstallJsPng(context, global);
+		InstallJsPng(context, global);
+		InstallJsSpline(context, global);

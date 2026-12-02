@@ -1378,6 +1378,34 @@ declare Random: {
 	new: (seed: number?) -> Random,
 }
 
+-- A curve through up to 128 points, immutable once made. t runs 0 to 1 over
+-- the whole curve, each segment an equal share; distances are arc lengths.
+-- Bezier points are anchor, handle, handle, anchor (3k + 1 open, 3k closed).
+-- `core/types/Spline.hpp`.
+declare extern type Spline with
+	read Kind: EnumItem
+	read Closed: boolean
+	read Points: { Vector3 }
+	read Length: number
+	read SegmentCount: number
+	function Position(self, t: number): Vector3
+	-- Unit direction of travel.
+	function Tangent(self, t: number): Vector3
+	-- Looks along the tangent, its up as near up (default +Y) as it can be.
+	function FrameAt(self, t: number, up: Vector3?): CFrame
+	function PositionAtDistance(self, distance: number): Vector3
+	function ParameterAtDistance(self, distance: number): number
+	function DistanceAtParameter(self, t: number): number
+	function ClosestParameter(self, point: Vector3): number
+	-- count points evenly spaced by arc length, both ends included.
+	function Sample(self, count: number): { Vector3 }
+end
+
+declare Spline: {
+	-- kind defaults to CatmullRom (centripetal, through every point).
+	new: (points: { Vector3 }, kind: (EnumItem | "Linear" | "CatmullRom" | "Bezier" | "BSpline")?, closed: boolean?) -> Spline,
+}
+
 declare extern type Scope with
 	function Add(self, resource: any): Scope
 	function AddBulk(self, resources: {any}): Scope
@@ -4293,6 +4321,29 @@ declare interface Random {
 
 declare const Random: {
 	new: (seed?: number) => Random;
+};
+
+// A curve through up to 128 points, as the Luau declaration describes.
+declare interface Spline {
+	readonly Kind: EnumItem;
+	readonly Closed: boolean;
+	readonly Points: Vector3[];
+	readonly Length: number;
+	readonly SegmentCount: number;
+	Position(t: number): Vector3;
+	Tangent(t: number): Vector3;
+	FrameAt(t: number, up?: Vector3): CFrame;
+	PositionAtDistance(distance: number): Vector3;
+	ParameterAtDistance(distance: number): number;
+	DistanceAtParameter(t: number): number;
+	ClosestParameter(point: Vector3): number;
+	Sample(count: number): Vector3[];
+	// Same kind, closure and points.
+	Equals(other: Spline): boolean;
+}
+
+declare const Spline: {
+	new: (points: Vector3[], kind?: EnumItem | "Linear" | "CatmullRom" | "Bezier" | "BSpline", closed?: boolean) => Spline;
 };
 
 declare interface Scope {

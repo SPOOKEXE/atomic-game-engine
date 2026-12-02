@@ -564,6 +564,7 @@ declare namespace Enum {
 	interface SizeConstraint extends EnumItem { readonly __enum: "SizeConstraint"; }
 	interface SkyboxComputeShader extends EnumItem { readonly __enum: "SkyboxComputeShader"; }
 	interface SortOrder extends EnumItem { readonly __enum: "SortOrder"; }
+	interface SplineKind extends EnumItem { readonly __enum: "SplineKind"; }
 	interface StartCorner extends EnumItem { readonly __enum: "StartCorner"; }
 	interface StrokeSizingMode extends EnumItem { readonly __enum: "StrokeSizingMode"; }
 	interface SurfaceEffect extends EnumItem { readonly __enum: "SurfaceEffect"; }
@@ -1011,6 +1012,12 @@ declare namespace Enum {
 		readonly Custom: SortOrder;
 		readonly LayoutOrder: SortOrder;
 	};
+	const SplineKind: {
+		readonly Linear: SplineKind;
+		readonly CatmullRom: SplineKind;
+		readonly Bezier: SplineKind;
+		readonly BSpline: SplineKind;
+	};
 	const StartCorner: {
 		readonly TopLeft: StartCorner;
 		readonly TopRight: StartCorner;
@@ -1311,6 +1318,29 @@ declare interface Random {
 
 declare const Random: {
 	new: (seed?: number) => Random;
+};
+
+// A curve through up to 128 points, as the Luau declaration describes.
+declare interface Spline {
+	readonly Kind: EnumItem;
+	readonly Closed: boolean;
+	readonly Points: Vector3[];
+	readonly Length: number;
+	readonly SegmentCount: number;
+	Position(t: number): Vector3;
+	Tangent(t: number): Vector3;
+	FrameAt(t: number, up?: Vector3): CFrame;
+	PositionAtDistance(distance: number): Vector3;
+	ParameterAtDistance(distance: number): number;
+	DistanceAtParameter(t: number): number;
+	ClosestParameter(point: Vector3): number;
+	Sample(count: number): Vector3[];
+	// Same kind, closure and points.
+	Equals(other: Spline): boolean;
+}
+
+declare const Spline: {
+	new: (points: Vector3[], kind?: EnumItem | "Linear" | "CatmullRom" | "Bezier" | "BSpline", closed?: boolean) => Spline;
 };
 
 declare interface Scope {

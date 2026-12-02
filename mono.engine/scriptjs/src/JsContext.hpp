@@ -244,6 +244,7 @@ namespace engine::script {
 		JSClassID TweenInfoClass = 0;
 		JSClassID RayClass = 0;
 		JSClassID RandomClass = 0;
+		JSClassID SplineClass = 0;
 		JSClassID SignalClass = 0;
 		JSClassID ConnectionClass = 0;
 		JSClassID ScopeClass = 0;

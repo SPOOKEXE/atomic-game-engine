@@ -749,6 +749,9 @@ end
 declare extern type Enum_SortOrder extends EnumItem with
 end
 
+declare extern type Enum_SplineKind extends EnumItem with
+end
+
 declare extern type Enum_StartCorner extends EnumItem with
 end
 
@@ -1244,6 +1247,12 @@ declare Enum: {
 		Custom: Enum_SortOrder,
 		LayoutOrder: Enum_SortOrder,
 	},
+	SplineKind: {
+		Linear: Enum_SplineKind,
+		CatmullRom: Enum_SplineKind,
+		Bezier: Enum_SplineKind,
+		BSpline: Enum_SplineKind,
+	},
 	StartCorner: {
 		TopLeft: Enum_StartCorner,
 		TopRight: Enum_StartCorner,
@@ -1565,6 +1574,34 @@ end
 
 declare Random: {
 	new: (seed: number?) -> Random,
+}
+
+-- A curve through up to 128 points, immutable once made. t runs 0 to 1 over
+-- the whole curve, each segment an equal share; distances are arc lengths.
+-- Bezier points are anchor, handle, handle, anchor (3k + 1 open, 3k closed).
+-- `core/types/Spline.hpp`.
+declare extern type Spline with
+	read Kind: EnumItem
+	read Closed: boolean
+	read Points: { Vector3 }
+	read Length: number
+	read SegmentCount: number
+	function Position(self, t: number): Vector3
+	-- Unit direction of travel.
+	function Tangent(self, t: number): Vector3
+	-- Looks along the tangent, its up as near up (default +Y) as it can be.
+	function FrameAt(self, t: number, up: Vector3?): CFrame
+	function PositionAtDistance(self, distance: number): Vector3
+	function ParameterAtDistance(self, distance: number): number
+	function DistanceAtParameter(self, t: number): number
+	function ClosestParameter(self, point: Vector3): number
+	-- count points evenly spaced by arc length, both ends included.
+	function Sample(self, count: number): { Vector3 }
+end
+
+declare Spline: {
+	-- kind defaults to CatmullRom (centripetal, through every point).
+	new: (points: { Vector3 }, kind: (EnumItem | "Linear" | "CatmullRom" | "Bezier" | "BSpline")?, closed: boolean?) -> Spline,
 }
 
 declare extern type Scope with
