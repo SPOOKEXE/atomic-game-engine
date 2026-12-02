@@ -1842,6 +1842,10 @@ declare extern type Instance with
 	function SetAnimationData(self, data: buffer): boolean
 	function GetAnimationData(self): buffer
 	function ClearAnimationData(self): boolean
+	function GetParticles(self): { Vector3 }
+	function GetParticle(self, column: number, row: number): Vector3?
+	function PushParticle(self, column: number, row: number, velocity: Vector3): boolean
+	function PlaceParticle(self, column: number, row: number, position: Vector3): boolean
 	function Resize(self, width: number, height: number): boolean
 	function DrawRectangle(self, position: Vector2, size: Vector2, colour: Color3, transparency: number?): boolean
 	function DrawLine(self, from: Vector2, to: Vector2, colour: Color3, transparency: number?): boolean

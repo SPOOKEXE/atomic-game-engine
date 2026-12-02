@@ -129,8 +129,8 @@ namespace engine::deform {
 			for (const ecs::Entity e : lattices) {
 				const scene::ClothLattice &authored = *store.Get<scene::ClothLattice>(e);
 				LatticeShape shape;
-				shape.Columns = authored.Columns;
-				shape.Rows = authored.Rows;
+				shape.Columns = uint32_t(std::clamp(authored.Columns, 2, 256));
+				shape.Rows = uint32_t(std::clamp(authored.Rows, 2, 256));
 				shape.Width = authored.Width;
 				shape.Height = authored.Height;
 				shape.Frame = authored.Origin;
@@ -180,8 +180,10 @@ namespace engine::deform {
 				const deform::Lattice &grid = slot->Grid;
 				switch (authored.Region) {
 				case scene::ClothAnchorRegion::Point:
-					anchor.Particles.push_back(grid.Particle(std::min<uint32_t>(authored.Column, grid.Columns - 1),
-															 std::min<uint32_t>(authored.Row, grid.Rows - 1)));
+					anchor.Particles.push_back(grid.Particle(
+						uint32_t(std::clamp(authored.Column, 0, int32_t(grid.Columns) - 1)),
+						uint32_t(std::clamp(authored.Row, 0, int32_t(grid.Rows) - 1))
+					));
 					break;
 				case scene::ClothAnchorRegion::Edge:
 					anchor.Particles = grid.Edge(EdgeOf(authored.Edge));

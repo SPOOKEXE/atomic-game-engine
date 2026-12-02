@@ -3219,6 +3219,13 @@ declare task: {
 				out << "\tfunction GetAnimationData(self): buffer\n";
 				out << "\tfunction ClearAnimationData(self): boolean\n";
 
+				// ClothLattice: particles counted from column 0, row 0; push and
+				// place change this side's simulation only.
+				out << "\tfunction GetParticles(self): { Vector3 }\n";
+				out << "\tfunction GetParticle(self, column: number, row: number): Vector3?\n";
+				out << "\tfunction PushParticle(self, column: number, row: number, velocity: Vector3): boolean\n";
+				out << "\tfunction PlaceParticle(self, column: number, row: number, position: Vector3): boolean\n";
+
 				// The `EditableImage` core, declared the same way.
 				out << "\tfunction Resize(self, width: number, height: number): boolean\n";
 				out << "\tfunction DrawRectangle(self, position: Vector2, size: Vector2, colour: Color3, "
@@ -5757,6 +5764,12 @@ declare const task: {
 				out << "\tSetAnimationData(data: ArrayBuffer): boolean;\n";
 				out << "\tGetAnimationData(): ArrayBuffer;\n";
 				out << "\tClearAnimationData(): boolean;\n";
+
+				// ClothLattice, matching the Luau half.
+				out << "\tGetParticles(): Vector3[];\n";
+				out << "\tGetParticle(column: number, row: number): Vector3 | undefined;\n";
+				out << "\tPushParticle(column: number, row: number, velocity: Vector3): boolean;\n";
+				out << "\tPlaceParticle(column: number, row: number, position: Vector3): boolean;\n";
 
 				// The `EditableImage` core, matching the Luau half.
 				out << "\tResize(width: number, height: number): boolean;\n";

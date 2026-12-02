@@ -45,6 +45,10 @@ mono_add_library(script
 		# L8. WeatherCompute:Sample reads the same accepted model as native consumers.
 		Engine::weather
 
+		# L9, lateral. `ClothLattice` methods read and nudge the particles
+		# `deform` simulates; nothing in `deform` knows a script exists.
+		Engine::deform
+
 		# L4, downward. NodeGraphService builds, runs and draws graphs with the
 		# same library every engine node graph uses.
 		Engine::angview

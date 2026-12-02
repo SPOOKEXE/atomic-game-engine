@@ -57,8 +57,8 @@ namespace engine::scene {
 		// Distance kept from parts and, with SelfCollision, from itself.
 		float Thickness = 0.05f;
 		float Friction = 0.3f;
-		uint16_t Substeps = 4;
-		uint16_t Iterations = 2;
+		int32_t Substeps = 4;
+		int32_t Iterations = 2;
 		bool Enabled = true;
 		bool SelfCollision = false;
 		// Push cloth out of the parts its lattices pass through.
@@ -71,8 +71,9 @@ namespace engine::scene {
 		core::CFrame Origin;
 		float Width = 4.0f;
 		float Height = 4.0f;
-		uint16_t Columns = 16;
-		uint16_t Rows = 16;
+		// Clamped to 2..256 when built.
+		int32_t Columns = 16;
+		int32_t Rows = 16;
 		float Mass = 1.0f;
 		// 0 barely stretches, 1 stretches like elastic.
 		float Elasticity = 0.1f;
@@ -99,13 +100,14 @@ namespace engine::scene {
 		ecs::Entity Target = ecs::NULL_ENTITY;
 		ClothAnchorRegion Region = ClothAnchorRegion::Edge;
 		ClothEdge Edge = ClothEdge::Top;
-		uint16_t Column = 0;
-		uint16_t Row = 0;
 		uint8_t Reserved[2] = {};
+		// Clamped to the lattice when built.
+		int32_t Column = 0;
+		int32_t Row = 0;
 		// 1 pins; less pulls that fraction of the way each substep.
 		float Strength = 1.0f;
 		bool Enabled = true;
-		uint8_t Padding[3] = {};
+		uint8_t Padding[7] = {};
 	};
 
 	// Enum names, for `EnumTable` and properties.

@@ -1638,6 +1638,10 @@ declare interface Instance {
 	SetAnimationData(data: ArrayBuffer): boolean;
 	GetAnimationData(): ArrayBuffer;
 	ClearAnimationData(): boolean;
+	GetParticles(): Vector3[];
+	GetParticle(column: number, row: number): Vector3 | undefined;
+	PushParticle(column: number, row: number, velocity: Vector3): boolean;
+	PlaceParticle(column: number, row: number, position: Vector3): boolean;
 	Resize(width: number, height: number): boolean;
 	DrawRectangle(position: Vector2, size: Vector2, colour: Color3, transparency?: number): boolean;
 	DrawLine(from: Vector2, to: Vector2, colour: Color3, transparency?: number): boolean;

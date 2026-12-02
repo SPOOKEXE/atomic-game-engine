@@ -1891,13 +1891,13 @@
 				{"name": "Enabled", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.ClothGroup"], "writes": ["scene.ClothGroup"]},
 				{"name": "Friction", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.ClothGroup"], "writes": ["scene.ClothGroup"]},
 				{"name": "Gravity", "type": "Vector3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.ClothGroup"], "writes": ["scene.ClothGroup"]},
-				{"name": "Iterations", "type": "opaque", "kind": "field", "bytes": 2, "writable": true, "nullable": false, "reads": ["scene.ClothGroup"], "writes": ["scene.ClothGroup"]},
+				{"name": "Iterations", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.ClothGroup"], "writes": ["scene.ClothGroup"]},
 				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
 				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
 				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
 				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
 				{"name": "SelfCollision", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.ClothGroup"], "writes": ["scene.ClothGroup"]},
-				{"name": "Substeps", "type": "opaque", "kind": "field", "bytes": 2, "writable": true, "nullable": false, "reads": ["scene.ClothGroup"], "writes": ["scene.ClothGroup"]},
+				{"name": "Substeps", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.ClothGroup"], "writes": ["scene.ClothGroup"]},
 				{"name": "Thickness", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.ClothGroup"], "writes": ["scene.ClothGroup"]},
 				{"name": "Wind", "type": "Vector3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.ClothGroup"], "writes": ["scene.ClothGroup"]},
 				{"name": "WindDrag", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.ClothGroup"], "writes": ["scene.ClothGroup"]}
@@ -1911,7 +1911,7 @@
 			"properties": [
 				{"name": "CFrame", "type": "CFrame", "kind": "field", "bytes": 28, "writable": true, "nullable": false, "reads": ["scene.ClothLattice"], "writes": ["scene.ClothLattice"]},
 				{"name": "Color", "type": "Color3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.Visual"], "writes": ["scene.Visual"]},
-				{"name": "Columns", "type": "opaque", "kind": "field", "bytes": 2, "writable": true, "nullable": false, "reads": ["scene.ClothLattice"], "writes": ["scene.ClothLattice"]},
+				{"name": "Columns", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.ClothLattice"], "writes": ["scene.ClothLattice"]},
 				{"name": "Elasticity", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.ClothLattice"], "writes": ["scene.ClothLattice"]},
 				{"name": "Height", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.ClothLattice"], "writes": ["scene.ClothLattice"]},
 				{"name": "Mass", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.ClothLattice"], "writes": ["scene.ClothLattice"]},
@@ -1920,7 +1920,7 @@
 				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
 				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
 				{"name": "Rigidity", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.ClothLattice"], "writes": ["scene.ClothLattice"]},
-				{"name": "Rows", "type": "opaque", "kind": "field", "bytes": 2, "writable": true, "nullable": false, "reads": ["scene.ClothLattice"], "writes": ["scene.ClothLattice"]},
+				{"name": "Rows", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.ClothLattice"], "writes": ["scene.ClothLattice"]},
 				{"name": "TearStretch", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.ClothLattice"], "writes": ["scene.ClothLattice"]},
 				{"name": "Transparency", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Visual"], "writes": ["scene.Visual"]},
 				{"name": "Width", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.ClothLattice"], "writes": ["scene.ClothLattice"]}
@@ -1951,7 +1951,7 @@
 			"constructible": true,
 			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.ClothAnchor"],
 			"properties": [
-				{"name": "Column", "type": "opaque", "kind": "field", "bytes": 2, "writable": true, "nullable": false, "reads": ["scene.ClothAnchor"], "writes": ["scene.ClothAnchor"]},
+				{"name": "Column", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.ClothAnchor"], "writes": ["scene.ClothAnchor"]},
 				{"name": "Edge", "type": "enum", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "enum": "ClothEdge", "reads": ["scene.ClothAnchor"], "writes": ["scene.ClothAnchor"]},
 				{"name": "Enabled", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.ClothAnchor"], "writes": ["scene.ClothAnchor"]},
 				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
@@ -1959,7 +1959,7 @@
 				{"name": "Region", "type": "enum", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "enum": "ClothAnchorRegion", "reads": ["scene.ClothAnchor"], "writes": ["scene.ClothAnchor"]},
 				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
 				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
-				{"name": "Row", "type": "opaque", "kind": "field", "bytes": 2, "writable": true, "nullable": false, "reads": ["scene.ClothAnchor"], "writes": ["scene.ClothAnchor"]},
+				{"name": "Row", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.ClothAnchor"], "writes": ["scene.ClothAnchor"]},
 				{"name": "Strength", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.ClothAnchor"], "writes": ["scene.ClothAnchor"]},
 				{"name": "Target", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.ClothAnchor"], "writes": ["scene.ClothAnchor"]}
 			]
