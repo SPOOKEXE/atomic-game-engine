@@ -1016,3 +1016,80 @@ TEST_CASE("orbiting the eye does not step the fitted frustum", "[scene][surfacec
 	CHECK(blank > 0);
 	CHECK(blank < SAMPLES / 4);
 }
+
+// A mirror's picture is a planar reflection in world space, so two coplanar
+// panes show the same world along the same ray whatever their in-plane rotation,
+// rectangle or part shape. The capture is sampled by projecting the world point
+// a fragment lies on through the capture's view-projection, so for any point P
+// on the plane, the ray the capture rendered at P's coordinate must be the eye's
+// ray to P reflected by I - 2 n n^T.
+TEST_CASE("coplanar panes reflect one world ray whatever their in-plane rotation", "[scene][surfacecameras]") {
+	engine::scene::RegisterSceneClasses();
+	Store world{"coplanar"};
+	const auto partClass = engine::ecs::Classes::Find(engine::core::Name("Part"));
+	const auto cameraClass = engine::ecs::Classes::Find(engine::core::Name("SurfaceCamera"));
+
+	// One plane through (1, 2, -3) facing along a tilted normal. The first pane
+	// is a block; the second is a wedge, turned 0.7 rad about the normal, offset
+	// along the plane and sized differently.
+	const CFrame plane =
+		CFrame(Vector3{1.0f, 2.0f, -3.0f}) * CFrame::Angles(0.3f, -0.5f, 0.2f);
+	const std::array<CFrame, 2> frames{
+		plane * CFrame(Vector3{0.0f, 0.0f, 0.1f}),
+		plane * CFrame(Vector3{0.8f, -0.4f, 0.25f}) * CFrame::Angles(0.0f, 0.0f, 0.7f),
+	};
+	const std::array<Vector3, 2> halves{Vector3{3.0f, 2.0f, 0.1f}, Vector3{2.5f, 3.5f, 0.25f}};
+	for (size_t index = 0; index < 2; ++index) {
+		const Entity part = world.CreateInstance(partClass, index == 0 ? "Block" : "Wedge");
+		world.Set<Transform>(part, Transform{frames[index]});
+		world.Set<Bounds>(part, Bounds{halves[index]});
+		if (index == 1) {
+			Visual visual;
+			visual.Mesh = engine::core::Name("engine.Wedge");
+			world.Set<Visual>(part, visual);
+		}
+		const Entity camera = world.CreateInstance(cameraClass, "Reflection");
+		SurfaceCamera target;
+		target.Face = NormalId::Front;
+		target.Surface = int16_t(index);
+		world.Set<SurfaceCamera>(camera, target);
+		world.SetParent(camera, part);
+	}
+
+	std::vector<engine::scene::SurfacePane> panes;
+	REQUIRE(engine::scene::GatherSurfacePanes(world, panes) == 2);
+	// Both front faces lie on the plane z = 0 of `plane`, facing -Z.
+	for (const auto &pane : panes) {
+		CHECK(std::abs(plane.PointToObjectSpace(pane.Centre).Z) < TOLERANCE);
+		CHECK((pane.Normal - plane.VectorToWorldSpace(Vector3{0, 0, -1})).Magnitude() < TOLERANCE);
+	}
+
+	const Vector3 eye = plane.PointToWorldSpace(Vector3{2.0f, 1.5f, -9.0f});
+	const Vector3 normal = panes[0].Normal;
+	for (const auto &pane : panes) {
+		const auto reflected = engine::scene::ReflectCamera(pane, CFrame(eye), {});
+		REQUIRE(reflected.Renders);
+		const glm::mat4 viewProjection =
+			engine::scene::ResolveSurfaceCamera(
+				reflected.Frame, engine::scene::SurfaceProjection(reflected.Lens, reflected.Frame)
+			)
+				.ViewProjection;
+		const glm::mat4 inverse = glm::inverse(viewProjection);
+		// Points both rectangles cover.
+		for (const auto &local : {Vector2{0.5f, 0.3f}, Vector2{-0.6f, 0.9f}, Vector2{1.1f, -0.2f}}) {
+			const Vector3 point = plane.PointToWorldSpace(Vector3{local.X, local.Y, 0.0f});
+			const glm::vec4 clip = viewProjection * glm::vec4(point.X, point.Y, point.Z, 1.0f);
+			REQUIRE(clip.w > 0.0f);
+			const glm::vec2 ndc{clip.x / clip.w, clip.y / clip.w};
+			CHECK(std::abs(ndc.x) <= 1.0f);
+			CHECK(std::abs(ndc.y) <= 1.0f);
+			glm::vec4 far = inverse * glm::vec4(ndc.x, ndc.y, 1.0f, 1.0f);
+			far /= far.w;
+			const Vector3 rendered = (Vector3{far.x, far.y, far.z} - point).Unit();
+			const Vector3 incoming = (point - eye).Unit();
+			const Vector3 expected = incoming - normal * (2.0f * incoming.Dot(normal));
+			INFO("pane at " << pane.Centre.X << "," << pane.Centre.Y << "," << pane.Centre.Z);
+			CHECK((rendered - expected).Magnitude() < 1.0e-3f);
+		}
+	}
+}
