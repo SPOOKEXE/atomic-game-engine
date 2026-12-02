@@ -1089,13 +1089,17 @@ TEST_CASE("a partitioned stack still stands up", "[solvergroups]") {
 											  ) { started.emplace_back(entity, placement.Frame.Position); });
 	REQUIRE(started.size() > 500);
 
+	// The towers settle and fall asleep inside the run, after which nothing is
+	// left to partition, so the partition is asserted on the ticks that had it.
+	bool partitioned = false;
 	for (int tick = 0; tick < 60; tick++) {
 		StepOnce(store);
+		partitioned = partitioned || store.ResourceMutable<PhysicsWorld>()->SolverGroupCount() > 1;
 		Publish(store);
 		IntegrateMotion(store);
 	}
 
-	REQUIRE(store.ResourceMutable<PhysicsWorld>()->SolverGroupCount() > 1);
+	REQUIRE(partitioned);
 
 	float furthest = 0.0f;
 	float deepest = 0.0f;

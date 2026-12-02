@@ -299,6 +299,69 @@ namespace engine::physics {
 	// @since v0.17
 	inline constexpr size_t SETUP_GRAIN = 64;
 
+	// How far a contact point may move between ticks and still inherit last
+	// tick's impulse, in metres.
+	//
+	// Two centimetres. A resting contact moves by fractions of a millimetre, so
+	// this only has to be wider than the jitter, and narrower than the gap
+	// between two points of one manifold on any shape worth stacking. A point
+	// sliding faster than 1.2 m/s at sixty hertz starts cold, which costs
+	// nothing: sliding friction sits at its Coulomb limit within one sweep.
+	inline constexpr float WARM_START_MATCH_DISTANCE = 0.02f;
+
+	// The heaviest a body may present itself, against a body it rests on, as a
+	// multiple of that body's mass.
+	//
+	// **Sequential impulse cannot carry a heavy body on a light one**: each
+	// sweep moves a load through a contact in proportion to the lighter mass,
+	// so a 1000 kg crate on a column of 1 kg boxes sank through it at close to
+	// free fall and the column burst sideways. Where a body rests on (is deeper
+	// than, by `SolverBody::Depth`) one more than four times lighter, its
+	// inverse mass and inertia are scaled up in that contact's rows until the
+	// ratio is four. The column then stands; the price is that the contact
+	// transmits the load of a body four times the lighter one's mass rather
+	// than the real one, so the bodies below feel less weight - and less
+	// friction - than they would. Bodies side by side are never scaled.
+	//
+	// Four, from `benchmarks/RigidQuality.cpp`'s mass-ratio scene (sixteen-box
+	// columns with a 1000 kg top) over 960 ticks: at 2 and 4 no column fell;
+	// at 3, 5 and 10 some leaned over during the long tail and at 20 most did.
+	// The tail is chaotic, so the single run per value is a guide and not a
+	// curve.
+	inline constexpr float SOLVER_MASS_RATIO = 4.0f;
+
+	// Sweeps the support pass makes over one body's supporting contacts.
+	// The lower bodies are fixed by then, so this is one body against
+	// immovable ones - four points of a face settle in a few sweeps.
+	inline constexpr size_t SOLVER_SUPPORT_SWEEPS = 4;
+
+	// The fastest a supporting body may move for the support pass to hold the
+	// body on it, in metres per second. The pass treats the support as
+	// immovable, which conserves nothing: applied to a box knocked into
+	// another at speed it launches the struck one. Measured on the wall-impact
+	// scene, where without this limit boxes were still flying at 13 m/s after
+	// four seconds.
+	inline constexpr float SUPPORT_MAXIMUM_SPEED = 1.0f;
+
+	// How many of one body's supporting rows the support pass applies
+	// friction on. Sixteen is four face contacts.
+	inline constexpr size_t SUPPORT_FRICTION_ROWS = 16;
+
+	// The closing speed, in metres per second, below which the support pass
+	// leaves a body alone. A resting body the sweeps have already settled
+	// costs one probe per supporting row and no solve.
+	inline constexpr float SUPPORT_SLACK = 0.001f;
+
+	// Bodies per worker claim in one depth level of the support pass.
+	inline constexpr size_t SUPPORT_GRAIN = 512;
+
+	// The fewest bodies one depth level of the support pass needs before it is
+	// dispatched. A level is a few rows per body and a column has one level
+	// per box, so dispatching every level cost a pool handover per box of
+	// height: 256 columns of sixteen paid 2 ms in `engine.physics.bench.solver`
+	// for work worth a tenth of that.
+	inline constexpr size_t SUPPORT_DISPATCH_BODIES = 4096;
+
 	// How fast a neighbour has to be moving to wake a sleeping body.
 	//
 	// Deliberately above `SLEEP_LINEAR_SPEED`: a body that is itself about to
@@ -309,8 +372,10 @@ namespace engine::physics {
 	// Applies contact impulses to every body a manifold names.
 	//
 	// `Phase::PostSimulation`, after `NarrowPhase` and before `Publish`.
-	// Gathers the bodies, sets up one row per contact point, warm-starts from
-	// the previous tick's impulses and sweeps `SOLVER_ITERATIONS` times. Writes
+	// Gathers the bodies, layers them by contact depth from immovable ones,
+	// sets up one row per contact point, warm-starts from the previous tick's
+	// impulses matched by contact position, sweeps `SOLVER_ITERATIONS` times,
+	// then runs the support pass from the ground up. Writes
 	// `PhysicsWorld::Bodies` and leaves the components alone; `Publish` is what
 	// touches the store.
 	//

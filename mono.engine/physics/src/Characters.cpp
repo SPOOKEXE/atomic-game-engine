@@ -116,6 +116,13 @@ namespace engine::physics {
 		// own top face, where a ray is a coin flip.
 		constexpr float STEP_PROBE_CLEARANCE = 0.05f;
 
+		// How far a measured step may exceed `CHARACTER_STEP_HEIGHT`. The feet
+		// are read from the body, and a body resting on a floor sits a little
+		// into it: the solver's correction settles near a millimetre and a
+		// quarter deep (`PENETRATION_SLOP` plus most of one tick of fall), so
+		// a ledge exactly a step tall measures a hair over one.
+		constexpr float STEP_HEIGHT_TOLERANCE = 0.005f;
+
 		// Keep the two relations distinguishable in the frame graph. Walking the
 		// cached plans is cheaper than counting them first when a populated world
 		// would otherwise traverse each relation twice.
@@ -461,7 +468,7 @@ namespace engine::physics {
 
 			const float top = down.Origin.Y - kerb->Distance;
 			const float step = top - feet.Y;
-			if (!(step > 1e-3f) || step > CHARACTER_STEP_HEIGHT + 1e-3f) {
+			if (!(step > 1e-3f) || step > CHARACTER_STEP_HEIGHT + STEP_HEIGHT_TOLERANCE) {
 				return std::nullopt;
 			}
 

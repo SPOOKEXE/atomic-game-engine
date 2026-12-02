@@ -252,6 +252,19 @@ namespace engine::physics {
 			return world.SolverBodyLoaded;
 		}
 
+		// The contact graph and queue `Solve` layers bodies with.
+		//@{
+		static std::vector<uint32_t> &LayerStart(PhysicsWorld &world) {
+			return world.SolverLayerStart;
+		}
+		static std::vector<uint32_t> &LayerNeighbours(PhysicsWorld &world) {
+			return world.SolverLayerNeighbours;
+		}
+		static std::vector<uint32_t> &LayerQueue(PhysicsWorld &world) {
+			return world.SolverLayerQueue;
+		}
+		//@}
+
 		// The per-point constraint rows, refilled by `Solve`.
 		//
 		// **`size()` is the high-water mark**; `RowCount` below is the length.

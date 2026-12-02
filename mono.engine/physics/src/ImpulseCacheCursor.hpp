@@ -15,7 +15,9 @@ namespace engine::physics {
 
 		// Calls must follow ascending pair order; features are searched within the returned run.
 		std::span<const ContactImpulse> Pair(ecs::Entity first, ecs::Entity second) {
-			const ContactImpulse key{first, second, 0, 0.0f, {0.0f, 0.0f}};
+			ContactImpulse key;
+			key.A = first;
+			key.B = second;
 			if (!Started) {
 				Next = static_cast<size_t>(std::lower_bound(Cache.begin(), Cache.end(), key) - Cache.begin());
 				Started = true;

@@ -30,6 +30,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <numeric>
 #include <span>
 #include <thread>
@@ -350,14 +351,16 @@ namespace engine::physics {
 			const SolverBody &second,
 			const core::Vector3 &firstLever,
 			const core::Vector3 &secondLever,
+			float firstScale,
+			float secondScale,
 			ContactAxis &axis
 		) {
 			axis.FirstTorque = firstLever.Cross(axis.Direction);
 			axis.SecondTorque = secondLever.Cross(axis.Direction);
-			axis.FirstAngular = AngularResponse(first, axis.FirstTorque);
-			axis.SecondAngular = AngularResponse(second, axis.SecondTorque);
+			axis.FirstAngular = AngularResponse(first, axis.FirstTorque) * firstScale;
+			axis.SecondAngular = AngularResponse(second, axis.SecondTorque) * secondScale;
 
-			const float linear = first.InverseMass + second.InverseMass;
+			const float linear = first.InverseMass * firstScale + second.InverseMass * secondScale;
 			const float angular =
 				axis.FirstAngular.Dot(axis.FirstTorque) + axis.SecondAngular.Dot(axis.SecondTorque);
 			const float total = linear + angular;
@@ -379,13 +382,19 @@ namespace engine::physics {
 		// names.
 		//
 		// The branch is predictable: a body's movability is fixed for the tick.
-		void ApplyImpulse(SolverBody &first, SolverBody &second, const ContactAxis &axis, float magnitude) {
+		void ApplyImpulse(
+			SolverBody &first,
+			SolverBody &second,
+			const ContactRow &row,
+			const ContactAxis &axis,
+			float magnitude
+		) {
 			// The normal points from the first body toward the second, so a
 			// positive impulse pushes the second away and the first back. Every
 			// pair function obeys that one convention, which is why this is the
 			// only place the sign appears.
 			if (first.Movable) {
-				const float linear = magnitude * first.InverseMass;
+				const float linear = magnitude * first.InverseMass * row.FirstScale;
 				first.LinearVelocity.X = first.LinearVelocity.X - axis.Direction.X * linear;
 				first.LinearVelocity.Y = first.LinearVelocity.Y - axis.Direction.Y * linear;
 				first.LinearVelocity.Z = first.LinearVelocity.Z - axis.Direction.Z * linear;
@@ -394,7 +403,7 @@ namespace engine::physics {
 				first.AngularVelocity.Z = first.AngularVelocity.Z - axis.FirstAngular.Z * magnitude;
 			}
 			if (second.Movable) {
-				const float linear = magnitude * second.InverseMass;
+				const float linear = magnitude * second.InverseMass * row.SecondScale;
 				second.LinearVelocity.X = second.LinearVelocity.X + axis.Direction.X * linear;
 				second.LinearVelocity.Y = second.LinearVelocity.Y + axis.Direction.Y * linear;
 				second.LinearVelocity.Z = second.LinearVelocity.Z + axis.Direction.Z * linear;
@@ -411,29 +420,54 @@ namespace engine::physics {
 		void ApplyCorrection(SolverBody &first, SolverBody &second, const ContactRow &row, float magnitude) {
 			const core::Vector3 &normal = row.Along[ContactRow::NORMAL].Direction;
 			if (first.Movable) {
-				const float linear = magnitude * first.InverseMass;
+				const float linear = magnitude * first.InverseMass * row.FirstScale;
 				first.CorrectionLinear.X = first.CorrectionLinear.X - normal.X * linear;
 				first.CorrectionLinear.Y = first.CorrectionLinear.Y - normal.Y * linear;
 				first.CorrectionLinear.Z = first.CorrectionLinear.Z - normal.Z * linear;
 			}
 			if (second.Movable) {
-				const float linear = magnitude * second.InverseMass;
+				const float linear = magnitude * second.InverseMass * row.SecondScale;
 				second.CorrectionLinear.X = second.CorrectionLinear.X + normal.X * linear;
 				second.CorrectionLinear.Y = second.CorrectionLinear.Y + normal.Y * linear;
 				second.CorrectionLinear.Z = second.CorrectionLinear.Z + normal.Z * linear;
 			}
 		}
 
-		// Last tick's impulse for one feature inside the current pair's sorted run.
-		const ContactImpulse *FindImpulse(
-			std::span<const ContactImpulse> cache, ecs::Entity first, ecs::Entity second, uint32_t feature
+		// Last tick's impulse for the contact nearest `position` in the current
+		// pair's run, if one lies within `WARM_START_MATCH_DISTANCE` and no
+		// earlier point of this manifold has claimed it.
+		//
+		// **Matched by place, not by `ContactPoint::Feature`.** The face clip
+		// numbers its points in the order it emits them, and that order moves
+		// whenever a resting box tilts by a fraction of a degree or its manifold
+		// gains or loses a corner: a sixteen-box column lost the warm start on a
+		// sixth of its points every tick, and a stack that restarts its
+		// impulses from zero sags and rocks. The nearest unclaimed point is the
+		// same physical contact; ties keep the earlier cache entry, so the
+		// choice is a function of the cache order alone.
+		//
+		// @param claimed Bit per run entry, set when a point takes it.
+		const ContactImpulse *MatchImpulse(
+			std::span<const ContactImpulse> cache, const core::Vector3 &position, uint32_t &claimed
 		) {
-			const ContactImpulse key{first, second, feature, 0.0f, {0.0f, 0.0f}};
-			const auto found = std::lower_bound(cache.begin(), cache.end(), key);
-			if (found == cache.end() || key < *found) {
+			size_t best = cache.size();
+			float bestDistance = WARM_START_MATCH_DISTANCE * WARM_START_MATCH_DISTANCE;
+			const size_t considered = std::min<size_t>(cache.size(), 32);
+			for (size_t at = 0; at < considered; at++) {
+				if ((claimed >> at) & 1u) {
+					continue;
+				}
+				const float distance = (cache[at].Position - position).MagnitudeSquared();
+				if (distance <= bestDistance && (best == cache.size() || distance < bestDistance)) {
+					best = at;
+					bestDistance = distance;
+				}
+			}
+			if (best == cache.size()) {
 				return nullptr;
 			}
-			return &*found;
+			claimed |= 1u << best;
+			return &cache[best];
 		}
 
 		float FindSpeculativeClosingSpeed(std::span<const ContactImpulse> cache) {
@@ -595,7 +629,7 @@ namespace engine::physics {
 					const float clamped = wanted < -limit ? -limit : (wanted > limit ? limit : wanted);
 					const float applied = clamped - tangent.Impulse;
 					tangent.Impulse = clamped;
-					ApplyImpulse(first, second, tangent, applied);
+					ApplyImpulse(first, second, row, tangent, applied);
 				}
 
 				const float separating = ClosingSpeed(first, second, normal);
@@ -613,7 +647,7 @@ namespace engine::physics {
 				const float clamped = wanted > 0.0f ? wanted : 0.0f;
 				const float applied = clamped - normal.Impulse;
 				normal.Impulse = clamped;
-				ApplyImpulse(first, second, normal, applied);
+				ApplyImpulse(first, second, row, normal, applied);
 
 				// The correction sweep. Its own effective mass, because it is a
 				// translation-only constraint and the row's normal mass carries
@@ -959,18 +993,57 @@ namespace engine::physics {
 			// with it. One pass in pair order, so a stack wakes one layer per tick
 			// - bounded, deterministic, and visibly a settling stack rather than a
 			// whole scene jumping at once.
+			//
+			// **The speed tested is what the warm start will leave.** A body
+			// resting on a sleeper arrives here carrying one tick of its host's
+			// gravity - 0.16 m/s at sixty hertz, above `WAKE_SPEED` - which last
+			// tick's contact impulses are about to cancel. Tested raw, every body
+			// standing on a sleeper woke it, the woken body had no contact with
+			// the sleeper under it and fell for a tick, and a settled column came
+			// apart one layer per tick from wherever it first fell asleep. So each
+			// awake body's linear velocity is first advanced by the normal
+			// impulses all of its cached contacts will apply - the one beneath
+			// and the ones above together - held in `CorrectionLinear`, which is
+			// otherwise zero until the sweeps.
+			bool anyAsleep = false;
+			for (const SolverBody &body : bodies) {
+				anyAsleep = anyAsleep || body.Asleep;
+			}
+			if (anyAsleep) {
+				ImpulseCacheCursor cacheCursor{PipelineInternals::ImpulseCache(*world)};
+				for (size_t at = 0; at < manifolds.size(); at++) {
+					SolverBody &first = bodies[located[at].first];
+					SolverBody &second = bodies[located[at].second];
+					float pushed = 0.0f;
+					for (const ContactImpulse &cached : cacheCursor.Pair(manifolds[at].A, manifolds[at].B)) {
+						pushed += cached.Normal;
+					}
+					const core::Vector3 &normal = manifolds[at].Normal;
+					if (!first.Asleep && first.Movable) {
+						first.CorrectionLinear =
+							first.CorrectionLinear - normal * (pushed * first.InverseMass);
+					}
+					if (!second.Asleep && second.Movable) {
+						second.CorrectionLinear =
+							second.CorrectionLinear + normal * (pushed * second.InverseMass);
+					}
+				}
+			}
 			for (size_t at = 0; at < manifolds.size(); at++) {
 				SolverBody &first = bodies[located[at].first];
 				SolverBody &second = bodies[located[at].second];
 
-				const float firstSpeed = first.LinearVelocity.Magnitude();
-				const float secondSpeed = second.LinearVelocity.Magnitude();
+				const float firstSpeed = (first.LinearVelocity + first.CorrectionLinear).Magnitude();
+				const float secondSpeed = (second.LinearVelocity + second.CorrectionLinear).Magnitude();
 				if (first.Asleep && !second.Asleep && secondSpeed > WAKE_SPEED) {
 					first.Asleep = false;
 				}
 				if (second.Asleep && !first.Asleep && firstSpeed > WAKE_SPEED) {
 					second.Asleep = false;
 				}
+			}
+			for (SolverBody &body : bodies) {
+				body.CorrectionLinear = core::Vector3::Zero;
 			}
 
 			const PhysicsWorkBudget *window = PhysicsWorkBudgetOf(store);
@@ -1020,6 +1093,78 @@ namespace engine::physics {
 				// this only says "not skipped".
 				groupOfManifold[at] = 0;
 				rowCount += manifold.PointCount;
+			}
+		}
+
+		// --- layer -----------------------------------------------------------
+		//
+		// **How many contacts each body is from the ground**, breadth first from
+		// every immovable body through the movable-to-movable contacts, in
+		// manifold order so the answer is a function of the scene. Row setup
+		// reads it to hold the lower body of a contact still in the position
+		// correction. No gravity is assumed: "ground" is whatever cannot move,
+		// so a box pinned against a wall is layered from the wall.
+		{
+			ENGINE_PROFILE_CAT("physics.solve-layer", core::ProfileCategory::Physics);
+			std::vector<uint32_t> &start = PipelineInternals::LayerStart(*world);
+			std::vector<uint32_t> &neighbours = PipelineInternals::LayerNeighbours(*world);
+			std::vector<uint32_t> &queue = PipelineInternals::LayerQueue(*world);
+			const size_t bodyCount = bodies.size();
+			start.assign(bodyCount + 1, 0);
+			queue.clear();
+			for (SolverBody &body : bodies) {
+				body.Depth = body.Movable ? SOLVER_UNLAYERED : 0;
+			}
+			for (size_t at = 0; at < manifolds.size(); at++) {
+				if (groupOfManifold[at] == SKIPPED_MANIFOLD) {
+					continue;
+				}
+				const uint32_t first = located[at].first;
+				const uint32_t second = located[at].second;
+				SolverBody &a = bodies[first];
+				SolverBody &b = bodies[second];
+				if (a.Movable && b.Movable) {
+					start[first + 1]++;
+					start[second + 1]++;
+					continue;
+				}
+				// Exactly one side is movable: the classify pass skipped the rest.
+				const uint32_t grounded = a.Movable ? first : second;
+				if (bodies[grounded].Depth == SOLVER_UNLAYERED) {
+					bodies[grounded].Depth = 1;
+					queue.push_back(grounded);
+				}
+			}
+			for (size_t index = 0; index < bodyCount; index++) {
+				start[index + 1] += start[index];
+			}
+			neighbours.resize(start[bodyCount]);
+			// `start` doubles as the fill cursor and is shifted back after.
+			for (size_t at = 0; at < manifolds.size(); at++) {
+				if (groupOfManifold[at] == SKIPPED_MANIFOLD) {
+					continue;
+				}
+				const uint32_t first = located[at].first;
+				const uint32_t second = located[at].second;
+				if (bodies[first].Movable && bodies[second].Movable) {
+					neighbours[start[first]++] = second;
+					neighbours[start[second]++] = first;
+				}
+			}
+			for (size_t index = bodyCount; index > 0; index--) {
+				start[index] = start[index - 1];
+			}
+			start[0] = 0;
+			for (size_t head = 0; head < queue.size(); head++) {
+				const uint32_t body = queue[head];
+				const uint32_t next = bodies[body].Depth + 1;
+				for (uint32_t edge = start[body]; edge < start[body + 1]; edge++) {
+					SolverBody &neighbour = bodies[neighbours[edge]];
+					if (neighbour.Depth == SOLVER_UNLAYERED) {
+						neighbour.Depth = next;
+						queue.push_back(neighbours[edge]);
+					}
+				}
 			}
 		}
 
@@ -1526,8 +1671,8 @@ namespace engine::physics {
 						continue;
 					}
 
-					const size_t firstIndex = located[at].first;
-					const size_t secondIndex = located[at].second;
+					const uint32_t firstIndex = located[at].first;
+					const uint32_t secondIndex = located[at].second;
 
 					const SolverBody &first = bodies[firstIndex];
 					const SolverBody &second = bodies[secondIndex];
@@ -1542,11 +1687,28 @@ namespace engine::physics {
 					// The normal and both bodies are fixed throughout this manifold's setup.
 					core::Vector3 firstTangent{}, secondTangent{};
 					ContactTangentBasis(manifold.Normal, firstTangent, secondTangent);
-					const float shared = first.InverseMass + second.InverseMass;
+					// A body resting on one more than `SOLVER_MASS_RATIO` times
+					// lighter answers this contact as if it were only that much
+					// heavier. See the constant for what that trades.
+					float firstScale = 1.0f;
+					float secondScale = 1.0f;
+					if (first.Movable && second.Movable && first.Depth != second.Depth &&
+						first.Depth != SOLVER_UNLAYERED && second.Depth != SOLVER_UNLAYERED) {
+						const bool firstUpper = first.Depth > second.Depth;
+						const SolverBody &upper = firstUpper ? first : second;
+						const SolverBody &lower = firstUpper ? second : first;
+						if (upper.InverseMass * SOLVER_MASS_RATIO < lower.InverseMass) {
+							const float scale = lower.InverseMass / (SOLVER_MASS_RATIO * upper.InverseMass);
+							(firstUpper ? firstScale : secondScale) = scale;
+						}
+					}
+
+					const float shared = first.InverseMass * firstScale + second.InverseMass * secondScale;
 					const float correctionMass = shared > 0.0f ? 1.0f / shared : 0.0f;
 					float cachedClosingSpeed = 0.0f;
 					bool cachedClosingReady = false;
 					std::span<const ContactImpulse> pairCache;
+					uint32_t claimed = 0;
 
 					for (size_t point = 0; point < manifold.PointCount; point++) {
 						const ContactPoint &contact = manifold.Points[point];
@@ -1570,8 +1732,12 @@ namespace engine::physics {
 						row.Along[ContactRow::NORMAL].Direction = manifold.Normal;
 						row.Along[ContactRow::TANGENT].Direction = firstTangent;
 						row.Along[ContactRow::TANGENT + 1].Direction = secondTangent;
+						row.FirstScale = firstScale;
+						row.SecondScale = secondScale;
 						for (ContactAxis &axis : row.Along) {
-							PrepareAxis(first, second, firstLever, secondLever, axis);
+							PrepareAxis(
+								first, second, firstLever, secondLever, firstScale, secondScale, axis
+							);
 						}
 
 						row.CorrectionMass = correctionMass;
@@ -1604,8 +1770,7 @@ namespace engine::physics {
 												: 0.0f);
 
 						const ContactImpulse *cached =
-							speculative ? nullptr
-										: FindImpulse(pairCache, manifold.A, manifold.B, contact.Feature);
+							speculative ? nullptr : MatchImpulse(pairCache, contact.Position, claimed);
 						if (cached != nullptr) {
 							row.Along[ContactRow::NORMAL].Impulse = cached->Normal;
 							row.Along[ContactRow::TANGENT].Impulse = cached->Tangent[0];
@@ -1643,7 +1808,7 @@ namespace engine::physics {
 					SolverBody &first = bodies[row.First];
 					SolverBody &second = bodies[row.Second];
 					for (const ContactAxis &axis : row.Along) {
-						ApplyImpulse(first, second, axis, axis.Impulse);
+						ApplyImpulse(first, second, row, axis, axis.Impulse);
 					}
 				}
 			};
@@ -1789,6 +1954,204 @@ namespace engine::physics {
 			}
 		}
 
+		// --- support ---------------------------------------------------------
+		//
+		// **One pass from the ground up, after the sweeps, in which every
+		// contact holds its lower body still.** Sixteen Gauss-Seidel sweeps move
+		// a load through a column one contact at a time, and a heavy body on a
+		// light one moves almost nothing per sweep: a 1000 kg crate on fifteen
+		// 1 kg boxes fell through them at close to free fall. Here each body,
+		// in breadth-first depth order, is solved against the contacts that
+		// support it with its supports treated as immovable, so whatever
+		// closing speed the sweeps left is removed in one pass however tall the
+		// column or uneven the masses. Only approach is removed - an upper body
+		// is pushed, never pulled - and the impulses are not cached, so the
+		// warm start still learns the physical answer.
+		//
+		// Bodies of one depth write only themselves and read only shallower
+		// ones, which the previous level finished, so a level runs on workers
+		// and the answer does not depend on how.
+		{
+			ENGINE_PROFILE_CAT("physics.solve-support", core::ProfileCategory::Physics);
+			std::vector<uint32_t> &start = PipelineInternals::LayerStart(*world);
+			std::vector<uint32_t> &supports = PipelineInternals::LayerNeighbours(*world);
+			const std::vector<uint32_t> &order = PipelineInternals::LayerQueue(*world);
+			const size_t bodyCount = bodies.size();
+			// Indexed by manifold rather than by row: a manifold's points share
+			// both bodies, so this is a quarter of the entries to sort.
+			const auto upperOf = [&bodies, &located, &groupOfManifold, &manifolds](size_t at) -> uint32_t {
+				if (groupOfManifold[at] == SKIPPED_MANIFOLD || manifolds[at].PointCount == 0) {
+					return UINT32_MAX;
+				}
+				const uint32_t firstIndex = located[at].first;
+				const uint32_t secondIndex = located[at].second;
+				const uint32_t firstDepth = bodies[firstIndex].Depth;
+				const uint32_t secondDepth = bodies[secondIndex].Depth;
+				if (firstDepth == secondDepth || firstDepth == SOLVER_UNLAYERED ||
+					secondDepth == SOLVER_UNLAYERED) {
+					return UINT32_MAX;
+				}
+				return firstDepth > secondDepth ? firstIndex : secondIndex;
+			};
+			start.assign(bodyCount + 1, 0);
+			for (size_t at = 0; at < manifolds.size(); at++) {
+				const uint32_t upper = upperOf(at);
+				if (upper != UINT32_MAX) {
+					start[upper + 1]++;
+				}
+			}
+			for (size_t index = 0; index < bodyCount; index++) {
+				start[index + 1] += start[index];
+			}
+			supports.resize(start[bodyCount]);
+			for (size_t at = 0; at < manifolds.size(); at++) {
+				const uint32_t upper = upperOf(at);
+				if (upper != UINT32_MAX) {
+					supports[start[upper]++] = static_cast<uint32_t>(at);
+				}
+			}
+			for (size_t index = bodyCount; index > 0; index--) {
+				start[index] = start[index - 1];
+			}
+			start[0] = 0;
+
+			const auto supportBody = [&bodies, &rows, &start, &supports, &rowStart, &manifolds](
+										 uint32_t index
+									 ) {
+				SolverBody &upper = bodies[index];
+				const uint32_t first = start[index];
+				const uint32_t last = start[index + 1];
+				// Most bodies leave the sweeps already at rest on their
+				// supports; they cost one probe per row and nothing else.
+				bool approaching = false;
+				for (uint32_t at = first; at < last && !approaching; at++) {
+					const uint32_t manifold = supports[at];
+					for (uint32_t point = 0; point < manifolds[manifold].PointCount && !approaching;
+						 point++) {
+						const ContactRow &row = rows[rowStart[manifold] + point];
+						const bool upperIsSecond = row.Second == index;
+						const SolverBody &lower = bodies[upperIsSecond ? row.First : row.Second];
+						const ContactAxis &normal = row.Along[ContactRow::NORMAL];
+						const float separating = upperIsSecond ? ClosingSpeed(lower, upper, normal)
+															   : ClosingSpeed(upper, lower, normal);
+						approaching = separating - row.Bounce < -SUPPORT_SLACK &&
+									  lower.LinearVelocity.MagnitudeSquared() <=
+										  SUPPORT_MAXIMUM_SPEED * SUPPORT_MAXIMUM_SPEED;
+					}
+				}
+				if (!approaching) {
+					return;
+				}
+				// One axis of one row against the fixed lower body: the speed
+				// along it and the impulse that changes it apply to `upper` only.
+				const auto push = [&upper, index](
+									  const SolverBody &lower,
+									  const ContactRow &row,
+									  const ContactAxis &axis,
+									  float &accumulated,
+									  float target,
+									  float low,
+									  float high
+								  ) {
+					const bool upperIsSecond = row.Second == index;
+					const float separating =
+						upperIsSecond ? ClosingSpeed(lower, upper, axis) : ClosingSpeed(upper, lower, axis);
+					const float inverseMass =
+						upper.InverseMass * (upperIsSecond ? row.SecondScale : row.FirstScale);
+					const float response =
+						inverseMass + (upperIsSecond ? axis.SecondAngular.Dot(axis.SecondTorque)
+													 : axis.FirstAngular.Dot(axis.FirstTorque));
+					if (!(response > 0.0f)) {
+						return;
+					}
+					const float wanted = accumulated + (target - separating) / response;
+					const float clamped = wanted < low ? low : (wanted > high ? high : wanted);
+					const float applied = clamped - accumulated;
+					accumulated = clamped;
+					const float sign = upperIsSecond ? applied : -applied;
+					const core::Vector3 &angular = upperIsSecond ? axis.SecondAngular : axis.FirstAngular;
+					upper.LinearVelocity = upper.LinearVelocity + axis.Direction * (sign * inverseMass);
+					upper.AngularVelocity = upper.AngularVelocity + angular * sign;
+				};
+				// Friction accumulators for the first `SUPPORT_FRICTION_ROWS`
+				// rows; a body with more supports than that is pushed on the
+				// rest without friction.
+				float friction[2 * SUPPORT_FRICTION_ROWS] = {};
+				for (size_t sweep = 0; sweep < SOLVER_SUPPORT_SWEEPS; sweep++) {
+					uint32_t slot = 0;
+					for (uint32_t at = first; at < last; at++) {
+						const uint32_t manifold = supports[at];
+						for (uint32_t point = 0; point < manifolds[manifold].PointCount; point++, slot++) {
+							ContactRow &row = rows[rowStart[manifold] + point];
+							const SolverBody &lower = bodies[row.Second == index ? row.First : row.Second];
+							// Only a body at rest on a body at rest. A support moving
+							// faster than this is a collision the sweeps resolve on
+							// momentum; holding it rigid would throw the upper body.
+							if (lower.LinearVelocity.MagnitudeSquared() >
+								SUPPORT_MAXIMUM_SPEED * SUPPORT_MAXIMUM_SPEED) {
+								continue;
+							}
+							// Friction first against the load both passes put on the
+							// contact, as the sweeps order it, so a pushed body does
+							// not skid or spin out of its stack.
+							if (slot < SUPPORT_FRICTION_ROWS && row.Friction > 0.0f) {
+								const float limit = row.Friction * (row.Along[ContactRow::NORMAL].Impulse +
+																	row.SupportImpulse);
+								for (size_t axis = 0; axis < 2; axis++) {
+									// The cone bounds the sweeps' friction and this
+									// pass's together, so the two cannot double it.
+									const float swept = row.Along[ContactRow::TANGENT + axis].Impulse;
+									push(
+										lower,
+										row,
+										row.Along[ContactRow::TANGENT + axis],
+										friction[slot * 2 + axis],
+										0.0f,
+										-limit - swept,
+										limit - swept
+									);
+								}
+							}
+							push(
+								lower,
+								row,
+								row.Along[ContactRow::NORMAL],
+								row.SupportImpulse,
+								row.Bounce,
+								0.0f,
+								std::numeric_limits<float>::max()
+							);
+						}
+					}
+				}
+			};
+
+			size_t level = 0;
+			while (level < order.size()) {
+				size_t end = level;
+				while (end < order.size() && bodies[order[end]].Depth == bodies[order[level]].Depth) {
+					end++;
+				}
+				if (end - level < SUPPORT_DISPATCH_BODIES) {
+					for (size_t at = level; at < end; at++) {
+						supportBody(order[at]);
+					}
+				} else {
+					parallel::Jobs::For(
+						end - level,
+						SUPPORT_GRAIN,
+						[&supportBody, &order, level](size_t begin, size_t finish) {
+							for (size_t at = begin; at < finish; at++) {
+								supportBody(order[level + at]);
+							}
+						},
+						SUPPORT_DISPATCH_BODIES
+					);
+				}
+				level = end;
+			}
+		}
+
 		// --- remember --------------------------------------------------------
 		//
 		// **Walked by manifold rather than by row, which is what turns a sort of
@@ -1850,6 +2213,7 @@ namespace engine::physics {
 									row.Speculative ? 0.0f : row.Along[ContactRow::TANGENT + 1].Impulse,
 								},
 								row.Speculative ? row.SpeculativeClosingSpeed : 0.0f,
+								manifolds[at].Points[offset].Position,
 							};
 						}
 						std::sort(next.begin() + first, next.begin() + last);
