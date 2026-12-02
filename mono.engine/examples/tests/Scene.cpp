@@ -2262,6 +2262,39 @@ namespace {
 		return chunks;
 	}
 
+	// One built terrain chunk: its part's centre, its mesh and its texture.
+	struct TerrainChunk {
+		engine::core::Vector3 Centre;
+		const engine::scene::EditableMesh *Mesh = nullptr;
+		const engine::scene::EditableImage *Image = nullptr;
+	};
+
+	// The chunk at chunk coordinate `(cx, cz)`, found through its part's mesh
+	// name and its texture's instance name. Any missing piece leaves a null.
+	TerrainChunk FindTerrainChunk(Store &store, int cx, int cz) {
+		TerrainChunk chunk;
+		const std::string suffix = std::to_string(cx) + "_" + std::to_string(cz);
+		const Entity part = InScene(store, "Terrain_" + suffix);
+		const Entity image = InScene(store, "TerrainTexture_" + suffix);
+		if (part == engine::ecs::NULL_ENTITY || image == engine::ecs::NULL_ENTITY) {
+			return chunk;
+		}
+		const auto *visual = store.Get<Visual>(part);
+		const auto *transform = store.Get<engine::scene::Transform>(part);
+		if (visual == nullptr || transform == nullptr) {
+			return chunk;
+		}
+		chunk.Centre = transform->Frame.Position;
+		chunk.Image = store.Get<engine::scene::EditableImage>(image);
+		store.Each<const engine::scene::EditableMesh>([&](Entity entity,
+														  const engine::scene::EditableMesh &mesh) {
+			if (engine::scene::EditableMeshContentName(store, entity) == visual->Mesh) {
+				chunk.Mesh = &mesh;
+			}
+		});
+		return chunk;
+	}
+
 	// Ticks until the scene has finished building, or gives up.
 	//
 	// **The scene builds a chunk a frame rather than all of them before the
@@ -2676,26 +2709,41 @@ TEST_CASE("the terrain scene builds a coloured heightfield mesh", "[examples][sc
 	CHECK(vertices == parts * 65 * 65);
 	CHECK(indices == parts * 64 * 64 * 2 * 3);
 
-	// **More than one colour, which is the whole of the "color them" ask.** The
-	// bands are cut from the field that was generated rather than from constants
-	// beside it, so this asserts that the scene painted *something* different
-	// somewhere rather than pinning which band a given corner fell in.
-	//
-	// It is also the only place this suite can see the colours at all: turning
-	// them into draw runs is `engine::render::BuildMeshData`'s job and `client` is two
-	// tiers above this one.
-	size_t distinct = 0;
+	// Every vertex carries a UV into its chunk's texture.
 	store.Each<const engine::scene::EditableMesh>([&](Entity, const engine::scene::EditableMesh &mesh) {
-		std::vector<std::array<float, 3>> seen;
-		for (const engine::core::Color3 &colour : mesh.Colours) {
-			const std::array<float, 3> entry{colour.R, colour.G, colour.B};
-			if (std::find(seen.begin(), seen.end(), entry) == seen.end()) {
-				seen.push_back(entry);
-			}
-		}
-		distinct = std::max(distinct, seen.size());
+		CHECK(mesh.UVs.size() == mesh.Positions.size());
 	});
-	CHECK(distinct > 1);
+
+	// Each chunk is painted into its own 65 by 65 sRGB texture, one texel per
+	// vertex, named by the part's `TextureID`. The image count equals the part
+	// count for the same leak reason as the meshes. The materials are blended
+	// from height, slope and moisture, so a ring of chunks holds many colours.
+	size_t images = 0;
+	std::vector<uint32_t> colours;
+	store.Each<const engine::scene::EditableImage>([&](Entity, const engine::scene::EditableImage &image) {
+		images++;
+		CHECK(image.Width == 65);
+		CHECK(image.Height == 65);
+		CHECK(image.Space == engine::scene::EditableImageSpace::SRGB);
+		for (size_t texel = 0; texel + 3 < image.Pixels.size(); texel += 4) {
+			colours.push_back(
+				(uint32_t(image.Pixels[texel]) << 16) | (uint32_t(image.Pixels[texel + 1]) << 8) |
+				image.Pixels[texel + 2]
+			);
+		}
+	});
+	CHECK(images == parts);
+	std::sort(colours.begin(), colours.end());
+	colours.erase(std::unique(colours.begin(), colours.end()), colours.end());
+	CHECK(colours.size() > 1000);
+
+	const Entity origin = InScene(store, "Terrain_0_0");
+	REQUIRE(origin != engine::ecs::NULL_ENTITY);
+	const auto *appearance = store.Get<engine::scene::SurfaceAppearance>(origin);
+	REQUIRE(appearance != nullptr);
+	const Entity originImage = InScene(store, "TerrainTexture_0_0");
+	REQUIRE(originImage != engine::ecs::NULL_ENTITY);
+	CHECK(appearance->ColourMap == engine::scene::EditableImageContentName(store, originImage));
 
 	// The camera the scene placed, flying over the field rather than orbiting
 	// an island - there is no island to orbit any more.
@@ -2718,6 +2766,53 @@ TEST_CASE("the terrain scene builds a coloured heightfield mesh", "[examples][sc
 	// whatever the relief adds.
 	REQUIRE(store.Resource<WorldBounds>() != nullptr);
 	CHECK(store.Resource<WorldBounds>()->HalfExtent > 200.0f);
+}
+
+TEST_CASE("terrain chunks agree along their seams", "[examples][scene]") {
+	const StagedAssets assets;
+	Store store("terrain.seams");
+	Scheduler systems;
+
+	std::string error;
+	REQUIRE(LoadSceneForViewer(store, systems, ExamplePath("Terrain.luau"), error));
+	BuildTerrain(store, systems, 49);
+
+	// Two neighbours compute their shared column from the same pure function,
+	// so its world height and its texel must match exactly on both sides. A
+	// crack or a colour step at a chunk edge fails here.
+	const TerrainChunk origin = FindTerrainChunk(store, 0, 0);
+	const TerrainChunk east = FindTerrainChunk(store, 1, 0);
+	const TerrainChunk south = FindTerrainChunk(store, 0, 1);
+	for (const TerrainChunk *chunk : {&origin, &east, &south}) {
+		REQUIRE(chunk->Mesh != nullptr);
+		REQUIRE(chunk->Image != nullptr);
+		REQUIRE(chunk->Mesh->Positions.size() == 65 * 65);
+		REQUIRE(chunk->Image->Pixels.size() == 65 * 65 * 4);
+	}
+
+	const auto worldY = [](const TerrainChunk &chunk, size_t vertex) {
+		return chunk.Centre.Y + chunk.Mesh->Positions[vertex].Y;
+	};
+	const auto texel = [](const TerrainChunk &chunk, size_t vertex) {
+		const auto &pixels = chunk.Image->Pixels;
+		return std::array<uint8_t, 4>{
+			pixels[vertex * 4], pixels[vertex * 4 + 1], pixels[vertex * 4 + 2], pixels[vertex * 4 + 3]
+		};
+	};
+
+	for (size_t along = 0; along <= 64; along++) {
+		// The east edge of the origin is the west edge of its neighbour.
+		const size_t originEast = along * 65 + 64;
+		const size_t eastWest = along * 65;
+		CHECK(worldY(origin, originEast) == Approx(worldY(east, eastWest)).margin(1e-3));
+		CHECK(texel(origin, originEast) == texel(east, eastWest));
+
+		// The south edge of the origin is the north edge of its neighbour.
+		const size_t originSouth = 64 * 65 + along;
+		const size_t southNorth = along;
+		CHECK(worldY(origin, originSouth) == Approx(worldY(south, southNorth)).margin(1e-3));
+		CHECK(texel(origin, originSouth) == texel(south, southNorth));
+	}
 }
 
 TEST_CASE("the terrain stream follows the camera that is actually active", "[examples][scene]") {
@@ -2813,15 +2908,17 @@ TEST_CASE("terrain places existing and arriving characters on its spawn", "[exam
 TEST_CASE("the terrain generator is a pure function of its seed", "[examples][scene]") {
 	const StagedAssets assets;
 
-	// **Rule 5, asserted rather than asserted-in-a-comment.** Every vertex on
-	// screen comes out of `HeightAt`, which means a recording replays if and
-	// only if two runs of that function agree. The integer hashing exists for
+	// **Rule 5, asserted rather than asserted-in-a-comment.** Every vertex and
+	// texel on screen comes out of `Sample`, which means a recording replays if
+	// and only if two runs of that function agree. The seeded noise exists for
 	// this, and a change that reached for `math.random` or wall time would pass
 	// every other check in this file.
 	std::vector<std::array<float, 3>> first;
 	std::vector<std::array<float, 3>> second;
+	std::vector<std::vector<uint8_t>> firstTextures;
+	std::vector<std::vector<uint8_t>> secondTextures;
 
-	for (std::vector<std::array<float, 3>> *into : {&first, &second}) {
+	for (auto [into, textures] : {std::pair{&first, &firstTextures}, std::pair{&second, &secondTextures}}) {
 		Store store("terrain.determinism");
 		Scheduler systems;
 
@@ -2844,11 +2941,17 @@ TEST_CASE("the terrain generator is a pure function of its seed", "[examples][sc
 		}
 
 		*into = TerrainVertices(store);
+		store.Each<const engine::scene::EditableImage>(
+			[&](Entity, const engine::scene::EditableImage &image) { textures->push_back(image.Pixels); }
+		);
+		std::sort(textures->begin(), textures->end());
 	}
 
 	REQUIRE(!first.empty());
 	REQUIRE(first.size() == second.size());
 	CHECK(first == second);
+	REQUIRE(!firstTextures.empty());
+	CHECK(firstTextures == secondTextures);
 }
 
 // **A world nobody loaded a scene into, which is the editor's shape.**
