@@ -5,7 +5,9 @@
 // what a hole carries of that occlusion into the room on its other side. Both
 // are depth-only draws of the same caster runs against different matrices, and
 // there is no order in which a graph could run one without the other and be
-// right. `graph::FitPortalLight` is the derivation.
+// right. `graph::FitPortalLight` is the derivation. In a large world the sun's
+// map is focused on the eye, and a third pass fills the whole-world map that
+// mirror and portal captures read; `graph::DirectionalShadowDomain` decides.
 
 #include "capture/ViewRecording.hpp"
 #include "portal/PortalBeamSelection.hpp"
@@ -23,8 +25,12 @@ namespace engine::render {
 
 	bool ViewRecording::RecordLocalLightShadow(const glm::mat4 &viewProjection) {
 		if (!State->EnsureShadow() || State->ShadowTexture == nullptr) return false;
+		return RecordCasterDepth(State->ShadowTexture, viewProjection);
+	}
+
+	bool ViewRecording::RecordCasterDepth(SDL_GPUTexture *texture, const glm::mat4 &viewProjection) {
 		SDL_GPUDepthStencilTargetInfo target{};
-		target.texture = State->ShadowTexture;
+		target.texture = texture;
 		target.clear_depth = 1.0f;
 		target.load_op = SDL_GPU_LOADOP_CLEAR;
 		target.store_op = SDL_GPU_STOREOP_STORE;
@@ -33,11 +39,14 @@ namespace engine::render {
 		target.cycle = true;
 		auto *pass = SDL_BeginGPURenderPass(Command, nullptr, 0, &target);
 		if (pass == nullptr) return false;
-		State->BindPipeline(pass, State->ShadowPipeline, Impl::PipelineFamily::Shadow);
-		State->BindInstanceBuffers(pass);
-		const SDL_GPUBufferBinding indices{State->Meshes.Indices(), 0};
-		SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-		SDL_PushGPUVertexUniformData(Command, 0, &viewProjection, sizeof(viewProjection));
+		// With no casters the pass is only a clear, and there may be no instance buffers.
+		if (ReflectedCasters > 0 || SurfaceCasters > 0) {
+			State->BindPipeline(pass, State->ShadowPipeline, Impl::PipelineFamily::Shadow);
+			State->BindInstanceBuffers(pass);
+			const SDL_GPUBufferBinding indices{State->Meshes.Indices(), 0};
+			SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+			SDL_PushGPUVertexUniformData(Command, 0, &viewProjection, sizeof(viewProjection));
+		}
 		uint64_t triangles = 0;
 		if (ReflectedCasters > 0)
 			Result.DrawCalls += State->DrawSlots(
@@ -207,6 +216,18 @@ namespace engine::render {
 				ENGINE_PROFILE_CAT("shadow end", core::ProfileCategory::Render);
 				SDL_EndGPURenderPass(pass);
 			}
+		}
+
+		// The main map above is focused on the eye in a large world. Mirror and
+		// portal captures can show rooms far outside it, so they read a second,
+		// whole-world map instead.
+		if (recording.CaptureShadowSplit) {
+			ENGINE_PROFILE_CAT("capture shadow pass", core::ProfileCategory::Render);
+			if (!State->EnsureCaptureShadow() ||
+				!recording.RecordCasterDepth(
+					State->CaptureShadowTexture, recording.CaptureLightViewProjection
+				))
+				return false;
 		}
 
 		// --- portal beams ----------------------------------------------------

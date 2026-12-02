@@ -2950,6 +2950,10 @@ namespace engine::render {
 		SDL_GPUGraphicsPipeline *PackedShadowPipeline = nullptr;
 		SDL_GPUTexture *ShadowTexture = nullptr;
 		SDL_GPUSampler *ShadowSampler = nullptr;
+		// The whole-world directional map that mirror and portal captures read
+		// while the main view's `ShadowTexture` is focused on the eye. Made on
+		// first use by `EnsureCaptureShadow`.
+		SDL_GPUTexture *CaptureShadowTexture = nullptr;
 
 		// The beams: up to six holes' worth of shadow, in one 2x3 atlas.
 		//
@@ -3363,6 +3367,7 @@ namespace engine::render {
 		SDL_GPUSampler *SurfaceSampler = nullptr;
 
 		bool EnsureShadow();
+		bool EnsureCaptureShadow();
 		bool EnsureAmbientComposition();
 		bool EnsureDirectionalCorrection();
 		bool EnsureDeferredLightingBaseline();

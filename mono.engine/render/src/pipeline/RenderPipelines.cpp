@@ -668,6 +668,10 @@ namespace engine::render {
 		shadow.vertex_shader = shadowVertex;
 		shadow.fragment_shader = shadowFragment;
 		shadow.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_FRONT;
+		// Depth clamp rather than clip: an eye-focused sun map starts its depth
+		// range near the eye, and a caster closer to the sun than that must
+		// still land in the map at depth zero instead of vanishing.
+		shadow.rasterizer_state.enable_depth_clip = false;
 		shadow.target_info.color_target_descriptions = nullptr;
 		shadow.target_info.num_color_targets = 0;
 

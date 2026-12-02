@@ -67,7 +67,7 @@ namespace engine::render {
 		const auto &paneWidth = recording.PaneWidth;
 		const auto &paneHeight = recording.PaneHeight;
 		const bool anyPane = recording.AnyPane;
-		const glm::mat4 &lightViewProjection = recording.LightViewProjection;
+		const glm::mat4 &lightViewProjection = recording.CaptureLightViewProjection;
 		const bool mirrorHistory = recording.MirrorHistory;
 		const uint32_t surfaceBounces = recording.SurfaceBounces;
 		scene::SurfaceBounceProbe &surfaceDepth = recording.SurfaceDepth;
@@ -95,7 +95,7 @@ namespace engine::render {
 		const auto lightingAt = [&recording](
 									const core::Vector3 &eye, float surfaceMode, float imageOpacity
 								) { return recording.LightingAt(eye, surfaceMode, imageOpacity); };
-		const auto shadowBinding = [&recording] { return recording.ShadowBindings(); };
+		const auto shadowBinding = [&recording] { return recording.CaptureShadowBindings(); };
 		const bool captureHdr = recording.MirrorFormat == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 		const auto captureTarget = captureHdr ? WorldColourTarget::Hdr : WorldColourTarget::Display;
 

@@ -349,3 +349,46 @@ TEST_CASE("parallel cull and bound matches the serial contracts across chunks", 
 	CHECK(recordedScan);
 	CHECK(recordedMerge);
 }
+
+namespace {
+	// World-space width of one texel of a 2048 map fitted with `lightViewProjection`.
+	float TexelWidth(const glm::mat4 &lightViewProjection) {
+		const glm::vec3 row{lightViewProjection[0][0], lightViewProjection[1][0], lightViewProjection[2][0]};
+		return 2.0f / (glm::length(row) * 2048.0f);
+	}
+}
+
+TEST_CASE("a spread-out world keeps fine shadow texels around the eye", "[graph][shadow]") {
+	// The NonEuclidean demo builds its hidden rooms up to 1100 studs away. A
+	// whole-world fit gave 0.6-stud texels, so a character's shadow came out as
+	// several offset blocky copies with its feet biased away.
+	const AABB world{Vector3{-50.0f, -1.0f, -1130.0f}, Vector3{330.0f, 25.0f, 25.0f}};
+	const Vector3 direction{-0.45f, -0.8f, -0.4f};
+	const Vector3 eye{110.0f, 5.0f, 14.0f};
+
+	CHECK(TexelWidth(FitDirectionalLight(world, direction, 2048)) > 0.5f);
+
+	const AABB domain = engine::graph::DirectionalShadowDomain(world, eye);
+	const glm::mat4 light = FitDirectionalLight(domain, direction, 2048);
+	CHECK(TexelWidth(light) < 0.11f);
+
+	// A character a few studs from the eye lands well inside the map.
+	const glm::vec3 feet = Project(light, eye + Vector3{3.0f, -5.0f, -4.0f});
+	CHECK(std::abs(feet.x) < 0.5f);
+	CHECK(std::abs(feet.y) < 0.5f);
+	CHECK(feet.z > 0.0f);
+	CHECK(feet.z < 1.0f);
+
+	// Walking less than a texel leaves the raster where it was.
+	const glm::mat4 stepped = FitDirectionalLight(
+		engine::graph::DirectionalShadowDomain(world, eye + Vector3{0.001f, 0.0f, 0.0f}), direction, 2048
+	);
+	CHECK(stepped == light);
+}
+
+TEST_CASE("a small world keeps its whole-world shadow fit", "[graph][shadow]") {
+	const AABB world = AABB::FromCentre(Vector3::Zero, Vector3{30.0f, 2.0f, 30.0f});
+	const AABB domain = engine::graph::DirectionalShadowDomain(world, Vector3{200.0f, 0.0f, 0.0f});
+	CHECK(domain.Minimum == world.Minimum);
+	CHECK(domain.Maximum == world.Maximum);
+}

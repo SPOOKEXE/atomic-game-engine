@@ -979,11 +979,28 @@ namespace engine::render {
 		// The graph cull only changes what the view draws. Shadows still fit the
 		// whole world so an off-screen caster cannot disappear from the map.
 		// Split source/body views supply the same enclosing domain for the same raster grid.
-		lightViewProjection = graph::FitDirectionalLight(
-			DirectionalShadowBounds,
-			core::Vector3{State->Sun.x, State->Sun.y, State->Sun.z},
-			SHADOW_RESOLUTION
-		);
+		const core::Vector3 sun{State->Sun.x, State->Sun.y, State->Sun.z};
+		lightViewProjection = graph::FitDirectionalLight(DirectionalShadowBounds, sun, SHADOW_RESOLUTION);
+		CaptureLightViewProjection = lightViewProjection;
+		CaptureShadowSplit = false;
+
+		// A view that owns its shadow fit focuses it on the eye in a large world.
+		// Views sharing or exporting a raster keep the whole-world fit that the
+		// portal shadow snapshots validate against.
+		const bool ownsShadowFit = !source.DirectionalShadowBounds && source.ImportedDirectionalShadow == 0 &&
+								   !graphEnabled(core::Name("shadow-capture"));
+		if (ownsShadowFit) {
+			const core::AABB focus =
+				graph::DirectionalShadowDomain(DirectionalShadowBounds, cameraFrame.Position);
+			if (focus.Minimum != DirectionalShadowBounds.Minimum ||
+				focus.Maximum != DirectionalShadowBounds.Maximum) {
+				lightViewProjection = graph::FitDirectionalLight(focus, sun, SHADOW_RESOLUTION);
+				// Mirror and portal captures can show rooms far from the eye, so
+				// they keep the whole-world fit in a map of their own.
+				CaptureShadowSplit = havePortals || acceptedCount > 0;
+				if (!CaptureShadowSplit) CaptureLightViewProjection = lightViewProjection;
+			}
+		}
 		if (source.DirectionalShadowBounds) {
 			for (size_t column = 0; column < 4; ++column)
 				for (size_t row = 0; row < 4; ++row)

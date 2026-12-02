@@ -104,7 +104,7 @@ namespace engine::render {
 		const auto &portalOf = PortalOf;
 		const size_t targetSlot = Request.TargetSlot;
 		const auto &drawCamera = DrawCamera;
-		const auto &lightViewProjection = LightViewProjection;
+		const auto &lightViewProjection = CaptureLightViewProjection;
 		auto *const command = Command;
 		Impl::SurfaceBank &bank = *Bank;
 		const auto matchesProjector = [](const Impl::SeamLightTarget &field,
@@ -510,7 +510,7 @@ namespace engine::render {
 		const auto &portalOf = recording.PortalOf;
 		const bool havePortals = recording.HavePortals;
 		const uint32_t portalLevels = recording.PortalLevels;
-		const glm::mat4 &lightViewProjection = recording.LightViewProjection;
+		const glm::mat4 &lightViewProjection = recording.CaptureLightViewProjection;
 		const scene::ScenePlan &plan = recording.Plan;
 		const uint32_t sceneCount = recording.SceneCount;
 		const auto enterNamedPass = [&recording](
@@ -519,7 +519,7 @@ namespace engine::render {
 		const auto lightingAt = [&recording](
 									const core::Vector3 &eye, float surfaceMode, float imageOpacity
 								) { return recording.LightingAt(eye, surfaceMode, imageOpacity); };
-		const auto shadowBinding = [&recording] { return recording.ShadowBindings(); };
+		const auto shadowBinding = [&recording] { return recording.CaptureShadowBindings(); };
 		const auto drawWorldInto =
 			[&recording](SDL_GPURenderPass *pass, const LightingUniforms &plainLighting, uint32_t filter) {
 				recording.DrawWorldInto(pass, plainLighting, filter);

@@ -192,6 +192,9 @@ namespace engine::graph {
 			const float texelSize = radius * 2.0f / texelCount;
 			lightCentre.x = std::round(lightCentre.x / texelSize) * texelSize;
 			lightCentre.y = std::round(lightCentre.y / texelSize) * texelSize;
+			// Along the light too, so an eye-centred domain keeps its depth mapping
+			// still as well as its raster. The radius pad above covers this half texel.
+			lightCentre.z = std::round(lightCentre.z / texelSize) * texelSize;
 			centre = glm::transpose(lightBasis) * lightCentre;
 		}
 
@@ -210,6 +213,15 @@ namespace engine::graph {
 		const glm::mat4 projection = glm::orthoZO(-radius, radius, -radius, radius, 0.0f, radius * 2.0f);
 
 		return projection * view;
+	}
+
+	core::AABB DirectionalShadowDomain(const core::AABB &world, const core::Vector3 &eye, float reach) {
+		const float worldRadius = world.Size().Magnitude() * 0.5f;
+		if (!(reach > 0.0f) || !(worldRadius > reach * 2.0f)) return world;
+		// `FitDirectionalLight` takes half the box diagonal as its radius, and a
+		// cube's half diagonal is its half side times sqrt(3).
+		const float half = reach / std::sqrt(3.0f);
+		return core::AABB::FromCentre(eye, core::Vector3{half, half, half});
 	}
 
 	glm::mat4 FitPortalLight(

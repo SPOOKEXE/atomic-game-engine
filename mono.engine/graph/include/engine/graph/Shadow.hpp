@@ -10,12 +10,10 @@
 //
 // The trade is the only tuning decision here: a map fitted loosely wastes
 // resolution and gives soft, blocky shadows; one fitted tightly clips casters
-// that are outside the view but still shadow into it. This fits to the **whole
-// scene** rather than to the camera's frustum, which is the conservative half
-// of that trade - nothing is ever clipped, and the cost is resolution on a
-// large world. Fitting to the frustum is the next thing to do here and it needs
-// a stability pass with it, because a frame-to-frame refit makes shadow edges
-// crawl.
+// that are outside the view but still shadow into it. `FitDirectionalLight`
+// fits whatever box it is given; `DirectionalShadowDomain` picks that box. A
+// small world is fitted whole. A large one is fitted to a fixed-size cube
+// around the eye, snapped to the texel grid so the edges do not crawl.
 //
 // Arithmetic, so it lives in `graph` and is tested rather than looked at.
 //
@@ -58,6 +56,31 @@ namespace engine::graph {
 	// @return `Projection * View` for the light.
 	glm::mat4
 	FitDirectionalLight(const core::AABB &bounds, const core::Vector3 &direction, uint32_t texels = 0);
+
+	// How far from the eye a focused directional shadow map reaches, in studs.
+	// `FitDirectionalLight` over the matching domain is a map `2 * reach` wide,
+	// so a 2048 map has texels of about a tenth of a stud.
+	constexpr float DIRECTIONAL_SHADOW_REACH = 96.0f;
+
+	// The box a view's directional shadow map is fitted to.
+	//
+	// A whole-world fit gives a world 1200 studs across texels of 0.6 studs, and
+	// the shadow bias is a fixed fraction of the fitted depth range, so feet stop
+	// casting at all. A world whose bounding sphere is wider than twice `reach`
+	// therefore gets a cube centred on the eye instead, sized so the fitted map
+	// is exactly `reach` either side of it. The cube is never clipped to the
+	// world: a constant size keeps the map radius constant, and the texel snap in
+	// `FitDirectionalLight` then keeps the raster still while the eye moves.
+	// Receivers past the cube read as lit; casters closer to the sun than its
+	// near plane rely on the shadow pipeline's depth clamp.
+	//
+	// @param world The whole-world shadow domain.
+	// @param eye   Where the view stands.
+	// @param reach Half-width of the focused map.
+	// @return `world` for a small world, otherwise the eye-centred cube.
+	core::AABB DirectionalShadowDomain(
+		const core::AABB &world, const core::Vector3 &eye, float reach = DIRECTIONAL_SHADOW_REACH
+	);
 
 	// The same, for the beam of light that gets through one hole.
 	//

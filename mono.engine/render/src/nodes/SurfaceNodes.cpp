@@ -203,11 +203,13 @@ namespace engine::render {
 			if (pass == nullptr) {
 				return false;
 			}
-			const FrameUniforms frame{entry.Matrices.ViewProjection, LightViewProjection, glm::mat4{1}};
+			const FrameUniforms frame{
+				entry.Matrices.ViewProjection, CaptureLightViewProjection, glm::mat4{1}
+			};
 			SDL_PushGPUVertexUniformData(Command, 0, &frame, sizeof(frame));
 			const auto lighting = LightingAt(entry.Frame.Position, 0, 1);
 			DrawWorldInto(pass, lighting, filter);
-			const auto shadow = ShadowBindings();
+			const auto shadow = CaptureShadowBindings();
 			const auto drawPane = [&](size_t slot, uint32_t firstSlot, uint32_t count) {
 				if (int16_t(slot) == entry.Arrival) {
 					return;
