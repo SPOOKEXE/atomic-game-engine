@@ -45,6 +45,7 @@
 #include <engine/assets/Texture.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/scene/DrawInstance.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
 
 #include <algorithm>
 #include <cmath>

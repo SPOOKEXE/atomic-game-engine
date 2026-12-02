@@ -17,6 +17,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/content/Materials.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/testing/Suite.hpp>

@@ -11,6 +11,7 @@
 #include <engine/render/interface/SpatialCanvas.hpp>
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/render/resources/ShaderLibrary.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/content/MaterialLayers.hpp>
 #include <engine/scene/content/Materials.hpp>

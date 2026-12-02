@@ -15,6 +15,7 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/render/capture/DataCapture.hpp>
 #include <engine/scene/DrawInstance.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 
 #include <cstddef>

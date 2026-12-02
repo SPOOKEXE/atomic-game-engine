@@ -4,6 +4,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/content/MaterialLayers.hpp>
 #include <engine/scene/content/MaterialLayout.hpp>
 #include <engine/scene/content/Materials.hpp>

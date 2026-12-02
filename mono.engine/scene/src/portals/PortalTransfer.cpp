@@ -8,6 +8,7 @@
 #include <engine/scene/AuthoredAffordance.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/Visibility.hpp>
 #include <engine/scene/characters/Accessories.hpp>

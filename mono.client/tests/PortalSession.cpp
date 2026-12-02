@@ -21,6 +21,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/portals/CameraPortalTopology.hpp>
 #include <engine/testing/Suite.hpp>

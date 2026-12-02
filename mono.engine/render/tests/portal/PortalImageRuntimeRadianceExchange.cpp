@@ -1,6 +1,8 @@
 // Two-renderer destination radiance exchange through owned world presentation traffic.
 #include "PortalImageRuntimeFixtures.hpp"
 
+#include <engine/scene/SurfaceAppearance.hpp>
+
 TEST_SUITE_ID("engine.render.portalimageruntimeradiance")
 TEST_DEPENDS("engine.render.portalimageruntime")
 

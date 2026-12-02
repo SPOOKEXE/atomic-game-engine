@@ -8,6 +8,7 @@
 #include <engine/scene/LevelOfDetail.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/content/RenderFeatures.hpp>
 #include <engine/spatial/LayerMask.hpp>

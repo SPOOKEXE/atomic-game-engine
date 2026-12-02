@@ -4,6 +4,7 @@
 #include <engine/gui/Components.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/LevelOfDetail.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/TileSets.hpp>

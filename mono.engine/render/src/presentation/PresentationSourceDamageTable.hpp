@@ -7,6 +7,7 @@
 
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/cameras/Visibility.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 

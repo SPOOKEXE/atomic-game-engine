@@ -14,6 +14,7 @@
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/content/Materials.hpp>
 #include <engine/testing/Suite.hpp>
 

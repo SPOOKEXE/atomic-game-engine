@@ -1,6 +1,8 @@
 // Portal capture content: binding ownership, body motion, flipbook revisions and eye body selection.
 #include "PortalImageRuntimeFixtures.hpp"
 
+#include <engine/scene/SurfaceAppearance.hpp>
+
 TEST_SUITE_ID("engine.render.portalimageruntimecontent")
 TEST_DEPENDS("engine.render.portalimageruntime")
 

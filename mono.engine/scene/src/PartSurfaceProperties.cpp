@@ -3,6 +3,8 @@
 
 #include "PartInternal.hpp"
 
+#include <engine/scene/SurfaceAppearance.hpp>
+
 namespace engine::scene::part_detail {
 
 	PropertyDescriptor GpuParticleLayersProperty() {

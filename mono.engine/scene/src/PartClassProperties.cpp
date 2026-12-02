@@ -4,6 +4,7 @@
 
 #include "PartInternal.hpp"
 
+#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/content/MaterialLayout.hpp>
 
 namespace engine::scene::part_detail {

@@ -11,6 +11,7 @@
 #include <engine/scene/Constraints.hpp>
 #include <engine/scene/Enums.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/Skinning.hpp>

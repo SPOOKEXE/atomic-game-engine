@@ -3,6 +3,8 @@
 
 #include "SurfaceCamerasFixture.hpp"
 
+#include <engine/scene/SurfaceAppearance.hpp>
+
 TEST_SUITE_ID("engine.scene.surfacecamerasportals")
 TEST_DEPENDS("engine.scene.surfacecameras")
 
