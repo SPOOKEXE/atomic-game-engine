@@ -1950,6 +1950,10 @@ namespace engine::render {
 			std::bit_cast<uint32_t>(generation->TransitionAlpha)
 		};
 		uniforms.Field = inputs->Uniforms;
+		// A fresh ray position inside each pixel every frame the temporal
+		// pass accumulates; see `WeatherTemporalHistory::JitterFrame`.
+		uniforms.Frame.x =
+			State->WeatherTemporalAt(Request.TargetSlot, Request.World, Pipeline->Name).JitterFrame;
 		EnterNamedPass(context.Name);
 		// Light each cloud sample by the sun transmittance the world's cloud
 		// shadow map cached this frame, when it has one for this command.
@@ -2118,11 +2122,13 @@ namespace engine::render {
 		const bool compatible = history.Ready && !history.PendingCommand &&
 								inputs->Uniforms.Phase.z != UINT32_MAX &&
 								WeatherTemporalCompatible(history.Accepted, current);
-		if (compatible)
+		if (compatible) {
 			uniforms.CloudDisplacement =
 				glm::vec4(WeatherCloudDisplacement(history.Accepted.Key, current.Key), 0);
-		else {
+			history.JitterFrame = history.JitterFrame + 1 == 0 ? 1 : history.JitterFrame + 1;
+		} else {
 			uniforms.Limits.x = 0;
+			history.JitterFrame = 0;
 			core::Metrics::Count("render.weather.history_resets", 1);
 		}
 		history.Stage(current, Command);
@@ -2138,7 +2144,7 @@ namespace engine::render {
 				resolved.Texture,
 				target.Texture,
 				history,
-				State->OverlaySampler,
+				State->WeatherSampler,
 				uniforms
 			))
 			return fallback();

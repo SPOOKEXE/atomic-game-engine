@@ -68,6 +68,9 @@ layout(set = 2, binding = 0) uniform Pass {
 	// whether it is in use.
 	vec4 DetailOrigin[3];
 	vec4 DetailVoxels[3];
+	// x: the frame in the temporal jitter sequence, zero for none; see
+	// `WeatherRayUniforms::Frame`.
+	uvec4 Frame;
 } pass;
 
 // The cloud shadow map cached this frame, read as each sample's sun
@@ -413,6 +416,28 @@ float CoarseDensity(uint profile, vec3 world) {
 	return ProfileDetail(profile, density, world, pass.Minimum.w, pass.Minimum.w);
 }
 
+// Radical inverse of `index` in `base`: the Halton sequence.
+float Halton(uint index, uint base) {
+	float result = 0.0;
+	float scale = 1.0;
+	while (index > 0u) {
+		scale /= float(base);
+		result += scale * float(index % base);
+		index /= base;
+	}
+	return result;
+}
+
+// Where in its pixel frame `frame`'s ray passes, in pixels from the centre.
+// Eight Halton (2, 3) points cover the pixel evenly over eight frames, so the
+// temporal pass's running average filters cloud silhouettes the way
+// supersampling would. Frame zero is the centre.
+vec2 SubpixelOffset(uint frame) {
+	if (frame == 0u) return vec2(0.0);
+	uint index = frame % 8u + 1u;
+	return vec2(Halton(index, 2u), Halton(index, 3u)) - 0.5;
+}
+
 void main() {
 	effectiveField = WeatherClockField(pass.Field);
 	// The `CloudComputeShader` preset; see weather-profile.glsl.
@@ -422,7 +447,7 @@ void main() {
 	ivec2 size = pass.ImageExtent.w != 0u
 		? ivec2(pass.ImageExtent.w & 0xffffu, pass.ImageExtent.w >> 16u) : imageSize(outputImage);
 	if (any(greaterThanEqual(pixel, size))) return;
-	vec2 uv = (vec2(pixel) + 0.5) / vec2(size);
+	vec2 uv = (vec2(pixel) + 0.5 + SubpixelOffset(pass.Frame.x)) / vec2(size);
 	ivec2 fullExtent = all(greaterThan(pass.ImageExtent.xy, uvec2(0)))
 		? ivec2(pass.ImageExtent.xy) : textureSize(depthImage, 0);
 	ivec2 depthPixel = clamp(ivec2(uv * vec2(fullExtent)), ivec2(0), fullExtent - 1);
@@ -472,7 +497,8 @@ void main() {
 	vec3 multipleLight = pass.ColourExtinction.rgb * pass.SunColour.rgb * 0.25;
 	// View jitter only changes integration samples, never canonical weather cells.
 	float jitter = (float(WeatherHash(uint(pixel.x) ^ WeatherHash(uint(pixel.y)) ^
-		WeatherHash(effectiveField.Phase.x) ^ WeatherHash(effectiveField.Phase.y))) + .5) / 4294967296.0;
+		WeatherHash(effectiveField.Phase.x) ^ WeatherHash(effectiveField.Phase.y) ^
+		(pass.Frame.x != 0u ? WeatherHash(pass.Frame.x) : 0u))) + .5) / 4294967296.0;
 	for (uint index = 0u; index < steps; ++index) {
 		float near = float(index) * invSteps;
 		float far = float(index + 1u) * invSteps;

@@ -95,8 +95,13 @@ namespace engine::render {
 		// and 1 when in use.
 		glm::vec4 DetailOrigin[3]{};
 		glm::vec4 DetailVoxels[3]{};
+		// x: the frame's place in the temporal jitter sequence, zero for none.
+		// Non-zero moves each ray inside its pixel and reseeds its step
+		// offset every frame, so the temporal pass accumulates a filtered
+		// image instead of the same one aliased sample per pixel.
+		glm::uvec4 Frame{};
 	};
-	static_assert(sizeof(WeatherRayUniforms) == 624);
+	static_assert(sizeof(WeatherRayUniforms) == 640);
 
 	// Raw density baked from a world's field into a 3D texture covering the
 	// cloud band, one voxel per canonical cell. The march reads one filtered

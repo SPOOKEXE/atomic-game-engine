@@ -1,5 +1,6 @@
 #include "../RenderFixture.hpp"
 #include "resources/ShaderBinary.hpp"
+#include "weather/WeatherGpu.hpp"
 #include "weather/WeatherTemporal.hpp"
 
 #include <engine/resources/Shaders.hpp>
@@ -8,6 +9,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <glm/ext/matrix_clip_space.hpp>
+#include <glm/gtc/packing.hpp>
 
 #include <array>
 #include <bit>
@@ -16,6 +18,7 @@
 #include <cstring>
 #include <fstream>
 #include <memory>
+#include <span>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.weathertemporalgpu")
@@ -126,7 +129,50 @@ namespace {
 		SDL_EndGPUCopyPass(copy);
 	}
 
-	std::array<float, 4> Pixel(SDL_GPUDevice *device, SDL_GPUTexture *texture) {
+	// Uploads `texels`, row by row, into the whole of a `width` by `height` image.
+	void Upload(
+		SDL_GPUDevice *device,
+		SDL_GPUCommandBuffer *command,
+		SDL_GPUTexture *texture,
+		uint32_t width,
+		uint32_t height,
+		std::span<const glm::vec4> texels
+	) {
+		REQUIRE(texels.size() == size_t(width) * height);
+		std::vector<uint64_t> words;
+		for (const auto &texel : texels)
+			words.push_back(glm::packHalf4x16(texel));
+		SDL_GPUTransferBufferCreateInfo info{};
+		info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+		info.size = uint32_t(words.size() * sizeof(uint64_t));
+		const auto release = [device](SDL_GPUTransferBuffer *buffer) {
+			gpu::ReleaseTransferBuffer(device, buffer);
+		};
+		std::unique_ptr<SDL_GPUTransferBuffer, decltype(release)> transfer(
+			gpu::CreateTransferBuffer(device, &info), release
+		);
+		REQUIRE(transfer);
+		void *mapped = SDL_MapGPUTransferBuffer(device, transfer.get(), false);
+		REQUIRE(mapped);
+		std::memcpy(mapped, words.data(), info.size);
+		SDL_UnmapGPUTransferBuffer(device, transfer.get());
+		auto *copy = SDL_BeginGPUCopyPass(command);
+		REQUIRE(copy);
+		SDL_GPUTextureTransferInfo source{};
+		source.transfer_buffer = transfer.get();
+		source.pixels_per_row = width;
+		source.rows_per_layer = height;
+		SDL_GPUTextureRegion target{};
+		target.texture = texture;
+		target.w = width;
+		target.h = height;
+		target.d = 1;
+		SDL_UploadToGPUTexture(copy, &source, &target, true);
+		SDL_EndGPUCopyPass(copy);
+	}
+
+	std::array<float, 4>
+	Pixel(SDL_GPUDevice *device, SDL_GPUTexture *texture, uint32_t x = 0, uint32_t y = 0) {
 		SDL_GPUTransferBufferCreateInfo info{};
 		info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
 		info.size = 8;
@@ -143,6 +189,8 @@ namespace {
 		REQUIRE(copy);
 		SDL_GPUTextureRegion source{};
 		source.texture = texture;
+		source.x = x;
+		source.y = y;
 		source.w = source.h = source.d = 1;
 		SDL_GPUTextureTransferInfo destination{};
 		destination.transfer_buffer = transfer.get();
@@ -198,7 +246,7 @@ TEST_CASE(
 	REQUIRE(cloudDepth);
 	REQUIRE(resolved);
 	REQUIRE(output);
-	SDL_GPUSamplerCreateInfo samplerInfo{};
+	const auto samplerInfo = WeatherSamplerInfo();
 	const auto releaseSampler = [device](SDL_GPUSampler *sampler) { SDL_ReleaseGPUSampler(device, sampler); };
 	std::unique_ptr<SDL_GPUSampler, decltype(releaseSampler)> sampler(
 		SDL_CreateGPUSampler(device, &samplerInfo), releaseSampler
@@ -280,4 +328,162 @@ TEST_CASE(
 		CHECK(pixel[2] == Catch::Approx(.25f * .5f + accumulated).margin(.002));
 		CHECK(pixel[3] == 1.0f);
 	}
+}
+
+namespace {
+	// The temporal and reconstruction pipelines, a sky-only scene of
+	// `width` by `height` and a cloud image of `low` square, for the
+	// silhouette cases below.
+	struct SilhouetteDevice {
+		SDL_GPUDevice *Device;
+		SDL_GPUComputePipeline *Temporal = nullptr;
+		SDL_GPUComputePipeline *Reconstruct = nullptr;
+		SDL_GPUSampler *Sampler = nullptr;
+		std::array<SDL_GPUTexture *, 6> Textures{};
+		WeatherTemporalHistory History;
+
+		SilhouetteDevice(SDL_GPUDevice *device, uint32_t size, uint32_t low) : Device(device) {
+			Temporal = Pipeline(device, "weather-temporal.comp");
+			Reconstruct = Pipeline(device, "weather-reconstruct.comp");
+			const auto info = WeatherSamplerInfo();
+			Sampler = SDL_CreateGPUSampler(device, &info);
+			for (size_t index = 0; index < Textures.size(); ++index)
+				Textures[index] =
+					index < 2 || index == 5 ? Texture(device, size, size) : Texture(device, low, low);
+		}
+
+		~SilhouetteDevice() {
+			ReleaseWeatherTemporalHistory(Device, History);
+			for (auto *texture : Textures)
+				if (texture) gpu::ReleaseTexture(Device, texture);
+			if (Sampler) SDL_ReleaseGPUSampler(Device, Sampler);
+			for (auto *pipeline : {Temporal, Reconstruct})
+				if (pipeline) SDL_ReleaseGPUComputePipeline(Device, pipeline);
+		}
+
+		SDL_GPUTexture *Source() const {
+			return Textures[0];
+		}
+		SDL_GPUTexture *Depth() const {
+			return Textures[1];
+		}
+		SDL_GPUTexture *Clouds() const {
+			return Textures[2];
+		}
+		SDL_GPUTexture *CloudDepth() const {
+			return Textures[3];
+		}
+		SDL_GPUTexture *Resolved() const {
+			return Textures[4];
+		}
+		SDL_GPUTexture *Output() const {
+			return Textures[5];
+		}
+
+		// One texel of the composited output, or of the resolved cloud image.
+		std::array<float, 4> Pixel(uint32_t x, uint32_t y, bool resolved = false) const {
+			return ::Pixel(Device, resolved ? Resolved() : Output(), x, y);
+		}
+
+		// Runs both passes over `clouds` and `media` (row by row) and waits.
+		void
+		Run(const WeatherReconstructionUniforms &uniforms,
+			uint32_t low,
+			std::span<const glm::vec4> clouds,
+			std::span<const glm::vec4> media,
+			bool withHistory) {
+			REQUIRE(Temporal);
+			REQUIRE(Reconstruct);
+			REQUIRE(Sampler);
+			for (auto *texture : Textures)
+				REQUIRE(texture);
+			auto *command = SDL_AcquireGPUCommandBuffer(Device);
+			REQUIRE(command);
+			Clear(command, Source(), {0, 0, 1, 1});
+			Clear(command, Depth(), {1, 0, 0, 1});
+			Upload(Device, command, Clouds(), low, low, clouds);
+			Upload(Device, command, CloudDepth(), low, low, media);
+			History.Ready = withHistory;
+			REQUIRE(RecordWeatherReconstruction(
+				command,
+				Temporal,
+				Reconstruct,
+				Source(),
+				Depth(),
+				Clouds(),
+				CloudDepth(),
+				Resolved(),
+				Output(),
+				History,
+				Sampler,
+				uniforms
+			));
+			History.Stage({}, command);
+			REQUIRE(SDL_SubmitGPUCommandBuffer(command));
+			History.Commit(command);
+		}
+	};
+}
+
+TEST_CASE(
+	"GPU weather reconstruction blends clouds at different distances across a silhouette",
+	"[render][gpu][weather][temporal][.]"
+) {
+	test::FixtureDevice fixture;
+	fixture.Initialise();
+	SilhouetteDevice gpu(static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device), 4, 2);
+	REQUIRE(EnsureWeatherTemporalHistory(gpu.Device, gpu.History, 2, 2));
+	WeatherReconstructionUniforms uniforms;
+	uniforms.Limits.x = 0;
+	uniforms.Extents = {4, 4, 2, 2};
+	// An opaque red cloud 1 km away on the left, an opaque green one 9 km
+	// away on the right, both over sky.
+	const glm::vec4 red{1, 0, 0, 0}, green{0, 1, 0, 0};
+	const glm::vec4 near{1, 1000, 30000, 1}, far{1, 9000, 30000, 1};
+	const std::array clouds{red, green, red, green};
+	const std::array media{near, far, near, far};
+	gpu.Run(uniforms, 2, clouds, media, false);
+	// Output column 1 sits a quarter of the way from the red texel to the
+	// green one. Weighting by cloud distance picked the nearer texel's medium
+	// and turned the 3x upscale of a distant silhouette into blocks; the
+	// filtered value is the bilinear one.
+	const auto pixel = gpu.Pixel(1, 1);
+	CHECK(pixel[0] == Catch::Approx(.75f).margin(.01));
+	CHECK(pixel[1] == Catch::Approx(.25f).margin(.01));
+}
+
+TEST_CASE(
+	"GPU weather temporal pass accumulates a jittered cloud silhouette", "[render][gpu][weather][temporal][.]"
+) {
+	test::FixtureDevice fixture;
+	fixture.Initialise();
+	SilhouetteDevice gpu(static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device), 4, 4);
+	REQUIRE(EnsureWeatherTemporalHistory(gpu.Device, gpu.History, 4, 4));
+	WeatherReconstructionUniforms uniforms;
+	uniforms.PreviousViewProjection = glm::perspectiveLH_ZO(1.0f, 1.0f, 1.0f, 5000.0f);
+	uniforms.InverseViewProjection = glm::inverse(uniforms.PreviousViewProjection);
+	uniforms.Extents = {4, 4, 4, 4};
+	// The left two columns met a cloud this frame, the right two met none.
+	const glm::vec4 cloud{.5f, .5f, .5f, .5f}, clear{0, 0, 0, 1};
+	const glm::vec4 medium{1, 1000, 30000, 1}, none{1, 0, 30000, 0};
+	std::array<glm::vec4, 16> clouds{}, media{};
+	for (uint32_t index = 0; index < 16; ++index) {
+		clouds[index] = index % 4 < 2 ? cloud : clear;
+		media[index] = index % 4 < 2 ? medium : none;
+	}
+	auto *command = SDL_AcquireGPUCommandBuffer(gpu.Device);
+	REQUIRE(command);
+	Clear(command, gpu.History.Clouds, {.25f, .25f, .25f, .5f});
+	Clear(command, gpu.History.Depth, {1, 1000, 30000, 1});
+	REQUIRE(SDL_SubmitGPUCommandBuffer(command));
+	gpu.Run(uniforms, 4, clouds, media, true);
+	// Column 2 is clear now but beside the cloud: the subpixel jitter puts its
+	// ray in the cloud on other frames, so its history is the edge's coverage
+	// and blends in. Column 3 has no cloud beside it and keeps the clear sky.
+	const auto edge = gpu.Pixel(2, 1, true);
+	CHECK(edge[0] == Catch::Approx(.15f * 0 + .85f * .25f).margin(.002));
+	CHECK(edge[3] == Catch::Approx(.15f * 1 + .85f * .5f).margin(.002));
+	const auto open = gpu.Pixel(3, 1, true);
+	CHECK(open[0] == Catch::Approx(0).margin(.002));
+	CHECK(open[3] == Catch::Approx(1).margin(.002));
 }

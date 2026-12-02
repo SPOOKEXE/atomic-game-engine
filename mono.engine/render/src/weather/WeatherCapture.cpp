@@ -250,7 +250,7 @@ namespace engine::render {
 					scratch.Resolved,
 					scratch.Composite,
 					noHistory,
-					State->OverlaySampler,
+					State->WeatherSampler,
 					reconstruction,
 					false
 				))
