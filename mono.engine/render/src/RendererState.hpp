@@ -2950,10 +2950,6 @@ namespace engine::render {
 		SDL_GPUGraphicsPipeline *PackedShadowPipeline = nullptr;
 		SDL_GPUTexture *ShadowTexture = nullptr;
 		SDL_GPUSampler *ShadowSampler = nullptr;
-		// The whole-world directional map that mirror and portal captures read
-		// while the main view's `ShadowTexture` is focused on the eye. Made on
-		// first use by `EnsureCaptureShadow`.
-		SDL_GPUTexture *CaptureShadowTexture = nullptr;
 
 		// The beams: up to six holes' worth of shadow, in one 2x3 atlas.
 		//
@@ -2961,7 +2957,8 @@ namespace engine::render {
 		// not maps.** Every fragment tests every live beam, so six textures
 		// would be six more samplers on every draw in the frame to serve a
 		// handful of pixels near a doorway. The atlas costs one sub-rectangle per
-		// beam in the uniform and one viewport per beam in the pass.
+		// beam in the uniform and one viewport per beam in the pass. The far sun
+		// cascade lives in the same atlas, below the beams.
 		SDL_GPUTexture *BeamTexture = nullptr;
 
 		// The bank's seam light atlas while a capture pass records, bound at
@@ -3367,7 +3364,6 @@ namespace engine::render {
 		SDL_GPUSampler *SurfaceSampler = nullptr;
 
 		bool EnsureShadow();
-		bool EnsureCaptureShadow();
 		bool EnsureAmbientComposition();
 		bool EnsureDirectionalCorrection();
 		bool EnsureDeferredLightingBaseline();

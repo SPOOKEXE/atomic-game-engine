@@ -49,6 +49,7 @@
 
 namespace engine::render {
 	struct WeatherShadowLightingUniforms;
+	struct AtlasQuadrant;
 
 	// One prepared view, exactly as `Renderer::Render` handed it over.
 	//
@@ -210,16 +211,13 @@ namespace engine::render {
 		float NearestPane = 0.0f;
 		scene::CameraMatrices Matrices;
 		scene::CameraMatrices BehaviourMatrices;
-		// The main view's directional shadow fit. For a large world it is
+		// The directional shadow fit. In a large world it is the near cascade,
 		// focused on the eye; see `graph::DirectionalShadowDomain`.
 		glm::mat4 LightViewProjection{1.0f};
-		// The whole-world fit that mirror and portal captures shade with, since
-		// what they show can stand far outside the eye's focused map. Equal to
-		// `LightViewProjection` unless `CaptureShadowSplit` is set.
-		glm::mat4 CaptureLightViewProjection{1.0f};
-		// True when captures need `CaptureLightViewProjection` rendered into the
-		// separate capture shadow map this frame.
-		bool CaptureShadowSplit = false;
+		// The whole-world far cascade, drawn into the beam atlas and read beyond
+		// the near map's edge. Only meaningful while `SunCascade` is set.
+		glm::mat4 FarLightViewProjection{1.0f};
+		bool SunCascade = false;
 		core::AABB SceneBounds;
 		core::AABB DirectionalShadowBounds;
 
@@ -521,10 +519,6 @@ namespace engine::render {
 		// @return Both, never null.
 		ShadowBinding ShadowBindings() const;
 
-		// The map mirror and portal captures shade with, paired with
-		// `CaptureLightViewProjection`. The main map unless the fit is split.
-		ShadowBinding CaptureShadowBindings() const;
-
 		// Opens a scene pass onto a colour/depth pair and primes it with the
 		// state every scene pass shares: the clear, the light set, the beams,
 		// the opaque pipeline and the one buffer pair every mesh lives in.
@@ -736,8 +730,11 @@ namespace engine::render {
 		// `shadow`, which is the sun's map and the portal beam atlas beside it.
 		static void RegisterShadowNodes(ContextNodeTable<ViewRecording> &nodes);
 		bool RecordLocalLightShadow(const glm::mat4 &viewProjection);
-		// Clears `target` and draws every shadow caster into it with `viewProjection`.
-		bool RecordCasterDepth(SDL_GPUTexture *target, const glm::mat4 &viewProjection);
+		// Clears `target` and draws every shadow caster into it with
+		// `viewProjection`, confined to `region` when one is given.
+		bool RecordCasterDepth(
+			SDL_GPUTexture *target, const glm::mat4 &viewProjection, const AtlasQuadrant *region = nullptr
+		);
 
 		// `mirror-capture` and `mirror-overlay`: what a pane shows, and the
 		// panes composited back over the frame.

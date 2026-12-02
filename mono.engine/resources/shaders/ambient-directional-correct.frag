@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 #include "projection.glsl"
 #include "directional-shadow.glsl"
+#include "sun-cascade-coverage.glsl"
 layout(location = 0) in vec2 inUv;
 layout(location = 0) out vec4 outColour;
 layout(set = 2, binding = 0) uniform sampler2D baselineImage;
@@ -30,6 +31,11 @@ void main() {
         float visibility = DirectionalShadowVisibility(shadowImage, pass.LightViewProjection,
             pass.Shadow, world, normal, -normalize(pass.Direction.xyz));
         vec4 directional = texture(directionalImage, inUv);
+        // Past the near sun cascade this pass has no far map, so it keeps the
+        // visibility the lighting pass recorded there instead of reading lit.
+        vec4 lightPosition = pass.LightViewProjection * vec4(world, 1.0);
+        float coverage = SunNearCoverage(lightPosition.xyz / max(lightPosition.w, 1e-6));
+        visibility = mix(directional.a, visibility, coverage);
         colour += directional.rgb * (visibility - directional.a);
     }
     outColour = vec4(colour, baseline.a);

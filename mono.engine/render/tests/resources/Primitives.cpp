@@ -45,7 +45,7 @@ using Vector3 = engine::core::Vector3;
 namespace {
 	constexpr uint32_t TILE = 1024;
 	constexpr uint32_t ATLAS_WIDTH = TILE * 2;
-	constexpr uint32_t ATLAS_HEIGHT = TILE * 3;
+	constexpr uint32_t ATLAS_HEIGHT = TILE * 5;
 
 	// Whether two texel rectangles share any area.
 	bool Overlaps(const AtlasQuadrant &left, const AtlasQuadrant &right) {
@@ -64,8 +64,11 @@ namespace {
 
 // --- the beam atlas ------------------------------------------------------
 
-TEST_CASE("the six beam tiles tile the atlas and do not overlap", "[render][primitives]") {
-	float area = 0.0f;
+TEST_CASE("the six beam tiles and the far sun cascade tile the atlas", "[render][primitives]") {
+	const AtlasQuadrant cascade = engine::render::SunCascadeQuadrant(TILE);
+	REQUIRE(cascade.X + cascade.Width <= static_cast<float>(ATLAS_WIDTH));
+	REQUIRE(cascade.Y + cascade.Height <= static_cast<float>(ATLAS_HEIGHT));
+	float area = cascade.Width * cascade.Height;
 	for (uint32_t index = 0; index < 6; index++) {
 		const AtlasQuadrant quadrant = BeamQuadrant(index, TILE);
 
@@ -77,12 +80,13 @@ TEST_CASE("the six beam tiles tile the atlas and do not overlap", "[render][prim
 		REQUIRE(quadrant.Y + quadrant.Height <= static_cast<float>(ATLAS_HEIGHT));
 		area += quadrant.Width * quadrant.Height;
 
+		REQUIRE_FALSE(Overlaps(quadrant, cascade));
 		for (uint32_t other = 0; other < index; other++) {
 			REQUIRE_FALSE(Overlaps(quadrant, BeamQuadrant(other, TILE)));
 		}
 	}
 
-	// Six tiles fill the whole atlas: nothing is left unwritten, and
+	// Six tiles and the cascade fill the whole atlas: nothing is left unwritten, and
 	// a quadrant nobody wrote stays at the far plane, which the beam lookup
 	// reads as lit.
 	REQUIRE(area == Approx(static_cast<float>(ATLAS_WIDTH) * static_cast<float>(ATLAS_HEIGHT)));
@@ -93,8 +97,9 @@ TEST_CASE("the six beam tiles tile the atlas and do not overlap", "[render][prim
 // be separate expressions of `index % 2` and `index / 2`, and a beam that drew
 // into one quadrant while sampling another shadows through the wrong doorway.
 TEST_CASE("a beam quadrant's lookup window is its own viewport", "[render][primitives]") {
-	for (uint32_t index = 0; index < 6; index++) {
-		const AtlasQuadrant quadrant = BeamQuadrant(index, TILE);
+	for (uint32_t index = 0; index < 7; index++) {
+		const AtlasQuadrant quadrant =
+			index < 6 ? BeamQuadrant(index, TILE) : engine::render::SunCascadeQuadrant(TILE);
 
 		REQUIRE(quadrant.Window.x == Approx(quadrant.Width / static_cast<float>(ATLAS_WIDTH)));
 		REQUIRE(quadrant.Window.y == Approx(quadrant.Height / static_cast<float>(ATLAS_HEIGHT)));

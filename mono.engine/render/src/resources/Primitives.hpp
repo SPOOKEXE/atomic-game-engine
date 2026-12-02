@@ -58,7 +58,8 @@ namespace engine::render {
 
 	// Which tile of the portal beam atlas one slot occupies.
 	//
-	// Two by three in reading order. An index past the sixth wraps, because the
+	// Two by three in reading order, above the far sun cascade's two-by-two
+	// block (`SunCascadeQuadrant`). An index past the sixth wraps, because the
 	// caller has already clamped its count and a tile is better than a viewport
 	// off the edge of the texture.
 	//
@@ -66,6 +67,13 @@ namespace engine::render {
 	// @param resolution One tile's side in texels.
 	// @return The quadrant, in texels and as a lookup window.
 	AtlasQuadrant BeamQuadrant(uint32_t index, uint32_t resolution);
+
+	// Where the far sun cascade sits in the beam atlas: the two-by-two tile
+	// block under the six beams.
+	//
+	// @param resolution One beam tile's side in texels.
+	// @return The quadrant, in texels and as a lookup window.
+	AtlasQuadrant SunCascadeQuadrant(uint32_t resolution);
 
 	// A flat quad in the world: one corner and the two edges leaving it.
 	//

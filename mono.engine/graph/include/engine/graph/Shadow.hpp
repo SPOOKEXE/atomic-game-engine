@@ -71,8 +71,9 @@ namespace engine::graph {
 	// is exactly `reach` either side of it. The cube is never clipped to the
 	// world: a constant size keeps the map radius constant, and the texel snap in
 	// `FitDirectionalLight` then keeps the raster still while the eye moves.
-	// Receivers past the cube read as lit; casters closer to the sun than its
-	// near plane rely on the shadow pipeline's depth clamp.
+	// This is the near cascade: the renderer keeps the whole-world fit as a far
+	// cascade for receivers past the cube. Casters closer to the sun than the
+	// cube's near plane rely on the shadow pipeline's depth clamp.
 	//
 	// @param world The whole-world shadow domain.
 	// @param eye   Where the view stands.

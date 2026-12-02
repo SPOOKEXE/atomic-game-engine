@@ -700,14 +700,6 @@ namespace engine::render {
 		};
 	}
 
-	ShadowBinding ViewRecording::CaptureShadowBindings() const {
-		if (!CaptureShadowSplit || State->CaptureShadowTexture == nullptr) return ShadowBindings();
-		return ShadowBinding{
-			State->CaptureShadowTexture,
-			State->ShadowSampler != nullptr ? State->ShadowSampler : State->SurfaceSampler,
-		};
-	}
-
 	SDL_GPURenderPass *ViewRecording::OpenScenePass(
 		SDL_GPUTexture *colour,
 		SDL_GPUTexture *depth,
@@ -900,7 +892,7 @@ namespace engine::render {
 		const uint32_t sceneReflected = SceneReflected;
 
 		if (sceneReflected > 0) {
-			const ShadowBinding shadow = CaptureShadowBindings();
+			const ShadowBinding shadow = ShadowBindings();
 			result.DrawCalls += State->DrawSlots(
 				command,
 				pass,
@@ -953,7 +945,7 @@ namespace engine::render {
 
 		SDL_PushGPUVertexUniformData(command, 0, &frame, sizeof(FrameUniforms));
 
-		const ShadowBinding shadow = CaptureShadowBindings();
+		const ShadowBinding shadow = ShadowBindings();
 		result.DrawCalls += State->DrawSlots(
 			command,
 			pass,

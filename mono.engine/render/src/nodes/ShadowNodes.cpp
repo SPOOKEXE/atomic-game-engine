@@ -6,8 +6,9 @@
 // are depth-only draws of the same caster runs against different matrices, and
 // there is no order in which a graph could run one without the other and be
 // right. `graph::FitPortalLight` is the derivation. In a large world the sun's
-// map is focused on the eye, and a third pass fills the whole-world map that
-// mirror and portal captures read; `graph::DirectionalShadowDomain` decides.
+// map is the near cascade around the eye, and a third pass draws the
+// whole-world far cascade into the beam atlas; `graph::DirectionalShadowDomain`
+// decides.
 
 #include "capture/ViewRecording.hpp"
 #include "portal/PortalBeamSelection.hpp"
@@ -28,17 +29,31 @@ namespace engine::render {
 		return RecordCasterDepth(State->ShadowTexture, viewProjection);
 	}
 
-	bool ViewRecording::RecordCasterDepth(SDL_GPUTexture *texture, const glm::mat4 &viewProjection) {
+	bool ViewRecording::RecordCasterDepth(
+		SDL_GPUTexture *texture, const glm::mat4 &viewProjection, const AtlasQuadrant *region
+	) {
 		SDL_GPUDepthStencilTargetInfo target{};
 		target.texture = texture;
 		target.clear_depth = 1.0f;
+		// A clear ignores the viewport, so a region clears the whole atlas too.
 		target.load_op = SDL_GPU_LOADOP_CLEAR;
 		target.store_op = SDL_GPU_STOREOP_STORE;
 		target.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
 		target.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-		target.cycle = true;
+		target.cycle = region == nullptr;
 		auto *pass = SDL_BeginGPURenderPass(Command, nullptr, 0, &target);
 		if (pass == nullptr) return false;
+		if (region != nullptr) {
+			const SDL_GPUViewport viewport{region->X, region->Y, region->Width, region->Height, 0.0f, 1.0f};
+			SDL_SetGPUViewport(pass, &viewport);
+			const SDL_Rect scissor{
+				static_cast<int>(region->X),
+				static_cast<int>(region->Y),
+				static_cast<int>(region->Width),
+				static_cast<int>(region->Height)
+			};
+			SDL_SetGPUScissor(pass, &scissor);
+		}
 		// With no casters the pass is only a clear, and there may be no instance buffers.
 		if (ReflectedCasters > 0 || SurfaceCasters > 0) {
 			State->BindPipeline(pass, State->ShadowPipeline, Impl::PipelineFamily::Shadow);
@@ -218,16 +233,24 @@ namespace engine::render {
 			}
 		}
 
-		// The main map above is focused on the eye in a large world. Mirror and
-		// portal captures can show rooms far outside it, so they read a second,
-		// whole-world map instead.
-		if (recording.CaptureShadowSplit) {
-			ENGINE_PROFILE_CAT("capture shadow pass", core::ProfileCategory::Render);
-			if (!State->EnsureCaptureShadow() ||
-				!recording.RecordCasterDepth(
-					State->CaptureShadowTexture, recording.CaptureLightViewProjection
-				))
+		// --- far sun cascade -------------------------------------------------
+		//
+		// In a large world the map above is the near cascade around the eye. The
+		// whole-world far cascade goes into the beam atlas, which every lit pass
+		// already binds, and the shaders read it past the near map's edge. It
+		// clears the whole atlas, so the beams below load rather than clear.
+		bool atlasCleared = false;
+		if (recording.SunCascade && State->EnsureBeams()) {
+			ENGINE_PROFILE_CAT("sun far cascade", core::ProfileCategory::Render);
+			const AtlasQuadrant region = SunCascadeQuadrant(PORTAL_BEAM_RESOLUTION);
+			if (!recording.RecordCasterDepth(State->BeamTexture, recording.FarLightViewProjection, &region))
 				return false;
+			atlasCleared = true;
+			State->Beams.SunFar = recording.FarLightViewProjection;
+			State->Beams.SunFarRegion = region.Window;
+			State->Beams.SunCascade = glm::vec4{
+				1.0f, 1.0f / static_cast<float>(SUN_CASCADE_TILES * PORTAL_BEAM_RESOLUTION), 0.0f, 0.0f
+			};
 		}
 
 		// --- portal beams ----------------------------------------------------
@@ -351,11 +374,12 @@ namespace engine::render {
 				beamTarget.texture = State->BeamTexture;
 				beamTarget.clear_depth = 1.0f;
 
-				// **The first beam clears the whole atlas and the rest load it.**
+				// **The first beam clears the whole atlas and the rest load it**,
+				// unless the far sun cascade above already cleared it.
 				// A clear is not confined by the viewport, so clearing per beam
 				// would wipe the ones already drawn - and a quadrant nobody wrote
 				// stays at the far plane, which the lookup reads as lit.
-				beamTarget.load_op = index == 0 ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD;
+				beamTarget.load_op = index == 0 && !atlasCleared ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD;
 				beamTarget.store_op = SDL_GPU_STOREOP_STORE;
 				beamTarget.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
 				beamTarget.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;

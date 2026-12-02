@@ -981,8 +981,9 @@ namespace engine::render {
 		// Split source/body views supply the same enclosing domain for the same raster grid.
 		const core::Vector3 sun{State->Sun.x, State->Sun.y, State->Sun.z};
 		lightViewProjection = graph::FitDirectionalLight(DirectionalShadowBounds, sun, SHADOW_RESOLUTION);
-		CaptureLightViewProjection = lightViewProjection;
-		CaptureShadowSplit = false;
+		FarLightViewProjection = lightViewProjection;
+		SunCascade = false;
+		static_assert(SUN_CASCADE_TILES * PORTAL_BEAM_RESOLUTION == SHADOW_RESOLUTION);
 
 		// A view that owns its shadow fit focuses it on the eye in a large world.
 		// Views sharing or exporting a raster keep the whole-world fit that the
@@ -994,11 +995,9 @@ namespace engine::render {
 				graph::DirectionalShadowDomain(DirectionalShadowBounds, cameraFrame.Position);
 			if (focus.Minimum != DirectionalShadowBounds.Minimum ||
 				focus.Maximum != DirectionalShadowBounds.Maximum) {
+				// Near cascade around the eye, the whole-world fit as the far one.
 				lightViewProjection = graph::FitDirectionalLight(focus, sun, SHADOW_RESOLUTION);
-				// Mirror and portal captures can show rooms far from the eye, so
-				// they keep the whole-world fit in a map of their own.
-				CaptureShadowSplit = havePortals || acceptedCount > 0;
-				if (!CaptureShadowSplit) CaptureLightViewProjection = lightViewProjection;
+				SunCascade = true;
 			}
 		}
 		if (source.DirectionalShadowBounds) {

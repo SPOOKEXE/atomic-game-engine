@@ -1213,9 +1213,6 @@ namespace engine::render {
 		if (State->ShadowTexture) {
 			gpu::ReleaseTexture(device, State->ShadowTexture);
 		}
-		if (State->CaptureShadowTexture) {
-			gpu::ReleaseTexture(device, State->CaptureShadowTexture);
-		}
 		if (State->BeamTexture) {
 			gpu::ReleaseTexture(device, State->BeamTexture);
 		}

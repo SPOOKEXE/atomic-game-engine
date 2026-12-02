@@ -484,15 +484,17 @@ float ShadowFactor(vec3 normal, vec3 toLight) {
 	// SDL's viewport convention maps the top of the target to texture v = 0.
 	vec2 uv = vec2(projected.x * 0.5 + 0.5, 0.5 - projected.y * 0.5);
 
-	// Outside the map is lit, not shadowed. The map covers what the scene
-	// reaches; a fragment past its edge is one the light was never fitted to,
-	// and shadowing it would put a hard black border around the world.
-	if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || projected.z > 1.0) {
-		return 1.0;
-	}
-
 	// Scale the bias with the light angle to reduce acne without detached shadows.
 	float slope = 1.0 - max(dot(normal, toLight), 0.0);
+
+	// Outside the map is lit, not shadowed. The map covers what the scene
+	// reaches; a fragment past its edge is one the light was never fitted to,
+	// and shadowing it would put a hard black border around the world. With a
+	// far cascade live, `SunCascade` answers out there instead.
+	if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || projected.z > 1.0) {
+		return SunCascade(1.0, projected, inWorldPosition, slope);
+	}
+
 	float bias = 0.0015 + 0.0045 * slope;
 
 	// Four taps in a rotated square. Not sixteen: this is a soft edge rather
@@ -511,7 +513,7 @@ float ShadowFactor(vec3 normal, vec3 toLight) {
 		float closest = texture(shadowMap, uv + offsets[index]).r;
 		lit += (projected.z - bias) <= closest ? 1.0 : 0.0;
 	}
-	return lit * 0.25;
+	return SunCascade(lit * 0.25, projected, inWorldPosition, slope);
 }
 
 mat3 CotangentFrame(vec3 normal, vec3 position, vec2 uv) {

@@ -436,6 +436,12 @@ namespace engine::render {
 	constexpr uint32_t PORTAL_BEAM_ROWS = 3;
 	constexpr uint32_t PORTAL_BEAM_RESOLUTION = 1024;
 
+	// The far sun cascade shares the beam atlas, as a two-by-two tile block below
+	// the beams, so every pass that reads beams reads it with no new sampler.
+	constexpr uint32_t SUN_CASCADE_TILES = 2;
+	constexpr uint32_t BEAM_ATLAS_ROWS = PORTAL_BEAM_ROWS + SUN_CASCADE_TILES;
+	static_assert(SUN_CASCADE_TILES == PORTAL_BEAM_COLUMNS);
+
 	// What `opaque.frag` needs to look a fragment up in one hole's beam.
 	//
 	// **Two matrices and a plane per beam, and the second matrix is the
@@ -462,6 +468,16 @@ namespace engine::render {
 
 		// x: how many beam slots are in use.
 		glm::vec4 Count{0.0f, 0.0f, 0.0f, 0.0f};
+
+		// The far sun cascade's view-projection. See `SunCascade`.
+		glm::mat4 SunFar{1.0f};
+
+		// Where the far cascade sits in the atlas: xy the scale, zw the offset.
+		glm::vec4 SunFarRegion{0.0f, 0.0f, 0.0f, 0.0f};
+
+		// x: 1 while the main map is the near cascade and `SunFar` covers the
+		// rest of the world. y: one far-map texel in its own 0..1 coordinates.
+		glm::vec4 SunCascade{0.0f, 0.0f, 0.0f, 0.0f};
 	};
 
 	// How many indirect draw arguments one slot-run emits: one per non-empty

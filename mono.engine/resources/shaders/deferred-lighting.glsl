@@ -83,7 +83,14 @@ vec3 WorldAt(vec2 uv, float distance) {
 #include "directional-shadow.glsl"
 
 float ShadowFactor(vec3 world, vec3 normal, vec3 toLight) {
-    return DirectionalShadowVisibility(shadowImage, pass.LightViewProjection, pass.Shadow, world, normal, toLight);
+    float nearVisibility =
+        DirectionalShadowVisibility(shadowImage, pass.LightViewProjection, pass.Shadow, world, normal, toLight);
+    if (pass.Shadow.x < 0.5) {
+        return nearVisibility;
+    }
+    vec4 lightPosition = pass.LightViewProjection * vec4(world, 1.0);
+    vec3 nearProjected = lightPosition.xyz / max(lightPosition.w, 1e-6);
+    return SunCascade(nearVisibility, nearProjected, world, 1.0 - max(dot(normal, toLight), 0.0));
 }
 
 vec3 LocalLight(vec3 world, vec3 normal, vec3 albedo) {
