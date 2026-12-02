@@ -1272,8 +1272,11 @@ namespace engine::script {
 	//
 	// @param state The VM.
 	void OpenSpline(lua_State *state);
+
+	// Installs the read-only `DeformKernels` table (`script/DeformKernels.hpp`).
+	//
 	// @param state The VM.
-	void OpenPng(lua_State *state);
+	void OpenDeformKernels(lua_State *state);
 }
 
 // Every C closure installed by this adapter passes through the binding profiler.

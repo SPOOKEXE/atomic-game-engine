@@ -1844,3 +1844,6 @@ namespace engine::script {
 		InstallJsPng(context, global);
 		InstallJsPng(context, global);
 		InstallJsSpline(context, global);
+		InstallJsPng(context, global);
+		InstallJsSpline(context, global);
+		InstallJsDeformKernels(context, global);

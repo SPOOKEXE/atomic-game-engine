@@ -1723,6 +1723,19 @@ declare MeshKernels: {
 	Scatter: (out: buffer, input: buffer, indices: buffer, width: number) -> boolean,
 }
 
+-- The inner loops of a script's own cloth, soft tissue and soft bones, over
+-- little-endian f64 buffers; each matches a Luau loop over the same numbers
+-- in doubles. False and nothing written when a buffer is too short or an
+-- index is out of range. `script/DeformKernels.hpp` gives every layout.
+declare DeformKernels: {
+	-- XPBD links: per link u32 a, u32 b, f64 rest, compliance, squashCompliance.
+	SolveLinks: (positions: buffer, weights: buffer, links: buffer, count: number, iterations: number) -> boolean,
+	-- Translational shape matching over CSR clusters.
+	ShapeMatch: (positions: buffer, pinned: buffer, offsets: buffer, members: buffer, rest: buffer, clusters: number, share: number) -> boolean,
+	-- Dual-quaternion skinning of a bone chain with stretch and girth.
+	DualQuaternionSkin: (out: buffer, rest: buffer, bones: buffer, boneCount: number, offsets: buffer, influences: buffer, vertices: number, girth: number) -> boolean,
+}
+
 -- A hit on a triangle tree. Triangle counts from 0, like the index stream;
 -- A, B and C are the barycentric weights of the hit point.
 export type TriangleHit = { Triangle: number, Distance: number, Position: Vector3, A: number, B: number, C: number }

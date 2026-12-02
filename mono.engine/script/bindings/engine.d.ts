@@ -1498,6 +1498,31 @@ declare const MeshKernels: {
 	readonly Scatter: (out: MeshStream, input: MeshStream, indices: MeshStream, width: number) => boolean;
 };
 
+// The inner loops of a script's own cloth, soft tissue and soft bones, as the
+// Luau declaration describes.
+declare const DeformKernels: {
+	readonly SolveLinks: (positions: MeshStream, weights: MeshStream, links: MeshStream, count: number, iterations: number) => boolean;
+	readonly ShapeMatch: (
+		positions: MeshStream,
+		pinned: MeshStream,
+		offsets: MeshStream,
+		members: MeshStream,
+		rest: MeshStream,
+		clusters: number,
+		share: number,
+	) => boolean;
+	readonly DualQuaternionSkin: (
+		out: MeshStream,
+		rest: MeshStream,
+		bones: MeshStream,
+		boneCount: number,
+		offsets: MeshStream,
+		influences: MeshStream,
+		vertices: number,
+		girth: number,
+	) => boolean;
+};
+
 // A hit on a triangle tree. Triangle counts from 0, like the index stream;
 // A, B and C are the barycentric weights of the hit point.
 interface TriangleHit {

@@ -4895,6 +4895,16 @@
 			"type": "Debris"
 		},
 		{
+			"name": "DeformKernels",
+			"kind": "library",
+			"functions": [
+				{"name":"DualQuaternionSkin","parameters":[{"name":"out","type":"buffer"},{"name":"rest","type":"buffer"},{"name":"bones","type":"buffer"},{"name":"boneCount","type":"number"},{"name":"offsets","type":"buffer"},{"name":"influences","type":"buffer"},{"name":"vertices","type":"number"},{"name":"girth","type":"number"}],"returns":"boolean"},
+				{"name":"ShapeMatch","parameters":[{"name":"positions","type":"buffer"},{"name":"pinned","type":"buffer"},{"name":"offsets","type":"buffer"},{"name":"members","type":"buffer"},{"name":"rest","type":"buffer"},{"name":"clusters","type":"number"},{"name":"share","type":"number"}],"returns":"boolean"},
+				{"name":"SolveLinks","parameters":[{"name":"positions","type":"buffer"},{"name":"weights","type":"buffer"},{"name":"links","type":"buffer"},{"name":"count","type":"number"},{"name":"iterations","type":"number"}],"returns":"boolean"}
+			],
+			"values": []
+		},
+		{
 			"name": "DockWidgetPluginGuiInfo",
 			"kind": "library",
 			"functions": [
