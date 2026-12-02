@@ -644,6 +644,40 @@ namespace engine::scene {
 	// preserving the host's unscoped-world behaviour.
 	void CollectClientVisibilityExceptions(ecs::Store &store, std::vector<ClientVisibilityException> &out);
 
+	// One world's visibility survey, kept between ticks with what it was taken
+	// against. Process-local; a host holds one per world it publishes.
+	struct ClientVisibilitySurvey {
+		// What `CollectClientVisibilityExceptions` last produced.
+		std::vector<ClientVisibilityException> Exceptions;
+		// How many full collections this survey has run, for hosts and tests.
+		uint64_t Collections = 0;
+
+		// The store state the exceptions describe. Equal on the next call means
+		// nothing the survey reads can have moved.
+		struct Key {
+			uint64_t Identity = 0;
+			uint64_t Layout = 0;
+			uint64_t Parents = 0;
+			uint64_t Classes = 0;
+			uint64_t Names = 0;
+			uint64_t Replicates = 0;
+			uint64_t Services = 0;
+			uint64_t ClassRevision = 0;
+			bool operator==(const Key &) const = default;
+		};
+		Key Taken;
+		bool Valid = false;
+	};
+
+	// Brings `survey` current, collecting again only when the tree could have
+	// changed what it says: a relocation, creation, removal or reparent (the
+	// layout), a parent, class, name, `ecs::Replicate` or service-scope write,
+	// or a class flag. A steady tick of property writes costs a few compares,
+	// however many instances a withheld subtree holds.
+	//
+	// @return Whether it collected on this call.
+	bool RefreshClientVisibility(ecs::Store &store, ClientVisibilitySurvey &survey);
+
 	// Which player's own subtree this instance is in, or a null entity.
 	//
 	// **The other half of the whitelist, and it is per client rather than per

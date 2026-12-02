@@ -58,7 +58,7 @@ namespace engine::assets {
 }
 
 namespace engine::scene {
-	struct ClientVisibilityException;
+	struct ClientVisibilitySurvey;
 	struct CollisionShapes;
 }
 
@@ -679,7 +679,7 @@ namespace server {
 
 		// Works out what every client can see, before any of them is served.
 		//
-		// Fills `VisibilityExceptions` - see that member for why the
+		// Refreshes `Visibility` - see that member for why the
 		// client-independent half of the interest predicate is hoisted out of
 		// the per-client loop.
 		//
@@ -1430,19 +1430,21 @@ namespace server {
 		// two hundred times for one answer. A capture put 41% of the tick in the
 		// interest walk.
 		//
-		// **Derived and thrown away inside one publish, which is what keeps it
-		// out of rule 2's way.** Nothing here is a second copy of a fact the ECS
-		// owns for longer than the call that reads it: `SurveyVisibility` fills
-		// it from the store immediately before `Publish` walks the same store,
-		// and nothing between the two mutates the world. It cannot drift,
-		// because it does not survive long enough to.
+		// **Derived, and checked against the store before every publish.**
+		// `SurveyVisibility` brings it current immediately before `Publish` walks
+		// the same store, and `scene::RefreshClientVisibility` collects again
+		// whenever anything it reads moved, so it cannot drift from the tree. A
+		// tick that only wrote property values reuses the last list rather than
+		// walking every instance, withheld subtrees included.
 		//
-		// The list is sorted by the complete entity id and is usually tiny: rows
-		// under a player, and rows inside `ServerScriptService` or
-		// `ServerStorage`. Everything absent from it is public. The batch callback
-		// merge-walks it with the authority's sorted candidates, so it does one
-		// player-slot lookup per client instead of one per candidate.
-		std::vector<engine::scene::ClientVisibilityException> VisibilityExceptions;
+		// The list is sorted by the complete entity id: rows under a player, and
+		// rows that are not shown at all. Everything absent from it is public.
+		// The batch callback merge-walks it with the authority's sorted
+		// candidates, so it does one player-slot lookup per client instead of
+		// one per candidate.
+		//
+		// Held by pointer so this header does not include `scene/Services.hpp`.
+		std::unique_ptr<engine::scene::ClientVisibilitySurvey> Visibility;
 
 		// The store `Listener::Publish` is walking, for as long as it is walking
 		// it. Null at every other moment.

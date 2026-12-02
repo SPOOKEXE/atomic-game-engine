@@ -1408,3 +1408,49 @@ TEST_CASE(
 	CHECK(engine::scene::ServiceOf(store, lighting) == NULL_ENTITY);
 	CHECK(engine::scene::ServiceOf(store, workspace) == other);
 }
+
+TEST_CASE(
+	"an authority-only subtree is hidden and costs the survey nothing while the tree is still",
+	"[scene][services]"
+) {
+	services_test::Ready();
+	const auto withheld = Classes::Register("ServicesTestAuthorityOnly", Classes::Find(Name("Instance")), {});
+	Classes::SetAuthorityOnly(withheld, true);
+
+	Store store("services.authority-only");
+	const Entity workspace = InstallServices(store);
+	const auto folder = Classes::Find(Name("Folder"));
+	const Entity host = store.CreateInstance(withheld, "Host");
+	REQUIRE(store.SetParent(host, workspace));
+	std::vector<Entity> held;
+	for (int index = 0; index < 64; index++) {
+		const Entity child = store.CreateInstance(folder, "Held");
+		REQUIRE(store.SetParent(child, host));
+		held.push_back(child);
+	}
+	const Entity part = store.CreateInstance(Classes::Find(Name("Part")), "Moving");
+	REQUIRE(store.SetParent(part, workspace));
+
+	engine::scene::ClientVisibilitySurvey survey;
+	CHECK(engine::scene::RefreshClientVisibility(store, survey));
+	CHECK(services_test::VisibilityException(survey.Exceptions, host) != nullptr);
+	for (const Entity child : held)
+		CHECK(services_test::VisibilityException(survey.Exceptions, child) != nullptr);
+	CHECK(services_test::VisibilityException(survey.Exceptions, part) == nullptr);
+
+	// Property writes leave the tree as it was, so the last list stands.
+	for (int tick = 0; tick < 8; tick++) {
+		auto moved = *store.Get<engine::scene::Transform>(part);
+		moved.Frame.Position.Y += 1.0f;
+		store.Set(part, moved);
+		CHECK_FALSE(engine::scene::RefreshClientVisibility(store, survey));
+	}
+	CHECK(survey.Collections == 1);
+
+	// A reparent out of the withheld subtree is seen on the next refresh.
+	REQUIRE(store.SetParent(held.front(), workspace));
+	CHECK(engine::scene::RefreshClientVisibility(store, survey));
+	CHECK(services_test::VisibilityException(survey.Exceptions, held.front()) == nullptr);
+	CHECK(services_test::VisibilityException(survey.Exceptions, held.back()) != nullptr);
+	CHECK(survey.Collections == 2);
+}

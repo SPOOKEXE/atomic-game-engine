@@ -7,6 +7,7 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/EnumTable.hpp>
+#include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
@@ -1538,6 +1539,45 @@ namespace engine::scene {
 		std::sort(out.begin(), out.end(), [](const auto &left, const auto &right) {
 			return left.EntityId < right.EntityId;
 		});
+	}
+
+	namespace {
+		ClientVisibilitySurvey::Key SurveyKey(const Store &store, bool &escaped) {
+			const ecs::ComponentId watched[] = {
+				ecs::Components::Of<ecs::Hierarchy>(),
+				ecs::Components::Of<ecs::InstanceClass>(),
+				ecs::Components::Of<ecs::InstanceName>(),
+				ecs::Components::Of<ecs::Replicate>(),
+				ecs::Components::Of<ServiceComponent>(),
+			};
+			escaped = false;
+			for (const ecs::ComponentId id : watched)
+				escaped = escaped || store.ComponentMutationEscaped(id);
+			return {
+				.Identity = store.Identity(),
+				.Layout = store.LayoutRevision(),
+				.Parents = store.ComponentMutationVersion(watched[0]),
+				.Classes = store.ComponentMutationVersion(watched[1]),
+				.Names = store.ComponentMutationVersion(watched[2]),
+				.Replicates = store.ComponentMutationVersion(watched[3]),
+				.Services = store.ComponentMutationVersion(watched[4]),
+				.ClassRevision = Classes::Revision(),
+			};
+		}
+	}
+
+	bool RefreshClientVisibility(Store &store, ClientVisibilitySurvey &survey) {
+		bool escaped = false;
+		const ClientVisibilitySurvey::Key before = SurveyKey(store, escaped);
+		if (!escaped && survey.Valid && survey.Taken == before) return false;
+
+		CollectClientVisibilityExceptions(store, survey.Exceptions);
+		survey.Collections++;
+		// Taken after the collection, because `SyncReplicate` inside it moves
+		// the layout and the `Replicate` rows itself.
+		survey.Taken = SurveyKey(store, escaped);
+		survey.Valid = !escaped;
+		return true;
 	}
 
 	bool InPlayerGui(const Store &store, Entity instance, Entity player) {

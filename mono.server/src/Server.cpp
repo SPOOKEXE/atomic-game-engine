@@ -2435,19 +2435,19 @@ namespace server {
 					? occupant->second.Instance
 					: engine::ecs::NULL_ENTITY;
 
+			static const std::vector<engine::scene::ClientVisibilityException> none;
+			const auto &exceptions = Visibility ? Visibility->Exceptions : none;
 			size_t exception = 0;
 			for (size_t index = 0; index < candidates.size(); index++) {
 				const uint64_t entityId = candidates[index].Id;
-				while (exception < VisibilityExceptions.size() &&
-					   VisibilityExceptions[exception].EntityId < entityId) {
+				while (exception < exceptions.size() && exceptions[exception].EntityId < entityId) {
 					exception++;
 				}
 
 				uint8_t visible = 1;
-				if (exception < VisibilityExceptions.size() &&
-					VisibilityExceptions[exception].EntityId == entityId) {
+				if (exception < exceptions.size() && exceptions[exception].EntityId == entityId) {
 					using engine::scene::ClientVisibilityExceptionKind;
-					const auto &entry = VisibilityExceptions[exception];
+					const auto &entry = exceptions[exception];
 					switch (entry.Kind) {
 					case ClientVisibilityExceptionKind::Hidden:
 						visible = 0;
@@ -2552,11 +2552,12 @@ namespace server {
 	void Server::SurveyVisibility(engine::ecs::Store &store) {
 		ENGINE_PROFILE_CAT("Server::SurveyVisibility", engine::core::ProfileCategory::Network);
 
-		VisibilityExceptions.clear();
+		if (!Visibility) Visibility = std::make_unique<engine::scene::ClientVisibilitySurvey>();
 		if (Settings.GamePath.empty()) {
+			*Visibility = {};
 			return;
 		}
-		engine::scene::CollectClientVisibilityExceptions(store, VisibilityExceptions);
+		(void)engine::scene::RefreshClientVisibility(store, *Visibility);
 	}
 
 	bool Server::PositionOf(engine::ecs::Entity entity, engine::core::Vector3 &out) const {
