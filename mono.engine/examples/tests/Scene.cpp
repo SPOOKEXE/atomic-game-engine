@@ -3422,29 +3422,19 @@ TEST_CASE("the recursive mirror demo moves through a bounded history corridor", 
 	CHECK(engine::scene::SurfaceLimitOf(store) == 2);
 }
 
-// The mirror ball, and the two things about it that are arithmetic rather than
-// authoring.
+// The mirror ball is a closed geodesic shell of triangle mirrors over a disco floor.
 //
-// **The facets are placed by a formula and nothing else in the repository would
-// notice it going wrong.** A tile whose front face points *inward* reflects the
-// inside of the ball, which the renderer draws perfectly and which looks exactly
-// like a tile that is not reflecting at all - so the sign of `CFrame.lookAt`'s
-// look direction is a one-character mistake with no visible symptom and no test
-// but this one. `Mirrors-1-world.luau`'s case pins the same property for four
-// unrotated walls, where a face is an axis; here every facet is rotated
-// differently and the answer has to come out of the geometry.
+// Every facet's outer triangle has its corners on one sphere and shares each
+// edge with exactly one neighbour, so the shell has no gaps and no overlaps.
+// Every pane faces away from the centre: a pane facing inward reflects the
+// ball's inside, which looks exactly like a pane that reflects nothing.
 //
-// **And the stated bounce depth is a guard rather than a preference.** A ball is
-// the worst shape the automatic rule has: every pane can see most of the others,
-// so it says "deeper" at every level and climbs to `render::MAX_SURFACE_DEPTH`,
-// where the passes go as `panes x (panes - 1) ^ (levels - 1)` - 3,600 of them at
-// sixteen panes. A change that dropped the `workspace.SurfaceBounces = 1` line
-// would turn this scene from slow into a hang.
+// The bounce depth is pinned at one. Every pane of a ball can see most of the
+// others, so the automatic depth would climb every level and the passes would
+// multiply.
 TEST_CASE(
-	"the mirror ball mirrors every facet, faces them out and has no holes", "[examples][scene][mirrors]"
+	"the mirror ball is a closed sphere of outward triangle mirrors", "[examples][scene][mirrors]"
 ) {
-	// Every facet is eligible to resolve. The surrounding room must remain
-	// reflected when rotation reveals panes that began behind the ball.
 	const StagedAssets assets;
 
 	Store store("mirrorball");
@@ -3455,87 +3445,140 @@ TEST_CASE(
 	INFO(error);
 	REQUIRE(loaded);
 
-	// Two subdivisions of an icosahedron is three hundred and twenty faces, and
-	// the count is checked rather than assumed because the midpoint cache is
-	// what makes it that - without the sharing every face would still be split
-	// into four and the vertex count would be wrong while this number stayed
-	// right.
-	size_t facets = 0;
-	float tiled = 0.0f;
-	store.Each<const engine::scene::Transform, const engine::scene::Bounds>(
-		[&](Entity part, const engine::scene::Transform &, const engine::scene::Bounds &bounds) {
+	// Studs. The vertices pass through single-precision mesh positions and part
+	// frames, so this allows a few rounding steps at a radius of about twenty.
+	constexpr float EPSILON = 1.0e-4f;
+
+	std::vector<std::pair<Name, const engine::scene::EditableMesh *>> meshes;
+	store.Each<const engine::scene::EditableMesh>([&](Entity entity, const engine::scene::EditableMesh &mesh) {
+		meshes.emplace_back(engine::scene::EditableMeshContentName(store, entity), &mesh);
+	});
+
+	// Each facet's outer triangle in world space: the mesh corners on the box's
+	// front (-Z) face, which is the face the surface camera reflects through.
+	struct Facet {
+		Entity Part = engine::ecs::NULL_ENTITY;
+		std::array<engine::core::Vector3, 3> Corners;
+	};
+	std::vector<Facet> facets;
+	store.Each<const engine::scene::Transform, const engine::scene::Bounds, const Visual>(
+		[&](Entity part,
+			const engine::scene::Transform &transform,
+			const engine::scene::Bounds &bounds,
+			const Visual &visual) {
 			if (store.InstanceNameOf(part).Text().rfind("Facet_", 0) != 0) {
 				return;
 			}
-			facets++;
+			const auto found = std::find_if(meshes.begin(), meshes.end(), [&](const auto &entry) {
+				return entry.first == visual.Mesh;
+			});
+			REQUIRE(found != meshes.end());
+			const auto &positions = found->second->Positions;
+			REQUIRE(!positions.empty());
 
-			// The face of the tile that reflects, which is the one a mirror is
-			// projected onto. The third axis is the plate's thickness.
-			tiled += bounds.HalfExtent.X * 2.0f * bounds.HalfExtent.Y * 2.0f;
+			// The mesh is centred on its own box and the part is that box, so
+			// the renderer draws it at scale one.
+			engine::core::Vector3 least = positions.front();
+			engine::core::Vector3 most = positions.front();
+			for (const auto &at : positions) {
+				least = least.Min(at);
+				most = most.Max(at);
+			}
+			CHECK(((least + most) * 0.5f).Magnitude() < EPSILON);
+			CHECK(((most - least) * 0.5f - bounds.HalfExtent).Magnitude() < EPSILON);
+
+			Facet facet;
+			facet.Part = part;
+			size_t corners = 0;
+			for (const auto &at : positions) {
+				if (at.Z - least.Z > EPSILON) {
+					continue;
+				}
+				const auto world = transform.Frame.PointToWorldSpace(at);
+				const bool seen = std::any_of(
+					facet.Corners.begin(), facet.Corners.begin() + corners, [&](const auto &corner) {
+						return (corner - world).Magnitude() < EPSILON;
+					}
+				);
+				if (!seen) {
+					REQUIRE(corners < 3);
+					facet.Corners[corners++] = world;
+				}
+			}
+			REQUIRE(corners == 3);
+			facets.push_back(facet);
 		}
 	);
-	CHECK(facets == 320);
 
-	// The authored budget and renderer slots both cover all facets.
+	// Two subdivisions of an icosahedron.
+	REQUIRE(facets.size() == 320);
+
+	// The centre by symmetry, then every corner at one radius from it.
+	engine::core::Vector3 centre;
+	for (const Facet &facet : facets)
+		for (const auto &corner : facet.Corners)
+			centre = centre + corner * (1.0f / float(facets.size() * 3));
+	const float radius = (facets.front().Corners[0] - centre).Magnitude();
+	CHECK(radius > 1.0f);
+	float worst = 0.0f;
+	for (const Facet &facet : facets)
+		for (const auto &corner : facet.Corners)
+			worst = std::max(worst, std::abs((corner - centre).Magnitude() - radius));
+	INFO("radius " << radius << ", worst corner off the sphere by " << worst);
+	CHECK(worst < EPSILON);
+
+	// Closed: every edge belongs to exactly two facets, and the shell is a
+	// sphere by Euler's formula, 162 - 480 + 320 = 2.
+	std::vector<engine::core::Vector3> distinct;
+	for (const Facet &facet : facets)
+		for (const auto &corner : facet.Corners)
+			if (std::none_of(distinct.begin(), distinct.end(), [&](const auto &at) {
+					return (at - corner).Magnitude() < EPSILON;
+				}))
+				distinct.push_back(corner);
+	CHECK(distinct.size() == 162);
+	size_t unmatched = 0;
+	for (size_t index = 0; index < facets.size(); ++index) {
+		for (size_t edge = 0; edge < 3; ++edge) {
+			const auto &from = facets[index].Corners[edge];
+			const auto &to = facets[index].Corners[(edge + 1) % 3];
+			size_t sharing = 0;
+			for (size_t other = 0; other < facets.size(); ++other) {
+				if (other == index) {
+					continue;
+				}
+				for (size_t side = 0; side < 3; ++side) {
+					const auto &a = facets[other].Corners[side];
+					const auto &b = facets[other].Corners[(side + 1) % 3];
+					if (((a - from).Magnitude() < EPSILON && (b - to).Magnitude() < EPSILON) ||
+						((a - to).Magnitude() < EPSILON && (b - from).Magnitude() < EPSILON)) {
+						++sharing;
+					}
+				}
+			}
+			unmatched += sharing == 1 ? 0 : 1;
+		}
+	}
+	CHECK(unmatched == 0);
+
+	// Every facet mirrors, through a pane on its own triangle's plane that faces out.
 	static thread_local std::vector<engine::scene::SurfacePane> panes;
-	REQUIRE(engine::scene::GatherSurfacePanes(store, panes) == facets);
-	CHECK(engine::scene::SurfaceLimitOf(store) == static_cast<int32_t>(facets));
+	REQUIRE(engine::scene::GatherSurfacePanes(store, panes) == facets.size());
+	CHECK(engine::scene::SurfaceLimitOf(store) == static_cast<int32_t>(facets.size()));
 	std::vector<engine::scene::SurfaceSlot> slots;
-	REQUIRE(engine::scene::GatherSurfaceSlots(store, slots) == facets);
+	REQUIRE(engine::scene::GatherSurfaceSlots(store, slots) == facets.size());
 	for (const auto &slot : slots)
 		CHECK(slot.Index >= 0);
 	for (const engine::scene::SurfacePane &pane : panes) {
 		REQUIRE(store.Get<engine::scene::SurfaceCamera>(pane.Camera) != nullptr);
 		CHECK(store.Get<engine::scene::SurfaceCamera>(pane.Camera)->FPS == Approx(60.0f));
-	}
-
-	// **And the tiles more than cover the ball, which is what closes the holes.**
-	// A rectangle circumscribing a triangle is twice the triangle's area, so a
-	// ball whose every facet is covered costs about twice its own surface in
-	// tile; the old squares came to four fifths of it, which is a shell that
-	// cannot close however the tiles are turned. The ratio separates the two
-	// arrangements without this test re-deriving the ico-sphere and disagreeing
-	// with the scene about what it built - the ball's own surface is measured
-	// from the core mesh the scene made, which is that ico-sphere scaled down a
-	// few per cent to sit under the plates.
-	float cored = 0.0f;
-	size_t meshes = 0;
-	const Entity sharedAssets =
-		engine::scene::ServiceOf(store, engine::ecs::Classes::Find(Name("ReplicatedStorage")));
-	REQUIRE(sharedAssets != engine::ecs::NULL_ENTITY);
-	store.Each<const engine::scene::EditableMesh>([&](Entity entity,
-													  const engine::scene::EditableMesh &mesh) {
-		CHECK(store.ParentOf(entity) == sharedAssets);
-		meshes++;
-		for (size_t at = 0; at + 2 < mesh.Indices.size(); at += 3) {
-			const engine::core::Vector3 &a = mesh.Positions[mesh.Indices[at]];
-			const engine::core::Vector3 &b = mesh.Positions[mesh.Indices[at + 1]];
-			const engine::core::Vector3 &c = mesh.Positions[mesh.Indices[at + 2]];
-			cored += (b - a).Cross(c - a).Magnitude() * 0.5f;
-		}
-	});
-
-	REQUIRE(meshes == 1);
-	REQUIRE(cored > 0.0f);
-
-	INFO(tiled << " of tile over " << cored << " of ball");
-	CHECK(tiled / cored > 1.8f);
-
-	// The ball's middle, taken from the core rather than from a literal - the
-	// scene's `RADIUS` and `HEIGHT` are free to change without this following
-	// them.
-	const Entity core = InScene(store, "Core");
-	REQUIRE(core != engine::ecs::NULL_ENTITY);
-	const auto *hub = store.Get<engine::scene::Transform>(core);
-	REQUIRE(hub != nullptr);
-
-	for (const engine::scene::SurfacePane &pane : panes) {
-		// Every pane on the sphere, facing away from its middle. The radius is
-		// not checked against a number for the same reason the centre is not;
-		// what matters is that the normal and the outward direction agree.
-		const engine::core::Vector3 outward = pane.Centre - hub->Frame.Position;
-		CHECK(outward.Magnitude() > 0.0f);
-		CHECK(outward.Dot(pane.Normal) > 0.0f);
+		const auto facet = std::find_if(facets.begin(), facets.end(), [&](const Facet &candidate) {
+			return candidate.Part == pane.Part;
+		});
+		REQUIRE(facet != facets.end());
+		CHECK((pane.Centre - centre).Dot(pane.Normal) > 0.0f);
+		for (const auto &corner : facet->Corners)
+			CHECK(std::abs((corner - pane.Centre).Dot(pane.Normal)) < EPSILON);
 		const auto eye = pane.Centre + pane.Normal * 8.0f;
 		const auto reflection = engine::scene::ReflectCamera(pane, engine::core::CFrame{eye}, {});
 		CHECK(reflection.Renders);
@@ -3543,6 +3586,19 @@ TEST_CASE(
 	}
 
 	CHECK(engine::scene::SurfaceBouncesOf(store) == 1);
+
+	// The disco floor is 1x1-stud tiles, few enough for a stress scene to keep.
+	size_t tiles = 0;
+	store.Each<const engine::scene::Bounds>([&](Entity part, const engine::scene::Bounds &bounds) {
+		if (store.InstanceNameOf(part).Text() != "DiscoTile") {
+			return;
+		}
+		++tiles;
+		CHECK(bounds.HalfExtent.X == Approx(0.5f));
+		CHECK(bounds.HalfExtent.Z == Approx(0.5f));
+	});
+	CHECK(tiles > 1000);
+	CHECK(tiles < 2000);
 }
 
 // What the studio's `World -> New Scene from Example` menu is built from.
