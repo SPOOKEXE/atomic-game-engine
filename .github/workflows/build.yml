@@ -52,7 +52,7 @@ jobs:
       prerelease: ${{ steps.pick.outputs.prerelease }}
       matrix: ${{ steps.pick.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - id: pick
         run: |
@@ -143,7 +143,7 @@ jobs:
       matrix: ${{ fromJSON(needs.version.outputs.matrix) }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           submodules: recursive
           fetch-depth: 1
@@ -154,7 +154,7 @@ jobs:
       # safely restore the same dependency shape only within its own cache.
       - name: Restore shaderc dependencies
         id: shaderc-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: |
             mono.vendor/shaderc/third_party/abseil_cpp
@@ -189,7 +189,7 @@ jobs:
       # must not make the next run fetch the exact same pinned source again.
       - name: Save shaderc dependencies
         if: steps.shaderc-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: |
             mono.vendor/shaderc/third_party/abseil_cpp
@@ -249,7 +249,7 @@ jobs:
       # runner image.
       - name: Restore the TypeScript transpiler
         id: typescript-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: node_modules
           key: typescript-${{ runner.os }}-${{ hashFiles('package.json') }}
@@ -261,7 +261,7 @@ jobs:
 
       - name: Save the TypeScript transpiler
         if: steps.typescript-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: node_modules
           key: typescript-${{ runner.os }}-${{ hashFiles('package.json') }}
@@ -316,7 +316,7 @@ jobs:
       # both would be two builds evicting each other's entries all day and
       # reporting a hit rate that never recovers.
       - name: Restore the compiler cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: |
             ${{ runner.temp }}/ccache
@@ -413,7 +413,7 @@ jobs:
 
       - name: Restore AccessKit Cargo cache
         id: accesskit-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: |
             .cache/build/${{ matrix.preset }}/vendor/accesskit-c
@@ -451,7 +451,7 @@ jobs:
 
       - name: Save AccessKit Cargo cache
         if: success() && steps.accesskit-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: |
             .cache/build/${{ matrix.preset }}/vendor/accesskit-c
@@ -515,7 +515,7 @@ jobs:
       - name: Save the compiler cache
         if: always()
         continue-on-error: true
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: |
             ${{ runner.temp }}/ccache
@@ -542,7 +542,7 @@ jobs:
       - name: Upload raw build-profile logs
         if: always()
         continue-on-error: true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: build-profile-${{ matrix.platform }}-${{ matrix.flavour }}
           path: |
@@ -595,7 +595,7 @@ jobs:
             dist \
             "${{ matrix.flavour == 'dev' && 'dev' || '' }}"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: dist-${{ matrix.platform }}-${{ matrix.flavour }}
           path: dist/
@@ -608,12 +608,12 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # Whatever the platforms managed to produce. `build` is allowed to fail on
       # Windows and macOS, so this runs on their partial results rather than
       # waiting for a green that a two-platform-unproven engine cannot give yet.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           path: dist
           pattern: dist-*
