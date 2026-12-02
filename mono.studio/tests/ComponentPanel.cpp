@@ -12,6 +12,7 @@
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/LevelOfDetail.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Tagging.hpp>
@@ -21,6 +22,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstring>
@@ -557,6 +559,90 @@ TEST_CASE("component rows show attached storage and render effects default to No
 	const std::string defaultEffect = drawLog(part, {}, true);
 	CHECK(defaultEffect.find("ComputeEffectNode") != std::string::npos);
 	CHECK(defaultEffect.find("None") != std::string::npos);
+}
+
+TEST_CASE("the Components panel can attach and edit LOD storage", "[studio][components][lod]") {
+	Context context;
+	Jobs jobs;
+	studio::Editor editor;
+	editor.Universe = std::make_unique<Universe>();
+	editor.Commands = std::make_unique<studio::CommandLog>(*editor.Universe);
+	engine::scene::RegisterSceneClasses();
+	WorldSettings settings;
+	settings.Name = Name("LodComponentRows");
+	const WorldId world = editor.Universe->Create(settings);
+	Entity meshPart;
+	Entity model;
+	editor.Universe->Enter(world, [&](Store &store) {
+		meshPart = store.CreateInstance(engine::ecs::Classes::Find(Name("MeshPart")), "Ball");
+		model = store.CreateInstance(engine::ecs::Classes::Find(Name("Model")), "Balls");
+	});
+	editor.SelectionWorld = world;
+	editor.ShowComponents = true;
+	editor.ShowProperties = true;
+
+	const auto drawLog = [&](Entity selected, bool properties = false) {
+		editor.Selection = {selected};
+		ImGui::NewFrame();
+		ImGui::LogToBuffer();
+		ImGui::SetNextWindowPos(ImVec2(20, 20), ImGuiCond_Always);
+		ImGui::SetNextWindowSize(ImVec2(600, 500), ImGuiCond_Always);
+		if (properties) {
+			studio::ComponentPanelProbe::Properties(editor, "AutoLod");
+		} else {
+			studio::ComponentPanelProbe::Draw(editor);
+		}
+		const std::string log = GImGui->LogBuffer.c_str();
+		ImGui::LogFinish();
+		ImGui::Render();
+		return log;
+	};
+
+	// The properties panel lists class properties whether or not their storage
+	// exists, while the Components panel lists attached storage. A fresh MeshPart
+	// holds no LOD row, which is why its LOD options were missing here.
+	CHECK(drawLog(meshPart, true).find("AutoLodStrategy") != std::string::npos);
+	const std::string fresh = drawLog(meshPart);
+	CHECK(fresh.find("LODAuto") == std::string::npos);
+	CHECK(fresh.find("Add component") != std::string::npos);
+
+	const ComponentId automatic = Components::Of<engine::scene::LODAuto>();
+	const ComponentId custom = Components::Of<engine::scene::LODCustom>();
+	const ComponentId hider = Components::Of<engine::scene::LODHider>();
+	editor.Universe->Enter(world, [&](Store &store) {
+		const auto offeredPart = studio::AttachableComponents(store, meshPart);
+		const auto offeredModel = studio::AttachableComponents(store, model);
+		const auto offers = [](const std::vector<ComponentId> &list, ComponentId component) {
+			return std::find(list.begin(), list.end(), component) != list.end();
+		};
+		CHECK(offers(offeredPart, automatic));
+		CHECK(offers(offeredPart, custom));
+		CHECK(offers(offeredPart, hider));
+		CHECK(offers(offeredModel, automatic));
+		CHECK(offers(offeredModel, hider));
+		CHECK_FALSE(offers(offeredModel, custom));
+		REQUIRE(
+			studio::AttachComponent(store, world, std::span(&model, 1), automatic, editor.Commands.get())
+		);
+		CHECK(store.Get<engine::scene::LODAuto>(model) != nullptr);
+	});
+
+	const std::string attached = drawLog(model);
+	CHECK(attached.find("LODAuto") != std::string::npos);
+	CHECK(attached.find("AutoLodStrategy") != std::string::npos);
+	CHECK(attached.find("AutoLodEnabled") != std::string::npos);
+
+	const auto holds = [&] {
+		bool result = false;
+		editor.Universe->Enter(world, [&](Store &store) {
+			result = store.Get<engine::scene::LODAuto>(model) != nullptr;
+		});
+		return result;
+	};
+	REQUIRE(editor.Commands->Undo());
+	CHECK_FALSE(holds());
+	REQUIRE(editor.Commands->Redo());
+	CHECK(holds());
 }
 
 TEST_CASE("component and property effect pickers save only matching graph nodes", "[studio][components]") {

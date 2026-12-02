@@ -65,11 +65,19 @@ namespace studio {
 			return nullptr;
 		}
 
+		// Writes recorded component bytes back. Empty bytes mean the instance did not
+		// hold the component, so applying them removes it; bytes for an absent
+		// component attach it, which is how an added component is redone.
 		bool ApplyComponent(
 			Store &store, Entity instance, engine::core::Name name, std::span<const std::byte> bytes
 		) {
 			const engine::ecs::ComponentId id = engine::ecs::Components::Find(name);
-			if (!id.IsValid() || !store.HasComponent(instance, id)) return false;
+			if (!id.IsValid()) return false;
+			if (bytes.empty()) {
+				if (!store.HasComponent(instance, id)) return false;
+				store.RemoveComponent(instance, id);
+				return true;
+			}
 			const engine::ecs::TypeDescriptor &type = engine::ecs::Components::Describe(id);
 			if (!type.Serialisable || type.Size == 0 || type.DefaultConstruct == nullptr ||
 				type.Destruct == nullptr || type.Read == nullptr)

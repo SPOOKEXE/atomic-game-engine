@@ -577,7 +577,8 @@ namespace studio {
 
 		// Records one complete serializable component replacement. The caller
 		// supplies registered before and after bytes, so the command never holds
-		// a mutable component pointer past the entered world.
+		// a mutable component pointer past the entered world. Empty `before`
+		// bytes record an attach: undo removes the component and redo adds it.
 		void RecordComponent(
 			engine::world::WorldId world,
 			engine::ecs::Entity instance,

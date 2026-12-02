@@ -1871,6 +1871,7 @@ namespace studio {
 			PropertyValue Value;
 		};
 		std::optional<PropertyEdit> propertyEdit;
+		std::optional<ComponentId> attachComponent;
 		const bool authoritative = AuthorityOf(SelectionWorld) == EditAuthority::Authoritative;
 		const engine::world::WorldSettings worldSettings = Universe->SettingsOf(SelectionWorld);
 		const RenderEffectChoices effectChoices =
@@ -2163,9 +2164,40 @@ namespace studio {
 				}
 				ImGui::PopID();
 			}
+
+			// The headers above show attached storage only. Storage this instance's
+			// structural properties can attach, such as `LODAuto` on a fresh
+			// `MeshPart` or a `Model`, is offered here so it can be added and then
+			// edited in place like any other component.
+			const std::vector<ComponentId> attachable = AttachableComponents(store, instance);
+			if (!attachable.empty()) {
+				ImGui::SetNextItemWidth(-1.0f);
+				if (ImGui::BeginCombo("##attach-component", "Add component")) {
+					for (const ComponentId component : attachable) {
+						if (ImGui::Selectable(Label(Components::Describe(component).Name))) {
+							attachComponent = component;
+						}
+					}
+					ImGui::EndCombo();
+				}
+			}
 		});
 
 		bool modified = false;
+		if (attachComponent) {
+			std::optional<CommandLog::Batch> batch;
+			if (Commands != nullptr) batch.emplace(*Commands, authoritative);
+			Universe->Enter(SelectionWorld, [&](Store &store) {
+				modified |= AttachComponent(
+					store,
+					SelectionWorld,
+					Selection,
+					*attachComponent,
+					authoritative ? Commands.get() : nullptr
+				);
+			});
+			if (batch) batch->Finish();
+		}
 		if (propertyEdit) {
 			std::optional<CommandLog::Batch> batch;
 			if (Commands != nullptr) batch.emplace(*Commands, authoritative);
