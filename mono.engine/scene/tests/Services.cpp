@@ -477,6 +477,103 @@ TEST_CASE("Replicates false keeps an instance and its subtree on the server", "[
 	CHECK(engine::scene::VisibleToClients(store, inner));
 }
 
+// `ReplicateDescendants` false shows the instance and hides everything under
+// it, through the same row presence `Replicates` and the services use, so the
+// host's interest predicate and its cache see a toggle as a subtree moving.
+TEST_CASE("ReplicateDescendants false keeps a subtree on the server", "[scene][services]") {
+	services_test::Ready();
+
+	Store store("services.replicate-descendants");
+	const Entity workspace = InstallServices(store);
+	const Entity serverStorage = store.FindFirstRoot("ServerStorage");
+	engine::scene::ClientVisibilityCache::Observe(store);
+	const auto folder = Classes::Find(Name("Folder"));
+	const Entity gate = store.CreateInstance(folder, "Gate");
+	const Entity inner = store.CreateInstance(folder, "Inner");
+	const Entity deep = store.CreateInstance(folder, "Deep");
+	const Entity loose = store.CreateInstance(folder, "Loose");
+	REQUIRE(store.SetParent(gate, workspace));
+	REQUIRE(store.SetParent(inner, gate));
+	REQUIRE(store.SetParent(deep, inner));
+	REQUIRE(store.SetParent(loose, workspace));
+
+	const engine::ecs::PropertyDescriptor *descendants = nullptr;
+	for (const auto &property : Classes::Describe(store.ClassOf(gate)).Properties)
+		if (property.Name == Name("ReplicateDescendants")) descendants = &property;
+	REQUIRE(descendants != nullptr);
+	const auto write = [&](Entity instance, bool wanted) {
+		REQUIRE(descendants->Set(store, instance, &wanted));
+		bool read = !wanted;
+		REQUIRE(descendants->Get(store, instance, &read));
+		CHECK(read == wanted);
+	};
+
+	// Every answer below is checked three ways: the single-instance rule, the
+	// batch (which `SelectWithScalarParity` holds to the first) and the cache.
+	const std::array instances{gate, inner, deep, loose};
+	engine::scene::ClientVisibilityCache cache;
+	const auto shown = [&](std::array<uint8_t, 4> expected) {
+		const auto batch = services_test::SelectWithScalarParity(store, NULL_ENTITY, instances);
+		std::array<uint8_t, 4> cached{};
+		cache.Select(store, NULL_ENTITY, instances, cached);
+		for (size_t index = 0; index < instances.size(); index++) {
+			INFO("instance " << index);
+			CHECK(batch[index] == expected[index]);
+			CHECK(cached[index] == expected[index]);
+		}
+	};
+	shown({1, 1, 1, 1});
+
+	// Off: the instance stays, its whole subtree goes.
+	write(gate, false);
+	shown({1, 0, 0, 1});
+	CHECK_FALSE(store.Has<engine::ecs::Replicate>(inner));
+	CHECK_FALSE(store.Has<engine::ecs::Replicate>(deep));
+	std::vector<engine::scene::ClientVisibilityException> rows;
+	engine::scene::CollectClientVisibilityExceptions(store, rows);
+	CHECK(services_test::VisibilityException(rows, gate) == nullptr);
+	CHECK(services_test::VisibilityException(rows, inner) != nullptr);
+	CHECK(services_test::VisibilityException(rows, deep) != nullptr);
+
+	// The nearest withholding ancestor wins: a descendant's own defaults, or
+	// its own switch, cannot put its subtree back.
+	write(inner, true);
+	shown({1, 0, 0, 1});
+	write(inner, false);
+	shown({1, 0, 0, 1});
+	write(inner, true);
+
+	// Reparenting into a withheld subtree hides; out of it shows again.
+	REQUIRE(store.SetParent(loose, gate));
+	shown({1, 0, 0, 0});
+	REQUIRE(store.SetParent(deep, workspace));
+	shown({1, 0, 1, 0});
+	REQUIRE(store.SetParent(deep, inner));
+	REQUIRE(store.SetParent(loose, workspace));
+	shown({1, 0, 0, 1});
+
+	// The author's answer survives a trip through somewhere that does not
+	// replicate, so moving the instance back does not publish its subtree.
+	REQUIRE(store.SetParent(gate, serverStorage));
+	shown({0, 0, 0, 1});
+	REQUIRE(store.SetParent(gate, workspace));
+	shown({1, 0, 0, 1});
+
+	// `Replicates` false on the instance still hides the instance too.
+	bool replicates = false;
+	for (const auto &property : Classes::Describe(store.ClassOf(gate)).Properties)
+		if (property.Name == Name("Replicates")) REQUIRE(property.Set(store, gate, &replicates));
+	shown({0, 0, 0, 1});
+	replicates = true;
+	for (const auto &property : Classes::Describe(store.ClassOf(gate)).Properties)
+		if (property.Name == Name("Replicates")) REQUIRE(property.Set(store, gate, &replicates));
+
+	// On again: the subtree is shown.
+	write(gate, true);
+	shown({1, 1, 1, 1});
+	CHECK(engine::scene::SyncReplicate(store) == 0);
+}
+
 TEST_CASE("an orphan is not replicated outside a service", "[scene][services]") {
 	// **The safe answer is the permissive one here, which is worth stating
 	// because it reads backwards.** An instance a script has created and not yet

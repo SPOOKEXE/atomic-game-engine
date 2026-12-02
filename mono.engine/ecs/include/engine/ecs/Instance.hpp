@@ -179,11 +179,29 @@ namespace engine::ecs {
 	// switch, `Instance.Replicates` to a script and the properties panel, and
 	// false withholds the instance and everything under it. A false value is
 	// kept when the instance moves somewhere that does not replicate, so moving
-	// it back does not silently publish it again.
+	// it back does not silently publish it again. `WithholdDescendants` is the
+	// author's other switch, for the subtree alone.
 	//
 	// Saved with the place and carried by Team Create; never sent to clients,
 	// which have no use for it.
 	struct Replicate {
 		bool Replicates = true;
 	};
+
+	// Present on an instance whose author set `ReplicateDescendants` to false:
+	// the instance itself still replicates, and nothing under it does.
+	//
+	// **A tag beside `Replicate` rather than a second bool inside it.** A
+	// `Replicate` row's presence is the location and `scene::SyncReplicate`
+	// removes it outside a client-visible service, so a bool there would be
+	// lost on a trip through `ServerStorage` and moving the instance back would
+	// publish its subtree. This tag is the author's alone and nothing but the
+	// property moves it, and it costs nothing on the instances without it.
+	//
+	// `SyncReplicate` reads it in its top-down walk, so every descendant loses
+	// its `Replicate` row and replication sees the subtree exactly as it sees
+	// `ServerStorage`: a client that held it is sent a forget, and a client
+	// that joins later is never shown it. The nearest withholding ancestor
+	// wins; a descendant cannot put its own subtree back.
+	struct WithholdDescendants {};
 }

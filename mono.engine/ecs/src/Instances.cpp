@@ -303,6 +303,7 @@ namespace engine::ecs {
 		Components::Register<DirtyBits>("ecs.DirtyBits");
 		Components::Register<NotArchivable>("ecs.NotArchivable");
 		Components::Register<Replicate>("ecs.Replicate");
+		Components::Register<WithholdDescendants>("ecs.WithholdDescendants");
 		Components::Register<WorldTime>("ecs.WorldTime");
 
 		// **The attribute table, registered here rather than by its own entry
@@ -586,6 +587,32 @@ namespace engine::ecs {
 			return true;
 		};
 		Classes::Computed(instance, replicates);
+
+		// Whether the author lets this instance's descendants reach clients.
+		// False is the `WithholdDescendants` tag; the instance itself still
+		// follows `Replicates`. Applied by `scene::SyncReplicate`.
+		PropertyDescriptor descendants;
+		descendants.Name = core::Name("ReplicateDescendants");
+		descendants.PropertiesTag = core::Name("Behavior");
+		descendants.Type = PropertyType::Bool;
+		descendants.Size = sizeof(bool);
+		descendants.Kind = PropertyKind::Computed;
+		descendants.Reads = &ComponentSet::Intern({Components::Of<WithholdDescendants>()});
+		descendants.Writes = descendants.Reads;
+		descendants.Get = [](const Store &store, Entity subject, void *out) -> bool {
+			*static_cast<bool *>(out) = !store.Has<WithholdDescendants>(subject);
+			return true;
+		};
+		descendants.Set = [](Store &store, Entity subject, const void *value) -> bool {
+			const bool wanted = *static_cast<const bool *>(value);
+			if (wanted == !store.Has<WithholdDescendants>(subject)) return true;
+			if (wanted)
+				store.Remove<WithholdDescendants>(subject);
+			else
+				store.Set(subject, WithholdDescendants{});
+			return true;
+		};
+		Classes::Computed(instance, descendants);
 
 		return instance;
 	}

@@ -769,9 +769,10 @@ TEST_CASE("every declared property moves the signature", "[gui][compile]") {
 			// `Name` is `ecs`'s and reaches the compile only through
 			// `SortOrder::Name`, which is folded separately; `Parent` is the
 			// tree. Both are covered by their own cases below. `Replicates`
-			// decides what a server sends and draws nothing.
+			// and `ReplicateDescendants` decide what a server sends and draw
+			// nothing.
 			if (property.Name == Name("Name") || property.Name == Name("Parent") ||
-				property.Name == Name("Replicates")) {
+				property.Name == Name("Replicates") || property.Name == Name("ReplicateDescendants")) {
 				continue;
 			}
 
@@ -800,9 +801,10 @@ TEST_CASE("the collector's own properties move the signature", "[gui][compile]")
 	REQUIRE(world.Rebuild());
 
 	for (const PropertyDescriptor &property : Classes::Describe(GuiClass("ScreenGui")).Properties) {
-		// `Replicates` decides what a server sends and draws nothing.
+		// `Replicates` and `ReplicateDescendants` decide what a server sends
+		// and draw nothing.
 		if (property.Name == Name("Name") || property.Name == Name("Parent") ||
-			property.Name == Name("Replicates")) {
+			property.Name == Name("Replicates") || property.Name == Name("ReplicateDescendants")) {
 			continue;
 		}
 

@@ -1229,7 +1229,10 @@ namespace engine::scene {
 				attach.push_back(visit.At);
 			else if (!replicated && row != nullptr && row->Replicates)
 				detach.push_back(visit.At);
-			store.EachChild(visit.At, [&](Entity child) { stack.push_back({child, visit.At, replicated}); });
+			// A withheld subtree is placed like one outside every service, so
+			// its rows go and replication forgets it for every client.
+			const bool shown = replicated && !store.Has<ecs::WithholdDescendants>(visit.At);
+			store.EachChild(visit.At, [&](Entity child) { stack.push_back({child, visit.At, shown}); });
 		}
 
 		// Structural changes after the walk, never during it.

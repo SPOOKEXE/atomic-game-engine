@@ -113,7 +113,8 @@ namespace engine::scene {
 			Attachment,
 			Accessory,
 			ecs::NotArchivable,
-			ecs::Replicate>;
+			ecs::Replicate,
+			ecs::WithholdDescendants>;
 
 		template <class T, class Visit> void References(T &value, Visit &&visit) {
 			if constexpr (std::is_same_v<T, Character>) {

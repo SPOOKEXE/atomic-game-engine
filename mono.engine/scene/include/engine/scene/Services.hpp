@@ -537,8 +537,10 @@ namespace engine::scene {
 	// Teams, StarterPlayerScripts or StarterCharacterScripts and its scope is
 	// not Server; the root GuiService is shown and its children are not; the
 	// world camera stays with its authority; anything else follows its parent,
-	// and an orphan is not shown. A row whose author set `Replicates` to false
-	// is kept wherever the instance is, so moving it back does not publish it.
+	// and an orphan is not shown. Everything under an instance carrying
+	// `ecs::WithholdDescendants` is not shown, whatever its own rows say. A row
+	// whose author set `Replicates` to false is kept wherever the instance is,
+	// so moving it back does not publish it.
 	//
 	// Hosts call this right before deciding what to send, after the tick's
 	// scripts have run; `CollectClientVisibilityExceptions` calls it itself.

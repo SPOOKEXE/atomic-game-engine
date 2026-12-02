@@ -495,8 +495,9 @@ TEST_CASE("every ecs component is classified rather than left to a prefix", "[re
 		// - `ecs.InstanceProjection` maps a viewer-owned copy to its local
 		//   canonical source, so neither peer can use that mapping.
 		//
-		// - `ecs.Replicate` is the authority's own answer to what it sends. A
-		//   client only ever holds what passed it, so the row tells it nothing.
+		// - `ecs.Replicate` and `ecs.WithholdDescendants` are the authority's
+		//   own answer to what it sends. A client only ever holds what passed
+		//   it, so the rows tell it nothing.
 		//
 		// The three after the first were invisible to this loop until v0.19,
 		// because they registered under the compiler's spelling of their type
@@ -509,6 +510,7 @@ TEST_CASE("every ecs component is classified rather than left to a prefix", "[re
 			"ecs.ClientLocal",
 			"ecs.InstanceProjection",
 			"ecs.Replicate",
+			"ecs.WithholdDescendants",
 		};
 
 		bool excluded = false;
