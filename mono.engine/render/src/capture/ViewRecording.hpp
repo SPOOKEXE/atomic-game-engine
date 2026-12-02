@@ -731,10 +731,6 @@ namespace engine::render {
 		// `shadow`, which is the sun's map and the portal beam atlas beside it.
 		static void RegisterShadowNodes(ContextNodeTable<ViewRecording> &nodes);
 		bool RecordLocalLightShadow(const glm::mat4 &viewProjection);
-		// Adds every shadow-casting local light's scattering in the fog volumes
-		// and clouds over `target`, rendering each light's depth map first.
-		// `source` is the image the fog pass read, bound only to fill its slot.
-		bool RecordFogLocalShadows(SDL_GPUTexture *target, uint32_t width, uint32_t height, SDL_GPUTexture *source);
 		// Clears `target` and draws every shadow caster into it with
 		// `viewProjection`, confined to `region` when one is given.
 		// @param clear Clears the whole target first; later tiles of one atlas load it.
@@ -745,9 +741,15 @@ namespace engine::render {
 			bool clear = true
 		);
 
-		// Renders every shadow-casting local light's faces into the particle
-		// shadow atlas and fills `ParticleShadows`, or disables it.
-		bool RecordParticleShadowAtlas();
+		// Renders every shadow-casting local light's faces into the local shadow
+		// atlas that fog and particles read, and fills `LocalShadows`.
+		bool RecordLocalShadowAtlas();
+
+		// Records the atlas once per view, from the first graphics node that
+		// needs it, after `delta-upload` has landed this frame's instances. A
+		// failure leaves the atlas disabled rather than failing the node.
+		void EnsureLocalShadowAtlas();
+		bool LocalShadowAtlasRecorded = false;
 
 		// `mirror-capture` and `mirror-overlay`: what a pane shows, and the
 		// panes composited back over the frame.

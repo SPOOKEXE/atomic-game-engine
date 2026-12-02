@@ -1673,10 +1673,10 @@ namespace engine::render {
 		return {written, dispatched.Count};
 	}
 
-	SDL_GPUTextureSamplerBinding Renderer::Impl::ParticleShadowAtlasBinding() const {
-		const bool live = ParticleShadows.Atlas.x > 0.5f && ParticleShadowAtlas != nullptr;
+	SDL_GPUTextureSamplerBinding Renderer::Impl::LocalShadowAtlasBinding() const {
+		const bool live = LocalShadows.Atlas.x > 0.5f && LocalShadowAtlas != nullptr;
 		return SDL_GPUTextureSamplerBinding{
-			live ? ParticleShadowAtlas : FallbackTexture,
+			live ? LocalShadowAtlas : FallbackTexture,
 			ShadowSampler != nullptr ? ShadowSampler : Textures.Sampler()
 		};
 	}
@@ -1897,7 +1897,7 @@ namespace engine::render {
 			// layer's capture block and samplers when those are bound.
 			const uint32_t lightSlot = layer == TransparentLayerPhase::None ? 1 : 2;
 			SDL_PushGPUFragmentUniformData(command, lightSlot, &lights, sizeof(lights));
-			SDL_PushGPUFragmentUniformData(command, lightSlot + 1, &ParticleShadows, sizeof(ParticleShadows));
+			SDL_PushGPUFragmentUniformData(command, lightSlot + 1, &LocalShadows, sizeof(LocalShadows));
 
 			// **The fallback is bound rather than the sampler left unbound**,
 			// which is the rule `DrawSlots` follows: a shader declares a sampler
@@ -1908,7 +1908,7 @@ namespace engine::render {
 			binding.texture = sampled;
 			binding.sampler = Textures.Sampler();
 			SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
-			const SDL_GPUTextureSamplerBinding shadowAtlas = ParticleShadowAtlasBinding();
+			const SDL_GPUTextureSamplerBinding shadowAtlas = LocalShadowAtlasBinding();
 			SDL_BindGPUFragmentSamplers(pass, layer == TransparentLayerPhase::None ? 1 : 3, &shadowAtlas, 1);
 
 			// Four vertices a particle, as a strip. `first_instance` selects each
@@ -2288,9 +2288,9 @@ namespace engine::render {
 		};
 		SDL_PushGPUFragmentUniformData(command, 0, &material, sizeof(material));
 		SDL_PushGPUFragmentUniformData(command, 1, &lights, sizeof(lights));
-		SDL_PushGPUFragmentUniformData(command, 2, &ParticleShadows, sizeof(ParticleShadows));
+		SDL_PushGPUFragmentUniformData(command, 2, &LocalShadows, sizeof(LocalShadows));
 		const std::array bindings{
-			SDL_GPUTextureSamplerBinding{FallbackTexture, Textures.Sampler()}, ParticleShadowAtlasBinding()
+			SDL_GPUTextureSamplerBinding{FallbackTexture, Textures.Sampler()}, LocalShadowAtlasBinding()
 		};
 		SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));
 		const uint32_t drawBudget =

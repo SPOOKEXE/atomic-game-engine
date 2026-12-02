@@ -1151,7 +1151,6 @@ namespace engine::render {
 			  State->DeferredLightingBaselinePipeline,
 			  State->DeferredLightingDirectionalPipeline,
 			  State->DeferredLocalLightAccumulationPipeline,
-			  State->VolumeLocalShadowPipeline,
 			  State->AmbientMergePipeline,
 			  State->AmbientCorrectPipeline,
 			  State->DirectionalCorrectPipeline,
@@ -1219,8 +1218,8 @@ namespace engine::render {
 		if (State->ShadowTexture) {
 			gpu::ReleaseTexture(device, State->ShadowTexture);
 		}
-		if (State->ParticleShadowAtlas) {
-			gpu::ReleaseTexture(device, State->ParticleShadowAtlas);
+		if (State->LocalShadowAtlas) {
+			gpu::ReleaseTexture(device, State->LocalShadowAtlas);
 		}
 		if (State->BeamTexture) {
 			gpu::ReleaseTexture(device, State->BeamTexture);

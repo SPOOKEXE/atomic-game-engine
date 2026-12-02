@@ -2961,11 +2961,11 @@ namespace engine::render {
 
 		// Depth tiles for every shadow-casting local light, kept for the frame
 		// so particle draws can sample them. Created on first use.
-		SDL_GPUTexture *ParticleShadowAtlas = nullptr;
-		ParticleShadowUniforms ParticleShadows{};
-		bool EnsureParticleShadowAtlas();
+		SDL_GPUTexture *LocalShadowAtlas = nullptr;
+		LocalShadowUniforms LocalShadows{};
+		bool EnsureLocalShadowAtlas();
 		// The atlas when this frame filled it, else the fallback texture.
-		SDL_GPUTextureSamplerBinding ParticleShadowAtlasBinding() const;
+		SDL_GPUTextureSamplerBinding LocalShadowAtlasBinding() const;
 		SDL_GPUSampler *ShadowSampler = nullptr;
 
 		// The beams: up to six holes' worth of shadow, in one 2x3 atlas.
@@ -3387,14 +3387,11 @@ namespace engine::render {
 		bool EnsureDeferredLightingDirectional();
 		bool EnsureDeferredLocalLight();
 		bool EnsureDeferredLocalLightAccumulation();
-		// The additive fog pass for one shadow-casting local light.
-		bool EnsureVolumeLocalShadow();
 		SDL_GPUGraphicsPipeline *AmbientResponsePipeline = nullptr;
 		SDL_GPUGraphicsPipeline *DeferredLightingBaselinePipeline = nullptr;
 		SDL_GPUGraphicsPipeline *DeferredLightingDirectionalPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *DeferredLocalLightPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *DeferredLocalLightAccumulationPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *VolumeLocalShadowPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *AmbientMergePipeline = nullptr;
 		SDL_GPUGraphicsPipeline *AmbientCorrectPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *DirectionalCorrectPipeline = nullptr;

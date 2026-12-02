@@ -30,20 +30,31 @@ namespace engine::render {
 		return RecordCasterDepth(State->ShadowTexture, viewProjection);
 	}
 
-	bool ViewRecording::RecordParticleShadowAtlas() {
-		State->ParticleShadows = ParticleShadowUniforms{};
+	void ViewRecording::EnsureLocalShadowAtlas() {
+		if (LocalShadowAtlasRecorded) return;
+		LocalShadowAtlasRecorded = true;
+		const bool readers = ParticleCount > 0 || GraphEnabled(core::Name("fog"));
+		if (!readers || !HaveInstances || SceneCount == 0) return;
+		if (!RecordLocalShadowAtlas()) {
+			ENGINE_ERROR("local shadow atlas could not be recorded");
+			State->LocalShadows = LocalShadowUniforms{};
+		}
+	}
+
+	bool ViewRecording::RecordLocalShadowAtlas() {
+		State->LocalShadows = LocalShadowUniforms{};
 		bool any = false;
 		for (uint32_t row = 0; row < static_cast<uint32_t>(SceneLights.Count.x); ++row)
 			any = any || SceneLightShadows[row];
-		if (!any || !State->EnsureParticleShadowAtlas()) return true;
+		if (!any || !State->EnsureLocalShadowAtlas()) return true;
 		bool first = true;
 		for (uint32_t row = 0; row < static_cast<uint32_t>(SceneLights.Count.x); ++row) {
 			if (!SceneLightShadows[row]) continue;
-			const float tile = static_cast<float>(PARTICLE_SHADOW_TILE);
+			const float tile = static_cast<float>(LOCAL_SHADOW_TILE);
 			for (uint32_t face = 0; face < LocalShadowFaceCount(SceneLights, row); ++face) {
 				const AtlasQuadrant region{float(face) * tile, float(row) * tile, tile, tile, {}};
 				if (!RecordCasterDepth(
-						State->ParticleShadowAtlas,
+						State->LocalShadowAtlas,
 						LocalShadowFace(SceneLights, row, face, SceneLightShadowNear[row]),
 						&region,
 						first
@@ -51,12 +62,12 @@ namespace engine::render {
 					return false;
 				first = false;
 			}
-			State->ParticleShadows.Near[row] = glm::vec4{SceneLightShadowNear[row], 1.0f, 0.0f, 0.0f};
+			State->LocalShadows.Near[row] = glm::vec4{SceneLightShadowNear[row], 1.0f, 0.0f, 0.0f};
 		}
-		State->ParticleShadows.Atlas = glm::vec4{
+		State->LocalShadows.Atlas = glm::vec4{
 			1.0f,
-			1.0f / float(PARTICLE_SHADOW_TILE * 6),
-			1.0f / float(PARTICLE_SHADOW_TILE * MAX_SCENE_LIGHTS),
+			1.0f / float(LOCAL_SHADOW_TILE * 6),
+			1.0f / float(LOCAL_SHADOW_TILE * MAX_SCENE_LIGHTS),
 			0.0f
 		};
 		return true;
@@ -140,6 +151,7 @@ namespace engine::render {
 										core::Name name, SDL_GPUCommandBuffer *recordedCommand = nullptr
 									) { recording.EnterNamedPass(name, recordedCommand); };
 		enterNamedPass(context.Name);
+		recording.EnsureLocalShadowAtlas();
 		if (!haveShadow) {
 			return recording.Request.Source->ImportedDirectionalShadow == 0;
 		}

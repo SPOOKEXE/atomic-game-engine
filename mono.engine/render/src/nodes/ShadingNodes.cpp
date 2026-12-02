@@ -2274,87 +2274,36 @@ namespace engine::render {
 		if (!source.IsValid() || !target.IsValid() || source.Texture == target.Texture ||
 			!UploadCloudDensity())
 			return false;
+		// Shadow-casting lights read the frame's local shadow atlas.
+		EnsureLocalShadowAtlas();
 		const std::array bindings{
 			SDL_GPUTextureSamplerBinding{source.Texture, Sampler},
 			SDL_GPUTextureSamplerBinding{DepthTarget.texture, Sampler},
+			State->LocalShadowAtlasBinding(),
 		};
-		// Shadow-casting lights are flagged out of the main march and added
-		// below, one depth map at a time, so walls shadow them in the fog.
-		LightUniforms fogLights = SceneLights;
-		bool anyShadow = false;
-		for (uint32_t row = 0; row < static_cast<uint32_t>(SceneLights.Count.x); ++row) {
-			if (!SceneLightShadows[row]) continue;
-			fogLights.Colour[row].w = 1.0f;
-			anyShadow = true;
-		}
-		const bool shadowPass = anyShadow && State->EnsureVolumeLocalShadow() && State->EnsureShadow() &&
-								State->ShadowTexture != nullptr;
-		if (!shadowPass)
-			for (uint32_t row = 0; row < MAX_SCENE_LIGHTS; ++row) fogLights.Colour[row].w = 0.0f;
-		Fullscreen(
-			context.Name,
-			State->VolumePipeline,
-			target.Texture,
-			target.Width,
-			target.Height,
-			bindings,
-			&Uniforms,
-			&fogLights,
-			SDL_FColor{},
-			nullptr,
-			0,
-			nullptr,
-			State->CloudDensityBuffer
-		);
-		if (shadowPass && !RecordFogLocalShadows(target.Texture, target.Width, target.Height, source.Texture))
-			return false;
+		EnterNamedPass(context.Name);
+		SDL_GPUColorTargetInfo colour{};
+		colour.texture = target.Texture;
+		colour.load_op = SDL_GPU_LOADOP_CLEAR;
+		colour.store_op = SDL_GPU_STOREOP_STORE;
+		colour.cycle = true;
+		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Command, &colour, 1, nullptr);
+		if (pass == nullptr) return false;
+		SDL_BindGPUGraphicsPipeline(pass, State->VolumePipeline);
+		SDL_GPUBuffer *cloud = State->CloudDensityBuffer;
+		SDL_BindGPUFragmentStorageBuffers(pass, 0, &cloud, 1);
+		SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));
+		SDL_PushGPUFragmentUniformData(Command, 0, &Uniforms, sizeof(Uniforms));
+		SDL_PushGPUFragmentUniformData(Command, 1, &SceneLights, sizeof(SceneLights));
+		SDL_PushGPUFragmentUniformData(Command, 2, &State->LocalShadows, sizeof(State->LocalShadows));
+		const SDL_GPUViewport viewport{0, 0, float(target.Width), float(target.Height), 0, 1};
+		const SDL_Rect scissor{0, 0, int(target.Width), int(target.Height)};
+		SDL_SetGPUViewport(pass, &viewport);
+		SDL_SetGPUScissor(pass, &scissor);
+		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+		SDL_EndGPURenderPass(pass);
+		++Result.DrawCalls;
 		StageHistoryWrites(context, Command);
-		return true;
-	}
-
-	bool ViewRecording::RecordFogLocalShadows(
-		SDL_GPUTexture *target, uint32_t width, uint32_t height, SDL_GPUTexture *source
-	) {
-		const std::array bindings{
-			SDL_GPUTextureSamplerBinding{source, Sampler},
-			SDL_GPUTextureSamplerBinding{DepthTarget.texture, Sampler},
-			SDL_GPUTextureSamplerBinding{State->ShadowTexture, State->ShadowSampler},
-		};
-		const SDL_GPUViewport viewport{0, 0, float(width), float(height), 0, 1};
-		const SDL_Rect scissor{0, 0, int(width), int(height)};
-		for (uint32_t row = 0; row < static_cast<uint32_t>(SceneLights.Count.x); ++row) {
-			if (!SceneLightShadows[row]) continue;
-			LightUniforms selected{};
-			selected.Position[0] = SceneLights.Position[row];
-			selected.Colour[0] = SceneLights.Colour[row];
-			selected.Direction[0] = SceneLights.Direction[row];
-			selected.Count.x = 1.0f;
-			const bool point = selected.Direction[0].w <= -1.0f;
-			for (uint32_t face = 0; face < LocalShadowFaceCount(selected, 0); ++face) {
-				const glm::mat4 faceViewProjection = LocalShadowFace(selected, 0, face, SceneLightShadowNear[row]);
-				if (!RecordLocalLightShadow(faceViewProjection)) return false;
-				PbrUniforms local = Uniforms;
-				local.LightViewProjection = faceViewProjection;
-				local.Shadow = glm::vec4{1.0f, 1.0f / float(SHADOW_RESOLUTION), point ? float(face) : -1.0f, 0.0f};
-				SDL_GPUColorTargetInfo colour{};
-				colour.texture = target;
-				colour.load_op = SDL_GPU_LOADOP_LOAD;
-				colour.store_op = SDL_GPU_STOREOP_STORE;
-				auto *pass = SDL_BeginGPURenderPass(Command, &colour, 1, nullptr);
-				if (!pass) return false;
-				SDL_BindGPUGraphicsPipeline(pass, State->VolumeLocalShadowPipeline);
-				SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));
-				SDL_GPUBuffer *cloud = State->CloudDensityBuffer;
-				SDL_BindGPUFragmentStorageBuffers(pass, 0, &cloud, 1);
-				SDL_PushGPUFragmentUniformData(Command, 0, &local, sizeof(local));
-				SDL_PushGPUFragmentUniformData(Command, 1, &selected, sizeof(selected));
-				SDL_SetGPUViewport(pass, &viewport);
-				SDL_SetGPUScissor(pass, &scissor);
-				SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
-				SDL_EndGPURenderPass(pass);
-				++Result.DrawCalls;
-			}
-		}
 		return true;
 	}
 

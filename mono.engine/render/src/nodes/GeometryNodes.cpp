@@ -973,6 +973,7 @@ namespace engine::render {
 	}
 
 	bool ViewRecording::RecordNodeTransparentLayer(const graph::RunContext &context) {
+		EnsureLocalShadowAtlas();
 		const auto *node = Pipeline->Graph.Find(context.Node);
 		if (!node || PlainTransparent != TransparentCount) return false;
 		TransparentLayerWork work{
@@ -1246,6 +1247,7 @@ namespace engine::render {
 	}
 
 	bool ViewRecording::RecordNodeTransparent(const graph::RunContext &context) {
+		EnsureLocalShadowAtlas();
 		if (!RecordTransparentDraws(context)) return false;
 		// Passes staged after transparent draws go over what this node wrote.
 		for (const graph::ResourceId resource : context.Writes) {

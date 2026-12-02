@@ -42,7 +42,7 @@ float MediumLightFalloff(int index, vec3 world) {
 }
 
 #ifdef MEDIUM_SHADOW_BINDING
-// The particle shadow atlas `RecordParticleShadowAtlas` fills: one tile per
+// The local shadow atlas `RecordLocalShadowAtlas` fills: one tile per
 // cube face (column) and light row (row). The includer also defines
 // MEDIUM_SHADOW_SAMPLER to the sampler slot holding it.
 layout(set = 3, binding = MEDIUM_SHADOW_BINDING) uniform MediumShadows {
@@ -109,7 +109,7 @@ float MediumShadowVisibility(int index, vec3 world) {
 #endif
 
 // The summed local light at `world`, shadowed by the scene's casters when the
-// includer binds the particle shadow atlas.
+// includer binds the local shadow atlas.
 vec3 MediumLocalLight(vec3 world) {
 	vec3 total = vec3(0.0);
 	for (int index = 0; index < MAX_LIGHTS; index++) {

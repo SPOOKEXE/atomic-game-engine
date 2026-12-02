@@ -1,11 +1,9 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
-// Fog volumes and clouds over the lit image: ambient, sun and every local light
-// that casts no shadow. Shadow-casting lights are flagged in `Colour.w` and
-// added afterwards by `volume-local-shadow.frag`, one shadow map at a time.
+// Fog volumes and clouds over the lit image: ambient, sun and every local
+// light, with shadow-casting lights tested against the frame's shadow atlas.
 
-#define MEDIUM_LIGHTS_BINDING 1
 #include "volume.glsl"
 
 void main() {
@@ -50,15 +48,19 @@ void main() {
 	// The sun has no directional contribution below the horizon. Its shadow
 	// march cannot change the result then, even for a dense volume.
 	bool hasDirectLight = any(notEqual(pass.Direct.rgb, vec3(0.0)));
+	// Local light changes slowly along a ray, so it is sampled on every other
+	// step inside a medium and held between. Each sample loops every light.
+	vec3 heldLocal = vec3(0.0);
+	bool held = false;
 	for (uint stepIndex = 0u; stepIndex < 64u; stepIndex++) {
 		if (stepIndex >= steps) break;
 		float distanceAlongRay = first + (float(stepIndex) + 0.5) * delta;
 		vec3 point = pass.Eye.xyz + ray * distanceAlongRay;
 		float extinction = 0.0;
 		vec3 source = vec3(0.0);
-		// Local lights are summed once per step, shared by every medium here.
 		bool localSampled = false;
-		vec3 local = vec3(0.0);
+		vec3 local = heldLocal;
+		bool refresh = !held || (stepIndex & 1u) == 0u;
 		for (uint volumeIndex = 0u; volumeIndex < MAX_VOLUMES; volumeIndex++) {
 			if (volumeIndex >= uint(pass.VolumeCount.x)) break;
 			Volume volume = pass.Volumes[volumeIndex];
@@ -69,17 +71,21 @@ void main() {
 			float density = DensityAt(volume, point);
 			float light = hasDirectLight ? LightTransmittance(volume, point) : 1.0;
 			extinction += volume.ExtinctionNoise.x * density;
-			if (!localSampled && density > 0.0) {
+			if (refresh && !localSampled && density > 0.0) {
 				local = LocalInScatter(point);
 				localSampled = true;
+				heldLocal = local;
+				held = true;
 			}
 			source += volume.ColourDensity.rgb * (pass.Ambient.rgb + pass.Direct.rgb * light + local) * density;
 		}
 		float cloudDensity = CloudDensityAt(point);
 		extinction += cloudDensity * 0.012;
-		if (cloudDensity > 0.0 && !localSampled) {
+		if (refresh && cloudDensity > 0.0 && !localSampled) {
 			local = LocalInScatter(point);
 			localSampled = true;
+			heldLocal = local;
+			held = true;
 		}
 		source += mix(pass.FogColour.rgb, vec3(0.85), 0.35) * (pass.Ambient.rgb + local) * cloudDensity * 0.22;
 		scattering += transmittance * source * delta;

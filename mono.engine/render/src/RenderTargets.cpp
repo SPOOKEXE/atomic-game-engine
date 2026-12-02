@@ -1172,20 +1172,20 @@ namespace engine::render {
 		return true;
 	}
 
-	bool Renderer::Impl::EnsureParticleShadowAtlas() {
-		if (ParticleShadowAtlas != nullptr) return true;
+	bool Renderer::Impl::EnsureLocalShadowAtlas() {
+		if (LocalShadowAtlas != nullptr) return true;
 		SDL_GPUTextureCreateInfo info{};
 		info.type = SDL_GPU_TEXTURETYPE_2D;
 		info.format = DepthFormat;
 		info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-		info.width = PARTICLE_SHADOW_TILE * 6;
-		info.height = PARTICLE_SHADOW_TILE * static_cast<uint32_t>(MAX_SCENE_LIGHTS);
+		info.width = LOCAL_SHADOW_TILE * 6;
+		info.height = LOCAL_SHADOW_TILE * static_cast<uint32_t>(MAX_SCENE_LIGHTS);
 		info.layer_count_or_depth = 1;
 		info.num_levels = 1;
 		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-		ParticleShadowAtlas = gpu::CreateTexture(Device, &info);
-		if (!ParticleShadowAtlas) ENGINE_ERROR("particle shadow atlas: {}", SDL_GetError());
-		return ParticleShadowAtlas != nullptr;
+		LocalShadowAtlas = gpu::CreateTexture(Device, &info);
+		if (!LocalShadowAtlas) ENGINE_ERROR("local shadow atlas: {}", SDL_GetError());
+		return LocalShadowAtlas != nullptr;
 	}
 
 	bool Renderer::Impl::EnsureShadow() {

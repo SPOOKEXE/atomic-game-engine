@@ -512,16 +512,11 @@ TEST_CASE("a shadow-casting local light is blocked by walls inside fog", "[rende
 	const core::Name pipeline("volume.gpu.local-shadow");
 	InstallCapturePipeline(fixture.Render, pipeline, core::Name("volume-local-shadow-test-boundary"));
 
-	// A wall at x = 1.5 between the lamp on the right and the fog on the left.
-	// One-sided casters shadow from their front only, so it faces the lamp.
-	const core::Name wallMesh("volume.gpu.local-shadow.wall");
-	REQUIRE(fixture.Render.AddMesh(wallMesh, Receiver()));
+	// A box wall at x = 1.5 between the lamp on the right and the fog on the left.
 	scene::DrawInstance wall;
 	wall.Source = 1;
-	wall.Mesh = wallMesh;
-	wall.Frame = core::CFrame::Angles(0.0f, -1.5707963f, 0.0f);
 	wall.Frame.Position = {1.5f, 0.0f, -3.0f};
-	wall.HalfExtent = {6.0f, 6.0f, 0.01f};
+	wall.HalfExtent = {0.2f, 6.0f, 6.0f};
 	wall.Tint = {0.2f, 0.2f, 0.2f};
 	wall.CastShadow = true;
 

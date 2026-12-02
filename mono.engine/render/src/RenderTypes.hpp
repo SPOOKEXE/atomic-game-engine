@@ -96,12 +96,12 @@ namespace engine::render {
 		glm::vec4 SeamAtlas[MAX_SEAM_LIGHTS]{};
 	};
 
-	// The particle shadow atlas: one 256-texel tile per cube face (columns)
-	// and light row (rows), so camera-facing particles can test every
+	// The local shadow atlas: one 256-texel tile per cube face (columns)
+	// and light row (rows), so fog and camera-facing particles can test every
 	// shadow-casting local light. `medium-lighting.glsl` rebuilds each face's
 	// projection from the light row and `Near`, so no matrices are uploaded.
-	inline constexpr uint32_t PARTICLE_SHADOW_TILE = 256;
-	struct ParticleShadowUniforms {
+	inline constexpr uint32_t LOCAL_SHADOW_TILE = 256;
+	struct LocalShadowUniforms {
 		// x: the shadow map's near plane. y: 1 when this row has tiles.
 		glm::vec4 Near[MAX_SCENE_LIGHTS]{};
 

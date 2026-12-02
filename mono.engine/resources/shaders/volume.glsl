@@ -1,7 +1,4 @@
-// The local fog volumes and cloud density field one fullscreen pass marches,
-// shared by `volume.frag` (ambient, sun and unshadowed local light) and
-// `volume-local-shadow.frag` (one shadow-mapped local light, added on top).
-// The includer defines MEDIUM_LIGHTS_BINDING before including this.
+// The local fog volumes and cloud density field `volume.frag` marches.
 
 #ifndef MAX_VOLUMES
 #define MAX_VOLUMES 8
@@ -34,12 +31,8 @@ struct CloudNode {
 	vec4 Values;
 };
 
-// SDL places storage buffers after every sampler, so an includer with more
-// samplers moves this binding past them.
-#ifndef VOLUME_CLOUD_BINDING
-	#define VOLUME_CLOUD_BINDING 2
-#endif
-layout(set = 2, binding = VOLUME_CLOUD_BINDING, std430) readonly buffer CloudNodes {
+// SDL places storage buffers after every sampler: lit, depth, shadow atlas.
+layout(set = 2, binding = 3, std430) readonly buffer CloudNodes {
 	CloudNode nodes[];
 } cloud;
 
@@ -68,6 +61,9 @@ layout(set = 3, binding = 0) uniform Pass {
 	vec4 CloudCentreEnabled;
 } pass;
 
+#define MEDIUM_LIGHTS_BINDING 1
+#define MEDIUM_SHADOW_BINDING 2
+#define MEDIUM_SHADOW_SAMPLER 2
 #include "medium-lighting.glsl"
 
 float Hash(vec3 point) {
@@ -240,10 +236,10 @@ float LightTransmittance(Volume volume, vec3 point) {
 
 // The fraction of light that crosses every medium between `point` and a local
 // light at `lightPosition`. This is how a local light casts the shadow of a
-// volume or a cloud onto the medium behind it. Four samples per light keep the
+// volume or a cloud onto the medium behind it. Two samples per light keep the
 // cost bounded at sixteen lights and sixty-four view steps.
 float LocalLightTransmittance(vec3 point, vec3 lightPosition) {
-	const uint SHADOW_STEPS = 4u;
+	const uint SHADOW_STEPS = 2u;
 	vec3 offset = lightPosition - point;
 	float span = length(offset);
 	if (span < 1e-3) return 1.0;
@@ -271,17 +267,18 @@ float LocalLightTransmittance(vec3 point, vec3 lightPosition) {
 	return exp(-opticalDepth);
 }
 
-// The unshadowed local light scattered at `point`, each light dimmed by the
-// media between.
+// The local light scattered at `point`, each light dimmed by the media between
+// and, for shadow-casting lights, by the scene's casters in the shadow atlas.
 vec3 LocalInScatter(vec3 point) {
 	vec3 total = vec3(0.0);
 	for (int index = 0; index < MAX_LIGHTS; index++) {
 		if (index >= int(mediumLights.Count.x)) break;
-		// Colour.w marks a shadow-casting light the shadow pass adds instead.
-		if (mediumLights.Colour[index].w > 0.5) continue;
 		float falloff = MediumLightFalloff(index, point);
 		if (falloff <= 0.0) continue;
-		total += mediumLights.Colour[index].rgb * falloff *
+		// Geometry first: a blocked sample needs no march through the media.
+		float visibility = MediumShadowVisibility(index, point);
+		if (visibility <= 0.0) continue;
+		total += mediumLights.Colour[index].rgb * falloff * visibility *
 			LocalLightTransmittance(point, mediumLights.Position[index].xyz);
 	}
 	return total;
