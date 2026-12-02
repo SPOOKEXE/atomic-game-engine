@@ -10,6 +10,12 @@ demo-bench label="current":
 demo-impact baseline="origin/v0.26.1" document="docs/VERSION_IMPACT.md":
     bash scripts/demos/compare-version-impact.sh "{{baseline}}" "{{document}}"
 
+# Required before a pull request: the document must hold a run of this VERSION.
+# `demo-impact` is too slow for CI, so it runs locally once and is committed.
+[group('check')]
+demo-impact-recorded:
+    bash scripts/demos/check-version-impact.sh
+
 # Compare an existing collection to the exact baseline embedded in the document.
 [group('bench')]
 demo-impact-report current baseline="docs/VERSION_IMPACT.md" document="docs/VERSION_IMPACT.md":

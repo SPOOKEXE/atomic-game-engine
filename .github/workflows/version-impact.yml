@@ -7,20 +7,6 @@ on:
         description: Baseline branch or commit carrying the benchmark recorder
         default: origin/v0.26.1
         required: true
-  pull_request:
-    paths:
-      - 'CMakeLists.txt'
-      - 'CMakePresets.json'
-      - 'Justfile'
-      - 'mono.build/**'
-      - 'mono.vendor/**'
-      - 'mono.engine/**'
-      - 'mono.client/**'
-      - 'mono.server/**'
-      - 'mono.tools/benchrunner/**'
-      - 'scripts/demos/version-impact*'
-      - 'scripts/demos/compare-version-impact.sh'
-      - '.github/workflows/version-impact.yml'
 
 permissions:
   contents: read

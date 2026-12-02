@@ -38,6 +38,11 @@ Get it green first.
 - [ ] **`just check-server-is-headless`** - fails if the staged `server/`
       directory has grown a `shaders/` folder.
 - [ ] **The `ci` preset builds.** That is `dev` with warnings fatal.
+- [ ] **`just demo-impact`, once per version.** It builds the baseline and
+      this branch and runs every demo three times, which is too slow for CI.
+      Commit the `docs/VERSION_IMPACT.md` it writes. The pull request check
+      `version impact recorded` (`just demo-impact-recorded` locally) fails
+      until the document's last section measures the version in `VERSION`.
 
 ```sh
 just format
