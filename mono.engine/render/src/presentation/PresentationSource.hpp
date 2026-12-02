@@ -10,6 +10,8 @@
 #include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/cameras/Visibility.hpp>
 
+#include <unordered_map>
+
 namespace engine::render {
 	namespace presentation_source_detail {
 		template <class... Types> struct ComponentList {};
@@ -106,11 +108,13 @@ namespace engine::render {
 			return AnyOf(store, RenderStateFields{});
 		}
 
-		// Copies LOD, hider and effect state into a row. Automatic policy, distance
-		// floors and hider thresholds come from the nearest self-or-ancestor row,
-		// so this walks the hierarchy once per row and only on a full rebuild.
+		// Replaces a row's LOD, hide and effect state. Automatic policy, distance
+		// floors and the hide distance come from the nearest self-or-ancestor row,
+		// so this walks the hierarchy once per row: on a full rebuild, or for the
+		// rows under an instance that moved.
 		static void
 		ApplyOptionalRenderState(const ecs::Store &store, ecs::Entity entity, scene::DrawInstance &instance) {
+			scene::ResetDrawRenderState(instance);
 			const scene::InheritedLod inherited = scene::ResolveInheritedLod(store, entity);
 			scene::ApplyDrawRenderState(
 				instance,
@@ -120,6 +124,22 @@ namespace engine::render {
 				store.Get<scene::RenderEffects>(entity)
 			);
 			scene::ApplyDrawHider(instance, inherited.Hider);
+		}
+
+		// Records the parent of `entity` and of each ancestor whose parent changed,
+		// stopping at the first one already recorded with the same parent.
+		static void RecordLodAncestry(
+			const ecs::Store &store, ecs::Entity entity, std::unordered_map<uint64_t, uint64_t> &parents
+		) {
+			for (ecs::Entity at = entity; at != ecs::NULL_ENTITY;) {
+				const ecs::Entity parent = store.ParentOf(at);
+				const auto [recorded, inserted] = parents.try_emplace(at.Id, parent.Id);
+				if (!inserted) {
+					if (recorded->second == parent.Id) return;
+					recorded->second = parent.Id;
+				}
+				at = parent;
+			}
 		}
 
 		// Builds the shared geometry row from already resolved query columns.

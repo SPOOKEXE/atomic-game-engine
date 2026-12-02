@@ -25,6 +25,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 namespace engine::graph {
@@ -104,6 +105,12 @@ namespace engine::render {
 			// Source revision for render effects.
 			SourceRevision RenderEffects{};
 		};
+
+		// The parent of every instance on a drawn row's ancestor path, as it was
+		// when inherited LOD rows were last resolved. A tree edit re-resolves only
+		// the rows under an instance whose parent differs from this. Empty while
+		// the world holds no `LODAuto`, `LODSettings` or `LODHider` row.
+		std::unordered_map<uint64_t, uint64_t> LodResolvedParents;
 
 		// One row per visible scene instance.
 		std::vector<scene::DrawInstance> Instances;

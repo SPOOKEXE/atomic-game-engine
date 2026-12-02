@@ -40,6 +40,10 @@ namespace engine::scene {
 		const LODHider *Hider = nullptr;
 	};
 
+	// Whether the world holds any `LODAuto`, `LODSettings` or `LODHider` row,
+	// which is when the instance tree becomes an input to drawn rows.
+	bool AnyInheritedLod(ecs::Store &store);
+
 	// Finds the nearest self-or-ancestor row of each inheritable LOD type.
 	//
 	// @param store  The world holding the instance.

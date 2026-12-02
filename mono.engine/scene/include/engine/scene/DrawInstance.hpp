@@ -383,6 +383,25 @@ namespace engine::scene {
 		uint16_t SkinReserved[5] = {};
 	};
 
+	// Puts a row's LOD, hide and effect state back to a fresh row's, so the
+	// state can be resolved again in place after the row's ancestry changed.
+	inline void ResetDrawRenderState(DrawInstance &instance) {
+		const DrawInstance fresh;
+		std::copy(std::begin(fresh.LodMeshes), std::end(fresh.LodMeshes), std::begin(instance.LodMeshes));
+		std::copy(std::begin(fresh.LodRatios), std::end(fresh.LodRatios), std::begin(instance.LodRatios));
+		std::copy(
+			std::begin(fresh.LodMinimumDistances),
+			std::end(fresh.LodMinimumDistances),
+			std::begin(instance.LodMinimumDistances)
+		);
+		instance.LodBillboard = fresh.LodBillboard;
+		instance.LodTargetQuadArea = fresh.LodTargetQuadArea;
+		instance.LodHideDistance = fresh.LodHideDistance;
+		instance.LodStrategyMode = fresh.LodStrategyMode;
+		instance.LodLevels = fresh.LodLevels;
+		instance.Effects = fresh.Effects;
+	}
+
 	// Copies an inherited hide distance into a draw row. Null never hides.
 	inline void ApplyDrawHider(DrawInstance &instance, const LODHider *hider) {
 		instance.LodHideDistance = hider == nullptr ? 0.0f : hider->Distance;

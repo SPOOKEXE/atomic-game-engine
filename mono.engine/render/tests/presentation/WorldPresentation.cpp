@@ -551,11 +551,34 @@ TEST_CASE("a container's LOD and hide rows reach drawn descendants", "[render][p
 	store.Set(model, scene::LODHider{60.0f});
 	CHECK(row().LodHideDistance == 60.0f);
 
-	// A reparent out of the holder re-resolves the row on the next collection.
+	// Tree edits are answered from the damage pass without a rebuild: one outside
+	// every holder touches no row, and a move across a holder re-resolves only
+	// the moved rows in place.
+	auto *drawList = store.ResourceMutable<render::DrawList>();
+	const auto damage = [&] {
+		return render::CollectPresentationSourceDamage(store, *drawList, drawList->SourceEntityCount, 0, 0);
+	};
+	const uint64_t steady = drawList->RowsRevision;
+	const ecs::Entity spawned = store.CreateInstance(ecs::Classes::Find(Name("Folder")), "Spawned");
+	REQUIRE(store.SetParent(spawned, workspace));
+	const render::PresentationSourceDamage outside = damage();
+	CHECK_FALSE(outside.Full);
+	CHECK_FALSE(outside.Pose);
+	CHECK(drawList->RowsRevision == steady);
+
 	REQUIRE(store.SetParent(part, workspace));
-	const scene::DrawInstance &moved = row();
-	CHECK(moved.LodStrategyMode == scene::LodStrategy::None);
-	CHECK(moved.LodHideDistance == 0.0f);
+	const render::PresentationSourceDamage out = damage();
+	CHECK_FALSE(out.Full);
+	CHECK(drawList->RowsRevision != steady);
+	CHECK(drawList->Instances.front().LodStrategyMode == scene::LodStrategy::None);
+	CHECK(drawList->Instances.front().LodHideDistance == 0.0f);
+
+	REQUIRE(store.SetParent(part, spawned));
+	REQUIRE(store.SetParent(spawned, model));
+	const render::PresentationSourceDamage in = damage();
+	CHECK_FALSE(in.Full);
+	CHECK(drawList->Instances.front().LodHideDistance == 60.0f);
+	CHECK(row().LodHideDistance == 60.0f);
 }
 
 TEST_CASE("data-factory object labels sort stable ids by bytes", "[render][presentation]") {

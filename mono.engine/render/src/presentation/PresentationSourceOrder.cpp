@@ -3,6 +3,7 @@
 #include "presentation/PresentationSource.hpp"
 
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/InheritedLod.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 
 #include <algorithm>
@@ -13,6 +14,16 @@ namespace engine::render {
 		if (PresentationSource::AnyRenderState(store)) {
 			for (scene::DrawInstance &instance : drawList.Instances) {
 				PresentationSource::ApplyOptionalRenderState(store, ecs::Entity(instance.Source), instance);
+			}
+		}
+		// The ancestry those rows resolved against, so a later tree edit can be
+		// answered for the rows it moved rather than by rebuilding every row.
+		drawList.LodResolvedParents.clear();
+		if (scene::AnyInheritedLod(store)) {
+			for (const scene::DrawInstance &instance : drawList.Instances) {
+				PresentationSource::RecordLodAncestry(
+					store, ecs::Entity(instance.Source), drawList.LodResolvedParents
+				);
 			}
 		}
 		// A rebuild that walked the same rows in the same order keeps its sorted set.

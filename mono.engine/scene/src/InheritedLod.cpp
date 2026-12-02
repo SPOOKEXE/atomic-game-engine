@@ -4,6 +4,11 @@
 
 namespace engine::scene {
 
+	bool AnyInheritedLod(ecs::Store &store) {
+		return store.CountMatching<LODAuto>() != 0 || store.CountMatching<LODSettings>() != 0 ||
+			   store.CountMatching<LODHider>() != 0;
+	}
+
 	InheritedLod ResolveInheritedLod(const ecs::Store &store, ecs::Entity entity) {
 		InheritedLod resolved;
 		const LODAuto *automatic = nullptr;
