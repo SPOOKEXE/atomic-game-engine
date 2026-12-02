@@ -57,11 +57,11 @@ CURRENT:
 - [x] BUG: portal does not render lights that travel through (same and maybe other) portals. The portal light demo has it.
 - [x] Solve all the bugs I found separately (/run/media/declan/SECONDARY/Everything/Atomic-Game-Engine/bugs/).
 
-- [_] Start a server `Script` added at runtime. Only the client role runs new scripts (`Runtime::RunNewScripts`), so a server script cloned or parented in while the game runs never starts; `StressScripts.luau` uses closures for this reason. Maybe just don't replicate server scripts altogether.
-- [_] Completely fix NodeGraph UI element and functionality in full (Nodes + Ports + Connecting ports + Dragging around + Insertion + Viewing + Supported Node Visualisations (progress bars, state text, coloring the outline), etc). Really polish and ensure its functioning properly with all interactions.
-- [_] Consider merging the avbd physics improvements or revisit it first and consider any improvements. Reconcile code since its from an outdated commit pre-refactor-changes.
-- [_] Revisit and consolidate the spatial querying system. It may need some upgrades and consolidation. Do this before raycasting (but keeping it in mind, as well as bbox-based searching). Also consider ECS-based algorithms around it for performance (i.e. gpu? vectorised? contiguous memory.).
-- [_] Revisit and consolidate the raycasting system. It may need some upgrades and consolidation as its split and unperformant (needs better spatial querying algorithms). Also consider ECS-based algorithms around it for performance (i.e. gpu? vectorised? contiguous memory.).
+- [x] Start a server `Script` added at runtime. Only the client role runs new scripts (`Runtime::RunNewScripts`), so a server script cloned or parented in while the game runs never starts; `StressScripts.luau` uses closures for this reason. Maybe just don't replicate server scripts altogether.
+- [x] Completely fix NodeGraph UI element and functionality in full (Nodes + Ports + Connecting ports + Dragging around + Insertion + Viewing + Supported Node Visualisations (progress bars, state text, coloring the outline), etc). Really polish and ensure its functioning properly with all interactions.
+- [x] Consider merging the avbd physics improvements or revisit it first and consider any improvements. Reconcile code since its from an outdated commit pre-refactor-changes. (Evaluated: AVBD 8x slower and weaker on mass ratio and impacts, not ported; current solver fixed instead.)
+- [x] Revisit and consolidate the spatial querying system. It may need some upgrades and consolidation. Do this before raycasting (but keeping it in mind, as well as bbox-based searching). Also consider ECS-based algorithms around it for performance (i.e. gpu? vectorised? contiguous memory.).
+- [x] Revisit and consolidate the raycasting system. It may need some upgrades and consolidation as its split and unperformant (needs better spatial querying algorithms). Also consider ECS-based algorithms around it for performance (i.e. gpu? vectorised? contiguous memory.).
 
 - [x] Make light emitters also apply over volumes, clouds and particles, and make them cast shadows.
 
