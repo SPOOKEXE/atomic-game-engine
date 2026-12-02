@@ -1,4 +1,5 @@
 #include "DrawSignature.hpp"
+#include "PlatformWindows.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -256,6 +257,9 @@ namespace engine::ui {
 			discardContext();
 			return false;
 		}
+		// A closing menu must not take its tooltip's window with it while the
+		// GPU backend still holds that window. See `PlatformWindows.hpp`.
+		platform_windows_detail::GuardPlatformWindowDestruction();
 
 		ImGui_ImplSDLGPU3_InitInfo info{};
 		info.Device = static_cast<SDL_GPUDevice *>(backend.Device);
