@@ -386,6 +386,9 @@ TEST_CASE("canvas document round trip retains resource and unknown authored data
 }
 
 TEST_CASE("authored binding order survives the canvas adapter", "[studio][pipeline]") {
+	// The catalogue is read before any graph load registers it, so register
+	// here rather than depend on an earlier case having run.
+	RegisterRenderNodeKinds();
 	const PipelineDocument defaults = DefaultPbrDocument();
 	std::vector<Edit> edits(defaults.Edits().begin(), defaults.Edits().end());
 	const NodeKindSpec *ssao = NodeCatalogue::Find(engine::core::Name("ssao"));
