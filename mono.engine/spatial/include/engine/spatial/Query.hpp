@@ -37,6 +37,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <type_traits>
 
 namespace engine::spatial {
 
@@ -59,12 +60,64 @@ namespace engine::spatial {
 		bool BudgetExhausted = false;
 	};
 
+	// The callback a ray walk hands each candidate to.
+	//
+	// Called with a proxy whose box the ray enters within the current reach,
+	// the distance of that entry, and the reach itself. It returns the reach
+	// the walk keeps: the same value to carry on, a shorter one once something
+	// nearer is known. Proxies whose boxes start beyond the reach are not
+	// visited, so a closest-hit caller running an exact test per candidate
+	// stops the walk as soon as nothing further along can beat its answer.
+	//
+	// A non-owning reference to a callable, so the walk is one compiled body
+	// for every caller and a closure costs no allocation. The callable must
+	// outlive the call it is passed to, which a lambda written in the argument
+	// list does.
+	class RayVisitor {
+	  public:
+		template <class Visit>
+		RayVisitor(Visit &&visit) // NOLINT(google-explicit-constructor)
+			: Context(const_cast<void *>(static_cast<const void *>(&visit))),
+			  Call([](void *context, const Proxy &proxy, float entry, float reach) {
+				  return (*static_cast<std::remove_reference_t<Visit> *>(context))(proxy, entry, reach);
+			  }) {}
+
+		// Hands one candidate to the callable and returns the reach it keeps.
+		float operator()(const Proxy &proxy, float entry, float reach) const {
+			return Call(Context, proxy, entry, reach);
+		}
+
+	  private:
+		void *Context;
+		float (*Call)(void *, const Proxy &, float, float);
+	};
+
+	// Walks the proxies a ray meets, nearest region first, clipped by reach.
+	//
+	// The one ray walk both indexes share. The grid steps cells along the ray
+	// and stops once the reach ends inside the cell just visited; the tree
+	// tests the ray against each node, descends the nearer child first and
+	// skips nodes that start beyond the reach. Every visited proxy passed the
+	// mask and an exact ray-box test against its own tight bounds.
+	//
+	// Visit order is a function of the index and the ray alone, so a caller
+	// that breaks equal distances by proxy id gets the same answer on every
+	// run and thread. A ray with no direction, or a reach that is not
+	// positive, visits nothing.
+	//
+	// @threadsafe
+	void
+	CastRay(const HashGrid &grid, const core::Ray &ray, float maxDistance, LayerMask mask, RayVisitor visit);
+	// The same walk over a hierarchy.
+	void CastRay(
+		const DynamicBvh &tree, const core::Ray &ray, float maxDistance, LayerMask mask, RayVisitor visit
+	);
+
 	// Finds the nearest proxy box a ray meets.
 	//
-	// The nearest, not the first found: the walk visits cells in a fixed order
-	// that has nothing to do with distance, so every candidate is tested and
-	// the closest kept. Two candidates at the same distance resolve in walk
-	// order, which is stable for a given grid and input.
+	// A `CastRay` visitor that tests each candidate box and keeps the
+	// closest. Two candidates at the same distance resolve to the smaller
+	// proxy id, so the grid and the tree agree.
 	//
 	// @param grid        The index to ask.
 	// @param ray         Origin and **unit** direction. A ray with no direction

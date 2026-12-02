@@ -1,5 +1,6 @@
 #include <engine/core/types/AABB.hpp>
 #include <engine/core/types/Ray.hpp>
+#include <engine/spatial/DynamicBvh.hpp>
 #include <engine/spatial/HashGrid.hpp>
 #include <engine/spatial/Query.hpp>
 #include <engine/testing/Suite.hpp>
@@ -7,10 +8,12 @@
 // Private: forcing a bucket collision needs the hash, and no public caller has
 // any business knowing which bucket a cell lands in.
 #include "GridInternals.hpp"
+#include "RayBox.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -31,6 +34,8 @@ using engine::core::AABB;
 using engine::core::Ray;
 using engine::core::RayHit;
 using engine::core::Vector3;
+using engine::spatial::CastRay;
+using engine::spatial::DynamicBvh;
 using engine::spatial::GridInternals;
 using engine::spatial::HashGrid;
 using engine::spatial::LayerMask;
@@ -1007,4 +1012,135 @@ TEST_CASE("bounded hierarchy and residual walks retain id filters", "[query]") {
 	CHECK(swept.Written == 2);
 	engine::spatial::TraversalBudget noWork{0};
 	CHECK(OverlapBoxAfterId(grid, box, LayerMask::All(), 1, actual, noWork).BudgetExhausted);
+}
+
+namespace {
+	// A deterministic scene of mixed small, long and flat boxes, some sharing
+	// an exact position so equal distances are part of every comparison.
+	std::vector<Proxy> RandomScene(uint64_t seed, size_t count) {
+		uint64_t state = seed;
+		const auto next = [&state](float low, float high) {
+			state = state * 6364136223846793005ull + 1442695040888963407ull;
+			const float unit = static_cast<float>(state >> 40) / static_cast<float>(1ull << 24);
+			return low + (high - low) * unit;
+		};
+		std::vector<Proxy> proxies;
+		for (size_t index = 0; index < count; index++) {
+			const Vector3 centre{next(-40.0f, 40.0f), next(-10.0f, 10.0f), next(-40.0f, 40.0f)};
+			const Vector3 half{next(0.05f, 3.0f), next(0.05f, 1.0f), next(0.05f, 6.0f)};
+			const uint32_t layer = static_cast<uint32_t>(next(0.0f, 3.99f));
+			proxies.push_back({index * 3 + 1, AABB::FromCentre(centre, half), LayerMask::Only(layer)});
+			if (index % 17 == 0)
+				proxies.push_back({index * 3 + 2, AABB::FromCentre(centre, half), LayerMask::All()});
+		}
+		return proxies;
+	}
+
+	// Every proxy the ray enters within reach, nearest first then by id.
+	std::vector<RayHit>
+	BruteForce(std::span<const Proxy> proxies, const Ray &ray, float maxDistance, LayerMask mask) {
+		const RayReciprocal reciprocal{ray.Direction};
+		std::vector<RayHit> hits;
+		for (const Proxy &proxy : proxies) {
+			if (!proxy.Layers.Overlaps(mask)) continue;
+			const auto box = engine::spatial::IntersectRayBox(ray, reciprocal, proxy.Bounds, maxDistance);
+			if (box.Touched) hits.push_back({proxy.Id, box.Distance, ray.PointAt(box.Distance), box.Normal});
+		}
+		std::sort(hits.begin(), hits.end(), [](const RayHit &a, const RayHit &b) {
+			return a.Distance < b.Distance || (a.Distance == b.Distance && a.Id < b.Id);
+		});
+		return hits;
+	}
+}
+
+TEST_CASE("both ray walks agree with a brute-force scan on random scenes", "[query]") {
+	for (uint64_t seed : {1ull, 7ull, 42ull}) {
+		const std::vector<Proxy> proxies = RandomScene(seed, 600);
+		HashGrid grid(4.0f);
+		grid.Rebuild(proxies);
+		DynamicBvh tree;
+		tree.Rebuild(proxies);
+
+		uint64_t state = seed * 31;
+		const auto next = [&state](float low, float high) {
+			state = state * 6364136223846793005ull + 1442695040888963407ull;
+			return low + (high - low) * static_cast<float>(state >> 40) / static_cast<float>(1ull << 24);
+		};
+		for (int cast = 0; cast < 200; cast++) {
+			const Vector3 origin{next(-60.0f, 60.0f), next(-15.0f, 15.0f), next(-60.0f, 60.0f)};
+			const Vector3 toward{next(-1.0f, 1.0f), next(-0.3f, 0.3f), next(-1.0f, 1.0f)};
+			if (toward.MagnitudeSquared() < 1e-4f) continue;
+			// Every fourth ray runs straight along an axis, where parallel slabs decide it.
+			const Vector3 direction = cast % 4 == 0 ? Vector3::ZAxis : toward.Unit();
+			const Ray ray{origin, direction};
+			const float reach = cast % 3 == 0 ? 1000.0f : next(1.0f, 60.0f);
+			const LayerMask mask = cast % 5 == 0 ? LayerMask::Only(2) : LayerMask::All();
+
+			const std::vector<RayHit> expected = BruteForce(proxies, ray, reach, mask);
+			for (const auto &nearest : {Raycast(grid, ray, reach, mask), Raycast(tree, ray, reach, mask)}) {
+				REQUIRE(nearest.has_value() == !expected.empty());
+				if (!nearest) continue;
+				CHECK(nearest->Id == expected.front().Id);
+				CHECK(nearest->Distance == expected.front().Distance);
+				CHECK(nearest->Normal == expected.front().Normal);
+			}
+
+			std::vector<RayHit> gridHits(expected.size() + 1), treeHits(expected.size() + 1);
+			const QueryResult fromGrid = RaycastAll(grid, ray, reach, mask, gridHits);
+			const QueryResult fromTree = RaycastAll(tree, ray, reach, mask, treeHits);
+			REQUIRE(fromGrid.Written == expected.size());
+			REQUIRE(fromTree.Written == expected.size());
+			for (size_t at = 0; at < expected.size(); at++) {
+				CHECK(gridHits[at].Id == expected[at].Id);
+				CHECK(treeHits[at].Id == expected[at].Id);
+			}
+		}
+	}
+}
+
+TEST_CASE("a shrinking reach stops the tree walk behind the first hit", "[query]") {
+	// A row of boxes along the ray. A visitor that keeps only the nearest
+	// sees the first box and none of the ones behind it.
+	std::vector<Proxy> proxies;
+	for (uint64_t index = 0; index < 256; index++) {
+		proxies.push_back(Cube(index + 1, Vector3{static_cast<float>(index) * 2.0f, 0.0f, 0.0f}));
+	}
+	DynamicBvh tree;
+	tree.Rebuild(proxies);
+	HashGrid grid(UNIT_CELL);
+	grid.Rebuild(proxies);
+	const Ray ray{Vector3{-5.0f, 0.0f, 0.0f}, Vector3::XAxis};
+	for (int which = 0; which < 2; which++) {
+		size_t visited = 0;
+		const auto nearestOnly = [&](const Proxy &, float entry, float) {
+			visited++;
+			return entry;
+		};
+		if (which == 0) {
+			CastRay(tree, ray, 1000.0f, LayerMask::All(), nearestOnly);
+		} else {
+			CastRay(grid, ray, 1000.0f, LayerMask::All(), nearestOnly);
+		}
+		CHECK(visited == 1);
+	}
+}
+
+TEST_CASE("a ray walk with no direction or no reach visits nothing", "[query]") {
+	const std::array<Proxy, 1> proxies{Cube(1, Vector3{0.0f, 0.0f, 0.0f})};
+	DynamicBvh tree;
+	tree.Rebuild(proxies);
+	HashGrid grid(UNIT_CELL);
+	grid.Rebuild(proxies);
+	size_t visited = 0;
+	const auto count = [&](const Proxy &, float, float reach) {
+		visited++;
+		return reach;
+	};
+	CastRay(tree, Ray{Vector3{}, Vector3{}}, 10.0f, LayerMask::All(), count);
+	CastRay(grid, Ray{Vector3{}, Vector3{}}, 10.0f, LayerMask::All(), count);
+	CastRay(tree, Ray{Vector3{-2.0f, 0.0f, 0.0f}, Vector3::XAxis}, 0.0f, LayerMask::All(), count);
+	CastRay(grid, Ray{Vector3{-2.0f, 0.0f, 0.0f}, Vector3::XAxis}, 0.0f, LayerMask::All(), count);
+	CHECK(visited == 0);
+	// Starting inside reports an entry of zero.
+	CHECK(Raycast(tree, Ray{Vector3{}, Vector3::XAxis}, 10.0f)->Distance == 0.0f);
 }
