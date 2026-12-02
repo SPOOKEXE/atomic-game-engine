@@ -1252,6 +1252,8 @@ namespace engine::script {
 	void OpenBaseExtras(lua_State *state);
 
 	// Installs the read-only `MeshKernels` table: bulk, deterministic kernels
+	// @param state The VM.
+	void OpenMeshKernels(lua_State *state);
 	// over packed `buffer` vertex streams (`script/MeshKernels.hpp`).
 	//
 
