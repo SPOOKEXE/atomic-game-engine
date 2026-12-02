@@ -160,7 +160,9 @@ set(scene_libraries
 	MagicTests/TerrainCore
 	MagicTests/TerrainRuntime
 	Libraries/MagicCore
-	Libraries/TerrainCore)
+	Libraries/TerrainCore
+	MirrorTriangles/MirrorFacets
+	StressMirrors/MirrorFacets)
 
 foreach(pair IN LISTS scene_libraries)
 	string(REPLACE "/" ";" parts "${pair}")

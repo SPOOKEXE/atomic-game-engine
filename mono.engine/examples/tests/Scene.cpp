@@ -49,6 +49,8 @@
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
+#include <glm/mat4x4.hpp>
+#include <glm/vec4.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -57,6 +59,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <string>
 #include <string_view>
@@ -3422,6 +3425,94 @@ TEST_CASE("the recursive mirror demo moves through a bounded history corridor", 
 	CHECK(engine::scene::SurfaceLimitOf(store) == 2);
 }
 
+// One triangle mirror cell of a demo: its part and its outer triangle in world
+// space.
+struct MirrorFacet {
+	Entity Part = engine::ecs::NULL_ENTITY;
+	std::array<engine::core::Vector3, 3> Corners;
+};
+
+// The triangle mirror cells whose names start with `prefix`. Each cell is a
+// `MeshPart` whose editable mesh is centred on its own box, with the reflecting
+// triangle on the box's front (-Z) face; this checks both and returns that
+// triangle's corners in world space.
+std::vector<MirrorFacet> MirrorFacetsOf(Store &store, std::string_view prefix, float epsilon) {
+	std::vector<std::pair<Name, const engine::scene::EditableMesh *>> meshes;
+	store.Each<const engine::scene::EditableMesh>([&](Entity entity, const engine::scene::EditableMesh &mesh) {
+		meshes.emplace_back(engine::scene::EditableMeshContentName(store, entity), &mesh);
+	});
+	std::vector<MirrorFacet> facets;
+	store.Each<const engine::scene::Transform, const engine::scene::Bounds, const Visual>(
+		[&](Entity part,
+			const engine::scene::Transform &transform,
+			const engine::scene::Bounds &bounds,
+			const Visual &visual) {
+			if (store.InstanceNameOf(part).Text().rfind(prefix, 0) != 0) {
+				return;
+			}
+			const auto found = std::find_if(meshes.begin(), meshes.end(), [&](const auto &entry) {
+				return entry.first == visual.Mesh;
+			});
+			REQUIRE(found != meshes.end());
+			const auto &positions = found->second->Positions;
+			REQUIRE(!positions.empty());
+
+			// Centred on its own box, and the part is that box, so the renderer
+			// draws it at scale one.
+			engine::core::Vector3 least = positions.front();
+			engine::core::Vector3 most = positions.front();
+			for (const auto &at : positions) {
+				least = least.Min(at);
+				most = most.Max(at);
+			}
+			CHECK(((least + most) * 0.5f).Magnitude() < epsilon);
+			CHECK(((most - least) * 0.5f - bounds.HalfExtent).Magnitude() < epsilon);
+
+			MirrorFacet facet;
+			facet.Part = part;
+			size_t corners = 0;
+			for (const auto &at : positions) {
+				if (at.Z - least.Z > epsilon) {
+					continue;
+				}
+				const auto world = transform.Frame.PointToWorldSpace(at);
+				const bool seen = std::any_of(
+					facet.Corners.begin(), facet.Corners.begin() + corners, [&](const auto &corner) {
+						return (corner - world).Magnitude() < epsilon;
+					}
+				);
+				if (!seen) {
+					REQUIRE(corners < 3);
+					facet.Corners[corners++] = world;
+				}
+			}
+			REQUIRE(corners == 3);
+			facets.push_back(facet);
+		}
+	);
+	return facets;
+}
+
+// The ray a mirror's capture rendered at the picture coordinate a world point
+// on its pane samples, for a viewer at `eye`. A planar mirror must render the
+// viewer's ray to the point reflected through the pane's world plane.
+engine::core::Vector3 CapturedRay(
+	const engine::scene::SurfacePane &pane, const engine::core::Vector3 &eye, const engine::core::Vector3 &point
+) {
+	const auto reflected = engine::scene::ReflectCamera(pane, engine::core::CFrame(eye), {});
+	REQUIRE(reflected.Renders);
+	const glm::mat4 viewProjection =
+		engine::scene::ResolveSurfaceCamera(
+			reflected.Frame, engine::scene::SurfaceProjection(reflected.Lens, reflected.Frame)
+		)
+			.ViewProjection;
+	const glm::vec4 clip = viewProjection * glm::vec4(point.X, point.Y, point.Z, 1.0f);
+	REQUIRE(clip.w > 0.0f);
+	glm::vec4 far = glm::inverse(viewProjection) * glm::vec4(clip.x / clip.w, clip.y / clip.w, 1.0f, 1.0f);
+	far /= far.w;
+	return (engine::core::Vector3{far.x, far.y, far.z} - point).Unit();
+}
+
 // The mirror ball is a closed geodesic shell of triangle mirrors over a disco floor.
 //
 // Every facet's outer triangle has its corners on one sphere and shares each
@@ -3449,69 +3540,11 @@ TEST_CASE(
 	// frames, so this allows a few rounding steps at a radius of about twenty.
 	constexpr float EPSILON = 1.0e-4f;
 
-	std::vector<std::pair<Name, const engine::scene::EditableMesh *>> meshes;
-	store.Each<const engine::scene::EditableMesh>([&](Entity entity, const engine::scene::EditableMesh &mesh) {
-		meshes.emplace_back(engine::scene::EditableMeshContentName(store, entity), &mesh);
-	});
+	const std::vector<MirrorFacet> facets = MirrorFacetsOf(store, "Facet_", EPSILON);
+	using Facet = MirrorFacet;
 
-	// Each facet's outer triangle in world space: the mesh corners on the box's
-	// front (-Z) face, which is the face the surface camera reflects through.
-	struct Facet {
-		Entity Part = engine::ecs::NULL_ENTITY;
-		std::array<engine::core::Vector3, 3> Corners;
-	};
-	std::vector<Facet> facets;
-	store.Each<const engine::scene::Transform, const engine::scene::Bounds, const Visual>(
-		[&](Entity part,
-			const engine::scene::Transform &transform,
-			const engine::scene::Bounds &bounds,
-			const Visual &visual) {
-			if (store.InstanceNameOf(part).Text().rfind("Facet_", 0) != 0) {
-				return;
-			}
-			const auto found = std::find_if(meshes.begin(), meshes.end(), [&](const auto &entry) {
-				return entry.first == visual.Mesh;
-			});
-			REQUIRE(found != meshes.end());
-			const auto &positions = found->second->Positions;
-			REQUIRE(!positions.empty());
-
-			// The mesh is centred on its own box and the part is that box, so
-			// the renderer draws it at scale one.
-			engine::core::Vector3 least = positions.front();
-			engine::core::Vector3 most = positions.front();
-			for (const auto &at : positions) {
-				least = least.Min(at);
-				most = most.Max(at);
-			}
-			CHECK(((least + most) * 0.5f).Magnitude() < EPSILON);
-			CHECK(((most - least) * 0.5f - bounds.HalfExtent).Magnitude() < EPSILON);
-
-			Facet facet;
-			facet.Part = part;
-			size_t corners = 0;
-			for (const auto &at : positions) {
-				if (at.Z - least.Z > EPSILON) {
-					continue;
-				}
-				const auto world = transform.Frame.PointToWorldSpace(at);
-				const bool seen = std::any_of(
-					facet.Corners.begin(), facet.Corners.begin() + corners, [&](const auto &corner) {
-						return (corner - world).Magnitude() < EPSILON;
-					}
-				);
-				if (!seen) {
-					REQUIRE(corners < 3);
-					facet.Corners[corners++] = world;
-				}
-			}
-			REQUIRE(corners == 3);
-			facets.push_back(facet);
-		}
-	);
-
-	// Two subdivisions of an icosahedron.
-	REQUIRE(facets.size() == 320);
+	// Three subdivisions of an icosahedron.
+	REQUIRE(facets.size() == 1280);
 
 	// The centre by symmetry, then every corner at one radius from it.
 	engine::core::Vector3 centre;
@@ -3528,37 +3561,30 @@ TEST_CASE(
 	CHECK(worst < EPSILON);
 
 	// Closed: every edge belongs to exactly two facets, and the shell is a
-	// sphere by Euler's formula, 162 - 480 + 320 = 2.
+	// sphere by Euler's formula, 642 - 1920 + 1280 = 2.
 	std::vector<engine::core::Vector3> distinct;
-	for (const Facet &facet : facets)
-		for (const auto &corner : facet.Corners)
-			if (std::none_of(distinct.begin(), distinct.end(), [&](const auto &at) {
-					return (at - corner).Magnitude() < EPSILON;
-				}))
-				distinct.push_back(corner);
-	CHECK(distinct.size() == 162);
-	size_t unmatched = 0;
-	for (size_t index = 0; index < facets.size(); ++index) {
+	const auto vertexOf = [&](const engine::core::Vector3 &corner) {
+		for (size_t index = 0; index < distinct.size(); ++index)
+			if ((distinct[index] - corner).Magnitude() < EPSILON) return index;
+		distinct.push_back(corner);
+		return distinct.size() - 1;
+	};
+	std::map<std::pair<size_t, size_t>, size_t> edges;
+	for (const Facet &facet : facets) {
+		std::array<size_t, 3> ids{};
+		for (size_t corner = 0; corner < 3; ++corner)
+			ids[corner] = vertexOf(facet.Corners[corner]);
 		for (size_t edge = 0; edge < 3; ++edge) {
-			const auto &from = facets[index].Corners[edge];
-			const auto &to = facets[index].Corners[(edge + 1) % 3];
-			size_t sharing = 0;
-			for (size_t other = 0; other < facets.size(); ++other) {
-				if (other == index) {
-					continue;
-				}
-				for (size_t side = 0; side < 3; ++side) {
-					const auto &a = facets[other].Corners[side];
-					const auto &b = facets[other].Corners[(side + 1) % 3];
-					if (((a - from).Magnitude() < EPSILON && (b - to).Magnitude() < EPSILON) ||
-						((a - to).Magnitude() < EPSILON && (b - from).Magnitude() < EPSILON)) {
-						++sharing;
-					}
-				}
-			}
-			unmatched += sharing == 1 ? 0 : 1;
+			const size_t from = ids[edge];
+			const size_t to = ids[(edge + 1) % 3];
+			++edges[{std::min(from, to), std::max(from, to)}];
 		}
 	}
+	CHECK(distinct.size() == 642);
+	CHECK(edges.size() == 1920);
+	size_t unmatched = 0;
+	for (const auto &[edge, sharing] : edges)
+		unmatched += sharing == 2 ? 0 : 1;
 	CHECK(unmatched == 0);
 
 	// Every facet mirrors, through a pane on its own triangle's plane that faces out.
@@ -3587,6 +3613,30 @@ TEST_CASE(
 
 	CHECK(engine::scene::SurfaceBouncesOf(store) == 1);
 
+	// What each facet facing the demo camera shows it is the camera's ray
+	// reflected through that facet's world plane, at its middle and towards each
+	// corner. Facets the camera sees within the edge-on margin draw nothing.
+	const engine::core::Vector3 camera = centre + engine::core::Vector3{0.0f, -3.0f, 44.0f};
+	size_t misdirected = 0;
+	for (const engine::scene::SurfacePane &pane : panes) {
+		const auto facet = std::find_if(facets.begin(), facets.end(), [&](const Facet &candidate) {
+			return candidate.Part == pane.Part;
+		});
+		if (facet == facets.end() || (camera - pane.Centre).Dot(pane.Normal) <= 0.5f) {
+			continue;
+		}
+		const auto middle = (facet->Corners[0] + facet->Corners[1] + facet->Corners[2]) * (1.0f / 3.0f);
+		for (const auto &point : {middle,
+								  middle + (facet->Corners[0] - middle) * 0.9f,
+								  middle + (facet->Corners[1] - middle) * 0.9f,
+								  middle + (facet->Corners[2] - middle) * 0.9f}) {
+			const auto incoming = (point - camera).Unit();
+			const auto expected = incoming - pane.Normal * (2.0f * incoming.Dot(pane.Normal));
+			misdirected += (CapturedRay(pane, camera, point) - expected).Magnitude() < 1.0e-3f ? 0 : 1;
+		}
+	}
+	CHECK(misdirected == 0);
+
 	// The disco floor is 1x1-stud tiles, few enough for a stress scene to keep.
 	size_t tiles = 0;
 	store.Each<const engine::scene::Bounds>([&](Entity part, const engine::scene::Bounds &bounds) {
@@ -3599,6 +3649,68 @@ TEST_CASE(
 	});
 	CHECK(tiles > 1000);
 	CHECK(tiles < 2000);
+}
+
+// The mirror ball's facets laid flat on one plane reflect exactly like one large
+// mirror: each cell's capture renders, at every point of its triangle, the same
+// ray a single pane over the whole net renders there. The cells come from the
+// module the ball itself is built with, so a construction the mirror path
+// mishandled (a facet's turn in its plane, its winding or its shared mesh)
+// would show up here as a cell rendering a different ray.
+TEST_CASE("the mirror ball's facets laid flat reflect like one mirror", "[examples][scene][mirrors]") {
+	const StagedAssets assets;
+
+	Store store("mirrortriangles");
+	Scheduler systems;
+	std::string error;
+	const bool loaded = LoadScene(store, systems, ExamplePath("MirrorTriangles.luau"), error);
+	INFO(error);
+	REQUIRE(loaded);
+
+	constexpr float EPSILON = 1.0e-4f;
+	// The script's camera eye.
+	const engine::core::Vector3 eye{5.0f, 13.0f, 34.0f};
+
+	const std::vector<MirrorFacet> facets = MirrorFacetsOf(store, "Facet_", EPSILON);
+	REQUIRE(facets.size() == 1280);
+
+	// Every corner on the plane z = 0, and one pane over all of them.
+	engine::core::Vector3 least{1.0e9f, 1.0e9f, 0.0f};
+	engine::core::Vector3 most{-1.0e9f, -1.0e9f, 0.0f};
+	for (const MirrorFacet &facet : facets) {
+		for (const auto &corner : facet.Corners) {
+			CHECK(std::abs(corner.Z) < EPSILON);
+			least = least.Min(corner);
+			most = most.Max(corner);
+		}
+	}
+	engine::scene::SurfacePane whole;
+	whole.Centre = (least + most) * 0.5f;
+	whole.Centre.Z = 0.0f;
+	whole.Normal = {0.0f, 0.0f, 1.0f};
+	whole.First = {(most.X - least.X) * 0.5f, 0.0f, 0.0f};
+	whole.Second = {0.0f, (most.Y - least.Y) * 0.5f, 0.0f};
+
+	static thread_local std::vector<engine::scene::SurfacePane> panes;
+	REQUIRE(engine::scene::GatherSurfacePanes(store, panes) == facets.size());
+	size_t different = 0;
+	for (const engine::scene::SurfacePane &pane : panes) {
+		CHECK((pane.Normal - whole.Normal).Magnitude() < EPSILON);
+		const auto facet = std::find_if(facets.begin(), facets.end(), [&](const MirrorFacet &candidate) {
+			return candidate.Part == pane.Part;
+		});
+		REQUIRE(facet != facets.end());
+		const auto centre = (facet->Corners[0] + facet->Corners[1] + facet->Corners[2]) * (1.0f / 3.0f);
+		for (const auto &point : {centre,
+								  centre + (facet->Corners[0] - centre) * 0.95f,
+								  centre + (facet->Corners[1] - centre) * 0.95f,
+								  centre + (facet->Corners[2] - centre) * 0.95f}) {
+			different += (CapturedRay(pane, eye, point) - CapturedRay(whole, eye, point)).Magnitude() < 1.0e-3f
+							 ? 0
+							 : 1;
+		}
+	}
+	CHECK(different == 0);
 }
 
 // What the studio's `World -> New Scene from Example` menu is built from.

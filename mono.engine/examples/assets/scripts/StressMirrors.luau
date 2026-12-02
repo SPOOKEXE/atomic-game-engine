@@ -8,9 +8,11 @@
 -- facet a bright, moving picture to reflect.
 --
 -- Run with client --script StressMirrors.luau, or import it from Studio's example menu.
--- SUBDIVISIONS controls the facet count: 20, 80, 320, then 1,280. RADIUS scales the ball.
+-- SUBDIVISIONS controls the facet count: 20, 80, 320, then 1,280, each level doubling the
+-- facets along every great circle. Three is the most `scene::MAX_SURFACES` mirrors.
+-- RADIUS scales the ball.
 
-local SUBDIVISIONS = 2
+local SUBDIVISIONS = 3
 local RADIUS = 12
 
 -- Zero mirrors every facet. A positive count limits cameras for a smaller stress scene.
@@ -39,144 +41,27 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 -- so the measured depth would climb at every level and the passes would multiply.
 workspace.SurfaceBounces = 1
 
--- --- the ico-sphere ----------------------------------------------------------
---
--- Points are kept as plain number triples, so every step runs in double
--- precision and a vertex shared by six facets is the same value for all of them.
--- Only the final mesh positions and frames are rounded to `Vector3`.
-
-type Point = { number }
-type Face = { number }
-
-local function add(a: Point, b: Point): Point
-	return { a[1] + b[1], a[2] + b[2], a[3] + b[3] }
-end
-
-local function sub(a: Point, b: Point): Point
-	return { a[1] - b[1], a[2] - b[2], a[3] - b[3] }
-end
-
-local function scale(a: Point, s: number): Point
-	return { a[1] * s, a[2] * s, a[3] * s }
-end
-
-local function dot(a: Point, b: Point): number
-	return a[1] * b[1] + a[2] * b[2] + a[3] * b[3]
-end
-
-local function cross(a: Point, b: Point): Point
-	return { a[2] * b[3] - a[3] * b[2], a[3] * b[1] - a[1] * b[3], a[1] * b[2] - a[2] * b[1] }
-end
-
-local function unit(a: Point): Point
-	return scale(a, 1 / math.sqrt(dot(a, a)))
-end
-
-local function vector(a: Point): Vector3
-	return Vector3.new(a[1], a[2], a[3])
-end
-
--- The golden ratio, which is what makes twelve points on a sphere regular.
-local PHI = (1 + math.sqrt(5)) / 2
-
-local vertices: { Point } = {
-	{ -1, PHI, 0 },
-	{ 1, PHI, 0 },
-	{ -1, -PHI, 0 },
-	{ 1, -PHI, 0 },
-	{ 0, -1, PHI },
-	{ 0, 1, PHI },
-	{ 0, -1, -PHI },
-	{ 0, 1, -PHI },
-	{ PHI, 0, -1 },
-	{ PHI, 0, 1 },
-	{ -PHI, 0, -1 },
-	{ -PHI, 0, 1 },
-}
-
--- Every base vertex is put on the unit sphere before splitting, and every
--- midpoint is put on it as it is made, so a later level splits the curved
--- triangles rather than the flat ones.
-for index, at in vertices do
-	vertices[index] = unit(at)
-end
-
-local faces: { Face } = {
-	{ 1, 12, 6 },
-	{ 1, 6, 2 },
-	{ 1, 2, 8 },
-	{ 1, 8, 11 },
-	{ 1, 11, 12 },
-	{ 2, 6, 10 },
-	{ 6, 12, 5 },
-	{ 12, 11, 3 },
-	{ 11, 8, 7 },
-	{ 8, 2, 9 },
-	{ 4, 10, 5 },
-	{ 4, 5, 3 },
-	{ 4, 3, 7 },
-	{ 4, 7, 9 },
-	{ 4, 9, 10 },
-	{ 5, 10, 6 },
-	{ 3, 5, 12 },
-	{ 7, 3, 11 },
-	{ 9, 7, 8 },
-	{ 10, 9, 2 },
-}
-
--- Each edge's midpoint is made once and shared by the two faces on that edge.
--- Without the cache the two faces would get separate vertices and the shell
--- would only meet where rounding happened to agree.
-for _ = 1, SUBDIVISIONS do
-	local split: { Face } = {}
-	local shared: { [string]: number } = {}
-
-	local function midpoint(a: number, b: number): number
-		local key = if a < b then `{a}_{b}` else `{b}_{a}`
-		local found = shared[key]
-		if found ~= nil then
-			return found
-		end
-
-		table.insert(vertices, unit(add(vertices[a], vertices[b])))
-		shared[key] = #vertices
-		return #vertices
-	end
-
-	for _, face in faces do
-		local ab = midpoint(face[1], face[2])
-		local bc = midpoint(face[2], face[3])
-		local ca = midpoint(face[3], face[1])
-
-		-- The corner triangles keep their parent's winding, and so does the
-		-- middle one taken in the same order.
-		table.insert(split, { face[1], ab, ca })
-		table.insert(split, { face[2], bc, ab })
-		table.insert(split, { face[3], ca, bc })
-		table.insert(split, { ab, bc, ca })
-	end
-
-	faces = split
-end
-
-for index, at in vertices do
-	vertices[index] = scale(at, RADIUS)
-end
-
-workspace.MaxSurfaces = #faces
-
 -- --- the facets --------------------------------------------------------------
 --
--- Each facet is one `MeshPart` cell: the outer triangle on the sphere, the same
--- triangle pulled `SHELL` studs towards the centre, and three side walls. The
--- side walls of neighbouring cells lie on the same plane through the centre, so
--- the cells tile a spherical shell exactly.
---
--- The cell's frame has -Z pointing outward, because a `SurfaceCamera` on the
--- `Front` face reflects along -Z. The outer triangle sits on the frame's z = 0
--- plane, which is the box's front face, so the reflecting plane and the
--- triangle are the same plane. The mesh is centred on its own bounding box and
--- the part is sized to that box, so the renderer draws it at scale one.
+-- Built by the `MirrorFacets` module this scene shares with
+-- `MirrorTriangles.luau`, so the flat net there is made of exactly these cells.
+
+local MirrorFacets = require((script :: any).MirrorFacets)
+
+local GLASS = Color3.new(0.88, 0.90, 0.94)
+
+local facets, mirrored = MirrorFacets.Build({
+	Subdivisions = SUBDIVISIONS,
+	Radius = RADIUS,
+	Shell = SHELL,
+	SurfaceSize = SURFACE_SIZE,
+	Colour = GLASS,
+	MirrorLimit = MIRROR_LIMIT,
+	Parent = workspace,
+	MeshParent = ReplicatedStorage,
+})
+
+workspace.MaxSurfaces = #facets
 
 type Tile = { Body: MeshPart, Local: CFrame }
 
@@ -187,114 +72,11 @@ local tiles: { Tile } = {}
 local bodies: { Instance } = {}
 local placements: { CFrame } = {}
 
--- Which facets get a camera, spread rather than taken from the front of the
--- list, because subdivision emits a base triangle's children together.
-local wanted = if MIRROR_LIMIT <= 0 then #faces else math.min(MIRROR_LIMIT, #faces)
-local stride = math.max(math.floor(#faces / wanted), 1)
-local mirrored = 0
-
-local INNER = (RADIUS - SHELL) / RADIUS
-local GLASS = Color3.new(0.88, 0.90, 0.94)
-
--- Adds one flat polygon (three or four corners in order) to `mesh`, wound so its
--- normal points away from `inside`. Each face gets its own vertices so the
--- normals stay flat rather than being averaged across the cell's edges.
-local function addPolygon(mesh: EditableMesh, corners: { Point }, inside: Point)
-	local normal = unit(cross(sub(corners[2], corners[1]), sub(corners[3], corners[1])))
-	local middle = { 0, 0, 0 }
-	for _, corner in corners do
-		middle = add(middle, scale(corner, 1 / #corners))
-	end
-	if dot(normal, sub(middle, inside)) < 0 then
-		local reversed: { Point } = {}
-		for at = #corners, 1, -1 do
-			table.insert(reversed, corners[at])
-		end
-		corners = reversed
-		normal = scale(normal, -1)
-	end
-
-	local ids: { number } = {}
-	for _, corner in corners do
-		table.insert(ids, mesh:AddVertex(vector(corner), vector(normal)))
-	end
-	for at = 2, #ids - 1 do
-		mesh:AddTriangle(ids[1], ids[at], ids[at + 1])
-	end
-end
-
-for index, face in faces do
-	local a = vertices[face[1]]
-	local b = vertices[face[2]]
-	local c = vertices[face[3]]
-
-	local outward = unit(cross(sub(b, a), sub(c, a)))
-	if dot(outward, add(add(a, b), c)) < 0 then
-		outward = scale(outward, -1)
-	end
-
-	-- X along an edge, Z inward, Y completing a right-handed frame.
-	local axisX = unit(sub(b, a))
-	local axisZ = scale(outward, -1)
-	local axisY = cross(axisZ, axisX)
-
-	local corners = { a, b, c, scale(a, INNER), scale(b, INNER), scale(c, INNER) }
-
-	-- Every corner in the frame's axes, measured from `a`.
-	local projected: { Point } = {}
-	local least = { math.huge, math.huge, math.huge }
-	local most = { -math.huge, -math.huge, -math.huge }
-	for _, corner in corners do
-		local offset = sub(corner, a)
-		local at = { dot(offset, axisX), dot(offset, axisY), dot(offset, axisZ) }
-		table.insert(projected, at)
-		for axis = 1, 3 do
-			least[axis] = math.min(least[axis], at[axis])
-			most[axis] = math.max(most[axis], at[axis])
-		end
-	end
-	local middle = scale(add(least, most), 0.5)
-
-	local mesh = Instance.new("EditableMesh")
-	mesh.Name = `FacetMesh_{index}`
-	mesh.Parent = ReplicatedStorage
-
-	local centred: { Point } = {}
-	for at, point in projected do
-		centred[at] = sub(point, middle)
-	end
-	local inside = scale(add(add(centred[1], centred[2]), add(add(centred[3], centred[4]), add(centred[5], centred[6]))), 1 / 6)
-	addPolygon(mesh, { centred[1], centred[2], centred[3] }, inside)
-	addPolygon(mesh, { centred[4], centred[5], centred[6] }, inside)
-	for edge = 1, 3 do
-		local next = edge % 3 + 1
-		addPolygon(mesh, { centred[edge], centred[next], centred[next + 3], centred[edge + 3] }, inside)
-	end
-
-	local origin = add(a, add(add(scale(axisX, middle[1]), scale(axisY, middle[2])), scale(axisZ, middle[3])))
-	local frame = CFrame.fromMatrix(vector(origin), vector(axisX), vector(axisY), vector(axisZ))
-
-	local tile = Instance.new("MeshPart")
-	tile.Name = `Facet_{index}`
-	tile.Anchored = true
-	tile.Size = vector(sub(most, least))
-	tile.CFrame = CFrame.new(Vector3.new(0, HEIGHT, 0)) * frame
-	tile.Color = GLASS
-	tile.MeshId = mesh.ContentId
-	tile.Parent = workspace
-
-	if (index - 1) % stride == 0 and mirrored < wanted then
-		local eye = Instance.new("SurfaceCamera")
-		eye.Name = `FacetCamera_{index}`
-		eye.SurfaceSize = SURFACE_SIZE
-		eye.Face = Enum.NormalId.Front
-		eye.Parent = tile
-		mirrored += 1
-	end
-
-	table.insert(tiles, { Body = tile, Local = frame })
-	bodies[#tiles] = tile
-	placements[#tiles] = tile.CFrame
+for _, facet in facets do
+	facet.Part.CFrame = CFrame.new(Vector3.new(0, HEIGHT, 0)) * facet.Local
+	table.insert(tiles, { Body = facet.Part, Local = facet.Local })
+	bodies[#tiles] = facet.Part
+	placements[#tiles] = facet.Part.CFrame
 end
 
 -- --- the room ----------------------------------------------------------------
@@ -313,6 +95,30 @@ floor.CFrame = CFrame.new(Vector3.new(0, -0.5 + GROUND_LIFT, 0))
 floor.Color = Color3.new(0.16, 0.17, 0.20)
 floor.Parent = workspace
 
+-- Walls and a ceiling close the room, so every facet reflects lit geometry
+-- rather than the black void a room with no sky would show.
+local ROOM = 80
+local ROOF = 60
+local WALL = Color3.fromRGB(38, 30, 62)
+for index, place in
+	{
+		{ Vector3.new(0, ROOF + 0.5, 0), Vector3.new(ROOM * 2, 1, ROOM * 2) },
+		{ Vector3.new(ROOM + 0.5, ROOF / 2, 0), Vector3.new(1, ROOF, ROOM * 2) },
+		{ Vector3.new(-ROOM - 0.5, ROOF / 2, 0), Vector3.new(1, ROOF, ROOM * 2) },
+		{ Vector3.new(0, ROOF / 2, ROOM + 0.5), Vector3.new(ROOM * 2, ROOF, 1) },
+		{ Vector3.new(0, ROOF / 2, -ROOM - 0.5), Vector3.new(ROOM * 2, ROOF, 1) },
+	}
+do
+	local wall = Instance.new("Part")
+	wall.Name = `Wall_{index}`
+	wall.Anchored = true
+	wall.Size = place[2]
+	wall.CFrame = CFrame.new(place[1])
+	wall.Color = WALL
+	wall.CastShadow = false
+	wall.Parent = workspace
+end
+
 local PILLARS = 10
 for index = 1, PILLARS do
 	local angle = (index / PILLARS) * math.pi * 2
@@ -323,6 +129,39 @@ for index = 1, PILLARS do
 	pillar.CFrame = CFrame.new(Vector3.new(math.cos(angle) * 42, (6 + index * 1.6) / 2, math.sin(angle) * 42))
 	pillar.Color = Color3.new(0.15 + index * 0.08, 0.85 - index * 0.06, 0.35 + index * 0.05)
 	pillar.Parent = workspace
+end
+
+-- A hue wheel overhead: a ring of glowing segments whose hue runs once around
+-- the full circle. Its reflection shows how direction changes from facet to
+-- facet, so a facet showing the wrong hue, a jump or a reversed order stands out.
+local WHEEL_SEGMENTS = 96
+local WHEEL_RADIUS = 26
+local WHEEL_HEIGHT = HEIGHT + 18
+
+-- Fully saturated colour at `hue` turns around the wheel, 0 to 1.
+local function hueColour(hue: number): Color3
+	local function channel(offset: number): number
+		local at = (hue * 6 + offset) % 6
+		return math.clamp(math.abs(at - 3) - 1, 0, 1)
+	end
+	return Color3.new(channel(0), channel(4), channel(2))
+end
+
+for index = 1, WHEEL_SEGMENTS do
+	local angle = ((index - 0.5) / WHEEL_SEGMENTS) * math.pi * 2
+	local segment = Instance.new("Part")
+	segment.Name = `Wheel_{index}`
+	segment.Anchored = true
+	segment.CanCollide = false
+	segment.CastShadow = false
+	segment.Size = Vector3.new(1.5, 1.5, 2 * math.pi * WHEEL_RADIUS / WHEEL_SEGMENTS + 0.05)
+	segment.CFrame = CFrame.new(Vector3.new(math.cos(angle) * WHEEL_RADIUS, WHEEL_HEIGHT, math.sin(angle) * WHEEL_RADIUS))
+		* CFrame.fromOrientation(0, -angle, 0)
+	local colour = hueColour((index - 0.5) / WHEEL_SEGMENTS)
+	segment.Color = colour
+	segment.EmissiveTint = colour
+	segment.EmissiveStrength = 1
+	segment.Parent = workspace
 end
 
 -- --- the disco floor ---------------------------------------------------------
@@ -380,7 +219,7 @@ end
 print(
 	string.format(
 		"stressmirrors: %d facets at subdivision %d, %d of them mirrors, %d disco tiles",
-		#faces,
+		#facets,
 		SUBDIVISIONS,
 		mirrored,
 		#disco
