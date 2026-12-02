@@ -60,6 +60,8 @@ CURRENT:
 - [_] Start a server `Script` added at runtime. Only the client role runs new scripts (`Runtime::RunNewScripts`), so a server script cloned or parented in while the game runs never starts; `StressScripts.luau` uses closures for this reason. Maybe just don't replicate server scripts altogether.
 - [_] Completely fix NodeGraph UI element and functionality in full (Nodes + Ports + Connecting ports + Dragging around + Insertion + Viewing + Supported Node Visualisations (progress bars, state text, coloring the outline), etc). Really polish and ensure its functioning properly with all interactions.
 - [_] Consider merging the avbd physics improvements or revisit it first and consider any improvements. Reconcile code since its from an outdated commit pre-refactor-changes.
+- [_] Revisit and consolidate the spatial querying system. It may need some upgrades and consolidation. Do this before raycasting (but keeping it in mind, as well as bbox-based searching). Also consider ECS-based algorithms around it for performance (i.e. gpu? vectorised? contiguous memory.).
+- [_] Revisit and consolidate the raycasting system. It may need some upgrades and consolidation as its split and unperformant (needs better spatial querying algorithms). Also consider ECS-based algorithms around it for performance (i.e. gpu? vectorised? contiguous memory.).
 
 STUDIO:
 - [_] Build out the script editor and polish the workflow around it
@@ -85,10 +87,6 @@ IMAGECOMPOSER:
 - [_] Support rendering the static AND dynamic images
 - [_] Support loading textures into the graph
 - [_] Support calling other (saved) graphs into this graph (check for recursive)
-
-SPATIAL/RAYCAST:
-- [_] Revisit and consolidate the spatial querying system. It may need some upgrades and consolidation. Do this before raycasting (but keeping it in mind, as well as bbox-based searching). Also consider ECS-based algorithms around it for performance (i.e. gpu? vectorised? contiguous memory.).
-- [_] Revisit and consolidate the raycasting system. It may need some upgrades and consolidation as its split and unperformant (needs better spatial querying algorithms). Also consider ECS-based algorithms around it for performance (i.e. gpu? vectorised? contiguous memory.).
 
 CHARACTER:
 - [_] ```const char *CameraModeName(scene::CameraMode mode) {
