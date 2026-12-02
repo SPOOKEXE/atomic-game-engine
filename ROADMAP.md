@@ -46,6 +46,7 @@ Each version remains active until its outstanding validation and optimization ga
 ### v0.26.2
 
 STUDIO:
+- [_] Separate blackhole lens effect from the light emission behavior. That way we can use the lens effect anywhere without the effect. Maybe a LightEmitter (has near-same components as particleemitter but emits a light field)?
 - [_] Add AutoLOD to Models and Folders so it auto-applies to items underneath (maybe make the component generalised for any).
 - [_] Add a "AutoLODHider" component with three-level thresholds to "hide" objects as well instead of rendering them.
 - [_] Start a server `Script` added at runtime. Only the client role runs new scripts (`Runtime::RunNewScripts`), so a server script cloned or parented in while the game runs never starts; `StressScripts.luau` uses closures for this reason. Maybe just don't replicate server scripts altogether.
