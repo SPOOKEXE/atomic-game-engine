@@ -4,7 +4,7 @@
 
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Entity.hpp>
-#include <engine/ecs/Store.hpp>
+#include <engine/ecs/StoreFwd.hpp>
 #include <engine/replication/Audit.hpp>
 #include <engine/replication/Protocol.hpp>
 #include <engine/replication/Submission.hpp>
@@ -18,6 +18,10 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+
+namespace engine::ecs {
+	class Schema;
+}
 
 namespace engine::replication {
 	class ReplicationObservations;
@@ -217,6 +221,13 @@ namespace engine::replication {
 		// business receiving - a server-side AI's scratch state, a pending bus
 		// request - and a default of "everything" makes leaking one the
 		// consequence of forgetting rather than of deciding.
+		//
+		// Script-defined schemas also opt in through the `replicated` component
+		// tag, including schemas declared after clients join. Publish discovers
+		// them as observed rows and reliably sends bounded field definitions
+		// before values. Interest still controls which rows and definitions cross.
+		// Removing the tag retires automatic replication; an explicit declaration
+		// here takes precedence over the tag.
 		//
 		// @param component The component's registered name.
 		// @param detection How changes are detected.
@@ -627,11 +638,28 @@ namespace engine::replication {
 		// @param client The client to ask about.
 		// @return Its status, or an empty record for an unknown handle.
 		ClientStatus StatusOf(ClientId client) const;
+		// Whether any admitted client needs an initial or continuing snapshot stream.
+		bool HasPendingSnapshots() const;
+		// Applies the same configured interest selector used by component publication.
+		// For entity-scoped copied application state; neither selector nor store is modified.
+		bool Interested(ClientId client, ecs::Entity entity, const ecs::Store &store) const;
 
 		// What the last `Publish` did.
 		//
 		// @since v0.3
 		struct Statistics {
+			// Source component rows hashed by the last survey.
+			size_t SignedRows = 0;
+
+			// Bytes hashed, using encoded sizes for nontrivial component values.
+			size_t SignedBytes = 0;
+
+			// Signature slots reused without hashing their source rows.
+			size_t ReusedSignatures = 0;
+
+			// World candidate scans, shared across every authority in the publication round.
+			size_t BearingScans = 0;
+
 			// Messages built by the last `Publish`.
 			size_t Messages = 0;
 
@@ -752,7 +780,14 @@ namespace engine::replication {
 		// One entity's value for one component, from the sender's side.
 		//
 		struct Outstanding {
+			// Initial state keeps priority until an admitted value is acknowledged.
+			bool Initial = false;
+
+			// Recovery sends a tombstone only after an actual removal was observed.
+			bool Removal = false;
+
 			uint64_t SentAt = 0;
+			uint64_t SentRevision = 0;
 
 			uint64_t WaitingSince = 0;
 
@@ -876,10 +911,18 @@ namespace engine::replication {
 			bool Restore = false;
 		};
 
+		struct ValueEdit {
+			size_t Slot = 0;
+			uint64_t Entity = 0;
+			uint64_t WaitingSince = 0;
+		};
+
 		// What one outgoing message moved, so a refusal can move it back.
 		//
 		struct Carried {
 			size_t SnapshotOffset = NOWHERE;
+			size_t SchemaIndex = NOWHERE;
+			size_t SchemaOffset = 0;
 
 			// Which blob that offset is into. A refusal that rewound the wrong
 			// cursor is the `applied=184 refused=17865` failure with an extra
@@ -890,6 +933,8 @@ namespace engine::replication {
 			uint32_t Count = 0;
 
 			bool Values = false;
+			uint32_t ValueFirst = 0;
+			uint32_t ValueCount = 0;
 
 			// Whether this message was the tick's audit. A refused one leaves
 			// the client with nothing to answer, so the record of what it owes
@@ -903,6 +948,8 @@ namespace engine::replication {
 			std::vector<std::byte> Bytes;
 			size_t Sent = 0;
 			uint64_t Tick = 0;
+			uint64_t Revision = 0;
+			bool Overlay = false;
 		};
 
 		static constexpr size_t STAGES = static_cast<size_t>(SnapshotStage::World) + 1;
@@ -939,9 +986,34 @@ namespace engine::replication {
 			// place ordering could live - see `SetPreface`.
 			std::array<Staged, STAGES> Snapshots;
 
+			// Component definition queued for reliable transfer to this client.
+			struct PendingSchema {
+				// Registered component described by this schema entry.
+				core::Name Component;
+				// Encoded definition and this client's stream cursor.
+				Staged Definition;
+			};
+			std::vector<PendingSchema> Schemas;
+			std::unordered_set<core::Name> KnownSchemas;
+			std::unordered_set<core::Name> ActiveSchemas;
+			size_t SchemaIndex = 0;
+			uint64_t SchemaRevision = 0;
+
 			std::unordered_set<uint64_t> Known;
+			// Advances whenever `Known` changes. With the visible list of the
+			// last structure pass, an unchanged pair means no create, destroy
+			// or forget is owed, so the per-entity diff is skipped.
+			uint64_t KnownRevision = 0;
+			uint64_t StructureKnownRevision = UINT64_MAX;
+			std::vector<ecs::Entity> StructureVisible;
 
 			uint64_t Applied = 0;
+			uint64_t AppliedRevision = 0;
+			uint64_t IssuedRevision = 0;
+
+			// New state waits until the receiver confirms the complete snapshot.
+			uint64_t AwaitingSnapshotRevision = 0;
+			uint64_t SnapshotRetryRound = 0;
 
 			uint64_t Streamed = 0;
 
@@ -970,6 +1042,8 @@ namespace engine::replication {
 			std::vector<Carried> Carried_;
 
 			std::vector<Edit> Edits;
+			std::vector<ValueEdit> ValueEdits;
+			bool TransportRefusedValues = false;
 
 			// The audit this client owes an answer to, and the tick the last
 			// one went out on.
@@ -1003,7 +1077,8 @@ namespace engine::replication {
 			// captures exactly these into the same staged blob a preface uses.
 			// See `Statistics::Oversized`.
 			std::vector<uint64_t> Oversize;
-			// Encoded resource values captured into the current bulk stream, by component slot.
+			// Reliable resource overlays already queued, by encoded value. The
+			// resource path is checked every tick, so unchanged bytes need no retry.
 			std::vector<std::optional<uint64_t>> OversizeResourceHashes;
 		};
 
@@ -1036,6 +1111,8 @@ namespace engine::replication {
 			size_t BearingSlot = NOWHERE;
 
 			float Hint = 0.0f;
+			bool Initial = false;
+			bool Removed = false;
 		};
 
 		// How much of a delta a packing pass got onto the wire.
@@ -1079,6 +1156,18 @@ namespace engine::replication {
 		// process-wide mutex and nine thousand archetype walks a tick, where two
 		// dozen of each would do.
 		struct Crossing {
+			uint64_t ObservedStoreIdentity = 0;
+			uint64_t ObservedVersion = 0;
+			bool ObservedFull = false;
+			uint64_t CarrierStoreIdentity = 0;
+			uint64_t CarrierVersion = 0;
+			std::vector<uint64_t> Carriers;
+			std::vector<uint64_t> Removed;
+			uint64_t ResourceStoreIdentity = 0;
+			bool ResourcePresent = false;
+			bool ResourceChanged = false;
+			std::vector<std::byte> ResourceBytes;
+
 			// The registered id, or invalid where this process registered no
 			// such component.
 			ecs::ComponentId Id;
@@ -1091,6 +1180,8 @@ namespace engine::replication {
 			// tick anyway, because a slot is allowed to resolve later than the
 			// authority that declared it.
 			const ecs::TypeDescriptor *Descriptor = nullptr;
+			const ecs::Schema *Description = nullptr;
+			std::vector<std::byte> Definition;
 
 			// Whether a row of this component may go into a delta at all: it is
 			// registered, it has a serialisation, and its widest stored value
@@ -1109,9 +1200,14 @@ namespace engine::replication {
 		};
 
 		struct Signature {
+			bool Complete = false;
+			Signature *SharedSource = nullptr;
+			uint64_t StoreIdentity = 0;
+			uint64_t MutationVersion = 0;
+			ecs::ComponentId SourceId;
+
 			// Entity, last hash - ascending by entity id, because `SignSlot`
-			// rebuilds it by merge-walking `Hashed`, which is sorted for the
-			// same reason.
+			// compares it against sorted `Hashed` before swapping the two buffers.
 			//
 			// **A sorted vector rather than a hash map, as of v0.18.** A tick with
 			// twenty thousand signed entities did twenty thousand
@@ -1150,10 +1246,20 @@ namespace engine::replication {
 			// one at a time and is a race now.** Held rather than local for the
 			// reason it always was: a vector whose size barely moves, rebuilt
 			// every tick, should not allocate every tick.
-			//@{
+			// After signing it holds the preceding hashes for optional row tracing.
 			std::vector<std::pair<uint64_t, uint64_t>> Hashed;
-			std::vector<std::pair<uint64_t, uint64_t>> Next;
-			//@}
+
+			// Entity, content revision and hash from the last signing, ascending
+			// by entity, for a non-trivial type whose descriptor has a
+			// `ContentRevision`. A row whose revision repeats keeps its hash and
+			// is not encoded again. Cleared with the store identity.
+			struct RevisedHash {
+				uint64_t Entity = 0;
+				uint64_t Revision = 0;
+				uint64_t Hash = 0;
+			};
+			std::vector<RevisedHash> Revised;
+			std::vector<RevisedHash> RevisedNext;
 
 			// What this slot cost, so the panel keeps its row per component.
 			//
@@ -1374,9 +1480,32 @@ namespace engine::replication {
 		Client *Reach(ClientId client);
 		const Client *Reach(ClientId client) const;
 		void Survey(ecs::Store &store);
-		void PrepareSurvey(ecs::Store &store);
-		void FinishSurvey(ecs::Store &store);
-		void GatherSignatures(ecs::Store &store);
+		void ResolveSurvey(ecs::Store &store);
+		struct BearingTable {
+			// Replicated component IDs carried by this archetype, in sorted order.
+			std::vector<ecs::ComponentId> PresentIds;
+			// Nonlocal authoritative entity IDs, owned only for this publication round.
+			std::vector<uint64_t> EligibleIds;
+		};
+		struct WorldSurvey {
+			// Every component requested by any authority serving this world.
+			std::vector<ecs::ComponentId> UnionIds;
+			// Current archetype membership and locality, collected once per world.
+			std::vector<BearingTable> Tables;
+			// Active entries; inactive nested vectors retain only reusable capacity.
+			size_t TableCount = 0;
+			// The store and layout the active tables were gathered from. While
+			// both and the component union repeat, the tables are still exact.
+			uint64_t GatheredIdentity = 0;
+			uint64_t GatheredLayout = 0;
+			std::vector<ecs::ComponentId> GatheredIds;
+		};
+		static void GatherBearing(ecs::Store &store, WorldSurvey &survey);
+		void
+		PrepareSurvey(ecs::Store &store, const WorldSurvey &survey, std::span<Authority *const> shared = {});
+		void FinishSurvey(ecs::Store &store, std::span<Authority *const> shared = {});
+		void GatherSignatures(ecs::Store &store, std::span<Authority *const> shared = {});
+		static void CompareSignature(Signature &signature);
 		void SignSignatures();
 		void ReportSignatures();
 		void ResetPublishStatistics();
@@ -1391,11 +1520,12 @@ namespace engine::replication {
 
 		// Bytes of a join still owed to a client, across both blobs.
 		static size_t Owed(const Client &client);
+		void DiscoverSchemas();
+		void StageSchemas(Client &client, const ecs::Store &store, std::span<const ecs::Entity> visible);
+		void StreamSchemas(Client &client);
 
 		// Saves `entities` and the values a client would decode for them.
 		//
-		// Overlays omit resources unless a complete visible-owner set is supplied.
-		// The optional hash span records the resources actually captured.
 		// Empty means the world could not be written at all: a `Save` of a store
 		// with nothing in it still writes a header.
 		std::vector<std::byte> Capture(
@@ -1501,6 +1631,10 @@ namespace engine::replication {
 
 		std::vector<ChangeDetection> Detection;
 		std::vector<bool> Resources;
+		std::vector<bool> Automatic;
+		std::vector<bool> Enabled;
+		uint64_t ObservedSchemaRevision = 0;
+		uint64_t SchemaRevision = 1;
 
 		// Per slot, the tag whose presence suppresses that component's deltas for
 		// one entity, or an invalid name for none. See `SuppressWhenTagged`.
@@ -1516,6 +1650,9 @@ namespace engine::replication {
 		// component per client per tick, and `Components::Find` is a hash of a
 		// string each time.
 		std::vector<ecs::ComponentId> ResolvedSuppressors;
+
+		// Retain allocation capacity only. Every publication rebuilds all survey values.
+		WorldSurvey BearingScratch;
 
 		std::vector<Signature> Signatures;
 
@@ -1538,6 +1675,15 @@ namespace engine::replication {
 		// batch selector is installed. `PublishOne` only reads it while client
 		// lanes run.
 		std::vector<ecs::Entity> BearingEntities;
+
+		// The survey `Bearing` was found from. While the store, its layout, the
+		// surveyed component union and this authority's resolved components all
+		// repeat, the gathered tables are the same and so is `Bearing`.
+		uint64_t BearingIdentity = 0;
+		uint64_t BearingLayout = 0;
+		std::vector<ecs::ComponentId> BearingUnion;
+		std::vector<ecs::ComponentId> BearingResolved;
+		bool BearingHasEntities = false;
 
 		// The signed slots this tick, as indices into `Signatures`.
 		//

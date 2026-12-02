@@ -130,6 +130,14 @@ namespace engine::assets {
 
 		// Bounded cooked shader bundle with backend payloads and reflection metadata.
 		AShader,
+
+		// Authored composition and its cooked runtime document.
+		ImageGraph,
+		AImageGraph,
+
+		// Canonical generated region source and its ordinary baked placement list.
+		RegionArtifact,
+		AProcedural,
 	};
 
 	// The lowercase name for a form, which is also its canonical extension.

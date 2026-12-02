@@ -55,10 +55,11 @@
 //   so the copy can be reaped - this engine has no such signal, so a
 //   fire-and-forget copy is an entity nobody deletes. The non-replicated half
 //   would need a property write the wire skips, and there is not one.
-// - **`GetMixerTime()`** - the mixer's sample clock is exactly what
-//   `script/AGENTS.md` refuses `os.clock` for: a script branching on it produces
-//   a run that does not replay, and `just replay-check` would fail a long way
-//   from the cause. `store.Time()` is the clock a world has, and it is simulated.
+// - **`GetMixerTime()`** - the mixer's sample clock is read live, which is
+//   what `script/AGENTS.md` refuses Luau's own `os.clock` for: a script
+//   branching on it produces a run that does not replay, and `just
+//   replay-check` would fail a long way from the cause. `store.Time()` is the
+//   clock a world has, and it is simulated.
 // - **`AmbientReverb`** - there is no filter node of any kind.
 //   `audio/AGENTS.md` names reverb first in its "not here yet" list.
 // - **`RolloffScale`** - `audio::EmitterPlacement` is two distances and no curve,
@@ -232,17 +233,7 @@ namespace engine::script {
 			surface.Methods = METHODS;
 			surface.Properties = PROPERTIES;
 
-			// **The one property is what makes this a userdata in Luau.** See
-			// `ServiceSurface::Properties`, and `DEFERRED.md` D00030 for the edge
-			// that survives it: read the service through a local, which is the
-			// form a Roblox script uses anyway since `game:GetService` is a method
-			// call and cannot be an import.
-			//
-			//     local SoundService = game:GetService('SoundService')
-			//     SoundService.Volume = 0.25
-			//
-			// JavaScript needs neither the userdata nor the local, because an
-			// accessor is not an import.
+			// Luau binds live service properties through a userdata.
 			surface.Tag = TAG_SOUND_SERVICE;
 			surface.MethodsKey = SOUND_METHODS_KEY;
 			return surface;

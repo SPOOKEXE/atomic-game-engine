@@ -9,19 +9,26 @@
 //
 //     # mono bench report v1
 //     bench<TAB>suite<TAB>nanoseconds<TAB>spread<TAB>samples<TAB>iterations<TAB>unit<TAB>name
+//     # mono bench latency
+//     v1<TAB>suite<TAB>samples<TAB>iterations<TAB>unit<TAB>p50<TAB>p95<TAB>p99<TAB>max<TAB>name
 //
 // `nanoseconds` is the *minimum* sample, per iteration. See `Bench.hpp` on why
 // that is the right statistic and the mean is not.
+// Set MONO_BENCH_LATENCY=1 for the optional comment row, which uses only measured samples.
+
+#include "../private/BenchGpuPacing.hpp"
 
 #include <engine/testing/Bench.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace engine::testing {
@@ -58,6 +65,23 @@ namespace {
 	// stayed within 3 percent. Eight warms the code, data and CPU frequency before
 	// the usual seven-sample minimum is allowed to describe the algorithm.
 	constexpr int WARMUP_SAMPLES = 8;
+	constexpr int MAXIMUM_WARMUP_SAMPLES = 64;
+	constexpr int MAXIMUM_LATENCY_SAMPLES = 10'000;
+
+	bool ParseWarmupSamples(std::string_view text, int &out) {
+		if (text.empty()) return false;
+		for (const char character : text) {
+			if (character < '0' || character > '9') return false;
+		}
+
+		unsigned value = 0;
+		const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+		if (error != std::errc{} || end != text.data() + text.size() || value > MAXIMUM_WARMUP_SAMPLES) {
+			return false;
+		}
+		out = static_cast<int>(value);
+		return true;
+	}
 
 	// A record is one line and its free-text field is last, so a name carrying
 	// a tab would otherwise end the record early.
@@ -80,11 +104,36 @@ namespace {
 			std::chrono::duration_cast<std::chrono::nanoseconds>(ended - started).count()
 		);
 	}
+
+	void PrintHelp() {
+		std::cout << "Usage: bench [options]\n"
+				  << "Options:\n"
+				  << "  -h, --help                 Show this help and exit.\n"
+				  << "  --mono-suites              List suites for discovery and exit.\n"
+				  << "  --suite ID                 Run only benchmarks in ID.\n"
+				  << "  --benchmark NAME           Run benchmarks with this exact name.\n"
+				  << "  --samples N                Measured samples per benchmark (default: "
+				  << DEFAULT_SAMPLES << ").\n"
+				  << "  --warmup-samples N         Harness warmups, 0 through " << MAXIMUM_WARMUP_SAMPLES
+				  << " (default: " << WARMUP_SAMPLES << ").\n";
+	}
 }
 
 int main(int argc, char **argv) {
 	int samples = DEFAULT_SAMPLES;
-	std::string filter;
+	int warmupSamples = WARMUP_SAMPLES;
+	std::string suiteFilter;
+	std::string benchmarkFilter;
+	bool hasBenchmarkFilter = false;
+	const char *latencySetting = std::getenv("MONO_BENCH_LATENCY");
+	const bool reportLatency = latencySetting != nullptr && std::strcmp(latencySetting, "1") == 0;
+
+	for (int index = 1; index < argc; index++) {
+		if (std::strcmp(argv[index], "--help") == 0 || std::strcmp(argv[index], "-h") == 0) {
+			PrintHelp();
+			return 0;
+		}
+	}
 
 	for (int index = 1; index < argc; index++) {
 		if (std::strcmp(argv[index], "--mono-suites") == 0) {
@@ -104,31 +153,106 @@ int main(int argc, char **argv) {
 			samples = std::max(1, std::atoi(argv[++index]));
 			continue;
 		}
+		if (std::strcmp(argv[index], "--warmup-samples") == 0) {
+			if (index + 1 >= argc) {
+				std::cerr << "--warmup-samples requires a decimal integer from 0 through "
+						  << MAXIMUM_WARMUP_SAMPLES << '\n';
+				return 2;
+			}
+			if (!ParseWarmupSamples(argv[++index], warmupSamples)) {
+				std::cerr << "--warmup-samples must be a decimal integer from 0 through "
+						  << MAXIMUM_WARMUP_SAMPLES << '\n';
+				return 2;
+			}
+			continue;
+		}
 		if (std::strcmp(argv[index], "--suite") == 0 && index + 1 < argc) {
 			// One suite at a time, so the runner's selection is honoured and a
 			// benchmark that did not change is not paid for.
-			filter = argv[++index];
+			suiteFilter = argv[++index];
+			continue;
+		}
+		if (std::strcmp(argv[index], "--benchmark") == 0) {
+			if (index + 1 >= argc) {
+				std::cerr << "--benchmark requires a non-empty exact name\n";
+				return 2;
+			}
+			benchmarkFilter = argv[++index];
+			if (benchmarkFilter.empty()) {
+				std::cerr << "--benchmark requires a non-empty exact name\n";
+				return 2;
+			}
+			hasBenchmarkFilter = true;
 			continue;
 		}
 	}
+	const auto selected = [&](const engine::testing::BenchCase &entry) {
+		return (suiteFilter.empty() || entry.Suite == suiteFilter) &&
+			   (!hasBenchmarkFilter || entry.Name == benchmarkFilter);
+	};
+	if (hasBenchmarkFilter && std::none_of(
+								  engine::testing::BenchRegistry::All().begin(),
+								  engine::testing::BenchRegistry::All().end(),
+								  selected
+							  )) {
+		std::cerr << "no benchmark matches the requested selection\n";
+		return 2;
+	}
+	unsigned gpuBudget = 0;
+	try {
+		gpuBudget = engine::testing::ParseGpuBudget(std::getenv("MONO_GPU_BUDGET_PERCENT"));
+		if (gpuBudget) {
+			if (suiteFilter.empty()) {
+				std::cerr << "GPU budget selection requires an explicit supported --suite\n";
+				return 2;
+			}
+			bool any = false;
+			for (const auto &entry : engine::testing::BenchRegistry::All()) {
+				if (!selected(entry)) continue;
+				any = true;
+				if (!engine::testing::GpuBudgetSuiteSupported(entry.Suite)) {
+					std::cerr << "GPU budget selection refused: unsupported suite " << entry.Suite << '\n';
+					return 2;
+				}
+			}
+			if (!any) {
+				std::cerr << "GPU budget selection refused: no supported benchmark selected\n";
+				return 2;
+			}
+		}
+	} catch (const std::exception &failure) {
+		std::cerr << "GPU budget configuration refused: " << failure.what() << '\n';
+		return 2;
+	}
+	if (reportLatency && samples > MAXIMUM_LATENCY_SAMPLES) {
+		std::cerr << "latency reporting accepts at most " << MAXIMUM_LATENCY_SAMPLES << " samples\n";
+		return 2;
+	}
 
 	std::cout << "# mono bench report v1\n";
+	if (gpuBudget)
+		std::cout << "# mono bench gpu budget v1 requested_percent=" << gpuBudget
+				  << " harness_latency_includes_quota_idle=1 internal_work_rows_exclude_quota_idle=1\n";
+	std::cout << "# mono bench warmup v1\t" << warmupSamples << '\n';
 
 	for (const auto &entry : engine::testing::BenchRegistry::All()) {
-		if (!filter.empty() && entry.Suite != filter) {
+		if (!selected(entry)) {
 			continue;
 		}
 
-		for (int warm = 0; warm < WARMUP_SAMPLES; warm++) {
+		for (int warm = 0; warm < warmupSamples; warm++) {
 			Sample(entry);
 		}
 
 		uint64_t fastest = UINT64_MAX;
 		uint64_t slowest = 0;
+		std::vector<uint64_t> measured;
+		if (reportLatency) measured.reserve(static_cast<size_t>(samples));
 		for (int taken = 0; taken < samples; taken++) {
 			const uint64_t elapsed = Sample(entry);
 			fastest = std::min(fastest, elapsed);
 			slowest = std::max(slowest, elapsed);
+			if (reportLatency) measured.push_back(elapsed);
 		}
 
 		const auto iterations = static_cast<uint64_t>(std::max<size_t>(1, entry.Iterations));
@@ -143,6 +267,19 @@ int main(int argc, char **argv) {
 		std::cout << "bench\t" << entry.Suite << '\t' << (fastest / iterations) << '\t'
 				  << ((slowest - fastest) / iterations) << '\t' << samples << '\t' << iterations << '\t'
 				  << engine::testing::Describe(entry.Unit) << '\t' << OneLine(entry.Name) << '\n';
+		if (reportLatency) {
+			std::sort(measured.begin(), measured.end());
+			const auto percentile = [&](size_t numerator) {
+				const size_t rank = (measured.size() * numerator + 99) / 100;
+				return measured[rank - 1] / iterations;
+			};
+			// Comment rows leave the v1 parser intact. Samples are complete body
+			// durations, normalized like the ordinary row, after warmup only.
+			std::cout << "# mono bench latency v1\t" << entry.Suite << '\t' << samples << '\t' << iterations
+					  << '\t' << engine::testing::Describe(entry.Unit) << '\t' << percentile(50) << '\t'
+					  << percentile(95) << '\t' << percentile(99) << '\t' << (measured.back() / iterations)
+					  << '\t' << OneLine(entry.Name) << '\n';
+		}
 	}
 
 	std::cout.flush();

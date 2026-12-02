@@ -31,8 +31,9 @@
 
 #include "JsBindings.hpp"
 
-#include <engine/scene/Input.hpp>
+#include <engine/scene/characters/Input.hpp>
 #include <engine/script/Actions.hpp>
+#include <engine/script/InputEdges.hpp>
 
 #include <string>
 #include <utility>
@@ -160,12 +161,8 @@ namespace engine::script {
 					return;
 				}
 
-				JSValue result = JS_Call(
-					context,
-					Held(context, connection.Callback),
-					JS_UNDEFINED,
-					static_cast<int>(arguments.size()),
-					arguments.data()
+				JSValue result = InvokeJsCallback(
+					context, connection.Callback, static_cast<int>(arguments.size()), arguments.data()
 				);
 
 				// **Every connection runs even when one throws**, which is
@@ -214,14 +211,14 @@ namespace engine::script {
 				if (action == nullptr) {
 					return {};
 				}
+				if (!JsCallbackAlive(context, action->Callback)) continue;
 
 				JSValue arguments[3];
 				arguments[0] = JS_NewStringLen(context, action->Name.data(), action->Name.size());
 				arguments[1] = MakeJsEnumItem(context, core::Name("UserInputState"), report.State);
 				arguments[2] = MakeJsInputObject(context, report);
 
-				JSValue result =
-					JS_Call(context, Held(context, action->Callback), JS_UNDEFINED, 3, arguments);
+				JSValue result = InvokeJsCallback(context, action->Callback, 3, arguments);
 
 				std::string failure;
 				bool pass = false;
@@ -291,7 +288,8 @@ namespace engine::script {
 		if (input == nullptr && controllers == nullptr) {
 			return {};
 		}
-		if ((input == nullptr || !input->HasFrameEvents()) &&
+		InputEdges &edges = bound.ReportedInput;
+		if ((input == nullptr || (!input->HasFrameEvents() && !edges.Pending(*input))) &&
 			(controllers == nullptr || !controllers->HasFrameEvents())) {
 			return {};
 		}
@@ -357,8 +355,8 @@ namespace engine::script {
 		for (size_t index = 0; input != nullptr && index < static_cast<size_t>(KeyCode::KeyboardCount);
 			 index++) {
 			const auto key = static_cast<KeyCode>(index);
-			const bool began = input->WasKeyPressed(key);
-			if (!began && !input->WasKeyReleased(key)) {
+			const bool began = edges.Began(*input, key);
+			if (!began && !edges.Ended(*input, key)) {
 				continue;
 			}
 
@@ -433,8 +431,8 @@ namespace engine::script {
 		for (size_t index = 0; input != nullptr && index < static_cast<size_t>(scene::MouseButton::Count);
 			 index++) {
 			const auto button = static_cast<scene::MouseButton>(index);
-			const bool began = input->WasButtonPressed(button);
-			if (!began && !input->WasButtonReleased(button)) {
+			const bool began = edges.Began(*input, button);
+			if (!began && !edges.Ended(*input, button)) {
 				continue;
 			}
 
@@ -456,6 +454,7 @@ namespace engine::script {
 			fireReport(core::Name("InputChanged"), WheelReport(*input));
 		}
 
+		if (input != nullptr) edges.Report(*input);
 		return firstError;
 	}
 }

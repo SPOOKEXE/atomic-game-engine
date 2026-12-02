@@ -165,6 +165,30 @@ namespace engine::core {
 	// @return The static display name.
 	std::string_view GetCategoryName(ProfileCategory category);
 
+	// Which of the two loops a span's work belongs to. Studio and the client
+	// render at their own frame rate and simulate at each world's fixed tick
+	// rate, so the frame graph splits its time the same way. Derived from the
+	// category; `All` is a view filter and never stored.
+	//
+	// @since v0.26
+	enum class ProfileDomain : uint8_t {
+		All,
+		Simulation, // ECS, Physics, Simulation, Script and Network.
+		Render,		// Render and Gpu.
+		Other,		// Engine, Assets and Idle.
+		Count,
+	};
+
+	// Returns the domain `category` belongs to. `Count` and unknown values are `Other`.
+	//
+	// @since v0.26
+	ProfileDomain DomainOf(ProfileCategory category);
+
+	// Returns the stable display name for a domain, or `?` for `Count`.
+	//
+	// @since v0.26
+	std::string_view GetProfileDomainName(ProfileDomain domain);
+
 	// One completed timing span published for the in-game frame overlay.
 	struct FrameSpan {
 		// Either a literal the caller owns for the life of the process, or a
@@ -448,6 +472,11 @@ namespace engine::core {
 		// Reports whether frame collection is enabled.
 		static bool IsEnabled();
 
+		// Reports whether a record made on the calling thread now would be
+		// kept: collection is recording a frame and this is its owner thread.
+		// Work on any other thread is dropped, so a caller can skip measuring it.
+		static bool RecordsOnThisThread();
+
 		// Starts collecting a frame on the calling thread when enabled.
 		//
 		// Call once per frame around all measured work. Scopes opened outside the
@@ -527,7 +556,7 @@ namespace engine::core {
 		//
 		// **Because the overlay was the only thing that could see them**, and a
 		// headless server is precisely the program that runs parallel compute
-		// and has no overlay. `docs/ARCH_REVIEW.md` §G2 asks for the drop to be
+		// and has no overlay. `docs/retired/ARCH_REVIEW.md` §G2 asks for the drop to be
 		// visible rather than silent; this is how. Named here rather than
 		// spelled twice, because a counter whose name is a literal in two files
 		// is a counter that gets renamed in one of them.

@@ -7,13 +7,9 @@
 //
 // ## Why it is one waypoint
 //
-// A run is bracketed by a `ChangeHistoryService` recording, so whatever it did
-// is **one** press of Ctrl+Z. A line that moves forty parts records forty
-// commands and the person who typed it thinks of it as one action; forty
-// presses to take it back would make the prompt something nobody dares use.
-//
-// A run that changed nothing commits nothing. Somebody who typed a query - a
-// count, a print - should not find an empty step in their Edit menu afterwards.
+// A run groups edits that reach `ChangeHistoryService` into one waypoint.
+// Ordinary script writes do not all reach the command log yet, so the panel
+// warns that some edits cannot be undone.
 //
 // ## Why the runtime is kept
 //
@@ -40,11 +36,14 @@
 // outside and share nothing: one is a menu, the other is a language.
 
 #include <engine/core/Log.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/game/Game.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/ui/Theme.hpp>
 
 #include <algorithm>
+#include <client/Scene.hpp>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <string>
@@ -74,6 +73,14 @@ namespace studio {
 
 		// How many rows stay visible before the completion list scrolls.
 		constexpr int COMMAND_COMPLETION_ROWS = 10;
+
+		std::optional<std::string>
+		SavedWorld(engine::world::Universe &universe, engine::world::WorldId world) {
+			std::string error;
+			std::string document = engine::game::WriteWorldDocument(universe, world, error);
+			if (!error.empty()) return std::nullopt;
+			return document;
+		}
 	}
 
 	bool Editor::EnsureCommandRuntime(engine::ecs::Store &store, const engine::world::WorldId world) {
@@ -82,6 +89,8 @@ namespace studio {
 		}
 
 		engine::script::RuntimeLimits limits;
+		limits.Compute = Renderer.ComputeForWorld(std::string(store.Name()));
+		limits.NodeGraphs = client::PipelineGraphHost(RenderingProfiles);
 		limits.Role.Server = false;
 		limits.Role.Client = false;
 		limits.Role.Studio = true;
@@ -128,7 +137,6 @@ namespace studio {
 		// first write is already an edit and a recording started afterwards
 		// would leave it outside the group.
 		std::optional<std::string> recording;
-		const size_t before = Commands != nullptr ? Commands->Depth() : 0;
 		if (Commands != nullptr) {
 			recording = Commands->TryBeginRecording(COMMAND_WAYPOINT, "Command");
 			if (!recording) {
@@ -141,6 +149,11 @@ namespace studio {
 			}
 		}
 
+		// Script writes can bypass the command log. Compare saved content so they
+		// still trigger the unsaved-changes warning, including after a script error.
+		const bool checkDocument =
+			!Modified || (Commands != nullptr && Commands->CanRedo()) || (ShowDiff && DiffLoaded);
+		const auto beforeDocument = checkDocument ? SavedWorld(*Universe, world) : std::nullopt;
 		bool ok = false;
 		Universe->Enter(world, [&](engine::ecs::Store &store) {
 			// Rebuilt when the scene changed, because a runtime is bound to one
@@ -158,15 +171,20 @@ namespace studio {
 				Say("command: " + CommandHost.Vm->LastError(), engine::core::LogLevel::Error);
 			}
 		});
+		if (checkDocument) {
+			const auto afterDocument = SavedWorld(*Universe, world);
+			if (!beforeDocument || !afterDocument || *beforeDocument != *afterDocument) {
+				MarkModified();
+				if (Commands != nullptr) Commands->DiscardRedo();
+			}
+		}
 
 		if (Commands != nullptr && recording) {
 			// **Committed only when something happened.** A query that printed
 			// a count is not an edit, and an empty step in the Edit menu is a
 			// Ctrl+Z that appears to do nothing.
-			const bool changed = Commands->Depth() > before;
-			Commands->FinishRecording(
-				*recording, changed ? FinishOperation::Commit : FinishOperation::Cancel
-			);
+			const bool changed = Commands->Depth() > Commands->InFlight().DepthAtStart;
+			FinishRecording(*recording, changed ? FinishOperation::Commit : FinishOperation::Cancel);
 		}
 
 		return ok;
@@ -182,9 +200,7 @@ namespace studio {
 			return;
 		}
 
-		ImGui::TextDisabled(
-			"Luau, against the active scene. Enter runs it; one press of Ctrl+Z takes it back."
-		);
+		ImGui::TextDisabled("Some command edits cannot be undone.");
 		ImGui::Separator();
 
 		// **Focused when the panel opens**, because a prompt somebody has to
@@ -216,9 +232,17 @@ namespace studio {
 			ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackHistory |
 			ImGuiInputTextFlags_CallbackAlways | ImGuiInputTextFlags_CallbackEdit;
 
+		struct CommandEdit {
+			Editor *Owner;
+			bool WalkedHistory = false;
+		};
+		CommandEdit commandEdit{this};
 		const auto edit = [](ImGuiInputTextCallbackData *data) -> int {
-			auto *editor = static_cast<Editor *>(data->UserData);
-			return editor->EditCommandField(data);
+			auto &edit = *static_cast<CommandEdit *>(data->UserData);
+			if (data->EventFlag == ImGuiInputTextFlags_CallbackHistory && !edit.Owner->CommandPopupOpen) {
+				edit.WalkedHistory = true;
+			}
+			return edit.Owner->EditCommandField(data);
 		};
 
 		const std::string before(CommandField);
@@ -228,16 +252,19 @@ namespace studio {
 			CommandRefocus = false;
 		}
 		const bool submitted =
-			ImGui::InputText("##command", CommandField, sizeof(CommandField), flags, edit, this);
+			ImGui::InputText("##command", CommandField, sizeof(CommandField), flags, edit, &commandEdit);
 		CommandFieldActive = ImGui::IsItemActive();
 		const bool textChanged = before != CommandField;
-		if (textChanged) {
+		if (textChanged && !commandEdit.WalkedHistory) {
 			CommandCursor = -1;
 		}
 
 		const bool asked = CommandFieldActive && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Space);
 
-		if (!CommandFieldActive) {
+		// Recalled text is not a request for suggestions. Keep browsing arrows
+		// available until the user edits the command or explicitly asks.
+		const bool browsingHistory = CommandCursor >= 0 && !asked && !CommandPopupOpen;
+		if (!CommandFieldActive || commandEdit.WalkedHistory || browsingHistory) {
 			CommandPopupOpen = false;
 			CommandCompletions.clear();
 		} else {

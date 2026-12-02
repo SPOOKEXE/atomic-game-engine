@@ -1,99 +1,154 @@
+#include "editable/ImageGraphRegistration.hpp"
+
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Instance.hpp>
-#include <engine/scene/Accessories.hpp>
-#include <engine/scene/ActiveCamera.hpp>
-#include <engine/scene/Animation.hpp>
-#include <engine/scene/Atmosphere.hpp>
 #include <engine/scene/Audio.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
-#include <engine/scene/CameraContinuation.hpp>
-#include <engine/scene/CameraPortalView.hpp>
-#include <engine/scene/Characters.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Constraints.hpp>
-#include <engine/scene/Controls.hpp>
-#include <engine/scene/EditableImage.hpp>
-#include <engine/scene/EditableMesh.hpp>
-#include <engine/scene/GpuParticleField.hpp>
-#include <engine/scene/Gravity.hpp>
-#include <engine/scene/Input.hpp>
 #include <engine/scene/LevelOfDetail.hpp>
-#include <engine/scene/Materials.hpp>
-#include <engine/scene/MeshCatalogue.hpp>
 #include <engine/scene/Part.hpp>
-#include <engine/scene/PortalCrossing.hpp>
-#include <engine/scene/PublishedCatalogue.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/ShaderLens.hpp>
-#include <engine/scene/Shaders.hpp>
-#include <engine/scene/Skinning.hpp>
-#include <engine/scene/Sunlight.hpp>
-#include <engine/scene/SurfaceCameras.hpp>
-#include <engine/scene/SurfaceTable.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/Teams.hpp>
-#include <engine/scene/Terrain.hpp>
-#include <engine/scene/TextureCatalogue.hpp>
-#include <engine/scene/Tools.hpp>
-#include <engine/scene/VectorField.hpp>
-#include <engine/scene/Visibility.hpp>
+#include <engine/scene/UpdateCadence.hpp>
 #include <engine/scene/Volume.hpp>
 #include <engine/scene/Wire.hpp>
+#include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/cameras/CameraContinuation.hpp>
+#include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/cameras/ViewEye.hpp>
+#include <engine/scene/cameras/Visibility.hpp>
+#include <engine/scene/characters/Accessories.hpp>
+#include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/characters/Tools.hpp>
+#include <engine/scene/content/MaterialGraphs.hpp>
+#include <engine/scene/content/MaterialLayers.hpp>
+#include <engine/scene/content/Materials.hpp>
+#include <engine/scene/content/MeshCatalogue.hpp>
+#include <engine/scene/content/PublishedCatalogue.hpp>
+#include <engine/scene/content/RenderPasses.hpp>
+#include <engine/scene/content/ShaderLens.hpp>
+#include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/content/SurfaceTable.hpp>
+#include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/content/TextureCatalogue.hpp>
+#include <engine/scene/editable/EditableImage.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/editable/ImageGraph.hpp>
+#include <engine/scene/environment/Atmosphere.hpp>
+#include <engine/scene/environment/GpuParticleField.hpp>
+#include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/environment/LightingEffects.hpp>
+#include <engine/scene/environment/PhysicalParticleField.hpp>
+#include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/environment/VectorField.hpp>
+#include <engine/scene/environment/WeatherClock.hpp>
+#include <engine/scene/environment/WeatherCompute.hpp>
+#include <engine/scene/portals/CameraPortalView.hpp>
+#include <engine/scene/portals/PortalCrossing.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace engine::scene {
 
 	namespace {
-		void WriteGpuParticleFields(core::ByteWriter &writer, const void *source, size_t count) {
-			const auto *fields = static_cast<const GpuParticleField *>(source);
+		void WriteSurfaceBounces(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *values = static_cast<const SurfaceBounces *>(source);
 			for (size_t index = 0; index < count; ++index) {
-				writer.WriteBool(fields[index].Enabled);
-				writer.WriteUInt8(fields[index].Layers);
-				writer.WriteUInt16(fields[index].Reserved);
-				writer.WriteUInt32(fields[index].RequestedCount);
-				writer.WriteUInt32(fields[index].Seed);
-				for (const core::Color3 colour :
-					 {fields[index].CondensationColor, fields[index].RainColor, fields[index].DebrisColor}) {
-					writer.WriteFloat(colour.R);
-					writer.WriteFloat(colour.G);
-					writer.WriteFloat(colour.B);
-				}
-				writer.WriteFloat(fields[index].CondensationAlpha);
-				writer.WriteFloat(fields[index].RainAlpha);
-				writer.WriteFloat(fields[index].DebrisAlpha);
-				writer.WriteFloat(fields[index].CondensationSize);
-				writer.WriteFloat(fields[index].RainSize);
-				writer.WriteFloat(fields[index].DebrisSize);
+				writer.WriteInt32(values[index].Levels);
 			}
 		}
 
-		void ReadGpuParticleFields(core::ByteReader &reader, void *destination, size_t count) {
-			auto *fields = static_cast<GpuParticleField *>(destination);
+		void ReadSurfaceBounces(core::ByteReader &reader, void *destination, size_t count) {
+			auto *values = static_cast<SurfaceBounces *>(destination);
 			for (size_t index = 0; index < count; ++index) {
+				values[index].Levels = reader.ReadInt32();
+				if (values[index].Levels < 0) {
+					reader.Fail();
+				}
+			}
+		}
+
+		void WriteSurfaceLimits(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *values = static_cast<const SurfaceLimit *>(source);
+			for (size_t index = 0; index < count; ++index) {
+				writer.WriteInt32(values[index].Panes);
+			}
+		}
+
+		void ReadSurfaceLimits(core::ByteReader &reader, void *destination, size_t count) {
+			auto *values = static_cast<SurfaceLimit *>(destination);
+			for (size_t index = 0; index < count; ++index) {
+				values[index].Panes = reader.ReadInt32();
+				if (values[index].Panes < 0) {
+					reader.Fail();
+				}
+			}
+		}
+
+		void WriteGpuParticleFields(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *fields = static_cast<const GpuParticleField *>(source);
+			for (size_t index = 0; index < count; ++index) {
+				const auto &field = fields[index];
+				// A marker refuses the previous specialized field layout instead of
+				// silently treating its weather controls as generic initial conditions.
+				writer.WriteUInt32(0x32465047);
+				writer.WriteBool(field.Enabled);
+				writer.WriteUInt8(field.Layers);
+				writer.WriteUInt32(field.RequestedCount);
+				writer.WriteUInt32(field.Seed);
+				writer.WriteFloat(field.HalfExtent.X);
+				writer.WriteFloat(field.HalfExtent.Y);
+				writer.WriteFloat(field.HalfExtent.Z);
+				writer.WriteFloat(field.VelocityResponse);
+				writer.WriteString(GpuParticleDefinition(field));
+			}
+		}
+		void ReadGpuParticleFields(core::ByteReader &reader, void *destination, size_t count) {
+			if (count > reader.Remaining() / 34) {
+				reader.Fail();
+				return;
+			}
+			auto *fields = static_cast<GpuParticleField *>(destination);
+			std::vector<GpuParticleField> candidate;
+			candidate.reserve(count);
+			for (size_t index = 0; index < count; ++index) {
+				if (reader.ReadUInt32() != 0x32465047) {
+					reader.Fail();
+					return;
+				}
 				GpuParticleField field;
-				field.Enabled = reader.ReadBool();
+				const uint8_t enabled = reader.ReadUInt8();
+				field.Enabled = enabled != 0;
 				field.Layers = reader.ReadUInt8();
-				field.Reserved = reader.ReadUInt16();
 				field.RequestedCount = reader.ReadUInt32();
 				field.Seed = reader.ReadUInt32();
-				field.CondensationColor = {reader.ReadFloat(), reader.ReadFloat(), reader.ReadFloat()};
-				field.RainColor = {reader.ReadFloat(), reader.ReadFloat(), reader.ReadFloat()};
-				field.DebrisColor = {reader.ReadFloat(), reader.ReadFloat(), reader.ReadFloat()};
-				field.CondensationAlpha = reader.ReadFloat();
-				field.RainAlpha = reader.ReadFloat();
-				field.DebrisAlpha = reader.ReadFloat();
-				field.CondensationSize = reader.ReadFloat();
-				field.RainSize = reader.ReadFloat();
-				field.DebrisSize = reader.ReadFloat();
-				if ((field.Layers & ~GPU_PARTICLE_ALL_LAYERS) != 0 || field.Reserved != 0) reader.Fail();
-				fields[index] = field;
+				field.HalfExtent = {reader.ReadFloat(), reader.ReadFloat(), reader.ReadFloat()};
+				field.VelocityResponse = reader.ReadFloat();
+				const auto definition = reader.ReadString();
+				if (enabled > 1 || reader.Failed() || !ReadGpuParticleDefinition(definition, field) ||
+					!ValidGpuParticleField(field)) {
+					reader.Fail();
+					return;
+				}
+				candidate.push_back(std::move(field));
 			}
+			for (size_t index = 0; index < count; ++index)
+				fields[index] = std::move(candidate[index]);
 		}
 
 		void WritePortals(core::ByteWriter &writer, const void *source, size_t count) {
@@ -471,7 +526,8 @@ namespace engine::scene {
 				writer.WriteFloat(sky.Ground.R);
 				writer.WriteFloat(sky.Ground.G);
 				writer.WriteFloat(sky.Ground.B);
-				writer.WriteFloat(sky.StarDensity);
+				// Retired star density slot; stars are a separate StarsEffect.
+				writer.WriteFloat(0.0f);
 				writer.WriteFloat(sky.SunSize);
 				writer.WriteUInt32(sky.Seed);
 				writer.WriteName(core::Name(Describe(sky.Shader)));
@@ -486,12 +542,225 @@ namespace engine::scene {
 				sky.Zenith = {reader.ReadFloat(), reader.ReadFloat(), reader.ReadFloat()};
 				sky.Horizon = {reader.ReadFloat(), reader.ReadFloat(), reader.ReadFloat()};
 				sky.Ground = {reader.ReadFloat(), reader.ReadFloat(), reader.ReadFloat()};
-				sky.StarDensity = reader.ReadFloat();
+				reader.ReadFloat();
 				sky.SunSize = reader.ReadFloat();
 				sky.Seed = reader.ReadUInt32();
 				sky.Shader = SkyboxComputeShaderFromName(reader.ReadName());
 				sky.Enabled = reader.ReadBool();
 			}
+		}
+
+		void WriteWeatherCompute(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *layers = static_cast<const WeatherCompute *>(source);
+			for (size_t index = 0; index < count; ++index) {
+				const auto &layer = layers[index];
+				writer.WriteUInt32(3);
+				writer.WriteFloat(layer.CellSizeMetres);
+				writer.WriteFloat(layer.BaseHeightMetres);
+				writer.WriteFloat(layer.ThicknessMetres);
+				writer.WriteFloat(layer.ExtentMetres.X);
+				writer.WriteFloat(layer.ExtentMetres.Y);
+				writer.WriteFloat(layer.ExtentMetres.Z);
+				writer.WriteUInt32(layer.Seed);
+				writer.WriteUInt32(layer.AlgorithmVersion);
+				writer.WriteUInt32(layer.DefinitionRevision);
+				writer.WriteName(core::Name(Describe(layer.Mode)));
+				writer.WriteFloat(layer.Coverage);
+				writer.WriteFloat(layer.CondensateScale);
+				writer.WriteFloat(layer.VapourMixingRatio);
+				writer.WriteFloat(layer.VapourScale);
+				writer.WriteFloat(layer.BaseTemperatureCelsius);
+				writer.WriteFloat(layer.BasePressureHectopascals);
+				writer.WriteFloat(layer.TemperatureLapseCelsiusPerKilometre);
+				writer.WriteFloat(layer.TemperatureVariationCelsius);
+				writer.WriteFloat(layer.PressureVariationHectopascals);
+				writer.WriteFloat(layer.WindMetresPerSecond.X);
+				writer.WriteFloat(layer.WindMetresPerSecond.Y);
+				writer.WriteFloat(layer.WindMetresPerSecond.Z);
+				writer.WriteFloat(layer.TurbulenceMetresPerSecond);
+				writer.WriteFloat(layer.ShearMetresPerSecond);
+				writer.WriteFloat(layer.LiftMetresPerSecond);
+				writer.WriteUInt32(layer.FeatureCells);
+				writer.WriteFloat(layer.FrontContrast);
+				writer.WriteFloat(layer.GrowthRate);
+				writer.WriteUInt32(layer.TickRate);
+				writer.WriteFloat(layer.TimeScale);
+				writer.WriteBool(layer.Paused);
+				writer.WriteFloat(layer.MaintenanceSeconds);
+				writer.WriteUInt32(layer.MaximumResidentBricks);
+				writer.WriteUInt32(layer.MaximumLod);
+				writer.WriteFloat(layer.LodError);
+				writer.WriteBool(layer.ShadowsEnabled);
+				writer.WriteFloat(layer.ShadowStrength);
+				writer.WriteFloat(layer.ShadowDistanceMetres);
+				writer.WriteUInt32(layer.ShadowResolution);
+				writer.WriteUInt32(layer.ShadowCascades);
+				writer.WriteFloat(layer.ShadowUpdateSeconds);
+				writer.WriteFloat(layer.AtmosphereDensityStrength);
+				writer.WriteFloat(layer.AtmosphereHazeStrength);
+				writer.WriteFloat(layer.AtmosphereGlareSuppression);
+				writer.WriteFloat(layer.FogStrength);
+				writer.WriteFloat(layer.PrecipitationRate);
+				writer.WriteFloat(layer.IceFraction);
+				writer.WriteFloat(layer.StormIntensity);
+				writer.WriteFloat(layer.HailIntensity);
+				writer.WriteFloat(layer.LightningRate);
+				writer.WriteName(layer.LayerName);
+				writer.WriteBool(layer.Enabled);
+				writer.WriteName(core::Name(Describe(layer.BoundaryX)));
+				writer.WriteName(core::Name(Describe(layer.BoundaryZ)));
+				writer.WriteName(core::Name(Describe(layer.TopBoundary)));
+				writer.WriteUInt32(layer.TerrainRevision);
+				writer.WriteFloat(layer.GroundVapourFluxKilogramsPerSquareMetreSecond);
+				writer.WriteFloat(layer.RainFallSpeedMetresPerSecond);
+				// Version 3: the presentation domain and its horizon distance.
+				writer.WriteName(core::Name(Describe(layer.Domain)));
+				writer.WriteFloat(layer.HorizonDistanceMetres);
+			}
+		}
+
+		void ReadWeatherCompute(core::ByteReader &reader, void *destination, size_t count) {
+			if (count > reader.Remaining() / 203) {
+				reader.Fail();
+				return;
+			}
+			std::vector<WeatherCompute> candidate;
+			candidate.reserve(count);
+			for (size_t index = 0; index < count; ++index) {
+				// Version 2 predates the presentation domain and reads as Bounded.
+				const uint32_t version = reader.ReadUInt32();
+				if (version != 2 && version != 3) {
+					reader.Fail();
+					return;
+				}
+				WeatherCompute layer;
+				layer.CellSizeMetres = reader.ReadFloat();
+				layer.BaseHeightMetres = reader.ReadFloat();
+				layer.ThicknessMetres = reader.ReadFloat();
+				layer.ExtentMetres = {reader.ReadFloat(), reader.ReadFloat(), reader.ReadFloat()};
+				layer.Seed = reader.ReadUInt32();
+				layer.AlgorithmVersion = reader.ReadUInt32();
+				layer.DefinitionRevision = reader.ReadUInt32();
+				if (!WeatherModeFromName(reader.ReadName(), layer.Mode)) {
+					reader.Fail();
+					return;
+				}
+				layer.Coverage = reader.ReadFloat();
+				layer.CondensateScale = reader.ReadFloat();
+				layer.VapourMixingRatio = reader.ReadFloat();
+				layer.VapourScale = reader.ReadFloat();
+				layer.BaseTemperatureCelsius = reader.ReadFloat();
+				layer.BasePressureHectopascals = reader.ReadFloat();
+				layer.TemperatureLapseCelsiusPerKilometre = reader.ReadFloat();
+				layer.TemperatureVariationCelsius = reader.ReadFloat();
+				layer.PressureVariationHectopascals = reader.ReadFloat();
+				layer.WindMetresPerSecond = {reader.ReadFloat(), reader.ReadFloat(), reader.ReadFloat()};
+				layer.TurbulenceMetresPerSecond = reader.ReadFloat();
+				layer.ShearMetresPerSecond = reader.ReadFloat();
+				layer.LiftMetresPerSecond = reader.ReadFloat();
+				layer.FeatureCells = reader.ReadUInt32();
+				layer.FrontContrast = reader.ReadFloat();
+				layer.GrowthRate = reader.ReadFloat();
+				layer.TickRate = reader.ReadUInt32();
+				layer.TimeScale = reader.ReadFloat();
+				const uint8_t paused = reader.ReadUInt8();
+				if (paused > 1) {
+					reader.Fail();
+					return;
+				}
+				layer.Paused = paused != 0;
+				layer.MaintenanceSeconds = reader.ReadFloat();
+				layer.MaximumResidentBricks = reader.ReadUInt32();
+				layer.MaximumLod = reader.ReadUInt32();
+				layer.LodError = reader.ReadFloat();
+				const uint8_t shadowsEnabled = reader.ReadUInt8();
+				if (shadowsEnabled > 1) {
+					reader.Fail();
+					return;
+				}
+				layer.ShadowsEnabled = shadowsEnabled != 0;
+				layer.ShadowStrength = reader.ReadFloat();
+				layer.ShadowDistanceMetres = reader.ReadFloat();
+				layer.ShadowResolution = reader.ReadUInt32();
+				layer.ShadowCascades = reader.ReadUInt32();
+				layer.ShadowUpdateSeconds = reader.ReadFloat();
+				layer.AtmosphereDensityStrength = reader.ReadFloat();
+				layer.AtmosphereHazeStrength = reader.ReadFloat();
+				layer.AtmosphereGlareSuppression = reader.ReadFloat();
+				layer.FogStrength = reader.ReadFloat();
+				layer.PrecipitationRate = reader.ReadFloat();
+				layer.IceFraction = reader.ReadFloat();
+				layer.StormIntensity = reader.ReadFloat();
+				layer.HailIntensity = reader.ReadFloat();
+				layer.LightningRate = reader.ReadFloat();
+				const auto layerName = reader.ReadString();
+				if (layerName.empty() || layerName.size() > MAX_WEATHER_LAYER_NAME_BYTES) {
+					reader.Fail();
+					return;
+				}
+				layer.LayerName = core::Name(layerName);
+				const uint8_t enabled = reader.ReadUInt8();
+				if (enabled > 1) {
+					reader.Fail();
+					return;
+				}
+				layer.Enabled = enabled != 0;
+				if (!WeatherBoundaryFromName(reader.ReadName(), layer.BoundaryX) ||
+					!WeatherBoundaryFromName(reader.ReadName(), layer.BoundaryZ) ||
+					!WeatherTopBoundaryFromName(reader.ReadName(), layer.TopBoundary)) {
+					reader.Fail();
+					return;
+				}
+				layer.TerrainRevision = reader.ReadUInt32();
+				layer.GroundVapourFluxKilogramsPerSquareMetreSecond = reader.ReadFloat();
+				layer.RainFallSpeedMetresPerSecond = reader.ReadFloat();
+				if (version >= 3) {
+					if (!WeatherDomainFromName(reader.ReadName(), layer.Domain)) {
+						reader.Fail();
+						return;
+					}
+					layer.HorizonDistanceMetres = reader.ReadFloat();
+				}
+				if (reader.Failed() || !ValidWeatherCompute(layer)) {
+					reader.Fail();
+					return;
+				}
+				candidate.push_back(layer);
+			}
+			auto *layers = static_cast<WeatherCompute *>(destination);
+			std::copy(candidate.begin(), candidate.end(), layers);
+		}
+
+		void WriteWeatherAcceptedDefinitions(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *definitions = static_cast<const WeatherAcceptedDefinition *>(source);
+			for (size_t index = 0; index < count; ++index) {
+				writer.WriteUInt32(2);
+				WriteWeatherCompute(writer, &definitions[index].Controls, 1);
+				writer.WriteString(definitions[index].Layer);
+			}
+		}
+
+		void ReadWeatherAcceptedDefinitions(core::ByteReader &reader, void *destination, size_t count) {
+			if (count > reader.Remaining() / 211) {
+				reader.Fail();
+				return;
+			}
+			std::vector<WeatherAcceptedDefinition> candidate(count);
+			for (auto &definition : candidate) {
+				if (reader.ReadUInt32() != 2) {
+					reader.Fail();
+					return;
+				}
+				ReadWeatherCompute(reader, &definition.Controls, 1);
+				const auto layer = reader.ReadString();
+				if (reader.Failed() || layer.size() > MAX_WEATHER_STREAM_LAYER_BYTES) {
+					reader.Fail();
+					return;
+				}
+				definition.Layer = layer;
+			}
+			auto *definitions = static_cast<WeatherAcceptedDefinition *>(destination);
+			std::copy(candidate.begin(), candidate.end(), definitions);
 		}
 
 		void WriteCloudCompute(core::ByteWriter &writer, const void *source, size_t count) {
@@ -505,7 +774,8 @@ namespace engine::scene {
 				writer.WriteUInt32(cloud.Seed);
 				writer.WriteUInt32(cloud.Steps);
 				writer.WriteName(core::Name(Describe(cloud.Shader)));
-				writer.WriteBool(cloud.Enabled);
+				// Retired compute switch slot; the cloud's one `Enabled` is on `Clouds`.
+				writer.WriteBool(true);
 			}
 		}
 
@@ -520,7 +790,103 @@ namespace engine::scene {
 				cloud.Seed = reader.ReadUInt32();
 				cloud.Steps = reader.ReadUInt32();
 				cloud.Shader = CloudComputeShaderFromName(reader.ReadName());
-				cloud.Enabled = reader.ReadBool();
+				reader.ReadBool();
+			}
+		}
+
+		void WriteGpuParticleSource(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *sources = static_cast<const GpuParticleSource *>(source);
+			for (size_t index = 0; index < count; index++) {
+				writer.WriteUInt64(sources[index].Source.Id);
+				writer.WriteFloat(sources[index].Scale);
+			}
+		}
+
+		void ReadGpuParticleSource(core::ByteReader &reader, void *destination, size_t count) {
+			auto *sources = static_cast<GpuParticleSource *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				sources[index].Source = ecs::Entity{reader.ReadUInt64()};
+				sources[index].Scale = reader.ReadFloat();
+			}
+		}
+
+		void WriteVolumeSource(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *sources = static_cast<const VolumeSource *>(source);
+			for (size_t index = 0; index < count; index++) {
+				writer.WriteUInt64(sources[index].Source.Id);
+				writer.WriteFloat(sources[index].Scale);
+				writer.WriteUInt8(static_cast<uint8_t>(sources[index].Channel));
+			}
+		}
+
+		void ReadVolumeSource(core::ByteReader &reader, void *destination, size_t count) {
+			auto *sources = static_cast<VolumeSource *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				sources[index].Source = ecs::Entity{reader.ReadUInt64()};
+				sources[index].Scale = reader.ReadFloat();
+				const uint8_t channel = reader.ReadUInt8();
+				sources[index].Channel = channel <= static_cast<uint8_t>(VolumeChannel::Rain)
+											 ? static_cast<VolumeChannel>(channel)
+											 : VolumeChannel::Fog;
+			}
+		}
+
+		void WritePhysicalParticleSource(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *sources = static_cast<const PhysicalParticleSource *>(source);
+			for (size_t index = 0; index < count; index++) {
+				writer.WriteUInt64(sources[index].Source.Id);
+				writer.WriteFloat(sources[index].Scale);
+				writer.WriteUInt8(static_cast<uint8_t>(sources[index].Channel));
+			}
+		}
+
+		void ReadPhysicalParticleSource(core::ByteReader &reader, void *destination, size_t count) {
+			auto *sources = static_cast<PhysicalParticleSource *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				sources[index].Source = ecs::Entity{reader.ReadUInt64()};
+				sources[index].Scale = reader.ReadFloat();
+				const uint8_t channel = reader.ReadUInt8();
+				sources[index].Channel = channel <= static_cast<uint8_t>(ParticleChannel::All)
+											 ? static_cast<ParticleChannel>(channel)
+											 : ParticleChannel::Hail;
+			}
+		}
+
+		void WriteCloudSource(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *sources = static_cast<const CloudSource *>(source);
+			for (size_t index = 0; index < count; index++)
+				writer.WriteUInt64(sources[index].Source.Id);
+		}
+
+		void ReadCloudSource(core::ByteReader &reader, void *destination, size_t count) {
+			auto *sources = static_cast<CloudSource *>(destination);
+			for (size_t index = 0; index < count; index++)
+				sources[index].Source = ecs::Entity{reader.ReadUInt64()};
+		}
+
+		void WriteCloudShadows(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *shadows = static_cast<const CloudShadows *>(source);
+			for (size_t index = 0; index < count; index++) {
+				const CloudShadows &shadow = shadows[index];
+				writer.WriteFloat(shadow.Strength);
+				writer.WriteFloat(shadow.DistanceMetres);
+				writer.WriteUInt32(shadow.Resolution);
+				writer.WriteUInt32(shadow.Cascades);
+				writer.WriteFloat(shadow.UpdateSeconds);
+				writer.WriteBool(shadow.Enabled);
+			}
+		}
+
+		void ReadCloudShadows(core::ByteReader &reader, void *destination, size_t count) {
+			auto *shadows = static_cast<CloudShadows *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				CloudShadows &shadow = shadows[index];
+				shadow.Strength = reader.ReadFloat();
+				shadow.DistanceMetres = reader.ReadFloat();
+				shadow.Resolution = reader.ReadUInt32();
+				shadow.Cascades = reader.ReadUInt32();
+				shadow.UpdateSeconds = reader.ReadFloat();
+				shadow.Enabled = reader.ReadBool();
 			}
 		}
 
@@ -714,6 +1080,16 @@ namespace engine::scene {
 		// weaker reason that its value is recomputed before anybody looks.
 		void WriteRenderedSignatures(core::ByteWriter &, const void *, size_t) {}
 
+		// `WorldMembershipMemo` is derived for the same reason and resets the
+		// same way: the first `SyncWorldMembership` after a load must walk.
+		void WriteWorldMembershipMemos(core::ByteWriter &, const void *, size_t) {}
+		void ReadWorldMembershipMemos(core::ByteReader &, void *destination, size_t count) {
+			auto *memos = static_cast<WorldMembershipMemo *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				memos[index] = WorldMembershipMemo{};
+			}
+		}
+
 		void ReadRenderedSignatures(core::ByteReader &, void *destination, size_t count) {
 			auto *memos = static_cast<RenderedSignature *>(destination);
 			for (size_t index = 0; index < count; index++) {
@@ -764,6 +1140,92 @@ namespace engine::scene {
 		// the texture names came from whatever registered the materials this run,
 		// and a save file carrying last run's would be names that resolve to
 		// nothing on a machine with different content.
+		void WriteRenderPasses(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *passes = static_cast<const RenderPass *>(source);
+			for (size_t index = 0; index < count; index++) {
+				writer.WriteName(passes[index].Shader);
+				writer.WriteName(passes[index].Demand);
+				writer.WriteFloat(passes[index].Scale);
+				writer.WriteInt32(passes[index].Order);
+				for (const float value : passes[index].Parameters)
+					writer.WriteFloat(value);
+				writer.WriteUInt16(passes[index].ParameterMask);
+				writer.WriteBool(passes[index].Composite);
+				writer.WriteBool(passes[index].Enabled);
+			}
+		}
+
+		void ReadRenderPasses(core::ByteReader &reader, void *destination, size_t count) {
+			auto *passes = static_cast<RenderPass *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				passes[index].Shader = reader.ReadName();
+				passes[index].Demand = reader.ReadName();
+				passes[index].Scale = reader.ReadFloat();
+				passes[index].Order = reader.ReadInt32();
+				for (float &value : passes[index].Parameters)
+					value = reader.ReadFloat();
+				passes[index].ParameterMask = reader.ReadUInt16();
+				passes[index].Composite = reader.ReadBool();
+				passes[index].Enabled = reader.ReadBool();
+			}
+		}
+
+		void WriteMaterialLayers(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *layers = static_cast<const MaterialLayer *>(source);
+			for (size_t index = 0; index < count; index++) {
+				writer.WriteName(layers[index].Shader);
+				writer.WriteName(layers[index].Mask);
+				writer.WriteFloat(layers[index].Opacity);
+				writer.WriteInt32(layers[index].Order);
+				writer.WriteUInt8(static_cast<uint8_t>(layers[index].Blend));
+				writer.WriteUInt8(layers[index].Channels);
+				writer.WriteBool(layers[index].Enabled);
+			}
+		}
+
+		void ReadMaterialLayers(core::ByteReader &reader, void *destination, size_t count) {
+			auto *layers = static_cast<MaterialLayer *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				layers[index].Shader = reader.ReadName();
+				layers[index].Mask = reader.ReadName();
+				layers[index].Opacity = reader.ReadFloat();
+				layers[index].Order = reader.ReadInt32();
+				const uint8_t blend = reader.ReadUInt8();
+				layers[index].Blend = blend <= static_cast<uint8_t>(LayerBlend::Height)
+										  ? static_cast<LayerBlend>(blend)
+										  : LayerBlend::Over;
+				layers[index].Channels = static_cast<uint8_t>(reader.ReadUInt8() & LAYER_ALL);
+				layers[index].Enabled = reader.ReadBool();
+			}
+		}
+
+		// Derived by `ResolveMaterials`.
+		void WriteLayeredShaders(core::ByteWriter &, const void *, size_t) {}
+
+		void ReadLayeredShaders(core::ByteReader &, void *destination, size_t count) {
+			auto *shaders = static_cast<LayeredShaders *>(destination);
+			for (size_t index = 0; index < count; index++)
+				shaders[index] = {};
+		}
+
+		// A cache of compiled material graphs, rebuilt on demand.
+		void WriteCompiledGraphs(core::ByteWriter &, const void *, size_t) {}
+
+		void ReadCompiledGraphs(core::ByteReader &, void *destination, size_t count) {
+			auto *graphs = static_cast<CompiledGraphs *>(destination);
+			for (size_t index = 0; index < count; index++)
+				graphs[index] = {};
+		}
+
+		// Derived by the shader library, so a save holds none of it.
+		void WriteShaderDiagnostics(core::ByteWriter &, const void *, size_t) {}
+
+		void ReadShaderDiagnostics(core::ByteReader &, void *destination, size_t count) {
+			auto *diagnostics = static_cast<ShaderDiagnostics *>(destination);
+			for (size_t index = 0; index < count; index++)
+				diagnostics[index].Errors.clear();
+		}
+
 		void WriteMaterialCatalogues(core::ByteWriter &, const void *, size_t) {}
 
 		void ReadMaterialCatalogues(core::ByteReader &, void *destination, size_t count) {
@@ -778,6 +1240,7 @@ namespace engine::scene {
 				// clear the colour map of an unrelated part exactly once,
 				// immediately after loading.
 				catalogues[index].Resolved.clear();
+				catalogues[index].Mapped.clear();
 			}
 		}
 
@@ -792,6 +1255,12 @@ namespace engine::scene {
 				// that came back drawn by the engine's default and nothing in
 				// the file saying why.
 				writer.WriteName(refs[index].Shader);
+				writer.WriteName(refs[index].Keywords);
+				writer.WriteName(refs[index].MaterialTexture0);
+				writer.WriteName(refs[index].MaterialTexture1);
+				writer.WriteUInt16(refs[index].ParameterMask);
+				for (const float value : refs[index].Parameters)
+					writer.WriteFloat(value);
 			}
 		}
 
@@ -800,6 +1269,12 @@ namespace engine::scene {
 			for (size_t index = 0; index < count; index++) {
 				refs[index].Asset = reader.ReadName();
 				refs[index].Shader = reader.ReadName();
+				refs[index].Keywords = reader.ReadName();
+				refs[index].MaterialTexture0 = reader.ReadName();
+				refs[index].MaterialTexture1 = reader.ReadName();
+				refs[index].ParameterMask = reader.ReadUInt16();
+				for (float &value : refs[index].Parameters)
+					value = reader.ReadFloat();
 			}
 		}
 
@@ -825,6 +1300,27 @@ namespace engine::scene {
 				sources[index].Code = std::string(reader.ReadString());
 				sources[index].Revision = reader.ReadUInt32();
 			}
+		}
+
+		// Replication's content key for one mesh. Every editing call bumps
+		// `Revision`; the bulk signature and array sizes are mixed in as a
+		// guard against a different value carrying a reused revision.
+		uint64_t EditableMeshContentRevision(const void *value) {
+			const auto &mesh = *static_cast<const EditableMesh *>(value);
+			uint64_t key = mesh.Revision;
+			const auto mix = [&key](uint64_t part) {
+				key ^= part + 0x9E3779B97F4A7C15ull + (key << 6) + (key >> 2);
+			};
+			mix(mesh.Signature);
+			mix(mesh.Positions.size());
+			mix(mesh.Indices.size());
+			mix(mesh.Colours.size());
+			mix(mesh.UVs.size());
+			mix(mesh.Joints.size());
+			for (const auto &channel : mesh.Attributes)
+				mix(channel.size());
+			mix(mesh.Welds.size());
+			return key;
 		}
 
 		// **A written pair for `WriteShaderSources`' reason**: five
@@ -869,6 +1365,31 @@ namespace engine::scene {
 				// `WriteShaderSources`' identical reason: a reader that reset
 				// it would believe a reloaded mesh was one already uploaded.
 				writer.WriteUInt32(mesh.Revision);
+
+				// Optional arrays, each a vertex count of zero or of `vertices`.
+				const bool skinned = mesh.Joints.size() == vertices && mesh.Weights.size() == vertices;
+				writer.WriteUInt32(skinned ? vertices : 0);
+				if (skinned) {
+					for (uint32_t vertex = 0; vertex < vertices; vertex++) {
+						for (const uint16_t joint : mesh.Joints[vertex])
+							writer.WriteUInt16(joint);
+						for (const float weight : mesh.Weights[vertex])
+							writer.WriteFloat(weight);
+					}
+				}
+				for (const auto &channel : mesh.Attributes) {
+					const bool present = channel.size() == vertices;
+					writer.WriteUInt32(present ? vertices : 0);
+					if (present)
+						for (const auto &value : channel)
+							for (const float component : value)
+								writer.WriteFloat(component);
+				}
+				const bool welded = mesh.Welds.size() == vertices;
+				writer.WriteUInt32(welded ? vertices : 0);
+				if (welded)
+					for (const uint32_t weld : mesh.Welds)
+						writer.WriteUInt32(weld);
 			}
 		}
 
@@ -931,6 +1452,41 @@ namespace engine::scene {
 				mesh.Packing = knownPacking ? packing : EditablePacking{};
 
 				mesh.Revision = reader.ReadUInt32();
+
+				// A count that is neither zero nor the vertex count is a corrupt
+				// row; the reader is left failed rather than sized from it.
+				const auto optionalCount = [&reader, vertices] {
+					const uint32_t count = reader.ReadUInt32();
+					if (count != 0 && count != vertices) reader.Fail();
+					return reader.Failed() ? 0u : count;
+				};
+				mesh.Joints.clear();
+				mesh.Weights.clear();
+				const uint32_t skinned = optionalCount();
+				mesh.Joints.resize(skinned);
+				mesh.Weights.resize(skinned);
+				for (uint32_t vertex = 0; vertex < skinned; vertex++) {
+					for (uint16_t &joint : mesh.Joints[vertex])
+						joint = reader.ReadUInt16();
+					for (float &weight : mesh.Weights[vertex])
+						weight = reader.ReadFloat();
+				}
+				for (auto &channel : mesh.Attributes) {
+					channel.clear();
+					channel.resize(optionalCount());
+					for (auto &value : channel)
+						for (float &component : value)
+							component = reader.ReadFloat();
+				}
+				mesh.Welds.clear();
+				mesh.Welds.resize(optionalCount());
+				for (uint32_t &weld : mesh.Welds) {
+					weld = reader.ReadUInt32();
+					if (weld >= vertices) reader.Fail();
+				}
+				if (reader.Failed()) mesh.Welds.clear();
+				// Describes edits to the row this one replaced, not to these arrays.
+				mesh.StreamChanges = {};
 				// Derived and deliberately absent from the snapshot. The first bulk
 				// comparison recomputes it from the exact geometry just read.
 				mesh.Signature = 0;
@@ -958,20 +1514,37 @@ namespace engine::scene {
 				writer.WriteFloat(image.Packing.Maximum);
 				writer.WriteUInt32(image.Packing.Revision);
 				writer.WriteUInt32(image.Revision);
+				writer.WriteString(
+					image.Space == EditableImageSpace::Linear ? "linear"
+					: image.Space == EditableImageSpace::SRGB ? "srgb"
+															  : "invalid"
+				);
 			}
 		}
 
 		void ReadEditableImages(core::ByteReader &reader, void *destination, size_t count) {
 			auto *images = static_cast<EditableImage *>(destination);
 			for (size_t index = 0; index < count; index++) {
-				EditableImage &image = images[index];
-				image.Width = reader.ReadUInt32();
-				image.Height = reader.ReadUInt32();
+				const uint32_t width = reader.ReadUInt32();
+				const uint32_t height = reader.ReadUInt32();
 				const uint32_t bytes = reader.ReadUInt32();
-				image.Pixels.assign(bytes, 0);
-				if (bytes > 0) {
-					reader.ReadRaw(image.Pixels.data(), bytes);
+				const uint64_t pixels = static_cast<uint64_t>(width) * height;
+				if (reader.Failed() || width == 0 || height == 0 || pixels > MAXIMUM_EDITABLE_IMAGE_PIXELS ||
+					bytes != pixels * 4 || bytes > reader.Remaining()) {
+					reader.Fail();
+					return;
 				}
+				// Validate the declaration before allocating, then publish only a complete image.
+				EditableImage image{
+					.Width = width,
+					.Height = height,
+					.Space = EditableImageSpace::Linear,
+					.Pixels = {},
+					.Packing = {},
+					.Revision = 0
+				};
+				image.Pixels.resize(bytes);
+				reader.ReadRaw(image.Pixels.data(), bytes);
 				const std::string_view format = reader.ReadString();
 				EditablePacking packing;
 				const bool knownPacking = ParseEditablePackingFormat(format, packing.Format);
@@ -981,6 +1554,13 @@ namespace engine::scene {
 				packing.Revision = reader.ReadUInt32();
 				image.Packing = knownPacking ? packing : EditablePacking{};
 				image.Revision = reader.ReadUInt32();
+				const auto space = reader.ReadString();
+				if (reader.Failed() || (space != "linear" && space != "srgb")) {
+					reader.Fail();
+					return;
+				}
+				image.Space = space == "linear" ? EditableImageSpace::Linear : EditableImageSpace::SRGB;
+				images[index] = std::move(image);
 			}
 		}
 
@@ -1039,6 +1619,11 @@ namespace engine::scene {
 				writer.WriteFloat(appearances[index].TransmissionFactor);
 				writer.WriteFloat(appearances[index].IndexOfRefraction);
 				writer.WriteFloat(appearances[index].Thickness);
+				writer.WriteName(appearances[index].MaterialTexture0);
+				writer.WriteName(appearances[index].MaterialTexture1);
+				writer.WriteUInt16(appearances[index].MaterialParameterMask);
+				for (const float value : appearances[index].MaterialParameters)
+					writer.WriteFloat(value);
 			}
 		}
 
@@ -1123,6 +1708,11 @@ namespace engine::scene {
 				appearances[index].TransmissionFactor = reader.ReadFloat();
 				appearances[index].IndexOfRefraction = reader.ReadFloat();
 				appearances[index].Thickness = reader.ReadFloat();
+				appearances[index].MaterialTexture0 = reader.ReadName();
+				appearances[index].MaterialTexture1 = reader.ReadName();
+				appearances[index].MaterialParameterMask = reader.ReadUInt16();
+				for (float &value : appearances[index].MaterialParameters)
+					value = reader.ReadFloat();
 			}
 		}
 
@@ -1412,14 +2002,20 @@ namespace engine::scene {
 		// for the same registration-order reason.** A written pair because it
 		// holds five `std::vector`s, not because it holds a name.
 		ecs::Components::Register<EditableMesh>(
-			"scene.EditableMesh", WriteEditableMeshes, ReadEditableMeshes
+			"scene.EditableMesh", WriteEditableMeshes, ReadEditableMeshes, 0, EditableMeshContentRevision
 		);
 
 		// **What an `EditableImage` instance holds, beside its mesh
 		// counterpart for the identical reason.** A written pair because it
 		// holds a `std::vector<uint8_t>` of raw pixels.
 		ecs::Components::Register<EditableImage>(
-			"scene.EditableImage", WriteEditableImages, ReadEditableImages
+			"scene.EditableImage",
+			WriteEditableImages,
+			ReadEditableImages,
+			MAXIMUM_EDITABLE_IMAGE_PIXELS * 4 + 128
+		);
+		ecs::Components::Register<ImageGraph>(
+			"scene.ImageGraph", detail::WriteImageGraphs, detail::ReadImageGraphs
 		);
 
 		// The render gate, at the end for the reason this list opens with.
@@ -1432,6 +2028,9 @@ namespace engine::scene {
 		// that could disagree with the first. `client::CollectReplicated`
 		// carries the same argument from the receiving end.
 		ecs::Components::Register<Rendered>("scene.Rendered");
+		ecs::Components::Register<OutsideWorld>("scene.OutsideWorld");
+		// Cut from the owner's mesh on every host; see `SyncSplitCollision`.
+		ecs::Components::Register<SplitCollisionCell>("scene.SplitCollisionCell");
 
 		// The resources. A resource is keyed by a component id too, so one that
 		// is never registered here would be minted by the first
@@ -1497,6 +2096,15 @@ namespace engine::scene {
 		);
 
 		ecs::Components::Register<ActiveCamera>("scene.ActiveCamera");
+		ecs::Components::Register<ViewEye>(
+			"scene.ViewEye",
+			[](core::ByteWriter &, const void *, size_t) {},
+			[](core::ByteReader &, void *destination, size_t count) {
+				auto *views = static_cast<ViewEye *>(destination);
+				for (size_t index = 0; index < count; ++index)
+					views[index] = {};
+			}
+		);
 		ecs::Components::Register<CameraCharacterHold>("scene.CameraCharacterHold");
 		ecs::Components::Register<CameraBodyPose>(
 			"scene.CameraBodyPose",
@@ -1565,11 +2173,27 @@ namespace engine::scene {
 		ecs::Components::Register<RenderedSignature>(
 			"scene.RenderedSignature", WriteRenderedSignatures, ReadRenderedSignatures
 		);
+		ecs::Components::Register<WorldMembershipMemo>(
+			"scene.WorldMembershipMemo", WriteWorldMembershipMemos, ReadWorldMembershipMemos
+		);
 
 		// **One per world, for the identical reason - and authored rather
 		// than derived, so it is saved rather than reset.** A game that
 		// picked a look for its screen expects a reopened place to still
 		// have it.
+		ecs::Components::Register<RenderPass>("scene.RenderPass", WriteRenderPasses, ReadRenderPasses);
+		ecs::Components::Register<MaterialLayer>(
+			"scene.MaterialLayer", WriteMaterialLayers, ReadMaterialLayers
+		);
+		ecs::Components::Register<LayeredShaders>(
+			"scene.LayeredShaders", WriteLayeredShaders, ReadLayeredShaders
+		);
+		ecs::Components::Register<CompiledGraphs>(
+			"scene.CompiledGraphs", WriteCompiledGraphs, ReadCompiledGraphs
+		);
+		ecs::Components::Register<ShaderDiagnostics>(
+			"scene.ShaderDiagnostics", WriteShaderDiagnostics, ReadShaderDiagnostics
+		);
 		ecs::Components::Register<PostProcessing>(
 			"scene.PostProcessing", WritePostProcessing, ReadPostProcessing
 		);
@@ -1691,12 +2315,14 @@ namespace engine::scene {
 		// is being registered - and a type that reaches `Components::Of` before
 		// an explicit name arrives keeps the compiler's spelling and aborts when
 		// the real one turns up. Appended, for this list's standing reason.
-		ecs::Components::Register<SurfaceBounces>("scene.SurfaceBounces");
+		ecs::Components::Register<SurfaceBounces>(
+			"scene.SurfaceBounces", WriteSurfaceBounces, ReadSurfaceBounces
+		);
 
 		// `workspace.MaxSurfaces`, beside the depth and for the same reason: a
 		// declared property has to resolve a component id, and a resource is
 		// keyed by one like anything else.
-		ecs::Components::Register<SurfaceLimit>("scene.SurfaceLimit");
+		ecs::Components::Register<SurfaceLimit>("scene.SurfaceLimit", WriteSurfaceLimits, ReadSurfaceLimits);
 
 		// **The three the team pipeline added, appended for this list's
 		// standing reason**: a component id is registration order, an archetype
@@ -1806,6 +2432,9 @@ namespace engine::scene {
 		// has to be stored for the v0.24 decision to go either way.
 		ecs::Components::Register<Animator>("scene.Animator");
 		ecs::Components::Register<AnimationTrack>("scene.AnimationTrack");
+		// Studio's preview pose. Registered here so its first install after the
+		// table is sealed does not register it late; it is never written.
+		ecs::Components::Register<AnimationPreview>("scene.AnimationPreview");
 
 		// Both sources cross as authored content. The resolved level stays per-view
 		// GPU state and is never serialized.
@@ -1835,16 +2464,27 @@ namespace engine::scene {
 		// Decision 20 says a render graph may vary per platform and anything
 		// reaching a simulation input may not - these reach no simulation input,
 		// and what crosses is what the *author* wrote rather than what a machine
-		// resolved. `scene.LightingService` is already on this side of the line
-		// with the fog terms these sit beside; what stays local is the resolved
+		// resolved. `scene.LightingService` and the authored effect children are
+		// on this side of the line; what stays local is the resolved
 		// half, and the resolved half is `scene::WorldLighting`, which is not a
 		// component at all.
 		ecs::Components::Register<Atmosphere>("scene.Atmosphere");
 		ecs::Components::Register<Clouds>("scene.Clouds");
 		ecs::Components::Register<Volume>("scene.Volume");
+		ecs::Components::Register<VolumeSource>("scene.VolumeSource", WriteVolumeSource, ReadVolumeSource);
+		// Derived every tick on both sides, so neither saved nor replicated.
+		ecs::Components::Register<VolumeFieldSample>("scene.VolumeFieldSample", nullptr, nullptr);
+		ecs::Components::Register<PhysicalParticleField>("scene.PhysicalParticleField");
+		ecs::Components::Register<PhysicalParticleSource>(
+			"scene.PhysicalParticleSource", WritePhysicalParticleSource, ReadPhysicalParticleSource
+		);
+		// Live particles and their collisions are stepped on each machine from
+		// the seed and the clock, so neither is saved or replicated.
+		ecs::Components::Register<PhysicalParticleWorld>("scene.PhysicalParticleWorld", nullptr, nullptr);
+		ecs::Components::Register<ParticleCollisionLog>("scene.ParticleCollisionLog", nullptr, nullptr);
 
-		// **A resource, and a hand-written pair because it holds the generator's
-		// name.**
+		// **A durable component with a hand-written codec because it holds the
+		// generator's stable name.**
 		//
 		// **The recipe crosses and the ground it makes never can.** A chunked
 		// world is gigabytes; both ends run the same graph over the same seed and
@@ -1853,9 +2493,8 @@ namespace engine::scene {
 		// at four fewer orders of magnitude: sending a conclusion instead of its
 		// input hands an attacker the half they get to choose.
 		//
-		// Registered rather than left to be minted by the first `SetResource`,
-		// which takes the compiler's spelling of the type and aborts once the
-		// table is sealed.
+		// Registered before the class table and component table are sealed so the
+		// generated Terrain class can carry this same snapshot and wire row.
 		ecs::Components::Register<Terrain>("scene.Terrain", WriteTerrains, ReadTerrains);
 
 		// Appended because component ids are registration order. Every format is
@@ -1868,6 +2507,8 @@ namespace engine::scene {
 			"scene.SkyboxCompute", WriteSkyboxCompute, ReadSkyboxCompute
 		);
 		ecs::Components::Register<CloudCompute>("scene.CloudCompute", WriteCloudCompute, ReadCloudCompute);
+		ecs::Components::Register<CloudSource>("scene.CloudSource", WriteCloudSource, ReadCloudSource);
+		ecs::Components::Register<CloudShadows>("scene.CloudShadows", WriteCloudShadows, ReadCloudShadows);
 		ecs::Components::Register<AtmosphereProcedural>(
 			"scene.AtmosphereProcedural", WriteAtmosphereProcedural, ReadAtmosphereProcedural
 		);
@@ -1914,12 +2555,39 @@ namespace engine::scene {
 		// Appended because component ids are registration order.
 		ecs::Components::Register<LODSettings>("scene.LODSettings", WriteLodSettings, ReadLodSettings);
 
-		// This is a compact authored request rather than particle state. Its
-		// fixed twelve-byte format keeps saves and replicas independent of struct
-		// padding while the renderer owns all device-local particles.
+		// Bounded authored initial conditions cross saves and replicas. The much
+		// larger live population remains device-local.
 		ecs::Components::Register<GpuParticleField>(
-			"scene.GpuParticleField", WriteGpuParticleFields, ReadGpuParticleFields
+			"scene.GpuParticleField", WriteGpuParticleFields, ReadGpuParticleFields, 525000
 		);
+		ecs::Components::Register<GpuParticleSource>(
+			"scene.GpuParticleSource", WriteGpuParticleSource, ReadGpuParticleSource
+		);
+
+		// Appended to preserve every existing component id. Explicit padding
+		// makes the generated snapshot form deterministic.
+		ecs::Components::Register<BloomEffect>("scene.BloomEffect");
+		ecs::Components::Register<DepthOfFieldEffect>("scene.DepthOfFieldEffect");
+		ecs::Components::Register<GodRaysEffect>("scene.GodRaysEffect");
+		ecs::Components::Register<FogEffect>("scene.FogEffect");
+
+		// Weather definitions append without renumbering existing snapshot components.
+		ecs::Components::Register<WeatherCompute>(
+			"scene.WeatherCompute", WriteWeatherCompute, ReadWeatherCompute, 512
+		);
+		RegisterWeatherClockComponents();
+		// Pending authored controls and the accepted backlog definition are distinct facts.
+		ecs::Components::Register<WeatherAcceptedDefinition>(
+			"scene.WeatherAcceptedDefinition",
+			WriteWeatherAcceptedDefinitions,
+			ReadWeatherAcceptedDefinitions,
+			800
+		);
+		RegisterUpdateCadenceComponents();
+		// Appended for the same reason as everything above it.
+		ecs::Components::Register<AmbientOcclusionSettings>("scene.AmbientOcclusionSettings");
+		// Appended for the same reason; explicit padding keeps the generated form deterministic.
+		ecs::Components::Register<StarsEffect>("scene.StarsEffect");
 	}
 
 	void RegisterSceneClasses() {
@@ -1943,8 +2611,13 @@ namespace engine::scene {
 		// built by walking everything registered under `Instance`, so a class
 		// nothing registered is a class nobody can create.
 		(void)ShaderScriptClass();
+		(void)ShaderModuleClass();
+		(void)MaterialLayerClass();
+		(void)MaterialGraphClass();
+		(void)RenderPassClass();
 		(void)LensShaderClass();
 		(void)EditableMeshClass();
 		(void)EditableImageClass();
+		(void)ImageGraphClass();
 	}
 }

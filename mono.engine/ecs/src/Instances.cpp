@@ -1,5 +1,6 @@
 #include "Instances.hpp"
 
+#include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -7,6 +8,11 @@
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
 
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -22,20 +28,37 @@ namespace engine::ecs {
 		// allocation behind it is the worst way to find out.
 		constexpr size_t MAXIMUM_DEPTH = 4096;
 
+		// Nested announcements beyond this depth are dropped, so a handler that
+		// moves what it was told about on every call still terminates.
+		constexpr uint32_t MAXIMUM_ANNOUNCING = 16;
+
 		// Suppresses removal announcements for as long as it is alive.
-		struct RemovalGuard {
+		struct SilentRemovalGuard {
 			StoreState &State;
 			bool Previous;
 
-			explicit RemovalGuard(StoreState &state) : State(state), Previous(state.Removing) {
-				State.Removing = true;
+			explicit SilentRemovalGuard(StoreState &state) : State(state), Previous(state.SilentRemoval) {
+				State.SilentRemoval = true;
 			}
-			~RemovalGuard() {
-				State.Removing = Previous;
+			~SilentRemovalGuard() {
+				State.SilentRemoval = Previous;
 			}
 
-			RemovalGuard(const RemovalGuard &) = delete;
-			RemovalGuard &operator=(const RemovalGuard &) = delete;
+			SilentRemovalGuard(const SilentRemovalGuard &) = delete;
+			SilentRemovalGuard &operator=(const SilentRemovalGuard &) = delete;
+		};
+
+		// Marks one announcement in progress.
+		struct AnnouncingGuard {
+			StoreState &State;
+			explicit AnnouncingGuard(StoreState &state) : State(state) {
+				++State.Announcing;
+			}
+			~AnnouncingGuard() {
+				--State.Announcing;
+			}
+			AnnouncingGuard(const AnnouncingGuard &) = delete;
+			AnnouncingGuard &operator=(const AnnouncingGuard &) = delete;
 		};
 
 		// Tells every ancestor what it is about to lose, while it still has it.
@@ -61,7 +84,7 @@ namespace engine::ecs {
 		//                 ancestors inside the subtree lose their children too;
 		//                 false for a reparent, where they move along with it.
 		void NotifyRemoving(StoreState &state, Entity leaving, Entity from, bool ownChain) {
-			if (!state.BeforeRemoving || state.Removing) {
+			if (!state.BeforeRemoving || state.SilentRemoval || state.Announcing >= MAXIMUM_ANNOUNCING) {
 				return;
 			}
 
@@ -72,7 +95,7 @@ namespace engine::ecs {
 			subjects.push_back(leaving);
 			EachDescendant(state, leaving, [&subjects](Entity under) { subjects.push_back(under); });
 
-			const RemovalGuard guard(state);
+			const AnnouncingGuard guard(state);
 
 			for (const Entity subject : subjects) {
 				// A handler may have taken this one already, and announcing a
@@ -89,7 +112,17 @@ namespace engine::ecs {
 					if (!IsEntityAlive(state, above)) {
 						break;
 					}
-					state.BeforeRemoving(above, subject);
+					auto listener = state.BeforeRemoving;
+					if (!listener) return;
+					const uint64_t revision = state.TreeRevision;
+					(*listener)(above, subject);
+					// A handler that changed the tree may have announced and
+					// completed this removal itself, or moved the subject away
+					// from the rest of this chain.
+					if (state.TreeRevision != revision &&
+						(!IsEntityAlive(state, subject) || !IsEntityAlive(state, above) ||
+						 !IsDescendantOf(state, subject, above)))
+						break;
 				}
 			}
 		}
@@ -105,6 +138,36 @@ namespace engine::ecs {
 				return;
 			}
 			state.TreeChanges.push_back(TreeChange{instance, from, to});
+		}
+
+		template <typename T> void ReserveAdditional(std::vector<T> &entries, size_t additional) {
+			if (additional <= entries.capacity() - entries.size()) {
+				return;
+			}
+			if (additional > entries.max_size() - entries.size()) {
+				throw std::length_error("tree change reservation exceeds maximum size");
+			}
+			const size_t required = entries.size() + additional;
+			const size_t growth =
+				entries.capacity() > entries.max_size() / 2 ? entries.max_size() : entries.capacity() * 2;
+			entries.reserve(std::max(required, growth));
+		}
+
+		// No callback runs after this point. Reserve before touching any links so
+		// a failed allocation cannot leave the hierarchy half reparented.
+		void PrepareReparent(StoreState &state) {
+			if (state.WatchTree) {
+				ReserveAdditional(state.TreeChanges, 1);
+			}
+			if (state.Watched.empty()) {
+				return;
+			}
+			const ComponentId hierarchy = Components::Of<Hierarchy>();
+			if (hierarchy.Index < state.ComponentChanges.size() &&
+				state.ComponentChanges[hierarchy.Index] != 0) {
+				// The instance, two siblings, two parents and the destination tail.
+				ReserveAdditional(state.ChangedEntities[hierarchy.Index], 6);
+			}
 		}
 
 		// One node's tree links, or null when the entity is not an instance.
@@ -187,22 +250,11 @@ namespace engine::ecs {
 		}
 
 		// Copies one instance without its subtree.
-		Entity CloneOne(StoreState &state, Entity source, EntityRange range) {
+		Entity CloneOne(StoreState &state, Entity source, Entity copy) {
 			const EntityId key = EntityId::Of(source);
 			const EntityLocation from = *state.Directory.Locate(key.Index);
-			if (from.Archetype == EntityLocation::NO_ARCHETYPE) {
-				return NULL_ENTITY;
-			}
 
 			const ComponentSet &set = state.Tables[from.Archetype].Set();
-
-			const Entity copy = CreateEntity(state, range);
-			if (copy == NULL_ENTITY) {
-				// The range is full. Reported by whoever asked; there is no
-				// half-made instance to unwind because nothing has been written
-				// yet.
-				return NULL_ENTITY;
-			}
 
 			const EntityId copyKey = EntityId::Of(copy);
 			const uint32_t table = TableFor(state, set);
@@ -250,6 +302,7 @@ namespace engine::ecs {
 		// things that matter".
 		Components::Register<DirtyBits>("ecs.DirtyBits");
 		Components::Register<NotArchivable>("ecs.NotArchivable");
+		Components::Register<Replicate>("ecs.Replicate");
 		Components::Register<WorldTime>("ecs.WorldTime");
 
 		// **The attribute table, registered here rather than by its own entry
@@ -357,6 +410,98 @@ namespace engine::ecs {
 				}
 			}
 		);
+		Components::Register<ClientLocal>("ecs.ClientLocal");
+		Components::Register<InstanceProjection>(
+			"ecs.InstanceProjection",
+			[](core::ByteWriter &, const void *, size_t) {},
+			[](core::ByteReader &, void *destination, size_t count) {
+				auto *values = static_cast<InstanceProjection *>(destination);
+				for (size_t index = 0; index < count; ++index)
+					values[index] = {};
+			}
+		);
+	}
+
+	namespace {
+		bool WalkClientLocal(const Store &store, Entity instance) {
+			for (size_t depth = 0; instance != NULL_ENTITY && depth < MAXIMUM_DEPTH; ++depth) {
+				if (store.Has<ClientLocal>(instance) ||
+					Classes::Describe(store.ClassOf(instance)).RuntimeLocal) {
+					return true;
+				}
+				instance = store.ParentOf(instance);
+			}
+			return false;
+		}
+
+		// Locality answers for one store, kept while nothing the walk reads can
+		// have changed: markers, parents and creation move the layout revision,
+		// classes move their mutation version (an escaped class pointer
+		// disables the memo) and class declarations move the class revision.
+		// Direct mapped by entity id; a collision recomputes.
+		struct LocalityMemo {
+			static constexpr size_t SLOTS = 4096;
+
+			uint64_t Identity = 0;
+			uint64_t Layout = 0;
+			uint64_t Classes = 0;
+			uint64_t Parents = 0;
+			uint64_t ClassRevision = 0;
+			std::array<uint64_t, SLOTS> Ids{};
+			std::array<bool, SLOTS> Local{};
+		};
+	}
+
+	bool IsClientLocalInstance(const Store &store, Entity instance) {
+		const ComponentId classes = Components::Of<InstanceClass>();
+		// A snapshot apply writes parents as values without a reparent, so the
+		// parent column's version is part of the key alongside the layout.
+		const ComponentId parents = Components::Of<Hierarchy>();
+		if (instance == NULL_ENTITY || store.ComponentMutationEscaped(classes) ||
+			store.ComponentMutationEscaped(parents))
+			return WalkClientLocal(store, instance);
+
+		thread_local LocalityMemo memo;
+		const uint64_t layout = store.LayoutRevision();
+		const uint64_t classVersion = store.ComponentMutationVersion(classes);
+		const uint64_t parentVersion = store.ComponentMutationVersion(parents);
+		const uint64_t classRevision = Classes::Revision();
+		if (memo.Identity != store.Identity() || memo.Layout != layout || memo.Classes != classVersion ||
+			memo.Parents != parentVersion || memo.ClassRevision != classRevision) {
+			memo.Identity = store.Identity();
+			memo.Layout = layout;
+			memo.Classes = classVersion;
+			memo.Parents = parentVersion;
+			memo.ClassRevision = classRevision;
+			memo.Ids.fill(0);
+		}
+
+		const size_t slot = (instance.Id ^ (instance.Id >> 21)) % LocalityMemo::SLOTS;
+		if (memo.Ids[slot] == instance.Id) return memo.Local[slot];
+		const bool local = WalkClientLocal(store, instance);
+		memo.Ids[slot] = instance.Id;
+		memo.Local[slot] = local;
+		return local;
+	}
+
+	bool HasClientLocalInstances(Store &store) {
+		if (store.CountMatching<ClientLocal>() != 0) return true;
+
+		bool found = false;
+		ClassId previous;
+		store.EachBatch<const InstanceClass>([&](size_t rows, const InstanceClass *classes) {
+			if (found) return;
+			for (size_t row = 0; row < rows; ++row) {
+				const ClassId current = classes[row].Class;
+				if (current == previous) continue;
+				previous = current;
+				if (Classes::Describe(current).RuntimeLocal) {
+					found = true;
+					return;
+				}
+			}
+		});
+		return found;
 	}
 
 	ClassId Classes::RegisterInstanceRoot() {
@@ -385,6 +530,7 @@ namespace engine::ecs {
 		// which is a fact about ancestry and is derived per frame.
 		PropertyDescriptor parent;
 		parent.Name = core::Name("Parent");
+		parent.PropertiesTag = core::Name("Identity");
 		parent.Type = PropertyType::Reference;
 		parent.Size = sizeof(Entity);
 		parent.Kind = PropertyKind::Computed;
@@ -412,6 +558,34 @@ namespace engine::ecs {
 		// a binding, which is the drift this stopped: it was special-cased in
 		// the Luau binding and absent from the JavaScript one.
 		Classes::Property<&InstanceName::Value>(instance, "Name");
+		(void)Classes::SetPropertiesTag(instance, "Name", core::Name("Identity"));
+
+		// Whether the author lets this instance and its subtree reach clients.
+		// True where no `Replicate` row says otherwise. A write only records
+		// the author's answer; whether the row stays is the location's call,
+		// made by `scene::SyncReplicate`.
+		PropertyDescriptor replicates;
+		replicates.Name = core::Name("Replicates");
+		replicates.PropertiesTag = core::Name("Behavior");
+		replicates.Type = PropertyType::Bool;
+		replicates.Size = sizeof(bool);
+		replicates.Kind = PropertyKind::Computed;
+		replicates.Reads = &ComponentSet::Intern({Components::Of<Replicate>()});
+		replicates.Writes = replicates.Reads;
+		replicates.Get = [](const Store &store, Entity subject, void *out) -> bool {
+			const Replicate *row = store.Get<Replicate>(subject);
+			*static_cast<bool *>(out) = row == nullptr || row->Replicates;
+			return true;
+		};
+		replicates.Set = [](Store &store, Entity subject, const void *value) -> bool {
+			const bool wanted = *static_cast<const bool *>(value);
+			const Replicate *row = store.Get<Replicate>(subject);
+			if (row == nullptr && wanted) return true;
+			if (row != nullptr && row->Replicates == wanted) return true;
+			store.Set(subject, Replicate{wanted});
+			return true;
+		};
+		Classes::Computed(instance, replicates);
 
 		return instance;
 	}
@@ -441,10 +615,13 @@ namespace engine::ecs {
 		// The prototype row, copied column by column. This is what makes a
 		// default a value rather than a constructor, and it is the same
 		// operation Clone performs from a different source.
-		for (const ComponentId component : info.Set->Ids()) {
-			if (const void *value = Classes::DefaultOf(id, component); value != nullptr) {
-				archetype.Find(component)->Assign(location.Row, value);
-			}
+		ResolvedClassDefaults &defaults = state.ClassDefaults[id.Index];
+		if (const uint64_t revision = Classes::DefaultsRevision(); defaults.Revision != revision) {
+			Classes::ResolveDefaults(id, defaults.Values);
+			defaults.Revision = revision;
+		}
+		for (const auto &[component, value] : defaults.Values) {
+			archetype.Find(component)->Assign(location.Row, value);
 		}
 
 		const InstanceClass declared{id};
@@ -765,18 +942,29 @@ namespace engine::ecs {
 	}
 
 	bool SetParent(StoreState &state, Entity instance, Entity parent) {
-		Hierarchy *node = MutableNodeOf(state, instance);
+		return SetParentPrepared(state, instance, parent, nullptr, nullptr, false) != ReparentResult::Refused;
+	}
+
+	ReparentResult SetParentPrepared(
+		StoreState &state,
+		Entity instance,
+		Entity parent,
+		void (*prepare)(void *, Entity, Entity),
+		void *context,
+		bool authored
+	) {
+		const Hierarchy *node = NodeOf(state, instance);
 		if (node == nullptr) {
-			return false;
+			return ReparentResult::Refused;
 		}
-		if (parent != NULL_ENTITY && MutableNodeOf(state, parent) == nullptr) {
-			return false;
+		if (parent != NULL_ENTITY && NodeOf(state, parent) == nullptr) {
+			return ReparentResult::Refused;
 		}
 
 		// A cycle is not a wrong answer, it is a hang in every walk of the tree
 		// - including the one that would destroy it.
 		if (parent != NULL_ENTITY && IsDescendantOf(state, parent, instance)) {
-			return false;
+			return ReparentResult::Refused;
 		}
 
 		// **Re-parenting to the parent it already has does nothing**, and it has
@@ -793,71 +981,92 @@ namespace engine::ecs {
 		// written against it silently reorders on this engine and nothing says
 		// why.
 		if (node->Parent == parent) {
-			return true;
+			return ReparentResult::Unchanged;
 		}
 
-		// Read before anything is unlinked, because the parent it is leaving is
-		// what `ChildRemoved` is about and there is no way to ask afterwards.
-		const Entity leaving = node->Parent;
-
 		// **Announced here, before the first link moves.** See `NotifyRemoving`.
-		if (leaving != NULL_ENTITY) {
-			NotifyRemoving(state, instance, leaving, false);
+		if (node->Parent != NULL_ENTITY) {
+			NotifyRemoving(state, instance, node->Parent, false);
 
 			// **Everything read above is re-read, because a handler ran.** It
 			// may have destroyed either end, moved the instance somewhere else,
 			// or parented the intended destination underneath it - so each of
 			// the three checks at the top of this function has to hold again
 			// rather than be assumed to.
-			node = MutableNodeOf(state, instance);
+			node = NodeOf(state, instance);
 			if (node == nullptr) {
-				return false;
+				return ReparentResult::Refused;
 			}
-			if (parent != NULL_ENTITY && MutableNodeOf(state, parent) == nullptr) {
-				return false;
+			if (parent != NULL_ENTITY && NodeOf(state, parent) == nullptr) {
+				return ReparentResult::Refused;
 			}
 			if (parent != NULL_ENTITY && IsDescendantOf(state, parent, instance)) {
-				return false;
+				return ReparentResult::Refused;
+			}
+			if (authored && state.Protected.contains(instance.Id)) {
+				return ReparentResult::Refused;
 			}
 			if (node->Parent == parent) {
-				return true;
+				return ReparentResult::Unchanged;
 			}
 		}
+		// The callback may have moved the instance; the recorded source is the
+		// parent actually unlinked below, not the one initially notified.
+		const Entity leaving = node->Parent;
+		PrepareReparent(state);
+		if (prepare != nullptr) {
+			prepare(context, leaving, parent);
+			// Reentry must not leave a stale row pointer or consume queue capacity.
+			node = NodeOf(state, instance);
+			if (node == nullptr || node->Parent != leaving ||
+				(authored && state.Protected.contains(instance.Id)) ||
+				(parent != NULL_ENTITY &&
+				 (NodeOf(state, parent) == nullptr || IsDescendantOf(state, parent, instance)))) {
+				return ReparentResult::Refused;
+			}
+			PrepareReparent(state);
+		}
+		// An unobserved store has no dirty marks to publish.
+		Hierarchy *moving =
+			state.Watched.empty() ? const_cast<Hierarchy *>(node) : MutableNodeOf(state, instance);
 
 		// --- unlink from the old parent ---
-		if (node->Parent != NULL_ENTITY) {
-			Hierarchy *previous =
-				node->PreviousSibling == NULL_ENTITY ? nullptr : MutableNodeOf(state, node->PreviousSibling);
+		if (moving->Parent != NULL_ENTITY) {
+			Hierarchy *previous = moving->PreviousSibling == NULL_ENTITY
+									  ? nullptr
+									  : MutableNodeOf(state, moving->PreviousSibling);
 			Hierarchy *next =
-				node->NextSibling == NULL_ENTITY ? nullptr : MutableNodeOf(state, node->NextSibling);
+				moving->NextSibling == NULL_ENTITY ? nullptr : MutableNodeOf(state, moving->NextSibling);
 
 			if (previous != nullptr) {
-				previous->NextSibling = node->NextSibling;
+				previous->NextSibling = moving->NextSibling;
 			}
 			if (next != nullptr) {
-				next->PreviousSibling = node->PreviousSibling;
+				next->PreviousSibling = moving->PreviousSibling;
 			}
 
-			if (Hierarchy *old = MutableNodeOf(state, node->Parent); old != nullptr) {
+			if (Hierarchy *old = MutableNodeOf(state, moving->Parent); old != nullptr) {
 				if (old->FirstChild == instance) {
-					old->FirstChild = node->NextSibling;
+					old->FirstChild = moving->NextSibling;
 				}
 				if (old->LastChild == instance) {
-					old->LastChild = node->PreviousSibling;
+					old->LastChild = moving->PreviousSibling;
 				}
 			}
 
 			// Re-read: every lookup above may have moved this row.
-			node = MutableNodeOf(state, instance);
+			moving = MutableNodeOf(state, instance);
 		}
 
-		node->Parent = NULL_ENTITY;
-		node->NextSibling = NULL_ENTITY;
-		node->PreviousSibling = NULL_ENTITY;
+		++state.TreeRevision;
+		++state.LayoutRevision;
+		moving->Parent = NULL_ENTITY;
+		moving->NextSibling = NULL_ENTITY;
+		moving->PreviousSibling = NULL_ENTITY;
 
 		if (parent == NULL_ENTITY) {
 			RecordTreeChange(state, instance, leaving, NULL_ENTITY);
-			return true;
+			return ReparentResult::Changed;
 		}
 
 		// --- link at the end of the new parent, so order is insertion order ---
@@ -887,12 +1096,12 @@ namespace engine::ecs {
 			MutableNodeOf(state, parent)->LastChild = instance;
 		}
 
-		node = MutableNodeOf(state, instance);
-		node->Parent = parent;
-		node->PreviousSibling = last;
+		moving = MutableNodeOf(state, instance);
+		moving->Parent = parent;
+		moving->PreviousSibling = last;
 
 		RecordTreeChange(state, instance, leaving, parent);
-		return true;
+		return ReparentResult::Changed;
 	}
 
 	void DetachFromTree(StoreState &state, Entity instance) {
@@ -931,28 +1140,13 @@ namespace engine::ecs {
 		SetParent(state, instance, NULL_ENTITY);
 	}
 
-	void DestroyInstance(StoreState &state, Entity instance) {
-		if (!IsEntityAlive(state, instance)) {
-			return;
-		}
-
-		// **The whole subtree, announced once, before any of it goes.**
-		// `ownChain` because a destroy takes the ancestors inside the subtree
-		// with it: a model being destroyed loses its own children, so
-		// `model.DescendantRemoving` fires as well as `Workspace`'s.
-		NotifyRemoving(state, instance, ParentOf(state, instance), true);
-
-		// A handler may have destroyed it already.
-		if (!IsEntityAlive(state, instance)) {
-			return;
-		}
-
+	static void DestroyAnnouncedInstance(StoreState &state, Entity instance) {
 		// **Silent from here down.** The recursion below destroys each child
 		// and unparents every row on the way out, and each of those is a
 		// removal that has already been announced by the pass above. Without
 		// this a subtree of a thousand rows would announce itself a thousand
 		// times over.
-		const RemovalGuard guard(state);
+		const SilentRemovalGuard guard(state);
 
 		// Children collected before anything is destroyed, because destroying
 		// one rewrites the sibling links the walk is standing on.
@@ -967,15 +1161,128 @@ namespace engine::ecs {
 		DestroyEntity(state, instance);
 	}
 
+	void DestroyInstance(StoreState &state, Entity instance) {
+		if (!IsEntityAlive(state, instance)) return;
+
+		// An authored delete may be inside a removal listener. Capture the
+		// actual nested subtree before it can remove the selected instance.
+		StoreState::NestedDestroy *nested = state.NestedDestroyScope;
+		while (nested != nullptr &&
+			   (nested->Handling || !IsEntityAlive(state, nested->Subject) ||
+				(instance != nested->Subject && !IsDescendantOf(state, nested->Subject, instance))))
+			nested = nested->Previous;
+		if (state.Announcing != 0 && nested != nullptr) {
+			struct NestedCall {
+				StoreState &State;
+				StoreState::NestedDestroy &Scope;
+				Entity Root;
+				bool Prepared = false;
+				~NestedCall() {
+					if (Prepared && Scope.Finish != nullptr)
+						Scope.Finish(Scope.Context, Root, false, !IsEntityAlive(State, Root));
+					Scope.Handling = false;
+				}
+			} call{state, *nested, instance};
+			nested->Handling = true;
+			if (nested->Prepare != nullptr && !nested->Prepare(nested->Context, instance, false)) return;
+			call.Prepared = true;
+			NotifyRemoving(state, instance, ParentOf(state, instance), true);
+			if (IsEntityAlive(state, instance)) DestroyAnnouncedInstance(state, instance);
+			return;
+		}
+
+		// The subtree and its own ancestors are announced once before destruction.
+		NotifyRemoving(state, instance, ParentOf(state, instance), true);
+		if (!IsEntityAlive(state, instance)) return;
+		DestroyAnnouncedInstance(state, instance);
+	}
+
+	bool DestroyInstancePrepared(
+		StoreState &state,
+		Entity instance,
+		bool (*prepare)(void *),
+		void *context,
+		bool followReparents,
+		bool (*nestedPrepare)(void *, Entity, bool),
+		void (*nestedFinish)(void *, Entity, bool, bool) noexcept
+	) {
+		if (!IsEntityAlive(state, instance) || NodeOf(state, instance) == nullptr || state.DeferDepth > 0 ||
+			state.Protected.contains(instance.Id))
+			return false;
+		StoreState::NestedDestroy scope{
+			instance, nestedPrepare, nestedFinish, context, state.NestedDestroyScope
+		};
+		struct ScopeGuard {
+			StoreState &State;
+			StoreState::NestedDestroy *Previous;
+			~ScopeGuard() {
+				State.NestedDestroyScope = Previous;
+			}
+		} guard{state, state.NestedDestroyScope};
+		if (nestedPrepare != nullptr) state.NestedDestroyScope = &scope;
+		Entity notifiedParent = ParentOf(state, instance);
+		// A listener can move the root while it is being announced. Announce the
+		// new ancestry as well before deleting it there. Refuse a callback cycle
+		// that never settles instead of looping forever.
+		constexpr size_t MAX_PARENT_CHANGES = 64;
+		for (size_t attempts = 0;; ++attempts) {
+			NotifyRemoving(state, instance, notifiedParent, true);
+			if (!IsEntityAlive(state, instance) || NodeOf(state, instance) == nullptr ||
+				state.DeferDepth != 0 || state.Protected.contains(instance.Id))
+				return false;
+			const Entity currentParent = ParentOf(state, instance);
+			if (currentParent == notifiedParent) break;
+			if (!followReparents) return false;
+			if (attempts + 1 == MAX_PARENT_CHANGES) return false;
+			notifiedParent = currentParent;
+		}
+		state.NestedDestroyScope = guard.Previous;
+		const auto unchanged = [&] {
+			return state.DeferDepth == 0 && IsEntityAlive(state, instance) &&
+				   NodeOf(state, instance) != nullptr && !state.Protected.contains(instance.Id) &&
+				   ParentOf(state, instance) == notifiedParent;
+		};
+		if (!unchanged() || (prepare != nullptr && !prepare(context)) || !unchanged()) return false;
+		DestroyAnnouncedInstance(state, instance);
+		return !IsEntityAlive(state, instance);
+	}
+
 	namespace {
+		// Reserve bare entity slots before creating rows. A failed reservation can
+		// be released immediately even while a query defers structural changes.
+		bool
+		ReserveClone(StoreState &state, Entity source, std::vector<Entity> &reserved, EntityRange range) {
+			if (!IsEntityAlive(state, source) || NodeOf(state, source) == nullptr ||
+				GetComponent(state, source, Components::Of<NotArchivable>()) != nullptr) {
+				return true;
+			}
+			const Entity slot = CreateEntity(state, range);
+			if (slot == NULL_ENTITY) {
+				return false;
+			}
+			reserved.push_back(slot);
+			bool success = true;
+			EachChild(state, source, [&](Entity child) {
+				if (success) {
+					success = ReserveClone(state, child, reserved, range);
+				}
+			});
+			return success;
+		}
+
 		// Copies a subtree, recording what became what.
 		//
 		// @param state  The world holding the source.
 		// @param source The instance to copy.
 		// @param made   Appended to as `{source, copy}` for every row copied.
 		// @return The copy, or NULL_ENTITY when the source is not archivable.
-		Entity
-		CloneSubtree(StoreState &state, Entity source, std::vector<ClonedPair> &made, EntityRange range) {
+		Entity CloneSubtree(
+			StoreState &state,
+			Entity source,
+			std::vector<ClonedPair> &made,
+			std::span<const Entity> reserved,
+			size_t &next
+		) {
 			if (!IsEntityAlive(state, source) || NodeOf(state, source) == nullptr) {
 				return NULL_ENTITY;
 			}
@@ -988,10 +1295,7 @@ namespace engine::ecs {
 				return NULL_ENTITY;
 			}
 
-			const Entity copy = CloneOne(state, source, range);
-			if (copy == NULL_ENTITY) {
-				return NULL_ENTITY;
-			}
+			const Entity copy = CloneOne(state, source, reserved[next++]);
 
 			made.push_back(ClonedPair{source, copy});
 
@@ -999,7 +1303,7 @@ namespace engine::ecs {
 			EachChild(state, source, [&children](Entity child) { children.push_back(child); });
 
 			for (const Entity child : children) {
-				const Entity copied = CloneSubtree(state, child, made, range);
+				const Entity copied = CloneSubtree(state, child, made, reserved, next);
 				if (copied != NULL_ENTITY) {
 					SetParent(state, copied, copy);
 				}
@@ -1010,6 +1314,14 @@ namespace engine::ecs {
 	}
 
 	Entity CloneInstance(StoreState &state, Entity source, std::vector<ClonedPair> &made, EntityRange range) {
-		return CloneSubtree(state, source, made, range);
+		std::vector<Entity> reserved;
+		if (!ReserveClone(state, source, reserved, range)) {
+			for (auto at = reserved.rbegin(); at != reserved.rend(); ++at) {
+				state.Directory.Free(EntityId::Of(*at).Index);
+			}
+			return NULL_ENTITY;
+		}
+		size_t next = 0;
+		return CloneSubtree(state, source, made, reserved, next);
 	}
 }

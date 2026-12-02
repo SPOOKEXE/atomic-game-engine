@@ -9,6 +9,8 @@
 
 namespace engine::graph {
 
+	using namespace graphcore::text;
+
 	namespace {
 		// The header every document starts with, and the version beside it.
 		//
@@ -24,6 +26,10 @@ namespace engine::graph {
 		constexpr std::string_view SET_HEADER = "renderpipelines 3";
 		constexpr std::string_view VERSION_TWO_SET_HEADER = "renderpipelines 2";
 		constexpr std::string_view LEGACY_SET_HEADER = "renderpipelines 1";
+
+		// Accepted headers, newest first; a header's position is 3 minus its version.
+		constexpr std::string_view HEADERS[] = {HEADER, VERSION_TWO_HEADER, LEGACY_HEADER};
+		constexpr std::string_view SET_HEADERS[] = {SET_HEADER, VERSION_TWO_SET_HEADER, LEGACY_SET_HEADER};
 
 		std::string_view ResourceText(ResourceKind kind) {
 			switch (kind) {
@@ -77,110 +83,6 @@ namespace engine::graph {
 			return false;
 		}
 
-		// **The escape set is the characters that could forge structure**, not a
-		// general string escape: a name holding a newline could otherwise write
-		// a second edit into the file. Held identical to `bake`'s so the two
-		// formats cannot drift into disagreeing about what a name is.
-		void AppendQuoted(std::string &out, std::string_view text) {
-			out.push_back('"');
-			for (const char character : text) {
-				switch (character) {
-				case '\\':
-					out += "\\\\";
-					break;
-				case '"':
-					out += "\\\"";
-					break;
-				case '\n':
-					out += "\\n";
-					break;
-				case '\r':
-					out += "\\r";
-					break;
-				case '\t':
-					out += "\\t";
-					break;
-				default:
-					out.push_back(character);
-					break;
-				}
-			}
-			out.push_back('"');
-		}
-
-		bool TakeQuoted(std::string_view &line, std::string &out) {
-			while (!line.empty() && line.front() == ' ') {
-				line.remove_prefix(1);
-			}
-			if (line.empty() || line.front() != '"') {
-				return false;
-			}
-			line.remove_prefix(1);
-
-			out.clear();
-			while (!line.empty()) {
-				const char character = line.front();
-				line.remove_prefix(1);
-
-				if (character == '"') {
-					return true;
-				}
-				if (character != '\\') {
-					out.push_back(character);
-					continue;
-				}
-				if (line.empty()) {
-					return false;
-				}
-
-				const char escaped = line.front();
-				line.remove_prefix(1);
-				switch (escaped) {
-				case '\\':
-					out.push_back('\\');
-					break;
-				case '"':
-					out.push_back('"');
-					break;
-				case 'n':
-					out.push_back('\n');
-					break;
-				case 'r':
-					out.push_back('\r');
-					break;
-				case 't':
-					out.push_back('\t');
-					break;
-				default:
-					// An escape nothing writes, so the format keeps one spelling
-					// per name and the round trip cannot be ambiguous.
-					return false;
-				}
-			}
-			return false;
-		}
-
-		std::string_view TakeWord(std::string_view &line) {
-			while (!line.empty() && line.front() == ' ') {
-				line.remove_prefix(1);
-			}
-			const size_t end = line.find(' ');
-			const std::string_view word = line.substr(0, end);
-			line.remove_prefix(end == std::string_view::npos ? line.size() : end);
-			return word;
-		}
-
-		bool TakeUnsigned(std::string_view &line, uint32_t &out) {
-			const std::string_view word = TakeWord(line);
-			if (word.empty()) {
-				return false;
-			}
-			const char *first = word.data();
-			const char *last = first + word.size();
-			const auto result = std::from_chars(first, last, out);
-			return result.ec == std::errc{} && result.ptr == last;
-		}
-
 		// A canvas coordinate.
 		//
 		// **Read as an integer and written as one**, which is the whole reason
@@ -189,16 +91,8 @@ namespace engine::graph {
 		// where that stops being true. Rounding a drag to the pixel it landed on
 		// costs nothing anybody can see.
 		bool TakeCoordinate(std::string_view &line, float &out) {
-			const std::string_view word = TakeWord(line);
-			if (word.empty()) {
-				return false;
-			}
-			const char *first = word.data();
-			const char *last = first + word.size();
-
 			int32_t whole = 0;
-			const auto result = std::from_chars(first, last, whole);
-			if (result.ec != std::errc{} || result.ptr != last) {
+			if (!TakeInteger(line, whole)) {
 				return false;
 			}
 			out = static_cast<float>(whole);
@@ -224,25 +118,6 @@ namespace engine::graph {
 			return false;
 		}
 
-		bool TakeFlag(std::string_view &line, bool &out) {
-			const std::string_view word = TakeWord(line);
-			if (word == "yes") {
-				out = true;
-				return true;
-			}
-			if (word == "no") {
-				out = false;
-				return true;
-			}
-			return false;
-		}
-
-		// **Words rather than 0 and 1.** These files are meant to be read, and
-		// `perview no` says what it means where `perview 0` needs the header
-		// open beside it.
-		std::string_view FlagText(bool value) {
-			return value ? "yes" : "no";
-		}
 	}
 
 	const char *Describe(EditKind kind) {
@@ -305,7 +180,8 @@ namespace engine::graph {
 		Records.clear();
 	}
 
-	PipelineDocumentStatus Build(const PipelineDocument &document, RenderGraph &graph, core::Name &offender) {
+	PipelineDocumentStatus
+	ReplayDocument(const PipelineDocument &document, RenderGraph &graph, core::Name &offender) {
 		// **Nodes are built up and added at the end of their run of edits**,
 		// because `RenderGraph::AddNode` takes a whole node and the document
 		// states its reads and writes as separate edits. So a `node` edit opens
@@ -460,6 +336,12 @@ namespace engine::graph {
 		if (!closePending()) {
 			return PipelineDocumentStatus::Refused;
 		}
+		return PipelineDocumentStatus::Ok;
+	}
+
+	PipelineDocumentStatus Build(const PipelineDocument &document, RenderGraph &graph, core::Name &offender) {
+		const PipelineDocumentStatus replay = ReplayDocument(document, graph, offender);
+		if (replay != PipelineDocumentStatus::Ok) return replay;
 
 		// **Compiled here rather than left to the caller.** A document that
 		// builds a graph nothing can run is a broken save file, and saying so at
@@ -488,139 +370,102 @@ namespace engine::graph {
 		return placed;
 	}
 
-	std::string Write(const PipelineDocument &document) {
-		std::string out;
-		out += HEADER;
-		out.push_back('\n');
+	namespace {
+		// One edit per line, shared by the document and the set writer.
+		void AppendEdits(std::string &out, const PipelineDocument &document) {
+			for (const Edit &edit : document.Edits()) {
+				out += Describe(edit.Kind);
 
-		for (const Edit &edit : document.Edits()) {
-			out += Describe(edit.Kind);
-
-			switch (edit.Kind) {
-			case EditKind::AddResource:
-				out.push_back(' ');
-				AppendQuoted(out, edit.Name.Text());
-				out += ' ' + std::string(ResourceText(edit.Resource));
-				out += ' ' + std::string(Describe(edit.Format));
-				out += ' ' + std::to_string(edit.Width) + ' ' + std::to_string(edit.Height);
-				out += ' ' + std::to_string(edit.Divisor);
-				out += ' ' + std::string(FlagText(edit.External));
-				out += ' ' + std::string(Describe(edit.Access));
-				out += ' ' + std::to_string(edit.Samples);
-				out += ' ' + std::to_string(edit.Depth);
-				out += ' ' + std::to_string(edit.Layers);
-				out += ' ' + std::to_string(edit.FirstMip);
-				out += ' ' + std::to_string(edit.MipCount);
-				out += ' ' + std::string(Describe(edit.ColourSpace));
-				out += ' ' + std::string(Describe(edit.AlphaSpace));
-				out += ' ' + std::to_string(edit.BufferStride);
-				out += ' ' + std::string(Describe(edit.Lifetime));
-				out.push_back(' ');
-				AppendQuoted(out, edit.Owner.Text());
-				out += ' ' + std::to_string(edit.HistoryGeneration);
-				break;
-			case EditKind::AddNode:
-				out.push_back(' ');
-				AppendQuoted(out, edit.Name.Text());
-				out.push_back(' ');
-				AppendQuoted(out, edit.NodeKind.Text());
-				out += ' ' + std::string(Describe(edit.Scope));
-				// Kept as false in version 2 documents so older readers retain the
-				// same token shape. The old optional field never affected a schedule.
-				out += " no";
-				break;
-			case EditKind::Reads:
-			case EditKind::Writes:
-				out.push_back(' ');
-				AppendQuoted(out, edit.Target.Text());
-				if (edit.Key.IsValid()) {
+				switch (edit.Kind) {
+				case EditKind::AddResource:
+					out.push_back(' ');
+					AppendQuoted(out, edit.Name.Text());
+					out += ' ' + std::string(ResourceText(edit.Resource));
+					out += ' ' + std::string(Describe(edit.Format));
+					out += ' ' + std::to_string(edit.Width) + ' ' + std::to_string(edit.Height);
+					out += ' ' + std::to_string(edit.Divisor);
+					out += ' ' + std::string(FlagText(edit.External));
+					out += ' ' + std::string(Describe(edit.Access));
+					out += ' ' + std::to_string(edit.Samples);
+					out += ' ' + std::to_string(edit.Depth);
+					out += ' ' + std::to_string(edit.Layers);
+					out += ' ' + std::to_string(edit.FirstMip);
+					out += ' ' + std::to_string(edit.MipCount);
+					out += ' ' + std::string(Describe(edit.ColourSpace));
+					out += ' ' + std::string(Describe(edit.AlphaSpace));
+					out += ' ' + std::to_string(edit.BufferStride);
+					out += ' ' + std::string(Describe(edit.Lifetime));
+					out.push_back(' ');
+					AppendQuoted(out, edit.Owner.Text());
+					out += ' ' + std::to_string(edit.HistoryGeneration);
+					break;
+				case EditKind::AddNode:
+					out.push_back(' ');
+					AppendQuoted(out, edit.Name.Text());
+					out.push_back(' ');
+					AppendQuoted(out, edit.NodeKind.Text());
+					out += ' ' + std::string(Describe(edit.Scope));
+					// Kept as false in version 2 documents so older readers retain the
+					// same token shape. The old optional field never affected a schedule.
+					out += " no";
+					break;
+				case EditKind::Reads:
+				case EditKind::Writes:
+					out.push_back(' ');
+					AppendQuoted(out, edit.Target.Text());
+					if (edit.Key.IsValid()) {
+						out.push_back(' ');
+						AppendQuoted(out, edit.Key.Text());
+					}
+					break;
+				case EditKind::Enable:
+					out.push_back(' ');
+					AppendQuoted(out, edit.Name.Text());
+					out += ' ' + std::string(FlagText(edit.Enabled));
+					break;
+				case EditKind::Set:
 					out.push_back(' ');
 					AppendQuoted(out, edit.Key.Text());
+					out.push_back(' ');
+					AppendQuoted(out, edit.Value);
+					break;
+				case EditKind::Move:
+					out.push_back(' ');
+					AppendQuoted(out, edit.Name.Text());
+					out += ' ' + Rounded(edit.X) + ' ' + Rounded(edit.Y);
+					break;
+				case EditKind::Group:
+					out.push_back(' ');
+					AppendQuoted(out, edit.Name.Text());
+					out.push_back(' ');
+					AppendQuoted(out, edit.Target.Text());
+					break;
+				case EditKind::Comment:
+					out.push_back(' ');
+					AppendQuoted(out, edit.Name.Text());
+					out.push_back(' ');
+					AppendQuoted(out, edit.Value);
+					break;
+				case EditKind::Mute:
+					out.push_back(' ');
+					AppendQuoted(out, edit.Name.Text());
+					out += ' ' + std::string(FlagText(edit.Enabled));
+					break;
+				case EditKind::Preview:
+					out.push_back(' ');
+					AppendQuoted(out, edit.Target.Text());
+					break;
 				}
-				break;
-			case EditKind::Enable:
-				out.push_back(' ');
-				AppendQuoted(out, edit.Name.Text());
-				out += ' ' + std::string(FlagText(edit.Enabled));
-				break;
-			case EditKind::Set:
-				out.push_back(' ');
-				AppendQuoted(out, edit.Key.Text());
-				out.push_back(' ');
-				AppendQuoted(out, edit.Value);
-				break;
-			case EditKind::Move:
-				out.push_back(' ');
-				AppendQuoted(out, edit.Name.Text());
-				out += ' ' + Rounded(edit.X) + ' ' + Rounded(edit.Y);
-				break;
-			case EditKind::Group:
-				out.push_back(' ');
-				AppendQuoted(out, edit.Name.Text());
-				out.push_back(' ');
-				AppendQuoted(out, edit.Target.Text());
-				break;
-			case EditKind::Comment:
-				out.push_back(' ');
-				AppendQuoted(out, edit.Name.Text());
-				out.push_back(' ');
-				AppendQuoted(out, edit.Value);
-				break;
-			case EditKind::Mute:
-				out.push_back(' ');
-				AppendQuoted(out, edit.Name.Text());
-				out += ' ' + std::string(FlagText(edit.Enabled));
-				break;
-			case EditKind::Preview:
-				out.push_back(' ');
-				AppendQuoted(out, edit.Target.Text());
-				break;
-			}
 
-			out.push_back('\n');
+				out.push_back('\n');
+			}
 		}
 
-		return out;
-	}
-
-	PipelineDocumentStatus Read(std::string_view text, PipelineDocument &document, core::Name &offender) {
-		document.Clear();
-
-		const auto nextLine = [&text]() -> std::string_view {
-			const size_t end = text.find('\n');
-			std::string_view line = text.substr(0, end);
-			text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1);
-
-			// Tolerated so a document written on one platform reads on another;
-			// nothing here ever writes one.
-			if (!line.empty() && line.back() == '\r') {
-				line.remove_suffix(1);
-			}
-			return line;
-		};
-
-		if (text.empty()) {
-			offender = core::Name(HEADER);
-			return PipelineDocumentStatus::Malformed;
-		}
-		const std::string_view header = nextLine();
-		const bool versionOne = header == LEGACY_HEADER;
-		const bool versionTwo = header == VERSION_TWO_HEADER;
-		if (!versionOne && !versionTwo && header != HEADER) {
-			offender = core::Name(HEADER);
-			return PipelineDocumentStatus::Malformed;
-		}
-
-		while (!text.empty()) {
-			const std::string_view whole = nextLine();
-			if (whole.empty()) {
-				continue;
-			}
-
+		// One edit from one line of a version 1, 2 or 3 document.
+		bool ParseEdit(std::string_view whole, int version, Edit &edit) {
 			std::string_view line = whole;
 			const std::string_view word = TakeWord(line);
 
-			Edit edit;
 			std::string name;
 			std::string second;
 			bool parsed = true;
@@ -630,10 +475,10 @@ namespace engine::graph {
 				parsed = TakeQuoted(line, name) && ResourceFromText(TakeWord(line), edit.Resource) &&
 						 ParseResourceFormat(TakeWord(line), edit.Format) && TakeUnsigned(line, edit.Width) &&
 						 TakeUnsigned(line, edit.Height) && TakeUnsigned(line, edit.Divisor);
-				if (parsed && !versionOne) {
+				if (parsed && version != 1) {
 					parsed = TakeFlag(line, edit.External);
 				}
-				if (parsed && !versionOne && !versionTwo) {
+				if (parsed && version == 3) {
 					parsed = ParseResourceAccess(TakeWord(line), edit.Access) &&
 							 TakeUnsigned(line, edit.Samples) && TakeUnsigned(line, edit.Depth) &&
 							 TakeUnsigned(line, edit.Layers) && TakeUnsigned(line, edit.FirstMip) &&
@@ -706,181 +551,89 @@ namespace engine::graph {
 			// with a spare word on it is somebody's misunderstanding of the
 			// format, and accepting it silently would build something other than
 			// what they wrote.
-			if (parsed && !TakeWord(line).empty()) {
-				parsed = false;
-			}
+			return parsed && AtEnd(line);
+		}
+	}
 
-			if (!parsed) {
+	std::string Write(const PipelineDocument &document) {
+		std::string out;
+		out += HEADER;
+		out.push_back('\n');
+		AppendEdits(out, document);
+		return out;
+	}
+
+	PipelineDocumentStatus Read(std::string_view text, PipelineDocument &document, core::Name &offender) {
+		document.Clear();
+		const int header = TakeHeader(text, HEADERS);
+		if (header < 0) {
+			offender = core::Name(HEADER);
+			return PipelineDocumentStatus::Malformed;
+		}
+		while (!text.empty()) {
+			const std::string_view whole = NextLine(text);
+			if (whole.empty()) {
+				continue;
+			}
+			Edit edit;
+			if (!ParseEdit(whole, 3 - header, edit)) {
 				offender = core::Name(whole);
 				return PipelineDocumentStatus::Malformed;
 			}
-
 			document.Record(std::move(edit));
 		}
-
 		return PipelineDocumentStatus::Ok;
-	}
-
-	bool PipelineSet::Set(core::Name name, PipelineDocument document) {
-		if (!name.IsValid()) {
-			return false;
-		}
-
-		for (size_t index = 0; index < Order.size(); index++) {
-			if (Order[index] == name) {
-				Documents[index] = std::move(document);
-				return true;
-			}
-		}
-
-		// Inserted in sorted position rather than appended and sorted later, so
-		// `Names` is always ordered and a save is byte-identical whatever order
-		// an editor added things in.
-		size_t at = 0;
-		while (at < Order.size() && Order[at].Text() < name.Text()) {
-			at++;
-		}
-		Order.insert(Order.begin() + static_cast<ptrdiff_t>(at), name);
-		Documents.insert(Documents.begin() + static_cast<ptrdiff_t>(at), std::move(document));
-		return true;
-	}
-
-	const PipelineDocument *PipelineSet::Find(core::Name name) const {
-		for (size_t index = 0; index < Order.size(); index++) {
-			if (Order[index] == name) {
-				return &Documents[index];
-			}
-		}
-		return nullptr;
-	}
-
-	bool PipelineSet::Remove(core::Name name) {
-		for (size_t index = 0; index < Order.size(); index++) {
-			if (Order[index] == name) {
-				Order.erase(Order.begin() + static_cast<ptrdiff_t>(index));
-				Documents.erase(Documents.begin() + static_cast<ptrdiff_t>(index));
-				return true;
-			}
-		}
-		return false;
-	}
-
-	void PipelineSet::Clear() {
-		Order.clear();
-		Documents.clear();
 	}
 
 	std::string Write(const PipelineSet &set) {
 		std::string out;
 		out += SET_HEADER;
 		out.push_back('\n');
-
-		for (size_t index = 0; index < set.Count(); index++) {
-			const core::Name name = set.Names()[index];
-
-			out += "pipeline ";
-			AppendQuoted(out, name.Text());
-			out.push_back('\n');
-
-			// **The document's own text minus its header.** Written through the
-			// same function rather than a second emitter, so the two formats
-			// cannot drift into disagreeing about how an edit is spelled.
-			std::string body = Write(*set.Find(name));
-			body.erase(0, HEADER.size() + 1);
-			out += body;
+		for (const core::Name name : set.Names()) {
+			AppendSection(out, name.Text());
+			AppendEdits(out, *set.Find(name));
 		}
-
 		return out;
 	}
 
 	PipelineDocumentStatus Read(std::string_view text, PipelineSet &set, core::Name &offender) {
 		set.Clear();
-
-		const auto nextLine = [&text]() -> std::string_view {
-			const size_t end = text.find('\n');
-			std::string_view line = text.substr(0, end);
-			text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1);
-			if (!line.empty() && line.back() == '\r') {
-				line.remove_suffix(1);
-			}
-			return line;
-		};
-
-		if (text.empty()) {
+		const int header = TakeHeader(text, SET_HEADERS);
+		if (header < 0) {
 			offender = core::Name(SET_HEADER);
 			return PipelineDocumentStatus::Malformed;
 		}
-		const std::string_view setHeader = nextLine();
-		const bool versionOne = setHeader == LEGACY_SET_HEADER;
-		const bool versionTwo = setHeader == VERSION_TWO_SET_HEADER;
-		if (!versionOne && !versionTwo && setHeader != SET_HEADER) {
-			offender = core::Name(SET_HEADER);
+		core::Name open;
+		PipelineDocument document;
+		const auto flush = [&] {
+			if (open.IsValid()) {
+				set.Set(open, std::move(document));
+			}
+			document.Clear();
+		};
+		std::string refused;
+		const bool read = ReadSections(
+			text,
+			[&](std::string_view name) {
+				flush();
+				open = core::Name(name);
+			},
+			[&](std::string_view line) {
+				Edit edit;
+				if (!ParseEdit(line, 3 - header, edit)) {
+					return false;
+				}
+				document.Record(std::move(edit));
+				return true;
+			},
+			refused
+		);
+		if (!read) {
+			offender = core::Name(refused);
 			return PipelineDocumentStatus::Malformed;
 		}
-
-		// **Each pipeline's lines are gathered and handed to the document
-		// reader**, rather than parsed a second time here. One parser for one
-		// grammar; this function only decides where one pipeline stops.
-		core::Name pending;
-		std::string body;
-
-		const auto flush = [&]() {
-			if (!pending.IsValid()) {
-				return PipelineDocumentStatus::Ok;
-			}
-
-			PipelineDocument document;
-			const std::string whole = std::string(
-										  versionOne   ? LEGACY_HEADER
-										  : versionTwo ? VERSION_TWO_HEADER
-													   : HEADER
-									  ) +
-									  "\n" + body;
-			const PipelineDocumentStatus status = Read(whole, document, offender);
-			if (status != PipelineDocumentStatus::Ok) {
-				return status;
-			}
-
-			set.Set(pending, std::move(document));
-			pending = core::Name{};
-			body.clear();
-			return PipelineDocumentStatus::Ok;
-		};
-
-		while (!text.empty()) {
-			const std::string_view whole = nextLine();
-			if (whole.empty()) {
-				continue;
-			}
-
-			std::string_view line = whole;
-			if (TakeWord(line) == "pipeline") {
-				const PipelineDocumentStatus status = flush();
-				if (status != PipelineDocumentStatus::Ok) {
-					return status;
-				}
-
-				std::string name;
-				if (!TakeQuoted(line, name) || !TakeWord(line).empty() || name.empty()) {
-					offender = core::Name(whole);
-					return PipelineDocumentStatus::Malformed;
-				}
-				pending = core::Name(name);
-				continue;
-			}
-
-			// An edit belonging to no named pipeline is a file somebody
-			// hand-edited into a shape a set cannot represent.
-			if (!pending.IsValid()) {
-				offender = core::Name(whole);
-				return PipelineDocumentStatus::Malformed;
-			}
-
-			body += whole;
-			body.push_back('\n');
-		}
-
-		return flush();
+		flush();
+		return PipelineDocumentStatus::Ok;
 	}
 
 	void RegisterPipelineComponents() {
@@ -921,6 +674,34 @@ namespace engine::graph {
 			edit.Lifetime = ResourceLifetime::History;
 			document.Record(std::move(edit));
 		};
+		const auto weatherBuffer = [&document](std::string_view name, uint32_t count, uint32_t stride) {
+			Edit edit;
+			edit.Kind = EditKind::AddResource;
+			edit.Name = core::Name(name);
+			edit.Resource = ResourceKind::Buffer;
+			edit.Format = ResourceFormat::R8;
+			edit.Width = count;
+			edit.Height = 1;
+			edit.BufferStride = stride;
+			edit.Lifetime = ResourceLifetime::History;
+			document.Record(std::move(edit));
+		};
+		const auto weatherImage = [&document](
+									  std::string_view name,
+									  ResourceKind kind,
+									  uint32_t divisor,
+									  ResourceLifetime lifetime = ResourceLifetime::Transient
+								  ) {
+			Edit edit;
+			edit.Kind = EditKind::AddResource;
+			edit.Name = core::Name(name);
+			edit.Resource = kind;
+			edit.Format = ResourceFormat::RGBA16F;
+			edit.Divisor = divisor;
+			edit.Lifetime = lifetime;
+			edit.External = lifetime == ResourceLifetime::External;
+			document.Record(std::move(edit));
+		};
 
 		const auto node = [&document](std::string_view name, NodeScope scope) {
 			Edit edit;
@@ -952,6 +733,24 @@ namespace engine::graph {
 		resource("resident-meshes", ResourceKind::Buffer, ResourceFormat::R8);
 		historyResource("environment-sky");
 		historyResource("environment-clouds");
+		weatherBuffer("weather-pages", 512, 16);
+		weatherBuffer("weather-previous-pages", 512, 16);
+		weatherBuffer("weather-field", 262144, 8);
+		weatherBuffer("weather-summary", 512, 16);
+		weatherImage("weather-cloud-history", ResourceKind::Texture, 2, ResourceLifetime::External);
+		weatherImage("weather-depth-history", ResourceKind::Texture, 2, ResourceLifetime::External);
+		weatherImage("weather-clouds", ResourceKind::Storage, 2);
+		weatherImage("weather-cloud-depth", ResourceKind::Storage, 2);
+		weatherImage("weather-resolved", ResourceKind::Storage, 2);
+		Edit weatherShadow;
+		weatherShadow.Kind = EditKind::AddResource;
+		weatherShadow.Name = core::Name("weather-shadow");
+		weatherShadow.Resource = ResourceKind::Storage;
+		weatherShadow.Format = ResourceFormat::RGBA16F;
+		weatherShadow.Width = 256;
+		weatherShadow.Height = 256;
+		weatherShadow.Lifetime = ResourceLifetime::History;
+		document.Record(std::move(weatherShadow));
 		resource("view-instances", ResourceKind::Buffer, ResourceFormat::R8);
 		resource("lod-instances", ResourceKind::Buffer, ResourceFormat::R8);
 		resource("albedo", ResourceKind::Colour, ResourceFormat::RGBA8_SRGB);
@@ -992,6 +791,7 @@ namespace engine::graph {
 			}
 		}
 		resource("sky-lit", ResourceKind::Colour, ResourceFormat::RGBA16F);
+		resource("weather-lit", ResourceKind::Storage, ResourceFormat::RGBA16F);
 		resource("volume-lit", ResourceKind::Colour, ResourceFormat::RGBA16F);
 		resource("lens-b", ResourceKind::Colour, ResourceFormat::RGBA16F);
 		resource("lens-scratch", ResourceKind::Colour, ResourceFormat::RGBA16F);
@@ -1023,6 +823,24 @@ namespace engine::graph {
 		node("clouds-compute", NodeScope::World);
 		touches(EditKind::Reads, "environment-sky", "sky");
 		touches(EditKind::Writes, "environment-clouds", "clouds");
+
+		node("weather-residency", NodeScope::World);
+		touches(EditKind::Writes, "weather-pages", "pages");
+		touches(EditKind::Writes, "weather-previous-pages", "previous-pages");
+
+		node("weather-field", NodeScope::World);
+		touches(EditKind::Reads, "weather-pages", "pages");
+		touches(EditKind::Writes, "weather-field", "field");
+
+		node("weather-summary", NodeScope::World);
+		touches(EditKind::Reads, "weather-field", "field");
+		touches(EditKind::Reads, "weather-pages", "pages");
+		touches(EditKind::Writes, "weather-summary", "summary");
+
+		node("weather-shadow-map", NodeScope::World);
+		touches(EditKind::Reads, "weather-field", "field");
+		touches(EditKind::Reads, "weather-pages", "pages");
+		touches(EditKind::Writes, "weather-shadow", "shadow");
 
 		node("camera", NodeScope::View);
 		touches(EditKind::Writes, "view-camera", "camera");
@@ -1114,6 +932,7 @@ namespace engine::graph {
 		touches(EditKind::Reads, "linear-depth", "depth");
 		touches(EditKind::Reads, "occlusion", "occlusion");
 		touches(EditKind::Reads, "shadow", "shadow");
+		touches(EditKind::Reads, "weather-shadow", "weather-shadow");
 		// The seam light-field orders this pass after surface-capture, so
 		// the projection samples this frame's captures rather than last frame's.
 		touches(EditKind::Reads, "portal-light", "portal-light");
@@ -1141,8 +960,32 @@ namespace engine::graph {
 		touches(EditKind::Reads, "environment-clouds", "environment");
 		touches(EditKind::Writes, "sky-lit", "colour");
 
-		node("fog", NodeScope::View);
+		node("weather-integrate", NodeScope::View);
 		touches(EditKind::Reads, "sky-lit", "colour");
+		touches(EditKind::Reads, "depth", "depth");
+		touches(EditKind::Reads, "weather-field", "field");
+		touches(EditKind::Reads, "weather-summary", "summary");
+		touches(EditKind::Reads, "weather-pages", "pages");
+		touches(EditKind::Reads, "weather-previous-pages", "previous-pages");
+		touches(EditKind::Writes, "weather-clouds", "clouds");
+		touches(EditKind::Writes, "weather-cloud-depth", "cloud-depth");
+
+		node("weather-history", NodeScope::View);
+		touches(EditKind::Writes, "weather-cloud-history", "history");
+		touches(EditKind::Writes, "weather-depth-history", "history-depth");
+
+		node("weather-reconstruct", NodeScope::View);
+		touches(EditKind::Reads, "sky-lit", "colour");
+		touches(EditKind::Reads, "depth", "depth");
+		touches(EditKind::Reads, "weather-clouds", "clouds");
+		touches(EditKind::Reads, "weather-cloud-depth", "cloud-depth");
+		touches(EditKind::Reads, "weather-cloud-history", "history");
+		touches(EditKind::Reads, "weather-depth-history", "history-depth");
+		touches(EditKind::Writes, "weather-resolved", "resolved");
+		touches(EditKind::Writes, "weather-lit", "colour");
+
+		node("fog", NodeScope::View);
+		touches(EditKind::Reads, "weather-lit", "colour");
 		touches(EditKind::Reads, "depth", "depth");
 		touches(EditKind::Writes, "volume-lit", "colour");
 
@@ -1283,9 +1126,9 @@ namespace engine::graph {
 		document.Record(
 			{.Kind = EditKind::Reads, .Target = core::Name("occlusion"), .Key = core::Name("source")}
 		);
-		// RGB is unshadowed directional radiance after fog, while alpha is the sampled
-		// directional shadow and portal-beam visibility factor. ShadowVisibility shares
-		// this readback and derives its compact display plane from alpha.
+		// RGB includes fog and cloud transmission, while alpha is solid directional
+		// shadow and portal-beam visibility. ShadowVisibility derives its display plane
+		// from alpha.
 		document.Record(
 			{.Kind = EditKind::AddNode,
 			 .Name = core::Name("data-capture-directional-response"),
@@ -1678,19 +1521,41 @@ namespace engine::graph {
 					edit.Name == core::Name("environment-clouds")) {
 					continue;
 				}
+				if (edit.Name == core::Name("weather-pages") ||
+					edit.Name == core::Name("weather-previous-pages") ||
+					edit.Name == core::Name("weather-field") || edit.Name == core::Name("weather-summary") ||
+					edit.Name == core::Name("weather-lit") || edit.Name == core::Name("weather-shadow") ||
+					edit.Name == core::Name("weather-cloud-history") ||
+					edit.Name == core::Name("weather-depth-history") ||
+					edit.Name == core::Name("weather-clouds") ||
+					edit.Name == core::Name("weather-cloud-depth") ||
+					edit.Name == core::Name("weather-resolved")) {
+					continue;
+				}
 			}
 			if (edit.Kind == EditKind::AddNode) {
 				skipNode = edit.NodeKind == core::Name("hzb") || edit.NodeKind == core::Name("ssao") ||
 						   edit.NodeKind == core::Name("select-lod") ||
 						   edit.NodeKind == core::Name("skybox-compute") ||
-						   edit.NodeKind == core::Name("clouds-compute");
+						   edit.NodeKind == core::Name("clouds-compute") ||
+						   edit.NodeKind == core::Name("weather-residency") ||
+						   edit.NodeKind == core::Name("weather-field") ||
+						   edit.NodeKind == core::Name("weather-summary") ||
+						   edit.NodeKind == core::Name("weather-integrate") ||
+						   edit.NodeKind == core::Name("weather-history") ||
+						   edit.NodeKind == core::Name("weather-reconstruct") ||
+						   edit.NodeKind == core::Name("weather-shadow-map");
 			}
 			if (skipNode ||
-				(edit.Kind == EditKind::Reads && (edit.Target == core::Name("occlusion") ||
-												  edit.Target == core::Name("environment-clouds")))) {
+				(edit.Kind == EditKind::Reads &&
+				 (edit.Target == core::Name("occlusion") || edit.Target == core::Name("environment-clouds") ||
+				  edit.Target == core::Name("weather-shadow")))) {
 				continue;
 			}
 			Edit reducedEdit = edit;
+			if (reducedEdit.Kind == EditKind::Reads && reducedEdit.Target == core::Name("weather-lit")) {
+				reducedEdit.Target = core::Name("sky-lit");
+			}
 			if (reducedEdit.Kind == EditKind::Reads && reducedEdit.Target == core::Name("lod-instances")) {
 				reducedEdit.Target = core::Name("view-instances");
 			}

@@ -28,10 +28,11 @@
 
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Entity.hpp>
-#include <engine/ecs/Store.hpp>
+#include <engine/ecs/StoreFwd.hpp>
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -61,28 +62,34 @@ namespace engine::script {
 	//
 	// @since v0.7
 	struct SourceCache {
-		// The programs, in the order they were first set.
-		//
-		// Public for the serialiser this module registers, which walks it.
-		std::vector<SourceRow> Rows;
+		// Creates an empty cache with a fresh identity.
+		SourceCache();
+		// Copies the rows with a fresh identity.
+		SourceCache(const SourceCache &other);
+		// Moves the rows and renews both cache identities.
+		SourceCache(SourceCache &&other) noexcept;
+		// Copies the rows and renews this cache's identity.
+		SourceCache &operator=(const SourceCache &other);
+		// Moves the rows and renews both cache identities.
+		SourceCache &operator=(SourceCache &&other) noexcept;
 
-		// How many times this table has been written, which is what makes
-		// noticing a change cost nothing.
-		//
-		// **A counter rather than a hash, because the alternative is paid every
-		// tick and this is paid per edit.** `MirrorSourcePrograms` has to know
-		// whether the text moved since it last looked, and the only other way to
-		// know is to hash every program in the world on every tick - a kilobyte
-		// of Luau per script per tick to learn what almost never changes.
-		//
-		// Deliberately **not serialised**: it counts writes to *this* table in
-		// *this* process, so a world that is loaded reads back at zero and the
-		// mirror rebuilds itself once. Writing it would put a session's edit
-		// count into a save file and make two loads of one game file disagree
-		// about a number nothing outside this process may compare.
-		//
-		// @since v0.15
-		uint64_t Generation = 0;
+		// The programs in insertion order. The view is invalidated by writes.
+		std::span<const SourceRow> Entries() const {
+			return Rows;
+		}
+
+		// Replaces all rows, preserving their order.
+		void ReplaceEntries(std::vector<SourceRow> rows);
+
+		// Process-local identity and write count for change tracking. Neither is
+		// serialized; replacement gives the cache a fresh identity.
+		uint64_t Identity() const {
+			return Incarnation;
+		}
+		// Write count, copied from the source on replacement.
+		uint64_t Revision() const {
+			return Generation;
+		}
 
 		// Records a program, replacing any existing text for that path.
 		//
@@ -116,6 +123,28 @@ namespace engine::script {
 		size_t Count() const {
 			return Rows.size();
 		}
+
+	  private:
+		std::vector<SourceRow> Rows;
+		uint64_t Incarnation = 0;
+		uint64_t Generation = 0;
+	};
+
+	// The folder a world's relative source paths are read from when the cache
+	// misses, instead of `core::Paths::Assets()`.
+	//
+	// **A Rojo project's paths are relative to the project file's folder**, so a
+	// world synced from one carries that folder here. The process reading the
+	// path does not matter: Studio, its Play server and each Play client all
+	// resolve `src/client/Hud.client.luau` against the project, never against
+	// whichever directory the program happens to run in.
+	//
+	// Never saved and never replicated: it is a fact about this machine, not
+	// about the game. A host that builds a world from a project sets it, and
+	// Studio hands it to every Play client it starts.
+	struct SourceRoot {
+		// An absolute folder, or empty for `Paths::Assets()`.
+		std::string Directory;
 	};
 
 	// The program a script instance runs, on the instance itself.
@@ -167,17 +196,19 @@ namespace engine::script {
 	//
 	// @since v0.15
 	struct SourceMirror {
-		// The cache generation the rows were last built from.
+		// The cache revision and identity the rows were last built from.
 		uint64_t Generation = 0;
+		// The identity of the cache last mirrored.
+		uint64_t CacheIdentity = 0;
 	};
 
 	// Brings every client-runnable script's `Program` row in line with the
 	// cache.
 	//
-	// **The steady-state cost is one 64-bit compare for the world plus a name
+	// **The steady-state cost is two 64-bit compares for the world plus a name
 	// compare per script**, because nothing here reads a program's bytes unless
-	// `SourceCache::Generation` moved or an instance's active path changed. A
-	// tick on which no script was edited touches no text at all.
+	// the cache identity, revision or an instance's active path changed. A tick
+	// on which no script was edited touches no text at all.
 	//
 	// A path that cannot be read leaves the instance without a row and is tried
 	// again next tick. Remembering the failure would be a second record of which
@@ -209,7 +240,9 @@ namespace engine::script {
 	// be an editor whose unsaved changes run in one code path and not another.
 	//
 	// @param store The world, whose `SourceCache` resource is consulted first.
-	// @param path  The asset-relative or absolute path.
+	//              A relative path then resolves against its `SourceRoot`, or
+	//              `Paths::Assets()` when it has none.
+	// @param path  The relative or absolute path.
 	// @param out   Filled with the program on success.
 	// @param error Filled with why, on failure.
 	// @return `false` when the path is not cached and the file could not be
@@ -242,4 +275,41 @@ namespace engine::script {
 	bool ReadProgram(
 		const ecs::Store &store, ecs::Entity instance, core::Name &path, std::string &out, std::string &error
 	);
+
+	// Whether `instance` holds a program: a `Script`, `LocalScript` or
+	// `ModuleScript`, which all derive from `LuaSourceContainer`.
+	bool IsSourceContainer(const ecs::Store &store, ecs::Entity instance);
+
+	// `script.Source` as a script sees it: the program text, which is Roblox's
+	// `Source`, not the path the `Source` property descriptor carries.
+	//
+	// **PluginSecurity, and the bindings enforce it.** Only a runtime holding
+	// `ScriptCapabilities::PluginHost` reaches these; a game script is refused
+	// before either runs, for the sandbox reason `LuaSourceContainer` gives.
+	//
+	// @param instance A `Script`, `LocalScript` or `ModuleScript`.
+	// @return `false`, with `error` filled, when it is not one or has no program.
+	bool
+	ReadScriptSourceText(const ecs::Store &store, ecs::Entity instance, std::string &out, std::string &error);
+
+	// Replaces a script's program with `text`, as setting `Source` does in
+	// Roblox Studio.
+	//
+	// The text goes into the world's `SourceCache` under a key named for its
+	// content, `source/<hash>.luau` (or `.js` for a JavaScript script), and the
+	// instance is pointed at it. Keyed by content rather than by the old path,
+	// so a file other instances also run is never rewritten underneath them.
+	//
+	// **A running script is not restarted**, which is Roblox's behaviour: the
+	// new text runs the next time the script starts. A module already required
+	// keeps the value it returned.
+	//
+	// Refused in a replica for anything but a predicted instance, because the
+	// authority owns the replicated script and the next delta would replace it.
+	bool
+	WriteScriptSourceText(ecs::Store &store, ecs::Entity instance, std::string_view text, std::string &error);
+
+	// The refusal a game script gets for `Source`.
+	inline constexpr const char *SOURCE_NEEDS_PLUGIN =
+		"Source can only be read or set by a plugin (it needs the 'plugin-host' script capability)";
 }

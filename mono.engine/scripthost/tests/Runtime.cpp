@@ -1,11 +1,13 @@
 #include <engine/core/types/Vector3.hpp>
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
-#include <engine/scene/Characters.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Characters.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
@@ -15,13 +17,16 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
+#include <future>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
 
 TEST_SUITE_ID("engine.scripthost.runtime")
@@ -59,6 +64,59 @@ namespace {
 		});
 		return found;
 	}
+}
+
+TEST_CASE("runtime identities are nonzero, stable, and process-monotonic", "[script][runtime]") {
+	RegisterClasses();
+	Store luauStore("runtime_identity_luau");
+	Store javascriptStore("runtime_identity_javascript");
+	const auto luau = MakeRuntime(luauStore, Language::Luau);
+	const auto javascript = MakeRuntime(javascriptStore, Language::JavaScript);
+
+	const uint64_t luauIdentity = luau->Identity();
+	const uint64_t javascriptIdentity = javascript->Identity();
+	CHECK(luauIdentity != 0);
+	CHECK(javascriptIdentity > luauIdentity);
+	CHECK(luau->Identity() == luauIdentity);
+	CHECK(javascript->Identity() == javascriptIdentity);
+}
+
+TEST_CASE("VM memory snapshots preserve each adapter's measurement basis", "[script][runtime][memory]") {
+	RegisterClasses();
+	Store luauStore("memory_luau");
+	Store javascriptStore("memory_javascript");
+	const auto luau = MakeRuntime(luauStore, Language::Luau);
+	const auto javascript = MakeRuntime(javascriptStore, Language::JavaScript);
+
+	const auto before = luau->MemorySnapshot();
+	REQUIRE(before.Basis == engine::script::VmMemoryBasis::RequestedBytes);
+	REQUIRE(before.GrowthBytes.has_value());
+	REQUIRE(before.GrowthOps.has_value());
+	luau->BeginMemoryWindow();
+	const auto window = luau->MemorySnapshot();
+	REQUIRE(window.PeakLiveBytes.has_value());
+	CHECK(*window.PeakLiveBytes == window.LiveBytes);
+	CHECK(window.GrowthBytes == before.GrowthBytes);
+	CHECK(window.GrowthOps == before.GrowthOps);
+	REQUIRE(luau->Run("local b = buffer.create(65536) assert(buffer.len(b) == 65536)"));
+	const auto grown = luau->MemorySnapshot();
+	REQUIRE(grown.GrowthBytes.has_value());
+	REQUIRE(grown.GrowthOps.has_value());
+	CHECK(*grown.GrowthBytes >= *before.GrowthBytes + 65536);
+	CHECK(*grown.GrowthOps > *before.GrowthOps);
+	CHECK(*grown.PeakLiveBytes >= window.LiveBytes);
+	luau->BeginMemoryWindow();
+	const auto reset = luau->MemorySnapshot();
+	CHECK(reset.PeakLiveBytes == reset.LiveBytes);
+	CHECK(reset.GrowthBytes == grown.GrowthBytes);
+	CHECK(reset.GrowthOps == grown.GrowthOps);
+
+	const auto js = javascript->MemorySnapshot();
+	CHECK(js.Basis == engine::script::VmMemoryBasis::QuickJsChargedBytes);
+	CHECK(js.LiveBytes > 0);
+	CHECK_FALSE(js.PeakLiveBytes.has_value());
+	CHECK_FALSE(js.GrowthBytes.has_value());
+	CHECK_FALSE(js.GrowthOps.has_value());
 }
 
 TEST_CASE("a script runs and can print", "[script]") {
@@ -240,15 +298,17 @@ TEST_CASE("a value of the wrong type is refused", "[script]") {
 	)"));
 }
 
-TEST_CASE("os and debug are not reachable", "[script]") {
+TEST_CASE("debug is not reachable and os is the engine's", "[script]") {
 	RegisterClasses();
 	Store store("script_test");
 	const auto runtime = MakeRuntime(store, Language::Luau);
 
-	// A wall clock is what makes a run stop replaying. Asserted rather than
-	// assumed, because `luaL_openlibs` would have opened both.
-	REQUIRE(runtime->Run("assert(os == nil, 'os is reachable')"));
+	// Luau's `os` reads the machine's clock, which is what makes a run stop
+	// replaying. Asserted rather than assumed, because `luaL_openlibs` would
+	// have opened it: the engine's has no `getenv`, `exit` or `remove`.
 	REQUIRE(runtime->Run("assert(debug == nil, 'debug is reachable')"));
+	REQUIRE(runtime->Run("assert(os.getenv == nil and os.exit == nil, 'Luau os is reachable')"));
+	REQUIRE(runtime->Run("assert(type(os.clock) == 'function', 'the engine os is missing')"));
 }
 
 TEST_CASE("the globals are frozen", "[script]") {
@@ -276,22 +336,26 @@ TEST_CASE("an endless loop is cut off rather than hanging the world", "[script]"
 	CHECK(runtime->LastError().find("step budget") != std::string::npos);
 }
 
-TEST_CASE("a replica refuses a script's writes", "[script]") {
+TEST_CASE("a replica keeps local creation separate from adopted writes", "[script]") {
 	RegisterClasses();
 	Store store("script_test");
+	engine::scene::InstallServices(store);
 	const Entity part = engine::scene::MakePart(store, engine::scene::PartDesc{});
 	REQUIRE(part != engine::ecs::NULL_ENTITY);
-
+	REQUIRE(store.SetInstanceName(part, "Authority"));
+	REQUIRE(store.SetParent(part, engine::scene::WorkspaceOf(store)));
 	store.SetAdoptOnly(true);
-
 	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	// The authority owns these rows. A script that appeared to write them would
-	// present as "my script works sometimes", which is the worst way to learn
-	// about replication.
-	CHECK_FALSE(runtime->Run(R"(
-		local part = Instance.new('Part')
+	REQUIRE(runtime->Run(R"(
+		local part = Instance.new('Part', workspace)
+		part.Name = 'Local'
+		part.Position = Vector3.new(1, 2, 3)
 	)"));
+	const Entity local = store.FindFirstChild(engine::scene::WorkspaceOf(store), "Local");
+	REQUIRE(local != engine::ecs::NULL_ENTITY);
+	CHECK(Store::IsPredicted(local));
+	CHECK_FALSE(runtime->Run("workspace.Authority.Position = Vector3.new(9, 9, 9)"));
+	CHECK(store.Get<Transform>(part)->Frame.Position == engine::core::Vector3{});
 }
 
 // --- the second VM ----------------------------------------------------------
@@ -453,11 +517,8 @@ namespace {
 	// regression presents. Without it an unbounded drain hangs the whole suite
 	// with no output, which is the least useful failure a test can produce.
 	//
-	// **The work stays on the calling thread and only the timer moves off it**,
-	// which is not a style choice: `ecs::Store` refuses a touch from a thread
-	// that does not own it, and QuickJS measures its call depth against the
-	// stack address its context was made on. A VM driven from a borrowed thread
-	// fails for both reasons before it reaches anything this file is about.
+	// Only the timer moves off-thread. The guarded VM call retains ownership
+	// of its store, with no concurrent access or handoff for the watchdog.
 	//
 	// Aborts rather than failing: the guarded thread is still inside a VM, so
 	// there is nothing to unwind to and nothing to report from.
@@ -841,8 +902,8 @@ TEST_CASE("workspace is an instance in the world", "[script]") {
 	REQUIRE(runtime->Run("assert(game.Workspace == workspace)"));
 	REQUIRE(runtime->Run("assert(game:GetService('Workspace') == workspace)"));
 
-	// The part, the Workspace, and the thirteen other services `InstallServices`
-	// puts in every world - `Teams` is the one v0.15 added. A phantom row
+	// The part, the Workspace, its Terrain and camera, and the thirteen other
+	// services `InstallServices` puts in every world. A phantom row
 	// standing for the world is exactly what there is still none of -
 	// `workspace` names something that was already there.
 	//
@@ -853,7 +914,13 @@ TEST_CASE("workspace is an instance in the world", "[script]") {
 	store.Each<const engine::ecs::InstanceClass>([&](Entity, const engine::ecs::InstanceClass &) {
 		instances++;
 	});
-	CHECK(instances == 15);
+	CHECK(instances == 17);
+	const Entity terrain = store.FindFirstChild(engine::scene::WorkspaceOf(store), "Terrain");
+	REQUIRE(terrain != engine::ecs::NULL_ENTITY);
+	CHECK(store.ClassOf(terrain) == engine::ecs::Classes::Find(engine::core::Name("Terrain")));
+	const Entity camera = store.FindFirstChild(engine::scene::WorkspaceOf(store), "Camera");
+	REQUIRE(camera != engine::ecs::NULL_ENTITY);
+	CHECK(store.ClassOf(camera) == engine::scene::WorldCameraClass());
 }
 
 // **The rule the render gate rests on**, stated from the script side: an
@@ -1355,4 +1422,204 @@ TEST_CASE("a world with no scripts still takes somebody in", "[script][teleport]
 	});
 
 	scripts.reset();
+}
+
+TEST_CASE("runtime heartbeat follows serialized store handoffs between threads", "[script][thread-handoff]") {
+	RegisterClasses();
+	for (const auto language : {Language::Luau, Language::JavaScript}) {
+		INFO(static_cast<int>(language));
+		Store store("script_thread_handoff");
+		const auto runtime = MakeRuntime(store, language);
+		REQUIRE(runtime->Run(
+			language == Language::Luau ? R"(
+			local marker = Instance.new('Part')
+			marker.Name = 'ThreadMarker'
+			local beats = 0
+			RunService.Heartbeat:Connect(function()
+				beats += 1
+				marker.Size = Vector3.new(beats, 2 * beats, 3)
+				marker.Position = Vector3.new(0, beats, 0)
+			end)
+		)"
+									   : R"(
+			const marker = Instance.new('Part');
+			marker.Name = 'ThreadMarker';
+			let beats = 0;
+			RunService.Heartbeat.Connect(() => {
+				beats += 1;
+				marker.Size = Vector3.new(beats, 2 * beats, 3);
+				Promise.resolve().then(() => { marker.Position = Vector3.new(0, beats, 0); });
+			});
+		)"
+		));
+		REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
+		const auto caller = std::this_thread::get_id();
+		std::array<std::thread::id, 2> workers{};
+		std::array<bool, 2> beatOk{};
+		std::array<std::string, 2> errors{};
+		bool recursionRefused = false;
+		bool recovered = false;
+		std::string recursionError;
+		// The first worker stays alive while the second runs, proving distinct
+		// stacks while every VM entry remains serialized by get().
+		auto first = std::async(std::launch::async, [&] {
+			store.BindToCallingThread();
+			workers[0] = std::this_thread::get_id();
+			beatOk[0] = runtime->Heartbeat(1.0f / 60.0f);
+			errors[0] = runtime->LastError();
+			auto second = std::async(std::launch::async, [&] {
+				store.BindToCallingThread();
+				workers[1] = std::this_thread::get_id();
+				beatOk[1] = runtime->Heartbeat(1.0f / 60.0f);
+				errors[1] = runtime->LastError();
+				recursionRefused = !runtime->Run(
+					language == Language::Luau ? R"(
+					local function deep(n)
+						if n == 0 then return 0 end
+						return 1 + deep(n - 1)
+					end
+					deep(100000)
+				)"
+											   : R"(
+					function deep(n) { return n === 0 ? 0 : 1 + deep(n - 1); }
+					deep(100000);
+				)"
+				);
+				recursionError = runtime->LastError();
+				recovered = runtime->Run(
+					language == Language::Luau ? "assert(3 + 4 == 7)"
+											   : "if (3 + 4 !== 7) throw new Error('arithmetic');"
+				);
+			});
+			second.get();
+		});
+		try {
+			first.get();
+		} catch (...) {
+			store.BindToCallingThread();
+			throw;
+		}
+		store.BindToCallingThread();
+		CHECK(workers[0] != caller);
+		CHECK(workers[1] != caller);
+		CHECK(workers[0] != workers[1]);
+		INFO(errors[0]);
+		CHECK(beatOk[0]);
+		INFO(errors[1]);
+		CHECK(beatOk[1]);
+		INFO(recursionError);
+		CHECK(recursionRefused);
+		CHECK(recursionError.find("stack") != std::string::npos);
+		CHECK(recovered);
+		REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
+		const auto marker = store.FindFirstRoot("ThreadMarker");
+		REQUIRE(marker != engine::ecs::NULL_ENTITY);
+		CHECK(store.Get<Bounds>(marker)->HalfExtent == engine::core::Vector3(2, 4, 1.5f));
+		CHECK(store.Get<Transform>(marker)->Frame.Position.Y == Approx(4));
+	}
+}
+
+TEST_CASE(
+	"native removal enters a migrated VM before its worker script system", "[script][thread-handoff][jobs]"
+) {
+	RegisterClasses();
+	struct Pool {
+		Pool() {
+			engine::parallel::Jobs::Start(2);
+		}
+		~Pool() {
+			engine::parallel::Jobs::Stop();
+		}
+	} pool;
+	if (engine::parallel::Jobs::PinnedWorkerCount() == 0 || engine::parallel::ForceSerialCompute())
+		SKIP("actual assigned worker execution is unavailable on this host");
+	const auto caller = std::this_thread::get_id();
+	for (const auto language : {Language::Luau, Language::JavaScript}) {
+		INFO(static_cast<int>(language));
+		engine::world::UniverseSettings settings;
+		settings.WorldParallelFloorMilliseconds = 0;
+		engine::world::Universe universe(settings);
+		engine::world::WorldSettings scriptedSettings;
+		scriptedSettings.Name = engine::core::Name("worker.scripted");
+		engine::world::WorldSettings neighborSettings;
+		neighborSettings.Name = engine::core::Name("worker.neighbor");
+		const auto scripted = universe.Create(scriptedSettings);
+		REQUIRE(scripted.IsValid());
+		REQUIRE(universe.Create(neighborSettings).IsValid());
+		std::unique_ptr<engine::script::Runtime> runtime;
+		Entity marker{};
+		Entity victim{};
+		std::thread::id removalThread;
+		std::thread::id heartbeatThread;
+		bool heartbeatOk = false;
+		std::string heartbeatError;
+		REQUIRE(universe.Enter(scripted, [&](Store &store, engine::ecs::Scheduler &systems) {
+			runtime = MakeRuntime(store, language);
+			REQUIRE(runtime->Run(
+				language == Language::Luau ? R"(
+				local marker = Instance.new('Part')
+				marker.Name = 'NativeMarker'
+				marker.Size = Vector3.new(2, 2, 2)
+				local watched = Instance.new('Folder')
+				watched.Name = 'Watched'
+				local victim = Instance.new('Part')
+				victim.Name = 'Victim'
+				victim.Parent = watched
+				watched.DescendantRemoving:Connect(function(leaving)
+					if leaving.Name == 'Victim' then marker.Size = Vector3.new(2, 4, 2) end
+				end)
+				local beats = 0
+				RunService.Heartbeat:Connect(function()
+					beats += 1
+					marker.Position = Vector3.new(beats, 0, 0)
+				end)
+			)"
+										   : R"(
+				const marker = Instance.new('Part');
+				marker.Name = 'NativeMarker';
+				marker.Size = Vector3.new(2, 2, 2);
+				const watched = Instance.new('Folder');
+				watched.Name = 'Watched';
+				const victim = Instance.new('Part');
+				victim.Name = 'Victim';
+				victim.Parent = watched;
+				watched.DescendantRemoving.Connect((leaving) => {
+					if (leaving.Name === 'Victim') marker.Size = Vector3.new(2, 4, 2);
+				});
+				let beats = 0;
+				RunService.Heartbeat.Connect(() => {
+					beats += 1;
+					marker.Position = Vector3.new(beats, 0, 0);
+				});
+			)"
+			));
+			marker = store.FindFirstRoot("NativeMarker");
+			const auto watched = store.FindFirstRoot("Watched");
+			REQUIRE(watched != engine::ecs::NULL_ENTITY);
+			victim = store.FindFirstChild(watched, "Victim");
+			REQUIRE(victim != engine::ecs::NULL_ENTITY);
+			systems.Add("native-removal", engine::ecs::Phase::Input, [&](Store &owned) {
+				removalThread = std::this_thread::get_id();
+				owned.DestroyInstance(victim);
+			});
+			systems.Add("script-heartbeat", engine::ecs::Phase::Simulation, [&](Store &) {
+				heartbeatThread = std::this_thread::get_id();
+				heartbeatOk = runtime->Heartbeat(1.0f / 60.0f);
+				heartbeatError = runtime->LastError();
+			});
+		}) == engine::world::WorldStatus::Ok);
+		universe.Tick(1.0f / 60.0f);
+		CHECK(removalThread != caller);
+		CHECK(heartbeatThread == removalThread);
+		INFO(heartbeatError);
+		CHECK(heartbeatOk);
+		REQUIRE(universe.Enter(scripted, [&](Store &store) {
+			REQUIRE(marker != engine::ecs::NULL_ENTITY);
+			CHECK_FALSE(store.Alive(victim));
+			CHECK(store.Get<Bounds>(marker)->HalfExtent.Y == Approx(2));
+			CHECK(store.Get<Transform>(marker)->Frame.Position.X == Approx(1));
+			CHECK(runtime->Heartbeat(1.0f / 60.0f));
+			CHECK(store.Get<Transform>(marker)->Frame.Position.X == Approx(2));
+		}) == engine::world::WorldStatus::Ok);
+	}
 }

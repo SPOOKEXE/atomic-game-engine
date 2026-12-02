@@ -10,39 +10,45 @@
 #include <engine/control/Server.hpp>
 #include <engine/control/Surface.hpp>
 #include <engine/core/Clock.hpp>
+#include <engine/core/FixedTimestep.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/delivery/Client.hpp>
 #include <engine/delivery/IntakeBudget.hpp>
 #include <engine/ecs/Scheduler.hpp>
-#include <engine/ecs/Store.hpp>
+#include <engine/ecs/StoreFwd.hpp>
 #include <engine/game/Content.hpp>
+#include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Input.hpp>
+#include <engine/gui/InputContinuity.hpp>
+#include <engine/imagegraph/Content.hpp>
 #include <engine/input/Translate.hpp>
 #include <engine/net/Transport.hpp>
 #include <engine/net/Wire.hpp>
-#include <engine/render/AdornmentGeometry.hpp>
-#include <engine/render/DebugPanels.hpp>
-#include <engine/render/EditableImages.hpp>
-#include <engine/render/EditableMeshes.hpp>
-#include <engine/render/FrameStatistics.hpp>
-#include <engine/render/InterfacePass.hpp>
-#include <engine/render/PortalImageHost.hpp>
-#include <engine/render/PresentationSchedule.hpp>
 #include <engine/render/Renderer.hpp>
-#include <engine/render/ScriptDataCaptureBridge.hpp>
-#include <engine/render/ShaderLibrary.hpp>
-#include <engine/render/SpatialCanvas.hpp>
-#include <engine/render/ViewportFrames.hpp>
-#include <engine/render/WorldPresentation.hpp>
-#include <engine/render/WorldView.hpp>
+#include <engine/render/capture/ScriptDataCaptureBridge.hpp>
+#include <engine/render/compute/ImageGraphMeshes.hpp>
+#include <engine/render/diagnostics/DebugPanels.hpp>
+#include <engine/render/diagnostics/FrameStatistics.hpp>
+#include <engine/render/interface/AdornmentGeometry.hpp>
+#include <engine/render/interface/InterfacePass.hpp>
+#include <engine/render/interface/SpatialCanvas.hpp>
+#include <engine/render/interface/SpatialInputQueue.hpp>
+#include <engine/render/interface/ViewportFrames.hpp>
+#include <engine/render/portal/PortalImageHost.hpp>
+#include <engine/render/presentation/PresentationSchedule.hpp>
+#include <engine/render/presentation/WorldPresentation.hpp>
+#include <engine/render/presentation/WorldView.hpp>
+#include <engine/render/resources/EditableImages.hpp>
+#include <engine/render/resources/EditableMeshes.hpp>
+#include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/replication/Connector.hpp>
-#include <engine/scene/CameraContinuation.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/Input.hpp>
-#include <engine/scene/TextureCatalogue.hpp>
+#include <engine/scene/cameras/CameraContinuation.hpp>
+#include <engine/scene/characters/Input.hpp>
+#include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/script/DataCaptureDriver.hpp>
 #include <engine/script/DataLifecycleBridge.hpp>
 #include <engine/script/Runtime.hpp>
@@ -59,10 +65,13 @@
 #include <client/DataAudioObservation.hpp>
 #include <client/DataFactoryRehydrator.hpp>
 #include <client/DataFactoryRenderOnly.hpp>
+#include <client/DebugPanel.hpp>
 #include <client/Options.hpp>
+#include <client/ProceduralContent.hpp>
 #include <client/Scene.hpp>
 #include <client/SettingsMenu.hpp>
 #include <client/Sounds.hpp>
+#include <client/WeatherSounds.hpp>
 #include <cstdint>
 #include <discord/Link.hpp>
 #include <filesystem>
@@ -126,6 +135,40 @@ namespace client {
 			return Connection.get();
 		}
 
+		// Ends the session with the server and releases everything it held.
+		//
+		// The replicated world, its script VM, its GPU content, the portal
+		// replicas, the content relay, the socket and the connection all go.
+		// The server hears a goodbye where the wire has one. Local worlds keep
+		// running, so the client is left as if it never connected. Doing
+		// nothing when not connected is fine.
+		void Disconnect();
+
+		// Dials a server from a disconnected client.
+		//
+		// Disconnects first when a session is open, so this is also how a
+		// client moves to a different server with a hard cut. The portal
+		// handoff is the seamless path; this is the one with nothing carried.
+		//
+		// @param address `host:port` of the server.
+		// @return False when the address does not parse or the socket or the
+		//         replicated world could not be made. The client is then left
+		//         disconnected.
+		bool Connect(const std::string &address);
+
+		// Runs one iteration of the main loop: input, network, simulation and
+		// at most one presented frame. `Run` is this in a loop; a test drives it
+		// directly to act between frames.
+		void Step();
+
+		// How many worlds this client's universe holds, local and replicated.
+		size_t WorldCount() const;
+
+		// The renderer's logical GPU allocation counters, for a test or a panel.
+		engine::render::GpuMemoryStatistics GpuMemory() const {
+			return Renderer.MemoryStatistics();
+		}
+
 	  private:
 		struct ContentSession;
 		// Builds the demo worlds `--script`/`--worlds` describe.
@@ -134,6 +177,7 @@ namespace client {
 		//         failed. A client that presented a black screen instead would
 		//         leave somebody wondering why.
 		bool BuildDemoWorlds();
+		void LoadBundledInterfaceFonts();
 
 		// Loads an `.agame` or `.aworld` from `--game` and starts its scripts in
 		// both roles.
@@ -165,10 +209,14 @@ namespace client {
 		void ClearPlayPresentationRoutes();
 
 		void PumpEvents();
-		void Step();
 		void CaptureFrame(const engine::render::View &view, engine::world::WorldId inputWorld);
 		float PresentationAlpha(engine::world::WorldId world) const;
 		void StampCameraTemporalSamples(std::span<engine::render::View> views);
+
+		// Removes a world's installed render pipeline and its bookkeeping row.
+		//
+		// @param world The world going away.
+		void ForgetWorldPipeline(engine::world::WorldId world);
 		void SubmitTeleportRequests(double nowSeconds);
 		// Exit code for a run whose heap kept climbing, and for one that was
 		// asked to check and could not.
@@ -289,6 +337,7 @@ namespace client {
 		void IndexPackagedAudio();
 		void LoadPackagedAudio(engine::ecs::Store &store);
 		void PumpContent(ContentSession &content, std::span<const engine::world::WorldId> worlds);
+		void RefreshImageGraphs(ContentSession &, std::span<const engine::world::WorldId>);
 
 		// Hands the session's worlds the mesh names its store published.
 		//
@@ -399,7 +448,8 @@ namespace client {
 			uint32_t width,
 			uint32_t height,
 			bool prepareNative = false,
-			bool honorDisplayHold = true
+			bool honorDisplayHold = true,
+			bool primaryPresented = false
 		);
 		void DropPortalReplica(engine::world::WorldId world);
 		void DropPortalApproach();
@@ -487,11 +537,19 @@ namespace client {
 
 		// The identical ledger, for `EditableImage`.
 		engine::render::EditableImageUploader EditableImages;
+		// Mesh attribute tiles lowered to data sources for live image graphs.
+		engine::render::ImageGraphMeshUploader ImageGraphMeshes;
 
 		engine::render::OverlayImage Overlay;
 
 		// Keeps a click released after closing a raster debug panel from reaching the game input state.
 		bool DebugPanelMouseCaptured = false;
+
+		// The F9 interactive debug panel and its ImGui context.
+		DebugPanel Debug;
+
+		// Gathers what the F9 panel shows this frame.
+		DebugPanelSample SampleDebugPanel();
 
 		// **What draws a `ScreenGui` in a shipped client.** `mono.client` does
 		// not link `Engine::ui` and must not - that is what keeps Dear ImGui out
@@ -503,6 +561,7 @@ namespace client {
 		// the viewer, and `--worlds N` places four *views* rather than four
 		// overlays.
 		engine::render::InterfacePass Interface;
+		bool BundledFontsAttempted = false;
 		engine::render::ViewportFrames ViewportImages;
 
 		// Whether the interface pass has been given its image resolver. Set
@@ -561,6 +620,23 @@ namespace client {
 		// Where the pointer is, for the world's own interface. Long-lived: it
 		// holds the hover and the press across frames.
 		engine::gui::Router InterfaceRouter;
+		engine::render::SpatialInputQueue InterfaceInput;
+		uint32_t InterfaceDeliveryDepth = 0;
+		bool InterfaceShutdownPending = false;
+		uint64_t NextInterfaceSnapshot = 1;
+		uint64_t InterfaceHostToken = 1;
+		uint64_t DisplayedInterfaceSnapshot = 0;
+		engine::render::SpatialSnapshotStatus DisplayedInterfaceStatus =
+			engine::render::SpatialSnapshotStatus::NotRequested;
+		engine::world::WorldId QueuedInterfaceWorld;
+		uint64_t QueuedInterfaceStore = 0;
+		uint64_t QueuedInterfaceRuntime = 0;
+		std::optional<engine::gui::InputContinuity> InterfaceContinuity;
+		bool DeferredPointerEvents = false;
+		std::string DeferredPreedit;
+		int32_t DeferredPreeditStart = -1;
+		int32_t DeferredPreeditLength = -1;
+		uint64_t DeferredPreeditRevision = 0;
 		engine::render::AdornmentPointerRouter AdornmentRouter;
 		engine::render::AdornmentGeometry ClientAdornments;
 		engine::render::FrameStatistics Statistics;
@@ -687,6 +763,16 @@ namespace client {
 		// of them, so an index into the other would have been right until
 		// somebody ran the client without `--game`.
 		DataFactoryRuntimeList Runtimes;
+		// A replica world whose runtime may still need the server's script
+		// language, with the limits it was built with; see
+		// `AdoptReplicaScriptLanguage`. Dropped once client scripts arrive.
+		struct PendingReplicaLanguage {
+			engine::world::WorldId World;
+			engine::script::RuntimeLimits Limits;
+		};
+		std::vector<PendingReplicaLanguage> PendingReplicaLanguages;
+		// Switches each pending replica's runtime once its scripts arrive.
+		void AdoptReplicaLanguages();
 		engine::script::HostCallback DataCaptureDriverCallback;
 		std::optional<uint64_t> DataCaptureDriverTicket;
 		bool DataCaptureDriverCancelling = false;
@@ -838,39 +924,40 @@ namespace client {
 			// receipt, asset, pose and capacity fact needed for live presentation.
 			std::shared_ptr<PortalReadinessController> Readiness;
 			std::optional<uint64_t> EmptyContentDemandRevision;
+			uint64_t EmptyContentResourceRevision = 0;
 			size_t UndeliverableAssetNames = 0;
 			// Capture-only snapshot of the facts that kept a crossed successor image-only.
 			std::shared_ptr<PortalReadinessEvidence> CapturedReadiness;
 			std::shared_ptr<PortalReadiness> CapturedReadinessDecision;
-			// Capture diagnostics for the destination eye prepared during a handoff.
+			// Captured IDs and slot state used to explain which portal eye was probed.
 			struct EyeProbe {
-				// World selected for the eye view.
+				// World chosen by the successor route.
 				std::string SelectedWorld;
-				// Authored destination resolved by the eye's camera route.
+				// World resolved for the eye being captured.
 				std::string EyeWorld;
-				// Camera key used to look up the retained eye image.
+				// Key used to address the eye's retained image.
 				std::string ImageKey;
-				// World bound to the prepared eye view.
+				// World currently associated with that image slot.
 				std::string BoundWorld;
-				// Whether the destination eye view was prepared.
+				// Whether the slot was prepared for capture.
 				bool Prepared = false;
-				// Viewport slot used for eye image lookup.
+				// Retained portal image slot.
 				size_t Slot = 0;
-				// Image handle selected for display, including a composed body when present.
+				// Image selected when the probe was captured.
 				uint64_t Image = 0;
-				// Current image handle published for this camera key.
+				// Image currently published by the slot.
 				uint64_t CurrentImage = 0;
-				// Imported image handle from the latest accepted capture.
+				// Image observed when capture was requested.
 				uint64_t CaptureImage = 0;
-				// Producer world tick of the latest accepted capture.
+				// World tick associated with the capture.
 				uint64_t CaptureTick = 0;
-				// Requests submitted for the probed eye view.
+				// Number of producer submissions observed by the probe.
 				size_t Submitted = 0;
-				// Whether the resolved producer world id is valid.
+				// Whether the image producer passed its validity checks.
 				bool ProducerValid = false;
-				// Retained image handles for the two neighbouring eye views.
+				// Retained images for the two viewport destinations.
 				std::array<uint64_t, 2> ViewportImages{};
-				// Authored destinations corresponding to those neighbouring images.
+				// Destination worlds associated with the viewport images.
 				std::array<std::string, 2> ViewportDestinations{};
 			};
 			std::optional<EyeProbe> CapturedEyeProbe;
@@ -957,16 +1044,17 @@ namespace client {
 		// Relay outlives the delivery client that borrows it.
 		struct ContentSession {
 			// One texture shipped with an example rather than fetched from a content source.
+			// Pixels are read from Path each time a new owner needs them, so an idle
+			// client keeps no CPU copy after upload.
 			struct PackagedTexture {
 				// Content name scripts use to request the texture.
 				engine::core::Name Name;
-				// Decoded texture payload installed into the local catalogue.
-				engine::assets::TextureData Data;
-				// Optional flipbook grid and playback metadata carried by the asset.
-				engine::scene::FlipbookFacts Facts;
+				// Staged `.atex` file holding the texture.
+				std::string Path;
 			};
 			std::unique_ptr<ContentLink> Relay;
 			std::unique_ptr<engine::delivery::AssetClient> Client;
+			std::unique_ptr<ProceduralContent> Procedural = std::make_unique<ProceduralContent>();
 			std::string RelayName;
 			std::vector<engine::delivery::Source> OfferedSources;
 			std::string PublisherKey;
@@ -974,6 +1062,35 @@ namespace client {
 			std::vector<engine::delivery::RequestId> Pending;
 			std::vector<engine::delivery::RequestId> Issued;
 			std::unordered_set<uint64_t> Asked;
+			engine::imagegraph::Content GraphContent;
+			// Reader caches, rebuilt from content-bearing ECS columns when they change.
+			std::unordered_map<uint32_t, std::vector<engine::core::Name>> GraphReferences;
+			// Snapshot used to avoid reapplying unchanged image graph content.
+			struct AppliedGraph {
+				// World that owns the graph.
+				engine::core::Name Owner;
+				// Graph name within its owner.
+				engine::core::Name Name;
+				// Content asset backing the graph.
+				engine::core::Name Asset;
+				// Content revision last applied.
+				uint64_t ContentRevision = 0;
+				// Input revision last applied.
+				uint64_t InputRevision = 0;
+				// Outputs requested from the graph.
+				std::vector<engine::core::Name> Outputs;
+				// Hash of the script-authored document last parsed, or zero for an asset.
+				uint64_t DocumentHash = 0;
+				// The admitted script-authored document, when one parsed.
+				std::optional<engine::imagegraph::Document> Runtime;
+				// Signature of the lowered mesh attribute sources last installed.
+				uint64_t Lowered = 0;
+				// Last refusal logged for this graph.
+				std::string Reported;
+				// Whether this graph appeared in the latest scan.
+				bool Seen = false;
+			};
+			std::unordered_map<uint64_t, AppliedGraph> AppliedGraphs;
 			std::unordered_map<uint32_t, uint64_t> ScannedAtRevision;
 			std::vector<engine::core::Name> Wanted;
 			std::vector<engine::core::Name> Owners;
@@ -1008,6 +1125,8 @@ namespace client {
 		// inside its own store, so a single stage across two worlds would
 		// collide on both counts.
 		std::unordered_map<uint32_t, SoundStage> Stages;
+		// Thunder bindings remain listener-local and independent of authored sounds.
+		std::unordered_map<uint32_t, WeatherSoundStage> WeatherStages;
 
 		// The busiest frame's counters, for the run's closing line. See where
 		// they are folded for why the *last* frame's would be zero.
@@ -1076,6 +1195,34 @@ namespace client {
 		// replicated world has a view channel yet. A client logs "joined" once,
 		// not every frame at six hundred a second.
 		bool ReportedJoin = false;
+
+		// The automatic redial after a lost session. `ReconnectAt` is zero when
+		// none is pending; `ReconnectsLeft` refills on every successful join.
+		double ReconnectAt = 0.0;
+		int ReconnectsLeft = 0;
+
+		// A handoff the server sent during a poll, acted on after it: the
+		// connection that delivered it cannot be torn down inside its own poll.
+		std::optional<engine::game::TeleportHandoff> PendingHandoff;
+		// The token to claim with once the destination admits this client.
+		std::string TeleportToken;
+
+		// Leaves this server for the one a handoff names, with a hard cut.
+		void FollowTeleportHandoff(const engine::game::TeleportHandoff &handoff);
+
+		// Where to go back to while a teleport's claim is unanswered. Cleared
+		// when the destination hands over the player.
+		struct TeleportReturn {
+			std::string Address;
+			std::string ServerKey;
+			double Deadline = 0.0;
+		};
+		std::optional<TeleportReturn> TeleportBack;
+		// Set when the destination refused the claim during a poll.
+		bool TeleportReturnPending = false;
+
+		// Rejoins the server a failed teleport left, as a fresh join.
+		void ReturnFromFailedTeleport(const char *why);
 
 		// Whether the key exchange's outcome has been reported.
 		//
@@ -1212,11 +1359,9 @@ namespace client {
 		bool Running = false;
 		int64_t FramesDrawn = 0;
 
-		// A one-second window over ticks, so the panel can show the rate the
-		// simulation actually achieved rather than the one it was asked for.
-		double TickWindowStarted = 0.0;
-		uint64_t TicksAtWindowStart = 0;
-		float MeasuredTicksPerSecond = 0.0f;
+		// A one-second window over the rendered world's ticks, so the panel can
+		// show the rate the simulation achieved rather than the one it was asked for.
+		engine::core::RateMeter SimulationRate;
 		int ProfilerScroll = 0;
 		// How deep the flamegraph is drawn, on - and =. Starts at everything
 		// that was recorded; a deep tree is unreadable and a shallow one hides

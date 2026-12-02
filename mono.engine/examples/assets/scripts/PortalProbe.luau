@@ -19,7 +19,7 @@
 --   * **A quarter-turn pair.** Room B is down +X and rotated ninety degrees, so
 --     the map is a rotation and not a translation - a hole that only works when
 --     the two frames are parallel passes a straight-through pair and fails this
---     one. That is the case `NON-EUCLIDEAN.md` records as the authoring
+--     one. That is the case `docs/retired/NON-EUCLIDEAN.md` records as the authoring
 --     mistake nothing in the engine can catch.
 --   * **A floating block on each side, in different colours.** Orange in room A,
 --     cyan in room B. Standing in A looking at the pane, the cyan block is what
@@ -94,7 +94,7 @@ local paneA = pane("PaneA", CFrame.new(Vector3.new(0, 3.5, 0)))
 -- points back down the corridor at room A, so the hole showed room A from a
 -- hundred studs away and looked for all the world like a portal that does not
 -- work. Minus a quarter puts B's front at +X, into its own room. This is the
--- mistake `NON-EUCLIDEAN.md` says the engine cannot catch, made here on
+-- mistake `docs/retired/NON-EUCLIDEAN.md` says the engine cannot catch, made here on
 -- purpose so the scene records it.
 local paneB = pane("PaneB", CFrame.new(Vector3.new(100, 3.5, 0)) * CFrame.Angles(0, -math.pi / 2, 0))
 
@@ -117,9 +117,12 @@ block("InTheSeam", CFrame.new(Vector3.new(1.5, 3.0, -0.125)), Vector3.new(1.5, 4
 -- **Two stills rather than a moving camera**, because a still is what a bug
 -- report contains. `PROBE_VIEW=exit` looks back through B; anything else looks
 -- at A from room A, which is the entry side the complaint is about.
-local view = Instance.new("Camera")
-view.Name = "Viewer"
-view.FieldOfView = 70
+local view = assert(
+	assert(game:GetService("StarterPlayer"):FindFirstChild("StarterPlayerScripts")):FindFirstChild("DemoCamera"),
+	"the demo camera companion is missing"
+)
+view:SetAttribute("Name", "Viewer")
+view:SetAttribute("FieldOfView", 70)
 
 -- **A line this file rewrites rather than a global.** `_G` is readonly in the
 -- script sandbox, so nothing outside a scene can set one - the capture scripts
@@ -127,12 +130,9 @@ view.FieldOfView = 70
 -- actually works from a shell.
 local VIEW = ""
 if VIEW == "exit" then
-	view.CFrame = CFrame.new(Vector3.new(114, 5, 0)) * CFrame.Angles(0, math.pi / 2, 0)
+	view:SetAttribute("CFrame", CFrame.new(Vector3.new(114, 5, 0)) * CFrame.Angles(0, math.pi / 2, 0))
 else
-	view.CFrame = CFrame.new(Vector3.new(0, 5, -14)) * CFrame.Angles(0, math.pi, 0)
+	view:SetAttribute("CFrame", CFrame.new(Vector3.new(0, 5, -14)) * CFrame.Angles(0, math.pi, 0))
 end
-
-view.Parent = WORLD
-WORLD.CurrentCamera = view
 
 print("portal probe: A at origin, B at +100 turned a quarter; orange in A, cyan in B, yellow in the seam")

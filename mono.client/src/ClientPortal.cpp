@@ -1,13 +1,15 @@
+#include "FrameObservation.hpp"
 #include "PortalEyeHandoff.hpp"
 #include "PortalReadiness.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
-#include <engine/scene/ActiveCamera.hpp>
-#include <engine/scene/Characters.hpp>
-#include <engine/scene/Controls.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/Sunlight.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/script/PortalTransfer.hpp>
 #include <engine/world/Postbox.hpp>
 
@@ -51,7 +53,9 @@ namespace client {
 		auto &observation = *PortalPrevious;
 		Universe_->Enter(observation.World, [&](engine::ecs::Store &store) {
 			observation.Connection->Poll(store, nowSeconds);
-			RecordReplicatedTick(store, observation.Connection->Applied());
+			RecordReplicatedTick(
+				store, observation.Connection->Applied(), observation.Connection->PublicationRevision()
+			);
 		});
 		observation.Connection->Advance(nowSeconds);
 		if (!observation.Connection->Live() || observation.Connection->Rejected()) DropPortalObservation();
@@ -147,6 +151,7 @@ namespace client {
 				const auto owner = Universe_->NameOf(world);
 				render::InterfaceImage image;
 				image.Texture = Renderer.TextureHandle(name, owner);
+				image.SampledSRGB = Renderer.TextureSamplesSRGB(name, owner);
 				image.Cell = Renderer.TextureCell(name, captured->Frame.Seconds, owner);
 				Renderer.TextureSize(name, image.Width, image.Height, owner);
 				return image;
@@ -158,11 +163,13 @@ namespace client {
 		const core::Vector2 extent{float(width), float(height)};
 		uint64_t nativeEyeRig = 0;
 		uint64_t storeIdentity = 0;
+		bool editableImagesChanged = false;
 		const auto entered = Universe_->Enter(world, [&](ecs::Store &store) {
 			const auto owner = Universe_->NameOf(world);
 			storeIdentity = store.Identity();
 			const auto images =
 				Settings.EnableEditableImages ? EditableImages.Refresh(store, Renderer, owner) : 0;
+			editableImagesChanged = images > 0;
 			const auto meshes = Settings.EnableEditableMeshes
 									? EditableMeshes.Refresh(store, Renderer, owner)
 									: EditableMeshes.RefreshLods(store, Renderer, owner);
@@ -185,6 +192,12 @@ namespace client {
 			packet.SurfaceLimit = uint32_t(std::max(scene::SurfaceLimitOf(store), 0));
 		});
 		if (entered != world::WorldStatus::Ok) return false;
+		if (editableImagesChanged) {
+			if (PortalPrevious && PortalPrevious->World == world && PortalPrevious->Content)
+				RefreshImageGraphs(*PortalPrevious->Content, std::span(&world, 1));
+			if (PortalNext && PortalNext->World == world && PortalNext->Content)
+				RefreshImageGraphs(*PortalNext->Content, std::span(&world, 1));
+		}
 		auto &frame = packet.Frame;
 		const size_t nativeRows = frame.Instances.size();
 		AppendForeignPortalClones(*Universe_, world, frame.Instances, &frame.Joints);
@@ -246,7 +259,8 @@ namespace client {
 		uint32_t width,
 		uint32_t height,
 		bool prepareNative,
-		bool honorDisplayHold
+		bool honorDisplayHold,
+		bool primaryPresented
 	) {
 		using namespace engine;
 		ENGINE_PROFILE("client portal eye");
@@ -257,18 +271,15 @@ namespace client {
 			const auto *held = store.Resource<scene::CameraCharacterHold>();
 			retainedCharacter = held && held->Active;
 		});
-		if ((!ReportedJoin && Settings.CaptureSequence.empty()) || !PortalImages) return false;
-		// Captures are presentation output, not a separate camera path. Let the
-		// capture sequence exercise the same portal route as the interactive view.
-		bool tracked = Windowed || !Settings.CaptureSequence.empty();
-		if (!tracked)
-			Universe_->Enter(inputWorld, [&](ecs::Store &store) {
-				const auto *active = store.Resource<scene::ActiveCamera>();
-				if (!active) return;
-				const auto *history = store.Get<scene::CameraPortalView>(active->Entity);
-				tracked = history && history->Started;
-			});
-		if (!tracked) return false;
+		if (!PortalEyeTracked(
+				*Universe_,
+				inputWorld,
+				{.Joined = ReportedJoin,
+				 .Observing = ObservationEnabled(*this, Settings.CaptureSequence),
+				 .Windowed = Windowed,
+				 .ImagesAvailable = PortalImages != nullptr}
+			))
+			return false;
 		if (prepareNative && honorDisplayHold && PortalPrevious && PortalPrevious->HoldDisplayEye) {
 			auto observedView = view;
 			observedView.Slot = PORTAL_OBSERVATION_VIEW;
@@ -284,20 +295,9 @@ namespace client {
 			}
 		}
 		const auto now = std::chrono::steady_clock::now();
-		const auto sourceVisibility = view.VisibilityFrame;
-		const auto sourceLens = view.Camera;
-		auto visibilityFrame = view.VisibilityCameraFrame();
-		auto selected = ResolveCameraPortalWorld(
-			*Universe_,
-			inputWorld,
-			inputWorld,
-			visibilityFrame,
-			view.Camera,
-			PortalImages.get(),
-			now,
-			Rendered
-		);
-		view.VisibilityFrame = visibilityFrame;
+		const auto sourceView = view;
+		auto selected =
+			ResolvePortalEyeView(*Universe_, inputWorld, inputWorld, view, PortalImages.get(), now, Rendered);
 		core::Name eyeWorld = Universe_->NameOf(selected);
 		if (selected.IsValid() && !Universe_->IsRemote(selected))
 			Universe_->Enter(selected, [&](ecs::Store &store) {
@@ -307,43 +307,24 @@ namespace client {
 		// With nothing yet to draw beyond the pane, hold the eye at the doorway on
 		// the side it came from. The source view then shows the pane awaiting its
 		// image, which names the state, instead of an empty frame.
-		if (prepareNative && selected != inputWorld && !PortalEyeDrawable(selected, eyeWorld) &&
-			HoldEyeAtDoorway(view, inputWorld, sourceVisibility)) {
-			view.Camera = sourceLens;
-			selected = inputWorld;
-			eyeWorld = Universe_->NameOf(inputWorld);
-			Universe_->Enter(inputWorld, [&](ecs::Store &store) {
-				if (const auto *replica = store.Resource<world::Replica>(); replica && replica->Of.IsValid())
-					eyeWorld = replica->Of;
-			});
+		if (prepareNative && selected != inputWorld && !PortalEyeDrawable(selected, eyeWorld)) {
+			auto doorwayView = sourceView;
+			if (HoldEyeAtDoorway(doorwayView, inputWorld, sourceView.VisibilityFrame)) {
+				view = std::move(doorwayView);
+				selected = inputWorld;
+				eyeWorld = Universe_->NameOf(inputWorld);
+				Universe_->Enter(inputWorld, [&](ecs::Store &store) {
+					if (const auto *replica = store.Resource<world::Replica>();
+						replica && replica->Of.IsValid())
+						eyeWorld = replica->Of;
+				});
+			}
 		}
 		if (prepareNative && selected == inputWorld)
 			PortalSourceEye = {inputWorld, view.VisibilityCameraFrame().Position};
-		if (prepareNative && PortalPrevious && selected.IsValid() && eyeWorld.IsValid() &&
-			eyeWorld != PortalPrevious->Authored) {
-			std::vector<scene::PortalSeam> selectedSeams;
-			// A remote world whose topology has not arrived says nothing either way.
-			bool known = true;
-			if (Universe_->IsRemote(selected)) {
-				const auto *topology = PortalImages->Topology(selected, now);
-				known = topology != nullptr;
-				if (topology) selectedSeams = topology->Seams;
-			} else {
-				Universe_->Enter(selected, [&](ecs::Store &store) {
-					scene::GatherPortalSeams(store, selectedSeams);
-				});
-			}
-			// A camera that turns away from the pane it came through often turns back,
-			// and one that leads its subject crosses back before the subject does and
-			// before any approach replica is ready. Keep the one observation while
-			// this world still has a seam into it, so that view is drawn from this
-			// replica rather than from a remote image that cannot draw nested portals.
-			const bool linked =
-				std::any_of(selectedSeams.begin(), selectedSeams.end(), [&](const auto &seam) {
-					return seam.Crosses && seam.DestinationWorld == PortalPrevious->Authored;
-				});
-			if (known && !linked) DropPortalObservation();
-		}
+		if (prepareNative && PortalPrevious &&
+			!PortalObservationNeeded(*Universe_, selected, PortalPrevious->Authored, PortalImages.get(), now))
+			DropPortalObservation();
 		if (!prepareNative) {
 			if (selected == inputWorld && !retainedCharacter) return false;
 			// Successor readiness must not submit its staged camera into the displayed eye's slots.
@@ -430,7 +411,7 @@ namespace client {
 					{inputWorld, view.Instances, view.JointFrames, !view.EyePlayer},
 					transferEye
 				);
-				if (!Settings.CaptureSequence.empty() && transferEye) {
+				if (ObservationEnabled(*this, Settings.CaptureSequence) && transferEye) {
 					auto &probe = PortalNext->CapturedEyeProbe.emplace();
 					probe.Submitted = submitted;
 					probe.ProducerValid = producer.IsValid();
@@ -519,7 +500,15 @@ namespace client {
 				}
 			}
 		}
-		(void)PortalImages->Pump(0, 1, now);
+		// The display already collected these worlds at its chosen alpha. Readiness
+		// runs before that barrier and must still let producers present their worlds.
+		(void)PortalImages->Pump(
+			0,
+			1,
+			now,
+			primaryPresented ? inputWorld : world::WorldId{},
+			primaryPresented ? Rendered : world::WorldId{}
+		);
 		// Start remote captures before this frame's GPU and capture-file waits.
 		// Run's final pump still covers connection work on frames without an eye.
 		PumpPlayPresentation();
@@ -602,7 +591,8 @@ namespace client {
 				remote.EyeImage = composed;
 				PortalEyeComposed = prepareNative;
 			}
-		if (!Settings.CaptureSequence.empty() && PortalNext && inputWorld == PortalNext->World) {
+		if (ObservationEnabled(*this, Settings.CaptureSequence) && PortalNext &&
+			inputWorld == PortalNext->World) {
 			PortalSuccessor::EyeProbe probe =
 				PortalNext->CapturedEyeProbe.value_or(PortalSuccessor::EyeProbe{});
 			probe.SelectedWorld = Universe_->NameOf(selected).Text();
@@ -637,7 +627,7 @@ namespace client {
 		next.ProceedEyeSource = Universe_->NameOf(next.World).Text();
 		next.ProceedEyeSourceRemote = Universe_->IsRemote(next.World);
 		Universe_->Enter(next.World, [&](ecs::Store &store) {
-			(void)AimReplicaViewer(store, next.Camera->Frame, next.Camera->Lens);
+			(void)AimReplicaViewer(store, next.Camera->Frame, next.Camera->Lens, true);
 		});
 		render::View view;
 		view.Slot = PORTAL_SUCCESSOR_VIEW;
@@ -954,8 +944,10 @@ namespace client {
 				store.SetAdoptOnly(true);
 				replication::InterpolationSettings interpolation;
 				interpolation.TickRate = Settings.TickRate;
-				if (auto runtime = BuildReplicatedWorld(store, systems, interpolation))
+				if (auto runtime = BuildReplicatedWorld(store, systems, interpolation)) {
 					Runtimes.emplace_back(approach.World, std::move(runtime));
+					PendingReplicaLanguages.push_back({approach.World, {}});
+				}
 			});
 			approach.Socket = OpenSocket(1);
 			if (!approach.Socket || !ClientIdentity) {
@@ -970,6 +962,8 @@ namespace client {
 			approach.Connection = std::make_unique<replication::Connector>(
 				*approach.Socket, approach.Endpoint, nowSeconds, connecting
 			);
+			approach.Connection->OnTiming(scene::SynchronizeWeatherClocks);
+			approach.Connection->OnUserState(scene::AcceptWeatherClockUpdate);
 			approach.Content = std::make_unique<ContentSession>();
 			approach.Content->RelayName = approach.Endpoint.Text();
 			approach.Content->Relay = std::make_unique<ContentLink>(
@@ -991,12 +985,87 @@ namespace client {
 		}
 		Universe_->Enter(approach.World, [&](ecs::Store &store) {
 			approach.Connection->Poll(store, nowSeconds);
-			RecordReplicatedTick(store, approach.Connection->Applied());
+			RecordReplicatedTick(
+				store, approach.Connection->Applied(), approach.Connection->PublicationRevision()
+			);
 		});
 		approach.Connection->Advance(nowSeconds);
 		// A connector may replace a failed wire during its initial handshake.
 		// Its deadline owns that provisional period; only an exhausted exchange is terminal here.
 		if (approach.Connection->Rejected()) DropPortalApproach();
+	}
+
+	void Client::Disconnect() {
+		using namespace engine;
+		ReconnectAt = 0.0;
+		PendingHandoff.reset();
+		TeleportToken.clear();
+		if (Connection == nullptr && !Replicated.IsValid() && !PortalNext && !PortalApproach &&
+			!PortalPrevious)
+			return;
+		const double now = core::Clock::Seconds();
+		ENGINE_INFO("client: disconnecting from {}", Settings.ConnectAddress);
+
+		// Every portal replica first: each holds its own connection, socket,
+		// content session and world, and the successor may hold the primary
+		// world's camera.
+		PortalDrawing = nullptr;
+		if (PortalNext) {
+			if (PortalNext->Connection) PortalNext->Connection->Disconnect(now);
+			const auto world = PortalNext->World;
+			if (PortalNext->Readiness) PortalNext->Readiness->Release();
+			PortalNext.reset();
+			if (PortalImages) {
+				PortalImages->RemoveViewport(PORTAL_SUCCESSOR_VIEW);
+				PortalImages->RemoveViewport(PORTAL_TRAILING_VIEW);
+			}
+			DropPortalReplica(world);
+		}
+		if (PortalApproach && PortalApproach->Connection) PortalApproach->Connection->Disconnect(now);
+		DropPortalApproach();
+		if (PortalPrevious && PortalPrevious->Connection) PortalPrevious->Connection->Disconnect(now);
+		DropPortalObservation();
+
+		// The content session before the connection its relay sends through.
+		ContentState = std::make_unique<ContentSession>();
+		if (Connection != nullptr) Connection->Disconnect(now);
+		Connection.reset();
+		Discovery.reset();
+		if (Socket != nullptr) {
+			Socket->Close();
+			Socket.reset();
+		}
+
+		const world::WorldId replica = Replicated;
+		Replicated = {};
+		if (Rendered == replica) Rendered = Simulated.empty() ? world::WorldId{} : Simulated.front();
+		std::erase_if(PendingReplicaLanguages, [replica](const auto &pending) {
+			return pending.World == replica;
+		});
+		DropPortalReplica(replica);
+
+		ConnectedServer = {};
+		ReportedJoin = false;
+		ReportedAdmission = false;
+		FreshAdmissionSent = false;
+		InitialPortalViewsReady = false;
+		NetworkSampled = false;
+		PortalSourceEye.reset();
+		CapturedReadyDestinations.clear();
+		for (auto &destination : PortalEyeDestinations)
+			destination = {};
+		ResetPlayPresentation();
+		VisualResourcesChanged = true;
+		PresentationInvalidated = true;
+	}
+
+	bool Client::Connect(const std::string &address) {
+		Disconnect();
+		Settings.ConnectAddress = address;
+		if (address.empty()) return false;
+		if (BeginConnecting()) return true;
+		Disconnect();
+		return false;
 	}
 
 	void Client::DropPortalReplica(engine::world::WorldId world) {
@@ -1017,6 +1086,15 @@ namespace client {
 		if (auto sound = Stages.find(world.Index); sound != Stages.end() && Sound)
 			sound->second.Clear(Sound->Mixer());
 		std::erase_if(Runtimes, [world](const auto &runtime) { return runtime.first == world; });
+		ForgetWorldPipeline(world);
+		// Camera histories are keyed by world name, and each hop names a new world.
+		const std::string prefix = "native/" + std::string(Universe_->NameOf(world).Text()) + "/";
+		std::erase_if(CameraTemporalSamples, [&](const auto &entry) {
+			return entry.first.starts_with(prefix);
+		});
+		std::erase_if(CameraTemporalSources, [&](const auto &entry) {
+			return entry.second.starts_with(prefix);
+		});
 		(void)Universe_->Destroy(world);
 	}
 
@@ -1066,6 +1144,7 @@ namespace client {
 				next.CapturedReadiness.reset();
 				next.CapturedReadinessDecision.reset();
 				next.EmptyContentDemandRevision.reset();
+				next.EmptyContentResourceRevision = 0;
 				next.UndeliverableAssetNames = 0;
 				next.Failure.clear();
 				next.ReconnectAt = nowSeconds + .5;
@@ -1131,7 +1210,10 @@ namespace client {
 				replication::InterpolationSettings interpolation;
 				interpolation.TickRate = Settings.TickRate;
 				auto runtime = BuildReplicatedWorld(store, systems, interpolation);
-				if (runtime) Runtimes.emplace_back(next.World, std::move(runtime));
+				if (runtime) {
+					Runtimes.emplace_back(next.World, std::move(runtime));
+					PendingReplicaLanguages.push_back({next.World, {}});
+				}
 			});
 			next.Socket = OpenSocket(2);
 			if (!next.Socket || !ClientIdentity) {
@@ -1145,6 +1227,8 @@ namespace client {
 			connecting.Quic.BytesPerTick = connecting.Session.Link.BytesPerTick;
 			next.Connection =
 				std::make_unique<replication::Connector>(*next.Socket, next.Endpoint, nowSeconds, connecting);
+			next.Connection->OnTiming(scene::SynchronizeWeatherClocks);
+			next.Connection->OnUserState(scene::AcceptWeatherClockUpdate);
 			next.Content = std::make_unique<ContentSession>();
 			if (next.Readiness) {
 				// Reserve the destination and return images plus content/upload headroom
@@ -1220,7 +1304,7 @@ namespace client {
 		}
 		Universe_->Enter(next.World, [&](ecs::Store &store) {
 			next.Connection->Poll(store, nowSeconds);
-			RecordReplicatedTick(store, next.Connection->Applied());
+			RecordReplicatedTick(store, next.Connection->Applied(), next.Connection->PublicationRevision());
 		});
 		next.Connection->Advance(nowSeconds);
 		if (!next.Failure.empty()) return;
@@ -1312,16 +1396,26 @@ namespace client {
 				evidence.ResidentAssetRevision = evidence.AssetsResident ? scanned->second : 0;
 			}
 			if (!next.Content->Client) {
-				// A game with no content origin can still have an asset-free successor.
-				// Prove that from the replicated rows, and repeat only when their asset
-				// references change. A named asset without a client remains image-only.
+				// Embedded images must reach owner-scoped residency before adoption;
+				// no external origin is needed to upload their replicated pixels.
 				Universe_->Enter(next.World, [&](ecs::Store &store) {
+					const auto owner = Universe_->NameOf(next.World);
+					if (Settings.EnableEditableImages)
+						VisualResourcesChanged =
+							EditableImages.Refresh(store, Renderer, owner) > 0 || VisualResourcesChanged;
 					const uint64_t revision = WantedContentRevision(store);
-					if (next.EmptyContentDemandRevision != revision) {
+					const uint64_t resourceRevision = Renderer.ResourceRevision();
+					if (next.EmptyContentDemandRevision != revision ||
+						next.EmptyContentResourceRevision != resourceRevision) {
 						std::vector<core::Name> wanted;
 						CollectWantedContent(store, wanted);
-						next.UndeliverableAssetNames = wanted.size();
+						next.UndeliverableAssetNames = static_cast<size_t>(
+							std::count_if(wanted.begin(), wanted.end(), [&](core::Name name) {
+								return !OriginFreePortalContentResident(name, Renderer, owner);
+							})
+						);
 						next.EmptyContentDemandRevision = revision;
+						next.EmptyContentResourceRevision = resourceRevision;
 					}
 					(void)ApplyAssetlessReadiness(evidence, revision, next.UndeliverableAssetNames);
 				});
@@ -1384,7 +1478,7 @@ namespace client {
 		evidence.ReplicaPoseBegin = 0;
 		evidence.ReplicaPoseEnd = next.Connection->Applied();
 		const PortalReadiness readiness = next.Readiness->Evaluate(evidence);
-		if (!Settings.CaptureSequence.empty()) {
+		if (ObservationEnabled(*this, Settings.CaptureSequence)) {
 			next.CapturedReadiness = std::make_shared<PortalReadinessEvidence>(evidence);
 			next.CapturedReadinessDecision = std::make_shared<PortalReadiness>(readiness);
 		}
@@ -1396,7 +1490,7 @@ namespace client {
 		Universe_->Present(next.World, 0, 0);
 		Universe_->Enter(next.World, [&](ecs::Store &store) {
 			store.SetResource(scene::LocalPlayer{next.Player});
-			if (next.Camera) (void)AimReplicaViewer(store, next.Camera->Frame, next.Camera->Lens);
+			if (next.Camera) (void)AimReplicaViewer(store, next.Camera->Frame, next.Camera->Lens, true);
 			const auto *active = store.Resource<scene::ActiveCamera>();
 			const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, next.Player));
 			if (!active || !rig || !next.Camera) return;
@@ -1434,7 +1528,7 @@ namespace client {
 			(PortalDrawing == &next.View && arrivedEye.WorldName == Universe_->NameOf(next.World)) ||
 			(next.LocalTrailingEye && PortalDrawing == next.LocalTrailingEye.get() &&
 			 arrivedEye.WorldName == Universe_->NameOf(Replicated));
-		if (!Settings.CaptureSequence.empty()) {
+		if (ObservationEnabled(*this, Settings.CaptureSequence)) {
 			if (!next.CapturedEyeProbe) next.CapturedEyeProbe.emplace();
 			auto &probe = *next.CapturedEyeProbe;
 			probe.Prepared = arrivedEyePrepared;
@@ -1501,7 +1595,8 @@ namespace client {
 					next.Offer.Claim.DestinationIncarnation
 				);
 			}
-			if (destinationPredictionReady)
+			// A following eye adopts the body chart; a cleared eye keeps its rebased world pose.
+			if (destinationPredictionReady && !next.Camera->SubjectCleared)
 				if (const auto *active = store.Resource<scene::ActiveCamera>())
 					store.Remove<scene::CameraPortalView>(active->Entity);
 		});

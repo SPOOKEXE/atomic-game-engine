@@ -5,6 +5,24 @@ L7, `shared` tier. What a thing in a world *is*: the Basic Components, the
 publishes. `v02v03v04.md` §3.1–3.3 is the design; this file is what a reviewer
 should refuse.
 
+
+## Layout
+
+`src/`, `include/engine/scene/` and `tests/` share one set of seam folders.
+`Part`, registration, services, components and the draw payload stay at the
+root. Put a new file in the folder of the seam it serves:
+
+| Folder | Holds |
+|---|---|
+| `cameras/` | surface cameras, active camera, view eye, visibility |
+| `characters/` | characters, controls, input, tools, accessories, animation, skinning |
+| `content/` | mesh, texture and published catalogues, materials, shaders, terrain |
+| `editable/` | editable meshes and images, packing, image graph |
+| `environment/` | weather, clouds, atmosphere, sunlight, lights, particle and vector fields |
+| `portals/` | portal crossing, portal transfer, camera portal views |
+
+All of it is one CMake target.
+
 ## Nothing presentation-tier gets in, and no device data at all
 
 This is the rule the whole module exists to make possible, and it is the one a
@@ -869,7 +887,7 @@ than descends - keeps `DEFAULT_SURFACE_BOUNCES` because there is nothing there t
 
 ## `SurfaceCameras` stays in this module, and the measurement is why
 
-`docs/ARCH_REVIEW.md` §C6 proposed lifting `src/SurfaceCameras.cpp` out as its
+`docs/retired/ARCH_REVIEW.md` §C6 proposed lifting `src/SurfaceCameras.cpp` out as its
 own L7 module. **It was measured at v0.19 and refused.** Both of the numbers the
 finding rested on are wrong, and the claim underneath them - "lifts out cleanly"
 - is the opposite of what the edges say. This section exists so the next person
@@ -926,7 +944,7 @@ about 370 take no `ecs::Store`: `SeamMapping`, `SeamOffset`, `RectangleDistance`
 `ReflectCamera`. The other 87% walks a store full of this module's components.
 And the 370 lines are not a leaf: `SurfacePane`, `PortalSeam`, `MirrorEye` and
 `SeamCut` carry `ecs::Entity` and `SurfaceLens`, so the "pure" half still names
-L7. `docs/ARCH_REVIEW.md` §C7 and decision 22 are the standing rule for this
+L7. `docs/retired/ARCH_REVIEW.md` §C7 and decision 22 are the standing rule for this
 shape: **this repository does not create a directory for one thing**, and the bar
 is three.
 

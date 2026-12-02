@@ -1,12 +1,17 @@
-#include <engine/render/PortalGeometry.hpp>
-#include <engine/render/PortalImageHost.hpp>
+#include "portal/PortalShadowTransport.hpp"
+
+#include <engine/ecs/Store.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/render/portal/PortalGeometry.hpp>
+#include <engine/render/portal/PortalImageHost.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <memory>
@@ -20,6 +25,8 @@ namespace {
 	using namespace engine::render;
 	constexpr PortalImageHost::Time START{};
 	constexpr auto HOST_SOURCE_TIMEOUT = std::chrono::seconds(5);
+	// Cold pipeline initialization needs a separate budget from image replies.
+	constexpr auto HOST_PROCESS_STARTUP_TIMEOUT = std::chrono::seconds(60);
 	struct Worlds {
 		world::Universe Universe;
 		world::WorldId Source = Universe.Create({.Name = core::Name("near")});
@@ -88,6 +95,351 @@ TEST_CASE("portal host shares producers while retaining viewport endpoints", "[r
 		worlds.Universe.OpenPresentation(worlds.Destination, core::Name(PORTAL_REQUEST_CHANNEL)).Status ==
 		world::PresentationStatus::Ok
 	);
+}
+
+TEST_CASE("renaming an unrelated world preserves a pending portal request", "[render][portal-host]") {
+	Worlds worlds;
+	const auto unrelated = worlds.Universe.Create({.Name = core::Name("unrelated")});
+	Renderer renderer;
+	PortalImageHost host(worlds.Universe, renderer);
+	const auto demand = worlds.Demand();
+	const auto route = worlds.Route();
+	REQUIRE(host.Submit(worlds.Source, 0, std::span(&demand, 1), std::span(&route, 1), START) == 1);
+	const auto producer = worlds.Universe.LookupPresentation(worlds.Destination, PORTAL_REQUEST_CHANNEL);
+	REQUIRE(worlds.Universe.TakePresentation(producer).size() == 1);
+	std::vector<world::PresentationAddress> receipts;
+	CHECK_FALSE(host.RenameReceipts(worlds.Destination, receipts));
+	receipts.clear();
+	REQUIRE(host.RenameReceipts(unrelated, receipts));
+	REQUIRE(worlds.Universe.Rename(unrelated, core::Name("renamed"), receipts) == world::WorldStatus::Ok);
+	host.RemoveWorld(unrelated, core::Name("unrelated"));
+	CHECK(worlds.Universe.LookupPresentation(worlds.Destination, PORTAL_REQUEST_CHANNEL) == producer);
+	CHECK(host.Submit(worlds.Source, 0, std::span(&demand, 1), std::span(&route, 1), START) == 0);
+	CHECK(worlds.Universe.PresentationQueueUsage().Messages == 0);
+}
+
+TEST_CASE("recursive pending portal guards undiscovered world dependencies", "[render][portal-host]") {
+	Worlds worlds;
+	const auto unrelated = worlds.Universe.Create({.Name = core::Name("pending-unrelated")});
+	Renderer renderer;
+	PortalImageHost host(worlds.Universe, renderer);
+	auto demand = worlds.Demand();
+	demand.Request.RecursionDepth = 1;
+	demand.Request.PixelBudget = 1024;
+	const auto route = worlds.Route();
+	REQUIRE(host.Submit(worlds.Source, 0, std::span(&demand, 1), std::span(&route, 1), START) == 1);
+	const auto producer = worlds.Universe.LookupPresentation(worlds.Destination, PORTAL_REQUEST_CHANNEL);
+	REQUIRE(worlds.Universe.TakePresentation(producer).size() == 1);
+	std::vector<world::PresentationAddress> receipts;
+	CHECK_FALSE(host.RenameReceipts(unrelated, receipts));
+}
+
+TEST_CASE("world rename rejects a foreign content binding", "[render][portal-host]") {
+	Worlds worlds;
+	const auto foreign = worlds.Universe.Create({.Name = core::Name("foreign")});
+	Renderer renderer;
+	PortalImageHost host(worlds.Universe, renderer);
+	const std::array bindings{WorldContentOwner{core::Name("foreign"), core::Name("owner")}};
+	host.SetContentOwner(worlds.Destination, core::Name("far replica"), bindings);
+	std::vector<world::PresentationAddress> receipts;
+	CHECK_FALSE(host.RenameReceipts(foreign, receipts));
+}
+
+TEST_CASE("renaming an idle portal destination preserves another pending portal", "[render][portal-host]") {
+	Worlds worlds;
+	const auto idle = worlds.Universe.Create({.Name = core::Name("idle destination")});
+	Renderer renderer;
+	PortalImageHost host(worlds.Universe, renderer);
+	auto pendingDemand = worlds.Demand();
+	auto idleDemand = worlds.Demand();
+	idleDemand.DestinationWorld = core::Name("idle");
+	idleDemand.Request.Key.PortalKey = "Other";
+	idleDemand.Binding.Portal = core::Name("Other");
+	const std::array demands{pendingDemand, idleDemand};
+	const std::array routes{worlds.Route(), PortalImageDestination{core::Name("idle"), idle}};
+	REQUIRE(host.Submit(worlds.Source, 0, demands, routes, START) == 2);
+	const auto producer = worlds.Universe.LookupPresentation(worlds.Destination, PORTAL_REQUEST_CHANNEL);
+	REQUIRE(worlds.Universe.TakePresentation(producer).size() == 1);
+	const auto result = host.Pump(0, 0, START);
+	CHECK(result.Requests == 1);
+	CHECK(result.Sent == 1);
+	(void)host.Pump(0, 0, START);
+	REQUIRE(worlds.Universe.PresentationQueueUsage().Messages == 0);
+	REQUIRE(host.InboxUsage().PendingCount == 1);
+	std::vector<world::PresentationAddress> receipts;
+	CHECK_FALSE(host.RenameReceipts(worlds.Destination, receipts));
+	receipts.clear();
+	REQUIRE(host.RenameReceipts(idle, receipts));
+	REQUIRE(worlds.Universe.Rename(idle, core::Name("renamed"), receipts) == world::WorldStatus::Ok);
+	host.RemoveWorld(idle, core::Name("idle destination"));
+	CHECK(worlds.Universe.LookupPresentation(worlds.Destination, PORTAL_REQUEST_CHANNEL) == producer);
+	CHECK(
+		host.Submit(worlds.Source, 0, std::span(&pendingDemand, 1), std::span(routes).first(1), START) == 0
+	);
+	CHECK(worlds.Universe.PresentationQueueUsage().Messages == 0);
+}
+
+TEST_CASE(
+	"renaming an idle portal destination rejects uncertain pending dependencies", "[render][portal-host]"
+) {
+	Worlds worlds;
+	const auto idle = worlds.Universe.Create({.Name = core::Name("idle destination")});
+	Renderer renderer;
+	PortalImageHost host(worlds.Universe, renderer);
+	auto pendingDemand = worlds.Demand();
+	if (GENERATE(false, true))
+		pendingDemand.Request.RecursionDepth = 1;
+	else
+		pendingDemand.Request.Entrance = PortalImageEntrance{"idle destination", {}, {1, 0, 0}, {0, 1, 0}};
+	auto idleDemand = worlds.Demand();
+	idleDemand.DestinationWorld = core::Name("idle");
+	idleDemand.Request.Key.PortalKey = "Other";
+	idleDemand.Binding.Portal = core::Name("Other");
+	const std::array demands{pendingDemand, idleDemand};
+	const std::array routes{worlds.Route(), PortalImageDestination{core::Name("idle"), idle}};
+	REQUIRE(host.Submit(worlds.Source, 0, demands, routes, START) == 2);
+	const auto producer = worlds.Universe.LookupPresentation(worlds.Destination, PORTAL_REQUEST_CHANNEL);
+	REQUIRE(worlds.Universe.TakePresentation(producer).size() == 1);
+	CHECK(host.Pump(0, 0, START).Sent == 1);
+	(void)host.Pump(0, 0, START);
+	REQUIRE(host.InboxUsage().PendingCount == 1);
+	std::vector<world::PresentationAddress> receipts;
+	CHECK_FALSE(host.RenameReceipts(idle, receipts));
+}
+
+TEST_CASE("renaming an unrelated world preserves a queued portal request", "[render][portal-host]") {
+	Worlds worlds;
+	const auto unrelated = worlds.Universe.Create({.Name = core::Name("unrelated")});
+	Renderer renderer;
+	PortalImageHost host(worlds.Universe, renderer);
+	const auto demand = worlds.Demand();
+	const auto route = worlds.Route();
+	REQUIRE(host.Submit(worlds.Source, 0, std::span(&demand, 1), std::span(&route, 1), START) == 1);
+	const auto producer = worlds.Universe.LookupPresentation(worlds.Destination, PORTAL_REQUEST_CHANNEL);
+	REQUIRE(worlds.Universe.PresentationQueueUsage().Messages == 1);
+	std::vector<world::PresentationAddress> receipts;
+	REQUIRE(host.RenameReceipts(unrelated, receipts));
+	REQUIRE(worlds.Universe.Rename(unrelated, core::Name("renamed"), receipts) == world::WorldStatus::Ok);
+	host.RemoveWorld(unrelated, core::Name("unrelated"));
+	const auto delivered = worlds.Universe.TakePresentation(producer);
+	REQUIRE(delivered.size() == 1);
+	PortalImageRequest request;
+	std::string error;
+	REQUIRE(DecodePortalImageRequest(delivered.front().Payload, request, error));
+	CHECK(request.Key.PortalKey == "Door");
+}
+
+TEST_CASE("queued portal entrance prevents renaming its referenced world", "[render][portal-host]") {
+	Worlds worlds;
+	const auto referenced = worlds.Universe.Create({.Name = core::Name("entrance-world")});
+	Renderer renderer;
+	PortalImageHost host(worlds.Universe, renderer);
+	auto demand = worlds.Demand();
+	demand.Request.Entrance = PortalImageEntrance{"entrance-world", {}, {1, 0, 0}, {0, 1, 0}};
+	const auto route = worlds.Route();
+	REQUIRE(host.Submit(worlds.Source, 0, std::span(&demand, 1), std::span(&route, 1), START) == 1);
+	std::vector<world::PresentationAddress> receipts;
+	CHECK_FALSE(host.RenameReceipts(referenced, receipts));
+	CHECK(worlds.Universe.Rename(referenced, core::Name("renamed"), receipts) == world::WorldStatus::Busy);
+	CHECK(worlds.Universe.PresentationQueueUsage().Messages == 1);
+}
+
+TEST_CASE("renaming an unrelated world preserves a producer failure retry", "[render][portal-host]") {
+	Worlds worlds;
+	world::PresentationLimits limits;
+	limits.MessagesPerEndpoint = 1;
+	REQUIRE(worlds.Universe.ConfigurePresentation(124, limits));
+	const auto unrelated = worlds.Universe.Create({.Name = core::Name("unrelated")});
+	Renderer renderer;
+	PortalImageHost host(worlds.Universe, renderer);
+	const auto demand = worlds.Demand();
+	const auto route = worlds.Route();
+	REQUIRE(host.Submit(worlds.Source, 0, std::span(&demand, 1), std::span(&route, 1), START) == 1);
+	const auto producer = worlds.Universe.LookupPresentation(worlds.Destination, PORTAL_REQUEST_CHANNEL);
+	const auto replies = worlds.Universe.LookupPresentation(worlds.Source, PORTAL_REPLY_CHANNEL);
+	const std::array junk{std::byte{0}};
+	REQUIRE(
+		worlds.Universe.SendPresentation(worlds.Destination, producer, replies, 999, junk) ==
+		world::PresentationStatus::Ok
+	);
+	const auto first = host.Pump(0, 0, START);
+	CHECK(first.Refused == 1);
+	CHECK(first.Sent == 0);
+	CHECK(worlds.Universe.PresentationQueueUsage().Messages == 0);
+	std::vector<world::PresentationAddress> receipts;
+	CHECK_FALSE(host.RenameReceipts(worlds.Source, receipts));
+	CHECK_FALSE(host.RenameReceipts(worlds.Destination, receipts));
+	receipts.clear();
+	REQUIRE(host.RenameReceipts(unrelated, receipts));
+	REQUIRE(worlds.Universe.Rename(unrelated, core::Name("renamed"), receipts) == world::WorldStatus::Ok);
+	host.RemoveWorld(unrelated, core::Name("unrelated"));
+	CHECK(worlds.Universe.LookupPresentation(worlds.Destination, PORTAL_REQUEST_CHANNEL) == producer);
+	const auto retry = host.Pump(0, 0, START + std::chrono::milliseconds(1));
+	CHECK(retry.Sent == 1);
+	CHECK(host.InboxUsage().PendingCount == 0);
+}
+
+TEST_CASE("queued shadow replies retain only their referenced worlds", "[render][portal-host]") {
+	Worlds worlds;
+	const auto target = worlds.Universe.Create({.Name = core::Name("shadow-target")});
+	const auto unrelated = worlds.Universe.Create({.Name = core::Name("shadow-unrelated")});
+	Renderer renderer;
+	PortalImageHost host(worlds.Universe, renderer);
+	const auto producer = host.Serve(worlds.Destination);
+	const auto replies = worlds.Universe.OpenPresentation(worlds.Source, core::Name(PORTAL_REPLY_CHANNEL));
+	REQUIRE(producer.Generation != 0);
+	REQUIRE(replies.Status == world::PresentationStatus::Ok);
+	PortalShadowPull pull;
+	pull.ParentEye = {21, "Door", 23, 29};
+	pull.TargetProducer = {"shadow-target", "target", 1, 1};
+	pull.TargetEye = {11, "Door", 13, 17};
+	std::vector<std::byte> wire;
+	std::string error;
+	REQUIRE(EncodePortalShadowPull(pull, wire, error));
+	const std::array<std::string_view, 1> references{"shadow-target"};
+	REQUIRE(
+		worlds.Universe.SendPresentation(
+			worlds.Source,
+			replies.Address,
+			producer,
+			1,
+			wire,
+			world::PresentationPriority::Routine,
+			references
+		) == world::PresentationStatus::Ok
+	);
+	REQUIRE(host.Pump(0, 0, START).Sent == 1);
+	CHECK(worlds.Universe.Rename(target, core::Name("target-renamed")) == world::WorldStatus::Busy);
+	CHECK(worlds.Universe.Rename(unrelated, core::Name("unrelated-renamed")) == world::WorldStatus::Ok);
+}
+
+TEST_CASE("queued capture refusals retain only their referenced worlds", "[render][portal-host]") {
+	Worlds worlds;
+	const auto target = worlds.Universe.Create({.Name = core::Name("capture-target")});
+	const auto unrelated = worlds.Universe.Create({.Name = core::Name("capture-unrelated")});
+	Renderer renderer;
+	PortalImageHost host(worlds.Universe, renderer);
+	const auto producer = host.Serve(worlds.Destination);
+	const auto replies = worlds.Universe.OpenPresentation(worlds.Source, core::Name(PORTAL_REPLY_CHANNEL));
+	REQUIRE(producer.Generation != 0);
+	REQUIRE(replies.Status == world::PresentationStatus::Ok);
+	auto request = worlds.Demand().Request;
+	request.Key.RequestId = 1;
+	request.Entrance = PortalImageEntrance{"capture-target", {}, {1, 0, 0}, {0, 1, 0}};
+	std::vector<std::byte> wire;
+	std::string error;
+	REQUIRE(EncodePortalImageRequest(request, wire, error));
+	const std::array<std::string_view, 1> references{"capture-target"};
+	REQUIRE(
+		worlds.Universe.SendPresentation(
+			worlds.Source,
+			replies.Address,
+			producer,
+			1,
+			wire,
+			world::PresentationPriority::Routine,
+			references
+		) == world::PresentationStatus::Ok
+	);
+	REQUIRE(host.Pump(0, 0, START).Sent == 1);
+	CHECK(worlds.Universe.Rename(target, core::Name("target-renamed")) == world::WorldStatus::Busy);
+	CHECK(worlds.Universe.Rename(unrelated, core::Name("unrelated-renamed")) == world::WorldStatus::Ok);
+}
+
+TEST_CASE("renaming an unrelated world preserves a completed shadow refusal", "[render][portal-host]") {
+	Worlds worlds;
+	const auto unrelated = worlds.Universe.Create({.Name = core::Name("unrelated")});
+	Renderer renderer;
+	PortalImageHost host(worlds.Universe, renderer);
+	const auto producer = host.Serve(worlds.Destination);
+	const auto replies = worlds.Universe.OpenPresentation(worlds.Source, core::Name(PORTAL_REPLY_CHANNEL));
+	REQUIRE(producer.Generation != 0);
+	REQUIRE(replies.Status == world::PresentationStatus::Ok);
+	PortalShadowPull pull;
+	pull.ParentEye = {21, "Door", 23, 29};
+	pull.TargetProducer = {producer.World, producer.Channel, producer.Session, producer.Generation};
+	pull.TargetEye = {11, "Door", 13, 17};
+	std::vector<std::byte> wire;
+	std::string error;
+	REQUIRE(EncodePortalShadowPull(pull, wire, error));
+	const auto send = [&] {
+		return worlds.Universe.SendPresentation(worlds.Source, replies.Address, producer, 1, wire);
+	};
+	REQUIRE(send() == world::PresentationStatus::Ok);
+	CHECK(host.Pump(0, 0, START).Sent == 1);
+	const auto first = worlds.Universe.TakePresentation(replies.Address);
+	REQUIRE(first.size() == 1);
+	PortalShadowPacket packet;
+	REQUIRE(DecodePortalShadowPacket(first.front().Payload, packet, error));
+	CHECK(packet.Status == PortalImageStatus::Unavailable);
+	std::vector<world::PresentationAddress> receipts;
+	CHECK_FALSE(host.RenameReceipts(worlds.Source, receipts));
+	CHECK_FALSE(host.RenameReceipts(worlds.Destination, receipts));
+	receipts.clear();
+	REQUIRE(host.RenameReceipts(unrelated, receipts));
+	REQUIRE(worlds.Universe.Rename(unrelated, core::Name("renamed"), receipts) == world::WorldStatus::Ok);
+	host.RemoveWorld(unrelated, core::Name("unrelated"));
+	REQUIRE(send() == world::PresentationStatus::Ok);
+	CHECK(host.Pump(0, 0, START + std::chrono::milliseconds(1)).Sent == 1);
+	const auto retried = worlds.Universe.TakePresentation(replies.Address);
+	REQUIRE(retried.size() == 1);
+	CHECK(retried.front().Payload == first.front().Payload);
+}
+
+TEST_CASE("renaming an unrelated world preserves a backpressured shadow refusal", "[render][portal-host]") {
+	Worlds worlds;
+	world::PresentationLimits limits;
+	limits.MessagesPerEndpoint = 1;
+	REQUIRE(worlds.Universe.ConfigurePresentation(124, limits));
+	const auto unrelated = worlds.Universe.Create({.Name = core::Name("unrelated")});
+	Renderer renderer;
+	PortalImageHost host(worlds.Universe, renderer);
+	const auto producer = host.Serve(worlds.Destination);
+	const auto replies = worlds.Universe.OpenPresentation(worlds.Source, core::Name(PORTAL_REPLY_CHANNEL));
+	REQUIRE(producer.Generation != 0);
+	REQUIRE(replies.Status == world::PresentationStatus::Ok);
+	PortalShadowPull pull;
+	pull.ParentEye = {21, "Door", 23, 29};
+	pull.TargetProducer = {producer.World, producer.Channel, producer.Session, producer.Generation};
+	pull.TargetEye = {11, "Door", 13, 17};
+	std::vector<std::byte> wire;
+	std::string error;
+	REQUIRE(EncodePortalShadowPull(pull, wire, error));
+	const std::array junk{std::byte{0}};
+	REQUIRE(
+		worlds.Universe.SendPresentation(worlds.Destination, producer, replies.Address, 999, junk) ==
+		world::PresentationStatus::Ok
+	);
+	REQUIRE(
+		worlds.Universe.SendPresentation(worlds.Source, replies.Address, producer, 1, wire) ==
+		world::PresentationStatus::Ok
+	);
+	CHECK(host.Pump(0, 0, START).Sent == 0);
+	REQUIRE(worlds.Universe.TakePresentation(replies.Address).size() == 1);
+	CHECK(worlds.Universe.PresentationQueueUsage().Messages == 0);
+
+	std::vector<world::PresentationAddress> receipts;
+	CHECK_FALSE(host.RenameReceipts(worlds.Source, receipts));
+	CHECK_FALSE(host.RenameReceipts(worlds.Destination, receipts));
+	receipts.clear();
+	REQUIRE(host.RenameReceipts(unrelated, receipts));
+	REQUIRE(worlds.Universe.Rename(unrelated, core::Name("renamed"), receipts) == world::WorldStatus::Ok);
+	host.RemoveWorld(unrelated, core::Name("unrelated"));
+	CHECK(host.Pump(0, 0, START + std::chrono::milliseconds(1)).Sent == 1);
+	const auto delivered = worlds.Universe.TakePresentation(replies.Address);
+	REQUIRE(delivered.size() == 1);
+	PortalShadowPacket packet;
+	REQUIRE(DecodePortalShadowPacket(delivered.front().Payload, packet, error));
+	CHECK(packet.Status == PortalImageStatus::Unavailable);
+	CHECK(packet.Pull == pull);
+	REQUIRE(
+		worlds.Universe.SendPresentation(worlds.Source, replies.Address, producer, 1, wire) ==
+		world::PresentationStatus::Ok
+	);
+	CHECK(host.Pump(0, 0, START + std::chrono::milliseconds(2)).Sent == 1);
+	const auto repeated = worlds.Universe.TakePresentation(replies.Address);
+	REQUIRE(repeated.size() == 1);
+	CHECK(repeated.front().Payload == delivered.front().Payload);
 }
 
 TEST_CASE(
@@ -343,14 +695,15 @@ TEST_CASE(
 #include "PortalRendererTerminalTrace.hpp"
 #include "PortalTerminalTrace.hpp"
 
-#include <engine/render/WorldPresentation.hpp>
-#include <engine/scene/Characters.hpp>
+#include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/Sunlight.hpp>
-#include <engine/scene/Visibility.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/cameras/Visibility.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/environment/Sunlight.hpp>
 
 TEST_CASE(
 	"portal host delivers distinct resident images and retires hidden viewports",
@@ -410,10 +763,10 @@ TEST_CASE(
 	CHECK(acceptedCapture->Binding.Expected.RequestId != 0);
 	CHECK(acceptedCapture->Binding.Expected.RequestId != captured->Binding.Expected.RequestId);
 	CHECK(captured->Camera.Position[0] == 0);
-	CHECK(fixture.Render.PortalImageUsage().Images == 2);
-	CHECK(fixture.Render.PortalImageUsage().UploadedBytes == 0);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 2);
+	CHECK(render::PortalImageUsage(fixture.Render).UploadedBytes == 0);
 	host.RemoveViewport(0);
-	CHECK(fixture.Render.PortalImageUsage().Images == 1);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 1);
 	CHECK_FALSE(host.Capture(0, core::Name("Door")));
 	REQUIRE(host.Capture(2, core::Name("Door")));
 	CHECK(host.Image(2, core::Name("Door")) == secondImage);
@@ -423,7 +776,7 @@ TEST_CASE(
 	CHECK(host.Image(2, core::Name("Door")) == 0);
 	CHECK_FALSE(host.Capture(2, core::Name("Door")));
 	(void)host.Submit(worlds.Source, 2, {}, {}, expired);
-	CHECK(fixture.Render.PortalImageUsage().Images == 0);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
 	View eye;
 	SceneTarget target{65, 65};
 	eye.Target = &target;
@@ -438,7 +791,7 @@ TEST_CASE(
 	CHECK(eye.EyeImageKey.IsValid());
 	CHECK(eye.EyeImage == 0);
 	CHECK(host.Image(eye.Slot, eye.EyeImageKey) == 0);
-	CHECK(fixture.Render.PortalImageUsage().Images == 0);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
 	OverlayImage overlay;
 	(void)fixture.Render.Render(std::span(&eye, 1), overlay, nullptr, false);
 	const auto missing = render::test::CaptureResource(
@@ -454,7 +807,9 @@ TEST_CASE(
 	host.Clear();
 }
 
-TEST_CASE("resident portal images stay bounded through world replacement", "[render][gpu][portal-host][.]") {
+TEST_CASE(
+	"resident portal images stay bounded through world replacement", "[slow][render][gpu][portal-host][.]"
+) {
 	const bool reuseName = GENERATE(false, true);
 	const bool retireSourceFirst = GENERATE(false, true);
 	CAPTURE(reuseName, retireSourceFirst);
@@ -524,13 +879,13 @@ TEST_CASE("resident portal images stay bounded through world replacement", "[ren
 		const auto red = std::to_integer<uint8_t>(image.Bytes[centre + (bgra ? 2 : 0)]);
 		const auto blue = std::to_integer<uint8_t>(image.Bytes[centre + (bgra ? 0 : 2)]);
 		CHECK((generation % 2 ? blue > red : red > blue));
-		CHECK(fixture.Render.PortalImageUsage().Images == 1);
-		CHECK(fixture.Render.PortalImageUsage().UploadedBytes == 0);
+		CHECK(render::PortalImageUsage(fixture.Render).Images == 1);
+		CHECK(render::PortalImageUsage(fixture.Render).UploadedBytes == 0);
 		host.RemoveWorld(retireSourceFirst ? worlds.Source : worlds.Destination);
 		CHECK(host.Image(eye.Slot, eye.EyeImageKey) == 0);
-		CHECK(fixture.Render.PortalImageUsage().Images == 0);
-		CHECK(fixture.Render.PortalImageUsage().TextureBytes == 0);
-		CHECK_FALSE(fixture.Render.DropPortalImage(previousImage));
+		CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
+		CHECK(render::PortalImageUsage(fixture.Render).TextureBytes == 0);
+		CHECK_FALSE(render::DropPortalImage(fixture.Render, previousImage));
 		if (retireSourceFirst) {
 			host.RemoveWorld(worlds.Destination);
 			REQUIRE(worlds.Universe.Destroy(worlds.Source) == world::WorldStatus::Ok);
@@ -557,9 +912,13 @@ TEST_CASE(
 	Worlds worlds;
 	scene::RegisterSceneClasses();
 	size_t sourcePresentations = 0, destinationPresentations = 0;
-	worlds.Universe.Enter(worlds.Source, [&](ecs::Store &, ecs::Scheduler &systems) {
-		systems.Add("count-near-presentation", ecs::Phase::PreRender, [&](ecs::Store &) {
+	ecs::Entity sourceCamera, destinationCamera;
+	worlds.Universe.Enter(worlds.Source, [&](ecs::Store &store, ecs::Scheduler &systems) {
+		sourceCamera = store.CreateInstance(scene::CameraClass(), "SourceEye");
+		store.SetResource(scene::ActiveCamera{sourceCamera});
+		systems.Add("count-near-presentation", ecs::Phase::PreRender, [&](ecs::Store &world) {
 			++sourcePresentations;
+			world.GetMutable<scene::Transform>(sourceCamera)->Frame.Position.Y = 8 - 4 * world.Time().Alpha;
 		});
 	});
 	worlds.Universe.Enter(worlds.Destination, [&](ecs::Store &store, ecs::Scheduler &systems) {
@@ -572,9 +931,13 @@ TEST_CASE(
 		store.GetMutable<scene::Visual>(part)->Tint = {1, 0, 0};
 		store.SetResource(scene::Sun{{0, 0, 1}, {.5f, .5f, .5f}});
 		store.SetResource(DrawList{});
+		destinationCamera = store.CreateInstance(scene::CameraClass(), "DestinationEye");
+		store.SetResource(scene::ActiveCamera{destinationCamera});
 		store.SetAdoptOnly(true);
 		systems.Add("collect-speculative-rows", ecs::Phase::PreRender, [&](ecs::Store &world) {
 			++destinationPresentations;
+			world.GetMutable<scene::Transform>(destinationCamera)->Frame.Position.Y =
+				8 - 4 * world.Time().Alpha;
 			(void)scene::SyncRendered(world);
 			CollectInstances(world);
 		});
@@ -583,7 +946,7 @@ TEST_CASE(
 		const auto *draw = store.Resource<DrawList>();
 		CHECK((draw == nullptr || draw->Instances.empty()));
 	});
-	REQUIRE(worlds.Universe.Present(worlds.Source, 0, 0) == world::WorldStatus::Ok);
+	REQUIRE(worlds.Universe.Present(worlds.Source, .0625f, .25f) == world::WorldStatus::Ok);
 	REQUIRE(sourcePresentations == 1);
 
 	render::test::FixtureDevice fixture;
@@ -602,9 +965,21 @@ TEST_CASE(
 			START
 		) == 1
 	);
-	REQUIRE(host.Pump(0, 0, START, worlds.Source).Rendered == 1);
+	// The speculative destination still needs its first real PreRender. The
+	// already collected source must keep its falling eye and interpolation clock.
+	REQUIRE(host.Pump(0, 1, START, worlds.Source).Rendered == 1);
 	CHECK(sourcePresentations == 1);
 	CHECK(destinationPresentations == 1);
+	worlds.Universe.Enter(worlds.Source, [&](ecs::Store &store) {
+		CHECK(store.Time().Alpha == .25f);
+		CHECK(store.Time().FrameDelta == .0625f);
+		CHECK(store.Get<scene::Transform>(sourceCamera)->Frame.Position.Y == 7);
+	});
+	worlds.Universe.Enter(worlds.Destination, [&](ecs::Store &store) {
+		CHECK(store.Time().Alpha == 1);
+		CHECK(store.Time().FrameDelta == 0);
+		CHECK(store.Get<scene::Transform>(destinationCamera)->Frame.Position.Y == 4);
+	});
 	worlds.Universe.Enter(worlds.Destination, [](ecs::Store &store) {
 		const auto *draw = store.Resource<DrawList>();
 		REQUIRE(draw != nullptr);
@@ -624,7 +999,7 @@ TEST_CASE(
 	const auto red = std::to_integer<uint8_t>(image.Bytes[centre + (bgra ? 2 : 0)]);
 	const auto blue = std::to_integer<uint8_t>(image.Bytes[centre + (bgra ? 0 : 2)]);
 	CHECK(red > blue);
-	REQUIRE(worlds.Universe.Present(worlds.Destination, 0, 0) == world::WorldStatus::Ok);
+	REQUIRE(worlds.Universe.Present(worlds.Destination, .125f, .375f) == world::WorldStatus::Ok);
 	REQUIRE(destinationPresentations == 2);
 	eye.CameraFrame.Position.X = .1f;
 	const auto next = START + std::chrono::milliseconds(1);
@@ -637,16 +1012,27 @@ TEST_CASE(
 			next
 		) == 1
 	);
-	REQUIRE(host.Pump(0, 0, next, worlds.Source, worlds.Destination).Rendered == 1);
+	REQUIRE(host.Pump(0, 1, next, worlds.Source, worlds.Destination).Rendered == 1);
 	CHECK(sourcePresentations == 1);
 	CHECK(destinationPresentations == 2);
+	worlds.Universe.Enter(worlds.Source, [&](ecs::Store &store) {
+		CHECK(store.Time().Alpha == .25f);
+		CHECK(store.Time().FrameDelta == .0625f);
+		CHECK(store.Get<scene::Transform>(sourceCamera)->Frame.Position.Y == 7);
+	});
+	worlds.Universe.Enter(worlds.Destination, [&](ecs::Store &store) {
+		CHECK(store.Time().Alpha == .375f);
+		CHECK(store.Time().FrameDelta == .125f);
+		CHECK(store.Get<scene::Transform>(destinationCamera)->Frame.Position.Y == 6.5f);
+	});
 }
 
 #include <engine/core/Paths.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/parallel/Process.hpp>
 #include <engine/parallel/ProcessChannel.hpp>
-#include <engine/scene/SurfaceCameras.hpp>
+#include <engine/render/portal/PortalImageQueue.hpp>
+#include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/world/HostLink.hpp>
 
 namespace {
@@ -789,10 +1175,16 @@ TEST_CASE(
 		std::move(pair.Remote)
 	));
 	world::HostLink link(std::move(pair.Local));
-	const auto readyDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+	const auto readyDeadline = std::chrono::steady_clock::now() + HOST_PROCESS_STARTUP_TIMEOUT;
 	bool ready = false;
 	while ((!ready || universe.LookupPresentation(destination, PORTAL_REQUEST_CHANNEL).World.empty()) &&
 		   std::chrono::steady_clock::now() < readyDeadline) {
+		const auto status = child.Poll();
+		if (!status.Alive())
+			FAIL(
+				"portal producer exited during startup: reason="
+				<< parallel::Describe(status.Reason) << " code=" << status.Code << " signal=" << status.Signal
+			);
 		std::vector<world::HostFrame> frames;
 		link.Receive(frames);
 		for (const auto &frame : frames) {
@@ -920,26 +1312,16 @@ TEST_CASE(
 		OverlayImage overlay;
 		const auto rendered = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
 		if (!wholeEye) REQUIRE(rendered.SurfaceInstances > 0);
-		const auto displayed = render::test::CaptureResource(
-			fixture.Render,
-			core::Name(wholeEye ? "composed-image" : "tonemapped"),
-			0,
-			65,
-			65,
-			render::test::ImageFormat::Rgba8Unorm
+		const auto displayed = render::test::CapturePresentationResource(
+			fixture.Render, core::Name(wholeEye ? "composed-image" : "tonemapped"), 0, 65, 65
 		);
 		CAPTURE(iteration);
 		CAPTURE(wholeEye, view.Pipeline.Text(), view.EyeImage);
 		const double radiance = .5;
 		const double mapped = radiance * (2.51 * radiance + .03) / (radiance * (2.43 * radiance + .59) + .14);
 		const double gamma = std::pow(mapped, 1 / 2.2);
-		const auto format = static_cast<SDL_GPUTextureFormat>(fixture.Render.Backend().ColourFormat);
-		const bool bgra = wholeEye && (format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM ||
-									   format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB);
-		const bool srgb = !wholeEye || format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB ||
-						  format == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
-		const int expected = int(std::lround((srgb ? 1.055 * std::pow(gamma, 1 / 2.4) - .055 : gamma) * 255));
-		const size_t red = bgra ? 2 : 0, blue = bgra ? 0 : 2;
+		const int expected = render::test::PresentationColourCode(fixture.Render, gamma);
+		const size_t red = 0, blue = 2;
 		const auto samples = wholeEye ? std::array<size_t, 3>{0, 32, 64} : std::array<size_t, 3>{31, 32, 33};
 		for (const size_t y : samples) {
 			for (const size_t x : samples) {
@@ -954,7 +1336,7 @@ TEST_CASE(
 				CHECK(std::to_integer<uint8_t>(displayed.Bytes[pixel + blue]) <= 2);
 			}
 		}
-		CHECK(fixture.Render.PortalImageUsage().Uploads == (iteration == 2 ? 4 : 2));
+		CHECK(render::PortalImageUsage(fixture.Render).Uploads == (iteration == 2 ? 4 : 2));
 	}
 	world::HostFrame stop;
 	stop.Signal = world::HostSignal::Stop;
@@ -986,7 +1368,7 @@ TEST_CASE(
 	CHECK(ended.Reason == parallel::ExitReason::Exited);
 	CHECK(ended.Code == 0);
 	host.Clear();
-	CHECK(fixture.Render.PortalImageUsage().Images == 0);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
 }
 
 TEST_CASE("standalone portal producer releases and reopens its endpoint", "[render][portal-host]") {
@@ -1131,8 +1513,8 @@ TEST_CASE("remote eyes exclude only their selected player body", "[render][gpu][
 		CAPTURE(centre, other);
 		CHECK((selected == 91 ? centre[0] > centre[2] : centre[2] > centre[0]));
 		CHECK((selected == 92 ? other[0] > other[1] : other[1] > other[0]));
-		CHECK(fixture.Render.PortalImageUsage().Images == 1);
-		CHECK(fixture.Render.PortalImageUsage().UploadedBytes == 0);
+		CHECK(render::PortalImageUsage(fixture.Render).Images == 1);
+		CHECK(render::PortalImageUsage(fixture.Render).UploadedBytes == 0);
 	}
 }
 
@@ -1327,8 +1709,8 @@ TEST_CASE(
 		const int blue = std::to_integer<int>(pixel[0]), red = std::to_integer<int>(pixel[2]);
 		CAPTURE(red, blue);
 		CHECK((phase == 1 || phase == 3 ? blue > red : red > blue));
-		CHECK(fixture.Render.PortalImageUsage().Images == 1);
-		CHECK(fixture.Render.PortalImageUsage().UploadedBytes == 0);
+		CHECK(render::PortalImageUsage(fixture.Render).Images == 1);
+		CHECK(render::PortalImageUsage(fixture.Render).UploadedBytes == 0);
 		render::test::WriteImagePreview(
 			core::Paths::Base() / ("eye-crossing-" + std::to_string(phase) + ".ppm"), image.View()
 		);
@@ -1363,17 +1745,17 @@ TEST_CASE(
 	REQUIRE(host.HasPendingUploads());
 	CHECK_FALSE(host.Capture(2, core::Name("Door")));
 	if (cancelDuringUpload) {
-		REQUIRE(fixture.Render.PortalImageUsage().Images > 0);
+		REQUIRE(render::PortalImageUsage(fixture.Render).Images > 0);
 		host.RemoveViewport(2);
 		CHECK_FALSE(host.HasPendingUploads());
 		CHECK(host.Image(2, core::Name("Door")) == 0);
 		CHECK_FALSE(host.Capture(2, core::Name("Door")));
-		CHECK(fixture.Render.PortalImageUsage().Images == 0);
+		CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
 		host.RemoveViewport(2);
 		host.Clear();
 		host.Clear();
 		CHECK_FALSE(host.HasPendingUploads());
-		CHECK(fixture.Render.PortalImageUsage().Images == 0);
+		CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
 		return;
 	}
 	SceneTarget target{8, 8};
@@ -1385,7 +1767,7 @@ TEST_CASE(
 	REQUIRE(
 		fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("surface-capture"))
 	);
-	CHECK(fixture.Render.PortalImageUsage().PendingCpuBytes == 0);
+	CHECK(render::PortalImageUsage(fixture.Render).PendingCpuBytes == 0);
 	(void)host.Pump(0, 0, START);
 	CHECK_FALSE(host.HasPendingUploads());
 	const auto capture = host.Capture(2, core::Name("Door"));
@@ -1399,10 +1781,10 @@ TEST_CASE(
 	const auto composed = host.ComposeBodyImage(core::Name("Door"), view);
 	REQUIRE(composed != 0);
 	CHECK(host.Image(2, core::Name("Door")) == capture->Image);
-	CHECK(fixture.Render.PortalImageUsage().Images == 4);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 4);
 	const auto replaced = host.ComposeBodyImage(core::Name("Door"), view);
 	REQUIRE(replaced != 0);
-	CHECK_FALSE(fixture.Render.DropPortalImage(composed));
+	CHECK_FALSE(render::DropPortalImage(fixture.Render, composed));
 #if ENGINE_ASSERTS_ENABLED
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, composed) == 1);
 	CHECK_FALSE(terminals.Released(composed));
@@ -1421,12 +1803,12 @@ TEST_CASE(
 		0
 	);
 #endif
-	CHECK(fixture.Render.PortalImageUsage().Images == 4);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 4);
 	// Repeated demand refreshes the eye while the accepted body image stays owned.
 	REQUIRE(host.Submit(worlds.Source, 2, std::span(&demand, 1), std::span(&route, 1), START) == 1);
 	CHECK(host.Submit(worlds.Source, 2, std::span(&demand, 1), std::span(&route, 1), START) == 0);
 	CHECK(host.Image(2, core::Name("Door")) == capture->Image);
-	CHECK(fixture.Render.PortalImageUsage().Images == 4);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 4);
 #if ENGINE_ASSERTS_ENABLED
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, replaced) == 0);
 	CHECK(
@@ -1436,7 +1818,7 @@ TEST_CASE(
 #endif
 	view.WorldName = core::Name("wrong-body-owner");
 	CHECK(host.ComposeBodyImage(core::Name("Door"), view) == replaced);
-	CHECK(fixture.Render.PortalImageUsage().Images == 4);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 4);
 	const int retirement = GENERATE(0, 1, 2, 3, 4, 5);
 	CAPTURE(retirement);
 	switch (retirement) {
@@ -1460,10 +1842,10 @@ TEST_CASE(
 		(void)host.Pump(0, 0, START);
 		break;
 	}
-	CHECK_FALSE(fixture.Render.DropPortalImage(replaced));
+	CHECK_FALSE(render::DropPortalImage(fixture.Render, replaced));
 	CHECK_FALSE(host.Capture(2, core::Name("Door")));
 	CHECK_FALSE(host.HasPendingUploads());
-	CHECK(fixture.Render.PortalImageUsage().Images == 0);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
 #if ENGINE_ASSERTS_ENABLED
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, replaced) == 1);
 	CHECK(terminals.Released(replaced));
@@ -1548,6 +1930,211 @@ namespace {
 }
 
 TEST_CASE(
+	"renaming an idle route preserves a different retained composition", "[render][gpu][portal-host][.]"
+) {
+	LayeredOwnerFixture fixture;
+	fixture.Demand.Request.RecursionDepth = 1;
+	const auto idle = fixture.WorldState.Universe.Create({.Name = core::Name("idle route")});
+	REQUIRE(fixture.Submit() == 1);
+	(void)fixture.Host->Pump(0, 0, START);
+	(void)fixture.Complete();
+	auto idleDemand = fixture.Demand;
+	idleDemand.DestinationWorld = core::Name("idle route");
+	idleDemand.Request.Key.PortalKey = "Other";
+	idleDemand.Binding.Portal = core::Name("Other");
+	const std::array demands{fixture.Demand, idleDemand};
+	const std::array routes{fixture.Route, PortalImageDestination{core::Name("idle route"), idle}};
+	REQUIRE(fixture.Host->Submit(fixture.WorldState.Source, 2, demands, routes, START) >= 1);
+	const auto idleEndpoint = fixture.WorldState.Universe.LookupPresentation(idle, PORTAL_REQUEST_CHANNEL);
+	const auto requests = fixture.WorldState.Universe.TakePresentation(idleEndpoint);
+	REQUIRE(requests.size() == 1);
+	PortalImageRequest request;
+	std::string error;
+	REQUIRE(DecodePortalImageRequest(requests.front().Payload, request, error));
+	PortalImageReply failure;
+	failure.Key = request.Key;
+	failure.Scope = request.Scope;
+	failure.Status = PortalImageStatus::Unavailable;
+	failure.Diagnostic = "idle destination";
+	std::vector<std::byte> wire;
+	REQUIRE(EncodePortalImageReply(failure, wire, error));
+	REQUIRE(
+		fixture.WorldState.Universe.SendPresentation(
+			idle, idleEndpoint, requests.front().From, requests.front().Correlation, wire
+		) == world::PresentationStatus::Ok
+	);
+	(void)fixture.Host->Pump(0, 0, START);
+	(void)fixture.Host->Pump(0, 0, START);
+	const auto capture = fixture.Complete();
+	const auto composed = fixture.Compose();
+	REQUIRE(composed != 0);
+	uint64_t ticket = 0;
+	REQUIRE(
+		fixture.Host->QueueBodyPreparation(core::Name("Door"), 2, START, ticket) ==
+		PortalTreeCompositionStatus::Pending
+	);
+	INFO(
+		"pending=" << fixture.Host->InboxUsage().PendingCount
+				   << " queue=" << fixture.WorldState.Universe.PresentationQueueUsage().Messages
+	);
+	std::vector<world::PresentationAddress> receipts;
+	CHECK_FALSE(fixture.Host->RenameReceipts(fixture.WorldState.Source, receipts));
+	receipts.clear();
+	CHECK_FALSE(fixture.Host->RenameReceipts(fixture.WorldState.Destination, receipts));
+	receipts.clear();
+	REQUIRE(fixture.Host->RenameReceipts(idle, receipts));
+	REQUIRE(
+		fixture.WorldState.Universe.Rename(idle, core::Name("renamed idle"), receipts) ==
+		world::WorldStatus::Ok
+	);
+	fixture.Host->RemoveWorld(idle, core::Name("idle route"));
+	CHECK(fixture.Host->Image(2, core::Name("Door")) == capture.Image);
+	CHECK(
+		fixture.Host->PollBodyPreparationTicket(ticket, START).Status == PortalTreeCompositionStatus::Complete
+	);
+	View body;
+	body.World = fixture.WorldState.Source.Index;
+	body.WorldName = core::Name("near");
+	body.Slot = 2;
+	body.Target = &fixture.Target;
+	uint64_t preparation = 0;
+	REQUIRE(
+		fixture.Host->BeginQueuedBodyPreparation(ticket, body, START, preparation) ==
+		PortalTreeCompositionStatus::Pending
+	);
+	CHECK(preparation != 0);
+	fixture.Host->CancelBodyPreparation(preparation);
+	View invalidBody;
+	invalidBody.Slot = 2;
+	CHECK(fixture.Host->ComposeBodyImage(core::Name("Door"), invalidBody) == composed);
+}
+
+TEST_CASE(
+	"renaming an unrelated world preserves a retained portal composition", "[render][gpu][portal-host][.]"
+) {
+	LayeredOwnerFixture fixture;
+	fixture.Demand.Request.RecursionDepth = 1;
+	const auto unrelated = fixture.WorldState.Universe.Create({.Name = core::Name("unrelated")});
+	const auto producerUnrelated =
+		fixture.WorldState.Universe.Create({.Name = core::Name("producer-unrelated")});
+	const auto foreign = fixture.WorldState.Universe.Create({.Name = core::Name("foreign")});
+	const std::array foreignOwners{WorldContentOwner{core::Name("foreign"), core::Name("foreign-owner")}};
+	fixture.Host->SetContentOwner(fixture.WorldState.Destination, core::Name("far replica"), foreignOwners);
+	REQUIRE(fixture.Submit() == 1);
+	const auto progress = fixture.Host->Pump(0, 0, START);
+	INFO(
+		"requests=" << progress.Requests << " rendered=" << progress.Rendered << " sent=" << progress.Sent
+					<< " refused=" << progress.Refused
+	);
+	REQUIRE(progress.Rendered == 1);
+	std::vector<world::PresentationAddress> producerReceipts;
+	CHECK_FALSE(fixture.Host->RenameReceipts(fixture.WorldState.Source, producerReceipts));
+	producerReceipts.clear();
+	CHECK_FALSE(fixture.Host->RenameReceipts(fixture.WorldState.Destination, producerReceipts));
+	producerReceipts.clear();
+	CHECK_FALSE(fixture.Host->RenameReceipts(foreign, producerReceipts));
+	producerReceipts.clear();
+	// A recursive request in flight has undiscovered descendants, so it holds every rename.
+	CHECK_FALSE(fixture.Host->RenameReceipts(producerUnrelated, producerReceipts));
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+	while (!fixture.Host->HasPendingUploads() && std::chrono::steady_clock::now() < deadline) {
+		(void)fixture.Host->Pump(0, 0, START);
+	}
+	const auto capture = fixture.Complete();
+	const uint64_t composed = fixture.Compose();
+	REQUIRE(composed != 0);
+	uint64_t ticket = 0;
+	REQUIRE(
+		fixture.Host->QueueBodyPreparation(core::Name("Door"), 2, START, ticket) ==
+		PortalTreeCompositionStatus::Pending
+	);
+	std::vector<world::PresentationAddress> receipts;
+	CHECK_FALSE(fixture.Host->RenameReceipts(fixture.WorldState.Source, receipts));
+	receipts.clear();
+	CHECK_FALSE(fixture.Host->RenameReceipts(fixture.WorldState.Destination, receipts));
+	receipts.clear();
+	REQUIRE(fixture.Host->RenameReceipts(unrelated, receipts));
+	REQUIRE(
+		fixture.WorldState.Universe.Rename(unrelated, core::Name("renamed"), receipts) ==
+		world::WorldStatus::Ok
+	);
+	fixture.Host->RemoveWorld(unrelated, core::Name("unrelated"));
+	producerReceipts.clear();
+	REQUIRE(fixture.Host->RenameReceipts(producerUnrelated, producerReceipts));
+	REQUIRE(
+		fixture.WorldState.Universe.Rename(
+			producerUnrelated, core::Name("producer-renamed"), producerReceipts
+		) == world::WorldStatus::Ok
+	);
+	fixture.Host->RemoveWorld(producerUnrelated, core::Name("producer-unrelated"));
+	CHECK(fixture.Host->Image(2, core::Name("Door")) == capture.Image);
+	CHECK(
+		fixture.Host->PollBodyPreparationTicket(ticket, START).Status == PortalTreeCompositionStatus::Complete
+	);
+	View body;
+	body.World = fixture.WorldState.Source.Index;
+	body.WorldName = core::Name("near");
+	body.Slot = 2;
+	body.Target = &fixture.Target;
+	const auto bodyForeign = fixture.WorldState.Universe.Create({.Name = core::Name("body-foreign")});
+	const std::array bodyOwners{WorldContentOwner{core::Name("body-foreign"), core::Name("body-owner")}};
+	body.ForeignContentOwners = bodyOwners;
+	uint64_t preparation = 0;
+	REQUIRE(
+		fixture.Host->BeginQueuedBodyPreparation(ticket, body, START, preparation) ==
+		PortalTreeCompositionStatus::Pending
+	);
+	const auto other = fixture.WorldState.Universe.Create({.Name = core::Name("other")});
+	receipts.clear();
+	CHECK_FALSE(fixture.Host->RenameReceipts(fixture.WorldState.Source, receipts));
+	receipts.clear();
+	CHECK_FALSE(fixture.Host->RenameReceipts(fixture.WorldState.Destination, receipts));
+	receipts.clear();
+	CHECK_FALSE(fixture.Host->RenameReceipts(bodyForeign, receipts));
+	receipts.clear();
+	REQUIRE(fixture.Host->RenameReceipts(other, receipts));
+	REQUIRE(
+		fixture.WorldState.Universe.Rename(other, core::Name("other renamed"), receipts) ==
+		world::WorldStatus::Ok
+	);
+	fixture.Host->RemoveWorld(other, core::Name("other"));
+	CHECK(
+		fixture.Host->PollBodyPreparation(preparation, START).Status != PortalTreeCompositionStatus::Invalid
+	);
+	fixture.Host->RemoveWorld(bodyForeign, core::Name("body-foreign"));
+	CHECK(
+		fixture.Host->PollBodyPreparation(preparation, START).Status == PortalTreeCompositionStatus::Invalid
+	);
+	fixture.Host->CancelBodyPreparation(preparation);
+}
+
+TEST_CASE(
+	"renaming an unrelated world preserves an in-flight leaf capture", "[render][gpu][portal-host][.]"
+) {
+	LayeredOwnerFixture fixture;
+	const auto unrelated = fixture.WorldState.Universe.Create({.Name = core::Name("leaf-unrelated")});
+	REQUIRE(fixture.Submit() == 1);
+	const auto progress = fixture.Host->Pump(0, 0, START);
+	REQUIRE(progress.Rendered == 1);
+	std::vector<world::PresentationAddress> receipts;
+	CHECK_FALSE(fixture.Host->RenameReceipts(fixture.WorldState.Source, receipts));
+	receipts.clear();
+	CHECK_FALSE(fixture.Host->RenameReceipts(fixture.WorldState.Destination, receipts));
+	receipts.clear();
+	REQUIRE(fixture.Host->RenameReceipts(unrelated, receipts));
+	REQUIRE(
+		fixture.WorldState.Universe.Rename(unrelated, core::Name("leaf-renamed"), receipts) ==
+		world::WorldStatus::Ok
+	);
+	fixture.Host->RemoveWorld(unrelated, core::Name("leaf-unrelated"));
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+	size_t sent = 0;
+	while (sent == 0 && std::chrono::steady_clock::now() < deadline)
+		sent += fixture.Host->Pump(0, 0, START).Sent;
+	CHECK(sent == 1);
+}
+
+TEST_CASE(
 	"portal host keeps its last composed image through same-owner immediate supersession",
 	"[render][gpu][portal-host][demand-supersession][.]"
 ) {
@@ -1568,14 +2155,14 @@ TEST_CASE(
 	fixture.Demand.Request.Position[0] = 2;
 	REQUIRE(fixture.Submit() == 1);
 	CHECK(fixture.Host->Image(2, core::Name("Door")) == initial.Image);
-	CHECK(fixture.Device.Render.PortalImageUsage().Images == 4);
+	CHECK(render::PortalImageUsage(fixture.Device.Render).Images == 4);
 #if ENGINE_ASSERTS_ENABLED
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, composed) == 0);
 #endif
 	const auto accepted = fixture.Complete();
 	CHECK(accepted.Camera.Position[0] == 2);
 	CHECK(fixture.Host->Image(2, core::Name("Door")) == accepted.Image);
-	CHECK(fixture.Device.Render.PortalImageUsage().Images == 4);
+	CHECK(render::PortalImageUsage(fixture.Device.Render).Images == 4);
 #if ENGINE_ASSERTS_ENABLED
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, composed) == 0);
 	CHECK(
@@ -1584,7 +2171,7 @@ TEST_CASE(
 	);
 #endif
 	fixture.Host->RemoveViewport(2);
-	CHECK(fixture.Device.Render.PortalImageUsage().Images == 0);
+	CHECK(render::PortalImageUsage(fixture.Device.Render).Images == 0);
 #if ENGINE_ASSERTS_ENABLED
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, composed) == 1);
 	CHECK(
@@ -1625,7 +2212,7 @@ TEST_CASE(
 	}
 	fixture.Host->RemoveViewport(2);
 	CHECK(fixture.Host->Image(2, core::Name("Door")) == 0);
-	CHECK(fixture.Device.Render.PortalImageUsage().Images == 0);
+	CHECK(render::PortalImageUsage(fixture.Device.Render).Images == 0);
 }
 
 TEST_CASE(
@@ -1647,7 +2234,7 @@ TEST_CASE(
 	for (unsigned attempt = 0; attempt < 1000 && !fixture.Host->HasPendingUploads(); ++attempt)
 		(void)fixture.Host->Pump(0, 0, START);
 	REQUIRE(fixture.Host->HasPendingUploads());
-	CHECK(fixture.Device.Render.PortalImageUsage().Images == 7);
+	CHECK(render::PortalImageUsage(fixture.Device.Render).Images == 7);
 #if ENGINE_ASSERTS_ENABLED
 	const size_t before = rendererTerminals.Calls.size();
 #endif
@@ -1657,7 +2244,7 @@ TEST_CASE(
 	REQUIRE(fixture.Submit() == 1);
 	CHECK_FALSE(fixture.Host->HasPendingUploads());
 	CHECK(fixture.Host->Image(2, core::Name("Door")) == initial.Image);
-	CHECK(fixture.Device.Render.PortalImageUsage().Images == 4);
+	CHECK(render::PortalImageUsage(fixture.Device.Render).Images == 4);
 #if ENGINE_ASSERTS_ENABLED
 	std::vector<uint64_t> staged;
 	for (const auto &call : std::span(rendererTerminals.Calls).subspan(before))
@@ -1674,9 +2261,9 @@ TEST_CASE(
 #endif
 	const auto accepted = fixture.Complete();
 	CHECK(accepted.Camera.Position[0] == 2);
-	CHECK(fixture.Device.Render.PortalImageUsage().Images == 4);
+	CHECK(render::PortalImageUsage(fixture.Device.Render).Images == 4);
 	fixture.Host->RemoveViewport(2);
-	CHECK(fixture.Device.Render.PortalImageUsage().Images == 0);
+	CHECK(render::PortalImageUsage(fixture.Device.Render).Images == 0);
 #if ENGINE_ASSERTS_ENABLED
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, composed) == 1);
 	CHECK(
@@ -1716,7 +2303,7 @@ TEST_CASE(
 	REQUIRE(fixture.Submit() == 1);
 	CHECK(fixture.Host->Image(2, core::Name("Door")) == 0);
 	CHECK_FALSE(fixture.Host->Capture(2, core::Name("Door")));
-	CHECK(fixture.Device.Render.PortalImageUsage().Images == 0);
+	CHECK(render::PortalImageUsage(fixture.Device.Render).Images == 0);
 #if ENGINE_ASSERTS_ENABLED
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, initial.Image) == 1);
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, composed) == 1);
@@ -1730,7 +2317,7 @@ TEST_CASE(
 	CHECK(accepted.Camera.Position[0] == 2);
 	CHECK(fixture.Host->Image(2, core::Name("Door")) == accepted.Image);
 	fixture.Host->RemoveViewport(2);
-	CHECK(fixture.Device.Render.PortalImageUsage().Images == 0);
+	CHECK(render::PortalImageUsage(fixture.Device.Render).Images == 0);
 #if ENGINE_ASSERTS_ENABLED
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, initial.Image) == 1);
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, composed) == 1);
@@ -1761,7 +2348,7 @@ TEST_CASE(
 	CHECK_FALSE(fixture.Host->HasPendingUploads());
 	CHECK(fixture.Host->InboxUsage().PendingCount == 0);
 	CHECK(fixture.Host->Image(2, core::Name("Door")) == initial.Image);
-	CHECK(fixture.Device.Render.PortalImageUsage().Images == 4);
+	CHECK(render::PortalImageUsage(fixture.Device.Render).Images == 4);
 #if ENGINE_ASSERTS_ENABLED
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, composed) == 0);
 	CHECK(
@@ -1770,7 +2357,7 @@ TEST_CASE(
 	);
 #endif
 	fixture.Host->RemoveViewport(2);
-	CHECK(fixture.Device.Render.PortalImageUsage().Images == 0);
+	CHECK(render::PortalImageUsage(fixture.Device.Render).Images == 0);
 #if ENGINE_ASSERTS_ENABLED
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, composed) == 1);
 	CHECK(
@@ -1830,7 +2417,7 @@ TEST_CASE(
 	body.Target = &target;
 	const uint64_t composed = host.ComposeBodyImage(core::Name("Door"), body);
 	REQUIRE(composed != 0);
-	CHECK(fixture.Render.PortalImageUsage().Images == 4);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 4);
 
 	demand.Request.Key.CameraRevision = 2;
 	demand.Request.Position[0] = 1;
@@ -1844,7 +2431,7 @@ TEST_CASE(
 		CHECK(host.Submit(worlds.Source, 2, std::span(&demand, 1), std::span(&route, 1), START) == 0);
 	}
 	CHECK(host.Image(2, core::Name("Door")) == initial.Image);
-	CHECK(fixture.Render.PortalImageUsage().Images == 4);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 4);
 #if ENGINE_ASSERTS_ENABLED
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, composed) == 0);
 	CHECK(
@@ -1856,7 +2443,7 @@ TEST_CASE(
 	CHECK(acceptedA.Camera.Position[0] == 1);
 	CHECK_FALSE(host.HasPendingUploads());
 	CHECK(host.Image(2, core::Name("Door")) == acceptedA.Image);
-	CHECK(fixture.Render.PortalImageUsage().Images == 4);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 4);
 	if (!revert) {
 		const auto acceptedB = complete();
 		CHECK(acceptedB.Camera.Position[0] == 2);
@@ -1864,7 +2451,7 @@ TEST_CASE(
 	} else {
 		CHECK(worlds.Universe.PresentationQueueUsage().Messages == 0);
 	}
-	CHECK(fixture.Render.PortalImageUsage().Images == 4);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 4);
 #if ENGINE_ASSERTS_ENABLED
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, composed) == 0);
 	CHECK(
@@ -1873,7 +2460,7 @@ TEST_CASE(
 	);
 #endif
 	host.RemoveViewport(2);
-	CHECK(fixture.Render.PortalImageUsage().Images == 0);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
 #if ENGINE_ASSERTS_ENABLED
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, composed) == 1);
 	CHECK(

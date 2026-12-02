@@ -1,17 +1,18 @@
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/physics/BodyMotion.hpp>
 #include <engine/physics/Pipeline.hpp>
-#include <engine/scene/Accessories.hpp>
-#include <engine/scene/Animation.hpp>
 #include <engine/scene/Attachments.hpp>
-#include <engine/scene/Characters.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/Controls.hpp>
-#include <engine/scene/PortalTransfer.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/Skinning.hpp>
+#include <engine/scene/characters/Accessories.hpp>
+#include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/portals/PortalTransfer.hpp>
 #include <engine/script/PortalObservation.hpp>
 #include <engine/script/PortalTransfer.hpp>
 #include <engine/script/Runtime.hpp>
@@ -562,6 +563,8 @@ TEST_CASE(
 	} workers;
 	world::UniverseSettings settings;
 	settings.WorldParallelFloorMilliseconds = 0;
+	// Two universes made at different instants anchor to different dates.
+	settings.WallClockEpoch = 0.0;
 	Pair parallel(settings);
 	settings.Mode = world::ExecutionMode::WorldSerial;
 	Pair serial(settings);

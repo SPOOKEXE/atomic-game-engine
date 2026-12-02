@@ -1,4 +1,6 @@
 #include "DockLayout.hpp"
+#include "InsertTarget.hpp"
+#include "PlayedInput.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
@@ -6,8 +8,11 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Game.hpp>
+#include <engine/gui/SemanticSnapshotCodec.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
+#include <engine/render/capture/SceneTextures.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/script/Runtime.hpp>
 #include <engine/ui/Fonts.hpp>
 #include <engine/ui/Metrics.hpp>
 #include <engine/ui/Prompts.hpp>
@@ -54,7 +59,7 @@ namespace studio {
 		// layout is rebuilt once and then owned by the ini again. **Bump this
 		// when a panel is added or the arrangement changes**, and not otherwise
 		// - every bump costs everybody their layout.
-		constexpr const char *DOCKSPACE = "StudioDockSpace.v20";
+		constexpr const char *DOCKSPACE = "StudioDockSpace.v22";
 
 		constexpr const char *VIEWPORT = "Viewport 1";
 		constexpr const char *VIEWPORT2 = "Viewport 2";
@@ -103,7 +108,12 @@ namespace studio {
 			{ROJO_SYNC, PluginDock::Right},
 			{"History", PluginDock::Left},
 			{"Assets", PluginDock::Left},
+			{"Asset Profiler", PluginDock::Bottom},
+			{"Physics Profiler", PluginDock::Bottom},
+			{"Scripting", PluginDock::Bottom},
 			{"Render Pipeline", PluginDock::Bottom},
+			{"Image Composer", PluginDock::Bottom},
+			{"Procedural Generation", PluginDock::Bottom},
 			{"Pipeline Profile", PluginDock::Bottom},
 			{"Network", PluginDock::Right},
 			{"Team Create", PluginDock::Right},
@@ -235,7 +245,7 @@ namespace studio {
 
 			ImGui::DockBuilderFinish(dockspace);
 		}
-	}
+	} // namespace
 
 	std::span<const char *const> SkinnablePanels() {
 		return std::span<const char *const>(SKINNABLE.data(), SKINNABLE.size());
@@ -260,6 +270,7 @@ namespace studio {
 	}
 
 	void Editor::DrawInterface() {
+		const bool modalAtFrameStart = ImGui::GetTopMostPopupModal() != nullptr;
 		const ImGuiViewport *viewport = ImGui::GetMainViewport();
 
 		// **No `PassthruCentralNode`, and that flag is why the viewport used to
@@ -307,11 +318,6 @@ namespace studio {
 		// The panels the layout has to place, gathered once for either branch
 		// below. `ViewportState::Title` owns the strings; this is a view of
 		// them, and it lives no longer than the two calls under it.
-		std::vector<const char *> extraTitles;
-		extraTitles.reserve(Extras.size());
-		for (const ViewportState &view : Extras) {
-			extraTitles.push_back(view.Title.c_str());
-		}
 		const bool repairLayout = !DockLayoutInitialized;
 		bool buildLayout = ResetLayout;
 		ResetLayout = false;
@@ -320,6 +326,12 @@ namespace studio {
 			if (!hasSavedDockspace) {
 				buildLayout = true;
 			}
+		}
+		std::vector<const char *> extraTitles;
+		if (buildLayout || repairLayout) {
+			extraTitles.reserve(Extras.size());
+			for (const ViewportState &view : Extras)
+				extraTitles.push_back(view.Title.c_str());
 		}
 
 		if (buildLayout) {
@@ -336,7 +348,8 @@ namespace studio {
 					}
 				}
 			}
-			// Play clients split their source dock when drawn, so do not split them twice.
+			// Play clients split their source dock when drawn, so do not split them
+			// twice.
 			const bool splitViewports =
 				std::any_of(Extras.begin(), Extras.end(), [](const ViewportState &view) {
 					return view.Open && view.SplitBeside == 0;
@@ -377,19 +390,17 @@ namespace studio {
 		// against its current work area on the very first frame too.
 		{
 			ENGINE_PROFILE_CAT("dockspace", engine::core::ProfileCategory::Render);
-			detail::FillEmptyCentralDock(dockspace);
-			ImGui::DockSpaceOverViewport(dockspace, viewport);
+			detail::SubmitStudioDockSpace(dockspace, viewport);
 		}
 
 		// Reset before any panel draws: the claim is a within-frame fact, not
 		// state that carries. See `ViewportClaimed`.
 		ViewportClaimed = false;
 
-		// Same reason, and the same lifetime: a draw list belongs to the frame
-		// it came from, and a panel closed this frame must contribute nothing
-		// rather than the rectangle it had when it was last open.
+		// Draw lists and rectangles belong to this frame. The rendered camera
+		// belongs to the retained texture and must survive until its next render.
 		for (OverlaySlot &slot : Overlays) {
-			slot = OverlaySlot{};
+			slot.ClearFrame();
 		}
 
 		// **One span per panel, so the interface bar has something under it.**
@@ -490,8 +501,11 @@ namespace studio {
 			Skinned("CDN", [&] { DrawCdn(); });
 			Skinned(ROJO_SYNC, [&] { DrawRojoSync(); });
 			Skinned("Render Pipeline", [&] { DrawRenderPipeline(); });
+			Skinned("Image Composer", [&] { DrawImageComposer(); });
+			Skinned("Procedural Generation", [&] { DrawProceduralGeneration(); });
+			Skinned("Material Preview", [&] { DrawMaterialPreview(); });
 			Skinned("Pipeline Profile", [&] { DrawPipelineProfile(); });
-			// TODO(asset-pipeline): draw the asset processing graph beside its catalogue.
+			Skinned("Asset Pipeline", [&] { DrawAssetPipeline(); });
 			Skinned("Network", [&] { DrawNetwork(); });
 			Skinned("Team Create", [&] { DrawTeamCreate(); });
 			Skinned("Control (MCP)", [&] { DrawControl(); });
@@ -502,6 +516,40 @@ namespace studio {
 			// Default Studio contributes native panels through this same plugin
 			// path. Installed widgets retain their per-widget script colours.
 			DrawPluginWidgets();
+			DrawPluginMenuPopups();
+
+			// **Drawn here when no running plugin hosts them**, which is what a
+			// disabled Default Studio leaves. The View and File menus still
+			// toggle these, and a toggle that opened nothing would be a dead
+			// row with no reason given.
+			const auto hosted = [this](BuiltinStudioPanel panel) {
+				for (const PluginPresentation *plugin : Plugins) {
+					if (plugin == nullptr || !plugin->Running) {
+						continue;
+					}
+					for (const PluginWidget &widget : plugin->Widgets) {
+						if (widget.BuiltinPanel == panel) {
+							return true;
+						}
+					}
+				}
+				return false;
+			};
+			if (!hosted(BuiltinStudioPanel::Explorer)) {
+				Skinned("Explorer", [&] { DrawExplorer(); });
+			}
+			if (!hosted(BuiltinStudioPanel::Properties)) {
+				Skinned("Properties", [&] { DrawProperties(); });
+			}
+			if (!hosted(BuiltinStudioPanel::ComponentInspector)) {
+				Skinned("Components", [&] { DrawComponents(); });
+			}
+			if (!hosted(BuiltinStudioPanel::DatasetEditor)) {
+				Skinned("Dataset Editor", [&] { DrawDatasets(); });
+			}
+			if (!hosted(BuiltinStudioPanel::RobloxImport)) {
+				Skinned("Roblox Import", [&] { DrawRobloxImport(); });
+			}
 			// Script documents are independent windows rather than one registered
 			// panel, so they draw outside the plugin panel registry.
 			Skinned("Scripts", [&] { DrawScripts(); });
@@ -535,6 +583,11 @@ namespace studio {
 			DrawClientSettings();
 		}
 
+		// A later panel can take focus while it draws, such as a newly opened
+		// script tab. Resolve again before the camera and shortcuts consume it.
+		ResolveFocusedViewport();
+		RouteViewportGuiKeyboard();
+
 		{
 			ENGINE_PROFILE_CAT("camera", engine::core::ProfileCategory::Render);
 			if (ShowClientSettings) {
@@ -542,6 +595,9 @@ namespace studio {
 			} else {
 				DriveCamera();
 			}
+			// The frame's ordered key presses have been copied into the played
+			// world; drop them so the next frame starts empty.
+			PlayedInput->Translator.ConsumePresentation();
 		}
 
 		// **Immediately after the camera moves and before the frame ends.** See
@@ -554,7 +610,8 @@ namespace studio {
 
 		{
 			ENGINE_PROFILE_CAT("shortcuts", engine::core::ProfileCategory::Render);
-			DrawShortcuts();
+			FinishKeybindCapture(modalAtFrameStart);
+			DrawShortcuts(modalAtFrameStart);
 		}
 
 		// **Once, here, after every panel and whether or not any of them
@@ -565,6 +622,8 @@ namespace studio {
 		{
 			ENGINE_PROFILE_CAT("actions", engine::core::ProfileCategory::Render);
 			ApplyPendingActions();
+			FollowScriptSources();
+			TrackScenePanels();
 		}
 	}
 
@@ -855,11 +914,10 @@ namespace studio {
 		// `WantCaptureMouse`. Same mistake, same file, other device - a
 		// "does imgui want this" flag used to answer "is a widget eating this".
 		//
-		// `WantTextInput` is the question that was meant: it is raised only by an
-		// active text field, so typing `while` in the script editor still does
-		// not fly the camera four ways. `DrawShortcuts` already guards on this
-		// one, for the same reason.
-		const bool driving = (active || hovered || focused) && !io.WantTextInput;
+		// `WantTextInput` protects ImGui fields. Game and plugin TextBoxes
+		// record their own ownership while drawing, before the camera runs.
+		const bool keyboardAvailable = !io.WantTextInput && GuiTextInputFrame != ImGui::GetFrameCount();
+		const bool driving = (active || hovered || focused) && keyboardAvailable;
 
 		if (driving) {
 			if (ImGui::IsKeyDown(ImGuiKey_W)) {
@@ -931,10 +989,10 @@ namespace studio {
 
 		// F frames the selection, which is the one navigation command that
 		// needs no aim at all - so it follows the keyboard rather than the
-		// pointer, and carries the same `WantTextInput` correction as `driving`.
+		// pointer, and respects the same text input ownership as `driving`.
 		// It had the identical `WantCaptureKeyboard` guard and was dead in
 		// exactly the same circumstances.
-		if ((overViewport || focused) && !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_F, false)) {
+		if ((overViewport || focused) && keyboardAvailable && ImGui::IsKeyPressed(ImGuiKey_F, false)) {
 			FocusSelection(position, yaw, pitch);
 		}
 
@@ -972,12 +1030,6 @@ namespace studio {
 			CameraPitch = cameraPose.Pitch;
 		}
 
-		// imgui remembers a window by its title, so a panel's title is minted
-		// once when the panel is and then never changes - a name that moved
-		// would be a panel the saved layout has never heard of. See
-		// `ViewportState::Title`.
-		const std::string label = ViewportLabel(index);
-		const char *title = label.c_str();
 		bool *open = second ? &extra->Open : &ShowViewport;
 		engine::render::SceneTarget &target = second ? extra->Target : WorldTarget;
 
@@ -1013,6 +1065,11 @@ namespace studio {
 			return;
 		}
 
+		// The visible world name may change; the ### suffix keeps the saved
+		// window identity stable. Closed panels need neither label string.
+		const std::string label = ViewportLabel(index);
+		const char *title = label.c_str();
+
 		// Reopened, so the next close undocks again.
 		if (extra != nullptr) {
 			extra->Undocked = false;
@@ -1038,46 +1095,52 @@ namespace studio {
 			extra->DockInto = 0;
 		}
 
-		// No padding, so the image is the panel rather than a picture inside it.
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-		const bool shown =
-			ImGui::Begin(title, open, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-		ImGui::PopStyleVar();
+		bool shown = false;
+		{
+			ENGINE_PROFILE_CAT("viewport window and tabs", engine::core::ProfileCategory::Render);
+			// No padding, so the image is the panel rather than a picture inside it.
+			ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+			shown =
+				ImGui::Begin(title, open, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+			ImGui::PopStyleVar();
 
-		// **A `+` at the end of the tabs this panel is docked in.** Another view
-		// of what you are looking at is the commonest thing to want and was two
-		// clicks through a menu; here it is one, in the place a browser has put
-		// it for twenty years.
-		//
-		// `DockNodeBeginAmendTabBar` is imgui's own supported way to put an item
-		// on a dock node's tab bar - the alternative is a strip of our own above
-		// the image, which would sit *under* the tabs and read as belonging to
-		// the wrong thing.
-		//
-		// **Once per node per frame.** Every viewport sharing a node would
-		// otherwise each add one, and the strip would grow a `+` per tab.
-		if (shown) {
-			if (ImGuiDockNode *node = ImGui::GetWindowDockNode(); node != nullptr) {
-				const bool first =
-					std::find(TabbedNodes.begin(), TabbedNodes.end(), node->ID) == TabbedNodes.end();
+			// **A `+` at the end of the tabs this panel is docked in.** Another view
+			// of what you are looking at is the commonest thing to want and was two
+			// clicks through a menu; here it is one, in the place a browser has put
+			// it for twenty years.
+			//
+			// `DockNodeBeginAmendTabBar` is imgui's own supported way to put an item
+			// on a dock node's tab bar - the alternative is a strip of our own above
+			// the image, which would sit *under* the tabs and read as belonging to
+			// the wrong thing.
+			//
+			// **Once per node per frame.** Every viewport sharing a node would
+			// otherwise each add one, and the strip would grow a `+` per tab.
+			if (shown) {
+				if (ImGuiDockNode *node = ImGui::GetWindowDockNode(); node != nullptr) {
+					const bool first =
+						std::find(TabbedNodes.begin(), TabbedNodes.end(), node->ID) == TabbedNodes.end();
 
-				if (first && ImGui::DockNodeBeginAmendTabBar(node)) {
-					TabbedNodes.push_back(node->ID);
+					if (first && ImGui::DockNodeBeginAmendTabBar(node)) {
+						TabbedNodes.push_back(node->ID);
 
-					if (ImGui::TabItemButton("+", ImGuiTabItemFlags_Trailing | ImGuiTabItemFlags_NoTooltip)) {
-						// **Recorded, not done here.** This is inside an amended
-						// tab bar and inside this panel's `Begin`; opening a
-						// window from in here would nest one window inside
-						// another. `ApplyPendingActions`' rule, applied to
-						// imgui's stack rather than to the store's.
-						PendingViewport = index + 1;
-						PendingViewportDock = node->ID;
+						if (ImGui::TabItemButton(
+								"+", ImGuiTabItemFlags_Trailing | ImGuiTabItemFlags_NoTooltip
+							)) {
+							// **Recorded, not done here.** This is inside an amended
+							// tab bar and inside this panel's `Begin`; opening a
+							// window from in here would nest one window inside
+							// another. `ApplyPendingActions`' rule, applied to
+							// imgui's stack rather than to the store's.
+							PendingViewport = index + 1;
+							PendingViewportDock = node->ID;
+						}
+						if (ImGui::IsItemHovered()) {
+							ImGui::SetTooltip("Another view of this scene");
+						}
+
+						ImGui::DockNodeEndAmendTabBar();
 					}
-					if (ImGui::IsItemHovered()) {
-						ImGui::SetTooltip("Another view of this scene");
-					}
-
-					ImGui::DockNodeEndAmendTabBar();
 				}
 			}
 		}
@@ -1154,7 +1217,7 @@ namespace studio {
 		// **Sampled to its extent rather than whole.** The texture is rounded up
 		// to a block and the world fills the corner, so drawing all of it would
 		// show the unwritten border down two edges.
-		const engine::render::SceneExtent extent = Renderer.SceneTextureExtent(index);
+		const engine::render::SceneExtent extent = engine::render::SceneTextureExtent(Renderer, index);
 		void *texture = Renderer.SceneTexture(index);
 		if (ViewportResults.size() <= index) {
 			ViewportResults.resize(index + 1);
@@ -1167,6 +1230,7 @@ namespace studio {
 		ViewportResults[index].Triangles = triangles;
 		ViewportImageRect imageRect{glm::vec2(0.0f), glm::vec2(size.x, size.y)};
 		if (texture != nullptr && extent.DrawnWidth > 0 && extent.DrawnHeight > 0) {
+			ENGINE_PROFILE_CAT("viewport retained image", engine::core::ProfileCategory::Render);
 			// Keep the last complete frame visible while the new target is being
 			// allocated. It is fitted uniformly inside the panel, so a resize can
 			// letterbox for one frame but cannot stretch either the world or its UI.
@@ -1186,125 +1250,129 @@ namespace studio {
 			ImGui::Dummy(size);
 		}
 
-		// **The thing the camera is actually driven from, and its absence was
-		// why the camera could not be driven at all.** `ImGui::Image` is not an
-		// interactive item: it has no id, it is never hovered *as an item* in a
-		// way that survives, and `IsItemActive` is false for it forever. So the
-		// look condition - "the viewport is active, or hovered and imgui does
-		// not want the mouse" - could only ever be satisfied by the fallback
-		// path that ran on the first frame after a resize.
-		//
-		// A button laid over the image gives the panel an id, so a right-drag
-		// *captures*: `IsItemActive` stays true while the button is held even
-		// when the pointer leaves the panel, which is what makes a fast turn
-		// keep turning instead of stopping at the edge.
-		//
-		// Right and middle only. Left is deliberately not claimed - it belongs
-		// to selecting things in the world, and a button that swallowed it
-		// would be in the way of the first feature added here.
-		// What the overlay pass needs, kept rather than drawn now. See
-		// `Editor::OverlaySlot`: the camera has not been driven yet, so
-		// anything projected here would be a frame behind the pixels under it.
-		if (index < Overlays.size()) {
-			OverlaySlot &slot = Overlays[index];
-			slot.List = ImGui::GetWindowDrawList();
-			slot.X = origin.x + imageRect.Min.x;
-			slot.Y = origin.y + imageRect.Min.y;
-			slot.Width = imageRect.Size.x;
-			slot.Height = imageRect.Size.y;
-			slot.RenderWidth = extent.DrawnWidth > 0 ? extent.DrawnWidth : target.Width;
-			slot.RenderHeight = extent.DrawnHeight > 0 ? extent.DrawnHeight : target.Height;
-			slot.Drawn = true;
-		}
-
-		// The full-image surface is a button so it can capture camera drags and
-		// picks. Submit the controls first so that button cannot claim their
-		// press before ImGui reaches them.
-		const bool previewControlsCapture = DrawViewportGuiControls(
-			index,
-			GuiPreviewControlsPosition(glm::vec2{origin.x + imageRect.Min.x, origin.y + imageRect.Min.y})
-		);
-
-		ImGui::SetCursorScreenPos(origin);
-
-		// **Left is claimed now, and the comment below used to say it was
-		// deliberately not.** It was reserved for "selecting things in the
-		// world", which is this. Right and middle still drive the camera; a
-		// left click picks, and ctrl-click adds - the modifier the explorer
-		// already uses, because two ways to extend one selection is two things
-		// to learn.
-		ImGui::InvisibleButton(
-			"##surface",
-			size,
-			ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight |
-				ImGuiButtonFlags_MouseButtonMiddle
-		);
-
-		// Recorded rather than acted on: picking enters the store, and a panel
-		// acts from outside `Universe::Enter` - the rule at the top of
-		// `Editor.hpp`. `DrawViewportOverlays` runs it after the camera moves,
-		// which is also when the projection it needs is correct.
-		if (CurrentTool != ToolMode::None && ImGui::IsItemDeactivated() &&
-			ImGui::IsMouseReleased(ImGuiMouseButton_Left) && SurfaceGesture.Active &&
-			SurfaceGesture.Viewport == index && SurfaceGesture.World == ViewportWorld(index) &&
-			!SurfaceGesture.Dragging) {
-			const ImVec2 at = ImGui::GetIO().MousePos;
-			if (ImGui::GetIO().KeyAlt) {
-				PendingCursor.Viewport = index;
-				PendingCursor.X = at.x;
-				PendingCursor.Y = at.y;
-				PendingCursor.Wanted = true;
-			} else {
-				PendingPick.Viewport = index;
-				PendingPick.X = at.x;
-				PendingPick.Y = at.y;
-				PendingPick.Add = ImGui::GetIO().KeyCtrl;
-				PendingPick.Wanted = true;
+		{
+			ENGINE_PROFILE_CAT("viewport input", engine::core::ProfileCategory::Render);
+			// **The thing the camera is actually driven from, and its absence was
+			// why the camera could not be driven at all.** `ImGui::Image` is not an
+			// interactive item: it has no id, it is never hovered *as an item* in a
+			// way that survives, and `IsItemActive` is false for it forever. So the
+			// look condition - "the viewport is active, or hovered and imgui does
+			// not want the mouse" - could only ever be satisfied by the fallback
+			// path that ran on the first frame after a resize.
+			//
+			// A button laid over the image gives the panel an id, so a right-drag
+			// *captures*: `IsItemActive` stays true while the button is held even
+			// when the pointer leaves the panel, which is what makes a fast turn
+			// keep turning instead of stopping at the edge.
+			//
+			// Right and middle only. Left is deliberately not claimed - it belongs
+			// to selecting things in the world, and a button that swallowed it
+			// would be in the way of the first feature added here.
+			// What the overlay pass needs, kept rather than drawn now. See
+			// `Editor::OverlaySlot`: the camera has not been driven yet, so
+			// anything projected here would be a frame behind the pixels under it.
+			if (index < Overlays.size()) {
+				OverlaySlot &slot = Overlays[index];
+				slot.List = ImGui::GetWindowDrawList();
+				slot.X = origin.x + imageRect.Min.x;
+				slot.Y = origin.y + imageRect.Min.y;
+				slot.Width = imageRect.Size.x;
+				slot.Height = imageRect.Size.y;
+				slot.RenderWidth = extent.DrawnWidth > 0 ? extent.DrawnWidth : target.Width;
+				slot.RenderHeight = extent.DrawnHeight > 0 ? extent.DrawnHeight : target.Height;
+				slot.Drawn = true;
 			}
-		}
 
-		if (second) {
-			extra->Hovered = !previewControlsCapture && ImGui::IsItemHovered();
-			extra->Active = ImGui::IsItemActive();
-		} else {
-			ViewportHovered = !previewControlsCapture && ImGui::IsItemHovered();
-			ViewportActive = ImGui::IsItemActive();
-		}
+			// The full-image surface is a button so it can capture camera drags and
+			// picks. Submit the controls first so that button cannot claim their
+			// press before ImGui reaches them.
+			const bool previewControlsCapture = DrawViewportGuiControls(
+				index,
+				GuiPreviewControlsPosition(glm::vec2{origin.x + imageRect.Min.x, origin.y + imageRect.Min.y})
+			);
 
-		// **This panel's hover, not the first panel's.** Reading
-		// `ViewportHovered` here made an extra viewport's claim below depend on
-		// whether the *main* one was hovered, so a right-drag over Viewport 2
-		// was handed to whatever sat behind it and the camera did not turn.
-		const bool hovered = second ? extra->Hovered : ViewportHovered;
+			ImGui::SetCursorScreenPos(origin);
 
-		// **The image is not a button, so a click over it has to be claimed
-		// explicitly** or the panel behind would get it. Right was always
-		// claimed, because a right-drag is how the camera is aimed. Left is
-		// claimed for one more reason: clicking a picture is how a person says
-		// "this is the viewport I am working in", and imgui does not focus a
-		// window from a click on a non-interactive item - so without this the
-		// toolbar went on describing whichever panel imgui happened to focus
-		// last, which is exactly what it did. See `FocusedViewport`.
-		if (hovered &&
-			(ImGui::IsMouseClicked(ImGuiMouseButton_Right) || ImGui::IsMouseClicked(ImGuiMouseButton_Left))) {
-			ImGui::SetWindowFocus();
-			EditThroughViewport(index);
+			// **Left is claimed now, and the comment below used to say it was
+			// deliberately not.** It was reserved for "selecting things in the
+			// world", which is this. Right and middle still drive the camera; a
+			// left click picks, and ctrl-click adds - the modifier the explorer
+			// already uses, because two ways to extend one selection is two things
+			// to learn.
+			ImGui::InvisibleButton(
+				"##surface",
+				size,
+				ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight |
+					ImGuiButtonFlags_MouseButtonMiddle
+			);
 
-			if (CurrentTool != ToolMode::None && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+			// Recorded rather than acted on: picking enters the store, and a panel
+			// acts from outside `Universe::Enter` - the rule at the top of
+			// `Editor.hpp`. `DrawViewportOverlays` runs it after the camera moves,
+			// which is also when the projection it needs is correct.
+			if (CurrentTool != ToolMode::None && ImGui::IsItemDeactivated() &&
+				ImGui::IsMouseReleased(ImGuiMouseButton_Left) && SurfaceGesture.Active &&
+				SurfaceGesture.Viewport == index && SurfaceGesture.World == ViewportWorld(index) &&
+				!SurfaceGesture.Dragging) {
 				const ImVec2 at = ImGui::GetIO().MousePos;
-				SurfaceGesture = ViewportGesture{
-					.Active = true,
-					.Viewport = index,
-					.World = ViewportWorld(index),
-					.Start = glm::vec2(at.x, at.y),
-					.StartedAt = ImGui::GetTime(),
-					.Add = ImGui::GetIO().KeyCtrl,
-				};
+				if (ImGui::GetIO().KeyAlt) {
+					PendingCursor.Viewport = index;
+					PendingCursor.X = at.x;
+					PendingCursor.Y = at.y;
+					PendingCursor.Wanted = true;
+				} else {
+					PendingPick.Viewport = index;
+					PendingPick.X = at.x;
+					PendingPick.Y = at.y;
+					PendingPick.Add = ImGui::GetIO().KeyCtrl;
+					PendingPick.Wanted = true;
+				}
 			}
 
-			// Held for the rest of the frame so a later panel's stale
-			// `IsWindowFocused` cannot take it back. See the note above.
-			ViewportClaimed = true;
+			if (second) {
+				extra->Hovered = !previewControlsCapture && ImGui::IsItemHovered();
+				extra->Active = ImGui::IsItemActive();
+			} else {
+				ViewportHovered = !previewControlsCapture && ImGui::IsItemHovered();
+				ViewportActive = ImGui::IsItemActive();
+			}
+
+			// **This panel's hover, not the first panel's.** Reading
+			// `ViewportHovered` here made an extra viewport's claim below depend on
+			// whether the *main* one was hovered, so a right-drag over Viewport 2
+			// was handed to whatever sat behind it and the camera did not turn.
+			const bool hovered = second ? extra->Hovered : ViewportHovered;
+
+			// **The image is not a button, so a click over it has to be claimed
+			// explicitly** or the panel behind would get it. Right was always
+			// claimed, because a right-drag is how the camera is aimed. Left is
+			// claimed for one more reason: clicking a picture is how a person says
+			// "this is the viewport I am working in", and imgui does not focus a
+			// window from a click on a non-interactive item - so without this the
+			// toolbar went on describing whichever panel imgui happened to focus
+			// last, which is exactly what it did. See `FocusedViewport`.
+			if (hovered && (ImGui::IsMouseClicked(ImGuiMouseButton_Right) ||
+							ImGui::IsMouseClicked(ImGuiMouseButton_Left))) {
+				ImGui::SetWindowFocus();
+				EditThroughViewport(index);
+				FocusedIsViewport = true;
+
+				if (CurrentTool != ToolMode::None && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+					const ImVec2 at = ImGui::GetIO().MousePos;
+					SurfaceGesture = ViewportGesture{
+						.Active = true,
+						.Viewport = index,
+						.World = ViewportWorld(index),
+						.Start = glm::vec2(at.x, at.y),
+						.StartedAt = ImGui::GetTime(),
+						.Add = ImGui::GetIO().KeyCtrl,
+					};
+				}
+
+				// Held for the rest of the frame so a later panel's stale
+				// `IsWindowFocused` cannot take it back. See the note above.
+				ViewportClaimed = true;
+			}
 		}
 
 		// **An extra viewport used to stop here, behind a scene dropdown drawn
@@ -1331,6 +1399,7 @@ namespace studio {
 		ImGui::BeginGroup();
 		{
 			const engine::ui::ScopedFont small(engine::ui::Typeface::Interface, engine::ui::TextSize::Small);
+			ENGINE_PROFILE_CAT("viewport readout", engine::core::ProfileCategory::Render);
 			const engine::render::FrameResult frame =
 				index < ViewportResults.size() ? ViewportResults[index] : engine::render::FrameResult{};
 			if (ViewportStatistics.size() <= index) {
@@ -1339,8 +1408,13 @@ namespace studio {
 			StatusBarSnapshot &statistics = ViewportStatistics[index];
 			statistics.Refresh(ImGui::GetTime(), index, 0, frame.DrawCalls, frame.Triangles, frame.Culled);
 
-			const engine::core::Name scene =
-				Universe->NameOf(second ? (extra->World.IsValid() ? extra->World : Active) : Active);
+			const WorldId shownWorld = second ? (extra->World.IsValid() ? extra->World : Active) : Active;
+			const engine::core::Name scene = Universe->NameOf(shownWorld);
+			const bool simulating = shownWorld.IsValid() && ModeOf(shownWorld) != RunMode::Edit;
+			if (shownWorld.IsValid())
+				statistics.Simulation.Sample(
+					ImGui::GetTime(), Universe->StatisticsOf(shownWorld).Ticks, shownWorld.Index
+				);
 			ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
 			ImGui::Text(
 				"%s   %u x %u   %u draw   %llu tris   %u culled",
@@ -1351,6 +1425,10 @@ namespace studio {
 				static_cast<unsigned long long>(statistics.Triangles),
 				statistics.Culled
 			);
+			if (simulating && statistics.Simulation.Valid) {
+				ImGui::SameLine();
+				ImGui::Text("  sim %.0f tps", static_cast<double>(statistics.Simulation.Rate));
+			}
 			ImGui::PopStyleColor();
 
 			// **This panel's world, not "the" mode.** With scenes running
@@ -1376,8 +1454,157 @@ namespace studio {
 		// GUI-preview controls are widgets, so they must be submitted while this
 		// viewport owns the current ImGui window. Drawing them after `End` makes
 		// ImGui create its fallback Debug window and detaches them from the image.
-		DrawViewportGui(index, ProjectionFor(index));
+		{
+			ENGINE_PROFILE_CAT("viewport interface", engine::core::ProfileCategory::Render);
+			DrawViewportGui(index, ProjectionFor(index));
+		}
 		ImGui::End();
+	}
+
+	std::vector<std::pair<const char *, bool *>> Editor::PanelToggles() {
+		return {
+			{"viewport", &ShowViewport},
+			{"explorer", &ShowExplorer},
+			{"worlds", &ShowWorlds},
+			{"liveInstances", &ShowLiveInstances},
+			{"properties", &ShowProperties},
+			{"uiAuthoring", &ShowUiAuthoring},
+			{"components", &ShowComponents},
+			{"scripts", &ShowScripts},
+			{"datasets", &ShowDatasets},
+			{"dataStores", &ShowDataStores},
+			{"cdn", &ShowCdn},
+			{"output", &ShowOutput},
+			{"preferences", &ShowSettings},
+			{"history", &ShowHistory},
+			{"assets", &ShowAssets},
+			{"assetProfiler", &ShowAssetProfiler},
+			{"physicsProfiler", &ShowPhysicsSolver},
+			{"renderPipeline", &ShowRenderPipeline},
+			{"pipelineProfile", &ShowPipelineProfile},
+			{"imageComposer", &ShowImageComposer},
+			{"assetPipeline", &ShowAssetPipeline},
+			{"procedural", &ShowProcedural},
+			{"materialPreview", &ShowMaterialPreview},
+			{"network", &ShowNetwork},
+			{"control", &ShowControl},
+			{"teamCreate", &ShowTeamCreate},
+			{"commandBar", &ShowCommandBar},
+			{"plugins", &ShowPlugins},
+			{"toolbarEditor", &ShowToolbarEditor},
+			{"dockWidgets", &ShowDockWidgetEditor},
+			{"robloxImport", &ShowRobloxImport},
+			{"bus", &ShowBus},
+			{"scriptProfiler", &ShowScriptProfile},
+			{"scripting", &ShowScripting},
+			{"changes", &ShowDiff},
+			{"debugger", &ShowDebugger},
+			{"statistics", &ShowStatistics},
+			{"frameGraph", &ShowFrameGraph},
+			{"heap", &ShowHeap},
+			{"guiPreviewControls", &ShowGuiPreviewControls},
+			{"callStack", &ShowCallStack},
+			{"breakpoints", &ShowBreakpointsWatch},
+			{"rojoSync", &ShowRojoSync},
+		};
+	}
+
+	void Editor::RememberScenePanels() {
+		if (PanelSceneKey.empty() || Universe == nullptr) {
+			return;
+		}
+		ScenePanels::Layout &layout = ScenePanelMemory.Scenes[PanelSceneKey];
+		layout.Open.clear();
+		for (const auto &[id, flag] : PanelToggles()) {
+			layout.Open[id] = *flag;
+		}
+
+		// Only the extra viewports pinned to this scene. One pinned elsewhere
+		// is another scene's, and one following the active scene is not tied
+		// to any.
+		layout.Viewports = 0;
+		for (const ViewportState &viewport : Extras) {
+			if (viewport.Open && viewport.World.IsValid() && viewport.World == PanelSceneWorld) {
+				layout.Viewports++;
+			}
+		}
+	}
+
+	void Editor::TrackScenePanels() {
+		if (Universe == nullptr || !Active.IsValid()) {
+			return;
+		}
+		const std::string key = ScenePanels::Key(GamePath, Label(Universe->NameOf(Active), ""));
+		if (key == PanelSceneKey) {
+			return;
+		}
+
+		const bool first = PanelSceneKey.empty();
+		RememberScenePanels();
+		PanelSceneKey = key;
+		PanelSceneWorld = Active;
+
+		const auto found = ScenePanelMemory.Scenes.find(key);
+		if (found != ScenePanelMemory.Scenes.end()) {
+			const ScenePanels::Layout &layout = found->second;
+			for (const auto &[id, flag] : PanelToggles()) {
+				if (const auto open = layout.Open.find(id); open != layout.Open.end()) {
+					*flag = open->second;
+				}
+			}
+
+			// Match the count of viewports pinned to this scene, opening or
+			// closing only those. Viewports on other scenes are left alone.
+			size_t pinned = 0;
+			for (ViewportState &viewport : Extras) {
+				if (viewport.Open && viewport.World == Active) {
+					if (pinned < layout.Viewports) {
+						pinned++;
+					} else {
+						viewport.Open = false;
+					}
+				}
+			}
+			for (; pinned < layout.Viewports; pinned++) {
+				const size_t index = AddExtraViewport();
+				if (ViewportState *opened = ExtraAt(index)) {
+					opened->World = Active;
+				}
+			}
+		}
+
+		// The command line's panels win on the first scene of a run: a
+		// `--stats` asked for this run, over what the scene remembered.
+		if (first) {
+			ShowStatistics = ShowStatistics || Settings.ShowStatistics;
+			ShowFrameGraph = ShowFrameGraph || Settings.ShowFrameGraph;
+			ShowAssets = ShowAssets || Settings.ShowAssetsPanel;
+			if (Settings.ShowEveryPanel) SetEveryPanel(true);
+		}
+		ScenePanelMemory.Save();
+	}
+
+	void Editor::SetEveryPanel(bool open) {
+		for (const auto &[id, flag] : PanelToggles()) {
+			*flag = open;
+		}
+		for (ViewportState &viewport : Extras) {
+			if (open) {
+				viewport.Open = viewport.Open || viewport.HiddenByViewMenu;
+				viewport.HiddenByViewMenu = false;
+			} else {
+				viewport.HiddenByViewMenu = viewport.HiddenByViewMenu || viewport.Open;
+				viewport.Open = false;
+			}
+		}
+		for (PluginPresentation *plugin : Plugins) {
+			if (plugin == nullptr || !plugin->Running) {
+				continue;
+			}
+			for (PluginWidget &widget : plugin->Widgets) {
+				widget.Open = open;
+			}
+		}
 	}
 
 	void Editor::DrawViewMenu() {
@@ -1397,10 +1624,16 @@ namespace studio {
 		ImGui::MenuItem("History", nullptr, &ShowHistory);
 		ImGui::MenuItem("Assets", nullptr, &ShowAssets);
 		ImGui::MenuItem("Asset Profiler", nullptr, &ShowAssetProfiler);
-		ImGui::MenuItem("CDN Config", nullptr, &ShowCdn);
+		ImGui::MenuItem("CDN", nullptr, &ShowCdn);
 		ImGui::MenuItem("Plugins", nullptr, &ShowPlugins);
 
 		ImGui::SeparatorText("Script");
+		// Greyed with no tab open: the panel is its tabs, and `DrawScripts`
+		// closes it again the frame it finds none.
+		ImGui::MenuItem("Scripts", nullptr, &ShowScripts, !Scripts.empty());
+		if (Scripts.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+			ImGui::SetTooltip("open a script from the Explorer first");
+		}
 		ImGui::MenuItem("Command Bar", nullptr, &ShowCommandBar);
 		ImGui::MenuItem("Script Profiler", nullptr, &ShowScriptProfile);
 		ImGui::MenuItem("Scripting", nullptr, &ShowScripting);
@@ -1410,12 +1643,16 @@ namespace studio {
 
 		ImGui::SeparatorText("Render");
 		ImGui::MenuItem("Render Pipeline", nullptr, &ShowRenderPipeline);
+		ImGui::MenuItem("Image Composer", nullptr, &ShowImageComposer);
+		ImGui::MenuItem("Asset Pipeline", nullptr, &ShowAssetPipeline);
+		ImGui::MenuItem("Procedural Generation", nullptr, &ShowProcedural);
+		ImGui::MenuItem("Material Preview", nullptr, &ShowMaterialPreview);
 		ImGui::MenuItem("Pipeline Profile", nullptr, &ShowPipelineProfile);
 		ImGui::MenuItem("Physics Profiler", nullptr, &ShowPhysicsSolver);
 
 		ImGui::SeparatorText("Engine");
-		ImGui::MenuItem("DataStore Config", nullptr, &ShowDatasets);
-		ImGui::MenuItem("DataStore Editor", nullptr, &ShowDataStores);
+		ImGui::MenuItem("DataStore Config", nullptr, &ShowDataStores);
+		ImGui::MenuItem("DataStore Editor", nullptr, &ShowDatasets);
 		ImGui::MenuItem("Network", nullptr, &ShowNetwork);
 		ImGui::MenuItem("Team Create", nullptr, &ShowTeamCreate);
 		ImGui::MenuItem("Control (MCP)", nullptr, &ShowControl);
@@ -1440,34 +1677,44 @@ namespace studio {
 			diagnosticViewport != nullptr ? diagnosticViewport->Diagnostics : MainViewportDiagnostics;
 		engine::core::CFrame inspectionFrame =
 			diagnosticViewport != nullptr ? diagnosticViewport->Frame : CameraFrame;
+		float inspectionFieldOfView = 0.0f;
+		float inspectionAspect = 0.0f;
 		if (FocusedViewport < Overlays.size() && Overlays[FocusedViewport].Presented &&
 			Overlays[FocusedViewport].PresentedWorld == ViewportWorld(FocusedViewport)) {
-			inspectionFrame = Overlays[FocusedViewport].PresentedFrame;
+			const OverlaySlot &presented = Overlays[FocusedViewport];
+			inspectionFrame = presented.PresentedFrame;
+			inspectionFieldOfView = presented.PresentedFieldOfView;
+			if (presented.RenderHeight > 0)
+				inspectionAspect = float(presented.RenderWidth) / float(presented.RenderHeight);
 		}
 		ImGui::MenuItem("Light Influence Probes", nullptr, &diagnostics.ShowLightInfluence);
 		if (ImGui::IsItemHovered()) {
 			ImGui::SetTooltip(
-				"Blue traces open local-light influence, red marks a stop, and orange marks "
-				"pass-through or one surface-camera reflection. Portal seam-radiance spill "
+				"Blue traces open local-light influence, red marks a "
+				"stop, and orange marks "
+				"pass-through or one surface-camera reflection. Portal "
+				"seam-radiance spill "
 				"is a separate bounded field and is not sampled here."
 			);
 		}
-		if (ImGui::MenuItem("Lock Virtual Camera Position", nullptr, diagnostics.FrustumLocked)) {
+		if (ImGui::MenuItem("Lock Virtual Camera", nullptr, diagnostics.FrustumLocked)) {
 			if (diagnostics.FrustumLocked) {
 				diagnostics.FrustumLocked = false;
 			} else {
-				diagnostics.LockFrustum(inspectionFrame);
+				diagnostics.LockFrustum(inspectionFrame, inspectionFieldOfView, inspectionAspect);
 			}
 		}
 		if (ImGui::IsItemHovered()) {
 			ImGui::SetTooltip(
-				"Uses the captured position and the live view direction for base draw culling, LOD, "
-				"local lights, particles, spatial GUI layout, and local surface aiming. "
-				"The displayed camera remains free for inspection."
+				"Freezes a virtual camera where the view is now, position "
+				"and direction, for base draw culling, LOD, local lights, "
+				"particles, spatial GUI layout, and local surface aiming. "
+				"The marker shows it in place; the displayed camera "
+				"remains free for inspection."
 			);
 		}
-		if (diagnostics.FrustumLocked && ImGui::MenuItem("Recapture Virtual Camera Position")) {
-			diagnostics.LockFrustum(inspectionFrame);
+		if (diagnostics.FrustumLocked && ImGui::MenuItem("Recapture Virtual Camera")) {
+			diagnostics.LockFrustum(inspectionFrame, inspectionFieldOfView, inspectionAspect);
 		}
 
 		// **Beside the grid, because it is the same kind of thing**: furniture
@@ -1494,7 +1741,8 @@ namespace studio {
 			option(
 				"As chosen",
 				ColliderShapeView::Chosen,
-				"What Collider.CollisionShape selects, which is what actually collides."
+				"What Collider.CollisionShape selects, which is what actually "
+				"collides."
 			);
 			option(
 				"Precise", ColliderShapeView::Precise, "The baked triangle soup, for anything that has one."
@@ -1503,7 +1751,8 @@ namespace studio {
 			option(
 				"Bounds",
 				ColliderShapeView::Bounds,
-				"The part's own box - what a shape falls back to when its name does not resolve."
+				"The part's own box - what a shape falls back to when its name does "
+				"not resolve."
 			);
 
 			ImGui::Separator();
@@ -1518,42 +1767,21 @@ namespace studio {
 
 		ImGui::Separator();
 
-		const auto setEveryPanel = [this](bool open) {
-			ShowViewport = ShowExplorer = ShowWorlds = ShowLiveInstances = open;
-			ShowProperties = ShowComponents = ShowScripts = ShowDatasets = ShowDataStores = open;
-			ShowCdn = open;
-			ShowOutput = ShowSettings = ShowHistory = ShowAssets = ShowAssetProfiler = ShowPhysicsSolver =
-				open;
-			ShowRenderPipeline = ShowPipelineProfile = open;
-			ShowNetwork = ShowControl = ShowTeamCreate = ShowCommandBar = open;
-			ShowPlugins = ShowToolbarEditor = ShowDockWidgetEditor = ShowRobloxImport = open;
-			ShowBus = ShowScriptProfile = ShowScripting = ShowDiff = ShowDebugger = open;
-			ShowStatistics = ShowFrameGraph = ShowHeap = ShowGuiPreviewControls = ShowCallStack =
-				ShowBreakpointsWatch = open;
-			ShowRojoSync = open;
-			for (PluginPresentation *plugin : Plugins) {
-				if (plugin == nullptr || !plugin->Running) {
-					continue;
-				}
-				for (PluginWidget &widget : plugin->Widgets) {
-					widget.Open = open;
-				}
-			}
-		};
 		if (ImGui::MenuItem("Show Every Panel")) {
-			setEveryPanel(true);
+			SetEveryPanel(true);
 		}
 		if (ImGui::MenuItem("Hide Every Panel")) {
-			setEveryPanel(false);
+			SetEveryPanel(false);
 		}
 
 		if (ImGui::MenuItem("Reset Layout")) {
 			// **Rebuilt on the next frame rather than here**, because the
 			// dockspace is mid-frame and rearranging its nodes from inside a
 			// menu is rearranging the tree that is being walked.
+			// The panels a fresh start opens, so a reset looks like one.
 			ResetLayout = true;
-			ShowViewport = ShowExplorer = ShowWorlds = true;
-			ShowProperties = ShowComponents = ShowScripts = ShowOutput = true;
+			ShowViewport = ShowExplorer = ShowWorlds = ShowLiveInstances = true;
+			ShowProperties = ShowComponents = ShowOutput = true;
 		}
 	}
 
@@ -1562,14 +1790,27 @@ namespace studio {
 			return;
 		}
 
+		// **Every item with an `Action` asks the operator table whether it may
+		// run, and runs through it.** The conditions used to be written here
+		// and again in `DrawShortcuts` and the palette, which is three copies
+		// of one rule with nothing comparing them. See `Operators.hpp`.
+		const auto item = [this](Action id, const char *label, bool checked = false) {
+			const Availability state = Operators.Available(id);
+			if (ImGui::MenuItem(label, Keybinds::Of(id).Text().c_str(), checked, state.Ready)) {
+				Operators.Run(id);
+			}
+
+			// The reason, on hover, for a greyed row. A menu item that is
+			// disabled and silent is one somebody clicks twice.
+			if (!state.Ready && !state.Reason.empty() &&
+				ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+				ImGui::SetTooltip("%s", state.Reason.c_str());
+			}
+		};
+
 		if (ImGui::BeginMenu("File")) {
-			if (ImGui::MenuItem("New Game", Keybinds::Of(Action::NewGame).Text().c_str())) {
-				NewGame();
-			}
-			if (ImGui::MenuItem("Open Game...", Keybinds::Of(Action::OpenGame).Text().c_str())) {
-				AskingOpen = true;
-				PathBuffer = GamePath.string();
-			}
+			item(Action::NewGame, "New Game");
+			item(Action::OpenGame, "Open Game...");
 
 			// **The last five, most recent first**, which is the shape a menu
 			// wants: a list somebody scans rather than searches. Kept in
@@ -1586,6 +1827,7 @@ namespace studio {
 				for (const std::filesystem::path &path : listed) {
 					std::error_code missing;
 					const bool there = std::filesystem::is_regular_file(path, missing);
+					ImGui::PushID(path.string().c_str());
 
 					// **A file that is not there is shown and disabled, not
 					// hidden.** A project on a drive that is not plugged in
@@ -1603,14 +1845,17 @@ namespace studio {
 					}
 
 					// The one thing a missing row is still good for.
-					if (!there && ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+					if (!there && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) &&
+						ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
 						forget = path;
 					}
+					ImGui::PopID();
 				}
 
 				ImGui::Separator();
 				if (ImGui::MenuItem("Clear List")) {
 					Recent.Paths.clear();
+					Recent.Save();
 				}
 
 				ImGui::EndMenu();
@@ -1620,28 +1865,17 @@ namespace studio {
 				// drawing is rearranging the tree being walked.
 				if (!forget.empty()) {
 					Recent.Forget(forget);
+					Recent.Save();
 				}
 				if (!chosen.empty()) {
-					OpenGame(chosen);
+					RequestDestructiveAction(DestructiveAction::OpenGame, chosen);
 				}
 			}
 
 			ImGui::Separator();
 
-			if (ImGui::MenuItem("Save", Keybinds::Of(Action::Save).Text().c_str())) {
-				if (GamePath.empty()) {
-					AskingSaveAs = true;
-					PathBuffer = std::string(Label(GameName)) + std::string(engine::game::GAME_EXTENSION);
-				} else {
-					SaveGame(GamePath);
-				}
-			}
-			if (ImGui::MenuItem("Save As...", Keybinds::Of(Action::SaveAs).Text().c_str())) {
-				AskingSaveAs = true;
-				PathBuffer = GamePath.empty()
-								 ? std::string(Label(GameName)) + std::string(engine::game::GAME_EXTENSION)
-								 : GamePath.string();
-			}
+			item(Action::Save, "Save");
+			item(Action::SaveAs, "Save As...");
 
 			ImGui::Separator();
 
@@ -1678,7 +1912,7 @@ namespace studio {
 			ImGui::Separator();
 
 			if (ImGui::MenuItem("Exit", "Alt+F4")) {
-				Running = false;
+				QuitRequested = true;
 			}
 			ImGui::EndMenu();
 		}
@@ -1696,25 +1930,6 @@ namespace studio {
 				canUndo ? "Undo " + std::string(Commands->NextUndo()) : std::string("Undo");
 			const std::string redoLabel =
 				canRedo ? "Redo " + std::string(Commands->NextRedo()) : std::string("Redo");
-
-			// **Every item below asks the operator table whether it may run.**
-			// The conditions used to be written here - `!Selection.empty()`
-			// three times in this menu alone, and again in `DrawShortcuts` -
-			// which is four copies of one rule with nothing comparing them. See
-			// `Operators.hpp`.
-			const auto item = [this](Action id, const char *label) {
-				const Availability state = Operators.Available(id);
-				if (ImGui::MenuItem(label, Keybinds::Of(id).Text().c_str(), false, state.Ready)) {
-					Operators.Run(id);
-				}
-
-				// The reason, on hover, for a greyed row. A menu item that is
-				// disabled and silent is one somebody clicks twice.
-				if (!state.Ready && !state.Reason.empty() &&
-					ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-					ImGui::SetTooltip("%s", state.Reason.c_str());
-				}
-			};
 
 			item(Action::Undo, undoLabel.c_str());
 			item(Action::Redo, redoLabel.c_str());
@@ -1734,17 +1949,14 @@ namespace studio {
 			// which is where the panel was, filed with the panels because it is
 			// one. It is still in View as well, because it is still a panel and
 			// `DrawViewMenu` is the guaranteed way back to any of them.
-			if (ImGui::MenuItem("Preferences...", nullptr, ShowSettings)) {
-				ShowSettings = !ShowSettings;
-				if (ShowSettings) {
-					ImGui::SetWindowFocus(SETTINGS);
-				}
-			}
+			item(Action::ShowPreferences, "Preferences...", ShowSettings);
 
 			ImGui::EndMenu();
 		}
 
-		const WorldId editingWorld = ViewportWorld(FocusedViewport);
+		const WorldId editingWorld = InsertTargetWorld(
+			ViewportWorld(FocusedViewport), SelectedWorldRow, SelectionWorld, !Selection.empty()
+		);
 		if (ImGui::BeginMenu("Insert", editingWorld.IsValid())) {
 			ImGui::TextDisabled("into %s", Selection.empty() ? "the world" : "the selection");
 			ImGui::Separator();
@@ -1757,12 +1969,12 @@ namespace studio {
 			}
 			ImGui::EndMenu();
 		}
+		if (!editingWorld.IsValid() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+			ImGui::SetTooltip("there is no scene to insert into");
+		}
 
 		if (ImGui::BeginMenu("World")) {
-			if (ImGui::MenuItem("New World...")) {
-				AskingNewWorld = true;
-				NameBuffer = "World " + std::to_string(Universe->Count() + 1);
-			}
+			item(Action::NewWorld, "New World...");
 
 			ImGui::Separator();
 			ImGui::TextDisabled("scenes");
@@ -1771,9 +1983,9 @@ namespace studio {
 				const Name name = Universe->NameOf(id);
 				const bool selected = id == Active;
 				if (ImGui::MenuItem(name.IsValid() ? Label(name) : "?", nullptr, selected)) {
-					Active = id;
-					SelectionWorld = id;
-					ClearSelection();
+					// Queued like the Worlds panel's own switch, so both
+					// change the scene at the same point in the frame.
+					PendingActivate = id;
 				}
 			}
 			ImGui::EndMenu();
@@ -1787,7 +1999,13 @@ namespace studio {
 		if (ImGui::BeginMenu("UI")) {
 			ImGui::MenuItem("Toolbar Editor", nullptr, &ShowToolbarEditor);
 			ImGui::MenuItem("Dock Widgets", nullptr, &ShowDockWidgetEditor);
-			if (ImGui::BeginMenu("Plugin Widgets")) {
+			// Greyed when no running plugin has a widget, so the submenu
+			// never opens onto nothing.
+			const bool anyWidget =
+				std::any_of(Plugins.begin(), Plugins.end(), [](const PluginPresentation *plugin) {
+					return plugin != nullptr && plugin->Running && !plugin->Widgets.empty();
+				});
+			if (ImGui::BeginMenu("Plugin Widgets", anyWidget)) {
 				for (PluginPresentation *pluginPointer : Plugins) {
 					PluginPresentation &plugin = *pluginPointer;
 					if (!plugin.Running) {
@@ -1806,6 +2024,10 @@ namespace studio {
 			ImGui::EndMenu();
 		}
 
+		if (ImGui::BeginMenu("Plugins")) {
+			DrawPluginMenu();
+			ImGui::EndMenu();
+		}
 		if (ImGui::BeginMenu("Demo")) {
 			DrawExampleSceneMenu();
 			ImGui::EndMenu();
@@ -1813,23 +2035,13 @@ namespace studio {
 
 		if (ImGui::BeginMenu("Run")) {
 			// The scene in the viewport being worked in, exactly as the
-			// toolbar's buttons. A menu that ran something else would be a
-			// second answer to "which scene does Play mean".
-			const WorldId scope = ViewportWorld(FocusedViewport);
-			const RunMode mode = ModeOf(scope);
+			// toolbar's buttons: a Play client view means the scene it belongs
+			// to. A menu that ran something else would be a second answer to
+			// "which scene does Play mean".
+			const RunMode mode = ModeOf(RunScope());
 
-			if (ImGui::MenuItem(
-					"Play (server + client)", Keybinds::Of(Action::Play).Text().c_str(), mode == RunMode::Play
-				)) {
-				SetRunMode(scope, mode == RunMode::Play ? RunMode::Edit : RunMode::Play);
-			}
-			if (ImGui::MenuItem(
-					"Run (server only)",
-					Keybinds::Of(Action::RunServer).Text().c_str(),
-					mode == RunMode::Server
-				)) {
-				SetRunMode(scope, mode == RunMode::Server ? RunMode::Edit : RunMode::Server);
-			}
+			item(Action::Play, "Play (server + client)", mode == RunMode::Play);
+			item(Action::RunServer, "Run (server only)", mode == RunMode::Server);
 
 			// **How many clients the next Play admits.** Disabled while
 			// something is running, because the links are made at `BeginRun` and
@@ -1837,7 +2049,7 @@ namespace studio {
 			// something that is not there. Stop, change it, Play again - which
 			// is also how Roblox's own player count works.
 			ImGui::Separator();
-			ImGui::BeginDisabled(mode != RunMode::Edit);
+			ImGui::BeginDisabled(AnyRunning());
 			if (ImGui::BeginMenu("Clients")) {
 				for (int count = 1; count <= MAXIMUM_PLAY_CLIENTS; count++) {
 					char label[32];
@@ -1853,40 +2065,35 @@ namespace studio {
 			if (PlayClients > 1) {
 				ImGui::TextDisabled("  Play opens %d clients", PlayClients);
 			}
-			if (ImGui::MenuItem(
-					"Stop", Keybinds::Of(Action::Stop).Text().c_str(), false, mode != RunMode::Edit
-				)) {
-				SetRunMode(scope, RunMode::Edit);
-			}
-			if (ImGui::MenuItem("Stop All", nullptr, false, AnyRunning())) {
-				EndAllRuns();
-				Say("stopped every scene");
-			}
+			item(Action::Stop, "Stop");
+			item(Action::StopAll, "Stop All");
 			ImGui::EndMenu();
 		}
 
 		if (ImGui::BeginMenu("Sync")) {
 			ImGui::MenuItem(ROJO_SYNC, nullptr, &ShowRojoSync);
 			ImGui::Separator();
+			// **The panel with its path filled in, not a sync.** "..." is the
+			// usual promise that a dialog comes first, and a sync replaces
+			// world content. A path already typed is kept; only an empty field
+			// is filled, beside the open game or the working directory, shown
+			// absolute so it is plain which file will be read.
+			const auto suggest = [this](char *field, size_t size, const char *file) {
+				if (field[0] != '\0') {
+					return;
+				}
+				std::error_code ignored;
+				const std::filesystem::path folder =
+					GamePath.empty() ? std::filesystem::current_path(ignored) : GamePath.parent_path();
+				std::snprintf(field, size, "%s", (folder / file).string().c_str());
+			};
 			if (ImGui::MenuItem("Sync Rojo Project...")) {
 				ShowRojoSync = true;
-				std::snprintf(
-					RojoProjectPath,
-					sizeof(RojoProjectPath),
-					"%s",
-					GamePath.empty() ? "default.project.json"
-									 : (GamePath.parent_path() / "default.project.json").string().c_str()
-				);
+				suggest(RojoProjectPath, sizeof(RojoProjectPath), "default.project.json");
 			}
 			if (ImGui::MenuItem("Sync Rojo Universe...")) {
 				ShowRojoSync = true;
-				std::snprintf(
-					RojoUniversePath,
-					sizeof(RojoUniversePath),
-					"%s",
-					GamePath.empty() ? "main.universe.json"
-									 : (GamePath.parent_path() / "main.universe.json").string().c_str()
-				);
+				suggest(RojoUniversePath, sizeof(RojoUniversePath), "main.universe.json");
 			}
 			ImGui::EndMenu();
 		}
@@ -1908,7 +2115,13 @@ namespace studio {
 		ImGui::EndMainMenuBar();
 	}
 
-	void Editor::DrawShortcuts() {
+	void Editor::DrawShortcuts(bool modalAtFrameStart) {
+		if (modalAtFrameStart || ImGui::GetTopMostPopupModal() != nullptr) {
+			return;
+		}
+		if (GuiTextInputFrame == ImGui::GetFrameCount()) {
+			return;
+		}
 		if (Keybinds::Fired(Action::SearchAllReplaceAll)) {
 			Operators.Run(Action::SearchAllReplaceAll);
 		}
@@ -1929,108 +2142,43 @@ namespace studio {
 		// their shortcut labels from the same rows. Three copies of "F5" was
 		// what this looked like before, and two of them were comments.
 
-		if (Keybinds::Fired(Action::Save)) {
-			if (GamePath.empty()) {
-				AskingSaveAs = true;
-				PathBuffer =
-					std::string(Label(GameName, "Untitled")) + std::string(engine::game::GAME_EXTENSION);
-			} else {
-				SaveGame(GamePath);
-			}
+		// Save is the one key with a condition of its own: the script editor
+		// takes Ctrl+S for the script on the frame it saved one.
+		if (ScriptSaveFrame != ImGui::GetFrameCount() && Keybinds::Fired(Action::Save)) {
+			Operators.Run(Action::Save);
 		}
 
-		if (Keybinds::Fired(Action::SaveAs)) {
-			AskingSaveAs = true;
-			PathBuffer = GamePath.empty() ? std::string(Label(GameName, "Untitled")) +
-												std::string(engine::game::GAME_EXTENSION)
-										  : GamePath.string();
-		}
-
-		if (Keybinds::Fired(Action::NewGame)) {
-			NewGame();
-		}
-
-		if (Keybinds::Fired(Action::OpenGame)) {
-			AskingOpen = true;
-			PathBuffer = GamePath.string();
-		}
-
-		if (Keybinds::Fired(Action::CommandPalette)) {
-			ShowPalette = !ShowPalette;
-		}
-
-		// **Through the table, not through the method.** A shortcut that called
-		// `UndoEdit` directly would be a second answer to "may this run now" -
-		// the menu asks the poll and the key would not, and the two would agree
-		// only for as long as nobody changed one of them.
-		if (Keybinds::Fired(Action::Undo)) {
-			Operators.Run(Action::Undo);
-		}
-
-		if (Keybinds::Fired(Action::Redo)) {
-			Operators.Run(Action::Redo);
-		}
-
-		if (Keybinds::Fired(Action::Duplicate) && !Selection.empty()) {
-			DuplicateSelection();
-		}
-
-		if (Keybinds::Fired(Action::Delete) && !Selection.empty()) {
-			DeleteSelection();
-		}
-
-		// The primary selection, which is the one the tree highlights first. A
-		// rename is a single-instance edit however many rows are selected -
-		// there is one field and one name being typed into it.
-		if (Keybinds::Fired(Action::Rename) && !Selection.empty()) {
-			BeginRename(Selection.front());
-		}
-
-		if (Keybinds::Fired(Action::SelectNone) && !Selection.empty()) {
-			ClearSelection();
-		}
-
-		// **Through the table, like Undo above**, so the key, the ribbon button
-		// and the palette are one answer rather than three. A tool switched
-		// mid-drag changes nothing until the drag ends: `DrawGizmo` reads the
-		// drag's own mode while one is in flight, which is what stops a move
-		// from becoming a rotation halfway through.
-		for (const Action id :
-			 {Action::ToolSelect, Action::ToolMove, Action::ToolRotate, Action::ToolScale}) {
+		// **Every other key runs through the operator table**, so the key, the
+		// menu, the ribbon and the palette are one answer to "may this run
+		// now" rather than four. A key that called the method directly would
+		// skip the poll the menu greys its row with.
+		//
+		// **Stop is listed before Play**, because their defaults share a key:
+		// F5 plays and Shift+F5 stops, which is Studio's arrangement. `Fired`
+		// matches modifiers exactly, so the two cannot both fire - but the
+		// order says which is meant to win if somebody binds them to the same
+		// chord anyway.
+		for (const Action id : {
+				 Action::SaveAs,		 Action::NewGame,		 Action::OpenGame,
+				 Action::NewWorld,		 Action::CommandPalette, Action::Undo,
+				 Action::Redo,			 Action::Duplicate,		 Action::Delete,
+				 Action::Rename,		 Action::SelectNone,	 Action::ToolSelect,
+				 Action::ToolMove,		 Action::ToolRotate,	 Action::ToolScale,
+				 Action::ClientSettings, Action::StopAll,		 Action::ShowStatistics,
+				 Action::ShowFrameGraph, Action::ShowHeap,		 Action::ShowPreferences,
+			 }) {
 			if (Keybinds::Fired(id)) {
 				Operators.Run(id);
 			}
 		}
 
-		// **Stop is tested before Play**, because their defaults share a key:
-		// F5 plays and Shift+F5 stops, which is Studio's arrangement. `Fired`
-		// matches modifiers exactly, so the two cannot both fire - but the
-		// order says which is meant to win if somebody binds them to the same
-		// chord anyway.
-		// Same scene the toolbar and the Run menu act on, so a keyboard and a
-		// click cannot disagree about which world F5 starts.
-		const WorldId transport = ViewportWorld(FocusedViewport);
-		const RunMode transportMode = ModeOf(transport);
-		if (Keybinds::Fired(Action::ClientSettings)) {
-			Operators.Run(Action::ClientSettings);
-		}
-
 		if (Keybinds::Fired(Action::Stop)) {
-			SetRunMode(transport, RunMode::Edit);
+			Operators.Run(Action::Stop);
 		} else if (Keybinds::Fired(Action::Play)) {
-			SetRunMode(transport, transportMode == RunMode::Play ? RunMode::Edit : RunMode::Play);
+			Operators.Run(Action::Play);
 		}
-
 		if (Keybinds::Fired(Action::RunServer)) {
-			SetRunMode(transport, transportMode == RunMode::Server ? RunMode::Edit : RunMode::Server);
-		}
-
-		if (Keybinds::Fired(Action::ShowStatistics)) {
-			ShowStatistics = !ShowStatistics;
-		}
-
-		if (Keybinds::Fired(Action::ShowFrameGraph)) {
-			ShowFrameGraph = !ShowFrameGraph;
+			Operators.Run(Action::RunServer);
 		}
 	}
 
@@ -2047,6 +2195,9 @@ namespace studio {
 		// this agrees with it.
 		const ImGuiContext *context = ImGui::GetCurrentContext();
 		if (context == nullptr || context->NavWindow == nullptr) {
+			// Keep the last viewport for reporting, but release its input.
+			FocusedIsViewport = false;
+			Keybinds::SetScope(Scope::Global);
 			return;
 		}
 
@@ -2066,8 +2217,8 @@ namespace studio {
 		};
 		const auto isScriptWindow = [&] {
 			for (const OpenScript &tab : Scripts) {
-				const std::string id =
-					"###" + std::to_string(tab.World.Index) + "-" + std::to_string(tab.Instance.Id);
+				const std::string id = "###" + std::to_string(tab.WindowWorld.Index) + "-" +
+									   std::to_string(tab.WindowInstance.Id);
 				if (isWindow(id.c_str())) {
 					return true;
 				}
@@ -2080,7 +2231,7 @@ namespace studio {
 		} else if (isScriptWindow()) {
 			Keybinds::SetScope(Scope::Script);
 		} else {
-			Keybinds::SetScope(Scope::Viewport);
+			Keybinds::SetScope(Scope::Editor);
 		}
 
 		for (size_t index = 0; index < 1 + Extras.size(); index++) {
@@ -2092,6 +2243,7 @@ namespace studio {
 			if (window == focused || window == context->NavWindow) {
 				EditThroughViewport(index);
 				FocusedIsViewport = true;
+				Keybinds::SetScope(Scope::Viewport);
 				return;
 			}
 		}
@@ -2110,13 +2262,67 @@ namespace studio {
 	}
 
 	void Editor::DrawTransportTools() {
+		if (DrawingBuiltinTool == BuiltinStudioTool::ViewportName ||
+			DrawingBuiltinTool == BuiltinStudioTool::SceneSelector ||
+			DrawingBuiltinTool == BuiltinStudioTool::WorldState) {
+			const size_t reporting = FocusedViewport;
+			const WorldId shown = ViewportWorld(reporting);
+			if (DrawingBuiltinTool == BuiltinStudioTool::ViewportName) {
+				ImGui::TextDisabled("Viewport %zu", reporting + 1);
+				return;
+			}
+			if (DrawingBuiltinTool == BuiltinStudioTool::SceneSelector) {
+				ImGui::SetNextItemWidth(180.0f * Settings.Scale);
+				const Name shownName = Universe->NameOf(shown);
+				const auto selectorLabel = [&](WorldId world, const Name &name) {
+					return WorldSelectorLabel(
+						name.IsValid() ? Label(name) : std::string_view{},
+						world.IsValid() && IsActivelyRunning(world)
+					);
+				};
+				const bool shownActive = shown.IsValid() && IsActivelyRunning(shown);
+				const std::string activeShownLabel =
+					shownActive ? WorldSelectorLabel(Label(shownName, "?"), true) : std::string{};
+				const char *shownLabel = !shown.IsValid() ? "(no scene)"
+										 : shownActive	  ? activeShownLabel.c_str()
+														  : Label(shownName, "?");
+				if (ImGui::BeginCombo("##scene", shownLabel)) {
+					for (const WorldId id : Universe->Worlds()) {
+						const Name name = Universe->NameOf(id);
+						const std::string itemLabel = selectorLabel(id, name);
+						if (ImGui::Selectable(itemLabel.c_str(), id == shown)) {
+							RetargetEditingViewport(reporting, id);
+						}
+					}
+					ImGui::EndCombo();
+				}
+				return;
+			}
+			if (DrawingBuiltinTool == BuiltinStudioTool::WorldState) {
+				if (shown.IsValid()) {
+					const engine::world::WorldState state = Universe->StateOf(shown);
+					const bool healthy = state == engine::world::WorldState::Active;
+					ImGui::PushStyleColor(
+						ImGuiCol_Text, healthy ? engine::ui::MutedColour() : engine::ui::WarningColour()
+					);
+					ImGui::TextUnformatted(engine::world::Describe(state));
+					ImGui::PopStyleColor();
+				} else {
+					ImGui::TextDisabled("no scene");
+				}
+			}
+			return;
+		}
+
 		const WorldId focused = ViewportWorld(FocusedViewport);
+		// Resolve again per control: an earlier toolbar action can start or stop a
+		// run.
 		const WorldRun *owner = RunOwning(focused);
-		const bool client = IsReplicaWorld(focused);
+		const bool client = owner != nullptr && owner->World != focused;
 		const WorldId scope = client && owner != nullptr ? owner->World : focused;
-		const RunMode mode = ModeOf(scope);
+		const RunMode mode = owner != nullptr ? owner->Mode : RunMode::Edit;
 		const bool running = mode != RunMode::Edit;
-		const bool paused = IsPaused(scope);
+		const bool paused = owner != nullptr && owner->Paused;
 		const size_t players = owner == nullptr ? 0 : owner->Links.size();
 
 		if (DrawingBuiltinTool == BuiltinStudioTool::Play) {
@@ -2175,7 +2381,8 @@ namespace studio {
 			}
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
 				ImGui::SetTooltip(
-					client ? "Removes this client and its player\nStop the scene from the server's view"
+					client ? "Removes this client and its player\nStop the scene from "
+							 "the server's view"
 						   : "Stops the active run and restores the edited scene"
 				);
 			}
@@ -2208,49 +2415,6 @@ namespace studio {
 			ImGui::TextDisabled("%zu player%s", players, players == 1 ? "" : "s");
 			return;
 		}
-
-		const size_t reporting = FocusedViewport;
-		const WorldId shown = ViewportWorld(reporting);
-		if (DrawingBuiltinTool == BuiltinStudioTool::ViewportName) {
-			ImGui::TextDisabled("Viewport %zu", reporting + 1);
-			return;
-		}
-		if (DrawingBuiltinTool == BuiltinStudioTool::SceneSelector) {
-			ImGui::SetNextItemWidth(180.0f * Settings.Scale);
-			const Name shownName = Universe->NameOf(shown);
-			const auto selectorLabel = [&](WorldId world, const Name &name) {
-				return WorldSelectorLabel(
-					name.IsValid() ? Label(name) : std::string_view{},
-					world.IsValid() && IsActivelyRunning(world)
-				);
-			};
-			const std::string shownLabel =
-				shown.IsValid() ? selectorLabel(shown, shownName) : std::string("(no scene)");
-			if (ImGui::BeginCombo("##scene", shownLabel.c_str())) {
-				for (const WorldId id : Universe->Worlds()) {
-					const Name name = Universe->NameOf(id);
-					const std::string itemLabel = selectorLabel(id, name);
-					if (ImGui::Selectable(itemLabel.c_str(), id == shown)) {
-						RetargetEditingViewport(reporting, id);
-					}
-				}
-				ImGui::EndCombo();
-			}
-			return;
-		}
-		if (DrawingBuiltinTool == BuiltinStudioTool::WorldState) {
-			if (shown.IsValid()) {
-				const engine::world::WorldState state = Universe->StateOf(shown);
-				const bool healthy = state == engine::world::WorldState::Active;
-				ImGui::PushStyleColor(
-					ImGuiCol_Text, healthy ? engine::ui::MutedColour() : engine::ui::WarningColour()
-				);
-				ImGui::TextUnformatted(engine::world::Describe(state));
-				ImGui::PopStyleColor();
-			} else {
-				ImGui::TextDisabled("no scene");
-			}
-		}
 	}
 
 	void Editor::DrawToolbar() {
@@ -2275,6 +2439,7 @@ namespace studio {
 		// control row. Counting that row explicitly keeps `NoScrollbar` from
 		// silently clipping the final plugin row.
 		if (ToolbarLayoutDirty) {
+			ENGINE_PROFILE_CAT("toolbar compose layout", engine::core::ProfileCategory::Render);
 			ToolbarLayout = ComposeToolbar(Plugins, ToolbarPrefs);
 			ToolbarLayoutDirty = false;
 		}
@@ -2313,7 +2478,7 @@ namespace studio {
 		constexpr float ZOOM_MINIMUM = 0.6f;
 		constexpr float ZOOM_MAXIMUM = 3.0f;
 		constexpr float ZOOM_STEP = 0.1f;
-	}
+	} // namespace
 
 	void Editor::ApplyZoomWheel(float &zoom) {
 		// **Anywhere in the panel, not only over the text.** This asked
@@ -2436,7 +2601,7 @@ namespace studio {
 				}
 			}
 
-			if (!text.empty()) {
+			if (copied != 0) {
 				text.push_back('\n');
 			}
 			text += message.Text;
@@ -2452,6 +2617,10 @@ namespace studio {
 	void Editor::DrawOutput() {
 		if (!ShowOutput) {
 			return;
+		}
+		if (FocusOutput > 0) {
+			--FocusOutput;
+			ImGui::SetNextWindowFocus();
 		}
 
 		if (!ImGui::Begin(OUTPUT, &ShowOutput)) {
@@ -2504,6 +2673,7 @@ namespace studio {
 		// palette filter with. Three notions of "matches what I typed" in one
 		// program is three things to learn.
 		TextField("##output-filter", OutputFilter, "filter output");
+		const bool filterActive = ImGui::IsItemActive();
 
 		ImGui::Separator();
 
@@ -2522,24 +2692,114 @@ namespace studio {
 				engine::ui::Typeface::Monospace, engine::ui::TextSize::Small, OutputZoom
 			);
 
-			size_t shown = 0;
+			auto &display = OutputRows;
+			const uint64_t firstSerial = Output.empty() ? 0 : Output.front().Serial;
+			const uint64_t lastSerial = Output.empty() ? 0 : Output.back().Serial;
+			const uint8_t levels =
+				static_cast<uint8_t>((ShowInfo ? 1 : 0) | (ShowWarnings ? 2 : 0) | (ShowErrors ? 4 : 0));
+			const float spacing = ImGui::GetStyle().ItemSpacing.y;
+			const auto *font = ImGui::GetFont();
+			const float fontSize = ImGui::GetFontSize();
+			const uint32_t fontBake = ImGui::GetFontBaked()->BakedId;
+			if (!display.Ready || display.First != firstSerial || display.Last != lastSerial ||
+				display.Count != Output.size() || display.Filter != OutputFilter ||
+				display.Levels != levels || display.Font != font || display.FontSize != fontSize ||
+				display.Spacing != spacing || display.FontBake != fontBake) {
+				ENGINE_PROFILE("output display index");
+				display.Rows.clear();
+				display.TotalHeight = 0;
+				display.MaximumWidth = 0;
+				for (size_t index = 0; index < Output.size(); ++index) {
+					const Message &message = Output[index];
+					const bool isError = message.Level == LogLevel::Error;
+					const bool isWarning = message.Level == LogLevel::Warning;
 
-			for (const Message &message : Output) {
-				const bool isError = message.Level == LogLevel::Error;
-				const bool isWarning = message.Level == LogLevel::Warning;
-
-				if (isError ? !ShowErrors : isWarning ? !ShowWarnings : !ShowInfo) {
-					continue;
-				}
-
-				if (!OutputFilter.empty()) {
-					int score = 0;
-					if (!FuzzyMatch(OutputFilter, message.Text, score)) {
+					if (isError ? !ShowErrors : isWarning ? !ShowWarnings : !ShowInfo) {
 						continue;
 					}
-				}
 
-				shown++;
+					if (!OutputFilter.empty()) {
+						int score = 0;
+						if (!FuzzyMatch(OutputFilter, message.Text, score)) {
+							continue;
+						}
+					}
+
+					const ImVec2 extent = ImGui::CalcTextSize(message.Text.c_str(), nullptr, false);
+					display.Rows.push_back({index, 0, extent.y});
+					display.MaximumWidth = std::max(display.MaximumWidth, extent.x);
+				}
+				display.First = firstSerial;
+				display.Last = lastSerial;
+				display.Count = Output.size();
+				display.Filter = OutputFilter;
+				display.Levels = levels;
+				display.Font = font;
+				display.FontBake = fontBake;
+				display.FontSize = fontSize;
+				display.Spacing = spacing;
+				display.Ready = true;
+				display.LayoutReady = false;
+			}
+			const size_t shown = display.Rows.size();
+			ImGuiWindow *window = ImGui::GetCurrentWindow();
+			const float originY = ImGui::GetCursorScreenPos().y;
+			const float originLocalY = ImGui::GetCursorPosY();
+			if (!display.LayoutReady || display.LayoutOrigin != originY) {
+				// Match ItemSize's screen-coordinate rounding, including fractional
+				// spacing and rows above the viewport after scrolling.
+				float cursor = originY;
+				for (auto &row : display.Rows) {
+					row.Offset = cursor - originY;
+					cursor = std::trunc(cursor + row.Height + spacing);
+				}
+				display.TotalHeight = cursor - originY;
+				display.LayoutOrigin = originY;
+				display.LayoutReady = true;
+			}
+			const float clipFirst = window->ClipRect.Min.y - originY - spacing;
+			const float clipEnd = window->ClipRect.Max.y - originY + spacing;
+			auto begin = std::lower_bound(
+				display.Rows.begin(),
+				display.Rows.end(),
+				clipFirst,
+				[spacing](const auto &row, float position) {
+					return row.Offset + row.Height + spacing < position;
+				}
+			);
+			auto end =
+				std::upper_bound(begin, display.Rows.end(), clipEnd, [](float position, const auto &row) {
+					return position < row.Offset;
+				});
+			const auto &context = *GImGui;
+			const bool navigation = context.NavWindow != nullptr &&
+									context.NavWindow->RootWindowForNav == window->RootWindowForNav &&
+									(context.NavMoveScoringItems || context.NavInitRequest);
+			if (navigation) {
+				// ItemAdd scores navigation before clipping. Rare keyboard moves
+				// need offscreen candidates, including variable-height successors.
+				begin = display.Rows.begin();
+				end = display.Rows.end();
+			}
+			auto focused = display.Rows.end();
+			if (!navigation && context.NavId != 0 && window->NavLastIds[0] == context.NavId) {
+				// Keep the focused item alive after scrolling it out of view, as
+				// ImGuiListClipper does, without submitting the intervening rows.
+				const float focusY = window->Pos.y + window->NavRectRel[0].GetCenter().y - originY;
+				focused = std::lower_bound(
+					display.Rows.begin(),
+					display.Rows.end(),
+					focusY,
+					[spacing](const auto &row, float position) {
+						return row.Offset + row.Height + spacing < position;
+					}
+				);
+			}
+			const auto submit = [&](const auto &row) {
+				const Message &message = Output[row.MessageIndex];
+				ImGui::SetCursorPosY(originLocalY + row.Offset);
+				const bool isError = message.Level == LogLevel::Error;
+				const bool isWarning = message.Level == LogLevel::Warning;
 
 				const unsigned int colour = isError		? engine::ui::ErrorColour()
 											: isWarning ? engine::ui::WarningColour()
@@ -2557,9 +2817,22 @@ namespace studio {
 				// `AllowOverlap` so the drag below sees the row under the
 				// pointer rather than only the one the press started on.
 				ImGui::PushID(static_cast<int>(message.Serial));
+				const ImVec2 textPosition = ImGui::GetCursorScreenPos();
 				ImGui::Selectable(
-					message.Text.c_str(), OutputSelected(message.Serial), ImGuiSelectableFlags_AllowOverlap
+					"##line",
+					OutputSelected(message.Serial),
+					ImGuiSelectableFlags_AllowOverlap,
+					ImVec2(0, row.Height)
 				);
+				if (ImGui::IsItemVisible()) {
+					// Log text is data, so ImGui's ## label syntax must not hide it.
+					ImGui::GetWindowDrawList()->AddText(
+						textPosition,
+						ImGui::GetColorU32(ImGuiCol_Text),
+						message.Text.data(),
+						message.Text.data() + message.Text.size()
+					);
+				}
 
 				if (ImGui::IsItemClicked()) {
 					// Shift extends from wherever the last press was, which is
@@ -2580,6 +2853,21 @@ namespace studio {
 				if (colour != 0u) {
 					ImGui::PopStyleColor();
 				}
+			};
+			if (focused < begin) submit(*focused);
+			for (auto row = begin; row != end; ++row)
+				submit(*row);
+			if (focused != display.Rows.end() && focused >= end) submit(*focused);
+			if (!display.Rows.empty()) {
+				// Submit the skipped extent too. This preserves scroll ranges, the
+				// following filter footer and the last-row tail target.
+				ImGui::SetCursorPosY(originLocalY + display.TotalHeight - spacing);
+				ImGui::Dummy(ImVec2(display.MaximumWidth, 0));
+				// SetScrollHereY uses the last item's original end, not its rounded
+				// next cursor. Restore it as ImGui's list clipper does after seeking.
+				const auto &last = display.Rows.back();
+				window->DC.CursorPosPrevLine.y = originY + last.Offset;
+				window->DC.PrevLineSize.y = last.Height;
 			}
 
 			// **Says what is hidden, not just what is shown.** A filtered log
@@ -2619,7 +2907,7 @@ namespace studio {
 		// **Not guarded on hovering**, unlike the wheel: somebody who has just
 		// dragged a selection has their hand on the keyboard and their pointer
 		// wherever the drag ended, which may be outside the panel entirely.
-		if (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)) {
+		if (!filterActive && ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)) {
 			if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_C)) {
 				CopyOutputSelection();
 			}
@@ -2673,14 +2961,51 @@ namespace studio {
 			current.Triangles,
 			current.Culled
 		);
-		ImGui::Text(
-			"%s  |  %u fps  |  %u draw calls, %llu triangles, %u culled",
-			state.c_str(),
-			StatusBar.FramesPerSecond,
-			StatusBar.DrawCalls,
-			static_cast<unsigned long long>(StatusBar.Triangles),
-			StatusBar.Culled
-		);
+		// Render rate is Studio's own loop; the simulation rate belongs to the
+		// focused viewport's world and only exists while that world runs.
+		const WorldId focusedWorld = ViewportWorld(FocusedViewport);
+		if (focusedWorld.IsValid())
+			StatusBar.Simulation.Sample(
+				ImGui::GetTime(), Universe->StatisticsOf(focusedWorld).Ticks, focusedWorld.Index
+			);
+		char simulation[32] = "sim stopped";
+		if (focusedWorld.IsValid() && ModeOf(focusedWorld) != RunMode::Edit) {
+			if (StatusBar.Simulation.Valid)
+				std::snprintf(
+					simulation,
+					sizeof(simulation),
+					"sim %.0f tps",
+					static_cast<double>(StatusBar.Simulation.Rate)
+				);
+			else
+				std::snprintf(simulation, sizeof(simulation), "sim measuring");
+		}
+		// Decoupled, the loop runs faster than frames are presented, so the
+		// line shows the same three rates as Settings > Decoupled Display:
+		// presented frames, loop iterations and world ticks.
+		if (DecoupledDisplay && !Settings.Headless)
+			ImGui::Text(
+				"%s  |  render %.0f fps | decoupled %.0f fps | sim %.0f Hz  |  %u draw calls, %llu "
+				"triangles, "
+				"%u culled",
+				state.c_str(),
+				Rates.PresentHz,
+				Rates.LoopHz,
+				Rates.SimulationHz,
+				StatusBar.DrawCalls,
+				static_cast<unsigned long long>(StatusBar.Triangles),
+				StatusBar.Culled
+			);
+		else
+			ImGui::Text(
+				"%s  |  render %u fps  |  %s  |  %u draw calls, %llu triangles, %u culled",
+				state.c_str(),
+				StatusBar.FramesPerSecond,
+				simulation,
+				StatusBar.DrawCalls,
+				static_cast<unsigned long long>(StatusBar.Triangles),
+				StatusBar.Culled
+			);
 
 		// **What is selected, which the explorer cannot say while you are
 		// looking at the viewport.** It is the one fact about the current state
@@ -2735,7 +3060,7 @@ namespace studio {
 		const std::vector<std::string> UNIVERSE_FILES{std::string(engine::game::UNIVERSE_EXTENSION)};
 		const std::vector<std::string> ZIP_FILES{".zip"};
 
-	}
+	} // namespace
 
 	void Editor::DrawRojoSync() {
 		if (!ShowRojoSync) {
@@ -2747,17 +3072,32 @@ namespace studio {
 		}
 
 		ImGui::TextWrapped(
-			"Sync a Rojo project into the active world, or sync a universe containing multiple worlds."
+			"Sync a Rojo project into the active world, or sync a "
+			"universe containing multiple worlds."
 		);
 		ImGui::SeparatorText("Project");
 		ImGui::InputTextWithHint(
 			"##rojo-project", "path to default.project.json", RojoProjectPath, sizeof(RojoProjectPath)
 		);
+		ImGui::Checkbox("Roblox", &RojoThroughRoblox);
+		if (ImGui::IsItemHovered()) {
+			ImGui::SetTooltip("Run through the Roblox translator: import a place first, lint every script");
+		}
+		if (RojoThroughRoblox) {
+			ImGui::InputTextWithHint(
+				"##rojo-base-place",
+				"optional .rbxl place imported first",
+				RojoBasePlace,
+				sizeof(RojoBasePlace)
+			);
+		}
 		if (ImGui::Button("Sync Project")) {
 			const std::filesystem::path path(RojoProjectPath);
 			std::error_code error;
 			if (!std::filesystem::is_regular_file(path, error)) {
 				Say("Rojo project does not exist: " + path.string(), LogLevel::Warning);
+			} else if (RojoThroughRoblox) {
+				SyncRojoThroughRoblox(path);
 			} else {
 				SyncRojo(path);
 			}
@@ -2845,11 +3185,46 @@ namespace studio {
 
 	void Editor::DrawDialogs() {
 		PumpWorldImport();
+		if (PendingDestructiveAction != DestructiveAction::None) {
+			ImGui::OpenPopup("Unsaved Changes");
+			if (ImGui::BeginPopupModal("Unsaved Changes", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+				const char *what =
+					PendingDestructiveAction == DestructiveAction::NewGame	  ? "starting a new game"
+					: PendingDestructiveAction == DestructiveAction::OpenGame ? "opening another game"
+																			  : "exiting";
+				ImGui::Text("Save changes before %s?", what);
+				const Availability saveable = Operators.Available(Action::Save);
+				ImGui::BeginDisabled(!saveable.Ready);
+				if (ImGui::Button("Save")) {
+					ImGui::CloseCurrentPopup();
+					SaveThenExecuteDestructiveAction();
+				}
+				ImGui::EndDisabled();
+				if (!saveable.Ready && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+					ImGui::SetTooltip("%s", saveable.Reason.c_str());
+				}
+				ImGui::SameLine();
+				if (ImGui::Button("Discard")) {
+					ImGui::CloseCurrentPopup();
+					ExecuteDestructiveAction();
+				}
+				ImGui::SameLine();
+				if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+					PendingDestructiveAction = DestructiveAction::None;
+					PendingDestructivePath.clear();
+					ImGui::CloseCurrentPopup();
+				}
+				ImGui::EndPopup();
+			}
+			// Resume any interrupted dialog on the next frame.
+			return;
+		}
+		bool exportDestinationRequested = false;
 		// **One modal shape for five questions, because they are one question.**
 		// Every dialog here asks for a path or a name and then does something
 		// with it; five hand-written popups would be five places for the Enter
 		// key to behave differently.
-		if (AskingSaveAs) {
+		if (AskingSaveAs && ConfirmOverwritePath.empty()) {
 			ImGui::OpenPopup("Save Game As");
 		}
 		if (AskingOpen) {
@@ -2887,19 +3262,57 @@ namespace studio {
 		}
 
 		if (engine::ui::FilePrompt("Save Game As", PathBuffer, "Save", GAME_FILES, false)) {
-			SaveGame(std::filesystem::path(PathBuffer));
+			// A bare name gets the game extension, or Open's filter would
+			// never show the file it just wrote.
+			std::filesystem::path path(PathBuffer);
+			if (path.extension().empty()) {
+				path += std::string(engine::game::GAME_EXTENSION);
+			}
+			std::error_code ignored;
+			const bool replaces = path != GamePath && std::filesystem::exists(path, ignored);
+			if (replaces) {
+				ConfirmOverwritePath = path;
+			} else if (SaveGame(path)) {
+				AskingSaveAs = false;
+				ResumeAfterSave();
+			}
+			// A failed save keeps the prompt up, with the reason in Output,
+			// so the path can be corrected instead of typed again.
+		} else if (AskingSaveAs && !ImGui::IsPopupOpen("Save Game As") && ConfirmOverwritePath.empty()) {
+			// Closed without saving, so whatever waited on the save is off.
 			AskingSaveAs = false;
-		} else if (!ImGui::IsPopupOpen("Save Game As")) {
-			AskingSaveAs = false;
+			AfterSaveAction = DestructiveAction::None;
+			AfterSavePath.clear();
+		}
+
+		if (!ConfirmOverwritePath.empty()) {
+			ImGui::OpenPopup("Replace File");
+		}
+		if (ImGui::BeginPopupModal("Replace File", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+			ImGui::Text("%s already exists. Replace it?", ConfirmOverwritePath.filename().string().c_str());
+			ImGui::TextDisabled("%s", ConfirmOverwritePath.string().c_str());
+			if (ImGui::Button("Replace")) {
+				const std::filesystem::path path = std::move(ConfirmOverwritePath);
+				ConfirmOverwritePath.clear();
+				if (SaveGame(path)) {
+					AskingSaveAs = false;
+					ImGui::CloseCurrentPopup();
+					ResumeAfterSave();
+				} else {
+					ImGui::CloseCurrentPopup();
+				}
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+				ConfirmOverwritePath.clear();
+				ImGui::CloseCurrentPopup();
+			}
+			ImGui::EndPopup();
 		}
 
 		if (engine::ui::FilePrompt("Open Game", PathBuffer, "Open", GAME_FILES, true)) {
 			const std::filesystem::path path(PathBuffer);
-			if (path.extension() == engine::game::UNIVERSE_EXTENSION) {
-				PrepareUniverseOpen(path);
-			} else {
-				OpenGame(path);
-			}
+			RequestDestructiveAction(DestructiveAction::OpenGame, path);
 			AskingOpen = false;
 		} else if (!ImGui::IsPopupOpen("Open Game")) {
 			AskingOpen = false;
@@ -3035,15 +3448,20 @@ namespace studio {
 			}
 			if (ExportChoices.Product == engine::game::ExportProduct::WorldFile) {
 				ImGui::TextWrapped(
-					"Active world only. Universe settings, other worlds, and deployment settings are not "
+					"Active world only. Universe settings, other worlds, "
+					"and deployment settings are not "
 					"included."
 				);
 			} else if (ExportChoices.Product == engine::game::ExportProduct::UniverseFolder) {
 				ImGui::TextWrapped(
-					"Editable manifest with sibling worlds and assets. Move the files and folders together."
+					"Editable manifest with sibling worlds and assets. "
+					"Move the files and folders together."
 				);
 			} else {
-				ImGui::TextWrapped("One portable server package with a complete signed processed catalogue.");
+				ImGui::TextWrapped(
+					"One portable server package with a complete signed "
+					"processed catalogue."
+				);
 			}
 
 			const bool projectZip = ExportChoices.Product == engine::game::ExportProduct::ProjectZip;
@@ -3080,6 +3498,7 @@ namespace studio {
 			if (ImGui::Button("Choose Destination...")) {
 				AskingExport = false;
 				AskingExportDestination = true;
+				exportDestinationRequested = true;
 				ImGui::CloseCurrentPopup();
 			}
 			ImGui::SameLine();
@@ -3101,13 +3520,14 @@ namespace studio {
 			AskingExportDestination = false;
 			if (PreparedExportRequest) {
 				PreparedExportPreflight =
-					PreflightExport(*PreparedExportRequest, *Universe, Content, ContentClient.get());
+					PreflightExport(*PreparedExportRequest, *Universe, Content, ContentClient.get(), Active);
 				AskingExportPreflight = true;
 			} else if (!requestReport.Findings.empty()) {
 				Say("export request: " + requestReport.Findings.front().Explanation, LogLevel::Error);
 				AskingExport = true;
 			}
-		} else if (AskingExportDestination && !ImGui::IsPopupOpen("Export Destination")) {
+		} else if (AskingExportDestination && !exportDestinationRequested &&
+				   !ImGui::IsPopupOpen("Export Destination")) {
 			AskingExportDestination = false;
 		}
 
@@ -3127,11 +3547,6 @@ namespace studio {
 				"Processed assets: %llu, %llu bytes",
 				static_cast<unsigned long long>(preflight.ProcessedAssets),
 				static_cast<unsigned long long>(preflight.ProcessedBytes)
-			);
-			ImGui::Text(
-				"Estimated: %llu bytes uncompressed, %llu bytes archive",
-				static_cast<unsigned long long>(preflight.EstimatedUncompressedBytes),
-				static_cast<unsigned long long>(preflight.EstimatedArchiveBytes)
 			);
 			ImGui::Text("Publisher key: %s", preflight.PublisherKeyValid ? "valid" : "missing or invalid");
 			ImGui::Text("Public HTTP: %s", preflight.PublicHttpIncluded ? "included" : "not included");
@@ -3253,6 +3668,11 @@ namespace studio {
 			AskingImport = false;
 		}
 
+		// Factory replacement can cancel the request outside an ImGui frame.
+		if (!AskingRenameWorld && ImGui::BeginPopupModal("Rename Scene")) {
+			ImGui::CloseCurrentPopup();
+			ImGui::EndPopup();
+		}
 		if (PathPrompt("Rename Scene", "Name", NameBuffer, "Rename")) {
 			PendingRenameWorld = RenamingWorld;
 			PendingRenameTo = NameBuffer;
@@ -3261,19 +3681,35 @@ namespace studio {
 			AskingRenameWorld = false;
 		}
 
-		if (PathPrompt("New World", "Name", NameBuffer, "Create")) {
-			if (!NameBuffer.empty()) {
-				const WorldId created = AddWorld(Name(NameBuffer));
-				if (created.IsValid()) {
+		if (PathPrompt(
+				"New World", "Name", NameBuffer, "Create", &NewWorldError, [this]() -> std::string_view {
+					if (NameBuffer.empty()) {
+						return "Enter a world name.";
+					}
+					if (Universe->Find(Name(NameBuffer)).IsValid()) {
+						return "A world with this name already exists.";
+					}
+					const WorldId created = AddWorld(Name(NameBuffer));
+					if (!created.IsValid()) {
+						return "Could not create the world.";
+					}
 					Active = created;
 					SelectionWorld = created;
 					ClearSelection();
 					Say("added world '" + NameBuffer + "'");
+					return {};
 				}
-			}
+			)) {
 			AskingNewWorld = false;
 		} else if (!ImGui::IsPopupOpen("New World")) {
 			AskingNewWorld = false;
 		}
+
+		// Let the current modal finish before asking to discard its work.
+		if (QuitRequested && PendingDestructiveAction == DestructiveAction::None &&
+			ImGui::GetTopMostPopupModal() == nullptr) {
+			QuitRequested = false;
+			RequestDestructiveAction(DestructiveAction::Exit);
+		}
 	}
-}
+} // namespace studio

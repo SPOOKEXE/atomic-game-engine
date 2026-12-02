@@ -24,6 +24,9 @@
 #include "JsBindings.hpp"
 
 #include <engine/ecs/Attributes.hpp>
+#include <engine/ecs/Instance.hpp>
+#include <engine/script/EcsInstanceMethods.hpp>
+#include <engine/script/InstanceShim.hpp>
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/Subtree.hpp>
 
@@ -167,6 +170,10 @@ namespace engine::script {
 				return *JsOf(Context).World;
 			}
 
+			uint64_t RuntimeIdentity() const override {
+				return JsOf(Context).RuntimeIdentity;
+			}
+
 			ChangeQueue &Changes() override {
 				return JsOf(Context).Changes;
 			}
@@ -180,7 +187,15 @@ namespace engine::script {
 			}
 
 			const HostRole &Role() const override {
-				return JsOf(Context).Role;
+				return JsExecutionRole(Context);
+			}
+
+			const std::shared_ptr<ComputeBridge> &Compute() const override {
+				return JsOf(Context).Compute;
+			}
+
+			std::shared_ptr<ProceduralEndpoint> Procedural() override {
+				return JsOf(Context).Package ? nullptr : JsOf(Context).Procedural;
 			}
 
 			const std::shared_ptr<DataCaptureBridge> &DataCapture() const override {
@@ -207,8 +222,69 @@ namespace engine::script {
 				return JsOf(Context).Waiters;
 			}
 
+			const TaskClock &Clock() const override {
+				return JsOf(Context).Clock;
+			}
+
 			ComputeJobs &Computations() override {
 				return JsOf(Context).Computations;
+			}
+
+			NodeGraphLibrary &NodeGraphs() override {
+				JsContext &bound = JsOf(Context);
+				if (bound.NodeGraphs == nullptr) {
+					JSContext *context = Context;
+					bound.NodeGraphs = std::make_unique<NodeGraphLibrary>(
+						[context](CallbackRef callback) { Release(context, callback); }, bound.NodeGraphSource
+					);
+				}
+				return *bound.NodeGraphs;
+			}
+
+			bool InvokeCallback(
+				CallbackRef callback,
+				std::span<const ScriptValue> arguments,
+				ScriptValue &result,
+				std::string &error,
+				bool readOnly
+			) override {
+				JSValueConst function = Held(Context, callback);
+				if (!JS_IsFunction(Context, function)) {
+					error = "the callback is gone";
+					return false;
+				}
+				std::vector<JSValue> values;
+				values.reserve(arguments.size());
+				for (const ScriptValue &argument : arguments) {
+					values.push_back(FromScriptValue(Context, argument));
+				}
+				JsContext &bound = JsOf(Context);
+				if (readOnly) {
+					bound.ReadOnlyDepth++;
+				}
+				JSValue answer =
+					JS_Call(Context, function, JS_UNDEFINED, static_cast<int>(values.size()), values.data());
+				if (readOnly) {
+					bound.ReadOnlyDepth--;
+				}
+				for (JSValue value : values) {
+					JS_FreeValue(Context, value);
+				}
+				if (JS_IsException(answer)) {
+					JSValue thrown = JS_GetException(Context);
+					const char *text = JS_ToCString(Context, thrown);
+					error = text != nullptr ? text : "the callback threw";
+					JS_FreeCString(Context, text);
+					JS_FreeValue(Context, thrown);
+					return false;
+				}
+				CodecStatus why = CodecStatus::Ok;
+				const bool read = JS_IsUndefined(answer) || ToScriptValue(Context, answer, result, 0, why);
+				JS_FreeValue(Context, answer);
+				if (!read) {
+					error = "the callback returned a value with no script form";
+				}
+				return read;
 			}
 
 			Entity Subject() const override {
@@ -248,12 +324,55 @@ namespace engine::script {
 				return value;
 			}
 
+			std::string AsBoundedString(size_t index, size_t maximum) override {
+				if (index >= Argc || !JS_IsString(Argv[index])) Raise("expected a string");
+				const JSValue size = JS_GetPropertyStr(Context, Argv[index], "length");
+				int64_t characters = 0;
+				const int read = JS_ToInt64(Context, &characters, size);
+				JS_FreeValue(Context, size);
+				if (read < 0 || characters < 0 || static_cast<uint64_t>(characters) > maximum)
+					Raise("string is too large");
+				size_t length = 0;
+				const char *text = JS_ToCStringLen(Context, &length, Argv[index]);
+				if (text == nullptr) Raise("expected a string");
+				if (length > maximum) {
+					JS_FreeCString(Context, text);
+					Raise("string is too large");
+				}
+				std::string value(text, length);
+				JS_FreeCString(Context, text);
+				return value;
+			}
+
 			std::vector<std::byte> AsBytes(size_t index, size_t maximum) override {
-				if (index >= Argc || !JS_IsArrayBuffer(Argv[index])) {
+				if (index >= Argc) {
 					Raise("expected an ArrayBuffer");
 				}
 				size_t length = 0;
-				const uint8_t *data = JS_GetArrayBuffer(Context, &length, Argv[index]);
+				const uint8_t *data = nullptr;
+				if (JS_IsArrayBuffer(Argv[index])) {
+					data = JS_GetArrayBuffer(Context, &length, Argv[index]);
+				} else {
+					// A typed array view, such as the `Float32Array` an author
+					// fills, reads as the bytes it covers.
+					size_t offset = 0;
+					size_t viewLength = 0;
+					size_t element = 0;
+					JSValue backing =
+						JS_GetTypedArrayBuffer(Context, Argv[index], &offset, &viewLength, &element);
+					if (JS_IsException(backing)) {
+						JS_FreeValue(Context, JS_GetException(Context));
+						Raise("expected an ArrayBuffer or a typed array");
+					}
+					size_t backingLength = 0;
+					const uint8_t *base = JS_GetArrayBuffer(Context, &backingLength, backing);
+					JS_FreeValue(Context, backing);
+					if (base == nullptr || offset + viewLength > backingLength) {
+						Raise("expected an ArrayBuffer or a typed array");
+					}
+					data = base + offset;
+					length = viewLength;
+				}
 				if (data == nullptr && length != 0) {
 					Raise("expected an ArrayBuffer");
 				}
@@ -461,7 +580,12 @@ namespace engine::script {
 					}
 					geometry.Alphas.push_back(static_cast<float>(alpha));
 					JS_FreeValue(Context, value);
+
+					const char *skinError = ReadVertexSkin(vertex, geometry, at, vertexCount);
 					JS_FreeValue(Context, vertex);
+					if (skinError != nullptr) {
+						Raise(skinError);
+					}
 				}
 
 				const uint32_t indexCount = lengthOf(Argv[index + 1]);
@@ -477,6 +601,86 @@ namespace engine::script {
 						Raise("EditableMesh indices must be non-negative uint32 values");
 					}
 					geometry.Indices.push_back(static_cast<uint32_t>(value));
+				}
+			}
+
+			// Reads up to four numbers of an array property into `out`, or returns
+			// a refusal. Frees everything it fetched.
+			const char *ReadInfluenceArray(JSValueConst array, float *out, uint32_t &count) {
+				if (!JS_IsArray(array)) return "EditableMesh vertex Joints and Weights must be arrays";
+				JSValue held = JS_GetPropertyStr(Context, array, "length");
+				count = 0;
+				JS_ToUint32(Context, &count, held);
+				JS_FreeValue(Context, held);
+				if (count > 4) return "EditableMesh vertex Joints and Weights hold at most four values";
+				for (uint32_t at = 0; at < count; at++) {
+					JSValue item = JS_GetPropertyUint32(Context, array, at);
+					double value = 0.0;
+					const bool number = JS_IsNumber(item) && JS_ToFloat64(Context, &value, item) == 0;
+					JS_FreeValue(Context, item);
+					if (!number) return "EditableMesh vertex Joints and Weights must hold numbers";
+					out[at] = static_cast<float>(value);
+				}
+				return nullptr;
+			}
+
+			// The optional `Joints` and `Weights` of one vertex record. Any vertex
+			// with a skin gives every vertex one. Returns a refusal or null.
+			const char *ReadVertexSkin(
+				JSValueConst vertex, scene::EditableMeshGeometry &geometry, uint32_t at, uint32_t vertexCount
+			) {
+				JSValue joints = JS_GetPropertyStr(Context, vertex, "Joints");
+				JSValue weights = JS_GetPropertyStr(Context, vertex, "Weights");
+				const bool hasJoints = !JS_IsUndefined(joints) && !JS_IsNull(joints);
+				const bool hasWeights = !JS_IsUndefined(weights) && !JS_IsNull(weights);
+				const char *error = nullptr;
+				float jointValues[4]{};
+				float weightValues[4]{};
+				uint32_t jointCount = 0;
+				uint32_t weightCount = 0;
+				if (hasJoints != hasWeights) {
+					error = "EditableMesh vertex Joints and Weights must be given together";
+				} else if (hasJoints) {
+					error = ReadInfluenceArray(joints, jointValues, jointCount);
+					if (error == nullptr) error = ReadInfluenceArray(weights, weightValues, weightCount);
+					if (error == nullptr && jointCount != weightCount)
+						error = "EditableMesh vertex Joints and Weights must be the same length";
+				}
+				JS_FreeValue(Context, joints);
+				JS_FreeValue(Context, weights);
+				if (error != nullptr || !hasJoints) return error;
+				if (geometry.Joints.empty()) {
+					geometry.Joints.assign(vertexCount, scene::EditableJoints{});
+					geometry.Weights.assign(vertexCount, scene::EditableWeights{});
+				}
+				for (uint32_t slot = 0; slot < jointCount; slot++) {
+					if (!(jointValues[slot] >= 0.0f) || jointValues[slot] >= 65536.0f ||
+						std::floor(jointValues[slot]) != jointValues[slot])
+						return "EditableMesh vertex Joints must be palette slots";
+					geometry.Joints[at][slot] = static_cast<uint16_t>(jointValues[slot]);
+					geometry.Weights[at][slot] = weightValues[slot];
+				}
+				return nullptr;
+			}
+
+			void ReadInstances(size_t index, std::vector<ecs::Entity> &out) override {
+				out.clear();
+				if (index >= Argc || !JS_IsArray(Argv[index])) {
+					Raise("expected an array of Instances");
+				}
+				JSValue held = JS_GetPropertyStr(Context, Argv[index], "length");
+				uint32_t count = 0;
+				JS_ToUint32(Context, &count, held);
+				JS_FreeValue(Context, held);
+				out.reserve(count);
+				for (uint32_t at = 0; at < count; at++) {
+					JSValue item = JS_GetPropertyUint32(Context, Argv[index], at);
+					const ecs::Entity instance = JsEntityOf(Context, item);
+					JS_FreeValue(Context, item);
+					if (instance == ecs::NULL_ENTITY) {
+						Raise("expected an Instance");
+					}
+					out.push_back(instance);
 				}
 			}
 
@@ -560,6 +764,22 @@ namespace engine::script {
 					return false;
 				}
 				return ToScriptValue(Context, Argv[index], out, 0, why);
+			}
+
+			bool ReadBoundedValue(size_t index, ScriptValue &out, CodecStatus &why, size_t maximum) override {
+				if (index >= Argc) {
+					why = CodecStatus::Unsupported;
+					return false;
+				}
+				ValueReadBudget budget{maximum};
+				if (!budget.Charge(sizeof(ScriptValue))) {
+					why = CodecStatus::TooLarge;
+					return false;
+				}
+				ScriptValue candidate;
+				if (!ToScriptValue(Context, Argv[index], candidate, 0, why, &budget)) return false;
+				out = std::move(candidate);
+				return true;
 			}
 
 			void ReadFieldNames(size_t index, std::vector<std::string> &out) override {
@@ -695,6 +915,22 @@ namespace engine::script {
 				Set(JS_NewArrayBufferCopy(Context, value.empty() ? nullptr : data, value.size()));
 			}
 
+			void ReturnRecord(const ScriptValue &fields, std::span<const NamedBytes> buffers) override {
+				JSValue record = FromScriptValue(Context, fields);
+				for (const NamedBytes &buffer : buffers) {
+					const auto *data = reinterpret_cast<const uint8_t *>(buffer.Bytes.data());
+					JS_SetPropertyStr(
+						Context,
+						record,
+						std::string(buffer.Name).c_str(),
+						JS_NewArrayBufferCopy(
+							Context, buffer.Bytes.empty() ? nullptr : data, buffer.Bytes.size()
+						)
+					);
+				}
+				Set(record);
+			}
+
 			void ReturnStrings(std::span<const std::string_view> values) override {
 				// **A real `Array` and not an object with numeric keys**, which
 				// is what the Luau half's one-based table means here: `map`,
@@ -714,10 +950,12 @@ namespace engine::script {
 
 			void ReturnInstances(std::span<const Entity> values) override {
 				JSValue array = JS_NewArray(Context);
-				for (size_t index = 0; index < values.size(); index++) {
-					JS_SetPropertyUint32(
-						Context, array, static_cast<uint32_t>(index), MakeJsInstance(Context, values[index])
-					);
+				uint32_t written = 0;
+				const auto &role = Role();
+				const bool client = role.Client && !role.Server;
+				for (const Entity value : values) {
+					if (!InstanceVisibleToScript(World(), value, client)) continue;
+					JS_SetPropertyUint32(Context, array, written++, MakeJsInstance(Context, value));
 				}
 				Set(array);
 			}
@@ -789,6 +1027,8 @@ namespace engine::script {
 			}
 
 			void ReturnInstance(ecs::Entity value) override {
+				const auto &role = Role();
+				value = InstanceForScriptRead(World(), value, role.Client && !role.Server);
 				// Nil for a null, which this language spells `null` - see the
 				// interface. `MakeJsInstance` makes the same call.
 				Set(MakeJsInstance(Context, value));
@@ -946,6 +1186,8 @@ namespace engine::script {
 		// implementation across a list of names.
 		JSValue
 		NeutralJsMethod(JSContext *context, JSValueConst self, int argc, JSValueConst *argv, int magic) {
+			const char *name = NeutralInstanceMethods()[static_cast<size_t>(magic)].Name;
+			if (!ReadOnlyMethodName(name) && !JsWorldWritable(context, name)) return JS_EXCEPTION;
 			JsCall call(context, self, argc, argv);
 
 			try {
@@ -955,6 +1197,10 @@ namespace engine::script {
 				if (call.Subject() == ecs::NULL_ENTITY) {
 					call.Raise("not an instance");
 				}
+				const auto &role = call.Role();
+				const bool client = call.World().AdoptOnly() || (role.Client && !role.Server);
+				if (!client && ecs::IsClientLocalInstance(call.World(), call.Subject()))
+					call.Raise("client-owned instances are private to client execution");
 				NeutralInstanceMethods()[static_cast<size_t>(magic)].Function(call);
 			} catch (const JsRaised &) {
 				return JS_EXCEPTION;
@@ -981,6 +1227,8 @@ namespace engine::script {
 		// difference.
 		JSValue
 		NeutralJsServiceMethod(JSContext *context, JSValueConst, int argc, JSValueConst *argv, int magic) {
+			const char *name = JsOf(context).ServiceMethodNames[static_cast<size_t>(magic)];
+			if (!ReadOnlyMethodName(name) && !JsWorldWritable(context, name)) return JS_EXCEPTION;
 			JsCall call(context, JsCall::OnService{}, argc, argv);
 
 			try {
@@ -1032,6 +1280,7 @@ namespace engine::script {
 		JSValue
 		NeutralJsServiceSet(JSContext *context, JSValueConst, int argc, JSValueConst *argv, int magic) {
 			const JsServiceProperty &row = JsOf(context).ServiceProperties[static_cast<size_t>(magic)];
+			if (!JsWorldWritable(context, row.Row->Name)) return JS_EXCEPTION;
 
 			JsCall call(context, JsCall::OnService{}, argc, argv);
 			try {
@@ -1071,10 +1320,12 @@ namespace engine::script {
 		JSContext *context, JSValueConst service, std::span<const ServiceMethod> methods
 	) {
 		std::vector<ScriptMethod> &rows = JsOf(context).ServiceMethods;
+		std::vector<const char *> &names = JsOf(context).ServiceMethodNames;
 
 		for (const ServiceMethod &method : methods) {
 			const auto row = static_cast<int>(rows.size());
 			rows.push_back(method.Function);
+			names.push_back(method.Name);
 
 			JS_SetPropertyStr(
 				context,
@@ -1137,7 +1388,7 @@ namespace engine::script {
 			const bool accepted = completion.Result == scene::EditableMeshCommit::Applied ||
 								  completion.Result == scene::EditableMeshCommit::Unchanged;
 			JSValue argument = JS_NewBool(context, accepted);
-			JSValue result = JS_Call(context, Held(context, resolver), JS_UNDEFINED, 1, &argument);
+			JSValue result = InvokeJsCallback(context, resolver, 1, &argument);
 			JS_FreeValue(context, argument);
 			if (JS_IsException(result) && firstError.empty()) {
 				firstError = "a resumed EditableMesh.SetGeometry failed";
@@ -1183,7 +1434,7 @@ namespace engine::script {
 				firstError = completion.Error;
 			}
 
-			JSValue result = JS_Call(context, Held(context, resolver), JS_UNDEFINED, 1, &value);
+			JSValue result = InvokeJsCallback(context, resolver, 1, &value);
 			JS_FreeValue(context, value);
 			if (JS_IsException(result) && firstError.empty()) {
 				firstError = "a resumed compute job failed";

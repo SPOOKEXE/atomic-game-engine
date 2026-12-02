@@ -51,6 +51,7 @@
 #include <engine/datastore/Backend.hpp>
 #include <engine/datastore/Provider.hpp>
 #include <engine/ui/Theme.hpp>
+#include <engine/world/Lifecycle.hpp>
 #include <engine/world/SharedStoreFile.hpp>
 
 #include <array>
@@ -196,6 +197,45 @@ namespace studio {
 		bool Save() const;
 	};
 
+	// Which panels were open in each scene, kept in `panels.json`.
+	//
+	// **Keyed by game file and world name, never stored in the world.** Which
+	// panels are open is the editor's state (`mono.studio/AGENTS.md`), so it
+	// lives with Studio's configuration and a world file stays the same on
+	// every machine.
+	//
+	// @since v0.26
+	struct ScenePanels {
+		// What one scene had open when it was last left.
+		struct Layout {
+			// Panel id to whether it was open.
+			std::map<std::string, bool> Open;
+			// Extra viewports pinned to this scene. Viewports showing other
+			// scenes belong to those scenes and are not counted here.
+			size_t Viewports = 0;
+		};
+
+		// Scene key to its layout. See `Key`.
+		std::map<std::string, Layout> Scenes;
+
+		// The key a scene is remembered under.
+		//
+		// @param game  The game file, or empty for one never saved.
+		// @param world The world's name.
+		// @return The key.
+		static std::string Key(const std::filesystem::path &game, std::string_view world);
+
+		// Reads `panels.json`.
+		//
+		// @return `false` when there is nothing to read, leaving this empty.
+		bool Load();
+
+		// Writes `panels.json`.
+		//
+		// @return `false` when it could not be written.
+		bool Save() const;
+	};
+
 	// Which faces a scale drag moves.
 	//
 	// **A preference rather than a modifier key**, because it is a decision
@@ -255,6 +295,15 @@ namespace studio {
 		// property or a running world's simulation state.
 		bool ShowParticleEmitters = true;
 
+		// The rest of the View menu's viewport toggles, kept with the grid
+		// because they sit in the same menu and the same toolbar row.
+		//@{
+		bool ShowDirectionGizmo = true;
+		bool ShowCursor = true;
+		bool OrbitCamera = false;
+		bool DirectionLocked = false;
+		//@}
+
 		// Whether Studio asks its renderer to cull clusters outside the current
 		// level-of-detail range. The renderer remains responsible for its
 		// projected-area choice inside that range.
@@ -269,6 +318,15 @@ namespace studio {
 		float LOD2Distance = 60.0f;
 		float LOD3Distance = 120.0f;
 		//@}
+
+		// How far the edit viewport draws, in studs: its far clip plane. Large
+		// so an imported place is visible end to end; a fast fly speed can still
+		// push it further. Clamped to `MINIMUM_VIEW_DISTANCE` through
+		// `MAXIMUM_VIEW_DISTANCE` on load.
+		float ViewDistance = DEFAULT_VIEW_DISTANCE;
+		static constexpr float DEFAULT_VIEW_DISTANCE = 24000.0f;
+		static constexpr float MINIMUM_VIEW_DISTANCE = 50.0f;
+		static constexpr float MAXIMUM_VIEW_DISTANCE = 1000000.0f;
 
 		// Whether Studio loads and saves the durable DataStore through the local
 		// provider. Off by default so opening an authored world cannot write
@@ -364,15 +422,6 @@ namespace studio {
 		// with, and somebody who pressed Start got a bridge talking to nothing.
 		int ControlPort = engine::control::DEFAULT_PORT;
 
-		// Which of the panels somebody keeps open.
-		//@{
-		bool ShowStatistics = false;
-		bool ShowFrameGraph = false;
-		bool ShowHeap = false;
-		bool ShowAssets = false;
-		bool ShowControl = false;
-		//@}
-
 		// The frame graph's auto-pause rules, armed at start-up.
 		//
 		// **Kept because a rule is written for a spike that has not happened
@@ -408,11 +457,24 @@ namespace studio {
 		float InterfaceIdleHz = 20.0f;
 		float RendererFocusedHz = 120.0f;
 		float RendererUnfocusedHz = 10.0f;
+		// Decoupled Display, its frame rate (0 follows the monitor) and the
+		// simulation tick rate a run uses when `--tick-rate` is not given.
+		bool DecoupledDisplay = true;
+		float DisplayRateHz = 60.0f;
+		bool LatestFrame = false;
+		double TickRate = 60.0;
 		//@}
 
-		// Bypasses every adaptive frame-rate ceiling without discarding the four
-		// configured rates. Turning it off restores those rates immediately.
-		bool Uncapped = false;
+		// Bypasses every adaptive frame-rate ceiling by default without discarding
+		// the four configured rates. Turning it off restores those rates.
+		bool Uncapped = true;
+
+		// Empty-world lifecycle settings shown in General Settings.
+		//@{
+		bool AutoManageWorlds = true;
+		engine::world::IdleSleep IdleSleepMode = engine::world::IdleSleep::Timeout;
+		float IdleCloseSeconds = static_cast<float>(engine::world::DEFAULT_IDLE_LIMIT_SECONDS);
+		//@}
 
 		// Whether `DefaultWorlds` came from a file rather than from nothing.
 		// See the load path for why absent and empty are different answers.

@@ -1,4 +1,8 @@
+#include "UiDocumentFile.hpp"
+#include "UiExternalImport.hpp"
+
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Chars.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Values.hpp>
@@ -22,8 +26,6 @@
 #include <optional>
 #include <span>
 #include <studio/Editor.hpp>
-#include <studio/UiDocumentFile.hpp>
-#include <studio/UiExternalImport.hpp>
 #include <vector>
 
 namespace studio {
@@ -226,8 +228,27 @@ namespace studio {
 	}
 
 	void Editor::DrawUiAuthoring() {
-		if (!ShowUiAuthoring) return;
+		const auto discardDraft = [&] {
+			if (!UiAuthoringDraftWorld.IsValid() && UiAuthoringTextDrafts.empty()) return;
+			UiAuthoringDraftWorld = {};
+			UiAuthoringDraftEntity = 0;
+			UiAuthoringDraftStoreIdentity = 0;
+			UiAuthoringDraftSelectionRevision = SelectionChangeRevision;
+			UiAuthoringDraftEpoch++;
+			UiAuthoringTextDrafts.clear();
+		};
+		const auto discardChangedHiddenSelection = [&] {
+			if (UiAuthoringDraftWorld.IsValid() &&
+				UiAuthoringDraftSelectionRevision != SelectionChangeRevision) {
+				discardDraft();
+			}
+		};
+		if (!ShowUiAuthoring) {
+			discardChangedHiddenSelection();
+			return;
+		}
 		if (!ImGui::Begin("UI Authoring", &ShowUiAuthoring)) {
+			discardChangedHiddenSelection();
 			ImGui::End();
 			return;
 		}
@@ -259,9 +280,7 @@ namespace studio {
 					} else if (!imported && !report.Issues.empty()) {
 						UiDocumentStatus = report.Issues.front().Message;
 					}
-					Commands->FinishRecording(
-						*recording, imported ? FinishOperation::Commit : FinishOperation::Cancel
-					);
+					FinishRecording(*recording, imported ? FinishOperation::Commit : FinishOperation::Cancel);
 					if (imported) {
 						MarkModified();
 						UiDocumentStatus = std::to_string(roots.size()) + " UI root(s) imported";
@@ -289,9 +308,7 @@ namespace studio {
 						store, Active, parent, UiThemeTokenImportPath, *Commands, roots, report
 					);
 				});
-				Commands->FinishRecording(
-					*recording, imported ? FinishOperation::Commit : FinishOperation::Cancel
-				);
+				FinishRecording(*recording, imported ? FinishOperation::Commit : FinishOperation::Cancel);
 				if (status != engine::world::WorldStatus::Ok)
 					UiDocumentStatus = "the edit world is unavailable";
 				else if (!imported)
@@ -323,9 +340,7 @@ namespace studio {
 						store, Active, UiLocalizationImportPath, *Commands, table, report
 					);
 				});
-				Commands->FinishRecording(
-					*recording, imported ? FinishOperation::Commit : FinishOperation::Cancel
-				);
+				FinishRecording(*recording, imported ? FinishOperation::Commit : FinishOperation::Cancel);
 				if (status != engine::world::WorldStatus::Ok)
 					UiDocumentStatus = "the edit world is unavailable";
 				else if (!imported)
@@ -364,20 +379,15 @@ namespace studio {
 		if (!UiDocumentStatus.empty()) ImGui::TextUnformatted(UiDocumentStatus.c_str());
 		ImGui::Separator();
 		if (!SelectionWorld.IsValid() || Selection.size() != 1) {
+			discardDraft();
 			ImGui::TextDisabled("select one GUI instance or UI modifier");
 			ImGui::End();
 			return;
 		}
 
 		const Entity selected = Selection.front();
-		if (UiAuthoringDraftEntity != selected.Id) {
-			UiAuthoringDraftEntity = selected.Id;
-			UiAuthoringDraftEpoch++;
-		}
 		const std::string selectedDraftPrefix = std::to_string(selected.Id) + ":";
-		std::erase_if(UiAuthoringTextDrafts, [&](const auto &entry) {
-			return !entry.first.starts_with(selectedDraftPrefix);
-		});
+		uint64_t selectedStoreIdentity = 0;
 		UiSummary summary;
 		std::optional<PropertyEdit> propertyEdit;
 		std::optional<engine::gui::UITheme> themeEdit;
@@ -403,7 +413,10 @@ namespace studio {
 				}
 				draft->second = text.data();
 			}
-			if (!ImGui::IsItemDeactivated()) return std::nullopt;
+			if (!ImGui::IsItemDeactivated()) {
+				if (!ImGui::IsItemActive()) UiAuthoringTextDrafts.erase(draft);
+				return std::nullopt;
+			}
 			const bool commit = ImGui::IsItemDeactivatedAfterEdit();
 			std::string completed = std::move(draft->second);
 			UiAuthoringTextDrafts.erase(draft);
@@ -416,6 +429,7 @@ namespace studio {
 
 		Universe->Enter(SelectionWorld, [&](Store &store) {
 			if (!store.Alive(selected)) return;
+			selectedStoreIdentity = store.Identity();
 			summary.IsGui = store.IsA(selected, engine::gui::GuiClass("GuiBase"));
 			summary.IsCollector = store.IsA(selected, engine::gui::GuiClass("LayerCollector"));
 			if (const auto *value = store.Get<engine::gui::StyleClass>(selected)) summary.StyleClass = *value;
@@ -507,10 +521,26 @@ namespace studio {
 
 		if (!summary.IsGui && !summary.HasStyle && !summary.HasTheme && !summary.HasBinding &&
 			!summary.HasAnimation) {
+			discardDraft();
 			ImGui::TextDisabled("the selected instance is not part of the game UI system");
 			ImGui::End();
 			return;
 		}
+		if (UiAuthoringDraftWorld != SelectionWorld || UiAuthoringDraftEntity != selected.Id ||
+			UiAuthoringDraftStoreIdentity != selectedStoreIdentity ||
+			UiAuthoringDraftSelectionRevision != SelectionChangeRevision) {
+			UiAuthoringDraftWorld = SelectionWorld;
+			UiAuthoringDraftEntity = selected.Id;
+			UiAuthoringDraftStoreIdentity = selectedStoreIdentity;
+			UiAuthoringDraftSelectionRevision = SelectionChangeRevision;
+			UiAuthoringDraftEpoch++;
+			UiAuthoringTextDrafts.clear();
+		}
+		// Widget state belongs to an instance in one world, not to an entity id alone.
+		ImGui::PushID(static_cast<int>(SelectionWorld.Index));
+		ImGui::PushID(static_cast<int>(selected.Id));
+		ImGui::PushID(static_cast<int>(selected.Id >> 32U));
+		ImGui::PushID(static_cast<int>(UiAuthoringDraftEpoch));
 		ImGui::TextDisabled("edits use the same authored values and undo history as Properties");
 
 		if (summary.IsGui && ImGui::CollapsingHeader("Styles", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -1218,8 +1248,9 @@ namespace studio {
 						if (const auto value = editText("value", current)) {
 							if (argument.Type == engine::gui::LocalizedArgumentType::Number) {
 								double parsed = 0.0;
-								const auto result =
-									std::from_chars(value->data(), value->data() + value->size(), parsed);
+								const auto result = engine::core::FromChars(
+									value->data(), value->data() + value->size(), parsed
+								);
 								if (result.ec == std::errc{} && result.ptr == value->data() + value->size() &&
 									std::isfinite(parsed))
 									edited().Values[index].Number = parsed;
@@ -1338,7 +1369,7 @@ namespace studio {
 				);
 				wrote = true;
 			});
-			Commands->FinishRecording(*recording, wrote ? FinishOperation::Commit : FinishOperation::Cancel);
+			FinishRecording(*recording, wrote ? FinishOperation::Commit : FinishOperation::Cancel);
 			if (wrote) MarkModified();
 		};
 		if (themeEdit) replaceComponent(*themeEdit, "Edit UI theme token");
@@ -1540,12 +1571,14 @@ namespace studio {
 					wrote = true;
 					UiDocumentStatus = "repeated direct values extracted into the assigned theme";
 				});
-				Commands->FinishRecording(
-					*recording, wrote ? FinishOperation::Commit : FinishOperation::Cancel
-				);
+				FinishRecording(*recording, wrote ? FinishOperation::Commit : FinishOperation::Cancel);
 				if (wrote) MarkModified();
 			}
 		}
+		ImGui::PopID();
+		ImGui::PopID();
+		ImGui::PopID();
+		ImGui::PopID();
 		ImGui::End();
 	}
 }

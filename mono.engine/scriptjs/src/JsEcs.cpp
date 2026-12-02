@@ -21,12 +21,15 @@
 #include "JsBindings.hpp"
 
 #include <engine/core/Log.hpp>
+#include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Schema.hpp>
 #include <engine/script/EcsInstanceMethods.hpp>
+#include <engine/script/InstanceShim.hpp>
 
 #include <algorithm>
 #include <array>
 #include <new>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -49,6 +52,21 @@ namespace engine::script {
 
 		Store &StoreOf(JSContext *context) {
 			return *JsOf(context).World;
+		}
+
+		bool ClientExecution(JSContext *context) {
+			const auto &role = JsExecutionRole(context);
+			return StoreOf(context).AdoptOnly() || (role.Client && !role.Server);
+		}
+
+		bool MayWriteComponent(JSContext *context, Entity entity, ComponentId component) {
+			const auto &store = StoreOf(context);
+			if (!ClientExecution(context)) return !ecs::IsClientLocalInstance(store, entity);
+			return store.Alive(entity) && Store::IsPredicted(entity) &&
+				   ecs::IsClientLocalInstance(store, entity) &&
+				   component != Components::Of<ecs::Hierarchy>() &&
+				   component != Components::Of<ecs::InstanceClass>() &&
+				   component != Components::Of<ecs::ClientLocal>();
 		}
 
 		// One component value, constructed and destroyed properly.
@@ -150,28 +168,143 @@ namespace engine::script {
 		//
 		// **A component the engine declared and a component nobody declared are
 		// different mistakes**, exactly as they are on the Luau side.
-		const Schema *FindSchema(JSContext *context, const char *name, ComponentId &out, JSValue &error) {
+		//
+		// @return `false` having thrown for a name nothing declared. `schema` is
+		//         the script component's schema, or null for an engine one.
+		bool FindComponent(JSContext *context, const char *name, ComponentId &out, const Schema *&schema) {
 			const ComponentId id = Components::Find(Name(name));
 			if (!id.IsValid()) {
-				error = JS_ThrowReferenceError(
+				JS_ThrowReferenceError(
 					context, "no component named '%s' - declare it with World.DefineComponent first", name
 				);
-				return nullptr;
+				return false;
 			}
-
-			const Schema *schema = Schemas::Of(id);
-			if (schema == nullptr) {
-				error = JS_ThrowTypeError(
-					context,
-					"'%s' is a component the engine declares, so it has no script-readable fields. "
-					"Reach it through the properties of the instance that carries it",
-					name
-				);
-				return nullptr;
-			}
-
 			out = id;
-			return schema;
+			schema = Schemas::Of(id);
+			return true;
+		}
+
+		// False, having thrown, for an engine component a script may not add or
+		// remove.
+		bool ScriptWritableEngine(JSContext *context, ComponentId id, const char *name) {
+			if (EngineComponentScriptWritable(id)) return true;
+			JS_ThrowTypeError(
+				context, "'%s' is part of what makes an entity an instance, so scripts cannot write it", name
+			);
+			return false;
+		}
+
+		// One engine property of `entity` as a JavaScript value, or an exception.
+		JSValue EngineProperty(
+			JSContext *context,
+			const Store &store,
+			Entity entity,
+			const ecs::PropertyDescriptor &property,
+			bool client
+		) {
+			const char *field = property.Spelling.data();
+			if (property.Type == PropertyType::String) {
+				std::string text;
+				if (!ReadInstanceProperty(store, entity, property, &text, sizeof(text), client)) {
+					return JS_ThrowTypeError(context, "could not read '%s'", field);
+				}
+				return JS_NewStringLen(context, text.data(), text.size());
+			}
+			alignas(16) unsigned char bytes[WIDEST_PROPERTY] = {};
+			if (property.Size > sizeof(bytes) ||
+				!ReadInstanceProperty(store, entity, property, bytes, property.Size, client)) {
+				return JS_ThrowTypeError(context, "could not read '%s'", field);
+			}
+			return ToJsValue(context, property.Type, property.EnumName, bytes);
+		}
+
+		// Writes `value` into one engine property. False having thrown.
+		bool WriteEngineProperty(
+			JSContext *context,
+			Store &store,
+			Entity entity,
+			const ecs::PropertyDescriptor &property,
+			JSValueConst value,
+			bool client
+		) {
+			const char *field = property.Spelling.data();
+			if (!property.Writable) {
+				JS_ThrowTypeError(context, "'%s' is read-only", field);
+				return false;
+			}
+			bool written = false;
+			if (property.Type == PropertyType::String) {
+				size_t length = 0;
+				const char *text = JS_ToCStringLen(context, &length, value);
+				if (text == nullptr) return false;
+				const std::string held(text, length);
+				JS_FreeCString(context, text);
+				written = WriteInstanceProperty(store, entity, property, &held, sizeof(held), client);
+			} else {
+				alignas(16) unsigned char bytes[WIDEST_PROPERTY] = {};
+				if (property.Size > sizeof(bytes) ||
+					!FromJsValue(context, value, property.Type, property.EnumName, bytes)) {
+					JS_ThrowTypeError(context, "'%s' cannot take that value", field);
+					return false;
+				}
+				written = WriteInstanceProperty(store, entity, property, bytes, property.Size, client);
+			}
+			if (!written) {
+				JS_ThrowTypeError(context, "could not set '%s'", field);
+				return false;
+			}
+			return true;
+		}
+
+		// `entity`'s value of a component as an object, null when the entity
+		// does not carry it, or an exception. `GetComponent` and `ForEach` both
+		// answer this.
+		//
+		// **Null rather than an empty object**, so "not carried" and "carried
+		// and every field is zero" are different answers.
+		JSValue ComponentObject(
+			JSContext *context,
+			const Store &store,
+			Entity entity,
+			ComponentId id,
+			const Schema *schema,
+			bool client
+		) {
+			if (entity == ecs::NULL_ENTITY || !store.HasComponent(entity, id)) return JS_NULL;
+
+			JSValue table = JS_NewObject(context);
+			if (schema == nullptr) {
+				for (const ecs::PropertyDescriptor *property : EngineComponentProperties(store, entity, id)) {
+					JSValue value = EngineProperty(context, store, entity, *property, client);
+					if (JS_IsException(value)) {
+						JS_FreeValue(context, table);
+						return value;
+					}
+					JS_SetPropertyStr(context, table, std::string(property->Spelling).c_str(), value);
+				}
+				return table;
+			}
+
+			const void *held = store.GetComponent(entity, id);
+			for (const FieldDescriptor &field : schema->Fields()) {
+				alignas(8) std::array<std::byte, 8> scratch{};
+				const void *bytes = Schemas::ReadField(held, field, scratch.data());
+
+				JSValue value;
+				if (field.Type == PropertyType::String) {
+					const auto &text = *static_cast<const std::string *>(bytes);
+					value = JS_NewStringLen(context, text.data(), text.size());
+				} else {
+					value = ToJsValue(context, field.Type, field.Enum, bytes);
+				}
+
+				if (JS_IsException(value)) {
+					JS_FreeValue(context, table);
+					return value;
+				}
+				JS_SetPropertyStr(context, table, std::string(field.Spelling).c_str(), value);
+			}
+			return table;
 		}
 
 		const char *Explain(Schemas::Status status) {
@@ -184,8 +317,6 @@ namespace engine::script {
 				return "two fields share a name";
 			case Schemas::Status::Conflict:
 				return "that name is already a component with different fields";
-			case Schemas::Status::Sealed:
-				return "components must be declared before the world starts ticking";
 			case Schemas::Status::Unnamed:
 				return "a component needs a name";
 			case Schemas::Status::Exhausted:
@@ -326,6 +457,7 @@ namespace engine::script {
 
 		// `World.DefineComponent(name, { Field: "type" })`
 		JSValue WorldDefineComponent(JSContext *context, JSValueConst, int count, JSValueConst *argv) {
+			if (!JsWorldWritable(context, "World.DefineComponent")) return JS_EXCEPTION;
 			if (count < 2 || !JS_IsObject(argv[1])) {
 				return JS_ThrowTypeError(context, "DefineComponent takes a name and a table of fields");
 			}
@@ -397,6 +529,9 @@ namespace engine::script {
 				fields.push_back(FieldSpec{names[at], types[at], enums[at], packings[at]});
 			}
 
+			// A receiver can confirm an existing declaration without publishing a new global type.
+			if (ClientExecution(context) && Schemas::Find(Name(name.Get())) == nullptr)
+				return JS_ThrowTypeError(context, "the authority declares component types");
 			const Schemas::Result result = Schemas::Register(name.Get(), fields);
 			if (result.Why != Schemas::Status::Ok) {
 				return JS_ThrowTypeError(
@@ -452,6 +587,9 @@ namespace engine::script {
 		}
 
 		JSValue WorldSetComponentTags(JSContext *context, JSValueConst, int count, JSValueConst *argv) {
+			if (!JsWorldWritable(context, "component metadata")) return JS_EXCEPTION;
+			if (ClientExecution(context))
+				return JS_ThrowTypeError(context, "the authority owns component metadata");
 			if (count < 2) {
 				return JS_ThrowTypeError(context, "SetComponentTags takes a component name and tags");
 			}
@@ -461,9 +599,12 @@ namespace engine::script {
 				return JS_EXCEPTION;
 			}
 			ComponentId component;
-			JSValue error = JS_UNDEFINED;
-			if (FindSchema(context, name.Get(), component, error) == nullptr) {
-				return error;
+			const Schema *schema = nullptr;
+			if (!FindComponent(context, name.Get(), component, schema)) {
+				return JS_EXCEPTION;
+			}
+			if (schema == nullptr) {
+				return JS_ThrowTypeError(context, "'%s' is not a script component", name.Get());
 			}
 
 			std::vector<std::string> tags;
@@ -474,6 +615,9 @@ namespace engine::script {
 		}
 
 		JSValue WorldSetComponentFieldTags(JSContext *context, JSValueConst, int count, JSValueConst *argv) {
+			if (!JsWorldWritable(context, "component metadata")) return JS_EXCEPTION;
+			if (ClientExecution(context))
+				return JS_ThrowTypeError(context, "the authority owns component metadata");
 			if (count < 3) {
 				return JS_ThrowTypeError(
 					context, "SetComponentFieldTags takes a component name, field, and tags"
@@ -486,9 +630,12 @@ namespace engine::script {
 				return JS_EXCEPTION;
 			}
 			ComponentId component;
-			JSValue error = JS_UNDEFINED;
-			if (FindSchema(context, name.Get(), component, error) == nullptr) {
-				return error;
+			const Schema *schema = nullptr;
+			if (!FindComponent(context, name.Get(), component, schema)) {
+				return JS_EXCEPTION;
+			}
+			if (schema == nullptr) {
+				return JS_ThrowTypeError(context, "'%s' is not a script component", name.Get());
 			}
 
 			std::vector<std::string> tags;
@@ -499,6 +646,9 @@ namespace engine::script {
 		}
 
 		JSValue WorldExposeComponentField(JSContext *context, JSValueConst, int count, JSValueConst *argv) {
+			if (!JsWorldWritable(context, "component metadata")) return JS_EXCEPTION;
+			if (ClientExecution(context))
+				return JS_ThrowTypeError(context, "the authority owns component metadata");
 			if (count < 3) {
 				return JS_ThrowTypeError(
 					context, "ExposeComponentField takes a component name, field, and boolean"
@@ -511,9 +661,12 @@ namespace engine::script {
 				return JS_EXCEPTION;
 			}
 			ComponentId component;
-			JSValue error = JS_UNDEFINED;
-			if (FindSchema(context, name.Get(), component, error) == nullptr) {
-				return error;
+			const Schema *schema = nullptr;
+			if (!FindComponent(context, name.Get(), component, schema)) {
+				return JS_EXCEPTION;
+			}
+			if (schema == nullptr) {
+				return JS_ThrowTypeError(context, "'%s' is not a script component", name.Get());
 			}
 			return JS_NewBool(
 				context,
@@ -558,7 +711,9 @@ namespace engine::script {
 
 		// `World.CreateEntity(name?)`
 		JSValue WorldCreateEntity(JSContext *context, JSValueConst, int count, JSValueConst *argv) {
+			if (!JsWorldWritable(context, "World.CreateEntity")) return JS_EXCEPTION;
 			Store &store = StoreOf(context);
+			const bool client = ClientExecution(context);
 
 			Entity entity = ecs::NULL_ENTITY;
 			if (count >= 1 && !JS_IsUndefined(argv[0]) && !JS_IsNull(argv[0])) {
@@ -566,9 +721,15 @@ namespace engine::script {
 				if (!name.Present()) {
 					return JS_EXCEPTION;
 				}
-				entity = store.Create(name.Get());
+				const Entity existing = store.Find(name.Get());
+				if (!client && store.Alive(existing) && ecs::IsClientLocalInstance(store, existing))
+					return JS_ThrowTypeError(context, "this entity name belongs to client execution");
+				if (client && store.Alive(existing) &&
+					(!Store::IsPredicted(existing) || !ecs::IsClientLocalInstance(store, existing)))
+					return JS_ThrowTypeError(context, "this entity name is not owned by this client");
+				entity = client ? store.CreatePredicted(name.Get()) : store.Create(name.Get());
 			} else {
-				entity = store.Create();
+				entity = client ? store.CreatePredicted() : store.Create();
 			}
 
 			if (entity == ecs::NULL_ENTITY) {
@@ -582,6 +743,11 @@ namespace engine::script {
 				return JS_ThrowInternalError(context, "the world could not create an entity");
 			}
 
+			if (client) {
+				if (!Store::IsPredicted(entity))
+					return JS_ThrowTypeError(context, "this entity name belongs to the authority");
+				store.Set(entity, ecs::ClientLocal{});
+			}
 			return MakeJsInstance(context, entity);
 		}
 
@@ -623,7 +789,10 @@ namespace engine::script {
 			// array inside it would let a getter on `Array.prototype` run with
 			// that scope open.
 			std::vector<Entity> found;
-			store.EachMatching(terms, [&found](Entity entity) { found.push_back(entity); });
+			const bool client = ClientExecution(context);
+			store.EachMatching(terms, [&](Entity entity) {
+				if (InstanceVisibleToScript(store, entity, client)) found.push_back(entity);
+			});
 
 			JSValue array = JS_NewArray(context);
 			for (size_t at = 0; at < found.size(); at++) {
@@ -647,11 +816,15 @@ namespace engine::script {
 			}
 
 			std::vector<Entity> found;
-			StoreOf(context).EachMatching(
+			Store &store = StoreOf(context);
+			const bool client = ClientExecution(context);
+			store.EachMatching(
 				QueryTerms{
 					{}, std::span<const ComponentId>(required), std::span<const ComponentId>(excluded)
 				},
-				[&found](Entity entity) { found.push_back(entity); }
+				[&](Entity entity) {
+					if (InstanceVisibleToScript(store, entity, client)) found.push_back(entity);
+				}
 			);
 
 			JSValue array = JS_NewArray(context);
@@ -671,7 +844,105 @@ namespace engine::script {
 			if (!ReadTerms(context, count, argv, terms)) {
 				return JS_EXCEPTION;
 			}
-			return JS_NewInt64(context, static_cast<int64_t>(store.CountMatching(terms)));
+			const bool client = ClientExecution(context);
+			int64_t visible = 0;
+			store.EachMatching(terms, [&](Entity entity) {
+				if (InstanceVisibleToScript(store, entity, client)) ++visible;
+			});
+			return JS_NewInt64(context, visible);
+		}
+
+		// Holds a read-only pass open for the length of one scope.
+		class ReadOnlyScope {
+		  public:
+			explicit ReadOnlyScope(JsContext &context) : Context(context) {
+				Context.ReadOnlyDepth++;
+			}
+			~ReadOnlyScope() {
+				Context.ReadOnlyDepth--;
+			}
+			ReadOnlyScope(const ReadOnlyScope &) = delete;
+			ReadOnlyScope &operator=(const ReadOnlyScope &) = delete;
+
+		  private:
+			JsContext &Context;
+		};
+
+		// The body of `ForEach` and `ForEachParallel`. The JavaScript twin of
+		// `LuauEcs.cpp`'s `ForEachMatch`: matches are collected first, each is
+		// checked again before its call, and each value is what `GetComponent`
+		// answers.
+		JSValue ForEachMatch(JSContext *context, int count, JSValueConst *argv, bool readOnly) {
+			if (count < 2 || !JS_IsFunction(context, argv[count - 1])) {
+				return JS_ThrowTypeError(context, "ForEach takes component names and then a function");
+			}
+			JSValueConst body = argv[count - 1];
+
+			std::vector<ComponentId> terms;
+			std::vector<const Schema *> schemas;
+			for (int at = 0; at < count - 1; at++) {
+				const Argument name(context, argv[at]);
+				if (!name.Present()) return JS_EXCEPTION;
+				ComponentId id;
+				const Schema *schema = nullptr;
+				if (!FindComponent(context, name.Get(), id, schema)) return JS_EXCEPTION;
+				terms.push_back(id);
+				schemas.push_back(schema);
+			}
+
+			Store &store = StoreOf(context);
+			const bool client = ClientExecution(context);
+			std::vector<Entity> found;
+			store.EachMatching(terms, [&](Entity entity) {
+				if (InstanceVisibleToScript(store, entity, client)) found.push_back(entity);
+			});
+
+			std::optional<ReadOnlyScope> scope;
+			if (readOnly) scope.emplace(JsOf(context));
+
+			std::vector<JSValue> arguments(terms.size() + 1, JS_UNDEFINED);
+			const auto release = [&]() {
+				for (JSValue &argument : arguments) {
+					JS_FreeValue(context, argument);
+					argument = JS_UNDEFINED;
+				}
+			};
+			for (const Entity entity : found) {
+				bool matches = store.Alive(entity);
+				for (const ComponentId id : terms) {
+					matches = matches && store.HasComponent(entity, id);
+				}
+				if (!matches) continue;
+
+				arguments[0] = MakeJsInstance(context, entity);
+				const Entity readable = InstanceForScriptRead(store, entity, client);
+				for (size_t at = 0; at < terms.size(); at++) {
+					arguments[at + 1] =
+						ComponentObject(context, store, readable, terms[at], schemas[at], client);
+					if (JS_IsException(arguments[at + 1])) {
+						arguments[at + 1] = JS_UNDEFINED;
+						release();
+						return JS_EXCEPTION;
+					}
+				}
+				JSValue result = JS_Call(
+					context, body, JS_UNDEFINED, static_cast<int>(arguments.size()), arguments.data()
+				);
+				release();
+				if (JS_IsException(result)) return result;
+				JS_FreeValue(context, result);
+			}
+			return JS_UNDEFINED;
+		}
+
+		// `World.ForEach(name..., body)`
+		JSValue WorldForEach(JSContext *context, JSValueConst, int count, JSValueConst *argv) {
+			return ForEachMatch(context, count, argv, false);
+		}
+
+		// `World.ForEachParallel(name..., body)`, the read-only pass.
+		JSValue WorldForEachParallel(JSContext *context, JSValueConst, int count, JSValueConst *argv) {
+			return ForEachMatch(context, count, argv, true);
 		}
 
 		// --- the instance half -------------------------------------------------
@@ -690,11 +961,56 @@ namespace engine::script {
 				return JS_EXCEPTION;
 			}
 
+			if (!JsWorldWritable(context, "SetComponent")) return JS_EXCEPTION;
 			ComponentId id;
-			JSValue error = JS_UNDEFINED;
-			const Schema *schema = FindSchema(context, name.Get(), id, error);
+			const Schema *schema = nullptr;
+			if (!FindComponent(context, name.Get(), id, schema)) {
+				return JS_EXCEPTION;
+			}
+
+			if (!MayWriteComponent(context, entity, id))
+				return JS_ThrowTypeError(context, "component writes cannot cross script execution sides");
+
+			// **An engine component is assigned through its properties.** Added
+			// default-constructed first when missing, so the properties that
+			// read it have something to write into.
 			if (schema == nullptr) {
-				return error;
+				if (!ScriptWritableEngine(context, id, name.Get())) return JS_EXCEPTION;
+				const bool values = count >= 2 && !JS_IsUndefined(argv[1]) && !JS_IsNull(argv[1]);
+				if (values && !JS_IsObject(argv[1])) {
+					return JS_ThrowTypeError(context, "SetComponent takes an object of field values");
+				}
+				if (!AddDefaultComponent(store, entity, id)) {
+					return JS_ThrowTypeError(context, "could not add '%s'", name.Get());
+				}
+				if (!values) return JS_UNDEFINED;
+
+				const bool client = ClientExecution(context);
+				const auto properties = EngineComponentProperties(store, entity, id);
+				const Keys keys(context, argv[1]);
+				if (!keys.Present()) return JS_EXCEPTION;
+				for (uint32_t at = 0; at < keys.Size(); at++) {
+					const char *key = JS_AtomToCString(context, keys.At(at));
+					if (key == nullptr) return JS_EXCEPTION;
+					const ecs::PropertyDescriptor *match = nullptr;
+					for (const ecs::PropertyDescriptor *property : properties) {
+						if (property->Spelling == key) match = property;
+					}
+					if (match == nullptr) {
+						JSValue missing =
+							JS_ThrowTypeError(context, "'%s' has no field '%s'", name.Get(), key);
+						JS_FreeCString(context, key);
+						return missing;
+					}
+					JS_FreeCString(context, key);
+
+					const JSValue held = JS_GetProperty(context, argv[1], keys.At(at));
+					if (JS_IsException(held)) return JS_EXCEPTION;
+					const bool written = WriteEngineProperty(context, store, entity, *match, held, client);
+					JS_FreeValue(context, held);
+					if (!written) return JS_EXCEPTION;
+				}
+				return JS_UNDEFINED;
 			}
 
 			const bool tag = schema->Fields().empty();
@@ -702,8 +1018,10 @@ namespace engine::script {
 				return JS_ThrowTypeError(context, "SetComponent takes an object of field values");
 			}
 
-			ComponentValue value(*schema, Components::Describe(id));
-			value.CopyFrom(store.GetComponent(entity, id));
+			// Property getters can run script and change the entity while the
+			// input is decoded. Keep the supplied fields separate until then.
+			ComponentValue decoded(*schema, Components::Describe(id));
+			std::vector<const FieldDescriptor *> supplied;
 
 			if (!tag) {
 				const Keys keys(context, argv[1]);
@@ -727,16 +1045,21 @@ namespace engine::script {
 					JS_FreeCString(context, key);
 
 					const JSValue held = JS_GetProperty(context, argv[1], keys.At(at));
+					if (JS_IsException(held)) {
+						return JS_EXCEPTION;
+					}
 
 					// The string case is separate for the reason it is separate
 					// everywhere else: the destination is a live `std::string`
 					// and the shared marshaller writes into raw bytes.
 					alignas(8) std::array<std::byte, 8> scratch{};
-					void *target = field->Packing == FieldPacking::Native ? value.At(*field) : scratch.data();
+					void *target =
+						field->Packing == FieldPacking::Native ? decoded.At(*field) : scratch.data();
 					bool ok = true;
 					if (field->Type == PropertyType::String) {
 						const Argument text(context, held);
-						ok = text.Present();
+						ok = text.Present() &&
+							 std::string_view(text.Get()).size() <= Schemas::MAXIMUM_STRING_BYTES;
 						if (ok) {
 							*static_cast<std::string *>(target) = text.Get();
 						}
@@ -744,7 +1067,7 @@ namespace engine::script {
 						ok = FromJsValue(context, held, field->Type, field->Enum, target);
 					}
 					if (ok && field->Packing != FieldPacking::Native) {
-						ok = Schemas::WriteField(value.RawMutable(), *field, target);
+						ok = Schemas::WriteField(decoded.RawMutable(), *field, target);
 					}
 					JS_FreeValue(context, held);
 
@@ -756,9 +1079,22 @@ namespace engine::script {
 							std::string(field->Spelling).c_str()
 						);
 					}
+					supplied.push_back(field);
 				}
 			}
 
+			if (!store.Alive(entity) || !MayWriteComponent(context, entity, id)) {
+				return JS_ThrowTypeError(context, "component target is no longer writable");
+			}
+			ComponentValue value(*schema, Components::Describe(id));
+			value.CopyFrom(store.GetComponent(entity, id));
+			for (const FieldDescriptor *field : supplied) {
+				alignas(8) std::array<std::byte, 8> scratch{};
+				const void *source = Schemas::ReadField(decoded.Raw(), *field, scratch.data());
+				if (!Schemas::WriteField(value.RawMutable(), *field, source)) {
+					return JS_ThrowInternalError(context, "could not apply a component field");
+				}
+			}
 			store.SetComponent(entity, id, value.Raw());
 			return JS_UNDEFINED;
 		}
@@ -766,7 +1102,8 @@ namespace engine::script {
 		// `entity.GetComponent(name)`
 		JSValue InstanceGetComponent(JSContext *context, JSValueConst self, int count, JSValueConst *argv) {
 			Store &store = StoreOf(context);
-			const Entity entity = JsEntityOf(context, self);
+			const Entity entity =
+				InstanceForScriptRead(store, JsEntityOf(context, self), ClientExecution(context));
 
 			if (count < 1) {
 				return JS_ThrowTypeError(context, "GetComponent takes a component name");
@@ -778,45 +1115,18 @@ namespace engine::script {
 			}
 
 			ComponentId id;
-			JSValue error = JS_UNDEFINED;
-			const Schema *schema = FindSchema(context, name.Get(), id, error);
-			if (schema == nullptr) {
-				return error;
+			const Schema *schema = nullptr;
+			if (!FindComponent(context, name.Get(), id, schema)) {
+				return JS_EXCEPTION;
 			}
-
-			const void *held = store.GetComponent(entity, id);
-			if (held == nullptr && !store.HasComponent(entity, id)) {
-				// **Null rather than an empty object**, so "not carried" and
-				// "carried and every field is zero" are different answers.
-				return JS_NULL;
-			}
-
-			JSValue table = JS_NewObject(context);
-			for (const FieldDescriptor &field : schema->Fields()) {
-				alignas(8) std::array<std::byte, 8> scratch{};
-				const void *bytes = Schemas::ReadField(held, field, scratch.data());
-
-				JSValue value;
-				if (field.Type == PropertyType::String) {
-					const auto &text = *static_cast<const std::string *>(bytes);
-					value = JS_NewStringLen(context, text.data(), text.size());
-				} else {
-					value = ToJsValue(context, field.Type, field.Enum, bytes);
-				}
-
-				if (JS_IsException(value)) {
-					JS_FreeValue(context, table);
-					return value;
-				}
-				JS_SetPropertyStr(context, table, std::string(field.Spelling).c_str(), value);
-			}
-			return table;
+			return ComponentObject(context, store, entity, id, schema, ClientExecution(context));
 		}
 
 		// `entity.HasComponent(name)`
 		JSValue InstanceHasComponent(JSContext *context, JSValueConst self, int count, JSValueConst *argv) {
 			Store &store = StoreOf(context);
-			const Entity entity = JsEntityOf(context, self);
+			const Entity entity =
+				InstanceForScriptRead(store, JsEntityOf(context, self), ClientExecution(context));
 
 			if (count < 1) {
 				return JS_ThrowTypeError(context, "HasComponent takes a component name");
@@ -827,10 +1137,12 @@ namespace engine::script {
 				return JS_EXCEPTION;
 			}
 
-			// Not `FindSchema`, because asking is not reaching: the entity
-			// either carries it or does not, whoever declared it.
+			// Not `FindComponent`, because asking is not reaching: a name nothing
+			// declared is a "no" rather than an error.
 			const ComponentId id = Components::Find(Name(name.Get()));
-			return JS_NewBool(context, id.IsValid() && store.HasComponent(entity, id));
+			return JS_NewBool(
+				context, entity != ecs::NULL_ENTITY && id.IsValid() && store.HasComponent(entity, id)
+			);
 		}
 
 		// `entity.RemoveComponent(name)`
@@ -848,12 +1160,16 @@ namespace engine::script {
 				return JS_EXCEPTION;
 			}
 
+			if (!JsWorldWritable(context, "RemoveComponent")) return JS_EXCEPTION;
 			ComponentId id;
-			JSValue error = JS_UNDEFINED;
-			if (FindSchema(context, name.Get(), id, error) == nullptr) {
-				return error;
+			const Schema *schema = nullptr;
+			if (!FindComponent(context, name.Get(), id, schema)) {
+				return JS_EXCEPTION;
 			}
+			if (schema == nullptr && !ScriptWritableEngine(context, id, name.Get())) return JS_EXCEPTION;
 
+			if (!MayWriteComponent(context, entity, id))
+				return JS_ThrowTypeError(context, "component writes cannot cross script execution sides");
 			store.RemoveComponent(entity, id);
 			return JS_UNDEFINED;
 		}
@@ -861,7 +1177,9 @@ namespace engine::script {
 		// `entity.GetComponents()`
 		JSValue InstanceGetComponents(JSContext *context, JSValueConst self, int, JSValueConst *) {
 			Store &store = StoreOf(context);
-			const Entity entity = JsEntityOf(context, self);
+			const Entity entity =
+				InstanceForScriptRead(store, JsEntityOf(context, self), ClientExecution(context));
+			if (entity == ecs::NULL_ENTITY) return JS_NewArray(context);
 
 			std::vector<std::string_view> names;
 			for (const ComponentId id : store.ComponentsOf(entity)) {
@@ -882,6 +1200,12 @@ namespace engine::script {
 		}
 	}
 
+	bool JsWorldWritable(JSContext *context, const char *what) {
+		if (JsOf(context).ReadOnlyDepth == 0) return true;
+		JS_ThrowTypeError(context, "%s writes the world, and World.ForEachParallel is read-only", what);
+		return false;
+	}
+
 	void InstallJsEcs(JSContext *context, JSValueConst global) {
 		static const JSCFunctionListEntry WORLD[] = {
 			JS_CFUNC_DEF("DefineComponent", 2, WorldDefineComponent),
@@ -895,6 +1219,8 @@ namespace engine::script {
 			JS_CFUNC_DEF("Query", 1, WorldQuery),
 			JS_CFUNC_DEF("QueryFiltered", 2, WorldQueryFiltered),
 			JS_CFUNC_DEF("Count", 1, WorldCount),
+			JS_CFUNC_DEF("ForEach", 2, WorldForEach),
+			JS_CFUNC_DEF("ForEachParallel", 2, WorldForEachParallel),
 		};
 
 		JSValue world = JS_NewObject(context);

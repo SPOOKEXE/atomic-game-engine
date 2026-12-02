@@ -50,21 +50,32 @@
 // file on disk. A plugin cannot read `/etc/passwd` by calling it, which is the
 // property that matters.
 
+#include "PluginImageGraph.hpp"
 #include "PluginSurfaceInternal.hpp"
+#include "RenderPipelineDocumentAdapter.hpp"
 #include "SourceEditor.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/graph/PipelineCatalogue.hpp>
+#include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/script/Instances.hpp>
+#include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <imgui.h>
 #include <iterator>
 #include <limits>
+#include <mutex>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <studio/Editor.hpp>
 #include <studio/Plugins.hpp>
@@ -149,11 +160,20 @@ namespace studio {
 			return "plugin";
 		}
 
+		// `plugin` is the `Plugin` instance in Studio, so `plugin.Name` and
+		// `plugin:CreateToolbar` work beside the flat `plugin.*` calls.
+		Entity GlobalInstance() const override {
+			return Plugin.Target == PluginRunTarget::Studio ? Plugin.Tree.Instance() : Entity{};
+		}
+
 		std::vector<std::string> Names() const override {
 			std::vector<std::string> names;
 			if (Plugin.Target == PluginRunTarget::Studio) {
-				names.reserve(std::size(STUDIO_PLUGIN_HOST_NAMES));
+				names.reserve(std::size(STUDIO_PLUGIN_HOST_NAMES) + std::size(STUDIO_PLUGIN_MEMBER_NAMES));
 				for (const std::string_view name : STUDIO_PLUGIN_HOST_NAMES) {
+					names.emplace_back(name);
+				}
+				for (const std::string_view name : STUDIO_PLUGIN_MEMBER_NAMES) {
 					names.emplace_back(name);
 				}
 			}
@@ -179,6 +199,9 @@ namespace studio {
 			}
 			// A plain chain rather than a table of member pointers. Each call is a
 			// handful of lines, and a dispatch table would duplicate this list.
+			if (name.starts_with("@") || name == "DockWidgetPluginGuiInfo.new") {
+				return Member(name, arguments, result, failure);
+			}
 			if (name == "Notify") {
 				Owner.Say("[" + Plugin.Manifest.Name + "] " + std::string(At(arguments, 0).AsText()));
 				return true;
@@ -197,6 +220,23 @@ namespace studio {
 			}
 			if (name == "Selection.Set" || name == "Selection.Add" || name == "Selection.Remove") {
 				return Selection(name, At(arguments, 0), failure);
+			}
+			if (name == "Selection.SelectionChanged") {
+				// One slot, filled by the adapter's dispatcher; see `IsHostSignal`.
+				const HostValue &handler = At(arguments, 0);
+				if (handler.Tag != HostTag::Callback) {
+					failure = "SelectionChanged expects a function";
+					return false;
+				}
+				if (Plugin.OnSelectionChanged.Valid() && Plugin.Vm != nullptr)
+					Plugin.Vm->Release(Plugin.OnSelectionChanged);
+				Plugin.OnSelectionChanged = handler.Callback;
+				return true;
+			}
+			if (name.rfind("RenderPipelineService.", 0) == 0) {
+				return RenderPipelines(
+					name.substr(std::string_view("RenderPipelineService.").size()), arguments, result, failure
+				);
 			}
 			if (name.rfind("ChangeHistoryService.", 0) == 0) {
 				return History(
@@ -300,7 +340,11 @@ namespace studio {
 				return Viewport(name, arguments, result, failure);
 			}
 			if (name == "OpenScript") {
-				return OpenScript(At(arguments, 0), failure);
+				return OpenScript(At(arguments, 0), At(arguments, 1), failure);
+			}
+			if (name == "SaveFile" || name == "OpenFile" || name == "SaveFolder" || name == "SetClipboard" ||
+				name == "GetClipboard" || name == "ReadFile") {
+				return Files(name, arguments, result, failure);
 			}
 
 			// Everything below draws, and drawing is only legal from inside a
@@ -319,6 +363,816 @@ namespace studio {
 		bool Drawing = false;
 
 	  private:
+		// --- Roblox's plugin object model ----------------------------------
+		//
+		// Built over the flat calls below, so a toolbar made with
+		// `plugin:CreateToolbar` and one made with `plugin.CreateToolbar` are
+		// the same record drawn the same way. The instances are the script's
+		// handles; the records stay the editor's.
+
+		// A new instance of a plugin class, parented under `parent`.
+		Entity MakeInstance(std::string_view type, std::string_view name, Entity parent) {
+			const Entity made =
+				World.CreateInstance(engine::ecs::Classes::Find(engine::core::Name(type)), name);
+			if (made != engine::ecs::NULL_ENTITY && parent != engine::ecs::NULL_ENTITY) {
+				World.SetParent(made, parent);
+			}
+			return made;
+		}
+
+		// A toolbar argument to a flat call: its 1-based index, or the
+		// `PluginToolbar` `plugin:CreateToolbar` returned.
+		bool ToolbarIndexOf(const HostValue &value, size_t &out) const {
+			if (value.Tag == HostTag::Instance) {
+				const Entity instance = value.AsInstance();
+				for (size_t index = 0; index < Plugin.Toolbars.size(); index++) {
+					if (Plugin.Toolbars[index].Instance != instance) continue;
+					out = index;
+					return true;
+				}
+				return false;
+			}
+			return SurfaceIndexOf(value, Plugin.Toolbars.size(), out);
+		}
+
+		PluginToolbar *ToolbarOf(Entity instance) {
+			for (PluginToolbar &toolbar : Plugin.Toolbars) {
+				if (toolbar.Instance == instance) return &toolbar;
+			}
+			return nullptr;
+		}
+
+		PluginButton *ButtonOf(Entity instance) {
+			for (PluginToolbar &toolbar : Plugin.Toolbars) {
+				for (PluginButton &button : toolbar.Buttons) {
+					if (button.Instance == instance) return &button;
+				}
+			}
+			return nullptr;
+		}
+
+		PluginWidget *WidgetOf(Entity instance) {
+			for (PluginWidget &widget : Plugin.Widgets) {
+				if (widget.Gui == instance) return &widget;
+			}
+			return nullptr;
+		}
+
+		PluginActionRecord *ActionOf(Entity instance) {
+			for (PluginActionRecord &action : Plugin.Actions) {
+				if (action.Instance == instance) return &action;
+			}
+			return nullptr;
+		}
+
+		static nlohmann::json ToJson(const HostValue &value, bool &ok) {
+			switch (value.Tag) {
+			case HostTag::Nil:
+				return nullptr;
+			case HostTag::Boolean:
+				return value.Boolean;
+			case HostTag::Number:
+				return value.Number;
+			case HostTag::String:
+				return value.Text;
+			case HostTag::Array: {
+				nlohmann::json out = nlohmann::json::array();
+				for (const HostValue &item : value.Items)
+					out.push_back(ToJson(item, ok));
+				return out;
+			}
+			case HostTag::Map: {
+				nlohmann::json out = nlohmann::json::object();
+				for (const auto &[key, item] : value.Entries)
+					out[key] = ToJson(item, ok);
+				return out;
+			}
+			default:
+				ok = false;
+				return nullptr;
+			}
+		}
+
+		static HostValue FromJson(const nlohmann::json &value) {
+			if (value.is_boolean()) return HostValue::Of(value.get<bool>());
+			if (value.is_number()) return HostValue::Of(value.get<double>());
+			if (value.is_string())
+				return HostValue::Of(std::string_view(value.get_ref<const std::string &>()));
+			if (value.is_array()) {
+				std::vector<HostValue> items;
+				for (const nlohmann::json &item : value)
+					items.push_back(FromJson(item));
+				return HostValue::List(std::move(items));
+			}
+			if (value.is_object()) {
+				HostValue map(HostTag::Map);
+				for (const auto &[key, item] : value.items())
+					map.Entries.emplace_back(key, FromJson(item));
+				return map;
+			}
+			return {};
+		}
+
+		nlohmann::json ReadSettings() const {
+			std::ifstream file(PluginSettingsPath(Plugin));
+			if (!file) return nlohmann::json::object();
+			nlohmann::json document = nlohmann::json::parse(file, nullptr, false);
+			return document.is_object() ? document : nlohmann::json::object();
+		}
+
+		// The editor's tool as Roblox names it.
+		const char *RibbonToolName() const {
+			switch (Owner.CurrentTool) {
+			case Editor::ToolMode::None:
+				return "None";
+			case Editor::ToolMode::Select:
+				return "Select";
+			case Editor::ToolMode::Move:
+				return "Move";
+			case Editor::ToolMode::Rotate:
+				return "Rotate";
+			case Editor::ToolMode::Scale:
+				return "Scale";
+			}
+			return "None";
+		}
+
+		bool Member(std::string_view name, HostArguments arguments, HostValue &result, std::string &failure) {
+			const Entity self = At(arguments, 0).AsInstance();
+			const HostValue &first = At(arguments, 1);
+
+			if (name == "DockWidgetPluginGuiInfo.new") {
+				// Roblox's positional constructor, answered as a map.
+				static constexpr const char *FIELDS[] = {
+					"InitialDockState",
+					"InitialEnabled",
+					"InitialEnabledShouldOverrideRestore",
+					"FloatingXSize",
+					"FloatingYSize",
+					"MinWidth",
+					"MinHeight",
+				};
+				result = HostValue(HostTag::Map);
+				for (size_t index = 0; index < std::size(FIELDS); index++) {
+					if (At(arguments, index).Tag != HostTag::Nil) {
+						result.Entries.emplace_back(FIELDS[index], At(arguments, index));
+					}
+				}
+				return true;
+			}
+
+			// --- Plugin ------------------------------------------------------
+			if (name == "@Plugin:SaveFile" || name == "@Plugin:OpenFile" || name == "@Plugin:SaveFolder" ||
+				name == "@Plugin:SetClipboard" || name == "@Plugin:GetClipboard" ||
+				name == "@Plugin:ReadFile") {
+				return Files(
+					name.substr(std::string_view("@Plugin:").size()), arguments.subspan(1), result, failure
+				);
+			}
+			if (name == "@Plugin:CreateToolbar") {
+				const HostValue legacy[] = {first};
+				HostValue index;
+				if (!Call("CreateToolbar", legacy, index, failure)) return false;
+				PluginToolbar &toolbar = Plugin.Toolbars.back();
+				toolbar.Instance = MakeInstance("PluginToolbar", toolbar.Name, self);
+				result = HostValue::Of(toolbar.Instance);
+				return true;
+			}
+			if (name == "@Plugin:CreatePluginAction") {
+				PluginActionRecord action;
+				action.Id = std::string(first.AsText());
+				if (action.Id.empty()) {
+					failure = "an action needs an id";
+					return false;
+				}
+				if (std::any_of(
+						Plugin.Actions.begin(), Plugin.Actions.end(), [&](const PluginActionRecord &held) {
+							return held.Id == action.Id;
+						}
+					)) {
+					failure = "an action with id '" + action.Id + "' already exists";
+					return false;
+				}
+				action.Text = std::string(At(arguments, 2).AsText());
+				action.StatusTip = std::string(At(arguments, 3).AsText());
+				action.Icon = std::string(At(arguments, 4).AsText());
+				action.AllowBinding = At(arguments, 5).Tag == HostTag::Nil || At(arguments, 5).AsBoolean();
+				action.Instance = MakeInstance("PluginAction", action.Id, self);
+				Plugin.Actions.push_back(action);
+				result = HostValue::Of(action.Instance);
+				return true;
+			}
+			if (name == "@Plugin:CreateDockWidgetPluginGui" ||
+				name == "@Plugin:CreateDockWidgetPluginGuiAsync") {
+				return CreateDockWidget(arguments, result, failure);
+			}
+			if (name == "@Plugin:GetMouse") {
+				if (!World.Alive(Plugin.Mouse))
+					Plugin.Mouse = MakeInstance("PluginMouse", "PluginMouse", self);
+				result = HostValue::Of(Plugin.Mouse);
+				return true;
+			}
+			if (name == "@Plugin:GetSetting") {
+				const nlohmann::json settings = ReadSettings();
+				const auto found = settings.find(std::string(first.AsText()));
+				if (found != settings.end()) result = FromJson(*found);
+				return true;
+			}
+			if (name == "@Plugin:SetSetting") {
+				const std::string key(first.AsText());
+				if (key.empty()) {
+					failure = "a setting needs a key";
+					return false;
+				}
+				bool ok = true;
+				nlohmann::json settings = ReadSettings();
+				const nlohmann::json value = ToJson(At(arguments, 2), ok);
+				if (!ok) {
+					failure = "a setting holds booleans, numbers, strings and tables of them";
+					return false;
+				}
+				if (value.is_null())
+					settings.erase(key);
+				else
+					settings[key] = value;
+				const std::filesystem::path path = PluginSettingsPath(Plugin);
+				std::error_code made;
+				std::filesystem::create_directories(path.parent_path(), made);
+				std::ofstream file(path, std::ios::trunc);
+				if (!file) {
+					failure = "could not write " + path.string();
+					return false;
+				}
+				file << settings.dump(1, '\t');
+				return true;
+			}
+			if (name == "@Plugin:Activate") {
+				Owner.ActivatePlugin(&Plugin, first.AsBoolean());
+				return true;
+			}
+			if (name == "@Plugin:Deactivate") {
+				if (Plugin.Activated) Owner.ActivatePlugin(nullptr, false);
+				return true;
+			}
+			if (name == "@Plugin:IsActivated") {
+				result = HostValue::Of(Plugin.Activated);
+				return true;
+			}
+			if (name == "@Plugin:IsActivatedWithExclusiveMouse") {
+				result = HostValue::Of(Plugin.Activated && Plugin.ExclusiveMouse);
+				return true;
+			}
+			if (name == "@Plugin:GetSelectedRibbonTool") {
+				result = HostValue::Of(std::string_view(RibbonToolName()));
+				return true;
+			}
+			if (name == "@Plugin:SelectRibbonTool") {
+				const std::string_view tool = first.AsText();
+				if (tool == "Select")
+					Owner.CurrentTool = Editor::ToolMode::Select;
+				else if (tool == "Move")
+					Owner.CurrentTool = Editor::ToolMode::Move;
+				else if (tool == "Rotate")
+					Owner.CurrentTool = Editor::ToolMode::Rotate;
+				else if (tool == "Scale")
+					Owner.CurrentTool = Editor::ToolMode::Scale;
+				else if (tool == "None")
+					Owner.CurrentTool = Editor::ToolMode::None;
+				else {
+					failure = "Studio offers the Select, Move, Rotate, Scale and None tools";
+					return false;
+				}
+				return true;
+			}
+			if (name == "@Plugin:OpenScript") {
+				return OpenScript(first, At(arguments, 2), failure);
+			}
+			if (name == "@Plugin:CreatePluginMenu") {
+				PluginMenuRecord menu;
+				menu.Id = std::string(first.AsText());
+				if (menu.Id.empty()) {
+					failure = "a menu needs an id";
+					return false;
+				}
+				menu.Title = std::string(At(arguments, 2).AsText());
+				menu.Icon = std::string(At(arguments, 3).AsText());
+				menu.Instance = MakeInstance("PluginMenu", menu.Id, self);
+				Plugin.Menus.push_back(std::move(menu));
+				result = HostValue::Of(Plugin.Menus.back().Instance);
+				return true;
+			}
+			if (name == "@Plugin.GridSize") {
+				result = HostValue::Of(static_cast<double>(Owner.GridSettings.Step));
+				return true;
+			}
+			if (name == "@Plugin.CollisionEnabled" || name == "@Plugin.IsDebuggable") {
+				if (arguments.size() > 1) {
+					failure = std::string(name.substr(8)) + " is read-only";
+					return false;
+				}
+				result = HostValue::Of(false);
+				return true;
+			}
+
+			// --- toolbars ----------------------------------------------------
+			if (name == "@PluginToolbar:CreateButton") {
+				PluginToolbar *toolbar = ToolbarOf(self);
+				if (toolbar == nullptr) {
+					failure = "this toolbar has been removed";
+					return false;
+				}
+				const size_t toolbarIndex = static_cast<size_t>(toolbar - Plugin.Toolbars.data());
+				// Roblox's (id, tooltip, icon, text): the text is what shows,
+				// and the id is the stable key a toolbar layout remembers.
+				const std::string id(first.AsText());
+				const std::string text(At(arguments, 4).AsText());
+				const HostValue legacy[] = {
+					HostValue::Of(static_cast<double>(toolbarIndex + 1)),
+					HostValue::Of(std::string_view(text.empty() ? id : text)),
+					At(arguments, 2),
+					HostValue{},
+					HostValue::Of(std::string_view(id)),
+				};
+				HostValue index;
+				if (!Call("CreateButton", legacy, index, failure)) return false;
+				PluginButton &button = Plugin.Toolbars[toolbarIndex].Buttons.back();
+				button.Icon = std::string(At(arguments, 3).AsText());
+				button.Instance = MakeInstance("PluginToolbarButton", id, self);
+				result = HostValue::Of(button.Instance);
+				return true;
+			}
+			if (name.starts_with("@PluginToolbarButton")) {
+				PluginButton *button = ButtonOf(self);
+				if (button == nullptr) {
+					failure = "this button has been removed";
+					return false;
+				}
+				const bool write = arguments.size() > 1;
+				if (name == "@PluginToolbarButton:SetActive") {
+					button->Active = first.AsBoolean();
+				} else if (name == "@PluginToolbarButton.Enabled") {
+					if (write)
+						button->Enabled = first.AsBoolean();
+					else
+						result = HostValue::Of(button->Enabled);
+				} else if (name == "@PluginToolbarButton.Icon") {
+					if (write)
+						button->Icon = std::string(first.AsText());
+					else
+						result = HostValue::Of(std::string_view(button->Icon));
+				} else if (name == "@PluginToolbarButton.ClickableWhenViewportHidden") {
+					if (write)
+						button->ClickableWhenViewportHidden = first.AsBoolean();
+					else
+						result = HostValue::Of(button->ClickableWhenViewportHidden);
+				}
+				return true;
+			}
+
+			// --- actions -----------------------------------------------------
+			if (name.starts_with("@PluginAction.")) {
+				const PluginActionRecord *action = ActionOf(self);
+				if (action == nullptr) {
+					failure = "this action has been removed";
+					return false;
+				}
+				if (arguments.size() > 1) {
+					failure = std::string(name.substr(14)) + " is read-only";
+					return false;
+				}
+				if (name == "@PluginAction.ActionId")
+					result = HostValue::Of(std::string_view(action->Id));
+				else if (name == "@PluginAction.Text")
+					result = HostValue::Of(std::string_view(action->Text));
+				else if (name == "@PluginAction.StatusTip")
+					result = HostValue::Of(std::string_view(action->StatusTip));
+				else if (name == "@PluginAction.AllowBinding")
+					result = HostValue::Of(action->AllowBinding);
+				return true;
+			}
+
+			// --- menus -------------------------------------------------------
+			if (name.starts_with("@PluginMenu")) {
+				return Menu(name, self, arguments, result, failure);
+			}
+
+			// --- the mouse ---------------------------------------------------
+			if (name.starts_with("@PluginMouse.")) {
+				if (arguments.size() > 1) {
+					failure = std::string(name.substr(13)) + " is read-only";
+					return false;
+				}
+				const Editor::PluginMouseState &mouse = Owner.PluginMouse;
+				if (name == "@PluginMouse.X")
+					result = HostValue::Of(static_cast<double>(mouse.X));
+				else if (name == "@PluginMouse.Y")
+					result = HostValue::Of(static_cast<double>(mouse.Y));
+				else if (name == "@PluginMouse.ViewSizeX")
+					result = HostValue::Of(static_cast<double>(mouse.ViewSizeX));
+				else if (name == "@PluginMouse.ViewSizeY")
+					result = HostValue::Of(static_cast<double>(mouse.ViewSizeY));
+				else if (name == "@PluginMouse.Target") {
+					if (mouse.Valid && World.Alive(mouse.Target)) result = HostValue::Of(mouse.Target);
+				} else if (name == "@PluginMouse.Hit") {
+					result = HostValue(HostTag::CFrame);
+					result.Frame = mouse.Hit;
+				} else if (name == "@PluginMouse.Origin") {
+					result = HostValue(HostTag::CFrame);
+					result.Frame = engine::core::CFrame(mouse.Origin);
+				}
+				return true;
+			}
+
+			// --- dock widgets ------------------------------------------------
+			if (name.starts_with("@DockWidgetPluginGui")) {
+				PluginWidget *widget = WidgetOf(self);
+				if (widget == nullptr) {
+					failure = "this widget does not belong to this plugin";
+					return false;
+				}
+				if (name == "@DockWidgetPluginGui.Title") {
+					if (arguments.size() > 1) {
+						const std::string title(first.AsText());
+						if (title.empty()) {
+							failure = "a widget title cannot be empty";
+							return false;
+						}
+						widget->Title = title;
+					} else {
+						result = HostValue::Of(std::string_view(widget->Title));
+					}
+					return true;
+				}
+				if (name == "@DockWidgetPluginGui:BindToClose") {
+					if (widget->OnClose.Valid() && Plugin.Vm != nullptr) Plugin.Vm->Release(widget->OnClose);
+					widget->OnClose = first.Tag == HostTag::Callback ? first.Callback : HostCallback{};
+					return true;
+				}
+				// `widget:SetImageGraph(json)` hosts a node editor over the document; nil
+				// removes it. Each valid edit fires `ImageGraphChanged(json)`.
+				if (name == "@DockWidgetPluginGui:SetImageGraph") {
+					if (first.Tag == HostTag::Nil) {
+						widget->ImageGraph.reset();
+						return true;
+					}
+					auto editor =
+						widget->ImageGraph ? widget->ImageGraph : std::make_shared<PluginImageGraphEditor>();
+					std::string refused;
+					if (!OpenPluginImageGraph(*editor, first.AsText(), refused)) {
+						failure = "image graph document refused: " + refused;
+						return false;
+					}
+					widget->ImageGraph = std::move(editor);
+					return true;
+				}
+				if (name == "@DockWidgetPluginGui:GetImageGraph") {
+					if (widget->ImageGraph)
+						result = HostValue::Of(std::string_view(widget->ImageGraph->Document));
+					return true;
+				}
+			}
+
+			failure = "no such plugin member";
+			return false;
+		}
+
+		PluginMenuRecord *MenuOf(Entity instance) {
+			for (PluginMenuRecord &menu : Plugin.Menus) {
+				if (menu.Instance == instance) return &menu;
+			}
+			return nullptr;
+		}
+
+		// `PluginMenu` members. Rows hold instances, so an action or submenu
+		// added to two menus is one record shown twice, as in Roblox.
+		bool Menu(
+			std::string_view name,
+			Entity self,
+			HostArguments arguments,
+			HostValue &result,
+			std::string &failure
+		) {
+			PluginMenuRecord *menu = MenuOf(self);
+			if (menu == nullptr) {
+				failure = "this menu has been removed";
+				return false;
+			}
+			const HostValue &first = At(arguments, 1);
+			const bool write = arguments.size() > 1;
+			if (name == "@PluginMenu.Title") {
+				if (write)
+					menu->Title = std::string(first.AsText());
+				else
+					result = HostValue::Of(std::string_view(menu->Title));
+				return true;
+			}
+			if (name == "@PluginMenu.Icon") {
+				if (write)
+					menu->Icon = std::string(first.AsText());
+				else
+					result = HostValue::Of(std::string_view(menu->Icon));
+				return true;
+			}
+			if (name == "@PluginMenu:AddAction") {
+				const Entity action = first.AsInstance();
+				if (ActionOf(action) == nullptr) {
+					failure = "AddAction takes a PluginAction this plugin made";
+					return false;
+				}
+				menu->Rows.push_back({action, false});
+				return true;
+			}
+			if (name == "@PluginMenu:AddNewAction") {
+				// Roblox's (actionId, text, icon): an action only this menu shows.
+				PluginActionRecord action;
+				action.Id = std::string(first.AsText());
+				if (action.Id.empty()) {
+					failure = "an action needs an id";
+					return false;
+				}
+				action.Text = std::string(At(arguments, 2).AsText());
+				action.Icon = std::string(At(arguments, 3).AsText());
+				action.Listed = false;
+				action.Instance = MakeInstance("PluginAction", action.Id, self);
+				menu->Rows.push_back({action.Instance, false});
+				Plugin.Actions.push_back(std::move(action));
+				result = HostValue::Of(Plugin.Actions.back().Instance);
+				return true;
+			}
+			if (name == "@PluginMenu:AddMenu") {
+				const Entity inner = first.AsInstance();
+				if (MenuOf(inner) == nullptr) {
+					failure = "AddMenu takes a PluginMenu this plugin made";
+					return false;
+				}
+				menu->Rows.push_back({inner, true});
+				return true;
+			}
+			if (name == "@PluginMenu:AddSeparator") {
+				menu->Rows.push_back({});
+				return true;
+			}
+			if (name == "@PluginMenu:Clear") {
+				// `true`, matching the `Clear(): boolean` every instance declares.
+				menu->Rows.clear();
+				result = HostValue::Of(true);
+				return true;
+			}
+			if (name == "@PluginMenu:ShowAsync") {
+				// Waits like Roblox's: the caller resumes with the chosen
+				// action, or nil when the menu is dismissed. See
+				// `Editor::ResolvePluginMenus`.
+				if (Plugin.Showing.Token != 0) {
+					failure = "another menu of this plugin is already showing";
+					return false;
+				}
+				const uint64_t token = ++Owner.PluginHistoryTokens;
+				if (!SuspendCaller(token)) {
+					failure =
+						"ShowAsync waits for a choice, so it has to be called where the script can yield";
+					return false;
+				}
+				Plugin.Showing = LoadedPlugin::ShownMenu{token, self, false, false, {}};
+				return true;
+			}
+			failure = "no such PluginMenu member";
+			return false;
+		}
+
+		// `SaveFile`, `OpenFile`, `SaveFolder`, `SetClipboard` and
+		// `GetClipboard`, as flat calls or `Plugin` members.
+		//
+		// **The dialog picks the path.** A plugin names a suggested file or
+		// folder name and never a path, so it cannot reach a file its user did
+		// not choose. The three file calls wait for the dialog and resume from
+		// `Editor::ResolvePluginFiles`, which does the reading and writing.
+		bool Files(std::string_view name, HostArguments arguments, HostValue &result, std::string &failure) {
+			if (name == "SetClipboard") {
+				const HostValue &text = At(arguments, 0);
+				if (text.Tag != HostTag::String) {
+					failure = "SetClipboard takes a string";
+					return false;
+				}
+				if (text.Text.size() > PLUGIN_CLIPBOARD_MAX_BYTES) {
+					failure = "clipboard text is limited to 16 MiB";
+					return false;
+				}
+				if (!Owner.PluginNativeHost->SetClipboard(text.Text)) {
+					failure = "the clipboard refused the text";
+					return false;
+				}
+				return true;
+			}
+			if (name == "ReadFile") {
+				return ReadOwnFile(At(arguments, 0), result, failure);
+			}
+			if (name == "GetClipboard") {
+				std::string text = Owner.PluginNativeHost->GetClipboard();
+				if (text.size() > PLUGIN_CLIPBOARD_MAX_BYTES) text.clear();
+				result = HostValue::Of(std::string_view(text));
+				return true;
+			}
+
+			if (Plugin.Filing.Token != 0) {
+				failure = "another file dialog of this plugin is already open";
+				return false;
+			}
+			LoadedPlugin::FileRequest request;
+			std::vector<PluginFileFilter> filters;
+			std::string suggested;
+			if (name == "SaveFile") {
+				suggested = std::filesystem::path(std::string(At(arguments, 0).AsText())).filename().string();
+				const HostValue &data = At(arguments, 1);
+				if (suggested.empty() || suggested == "." || suggested == "..") {
+					failure = "SaveFile needs a file name";
+					return false;
+				}
+				if (data.Tag != HostTag::String && data.Tag != HostTag::Buffer) {
+					failure = "SaveFile writes a string or a buffer";
+					return false;
+				}
+				if (data.Text.size() > PLUGIN_FILE_MAX_BYTES) {
+					failure = "a file is limited to 256 MiB";
+					return false;
+				}
+				request.Call = LoadedPlugin::FileRequest::Kind::Save;
+				request.Bytes = data.Text;
+				if (!ReadFilters(At(arguments, 2), filters, failure)) return false;
+			} else if (name == "OpenFile") {
+				request.Call = LoadedPlugin::FileRequest::Kind::Open;
+				request.AsText = At(arguments, 1).AsBoolean();
+				if (!ReadFilters(At(arguments, 0), filters, failure)) return false;
+			} else {
+				request.Call = LoadedPlugin::FileRequest::Kind::Folder;
+				request.Folder = std::string(At(arguments, 0).AsText());
+				if (request.Folder.empty() || request.Folder == "." || request.Folder == ".." ||
+					std::filesystem::path(request.Folder).filename().string() != request.Folder) {
+					failure = "SaveFolder needs a folder name with no path in it";
+					return false;
+				}
+				const HostValue &files = At(arguments, 1);
+				if (files.Tag != HostTag::Map || files.Entries.empty()) {
+					failure = "SaveFolder takes a table of relative paths to strings or buffers";
+					return false;
+				}
+				size_t total = 0;
+				for (const auto &[relative, bytes] : files.Entries) {
+					const std::filesystem::path normal = std::filesystem::path(relative).lexically_normal();
+					if (!StaysInside(relative) || !normal.has_filename() || normal == ".") {
+						failure = "'" + relative + "' is not a file path inside the folder";
+						return false;
+					}
+					if (bytes.Tag != HostTag::String && bytes.Tag != HostTag::Buffer) {
+						failure = "'" + relative + "' has to be a string or a buffer";
+						return false;
+					}
+					total += bytes.Text.size();
+					if (total > PLUGIN_FILE_MAX_BYTES) {
+						failure = "a folder is limited to 256 MiB in all";
+						return false;
+					}
+					request.Files.emplace_back(normal.generic_string(), bytes.Text);
+				}
+			}
+
+			const uint64_t token = ++Owner.PluginHistoryTokens;
+			if (!SuspendCaller(token)) {
+				failure = std::string(name) +
+						  " waits for a dialog, so it has to be called where the script can yield";
+				return false;
+			}
+			request.Token = token;
+			const LoadedPlugin::FileRequest::Kind kind = request.Call;
+			Plugin.Filing = std::move(request);
+
+			// The answer may arrive on another thread, or after this plugin
+			// is gone, so it only posts to the shared mailbox.
+			PluginNative::Answer answer = [mailbox = Owner.PluginDialogMailbox,
+										   token](std::optional<std::string> path) {
+				const std::lock_guard<std::mutex> held(mailbox->Lock);
+				mailbox->Ready.emplace_back(token, std::move(path));
+			};
+			if (kind == LoadedPlugin::FileRequest::Kind::Save)
+				Owner.PluginNativeHost->SaveFile(suggested, std::move(filters), std::move(answer));
+			else if (kind == LoadedPlugin::FileRequest::Kind::Open)
+				Owner.PluginNativeHost->OpenFile(std::move(filters), std::move(answer));
+			else
+				Owner.PluginNativeHost->OpenFolder(std::move(answer));
+			return true;
+		}
+
+		// `ReadFile(relativePath)`: a data file under the plugin's own folder as
+		// a buffer, or nil when there is no such file. The path is refused when
+		// it leaves the folder, lexically or through a link, so a plugin reads
+		// only what it shipped.
+		bool ReadOwnFile(const HostValue &path, HostValue &result, std::string &failure) {
+			if (path.Tag != HostTag::String || !StaysInside(path.Text)) {
+				failure = "ReadFile takes a file path inside the plugin's own folder";
+				return false;
+			}
+			std::error_code error;
+			const std::filesystem::path root = std::filesystem::weakly_canonical(Plugin.Root, error);
+			const std::filesystem::path file =
+				std::filesystem::weakly_canonical(Plugin.Root / std::filesystem::path(path.Text), error);
+			const std::filesystem::path inside = file.lexically_relative(root);
+			if (error || inside.empty() || *inside.begin() == "..") {
+				failure = "ReadFile takes a file path inside the plugin's own folder";
+				return false;
+			}
+			if (!std::filesystem::is_regular_file(file, error)) {
+				result = HostValue{};
+				return true;
+			}
+			const uintmax_t size = std::filesystem::file_size(file, error);
+			if (error || size > PLUGIN_DATA_FILE_MAX_BYTES) {
+				failure = "ReadFile reads files of at most 64 MiB";
+				return false;
+			}
+			std::string bytes(static_cast<size_t>(size), '\0');
+			std::ifstream in(file, std::ios::binary);
+			in.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+			if (!in) {
+				failure = "could not read " + path.Text;
+				return false;
+			}
+			result = HostValue::Bytes(std::move(bytes));
+			return true;
+		}
+
+		// A dialog's filters: nil, or an array of `{ Name, Pattern }`.
+		static bool
+		ReadFilters(const HostValue &value, std::vector<PluginFileFilter> &out, std::string &failure) {
+			if (value.Tag == HostTag::Nil) return true;
+			if (value.Tag != HostTag::Array) {
+				failure = "filters are an array of { Name, Pattern } tables";
+				return false;
+			}
+			for (const HostValue &item : value.Items) {
+				PluginFileFilter filter;
+				for (const auto &[key, field] : item.Entries) {
+					if (key == "Name") filter.Name = std::string(field.AsText());
+					if (key == "Pattern") filter.Pattern = std::string(field.AsText());
+				}
+				if (item.Tag != HostTag::Map || filter.Pattern.empty()) {
+					failure = "every filter needs a Pattern such as 'png;jpg'";
+					return false;
+				}
+				if (filter.Name.empty()) filter.Name = filter.Pattern;
+				out.push_back(std::move(filter));
+			}
+			return true;
+		}
+
+		// `plugin:CreateDockWidgetPluginGui(id, info)` over `CreateWidget`.
+		bool CreateDockWidget(HostArguments arguments, HostValue &result, std::string &failure) {
+			const std::string id(At(arguments, 1).AsText());
+			if (id.empty()) {
+				failure = "a dock widget needs an id";
+				return false;
+			}
+			const HostValue &info = At(arguments, 2);
+			const auto field = [&](std::string_view key) -> const HostValue & {
+				static const HostValue nothing;
+				for (const auto &[name, value] : info.Entries) {
+					if (name == key) return value;
+				}
+				return nothing;
+			};
+
+			std::string dock = "Floating";
+			const std::string_view state = field("InitialDockState").AsText();
+			if (state == "Left" || state == "Right" || state == "Bottom")
+				dock = std::string(state);
+			else if (state == "Top")
+				dock = "Centre";
+
+			const HostValue legacy[] = {
+				HostValue::Of(std::string_view(id)),
+				HostValue::Of(field("InitialEnabled").AsBoolean()),
+				HostValue::Of(std::string_view(id)),
+				HostValue::Of(std::string_view(dock)),
+			};
+			HostValue index;
+			if (!Call("CreateWidget", legacy, index, failure)) return false;
+
+			PluginWidget &widget = Plugin.Widgets.back();
+			widget.MinimumWidth = static_cast<float>(field("MinWidth").AsNumber(widget.MinimumWidth));
+			widget.MinimumHeight = static_cast<float>(field("MinHeight").AsNumber(widget.MinimumHeight));
+			// Roblox's dock widgets live in `PluginGuiService`, beside the
+			// plugins rather than inside one.
+			World.SetParent(widget.Gui, EnsurePluginGuiService(World));
+			result = HostValue::Of(widget.Gui);
+			return true;
+		}
+
+		friend bool RunPluginHistoryCall(
+			LoadedPlugin &plugin,
+			std::string_view method,
+			engine::script::HostArguments arguments,
+			engine::script::HostValue &result,
+			std::string &failure
+		);
+
 		// `Selection:Set`, `:Add` and `:Remove`, which differ only in what they
 		// do to what is already selected.
 		//
@@ -340,18 +1194,20 @@ namespace studio {
 		// `HostValue::Items`.
 		// --- ChangeHistoryService ---------------------------------------------
 		//
-		// **Two differences from Roblox, both forced by the seam and both worth
-		// stating rather than discovering.**
+		// `Undo`, `Redo`, `FinishRecording`, `ResetWaypoints` and `SetEnabled`
+		// called from inside an editor callback - a heartbeat, a button, a
+		// widget - wait for the editor's next safe point and return there. The
+		// caller resumes on its next heartbeat; a Luau handler whose answer the
+		// editor reads cannot wait and is answered at once.
 		//
-		// `GetCanUndo` and `GetCanRedo` return a *table* rather than a tuple,
-		// because a host call answers one value. A Roblox script writes
-		// `local can, name = ChangeHistoryService:GetCanUndo()`; here that is
-		// `local can, name = table.unpack(ChangeHistoryService:GetCanUndo())`.
+		// `GetCanUndo` and `GetCanRedo` answer a tuple, so Luau reads
+		// `local can, name = ChangeHistoryService:GetCanUndo()` as on Roblox
+		// (JavaScript receives `[can, name]`).
 		//
-		// The events are calls that take a handler rather than
-		// `RBXScriptSignal`s with `:Connect`, because the seam has no signal
-		// type and inventing one for four events would be a second way for a
-		// script to hear about something. `ChangeHistoryService.OnUndo(f)`.
+		// The four `On*` members each hold one handler per plugin here. The
+		// script adapters wrap them as signals (`OnUndo:Connect(f)`, see
+		// `IsHostSignal`), so a plugin can connect many handlers and disconnect
+		// them; the adapter registers one dispatcher in the slot below.
 		//
 		// **The service is the editor's single history, so one recording at a
 		// time is a rule about the editor rather than about a plugin.** Roblox
@@ -363,6 +1219,29 @@ namespace studio {
 			if (log == nullptr) {
 				failure = "ChangeHistoryService is not available - this editor has no command log";
 				return false;
+			}
+
+			// **A call that replays or rewrites history waits for a safe point
+			// when its caller can wait.** Run from inside a plugin callback it
+			// would undo commands under the frame still running that plugin -
+			// and the script tabs it reconnects cannot be tracked from inside a
+			// world entry. The call suspends and `RunPendingPluginHistory` runs
+			// it, which is the same code below with nothing on the stack. A
+			// caller that cannot wait still gets the immediate answer.
+			const bool rewrites = method == "Undo" || method == "Redo" || method == "FinishRecording" ||
+								  method == "ResetWaypoints" || method == "SetEnabled";
+			if (rewrites && Owner.WorldLifecycleBlocked() && CanSuspend()) {
+				const uint64_t token = ++Owner.PluginHistoryTokens;
+				if (SuspendCaller(token)) {
+					Plugin.PendingHistory.push_back(
+						LoadedPlugin::PendingHistoryCall{
+							token,
+							std::string(method),
+							std::vector<HostValue>(arguments.begin(), arguments.end())
+						}
+					);
+					return true;
+				}
 			}
 
 			if (method == "TryBeginRecording") {
@@ -386,11 +1265,23 @@ namespace studio {
 				if (!ReadOperation(At(arguments, 1), operation, failure)) {
 					return false;
 				}
+				if (!Owner.CanFinishRecording()) {
+					result = HostValue::Of(false);
+					return true;
+				}
 				// The third argument is Roblox's `finalOptions`, forwarded to
 				// the finish handler. Nothing in this editor reads it yet, and
 				// accepting it costs nothing against refusing a call a plugin
 				// already writes.
-				result = HostValue::Of(log->FinishRecording(At(arguments, 0).AsText(), operation));
+				const bool canRebind = Owner.Universe != nullptr && !Owner.Universe->IsEntering();
+				if (canRebind && operation == FinishOperation::Cancel) Owner.TrackScriptTabs();
+				result = HostValue::Of(log->FinishRecording(
+					At(arguments, 0).AsText(),
+					operation,
+					operation == FinishOperation::Cancel
+						? std::function<void()>([this] { Owner.RebindScriptTabs(); })
+						: std::function<void()>{}
+				));
 				return true;
 			}
 
@@ -408,7 +1299,7 @@ namespace studio {
 				if (can) {
 					answer.push_back(HostValue::Of(undo ? log->NextUndo() : log->NextRedo()));
 				}
-				result = HostValue::List(std::move(answer));
+				result = HostValue::Tuple(std::move(answer));
 				return true;
 			}
 
@@ -417,7 +1308,10 @@ namespace studio {
 				// which is Roblox's behaviour: a plugin that walks the history
 				// without asking `GetCanUndo` first has a bug, and a silent
 				// no-op is how that bug survives to the next release.
-				const bool moved = method == "Undo" ? log->Undo() : log->Redo();
+				const bool canRebind = Owner.Universe != nullptr && !Owner.Universe->IsEntering();
+				if (canRebind) Owner.TrackScriptTabs();
+				const std::function<void()> afterReplay = [this] { Owner.RebindScriptTabs(); };
+				const bool moved = method == "Undo" ? log->Undo(afterReplay) : log->Redo(afterReplay);
 				if (!moved) {
 					failure = std::string("there is nothing to ") + (method == "Undo" ? "undo" : "redo");
 					return false;
@@ -431,11 +1325,19 @@ namespace studio {
 			}
 
 			if (method == "ResetWaypoints") {
+				if (Owner.HistoryActionInProgress()) {
+					failure = "ResetWaypoints cannot run during an editor action";
+					return false;
+				}
 				log->ResetWaypoints();
 				return true;
 			}
 
 			if (method == "SetEnabled") {
+				if (Owner.HistoryActionInProgress()) {
+					failure = "SetEnabled cannot run during an editor action";
+					return false;
+				}
 				log->SetEnabled(At(arguments, 0).AsBoolean());
 				return true;
 			}
@@ -474,6 +1376,222 @@ namespace studio {
 			}
 
 			failure = "ChangeHistoryService has no member '" + std::string(method) + "'";
+			return false;
+		}
+
+		// --- RenderPipelineService ----------------------------------------------
+		//
+		// Read only, over the universe's rendering profiles. A profile is named
+		// by its string, the same name a world's `RenderingProfile` setting holds.
+		bool RenderPipelines(
+			std::string_view method, HostArguments arguments, HostValue &result, std::string &failure
+		) {
+			const engine::graph::PipelineSet &profiles = Owner.RenderingProfiles;
+
+			// `GetProfiles()`: every profile name, in the set's order.
+			if (method == "GetProfiles") {
+				std::vector<HostValue> names;
+				for (const engine::core::Name profile : profiles.Names()) {
+					names.push_back(HostValue::Of(profile.Text()));
+				}
+				result = HostValue::List(std::move(names));
+				return true;
+			}
+
+			// `GetNodePositions(profile)`: `{ [node] = { X, Y } }` for every node
+			// the profile has moved. A node never moved is absent, as in
+			// `graph::PositionsOf`. Nil for an unknown profile.
+			if (method == "GetNodePositions") {
+				const engine::graph::PipelineDocument *document =
+					profiles.Find(engine::core::Name(At(arguments, 0).AsText()));
+				if (document == nullptr) {
+					return true;
+				}
+				HostValue positions(HostTag::Map);
+				for (const auto &[id, at] : engine::graph::PositionsOf(*document)) {
+					const engine::core::Name node = engine::core::Name::FromId(id);
+					if (!node.IsValid()) continue;
+					HostValue point(HostTag::Map);
+					point.Entries.emplace_back("X", HostValue::Of(static_cast<double>(at.first)));
+					point.Entries.emplace_back("Y", HostValue::Of(static_cast<double>(at.second)));
+					positions.Entries.emplace_back(std::string(node.Text()), std::move(point));
+				}
+				result = std::move(positions);
+				return true;
+			}
+
+			// `WhatIsLost(from, to)`: one line saying what wiring a `from` output
+			// into a `to` input drops, or nil when nothing is lost. Formats are
+			// named as the pipeline text writes them, such as `RGBA16F`.
+			if (method == "WhatIsLost") {
+				engine::graph::ResourceFormat from{};
+				engine::graph::ResourceFormat to{};
+				const std::string_view fromText = At(arguments, 0).AsText();
+				const std::string_view toText = At(arguments, 1).AsText();
+				if (!engine::graph::ParseResourceFormat(fromText, from)) {
+					failure = "WhatIsLost: unknown format '" + std::string(fromText) + "'";
+					return false;
+				}
+				if (!engine::graph::ParseResourceFormat(toText, to)) {
+					failure = "WhatIsLost: unknown format '" + std::string(toText) + "'";
+					return false;
+				}
+				const std::string_view lost = engine::graph::WhatIsLost(from, to);
+				if (!lost.empty()) {
+					result = HostValue::Of(lost);
+				}
+				return true;
+			}
+
+			// `GetNodes(profile)`: every node as `{ Name, Kind, Scope, Enabled,
+			// X, Y, Moved, Reads, Writes, Parameters }`, in document order.
+			// `Reads` and `Writes` are `{ { Port, Resource } }`, with `Resource`
+			// nil for an empty row. Nil for an unknown profile.
+			if (method == "GetNodes") {
+				const engine::graph::PipelineDocument *document =
+					profiles.Find(engine::core::Name(At(arguments, 0).AsText()));
+				if (document == nullptr) return true;
+				const auto bindings = [](const std::vector<render_pipeline::Binding> &rows) {
+					std::vector<HostValue> items;
+					for (const render_pipeline::Binding &row : rows) {
+						HostValue item(HostTag::Map);
+						item.Entries.emplace_back("Port", HostValue::Of(std::string_view(row.Port)));
+						if (row.Resource.IsValid())
+							item.Entries.emplace_back("Resource", HostValue::Of(row.Resource.Text()));
+						items.push_back(std::move(item));
+					}
+					return HostValue::List(std::move(items));
+				};
+				std::vector<HostValue> nodes;
+				for (const render_pipeline::AuthoredNode &node : render_pipeline::AuthoredNodes(*document)) {
+					HostValue item(HostTag::Map);
+					item.Entries.emplace_back("Name", HostValue::Of(node.Name.Text()));
+					item.Entries.emplace_back("Kind", HostValue::Of(node.Kind.Text()));
+					item.Entries.emplace_back(
+						"Scope", HostValue::Of(std::string_view(engine::graph::Describe(node.Scope)))
+					);
+					item.Entries.emplace_back("Enabled", HostValue::Of(node.Enabled));
+					item.Entries.emplace_back("X", HostValue::Of(static_cast<double>(node.X)));
+					item.Entries.emplace_back("Y", HostValue::Of(static_cast<double>(node.Y)));
+					item.Entries.emplace_back("Moved", HostValue::Of(node.Moved));
+					item.Entries.emplace_back("Reads", bindings(node.Reads));
+					item.Entries.emplace_back("Writes", bindings(node.Writes));
+					HostValue parameters(HostTag::Map);
+					for (const engine::graph::NodeParameter &parameter : node.Parameters)
+						parameters.Entries.emplace_back(
+							std::string(parameter.Key.Text()),
+							HostValue::Of(std::string_view(parameter.Value))
+						);
+					item.Entries.emplace_back("Parameters", std::move(parameters));
+					nodes.push_back(std::move(item));
+				}
+				result = HostValue::List(std::move(nodes));
+				return true;
+			}
+
+			// `GetNodeKinds()`: every registered kind as `{ Kind, Label, Summary,
+			// Category, Source, Repeatable, Inputs, Outputs }`, sorted by kind.
+			// A port is `{ Name, Kind, Format, Required, Summary }`.
+			if (method == "GetNodeKinds") {
+				const auto ports = [](const std::vector<engine::graph::PortSpec> &specs) {
+					std::vector<HostValue> items;
+					for (const engine::graph::PortSpec &port : specs) {
+						HostValue item(HostTag::Map);
+						item.Entries.emplace_back("Name", HostValue::Of(port.Name.Text()));
+						item.Entries.emplace_back(
+							"Kind", HostValue::Of(std::string_view(engine::graph::Describe(port.Kind)))
+						);
+						item.Entries.emplace_back(
+							"Format", HostValue::Of(std::string_view(engine::graph::Describe(port.Format)))
+						);
+						item.Entries.emplace_back("Required", HostValue::Of(port.Required));
+						item.Entries.emplace_back("Summary", HostValue::Of(std::string_view(port.Summary)));
+						items.push_back(std::move(item));
+					}
+					return HostValue::List(std::move(items));
+				};
+				std::vector<HostValue> kinds;
+				for (const engine::graph::NodeKindSpec &spec : engine::graph::NodeCatalogue::All()) {
+					HostValue item(HostTag::Map);
+					item.Entries.emplace_back("Kind", HostValue::Of(spec.Kind.Text()));
+					item.Entries.emplace_back(
+						"Label",
+						HostValue::Of(std::string_view(spec.Label.empty() ? spec.Kind.Text() : spec.Label))
+					);
+					item.Entries.emplace_back("Summary", HostValue::Of(std::string_view(spec.Summary)));
+					item.Entries.emplace_back(
+						"Category", HostValue::Of(std::string_view(engine::graph::Describe(spec.Category)))
+					);
+					item.Entries.emplace_back("Source", HostValue::Of(spec.Source));
+					item.Entries.emplace_back("Repeatable", HostValue::Of(spec.Repeatable));
+					item.Entries.emplace_back("Inputs", ports(spec.Inputs));
+					item.Entries.emplace_back("Outputs", ports(spec.Outputs));
+					kinds.push_back(std::move(item));
+				}
+				result = HostValue::List(std::move(kinds));
+				return true;
+			}
+
+			// The edits. Each takes the profile first, applies one change to a
+			// copy, and lands it as one undoable step in Studio's history, so a
+			// plugin's `ChangeHistoryService` recording groups them as it does
+			// instance edits. Every world selecting the profile renders the edit.
+			const bool edit = method == "AddNode" || method == "MoveNode" || method == "SetNodeEnabled" ||
+							  method == "ConnectPorts" || method == "DisconnectPort";
+			if (edit) {
+				const engine::core::Name profile(At(arguments, 0).AsText());
+				const engine::graph::PipelineDocument *found = profiles.Find(profile);
+				if (found == nullptr) {
+					failure = std::string(method) + ": no rendering profile named '" +
+							  std::string(At(arguments, 0).AsText()) + "'";
+					return false;
+				}
+				engine::graph::PipelineDocument document = *found;
+				const auto name = [&](size_t index) {
+					return engine::core::Name(At(arguments, index).AsText());
+				};
+				std::string error;
+				bool done = false;
+				if (method == "AddNode") {
+					done = render_pipeline::AddNode(
+						document,
+						name(1),
+						name(2),
+						static_cast<float>(At(arguments, 3).AsNumber()),
+						static_cast<float>(At(arguments, 4).AsNumber()),
+						error
+					);
+				} else if (method == "MoveNode") {
+					done = render_pipeline::MoveNode(
+						document,
+						name(1),
+						static_cast<float>(At(arguments, 2).AsNumber()),
+						static_cast<float>(At(arguments, 3).AsNumber()),
+						error
+					);
+				} else if (method == "SetNodeEnabled") {
+					done = render_pipeline::SetNodeEnabled(
+						document, name(1), At(arguments, 2).AsBoolean(), error
+					);
+				} else if (method == "ConnectPorts") {
+					engine::core::Name resource;
+					done = render_pipeline::ConnectPorts(
+						document, name(1), name(2), name(3), name(4), resource, error
+					);
+					if (done) result = HostValue::Of(resource.Text());
+				} else {
+					done = render_pipeline::DisconnectPort(document, name(1), name(2), error);
+				}
+				if (!done ||
+					!Owner.EditRenderingProfile(profile, document, "Plugin: " + std::string(method), error)) {
+					failure = std::string(method) + ": " + error;
+					result = {};
+					return false;
+				}
+				return true;
+			}
+
+			failure = "RenderPipelineService has no member '" + std::string(method) + "'";
 			return false;
 		}
 
@@ -586,12 +1704,13 @@ namespace studio {
 			// *toggles* - it is what a ctrl-click calls, so adding something
 			// already selected removes it. `Selection:Add` must not, and a
 			// plugin adding a part twice must not end up with it deselected.
-			std::vector<Entity> &selected = Owner.Selection;
+			std::vector<Entity> selected(static_cast<const std::vector<Entity> &>(Owner.Selection));
 
 			if (method == "Remove") {
 				for (const Entity instance : instances) {
 					selected.erase(std::remove(selected.begin(), selected.end(), instance), selected.end());
 				}
+				Owner.ReplaceSelection(Owner.SelectionWorld, std::move(selected));
 				return true;
 			}
 
@@ -605,20 +1724,24 @@ namespace studio {
 			// honest reading: the plugin asked for a selection of things that
 			// are not there.
 			if (method == "Set") {
-				Owner.ClearSelection();
+				Owner.ClearRootSelection();
+				Owner.SelectionAnchor = engine::ecs::NULL_ENTITY;
+				selected.clear();
+			} else if (!instances.empty()) {
+				Owner.ClearRootSelection();
 			}
 
-			// The world has to follow the instances, or the selection is a list
-			// of handles into a store nothing is looking at.
-			if (!instances.empty()) {
-				Owner.SelectionWorld = Owner.Active;
-			}
-
+			// The instances were validated in SelectionWorld, which can be an
+			// extra viewport's world rather than Active.
 			for (const Entity instance : instances) {
 				if (std::find(selected.begin(), selected.end(), instance) == selected.end()) {
 					selected.push_back(instance);
 				}
 			}
+			if (method == "Set" && !selected.empty()) {
+				Owner.SelectionAnchor = selected.front();
+			}
+			Owner.ReplaceSelection(Owner.SelectionWorld, std::move(selected));
 			return true;
 		}
 
@@ -755,7 +1878,7 @@ namespace studio {
 			std::string_view name, HostArguments arguments, HostValue &result, std::string &failure
 		) {
 			size_t toolbar = 0;
-			if (!SurfaceIndexOf(At(arguments, 0), Plugin.Toolbars.size(), toolbar)) {
+			if (!ToolbarIndexOf(At(arguments, 0), toolbar)) {
 				failure = "no such toolbar";
 				return false;
 			}
@@ -787,7 +1910,7 @@ namespace studio {
 
 		bool SetToolCell(HostArguments arguments, std::string &failure) {
 			size_t toolbar = 0;
-			if (!SurfaceIndexOf(At(arguments, 0), Plugin.Toolbars.size(), toolbar)) {
+			if (!ToolbarIndexOf(At(arguments, 0), toolbar)) {
 				failure = "no such toolbar";
 				return false;
 			}
@@ -819,7 +1942,7 @@ namespace studio {
 			std::string_view kind, HostArguments arguments, HostValue &result, std::string &failure
 		) {
 			size_t toolbar = 0;
-			if (!SurfaceIndexOf(At(arguments, 0), Plugin.Toolbars.size(), toolbar)) {
+			if (!ToolbarIndexOf(At(arguments, 0), toolbar)) {
 				failure = "no such toolbar - CreateToolbar answers the id to pass here";
 				return false;
 			}
@@ -921,7 +2044,7 @@ namespace studio {
 
 		bool ConfigureToolbar(std::string_view name, HostArguments arguments, std::string &failure) {
 			size_t toolbar = 0;
-			if (!SurfaceIndexOf(At(arguments, 0), Plugin.Toolbars.size(), toolbar)) {
+			if (!ToolbarIndexOf(At(arguments, 0), toolbar)) {
 				failure = "no such toolbar";
 				return false;
 			}
@@ -964,7 +2087,7 @@ namespace studio {
 		bool SetButtonActive(HostArguments arguments, std::string &failure) {
 			size_t toolbar = 0;
 			size_t button = 0;
-			if (!SurfaceIndexOf(At(arguments, 0), Plugin.Toolbars.size(), toolbar) ||
+			if (!ToolbarIndexOf(At(arguments, 0), toolbar) ||
 				!SurfaceIndexOf(At(arguments, 1), Plugin.Toolbars[toolbar].Buttons.size(), button)) {
 				failure = "no such button";
 				return false;
@@ -1167,7 +2290,8 @@ namespace studio {
 			return true;
 		}
 
-		bool OpenScript(const HostValue &value, std::string &failure) {
+		// `plugin:OpenScript(script, lineNumber)`. A line puts the caret there.
+		bool OpenScript(const HostValue &value, const HostValue &line, std::string &failure) {
 			const Entity instance = value.AsInstance();
 			if (instance == engine::ecs::NULL_ENTITY || !Owner.Active.IsValid()) {
 				failure = "OpenScript takes a script instance in the active world";
@@ -1181,7 +2305,10 @@ namespace studio {
 				failure = "OpenScript takes a script instance in the active world";
 				return false;
 			}
-			Owner.OpenScriptTab(Owner.Active, instance);
+			const double number = line.AsNumber(0.0);
+			const int lineNumber =
+				std::isfinite(number) && number >= 1.0 ? static_cast<int>(std::min(number, 1.0e9)) : 0;
+			Owner.OpenScriptTab(Owner.Active, instance, lineNumber);
 			Owner.ShowScripts = true;
 			return true;
 		}
@@ -1281,18 +2408,38 @@ namespace studio {
 				result = HostValue::Of(static_cast<double>(selected + 1));
 				return true;
 			}
-			if (name == "InputText") {
-				// **A fixed buffer, and the length is stated rather than
-				// implied.** A plugin's text field is not where somebody edits a
-				// script - that is the script editor - so a growing buffer per
-				// field per frame would be an allocation nobody needed.
-				char buffer[512] = {};
-				const std::string initial(At(arguments, 1).AsText());
-				const size_t copied = std::min(initial.size(), sizeof(buffer) - 1);
-				std::copy_n(initial.begin(), copied, buffer);
+			if (name == "InputText" || name == "InputTextMultiline") {
+				// `(label, value, maxBytes?)`. The field holds at most
+				// `maxBytes`, up to `PLUGIN_INPUT_MAX_BYTES`, in a scratch
+				// buffer kept across frames so a field does not allocate each draw.
+				const double asked = At(arguments, 2).AsNumber(static_cast<double>(PLUGIN_INPUT_MAX_BYTES));
+				if (!std::isfinite(asked) || asked < 1.0) {
+					failure = std::string(name) + " needs a positive maxBytes";
+					return false;
+				}
+				const size_t limit =
+					static_cast<size_t>(std::min(asked, static_cast<double>(PLUGIN_INPUT_MAX_BYTES)));
+				std::string_view initial = At(arguments, 1).AsText();
+				if (initial.size() > limit) {
+					// Cut on a UTF-8 boundary so the field never holds half a character.
+					size_t cut = limit;
+					while (cut > 0 && (static_cast<unsigned char>(initial[cut]) & 0xC0u) == 0x80u)
+						cut--;
+					initial = initial.substr(0, cut);
+				}
+				InputScratch.assign(limit + 1, '\0');
+				std::copy(initial.begin(), initial.end(), InputScratch.begin());
 
-				ImGui::InputText(text.c_str(), buffer, sizeof(buffer));
-				result = HostValue::Of(std::string_view(buffer));
+				if (name == "InputText")
+					ImGui::InputText(text.c_str(), InputScratch.data(), InputScratch.size());
+				else
+					ImGui::InputTextMultiline(
+						text.c_str(),
+						InputScratch.data(),
+						InputScratch.size(),
+						ImVec2(-FLT_MIN, ImGui::GetTextLineHeight() * 8.0f)
+					);
+				result = HostValue::Of(std::string_view(InputScratch.c_str()));
 				return true;
 			}
 
@@ -1306,11 +2453,27 @@ namespace studio {
 		Editor &Owner;
 		LoadedPlugin &Plugin;
 		Store &World;
+		// `InputText`'s buffer, reused by every field this plugin draws.
+		std::string InputScratch;
 	};
 
 	std::unique_ptr<engine::script::HostSurface>
 	MakePluginSurface(Editor &editor, LoadedPlugin &plugin, Store &store) {
 		return std::make_unique<PluginSurface>(editor, plugin, store);
+	}
+
+	bool RunPluginHistoryCall(
+		LoadedPlugin &plugin,
+		std::string_view method,
+		engine::script::HostArguments arguments,
+		engine::script::HostValue &result,
+		std::string &failure
+	) {
+		if (plugin.Surface == nullptr) {
+			failure = "the plugin stopped before its history call ran";
+			return false;
+		}
+		return static_cast<PluginSurface &>(*plugin.Surface).History(method, arguments, result, failure);
 	}
 
 	void SetPluginDrawing(engine::script::HostSurface &surface, bool drawing) {

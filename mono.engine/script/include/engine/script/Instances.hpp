@@ -21,16 +21,16 @@
 // **Which scripts run is the host's role, not the world's.** A `Script` runs
 // where `RunService:IsServer()` is true and a `LocalScript` where `IsClient()`
 // is - Roblox's rule, and the one an author already expects. A single-player
-// host is both, so it runs both. StarterPlayer scripts remain templates;
-// their per-player copies run after the join.
+// host is both, so it runs both, which is exactly right.
 //
 // @tier L9 · shared
 
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Instance.hpp>
-#include <engine/ecs/Store.hpp>
+#include <engine/ecs/StoreFwd.hpp>
 #include <engine/script/Language.hpp>
 
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -218,11 +218,23 @@ namespace engine::script {
 	// in `Workspace` from ever running, which is a change to how every existing
 	// scene loads for the sake of a rule about a replica.
 	//
+	// **Nothing but `ReplicatedFirst` while a replica is still joining**
+	// (`world::Replica::Joined` false): the instance tree must have arrived and
+	// been built before scripts look into it. Its assets need not have loaded.
+	//
 	// @param store The replicated world.
 	// @return The instances to run, in creation order. Empty until the host has
 	//         said which player is this client's.
 	// @since v0.15
 	std::vector<ecs::Entity> ClientScriptsIn(ecs::Store &store);
+
+	// Which entity range a made script takes.
+	//
+	// `Authoritative` is what loading a game does, and an adopt-only replica
+	// refuses it. `Predicted` is for a tree that is local to this process and
+	// never saved or replicated, such as a Studio plugin's, so a replica may
+	// build it.
+	enum class InstanceRange : uint8_t { Authoritative, Predicted };
 
 	// Creates a script instance naming a file.
 	//
@@ -231,16 +243,27 @@ namespace engine::script {
 	// @param name  The instance's name.
 	// @param local Whether this is a `LocalScript` rather than a `Script`.
 	// @return The instance, or `NULL_ENTITY` when the world refused it.
-	ecs::Entity
-	MakeScript(ecs::Store &store, std::string_view path, std::string_view name, bool local = false);
+	ecs::Entity MakeScript(
+		ecs::Store &store,
+		std::string_view path,
+		std::string_view name,
+		bool local = false,
+		InstanceRange range = InstanceRange::Authoritative
+	);
 
 	// Creates a `ModuleScript` naming a file.
 	//
 	// @param store The world.
 	// @param path  The asset-relative path to read the program from.
 	// @param name  The instance's name, which is what `require` reaches it by.
+	// @param range Which entity range the instance takes.
 	// @return The instance, or `NULL_ENTITY` when the world refused it.
-	ecs::Entity MakeModule(ecs::Store &store, std::string_view path, std::string_view name);
+	ecs::Entity MakeModule(
+		ecs::Store &store,
+		std::string_view path,
+		std::string_view name,
+		InstanceRange range = InstanceRange::Authoritative
+	);
 
 	// Mirrors a directory of `.luau` files into a tree of `ModuleScript`s.
 	//
@@ -259,7 +282,8 @@ namespace engine::script {
 	// library fails at its first require.
 	//
 	// **Absolute paths, and that is not incidental.** `ReadSource` resolves a
-	// relative `Source` against `core::Paths::Assets()`, which defaults to the
+	// relative `Source` against the world's `SourceRoot`, or failing that
+	// `core::Paths::Assets()`, which defaults to the
 	// running program's own directory - while a staged library sits in a
 	// *sibling* of it. `examples::DemosLoader` documents that mismatch and works
 	// around it by looking in both places; a `Source` cannot, because it is one

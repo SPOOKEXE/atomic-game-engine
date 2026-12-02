@@ -14,8 +14,10 @@
 // test touches goes stale silently, and a stale list means a skipped test that
 // should have run - the worst failure mode a runner has.
 
+#include <cstddef>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -37,6 +39,8 @@ namespace testrunner {
 		// The .cpp the suite was compiled from. The root of its dependency
 		// closure, and therefore of its signature.
 		std::filesystem::path Source;
+		// The build directory relative paths in this suite's reports resolve against.
+		std::filesystem::path Build;
 
 		// Suite ids this one is declared to depend on.
 		//
@@ -47,9 +51,27 @@ namespace testrunner {
 		// The binary that contains it, and the file-stem filter that selects
 		// only this suite's cases within it.
 		std::filesystem::path Binary;
+
+		// The `TEST_TIER` name, such as "fast", or empty. `--tier` selects on it.
+		std::string Tier;
+		// Stable opt-in process group, or empty for isolated execution.
+		std::string ScenarioGroup;
+		// Unknown for older discovery protocols; unknown must still run.
+		std::optional<bool> HasSlowCases;
+
+		// Older binaries cannot prove a suite empty, so they remain eligible.
+		// @return Whether this suite must be considered for a slow-only run.
+		bool MayHaveSlowCases() const {
+			return HasSlowCases.value_or(true);
+		}
 	};
 
-	// source path -> every file that translation unit included.
+	// What a run does with cases tagged `[slow]`: the multi-minute physics,
+	// portal and stress cases that the fast tiers leave to `just test-slow`.
+	enum class SlowCases { Include, Skip, Only };
+
+	// Source path -> compiler inputs. Binary keys additionally carry the common
+	// suite/main harness inputs derived from that binary's Ninja target.
 	using DependencyClosures = std::map<std::filesystem::path, std::vector<std::filesystem::path>>;
 
 	// Every executable staged under `<build>/<directory>/`.
@@ -71,6 +93,8 @@ namespace testrunner {
 
 	// Asks a binary what it contains, rather than scanning sources for the
 	// macro and hoping the pattern holds.
+	// Throws std::runtime_error with the binary and child diagnostic when
+	// discovery cannot start or exits unsuccessfully. No partial registry escapes.
 	//
 	// @param binary The test executable to ask.
 	// @param build  A configured build directory. The sources a binary names
@@ -79,10 +103,17 @@ namespace testrunner {
 	//               wherever the runner was invoked from.
 	std::vector<Suite> ReadSuites(const std::filesystem::path &binary, const std::filesystem::path &build);
 
+	// Asks binaries concurrently, retaining their input order and each registry's
+	// suite order. jobs bounds child processes; zero uses one worker.
+	std::vector<Suite> ReadSuites(
+		const std::vector<std::filesystem::path> &binaries, const std::filesystem::path &build, size_t jobs
+	);
+
 	// The exact Catch2 filter for one suite. GPU cases are opt-in because they
 	// require a working device and driver; every ordinary invocation excludes
 	// them even though the suite's file tag would otherwise select them.
-	std::string CatchFilter(const Suite &suite, bool gpuTests);
+	// `slow` then keeps, removes, or keeps only the `[slow]` cases.
+	std::string CatchFilter(const Suite &suite, bool gpuTests, SlowCases slow = SlowCases::Include);
 
 	// Atomically reserves one report directory for this runner invocation. Each
 	// worker writes only inside it, and destruction removes only this directory.
@@ -117,8 +148,24 @@ namespace testrunner {
 		const Suite &suite,
 		const std::filesystem::path &scratch,
 		bool gpuTests,
+		SlowCases slow,
 		std::string &output,
 		SuiteReport &report
+	);
+
+	// Partitions only the selected suites by binary, explicit group and tier.
+	// Ungrouped suites remain singleton processes. Input order is retained.
+	std::vector<std::vector<const Suite *>> PlanSuiteGroups(const std::vector<const Suite *> &selected);
+
+	// Runs one compatible process group and attributes every case by source.
+	// Returns one report per input suite. Invalid or incomplete reports fail all
+	// members; a complete case failure affects only its owning suite.
+	std::vector<SuiteReport> RunSuiteGroup(
+		const std::vector<const Suite *> &suites,
+		const std::filesystem::path &scratch,
+		bool gpuTests,
+		SlowCases slow,
+		std::string &output
 	);
 
 	// Read back out of Ninja's dependency database. CMake tells the compiler to

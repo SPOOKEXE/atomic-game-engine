@@ -14,7 +14,7 @@
 # would put it away from the code that has to agree with it - and the reach is a
 # file read at configure time, not a link edge, so the dependency still points
 # the way the tier check sees it.
-set(lights_header "${CMAKE_SOURCE_DIR}/mono.engine/render/include/engine/render/Renderer.hpp")
+set(lights_header "${CMAKE_SOURCE_DIR}/mono.engine/render/include/engine/render/SceneLight.hpp")
 file(STRINGS "${lights_header}" lights_line
 	REGEX "inline constexpr size_t MAX_SCENE_LIGHTS")
 if(NOT lights_line MATCHES "=[ \t]*([0-9]+)")
@@ -30,7 +30,7 @@ set(max_scene_lights "${CMAKE_MATCH_1}")
 # here to prevent, arriving by a different door.
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${lights_header}")
 
-set(volumes_header "${CMAKE_SOURCE_DIR}/mono.engine/scene/include/engine/scene/Sunlight.hpp")
+set(volumes_header "${CMAKE_SOURCE_DIR}/mono.engine/scene/include/engine/scene/environment/Sunlight.hpp")
 file(STRINGS "${volumes_header}" volumes_line
 	REGEX "inline constexpr size_t MAX_SCENE_VOLUMES")
 if(NOT volumes_line MATCHES "=[ \t]*([0-9]+)")
@@ -58,7 +58,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${volumes_header
 # the struct it describes in order to satisfy a build step. This is a file read
 # at configure time and not a link edge, exactly as the light cap above is, so
 # the module graph does not see it either way.
-set(instance_header "${CMAKE_SOURCE_DIR}/mono.engine/render/src/InstancePacking.hpp")
+set(instance_header "${CMAKE_SOURCE_DIR}/mono.engine/render/src/presentation/InstancePacking.hpp")
 file(STRINGS "${instance_header}" instance_words_line
 	REGEX "inline constexpr size_t GPU_INSTANCE_WORDS")
 if(NOT instance_words_line MATCHES "=[ \t]*([0-9]+)")
@@ -95,6 +95,15 @@ if(NOT ssao_radius_line MATCHES "=[ \t]*([0-9]+(\\.[0-9]+)?)f")
 endif()
 set(ssao_radius_world_units "${CMAKE_MATCH_1}")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ssao_header}")
+
+# The ray-marched weather kernels run per view, so optimize them without changing
+# other built-in shaders. Keep debug names so the SPIR-V-to-MSL resource check
+# can match translated parameters to their source bindings.
+set_source_files_properties(
+	"${CMAKE_CURRENT_SOURCE_DIR}/shaders/weather-clouds.comp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/shaders/weather-shadow.comp"
+	PROPERTIES MONO_GLSLC_OPTIONS "-O;-g"
+)
 
 mono_add_library(resources
 	SHADER_DEFINES

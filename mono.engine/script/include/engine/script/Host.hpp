@@ -85,6 +85,12 @@ namespace engine::script {
 		Vector3,
 		Color3,
 		CFrame,
+
+		// Raw bytes in `Text`: a Luau `buffer`, or a JavaScript `Uint8Array`
+		// or `ArrayBuffer`. Answered to JavaScript as a `Uint8Array`.
+		//
+		// @since v0.26.1
+		Buffer,
 	};
 
 	// A function in a script's VM that a host may call later.
@@ -133,7 +139,7 @@ namespace engine::script {
 		// Set for `Number`. A double, always: both languages hold one.
 		double Number = 0.0;
 
-		// Set for `String`. Bytes rather than characters.
+		// Set for `String` and `Buffer`. Bytes rather than characters.
 		std::string Text;
 
 		// Set for `Array`, in order.
@@ -152,6 +158,12 @@ namespace engine::script {
 		// it, and imposing an order would cost a sort on every call to make a
 		// guarantee nobody here needs.
 		std::vector<std::pair<std::string, HostValue>> Entries;
+
+		// Set for an `Array` answered as several return values. Luau receives
+		// the items as a tuple (`local can, name = Service:Get()`); JavaScript
+		// has no multiple returns and receives the array. Only read on the
+		// top-level result of a call.
+		bool Spread = false;
 
 		// Set for `Instance`.
 		ecs::Entity Instance;
@@ -216,7 +228,9 @@ namespace engine::script {
 		static HostValue Of(double value);
 		static HostValue Of(std::string_view value);
 		static HostValue Of(ecs::Entity value);
+		static HostValue Bytes(std::string bytes);
 		static HostValue List(std::vector<HostValue> items);
+		static HostValue Tuple(std::vector<HostValue> items);
 		//@}
 	};
 
@@ -231,6 +245,20 @@ namespace engine::script {
 	// @return A view valid for the lifetime of the process.
 	// @since v0.12
 	const char *Describe(HostTag tag);
+
+	// Whether a service member is an event rather than a method.
+	//
+	// A member named `On` plus an uppercase letter (`ChangeHistoryService.OnUndo`)
+	// or ending in `Changed` (`Selection.SelectionChanged`) is installed as a
+	// Roblox-style signal: `OnUndo:Connect(f)` and
+	// `OnUndo:Once(f)` return a connection with `Disconnect`, many handlers may
+	// be connected, and calling the member directly still forwards to the host.
+	// The host itself sees one call carrying one dispatching handler.
+	//
+	// @param member The part of a dotted host name after the dot.
+	// @return Whether both adapters install it as a signal.
+	// @since v0.25
+	bool IsHostSignal(std::string_view member);
 
 	// One argument list, as a host receives it.
 	using HostArguments = std::span<const HostValue>;
@@ -293,6 +321,36 @@ namespace engine::script {
 			return "host";
 		}
 
+		// The instance the global names instead of a table, or `NULL_ENTITY`.
+		//
+		// A Studio plugin's `plugin` is its `Plugin` instance, so `plugin.Name`,
+		// `plugin.Parent` and `plugin:CreateToolbar(...)` all work. The flat
+		// names stay reachable as members of that one instance, so code
+		// written against the table keeps running. Luau only; JavaScript keeps
+		// the table.
+		//
+		// @return The instance, or `NULL_ENTITY` for a table global.
+		// @since v0.26
+		virtual ecs::Entity GlobalInstance() const {
+			return {};
+		}
+
+		// --- instance members ------------------------------------------------
+		//
+		// **A name starting with `@` is a member of a class**, answered by the
+		// host for every instance of that class or a subclass:
+		//
+		// | Name | Script form | Call arguments |
+		// |---|---|---|
+		// | `@Plugin:CreateToolbar` | `plugin:CreateToolbar(name)` | instance, then the rest |
+		// | `@PluginToolbarButton.Enabled` | `button.Enabled`, `button.Enabled = v` | instance, plus the
+		// value on a write | | `@PluginToolbarButton!Click` | `button.Click:Connect(f)` | none; the host
+		// fires it |
+		//
+		// Events are ordinary `RBXScriptSignal`s keyed by instance and event
+		// name, fired through `Runtime::FireHostEvent`. These names never become
+		// globals or service tables.
+
 		// --- services ---------------------------------------------------------
 		//
 		// **A name with a dot in it is a service**, and the part before the dot
@@ -312,7 +370,71 @@ namespace engine::script {
 		// drops it only when it is *that service's own* table, so a method whose
 		// first real argument is a table does not lose it.
 
+		// --- suspension ------------------------------------------------------
+		//
+		// **A host that cannot answer yet suspends the caller instead of
+		// refusing.** The editor's history is the case: asked from inside one of
+		// the editor's own callbacks, an undo would replay commands under the
+		// frame that is still drawing the plugin that asked. The host remembers
+		// the request, suspends the caller here, runs it at its own safe point and
+		// answers through `Runtime::ResolveHostCall`. The caller resumes at that
+		// runtime's next heartbeat, which is a host reply the barrier delivers
+		// like every other resume source.
+		//
+		// A binding opens each call with `BeginCall`, saying whether the calling
+		// thread can wait, and closes it with `EndCall`. Calls nest, because a host
+		// call may run a script callback that calls the host again.
+
+		// What a binding saves around one `Call`.
+		struct CallState {
+			// Whether the calling thread can wait.
+			bool Suspendable = false;
+			// The token the host suspended the caller on, or zero.
+			uint64_t Token = 0;
+		};
+
+		// Whether the call being answered may suspend its caller.
+		//
+		// @return `false` outside a call, and for a caller that cannot wait: a
+		//         Luau callback the host needs a return value from, for one.
+		bool CanSuspend() const {
+			return Current.Suspendable;
+		}
+
+		// Suspends the caller once this `Call` returns `true`.
+		//
+		// @param token Nonzero, and unique among this host's unresolved calls.
+		// @return `false` when the caller cannot wait; the host must answer now.
+		bool SuspendCaller(uint64_t token) {
+			if (!Current.Suspendable || token == 0) return false;
+			Current.Token = token;
+			return true;
+		}
+
+		// Opens one call. Binding side.
+		//
+		// @param suspendable Whether the calling thread can wait.
+		// @return The enclosing call's state, for `EndCall`.
+		CallState BeginCall(bool suspendable) {
+			const CallState previous = Current;
+			Current = CallState{suspendable, 0};
+			return previous;
+		}
+
+		// Closes one call and restores the enclosing one. Binding side.
+		//
+		// @param previous What `BeginCall` returned.
+		// @return The token to suspend the caller on, or zero to answer now.
+		uint64_t EndCall(CallState previous) {
+			const uint64_t token = Current.Token;
+			Current = previous;
+			return token;
+		}
+
 	  protected:
 		HostSurface() = default;
+
+	  private:
+		CallState Current;
 	};
 }

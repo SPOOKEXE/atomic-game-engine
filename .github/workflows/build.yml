@@ -25,6 +25,11 @@ on:
   push:
     tags: ['v*.*.*']
   workflow_dispatch:
+    inputs:
+      domain_benchmarks:
+        description: Run native CPU domain memory and delivery diagnostics
+        type: boolean
+        default: false
 
 # One run per ref, so a re-run cancels the attempt it replaces rather than
 # racing it.
@@ -99,11 +104,11 @@ jobs:
           shipped='
             {"platform":"linux-x86_64","runner":"ubuntu-24.04","optional":false,"flavour":"release","preset":"release"},
             {"platform":"windows-x86_64","runner":"windows-2022","optional":true,"flavour":"release","preset":"release"},
-            {"platform":"macos-arm64","runner":"macos-14","optional":true,"flavour":"release","preset":"release"}'
+            {"platform":"macos-arm64","runner":"macos-15","optional":true,"flavour":"release","preset":"release"}'
           diagnostic='
             {"platform":"linux-x86_64","runner":"ubuntu-24.04","optional":false,"flavour":"dev","preset":"dist-dev"},
             {"platform":"windows-x86_64","runner":"windows-2022","optional":true,"flavour":"dev","preset":"dist-dev"},
-            {"platform":"macos-arm64","runner":"macos-14","optional":true,"flavour":"dev","preset":"dist-dev"}'
+            {"platform":"macos-arm64","runner":"macos-15","optional":true,"flavour":"dev","preset":"dist-dev"}'
 
           if [ "$release" = true ]; then
             matrix="{\"include\":[$shipped,$diagnostic]}"
@@ -123,11 +128,10 @@ jobs:
     needs: version
     name: ${{ matrix.platform }} ${{ matrix.flavour }}
     runs-on: ${{ matrix.runner }}
-    # Linux is the platform this engine is developed on and its failure is a
-    # real failure. Windows compiles but has never shipped, and macOS has never
-    # been run at all - CMakeLists.txt warns as much when it configures. Neither
-    # gets to hold up a Linux release; both upload what they manage to build.
-    continue-on-error: ${{ matrix.optional }}
+    # Windows and macOS may fail without blocking a tagged release while those
+    # platforms mature. A manual domain benchmark run requires every platform
+    # so a missing native suite cannot leave the workflow green.
+    continue-on-error: ${{ matrix.optional && !inputs.domain_benchmarks }}
     timeout-minutes: 180
 
     strategy:
@@ -223,6 +227,8 @@ jobs:
       - name: Install macOS dependencies
         if: runner.os == 'macOS'
         run: |
+          # The runner's own version must not become the oldest macOS a player needs.
+          echo "MACOSX_DEPLOYMENT_TARGET=14.0" >> "$GITHUB_ENV"
           brew install ninja ccache
           scripts/fetch-moltenvk.sh
 
@@ -335,6 +341,95 @@ jobs:
           ccache --set-config compiler_check=content
           ccache --zero-stats
 
+      - name: Check compiler cache PCH behavior
+        # Linux strict pre-push already runs this fixture; keep native CI for AppleClang.
+        if: runner.os == 'macOS'
+        run: cmake -DMONO_TEST_ROOT="$GITHUB_WORKSPACE/.cache/build/${{ matrix.preset }}" -P mono.build/tests/CompilerCache.cmake
+
+      # ccache covers C/C++; Cargo owns AccessKit's Rust dependency artifacts.
+      # Exact keys avoid retaining another large snapshot for every workflow run.
+      - name: Identify AccessKit Cargo cache
+        id: accesskit-key
+        shell: bash
+        env:
+          ACCESSKIT_PLATFORM: ${{ matrix.platform }}
+          ACCESSKIT_PRESET: ${{ matrix.preset }}
+        run: |
+          python_command=python3
+          if [ "$RUNNER_OS" = Windows ]; then python_command=python; fi
+          "$python_command" - <<'PYTHON'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+
+          root = Path.cwd()
+          crate = root / "mono.vendor/accesskit-c"
+          cargo_home = Path(os.environ.get("CARGO_HOME", str(Path.home() / ".cargo"))).resolve()
+          rustc = subprocess.check_output(["rustc", "-Vv"], cwd=crate, text=True).strip()
+          cargo = subprocess.check_output(["cargo", "--version"], cwd=crate, text=True).strip()
+          revision = subprocess.check_output(
+              ["git", "rev-parse", "HEAD"], cwd=crate, text=True).strip()
+          environment_names = {
+              "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTC", "RUSTC_WRAPPER",
+              "RUSTC_WORKSPACE_WRAPPER", "RUSTUP_TOOLCHAIN", "RUSTDOCFLAGS",
+              "CC", "CXX", "AR", "LD", "CFLAGS", "CXXFLAGS", "LDFLAGS",
+              "SDKROOT", "MACOSX_DEPLOYMENT_TARGET", "INCLUDE", "LIB", "LIBPATH",
+              "VSINSTALLDIR", "VCToolsVersion", "WindowsSDKVersion",
+          }
+          environment = {
+              name: value for name, value in os.environ.items()
+              if name in environment_names or name.startswith((
+                  "CARGO_BUILD_", "CARGO_TARGET_", "CARGO_PROFILE_"))
+          }
+          inputs = {
+              "rustc": rustc, "cargo": cargo, "revision": revision,
+              "platform": os.environ["ACCESSKIT_PLATFORM"],
+              "preset": os.environ["ACCESSKIT_PRESET"],
+              "image": [os.environ.get(name, "") for name in (
+                  "ImageOS", "ImageVersion", "RUNNER_OS", "RUNNER_ARCH")],
+              "environment": environment,
+          }
+          files = [root / "mono.build/MonoVendor.cmake", root / "CMakePresets.json",
+                   crate / "Cargo.toml", crate / "Cargo.lock",
+                   cargo_home / "config", cargo_home / "config.toml"]
+          for directory in (crate, *crate.parents):
+              files.extend(directory / name for name in (
+                  ".cargo/config", ".cargo/config.toml", "rust-toolchain", "rust-toolchain.toml"))
+          inputs["files"] = {
+              str(file): hashlib.sha256(file.read_bytes()).hexdigest()
+              for file in files if file.is_file()
+          }
+          digest = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+          key = f"accesskit-cargo-v1-{inputs['platform']}-{inputs['preset']}-{digest}"
+          print(rustc)
+          print(cargo)
+          print(f"AccessKit {revision} cache: {key}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"key={key}\n")
+              output.write(f"registry={cargo_home.as_posix()}/registry\n")
+          PYTHON
+
+      - name: Restore AccessKit Cargo cache
+        id: accesskit-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .cache/build/${{ matrix.preset }}/vendor/accesskit-c
+            ${{ steps.accesskit-key.outputs.registry }}/index
+            ${{ steps.accesskit-key.outputs.registry }}/cache
+          key: ${{ steps.accesskit-key.outputs.key }}
+
+      # Ninja must invoke Cargo's freshness checks even after restoring artifacts.
+      # Keep dependency objects and fingerprints; remove only the final archive.
+      - name: Recheck restored AccessKit archive
+        if: steps.accesskit-cache.outputs.cache-hit == 'true'
+        shell: bash
+        run: |
+          rm -f ".cache/build/${{ matrix.preset }}/vendor/accesskit-c/release/libaccesskit.a" \
+                ".cache/build/${{ matrix.preset }}/vendor/accesskit-c/release/accesskit.lib"
+
       - name: Build
         if: runner.os != 'Windows'
         run: |
@@ -353,6 +448,57 @@ jobs:
         run: |
           set PRESET=${{ matrix.preset }}
           scripts\build-windows.bat client studio server cdn launcher
+
+      - name: Save AccessKit Cargo cache
+        if: success() && steps.accesskit-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .cache/build/${{ matrix.preset }}/vendor/accesskit-c
+            ${{ steps.accesskit-key.outputs.registry }}/index
+            ${{ steps.accesskit-key.outputs.registry }}/cache
+          key: ${{ steps.accesskit-key.outputs.key }}
+
+      # These headless process-contract checks exercise each platform's native
+      # launcher. The release products above still use the matrix preset.
+      - name: Check runner process isolation
+        if: matrix.flavour == 'release' && runner.os != 'Windows'
+        run: |
+          cmake --preset release-tests
+          cmake --build --preset release-tests --target test_testrunner testrunner
+          ./.cache/build/release-tests/tests/test_testrunner "[process]"
+
+      - name: Check runner process isolation
+        if: matrix.flavour == 'release' && runner.os == 'Windows'
+        shell: cmd
+        run: |
+          set PRESET=release-tests
+          CALL scripts\build-windows.bat test_testrunner testrunner
+          if errorlevel 1 exit /b %ERRORLEVEL%
+          .cache\build\release-tests\tests\test_testrunner.exe "[process]"
+
+      # grug use a separate heap-enabled preset; shipped flags and artifact paths stay with the matrix.
+      - name: Build domain benchmark diagnostics
+        if: github.event_name == 'workflow_dispatch' && inputs.domain_benchmarks && matrix.flavour == 'release' && runner.os != 'Windows'
+        run: |
+          cmake --preset bench
+          cmake --build --preset bench --target bench_imagegraph bench_audio bench_unified_tests
+
+      - name: Build domain benchmark diagnostics
+        if: github.event_name == 'workflow_dispatch' && inputs.domain_benchmarks && matrix.flavour == 'release' && runner.os == 'Windows'
+        shell: cmd
+        run: |
+          set PRESET=bench
+          CALL scripts\build-windows.bat bench_imagegraph bench_audio bench_unified_tests
+          if errorlevel 1 exit /b %ERRORLEVEL%
+
+      - name: Verify domain runtime diagnostics
+        if: github.event_name == 'workflow_dispatch' && inputs.domain_benchmarks && matrix.flavour == 'release'
+        shell: bash
+        run: |
+          python_command=python3
+          if [ "$RUNNER_OS" = Windows ]; then python_command=python; fi
+          "$python_command" scripts/verify-domain-benchmarks.py --build-dir .cache/build/bench
 
       # **Always, including after a failed compile.** A cache that stopped being
       # used is indistinguishable from one that never was. Failure statistics

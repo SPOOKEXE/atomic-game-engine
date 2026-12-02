@@ -1,5 +1,7 @@
 // Thin argument-parsing entry point over the client library.
 
+#include "../src/FrameObservationChannel.hpp"
+
 #include <engine/assets/ContentPolicy.hpp>
 #include <engine/assets/LocalStore.hpp>
 #include <engine/control/Server.hpp>
@@ -10,8 +12,9 @@
 #include <engine/ecs/Components.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/parallel/Jobs.hpp>
+#include <engine/parallel/ProcessChannel.hpp>
 #include <engine/parallel/Settings.hpp>
-#include <engine/render/DebugPanels.hpp>
+#include <engine/render/diagnostics/DebugPanels.hpp>
 #include <engine/script/ComputeJobs.hpp>
 
 #include <cctype>
@@ -21,6 +24,8 @@
 #include <cmath>
 #include <cstdio>
 #include <discord/Settings.hpp>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <string>
 #include <vector>
@@ -72,13 +77,20 @@ int main(int argc, char **argv) {
 
 	arguments.Flag("stats", "Open the F3 statistics panel at startup");
 	arguments.Flag("net", "Open the F4 network panel at startup (needs --connect)");
+	arguments.Flag("debug-panel", "Open the F9 debug panel at startup");
 	arguments.Flag("graph", "Open the F5 frame graph at startup");
-	arguments.Flag("uncapped", "Present without waiting for vblank");
+	arguments.Flag("uncapped", "Present without waiting for vblank (default); overrides configured VSync");
+	arguments.Flag("vsync", "Wait for vblank instead of uncapped presentation; ignores --max-fps");
 	arguments.Value("frames-in-flight", "N", "Frames the CPU may queue ahead of the GPU: 1 (default) to 3");
 	arguments.Value(
 		"texture-budget-mib",
 		"N",
 		"Texture-table capacity in MiB. Default 512; raise only for an explicit residency benchmark"
+	);
+	arguments.Value(
+		"texture-streaming-mib",
+		"N",
+		"GPU bytes in MiB for streamed texture mips. Default 384; 0 keeps every texture fully resident"
 	);
 	arguments.Flag("headless", "Run with no window (needs --frames except for --data-factory)");
 	arguments.Flag(
@@ -90,7 +102,12 @@ int main(int argc, char **argv) {
 		"presentation-world", "NAME", "Serve one game world's portal images on an inherited driver link"
 	);
 	arguments.Value("presentation-session", "N", "Fresh driver-assigned session for the presentation host");
-	arguments.Value("max-fps", "N", "Cap presentation FPS. Needs --uncapped; 0 presents every update");
+	arguments.Value(
+		"frame-observation-channel",
+		"RUN",
+		"Return bounded native frame observations over an inherited diagnostic link"
+	);
+	arguments.Value("max-fps", "N", "Cap presentation FPS (default 0, no cap). Ignored with --vsync");
 	arguments.Flag("verbose", "Log at trace level");
 	// Value-taking and absent by default. The conventional number remains in
 	// one constant, while any valid port supplied here is used as written.
@@ -150,6 +167,9 @@ int main(int argc, char **argv) {
 	arguments.Value("connect", "HOST:PORT", "Replicate a world from this server, beside the demo");
 	arguments.Flag("browse", "Look for a server announcing itself on this subnet instead of naming one");
 	arguments.Value("browse-seconds", "N", "How long to look before giving up (default 3)");
+	arguments.Value(
+		"reconnect-attempts", "N", "How many times to redial a server after the session is lost (default 5)"
+	);
 	arguments.Value("session-name", "NAME", "Join the session with this name rather than the first found");
 	arguments.Value("session-id", "HEX", "Join the session with this id - 32 hex characters");
 	arguments.Value(
@@ -221,6 +241,10 @@ int main(int argc, char **argv) {
 	if (parsed.DescribeRequested) {
 		std::fputs(arguments.Describe().c_str(), stdout);
 		return 0;
+	}
+	if (arguments.Has("uncapped") && arguments.Has("vsync")) {
+		std::fputs("--uncapped and --vsync cannot be combined.\n", stderr);
+		return 2;
 	}
 
 	// **`--verbose` before the settings, so it reaches the settings' own
@@ -294,13 +318,13 @@ int main(int argc, char **argv) {
 	options.SurfaceBounces =
 		static_cast<int>(arguments.GetInteger("surface-bounces", options.SurfaceBounces));
 
-	// **`|=` rather than `=`, because these four are bare flags.** An absent
-	// `--stats` is silence and not "off", so assigning would make a command line
-	// with no panel flags on it overrule a config file that asked for one.
+	// An absent panel flag preserves a config file that asked for the panel.
 	options.ShowStatistics = options.ShowStatistics || arguments.Has("stats");
 	options.ShowNetwork = options.ShowNetwork || arguments.Has("net");
+	options.ShowDebugPanel = options.ShowDebugPanel || arguments.Has("debug-panel");
 	options.ShowFrameGraph = options.ShowFrameGraph || arguments.Has("graph");
-	options.Uncapped = options.Uncapped || arguments.Has("uncapped");
+	if (arguments.Has("uncapped")) options.Uncapped = true;
+	if (arguments.Has("vsync")) options.Uncapped = false;
 	options.FramesInFlight =
 		static_cast<int>(arguments.GetInteger("frames-in-flight", options.FramesInFlight));
 	if (arguments.Has("texture-budget-mib")) {
@@ -311,6 +335,19 @@ int main(int argc, char **argv) {
 			return 2;
 		}
 		options.TextureBudgetBytes = *textureBudget;
+	}
+	if (arguments.Has("texture-streaming-mib")) {
+		const int64_t requestedMiB = arguments.GetInteger("texture-streaming-mib", 0);
+		if (requestedMiB == 0) {
+			options.TextureStreamingBytes = 0;
+		} else {
+			const auto streaming = client::Options::TextureBudgetBytesForMiB(requestedMiB);
+			if (!streaming) {
+				std::fprintf(stderr, "--texture-streaming-mib must be 0 or fit in a positive byte count.\n");
+				return 2;
+			}
+			options.TextureStreamingBytes = *streaming;
+		}
 	}
 	options.Headless = arguments.Has("headless");
 
@@ -366,6 +403,47 @@ int main(int argc, char **argv) {
 			options.ScriptPath.clear();
 		}
 	}
+
+	// **A world next to an assets folder is a runnable game.** Without this,
+	// playing a shipped world meant repeating three flags - the assets root, a
+	// content origin and the publisher key - and any one of them missing looked
+	// like a broken build rather than an omitted argument. The folder is only
+	// adopted when it actually carries staged data, so a world in a source tree
+	// still resolves exactly as it did before.
+	if (!options.GameFile.empty()) {
+		const std::filesystem::path gameRoot = std::filesystem::absolute(options.GameFile).parent_path();
+		const std::filesystem::path localAssets = gameRoot / "assets";
+		if (options.AssetsDirectory.empty() && std::filesystem::exists(localAssets / "shaders")) {
+			options.AssetsDirectory = localAssets;
+		}
+
+		// A named origin is a decision, so it keeps its precedence. When nobody
+		// named one, the store beside the world is the closest thing to the
+		// game's own data and sits in front of any configured source.
+		if (arguments.GetAll("cdn").empty()) {
+			const std::filesystem::path localStore = localAssets / "content";
+			if (std::filesystem::exists(localStore / "manifest.acm")) {
+				options.ContentSources.insert(
+					options.ContentSources.begin(), "dir:" + std::filesystem::absolute(localStore).string()
+				);
+				if (options.ContentCache.empty()) {
+					options.ContentCache = localAssets / "cache";
+				}
+				if (options.ContentPublisherKey.empty()) {
+					std::ifstream keyFile(localAssets / "publisher-key.txt");
+					std::string key;
+					if (std::getline(keyFile, key)) {
+						while (!key.empty() && std::isspace(static_cast<unsigned char>(key.back()))) {
+							key.pop_back();
+						}
+						if (!key.empty()) {
+							options.ContentPublisherKey = key;
+						}
+					}
+				}
+			}
+		}
+	}
 	if (auto pipeline = arguments.Get("render-pipeline")) {
 		options.RenderPipelineFile = std::filesystem::path(*pipeline);
 	}
@@ -388,6 +466,8 @@ int main(int argc, char **argv) {
 	}
 	options.Browse = options.Browse || arguments.Has("browse");
 	options.BrowseSeconds = arguments.GetNumber("browse-seconds", options.BrowseSeconds);
+	options.ReconnectAttempts =
+		static_cast<int>(arguments.GetNumber("reconnect-attempts", options.ReconnectAttempts));
 	if (auto name = arguments.Get("session-name")) {
 		options.SessionName = std::string(*name);
 	}
@@ -509,7 +589,32 @@ int main(int argc, char **argv) {
 		options.ShowFrameGraph = true;
 	}
 
+	const bool observeFrames = arguments.Has("frame-observation-channel");
+	const int64_t observationRun = arguments.GetInteger("frame-observation-channel", 0);
+	if (observeFrames && (observationRun <= 0 || !options.Headless || options.DataFactory ||
+						  options.PresentationSession != 0 || !options.PresentationWorld.empty() ||
+						  !options.CaptureSequence.empty() || !options.Capture.empty() ||
+						  !engine::parallel::HasInheritedChannel())) {
+		std::fprintf(
+			stderr,
+			"--frame-observation-channel requires a positive run, --headless and its sole inherited channel; "
+			"capture files, data-factory and presentation hosting cannot share it\n"
+		);
+		return 2;
+	}
 	client::Client client;
+	std::unique_ptr<client::FrameObservationChannel> frameChannel;
+	if (observeFrames) {
+		frameChannel = std::make_unique<client::FrameObservationChannel>(
+			client,
+			engine::parallel::AdoptInheritedChannel(client::FrameObservationChannelSettings()),
+			static_cast<uint64_t>(observationRun)
+		);
+		if (!frameChannel->Ready()) {
+			ENGINE_ERROR("native frame observation startup: {}", frameChannel->Failure());
+			return 2;
+		}
+	}
 	if (!client.Initialise(options)) {
 		ENGINE_ERROR("client failed to start");
 		return 1;
@@ -535,11 +640,19 @@ int main(int argc, char **argv) {
 	// empty data-factory host has no game or presentation world, so it registers
 	// its game and client types explicitly just above before the table closes.
 	//
-	// **A script that declares a component after this gets a clean refusal, not
-	// a crash.** `Schemas::Register` checks `Components::Sealed()` and returns
-	// `Status::Sealed`, whose own comment is the reason above. That path was
-	// built for this and had nothing switching it on.
+	// **A script component may still be declared after this.** Its id never
+	// leaves the process, so `Components::RegisterDescribed` accepts it, and a
+	// declaration that disagrees with one already held is a readable refusal.
 	engine::ecs::Components::Seal();
 
-	return client.Run();
+	const int runResult = client.Run();
+	if (frameChannel) {
+		const bool observationsCompleted = frameChannel->Finish(runResult);
+		client.Shutdown();
+		if (!observationsCompleted) {
+			ENGINE_ERROR("native frame observation completion: {}", frameChannel->Failure());
+			return runResult != 0 ? runResult : 1;
+		}
+	}
+	return runResult;
 }

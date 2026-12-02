@@ -249,3 +249,79 @@ TEST_CASE("a client cannot tell the server what exists", "[replication][ownershi
 
 	CHECK_FALSE(server.Authority_.Receive(server.Handle, message));
 }
+
+TEST_CASE(
+	"resource delta filters consume values without changing entity permissions", "[replication][ownership]"
+) {
+	RegisterTypes();
+	Store receiver("receiver");
+	const Entity owner = receiver.Create();
+	receiver.Set<Spot>(owner, Spot{1});
+	receiver.SetResource(Spot{99});
+	engine::core::ByteWriter bytes;
+	const auto &descriptor = engine::ecs::Components::Describe(engine::ecs::Components::Of<Spot>());
+	for (const Spot value : {Spot{22}, Spot{33}})
+		descriptor.Write(bytes, &value, 1);
+	engine::replication::ComponentDelta component;
+	component.Component = Name("ownership_test.Spot");
+	component.Entities = {engine::ecs::NULL_ENTITY, owner};
+	component.Values.assign(bytes.Bytes().begin(), bytes.Bytes().end());
+	Delta delta;
+	delta.Components.push_back(component);
+	size_t calls = 0;
+	const auto refuseResource = [&](Name name) {
+		++calls;
+		CHECK(name == component.Component);
+		return false;
+	};
+	Delta malformed = delta;
+	malformed.Components[0].Values.resize(sizeof(float) - 1);
+	CHECK(
+		engine::replication::WriteComponents(receiver, malformed, {}, refuseResource).Status ==
+		ApplyStatus::Malformed
+	);
+	CHECK(calls == 0);
+	CHECK(receiver.Resource<Spot>()->X == 99);
+	const auto filtered = engine::replication::WriteComponents(receiver, delta, {}, refuseResource);
+	CHECK(filtered.Status == ApplyStatus::Ok);
+	CHECK(filtered.Refused == 1);
+	CHECK(calls == 1);
+	CHECK(receiver.Resource<Spot>()->X == 99);
+	CHECK(receiver.Get<Spot>(owner)->X == 33);
+	const auto deny = [&](Name, Entity) { return false; };
+	const auto denied = engine::replication::WriteComponents(receiver, delta, deny, refuseResource);
+	CHECK(denied.Status == ApplyStatus::Ok);
+	CHECK(denied.Refused == 2);
+	CHECK(calls == 1);
+	CHECK(receiver.Get<Spot>(owner)->X == 33);
+	const auto allowed = engine::replication::WriteComponents(receiver, delta);
+	CHECK(allowed.Status == ApplyStatus::Ok);
+	CHECK(receiver.Resource<Spot>()->X == 22);
+}
+
+TEST_CASE("component tombstones obey entity and resource permissions", "[replication][ownership]") {
+	RegisterTypes();
+	Store receiver("receiver");
+	const Entity entity = receiver.Create();
+	receiver.Set(entity, Spot{1});
+	receiver.SetResource(Spot{9});
+	Delta delta;
+	engine::replication::ComponentDelta component;
+	component.Component = Name("ownership_test.Spot");
+	component.Removed = {entity, engine::ecs::NULL_ENTITY};
+	delta.Components.push_back(component);
+	const auto denyEntity = [](Name, Entity) { return false; };
+	const auto denied = engine::replication::WriteComponents(receiver, delta, denyEntity);
+	CHECK(denied.Refused == 2);
+	REQUIRE(receiver.Get<Spot>(entity));
+	REQUIRE(receiver.Resource<Spot>());
+	const auto denyResource = [](Name) { return false; };
+	const auto filtered = engine::replication::WriteComponents(receiver, delta, {}, denyResource);
+	CHECK(filtered.Refused == 1);
+	CHECK(receiver.Get<Spot>(entity) == nullptr);
+	REQUIRE(receiver.Resource<Spot>());
+	const auto removed = engine::replication::WriteComponents(receiver, delta);
+	CHECK(removed.Status == ApplyStatus::Ok);
+	CHECK(receiver.Resource<Spot>() == nullptr);
+	CHECK(receiver.Alive(entity));
+}

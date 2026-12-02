@@ -21,14 +21,16 @@
 #include "PlayedInput.hpp"
 
 #include <engine/core/Log.hpp>
-#include <engine/scene/Characters.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/Controls.hpp>
-#include <engine/scene/Input.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Input.hpp>
 #include <engine/world/Universe.hpp>
 
 #include <algorithm>
+#include <client/Scene.hpp>
 #include <imgui.h>
 #include <string>
 #include <studio/Editor.hpp>
@@ -43,29 +45,6 @@ namespace studio {
 		using engine::scene::InputState;
 		using engine::scene::KeyCode;
 		using engine::scene::MouseButton;
-
-		// The keys a character controller reads, and no others.
-		//
-		// **A table rather than a run of `if`s**, because the interesting
-		// property is that this list and `scene::ReadMoveIntent`'s list are the
-		// same list - a key offered here that nothing reads is dead, and one
-		// read there and missing here is a key that works in a real client and
-		// not in the studio. Short enough to compare by eye, which is the point.
-		constexpr struct {
-			ImGuiKey From;
-			KeyCode To;
-		} PLAYED_KEYS[] = {
-			{ImGuiKey_W, KeyCode::W},
-			{ImGuiKey_A, KeyCode::A},
-			{ImGuiKey_S, KeyCode::S},
-			{ImGuiKey_D, KeyCode::D},
-			{ImGuiKey_UpArrow, KeyCode::Up},
-			{ImGuiKey_DownArrow, KeyCode::Down},
-			{ImGuiKey_LeftArrow, KeyCode::Left},
-			{ImGuiKey_RightArrow, KeyCode::Right},
-			{ImGuiKey_Space, KeyCode::Space},
-			{ImGuiKey_LeftShift, KeyCode::LeftShift},
-		};
 
 		// How long a client may be in no world at all before it is given up on.
 		//
@@ -148,12 +127,16 @@ namespace studio {
 				return;
 			}
 
-			for (const auto &key : PLAYED_KEYS) {
-				if (ImGui::IsKeyDown(key.From)) {
-					input->Down.Set(key.To, true);
-					input->LastSource = engine::scene::InputSource::Keyboard;
-				}
-			}
+			// Every key the window's translator holds, as the client copies them,
+			// so a script's `InputBegan` hears any key and not only the ones a
+			// character controller reads.
+			const engine::scene::InputState &translated = PlayedInput->Translator.State();
+			input->Down = translated.Down;
+			// A key pressed and released within this frame is held for it, so
+			// a quick tap still reaches the world once.
+			for (const KeyCode key : PlayedInput->Translator.PendingPresentation().KeyPresses)
+				input->Down.Set(key, true);
+			if (input->Down.Any()) input->LastSource = engine::scene::InputSource::Keyboard;
 
 			// Turning needs the right button held, which is `scene::
 			// UpdateCameraControl`'s rule and not this file's - it is repeated
@@ -255,6 +238,10 @@ namespace studio {
 		}
 
 		auto link = std::make_unique<PlayLink>();
+		link->SetComputeHost([this](std::string worldName) {
+			return Renderer.ComputeForWorld(std::move(worldName));
+		});
+		link->SetNodeGraphHost(client::PipelineGraphHost(RenderingProfiles));
 
 		// Numbered by how many there already are, so the world's name stays the
 		// identity it has to be - rule 4. Two clients that took one name would
@@ -269,6 +256,7 @@ namespace studio {
 
 		const WorldId replica = link->ReplicaWorld();
 		Universe->Enter(replica, [this](engine::ecs::Store &store) { ApplyKnownContentFacts(store); });
+		HandSourceRoot(run->World, replica);
 
 		// **One generated split per client.** The first opens beside the panel
 		// whose transport started Play. Later clients open beside the previous
@@ -330,6 +318,16 @@ namespace studio {
 		// goes - which is the order somebody expects from a button that adds to
 		// the end.
 		auto chosen = run->Links.end();
+		const bool blocked = WorldLifecycleBlocked();
+		const auto reserved = [&](const PlayLink &link) {
+			if (ActiveClientRemoval != 0 && ActiveClientRemoval == link.ReplicaIdentity()) return true;
+			const auto matches = [&](const PendingRunAction &action) {
+				return action.Client == PendingClientAction::Remove && action.World == link.ReplicaWorld() &&
+					   action.ClientIdentity == link.ReplicaIdentity();
+			};
+			return std::any_of(PendingRuns.begin(), PendingRuns.end(), matches) ||
+				   std::any_of(ReadyRuns.begin(), ReadyRuns.end(), matches);
+		};
 		for (auto at = run->Links.begin(); at != run->Links.end(); ++at) {
 			if (*at != nullptr && (*at)->ReplicaWorld() == world) {
 				chosen = at;
@@ -337,10 +335,28 @@ namespace studio {
 			}
 		}
 		if (chosen == run->Links.end()) {
-			chosen = std::prev(run->Links.end());
+			for (auto at = run->Links.end(); at != run->Links.begin();) {
+				--at;
+				if (*at != nullptr && (!blocked || !reserved(**at))) {
+					chosen = at;
+					break;
+				}
+			}
+			if (chosen == run->Links.end()) {
+				Say("there is no client here to remove", engine::core::LogLevel::Warning);
+				return false;
+			}
 		}
 
 		const WorldId replica = (*chosen)->ReplicaWorld();
+		if (blocked) {
+			if (!reserved(**chosen)) {
+				PendingRuns.push_back(
+					{replica, RunMode::Edit, false, PendingClientAction::Remove, (*chosen)->ReplicaIdentity()}
+				);
+			}
+			return true;
+		}
 
 		CloseClientViewports(replica);
 
@@ -502,6 +518,7 @@ namespace studio {
 				}
 
 				const WorldId oldReplica = link->ReplicaWorld();
+				const uint64_t oldReplicaIdentity = link->ReplicaIdentity();
 
 				if (!destination.IsValid()) {
 					// **Not yet is the ordinary answer for a frame or two.** A
@@ -543,25 +560,38 @@ namespace studio {
 					}
 					continue;
 				}
-				// The new portal replica already holds its initial snapshot and camera.
-				StopPlayLink(*link);
-
 				const WorldId replica = moved->ReplicaWorld();
-				Universe->Enter(replica, [this](engine::ecs::Store &store) {
-					ApplyKnownContentFacts(store);
-				});
-				StartPlaytestPlugins(replica, PluginRunTarget::PlaytestClient);
-
-				// The panel that was showing them follows too, or the author
-				// watches an empty room and the player is somewhere off screen.
+				// Retarget before stopping the old link, which closes any views still
+				// showing its replica.
 				for (ViewportState &view : Extras) {
 					if (view.World == oldReplica) {
 						view.World = replica;
 						view.Follow = NULL_ENTITY;
 					}
 				}
+				// The new portal replica already holds its initial snapshot and camera.
+				StopPlayLink(*link);
+
+				Universe->Enter(replica, [this](engine::ecs::Store &store) {
+					ApplyKnownContentFacts(store);
+				});
+				HandSourceRoot(destination, replica);
+				StartPlaytestPlugins(replica, PluginRunTarget::PlaytestClient);
 
 				link = std::move(moved);
+				// A removal accepted while the departing plugin closed belongs to
+				// this same client after the portal handoff.
+				const auto followRemoval = [&](std::deque<PendingRunAction> &actions) {
+					for (PendingRunAction &action : actions) {
+						if (action.Client == PendingClientAction::Remove && action.World == oldReplica &&
+							action.ClientIdentity == oldReplicaIdentity) {
+							action.World = replica;
+							action.ClientIdentity = link->ReplicaIdentity();
+						}
+					}
+				};
+				followRemoval(PendingRuns);
+				followRemoval(ReadyRuns);
 				Say(name + " arrived in '" + std::string(Label(Universe->NameOf(destination))) + "'");
 			}
 

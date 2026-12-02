@@ -1,5 +1,6 @@
 #include <engine/core/FrameGraph.hpp>
 #include <engine/ecs/Scheduler.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -11,6 +12,7 @@
 #include <chrono>
 #include <cmath>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -22,6 +24,7 @@
 TEST_SUITE_ID("engine.ecs.scheduler")
 TEST_DEPENDS("engine.ecs.store")
 TEST_DEPENDS("engine.core.framegraph")
+TEST_TIER("fast")
 
 using Catch::Approx;
 using engine::core::FrameGraph;
@@ -52,6 +55,19 @@ namespace scheduler_test {
 
 	struct Health {
 		int Value = 0;
+	};
+
+	struct ScopedWorkerPool {
+		bool Started = engine::parallel::Jobs::WorkerCount() == 0;
+		bool WasForced = engine::parallel::ForceSerialCompute();
+		ScopedWorkerPool() {
+			if (Started) engine::parallel::Jobs::Start(1);
+			engine::parallel::SetForceSerialCompute(false);
+		}
+		~ScopedWorkerPool() {
+			if (Started) engine::parallel::Jobs::Stop();
+			engine::parallel::SetForceSerialCompute(WasForced);
+		}
 	};
 } // namespace scheduler_test
 
@@ -101,6 +117,39 @@ TEST_CASE("a system body hot reload keeps its schedule position", "[scheduler]")
 	REQUIRE(scheduler.SystemRevision("first") == 2);
 	scheduler.Tick(store, 0.016f);
 	CHECK(order == std::vector<std::string>{"new", "second"});
+}
+
+TEST_CASE("replacing a running system keeps its callable alive until return", "[scheduler]") {
+	struct Lifetime {
+		bool *Running;
+		bool *DestroyedDuringCall;
+		~Lifetime() {
+			if (*Running) *DestroyedDuringCall = true;
+		}
+	};
+	Store store("test");
+	bool running = false;
+	bool destroyedDuringCall = false;
+	bool replacementRan = false;
+	Scheduler scheduler;
+	auto lifetime = std::make_shared<Lifetime>(&running, &destroyedDuringCall);
+	scheduler.Add("self", Phase::Input, [&, lifetime](Store &) {
+		running = true;
+		struct RunningGuard {
+			bool *Running;
+			~RunningGuard() {
+				*Running = false;
+			}
+		} guard{&running};
+		auto *target = &scheduler;
+		auto *newBodyRan = &replacementRan;
+		CHECK(target->Replace("self", 2, [newBodyRan](Store &) { *newBodyRan = true; }));
+	});
+	lifetime.reset();
+	scheduler.RunPhases(store, Phase::Input, Phase::Input);
+	CHECK_FALSE(destroyedDuringCall);
+	scheduler.RunPhases(store, Phase::Input, Phase::Input);
+	CHECK(replacementRan);
 }
 
 TEST_CASE("before and after edges order systems within one phase", "[scheduler]") {
@@ -735,4 +784,544 @@ TEST_CASE("every system's time is ECS time", "[scheduler]") {
 
 	REQUIRE(FrameGraph::CategoryMilliseconds(engine::core::ProfileCategory::ECS) >= 1.0f);
 	REQUIRE(FrameGraph::CategoryMilliseconds(engine::core::ProfileCategory::Simulation) == 0.0f);
+}
+
+TEST_CASE("scheduler replacement permits callback destruction to edit registrations", "[scheduler]") {
+	struct OnDestroy {
+		Scheduler *Systems;
+		std::shared_ptr<bool> Armed;
+		std::shared_ptr<bool> Replaced;
+		bool Parallel = false;
+		bool ReplaceAgain = false;
+
+		~OnDestroy() {
+			if (!*Armed) return;
+			*Armed = false;
+			if (ReplaceAgain) {
+				*Replaced = Parallel ? Systems->ReplaceParallel("reentrant", 10, [](const Store &) {})
+									 : Systems->Replace("reentrant", 10, [](Store &) {});
+				return;
+			}
+			for (int index = 0; index < 100; ++index)
+				Systems->Add("callback-" + std::to_string(index), Phase::Simulation, [](Store &) {});
+		}
+		void operator()(Store &) const {}
+		void operator()(const Store &) const {}
+	};
+
+	Scheduler scheduler;
+	auto armed = std::make_shared<bool>(false);
+	auto replaced = std::make_shared<bool>(false);
+	bool parallel = false;
+	bool replaceAgain = false;
+	SECTION("serial registration") {}
+	SECTION("parallel registration") {
+		parallel = true;
+	}
+	SECTION("serial reentrant replacement") {
+		replaceAgain = true;
+	}
+	SECTION("parallel reentrant replacement") {
+		parallel = true;
+		replaceAgain = true;
+	}
+	if (parallel)
+		scheduler.AddParallel(
+			"reentrant", Phase::Simulation, OnDestroy{&scheduler, armed, replaced, parallel, replaceAgain}
+		);
+	else
+		scheduler.Add(
+			"reentrant", Phase::Simulation, OnDestroy{&scheduler, armed, replaced, parallel, replaceAgain}
+		);
+	*armed = true;
+	if (parallel)
+		REQUIRE(scheduler.ReplaceParallel("reentrant", 9, [](const Store &) {}));
+	else
+		REQUIRE(scheduler.Replace("reentrant", 9, [](Store &) {}));
+	CHECK_FALSE(*armed);
+	CHECK(scheduler.SystemRevision("reentrant") == (replaceAgain ? 10 : 9));
+	if (replaceAgain) CHECK(*replaced);
+}
+
+TEST_CASE("nested scheduler rebuild keeps the outer schedule", "[scheduler-lifetime]") {
+	Store store("test");
+	Scheduler scheduler;
+	bool nested = false;
+	int first = 0;
+	int second = 0;
+	int late = 0;
+	scheduler.Add("first", Phase::Input, [&](Store &current) {
+		++first;
+		if (nested) return;
+		nested = true;
+		scheduler.Add("late", Phase::Input, [&](Store &) { ++late; });
+		scheduler.RunPhases(current, Phase::Input, Phase::Input);
+	});
+	scheduler.Add("second", Phase::Input, [&](Store &) { ++second; });
+	scheduler.RunPhases(store, Phase::Input, Phase::Input);
+	CHECK(first == 2);
+	CHECK(second == 2);
+	CHECK(late == 1);
+}
+
+TEST_CASE("system callable state survives across scheduler runs", "[scheduler-lifetime]") {
+	Store store("test");
+	Scheduler scheduler;
+	std::vector<int> values;
+	scheduler.Add("state", Phase::Input, [count = 0, &values](Store &) mutable {
+		values.push_back(++count);
+	});
+	scheduler.RunPhases(store, Phase::Input, Phase::Input);
+	scheduler.RunPhases(store, Phase::Input, Phase::Input);
+	CHECK(values == std::vector<int>{1, 2});
+}
+
+TEST_CASE(
+	"parallel scheduler callbacks can add systems without corrupting registrations", "[scheduler-lifetime]"
+) {
+	Store store("test");
+	Scheduler scheduler;
+	std::atomic<int> arrived = 0;
+	std::atomic<int> overlapped = 0;
+	ScopedWorkerPool workers;
+	for (int i = 0; i < 2; ++i) {
+		scheduler.AddParallel("reader-" + std::to_string(i), Phase::Input, [&, i](const Store &) {
+			arrived.fetch_add(1, std::memory_order_release);
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+			while (arrived.load(std::memory_order_acquire) != 2 &&
+				   std::chrono::steady_clock::now() < deadline)
+				std::this_thread::yield();
+			if (arrived.load(std::memory_order_acquire) == 2) ++overlapped;
+			for (int n = 0; n < 25; ++n)
+				scheduler.Add(
+					"added-" + std::to_string(i) + "-" + std::to_string(n), Phase::Render, [](Store &) {}
+				);
+		});
+	}
+	scheduler.RunPhases(store, Phase::Input, Phase::Input);
+	CHECK(arrived.load() == 2);
+	CHECK(overlapped.load() == 2);
+	CHECK(scheduler.SystemCount() == 52);
+	CHECK(scheduler.Validate().Status == SystemScheduleStatus::Ready);
+}
+
+TEST_CASE(
+	"replacing a scheduler during a callback does not record old work in the replacement",
+	"[scheduler-assignment]"
+) {
+	Store store("test");
+	Scheduler scheduler;
+	Scheduler replacement;
+	int replacementRuns = 0;
+	replacement.Add("new", Phase::Input, [&](Store &) { ++replacementRuns; });
+	scheduler.Add("old", Phase::Input, [&](Store &) { scheduler = std::move(replacement); });
+	scheduler.RunPhases(store, Phase::Input, Phase::Input);
+	CHECK(scheduler.Timings().empty());
+	scheduler.RunPhases(store, Phase::Input, Phase::Input);
+	CHECK(replacementRuns == 1);
+	REQUIRE(scheduler.Timings().size() == 1);
+	CHECK(scheduler.Timings()[0].Name == "new");
+}
+
+TEST_CASE("scheduler assignment keeps the recorded system label alive", "[scheduler-assignment]") {
+	Store store("test");
+	Scheduler scheduler;
+	Scheduler replacement;
+	replacement.Add("replacement", Phase::Input, [](Store &) {});
+	scheduler.Add("old system with a long label that uses heap storage", Phase::Input, [&](Store &) {
+		scheduler = std::move(replacement);
+	});
+	FrameGraph::SetEnabled(true);
+	FrameGraph::BeginFrame();
+	scheduler.RunPhases(store, Phase::Input, Phase::Input);
+	FrameGraph::EndFrame();
+	const auto &spans = FrameGraph::Spans();
+	CHECK(std::any_of(spans.begin(), spans.end(), [](const auto &span) {
+		return span.Name == "old system with a long label that uses heap storage";
+	}));
+	FrameGraph::SetEnabled(false);
+}
+
+TEST_CASE("replacement before a later system is visible in the same run", "[scheduler-lifetime]") {
+	Store store("test");
+	Scheduler scheduler;
+	int value = 0;
+	scheduler.Add("first", Phase::Input, [&](Store &) {
+		CHECK(scheduler.Replace("second", 2, [&](Store &) { value = 2; }));
+	});
+	scheduler.Add("second", Phase::Input, [&](Store &) { value = 1; });
+	scheduler.RunPhases(store, Phase::Input, Phase::Input);
+	CHECK(value == 2);
+}
+
+TEST_CASE("scheduler copy refuses another thread's active callable", "[scheduler-copy-boundary]") {
+	Scheduler scheduler;
+	std::atomic<bool> entered = false;
+	std::atomic<bool> release = false;
+	scheduler.Add("running", Phase::Input, [&](Store &) {
+		entered.store(true, std::memory_order_release);
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		while (!release.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::yield();
+	});
+	std::thread runner([&] {
+		Store store("worker");
+		scheduler.RunPhases(store, Phase::Input, Phase::Input);
+	});
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+	while (!entered.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)
+		std::this_thread::yield();
+	bool refused = false;
+	try {
+		Scheduler copy(scheduler);
+	} catch (const std::logic_error &) {
+		refused = true;
+	}
+	release.store(true, std::memory_order_release);
+	runner.join();
+	CHECK(entered.load());
+	CHECK(refused);
+	CHECK_NOTHROW(Scheduler{scheduler});
+}
+
+TEST_CASE("scheduler copy permits a same-thread active callable", "[scheduler-copy-boundary]") {
+	Store store("test");
+	Scheduler scheduler;
+	bool copied = false;
+	scheduler.Add("running", Phase::Input, [&](Store &) {
+		Scheduler copy(scheduler);
+		copied = copy.SystemCount() == 1;
+	});
+	scheduler.RunPhases(store, Phase::Input, Phase::Input);
+	CHECK(copied);
+}
+
+TEST_CASE("scheduler copy does not hold the state lock across target copies", "[scheduler-copy-boundary]") {
+	struct Probe {
+		Scheduler *Owner;
+		std::shared_ptr<bool> Armed;
+		std::shared_ptr<std::atomic<bool>> Observed;
+		std::shared_ptr<std::thread> Reader;
+		std::shared_ptr<bool> CompletedInsideCopy;
+		Probe(
+			Scheduler *owner,
+			std::shared_ptr<bool> armed,
+			std::shared_ptr<std::atomic<bool>> observed,
+			std::shared_ptr<std::thread> reader,
+			std::shared_ptr<bool> completed
+		)
+			: Owner(owner), Armed(std::move(armed)), Observed(std::move(observed)), Reader(std::move(reader)),
+			  CompletedInsideCopy(std::move(completed)) {}
+		Probe(const Probe &other)
+			: Owner(other.Owner), Armed(other.Armed), Observed(other.Observed), Reader(other.Reader),
+			  CompletedInsideCopy(other.CompletedInsideCopy) {
+			if (*Armed) {
+				Scheduler *owner = Owner;
+				auto observed = Observed;
+				*Reader = std::thread([owner, observed] {
+					observed->store(owner->HasSystem("probe", Phase::Input));
+				});
+				const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+				while (!Observed->load() && std::chrono::steady_clock::now() < deadline)
+					std::this_thread::yield();
+				*CompletedInsideCopy = Observed->load();
+			}
+		}
+		void operator()(Store &) const {}
+	};
+	Scheduler scheduler;
+	auto armed = std::make_shared<bool>(false);
+	auto observed = std::make_shared<std::atomic<bool>>(false);
+	auto reader = std::make_shared<std::thread>();
+	struct JoinReader {
+		std::shared_ptr<std::thread> Reader;
+		~JoinReader() {
+			if (Reader->joinable()) Reader->join();
+		}
+	} join{reader};
+	auto completed = std::make_shared<bool>(false);
+	scheduler.Add("probe", Phase::Input, Probe(&scheduler, armed, observed, reader, completed));
+	*armed = true;
+	Scheduler copy(scheduler);
+	reader->join();
+	CHECK(*completed);
+	CHECK(observed->load());
+	CHECK(copy.SystemCount() == 1);
+}
+
+TEST_CASE("scheduler refuses concurrent invocation of the same callable", "[scheduler-copy-boundary]") {
+	Scheduler scheduler;
+	std::atomic<bool> entered = false;
+	std::atomic<bool> release = false;
+	scheduler.Add("running", Phase::Input, [&](Store &) {
+		entered.store(true, std::memory_order_release);
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		while (!release.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::yield();
+	});
+	std::thread runner([&] {
+		Store store("worker");
+		scheduler.RunPhases(store, Phase::Input, Phase::Input);
+	});
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+	while (!entered.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)
+		std::this_thread::yield();
+	Store store("main");
+	const bool active = entered.load();
+	bool refused = false;
+	try {
+		scheduler.RunPhases(store, Phase::Input, Phase::Input);
+	} catch (const std::logic_error &) {
+		refused = true;
+	}
+	release.store(true, std::memory_order_release);
+	runner.join();
+	CHECK(active);
+	CHECK(refused);
+}
+
+TEST_CASE("scheduler refuses callback reentry while a callable is copied", "[scheduler-copy-boundary]") {
+	struct Probe {
+		Scheduler *Owner;
+		Store *World;
+		std::shared_ptr<bool> Armed;
+		std::shared_ptr<bool> Refused;
+		Probe(Scheduler *owner, Store *world, std::shared_ptr<bool> armed, std::shared_ptr<bool> refused)
+			: Owner(owner), World(world), Armed(std::move(armed)), Refused(std::move(refused)) {}
+		Probe(const Probe &other)
+			: Owner(other.Owner), World(other.World), Armed(other.Armed), Refused(other.Refused) {
+			if (*Armed) {
+				try {
+					Owner->RunPhases(*World, Phase::Input, Phase::Input);
+				} catch (const std::logic_error &) {
+					*Refused = true;
+				}
+			}
+		}
+		void operator()(Store &) const {}
+	};
+	Store store("test");
+	Scheduler scheduler;
+	auto armed = std::make_shared<bool>(false);
+	auto refused = std::make_shared<bool>(false);
+	scheduler.Add("probe", Phase::Input, Probe(&scheduler, &store, armed, refused));
+	*armed = true;
+	Scheduler copy(scheduler);
+	CHECK(*refused);
+	CHECK_NOTHROW(scheduler.RunPhases(store, Phase::Input, Phase::Input));
+}
+
+TEST_CASE(
+	"nested self replacement retains the old callable through the outer return", "[scheduler-lifetime]"
+) {
+	struct Witness {
+		bool *Running;
+		bool *DestroyedDuringCall;
+		~Witness() {
+			if (*Running) *DestroyedDuringCall = true;
+		}
+	};
+	Store store("test");
+	bool running = false;
+	bool destroyedDuringCall = false;
+	bool nested = false;
+	bool survivedNestedReturn = false;
+	Scheduler scheduler;
+	auto witness = std::make_shared<Witness>(&running, &destroyedDuringCall);
+	scheduler.Add("self", Phase::Input, [&, witness](Store &world) {
+		if (nested) {
+			scheduler.Replace("self", 2, [](Store &) {});
+			return;
+		}
+		running = true;
+		struct Clear {
+			bool *Value;
+			~Clear() {
+				*Value = false;
+			}
+		} clear{&running};
+		nested = true;
+		scheduler.RunPhases(world, Phase::Input, Phase::Input);
+		survivedNestedReturn = !destroyedDuringCall;
+	});
+	witness.reset();
+	scheduler.RunPhases(store, Phase::Input, Phase::Input);
+	CHECK(survivedNestedReturn);
+	CHECK_FALSE(destroyedDuringCall);
+}
+
+TEST_CASE("parallel self replacement keeps the running callable alive", "[scheduler-lifetime]") {
+	struct Lifetime {
+		std::atomic<bool> *Running;
+		std::atomic<bool> *DestroyedDuringCall;
+		~Lifetime() {
+			if (Running->load()) DestroyedDuringCall->store(true);
+		}
+	};
+	Store store("test");
+	std::atomic<bool> running = false;
+	std::atomic<bool> destroyedDuringCall = false;
+	std::atomic<bool> replaced = false;
+	std::atomic<bool> selfStarted = false;
+	std::atomic<bool> ranOnWorker = false;
+	const auto ownerThread = std::this_thread::get_id();
+	Scheduler scheduler;
+	auto lifetime = std::make_shared<Lifetime>(&running, &destroyedDuringCall);
+	scheduler.AddParallel("other", Phase::Input, [&](const Store &) {
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		while (!selfStarted.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::yield();
+	});
+	scheduler.AddParallel("self", Phase::Input, [&, lifetime](const Store &) {
+		ranOnWorker.store(std::this_thread::get_id() != ownerThread);
+		selfStarted.store(true, std::memory_order_release);
+		running.store(true);
+		struct RunningGuard {
+			std::atomic<bool> *Running;
+			~RunningGuard() {
+				Running->store(false);
+			}
+		} guard{&running};
+		auto *target = &scheduler;
+		auto *result = &replaced;
+		result->store(target->ReplaceParallel("self", 2, [](const Store &) {}));
+	});
+	lifetime.reset();
+	ScopedWorkerPool workers;
+	scheduler.RunPhases(store, Phase::Input, Phase::Input);
+	CHECK(ranOnWorker.load());
+	CHECK(replaced.load());
+	CHECK_FALSE(destroyedDuringCall.load());
+	CHECK(scheduler.SystemRevision("self") == 2);
+}
+
+TEST_CASE("scheduler registration witness tracks edits and assignment", "[ecs][scheduler]") {
+	Scheduler scheduler;
+	auto revision = scheduler.RegistrationRevision();
+	scheduler.Add("serial", Phase::Simulation, [](Store &) {});
+	CHECK(scheduler.RegistrationRevision() != revision);
+	revision = scheduler.RegistrationRevision();
+	CHECK_FALSE(scheduler.Replace("serial", 1, [](Store &) {}));
+	CHECK(scheduler.RegistrationRevision() == revision);
+	REQUIRE(scheduler.Replace("serial", 2, [](Store &) {}));
+	CHECK(scheduler.RegistrationRevision() != revision);
+	revision = scheduler.RegistrationRevision();
+	scheduler.AddParallel("parallel", Phase::Simulation, [](const Store &) {});
+	CHECK(scheduler.RegistrationRevision() != revision);
+	revision = scheduler.RegistrationRevision();
+	REQUIRE(scheduler.ReplaceParallel("parallel", 2, [](const Store &) {}));
+	CHECK(scheduler.RegistrationRevision() != revision);
+	Store store("scheduler_registration_witness");
+	revision = scheduler.RegistrationRevision();
+	scheduler.Tick(store, 0.1f);
+	scheduler.ClearTimings();
+	CHECK(scheduler.RegistrationRevision() == revision);
+
+	Scheduler replacement;
+	replacement.Add("other", Phase::Simulation, [](Store &) {});
+	scheduler = replacement;
+	CHECK(scheduler.RegistrationRevision() != revision);
+	revision = scheduler.RegistrationRevision();
+	scheduler = std::move(replacement);
+	CHECK(scheduler.RegistrationRevision() != revision);
+}
+
+TEST_CASE("world replacement preserves portable callable state mode and revision", "[ecs][scheduler]") {
+	Scheduler original;
+	Store oldStore("scheduler_old_world");
+	int portableCalls = 0;
+	int parallelCalls = 0;
+	int staleCalls = 0;
+	int newCalls = 0;
+	original.Add("portable", Phase::Simulation, [](Store &) {});
+	REQUIRE(original.Replace("portable", 7, [&, count = 10](Store &) mutable { portableCalls = ++count; }));
+	original.AddParallel("read-only", Phase::Simulation, [&](const Store &) { ++parallelCalls; });
+	original.RunPhases(oldStore, Phase::Simulation, Phase::Simulation);
+	CHECK(portableCalls == 11);
+	original.Add(
+		"bound",
+		Phase::Simulation,
+		[&](Store &) { ++staleCalls; },
+		{},
+		engine::ecs::SystemLifetime::WorldBound
+	);
+
+	Scheduler replacement;
+	replacement.AddParallel("portable", Phase::Simulation, [&](const Store &) { portableCalls = -1; });
+	replacement.Add("read-only", Phase::Simulation, [&](Store &) { parallelCalls = -1; });
+	replacement.Add("new", Phase::Input, [&](Store &) { ++newCalls; });
+	REQUIRE(replacement.PreserveForWorldReplacement(original).Status == SystemScheduleStatus::Ready);
+	CHECK(replacement.SystemCount() == 3);
+	CHECK(replacement.SystemRevision("portable") == 7);
+	CHECK_FALSE(replacement.HasSystem("bound", Phase::Simulation));
+	Store newStore("scheduler_new_world");
+	replacement.RunPhases(newStore, Phase::Input, Phase::Simulation);
+	CHECK(portableCalls == 12);
+	CHECK(parallelCalls == 2);
+	CHECK(staleCalls == 0);
+	CHECK(newCalls == 1);
+	CHECK_FALSE(replacement.ReplaceParallel("portable", 8, [](const Store &) {}));
+	CHECK_FALSE(replacement.Replace("read-only", 2, [](Store &) {}));
+}
+
+TEST_CASE("world replacement validates dependencies after retiring world bindings", "[ecs][scheduler]") {
+	Scheduler original;
+	bool optional = false;
+	bool ambiguous = false;
+	bool wrongLifetime = false;
+	bool wrongMode = false;
+	SECTION("required dependency refuses replacement") {}
+	SECTION("fresh world binding must declare its lifetime") {
+		wrongLifetime = true;
+	}
+	SECTION("fresh world binding must retain its execution mode") {
+		wrongMode = true;
+	}
+	SECTION("ambiguous fresh binding refuses replacement") {
+		ambiguous = true;
+	}
+	SECTION("optional dependency permits retirement") {
+		optional = true;
+	}
+	original.Add("bound", Phase::Simulation, [](Store &) {}, {}, engine::ecs::SystemLifetime::WorldBound);
+	SystemOrder order;
+	if (optional)
+		order.AfterIfPresent = {"bound"};
+	else
+		order.After = {"bound"};
+	original.Add("dependent", Phase::Simulation, [](Store &) {}, order);
+	Scheduler replacement;
+	replacement.Add("new", Phase::Input, [](Store &) {});
+	if (ambiguous) {
+		replacement.Add("bound", Phase::Simulation, [](Store &) {});
+		replacement.Add("bound", Phase::Simulation, [](Store &) {});
+	}
+	if (wrongLifetime) replacement.Add("bound", Phase::Simulation, [](Store &) {});
+	if (wrongMode)
+		replacement.AddParallel(
+			"bound", Phase::Simulation, [](const Store &) {}, {}, engine::ecs::SystemLifetime::WorldBound
+		);
+	const auto before = replacement.RegistrationRevision();
+	const auto issue = replacement.PreserveForWorldReplacement(original);
+	if (wrongLifetime || wrongMode) {
+		CHECK(issue.Status == SystemScheduleStatus::IncompatibleBinding);
+		CHECK(issue.System == "bound");
+		CHECK(replacement.SystemCount() == 2);
+		CHECK(replacement.RegistrationRevision() == before);
+	} else if (ambiguous) {
+		CHECK(issue.Status == SystemScheduleStatus::DuplicateName);
+		CHECK(issue.System == "bound");
+		CHECK(replacement.SystemCount() == 3);
+		CHECK(replacement.RegistrationRevision() == before);
+	} else if (optional) {
+		CHECK(issue.Status == SystemScheduleStatus::Ready);
+		CHECK(replacement.HasSystem("dependent", Phase::Simulation));
+		CHECK_FALSE(replacement.HasSystem("bound", Phase::Simulation));
+	} else {
+		CHECK(issue.Status == SystemScheduleStatus::UnknownDependency);
+		CHECK(issue.System == "dependent");
+		CHECK(issue.Dependency == "bound");
+		CHECK(replacement.SystemCount() == 1);
+		CHECK(replacement.RegistrationRevision() == before);
+	}
 }

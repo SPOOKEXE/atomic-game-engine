@@ -36,11 +36,11 @@
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Color3.hpp>
 #include <engine/core/types/Vector3.hpp>
-#include <engine/scene/Characters.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Enums.hpp>
 #include <engine/scene/LevelOfDetail.hpp>
-#include <engine/scene/RenderFeatures.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/content/RenderFeatures.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -114,6 +114,11 @@ namespace engine::scene {
 		float TransmissionFactor = 0.0f;
 		float IndexOfRefraction = 1.5f;
 		float Thickness = 0.0f;
+		// Values an authored shader reads; see `SurfaceAppearance`.
+		core::Name MaterialTexture0;
+		core::Name MaterialTexture1;
+		float MaterialParameters[16] = {};
+		uint16_t MaterialParameterMask = 0;
 		//@}
 
 		// Which shader draws this instance, or invalid for the engine's own.
@@ -268,7 +273,7 @@ namespace engine::scene {
 		// `R · L` makes `dot(R n, R L)` equal `dot(n, L)` for every normal, so
 		// the two halves shade identically and the join is invisible. It is the
 		// cheapest half of light through a hole and the only one that needs
-		// nothing from the shadow pipeline - `NON-EUCLIDEAN.md` Part V.3.
+		// nothing from the shadow pipeline - `docs/retired/NON-EUCLIDEAN.md` Part V.3.
 		//
 		// **The ambient and the upward bounce are not turned**, and cannot be
 		// without turning the world's up as well. They are the two terms that do
@@ -410,128 +415,6 @@ namespace engine::scene {
 				instance.Effects.Count, static_cast<uint8_t>(MAX_RENDER_EFFECT_ATTACHMENTS)
 			);
 		}
-	}
-
-	// Fills the fields a collector reads straight off the world's components.
-	//
-	// **The one place that field list is spelled out.** Two collectors publish
-	// this type - `engine::render::CollectInstances` from a world this machine ticks and
-	// `client::CollectReplicated` from one it receives - and each wrote its own
-	// fourteen-member aggregate until v0.15. That is the most expensive shape a
-	// duplicate can take here, because the drift is silent: a member added to the
-	// struct above takes its default in whichever collector nobody remembered to
-	// edit, so a locally hosted world and a replicated one draw differently and
-	// no screenshot says which field went missing. They had already drifted on
-	// which components they treat as optional.
-	//
-	// **What the two genuinely disagree about is deliberately not in here**:
-	// which rows they visit, and where the frame comes from. One gates on the
-	// `Rendered` mark and interpolates `PreviousTransform` to `Transform` by the
-	// frame's alpha; the other gates on `Visual::Visible` and samples a
-	// `replication::SnapshotBuffer`. Folding those in would need a flag argument
-	// per difference, and a builder with a mode is two builders again.
-	//
-	// The seam fields are left at their defaults, because they are written by
-	// `CutAndCloneSeams` after the list is built rather than read off a row.
-	//
-	// @param frame      Where to draw, already interpolated by the caller.
-	// @param bounds     The row's extent.
-	// @param visual     The row's visual component.
-	// @param appearance The row's appearance, or null for the defaults - a
-	//                   replicated row may arrive without one.
-	// @param tags       The row's tags, or null for none.
-	// @param source     The entity this row draws, as its complete id.
-	// @param local      This viewer's own occlusion fade, or null for none -
-	//                   see `scene::LocalTransparency`. Never present on a
-	//                   headless host's own draw list, because nothing there
-	//                   is looking at anything.
-	// @param limb       The row's limb, or null when the row is not part of a
-	//                   character. A limb names the root it hangs off and every
-	//                   limb of one character names the same root, which is the
-	//                   grouping a portal seam needs; a row without one is its
-	//                   own body. See `DrawInstance::Rig`.
-	// @param automatic  Optional automatically produced mesh ladder.
-	// @param custom     Optional per-level authored overrides. Valid meshes win;
-	//                   nil entries fall back to `automatic`.
-	// @param settings   Optional per-item LOD distance floors.
-	// @param effects    Optional graph-node attachments for this visual.
-	// @return The instance to publish.
-	// @since v0.15
-	inline DrawInstance MakeDrawInstance(
-		const core::CFrame &frame,
-		const Bounds &bounds,
-		const Visual &visual,
-		const SurfaceAppearance *appearance,
-		const Tags *tags,
-		uint64_t source,
-		const LocalTransparency *local = nullptr,
-		const CharacterLimb *limb = nullptr,
-		const LODAuto *automatic = nullptr,
-		const LODCustom *custom = nullptr,
-		const LODSettings *settings = nullptr,
-		const RenderEffects *effects = nullptr
-	) {
-		DrawInstance instance;
-		instance.Frame = frame;
-		instance.HalfExtent = bounds.HalfExtent;
-		instance.Tint = visual.Tint;
-		instance.Mesh = visual.Mesh;
-		instance.RenderFeatures = visual.RenderFeatures;
-
-		if (appearance != nullptr) {
-			instance.SurfaceColour = appearance->Colour;
-			instance.EmissiveTint = appearance->EmissiveTint;
-			instance.EmissiveStrength = appearance->EmissiveStrength;
-			instance.Texture = appearance->ColourMap;
-			instance.NormalMap = appearance->NormalMap;
-			instance.RoughnessMap = appearance->RoughnessMap;
-			instance.OcclusionMap = appearance->OcclusionMap;
-			instance.HeightMap = appearance->HeightMap;
-			instance.MetalnessMap = appearance->MetalnessMap;
-			instance.EmissiveMap = appearance->EmissiveMap;
-			instance.PackedPbrMap = appearance->PackedPbrMap;
-			instance.RoughnessChannel = appearance->RoughnessChannel;
-			instance.OcclusionChannel = appearance->OcclusionChannel;
-			instance.HeightChannel = appearance->HeightChannel;
-			instance.MetalnessChannel = appearance->MetalnessChannel;
-			instance.SpecularFactor = appearance->SpecularFactor;
-			instance.TransmissionFactor = appearance->TransmissionFactor;
-			instance.IndexOfRefraction = appearance->IndexOfRefraction;
-			instance.Thickness = appearance->Thickness;
-			instance.Shader = appearance->Shader;
-			instance.Alpha = appearance->Mode;
-			instance.AlphaCutoff = appearance->AlphaCutoff;
-			instance.Resample = appearance->Resample;
-		}
-
-		instance.TagMask = tags != nullptr ? tags->Mask : 0u;
-
-		// Copied rather than resolved. Which pass an instance lands in is the
-		// renderer's decision, because it depends on where the camera is - and a
-		// collector runs once for a world that may be drawn from several views.
-		instance.Transparency = visual.Transparency;
-
-		// **The local override wins, and only away from zero.** See
-		// `scene::LocalTransparency`'s header for why this is an override
-		// rather than a sum, and why it is read here rather than left for the
-		// renderer - the renderer never sees `Visual` at all, only the
-		// instance this function builds.
-		if (local != nullptr && local->Value != 0.0f) {
-			instance.Transparency = local->Value;
-		}
-		// See `DrawInstance::Rig`. A limb names the root it hangs off, and every
-		// limb of one character names the same one, which is the grouping a seam
-		// needs. A row that is not a limb is its own body and needs no group.
-		if (limb != nullptr) {
-			instance.Rig = limb->Root.Id;
-		}
-		ApplyDrawRenderState(instance, automatic, custom, settings, effects);
-
-		instance.Surface = visual.Surface;
-		instance.CastShadow = visual.CastShadow;
-		instance.Source = source;
-
-		return instance;
 	}
 
 	// Produces the order a draw list should be submitted in.
@@ -725,28 +608,18 @@ namespace engine::scene {
 	// input, and a world asking for a million mirrors must reach a bound rather
 	// than an allocator.
 	//
-	// **It was sixteen until v0.17 and the reason it moved is that it was being
-	// read as the design.** Sixteen was chosen because a room has four walls;
-	// what it meant in practice was that a hall of mirrors stopped at sixteen
-	// however much memory the device had. The per-world limit is the knob now,
-	// and this is headroom above its default.
-	//
-	// **What raising it costs, so the next person does not have to find out.**
-	// Every index in use is two colour targets and a depth buffer, and the
-	// descriptors for them are member arrays on the renderer's per-viewport
-	// bank - about three hundred bytes a slot, which is why a hundred and
-	// twenty-eight is comfortable. Going much past that wants `Renderer.cpp`'s
-	// per-frame arrays off the stack first: the surface pass builds a handful of
-	// `scene::SurfacePane`-sized arrays this long as locals, and those are the
-	// things that would grow, not the textures - which are made on demand and
-	// only for the slots a frame actually uses.
+	// The bound covers a 320-facet mirror ball while retaining finite per-view
+	// descriptor arrays. The renderer binds one surface texture per draw, so this
+	// does not enlarge a shader descriptor array or uniform block. Colour and
+	// depth textures are allocated only for captures that actually render.
 	//
 	// A scene may name any index it likes; one at or above this is dropped from
 	// the view list with a line in the log rather than silently rendering
 	// nothing, which is the failure that reads as a broken mirror.
 	//
 	// @since v0.8
-	constexpr uint16_t MAX_SURFACES = 128;
+	constexpr uint16_t MAX_SURFACES = 512;
+	static_assert(MAX_SURFACES <= INT16_MAX, "Surface slots must fit the signed scene index.");
 
 	// Where one surface's instances sit in an ordered draw list.
 	//
@@ -756,7 +629,7 @@ namespace engine::scene {
 	// have to bind and project *per index*, which means each index's instances
 	// must be contiguous - this is where that contiguity is recorded.
 	//
-	// Empty runs are the ordinary case: a scene with two mirrors leaves fourteen
+	// Empty runs are the ordinary case: a scene with two mirrors leaves the rest
 	// of these zeroed, and a zero count is a draw call not issued rather than a
 	// state to check for.
 	//

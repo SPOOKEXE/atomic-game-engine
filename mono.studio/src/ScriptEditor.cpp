@@ -4,6 +4,7 @@
 
 #include <engine/control/Surface.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/ui/Fonts.hpp>
@@ -20,6 +21,7 @@
 #include <studio/CodeMetrics.hpp>
 #include <studio/Config.hpp>
 #include <studio/Editor.hpp>
+#include <studio/Keybinds.hpp>
 #include <studio/Widgets.hpp>
 
 namespace studio {
@@ -48,6 +50,8 @@ namespace studio {
 		const bool focus = FocusScripts > 0;
 		FocusScripts = 0;
 		size_t closing = Scripts.size();
+		bool discardClosing = false;
+		bool activeEditor = false;
 
 		for (size_t index = 0; index < Scripts.size(); index++) {
 			OpenScript &tab = Scripts[index];
@@ -58,9 +62,11 @@ namespace studio {
 			// that rule and this is the panel most tempted to break it.
 			std::string label = "(deleted)";
 			bool alive = false;
+			uint64_t sourceIdentity = 0;
 
 			if (tab.World.IsValid()) {
 				Universe->Enter(tab.World, [&](Store &store) {
+					sourceIdentity = store.Identity();
 					if (!store.Alive(tab.Instance)) {
 						return;
 					}
@@ -70,17 +76,30 @@ namespace studio {
 				});
 			}
 
+			tab.Edit.ManagedUndo = true;
+			if (tab.Edit.SourceIdentity != sourceIdentity || tab.Edit.SourceEntity != tab.Instance.Id ||
+				tab.Edit.SourcePath != tab.Path.Id() || tab.Edit.SourceShader != tab.Shader ||
+				tab.Edit.SourceJavaScript != tab.JavaScript) {
+				tab.Edit.History = TextHistory{};
+				tab.Edit.SourceIdentity = sourceIdentity;
+				tab.Edit.SourceEntity = tab.Instance.Id;
+				tab.Edit.SourcePath = tab.Path.Id();
+				tab.Edit.SourceShader = tab.Shader;
+				tab.Edit.SourceJavaScript = tab.JavaScript;
+				tab.Edit.Insert.clear();
+				tab.Edit.ReplaceFrom = tab.Edit.ReplaceTo = -1;
+				tab.Edit.ReplaceExpected.clear();
+			}
+
 			if (tab.Modified) {
 				label += " *";
 			}
 
-			// **`###` pins each dockable editor to its instance.** The title may
-			// gain a modified marker or follow a rename, but neither may make
-			// imgui treat it as a new window and discard its dock placement.
+			// The opening identity also preserves the dock when history rebuilds the instance.
 			label += "###";
-			label += std::to_string(tab.World.Index);
+			label += std::to_string(tab.WindowWorld.Index);
 			label += "-";
-			label += std::to_string(tab.Instance.Id);
+			label += std::to_string(tab.WindowInstance.Id);
 
 			ImGui::PushID(static_cast<int>(index));
 
@@ -103,9 +122,27 @@ namespace studio {
 				if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) {
 					ActiveScript = static_cast<int>(index);
 				}
+				if (alive && tab.Modified && tab.SaveFailed &&
+					ImGui::Button("Discard unsaved text and close")) {
+					closing = index;
+					discardClosing = true;
+				}
 
 				if (!alive) {
 					ImGui::TextDisabled("the script this tab was editing has been deleted");
+					if (tab.Modified) {
+						ImGui::InputTextMultiline(
+							"##unsaved-deleted",
+							tab.Text.data(),
+							tab.Text.size() + 1,
+							ImVec2(-1.0f, 160.0f),
+							ImGuiInputTextFlags_ReadOnly
+						);
+						if (ImGui::Button("Discard unsaved text and close")) {
+							closing = index;
+							discardClosing = true;
+						}
+					}
 				} else {
 					RefreshExternalScript(tab);
 					ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
@@ -202,6 +239,7 @@ namespace studio {
 					// layout that changes between imgui releases. A match
 					// count and a whole-file replace are the two thirds of
 					// this that can be built honestly.
+					bool focusReplacedField = false;
 					if (ShowFind) {
 						ImGui::SetNextItemWidth(180.0f * Settings.Scale);
 						if (FocusFind) {
@@ -242,10 +280,13 @@ namespace studio {
 							}
 							rebuilt.append(tab.Text, at, std::string::npos);
 
-							tab.Text = rebuilt;
-							tab.Modified = true;
-							Say("replaced " + std::to_string(matches) + " occurrence(s) in " +
-								std::string(Label(tab.Path)));
+							if (rebuilt != tab.Text) {
+								tab.Edit.Insert = std::move(rebuilt);
+								tab.Edit.ReplaceFrom = 0;
+								tab.Edit.ReplaceTo = static_cast<int>(tab.Text.size());
+								tab.Edit.ReplaceExpected = tab.Text;
+								focusReplacedField = true;
+							}
 						}
 						ImGui::EndDisabled();
 
@@ -258,6 +299,27 @@ namespace studio {
 						}
 						ImGui::PopStyleColor();
 
+						ImGui::Separator();
+					}
+
+					if (tab.ChangedOutside) {
+						ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::WarningColour());
+						ImGui::TextUnformatted("this script's source was changed outside the editor");
+						ImGui::PopStyleColor();
+						ImGui::SameLine();
+						// Either choice makes the new program the baseline, so a
+						// later save is checked against what the world holds.
+						const bool useNew = ImGui::SmallButton("Use New");
+						ImGui::SameLine();
+						const bool keepMine = ImGui::SmallButton("Keep Mine");
+						if (useNew || keepMine) {
+							tab.Path = tab.OutsidePath;
+							tab.SourceBaseline = tab.OutsideText;
+							tab.SourceBaselineReadable = true;
+							if (useNew) tab.Text = tab.OutsideText;
+							tab.Modified = tab.Text != tab.SourceBaseline;
+							tab.ChangedOutside = false;
+						}
 						ImGui::Separator();
 					}
 
@@ -343,7 +405,8 @@ namespace studio {
 					// keeps Tab out of the indentation, and Tab accepts
 					// exactly while the popup is up.
 					const ImGuiID popupId = ImGui::GetID("##completion");
-					if (ScriptPopupOpen) {
+					if (ScriptPopupOpen && ScriptPopupWorld == tab.World &&
+						ScriptPopupInstance == tab.Instance && ImGui::GetActiveID() == fieldId) {
 						for (const ImGuiKey key :
 							 {ImGuiKey_UpArrow,
 							  ImGuiKey_DownArrow,
@@ -371,9 +434,11 @@ namespace studio {
 						ImGui::PushStyleColor(ImGuiCol_FrameBg, *Prefs.ScriptBackground);
 					}
 					ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 255, 255, 0));
+					if (focusReplacedField || tab.Edit.MoveCaretTo >= 0) ImGui::SetKeyboardFocusHere();
 					const bool changed = CodeField(
 						"##text", tab.Text, &tab.Edit, minimapFits ? available - minimapWidth : -1.0f, -1.0f
 					);
+					activeEditor = activeEditor || tab.Edit.Active;
 					ImGui::PopStyleColor();
 					if (Prefs.ScriptBackground.has_value()) {
 						ImGui::PopStyleColor();
@@ -388,7 +453,7 @@ namespace studio {
 						ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_Stationary);
 
 					if (changed) {
-						tab.Modified = true;
+						tab.Modified = !tab.SourceBaselineReadable || tab.Text != tab.SourceBaseline;
 					}
 					(void)gutter;
 
@@ -405,8 +470,11 @@ namespace studio {
 
 					UpdateScriptCompletion(tab, changed, asked);
 
-					if (ScriptPopupOpen) {
+					if (ScriptPopupOpen && tab.Edit.Active) {
 						DrawScriptCompletion(tab, fieldMin, popupId, fieldId);
+					}
+					if (ScriptSignature.has_value() && tab.Edit.Active) {
+						DrawScriptSignature(tab, fieldMin, fieldId);
 					}
 
 					DrawScriptHover(tab, fieldMin, resting, fieldId);
@@ -415,11 +483,10 @@ namespace studio {
 					// binds it to.
 					ApplyZoomWheel(ScriptZoom);
 
-					// Ctrl+S inside the editor saves the *script*, not the
-					// game. The menu bar's shortcut is guarded on
-					// `WantTextInput`, so the two do not both fire.
+					// A focused script owns Save even when its text field is inactive.
 					if (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) &&
-						ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S)) {
+						Keybinds::Fired(Action::Save)) {
+						ScriptSaveFrame = ImGui::GetFrameCount();
 						SaveScriptTab(tab);
 					}
 				}
@@ -430,15 +497,28 @@ namespace studio {
 
 			if (!open) {
 				closing = index;
+				discardClosing = false;
 			}
+		}
+		if (!activeEditor) {
+			ScriptPopupOpen = false;
+			ScriptCompletions.clear();
+			ScriptSignature.reset();
+			ScriptPopupWorld = {};
+			ScriptPopupInstance = {};
+			ScriptPopupChoice = 0;
+			ScriptPopupAnchor = -1;
+			ScriptPopupCaret = -1;
 		}
 
 		if (closing < Scripts.size()) {
 			// Saved on the way out rather than dropped. An editor that lost
 			// what you typed because you closed the tab is an editor nobody
 			// trusts twice.
-			if (Scripts[closing].Modified) {
-				SaveScriptTab(Scripts[closing]);
+			if (!discardClosing) {
+				OpenScript &tab = Scripts[closing];
+				if (!RefreshExternalScript(tab, true) || tab.External.Conflict) return;
+				if (tab.Modified && !SaveScriptTab(tab)) return;
 			}
 			CloseScriptTab(closing);
 			ShowScripts = !Scripts.empty();
@@ -704,13 +784,57 @@ namespace studio {
 		return names;
 	}
 
+	std::vector<CompletionNode> Editor::ScriptTree(const OpenScript &tab, int &scriptNode) {
+		std::vector<CompletionNode> nodes;
+		scriptNode = -1;
+		if (!tab.World.IsValid()) {
+			return nodes;
+		}
+
+		// Enough for any hand-built place; beyond it completion falls back to
+		// the sibling list rather than stall a keystroke.
+		constexpr size_t LIMIT = 20000;
+
+		Universe->Enter(tab.World, [&](Store &store) {
+			std::vector<std::pair<engine::ecs::Entity, int>> queue;
+			store.EachRoot([&](const engine::ecs::Entity root) { queue.emplace_back(root, -1); });
+
+			for (size_t next = 0; next < queue.size() && nodes.size() < LIMIT; next++) {
+				const auto [entity, parent] = queue[next];
+				const Name name = store.InstanceNameOf(entity);
+				const engine::ecs::ClassId klass = store.ClassOf(entity);
+				CompletionNode node;
+				node.Name = name.IsValid() ? Label(name) : std::string();
+				node.ClassName = klass.IsValid()
+									 ? std::string(engine::ecs::Classes::Describe(klass).Name.Text())
+									 : std::string("Instance");
+				node.Parent = parent;
+				const int index = static_cast<int>(nodes.size());
+				nodes.push_back(std::move(node));
+				if (entity == tab.Instance) {
+					scriptNode = index;
+				}
+				store.EachChild(entity, [&](const engine::ecs::Entity child) {
+					queue.emplace_back(child, index);
+				});
+			}
+		});
+		return nodes;
+	}
+
 	void Editor::UpdateScriptCompletion(OpenScript &tab, const bool textChanged, const bool asked) {
-		// A field nobody is typing in has no caret worth reading, and a popup
-		// left up over an unfocused editor is a panel that looks stuck.
+		// An inactive tab must not close the active tab's popup.
 		if (!tab.Edit.Active) {
+			return;
+		}
+		if (ScriptPopupWorld != tab.World || ScriptPopupInstance != tab.Instance) {
+			ScriptPopupWorld = tab.World;
+			ScriptPopupInstance = tab.Instance;
 			ScriptPopupOpen = false;
 			ScriptCompletions.clear();
-			return;
+			ScriptPopupChoice = 0;
+			ScriptPopupAnchor = -1;
+			ScriptPopupCaret = -1;
 		}
 
 		const bool moved = tab.Edit.Caret != ScriptPopupCaret;
@@ -740,14 +864,9 @@ namespace studio {
 		const bool worthOpening =
 			asked || ScriptPopupOpen || query.Separator != '\0' || !query.Prefix.empty();
 
-		if (!worthOpening) {
-			ScriptPopupOpen = false;
-			ScriptCompletions.clear();
-			return;
-		}
-
 		CompletionSources sources;
 		std::vector<std::string> children;
+		std::vector<CompletionNode> tree;
 		if (tab.Shader) {
 			sources.Domain = CompletionDomain::Shader;
 			ScriptPopupDomain = CompletionDomain::Shader;
@@ -764,11 +883,22 @@ namespace studio {
 			}
 
 			children = ScriptSiblings(tab);
+			tree = ScriptTree(tab, sources.ScriptNode);
 			sources.Language = language;
 			sources.Surface = &SurfaceFor(language);
 			sources.Children = children;
+			sources.Tree = tree;
 			ScriptPopupLanguage = language;
 			ScriptPopupDomain = CompletionDomain::Script;
+		}
+
+		// The signature hint follows the caret whether or not a list opens.
+		ScriptSignature = SignatureAt(tab.Text, caret, sources);
+
+		if (!worthOpening) {
+			ScriptPopupOpen = false;
+			ScriptCompletions.clear();
+			return;
 		}
 
 		ScriptCompletions = CompleteAt(tab.Text, caret, sources);
@@ -793,6 +923,72 @@ namespace studio {
 		} else {
 			ScriptPopupChoice = ClampCompletionChoice(ScriptPopupChoice, ScriptCompletions.size());
 		}
+	}
+
+	void Editor::DrawScriptSignature(OpenScript &tab, const ImVec2 fieldMin, const unsigned int fieldId) {
+		const SignatureHelp &help = *ScriptSignature;
+
+		// Placed one row above the caret, by the same monospace arithmetic the
+		// completion popup uses below it.
+		const auto caret = static_cast<size_t>(std::max(0, tab.Edit.Caret));
+		const std::string_view before =
+			std::string_view(tab.Text).substr(0, std::min(caret, tab.Text.size()));
+		const auto line = static_cast<float>(std::count(before.begin(), before.end(), '\n'));
+		const auto column = static_cast<float>(ColumnAt(tab.Text, caret));
+		const float rowHeight = ImGui::GetTextLineHeight();
+
+		ImVec2 scroll(0.0f, 0.0f);
+		if (const ImGuiWindow *code = FindCodeField(fieldId); code != nullptr) {
+			scroll = ImVec2(code->Scroll.x, code->Scroll.y);
+		}
+		const ImVec2 padding = ImGui::GetStyle().WindowPadding;
+		const ImVec2 caretTop(
+			fieldMin.x + ImGui::GetStyle().FramePadding.x + (column * CodeGlyphAdvance()) - scroll.x,
+			fieldMin.y + ImGui::GetStyle().FramePadding.y + (line * rowHeight) - scroll.y
+		);
+		const ImGuiViewport *viewport = ImGui::GetMainViewport();
+		const ImVec2 position(
+			std::max(viewport->WorkPos.x, caretTop.x),
+			std::max(viewport->WorkPos.y, caretTop.y - rowHeight - (padding.y * 2.0f))
+		);
+		ImGui::SetNextWindowPos(position);
+
+		constexpr ImGuiWindowFlags FLAGS =
+			ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+			ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+			ImGuiWindowFlags_NoNavInputs | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs;
+		if (ImGui::Begin("##signature", nullptr, FLAGS)) {
+			// The label in runs, the active parameter in the accent colour.
+			const std::string_view label = help.Label;
+			size_t written = 0;
+			const auto run = [&](const size_t end, const bool active) {
+				if (end <= written) {
+					return;
+				}
+				if (written > 0) {
+					ImGui::SameLine(0.0f, 0.0f);
+				}
+				if (active) {
+					ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_CheckMark));
+				}
+				ImGui::TextUnformatted(label.data() + written, label.data() + end);
+				if (active) {
+					ImGui::PopStyleColor();
+				}
+				written = end;
+			};
+			if (help.Active < help.Parameters.size()) {
+				const auto [start, end] = help.Parameters[help.Active];
+				run(start, false);
+				run(end, true);
+			}
+			run(label.size(), false);
+			if (help.Overloads > 1) {
+				ImGui::SameLine();
+				ImGui::TextDisabled("+%zu", help.Overloads - 1);
+			}
+		}
+		ImGui::End();
 	}
 
 	void Editor::DrawScriptCompletion(
@@ -993,13 +1189,13 @@ namespace studio {
 			return;
 		}
 
-		// **Requested rather than written.** `CodeEdit::Insert` is applied
-		// inside the field's own callback next frame, which keeps imgui's undo
-		// stack describing text that is actually there - see `Widgets.hpp`.
+		// Apply the completion inside the field callback so the history records it
+		// alongside ordinary typing.
 		const Completion &chosen = ScriptCompletions[static_cast<size_t>(ScriptPopupChoice)];
 		tab.Edit.Insert = chosen.Text;
+		tab.Edit.ReplaceTo = -1;
+		tab.Edit.ReplaceExpected.clear();
 		tab.Edit.ReplaceFrom = ScriptPopupAnchor;
-		tab.Modified = true;
 
 		ScriptPopupOpen = false;
 		ScriptPopupChoice = 0;
@@ -1073,12 +1269,11 @@ namespace studio {
 
 			ImGui::PopID();
 
-			const engine::script::Breakpoint *point = BreakpointAt(tab.Path, line);
-
-			if (pressed) {
+			if (pressed && !tab.Shader) {
 				ToggleBreakpoint(tab.Path, line);
 			}
 
+			const engine::script::Breakpoint *point = tab.Shader ? nullptr : BreakpointAt(tab.Path, line);
 			if (point != nullptr) {
 				// Filled when it is armed and hollow when it is not, which is
 				// what every editor draws and what makes "switched off" visible
@@ -1233,11 +1428,14 @@ namespace studio {
 	void Editor::DrawScriptHover(
 		OpenScript &tab, const ImVec2 fieldMin, const bool hovered, const unsigned int fieldId
 	) {
-		// The popup wins outright: two floating answers at the caret would
-		// fight for the same spot and the one being typed against matters.
-		if (!hovered || ScriptPopupOpen) {
-			ScriptHoverWord.clear();
-			ScriptHoverText.clear();
+		// The active script's popup takes precedence over its own hover.
+		const bool ownPopup =
+			ScriptPopupOpen && ScriptPopupWorld == tab.World && ScriptPopupInstance == tab.Instance;
+		if (!hovered || ownPopup) {
+			if (ScriptHoverWorld == tab.World && ScriptHoverInstance == tab.Instance) {
+				ScriptHoverWord.clear();
+				ScriptHoverText.clear();
+			}
 			return;
 		}
 
@@ -1290,13 +1488,16 @@ namespace studio {
 		// building it resolves the tab's language and walks its siblings
 		// inside `Universe::Enter` - fine once per word, wasteful per frame.
 		const auto anchor = static_cast<int>(word.data() - tab.Text.data());
-		if (word != ScriptHoverWord || anchor != ScriptHoverAnchor || tab.Instance != ScriptHoverInstance) {
+		if (word != ScriptHoverWord || anchor != ScriptHoverAnchor || tab.World != ScriptHoverWorld ||
+			tab.Instance != ScriptHoverInstance) {
 			ScriptHoverWord.assign(word);
 			ScriptHoverAnchor = anchor;
+			ScriptHoverWorld = tab.World;
 			ScriptHoverInstance = tab.Instance;
 
 			CompletionSources sources;
 			std::vector<std::string> children;
+			std::vector<CompletionNode> tree;
 			if (tab.Shader) {
 				sources.Domain = CompletionDomain::Shader;
 			} else {
@@ -1312,9 +1513,11 @@ namespace studio {
 				}
 
 				children = ScriptSiblings(tab);
+				tree = ScriptTree(tab, sources.ScriptNode);
 				sources.Language = language;
 				sources.Surface = &SurfaceFor(language);
 				sources.Children = children;
+				sources.Tree = tree;
 			}
 
 			ScriptHoverText = HoverText(tab.Text, offset, sources);

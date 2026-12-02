@@ -29,6 +29,7 @@
 #include <engine/ecs/ComponentSet.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Instance.hpp>
+#include <engine/ecs/PropertyType.hpp>
 
 #include <bit>
 #include <cstddef>
@@ -36,6 +37,8 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 // The value types a property can carry beyond the primitives. `ecs` is storage
 // and must not know what a `Transform` is - it still has to be able to *name*
@@ -62,130 +65,6 @@ namespace engine::core {
 }
 
 namespace engine::ecs {
-
-	// What a property is, for a binding or an editor that has to type it.
-	//
-	// Deliberately small and closed. A property type that needs a case here is
-	// a decision about what userland can hold, not an implementation detail -
-	// so adding one is a visible change rather than a template specialisation
-	// somebody slips in.
-	//
-	// @since v0.2
-	enum class PropertyType : uint8_t {
-		// Anything with no better description. Readable as bytes, not as a value.
-		Opaque,
-
-		Bool,
-		Int32,
-		Int64,
-		Float,
-		Double,
-
-		// `core::Name` - written as text, never as its process-local id.
-		//
-		// **For text drawn from a bounded set**, which is what interning is for:
-		// a material, an asset id, a class name. Every distinct string ever
-		// assigned to one of these is kept for the life of the process, so a
-		// property whose value a game *computes* is the wrong shape for it - see
-		// `String` below, which exists because that was found the hard way.
-		Name,
-
-		// A `core::Name` that must be one of a registered set.
-		//
-		// **The storage is identical to `Name` and the contract is not.** A
-		// `Name` property takes any string at all, so `part.Material =
-		// "Plsatic"` lands in the component and surfaces as a part rendering
-		// with the default material for reasons nobody can see. An `Enum`
-		// property is checked against `EnumTable`, so the typo is refused where
-		// it was made, and a binding can offer completion because the set is
-		// readable at run time.
-		//
-		// Which set is named by `PropertyDescriptor::EnumName`. Adding this was
-		// a decision about what userland can hold rather than an implementation
-		// detail, which is exactly why `PropertyType` is a closed list.
-		Enum,
-
-		// An owned string, stored in the component rather than interned.
-		//
-		// **Added at v0.8 because `Name` is a leak for text that changes**, which
-		// is `D00020` and is the reason this member is not simply "the same as
-		// `Name` with a different spelling". `core::Name` is a process-wide
-		// registry that never releases: `label.Text = tostring(score)` at sixty
-		// hertz interns a new string every frame, forever, and takes that
-		// registry's mutex inside the frame loop to do it. A score counter is not
-		// an exotic case - it is the first thing anybody writes.
-		//
-		// So the two are a real choice rather than a stylistic one, and the rule
-		// is short: **a value the game picks from a set is a `Name`; a value the
-		// game computes is a `String`.** A material, an asset id and a face are
-		// the first; a score, a timer and a chat line are the second.
-		//
-		// The cost is paid where it belongs. A `String` property makes its
-		// component non-trivial - an allocation per row rather than a shared id -
-		// so a component holding one needs a written serialiser and does not
-		// memcpy. `ecs::Column` has carried that path since v0.2 and this is the
-		// first component set to use it.
-		String,
-
-		// `Entity` - a handle within this world, and meaningless outside it.
-		Reference,
-
-		// The `core/types` values a script actually holds. These describe what
-		// **userland** sees, not what a component stores - a property whose
-		// getter doubles a half-extent is a `Vector3` here and the storage is
-		// whatever `Bounds` says. That is why this list stays short no matter
-		// what the components grow: `spatial::LayerMask` will never need a case,
-		// because no property is one.
-		Vector3,
-		CFrame,
-		Color3,
-
-		// The four a 2D tree is authored in, added at v0.8 for `gui`.
-		//
-		// **They are here because a `UDim2` has to be a property, not because
-		// `core/types` gained four headers.** All four have existed since v0.6
-		// and none of them was a `PropertyType`, so a component holding one
-		// could not be saved, could not appear in a properties panel and could
-		// not be set from a script - which makes `Frame.Size` unauthorable, and
-		// an unauthorable size is a widget set nobody can use.
-		//
-		// The list stays closed and this is what growing it looks like: four
-		// cases in `game::Values`, four widgets in the properties panel, four
-		// in each binding, and this comment saying why.
-		Vector2,
-		UDim,
-		UDim2,
-		Rect,
-
-		// The three a curve is authored in, added at v0.10 for `effects`.
-		//
-		// **Here for the reason the four above are: a value that cannot be a
-		// property is a value nothing can author.** `core::NumberSequence` and
-		// `core::ColorSequence` have existed since v0.6 and neither was a
-		// `PropertyType`, which was fine while the only thing holding one was a
-		// local in a script. A particle emitter holds eight of them, and an
-		// emitter whose `Size` could not be saved, could not appear in a
-		// properties panel and could not be set from a script would be an emitter
-		// nobody can author - the same gap `UDim2` had at v0.8, in the same words.
-		//
-		// **They are big, and that is the one thing about them worth checking
-		// against the closed-list rule.** A `NumberSequence` is 328 bytes and a
-		// `ColorSequence` is 328; every other member of this enum is 32 or fewer.
-		// `PropertyDescriptor::Size` already carries the width and every path
-		// checks a caller's buffer against it, so nothing here assumes a property
-		// value fits in a register - but a marshaller that copied by value into a
-		// stack temporary per read is a marshaller that just grew its frame by a
-		// third of a kilobyte. `control/src/Tools.cpp` reads through a shared
-		// buffer for exactly this reason and is where the size is felt.
-		//
-		// `NumberRange` joins them because an emitter's `Lifetime` and `Speed` are
-		// ranges rather than curves, and a range spelled as two float properties
-		// is two writes with a frame between them where the minimum exceeds the
-		// maximum.
-		NumberRange,
-		NumberSequence,
-		ColorSequence,
-	};
 
 	// How a property reaches the components underneath it.
 	//
@@ -285,6 +164,9 @@ namespace engine::ecs {
 		// The property's name, as scripts and files spell it.
 		core::Name Name;
 
+		// Studio's presentation group. An invalid name leaves the property unassigned.
+		core::Name PropertiesTag;
+
 		// That same name's text, resolved once when the property is declared.
 		//
 		// **`core::Name::Text()` takes the process-wide name registry's lock**,
@@ -338,6 +220,25 @@ namespace engine::ecs {
 		// owns) are the three today.
 		bool Writable = true;
 
+		// Whether authored documents write this property. An alias can remain
+		// readable from older documents while its canonical properties are saved.
+		bool DocumentWritable = true;
+
+		// A legacy alias is redundant when a canonical property has the same
+		// document value. The names have static lifetime.
+		std::span<const core::Name> DocumentSupersededBy;
+
+		// An explicitly selected value can require the alias even when another
+		// canonical property has the same text.
+		core::Name DocumentAliasRequiredBy;
+		// The selector value that makes the legacy alias necessary.
+		core::Name DocumentAliasRequiredValue;
+		// A matching canonical property can satisfy that selected value directly.
+		core::Name DocumentAliasSatisfiedBy;
+
+		// This name-valued property references a source-cache entry in a subtree.
+		bool DocumentSourcePath = false;
+
 		// Allows runtime writes on live, client-owned predicted instances in a
 		// replica. The setter must not mutate authority-owned rows through references.
 		// Store::SetProperty enforces both this opt-in and the predicted index range.
@@ -375,6 +276,15 @@ namespace engine::ecs {
 		// is the same reason `Classes` merges inherited properties lazily.
 		core::Name EnumName;
 
+		// The concrete class returned by a `Reference` property, when known.
+		// Empty keeps the general `Instance` script type. This is declaration
+		// metadata only; runtime references remain entity handles.
+		core::Name ReferenceClass;
+
+		// True when a Reference property's value may be NULL_ENTITY. Binding
+		// declarations and schema consumers use this without changing storage.
+		bool Nullable = false;
+
 		// The components the getter reads and the setter touches.
 		//
 		// Not decoration. The manifest reports them, a future editor needs to
@@ -393,6 +303,14 @@ namespace engine::ecs {
 		//
 		// @return `false` when the entity does not have what the getter needs.
 		bool (*Get)(const Store &store, Entity instance, void *out) = nullptr;
+
+		// Reads the stored handle of a computed reference without masking a
+		// target that has been destroyed. Null means no such read is available.
+		bool (*GetStoredReference)(const Store &store, Entity instance, void *out) = nullptr;
+
+		// Validates a replacement and marks its component dirty before returning
+		// its slot. The callback must not change storage structure or the value.
+		Entity *(*PrepareStoredReference)(Store &store, Entity instance, Entity replacement) = nullptr;
 
 		// Writes `value`, which holds `Size` bytes.
 		//
@@ -458,6 +376,10 @@ namespace engine::ecs {
 		// This flag is not inherited. A virtual base such as `BasePart` is not
 		// creatable while its concrete `Part` child is.
 		bool Creatable = true;
+
+		// This exact class belongs to a viewer, including its descendants.
+		// Derived classes choose separately so authored surface cameras stay content.
+		bool RuntimeLocal = false;
 
 		// Whether Studio may offer this class for insertion. A class can remain
 		// part of `IsA` while being absent from authoring surfaces.
@@ -608,7 +530,17 @@ namespace engine::ecs {
 		// @return The information, or an empty record for an invalid id.
 		static const ClassInfo &Describe(ClassId id);
 
-		// The class registered under a name.
+		// Makes `Find` answer `target` for a retired class name, so documents,
+		// snapshots and scripts naming it load as the class that replaced it.
+		// The alias is not a class: `Count` and `Describe` never list it, and an
+		// instance made through it reports the target's name. A name already
+		// registered keeps its class.
+		//
+		// @param name   The retired class name.
+		// @param target The registered class it now means.
+		static void Alias(std::string_view name, ClassId target);
+
+		// The class registered under a name, or the class a retired name aliases.
 		//
 		// @param name The registered name.
 		// @return The id, or an invalid id when nothing is registered under it.
@@ -622,6 +554,17 @@ namespace engine::ecs {
 		// @param id        The registered class.
 		// @param creatable Whether creation is allowed.
 		static void SetCreatable(ClassId id, bool creatable);
+
+		// Declares viewer ownership for this exact class, without inheriting it.
+		static void SetRuntimeLocal(ClassId id, bool local);
+
+		// Advances whenever a declaration changes what `Describe` answers for
+		// an existing class: a property list or a viewer-only flag. A cached
+		// property lookup or locality answer is valid while this repeats, and
+		// descriptor pointers stay put while it does.
+		//
+		// @return A counter that only increases.
+		static uint64_t Revision();
 
 		// Changes the object-model role of one exact class.
 		//
@@ -639,6 +582,16 @@ namespace engine::ecs {
 		// @param visible Whether Studio may offer the class.
 		static void SetStudioVisible(ClassId id, bool visible);
 
+		// Assigns a presentation group to a property declared by one exact class.
+		// Descendants receive the tag through the merged descriptor; a derived
+		// declaration can assign its own tag independently.
+		//
+		// @param owner        The class that declares the property.
+		// @param propertyName The declared property name.
+		// @param tag          The presentation group, or invalid to leave it unassigned.
+		// @return Whether that exact class declares the property.
+		static bool SetPropertiesTag(ClassId owner, std::string_view propertyName, core::Name tag);
+
 		// Reports whether `derived` is `base` or descends from it.
 		//
 		// @param derived The class to test.
@@ -652,6 +605,20 @@ namespace engine::ecs {
 		// @param component The component whose default is wanted.
 		// @return The value, or `nullptr` when the class has no such component.
 		static const void *DefaultOf(ClassId id, ComponentId component);
+
+		// Every default a class's instances start with, resolved through its
+		// ancestry in one pass under one lock: one entry per component of the
+		// class that has a default, nearest declaration winning.
+		//
+		// @param id  The class.
+		// @param out Replaced with (component, value) pairs.
+		static void ResolveDefaults(ClassId id, std::vector<std::pair<ComponentId, const void *>> &out);
+
+		// Changes whenever a class is registered or a default is set, so a
+		// caller holding `ResolveDefaults` output knows when to ask again.
+		// Default values never move once stored, so the pointers stay valid
+		// for as long as this number does not change.
+		static uint64_t DefaultsRevision();
 
 		// The number of registered classes.
 		//

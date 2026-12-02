@@ -44,7 +44,9 @@
 #include <engine/assets/Resample.hpp>
 #include <engine/assets/Texture.hpp>
 #include <engine/core/Log.hpp>
+#include <engine/render/capture/SceneTextures.hpp>
 #include <engine/scene/DrawInstance.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -520,7 +522,7 @@ namespace studio {
 		}
 
 		const engine::core::Name key(ThumbnailTextureName(name));
-		if (!Renderer.CaptureSceneTexture(PreviewSlot(), key)) {
+		if (!engine::render::CaptureSceneTexture(Renderer, PreviewSlot(), key)) {
 			return;
 		}
 

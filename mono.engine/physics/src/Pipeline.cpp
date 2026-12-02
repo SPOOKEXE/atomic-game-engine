@@ -1,5 +1,6 @@
 #include "ObservationInternal.hpp"
 #include "PipelineInternals.hpp"
+#include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
 #include <engine/core/Bytes.hpp>
@@ -17,11 +18,11 @@
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Solver.hpp>
-#include <engine/physics/Storm.hpp>
 #include <engine/physics/Welds.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/EditableMesh.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
 
 #include <cmath>
 #include <cstddef>
@@ -95,7 +96,8 @@ namespace engine::physics {
 				if (reader.Failed() || !std::isfinite(clock.Accumulator) || !std::isfinite(clock.Delta) ||
 					!(clock.Accumulator >= 0.0) || !(clock.Delta >= 0.0f) || clock.Owed < 0 ||
 					clock.Owed > PhysicsClock::MAXIMUM_STEPS_PER_TICK || clock.StepInTick < 0 ||
-					clock.StepInTick > PhysicsClock::MAXIMUM_STEPS_PER_TICK) {
+					clock.StepInTick > PhysicsClock::MAXIMUM_STEPS_PER_TICK ||
+					clock.Owed > PhysicsClock::MAXIMUM_STEPS_PER_TICK - clock.StepInTick) {
 					reader.Fail();
 					return;
 				}
@@ -146,20 +148,18 @@ namespace engine::physics {
 		RegisterCharacterComponents();
 		RegisterCopiedContactComponents();
 		RegisterPhysicsObservations();
+		RegisterPhysicsWorkBudget();
 
 		ecs::Components::Register<PhysicsClock>(
 			PHYSICS_CLOCK_COMPONENT, WritePhysicsClocks, ReadPhysicsClocks
 		);
-
-		// Appended after every existing physics type. Component ids are registration
-		// order, so inserting a storm row ahead of the clock would rewrite old
-		// snapshot layouts even in worlds that do not use weather.
-		RegisterStormComponents();
 	}
 
 	void PreparePhysicsWorld(ecs::Store &store, float cellSize) {
 		RegisterPhysicsComponents();
 
+		// Preparing again cannot clear a partial-tick failure.
+		if (PhysicsWorkBudgetOf(store) == nullptr) store.SetResource(PhysicsWorkBudget{});
 		store.SetResource(PhysicsWorld{cellSize});
 
 		// At zero, which follows the world's tick rate. A host with a rate to
@@ -180,6 +180,21 @@ namespace engine::physics {
 	}
 
 	void RegisterPhysicsSystems(ecs::Scheduler &scheduler) {
+		// **Storage is not simulated.** Instances outside Workspace carry
+		// `scene::OutsideWorld`, and every physics walk skips them; see
+		// `scene/WorldMembership.hpp`. Synced before anything here reads it,
+		// and again at the end of the tick so a reparent made after physics is
+		// read from the change records instead of costing a full walk.
+		scheduler.Add(
+			"scene.world-membership",
+			ecs::Phase::PreSimulation,
+			[](ecs::Store &store) { (void)scene::SyncWorldMembership(store); },
+			ecs::SystemOrder{{"physics.editable-mesh"}, {}}
+		);
+		scheduler.Add("scene.world-membership.late", ecs::Phase::Replication, [](ecs::Store &store) {
+			(void)scene::SyncWorldMembership(store);
+		});
+
 		// **A mesh a script built this tick has no collision shape until
 		// something bakes one**, and this is where that happens for every host
 		// that solves. `engine::render::EditableMeshUploader` hands a run-time mesh to
@@ -198,8 +213,17 @@ namespace engine::physics {
 		// one integer compare, which is what makes this affordable in a world
 		// that streams a chunk a frame.
 		scheduler.Add("physics.editable-mesh", ecs::Phase::PreSimulation, [](ecs::Store &store) {
+			ChargePhysicsWork(store, PhysicsWorkStage::EditableMesh, 0);
 			if (IsPhysicsPaused(store)) return;
-			(void)scene::RefreshEditableMeshCollision(store);
+			BeginPhysicsWorkTick(store);
+			// Big static mesh colliders collide through cells cut here.
+			const bool split = scene::SyncSplitCollision(store);
+			const std::vector<uint64_t> deferred = ReserveEditableMeshWork(store);
+			// A bake moves the shape table, and static colliders hold pointers
+			// into it, so the static index re-resolves them. Dynamic shapes are
+			// resolved again every tick.
+			if (scene::RefreshEditableMeshCollision(store, deferred) != 0 || split)
+				if (PhysicsWorld *world = PreparedWorldMutable(store)) world->MarkStaticDirty();
 		});
 
 		// One system per phase rather than one per step. `SyncBroadphase`
@@ -207,6 +231,8 @@ namespace engine::physics {
 		// this pipeline remains one indivisible scheduled operation. Each step opens its own
 		// profiler span, so the overlay still separates them.
 		scheduler.Add("physics.simulation", ecs::Phase::Simulation, [](ecs::Store &store) {
+			ChargePhysicsWork(store, PhysicsWorkStage::Integration, 0);
+			if (!IsPhysicsPaused(store)) BeginPhysicsWorkTick(store);
 			// **The tick is charged here and spent across both systems.** A
 			// world at the default rate owes exactly one step and this reads as
 			// it always did; a world with a rate of its own may owe none, in
@@ -225,7 +251,6 @@ namespace engine::physics {
 			}
 
 			BeginCopiedContactStep(store);
-			ApplyStormForces(store);
 			ApplyPersistentLoads(store);
 			IntegrateMotion(store);
 			RecordPostIntegration(store);
@@ -259,12 +284,14 @@ namespace engine::physics {
 		// integration with no solver behind it, which is a body passing through
 		// a wall on every other step.
 		scheduler.Add("physics.contacts", ecs::Phase::PostSimulation, [](ecs::Store &store) {
+			ChargePhysicsWork(store, PhysicsWorkStage::Admission, 0);
 			const PhysicsClock *clock = PhysicsClockOf(store);
 			if (clock != nullptr && !clock->Stepping) {
 				// `physics.simulation` owed no step this tick, so there is
 				// nothing integrated for a contact to be against. A world with
 				// no clock is the unprepared one above, and it falls through
 				// to the same four steps it always ran.
+				FinishPhysicsWorkTick(store);
 				return;
 			}
 
@@ -278,7 +305,6 @@ namespace engine::physics {
 
 			while (BeginPhysicsStep(store)) {
 				BeginCopiedContactStep(store);
-				ApplyStormForces(store);
 				ApplyPersistentLoads(store);
 				IntegrateMotion(store);
 				RecordPostIntegration(store);
@@ -294,6 +320,7 @@ namespace engine::physics {
 				Publish(store);
 				SolveRigidJoints(store);
 			}
+			FinishPhysicsWorkTick(store);
 		});
 	}
 }

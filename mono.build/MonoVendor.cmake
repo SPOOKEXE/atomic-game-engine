@@ -179,7 +179,27 @@ if(MONO_BUILD_CLIENT)
 	# turned the precompiled header off" while the compile line carries `/Yu` is
 	# worse than no setting at all.
 
-	add_subdirectory("${MONO_VENDOR}/sdl" EXCLUDE_FROM_ALL)
+	# Apply Vulkan sampler and texture backing correctness patches in every client
+	# build. The separate private queue extension remains optional until the
+	# renderer opts into that workload.
+	option(MONO_SDL_VULKAN_QUEUES "Build the private SDL Vulkan queue extension" ON)
+	include("${CMAKE_CURRENT_LIST_DIR}/MonoSdlQueues.cmake")
+	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-compute-samplers.patch"
+		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-texture-cancellation.patch"
+		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-defrag-source-layout.patch"
+		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-defrag-off.patch"
+		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-queues.patch"
+		"${CMAKE_SOURCE_DIR}/mono.build/private/AtomicGpuQueues.h")
+	mono_prepare_sdl_queues("${CMAKE_SOURCE_DIR}" mono_sdl_source mono_sdl_revision)
+	set(SDL_REVISION "${mono_sdl_revision}" CACHE STRING "Pinned SDL source and project patches" FORCE)
+	add_subdirectory("${mono_sdl_source}" "${CMAKE_BINARY_DIR}/mono.vendor/sdl" EXCLUDE_FROM_ALL)
+	if(MONO_SDL_VULKAN_QUEUES)
+		target_compile_definitions(SDL3-shared PRIVATE ATOMIC_GPU_QUEUE_EXTENSION)
+		target_include_directories(SDL3-shared PRIVATE
+			"${CMAKE_SOURCE_DIR}/mono.build/private"
+			"${mono_sdl_source}/src/video/khronos")
+	endif()
 
 	# SDL declares its include directories PUBLIC and not SYSTEM, and 149
 	# first-party translation units carry them. mono_vendor_system above.
@@ -214,26 +234,43 @@ if(MONO_BUILD_CLIENT)
 		message(FATAL_ERROR "mono.vendor/accesskit-c is missing. Run `just setup`.")
 	endif()
 	find_program(MONO_CARGO cargo REQUIRED)
-	set(MONO_ACCESSKIT_TARGET "${CMAKE_BINARY_DIR}/vendor/accesskit-c")
+	set(MONO_ACCESSKIT_RUST_TARGET "" CACHE STRING
+		"Rust target triple for AccessKit C (empty for the host target)")
+	# One cargo target directory for every build directory. Cargo keys its
+	# output by profile and triple and locks the directory, so presets share
+	# compiled crates instead of each holding a ~0.5 GB copy.
+	set(MONO_ACCESSKIT_TARGET "${CMAKE_SOURCE_DIR}/.cache/cargo/accesskit-c" CACHE PATH
+		"Cargo target directory for AccessKit C, shared by build directories")
+	set(MONO_ACCESSKIT_ARTIFACT_DIR "${MONO_ACCESSKIT_TARGET}")
+	set(MONO_ACCESSKIT_CARGO_ENV "CARGO_TARGET_DIR=${MONO_ACCESSKIT_TARGET}")
+	set(MONO_ACCESSKIT_TARGET_FLAG)
+	if(MONO_ACCESSKIT_RUST_TARGET)
+		set(MONO_ACCESSKIT_ARTIFACT_DIR "${MONO_ACCESSKIT_TARGET}/${MONO_ACCESSKIT_RUST_TARGET}")
+		set(MONO_ACCESSKIT_TARGET_FLAG --target "${MONO_ACCESSKIT_RUST_TARGET}")
+		string(TOUPPER "${MONO_ACCESSKIT_RUST_TARGET}" MONO_ACCESSKIT_TARGET_ENV)
+		string(REGEX REPLACE "[^A-Z0-9]" "_" MONO_ACCESSKIT_TARGET_ENV "${MONO_ACCESSKIT_TARGET_ENV}")
+		list(APPEND MONO_ACCESSKIT_CARGO_ENV
+			"CARGO_TARGET_${MONO_ACCESSKIT_TARGET_ENV}_LINKER=${CMAKE_C_COMPILER}")
+	endif()
 	set(MONO_ACCESSKIT_PROFILE debug)
 	set(MONO_ACCESSKIT_RELEASE_FLAG)
 	if(MONO_OPTIMISE)
 		set(MONO_ACCESSKIT_PROFILE release)
 		set(MONO_ACCESSKIT_RELEASE_FLAG --release)
 	endif()
-	if(WIN32)
+	if(MSVC)
 		set(MONO_ACCESSKIT_LIBRARY_NAME accesskit.lib)
 	else()
 		set(MONO_ACCESSKIT_LIBRARY_NAME libaccesskit.a)
 	endif()
-	set(MONO_ACCESSKIT_LIBRARY "${MONO_ACCESSKIT_TARGET}/${MONO_ACCESSKIT_PROFILE}/${MONO_ACCESSKIT_LIBRARY_NAME}")
+	set(MONO_ACCESSKIT_LIBRARY "${MONO_ACCESSKIT_ARTIFACT_DIR}/${MONO_ACCESSKIT_PROFILE}/${MONO_ACCESSKIT_LIBRARY_NAME}")
 	file(GLOB_RECURSE MONO_ACCESSKIT_SOURCES CONFIGURE_DEPENDS
 		"${MONO_VENDOR}/accesskit-c/src/*.rs"
 		"${MONO_VENDOR}/accesskit-c/build.rs")
 	add_custom_command(
 		OUTPUT "${MONO_ACCESSKIT_LIBRARY}"
-		COMMAND ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${MONO_ACCESSKIT_TARGET}"
-			${MONO_CARGO} build --locked ${MONO_ACCESSKIT_RELEASE_FLAG}
+		COMMAND ${CMAKE_COMMAND} -E env ${MONO_ACCESSKIT_CARGO_ENV}
+			${MONO_CARGO} build --locked ${MONO_ACCESSKIT_RELEASE_FLAG} ${MONO_ACCESSKIT_TARGET_FLAG}
 			--manifest-path "${MONO_VENDOR}/accesskit-c/Cargo.toml"
 		DEPENDS "${MONO_VENDOR}/accesskit-c/Cargo.toml" "${MONO_VENDOR}/accesskit-c/Cargo.lock" ${MONO_ACCESSKIT_SOURCES}
 		WORKING_DIRECTORY "${MONO_VENDOR}/accesskit-c"
@@ -246,6 +283,20 @@ if(MONO_BUILD_CLIENT)
 	add_dependencies(vendor_accesskit_c_static vendor_accesskit_c)
 	if(UNIX AND NOT APPLE)
 		target_link_libraries(vendor_accesskit_c_static INTERFACE Threads::Threads ${CMAKE_DL_LIBS} m)
+	endif()
+	if(APPLE)
+		# Rust's --print=native-static-libs reports these; the compiler supplies c, System and m.
+		find_library(MONO_ACCESSKIT_APPKIT AppKit REQUIRED)
+		find_library(MONO_ACCESSKIT_FOUNDATION Foundation REQUIRED)
+		find_library(MONO_ACCESSKIT_OBJC objc REQUIRED)
+		target_link_libraries(vendor_accesskit_c_static INTERFACE
+			${MONO_ACCESSKIT_APPKIT} ${MONO_ACCESSKIT_FOUNDATION} ${MONO_ACCESSKIT_OBJC})
+	endif()
+	if(WIN32)
+		# Rust's --print=native-static-libs reports this order for the pinned crate.
+		# `synchronization` holds WaitOnAddress, which Rust's std locks call.
+		target_link_libraries(vendor_accesskit_c_static INTERFACE
+			kernel32 ntdll userenv ws2_32 dbghelp synchronization)
 	endif()
 	add_library(Vendor::accesskit-c ALIAS vendor_accesskit_c_static)
 	mono_vendor_system(vendor_accesskit_c_static)
@@ -359,9 +410,11 @@ set(TRACY_NO_BROADCAST   ON  CACHE BOOL "" FORCE)
 # while user-space callstacks and crash backtraces stay enabled. The recipe is a
 # Bash script, so other platforms retain the pinned source directly.
 if(MONO_TRACY AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+	# Every patch in the directory, so adding one reconfigures existing builds.
+	file(GLOB mono_tracy_patches CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/mono.vendor/patches/tracy/*.patch")
 	set_property(
 		DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/tracy/defer-linux-kernel-symbols.patch"
+		${mono_tracy_patches}
 		"${CMAKE_SOURCE_DIR}/scripts/vendor-tree.sh"
 	)
 	execute_process(
@@ -532,17 +585,24 @@ target_include_directories(vendor_minimp3 SYSTEM INTERFACE "${MONO_VENDOR}/minim
 #
 # Client tier: it needs SDL3 and a GPU backend.
 if(MONO_BUILD_CLIENT)
+	# Studio's history observes the selection before ImGui processes edits.
+	include("${CMAKE_SOURCE_DIR}/mono.build/PreparePatchedImgui.cmake")
+	mono_prepare_patched_imgui(MONO_IMGUI_VENDOR)
+	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/imgui/before-input-callback.patch"
+		"${CMAKE_SOURCE_DIR}/mono.build/PreparePatchedImgui.cmake")
+
 	# imgui ships no CMakeLists either, and the backends are deliberately not
 	# a library - you compile the two that match your platform. SDL3 for the
 	# window and events, SDL3 GPU for drawing, which is the same pair the
 	# renderer already uses.
 	add_library(vendor_imgui STATIC EXCLUDE_FROM_ALL
-		"${MONO_VENDOR}/imgui/imgui.cpp"
-		"${MONO_VENDOR}/imgui/imgui_draw.cpp"
-		"${MONO_VENDOR}/imgui/imgui_tables.cpp"
-		"${MONO_VENDOR}/imgui/imgui_widgets.cpp"
-		"${MONO_VENDOR}/imgui/backends/imgui_impl_sdl3.cpp"
-		"${MONO_VENDOR}/imgui/backends/imgui_impl_sdlgpu3.cpp"
+		"${MONO_IMGUI_VENDOR}/imgui.cpp"
+		"${MONO_IMGUI_VENDOR}/imgui_draw.cpp"
+		"${MONO_IMGUI_VENDOR}/imgui_tables.cpp"
+		"${MONO_IMGUI_VENDOR}/imgui_widgets.cpp"
+		"${MONO_IMGUI_VENDOR}/backends/imgui_impl_sdl3.cpp"
+		"${MONO_IMGUI_VENDOR}/backends/imgui_impl_sdlgpu3.cpp"
 	)
 	add_library(Vendor::imgui ALIAS vendor_imgui)
 
@@ -550,10 +610,12 @@ if(MONO_BUILD_CLIENT)
 	# `ci` preset builds first-party code with -Werror and a vendored header
 	# must never be able to fail it.
 	target_include_directories(vendor_imgui SYSTEM PUBLIC
-		"${MONO_VENDOR}/imgui"
-		"${MONO_VENDOR}/imgui/backends")
+		"${MONO_IMGUI_VENDOR}"
+		"${MONO_IMGUI_VENDOR}/backends")
 	target_link_libraries(vendor_imgui PUBLIC SDL3::SDL3)
 	target_compile_features(vendor_imgui PUBLIC cxx_std_20)
+	# All consumers share ImWchar's layout and retain supplementary Unicode input.
+	target_compile_definitions(vendor_imgui PUBLIC IMGUI_USE_WCHAR32)
 
 	# imgui_demo.cpp is deliberately absent. It is a third of the library by
 	# size, it is a showcase rather than a dependency, and adding it later is
@@ -685,6 +747,10 @@ if(MONO_BUILD_CLIENT)
 	set(SKIP_SPIRV_TOOLS_INSTALL ON CACHE BOOL "" FORCE)
 	set(SPIRV_TOOLS_BUILD_STATIC ON CACHE BOOL "" FORCE)
 	set(SPIRV-Headers_SOURCE_DIR "${MONO_VENDOR}/shaderc/third_party/spirv-headers" CACHE PATH "" FORCE)
+	# SPIRV-Tools re-validates its whole IR context after every optimiser pass in
+	# Debug builds. That made dev's glslc three times slower on the weather
+	# shaders, and checks SPIRV-Tools itself, not the engine's shaders.
+	set(SPIRV_CHECK_CONTEXT OFF CACHE BOOL "" FORCE)
 	add_subdirectory("${MONO_VENDOR}/shaderc/third_party/spirv-tools" EXCLUDE_FROM_ALL)
 
 	set(GLSLANG_ENABLE_INSTALL  OFF CACHE BOOL "" FORCE)
@@ -700,6 +766,31 @@ if(MONO_BUILD_CLIENT)
 	# should be allowed to reach `-Werror` from.
 	mono_vendor_system(shaderc shaderc_static shaderc_util
 		glslang SPIRV SPIRV-Tools-static SPIRV-Headers)
+
+	# Optimised, and without asserts, even in -O0 presets. glslc compiles every
+	# built-in shader during the build and libshaderc compiles ShaderScripts at
+	# runtime. With this and SPIRV_CHECK_CONTEXT off above, dev's glslc takes
+	# 8.3 s on `weather-clouds.comp` instead of 24.0 s, matching release, and
+	# writes identical SPIR-V. Nobody steps through glslang, so -O0 bought nothing.
+	if(NOT MONO_OPTIMISE AND NOT MSVC)
+		function(mono_optimise_shaderc directory)
+			get_property(targets DIRECTORY "${directory}" PROPERTY BUILDSYSTEM_TARGETS)
+			foreach(target IN LISTS targets)
+				get_target_property(type ${target} TYPE)
+				if(type MATCHES "^(STATIC_LIBRARY|SHARED_LIBRARY|OBJECT_LIBRARY|EXECUTABLE)$")
+					target_compile_options(${target} PRIVATE -O2)
+					target_compile_definitions(${target} PRIVATE NDEBUG)
+				endif()
+			endforeach()
+			get_property(children DIRECTORY "${directory}" PROPERTY SUBDIRECTORIES)
+			foreach(child IN LISTS children)
+				mono_optimise_shaderc("${child}")
+			endforeach()
+		endfunction()
+		foreach(tree IN ITEMS shaderc shaderc/third_party/glslang shaderc/third_party/spirv-tools)
+			mono_optimise_shaderc("${MONO_VENDOR}/${tree}")
+		endforeach()
+	endif()
 endif()
 
 # --- SPIRV-Cross -------------------------------------------------------------
@@ -1010,23 +1101,25 @@ add_subdirectory("${MONO_VENDOR}/luau" EXCLUDE_FROM_ALL)
 mono_vendor_system(Luau.VM Luau.Compiler Luau.Ast Luau.Common Luau.Bytecode
 	Luau.Analysis Luau.Config Luau.EqSat Luau.CodeGen)
 
-# Two aliases, not eleven, and the omissions are the decision here.
+# Three aliases, not eleven, and the omissions are the decision here.
 #
 # `Luau.VM` executes bytecode and `Luau.Compiler` produces it from source; those
 # are what running a game script needs. The rest stay unaliased until something
 # asks:
 #
-# - **`Luau.CodeGen` is the native-code backend, and it is off the table until
-#   determinism is measured rather than assumed.** This repository diffs two runs
-#   byte for byte - `just determinism` and `just replay-check` - and a JIT is a
-#   second execution path for the same script. That is exactly the test v0.4
-#   stated before changing to `-O3`, and it has to be stated again before a
-#   second backend, not after.
+# - **`Luau.CodeGen` is the native-code backend, linked for plugin runtimes
+#   only.** This repository diffs two runs byte for byte - `just determinism`
+#   and `just replay-check` - and a JIT is a second execution path for the same
+#   script, so game, server and client runtimes stay interpreted until that is
+#   measured. A Studio plugin never runs in a replayed or replicated world, so
+#   `LuauRuntime` creates the backend on a plugin's state alone, and compiles
+#   only chunks that opt in with `--!native` or `@native`.
 # - **`Luau.Require` resolves `require` against a filesystem.** A game's scripts
 #   arrive through `assets` and the CDN, content-addressed and signed. A resolver
 #   that reads paths would be a second way in that none of that covers.
 add_library(Vendor::luau_vm ALIAS Luau.VM)
 add_library(Vendor::luau_compiler ALIAS Luau.Compiler)
+add_library(Vendor::luau_codegen ALIAS Luau.CodeGen)
 
 # **`Luau.Analysis` is the type checker.** `mono.tools/scriptcheck` checks
 # repository scripts against generated declarations, while `scriptluau` checks
@@ -1069,8 +1162,8 @@ add_library(Vendor::luau_analysis ALIAS Luau.Analysis)
 #   and `JS_SetMaxStackSize` are what bound untrusted user code, which is every
 #   script this engine runs.
 #
-# No JIT: it is a bytecode interpreter, which is the same reason `Luau.CodeGen`
-# is left unaliased one block up. MIT, Bellard and Gordon, continued by the ng
+# No JIT: it is a bytecode interpreter, which is the same reason game runtimes
+# never create `Luau.CodeGen` one block up. MIT, Bellard and Gordon, continued by the ng
 # fork after the two projects merged efforts. No external dependencies.
 #
 # **Nothing links it yet** - v0.6 is where a script runs - and EXCLUDE_FROM_ALL

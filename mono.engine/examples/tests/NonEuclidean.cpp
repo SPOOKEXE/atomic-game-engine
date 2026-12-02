@@ -1,17 +1,18 @@
 #include <engine/core/Paths.hpp>
 #include <engine/ecs/Attributes.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/examples/Scene.hpp>
 #include <engine/physics/Broadphase.hpp>
 #include <engine/physics/Characters.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Query.hpp>
-#include <engine/scene/ActiveCamera.hpp>
-#include <engine/scene/Characters.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/Controls.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/SurfaceCameras.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Controls.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -40,12 +41,21 @@ namespace {
 		std::vector<scene::PortalSeam> Seams;
 		std::shared_ptr<script::Runtime> Runtime;
 
-		Exhibit() {
+		explicit Exhibit(bool runClientCamera = false) {
 			core::Paths::SetAssetsOverride(core::Paths::Base().parent_path() / "assets");
 			std::string failure;
-			const bool loaded = examples::LoadScene(
-				Store, Systems, examples::ExamplePath("NonEuclidean.luau"), failure, &Runtime
-			);
+			bool loaded = false;
+			if (runClientCamera) {
+				script::RuntimeLimits limits;
+				limits.Role = script::HostRole::OfBoth();
+				loaded = examples::LoadScene(
+					Store, Systems, examples::ExamplePath("NonEuclidean.luau"), failure, &Runtime, &limits
+				);
+			} else {
+				loaded = examples::LoadScene(
+					Store, Systems, examples::ExamplePath("NonEuclidean.luau"), failure, &Runtime
+				);
+			}
 			INFO(failure);
 			REQUIRE(loaded);
 			scene::GatherPortalSeams(Store, Seams);
@@ -230,7 +240,7 @@ TEST_CASE(
 TEST_CASE(
 	"non-euclidean angle tour seeks every mouth without sweeping its cuts", "[examples][non-euclidean-tour]"
 ) {
-	Exhibit exhibit;
+	Exhibit exhibit(true);
 	auto &store = exhibit.Store;
 	const auto view = store.FindFirstChild(scene::WorkspaceOf(store), "Viewer");
 	REQUIRE(view != ecs::NULL_ENTITY);

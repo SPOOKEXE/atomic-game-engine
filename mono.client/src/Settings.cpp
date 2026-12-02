@@ -50,9 +50,13 @@ namespace client {
 				built.Integer(
 					"client.max-fps",
 					defaults.MaximumFrameRate,
-					"Cap presentation FPS. Needs client.uncapped; 0 presents every update"
+					"Cap presentation FPS while client.uncapped is true (default); 0 means no cap"
 				);
-				built.Boolean("client.uncapped", defaults.Uncapped, "Present without waiting for vblank");
+				built.Boolean(
+					"client.uncapped",
+					defaults.Uncapped,
+					"Present without waiting for vblank; false enables VSync"
+				);
 
 				built.Boolean(
 					"client.show-statistics",
@@ -67,6 +71,9 @@ namespace client {
 				built.Boolean(
 					"client.show-frame-graph", defaults.ShowFrameGraph, "Open the F5 frame graph at startup"
 				);
+				built.Boolean(
+					"client.show-debug-panel", defaults.ShowDebugPanel, "Open the F9 debug panel at startup"
+				);
 
 				built.Text(
 					"client.connect",
@@ -80,6 +87,11 @@ namespace client {
 				);
 				built.Number(
 					"client.browse-seconds", defaults.BrowseSeconds, "How long to look before giving up"
+				);
+				built.Number(
+					"client.reconnect-attempts",
+					defaults.ReconnectAttempts,
+					"How many times to redial a server after the session is lost"
 				);
 				built.Text("client.session-name", defaults.SessionName, "Join the session with this name");
 				built.Text(
@@ -178,10 +190,12 @@ namespace client {
 		options.ShowStatistics = Flag("client.show-statistics").Boolean();
 		options.ShowNetwork = Flag("client.show-network").Boolean();
 		options.ShowFrameGraph = Flag("client.show-frame-graph").Boolean();
+		options.ShowDebugPanel = Flag("client.show-debug-panel").Boolean();
 
 		options.ConnectAddress = std::string(Flag("client.connect").Text());
 		options.Browse = Flag("client.browse").Boolean();
 		options.BrowseSeconds = Flag("client.browse-seconds").Number();
+		options.ReconnectAttempts = static_cast<int>(Flag("client.reconnect-attempts").Number());
 		options.SessionName = std::string(Flag("client.session-name").Text());
 		options.SessionIdText = std::string(Flag("client.session-id").Text());
 		options.SessionSecret = std::string(Flag("client.session-key").Text());

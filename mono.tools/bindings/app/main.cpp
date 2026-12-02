@@ -22,17 +22,22 @@
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/gui/Registration.hpp>
-#include <engine/physics/Pipeline.hpp>
-#include <engine/scene/EditableImage.hpp>
-#include <engine/scene/EditableMesh.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/Shaders.hpp>
+#include <engine/scene/content/MaterialGraphs.hpp>
+#include <engine/scene/content/MaterialLayers.hpp>
+#include <engine/scene/content/RenderPasses.hpp>
+#include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/editable/EditableImage.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/script/Datatypes.hpp>
 #include <engine/script/Instances.hpp>
+#include <engine/script/ServiceCatalogue.hpp>
 #include <engine/script/Vocabulary.hpp>
 
 #include <algorithm>
+#include <apidump/ApiDump.hpp>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -127,6 +132,10 @@ namespace {
 	// said `EnumItem`, which is the shape and not the type - and would have
 	// given an author completion for every enum in the engine at once.
 	std::string LuauType(const PropertyDescriptor &property) {
+		if (property.Type == PropertyType::Reference && property.ReferenceClass.IsValid()) {
+			return std::string(property.ReferenceClass.Text());
+		}
+
 		if (property.Type == PropertyType::Enum) {
 			// **`Enum.Material`, the same as the TypeScript half**, and getting
 			// here took a correction worth recording rather than editing out.
@@ -204,6 +213,10 @@ namespace {
 	}
 
 	std::string TypeScriptType(const PropertyDescriptor &property) {
+		if (property.Type == PropertyType::Reference && property.ReferenceClass.IsValid()) {
+			return std::string(property.ReferenceClass.Text());
+		}
+
 		if (property.Type == PropertyType::Enum) {
 			// **`Enum.Material`, which is what a Roblox script spells**, and this
 			// is the half of `ROADMAP.md` v0.10's rename that a type system can
@@ -508,10 +521,17 @@ namespace {
 				const PropertyDescriptor &described = properties[property];
 				out << "\t\t\t\t{";
 				out << "\"name\": \"" << described.Name.Text() << "\", ";
-				out << "\"type\": \"" << TypeName(described.Type) << "\", ";
+				out << "\"type\": \"";
+				if (described.Type == PropertyType::Reference && described.ReferenceClass.IsValid()) {
+					out << described.ReferenceClass.Text();
+				} else {
+					out << TypeName(described.Type);
+				}
+				out << "\", ";
 				out << "\"kind\": \"" << KindName(described.Kind) << "\", ";
 				out << "\"bytes\": " << described.Size << ", ";
 				out << "\"writable\": " << (described.Writable ? "true" : "false") << ", ";
+				out << "\"nullable\": " << (described.Nullable ? "true" : "false") << ", ";
 				if (described.Type == PropertyType::Enum) {
 					// Only on an enum property, so the shape of every other row
 					// is unchanged and the diff of this file reads as what
@@ -769,6 +789,22 @@ end
 declare extern type RemoteEventSignal with
 	function Connect(self, handler: (payload: string, sender: Player?) -> ()): RBXScriptConnection
 	function Once(self, handler: (payload: string, sender: Player?) -> ()): RBXScriptConnection
+end
+
+-- `ChangeHistoryService`'s events, answered in Studio plugins only.
+declare extern type HistoryWaypointSignal with
+	function Connect(self, handler: (waypoint: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (waypoint: string) -> ()): RBXScriptConnection
+end
+
+declare extern type RecordingStartedSignal with
+	function Connect(self, handler: (name: string, displayName: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (name: string, displayName: string) -> ()): RBXScriptConnection
+end
+
+declare extern type RecordingFinishedSignal with
+	function Connect(self, handler: (name: string, displayName: string, identifier: string, operation: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (name: string, displayName: string, identifier: string, operation: string) -> ()): RBXScriptConnection
 end
 
 -- --- input ------------------------------------------------------------------
@@ -1350,20 +1386,73 @@ declare Scope: {
 	new: () -> Scope,
 }
 
--- A plain table rather than a userdata: it is a value over a number and
--- nothing more.
-type DateTime = {
-	UnixTimestamp: number,
-	UnixTimestampMillis: number,
+-- A moment in UTC, held to the millisecond, with Roblox's members. Years
+-- 1400 through 9999. `==`, `<` and `<=` compare two of them.
+--
+-- **Every date here replays.** `now` is the world's anchored real time plus its
+-- simulated time, never a fresh read of the machine's clock, so two runs from
+-- one snapshot see the same dates. Formats are en-us whatever locale is named.
+declare extern type DateTime with
+	UnixTimestamp: number
+	UnixTimestampMillis: number
+	function ToUniversalTime(self): DateTimeParts
+	function ToLocalTime(self): DateTimeParts
+	function ToIsoDate(self): string
+	function FormatUniversalTime(self, format: string, locale: string): string
+	function FormatLocalTime(self, format: string, locale: string): string
+end
+
+type DateTimeParts = {
+	Year: number,
+	Month: number,
+	Day: number,
+	Hour: number,
+	Minute: number,
+	Second: number,
+	Millisecond: number,
 }
 
 declare DateTime: {
-	-- **Always raises**, hence `never`, and the refusal is the design: a world's
-	-- clock is simulated, and a script branching on wall time produces a run
-	-- that does not replay. The two below are what to use instead.
-	now: () -> never,
+	now: () -> DateTime,
+	-- This engine's sugar for `now`, callable with `.` or `:`.
+	GetUTCNow: (self: any?) -> DateTime,
+	-- This world's simulated seconds as a date in 1970.
 	fromSimulated: () -> DateTime,
 	fromUnixTimestamp: (seconds: number) -> DateTime,
+	fromUnixTimestampMillis: (milliseconds: number) -> DateTime,
+	fromUniversalTime: (
+		year: number?, month: number?, day: number?, hour: number?, minute: number?,
+		second: number?, millisecond: number?
+	) -> DateTime,
+	fromLocalTime: (
+		year: number?, month: number?, day: number?, hour: number?, minute: number?,
+		second: number?, millisecond: number?
+	) -> DateTime,
+	-- `nil` on text that is not an ISO 8601 date.
+	fromIsoDate: (iso: string) -> DateTime?,
+}
+
+-- Bulk, deterministic kernels over packed little-endian vertex streams: f32
+-- values, u32 indices, u16 skin indices. Each returns false and writes nothing
+-- when a stream is too short for its count or an index is out of range.
+-- `script/MeshKernels.hpp` gives every layout.
+declare MeshKernels: {
+	-- out[i] += a * x[i] for count f32 values.
+	Axpy: (out: buffer, a: number, x: buffer, count: number) -> boolean,
+	-- out[v * stride + k] += weights[v] * x[v * stride + k].
+	WeightedAxpy: (out: buffer, weights: buffer, x: buffer, count: number, stride: number) -> boolean,
+	-- Linear blend skinning: 3x4 row-major matrices, 4 u16 indices and 4 f32
+	-- weights per vertex.
+	Transform: (out: buffer, input: buffer, matrices: buffer, indices: buffer, weights: buffer, count: number) -> boolean,
+	-- Area-weighted normals over u32 triangles; weld names each vertex's
+	-- canonical vertex so seam duplicates share a normal.
+	Normals: (out: buffer, positions: buffer, triangles: buffer, weld: buffer?, count: number) -> boolean,
+	-- Masked Laplacian smoothing over CSR adjacency (u32 offsets, u32 neighbours).
+	Laplacian: (out: buffer, positions: buffer, adjacency: { buffer } | { offsets: buffer, neighbours: buffer }, mask: buffer?, iterations: number, amount: number) -> boolean,
+	-- out[i] = input[indices[i]], each element width 4-byte words.
+	Gather: (out: buffer, input: buffer, indices: buffer, width: number) -> boolean,
+	-- out[indices[i]] = input[i]; a later entry wins a shared slot.
+	Scatter: (out: buffer, input: buffer, indices: buffer, width: number) -> boolean,
 }
 
 )LUAU";
@@ -1434,6 +1523,14 @@ declare extern type TeleportService with
 	-- A correlated authority result, delivered at the next client script beat.
 	TeleportResult: TeleportResultSignal
 
+	-- A player was handed to the server holding the destination. The player
+	-- stays until its client disconnects, when `PlayerRemoving` fires.
+	Teleported: TeleportedSignal
+
+	-- A teleport to another server did not happen: the destination refused or
+	-- never answered. The player is still here.
+	TeleportInitFailed: TeleportInitFailedSignal
+
 	-- The authority request a client made. The server chooses whether it was
 	-- handled, and only `Processed` makes the player leave this world.
 	TeleportRequested: ((request: {
@@ -1445,9 +1542,10 @@ declare extern type TeleportService with
 		Message: string?,
 	})?
 
-	-- Sends a player to another world in this universe, with an optional
-	-- payload. The player is removed from *this* world by the call: nothing
-	-- crosses but a name and the data, and the destination rebuilds them.
+	-- Sends a player to another world, with an optional payload. Nothing
+	-- crosses but a name and the data, and the destination rebuilds them. In
+	-- this process the player is removed by the call; a place on another
+	-- server keeps the player here until its client has moved and left.
 	function Teleport(self, placeName: string, player: Instance, data: any?): ()
 
 	-- What arrived with this client's player, or nil. Nil on a server, where
@@ -1467,6 +1565,16 @@ declare extern type TeleportResultSignal with
 	function Once(
 		self, handler: (id: number, decision: Enum_TeleportRequestDecision, message: string) -> ()
 	): RBXScriptConnection
+end
+
+declare extern type TeleportedSignal with
+	function Connect(self, handler: (player: Instance, place: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (player: Instance, place: string) -> ()): RBXScriptConnection
+end
+
+declare extern type TeleportInitFailedSignal with
+	function Connect(self, handler: (player: Instance, place: string, message: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (player: Instance, place: string, message: string) -> ()): RBXScriptConnection
 end
 
 -- One channel's arrivals. `OpenChannel` hands one back per channel, so two
@@ -1578,10 +1686,106 @@ declare extern type ContentService with
 	-- The same number `MeshPart.TrianglesCount` gives, asked about a mesh
 	-- rather than a part - so a layout can be sized before anything is built.
 	function GetTriangleCount(self, mesh: string): number
+
+	-- The lens shaders the engine ships, which `ShaderLens.Shader` may name
+	-- without a `LensShader` instance.
+	function GetBuiltInLensShaders(self): { string }
+
+	-- A received mesh's geometry and skeleton, or nil before it arrives and
+	-- on a headless server. `Vertices` is consecutive blocks that `Layout`
+	-- describes, so it feeds `EditableMesh:SetGeometryFromBuffer` directly.
+	-- Joint slots and `Parent` count from zero; a root's parent is -1.
+	function ReadMesh(self, mesh: string): MeshReadout?
 end
 
--- Runs a rectangular batch of values compatible with `math.noise` without
--- holding the VM thread. The result is flat and row-major.
+-- Where each field of a packed vertex buffer sits. A number is a byte offset
+-- using `Stride`; a record gives its own. f32 fields, u16 joints, u16 or u32
+-- indices.
+export type EditableMeshBufferField = number | { Offset: number, Stride: number? }
+export type EditableMeshBufferLayout = {
+	VertexCount: number,
+	IndexFormat: ("u16" | "u32")?,
+	Stride: number?,
+	Position: EditableMeshBufferField,
+	Normal: EditableMeshBufferField?,
+	UV: EditableMeshBufferField?,
+	Color: EditableMeshBufferField?,
+	Alpha: EditableMeshBufferField?,
+	Joints: EditableMeshBufferField?,
+	Weights: EditableMeshBufferField?,
+	Attribute0: EditableMeshBufferField?,
+	Attribute1: EditableMeshBufferField?,
+	Attribute2: EditableMeshBufferField?,
+	Attribute3: EditableMeshBufferField?,
+}
+export type MeshReadout = {
+	VertexCount: number,
+	IndexCount: number,
+	JointCount: number,
+	Layout: EditableMeshBufferLayout,
+	Vertices: buffer,
+	Indices: buffer,
+	Submeshes: { { FirstIndex: number, IndexCount: number } },
+	Skeleton: { { Name: string, Parent: number, Rest: CFrame, InverseBind: CFrame } },
+}
+
+export type ComputeElement = "u32" | "f32" | "f32x4"
+export type ComputeAccess = "Read" | "Write" | "ReadWrite"
+-- Opaque decimal ticket. Keep its string form; it can exceed exact numeric range.
+export type ComputeTicket = string
+export type ComputeBuffer = {
+	Name: string,
+	Type: ComputeElement,
+	Capacity: number,
+	Count: number?,
+	CountBuffer: string?,
+	Access: ComputeAccess?,
+	External: boolean?,
+}
+export type ComputePort = {
+	Name: string,
+	Type: ComputeElement,
+	Access: ComputeAccess?,
+	Set: number,
+	Binding: number,
+	MinimumBytes: number?,
+}
+export type ComputeKernel = {
+	Name: string,
+	Version: number?,
+	-- Exactly three local workgroup dimensions.
+	Local: { number },
+	Ports: { ComputePort },
+	-- Exactly one of Source or BuiltIn must be supplied.
+	Source: string?,
+	BuiltIn: ("compute-classify.comp" | "compute-scan.comp" | "compute-add-offsets.comp" | "compute-scatter.comp")?,
+}
+export type ComputeBinding = { Port: string, Buffer: string }
+export type ComputePass = {
+	Name: string,
+	Kernel: string,
+	DispatchBuffer: string,
+	Bindings: { ComputeBinding },
+}
+export type ComputePlan = {
+	Buffers: { ComputeBuffer },
+	Kernels: { ComputeKernel },
+	Passes: { ComputePass },
+	ErrorBuffers: { string }?,
+}
+export type ComputeInput = { Name: string, Type: ComputeElement, Count: number }
+export type ComputeOutputRequest = { Name: string, MaximumElements: number }
+export type ComputeRequest = { Inputs: { ComputeInput }, Outputs: { ComputeOutputRequest } }
+export type ComputeOutput = { Name: string, Type: ComputeElement, Count: number, Bytes: number }
+export type ComputePoll = {
+	Status: "pending" | "complete" | "failed" | "cancelled",
+	Code: string,
+	Detail: string,
+	Outputs: { ComputeOutput },
+}
+)LUAU"
+		R"LUAU(
+-- CPU noise batches and owner-bound asynchronous GPU buffer graphs.
 declare extern type ComputeService with
 	function NoiseGridAsync(
 		self,
@@ -1593,6 +1797,221 @@ declare extern type ComputeService with
 		context: "Serial" | "Threaded" | "Processed"?,
 		originY: number?
 	): { number }
+	function StockGraph(self, name: "StableCompactU32", capacity: number): ComputePlan
+	function DefineGraph(self, name: string, plan: ComputePlan): ComputeTicket
+	-- Copied buffers follow Inputs order and contain exactly Count * element stride bytes.
+	function SubmitGraph(self, name: string, request: ComputeRequest, ...: buffer): ComputeTicket
+	function PollGraph(self, ticket: ComputeTicket): ComputePoll
+	-- A read copies at most 65536 bytes from a completed output.
+	function ReadGraphResult(self, ticket: ComputeTicket, name: string, offset: number, maximumBytes: number): buffer
+	function CancelGraph(self, ticket: ComputeTicket): boolean
+	function ReleaseGraph(self, ticket: ComputeTicket): boolean
+end
+
+export type NpcCadenceDomain = "perception" | "behaviour"
+export type NpcCadenceReason = "current" | "first_update" | "scheduled" | "maximum_staleness"
+	| "revision_changed" | "critical" | "demotion_hold" | "invalid_policy" | "clock_reset"
+export type NpcCadenceAdmission = { due: boolean, reason: NpcCadenceReason, token: number }
+export type NpcPerception = { visible: boolean, target_position: Vector3 }
+
+-- Node graphs a script builds, runs and draws. The service works on handles;
+-- the NodeGraph global wraps them in objects. See NodeGraphService.hpp.
+export type NodeGraphHandle = number
+export type NodeGraphPort = { Name: string, Type: string?, Optional: boolean?, MaximumLinks: number?, Default: any?,
+	Generic: string?, Constraints: { string }? }
+export type NodeGraphParam = { Name: string, Type: string?, Default: any?, Label: string?, Widget: string?,
+	Minimum: number?, Maximum: number? }
+export type NodeGraphNodeSpec = { Id: string, Version: number?, Category: string?, Label: string?,
+	Inputs: { NodeGraphPort }?, Outputs: { NodeGraphPort }?, Params: { NodeGraphParam }?, Pure: boolean?,
+	Bypass: { { Input: string, Output: string } }?, Evaluate: ((ctx: { Node: string }, inputs: { [string]: any }) -> { [string]: any }?)? }
+export type NodeGraphNodeReport = { Status: string, Note: string, Milliseconds: number, Bytes: number }
+export type NodeGraphReport = { RunNumber: number, Ran: number, Cached: number, Skipped: number, Waiting: number,
+	Failed: number, Bypassed: number, Budget: number, Milliseconds: number, Complete: boolean, PeakBytes: number,
+	RetainedBytes: number, Nodes: { [string]: NodeGraphNodeReport } }
+export type NodeGraphHookInfo = { Node: string?, Def: string?, Wave: number?, RunNumber: number, Status: string?,
+	Milliseconds: number? }
+export type NodeGraphConnection = { Connected: boolean, Disconnect: (self: NodeGraphConnection) -> () }
+export type NodeGraphSignal = { Connect: (self: NodeGraphSignal, handler: (info: NodeGraphHookInfo) -> ()) -> NodeGraphConnection }
+export type NodeGraphRegistry = {
+	DefineType: (self: NodeGraphRegistry, id: string, spec: { Label: string?, Wire: Color3? }?) -> (),
+	DefineNode: (self: NodeGraphRegistry, spec: NodeGraphNodeSpec) -> (),
+	Destroy: (self: NodeGraphRegistry) -> (),
+}
+export type NodeGraphGraph = {
+	Registry: NodeGraphRegistry,
+	AddNode: (self: NodeGraphGraph, def: string, params: { [string]: any }?, position: Vector2?, id: string?) -> string,
+	RemoveNode: (self: NodeGraphGraph, node: string) -> boolean,
+	Link: (self: NodeGraphGraph, from: string, fromPort: string, to: string, toPort: string) -> (),
+	Unlink: (self: NodeGraphGraph, from: string, fromPort: string, to: string, toPort: string) -> boolean,
+	SetParam: (self: NodeGraphGraph, node: string, name: string, value: any) -> (),
+	MoveNode: (self: NodeGraphGraph, node: string, position: Vector2) -> (),
+	SetBypass: (self: NodeGraphGraph, node: string, bypassed: boolean) -> (),
+	SetCollapsed: (self: NodeGraphGraph, node: string, collapsed: boolean) -> (),
+	Save: (self: NodeGraphGraph) -> string,
+	Load: (self: NodeGraphGraph, text: string) -> (),
+	PublishTo: (self: NodeGraphGraph, instance: Instance) -> (),
+	Commit: (self: NodeGraphGraph) -> (),
+	GetNodes: (self: NodeGraphGraph) -> { { Id: string, Def: string, X: number, Y: number, Bypassed: boolean, Collapsed: boolean, Params: { [string]: any } } },
+	GetLinks: (self: NodeGraphGraph) -> { { From: string, FromPort: string, To: string, ToPort: string } },
+	Validate: (self: NodeGraphGraph, domain: string?) -> { { Code: string, Message: string, Node: string, Port: string } },
+	Destroy: (self: NodeGraphGraph) -> (),
+}
+export type NodeGraphRunner = {
+	Graph: NodeGraphGraph,
+	Domain: string,
+	PreRun: NodeGraphSignal, PostRun: NodeGraphSignal, PreNode: NodeGraphSignal, PostNode: NodeGraphSignal,
+	PreCompute: NodeGraphSignal, PostCompute: NodeGraphSignal,
+	Run: (self: NodeGraphRunner, inputs: { [string]: { [string]: any } }?) -> NodeGraphReport,
+	RunAsync: (self: NodeGraphRunner, inputs: { [string]: { [string]: any } }?) -> NodeGraphReport,
+	Output: (self: NodeGraphRunner, node: string, port: string) -> any,
+	Destroy: (self: NodeGraphRunner) -> (),
+}
+export type NodeGraphDrawCommand = { Kind: string, Ax: number, Ay: number, Bx: number, By: number, Cx: number,
+	Cy: number, Dx: number, Dy: number, Fill: Color3, FillAlpha: number, Stroke: Color3, StrokeAlpha: number,
+	Thickness: number, Radius: number, TextSize: number, Text: string }
+export type NodeGraphView = {
+	Graph: NodeGraphGraph,
+	Parent: Instance?,
+	Paint: ((commands: { NodeGraphDrawCommand }, graph: NodeGraphGraph) -> ())?,
+	Size: Vector2?,
+	SetTheme: (self: NodeGraphView, options: { [string]: any }) -> (),
+	GetDrawCommands: (self: NodeGraphView, size: Vector2?) -> { NodeGraphDrawCommand },
+	Refresh: (self: NodeGraphView) -> (),
+	Destroy: (self: NodeGraphView) -> (),
+}
+declare NodeGraph: {
+	Registry: { new: () -> NodeGraphRegistry },
+	Graph: {
+		new: (registry: NodeGraphRegistry) -> NodeGraphGraph,
+		load: (registry: NodeGraphRegistry, text: string) -> NodeGraphGraph,
+		subscribe: (registry: NodeGraphRegistry, instance: Instance) -> NodeGraphGraph,
+		fromImageGraph: (instance: ImageGraph) -> NodeGraphGraph,
+		fromProcedural: () -> NodeGraphGraph,
+		hostNames: () -> { string },
+		fromHost: (name: string) -> NodeGraphGraph,
+	},
+	Runner: { new: (graph: NodeGraphGraph, domain: string?) -> NodeGraphRunner },
+	View: { new: (graph: NodeGraphGraph, options: { [string]: any }?) -> NodeGraphView },
+	Themes: { string },
+	Domains: { string },
+}
+
+declare extern type NodeGraphService with
+	function CreateRegistry(self): NodeGraphHandle
+	function DefineType(self, registry: NodeGraphHandle, id: string, spec: any?): ()
+	function DefineNode(self, registry: NodeGraphHandle, spec: any, evaluate: any?): ()
+	function CreateGraph(self, registry: NodeGraphHandle): NodeGraphHandle
+	function AddNode(self, graph: NodeGraphHandle, def: string, params: any?, x: number?, y: number?, id: string?): string
+	function RemoveNode(self, graph: NodeGraphHandle, node: string): boolean
+	function Link(self, graph: NodeGraphHandle, from: string, fromPort: string, to: string, toPort: string): ()
+	function Unlink(self, graph: NodeGraphHandle, from: string, fromPort: string, to: string, toPort: string): boolean
+	function SetParam(self, graph: NodeGraphHandle, node: string, name: string, value: any): ()
+	function MoveNode(self, graph: NodeGraphHandle, node: string, x: number, y: number): ()
+	function SetBypass(self, graph: NodeGraphHandle, node: string, bypassed: boolean?): ()
+	function SetCollapsed(self, graph: NodeGraphHandle, node: string, collapsed: boolean?): ()
+	function Save(self, graph: NodeGraphHandle): string
+	function Load(self, graph: NodeGraphHandle, text: string): ()
+	function OpenImageGraph(self, document: string): { Graph: NodeGraphHandle, Registry: NodeGraphHandle }
+	function WriteImageGraph(self, graph: NodeGraphHandle): string
+	function OpenProcedural(self): { Graph: NodeGraphHandle, Registry: NodeGraphHandle }
+	function HostGraphNames(self): { string }
+	function OpenHostGraph(self, name: string): { Graph: NodeGraphHandle, Registry: NodeGraphHandle }
+	function GetNodes(self, graph: NodeGraphHandle): any
+	function GetLinks(self, graph: NodeGraphHandle): any
+	function Validate(self, graph: NodeGraphHandle, domain: string?): any
+	function CreateRunner(self, graph: NodeGraphHandle, domain: string?): NodeGraphHandle
+	function SetHook(self, runner: NodeGraphHandle, name: string, hook: any?): ()
+	function Run(self, runner: NodeGraphHandle, inputs: any?): NodeGraphReport
+	function Output(self, runner: NodeGraphHandle, node: string, port: string): any
+	function CreateView(self, graph: NodeGraphHandle, options: any?): NodeGraphHandle
+	function SetViewTheme(self, view: NodeGraphHandle, options: any): ()
+	function SetViewRun(self, view: NodeGraphHandle, runner: NodeGraphHandle): ()
+	function GetDrawCommands(self, view: NodeGraphHandle, width: number, height: number): { NodeGraphDrawCommand }
+	function RenderView(self, view: NodeGraphHandle, canvas: Instance): ()
+	function SyncView(self, view: NodeGraphHandle): ()
+	function ResetView(self, view: NodeGraphHandle): ()
+	function Destroy(self, handle: NodeGraphHandle): ()
+	function ObjectCount(self): number
+	function ThemeNames(self): { string }
+	function Domains(self): { string }
+end
+
+-- Admission and publication for authored NPC work and optional presentation tiers.
+-- Omitted presentation pairs preserve existing policy or keep new subjects full fidelity.
+declare extern type UpdateCadenceService with
+	function Configure(self, actor: Instance, identity: string, perceptionIntervalTicks: number,
+		perceptionMaximumStalenessTicks: number, behaviourIntervalTicks: number,
+		behaviourMaximumStalenessTicks: number, demotionDelayTicks: number,
+		visualPoseIntervalTicks: number?, visualPoseMaximumStalenessTicks: number?,
+		cosmeticEffectsIntervalTicks: number?, cosmeticEffectsMaximumStalenessTicks: number?): boolean
+	function SetCombat(self, actor: Instance, active: boolean): boolean
+	function BeginUpdate(self, actor: Instance, domain: NpcCadenceDomain, sourceRevision: number): NpcCadenceAdmission
+	function CommitPerception(self, actor: Instance, token: number, sourceRevision: number,
+		visible: boolean, targetPosition: Vector3, completed: boolean): boolean
+	function CommitBehaviour(self, actor: Instance, token: number, sourceRevision: number,
+		moveDirection: Vector3, completed: boolean): boolean
+	function Perception(self, actor: Instance): NpcPerception?
+	function Behaviour(self, actor: Instance): Vector3?
+	function CombatReady(self, actor: Instance, sourceRevision: number): boolean
+end
+
+export type ProceduralTicket = string
+export type ProceduralRegion = { X: number, Z: number, Cells: number }
+export type ProceduralSourceKey = { Kind: "Village" | "Entrance", Name: string }
+export type ProceduralSource = {
+	Kind: "Village" | "Entrance",
+	Name: string,
+	X: number,
+	Z: number,
+	TargetVillage: string?,
+}
+export type ProceduralParameter = { Node: string, Name: string, Value: number }
+export type ForestVillageConfiguration = {
+	Name: string,
+	-- Unsigned 64-bit seed in decimal string form.
+	Seed: string,
+	Regions: { ProceduralRegion },
+	Sources: { ProceduralSource },
+	Parameters: { ProceduralParameter }?,
+}
+export type ProceduralSpline = { Name: string, EntranceName: string, ControlX: number, ControlZ: number }
+export type ProceduralOverride = { TargetId: string, Action: "Delete" } | {
+	TargetId: string,
+	Action: "Replace",
+	X: number,
+	Z: number,
+	RotationQuarterTurns: number,
+	Variant: number,
+	Material: number,
+	SourceName: string,
+}
+export type ProceduralProgress = {
+	Status: "Pending" | "Ready" | "Canceled" | "Failed" | "Published",
+	CandidateCells: number,
+	WorkUnits: number,
+	SpatialTests: number,
+	Placements: number,
+	Roads: number,
+	ArtifactDigest: string,
+	Diagnostic: string,
+}
+)LUAU"
+		R"LUAU(
+-- Copied CPU generation and signed baked-region references.
+declare extern type ProceduralService with
+	function ConfigureForestVillage(self, configuration: ForestVillageConfiguration): boolean
+	function SetSource(self, source: ProceduralSource): boolean
+	function RemoveSource(self, source: ProceduralSourceKey): boolean
+	function SetSpline(self, spline: ProceduralSpline): boolean
+	function RemoveSpline(self, name: string): boolean
+	function SetOverride(self, override: ProceduralOverride): boolean
+	function RemoveOverride(self, targetId: string): boolean
+	function Generate(self, scope: ProceduralRegion, mesh: EditableMesh, part: MeshPart): ProceduralTicket
+	function UseBaked(self, scope: ProceduralRegion, mesh: EditableMesh, part: MeshPart, descriptionName: string): boolean
+	function Progress(self, ticket: ProceduralTicket): ProceduralProgress
+	function Cancel(self, ticket: ProceduralTicket): boolean
+	function Publish(self, tickets: { ProceduralTicket }): boolean
+	function Release(self, ticket: ProceduralTicket): boolean
 end
 
 -- A copied, non-parented capture request. CameraId is `current_view` or a
@@ -1726,7 +2145,7 @@ declare extern type HttpService with
 	--
 	-- **Deterministic**, and that is a decision rather than an oversight: a
 	-- value drawn from a clock or from system entropy makes a run that does not
-	-- replay, which is why this VM has no `os` either. Two runs of one world
+	-- replay, which is why `os` reads an anchored clock here. Two runs of one world
 	-- hand out the same sequence, so this is an identifier for things inside a
 	-- world and never a token, a secret, or a name a second machine has to
 	-- agree is distinct.
@@ -1845,6 +2264,30 @@ declare extern type RunService with
 	function IsReplica(self): boolean
 end
 
+-- Copied accepted weather values in the named physical units. Tick and Epoch are exact decimal
+-- uint64 text. Mutating this dictionary never changes the atmosphere.
+declare extern type WeatherSample with
+	Layer: string
+	Mode: string
+	Tick: string
+	Epoch: string
+	DefinitionRevision: number
+	CondensateKilogramsPerCubicMetre: number
+	VapourKilogramsPerKilogram: number
+	TemperatureCelsius: number
+	PressureHectopascals: number
+	WindMetresPerSecond: Vector3
+	IceFraction: number
+	LiquidMillimetresPerHour: number
+	SnowMillimetresPerHour: number
+	HailMillimetresPerHour: number
+	MeltingFraction: number
+	SpawnSeed: number
+	FogExtinctionPerMetre: number
+	ChargeSeparation: number
+	HailGrowth: number
+end
+
 -- The shared analytical tornado field. Configure and Preset require the
 -- authoritative server role; the remaining queries are read-only everywhere.
 declare extern type StormFieldSample with
@@ -1895,11 +2338,36 @@ declare DataStoreService: DataStoreService
 declare RunService: RunService
 declare Storm: StormService
 declare ComputeService: ComputeService
+declare UpdateCadenceService: UpdateCadenceService
+declare NodeGraphService: NodeGraphService
+declare ProceduralService: ProceduralService
+-- One collision group's properties, as `PhysicsService` hands them back. A
+-- record and not a live object: read it again to see a later change.
+export type CollisionGroup = {
+	Name: string,
+	-- Every group this one collides with, itself included when it does.
+	CollidesWith: { string },
+}
+
+-- Collision groups, read only. Registration and the collide matrix are set by
+-- C++ and Studio, because the registry is shared by every world.
+declare extern type PhysicsService with
+	-- How many groups are registered, at least one: `Default` always exists.
+	read CollisionGroupCount: number
+
+	-- The named group, or nil when nothing registered it.
+	function GetCollisionGroup(self, name: string): CollisionGroup?
+
+	-- Every group, in registration order, `Default` first.
+	function GetCollisionGroups(self): { CollisionGroup }
+end
+
 declare DataSceneService: DataSceneService
 declare ContentService: ContentService
 declare CollectionService: CollectionService
 declare HttpService: HttpService
 declare SoundService: SoundService
+declare PhysicsService: PhysicsService
 declare TweenService: TweenService
 declare Debris: Debris
 
@@ -1925,6 +2393,9 @@ declare extern type EngineWorld with
 	-- The field types are the engine's own spellings - `number`, `boolean`,
 	-- `string`, `float`, `int32`, `Vector3`, `CFrame`, `Color3`, `Instance` and
 	-- the rest - or `Enum.<set>` for a value that must be a registered member.
+	-- A `string` value holds at most 65536 bytes. Legal at any time, including
+	-- after startup; a declaration that disagrees with one already held raises
+	-- an error a `pcall` can read.
 	function DefineComponent(self, component: string, fields: { [string]: string }): boolean
 
 	function HasComponentType(self, component: string): boolean
@@ -1932,6 +2403,9 @@ declare extern type EngineWorld with
 	-- The field list a component was declared with, in a shape
 	-- `DefineComponent` accepts back.
 	function GetComponentSchema(self, component: string): { [string]: string }?
+	-- Replaces a component's tags. `replicated` shares it with clients, which
+	-- learn the definition from the server. A world save carries every script
+	-- component an instance holds, tagged or not.
 	function SetComponentTags(self, component: string, tags: { string }): boolean
 	function SetComponentFieldTags(self, component: string, field: string, tags: { string }): boolean
 	function ExposeComponentField(self, component: string, field: string, exposed: boolean): boolean
@@ -1954,12 +2428,128 @@ declare extern type EngineWorld with
 	function QueryFiltered(self, include: { string }, exclude: { string }): { Instance }
 
 	function Count(self, ...: string): number
+
+	-- Calls the last argument once per entity carrying every named component,
+	-- as `body(entity, value...)`, each value what `GetComponent` answers.
+	-- Engine components work too. Matches are gathered first, and an entity an
+	-- earlier call destroyed or stripped is skipped, so a body may write.
+	function ForEach(self, ...: any): ()
+
+	-- `ForEach` as a read-only pass. Every write (`SetComponent`, a property
+	-- assignment, `Instance.new`, a method not named like a read) raises inside
+	-- the body, and the visit order is not promised.
+	function ForEachParallel(self, ...: any): ()
 end
 
 declare World: EngineWorld
 
 -- The instance this chunk was loaded from, set on the thread after the sandbox.
 declare script: LuaSourceContainer
+
+-- A Studio plugin's own `Plugin` instance. Nil in every script that is not
+-- running as a plugin, which is the only place this name is defined.
+declare plugin: Plugin
+
+-- Studio's selection, offered to plugins by the editor's host surface. Each
+-- call takes and answers an array of instances.
+declare extern type SelectionService with
+	function Get(self): { Instance }
+	function Set(self, instances: { Instance }): ()
+	function Add(self, instances: { Instance }): ()
+	function Remove(self, instances: { Instance }): ()
+	SelectionChanged: GuiSignal
+end
+
+-- The universe's rendering profiles, read only, offered to plugins by the
+-- editor's host surface. A profile is named by the string a world's
+-- `RenderingProfile` setting holds.
+declare extern type RenderPipelineService with
+	-- Every profile name.
+	function GetProfiles(self): { string }
+	-- Where each moved node sits on the canvas. A node never moved is absent.
+	-- Nil for an unknown profile.
+	function GetNodePositions(self, profile: string): { [string]: { X: number, Y: number } }?
+	-- What wiring a `from` output into a `to` input drops, such as
+	-- `("RGBA16F", "RGBA8")`, or nil when nothing is lost.
+	function WhatIsLost(self, from: string, to: string): string?
+	-- Every node in document order. `Resource` is nil for an empty row. Nil
+	-- for an unknown profile.
+	function GetNodes(self, profile: string): { RenderPipelineNode }?
+	-- Every registered node kind, sorted by `Kind`.
+	function GetNodeKinds(self): { RenderPipelineNodeKind }
+
+	-- The edits. Each is one undoable step in Studio's history, groups into a
+	-- `ChangeHistoryService` recording like any other edit, and raises with
+	-- the reason when refused. Every world selecting the profile renders it.
+
+	-- Adds a node of a registered kind at `(x, y)` with every port unwired.
+	function AddNode(self, profile: string, name: string, kind: string, x: number?, y: number?): ()
+	function MoveNode(self, profile: string, name: string, x: number, y: number): ()
+	function SetNodeEnabled(self, profile: string, name: string, enabled: boolean): ()
+	-- Wires an output into an input of the same resource kind, and answers
+	-- the resource they now share. An unwired output gets a new resource
+	-- named `<node>.<port>`.
+	function ConnectPorts(self, profile: string, from: string, output: string, to: string, input: string): string
+	-- Leaves one port's row empty.
+	function DisconnectPort(self, profile: string, node: string, port: string): ()
+end
+
+-- One port binding of a pipeline node.
+export type RenderPipelineBinding = { Port: string, Resource: string? }
+
+-- One node of a rendering profile, as `RenderPipelineService:GetNodes` reads it.
+export type RenderPipelineNode = {
+	Name: string,
+	Kind: string,
+	Scope: string,
+	Enabled: boolean,
+	X: number,
+	Y: number,
+	-- Whether the node has been placed at all; an unplaced node sits at 0, 0.
+	Moved: boolean,
+	Reads: { RenderPipelineBinding },
+	Writes: { RenderPipelineBinding },
+	Parameters: { [string]: string },
+}
+
+-- One slot of a node kind.
+export type RenderPipelinePort = {
+	Name: string,
+	Kind: string,
+	Format: string,
+	Required: boolean,
+	Summary: string,
+}
+
+-- One registered node kind and its slots.
+export type RenderPipelineNodeKind = {
+	Kind: string,
+	Label: string,
+	Summary: string,
+	Category: string,
+	-- Produces something from nothing, so it needs no input.
+	Source: boolean,
+	-- May appear more than once in one profile.
+	Repeatable: boolean,
+	Inputs: { RenderPipelinePort },
+	Outputs: { RenderPipelinePort },
+}
+
+-- `DockWidgetPluginGuiInfo.new(...)`, a plain table here rather than a userdata.
+type DockWidgetPluginGuiInfo = {
+	InitialDockState: string?,
+	InitialEnabled: boolean?,
+	InitialEnabledShouldOverrideRestore: boolean?,
+	FloatingXSize: number?,
+	FloatingYSize: number?,
+	MinWidth: number?,
+	MinHeight: number?,
+}
+declare DockWidgetPluginGuiInfo: {
+	new: (initialDockState: Enum_InitialDockState | string?, initialEnabled: boolean?,
+		initialEnabledShouldOverrideRestore: boolean?, floatingXSize: number?, floatingYSize: number?,
+		minWidth: number?, minHeight: number?) -> DockWidgetPluginGuiInfo,
+}
 
 -- `require(moduleScript)`, and declaring it here is what makes it checkable.
 --
@@ -1975,7 +2565,12 @@ declare script: LuaSourceContainer
 -- it likes, and there is no static link from an instance to the file behind it.
 -- That is the cost of `require` taking an instance, and it is the same cost
 -- Roblox pays.
-declare require: (module: Instance) -> any
+--
+-- A string is a path relative to the calling script (`./a`, `../shared/b`,
+-- `@self/x`), in game scripts and plugins alike. `scriptcheck` and luau-lsp (`definitions-string-require.patch`)
+-- put the frontend's resolver back on this binding, so a string require is
+-- typed as the module it names.
+declare require: (module: Instance | string) -> any
 
 declare warn: (...any) -> ()
 declare wait: (seconds: number?) -> number
@@ -2138,7 +2733,105 @@ declare task: {
 					out << "read ";
 				}
 
-				out << property.Name.Text() << ": " << LuauType(property) << "\n";
+				out << property.Name.Text() << ": " << LuauType(property);
+				if (property.Nullable && property.Type == PropertyType::Reference) out << "?";
+				out << "\n";
+			}
+
+			// `Source` is the program text, answered by the bindings rather
+			// than a property descriptor, and PluginSecurity: a game script
+			// that touches it is refused at run time, as in Roblox.
+			if (name == "LuaSourceContainer") {
+				out << "\tSource: string\n";
+			}
+
+			// **Studio's plugin object model**, answered by the plugin host
+			// surface as `@Class` members (`script/Host.hpp`). Declared on the
+			// classes they belong to; outside a plugin none of these instances
+			// exists, so the declarations name nothing a game can reach.
+			if (name == "Plugin") {
+				out << "\tread GridSize: number\n";
+				out << "\tread CollisionEnabled: boolean\n";
+				out << "\tread IsDebuggable: boolean\n";
+				out << "\tDeactivation: GuiSignal\n";
+				out << "\tUnloading: GuiSignal\n";
+				out << "\tfunction CreateToolbar(self, name: string): PluginToolbar\n";
+				out << "\tfunction CreatePluginAction(self, actionId: string, text: string, statusTip: "
+					   "string, "
+					   "iconName: string?, allowBinding: boolean?): PluginAction\n";
+				out << "\tfunction CreateDockWidgetPluginGui(self, pluginGuiId: string, info: "
+					   "DockWidgetPluginGuiInfo): DockWidgetPluginGui\n";
+				out << "\tfunction CreateDockWidgetPluginGuiAsync(self, pluginGuiId: string, info: "
+					   "DockWidgetPluginGuiInfo): DockWidgetPluginGui\n";
+				out << "\tfunction GetMouse(self): PluginMouse\n";
+				out << "\tfunction GetSetting(self, key: string): any\n";
+				out << "\tfunction SetSetting(self, key: string, value: any): ()\n";
+				out << "\tfunction Activate(self, exclusiveMouse: boolean): ()\n";
+				out << "\tfunction Deactivate(self): ()\n";
+				out << "\tfunction IsActivated(self): boolean\n";
+				out << "\tfunction IsActivatedWithExclusiveMouse(self): boolean\n";
+				out << "\tfunction GetSelectedRibbonTool(self): string\n";
+				out << "\tfunction SelectRibbonTool(self, tool: Enum_RibbonTool | string): ()\n";
+				out << "\tfunction OpenScript(self, script: Instance, lineNumber: number?): ()\n";
+				out << "\tfunction CreatePluginMenu(self, id: string, title: string?, icon: string?): "
+					   "PluginMenu\n";
+				// The file calls wait for a native dialog and answer nil when
+				// it is cancelled.
+				out << "\tfunction SaveFile(self, name: string, data: string | buffer, filters: { { Name: "
+					   "string?, Pattern: string } }?): string?\n";
+				out << "\tfunction OpenFile(self, filters: { { Name: string?, Pattern: string } }?, asText: "
+					   "boolean?): { Name: string, Data: buffer | string }?\n";
+				out << "\tfunction SaveFolder(self, name: string, files: { [string]: string | buffer }): "
+					   "string?\n";
+				// Reads a data file the plugin shipped in its own folder.
+				out << "\tfunction ReadFile(self, path: string): buffer?\n";
+				out << "\tfunction SetClipboard(self, text: string): ()\n";
+				out << "\tfunction GetClipboard(self): string\n";
+			}
+			if (name == "PluginMenu") {
+				out << "\tTitle: string\n";
+				out << "\tIcon: string\n";
+				out << "\tfunction AddAction(self, action: PluginAction): ()\n";
+				out << "\tfunction AddNewAction(self, actionId: string, text: string, icon: string?): "
+					   "PluginAction\n";
+				out << "\tfunction AddMenu(self, menu: PluginMenu): ()\n";
+				out << "\tfunction AddSeparator(self): ()\n";
+				out << "\tfunction Clear(self): boolean\n";
+				out << "\tfunction ShowAsync(self): PluginAction?\n";
+			}
+			if (name == "PluginToolbar") {
+				out << "\tfunction CreateButton(self, buttonId: string, tooltip: string, iconName: string, "
+					   "text: string?): PluginToolbarButton\n";
+			}
+			if (name == "PluginToolbarButton") {
+				out << "\tEnabled: boolean\n";
+				out << "\tIcon: string\n";
+				out << "\tClickableWhenViewportHidden: boolean\n";
+				out << "\tClick: GuiSignal\n";
+				out << "\tfunction SetActive(self, active: boolean): ()\n";
+			}
+			if (name == "PluginAction") {
+				out << "\tread ActionId: string\n";
+				out << "\tread Text: string\n";
+				out << "\tread StatusTip: string\n";
+				out << "\tread AllowBinding: boolean\n";
+				out << "\tTriggered: GuiSignal\n";
+			}
+			if (name == "PluginMouse") {
+				out << "\tread X: number\n";
+				out << "\tread Y: number\n";
+				out << "\tread ViewSizeX: number\n";
+				out << "\tread ViewSizeY: number\n";
+				out << "\tread Hit: CFrame\n";
+				out << "\tread Origin: CFrame\n";
+				out << "\tread Target: Instance?\n";
+				out << "\tButton1Down: GuiSignal\n";
+				out << "\tButton1Up: GuiSignal\n";
+				out << "\tMove: GuiSignal\n";
+			}
+			if (name == "DockWidgetPluginGui") {
+				out << "\tTitle: string\n";
+				out << "\tfunction BindToClose(self, callback: (() -> ())?): ()\n";
 			}
 
 			// **The host members, which project onto no component and never
@@ -2324,6 +3017,12 @@ declare task: {
 				out << "\tfunction ApplyImpulse(self, impulse: Vector3): ()\n";
 				out << "\tfunction SetAppliedForce(self, force: Vector3): ()\n";
 				out << "\tfunction SetAppliedTorque(self, torque: Vector3): ()\n";
+				out << "\t-- WeatherCompute only. Missing, disabled or unavailable models return nil.\n";
+				out << "\tfunction Sample(self, positionMetres: Vector3, groundHeightMetres: number?): "
+					   "WeatherSample?\n";
+				out << "\tfunction SetSpawnSamples(self, samples: buffer): boolean\n";
+				out << "\tfunction SetLayer(self, index: number, colour: Color3, alpha: number, size: "
+					   "number, acceleration: Vector3): boolean\n";
 				out << "\tfunction Break(self): number\n";
 
 				// **The one door onto `LocalTransparency`, for the same reason
@@ -2367,7 +3066,29 @@ declare task: {
 				out << "\tfunction SetVertexColor(self, vertex: number, colour: Color3, alpha: number?): "
 					   "boolean\n";
 				out << "\tfunction SetGeometry(self, vertices: { { Position: Vector3, Normal: Vector3?, "
-					   "UV: Vector2?, Color: Color3?, Alpha: number? } }, indices: { number }): boolean\n";
+					   "UV: Vector2?, Color: Color3?, Alpha: number?, Joints: { number }?, Weights: { number "
+					   "}? "
+					   "} }, indices: { number }): boolean\n";
+				// Packed little-endian bytes, decoded in C++. `EditableMeshBufferLayout`
+				// names where each field sits; joints are palette slots from zero.
+				out << "\tfunction SetGeometryFromBuffer(self, layout: EditableMeshBufferLayout, vertices: "
+					   "buffer, indices: buffer): boolean\n";
+				out << "\tfunction SetVertexSkin(self, vertex: number, joints: { number }, weights: { number "
+					   "}): boolean\n";
+				out << "\tfunction GetVertexSkin(self, vertex: number): { Joints: { number }, Weights: { "
+					   "number } }?\n";
+				out << "\tfunction SetVertexAttribute(self, vertex: number, channel: number, values: { "
+					   "number "
+					   "}): boolean\n";
+				// Packed little-endian records: f32 x3 Position and Normal, x2 UV, x4
+				// Color (rgb then transparency) and attributes, u32 Weld.
+				out << "\tfunction SetVertexStreamFromBuffer(self, field: \"Position\" | \"Normal\" | "
+					   "\"UV\" | \"Color\" | \"Attribute0\" | \"Attribute1\" | \"Attribute2\" | "
+					   "\"Attribute3\" | \"Weld\", buffer: buffer, first: number?, count: number?): "
+					   "boolean\n";
+				out << "\tfunction RecalculateNormals(self, first: number?, count: number?): boolean\n";
+				// SkinnedMeshPart: numbers every Bone under the rig, parents first.
+				out << "\tfunction SetBones(self, bones: { Instance }): ()\n";
 				out << "\tfunction Clear(self): boolean\n";
 
 				// AnimationBuffer stores canonical AAN1 bytes. BakeAnimation accepts
@@ -2394,9 +3115,40 @@ declare task: {
 				out << "\t-- Buffers above the 64 MiB image ceiling raise before the image changes.\n";
 				out << "\tfunction ToBuffer(self): buffer\n";
 				out << "\tfunction FromBuffer(self, buffer: buffer): boolean\n";
+				out << "\t-- Bounded 1920x1080 imports; malformed data leaves the image unchanged.\n";
+				out << "\tfunction FromBase64(self, encoded: string, format: \"rgba8\" | \"png\" | "
+					   "\"jpeg\"): boolean\n";
+				out << "\tfunction FromEncodedBuffer(self, buffer: buffer, format: \"png\" | \"jpeg\"): "
+					   "boolean\n";
+				out << "\t-- Raw RGBA8 bytes in the current image space; empty string on export refusal.\n";
+				out << "\tfunction ToBase64(self): string\n";
 
 				out << "\tfunction GetAttribute(self, name: string): EngineAttribute?\n";
 				out << "\tfunction SetAttribute(self, name: string, value: EngineAttribute?): ()\n";
+				out << "\t-- ImageGraph overrides; nil restores the graph default.\n";
+				out << "\tfunction SetInput(self, name: string, value: (number | boolean | Color3 | "
+					   "string)?): ()\n";
+				out << "\tfunction GetInput(self, name: string): (number | boolean | Color3 | string)?\n";
+				out << "\tfunction GetImage(self, output: string?): string\n";
+				out << "\t-- ImageGraph JSON authored at runtime; validated like cooked content, nil "
+					   "clears.\n";
+				out << "\tfunction SetGraphDocument(self, document: string?): ()\n";
+				out << "\tfunction GetGraphDocument(self): string\n";
+				out << "\t-- CPU-evaluated texels of an ImageGraph output in its format, or an "
+					   "EditableImage's\n";
+				out << "\t-- RGBA8; nil when a graph source cannot resolve in this world.\n";
+				out << "\tfunction ReadImage(self, output: string?): buffer?\n";
+				out << "\t-- MeshPart UDIM set for one texture slot; nil or {} clears it.\n";
+				out << "\tfunction SetTileTextures(self, slot: string, tiles: { [number]: string }?): ()\n";
+				out << "\t-- A value the part's shader declares with #pragma parameter; nil restores its "
+					   "default.\n";
+				out << "\tfunction SetMaterialParameter(self, name: string, value: (number | Vector2 | "
+					   "Vector3 | "
+					   "Color3 | Rect)?): ()\n";
+				out << "\t-- A texture it declares with #pragma texture: one content id or a UDIM set.\n";
+				out << "\tfunction SetMaterialTexture(self, name: string, content: (string | { [number]: "
+					   "string "
+					   "})?): ()\n";
 				out << "\tfunction GetAttributes(self): { [string]: EngineAttribute }\n";
 				out << "\tfunction GetAttributeChangedSignal(self, name: string): "
 					   "PropertyChangedSignal\n";
@@ -2411,7 +3163,9 @@ declare task: {
 				// time, so there is no static type for one. What a definition
 				// file *can* pin is that the keys are field names and the call
 				// takes a table, which is what stops `SetComponent("Health", 5)`.
-				out << "\tfunction SetComponent(self, component: string, values: { [string]: any }): ()\n";
+				// The table is optional: a tag takes none, and an engine
+				// component is added at its defaults without one.
+				out << "\tfunction SetComponent(self, component: string, values: { [string]: any }?): ()\n";
 				out << "\tfunction GetComponent(self, component: string): { [string]: any }?\n";
 				out << "\tfunction HasComponent(self, component: string): boolean\n";
 				out << "\tfunction RemoveComponent(self, component: string): ()\n";
@@ -2556,6 +3310,26 @@ declare task: {
 				out << "\tOnServerEvent: RemoteEventSignal\n";
 			}
 
+			// Studio's undo history, answered by `mono.studio`'s plugin host
+			// (`PluginSurface.cpp`). A game script's instance has no such members.
+			if (name == "ChangeHistoryService") {
+				out << "\tfunction TryBeginRecording(self, name: string, displayName: string?): string?\n";
+				out << "\tfunction FinishRecording(self, identifier: string, operation: "
+					   "Enum_FinishRecordingOperation, finalOptions: { [string]: any }?): boolean\n";
+				out << "\tfunction IsRecordingInProgress(self, identifier: string?): boolean\n";
+				out << "\tfunction GetCanUndo(self): (boolean, string?)\n";
+				out << "\tfunction GetCanRedo(self): (boolean, string?)\n";
+				out << "\tfunction Undo(self): ()\n";
+				out << "\tfunction Redo(self): ()\n";
+				out << "\tfunction SetWaypoint(self, name: string): ()\n";
+				out << "\tfunction ResetWaypoints(self): ()\n";
+				out << "\tfunction SetEnabled(self, enabled: boolean): ()\n";
+				out << "\tOnUndo: HistoryWaypointSignal\n";
+				out << "\tOnRedo: HistoryWaypointSignal\n";
+				out << "\tOnRecordingStarted: RecordingStartedSignal\n";
+				out << "\tOnRecordingFinished: RecordingFinishedSignal\n";
+			}
+
 			// The member only the Workspace answers, for the reason
 			// `LuauInstances.cpp` keeps it in a table of its own: a `Raycast` on a
 			// `Folder` would be an answer that means nothing.
@@ -2598,6 +3372,8 @@ declare task: {
 					   "params: RaycastParams?): { Instance }\n";
 				out << "\tfunction SphereCast(self, from: Vector3, radius: number, motion: Vector3, "
 					   "params: RaycastParams?): { Instance }\n";
+				// The authority's Unix seconds, which a client reads from replication.
+				out << "\tfunction GetServerTimeNow(self): number\n";
 
 				// The portal cast has the same result shape as `Raycast`, and
 				// the two are written out separately because Luau has no way to
@@ -2661,12 +3437,18 @@ declare task: {
 		out << "\tTeleportService: TeleportService,\n";
 		out << "\tContentService: ContentService,\n";
 		out << "\tComputeService: ComputeService,\n";
+		out << "\tUpdateCadenceService: UpdateCadenceService,\n";
+		out << "\tNodeGraphService: NodeGraphService,\n";
+		out << "\tProceduralService: ProceduralService,\n";
 		out << "\tDataSceneService: DataSceneService,\n";
 		out << "\tCollectionService: CollectionService,\n";
 		out << "\tHttpService: HttpService,\n";
 		out << "\tCrossWorldService: CrossWorldService,\n";
 		out << "\tContextActionService: ContextActionServiceType,\n";
 		out << "\tSettingsService: SettingsServiceType,\n";
+		// Studio's selection, a plugin host service rather than an instance.
+		out << "\tSelection: SelectionService,\n";
+		out << "\tRenderPipelineService: RenderPipelineService,\n";
 
 		// **The two that carry a live property, and the TypeScript map has them
 		// too since v0.16.** They were this paragraph's exception for as long as
@@ -2680,6 +3462,7 @@ declare task: {
 		// property survives, since a bare global read is a `GETIMPORT` - a
 		// typecheck error.
 		out << "\tSoundService: SoundService,\n";
+		out << "\tPhysicsService: PhysicsService,\n";
 		out << "\tUserInputService: UserInputServiceType,\n";
 		out << "\tMemoryStoreService: MemoryStoreService,\n";
 		out << "\tDataStoreService: DataStoreService,\n";
@@ -2902,12 +3685,29 @@ declare interface RBXScriptConnection {
 
 declare interface HeartbeatSignal {
 	Connect(handler: (deltaTime: number) => void): RBXScriptConnection;
+	Once(handler: (deltaTime: number) => void): RBXScriptConnection;
 }
 
 declare interface ChangedSignal {
 	Connect(handler: (property: string) => void): RBXScriptConnection;
 	Once(handler: (property: string) => void): RBXScriptConnection;
 	Equals(other: ChangedSignal): boolean;
+}
+
+// `ChangeHistoryService`'s events, answered in Studio plugins only.
+declare interface HistoryWaypointSignal {
+	Connect(handler: (waypoint: string) => void): RBXScriptConnection;
+	Once(handler: (waypoint: string) => void): RBXScriptConnection;
+}
+
+declare interface RecordingStartedSignal {
+	Connect(handler: (name: string, displayName: string) => void): RBXScriptConnection;
+	Once(handler: (name: string, displayName: string) => void): RBXScriptConnection;
+}
+
+declare interface RecordingFinishedSignal {
+	Connect(handler: (name: string, displayName: string, identifier: string, operation: string) => void): RBXScriptConnection;
+	Once(handler: (name: string, displayName: string, identifier: string, operation: string) => void): RBXScriptConnection;
 }
 
 declare interface RemoteEventSignal {
@@ -3094,6 +3894,27 @@ declare interface SoundService {
 	// position with no facing, so they are absent from the enum rather than
 	// refused by this method.
 	SetListener(listenerType: Enum.ListenerType, listener?: Instance | null): void;
+}
+
+// One collision group's properties, as `PhysicsService` hands them back. A
+// record and not a live object: read it again to see a later change.
+declare interface CollisionGroup {
+	Name: string;
+	// Every group this one collides with, itself included when it does.
+	CollidesWith: string[];
+}
+
+// Collision groups, read only. Registration and the collide matrix are set by
+// C++ and Studio, because the registry is shared by every world.
+declare interface PhysicsService {
+	// How many groups are registered, at least one: `Default` always exists.
+	readonly CollisionGroupCount: number;
+
+	// The named group, or null when nothing registered it.
+	GetCollisionGroup(name: string): CollisionGroup | null;
+
+	// Every group, in registration order, `Default` first.
+	GetCollisionGroups(): CollisionGroup[];
 }
 
 declare type EngineAttribute =
@@ -3389,18 +4210,117 @@ declare const Scope: {
 	new: () => Scope;
 };
 
+// A moment in UTC, held to the millisecond, with Roblox's members. `valueOf`
+// is its milliseconds, so `<` and `>` compare two of them; `Equals` is `==`.
+// Every date here replays: `now` is the world's anchored real time plus its
+// simulated time. Formats are en-us whatever locale is named.
+declare interface DateTimeParts {
+	Year: number;
+	Month: number;
+	Day: number;
+	Hour: number;
+	Minute: number;
+	Second: number;
+	Millisecond: number;
+}
+
 declare interface DateTime {
 	readonly UnixTimestamp: number;
 	readonly UnixTimestampMillis: number;
+	ToUniversalTime(): DateTimeParts;
+	ToLocalTime(): DateTimeParts;
+	ToIsoDate(): string;
+	FormatUniversalTime(format: string, locale: string): string;
+	FormatLocalTime(format: string, locale: string): string;
+	Equals(other: DateTime): boolean;
+	valueOf(): number;
 }
 
 declare const DateTime: {
-	// **Always throws**, hence `never`, and the refusal is the design: a world's
-	// clock is simulated, and a script branching on wall time produces a run
-	// that does not replay. The two below are what to use instead.
-	now: () => never;
+	now: () => DateTime;
+	// This engine's sugar for `now`.
+	GetUTCNow: () => DateTime;
+	// This world's simulated seconds as a date in 1970.
 	fromSimulated: () => DateTime;
 	fromUnixTimestamp: (seconds: number) => DateTime;
+	fromUnixTimestampMillis: (milliseconds: number) => DateTime;
+	fromUniversalTime: (
+		year?: number, month?: number, day?: number, hour?: number, minute?: number,
+		second?: number, millisecond?: number
+	) => DateTime;
+	fromLocalTime: (
+		year?: number, month?: number, day?: number, hour?: number, minute?: number,
+		second?: number, millisecond?: number
+	) => DateTime;
+	// `undefined` on text that is not an ISO 8601 date.
+	fromIsoDate: (iso: string) => DateTime | undefined;
+};
+
+declare interface OsDateTable {
+	year: number;
+	month: number;
+	day: number;
+	hour?: number;
+	min?: number;
+	sec?: number;
+	wday?: number;
+	yday?: number;
+	isdst?: boolean;
+}
+
+// Luau's `os`, over the same anchored clock as `DateTime`. `clock` is a real
+// timer sampled once per tick, so every script in one tick reads one value.
+declare const os: {
+	clock: () => number;
+	time: (date?: OsDateTable) => number;
+	date: (format?: string, time?: number) => string | OsDateTable;
+	difftime: (later: number, earlier?: number) => number;
+};
+
+// A stream is an ArrayBuffer or a typed-array view over the bytes it covers.
+type MeshStream = ArrayBuffer | ArrayBufferView;
+
+// Bulk, deterministic kernels over packed little-endian vertex streams: f32
+// values, u32 indices, u16 skin indices. Each returns false and writes nothing
+// when a stream is too short for its count or an index is out of range.
+// `script/MeshKernels.hpp` gives every layout.
+declare const MeshKernels: {
+	// out[i] += a * x[i] for count f32 values.
+	readonly Axpy: (out: MeshStream, a: number, x: MeshStream, count: number) => boolean;
+	// out[v * stride + k] += weights[v] * x[v * stride + k].
+	readonly WeightedAxpy: (out: MeshStream, weights: MeshStream, x: MeshStream, count: number, stride: number) => boolean;
+	// Linear blend skinning: 3x4 row-major matrices, 4 u16 indices and 4 f32
+	// weights per vertex.
+	readonly Transform: (
+		out: MeshStream,
+		input: MeshStream,
+		matrices: MeshStream,
+		indices: MeshStream,
+		weights: MeshStream,
+		count: number,
+	) => boolean;
+	// Area-weighted normals over u32 triangles; weld names each vertex's
+	// canonical vertex so seam duplicates share a normal.
+	readonly Normals: (
+		out: MeshStream,
+		positions: MeshStream,
+		triangles: MeshStream,
+		weld: MeshStream | null | undefined,
+		count: number,
+	) => boolean;
+	// Masked Laplacian smoothing over CSR adjacency (u32 offsets, u32 neighbours).
+	readonly Laplacian: (
+		out: MeshStream,
+		positions: MeshStream,
+		adjacency: [MeshStream, MeshStream] | { offsets: MeshStream; neighbours: MeshStream },
+		mask: MeshStream | null | undefined,
+		iterations: number,
+		amount: number,
+	) => boolean;
+	// out[i] = input[indices[i]], each element width 4-byte words.
+	readonly Gather: (out: MeshStream, input: MeshStream, indices: MeshStream, width: number) => boolean;
+	// out[indices[i]] = input[i]; a later entry wins a shared slot.
+	readonly Scatter: (out: MeshStream, input: MeshStream, indices: MeshStream, width: number) => boolean;
 };
 
 )TS";
@@ -3432,6 +4352,12 @@ declare interface TeleportService {
 	/** A correlated authority result, delivered at the next client script beat. */
 	readonly TeleportResult: TeleportResultSignal;
 
+	/** A player was handed to the server holding the destination; it stays until its client leaves. */
+	readonly Teleported: TeleportedSignal;
+
+	/** A teleport to another server did not happen; the player is still here. */
+	readonly TeleportInitFailed: TeleportInitFailedSignal;
+
 	// The ProcessReceipt-style authority hook. Only `Processed` permits the
 	// server to move the assigned player; `Message` travels back to the client.
 	TeleportRequested: ((request: {
@@ -3455,6 +4381,16 @@ declare interface TeleportResultSignal {
 	Once(handler: (id: number, decision: Enum.TeleportRequestDecision, message: string) => void): RBXScriptConnection;
 }
 
+declare interface TeleportedSignal {
+	Connect(handler: (player: Instance, place: string) => void): RBXScriptConnection;
+	Once(handler: (player: Instance, place: string) => void): RBXScriptConnection;
+}
+
+declare interface TeleportInitFailedSignal {
+	Connect(handler: (player: Instance, place: string, message: string) => void): RBXScriptConnection;
+	Once(handler: (player: Instance, place: string, message: string) => void): RBXScriptConnection;
+}
+
 declare interface MemoryStoreService {
 	GetAsync(key: string): Promise<StoreReply>;
 	SetAsync(key: string, value: unknown): Promise<StoreReply>;
@@ -3468,8 +4404,36 @@ declare interface DataStoreService {
 	RemoveAsync(key: string): Promise<StoreReply>;
 }
 
+// Copied accepted weather values in the named physical units. Tick and Epoch are exact decimal
+// uint64 text. Mutating this dictionary never changes the atmosphere.
+declare interface WeatherSample {
+	Layer: string;
+	Mode: "Procedural" | "Stateful";
+	Tick: string;
+	Epoch: string;
+	DefinitionRevision: number;
+	CondensateKilogramsPerCubicMetre: number;
+	VapourKilogramsPerKilogram: number;
+	TemperatureCelsius: number;
+	PressureHectopascals: number;
+	WindMetresPerSecond: Vector3;
+	IceFraction: number;
+	LiquidMillimetresPerHour: number;
+	SnowMillimetresPerHour: number;
+	HailMillimetresPerHour: number;
+	MeltingFraction: number;
+	SpawnSeed: number;
+	FogExtinctionPerMetre: number;
+	ChargeSeparation: number;
+	HailGrowth: number;
+}
+
 declare interface RunService {
 	readonly Heartbeat: HeartbeatSignal;
+	IsServer(): boolean;
+	IsClient(): boolean;
+	IsStudio(): boolean;
+	IsReplica(): boolean;
 }
 
 // One channel's arrivals, handed back by `OpenChannel`. `(message,
@@ -3525,10 +4489,98 @@ declare interface ContentService {
 	GetFlipbook(texture: string): { Side: number; Frames: number; FrameRate: number } | null;
 
 	GetTriangleCount(mesh: string): number;
+
+	// The lens shaders the engine ships, which `ShaderLens.Shader` may name
+	// without a `LensShader` instance.
+	GetBuiltInLensShaders(): string[];
+
+	// A received mesh's geometry and skeleton, or null before it arrives and on
+	// a headless server. `Vertices` feeds `EditableMesh.SetGeometryFromBuffer`.
+	ReadMesh(mesh: string): MeshReadout | null;
 }
 
-// Runs a rectangular batch of values compatible with `math.noise` without
-// holding the VM thread. The result is flat and row-major.
+type EditableMeshBufferField = number | { Offset: number; Stride?: number };
+interface EditableMeshBufferLayout {
+	VertexCount: number;
+	IndexFormat?: "u16" | "u32";
+	Stride?: number;
+	Position: EditableMeshBufferField;
+	Normal?: EditableMeshBufferField;
+	UV?: EditableMeshBufferField;
+	Color?: EditableMeshBufferField;
+	Alpha?: EditableMeshBufferField;
+	Joints?: EditableMeshBufferField;
+	Weights?: EditableMeshBufferField;
+	Attribute0?: EditableMeshBufferField;
+	Attribute1?: EditableMeshBufferField;
+	Attribute2?: EditableMeshBufferField;
+	Attribute3?: EditableMeshBufferField;
+}
+interface MeshReadout {
+	VertexCount: number;
+	IndexCount: number;
+	JointCount: number;
+	Layout: EditableMeshBufferLayout;
+	Vertices: ArrayBuffer;
+	Indices: ArrayBuffer;
+	Submeshes: { FirstIndex: number; IndexCount: number }[];
+	Skeleton: { Name: string; Parent: number; Rest: CFrame; InverseBind: CFrame }[];
+}
+
+type ComputeElement = "u32" | "f32" | "f32x4";
+type ComputeAccess = "Read" | "Write" | "ReadWrite";
+// Opaque decimal ticket. Keep its string form; it can exceed exact numeric range.
+declare const computeTicketBrand: unique symbol;
+type ComputeTicket = string & { readonly [computeTicketBrand]: true };
+interface ComputeBuffer {
+	Name: string;
+	Type: ComputeElement;
+	Capacity: number;
+	Count?: number;
+	CountBuffer?: string;
+	Access?: ComputeAccess;
+	External?: boolean;
+}
+interface ComputePort {
+	Name: string;
+	Type: ComputeElement;
+	Access?: ComputeAccess;
+	Set: number;
+	Binding: number;
+	MinimumBytes?: number;
+}
+type ComputeBuiltIn = "compute-classify.comp" | "compute-scan.comp" | "compute-add-offsets.comp" | "compute-scatter.comp";
+type ComputeKernel = {
+	Name: string;
+	Version?: number;
+	Local: [number, number, number];
+	Ports: ComputePort[];
+} & ({ Source: string; BuiltIn?: never } | { Source?: never; BuiltIn: ComputeBuiltIn });
+interface ComputeBinding { Port: string; Buffer: string; }
+interface ComputePass {
+	Name: string;
+	Kernel: string;
+	DispatchBuffer: string;
+	Bindings: ComputeBinding[];
+}
+interface ComputePlan {
+	Buffers: ComputeBuffer[];
+	Kernels: ComputeKernel[];
+	Passes: ComputePass[];
+	ErrorBuffers?: string[];
+}
+interface ComputeInput { Name: string; Type: ComputeElement; Count: number; }
+interface ComputeOutputRequest { Name: string; MaximumElements: number; }
+interface ComputeRequest { Inputs: ComputeInput[]; Outputs: ComputeOutputRequest[]; }
+interface ComputeOutput { Name: string; Type: ComputeElement; Count: number; Bytes: number; }
+interface ComputePoll {
+	Status: "pending" | "complete" | "failed" | "cancelled";
+	Code: string;
+	Detail: string;
+	Outputs: ComputeOutput[];
+}
+
+// CPU noise batches and owner-bound asynchronous GPU buffer graphs.
 declare interface ComputeService {
 	NoiseGridAsync(
 		width: number,
@@ -3539,6 +4591,210 @@ declare interface ComputeService {
 		context?: "Serial" | "Threaded" | "Processed",
 		originY?: number
 	): Promise<number[]>;
+	StockGraph(name: "StableCompactU32", capacity: number): ComputePlan;
+	DefineGraph(name: string, plan: ComputePlan): ComputeTicket;
+	// Copied buffers follow Inputs order and contain exactly Count * element stride bytes.
+	SubmitGraph(name: string, request: ComputeRequest, ...inputs: ArrayBuffer[]): ComputeTicket;
+	PollGraph(ticket: ComputeTicket): ComputePoll;
+	// A read copies at most 65536 bytes from a completed output.
+	ReadGraphResult(ticket: ComputeTicket, name: string, offset: number, maximumBytes: number): ArrayBuffer;
+	CancelGraph(ticket: ComputeTicket): boolean;
+	ReleaseGraph(ticket: ComputeTicket): boolean;
+}
+
+type NpcCadenceDomain = "perception" | "behaviour";
+type NpcCadenceReason = "current" | "first_update" | "scheduled" | "maximum_staleness"
+	| "revision_changed" | "critical" | "demotion_hold" | "invalid_policy" | "clock_reset";
+interface NpcCadenceAdmission { due: boolean; reason: NpcCadenceReason; token: number; }
+interface NpcPerception { visible: boolean; target_position: Vector3; }
+)TS"
+		R"TS(
+// Node graphs a script builds, runs and draws. See NodeGraphService.hpp.
+type NodeGraphHandle = number;
+interface NodeGraphNodeReport { Status: string; Note: string; Milliseconds: number; Bytes: number; }
+interface NodeGraphReport { RunNumber: number; Ran: number; Cached: number; Skipped: number; Waiting: number;
+	Failed: number; Bypassed: number; Budget: number; Milliseconds: number; Complete: boolean; PeakBytes: number;
+	RetainedBytes: number; Nodes: Record<string, NodeGraphNodeReport>; }
+interface NodeGraphConnection { Connected: boolean; Disconnect(): void; }
+interface NodeGraphSignal { Connect(handler: (info: any) => void): NodeGraphConnection; }
+declare class NodeGraphRegistry {
+	constructor();
+	DefineType(id: string, spec?: { Label?: string; Wire?: Color3 }): void;
+	DefineNode(spec: { Id: string; Version?: number; Category?: string; Label?: string; Inputs?: any[]; Outputs?: any[];
+		Params?: any[]; Pure?: boolean; Bypass?: { Input: string; Output: string }[];
+		Evaluate?: (ctx: { Node: string }, inputs: Record<string, any>) => Record<string, any> | undefined }): void;
+	Destroy(): void;
+}
+declare class NodeGraphGraph {
+	constructor(registry: NodeGraphRegistry);
+	Registry: NodeGraphRegistry;
+	AddNode(def: string, params?: Record<string, any>, position?: { X: number; Y: number }, id?: string): string;
+	RemoveNode(node: string): boolean;
+	Link(from: string, fromPort: string, to: string, toPort: string): void;
+	Unlink(from: string, fromPort: string, to: string, toPort: string): boolean;
+	SetParam(node: string, name: string, value: any): void;
+	MoveNode(node: string, position: { X: number; Y: number }): void;
+	SetBypass(node: string, bypassed: boolean): void;
+	SetCollapsed(node: string, collapsed: boolean): void;
+	Save(): string;
+	Load(text: string): void;
+	PublishTo(instance: Instance): void;
+	Commit(): void;
+	static load(registry: NodeGraphRegistry, text: string): NodeGraphGraph;
+	static subscribe(registry: NodeGraphRegistry, instance: Instance): NodeGraphGraph;
+	static fromImageGraph(instance: ImageGraph): NodeGraphGraph;
+	static fromProcedural(): NodeGraphGraph;
+	static hostNames(): string[];
+	static fromHost(name: string): NodeGraphGraph;
+	GetNodes(): any[];
+	GetLinks(): any[];
+	Validate(domain?: string): any[];
+	Destroy(): void;
+}
+declare class NodeGraphRunner {
+	constructor(graph: NodeGraphGraph, domain?: string);
+	Graph: NodeGraphGraph;
+	Domain: string;
+	PreRun: NodeGraphSignal; PostRun: NodeGraphSignal; PreNode: NodeGraphSignal; PostNode: NodeGraphSignal;
+	PreCompute: NodeGraphSignal; PostCompute: NodeGraphSignal;
+	Run(inputs?: Record<string, Record<string, any>>): NodeGraphReport;
+	RunAsync(inputs?: Record<string, Record<string, any>>): Promise<NodeGraphReport>;
+	Output(node: string, port: string): any;
+	Destroy(): void;
+}
+declare class NodeGraphView {
+	constructor(graph: NodeGraphGraph, options?: Record<string, any>);
+	Graph: NodeGraphGraph;
+	Parent: Instance | undefined;
+	Paint: ((commands: any[], graph: NodeGraphGraph) => void) | undefined;
+	Size: { X: number; Y: number } | undefined;
+	SetTheme(options: Record<string, any>): void;
+	GetDrawCommands(size?: { X: number; Y: number }): any[];
+	Refresh(): void;
+	Destroy(): void;
+}
+declare const NodeGraph: {
+	Registry: typeof NodeGraphRegistry;
+	Graph: typeof NodeGraphGraph;
+	Runner: typeof NodeGraphRunner;
+	View: typeof NodeGraphView;
+	Themes: string[];
+	Domains: string[];
+};
+declare interface NodeGraphService {
+	CreateRegistry(): NodeGraphHandle;
+	DefineType(registry: NodeGraphHandle, id: string, spec?: any): void;
+	DefineNode(registry: NodeGraphHandle, spec: any, evaluate?: any): void;
+	CreateGraph(registry: NodeGraphHandle): NodeGraphHandle;
+	AddNode(graph: NodeGraphHandle, def: string, params?: any, x?: number, y?: number, id?: string): string;
+	RemoveNode(graph: NodeGraphHandle, node: string): boolean;
+	Link(graph: NodeGraphHandle, from: string, fromPort: string, to: string, toPort: string): void;
+	Unlink(graph: NodeGraphHandle, from: string, fromPort: string, to: string, toPort: string): boolean;
+	SetParam(graph: NodeGraphHandle, node: string, name: string, value: any): void;
+	MoveNode(graph: NodeGraphHandle, node: string, x: number, y: number): void;
+	SetBypass(graph: NodeGraphHandle, node: string, bypassed?: boolean): void;
+	SetCollapsed(graph: NodeGraphHandle, node: string, collapsed?: boolean): void;
+	Save(graph: NodeGraphHandle): string;
+	Load(graph: NodeGraphHandle, text: string): void;
+	OpenImageGraph(document: string): { Graph: NodeGraphHandle; Registry: NodeGraphHandle };
+	WriteImageGraph(graph: NodeGraphHandle): string;
+	OpenProcedural(): { Graph: NodeGraphHandle; Registry: NodeGraphHandle };
+	HostGraphNames(): string[];
+	OpenHostGraph(name: string): { Graph: NodeGraphHandle; Registry: NodeGraphHandle };
+	GetNodes(graph: NodeGraphHandle): any[];
+	GetLinks(graph: NodeGraphHandle): any[];
+	Validate(graph: NodeGraphHandle, domain?: string): any[];
+	CreateRunner(graph: NodeGraphHandle, domain?: string): NodeGraphHandle;
+	SetHook(runner: NodeGraphHandle, name: string, hook?: any): void;
+	Run(runner: NodeGraphHandle, inputs?: any): NodeGraphReport;
+	Output(runner: NodeGraphHandle, node: string, port: string): any;
+	CreateView(graph: NodeGraphHandle, options?: any): NodeGraphHandle;
+	SetViewTheme(view: NodeGraphHandle, options: any): void;
+	SetViewRun(view: NodeGraphHandle, runner: NodeGraphHandle): void;
+	GetDrawCommands(view: NodeGraphHandle, width: number, height: number): any[];
+	RenderView(view: NodeGraphHandle, canvas: Instance): void;
+	SyncView(view: NodeGraphHandle): void;
+	ResetView(view: NodeGraphHandle): void;
+	Destroy(handle: NodeGraphHandle): void;
+	ObjectCount(): number;
+	ThemeNames(): string[];
+	Domains(): string[];
+}
+
+// Admission and publication for authored NPC work and optional presentation tiers.
+// Omitted presentation pairs preserve existing policy or keep new subjects full fidelity.
+declare interface UpdateCadenceService {
+	Configure(actor: Instance, identity: string, perceptionIntervalTicks: number,
+		perceptionMaximumStalenessTicks: number, behaviourIntervalTicks: number,
+		behaviourMaximumStalenessTicks: number, demotionDelayTicks: number,
+		visualPoseIntervalTicks?: number, visualPoseMaximumStalenessTicks?: number,
+		cosmeticEffectsIntervalTicks?: number, cosmeticEffectsMaximumStalenessTicks?: number): boolean;
+	SetCombat(actor: Instance, active: boolean): boolean;
+	BeginUpdate(actor: Instance, domain: NpcCadenceDomain, sourceRevision: number): NpcCadenceAdmission;
+	CommitPerception(actor: Instance, token: number, sourceRevision: number,
+		visible: boolean, targetPosition: Vector3, completed: boolean): boolean;
+	CommitBehaviour(actor: Instance, token: number, sourceRevision: number,
+		moveDirection: Vector3, completed: boolean): boolean;
+	Perception(actor: Instance): NpcPerception | null;
+	Behaviour(actor: Instance): Vector3 | null;
+	CombatReady(actor: Instance, sourceRevision: number): boolean;
+}
+
+declare const proceduralTicketBrand: unique symbol;
+type ProceduralTicket = string & { readonly [proceduralTicketBrand]: true };
+interface ProceduralRegion { X: number; Z: number; Cells: number; }
+interface ProceduralSourceKey { Kind: "Village" | "Entrance"; Name: string; }
+interface ProceduralSource extends ProceduralSourceKey {
+	X: number;
+	Z: number;
+	TargetVillage?: string;
+}
+interface ProceduralParameter { Node: string; Name: string; Value: number; }
+interface ForestVillageConfiguration {
+	Name: string;
+	// Unsigned 64-bit seed in decimal string form.
+	Seed: string;
+	Regions: ProceduralRegion[];
+	Sources: ProceduralSource[];
+	Parameters?: ProceduralParameter[];
+}
+interface ProceduralSpline { Name: string; EntranceName: string; ControlX: number; ControlZ: number; }
+type ProceduralOverride = { TargetId: string; Action: "Delete" } | {
+	TargetId: string;
+	Action: "Replace";
+	X: number;
+	Z: number;
+	RotationQuarterTurns: number;
+	Variant: number;
+	Material: number;
+	SourceName: string;
+};
+interface ProceduralProgress {
+	Status: "Pending" | "Ready" | "Canceled" | "Failed" | "Published";
+	CandidateCells: number;
+	WorkUnits: number;
+	SpatialTests: number;
+	Placements: number;
+	Roads: number;
+	ArtifactDigest: string;
+	Diagnostic: string;
+}
+
+// Copied CPU generation and signed baked-region references.
+declare interface ProceduralService {
+	ConfigureForestVillage(configuration: ForestVillageConfiguration): boolean;
+	SetSource(source: ProceduralSource): boolean;
+	RemoveSource(source: ProceduralSourceKey): boolean;
+	SetSpline(spline: ProceduralSpline): boolean;
+	RemoveSpline(name: string): boolean;
+	SetOverride(override: ProceduralOverride): boolean;
+	RemoveOverride(targetId: string): boolean;
+	Generate(scope: ProceduralRegion, mesh: EditableMesh, part: MeshPart): ProceduralTicket;
+	UseBaked(scope: ProceduralRegion, mesh: EditableMesh, part: MeshPart, descriptionName: string): boolean;
+	Progress(ticket: ProceduralTicket): ProceduralProgress;
+	Cancel(ticket: ProceduralTicket): boolean;
+	Publish(tickets: ProceduralTicket[]): boolean;
+	Release(ticket: ProceduralTicket): boolean;
 }
 
 interface DataSceneOptions {
@@ -3779,6 +5035,9 @@ declare const MemoryStoreService: MemoryStoreService;
 declare const DataStoreService: DataStoreService;
 declare const RunService: RunService;
 declare const ComputeService: ComputeService;
+declare const UpdateCadenceService: UpdateCadenceService;
+declare const NodeGraphService: NodeGraphService;
+declare const ProceduralService: ProceduralService;
 declare const DataSceneService: DataSceneService;
 declare const TweenService: TweenService;
 declare const Debris: Debris;
@@ -3797,6 +5056,7 @@ declare const ContextActionService: ContextActionService;
 declare const SettingsService: SettingsService;
 declare const UserInputService: UserInputService;
 declare const SoundService: SoundService;
+declare const PhysicsService: PhysicsService;
 
 // The world this script runs on. `game` is the universe above it.
 declare const workspace: Workspace;
@@ -3806,7 +5066,9 @@ declare const workspace: Workspace;
 // world object is not an argument.
 interface EngineWorld {
 	// Declares a component, or agrees with one already declared with exactly
-	// these fields. Returns whether this call created it.
+	// these fields. Returns whether this call created it. A `string` value
+	// holds at most 65536 bytes. Legal at any time; a declaration that
+	// disagrees with one already held throws.
 	DefineComponent(component: string, fields: { [field: string]: string }): boolean;
 
 	HasComponentType(component: string): boolean;
@@ -3814,6 +5076,9 @@ interface EngineWorld {
 	// The field list a component was declared with, in a shape
 	// `DefineComponent` accepts back.
 	GetComponentSchema(component: string): { [field: string]: string } | null;
+	// Replaces a component's tags. `replicated` shares it with clients, which
+	// learn the definition from the server. A world save carries every script
+	// component an instance holds, tagged or not.
 	SetComponentTags(component: string, tags: string[]): boolean;
 	SetComponentFieldTags(component: string, field: string, tags: string[]): boolean;
 	ExposeComponentField(component: string, field: string, exposed: boolean): boolean;
@@ -3836,9 +5101,142 @@ interface EngineWorld {
 	QueryFiltered(include: string[], exclude: string[]): Instance[];
 
 	Count(...components: string[]): number;
+
+	// Calls the last argument once per entity carrying every named component,
+	// as `body(entity, value...)`, each value what `GetComponent` answers.
+	// Engine components work too. Matches are gathered first, and an entity an
+	// earlier call destroyed or stripped is skipped, so a body may write.
+	ForEach(
+		...args: [...components: string[], body: (entity: Instance, ...values: ({ [field: string]: any } | null)[]) => void]
+	): void;
+
+	// `ForEach` as a read-only pass. Every write (`SetComponent`, a property
+	// assignment, `Instance.new`, a method not named like a read) throws inside
+	// the body, and the visit order is not promised.
+	ForEachParallel(
+		...args: [...components: string[], body: (entity: Instance, ...values: ({ [field: string]: any } | null)[]) => void]
+	): void;
 }
 
 declare const World: EngineWorld;
+
+// A Studio plugin's own `Plugin` instance, matching the Luau half. The plugin
+// host installs it, with `Selection`, `ChangeHistoryService` and
+// `DockWidgetPluginGuiInfo` below, in a plugin VM and nowhere else.
+declare const plugin: Plugin;
+
+// Studio's selection. Each call takes and answers an array of instances.
+declare interface SelectionService {
+	Get(): Instance[];
+	Set(instances: Instance[]): void;
+	Add(instances: Instance[]): void;
+	Remove(instances: Instance[]): void;
+	readonly SelectionChanged: GuiSignal;
+}
+
+declare const Selection: SelectionService;
+
+// The universe's rendering profiles, read only. A profile is named by the
+// string a world's `RenderingProfile` setting holds.
+declare interface RenderPipelineService {
+	// Every profile name.
+	GetProfiles(): string[];
+	// Where each moved node sits on the canvas. A node never moved is absent.
+	// Null for an unknown profile.
+	GetNodePositions(profile: string): { [node: string]: { X: number; Y: number } } | null;
+	// What wiring a `from` output into a `to` input drops, such as
+	// `("RGBA16F", "RGBA8")`, or null when nothing is lost.
+	WhatIsLost(from: string, to: string): string | null;
+	// Every node in document order. Null for an unknown profile.
+	GetNodes(profile: string): RenderPipelineNode[] | null;
+	// Every registered node kind, sorted by `Kind`.
+	GetNodeKinds(): RenderPipelineNodeKind[];
+
+	// The edits. Each is one undoable step in Studio's history, groups into a
+	// `ChangeHistoryService` recording like any other edit, and throws with
+	// the reason when refused. Every world selecting the profile renders it.
+
+	// Adds a node of a registered kind at `(x, y)` with every port unwired.
+	AddNode(profile: string, name: string, kind: string, x?: number, y?: number): void;
+	MoveNode(profile: string, name: string, x: number, y: number): void;
+	SetNodeEnabled(profile: string, name: string, enabled: boolean): void;
+	// Wires an output into an input of the same resource kind, and returns
+	// the resource they now share. An unwired output gets a new resource named
+	// `<node>.<port>`.
+	ConnectPorts(profile: string, from: string, output: string, to: string, input: string): string;
+	// Leaves one port's row empty.
+	DisconnectPort(profile: string, node: string, port: string): void;
+}
+
+// One port binding of a pipeline node. `Resource` is absent for an empty row.
+declare interface RenderPipelineBinding {
+	Port: string;
+	Resource?: string;
+}
+
+// One node of a rendering profile, as `RenderPipelineService.GetNodes` reads it.
+declare interface RenderPipelineNode {
+	Name: string;
+	Kind: string;
+	Scope: string;
+	Enabled: boolean;
+	X: number;
+	Y: number;
+	// Whether the node has been placed at all; an unplaced node sits at 0, 0.
+	Moved: boolean;
+	Reads: RenderPipelineBinding[];
+	Writes: RenderPipelineBinding[];
+	Parameters: { [key: string]: string };
+}
+
+// One slot of a node kind.
+declare interface RenderPipelinePort {
+	Name: string;
+	Kind: string;
+	Format: string;
+	Required: boolean;
+	Summary: string;
+}
+
+// One registered node kind and its slots.
+declare interface RenderPipelineNodeKind {
+	Kind: string;
+	Label: string;
+	Summary: string;
+	Category: string;
+	// Produces something from nothing, so it needs no input.
+	Source: boolean;
+	// May appear more than once in one profile.
+	Repeatable: boolean;
+	Inputs: RenderPipelinePort[];
+	Outputs: RenderPipelinePort[];
+}
+
+declare const RenderPipelineService: RenderPipelineService;
+declare const ChangeHistoryService: ChangeHistoryService;
+
+// `DockWidgetPluginGuiInfo.new(...)`, a plain object rather than an instance.
+interface DockWidgetPluginGuiInfo {
+	InitialDockState?: string;
+	InitialEnabled?: boolean;
+	InitialEnabledShouldOverrideRestore?: boolean;
+	FloatingXSize?: number;
+	FloatingYSize?: number;
+	MinWidth?: number;
+	MinHeight?: number;
+}
+
+declare const DockWidgetPluginGuiInfo: {
+	new: (
+		initialDockState?: Enum.InitialDockState | string,
+		initialEnabled?: boolean,
+		initialEnabledShouldOverrideRestore?: boolean,
+		floatingXSize?: number,
+		floatingYSize?: number,
+		minWidth?: number,
+		minHeight?: number
+	) => DockWidgetPluginGuiInfo;
+};
 
 // An alias for `null`, because this is a Roblox-shaped API and a Roblox author
 // writes `part.Parent = nil`. A third empty value would be a footgun wearing a
@@ -3957,7 +5355,9 @@ declare const task: {
 				if (!property.Writable) {
 					out << "readonly ";
 				}
-				out << property.Name.Text() << ": " << TypeScriptType(property) << ";\n";
+				out << property.Name.Text() << ": " << TypeScriptType(property);
+				if (property.Nullable && property.Type == PropertyType::Reference) out << " | null";
+				out << ";\n";
 			}
 
 			// The host members, for the reason the Luau half states: they
@@ -4062,6 +5462,12 @@ declare const task: {
 				out << "\tApplyImpulse(impulse: Vector3): void;\n";
 				out << "\tSetAppliedForce(force: Vector3): void;\n";
 				out << "\tSetAppliedTorque(torque: Vector3): void;\n";
+				out << "\t// WeatherCompute only. Missing, disabled or unavailable models return null.\n";
+				out << "\tSample(positionMetres: Vector3, groundHeightMetres?: number | null): WeatherSample "
+					   "| null;\n";
+				out << "\tSetSpawnSamples(samples: ArrayBuffer): boolean;\n";
+				out << "\tSetLayer(index: number, colour: Color3, alpha: number, size: number, acceleration: "
+					   "Vector3): boolean;\n";
 				out << "\tBreak(): number;\n";
 
 				// The one door onto `LocalTransparency`, matching the Luau half
@@ -4078,7 +5484,19 @@ declare const task: {
 				out << "\tSetVertexUV(vertex: number, uv: Vector2): boolean;\n";
 				out << "\tSetVertexColor(vertex: number, colour: Color3, alpha?: number): boolean;\n";
 				out << "\tSetGeometry(vertices: { Position: Vector3; Normal?: Vector3; UV?: Vector2; "
-					   "Color?: Color3; Alpha?: number }[], indices: number[]): Promise<boolean>;\n";
+					   "Color?: Color3; Alpha?: number; Joints?: number[]; Weights?: number[] }[], indices: "
+					   "number[]): Promise<boolean>;\n";
+				out << "\tSetGeometryFromBuffer(layout: EditableMeshBufferLayout, vertices: ArrayBuffer | "
+					   "ArrayBufferView, indices: ArrayBuffer | ArrayBufferView): Promise<boolean>;\n";
+				out << "\tSetVertexSkin(vertex: number, joints: number[], weights: number[]): boolean;\n";
+				out << "\tGetVertexSkin(vertex: number): { Joints: number[]; Weights: number[] } | null;\n";
+				out << "\tSetVertexAttribute(vertex: number, channel: number, values: number[]): boolean;\n";
+				out << "\tSetVertexStreamFromBuffer(field: \"Position\" | \"Normal\" | \"UV\" | "
+					   "\"Color\" | \"Attribute0\" | \"Attribute1\" | \"Attribute2\" | \"Attribute3\" | "
+					   "\"Weld\", buffer: ArrayBuffer | ArrayBufferView, first?: number, count?: number): "
+					   "boolean;\n";
+				out << "\tRecalculateNormals(first?: number, count?: number): boolean;\n";
+				out << "\tSetBones(bones: Instance[]): void;\n";
 				out << "\tClear(): boolean;\n";
 
 				// AnimationBuffer uses ArrayBuffer here for the same owned byte block
@@ -4105,11 +5523,39 @@ declare const task: {
 				out << "\t * Buffers above the 64 MiB image ceiling raise before the image changes. */\n";
 				out << "\tToBuffer(): ArrayBuffer;\n";
 				out << "\tFromBuffer(buffer: ArrayBuffer): boolean;\n";
+				out << "\t/** Bounded 1920x1080 imports; malformed data leaves the image unchanged. */\n";
+				out << "\tFromBase64(encoded: string, format: 'rgba8' | 'png' | 'jpeg'): boolean;\n";
+				out << "\tFromEncodedBuffer(buffer: ArrayBuffer, format: 'png' | 'jpeg'): boolean;\n";
+				out << "\t/** Raw RGBA8 bytes in current image space; empty string on export refusal. */\n";
+				out << "\tToBase64(): string;\n";
 
 				// Attributes, matching the Luau half. The union is the same
 				// closed set and for the same reason.
 				out << "\tGetAttribute(name: string): EngineAttribute | null;\n";
 				out << "\tSetAttribute(name: string, value: EngineAttribute | null): void;\n";
+				out << "\t/** ImageGraph overrides; null restores the graph default. */\n";
+				out << "\tSetInput(name: string, value: number | boolean | Color3 | string | null): void;\n";
+				out << "\tGetInput(name: string): number | boolean | Color3 | string | null;\n";
+				out << "\tGetImage(output?: string): string;\n";
+				out << "\t/** ImageGraph JSON authored at runtime; validated like cooked content, null "
+					   "clears. */\n";
+				out << "\tSetGraphDocument(document: string | null): void;\n";
+				out << "\tGetGraphDocument(): string;\n";
+				out << "\t/** CPU-evaluated texels of an ImageGraph output in its format, or an "
+					   "EditableImage's "
+					   "RGBA8; null when a graph source cannot resolve in this world. */\n";
+				out << "\tReadImage(output?: string): ArrayBuffer | null;\n";
+				out << "\t/** MeshPart UDIM set for one texture slot; null or {} clears it. */\n";
+				out << "\tSetTileTextures(slot: string, tiles: { [tile: number]: string } | null): void;\n";
+				out << "\t/** A value the part's shader declares with #pragma parameter; null restores its "
+					   "default. */\n";
+				out << "\tSetMaterialParameter(name: string, value: number | Vector2 | Vector3 | Color3 | "
+					   "Rect | null): "
+					   "void;\n";
+				out << "\t/** A texture it declares with #pragma texture: one content id or a UDIM set. */\n";
+				out << "\tSetMaterialTexture(name: string, content: string | { [tile: number]: string } | "
+					   "null): "
+					   "void;\n";
 				out << "\tGetAttributes(): { [name: string]: EngineAttribute };\n";
 				out << "\tGetAttributeChangedSignal(name: string): PropertyChangedSignal;\n";
 
@@ -4117,7 +5563,7 @@ declare const task: {
 				// the same place for the same reason: the method table is one
 				// table, so a declaration on a subclass would type-check
 				// something the run time does not enforce.
-				out << "\tSetComponent(component: string, values: { [field: string]: any }): void;\n";
+				out << "\tSetComponent(component: string, values?: { [field: string]: any }): void;\n";
 				out << "\tGetComponent(component: string): { [field: string]: any } | null;\n";
 				out << "\tHasComponent(component: string): boolean;\n";
 				out << "\tRemoveComponent(component: string): void;\n";
@@ -4224,6 +5670,115 @@ declare const task: {
 				out << "\treadonly OnServerEvent: RemoteEventSignal;\n";
 			}
 
+			// Studio's undo history, matching the Luau half. A tuple answer
+			// arrives in JavaScript as an array.
+			if (name == "ChangeHistoryService") {
+				out << "\tTryBeginRecording(name: string, displayName?: string): string | null;\n";
+				out << "\tFinishRecording(identifier: string, operation: Enum.FinishRecordingOperation, "
+					   "finalOptions?: Record<string, unknown>): boolean;\n";
+				out << "\tIsRecordingInProgress(identifier?: string): boolean;\n";
+				out << "\tGetCanUndo(): [boolean, string?];\n";
+				out << "\tGetCanRedo(): [boolean, string?];\n";
+				out << "\tUndo(): void;\n";
+				out << "\tRedo(): void;\n";
+				out << "\tSetWaypoint(name: string): void;\n";
+				out << "\tResetWaypoints(): void;\n";
+				out << "\tSetEnabled(enabled: boolean): void;\n";
+				out << "\treadonly OnUndo: HistoryWaypointSignal;\n";
+				out << "\treadonly OnRedo: HistoryWaypointSignal;\n";
+				out << "\treadonly OnRecordingStarted: RecordingStartedSignal;\n";
+				out << "\treadonly OnRecordingFinished: RecordingFinishedSignal;\n";
+			}
+
+			// The program text, PluginSecurity, as in the Luau half.
+			if (name == "LuaSourceContainer") {
+				out << "\tSource: string;\n";
+			}
+
+			// Studio's plugin object model, matching the Luau half. JavaScript
+			// reaches each member with a dot; a waiting call is a promise.
+			if (name == "Plugin") {
+				out << "\treadonly GridSize: number;\n";
+				out << "\treadonly CollisionEnabled: boolean;\n";
+				out << "\treadonly IsDebuggable: boolean;\n";
+				out << "\treadonly Deactivation: GuiSignal;\n";
+				out << "\treadonly Unloading: GuiSignal;\n";
+				out << "\tCreateToolbar(name: string): PluginToolbar;\n";
+				out << "\tCreatePluginAction(actionId: string, text: string, statusTip: string, iconName?: "
+					   "string, allowBinding?: boolean): PluginAction;\n";
+				out << "\tCreatePluginMenu(id: string, title?: string, icon?: string): PluginMenu;\n";
+				out << "\tCreateDockWidgetPluginGui(pluginGuiId: string, info: DockWidgetPluginGuiInfo): "
+					   "DockWidgetPluginGui;\n";
+				out << "\tCreateDockWidgetPluginGuiAsync(pluginGuiId: string, info: "
+					   "DockWidgetPluginGuiInfo): "
+					   "DockWidgetPluginGui;\n";
+				out << "\tGetMouse(): PluginMouse;\n";
+				out << "\tGetSetting(key: string): unknown;\n";
+				out << "\tSetSetting(key: string, value: unknown): void;\n";
+				out << "\tActivate(exclusiveMouse: boolean): void;\n";
+				out << "\tDeactivate(): void;\n";
+				out << "\tIsActivated(): boolean;\n";
+				out << "\tIsActivatedWithExclusiveMouse(): boolean;\n";
+				out << "\tGetSelectedRibbonTool(): string;\n";
+				out << "\tSelectRibbonTool(tool: Enum.RibbonTool | string): void;\n";
+				out << "\tOpenScript(script: Instance, lineNumber?: number): void;\n";
+				out << "\tSaveFile(name: string, data: string | Uint8Array | ArrayBuffer, filters?: { Name?: "
+					   "string; Pattern: string }[]): Promise<string | null>;\n";
+				out << "\tOpenFile(filters?: { Name?: string; Pattern: string }[], asText?: boolean): "
+					   "Promise<{ Name: string; Data: Uint8Array | string } | null>;\n";
+				out << "\tSaveFolder(name: string, files: Record<string, string | Uint8Array | "
+					   "ArrayBuffer>): "
+					   "Promise<string | null>;\n";
+				out << "\tReadFile(path: string): Uint8Array | null;\n";
+				out << "\tSetClipboard(text: string): void;\n";
+				out << "\tGetClipboard(): string;\n";
+			}
+			if (name == "PluginToolbar") {
+				out << "\tCreateButton(buttonId: string, tooltip: string, iconName: string, text?: string): "
+					   "PluginToolbarButton;\n";
+			}
+			if (name == "PluginToolbarButton") {
+				out << "\tEnabled: boolean;\n";
+				out << "\tIcon: string;\n";
+				out << "\tClickableWhenViewportHidden: boolean;\n";
+				out << "\treadonly Click: GuiSignal;\n";
+				out << "\tSetActive(active: boolean): void;\n";
+			}
+			if (name == "PluginAction") {
+				out << "\treadonly ActionId: string;\n";
+				out << "\treadonly Text: string;\n";
+				out << "\treadonly StatusTip: string;\n";
+				out << "\treadonly AllowBinding: boolean;\n";
+				out << "\treadonly Triggered: GuiSignal;\n";
+			}
+			if (name == "PluginMouse") {
+				out << "\treadonly X: number;\n";
+				out << "\treadonly Y: number;\n";
+				out << "\treadonly ViewSizeX: number;\n";
+				out << "\treadonly ViewSizeY: number;\n";
+				out << "\treadonly Hit: CFrame;\n";
+				out << "\treadonly Origin: CFrame;\n";
+				out << "\treadonly Target: Instance | null;\n";
+				out << "\treadonly Button1Down: GuiSignal;\n";
+				out << "\treadonly Button1Up: GuiSignal;\n";
+				out << "\treadonly Move: GuiSignal;\n";
+			}
+			if (name == "DockWidgetPluginGui") {
+				out << "\tTitle: string;\n";
+				out << "\tBindToClose(callback?: () => void): void;\n";
+			}
+			if (name == "PluginMenu") {
+				out << "\tTitle: string;\n";
+				out << "\tIcon: string;\n";
+				out << "\tAddAction(action: PluginAction): void;\n";
+				out << "\tAddNewAction(actionId: string, text: string, icon?: string): PluginAction;\n";
+				out << "\tAddMenu(menu: PluginMenu): void;\n";
+				out << "\tAddSeparator(): void;\n";
+				// `Instance` declares `Clear(): boolean`, so this answers true.
+				out << "\tClear(): boolean;\n";
+				out << "\tShowAsync(): Promise<PluginAction | null>;\n";
+			}
+
 			// The member only the Workspace answers, matching the Luau half.
 			//
 			// `CurrentCamera` is gone from here for the reason the Luau half
@@ -4245,6 +5800,7 @@ declare const task: {
 					   "params?: RaycastParams): Instance[];\n";
 				out << "\tSphereCast(from: Vector3, radius: number, motion: Vector3, "
 					   "params?: RaycastParams): Instance[];\n";
+				out << "\tGetServerTimeNow(): number;\n";
 			}
 
 			out << "}\n\n";
@@ -4281,6 +5837,8 @@ declare const task: {
 		}
 		out << "\t\t(service: \"RunService\"): RunService;\n";
 		out << "\t\t(service: \"ComputeService\"): ComputeService;\n";
+		out << "\t\t(service: \"UpdateCadenceService\"): UpdateCadenceService;\n";
+		out << "\t\t(service: \"ProceduralService\"): ProceduralService;\n";
 		out << "\t\t(service: \"DataSceneService\"): DataSceneService;\n";
 		out << "\t\t(service: \"MessagingService\"): MessagingService;\n";
 		out << "\t\t(service: \"TeleportService\"): TeleportService;\n";
@@ -4302,6 +5860,11 @@ declare const task: {
 		out << "\t\t(service: \"ContextActionService\"): ContextActionService;\n";
 		out << "\t\t(service: \"UserInputService\"): UserInputService;\n";
 		out << "\t\t(service: \"SoundService\"): SoundService;\n";
+		out << "\t\t(service: \"PhysicsService\"): PhysicsService;\n";
+
+		// Studio's selection, a plugin host global that `GetService` finds first.
+		out << "\t\t(service: \"Selection\"): SelectionService;\n";
+		out << "\t\t(service: \"RenderPipelineService\"): RenderPipelineService;\n";
 		out << "\t};\n";
 		out << "};\n\n";
 
@@ -4321,6 +5884,120 @@ declare const task: {
 		out << "\t};\n";
 		out << "};\n";
 		return out.str();
+	}
+
+	// Studio plugin surface: `plugin` hands these out and nothing else does.
+	bool PluginOnly(const std::string_view name) {
+		return name.starts_with("Plugin") || name.ends_with("PluginGui");
+	}
+
+	// What the class table and the service catalogue know, in the shape the
+	// API dump merges with the Luau declarations.
+	apidump::Reflection DumpReflection() {
+		using engine::ecs::ClassKind;
+		using engine::script::ScriptCapabilities;
+
+		apidump::Reflection reflection;
+		const std::vector<ClassId> services = ServiceClasses();
+
+		for (const ClassId id : AllClasses()) {
+			const ClassInfo &info = Classes::Describe(id);
+			if (!info.Name.IsValid()) {
+				continue;
+			}
+
+			apidump::ReflectedClass klass;
+			klass.Name = std::string(info.Name.Text());
+			if (info.Parent.IsValid()) {
+				klass.Parent = std::string(Classes::Describe(info.Parent).Name.Text());
+			}
+			if (!info.Creatable) {
+				klass.Tags.emplace_back("NotCreatable");
+			}
+			if (info.Kind == ClassKind::Abstract) {
+				klass.Tags.emplace_back("Abstract");
+			}
+			if (info.Kind == ClassKind::Internal) {
+				klass.Tags.emplace_back("Internal");
+			}
+			if (std::find(services.begin(), services.end(), id) != services.end()) {
+				klass.Tags.emplace_back("Service");
+			}
+			if (!info.StudioVisible) {
+				klass.Tags.emplace_back("NotBrowsable");
+			}
+			if (info.RuntimeLocal) {
+				klass.Tags.emplace_back("RuntimeLocal");
+			}
+			if (PluginOnly(klass.Name)) {
+				klass.Tags.emplace_back("PluginSecurity");
+			}
+
+			for (const PropertyDescriptor &property : info.Properties) {
+				if (!property.Scriptable || !property.Name.IsValid()) {
+					continue;
+				}
+				std::string type = TypeName(property.Type);
+				if (property.Type == PropertyType::Reference && property.ReferenceClass.IsValid()) {
+					type = std::string(property.ReferenceClass.Text());
+				} else if (property.Type == PropertyType::Enum) {
+					type = "Enum." + std::string(property.EnumName.Text());
+				}
+				klass.Properties.push_back(
+					{std::string(property.Name.Text()), type, KindName(property.Kind), property.Writable}
+				);
+			}
+			reflection.Classes.push_back(std::move(klass));
+		}
+
+		std::vector<engine::core::Name> enums = engine::ecs::EnumTable::Names();
+		std::sort(enums.begin(), enums.end(), [](engine::core::Name left, engine::core::Name right) {
+			return left.Text() < right.Text();
+		});
+		for (const engine::core::Name set : enums) {
+			apidump::ReflectedEnum described{std::string(set.Text()), {}};
+			for (const engine::core::Name member : engine::ecs::EnumTable::MembersOf(set)) {
+				described.Items.emplace_back(member.Text());
+			}
+			reflection.Enums.push_back(std::move(described));
+		}
+
+		constexpr ScriptCapabilities EACH[] = {
+			ScriptCapabilities::World,
+			ScriptCapabilities::Messaging,
+			ScriptCapabilities::Persistence,
+			ScriptCapabilities::Teleport,
+			ScriptCapabilities::Input,
+			ScriptCapabilities::Audio,
+			ScriptCapabilities::StudioDebug,
+			ScriptCapabilities::PluginHost,
+		};
+		for (const engine::script::ServiceDefinition &service : engine::script::Services()) {
+			apidump::ReflectedService row;
+			row.Name = service.Name;
+			for (const ScriptCapabilities capability : EACH) {
+				if (engine::script::HasCapabilities(service.RequiredCapabilities, capability)) {
+					row.Capabilities.emplace_back(engine::script::CapabilityName(capability));
+				}
+			}
+			row.Availability =
+				service.Availability == engine::script::ServiceAvailability::Studio ? "studio" : "always";
+			if (engine::script::Binds(service.Languages, engine::script::ServiceLanguages::Luau)) {
+				row.Languages.emplace_back("luau");
+			}
+			if (engine::script::Binds(service.Languages, engine::script::ServiceLanguages::JavaScript)) {
+				row.Languages.emplace_back("javascript");
+			}
+			reflection.Services.push_back(std::move(row));
+		}
+
+		// The runtime refuses this service without the plugin host capability.
+		reflection.Services.push_back(
+			{"PluginGuiService", {"plugin-host"}, "studio", {"luau", "javascript"}}
+		);
+
+		reflection.GlobalTags.push_back({"plugin", {"plugin-host"}});
+		return reflection;
 	}
 
 	std::string Read(const std::filesystem::path &path) {
@@ -4380,7 +6057,6 @@ int main(int argc, char **argv) {
 	// from an empty table would be a valid file describing nothing, and its
 	// drift check would pass forever.
 	(void)engine::scene::PartClass();
-	engine::physics::RegisterPhysicsClasses();
 
 	// **`ShaderScript` and `EditableMesh`, which `PartClass` does not reach.**
 	// Both self-register through their own accessor rather than through
@@ -4391,9 +6067,14 @@ int main(int argc, char **argv) {
 	// at runtime, and an author reached for `.VertexCount` with no
 	// completion and no type error to say the property was real.
 	(void)engine::scene::ShaderScriptClass();
+	(void)engine::scene::ShaderModuleClass();
+	(void)engine::scene::MaterialLayerClass();
+	(void)engine::scene::MaterialGraphClass();
+	(void)engine::scene::RenderPassClass();
 	(void)engine::scene::LensShaderClass();
 	(void)engine::scene::EditableMeshClass();
 	(void)engine::scene::EditableImageClass();
+	(void)engine::scene::ImageGraphClass();
 
 	// The script classes too. A manifest that described `Part` and not `Script`
 	// would be describing what a script can *build* and not what a world can
@@ -4432,10 +6113,24 @@ int main(int argc, char **argv) {
 												? std::filesystem::path(*arguments.Get("out"))
 												: std::filesystem::path("mono.engine/script/bindings");
 
+	const std::string luau = LuauDeclarations();
+
+	// The API dump reads the Luau declarations this run just produced, so the
+	// two cannot describe different surfaces.
+	const apidump::Result dump = apidump::Generate(luau, DumpReflection());
+	if (!dump.Ok) {
+		for (const std::string &error : dump.Errors) {
+			ENGINE_ERROR("engine.d.luau: {}", error);
+		}
+		ENGINE_ERROR("the generated Luau declarations do not load, so the API dump cannot be built.");
+		return 1;
+	}
+
 	const std::vector<Artefact> artefacts{
 		{"manifest", directory / "manifest.json", Manifest()},
-		{"luau declarations", directory / "engine.d.luau", LuauDeclarations()},
+		{"luau declarations", directory / "engine.d.luau", luau},
 		{"typescript declarations", directory / "engine.d.ts", TypeScriptDeclarations()},
+		{"api dump", directory / "api-dump.json", dump.Json},
 	};
 
 	// **Before the artefacts are compared, and it runs on a write too.** A

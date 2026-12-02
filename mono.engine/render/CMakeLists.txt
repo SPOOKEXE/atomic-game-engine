@@ -22,10 +22,18 @@ mono_add_library(render
 		# Scene data and culling decisions are shared with headless hosts.
 		Engine::graph
 
+		# Authored buffer plans remain device-free below this GPU host.
+		Engine::computegraph
+
+		# The GPU adapter consumes the immutable bounded L9 image document and plan.
+		Engine::imagegraph
+
 		# Shared interface draw data; the client does not link Engine::ui.
 		Engine::gui
 
 		Engine::scene
+		# Weather reference arithmetic and residency policy stay device-free at L8.
+		Engine::weather
 
 		# `render::ParticleBatch` names the effects block, spawn state and runtime
 		# rows. The renderer owns the particle pool and steps it, so those layouts
@@ -74,6 +82,34 @@ mono_add_library(render
 		${CMAKE_SOURCE_DIR}/mono.vendor/sdl/src/video/khronos
 )
 
+# The text an authored surface is wrapped in, from the files the build compiles.
+set(embedded_shader_dir "${CMAKE_SOURCE_DIR}/mono.engine/resources/shaders")
+set(embedded_shaders "${CMAKE_CURRENT_BINARY_DIR}/EngineShaderSources.cpp")
+file(GLOB embedded_shader_inputs CONFIGURE_DEPENDS "${embedded_shader_dir}/*.glsl" "${embedded_shader_dir}/*.vert")
+add_custom_command(
+	OUTPUT "${embedded_shaders}"
+	COMMAND "${CMAKE_COMMAND}"
+		"-DSOURCE_DIR=${embedded_shader_dir}"
+		"-DOUTPUT=${embedded_shaders}"
+		"-DENTRIES=SURFACE_SHADING_GLSL=surface-shading.glsl,ENGINE_BRDF_GLSL=engine-brdf.glsl,ENGINE_SURFACE_GLSL=engine-surface.glsl,ENGINE_SURFACE_MAIN_GLSL=engine-surface-main.glsl,ENGINE_PASS_GLSL=engine-pass.glsl,ENGINE_VERTEX_GLSL=engine-vertex.glsl,OPAQUE_VERTEX_GLSL=opaque.vert,PACKED_OPAQUE_VERTEX_GLSL=packed-opaque.vert,SHADOW_VERTEX_GLSL=shadow.vert,PACKED_SHADOW_VERTEX_GLSL=packed-shadow.vert"
+		-P "${CMAKE_SOURCE_DIR}/mono.build/EmbedShaders.cmake"
+	DEPENDS ${embedded_shader_inputs} "${CMAKE_SOURCE_DIR}/mono.build/EmbedShaders.cmake"
+	COMMENT "Embedding authored surface GLSL"
+	VERBATIM
+)
+if(TARGET engine_render)
+	target_sources(engine_render PRIVATE "${embedded_shaders}")
+endif()
+
+foreach(queue_target engine_render test_render bench_render)
+	if(TARGET ${queue_target})
+		target_include_directories(${queue_target} PRIVATE
+			${CMAKE_SOURCE_DIR}/mono.build/private
+			${CMAKE_SOURCE_DIR}/mono.vendor/sdl/src/video/khronos
+		)
+	endif()
+endforeach()
+
 # Compile the extension example as part of the render suite. It stays out of
 # the shipped library while every API call in it remains build-checked.
 if(TARGET test_render)
@@ -89,13 +125,27 @@ if(TARGET test_render)
 	# selected ShaderScript through ShaderLibrary. This is test-only: the renderer
 	# does not need example content to ship.
 	target_link_libraries(test_render PRIVATE Engine::examples)
+	# Typed compute bridge cases run both installed script VMs on the real device.
+	target_link_libraries(test_render PRIVATE Engine::scripthost)
 endif()
 
 # The atlas experiment owns a real headless SDL device. Benchmarks normally
 # measure renderer CPU preparation only, so keep this backend dependency on the
 # one opt-in GPU suite rather than widening the render library's public API.
+set(MONO_NSIGHT_SDK_ROOT "" CACHE PATH "Optional Nsight Graphics SDK for opt-in benchmark capture")
 if(TARGET bench_render)
-	target_link_libraries(bench_render PRIVATE SDL3::SDL3)
+	target_link_libraries(bench_render PRIVATE SDL3::SDL3 Engine::scripthost)
+	# C01 executes the shipped BufferCompute scripts from the staged asset tree.
+	add_dependencies(bench_render example_scenes)
+	if(MONO_NSIGHT_SDK_ROOT)
+		find_path(MONO_NSIGHT_SDK_INCLUDE NGFX_GPUTrace_Vulkan.h
+			HINTS "${MONO_NSIGHT_SDK_ROOT}/include" "${MONO_NSIGHT_SDK_ROOT}"
+			NO_DEFAULT_PATH REQUIRED
+		)
+		target_include_directories(bench_render SYSTEM PRIVATE "${MONO_NSIGHT_SDK_INCLUDE}")
+		target_compile_definitions(bench_render PRIVATE MONO_NGFX_SDK=1)
+		target_link_libraries(bench_render PRIVATE ${CMAKE_DL_LIBS})
+	endif()
 endif()
 
 option(MONO_FUZZ_PORTAL_EXCHANGE "Build portal image codecs with libFuzzer and sanitizers" OFF)
@@ -104,7 +154,7 @@ if(MONO_FUZZ_PORTAL_EXCHANGE)
 		message(FATAL_ERROR "MONO_FUZZ_PORTAL_EXCHANGE requires Clang with libFuzzer")
 	endif()
 	# Instrument the codec itself, including nested geometry validation.
-	add_executable(fuzz_portal_exchange fuzz/PortalExchange.cpp src/PortalExchange.cpp src/PortalGeometry.cpp)
+	add_executable(fuzz_portal_exchange fuzz/PortalExchange.cpp src/portal/PortalExchange.cpp src/portal/PortalGeometry.cpp)
 	target_include_directories(fuzz_portal_exchange PRIVATE include)
 	target_link_libraries(fuzz_portal_exchange PRIVATE Engine::core Engine::assets Vendor::zstd)
 	target_compile_options(fuzz_portal_exchange PRIVATE

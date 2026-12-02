@@ -37,7 +37,7 @@
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/scene/Enums.hpp>
-#include <engine/scene/RenderFeatures.hpp>
+#include <engine/scene/content/RenderFeatures.hpp>
 #include <engine/spatial/LayerMask.hpp>
 
 #include <cstdint>
@@ -470,8 +470,13 @@ namespace engine::scene {
 		// can still block bodies while being invisible to a gameplay probe.
 		bool CanQuery = true;
 
-		// Explicit padding, for the reason `RigidBody::Reserved` gives.
-		uint8_t Reserved = 0;
+		// Whether contact events involving this collider are suppressed. The
+		// inverse of Roblox's `CanTouch`, stored inverted so the byte that was
+		// padding in older raw saves still reads as "touches report". Contacts
+		// are still solved; only the events are dropped. A trigger that cannot
+		// touch has no contacts at all, and with `CanQuery` also off it needs
+		// no baked collision shape.
+		bool TouchDisabled = false;
 	};
 
 	// What one part overrides about the physics of its own material.
@@ -890,110 +895,6 @@ namespace engine::scene {
 		uint32_t Revision = 0;
 	};
 
-	// What a surface is made of, beyond the flat colour `Visual` carries.
-	//
-	// Roblox's `SurfaceAppearance`, and `ROADMAP.md` v0.9 asks for it "as
-	// components" rather than as a child instance - which is the right shape
-	// here for `Surface`'s reason: it is read once per drawable per frame, and
-	// a child object would make that a tree walk.
-	//
-	// **On `BasePart` rather than on `MeshPart`, so every drawable has one.**
-	// That is a real cost - a name and two more fields on a column that holds
-	// four thousand cubes - and it is paid deliberately. The alternative is an
-	// optional component, which means the draw-list pass either joins it per
-	// row or walks the world twice; `engine::render::CollectInstances` is a batched
-	// parallel loop over a fixed signature, and an optional column is precisely
-	// what that shape cannot express. A dense column of mostly-invalid names is
-	// sixteen bytes an entity and no branches.
-	//
-	// **The data maps are here now, and the rule they were held back by is
-	// the reason they could arrive.** They were deliberately absent rather than
-	// declared and ignored, because a field nothing reads is half a feature
-	// somebody would reasonably assume worked. v0.11's G-buffer is the pass that
-	// samples them, so they are declared and read on the same change.
-	//
-	// @since v0.9
-	struct SurfaceAppearance {
-		// The texture sampled for base colour, multiplied by `Visual::Tint` and
-		// by the submesh's own base colour.
-		//
-		// A name, for `Visual::Mesh`'s reason: a texture reference has to
-		// survive a save file and a wire. An invalid name means the submesh's
-		// own texture is used, and a submesh with none draws its base colour
-		// flat - which is how an untextured import looks right rather than
-		// black.
-		core::Name ColourMap = {};
-
-		// The surface's other maps, sampled by the G-buffer pass.
-		//
-		// **Invalid is the ordinary state and means "use the default".** A
-		// material authored flat has no normal map, and the shader falls back to
-		// the geometric normal rather than to a texture of straight-up vectors
-		// somebody has to remember to author. Roughness and occlusion fall back
-		// to constants for the same reason.
-		//
-		// Height is sampled as a bounded parallax offset by the default PBR
-		// G-buffer and forward surface paths. Invalid keeps the original UV.
-		//@{
-		core::Name NormalMap = {};
-		core::Name RoughnessMap = {};
-		core::Name OcclusionMap = {};
-		core::Name HeightMap = {};
-		core::Name MetalnessMap = {};
-
-		// What this surface emits with no light on it. Invalid means nothing,
-		// which is what almost every surface emits.
-		core::Name EmissiveMap = {};
-		core::Name PackedPbrMap = {};
-		uint8_t RoughnessChannel = 255;
-		uint8_t OcclusionChannel = 255;
-		uint8_t HeightChannel = 255;
-		uint8_t MetalnessChannel = 255;
-		float SpecularFactor = 1.0f;
-		float TransmissionFactor = 0.0f;
-		float IndexOfRefraction = 1.5f;
-		float Thickness = 0.0f;
-		//@}
-
-		// Which shader this surface is drawn with, or invalid for the engine's.
-		//
-		// **Derived, exactly as the maps above are.** `ResolveMaterials` writes
-		// it from the `Material` child's `MaterialRef::Shader`, so a part is
-		// authored in one place and the draw-list pass reads one column - the
-		// same arrangement, and the same reason, as `ColourMap`.
-		//
-		// **A name and not a handle**, rule 4: it survives a save file and a
-		// wire, and it may name a `ShaderScript` in this world or a built-in
-		// this engine ships. Which of those it is, is `render::ShaderLibrary`'s
-		// question and not one a headless host can answer.
-		//
-		// @since v0.15
-		core::Name Shader = {};
-
-		// A multiplier distinct from the part colour. Keeping both is what lets
-		// Overlay reveal the part below a coloured surface.
-		core::Color3 Colour{1.0f, 1.0f, 1.0f};
-
-		// Emission is tinted and scaled per surface. The map remains optional.
-		//@{
-		core::Color3 EmissiveTint{1.0f, 1.0f, 1.0f};
-		float EmissiveStrength = 0.0f;
-		//@}
-
-		// Below this alpha a fragment is discarded rather than blended, when
-		// `Mode` is `Clip`.
-		float AlphaCutoff = 0.5f;
-
-		// How the alpha channel of `ColourMap` is treated.
-		//
-		AlphaMode Mode = AlphaMode::Overlay;
-		// Texture filtering override for this surface.
-		SurfaceResampleMode Resample = SurfaceResampleMode::Default;
-
-		// Explicit padding, for the reason every other `Reserved` gives.
-		uint8_t Reserved[3] = {};
-	};
-
 	// Which material an instance names.
 	//
 	// **The second field arrived with something that resolves it**, which is the
@@ -1042,6 +943,18 @@ namespace engine::scene {
 		//
 		// @since v0.15
 		core::Name Shader = {};
+
+		// Switches of that shader to turn on, joined by commas; see
+		// `content/MaterialLayers.hpp`.
+		core::Name Keywords = {};
+
+		// Values the shader declares, set for the part wearing this material.
+		// They override the asset's and the part's own `MaterialParameters` and
+		// textures override them, float by float.
+		core::Name MaterialTexture0 = {};
+		core::Name MaterialTexture1 = {};
+		float Parameters[16] = {};
+		uint16_t ParameterMask = 0;
 	};
 
 	// Which tags an entity carries, as a bitmask.
@@ -1351,7 +1264,7 @@ namespace engine::scene {
 	// describe one space.** A destination rotated, moved or scaled anywhere at
 	// all gives a room bigger on the inside, or a corridor that turns through
 	// more than four right angles - with no separate feature, no exotic maths
-	// and no second renderer. `NON-EUCLIDEAN.md` is the investigation that
+	// and no second renderer. `docs/retired/NON-EUCLIDEAN.md` is the investigation that
 	// settled this, and it is the whole insight of the demo it was filed
 	// against.
 	//
@@ -1392,7 +1305,7 @@ namespace engine::scene {
 		// `immersive-portals-demo` scenes use. A far world laid out somewhere
 		// else entirely wants its offset baked into the stand-in's placement,
 		// which is the same lie a same-world portal already tells and is
-		// `NON-EUCLIDEAN.md`'s whole subject.
+		// `docs/retired/NON-EUCLIDEAN.md`'s whole subject.
 		//
 		// **The host resolves it, not `AimSurfaceCameras`.** A store cannot
 		// reach another store; `client::AttachForeignSurfaces` is what looks the

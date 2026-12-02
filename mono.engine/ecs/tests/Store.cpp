@@ -1,9 +1,11 @@
 #include <engine/core/Bytes.hpp>
+#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <optional>
@@ -11,6 +13,7 @@
 #include <vector>
 
 TEST_SUITE_ID("engine.ecs.store")
+TEST_TIER("fast")
 
 using Catch::Approx;
 using engine::ecs::Entity;
@@ -34,6 +37,26 @@ namespace store_test {
 }
 
 using namespace store_test;
+
+TEST_CASE("store renaming retains earlier name views and storage identity", "[ecs][store]") {
+	Store store("first name");
+	const auto first = store.Name();
+	const uint64_t identity = store.Identity();
+	const Entity entity = store.Create();
+	store.Rename(std::string(256, 'x'));
+	const auto second = store.Name();
+	store.Rename("third name");
+	CHECK(first == "first name");
+	CHECK(second == std::string(256, 'x'));
+	CHECK(store.Name() == "third name");
+	CHECK(store.Identity() == identity);
+	CHECK(store.Alive(entity));
+	store.Rename(first);
+	CHECK(store.Name() == "first name");
+	store.Clear();
+	CHECK(first == "first name");
+	CHECK(second == std::string(256, 'x'));
+}
 
 TEST_CASE("store incarnation separates lifetime and snapshot identities", "[ecs][source-identity]") {
 	Store first("identity");
@@ -491,4 +514,173 @@ TEST_CASE("creating inside a walk is deferred, not immediate", "[ecs]") {
 	size_t after = 0;
 	store.EachEntity([&after](Entity) { after++; });
 	REQUIRE(after == 4);
+}
+
+TEST_CASE("source mutation evidence covers writes and membership without observation", "[ecs][store]") {
+	Store store("evidence");
+	const auto id = engine::ecs::Components::Of<Position>();
+	const Entity entity = store.Create();
+	CHECK(store.ComponentMutationVersion(id) == 0);
+	store.Set(entity, Position{1, 2});
+	const uint64_t inserted = store.ComponentMutationVersion(id);
+	REQUIRE(inserted != 0);
+	CHECK_FALSE(store.ComponentMutationEscaped(id));
+	store.Set(entity, Position{3, 4});
+	CHECK(store.ComponentMutationVersion(id) > inserted);
+	const uint64_t written = store.ComponentMutationVersion(id);
+	store.ClearChanges();
+	CHECK(store.ComponentMutationVersion(id) == written);
+	store.Each<const Position>([](Entity, const Position &) {});
+	store.EachConstRuns(id, [](const Entity *, const void *, size_t) {});
+	CHECK_FALSE(store.ComponentMutationEscaped(id));
+	store.Remove<Position>(entity);
+	CHECK(store.ComponentMutationVersion(id) > written);
+	store.Set(entity, Position{});
+	const uint64_t replaced = store.ComponentMutationVersion(id);
+	store.Destroy(entity);
+	CHECK(store.ComponentMutationVersion(id) > replaced);
+}
+
+TEST_CASE("mutable access escape survives writes and change clearing", "[ecs][store]") {
+	const int exposure = GENERATE(0, 1, 2, 3, 4, 5, 6, 7, 8);
+	Store store("escape");
+	const auto id = engine::ecs::Components::Of<Position>();
+	const Entity entity = store.Create();
+	store.Set(entity, Position{});
+	store.Observe<Position>();
+	store.Set(entity, Position{});
+	switch (exposure) {
+	case 0:
+		(void)store.GetMutable<Position>(entity);
+		break;
+	case 1:
+		(void)store.GetUnobserved<Position>(entity);
+		break;
+	case 2:
+		store.Each<Position>([](Entity, Position &) {});
+		break;
+	case 3:
+		store.EachBatch<Position>([](size_t, Position *) {});
+		break;
+	case 4:
+		store.EachParallel<Position>([](Entity, Position &) {}, 1);
+		break;
+	case 5:
+		store.EachRuns(id, [](const Entity *, void *, size_t) {});
+		break;
+	case 6:
+		store.EachChanged<Position>([](Entity, Position &) {});
+		break;
+	case 7:
+		store.EachChangedBatch<Position>([](const Entity *, Position *, size_t) {});
+		break;
+	case 8:
+		store.EachChangedRuns(id, [](const Entity *, void *, size_t) {});
+		break;
+	}
+	REQUIRE(store.ComponentMutationEscaped(id));
+	store.ClearChanges();
+	store.Set(entity, Position{4, 5});
+	CHECK(store.ComponentMutationEscaped(id));
+}
+
+TEST_CASE("empty mutable queries do not escape future storage", "[ecs][store]") {
+	Store store("empty escape");
+	const auto id = engine::ecs::Components::Of<Position>();
+	store.Each<Position>([](Entity, Position &) {});
+	CHECK(store.GetMutable<Position>(store.Create()) == nullptr);
+	CHECK_FALSE(store.ComponentMutationEscaped(id));
+}
+
+TEST_CASE("layout revision follows membership handles and parents but not values", "[ecs][store]") {
+	Store store("layout revision");
+	const auto folder = engine::ecs::Classes::Register(
+		"StoreLayoutRevisionFolder", engine::ecs::Classes::RegisterInstanceRoot(), {}
+	);
+	uint64_t revision = store.LayoutRevision();
+	const auto moved = [&] {
+		const uint64_t now = store.LayoutRevision();
+		const bool changed = now != revision;
+		revision = now;
+		return changed;
+	};
+
+	const Entity entity = store.Create();
+	store.Set(entity, Position{1, 2});
+	CHECK(moved());
+	store.Set(entity, Position{3, 4});
+	store.GetMutable<Position>(entity)->X = 5;
+	CHECK_FALSE(moved());
+	store.Set(entity, Velocity{});
+	CHECK(moved());
+	store.Remove<Velocity>(entity);
+	CHECK(moved());
+
+	const Entity parent = store.CreateInstance(folder, "parent");
+	const Entity child = store.CreateInstance(folder, "child");
+	CHECK(moved());
+	REQUIRE(store.SetParent(child, parent));
+	CHECK(moved());
+	(void)store.SetParent(child, parent);
+	CHECK_FALSE(moved());
+	REQUIRE(store.SetParent(child, NULL_ENTITY));
+	CHECK(moved());
+
+	Store replica("layout revision replica");
+	replica.SetAdoptOnly(true);
+	const Entity predicted = replica.CreatePredicted();
+	replica.Set(predicted, Tag{1});
+	const uint64_t beforePromotion = replica.LayoutRevision();
+	REQUIRE(replica.Promote(predicted, store.Create()));
+	CHECK(replica.LayoutRevision() != beforePromotion);
+
+	(void)moved();
+	store.Destroy(entity);
+	CHECK(moved());
+	store.Clear();
+	CHECK(moved());
+}
+
+TEST_CASE("root lookups follow renames reparenting and destruction", "[ecs][store]") {
+	Store store("root lookup");
+	const auto folder = engine::ecs::Classes::Register(
+		"StoreRootLookupFolder", engine::ecs::Classes::RegisterInstanceRoot(), {}
+	);
+	const Entity holder = store.CreateInstance(folder, "Holder");
+	const Entity service = store.CreateInstance(folder, "Service");
+	CHECK(store.FindFirstRoot("Service") == service);
+	CHECK(store.FindFirstRoot("Service") == service);
+	REQUIRE(store.SetInstanceName(service, "Renamed"));
+	CHECK(store.FindFirstRoot("Service") == NULL_ENTITY);
+	CHECK(store.FindFirstRoot("Renamed") == service);
+	REQUIRE(store.SetInstanceName(service, "Service"));
+	CHECK(store.FindFirstRoot("Service") == service);
+	REQUIRE(store.SetParent(service, holder));
+	CHECK(store.FindFirstRoot("Service") == NULL_ENTITY);
+	REQUIRE(store.SetParent(service, NULL_ENTITY));
+	CHECK(store.FindFirstRoot("Service") == service);
+	const Entity second = store.CreateInstance(folder, "Service");
+	CHECK(store.FindFirstRoot("Service") == (second.Id < service.Id ? second : service));
+	store.DestroyInstance(service);
+	CHECK(store.FindFirstRoot("Service") == second);
+	store.Clear();
+	CHECK(store.FindFirstRoot("Service") == NULL_ENTITY);
+}
+
+TEST_CASE("immediate mutable access records the write without escaping the type", "[ecs][store]") {
+	Store store("immediate mutable");
+	const Entity entity = store.Create();
+	store.Set(entity, Velocity{1, 2});
+	store.Observe<Velocity>();
+	store.ClearChanges();
+	const auto id = engine::ecs::Components::Of<Velocity>();
+	const uint64_t version = store.ComponentMutationVersion(id);
+	Velocity *velocity = store.GetMutableImmediate<Velocity>(entity);
+	REQUIRE(velocity != nullptr);
+	velocity->X = 5;
+	CHECK(store.ComponentMutationVersion(id) != version);
+	CHECK(store.Changed<Velocity>(entity));
+	CHECK_FALSE(store.ComponentMutationEscaped(id));
+	(void)store.GetMutable<Velocity>(entity);
+	CHECK(store.ComponentMutationEscaped(id));
 }

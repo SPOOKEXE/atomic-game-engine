@@ -5,6 +5,7 @@
 #include <engine/ecs/Column.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <deque>
 #include <mutex>
@@ -76,6 +77,12 @@ namespace engine::ecs {
 			return table;
 		}
 
+		// See `Classes::DefaultsRevision`.
+		std::atomic<uint64_t> &DefaultsRevisionCounter() {
+			static std::atomic<uint64_t> counter{1};
+			return counter;
+		}
+
 		const ClassInfo &Missing() {
 			static const ClassInfo missing;
 			return missing;
@@ -110,7 +117,11 @@ namespace engine::ecs {
 						[&property](const PropertyDescriptor &held) { return held.Name == property.Name; }
 					);
 					if (existing != entry.Merged.end()) {
-						*existing = property;
+						PropertyDescriptor replacement = property;
+						if (!replacement.PropertiesTag.IsValid()) {
+							replacement.PropertiesTag = existing->PropertiesTag;
+						}
+						*existing = replacement;
 					} else {
 						entry.Merged.push_back(property);
 					}
@@ -120,6 +131,10 @@ namespace engine::ecs {
 			entry.MergedAt = table.Revision;
 			Republish(entry);
 		}
+
+		// See `Classes::Revision`. Mirrors every `Table::Revision` bump, plus
+		// viewer-only flag changes, so readers need no lock.
+		std::atomic<uint64_t> publishedRevision{0};
 	}
 
 	ClassId
@@ -173,6 +188,7 @@ namespace engine::ecs {
 
 		const auto id = ClassId{static_cast<uint32_t>(table.Entries.size())};
 		table.Entries.emplace_back();
+		DefaultsRevisionCounter().fetch_add(1, std::memory_order_release);
 		Entry &entry = table.Entries.back();
 
 		entry.Info.Name = key;
@@ -230,6 +246,35 @@ namespace engine::ecs {
 		// Every merged list in the table is now potentially stale, including
 		// ones built for classes registered before this declaration.
 		table.Revision++;
+		publishedRevision.fetch_add(1, std::memory_order_release);
+	}
+
+	bool Classes::SetPropertiesTag(ClassId owner, std::string_view propertyName, core::Name tag) {
+		auto &table = Get();
+		std::lock_guard lock(table.Guard);
+
+		if (!owner.IsValid() || owner.Index >= table.Entries.size()) {
+			return false;
+		}
+
+		Entry &entry = table.Entries[owner.Index];
+		const auto property = std::find_if(
+			entry.Declared.begin(),
+			entry.Declared.end(),
+			[propertyName](const PropertyDescriptor &candidate) { return candidate.Spelling == propertyName; }
+		);
+		if (property == entry.Declared.end()) {
+			return false;
+		}
+
+		if (property->PropertiesTag == tag) {
+			return true;
+		}
+
+		property->PropertiesTag = tag;
+		table.Revision++;
+		publishedRevision.fetch_add(1, std::memory_order_release);
+		return true;
 	}
 
 	void Classes::SetDefault(ClassId owner, ComponentId component, const void *value) {
@@ -255,6 +300,7 @@ namespace engine::ecs {
 			Column column(component);
 			column.PushCopy(value);
 			entry.Defaults.emplace(component.Index, std::move(column));
+			DefaultsRevisionCounter().fetch_add(1, std::memory_order_release);
 			return;
 		}
 
@@ -309,6 +355,17 @@ namespace engine::ecs {
 		return entry.Info;
 	}
 
+	void Classes::Alias(std::string_view name, ClassId target) {
+		auto &table = Get();
+		const core::Name key(name);
+		std::lock_guard lock(table.Guard);
+		if (!target.IsValid() || target.Index >= table.Entries.size()) {
+			ENGINE_ERROR("class alias '{}' names a class that does not exist.", key.Text());
+			std::abort();
+		}
+		table.ByName.emplace(key.Id(), target);
+	}
+
 	ClassId Classes::Find(core::Name name) {
 		auto &table = Get();
 		std::shared_lock lock(table.Guard);
@@ -324,6 +381,20 @@ namespace engine::ecs {
 			return;
 		}
 		table.Entries[id.Index].Info.Creatable = creatable;
+	}
+
+	void Classes::SetRuntimeLocal(ClassId id, bool local) {
+		auto &table = Get();
+		std::lock_guard lock(table.Guard);
+		if (!id.IsValid() || id.Index >= table.Entries.size()) {
+			return;
+		}
+		table.Entries[id.Index].Info.RuntimeLocal = local;
+		publishedRevision.fetch_add(1, std::memory_order_release);
+	}
+
+	uint64_t Classes::Revision() {
+		return publishedRevision.load(std::memory_order_acquire);
 	}
 
 	void Classes::SetKind(ClassId id, ClassKind kind) {
@@ -379,6 +450,30 @@ namespace engine::ecs {
 			}
 		}
 		return nullptr;
+	}
+
+	void Classes::ResolveDefaults(ClassId id, std::vector<std::pair<ComponentId, const void *>> &out) {
+		out.clear();
+		auto &table = Get();
+		std::shared_lock lock(table.Guard);
+		if (!id.IsValid() || id.Index >= table.Entries.size()) {
+			return;
+		}
+		const Entry &entry = table.Entries[id.Index];
+		for (const ComponentId component : entry.Info.Set->Ids()) {
+			for (const ClassId step : entry.Ancestry) {
+				const Entry &level = table.Entries[step.Index];
+				const auto found = level.Defaults.find(component.Index);
+				if (found != level.Defaults.end()) {
+					out.emplace_back(component, found->second.At(0));
+					break;
+				}
+			}
+		}
+	}
+
+	uint64_t Classes::DefaultsRevision() {
+		return DefaultsRevisionCounter().load(std::memory_order_acquire);
 	}
 
 	size_t Classes::Count() {

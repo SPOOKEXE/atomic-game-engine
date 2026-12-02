@@ -31,9 +31,9 @@
 
 #include <engine/core/Name.hpp>
 #include <engine/core/types/Vector3.hpp>
-#include <engine/ecs/Store.hpp>
-#include <engine/gui/Input.hpp>
-#include <engine/scene/Input.hpp>
+#include <engine/ecs/StoreFwd.hpp>
+#include <engine/gui/Event.hpp>
+#include <engine/scene/characters/Input.hpp>
 #include <engine/script/Signals.hpp>
 
 #include <cstdint>
@@ -283,6 +283,8 @@ namespace engine::script {
 		// @param released Filled in with the callable it held.
 		// @return `false` when nothing of that name is bound.
 		bool Unbind(std::string_view name, CallbackRef &released);
+		// discard the stopped source's handler without calling script cleanup.
+		bool DropCallback(CallbackRef callback);
 
 		// Drops every action.
 		//

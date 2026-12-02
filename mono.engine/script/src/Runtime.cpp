@@ -1,13 +1,23 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/gui/PlayerGui.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/script/ComputeBridge.hpp>
 #include <engine/script/DataScriptExecutor.hpp>
 #include <engine/script/Instances.hpp>
+#include <engine/script/ProceduralService.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/script/SourceCache.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <sstream>
 
 #ifdef _MSC_VER
@@ -15,6 +25,43 @@
 #endif
 
 namespace engine::script {
+	namespace {
+		std::atomic<uint64_t> NextRuntimeIdentity{1};
+
+		uint64_t AllocateRuntimeIdentity() {
+			uint64_t identity = NextRuntimeIdentity.load(std::memory_order_relaxed);
+			for (;;) {
+				if (identity == 0) std::abort();
+				const uint64_t next = identity == std::numeric_limits<uint64_t>::max() ? 0 : identity + 1;
+				if (NextRuntimeIdentity.compare_exchange_weak(
+						identity, next, std::memory_order_relaxed, std::memory_order_relaxed
+					))
+					return identity;
+			}
+		}
+	}
+
+	Runtime::Runtime(ecs::Store &store, const RuntimeLimits &limits)
+		: IdentityValue(AllocateRuntimeIdentity()), Store(store), HostRoleValue(limits.Role),
+		  ScriptOriginValue(limits.Origin), ScriptCapabilitiesValue(limits.EffectiveCapabilities()),
+		  DataCapture(limits.DataCapture), DataLifecycle(limits.DataLifecycle),
+		  Compute(limits.Compute ? limits.Compute(IdentityValue, store.Identity()) : nullptr),
+		  PackageOnly(limits.PackageOnly) {}
+
+	Runtime::~Runtime() {
+		if (Compute) Compute->Detach();
+		if (Procedural) Procedural->Detach();
+	}
+
+	void Runtime::BindProceduralEndpoint() {
+		if (Procedural || PackageOnly || !Can(ScriptCapabilities::World) || Store.AdoptOnly()) return;
+		RegisterScriptComponents();
+
+		procedural::Diagnostic diagnostic;
+		Procedural = OpenProceduralEndpoint(
+			Store, IdentityValue, ProceduralWorldMode::AuthoritativeSerial, diagnostic
+		);
+	}
 
 	DataScriptPackageRunResult
 	Runtime::RunDataScriptPackage(const DataScriptPackageContext &, std::string_view, std::string_view) {
@@ -290,6 +337,16 @@ namespace engine::script {
 		}
 	}
 
+	void Runtime::DeliverTeleported(ecs::Entity player, std::string place) {
+		MarkWorldSwapUsed();
+		PendingTeleported.emplace_back(player, std::move(place));
+	}
+
+	void Runtime::DeliverTeleportInitFailed(ecs::Entity player, std::string place, std::string message) {
+		MarkWorldSwapUsed();
+		PendingTeleportFailures.push_back({player, std::move(place), std::move(message)});
+	}
+
 	bool Runtime::RunFile(const std::string &path) {
 		std::ifstream file(path, std::ios::binary);
 		if (!file) {
@@ -304,6 +361,13 @@ namespace engine::script {
 
 	size_t Runtime::RunWorldScripts() {
 		Error.clear();
+		if (HostRoleValue.Client) {
+			const auto *local = Store.Resource<scene::LocalPlayer>();
+			if (local != nullptr)
+				(void)gui::RefreshPlayerGuiProjection(
+					Store, local->Instance, scene::CharacterOf(Store, local->Instance)
+				);
+		}
 
 		const std::vector<ecs::Entity> scripts = ScriptsIn(Store, HostRoleValue.Server, HostRoleValue.Client);
 
@@ -327,7 +391,13 @@ namespace engine::script {
 			bool ok = false;
 			unsigned long fault = 0;
 			try {
-				ok = RunInstanceIsolated(*this, instance, fault);
+				if (ActiveSourceOf(Store, instance).IsValid() &&
+					ActiveLanguageOf(Store, instance) != Which()) {
+					Error = "script '" + Store.GetFullName(instance) +
+							"' has a different language from this world's runtime";
+				} else {
+					ok = RunInstanceIsolated(*this, instance, fault);
+				}
 			} catch (const std::exception &failure) {
 				Error = failure.what();
 			} catch (...) {
@@ -397,7 +467,13 @@ namespace engine::script {
 			bool ok = false;
 			unsigned long fault = 0;
 			try {
-				ok = RunInstanceIsolated(*this, instance, fault);
+				if (ActiveSourceOf(Store, instance).IsValid() &&
+					ActiveLanguageOf(Store, instance) != Which()) {
+					Error = "script '" + Store.GetFullName(instance) +
+							"' has a different language from this world's runtime";
+				} else {
+					ok = RunInstanceIsolated(*this, instance, fault);
+				}
 			} catch (const std::exception &failure) {
 				Error = failure.what();
 			} catch (...) {

@@ -1,0 +1,8 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Byte-precision imagegraph intermediates. Encoded/raw RGBA8 values match the CPU
+// document's numeric contract; hardware filtering and sRGB conversion cannot.
+layout(set = 1, binding = 0, rgba8) writeonly uniform image2D targetImage;
+
+#include "imagegraph-nodes.glsl"

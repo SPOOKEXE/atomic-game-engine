@@ -5,6 +5,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
+#include <exception>
 #include <iostream>
 #include <map>
 #include <mutex>
@@ -13,6 +14,10 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
 namespace fs = std::filesystem;
 using namespace testrunner;
@@ -26,7 +31,9 @@ int main(int argc, char **argv) {
 	arguments.Flag("no-report", "Write no documents");
 	arguments.Flag("all", "Run every suite, cache or not");
 	arguments.Flag("gpu-tests", "Run every suite, including headless GPU cases");
-	arguments.Value("jobs", "N", "Suites to run at once (default: 8; 1 is one after another)");
+	arguments.Value("tier", "NAME", "Only suites declaring TEST_TIER(NAME), such as fast");
+	arguments.Value("slow", "MODE", "[slow] cases: include (default), skip or only");
+	arguments.Value("jobs", "N", "Discovery and suite workers (default: 8; 1 is one after another)");
 	arguments.Flag("list", "List suites and signatures, run nothing");
 	arguments.Flag("verbose", "Name every skipped suite");
 
@@ -60,8 +67,24 @@ int main(int argc, char **argv) {
 		return 2;
 	}
 
-	const fs::path cachePath = arguments.Get("cache") ? fs::path(std::string(*arguments.Get("cache")))
-													  : fs::path(".cache/smart-tests.txt");
+	const std::string slowMode = arguments.Get("slow") ? std::string(*arguments.Get("slow")) : "include";
+	SlowCases slow = SlowCases::Include;
+	if (slowMode == "skip") {
+		slow = SlowCases::Skip;
+	} else if (slowMode == "only") {
+		slow = SlowCases::Only;
+	} else if (slowMode != "include") {
+		std::fprintf(stderr, "--slow must be include, skip or only, not '%s'\n", slowMode.c_str());
+		return 2;
+	}
+
+	// A run that skips or isolates [slow] cases proves only part of each suite,
+	// so it keeps its own cache. Sharing one would let `just test` treat a suite
+	// whose slow cases never ran as already passed.
+	const fs::path cachePath = arguments.Get("cache")	 ? fs::path(std::string(*arguments.Get("cache")))
+							   : slow == SlowCases::Skip ? fs::path(".cache/smart-tests-skip-slow.txt")
+							   : slow == SlowCases::Only ? fs::path(".cache/smart-tests-slow-only.txt")
+														 : fs::path(".cache/smart-tests.txt");
 
 	// Beside the cache rather than inside the build tree, and for the same
 	// reason: it is one document about the repository, not one per preset
@@ -69,11 +92,14 @@ int main(int argc, char **argv) {
 	const fs::path reportDirectory =
 		arguments.Get("report") ? fs::path(std::string(*arguments.Get("report"))) : fs::path(".cache");
 
+	const int requested = static_cast<int>(arguments.GetNumber("jobs", 8.0));
+	const auto jobs = static_cast<size_t>(std::max(requested, 1));
 	std::vector<Suite> suites;
-	for (const auto &binary : FindTestBinaries(buildDirectory)) {
-		for (auto &suite : ReadSuites(binary, buildDirectory)) {
-			suites.push_back(std::move(suite));
-		}
+	try {
+		suites = ReadSuites(FindTestBinaries(buildDirectory), buildDirectory, jobs);
+	} catch (const std::exception &error) {
+		std::fprintf(stderr, "%s\n", error.what());
+		return 1;
 	}
 
 	if (suites.empty()) {
@@ -87,8 +113,23 @@ int main(int argc, char **argv) {
 	}
 
 	std::vector<std::string> warnings;
-	const auto closures = ReadDependencyClosures(buildDirectory);
-	const auto signatures = ComputeSignatures(suites, closures, warnings);
+	// Release dependency storage after hashing so it does not compete with child tests.
+	auto signatures = ComputeSignatures(suites, ReadDependencyClosures(buildDirectory), warnings);
+#if defined(__GLIBC__)
+	// Ask glibc to release free pages once before child tests share the memory budget.
+	(void)malloc_trim(0);
+#endif
+	// Explicit cache paths must still distinguish what this run actually proves.
+	for (auto &[id, signature] : signatures) {
+		signature += arguments.Has("gpu-tests") ? ":gpu:" : ":cpu:";
+		signature += slowMode;
+	}
+	if (slow == SlowCases::Only) {
+		for (const auto &suite : suites)
+			signatures.at(suite.Id) += suite.HasSlowCases
+										   ? (*suite.HasSlowCases ? ":slow-present" : ":slow-empty")
+										   : ":slow-unknown";
+	}
 
 	// Reported rather than swallowed: every one of these means the cascade is
 	// covering less than it claims to.
@@ -103,11 +144,30 @@ int main(int argc, char **argv) {
 		return 0;
 	}
 
+	// Filtered at selection, never at discovery: every suite still signs, so
+	// the cache keeps entries for suites outside the tier.
+	const std::string tier = arguments.Get("tier") ? std::string(*arguments.Get("tier")) : "";
+	if (!tier.empty() &&
+		std::none_of(suites.begin(), suites.end(), [&](const Suite &suite) { return suite.Tier == tier; })) {
+		std::fprintf(stderr, "no suite declares TEST_TIER(\"%s\")\n", tier.c_str());
+		return 2;
+	}
+
 	auto cache = LoadCache(cachePath);
 
 	std::vector<const Suite *> stale;
 	std::vector<const Suite *> skipped;
+	std::vector<const Suite *> noSlowCases;
+	size_t outsideTier = 0;
 	for (const auto &suite : suites) {
+		if (!tier.empty() && suite.Tier != tier) {
+			outsideTier++;
+			continue;
+		}
+		if (slow == SlowCases::Only && !suite.MayHaveSlowCases()) {
+			noSlowCases.push_back(&suite);
+			continue;
+		}
 		const auto previous = cache.find(suite.Id);
 		const auto &signature = signatures.at(suite.Id);
 
@@ -123,7 +183,12 @@ int main(int argc, char **argv) {
 		}
 	}
 
-	std::cout << stale.size() << " suite(s) to run, " << skipped.size() << " unchanged\n";
+	std::cout << stale.size() << " suite(s) to run, " << skipped.size() << " unchanged";
+	if (!tier.empty()) {
+		std::cout << ", " << outsideTier << " outside tier " << tier;
+	}
+	if (!noSlowCases.empty()) std::cout << ", " << noSlowCases.size() << " without slow cases";
+	std::cout << '\n';
 	if (arguments.Has("verbose")) {
 		for (const auto *suite : skipped) {
 			std::cout << "  skip " << suite->Id << '\n';
@@ -143,16 +208,15 @@ int main(int argc, char **argv) {
 	std::map<std::string, SuiteReport> reports;
 	unsigned long long totalMicroseconds = 0;
 
-	// **Eight by default, and the number is measured rather than chosen.**
-	// On this tree, twenty-four threads: serial is 2 m 54 s, `--jobs 8`
-	// is about 3 m 20 s, and higher counts oversubscribe the machine and
-	// slow things down. A test runner that goes red under its own
-	// concurrency is worse than a slow one, so the default is the fastest
-	// setting that was not observed to flake. `--jobs 1` is the old
-	// behaviour exactly, and a higher number is there for anybody who
-	// would rather have the minute back.
-	const int requested = static_cast<int>(arguments.GetNumber("jobs", 8.0));
-	const auto jobs = static_cast<size_t>(std::max(requested, 1));
+	// Cached durations put known long suites first, reducing the final idle tail.
+	// Unknown and equal-cost suites retain their discovery order.
+	std::stable_sort(stale.begin(), stale.end(), [&](const Suite *left, const Suite *right) {
+		const auto duration = [&](const Suite *suite) {
+			const auto previous = cache.find(suite->Id);
+			return previous == cache.end() ? 0ULL : previous->second.Microseconds;
+		};
+		return duration(left) > duration(right);
+	});
 
 	// Each worker reuses its slot only within this invocation's directory.
 	const auto scratchFor = [&scratch](size_t slot) {
@@ -165,9 +229,13 @@ int main(int argc, char **argv) {
 		bool Ok = false;
 	};
 
+	const auto groups = PlanSuiteGroups(stale);
+	std::map<const Suite *, size_t> suiteIndices;
+	for (size_t index = 0; index < stale.size(); index++)
+		suiteIndices[stale[index]] = index;
 	std::vector<Outcome> outcomes(stale.size());
 	std::atomic<size_t> next{0};
-	const size_t width = std::min(jobs, stale.size());
+	const size_t width = std::min(jobs, groups.size());
 
 	struct ProgressEvent {
 		size_t Slot;
@@ -202,16 +270,24 @@ int main(int argc, char **argv) {
 		for (size_t slot = 0; slot < width; slot++) {
 			workers.emplace_back([&, slot] {
 				const fs::path mine = scratchFor(slot);
-				for (size_t index = next++; index < stale.size(); index = next++) {
-					const Suite *suite = stale[index];
-					Outcome &outcome = outcomes[index];
-					outcome.Report.Id = suite->Id;
-					outcome.Report.Ran = true;
-					publish(slot, index, true);
-					outcome.Ok =
-						RunSuite(*suite, mine, arguments.Has("gpu-tests"), outcome.Output, outcome.Report);
-					outcome.Report.Passed = outcome.Ok;
-					publish(slot, index, false);
+				for (size_t groupIndex = next++; groupIndex < groups.size(); groupIndex = next++) {
+					const auto &group = groups[groupIndex];
+					for (const Suite *suite : group)
+						publish(slot, suiteIndices.at(suite), true);
+					std::string output;
+					auto groupReports = RunSuiteGroup(group, mine, arguments.Has("gpu-tests"), slow, output);
+					bool outputAssigned = false;
+					for (size_t member = 0; member < group.size(); member++) {
+						const size_t index = suiteIndices.at(group[member]);
+						Outcome &outcome = outcomes[index];
+						outcome.Report = std::move(groupReports[member]);
+						outcome.Ok = outcome.Report.Passed;
+						if (!outcome.Ok && !outputAssigned) {
+							outcome.Output = output;
+							outputAssigned = true;
+						}
+						publish(slot, index, false);
+					}
 				}
 			});
 		}
@@ -303,6 +379,13 @@ int main(int argc, char **argv) {
 	if (!arguments.Has("no-report")) {
 		std::vector<SuiteReport> everything;
 		everything.reserve(suites.size());
+		for (const auto *suite : noSlowCases) {
+			SuiteReport report;
+			report.Id = suite->Id;
+			report.Passed = true;
+			report.NoSlowCases = true;
+			everything.push_back(std::move(report));
+		}
 
 		for (const auto *suite : skipped) {
 			const auto cached = cache.find(suite->Id);

@@ -15,6 +15,18 @@ namespace engine::script {
 
 	class JavaScriptRuntime final : public Runtime {
 	  public:
+		class EntryGuard {
+		  public:
+			explicit EntryGuard(const JavaScriptRuntime &runtime);
+			EntryGuard(const EntryGuard &) = delete;
+			EntryGuard &operator=(const EntryGuard &) = delete;
+
+			operator bool() const;
+
+		  private:
+			Runtime::StackGuard Crossing;
+		};
+
 		JavaScriptRuntime(ecs::Store &store, const RuntimeLimits &limits);
 		~JavaScriptRuntime() override;
 
@@ -26,6 +38,7 @@ namespace engine::script {
 		bool RunInstance(ecs::Entity instance) override;
 
 		bool Heartbeat(float delta) override;
+		bool DeliverRemoteEvent(std::span<const std::byte> message, ecs::Entity sender) override;
 
 		Language Which() const override {
 			return Language::JavaScript;
@@ -43,15 +56,20 @@ namespace engine::script {
 		//
 		// @return Cumulative steps since this runtime was made.
 		uint64_t StepsTaken() const override;
+		VmMemorySnapshot MemorySnapshot() const override;
 
 		// --- the host seam ---------------------------------------------------
 
 		void SetHost(HostSurface *host) override;
 		bool Invoke(HostCallback callback, HostArguments arguments) override;
 		bool Invoke(HostCallback callback, HostArguments arguments, HostValue &result) override;
+		bool ResolveHostCall(uint64_t token, bool succeeded, HostValue value, std::string failure) override;
+		bool FireHostEvent(ecs::Entity subject, std::string_view event, HostArguments arguments) override;
 		void Release(HostCallback callback) override;
 
 	  private:
+		bool
+		RunSource(std::string_view source, std::string_view name, const HostRole &, ecs::Entity instance);
 		// Drains promise reactions until there are none left, or until
 		// `RuntimeLimits::JobBudget` of them have run.
 		//

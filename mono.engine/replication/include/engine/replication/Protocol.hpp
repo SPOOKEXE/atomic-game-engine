@@ -8,6 +8,8 @@
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Entity.hpp>
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -79,6 +81,9 @@ namespace engine::replication {
 		//
 		// @since v0.15
 		Disputed,
+
+		// A bounded script-defined component schema, sent before its values.
+		Schemas,
 	};
 
 	// Returns a stable, human-readable name for a message kind.
@@ -107,36 +112,21 @@ namespace engine::replication {
 	//
 	// Unknown versions are refused; wire changes require a version bump.
 	//
-	// **8 - no message changed shape, and it still had to move.** A peer of
-	// version 7 registers `ecs.InstanceClass` and would resolve the name in a
-	// delta perfectly well, then read a length-prefixed class name as a raw
-	// four-byte `ClassId` and lose the cursor for every value behind it. A
-	// version's job is to refuse that at the first field rather than at the
-	// twentieth; the two encodings are indistinguishable from the bytes alone,
-	// which is the same test `ecs::Store::SNAPSHOT_VERSION` 3 applies to the
-	// same change on the other side.
-	//
-	// **9 - the same shape of change, one type along, plus components a version
-	// 8 peer has never registered.** `script.LuaSourceContainer` now writes its
-	// path as text where it used to write the `core::Name`'s interning index, so
-	// a version 8 reader would consume a length prefix as a four-byte id and
-	// lose every value behind it - the version 8 story exactly, and the reason
-	// `ecs::Store::SNAPSHOT_VERSION` moved to 4 beside it. The interface and
-	// script sets crossing for the first time is the milder half: a peer that
-	// never registered `gui.Element` refuses the whole delta as naming an
-	// unknown component, which is loud, but there is no reason to make it find
-	// that out one message at a time.
-	// **10 - the admission set gained a fifth message.** A version 9 server has
-	// no `AdmissionKind::Refuse`, so it drops one as a malformed admission
-	// rather than reading it as a refusal - which is the timeout the refusal
-	// exists to remove, arriving anyway. Refused at the door instead: this is
-	// also the number `network::Advert::Protocol` carries, so two builds that
-	// disagree here do not appear joinable in a browser either.
-	// **13 - transform positions widened from +-64 m to +-2048 m while keeping
-	// their ten-byte shape.** A peer on the old grid would decode the same
-	// sixteen-bit codes at different coordinates, so the unchanged length is
-	// exactly why the version has to reject the mismatch at admission.
-	inline constexpr uint16_t PROTOCOL_VERSION = 13;
+	// Snapshot, delta and acknowledgement messages carry publication revisions.
+	// Admission refuses peers that cannot distinguish edits at one simulation tick.
+	inline constexpr uint16_t PROTOCOL_VERSION = 16;
+
+	// One piece of one immutable script-defined component description.
+	struct SchemaChunk {
+		// Stable component name, never the sender's registration index.
+		core::Name Component;
+		// Total encoded definition bytes, bounded before receiver allocation.
+		uint32_t TotalBytes = 0;
+		// Byte position in that definition.
+		uint32_t Offset = 0;
+		// This piece of the definition.
+		std::vector<std::byte> Bytes;
+	};
 
 	// Which half of a join a snapshot chunk belongs to.
 	//
@@ -155,24 +145,20 @@ namespace engine::replication {
 		// that swept everything this blob failed to mention would empty the
 		// world it is about to be sent again.
 		//
-		// **Two senders build one, and the shape is what they have in common.**
-		// `Authority::SetPreface` puts the entities a host wants a client to
-		// hold before the world in front of the join; `Authority::StageOversize`
-		// puts an entity whose row is larger than any delta message here
-		// mid-session, because a value that needs chunking needs the path that
-		// chunks. Neither can be in flight while the other is: both require the
-		// client to be owed nothing.
 		Preface,
 
 		// The whole of what a client may see, and the blob that ends the join.
 		World,
+
+		// A standalone component slice. Completion acknowledges this publication.
+		Overlay,
 	};
 
 	// One piece of a snapshot.
 	//
 	// @since v0.3
 	struct SnapshotChunk {
-		// Which of the join's two blobs this is part of.
+		// Whether this belongs to a join or a standalone overlay.
 		//
 		// **Part of the buffer's identity at the far side, not a label.** Both
 		// blobs are stamped with the tick they were taken at, so two of the same
@@ -201,9 +187,12 @@ namespace engine::replication {
 
 		// This chunk's bytes.
 		std::vector<std::byte> Bytes;
+
+		// Publication identity, independent of the simulation clock.
+		uint64_t Revision = 0;
 	};
 
-	// One component's changed rows, for one tick.
+	// One component's changed rows, for one publication.
 	//
 	// @since v0.3
 	struct ComponentDelta {
@@ -223,9 +212,12 @@ namespace engine::replication {
 		// values are one memcpy per run of adjacent rows - which is what
 		// `EachChangedBatch` yields and the reason it yields runs at all.
 		std::vector<std::byte> Values;
+
+		// Rows whose authoritative component was removed. NULL_ENTITY names a resource.
+		std::vector<ecs::Entity> Removed = {};
 	};
 
-	// What moved in one tick.
+	// What moved in one publication.
 	//
 	// @since v0.3
 	struct Delta {
@@ -253,6 +245,12 @@ namespace engine::replication {
 		// Highest client input tick consumed before this authoritative state.
 		// Client input ticks and world ticks have independent origins and rates.
 		uint64_t ConsumedInput = 0;
+
+		// Distinguishes publications at the same simulation tick.
+		uint64_t Revision = 0;
+
+		// Last fully acknowledged publication used to build this delta.
+		uint64_t BaselineRevision = 0;
 	};
 
 	// Which entities a client holds, and the three ways that changes.
@@ -383,6 +381,9 @@ namespace engine::replication {
 
 		// Input acknowledgement actually received, independent of snapshot progress.
 		uint64_t ConsumedInput = 0;
+
+		// Last publication applied in full, including every multipart value.
+		uint64_t Revision = 0;
 	};
 
 	// Writes an identity claim.
@@ -398,6 +399,8 @@ namespace engine::replication {
 	// @param chunk  The chunk to write.
 	// @since v0.3
 	void WriteMessage(core::ByteWriter &writer, const SnapshotChunk &chunk);
+	// Writes a bounded component definition chunk.
+	void WriteMessage(core::ByteWriter &writer, const SchemaChunk &chunk);
 
 	// Writes a delta.
 	//
@@ -469,6 +472,7 @@ namespace engine::replication {
 		// other than `Kind` is reading a value no sender sent.
 		//@{
 		SnapshotChunk Chunk;
+		SchemaChunk Schema;
 		replication::Delta Delta;
 		replication::Structure Structure;
 		replication::Input Input;
@@ -500,6 +504,26 @@ namespace engine::replication {
 	//         understands.
 	// @since v0.13
 	std::optional<MessageKind> PeekMessageKind(std::span<const std::byte> message);
+
+	// How many message kinds `MessageKind` declares.
+	inline constexpr size_t MESSAGE_KINDS = static_cast<size_t>(MessageKind::Schemas) + 1;
+
+	// Messages and bytes counted by message kind, for a network panel's traffic
+	// breakdown. Bytes are whole messages as handed to or taken from a port,
+	// before transport framing. A message this build cannot name lands in
+	// `Unknown*`.
+	struct TrafficBreakdown {
+		std::array<uint64_t, MESSAGE_KINDS> Messages{};
+		std::array<uint64_t, MESSAGE_KINDS> Bytes{};
+		uint64_t UnknownMessages = 0;
+		uint64_t UnknownBytes = 0;
+
+		// Counts one message by peeking its kind.
+		void Count(std::span<const std::byte> message);
+
+		// Every byte counted, named or not.
+		uint64_t TotalBytes() const;
+	};
 
 	// The most entities or components one message may carry.
 	//

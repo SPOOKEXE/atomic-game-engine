@@ -18,8 +18,11 @@ mono_add_library(client
 		Engine::world
 		Engine::input
 		# L7, `shared`. The tree a shipped client draws its own interface from.
-		# `Engine::ui` is the editor's toolkit and is deliberately absent.
 		Engine::gui
+
+		# L12, `client`. Dear ImGui, for the F9 debug panel only
+		# (`DebugPanel.cpp`). The game's own interface stays on `Engine::gui`.
+		Engine::ui
 
 		# L8, `shared`. `client/Client.hpp` includes `assets/ContentPolicy.hpp`
 		# to hold the process's content policy, and `Client.cpp` names the
@@ -34,6 +37,7 @@ mono_add_library(client
 		# the render node kinds. Undeclared until v0.19, arriving through
 		# `Engine::render`.
 		Engine::graph
+		Engine::imagegraph
 
 		Engine::render
 
@@ -49,6 +53,7 @@ mono_add_library(client
 		# `render::ParticleBatch`es - see `client/Scene.hpp`, which explains why
 		# that conversion is here rather than in `effects`.
 		Engine::effects
+		Engine::weather
 
 		# L8, `shared`. Named because `client/src/Scene.cpp` includes
 		# `physics/Characters.hpp` and `physics/Query.hpp` and calls
@@ -153,5 +158,5 @@ mono_add_program(client
 
 if(TARGET test_client)
 	add_dependencies(test_client client)
-	target_link_libraries(test_client PRIVATE Vendor::asio Vendor::json)
+	target_link_libraries(test_client PRIVATE Vendor::asio Vendor::json Engine::testing)
 endif()

@@ -11,13 +11,14 @@
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/examples/Scene.hpp>
-#include <engine/scene/ActiveCamera.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/EditableImage.hpp>
-#include <engine/scene/EditableMesh.hpp>
-#include <engine/scene/Materials.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/Shaders.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/content/Materials.hpp>
+#include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/editable/EditableImage.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -71,9 +72,11 @@ TEST_CASE("SkyGrid PBR is a deterministic eight-variant terrain course", "[examp
 	Store store("benchmark.skygrid");
 	Scheduler systems;
 	std::shared_ptr<engine::script::Runtime> runtime;
+	engine::script::RuntimeLimits limits;
+	limits.Role = engine::script::HostRole::OfBoth();
 	std::string error;
 	const bool loaded = engine::examples::LoadScene(
-		store, systems, engine::examples::ExamplePath("BenchmarkSkyGrid.luau"), error, &runtime
+		store, systems, engine::examples::ExamplePath("BenchmarkSkyGrid.luau"), error, &runtime, &limits
 	);
 	INFO(error);
 	REQUIRE(loaded);

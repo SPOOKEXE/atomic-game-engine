@@ -35,6 +35,7 @@
 // @tier L9 · shared
 
 #include <engine/graph/RenderGraph.hpp>
+#include <engine/graphcore/Document.hpp>
 
 #include <cstdint>
 #include <span>
@@ -266,7 +267,18 @@ namespace engine::graph {
 		std::vector<Edit> Records;
 	};
 
-	// Replays a document into a graph.
+	// Replays edits into an empty graph without validating the resulting graph.
+	// Callers must validate or compile it before use. On refusal, graph may
+	// contain the successfully replayed prefix.
+	//
+	// @param document The edits.
+	// @param graph Filled in. Must be empty.
+	// @param offender Set to the name of what failed; untouched on success.
+	// @return `Ok`, `UnknownName`, or `Refused`.
+	PipelineDocumentStatus
+	ReplayDocument(const PipelineDocument &document, RenderGraph &graph, core::Name &offender);
+
+	// Replays and validates a document into a graph.
 	//
 	// **Into an empty graph**, for `bake::Build`'s reason: replaying onto one
 	// that already holds nodes would make a name resolve to something the
@@ -274,8 +286,7 @@ namespace engine::graph {
 	//
 	// @param document The edits.
 	// @param graph    Filled in. Must be empty.
-	// @param offender Set to the name or position of what failed. Untouched on
-	//                 success.
+	// @param offender Set to the name or position of what failed, or cleared on success.
 	// @return `Ok`, or why not.
 	PipelineDocumentStatus Build(const PipelineDocument &document, RenderGraph &graph, core::Name &offender);
 
@@ -315,52 +326,9 @@ namespace engine::graph {
 	// round-trip test meaningful.
 	//
 	// @since v0.11
-	class PipelineSet {
-	  public:
-		// Adds a pipeline, or replaces one of that name.
-		//
-		// **Replaces rather than refuses**, unlike `RenderGraph::AddResource`.
-		// A duplicate resource inside one graph is an authoring mistake with no
-		// sensible reading; saving over a pipeline is what "save" means.
-		//
-		// @param name     What it is called. An invalid name is refused.
-		// @param document The pipeline. Copied.
-		// @return `false` for an unnamed pipeline.
-		bool Set(core::Name name, PipelineDocument document);
-
-		// One pipeline.
-		//
-		// @param name Which.
-		// @return The document, or null when there is no such name.
-		const PipelineDocument *Find(core::Name name) const;
-
-		// Drops one.
-		//
-		// @param name Which.
-		// @return `false` when there was no such name.
-		bool Remove(core::Name name);
-
-		// Every name it holds, sorted.
-		//
-		// @return The names. Valid until the next `Set` or `Remove`.
-		std::span<const core::Name> Names() const {
-			return Order;
-		}
-
-		// How many pipelines it holds.
-		size_t Count() const {
-			return Order.size();
-		}
-
-		// Forgets everything.
-		void Clear();
-
-	  private:
-		// Parallel to `Order` and kept in step by every mutator, so `Names` can
-		// hand back a span rather than building one per call.
-		std::vector<core::Name> Order;
-		std::vector<PipelineDocument> Documents;
-	};
+	// The collection is graphcore's `DocumentSet`, shared with the bake
+	// pipeline set. An empty name is refused because it cannot be written back.
+	class PipelineSet : public graphcore::text::DocumentSet<PipelineDocument> {};
 
 	// Writes a set as text.
 	//

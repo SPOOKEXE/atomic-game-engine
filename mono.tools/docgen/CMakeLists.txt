@@ -66,6 +66,104 @@ set(MONO_DOCS_OUTPUT "${CMAKE_BINARY_DIR}/docs")
 set(MONO_DOCS_HEADER "${MONO_DOCS_OUTPUT}/header.html")
 set(MONO_DOCGEN_BINARY "${MONO_STAGE_ROOT}/tools/docgen")
 
+# Keep planning documents discoverable without flattening them into the active
+# guides. Use the same Markdown page-id derivation as WriteModulePages.cmake:
+# filename references also resolve to empty file-reference pages in Doxygen 1.9.8.
+file(MAKE_DIRECTORY "${MONO_DOCS_OUTPUT}")
+set(MONO_DOCS_MAINPAGE "${MONO_DOCS_OUTPUT}/Home.md")
+
+# Doxygen 1.18 turns a README.md into its directory's description rather than a
+# page, so `.claude/README.md` has no page id a `@subpage` can name. This copy
+# carries an explicit id that every Doxygen version keeps. The original stays an
+# input because AGENTS.md links to it by path.
+set(MONO_DOCS_AGENT_SKILLS "${MONO_DOCS_OUTPUT}/AgentSkills.md")
+set(agent_skills_source "${CMAKE_SOURCE_DIR}/.claude/README.md")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${agent_skills_source}")
+file(READ "${agent_skills_source}" agent_skills)
+string(REGEX REPLACE "^# ([^\n]+)" "# \\1 {#docs_agent_skills}" agent_skills "${agent_skills}")
+string(REPLACE "](../AGENTS.md)" "](@ref md_AGENTS)" agent_skills "${agent_skills}")
+file(CONFIGURE OUTPUT "${MONO_DOCS_AGENT_SKILLS}" CONTENT "${agent_skills}" @ONLY)
+
+file(GLOB_RECURSE MONO_DOCS_FUTURE_PAGES CONFIGURE_DEPENDS
+	"${CMAKE_SOURCE_DIR}/docs/future-work/*.md"
+	"${CMAKE_SOURCE_DIR}/docs/system-plans/*.md")
+file(GLOB_RECURSE MONO_DOCS_ARCHIVE_PAGES CONFIGURE_DEPENDS
+	"${CMAKE_SOURCE_DIR}/docs/retired/*.md")
+# Topic ownership lives in the template; new notes remain visible until classified.
+set(future_template "${CMAKE_CURRENT_SOURCE_DIR}/pages/FutureWork.md.in")
+file(STRINGS "${future_template}" future_entries REGEX "^[ \t]*-[ \t]+@subpage")
+set(future_claimed "")
+foreach(entry IN LISTS future_entries)
+	if(entry MATCHES "^[ \t]*-[ \t]+@subpage[ \t]+([A-Za-z0-9_-]+)([ \t]+\"[^\"]+\")?[ \t]*$")
+		list(APPEND future_claimed "${CMAKE_MATCH_1}")
+	else()
+		message(FATAL_ERROR "docs navigation: malformed owned subpage in ${future_template}: ${entry}")
+	endif()
+endforeach()
+set(additional_entries "")
+list(SORT MONO_DOCS_FUTURE_PAGES)
+foreach(page IN LISTS MONO_DOCS_FUTURE_PAGES)
+	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${page}")
+	file(READ "${page}" contents)
+	string(STRIP "${contents}" contents)
+	if(NOT contents STREQUAL "")
+		file(RELATIVE_PATH relative "${CMAKE_SOURCE_DIR}" "${page}")
+		string(REGEX REPLACE "\\.md$" "" page_id "${relative}")
+		string(REPLACE "_" "__" page_id "${page_id}")
+		string(REPLACE "." "_8" page_id "${page_id}")
+		string(REPLACE "/" "_2" page_id "${page_id}")
+		if(NOT "md_${page_id}" IN_LIST future_claimed)
+			string(APPEND additional_entries "- @subpage md_${page_id}\n")
+		endif()
+	endif()
+endforeach()
+set(MONO_DOCS_ADDITIONAL_LINK "")
+set(MONO_DOCS_ADDITIONAL_PAGE "")
+if(NOT additional_entries STREQUAL "")
+	set(MONO_DOCS_ADDITIONAL_LINK "- @subpage docs_future_additional\n\n  Notes awaiting topic classification.\n")
+	set(MONO_DOCS_ADDITIONAL_PAGE "@page docs_future_additional Additional proposals\n\n@htmlonly\n<div class=\"docs-directory\">\n@endhtmlonly\n\n${additional_entries}\n@htmlonly\n</div>\n@endhtmlonly\n")
+endif()
+configure_file("${future_template}" "${MONO_DOCS_OUTPUT}/FutureWork.md" @ONLY)
+
+# Planning claims the live roadmap and its decision records; the rest of the
+# rework and retired trees are history.
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/pages/Planning.md" planning_entries REGEX "@subpage[ \t]+md_")
+set(planning_claimed "")
+foreach(entry IN LISTS planning_entries)
+	if(entry MATCHES "@subpage[ \t]+(md_[A-Za-z0-9_-]+)")
+		list(APPEND planning_claimed "${CMAKE_MATCH_1}")
+	endif()
+endforeach()
+list(SORT MONO_DOCS_ARCHIVE_PAGES)
+set(navigation "# Archive {#docs_archive}\n\n")
+foreach(page IN LISTS MONO_DOCS_ARCHIVE_PAGES)
+	file(READ "${page}" contents)
+	string(STRIP "${contents}" contents)
+	if(NOT contents STREQUAL "")
+		file(RELATIVE_PATH relative "${CMAKE_SOURCE_DIR}" "${page}")
+		# Double underscores before introducing the dot/slash escapes.
+		string(REGEX REPLACE "\\.md$" "" page_id "${relative}")
+		string(REPLACE "_" "__" page_id "${page_id}")
+		string(REPLACE "." "_8" page_id "${page_id}")
+		string(REPLACE "/" "_2" page_id "${page_id}")
+		if(NOT "md_${page_id}" IN_LIST planning_claimed)
+			string(APPEND navigation "- @subpage md_${page_id}\n")
+		endif()
+	endif()
+endforeach()
+file(CONFIGURE OUTPUT "${MONO_DOCS_OUTPUT}/Archive.md"
+	CONTENT "${navigation}" @ONLY)
+
+# Resolve the same source-page hierarchy into native Doxygen navigation.
+include("${CMAKE_CURRENT_SOURCE_DIR}/Navigation.cmake")
+
+# Home lists the same categories the sidebar does, so it is written after them.
+configure_file(
+	"${CMAKE_CURRENT_SOURCE_DIR}/pages/Home.md.in"
+	"${MONO_DOCS_MAINPAGE}"
+	@ONLY
+)
+
 # One entry per line in the generated Doxyfile, quoted, because a checkout path
 # with a space in it is otherwise several inputs.
 set(MONO_DOCS_INPUT "")
@@ -74,17 +172,13 @@ set(MONO_DOCS_INPUT "")
 # root, because the root also holds mono.vendor - and a recursive walk of that
 # would pull in every markdown file SDL, imgui and shaderc ship.
 #
-# The order here is the order of the sidebar. Doxygen lists pages as it meets
-# them, so the three navigation pages are named individually and first - they
-# would otherwise be reached through the recursive `mono.tools` entry at the
-# bottom and sort alphabetically, which puts the modules above the guide to
-# reading them.
+# Home and category pages are explicit inputs before repository prose. Native
+# sidebar order comes from Layout.xml, generated from their ownership facts.
 #
-# `pages/` holds nothing but `@subpage` lists. Without them every document in
-# the repository is a sibling of every other one, and the sidebar is thirty
-# entries with no shape. The pages are the only place the grouping exists;
-# neither README.md nor any AGENTS.md declares a child, and none of them can be
-# asked to - several are checked in as unmodifiable.
+# `pages/` holds the task-oriented Home and the documentation category pages.
+# Their `@subpage` lists give each source page one parent in native navigation.
+# Protected repository documents remain unchanged, including README.md, which
+# is available as the project overview rather than copied into the Home page.
 #
 # They reference pages by the id Doxygen derives from the file's path, because a
 # markdown file that cannot be edited cannot be given an explicit `{#id}`. Those
@@ -94,10 +188,17 @@ set(MONO_DOCS_INPUT "")
 #
 #   just docs && ls .cache/build/dev/docs/html/md_*.html
 foreach(root IN ITEMS
-	"${CMAKE_SOURCE_DIR}/README.md"
+	"${MONO_DOCS_MAINPAGE}"
 	"${CMAKE_SOURCE_DIR}/mono.tools/docgen/pages/Repository.md"
+	"${CMAKE_SOURCE_DIR}/mono.tools/docgen/pages/Guides.md"
 	"${CMAKE_SOURCE_DIR}/mono.tools/docgen/pages/Standards.md"
+	"${CMAKE_SOURCE_DIR}/mono.tools/docgen/pages/Project.md"
 	"${CMAKE_SOURCE_DIR}/mono.tools/docgen/pages/Modules.md"
+	"${CMAKE_SOURCE_DIR}/mono.tools/docgen/pages/Planning.md"
+	"${CMAKE_SOURCE_DIR}/mono.tools/docgen/pages/Api.md"
+	"${CMAKE_SOURCE_DIR}/README.md"
+	"${MONO_DOCS_OUTPUT}/FutureWork.md"
+	"${MONO_DOCS_OUTPUT}/Archive.md"
 	"${CMAKE_SOURCE_DIR}/AGENTS.md"
 	"${CMAKE_SOURCE_DIR}/CONTRIBUTING.md"
 	"${CMAKE_SOURCE_DIR}/RUNNING.md"
@@ -113,6 +214,7 @@ foreach(root IN ITEMS
 	# smaller site - but the skills and commands beside it are instructions to
 	# a model, not documentation of the engine.
 	"${CMAKE_SOURCE_DIR}/.claude/README.md"
+	"${MONO_DOCS_AGENT_SKILLS}"
 	"${CMAKE_SOURCE_DIR}/mono.engine"
 	"${CMAKE_SOURCE_DIR}/mono.client"
 	"${CMAKE_SOURCE_DIR}/mono.server"
@@ -154,8 +256,6 @@ foreach(root IN ITEMS
 		string(APPEND MONO_DOCS_INPUT " \\\n                         \"${root}\"")
 	endif()
 endforeach()
-
-set(MONO_DOCS_MAINPAGE "${CMAKE_SOURCE_DIR}/README.md")
 
 # An empty markdown file still becomes a page, and a page with no heading in it
 # is titled from its filename. Four empty `docs/index.md` placeholders therefore
@@ -216,11 +316,7 @@ file(GLOB MONO_INCLUDE_ROOTS
 	"${CMAKE_SOURCE_DIR}/mono.launcher/include"
 	"${CMAKE_SOURCE_DIR}/mono.discord/include"
 	"${CMAKE_SOURCE_DIR}/mono.unified_tests/include"
-	# The editor, and the node graph library beside it. `mono.studio/nodegraph`
-	# was `mono.engine/nodegraph` until v0.19 and was covered by the engine glob
-	# above; without this line its headers would show `<mono.studio/nodegraph/
-	# include/nodegraph/Graph.hpp>` rather than `<nodegraph/Graph.hpp>`, and
-	# nothing would fail.
+	# The editor, and any library beside it with its own include root.
 	"${CMAKE_SOURCE_DIR}/mono.studio/include"
 	"${CMAKE_SOURCE_DIR}/mono.studio/*/include"
 	"${CMAKE_SOURCE_DIR}/mono.tools/*/include"
@@ -238,7 +334,7 @@ set(MONO_DOCS_STYLESHEETS
 set(MONO_DOCS_SCRIPT_FILES
 	"${MONO_AWESOME}/doxygen-awesome-fragment-copy-button.js"
 	"${MONO_AWESOME}/doxygen-awesome-paragraph-link.js"
-	"${MONO_AWESOME}/doxygen-awesome-interactive-toc.js")
+	"${CMAKE_CURRENT_SOURCE_DIR}/pages/Reading.js")
 set(MONO_DOCS_SCRIPTS "")
 foreach(script IN LISTS MONO_DOCS_SCRIPT_FILES)
 	string(APPEND MONO_DOCS_SCRIPTS " \\\n                         \"${script}\"")
@@ -280,6 +376,7 @@ add_custom_target(docs
 		-DDOXYGEN=${MONO_DOXYGEN}
 		-DOUTPUT=${MONO_DOCS_OUTPUT}
 		-DHEADER=${MONO_DOCS_HEADER}
+		-DLOGO=${MONO_DOCS_LOGO}
 		-P "${CMAKE_CURRENT_SOURCE_DIR}/RunDoxygen.cmake"
 	DEPENDS docgen
 	COMMENT "Documenting ${PROJECT_NAME} ${PROJECT_VERSION}"

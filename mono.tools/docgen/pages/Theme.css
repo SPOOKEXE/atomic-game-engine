@@ -1,20 +1,667 @@
-/* The generated reference follows the engine's fixed dark presentation. */
-html {
+/* Match the vendor dark selectors so system theme preferences cannot replace the palette. */
+html,
+html.dark-mode,
+html:not(.light-mode) {
     color-scheme: dark;
     --page-background-color: #000;
     --page-foreground-color: #fff;
-    --page-secondary-foreground-color: #b8b8b8;
+    --page-secondary-foreground-color: #c4c4c4;
     --header-background: #000;
+    --header-foreground: #fff;
     --side-nav-background: #000;
+    --side-nav-foreground: #fff;
     --searchbar-background: #000;
+    --searchbar-foreground: #fff;
+    --toc-background: #000;
+    --toc-foreground: #fff;
     --code-background: #000;
+    --code-foreground: #fff;
+    --section-code-background: #000;
+    --section-code-border: #363636;
     --fragment-background: #000;
+    --fragment-foreground: #fff;
+    --fragment-keyword: #d1b5ff;
+    --fragment-keywordtype: #b5d9ff;
+    --fragment-keywordflow: #ffd095;
+    --fragment-token: #a9e6b8;
+    --fragment-comment: #b0b0b0;
+    --fragment-link: #9ecbff;
+    --fragment-preprocessor: #9be0d4;
+    --fragment-linenumber-color: #b0b0b0;
+    --fragment-linenumber-background: #000;
+    --fragment-linenumber-border: #363636;
     --tablehead-background: #000;
+    --tablehead-foreground: #fff;
     --blockquote-background: #000;
-    --separator-color: #303030;
+    --blockquote-foreground: #fff;
+    --warning-color: #000;
+    --warning-color-dark: #ffd095;
+    --warning-color-darker: #fff;
+    --note-color: #000;
+    --note-color-dark: #9ecbff;
+    --note-color-darker: #fff;
+    --todo-color: #000;
+    --todo-color-dark: #d1b5ff;
+    --todo-color-darker: #fff;
+    --deprecated-color: #000;
+    --deprecated-color-dark: #c4c4c4;
+    --deprecated-color-darker: #fff;
+    --bug-color: #000;
+    --bug-color-dark: #ffb4b4;
+    --bug-color-darker: #fff;
+    --invariant-color: #000;
+    --invariant-color-dark: #a9e6b8;
+    --invariant-color-darker: #fff;
+    --separator-color: #363636;
     --primary-color: #fff;
-    --primary-dark-color: #d8d8d8;
+    --primary-dark-color: #ddd;
     --primary-light-color: #fff;
     --on-primary-color: #000;
     --link-color: #9ecbff;
+    --menu-focus-foreground: #fff;
+    --menu-focus-background: #000;
+    --menu-selected-background: #000;
+    --odd-color: #000;
+    --border-radius-large: 0;
+    --border-radius-medium: 0;
+    --border-radius-small: 0;
+    --searchbar-border-radius: 0;
+    --box-shadow: none;
+    --page-font-size: 15px;
+    --navigation-font-size: 14px;
+    --toc-font-size: 13px;
+    --code-font-size: 14px;
+    --title-font-size: 30px;
+    --side-nav-arrow-opacity: 0.8;
+    --side-nav-arrow-hover-opacity: 1;
+    --content-line-height: 24px;
+    --fragment-lineheight: 22px;
+    --table-line-height: 24px;
+    --tree-item-height: 26px;
+    --spacing-small: 4px;
+    --spacing-medium: 8px;
+    --spacing-large: 12px;
+    --spacing-xlarge: 16px;
+    --content-maxwidth: 1120px;
+    --side-nav-fixed-width: 260px;
+    --top-height: 112px;
+    --animation-duration: 0s;
+}
+
+#projectlogo img {
+    max-height: 38px;
+}
+
+.icon {
+    color: var(--on-primary-color);
+}
+
+#doc-content,
+div.contents .textblock {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+#nav-tree .item {
+    display: flex;
+    align-items: flex-start;
+    height: auto;
+    min-height: var(--tree-item-height);
+    padding-block: 3px;
+    line-height: 20px;
+    overflow: visible;
+}
+
+#nav-tree .item > a {
+    flex-shrink: 0;
+}
+
+#nav-tree .label {
+    flex: 1;
+    min-width: 0;
+    line-height: 20px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+code,
+span.tt {
+    padding: 0 3px;
+}
+
+.contents table.markdownTable,
+.contents table.doxtable,
+.contents table.fieldtable {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    border: 1px solid var(--separator-color);
+    box-sizing: border-box;
+}
+
+.contents table.markdownTable tbody,
+.contents table.doxtable tbody {
+    box-shadow: none;
+}
+
+div.fragment,
+pre.fragment,
+div.memproto,
+.contents .dyncontent {
+    max-width: 100%;
+    overflow-x: auto;
+    box-sizing: border-box;
+}
+
+.contents img,
+.contents iframe {
+    max-width: 100%;
+}
+
+.contents img {
+    height: auto;
+}
+
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+summary:focus-visible,
+[tabindex]:focus-visible,
+#nav-tree .item > a:focus-visible,
+#nav-tree .label > a:focus-visible,
+#MSearchField:focus-visible {
+    outline: 2px solid var(--link-color);
+    outline-offset: 2px;
+}
+
+@media screen and (min-width: 768px) {
+    #main-menu-state {
+        display: none;
+    }
+
+    #nav-sync {
+        left: calc(var(--side-nav-fixed-width) - 35px);
+        right: auto !important;
+    }
+}
+
+/* Keep wide source lines and data tables inside their own scrolling region. */
+@media screen and (max-width: 767px) {
+    #doc-content {
+        margin-left: 0 !important;
+        padding-inline: 12px;
+    }
+
+    div.contents,
+    div.header .title,
+    div.header .summary {
+        max-width: 100%;
+        margin-inline: 0;
+    }
+
+    .contents div.fragment,
+    .contents pre.fragment {
+        max-width: 100%;
+        margin-inline: 0;
+        border: 1px solid var(--separator-color);
+    }
+}
+
+/* Keep prose readable while leaving source listings and API tables their full width. */
+div.header .title {
+    font-size: 26px;
+    line-height: 1.2;
+    padding-block: 8px 12px;
+}
+
+.reading-breadcrumbs {
+    max-width: var(--content-maxwidth);
+    margin-inline: auto;
+    padding: 12px var(--spacing-xlarge) 0;
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.reading-breadcrumbs ol {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.reading-breadcrumbs li {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.reading-breadcrumbs li + li::before {
+    content: "/";
+    margin-inline-end: 8px;
+}
+
+.contents > .textblock > :is(p, ul, ol, dl, blockquote, h1, h2, h3, h4) {
+    max-width: 78ch;
+}
+
+.contents > .textblock :is(h1, h2, h3, h4) {
+    line-height: 1.25;
+    margin-block: 1.5em 0.6em;
+}
+
+.contents > .textblock h1 { font-size: 25px; }
+.contents > .textblock h2 { font-size: 21px; }
+.contents > .textblock h3 { font-size: 18px; }
+.contents > .textblock h4 { font-size: 16px; }
+
+#nav-tree .selected .label {
+    font-weight: 600;
+    color: var(--page-foreground-color);
+}
+
+#nav-tree .selected::after {
+    width: 2px;
+    background: var(--page-foreground-color);
+}
+
+/* Sidebar: the project root is the header above it, so its tree row is hidden
+   and the categories become the first level. */
+#nav-tree-contents > ul > li > .item {
+    display: none;
+}
+
+#nav-tree-contents > ul > li > ul.children_ul {
+    margin-left: -16px;
+    padding-block: 4px 16px;
+}
+
+#nav-tree .item {
+    min-height: 0;
+    padding-block: 2px;
+    font-size: 13px;
+}
+
+#nav-tree .label a {
+    color: var(--side-nav-foreground);
+}
+
+#nav-tree .label a:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+#nav-tree-contents > ul > li > ul > li {
+    margin-top: 4px;
+}
+
+#nav-tree-contents > ul > li > ul > li:first-child {
+    margin-top: 0;
+}
+
+#nav-tree-contents > ul > li > ul > li > .item {
+    font-size: 14px;
+}
+
+#nav-tree-contents > ul > li > ul > li > .item .label a {
+    font-weight: 600;
+}
+
+#nav-tree .item {
+    align-items: center;
+}
+
+#nav-tree .arrow {
+    opacity: 0.7;
+}
+
+#nav-tree .item:hover .arrow {
+    opacity: 1;
+}
+
+#projectbrief {
+    display: none;
+}
+
+/* The breadcrumb trail sits above the title; the footer copy of it is dropped. */
+#nav-path {
+    display: none;
+}
+
+/* Doxygen's own outline panel, used where the Doxygen version provides one. */
+#page-nav {
+    background: var(--page-background-color);
+    border-left: 1px solid var(--separator-color);
+}
+
+#page-nav-contents {
+    font-size: 13px;
+}
+
+.reading-skip-link {
+    position: fixed;
+    top: 8px;
+    left: 8px;
+    z-index: 10000;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    background: var(--page-background-color);
+    color: var(--page-foreground-color);
+}
+
+.reading-skip-link:focus {
+    width: auto;
+    height: auto;
+    padding: 8px 12px;
+    clip-path: none;
+    border: 1px solid var(--separator-color);
+}
+
+/* Only enhanced prose pages override the vendor's reversed flex layout. */
+#doc-content div.contents.reading-layout,
+.PageDoc div.contents.reading-layout {
+    display: block;
+}
+
+.reading-toc {
+    margin-block: 8px 24px;
+    border-block: 1px solid var(--separator-color);
+    font-size: 14px;
+    line-height: 1.5;
+    background: var(--page-background-color);
+    color: var(--page-foreground-color);
+}
+
+.reading-toc > summary {
+    padding: 12px 4px;
+    min-height: 44px;
+    box-sizing: border-box;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.reading-toc nav {
+    padding: 0 4px 12px;
+}
+
+.reading-toc ol {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.reading-toc a {
+    display: block;
+    padding-block: 4px;
+    overflow-wrap: anywhere;
+}
+
+.reading-toc a[aria-current="location"] {
+    color: var(--page-foreground-color);
+    font-weight: 600;
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 3px;
+}
+
+.reading-toc .reading-toc-subsection {
+    padding-inline-start: 12px;
+}
+
+.docs-directory > ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.docs-directory > ul > li {
+    padding-block: 10px;
+    border-top: 1px solid var(--separator-color);
+    color: var(--page-foreground-color);
+}
+
+.docs-directory > ul > li > p {
+    margin: 0;
+}
+
+.docs-directory > ul > li > p + p {
+    margin-top: 4px;
+}
+
+/* Wide category pages read as a table: the page, then what it holds. */
+@media screen and (min-width: 768px) {
+    .docs-directory > ul > li {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+        gap: 12px;
+        align-items: baseline;
+        padding-block: 5px;
+    }
+
+    .docs-directory > ul > li > p + p {
+        min-width: 0;
+        margin: 0;
+    }
+}
+
+/* Pages without headings get an empty outline panel; drop it. */
+#page-nav:has(ul.page-outline:empty) {
+    display: none;
+}
+
+/* Home is one dense index: a command line, then every category as a column. */
+.contents > .textblock .docs-home > h1:first-child {
+    display: none;
+}
+
+.docs-home div.fragment {
+    margin-block: 0 20px;
+}
+
+/* Columns rather than a grid, so the long Modules list flows on instead of
+   leaving a tall empty cell beside every short category. */
+.docs-index {
+    columns: 4 220px;
+    column-gap: 32px;
+    max-width: none;
+}
+
+.docs-index-group {
+    min-width: 0;
+    margin-bottom: 20px;
+    break-inside: avoid;
+}
+
+/* Only the category with inline children is long enough to be worth splitting. */
+.docs-index-group.docs-index-long {
+    break-inside: auto;
+}
+
+.docs-index li {
+    break-inside: avoid;
+}
+
+.contents > .textblock .docs-index h2 {
+    break-after: avoid;
+    margin: 0 0 6px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--separator-color);
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+}
+
+/* The vendor sets link colour with !important, so the variable is what moves. */
+.contents > .textblock .docs-index h2 {
+    --link-color: var(--page-foreground-color);
+}
+
+.docs-index ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-width: none;
+}
+
+.docs-index li {
+    margin: 0;
+    font-size: 14px;
+    line-height: 24px;
+}
+
+.docs-index li > p {
+    margin: 0;
+}
+
+/* A group's own pages run inline under it, as in the Modules column. */
+.docs-index li > ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 10px;
+    margin-bottom: 6px;
+}
+
+.docs-index li > ul > li {
+    font-size: 13px;
+    line-height: 20px;
+}
+
+.doxygen-awesome-fragment-wrapper doxygen-awesome-fragment-copy-button:focus-visible {
+    opacity: 1;
+}
+
+@media screen and (min-width: 1200px) {
+    #doc-content div.contents.reading-layout,
+    .PageDoc div.contents.reading-layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 210px;
+        gap: 24px;
+        align-items: start;
+    }
+
+    .reading-layout > .textblock {
+        grid-column: 1;
+        grid-row: 1;
+        min-width: 0;
+    }
+
+    .reading-layout > .reading-toc {
+        grid-column: 2;
+        grid-row: 1;
+        position: sticky;
+        top: 16px;
+        max-height: var(--reading-toc-available-height, calc(100vh - 48px));
+        box-sizing: border-box;
+        overflow: auto;
+        overscroll-behavior: contain;
+    }
+
+    .reading-layout > .reading-toc > summary {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        background: var(--page-background-color);
+        border-bottom: 1px solid var(--separator-color);
+    }
+}
+
+@media screen and (max-width: 767px) {
+    .reading-breadcrumbs {
+        max-width: 100%;
+        margin-inline: 0;
+        padding-inline: var(--spacing-large);
+        box-sizing: border-box;
+    }
+
+    label.main-menu-btn {
+        width: 92px;
+        height: 44px;
+        line-height: 44px;
+        color: var(--page-foreground-color);
+    }
+
+    label.main-menu-btn ~ #searchBoxPos1 {
+        left: 108px;
+        top: 4px !important;
+    }
+
+    #searchBoxPos1 #MSearchBox {
+        width: 100%;
+        min-width: 0;
+        box-sizing: border-box;
+    }
+
+    #searchBoxPos1 #MSearchBox .left {
+        width: 100%;
+    }
+
+    #searchBoxPos1 #MSearchField {
+        width: calc(100% - 64px);
+    }
+
+    #main-menu-state:focus-visible + label.main-menu-btn {
+        outline: 2px solid var(--link-color);
+        outline-offset: -2px;
+    }
+
+    #main-menu-state:checked + label.main-menu-btn {
+        text-decoration: underline;
+        text-underline-offset: 4px;
+    }
+}
+
+@media (forced-colors: active) {
+    .icon {
+        color: CanvasText;
+        background: Canvas;
+    }
+
+    html,
+    html.dark-mode,
+    html:not(.light-mode) {
+        color-scheme: light dark;
+        --page-background-color: Canvas;
+        --page-foreground-color: CanvasText;
+        --page-secondary-foreground-color: CanvasText;
+        --header-background: Canvas;
+        --header-foreground: CanvasText;
+        --side-nav-background: Canvas;
+        --side-nav-foreground: CanvasText;
+        --searchbar-background: Canvas;
+        --searchbar-foreground: CanvasText;
+        --code-background: Canvas;
+        --code-foreground: CanvasText;
+        --fragment-background: Canvas;
+        --fragment-foreground: CanvasText;
+        --fragment-linenumber-background: Canvas;
+        --fragment-linenumber-color: CanvasText;
+        --tablehead-background: Canvas;
+        --tablehead-foreground: CanvasText;
+        --toc-background: Canvas;
+        --toc-foreground: CanvasText;
+        --separator-color: CanvasText;
+        --primary-color: Highlight;
+        --link-color: LinkText;
+    }
+
+    a:focus-visible,
+    button:focus-visible,
+    input:focus-visible,
+    summary:focus-visible,
+    [tabindex]:focus-visible,
+    #nav-tree .item > a:focus-visible,
+    #nav-tree .label > a:focus-visible {
+        outline-color: Highlight;
+    }
+
+    .reading-toc a[aria-current="location"] {
+        color: LinkText;
+        text-decoration-color: Highlight;
+    }
+
+    #nav-tree .selected {
+        border-inline-start: 2px solid Highlight;
+    }
 }

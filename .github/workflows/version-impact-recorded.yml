@@ -1,0 +1,20 @@
+name: version impact recorded
+
+# The comparison itself is too slow for CI. It runs locally with
+# `just demo-impact` once per version and the document is committed; this job
+# only checks that docs/VERSION_IMPACT.md measures the version in VERSION.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  recorded:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check the document measures this version
+        run: bash scripts/demos/check-version-impact.sh

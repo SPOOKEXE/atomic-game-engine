@@ -11,12 +11,14 @@
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
 #include "SeamLightSelection.hpp"
-#include "VulkanTimestamps.hpp"
+#include "diagnostics/VulkanTimestamps.hpp"
+#include "presentation/GpuDrawPackets.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
-#include <engine/render/MissingTexture.hpp>
+#include <engine/render/resources/MissingTexture.hpp>
 #include <engine/scene/Tagging.hpp>
+#include <engine/scene/content/TileSets.hpp>
 
 #include <SDL3/SDL_gpu.h>
 #include <glm/mat4x4.hpp>
@@ -58,16 +60,34 @@ namespace engine::render {
 	void Renderer::Impl::BindInstanceBuffers(
 		SDL_GPURenderPass *pass, SDL_GPUBuffer *indices, SDL_GPUBuffer *instances, SDL_GPUBuffer *skinOffsets
 	) {
+		DrawEncoder encoder(nullptr, pass, DrawPacketCapture);
 		const SDL_GPUBufferBinding vertices{Meshes.Vertices(), 0};
-		SDL_BindGPUVertexBuffers(pass, 0, &vertices, 1);
+		encoder.VertexBuffers(0, &vertices, 1);
 
-		SDL_GPUBuffer *const storage[] = {
+		SDL_GPUBuffer *storage[] = {
 			instances != nullptr ? instances : InstanceBuffer,
 			indices != nullptr ? indices : InstanceIndexBuffer,
 			skinOffsets != nullptr ? skinOffsets : SkinOffsetBuffer,
 			JointBuffer,
+			Meshes.Attributes(),
 		};
-		SDL_BindGPUVertexStorageBuffers(pass, 0, storage, 4);
+		for (SDL_GPUBuffer *&buffer : storage) {
+			if (buffer != nullptr) continue;
+			if (EmptyStorageBuffer == nullptr) {
+				SDL_GPUBufferCreateInfo info{};
+				info.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+				info.size = 256;
+				EmptyStorageBuffer = gpu::CreateBuffer(Device, &info);
+				// Without a buffer to stand in, binding a null one would fault in
+				// the backend; drawing nothing this pass is the safe answer.
+				if (EmptyStorageBuffer == nullptr) {
+					ENGINE_ERROR("empty instance storage buffer: {}", SDL_GetError());
+					return;
+				}
+			}
+			buffer = EmptyStorageBuffer;
+		}
+		encoder.VertexStorage(0, storage, 5);
 	}
 
 	uint32_t Renderer::Impl::DrawSlots(
@@ -84,7 +104,8 @@ namespace engine::render {
 		uint64_t &triangles,
 		const IndirectPhase *indirect,
 		SlotSelection selection,
-		VisibilityPass visibilityPass
+		VisibilityPass visibilityPass,
+		core::Name weatherPipeline
 	) {
 		if (count == 0 || first + count > SlotMesh.size()) {
 			return 0;
@@ -96,6 +117,7 @@ namespace engine::render {
 		// find. Named here rather than at each caller, which is what stops the
 		// tenth caller from being the one that forgets.
 		ENGINE_PROFILE_CAT("draw slots", core::ProfileCategory::Render);
+		DrawEncoder encoder(command, pass, DrawPacketCapture);
 
 		uint32_t calls = 0;
 
@@ -114,6 +136,25 @@ namespace engine::render {
 		// call somebody else's fragment shader.
 		SDL_GPUGraphicsPipeline *const base = ActivePipeline;
 		SDL_GPUGraphicsPipeline *bound = base;
+		const WeatherGpuGeneration *cloudGeneration =
+			ActiveInstanceWorld ? WeatherFieldOf(ActiveInstanceWorld->Id, weatherPipeline) : nullptr;
+		const auto *cloudLighting =
+			cloudGeneration != nullptr ? cloudGeneration->Shadows.LightingFor(command) : nullptr;
+		const SDL_GPUTextureSamplerBinding cloudMap{
+			cloudLighting && lighting && lighting->CloudShadow.Receiver.w != 0 &&
+					cloudGeneration->Shadows.Texture
+				? cloudGeneration->Shadows.Texture
+				: FallbackTexture,
+			OverlaySampler
+		};
+		encoder.FragmentSamplers(15, &cloudMap, 1);
+		if (base != TransparentLayerPipeline && base != TransparentLayerColourPipeline &&
+			base != PackedTransparentLayerPipeline && base != PackedTransparentLayerColourPipeline) {
+			const SDL_GPUTextureSamplerBinding reserved[2]{
+				{FallbackTexture, OverlaySampler}, {FallbackTexture, OverlaySampler}
+			};
+			encoder.FragmentSamplers(13, reserved, 2);
+		}
 		const auto packedPipeline = [&](SDL_GPUGraphicsPipeline *native) {
 			if (native == OpaquePipeline) return EnsureDeferredPipeline(PackedOpaquePipeline);
 			if (native == ForwardPipeline) return EnsureDeferredPipeline(PackedForwardPipeline);
@@ -147,6 +188,13 @@ namespace engine::render {
 			std::array<float, 4> NormalRange;
 			std::array<float, 4> UVRange;
 		};
+		bool slotFourPacked = false;
+		// Whether the pipeline `bindMesh` last chose is an authored shader's.
+		bool authoredPipeline = false;
+		// The vertex uniform slot a deforming surface's values go to, or -1.
+		int vertexValuesSlot = -1;
+		// Which authored texture slots the bound shader reads as arrays.
+		uint8_t arraySlots = 0;
 		const auto bindMesh = [&](const MeshEntry &mesh,
 								  SDL_GPUGraphicsPipeline *native,
 								  const core::Name &shader,
@@ -174,15 +222,36 @@ namespace engine::render {
 				native == WireframeTransparentPipeline || native == HdrWireframeOpaquePipeline ||
 				native == HdrWireframeTransparentPipeline || native == ForwardPipeline ||
 				native == TransparentLayerPipeline || native == TransparentLayerColourPipeline;
-			materialSamplerCount = authoredMaterial || surfaceShader ? SURFACE_FRAGMENT_SAMPLERS : 11u;
+			authoredPipeline = authoredMaterial;
+			materialSamplerCount = authoredMaterial || surfaceShader ? 13u : 11u;
+			vertexValuesSlot = -1;
+			arraySlots = 0;
+			if (authoredMaterial && shader.IsValid()) {
+				const auto found = ShaderVariants.find(ShaderVariantKey(shader, owner));
+				// After the frame block, and after the packed descriptor on a packed mesh.
+				if (found != ShaderVariants.end() && found->second.Deformed())
+					vertexValuesSlot = mesh.Packed ? 2 : 1;
+				if (found != ShaderVariants.end()) arraySlots = found->second.ArraySlots;
+			}
 			if (want != bound) {
-				SDL_BindGPUGraphicsPipeline(pass, want);
+				encoder.Pipeline(want);
 				bound = want;
 			}
-			if (!mesh.Packed) return true;
+			// Slot 4 is the shader channel table for the full vertex format and the
+			// packed bytes for a packed mesh, so it follows the mesh kind.
+			if (!mesh.Packed) {
+				if (slotFourPacked) {
+					SDL_GPUBuffer *attributes = Meshes.Attributes();
+					if (attributes == nullptr) return false;
+					encoder.VertexStorage(4, &attributes, 1);
+					slotFourPacked = false;
+				}
+				return true;
+			}
 			SDL_GPUBuffer *packed = Meshes.PackedVertices();
 			if (packed == nullptr) return false;
-			SDL_BindGPUVertexStorageBuffers(pass, 4, &packed, 1);
+			encoder.VertexStorage(4, &packed, 1);
+			slotFourPacked = true;
 			const auto words = [](const PackedMeshStream &stream) {
 				return std::array<uint32_t, 4>{
 					stream.ByteOffset,
@@ -199,7 +268,7 @@ namespace engine::render {
 				{mesh.PackedStreams[1].Minimum, mesh.PackedStreams[1].Maximum, 0.0f, 0.0f},
 				{mesh.PackedStreams[2].Minimum, mesh.PackedStreams[2].Maximum, 0.0f, 0.0f},
 			};
-			SDL_PushGPUVertexUniformData(command, 1, &descriptor, sizeof(descriptor));
+			encoder.VertexUniform(1, &descriptor, sizeof(descriptor));
 			return true;
 		};
 		const auto resetShadowUniforms = [&] {
@@ -207,26 +276,35 @@ namespace engine::render {
 				Textures.Default() != nullptr ? Textures.Default() : FallbackTexture,
 				Textures.Sampler(),
 			};
-			SDL_BindGPUFragmentSamplers(pass, 0, &defaultSampler, 1);
+			encoder.FragmentSamplers(0, &defaultSampler, 1);
 			const ShadowUniforms defaultUniforms;
-			SDL_PushGPUFragmentUniformData(command, 0, &defaultUniforms, sizeof(defaultUniforms));
+			encoder.FragmentUniform(0, &defaultUniforms, sizeof(defaultUniforms));
 		};
 		bool shadowUniformsDirty = false;
 		if (lighting == nullptr) {
 			resetShadowUniforms();
 		}
 
-		// One draw for one range of one mesh, over `run` consecutive instances.
-		const auto emit = [&](const MeshRange &range,
-							  const core::Name &texture,
-							  const std::array<float, 4> &colour,
-							  uint32_t slot,
-							  uint32_t run,
-							  bool simpleShadow,
-							  uint32_t materialSamplerCount,
-							  SDL_GPUBuffer *forcedArguments,
-							  uint32_t forcedArgument,
-							  bool tallyTriangles) {
+		// The material names one draw binds. A UDIM slot is drawn once per tile, and
+		// each tile's draw names that tile's textures here in place of the set.
+		struct SlotNames {
+			core::Name Colour, Normal, Roughness, Occlusion, Height, Metalness, Emissive, PackedPbr,
+				Material0, Material1;
+		};
+		// One draw for one range of one mesh, over `run` consecutive instances. A
+		// nonzero udimTile discards fragments outside that tile (see udim.glsl).
+		const auto emitOne = [&](const MeshRange &range,
+								 const SlotNames &names,
+								 float udimTile,
+								 bool firstTile,
+								 const std::array<float, 4> &colour,
+								 uint32_t slot,
+								 uint32_t run,
+								 bool simpleShadow,
+								 uint32_t materialSamplerCount,
+								 SDL_GPUBuffer *forcedArguments,
+								 uint32_t forcedArgument,
+								 bool tallyTriangles) {
 			if (range.IndexCount == 0) {
 				return;
 			}
@@ -234,8 +312,24 @@ namespace engine::render {
 				resetShadowUniforms();
 				shadowUniformsDirty = false;
 			}
+			if (vertexValuesSlot >= 0) {
+				// What `engine/vertex` reads: the material's values and the clock.
+				struct VertexValues {
+					glm::vec4 Parameters[4];
+					glm::vec4 ParameterState;
+					glm::vec4 View;
+				} values{};
+				const auto &material = SlotMaterialValues[slot];
+				std::memcpy(values.Parameters, material.Values, sizeof(material.Values));
+				values.ParameterState.x = static_cast<float>(material.Mask);
+				values.View.x = static_cast<float>(std::fmod(AnimationSeconds, 1000.0));
+				encoder.VertexUniform(static_cast<uint32_t>(vertexValuesSlot), &values, sizeof(values));
+			}
+			const core::Name &texture = names.Colour;
 
-			const core::Name textureOwner = TextureContentOwner(texture, SlotContentOwner[slot]);
+			const core::Name textureOwner = TextureContentOwnerWithFallback(
+				texture, SlotContentOwner[slot], SlotImageGraphWorld[slot], SlotImageGraphFallbackWorld[slot]
+			);
 			if (lighting != nullptr) {
 				// **The default, not the fallback texel, and not "do not
 				// sample".** A drawable naming no texture is not a drawable with
@@ -259,7 +353,7 @@ namespace engine::render {
 				// device.
 				SDL_GPUTexture *const found = Textures.Find(texture, textureOwner);
 				const TextureChoice choice = ChooseTexture(
-					found != nullptr, texture.IsValid(), Textures.Expecting(texture, textureOwner)
+					found != nullptr, texture.IsValid(), AwaitingTexture(texture, textureOwner)
 				);
 
 				// **Untextured draws the default and not the named image**, and
@@ -282,30 +376,58 @@ namespace engine::render {
 						// exactly what makes a shape hard to see.
 						return static_cast<SDL_GPUTexture *>(nullptr);
 					}
-					SDL_GPUTexture *foundMap =
-						Textures.Find(name, TextureContentOwner(name, SlotContentOwner[slot]));
+					const core::Name mapOwner = TextureContentOwnerWithFallback(
+						name,
+						SlotContentOwner[slot],
+						SlotImageGraphWorld[slot],
+						SlotImageGraphFallbackWorld[slot]
+					);
+					SDL_GPUTexture *foundMap = Textures.Find(name, mapOwner);
 					if (foundMap != nullptr) {
 						return foundMap;
 					}
-					if (name.IsValid() &&
-						!Textures.Expecting(name, TextureContentOwner(name, SlotContentOwner[slot]))) {
+					if (name.IsValid() && !AwaitingTexture(name, mapOwner)) {
 						return Textures.Missing();
 					}
 					return static_cast<SDL_GPUTexture *>(nullptr);
 				};
 
-				SDL_GPUTexture *const normal = dataMap(SlotNormalMap[slot]);
-				SDL_GPUTexture *const roughness = dataMap(SlotRoughnessMap[slot]);
-				SDL_GPUTexture *const occlusion = dataMap(SlotOcclusionMap[slot]);
-				SDL_GPUTexture *const height = dataMap(SlotHeightMap[slot]);
-				SDL_GPUTexture *const metalness = dataMap(SlotMetalnessMap[slot]);
-				SDL_GPUTexture *const emissive = dataMap(SlotEmissiveMap[slot]);
+				SDL_GPUTexture *const normal = dataMap(names.Normal);
+				SDL_GPUTexture *const roughness = dataMap(names.Roughness);
+				SDL_GPUTexture *const occlusion = dataMap(names.Occlusion);
+				SDL_GPUTexture *const height = dataMap(names.Height);
+				SDL_GPUTexture *const metalness = dataMap(names.Metalness);
+				SDL_GPUTexture *const emissive = dataMap(names.Emissive);
+				// An authored shader's own textures take the two slots the engine's
+				// refraction uses, which no authored shader reads.
+				// An array slot reads a `layers:` set and nothing else; a plain slot
+				// never reads one.
+				const auto materialMap = [&](const core::Name &name, bool array) -> SDL_GPUTexture * {
+					const bool layered = scene::IsLayerSet(name.Text());
+					if (!array) return layered ? nullptr : dataMap(name);
+					if (!layered) return nullptr;
+					return LayeredTexture(name, SlotContentOwner[slot], [&](core::Name layer) {
+						return TextureContentOwnerWithFallback(
+							layer,
+							SlotContentOwner[slot],
+							SlotImageGraphWorld[slot],
+							SlotImageGraphFallbackWorld[slot]
+						);
+					});
+				};
+				SDL_GPUTexture *const material0 = materialMap(names.Material0, (arraySlots & 1u) != 0);
+				SDL_GPUTexture *const material1 = materialMap(names.Material1, (arraySlots & 2u) != 0);
 				// A missing packed map must leave each semantic on its legacy map or
 				// scalar. Treating the missing marker as data would overwrite all of
 				// them with magenta-channel values.
 				SDL_GPUTexture *const packedPbr = Textures.Find(
-					SlotPackedPbrMap[slot],
-					TextureContentOwner(SlotPackedPbrMap[slot], SlotContentOwner[slot])
+					names.PackedPbr,
+					TextureContentOwnerWithFallback(
+						names.PackedPbr,
+						SlotContentOwner[slot],
+						SlotImageGraphWorld[slot],
+						SlotImageGraphFallbackWorld[slot]
+					)
 				);
 				SDL_GPUSampler *const materialSampler =
 					SlotResample[slot] == scene::SurfaceResampleMode::Pixelated ? Textures.PixelSampler()
@@ -344,9 +466,24 @@ namespace engine::render {
 					{RefractionGuardTexture != nullptr ? RefractionGuardTexture : FallbackTexture,
 					 RefractionSampler != nullptr ? RefractionSampler : fallbackSampler},
 				};
-				SDL_BindGPUFragmentSamplers(pass, 0, samplers, materialSamplerCount);
+				if (authoredPipeline) {
+					SDL_GPUTextureSamplerBinding authored[13];
+					std::copy(std::begin(samplers), std::begin(samplers) + 11, authored);
+					const auto standIn = [&](uint8_t bit) {
+						SDL_GPUTexture *array =
+							(arraySlots & bit) != 0 ? EnsureFallbackArrayTexture() : nullptr;
+						return array != nullptr ? array : FallbackTexture;
+					};
+					authored[11] = {material0 != nullptr ? material0 : standIn(1), materialSampler};
+					authored[12] = {material1 != nullptr ? material1 : standIn(2), materialSampler};
+					encoder.FragmentSamplers(0, authored, 13);
+				} else {
+					encoder.FragmentSamplers(0, samplers, materialSamplerCount);
+				}
 
 				LightingUniforms uniforms = *lighting;
+				if (uniforms.CloudShadow.Receiver.w != 0)
+					uniforms.CloudShadow = cloudLighting ? *cloudLighting : WeatherShadowLightingUniforms{};
 
 				// **The marker arrives as itself, so the base colour stops
 				// applying to it.** Every other texture here is modulated by the
@@ -379,6 +516,14 @@ namespace engine::render {
 					SlotTransmissionFactor[slot]
 				};
 				uniforms.PackedPbrChannels = SlotPackedPbrChannels[slot];
+				const auto &materialValues = SlotMaterialValues[slot];
+				std::memcpy(uniforms.Parameters, materialValues.Values, sizeof(materialValues.Values));
+				uniforms.ParameterState = glm::vec4{
+					static_cast<float>(materialValues.Mask),
+					material0 != nullptr ? 1.0f : 0.0f,
+					material1 != nullptr ? 1.0f : 0.0f,
+					0.0f
+				};
 				uniforms.Transmission = glm::vec4{
 					SlotIndexOfRefraction[slot],
 					SlotThickness[slot],
@@ -393,7 +538,7 @@ namespace engine::render {
 				// different one - `effects::FlipbookLayout` already has it for
 				// particles, where the cell is a function of a particle's age.
 				const FlipbookCell cell = Textures.CellOf(texture, AnimationSeconds, textureOwner);
-				uniforms.Flipbook = glm::vec4{cell.Scale, cell.OffsetU, cell.OffsetV, 0.0f};
+				uniforms.Flipbook = glm::vec4{cell.Scale, cell.OffsetU, cell.OffsetV, udimTile};
 
 				// **The clock is stamped here and the effect arrives from the
 				// caller.** Which effect is a fact about the surface being
@@ -425,7 +570,7 @@ namespace engine::render {
 					uniforms.Direction = glm::vec4{mapped, 0.0f};
 				}
 
-				SDL_PushGPUFragmentUniformData(command, 0, &uniforms, sizeof(uniforms));
+				encoder.FragmentUniform(0, &uniforms, sizeof(uniforms));
 			} else if (!simpleShadow) {
 				// **Depth only, and it still has to know where the body is cut.** A
 				// half drawn whole into the shadow map casts a whole body's shadow,
@@ -436,7 +581,7 @@ namespace engine::render {
 				// still needs only the compact shadow block rather than all lighting.
 				SDL_GPUTexture *const found = Textures.Find(texture, textureOwner);
 				const TextureChoice choice = ChooseTexture(
-					found != nullptr, texture.IsValid(), Textures.Expecting(texture, textureOwner)
+					found != nullptr, texture.IsValid(), AwaitingTexture(texture, textureOwner)
 				);
 				SDL_GPUTexture *const sampled = choice == TextureChoice::Named	   ? found
 												: choice == TextureChoice::Missing ? Textures.Missing()
@@ -446,7 +591,7 @@ namespace engine::render {
 					SlotResample[slot] == scene::SurfaceResampleMode::Pixelated ? Textures.PixelSampler()
 																				: Textures.Sampler(),
 				};
-				SDL_BindGPUFragmentSamplers(pass, 0, &sampler, 1);
+				encoder.FragmentSamplers(0, &sampler, 1);
 
 				ShadowUniforms uniforms;
 				uniforms.Plane = SlotSeam[slot];
@@ -455,42 +600,175 @@ namespace engine::render {
 				uniforms.SeamCentre = SlotSeamCentre[slot];
 				uniforms.Material.x = colour[3];
 				const FlipbookCell cell = Textures.CellOf(texture, AnimationSeconds, textureOwner);
-				uniforms.Flipbook = glm::vec4{cell.Scale, cell.OffsetU, cell.OffsetV, 0.0f};
-				SDL_PushGPUFragmentUniformData(command, 0, &uniforms, sizeof(uniforms));
+				uniforms.Flipbook = glm::vec4{cell.Scale, cell.OffsetU, cell.OffsetV, udimTile};
+				encoder.FragmentUniform(0, &uniforms, sizeof(uniforms));
 				shadowUniformsDirty = true;
 			}
 
 			if (forcedArguments != nullptr) {
-				SDL_DrawGPUIndexedPrimitivesIndirect(
-					pass,
+				encoder.Indirect(
 					forcedArguments,
 					forcedArgument * static_cast<uint32_t>(sizeof(SDL_GPUIndexedIndirectDrawCommand)),
 					1
 				);
-				if (visibilityPass == VisibilityPass::MainCamera) RecordVisibilityCandidate(slot, run);
+				if (firstTile && visibilityPass == VisibilityPass::MainCamera)
+					RecordVisibilityCandidate(slot, run);
 			} else if (indirect != nullptr) {
 				// The counts live on the GPU. `run` here is the phase's upper
 				// bound, so the triangle tally can only overcount what the
 				// cull discarded - an estimate is honest for a number whose
 				// exact value never comes back to the CPU.
-				SDL_DrawGPUIndexedPrimitivesIndirect(
-					pass,
+				encoder.Indirect(
 					indirect->Arguments,
 					(indirect->FirstArgument + argument) *
 						static_cast<uint32_t>(sizeof(SDL_GPUIndexedIndirectDrawCommand)),
 					1
 				);
-				argument++;
 			} else {
-				SDL_DrawGPUIndexedPrimitives(
-					pass, range.IndexCount, run, range.FirstIndex, range.VertexOffset, slot
-				);
-				if (visibilityPass == VisibilityPass::MainCamera) RecordVisibilityDraw(slot, run);
+				encoder.Indexed(range.IndexCount, run, range.FirstIndex, range.VertexOffset, slot);
+				if (firstTile && visibilityPass == VisibilityPass::MainCamera)
+					RecordVisibilityDraw(slot, run);
 			}
 			calls++;
 			if (tallyTriangles) {
 				triangles += static_cast<uint64_t>(range.IndexCount / 3) * run;
 			}
+		};
+
+		// Expands UDIM sets into one emitOne per tile; a plain slot is one draw.
+		const auto emit = [&](const MeshRange &range,
+							  const core::Name &texture,
+							  const std::array<float, 4> &colour,
+							  uint32_t slot,
+							  uint32_t run,
+							  bool simpleShadow,
+							  uint32_t materialSamplerCount,
+							  SDL_GPUBuffer *forcedArguments,
+							  uint32_t forcedArgument,
+							  bool tallyTriangles) {
+			const SlotNames plain{
+				texture,
+				SlotNormalMap[slot],
+				SlotRoughnessMap[slot],
+				SlotOcclusionMap[slot],
+				SlotHeightMap[slot],
+				SlotMetalnessMap[slot],
+				SlotEmissiveMap[slot],
+				SlotPackedPbrMap[slot],
+				SlotMaterialTexture0[slot],
+				SlotMaterialTexture1[slot],
+			};
+			const auto finish = [&] {
+				if (forcedArguments == nullptr && indirect != nullptr) argument++;
+			};
+			const std::array<const core::Name *, 10> fields{
+				&plain.Colour,
+				&plain.Normal,
+				&plain.Roughness,
+				&plain.Occlusion,
+				&plain.Height,
+				&plain.Metalness,
+				&plain.Emissive,
+				&plain.PackedPbr,
+				&plain.Material0,
+				&plain.Material1
+			};
+			if (std::none_of(fields.begin(), fields.end(), [](const core::Name *name) {
+					return scene::IsTileSet(name->Text());
+				})) {
+				emitOne(
+					range,
+					plain,
+					0.0f,
+					true,
+					colour,
+					slot,
+					run,
+					simpleShadow,
+					materialSamplerCount,
+					forcedArguments,
+					forcedArgument,
+					tallyTriangles
+				);
+				finish();
+				return;
+			}
+			std::array<const std::vector<scene::UdimTile> *, 10> sets{};
+			for (size_t field = 0; field < fields.size(); ++field)
+				sets[field] = &TileSetOf(*fields[field]);
+			// A tile's name in one slot: the set's entry, nothing for a set lacking
+			// the tile, or the slot's plain name shared by every tile.
+			const auto tileName = [&](size_t field, uint16_t tile) {
+				if (!scene::IsTileSet(fields[field]->Text())) return *fields[field];
+				for (const auto &entry : *sets[field])
+					if (entry.Tile == tile) return entry.Texture;
+				return core::Name{};
+			};
+			const auto namesFor = [&](uint16_t tile) {
+				return SlotNames{
+					tileName(0, tile),
+					tileName(1, tile),
+					tileName(2, tile),
+					tileName(3, tile),
+					tileName(4, tile),
+					tileName(5, tile),
+					tileName(6, tile),
+					tileName(7, tile),
+					tileName(8, tile),
+					tileName(9, tile)
+				};
+			};
+			// Tiles any set names, so a prefix set's probe of 1001..1020 draws only real
+			// tiles; see `TileDraws`.
+			std::vector<uint16_t> tiles;
+			for (size_t field = 0; field < sets.size(); ++field)
+				for (const auto &entry : *sets[field]) {
+					if (std::find(tiles.begin(), tiles.end(), entry.Tile) != tiles.end()) continue;
+					const core::Name owner = TextureContentOwnerWithFallback(
+						entry.Texture,
+						SlotContentOwner[slot],
+						SlotImageGraphWorld[slot],
+						SlotImageGraphFallbackWorld[slot]
+					);
+					if (TileDraws(*fields[field], entry.Texture, owner)) tiles.push_back(entry.Tile);
+				}
+			std::sort(tiles.begin(), tiles.end());
+			if ((lighting == nullptr && simpleShadow) || tiles.empty()) {
+				// A shadow draw that samples no colour covers every tile at once.
+				const SlotNames names = namesFor(tiles.empty() ? scene::UDIM_FIRST_TILE : tiles.front());
+				emitOne(
+					range,
+					names,
+					0.0f,
+					true,
+					colour,
+					slot,
+					run,
+					simpleShadow,
+					materialSamplerCount,
+					forcedArguments,
+					forcedArgument,
+					tallyTriangles
+				);
+				finish();
+				return;
+			}
+			for (size_t index = 0; index < tiles.size(); ++index)
+				emitOne(
+					range,
+					namesFor(tiles[index]),
+					static_cast<float>(tiles[index]),
+					index == 0,
+					colour,
+					slot,
+					run,
+					simpleShadow,
+					materialSamplerCount,
+					forcedArguments,
+					forcedArgument,
+					tallyTriangles && index == 0
+				);
+			finish();
 		};
 
 		uint32_t slot = first;
@@ -538,9 +816,8 @@ namespace engine::render {
 				bool resolvedBeforeGBuffer = false;
 				if (!baseMesh->Packed && ActiveFamily == PipelineFamily::GBuffer && shader.IsValid()) {
 					const auto authored =
-						ShaderVariants.find(ShaderVariantKey(shader, SlotContentOwner[slot]));
-					resolvedBeforeGBuffer =
-						authored != ShaderVariants.end() && authored->second.HdrOpaque != nullptr;
+						ShaderVariants.find(ShaderVariantKey(shader, SlotShaderOwner[slot]));
+					resolvedBeforeGBuffer = authored != ShaderVariants.end() && authored->second.DrawnAhead();
 				}
 				if (resolvedBeforeGBuffer) {
 					slot++;
@@ -548,7 +825,7 @@ namespace engine::render {
 				}
 
 				SDL_GPUGraphicsPipeline *const wanted =
-					WireframeMode ? nullptr : VariantFor(shader, SlotContentOwner[slot]);
+					WireframeMode ? nullptr : VariantFor(shader, SlotShaderOwner[slot]);
 				SDL_GPUGraphicsPipeline *const native = wanted != nullptr ? wanted : base;
 
 				BindInstanceBuffers(pass, Lod.Indices, Lod.Instances, Lod.SkinOffsets);
@@ -564,7 +841,7 @@ namespace engine::render {
 							mesh,
 							native,
 							shader,
-							SlotContentOwner[slot],
+							SlotShaderOwner[slot],
 							materialSamplerCount,
 							SlotTwoSided[slot]
 						))
@@ -654,9 +931,8 @@ namespace engine::render {
 					: run;
 			bool resolvedBeforeGBuffer = false;
 			if (!mesh->Packed && ActiveFamily == PipelineFamily::GBuffer && shader.IsValid()) {
-				const auto authored = ShaderVariants.find(ShaderVariantKey(shader, SlotContentOwner[slot]));
-				resolvedBeforeGBuffer =
-					authored != ShaderVariants.end() && authored->second.HdrOpaque != nullptr;
+				const auto authored = ShaderVariants.find(ShaderVariantKey(shader, SlotShaderOwner[slot]));
+				resolvedBeforeGBuffer = authored != ShaderVariants.end() && authored->second.DrawnAhead();
 			}
 			if (resolvedBeforeGBuffer || (indirect != nullptr && phaseInstances == 0)) {
 				argument += DrawArgumentCount(*mesh);
@@ -669,11 +945,11 @@ namespace engine::render {
 			// custom shaders never enters this branch, and one where every part
 			// wears the same one binds twice: once here and once on the way out.
 			SDL_GPUGraphicsPipeline *const wanted =
-				WireframeMode ? nullptr : VariantFor(shader, SlotContentOwner[slot]);
+				WireframeMode ? nullptr : VariantFor(shader, SlotShaderOwner[slot]);
 			SDL_GPUGraphicsPipeline *const native = wanted != nullptr ? wanted : base;
 			uint32_t materialSamplerCount = 11;
 			if (!bindMesh(
-					*mesh, native, shader, SlotContentOwner[slot], materialSamplerCount, SlotTwoSided[slot]
+					*mesh, native, shader, SlotShaderOwner[slot], materialSamplerCount, SlotTwoSided[slot]
 				)) {
 				slotRun++;
 				slot += run;
@@ -721,7 +997,7 @@ namespace engine::render {
 
 		// Put the pass's own pipeline back - see `base` above.
 		if (bound != base && base != nullptr) {
-			SDL_BindGPUGraphicsPipeline(pass, base);
+			encoder.Pipeline(base);
 		}
 
 		return calls;
@@ -801,6 +1077,22 @@ namespace engine::render {
 		return true;
 	}
 
+	bool Renderer::Impl::EnsureInstancePrefixCapacity(uint32_t bytes) {
+		if (InstancePrefixBuffer != nullptr && InstancePrefixCapacityBytes >= bytes) return true;
+		const uint32_t capacity = static_cast<uint32_t>(std::min<uint64_t>(
+			std::max<uint64_t>(bytes, std::max<uint64_t>(InstancePrefixCapacityBytes, 256) * 2), UINT32_MAX
+		));
+		SDL_GPUBufferCreateInfo info{};
+		info.usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ;
+		info.size = capacity;
+		SDL_GPUBuffer *replacement = gpu::CreateBuffer(Device, &info);
+		if (replacement == nullptr) return false;
+		if (InstancePrefixBuffer != nullptr) gpu::ReleaseBuffer(Device, InstancePrefixBuffer);
+		InstancePrefixBuffer = replacement;
+		InstancePrefixCapacityBytes = capacity;
+		return true;
+	}
+
 	bool Renderer::Impl::EnsureInstanceCapacity(
 		uint32_t rows, uint32_t indices, bool &rowsReallocated, bool &indicesReallocated
 	) {
@@ -832,6 +1124,7 @@ namespace engine::render {
 			const uint32_t bytes = capacity * static_cast<uint32_t>(sizeof(GpuInstance));
 			SDL_GPUBufferCreateInfo bufferInfo{};
 			bufferInfo.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+			if (Caps.HasCompute) bufferInfo.usage |= SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
 			bufferInfo.size = bytes;
 			world.Buffer = gpu::CreateBuffer(Device, &bufferInfo);
 			SDL_GPUTransferBufferCreateInfo transferInfo{};
@@ -884,5 +1177,104 @@ namespace engine::render {
 		InstanceIndexTransfer = residentIndices.Transfer;
 		InstanceIndexCapacity = residentIndices.Capacity;
 		return true;
+	}
+	SDL_GPUTexture *Renderer::Impl::EnsureFallbackArrayTexture() {
+		if (FallbackArrayTexture != nullptr) return FallbackArrayTexture;
+		SDL_GPUTextureCreateInfo info{};
+		info.type = SDL_GPU_TEXTURETYPE_2D_ARRAY;
+		info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+		info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+		info.width = info.height = 1;
+		info.layer_count_or_depth = 1;
+		info.num_levels = 1;
+		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+		SDL_GPUTexture *texture = gpu::CreateTexture(Device, &info);
+		if (texture == nullptr) return nullptr;
+		// Its own command buffer, submitted ahead of the frame that samples it.
+		SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(Device);
+		if (command == nullptr) {
+			gpu::ReleaseTexture(Device, texture);
+			return nullptr;
+		}
+		SDL_GPUColorTargetInfo clear{};
+		clear.texture = texture;
+		clear.clear_color = {1.0f, 1.0f, 1.0f, 1.0f};
+		clear.load_op = SDL_GPU_LOADOP_CLEAR;
+		clear.store_op = SDL_GPU_STOREOP_STORE;
+		SDL_EndGPURenderPass(SDL_BeginGPURenderPass(command, &clear, 1, nullptr));
+		SDL_SubmitGPUCommandBuffer(command);
+		return FallbackArrayTexture = texture;
+	}
+
+	SDL_GPUTexture *Renderer::Impl::LayeredTexture(
+		const core::Name &set, core::Name owner, const std::function<core::Name(core::Name)> &ownerOf
+	) {
+		const std::vector<core::Name> layers = scene::ExpandLayerSet(set.Text());
+		if (layers.empty()) return nullptr;
+		std::vector<uint64_t> revisions;
+		std::vector<SDL_GPUTexture *> sources;
+		for (const core::Name &layer : layers) {
+			const core::Name layerOwner = ownerOf(layer);
+			SDL_GPUTexture *found = Textures.Find(layer, layerOwner);
+			if (found == nullptr) return nullptr;
+			sources.push_back(found);
+			revisions.push_back(Textures.RevisionOf(layer, layerOwner));
+		}
+		auto &entry = LayeredTextures[(uint64_t(owner.Id()) << 32) | set.Id()];
+		if (entry.Texture != nullptr && entry.Revisions == revisions) return entry.Texture;
+
+		// The first layer sets the size and colour space; the rest are scaled to it.
+		uint32_t width = 0, height = 0;
+		assets::TextureFormat format = assets::TextureFormat::RGBA8_LINEAR;
+		Textures.SizeOf(layers.front(), width, height, ownerOf(layers.front()));
+		Textures.FormatOf(layers.front(), format, ownerOf(layers.front()));
+		if (width == 0 || height == 0) return nullptr;
+		SDL_GPUTextureCreateInfo info{};
+		info.type = SDL_GPU_TEXTURETYPE_2D_ARRAY;
+		info.format = format == assets::TextureFormat::RGBA8 || format == assets::TextureFormat::RGBA4_SRGB
+						  ? SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB
+					  : format == assets::TextureFormat::RGBA16_FLOAT ||
+							  format == assets::TextureFormat::RGBA32_FLOAT ||
+							  format == assets::TextureFormat::R16_FLOAT ||
+							  format == assets::TextureFormat::R32_FLOAT
+						  ? SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+						  : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+		info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+		info.width = width;
+		info.height = height;
+		info.layer_count_or_depth = static_cast<Uint32>(layers.size());
+		info.num_levels = 1;
+		for (uint32_t side = std::max(width, height); side > 1; side /= 2)
+			++info.num_levels;
+		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+		SDL_GPUTexture *texture = gpu::CreateTexture(Device, &info);
+		if (texture == nullptr) return nullptr;
+		// Its own command buffer, submitted ahead of the frame that samples it.
+		SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(Device);
+		if (command == nullptr) {
+			gpu::ReleaseTexture(Device, texture);
+			return nullptr;
+		}
+		for (size_t index = 0; index < sources.size(); ++index) {
+			uint32_t sourceWidth = 0, sourceHeight = 0;
+			Textures.SizeOf(layers[index], sourceWidth, sourceHeight, ownerOf(layers[index]));
+			SDL_GPUBlitInfo blit{};
+			blit.source.texture = sources[index];
+			blit.source.w = sourceWidth;
+			blit.source.h = sourceHeight;
+			blit.destination.texture = texture;
+			blit.destination.layer_or_depth_plane = static_cast<Uint32>(index);
+			blit.destination.w = width;
+			blit.destination.h = height;
+			blit.load_op = SDL_GPU_LOADOP_DONT_CARE;
+			blit.filter = SDL_GPU_FILTER_LINEAR;
+			SDL_BlitGPUTexture(command, &blit);
+		}
+		if (info.num_levels > 1) SDL_GenerateMipmapsForGPUTexture(command, texture);
+		SDL_SubmitGPUCommandBuffer(command);
+		if (entry.Texture != nullptr) gpu::ReleaseTexture(Device, entry.Texture);
+		entry.Texture = texture;
+		entry.Revisions = std::move(revisions);
+		return texture;
 	}
 }

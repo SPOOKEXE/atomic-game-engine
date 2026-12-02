@@ -1,6 +1,7 @@
 #include "DataFactoryRevision.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Metrics.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/testing/Suite.hpp>
@@ -10,12 +11,15 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <limits>
 #include <memory>
+#include <stdexcept>
 #include <unordered_map>
 #include <vector>
 
 TEST_SUITE_ID("engine.world.data-factory")
+TEST_DEPENDS("engine.ecs.scheduler")
 
 using Catch::Approx;
 using engine::core::Name;
@@ -48,8 +52,14 @@ namespace {
 		return {first, first + text.size()};
 	}
 
+	enum class RehydrationPath { Restore, BackwardSeek, InterventionRollback };
+	enum class SchedulerEdit { Add, Replace, Assign };
+
 	struct Tally {
 		int Value = 0;
+	};
+	struct UnserializableResource {
+		std::string Value;
 	};
 
 	WorldId MakeWorld(Universe &universe, const char *name) {
@@ -85,6 +95,43 @@ TEST_CASE("data-factory lifecycle revisions refuse numeric exhaustion", "[world]
 	CHECK_FALSE(CanAdvanceDataFactoryRevision(maximum, maximum - 1, true));
 	CHECK_FALSE(CanAdvanceDataFactoryRevision(maximum - 1, maximum, true));
 	CHECK(CanAdvanceDataFactoryRevision(maximum, maximum - 1, false));
+}
+
+TEST_CASE("prepared external mutation is session-bound and revalidated", "[world][data-factory][prepared]") {
+	Universe universe;
+	DataFactorySession session(universe);
+	session.SetPauseParticipant([](WorldId, DataFactoryPauseScope, bool, std::string &) { return true; });
+	const DataFactoryWorldRequest create{
+		.Operation = DataFactoryWorldOperation::Create,
+		.InstanceId = "prepared.factory",
+		.TickRate = 60.0,
+		.OperationId = "prepared-create",
+	};
+	const auto created = session.CreateWorld(create);
+	REQUIRE(created.Status == DataFactoryStatus::Ok);
+	auto token =
+		session.PrepareExternalMutation("prepared.factory", created.Clock.Tick, created.WorldVersion);
+	REQUIRE(token.Reply().Status == DataFactoryStatus::Ok);
+	CHECK(token.Reply().WorldVersion == created.WorldVersion + 1);
+	DataFactorySession other(universe);
+	CHECK_FALSE(other.CommitPreparedExternalMutation(token));
+	CHECK(session.CanCommitPreparedExternalMutation(token));
+	CHECK(session.CommitPreparedExternalMutation(token));
+	CHECK_FALSE(session.CommitPreparedExternalMutation(token));
+	CHECK(session.Inspect("prepared.factory").WorldVersion == created.WorldVersion + 1);
+	const auto current = session.Inspect("prepared.factory");
+	auto stale =
+		session.PrepareExternalMutation("prepared.factory", current.Clock.Tick, current.WorldVersion);
+	REQUIRE(stale.Reply().Status == DataFactoryStatus::Ok);
+	const auto world = universe.Find(Name("prepared.factory"));
+	REQUIRE(universe.SetState(world, WorldState::Active) == engine::world::WorldStatus::Ok);
+	CHECK_FALSE(session.CanCommitPreparedExternalMutation(stale));
+	CHECK_FALSE(session.CommitPreparedExternalMutation(stale));
+	CHECK(session.Inspect("prepared.factory").WorldVersion == current.WorldVersion);
+	CHECK(
+		session.CommitExternalMutation("prepared.factory", current.Clock.Tick, current.WorldVersion).Status ==
+		DataFactoryStatus::VersionConflict
+	);
 }
 
 TEST_CASE("data-factory adopts a loaded world without replacing its state", "[world][data-factory]") {
@@ -755,6 +802,196 @@ TEST_CASE(
 	CHECK(restoredAgain.WorldEpoch == restored.WorldEpoch + 1);
 }
 
+TEST_CASE("checkpoint restore preserves a nested committed live edit", "[world][data-factory]") {
+	Universe universe;
+	const WorldId world = MakeWorld(universe, "data-factory.restore-nested");
+	BuildCountingWorld(universe, world);
+	DataFactorySession session(universe);
+	session.SetPauseParticipant([](WorldId, DataFactoryPauseScope, bool, std::string &) { return true; });
+	session.SetRehydrate([](Universe &, WorldId, std::string &) { return true; });
+	REQUIRE(
+		session.Pause("data-factory.restore-nested", DataFactoryPauseScope::AllSystems, 0).Status ==
+		DataFactoryStatus::Ok
+	);
+	std::string checkpoint;
+	const auto saved = session.Checkpoint("data-factory.restore-nested", checkpoint);
+	REQUIRE(saved.Status == DataFactoryStatus::Ok);
+	DataFactoryStatus nested = DataFactoryStatus::Unsupported;
+	bool commit = false;
+	int outcome = 0;
+	SECTION("committed edit changes the session revision") {
+		commit = true;
+	}
+	SECTION("untracked edit changes the serialized live state") {}
+	SECTION("a refused rehydration still invalidates the revision") {
+		outcome = 1;
+	}
+	SECTION("a throwing rehydration still invalidates the revision") {
+		outcome = 2;
+	}
+	bool aborted = false;
+	session.SetRehydrator(
+		{.Prepare =
+			 [&](Universe &, WorldId, std::string &) {
+				 universe.Enter(world, [](Store &store) {
+					 store.Each<Tally>([](Entity, Tally &tally) { tally.Value = 42; });
+				 });
+				 if (commit)
+					 nested = session
+								  .CommitExternalMutation(
+									  "data-factory.restore-nested", saved.Clock.Tick, saved.WorldVersion
+								  )
+								  .Status;
+				 if (outcome == 2) throw std::runtime_error("rehydration failure");
+				 return outcome != 1;
+			 },
+		 .Commit = {},
+		 .Abort =
+			 [&] {
+				 aborted = true;
+				 throw std::runtime_error("abort failure");
+			 }}
+	);
+	const auto restored = session.Restore("data-factory.restore-nested", checkpoint);
+	if (commit) REQUIRE(nested == DataFactoryStatus::Ok);
+	CHECK(restored.Status != DataFactoryStatus::Ok);
+	CHECK(Count(universe, world) == 42);
+	CHECK(session.Inspect("data-factory.restore-nested").WorldVersion == saved.WorldVersion + 1);
+	CHECK(aborted);
+}
+
+TEST_CASE("checkpoint restore permits the host to reconcile physics pause", "[world][data-factory]") {
+	Universe universe;
+	const WorldId world = MakeWorld(universe, "data-factory.restore-pause");
+	BuildCountingWorld(universe, world);
+	DataFactorySession session(universe);
+	session.SetRehydrate([](Universe &, WorldId, std::string &) { return true; });
+	bool reconciled = false;
+	session.SetPauseParticipant([&](WorldId target, DataFactoryPauseScope scope, bool paused, std::string &) {
+		if (scope == DataFactoryPauseScope::PhysicsOnly && !paused) {
+			universe.Enter(target, [](Store &store) {
+				store.Each<Tally>([](Entity, Tally &tally) { tally.Value = 17; });
+			});
+			reconciled = true;
+		}
+		return true;
+	});
+	std::string checkpoint;
+	REQUIRE(session.Checkpoint("data-factory.restore-pause", checkpoint).Status == DataFactoryStatus::Ok);
+	REQUIRE(
+		session.Pause("data-factory.restore-pause", DataFactoryPauseScope::PhysicsOnly, 0).Status ==
+		DataFactoryStatus::Ok
+	);
+	CHECK(session.Restore("data-factory.restore-pause", checkpoint).Status == DataFactoryStatus::Ok);
+	CHECK(reconciled);
+}
+
+TEST_CASE("checkpoint restore permits an unserializable live world", "[world][data-factory]") {
+	Universe universe;
+	const WorldId world = MakeWorld(universe, "data-factory.restore-unserializable");
+	DataFactorySession session(universe);
+	session.SetRehydrate([](Universe &, WorldId, std::string &) { return true; });
+	std::string checkpoint;
+	REQUIRE(
+		session.Checkpoint("data-factory.restore-unserializable", checkpoint).Status == DataFactoryStatus::Ok
+	);
+	universe.Enter(world, [](Store &store) { store.SetResource(UnserializableResource{"temporary"}); });
+	CHECK(session.Restore("data-factory.restore-unserializable", checkpoint).Status == DataFactoryStatus::Ok);
+}
+
+TEST_CASE("checkpoint restore detects live edits made by abort", "[world][data-factory]") {
+	Universe universe;
+	const WorldId world = MakeWorld(universe, "data-factory.restore-abort-edit");
+	BuildCountingWorld(universe, world);
+	DataFactorySession session(universe);
+	session.SetRehydrator(
+		{.Prepare = [](Universe &, WorldId, std::string &) { return false; },
+		 .Commit = {},
+		 .Abort =
+			 [&] {
+				 universe.Enter(world, [](Store &store) {
+					 store.Each<Tally>([](Entity, Tally &tally) { tally.Value = 43; });
+				 });
+			 }}
+	);
+	std::string checkpoint;
+	const auto saved = session.Checkpoint("data-factory.restore-abort-edit", checkpoint);
+	REQUIRE(saved.Status == DataFactoryStatus::Ok);
+	CHECK(session.Restore("data-factory.restore-abort-edit", checkpoint).Status != DataFactoryStatus::Ok);
+	CHECK(Count(universe, world) == 43);
+	CHECK(session.Inspect("data-factory.restore-abort-edit").WorldVersion == saved.WorldVersion + 1);
+}
+
+TEST_CASE("checkpoint restore invalidates pause claims if rollback fails", "[world][data-factory]") {
+	Universe universe;
+	MakeWorld(universe, "data-factory.restore-rollback");
+	DataFactorySession session(universe);
+	session.SetRehydrate([](Universe &, WorldId, std::string &) { return true; });
+	bool restoring = false;
+	session.SetPauseParticipant([&](WorldId, DataFactoryPauseScope scope, bool paused, std::string &) {
+		if (!restoring) return true;
+		if (scope == DataFactoryPauseScope::AllSystems && !paused) return true;
+		return false;
+	});
+	std::string checkpoint;
+	REQUIRE(session.Checkpoint("data-factory.restore-rollback", checkpoint).Status == DataFactoryStatus::Ok);
+	REQUIRE(
+		session.Pause("data-factory.restore-rollback", DataFactoryPauseScope::AllSystems, 0).Status ==
+		DataFactoryStatus::Ok
+	);
+	REQUIRE(
+		session.Pause("data-factory.restore-rollback", DataFactoryPauseScope::PhysicsOnly, 0).Status ==
+		DataFactoryStatus::Ok
+	);
+	const auto before = session.Inspect("data-factory.restore-rollback");
+	restoring = true;
+	CHECK(
+		session.Restore("data-factory.restore-rollback", checkpoint).Status ==
+		DataFactoryStatus::RestoreIncomplete
+	);
+	CHECK_FALSE(session.AllSystemsPaused("data-factory.restore-rollback"));
+	CHECK(session.Inspect("data-factory.restore-rollback").WorldVersion > before.WorldVersion);
+}
+
+TEST_CASE("checkpoint restore preserves the pause of a nested replacement", "[world][data-factory]") {
+	Universe universe;
+	DataFactorySession session(universe);
+	session.SetRehydrate([](Universe &, WorldId, std::string &) { return true; });
+	bool restoring = false;
+	bool requested = false;
+	DataFactoryStatus nestedStatus = DataFactoryStatus::Unsupported;
+	DataFactoryWorldRequest create{
+		.InstanceId = "data-factory.restore-nested-reset",
+		.Seed = 1,
+		.TickRate = 60.0,
+		.OperationId = "restore-nested-create"
+	};
+	session.SetPauseParticipant([&](WorldId, DataFactoryPauseScope scope, bool paused, std::string &) {
+		if (restoring && !requested && scope == DataFactoryPauseScope::AllSystems && paused) {
+			requested = true;
+			const auto nestedPause = session.Pause(create.InstanceId, DataFactoryPauseScope::AllSystems, 0);
+			if (nestedPause.Status != DataFactoryStatus::Ok) return false;
+			auto reset = create;
+			reset.OperationId = "restore-nested-reset";
+			reset.ExpectedWorldEpoch = nestedPause.WorldEpoch;
+			reset.ExpectedWorldVersion = nestedPause.WorldVersion;
+			reset.ExpectedTick = nestedPause.Clock.Tick;
+			nestedStatus = session.ResetWorld(reset).Status;
+		}
+		return true;
+	});
+	const auto created = session.CreateWorld(create);
+	REQUIRE(created.Status == DataFactoryStatus::Ok);
+	std::string checkpoint;
+	REQUIRE(session.Checkpoint(create.InstanceId, checkpoint).Status == DataFactoryStatus::Ok);
+	REQUIRE(session.Resume(create.InstanceId, 0).Status == DataFactoryStatus::Ok);
+	restoring = true;
+	const auto restored = session.Restore(create.InstanceId, checkpoint);
+	REQUIRE(nestedStatus == DataFactoryStatus::Ok);
+	CHECK(restored.Status != DataFactoryStatus::Ok);
+	CHECK(session.AllSystemsPaused(create.InstanceId));
+}
+
 TEST_CASE(
 	"data-factory forks a retained checkpoint into an isolated rehydrated branch", "[world][data-factory]"
 ) {
@@ -1278,12 +1515,19 @@ TEST_CASE(
 		std::vector<std::string> Names;
 	};
 	const auto installActions = [](Universe &host, WorldId target, std::shared_ptr<PendingActions> pending) {
+		// Bound to this universe's pending batch, so each candidate needs its own binding.
 		host.Enter(target, [pending = std::move(pending)](Store &, Scheduler &systems) {
-			systems.Add("data-factory.actions", Phase::Simulation, [pending](Store &store) {
-				const int actions = static_cast<int>(pending->Names.size());
-				pending->Names.clear();
-				store.Each<Tally>([actions](Entity, Tally &tally) { tally.Value += actions; });
-			});
+			systems.Add(
+				"data-factory.actions",
+				Phase::Simulation,
+				[pending](Store &store) {
+					const int actions = static_cast<int>(pending->Names.size());
+					pending->Names.clear();
+					store.Each<Tally>([actions](Entity, Tally &tally) { tally.Value += actions; });
+				},
+				{},
+				engine::ecs::SystemLifetime::WorldBound
+			);
 		});
 	};
 
@@ -1525,6 +1769,273 @@ TEST_CASE("data-factory manual steps route each mailbox delivery once", "[world]
 	CHECK(universe.Statistics().Deliveries == 0);
 }
 
+TEST_CASE("factory reset preserves live store writes made during preparation", "[world][data-factory]") {
+	Universe universe;
+	DataFactorySession session(universe);
+	session.SetPauseParticipant([](WorldId, DataFactoryPauseScope, bool, std::string &) { return true; });
+	DataFactoryWorldRequest request{
+		.Operation = DataFactoryWorldOperation::Create,
+		.InstanceId = "factory.store-witness",
+		.TickRate = 60.0,
+		.OperationId = "store-witness-create",
+	};
+	const auto created = session.CreateWorld(request);
+	REQUIRE(created.Status == DataFactoryStatus::Ok);
+	const auto original = universe.Find(Name(request.InstanceId));
+	Tally *held = nullptr;
+	universe.Enter(original, [&](Store &store) {
+		const Entity entity = store.Create();
+		store.Set(entity, Tally{1});
+		held = store.GetUnobserved<Tally>(entity);
+	});
+	REQUIRE(held != nullptr);
+	session.SetCandidateFinal(
+		[&](Universe &, Name, engine::world::DataFactoryCandidateFinalOperation, std::string &) {
+			held->Value = 2;
+			return true;
+		}
+	);
+	request.Operation = DataFactoryWorldOperation::Reset;
+	request.OperationId = "store-witness-reset";
+	request.ExpectedWorldEpoch = created.WorldEpoch;
+	request.ExpectedWorldVersion = created.WorldVersion;
+	request.ExpectedTick = created.Clock.Tick;
+	CHECK(session.ResetWorld(request).Status == DataFactoryStatus::VersionConflict);
+	CHECK(universe.Find(Name(request.InstanceId)) == original);
+	CHECK(held->Value == 2);
+}
+
+TEST_CASE("factory reset preserves other store writes when replacing all worlds", "[world][data-factory]") {
+	Universe universe;
+	DataFactorySession session(universe);
+	session.SetPauseParticipant([](WorldId, DataFactoryPauseScope, bool, std::string &) { return true; });
+	DataFactoryWorldRequest request{
+		.Operation = DataFactoryWorldOperation::Create,
+		.InstanceId = "factory.store-target",
+		.TickRate = 60.0,
+		.OperationId = "other-store-create",
+	};
+	const auto created = session.CreateWorld(request);
+	REQUIRE(created.Status == DataFactoryStatus::Ok);
+	const auto other = MakeWorld(universe, "factory.other-store");
+	Tally *held = nullptr;
+	universe.Enter(other, [&](Store &store) {
+		const Entity entity = store.Create();
+		store.Set(entity, Tally{1});
+		held = store.GetUnobserved<Tally>(entity);
+	});
+	REQUIRE(held != nullptr);
+	session.SetCandidateFinal(
+		[&](Universe &, Name, engine::world::DataFactoryCandidateFinalOperation, std::string &) {
+			held->Value = 2;
+			return true;
+		}
+	);
+	request.Operation = DataFactoryWorldOperation::Reset;
+	request.OperationId = "other-store-reset";
+	request.ExpectedWorldEpoch = created.WorldEpoch;
+	request.ExpectedWorldVersion = created.WorldVersion;
+	request.ExpectedTick = created.Clock.Tick;
+	CHECK(session.ResetWorld(request).Status == DataFactoryStatus::VersionConflict);
+	CHECK(universe.Find(Name("factory.other-store")) == other);
+	CHECK(held->Value == 2);
+}
+
+TEST_CASE("factory create preserves worlds added during candidate preparation", "[world][data-factory]") {
+	Universe universe;
+	DataFactorySession session(universe);
+	session.SetPauseParticipant([](WorldId, DataFactoryPauseScope, bool, std::string &) { return true; });
+	WorldId added;
+	session.SetCandidateFinal(
+		[&](Universe &, Name, engine::world::DataFactoryCandidateFinalOperation, std::string &) {
+			added = MakeWorld(universe, "factory.callback-world");
+			return true;
+		}
+	);
+	const DataFactoryWorldRequest request{
+		.Operation = DataFactoryWorldOperation::Create,
+		.InstanceId = "factory.requested-world",
+		.TickRate = 60.0,
+		.OperationId = "create-with-callback-world",
+	};
+	CHECK(session.CreateWorld(request).Status == DataFactoryStatus::VersionConflict);
+	CHECK(added.IsValid());
+	CHECK(universe.Find(Name("factory.callback-world")) == added);
+	CHECK_FALSE(universe.Find(Name(request.InstanceId)).IsValid());
+}
+
+TEST_CASE("factory reset revalidates a world changed by candidate preparation", "[world][data-factory]") {
+	Universe universe;
+	DataFactorySession session(universe);
+	session.SetPauseParticipant([](WorldId, DataFactoryPauseScope, bool, std::string &) { return true; });
+	DataFactoryWorldRequest request{
+		.Operation = DataFactoryWorldOperation::Create,
+		.InstanceId = "factory.resume-during-reset",
+		.TickRate = 60.0,
+		.OperationId = "resume-create",
+	};
+	const auto created = session.CreateWorld(request);
+	REQUIRE(created.Status == DataFactoryStatus::Ok);
+	const auto original = universe.Find(Name(request.InstanceId));
+	session.SetCandidateFinal(
+		[&](Universe &, Name, engine::world::DataFactoryCandidateFinalOperation, std::string &) {
+			CHECK(session.Resume(request.InstanceId, created.Clock.Tick).Status == DataFactoryStatus::Ok);
+			return true;
+		}
+	);
+	request.Operation = DataFactoryWorldOperation::Reset;
+	request.OperationId = "resume-reset";
+	request.ExpectedWorldEpoch = created.WorldEpoch;
+	request.ExpectedWorldVersion = created.WorldVersion;
+	request.ExpectedTick = created.Clock.Tick;
+	CHECK(session.ResetWorld(request).Status == DataFactoryStatus::VersionConflict);
+	CHECK(universe.Find(Name(request.InstanceId)) == original);
+	CHECK_FALSE(session.AllSystemsPaused(request.InstanceId));
+}
+
+TEST_CASE("factory lifecycle holds reentrant world operations until a safe point", "[world][data-factory]") {
+	Universe universe;
+	DataFactorySession session(universe);
+	session.SetPauseParticipant([](WorldId, DataFactoryPauseScope, bool, std::string &) { return true; });
+	DataFactoryWorldRequest create{
+		.Operation = DataFactoryWorldOperation::Create,
+		.InstanceId = "factory.reentrant",
+		.TickRate = 60.0,
+		.OperationId = "create-reentrant",
+	};
+	const auto created = session.CreateWorld(create);
+	REQUIRE(created.Status == DataFactoryStatus::Ok);
+	DataFactoryStatus nested = DataFactoryStatus::Ok;
+	int callbacks = 0;
+	session.SetWorldLifecycle(
+		[&](DataFactoryWorldOperation operation, Universe &, WorldId, bool committed, std::string &) {
+			if (operation == DataFactoryWorldOperation::Retire && committed) {
+				++callbacks;
+				create.OperationId = "nested-create";
+				nested = session.CreateWorld(create).Status;
+			}
+			return true;
+		}
+	);
+	const DataFactoryWorldRequest retire{
+		.Operation = DataFactoryWorldOperation::Retire,
+		.InstanceId = create.InstanceId,
+		.ExpectedWorldEpoch = created.WorldEpoch,
+		.ExpectedWorldVersion = created.WorldVersion,
+		.ExpectedTick = created.Clock.Tick,
+		.OperationId = "retire-reentrant",
+	};
+	const auto retired = session.RetireWorld(retire);
+	REQUIRE(retired.Status == DataFactoryStatus::Ok);
+	CHECK(retired.Tombstone);
+	CHECK(nested == DataFactoryStatus::Pending);
+	CHECK_FALSE(universe.Find(Name("factory.reentrant")).IsValid());
+	CHECK(session.HasDeferredRequests());
+	// Polling before the host runs it keeps it held; other arguments conflict.
+	CHECK(session.CreateWorld(create).Status == DataFactoryStatus::Pending);
+	DataFactoryWorldRequest changed = create;
+	changed.Seed = 7;
+	CHECK(session.CreateWorld(changed).Status == DataFactoryStatus::OperationIdConflict);
+	CHECK(session.RunDeferredRequests() == 1);
+	CHECK_FALSE(session.HasDeferredRequests());
+	CHECK(universe.Find(Name("factory.reentrant")).IsValid());
+	CHECK(session.CreateWorld(create).Status == DataFactoryStatus::Ok);
+	CHECK(session.RetireWorld(retire).WorldVersion == retired.WorldVersion);
+	CHECK(callbacks == 1);
+}
+
+TEST_CASE("factory lifecycle keeps the refusal of a held request", "[world][data-factory]") {
+	Universe universe;
+	DataFactorySession session(universe);
+	bool busy = true;
+	session.SetSafePoint([&busy] { return !busy; });
+	const DataFactoryWorldRequest retire{
+		.Operation = DataFactoryWorldOperation::Retire,
+		.InstanceId = "factory.missing",
+		.OperationId = "retire-missing",
+	};
+	CHECK(session.RetireWorld(retire).Status == DataFactoryStatus::Pending);
+	CHECK(session.RunDeferredRequests() == 0);
+	busy = false;
+	CHECK(session.RunDeferredRequests() == 1);
+	const auto refused = session.RetireWorld(retire);
+	CHECK(refused.Status != DataFactoryStatus::Ok);
+	CHECK(refused.Status != DataFactoryStatus::Pending);
+	// The kept answer is returned, not a second run.
+	busy = true;
+	CHECK(session.RetireWorld(retire).Status == refused.Status);
+	CHECK_FALSE(session.HasDeferredRequests());
+}
+
+TEST_CASE("committed factory lifecycle survives host finalization exceptions", "[world][data-factory]") {
+	Universe universe;
+	DataFactorySession session(universe);
+	session.SetPauseParticipant([](WorldId, DataFactoryPauseScope, bool, std::string &) { return true; });
+	int finalizations = 0;
+	session.SetWorldLifecycle(
+		[&](DataFactoryWorldOperation operation, Universe &, WorldId, bool committed, std::string &) {
+			if (committed) {
+				++finalizations;
+				if (operation != DataFactoryWorldOperation::Retire) {
+					CHECK(session.OwnsWorld("factory.finalization"));
+					CHECK(session.AllSystemsPaused("factory.finalization"));
+					CHECK(
+						session.Inspect("factory.finalization").WorldVersion ==
+						static_cast<uint64_t>(finalizations)
+					);
+				} else {
+					CHECK_FALSE(session.OwnsWorld("factory.finalization"));
+				}
+				throw std::runtime_error("host finalization");
+			}
+			return true;
+		}
+	);
+	DataFactoryWorldRequest request{
+		.Operation = DataFactoryWorldOperation::Create,
+		.InstanceId = "factory.finalization",
+		.TickRate = 60.0,
+		.OperationId = "create-finalization",
+	};
+	const auto created = session.CreateWorld(request);
+	REQUIRE(created.Status == DataFactoryStatus::Ok);
+	CHECK(created.Detail.find("host finalization threw") != std::string::npos);
+	CHECK(session.OwnsWorld(request.InstanceId));
+	CHECK(session.AllSystemsPaused(request.InstanceId));
+	CHECK(session.CreateWorld(request).WorldVersion == created.WorldVersion);
+	CHECK(finalizations == 1);
+
+	request.Operation = DataFactoryWorldOperation::Reset;
+	request.OperationId = "reset-finalization";
+	request.ExpectedWorldEpoch = created.WorldEpoch;
+	request.ExpectedWorldVersion = created.WorldVersion;
+	request.ExpectedTick = created.Clock.Tick;
+	const auto reset = session.ResetWorld(request);
+	REQUIRE(reset.Status == DataFactoryStatus::Ok);
+	CHECK(reset.WorldEpoch == created.WorldEpoch + 1);
+	CHECK(reset.WorldVersion == created.WorldVersion + 1);
+	CHECK(reset.Detail.find("host finalization threw") != std::string::npos);
+	CHECK(session.OwnsWorld(request.InstanceId));
+	CHECK(session.AllSystemsPaused(request.InstanceId));
+	CHECK(session.ResetWorld(request).WorldVersion == reset.WorldVersion);
+	CHECK(finalizations == 2);
+
+	request.Operation = DataFactoryWorldOperation::Retire;
+	request.OperationId = "retire-finalization";
+	request.ExpectedWorldEpoch = reset.WorldEpoch;
+	request.ExpectedWorldVersion = reset.WorldVersion;
+	request.ExpectedTick = reset.Clock.Tick;
+	const auto retired = session.RetireWorld(request);
+	REQUIRE(retired.Status == DataFactoryStatus::Ok);
+	CHECK(retired.Tombstone);
+	CHECK(retired.WorldVersion == reset.WorldVersion + 1);
+	CHECK(retired.Detail.find("host finalization threw") != std::string::npos);
+	CHECK(session.RetireWorld(request).WorldVersion == retired.WorldVersion);
+	CHECK_FALSE(universe.Find(Name("factory.finalization")).IsValid());
+	CHECK_FALSE(session.OwnsWorld(request.InstanceId));
+	CHECK(finalizations == 3);
+}
+
 TEST_CASE("data-factory owns create reset retire lifecycle state", "[world][data-factory]") {
 	Universe universe;
 	DataFactorySession session(universe);
@@ -1665,6 +2176,357 @@ TEST_CASE("data-factory owns create reset retire lifecycle state", "[world][data
 	CHECK_FALSE(universe.Find(Name("factory.lifecycle")).IsValid());
 }
 
+TEST_CASE(
+	"factory reset retains unaffected world identity and scheduler", "[world][data-factory][retention]"
+) {
+	Universe universe;
+	DataFactorySession session(universe);
+	session.SetRetainUnaffectedWorlds(true);
+	session.SetPauseParticipant([](WorldId, DataFactoryPauseScope, bool, std::string &) { return true; });
+	const DataFactoryWorldRequest create{
+		.Operation = DataFactoryWorldOperation::Create,
+		.InstanceId = "retention.factory",
+		.TickRate = 60.0,
+		.OperationId = "retention-create",
+	};
+	const auto created = session.CreateWorld(create);
+	REQUIRE(created.Status == DataFactoryStatus::Ok);
+	const WorldId target = universe.Find(Name("retention.factory"));
+	const WorldId hole = MakeWorld(universe, "retention.hole");
+	const WorldId other = MakeWorld(universe, "retention.other");
+	REQUIRE(universe.Destroy(hole) == engine::world::WorldStatus::Ok);
+	Store *original = nullptr;
+	uint64_t identity = 0;
+	int calls = 0;
+	REQUIRE(universe.Enter(other, [&](Store &store, Scheduler &systems) {
+		original = &store;
+		identity = store.Identity();
+		systems.Add("retention.test", Phase::Simulation, [&](Store &current) {
+			CHECK(&current == original);
+			++calls;
+		});
+	}) == engine::world::WorldStatus::Ok);
+	Entity addedToOther = engine::ecs::NULL_ENTITY;
+	session.SetCandidatePrepare([&](Universe &candidate, std::string &) {
+		CHECK(candidate.Find(Name("retention.other")) == other);
+		CHECK(candidate.IsRetained(other));
+		CHECK(candidate.ProjectedStoreIdentity(other) == identity);
+		addedToOther = original->Create();
+		return true;
+	});
+	DataFactoryWorldRequest reset{
+		.Operation = DataFactoryWorldOperation::Reset,
+		.InstanceId = "retention.factory",
+		.TickRate = 60.0,
+		.ExpectedWorldEpoch = created.WorldEpoch,
+		.ExpectedWorldVersion = created.WorldVersion,
+		.ExpectedTick = created.Clock.Tick,
+		.OperationId = "retention-reset",
+	};
+	const auto result = session.ResetWorld(reset);
+	REQUIRE(result.Status == DataFactoryStatus::Ok);
+	CHECK(universe.Find(Name("retention.factory")) == target);
+	CHECK(universe.Find(Name("retention.other")) == other);
+	REQUIRE(universe.Enter(other, [&](Store &store, Scheduler &systems) {
+		CHECK(&store == original);
+		CHECK(store.Identity() == identity);
+		CHECK(store.Alive(addedToOther));
+		CHECK(systems.SystemCount() == 1);
+	}) == engine::world::WorldStatus::Ok);
+	universe.Tick(0.1f);
+	CHECK(calls > 0);
+
+	// An ignored Busy from a candidate hook must not silently discard a write.
+	session.SetCandidatePrepare([&](Universe &candidate, std::string &) {
+		CHECK(candidate.Enter(other, [](Store &store) {
+			(void)store.Create();
+		}) == engine::world::WorldStatus::Busy);
+		return true;
+	});
+	const auto before = session.Inspect("retention.factory");
+	reset.ExpectedWorldEpoch = before.WorldEpoch;
+	reset.ExpectedWorldVersion = before.WorldVersion;
+	reset.ExpectedTick = before.Clock.Tick;
+	reset.OperationId = "retention-reject-mutating-hook";
+	CHECK(session.ResetWorld(reset).Status == DataFactoryStatus::RestoreIncomplete);
+	CHECK(universe.Find(Name("retention.other")) == other);
+	CHECK(universe.StoreIdentityOf(other) == identity);
+	CHECK(session.Inspect("retention.factory").WorldVersion == before.WorldVersion);
+
+	// A live bus write after staging must survive a refused replacement.
+	session.SetCandidatePrepare([&](Universe &, std::string &) {
+		CHECK(
+			universe.SetSharedStoreValue(BusKind::DataStore, Name("retention.late"), Bytes("live")) ==
+			engine::world::BusStatus::Ok
+		);
+		return true;
+	});
+	reset.OperationId = "retention-reject-late-bus";
+	CHECK(session.ResetWorld(reset).Status == DataFactoryStatus::RestoreIncomplete);
+	std::vector<std::byte> value;
+	CHECK(universe.Peek(BusKind::DataStore, Name("retention.late"), &value) == engine::world::BusStatus::Ok);
+	CHECK(value == Bytes("live"));
+	CHECK(session.Inspect("retention.factory").WorldVersion == before.WorldVersion);
+
+	REQUIRE(universe.ConfigurePresentation(42));
+	session.SetCandidatePrepare([&](Universe &, std::string &) {
+		CHECK(universe.OpenPresentation(other, Name("late")).Status == engine::world::PresentationStatus::Ok);
+		return true;
+	});
+	reset.OperationId = "retention-reject-late-presentation";
+	CHECK(session.ResetWorld(reset).Status == DataFactoryStatus::RestoreIncomplete);
+	CHECK(universe.LookupPresentation(other, "late").Session == 42);
+	CHECK(session.Inspect("retention.factory").WorldVersion == before.WorldVersion);
+
+	// A queued destroy for the old target must not run on its replacement.
+	session.SetCandidatePrepare({});
+	REQUIRE(universe.OnState([&](WorldId id, Store &, auto) {
+		if (id == other) CHECK(universe.Destroy(target) == engine::world::WorldStatus::Ok);
+	}));
+	REQUIRE(universe.SetState(other, engine::world::WorldState::Suspended) == engine::world::WorldStatus::Ok);
+	reset.OperationId = "retention-reject-target-control";
+	CHECK(session.ResetWorld(reset).Status == DataFactoryStatus::RestoreIncomplete);
+	CHECK(universe.Find(Name("retention.factory")) == target);
+	CHECK(session.Inspect("retention.factory").WorldVersion == before.WorldVersion);
+}
+
+TEST_CASE("retention plans are bound to their source universe", "[world][data-factory][retention]") {
+	Universe source;
+	Universe other;
+	Universe candidate;
+	REQUIRE(candidate.StageReplacement(source, Name("retention.new"), 1024 * 1024));
+	Universe nested;
+	CHECK_FALSE(nested.StageReplacement(candidate, Name("retention.new"), 1024 * 1024));
+	DataFactorySession nestedSession(candidate);
+	nestedSession.SetPauseParticipant([](WorldId, DataFactoryPauseScope, bool, std::string &) {
+		return true;
+	});
+	const DataFactoryWorldRequest request{
+		.Operation = DataFactoryWorldOperation::Create,
+		.InstanceId = "retention.nested",
+		.TickRate = 60.0,
+		.OperationId = "nested-create",
+	};
+	CHECK(nestedSession.CreateWorld(request).Status == DataFactoryStatus::RestoreIncomplete);
+	const auto nestedWorld = MakeWorld(candidate, "retention.nested");
+	REQUIRE(nestedWorld.IsValid());
+	const auto paused = nestedSession.Pause("retention.nested", DataFactoryPauseScope::AllSystems, 0);
+	REQUIRE(paused.Status == DataFactoryStatus::Ok);
+	CHECK(
+		nestedSession.PrepareExternalMutation("retention.nested", paused.Clock.Tick, paused.WorldVersion)
+			.Reply()
+			.Status == DataFactoryStatus::RestoreIncomplete
+	);
+	CHECK_FALSE(candidate.PreparePresentationReplacement(other, Name("retention.new")));
+	CHECK_FALSE(candidate.CanCommitRetainedWorlds(other));
+	CHECK_FALSE(candidate.CommitRetainedWorlds(other));
+	CHECK_FALSE(other.CanReplaceWith(candidate, true));
+	CHECK_FALSE(source.CanReplaceWith(candidate));
+	CHECK(source.CanReplaceWith(candidate, true));
+	CHECK(candidate.PreparePresentationReplacement(source, Name("retention.new")));
+	CHECK(candidate.CommitRetainedWorlds(source));
+}
+
+TEST_CASE("factory reset retains unrelated presentation traffic", "[world][data-factory][presentation]") {
+	Universe universe;
+	DataFactorySession session(universe);
+	session.SetPauseParticipant([](WorldId, DataFactoryPauseScope, bool, std::string &) { return true; });
+	const DataFactoryWorldRequest create{
+		.Operation = DataFactoryWorldOperation::Create,
+		.InstanceId = "factory.traffic",
+		.TickRate = 60.0,
+		.OperationId = "traffic-create",
+	};
+	const auto created = session.CreateWorld(create);
+	REQUIRE(created.Status == DataFactoryStatus::Ok);
+	const WorldId source = MakeWorld(universe, "traffic.source");
+	const WorldId destination = MakeWorld(universe, "traffic.destination");
+	const WorldId target = universe.Find(Name("factory.traffic"));
+	REQUIRE(universe.ConfigurePresentation(42));
+	const auto from = universe.OpenPresentation(source, Name("image")).Address;
+	const auto to = universe.OpenPresentation(destination, Name("image")).Address;
+	const auto oldTarget = universe.OpenPresentation(target, Name("image")).Address;
+	REQUIRE(
+		universe.SendPresentation(
+			source,
+			from,
+			to,
+			17,
+			Bytes("picture"),
+			engine::world::PresentationPriority::Routine,
+			std::span<const std::string_view>{}
+		) == engine::world::PresentationStatus::Ok
+	);
+	REQUIRE(
+		universe.SendPresentation(target, oldTarget, to, 19, Bytes("old target")) ==
+		engine::world::PresentationStatus::Ok
+	);
+	Delivery delivery;
+	delivery.Payload = Bytes("message");
+	REQUIRE(universe.Deliver(Name("traffic.destination"), delivery));
+	const DataFactoryWorldRequest reset{
+		.Operation = DataFactoryWorldOperation::Reset,
+		.InstanceId = "factory.traffic",
+		.TickRate = 60.0,
+		.ExpectedWorldEpoch = created.WorldEpoch,
+		.ExpectedWorldVersion = created.WorldVersion,
+		.ExpectedTick = created.Clock.Tick,
+		.OperationId = "traffic-reset",
+	};
+	const auto discardedBefore = engine::core::Metrics::Get("world.presentation.discarded.messages");
+	const auto enqueuedBefore = engine::core::Metrics::Get("world.presentation.enqueued.messages");
+	const auto takenBefore = engine::core::Metrics::Get("world.presentation.taken.messages");
+	session.SetCandidatePrepare([&](Universe &candidate, std::string &) {
+		const auto audit = candidate.OpenPresentation(destination, Name("audit")).Address;
+		if (candidate.SendPresentation(
+				source,
+				from,
+				audit,
+				40,
+				{},
+				engine::world::PresentationPriority::Routine,
+				std::span<const std::string_view>{}
+			) != engine::world::PresentationStatus::Ok)
+			return false;
+		return candidate.TakePresentation(audit).size() == 1;
+	});
+	session.SetCandidateFinal(
+		[](Universe &, Name, engine::world::DataFactoryCandidateFinalOperation, std::string &) {
+			return false;
+		}
+	);
+	CHECK(session.ResetWorld(reset).Status == DataFactoryStatus::RestoreIncomplete);
+	CHECK(universe.LookupPresentation(target, "image") == oldTarget);
+	CHECK(universe.PresentationQueueUsage().Messages == 2);
+	const auto discardedAfterRefusal = engine::core::Metrics::Get("world.presentation.discarded.messages");
+	const auto enqueuedAfterRefusal = engine::core::Metrics::Get("world.presentation.enqueued.messages");
+	const auto takenAfterRefusal = engine::core::Metrics::Get("world.presentation.taken.messages");
+	CHECK(discardedAfterRefusal.has_value() == discardedBefore.has_value());
+	if (discardedBefore && discardedAfterRefusal) {
+		CHECK(discardedAfterRefusal->Value == discardedBefore->Value);
+		CHECK(discardedAfterRefusal->Samples == discardedBefore->Samples);
+	}
+	REQUIRE(enqueuedBefore.has_value());
+	REQUIRE(enqueuedAfterRefusal.has_value());
+	CHECK(enqueuedAfterRefusal->Value == enqueuedBefore->Value);
+	CHECK(enqueuedAfterRefusal->Samples == enqueuedBefore->Samples);
+	CHECK(takenAfterRefusal.has_value() == takenBefore.has_value());
+	if (takenBefore && takenAfterRefusal) {
+		CHECK(takenAfterRefusal->Value == takenBefore->Value);
+		CHECK(takenAfterRefusal->Samples == takenBefore->Samples);
+	}
+	session.SetCandidateFinal({});
+	REQUIRE(session.ResetWorld(reset).Status == DataFactoryStatus::Ok);
+	const auto discardedAfterCommit = engine::core::Metrics::Get("world.presentation.discarded.messages");
+	REQUIRE(discardedAfterCommit.has_value());
+	CHECK(discardedAfterCommit->Value == (discardedBefore ? discardedBefore->Value : 0.0) + 1.0);
+	CHECK(discardedAfterCommit->Samples == (discardedBefore ? discardedBefore->Samples : 0) + 1);
+	const auto enqueuedAfterCommit = engine::core::Metrics::Get("world.presentation.enqueued.messages");
+	const auto takenAfterCommit = engine::core::Metrics::Get("world.presentation.taken.messages");
+	REQUIRE(enqueuedAfterCommit.has_value());
+	REQUIRE(takenAfterCommit.has_value());
+	CHECK(enqueuedAfterCommit->Value == enqueuedBefore->Value + 1.0);
+	CHECK(enqueuedAfterCommit->Samples == enqueuedBefore->Samples + 1);
+	CHECK(takenAfterCommit->Value == (takenBefore ? takenBefore->Value : 0.0) + 1.0);
+	CHECK(takenAfterCommit->Samples == (takenBefore ? takenBefore->Samples : 0) + 1);
+	const WorldId replaced = universe.Find(Name("factory.traffic"));
+	const auto newTarget = universe.OpenPresentation(replaced, Name("image")).Address;
+	CHECK(newTarget != oldTarget);
+	CHECK(
+		universe.SendPresentation(replaced, oldTarget, to, 20, {}) ==
+		engine::world::PresentationStatus::StaleEndpoint
+	);
+	const auto messages = universe.TakePresentation(to);
+	REQUIRE(messages.size() == 1);
+	CHECK(messages[0].Correlation == 17);
+	universe.Tick(0.0f);
+	const WorldId restored = universe.Find(Name("traffic.destination"));
+	REQUIRE(restored.IsValid());
+	universe.Enter(restored, [&](Store &store) { CHECK(Postbox(store).Deliveries().size() == 1); });
+}
+
+TEST_CASE(
+	"factory reset refuses pending presentation that may name its target",
+	"[world][data-factory][presentation]"
+) {
+	Universe universe;
+	DataFactorySession session(universe);
+	session.SetPauseParticipant([](WorldId, DataFactoryPauseScope, bool, std::string &) { return true; });
+	const auto created = session.CreateWorld(
+		DataFactoryWorldRequest{
+			.Operation = DataFactoryWorldOperation::Create,
+			.InstanceId = "factory.references",
+			.OperationId = "references-create",
+		}
+	);
+	REQUIRE(created.Status == DataFactoryStatus::Ok);
+	const WorldId source = MakeWorld(universe, "references.source");
+	const WorldId destination = MakeWorld(universe, "references.destination");
+	REQUIRE(universe.ConfigurePresentation(84));
+	const auto from = universe.OpenPresentation(source, Name("image")).Address;
+	const auto to = universe.OpenPresentation(destination, Name("image")).Address;
+	SECTION("unknown references") {
+		REQUIRE(universe.SendPresentation(source, from, to, 1, {}) == engine::world::PresentationStatus::Ok);
+	}
+	SECTION("declared target reference") {
+		const std::array<std::string_view, 1> references{"factory.references"};
+		REQUIRE(
+			universe.SendPresentation(
+				source, from, to, 1, {}, engine::world::PresentationPriority::Routine, references
+			) == engine::world::PresentationStatus::Ok
+		);
+	}
+	const auto before = session.Inspect("factory.references");
+	const auto refused = session.ResetWorld(
+		DataFactoryWorldRequest{
+			.Operation = DataFactoryWorldOperation::Reset,
+			.InstanceId = "factory.references",
+			.ExpectedWorldEpoch = before.WorldEpoch,
+			.ExpectedWorldVersion = before.WorldVersion,
+			.ExpectedTick = before.Clock.Tick,
+			.OperationId = "references-reset",
+		}
+	);
+	CHECK(refused.Status == DataFactoryStatus::RestoreIncomplete);
+	CHECK(session.Inspect("factory.references").WorldVersion == before.WorldVersion);
+	const auto messages = universe.TakePresentation(to);
+	REQUIRE(messages.size() == 1);
+	CHECK(messages[0].Correlation == 1);
+}
+
+TEST_CASE("reset preserves unrelated world script tick rate", "[world][data-factory]") {
+	Universe universe;
+	DataFactorySession session(universe);
+	session.SetPauseParticipant([](WorldId, DataFactoryPauseScope, bool, std::string &) { return true; });
+	const auto created = session.CreateWorld(
+		DataFactoryWorldRequest{
+			.Operation = DataFactoryWorldOperation::Create,
+			.InstanceId = "factory.scheduler",
+			.OperationId = "scheduler-create",
+		}
+	);
+	REQUIRE(created.Status == DataFactoryStatus::Ok);
+	WorldSettings settings;
+	settings.Name = Name("unrelated.scheduler");
+	settings.ScriptTickRate = 17.0;
+	const WorldId unrelated = universe.Create(settings);
+	REQUIRE(unrelated.IsValid());
+	const auto reset = session.ResetWorld(
+		DataFactoryWorldRequest{
+			.Operation = DataFactoryWorldOperation::Reset,
+			.InstanceId = "factory.scheduler",
+			.ExpectedWorldEpoch = created.WorldEpoch,
+			.ExpectedWorldVersion = created.WorldVersion,
+			.ExpectedTick = created.Clock.Tick,
+			.OperationId = "scheduler-reset",
+		}
+	);
+	REQUIRE(reset.Status == DataFactoryStatus::Ok);
+	const WorldId restored = universe.Find(Name("unrelated.scheduler"));
+	REQUIRE(restored.IsValid());
+	CHECK(universe.SettingsOf(restored).ScriptTickRate == 17.0);
+}
+
 TEST_CASE("data-factory prepares a scratch universe before lifecycle replacement", "[world][data-factory]") {
 	Universe universe;
 	DataFactorySession session(universe);
@@ -1783,6 +2645,224 @@ TEST_CASE("data-factory refuses create when candidate preparation fails", "[worl
 	CHECK(universe.Worlds().empty());
 }
 
+TEST_CASE("data-factory rolls back failed retirement preparation", "[world][data-factory]") {
+	Universe universe;
+	DataFactorySession session(universe);
+	bool paused = false;
+	session.SetPauseParticipant([&](WorldId, DataFactoryPauseScope, bool value, std::string &) {
+		paused = value;
+		return true;
+	});
+	const auto created = session.CreateWorld(
+		DataFactoryWorldRequest{
+			.Operation = DataFactoryWorldOperation::Create,
+			.InstanceId = "factory.retire-abort",
+			.TickRate = 60.0,
+			.OperationId = "retire-abort-create",
+		}
+	);
+	REQUIRE(created.Status == DataFactoryStatus::Ok);
+	REQUIRE(paused);
+	const auto world = universe.Find(Name("factory.retire-abort"));
+	const auto before = session.Inspect("factory.retire-abort");
+	bool throws = false;
+	bool destroys = false;
+	SECTION("preparation refuses") {}
+	SECTION("preparation throws") {
+		throws = true;
+	}
+	SECTION("world disappears before destruction") {
+		destroys = true;
+	}
+	int abortCalls = 0;
+	session.SetWorldLifecycle([&](DataFactoryWorldOperation,
+								  Universe &live,
+								  WorldId candidate,
+								  bool committed,
+								  std::string &detail) {
+		CHECK_FALSE(committed);
+		CHECK(candidate == world);
+		CHECK_FALSE(paused);
+		if (throws) throw std::runtime_error("retire setup");
+		if (destroys) {
+			CHECK(live.Destroy(candidate) == engine::world::WorldStatus::Ok);
+			return true;
+		}
+		detail = "retire refused";
+		return false;
+	});
+	session.SetWorldLifecycleAbort([&](Universe &live, WorldId candidate) {
+		++abortCalls;
+		CHECK(paused != destroys);
+		CHECK(candidate == world);
+		CHECK(live.Find(Name("factory.retire-abort")).IsValid() != destroys);
+	});
+	const auto result = session.RetireWorld(
+		DataFactoryWorldRequest{
+			.Operation = DataFactoryWorldOperation::Retire,
+			.InstanceId = "factory.retire-abort",
+			.TickRate = 60.0,
+			.ExpectedWorldEpoch = before.WorldEpoch,
+			.ExpectedWorldVersion = before.WorldVersion,
+			.ExpectedTick = before.Clock.Tick,
+			.OperationId = "retire-abort-request",
+		}
+	);
+	CHECK(result.Status == DataFactoryStatus::RestoreIncomplete);
+	CHECK(abortCalls == 1);
+	CHECK(paused != destroys);
+	if (destroys) CHECK(result.Detail == "retirement preparation rollback failed");
+	if (!destroys) {
+		CHECK(universe.Find(Name("factory.retire-abort")) == world);
+		CHECK(session.Inspect("factory.retire-abort").WorldVersion == before.WorldVersion);
+	}
+}
+
+TEST_CASE("data-factory refuses retirement during a world callback", "[world][data-factory]") {
+	Universe universe;
+	DataFactorySession session(universe);
+	int participantCalls = 0;
+	int lifecycleCalls = 0;
+	session.SetPauseParticipant([&](WorldId, DataFactoryPauseScope, bool, std::string &) {
+		++participantCalls;
+		return true;
+	});
+	const auto created = session.CreateWorld(
+		DataFactoryWorldRequest{
+			.Operation = DataFactoryWorldOperation::Create,
+			.InstanceId = "factory.retire-tick",
+			.TickRate = 60.0,
+			.OperationId = "retire-tick-create",
+		}
+	);
+	REQUIRE(created.Status == DataFactoryStatus::Ok);
+	const WorldId world = universe.Find(Name("factory.retire-tick"));
+	const auto before = session.Inspect("factory.retire-tick");
+	participantCalls = 0;
+	session.SetWorldLifecycle([&](DataFactoryWorldOperation, Universe &, WorldId, bool, std::string &) {
+		++lifecycleCalls;
+		return true;
+	});
+	DataFactoryStatus status = DataFactoryStatus::Ok;
+	REQUIRE(universe.OnState([&](WorldId, Store &, engine::world::WorldState) {
+		status = session
+					 .RetireWorld(
+						 DataFactoryWorldRequest{
+							 .Operation = DataFactoryWorldOperation::Retire,
+							 .InstanceId = "factory.retire-tick",
+							 .TickRate = 60.0,
+							 .ExpectedWorldEpoch = before.WorldEpoch,
+							 .ExpectedWorldVersion = before.WorldVersion,
+							 .ExpectedTick = before.Clock.Tick,
+							 .OperationId = "retire-tick-request",
+						 }
+					 )
+					 .Status;
+	}));
+	REQUIRE(universe.SetState(world, engine::world::WorldState::Active) == engine::world::WorldStatus::Ok);
+	CHECK(status == DataFactoryStatus::RestoreIncomplete);
+	CHECK(participantCalls == 0);
+	CHECK(lifecycleCalls == 0);
+	universe.Tick(0.0f);
+	CHECK(universe.Find(Name("factory.retire-tick")) == world);
+}
+
+TEST_CASE("data-factory validates final lifecycle candidates before committing", "[world][data-factory]") {
+	Universe universe;
+	DataFactorySession session(universe);
+	int pauseCalls = 0;
+	session.SetPauseParticipant([&](WorldId, DataFactoryPauseScope, bool, std::string &) {
+		++pauseCalls;
+		return true;
+	});
+	using FinalOperation = engine::world::DataFactoryCandidateFinalOperation;
+	int calls = 0;
+	session.SetCandidateFinal(
+		[&](Universe &candidate, Name affected, FinalOperation operation, std::string &detail) {
+			++calls;
+			CHECK(affected == Name("factory.final"));
+			CHECK(candidate.Find(affected).IsValid());
+			CHECK(candidate.SettingsOf(candidate.Find(affected)).TickRate == 30.0);
+			CHECK(operation == FinalOperation::Create);
+			detail = "host refused final candidate";
+			return false;
+		}
+	);
+	DataFactoryWorldRequest create{
+		.Operation = DataFactoryWorldOperation::Create,
+		.InstanceId = "factory.final",
+		.TickRate = 30.0,
+		.OperationId = "final-create",
+	};
+	const auto denied = session.CreateWorld(create);
+	CHECK(denied.Status == DataFactoryStatus::RestoreIncomplete);
+	CHECK(denied.Detail == "host refused final candidate");
+	CHECK(calls == 1);
+	CHECK(pauseCalls == 0);
+	CHECK(universe.Worlds().empty());
+
+	session.SetCandidateFinal(
+		[&](Universe &candidate, Name affected, FinalOperation operation, std::string &) {
+			++calls;
+			CHECK(operation == FinalOperation::Create);
+			CHECK(candidate.Find(affected).IsValid());
+			return true;
+		}
+	);
+	const auto created = session.CreateWorld(create);
+	REQUIRE(created.Status == DataFactoryStatus::Ok);
+	CHECK(calls == 2);
+	const auto original = universe.Find(Name("factory.final"));
+	REQUIRE(original.IsValid());
+	const auto paused = session.Inspect("factory.final");
+	const int pausesBefore = pauseCalls;
+	session.SetCandidateFinal(
+		[&](Universe &candidate, Name affected, FinalOperation operation, std::string &) -> bool {
+			++calls;
+			CHECK(affected == Name("factory.final"));
+			CHECK(operation == FinalOperation::Reset);
+			CHECK(candidate.SettingsOf(candidate.Find(affected)).TickRate == 45.0);
+			throw std::runtime_error("refused");
+		}
+	);
+	const auto deniedReset = session.ResetWorld(
+		DataFactoryWorldRequest{
+			.Operation = DataFactoryWorldOperation::Reset,
+			.InstanceId = "factory.final",
+			.TickRate = 45.0,
+			.ExpectedWorldEpoch = paused.WorldEpoch,
+			.ExpectedWorldVersion = paused.WorldVersion,
+			.ExpectedTick = paused.Clock.Tick,
+			.OperationId = "final-reset",
+		}
+	);
+	CHECK(deniedReset.Status == DataFactoryStatus::RestoreIncomplete);
+	CHECK(deniedReset.Detail == "final candidate validation threw");
+	CHECK(pauseCalls == pausesBefore);
+	CHECK(universe.Find(Name("factory.final")) == original);
+	CHECK(universe.SettingsOf(original).TickRate == 30.0);
+	CHECK(session.Inspect("factory.final").WorldVersion == paused.WorldVersion);
+	session.SetCandidateFinal([](Universe &candidate, Name affected, FinalOperation, std::string &) {
+		CHECK(candidate.Destroy(candidate.Find(affected)) == engine::world::WorldStatus::Ok);
+		return true;
+	});
+	const auto removedCandidate = session.ResetWorld(
+		DataFactoryWorldRequest{
+			.Operation = DataFactoryWorldOperation::Reset,
+			.InstanceId = "factory.final",
+			.TickRate = 45.0,
+			.ExpectedWorldEpoch = paused.WorldEpoch,
+			.ExpectedWorldVersion = paused.WorldVersion,
+			.ExpectedTick = paused.Clock.Tick,
+			.OperationId = "final-reset-removed",
+		}
+	);
+	CHECK(removedCandidate.Status == DataFactoryStatus::RestoreIncomplete);
+	CHECK(removedCandidate.Detail == "final candidate changed during validation");
+	CHECK(universe.Find(Name("factory.final")) == original);
+	CHECK(session.Inspect("factory.final").WorldVersion == paused.WorldVersion);
+}
+
 TEST_CASE(
 	"data-factory retains lifecycle retries until its bounded ledger is full", "[world][data-factory]"
 ) {
@@ -1840,4 +2920,264 @@ TEST_CASE(
 			.Status == DataFactoryStatus::ResourceLimit
 	);
 	CHECK(session.Inspect("factory.ledger").WorldVersion == full.WorldVersion);
+}
+
+TEST_CASE(
+	"rehydration preserves the accepted scheduler across restore seek and rollback",
+	"[world][data-factory][scheduler]"
+) {
+	using engine::ecs::SystemLifetime;
+	using engine::ecs::SystemOrder;
+	RehydrationPath operation = RehydrationPath::Restore;
+	SECTION("restore preserves current post-checkpoint overrides") {}
+	SECTION("backward seek replays the accepted portable graph") {
+		operation = RehydrationPath::BackwardSeek;
+	}
+	SECTION("failed intervention restores its pre-action graph") {
+		operation = RehydrationPath::InterventionRollback;
+	}
+	Universe universe;
+	const auto world = MakeWorld(universe, "scheduler.rehydrate");
+	DataFactorySession session(universe);
+	session.SetPauseParticipant([](WorldId, DataFactoryPauseScope, bool, std::string &) { return true; });
+	session.SetRehydrate([](Universe &, WorldId, std::string &) { return true; });
+	std::vector<std::string> calls;
+	int oldBindings = 0;
+	int freshBindings = 0;
+	uint64_t originalIdentity = 0;
+	universe.Enter(world, [&](Store &store, Scheduler &systems) {
+		originalIdentity = store.Identity();
+		store.Set(store.Create(), Tally{});
+		systems.Add(
+			"custom",
+			Phase::Simulation,
+			[&](Store &current) {
+				calls.emplace_back("custom");
+				current.Each<Tally>([](Entity, Tally &tally) { tally.Value *= 2; });
+			},
+			SystemOrder({}, {"host"})
+		);
+		systems.Add("host", Phase::Simulation, [](Store &current) {
+			current.Each<Tally>([](Entity, Tally &tally) { ++tally.Value; });
+		});
+		systems.Add("binding", Phase::Input, [&](Store &) { ++oldBindings; }, {}, SystemLifetime::WorldBound);
+	});
+	REQUIRE(
+		session.Pause("scheduler.rehydrate", DataFactoryPauseScope::AllSystems, 0).Status ==
+		DataFactoryStatus::Ok
+	);
+	std::string checkpoint;
+	REQUIRE(session.Checkpoint("scheduler.rehydrate", checkpoint).Status == DataFactoryStatus::Ok);
+	universe.Enter(world, [&](Store &, Scheduler &systems) {
+		REQUIRE(systems.Replace("host", 2, [&](Store &current) {
+			calls.emplace_back("host");
+			current.Each<Tally>([](Entity, Tally &tally) { tally.Value += 3; });
+		}));
+	});
+	if (operation == RehydrationPath::BackwardSeek) {
+		for (int step = 0; step < 3; ++step) {
+			const auto before = session.Inspect("scheduler.rehydrate");
+			REQUIRE(
+				session.Step("scheduler.rehydrate", {}, before.Clock.Tick, before.WorldVersion).Status ==
+				DataFactoryStatus::Ok
+			);
+		}
+		CHECK(Count(universe, world) == 42);
+	}
+	int commits = 0;
+	session.SetRehydrator({
+		.Prepare =
+			[&](Universe &candidate, WorldId restored, std::string &) {
+				candidate.Enter(restored, [&](Store &store, Scheduler &systems) {
+					const auto identity = store.Identity();
+					systems.Add("host", Phase::Simulation, [](Store &current) {
+						current.Each<Tally>([](Entity, Tally &tally) { ++tally.Value; });
+					});
+					systems.Add(
+						"binding",
+						Phase::Input,
+						[&, identity](Store &current) {
+							CHECK(current.Identity() == identity);
+							++freshBindings;
+							calls.emplace_back("bound");
+						},
+						{},
+						SystemLifetime::WorldBound
+					);
+				});
+				return true;
+			},
+		.Commit = [&] { ++commits; },
+		.Abort = {},
+	});
+	const auto before = session.Inspect("scheduler.rehydrate");
+	const int previousOldBindings = oldBindings;
+	engine::world::DataFactoryReply reply;
+	if (operation == RehydrationPath::Restore)
+		reply = session.Restore("scheduler.rehydrate", checkpoint);
+	else if (operation == RehydrationPath::BackwardSeek)
+		reply = session.SeekBackward("scheduler.rehydrate", 1, before.Clock.Tick, before.WorldVersion);
+	else {
+		session.SetInterventionExecutor([](Universe &live,
+										   WorldId target,
+										   std::span<const engine::world::DataFactoryIntervention>,
+										   std::string &) {
+			live.Enter(target, [](Store &store, Scheduler &systems) {
+				store.Each<Tally>([](Entity, Tally &tally) { tally.Value = 999; });
+				REQUIRE(systems.Replace("host", 3, [](Store &current) {
+					current.Each<Tally>([](Entity, Tally &tally) { tally.Value += 100; });
+				}));
+				systems.Add("partial", Phase::Simulation, [](Store &) {});
+			});
+			return false;
+		});
+		std::string snapshot;
+		REQUIRE(session.Snapshot("scheduler.rehydrate", snapshot).Status == DataFactoryStatus::Ok);
+		const engine::world::DataFactoryIntervention edit{
+			.TargetId = "fixture", .Path = "attributes.Health", .Expected = {}, .Value = {}
+		};
+		reply = session.ApplyIntervention(
+			"scheduler.rehydrate", snapshot, std::array{edit}, before.Clock.Tick, before.WorldVersion
+		);
+	}
+	REQUIRE(
+		reply.Status == (operation == RehydrationPath::InterventionRollback
+							 ? DataFactoryStatus::ValidationFailed
+							 : DataFactoryStatus::Ok)
+	);
+	CHECK(commits == 1);
+	const auto restored = universe.Find(Name("scheduler.rehydrate"));
+	universe.Enter(restored, [&](Store &store, Scheduler &systems) {
+		CHECK(store.Identity() != originalIdentity);
+		CHECK(systems.SystemCount() == 3);
+		CHECK(systems.SystemRevision("host") == 2);
+		CHECK_FALSE(systems.HasSystem("partial", Phase::Simulation));
+	});
+	CHECK(Count(universe, restored) == (operation == RehydrationPath::BackwardSeek ? 6 : 0));
+	calls.clear();
+	const auto ready = session.Inspect("scheduler.rehydrate");
+	REQUIRE(
+		session.Step("scheduler.rehydrate", {}, ready.Clock.Tick, ready.WorldVersion).Status ==
+		DataFactoryStatus::Ok
+	);
+	CHECK(Count(universe, restored) == (operation == RehydrationPath::BackwardSeek ? 18 : 6));
+	CHECK(calls == std::vector<std::string>{"bound", "host", "custom"});
+	CHECK(oldBindings == previousOldBindings);
+	CHECK(freshBindings == (operation == RehydrationPath::BackwardSeek ? 2 : 1));
+}
+
+TEST_CASE(
+	"rehydration refuses scheduler edits made during host preparation", "[world][data-factory][scheduler]"
+) {
+	RehydrationPath operation = RehydrationPath::Restore;
+	SchedulerEdit editKind = SchedulerEdit::Add;
+	bool editOnAbort = false;
+	SECTION("restore sees a late registration") {}
+	SECTION("restore sees callback replacement") {
+		editKind = SchedulerEdit::Replace;
+	}
+	SECTION("restore sees scheduler assignment") {
+		editKind = SchedulerEdit::Assign;
+	}
+	SECTION("restore sees edits made by abort") {
+		editOnAbort = true;
+	}
+	SECTION("backward seek sees a late registration") {
+		operation = RehydrationPath::BackwardSeek;
+	}
+	SECTION("backward seek sees callback replacement") {
+		operation = RehydrationPath::BackwardSeek;
+		editKind = SchedulerEdit::Replace;
+	}
+	SECTION("intervention rollback preserves an additional host edit") {
+		operation = RehydrationPath::InterventionRollback;
+	}
+	Universe universe;
+	const auto world = MakeWorld(universe, "scheduler.stale");
+	BuildCountingWorld(universe, world);
+	DataFactorySession session(universe);
+	session.SetPauseParticipant([](WorldId, DataFactoryPauseScope, bool, std::string &) { return true; });
+	session.SetRehydrate([](Universe &, WorldId, std::string &) { return true; });
+	REQUIRE(
+		session.Pause("scheduler.stale", DataFactoryPauseScope::AllSystems, 0).Status == DataFactoryStatus::Ok
+	);
+	std::string checkpoint;
+	REQUIRE(session.Checkpoint("scheduler.stale", checkpoint).Status == DataFactoryStatus::Ok);
+	if (operation == RehydrationPath::BackwardSeek) {
+		for (int step = 0; step < 2; ++step) {
+			const auto before = session.Inspect("scheduler.stale");
+			REQUIRE(
+				session.Step("scheduler.stale", {}, before.Clock.Tick, before.WorldVersion).Status ==
+				DataFactoryStatus::Ok
+			);
+		}
+	}
+	uint64_t originalIdentity = 0;
+	universe.Enter(world, [&](Store &store) { originalIdentity = store.Identity(); });
+	int editedCalls = 0;
+	const auto edit = [&] {
+		universe.Enter(world, [&](Store &, Scheduler &systems) {
+			auto callback = [&](Store &) { ++editedCalls; };
+			if (editKind == SchedulerEdit::Replace)
+				REQUIRE(systems.Replace("data-factory.count", 2, callback));
+			else if (editKind == SchedulerEdit::Assign) {
+				Scheduler replacement;
+				replacement.Add("late", Phase::Simulation, callback);
+				systems = std::move(replacement);
+			} else
+				systems.Add("late", Phase::Simulation, callback);
+		});
+	};
+	int commits = 0;
+	int aborts = 0;
+	session.SetRehydrator({
+		.Prepare =
+			[&](Universe &, WorldId, std::string &) {
+				if (!editOnAbort) edit();
+				return !editOnAbort;
+			},
+		.Commit = [&] { ++commits; },
+		.Abort =
+			[&] {
+				++aborts;
+				if (editOnAbort) edit();
+			},
+	});
+	const auto before = session.Inspect("scheduler.stale");
+	engine::world::DataFactoryReply reply;
+	if (operation == RehydrationPath::Restore)
+		reply = session.Restore("scheduler.stale", checkpoint);
+	else if (operation == RehydrationPath::BackwardSeek)
+		reply = session.SeekBackward("scheduler.stale", 1, before.Clock.Tick, before.WorldVersion);
+	else {
+		session.SetInterventionExecutor([](Universe &live,
+										   WorldId target,
+										   std::span<const engine::world::DataFactoryIntervention>,
+										   std::string &) {
+			live.Enter(target, [](Store &store) {
+				store.Each<Tally>([](Entity, Tally &tally) { tally.Value = 42; });
+			});
+			return false;
+		});
+		std::string snapshot;
+		REQUIRE(session.Snapshot("scheduler.stale", snapshot).Status == DataFactoryStatus::Ok);
+		const engine::world::DataFactoryIntervention change{
+			.TargetId = "fixture", .Path = "attributes.Health", .Expected = {}, .Value = {}
+		};
+		reply = session.ApplyIntervention(
+			"scheduler.stale", snapshot, std::array{change}, before.Clock.Tick, before.WorldVersion
+		);
+	}
+	CHECK(reply.Status != DataFactoryStatus::Ok);
+	if (operation == RehydrationPath::InterventionRollback)
+		CHECK(reply.Status != DataFactoryStatus::ValidationFailed);
+	CHECK(commits == 0);
+	CHECK(aborts == 1);
+	CHECK(session.Inspect("scheduler.stale").WorldVersion == before.WorldVersion + 1);
+	universe.Enter(world, [&](Store &store, Scheduler &systems) {
+		CHECK(store.Identity() == originalIdentity);
+		systems.RunPhases(store, Phase::Simulation, Phase::Simulation);
+	});
+	CHECK(editedCalls == 1);
+	if (operation == RehydrationPath::InterventionRollback) CHECK(Count(universe, world) == 43);
 }

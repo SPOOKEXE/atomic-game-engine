@@ -2,14 +2,26 @@
 // independent of ResolveCamera, renderer matrices and shader projection code.
 
 #include "RenderFixture.hpp"
+#include "RendererTestHooks.hpp"
 
 #include <engine/assets/Builtin.hpp>
 #include <engine/assets/Mesh.hpp>
 #include <engine/assets/Texture.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
-#include <engine/render/ShaderCompiler.hpp>
-#include <engine/scene/ActiveCamera.hpp>
+#include <engine/render/capture/SceneTextures.hpp>
+#include <engine/render/raytrace/PathTracer.hpp>
+#include <engine/render/resources/BakeShader.hpp>
+#include <engine/render/resources/ResourceImageQueue.hpp>
+#include <engine/render/resources/ShaderAssembly.hpp>
+#include <engine/render/resources/ShaderCompiler.hpp>
+#include <engine/render/resources/TextureStreaming.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/content/MaterialGraphs.hpp>
+#include <engine/scene/content/MaterialLayers.hpp>
+#include <engine/scene/content/MaterialLayout.hpp>
+#include <engine/scene/content/TileSets.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <glm/ext/matrix_clip_space.hpp>
@@ -19,6 +31,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <sstream>
 
 TEST_SUITE_ID("engine.render.fixtures")
@@ -171,7 +184,8 @@ namespace {
 		capture.Scope = graph::NodeScope::Frame;
 		capture.Queue = graph::ExecutionQueue::Cpu;
 		capture.Category = graph::NodeCategory::Output;
-		for (const auto resource : {"albedo", "linear-depth", "composed-image"}) {
+		for (const auto resource :
+			 {"albedo", "linear-depth", "composed-image", "object-ids", "semantic-ids", "part-ids"}) {
 			capture.Inputs.push_back({.Name = core::Name(resource), .Kind = graph::ResourceKind::Texture});
 		}
 		REQUIRE(graph::RegisterNodeKind(std::move(capture)));
@@ -182,7 +196,8 @@ namespace {
 			.NodeKind = captureKind,
 			.Scope = graph::NodeScope::Frame,
 		});
-		for (const auto resource : {"albedo", "linear-depth", "composed-image"}) {
+		for (const auto resource :
+			 {"albedo", "linear-depth", "composed-image", "object-ids", "semantic-ids", "part-ids"}) {
 			document.Record({
 				.Kind = graph::EditKind::Reads,
 				.Target = core::Name(resource),
@@ -375,7 +390,7 @@ TEST_CASE(
 	REQUIRE(frame.Submitted);
 	REQUIRE(frame.Ran(core::Name("fixture-scaled-depth-export")));
 	// G-buffer attachments share the allocation; albedo reports its active fraction before publication.
-	const auto extent = fixture.Render.ResourceTextureExtent(core::Name("albedo"));
+	const auto extent = render::ResourceTextureExtent(fixture.Render, core::Name("albedo"));
 	CHECK(extent.U < 1.0f);
 	CHECK(extent.V < 1.0f);
 	const auto source = ProjectPlanes(planes, target.Width, target.Height, view.Camera, {});
@@ -452,10 +467,12 @@ TEST_CASE(
 	view.Lighting.OutdoorAmbient = {};
 	view.Lighting.Direct = {};
 	render::OverlayImage overlay;
-	const uint64_t litToken =
-		fixture.Render.QueueResourceImage(view.Pipeline, core::Name("fixture-lit-capture"), view.Slot);
-	const uint64_t godRaysToken =
-		fixture.Render.QueueResourceImage(view.Pipeline, core::Name("fixture-god-rays-capture"), view.Slot);
+	const uint64_t litToken = render::QueueResourceImage(
+		fixture.Render, view.Pipeline, core::Name("fixture-lit-capture"), view.Slot
+	);
+	const uint64_t godRaysToken = render::QueueResourceImage(
+		fixture.Render, view.Pipeline, core::Name("fixture-god-rays-capture"), view.Slot
+	);
 	REQUIRE(litToken != 0);
 	REQUIRE(godRaysToken != 0);
 	const auto frame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
@@ -474,13 +491,8 @@ TEST_CASE(
 	const CapturedImage albedo = CaptureResource(
 		fixture.Render, core::Name("albedo"), view.Slot, target.Width, target.Height, ImageFormat::Rgba8Unorm
 	);
-	const CapturedImage display = CaptureResource(
-		fixture.Render,
-		core::Name("tonemapped"),
-		view.Slot,
-		target.Width,
-		target.Height,
-		ImageFormat::Rgba8Unorm
+	const CapturedImage display = CapturePresentationResource(
+		fixture.Render, core::Name("tonemapped"), view.Slot, target.Width, target.Height
 	);
 	const auto redAlbedo = sample(albedo, 38, 32);
 	const auto greenAlbedo = sample(albedo, 58, 32);
@@ -489,7 +501,7 @@ TEST_CASE(
 	const auto await = [&fixture](uint64_t token) {
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 		while (std::chrono::steady_clock::now() < deadline) {
-			if (auto image = fixture.Render.TakeResourceImage(token)) return std::move(*image);
+			if (auto image = render::TakeResourceImage(fixture.Render, token)) return std::move(*image);
 			SDL_Delay(1);
 		}
 		FAIL("HDR fixture image did not complete");
@@ -906,8 +918,13 @@ TEST_CASE("static scene residency stays bounded and settles after edits", "[rend
 		CHECK(memory.TextureAllocations == baseline.TextureAllocations);
 	};
 
-	// Cycle every in-flight instance-index version before sampling a quiet scene.
+	// Warm the index versions and the first changed-row transfer before measuring reuse.
 	for (size_t frame = 0; frame < 8; ++frame) {
+		if (frame == 3) {
+			planes[0].X += .01f;
+			instances = DrawPlanes(planes);
+			view.Instances = instances;
+		}
 		REQUIRE(render().Submitted);
 	}
 	const auto warm = fixture.Render.MemoryStatistics();
@@ -935,6 +952,134 @@ TEST_CASE("static scene residency stays bounded and settles after edits", "[rend
 	for (size_t frame = 0; frame < 8; ++frame) {
 		checkSettled(warm);
 	}
+}
+
+TEST_CASE(
+	"instance prefix batches match full uploads and recover cancelled frames",
+	"[render][gpu][fixture][instance-prefix][.]"
+) {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	if (!fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+	const auto document = InstallFixture(fixture.Render);
+	graph::PipelineDocument transfer;
+	for (const auto &edit : document.Edits()) {
+		transfer.Record(edit);
+		if (edit.Kind == graph::EditKind::AddNode &&
+			(edit.NodeKind == core::Name("mesh-residency") || edit.NodeKind == core::Name("delta-upload"))) {
+			transfer.Record({.Kind = graph::EditKind::Set, .Key = core::Name("queue"), .Value = "transfer"});
+		}
+	}
+	graph::RenderGraph pipeline;
+	core::Name offender;
+	REQUIRE(graph::Build(transfer, pipeline, offender) == graph::PipelineDocumentStatus::Ok);
+	REQUIRE(fixture.Render.SetPipeline(core::Name("fixture.full-upload"), pipeline));
+
+	std::vector<Plane> planes;
+	for (size_t index = 0; index < 512; index++) {
+		planes.push_back(
+			{-1.55f + .1f * (index % 32),
+			 -.75f + .1f * (index / 32),
+			 4,
+			 .035f,
+			 .035f,
+			 index % 2 == 0 ? 0xFF0000FFu : 0xFF00FF00u}
+		);
+	}
+	auto instances = DrawPlanes(planes);
+	const render::SceneTarget target{83, 59};
+	std::array<render::View, 2> views;
+	for (size_t index = 0; index < views.size(); index++) {
+		auto &view = views[index];
+		view.World = 920 + index;
+		view.WorldName = core::Name(index == 0 ? "fixture.prefix" : "fixture.full");
+		view.Slot = index;
+		view.Pipeline = core::Name(index == 0 ? "fixture.pbr" : "fixture.full-upload");
+		view.Instances = instances;
+		view.Target = &target;
+		view.Camera.FieldOfViewRadians = 1.5707963267948966f;
+		view.Camera.NearPlane = .25f;
+		view.Camera.FarPlane = 32;
+	}
+	render::OverlayImage overlay;
+	const auto render = [&] { return fixture.Render.Render(views, overlay, nullptr, false); };
+	const auto move = [&] {
+		for (auto &instance : instances)
+			instance.Frame.Position.X += .1f;
+		for (auto &view : views) {
+			view.Instances = instances;
+			view.Damage.Objects = true;
+		}
+	};
+	const auto samePixels = [&] {
+		const auto compact = CaptureResource(
+			fixture.Render, core::Name("albedo"), 0, target.Width, target.Height, ImageFormat::Rgba8Unorm
+		);
+		const auto full = CaptureResource(
+			fixture.Render, core::Name("albedo"), 1, target.Width, target.Height, ImageFormat::Rgba8Unorm
+		);
+		CHECK(compact.Bytes == full.Bytes);
+	};
+	for (size_t frame = 0; frame < 8; frame++)
+		REQUIRE(render().Submitted);
+	CHECK(render().UploadedBytes == 0);
+	const auto before = CaptureResource(
+		fixture.Render, core::Name("albedo"), 0, target.Width, target.Height, ImageFormat::Rgba8Unorm
+	);
+
+	move();
+	const auto compact = render();
+	REQUIRE(compact.Submitted);
+	CHECK(compact.UploadedBytes == 512 * (36 + 80));
+	CHECK(compact.ComputeDispatches == 1);
+	const auto after = CaptureResource(
+		fixture.Render, core::Name("albedo"), 0, target.Width, target.Height, ImageFormat::Rgba8Unorm
+	);
+	CHECK(after.Bytes != before.Bytes);
+	samePixels();
+
+	// One changed tail escalates the complete batch, even when every other row only moved.
+	move();
+	instances[0].HalfExtent.X += .005f;
+	const auto changedTail = render();
+	REQUIRE(changedTail.Submitted);
+	CHECK(changedTail.UploadedBytes == 512 * 80 * 2);
+	CHECK(changedTail.ComputeDispatches == 0);
+	samePixels();
+
+	move();
+	instances.back().Source += 1000;
+	const auto newIdentity = render();
+	REQUIRE(newIdentity.Submitted);
+	CHECK(newIdentity.ComputeDispatches == 0);
+	samePixels();
+	for (size_t frame = 0; frame < 8; frame++)
+		REQUIRE(render().Submitted);
+
+#if ENGINE_ASSERTS_ENABLED
+	struct ResetFailure {
+		~ResetFailure() {
+			render::test_support::SetFrameBatchSubmissionFailureForTests(false);
+		}
+	} reset;
+	move();
+	render::test_support::SetFrameBatchSubmissionFailureForTests(true);
+	const auto cancelled = render();
+	CHECK_FALSE(cancelled.Submitted);
+	CHECK(cancelled.ComputeDispatches == 1);
+	render::test_support::SetFrameBatchSubmissionFailureForTests(false);
+	const auto recovered = render();
+	REQUIRE(recovered.Submitted);
+	CHECK(recovered.ComputeDispatches == 0);
+	CHECK(recovered.UploadedBytes >= 512 * 80 * 2);
+	samePixels();
+#endif
+	move();
+	const auto resumed = render();
+	REQUIRE(resumed.Submitted);
+	CHECK(resumed.UploadedBytes == 512 * (36 + 80));
+	CHECK(resumed.ComputeDispatches == 1);
+	samePixels();
 }
 
 TEST_CASE("pinhole reference has known coverage and rejects clipped planes", "[render][fixture-math]") {
@@ -1160,9 +1305,9 @@ TEST_CASE("batched cameras keep world residency and view images separate", "[ren
 	FixtureDevice fixture;
 	fixture.Initialise();
 	const auto document = InstallFixture(fixture.Render);
-	const std::array firstPlanes{Plane{-0.5f, 0.4f, 3, 0.43f, 0.37f, 0xFF0000FFu}};
+	std::array firstPlanes{Plane{-0.5f, 0.4f, 3, 0.43f, 0.37f, 0xFF0000FFu}};
 	std::array secondPlanes{Plane{0.6f, -0.35f, 4, 0.57f, 0.46f, 0xFFFF0000u}};
-	const auto firstInstances = DrawPlanes(firstPlanes);
+	auto firstInstances = DrawPlanes(firstPlanes);
 	auto secondInstances = DrawPlanes(secondPlanes);
 	const render::SceneTarget target{83, 59};
 	std::array<render::View, 3> views;
@@ -1194,6 +1339,22 @@ TEST_CASE("batched cameras keep world residency and view images separate", "[ren
 	fixture.Render.Render(views, overlay, nullptr, false);
 	CheckPlanes(fixture.Render, document, "world-a-retained", firstPlanes, views[0]);
 	CheckPlanes(fixture.Render, document, "world-b-edited", secondPlanes, views[1]);
+	firstPlanes[0].X += .1f;
+	secondPlanes[0].X -= .1f;
+	firstInstances = DrawPlanes(firstPlanes);
+	secondInstances = DrawPlanes(secondPlanes);
+	views[0].Instances = views[2].Instances = firstInstances;
+	views[1].Instances = secondInstances;
+	for (auto &view : views) {
+		view.Damage.Scene = true;
+		view.Damage.Objects = true;
+	}
+	const auto prefixes = fixture.Render.Render(views, overlay, nullptr, false);
+	REQUIRE(prefixes.Submitted);
+	CHECK(prefixes.ComputeDispatches == 2);
+	CheckPlanes(fixture.Render, document, "world-a-edited", firstPlanes, views[0]);
+	CheckPlanes(fixture.Render, document, "world-b-edited-prefix", secondPlanes, views[1]);
+	CheckPlanes(fixture.Render, document, "world-a-edited-second-camera", firstPlanes, views[2]);
 }
 
 TEST_CASE(
@@ -1288,4 +1449,1219 @@ TEST_CASE(
 			actual[1].View()
 		);
 	}
+}
+
+TEST_CASE("a UDIM set draws each tile's texture on its own UV tile", "[render][gpu][udim][.]") {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	InstallFixture(fixture.Render);
+	// Seven quads in a row; quad k carries UVs inside tile 1001 + k, as a body's tiles do.
+	constexpr uint32_t TILES = 7;
+	constexpr uint32_t TILE_SIZE = 4096;
+	assets::MeshData strip;
+	for (uint32_t tile = 0; tile < TILES; ++tile) {
+		const float left = -3.5f + float(tile), u = float(tile);
+		const auto base = static_cast<uint32_t>(strip.Vertices.size());
+		strip.Vertices.push_back({{left, -0.5f, 0}, {0, 0, 1}, {u + 0.02f, 0.98f}});
+		strip.Vertices.push_back({{left + 1, -0.5f, 0}, {0, 0, 1}, {u + 0.98f, 0.98f}});
+		strip.Vertices.push_back({{left + 1, 0.5f, 0}, {0, 0, 1}, {u + 0.98f, 0.02f}});
+		strip.Vertices.push_back({{left, 0.5f, 0}, {0, 0, 1}, {u + 0.02f, 0.02f}});
+		for (const uint32_t index : {0u, 1u, 2u, 0u, 2u, 3u})
+			strip.Indices.push_back(base + index);
+	}
+	strip.ComputeBounds();
+	REQUIRE(fixture.Render.AddMesh(core::Name("fixture.udim-strip"), strip));
+	// Each tile a distinct solid colour at full tier size.
+	const auto colourOf = [](uint32_t tile) {
+		return std::array<uint8_t, 4>{
+			uint8_t(tile & 1 ? 255 : 30), uint8_t(tile & 2 ? 255 : 30), uint8_t(tile & 4 ? 255 : 30), 255
+		};
+	};
+	std::vector<scene::UdimTile> tiles;
+	for (uint32_t tile = 0; tile < TILES; ++tile) {
+		// Tile 1001 is the Ultra face tile at 8192; the rest are High tier 4096.
+		const uint32_t size = tile == 0 ? 2 * TILE_SIZE : TILE_SIZE;
+		assets::TextureData texture;
+		texture.Width = texture.Height = size;
+		texture.Format = assets::TextureFormat::RGBA8_LINEAR;
+		texture.Pixels.resize(size_t(size) * size * 4);
+		const auto colour = colourOf(tile + 1);
+		for (size_t offset = 0; offset < texture.Pixels.size(); ++offset)
+			texture.Pixels[offset] = std::byte(colour[offset % 4]);
+		const core::Name name("fixture.udim." + std::to_string(1001 + tile));
+		REQUIRE(fixture.Render.AddTexture(name, texture));
+		tiles.push_back({uint16_t(1001 + tile), name});
+	}
+	scene::DrawInstance body;
+	body.Source = 1;
+	body.Frame.Position = {0, 0, -4};
+	body.HalfExtent = {3.5f, 0.5f, 0.01f};
+	body.Tint = {1, 1, 1};
+	body.Mesh = core::Name("fixture.udim-strip");
+	body.Texture = core::Name(scene::ComposeTileSet(tiles));
+	body.CastShadow = false;
+	render::SceneTarget target{TILES * 16 + 1, 33};
+	render::View view;
+	view.World = 932;
+	view.WorldName = core::Name("world:udim");
+	view.Pipeline = core::Name("fixture.pbr");
+	view.Target = &target;
+	view.Camera.FieldOfViewRadians = 1.5707963267948966f;
+	view.Camera.NearPlane = .25f;
+	view.Camera.FarPlane = 32;
+	view.Instances = std::span(&body, 1);
+	render::OverlayImage overlay;
+	const auto frame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+	REQUIRE(frame.Ran(core::Name("gbuffer")));
+	const auto albedo = CaptureResource(
+		fixture.Render, core::Name("albedo"), view.Slot, target.Width, target.Height, ImageFormat::Rgba8Unorm
+	);
+	// A 90 degree vertical lens at distance 4 sees half-height 4 and half-width 4 * aspect.
+	const double halfWidth = 4.0 * target.Width / target.Height;
+	for (uint32_t tile = 0; tile < TILES; ++tile) {
+		const double world = -3.5 + tile + 0.5;
+		const auto x = static_cast<uint32_t>((world / halfWidth * 0.5 + 0.5) * target.Width);
+		const size_t offset = size_t(target.Height / 2) * albedo.RowStrideBytes + size_t(x) * 4;
+		const auto expected = colourOf(tile + 1);
+		INFO("tile " << 1001 + tile << " at column " << x);
+		// Bright and dark channels stay apart; the albedo target may store them encoded.
+		for (size_t channel = 0; channel < 3; ++channel)
+			CHECK(
+				(std::to_integer<uint8_t>(albedo.Bytes[offset + channel]) > 200) == (expected[channel] == 255)
+			);
+	}
+}
+
+namespace {
+	// One plane facing the camera, captured after tonemapping.
+	struct PlaneScene {
+		FixtureDevice Fixture;
+		render::SceneTarget Target{129, 65};
+		render::View View;
+		render::OverlayImage Overlay;
+		scene::DrawInstance Surface;
+		std::vector<scene::DrawInstance> Drawn;
+
+		explicit PlaneScene(core::Name texture) {
+			Fixture.Initialise();
+			InstallFixture(Fixture.Render);
+			Surface = DrawPlanes(std::array{Plane{0, 0, 4, 2.5f, 2.5f, 0xFFFFFFFFu}}).front();
+			Surface.Texture = texture;
+			View.World = 933;
+			View.WorldName = core::Name("world:skin");
+			View.Pipeline = core::Name("fixture.pbr");
+			View.Target = &Target;
+			View.Camera.FieldOfViewRadians = 1.5707963267948966f;
+			View.Camera.NearPlane = .25f;
+			View.Camera.FarPlane = 32;
+		}
+		// Drawn with the plane, such as a shadow caster.
+		std::vector<scene::DrawInstance> Others;
+		CapturedImage Capture() {
+			Drawn = Others;
+			Drawn.push_back(Surface);
+			View.Instances = Drawn;
+			View.Damage.Scene = true;
+			const auto frame = Fixture.Render.Render(std::span(&View, 1), Overlay, nullptr, false);
+			REQUIRE(frame.Ran(core::Name("deferred-lighting")));
+			return CapturePresentationResource(
+				Fixture.Render, core::Name("composed-image"), View.Slot, Target.Width, Target.Height
+			);
+		}
+		std::array<int, 3> At(const CapturedImage &image, uint32_t x, uint32_t y) const {
+			const size_t offset = size_t(y) * image.RowStrideBytes + size_t(x) * 4;
+			return {
+				std::to_integer<int>(image.Bytes[offset]),
+				std::to_integer<int>(image.Bytes[offset + 1]),
+				std::to_integer<int>(image.Bytes[offset + 2])
+			};
+		}
+	};
+}
+
+namespace {
+	// Appends a closed surface of revolution about +Y to mesh: a sphere when
+	// halfHeight is zero, else a capped cylinder. UVs fill UDIM tile `tile`
+	// (1001 + u) with a small inset, as a body's seven tiles do.
+	void
+	AppendPart(assets::MeshData &mesh, core::Vector3 centre, float radius, float halfHeight, uint32_t tile) {
+		constexpr uint32_t AROUND = 24, ALONG = 16;
+		const auto base = static_cast<uint32_t>(mesh.Vertices.size());
+		const float tileU = float(tile - 1001);
+		for (uint32_t row = 0; row <= ALONG; ++row) {
+			const float t = float(row) / ALONG;
+			for (uint32_t column = 0; column <= AROUND; ++column) {
+				const float angle = float(column) / AROUND * 6.2831853f;
+				core::Vector3 normal, position;
+				if (halfHeight == 0.0f) {
+					const float polar = t * 3.14159265f;
+					normal = {
+						std::sin(polar) * std::sin(angle), std::cos(polar), std::sin(polar) * std::cos(angle)
+					};
+					position = centre + normal * radius;
+				} else {
+					normal = {std::sin(angle), 0.0f, std::cos(angle)};
+					position =
+						centre + normal * radius + core::Vector3{0.0f, halfHeight * (1.0f - 2.0f * t), 0.0f};
+				}
+				mesh.Vertices.push_back(
+					{{position.X, position.Y, position.Z},
+					 {normal.X, normal.Y, normal.Z},
+					 {tileU + 0.02f + 0.96f * float(column) / AROUND, 0.02f + 0.96f * t}}
+				);
+			}
+		}
+		for (uint32_t row = 0; row < ALONG; ++row)
+			for (uint32_t column = 0; column < AROUND; ++column) {
+				const uint32_t a = base + row * (AROUND + 1) + column, b = a + 1, c = a + AROUND + 1,
+							   d = c + 1;
+				// Counter-clockwise seen from outside, matching PlaneMesh.
+				for (const uint32_t index : {a, c, b, b, c, d})
+					mesh.Indices.push_back(index);
+			}
+	}
+
+	// Centres a mesh on its bounds so an instance's HalfExtent places it unscaled.
+	core::Vector3 Centre(assets::MeshData &mesh) {
+		mesh.ComputeBounds();
+		const core::Vector3 middle = (mesh.Minimum + mesh.Maximum) * 0.5f;
+		for (auto &vertex : mesh.Vertices) {
+			vertex.Position[0] -= middle.X;
+			vertex.Position[1] -= middle.Y;
+			vertex.Position[2] -= middle.Z;
+		}
+		mesh.ComputeBounds();
+		return middle;
+	}
+}
+
+TEST_CASE("a body with seven UDIM tiles per slot shows each tile on its part", "[render][gpu][udim][.]") {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	InstallFixture(fixture.Render);
+	struct Part {
+		core::Vector3 Centre;
+		float Radius;
+		float HalfHeight;
+	};
+	// Head 1001, torso 1002, arms 1003 and 1004, legs 1005 and 1006, right hand 1007.
+	const std::array<Part, 7> parts{{
+		{{0.0f, 1.55f, 0.0f}, 0.24f, 0.0f},
+		{{0.0f, 0.75f, 0.0f}, 0.3f, 0.45f},
+		{{-0.55f, 0.85f, 0.0f}, 0.1f, 0.38f},
+		{{0.55f, 0.85f, 0.0f}, 0.1f, 0.38f},
+		{{-0.16f, -0.25f, 0.0f}, 0.12f, 0.5f},
+		{{0.16f, -0.25f, 0.0f}, 0.12f, 0.5f},
+		{{0.55f, 0.32f, 0.0f}, 0.12f, 0.0f},
+	}};
+	assets::MeshData body;
+	for (uint32_t index = 0; index < parts.size(); ++index)
+		AppendPart(body, parts[index].Centre, parts[index].Radius, parts[index].HalfHeight, 1001 + index);
+	const core::Vector3 middle = Centre(body);
+	REQUIRE(fixture.Render.AddMesh(core::Name("fixture.body"), body));
+	const auto colourOf = [](uint32_t tile) {
+		return std::array<uint8_t, 4>{
+			uint8_t(tile & 1 ? 255 : 20), uint8_t(tile & 2 ? 255 : 20), uint8_t(tile & 4 ? 255 : 20), 255
+		};
+	};
+	// Colour and normal sets; tile 1001 is the Ultra 8192 face tile, the rest 4096.
+	std::vector<scene::UdimTile> colours, normals;
+	for (uint32_t tile = 0; tile < parts.size(); ++tile) {
+		const uint32_t size = tile == 0 ? 8192 : 4096;
+		assets::TextureData texture;
+		texture.Width = texture.Height = size;
+		texture.Format = assets::TextureFormat::RGBA8_LINEAR;
+		texture.Pixels.resize(size_t(size) * size * 4);
+		const auto colour = colourOf(tile + 1);
+		for (size_t offset = 0; offset < texture.Pixels.size(); ++offset)
+			texture.Pixels[offset] = std::byte(colour[offset % 4]);
+		const core::Name colourName("fixture.body.albedo." + std::to_string(1001 + tile));
+		REQUIRE(fixture.Render.AddTexture(colourName, texture));
+		colours.push_back({uint16_t(1001 + tile), colourName});
+		const std::array<uint8_t, 4> flat{128, 128, 255, 255};
+		for (size_t offset = 0; offset < texture.Pixels.size(); ++offset)
+			texture.Pixels[offset] = std::byte(flat[offset % 4]);
+		const core::Name normalName("fixture.body.normal." + std::to_string(1001 + tile));
+		REQUIRE(fixture.Render.AddTexture(normalName, texture));
+		normals.push_back({uint16_t(1001 + tile), normalName});
+	}
+	scene::DrawInstance instance;
+	instance.Source = 1;
+	instance.Frame.Position = core::Vector3{0.0f, 0.0f, -3.0f} + middle;
+	instance.HalfExtent = (body.Maximum - body.Minimum) * 0.5f;
+	instance.Tint = {1, 1, 1};
+	instance.Mesh = core::Name("fixture.body");
+	instance.Texture = core::Name(scene::ComposeTileSet(colours));
+	instance.NormalMap = core::Name(scene::ComposeTileSet(normals));
+	instance.CastShadow = false;
+	render::SceneTarget target{257, 193};
+	render::View view;
+	view.World = 934;
+	view.WorldName = core::Name("world:body");
+	view.Pipeline = core::Name("fixture.pbr");
+	view.Target = &target;
+	view.Camera.FieldOfViewRadians = 1.5707963267948966f;
+	view.Camera.NearPlane = .25f;
+	view.Camera.FarPlane = 32;
+	view.Instances = std::span(&instance, 1);
+	render::OverlayImage overlay;
+	REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("gbuffer")));
+	const auto albedo = CaptureResource(
+		fixture.Render, core::Name("albedo"), view.Slot, target.Width, target.Height, ImageFormat::Rgba8Unorm
+	);
+	// A 90 degree vertical lens at distance 3 maps a world unit to half the height over 3.
+	const double scale = target.Height * 0.5 / 3.0;
+	for (uint32_t tile = 0; tile < parts.size(); ++tile) {
+		// The front of each part, nearest the camera.
+		const auto &part = parts[tile];
+		const double depth = 3.0 - part.Radius;
+		const double perUnit = target.Height * 0.5 / depth;
+		const auto x = static_cast<uint32_t>(target.Width * 0.5 + part.Centre.X * perUnit);
+		const auto y = static_cast<uint32_t>(target.Height * 0.5 - part.Centre.Y * perUnit);
+		const size_t offset = size_t(y) * albedo.RowStrideBytes + size_t(x) * 4;
+		const auto expected = colourOf(tile + 1);
+		INFO("tile " << 1001 + tile << " at " << x << "," << y << " (scale " << scale << ")");
+		for (size_t channel = 0; channel < 3; ++channel)
+			CHECK(
+				(std::to_integer<uint8_t>(albedo.Bytes[offset + channel]) > 200) == (expected[channel] == 255)
+			);
+	}
+}
+
+TEST_CASE(
+	"authored surfaces draw in the G-buffer with their own normals and light", "[render][gpu][skin][.]"
+) {
+	PlaneScene plane(core::Name("fixture.white"));
+	scene::WorldLighting sun;
+	sun.Direction = core::Vector3{0.0f, 0.0f, -1.0f};
+	sun.Direct = {0.5f, 0.5f, 0.5f};
+	sun.Ambient = {0, 0, 0};
+	sun.OutdoorAmbient = {0, 0, 0};
+	plane.Fixture.Render.SetLighting(sun);
+	plane.View.Lighting = sun;
+	const auto install = [&](const char *name, std::string source) {
+		const auto assembled = render::AssembleShader(name, source, {});
+		REQUIRE(assembled.Error.empty());
+		render::ShaderCompiler compiler;
+		compiler.SetOptimise(true);
+		const auto forward = compiler.Compile(assembled.Forward, render::ShaderStage::Fragment, name);
+		const auto gbuffer = compiler.Compile(assembled.GBuffer, render::ShaderStage::Fragment, name);
+		INFO(forward.Error << gbuffer.Error);
+		REQUIRE_FALSE(forward.Failed);
+		REQUIRE_FALSE(gbuffer.Failed);
+		REQUIRE(plane.Fixture.Render.AddMaterialShader(core::Name(name), forward.SpirV, {}, gbuffer.SpirV));
+	};
+	install(
+		"surface.red", "void Surface(SurfaceInput i, inout SurfaceOutput o) { o.Albedo = vec3(1, 0, 0); }"
+	);
+	install(
+		"surface.flat",
+		"void Surface(SurfaceInput i, inout SurfaceOutput o) { o.Albedo = vec3(0, 0, 1);"
+		" o.Normal = normalize(vec3(1, 0, 1)); o.User = 0.5; }\n"
+		"vec3 Light(SurfaceOutput s, LightSample l) { return vec3(0, l.IsSun ? 1.0 : 0.0, 0) * l.Colour; }"
+	);
+	const uint32_t x = plane.Target.Width / 2, y = plane.Target.Height / 2;
+	const auto plain = plane.At(plane.Capture(), x, y);
+	CHECK(plain[0] == plain[1]);
+
+	// Surface only: the engine lights it.
+	plane.Surface.Shader = core::Name("surface.red");
+	const auto red = plane.At(plane.Capture(), x, y);
+	CHECK(red[0] > 60);
+	CHECK(red[1] < red[0] / 3);
+
+	// Surface and Light: the author lights it, and the G-buffer keeps the surface.
+	plane.Surface.Shader = core::Name("surface.flat");
+	const auto lit = plane.At(plane.Capture(), x, y);
+	CHECK(lit[1] > 60);
+	CHECK(lit[0] < 10);
+	CHECK(lit[2] < 10);
+	// Its G-buffer normal is the author's, and the marker tells deferred lighting
+	// to leave the pixel alone.
+	const auto normal = CaptureResource(
+		plane.Fixture.Render,
+		core::Name("normal"),
+		plane.View.Slot,
+		plane.Target.Width,
+		plane.Target.Height,
+		ImageFormat::Rgba8Unorm
+	);
+	uint32_t texel = 0;
+	std::memcpy(&texel, normal.Bytes.data() + size_t(y) * normal.RowStrideBytes + size_t(x) * 4, 4);
+	const auto axis = [&](uint32_t shift) { return float(texel >> shift & 1023u) / 1023.0f * 2.0f - 1.0f; };
+	CHECK(std::abs(axis(0) - 0.7071f) < 0.01f);
+	CHECK(std::abs(axis(20) - 0.7071f) < 0.01f);
+	CHECK((texel >> 30) == 1u);
+
+	// The forward module draws the same light when the surface is transparent.
+	plane.Surface.Transparency = 0.02f;
+	const auto blended = plane.At(plane.Capture(), x, y);
+	CHECK(blended[1] > 60);
+	CHECK(blended[2] < 20);
+}
+
+TEST_CASE("an authored surface keeps the part's ids and mesh coordinates", "[render][gpu][material][.]") {
+	PlaneScene plane(core::Name("fixture.white"));
+	const auto assembled = render::AssembleShader(
+		"ids",
+		"void Surface(SurfaceInput i, inout SurfaceOutput o) { o.Albedo = vec3(1, 0, 0); }\n"
+		"vec3 Light(SurfaceOutput s, LightSample l) { return s.Albedo * l.Colour; }\n",
+		{}
+	);
+	REQUIRE(assembled.Error.empty());
+	render::ShaderCompiler compiler;
+	compiler.SetOptimise(true);
+	const auto forward = compiler.Compile(assembled.Forward, render::ShaderStage::Fragment, "ids");
+	const auto gbuffer = compiler.Compile(assembled.GBuffer, render::ShaderStage::Fragment, "ids");
+	REQUIRE_FALSE(gbuffer.Failed);
+	REQUIRE(plane.Fixture.Render.AddMaterialShader(core::Name("ids"), forward.SpirV, {}, gbuffer.SpirV));
+	plane.Surface.ObjectLabel = 41;
+	plane.Surface.SemanticLabel = 42;
+	plane.Surface.PartLabel = 43;
+	const auto ids = [&] {
+		(void)plane.Capture();
+		std::array<CapturedImage, 3> held;
+		const std::array names{"object-ids", "semantic-ids", "part-ids"};
+		for (size_t index = 0; index < names.size(); ++index)
+			held[index] = CaptureResource(
+				plane.Fixture.Render,
+				core::Name(names[index]),
+				plane.View.Slot,
+				plane.Target.Width,
+				plane.Target.Height,
+				ImageFormat::R32Float
+			);
+		return held;
+	};
+	const auto engine = ids();
+	uint32_t centre = 0;
+	std::memcpy(
+		&centre,
+		engine[0].Bytes.data() + size_t(plane.Target.Height / 2) * engine[0].RowStrideBytes +
+			size_t(plane.Target.Width / 2) * 4,
+		4
+	);
+	CHECK(centre != 0);
+	plane.Surface.Shader = core::Name("ids");
+	const auto authored = ids();
+	for (size_t index = 0; index < engine.size(); ++index) {
+		INFO("plane " << index);
+		CHECK(engine[index].Bytes == authored[index].Bytes);
+	}
+}
+
+TEST_CASE("authored parameters and textures come from the part", "[render][gpu][material][.]") {
+	PlaneScene plane(core::Name("fixture.white"));
+	const std::string source =
+		"#pragma parameter vec3 tint = 0, 1, 0\n"
+		"#pragma parameter float gain = 1\n"
+		"#pragma texture mask\n"
+		"void Surface(SurfaceInput i, inout SurfaceOutput o) {}\n"
+		"vec3 Light(SurfaceOutput s, LightSample l) {\n"
+		"	if (!l.IsSun) return vec3(0);\n"
+		"	return tint * gain * (maskBound() ? texture(mask, vec2(0.5)).rgb : vec3(1));\n"
+		"}\n";
+	const auto assembled = render::AssembleShader("values", source, {});
+	REQUIRE(assembled.Error.empty());
+	render::ShaderCompiler compiler;
+	compiler.SetOptimise(true);
+	const auto forward = compiler.Compile(assembled.Forward, render::ShaderStage::Fragment, "values");
+	const auto gbuffer = compiler.Compile(assembled.GBuffer, render::ShaderStage::Fragment, "values");
+	INFO(forward.Error << gbuffer.Error);
+	REQUIRE_FALSE(gbuffer.Failed);
+	REQUIRE(plane.Fixture.Render.AddMaterialShader(core::Name("values"), forward.SpirV, {}, gbuffer.SpirV));
+	scene::WorldLighting dark;
+	dark.Ambient = {0, 0, 0};
+	dark.OutdoorAmbient = {0, 0, 0};
+	plane.Fixture.Render.SetLighting(dark);
+	plane.View.Lighting = dark;
+	plane.Surface.Shader = core::Name("values");
+	const uint32_t x = plane.Target.Width / 2, y = plane.Target.Height / 2;
+	const auto defaults = plane.At(plane.Capture(), x, y);
+	CHECK(defaults[1] > 100);
+	CHECK(defaults[0] < 10);
+
+	const auto layout = scene::ParseMaterialLayout(source);
+	scene::SurfaceAppearance appearance;
+	const auto set = [&](const char *name, std::vector<float> values) {
+		REQUIRE(scene::SetMaterialParameter(appearance, *layout.Find(name), values.data(), values.size()));
+		std::copy(
+			std::begin(appearance.MaterialParameters),
+			std::end(appearance.MaterialParameters),
+			std::begin(plane.Surface.MaterialParameters)
+		);
+		plane.Surface.MaterialParameterMask = appearance.MaterialParameterMask;
+	};
+	set("tint", {1, 0, 0});
+	const auto red = plane.At(plane.Capture(), x, y);
+	CHECK(red[0] > 100);
+	CHECK(red[1] < 10);
+	// A zero that was set is a zero, not the default.
+	set("gain", {0});
+	CHECK(plane.At(plane.Capture(), x, y)[0] < 10);
+	set("gain", {});
+	CHECK(plane.At(plane.Capture(), x, y)[0] > 100);
+
+	assets::TextureData blue;
+	blue.Width = blue.Height = 1;
+	blue.Format = assets::TextureFormat::RGBA8;
+	blue.Pixels = {std::byte{0}, std::byte{0}, std::byte{255}, std::byte{255}};
+	REQUIRE(plane.Fixture.Render.AddTexture(core::Name("values.blue"), blue));
+	plane.Surface.MaterialTexture0 = core::Name("values.blue");
+	set("tint", {1, 1, 1});
+	const auto masked = plane.At(plane.Capture(), x, y);
+	CHECK(masked[2] > 100);
+	CHECK(masked[0] < 10);
+}
+
+TEST_CASE("authored passes chain, read the user tag and run on demand", "[render][gpu][material][.]") {
+	PlaneScene plane(core::Name("fixture.white"));
+	render::ShaderCompiler compiler;
+	compiler.SetOptimise(true);
+	const auto compile = [&](const char *name, const char *source) {
+		const auto assembled = render::AssembleShader(name, source, {});
+		REQUIRE(assembled.Error.empty());
+		auto compiled = compiler.Compile(assembled.Forward, render::ShaderStage::Fragment, name);
+		INFO(compiled.Error);
+		REQUIRE_FALSE(compiled.Failed);
+		return std::pair(assembled, compiled);
+	};
+	const char *const tagged = "void Surface(SurfaceInput i, inout SurfaceOutput o) { o.User = 0.5; }\n"
+							   "vec3 Light(SurfaceOutput s, LightSample l) { return vec3(0); }\n";
+	const auto [surface, forward] = compile("tagged", tagged);
+	const auto gbuffer = compiler.Compile(surface.GBuffer, render::ShaderStage::Fragment, "tagged");
+	REQUIRE(plane.Fixture.Render.AddMaterialShader(core::Name("tagged"), forward.SpirV, {}, gbuffer.SpirV));
+	const auto add = [&](const char *name, const char *source) {
+		const auto [assembled, compiled] = compile(name, source);
+		CHECK(assembled.Pass);
+		REQUIRE(plane.Fixture.Render.AddPassShader(core::Name(name), compiled.SpirV));
+	};
+	add("first", "vec4 Pass(PassInput i) { return vec4(User(i.UV) > 0.4 ? 1.0 : 0.0, 0, 0, 1); }");
+	add("second",
+		"#pragma parameter float gain = 1\n"
+		"vec4 Pass(PassInput i) { return vec4(0, 0, Previous(i.UV).r * gain, Previous(i.UV).r); }");
+	scene::WorldLighting lighting;
+	lighting.Ambient = lighting.OutdoorAmbient = {0, 0, 0};
+	lighting.Passes[0] = {
+		.Shader = core::Name("first"), .Demand = core::Name("tagged"), .Scale = 0.5f, .Composite = false
+	};
+	lighting.Passes[1] = {.Shader = core::Name("second"), .Demand = core::Name("tagged")};
+	lighting.PassCount = 2;
+	const auto light = [&] {
+		plane.Fixture.Render.SetLighting(lighting);
+		plane.View.Lighting = lighting;
+	};
+	light();
+	const uint32_t x = plane.Target.Width / 2, y = plane.Target.Height / 2;
+	// Nothing drawn asks for them.
+	const auto idle = plane.At(plane.Capture(), x, y);
+	CHECK(idle[0] == idle[2]);
+	plane.Surface.Shader = core::Name("tagged");
+	const auto blue = plane.At(plane.Capture(), x, y);
+	CHECK(blue[2] > 100);
+	CHECK(blue[0] < 10);
+	lighting.Passes[1].Parameters[0] = 0.0f;
+	lighting.Passes[1].ParameterMask = 1;
+	light();
+	CHECK(plane.At(plane.Capture(), x, y)[2] < 10);
+}
+
+TEST_CASE(
+	"authored passes share named images and run after transparent draws", "[render][gpu][material][.]"
+) {
+	PlaneScene plane(core::Name("fixture.white"));
+	render::ShaderCompiler compiler;
+	compiler.SetOptimise(true);
+	const auto add = [&](const char *name, const char *source) {
+		const auto assembled = render::AssembleShader(name, source, {});
+		INFO(assembled.Error);
+		REQUIRE(assembled.Error.empty());
+		const auto compiled = compiler.Compile(assembled.Forward, render::ShaderStage::Fragment, name);
+		INFO(compiled.Error);
+		REQUIRE_FALSE(compiled.Failed);
+		std::vector<core::Name> images;
+		for (const auto &image : assembled.Images)
+			images.emplace_back(image);
+		REQUIRE(plane.Fixture.Render.AddPassShader(core::Name(name), compiled.SpirV, {}, images));
+	};
+	add("mask.write", "vec4 Pass(PassInput i) { return vec4(1, 0, 0, 1); }");
+	// A pass between them leaves `Previous` holding something else.
+	add("mask.other", "vec4 Pass(PassInput i) { return vec4(0, 0, 1, 1); }");
+	add("mask.read",
+		"#pragma image mask\n"
+		"vec4 Pass(PassInput i) { return vec4(mask(i.UV).r, 0, Previous(i.UV).b * 0.0, 1); }");
+	add("late.green", "vec4 Pass(PassInput i) { return vec4(0, Colour(i.UV).r, 0, 1); }");
+	scene::WorldLighting lighting;
+	lighting.Ambient = lighting.OutdoorAmbient = {0, 0, 0};
+	lighting.Direct = {0, 0, 0};
+	lighting.Passes[0] = {
+		.Shader = core::Name("mask.write"), .Output = core::Name("mask"), .Scale = 0.5f, .Composite = false
+	};
+	lighting.Passes[1] = {.Shader = core::Name("mask.other"), .Composite = false};
+	lighting.Passes[2] = {.Shader = core::Name("mask.read")};
+	lighting.PassCount = 3;
+	const auto light = [&] {
+		plane.Fixture.Render.SetLighting(lighting);
+		plane.View.Lighting = lighting;
+	};
+	light();
+	const uint32_t x = plane.Target.Width / 2, y = plane.Target.Height / 2;
+	const auto red = plane.At(plane.Capture(), x, y);
+	INFO(int(red[0]) << " " << int(red[1]) << " " << int(red[2]));
+	CHECK(red[0] > 100);
+	CHECK(red[2] < 10);
+	// After transparent draws, the scene so far is what `Colour` reads.
+	lighting.Passes[3] = {.Shader = core::Name("late.green"), .Stage = scene::PassStage::Transparent};
+	lighting.PassCount = 4;
+	light();
+	const auto green = plane.At(plane.Capture(), x, y);
+	INFO(int(green[0]) << " " << int(green[1]) << " " << int(green[2]));
+	CHECK(green[1] > 100);
+	CHECK(green[0] < 10);
+	// Unwritten, an image reads as nothing.
+	lighting.Passes[0] = lighting.Passes[1];
+	lighting.Passes[1] = lighting.Passes[2];
+	lighting.PassCount = 2;
+	light();
+	CHECK(plane.At(plane.Capture(), x, y)[0] < 10);
+}
+
+TEST_CASE("a compute pass writes any pixel of its image", "[render][gpu][material][.]") {
+	PlaneScene plane(core::Name("fixture.white"));
+	render::ShaderCompiler compiler;
+	const auto add = [&](const char *name, const char *source) {
+		const auto assembled = render::AssembleShader(name, source, {});
+		INFO(assembled.Error);
+		REQUIRE(assembled.Error.empty());
+		const auto compiled = compiler.Compile(
+			assembled.Forward,
+			assembled.Compute ? render::ShaderStage::Compute : render::ShaderStage::Fragment,
+			name
+		);
+		INFO(compiled.Error);
+		REQUIRE_FALSE(compiled.Failed);
+		std::vector<core::Name> images;
+		for (const auto &image : assembled.Images)
+			images.emplace_back(image);
+		REQUIRE(plane.Fixture.Render.AddPassShader(
+			core::Name(name), compiled.SpirV, {}, images, assembled.Compute
+		));
+	};
+	// Each pixel stores its own column at the mirrored one, so the image runs
+	// bright to dark from left to right.
+	add("mirror.compute",
+		"void Compute(PassInput i, ivec2 pixel) {\n"
+		"	Store(OutputSize() - 1 - pixel, vec4(i.UV.x, 0, 0, 1));\n}\n");
+	add("mirror.show",
+		"#pragma image mirrored\nvec4 Pass(PassInput i) { return vec4(mirrored(i.UV).r, 0, 0, 1); }");
+	scene::WorldLighting lighting;
+	lighting.Ambient = lighting.OutdoorAmbient = {0, 0, 0};
+	lighting.Direct = {0, 0, 0};
+	lighting.Passes[0] = {
+		.Shader = core::Name("mirror.compute"), .Output = core::Name("mirrored"), .Composite = false
+	};
+	lighting.Passes[1] = {.Shader = core::Name("mirror.show")};
+	lighting.PassCount = 2;
+	plane.Fixture.Render.SetLighting(lighting);
+	plane.View.Lighting = lighting;
+	const auto image = plane.Capture();
+	const uint32_t y = plane.Target.Height / 2;
+	// Both inside the plane, which is all the scene draws.
+	const auto left = plane.At(image, plane.Target.Width * 2 / 5, y);
+	const auto right = plane.At(image, plane.Target.Width * 3 / 5, y);
+	INFO(int(left[0]) << " " << int(right[0]));
+	CHECK(left[0] > right[0] + 10);
+	CHECK(left[1] < 10);
+}
+
+TEST_CASE("a surface's Vertex moves what it draws and the shadow it casts", "[render][gpu][material][.]") {
+	PlaneScene plane(core::Name("fixture.white"));
+	scene::WorldLighting sun;
+	sun.Direction = core::Vector3{0.0f, 0.0f, -1.0f};
+	sun.Direct = {1, 1, 1};
+	sun.Ambient = sun.OutdoorAmbient = {0.05f, 0.05f, 0.05f};
+	plane.Fixture.Render.SetLighting(sun);
+	plane.View.Lighting = sun;
+	render::ShaderCompiler compiler;
+	const auto install = [&](const char *name, const std::string &source) {
+		const auto assembled = render::AssembleShader(name, source, {});
+		INFO(assembled.Error);
+		REQUIRE(assembled.Error.empty());
+		const auto forward = compiler.Compile(assembled.Forward, render::ShaderStage::Fragment, name);
+		const auto gbuffer = compiler.Compile(assembled.GBuffer, render::ShaderStage::Fragment, name);
+		std::vector<std::vector<uint32_t>> vertex;
+		for (const auto &stage : assembled.Vertex) {
+			if (stage.empty()) continue;
+			auto compiled = compiler.Compile(stage, render::ShaderStage::Vertex, name);
+			INFO(compiled.Error);
+			REQUIRE_FALSE(compiled.Failed);
+			vertex.push_back(std::move(compiled.SpirV));
+		}
+		REQUIRE(
+			plane.Fixture.Render.AddMaterialShader(core::Name(name), forward.SpirV, {}, gbuffer.SpirV, vertex)
+		);
+	};
+	const std::string surface = "void Surface(SurfaceInput i, inout SurfaceOutput o) {}\n";
+	install("vertex.still", surface + "void Vertex(inout VertexInput v) {}\n");
+	install(
+		"vertex.away",
+		"#pragma parameter float shift = 100\n" + surface +
+			"void Vertex(inout VertexInput v) { v.Position.x += shift; }\n"
+	);
+	// Facing away from the sun and the camera, so only its shadow is seen.
+	auto caster = DrawPlanes(std::array{Plane{0, 0, 3, 0.6f, 0.6f, 0xFFFFFFFFu}}).front();
+	caster.Source = 77;
+	caster.CastShadow = true;
+	caster.Frame = core::CFrame(caster.Frame.Position, glm::angleAxis(3.14159265f, glm::vec3(0, 1, 0)));
+	const uint32_t x = plane.Target.Width / 2, y = plane.Target.Height / 2;
+	const auto open = plane.At(plane.Capture(), x, y)[0];
+	plane.Others = {caster};
+	const auto shaded = plane.At(plane.Capture(), x, y)[0];
+	INFO("open " << open << " shaded " << shaded);
+	REQUIRE(shaded + 40 < open);
+	// A hook that moves nothing still casts the same shadow.
+	plane.Others[0].Shader = core::Name("vertex.still");
+	const auto still = plane.At(plane.Capture(), x, y)[0];
+	INFO("still " << still);
+	CHECK(still + 40 < open);
+	// Moved away, its shadow goes with it.
+	plane.Others[0].Shader = core::Name("vertex.away");
+	const auto away = plane.At(plane.Capture(), x, y)[0];
+	INFO("away " << away);
+	CHECK(std::abs(away - open) < 10);
+	// The plane itself moves out of view by its own hook.
+	plane.Others.clear();
+	plane.Surface.Shader = core::Name("vertex.away");
+	const auto gone = plane.At(plane.Capture(), x, y)[0];
+	INFO("gone " << gone);
+	CHECK(gone + 40 < open);
+}
+
+TEST_CASE("a texture array reads each layer it was given", "[render][gpu][material][.]") {
+	PlaneScene plane(core::Name("fixture.white"));
+	scene::WorldLighting bright;
+	bright.Ambient = bright.OutdoorAmbient = {1, 1, 1};
+	bright.Direct = {0, 0, 0};
+	plane.Fixture.Render.SetLighting(bright);
+	plane.View.Lighting = bright;
+	const auto solid = [&](const char *name, uint8_t r, uint8_t g, uint8_t b, uint32_t side) {
+		assets::TextureData map;
+		map.Width = map.Height = side;
+		map.Format = assets::TextureFormat::RGBA8;
+		for (uint32_t texel = 0; texel < side * side; ++texel)
+			for (const uint8_t channel : {r, g, b, uint8_t(255)})
+				map.Pixels.push_back(std::byte{channel});
+		REQUIRE(plane.Fixture.Render.AddTexture(core::Name(name), map));
+	};
+	solid("layer.red", 255, 0, 0, 4);
+	// A different size is scaled to the first layer's.
+	solid("layer.blue", 0, 0, 255, 8);
+	const auto assembled = render::AssembleShader(
+		"arrayed",
+		"#pragma texture details[2]\n#pragma parameter float layer = 0\n"
+		"void Surface(SurfaceInput i, inout SurfaceOutput o) {\n"
+		"	o.Albedo = detailsBound() ? texture(details, vec3(i.UV, layer)).rgb : vec3(0, 1, 0);\n}\n",
+		{}
+	);
+	REQUIRE(assembled.Error.empty());
+	render::ShaderCompiler compiler;
+	const auto forward = compiler.Compile(assembled.Forward, render::ShaderStage::Fragment, "arrayed");
+	const auto gbuffer = compiler.Compile(assembled.GBuffer, render::ShaderStage::Fragment, "arrayed");
+	INFO(forward.Error << gbuffer.Error);
+	REQUIRE(plane.Fixture.Render.AddMaterialShader(core::Name("arrayed"), forward.SpirV, {}, gbuffer.SpirV));
+	plane.Surface.Shader = core::Name("arrayed");
+	const uint32_t x = plane.Target.Width / 2, y = plane.Target.Height / 2;
+	// Nothing given: the slot is unbound and the shader says so.
+	const auto unbound = plane.At(plane.Capture(), x, y);
+	CHECK(unbound[1] > 100);
+	CHECK(unbound[0] < 20);
+	const std::array layers{core::Name("layer.red"), core::Name("layer.blue")};
+	plane.Surface.MaterialTexture0 = core::Name(scene::ComposeLayerSet(layers));
+	const auto first = plane.At(plane.Capture(), x, y);
+	INFO(first[0] << " " << first[1] << " " << first[2]);
+	CHECK(first[0] > 100);
+	CHECK(first[2] < 20);
+	plane.Surface.MaterialParameters[0] = 1.0f;
+	plane.Surface.MaterialParameterMask = 1;
+	const auto second = plane.At(plane.Capture(), x, y);
+	INFO(second[0] << " " << second[1] << " " << second[2]);
+	CHECK(second[2] > 100);
+	CHECK(second[0] < 20);
+	// A plain id in an array slot is not an array, so the slot stays unbound.
+	plane.Surface.MaterialTexture0 = core::Name("layer.red");
+	CHECK(plane.At(plane.Capture(), x, y)[1] > 100);
+}
+
+TEST_CASE("a baked layer prefix draws as the live stack does", "[render][gpu][material][.]") {
+	PlaneScene plane(core::Name("fixture.white"));
+	scene::WorldLighting flat;
+	flat.Ambient = {1, 1, 1};
+	flat.OutdoorAmbient = {0, 0, 0};
+	flat.Direct = {0, 0, 0};
+	plane.Fixture.Render.SetLighting(flat);
+	plane.View.Lighting = flat;
+	// Nine layers of three colours at partial opacity: order matters to the result.
+	// Red runs down the mesh, so a bake upside down would not match.
+	const std::array<std::string, 3> colours{"vec3(i.MeshUV.y, 0, 0)", "vec3(0, 1, 0)", "vec3(0, 0, 1)"};
+	std::map<std::string, std::string> modules;
+	std::vector<scene::LayerSource> stack;
+	for (size_t index = 0; index < 9; ++index) {
+		const std::string module = "paint" + std::to_string(index % 3);
+		modules[module] =
+			"void Layer(SurfaceInput i, inout SurfaceOutput o) { o.Albedo = " + colours[index % 3] +
+			"; o.Roughness = 0.3; }\n";
+		stack.push_back({module, modules[module], "", 0.1f + 0.02f * float(index)});
+	}
+	const render::ShaderModuleResolver resolve = [&](std::string_view name) -> std::optional<std::string> {
+		const auto found = modules.find(std::string(name));
+		return found == modules.end() ? std::nullopt : std::optional(found->second);
+	};
+	render::ShaderCompiler compiler;
+	const auto install = [&](const char *name, const std::string &source, bool bake) {
+		const auto assembled = render::AssembleShader(name, source, resolve);
+		INFO(assembled.Error);
+		REQUIRE(assembled.Error.empty());
+		const auto forward = compiler.Compile(assembled.Forward, render::ShaderStage::Fragment, name);
+		const auto gbuffer = compiler.Compile(assembled.GBuffer, render::ShaderStage::Fragment, name);
+		INFO(forward.Error << gbuffer.Error);
+		REQUIRE(plane.Fixture.Render.AddMaterialShader(core::Name(name), forward.SpirV, {}, gbuffer.SpirV));
+		if (!bake) return;
+		const auto baked = compiler.Compile(assembled.Bake, render::ShaderStage::Fragment, name);
+		INFO(baked.Error);
+		REQUIRE(render::AddBakeShader(plane.Fixture.Render, core::Name(name), baked.SpirV));
+	};
+	// Opacities written in, as the bake and this reference both have them.
+	install("stack.whole", scene::ComposeLayers("", stack, {}, true).Source, false);
+	const std::span<const scene::LayerSource> prefix(stack.data(), 2), rest(stack.data() + 2, 7);
+	install("bake/stack", scene::ComposeLayers("", prefix, {}, true).Source, true);
+	install("stack.live", scene::ComposeLayers(scene::BakedBase(""), rest, {}, true).Source, false);
+
+	const uint32_t x = plane.Target.Width / 2, y = plane.Target.Height / 2;
+	const uint32_t high = plane.Target.Height * 3 / 8, low = plane.Target.Height * 5 / 8;
+	plane.Surface.Shader = core::Name("stack.whole");
+	const auto wholeImage = plane.Capture();
+	const auto whole = plane.At(wholeImage, x, y);
+	const auto wholeHigh = plane.At(wholeImage, x, high), wholeLow = plane.At(wholeImage, x, low);
+	REQUIRE(std::abs(wholeHigh[0] - wholeLow[0]) > 6);
+	const render::SurfaceBake bake{
+		.Shader = core::Name("bake/stack"),
+		.Mesh = core::Name("fixture.plane"),
+		.Output = core::Name("bake/plane"),
+		.Size = 64,
+		.Revision = 1
+	};
+	plane.View.Bakes = std::span(&bake, 1);
+	plane.Surface.Shader = core::Name("stack.live");
+	const std::array layers{
+		core::Name("bake/plane/0"),
+		core::Name("bake/plane/1"),
+		core::Name("bake/plane/2"),
+		core::Name("bake/plane/3"),
+		core::Name("bake/plane/4")
+	};
+	plane.Surface.MaterialTexture0 = core::Name(scene::ComposeLayerSet(layers));
+	(void)plane.Capture();
+	const auto bakedImage = plane.Capture();
+	const auto baked = plane.At(bakedImage, x, y);
+	CHECK(std::abs(plane.At(bakedImage, x, high)[0] - wholeHigh[0]) <= 3);
+	CHECK(std::abs(plane.At(bakedImage, x, low)[0] - wholeLow[0]) <= 3);
+	INFO(
+		"whole " << whole[0] << "," << whole[1] << "," << whole[2] << " baked " << baked[0] << "," << baked[1]
+				 << "," << baked[2]
+	);
+	for (size_t channel = 0; channel < 3; ++channel)
+		CHECK(std::abs(whole[channel] - baked[channel]) <= 3);
+	// The prefix is what the bake holds: without it the live seven differ.
+	plane.Surface.MaterialTexture0 = {};
+	const auto unbaked = plane.At(plane.Capture(), x, y);
+	CHECK(
+		std::abs(unbaked[0] - whole[0]) + std::abs(unbaked[1] - whole[1]) + std::abs(unbaked[2] - whole[2]) >
+		6
+	);
+}
+
+TEST_CASE("a dissolve graph's two variants cut away different amounts", "[render][gpu][material][.]") {
+	PlaneScene plane(core::Name("fixture.white"));
+	scene::WorldLighting bright;
+	bright.Ambient = bright.OutdoorAmbient = {1, 1, 1};
+	bright.Direct = {0, 0, 0};
+	plane.Fixture.Render.SetLighting(bright);
+	plane.View.Lighting = bright;
+	const auto graph = scene::CompileMaterialGraph(
+		"parameter float amount = 0.3\nnode n = noise uv 6\noutput Albedo = vec3 1 0 0\ndiscard step amount "
+		"n\n",
+		"dissolve"
+	);
+	REQUIRE(graph.Error.empty());
+	const auto assembled = render::AssembleShader("dissolve", graph.Source, {});
+	REQUIRE(assembled.Error.empty());
+	render::ShaderCompiler compiler;
+	const auto forward = compiler.Compile(assembled.Forward, render::ShaderStage::Fragment, "dissolve");
+	const auto gbuffer = compiler.Compile(assembled.GBuffer, render::ShaderStage::Fragment, "dissolve");
+	INFO(forward.Error << gbuffer.Error);
+	REQUIRE(plane.Fixture.Render.AddMaterialShader(core::Name("dissolve"), forward.SpirV, {}, gbuffer.SpirV));
+	plane.Surface.Shader = core::Name("dissolve");
+	// Red pixels that survive, across the middle of the plane.
+	const auto kept = [&](float amount) {
+		plane.Surface.MaterialParameters[0] = amount;
+		plane.Surface.MaterialParameterMask = 1;
+		const auto image = plane.Capture();
+		size_t red = 0;
+		for (uint32_t x = plane.Target.Width / 4; x < plane.Target.Width * 3 / 4; ++x)
+			for (uint32_t y = plane.Target.Height / 4; y < plane.Target.Height * 3 / 4; ++y) {
+				const auto pixel = plane.At(image, x, y);
+				if (pixel[0] > 100 && pixel[1] < 40) ++red;
+			}
+		return red;
+	};
+	const size_t whole = kept(0.0f), half = kept(0.5f), none = kept(1.01f);
+	INFO(whole << " " << half << " " << none);
+	CHECK(whole > half);
+	CHECK(half > none);
+	CHECK(half > 0);
+	CHECK(none == 0);
+}
+
+namespace {
+	// A square RGBA8 texture of `side` with its full box-filtered chain.
+	assets::TextureData Chained(uint32_t side, uint8_t shade) {
+		assets::TextureData image;
+		image.Width = image.Height = side;
+		image.Format = assets::TextureFormat::RGBA8;
+		image.Pixels.assign(size_t(side) * side * 4, std::byte{shade});
+		for (uint32_t level = 1; assets::MipExtent(side, level - 1) > 1; ++level) {
+			const uint32_t extent = assets::MipExtent(side, level);
+			image.Mips.emplace_back(size_t(extent) * extent * 4, std::byte{shade});
+		}
+		return image;
+	}
+}
+
+TEST_CASE("streamed textures hold the detail views ask for inside a budget", "[render][gpu][streaming][.]") {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	auto &renderer = fixture.Render;
+	const size_t full = 1024 * 1024 * 4 * 4 / 3 + 64;
+	// Room for one texture at full detail and the other near its base.
+	render::SetTextureStreaming(renderer, full + 300 * 1024, 64 * 1024 * 1024, 64);
+	REQUIRE(renderer.AddTexture(core::Name("stream.a"), Chained(1024, 200)));
+	REQUIRE(renderer.AddTexture(core::Name("stream.b"), Chained(1024, 100)));
+	auto a = render::TextureStreaming(renderer, core::Name("stream.a"));
+	REQUIRE(a.Streamed);
+	CHECK(a.Base == 4);
+	CHECK(a.Resident == 4);
+	for (int step = 0; step < 8; ++step) {
+		render::PrewarmTexture(renderer, core::Name("stream.a"), 0, 2);
+		render::PrewarmTexture(renderer, core::Name("stream.b"), 0, 2);
+		render::OverlayImage overlay;
+		(void)renderer.Render(std::span<const render::View>{}, overlay, nullptr, false);
+		CHECK(render::TextureBytes(renderer) <= full + 300 * 1024);
+	}
+	a = render::TextureStreaming(renderer, core::Name("stream.a"));
+	const auto b = render::TextureStreaming(renderer, core::Name("stream.b"));
+	INFO("a " << a.Resident << " b " << b.Resident);
+	// Asked for equally: the budget holds both short of full, evenly.
+	CHECK(a.Resident == b.Resident);
+	CHECK(a.Resident > 0);
+	CHECK(a.Resident < 4);
+	// Nobody asks: both fall back to their base level.
+	for (int step = 0; step < 70; ++step) {
+		render::OverlayImage overlay;
+		(void)renderer.Render(std::span<const render::View>{}, overlay, nullptr, false);
+	}
+	CHECK(render::TextureStreaming(renderer, core::Name("stream.a")).Resident == 4);
+	CHECK(render::TextureStreaming(renderer, core::Name("stream.b")).Resident == 4);
+}
+
+TEST_CASE(
+	"travelling past textured planes keeps near detail fine and far detail coarse",
+	"[render][gpu][streaming][.]"
+) {
+	PlaneScene plane(core::Name("fixture.white"));
+	plane.Target = render::SceneTarget{1024, 512};
+	const size_t budget = 6 * 1024 * 1024;
+	render::SetTextureStreaming(plane.Fixture.Render, budget, 2 * 1024 * 1024, 32);
+	// A row of planes down the view, each with its own 512 texture.
+	std::vector<scene::DrawInstance> row;
+	for (int index = 0; index < 8; ++index) {
+		const core::Name name("street." + std::to_string(index));
+		REQUIRE(plane.Fixture.Render.AddTexture(name, Chained(512, uint8_t(60 + index * 20))));
+		auto instance =
+			DrawPlanes(
+				std::array{Plane{float(index % 2 ? 2 : -2), 0, 4.0f + index * 6.0f, 1.5f, 1.5f, 0xFFFFFFFFu}}
+			)
+				.front();
+		instance.Source = 100 + index;
+		instance.Texture = name;
+		row.push_back(instance);
+	}
+	plane.Others = row;
+	size_t peak = 0;
+	const auto travel = [&](float z, int frames) {
+		plane.View.CameraFrame.Position = {0, 0, z};
+		for (int frame = 0; frame < frames; ++frame) {
+			(void)plane.Capture();
+			peak = std::max(peak, render::TextureBytes(plane.Fixture.Render));
+		}
+	};
+	travel(0, 12);
+	const auto near = render::TextureStreaming(plane.Fixture.Render, core::Name("street.0"));
+	const auto far = render::TextureStreaming(plane.Fixture.Render, core::Name("street.7"));
+	INFO(
+		"near " << near.Resident << "/" << near.Requested << " far " << far.Resident << "/" << far.Requested
+	);
+	CHECK(near.Resident < far.Resident);
+	CHECK(near.Resident <= 1);
+	// Walk down the street: the far end becomes the near end.
+	for (float z = 0; z > -42; z -= 6)
+		travel(z, 4);
+	travel(-42, 12);
+	CHECK(render::TextureStreaming(plane.Fixture.Render, core::Name("street.7")).Resident <= 1);
+	CHECK(
+		render::TextureStreaming(plane.Fixture.Render, core::Name("street.0")).Resident >
+		render::TextureStreaming(plane.Fixture.Render, core::Name("street.7")).Resident
+	);
+	// A teleport back, prewarmed: detail is there on arrival.
+	render::PrewarmTexture(plane.Fixture.Render, core::Name("street.0"), 0, 30);
+	for (int frame = 0; frame < 10; ++frame)
+		travel(-42, 1);
+	CHECK(render::TextureStreaming(plane.Fixture.Render, core::Name("street.0")).Resident == 0);
+	CHECK(peak <= budget);
+}
+
+namespace {
+	// A fixture plane: `size` across, at `position`, facing `facing` (from +z).
+	scene::DrawInstance
+	Panel(glm::vec3 position, glm::vec2 size, glm::quat facing, core::Color3 colour, uint64_t source) {
+		scene::DrawInstance instance =
+			DrawPlanes(std::array{Plane{0, 0, 0, size.x * 0.5f, size.y * 0.5f, 0xFFFFFFFFu}}).front();
+		instance.Frame = core::CFrame(core::Vector3{position.x, position.y, position.z}, facing);
+		instance.Tint = colour;
+		instance.Source = source;
+		return instance;
+	}
+
+	struct Traced {
+		std::vector<float> Pixels;
+		uint32_t Width = 0;
+		glm::vec3 At(uint32_t x, uint32_t y) const {
+			const size_t at = (size_t(y) * Width + x) * 4;
+			return {Pixels[at], Pixels[at + 1], Pixels[at + 2]};
+		}
+		// The mean over a square of pixels around (x, y).
+		glm::vec3 Around(uint32_t x, uint32_t y, uint32_t half = 3) const {
+			glm::vec3 sum(0.0f);
+			for (uint32_t j = y - half; j <= y + half; ++j)
+				for (uint32_t i = x - half; i <= x + half; ++i)
+					sum += At(i, j);
+			return sum / float((2 * half + 1) * (2 * half + 1));
+		}
+	};
+
+	Traced Trace(PlaneScene &plane, std::vector<scene::DrawInstance> instances, uint32_t samples) {
+		plane.Drawn = std::move(instances);
+		plane.View.Instances = plane.Drawn;
+		Traced out;
+		out.Width = plane.Target.Width;
+		REQUIRE(engine::render::TraceReference(plane.Fixture.Render, plane.View, samples, out.Pixels));
+		return out;
+	}
+}
+
+TEST_CASE("path tracing sees an object behind the camera in a mirror", "[render][gpu][raytrace][.]") {
+	PlaneScene plane(core::Name("fixture.white"));
+	plane.Target = render::SceneTarget{64, 64};
+	plane.View.Lighting.Ambient = {1, 1, 1};
+	plane.View.Lighting.Direct = {0, 0, 0};
+	const glm::quat back = glm::angleAxis(3.14159265f, glm::vec3(0, 1, 0));
+	auto mirror = Panel({0, 0, -4}, {4, 4}, glm::quat(1, 0, 0, 0), {1, 1, 1}, 1);
+	mirror.Surface = 0;
+	const auto red = Panel({0, 0, 4}, {10, 10}, back, {1, 0.05f, 0.05f}, 2);
+	const auto with = Trace(plane, {mirror, red}, 48).Around(32, 32);
+	const auto without = Trace(plane, {mirror}, 48).Around(32, 32);
+	INFO("with " << with.r << "," << with.g << " without " << without.r << "," << without.g);
+	CHECK(with.r > 3.0f * with.g);
+	CHECK(std::abs(without.r - without.g) < 0.1f * without.r);
+}
+
+TEST_CASE("path tracing casts a shadow from geometry outside the view", "[render][gpu][raytrace][.]") {
+	PlaneScene plane(core::Name("fixture.white"));
+	plane.Target = render::SceneTarget{64, 64};
+	plane.View.Lighting.Ambient = {0.05f, 0.05f, 0.05f};
+	plane.View.Lighting.Direct = {1, 1, 1};
+	plane.View.Lighting.Direction = core::Vector3{0.0f, -0.5547f, -0.8321f};
+	const glm::quat up = glm::angleAxis(-1.5707963f, glm::vec3(1, 0, 0));
+	const auto floor = Panel({0, -1, -6}, {30, 30}, up, {0.8f, 0.8f, 0.8f}, 1);
+	// Above and behind the camera: never on screen, but between the sun and the floor.
+	const auto roof = Panel({0, 3, 2}, {3, 3}, up, {0.8f, 0.8f, 0.8f}, 2);
+	// Where the roof's shadow falls: (0, -1, -4), a quarter down from the centre.
+	const auto open = Trace(plane, {floor}, 32).Around(32, 40, 2);
+	const auto shaded = Trace(plane, {floor, roof}, 32).Around(32, 40, 2);
+	INFO("open " << open.r << " shaded " << shaded.r);
+	CHECK(shaded.r < 0.5f * open.r);
+}
+
+TEST_CASE("path tracing carries a red wall's colour onto a white floor", "[render][gpu][raytrace][.]") {
+	PlaneScene plane(core::Name("fixture.white"));
+	plane.Target = render::SceneTarget{64, 64};
+	plane.View.Lighting.Ambient = {0.1f, 0.1f, 0.1f};
+	plane.View.Lighting.Direct = {1, 1, 1};
+	plane.View.Lighting.Direction = core::Vector3{0.7071f, -0.7071f, 0.0f};
+	const glm::quat up = glm::angleAxis(-1.5707963f, glm::vec3(1, 0, 0));
+	const glm::quat left = glm::angleAxis(-1.5707963f, glm::vec3(0, 1, 0));
+	const auto floor = Panel({0, -1, -6}, {30, 30}, up, {0.9f, 0.9f, 0.9f}, 1);
+	const auto wall = Panel({2, 1, -6}, {30, 4}, left, {0.9f, 0.05f, 0.05f}, 2);
+	// The floor just beside the wall: (1.6, -1, -4).
+	const uint32_t x = uint32_t((1.6f / 4.0f + 1.0f) * 0.5f * 64.0f),
+				   y = uint32_t((0.25f + 1.0f) * 0.5f * 64.0f);
+	const auto bare = Trace(plane, {floor}, 64).Around(x, y, 1);
+	auto bled = Trace(plane, {floor, wall}, 64).Around(x, y, 1);
+	INFO("bare " << bare.r << "," << bare.g << " bled " << bled.r << "," << bled.g);
+	CHECK(std::abs(bare.r - bare.g) < 0.05f * bare.r);
+	CHECK(bled.r > 1.15f * bled.g);
+	// More samples settle the same picture: the change shrinks as they add up.
+	const glm::vec3 early = bled;
+	const auto later = Trace(plane, {floor, wall}, 64).Around(x, y, 1);
+	const auto latest = Trace(plane, {floor, wall}, 128).Around(x, y, 1);
+	CHECK(engine::render::ReferenceSamples(plane.Fixture.Render) == 64 + 64 + 128);
+	CHECK(glm::length(latest - later) <= glm::length(later - early) + 1e-3f);
+}
+
+TEST_CASE("path tracing reads a part's colour texture", "[render][gpu][raytrace][.]") {
+	PlaneScene plane(core::Name("fixture.white"));
+	plane.Target = render::SceneTarget{64, 64};
+	plane.View.Lighting.Ambient = {1, 1, 1};
+	plane.View.Lighting.Direct = {0, 0, 0};
+	// Left half red, right half blue.
+	assets::TextureData halves;
+	halves.Width = 2;
+	halves.Height = 1;
+	halves.Format = assets::TextureFormat::RGBA8_LINEAR;
+	for (const uint8_t value : {230, 10, 10, 255, 10, 10, 230, 255})
+		halves.Pixels.push_back(std::byte{value});
+	REQUIRE(plane.Fixture.Render.AddTexture(core::Name("halves"), halves));
+	(void)plane.Capture();
+	auto panel = Panel({0, 0, -4}, {4, 4}, glm::quat(1, 0, 0, 0), {1, 1, 1}, 1);
+	panel.Texture = core::Name("halves");
+	const auto traced = Trace(plane, {panel}, 32);
+	const auto left = traced.Around(20, 32), right = traced.Around(44, 32);
+	INFO("left " << left.r << "," << left.b << " right " << right.r << "," << right.b);
+	CHECK(left.r > 4.0f * left.b);
+	CHECK(right.b > 4.0f * right.r);
+}
+
+TEST_CASE(
+	"path tracing reflects sharply off a smooth surface and broadly off a rough one",
+	"[render][gpu][raytrace][.]"
+) {
+	PlaneScene plane(core::Name("fixture.white"));
+	plane.Target = render::SceneTarget{64, 64};
+	plane.View.Lighting.Ambient = {0, 0, 0};
+	plane.View.Lighting.Direct = {0, 0, 0};
+	// Packed maps: red roughness, green metalness.
+	const auto packed = [](uint8_t roughness) {
+		assets::TextureData map;
+		map.Width = map.Height = 1;
+		map.Format = assets::TextureFormat::RGBA8_LINEAR;
+		for (const uint8_t value : {roughness, uint8_t(255), uint8_t(0), uint8_t(255)})
+			map.Pixels.push_back(std::byte{value});
+		return map;
+	};
+	REQUIRE(plane.Fixture.Render.AddTexture(core::Name("smooth"), packed(13)));
+	REQUIRE(plane.Fixture.Render.AddTexture(core::Name("rough"), packed(255)));
+	// Uploads land with a frame.
+	(void)plane.Capture();
+	const glm::quat up = glm::angleAxis(-1.5707963f, glm::vec3(1, 0, 0));
+	const glm::quat down = glm::angleAxis(1.5707963f, glm::vec3(1, 0, 0));
+	auto light = Panel({0, 3, -8}, {3, 3}, down, {0, 0, 0}, 2);
+	light.EmissiveTint = {1, 1, 1};
+	light.EmissiveStrength = 5;
+	const auto floorWith = [&](const char *map) {
+		auto floor = Panel({0, -1, -10}, {30, 30}, up, {0.9f, 0.9f, 0.9f}, 1);
+		floor.PackedPbrMap = core::Name(map);
+		floor.RoughnessChannel = 0;
+		floor.MetalnessChannel = 1;
+		return floor;
+	};
+	// Where the floor mirrors the light: towards (0, -1, -1.6) from the eye.
+	const uint32_t x = 32, y = uint32_t((1.0f + 1.0f / 1.6f) * 0.5f * 64.0f);
+	const auto smooth = Trace(plane, {floorWith("smooth"), light}, 64).Around(x, y, 1);
+	const auto rough = Trace(plane, {floorWith("rough"), light}, 64).Around(x, y, 1);
+	INFO("smooth " << smooth.r << " rough " << rough.r);
+	CHECK(smooth.r > 3.0f * rough.r);
+	CHECK(rough.r > 0.0f);
+}
+
+TEST_CASE("a UDIM tile whose graph output is not ready draws the default", "[render][gpu][udim][.]") {
+	PlaneScene plane(core::Name("fixture.white"));
+	scene::WorldLighting bright;
+	bright.Ambient = {1, 1, 1};
+	bright.Direct = {0, 0, 0};
+	plane.Fixture.Render.SetLighting(bright);
+	plane.View.Lighting = bright;
+	plane.Surface.Texture = core::Name("udim:1001=imagegraph-instance://pending#albedo");
+	const auto image = plane.Capture();
+	const auto centre = plane.At(image, plane.Target.Width / 2, plane.Target.Height / 2);
+	INFO(centre[0] << " " << centre[1] << " " << centre[2]);
+	// Neither the discarded background nor the magenta marker.
+	CHECK(centre[1] > 100);
+	CHECK(std::abs(centre[0] - centre[1]) < 20);
+}
+
+TEST_CASE("a material texture takes a UDIM set", "[render][gpu][material][udim][.]") {
+	PlaneScene body(core::Name("fixture.white"));
+	scene::WorldLighting dark;
+	dark.Direct = {0, 0, 0};
+	dark.Ambient = {0, 0, 0};
+	dark.OutdoorAmbient = {0, 0, 0};
+	body.Fixture.Render.SetLighting(dark);
+	body.View.Lighting = dark;
+	const auto solid = [](uint8_t value) {
+		assets::TextureData map;
+		map.Width = map.Height = 1;
+		map.Format = assets::TextureFormat::RGBA8_LINEAR;
+		map.Pixels.assign(4, std::byte{value});
+		return map;
+	};
+	REQUIRE(body.Fixture.Render.AddTexture(core::Name("thin"), solid(8)));
+	REQUIRE(body.Fixture.Render.AddTexture(core::Name("thick"), solid(255)));
+	// Two quads: tile 1001 on the left and 1002 on the right.
+	assets::MeshData strip;
+	for (uint32_t tile = 0; tile < 2; ++tile) {
+		const float left = -1.0f + float(tile), u = float(tile);
+		const auto base = static_cast<uint32_t>(strip.Vertices.size());
+		strip.Vertices.push_back({{left, -1, 0}, {0, 0, 1}, {u + .1f, .9f}});
+		strip.Vertices.push_back({{left + 1, -1, 0}, {0, 0, 1}, {u + .9f, .9f}});
+		strip.Vertices.push_back({{left + 1, 1, 0}, {0, 0, 1}, {u + .9f, .1f}});
+		strip.Vertices.push_back({{left, 1, 0}, {0, 0, 1}, {u + .1f, .1f}});
+		for (const uint32_t index : {0u, 1u, 2u, 0u, 2u, 3u})
+			strip.Indices.push_back(base + index);
+	}
+	strip.ComputeBounds();
+	REQUIRE(body.Fixture.Render.AddMesh(core::Name("fixture.strip"), strip));
+	body.Surface.Mesh = core::Name("fixture.strip");
+	body.Surface.HalfExtent = {1, 1, 0.01f};
+	body.Surface.Frame.Position = {0, 0, -2};
+	const auto assembled = render::AssembleShader(
+		"tiled",
+		"#pragma texture amount\n"
+		"void Surface(SurfaceInput i, inout SurfaceOutput o) { o.Custom[0] = texture(amount, i.UV); }\n"
+		"vec3 Light(SurfaceOutput s, LightSample l) { return l.IsSun ? s.Custom[0].rrr : vec3(0); }\n",
+		{}
+	);
+	REQUIRE(assembled.Error.empty());
+	render::ShaderCompiler compiler;
+	compiler.SetOptimise(true);
+	const auto forward = compiler.Compile(assembled.Forward, render::ShaderStage::Fragment, "tiled");
+	const auto gbuffer = compiler.Compile(assembled.GBuffer, render::ShaderStage::Fragment, "tiled");
+	REQUIRE_FALSE(gbuffer.Failed);
+	REQUIRE(body.Fixture.Render.AddMaterialShader(core::Name("tiled"), forward.SpirV, {}, gbuffer.SpirV));
+	body.Surface.Shader = core::Name("tiled");
+	body.Surface.MaterialTexture0 = core::Name("udim:1001=thin|1002=thick");
+	const auto image = body.Capture();
+	const uint32_t y = body.Target.Height / 2, x = body.Target.Width / 2;
+	const auto thin = body.At(image, x - 8, y), thick = body.At(image, x + 8, y);
+	INFO("thin " << thin[0] << " thick " << thick[0]);
+	CHECK(thin[0] < 80);
+	CHECK(thick[0] > thin[0] + 60);
 }

@@ -28,7 +28,7 @@
 // @tier L12 · client
 
 #include <engine/ecs/Entity.hpp>
-#include <engine/ecs/Store.hpp>
+#include <engine/ecs/StoreFwd.hpp>
 
 #include <cstddef>
 #include <string>
@@ -65,6 +65,9 @@ namespace studio {
 	// @return The instance, or `NULL_ENTITY` when nothing there answers to it.
 	// @since v0.13
 	engine::ecs::Entity ResolvePath(const engine::ecs::Store &store, const InstancePath &path);
+
+	// Resolves only when every name in the path has exactly one match.
+	engine::ecs::Entity ResolveUniquePath(const engine::ecs::Store &store, const InstancePath &path);
 
 	// Whether one path is the other, or an ancestor of it.
 	//

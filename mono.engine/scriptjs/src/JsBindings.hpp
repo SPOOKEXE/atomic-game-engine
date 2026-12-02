@@ -49,11 +49,16 @@
 #include <engine/script/ServiceSurface.hpp>
 #include <engine/script/Tweens.hpp>
 
+#include <algorithm>
 #include <quickjs.h>
 #include <span>
 #include <string>
 
 namespace engine::script {
+	// Delivers a bounded request to the unique authority-visible event in this world.
+	bool DeliverJsRemoteEvent(
+		JSContext *context, std::span<const std::byte> message, ecs::Entity sender, std::string &error
+	);
 
 	// Installs the property surface: `Instance`, the value types, `Enum`,
 	// `game`, `workspace`, `MessagingService` and `print`.
@@ -63,6 +68,15 @@ namespace engine::script {
 	// @param role    Where scripts under this runtime are standing.
 	void
 	OpenJsBindings(JSContext *context, ecs::Store &store, const HostRole &role, ScriptCapabilities access);
+
+	// Host-labelled bytecode retains creation and write authority across delayed invocation.
+	std::string RegisterJsSource(JSContext *, std::string_view name, const HostRole &, ecs::Entity source);
+	const HostRole &JsExecutionRole(JSContext *);
+	JSValue MakeJsInstanceConstructor(JSContext *, bool clientExecution);
+	void ReapJsScripts(JSContext *);
+	bool JsCallbackAlive(JSContext *, CallbackRef);
+	uint64_t JsCallbackGeneration(JSContext *, CallbackRef);
+	JSValue InvokeJsCallback(JSContext *, CallbackRef, int count, JSValueConst *arguments);
 
 	// Installs v0.6's surface: signals, the instance methods, `task`, the
 	// datatype vocabulary, the clock, `typeOf`/`warn` and the store services.
@@ -80,6 +94,18 @@ namespace engine::script {
 	// the previous host global and service objects.
 	void OpenJsHost(JSContext *context);
 
+	// Puts the host's `@Class:Method`, `@Class.Property` and `@Class!Event`
+	// members for `id` and its ancestors on `proto`, nearest class first. The
+	// host global instance's class also gets the flat host calls, where no
+	// member has the name. See `script::HostSurface`.
+	void InstallJsHostMembers(JSContext *context, JSValueConst proto, ecs::ClassId id);
+
+	// One host value as JavaScript.
+	JSValue PushJsHostValue(JSContext *context, const HostValue &value);
+
+	// A `require` bound to `requirer`, the script its relative paths start from.
+	JSValue MakeJsRequire(JSContext *context, ecs::Entity requirer);
+
 	// Calls and releases functions a script handed to its program host.
 	bool CallJsHostCallback(
 		JSContext *context,
@@ -89,6 +115,11 @@ namespace engine::script {
 		HostValue *result = nullptr
 	);
 	void ReleaseJsHostCallback(JSContext *context, HostCallback callback);
+
+	// Settles the promises of suspended host calls the host has answered.
+	//
+	// @return An error message when a settled reaction raised, or empty.
+	std::string PumpJsHostCalls(JSContext *context);
 
 	// Calls every connected Heartbeat function with `delta`.
 	std::string PumpJsHeartbeat(JSContext *context, float delta);
@@ -110,6 +141,8 @@ namespace engine::script {
 	//
 	// @param context The VM to install into.
 	void InstallJsInstanceMethods(JSContext *context);
+	// Class-specific members stay off the shared instance vocabulary.
+	void InstallJsRemoteEventMembers(JSContext *context, JSValueConst prototype);
 
 	// Adds every neutral instance method to the shared method object.
 	//
@@ -358,6 +391,12 @@ namespace engine::script {
 	// it, so every caller takes strings down a path of its own.
 	//
 	// @since v0.12
+	// How wide a property value can be. See `LuauInstances.cpp`, which carries
+	// the whole argument - this is the same constant on the other language's
+	// side, and the two being spelled from the same two `sizeof`s is what stops
+	// a property that reads in Luau failing in JavaScript.
+	constexpr size_t WIDEST_PROPERTY = std::max(sizeof(core::ColorSequence), sizeof(core::NumberSequence));
+
 	JSValue ToJsValue(JSContext *context, ecs::PropertyType type, core::Name enumName, const void *bytes);
 	bool FromJsValue(
 		JSContext *context, JSValueConst value, ecs::PropertyType type, core::Name enumName, void *out
@@ -371,6 +410,17 @@ namespace engine::script {
 	// @since v0.12
 	void InstallJsEcs(JSContext *context, JSValueConst global);
 
+	// Runs the NodeGraph prelude over the installed `NodeGraphService` and sets
+	// the `NodeGraph` global. After the services.
+	void InstallJsNodeGraph(JSContext *context, JSValueConst global);
+
+	// Whether the world may be written now. False, having thrown, inside a
+	// `World.ForEachParallel` body. The JavaScript twin of `RequireWorldWritable`.
+	//
+	// @param context The VM.
+	// @param what    The refused operation, named in the error.
+	bool JsWorldWritable(JSContext *context, const char *what);
+
 	// One instance object for an entity, prototype and all.
 	JSValue MakeJsInstance(JSContext *context, ecs::Entity instance);
 
@@ -383,6 +433,10 @@ namespace engine::script {
 	// `OpenJsBindings`: these are value types, reviewed against `core/types/`
 	// rather than against the class table.
 	void InstallJsDatatypes(JSContext *context, JSValueConst global);
+
+	// The frozen `MeshKernels` object: bulk, deterministic kernels over packed
+	// vertex streams (`script/MeshKernels.hpp`). Twin of `OpenMeshKernels`.
+	void InstallJsMeshKernels(JSContext *context, JSValueConst global);
 
 	// Every service this language binds, from the catalogue.
 	//
@@ -447,7 +501,13 @@ namespace engine::script {
 	// **The same tree the Luau side builds**, which is what makes "identical
 	// bytes from both VMs" a property of the format rather than of either
 	// binding.
-	bool
-	ToScriptValue(JSContext *context, JSValueConst value, ScriptValue &out, uint32_t depth, CodecStatus &why);
+	bool ToScriptValue(
+		JSContext *context,
+		JSValueConst value,
+		ScriptValue &out,
+		uint32_t depth,
+		CodecStatus &why,
+		ValueReadBudget *budget = nullptr
+	);
 	JSValue FromScriptValue(JSContext *context, const ScriptValue &value);
 }

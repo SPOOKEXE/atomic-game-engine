@@ -29,6 +29,8 @@
 // this editor already use. Keeping a text field beside a browser would be two
 // places to say the same thing.
 
+#include "AssetPublication.hpp"
+
 #include <engine/assets/AssetKind.hpp>
 #include <engine/assets/LocalStore.hpp>
 #include <engine/assets/Mesh.hpp>
@@ -36,6 +38,7 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/game/CollisionContent.hpp>
+#include <engine/render/capture/SceneTextures.hpp>
 #include <engine/ui/Metrics.hpp>
 #include <engine/ui/Prompts.hpp>
 #include <engine/ui/Theme.hpp>
@@ -325,7 +328,8 @@ namespace studio {
 		// pointed at, which is the row somebody wants to see.
 		if (PreviewIsRendered(kind) && !name.empty() && name == PreviewShowing) {
 			if (void *const slot = Renderer.SceneTexture(PreviewSlot()); slot != nullptr) {
-				const engine::render::SceneExtent extent = Renderer.SceneTextureExtent(PreviewSlot());
+				const engine::render::SceneExtent extent =
+					engine::render::SceneTextureExtent(Renderer, PreviewSlot());
 
 				// **Sampled to its extent rather than whole.** The target is
 				// rounded up to a block and the render fills the corner, so
@@ -559,7 +563,9 @@ namespace studio {
 					sheets.emplace_back(submesh.Texture);
 				}
 				ContentMeshFacts[interned.Id()] = {
-					.Triangles = static_cast<uint32_t>(mesh.Indices.size() / 3), .Sheets = std::move(sheets)
+					.Triangles = static_cast<uint32_t>(mesh.Indices.size() / 3),
+					.Sheets = std::move(sheets),
+					.Source = {}
 				};
 				engine::scene::CollisionShapes arrived;
 				engine::game::AddCollisionShapes(arrived, interned, mesh);
@@ -843,6 +849,7 @@ namespace studio {
 
 			std::stable_sort(
 				rows.begin(), rows.end(), [&](const CatalogueEntry *left, const CatalogueEntry *right) {
+					if (!ascending) std::swap(left, right);
 					bool less = false;
 					switch (spec.ColumnIndex) {
 					case 1:
@@ -873,7 +880,7 @@ namespace studio {
 					default:
 						return false;
 					}
-					return ascending ? less : !less && left != right;
+					return less;
 				}
 			);
 		}
@@ -994,6 +1001,7 @@ namespace studio {
 				rows.begin(),
 				rows.end(),
 				[&](const engine::assets::RawEntry *left, const engine::assets::RawEntry *right) {
+					if (!ascending) std::swap(left, right);
 					bool less = false;
 					switch (spec.ColumnIndex) {
 					case 1:
@@ -1011,7 +1019,7 @@ namespace studio {
 					default:
 						return false;
 					}
-					return ascending ? less : !less && left != right;
+					return less;
 				}
 			);
 		}
@@ -1132,35 +1140,15 @@ namespace studio {
 		ImportAssetPath(path);
 	}
 
-	void Editor::PublishAssets(const std::string &hexSeed) {
-		if (hexSeed.size() != 64) {
-			AssetStatus = "the signing key is 64 hex characters";
-			return;
-		}
-
-		std::array<std::byte, 32> seed{};
-		for (size_t index = 0; index < seed.size(); index++) {
-			const std::string byte = hexSeed.substr(index * 2, 2);
-			char *end = nullptr;
-			const long value = std::strtol(byte.c_str(), &end, 16);
-			if (end != byte.c_str() + 2) {
-				AssetStatus = "the signing key is not hex";
-				return;
-			}
-			seed[index] = static_cast<std::byte>(value);
-		}
-
-		const auto signing = engine::assets::SigningKey::FromSeed(seed);
-		if (!signing.has_value()) {
-			AssetStatus = "that is not a usable signing key";
-			return;
-		}
+	bool Editor::PublishAssets(const std::string &hexSeed) {
+		const auto signing = ReadAssetPublishingKey(hexSeed, Content, AssetStatus);
+		if (!signing) return false;
 
 		const engine::assets::LocalPaths paths = engine::assets::DefaultLocalPaths();
 		const auto report = cdn::PublishLocal(paths, *signing, NowSeconds());
 		if (!report.has_value()) {
 			AssetStatus = "the publish failed - see the output panel";
-			return;
+			return false;
 		}
 
 		AssetStatus = std::to_string(report->Assets) + " asset(s) in " + std::to_string(report->Bundles) +
@@ -1171,5 +1159,6 @@ namespace studio {
 		// what fills the picker, and a picker that still said "nothing
 		// published" straight after would read as the publish having failed.
 		RefreshStoreContents();
+		return true;
 	}
 }

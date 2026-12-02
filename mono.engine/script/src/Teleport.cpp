@@ -11,12 +11,13 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
-#include <engine/scene/Characters.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Characters.hpp>
 #include <engine/script/Codec.hpp>
 #include <engine/script/PortalTransfer.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/script/TeleportRequest.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <algorithm>
@@ -45,17 +46,43 @@ namespace engine::script {
 
 			std::string name = "Player";
 			const ScriptValue *data = nullptr;
+			const ScriptValue *handoff = nullptr;
 			for (const auto &entry : envelope.Entries) {
 				if (entry.first == "Player" && entry.second.Tag == ValueTag::String) {
 					name = entry.second.Text;
 				} else if (entry.first == "Data") {
 					data = &entry.second;
+				} else if (entry.first == TELEPORT_HANDOFF && entry.second.Tag == ValueTag::Map) {
+					handoff = &entry.second;
 				}
 			}
 
 			const ecs::Entity player = scene::AddPlayer(store, name);
+
+			// **Recorded only where a host will answer it.** A world with no
+			// `TeleportHandoffs` admits the body and nobody comes for it, which is
+			// the in-process teleport and is correct there. A refusal is recorded
+			// too, so the source hears it now rather than at its timeout.
+			if (handoff != nullptr) {
+				if (auto *handoffs = store.ResourceMutable<TeleportHandoffs>(); handoffs != nullptr) {
+					TeleportArrival arrival;
+					arrival.Player = player;
+					arrival.From = delivery.From;
+					if (player == ecs::NULL_ENTITY)
+						arrival.Refusal = scene::PlayersOf(store) == ecs::NULL_ENTITY
+											  ? "the destination has no Players service"
+											  : "the destination is full";
+					for (const auto &[key, value] : handoff->Entries) {
+						if (value.Tag != ValueTag::String) continue;
+						if (key == "Token") arrival.Token = value.Text;
+						if (key == "Client") arrival.Client = value.Text;
+					}
+					if (arrival.Token.size() == 64) handoffs->Arrivals.push_back(std::move(arrival));
+				}
+			}
+
 			if (player == ecs::NULL_ENTITY) {
-				// A service-free destination cannot admit a player.
+				// A service-free or full destination cannot admit a player.
 				return;
 			}
 
@@ -144,6 +171,22 @@ namespace engine::script {
 		return admitted;
 	}
 
+	void CollectTeleportHandoffAnswers(ecs::Store &store) {
+		auto *handoffs = store.ResourceMutable<TeleportHandoffs>();
+		if (handoffs == nullptr) return;
+		world::Postbox box(store);
+		if (!handoffs->ChannelOpened) {
+			handoffs->ChannelOpened = box.OpenChannel(TELEPORT_HANDOFF_CHANNEL).Value != world::Ticket::NONE;
+		}
+		// **Read during the tick the mail arrived in**, because that is the only
+		// time it is there: the next barrier drops what a ticked world left.
+		for (const Delivery &delivery : box.Deliveries()) {
+			if (delivery.Bus == BusKind::Channel && !delivery.Reply.Expected() &&
+				delivery.Key.Text() == TELEPORT_HANDOFF_CHANNEL)
+				handoffs->Answers.push_back(delivery.Payload);
+		}
+	}
+
 	void RegisterTeleportAdmission(ecs::Scheduler &scheduler) {
 		RegisterPortalTransferSystems(scheduler);
 		if (scheduler.HasSystem("teleport.admit", ecs::Phase::PreSimulation)) {
@@ -151,6 +194,7 @@ namespace engine::script {
 		}
 		scheduler.Add("teleport.admit", ecs::Phase::PreSimulation, [](ecs::Store &store) {
 			(void)AdmitTeleports(store);
+			CollectTeleportHandoffAnswers(store);
 		});
 	}
 }

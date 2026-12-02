@@ -24,6 +24,7 @@
 // @tier L9 · shared
 
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/ServiceSurface.hpp>
 #include <engine/script/Tweens.hpp>
@@ -161,9 +162,14 @@ namespace engine::script {
 			const Entity target = call.AsInstance(0);
 			const core::TweenInfo info = call.AsTweenInfo(1);
 			std::vector<TweenGoal> goals = ReadGoals(call, store, target);
+			if (!store.Alive(target)) {
+				call.Raise("TweenService:Create: target was destroyed while reading goals");
+			}
 
 			std::vector<Entity> dropped;
-			const Entity tween = call.Tweens().Create(store, target, info, std::move(goals), dropped);
+			const bool clientExecution = call.Role().Client && !call.Role().Server;
+			const Entity tween =
+				call.Tweens().Create(store, target, info, std::move(goals), dropped, clientExecution);
 
 			// **The connections go before the row does.** Only a VM knows what a
 			// `CallbackRef` means, which is why the release is a request on the

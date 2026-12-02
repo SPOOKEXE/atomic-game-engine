@@ -1,12 +1,19 @@
+#include "DataFactoryHost.hpp"
+#include "GuiInputText.hpp"
+#include "PluginImageGraph.hpp"
+#include "PluginSurfaceInternal.hpp"
+
 #include <engine/assets/Texture.hpp>
 #include <engine/assets/TexturePixel.hpp>
 #include <engine/core/Clock.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Schema.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/gui/Components.hpp>
+#include <engine/gui/Services.hpp>
 #include <engine/gui/Typing.hpp>
-#include <engine/render/TextureTable.hpp>
+#include <engine/render/resources/TextureTable.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/ui/Fonts.hpp>
 #include <engine/ui/GuiPainter.hpp>
@@ -31,6 +38,7 @@
 #include <studio/Config.hpp>
 #include <studio/Editor.hpp>
 #include <studio/Plugins.hpp>
+#include <studio/TeamCreate.hpp>
 #include <tuple>
 #include <unordered_map>
 
@@ -39,39 +47,50 @@ namespace studio {
 	using engine::ecs::Entity;
 	using engine::ecs::Store;
 
+	// Whether a relative path stays inside the folder it is relative to.
+	//
+	// **The one piece of path handling here that is a decision.** A manifest
+	// is a file somebody downloaded, and a `main` of `../../../../etc/passwd`
+	// is that file reading one outside its plugin. Checked on the *lexical*
+	// path rather than on the resolved one, so a folder that does not exist
+	// yet is still refused rather than passing because nothing resolved.
+	bool StaysInside(const std::string &relative) {
+		if (relative.empty()) {
+			return false;
+		}
+
+		const std::filesystem::path path(relative);
+		if (path.is_absolute() || path.has_root_name() || path.has_root_directory()) {
+			return false;
+		}
+
+		int depth = 0;
+		for (const std::filesystem::path &part : path) {
+			if (part == "..") {
+				depth--;
+				if (depth < 0) {
+					return false;
+				}
+			} else if (part != "." && !part.empty()) {
+				depth++;
+			}
+		}
+		return true;
+	}
+
 	namespace {
 		using nlohmann::json;
 
-		// Whether a relative path stays inside the folder it is relative to.
-		//
-		// **The one piece of path handling here that is a decision.** A manifest
-		// is a file somebody downloaded, and a `main` of `../../../../etc/passwd`
-		// is that file reading one outside its plugin. Checked on the *lexical*
-		// path rather than on the resolved one, so a folder that does not exist
-		// yet is still refused rather than passing because nothing resolved.
-		bool StaysInside(const std::string &relative) {
-			if (relative.empty()) {
-				return false;
+		struct PluginUseScope {
+			size_t *Depth;
+			explicit PluginUseScope(Editor *editor)
+				: Depth(editor == nullptr ? nullptr : &editor->PluginUseDepth) {
+				if (Depth != nullptr) (*Depth)++;
 			}
-
-			const std::filesystem::path path(relative);
-			if (path.is_absolute()) {
-				return false;
+			~PluginUseScope() {
+				if (Depth != nullptr) (*Depth)--;
 			}
-
-			int depth = 0;
-			for (const std::filesystem::path &part : path) {
-				if (part == "..") {
-					depth--;
-					if (depth < 0) {
-						return false;
-					}
-				} else if (part != "." && !part.empty()) {
-					depth++;
-				}
-			}
-			return true;
-		}
+		};
 
 		bool ReadWhole(const std::filesystem::path &path, std::string &out) {
 			std::ifstream in(path, std::ios::binary);
@@ -565,6 +584,7 @@ namespace studio {
 						width,
 						order,
 						button.Name + "###control",
+						button.Tooltip,
 					};
 
 					if (preference != nullptr && !preference->Tab.empty() && preference->Tab != defaultTab) {
@@ -1077,6 +1097,16 @@ namespace studio {
 			out.Runs = targets;
 		}
 
+		if (const auto found = document.find("memoryMegabytes"); found != document.end()) {
+			if (!found->is_number_integer() || found->get<int64_t>() < 1 ||
+				found->get<int64_t>() > static_cast<int64_t>(PLUGIN_MEMORY_MAX_MEGABYTES)) {
+				error = "'memoryMegabytes' has to be a whole number from 1 to " +
+						std::to_string(PLUGIN_MEMORY_MAX_MEGABYTES);
+				return false;
+			}
+			out.MemoryMegabytes = static_cast<size_t>(found->get<int64_t>());
+		}
+
 		if (!StaysInside(out.Main)) {
 			error = "'main' has to name a file inside the plugin's own folder";
 			return false;
@@ -1163,16 +1193,32 @@ namespace studio {
 		const std::function<std::unique_ptr<engine::script::HostSurface>(LoadedPlugin &)> &surface,
 		PluginRunTarget target,
 		engine::world::WorldId world,
-		PluginBindingRegistry *bindings
+		PluginBindingRegistry *bindings,
+		const engine::script::ComputeBridgeFactory &compute
 	) {
+		if (plugin.Running && plugin.Vm != nullptr && plugin.Tree.Instance() != engine::ecs::NULL_ENTITY &&
+			plugin.Language == engine::script::Language::Luau) {
+			plugin.Vm->FireHostEvent(plugin.Tree.Instance(), "Unloading", {});
+		}
+		plugin.Tree.Reset();
+		plugin.Files.clear();
+		plugin.Actions.clear();
+		plugin.Menus.clear();
+		plugin.Showing = {};
+		plugin.Filing = {};
+		plugin.Mouse = engine::ecs::NULL_ENTITY;
+		plugin.Activated = false;
+		plugin.ExclusiveMouse = false;
 		plugin.Vm.reset();
 		plugin.Surface.reset();
+		plugin.PendingHistory.clear();
 		plugin.Running = false;
 		plugin.Faults = 0;
 		plugin.OnUndo = {};
 		plugin.OnRedo = {};
 		plugin.OnRecordingStarted = {};
 		plugin.OnRecordingFinished = {};
+		plugin.OnSelectionChanged = {};
 		plugin.Target = target;
 		plugin.World = world;
 		plugin.Bindings = bindings;
@@ -1193,26 +1239,45 @@ namespace studio {
 
 		const std::filesystem::path main = plugin.Root / plugin.Manifest.Main;
 		std::error_code missing;
-		if (!std::filesystem::is_regular_file(main, missing)) {
-			plugin.Error = "no such file: " + plugin.Manifest.Main;
+		const bool hasMain = std::filesystem::is_regular_file(main, missing);
+
+		plugin.Language = hasMain ? LanguageOf(main) : engine::script::Language::Luau;
+
+		// The folder becomes the plugin's instance tree before anything runs,
+		// so the entry script can reach `script.Parent` and require siblings.
+		const std::vector<Entity> scripts = BuildPluginInstances(plugin, store);
+		if (scripts.empty()) {
+			plugin.Tree.Reset();
+			plugin.Files.clear();
+			plugin.Error =
+				hasMain ? "could not build the plugin's instances" : "no such file: " + plugin.Manifest.Main;
 			return;
 		}
 
-		std::string source;
-		if (!ReadWhole(main, source)) {
-			plugin.Error = "could not read " + plugin.Manifest.Main;
-			return;
-		}
-
-		plugin.Language = LanguageOf(main);
 		engine::script::RuntimeLimits limits;
 		limits.Role.Server = target == PluginRunTarget::PlaytestServer;
 		limits.Role.Client = target == PluginRunTarget::PlaytestClient;
 		limits.Role.Studio = true;
 		limits.Origin = engine::script::ScriptOrigin::Plugin;
+		limits.MemoryBytes = plugin.Manifest.MemoryMegabytes * 1024u * 1024u;
+		limits.Compute = compute;
+		limits.BareChunkNames = true;
+
+		// Captured by address for the reason `MakePluginSurface` holds the
+		// plugin by reference: a started plugin list does not reallocate.
+		LoadedPlugin *self = &plugin;
+		limits.Modules.Resolve =
+			[self, &store](Entity requirer, std::string_view path, Entity &module, std::string &error) {
+				return ResolvePluginRequire(*self, store, requirer, path, module, error);
+			};
+		limits.Modules.ChunkName = [self](Entity module) {
+			const auto found = self->Files.find(module.Id);
+			return found != self->Files.end() ? found->second : std::string();
+		};
 
 		plugin.Vm = engine::script::MakeRuntime(store, plugin.Language, limits);
 		if (plugin.Vm == nullptr) {
+			plugin.Tree.Reset();
 			plugin.Error = "could not start a runtime";
 			return;
 		}
@@ -1224,16 +1289,26 @@ namespace studio {
 			}
 		}
 
-		if (!plugin.Vm->Run(source, plugin.Manifest.Name)) {
+		// `main` first, then every other `Script` and `LocalScript` in tree
+		// order: one runtime, so they share `plugin` and one module cache.
+		for (const Entity script : scripts) {
+			if (plugin.Vm->RunInstance(script)) continue;
 			plugin.Error = plugin.Vm->LastError();
 			plugin.Vm.reset();
 			plugin.Surface.reset();
+			plugin.Tree.Reset();
 			return;
 		}
 
 		plugin.Running = true;
 		plugin.Error.clear();
-		ENGINE_INFO("plugin '{}' started", plugin.Manifest.Name);
+		// The backend is named so a machine without native code support, where
+		// a `--!native` plugin runs several times slower, shows in the log.
+		ENGINE_INFO(
+			"plugin '{}' started ({})",
+			plugin.Manifest.Name,
+			plugin.Vm->NativeCode() ? "native" : "interpreted"
+		);
 	}
 
 	void StartPlugins(
@@ -1242,10 +1317,11 @@ namespace studio {
 		const std::function<std::unique_ptr<engine::script::HostSurface>(LoadedPlugin &)> &surface,
 		PluginRunTarget target,
 		engine::world::WorldId world,
-		PluginBindingRegistry *bindings
+		PluginBindingRegistry *bindings,
+		engine::script::ComputeBridgeFactory compute
 	) {
 		for (LoadedPlugin &plugin : plugins) {
-			StartPlugin(plugin, store, surface, target, world, bindings);
+			StartPlugin(plugin, store, surface, target, world, bindings, compute);
 		}
 	}
 	size_t BeatPlugins(std::vector<LoadedPlugin> &plugins, float delta) {
@@ -1290,6 +1366,7 @@ namespace studio {
 		engine::world::WorldId world,
 		Editor *owner
 	) {
+		PluginUseScope usingPlugins(owner);
 		StopCppPlugins(plugins);
 		plugins.reserve(definitions.size());
 
@@ -1353,6 +1430,7 @@ namespace studio {
 	}
 
 	size_t BeatCppPlugins(std::vector<LoadedCppPlugin> &plugins, float delta) {
+		PluginUseScope usingPlugins(plugins.empty() ? nullptr : plugins.front().Context.Owner);
 		size_t beaten = 0;
 		for (LoadedCppPlugin &plugin : plugins) {
 			if (!plugin.Running || !plugin.Definition.Heartbeat) {
@@ -1385,14 +1463,23 @@ namespace studio {
 	}
 
 	void StopCppPlugins(std::vector<LoadedCppPlugin> &plugins) {
+		PluginUseScope usingPlugins(plugins.empty() ? nullptr : plugins.front().Context.Owner);
 		for (auto at = plugins.rbegin(); at != plugins.rend(); ++at) {
 			CloseCppPlugin(*at);
 		}
 		plugins.clear();
 	}
 
+	// A playtest world is discarded whole at Stop, so its plugins' instances
+	// are let go rather than destroyed one by one.
+	static void ForgetPluginTrees(std::vector<LoadedPlugin> &plugins) {
+		for (LoadedPlugin &plugin : plugins)
+			plugin.Tree.Forget();
+	}
+
 	PluginRuntimeSet::~PluginRuntimeSet() {
 		Bindings.OnChanged({});
+		ForgetPluginTrees(Scripts);
 		Scripts.clear();
 		StopCppPlugins(Cpp);
 	}
@@ -1403,6 +1490,7 @@ namespace studio {
 	// --- the editor's half ---------------------------------------------------
 
 	void Editor::StopPlaytestPlugins(WorldId world) {
+		PluginUseScope usingPlugins(this);
 		for (auto at = PlaytestPluginSets.begin(); at != PlaytestPluginSets.end();) {
 			PluginRuntimeSet &set = **at;
 			if (set.World != world) {
@@ -1410,6 +1498,7 @@ namespace studio {
 				continue;
 			}
 			set.Bindings.OnChanged({});
+			ForgetPluginTrees(set.Scripts);
 			set.Scripts.clear();
 			StopCppPlugins(set.Cpp);
 			at = PlaytestPluginSets.erase(at);
@@ -1417,8 +1506,10 @@ namespace studio {
 	}
 
 	void Editor::StopAllPlaytestPlugins() {
+		PluginUseScope usingPlugins(this);
 		for (const std::unique_ptr<PluginRuntimeSet> &set : PlaytestPluginSets) {
 			set->Bindings.OnChanged({});
+			ForgetPluginTrees(set->Scripts);
 			set->Scripts.clear();
 			StopCppPlugins(set->Cpp);
 		}
@@ -1455,7 +1546,8 @@ namespace studio {
 		}
 
 		PluginRuntimeSet *runtimeSet = set.get();
-		Universe->Enter(world, [this, runtimeSet, &native, world, target](Store &store) {
+		const auto compute = Renderer.ComputeForWorld(std::string(Universe->NameOf(world).Text()));
+		Universe->Enter(world, [this, runtimeSet, &native, world, target, &compute](Store &store) {
 			StartCppPlugins(runtimeSet->Cpp, native, store, runtimeSet->Bindings, target, world, this);
 			StartPlugins(
 				runtimeSet->Scripts,
@@ -1463,7 +1555,8 @@ namespace studio {
 				[this, &store](LoadedPlugin &plugin) { return MakePluginSurface(*this, plugin, store); },
 				target,
 				world,
-				&runtimeSet->Bindings
+				&runtimeSet->Bindings,
+				compute
 			);
 		});
 
@@ -1489,19 +1582,88 @@ namespace studio {
 		PlaytestPluginSets.push_back(std::move(set));
 	}
 
-	void Editor::LoadPlugins() {
+	void Editor::LoadPlugins(bool preservePlaytest) {
+		LoadPluginsNow(preservePlaytest);
+		// A plugin's main chunk may have asked for history while it started.
+		RunPendingPluginHistory();
+	}
+
+	void Editor::RunPendingPluginHistory() {
+		if (Universe == nullptr || WorldLifecycleBlocked()) return;
+		// History can reload plugins and so move the vectors below. Each pass
+		// takes one call and starts over, and the bound stops a plugin that
+		// keeps queueing from holding the frame.
+		size_t remaining = 0;
+		const auto count = [&](std::vector<LoadedPlugin> &plugins) {
+			for (const LoadedPlugin &plugin : plugins)
+				remaining += plugin.PendingHistory.size();
+		};
+		count(ScriptPlugins);
+		for (const std::unique_ptr<PluginRuntimeSet> &set : PlaytestPluginSets)
+			count(set->Scripts);
+		const auto next = [&]() -> LoadedPlugin * {
+			for (LoadedPlugin &plugin : ScriptPlugins)
+				if (!plugin.PendingHistory.empty()) return &plugin;
+			for (const std::unique_ptr<PluginRuntimeSet> &set : PlaytestPluginSets)
+				for (LoadedPlugin &plugin : set->Scripts)
+					if (!plugin.PendingHistory.empty()) return &plugin;
+			return nullptr;
+		};
+		for (; remaining > 0 && !WorldLifecycleBlocked(); --remaining) {
+			LoadedPlugin *plugin = next();
+			if (plugin == nullptr) return;
+			LoadedPlugin::PendingHistoryCall call = std::move(plugin->PendingHistory.front());
+			plugin->PendingHistory.erase(plugin->PendingHistory.begin());
+			if (!plugin->Running || plugin->Vm == nullptr || plugin->Surface == nullptr) continue;
+			const std::shared_ptr<engine::script::Runtime> vm = plugin->Vm;
+			engine::script::HostValue result;
+			std::string failure;
+			const bool succeeded =
+				RunPluginHistoryCall(*plugin, call.Method, call.Arguments, result, failure);
+			vm->ResolveHostCall(call.Token, succeeded, std::move(result), std::move(failure));
+		}
+	}
+
+	void Editor::LoadPluginsNow(bool preservePlaytest) {
+		// Reload destroys plugin runtimes and their world references. Wait until
+		// plugin callbacks and world operations have returned.
+		if (PluginReloadInProgress) {
+			return;
+		}
+		if (WorldLifecycleBlocked()) {
+			if (PluginReloadPending)
+				PluginReloadPreservesPlaytest &= preservePlaytest;
+			else
+				PluginReloadPreservesPlaytest = preservePlaytest;
+			PluginReloadPending = true;
+			return;
+		}
+		if (PluginReloadPending) preservePlaytest &= PluginReloadPreservesPlaytest;
+		PluginReloadPending = false;
+		PluginReloadPreservesPlaytest = false;
+		struct ReloadScope {
+			bool &Active;
+			explicit ReloadScope(bool &active) : Active(active) {
+				Active = true;
+			}
+			~ReloadScope() {
+				Active = false;
+			}
+		} reloading(PluginReloadInProgress);
 		// Every plugin holds a `Store &`. Stopping them before the discovery
 		// replaces the list is what stops a runtime outliving the world it was
 		// started against.
 		std::vector<std::pair<WorldId, PluginRunTarget>> playtestContexts;
-		playtestContexts.reserve(PlaytestPluginSets.size());
-		for (const std::unique_ptr<PluginRuntimeSet> &set : PlaytestPluginSets) {
-			playtestContexts.emplace_back(set->World, set->Target);
+		if (!preservePlaytest) {
+			playtestContexts.reserve(PlaytestPluginSets.size());
+			for (const std::unique_ptr<PluginRuntimeSet> &set : PlaytestPluginSets) {
+				playtestContexts.emplace_back(set->World, set->Target);
+			}
+			StopAllPlaytestPlugins();
 		}
-		StopAllPlaytestPlugins();
 		StudioPluginBindings.OnChanged({});
 		Plugins.clear();
-		ScriptPlugins.clear();
+		UnloadPlugins(ScriptPlugins);
 		StopCppPlugins(CppPlugins);
 		PublishedSelection.clear();
 		InvalidateToolbarLayout();
@@ -1547,6 +1709,7 @@ namespace studio {
 
 		std::vector<CppPluginDefinition> native;
 		native.push_back(MakeDefaultStudioPlugin());
+		const uint64_t registryRevision = CppPluginRegistryRevision();
 		std::vector<CppPluginDefinition> registered = RegisteredCppPlugins();
 		native.insert(native.end(), registered.begin(), registered.end());
 		BlockCppOwnedPluginIdentities(ScriptPlugins, native);
@@ -1556,7 +1719,8 @@ namespace studio {
 			}
 		}
 
-		Universe->Enter(Active, [this, &native](Store &store) {
+		const auto compute = Renderer.ComputeForWorld(std::string(Universe->NameOf(Active).Text()));
+		Universe->Enter(Active, [this, &native, &compute](Store &store) {
 			StartCppPlugins(
 				CppPlugins, native, store, StudioPluginBindings, PluginRunTarget::Studio, Active, this
 			);
@@ -1566,7 +1730,8 @@ namespace studio {
 				[this, &store](LoadedPlugin &plugin) { return MakePluginSurface(*this, plugin, store); },
 				PluginRunTarget::Studio,
 				Active,
-				&StudioPluginBindings
+				&StudioPluginBindings,
+				compute
 			);
 		});
 
@@ -1587,7 +1752,7 @@ namespace studio {
 				CommandHost.Vm->SetHost(CommandHost.Surface.get());
 			}
 		});
-		SeenCppPluginRegistryRevision = CppPluginRegistryRevision();
+		SeenCppPluginRegistryRevision = registryRevision;
 		for (const auto &[world, target] : playtestContexts) {
 			StartPlaytestPlugins(world, target);
 		}
@@ -1669,10 +1834,23 @@ namespace studio {
 		});
 
 		PublishedSelection = std::move(wanted);
+		PluginSelectionChanged = true;
 	}
 
 	void Editor::PumpPlugins(float delta) {
 		ENGINE_PROFILE_CAT("plugins", engine::core::ProfileCategory::Render);
+		if (Universe == nullptr || ShutdownPending || WorldLifecycleBlocked()) {
+			return;
+		}
+		ApplyPendingRunActions();
+		if (Universe == nullptr || ShutdownPending || WorldLifecycleBlocked()) {
+			return;
+		}
+		if (PluginReloadPending && PluginWidgetDrawDepth == 0 &&
+			(Universe == nullptr || !Universe->IsEntering())) {
+			LoadPlugins(PluginReloadPreservesPlaytest);
+			return;
+		}
 
 		if (SeenCppPluginRegistryRevision != CppPluginRegistryRevision()) {
 			LoadPlugins();
@@ -1724,21 +1902,89 @@ namespace studio {
 		// plugin that read a selection one frame stale would act on what was
 		// selected before the click that ran it.
 		PublishSelection();
+		// Calls queued by last frame's clicks and draws run first, so their
+		// callers resume in the beat below.
+		RunPendingPluginHistory();
+		{
+			PluginUseScope usingPlugins(this);
 
-		const size_t runningBefore = static_cast<size_t>(std::count_if(
-			Plugins.begin(), Plugins.end(), [](const PluginPresentation *plugin) { return plugin->Running; }
-		));
-		size_t beaten = BeatPlugins(ScriptPlugins, delta) + BeatCppPlugins(CppPlugins, delta);
-		for (const std::unique_ptr<PluginRuntimeSet> &set : PlaytestPluginSets) {
-			beaten += BeatPlugins(set->Scripts, delta);
-			beaten += BeatCppPlugins(set->Cpp, delta);
+			const size_t runningBefore = static_cast<size_t>(
+				std::count_if(Plugins.begin(), Plugins.end(), [](const PluginPresentation *plugin) {
+					return plugin->Running;
+				})
+			);
+			// Menus closed last frame answer their `ShowAsync` callers.
+			ResolvePluginMenus();
+			// Dialogs that closed answer their file calls.
+			ResolvePluginFiles(ScriptPlugins);
+			if (PluginSelectionChanged) {
+				PluginSelectionChanged = false;
+				for (LoadedPlugin &plugin : ScriptPlugins)
+					InvokePlugin(plugin, plugin.OnSelectionChanged, false, {});
+			}
+			// The active plugin's mouse events, queued by the overlay last frame.
+			std::vector<std::string> mouseEvents;
+			mouseEvents.swap(PendingPluginMouseEvents);
+			for (LoadedPlugin &plugin : ScriptPlugins) {
+				if (!plugin.Activated || plugin.Mouse == engine::ecs::NULL_ENTITY) continue;
+				for (const std::string &event : mouseEvents)
+					FirePluginEvent(plugin, plugin.Mouse, event);
+			}
+
+			size_t beaten = BeatPlugins(ScriptPlugins, delta) + BeatCppPlugins(CppPlugins, delta);
+			for (const std::unique_ptr<PluginRuntimeSet> &set : PlaytestPluginSets) {
+				beaten += BeatPlugins(set->Scripts, delta);
+				beaten += BeatCppPlugins(set->Cpp, delta);
+			}
+			(void)beaten;
+			const size_t runningAfter = static_cast<size_t>(
+				std::count_if(Plugins.begin(), Plugins.end(), [](const PluginPresentation *plugin) {
+					return plugin->Running;
+				})
+			);
+			if (runningAfter != runningBefore) {
+				InvalidateToolbarLayout();
+			}
 		}
-		(void)beaten;
-		const size_t runningAfter = static_cast<size_t>(std::count_if(
-			Plugins.begin(), Plugins.end(), [](const PluginPresentation *plugin) { return plugin->Running; }
-		));
-		if (runningAfter != runningBefore) {
+		// And the ones this beat queued, so history moves on the frame it was asked.
+		RunPendingPluginHistory();
+		// A world lifecycle request a plugin made during its beat was held for
+		// the same reason; it runs here too.
+		if (FactoryHost != nullptr && FactoryHost->Session() != nullptr)
+			FactoryHost->Session()->RunDeferredRequests();
+	}
+
+	void Editor::FirePluginEvent(
+		LoadedPlugin &plugin, Entity subject, std::string_view event, engine::script::HostArguments arguments
+	) {
+		if (!plugin.Running || plugin.Vm == nullptr || subject == engine::ecs::NULL_ENTITY) {
+			return;
+		}
+		if (plugin.Vm->FireHostEvent(subject, event, arguments)) {
+			return;
+		}
+		plugin.Faults++;
+		plugin.Error = plugin.Vm->LastError();
+		if (plugin.Faults >= PLUGIN_FAULT_LIMIT) {
+			plugin.Running = false;
 			InvalidateToolbarLayout();
+			Say("plugin '" + plugin.Manifest.Name + "' switched off: " + plugin.Error,
+				engine::core::LogLevel::Error);
+		}
+	}
+
+	void Editor::ActivatePlugin(LoadedPlugin *plugin, bool exclusiveMouse) {
+		// One active plugin, as in Roblox: whoever held it hears `Deactivation`
+		// before the new one takes over.
+		for (LoadedPlugin &other : ScriptPlugins) {
+			if (&other == plugin || !other.Activated) continue;
+			other.Activated = false;
+			other.ExclusiveMouse = false;
+			FirePluginEvent(other, other.Tree.Instance(), "Deactivation");
+		}
+		if (plugin != nullptr) {
+			plugin->Activated = true;
+			plugin->ExclusiveMouse = exclusiveMouse;
 		}
 	}
 
@@ -1784,7 +2030,108 @@ namespace studio {
 		}
 	}
 
+	namespace {
+		const PluginMenuRecord *MenuOf(const LoadedPlugin &plugin, Entity instance) {
+			for (const PluginMenuRecord &menu : plugin.Menus)
+				if (menu.Instance == instance) return &menu;
+			return nullptr;
+		}
+
+		// Draws `menu`'s rows into the open popup or submenu. Submenus nest to a
+		// fixed depth, so a menu added to itself draws a bounded tree.
+		void
+		DrawMenuRows(const LoadedPlugin &plugin, const PluginMenuRecord &menu, int depth, Entity &chosen) {
+			constexpr int MAXIMUM_DEPTH = 8;
+			for (const PluginMenuRecord::Row &row : menu.Rows) {
+				if (row.Target == engine::ecs::NULL_ENTITY) {
+					ImGui::Separator();
+					continue;
+				}
+				if (row.Submenu) {
+					const PluginMenuRecord *inner = MenuOf(plugin, row.Target);
+					if (inner == nullptr || depth >= MAXIMUM_DEPTH) continue;
+					const std::string label = inner->Title + "###" + std::to_string(depth) + "." + inner->Id;
+					if (ImGui::BeginMenu(label.c_str())) {
+						DrawMenuRows(plugin, *inner, depth + 1, chosen);
+						ImGui::EndMenu();
+					}
+					continue;
+				}
+				for (const PluginActionRecord &action : plugin.Actions) {
+					if (action.Instance != row.Target) continue;
+					const std::string label =
+						(action.Text.empty() ? action.Id : action.Text) + "###" + action.Id;
+					if (ImGui::MenuItem(label.c_str())) chosen = action.Instance;
+					if (!action.StatusTip.empty() && ImGui::IsItemHovered())
+						ImGui::SetTooltip("%s", action.StatusTip.c_str());
+					break;
+				}
+			}
+		}
+	}
+
+	void Editor::DrawPluginMenuPopups() {
+		for (LoadedPlugin &plugin : ScriptPlugins) {
+			LoadedPlugin::ShownMenu &shown = plugin.Showing;
+			if (shown.Token == 0 || shown.Closed) continue;
+			const PluginMenuRecord *menu = MenuOf(plugin, shown.Menu);
+			if (menu == nullptr) {
+				shown.Closed = true;
+				continue;
+			}
+			const std::string id = "##plugin-menu." + PluginIdentity(plugin);
+			if (!shown.Opened) {
+				ImGui::OpenPopup(id.c_str());
+				shown.Opened = true;
+			}
+			if (!ImGui::BeginPopup(id.c_str())) {
+				// Clicked away or closed: a dismissal answers nil.
+				shown.Closed = true;
+				continue;
+			}
+			Entity chosen;
+			DrawMenuRows(plugin, *menu, 0, chosen);
+			if (chosen != engine::ecs::NULL_ENTITY) {
+				shown.Chosen = chosen;
+				shown.Closed = true;
+				ImGui::CloseCurrentPopup();
+			}
+			ImGui::EndPopup();
+		}
+	}
+
+	void Editor::ResolvePluginMenus() {
+		for (LoadedPlugin &plugin : ScriptPlugins) {
+			if (plugin.Showing.Token == 0 || !plugin.Showing.Closed) continue;
+			const LoadedPlugin::ShownMenu shown = plugin.Showing;
+			plugin.Showing = {};
+			if (!plugin.Running || plugin.Vm == nullptr) continue;
+			// Roblox answers the chosen action and fires its `Triggered` too.
+			engine::script::HostValue answer;
+			if (shown.Chosen != engine::ecs::NULL_ENTITY)
+				answer = engine::script::HostValue::Of(shown.Chosen);
+			plugin.Vm->ResolveHostCall(shown.Token, true, std::move(answer), {});
+			if (shown.Chosen != engine::ecs::NULL_ENTITY) FirePluginEvent(plugin, shown.Chosen, "Triggered");
+		}
+	}
+
 	void Editor::DrawPluginWidgets() {
+		struct DrawScope {
+			size_t &Depth;
+			bool Active = true;
+			explicit DrawScope(size_t &depth) : Depth(depth) {
+				Depth++;
+			}
+			void Finish() {
+				if (Active) {
+					Depth--;
+					Active = false;
+				}
+			}
+			~DrawScope() {
+				Finish();
+			}
+		} drawing(PluginWidgetDrawDepth);
 		constexpr size_t MAXIMUM_PLUGIN_GROUP_IMAGE_CACHE_BYTES = 64u * 1024u * 1024u;
 		const uint64_t resourceRevision = Renderer.ResourceRevision();
 		size_t groupImageCacheBytes = 0;
@@ -1804,6 +2151,7 @@ namespace studio {
 
 			const size_t widgetCount = plugin.Widgets.size();
 			for (size_t widgetIndex = 0; widgetIndex < widgetCount; widgetIndex++) {
+				if (widgetIndex >= plugin.Widgets.size()) break;
 				PluginWidget &widget = plugin.Widgets[widgetIndex];
 				LoadedPlugin *script = ScriptOwner(plugin);
 				if (script != nullptr && Universe != nullptr && script->World.IsValid()) {
@@ -1823,9 +2171,6 @@ namespace studio {
 					break;
 				case BuiltinStudioPanel::ComponentInspector:
 					builtinOpen = &ShowComponents;
-					break;
-				case BuiltinStudioPanel::ScriptEditor:
-					builtinOpen = &ShowScripts;
 					break;
 				case BuiltinStudioPanel::DatasetEditor:
 					builtinOpen = &ShowDatasets;
@@ -1913,9 +2258,6 @@ namespace studio {
 					case BuiltinStudioPanel::ComponentInspector:
 						Skinned(widget.Title.c_str(), [&] { DrawComponents(); });
 						break;
-					case BuiltinStudioPanel::ScriptEditor:
-						Skinned(widget.Title.c_str(), [&] { DrawScripts(); });
-						break;
 					case BuiltinStudioPanel::DatasetEditor:
 						Skinned(widget.Title.c_str(), [&] { DrawDatasets(); });
 						break;
@@ -1925,21 +2267,57 @@ namespace studio {
 					case BuiltinStudioPanel::None:
 						break;
 					}
-					widget.Open = *builtinOpen;
-					widget.SynchronizedOpen = widget.Open;
+					if (widgetIndex < plugin.Widgets.size()) {
+						PluginWidget &current = plugin.Widgets[widgetIndex];
+						current.Open = *builtinOpen;
+						current.SynchronizedOpen = current.Open;
+					}
 					continue;
 				}
 
 				const engine::ui::ScopedColours skin(widget.Colours);
-				if (ImGui::Begin(label.c_str(), &widget.Open)) {
+				bool open = widget.Open;
+				const bool visible = ImGui::Begin(label.c_str(), &open);
+				if (!open && widget.Open && widget.OnClose.Valid() && script != nullptr &&
+					Universe != nullptr && script->World.IsValid()) {
+					// `BindToClose`: the plugin decides. It closes the window
+					// by setting `Enabled` false, which the layer sync reads.
+					const engine::script::HostCallback onClose = widget.OnClose;
+					Universe->Enter(script->World, [&](Store &) { InvokePlugin(*script, onClose, false); });
+					open = true;
+				}
+				if (widgetIndex < plugin.Widgets.size()) plugin.Widgets[widgetIndex].Open = open;
+				if (visible) {
 					if (widget.NativeRender) {
-						widget.NativeRender();
+						const auto render = widget.NativeRender;
+						render();
 					} else if (script != nullptr && Universe != nullptr && script->World.IsValid()) {
+						const engine::script::HostCallback render = widget.Render;
 						Universe->Enter(script->World, [&](Store &store) {
-							InvokePlugin(*script, widget.Render, true);
+							InvokePlugin(*script, render, true);
+							// A render callback can append widgets and invalidate the prior reference.
+							if (widgetIndex >= plugin.Widgets.size()) return;
+							// A hosted node editor fills the panel; a handler may add widgets.
+							if (const auto editor = plugin.Widgets[widgetIndex].ImageGraph) {
+								ImGui::PushID("##plugin-image-graph");
+								std::string changed;
+								if (DrawPluginImageGraph(*editor, changed)) {
+									const engine::script::HostValue document =
+										engine::script::HostValue::Of(std::string_view(changed));
+									FirePluginEvent(
+										*script,
+										plugin.Widgets[widgetIndex].Gui,
+										"ImageGraphChanged",
+										engine::script::HostArguments(&document, 1)
+									);
+								}
+								ImGui::PopID();
+								if (widgetIndex >= plugin.Widgets.size()) return;
+							}
+							PluginWidget &current = plugin.Widgets[widgetIndex];
 
-							if (!store.Alive(widget.Gui)) {
-								widget.GuiRouter.Forget();
+							if (!store.Alive(current.Gui)) {
+								current.GuiRouter.Forget();
 								return;
 							}
 
@@ -1956,34 +2334,35 @@ namespace studio {
 							engine::gui::CompileRequest request;
 							request.Display.Width = canvas.x;
 							request.Display.Height = canvas.y;
-							request.Hovered = widget.GuiRouter.Hovered();
-							request.Pressed = widget.GuiRouter.Pressed();
+							request.Hovered = current.GuiRouter.Hovered();
+							request.Pressed = current.GuiRouter.Pressed();
+							request.Wire = current.GuiRouter.NodeWire();
 							request.Seconds = engine::core::Clock::Seconds();
 							request.Fonts = &engine::ui::GuiFontPackage();
-							widget.GuiList.RebuildCollector(store, widget.Gui, request);
+							current.GuiList.RebuildCollector(store, current.Gui, request);
 
 							const size_t renderedViewports = ViewportImages.Render(
-								Renderer, store, widget.GuiList.Commands(), viewportImageSlot
+								Renderer, store, current.GuiList.Commands(), viewportImageSlot
 							);
 							viewportImageSlot += renderedViewports;
 							const bool groupSampling = std::any_of(
-								widget.GuiList.Commands().Operations.begin(),
-								widget.GuiList.Commands().Operations.end(),
+								current.GuiList.Commands().Operations.begin(),
+								current.GuiList.Commands().Operations.end(),
 								[](const engine::gui::DrawOperation &operation) {
 									return operation.Kind == engine::gui::DrawOperationKind::BeginGroup;
 								}
 							);
 
 							if (!groupSampling) {
-								groupImageCacheBytes -= widget.GroupImages.Clear();
+								groupImageCacheBytes -= current.GroupImages.Clear();
 							}
 
 							engine::ui::ImageSource images;
 							images.Fonts = request.Fonts;
-							images.CompiledSignature = widget.GuiList.Signature();
+							images.CompiledSignature = current.GuiList.Signature();
 							images.Revision = resourceRevision;
 							for (const engine::gui::DrawCommand &command :
-								 widget.GuiList.Commands().Commands) {
+								 current.GuiList.Commands().Commands) {
 								if (command.Kind != engine::gui::DrawKind::Image) continue;
 								const engine::render::FlipbookCell cell =
 									Renderer.TextureCell(command.Image, AnimationSeconds);
@@ -1993,7 +2372,7 @@ namespace studio {
 								images.Revision ^= static_cast<uint64_t>(std::hash<float>{}(cell.Scale))
 												   << 2u;
 							}
-							PluginGroupImageCache &groupImages = widget.GroupImages;
+							PluginGroupImageCache &groupImages = current.GroupImages;
 							images.Resolve = [this,
 											  groupSampling,
 											  resourceRevision,
@@ -2084,7 +2463,7 @@ namespace studio {
 								return resolved;
 							};
 							(void)engine::ui::PaintGui(
-								widget.GuiList.Commands(),
+								current.GuiList.Commands(),
 								ImGui::GetWindowDrawList(),
 								engine::ui::PaintTarget{origin, 1.0f},
 								images
@@ -2096,30 +2475,26 @@ namespace studio {
 								engine::core::Vector2{io.MousePos.x - origin.x, io.MousePos.y - origin.y};
 							pointer.Down = ImGui::IsMouseDown(ImGuiMouseButton_Left);
 							pointer.Inside = hovered;
-							pointer.Collector = widget.Gui;
+							pointer.Collector = current.Gui;
 							pointer.Wheel = hovered ? io.MouseWheel : 0.0f;
 							const std::span<const engine::gui::GuiEvent> routed =
-								widget.GuiRouter.Update(store, widget.GuiList.Commands(), pointer);
+								current.GuiRouter.Update(store, current.GuiList.Commands(), pointer);
 							std::vector<engine::gui::GuiEvent> events(routed.begin(), routed.end());
 
+							const Entity focused = engine::gui::FocusedTextBox(store);
+							const bool textBoxVisible = focused != engine::ecs::NULL_ENTITY &&
+														std::any_of(
+															current.GuiList.Commands().Commands.begin(),
+															current.GuiList.Commands().Commands.end(),
+															[&](const engine::gui::DrawCommand &command) {
+																return command.Source == focused;
+															}
+														);
 							if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-								!io.WantTextInput) {
+								!io.WantTextInput && textBoxVisible) {
+								GuiTextInputFrame = ImGui::GetFrameCount();
 								engine::gui::Typing typing;
-								std::string entered;
-								for (const int character : io.InputQueueCharacters) {
-									if (character > 0 && character < 0x80) {
-										entered.push_back(static_cast<char>(character));
-									} else if (character < 0x800) {
-										entered.push_back(static_cast<char>(0xC0 | (character >> 6)));
-										entered.push_back(static_cast<char>(0x80 | (character & 0x3F)));
-									} else if (character < 0x10000) {
-										entered.push_back(static_cast<char>(0xE0 | (character >> 12)));
-										entered.push_back(
-											static_cast<char>(0x80 | ((character >> 6) & 0x3F))
-										);
-										entered.push_back(static_cast<char>(0x80 | (character & 0x3F)));
-									}
-								}
+								const std::string entered = GuiInputText(io);
 								typing.Text = entered;
 								typing.Backspace = ImGui::IsKeyPressed(ImGuiKey_Backspace, true);
 								typing.Submit = ImGui::IsKeyPressed(ImGuiKey_Enter, false);
@@ -2146,14 +2521,21 @@ namespace studio {
 					}
 				}
 				ImGui::End();
-				if (script != nullptr && Universe != nullptr && script->World.IsValid()) {
+				if (script != nullptr && Universe != nullptr && script->World.IsValid() &&
+					widgetIndex < plugin.Widgets.size()) {
 					Universe->Enter(script->World, [&](Store &store) {
-						if (engine::gui::Layer *layer = store.GetMutable<engine::gui::Layer>(widget.Gui)) {
-							layer->Enabled = widget.Open;
+						const PluginWidget &current = plugin.Widgets[widgetIndex];
+						if (engine::gui::Layer *layer = store.GetMutable<engine::gui::Layer>(current.Gui)) {
+							layer->Enabled = current.Open;
 						}
 					});
 				}
 			}
+		}
+		drawing.Finish();
+		if (PluginWidgetDrawDepth == 0 && PluginUseDepth == 0 && PluginReloadPending &&
+			(Universe == nullptr || !Universe->IsEntering())) {
+			LoadPlugins(PluginReloadPreservesPlaytest);
 		}
 	}
 
@@ -2253,7 +2635,9 @@ namespace studio {
 	}
 
 	void Editor::DrawPluginToolbar() {
+		PluginUseScope usingPlugins(this);
 		if (ToolbarLayoutDirty) {
+			ENGINE_PROFILE_CAT("toolbar compose layout", engine::core::ProfileCategory::Render);
 			ToolbarLayout = ComposeToolbar(Plugins, ToolbarPrefs);
 			ToolbarLayoutDirty = false;
 		}
@@ -2341,83 +2725,117 @@ namespace studio {
 			}
 			PluginButton &button = toolbar.Buttons[location.Item];
 			const PluginControlKind kind = button.Kind;
-			// A callback may unload its plugin. Keep the post-callback UI state
-			// outside that plugin's toolbar storage before it can be invalidated.
-			const std::string tooltip = button.Tooltip;
+			std::function<void()> callback;
 
 			ImGui::PushID(location.Key.c_str());
 			if (kind == PluginControlKind::Builtin) {
-				DrawBuiltinStudioTool(button.Builtin);
-			} else {
-				if (kind == PluginControlKind::Button) {
-					const bool pressed =
-						button.Active
-							? ImGui::Selectable(
-								  location.ControlLabel.c_str(), true, 0, ImVec2(location.Width, 0.0f)
-							  )
-							: ImGui::Button(location.ControlLabel.c_str(), ImVec2(location.Width, 0.0f));
-					if (pressed) {
-						if (button.NativeOnClick) {
-							button.NativeOnClick({});
-						} else if (LoadedPlugin *script = ScriptOwner(plugin); script != nullptr) {
-							InvokePlugin(*script, button.OnClick, false);
-						}
-					}
-				} else if (kind == PluginControlKind::Toggle) {
-					const bool before = button.Active;
-					ImGui::Checkbox(location.ControlLabel.c_str(), &button.Active);
-					if (before != button.Active) {
-						const engine::script::HostValue value = engine::script::HostValue::Of(button.Active);
-						const engine::script::HostArguments arguments(&value, 1);
-						if (button.NativeOnChanged) {
-							button.NativeOnChanged(arguments);
-						} else if (LoadedPlugin *script = ScriptOwner(plugin); script != nullptr) {
-							InvokePlugin(*script, button.OnChanged, false, arguments);
-						}
-					}
-				} else if (kind == PluginControlKind::Dropdown) {
-					ImGui::SetNextItemWidth(location.Width);
-					const char *preview = button.Selected < button.Options.size()
-											  ? button.Options[button.Selected].c_str()
-											  : "(none)";
-					if (ImGui::BeginCombo(location.ControlLabel.c_str(), preview)) {
-						for (size_t option = 0; option < button.Options.size(); option++) {
-							if (!ImGui::Selectable(
-									button.Options[option].c_str(), option == button.Selected
-								)) {
-								continue;
-							}
-							button.Selected = option;
-							const engine::script::HostValue arguments[] = {
-								engine::script::HostValue::Of(static_cast<double>(option + 1)),
-								engine::script::HostValue::Of(std::string_view(button.Options[option])),
-							};
-							const engine::script::HostArguments values(arguments, 2);
-							if (button.NativeOnChanged) {
-								button.NativeOnChanged(values);
-							} else if (LoadedPlugin *script = ScriptOwner(plugin); script != nullptr) {
-								InvokePlugin(*script, button.OnChanged, false, values);
-							}
-							break;
-						}
-						ImGui::EndCombo();
-					}
-				} else if (kind == PluginControlKind::Label) {
-					ImGui::TextUnformatted(button.Name.c_str());
+				const BuiltinStudioTool builtin = button.Builtin;
+				DrawBuiltinStudioTool(builtin);
+				if (!location.Tooltip.empty() && ImGui::IsItemHovered()) {
+					ImGui::SetTooltip("%s", location.Tooltip.c_str());
 				}
+				ImGui::PopID();
+				return;
 			}
 
-			const bool hovered = ImGui::IsItemHovered();
-			const float renderedWidth = ImGui::GetItemRectSize().x;
-			if (!tooltip.empty() && hovered) {
-				ImGui::SetTooltip("%s", tooltip.c_str());
+			if (kind == PluginControlKind::Button) {
+				ImGui::BeginDisabled(!button.Enabled);
+				const bool pressed =
+					button.Active
+						? ImGui::Selectable(
+							  location.ControlLabel.c_str(), true, 0, ImVec2(location.Width, 0.0f)
+						  )
+						: ImGui::Button(location.ControlLabel.c_str(), ImVec2(location.Width, 0.0f));
+				ImGui::EndDisabled();
+				if (pressed) {
+					LoadedPlugin *script = ScriptOwner(plugin);
+					if (script != nullptr && button.Instance != engine::ecs::NULL_ENTITY) {
+						const Entity subject = button.Instance;
+						callback = [this, script, subject] { FirePluginEvent(*script, subject, "Click"); };
+					} else if (button.NativeOnClick) {
+						const auto native = button.NativeOnClick;
+						callback = [native] { native({}); };
+					} else if (script != nullptr) {
+						const engine::script::HostCallback scripted = button.OnClick;
+						callback = [this, script, scripted] { InvokePlugin(*script, scripted, false); };
+					}
+				}
+			} else if (kind == PluginControlKind::Toggle) {
+				const bool before = button.Active;
+				ImGui::Checkbox(location.ControlLabel.c_str(), &button.Active);
+				if (before != button.Active) {
+					const bool active = button.Active;
+					if (button.NativeOnChanged) {
+						const auto native = button.NativeOnChanged;
+						callback = [native, active] {
+							const engine::script::HostValue value = engine::script::HostValue::Of(active);
+							native(engine::script::HostArguments(&value, 1));
+						};
+					} else if (LoadedPlugin *script = ScriptOwner(plugin); script != nullptr) {
+						const engine::script::HostCallback scripted = button.OnChanged;
+						callback = [this, script, scripted, active] {
+							const engine::script::HostValue value = engine::script::HostValue::Of(active);
+							InvokePlugin(*script, scripted, false, engine::script::HostArguments(&value, 1));
+						};
+					}
+				}
+			} else if (kind == PluginControlKind::Dropdown) {
+				ImGui::SetNextItemWidth(location.Width);
+				const char *preview = button.Selected < button.Options.size()
+										  ? button.Options[button.Selected].c_str()
+										  : "(none)";
+				if (ImGui::BeginCombo(location.ControlLabel.c_str(), preview)) {
+					for (size_t option = 0; option < button.Options.size(); option++) {
+						if (!ImGui::Selectable(button.Options[option].c_str(), option == button.Selected)) {
+							continue;
+						}
+						button.Selected = option;
+						const size_t selected = option;
+						const std::string selectedName = button.Options[option];
+						if (button.NativeOnChanged) {
+							const auto native = button.NativeOnChanged;
+							callback = [native, selected, selectedName] {
+								const engine::script::HostValue arguments[] = {
+									engine::script::HostValue::Of(static_cast<double>(selected + 1)),
+									engine::script::HostValue::Of(std::string_view(selectedName)),
+								};
+								native(engine::script::HostArguments(arguments, 2));
+							};
+						} else if (LoadedPlugin *script = ScriptOwner(plugin); script != nullptr) {
+							const engine::script::HostCallback scripted = button.OnChanged;
+							callback = [this, script, scripted, selected, selectedName] {
+								const engine::script::HostValue arguments[] = {
+									engine::script::HostValue::Of(static_cast<double>(selected + 1)),
+									engine::script::HostValue::Of(std::string_view(selectedName)),
+								};
+								InvokePlugin(
+									*script, scripted, false, engine::script::HostArguments(arguments, 2)
+								);
+							};
+						}
+						break;
+					}
+					ImGui::EndCombo();
+				}
+			} else if (kind == PluginControlKind::Label) {
+				ImGui::TextUnformatted(button.Name.c_str());
+			}
+
+			if (!location.Tooltip.empty() && ImGui::IsItemHovered()) {
+				ImGui::SetTooltip("%s", location.Tooltip.c_str());
 			}
 			if ((kind == PluginControlKind::Toggle || kind == PluginControlKind::Label) &&
-				location.Width > renderedWidth) {
-				ImGui::SameLine(0.0f, 0.0f);
-				ImGui::Dummy(ImVec2(location.Width - renderedWidth, ImGui::GetFrameHeight()));
+				location.Width > 0.0f) {
+				const float renderedWidth = ImGui::GetItemRectSize().x;
+				if (location.Width > renderedWidth) {
+					ImGui::SameLine(0.0f, 0.0f);
+					ImGui::Dummy(ImVec2(location.Width - renderedWidth, ImGui::GetFrameHeight()));
+				}
 			}
 			ImGui::PopID();
+			if (callback) {
+				callback();
+			}
 		};
 
 		const auto drawRows = [&](const std::vector<ToolbarRowView> &rows, size_t begin) {
@@ -2443,6 +2861,7 @@ namespace studio {
 		};
 
 		if (!ToolbarLayout.PinnedRows.empty()) {
+			ENGINE_PROFILE_CAT("toolbar pinned controls", engine::core::ProfileCategory::Render);
 			const ToolbarRowView &first = ToolbarLayout.PinnedRows.front();
 			bool shown = false;
 			for (const ToolbarCellView &cell : first.Cells) {
@@ -2464,73 +2883,78 @@ namespace studio {
 		}
 
 		int selected = -1;
-		if (!ToolbarLayout.Tabs.empty() &&
-			ImGui::BeginTabBar("ribbon", ImGuiTabBarFlags_FittingPolicyScroll)) {
-			for (size_t index = 0; index < ToolbarLayout.Tabs.size(); index++) {
-				const ToolbarTabView &tab = ToolbarLayout.Tabs[index];
-				if (ImGui::BeginTabItem(tab.Label.c_str())) {
-					selected = static_cast<int>(index);
-					ImGui::EndTabItem();
-				}
-				if (ImGui::BeginPopupContextItem(tab.Context.c_str())) {
-					for (size_t order = 0; order < ToolbarLayout.Tabs.size(); order++) {
-						ensureTabPreference(ToolbarLayout.Tabs[order], order).Order = order;
+		{
+			ENGINE_PROFILE_CAT("toolbar tab strip", engine::core::ProfileCategory::Render);
+			if (!ToolbarLayout.Tabs.empty() &&
+				ImGui::BeginTabBar("ribbon", ImGuiTabBarFlags_FittingPolicyScroll)) {
+				for (size_t index = 0; index < ToolbarLayout.Tabs.size(); index++) {
+					const ToolbarTabView &tab = ToolbarLayout.Tabs[index];
+					if (ImGui::BeginTabItem(tab.Label.c_str())) {
+						selected = static_cast<int>(index);
+						ImGui::EndTabItem();
 					}
-					ToolbarTabPreference &preference = ensureTabPreference(tab, index);
-					if (ToolbarRenamingTab != tab.Id) {
-						ToolbarRenamingTab = tab.Id;
-						std::snprintf(
-							ToolbarRenameDraft, sizeof(ToolbarRenameDraft), "%s", preference.Name.c_str()
-						);
-					}
-					ImGui::SetNextItemWidth(engine::ui::Scaled(180.0f));
-					ImGui::InputText("##rename-toolbar-tab", ToolbarRenameDraft, sizeof(ToolbarRenameDraft));
-					if (ImGui::MenuItem("Apply Rename", nullptr, false, ToolbarRenameDraft[0] != '\0')) {
-						preference.Name = ToolbarRenameDraft;
-						savePreferences();
-					}
-
-					if (ImGui::MenuItem("Move Left", nullptr, false, index > 0)) {
-						ToolbarTabPreference &left =
-							ensureTabPreference(ToolbarLayout.Tabs[index - 1], index - 1);
-						std::swap(preference.Order, left.Order);
-						savePreferences();
-					}
-					if (ImGui::MenuItem(
-							"Move Right", nullptr, false, index + 1 < ToolbarLayout.Tabs.size()
-						)) {
-						ToolbarTabPreference &right =
-							ensureTabPreference(ToolbarLayout.Tabs[index + 1], index + 1);
-						std::swap(preference.Order, right.Order);
-						savePreferences();
-					}
-					ImGui::Separator();
-					const char *removeLabel = preference.UserCreated ? "Delete Tab" : "Hide Tab";
-					if (ImGui::MenuItem(removeLabel)) {
-						for (ToolbarItemPreference &item : ToolbarPrefs.Items) {
-							if (item.Tab == tab.Id) {
-								item.Tab.clear();
-							}
+					if (ImGui::BeginPopupContextItem(tab.Context.c_str())) {
+						for (size_t order = 0; order < ToolbarLayout.Tabs.size(); order++) {
+							ensureTabPreference(ToolbarLayout.Tabs[order], order).Order = order;
 						}
-						if (preference.UserCreated) {
-							ToolbarPrefs.Tabs.erase(
-								std::find_if(
-									ToolbarPrefs.Tabs.begin(),
-									ToolbarPrefs.Tabs.end(),
-									[&](const ToolbarTabPreference &candidate) {
-										return candidate.Id == tab.Id;
-									}
-								)
+						ToolbarTabPreference &preference = ensureTabPreference(tab, index);
+						if (ToolbarRenamingTab != tab.Id) {
+							ToolbarRenamingTab = tab.Id;
+							std::snprintf(
+								ToolbarRenameDraft, sizeof(ToolbarRenameDraft), "%s", preference.Name.c_str()
 							);
-						} else {
-							preference.Visible = false;
 						}
-						savePreferences();
+						ImGui::SetNextItemWidth(engine::ui::Scaled(180.0f));
+						ImGui::InputText(
+							"##rename-toolbar-tab", ToolbarRenameDraft, sizeof(ToolbarRenameDraft)
+						);
+						if (ImGui::MenuItem("Apply Rename", nullptr, false, ToolbarRenameDraft[0] != '\0')) {
+							preference.Name = ToolbarRenameDraft;
+							savePreferences();
+						}
+
+						if (ImGui::MenuItem("Move Left", nullptr, false, index > 0)) {
+							ToolbarTabPreference &left =
+								ensureTabPreference(ToolbarLayout.Tabs[index - 1], index - 1);
+							std::swap(preference.Order, left.Order);
+							savePreferences();
+						}
+						if (ImGui::MenuItem(
+								"Move Right", nullptr, false, index + 1 < ToolbarLayout.Tabs.size()
+							)) {
+							ToolbarTabPreference &right =
+								ensureTabPreference(ToolbarLayout.Tabs[index + 1], index + 1);
+							std::swap(preference.Order, right.Order);
+							savePreferences();
+						}
+						ImGui::Separator();
+						const char *removeLabel = preference.UserCreated ? "Delete Tab" : "Hide Tab";
+						if (ImGui::MenuItem(removeLabel)) {
+							for (ToolbarItemPreference &item : ToolbarPrefs.Items) {
+								if (item.Tab == tab.Id) {
+									item.Tab.clear();
+								}
+							}
+							if (preference.UserCreated) {
+								ToolbarPrefs.Tabs.erase(
+									std::find_if(
+										ToolbarPrefs.Tabs.begin(),
+										ToolbarPrefs.Tabs.end(),
+										[&](const ToolbarTabPreference &candidate) {
+											return candidate.Id == tab.Id;
+										}
+									)
+								);
+							} else {
+								preference.Visible = false;
+							}
+							savePreferences();
+						}
+						ImGui::EndPopup();
 					}
-					ImGui::EndPopup();
 				}
+				ImGui::EndTabBar();
 			}
-			ImGui::EndTabBar();
 		}
 		if (ImGui::BeginPopupContextWindow(
 				"toolbar-strip-context", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems
@@ -2541,17 +2965,24 @@ namespace studio {
 			ImGui::EndPopup();
 		}
 
-		ImGui::BeginChild("toolbar-rows", ImVec2(0.0f, 0.0f), false, ImGuiWindowFlags_HorizontalScrollbar);
-		if (ToolbarLayout.PinnedRows.size() > 1) {
-			drawRows(ToolbarLayout.PinnedRows, 1);
+		{
+			ENGINE_PROFILE_CAT("toolbar selected controls", engine::core::ProfileCategory::Render);
+			const bool visible = ImGui::BeginChild(
+				"toolbar-rows", ImVec2(0.0f, 0.0f), false, ImGuiWindowFlags_HorizontalScrollbar
+			);
+			if (visible) {
+				if (ToolbarLayout.PinnedRows.size() > 1) {
+					drawRows(ToolbarLayout.PinnedRows, 1);
+				}
+				if (selected < 0 && !ToolbarLayout.Tabs.empty()) {
+					selected = 0;
+				}
+				if (selected >= 0) {
+					drawRows(ToolbarLayout.Tabs[static_cast<size_t>(selected)].Rows, 0);
+				}
+			}
+			ImGui::EndChild();
 		}
-		if (selected < 0 && !ToolbarLayout.Tabs.empty()) {
-			selected = 0;
-		}
-		if (selected >= 0) {
-			drawRows(ToolbarLayout.Tabs[static_cast<size_t>(selected)].Rows, 0);
-		}
-		ImGui::EndChild();
 	}
 
 	void Editor::DrawPluginTools() {
@@ -2573,10 +3004,14 @@ namespace studio {
 				ImGui::SameLine();
 			}
 			if (ImGui::Button("Manage", ImVec2(84.0f, 0.0f))) {
-				ShowPlugins = true;
+				ImGui::OpenPopup("plugin-manage");
 			}
 			if (ImGui::IsItemHovered()) {
 				ImGui::SetTooltip("%s", PluginRoot().string().c_str());
+			}
+			if (ImGui::BeginPopup("plugin-manage")) {
+				DrawPluginMenu();
+				ImGui::EndPopup();
 			}
 		}
 
@@ -2608,6 +3043,62 @@ namespace studio {
 				})
 			);
 			ImGui::TextDisabled("%zu of %zu running", running, Plugins.size());
+		}
+	}
+
+	void Editor::DrawPluginMenu() {
+		// One row per installed plugin. Switching one off reloads, which
+		// unloads it whole: its toolbars, widgets, actions and every script
+		// under its `Plugin` instance go with its runtime.
+		std::string toggled;
+		bool enable = false;
+		for (const PluginPresentation *plugin : Plugins) {
+			const std::string label = plugin->Manifest.Name + "###plugin-toggle." + PluginIdentity(*plugin);
+			if (ImGui::MenuItem(label.c_str(), nullptr, plugin->Manifest.Enabled)) {
+				toggled = PluginIdentity(*plugin);
+				enable = !plugin->Manifest.Enabled;
+			}
+			if (!plugin->Error.empty() && ImGui::IsItemHovered())
+				ImGui::SetTooltip("%s", plugin->Error.c_str());
+		}
+		if (Plugins.empty()) ImGui::TextDisabled("nothing installed");
+
+		// `plugin:CreatePluginAction` rows, which fire `Triggered`.
+		LoadedPlugin *triggeredPlugin = nullptr;
+		Entity triggered;
+		bool separated = false;
+		for (LoadedPlugin &plugin : ScriptPlugins) {
+			if (!plugin.Running) continue;
+			for (const PluginActionRecord &action : plugin.Actions) {
+				if (!action.Listed) continue;
+				if (!separated) {
+					ImGui::Separator();
+					separated = true;
+				}
+				const std::string label = (action.Text.empty() ? action.Id : action.Text) +
+										  "###plugin-action." + PluginIdentity(plugin) + "." + action.Id;
+				if (ImGui::MenuItem(label.c_str())) {
+					triggeredPlugin = &plugin;
+					triggered = action.Instance;
+				}
+				if (!action.StatusTip.empty() && ImGui::IsItemHovered()) {
+					ImGui::SetTooltip("%s", action.StatusTip.c_str());
+				}
+			}
+		}
+
+		ImGui::Separator();
+		if (ImGui::MenuItem("Manager...")) ShowPlugins = true;
+		if (ImGui::MenuItem("Reload")) LoadPlugins();
+
+		if (triggeredPlugin != nullptr) FirePluginEvent(*triggeredPlugin, triggered, "Triggered");
+		if (!toggled.empty()) {
+			PluginEnabled[toggled] = enable;
+			std::string error;
+			if (!SavePluginState(ConfigPath("plugins.json"), PluginEnabled, error)) {
+				Say(error, engine::core::LogLevel::Warning);
+			}
+			LoadPlugins();
 		}
 	}
 
@@ -2941,11 +3432,16 @@ namespace studio {
 
 		bool reloadAfterTable = false;
 		bool saveState = false;
-		if (ImGui::BeginTable("plugins", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY)) {
+		const bool compact = ImGui::GetContentRegionAvail().x < engine::ui::Scaled(440.0f);
+		if (ImGui::BeginTable("plugins", compact ? 3 : 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY)) {
 			ImGui::TableSetupColumn("On", ImGuiTableColumnFlags_WidthFixed, 36.0f);
-			ImGui::TableSetupColumn("Plugin", ImGuiTableColumnFlags_WidthFixed, 150.0f);
+			ImGui::TableSetupColumn(
+				"Plugin",
+				compact ? ImGuiTableColumnFlags_WidthStretch : ImGuiTableColumnFlags_WidthFixed,
+				150.0f
+			);
 			ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthFixed, 90.0f);
-			ImGui::TableSetupColumn("What it is doing", ImGuiTableColumnFlags_WidthStretch);
+			if (!compact) ImGui::TableSetupColumn("What it is doing", ImGuiTableColumnFlags_WidthStretch);
 			ImGui::TableSetupScrollFreeze(0, 1);
 			ImGui::TableHeadersRow();
 
@@ -2991,6 +3487,22 @@ namespace studio {
 					targets += Describe(target);
 				}
 				ImGui::TextDisabled("%s | %s", plugin.Native ? "C++" : "script", targets.c_str());
+				const auto details = [&] {
+					for (PluginWidget &widget : plugin.Widgets) {
+						const std::string id =
+							widget.Title + "###toggle." + plugin.Manifest.Name + "." + widget.Title;
+						ImGui::Checkbox(id.c_str(), &widget.Open);
+						if (!compact) ImGui::SameLine();
+					}
+					if (!plugin.Error.empty()) {
+						ImGui::TextWrapped("%s", plugin.Error.c_str());
+					} else if (!plugin.Manifest.Description.empty()) {
+						ImGui::TextWrapped("%s", plugin.Manifest.Description.c_str());
+					} else {
+						ImGui::TextDisabled("-");
+					}
+				};
+				if (compact) details();
 
 				ImGui::TableNextColumn();
 				if (plugin.Running) {
@@ -3002,26 +3514,9 @@ namespace studio {
 					ImGui::TextDisabled("stopped");
 				}
 
-				ImGui::TableNextColumn();
-
-				// A panel somebody closed is reopened from here, which is the
-				// one thing they cannot do from the plugin's own surface.
-				for (PluginWidget &widget : plugin.Widgets) {
-					const std::string id =
-						widget.Title + "###toggle." + plugin.Manifest.Name + "." + widget.Title;
-					ImGui::Checkbox(id.c_str(), &widget.Open);
-					ImGui::SameLine();
-				}
-
-				// **The error where the description would be**, because a
-				// plugin that is not running is one somebody is trying to fix
-				// and the description is not what they need.
-				if (!plugin.Error.empty()) {
-					ImGui::TextWrapped("%s", plugin.Error.c_str());
-				} else if (!plugin.Manifest.Description.empty()) {
-					ImGui::TextWrapped("%s", plugin.Manifest.Description.c_str());
-				} else {
-					ImGui::TextDisabled("-");
+				if (!compact) {
+					ImGui::TableNextColumn();
+					details();
 				}
 			}
 			ImGui::EndTable();
@@ -3105,11 +3600,9 @@ namespace studio {
 		};
 
 		watcher.Committed = [this](uint64_t waypoint, std::span<const Command> group) {
-			// **One waypoint, whole, in the order it was made.** Team create's
-			// end of it: a peer that applied half of a group would show a state
-			// the author never saw. Does nothing when no session is open, which
-			// is what keeps an editor that never opens the panel from paying
-			// for any of this.
+			// Publish each completed action batch in order. A continuing drag may
+			// publish another batch for the same undo waypoint on a later frame.
+			// Nothing is sent while no team session is open.
 			if (Team != nullptr) {
 				Team->PublishEdits(waypoint, group, engine::core::Clock::Seconds());
 			}

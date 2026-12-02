@@ -218,6 +218,16 @@ namespace engine::ecs {
 	//         would make `instance` its own ancestor.
 	bool SetParent(StoreState &state, Entity instance, Entity parent);
 
+	// As SetParent, with an allocation-ready callback before changing links.
+	ReparentResult SetParentPrepared(
+		StoreState &state,
+		Entity instance,
+		Entity parent,
+		void (*prepare)(void *, Entity, Entity),
+		void *context,
+		bool authored
+	);
+
 	// Takes an instance out of the tree without destroying anything.
 	//
 	// **What `Store::Destroy` owes the tree.** Freeing a row does not touch the
@@ -247,6 +257,17 @@ namespace engine::ecs {
 	// @param instance The root of the subtree to destroy.
 	void DestroyInstance(StoreState &state, Entity instance);
 
+	// Validates after removal notifications and before the subtree is destroyed.
+	bool DestroyInstancePrepared(
+		StoreState &state,
+		Entity instance,
+		bool (*prepare)(void *),
+		void *context,
+		bool followReparents,
+		bool (*nestedPrepare)(void *, Entity, bool),
+		void (*nestedFinish)(void *, Entity, bool, bool) noexcept
+	);
+
 	// One row of a clone, and what it became.
 	struct ClonedPair {
 		Entity Source;
@@ -268,7 +289,7 @@ namespace engine::ecs {
 	// @param source The instance to copy.
 	// @param made   Appended to as `{source, copy}` for every row copied.
 	// @return The copy, parented nowhere, or NULL_ENTITY when the source is not
-	//         an instance or is not archivable.
+	//         an archivable instance or allocation fails. Failed copies are removed.
 	Entity CloneInstance(
 		StoreState &state,
 		Entity source,

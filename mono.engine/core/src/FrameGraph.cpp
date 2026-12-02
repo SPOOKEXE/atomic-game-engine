@@ -8,10 +8,13 @@
 #include <cstdio>
 #include <deque>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 
 namespace engine::core {
@@ -128,9 +131,16 @@ namespace engine::core {
 			// forgets, which is right for a component name and wrong for text a
 			// script chose. This table is bounded and says when it fills.
 			std::vector<std::string> HistoryNames;
-			// std::less<> so a string_view looks up without building a string.
-			// This runs per span per frame and has no reason to allocate.
-			std::map<std::string, uint32_t, std::less<>> HistoryNameIds;
+			// Hashed with a transparent hash, so a string_view looks up without
+			// building a string. This runs per span per frame: one hash and one
+			// compare, where an ordered map paid a string compare per tree level.
+			struct NameHash {
+				using is_transparent = void;
+				size_t operator()(std::string_view text) const {
+					return std::hash<std::string_view>{}(text);
+				}
+			};
+			std::unordered_map<std::string, uint32_t, NameHash, std::equal_to<>> HistoryNameIds;
 
 			// This frame's worst reading per span, indexed by name id, plus
 			// which ids the frame touched - so it clears in the size of the
@@ -177,8 +187,12 @@ namespace engine::core {
 			size_t FoldedFrameCount = 0;
 		};
 
+		// Scope callbacks must not construct the graph's name pools on an audio thread.
+		constinit std::atomic<State *> publishedState{nullptr};
+
 		State &Get() {
 			static State state;
+			publishedState.store(&state, std::memory_order_release);
 			return state;
 		}
 
@@ -470,6 +484,42 @@ namespace engine::core {
 		return "?";
 	}
 
+	ProfileDomain DomainOf(ProfileCategory category) {
+		switch (category) {
+		case ProfileCategory::ECS:
+		case ProfileCategory::Physics:
+		case ProfileCategory::Simulation:
+		case ProfileCategory::Script:
+		case ProfileCategory::Network:
+			return ProfileDomain::Simulation;
+		case ProfileCategory::Render:
+		case ProfileCategory::Gpu:
+			return ProfileDomain::Render;
+		case ProfileCategory::Engine:
+		case ProfileCategory::Assets:
+		case ProfileCategory::Idle:
+		case ProfileCategory::Count:
+			break;
+		}
+		return ProfileDomain::Other;
+	}
+
+	std::string_view GetProfileDomainName(ProfileDomain domain) {
+		switch (domain) {
+		case ProfileDomain::All:
+			return "all";
+		case ProfileDomain::Simulation:
+			return "simulation";
+		case ProfileDomain::Render:
+			return "render";
+		case ProfileDomain::Other:
+			return "other";
+		case ProfileDomain::Count:
+			break;
+		}
+		return "?";
+	}
+
 	void FrameGraph::SetEnabled(bool enabled) {
 		auto &state = Get();
 		if (state.Enabled == enabled) {
@@ -525,6 +575,14 @@ namespace engine::core {
 
 	bool FrameGraph::IsEnabled() {
 		return Get().Enabled;
+	}
+
+	bool FrameGraph::RecordsOnThisThread() {
+		const State *existing = publishedState.load(std::memory_order_acquire);
+		// The owner check comes first: only the owner thread may read `Recording`.
+		return existing != nullptr &&
+			   std::this_thread::get_id() == existing->Owner.load(std::memory_order_relaxed) &&
+			   existing->Recording;
 	}
 
 	void FrameGraph::BeginFrame() {
@@ -810,13 +868,18 @@ namespace engine::core {
 		state.Open.clear();
 		state.Depth = 0;
 
-		// Reported spans are reconstructed after their worker has joined. Their
-		// wall-clock start is therefore the tiny call that builds the report, not
-		// where the work belongs in its parent. Place reported children after the
-		// preceding direct child so scheduler phases and systems remain adjacent.
+		// Reported worker spans are reconstructed after their join, so place them
+		// after the preceding direct child in the logical CPU tree. Device samples
+		// have duration but no CPU start; keep them on their own time axis and do
+		// not let them move later CPU reports.
 		state.ReportedChildEnds.assign(state.Building.size(), 0.0f);
 		for (size_t index = 0; index < state.Building.size(); index++) {
 			FrameSpan &span = state.Building[index];
+			if (span.Reported && span.Category == ProfileCategory::Gpu) {
+				span.StartMilliseconds = 0.0f;
+				state.ReportedChildEnds[index] = 0.0f;
+				continue;
+			}
 			if (span.Parent < index) {
 				FrameSpan &parent = state.Building[span.Parent];
 				float &childEnd = state.ReportedChildEnds[span.Parent];
@@ -933,7 +996,7 @@ namespace engine::core {
 		state.PublishedOwnerDropped = state.OwnerDroppedThisFrame;
 		state.PublishedDropped = state.PublishedOwnerDropped + state.PublishedOffThreadDropped;
 
-		// **Reported rather than left silent**, which is what `docs/ARCH_REVIEW.md`
+		// **Reported rather than left silent**, which is what `docs/retired/ARCH_REVIEW.md`
 		// §A1 made this counter atomic for and what §G2 asks of it. This
 		// collector records one thread by design, so every scope opened inside
 		// an `EachParallel` body is dropped - and until v0.19 the only thing
@@ -1236,7 +1299,11 @@ namespace engine::core {
 	// Shared by both scope kinds. Returns the index of the span it opened, or a
 	// sentinel; the depth moves either way, so the matching Pop stays balanced.
 	size_t FrameGraph::Push(std::string_view name, ProfileCategory category, ProfileOwner owner) {
-		auto &state = Get();
+		State *existing = publishedState.load(std::memory_order_acquire);
+		if (existing == nullptr) {
+			return NOT_RECORDING;
+		}
+		auto &state = *existing;
 		if (!state.Recording) {
 			return NOT_RECORDING;
 		}
@@ -1296,7 +1363,11 @@ namespace engine::core {
 			return;
 		}
 
-		auto &state = Get();
+		State *existing = publishedState.load(std::memory_order_acquire);
+		if (existing == nullptr) {
+			return;
+		}
+		auto &state = *existing;
 		// Before the DEPTH_ONLY return, not after. A scope past the budget still
 		// moved the depth, so its close has to move it back - otherwise every
 		// sibling after it is recorded several levels too deep.
@@ -1331,7 +1402,11 @@ namespace engine::core {
 	FrameGraph::CopiedScope::CopiedScope(
 		std::string_view fallback, std::string_view name, ProfileCategory category, ProfileOwner owner
 	) {
-		auto &state = Get();
+		State *existing = publishedState.load(std::memory_order_acquire);
+		if (existing == nullptr) {
+			return;
+		}
+		auto &state = *existing;
 		if (!state.Recording || std::this_thread::get_id() != state.Owner.load(std::memory_order_relaxed)) {
 			Index = Push(name, category, owner);
 			return;
@@ -1358,7 +1433,11 @@ namespace engine::core {
 		std::string_view name, ProfileCategory category, float milliseconds, ProfileOwner owner
 	)
 		: Milliseconds(milliseconds) {
-		auto &state = Get();
+		State *existing = publishedState.load(std::memory_order_acquire);
+		if (existing == nullptr) {
+			return;
+		}
+		auto &state = *existing;
 		if (!(milliseconds >= 0.0f)) {
 			if (state.Recording &&
 				std::this_thread::get_id() == state.Owner.load(std::memory_order_relaxed)) {
@@ -1377,7 +1456,11 @@ namespace engine::core {
 			return;
 		}
 
-		auto &state = Get();
+		State *existing = publishedState.load(std::memory_order_acquire);
+		if (existing == nullptr) {
+			return;
+		}
+		auto &state = *existing;
 		FrameSpan &span = state.Building[index];
 		span.Milliseconds = Milliseconds;
 		span.Reported = true;
@@ -1387,7 +1470,11 @@ namespace engine::core {
 	void FrameGraph::Report(
 		std::string_view name, ProfileCategory category, float milliseconds, ProfileOwner owner
 	) {
-		auto &state = Get();
+		State *existing = publishedState.load(std::memory_order_acquire);
+		if (existing == nullptr) {
+			return;
+		}
+		auto &state = *existing;
 		if (!state.Recording) {
 			return;
 		}
@@ -1446,7 +1533,11 @@ namespace engine::core {
 		float milliseconds,
 		ProfileOwner owner
 	) {
-		auto &state = Get();
+		State *existing = publishedState.load(std::memory_order_acquire);
+		if (existing == nullptr) {
+			return;
+		}
+		auto &state = *existing;
 		if (!state.Recording || std::this_thread::get_id() != state.Owner.load(std::memory_order_relaxed) ||
 			name.empty()) {
 			Report(fallback, category, milliseconds, owner);
@@ -1468,7 +1559,11 @@ namespace engine::core {
 		float milliseconds,
 		ProfileOwner owner
 	) {
-		auto &state = Get();
+		State *existing = publishedState.load(std::memory_order_acquire);
+		if (existing == nullptr) {
+			return;
+		}
+		auto &state = *existing;
 		if (!state.Recording || std::this_thread::get_id() != state.Owner.load(std::memory_order_relaxed)) {
 			return;
 		}

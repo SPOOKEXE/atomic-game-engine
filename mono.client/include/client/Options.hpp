@@ -6,7 +6,7 @@
 // exists to name the defaults for the command line, and it needs exactly this
 // struct - but it used to include the whole of `client/Client.hpp` to get it,
 // which is a 1,200-line header with a 186-file include closure behind it, for a
-// struct of plain values. `docs/ARCH_REVIEW.md` E3.
+// struct of plain values. `docs/retired/ARCH_REVIEW.md` E3.
 //
 // **`render::ProfilerTab` is the only engine type in it, and it now has its own
 // header.** `--profiler-tab` names a tab and a default member initialiser needs
@@ -17,7 +17,7 @@
 //
 // @client
 
-#include <engine/render/ProfilerTab.hpp>
+#include <engine/render/diagnostics/ProfilerTab.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -144,14 +144,17 @@ namespace client {
 		// nothing to show for it afterwards.
 		bool ShowFrameGraph = false;
 
+		// Open the F9 interactive debug panel at startup.
+		bool ShowDebugPanel = false;
+
 		// Which frame-graph view the panel opens on. Naming one opens the panel,
 		// because asking to see something is not a separate request from showing
 		// it.
 		engine::render::ProfilerTab Tab = engine::render::ProfilerTab::Frame;
 
-		// Present without waiting for vblank, to measure the frame rather than
-		// the display.
-		bool Uncapped = false;
+		// Present without waiting for vblank by default. MaximumFrameRate may
+		// limit presentation independently of the fixed simulation rate.
+		bool Uncapped = true;
 
 		// How many frames the CPU may queue ahead of the GPU, 1 to 3.
 		//
@@ -182,6 +185,17 @@ namespace client {
 		// normal safety limit; a command-line measurement may request more.
 		size_t TextureBudgetBytes = 0;
 
+		// Mip streaming (`render::TextureTable::SetStreaming`): textures with
+		// chains above `TEXTURE_STREAMING_BASE_SIDE` keep their detail on the
+		// CPU and views request what they need, inside this many GPU bytes,
+		// uploading at most `TextureStreamingUploadBytes` a frame. Zero turns
+		// streaming off. The default leaves a quarter of the default 512 MiB
+		// table for everything that does not stream.
+		static constexpr size_t DEFAULT_TEXTURE_STREAMING_BYTES = 384u * 1024u * 1024u;
+		static constexpr uint32_t TEXTURE_STREAMING_BASE_SIDE = 256;
+		size_t TextureStreamingBytes = DEFAULT_TEXTURE_STREAMING_BYTES;
+		size_t TextureStreamingUploadBytes = 8u * 1024u * 1024u;
+
 		// Bounded local allowance for a staged portal destination. Integrators may
 		// lower either value for constrained devices; exhaustion keeps the mouth
 		// image-only until capacity becomes available.
@@ -195,11 +209,13 @@ namespace client {
 		// off the vblank wait lets simulation and entity work continue without
 		// the display pacing them. This number limits only how often prepared
 		// visual state may claim and present a swapchain image. The update loop
-		// never sleeps for it, and an unchanged image submits nothing.
+		// continues between presentation deadlines, and an unchanged image
+		// submits nothing.
 		//
 		// Ignored when the vblank wait is on: the display is already the
 		// limiter, and a second one fighting it produces judder rather than a
-		// lower number.
+		// lower number. Headless data-factory and inherited presentation hosts
+		// use this as their service rate, defaulting to 60 when it is zero.
 		uint32_t MaximumFrameRate = 0;
 
 		// Seconds to wait for a Tracy profiler to attach before starting.
@@ -321,6 +337,12 @@ namespace client {
 		//
 		// @since v0.13
 		double BrowseSeconds = 3.0;
+
+		// How many times to dial the same server again after a live session is
+		// lost. Each attempt starts from a fully released session, a second
+		// apart. Zero leaves the client disconnected. A refused admission is
+		// never retried.
+		int ReconnectAttempts = 5;
 
 		// Join the session with this name, rather than the first one found.
 		//
@@ -507,16 +529,16 @@ namespace client {
 			float DuplicateChance = 0.0f;
 			// Probability that a received packet is delayed behind a later packet.
 			float ReorderChance = 0.0f;
-			// Seed making packet impairment decisions repeatable.
+			// Seed used to make impairment decisions repeatable.
 			uint32_t Seed = 0;
 
-			// Whether any setting changes packet delivery.
+			// Whether any impairment setting changes packet delivery.
 			bool Active() const {
 				return RoundTripSeconds > 0.0 || JitterSeconds > 0.0 || LossChance > 0.0f ||
 					   DuplicateChance > 0.0f || ReorderChance > 0.0f;
 			}
 		};
-		// Network conditions applied at this client's receive boundary.
+		// Network conditions applied by the acceptance-run receive path.
 		NetworkImpairment Impairment;
 	};
 }

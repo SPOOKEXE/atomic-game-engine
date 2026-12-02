@@ -15,6 +15,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <string_view>
+
 TEST_SUITE_ID("engine.ecs.classes")
 
 using engine::core::Name;
@@ -127,6 +130,16 @@ TEST_CASE("a field property generates a conversion that reads and writes it", "[
 	REQUIRE(x.Set(store, part, &written));
 	REQUIRE(store.Get<Transform>(part)->X == 4.5f);
 	REQUIRE(store.Get<Transform>(part)->Y == 0.0f);
+	const auto componentId = Components::Of<Transform>();
+	const uint64_t version = store.ComponentMutationVersion(componentId);
+	store.Each<const Transform>([&](Entity current, const Transform &) {
+		const float immediate = 6.0f;
+		REQUIRE(x.Set(store, current, &immediate));
+		CHECK(store.Get<Transform>(current)->X == immediate);
+	});
+	CHECK(store.ComponentMutationVersion(componentId) > version);
+	CHECK_FALSE(store.ComponentMutationEscaped(componentId));
+	REQUIRE(x.Set(store, part, &written));
 
 	// The other field of the same component, so a conversion that ignored its
 	// member pointer and wrote the front of the struct would fail here.
@@ -147,6 +160,40 @@ TEST_CASE("a derived class inherits its base's properties", "[ecs]") {
 	REQUIRE(Classes::Describe(tree.Part).Properties.size() == 6);
 	REQUIRE(Classes::Describe(tree.PVInstance).Properties.size() == 2);
 	REQUIRE(Classes::Describe(tree.Instance).Properties.empty());
+}
+
+TEST_CASE("property presentation tags follow inheritance and class-local overrides", "[ecs]") {
+	const Tree &tree = ClassTree();
+	const ClassId overrideClass = Classes::Register("test.TagOverride", tree.BasePart, {});
+	const ClassId childClass = Classes::Register("test.TagOverrideChild", overrideClass, {});
+	Classes::Property<&ecs_test::Bounds::HalfExtent>(overrideClass, "HalfExtent");
+
+	const Name transformTag("Transform");
+	const Name geometryTag("Geometry");
+	CHECK(Classes::SetPropertiesTag(tree.BasePart, "HalfExtent", transformTag));
+
+	const auto findTag = [](ClassId owner, std::string_view name) {
+		const auto &properties = Classes::Describe(owner).Properties;
+		const auto found = std::find_if(properties.begin(), properties.end(), [name](const auto &property) {
+			return property.Spelling == name;
+		});
+		return found == properties.end() ? Name{} : found->PropertiesTag;
+	};
+
+	CHECK(findTag(tree.Part, "HalfExtent") == transformTag);
+	CHECK(findTag(overrideClass, "HalfExtent") == transformTag);
+	CHECK(findTag(childClass, "HalfExtent") == transformTag);
+	CHECK_FALSE(Classes::SetPropertiesTag(tree.Part, "HalfExtent", geometryTag));
+
+	CHECK(Classes::SetPropertiesTag(overrideClass, "HalfExtent", geometryTag));
+	CHECK(findTag(tree.BasePart, "HalfExtent") == transformTag);
+	CHECK(findTag(tree.Part, "HalfExtent") == transformTag);
+	CHECK(findTag(overrideClass, "HalfExtent") == geometryTag);
+	CHECK(findTag(childClass, "HalfExtent") == geometryTag);
+
+	CHECK(Classes::SetPropertiesTag(overrideClass, "HalfExtent", Name{}));
+	CHECK(findTag(overrideClass, "HalfExtent") == transformTag);
+	CHECK(findTag(childClass, "HalfExtent") == transformTag);
 }
 
 TEST_CASE(
@@ -181,4 +228,58 @@ TEST_CASE("an unregistered class describes as empty rather than crashing", "[ecs
 	REQUIRE(Classes::Describe(ClassId{}).Set == nullptr);
 	REQUIRE(Classes::Describe(ClassId{0xFFFF'FFF0u}).Set == nullptr);
 	REQUIRE_FALSE(Classes::Find(Name("test.never.registered")).IsValid());
+}
+
+TEST_CASE("runtime locality belongs to an exact class and its owned tree", "[ecs]") {
+	const Tree &tree = ClassTree();
+	const ClassId viewer = Classes::Register("test.ViewerLocal", tree.Instance, {});
+	const ClassId surface = Classes::Register("test.AuthoredSurface", viewer, {});
+	Classes::SetRuntimeLocal(viewer, true);
+	CHECK(Classes::Describe(viewer).RuntimeLocal);
+	CHECK_FALSE(Classes::Describe(surface).RuntimeLocal);
+	Store store("classes.runtime-local");
+	const auto camera = store.CreateInstance(viewer, "Camera");
+	REQUIRE(store.IsPredicted(camera));
+	CHECK(store.Has<engine::ecs::ClientLocal>(camera));
+	const auto descendant = store.CreateInstance(tree.Part, "Child");
+	const auto authored = store.CreateInstance(surface, "Surface");
+	CHECK_FALSE(store.IsPredicted(authored));
+	REQUIRE(store.SetParent(descendant, camera));
+	CHECK(engine::ecs::IsClientLocalInstance(store, camera));
+	CHECK(engine::ecs::IsClientLocalInstance(store, descendant));
+	CHECK_FALSE(engine::ecs::IsClientLocalInstance(store, authored));
+	const auto local = store.CreatePredictedInstance(tree.Part, "Local");
+	store.Set(local, engine::ecs::ClientLocal{});
+	CHECK(engine::ecs::IsClientLocalInstance(store, local));
+	store.SetAdoptOnly(true);
+	const auto replicaCamera = store.CreateInstance(viewer, "Camera");
+	REQUIRE(store.Alive(replicaCamera));
+	CHECK(store.IsPredicted(replicaCamera));
+	CHECK(store.Has<engine::ecs::ClientLocal>(replicaCamera));
+	CHECK(store.CreateInstance(surface, "Surface") == engine::ecs::NULL_ENTITY);
+}
+
+namespace {
+	struct CachedDefault {
+		int Value = 0;
+	};
+}
+
+TEST_CASE("a default set after a store created the class reaches later instances", "[ecs]") {
+	// A store remembers each class's resolved defaults; setting a new one
+	// must still reach the next instance it creates.
+	const Tree &tree = ClassTree();
+	const engine::ecs::ComponentId components[] = {Components::Of<CachedDefault>()};
+	const ClassId id = Classes::Register("test.CachedDefault", tree.Instance, components);
+
+	Store store("cached-defaults");
+	const Entity first = store.CreateInstance(id);
+	REQUIRE(store.Get<CachedDefault>(first) != nullptr);
+	CHECK(store.Get<CachedDefault>(first)->Value == 0);
+
+	Classes::Default(id, CachedDefault{7});
+	const Entity second = store.CreateInstance(id);
+	REQUIRE(store.Get<CachedDefault>(second) != nullptr);
+	CHECK(store.Get<CachedDefault>(second)->Value == 7);
+	CHECK(store.Get<CachedDefault>(first)->Value == 0);
 }

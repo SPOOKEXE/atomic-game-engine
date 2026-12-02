@@ -22,6 +22,7 @@ namespace engine::ecs {
 
 	Column::Column(ComponentId type) : ComponentType(type) {
 		const TypeDescriptor &descriptor = Components::Describe(type);
+		Descriptor = &descriptor;
 		Stride = descriptor.Size;
 		Alignment = descriptor.Alignment == 0 ? 1 : descriptor.Alignment;
 		Trivial = descriptor.Trivial;
@@ -32,13 +33,14 @@ namespace engine::ecs {
 	}
 
 	Column::Column(Column &&other) noexcept
-		: ComponentType(other.ComponentType), Stride(other.Stride), Alignment(other.Alignment),
-		  Trivial(other.Trivial), Chunks(std::move(other.Chunks)), Rows(other.Rows),
-		  Capacity_(other.Capacity_) {
+		: ComponentType(other.ComponentType), Descriptor(other.Descriptor), Stride(other.Stride),
+		  Alignment(other.Alignment), Trivial(other.Trivial), Chunks(std::move(other.Chunks)),
+		  Rows(other.Rows), Capacity_(other.Capacity_) {
 		other.Chunks.clear();
 		other.Rows = 0;
 		other.Capacity_ = 0;
 		other.ComponentType = ComponentId{};
+		other.Descriptor = nullptr;
 	}
 
 	Column &Column::operator=(Column &&other) noexcept {
@@ -49,6 +51,7 @@ namespace engine::ecs {
 		Clear();
 
 		ComponentType = other.ComponentType;
+		Descriptor = other.Descriptor;
 		Stride = other.Stride;
 		Alignment = other.Alignment;
 		Trivial = other.Trivial;
@@ -60,12 +63,13 @@ namespace engine::ecs {
 		other.Rows = 0;
 		other.Capacity_ = 0;
 		other.ComponentType = ComponentId{};
+		other.Descriptor = nullptr;
 
 		return *this;
 	}
 
 	const TypeDescriptor &Column::Describe() const {
-		return Components::Describe(ComponentType);
+		return Descriptor != nullptr ? *Descriptor : Components::Describe(ComponentType);
 	}
 
 	void Column::GrowToChunks(size_t chunks) {
@@ -199,6 +203,7 @@ namespace engine::ecs {
 		}
 
 		void *destination = At(row);
+		if (destination == value) return;
 		if (Trivial) {
 			std::memcpy(destination, value, Stride);
 			return;
@@ -306,14 +311,14 @@ namespace engine::ecs {
 			return true;
 		}
 
-		const TypeDescriptor &descriptor = Describe();
+		bool noThrow = false;
+		const TypeDescriptor descriptor = Components::CopyForRead(ComponentType, noThrow);
 		if (!descriptor.Serialisable) {
 			reader.Fail();
 			return false;
 		}
 
 		Reserve(rows);
-		Rows = rows;
 
 		// Construct first, then read into constructed objects. Reading into raw
 		// storage would hand a half-initialised object to a destructor if the
@@ -325,12 +330,24 @@ namespace engine::ecs {
 		// twice.
 		const size_t chunks = ChunksFor(rows);
 		if (!Trivial) {
+			// Keep only successfully constructed rows destructible if a constructor throws.
 			for (size_t chunk = 0; chunk < chunks; chunk++) {
 				const size_t start = ChunkStart(chunk);
 				const size_t count = std::min(rows, start + ChunkRows(chunk)) - start;
 				std::memset(Chunks[chunk], 0, count * Stride);
-				descriptor.DefaultConstruct(Chunks[chunk], count);
+				if (noThrow) {
+					descriptor.DefaultConstruct(Chunks[chunk], count);
+					Rows += count;
+				} else {
+					for (size_t index = 0; index < count; index++) {
+						auto *destination = static_cast<std::byte *>(Chunks[chunk]) + index * Stride;
+						descriptor.DefaultConstruct(destination, 1);
+						Rows++;
+					}
+				}
 			}
+		} else {
+			Rows = rows;
 		}
 
 		for (size_t chunk = 0; chunk < chunks; chunk++) {

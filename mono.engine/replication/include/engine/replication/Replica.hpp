@@ -23,7 +23,7 @@
 //
 // @tier L12 · shared
 
-#include <engine/ecs/Store.hpp>
+#include <engine/ecs/StoreFwd.hpp>
 #include <engine/replication/Audit.hpp>
 #include <engine/replication/Protocol.hpp>
 
@@ -31,6 +31,7 @@
 #include <functional>
 #include <span>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace engine::replication {
@@ -110,6 +111,11 @@ namespace engine::replication {
 		// @return The tick.
 		uint64_t Applied() const {
 			return Applied_;
+		}
+
+		// Latest completely applied publication, independent of the simulation tick.
+		uint64_t PublicationRevision() const {
+			return AppliedRevision_;
 		}
 
 		// Client input clock acknowledged by the latest complete world update.
@@ -220,6 +226,9 @@ namespace engine::replication {
 			// @since v0.15
 			uint64_t Prefaces = 0;
 
+			// Standalone oversized component slices applied in full.
+			uint64_t Overlays = 0;
+
 			// Deltas applied.
 			uint64_t Deltas = 0;
 
@@ -305,8 +314,15 @@ namespace engine::replication {
 		}
 
 	  private:
+		ApplyStatus Apply(const SchemaChunk &chunk);
+		core::Name SchemaComponent;
+		std::vector<std::byte> SchemaBytes;
+		std::vector<bool> SchemaReceived;
+		size_t SchemaOutstanding = 0;
 		ApplyStatus Apply(ecs::Store &store, const SnapshotChunk &chunk);
 		ApplyStatus Apply(ecs::Store &store, const replication::Delta &delta);
+		uint64_t ResourceTick(core::Name component) const;
+		void RememberResource(core::Name component, uint64_t tick);
 		ApplyStatus Apply(ecs::Store &store, const replication::Structure &structure);
 		ApplyStatus Check(const ecs::Store &store, const replication::GroupSignatures &signatures);
 
@@ -323,6 +339,7 @@ namespace engine::replication {
 			uint64_t ConsumedInput = 0;
 			// The tick being counted, and whether one is being counted at all.
 			uint64_t Tick = 0;
+			uint64_t Revision = 0;
 			bool Counting = false;
 
 			// Which parts have arrived, indexed by `Delta::Part` and bounded by
@@ -417,6 +434,8 @@ namespace engine::replication {
 		std::vector<bool> Received;
 		size_t Outstanding = 0;
 		uint64_t SnapshotTick = 0;
+		uint64_t SnapshotRevision = 0;
+		uint64_t PrefacedRevision = 0;
 
 		// Which of the join's two blobs is in the buffer above. Part of its
 		// identity beside the tick, because both blobs carry the same one.
@@ -438,6 +457,10 @@ namespace engine::replication {
 		ReplicationObservations *Observations = nullptr;
 		uint64_t ObservationRound = 0;
 		uint64_t Applied_ = 0;
+		uint64_t AppliedRevision_ = 0;
+		// Resources can arrive through reliable snapshots and unreliable deltas.
+		// Their accepted ticks prevent either channel restoring an older value.
+		std::vector<std::pair<core::Name, uint64_t>> ResourceTicks;
 		uint64_t ConsumedInput_ = 0;
 		bool Joined_ = false;
 		bool Prefaced_ = false;

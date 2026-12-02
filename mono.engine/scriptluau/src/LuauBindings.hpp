@@ -11,6 +11,7 @@
 // tomorrow is reachable from Luau today, because the binding never learned any
 // property's name. That is the payoff for making a property a conversion.
 
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Random.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Color3.hpp>
@@ -28,6 +29,7 @@
 #include <engine/script/Changes.hpp>
 #include <engine/script/ChildWaiters.hpp>
 #include <engine/script/Codec.hpp>
+#include <engine/script/ComputeBridge.hpp>
 #include <engine/script/ComputeJobs.hpp>
 #include <engine/script/DataCaptureBridge.hpp>
 #include <engine/script/DataLifecycleBridge.hpp>
@@ -35,7 +37,9 @@
 #include <engine/script/Debugger.hpp>
 #include <engine/script/EditableMeshJobs.hpp>
 #include <engine/script/Host.hpp>
+#include <engine/script/InputEdges.hpp>
 #include <engine/script/LuauTags.hpp>
+#include <engine/script/NodeGraphService.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/Scope.hpp>
 #include <engine/script/ScriptCall.hpp>
@@ -53,6 +57,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace engine::script {
@@ -69,19 +74,23 @@ namespace engine::script {
 	// @since v0.6
 	struct LuauContext {
 		const DataScriptPackageContext *Package = nullptr;
+		uint64_t RuntimeIdentity = 0;
 		// One C closure the runtime owns and names for binding profiling.
 		//
 		// A Luau function pointer has no portable conversion to data, so the
 		// closure holds one pointer to this record instead of trying to smuggle a
 		// function pointer through light userdata. `Bindings` owns the records,
-		// which keeps the closure's upvalue valid for the VM's lifetime.
+		// which keeps the closure's upvalue valid for the VM's lifetime. Records
+		// never change, so closures with the same function and name share one.
 		struct Binding {
 			lua_CFunction Function = nullptr;
 			std::string Name;
 		};
 
-		// Every profiled C closure this VM installed.
+		// One record per distinct (function, name) this VM installed.
 		std::vector<std::unique_ptr<Binding>> Bindings;
+		// Bindings by name, so a method pushed on every `__index` reuses its record.
+		std::unordered_multimap<std::string, Binding *> BindingsByName;
 
 		// The world this VM builds into.
 		ecs::Store *World = nullptr;
@@ -99,11 +108,20 @@ namespace engine::script {
 
 		// Installed by the host, never shared through a process-global registry.
 		std::shared_ptr<DataCaptureBridge> DataCapture;
+		std::shared_ptr<ComputeBridge> Compute{};
+		std::shared_ptr<ProceduralEndpoint> Procedural{};
 		std::shared_ptr<DataLifecycleBridge> DataLifecycle;
 		std::function<bool(std::span<const std::byte>)> RemoteEventSender;
 
 		// Connections, and the ordering rules both VMs share.
 		SignalTable Signals;
+
+		// Signal kinds a capability warning was already printed for, so a
+		// panel of thirty buttons warns once rather than thirty times.
+		std::unordered_set<uint8_t> CapabilityWarned;
+
+		// What the input pump last reported, so edges survive frames with no tick.
+		InputEdges ReportedInput;
 
 		// Cleanup scopes own their shared lifecycle here; Luau owns the refs.
 		ScopeTable Scopes;
@@ -118,6 +136,8 @@ namespace engine::script {
 
 		// Suspended threads and when they may run again.
 		TaskQueue Tasks;
+		// What `Tasks`, `Waiters` and `Debris` deadlines count in.
+		TaskClock Clock;
 
 		// What `ContextActionService` has bound, highest priority first.
 		//
@@ -148,6 +168,16 @@ namespace engine::script {
 		// once per connection.
 		bool RemovingHooked = false;
 
+		// How many `World:ForEachParallel` bodies are running. Above zero, every
+		// binding that writes the world refuses through `RequireWorldWritable`.
+		uint32_t ReadOnlyDepth = 0;
+
+		// The `NodeGraph` objects this VM built, made on first use. Reset before
+		// the state closes, because dropping one releases its callbacks.
+		// Engine graphs the host shows; handed to the library when it is made.
+		std::shared_ptr<const NodeGraphHost> NodeGraphSource;
+		std::unique_ptr<NodeGraphLibrary> NodeGraphs;
+
 		// Where execution should be reported from, owned by the `Runtime`.
 		//
 		// A pointer rather than a copy: breakpoints are edited from the editor
@@ -155,18 +185,20 @@ namespace engine::script {
 		// second answer to what is armed.
 		Debugger *Breakpoints = nullptr;
 
-		// What each `ModuleScript` evaluated to, by entity id.
-		//
-		// **A registry ref per module, and the module runs once.** Roblox's rule:
-		// every `require` of one module hands back the same value, so a module
-		// with a side effect at its top level has that side effect once - on
-		// whichever script required it first. A map that re-ran would make
-		// module order something an author had to reason about.
-		//
-		// Keyed by `Entity::Id` rather than by path, because two instances may
-		// name one file and they are two modules. That is what makes a module a
-		// thing in the tree rather than a thing on disk.
+		// one registry value per module and execution side. a combined host must
+		// keep client factories separate from callbacks compiled for the server.
+		// entity ids distinguish two module instances sharing one source file.
 		std::unordered_map<uint64_t, int> Modules;
+		std::unordered_map<uint64_t, int> ClientModules;
+
+		// compiled source keeps ownership when callbacks run after their script returns.
+		struct SourceHash {
+			using is_transparent = void;
+			size_t operator()(std::string_view source) const {
+				return std::hash<std::string_view>{}(source);
+			}
+		};
+		std::unordered_map<std::string, HostRole, SourceHash, std::equal_to<>> SourceRoles;
 
 		// Modules part way through evaluating, innermost last.
 		//
@@ -175,14 +207,6 @@ namespace engine::script {
 		// surfaces as a crash with no line number rather than as a script error
 		// naming the two files.
 		std::vector<ecs::Entity> Loading;
-
-		// The script currently being run by `RunInstance`, so a captured hit can
-		// say which one it came from.
-		//
-		// Set around one run and cleared after it. Null during a heartbeat,
-		// which is honest - the connection that is running was made by a script
-		// and nothing records which, so naming one would be a guess.
-		ecs::Entity RunningScript;
 
 		// The script instance the next chunk belongs to.
 		//
@@ -201,6 +225,16 @@ namespace engine::script {
 		// identity for as long as the ref keeps it alive.
 		std::unordered_map<lua_State *, CallbackRef> Threads;
 
+		// Registry slots recycle; opaque handles keep stale scope/connection values harmless.
+		struct RetainedValue {
+			int Registry = LUA_NOREF;
+			ecs::Entity Source;
+		};
+		std::unordered_map<CallbackRef, RetainedValue> RetainedValues;
+		CallbackRef NextRetainedValue = 0;
+		std::unordered_map<lua_State *, ecs::Entity> ThreadSources;
+		std::unordered_map<lua_State *, ecs::Entity> InvocationSources;
+
 		// How many ticks a `task.wait` asked for, so the resume can report how
 		// long it actually waited.
 		std::unordered_map<lua_State *, uint64_t> WaitTicks;
@@ -215,6 +249,50 @@ namespace engine::script {
 		// the distinction: a game's vocabulary is the scene and an editor tool's
 		// is the program running it. See `script/Host.hpp`.
 		HostSurface *Host = nullptr;
+
+		// The host's `@Class...` member names and its flat names, read once
+		// by `OpenHost`, so an instance field miss is a set lookup rather than
+		// a walk over `Names()`.
+		//@{
+		std::unordered_set<std::string> HostMembers;
+		std::unordered_set<std::string> HostFlatNames;
+		//@}
+
+		// The instance the host global names, or `NULL_ENTITY`. Its field
+		// misses fall back to the host's flat names.
+		ecs::Entity HostGlobal;
+
+		// String `require` and plugin chunk names. See `RuntimeLimits`.
+		ModuleResolver ModuleHost;
+		bool BareChunkNames = false;
+
+		// A plugin runs every script in its runtime's role, whatever the
+		// script's class, so a `Script` in a client playtest plugin stays a
+		// client chunk.
+		bool FixedRole = false;
+
+		// A plugin runtime: chunks compile for the native backend (level 2,
+		// type info, `vector` builtins). `NativeCode` is whether the backend
+		// is actually there; a machine `luau_codegen_supported` refuses keeps
+		// the options and runs bytecode.
+		bool NativeEligible = false;
+		bool NativeCode = false;
+
+		// A plugin runtime: `os.clock()` reads the monotonic clock on every
+		// call, and `debug.profilebegin` / `profileend` exist. A plugin never
+		// runs in a replayed world, so wall time here cannot desync one.
+		bool LiveClock = false;
+
+		// How many resumes are on the C stack, and the frame graph spans
+		// `debug.profilebegin` opened inside them. A span records the depth
+		// it opened at, and the resume at that depth closes whatever its
+		// script left open, so spans stay nested and never cross a yield.
+		uint32_t ResumeDepth = 0;
+		struct ProfileSpan {
+			std::unique_ptr<core::FrameGraph::CopiedScope> Scope;
+			uint32_t Depth = 0;
+		};
+		std::vector<ProfileSpan> ProfileSpans;
 
 		// Which registry ref holds each function a host was handed.
 		//
@@ -256,6 +334,18 @@ namespace engine::script {
 		// every worker and the map owns only suspended VM threads.
 		ComputeJobs Computations;
 		std::unordered_map<uint64_t, lua_State *> AwaitedComputations;
+
+		// Host calls that suspended their caller, keyed by the host's token, and
+		// the answers the host has given since the last heartbeat. A host token
+		// is the host's own number space, so it has its own table.
+		struct HostResolution {
+			uint64_t Token = 0;
+			bool Succeeded = false;
+			HostValue Value;
+			std::string Failure;
+		};
+		std::unordered_map<uint64_t, lua_State *> AwaitedHostCalls;
+		std::vector<HostResolution> HostResolutions;
 
 		// How many GUIDs `HttpService:GenerateGUID` has handed out.
 		//
@@ -304,6 +394,14 @@ namespace engine::script {
 	// @param state The VM, or one of its threads.
 	// @return The context.
 	LuauContext &ContextOf(lua_State *state);
+	HostRole ExecutionRole(lua_State *state);
+	ecs::Entity ExecutionSource(lua_State *state);
+	CallbackRef RetainLuauValue(lua_State *state, int index);
+	bool PushLuauValue(lua_State *state, CallbackRef reference);
+	void ReleaseLuauValue(lua_State *state, CallbackRef reference);
+	int CallLuauValue(lua_State *state, int arguments, int results, int errorFunction);
+	void ReapLuauSources(lua_State *state);
+	void TrackLuauThread(lua_State *parent, lua_State *thread);
 
 	// The context on a bound function's first upvalue.
 	//
@@ -327,6 +425,11 @@ namespace engine::script {
 	// resume goes through the two hooks, including a coroutine resumed by a
 	// task, signal, delivery or compute completion.
 	inline int ResumeProfiledLua(lua_State *state, lua_State *from, int arguments) {
+		const ecs::Entity source = ExecutionSource(state);
+		if (source != ecs::NULL_ENTITY && !ContextOf(state).World->Alive(source)) {
+			lua_pop(state, arguments);
+			return LUA_OK;
+		}
 		PrepareProfiledResume(state, from);
 		const int status = lua_resume(state, from, arguments);
 		FinishProfiledResume(state, status);
@@ -338,14 +441,23 @@ namespace engine::script {
 	inline void
 	PushProfiledClosure(lua_State *state, lua_CFunction function, const char *name, int upvalues) {
 		LuauContext &context = ContextOf(state);
-		auto binding = std::make_unique<LuauContext::Binding>();
-		binding->Function = function;
 		// The shared prefix keeps the bindings flame graph independent of a VM.
 		// JavaScript and C# adapters can use `binding.<language>.<member>` too.
-		binding->Name = "binding.luau.";
-		binding->Name += name != nullptr ? name : "binding";
-		LuauContext::Binding *held = binding.get();
-		context.Bindings.push_back(std::move(binding));
+		std::string label = "binding.luau.";
+		label += name != nullptr ? name : "binding";
+		LuauContext::Binding *held = nullptr;
+		const auto [first, last] = context.BindingsByName.equal_range(label);
+		for (auto found = first; found != last && held == nullptr; ++found) {
+			if (found->second->Function == function) held = found->second;
+		}
+		if (held == nullptr) {
+			auto binding = std::make_unique<LuauContext::Binding>();
+			binding->Function = function;
+			binding->Name = label;
+			held = binding.get();
+			context.Bindings.push_back(std::move(binding));
+			context.BindingsByName.emplace(std::move(label), held);
+		}
 
 		lua_pushlightuserdata(state, held);
 		if (upvalues > 0) {
@@ -438,6 +550,11 @@ namespace engine::script {
 	// @param state The VM.
 	void OpenDatatypes(lua_State *state);
 
+	// Pushes a tagged userdata carrying the metatable registered as
+	// `metatable`. The registry is searched by name once per VM; later pushes
+	// take the metatable Luau keeps for the tag. Returns the value's storage.
+	void *NewTypedUserdata(lua_State *state, size_t bytes, int tag, const char *metatable);
+
 	// Pushes a fresh value of each type and returns it for filling in. The
 	// instance binding uses these to hand a property's bytes back to a script.
 	core::Vector3 *PushVector3(lua_State *state);
@@ -512,7 +629,14 @@ namespace engine::script {
 	// @param depth How deep this value sits. Zero at the top.
 	// @param why   Set when the answer is `false`.
 	// @return `false` when the value has no representation.
-	bool ReadScriptValue(lua_State *state, int index, ScriptValue &out, uint32_t depth, CodecStatus &why);
+	bool ReadScriptValue(
+		lua_State *state,
+		int index,
+		ScriptValue &out,
+		uint32_t depth,
+		CodecStatus &why,
+		ValueReadBudget *budget = nullptr
+	);
 
 	// Pushes a `ScriptValue` as the Luau value it names.
 	//
@@ -762,11 +886,6 @@ namespace engine::script {
 	// Called after `OpenWorkspace`, because it adds to the world's method table.
 	void OpenQueries(lua_State *state);
 
-	// Installs the authored storm resource and its read-only analytical queries.
-	// The service owns no copy of the field: every call reads or writes the
-	// physics world's one `physics::Storm` resource.
-	void OpenStorm(lua_State *state);
-
 	// Installs `World`, and the component methods every instance gains.
 	//
 	// **The storage named directly, underneath the Roblox vocabulary the rest of
@@ -780,6 +899,20 @@ namespace engine::script {
 	// @param state The VM.
 	// @since v0.12
 	void OpenEcs(lua_State *state);
+
+	// Runs the NodeGraph prelude over the installed service and sets the
+	// `NodeGraph` global. After the services, before the sandbox.
+	void OpenNodeGraph(lua_State *state);
+
+	// Raises when a read-only pass (`World:ForEachParallel`) is running.
+	//
+	// Every Luau binding that writes the world calls this first: property
+	// assignment, `Instance.new`, the ECS writes, and each method or host call
+	// whose name `ReadOnlyMethodName` does not accept.
+	//
+	// @param state The VM.
+	// @param what  The refused operation, named in the error.
+	void RequireWorldWritable(lua_State *state, const char *what);
 
 	// Installs `BreakpointService`, when this runtime is a studio's.
 	//
@@ -815,6 +948,28 @@ namespace engine::script {
 	bool CallHostCallback(
 		lua_State *state, HostCallback callback, HostArguments arguments, HostValue *result = nullptr
 	);
+
+	// Pushes the host member `name` on `instance` - a method closure, a
+	// property value or an event signal - when the host declares one for its
+	// class or an ancestor class, or a flat host call when `instance` is the
+	// host global.
+	//
+	// @return `false`, with nothing pushed, when there is no such member.
+	// @since v0.26
+	bool PushHostMember(lua_State *state, ecs::Entity instance, std::string_view name);
+
+	// Writes host property `name` on `instance` from the value at `valueIndex`.
+	//
+	// @return `false` when the host declares no such property.
+	// @since v0.26
+	bool WriteHostMember(lua_State *state, ecs::Entity instance, std::string_view name, int valueIndex);
+
+	// Fires a host event at its connections, with `arguments` as host values.
+	//
+	// @return The first handler error, or empty.
+	// @since v0.26
+	std::string
+	FireHostEvent(lua_State *state, ecs::Entity subject, std::string_view event, HostArguments arguments);
 
 	// Lets go of one, so its closure can be collected.
 	//
@@ -916,6 +1071,11 @@ namespace engine::script {
 	// ticket order on this world thread, and resumes its callers.
 	std::string PumpEditableMeshJobs(lua_State *state);
 	std::string PumpComputeJobs(lua_State *state);
+
+	// Resumes callers whose suspended host calls the host has answered.
+	//
+	// @return An error message when a resumed caller raised, or empty.
+	std::string PumpHostCalls(lua_State *state);
 
 	// Fires `Player.CharacterAdded` and `CharacterRemoving` for everything
 	// `scene` recorded since the last barrier.
@@ -1022,6 +1182,10 @@ namespace engine::script {
 	// @return The entity the instance names.
 	ecs::Entity CheckInstanceArgument(lua_State *state, int index);
 
+	// Reads a raw Instance array, clearing output while retaining its capacity.
+	// Builtin Workspace identity and remint resolution are shared only within this callback-free read.
+	void ReadInstanceArrayArgument(lua_State *state, int index, std::vector<ecs::Entity> &out);
+
 	// Installs `Instance`, and the metatable that turns `part.Size = v` into a
 	// property write.
 	//
@@ -1062,21 +1226,29 @@ namespace engine::script {
 	// @since v0.16
 	void InstallLuauNeutralMethods(lua_State *state);
 
-	// Installs the world clock under names that do not lie about it.
+	// Installs the world clock and the dates read from it.
 	//
-	// `time`, `elapsedTime`, `tick` and `DateTime`, all reading `store.Time()`.
-	// **Never the wall clock**: a script that branched on real time would
-	// produce a run that does not replay, and `just replay-check` would fail a
-	// long way from the script that caused it.
+	// `time`, `elapsedTime` and `tick` read `store.Time()`. `os`, `DateTime`
+	// and the dates read `UnixNow`, the world's anchored real time, so a run
+	// still replays. **A data package gets no `os` and a refusing
+	// `DateTime.now`**: its output is a function of its seed and parameters,
+	// and a date would make it a function of when it ran.
 	//
-	// @param state The VM.
-	void OpenClock(lua_State *state);
+	// @param state   The VM.
+	// @param package Whether this VM runs a data package.
+	void OpenClock(lua_State *state, bool package);
 
 	// Installs `typeof` and `warn`, and replaces the base-library gaps with
 	// refusals that say why.
 	//
 	// @param state The VM.
 	void OpenBaseExtras(lua_State *state);
+
+	// Installs the read-only `MeshKernels` table: bulk, deterministic kernels
+	// over packed `buffer` vertex streams (`script/MeshKernels.hpp`).
+	//
+	// @param state The VM.
+	void OpenMeshKernels(lua_State *state);
 }
 
 // Every C closure installed by this adapter passes through the binding profiler.

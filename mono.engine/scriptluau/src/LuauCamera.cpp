@@ -1,7 +1,7 @@
 #include "LuauBindings.hpp"
 
-#include <engine/scene/ActiveCamera.hpp>
 #include <engine/scene/Part.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/script/InstanceShim.hpp>
 
 #include <lualib.h>
@@ -23,29 +23,27 @@ namespace engine::script {
 
 	void PushCurrentCamera(lua_State *state) {
 		Store &store = *ContextOf(state).World;
+		const HostRole role = ExecutionRole(state);
+		const bool client = role.Client && !role.Server;
 
 		const auto *active = store.Resource<scene::ActiveCamera>();
 		if (active == nullptr || active->Entity == ecs::NULL_ENTITY ||
-			!InstanceAlive(store, active->Entity)) {
-			// **Nil rather than a camera made on demand.** Roblox's
-			// `workspace.CurrentCamera` is never nil because the client makes
-			// one; here a headless world genuinely has none, and inventing a row
-			// so a property has something to point at would put a phantom camera
-			// in every server world - the same mistake `workspace` avoids by not
-			// being an instance.
+			!InstanceVisibleToScript(store, active->Entity, client)) {
+			// A detached or invisible camera reads as nil. Furnished worlds
+			// create their default camera before scripts run.
 			lua_pushnil(state);
 			return;
 		}
 
-		void *memory = lua_newuserdatatagged(state, sizeof(Entity), TAG_INSTANCE);
-		*static_cast<Entity *>(memory) = active->Entity;
-
-		luaL_getmetatable(state, "Instance");
-		lua_setmetatable(state, -2);
+		PushInstanceValue(state, active->Entity);
 	}
 
 	void SetCurrentCamera(lua_State *state, int index) {
 		Store &store = *ContextOf(state).World;
+		const HostRole role = ExecutionRole(state);
+		if (!role.Client || role.Server) {
+			luaL_errorL(state, "CurrentCamera belongs to the local client");
+		}
 
 		if (lua_isnil(state, index)) {
 			// Detaching is a real operation: a script tearing down a cutscene

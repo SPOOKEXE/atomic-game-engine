@@ -12,9 +12,11 @@
 //
 // @tier L9 · shared
 
+#include <engine/ang/Runner.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/graph/Schedule.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string_view>
@@ -80,17 +82,36 @@ namespace engine::graph {
 	// The authored, device-free orchestration graph.
 	class EngineGraph {
 	  public:
-		// Adds one named resource, refusing duplicates or invalid names.
+		// Admission bounds match the render frame vocabulary. They bound the
+		// quadratic dependency walk before any derived storage is allocated.
+		//@{
+		static constexpr uint32_t MAXIMUM_NODES = RenderGraph::MAXIMUM_NODES;
+		static constexpr size_t MAXIMUM_RESOURCES = 512;
+		static constexpr size_t MAXIMUM_RESOURCE_USES = MAXIMUM_RESOURCES;
+		static constexpr size_t MAXIMUM_DEPENDENCIES = size_t{MAXIMUM_NODES} * (MAXIMUM_NODES - 1);
+		static constexpr size_t MAXIMUM_BARRIERS = 65536;
+		//@}
+
+		// Qualified resource/node text admitted by RenderStageProjection, before
+		// interning. Matches the bounded 4 MiB graph inspection vocabulary.
+		//@{
+		static constexpr size_t MAXIMUM_IMPORT_IDENTITY_BYTES = 4u * 1024u * 1024u;
+		//@}
+
+		// Adds one named resource, refusing duplicates, invalid names, exhausted
+		// resource capacity or allocation failure without changing accepted rows.
 		bool AddResource(EngineResourceDesc resource);
 
-		// Adds one work node and returns its stable handle.
+		// Adds one work node and returns its stable handle. Refuses past the
+		// node or per-list read/write use caps, or allocation failure. Duplicate
+		// resource uses retain their existing meaning and count toward each cap.
 		EngineNodeId AddNode(EngineNode node);
 
 		// Looks up a node by handle.
 		const EngineNode *Find(EngineNodeId node) const;
 
 		// Looks up a declared resource by its stable name.
-		const EngineResourceDesc *FindResource(core::Name name) const;
+		const EngineResourceDesc *FindResourceDesc(core::Name name) const;
 
 		// Number of authored nodes.
 		size_t NodeCount() const {
@@ -184,29 +205,30 @@ namespace engine::graph {
 		MissingProducer,
 		StageRegression,
 		Cycle,
+		LimitExceeded,
+		InvalidDependency,
+		AllocationFailed,
 	};
 
 	// Stable diagnostic label for a compilation status.
 	const char *Describe(EngineGraphStatus status);
 
-	// Concurrent mode emits every ready node in one wave. Deterministic mode
-	// emits one ready node at a time in declaration order for replay audits.
+	// Concurrent mode emits every currently ready node in one wave. Deterministic
+	// mode chooses the lowest ready declaration again after each emitted node.
 	enum class EngineExecutionMode : uint8_t { Concurrent, Deterministic };
 
 	// Compiles dependencies, stage boundaries, barriers, and live intervals.
+	// The dependencies are an ang Tick graph: one node per EngineNode, a link
+	// per resource handover typed by its lifetime (`engine.resource.tick` and
+	// so on), and `engine.order` links for stage, write-after-write and
+	// write-after-read ordering. ang and graphcore decide waves and order.
+	// Every refusal, including allocation failure, leaves out unchanged. The
+	// bounded candidate is installed only after all compilation work succeeds.
 	EngineGraphStatus CompileEngineGraph(
 		const EngineGraph &graph,
 		EngineSchedule &out,
 		core::Name &offender,
 		EngineExecutionMode mode = EngineExecutionMode::Concurrent
-	);
-
-	// Imports a render graph into the final stage using the same queue model.
-	EngineGraphStatus AppendRenderStage(
-		const RenderGraph &renderGraph,
-		EngineGraph &engineGraph,
-		core::Name &offender,
-		std::string_view prefix = "render."
 	);
 
 	// One scheduled invocation presented to an execution adapter.
@@ -216,6 +238,7 @@ namespace engine::graph {
 		const EngineNode &Work;
 		uint32_t Wave = 0;
 		std::span<const EngineBarrier> Barriers;
+		EngineNodeId Node{};
 		//@}
 	};
 
@@ -234,7 +257,28 @@ namespace engine::graph {
 		virtual bool EndWave(uint32_t wave) = 0;
 	};
 
-	// Executes one schedule without allowing work to escape its tick.
-	bool
-	ExecuteEngineGraph(const EngineGraph &graph, const EngineSchedule &schedule, EngineNodeRunner &runner);
+	// Hooks, timeline and report for ExecuteEngineGraph, in ang's types, so a
+	// view or profiler reads an engine run like any other graph run. NodeInfo
+	// carries the node's name, its stage's definition id (`engine.stage.world`),
+	// its position in schedule order and its wave. Every node is Sync, so hooks
+	// fire on the calling thread. PostCompute may set a status other than Ran to
+	// fail the node. The bool-returning adapter stays the authority otherwise.
+	struct EngineObserver {
+		ang::Hooks Hooks;
+		ang::RunTimeline Timeline{8};
+		// The last finished run. Nodes after a refusal report Skipped.
+		ang::RunReport Report;
+	};
+
+	// Executes one schedule without allowing work to escape its tick. The first
+	// refusal from the adapter ends the run and returns false. What the adapter
+	// throws reaches the caller, and that run publishes no report or timeline.
+	//
+	// @param observer Hooks and timing for this run, or null for none.
+	bool ExecuteEngineGraph(
+		const EngineGraph &graph,
+		const EngineSchedule &schedule,
+		EngineNodeRunner &runner,
+		EngineObserver *observer = nullptr
+	);
 }

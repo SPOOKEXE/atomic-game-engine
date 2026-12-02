@@ -7,26 +7,94 @@
 #include <engine/core/Paths.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/script/DataScriptExecutor.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/Instances.hpp>
+#include <engine/script/ParticleEvents.hpp>
 #include <engine/script/RemoteEvent.hpp>
+#include <engine/script/RequirePath.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/script/ServiceCatalogue.hpp>
+#include <engine/script/ServiceSurface.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/scriptluau/Runtime.hpp>
 
+#include <Luau/CodeGen.h>
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <luacode.h>
+#include <luacodegen.h>
 #include <lualib.h>
 #include <sstream>
+#include <string_view>
+#include <vector>
 
 namespace engine::script {
 
 	namespace {
+		// These globals expose live instance properties. Luau's import cache
+		// otherwise freezes a non-nil property at chunk load time.
+		const char *const *MutableInstanceGlobals() {
+			static const std::vector<const char *> names = [] {
+				std::vector<const char *> result{"workspace", "game", "script"};
+				for (const auto phase : {ServiceAvailability::Always, ServiceAvailability::Studio}) {
+					for (const auto &row : ServiceRows(phase)) {
+						if (row.Surface != nullptr && !row.Surface().Properties.empty())
+							result.push_back(row.Definition.Name);
+					}
+				}
+				result.push_back(nullptr);
+				return result;
+			}();
+			return names.data();
+		}
+
+		// Compile options for one chunk, `Run`'s and `require`'s alike.
+		//
+		// **Game, server and client chunks compile at level 1, as they always
+		// have.** A plugin chunk compiles at level 2 (inlining, constant-count
+		// unrolling), with type information for the native backend and the
+		// `vector` library as a fast-path builtin. Plugins run in Studio edit
+		// mode and never in a replayed world, so their bytecode is free to differ.
+		//
+		// `debugging` is a breakpoint or the source profiler: level 0 and full
+		// debug info, for the reason `Run` gives, whatever the origin.
+		lua_CompileOptions ChunkOptions(const LuauContext &context, bool debugging) {
+			lua_CompileOptions options = {};
+			options.optimizationLevel = 1;
+			options.debugLevel = 1;
+			options.mutableGlobals = MutableInstanceGlobals();
+			if (context.NativeEligible) {
+				options.optimizationLevel = 2;
+				options.typeInfoLevel = 1;
+				options.vectorLib = "vector";
+				options.vectorCtor = "create";
+				options.vectorType = "vector";
+			}
+			if (debugging) {
+				options.optimizationLevel = 0;
+				options.debugLevel = 2;
+			}
+			return options;
+		}
+
+		// Native code for the chunk just loaded at the top of `thread`, when
+		// this runtime has the backend and the chunk asked for it with
+		// `--!native` or an `@native` function. Anything else stays bytecode.
+		//
+		// Skipped while `debugging`: native code does not single-step, so a
+		// breakpoint would never fire in it.
+		void CompileNative(const LuauContext &context, lua_State *thread, bool debugging) {
+			if (!context.NativeCode || debugging) return;
+			Luau::CodeGen::compile(thread, -1, Luau::CodeGen::CodeGen_OnlyNativeModules);
+		}
+
 		// What the VM is allowed to hold, how far it may run, and everything it
 		// can reach.
 		//
@@ -37,6 +105,16 @@ namespace engine::script {
 		struct Bounds {
 			size_t MemoryLimit = 0;
 			size_t MemoryHeld = 0;
+			// Held bytes past which the next safepoint runs a full collection.
+			// See `CollectUnderPressure`.
+			size_t CollectAbove = SIZE_MAX;
+			bool CollectPending = false;
+			bool Collecting = false;
+			uint64_t LiveBlocks = 0;
+			size_t PeakMemoryHeld = 0;
+			uint64_t GrowthBytes = 0;
+			uint64_t GrowthOps = 0;
+			bool GrowthCountersValid = true;
 			uint64_t StepBudget = 0;
 
 			// Only ever goes up, so a difference of two readings is what one
@@ -49,6 +127,12 @@ namespace engine::script {
 			// several instructions reports once rather than once per opcode.
 			int LastBreakLine = 0;
 			std::string LastBreakSource;
+			// The profiler's last stack sample: thread, call depth and time.
+			const lua_State *ProfileThread = nullptr;
+			int ProfileDepth = -1;
+			uint64_t ProfileSampled = 0;
+			// Steps at an unchanged depth since the clock was last read.
+			uint32_t ProfileSteps = 0;
 
 			LuauContext Context;
 		};
@@ -68,25 +152,79 @@ namespace engine::script {
 
 			if (newSize == 0) {
 				bounds->MemoryHeld -= oldSize;
+				if (pointer != nullptr) {
+					bounds->LiveBlocks--;
+				}
 				std::free(pointer);
 				return nullptr;
 			}
 
 			const size_t held = bounds->MemoryHeld - oldSize + newSize;
+			if (held > bounds->CollectAbove && !bounds->Collecting) {
+				bounds->CollectPending = true;
+			}
 			if (bounds->MemoryLimit != 0 && held > bounds->MemoryLimit) {
 				return nullptr;
 			}
 
+			const bool newBlock = pointer == nullptr;
 			void *resized = std::realloc(pointer, newSize);
 			if (resized == nullptr) {
 				return nullptr;
 			}
 
 			bounds->MemoryHeld = held;
+			if (newBlock) {
+				bounds->LiveBlocks++;
+			}
+			bounds->PeakMemoryHeld = std::max(bounds->PeakMemoryHeld, held);
+			if (newSize > oldSize && bounds->GrowthCountersValid) {
+				const auto growth = static_cast<uint64_t>(newSize - oldSize);
+				if (growth > std::numeric_limits<uint64_t>::max() - bounds->GrowthBytes ||
+					bounds->GrowthOps == std::numeric_limits<uint64_t>::max()) {
+					bounds->GrowthCountersValid = false;
+				} else {
+					bounds->GrowthBytes += growth;
+					bounds->GrowthOps++;
+				}
+			}
 			if (newSize > oldSize && bounds->Context.Profiler != nullptr) {
 				bounds->Context.Profiler->RecordAllocation(newSize - oldSize);
 			}
 			return resized;
+		}
+
+		// Sets the held size that triggers the next pressure collection: three
+		// quarters of the limit, or halfway from what is held now to the limit
+		// when that is higher, so a heap that is mostly live does not collect
+		// at every safepoint.
+		void ArmPressureCollection(Bounds &bounds) {
+			if (bounds.MemoryLimit == 0) {
+				bounds.CollectAbove = SIZE_MAX;
+				return;
+			}
+			const size_t quarters = bounds.MemoryLimit / 4u * 3u;
+			const size_t halfway =
+				bounds.MemoryHeld +
+				(bounds.MemoryLimit - std::min(bounds.MemoryHeld, bounds.MemoryLimit)) / 2u;
+			bounds.CollectAbove = std::max(quarters, halfway);
+		}
+
+		// Runs a full collection when the heap nears its limit.
+		//
+		// Luau's incremental collector lets the heap reach about twice the live
+		// size before a cycle ends, so a script with 40 MB live would hit a
+		// 64 MiB limit on garbage alone. The allocator only raises a flag: a
+		// collection from inside an allocation can shrink the running thread's
+		// stack under the interpreter's cached frame pointer. The interrupt is a
+		// safepoint where the VM reloads that pointer, so the collection runs
+		// here, before the allocation that would have been refused.
+		void CollectUnderPressure(lua_State *state, Bounds &bounds) {
+			bounds.CollectPending = false;
+			bounds.Collecting = true;
+			lua_gc(state, LUA_GCCOLLECT, 0);
+			bounds.Collecting = false;
+			ArmPressureCollection(bounds);
 		}
 
 		// Called at loop back-edges, calls and returns.
@@ -112,6 +250,9 @@ namespace engine::script {
 			}
 
 			Bounds &bounds = BoundsOf(state);
+			if (bounds.CollectPending) {
+				CollectUnderPressure(state, bounds);
+			}
 			bounds.StepsTaken++;
 			if (bounds.StepBudget == 0) {
 				return;
@@ -135,6 +276,17 @@ namespace engine::script {
 			return value;
 		}
 
+		std::string_view AuthoredSource(const char *source) {
+			std::string_view name = source != nullptr ? source : "";
+			for (const std::string_view suffix : {" [client]", " [server]", " [host]"}) {
+				if (name.ends_with(suffix)) {
+					name.remove_suffix(suffix.size());
+					break;
+				}
+			}
+			return name;
+		}
+
 		// Walks the stack into a hit record.
 		//
 		// **Innermost frame first**, which is the order a stack is read in and
@@ -149,7 +301,7 @@ namespace engine::script {
 				}
 
 				DebugFrame frame;
-				frame.Source = info.short_src != nullptr ? info.short_src : "";
+				frame.Source = AuthoredSource(info.short_src);
 				frame.Function = info.name != nullptr ? info.name : "";
 				frame.Line = info.currentline;
 
@@ -216,7 +368,14 @@ namespace engine::script {
 		// **Only ever on while a breakpoint is armed.** `LuauRuntime::Run`
 		// switches it on and off around each chunk, so a runtime nobody is
 		// debugging never reaches this function.
-		void SampleProfileStack(lua_State *state, ScriptProfiler &profiler) {
+		// Within one function the stack is the same until its depth changes, so a
+		// step at an unchanged depth and thread samples at most this often. Every
+		// call and return moves the depth, so each function is still sampled on
+		// entry and elapsed time is still charged to the right leaf.
+		constexpr uint64_t PROFILE_SAMPLE_NANOSECONDS = 20'000;
+		constexpr uint32_t PROFILE_CLOCK_STEPS = 256;
+
+		void SampleProfileStack(lua_State *state, ScriptProfiler &profiler, uint64_t now) {
 			std::array<ScriptProfileFrame, 64> stack;
 			const int depth = std::min(lua_stackdepth(state), static_cast<int>(stack.size()));
 			size_t count = 0;
@@ -226,21 +385,32 @@ namespace engine::script {
 					continue;
 				}
 				stack[count++] = ScriptProfileFrame{
-					.Source = info.short_src != nullptr ? info.short_src : "",
+					.Source = AuthoredSource(info.short_src),
 					.Function = info.name != nullptr ? info.name : "",
 					.Line = info.currentline,
 				};
 			}
-			profiler.Sample(
-				state, std::span<const ScriptProfileFrame>(stack.data(), count), core::Clock::Nanoseconds()
-			);
+			profiler.Sample(state, std::span<const ScriptProfileFrame>(stack.data(), count), now);
 		}
 
 		void DebugStep(lua_State *state, lua_Debug *) {
 			Bounds &bounds = BoundsOf(state);
 			if (ScriptProfiler *profiler = bounds.Context.Profiler;
 				profiler != nullptr && profiler->Enabled()) {
-				SampleProfileStack(state, *profiler);
+				const int depth = lua_stackdepth(state);
+				const bool moved = state != bounds.ProfileThread || depth != bounds.ProfileDepth;
+				// The clock itself costs more than a step, so a step that stays in
+				// one function reads it only every so many steps.
+				if (moved || ++bounds.ProfileSteps >= PROFILE_CLOCK_STEPS) {
+					bounds.ProfileSteps = 0;
+					const uint64_t now = core::Clock::Nanoseconds();
+					if (moved || now - bounds.ProfileSampled >= PROFILE_SAMPLE_NANOSECONDS) {
+						bounds.ProfileThread = state;
+						bounds.ProfileDepth = depth;
+						bounds.ProfileSampled = now;
+						SampleProfileStack(state, *profiler, now);
+					}
+				}
 			}
 			Debugger *debug = bounds.Context.Breakpoints;
 			if (debug == nullptr) {
@@ -252,7 +422,7 @@ namespace engine::script {
 				return;
 			}
 
-			const char *source = here.short_src != nullptr ? here.short_src : "";
+			const std::string source(AuthoredSource(here.short_src));
 			Breakpoint *point = debug->Match(source, here.currentline);
 			if (point == nullptr) {
 				return;
@@ -273,7 +443,7 @@ namespace engine::script {
 			DebugHit hit;
 			hit.Source = source;
 			hit.Line = here.currentline;
-			hit.Instance = bounds.Context.RunningScript;
+			hit.Instance = ExecutionSource(state);
 			Capture(state, hit);
 			debug->Record(std::move(hit));
 
@@ -281,7 +451,7 @@ namespace engine::script {
 				// An ordinary script error, which the host already knows how to
 				// report - rather than a new state the runtime would have to
 				// learn to be in.
-				luaL_errorL(state, "stopped at a breakpoint: %s:%d", source, here.currentline);
+				luaL_errorL(state, "stopped at a breakpoint: %s:%d", source.c_str(), here.currentline);
 			}
 		}
 
@@ -389,14 +559,12 @@ namespace engine::script {
 
 		// The libraries a script gets, and the two it does not.
 		//
-		// `luaL_openlibs` would also open **`os`** and **`debug`**, and both are
-		// refused here rather than removed afterwards:
+		// `luaL_openlibs` would also open Luau's **`os`** and **`debug`**, and
+		// both are refused here rather than removed afterwards:
 		//
-		// - `os` is `time`, `clock` and `date`. Every one of them reads a wall
-		//   clock, and a script branching on one produces a run that does not
-		//   replay - `just replay-check` would fail somewhere far from the
-		//   script that caused it. A world's clock is `store.Time()`, which is
-		//   simulated, and `OpenClock` is what a script gets instead.
+		// - Luau's `os` reads the machine's clock, and a script branching on that
+		//   produces a run that does not replay. `OpenClock` installs an `os` of
+		//   its own that reads the world's anchored clock instead.
 		// - `debug` reaches into the interpreter: stack frames, locals,
 		//   upvalues. A game loads scripts it did not write, and that is the
 		//   library for climbing out of a sandbox rather than working inside it.
@@ -452,12 +620,34 @@ namespace engine::script {
 		return BoundsOf(state).Context;
 	}
 
+	HostRole ExecutionRole(lua_State *state) {
+		LuauContext &context = ContextOf(state);
+		lua_Debug frame{};
+		for (int level = 0; lua_getinfo(state, level, "s", &frame) != 0; ++level) {
+			if (frame.what == nullptr || std::strcmp(frame.what, "C") == 0 || frame.source == nullptr)
+				continue;
+			const auto found = context.SourceRoles.find(frame.source);
+			if (found != context.SourceRoles.end()) return found->second;
+		}
+		return context.Role;
+	}
+
+	std::string ExecutionChunkName(LuauContext &context, std::string_view name, HostRole role) {
+		const std::string chunk =
+			"=" + std::string(name) +
+			(context.BareChunkNames ? ""
+									: (role.Server ? (role.Client ? " [host]" : " [server]") : " [client]"));
+		context.SourceRoles.insert_or_assign(chunk, role);
+		return chunk;
+	}
+
 	LuauContext &UpvalueContext(lua_State *state) {
 		return *static_cast<LuauContext *>(lua_tolightuserdata(state, lua_upvalueindex(2)));
 	}
 
 	void PrepareProfiledResume(lua_State *state, lua_State *from) {
 		LuauContext &context = ContextOf(state);
+		++context.ResumeDepth;
 		const bool debugging = context.Breakpoints != nullptr && context.Breakpoints->Armed();
 		const bool profiling = context.Profiler != nullptr && context.Profiler->Enabled();
 		if (!debugging && !profiling) {
@@ -470,6 +660,8 @@ namespace engine::script {
 			bounds.LastBreakSource.clear();
 		}
 		if (profiling) {
+			// A new execution samples its first step whatever the depth.
+			BoundsOf(state).ProfileThread = nullptr;
 			context.Profiler->Begin(state, core::Clock::Nanoseconds(), from);
 		}
 		lua_singlestep(state, 1);
@@ -477,6 +669,10 @@ namespace engine::script {
 
 	void FinishProfiledResume(lua_State *state, int status) {
 		LuauContext &context = ContextOf(state);
+		while (!context.ProfileSpans.empty() && context.ProfileSpans.back().Depth >= context.ResumeDepth) {
+			context.ProfileSpans.pop_back();
+		}
+		if (context.ResumeDepth > 0) --context.ResumeDepth;
 		const bool debugging = context.Breakpoints != nullptr && context.Breakpoints->Armed();
 		const bool profiling = context.Profiler != nullptr && context.Profiler->Enabled();
 		if (!debugging && !profiling) {
@@ -497,7 +693,7 @@ namespace engine::script {
 		}
 
 		LuauContext &context = ContextOf(state);
-		const bool frameGraph = core::FrameGraph::IsEnabled();
+		const bool frameGraph = core::FrameGraph::RecordsOnThisThread();
 		const bool sourceProfile = context.Profiler != nullptr && context.Profiler->Enabled();
 		const bool collecting = frameGraph || sourceProfile;
 		const uint64_t started = collecting ? core::Clock::Nanoseconds() : 0;
@@ -523,18 +719,37 @@ namespace engine::script {
 	LuauRuntime::LuauRuntime(ecs::Store &store, const RuntimeLimits &limits) : Runtime(store, limits) {
 		auto *bounds = new Bounds();
 		bounds->MemoryLimit = limits.MemoryBytes;
+		ArmPressureCollection(*bounds);
 		bounds->StepBudget = limits.StepBudget;
+		bounds->Context.RuntimeIdentity = Identity();
 		bounds->Context.World = &Store;
 		bounds->Context.Role = limits.Role;
 		bounds->Context.Access = limits.EffectiveCapabilities();
 		bounds->Context.DataCapture = limits.DataCapture;
+		bounds->Context.NodeGraphSource = limits.NodeGraphs;
+		bounds->Context.Compute = ComputeEndpoint();
 		bounds->Context.DataLifecycle = limits.DataLifecycle;
 		bounds->Context.RemoteEventSender = limits.RemoteEventSender;
 		bounds->Context.Profiler = &ScriptProfile;
+		bounds->Context.ModuleHost = limits.Modules;
+		bounds->Context.BareChunkNames = limits.BareChunkNames;
+		bounds->Context.FixedRole = limits.Origin == ScriptOrigin::Plugin;
+		if (limits.Origin == ScriptOrigin::Plugin) bounds->Context.Clock.FollowBeats();
+		bounds->Context.NativeEligible = limits.Origin == ScriptOrigin::Plugin;
+		bounds->Context.LiveClock = limits.Origin == ScriptOrigin::Plugin;
 
 		State = lua_newstate(Allocate, bounds);
 		lua_setthreaddata(State, bounds);
 		bounds->Context.State = State;
+
+		// **Native code for plugin runtimes only.** A JIT is a second execution
+		// path, and game, server and client runtimes stay on the interpreter
+		// until `just determinism` and `just replay-check` have measured one.
+		// A plugin never runs in a replayed or replicated world.
+		if (bounds->Context.NativeEligible && luau_codegen_supported()) {
+			luau_codegen_create(State);
+			bounds->Context.NativeCode = true;
+		}
 
 		OpenSafeLibraries(State);
 
@@ -557,6 +772,8 @@ namespace engine::script {
 		OpenInstances(State);
 		OpenGame(State);
 		OpenWorkspace(State, Store);
+		BindProceduralEndpoint();
+		bounds->Context.Procedural = ProceduralEndpointForWorld();
 
 		// **Before the services, because two of them produce one.**
 		// `UserInputService`'s signals and a bound action's handler are both
@@ -580,14 +797,15 @@ namespace engine::script {
 		InstallLuauServices(State, ServiceAvailability::Always, bounds->Context.Access, IsPackageOnly());
 
 		OpenQueries(State);
-		OpenStorm(State);
 
 		// After `OpenInstances`, whose method table this adds the component
 		// half of the ECS surface to.
 		OpenEcs(State);
+		OpenNodeGraph(State);
 		OpenTask(State);
-		OpenClock(State);
+		OpenClock(State, IsPackageOnly());
 		OpenBaseExtras(State);
+		OpenMeshKernels(State);
 
 		// **After every engine surface and before `OpenRequire`**, so a host
 		// cannot replace one of the engine's globals by naming it - the table is
@@ -600,6 +818,7 @@ namespace engine::script {
 		OpenRequire(State);
 
 		lua_callbacks(State)->interrupt = Interrupt;
+		lua_callbacks(State)->userthread = TrackLuauThread;
 
 		// **The step callback is installed, single-step mode is not.** Luau only
 		// calls this while stepping is enabled, and `Run` enables it for exactly
@@ -625,18 +844,22 @@ namespace engine::script {
 
 	bool LuauRuntime::DeliverRemoteEvent(std::span<const std::byte> bytes, ecs::Entity sender) {
 		Runtime::StackGuard guard(*this);
-		if (!guard || !Role().Server) return false;
+		if (!guard) return false;
+		if (!Role().Server) return false;
 		if (sender != ecs::NULL_ENTITY && (!Store.Alive(sender) || !Store.IsA(sender, scene::PlayerClass())))
 			return false;
 
 		RemoteEventMessage message;
 		if (!DecodeRemoteEvent(bytes, message)) return false;
+		ReapLuauSources(State);
 
 		const ecs::ClassId remoteEvent = ecs::Classes::Find(core::Name("RemoteEvent"));
 		ecs::Entity subject = ecs::NULL_ENTITY;
 		bool ambiguous = false;
 		Store.Each<const ecs::InstanceClass>([&](ecs::Entity entity, const ecs::InstanceClass &) {
-			if (ambiguous || scene::ScopeOfInstance(Store, entity) == scene::ServiceScope::Server) return;
+			if (ambiguous || !InstanceVisibleToScript(Store, entity, false) ||
+				scene::ScopeOfInstance(Store, entity) == scene::ServiceScope::Server)
+				return;
 			if (Store.IsA(entity, remoteEvent) && Store.GetFullName(entity) == message.Event) {
 				if (subject != ecs::NULL_ENTITY) {
 					ambiguous = true;
@@ -646,6 +869,8 @@ namespace engine::script {
 			}
 		});
 		if (subject == ecs::NULL_ENTITY || ambiguous) return false;
+		// Each host delivery gets one budget shared by all of its callbacks.
+		BoundsOf(State).StepsBase = BoundsOf(State).StepsTaken;
 
 		lua_pushlstring(
 			State, reinterpret_cast<const char *>(message.Payload.data()), message.Payload.size()
@@ -654,7 +879,6 @@ namespace engine::script {
 			lua_pushnil(State);
 		else
 			PushInstanceValue(State, sender);
-		BoundsOf(State).StepsBase = BoundsOf(State).StepsTaken;
 		Error = FireSignal(State, SignalKind::RemoteEvent, subject, 2);
 		return Error.empty();
 	}
@@ -682,12 +906,22 @@ namespace engine::script {
 		// an empty function.
 		Store.ClearDescendantRemoving();
 
+		// Node graph objects hold callback references into this state.
+		if (bounds != nullptr) {
+			bounds->Context.NodeGraphs.reset();
+		}
+
 		lua_close(State);
 		delete bounds;
 	}
 
+	bool LuauRuntime::NativeCode() const {
+		return ContextOf(State).NativeCode;
+	}
+
 	bool LuauRuntime::Run(std::string_view source, std::string_view name) {
 		MarkWorldSwapUsed();
+		ReapLuauSources(State);
 		Runtime::StackGuard guard(*this);
 		if (!guard) {
 			return false;
@@ -698,9 +932,8 @@ namespace engine::script {
 		// Compiled to bytecode first: Luau is a compiler and a VM, and they are
 		// separate libraries on purpose. Optimisation at 1 and debug info at 1
 		// - the default pairing, which keeps a usable traceback.
-		lua_CompileOptions options = {};
-		options.optimizationLevel = 1;
-		options.debugLevel = 1;
+		const bool debugging = Breakpoints.Armed() || ScriptProfile.Enabled();
+		lua_CompileOptions options = ChunkOptions(ContextOf(State), debugging);
 
 		// **A breakpoint compiles the chunk differently, and it has to.** At
 		// optimisation level 1 the compiler folds constants and drops the
@@ -713,10 +946,7 @@ namespace engine::script {
 		// same trade `dev` already makes for C++ - the code does what it says
 		// rather than what it was rewritten into. It applies only while a
 		// breakpoint is armed, so nothing else in the world pays for it.
-		if (Breakpoints.Armed() || ScriptProfile.Enabled()) {
-			options.optimizationLevel = 0;
-			options.debugLevel = 2;
-		}
+		// `ChunkOptions` applies it.
 
 		size_t bytecodeSize = 0;
 		char *bytecode = luau_compile(source.data(), source.size(), &options, &bytecodeSize);
@@ -729,6 +959,15 @@ namespace engine::script {
 		// its own: assigning a global in one chunk does not leak into the next.
 		lua_State *thread = lua_newthread(State);
 		luaL_sandboxthread(thread);
+		LuauContext &executionContext = ContextOf(State);
+		executionContext.ThreadSources.insert_or_assign(thread, executionContext.PendingScript);
+		HostRole role = executionContext.Role;
+		if (executionContext.PendingScript != ecs::NULL_ENTITY && !executionContext.FixedRole) {
+			const bool client =
+				executionContext.World->IsA(executionContext.PendingScript, LocalScriptClass());
+			role.Server = !client;
+			role.Client = client;
+		}
 		OpenDataPackage(thread);
 
 		// **`script` goes on the thread, after the sandbox.** The state's global
@@ -742,7 +981,7 @@ namespace engine::script {
 
 		// `=` tells Luau to use the name as-is rather than decorating it, so a
 		// traceback reads as the path somebody can open.
-		const std::string chunkName = "=" + std::string(name);
+		const std::string chunkName = ExecutionChunkName(executionContext, name, role);
 		const int loaded = luau_load(thread, chunkName.c_str(), bytecode, bytecodeSize, 0);
 		std::free(bytecode);
 
@@ -753,6 +992,7 @@ namespace engine::script {
 			lua_pop(State, 1);
 			return false;
 		}
+		CompileNative(executionContext, thread, debugging);
 
 		// A fresh budget for this chunk, and the counter keeps running. Moving
 		// the mark rather than zeroing the count is what lets `RunWorldScripts`
@@ -843,7 +1083,7 @@ namespace engine::script {
 							  live.Signals.Empty() && live.Threads.empty() && live.PendingArguments.empty() &&
 							  live.AwaitedTickets.empty() && live.AwaitedChildren.empty() &&
 							  live.AwaitedEditableMeshes.empty() && live.AwaitedComputations.empty() &&
-							  live.Tweens.Count() == 0;
+							  live.AwaitedHostCalls.empty() && live.Tweens.Count() == 0;
 		return {
 			.Terminal = terminal ? DataScriptPackageRunResult::State::Completed
 								 : DataScriptPackageRunResult::State::Failed,
@@ -854,26 +1094,85 @@ namespace engine::script {
 	}
 
 	namespace {
-		// `require(moduleScript)`.
+		// What a module is called in an error: the host's chunk name when it
+		// supplies one, else `fallback`, else the instance name.
+		std::string ModuleLabel(LuauContext &context, ecs::Entity module, std::string_view fallback = {}) {
+			if (context.ModuleHost.ChunkName) {
+				std::string named = context.ModuleHost.ChunkName(module);
+				if (!named.empty()) return named;
+			}
+			if (!fallback.empty()) return std::string(fallback);
+			return std::string(InstanceNameOf(*context.World, module).Text());
+		}
+
+		// Pushes the `script` of the chunk whose code called `require`.
 		//
-		// **The argument is an instance, never a path.** A path would be a second
-		// namespace beside the tree - two ways to name one module, disagreeing the
-		// first time somebody moved a file - and it would reach code no manifest
-		// describes, which is what the old refusal was written to prevent. An
-		// instance is already in the world, already saved, already replicated.
+		// The nearest Luau function on the call stack carries the environment
+		// of the chunk it was compiled in, so a module function called from a
+		// script in another folder still resolves against its own module. A
+		// `require` reached only through C functions falls back to the
+		// running thread's globals.
+		void PushRequiringScript(lua_State *state) {
+			lua_Debug frame{};
+			for (int level = 1; lua_getinfo(state, level, "sf", &frame) != 0; ++level) {
+				if (frame.what != nullptr && std::string_view(frame.what) == "C") {
+					lua_pop(state, 1);
+					continue;
+				}
+				lua_getfenv(state, -1);
+				lua_remove(state, -2);
+				if (lua_istable(state, -1)) {
+					lua_getfield(state, -1, "script");
+					lua_remove(state, -2);
+					return;
+				}
+				lua_pop(state, 1);
+				break;
+			}
+			lua_getglobal(state, "script");
+		}
+
+		// `require("./a")`: resolved relative to the `script` of the chunk that
+		// contains the call, by the host's resolver when it has one (a plugin)
+		// and otherwise over the game's tree.
+		ecs::Entity ResolveRequirePath(lua_State *state, LuauContext &context, const char *path) {
+			PushRequiringScript(state);
+			void *held = lua_touserdatatagged(state, -1, TAG_INSTANCE);
+			const ecs::Entity requirer = held != nullptr ? *static_cast<ecs::Entity *>(held) : ecs::Entity{};
+			lua_pop(state, 1);
+			if (requirer == ecs::NULL_ENTITY) {
+				luaL_errorL(state, "require('%s') has no requiring script to be relative to", path);
+			}
+			ecs::Entity module;
+			std::string error;
+			const bool resolved = context.ModuleHost.Resolve
+									  ? context.ModuleHost.Resolve(requirer, path, module, error)
+									  : ResolveGameRequire(*context.World, requirer, path, module, error);
+			if (!resolved) {
+				luaL_errorL(state, "%s", error.c_str());
+			}
+			return module;
+		}
+
+		// `require(moduleScript)` or `require("./a")`. A path names an instance
+		// in the same tree, so both forms share one cached value per module.
 		int Require(lua_State *state) {
 			LuauContext &context = UpvalueContext(state);
 			if (context.Package != nullptr) {
 				luaL_errorL(state, "data-script packages may not require modules");
 			}
 
-			void *value = lua_touserdatatagged(state, 1, TAG_INSTANCE);
-			if (value == nullptr) {
-				luaL_typeerrorL(state, 1, "ModuleScript");
-			}
-
-			const ecs::Entity module = *static_cast<ecs::Entity *>(value);
 			ecs::Store &store = *context.World;
+			ecs::Entity module;
+			if (lua_type(state, 1) == LUA_TSTRING) {
+				module = ResolveRequirePath(state, context, lua_tostring(state, 1));
+			} else {
+				void *value = lua_touserdatatagged(state, 1, TAG_INSTANCE);
+				if (value == nullptr) {
+					luaL_typeerrorL(state, 1, "ModuleScript");
+				}
+				module = *static_cast<ecs::Entity *>(value);
+			}
 
 			if (!InstanceAlive(store, module) || !InstanceIsA(store, module, ModuleScriptClass())) {
 				// Named rather than nil, for `GetService`'s reason: a script that
@@ -885,7 +1184,9 @@ namespace engine::script {
 			// **Already evaluated: hand back the same value.** Not a fresh copy -
 			// two scripts requiring one module must see one table, or a module
 			// used to share state silently shares nothing.
-			if (const auto found = context.Modules.find(module.Id); found != context.Modules.end()) {
+			const HostRole callerRole = ExecutionRole(state);
+			auto &modules = callerRole.Client && !callerRole.Server ? context.ClientModules : context.Modules;
+			if (const auto found = modules.find(module.Id); found != modules.end()) {
 				lua_getref(state, found->second);
 				return 1;
 			}
@@ -894,10 +1195,15 @@ namespace engine::script {
 			// stack and surface as a crash with no line number.
 			for (const ecs::Entity loading : context.Loading) {
 				if (loading == module) {
+					const std::string required = ModuleLabel(context, module);
+					const std::string requirer = context.Loading.empty()
+													 ? std::string("?")
+													 : ModuleLabel(context, context.Loading.back());
 					luaL_errorL(
 						state,
-						"require cycle: '%s' is already being required",
-						InstanceNameOf(store, module).Text().data()
+						"require cycle: '%s' requires '%s', which is already being required",
+						requirer.c_str(),
+						required.c_str()
 					);
 				}
 			}
@@ -913,13 +1219,8 @@ namespace engine::script {
 				luaL_errorL(state, "%s", error.c_str());
 			}
 
-			lua_CompileOptions options = {};
-			options.optimizationLevel = 1;
-			options.debugLevel = 1;
-			if (context.Profiler != nullptr && context.Profiler->Enabled()) {
-				options.optimizationLevel = 0;
-				options.debugLevel = 2;
-			}
+			const bool debugging = context.Profiler != nullptr && context.Profiler->Enabled();
+			lua_CompileOptions options = ChunkOptions(context, debugging);
 
 			size_t bytecodeSize = 0;
 			char *bytecode = luau_compile(program.data(), program.size(), &options, &bytecodeSize);
@@ -935,7 +1236,8 @@ namespace engine::script {
 			PushInstanceValue(thread, module);
 			lua_setglobal(thread, "script");
 
-			const std::string chunkName = "=" + std::string(modulePath.Text());
+			const std::string chunkName =
+				ExecutionChunkName(context, ModuleLabel(context, module, modulePath.Text()), callerRole);
 			const int loaded = luau_load(thread, chunkName.c_str(), bytecode, bytecodeSize, 0);
 			std::free(bytecode);
 
@@ -943,11 +1245,13 @@ namespace engine::script {
 				const char *message = lua_tostring(thread, -1);
 				luaL_errorL(state, "%s", message != nullptr ? message : "could not load the module");
 			}
+			CompileNative(context, thread, debugging);
 
 			context.Loading.push_back(module);
 			if (context.Profiler != nullptr && context.Profiler->Enabled()) {
 				// A required module runs on its own Luau thread, but it is still
 				// child work of the source leaf that called require.
+				BoundsOf(thread).ProfileThread = nullptr;
 				context.Profiler->Begin(thread, core::Clock::Nanoseconds(), state);
 			}
 			const int status = lua_resume(thread, nullptr, 0);
@@ -982,7 +1286,7 @@ namespace engine::script {
 			// Referenced before it is handed over, so the cache owns a value the
 			// collector cannot take while a script is still holding it.
 			lua_pushvalue(state, -1);
-			context.Modules[module.Id] = lua_ref(state, -1);
+			modules[module.Id] = lua_ref(state, -1);
 			lua_pop(state, 1);
 
 			return 1;
@@ -1002,6 +1306,30 @@ namespace engine::script {
 			return 0;
 		}
 		return BoundsOf(State).StepsTaken;
+	}
+
+	VmMemorySnapshot LuauRuntime::MemorySnapshot() const {
+		if (State == nullptr) {
+			return {};
+		}
+		const Bounds &bounds = BoundsOf(State);
+		VmMemorySnapshot snapshot;
+		snapshot.Basis = VmMemoryBasis::RequestedBytes;
+		snapshot.LiveBytes = bounds.MemoryHeld;
+		snapshot.LiveBlocks = bounds.LiveBlocks;
+		snapshot.PeakLiveBytes = bounds.PeakMemoryHeld;
+		if (bounds.GrowthCountersValid) {
+			snapshot.GrowthBytes = bounds.GrowthBytes;
+			snapshot.GrowthOps = bounds.GrowthOps;
+		}
+		return snapshot;
+	}
+
+	void LuauRuntime::BeginMemoryWindow() {
+		if (State != nullptr) {
+			Bounds &bounds = BoundsOf(State);
+			bounds.PeakMemoryHeld = bounds.MemoryHeld;
+		}
 	}
 
 	bool LuauRuntime::RunInstance(ecs::Entity instance) {
@@ -1033,11 +1361,6 @@ namespace engine::script {
 			return false;
 		}
 
-		// Which script a captured hit came from. Cleared after the run, because
-		// a heartbeat connection is not attributable to one - see
-		// `LuauContext::RunningScript`.
-		ContextOf(State).RunningScript = instance;
-
 		// **`script` names the instance, and it is set before the chunk runs.**
 		// That is the whole difference from `RunFile`: a chunk run this way can
 		// reach its own parent and its own siblings, which is what makes a game
@@ -1048,12 +1371,17 @@ namespace engine::script {
 		// invisible to the next, which is exactly the scoping an author expects.
 		ContextOf(State).PendingScript = instance;
 
-		const bool ok = Run(program, path.Text());
+		std::string chunk(path.Text());
+		if (const ModuleResolver &modules = ContextOf(State).ModuleHost; modules.ChunkName) {
+			if (std::string named = modules.ChunkName(instance); !named.empty()) chunk = std::move(named);
+		}
+		const bool ok = Run(program, chunk);
 		ContextOf(State).PendingScript = ecs::NULL_ENTITY;
 		return ok;
 	}
 
 	bool LuauRuntime::Heartbeat(float delta) {
+		ReapLuauSources(State);
 		Runtime::StackGuard guard(*this);
 		if (!guard) {
 			return false;
@@ -1064,6 +1392,7 @@ namespace engine::script {
 		// refreshed per handler bounds no tick: a script gets as many of them as
 		// it can arrange to be called.
 		BoundsOf(State).StepsBase = BoundsOf(State).StepsTaken;
+		ContextOf(State).Clock.Beat(delta);
 
 		// **The order is the tick's own, and every step of it is a rule.**
 		//
@@ -1124,6 +1453,15 @@ namespace engine::script {
 				firstError = deliveryError;
 			}
 		}
+		{
+			// A host reply is a reply like a bus delivery: the host answered
+			// between two beats, so its caller resumes at the head of this one.
+			ENGINE_PROFILE_CAT("script host replies", core::ProfileCategory::Script);
+			const std::string hostError = PumpHostCalls(State);
+			if (firstError.empty()) {
+				firstError = hostError;
+			}
+		}
 
 		const auto note = [&](std::string message) {
 			if (firstError.empty()) {
@@ -1145,6 +1483,21 @@ namespace engine::script {
 				);
 				lua_pushlstring(State, result.Message.data(), result.Message.size());
 				note(FireSignal(State, SignalKind::TeleportResult, ecs::NULL_ENTITY, 3));
+			}
+			std::vector<std::pair<ecs::Entity, std::string>> teleported;
+			teleported.swap(PendingTeleported);
+			for (const auto &[player, place] : teleported) {
+				PushInstanceValue(State, player);
+				lua_pushlstring(State, place.data(), place.size());
+				note(FireSignal(State, SignalKind::Teleported, ecs::NULL_ENTITY, 2));
+			}
+			std::vector<TeleportFailure> failures;
+			failures.swap(PendingTeleportFailures);
+			for (const auto &failure : failures) {
+				PushInstanceValue(State, failure.Player);
+				lua_pushlstring(State, failure.Place.data(), failure.Place.size());
+				lua_pushlstring(State, failure.Message.data(), failure.Message.size());
+				note(FireSignal(State, SignalKind::TeleportInitFailed, ecs::NULL_ENTITY, 3));
 			}
 		}
 
@@ -1174,7 +1527,7 @@ namespace engine::script {
 			// recording depends on and nobody wrote down.
 			ENGINE_PROFILE_CAT("script tweens", core::ProfileCategory::Script);
 			note(PumpTweens(State, delta));
-			PumpDebris(Store, ContextOf(State).Debris);
+			PumpDebris(Store, ContextOf(State).Debris, ContextOf(State).Clock);
 		}
 
 		{
@@ -1205,6 +1558,22 @@ namespace engine::script {
 				const std::string_view name = action.Text();
 				lua_pushlstring(State, name.data(), name.size());
 				note(FireSignal(State, SignalKind::SettingsMenuAction, ecs::NULL_ENTITY, 1, action));
+			}
+		}
+		{
+			// Collisions the particle step logged since the last barrier, with
+			// the other things the previous tick recorded.
+			ENGINE_PROFILE_CAT("script particle collisions", core::ProfileCategory::Script);
+			for (const scene::ParticleCollision &collision :
+				 TakeParticleCollisions(Store, ParticleCollisionCursor)) {
+				PushScriptValue(State, ParticleCollisionPayload(collision));
+				if (Store.Alive(collision.Hit)) {
+					PushInstanceValue(State, collision.Hit);
+					lua_setfield(State, -2, "Instance");
+				}
+				PushInstanceValue(State, collision.Field);
+				lua_setfield(State, -2, "Field");
+				note(FireSignal(State, SignalKind::ParticleCollision, collision.Field, 1));
 			}
 		}
 		{
@@ -1310,18 +1679,20 @@ namespace engine::script {
 
 		// **Recorded on the context and the global rebuilt**, because
 		// `OpenHost` reads `Names()` once: a host installed after a chunk had
-		// already captured `host` would be invisible to it, which is `D00030`'s
-		// mechanism biting a different surface.
+		// already captured `host` would not see its replacement.
 		ContextOf(State).Host = host;
 		OpenHost(State);
 	}
 
 	bool LuauRuntime::Invoke(HostCallback callback, HostArguments arguments) {
-		HostValue ignored;
-		return Invoke(callback, arguments, ignored);
+		return InvokeCallback(callback, arguments, nullptr);
 	}
 
 	bool LuauRuntime::Invoke(HostCallback callback, HostArguments arguments, HostValue &result) {
+		return InvokeCallback(callback, arguments, &result);
+	}
+
+	bool LuauRuntime::InvokeCallback(HostCallback callback, HostArguments arguments, HostValue *result) {
 		MarkWorldSwapUsed();
 		Runtime::StackGuard guard(*this);
 		if (!guard) {
@@ -1332,7 +1703,29 @@ namespace engine::script {
 		// tick, so it gets its own budget - the same grant `Run` and `Heartbeat`
 		// make, and for the same reason: the mark moves, the counter does not.
 		BoundsOf(State).StepsBase = BoundsOf(State).StepsTaken;
-		return CallHostCallback(State, callback, arguments, &result);
+		// Without a result the handler runs as its own coroutine and may wait.
+		return CallHostCallback(State, callback, arguments, result);
+	}
+
+	bool LuauRuntime::FireHostEvent(ecs::Entity subject, std::string_view event, HostArguments arguments) {
+		MarkWorldSwapUsed();
+		Runtime::StackGuard guard(*this);
+		if (!guard || State == nullptr) {
+			return false;
+		}
+		BoundsOf(State).StepsBase = BoundsOf(State).StepsTaken;
+		Error = engine::script::FireHostEvent(State, subject, event, arguments);
+		return Error.empty();
+	}
+
+	bool LuauRuntime::ResolveHostCall(uint64_t token, bool succeeded, HostValue value, std::string failure) {
+		if (State == nullptr) return false;
+		LuauContext &context = ContextOf(State);
+		if (!context.AwaitedHostCalls.contains(token)) return false;
+		context.HostResolutions.push_back(
+			LuauContext::HostResolution{token, succeeded, std::move(value), std::move(failure)}
+		);
+		return true;
 	}
 
 	void LuauRuntime::Release(HostCallback callback) {

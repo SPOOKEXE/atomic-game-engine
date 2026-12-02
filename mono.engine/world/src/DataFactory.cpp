@@ -1,6 +1,8 @@
 #include "DataFactoryRevision.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Log.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/world/DataFactory.hpp>
 
 #include <algorithm>
@@ -21,7 +23,20 @@ namespace engine::world {
 				: Rehydrate(rehydrate), CommitCallback(commit), AbortCallback(abort) {}
 
 			~RehydrationTransaction() {
-				if (Prepared && AbortCallback) AbortCallback();
+				(void)Abort();
+			}
+
+			bool Abort() noexcept {
+				if (!Prepared) return true;
+				Prepared = false;
+				if (!AbortCallback) return true;
+				try {
+					AbortCallback();
+					return true;
+				} catch (...) {
+					ENGINE_ERROR("data factory rehydration abort threw");
+					return false;
+				}
 			}
 
 			bool Prepare(Universe &candidate, std::string &detail) {
@@ -41,6 +56,81 @@ namespace engine::world {
 			DataFactoryRehydrateCommit &CommitCallback;
 			DataFactoryRehydrateAbort &AbortCallback;
 			bool Prepared = false;
+		};
+
+		// The system graphs a scratch candidate keeps. Universe bytes carry no
+		// callbacks, so after the host installs fresh bindings each candidate
+		// world takes its live world's accepted graph. Declare one after the
+		// candidate Universe: its WorldBound copies may own runtimes bound to
+		// stores the candidate holds after ReplaceWith, so it must die first.
+		class AcceptedSystems final {
+		  public:
+			// Copies every live world's scheduler and its edit witness.
+			// @return False when a world cannot be entered at this point.
+			bool Capture(Universe &live) {
+				Graphs.clear();
+				if (live.TickInFlight()) return false;
+				for (const WorldId world : live.Worlds()) {
+					Graph &graph = Graphs.emplace_back();
+					graph.Name = live.NameOf(world);
+					if (live.Enter(world, [&](ecs::Store &store, ecs::Scheduler &systems) {
+							graph.Identity = store.Identity();
+							graph.Revision = systems.RegistrationRevision();
+							graph.Systems = systems;
+						}) != WorldStatus::Ok)
+						return false;
+				}
+				return true;
+			}
+
+			// True while no live scheduler was added to, replaced or assigned since Capture.
+			bool Unchanged(Universe &live) const {
+				if (live.TickInFlight() || live.Count() != Graphs.size()) return false;
+				for (const Graph &graph : Graphs) {
+					bool same = false;
+					if (live.Enter(
+							live.Find(graph.Name),
+							[&](ecs::Store &store, ecs::Scheduler &systems) {
+								same = store.Identity() == graph.Identity &&
+									   systems.RegistrationRevision() == graph.Revision;
+							}
+						) != WorldStatus::Ok ||
+						!same)
+						return false;
+				}
+				return true;
+			}
+
+			// Applies each captured graph to the candidate world of the same name.
+			// @return False, naming the system, when a graph cannot be kept.
+			bool PreserveInto(Universe &candidate, std::string &detail) const {
+				for (const Graph &graph : Graphs) {
+					ecs::SystemScheduleIssue issue;
+					if (candidate.Enter(
+							candidate.Find(graph.Name), [&](ecs::Store &, ecs::Scheduler &systems) {
+								issue = systems.PreserveForWorldReplacement(graph.Systems);
+							}
+						) != WorldStatus::Ok) {
+						detail = "candidate is missing world '" + std::string(graph.Name.Text()) + "'";
+						return false;
+					}
+					if (issue.Status != ecs::SystemScheduleStatus::Ready) {
+						detail =
+							"candidate cannot preserve the accepted system graph at '" + issue.System + "'";
+						return false;
+					}
+				}
+				return true;
+			}
+
+		  private:
+			struct Graph {
+				core::Name Name;
+				uint64_t Identity = 0;
+				uint64_t Revision = 0;
+				ecs::Scheduler Systems;
+			};
+			std::vector<Graph> Graphs;
 		};
 
 		bool TimeAt(uint64_t tick, DataFactoryInterval interval, uint64_t &time) {
@@ -90,6 +180,123 @@ namespace engine::world {
 
 	void DataFactorySession::SetWorldLifecycle(DataFactoryWorldLifecycle lifecycle) {
 		WorldLifecycle = std::move(lifecycle);
+	}
+
+	void DataFactorySession::SetWorldLifecycleAbort(DataFactoryWorldLifecycleAbort abort) {
+		WorldLifecycleAbort = std::move(abort);
+	}
+
+	void DataFactorySession::SetCandidatePrepare(DataFactoryCandidatePrepare prepare) {
+		CandidatePrepare = std::move(prepare);
+	}
+
+	void DataFactorySession::SetRetainUnaffectedWorlds(bool enabled) {
+		RetainUnaffected = enabled;
+	}
+
+	bool DataFactorySession::RetainUnaffectedWorlds() const {
+		return RetainUnaffected;
+	}
+
+	namespace {
+		bool SameWorldRequest(const DataFactoryWorldRequest &left, const DataFactoryWorldRequest &right) {
+			return left.InstanceId == right.InstanceId && left.Seed == right.Seed &&
+				   left.TickRate == right.TickRate && left.Operation == right.Operation &&
+				   left.ExpectedWorldEpoch == right.ExpectedWorldEpoch &&
+				   left.ExpectedWorldVersion == right.ExpectedWorldVersion &&
+				   left.ExpectedTick == right.ExpectedTick;
+		}
+
+		// How many held requests and held outcomes one session keeps.
+		constexpr size_t MAXIMUM_DEFERRED_WORLD_REQUESTS = 32;
+		constexpr size_t MAXIMUM_DEFERRED_WORLD_OUTCOMES = 64;
+	}
+
+	void DataFactorySession::SetSafePoint(DataFactorySafePoint safePoint) {
+		SafePoint = std::move(safePoint);
+	}
+
+	std::optional<DataFactoryReply>
+	DataFactorySession::HoldWorldOperation(const DataFactoryWorldRequest &request) {
+		const auto replyFor = [this, &request](DataFactoryStatus status, std::string detail) {
+			DataFactoryReply reply = Reply(WorldId{}, status, std::move(detail));
+			reply.InstanceId = request.InstanceId;
+			return reply;
+		};
+		const auto conflict = [&] {
+			return replyFor(
+				DataFactoryStatus::OperationIdConflict,
+				"operation_id was already used with different arguments"
+			);
+		};
+		if (const auto ran = DeferredOutcomes.find(request.OperationId); ran != DeferredOutcomes.end())
+			return SameWorldRequest(ran->second.Request, request) ? ran->second.Reply : conflict();
+		for (const DataFactoryWorldRequest &held : Deferred) {
+			if (held.OperationId != request.OperationId) continue;
+			if (!SameWorldRequest(held, request)) return conflict();
+			return replyFor(DataFactoryStatus::Pending, "held until the host reaches a safe point");
+		}
+		const bool busy = WorldOperationInProgress || (SafePoint && !RunningDeferred && !SafePoint());
+		if (!busy) return std::nullopt;
+		// Arguments the operation itself would refuse are refused now rather
+		// than held, so a malformed request never waits.
+		if (request.InstanceId.empty() || request.InstanceId.size() > 128 ||
+			request.InstanceId.find('\0') != std::string::npos || request.OperationId.empty() ||
+			request.OperationId.size() > 128 || request.OperationId.find('\0') != std::string::npos)
+			return std::nullopt;
+		if (const auto prior = WorldOperations.find(request.OperationId); prior != WorldOperations.end())
+			return SameWorldRequest(prior->second.Request, request) ? prior->second.Reply : conflict();
+		if (Deferred.size() >= MAXIMUM_DEFERRED_WORLD_REQUESTS)
+			return replyFor(DataFactoryStatus::ResourceLimit, "too many lifecycle requests are waiting");
+		Deferred.push_back(request);
+		return replyFor(DataFactoryStatus::Pending, "held until the host reaches a safe point");
+	}
+
+	size_t DataFactorySession::RunDeferredRequests() {
+		if (RunningDeferred || WorldOperationInProgress || (SafePoint && !SafePoint())) return 0;
+		struct RunningScope {
+			bool &Running;
+			explicit RunningScope(bool &running) : Running(running) {
+				Running = true;
+			}
+			~RunningScope() {
+				Running = false;
+			}
+		} running(RunningDeferred);
+		size_t ran = 0;
+		while (!Deferred.empty() && !WorldOperationInProgress && (!SafePoint || SafePoint())) {
+			const DataFactoryWorldRequest request = std::move(Deferred.front());
+			Deferred.pop_front();
+			const DataFactoryReply reply = WorldOperation(request);
+			++ran;
+			if (reply.Status == DataFactoryStatus::Ok) continue;
+			// A refusal is not in the ledger, so the poll would run the request
+			// again; keep its answer for the caller instead.
+			if (DeferredOutcomeOrder.size() >= MAXIMUM_DEFERRED_WORLD_OUTCOMES) {
+				DeferredOutcomes.erase(DeferredOutcomeOrder.front());
+				DeferredOutcomeOrder.pop_front();
+			}
+			DeferredOutcomes.insert_or_assign(request.OperationId, WorldOperationRecord{request, reply});
+			DeferredOutcomeOrder.push_back(request.OperationId);
+		}
+		return ran;
+	}
+
+	bool DataFactorySession::PrepareReplacementCandidate(Universe &candidate, std::string &detail) {
+		return !CandidatePrepare || CandidatePrepare(candidate, detail);
+	}
+
+	void DataFactorySession::SetCandidateFinal(DataFactoryCandidateFinal validate) {
+		CandidateFinal = std::move(validate);
+	}
+
+	bool DataFactorySession::ValidateReplacementCandidate(
+		Universe &candidate,
+		core::Name affected,
+		DataFactoryCandidateFinalOperation operation,
+		std::string &detail
+	) {
+		return !CandidateFinal || CandidateFinal(candidate, affected, operation, detail);
 	}
 
 	void DataFactorySession::SetInterventionExecutor(DataFactoryInterventionExecutor executor) {
@@ -144,8 +351,8 @@ namespace engine::world {
 		return WorldOperation(copy);
 	}
 
-	void DataFactorySession::InvalidateWorldState(std::string_view instanceId) {
-		Paused.erase(std::string(instanceId));
+	void DataFactorySession::InvalidateWorldState(const std::string &instanceId) {
+		Paused.erase(instanceId);
 		Checkpoints.clear();
 		CheckpointOrder.clear();
 		RetainedCheckpointBytes = 0;
@@ -160,6 +367,7 @@ namespace engine::world {
 	}
 
 	DataFactoryReply DataFactorySession::WorldOperation(const DataFactoryWorldRequest &request) {
+		if (auto held = HoldWorldOperation(request)) return std::move(*held);
 		const auto replyFor = [this, &request](DataFactoryStatus status, std::string detail) {
 			DataFactoryReply reply = Reply(WorldId{}, status, std::move(detail));
 			reply.InstanceId = request.InstanceId;
@@ -168,6 +376,23 @@ namespace engine::world {
 		const auto invalid = [&replyFor](std::string detail) {
 			return replyFor(DataFactoryStatus::ValidationFailed, std::move(detail));
 		};
+		if (WorldOperationInProgress)
+			return replyFor(
+				DataFactoryStatus::VersionConflict, "a world lifecycle operation is already in progress"
+			);
+		struct OperationScope {
+			bool &InProgress;
+			explicit OperationScope(bool &inProgress) : InProgress(inProgress) {
+				InProgress = true;
+			}
+			~OperationScope() {
+				InProgress = false;
+			}
+		} operationScope(WorldOperationInProgress);
+		if (Worlds.RetainedSourceRevision != 0)
+			return replyFor(
+				DataFactoryStatus::RestoreIncomplete, "factory session is hosted on a replacement candidate"
+			);
 		if (request.InstanceId.empty() || request.InstanceId.size() > 128 ||
 			request.InstanceId.find('\0') != std::string::npos)
 			return invalid("instance_id must contain 1 to 128 bytes");
@@ -239,86 +464,207 @@ namespace engine::world {
 			if (request.ExpectedWorldEpoch != fork.Epoch || request.ExpectedWorldVersion != fork.Version ||
 				request.ExpectedTick != clock.Tick)
 				return reply(DataFactoryStatus::VersionConflict, "branch revision or tick is stale");
+			DataFactoryReply result = reply(DataFactoryStatus::Ok, "forked world retired");
+			result.WorldVersion++;
+			result.Tombstone = true;
+			const auto record =
+				WorldOperations.emplace(request.OperationId, WorldOperationRecord{request, result}).first;
 			try {
 				if (ForkRetire) ForkRetire(request.InstanceId);
 			} catch (const std::exception &exception) {
+				WorldOperations.erase(record);
 				return reply(
 					DataFactoryStatus::RestoreIncomplete,
 					std::string("branch retirement finalization threw: ") + exception.what()
 				);
 			} catch (...) {
+				WorldOperations.erase(record);
 				return reply(DataFactoryStatus::RestoreIncomplete, "branch retirement finalization threw");
 			}
-			++fork.Version;
-			DataFactoryReply result = reply(DataFactoryStatus::Ok, "forked world retired");
-			result.Tombstone = true;
-			Forks.erase(branch);
-			WorldOperations.emplace(request.OperationId, WorldOperationRecord{request, result});
+			Forks.erase(request.InstanceId);
 			return result;
 		}
 
 		WorldId world = existing;
 		if (request.Operation == DataFactoryWorldOperation::Retire) {
+			// Destroy queues work during a tick, so it cannot commit a synchronous
+			// retirement or safely roll back its product state at that point.
+			if (Worlds.TickInFlight())
+				return replyFor(
+					DataFactoryStatus::RestoreIncomplete, "world retirement requires a safe point"
+				);
+			uint64_t originalIdentity = 0;
+			if (Worlds.Enter(world, [&](ecs::Store &store) { originalIdentity = store.Identity(); }) !=
+				WorldStatus::Ok)
+				return replyFor(DataFactoryStatus::RestoreIncomplete, "retirement world is unavailable");
 			std::string detail;
 			if (!Participant || !Participant(world, DataFactoryPauseScope::AllSystems, false, detail))
 				return replyFor(
 					DataFactoryStatus::RestoreIncomplete,
 					detail.empty() ? "cannot release the all_systems pause" : detail
 				);
-			if (WorldLifecycle && !WorldLifecycle(request.Operation, Worlds, world, false, detail)) {
+			const auto rollbackRetirement = [&]() {
 				std::string restoreDetail;
-				(void)Participant(world, DataFactoryPauseScope::AllSystems, true, restoreDetail);
+				bool restored = false;
+				uint64_t currentIdentity = 0;
+				try {
+					if (Worlds.Find(core::Name(request.InstanceId)) == world &&
+						Worlds.Enter(world, [&](ecs::Store &store) { currentIdentity = store.Identity(); }) ==
+							WorldStatus::Ok &&
+						currentIdentity == originalIdentity)
+						restored = Participant(world, DataFactoryPauseScope::AllSystems, true, restoreDetail);
+				} catch (...) {}
+				try {
+					if (WorldLifecycleAbort) WorldLifecycleAbort(Worlds, world);
+				} catch (...) {
+					restored = false;
+				}
+				return restored;
+			};
+			try {
+				if (WorldLifecycle && !WorldLifecycle(request.Operation, Worlds, world, false, detail)) {
+					if (!rollbackRetirement()) detail = "retirement preparation rollback failed";
+					return replyFor(
+						DataFactoryStatus::RestoreIncomplete,
+						detail.empty() ? "client lifecycle retirement refused the world" : detail
+					);
+				}
+			} catch (...) {
+				const bool restored = rollbackRetirement();
 				return replyFor(
 					DataFactoryStatus::RestoreIncomplete,
-					detail.empty() ? "client lifecycle retirement refused the world" : detail
+					restored ? "client lifecycle retirement preparation threw"
+							 : "retirement preparation rollback failed"
 				);
 			}
-			const DataFactoryClock finalClock = ClockOf(world);
-			if (Worlds.Destroy(world) != WorldStatus::Ok || Resolve(request.InstanceId).IsValid())
+			DataFactoryReply reply;
+			std::string warning, ledgerWarning;
+			decltype(WorldOperations)::iterator record;
+			try {
+				reply = replyFor(DataFactoryStatus::Ok, "factory world retired");
+				reply.Clock = ClockOf(world);
+				reply.WorldVersion = Version + 1;
+				reply.Tombstone = true;
+				warning = reply.Detail + "; host finalization threw";
+				ledgerWarning = warning;
+				record =
+					WorldOperations.emplace(request.OperationId, WorldOperationRecord{request, reply}).first;
+			} catch (...) {
+				const bool restored = rollbackRetirement();
 				return replyFor(
-					DataFactoryStatus::RestoreIncomplete, "world retirement did not remove the world"
+					DataFactoryStatus::RestoreIncomplete,
+					restored ? "retirement bookkeeping preparation failed"
+							 : "retirement preparation rollback failed"
 				);
+			}
+			bool removed = false;
+			try {
+				removed = Worlds.Destroy(world) == WorldStatus::Ok && !Resolve(request.InstanceId).IsValid();
+			} catch (...) {}
+			if (!removed) {
+				WorldOperations.erase(record);
+				const bool restored = rollbackRetirement();
+				return replyFor(
+					DataFactoryStatus::RestoreIncomplete,
+					restored ? "world retirement did not remove the world"
+							 : "retirement preparation rollback failed"
+				);
+			}
 			OwnedWorlds.erase(request.InstanceId);
 			InvalidateWorldState(request.InstanceId);
-			if (WorldLifecycle) {
-				std::string ignored;
-				(void)WorldLifecycle(request.Operation, Worlds, WorldId{}, true, ignored);
-			}
 			++Version;
-			DataFactoryReply reply = replyFor(DataFactoryStatus::Ok, "factory world retired");
-			reply.Clock = finalClock;
-			reply.Tombstone = true;
-			WorldOperations.emplace(request.OperationId, WorldOperationRecord{request, reply});
+			bool finalizationFailed = false;
+			if (WorldLifecycle) try {
+					std::string ignored;
+					(void)WorldLifecycle(request.Operation, Worlds, WorldId{}, true, ignored);
+				} catch (...) {
+					finalizationFailed = true;
+				}
+			if (finalizationFailed) {
+				reply.Detail.swap(warning);
+				record->second.Reply.Detail.swap(ledgerWarning);
+			}
 			return reply;
 		}
 
+		const uint64_t liveRevision = Worlds.MutationRevision();
+		uint64_t liveIdentity = 0;
+		if (reset && Worlds.Enter(existing, [&](ecs::Store &store) { liveIdentity = store.Identity(); }) !=
+						 WorldStatus::Ok)
+			return replyFor(DataFactoryStatus::VersionConflict, "world changed during lifecycle preparation");
+		const auto liveStillMatches = [&]() {
+			if (Worlds.MutationRevision() != liveRevision) return false;
+			if (create) return !Worlds.Find(core::Name(request.InstanceId)).IsValid() && OwnedWorlds.empty();
+			if (Worlds.Find(core::Name(request.InstanceId)) != existing ||
+				Epoch != request.ExpectedWorldEpoch || Version != request.ExpectedWorldVersion ||
+				!AllSystemsPaused(request.InstanceId) || ClockOf(existing).Tick != request.ExpectedTick)
+				return false;
+			uint64_t identity = 0;
+			return Worlds.Enter(existing, [&](ecs::Store &store) { identity = store.Identity(); }) ==
+					   WorldStatus::Ok &&
+				   identity == liveIdentity;
+		};
 		WorldSettings settings;
 		settings.Name = core::Name(request.InstanceId.c_str());
 		settings.TickRate = request.TickRate;
 		// Save into the candidate even for create: presentation and bus configuration
 		// belong to the host universe and must survive a no-world lifecycle commit.
-		core::ByteWriter staged(0, MaximumCheckpointBytes);
+		Universe candidate;
+		std::vector<std::byte> originalStore;
+		std::vector<std::byte> originalUniverse;
 		try {
-			if (!Worlds.Save(staged))
-				return replyFor(DataFactoryStatus::Unsupported, "world lifecycle cannot stage a replacement");
+			if (RetainUnaffected) {
+				if (!candidate.StageReplacement(
+						Worlds, settings.Name, MaximumCheckpointBytes, reset ? &originalStore : nullptr
+					))
+					return replyFor(
+						DataFactoryStatus::RestoreIncomplete, "world lifecycle could not stage a replacement"
+					);
+			} else {
+				core::ByteWriter staged(0, MaximumCheckpointBytes);
+				if (!Worlds.Save(staged))
+					return replyFor(
+						DataFactoryStatus::Unsupported, "world lifecycle cannot stage a replacement"
+					);
+				core::ByteReader reader(staged.Bytes());
+				if (!candidate.Load(reader) || reader.Remaining() != 0)
+					return replyFor(
+						DataFactoryStatus::RestoreIncomplete, "world lifecycle could not stage a replacement"
+					);
+				if (reset) originalUniverse = staged.TakeBytes();
+			}
 		} catch (const std::length_error &) {
 			return replyFor(
 				DataFactoryStatus::ResourceLimit, "world lifecycle staging exceeds the byte limit"
 			);
 		}
-		Universe candidate;
-		core::ByteReader reader(staged.Bytes());
-		if (!candidate.Load(reader) || reader.Remaining() != 0)
-			return replyFor(
-				DataFactoryStatus::RestoreIncomplete, "world lifecycle could not stage a replacement"
-			);
+		try {
+			if (!candidate.PreparePresentationReplacement(Worlds, settings.Name))
+				return replyFor(
+					DataFactoryStatus::RestoreIncomplete,
+					"presentation replacement requires a safe point and drained dependent traffic"
+				);
+			std::string detail;
+			if (!PrepareReplacementCandidate(candidate, detail))
+				return replyFor(
+					DataFactoryStatus::RestoreIncomplete,
+					detail.empty() ? "candidate preparation failed" : detail
+				);
+		} catch (...) {
+			return replyFor(DataFactoryStatus::RestoreIncomplete, "candidate preparation threw");
+		}
 		if (reset) {
 			world = candidate.Find(core::Name(request.InstanceId));
 			if (!world.IsValid() || candidate.Destroy(world) != WorldStatus::Ok)
 				return replyFor(DataFactoryStatus::RestoreIncomplete, "world reset could not stage removal");
 		}
 		WorldStatus status = WorldStatus::Ok;
-		world = candidate.Create(settings, &status);
+		if (reset && RetainUnaffected) {
+			world = candidate.AdoptAt(settings, {}, world.Index);
+			if (!world.IsValid()) status = WorldStatus::NoSuchWorld;
+		} else {
+			world = candidate.Create(settings, &status);
+		}
 		if (status != WorldStatus::Ok || !world.IsValid() ||
 			candidate.NameOf(world).Text() != request.InstanceId ||
 			candidate.SettingsOf(world).TickRate != request.TickRate)
@@ -338,32 +684,135 @@ namespace engine::world {
 			return replyFor(
 				DataFactoryStatus::RestoreIncomplete, "world lifecycle could not suspend the candidate"
 			);
+		uint64_t candidateIdentity = 0;
+		if (candidate.Enter(world, [&](ecs::Store &store) { candidateIdentity = store.Identity(); }) !=
+			WorldStatus::Ok)
+			return replyFor(DataFactoryStatus::RestoreIncomplete, "candidate world is unavailable");
+		try {
+			std::string detail;
+			const auto operation = reset ? DataFactoryCandidateFinalOperation::Reset
+										 : DataFactoryCandidateFinalOperation::Create;
+			if (!ValidateReplacementCandidate(candidate, settings.Name, operation, detail))
+				return replyFor(
+					DataFactoryStatus::RestoreIncomplete,
+					detail.empty() ? "final candidate validation failed" : detail
+				);
+		} catch (...) {
+			return replyFor(DataFactoryStatus::RestoreIncomplete, "final candidate validation threw");
+		}
+		uint64_t validatedIdentity = 0;
+		if (candidate.Find(settings.Name) != world ||
+			candidate.Enter(world, [&](ecs::Store &store) { validatedIdentity = store.Identity(); }) !=
+				WorldStatus::Ok ||
+			validatedIdentity != candidateIdentity || candidate.StateOf(world) != WorldState::Suspended ||
+			candidate.SettingsOf(world).TickRate != request.TickRate)
+			return replyFor(
+				DataFactoryStatus::RestoreIncomplete, "final candidate changed during validation"
+			);
 		if (!Participant)
 			return replyFor(DataFactoryStatus::Unsupported, "the host has not installed pause participants");
+		if (RetainUnaffected && !Worlds.CanReplaceWith(candidate, true))
+			return replyFor(
+				DataFactoryStatus::RestoreIncomplete, "retained worlds changed during preparation"
+			);
+		if (!liveStillMatches())
+			return replyFor(DataFactoryStatus::VersionConflict, "world changed during lifecycle preparation");
 		std::string pauseDetail;
 		if (!Participant(world, DataFactoryPauseScope::AllSystems, true, pauseDetail))
 			return replyFor(
 				DataFactoryStatus::RestoreIncomplete,
 				pauseDetail.empty() ? "cannot establish the all_systems pause" : pauseDetail
 			);
+		if (!liveStillMatches()) {
+			std::string ignored;
+			(void)Participant(world, DataFactoryPauseScope::AllSystems, false, ignored);
+			return replyFor(DataFactoryStatus::VersionConflict, "world changed during lifecycle preparation");
+		}
+		if (reset) {
+			bool same = false;
+			try {
+				core::ByteWriter current(0, MaximumCheckpointBytes);
+				if (RetainUnaffected) {
+					if (Worlds.Enter(existing, [&](ecs::Store &store) {
+							if (store.Save(current))
+								same = std::ranges::equal(current.Bytes(), originalStore);
+						}) != WorldStatus::Ok)
+						same = false;
+				} else if (Worlds.Save(current)) {
+					same = std::ranges::equal(current.Bytes(), originalUniverse);
+				}
+			} catch (...) {}
+			if (!same) {
+				std::string ignored;
+				(void)Participant(world, DataFactoryPauseScope::AllSystems, false, ignored);
+				return replyFor(
+					DataFactoryStatus::VersionConflict, "world store changed during lifecycle preparation"
+				);
+			}
+		}
+		DataFactoryReply reply;
+		std::string warning, ledgerWarning;
+		decltype(OwnedWorlds)::node_type ownedNode;
+		decltype(Paused)::node_type pausedNode;
+		decltype(WorldOperations)::iterator record;
+		try {
+			OwnedWorlds.reserve(OwnedWorlds.size() + 1);
+			Paused.reserve(Paused.size() + 1);
+			decltype(OwnedWorlds) stagedOwnership;
+			stagedOwnership.emplace(request.InstanceId, OwnedWorld{request.Seed, request.TickRate});
+			ownedNode = stagedOwnership.extract(request.InstanceId);
+			decltype(Paused) stagedPause;
+			PauseState newPause;
+			newPause.AllSystems = true;
+			stagedPause.emplace(request.InstanceId, std::move(newPause));
+			pausedNode = stagedPause.extract(request.InstanceId);
+			reply = replyFor(DataFactoryStatus::Ok, reset ? "factory world reset" : "factory world created");
+			reply.WorldEpoch = Epoch + 1;
+			reply.WorldVersion = Version + 1;
+			reply.Clock = ClockOf(candidate, world);
+			warning = reply.Detail + "; host finalization threw";
+			ledgerWarning = warning;
+			record = WorldOperations.emplace(request.OperationId, WorldOperationRecord{request, reply}).first;
+		} catch (...) {
+			std::string ignored;
+			try {
+				(void)Participant(world, DataFactoryPauseScope::AllSystems, false, ignored);
+			} catch (...) {}
+			return replyFor(
+				DataFactoryStatus::RestoreIncomplete, "world lifecycle bookkeeping preparation failed"
+			);
+		}
+		if (!Worlds.CanReplaceWith(candidate, RetainUnaffected) ||
+			(RetainUnaffected && !candidate.CommitRetainedWorlds(Worlds))) {
+			WorldOperations.erase(record);
+			std::string ignored;
+			(void)Participant(world, DataFactoryPauseScope::AllSystems, false, ignored);
+			return replyFor(
+				DataFactoryStatus::RestoreIncomplete, "retained worlds changed during preparation"
+			);
+		}
 		Worlds.ReplaceWith(candidate);
 		world = Worlds.Find(core::Name(request.InstanceId));
 		if (!world.IsValid())
 			return replyFor(DataFactoryStatus::RestoreIncomplete, "world replacement did not commit");
-		if (WorldLifecycle) {
-			// Replacement is the atomic commit. The product hook may now publish its
-			// prepared state, but it cannot turn that completed mutation into a refusal.
-			std::string ignored;
-			(void)WorldLifecycle(request.Operation, Worlds, world, true, ignored);
-		}
-		OwnedWorlds[request.InstanceId] = OwnedWorld{request.Seed, request.TickRate};
+		if (auto owned = OwnedWorlds.find(request.InstanceId); owned != OwnedWorlds.end())
+			owned->second = ownedNode.mapped();
+		else
+			OwnedWorlds.insert(std::move(ownedNode));
 		InvalidateWorldState(request.InstanceId);
-		Paused[request.InstanceId].AllSystems = true;
+		Paused.insert(std::move(pausedNode));
 		++Epoch;
 		++Version;
-		DataFactoryReply reply =
-			Reply(world, DataFactoryStatus::Ok, reset ? "factory world reset" : "factory world created");
-		WorldOperations.emplace(request.OperationId, WorldOperationRecord{request, reply});
+		bool finalizationFailed = false;
+		if (WorldLifecycle) try {
+				(void)WorldLifecycle(request.Operation, Worlds, world, true, pauseDetail);
+			} catch (...) {
+				finalizationFailed = true;
+			}
+		if (finalizationFailed) {
+			reply.Detail.swap(warning);
+			record->second.Reply.Detail.swap(ledgerWarning);
+		}
 		return reply;
 	}
 
@@ -1155,7 +1604,11 @@ namespace engine::world {
 	}
 
 	DataFactoryReply DataFactorySession::Restore(std::string_view instanceId, std::string_view checkpointId) {
-		const WorldId live = Resolve(instanceId);
+		if (Worlds.TickInFlight())
+			return Reply(WorldId{}, DataFactoryStatus::RestoreIncomplete, "restore requires a safe point");
+		const std::string instanceKey(instanceId);
+		const std::string checkpointKey(checkpointId);
+		const WorldId live = Resolve(instanceKey);
 		if (!live.IsValid()) return Reply(live, DataFactoryStatus::ValidationFailed, "unknown instance_id");
 		if (RenderOnlyInFlight(instanceId))
 			return Reply(live, DataFactoryStatus::VersionConflict, "render-only presentation is in flight");
@@ -1171,39 +1624,154 @@ namespace engine::world {
 			);
 		if (!detail::CanAdvanceDataFactoryRevision(Epoch, Version, true))
 			return Reply(live, DataFactoryStatus::ResourceLimit, "world lifecycle revision exhausted");
-		const auto found = Checkpoints.find(std::string(checkpointId));
+		const auto found = Checkpoints.find(checkpointKey);
 		if (found == Checkpoints.end())
 			return Reply(live, DataFactoryStatus::StaleSnapshot, "checkpoint is not retained");
+		// Host callbacks may alter the checkpoint table. Keep the selected bytes
+		// and pause flags alive independently of its iterators.
+		const DataFactoryCheckpoint checkpoint = found->second;
+		const uint64_t initialEpoch = Epoch;
+		const uint64_t initialVersion = Version;
+		const uint64_t initialRevision = Worlds.MutationRevision();
+		const uint64_t initialTick = ClockOf(live).Tick;
+		uint64_t initialIdentity = 0;
+		if (Worlds.Enter(live, [&](const ecs::Store &store) { initialIdentity = store.Identity(); }) !=
+			WorldStatus::Ok)
+			return Reply(live, DataFactoryStatus::RestoreIncomplete, "restore requires a safe point");
+		core::ByteWriter initialBytes(0, MaximumCheckpointBytes);
+		bool hasWitness = false;
+		try {
+			hasWitness = Worlds.Save(initialBytes);
+		} catch (...) {}
+		const auto replyWorld = [&] { return Worlds.TickInFlight() ? WorldId{} : Resolve(instanceKey); };
 
-		core::ByteReader reader(found->second.Bytes);
+		core::ByteReader reader(checkpoint.Bytes);
 		Universe candidate;
 		if (!candidate.Load(reader) || reader.Remaining() != 0)
 			return Reply(
 				live, DataFactoryStatus::RestoreIncomplete, "checkpoint is incompatible with this engine"
 			);
+		// The current graph, not the checkpoint's: overrides accepted after the
+		// checkpoint survive restore, and an edit during preparation refuses it.
+		AcceptedSystems accepted;
+		try {
+			if (!accepted.Capture(Worlds))
+				return Reply(live, DataFactoryStatus::RestoreIncomplete, "restore requires a safe point");
+		} catch (...) {
+			return Reply(live, DataFactoryStatus::RestoreIncomplete, "live scheduler could not be copied");
+		}
+		const auto liveStillMatches = [&] {
+			if (Epoch != initialEpoch || Version != initialVersion || Worlds.TickInFlight() ||
+				Worlds.MutationRevision() != initialRevision || Resolve(instanceKey) != live ||
+				ClockOf(live).Tick != initialTick)
+				return false;
+			uint64_t identity = 0;
+			return Worlds.Enter(live, [&](const ecs::Store &store) { identity = store.Identity(); }) ==
+					   WorldStatus::Ok &&
+				   identity == initialIdentity && accepted.Unchanged(Worlds);
+		};
 		RehydrationTransaction rehydration(Rehydrate, RehydrateCommit, RehydrateAbort);
 		std::string rehydrateDetail;
-		if (!rehydration.Prepare(candidate, rehydrateDetail))
+		bool prepared = false;
+		try {
+			prepared = rehydration.Prepare(candidate, rehydrateDetail) &&
+					   accepted.PreserveInto(candidate, rehydrateDetail);
+		} catch (...) {
+			rehydrateDetail = "rehydration threw";
+		}
+		const auto liveUnchanged = [&] {
+			if (!liveStillMatches()) return false;
+			if (!hasWitness) return true;
+			try {
+				core::ByteWriter current(0, MaximumCheckpointBytes);
+				return Worlds.Save(current) && std::ranges::equal(current.Bytes(), initialBytes.Bytes());
+			} catch (...) {
+				return false;
+			}
+		};
+		const auto noteUntrackedChange = [&] {
+			// A raw Store write does not advance the lifecycle revision itself.
+			// Mark an observed change so outstanding tokens cannot still commit.
+			if (!liveUnchanged() && Epoch == initialEpoch && Version == initialVersion &&
+				Version != UINT64_MAX) {
+				++Version;
+				BeginReplayGeneration();
+			}
+		};
+		if (!prepared || !liveUnchanged()) {
+			const bool aborted = rehydration.Abort();
+			const bool unchanged = liveUnchanged();
+			if (!unchanged) noteUntrackedChange();
 			return Reply(
-				live,
-				DataFactoryStatus::RestoreIncomplete,
-				rehydrateDetail.empty() ? "rehydration failed" : std::move(rehydrateDetail)
+				replyWorld(),
+				!aborted	? DataFactoryStatus::RestoreIncomplete
+				: unchanged ? DataFactoryStatus::RestoreIncomplete
+							: DataFactoryStatus::VersionConflict,
+				!aborted				  ? "rehydration abort threw"
+				: !unchanged			  ? "world changed during restore preparation"
+				: rehydrateDetail.empty() ? "rehydration failed"
+										  : std::move(rehydrateDetail)
 			);
+		}
 
 		const PauseState previous = [&] {
-			const auto paused = Paused.find(std::string(instanceId));
+			const auto paused = Paused.find(instanceKey);
 			return paused == Paused.end() ? PauseState{} : paused->second;
 		}();
 		const PauseState restoredPause{
-			.AllSystems = found->second.AllSystemsPaused,
-			.PhysicsOnly = found->second.PhysicsOnlyPaused,
+			.AllSystems = checkpoint.AllSystemsPaused,
+			.PhysicsOnly = checkpoint.PhysicsOnlyPaused,
 			.RenderOnly = {},
 		};
 		std::vector<std::pair<DataFactoryPauseScope, bool>> changed;
+		changed.reserve(2);
+		const auto rollback = [&] {
+			if (Worlds.TickInFlight() || Resolve(instanceKey) != live) return false;
+			uint64_t identity = 0;
+			if (Worlds.Enter(live, [&](const ecs::Store &store) { identity = store.Identity(); }) !=
+					WorldStatus::Ok ||
+				identity != initialIdentity)
+				return false;
+			bool restored = true;
+			for (auto change = changed.rbegin(); change != changed.rend(); ++change) {
+				bool target = change->second;
+				if (Epoch != initialEpoch || Version != initialVersion) {
+					const auto current = Paused.find(instanceKey);
+					target = current != Paused.end() && (change->first == DataFactoryPauseScope::AllSystems
+															 ? current->second.AllSystems
+															 : current->second.PhysicsOnly);
+				}
+				try {
+					std::string ignored;
+					if (!Participant || !Participant(live, change->first, target, ignored)) restored = false;
+				} catch (...) {
+					restored = false;
+				}
+			}
+			return restored;
+		};
+		const auto invalidatePause = [&] {
+			// A nested lifecycle request may have replaced this slot already. Its
+			// new pause belongs to the new Store and must remain intact.
+			if (Worlds.TickInFlight() || Resolve(instanceKey) != live) return;
+			uint64_t identity = 0;
+			if (Worlds.Enter(live, [&](const ecs::Store &store) { identity = store.Identity(); }) !=
+					WorldStatus::Ok ||
+				identity != initialIdentity)
+				return;
+			Paused.erase(instanceKey);
+			if (Version != UINT64_MAX) ++Version;
+			BeginReplayGeneration();
+		};
 		const auto reconcile =
 			[&](DataFactoryPauseScope scope, bool before, bool after, std::string &detail) {
 				if (before == after) return true;
-				if (!Participant || !Participant(live, scope, after, detail)) return false;
+				try {
+					if (!Participant || !Participant(live, scope, after, detail)) return false;
+				} catch (...) {
+					detail = "pause participant threw";
+					return false;
+				}
 				changed.emplace_back(scope, before);
 				return true;
 			};
@@ -1214,14 +1782,31 @@ namespace engine::world {
 			!reconcile(
 				DataFactoryPauseScope::PhysicsOnly, previous.PhysicsOnly, restoredPause.PhysicsOnly, detail
 			)) {
-			for (auto change = changed.rbegin(); change != changed.rend(); ++change) {
-				std::string ignored;
-				(void)Participant(live, change->first, change->second, ignored);
-			}
+			const bool rolledBack = rollback();
+			if (!rolledBack) invalidatePause();
+			const bool aborted = rehydration.Abort();
+			noteUntrackedChange();
 			return Reply(
-				live,
+				replyWorld(),
 				DataFactoryStatus::RestoreIncomplete,
-				detail.empty() ? "could not reconcile paused subsystems" : detail
+				!aborted		 ? "rehydration abort threw"
+				: !rolledBack	 ? "could not roll back paused subsystems"
+				: detail.empty() ? "could not reconcile paused subsystems"
+								 : detail
+			);
+		}
+		if (!liveStillMatches()) {
+			const bool rolledBack = rollback();
+			if (!rolledBack) invalidatePause();
+			const bool aborted = rehydration.Abort();
+			noteUntrackedChange();
+			return Reply(
+				replyWorld(),
+				rolledBack && aborted ? DataFactoryStatus::VersionConflict
+									  : DataFactoryStatus::RestoreIncomplete,
+				!aborted	 ? "rehydration abort threw"
+				: rolledBack ? "world changed during pause reconciliation"
+							 : "could not roll back paused subsystems"
 			);
 		}
 
@@ -1233,11 +1818,11 @@ namespace engine::world {
 		Epoch++;
 		Version++;
 		BeginReplayGeneration();
-		found->second.ReplayGeneration = ReplayGeneration;
+		if (const auto retained = Checkpoints.find(checkpointKey); retained != Checkpoints.end())
+			retained->second.ReplayGeneration = ReplayGeneration;
 		Paused.clear();
-		if (restoredPause.AllSystems || restoredPause.PhysicsOnly)
-			Paused.emplace(std::string(instanceId), restoredPause);
-		const WorldId restored = Resolve(instanceId);
+		if (restoredPause.AllSystems || restoredPause.PhysicsOnly) Paused.emplace(instanceKey, restoredPause);
+		const WorldId restored = Resolve(instanceKey);
 		return Reply(restored, DataFactoryStatus::Ok, "restored through a scratch universe and fresh epoch");
 	}
 
@@ -1323,41 +1908,68 @@ namespace engine::world {
 			return Reply(
 				live, DataFactoryStatus::RestoreIncomplete, "checkpoint is incompatible with this engine"
 			);
+		// Replay runs the current accepted graph, so the scratch ticks match
+		// what the live world would have computed with its present overrides.
+		AcceptedSystems accepted;
+		try {
+			if (!accepted.Capture(Worlds))
+				return Reply(
+					live, DataFactoryStatus::RestoreIncomplete, "backward seek requires a safe point"
+				);
+		} catch (...) {
+			return Reply(live, DataFactoryStatus::RestoreIncomplete, "live scheduler could not be copied");
+		}
+		const uint64_t initialEpoch = Epoch;
+		const uint64_t initialVersion = Version;
 		RehydrationTransaction rehydration(Rehydrate, RehydrateCommit, RehydrateAbort);
-		std::string rehydrateDetail;
-		if (!rehydration.Prepare(candidate, rehydrateDetail))
+		// Aborts host preparation, then reports a live scheduler edited by a
+		// host callback as a conflict at a fresh revision, so stale tokens fail.
+		const auto refuse = [&](std::string detail) {
+			const bool aborted = rehydration.Abort();
+			const bool changed = !accepted.Unchanged(Worlds);
+			if (changed && Epoch == initialEpoch && Version == initialVersion && Version != UINT64_MAX) {
+				++Version;
+				BeginReplayGeneration();
+			}
 			return Reply(
-				live,
-				DataFactoryStatus::RestoreIncomplete,
-				rehydrateDetail.empty() ? "rehydration failed" : std::move(rehydrateDetail)
+				Worlds.TickInFlight() ? WorldId{} : Resolve(instanceId),
+				!aborted  ? DataFactoryStatus::RestoreIncomplete
+				: changed ? DataFactoryStatus::VersionConflict
+						  : DataFactoryStatus::RestoreIncomplete,
+				!aborted  ? "rehydration abort threw"
+				: changed ? "world changed during backward seek preparation"
+						  : std::move(detail)
 			);
+		};
+		std::string rehydrateDetail;
+		bool prepared = false;
+		try {
+			prepared = rehydration.Prepare(candidate, rehydrateDetail) &&
+					   accepted.PreserveInto(candidate, rehydrateDetail);
+		} catch (...) {
+			rehydrateDetail = "rehydration threw";
+		}
+		if (!prepared) return refuse(rehydrateDetail.empty() ? "rehydration failed" : rehydrateDetail);
 		const WorldId target = candidate.Find(core::Name(instanceId));
 		if (!target.IsValid() || candidate.StatisticsOf(target).Ticks != selected->second.Tick)
-			return Reply(
-				live, DataFactoryStatus::RestoreIncomplete, "checkpoint identity or clock is incompatible"
-			);
+			return refuse("checkpoint identity or clock is incompatible");
 		for (const ReplayStep &step : replay) {
 			if (!IsCanonicalInterval(target, step.Interval))
-				return Reply(
-					live, DataFactoryStatus::RestoreIncomplete, "fixed-step replay failed in scratch state"
-				);
+				return refuse("fixed-step replay failed in scratch state");
 			DataFactoryActionCommit replayCommit;
 			if (!step.Actions.empty()) {
 				std::string replayDetail;
 				if (!ReplayActionExecutor(candidate, target, step.Actions, replayCommit, replayDetail) ||
 					!replayCommit)
-					return Reply(
-						live,
-						DataFactoryStatus::RestoreIncomplete,
-						replayDetail.empty() ? "candidate-safe action replay refused"
-											 : std::move(replayDetail)
+					return refuse(
+						replayDetail.empty() ? "candidate-safe action replay refused" : replayDetail
 					);
 			}
 			if (candidate.StepPaused(target, replayCommit) != WorldStatus::Ok)
-				return Reply(
-					live, DataFactoryStatus::RestoreIncomplete, "fixed-step replay failed in scratch state"
-				);
+				return refuse("fixed-step replay failed in scratch state");
 		}
+		if (Epoch != initialEpoch || Version != initialVersion || !accepted.Unchanged(Worlds))
+			return refuse("world changed during backward seek preparation");
 
 		Worlds.ReplaceWith(candidate);
 		rehydration.Commit();
@@ -1378,23 +1990,89 @@ namespace engine::world {
 	DataFactoryReply DataFactorySession::CommitExternalMutation(
 		std::string_view instanceId, uint64_t expectedTick, uint64_t expectedVersion
 	) {
-		const WorldId world = Resolve(instanceId);
-		if (!world.IsValid()) return Reply(world, DataFactoryStatus::ValidationFailed, "unknown instance_id");
-		if (RenderOnlyInFlight(instanceId))
-			return Reply(world, DataFactoryStatus::VersionConflict, "render-only presentation is in flight");
-		if (!AllSystemsPaused(instanceId))
+		auto prepared = PrepareExternalMutation(instanceId, expectedTick, expectedVersion);
+		if (prepared.Reply().Status == DataFactoryStatus::Ok && !CommitPreparedExternalMutation(prepared))
 			return Reply(
-				world, DataFactoryStatus::NotPaused, "external mutation requires an all_systems pause"
+				Resolve(instanceId),
+				DataFactoryStatus::VersionConflict,
+				"external mutation preparation became stale"
 			);
-		if (expectedVersion != Version)
-			return Reply(world, DataFactoryStatus::VersionConflict, "expected_world_version does not match");
-		if (ClockOf(world).Tick != expectedTick)
-			return Reply(
-				world, DataFactoryStatus::VersionConflict, "expected_tick does not match the completed tick"
-			);
-		Version++;
+		return std::move(prepared).TakeReply();
+	}
+
+	DataFactoryPreparedExternalMutation DataFactorySession::PrepareExternalMutation(
+		std::string_view instanceId, uint64_t expectedTick, uint64_t expectedVersion
+	) {
+		DataFactoryPreparedExternalMutation prepared;
+		prepared.Owner = this;
+		prepared.Reply_ = [&]() -> DataFactoryReply {
+			if (Worlds.RetainedSourceRevision != 0)
+				return Reply(
+					WorldId{},
+					DataFactoryStatus::RestoreIncomplete,
+					"factory session is hosted on a replacement candidate"
+				);
+			const WorldId world = Resolve(instanceId);
+			if (!world.IsValid())
+				return Reply(world, DataFactoryStatus::ValidationFailed, "unknown instance_id");
+			if (RenderOnlyInFlight(instanceId))
+				return Reply(
+					world, DataFactoryStatus::VersionConflict, "render-only presentation is in flight"
+				);
+			if (!AllSystemsPaused(instanceId))
+				return Reply(
+					world, DataFactoryStatus::NotPaused, "external mutation requires an all_systems pause"
+				);
+			if (expectedVersion != Version)
+				return Reply(
+					world, DataFactoryStatus::VersionConflict, "expected_world_version does not match"
+				);
+			if (ClockOf(world).Tick != expectedTick)
+				return Reply(
+					world,
+					DataFactoryStatus::VersionConflict,
+					"expected_tick does not match the completed tick"
+				);
+			if (Version == UINT64_MAX)
+				return Reply(world, DataFactoryStatus::ResourceLimit, "world revision exhausted");
+			DataFactoryReply reply =
+				Reply(world, DataFactoryStatus::Ok, "external atomic mutation committed at a fresh revision");
+			reply.WorldVersion = Version + 1;
+			return reply;
+		}();
+		if (prepared.Reply_.Status == DataFactoryStatus::Ok) {
+			prepared.Name = core::Name(instanceId);
+			prepared.World = Worlds.Find(prepared.Name);
+			prepared.Identity = Worlds.StoreIdentityOf(prepared.World);
+			prepared.Tick = expectedTick;
+		}
+		return prepared;
+	}
+
+	bool DataFactorySession::CanCommitPreparedExternalMutation(
+		const DataFactoryPreparedExternalMutation &prepared
+	) const noexcept {
+		if (Worlds.RetainedSourceRevision != 0 || prepared.Owner != this ||
+			prepared.Reply_.Status != DataFactoryStatus::Ok || prepared.Reply_.WorldEpoch != Epoch ||
+			Version == UINT64_MAX || prepared.Reply_.WorldVersion != Version + 1 ||
+			!prepared.World.IsValid() || prepared.Identity == 0 ||
+			Worlds.Find(prepared.Name) != prepared.World ||
+			Worlds.StoreIdentityOf(prepared.World) != prepared.Identity ||
+			Worlds.StateOf(prepared.World) != WorldState::Suspended ||
+			ClockOf(prepared.World).Tick != prepared.Tick)
+			return false;
+		const auto paused = Paused.find(prepared.Reply_.InstanceId);
+		return paused != Paused.end() && paused->second.AllSystems && !paused->second.RenderOnly;
+	}
+
+	bool DataFactorySession::CommitPreparedExternalMutation(
+		DataFactoryPreparedExternalMutation &prepared
+	) noexcept {
+		if (!CanCommitPreparedExternalMutation(prepared)) return false;
+		prepared.Owner = nullptr;
+		++Version;
 		BeginReplayGeneration();
-		return Reply(world, DataFactoryStatus::Ok, "external atomic mutation committed at a fresh revision");
+		return true;
 	}
 
 	DataFactoryReply DataFactorySession::ApplyIntervention(
@@ -1444,6 +2122,16 @@ namespace engine::world {
 				"intervention rollback exceeds the configured byte limit"
 			);
 		}
+		// The pre-action graph: a failed executor's own scheduler edits roll back with its state.
+		AcceptedSystems accepted;
+		try {
+			if (!accepted.Capture(Worlds))
+				return Reply(
+					world, DataFactoryStatus::RestoreIncomplete, "intervention requires a safe point"
+				);
+		} catch (...) {
+			return Reply(world, DataFactoryStatus::RestoreIncomplete, "live scheduler could not be copied");
+		}
 		std::string detail;
 		bool applied = false;
 		try {
@@ -1465,15 +2153,46 @@ namespace engine::world {
 			return Reply(
 				world, DataFactoryStatus::RestoreIncomplete, "intervention rollback checkpoint is invalid"
 			);
+		// Re-declared after `rollback` so its old bindings are released before the old stores.
+		AcceptedSystems preActionSystems = std::move(accepted);
+		// Witness of the live graph as the failed executor left it. A host edit
+		// during rollback preparation is not the executor's to undo, so it wins:
+		// the rollback is refused and the world moves to a fresh revision.
+		AcceptedSystems afterAction;
+		try {
+			if (!afterAction.Capture(Worlds))
+				return Reply(
+					world, DataFactoryStatus::RestoreIncomplete, "intervention rollback requires a safe point"
+				);
+		} catch (...) {
+			return Reply(world, DataFactoryStatus::RestoreIncomplete, "live scheduler could not be copied");
+		}
 		RehydrationTransaction rehydration(Rehydrate, RehydrateCommit, RehydrateAbort);
 		std::string rehydrateDetail;
-		if (!rehydration.Prepare(rollback, rehydrateDetail))
+		bool prepared = false;
+		try {
+			prepared = rehydration.Prepare(rollback, rehydrateDetail) &&
+					   preActionSystems.PreserveInto(rollback, rehydrateDetail);
+		} catch (...) {
+			rehydrateDetail = "intervention rollback rehydration threw";
+		}
+		if (!prepared || !afterAction.Unchanged(Worlds)) {
+			const bool aborted = rehydration.Abort();
+			const bool changed = !afterAction.Unchanged(Worlds);
+			if (changed && Version != UINT64_MAX) {
+				++Version;
+				BeginReplayGeneration();
+			}
 			return Reply(
-				world,
-				DataFactoryStatus::RestoreIncomplete,
-				rehydrateDetail.empty() ? "intervention rollback rehydration failed"
-										: std::move(rehydrateDetail)
+				Worlds.TickInFlight() ? WorldId{} : Resolve(instanceId),
+				aborted && changed ? DataFactoryStatus::VersionConflict
+								   : DataFactoryStatus::RestoreIncomplete,
+				!aborted				  ? "rehydration abort threw"
+				: changed				  ? "world changed during intervention rollback preparation"
+				: rehydrateDetail.empty() ? "intervention rollback rehydration failed"
+										  : std::move(rehydrateDetail)
 			);
+		}
 		Worlds.ReplaceWith(rollback);
 		rehydration.Commit();
 		return Reply(

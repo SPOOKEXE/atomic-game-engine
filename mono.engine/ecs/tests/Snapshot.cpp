@@ -1,5 +1,8 @@
+#include "Archetype.hpp"
+
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Random.hpp>
+#include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Instance.hpp>
@@ -11,10 +14,12 @@
 
 #include <algorithm>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 TEST_SUITE_ID("engine.ecs.snapshot")
+TEST_TIER("fast")
 
 using engine::core::ByteReader;
 using engine::core::ByteWriter;
@@ -47,6 +52,17 @@ namespace snapshot_test {
 		int Value = 0;
 	};
 	struct Asleep {};
+	struct ThrowOnRead {
+		uint32_t Value = 0;
+	};
+	void WriteThrowOnRead(ByteWriter &writer, const void *data, size_t count) {
+		const auto *values = static_cast<const ThrowOnRead *>(data);
+		for (size_t i = 0; i < count; i++)
+			writer.WriteUInt32(values[i].Value);
+	}
+	void ReadThrowOnRead(ByteReader &, void *, size_t) {
+		throw std::runtime_error("snapshot read failure");
+	}
 
 	// Holds an entity handle, which is the case the directory has to come back
 	// exactly for: a parent, a target, an owner.
@@ -93,264 +109,486 @@ namespace snapshot_test {
 
 using namespace snapshot_test;
 
-TEST_CASE("an empty world round-trips", "[ecs]") {
+TEST_CASE("snapshot restores pending component and tree changes", "[ecs][snapshot][changes]") {
+	const auto instance = engine::ecs::Classes::RegisterInstanceRoot();
 	Store source("source");
+	source.Observe<Spot>();
+	source.ObserveTree();
+	const Entity parent = source.CreateInstance(instance, "parent");
+	const Entity first = source.CreateInstance(instance, "first");
+	const Entity second = source.CreateInstance(instance, "second");
+	source.Set<Spot>(first, Spot{1.0f, 0.0f});
+	source.Set<Spot>(second, Spot{2.0f, 0.0f});
+	source.ClearChanges();
+	source.Set<Spot>(second, Spot{3.0f, 0.0f});
+	source.Set<Spot>(first, Spot{4.0f, 0.0f});
+	REQUIRE(source.SetParent(first, parent));
+	const auto writeVersion = source.ComponentChangeVersion<Spot>();
+	const auto clearVersion = source.ComponentClearedChangeVersion<Spot>();
+	const auto membershipVersion = source.ComponentMembershipVersion<Spot>();
+
+	ByteWriter bytes;
+	REQUIRE(source.Save(bytes));
 	Store restored("restored");
-
-	REQUIRE(Transfer(source, restored));
-	REQUIRE(restored.CountMatching<Spot>() == 0);
-	REQUIRE(restored.TableCount() == 0);
+	// The old destination queue must not leak into the newly loaded world.
+	restored.Observe<Spot>();
+	restored.Set<Spot>(restored.Create(), Spot{9.0f, 0.0f});
+	ByteReader reader(bytes.Bytes());
+	REQUIRE(restored.Load(reader));
+	CHECK(restored.TreeObserved());
+	CHECK(restored.ComponentChangeVersion<Spot>() == writeVersion);
+	CHECK(restored.ComponentClearedChangeVersion<Spot>() == clearVersion);
+	CHECK(restored.ComponentMembershipVersion<Spot>() == membershipVersion);
+	std::vector<Entity> changed;
+	restored.EachChanged<Spot>([&](Entity entity, const Spot &) { changed.push_back(entity); });
+	CHECK((changed == std::vector<Entity>{second, first}));
+	std::vector<engine::ecs::TreeChange> tree;
+	restored.TakeTreeChanges(tree);
+	REQUIRE(tree.size() == 1);
+	CHECK(tree[0].Instance == first);
+	CHECK(tree[0].From == NULL_ENTITY);
+	CHECK(tree[0].To == parent);
 }
 
-TEST_CASE("a cloned world is independent and keeps its identity", "[ecs]") {
-	Store source("simulation");
+TEST_CASE(
+	"snapshot dirty bits follow component names across registration orders", "[ecs][snapshot][changes]"
+) {
+	using namespace engine::ecs;
+	const ComponentId spot = Components::Of<Spot>();
+	const ComponentId push = Components::Of<Push>();
+	const ComponentId dirty = Components::Of<DirtyBits>();
+	const ComponentSet &set = ComponentSet::Intern({spot, push, dirty});
+	std::vector<ComponentId> writerOrder(set.Ids().begin(), set.Ids().end());
+	const auto spotInWriter = std::find(writerOrder.begin(), writerOrder.end(), spot);
+	const auto pushInWriter = std::find(writerOrder.begin(), writerOrder.end(), push);
+	REQUIRE(spotInWriter != writerOrder.end());
+	REQUIRE(pushInWriter != writerOrder.end());
+	std::iter_swap(spotInWriter, pushInWriter);
+
+	Archetype original(set);
+	original.Append(Entity{17});
+	DirtyBits writerBits;
+	writerBits.Mark(
+		static_cast<size_t>(std::find(writerOrder.begin(), writerOrder.end(), spot) - writerOrder.begin())
+	);
+	original.Find(dirty)->Assign(0, &writerBits);
+	ByteWriter encoded;
+	encoded.WriteUInt64(17);
+	for (const ComponentId id : writerOrder)
+		REQUIRE(original.Find(id)->Write(encoded));
+
+	Archetype loaded(set);
+	ByteReader reader(encoded.Bytes());
+	REQUIRE(loaded.Read(reader, 1, writerOrder));
+	const auto &bits = *static_cast<const DirtyBits *>(loaded.Find(dirty)->At(0));
+	const auto ids = set.Ids();
+	CHECK(bits.Test(static_cast<size_t>(std::find(ids.begin(), ids.end(), spot) - ids.begin())));
+	CHECK_FALSE(bits.Test(static_cast<size_t>(std::find(ids.begin(), ids.end(), push) - ids.begin())));
+}
+
+TEST_CASE("legacy snapshots reconstruct pending observed rows", "[ecs][snapshot][changes]") {
+	Store source("legacy");
+	source.Observe<Spot>();
 	const Entity entity = source.Create();
-	source.Set<Spot>(entity, Spot{3.0f, 4.0f});
-	source.AdvanceTick(0.25f);
-
-	Store preview("preview");
-	REQUIRE(source.CloneTo(preview));
-	REQUIRE(preview.Name() == "preview");
-	REQUIRE(preview.Alive(entity));
-	REQUIRE(preview.Get<Spot>(entity)->X == 3.0f);
-	REQUIRE(preview.Time().Tick == source.Time().Tick);
-
-	preview.Set<Spot>(entity, Spot{9.0f, 4.0f});
-	REQUIRE(source.Get<Spot>(entity)->X == 3.0f);
-	REQUIRE(preview.Get<Spot>(entity)->X == 9.0f);
+	source.Set<Spot>(entity, Spot{4.0f, 2.0f});
+	ByteWriter writer;
+	REQUIRE(source.Save(writer));
+	// Version 8 ends after the observed component list. This world has one
+	// observed row and no tree events in the version 9 feed trailer.
+	constexpr size_t trailerBytes = 8 + 3 * 8 + 8 + 8 + 1 + 8;
+	REQUIRE(writer.Size() >= trailerBytes);
+	std::vector<std::byte> legacy(writer.Bytes().begin(), writer.Bytes().end() - trailerBytes);
+	legacy[8] = std::byte{8};
+	// Version 10 added a saved-definition count after the component names.
+	ByteReader header(writer.Bytes());
+	header.ReadUInt64();
+	header.ReadUInt32();
+	header.ReadString();
+	for (uint32_t index = header.ReadUInt32(); index > 0; index--)
+		header.ReadName();
+	REQUIRE(header.ReadUInt32() == 0);
+	const auto definitions = legacy.begin() + static_cast<std::ptrdiff_t>(header.Position()) - 4;
+	legacy.erase(definitions, definitions + 4);
+	Store restored("restored");
+	ByteReader reader(legacy);
+	REQUIRE(restored.Load(reader));
+	CHECK(restored.Changed<Spot>(entity));
+	std::vector<Entity> changed;
+	restored.EachChanged<Spot>([&](Entity seen, const Spot &) { changed.push_back(seen); });
+	CHECK(changed == std::vector<Entity>{entity});
 }
 
-TEST_CASE("transferred snapshot contents keep the destination identity", "[ecs]") {
+TEST_CASE(
+	"loading a snapshot preserves destination observers and advances epochs", "[ecs][snapshot][changes]"
+) {
 	Store source("source");
 	const Entity entity = source.Create();
-	source.Set<Spot>(entity, Spot{5.0f, 6.0f});
+	source.Set<Spot>(entity, Spot{2.0f, 0.0f});
 	ByteWriter writer;
 	REQUIRE(source.Save(writer));
 
-	Store destination("destination");
+	Store restored("restored");
+	size_t heard = 0;
+	restored.OnChanged<Spot>([&](Store &, Entity, const Spot &) { heard++; });
+	const Entity old = restored.Create();
+	restored.Set<Spot>(old, Spot{1.0f, 0.0f});
+	const auto previousWrite = restored.ComponentChangeVersion<Spot>();
+	const auto previousMembership = restored.ComponentMembershipVersion<Spot>();
+	const auto previousWorld = restored.ChangeVersion();
 	ByteReader reader(writer.Bytes());
-	REQUIRE(destination.LoadContents(reader));
-	CHECK(reader.AtEnd());
-	CHECK(destination.Name() == "destination");
-	REQUIRE(destination.Get<Spot>(entity) != nullptr);
-	CHECK(destination.Get<Spot>(entity)->X == 5.0f);
+	REQUIRE(restored.Load(reader));
+	CHECK(restored.Observed<Spot>());
+	CHECK(restored.ComponentChangeVersion<Spot>() > previousWrite);
+	CHECK(restored.ComponentClearedChangeVersion<Spot>() > previousWrite);
+	CHECK(restored.ComponentMembershipVersion<Spot>() > previousMembership);
+	CHECK(restored.ChangeVersion() > previousWorld);
+	CHECK_FALSE(restored.Changed<Spot>(entity));
+	restored.Set<Spot>(entity, Spot{3.0f, 0.0f});
+	CHECK(restored.FlushSignals() == 1);
+	CHECK(heard == 1);
 }
 
-TEST_CASE("entities and components come back", "[ecs]") {
+TEST_CASE("equal observed snapshot epochs still invalidate destination cursors", "[ecs][snapshot][changes]") {
 	Store source("source");
+	source.Observe<Spot>();
+	const Entity entity = source.Create();
+	source.Set<Spot>(entity, Spot{2.0f, 0.0f});
+	Store restored("restored");
+	restored.Observe<Spot>();
+	restored.Set<Spot>(restored.Create(), Spot{1.0f, 0.0f});
+	const auto previous = restored.ComponentChangeVersion<Spot>();
+	const auto previousWorld = restored.ChangeVersion();
+	REQUIRE(source.ComponentChangeVersion<Spot>() == previous);
+	ByteWriter writer;
+	REQUIRE(source.Save(writer));
+	ByteReader reader(writer.Bytes());
+	REQUIRE(restored.Load(reader));
+	CHECK(restored.ComponentChangeVersion<Spot>() > previous);
+	CHECK(restored.ComponentClearedChangeVersion<Spot>() > previous);
+	CHECK(restored.ChangeVersion() > previousWorld);
+}
 
-	for (int index = 0; index < 64; index++) {
-		const Entity entity = source.Create();
-		source.Set<Spot>(entity, Spot{static_cast<float>(index), 0.0f});
-		if (index % 2 == 0) {
-			source.Set<Push>(entity, Push{1.0f});
+TEST_CASE("failed snapshot load keeps existing change listeners usable", "[ecs][snapshot][changes]") {
+	Store store("receiver");
+	size_t heard = 0;
+	store.OnChanged<Spot>([&](Store &, Entity, const Spot &) { heard++; });
+	store.Set<Spot>(store.Create(), Spot{1.0f, 0.0f});
+	store.ClearChanges();
+	const std::vector<std::byte> invalid{std::byte{0}};
+	ByteReader reader(invalid);
+	REQUIRE_FALSE(store.Load(reader));
+	REQUIRE(store.TableCount() == 0);
+	store.Set<Spot>(store.Create(), Spot{2.0f, 0.0f});
+	CHECK(store.FlushSignals() == 1);
+	CHECK(heard == 1);
+}
+
+TEST_CASE("throwing snapshot load keeps listeners and invalidates identity", "[ecs][snapshot][changes]") {
+	Components::Register<ThrowOnRead>("snapshot_test.ThrowOnRead", WriteThrowOnRead, ReadThrowOnRead);
+	Store source("source");
+	source.Set<ThrowOnRead>(source.Create(), ThrowOnRead{1});
+	ByteWriter bytes;
+	REQUIRE(source.Save(bytes));
+	Store receiver("receiver");
+	size_t heard = 0;
+	receiver.OnChanged<Spot>([&](Store &, Entity, const Spot &) { heard++; });
+	receiver.Set<Spot>(receiver.Create(), Spot{1.0f, 0.0f});
+	receiver.ClearChanges();
+	const uint64_t identity = receiver.Identity();
+	ByteReader reader(bytes.Bytes());
+	REQUIRE_THROWS_AS(receiver.Load(reader), std::runtime_error);
+	CHECK(receiver.Identity() != identity);
+	CHECK(receiver.TableCount() == 0);
+	receiver.Set<Spot>(receiver.Create(), Spot{2.0f, 0.0f});
+	CHECK(receiver.FlushSignals() == 1);
+	CHECK(heard == 1);
+}
+
+TEST_CASE("applying a snapshot retains the receiver's dirty bits", "[ecs][snapshot][changes]") {
+	Store source("source");
+	source.Observe<Spot>();
+	const Entity entity = source.Create();
+	source.Set<Spot>(entity, Spot{2.0f, 0.0f});
+	source.ClearChanges();
+	Store receiver("receiver");
+	REQUIRE(Transfer(source, receiver));
+	receiver.Set<Spot>(entity, Spot{3.0f, 0.0f});
+	REQUIRE(receiver.Changed<Spot>(entity));
+	ByteWriter writer;
+	REQUIRE(source.Save(writer));
+	ByteReader reader(writer.Bytes());
+	REQUIRE(receiver.Apply(reader, engine::ecs::ApplyMode::Overlay));
+	CHECK(receiver.Changed<Spot>(entity));
+	std::vector<Entity> changed;
+	receiver.EachChanged<Spot>([&](Entity seen, const Spot &) { changed.push_back(seen); });
+	CHECK(changed == std::vector<Entity>{entity});
+}
+
+TEST_CASE("dirty bits follow their component when a row changes tables", "[ecs][snapshot][changes]") {
+	const auto spot = Components::Of<Spot>();
+	const auto push = Components::Of<Push>();
+	Store store("relocation");
+	store.Observe<Spot>();
+	store.Observe<Push>();
+	const Entity entity = store.Create();
+	if (spot.Index > push.Index) {
+		store.Set<Spot>(entity, Spot{1.0f, 0.0f});
+		store.ClearChanges();
+		store.Set<Spot>(entity, Spot{2.0f, 0.0f});
+		store.Set<Push>(entity, Push{3.0f});
+		CHECK(store.Changed<Spot>(entity));
+		store.ClearChanges();
+		store.Set<Spot>(entity, Spot{4.0f, 0.0f});
+		store.Remove<Push>(entity);
+		CHECK(store.Changed<Spot>(entity));
+	} else {
+		store.Set<Push>(entity, Push{1.0f});
+		store.ClearChanges();
+		store.Set<Push>(entity, Push{2.0f});
+		store.Set<Spot>(entity, Spot{3.0f, 0.0f});
+		CHECK(store.Changed<Push>(entity));
+		store.ClearChanges();
+		store.Set<Push>(entity, Push{4.0f});
+		store.Remove<Spot>(entity);
+		CHECK(store.Changed<Push>(entity));
+	}
+}
+
+TEST_CASE("snapshot corrections retain attributes of surviving local instances", "[ecs][attributes]") {
+	using namespace engine::ecs;
+	const auto instance = Classes::RegisterInstanceRoot();
+	for (const auto mode : {ApplyMode::Authoritative, ApplyMode::Overlay}) {
+		Store authority("authority");
+		const Entity workspace = authority.CreateInstance(instance, "Workspace");
+		const engine::core::Name caption("Caption");
+		AttributeValue serverText;
+		serverText.Type = PropertyType::String;
+		serverText.String = "initial server text";
+		REQUIRE(SetAttribute(authority, workspace, caption, serverText));
+		Store receiver("receiver");
+		REQUIRE(Transfer(authority, receiver));
+		const Entity local = receiver.CreatePredictedInstance(instance, "Local");
+		REQUIRE(receiver.SetParent(local, workspace));
+		AttributeValue localText = serverText;
+		localText.String = "client text";
+		REQUIRE(SetAttribute(receiver, local, caption, localText));
+		const auto localRevision = AttributeRevision(receiver, local, caption);
+		const engine::core::Name removed("Removed");
+		REQUIRE(SetAttribute(receiver, local, removed, localText));
+		REQUIRE(SetAttribute(receiver, local, removed, AttributeValue{}));
+		const auto removedRevision = AttributeRevision(receiver, local, removed);
+		receiver.SetAdoptOnly(true);
+		for (int correction = 0; correction < 3; correction++) {
+			serverText.String = "server update " + std::to_string(correction);
+			REQUIRE(SetAttribute(authority, workspace, caption, serverText));
+			ByteWriter writer;
+			REQUIRE(authority.Save(writer));
+			ByteReader reader(writer.Bytes());
+			REQUIRE(receiver.Apply(reader, mode));
+			AttributeValue actual;
+			REQUIRE(GetAttribute(receiver, workspace, caption, actual));
+			CHECK(actual.String == serverText.String);
+			REQUIRE(GetAttribute(receiver, local, caption, actual));
+			CHECK(actual.String == localText.String);
+			CHECK(AttributeRevision(receiver, local, caption) == localRevision);
+			CHECK_FALSE(GetAttribute(receiver, local, removed, actual));
+			CHECK(AttributeRevision(receiver, local, removed) == removedRevision);
 		}
+		REQUIRE(SetAttribute(receiver, local, caption, localText));
+		CHECK(AttributeRevision(receiver, local, caption) > removedRevision);
 	}
-
-	Store restored("restored");
-	REQUIRE(Transfer(source, restored));
-
-	REQUIRE(restored.CountMatching<Spot>() == 64);
-	REQUIRE(restored.CountMatching<Spot, Push>() == 32);
-	REQUIRE(SpotsIn(restored) == SpotsIn(source));
 }
 
-TEST_CASE("a tree survives a snapshot, links and order and all", "[ecs]") {
-	// **The guard on `ecs.Hierarchy` having a wire format.** Replication sends
-	// only the parent handle and the far side rebuilds its own child lists from
-	// it, because one store's `FirstChild` and `NextSibling` are an index into
-	// that store and writing them into another one is how a sibling list comes
-	// to contain itself.
-	//
-	// A snapshot must not do that. `Column::Write` uses `TypeDescriptor::Write`
-	// and never `Wire` - `WireFormat`'s own header says a lossy form must not
-	// reach one - so a saved world carries the whole node and comes back with
-	// its tree intact. If that ever stopped being true, an `.agame` would open
-	// with every instance a root and nothing would say so until somebody looked
-	// in the explorer.
-	engine::ecs::Classes::RegisterInstanceRoot();
+TEST_CASE("snapshot corrections preserve reachable local instance trees", "[ecs]") {
+	using engine::ecs::ApplyMode;
+	const auto instance = engine::ecs::Classes::RegisterInstanceRoot();
+	for (const auto mode : {ApplyMode::Authoritative, ApplyMode::Overlay}) {
+		Store authority("authority");
+		const Entity workspace = authority.CreateInstance(instance, "Workspace");
+		const Entity gui = authority.CreateInstance(instance, "PlayerGui");
+		const Entity moving = authority.CreateInstance(instance, "Moving");
+		REQUIRE(authority.SetParent(moving, workspace));
+		Store receiver("receiver");
+		REQUIRE(Transfer(authority, receiver));
 
-	Store source("source");
-	const Entity parent = source.CreateInstance(engine::ecs::Classes::RegisterInstanceRoot(), "Parent");
+		const Entity first = receiver.CreatePredictedInstance(instance, "FirstLocal");
+		const Entity second = receiver.CreatePredictedInstance(instance, "SecondLocal");
+		const Entity nested = receiver.CreatePredictedInstance(instance, "NestedLocal");
+		const Entity screen = receiver.CreatePredictedInstance(instance, "LocalScreen");
+		REQUIRE(receiver.SetParent(first, workspace));
+		REQUIRE(receiver.SetParent(second, workspace));
+		REQUIRE(receiver.SetParent(nested, first));
+		REQUIRE(receiver.SetParent(screen, gui));
+		receiver.Set<Spot>(nested, Spot{42.0f, 7.0f});
+		receiver.Set<Linked>(first, Linked{nested});
+		receiver.ObserveTree();
+		int localRemovals = 0;
+		receiver.OnDescendantRemoving([&](Entity, Entity subject) {
+			if (Store::IsPredicted(subject)) localRemovals++;
+		});
+		int changes = 0;
+		const auto connection = receiver.OnChanged<Spot>([&](Store &, Entity entity, const Spot &spot) {
+			if (entity == nested) {
+				CHECK(spot.X >= 42.0f);
+				changes++;
+			}
+		});
+		receiver.ClearChanges();
+		const auto apply = [&] {
+			ByteWriter writer;
+			REQUIRE(authority.Save(writer));
+			ByteReader reader(writer.Bytes());
+			REQUIRE(receiver.Apply(reader, mode));
+		};
+		const auto children = [&](Entity parent) {
+			std::vector<Entity> result;
+			receiver.EachChild(parent, [&](Entity child) { result.push_back(child); });
+			return result;
+		};
+		const Entity added = authority.CreateInstance(instance, "Added");
+		REQUIRE(authority.SetParent(added, workspace));
+		REQUIRE(authority.SetParent(moving, gui));
+		for (int correction = 0; correction < 3; correction++) {
+			apply();
+			CHECK(children(workspace) == std::vector<Entity>{added, first, second});
+			CHECK(children(gui) == std::vector<Entity>{moving, screen});
+			CHECK(children(first) == std::vector<Entity>{nested});
+			CHECK(receiver.FindFirstChild(workspace, "NestedLocal", true) == nested);
+			CHECK(receiver.Get<Linked>(first)->Other == nested);
+			CHECK(receiver.Get<Spot>(nested)->Y == 7.0f);
+			CHECK(localRemovals == 0);
+			std::vector<engine::ecs::TreeChange> treeChanges;
+			receiver.TakeTreeChanges(treeChanges);
+			CHECK(std::none_of(treeChanges.begin(), treeChanges.end(), [](const auto &change) {
+				return Store::IsPredicted(change.Instance);
+			}));
+			receiver.Set<Spot>(nested, Spot{43.0f + correction, 7.0f});
+			receiver.FlushSignals();
+			CHECK(changes == correction + 1);
+		}
+		if (mode == ApplyMode::Authoritative) {
+			authority.DestroyInstance(workspace);
+			const Entity replacement = authority.CreateInstance(instance, "Replacement");
+			apply();
+			CHECK(receiver.ParentOf(first) == NULL_ENTITY);
+			CHECK(receiver.ParentOf(second) == NULL_ENTITY);
+			CHECK(receiver.FindFirstChild(first, "NestedLocal") == nested);
+			CHECK(children(replacement).empty());
+			CHECK(receiver.Alive(nested));
+			CHECK(receiver.Get<Spot>(nested)->X == 45.0f);
+		}
+		CHECK(receiver.Disconnect(connection));
+		receiver.ClearDescendantRemoving();
+	}
+}
 
+TEST_CASE(
+	"partial overlays retain omitted children and append moved siblings in source order",
+	"[ecs][overlay-tree]"
+) {
+	const auto instance = engine::ecs::Classes::RegisterInstanceRoot();
+	Store authority("authority");
+	const Entity original = authority.CreateInstance(instance, "Original");
+	const Entity target = authority.CreateInstance(instance, "Target");
+	const Entity untouched = authority.CreateInstance(instance, "Untouched");
+	const Entity first = authority.CreateInstance(instance, "First");
+	const Entity second = authority.CreateInstance(instance, "Second");
+	REQUIRE(authority.SetParent(untouched, target));
+	REQUIRE(authority.SetParent(first, original));
+	REQUIRE(authority.SetParent(second, original));
+	Store receiver("receiver");
+	REQUIRE(Transfer(authority, receiver));
+	const Entity local = receiver.CreatePredictedInstance(instance, "Local");
+	REQUIRE(receiver.SetParent(local, target));
+	REQUIRE(authority.SetParent(second, target));
+	REQUIRE(authority.SetParent(first, target));
+	Store slice("slice");
+	for (const Entity entity : {first, second, target}) {
+		REQUIRE(slice.CreateAt(entity));
+		slice.Set(entity, *authority.Get<engine::ecs::Hierarchy>(entity));
+		slice.Set(entity, *authority.Get<engine::ecs::InstanceName>(entity));
+		slice.Set(entity, *authority.Get<engine::ecs::InstanceClass>(entity));
+	}
+	for (int correction = 0; correction < 3; ++correction) {
+		ByteWriter writer;
+		REQUIRE(slice.Save(writer));
+		ByteReader reader(writer.Bytes());
+		REQUIRE(receiver.Apply(reader, engine::ecs::ApplyMode::Overlay));
+		std::vector<Entity> children;
+		receiver.EachChild(target, [&](Entity child) { children.push_back(child); });
+		CHECK(children == std::vector<Entity>{untouched, second, first, local});
+		CHECK(receiver.ParentOf(untouched) == target);
+		CHECK(receiver.ParentOf(local) == target);
+		CHECK(receiver.ParentOf(first) == target);
+		CHECK(receiver.ParentOf(second) == target);
+		CHECK(receiver.FindFirstChild(target, "Untouched") == untouched);
+		children.clear();
+		receiver.EachChild(original, [&](Entity child) { children.push_back(child); });
+		CHECK(children.empty());
+	}
+}
+
+TEST_CASE(
+	"overlay parent moves resolve a valid ancestry reversal", "[ecs][overlay-tree][overlay-parent-order]"
+) {
+	const auto instance = engine::ecs::Classes::RegisterInstanceRoot();
+	Store authority("authority");
+	const Entity root = authority.CreateInstance(instance, "Root");
+	const Entity first = authority.CreateInstance(instance, "First");
+	const Entity second = authority.CreateInstance(instance, "Second");
+	REQUIRE(authority.SetParent(first, root));
+	REQUIRE(authority.SetParent(second, first));
+	Store receiver("receiver");
+	REQUIRE(Transfer(authority, receiver));
+	const Entity local = receiver.CreatePredictedInstance(instance, "Local");
+	REQUIRE(receiver.SetParent(local, first));
+	REQUIRE(authority.SetParent(second, root));
+	REQUIRE(authority.SetParent(first, second));
+	ByteWriter writer;
+	REQUIRE(authority.Save(writer));
+	ByteReader reader(writer.Bytes());
+	REQUIRE(receiver.Apply(reader, engine::ecs::ApplyMode::Overlay));
+	CHECK(receiver.ParentOf(first) == second);
+	CHECK(receiver.ParentOf(second) == root);
+	CHECK(receiver.ParentOf(local) == first);
 	std::vector<Entity> children;
-	for (int index = 0; index < 4; index++) {
-		const Entity child =
-			source.CreateInstance(engine::ecs::Classes::RegisterInstanceRoot(), "C" + std::to_string(index));
-		REQUIRE(source.SetParent(child, parent));
-		children.push_back(child);
-	}
-
-	Store restored("restored");
-	REQUIRE(Transfer(source, restored));
-
-	// Every link, not merely the parent: a walk that finds the children is what
-	// the explorer, the destroy and the replication capture all do.
-	std::vector<Entity> seen;
-	restored.EachChild(parent, [&seen](Entity child) { seen.push_back(child); });
-	REQUIRE(seen == children);
-
-	for (const Entity child : children) {
-		CHECK(restored.ParentOf(child) == parent);
-	}
-
-	// And the order, which is what `GetChildren` publishes to a script.
-	CHECK(restored.FindFirstChild(parent, "C0") == children[0]);
-	CHECK(restored.FindFirstChild(parent, "C3") == children[3]);
+	receiver.EachChild(root, [&](Entity child) { children.push_back(child); });
+	CHECK(children == std::vector<Entity>{second});
+	children.clear();
+	receiver.EachChild(second, [&](Entity child) { children.push_back(child); });
+	CHECK(children == std::vector<Entity>{first});
+	children.clear();
+	receiver.EachChild(first, [&](Entity child) { children.push_back(child); });
+	CHECK(children == std::vector<Entity>{local});
 }
 
-TEST_CASE("an overlay child slice keeps external parent indexes and omitted children", "[ecs][snapshot]") {
-	engine::ecs::Classes::RegisterInstanceRoot();
+TEST_CASE("overlay refuses cyclic desired ancestry before modifying receiver rows", "[ecs][overlay-tree]") {
+	const auto instance = engine::ecs::Classes::RegisterInstanceRoot();
+	Store authority("authority");
+	const Entity root = authority.CreateInstance(instance, "Root");
+	const Entity first = authority.CreateInstance(instance, "First");
+	const Entity second = authority.CreateInstance(instance, "Second");
+	REQUIRE(authority.SetParent(first, root));
+	REQUIRE(authority.SetParent(second, root));
+	authority.Set(first, Spot{1, 2});
 	Store receiver("receiver");
-	const Entity parent = receiver.Create();
-	const Entity before = receiver.Create();
-	const Entity selected = receiver.Create();
-	const Entity after = receiver.Create();
-	const Entity nested = receiver.Create();
-	for (const Entity entity : {parent, before, selected, after, nested})
-		receiver.Set<Hierarchy>(entity, Hierarchy{});
-	REQUIRE(receiver.SetParent(before, parent));
-	REQUIRE(receiver.SetParent(selected, parent));
-	REQUIRE(receiver.SetParent(after, parent));
-	REQUIRE(receiver.SetParent(nested, selected));
-	receiver.Set<Spot>(selected, Spot{1.0f, 2.0f});
-
-	Store slice("slice");
-	REQUIRE(slice.CreateAt(selected));
-	slice.Set<Hierarchy>(selected, snapshot_test::WithHierarchy(parent));
-	slice.Set<Spot>(selected, Spot{17.0f, 19.0f});
-	ByteWriter snapshot;
-	REQUIRE(slice.Save(snapshot));
-	ByteReader reader(snapshot.Bytes());
-	REQUIRE(receiver.Apply(reader, engine::ecs::ApplyMode::Overlay));
-
-	CHECK(ChildrenIn(receiver, parent) == std::vector<Entity>{before, selected, after});
-	CHECK(ChildrenIn(receiver, selected) == std::vector<Entity>{nested});
-	CHECK(receiver.ParentOf(selected) == parent);
-	CHECK(receiver.ParentOf(nested) == selected);
-	CHECK(receiver.Get<Hierarchy>(selected)->PreviousSibling == before);
-	CHECK(receiver.Get<Hierarchy>(selected)->NextSibling == after);
-	CHECK(receiver.Get<Hierarchy>(selected)->FirstChild == nested);
-	CHECK(receiver.Get<Hierarchy>(selected)->LastChild == nested);
-	CHECK(receiver.Get<Spot>(selected)->X == 17.0f);
-}
-
-TEST_CASE("an overlay reparent updates both external child indexes", "[ecs][snapshot]") {
-	engine::ecs::Classes::RegisterInstanceRoot();
-	Store receiver("receiver");
-	const Entity from = receiver.Create();
-	const Entity to = receiver.Create();
-	const Entity before = receiver.Create();
-	const Entity selected = receiver.Create();
-	const Entity after = receiver.Create();
-	const Entity kept = receiver.Create();
-	const Entity nested = receiver.Create();
-	for (const Entity entity : {from, to, before, selected, after, kept, nested})
-		receiver.Set<Hierarchy>(entity, Hierarchy{});
-	REQUIRE(receiver.SetParent(before, from));
-	REQUIRE(receiver.SetParent(selected, from));
-	REQUIRE(receiver.SetParent(after, from));
-	REQUIRE(receiver.SetParent(kept, to));
-	REQUIRE(receiver.SetParent(nested, selected));
-
-	Store slice("slice");
-	REQUIRE(slice.CreateAt(selected));
-	slice.Set<Hierarchy>(selected, snapshot_test::WithHierarchy(to));
-	ByteWriter snapshot;
-	REQUIRE(slice.Save(snapshot));
-	ByteReader reader(snapshot.Bytes());
-	REQUIRE(receiver.Apply(reader, engine::ecs::ApplyMode::Overlay));
-
-	CHECK(ChildrenIn(receiver, from) == std::vector<Entity>{before, after});
-	CHECK(ChildrenIn(receiver, to) == std::vector<Entity>{kept, selected});
-	CHECK(ChildrenIn(receiver, selected) == std::vector<Entity>{nested});
-	CHECK(receiver.Get<Hierarchy>(before)->NextSibling == after);
-	CHECK(receiver.Get<Hierarchy>(after)->PreviousSibling == before);
-	CHECK(receiver.Get<Hierarchy>(from)->FirstChild == before);
-	CHECK(receiver.Get<Hierarchy>(from)->LastChild == after);
-	CHECK(receiver.Get<Hierarchy>(to)->FirstChild == kept);
-	CHECK(receiver.Get<Hierarchy>(to)->LastChild == selected);
-	CHECK(receiver.ParentOf(selected) == to);
-}
-
-TEST_CASE("new overlay siblings use authored order across different archetypes", "[ecs][snapshot]") {
-	engine::ecs::Classes::RegisterInstanceRoot();
-	Store receiver("receiver");
-	const Entity parent = receiver.Create();
-	const Entity kept = receiver.Create();
-	receiver.Set<Hierarchy>(parent, Hierarchy{});
-	receiver.Set<Hierarchy>(kept, Hierarchy{});
-	REQUIRE(receiver.SetParent(kept, parent));
-
-	Store slice("slice");
-	const Entity omittedParent = slice.Create();
-	const Entity omittedChild = slice.Create();
-	REQUIRE(omittedParent == parent);
-	REQUIRE(omittedChild == kept);
-	const Entity first = slice.Create();
-	const Entity second = slice.Create();
-	const Entity third = slice.Create();
-	slice.Destroy(omittedParent);
-	slice.Destroy(omittedChild);
-	slice.Set<Hierarchy>(third, snapshot_test::WithHierarchy(parent, NULL_ENTITY, second));
-	slice.Set<Spot>(third, Spot{3.0f, 0.0f});
-	slice.Set<Hierarchy>(first, snapshot_test::WithHierarchy(parent, second));
-	slice.Set<Score>(first, Score{1});
-	slice.Set<Hierarchy>(second, snapshot_test::WithHierarchy(parent, third, first));
-	std::vector<Entity> iterated;
-	slice.Each<const Hierarchy>([&](Entity entity, const Hierarchy &) { iterated.push_back(entity); });
-	REQUIRE(iterated != std::vector<Entity>{first, second, third});
-	ByteWriter snapshot;
-	REQUIRE(slice.Save(snapshot));
-	ByteReader reader(snapshot.Bytes());
-	REQUIRE(receiver.Apply(reader, engine::ecs::ApplyMode::Overlay));
-
-	CHECK(ChildrenIn(receiver, parent) == std::vector<Entity>{kept, first, second, third});
-	CHECK(receiver.Get<Hierarchy>(first)->PreviousSibling == kept);
-	CHECK(receiver.Get<Hierarchy>(first)->NextSibling == second);
-	CHECK(receiver.Get<Hierarchy>(second)->NextSibling == third);
-	CHECK(receiver.Get<Hierarchy>(third)->PreviousSibling == second);
-	CHECK(receiver.Get<Hierarchy>(parent)->LastChild == third);
-	CHECK(receiver.Get<Score>(first)->Value == 1);
-	CHECK(receiver.Get<Spot>(third)->X == 3.0f);
-}
-
-TEST_CASE("an incoming overlay parent cycle refuses every live change", "[ecs][snapshot]") {
-	engine::ecs::Classes::RegisterInstanceRoot();
-	Store receiver("receiver");
-	const Entity first = receiver.Create();
-	const Entity second = receiver.Create();
-	receiver.Set<Hierarchy>(first, Hierarchy{});
-	receiver.Set<Hierarchy>(second, Hierarchy{});
-	receiver.Set<Spot>(first, Spot{1.0f, 0.0f});
-	receiver.Set<Spot>(second, Spot{2.0f, 0.0f});
-	receiver.SetResource<Score>(Score{7});
-	REQUIRE(receiver.SetParent(second, first));
-	ByteWriter before;
-	REQUIRE(receiver.Save(before));
-
-	Store slice("slice");
-	REQUIRE(slice.CreateAt(first));
-	REQUIRE(slice.CreateAt(second));
-	slice.Set<Hierarchy>(first, snapshot_test::WithHierarchy(second));
-	slice.Set<Hierarchy>(second, snapshot_test::WithHierarchy(first));
-	slice.Set<Spot>(first, Spot{91.0f, 0.0f});
-	slice.Set<Spot>(second, Spot{92.0f, 0.0f});
-	slice.SetResource<Score>(Score{99});
-	ByteWriter snapshot;
-	REQUIRE(slice.Save(snapshot));
-	ByteReader reader(snapshot.Bytes());
-	REQUIRE_FALSE(receiver.Apply(reader, engine::ecs::ApplyMode::Overlay));
-
-	ByteWriter after;
-	REQUIRE(receiver.Save(after));
-	CHECK(
-		std::equal(before.Bytes().begin(), before.Bytes().end(), after.Bytes().begin(), after.Bytes().end())
-	);
-	CHECK(receiver.ParentOf(first) == NULL_ENTITY);
-	CHECK(ChildrenIn(receiver, first) == std::vector<Entity>{second});
-	CHECK(receiver.Get<Spot>(first)->X == 1.0f);
-	CHECK(receiver.Resource<Score>()->Value == 7);
+	REQUIRE(Transfer(authority, receiver));
+	const Entity local = receiver.CreatePredictedInstance(instance, "Local");
+	REQUIRE(receiver.SetParent(local, first));
+	authority.GetMutable<engine::ecs::Hierarchy>(first)->Parent = second;
+	authority.GetMutable<engine::ecs::Hierarchy>(second)->Parent = first;
+	authority.Set(first, Spot{99, 2});
+	ByteWriter writer;
+	REQUIRE(authority.Save(writer));
+	ByteReader reader(writer.Bytes());
+	CHECK_FALSE(receiver.Apply(reader, engine::ecs::ApplyMode::Overlay));
+	CHECK(receiver.Get<Spot>(first)->X == 1);
+	CHECK(receiver.ParentOf(first) == root);
+	CHECK(receiver.ParentOf(second) == root);
+	CHECK(receiver.ParentOf(local) == first);
+	std::vector<Entity> children;
+	receiver.EachChild(root, [&](Entity child) { children.push_back(child); });
+	CHECK(children == std::vector<Entity>{first, second});
 }
 
 TEST_CASE(
@@ -421,33 +659,146 @@ TEST_CASE("an overlay parent row without hierarchy refuses every live change", "
 	CHECK(receiver.Get<Score>(plain)->Value == 2);
 }
 
-TEST_CASE("an overlay can precede an absent external parent in a join", "[ecs][snapshot]") {
+TEST_CASE("an empty world round-trips", "[ecs]") {
+	Store source("source");
+	Store restored("restored");
+
+	REQUIRE(Transfer(source, restored));
+	REQUIRE(restored.CountMatching<Spot>() == 0);
+	REQUIRE(restored.TableCount() == 0);
+}
+
+TEST_CASE("a cloned world is independent and keeps its identity", "[ecs]") {
+	Store source("simulation");
+	const Entity entity = source.Create();
+	source.Set<Spot>(entity, Spot{3.0f, 4.0f});
+	source.AdvanceTick(0.25f);
+
+	Store preview("preview");
+	REQUIRE(source.CloneTo(preview));
+	REQUIRE(preview.Name() == "preview");
+	REQUIRE(preview.Alive(entity));
+	REQUIRE(preview.Get<Spot>(entity)->X == 3.0f);
+	REQUIRE(preview.Time().Tick == source.Time().Tick);
+
+	preview.Set<Spot>(entity, Spot{9.0f, 4.0f});
+	REQUIRE(source.Get<Spot>(entity)->X == 3.0f);
+	REQUIRE(preview.Get<Spot>(entity)->X == 9.0f);
+}
+
+TEST_CASE("transferred snapshot contents keep the destination identity", "[ecs]") {
+	Store source("source");
+	const Entity entity = source.Create();
+	source.Set<Spot>(entity, Spot{5.0f, 6.0f});
+	ByteWriter writer;
+	REQUIRE(source.Save(writer));
+
+	Store destination("destination");
+	ByteReader reader(writer.Bytes());
+	REQUIRE(destination.LoadContents(reader));
+	CHECK(reader.AtEnd());
+	CHECK(destination.Name() == "destination");
+	REQUIRE(destination.Get<Spot>(entity) != nullptr);
+	CHECK(destination.Get<Spot>(entity)->X == 5.0f);
+}
+
+TEST_CASE("snapshot names retain old views and preserve load failure semantics", "[ecs][snapshot]") {
+	Store source("saved name");
+	ByteWriter writer;
+	REQUIRE(source.Save(writer));
+	Store destination("original name");
+	const auto original = destination.Name();
+	SECTION("load adopts the snapshot name") {
+		ByteReader reader(writer.Bytes());
+		REQUIRE(destination.Load(reader));
+		CHECK(destination.Name() == "saved name");
+	}
+	SECTION("load contents keeps the destination name") {
+		ByteReader reader(writer.Bytes());
+		REQUIRE(destination.LoadContents(reader));
+		CHECK(destination.Name() == "original name");
+	}
+	SECTION("failure before the name keeps the destination name") {
+		ByteReader reader(writer.Bytes().first(1));
+		REQUIRE_FALSE(destination.Load(reader));
+		CHECK(destination.Name() == "original name");
+	}
+	SECTION("failure after the name adopts it only for load") {
+		const auto truncated = writer.Bytes().first(writer.Bytes().size() - 1);
+		ByteReader load(truncated);
+		REQUIRE_FALSE(destination.Load(load));
+		CHECK(destination.Name() == "saved name");
+		destination.Rename("contents destination");
+		const auto previous = destination.Name();
+		ByteReader contents(truncated);
+		REQUIRE_FALSE(destination.LoadContents(contents));
+		CHECK(destination.Name() == "contents destination");
+		CHECK(previous == "contents destination");
+	}
+	CHECK(original == "original name");
+}
+
+TEST_CASE("entities and components come back", "[ecs]") {
+	Store source("source");
+
+	for (int index = 0; index < 64; index++) {
+		const Entity entity = source.Create();
+		source.Set<Spot>(entity, Spot{static_cast<float>(index), 0.0f});
+		if (index % 2 == 0) {
+			source.Set<Push>(entity, Push{1.0f});
+		}
+	}
+
+	Store restored("restored");
+	REQUIRE(Transfer(source, restored));
+
+	REQUIRE(restored.CountMatching<Spot>() == 64);
+	REQUIRE(restored.CountMatching<Spot, Push>() == 32);
+	REQUIRE(SpotsIn(restored) == SpotsIn(source));
+}
+
+TEST_CASE("a tree survives a snapshot, links and order and all", "[ecs]") {
+	// **The guard on `ecs.Hierarchy` having a wire format.** Replication sends
+	// only the parent handle and the far side rebuilds its own child lists from
+	// it, because one store's `FirstChild` and `NextSibling` are an index into
+	// that store and writing them into another one is how a sibling list comes
+	// to contain itself.
+	//
+	// A snapshot must not do that. `Column::Write` uses `TypeDescriptor::Write`
+	// and never `Wire` - `WireFormat`'s own header says a lossy form must not
+	// reach one - so a saved world carries the whole node and comes back with
+	// its tree intact. If that ever stopped being true, an `.agame` would open
+	// with every instance a root and nothing would say so until somebody looked
+	// in the explorer.
 	engine::ecs::Classes::RegisterInstanceRoot();
-	Store authority("authority");
-	const Entity parent = authority.Create();
-	const Entity child = authority.Create();
-	authority.Set<Hierarchy>(parent, Hierarchy{});
-	authority.Set<Hierarchy>(child, Hierarchy{});
-	REQUIRE(authority.SetParent(child, parent));
 
-	Store slice("slice");
-	REQUIRE(slice.CreateAt(child));
-	slice.Set<Hierarchy>(child, snapshot_test::WithHierarchy(parent));
-	ByteWriter preface;
-	REQUIRE(slice.Save(preface));
-	Store receiver("receiver");
-	ByteReader partial(preface.Bytes());
-	REQUIRE(receiver.Apply(partial, engine::ecs::ApplyMode::Overlay));
-	CHECK(receiver.Alive(child));
-	CHECK_FALSE(receiver.Alive(parent));
-	CHECK(receiver.ParentOf(child) == NULL_ENTITY);
+	Store source("source");
+	const Entity parent = source.CreateInstance(engine::ecs::Classes::RegisterInstanceRoot(), "Parent");
 
-	ByteWriter snapshot;
-	REQUIRE(authority.Save(snapshot));
-	ByteReader complete(snapshot.Bytes());
-	REQUIRE(receiver.Apply(complete, engine::ecs::ApplyMode::Authoritative));
-	CHECK(receiver.ParentOf(child) == parent);
-	CHECK(ChildrenIn(receiver, parent) == std::vector<Entity>{child});
+	std::vector<Entity> children;
+	for (int index = 0; index < 4; index++) {
+		const Entity child =
+			source.CreateInstance(engine::ecs::Classes::RegisterInstanceRoot(), "C" + std::to_string(index));
+		REQUIRE(source.SetParent(child, parent));
+		children.push_back(child);
+	}
+
+	Store restored("restored");
+	REQUIRE(Transfer(source, restored));
+
+	// Every link, not merely the parent: a walk that finds the children is what
+	// the explorer, the destroy and the replication capture all do.
+	std::vector<Entity> seen;
+	restored.EachChild(parent, [&seen](Entity child) { seen.push_back(child); });
+	REQUIRE(seen == children);
+
+	for (const Entity child : children) {
+		CHECK(restored.ParentOf(child) == parent);
+	}
+
+	// And the order, which is what `GetChildren` publishes to a script.
+	CHECK(restored.FindFirstChild(parent, "C0") == children[0]);
+	CHECK(restored.FindFirstChild(parent, "C3") == children[3]);
 }
 
 TEST_CASE("entity handles stay valid across a restore", "[ecs]") {
@@ -915,6 +1266,7 @@ TEST_CASE("a snapshot claiming more entities than a region holds is refused", "[
 	for (uint32_t index = 0; index < components; index++) {
 		header.ReadName();
 	}
+	REQUIRE(header.ReadUInt32() == 0); // no saved definitions
 	const size_t at = header.Position();
 	REQUIRE(header.ReadUInt64() == 1); // the honest count, before it is spoiled
 
@@ -1086,5 +1438,42 @@ TEST_CASE("snapshot application can retain the receiving clock", "[ecs][snapshot
 			CHECK(receiver.Time().FrameDelta == expected.FrameDelta);
 			CHECK(receiver.Time().Alpha == expected.Alpha);
 		}
+	}
+}
+
+TEST_CASE("validated snapshots can retain newer resources while applying entity rows", "[ecs][resources]") {
+	using namespace engine::ecs;
+	for (const auto mode : {ApplyMode::Authoritative, ApplyMode::Overlay}) {
+		Store source("source");
+		const Entity owner = source.Create();
+		source.Set<Score>(owner, Score{11});
+		source.SetResource(Score{22});
+		source.SetResource(Push{33});
+		ByteWriter bytes;
+		REQUIRE(source.Save(bytes));
+		Store receiver("receiver");
+		receiver.SetResource(Score{99});
+		size_t calls = 0;
+		const auto allow = [&](ComponentId id) {
+			++calls;
+			return id != Components::Of<Score>();
+		};
+		const auto truncated = bytes.Bytes().first(bytes.Bytes().size() - 1);
+		ByteReader malformed(truncated);
+		CHECK_FALSE(receiver.Apply(malformed, mode, ApplyClock::PreserveLocal, allow));
+		CHECK(calls == 0);
+		CHECK_FALSE(receiver.Alive(owner));
+		CHECK(receiver.Resource<Score>()->Value == 99);
+		ByteReader valid(bytes.Bytes());
+		REQUIRE(receiver.Apply(valid, mode, ApplyClock::PreserveLocal, allow));
+		CHECK(calls == 2);
+		CHECK(receiver.Resource<Score>()->Value == 99);
+		REQUIRE(receiver.Resource<Push>());
+		CHECK(receiver.Resource<Push>()->X == 33);
+		REQUIRE(receiver.Get<Score>(owner));
+		CHECK(receiver.Get<Score>(owner)->Value == 11);
+		ByteReader unfiltered(bytes.Bytes());
+		REQUIRE(receiver.Apply(unfiltered, mode));
+		CHECK(receiver.Resource<Score>()->Value == 22);
 	}
 }

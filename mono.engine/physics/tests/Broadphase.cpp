@@ -1,7 +1,9 @@
 #include <engine/core/Metrics.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
+#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/physics/Broadphase.hpp>
@@ -21,6 +23,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -28,6 +31,7 @@
 #include <vector>
 
 TEST_SUITE_ID("engine.physics.broadphase")
+TEST_TIER("fast")
 // The boxes handed to the index come from here, and a wrong bound is a dropped
 // pair rather than a visible failure.
 TEST_DEPENDS("engine.physics.shapes")
@@ -550,6 +554,43 @@ TEST_CASE("moving static geometry rebuilds its index", "[physics][broadphase]") 
 	CHECK(WorldOf(store).Pairs().empty());
 }
 
+TEST_CASE(
+	"a few anchored parts moving within their cells are patched, not rebuilt", "[physics][broadphase]"
+) {
+	// A door in a large map: one anchored part moving must not re-measure every
+	// static collider. Within the cells it already covers it is patched in
+	// place; crossing into new cells still rebuilds.
+	Store store("broadphase.staticpatched");
+	PreparePhysicsWorld(store, UNIT_CELL);
+
+	std::vector<Entity> walls;
+	static constexpr std::array<std::string_view, 8> NAMES{"w0", "w1", "w2", "w3", "w4", "w5", "w6", "w7"};
+	for (int index = 0; index < 8; index++)
+		walls.push_back(Place(store, Placed{NAMES[index], Vector3{index * 4.0f + 0.3f, 0.3f, 0.3f}, false}));
+	Step(store);
+	Step(store);
+	const uint64_t rebuilds = WorldOf(store).StaticRebuilds();
+	const uint64_t patches = WorldOf(store).StaticPatches();
+	// A host clears change marks every tick; without it every wall would
+	// still read as freshly written.
+	store.ClearChanges();
+
+	const Vector3 nudged{4.0f + 0.31f, 0.3f, 0.3f};
+	store.Set<Transform>(walls[1], Transform{CFrame{nudged}});
+	Step(store);
+	CHECK(WorldOf(store).StaticRebuilds() == rebuilds);
+	CHECK(WorldOf(store).StaticPatches() == patches + 1);
+	const auto &shapes = PipelineInternals::StaticShapes(const_cast<PhysicsWorld &>(WorldOf(store)));
+	CHECK(std::any_of(shapes.begin(), shapes.end(), [&](const auto &shape) {
+		return shape.Shape.Frame.Position == nudged;
+	}));
+
+	store.ClearChanges();
+	store.Set<Transform>(walls[1], Transform{CFrame{Vector3{4.0f + 2.3f, 0.3f, 0.3f}}});
+	Step(store);
+	CHECK(WorldOf(store).StaticRebuilds() == rebuilds + 1);
+}
+
 TEST_CASE("adding static geometry rebuilds its index", "[physics][broadphase]") {
 	Store store("broadphase.staticadded");
 	PreparePhysicsWorld(store, UNIT_CELL);
@@ -617,6 +658,62 @@ TEST_CASE("a scripted kinematic collider does not rebuild static geometry", "[ph
 	CHECK(WorldOf(store).StaticRebuilds() == settled);
 	CHECK(WorldOf(store).DynamicColliders() == 1);
 	CHECK(WorldOf(store).StaticColliders() == 1);
+}
+
+TEST_CASE("a moving object without a collider does not rebuild static geometry", "[physics][broadphase]") {
+	// A camera orbiting every tick is in neither index. The Magic demo's camera
+	// rebuilt 5,000 static terrain colliders each tick before this held.
+	Store store("broadphase.colliderless");
+	PreparePhysicsWorld(store, UNIT_CELL);
+
+	Place(store, Placed{"terrain", Vector3{0.0f, -0.6f, 0.0f}, false});
+	const Entity eye = store.Create();
+	store.Set<Transform>(eye, Transform{});
+	Step(store);
+	const uint64_t settled = WorldOf(store).StaticRebuilds();
+	store.ClearChanges();
+
+	for (int tick = 0; tick < 10; tick++) {
+		store.Set<Transform>(eye, Transform{CFrame{Vector3{static_cast<float>(tick), 5.0f, 0.0f}}});
+		Step(store);
+	}
+
+	CHECK(WorldOf(store).StaticRebuilds() == settled);
+	CHECK(WorldOf(store).StaticColliders() == 1);
+}
+
+TEST_CASE("parenting a moving part beside static geometry keeps the static index", "[physics][broadphase]") {
+	// Parenting relinks the new sibling and the parent, so their tree rows change
+	// although no static collider changed owner. Magic parents a kinematic
+	// projectile beside its terrain every few ticks.
+	const auto instance = engine::ecs::Classes::RegisterInstanceRoot();
+	Store store("broadphase.parenting");
+	PreparePhysicsWorld(store, UNIT_CELL);
+	const auto placeUnder = [&](Entity parent, Vector3 position, bool moving) {
+		const Entity entity = store.CreateInstance(instance);
+		REQUIRE(store.SetParent(entity, parent));
+		store.Set<Transform>(entity, Transform{CFrame{position}});
+		Collider collider;
+		collider.Shape = ShapeKind::Box;
+		collider.Extent = HALF_METRE;
+		store.Set<Collider>(entity, collider);
+		if (moving) store.Set<Motion>(entity, Motion{});
+	};
+	const Entity root = store.CreateInstance(instance, "Root");
+	placeUnder(root, Vector3{0.0f, -0.6f, 0.0f}, false);
+	Step(store);
+	const uint64_t settled = WorldOf(store).StaticRebuilds();
+	store.ClearChanges();
+
+	for (int tick = 0; tick < 4; tick++) {
+		placeUnder(root, Vector3{2.0f, 0.0f, 0.0f}, true);
+		Step(store);
+		store.ClearChanges();
+	}
+
+	CHECK(WorldOf(store).StaticRebuilds() == settled);
+	CHECK(WorldOf(store).StaticColliders() == 1);
+	CHECK(WorldOf(store).DynamicColliders() == 4);
 }
 
 TEST_CASE("marking the static set dirty forces one rebuild", "[physics][broadphase]") {

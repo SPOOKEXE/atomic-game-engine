@@ -92,6 +92,53 @@ namespace engine::world {
 		bool Tombstone = false;
 	};
 
+	class DataFactorySession;
+
+	// A session-bound external mutation prepared at a safe point.
+	class DataFactoryPreparedExternalMutation {
+	  public:
+		// Transfers the prepared mutation and invalidates the source token.
+		// @param other Token to transfer.
+		DataFactoryPreparedExternalMutation(DataFactoryPreparedExternalMutation &&other) noexcept
+			: Reply_(std::move(other.Reply_)), Owner(std::exchange(other.Owner, nullptr)), World(other.World),
+			  Name(other.Name), Identity(other.Identity), Tick(other.Tick) {}
+		// Replaces this token and invalidates the source token.
+		// @param other Token to transfer.
+		// @return This token after the transfer.
+		DataFactoryPreparedExternalMutation &operator=(DataFactoryPreparedExternalMutation &&other) noexcept {
+			if (this != &other) {
+				Reply_ = std::move(other.Reply_);
+				Owner = std::exchange(other.Owner, nullptr);
+				World = other.World;
+				Name = other.Name;
+				Identity = other.Identity;
+				Tick = other.Tick;
+			}
+			return *this;
+		}
+		DataFactoryPreparedExternalMutation(const DataFactoryPreparedExternalMutation &) = delete;
+		DataFactoryPreparedExternalMutation &operator=(const DataFactoryPreparedExternalMutation &) = delete;
+		// Reads the prepared success or refusal without consuming the token.
+		const DataFactoryReply &Reply() const noexcept {
+			return Reply_;
+		}
+		// Takes the reply and invalidates the token.
+		DataFactoryReply TakeReply() && noexcept {
+			Owner = nullptr;
+			return std::move(Reply_);
+		}
+
+	  private:
+		friend class DataFactorySession;
+		DataFactoryPreparedExternalMutation() = default;
+		DataFactoryReply Reply_;
+		const DataFactorySession *Owner = nullptr;
+		WorldId World;
+		core::Name Name;
+		uint64_t Identity = 0;
+		uint64_t Tick = 0;
+	};
+
 	// Lifecycle changes a host may request for a managed world.
 	enum class DataFactoryWorldOperation : uint8_t { Create, Reset, Retire };
 
@@ -181,6 +228,11 @@ namespace engine::world {
 	// Rebuilds scheduler and product-owned state after `Universe::Load`. A
 	// Universe snapshot deliberately carries storage and buses, not scheduler
 	// callbacks. Without this hook a checkpoint is not restorable state.
+	// Afterwards the session applies the live accepted graph (the pre-action
+	// graph for an intervention rollback) through
+	// `Scheduler::PreserveForWorldReplacement`: Portable callbacks and their
+	// overrides follow, WorldBound ones take the hook's fresh bindings or retire.
+	// A live scheduler edit made while the hook runs refuses the replacement.
 	using DataFactoryRehydrate = std::function<bool(Universe &, WorldId, std::string &)>;
 
 	// Publishes or discards host state prepared alongside a scratch universe.
@@ -230,6 +282,7 @@ namespace engine::world {
 	// Product-owned state is prepared against the candidate before replacement.
 	// A false pre-commit result refuses the operation with the live universe
 	// intact. The committed call is notification only and must not fail.
+	// Retirement preparation must not mutate the universe or reenter the session.
 	using DataFactoryWorldLifecycle = std::function<bool(
 		DataFactoryWorldOperation operation,
 		Universe &universe,
@@ -237,6 +290,29 @@ namespace engine::world {
 		bool committed,
 		std::string &detail
 	)>;
+
+	// Restores product state prepared for a retirement that did not commit.
+	using DataFactoryWorldLifecycleAbort = std::function<void(Universe &, WorldId)>;
+
+	// Adjusts a loaded candidate without changing the live universe.
+	using DataFactoryCandidatePrepare = std::function<bool(Universe &, std::string &)>;
+
+	// Answers whether the host could replace or retire a world right now. A
+	// host is busy while one of its own callbacks is on the stack.
+	using DataFactorySafePoint = std::function<bool()>;
+
+	// Identifies the operation which produced a complete replacement candidate.
+	enum class DataFactoryCandidateFinalOperation {
+		Create,
+		Reset,
+		Package,
+	};
+
+	// Validates product state against a completed candidate before it replaces the live universe.
+	// The callback may enter stores to inspect them, but must not mutate either
+	// universe or reenter the session. A refusal must leave live product state intact.
+	using DataFactoryCandidateFinal =
+		std::function<bool(Universe &, core::Name, DataFactoryCandidateFinalOperation, std::string &)>;
 
 	// Presentation is owned by the product. The callback starts exactly one
 	// render-only frame for a request already proven to name the live paused
@@ -339,6 +415,51 @@ namespace engine::world {
 		void SetPauseParticipant(DataFactoryPauseParticipant participant);
 		// Installs the product lifecycle callback for world changes.
 		void SetWorldLifecycle(DataFactoryWorldLifecycle lifecycle);
+		// Installs rollback for product state prepared before a failed retirement.
+		void SetWorldLifecycleAbort(DataFactoryWorldLifecycleAbort abort);
+		// Installs host preparation for a replacement candidate before it is used.
+		void SetCandidatePrepare(DataFactoryCandidatePrepare prepare);
+		// Retains unaffected live worlds during create, reset and package commits.
+		// The host must treat retained candidate worlds as read-only.
+		void SetRetainUnaffectedWorlds(bool enabled);
+		// Reports whether replacements retain unaffected world instances.
+		bool RetainUnaffectedWorlds() const;
+
+		// Installs the host's safe-point test.
+		//
+		// **A nested lifecycle request is held rather than refused.** One that
+		// arrives while the host is busy, or while another lifecycle operation is
+		// still running, is kept and answered `Pending`; the host runs it with
+		// `RunDeferredRequests` once it is back at a safe point. The caller
+		// collects the outcome by sending the same request with the same
+		// operation id, which answers `Pending` until it has run.
+		void SetSafePoint(DataFactorySafePoint safePoint);
+		// Runs held lifecycle requests in arrival order while the host stays at a safe point.
+		// @return How many ran.
+		size_t RunDeferredRequests();
+		// Reports whether any lifecycle request is held.
+		bool HasDeferredRequests() const {
+			return !Deferred.empty();
+		}
+		// Prepares a loaded candidate without changing the live universe.
+		// @param candidate The loaded replacement universe.
+		// @param detail Receives the reason if preparation fails.
+		// @return Whether the candidate is ready for use.
+		bool PrepareReplacementCandidate(Universe &candidate, std::string &detail);
+		// Installs the final, fallible validation for a replacement candidate.
+		void SetCandidateFinal(DataFactoryCandidateFinal validate);
+		// Validates the completed candidate before any live commit.
+		// @param candidate The completed replacement universe.
+		// @param affected Stable name of the world affected by the operation.
+		// @param operation The operation that produced the candidate.
+		// @param detail Receives the reason if validation fails.
+		// @return Whether the candidate may be committed.
+		bool ValidateReplacementCandidate(
+			Universe &candidate,
+			core::Name affected,
+			DataFactoryCandidateFinalOperation operation,
+			std::string &detail
+		);
 		// Installs the atomic scene-property intervention executor.
 		void SetInterventionExecutor(DataFactoryInterventionExecutor executor);
 		// Installs the live-world fixed-tick action executor.
@@ -405,6 +526,23 @@ namespace engine::world {
 		// atomic mutation against the live, all-systems-paused world.
 		DataFactoryReply
 		CommitExternalMutation(std::string_view instanceId, uint64_t expectedTick, uint64_t expectedVersion);
+		// Validates an external mutation and prepares its reply without advancing
+		// the revision. Revalidate after callbacks, then commit without another callback.
+		// @param instanceId Stable name of the paused world.
+		// @param expectedTick Completed tick required by the caller.
+		// @param expectedVersion Current revision required by the caller.
+		// @return A refusal or a fully allocated reply for the next revision.
+		DataFactoryPreparedExternalMutation
+		PrepareExternalMutation(std::string_view instanceId, uint64_t expectedTick, uint64_t expectedVersion);
+		// Revalidates the prepared token after host callbacks without allocation.
+		// @param prepared Token returned by PrepareExternalMutation.
+		// @return True while the original paused store and revision still match.
+		bool
+		CanCommitPreparedExternalMutation(const DataFactoryPreparedExternalMutation &prepared) const noexcept;
+		// Commits a prepared reply without allocation at the same safe point.
+		// @param prepared Successful token from PrepareExternalMutation.
+		// @return False if the revision or epoch changed since preparation.
+		bool CommitPreparedExternalMutation(DataFactoryPreparedExternalMutation &prepared) noexcept;
 		// Creates a managed world after validating lifecycle preconditions.
 		DataFactoryReply CreateWorld(const DataFactoryWorldRequest &request);
 		// Takes ownership of one already loaded local world without rebuilding its scene.
@@ -471,7 +609,7 @@ namespace engine::world {
 		void Store(DataFactoryCheckpoint checkpoint);
 		void BeginReplayGeneration();
 		DataFactoryReply WorldOperation(const DataFactoryWorldRequest &request);
-		void InvalidateWorldState(std::string_view instanceId);
+		void InvalidateWorldState(const std::string &instanceId);
 
 		Universe &Worlds;
 		size_t Limit = 0;
@@ -491,6 +629,11 @@ namespace engine::world {
 		DataFactoryForkRetire ForkRetire;
 		DataFactoryPauseParticipant Participant;
 		DataFactoryWorldLifecycle WorldLifecycle;
+		DataFactoryWorldLifecycleAbort WorldLifecycleAbort;
+		DataFactoryCandidatePrepare CandidatePrepare;
+		DataFactoryCandidateFinal CandidateFinal;
+		bool RetainUnaffected = false;
+		bool WorldOperationInProgress = false;
 		DataFactoryInterventionExecutor InterventionExecutor;
 		DataFactoryActionExecutor ActionExecutor;
 		DataFactoryReplayActionExecutor ReplayActionExecutor;
@@ -504,6 +647,17 @@ namespace engine::world {
 			DataFactoryWorldRequest Request;
 			DataFactoryReply Reply;
 		};
+		// Holds a request that arrived while the host was busy, or answers one
+		// that is already held or already ran. Empty when it should run now.
+		std::optional<DataFactoryReply> HoldWorldOperation(const DataFactoryWorldRequest &request);
+		DataFactorySafePoint SafePoint;
+		// Held requests in arrival order.
+		std::deque<DataFactoryWorldRequest> Deferred;
+		// Refusals of held requests that have run, kept for the caller's next
+		// poll. A success is in `WorldOperations` like any other.
+		std::unordered_map<std::string, WorldOperationRecord> DeferredOutcomes;
+		std::deque<std::string> DeferredOutcomeOrder;
+		bool RunningDeferred = false;
 		std::unordered_map<std::string, WorldOperationRecord> WorldOperations;
 		std::unordered_map<std::string, OwnedWorld> OwnedWorlds;
 		std::unordered_map<std::string, PauseState> Paused;

@@ -360,6 +360,10 @@
                 "description": "Instances at most. Default 200.",
                 "type": "integer"
               },
+              "store": {
+                "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
+                "type": "integer"
+              },
               "world": {
                 "description": "Which scene, by name.",
                 "type": "string"
@@ -374,6 +378,10 @@
             "properties": {
               "id": {
                 "description": "The entity id.",
+                "type": "integer"
+              },
+              "store": {
+                "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
                 "type": "integer"
               },
               "world": {
@@ -400,6 +408,10 @@
               "parent": {
                 "type": "integer"
               },
+              "store": {
+                "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
+                "type": "integer"
+              },
               "world": {
                 "description": "Which scene, by name.",
                 "type": "string"
@@ -413,6 +425,10 @@
           "input_schema": {
             "properties": {
               "id": {
+                "type": "integer"
+              },
+              "store": {
+                "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
                 "type": "integer"
               },
               "world": {
@@ -437,6 +453,10 @@
                 "type": "string"
               },
               "value": {},
+              "store": {
+                "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
+                "type": "integer"
+              },
               "world": {
                 "description": "Which scene, by name.",
                 "type": "string"
@@ -454,6 +474,10 @@
         {
           "input_schema": {
             "properties": {
+              "store": {
+                "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
+                "type": "integer"
+              },
               "world": {
                 "description": "Which scene, by name.",
                 "type": "string"
@@ -475,6 +499,10 @@
               },
               "limit": {
                 "description": "Ids at most. Default 200.",
+                "type": "integer"
+              },
+              "store": {
+                "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
                 "type": "integer"
               },
               "world": {
@@ -499,6 +527,10 @@
                 "description": "The entity id.",
                 "type": "integer"
               },
+              "store": {
+                "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
+                "type": "integer"
+              },
               "world": {
                 "description": "Which scene, by name.",
                 "type": "string"
@@ -519,6 +551,10 @@
                 "type": "string"
               },
               "id": {
+                "type": "integer"
+              },
+              "store": {
+                "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
                 "type": "integer"
               },
               "world": {
@@ -542,6 +578,10 @@
               },
               "fields": {},
               "id": {
+                "type": "integer"
+              },
+              "store": {
+                "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
                 "type": "integer"
               },
               "world": {
@@ -3641,6 +3681,18 @@
         "name": "AGENTS.md (engine)",
         "uri": "atomic://agents/engine"
       },
+      "atomic://agents/engine/ang": {
+        "description": "The invariants specific to engine/ang. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/ang)",
+        "uri": "atomic://agents/engine/ang"
+      },
+      "atomic://agents/engine/angview": {
+        "description": "The invariants specific to engine/angview. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/angview)",
+        "uri": "atomic://agents/engine/angview"
+      },
       "atomic://agents/engine/assets": {
         "description": "The invariants specific to engine/assets. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -3670,6 +3722,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (engine/collision)",
         "uri": "atomic://agents/engine/collision"
+      },
+      "atomic://agents/engine/computegraph": {
+        "description": "The invariants specific to engine/computegraph. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/computegraph)",
+        "uri": "atomic://agents/engine/computegraph"
       },
       "atomic://agents/engine/control": {
         "description": "The invariants specific to engine/control. AGENTS.md rule: read this before changing anything in it.",
@@ -3719,11 +3777,23 @@
         "name": "AGENTS.md (engine/graph)",
         "uri": "atomic://agents/engine/graph"
       },
+      "atomic://agents/engine/graphcore": {
+        "description": "The invariants specific to engine/graphcore. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/graphcore)",
+        "uri": "atomic://agents/engine/graphcore"
+      },
       "atomic://agents/engine/gui": {
         "description": "The invariants specific to engine/gui. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
         "name": "AGENTS.md (engine/gui)",
         "uri": "atomic://agents/engine/gui"
+      },
+      "atomic://agents/engine/imagegraph": {
+        "description": "The invariants specific to engine/imagegraph. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/imagegraph)",
+        "uri": "atomic://agents/engine/imagegraph"
       },
       "atomic://agents/engine/input": {
         "description": "The invariants specific to engine/input. AGENTS.md rule: read this before changing anything in it.",
@@ -3754,6 +3824,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (engine/physics)",
         "uri": "atomic://agents/engine/physics"
+      },
+      "atomic://agents/engine/procedural": {
+        "description": "The invariants specific to engine/procedural. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/procedural)",
+        "uri": "atomic://agents/engine/procedural"
       },
       "atomic://agents/engine/render": {
         "description": "The invariants specific to engine/render. AGENTS.md rule: read this before changing anything in it.",
@@ -3809,11 +3885,23 @@
         "name": "AGENTS.md (engine/spatial)",
         "uri": "atomic://agents/engine/spatial"
       },
+      "atomic://agents/engine/testing": {
+        "description": "The invariants specific to engine/testing. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/testing)",
+        "uri": "atomic://agents/engine/testing"
+      },
       "atomic://agents/engine/ui": {
         "description": "The invariants specific to engine/ui. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
         "name": "AGENTS.md (engine/ui)",
         "uri": "atomic://agents/engine/ui"
+      },
+      "atomic://agents/engine/weather": {
+        "description": "The invariants specific to engine/weather. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/weather)",
+        "uri": "atomic://agents/engine/weather"
       },
       "atomic://agents/engine/world": {
         "description": "The invariants specific to engine/world. AGENTS.md rule: read this before changing anything in it.",
@@ -3850,12 +3938,6 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (studio)",
         "uri": "atomic://agents/studio"
-      },
-      "atomic://agents/studio/nodegraph": {
-        "description": "The invariants specific to studio/nodegraph. AGENTS.md rule: read this before changing anything in it.",
-        "mimeType": "text/markdown",
-        "name": "AGENTS.md (studio/nodegraph)",
-        "uri": "atomic://agents/studio/nodegraph"
       },
       "atomic://agents/tools": {
         "description": "The invariants specific to tools. AGENTS.md rule: read this before changing anything in it.",
@@ -3916,6 +3998,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (engine/audiocodec)",
         "uri": "atomic://agents/engine/audiocodec"
+      },
+      "atomic://bindings/api-dump": {
+        "description": "Every class, datatype, enum, service and global with member signatures, events, constructors, operators and capability tags. Generated by `just bindings`.",
+        "mimeType": "application/json",
+        "name": "The engine API dump",
+        "uri": "atomic://bindings/api-dump"
       }
     },
     "tools": {
@@ -3952,6 +4040,10 @@
               "description": "Instances at most. Default 200.",
               "type": "integer"
             },
+            "store": {
+              "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
+              "type": "integer"
+            },
             "world": {
               "description": "Which scene, by name.",
               "type": "string"
@@ -3967,6 +4059,10 @@
           "properties": {
             "id": {
               "description": "The entity id.",
+              "type": "integer"
+            },
+            "store": {
+              "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
               "type": "integer"
             },
             "world": {
@@ -3994,6 +4090,10 @@
             "parent": {
               "type": "integer"
             },
+            "store": {
+              "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
+              "type": "integer"
+            },
             "world": {
               "description": "Which scene, by name.",
               "type": "string"
@@ -4010,6 +4110,10 @@
             "id": {
               "type": "integer"
             },
+            "store": {
+              "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
+              "type": "integer"
+            },
             "world": {
               "description": "Which scene, by name.",
               "type": "string"
@@ -4023,7 +4127,7 @@
         "name": "entity_destroy"
       },
       "instance_set": {
-        "description": "Writes one property of one instance. Vector3 and Color3 take an object of named components; an enum takes its member name as a string.",
+        "description": "Writes one property of one instance. Vector3 and Color3 take an object of named components; an enum takes its member name as a string; a reference takes an instance id from the same scene, or null to clear it.",
         "inputSchema": {
           "properties": {
             "id": {
@@ -4033,6 +4137,10 @@
               "type": "string"
             },
             "value": {},
+            "store": {
+              "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
+              "type": "integer"
+            },
             "world": {
               "description": "Which scene, by name.",
               "type": "string"
@@ -4051,6 +4159,10 @@
         "description": "Every component a game declared for itself, with its fields and how many entities in a scene carry it. A component is the storage under the class tree: an instance is an entity and a class is a set of these. Components the engine declares are not listed here - those are reached as properties, through instance_get.",
         "inputSchema": {
           "properties": {
+            "store": {
+              "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
+              "type": "integer"
+            },
             "world": {
               "description": "Which scene, by name.",
               "type": "string"
@@ -4073,6 +4185,10 @@
             },
             "limit": {
               "description": "Ids at most. Default 200.",
+              "type": "integer"
+            },
+            "store": {
+              "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
               "type": "integer"
             },
             "world": {
@@ -4098,6 +4214,10 @@
               "description": "The entity id.",
               "type": "integer"
             },
+            "store": {
+              "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
+              "type": "integer"
+            },
             "world": {
               "description": "Which scene, by name.",
               "type": "string"
@@ -4121,6 +4241,10 @@
             "id": {
               "type": "integer"
             },
+            "store": {
+              "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
+              "type": "integer"
+            },
             "world": {
               "description": "Which scene, by name.",
               "type": "string"
@@ -4135,7 +4259,7 @@
         "name": "component_remove"
       },
       "component_set": {
-        "description": "Writes fields of one component on one entity, adding it when the entity does not carry it yet. Fields left out keep what they had; a fresh component starts at zero. Vector3 and Color3 take an object of named components, as instance_set does.",
+        "description": "Writes fields of one component on one entity, adding it when the entity does not carry it yet. Fields left out keep what they had; a fresh component starts at zero. Vector3 and Color3 take an object of named components, as instance_set does. Replica scenes cannot be changed here.",
         "inputSchema": {
           "properties": {
             "component": {
@@ -4143,6 +4267,10 @@
             },
             "fields": {},
             "id": {
+              "type": "integer"
+            },
+            "store": {
+              "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
               "type": "integer"
             },
             "world": {
@@ -7454,6 +7582,10 @@
                 "description": "Instances at most. Default 200.",
                 "type": "integer"
               },
+              "store": {
+                "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
+                "type": "integer"
+              },
               "world": {
                 "description": "Which scene, by name.",
                 "type": "string"
@@ -7468,6 +7600,10 @@
             "properties": {
               "id": {
                 "description": "The entity id.",
+                "type": "integer"
+              },
+              "store": {
+                "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
                 "type": "integer"
               },
               "world": {
@@ -7494,6 +7630,10 @@
               "parent": {
                 "type": "integer"
               },
+              "store": {
+                "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
+                "type": "integer"
+              },
               "world": {
                 "description": "Which scene, by name.",
                 "type": "string"
@@ -7507,6 +7647,10 @@
           "input_schema": {
             "properties": {
               "id": {
+                "type": "integer"
+              },
+              "store": {
+                "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
                 "type": "integer"
               },
               "world": {
@@ -7531,6 +7675,10 @@
                 "type": "string"
               },
               "value": {},
+              "store": {
+                "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
+                "type": "integer"
+              },
               "world": {
                 "description": "Which scene, by name.",
                 "type": "string"
@@ -7548,6 +7696,10 @@
         {
           "input_schema": {
             "properties": {
+              "store": {
+                "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
+                "type": "integer"
+              },
               "world": {
                 "description": "Which scene, by name.",
                 "type": "string"
@@ -7569,6 +7721,10 @@
               },
               "limit": {
                 "description": "Ids at most. Default 200.",
+                "type": "integer"
+              },
+              "store": {
+                "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
                 "type": "integer"
               },
               "world": {
@@ -7593,6 +7749,10 @@
                 "description": "The entity id.",
                 "type": "integer"
               },
+              "store": {
+                "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
+                "type": "integer"
+              },
               "world": {
                 "description": "Which scene, by name.",
                 "type": "string"
@@ -7613,6 +7773,10 @@
                 "type": "string"
               },
               "id": {
+                "type": "integer"
+              },
+              "store": {
+                "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
                 "type": "integer"
               },
               "world": {
@@ -7636,6 +7800,10 @@
               },
               "fields": {},
               "id": {
+                "type": "integer"
+              },
+              "store": {
+                "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
                 "type": "integer"
               },
               "world": {
@@ -8077,6 +8245,18 @@
         "name": "AGENTS.md (engine)",
         "uri": "atomic://agents/engine"
       },
+      "atomic://agents/engine/ang": {
+        "description": "The invariants specific to engine/ang. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/ang)",
+        "uri": "atomic://agents/engine/ang"
+      },
+      "atomic://agents/engine/angview": {
+        "description": "The invariants specific to engine/angview. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/angview)",
+        "uri": "atomic://agents/engine/angview"
+      },
       "atomic://agents/engine/assets": {
         "description": "The invariants specific to engine/assets. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -8106,6 +8286,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (engine/collision)",
         "uri": "atomic://agents/engine/collision"
+      },
+      "atomic://agents/engine/computegraph": {
+        "description": "The invariants specific to engine/computegraph. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/computegraph)",
+        "uri": "atomic://agents/engine/computegraph"
       },
       "atomic://agents/engine/control": {
         "description": "The invariants specific to engine/control. AGENTS.md rule: read this before changing anything in it.",
@@ -8155,11 +8341,23 @@
         "name": "AGENTS.md (engine/graph)",
         "uri": "atomic://agents/engine/graph"
       },
+      "atomic://agents/engine/graphcore": {
+        "description": "The invariants specific to engine/graphcore. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/graphcore)",
+        "uri": "atomic://agents/engine/graphcore"
+      },
       "atomic://agents/engine/gui": {
         "description": "The invariants specific to engine/gui. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
         "name": "AGENTS.md (engine/gui)",
         "uri": "atomic://agents/engine/gui"
+      },
+      "atomic://agents/engine/imagegraph": {
+        "description": "The invariants specific to engine/imagegraph. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/imagegraph)",
+        "uri": "atomic://agents/engine/imagegraph"
       },
       "atomic://agents/engine/input": {
         "description": "The invariants specific to engine/input. AGENTS.md rule: read this before changing anything in it.",
@@ -8190,6 +8388,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (engine/physics)",
         "uri": "atomic://agents/engine/physics"
+      },
+      "atomic://agents/engine/procedural": {
+        "description": "The invariants specific to engine/procedural. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/procedural)",
+        "uri": "atomic://agents/engine/procedural"
       },
       "atomic://agents/engine/render": {
         "description": "The invariants specific to engine/render. AGENTS.md rule: read this before changing anything in it.",
@@ -8245,11 +8449,23 @@
         "name": "AGENTS.md (engine/spatial)",
         "uri": "atomic://agents/engine/spatial"
       },
+      "atomic://agents/engine/testing": {
+        "description": "The invariants specific to engine/testing. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/testing)",
+        "uri": "atomic://agents/engine/testing"
+      },
       "atomic://agents/engine/ui": {
         "description": "The invariants specific to engine/ui. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
         "name": "AGENTS.md (engine/ui)",
         "uri": "atomic://agents/engine/ui"
+      },
+      "atomic://agents/engine/weather": {
+        "description": "The invariants specific to engine/weather. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/weather)",
+        "uri": "atomic://agents/engine/weather"
       },
       "atomic://agents/engine/world": {
         "description": "The invariants specific to engine/world. AGENTS.md rule: read this before changing anything in it.",
@@ -8286,12 +8502,6 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (studio)",
         "uri": "atomic://agents/studio"
-      },
-      "atomic://agents/studio/nodegraph": {
-        "description": "The invariants specific to studio/nodegraph. AGENTS.md rule: read this before changing anything in it.",
-        "mimeType": "text/markdown",
-        "name": "AGENTS.md (studio/nodegraph)",
-        "uri": "atomic://agents/studio/nodegraph"
       },
       "atomic://agents/tools": {
         "description": "The invariants specific to tools. AGENTS.md rule: read this before changing anything in it.",
@@ -8346,6 +8556,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (engine/audiocodec)",
         "uri": "atomic://agents/engine/audiocodec"
+      },
+      "atomic://bindings/api-dump": {
+        "description": "Every class, datatype, enum, service and global with member signatures, events, constructors, operators and capability tags. Generated by `just bindings`.",
+        "mimeType": "application/json",
+        "name": "The engine API dump",
+        "uri": "atomic://bindings/api-dump"
       }
     },
     "tools": {
@@ -8382,6 +8598,10 @@
               "description": "Instances at most. Default 200.",
               "type": "integer"
             },
+            "store": {
+              "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
+              "type": "integer"
+            },
             "world": {
               "description": "Which scene, by name.",
               "type": "string"
@@ -8397,6 +8617,10 @@
           "properties": {
             "id": {
               "description": "The entity id.",
+              "type": "integer"
+            },
+            "store": {
+              "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
               "type": "integer"
             },
             "world": {
@@ -8424,6 +8648,10 @@
             "parent": {
               "type": "integer"
             },
+            "store": {
+              "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
+              "type": "integer"
+            },
             "world": {
               "description": "Which scene, by name.",
               "type": "string"
@@ -8440,6 +8668,10 @@
             "id": {
               "type": "integer"
             },
+            "store": {
+              "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
+              "type": "integer"
+            },
             "world": {
               "description": "Which scene, by name.",
               "type": "string"
@@ -8453,7 +8685,7 @@
         "name": "entity_destroy"
       },
       "instance_set": {
-        "description": "Writes one property of one instance. Vector3 and Color3 take an object of named components; an enum takes its member name as a string.",
+        "description": "Writes one property of one instance. Vector3 and Color3 take an object of named components; an enum takes its member name as a string; a reference takes an instance id from the same scene, or null to clear it.",
         "inputSchema": {
           "properties": {
             "id": {
@@ -8463,6 +8695,10 @@
               "type": "string"
             },
             "value": {},
+            "store": {
+              "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
+              "type": "integer"
+            },
             "world": {
               "description": "Which scene, by name.",
               "type": "string"
@@ -8481,6 +8717,10 @@
         "description": "Every component a game declared for itself, with its fields and how many entities in a scene carry it. A component is the storage under the class tree: an instance is an entity and a class is a set of these. Components the engine declares are not listed here - those are reached as properties, through instance_get.",
         "inputSchema": {
           "properties": {
+            "store": {
+              "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
+              "type": "integer"
+            },
             "world": {
               "description": "Which scene, by name.",
               "type": "string"
@@ -8503,6 +8743,10 @@
             },
             "limit": {
               "description": "Ids at most. Default 200.",
+              "type": "integer"
+            },
+            "store": {
+              "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
               "type": "integer"
             },
             "world": {
@@ -8528,6 +8772,10 @@
               "description": "The entity id.",
               "type": "integer"
             },
+            "store": {
+              "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
+              "type": "integer"
+            },
             "world": {
               "description": "Which scene, by name.",
               "type": "string"
@@ -8551,6 +8799,10 @@
             "id": {
               "type": "integer"
             },
+            "store": {
+              "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
+              "type": "integer"
+            },
             "world": {
               "description": "Which scene, by name.",
               "type": "string"
@@ -8565,7 +8817,7 @@
         "name": "component_remove"
       },
       "component_set": {
-        "description": "Writes fields of one component on one entity, adding it when the entity does not carry it yet. Fields left out keep what they had; a fresh component starts at zero. Vector3 and Color3 take an object of named components, as instance_set does.",
+        "description": "Writes fields of one component on one entity, adding it when the entity does not carry it yet. Fields left out keep what they had; a fresh component starts at zero. Vector3 and Color3 take an object of named components, as instance_set does. Replica scenes cannot be changed here.",
         "inputSchema": {
           "properties": {
             "component": {
@@ -8573,6 +8825,10 @@
             },
             "fields": {},
             "id": {
+              "type": "integer"
+            },
+            "store": {
+              "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
               "type": "integer"
             },
             "world": {

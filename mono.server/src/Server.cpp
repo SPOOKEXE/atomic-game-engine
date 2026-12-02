@@ -22,6 +22,7 @@
 #include <engine/delivery/Validation.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/examples/Scene.hpp>
 #include <engine/game/CollisionContent.hpp>
@@ -39,27 +40,33 @@
 #include <engine/parallel/Settings.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/Query.hpp>
+#include <engine/physics/WorkBudget.hpp>
 #include <engine/replication/Defaults.hpp>
 #include <engine/replication/Priority.hpp>
 #include <engine/replication/SnapshotBuffer.hpp>
 #include <engine/scene/Awake.hpp>
-#include <engine/scene/Characters.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/Controls.hpp>
 #include <engine/scene/Ownership.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/SurfaceCameras.hpp>
+#include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/script/Clock.hpp>
 #include <engine/script/Codec.hpp>
 #include <engine/script/DataScriptPackageTransaction.hpp>
 #include <engine/script/Instances.hpp>
+#include <engine/script/PlayerGui.hpp>
 #include <engine/script/PortalObservation.hpp>
+#include <engine/script/Runtime.hpp>
 #include <engine/script/TeleportRequest.hpp>
 #include <engine/scripthost/Runtime.hpp>
+#include <engine/weather/Clock.hpp>
 #include <engine/world/DataStore.hpp>
 #include <engine/world/Lifecycle.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <algorithm>
 #include <array>
@@ -105,7 +112,7 @@ namespace server {
 		// counted things into that sink and the only reader in the tree was the
 		// client's F5 overlay, which a headless host does not have - so a
 		// server's own numbers went in and were thrown away at exit.
-		// `docs/ARCH_REVIEW.md` §G2.
+		// `docs/retired/ARCH_REVIEW.md` §G2.
 		//
 		// One line per metric, and nothing at all when the sink is empty: a
 		// heading over no rows is a report that looks like a fault.
@@ -410,6 +417,14 @@ namespace server {
 		if (ContentShapes) {
 			engine::game::MergeCollisionShapes(store, *ContentShapes);
 		}
+	}
+
+	void Server::PrepareFactoryWorld(engine::ecs::Store &store, engine::ecs::Scheduler &scheduler) {
+		RegisterServerDiagnostics(scheduler);
+		PrepareSimulation(store, scheduler, Settings.PhysicsTickRate);
+		InstallCollisionShapes(store);
+		engine::scene::InstallServices(store);
+		engine::gui::InstallGuiServices(store);
 	}
 
 	bool Server::BeginServingContent() {
@@ -858,6 +873,7 @@ namespace server {
 
 		// Federated hosts do not own shared bus state.
 		universe.Federated = IsHost();
+		universe.WallClockEpoch = Settings.WallClock;
 
 		engine::world::DriverSettings driver;
 		driver.Universe = universe;
@@ -891,6 +907,12 @@ namespace server {
 			"--processes",
 			std::to_string(1u + PlannedHosts()),
 		};
+		if (Settings.WallClock >= 0.0) {
+			// Every process pins the same instant, or a federated world would
+			// date its scripts differently from the driver's.
+			driver.Hosts.Arguments.emplace_back("--wall-clock");
+			driver.Hosts.Arguments.emplace_back(std::to_string(Settings.WallClock));
+		}
 		if (!Settings.GamePath.empty()) {
 			driver.Hosts.Arguments.emplace_back("--game");
 			driver.Hosts.Arguments.emplace_back(Settings.GamePath);
@@ -969,16 +991,19 @@ namespace server {
 		}
 
 		Driver_ = std::make_unique<engine::world::Driver>(driver);
+		(void)Worlds().OnState([](engine::world::WorldId,
+								  engine::ecs::Store &store,
+								  engine::world::WorldState state) {
+			(void)engine::weather::SetWeatherWorldPaused(
+				store,
+				state == engine::world::WorldState::Suspended || state == engine::world::WorldState::Faulted
+			);
+		});
 		Driver_->SetFixedStepBarrier(engine::game::MakePortalIslandCoordinator().Callbacks());
 		if (Settings.DataFactory) {
-			const auto prepareFactoryWorld =
-				[this](engine::ecs::Store &store, engine::ecs::Scheduler &systems) {
-					RegisterServerDiagnostics(systems);
-					PrepareSimulation(store, systems, Settings.PhysicsTickRate);
-					InstallCollisionShapes(store);
-					engine::scene::InstallServices(store);
-					engine::gui::InstallGuiServices(store);
-				};
+			const auto prepareFactoryWorld = [this](
+												 engine::ecs::Store &store, engine::ecs::Scheduler &systems
+											 ) { PrepareFactoryWorld(store, systems); };
 			// Later MCP worlds and package VMs must not register types after Seal.
 			// The bootstrap runs no source and releases its VM before its store.
 			engine::scene::RegisterSceneClasses();
@@ -1006,6 +1031,7 @@ namespace server {
 				return false;
 			}
 			DataFactory = std::make_unique<engine::world::DataFactorySession>(Worlds());
+			DataFactory->SetRetainUnaffectedWorlds(true);
 			DataFactory->SetPauseParticipant([this](
 												 engine::world::WorldId world,
 												 engine::world::DataFactoryPauseScope scope,
@@ -1026,43 +1052,84 @@ namespace server {
 				}
 				return true;
 			});
-			DataFactory->SetRehydrate(
-				[this](engine::world::Universe &universe, engine::world::WorldId world, std::string &detail) {
-					if (universe.Enter(world, [](engine::ecs::Store &, engine::ecs::Scheduler &systems) {
-							RegisterServerDiagnostics(systems);
-						}) != engine::world::WorldStatus::Ok) {
-						detail = "server could not rebuild factory scheduler state";
-						return false;
-					}
-					PrimaryWorld = world;
-					return true;
-				}
-			);
-			DataFactory->SetWorldLifecycle([this, prepareFactoryWorld](
+			DataFactory->SetRehydrator({
+				.Prepare =
+					[](engine::world::Universe &universe, engine::world::WorldId world, std::string &detail) {
+						if (universe.Enter(world, [](engine::ecs::Store &, engine::ecs::Scheduler &systems) {
+								RegisterServerDiagnostics(systems);
+							}) != engine::world::WorldStatus::Ok) {
+							detail = "server could not rebuild factory scheduler state";
+							return false;
+						}
+						return true;
+					},
+				.Commit =
+					[this] {
+						// The swapped candidate still owns the old stores during commit.
+						Runtimes.clear();
+						const auto worlds = Worlds().Worlds();
+						PrimaryWorld = worlds.empty() ? engine::world::WorldId{} : worlds.front();
+					},
+				.Abort = {},
+			});
+			DataFactory->SetWorldLifecycle([this,
+											prepareFactoryWorld,
+											retiring = engine::world::WorldId{},
+											survivors =
+												std::vector<std::pair<engine::world::WorldId, uint64_t>>{}](
 											   engine::world::DataFactoryWorldOperation operation,
 											   engine::world::Universe &universe,
 											   engine::world::WorldId world,
 											   bool committed,
 											   std::string &detail
-										   ) {
+										   ) mutable {
 				if (committed) {
+					const auto replaced =
+						operation == engine::world::DataFactoryWorldOperation::Retire ? retiring : world;
+					std::erase_if(Lives, [replaced](const WorldLife &life) {
+						return life.World == replaced;
+					});
 					if (operation == engine::world::DataFactoryWorldOperation::Retire) {
-						PrimaryWorld = {};
-						Lives.clear();
+						if (PrimaryWorld == retiring) {
+							PrimaryWorld = {};
+							// Teardown callbacks may remove or replace a staged survivor.
+							for (const auto &[candidate, identity] : survivors) {
+								if (universe.StoreIdentityOf(candidate) == identity) {
+									PrimaryWorld = candidate;
+									break;
+								}
+							}
+						}
+						retiring = {};
+						survivors.clear();
 					} else {
-						PrimaryWorld = world;
-						Lives.clear();
+						// Reset's displaced store remains alive in the candidate until this callback returns.
+						std::erase_if(Runtimes, [world](const auto &entry) { return entry.first == world; });
+						if (!PrimaryWorld.IsValid()) PrimaryWorld = world;
 					}
 					return true;
 				}
-				if (operation == engine::world::DataFactoryWorldOperation::Retire) return world.IsValid();
+				if (operation == engine::world::DataFactoryWorldOperation::Retire) {
+					if (!world.IsValid()) return false;
+					retiring = world;
+					survivors.clear();
+					if (PrimaryWorld == world) {
+						for (const auto candidate : universe.Worlds()) {
+							if (candidate != world && !universe.IsRemote(candidate)) {
+								const uint64_t identity = universe.StoreIdentityOf(candidate);
+								if (identity != 0) survivors.emplace_back(candidate, identity);
+							}
+						}
+					}
+					// The scheduler retains the VM until its live store is destroyed.
+					std::erase_if(Runtimes, [world](const auto &entry) { return entry.first == world; });
+					return true;
+				}
 				bool prepared = false;
 				if (!world.IsValid() ||
 					universe.Enter(
 						world,
 						[&](engine::ecs::Store &store, engine::ecs::Scheduler &systems) {
-							// Factory packages own the content. A benchmark VM would outlive
-							// its borrowed store when the factory replaces or retires it.
 							prepareFactoryWorld(store, systems);
 							prepared = true;
 						}
@@ -1124,22 +1191,27 @@ namespace server {
 							engine::scene::RegisterSceneClasses();
 							RegisterServerDiagnostics(systems);
 							PrepareSimulation(store, systems, physicsTickRate);
+							// Script top-level code is user work, so its writes stay observable.
 							engine::script::RuntimeLimits limits;
 							limits.Role = engine::script::HostRole::OfServer();
 							std::string error;
-							Runtimes.emplace_back(
-								id,
-								engine::game::StartWorldScripts(
-									store, systems, limits, error, nullptr, scriptTickRate
-								)
+							auto runtime = engine::game::StartWorldScripts(
+								store,
+								systems,
+								limits,
+								error,
+								nullptr,
+								scriptTickRate,
+								engine::game::ScriptClockStart::Preserve
 							);
+							if (runtime)
+								Runtimes.emplace_back(id, std::move(runtime));
+							else
+								restoredScripts = false;
 							if (!error.empty()) {
 								ENGINE_ERROR("replay world '{}': {}", store.Name(), error);
 								restoredScripts = false;
 							}
-							// Runtime rebinding may mark an observed script field. A replay
-							// starts at the same clean tick boundary as the source recording.
-							store.ClearChanges();
 						}
 					);
 					if (status != engine::world::WorldStatus::Ok) restoredScripts = false;
@@ -1631,9 +1703,10 @@ namespace server {
 			const double scriptTickRate = Worlds().SettingsOf(id).ScriptTickRate;
 
 			std::string failure;
+			bool selectedRuntime = false;
 			Worlds().Enter(
 				id,
-				[this, &limits, &failure, id, physicsTickRate, scriptTickRate](
+				[this, &limits, &failure, &selectedRuntime, id, physicsTickRate, scriptTickRate](
 					engine::ecs::Store &store, engine::ecs::Scheduler &systems
 				) {
 					// A standalone world may intentionally omit the standard
@@ -1658,12 +1731,12 @@ namespace server {
 					// The same call the studio's Play makes. What "running a
 					// game" means is one function, or the two drift and the
 					// first thing to drift is the heartbeat's delta.
-					Runtimes.emplace_back(
-						id,
-						engine::game::StartWorldScripts(
-							store, systems, limits, failure, nullptr, scriptTickRate
-						)
+					auto runtime = engine::game::StartWorldScripts(
+						store, systems, limits, failure, nullptr, scriptTickRate
 					);
+					if (!runtime) return;
+					selectedRuntime = true;
+					Runtimes.emplace_back(id, std::move(runtime));
 
 					if (id == PrimaryWorld && Settings.Chatter) {
 						store.SetResource(Chatter{engine::core::Name(CHATTER_TOPIC)});
@@ -1672,13 +1745,11 @@ namespace server {
 			);
 
 			if (!failure.empty()) {
-				// Reported and not fatal, for the reason `RunWorldScripts`
-				// runs every script even when one fails: a game where half the
-				// scripts silently did not start is a bug report with nothing
-				// in it, and refusing to host at all is worse than hosting a
-				// game with one broken script in it.
+				// One broken script leaves the runtime hosting healthy scripts.
+				// A rejected world language has no runtime and refuses hosting below.
 				ENGINE_ERROR("world '{}': {}", Worlds().NameOf(id).Text(), failure);
 			}
+			if (!selectedRuntime) return false;
 		}
 
 		ENGINE_INFO(
@@ -1691,7 +1762,10 @@ namespace server {
 	}
 
 	bool Server::BuildWorld(
-		engine::world::WorldId id, engine::ecs::Store &store, engine::ecs::Scheduler &scheduler
+		engine::world::WorldId id,
+		engine::ecs::Store &store,
+		engine::ecs::Scheduler &scheduler,
+		std::shared_ptr<engine::script::Runtime> *outRuntime
 	) {
 		RegisterServerDiagnostics(scheduler);
 		// Both the default Luau field and an explicit game use the server's
@@ -1736,7 +1810,10 @@ namespace server {
 		// Scene construction precedes the first tick. Begin recording and replay
 		// from the same clean change boundary, including observed physics rows.
 		store.ClearChanges();
-		Runtimes.emplace_back(id, std::move(runtime));
+		if (outRuntime != nullptr)
+			*outRuntime = std::move(runtime);
+		else
+			Runtimes.emplace_back(id, std::move(runtime));
 		return true;
 	}
 
@@ -2069,7 +2146,7 @@ namespace server {
 				// nobody else's.
 				// **The player's own interface, copied from the world's
 				// template.** `StarterGui` is a template and what a player sees
-				// is their copy - see `gui::ResetPlayerGui`, which also carries
+				// is their copy - see `script::ResetPlayerGui`, which also carries
 				// why a `ResetOnSpawn = false` collector survives a death. The
 				// copies are ordinary world content on this authority, so they
 				// replicate to exactly one client: `SetInterest` above hides
@@ -2079,7 +2156,7 @@ namespace server {
 				// reaches for from a spawn handler has to exist by the time the
 				// handler runs, and `LoadCharacter` is what a game hangs that
 				// handler on.
-				(void)engine::gui::ResetPlayerGui(store, player);
+				(void)engine::script::ResetPlayerGui(store, player);
 
 				// **Unless the game says it spawns its own occupants.**
 				// `Players.CharacterAutoLoads` is what a lobby sets to false,
@@ -2141,6 +2218,11 @@ namespace server {
 						refusal.Diagnostic = "portal session request is not available";
 						ReplyToAdmission(client, engine::game::EncodePortalSession(refusal));
 					}
+					return;
+				}
+				engine::game::TeleportClaim claim;
+				if (engine::game::DecodeTeleportClaim(payload, claim)) {
+					ClaimTeleport(client, claim);
 					return;
 				}
 				engine::game::TeleportRequest request;
@@ -2246,7 +2328,15 @@ namespace server {
 				});
 				PortalDepartures.erase(departure);
 			}
+			std::erase_if(TeleportDepartures, [client](const auto &entry) {
+				return entry.second.Client == client;
+			});
+			const auto approach = PortalApproaches.find(client.Index);
+			if (approach != PortalApproaches.end() && approach->second.Client == client) {
+				PortalApproaches.erase(approach);
+			}
 			PortalLeases.Drop((uint64_t(client.Generation) << 32) | (uint64_t(client.Index) + 1));
+			if (RetainedBodyGrantState) RetainedBodyGrantState->Drop(client);
 			const auto reply = AdmissionReplies.find(client.Index);
 			if (reply != AdmissionReplies.end() && reply->second.Client == client) {
 				AdmissionReplies.erase(reply);
@@ -2352,15 +2442,16 @@ namespace server {
 				uint8_t visible = 1;
 				if (exception < VisibilityExceptions.size() &&
 					VisibilityExceptions[exception].EntityId == entityId) {
-					const VisibilityException &entry = VisibilityExceptions[exception];
+					using engine::scene::ClientVisibilityExceptionKind;
+					const auto &entry = VisibilityExceptions[exception];
 					switch (entry.Kind) {
-					case VisibilityExceptionKind::Hidden:
+					case ClientVisibilityExceptionKind::Hidden:
 						visible = 0;
 						break;
-					case VisibilityExceptionKind::RequirePlayer:
+					case ClientVisibilityExceptionKind::RequirePlayer:
 						visible = player != engine::ecs::NULL_ENTITY;
 						break;
-					case VisibilityExceptionKind::OwnerOnly:
+					case ClientVisibilityExceptionKind::OwnerOnly:
 						visible = player != engine::ecs::NULL_ENTITY && entry.Owner == player;
 						break;
 					}
@@ -2461,40 +2552,7 @@ namespace server {
 		if (Settings.GamePath.empty()) {
 			return;
 		}
-		bool hasServices = false;
-		store.Each<const engine::scene::ServiceComponent>(
-			[&hasServices](engine::ecs::Entity, const engine::scene::ServiceComponent &) {
-				hasServices = true;
-			}
-		);
-		if (!hasServices) {
-			return;
-		}
-
-		// **One walk for the world, where the batch predicate it feeds walks only
-		// sorted candidates.** `EachEntity` visits in archetype order, so the
-		// exceptions are sorted afterwards rather than assumed to be.
-		store.EachEntity([this, &store](engine::ecs::Entity entity) {
-			if (!engine::scene::VisibleToClients(store, entity)) {
-				VisibilityExceptions.push_back({entity.Id, VisibilityExceptionKind::Hidden, {}});
-				return;
-			}
-
-			const engine::ecs::Entity owner = engine::scene::PlayerOwning(store, entity);
-			if (owner == engine::ecs::NULL_ENTITY || entity == owner) return;
-
-			const engine::ecs::Entity privateOwner = engine::scene::PrivatePlayerOwning(store, entity);
-			const VisibilityExceptionKind kind = privateOwner == engine::ecs::NULL_ENTITY
-													 ? VisibilityExceptionKind::RequirePlayer
-													 : VisibilityExceptionKind::OwnerOnly;
-			VisibilityExceptions.push_back({entity.Id, kind, privateOwner});
-		});
-
-		std::sort(
-			VisibilityExceptions.begin(),
-			VisibilityExceptions.end(),
-			[](const auto &left, const auto &right) { return left.EntityId < right.EntityId; }
-		);
+		engine::scene::CollectClientVisibilityExceptions(store, VisibilityExceptions);
 	}
 
 	bool Server::PositionOf(engine::ecs::Entity entity, engine::core::Vector3 &out) const {
@@ -3240,7 +3298,8 @@ namespace server {
 						game::EncodePortalSession(request)
 					) == world::PresentationStatus::Ok) {
 					departure.Destination = endpoint;
-					departure.RetryAt = nowSeconds + (departure.Route ? 5.0 : .25);
+					departure.RetryAt =
+						nowSeconds + (departure.Route ? Settings.PortalLeaseRenewSeconds : .25);
 				}
 			}
 			if (departure.Route && !departure.Notified) {
@@ -3278,8 +3337,199 @@ namespace server {
 					request.Attempt,
 					game::EncodePortalSession(request)
 				) == world::PresentationStatus::Ok)
-				departure.RetryAt = nowSeconds + 5.0;
+				departure.RetryAt = nowSeconds + Settings.PortalLeaseRenewSeconds;
 		}
+	}
+
+	void Server::PumpTeleportHandoffs(double nowSeconds) {
+		using namespace engine;
+		if (Replication == nullptr || !Identity || Socket == nullptr) return;
+		// **How long each side waits.** The source gives the destination ten
+		// seconds to answer before it puts the client back; the destination
+		// holds an arrival for thirty, which covers the answer, the source's
+		// forward and a fresh connection with its handshake.
+		constexpr double DEPARTURE_SECONDS = 10.0;
+		constexpr double RESERVATION_SECONDS = 30.0;
+
+		std::vector<script::TeleportDeparture> departures;
+		std::vector<script::TeleportArrival> arrivals;
+		std::vector<game::TeleportHandoff> answers;
+		const std::string here(Worlds().NameOf(PrimaryWorld).Text());
+		std::vector<std::string> places;
+		for (const auto world : Worlds().Worlds())
+			if (Worlds().IsRemote(world)) places.emplace_back(Worlds().NameOf(world).Text());
+
+		Worlds().Enter(PrimaryWorld, [&](ecs::Store &store) {
+			// The world's own system opens the answer channel and collects from it.
+			if (store.Resource<script::TeleportHandoffs>() == nullptr)
+				store.SetResource(script::TeleportHandoffs{});
+			auto &handoffs = *store.ResourceMutable<script::TeleportHandoffs>();
+			handoffs.Places = places;
+			// A player whose client already left takes its in-flight mark with it.
+			std::erase_if(handoffs.Leaving, [&](uint64_t id) { return !store.Alive(ecs::Entity(id)); });
+			handoffs.Clients.clear();
+			for (const auto &[index, occupant] : Players) {
+				const auto key = Replication->IdentityOf({index, occupant.Generation});
+				if (key) handoffs.Clients[occupant.Instance.Id] = key->ToHex();
+			}
+			departures = std::move(handoffs.Departures);
+			handoffs.Departures.clear();
+			arrivals = std::move(handoffs.Arrivals);
+			handoffs.Arrivals.clear();
+			for (const auto &bytes : handoffs.Answers) {
+				game::TeleportHandoff answer;
+				if (game::DecodeTeleportHandoff(bytes, answer)) answers.push_back(std::move(answer));
+			}
+			handoffs.Answers.clear();
+
+			// Each arrival is answered with where its client should come.
+			world::Postbox box(store);
+			for (const auto &arrival : arrivals) {
+				game::TeleportHandoff answer;
+				answer.Place = here;
+				answer.Token = arrival.Token;
+				if (arrival.Refusal.empty()) {
+					answer.Port = Socket->Local().Port;
+					answer.Identity = Identity->Public();
+				} else {
+					answer.Refusal = arrival.Refusal;
+				}
+				const auto bytes = game::EncodeTeleportHandoff(answer);
+				if (bytes.empty() ||
+					box.SendTo(arrival.From.Text(), script::TELEPORT_HANDOFF_CHANNEL, bytes).Value ==
+						world::Ticket::NONE) {
+					ENGINE_WARN("server: could not answer a teleport arrival from '{}'", arrival.From.Text());
+					continue;
+				}
+				if (!arrival.Refusal.empty()) {
+					ENGINE_WARN(
+						"server: refused a teleport from '{}': {}", arrival.From.Text(), arrival.Refusal
+					);
+					continue;
+				}
+				TeleportReservations[arrival.Token] = {
+					arrival.Player, arrival.Client, nowSeconds + RESERVATION_SECONDS
+				};
+			}
+
+			// An arrival nobody claimed is a body nobody will drive.
+			std::erase_if(TeleportReservations, [&](const auto &entry) {
+				if (nowSeconds < entry.second.Deadline) return false;
+				const ecs::Entity player = entry.second.Player;
+				if (store.Alive(player)) {
+					(void)scene::RemoveCharacter(store, player);
+					store.DestroyInstance(player);
+				}
+				ENGINE_WARN("server: a teleported player was never claimed and was removed");
+				return true;
+			});
+		});
+
+		// **The player stays.** It is still this client's until the client
+		// disconnects, which is when `PlayerRemoving` fires.
+		for (auto &departure : departures) {
+			for (const auto &[index, occupant] : Players) {
+				if (occupant.Instance != departure.Player) continue;
+				TeleportDepartures[departure.Token] = {
+					{index, occupant.Generation},
+					departure.Player,
+					departure.Place,
+					nowSeconds + DEPARTURE_SECONDS
+				};
+				ENGINE_INFO("server: player leaving for '{}', waiting for it to answer", departure.Place);
+				break;
+			}
+		}
+
+		struct Failure {
+			ecs::Entity Player;
+			std::string Place;
+			std::string Message;
+		};
+		std::vector<std::pair<ecs::Entity, std::string>> teleported;
+		std::vector<Failure> failed;
+		for (const auto &answer : answers) {
+			const auto waiting = TeleportDepartures.find(answer.Token);
+			if (waiting == TeleportDepartures.end()) continue;
+			if (!answer.Refusal.empty()) {
+				ENGINE_WARN("server: '{}' refused a teleport: {}", waiting->second.Place, answer.Refusal);
+				failed.push_back({waiting->second.Player, waiting->second.Place, answer.Refusal});
+				TeleportDepartures.erase(waiting);
+				continue;
+			}
+			game::TeleportHandoff forward = answer;
+			forward.Place = waiting->second.Place;
+			if (Replication->SendTo(
+					waiting->second.Client, game::EncodeTeleportHandoff(forward), nowSeconds
+				)) {
+				ENGINE_INFO("server: handed a client to '{}' on port {}", forward.Place, forward.Port);
+				teleported.emplace_back(waiting->second.Player, forward.Place);
+				TeleportDepartures.erase(waiting);
+			}
+		}
+
+		// **No answer means the destination never took them**, and the player
+		// never left, so all that is undone is the in-flight mark.
+		std::erase_if(TeleportDepartures, [&](const auto &entry) {
+			if (nowSeconds < entry.second.Deadline) return false;
+			ENGINE_WARN("server: '{}' never answered a teleport; the player stays here", entry.second.Place);
+			failed.push_back({entry.second.Player, entry.second.Place, "the destination did not answer"});
+			return true;
+		});
+
+		if (teleported.empty() && failed.empty()) return;
+		Worlds().Enter(PrimaryWorld, [&](ecs::Store &store) {
+			if (auto *handoffs = store.ResourceMutable<script::TeleportHandoffs>(); handoffs != nullptr)
+				std::erase_if(handoffs->Leaving, [&](uint64_t id) {
+					return std::any_of(failed.begin(), failed.end(), [id](const Failure &failure) {
+						return failure.Player.Id == id;
+					});
+				});
+			script::Runtime *runtime = RuntimeOf(PrimaryWorld);
+			if (runtime == nullptr) return;
+			for (auto &[player, place] : teleported)
+				runtime->DeliverTeleported(player, std::move(place));
+			for (auto &failure : failed)
+				if (store.Alive(failure.Player))
+					runtime->DeliverTeleportInitFailed(
+						failure.Player, std::move(failure.Place), std::move(failure.Message)
+					);
+		});
+	}
+
+	void
+	Server::ClaimTeleport(engine::replication::ClientId client, const engine::game::TeleportClaim &claim) {
+		using namespace engine;
+		game::PortalSessionMessage response;
+		response.Kind = game::PortalSessionKind::Refused;
+		response.Attempt = 1;
+		response.World = Worlds().NameOf(PrimaryWorld).Text();
+		response.Diagnostic = "teleport claim is not held here";
+
+		const auto reserved = TeleportReservations.find(claim.Token);
+		const auto key = Replication->IdentityOf(client);
+		const bool keyMatches =
+			reserved != TeleportReservations.end() &&
+			(reserved->second.Client.empty() || (key && key->ToHex() == reserved->second.Client));
+		if (reserved == TeleportReservations.end() || !keyMatches || Players.contains(client.Index)) {
+			ReplyToAdmission(client, game::EncodePortalSession(response));
+			return;
+		}
+
+		const ecs::Entity player = reserved->second.Player;
+		TeleportReservations.erase(reserved);
+		Worlds().Enter(PrimaryWorld, [&](ecs::Store &store) {
+			if (!store.Alive(player)) return;
+			Players[client.Index] = Occupant{player, client.Generation};
+			// The arrival was rebuilt without a client; its interface copy is made
+			// now, exactly as a fresh join makes one.
+			(void)script::ResetPlayerGui(store, player);
+			response.Kind = game::PortalSessionKind::Ready;
+			response.Player = player;
+			response.Diagnostic.clear();
+			ENGINE_INFO("server: a teleported player was claimed by its client");
+		});
+		ReplyToAdmission(client, game::EncodePortalSession(response));
 	}
 
 	void Server::PumpPortalSessions(double nowSeconds) {
@@ -3426,6 +3676,7 @@ namespace server {
 		// Callbacks inside the poll stamp replies with this tick's clock.
 		PollNow = nowSeconds;
 		PumpPortalSessions(nowSeconds);
+		PumpTeleportHandoffs(nowSeconds);
 
 		// Inbound first, so an acknowledgement that arrived this tick is counted
 		// before this tick's delta is built against it.
@@ -3446,81 +3697,119 @@ namespace server {
 		// holding its change bits across the other two so that the delta built
 		// below covers all three - see `World::Tick`.
 		const bool publishDue = Worlds().TakeReplicationTick(PrimaryWorld);
+		const auto actualState = Worlds().StateOf(PrimaryWorld);
+		const bool weatherSuspended = actualState == engine::world::WorldState::Suspended ||
+									  actualState == engine::world::WorldState::Faulted;
 
-		Worlds().Enter(PrimaryWorld, [this, nowSeconds, publishDue](engine::ecs::Store &store) {
-			{
-				ENGINE_PROFILE_CAT("Server::NetworkLatency", engine::core::ProfileCategory::Network);
-				const double global = Worlds().SettingsOf(PrimaryWorld).GlobalSimulatedNetworkLatency;
-				for (const auto &[slot, occupant] : Players) {
-					if (!store.Alive(occupant.Instance)) {
-						continue;
+		Worlds().Enter(
+			PrimaryWorld, [this, nowSeconds, publishDue, weatherSuspended](engine::ecs::Store &store) {
+				// A failed physics tick can leave integrated rows that must never reach a replica.
+				if (const auto *work = engine::physics::PhysicsWorkBudgetOf(store); work && work->Blocked) {
+					Replication->Flush(nowSeconds);
+					return;
+				}
+				{
+					ENGINE_PROFILE_CAT("Server::NetworkLatency", engine::core::ProfileCategory::Network);
+					const double global = Worlds().SettingsOf(PrimaryWorld).GlobalSimulatedNetworkLatency;
+					for (const auto &[slot, occupant] : Players) {
+						if (!store.Alive(occupant.Instance)) {
+							continue;
+						}
+						const auto *network =
+							store.Get<engine::scene::PlayerNetworkComponent>(occupant.Instance);
+						const double local = network != nullptr ? network->LocalSimulatedNetworkLatency : 0.0;
+						Replication->SetSimulatedLatency(
+							engine::replication::ClientId{slot, occupant.Generation}, global + local
+						);
 					}
-					const auto *network = store.Get<engine::scene::PlayerNetworkComponent>(occupant.Instance);
-					const double local = network != nullptr ? network->LocalSimulatedNetworkLatency : 0.0;
-					Replication->SetSimulatedLatency(
-						engine::replication::ClientId{slot, occupant.Generation}, global + local
-					);
+				}
+
+				// **What the clients that own something said, applied before this
+				// tick is published.** Applying after would publish a delta built
+				// from last tick's value and send the owner's own state back to it
+				// one tick stale, which is a client fighting its own echo.
+				//
+				// What gets through is `Authority::SetOwnership`'s business - see
+				// the predicate in `BeginListening`. A world where nothing has been
+				// handed over, which is every world this repository ships, sees an
+				// empty loop.
+				Replication->ApplyOwnedState(store);
+
+				// Before `ClearChanges`, which the world does at the start of its
+				// next tick - the bits are the delta source and reading them after
+				// they are cleared is how a tick's worth of movement goes missing.
+				//
+				// The borrow is opened and closed around exactly this call, so the
+				// priority callbacks read the store this walk is in rather than
+				// entering the world again per candidate. See `Publishing`.
+				//
+				// **The visibility survey immediately before it, inside the same
+				// entry**, because what it works out is only true of the world as it
+				// stands now - and nothing between the two mutates one.
+				//
+				// **The survey and the publish are skipped together on a tick this
+				// world does not publish.** What the survey works out is only true
+				// of the world as it stands, so running it for a delta nobody is
+				// building is its whole cost for nothing.
+				// Automatic scheduler faults bypass requested-state observers. Refresh within the owner
+				// entry.
+				(void)engine::weather::SetWeatherWorldPaused(store, weatherSuspended);
+				(void)engine::weather::PrepareWeatherClockPublication(store, nowSeconds);
+				const auto *clockPublication = store.Resource<engine::scene::WeatherClockPublication>();
+				const bool clockPublicationDue = clockPublication && clockPublication->Pending;
+				if (!publishDue && !clockPublicationDue && !Replication->Authority().HasPendingSnapshots()) {
+					// **The wire is still pumped.** `Listener::Flush` exists for
+					// exactly this caller: acknowledgements that never leave fill
+					// the far side's reliable window, and a link that is working
+					// perfectly then gives up. What waits for the next published
+					// tick is the queued outgoing messages, which is what a
+					// replication rate is asking for.
+					Replication->Flush(nowSeconds);
+					return;
+				}
+
+				if (clockPublicationDue) {
+					const auto publicationGeneration = clockPublication->Generation;
+					SurveyVisibility(store);
+					// Suspension may occur on an already acknowledged simulation tick.
+					// The reliable lane carries its final anchor independently of tick acks.
+					bool accepted = true;
+					for (const auto &[provider, clock] : engine::weather::WeatherClockSamples(store)) {
+						if (!engine::scene::VisibleToClients(store, provider)) continue;
+						engine::core::ByteWriter message;
+						engine::scene::WriteWeatherClockUpdate(message, provider, clock);
+						accepted &= Replication->BroadcastEntityState(
+							store, provider, message.Bytes(), nowSeconds, publicationGeneration
+						);
+					}
+					if (accepted) {
+						auto publication = *store.Resource<engine::scene::WeatherClockPublication>();
+						publication.Pending = false;
+						store.SetResource(publication);
+					}
+				}
+
+				SurveyVisibility(store);
+				Publishing = &store;
+				Replication->Publish(store, store.Time().Tick, nowSeconds);
+				Publishing = nullptr;
+				// The tick is complete and ApplyInputs below has not advanced the input
+				// frontier yet. Scheduled portal input supplies its physics-applied prefix;
+				// ordinary input uses the consumed prefix from the completed step.
+				for (auto &[index, occupant] : Players) {
+					if (occupant.MotionSentTick >= store.Time().Tick) continue;
+					const engine::replication::ClientId client{index, occupant.Generation};
+					const auto status = Replication->Authority().StatusOf(client);
+					const auto sample =
+						engine::game::CapturePlayerMotion(store, occupant.Instance, status.ConsumedInput);
+					if (!sample) continue;
+					const auto bytes = engine::game::EncodePlayerMotion(*sample);
+					if (!Replication->SendTo(client, bytes, nowSeconds)) continue;
+					occupant.MotionSentTick = store.Time().Tick;
+					engine::core::Metrics::Count("server.player.motion.bytes", bytes.size());
 				}
 			}
-
-			// **What the clients that own something said, applied before this
-			// tick is published.** Applying after would publish a delta built
-			// from last tick's value and send the owner's own state back to it
-			// one tick stale, which is a client fighting its own echo.
-			//
-			// What gets through is `Authority::SetOwnership`'s business - see
-			// the predicate in `BeginListening`. A world where nothing has been
-			// handed over, which is every world this repository ships, sees an
-			// empty loop.
-			Replication->ApplyOwnedState(store);
-
-			// Before `ClearChanges`, which the world does at the start of its
-			// next tick - the bits are the delta source and reading them after
-			// they are cleared is how a tick's worth of movement goes missing.
-			//
-			// The borrow is opened and closed around exactly this call, so the
-			// priority callbacks read the store this walk is in rather than
-			// entering the world again per candidate. See `Publishing`.
-			//
-			// **The visibility survey immediately before it, inside the same
-			// entry**, because what it works out is only true of the world as it
-			// stands now - and nothing between the two mutates one.
-			//
-			// **The survey and the publish are skipped together on a tick this
-			// world does not publish.** What the survey works out is only true
-			// of the world as it stands, so running it for a delta nobody is
-			// building is its whole cost for nothing.
-			if (!publishDue) {
-				// **The wire is still pumped.** `Listener::Flush` exists for
-				// exactly this caller: acknowledgements that never leave fill
-				// the far side's reliable window, and a link that is working
-				// perfectly then gives up. What waits for the next published
-				// tick is the queued outgoing messages, which is what a
-				// replication rate is asking for.
-				Replication->Flush(nowSeconds);
-				return;
-			}
-
-			SurveyVisibility(store);
-			Publishing = &store;
-			Replication->Publish(store, store.Time().Tick, nowSeconds);
-			Publishing = nullptr;
-			// The tick is complete and ApplyInputs below has not advanced the input
-			// frontier yet. Scheduled portal input supplies its physics-applied prefix;
-			// ordinary input uses the consumed prefix from the completed step.
-			for (auto &[index, occupant] : Players) {
-				if (occupant.MotionSentTick >= store.Time().Tick) continue;
-				const engine::replication::ClientId client{index, occupant.Generation};
-				const auto status = Replication->Authority().StatusOf(client);
-				const auto sample =
-					engine::game::CapturePlayerMotion(store, occupant.Instance, status.ConsumedInput);
-				if (!sample) continue;
-				const auto bytes = engine::game::EncodePlayerMotion(*sample);
-				if (!Replication->SendTo(client, bytes, nowSeconds)) continue;
-				occupant.MotionSentTick = store.Time().Tick;
-				engine::core::Metrics::Count("server.player.motion.bytes", bytes.size());
-			}
-		});
+		);
 
 		// **After the world, and that ordering is the whole of "content must not
 		// starve the simulation".** `Publish` has already spent what this tick's

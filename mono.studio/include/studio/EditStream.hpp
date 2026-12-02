@@ -68,7 +68,7 @@
 #include <engine/assets/Signature.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
-#include <engine/ecs/Store.hpp>
+#include <engine/ecs/StoreFwd.hpp>
 #include <engine/replication/Connector.hpp>
 #include <engine/replication/Listener.hpp>
 #include <engine/world/Universe.hpp>
@@ -76,6 +76,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <network/Advert.hpp>
 #include <network/SessionKey.hpp>
 #include <optional>
 #include <span>
@@ -83,6 +84,7 @@
 #include <studio/Commands.hpp>
 #include <studio/EditLocks.hpp>
 #include <studio/InstancePath.hpp>
+#include <utility>
 #include <vector>
 
 namespace studio {
@@ -122,6 +124,29 @@ namespace studio {
 		// Existing parents receiving the imported document roots.
 		std::vector<InstancePath> UiImportParents;
 
+		// One reference from a single-node document to an existing instance.
+		struct DocumentReference {
+			// Property on the rebuilt node.
+			std::string Property;
+			// Target path in the world before this waypoint.
+			InstancePath Target;
+		};
+		// References omitted from a single-node document.
+		std::vector<DocumentReference> DocumentReferences;
+		// Whether the document excludes children which survive the action.
+		bool SingleNodeDocument = false;
+
+		// One existing instance whose reference a single-node rebuild restores.
+		struct IncomingReference {
+			// Reference property on the owner.
+			std::string Property;
+			// Owner path in the world before this record.
+			InstancePath Owner;
+		};
+		// References into a rebuilt single-node document, which undoing its
+		// deletion must point back at the rebuilt instance.
+		std::vector<IncomingReference> IncomingReferences;
+
 		// Which property changed, by name.
 		std::string Property;
 
@@ -143,6 +168,11 @@ namespace studio {
 		std::string Before;
 		std::string After;
 		//@}
+
+		// Previous reference target path; empty means null.
+		InstancePath BeforeReference;
+		// New reference target path; empty means null.
+		InstancePath AfterReference;
 
 		// What to call this in an Edit menu.
 		std::string Description;
@@ -193,6 +223,9 @@ namespace studio {
 		// never enters document history or undo.
 		Presence = 7,
 		PresenceGone = 8,
+		// Explicit opt-in capability exchange. Edit traffic remains v3/v4.
+		V5Hello = 9,
+		V5Welcome = 10,
 	};
 
 	// One message, whichever kind it is.
@@ -201,6 +234,11 @@ namespace studio {
 	struct EditMessage {
 		// Which kind, and therefore which fields below carry anything.
 		EditFrame Kind = EditFrame::Waypoint;
+
+		// V5 capability exchange identities. The welcome echoes the guest id.
+		network::SessionId GuestSession;
+		// The host's session identity, sent in the v5 welcome.
+		network::SessionId HostSession;
 
 		// `Waypoint`.
 		std::vector<EditRecord> Records;
@@ -374,13 +412,15 @@ namespace studio {
 		//        listener's bounded default.
 		// @param accessKey The invitation key for a private stream, or null for a
 		//        public stream.
+		// @param enableV5Handshake Advertise the experimental handshake only.
 		// @return The stream.
 		static std::unique_ptr<EditStream> Host(
 			engine::net::Transport &transport,
 			CommandLog &log,
 			engine::world::Universe &universe,
 			uint16_t editorLimit = 0,
-			const network::SessionKey *accessKey = nullptr
+			const network::SessionKey *accessKey = nullptr,
+			bool enableV5Handshake = false
 		);
 
 		// Joins a session hosted elsewhere.
@@ -392,6 +432,7 @@ namespace studio {
 		// @param universe   The worlds to apply them into.
 		// @param accessKey  The invitation key for a private stream, or null for a
 		//        public stream.
+		// @param enableV5Handshake Request the experimental handshake only.
 		// @return The stream.
 		static std::unique_ptr<EditStream> Join(
 			engine::net::Transport &transport,
@@ -399,7 +440,8 @@ namespace studio {
 			double nowSeconds,
 			CommandLog &log,
 			engine::world::Universe &universe,
-			const network::SessionKey *accessKey = nullptr
+			const network::SessionKey *accessKey = nullptr,
+			bool enableV5Handshake = false
 		);
 
 		~EditStream();
@@ -446,9 +488,8 @@ namespace studio {
 		// Puts one waypoint on the wire.
 		//
 		// **What `CommandLog::Watcher::Committed` hands over, and nothing
-		// else.** An undo publishes nothing: it is this author navigating their
-		// own history, and what a peer needs to hear about is the edits it
-		// produces rather than the walking.
+		// else.** An undo or redo arrives here as the forward edit it made, so
+		// peers keep the same document without sharing anybody's history.
 		//
 		// @param waypoint   Which waypoint it is, so a refusal can name it.
 		// @param commands   One waypoint's worth.
@@ -486,6 +527,21 @@ namespace studio {
 		// @return `true` once admitted. Always `true` for a host, which needs
 		//         nobody's permission to edit its own document.
 		bool Connected() const;
+
+		// True only after the opt-in v5 handshake completes on a guest.
+		bool V5HandshakeComplete() const {
+			return V5HostSession.IsValid();
+		}
+
+		// Three accepted offers received no answer within the retry window.
+		bool V5HandshakeExhausted() const {
+			return V5Exhausted;
+		}
+
+		// Host-side count of v5 offers whose response entered the transport.
+		size_t V5OffersAccepted() const {
+			return V5Members.size();
+		}
 
 		// How many editors are in, including this one.
 		//
@@ -535,6 +591,11 @@ namespace studio {
 			// is the loser's view of "applied on top after the first person".
 			std::vector<EditRecord> Records;
 
+			// This editor's own ids for the instances the waypoint created. A
+			// replay moves them behind a foreign waypoint instead of creating
+			// them again, so sibling order matches the host's.
+			std::vector<std::pair<engine::world::WorldId, EditId>> Created;
+
 			// When the request was last sent, so a lost grant is asked for
 			// again rather than waited on for ever.
 			double AskedAtSeconds = 0.0;
@@ -555,6 +616,8 @@ namespace studio {
 
 		// Removes a disconnected client from the session's address table.
 		void Forget(engine::replication::ClientId client);
+		// Retry v5 welcome responses that have not entered the transport.
+		void FlushV5Welcomes(double nowSeconds);
 
 		// Sends to every editor that completed the edit-stream hello.
 		size_t Broadcast(
@@ -572,6 +635,19 @@ namespace studio {
 
 		// Whether this guest has said hello. Once, when the link comes up.
 		bool Greeted = false;
+		bool V5Enabled = false;
+		network::SessionId V5LocalSession;
+		network::SessionId V5HostSession;
+		double V5LastHelloAt = -1.0;
+		uint8_t V5HelloAttempts = 0;
+		bool V5Exhausted = false;
+		std::vector<std::pair<engine::replication::ClientId, network::SessionId>> V5Members;
+		struct V5PendingWelcome {
+			engine::replication::ClientId Client;
+			network::SessionId Guest;
+			double RetryAtSeconds = 0.0;
+		};
+		std::vector<V5PendingWelcome> V5PendingWelcomes;
 
 		// How long a guest waits for a grant before asking again.
 		//

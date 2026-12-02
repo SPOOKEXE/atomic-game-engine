@@ -1,9 +1,14 @@
 #pragma once
 
-#include <engine/render/InterfacePass.hpp>
-#include <engine/render/PortalImageRuntime.hpp>
-#include <engine/render/PortalResidentImages.hpp>
+#include "portal/PortalResidentImages.hpp"
+
 #include <engine/render/Renderer.hpp>
+#include <engine/render/interface/InterfacePass.hpp>
+#include <engine/render/portal/PortalCaptureTreeComposition.hpp>
+#include <engine/render/portal/PortalCaptureTreeQueue.hpp>
+#include <engine/render/portal/PortalImageQueue.hpp>
+#include <engine/render/portal/PortalImageRuntime.hpp>
+#include <engine/render/resources/ResourceImageQueue.hpp>
 
 #include <cstdint>
 #include <memory>
@@ -83,52 +88,52 @@ namespace engine::render {
 		}
 
 		template <typename... Args> decltype(auto) QueuePortalImage(Args &&...args) {
-			return Render.QueuePortalImage(std::forward<Args>(args)...);
+			return render::QueuePortalImage(Render, std::forward<Args>(args)...);
 		}
 		template <typename... Args> decltype(auto) QueuePortalImageLayerSet(Args &&...args) {
-			return Render.QueuePortalImageLayerSet(std::forward<Args>(args)...);
+			return render::QueuePortalImageLayerSet(Render, std::forward<Args>(args)...);
 		}
 		template <typename... Args> decltype(auto) PortalImageLayerSetReady(Args &&...args) const {
-			return Render.PortalImageLayerSetReady(std::forward<Args>(args)...);
+			return render::PortalImageLayerSetReady(Render, std::forward<Args>(args)...);
 		}
 		template <typename... Args> decltype(auto) QueuePortalCaptureTree(Args &&...args) {
-			return Render.QueuePortalCaptureTree(std::forward<Args>(args)...);
+			return render::QueuePortalCaptureTree(Render, std::forward<Args>(args)...);
 		}
 		template <typename... Args> decltype(auto) FindPortalCaptureTree(Args &&...args) const {
-			return Render.FindPortalCaptureTree(std::forward<Args>(args)...);
+			return render::FindPortalCaptureTree(Render, std::forward<Args>(args)...);
 		}
 		template <typename... Args> decltype(auto) AcquirePortalCaptureTreeLease(Args &&...args) {
-			return Render.AcquirePortalCaptureTreeLease(std::forward<Args>(args)...);
+			return render::AcquirePortalCaptureTreeLease(Render, std::forward<Args>(args)...);
 		}
 		template <typename... Args> decltype(auto) ReleasePortalCaptureTreeLease(Args &&...args) {
-			return Render.ReleasePortalCaptureTreeLease(std::forward<Args>(args)...);
+			return render::ReleasePortalCaptureTreeLease(Render, std::forward<Args>(args)...);
 		}
 		template <typename... Args> decltype(auto) ReleasePortalCaptureTree(Args &&...args) {
-			return Render.ReleasePortalCaptureTree(std::forward<Args>(args)...);
+			return render::ReleasePortalCaptureTree(Render, std::forward<Args>(args)...);
 		}
 		template <typename... Args> decltype(auto) DropPortalCaptureTree(Args &&...args) {
-			return Render.DropPortalCaptureTree(std::forward<Args>(args)...);
+			return render::DropPortalCaptureTree(Render, std::forward<Args>(args)...);
 		}
 		template <typename... Args> decltype(auto) RetainPortalLensPrograms(Args &&...args) {
-			return Render.RetainPortalLensPrograms(std::forward<Args>(args)...);
+			return render::RetainPortalLensPrograms(Render, std::forward<Args>(args)...);
 		}
 		template <typename... Args> decltype(auto) ReleasePortalLensPrograms(Args &&...args) {
-			return Render.ReleasePortalLensPrograms(std::forward<Args>(args)...);
+			return render::ReleasePortalLensPrograms(Render, std::forward<Args>(args)...);
 		}
 		template <typename... Args> decltype(auto) QueueResourceImage(Args &&...args) {
-			return Render.QueueResourceImage(std::forward<Args>(args)...);
+			return render::QueueResourceImage(Render, std::forward<Args>(args)...);
 		}
 		template <typename... Args> decltype(auto) QueueResourceImages(Args &&...args) {
-			return Render.QueueResourceImages(std::forward<Args>(args)...);
+			return render::QueueResourceImages(Render, std::forward<Args>(args)...);
 		}
 		template <typename... Args> decltype(auto) TakeResourceImage(Args &&...args) {
-			return Render.TakeResourceImage(std::forward<Args>(args)...);
+			return render::TakeResourceImage(Render, std::forward<Args>(args)...);
 		}
 		template <typename... Args> decltype(auto) TakeResourceImages(Args &&...args) {
-			return Render.TakeResourceImages(std::forward<Args>(args)...);
+			return render::TakeResourceImages(Render, std::forward<Args>(args)...);
 		}
 		bool CancelResourceImage(uint64_t token) {
-			return Render.CancelResourceImage(token);
+			return render::CancelResourceImage(Render, token);
 		}
 		uint64_t ResourceRevision() const {
 			return Render.ResourceRevision();
@@ -176,38 +181,39 @@ namespace engine::render {
 			return Render.SetSun(std::forward<Args>(args)...);
 		}
 		const ImportedPortalCaptureTree *FindCaptureTree(uint64_t token) const {
-			return Render.FindPortalCaptureTree(token);
+			return render::FindPortalCaptureTree(Render, token);
 		}
 		uint64_t ComposeBodyImage(const PortalImageCapture &capture, const View &body) {
-			return Render.ComposePortalBodyImage(capture, body);
+			return render::ComposePortalBodyImage(Render, capture, body);
 		}
 		PortalTreeCompositionStatus BeginComposition(uint64_t tree, const View &body, uint64_t &job) {
-			return Render.BeginPortalCaptureTreeComposition(tree, body, job);
+			return render::BeginPortalCaptureTreeComposition(Render, tree, body, job);
 		}
 		PortalTreeCompositionStatus BeginPreparation(uint64_t tree, const View &body, uint64_t &preparation) {
-			return Render.BeginPortalCaptureTreePreparation(tree, body, preparation);
+			return render::BeginPortalCaptureTreePreparation(Render, tree, body, preparation);
 		}
 		PortalTreeCompositionStatus
 		BeginPreparedComposition(uint64_t preparation, const View &body, uint64_t &job) {
-			return Render.BeginPreparedPortalCaptureTreeComposition(preparation, body, job);
+			return render::BeginPreparedPortalCaptureTreeComposition(Render, preparation, body, job);
 		}
 		PortalTreeCompositionStatus
 		BeginShadowAssembly(uint64_t job, const PortalShadowSnapshot &manifest, bool preparation) {
-			return preparation ? Render.BeginPortalCaptureTreePreparationShadowAssembly(job, manifest)
-							   : Render.BeginPortalCaptureTreeShadowAssembly(job, manifest);
+			return preparation
+					   ? render::BeginPortalCaptureTreePreparationShadowAssembly(Render, job, manifest)
+					   : render::BeginPortalCaptureTreeShadowAssembly(Render, job, manifest);
 		}
 		PortalTreeCompositionStatus
 		UploadShadowTile(uint64_t job, uint32_t node, std::span<const std::byte> packet, bool preparation) {
-			return preparation ? Render.AcceptPortalPreparedShadowTile(job, node, packet)
-							   : Render.AcceptPortalCaptureTreeShadowTile(job, node, packet);
+			return preparation ? render::AcceptPortalPreparedShadowTile(Render, job, node, packet)
+							   : render::AcceptPortalCaptureTreeShadowTile(Render, job, node, packet);
 		}
 		PortalTreeCompositionStatus CommitShadowAssembly(uint64_t job, uint32_t node, bool preparation) {
-			return preparation ? Render.CommitPortalPreparedShadowAssembly(job, node)
-							   : Render.CommitPortalCaptureTreeShadowAssembly(job, node);
+			return preparation ? render::CommitPortalPreparedShadowAssembly(Render, job, node)
+							   : render::CommitPortalCaptureTreeShadowAssembly(Render, job, node);
 		}
 		PortalTreeCompositionProgress Poll(uint64_t job, bool preparation) {
-			return preparation ? Render.PollPortalCaptureTreePreparation(job)
-							   : Render.PollPortalCaptureTreeComposition(job);
+			return preparation ? render::PollPortalCaptureTreePreparation(Render, job)
+							   : render::PollPortalCaptureTreeComposition(Render, job);
 		}
 		void CancelComposition(uint64_t job) {
 #if ENGINE_ASSERTS_ENABLED
@@ -217,7 +223,7 @@ namespace engine::render {
 					observer.Context, {&Render, test_support::PortalTerminalKind::CancelComposition, job}
 				);
 #endif
-			Render.CancelPortalCaptureTreeComposition(job);
+			render::CancelPortalCaptureTreeComposition(Render, job);
 		}
 		void CancelPreparation(uint64_t preparation) {
 #if ENGINE_ASSERTS_ENABLED
@@ -228,11 +234,11 @@ namespace engine::render {
 					{&Render, test_support::PortalTerminalKind::CancelPreparation, preparation}
 				);
 #endif
-			Render.CancelPortalCaptureTreePreparation(preparation);
+			render::CancelPortalCaptureTreePreparation(Render, preparation);
 		}
 		void ReleaseImage(uint64_t image) {
 #if ENGINE_ASSERTS_ENABLED
-			const bool released = Render.DropPortalImage(image);
+			const bool released = render::DropPortalImage(Render, image);
 			const auto observer = test_support::PortalTerminalObserverForTests;
 			if (observer.Record)
 				observer.Record(
@@ -240,7 +246,7 @@ namespace engine::render {
 					{&Render, test_support::PortalTerminalKind::ReleaseImage, image, released}
 				);
 #else
-			Render.DropPortalImage(image);
+			render::DropPortalImage(Render, image);
 #endif
 		}
 

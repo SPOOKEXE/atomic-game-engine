@@ -8,17 +8,21 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/script/Host.hpp>
+#include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/script/SourceCache.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
 TEST_SUITE_ID("engine.scripthost.host")
 TEST_DEPENDS("engine.scripthost.scripting")
+TEST_TIER("fast")
 
 using engine::ecs::Entity;
 using engine::ecs::Store;
@@ -57,7 +61,17 @@ namespace {
 			// A dotted name is a service - see `OpenHost`. Both shapes are
 			// listed here so one case can check that they do not interfere.
 			return {
-				"Echo", "Remember", "Refuse", "Instances", "Table", "Thing.Get", "Thing.Set", "Other.Get"
+				"Echo",
+				"Remember",
+				"Refuse",
+				"Instances",
+				"Table",
+				"Thing.Get",
+				"Thing.Set",
+				"Thing.Pair",
+				"Thing.OnFire",
+				"Other.Get",
+				"Later"
 			};
 		}
 
@@ -70,7 +84,16 @@ namespace {
 				failure = "told to";
 				return false;
 			}
-			if (name == "Remember") {
+			if (name == "Later") {
+				// Suspends a caller that can wait and answers one that cannot.
+				if (SuspendCaller(NextToken)) {
+					Suspended.push_back(NextToken++);
+					return true;
+				}
+				result = HostValue::Of(std::string_view("now"));
+				return true;
+			}
+			if (name == "Remember" || name == "Thing.OnFire") {
 				if (!arguments.empty() && arguments[0].Tag == HostTag::Callback) {
 					Handler = arguments[0].Callback;
 				}
@@ -85,6 +108,11 @@ namespace {
 				map.Entries.emplace_back("count", HostValue::Of(2.0));
 				map.Entries.emplace_back("name", HostValue::Of(std::string_view("thing")));
 				result = map;
+				return true;
+			}
+
+			if (name == "Thing.Pair") {
+				result = HostValue::Tuple({HostValue::Of(true), HostValue::Of(std::string_view("second"))});
 				return true;
 			}
 
@@ -112,6 +140,8 @@ namespace {
 		}
 
 		std::vector<std::string> Called;
+		std::vector<uint64_t> Suspended;
+		uint64_t NextToken = 1;
 		HostValue Seen;
 		size_t Received = 0;
 		HostCallback Handler;
@@ -399,6 +429,57 @@ TEST_CASE("an empty table crosses as an array", "[script][host]") {
 	REQUIRE(runtime->Run("local back = test.Echo({}) assert(type(back) == 'table' and #back == 0)"));
 }
 
+TEST_CASE("an On member is a signal and a tuple answer spreads", "[script][host][javascript]") {
+	engine::scene::EnsureClassTree();
+
+	for (const Language language : HOST_LANGUAGES) {
+		SECTION(language == Language::Luau ? "luau" : "javascript") {
+			Store store(language == Language::Luau ? "host_signal_luau" : "host_signal_javascript");
+			Recorder host;
+			const auto runtime = MakeRuntime(store, language, PluginLimits());
+			runtime->SetHost(&host);
+
+			// Two handlers, one of them `Once`, and a third disconnected before
+			// anything fires. The host sees one dispatcher.
+			INFO(runtime->LastError());
+			REQUIRE(runtime->Run(Source(
+				language,
+				R"(
+					local can, second = Thing:Pair()
+					assert(can == true and second == 'second', 'tuple')
+					Thing.OnFire:Connect(function(value) test.Echo('every:' .. value) end)
+					Thing.OnFire:Once(function(value) test.Remember() end)
+					local gone = Thing.OnFire:Connect(function() error('disconnected handler ran') end)
+					gone:Disconnect()
+					assert(gone.Connected == false, 'Connected after Disconnect')
+				)",
+				R"(
+					const pair = Thing.Pair();
+					if (pair[0] !== true || pair[1] !== 'second') throw new Error('tuple');
+					Thing.OnFire.Connect((value) => test.Echo('every:' + value));
+					Thing.OnFire.Once(() => test.Remember());
+					const gone = Thing.OnFire.Connect(() => { throw new Error('disconnected handler ran'); });
+					gone.Disconnect();
+					if (gone.Connected !== false) throw new Error('Connected after Disconnect');
+				)"
+			)));
+			REQUIRE(host.Handler.Valid());
+			const HostCallback dispatcher = host.Handler;
+
+			const HostValue arguments[] = {HostValue::Of(std::string_view("a"))};
+			host.Called.clear();
+			CHECK(runtime->Invoke(dispatcher, arguments));
+			CHECK(host.Seen.Text == "every:a");
+			CHECK(std::count(host.Called.begin(), host.Called.end(), "Remember") == 1);
+
+			host.Called.clear();
+			CHECK(runtime->Invoke(dispatcher, arguments));
+			CHECK(std::count(host.Called.begin(), host.Called.end(), "Remember") == 0);
+			CHECK(std::count(host.Called.begin(), host.Called.end(), "Echo") == 1);
+		}
+	}
+}
+
 TEST_CASE("the host seam has JavaScript parity", "[script][host][javascript]") {
 	engine::scene::EnsureClassTree();
 
@@ -426,6 +507,8 @@ TEST_CASE("the host seam has JavaScript parity", "[script][host][javascript]") {
 					assert(#list == 3 and list[2] == 2, 'array')
 					local map = test.Echo({ a = 1, b = 'two' })
 					assert(map.a == 1 and map.b == 'two', 'map')
+					local bytes = test.Echo(buffer.fromstring('a\0b'))
+					assert(type(bytes) == 'buffer' and buffer.tostring(bytes) == 'a\0b', 'buffer')
 				)",
 				R"(
 					if (typeof test !== 'object') throw new Error('no host global');
@@ -441,6 +524,9 @@ TEST_CASE("the host seam has JavaScript parity", "[script][host][javascript]") {
 					if (hostList.length !== 3 || hostList[1] !== 2) throw new Error('array');
 					const hostMap = test.Echo({ a: 1, b: 'two' });
 					if (hostMap.a !== 1 || hostMap.b !== 'two') throw new Error('map');
+					const bytes = test.Echo(new Uint8Array([97, 0, 255]));
+					if (!(bytes instanceof Uint8Array) || bytes.length !== 3 || bytes[2] !== 255) throw new Error('bytes');
+					if (test.Echo(new Uint8Array([1, 2]).buffer).length !== 2) throw new Error('ArrayBuffer');
 				)"
 			)));
 
@@ -496,6 +582,28 @@ TEST_CASE("the host seam has JavaScript parity", "[script][host][javascript]") {
 			runtime->Release(host.Handler);
 			runtime->Release(host.Handler);
 			CHECK_FALSE(runtime->Invoke(host.Handler, arguments));
+
+			const std::string ownerPath = language == Language::Luau ? "host-owner.luau" : "host-owner.js";
+			engine::script::SourceCache ownerCache;
+			ownerCache.Set(
+				engine::core::Name(ownerPath),
+				Source(
+					language,
+					"test.Remember(function() return function() test.Echo('owned nested') end end)",
+					"test.Remember(function() { return function() { test.Echo('owned nested'); }; });"
+				)
+			);
+			store.SetResource(ownerCache);
+			const auto owner = engine::script::MakeScript(store, ownerPath, "Owner", false);
+			REQUIRE(runtime->RunInstance(owner));
+			HostValue nested;
+			REQUIRE(runtime->Invoke(host.Handler, {}, nested));
+			REQUIRE(nested.Tag == HostTag::Callback);
+			CHECK(runtime->Invoke(nested.Callback, {}));
+			CHECK(host.Seen.Text == "owned nested");
+			store.DestroyInstance(owner);
+			CHECK_FALSE(runtime->Invoke(host.Handler, {}));
+			CHECK_FALSE(runtime->Invoke(nested.Callback, {}));
 
 			INFO(runtime->LastError());
 			REQUIRE(runtime->Run(Source(
@@ -565,4 +673,65 @@ TEST_CASE("the host seam has JavaScript parity", "[script][host][javascript]") {
 			)));
 		}
 	}
+}
+
+TEST_CASE("a host call suspends its caller until the host answers", "[script][host]") {
+	engine::scene::EnsureClassTree();
+	for (const Language language : HOST_LANGUAGES) {
+		CAPTURE(language == Language::Luau ? "luau" : "javascript");
+		Store store("host");
+		Recorder host;
+		const auto runtime = MakeRuntime(store, language, PluginLimits());
+		runtime->SetHost(&host);
+		REQUIRE(runtime->Run(Source(
+			language,
+			"test.Remember(function()\n"
+			"  local ok, answer = pcall(test.Later)\n"
+			"  test.Echo(if ok then answer else 'raised: ' .. tostring(answer))\n"
+			"end)\n",
+			"test.Remember(async function() {\n"
+			"  try { test.Echo(await test.Later()); }\n"
+			"  catch (error) { test.Echo('raised: ' + error.message); }\n"
+			"});\n"
+		)));
+		REQUIRE(host.Handler.Valid());
+
+		// A button press suspends inside the handler rather than answering.
+		REQUIRE(runtime->Invoke(host.Handler, {}));
+		REQUIRE(host.Suspended.size() == 1);
+		CHECK(host.Seen.Tag == HostTag::Nil);
+
+		// The answer waits for the barrier, and an unknown token finds nobody.
+		CHECK_FALSE(runtime->ResolveHostCall(99, true, HostValue::Of(std::string_view("stray")), ""));
+		REQUIRE(
+			runtime->ResolveHostCall(host.Suspended[0], true, HostValue::Of(std::string_view("later")), "")
+		);
+		CHECK(host.Seen.Tag == HostTag::Nil);
+		REQUIRE(runtime->Heartbeat(0.0f));
+		CHECK(host.Seen.AsText() == "later");
+
+		// A refusal raises in the caller where it waited.
+		REQUIRE(runtime->Invoke(host.Handler, {}));
+		REQUIRE(host.Suspended.size() == 2);
+		REQUIRE(runtime->ResolveHostCall(host.Suspended[1], false, {}, "not now"));
+		REQUIRE(runtime->Heartbeat(0.0f));
+		CHECK(host.Seen.AsText().find("not now") != std::string_view::npos);
+		CHECK(host.Seen.AsText().starts_with("raised: "));
+	}
+}
+
+TEST_CASE("a Luau caller that cannot wait is answered at once", "[script][host]") {
+	engine::scene::EnsureClassTree();
+	Store store("host");
+	Recorder host;
+	const auto runtime = MakeRuntime(store, Language::Luau, PluginLimits());
+	runtime->SetHost(&host);
+	REQUIRE(runtime->Run("test.Remember(function() return test.Later() end)\n"));
+	REQUIRE(host.Handler.Valid());
+
+	// A handler whose answer the host reads has to finish inside the call.
+	HostValue answer;
+	REQUIRE(runtime->Invoke(host.Handler, {}, answer));
+	CHECK(host.Suspended.empty());
+	CHECK(answer.AsText() == "now");
 }

@@ -4,8 +4,8 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Enums.hpp>
 #include <engine/scene/Part.hpp>
-#include <engine/scene/PortalCrossing.hpp>
-#include <engine/scene/Visibility.hpp>
+#include <engine/scene/cameras/Visibility.hpp>
+#include <engine/scene/portals/PortalCrossing.hpp>
 #include <engine/spatial/LayerMask.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -16,6 +16,7 @@
 #include <type_traits>
 
 TEST_SUITE_ID("engine.scene.components")
+TEST_TIER("fast")
 // Collider's two layer fields are spatial::LayerMask, so both its size and its
 // defaults move with that type.
 TEST_DEPENDS("engine.spatial.layermask")
@@ -223,7 +224,7 @@ TEST_CASE("no component carries unnamed padding", "[scene][components]") {
 	// here would have failed for a struct that was in fact still exactly
 	// packed.
 	CHECK(offsetof(RigidBody, Reserved) + sizeof(RigidBody::Reserved) == sizeof(RigidBody));
-	CHECK(offsetof(Collider, Reserved) + sizeof(Collider::Reserved) == sizeof(Collider));
+	CHECK(offsetof(Collider, TouchDisabled) + sizeof(Collider::TouchDisabled) == sizeof(Collider));
 	CHECK(offsetof(Visual, Reserved) + sizeof(Visual::Reserved) == sizeof(Visual));
 	CHECK(offsetof(Rendered, Reserved) + sizeof(Rendered::Reserved) == sizeof(Rendered));
 	CHECK(sizeof(BoolValue) == sizeof(bool) + sizeof(BoolValue::Reserved));

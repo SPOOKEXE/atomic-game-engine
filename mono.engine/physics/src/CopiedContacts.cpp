@@ -1,5 +1,7 @@
 #include "ConvexQuery.hpp"
+#include "QueryInternal.hpp"
 #include "ShapeSupport.hpp"
+#include "WorkBudgetInternal.hpp"
 
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -9,7 +11,8 @@
 #include <engine/physics/Integrate.hpp>
 #include <engine/physics/Query.hpp>
 #include <engine/scene/CollisionShapes.hpp>
-#include <engine/scene/SurfaceTable.hpp>
+#include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/content/SurfaceTable.hpp>
 #include <engine/spatial/CollisionGroups.hpp>
 
 #include <algorithm>
@@ -292,7 +295,7 @@ namespace engine::physics {
 		const auto *surfaces = store.Resource<scene::SurfaceTable>();
 		CopiedStaticContacts contacts;
 		bool complete = true;
-		store.Each<const scene::Transform, const scene::Collider>(
+		store.Query<const scene::Transform, const scene::Collider>().Without<scene::OutsideWorld>().Each(
 			[&](ecs::Entity entity, const scene::Transform &pose, const scene::Collider &collider) {
 				if (!complete || collider.Trigger || !collider.Layer.Overlaps(window.Mask) ||
 					!collider.Mask.Overlaps(window.Layer))
@@ -421,58 +424,62 @@ namespace engine::physics {
 		CopiedDynamicContacts contacts;
 		bool complete = true;
 		store
-			.Each<const scene::Transform, const scene::Collider, const scene::Motion, const scene::RigidBody>(
-				[&](ecs::Entity entity,
-					const scene::Transform &pose,
-					const scene::Collider &collider,
-					const scene::Motion &motion,
-					const scene::RigidBody &rigid) {
-					if (!complete || collider.Trigger || !store.Has<scene::Simulated>(entity) ||
-						rigid.Kind != scene::BodyKind::Dynamic || !collider.Layer.Overlaps(window.Mask) ||
-						!collider.Mask.Overlaps(window.Layer))
-						return;
-					const ShapeInstance shape{pose.Frame, collider.Extent, collider.Shape, nullptr, nullptr};
-					for (const Plane &plane : planes)
-						if (SupportPoint(shape, -plane.Normal).Dot(plane.Normal) > plane.Offset) return;
-					if (!Rigid(pose.Frame) || !(rigid.Mass > 0)) {
-						failure = "invalid dynamic contact body";
-						complete = false;
-						return;
-					}
-					const scene::BodyIdentity *identity = store.Get<scene::BodyIdentity>(entity);
-					if (identity == nullptr || !identity->Key.IsValid() || identity->Generation == 0) {
-						failure = "dynamic contact body has no stable identity";
-						complete = false;
-						return;
-					}
-					scene::SurfaceProperties material;
-					if (const auto *surface = store.Get<scene::Surface>(entity); surface && surfaces) {
-						if (const auto *found = surfaces->Find(surface->Material)) material = *found;
-					}
-					if (const auto *override = store.Get<scene::PhysicsProperties>(entity);
-						override && override->Custom) {
-						material.Friction = override->Friction;
-						material.Restitution = override->Elasticity;
-					}
-					CopiedDynamicContact copy{
-						*identity,
-						pose.Frame,
-						motion,
-						collider.Extent,
-						rigid.Mass,
-						material.Friction,
-						material.Restitution,
-						collider.Shape,
-						window
-					};
-					if (!ValidDynamic(copy) || contacts.Bodies.size() >= MAXIMUM_COPIED_CONTACT_SHAPES) {
-						failure = "dynamic contact geometry exceeds bounded representation";
-						complete = false;
-						return;
-					}
-					contacts.Bodies.push_back(std::move(copy));
+			.Query<
+				const scene::Transform,
+				const scene::Collider,
+				const scene::Motion,
+				const scene::RigidBody>()
+			.Without<scene::OutsideWorld>()
+			.Each([&](ecs::Entity entity,
+					  const scene::Transform &pose,
+					  const scene::Collider &collider,
+					  const scene::Motion &motion,
+					  const scene::RigidBody &rigid) {
+				if (!complete || collider.Trigger || !store.Has<scene::Simulated>(entity) ||
+					rigid.Kind != scene::BodyKind::Dynamic || !collider.Layer.Overlaps(window.Mask) ||
+					!collider.Mask.Overlaps(window.Layer))
+					return;
+				const ShapeInstance shape{pose.Frame, collider.Extent, collider.Shape, nullptr, nullptr};
+				for (const Plane &plane : planes)
+					if (SupportPoint(shape, -plane.Normal).Dot(plane.Normal) > plane.Offset) return;
+				if (!Rigid(pose.Frame) || !(rigid.Mass > 0)) {
+					failure = "invalid dynamic contact body";
+					complete = false;
+					return;
 				}
-			);
+				const scene::BodyIdentity *identity = store.Get<scene::BodyIdentity>(entity);
+				if (identity == nullptr || !identity->Key.IsValid() || identity->Generation == 0) {
+					failure = "dynamic contact body has no stable identity";
+					complete = false;
+					return;
+				}
+				scene::SurfaceProperties material;
+				if (const auto *surface = store.Get<scene::Surface>(entity); surface && surfaces) {
+					if (const auto *found = surfaces->Find(surface->Material)) material = *found;
+				}
+				if (const auto *override = store.Get<scene::PhysicsProperties>(entity);
+					override && override->Custom) {
+					material.Friction = override->Friction;
+					material.Restitution = override->Elasticity;
+				}
+				CopiedDynamicContact copy{
+					*identity,
+					pose.Frame,
+					motion,
+					collider.Extent,
+					rigid.Mass,
+					material.Friction,
+					material.Restitution,
+					collider.Shape,
+					window
+				};
+				if (!ValidDynamic(copy) || contacts.Bodies.size() >= MAXIMUM_COPIED_CONTACT_SHAPES) {
+					failure = "dynamic contact geometry exceeds bounded representation";
+					complete = false;
+					return;
+				}
+				contacts.Bodies.push_back(std::move(copy));
+			});
 		if (!complete) return false;
 		std::sort(contacts.Bodies.begin(), contacts.Bodies.end(), [](const auto &left, const auto &right) {
 			return std::tie(left.Identity.Key.High, left.Identity.Key.Low, left.Identity.Generation) <
@@ -716,19 +723,32 @@ namespace engine::physics {
 											: std::span<const CopiedDynamicContact>(found->Contacts.Bodies);
 	}
 	void BeginCopiedContactStep(ecs::Store &store) {
+		ChargePhysicsWork(store, PhysicsWorkStage::CopiedContacts, 0);
 		auto *cache = store.ResourceMutable<ContactCache>();
 		if (!cache || cache->Tick != store.Time().Tick) return;
+		if (const auto *budget = PhysicsWorkBudgetOf(store))
+			AdmitPhysicsCount(
+				store, PhysicsWorkStage::CopiedContacts, cache->Bodies.size(), budget->Limits.CopiedBodies
+			);
 		for (auto &step : cache->Bodies) {
+			ChargePhysicsWork(store, PhysicsWorkStage::CopiedContacts, step.Body.Geometry.Shapes.size());
+			for (const auto &shape : step.Body.Geometry.Shapes)
+				ChargePhysicsWork(store, PhysicsWorkStage::CopiedContacts, shape.Points.size());
 			const auto *pose = store.Get<scene::Transform>(step.Body.Root);
 			step.Started = pose && store.Has<scene::Motion>(step.Body.Root);
 			if (step.Started) step.Before = pose->Frame;
 		}
 	}
 	void SolveCopiedContactStep(ecs::Store &store) {
+		ChargePhysicsWork(store, PhysicsWorkStage::CopiedContacts, 0);
 		ENGINE_PROFILE_CAT("physics.copied-static-contact", core::ProfileCategory::Physics);
 		const auto *cache = store.Resource<ContactCache>();
 		if (!cache || cache->Tick != store.Time().Tick || store.AdoptOnly()) return;
 		const auto *baked = scene::CollisionShapesOf(store);
+		if (const auto *budget = PhysicsWorkBudgetOf(store))
+			AdmitPhysicsCount(
+				store, PhysicsWorkStage::CopiedContacts, cache->Bodies.size(), budget->Limits.CopiedBodies
+			);
 		for (const auto &step : cache->Bodies) {
 			if (!step.Started) continue;
 			const auto root = step.Body.Root;
@@ -756,7 +776,8 @@ namespace engine::physics {
 				ConvexSweep earliest;
 				const CopiedContactShape *copiedHit = nullptr;
 				// Resolve the supporting local floor before the copied floor's cut edge.
-				const auto local = SweepPlacement(store, *collider, current, remaining, angular, root, true);
+				const auto local =
+					SweepPlacementBudgeted(store, *collider, current, remaining, angular, root, true);
 				if (!local.Complete) {
 					current = step.Before;
 					stopped = {};
@@ -768,6 +789,7 @@ namespace engine::physics {
 				earliest.Normal = local.Normal;
 				earliest.ConservativeFallback = local.ConservativeFallback;
 				for (const auto &fixed : step.Body.Geometry.Shapes) {
+					ChargePhysicsWork(store, PhysicsWorkStage::CopiedContacts, 1 + fixed.Points.size());
 					const auto fixedHull = HullOf(fixed);
 					const ShapeInstance obstacle{
 						fixed.Frame,
@@ -776,6 +798,7 @@ namespace engine::physics {
 						fixed.Kind == scene::ShapeKind::Hull ? &fixedHull : nullptr,
 						nullptr
 					};
+					ChargePhysicsPairWork(store, PhysicsWorkStage::CopiedContacts, moving, obstacle);
 					const auto hit = SweepConvexMotion(moving, remaining, angular, obstacle, {}, {}, 1, true);
 					if (!hit.Hit) continue;
 					if (!hit.ConservativeFallback && angular.MagnitudeSquared() < 1e-12f &&

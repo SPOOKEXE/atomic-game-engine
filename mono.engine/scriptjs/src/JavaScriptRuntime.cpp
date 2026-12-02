@@ -5,8 +5,11 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
+#include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/script/DataScriptExecutor.hpp>
 #include <engine/script/Instances.hpp>
+#include <engine/script/ParticleEvents.hpp>
+#include <engine/script/RequirePath.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/scriptjs/Runtime.hpp>
 
@@ -15,6 +18,16 @@
 #include <string>
 
 namespace engine::script {
+
+	JavaScriptRuntime::EntryGuard::EntryGuard(const JavaScriptRuntime &runtime) : Crossing(runtime) {
+		// Only the outermost entry adopts the current stack; nested entries retain
+		// that anchor so a callback cannot reset the recursion bound.
+		if (Crossing && runtime.Depth == 1) JS_UpdateStackTop(runtime.Vm);
+	}
+
+	JavaScriptRuntime::EntryGuard::operator bool() const {
+		return static_cast<bool>(Crossing);
+	}
 
 	namespace {
 		// The step counter, hung off the runtime.
@@ -117,6 +130,13 @@ namespace engine::script {
 			JS_FreeValue(context, thrown);
 			if (message.empty()) {
 				return "the script failed";
+			}
+			for (const auto &[atom, origin] : JsOf(context).SourceOrigins) {
+				size_t position = 0;
+				while ((position = message.find(origin.CompiledName, position)) != std::string::npos) {
+					message.replace(position, origin.CompiledName.size(), origin.OriginalName);
+					position += origin.OriginalName.size();
+				}
 			}
 
 			// **The frames name what the author wrote, when a map says what that
@@ -256,7 +276,8 @@ namespace engine::script {
 		// present, which is exactly why the list is written out.
 		//
 		// What is here is the language and the things a scene needs. What is
-		// not: **`Date`**, which is a wall clock; and **`Proxy`**, with which a
+		// not: **`Date`**, which is a wall clock (`DateTime` and `os` read the
+		// world's anchored clock instead); and **`Proxy`**, with which a
 		// script could wrap an instance and intercept the property surface.
 		// There is no timer, no `setTimeout`, no `fetch` and no module loader,
 		// because none of those exist unless a host installs them and this one
@@ -289,8 +310,17 @@ namespace engine::script {
 		// again rather than assuming it was fixed.
 
 		OpenJsBindings(Context, Store, limits.Role, limits.EffectiveCapabilities());
+		JsOf(Context).OwnerRuntime = this;
+		if (limits.Origin == ScriptOrigin::Plugin) JsOf(Context).Clock.FollowBeats();
+		BindProceduralEndpoint();
+		JsOf(Context).Procedural = ProceduralEndpointForWorld();
+		JsOf(Context).RuntimeIdentity = Identity();
 		JsOf(Context).DataCapture = limits.DataCapture;
+		JsOf(Context).NodeGraphSource = limits.NodeGraphs;
+		JsOf(Context).Compute = ComputeEndpoint();
 		JsOf(Context).DataLifecycle = limits.DataLifecycle;
+		JsOf(Context).RemoteEventSender = limits.RemoteEventSender;
+		JsOf(Context).ModuleHost = limits.Modules;
 		OpenJsSurface(Context);
 		OpenJsScopes(Context);
 
@@ -314,6 +344,155 @@ namespace engine::script {
 		}
 	}
 
+	namespace {
+		// What a module is called in an error and a traceback: the host's
+		// chunk name when it supplies one, else its program path.
+		std::string ModuleLabel(JsContext &bound, ecs::Entity module, std::string_view fallback) {
+			if (bound.ModuleHost.ChunkName) {
+				std::string named = bound.ModuleHost.ChunkName(module);
+				if (!named.empty()) return named;
+			}
+			return std::string(fallback);
+		}
+
+		// `require(moduleScript)` or `require("./a")`. The
+		// JavaScript twin of the Luau `Require`: one value per module, shared by
+		// every caller, and a module is its chunk's `return` value.
+		JSValue
+		Require(JSContext *context, JSValueConst, int count, JSValueConst *values, int, JSValueConst *data) {
+			JsContext &bound = JsOf(context);
+			ecs::Store &store = *bound.World;
+			const ecs::Entity requirer = JsEntityOf(context, data[0]);
+
+			ecs::Entity module;
+			if (count > 0 && JS_IsString(values[0])) {
+				const char *path = JS_ToCString(context, values[0]);
+				if (path == nullptr) return JS_EXCEPTION;
+				const std::string text(path);
+				JS_FreeCString(context, path);
+				std::string error;
+				const bool resolved = bound.ModuleHost.Resolve
+										  ? bound.ModuleHost.Resolve(requirer, text, module, error)
+										  : ResolveGameRequire(store, requirer, text, module, error);
+				if (!resolved) {
+					return JS_ThrowPlainError(context, "%s", error.c_str());
+				}
+			} else if (count > 0) {
+				module = JsEntityOf(context, values[0]);
+			}
+			if (!InstanceAlive(store, module) || !InstanceIsA(store, module, ModuleScriptClass())) {
+				return JS_ThrowTypeError(context, "require expects a ModuleScript");
+			}
+
+			const HostRole &role = JsExecutionRole(context);
+			const bool client = role.Client && !role.Server;
+			auto &modules = client ? bound.ClientModules : bound.Modules;
+			if (const auto found = modules.find(module.Id); found != modules.end()) {
+				return JS_DupValue(context, Held(context, found->second));
+			}
+
+			core::Name path;
+			std::string program;
+			std::string error;
+			if (!ReadProgram(store, module, path, program, error)) {
+				return JS_ThrowPlainError(context, "%s", error.c_str());
+			}
+			const std::string label = ModuleLabel(bound, module, path.Text());
+			for (const ecs::Entity loading : bound.LoadingModules) {
+				if (loading != module) continue;
+				const std::string from = ModuleLabel(
+					bound,
+					bound.LoadingModules.back(),
+					InstanceNameOf(store, bound.LoadingModules.back()).Text()
+				);
+				return JS_ThrowPlainError(
+					context,
+					"require cycle: '%s' requires '%s', which is already being required",
+					from.c_str(),
+					label.c_str()
+				);
+			}
+
+			const std::string chunk = RegisterJsSource(context, label, role, module);
+			const std::string source = "(function(Instance,script,require){" + program + "\n})";
+			JSValue function = JS_Eval(
+				context,
+				source.data(),
+				source.size(),
+				chunk.c_str(),
+				JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_STRICT
+			);
+			if (JS_IsException(function)) return function;
+
+			bound.LoadingModules.push_back(module);
+			JSValue arguments[]{
+				MakeJsInstanceConstructor(context, client),
+				MakeJsInstance(context, module),
+				MakeJsRequire(context, module),
+			};
+			JSValue value = JS_Call(context, function, JS_UNDEFINED, 3, arguments);
+			for (JSValue &argument : arguments)
+				JS_FreeValue(context, argument);
+			JS_FreeValue(context, function);
+			bound.LoadingModules.pop_back();
+			if (JS_IsException(value)) return value;
+			if (JS_IsUndefined(value)) {
+				return JS_ThrowTypeError(context, "module '%s' did not return a value", label.c_str());
+			}
+
+			modules.insert_or_assign(module.Id, Retain(context, value));
+			return value;
+		}
+	}
+
+	JSValue MakeJsRequire(JSContext *context, ecs::Entity requirer) {
+		JSValue self = MakeJsInstance(context, requirer);
+		JSValue function = JS_NewCFunctionData2(context, Require, "require", 1, 0, 1, &self);
+		JS_FreeValue(context, self);
+		return function;
+	}
+
+	bool
+	JavaScriptRuntime::FireHostEvent(ecs::Entity subject, std::string_view event, HostArguments arguments) {
+		MarkWorldSwapUsed();
+		EntryGuard guard(*this);
+		if (!guard) {
+			return false;
+		}
+		Error.clear();
+		if (auto *budget = static_cast<Budget *>(JS_GetRuntimeOpaque(Vm)); budget != nullptr) {
+			budget->Base = budget->Taken;
+		}
+
+		std::vector<JSValue> values;
+		values.reserve(arguments.size());
+		for (const HostValue &argument : arguments) {
+			values.push_back(PushJsHostValue(Context, argument));
+		}
+		Error = FireJsSignal(
+			Context,
+			SignalKind::HostEvent,
+			subject,
+			static_cast<int>(values.size()),
+			values.empty() ? nullptr : values.data(),
+			core::Name(event)
+		);
+		for (JSValue value : values)
+			JS_FreeValue(Context, value);
+		if (!Error.empty()) return false;
+		return DrainJobs();
+	}
+
+	bool JavaScriptRuntime::DeliverRemoteEvent(std::span<const std::byte> message, ecs::Entity sender) {
+		EntryGuard guard(*this);
+		if (!guard) return false;
+		if (auto *budget = static_cast<Budget *>(JS_GetRuntimeOpaque(Vm)); budget != nullptr)
+			budget->Base = budget->Taken;
+		ReapJsScripts(Context);
+		if (!DeliverJsRemoteEvent(Context, message, sender, Error)) return false;
+		return DrainJobs();
+	}
+
 	JavaScriptRuntime::~JavaScriptRuntime() {
 		// **The store's listeners go before the VM does.** The removal hook
 		// captures this `JSContext *`, and a store that outlived the runtime
@@ -324,6 +503,8 @@ namespace engine::script {
 		Store.ClearDescendantRemoving();
 
 		if (Context != nullptr) {
+			// Node graph objects hold retained values in this context.
+			JsOf(Context).NodeGraphs.reset();
 			CloseJsBindings(Context);
 			JS_FreeContext(Context);
 		}
@@ -393,6 +574,22 @@ namespace engine::script {
 		return budget != nullptr ? budget->Taken : 0;
 	}
 
+	VmMemorySnapshot JavaScriptRuntime::MemorySnapshot() const {
+		if (Vm == nullptr) {
+			return {};
+		}
+		JSMemoryUsage usage{};
+		JS_ComputeMemoryUsage(Vm, &usage);
+		if (usage.malloc_size < 0 || usage.malloc_count < 0) {
+			return {};
+		}
+		VmMemorySnapshot snapshot;
+		snapshot.Basis = VmMemoryBasis::QuickJsChargedBytes;
+		snapshot.LiveBytes = static_cast<uint64_t>(usage.malloc_size);
+		snapshot.LiveBlocks = static_cast<uint64_t>(usage.malloc_count);
+		return snapshot;
+	}
+
 	void JavaScriptRuntime::SetHost(HostSurface *host) {
 		if (host != nullptr && !Can(ScriptCapabilities::PluginHost)) {
 			Error = "script runtime lacks the 'plugin-host' capability";
@@ -408,14 +605,26 @@ namespace engine::script {
 		return Invoke(callback, arguments, ignored);
 	}
 
+	bool
+	JavaScriptRuntime::ResolveHostCall(uint64_t token, bool succeeded, HostValue value, std::string failure) {
+		if (Context == nullptr) return false;
+		JsContext &bound = JsOf(Context);
+		if (!bound.AwaitedHostCalls.contains(token)) return false;
+		bound.HostResolutions.push_back(
+			JsContext::HostResolution{token, succeeded, std::move(value), std::move(failure)}
+		);
+		return true;
+	}
+
 	bool JavaScriptRuntime::Invoke(HostCallback callback, HostArguments arguments, HostValue &result) {
 		MarkWorldSwapUsed();
-		Runtime::StackGuard guard(*this);
+		EntryGuard guard(*this);
 		if (!guard) {
 			return false;
 		}
 
 		Error.clear();
+		ReapJsScripts(Context);
 		if (auto *budget = static_cast<Budget *>(JS_GetRuntimeOpaque(Vm)); budget != nullptr) {
 			budget->Base = budget->Taken;
 		}
@@ -431,8 +640,14 @@ namespace engine::script {
 	}
 
 	bool JavaScriptRuntime::Run(std::string_view source, std::string_view name) {
+		return RunSource(source, name, Role(), ecs::NULL_ENTITY);
+	}
+
+	bool JavaScriptRuntime::RunSource(
+		std::string_view source, std::string_view name, const HostRole &execution, ecs::Entity instance
+	) {
 		MarkWorldSwapUsed();
-		Runtime::StackGuard guard(*this);
+		EntryGuard guard(*this);
 		if (!guard) {
 			return false;
 		}
@@ -447,7 +662,16 @@ namespace engine::script {
 			budget->Base = budget->Taken;
 		}
 
-		const std::string chunkName(name);
+		ReapJsScripts(Context);
+		const std::string chunkName = RegisterJsSource(Context, name, execution, instance);
+		std::string scoped;
+		if (instance != ecs::NULL_ENTITY) {
+			// Function parameters become lexical bindings retained by callbacks and async continuations.
+			scoped = "(function(Instance,script,require){";
+			scoped.append(source);
+			scoped += "\n})";
+			source = scoped;
+		}
 		// **Strict mode, and it is load-bearing rather than tidy.** An instance
 		// is made non-extensible so a script cannot bolt a field onto it, and
 		// in sloppy mode assigning to a non-extensible object *silently does
@@ -461,6 +685,18 @@ namespace engine::script {
 			chunkName.c_str(),
 			JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_STRICT
 		);
+		if (!JS_IsException(result) && instance != ecs::NULL_ENTITY) {
+			JSValue arguments[]{
+				MakeJsInstanceConstructor(Context, execution.Client && !execution.Server),
+				MakeJsInstance(Context, instance),
+				MakeJsRequire(Context, instance)
+			};
+			JSValue invoked = JS_Call(Context, result, JS_UNDEFINED, 3, arguments);
+			for (JSValue &argument : arguments)
+				JS_FreeValue(Context, argument);
+			JS_FreeValue(Context, result);
+			result = invoked;
+		}
 
 		if (JS_IsException(result)) {
 			Error = ExceptionText(Context);
@@ -499,7 +735,7 @@ namespace engine::script {
 	}
 
 	bool JavaScriptRuntime::RunInstance(ecs::Entity instance) {
-		Runtime::StackGuard guard(*this);
+		EntryGuard guard(*this);
 		if (!guard) {
 			return false;
 		}
@@ -523,32 +759,16 @@ namespace engine::script {
 			return false;
 		}
 
-		// `script` names the instance, for the reason the Luau side gives.
-		//
-		// **A global rather than a per-chunk scope, and that difference is
-		// real**: `JS_Eval` with `JS_EVAL_TYPE_GLOBAL` shares one global object
-		// across every chunk, where `luaL_sandboxthread` gives each Luau chunk
-		// its own. So `script` is rebound before each and cleared after, and two
-		// JavaScript scripts in one world can see each other's globals - which
-		// is JavaScript's own model rather than something this engine chose.
-		{
-			JSValue global = JS_GetGlobalObject(Context);
-			JS_SetPropertyStr(Context, global, "script", MakeJsInstance(Context, instance));
-			JS_FreeValue(Context, global);
-		}
-
-		const bool ok = Run(program, std::string(path.Text()));
-
-		{
-			JSValue global = JS_GetGlobalObject(Context);
-			JS_SetPropertyStr(Context, global, "script", JS_NULL);
-			JS_FreeValue(Context, global);
-		}
-		return ok;
+		const bool client = Store.IsA(instance, LocalScriptClass());
+		const HostRole execution{!client, client, Role().Studio};
+		const JsContext &bound = JsOf(Context);
+		const std::string named =
+			bound.ModuleHost.ChunkName ? bound.ModuleHost.ChunkName(instance) : std::string();
+		return RunSource(program, named.empty() ? std::string(path.Text()) : named, execution, instance);
 	}
 
 	bool JavaScriptRuntime::Heartbeat(float delta) {
-		Runtime::StackGuard guard(*this);
+		EntryGuard guard(*this);
 		if (!guard) {
 			return false;
 		}
@@ -560,6 +780,7 @@ namespace engine::script {
 		if (auto *budget = static_cast<Budget *>(JS_GetRuntimeOpaque(Vm)); budget != nullptr) {
 			budget->Base = budget->Taken;
 		}
+		JsOf(Context).Clock.Beat(delta);
 
 		// **The same four steps in the same order as the Luau side**, because a
 		// world scripted in either language must see one sequence: the
@@ -573,6 +794,7 @@ namespace engine::script {
 		// over, so mirroring at the end would put every client a tick behind
 		// every save.
 		MirrorSourcePrograms(Store, Mirrored);
+		ReapJsScripts(Context);
 
 		Error = PumpJsComputeJobs(Context);
 		const std::string editableMeshError = PumpJsEditableMeshJobs(Context);
@@ -586,6 +808,8 @@ namespace engine::script {
 			}
 		};
 		note(PumpJsDeliveries(Context, Store));
+		// A host reply settles beside the bus replies, for the Luau side's reason.
+		note(PumpJsHostCalls(Context));
 
 		{
 			std::vector<TeleportResult> results;
@@ -604,6 +828,40 @@ namespace engine::script {
 					JS_FreeValue(Context, argument);
 				}
 			}
+			std::vector<std::pair<ecs::Entity, std::string>> teleported;
+			teleported.swap(PendingTeleported);
+			for (const auto &[player, place] : teleported) {
+				JSValue arguments[2];
+				arguments[0] = MakeJsInstance(Context, player);
+				arguments[1] = JS_NewStringLen(Context, place.data(), place.size());
+				note(FireJsSignal(Context, SignalKind::Teleported, ecs::NULL_ENTITY, 2, arguments));
+				for (JSValue &argument : arguments) {
+					JS_FreeValue(Context, argument);
+				}
+			}
+			std::vector<TeleportFailure> failures;
+			failures.swap(PendingTeleportFailures);
+			for (const auto &failure : failures) {
+				JSValue arguments[3];
+				arguments[0] = MakeJsInstance(Context, failure.Player);
+				arguments[1] = JS_NewStringLen(Context, failure.Place.data(), failure.Place.size());
+				arguments[2] = JS_NewStringLen(Context, failure.Message.data(), failure.Message.size());
+				note(FireJsSignal(Context, SignalKind::TeleportInitFailed, ecs::NULL_ENTITY, 3, arguments));
+				for (JSValue &argument : arguments) {
+					JS_FreeValue(Context, argument);
+				}
+			}
+		}
+
+		// Particle collisions, beside the teleport replies for the Luau side's reason.
+		for (const scene::ParticleCollision &collision :
+			 TakeParticleCollisions(Store, ParticleCollisionCursor)) {
+			JSValue payload = FromScriptValue(Context, ParticleCollisionPayload(collision));
+			if (Store.Alive(collision.Hit))
+				JS_SetPropertyStr(Context, payload, "Instance", MakeJsInstance(Context, collision.Hit));
+			JS_SetPropertyStr(Context, payload, "Field", MakeJsInstance(Context, collision.Field));
+			note(FireJsSignal(Context, SignalKind::ParticleCollision, collision.Field, 1, &payload));
+			JS_FreeValue(Context, payload);
 		}
 
 		// **The world's own timed work first, exactly where the Luau side puts
@@ -611,7 +869,7 @@ namespace engine::script {
 		// a tween and a deadline are not resumes, and everything the rest of the
 		// barrier delivers should see the world they already moved.
 		note(PumpJsTweens(Context, delta));
-		PumpDebris(Store, JsOf(Context).Debris);
+		PumpDebris(Store, JsOf(Context).Debris, JsOf(Context).Clock);
 
 		// **Input first, and that ordering is the useful one** - the same place
 		// `LuauRuntime::Heartbeat` puts it, and for its reason: a bound action's
@@ -679,7 +937,7 @@ namespace engine::script {
 	}
 
 	ScriptSurface JavaScriptRuntime::Surface() const {
-		Runtime::StackGuard guard(*this);
+		EntryGuard guard(*this);
 		if (!guard) {
 			return {};
 		}

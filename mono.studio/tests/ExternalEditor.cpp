@@ -3,10 +3,13 @@
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <thread>
 
 TEST_SUITE_ID("studio.external-editor")
 
@@ -63,6 +66,162 @@ TEST_CASE("external document paths contain no authored traversal", "[studio][ext
 	CHECK(path.filename() == "42-______Shader.glsl");
 }
 
+#if defined(__linux__)
+TEST_CASE("external document reports buffered write failure", "[studio][external-editor]") {
+	std::error_code failure;
+	if (!std::filesystem::is_character_file("/dev/full", failure)) SKIP("/dev/full is unavailable");
+	std::ofstream probe("/dev/full", std::ios::binary);
+	if (!probe) SKIP("/dev/full is not writable");
+	probe.close();
+	studio::ExternalDocument document;
+	document.Path = "/dev/full";
+	document.Baseline = "previous";
+	document.Conflict = true;
+	document.ConflictingText = "external";
+	const auto written = document.Written;
+	std::string error;
+	CHECK_FALSE(studio::KeepStudioDocument(document, "new text", error));
+	CHECK(document.Baseline == "previous");
+	CHECK(document.Written == written);
+	CHECK(document.Conflict);
+	CHECK(document.ConflictingText == "external");
+	CHECK_FALSE(error.empty());
+}
+
+TEST_CASE("external document rejects a read error", "[studio][external-editor]") {
+	const std::filesystem::path path = "/proc/self/mem";
+	std::ifstream probe(path, std::ios::binary);
+	if (!probe) SKIP("/proc/self/mem is unavailable");
+	char byte = 0;
+	probe.read(&byte, 1);
+	if (!probe.bad()) SKIP("/proc/self/mem does not fail at offset zero");
+	std::error_code failure;
+	const auto written = std::filesystem::last_write_time(path, failure);
+	if (failure) SKIP("/proc/self/mem timestamp is unavailable");
+
+	studio::ExternalDocument document;
+	document.Path = path;
+	document.Baseline = "baseline";
+	document.Written = written + std::chrono::seconds(1);
+	document.Conflict = true;
+	document.ConflictingText = "external edit";
+	const auto originalWritten = document.Written;
+	std::string text = "studio edit";
+	std::string error;
+	SECTION("accept external") {
+		CHECK_FALSE(studio::AcceptExternalDocument(document, text, error));
+		CHECK(text == "studio edit");
+	}
+	SECTION("refresh") {
+		std::string reloaded;
+		CHECK(
+			studio::RefreshExternalDocument(document, text, reloaded, error, true) ==
+			studio::ExternalRefresh::Failed
+		);
+		CHECK(reloaded.empty());
+	}
+	CHECK(document.Baseline == "baseline");
+	CHECK(document.Written == originalWritten);
+	CHECK(document.Conflict);
+	CHECK(document.ConflictingText == "external edit");
+	CHECK_FALSE(error.empty());
+}
+#endif
+
+TEST_CASE("external documents do not overwrite other drafts", "[studio][external-editor]") {
+	Scratch scratch;
+	const auto first = studio::ExternalDocumentPath(scratch.Root, "World A", 42, "Script", "luau");
+	const auto second = studio::ExternalDocumentPath(scratch.Root, "World_A", 42, "Script", "luau");
+	std::filesystem::create_directories(first.parent_path());
+	Overwrite(first, "existing user file");
+	studio::ExternalDocument a;
+	studio::ExternalDocument b;
+	studio::ExternalDocument detached;
+	std::string error;
+	REQUIRE(studio::StageExternalDocument(first, "first draft", a, error));
+	REQUIRE(studio::StageExternalDocument(second, "second draft", b, error));
+	REQUIRE(studio::StageExternalDocument(first, "detached draft", detached, error));
+	CHECK(a.Path != b.Path);
+	CHECK(a.Path != detached.Path);
+	std::string text;
+	REQUIRE(studio::AcceptExternalDocument(a, text, error));
+	CHECK(text == "first draft");
+	REQUIRE(studio::AcceptExternalDocument(b, text, error));
+	CHECK(text == "second draft");
+	std::ifstream existing(first);
+	std::getline(existing, text);
+	CHECK(text == "existing user file");
+	const auto oldPath = a.Path;
+	REQUIRE(studio::KeepStudioDocument(a, "updated", error));
+	CHECK(a.Path == oldPath);
+	REQUIRE(studio::AcceptExternalDocument(a, text, error));
+	CHECK(text == "updated");
+
+	const auto blocked = scratch.Root / "not-a-directory";
+	Overwrite(blocked, "keep");
+	studio::ExternalDocument failed;
+	CHECK_FALSE(studio::StageExternalDocument(blocked / "source.luau", "ignored", failed, error));
+	CHECK_FALSE(failed.Active());
+	CHECK_FALSE(error.empty());
+
+	const auto emptyName = scratch.Root / "missing-name" / "";
+	CHECK_FALSE(studio::StageExternalDocument(emptyName, "ignored", failed, error));
+	CHECK(std::filesystem::is_empty(emptyName.parent_path()));
+}
+
+TEST_CASE("external documents accept empty and multi-buffer content", "[studio][external-editor]") {
+	Scratch scratch;
+	studio::ExternalDocument document;
+	std::string error;
+	REQUIRE(studio::StageExternalDocument(scratch.Root / "source.luau", "base", document, error));
+	const size_t size = GENERATE(size_t{0}, size_t{8192}, size_t{8193});
+	const std::string contents(size, 'x');
+	Overwrite(document.Path, contents);
+	std::string text = "studio edit";
+	REQUIRE(studio::AcceptExternalDocument(document, text, error));
+	CHECK(text == contents);
+	CHECK(document.Baseline == contents);
+}
+
+TEST_CASE("external document reservations are atomic", "[studio][external-editor]") {
+	Scratch scratch;
+	const auto world = scratch.Root / "World";
+	std::filesystem::create_directories(world);
+	for (size_t index = 0; index < 32; ++index) {
+		const auto slot = world / ("document-" + std::to_string(index));
+		std::filesystem::create_directory(slot);
+		Overwrite(slot / "sentinel", "keep");
+	}
+	constexpr size_t COUNT = 8;
+	std::array<studio::ExternalDocument, COUNT> documents;
+	std::array<std::string, COUNT> errors;
+	std::array<bool, COUNT> staged{};
+	std::array<std::thread, COUNT> threads;
+	for (size_t index = 0; index < COUNT; ++index) {
+		threads[index] = std::thread([&, index] {
+			staged[index] = studio::StageExternalDocument(
+				world / "source.luau", std::to_string(index), documents[index], errors[index]
+			);
+		});
+	}
+	for (auto &thread : threads)
+		thread.join();
+	for (size_t index = 0; index < COUNT; ++index) {
+		REQUIRE(staged[index]);
+		for (size_t other = 0; other < index; ++other)
+			CHECK(documents[index].Path != documents[other].Path);
+		std::string text;
+		REQUIRE(studio::AcceptExternalDocument(documents[index], text, errors[index]));
+		CHECK(text == std::to_string(index));
+	}
+	for (size_t index = 0; index < 32; ++index) {
+		std::ifstream sentinel(world / ("document-" + std::to_string(index)) / "sentinel");
+		std::string text;
+		std::getline(sentinel, text);
+		CHECK(text == "keep");
+	}
+}
+
 TEST_CASE("external writes reload until both editors diverge", "[studio][external-editor]") {
 	Scratch scratch;
 	const std::filesystem::path path = scratch.Root / "World" / "1-Script.luau";
@@ -70,7 +229,7 @@ TEST_CASE("external writes reload until both editors diverge", "[studio][externa
 	std::string error;
 	REQUIRE(studio::StageExternalDocument(path, "first", document, error));
 
-	Overwrite(path, "external");
+	Overwrite(document.Path, "external");
 	std::string reloaded;
 	CHECK(
 		studio::RefreshExternalDocument(document, "first", reloaded, error) ==
@@ -78,7 +237,7 @@ TEST_CASE("external writes reload until both editors diverge", "[studio][externa
 	);
 	CHECK(reloaded == "external");
 
-	Overwrite(path, "second external");
+	Overwrite(document.Path, "second external");
 	CHECK(
 		studio::RefreshExternalDocument(document, "studio edit", reloaded, error) ==
 		studio::ExternalRefresh::Conflict
@@ -90,11 +249,145 @@ TEST_CASE("external writes reload until both editors diverge", "[studio][externa
 	CHECK(accepted == "second external");
 	CHECK_FALSE(document.Conflict);
 
-	Overwrite(path, "third external");
+	Overwrite(document.Path, "third external");
 	CHECK(
 		studio::RefreshExternalDocument(document, "studio again", reloaded, error) ==
 		studio::ExternalRefresh::Conflict
 	);
 	REQUIRE(studio::KeepStudioDocument(document, "studio again", error));
 	CHECK_FALSE(document.Conflict);
+}
+
+TEST_CASE("forced external refresh reads even when timestamps match", "[studio][external-editor]") {
+	Scratch scratch;
+	studio::ExternalDocument document;
+	std::string error;
+	REQUIRE(studio::StageExternalDocument(scratch.Root / "source.luau", "old", document, error));
+	const auto originalTime = document.Written;
+	Overwrite(document.Path, "external draft");
+	std::filesystem::last_write_time(document.Path, originalTime);
+	std::string reloaded;
+	CHECK(
+		studio::RefreshExternalDocument(document, "old", reloaded, error) ==
+		studio::ExternalRefresh::Unchanged
+	);
+	CHECK(
+		studio::RefreshExternalDocument(document, "old", reloaded, error, true) ==
+		studio::ExternalRefresh::Reloaded
+	);
+	CHECK(reloaded == "external draft");
+}
+
+TEST_CASE(
+	"external conflict clears when the external file returns to baseline", "[studio][external-editor]"
+) {
+	Scratch scratch;
+	studio::ExternalDocument document;
+	std::string error;
+	REQUIRE(studio::StageExternalDocument(scratch.Root / "source.luau", "base", document, error));
+	Overwrite(document.Path, "external edit");
+	std::string reloaded;
+	REQUIRE(
+		studio::RefreshExternalDocument(document, "studio edit", reloaded, error, true) ==
+		studio::ExternalRefresh::Conflict
+	);
+	REQUIRE(document.Conflict);
+
+	Overwrite(document.Path, "base");
+	std::error_code timestampFailure;
+	std::filesystem::last_write_time(
+		document.Path, document.Written + std::chrono::seconds(2), timestampFailure
+	);
+	REQUIRE_FALSE(timestampFailure);
+	const std::string_view current = GENERATE("base", "studio edit");
+	const bool force = GENERATE(false, true);
+	CHECK(
+		studio::RefreshExternalDocument(document, current, reloaded, error, force) ==
+		studio::ExternalRefresh::Unchanged
+	);
+	CHECK_FALSE(document.Conflict);
+	CHECK(reloaded.empty());
+	CHECK(document.Baseline == "base");
+}
+
+TEST_CASE(
+	"external conflict resolves when Studio converges without a new file write", "[studio][external-editor]"
+) {
+	Scratch scratch;
+	studio::ExternalDocument document;
+	std::string error;
+	REQUIRE(studio::StageExternalDocument(scratch.Root / "source.luau", "base", document, error));
+	const std::string external = GENERATE(std::string("external edit"), std::string{});
+	Overwrite(document.Path, external);
+	std::string reloaded;
+	REQUIRE(
+		studio::RefreshExternalDocument(document, "studio edit", reloaded, error, true) ==
+		studio::ExternalRefresh::Conflict
+	);
+	const auto written = document.Written;
+	CHECK(
+		studio::RefreshExternalDocument(document, "studio edit", reloaded, error) ==
+		studio::ExternalRefresh::Conflict
+	);
+	CHECK(document.Written == written);
+
+	SECTION("Studio matches the external content") {
+		CHECK(
+			studio::RefreshExternalDocument(document, external, reloaded, error) ==
+			studio::ExternalRefresh::Unchanged
+		);
+		CHECK(reloaded.empty());
+		CHECK_FALSE(document.Conflict);
+		CHECK(document.Baseline == external);
+	}
+	SECTION("Studio returns to baseline") {
+		CHECK(
+			studio::RefreshExternalDocument(document, "base", reloaded, error) ==
+			studio::ExternalRefresh::Reloaded
+		);
+		CHECK(reloaded == external);
+		CHECK_FALSE(document.Conflict);
+		CHECK(document.Baseline == external);
+	}
+	SECTION("Studio still differs from both versions") {
+		CHECK(
+			studio::RefreshExternalDocument(document, "another edit", reloaded, error) ==
+			studio::ExternalRefresh::Conflict
+		);
+		CHECK(document.Conflict);
+		CHECK(document.Baseline == "base");
+	}
+	SECTION("a later external edit replaces the cached conflict") {
+		Overwrite(document.Path, "new external edit");
+		REQUIRE(
+			studio::RefreshExternalDocument(document, "studio edit", reloaded, error, true) ==
+			studio::ExternalRefresh::Conflict
+		);
+		CHECK(
+			studio::RefreshExternalDocument(document, external, reloaded, error) ==
+			studio::ExternalRefresh::Conflict
+		);
+		CHECK(
+			studio::RefreshExternalDocument(document, "new external edit", reloaded, error) ==
+			studio::ExternalRefresh::Unchanged
+		);
+		CHECK(document.Baseline == "new external edit");
+		CHECK_FALSE(document.Conflict);
+	}
+	SECTION("resolution rereads external changes with the same timestamp") {
+		Overwrite(document.Path, "new external edit");
+		std::error_code timestampFailure;
+		std::filesystem::last_write_time(document.Path, written, timestampFailure);
+		REQUIRE_FALSE(timestampFailure);
+		CHECK(
+			studio::RefreshExternalDocument(document, external, reloaded, error) ==
+			studio::ExternalRefresh::Conflict
+		);
+		CHECK(document.Baseline == "base");
+		CHECK(
+			studio::RefreshExternalDocument(document, "new external edit", reloaded, error) ==
+			studio::ExternalRefresh::Unchanged
+		);
+		CHECK(document.Baseline == "new external edit");
+	}
 }

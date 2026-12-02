@@ -1,0 +1,15 @@
+# Overview
+
+@htmlonly
+<div class="docs-home">
+@endhtmlonly
+
+```sh
+just setup && just build && just run --stats
+```
+
+@htmlonly
+<div class="docs-index">
+@MONO_DOCS_HOME_INDEX@</div>
+</div>
+@endhtmlonly

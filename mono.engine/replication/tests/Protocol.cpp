@@ -1,16 +1,20 @@
 #include <engine/core/Random.hpp>
+#include <engine/ecs/Schema.hpp>
 #include <engine/replication/Protocol.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 TEST_SUITE_ID("engine.replication.protocol")
 TEST_DEPENDS("engine.core.bytes")
 TEST_DEPENDS("engine.core.random")
+TEST_TIER("fast")
 
 using engine::core::ByteReader;
 using engine::core::ByteWriter;
@@ -50,6 +54,81 @@ TEST_CASE("a replication message refuses a trailing byte", "[replication][protoc
 	CheckSentinel(message);
 }
 
+TEST_CASE("entity lists retain the scalar little endian wire", "[replication][protocol]") {
+	for (const size_t count : {size_t{0}, size_t{1}, size_t{257}, size_t{4096}}) {
+		CAPTURE(count);
+		engine::replication::Structure structure;
+		structure.Tick = 0x0123456789ABCDEF;
+		for (size_t index = 0; index < count; index++) {
+			structure.Created.emplace_back(std::numeric_limits<uint64_t>::max() - index * 0x0102030405ULL);
+		}
+		structure.Destroyed = {engine::ecs::Entity{0}, engine::ecs::Entity{0x8877665544332211}};
+		structure.Forgotten = {engine::ecs::Entity{0xFEDCBA9876543210}};
+
+		ByteWriter scalar;
+		scalar.WriteUInt16(engine::replication::PROTOCOL_VERSION);
+		scalar.WriteUInt8(static_cast<uint8_t>(MessageKind::Structure));
+		scalar.WriteUInt64(structure.Tick);
+		for (const auto *entities : {&structure.Created, &structure.Destroyed, &structure.Forgotten}) {
+			scalar.WriteUInt32(static_cast<uint32_t>(entities->size()));
+			for (const auto entity : *entities)
+				scalar.WriteUInt64(entity.Id);
+		}
+		ByteWriter encoded;
+		WriteMessage(encoded, structure);
+		CHECK(
+			std::vector<std::byte>(encoded.Bytes().begin(), encoded.Bytes().end()) ==
+			std::vector<std::byte>(scalar.Bytes().begin(), scalar.Bytes().end())
+		);
+		ByteReader reader(scalar.Bytes());
+		Message decoded;
+		REQUIRE(ReadMessage(reader, decoded));
+		CHECK(decoded.Structure.Tick == structure.Tick);
+		CHECK(decoded.Structure.Created == structure.Created);
+		CHECK(decoded.Structure.Destroyed == structure.Destroyed);
+		CHECK(decoded.Structure.Forgotten == structure.Forgotten);
+
+		for (size_t length = 0; length < encoded.Size(); length++) {
+			ByteReader truncated(encoded.Bytes().first(length));
+			Message message = Sentinel();
+			CHECK_FALSE(ReadMessage(truncated, message));
+			CheckSentinel(message);
+		}
+	}
+}
+
+TEST_CASE("entity lists refuse excessive counts before reading rows", "[replication][protocol]") {
+	ByteWriter writer;
+	writer.WriteUInt16(engine::replication::PROTOCOL_VERSION);
+	writer.WriteUInt8(static_cast<uint8_t>(MessageKind::Structure));
+	writer.WriteUInt64(1);
+	writer.WriteUInt32(engine::replication::MAXIMUM_ENTRIES + 1);
+	writer.WriteUInt64(0x8877665544332211);
+	ByteReader reader(writer.Bytes());
+	Message message = Sentinel();
+	CHECK_FALSE(ReadMessage(reader, message));
+	CHECK(reader.Remaining() == sizeof(uint64_t));
+	CheckSentinel(message);
+}
+
+TEST_CASE("a schema chunk refuses an oversized payload before reading it", "[replication][protocol]") {
+	const std::vector<std::byte> payload(engine::ecs::Schemas::MAXIMUM_DEFINITION_BYTES + 1);
+	ByteWriter writer;
+	writer.WriteUInt16(engine::replication::PROTOCOL_VERSION);
+	writer.WriteUInt8(static_cast<uint8_t>(MessageKind::Schemas));
+	writer.WriteString("test.SchemaPayloadBound");
+	writer.WriteUInt32(sizeof(uint32_t));
+	writer.WriteUInt32(0);
+	writer.WriteUInt32(static_cast<uint32_t>(payload.size()));
+	writer.WriteRaw(payload.data(), payload.size());
+
+	ByteReader reader(writer.Bytes());
+	Message message = Sentinel();
+	CHECK_FALSE(ReadMessage(reader, message));
+	CHECK(reader.Remaining() == payload.size());
+	CheckSentinel(message);
+}
+
 TEST_CASE("arbitrary replication input cannot produce a partial message", "[.][sandbox][fuzz]") {
 	// A failed seed is reproducible by its loop index, and the sentinel makes
 	// the public all-or-nothing output contract observable.
@@ -70,4 +149,52 @@ TEST_CASE("arbitrary replication input cannot produce a partial message", "[.][s
 			CheckSentinel(message);
 		}
 	}
+}
+
+TEST_CASE("publication revisions and component tombstones round trip", "[replication][protocol]") {
+	engine::replication::Delta delta;
+	delta.Tick = 42;
+	delta.Revision = 81;
+	delta.Baseline = 42;
+	delta.BaselineRevision = 79;
+	engine::replication::ComponentDelta component;
+	component.Component = engine::core::Name("test.Removed");
+	component.Removed = {engine::ecs::Entity{19}, engine::ecs::NULL_ENTITY};
+	delta.Components.push_back(component);
+	ByteWriter writer;
+	WriteMessage(writer, delta);
+	ByteReader reader(writer.Bytes());
+	Message message;
+	REQUIRE(ReadMessage(reader, message));
+	CHECK(message.Delta.Tick == delta.Tick);
+	CHECK(message.Delta.Revision == delta.Revision);
+	CHECK(message.Delta.BaselineRevision == delta.BaselineRevision);
+	REQUIRE(message.Delta.Components.size() == 1);
+	CHECK(message.Delta.Components[0].Removed == component.Removed);
+
+	ByteWriter acknowledgement;
+	WriteMessage(acknowledgement, Applied{42, 7, 81});
+	ByteReader acknowledged(acknowledgement.Bytes());
+	REQUIRE(ReadMessage(acknowledged, message));
+	CHECK(message.Applied.Tick == 42);
+	CHECK(message.Applied.ConsumedInput == 7);
+	CHECK(message.Applied.Revision == 81);
+}
+
+TEST_CASE("traffic is counted by message kind and unreadable bytes are kept apart", "[replication]") {
+	using namespace engine;
+	replication::TrafficBreakdown traffic;
+	core::ByteWriter user;
+	replication::WriteMessage(user, replication::User{.Bytes = std::vector<std::byte>(5)});
+	traffic.Count(user.Bytes());
+	traffic.Count(user.Bytes());
+	const std::array<std::byte, 3> junk{};
+	traffic.Count(junk);
+
+	const auto index = static_cast<size_t>(replication::MessageKind::User);
+	CHECK(traffic.Messages[index] == 2);
+	CHECK(traffic.Bytes[index] == 2 * user.Bytes().size());
+	CHECK(traffic.UnknownMessages == 1);
+	CHECK(traffic.UnknownBytes == 3);
+	CHECK(traffic.TotalBytes() == 2 * user.Bytes().size() + 3);
 }

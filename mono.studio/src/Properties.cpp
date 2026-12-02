@@ -5,9 +5,13 @@
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/ecs/Schema.hpp>
 #include <engine/game/Values.hpp>
-#include <engine/render/ShaderCompiler.hpp>
-#include <engine/scene/Shaders.hpp>
+#include <engine/graph/PipelineDocument.hpp>
+#include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/scene/Tagging.hpp>
+#include <engine/scene/content/MaterialGraphs.hpp>
+#include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/editable/ImageGraph.hpp>
+#include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/ui/Metrics.hpp>
 #include <engine/ui/Theme.hpp>
 #include <engine/world/Enums.hpp>
@@ -17,6 +21,7 @@
 #include <cmath>
 #include <cstring>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <optional>
 #include <span>
 #include <studio/Assets.hpp>
@@ -91,6 +96,94 @@ namespace studio {
 			if (property == Name("Lod2Distance")) return 1;
 			if (property == Name("Lod3Distance")) return 2;
 			return std::nullopt;
+		}
+
+		enum class RenderEffectStage : uint8_t { Compute, PostProcess };
+
+		std::optional<RenderEffectStage> RenderEffectStageOf(Name property) {
+			if (property == Name("ComputeEffectNode")) return RenderEffectStage::Compute;
+			if (property == Name("PostProcessEffectNode")) return RenderEffectStage::PostProcess;
+			return std::nullopt;
+		}
+
+		std::optional<RenderEffectStage> RenderEffectStageOf(const PropertyDescriptor &property) {
+			return RenderEffectStageOf(property.Name);
+		}
+
+		struct RenderEffectChoices {
+			std::vector<Name> Compute;
+			std::vector<Name> PostProcess;
+		};
+
+		RenderEffectChoices RenderEffectNodes(const engine::graph::PipelineDocument *document) {
+			RenderEffectChoices choices;
+			if (document == nullptr) return choices;
+
+			struct AuthoredNode {
+				Name NodeName;
+				Name NodeKind;
+				bool Visual = false;
+				bool Enabled = true;
+			};
+			std::vector<AuthoredNode> nodes;
+			Name nodeName;
+			Name nodeKind;
+			bool visualAttachment = false;
+			bool building = false;
+			const auto appendNode = [&] {
+				if (building) {
+					nodes.push_back({nodeName, nodeKind, visualAttachment});
+					building = false;
+				}
+			};
+			for (const engine::graph::Edit &edit : document->Edits()) {
+				if (edit.Kind == engine::graph::EditKind::AddNode) {
+					appendNode();
+					nodeName = edit.Name;
+					nodeKind = edit.NodeKind;
+					visualAttachment = false;
+					building = true;
+				} else if (edit.Kind == engine::graph::EditKind::AddResource) {
+					appendNode();
+				} else if (edit.Kind == engine::graph::EditKind::Enable) {
+					appendNode();
+					for (AuthoredNode &node : nodes) {
+						if (node.NodeName == edit.Name) node.Enabled = edit.Enabled;
+					}
+				} else if (edit.Kind == engine::graph::EditKind::Set && building &&
+						   edit.Key == Name("attachment")) {
+					visualAttachment = edit.Value == "visual";
+				}
+			}
+			appendNode();
+			for (const AuthoredNode &node : nodes) {
+				if (!node.NodeName.IsValid() || !node.Enabled || !node.Visual) continue;
+				if (node.NodeKind == Name("dispatch")) choices.Compute.push_back(node.NodeName);
+				if (node.NodeKind == Name("raster")) choices.PostProcess.push_back(node.NodeName);
+			}
+			return choices;
+		}
+
+		bool DrawRenderEffectNode(Name &value, std::span<const Name> choices, bool mixed = false) {
+			const std::string preview = mixed			  ? "Multiple values"
+										: value.IsValid() ? std::string(value.Text())
+														  : std::string("None");
+			bool changed = false;
+			if (!ImGui::BeginCombo("##v", preview.c_str())) return false;
+			if (ImGui::Selectable("None", !mixed && !value.IsValid())) {
+				value = {};
+				changed = true;
+			}
+			for (const Name choice : choices) {
+				const bool selected = !mixed && choice == value;
+				const std::string label(choice.Text());
+				if (ImGui::Selectable(label.c_str(), selected)) {
+					value = choice;
+					changed = true;
+				}
+			}
+			ImGui::EndCombo();
+			return changed;
 		}
 
 		bool ReadSchemaValue(const void *component, const FieldDescriptor &field, PropertyValue &value) {
@@ -207,57 +300,97 @@ namespace studio {
 			return false;
 		}
 
-		struct CollectionTagEdit {
-			Name Tag;
-			bool Add = false;
-			bool Wanted = false;
-		};
-
-		CollectionTagEdit
-		DrawCollectionTags(const Store &store, const std::vector<Entity> &selection, std::string &draft) {
+		CollectionTagEdit DrawCollectionTags(
+			const Store &store,
+			const std::vector<Entity> &selection,
+			std::string &draft,
+			Name &original,
+			bool &editing,
+			bool &focus
+		) {
 			CollectionTagEdit edit;
-			ImGui::SeparatorText("Collection Tags");
-
+			if (editing && original.IsValid() &&
+				std::none_of(selection.begin(), selection.end(), [&](Entity entity) {
+					return engine::scene::HasTag(store, entity, original);
+				})) {
+				editing = false;
+				focus = false;
+				original = Name{};
+				draft.clear();
+			}
+			if (!ImGui::CollapsingHeader("Collection Tags", ImGuiTreeNodeFlags_DefaultOpen)) return edit;
+			ImGui::PushID("collection-tags");
 			size_t taggable = 0;
-			for (const Entity instance : selection) {
-				if (store.Alive(instance) && store.Get<engine::scene::Tags>(instance) != nullptr) {
-					taggable++;
-				}
-			}
-			if (taggable == 0) {
-				ImGui::TextDisabled("the selection has no taggable instances");
-			}
-
+			for (const Entity instance : selection)
+				if (store.Alive(instance) && store.Get<engine::scene::Tags>(instance) != nullptr) taggable++;
+			ImGui::BeginDisabled(taggable == 0);
+			const auto drawDraft = [&] {
+				if (focus) ImGui::SetKeyboardFocusHere();
+				TextField("##tag-name", draft, "tag name");
+				const bool escaped = (ImGui::IsItemActive() || ImGui::IsItemDeactivated()) &&
+									 ImGui::IsKeyPressed(ImGuiKey_Escape);
+				const bool submit = (ImGui::IsItemActive() && ImGui::IsKeyPressed(ImGuiKey_Enter)) ||
+									(!focus && ImGui::IsItemDeactivated());
+				focus = false;
+				if (!escaped && !submit) return;
+				const bool blank = draft.find_first_not_of(" \t\r\n") == std::string::npos;
+				if (!escaped && !blank) edit = CollectionTagEdit{original, Name(draft), true};
+				editing = false;
+				original = Name{};
+				draft.clear();
+			};
 			if (const engine::scene::TagTable *table = store.Resource<engine::scene::TagTable>()) {
 				for (const Name tag : table->Names) {
 					size_t tagged = 0;
-					for (const Entity instance : selection) {
+					for (const Entity instance : selection)
 						tagged += engine::scene::HasTag(store, instance, tag) ? 1u : 0u;
-					}
-					bool enabled = taggable > 0 && tagged == taggable;
+					if (tagged == 0) continue;
 					ImGui::PushID(tag.Id());
-					if (ImGui::Checkbox(Label(tag), &enabled)) {
-						edit = CollectionTagEdit{tag, enabled, true};
-					}
-					if (tagged > 0 && tagged < taggable) {
+					if (editing && original == tag) {
+						drawDraft();
+					} else {
+						bool enabled = tagged == taggable;
+						if (ImGui::Checkbox("##membership", &enabled))
+							edit = enabled ? CollectionTagEdit{Name{}, tag, true}
+										   : CollectionTagEdit{tag, Name{}, true};
 						ImGui::SameLine();
-						ImGui::TextDisabled("mixed");
+						if (ImGui::Selectable(
+								Label(tag),
+								false,
+								ImGuiSelectableFlags_AllowDoubleClick,
+								ImVec2(ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight(), 0)
+							)) {
+							original = tag;
+							draft = std::string(tag.Text());
+							editing = true;
+							focus = true;
+						}
+						ImGui::SameLine();
+						if (ImGui::SmallButton("x")) edit = CollectionTagEdit{tag, Name{}, true};
+						if (tagged < taggable) {
+							ImGui::SameLine();
+							ImGui::TextDisabled("mixed");
+						}
 					}
 					ImGui::PopID();
 				}
 			}
-
-			ImGui::SetNextItemWidth(-engine::ui::Scaled(70.0f));
-			TextField("##new-collection-tag", draft, "new tag");
-			ImGui::SameLine();
-			ImGui::BeginDisabled(draft.empty() || taggable == 0);
-			if (ImGui::Button("Add")) {
-				edit = CollectionTagEdit{Name(draft), true, true};
+			if (editing && !original.IsValid()) {
+				ImGui::PushID("new");
+				drawDraft();
+				ImGui::PopID();
+			}
+			if (ImGui::SmallButton("+")) {
+				original = Name{};
 				draft.clear();
+				editing = true;
+				focus = true;
 			}
 			ImGui::EndDisabled();
+			ImGui::PopID();
 			return edit;
 		}
+
 	}
 
 	void Editor::DrawShaderCapabilities(
@@ -775,6 +908,36 @@ namespace studio {
 	}
 
 	void Editor::DrawProperties() {
+		if (PickerProperty.IsValid()) {
+			bool current = ShowProperties && Universe != nullptr && !UniverseSelected &&
+						   !SelectedWorldRow.IsValid() && PickerWorld == SelectionWorld &&
+						   PickerSelection == Selection && !Selection.empty();
+			if (current) {
+				bool sameStore = false;
+				Universe->Enter(PickerWorld, [&](const Store &store) {
+					sameStore = store.Identity() == PickerStoreIdentity;
+				});
+				current = sameStore;
+			}
+			if (!current) {
+				// The popup belongs to the Properties window even when that panel is
+				// hidden, so close its scoped ID without closing another modal.
+				if (const ImGuiWindow *window = ImGui::FindWindowByName("Properties")) {
+					const ImGuiID popup = ImHashStr(ASSET_PICKER, 0, window->ID);
+					ImGuiContext &context = *ImGui::GetCurrentContext();
+					for (int index = 0; index < context.OpenPopupStack.Size; ++index) {
+						if (context.OpenPopupStack[index].PopupId == popup) {
+							ImGui::ClosePopupToLevel(index, true);
+							break;
+						}
+					}
+				}
+				PickerWanted = false;
+				PickerProperty = Name{};
+				PickerOwner = ClassId{};
+				PickerSelection.clear();
+			}
+		}
 		if (!ShowProperties) {
 			return;
 		}
@@ -782,6 +945,22 @@ namespace studio {
 		if (!ImGui::Begin("Properties", &ShowProperties)) {
 			ImGui::End();
 			return;
+		}
+		if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) PropertyGestureWaypoint = 0;
+
+		// A hidden panel can miss selection changes and must not revive an old edit.
+		const uint32_t propertyFrame = static_cast<uint32_t>(ImGui::GetFrameCount());
+		if (propertyFrame - PropertyWidgetFrame > 1) {
+			PropertyWidgetContextValid = false;
+			PropertyWidgetEpoch++;
+		}
+		PropertyWidgetFrame = propertyFrame;
+		if (UniverseSelected || SelectedWorldRow.IsValid() || Selection.empty() ||
+			!SelectionWorld.IsValid()) {
+			if (PropertyWidgetContextValid) {
+				PropertyWidgetContextValid = false;
+				PropertyWidgetEpoch++;
+			}
 		}
 
 		if (UniverseSelected) {
@@ -823,9 +1002,11 @@ namespace studio {
 			ClassId Owner;
 			PropertyType Type = PropertyType::Opaque;
 			PropertyValue Value;
+			uint32_t GestureWidget = 0;
 			bool Wanted = false;
 		};
 		Edit edit;
+		uint64_t selectionStoreIdentity = 0;
 		CollectionTagEdit tagEdit;
 		struct SelectedShader {
 			Entity Instance;
@@ -835,7 +1016,23 @@ namespace studio {
 		std::optional<SelectedShader> selectedShader;
 
 		const bool authoritative = AuthorityOf(SelectionWorld) == EditAuthority::Authoritative;
+		uint64_t selectionContext = SelectionWorld.Index;
+		for (const Entity instance : Selection)
+			selectionContext = (selectionContext * 1099511628211ULL) ^ instance.Id;
+		const engine::world::WorldSettings worldSettings = Universe->SettingsOf(SelectionWorld);
+		const RenderEffectChoices effectChoices =
+			RenderEffectNodes(RenderingProfiles.Find(worldSettings.RenderingProfile));
 		Universe->Enter(SelectionWorld, [&](Store &store) {
+			selectionStoreIdentity = store.Identity();
+			if (!PropertyWidgetContextValid || PropertyWidgetContext != selectionContext ||
+				PropertyWidgetSelectionRevision != SelectionChangeRevision ||
+				PropertyWidgetStoreIdentity != selectionStoreIdentity) {
+				PropertyWidgetContext = selectionContext;
+				PropertyWidgetSelectionRevision = SelectionChangeRevision;
+				PropertyWidgetStoreIdentity = selectionStoreIdentity;
+				PropertyWidgetContextValid = true;
+				PropertyWidgetEpoch++;
+			}
 			const auto primary = std::find_if(Selection.begin(), Selection.end(), [&](Entity instance) {
 				return store.Alive(instance) && store.ClassOf(instance).IsValid();
 			});
@@ -882,31 +1079,50 @@ namespace studio {
 				}
 			}
 
+			// Only the first cloud under `Lighting` is drawn, so a second one, or
+			// one anywhere else, would otherwise look broken with no explanation.
+			if (oneClass && store.Get<engine::scene::Clouds>(*primary) != nullptr &&
+				engine::scene::EnvironmentOf(store).CloudInstance != *primary) {
+				ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::WarningColour());
+				ImGui::TextWrapped("not drawn: only the first cloud under Lighting is drawn");
+				ImGui::PopStyleColor();
+			}
+
 			ImGui::Separator();
-			tagEdit = DrawCollectionTags(store, Selection, CollectionTagDraft);
-			if (Selection.size() == 1 && oneClass && primaryClass == engine::scene::ShaderScriptClass()) {
+
+			// A material graph's document is edited like a shader's source.
+			if (Selection.size() == 1 && oneClass &&
+				(primaryClass == engine::scene::ShaderScriptClass() ||
+				 primaryClass == engine::scene::MaterialGraphClass())) {
 				if (const engine::scene::ShaderSource *source =
 						store.Get<engine::scene::ShaderSource>(*primary)) {
 					selectedShader = SelectedShader{*primary, *source, store.InstanceNameOf(*primary)};
 				}
 			}
 
-			const std::vector<SelectionPropertyGroup> groups = BuildPropertySelection(store, Selection);
+			const std::vector<SelectionPropertyGroup> groups = BuildTaggedPropertySelection(store, Selection);
 
 			for (const auto &group : groups) {
-				const engine::ecs::ClassInfo &owner = Classes::Describe(group.Owner);
-				std::string heading(Label(owner.Name));
+				std::string heading(Label(group.PropertiesTag));
 				if (group.Applicable != Selection.size()) {
 					heading += " (" + std::to_string(group.Applicable) + " of " +
 							   std::to_string(Selection.size()) + ")";
 				}
 
-				if (!ImGui::CollapsingHeader(heading.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+				heading += "###properties-tag-" + std::string(group.PropertiesTag.Text());
+				const bool matches = std::any_of(group.Rows.begin(), group.Rows.end(), [&](const auto &row) {
+					int score = 0;
+					return PropertyFilter.empty() ||
+						   FuzzyMatch(PropertyFilter, Label(row.Descriptor->Name), score);
+				});
+				if (!matches || !ImGui::CollapsingHeader(heading.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
 					continue;
 				}
 
 				if (!ImGui::BeginTable(
-						heading.c_str(), 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg
+						Label(group.PropertiesTag),
+						2,
+						ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg
 					)) {
 					continue;
 				}
@@ -916,7 +1132,8 @@ namespace studio {
 
 				for (const SelectionPropertyRow &row : group.Rows) {
 					const PropertyDescriptor *descriptor = row.Descriptor;
-					if (descriptor == nullptr) {
+					if (descriptor == nullptr || (row.Owner == engine::scene::ImageGraphClass() &&
+												  descriptor->Name == Name("Inputs"))) {
 						continue;
 					}
 					if (!PropertyFilter.empty()) {
@@ -936,7 +1153,7 @@ namespace studio {
 						for (const Entity instance : Selection) {
 							if (!store.Alive(instance) ||
 								!SelectionPropertyApplies(
-									store.ClassOf(instance), group.Owner, descriptor->Name, descriptor->Type
+									store.ClassOf(instance), row.Owner, descriptor->Name, descriptor->Type
 								)) {
 								continue;
 							}
@@ -961,6 +1178,12 @@ namespace studio {
 					ImGui::TextUnformatted(Label(descriptor->Name));
 
 					ImGui::TableSetColumnIndex(1);
+					// Active widget state belongs to the complete selected set and world.
+					ImGui::PushID(static_cast<int>(selectionContext));
+					ImGui::PushID(static_cast<int>(selectionContext >> 32U));
+					ImGui::PushID(static_cast<int>(PropertyWidgetEpoch));
+					ImGui::PushID(static_cast<int>(row.Owner.Index));
+					ImGui::PushID(group.PropertiesTag.Id());
 					ImGui::PushID(Label(descriptor->Name));
 					ImGui::SetNextItemWidth(-1.0f);
 
@@ -971,6 +1194,11 @@ namespace studio {
 						// anchored reads as the editor losing it.
 						ImGui::TextDisabled("-");
 						ImGui::PopID();
+						ImGui::PopID();
+						ImGui::PopID();
+						ImGui::PopID();
+						ImGui::PopID();
+						ImGui::PopID();
 						continue;
 					}
 
@@ -979,6 +1207,7 @@ namespace studio {
 
 					PropertyValue changed = value;
 					bool wrote = false;
+					const std::optional<RenderEffectStage> effectStage = RenderEffectStageOf(*descriptor);
 
 					if (mixed && descriptor->Type != PropertyType::Reference &&
 						descriptor->Type != PropertyType::Opaque) {
@@ -986,27 +1215,39 @@ namespace studio {
 						// field says that directly and accepts the same textual form a
 						// scene file does; once valid, the one value is written to every
 						// selected instance that actually declares this property.
-						std::string text;
-						TextField("##v", text);
-						if (ImGui::IsItemDeactivatedAfterEdit()) {
-							PropertyValue parsed;
-							std::string reason;
-							if (ParseValue(descriptor->Type, text, parsed, reason)) {
-								changed = parsed;
-								wrote = true;
+						if (effectStage) {
+							const std::vector<Name> &choices = *effectStage == RenderEffectStage::Compute
+																   ? effectChoices.Compute
+																   : effectChoices.PostProcess;
+							wrote = DrawRenderEffectNode(changed.Name, choices, true);
+						} else {
+							std::string text;
+							TextField("##v", text);
+							if (ImGui::IsItemDeactivatedAfterEdit()) {
+								PropertyValue parsed;
+								std::string reason;
+								if (ParseValue(descriptor->Type, text, parsed, reason)) {
+									changed = parsed;
+									wrote = true;
+								}
 							}
-						}
-						if (ImGui::IsItemHovered()) {
-							ImGui::SetTooltip("selected instances have different values");
+							if (ImGui::IsItemHovered()) {
+								ImGui::SetTooltip("selected instances have different values");
+							}
 						}
 						ImGui::EndDisabled();
 						if (wrote && !locked) {
 							edit.Property = descriptor->Name;
-							edit.Owner = group.Owner;
+							edit.Owner = row.Owner;
 							edit.Type = descriptor->Type;
 							edit.Value = changed;
 							edit.Wanted = true;
 						}
+						ImGui::PopID();
+						ImGui::PopID();
+						ImGui::PopID();
+						ImGui::PopID();
+						ImGui::PopID();
 						ImGui::PopID();
 						continue;
 					}
@@ -1193,6 +1434,13 @@ namespace studio {
 					}
 
 					case PropertyType::Name: {
+						if (effectStage) {
+							const std::vector<Name> &choices = *effectStage == RenderEffectStage::Compute
+																   ? effectChoices.Compute
+																   : effectChoices.PostProcess;
+							wrote = DrawRenderEffectNode(changed.Name, choices);
+							break;
+						}
 						std::string text =
 							changed.Name.IsValid() ? std::string(Label(changed.Name)) : std::string{};
 
@@ -1205,7 +1453,8 @@ namespace studio {
 						// has not streamed in yet looks like. Every other `Name`
 						// property is an ordinary label, and a modal over one
 						// would be a dialog in the way.
-						const engine::assets::AssetKind content = ContentKindOfProperty(descriptor->Spelling);
+						const engine::assets::AssetKind content =
+							ContentKindOfProperty(row.Owner, descriptor->Spelling);
 
 						if (content == engine::assets::AssetKind::Unknown) {
 							if (TextField("##v", text)) {
@@ -1237,7 +1486,10 @@ namespace studio {
 							PickerWanted = true;
 							PickerKind = content;
 							PickerProperty = descriptor->Name;
-							PickerOwner = group.Owner;
+							PickerWorld = SelectionWorld;
+							PickerStoreIdentity = store.Identity();
+							PickerSelection = Selection;
+							PickerOwner = row.Owner;
 							PickerType = descriptor->Type;
 							PickerChoice = text;
 						}
@@ -1307,17 +1559,53 @@ namespace studio {
 						// one instance and not for a multi-selection, and doing
 						// it in two places is how the two get different rules.
 						edit.Property = descriptor->Name;
-						edit.Owner = group.Owner;
+						edit.Owner = row.Owner;
 						edit.Type = descriptor->Type;
 						edit.Value = changed;
+						const bool dragType = descriptor->Type == PropertyType::Int32 ||
+											  descriptor->Type == PropertyType::Float ||
+											  descriptor->Type == PropertyType::Vector3 ||
+											  descriptor->Type == PropertyType::Vector2 ||
+											  descriptor->Type == PropertyType::UDim ||
+											  descriptor->Type == PropertyType::UDim2 ||
+											  descriptor->Type == PropertyType::Rect ||
+											  descriptor->Type == PropertyType::NumberRange ||
+											  descriptor->Type == PropertyType::Color3;
+						if (dragType && ImGui::IsMouseDown(ImGuiMouseButton_Left))
+							edit.GestureWidget = ImGui::GetActiveID();
 						edit.Wanted = true;
 					}
 
+					ImGui::PopID();
+					ImGui::PopID();
+					ImGui::PopID();
+					ImGui::PopID();
+					ImGui::PopID();
 					ImGui::PopID();
 				}
 
 				ImGui::EndTable();
 			}
+			const uint64_t context = PropertyWidgetEpoch;
+			if (CollectionTagContext != context) {
+				CollectionTagContext = context;
+				CollectionTagEditing = false;
+				CollectionTagDraft.clear();
+				CollectionTagOriginal = Name{};
+				CollectionTagFocus = false;
+			}
+			ImGui::PushID(static_cast<int>(context));
+			tagEdit = DrawCollectionTags(
+				store,
+				Selection,
+				CollectionTagDraft,
+				CollectionTagOriginal,
+				CollectionTagEditing,
+				CollectionTagFocus
+			);
+			ImGui::PopID();
+			if (Selection.size() == 1 && store.Get<engine::scene::ImageGraph>(Selection.front()) != nullptr)
+				DrawImageGraphInstanceInputs(store, Selection.front());
 		});
 		if (selectedShader) {
 			DrawShaderCapabilities(selectedShader->Instance, selectedShader->Source, selectedShader->Label);
@@ -1332,49 +1620,103 @@ namespace studio {
 		}
 
 		if (DrawAssetPicker(ASSET_PICKER, PickerKind, PickerChoice) && PickerProperty.IsValid()) {
-			// The picker spans frames, so what it confirms feeds the same
-			// `edit` a widget would have - one path applies a property write
-			// and it stays one path, including undo.
-			edit.Property = PickerProperty;
-			edit.Owner = PickerOwner;
-			edit.Type = PickerType;
-
-			// **`ChosenContentValue` and not four lines here**, because those
-			// four lines left `Type` at `Opaque` for a whole version and
-			// `game::WriteProperty` refused every one of them without a word.
-			// The function takes the type, so there is no longer a way to write
-			// this and forget it.
-			edit.Value = ChosenContentValue(PickerType, PickerChoice);
-			edit.Wanted = true;
+			// A modal can outlive a plugin selection change or a world replacement.
+			// Never apply its result to the new target.
+			if (PickerWorld == SelectionWorld && PickerStoreIdentity == selectionStoreIdentity &&
+				PickerSelection == Selection) {
+				edit.Property = PickerProperty;
+				edit.Owner = PickerOwner;
+				edit.Type = PickerType;
+				edit.Value = ChosenContentValue(PickerType, PickerChoice);
+				edit.Wanted = true;
+			}
 			PickerProperty = Name{};
 			PickerOwner = ClassId{};
+			PickerSelection.clear();
+		}
+		if (!ImGui::IsPopupOpen(ASSET_PICKER)) {
+			PickerProperty = Name{};
+			PickerOwner = ClassId{};
+			PickerSelection.clear();
 		}
 
 		ImGui::End();
 
 		if (tagEdit.Wanted) {
-			bool changed = false;
-			Universe->Enter(SelectionWorld, [&](Store &store) {
-				for (const Entity instance : Selection) {
-					const bool had = engine::scene::HasTag(store, instance, tagEdit.Tag);
-					if (had == tagEdit.Add) {
-						continue;
-					}
-					changed |= tagEdit.Add ? engine::scene::AddTag(store, instance, tagEdit.Tag)
-										   : engine::scene::RemoveTag(store, instance, tagEdit.Tag);
-				}
+			const WorldId world = SelectionWorld;
+			const std::vector<Entity> selected = Selection;
+			const auto *universe = Universe.get();
+			auto *commands = Commands.get();
+			bool applicable = false;
+			Universe->Enter(world, [&](Store &store) {
+				applicable = CanApplyCollectionTagEdit(store, selected, tagEdit);
 			});
-			if (changed && authoritative) {
-				MarkModified();
+			std::optional<std::string> recording;
+			if (applicable && authoritative && Commands != nullptr) {
+				recording = Commands->TryBeginRecording("Collection Tags");
+				if (!recording) applicable = false;
 			}
+			if (Universe.get() != universe || Commands.get() != commands) applicable = false;
+			if (applicable && recording && !commands->IsRecordingInProgress(*recording)) applicable = false;
+			bool changed = false;
+			if (applicable) {
+				Universe->Enter(world, [&](Store &store) {
+					changed = ApplyCollectionTagEdit(
+						store, world, selected, tagEdit, authoritative ? Commands.get() : nullptr
+					);
+				});
+			}
+			if (recording && Commands.get() == commands)
+				Commands->FinishRecording(*recording, FinishOperation::Commit);
+			if (changed && authoritative) MarkModified();
 		}
 
 		if (!edit.Wanted) {
 			return;
 		}
 
-		// Applied to every selected instance, in its own `Enter`. The projected
-		// grid exposes only properties every selected live instance carries.
+		// One edit may change several properties on several instances, but is one
+		// undo step. Publish only after the world entry has returned.
+		std::optional<CommandLog::Batch> batch;
+		CommandLog *const gestureLog = Commands.get();
+		bool continueGesture = edit.GestureWidget != 0 && PropertyGestureWidget == edit.GestureWidget &&
+							   PropertyGestureLog == gestureLog &&
+							   PropertyGestureStore == selectionStoreIdentity &&
+							   PropertyGestureContext == selectionContext;
+		if (continueGesture && PropertyGestureWaypoint != 0) {
+			// Unrecorded writes must split the gesture too, including non-primary
+			// instances and coupled properties from earlier movement frames.
+			Universe->Enter(SelectionWorld, [&](Store &store) {
+				for (const PropertyGestureValue &witness : PropertyGestureValues) {
+					const auto [world, instance] = gestureLog->ResolveBinding(witness.Subject);
+					if (world != SelectionWorld || !store.Alive(instance) ||
+						std::find(Selection.begin(), Selection.end(), instance) == Selection.end()) {
+						continueGesture = false;
+						return;
+					}
+					const auto &properties = Classes::Describe(store.ClassOf(instance)).Properties;
+					const auto descriptor =
+						std::find_if(properties.begin(), properties.end(), [&](const auto &property) {
+							return property.Name == witness.Property;
+						});
+					PropertyValue current;
+					if (descriptor == properties.end() ||
+						!ReadProperty(store, instance, *descriptor, current) ||
+						!engine::game::ValuesEqual(current, witness.After)) {
+						continueGesture = false;
+						return;
+					}
+				}
+			});
+		}
+		if (gestureLog != nullptr)
+			batch.emplace(
+				*gestureLog,
+				authoritative,
+				continueGesture ? PropertyGestureWaypoint : 0,
+				continueGesture ? PropertyGestureRevision : 0
+			);
+		const uint64_t gestureWaypoint = batch ? batch->Waypoint() : 0;
 		Universe->Enter(SelectionWorld, [&](Store &store) {
 			for (const Entity instance : Selection) {
 				if (!store.Alive(instance)) {
@@ -1406,6 +1748,7 @@ namespace studio {
 						engine::game::ValuesEqual(before, after)) {
 						return;
 					}
+					if (authoritative) MarkModified();
 					if (authoritative && Commands != nullptr) {
 						Commands->RecordProperty(
 							SelectionWorld,
@@ -1449,10 +1792,37 @@ namespace studio {
 				}
 			}
 		});
-
-		if (authoritative) {
-			MarkModified();
+		std::vector<PropertyGestureValue> witnesses;
+		if (gestureWaypoint != 0) {
+			if (continueGesture && gestureWaypoint == PropertyGestureWaypoint)
+				witnesses = PropertyGestureValues;
+			for (const Command &command : gestureLog->BatchSnapshot) {
+				if (command.Kind != CommandKind::Property || command.World != SelectionWorld) {
+					witnesses.clear();
+					break;
+				}
+				const auto found = std::find_if(witnesses.begin(), witnesses.end(), [&](const auto &witness) {
+					return witness.Subject == command.Subject && witness.Property == command.Property;
+				});
+				if (found == witnesses.end())
+					witnesses.push_back({command.Subject, command.Property, command.After});
+				else
+					found->After = command.After;
+			}
 		}
+		const uint64_t revisionBeforePublish = gestureLog != nullptr ? gestureLog->Revision : 0;
+		if (batch) batch->Finish();
+		const bool unchanged = Commands.get() == gestureLog &&
+							   (gestureLog == nullptr || gestureLog->Revision == revisionBeforePublish);
+		PropertyGestureWaypoint =
+			edit.GestureWidget != 0 && unchanged && !witnesses.empty() ? gestureWaypoint : 0;
+		PropertyGestureValues =
+			PropertyGestureWaypoint != 0 ? std::move(witnesses) : std::vector<PropertyGestureValue>{};
+		PropertyGestureRevision = unchanged && gestureLog != nullptr ? gestureLog->Revision : 0;
+		PropertyGestureWidget = edit.GestureWidget;
+		PropertyGestureStore = selectionStoreIdentity;
+		PropertyGestureContext = selectionContext;
+		PropertyGestureLog = gestureLog;
 	}
 
 	void Editor::DrawComponents() {
@@ -1464,8 +1834,21 @@ namespace studio {
 			ImGui::End();
 			return;
 		}
+		const uint32_t componentFrame = static_cast<uint32_t>(ImGui::GetFrameCount());
+		if (componentFrame - ComponentDraftFrame > 1) {
+			ComponentDraftWorld = {};
+			ComponentDraftEpoch++;
+			ComponentConfigDrafts.clear();
+		}
+		ComponentDraftFrame = componentFrame;
 
 		if (Selection.empty() || !SelectionWorld.IsValid()) {
+			if (ComponentDraftWorld.IsValid()) {
+				ComponentDraftWorld = {};
+				ComponentDraftEntity = 0;
+				ComponentDraftEpoch++;
+				ComponentConfigDrafts.clear();
+			}
 			ImGui::TextDisabled("nothing selected");
 			ImGui::End();
 			return;
@@ -1488,8 +1871,10 @@ namespace studio {
 			PropertyValue Value;
 		};
 		std::optional<PropertyEdit> propertyEdit;
-		CollectionTagEdit tagEdit;
 		const bool authoritative = AuthorityOf(SelectionWorld) == EditAuthority::Authoritative;
+		const engine::world::WorldSettings worldSettings = Universe->SettingsOf(SelectionWorld);
+		const RenderEffectChoices effectChoices =
+			RenderEffectNodes(RenderingProfiles.Find(worldSettings.RenderingProfile));
 		std::optional<PanelProjection> focusedProjection;
 		if (FocusedViewport < Overlays.size() && ViewportWorld(FocusedViewport) == SelectionWorld) {
 			// ProjectionFor may enter a replica world. Finish that work before the
@@ -1502,6 +1887,16 @@ namespace studio {
 			if (!store.Alive(instance)) {
 				ImGui::TextDisabled("the selection is gone");
 				return;
+			}
+			if (ComponentDraftWorld != SelectionWorld || ComponentDraftEntity != instance.Id ||
+				ComponentDraftSelectionRevision != SelectionChangeRevision ||
+				ComponentDraftStoreIdentity != store.Identity()) {
+				ComponentDraftWorld = SelectionWorld;
+				ComponentDraftEntity = instance.Id;
+				ComponentDraftSelectionRevision = SelectionChangeRevision;
+				ComponentDraftStoreIdentity = store.Identity();
+				ComponentDraftEpoch++;
+				ComponentConfigDrafts.clear();
 			}
 
 			const auto drawFieldRow = [&](ComponentId component,
@@ -1541,14 +1936,30 @@ namespace studio {
 				}
 
 				ImGui::TableSetColumnIndex(1);
+				ImGui::PushID(static_cast<int>(SelectionWorld.Index));
+				ImGui::PushID(static_cast<int>(instance.Id));
+				ImGui::PushID(static_cast<int>(instance.Id >> 32U));
+				ImGui::PushID(static_cast<int>(ComponentDraftEpoch));
 				ImGui::PushID(component.Index);
 				ImGui::PushID(field.Name.Id());
 				ImGui::SetNextItemWidth(-1.0f);
 				const std::string key =
 					std::string(componentType.Name.Text()) + "." + std::string(field.Spelling);
-				if (DrawSchemaValue(store, field, value, ComponentConfigDrafts[key])) {
+				const std::optional<RenderEffectStage> effectStage = RenderEffectStageOf(field.Name);
+				const bool changed =
+					effectStage ? DrawRenderEffectNode(
+									  value.Name,
+									  *effectStage == RenderEffectStage::Compute ? effectChoices.Compute
+																				 : effectChoices.PostProcess
+								  )
+								: DrawSchemaValue(store, field, value, ComponentConfigDrafts[key]);
+				if (changed) {
 					componentEdit = ComponentEdit{component, field.Name, value, true};
 				}
+				ImGui::PopID();
+				ImGui::PopID();
+				ImGui::PopID();
+				ImGui::PopID();
 				ImGui::PopID();
 				ImGui::PopID();
 			};
@@ -1592,19 +2003,9 @@ namespace studio {
 					ImGui::EndTable();
 				}
 			}
-			tagEdit = DrawCollectionTags(store, Selection, CollectionTagDraft);
 
-			// Structural properties must remain reachable after removing their backing tag.
 			const auto attached = store.ComponentsOf(instance);
-			std::vector<ComponentId> inspected(attached.begin(), attached.end());
-			for (const auto &property : store.PropertiesOf(instance)) {
-				if (!property.Reads) continue;
-				for (const auto component : property.Reads->Ids()) {
-					if (std::find(inspected.begin(), inspected.end(), component) == inspected.end())
-						inspected.push_back(component);
-				}
-			}
-			for (const ComponentId component : inspected) {
+			for (const ComponentId component : attached) {
 				const TypeDescriptor &descriptor = Components::Describe(component);
 				int score = 0;
 				if (!ComponentFilter.empty() && !FuzzyMatch(ComponentFilter, Label(descriptor.Name), score)) {
@@ -1670,7 +2071,10 @@ namespace studio {
 										  )
 										: std::array<float, 3>{};
 						for (const PropertyDescriptor &property : store.PropertiesOf(instance)) {
-							if (property.Reads == nullptr || !property.Reads->Contains(component)) continue;
+							if (property.Reads == nullptr || !property.Reads->Contains(component) ||
+								(component == Components::Of<engine::scene::ImageGraph>() &&
+								 property.Name == Name("Inputs")))
+								continue;
 							ImGui::TableNextRow();
 							ImGui::TableSetColumnIndex(0);
 							ImGui::AlignTextToFramePadding();
@@ -1690,6 +2094,10 @@ namespace studio {
 									value.Float = lodDistanceBands[2];
 								}
 							}
+							ImGui::PushID(static_cast<int>(SelectionWorld.Index));
+							ImGui::PushID(static_cast<int>(instance.Id));
+							ImGui::PushID(static_cast<int>(instance.Id >> 32U));
+							ImGui::PushID(static_cast<int>(ComponentDraftEpoch));
 							ImGui::PushID(property.Name.Id());
 							ImGui::SetNextItemWidth(-1.0f);
 							ImGui::BeginDisabled(!property.Writable);
@@ -1697,8 +2105,18 @@ namespace studio {
 							field.Type = property.Type;
 							field.Enum = property.EnumName;
 							const std::string key = "property:" + std::string(property.Spelling);
-							if (DrawSchemaValue(store, field, value, ComponentConfigDrafts[key]) &&
-								property.Writable) {
+							const std::optional<RenderEffectStage> effectStage =
+								RenderEffectStageOf(property.Name);
+							const bool changed =
+								effectStage
+									? DrawRenderEffectNode(
+										  value.Name,
+										  *effectStage == RenderEffectStage::Compute
+											  ? effectChoices.Compute
+											  : effectChoices.PostProcess
+									  )
+									: DrawSchemaValue(store, field, value, ComponentConfigDrafts[key]);
+							if (changed && property.Writable) {
 								propertyEdit = PropertyEdit{
 									property.Name,
 									DeclaringPropertyClass(store.ClassOf(instance), property.Name),
@@ -1712,6 +2130,10 @@ namespace studio {
 								);
 							}
 							ImGui::EndDisabled();
+							ImGui::PopID();
+							ImGui::PopID();
+							ImGui::PopID();
+							ImGui::PopID();
 							ImGui::PopID();
 						}
 						const bool automaticLod = component == Components::Of<engine::scene::LODAuto>();
@@ -1745,6 +2167,8 @@ namespace studio {
 
 		bool modified = false;
 		if (propertyEdit) {
+			std::optional<CommandLog::Batch> batch;
+			if (Commands != nullptr) batch.emplace(*Commands, authoritative);
 			Universe->Enter(SelectionWorld, [&](Store &store) {
 				for (const Entity instance : Selection) {
 					if (!store.Alive(instance) || !SelectionPropertyApplies(
@@ -1766,6 +2190,7 @@ namespace studio {
 							engine::game::ValuesEqual(before, after)) {
 							return;
 						}
+						if (authoritative) MarkModified();
 						if (authoritative && Commands) {
 							Commands->RecordProperty(
 								SelectionWorld,
@@ -1807,6 +2232,7 @@ namespace studio {
 					}
 				}
 			});
+			if (batch) batch->Finish();
 		}
 		if (componentEdit.Wanted) {
 			Universe->Enter(SelectionWorld, [&](Store &store) {
@@ -1826,18 +2252,6 @@ namespace studio {
 					void *component = store.GetComponentMutable(instance, componentEdit.Component);
 					modified |=
 						component != nullptr && WriteSchemaValue(component, *field, componentEdit.Value);
-				}
-			});
-		}
-		if (tagEdit.Wanted) {
-			Universe->Enter(SelectionWorld, [&](Store &store) {
-				for (const Entity instance : Selection) {
-					const bool had = engine::scene::HasTag(store, instance, tagEdit.Tag);
-					if (had == tagEdit.Add) {
-						continue;
-					}
-					modified |= tagEdit.Add ? engine::scene::AddTag(store, instance, tagEdit.Tag)
-											: engine::scene::RemoveTag(store, instance, tagEdit.Tag);
 				}
 			});
 		}

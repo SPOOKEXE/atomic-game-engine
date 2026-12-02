@@ -31,9 +31,14 @@
 #include <engine/core/types/Vector2.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/gui/DrawList.hpp>
+#include <engine/gui/Event.hpp>
+#include <engine/gui/NodeCanvas.hpp>
 
+#include <array>
 #include <cstdint>
+#include <memory>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace engine::ecs {
@@ -41,6 +46,14 @@ namespace engine::ecs {
 }
 
 namespace engine::gui {
+
+	struct SpatialCanvas;
+	namespace detail {
+		struct PointerFrameFacts;
+		struct CaptureContinuity;
+		struct CaptureStateStorage;
+		class NodeCanvasGesture;
+	}
 
 	// Where the pointer is and whether it is down.
 	//
@@ -95,6 +108,93 @@ namespace engine::gui {
 		float Wheel = 0.0f;
 	};
 
+	struct PointerDecision;
+	struct InputContinuity;
+
+	// Owned Router and modal-restoration state for delayed input continuity.
+	class RouterCaptureWitness {
+	  public:
+		RouterCaptureWitness();
+		~RouterCaptureWitness();
+		// Transfers captured continuity state.
+		RouterCaptureWitness(RouterCaptureWitness &&) noexcept;
+		// Replaces this witness with transferred state.
+		RouterCaptureWitness &operator=(RouterCaptureWitness &&) noexcept;
+		RouterCaptureWitness(const RouterCaptureWitness &) = delete;
+		RouterCaptureWitness &operator=(const RouterCaptureWitness &) = delete;
+		// False means capture exceeded its budget or could not allocate.
+		bool Valid() const;
+		// Includes conservative per-allocation overhead.
+		size_t RetainedBytes() const;
+
+	  private:
+		friend class Router;
+		std::unique_ptr<detail::CaptureContinuity> State;
+	};
+
+	// Outcome of sampling pointer ownership from a retained GUI frame.
+	enum class PointerFrameStatus : uint8_t {
+		// Sampling failed; pending input must be cancelled.
+		Invalid,
+		// This frame does not consume the pointer.
+		Pass,
+		// A GUI target owns the pointer.
+		Consume
+	};
+
+	// Immutable, bounded GUI facts from a displayed frame.
+	class PointerFrame {
+	  public:
+		// Creates an invalid frame until capture succeeds.
+		PointerFrame();
+		// Releases captured facts.
+		~PointerFrame();
+		// Transfers ownership of the captured facts.
+		PointerFrame(PointerFrame &&) noexcept;
+		// Replaces this frame with transferred facts.
+		PointerFrame &operator=(PointerFrame &&) noexcept;
+		PointerFrame(const PointerFrame &) = delete;
+		PointerFrame &operator=(const PointerFrame &) = delete;
+		// Invalid frames cancel pending input.
+		bool Valid() const;
+		// Conservative retained capacity estimate for a host-wide snapshot budget.
+		size_t RetainedBytes() const;
+		// Initial continuity captured with the frame; null means unavailable.
+		const InputContinuity *InitialInputContinuity() const;
+		// Initial Router continuity captured with the frame; null means unavailable.
+		const RouterCaptureWitness *InitialRouterContinuity() const;
+		// Store incarnation captured with these facts.
+		uint64_t StoreIdentity() const;
+		// Logical canvas extent at capture.
+		core::Vector2 CanvasSize() const;
+		// Whether screen-side commands or input candidates require an interface layer.
+		bool ExpectsScreenLayer() const;
+		// Whether any captured spatial collector is visible, even without commands.
+		bool ExpectsSpatialLayer() const;
+		// Whether the exact submitted list contains commands for each layer.
+		bool HasScreenCommands() const;
+		// Whether the exact submitted list contains spatial commands.
+		bool HasSpatialCommands() const;
+		// False if a command's layer disagreed with its captured collector.
+		bool LayerClassificationValid() const;
+		// Number of captured spatial collectors.
+		size_t SpatialCanvasCount() const;
+		// Copies captured spatial collector geometry at index.
+		bool SpatialCanvasAt(size_t index, ecs::Entity &collector, SpatialCanvas &canvas) const;
+		// Invalid samples must cancel pending input.
+		PointerFrameStatus PointerStatus(const Pointer &pointer) const;
+		// Topmost drawn source, including objects that do not accept game input.
+		ecs::Entity VisibleAt(const Pointer &pointer) const;
+		// One-based paint order of the selected visible source, or zero for no hit.
+		size_t VisiblePaintOrder(const Pointer &pointer) const;
+		// Last hit paint index plus one, or zero if no command contains the point.
+		size_t PaintOrder(const Pointer &pointer) const;
+
+	  private:
+		friend class Router;
+		std::unique_ptr<detail::PointerFrameFacts> State;
+	};
+
 	// Device-independent UI actions. Client adapters translate keyboard and
 	// controller edges into this value before routing.
 	enum class SemanticAction : uint8_t {
@@ -109,125 +209,6 @@ namespace engine::gui {
 		Cancel,
 	};
 
-	// What happened, in Roblox's vocabulary.
-	//
-	// @since v0.8
-	enum class EventKind : uint8_t {
-		// The pointer entered an element's rectangle.
-		MouseEnter,
-
-		// It left.
-		MouseLeave,
-
-		// It moved while over an element.
-		MouseMoved,
-
-		// The button went down over an element.
-		InputBegan,
-
-		// The button came up. Fired on the element the press *began* on, which
-		// is what makes a drag off a button and back a single interaction.
-		InputEnded,
-
-		// Secondary button equivalents of `InputBegan` and `InputEnded`.
-		//
-		// Kept separate because a 3D adornment can capture both buttons at once,
-		// and a receiver must know which gesture ended without asking a device
-		// whose state may already have advanced to the next frame.
-		MouseButton2Began,
-		MouseButton2Ended,
-
-		// Motion while a captured adornment button remains down. Unlike
-		// `MouseMoved`, each kind names the button that owns the capture.
-		MouseButton1Changed,
-		MouseButton2Changed,
-
-		// The button went down and came up on the same element.
-		//
-		// **A separate event rather than a flag on `InputEnded`**, because it
-		// is the one every script actually connects to and because the two
-		// genuinely differ: releasing off the button ends the input and
-		// activates nothing.
-		Activated,
-
-		// A press landed on a `TextBox` and the keyboard went to it.
-		//
-		// **The pair below is the only thing in this enum that is not about the
-		// pointer**, and it is here because the pointer is what decides it: a
-		// press is the one gesture that says "type into this one and not that
-		// one". `gui::Focus` is where the fact comes to rest.
-		//
-		// @since v0.15
-		Focused,
-
-		// A press landed elsewhere and the keyboard left the box it was in.
-		//
-		// **Not emitted for a focused box that was destroyed.** The event names
-		// an element and a dead element has nothing to fire at, which is
-		// `Router::Forget`'s argument: firing at something that is no longer
-		// there is worse than firing nothing. `FocusedTextBox` answers null the
-		// frame after either way, so nothing reads as still focused.
-		//
-		// @since v0.15
-		FocusReleased,
-
-		// A press landed on an element a `UIDragDetector` is attached to.
-		//
-		// **The three below name the *detector* and not the element**, which is
-		// Roblox's arrangement and the one that lets two detectors on one panel
-		// mean two different gestures. `GuiEvent::Position` is where the pointer
-		// is and `GuiEvent::Local` is how far it has moved since the press,
-		// which is the number a `Scriptable` drag is for.
-		//
-		// @since v0.18
-		DragBegan,
-
-		// The pointer moved while a drag was held.
-		DragContinue,
-
-		// The pointer was released and the drag ended.
-		DragEnded,
-	};
-
-	// One thing that happened to one element.
-	//
-	// @since v0.8
-	struct GuiEvent {
-		// What happened.
-		EventKind Kind = EventKind::MouseMoved;
-
-		// The element it happened to.
-		ecs::Entity Instance;
-
-		// Where the pointer was, in canvas pixels.
-		core::Vector2 Position;
-
-		// Where it was relative to the element's top-left corner. What a drag
-		// handle wants, and it is here because the router already knows the
-		// rectangle and the caller would have to look it up again.
-		core::Vector2 Local;
-
-		// Whether Return is what ended it. Only read on `FocusReleased`.
-		//
-		// **The one field here the router never sets**, and that is what it is
-		// for: a press releasing a box is `Router::Update`'s to report and a
-		// Return releasing one is `gui::Type`'s, and both owe a script the same
-		// `FocusLost` with Roblox's `enterPressed` telling them apart. A caller
-		// that submits a box builds the event itself - `TypeResult::Released`
-		// says when - because no press happened and no element was picked.
-		//
-		// @since v0.15
-		bool Entered = false;
-
-		// The virtual source identity carried by the command that was hit. Empty
-		// identity means this event came from an ordinary authored instance.
-		//@{
-		ecs::Entity Collection;
-		std::string Key;
-		uint32_t Index = UINT32_MAX;
-		//@}
-	};
-
 	// Applies one wheel gesture directly to one scrolling frame.
 	//
 	// `Router::Wheel` chooses the frontmost eligible frame, while a scripted
@@ -236,6 +217,18 @@ namespace engine::gui {
 	//
 	// @return `true` when the frame accepted a scroll gesture.
 	bool Scroll(ecs::Store &store, ecs::Entity frame, float notches);
+
+	// Tests a drawn command's rotated bounds and clip at a presentation point.
+	// The collector transform is applied, including node-link hit padding. This
+	// does not decide whether the command's collector or source accepts input.
+	// @param store   The world containing the command source.
+	// @param list    The draw list containing collector transforms.
+	// @param command The command to test.
+	// @param point   The pointer in presentation coordinates for its collector.
+	// @return Whether the command contains the point.
+	bool ContainsDrawCommand(
+		const ecs::Store &store, const DrawList &list, const DrawCommand &command, const core::Vector2 &point
+	);
 
 	// The element under a point, or null.
 	//
@@ -334,6 +327,83 @@ namespace engine::gui {
 	// @since v0.8
 	class Router {
 	  public:
+		// Keep Router and Store alive and prevent reentrant mutation during capture.
+		// The nonzero host token must change whenever the owning Router is replaced.
+		RouterCaptureWitness
+		CaptureRouterContinuity(const ecs::Store &store, size_t byteBudget, uint64_t routerIncarnation) const;
+		// Recomputes collectors and compares without allocating or mutating either object.
+		bool MatchesRouterContinuity(
+			const ecs::Store &store, const RouterCaptureWitness &witness, uint64_t routerIncarnation
+		) const;
+		// Copies the displayed GUI and prospective modal state.
+		PointerFrame CapturePointerFrame(ecs::Store &store, const DrawList &list) const;
+		// Includes initial Store and Router witnesses for delayed host input.
+		PointerFrame CapturePointerFrameWithContinuity(
+			ecs::Store &store, const DrawList &list, uint64_t routerIncarnation
+		) const;
+		// Revalidates a displayed hit against the live GUI before delivery.
+		bool MatchesPointerFrame(
+			ecs::Store &store, const DrawList &list, const PointerFrame &frame, const Pointer &pointer
+		) const;
+		// Validates a delayed untargeted semantic action without mutating Store or Router.
+		// The host must also validate Store continuity and prevent reentrant mutation.
+		bool MatchesSemanticFrame(
+			ecs::Store &store,
+			const DrawList &list,
+			const PointerFrame &frame,
+			const RouterCaptureWitness &continuity,
+			uint64_t routerIncarnation,
+			SemanticAction action
+		) const;
+		// Validates a delayed accessibility action and its captured collector.
+		// The host must also validate Store continuity and prevent reentrant mutation.
+		bool MatchesTargetedSemanticFrame(
+			ecs::Store &store,
+			const DrawList &list,
+			const PointerFrame &frame,
+			const RouterCaptureWitness &continuity,
+			uint64_t routerIncarnation,
+			ecs::Entity target,
+			ecs::Entity expectedCollector,
+			SemanticAction action
+		) const;
+		// Validates the displayed focused entry before delayed typing.
+		// The host must first validate Store and Router continuity without reentrant mutation.
+		bool
+		MatchesTypingFrame(const ecs::Store &store, const DrawList &list, const PointerFrame &frame) const;
+		// Validates a held canvas motion against the displayed frame and refreshed Router state.
+		// The host must also validate Store continuity and prevent reentrant mutation.
+		bool MatchesCapturedCanvasFrame(
+			ecs::Store &store,
+			const DrawList &list,
+			const PointerFrame &frame,
+			const Pointer &pointer,
+			const RouterCaptureWitness &continuity,
+			uint64_t routerIncarnation
+		) const;
+		// Validates a detector continuation with refreshed Store and Router continuity.
+		bool MatchesCapturedDetectorFrame(
+			ecs::Store &store,
+			const DrawList &list,
+			const PointerFrame &frame,
+			const Pointer &pointer,
+			const RouterCaptureWitness &continuity,
+			uint64_t routerIncarnation
+		) const;
+		// Validates uncaptured hover without starting an interaction.
+		// The host must first validate Store and Router continuity without reentrant mutation.
+		bool MatchesIdlePointerFrame(
+			ecs::Store &store,
+			const DrawList &list,
+			const PointerFrame &frame,
+			const Pointer &pointer,
+			const RouterCaptureWitness &continuity,
+			uint64_t routerIncarnation
+		) const;
+		// Revalidates an authoring selection against the current draw list.
+		bool MatchesVisibleFrame(
+			ecs::Store &store, const DrawList &list, const PointerFrame &frame, const Pointer &pointer
+		) const;
 		// Works out what changed since the last call.
 		//
 		// **Mutable, because a press moves the keyboard focus** and that fact is
@@ -403,6 +473,7 @@ namespace engine::gui {
 			// `ScrollMotion` it had, so the rubber band still comes back - this
 			// object is dropping a gesture, not undoing what the gesture did.
 			Canvas = ecs::NULL_ENTITY;
+			Graph.reset();
 		}
 
 		// The `ScrollingFrame` whose bar is being dragged, or null.
@@ -436,11 +507,39 @@ namespace engine::gui {
 			return Detector;
 		}
 
+		// The NodeCanvas a drag is moving a node of, panning or pulling a wire
+		// across, or null. A press that has not yet travelled is still a click
+		// and does not count.
+		//
+		// @since v0.26
+		ecs::Entity GraphHeld() const;
+
+		// The wire being pulled across a NodeCanvas, for `CompileRequest::Wire`.
+		//
+		// @since v0.26
+		NodeCanvasWire NodeWire() const;
+
+		// Whether this pointer has a target or capture in its permitted collectors.
+		// This read-only query uses the current draw list and does not dispatch events.
+		// @param store   The world containing the controls.
+		// @param list    The current paint-ordered commands.
+		// @param pointer The projected pointer, operation, and collector restriction.
+		// @return Whether this collector should receive the pointer.
+		bool WantsPointer(const ecs::Store &store, const DrawList &list, const Pointer &pointer) const;
+
+		// The collector owning the current pointer capture, or null when none is held.
+		// Modal changes are applied by the next Update.
+		ecs::Entity CapturedCollector(const ecs::Store &store) const;
+
 	  private:
+		void CollectCaptureState(const ecs::Store &store, detail::CaptureStateStorage &storage) const;
+		PointerDecision DecidePointer(ecs::Store &store, const DrawList &list, const Pointer &pointer) const;
+		bool
+		MatchesPointerScene(ecs::Store &store, const DrawList &list, const PointerDecision &decision) const;
 		// Starts a drag if the press landed on something with a detector.
 		//
 		// @return Whether one began.
-		bool BeginDrag(ecs::Store &store, const DrawList &list, const core::Vector2 &point);
+		bool BeginDrag(ecs::Store &store, const DrawList &list, const Pointer &pointer);
 
 		// Moves the dragged element to follow the pointer.
 		void ContinueDrag(ecs::Store &store, const core::Vector2 &point);
@@ -448,7 +547,7 @@ namespace engine::gui {
 		// Applies a wheel turn to whatever under the pointer can take it.
 		//
 		// @return The frame that scrolled, or null.
-		ecs::Entity Wheel(ecs::Store &store, const core::Vector2 &point, float notches);
+		ecs::Entity Wheel(ecs::Store &store, const DrawList &list, const Pointer &pointer);
 
 		// Moves a held bar's canvas to follow the pointer.
 		void DragBar(ecs::Store &store, const core::Vector2 &point);
@@ -462,10 +561,10 @@ namespace engine::gui {
 		//
 		// @param store   The world.
 		// @param list    What was drawn, for the frame's clip rectangle.
-		// @param point   Where the pointer went down.
+		// @param pointer The press and its collector restriction.
 		// @return `true` when a frame took the press.
 		// @since v0.17
-		bool BeginCanvasDrag(ecs::Store &store, const DrawList &list, const core::Vector2 &point);
+		bool BeginCanvasDrag(ecs::Store &store, const DrawList &list, const Pointer &pointer);
 
 		// Moves the held canvas to follow the pointer.
 		//
@@ -501,6 +600,12 @@ namespace engine::gui {
 		};
 
 		static constexpr size_t MAX_MODAL_CONTEXTS = 64;
+		struct ModalPreview {
+			std::array<ModalContext, MAX_MODAL_CONTEXTS> Contexts{};
+			size_t Count = 0;
+			bool Overflow = false;
+		};
+		ModalPreview PreviewModals(const ecs::Store &store, const DrawList &list) const;
 
 		std::vector<GuiEvent> Events;
 		std::vector<ModalContext> ModalContexts;
@@ -551,6 +656,17 @@ namespace engine::gui {
 		//
 		// @since v0.17
 		ecs::Entity Canvas;
+
+		// --- the node canvas gesture -------------------------------------------
+		//
+		// A press on a NodeCanvas, from press to release. It holds a transient
+		// ang mirror of the canvas and the angview interaction over it; what it
+		// produces - element positions, the canvas pan, links - is the world's.
+		// Shared rather than unique only so the router keeps its implicit copies
+		// with an incomplete type; nothing copies a router mid-gesture.
+		//
+		// @since v0.26
+		std::shared_ptr<detail::NodeCanvasGesture> Graph;
 
 		core::Vector2 Last;
 		bool WasDown = false;

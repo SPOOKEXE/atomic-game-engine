@@ -9,33 +9,119 @@
 // The panel is not tested and does not need to be: it draws a list and a button,
 // and what the button does is `LoadPlugins`, which is.
 
+#include "../src/DataFactoryHost.hpp"
+
+#include <engine/assets/ContentHash.hpp>
+#include <engine/control/Surface.hpp>
+#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Schema.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/game/Game.hpp>
+#include <engine/gui/Components.hpp>
 #include <engine/gui/Registration.hpp>
+#include <engine/gui/Services.hpp>
+#include <engine/parallel/Jobs.hpp>
+#include <engine/physics/Clock.hpp>
+#include <engine/render/presentation/Animation.hpp>
+#include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/Part.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/characters/Skinning.hpp>
+#include <engine/script/Clock.hpp>
 #include <engine/script/Host.hpp>
+#include <engine/script/Instances.hpp>
+#include <engine/script/SourceCache.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/world/DataFactory.hpp>
+#include <engine/world/Universe.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <array>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <imgui.h>
 #include <limits>
 #include <memory>
+#include <nlohmann/json.hpp>
 #include <set>
+#include <span>
+#include <stdexcept>
 #include <string>
+#include <studio/Commands.hpp>
 #include <studio/Config.hpp>
 #include <studio/Editor.hpp>
+#include <studio/PlayLink.hpp>
 #include <studio/Plugins.hpp>
 #include <vector>
 
 TEST_SUITE_ID("studio.plugins")
 TEST_DEPENDS("engine.scripthost.scripting")
 
+namespace studio {
+	struct FactoryPluginProbe {
+		static void Step(Editor &editor, float frameSeconds) {
+			editor.Simulate(frameSeconds);
+		}
+		static void
+		PresentPreview(Editor &editor, engine::world::WorldId world, const std::function<void()> &present) {
+			editor.PresentWithAnimationPreview(std::span(&world, 1), present);
+		}
+		static bool Start(Editor &editor) {
+			return editor.StartDataFactoryHost();
+		}
+		static void Prepare(Editor &editor, engine::world::WorldId world) {
+			editor.PrepareWorldIn(world);
+		}
+		static engine::world::DataFactorySession &Session(Editor &editor) {
+			return *editor.FactoryHost->Session();
+		}
+		static void InstallTools(Editor &editor, engine::control::Surface &surface) {
+			editor.FactoryHost->InstallTools({surface, false});
+		}
+		static void Open(Editor &editor, engine::world::WorldId world, Entity script) {
+			editor.OpenScriptTab(world, script);
+		}
+		static void Close(Editor &editor, size_t index) {
+			editor.CloseScriptTab(index);
+		}
+		static const std::vector<OpenScript> &Tabs(const Editor &editor) {
+			return editor.Scripts;
+		}
+		static void SetDraft(Editor &editor, size_t index, std::string text) {
+			editor.Scripts.at(index).Text = std::move(text);
+			editor.Scripts.at(index).Modified = true;
+		}
+		static void PrepareHistory(Editor &editor) {
+			editor.Commands = std::make_unique<CommandLog>(*editor.Universe);
+		}
+		static void RecordCreate(Editor &editor, engine::world::WorldId world, Entity instance) {
+			editor.Universe->Enter(world, [&](engine::ecs::Store &store) {
+				editor.Commands->RecordCreate(store, world, instance, "Create instance");
+			});
+		}
+		static bool CanUndo(const Editor &editor) {
+			return editor.Commands->CanUndo();
+		}
+		static void Undo(Editor &editor) {
+			editor.UndoEdit();
+		}
+		static bool CanRedo(const Editor &editor) {
+			return editor.Commands->CanRedo();
+		}
+		static void Redo(Editor &editor) {
+			editor.RedoEdit();
+		}
+	};
+}
+
 using engine::core::Name;
 using engine::ecs::Entity;
+using engine::ecs::NULL_ENTITY;
 using engine::ecs::Store;
 using studio::BeatCppPlugins;
 using studio::BeatPlugins;
@@ -86,9 +172,11 @@ namespace {
 					));
 			std::filesystem::remove_all(Root);
 			std::filesystem::create_directories(Root);
+			studio::SetConfigRoot(Root / "config");
 		}
 
 		~Folder() {
+			studio::SetConfigRoot({});
 			std::filesystem::remove_all(Root);
 		}
 
@@ -192,6 +280,20 @@ TEST_CASE("a manifest needs a name and defaults the rest", "[studio][plugins]") 
 
 	CHECK_FALSE(ParsePluginManifest(R"({"name": ""})", manifest, error));
 	CHECK_FALSE(ParsePluginManifest("{ this is not json", manifest, error));
+}
+
+TEST_CASE("a manifest may raise its plugin's memory limit up to the ceiling", "[studio][plugins]") {
+	PluginManifest manifest;
+	std::string error;
+
+	REQUIRE(ParsePluginManifest(R"({"name": "Small"})", manifest, error));
+	CHECK(manifest.MemoryMegabytes == studio::PLUGIN_MEMORY_DEFAULT_MEGABYTES);
+	REQUIRE(ParsePluginManifest(R"({"name": "Big", "memoryMegabytes": 256})", manifest, error));
+	CHECK(manifest.MemoryMegabytes == 256u);
+
+	CHECK_FALSE(ParsePluginManifest(R"({"name": "Huge", "memoryMegabytes": 4096})", manifest, error));
+	CHECK_FALSE(ParsePluginManifest(R"({"name": "None", "memoryMegabytes": 0})", manifest, error));
+	CHECK_FALSE(ParsePluginManifest(R"({"name": "Half", "memoryMegabytes": 1.5})", manifest, error));
 }
 
 TEST_CASE("a main that escapes its own folder is refused", "[studio][plugins]") {
@@ -407,6 +509,774 @@ TEST_CASE("C++ plugin definitions register and unregister dynamically", "[studio
 	}));
 }
 
+TEST_CASE("starting a factory run preserves another world's history", "[studio][plugins][factory]") {
+	engine::scene::EnsureClassTree();
+	Folder folder;
+	studio::Editor editor;
+	editor.Universe = std::make_unique<engine::world::Universe>();
+	REQUIRE(studio::FactoryPluginProbe::Start(editor));
+	auto &factory = studio::FactoryPluginProbe::Session(editor);
+	const auto created = factory.CreateWorld(
+		{.InstanceId = "factory-run-history", .Seed = 42, .TickRate = 60.0, .OperationId = "create"}
+	);
+	REQUIRE(created.Status == engine::world::DataFactoryStatus::Ok);
+	const auto running = editor.Universe->Find(Name("factory-run-history"));
+	const auto other = editor.Universe->Create({.Name = Name("other-history")});
+	REQUIRE(running.IsValid());
+	REQUIRE(other.IsValid());
+	studio::FactoryPluginProbe::PrepareHistory(editor);
+	Entity target = NULL_ENTITY;
+	Entity unrelated = NULL_ENTITY;
+	editor.Universe->Enter(running, [&](Store &store) {
+		target = store.CreateInstance(engine::scene::PartClass(), "Target");
+	});
+	editor.Universe->Enter(other, [&](Store &store) {
+		engine::scene::InstallServices(store);
+		unrelated = store.CreateInstance(engine::scene::PartClass(), "Unrelated");
+	});
+	REQUIRE(target != NULL_ENTITY);
+	REQUIRE(unrelated != NULL_ENTITY);
+	studio::FactoryPluginProbe::RecordCreate(editor, running, target);
+	studio::FactoryPluginProbe::RecordCreate(editor, other, unrelated);
+	REQUIRE(studio::FactoryPluginProbe::CanUndo(editor));
+	SECTION("undo") {
+		REQUIRE(editor.BeginRun(running, studio::RunMode::Server));
+		REQUIRE(studio::FactoryPluginProbe::CanUndo(editor));
+		studio::FactoryPluginProbe::Undo(editor);
+		editor.Universe->Enter(other, [&](const Store &store) { CHECK_FALSE(store.Alive(unrelated)); });
+		CHECK(editor.IsRunning(running));
+	}
+	SECTION("redo") {
+		studio::FactoryPluginProbe::Undo(editor);
+		REQUIRE(studio::FactoryPluginProbe::CanRedo(editor));
+		REQUIRE(editor.BeginRun(running, studio::RunMode::Server));
+		REQUIRE(studio::FactoryPluginProbe::CanRedo(editor));
+		studio::FactoryPluginProbe::Redo(editor);
+		editor.Universe->Enter(other, [&](const Store &store) {
+			CHECK(store.FindFirstRoot("Unrelated") != NULL_ENTITY);
+		});
+		CHECK(editor.IsRunning(running));
+	}
+	SECTION("undo after stopping") {
+		REQUIRE(editor.BeginRun(running, studio::RunMode::Server));
+		editor.EndRun(running);
+		CHECK_FALSE(editor.IsRunning(running));
+		REQUIRE(studio::FactoryPluginProbe::CanUndo(editor));
+		studio::FactoryPluginProbe::Undo(editor);
+		editor.Universe->Enter(other, [&](const Store &store) { CHECK_FALSE(store.Alive(unrelated)); });
+	}
+	SECTION("a callback cannot start the run") {
+		bool started = true;
+		editor.Universe->Enter(running, [&](Store &) {
+			started = editor.BeginRun(running, studio::RunMode::Server);
+		});
+		CHECK_FALSE(started);
+		CHECK_FALSE(editor.IsRunning(running));
+		CHECK(studio::FactoryPluginProbe::CanUndo(editor));
+	}
+}
+
+TEST_CASE("factory replacement rebinds plugins to the new store", "[studio][plugins][factory]") {
+	engine::scene::EnsureClassTree();
+	Folder folder;
+	std::vector<uint64_t> opened;
+	size_t closed = 0;
+	engine::world::DataFactorySession *heartbeatFactory = nullptr;
+	engine::world::DataFactoryWorldRequest heartbeatRequest;
+	engine::world::DataFactoryStatus heartbeatStatus = engine::world::DataFactoryStatus::Ok;
+	bool invokeFactory = false;
+	bool retireInHeartbeat = false;
+	studio::CppPluginDefinition definition;
+	definition.Manifest.Name = "Factory lifecycle";
+	definition.Manifest.Id = "test.factory-lifecycle";
+	definition.Open = [&](studio::CppPluginContext &context, std::string &) {
+		opened.push_back(context.WorldStore->Identity());
+		return true;
+	};
+	definition.Close = [&](studio::CppPluginContext &) { ++closed; };
+	definition.Heartbeat = [&](studio::CppPluginContext &, float, std::string &) {
+		if (invokeFactory) {
+			invokeFactory = false;
+			heartbeatStatus = retireInHeartbeat ? heartbeatFactory->RetireWorld(heartbeatRequest).Status
+												: heartbeatFactory->ResetWorld(heartbeatRequest).Status;
+		}
+		return true;
+	};
+	std::string error;
+	auto registration = studio::RegisterCppPlugin(definition, error);
+	INFO(error);
+	REQUIRE(registration.IsOpen());
+	studio::Editor editor;
+	editor.Universe = std::make_unique<engine::world::Universe>();
+	REQUIRE(studio::FactoryPluginProbe::Start(editor));
+	auto &factory = studio::FactoryPluginProbe::Session(editor);
+	engine::world::DataFactoryWorldRequest create{
+		.InstanceId = "factory-plugin", .Seed = 42, .TickRate = 60.0, .OperationId = "create"
+	};
+	const auto created = factory.CreateWorld(create);
+	REQUIRE(created.Status == engine::world::DataFactoryStatus::Ok);
+	REQUIRE(opened.size() == 1);
+	const auto original = opened.front();
+	auto reset = create;
+	reset.OperationId = "reset";
+	reset.ExpectedWorldEpoch = created.WorldEpoch;
+	reset.ExpectedWorldVersion = created.WorldVersion;
+	reset.ExpectedTick = created.Clock.Tick;
+	SECTION("rejected replacement leaves plugin attached") {
+		++reset.ExpectedWorldVersion;
+		CHECK(factory.ResetWorld(reset).Status != engine::world::DataFactoryStatus::Ok);
+		CHECK(opened.size() == 1);
+		CHECK(closed == 0);
+	}
+	SECTION("committed replacement restarts plugin") {
+		REQUIRE(editor.RunCommand("local value = 1"));
+		REQUIRE(editor.CommandHost.Vm != nullptr);
+		REQUIRE(factory.ResetWorld(reset).Status == engine::world::DataFactoryStatus::Ok);
+		REQUIRE(closed == 1);
+		REQUIRE(opened.size() == 2);
+		CHECK(opened.back() != original);
+		CHECK(editor.CommandHost.Vm == nullptr);
+		CHECK(editor.RunCommand("local value = 2"));
+		CHECK(editor.CommandHost.Vm != nullptr);
+	}
+	SECTION("nested replacement is held until the beat has returned") {
+		heartbeatFactory = &factory;
+		heartbeatRequest = reset;
+		invokeFactory = true;
+		editor.PumpPlugins(0.0f);
+		CHECK_FALSE(invokeFactory);
+		// Asked from inside the plugin's beat, so it waited rather than ran.
+		CHECK(heartbeatStatus == engine::world::DataFactoryStatus::Pending);
+		// It ran once the beat returned, and asking again collects the outcome.
+		CHECK(opened.size() == 2);
+		CHECK(closed == 1);
+		CHECK(factory.ResetWorld(reset).Status == engine::world::DataFactoryStatus::Ok);
+		CHECK(opened.size() == 2);
+		CHECK(closed == 1);
+	}
+	SECTION("retirement closes the plugin before its store is destroyed") {
+		REQUIRE(factory.RetireWorld(reset).Status == engine::world::DataFactoryStatus::Ok);
+		CHECK(closed == 1);
+		CHECK(opened.size() == 1);
+	}
+	SECTION("nested retirement waits for the beat before closing the plugin") {
+		heartbeatFactory = &factory;
+		heartbeatRequest = reset;
+		retireInHeartbeat = true;
+		invokeFactory = true;
+		editor.PumpPlugins(0.0f);
+		CHECK_FALSE(invokeFactory);
+		CHECK(heartbeatStatus == engine::world::DataFactoryStatus::Pending);
+		CHECK(closed == 1);
+		CHECK(factory.RetireWorld(reset).Status == engine::world::DataFactoryStatus::Ok);
+		CHECK(closed == 1);
+	}
+	SECTION("factory pause and Play pause each keep the world stopped") {
+		engine::parallel::Jobs::Start(1);
+		const auto world = editor.Universe->Find(Name(create.InstanceId));
+		REQUIRE(editor.BeginRun(world, studio::RunMode::Server));
+		studio::FactoryPluginProbe::Step(editor, 1.0f / 60.0f);
+		CHECK(factory.Inspect(create.InstanceId).Clock.Tick == created.Clock.Tick);
+		REQUIRE(
+			factory.Resume(create.InstanceId, created.Clock.Tick).Status ==
+			engine::world::DataFactoryStatus::Ok
+		);
+		studio::FactoryPluginProbe::Step(editor, 1.0f / 60.0f);
+		const auto tick = factory.Inspect(create.InstanceId).Clock.Tick;
+		REQUIRE(tick > created.Clock.Tick);
+		REQUIRE(
+			factory.Pause(create.InstanceId, engine::world::DataFactoryPauseScope::AllSystems, tick).Status ==
+			engine::world::DataFactoryStatus::Ok
+		);
+		studio::FactoryPluginProbe::Step(editor, 1.0f / 60.0f);
+		CHECK(factory.Inspect(create.InstanceId).Clock.Tick == tick);
+		editor.Runs.front().Paused = true;
+		REQUIRE(factory.Resume(create.InstanceId, tick).Status == engine::world::DataFactoryStatus::Ok);
+		studio::FactoryPluginProbe::Step(editor, 1.0f / 60.0f);
+		CHECK(factory.Inspect(create.InstanceId).Clock.Tick == tick);
+		CHECK(editor.Universe->StateOf(world) == engine::world::WorldState::Suspended);
+		editor.Runs.front().Paused = false;
+		studio::FactoryPluginProbe::Step(editor, 1.0f / 60.0f);
+		CHECK(factory.Inspect(create.InstanceId).Clock.Tick > tick);
+		editor.EndRun(world);
+	}
+	SECTION("an unrelated play run keeps its VM, cadence and both replicas") {
+		engine::parallel::Jobs::Start(1);
+		const auto running =
+			editor.Universe->Create({.Name = Name("other-run"), .TickRate = 60.0, .ScriptTickRate = 30.0});
+		studio::FactoryPluginProbe::Prepare(editor, running);
+		editor.Universe->Enter(running, [](Store &store) {
+			const Entity part = store.CreateInstance(engine::scene::PartClass(), "Counter");
+			store.SetParent(part, engine::scene::WorkspaceOf(store));
+		});
+		editor.PlayClients = 2;
+		REQUIRE(editor.BeginRun(running, studio::RunMode::Play));
+		REQUIRE(editor.Runs.size() == 1);
+		auto *runtime = editor.Runs.front().Runtime.get();
+		REQUIRE(runtime != nullptr);
+		REQUIRE(runtime->Run(R"(
+			local counter = workspace.Counter
+			local count = 0
+			task.spawn(function()
+				while true do
+					task.wait(0)
+					count += 1
+					counter.Transparency = count / 1000
+				end
+			end)
+		)"));
+		REQUIRE(editor.Runs.front().Links.size() == 2);
+		std::array<studio::PlayLink *, 2> links{
+			editor.Runs.front().Links[0].get(), editor.Runs.front().Links[1].get()
+		};
+		auto transparency = [&](engine::world::WorldId world) {
+			float value = -1;
+			editor.Universe->Enter(world, [&](const Store &store) {
+				store.EachDescendant(engine::scene::WorkspaceOf(store), [&](Entity entity) {
+					if (store.InstanceNameOf(entity) == Name("Counter"))
+						value = store.Get<engine::scene::Visual>(entity)->Transparency;
+				});
+			});
+			return value;
+		};
+		for (int frame = 0; frame < 7; ++frame)
+			studio::FactoryPluginProbe::Step(editor, 1.0f / 60.0f);
+		const float before = transparency(running);
+		REQUIRE(before > 0);
+		// The initial replica snapshot replaces its store before incremental updates begin.
+		std::array<uint64_t, 2> replicaIdentities{};
+		for (size_t index = 0; index < links.size(); ++index) {
+			const float replicated = transparency(links[index]->ReplicaWorld());
+			REQUIRE(replicated > 0.0f);
+			REQUIRE(replicated <= before);
+			editor.Universe->Enter(links[index]->ReplicaWorld(), [&](const Store &store) {
+				replicaIdentities[index] = store.Identity();
+			});
+		}
+		uint64_t identity = 0;
+		engine::ecs::WorldTime time;
+		engine::script::ScriptClock scriptClock;
+		engine::physics::PhysicsClock physicsClock;
+		editor.Universe->Enter(running, [&](const Store &store) {
+			identity = store.Identity();
+			time = store.Time();
+			scriptClock = *store.Resource<engine::script::ScriptClock>();
+			physicsClock = *engine::physics::PhysicsClockOf(store);
+		});
+		REQUIRE(factory.ResetWorld(reset).Status == engine::world::DataFactoryStatus::Ok);
+
+		engine::control::Surface surface("studio-test", "test");
+		studio::FactoryPluginProbe::InstallTools(editor, surface);
+		const auto tool =
+			std::find_if(surface.Registered().begin(), surface.Registered().end(), [](const auto &entry) {
+				return entry.Name == "run_script_package";
+			});
+		REQUIRE(tool != surface.Registered().end());
+		const auto current = factory.Inspect(create.InstanceId);
+		const std::string source = "return";
+		const std::string hash =
+			engine::assets::Hasher::Of(std::as_bytes(std::span(source.data(), source.size()))).ToHex();
+		const std::string manifest =
+			"{\"format\":\"atomic.data-script.v1\",\"entry\":\"package.luau\",\"source_hash\":\"" + hash +
+			"\",\"assets\":[],\"parameters\":[],\"capabilities\":[],\"budget\":{\"source_bytes\":1024,"
+			"\"asset_bytes\":0,\"assets\":0,\"parameters\":0},\"seed\":0}";
+		std::string failure;
+		const auto reply = tool->Call(
+			{{"instance_id", create.InstanceId},
+			 {"expected_tick", current.Clock.Tick},
+			 {"expected_world_epoch", current.WorldEpoch},
+			 {"expected_world_version", current.WorldVersion},
+			 {"operation_id", "package-during-unrelated-play"},
+			 {"language", "luau"},
+			 {"manifest", manifest},
+			 {"source_base64", "cmV0dXJu"},
+			 {"assets", nlohmann::json::array()}},
+			failure
+		);
+		INFO(failure);
+		REQUIRE(failure.empty());
+		REQUIRE(reply["terminal"] == "completed");
+		CHECK(editor.Runs.front().Runtime.get() == runtime);
+		editor.Universe->Enter(running, [&](const Store &store) {
+			CHECK(store.Identity() == identity);
+			CHECK(store.Time().Tick == time.Tick);
+			CHECK(store.Time().Elapsed == time.Elapsed);
+			const auto *script = store.Resource<engine::script::ScriptClock>();
+			CHECK(script->Accumulator == scriptClock.Accumulator);
+			CHECK(script->ObservedTick == scriptClock.ObservedTick);
+			const auto *physics = engine::physics::PhysicsClockOf(store);
+			CHECK(physics->Accumulator == physicsClock.Accumulator);
+		});
+		for (size_t index = 0; index < links.size(); ++index) {
+			CHECK(editor.Runs.front().Links[index].get() == links[index]);
+			editor.Universe->Enter(links[index]->ReplicaWorld(), [&](const Store &store) {
+				CHECK(store.Identity() == replicaIdentities[index]);
+			});
+		}
+		for (int frame = 0; frame < 6; ++frame)
+			studio::FactoryPluginProbe::Step(editor, 1.0f / 60.0f);
+		CHECK(transparency(running) > before);
+		for (auto *link : links)
+			CHECK(transparency(link->ReplicaWorld()) > before);
+
+		editor.Runs.front().Paused = true;
+		editor.Universe->Enter(running, [](Store &store) {
+			store.EachDescendant(engine::scene::WorkspaceOf(store), [&](Entity entity) {
+				if (store.InstanceNameOf(entity) == Name("Counter"))
+					store.GetMutable<engine::scene::Visual>(entity)->Transparency = 0.75f;
+			});
+		});
+		for (int frame = 0; frame < 4; ++frame)
+			studio::FactoryPluginProbe::Step(editor, 1.0f / 60.0f);
+		CHECK(transparency(running) == 0.75f);
+		for (auto *link : links)
+			CHECK(transparency(link->ReplicaWorld()) == 0.75f);
+		editor.Runs.front().Paused = false;
+		for (int frame = 0; frame < 4; ++frame)
+			studio::FactoryPluginProbe::Step(editor, 1.0f / 60.0f);
+		CHECK(transparency(running) > before);
+		CHECK(transparency(running) < 0.75f);
+		editor.EndRun(running);
+		CHECK(transparency(editor.Universe->Find(Name("other-run"))) == 0.0f);
+		const auto factoryWorld = editor.Universe->Find(Name(create.InstanceId));
+		CHECK(factory.AllSystemsPaused(create.InstanceId));
+		CHECK(editor.Universe->StateOf(factoryWorld) == engine::world::WorldState::Suspended);
+		const auto pausedTick = factory.Inspect(create.InstanceId).Clock.Tick;
+		studio::FactoryPluginProbe::Step(editor, 1.0f / 60.0f);
+		CHECK(factory.Inspect(create.InstanceId).Clock.Tick == pausedTick);
+		REQUIRE(factory.Resume(create.InstanceId, pausedTick).Status == engine::world::DataFactoryStatus::Ok);
+		studio::FactoryPluginProbe::Step(editor, 1.0f / 60.0f);
+		CHECK(factory.Inspect(create.InstanceId).Clock.Tick > pausedTick);
+	}
+}
+
+TEST_CASE(
+	"factory package keeps tab bindings when a plugin closes and reopens a tab", "[studio][plugins][factory]"
+) {
+	engine::scene::EnsureClassTree();
+	Folder folder;
+	bool rearrange = false;
+	studio::CppPluginDefinition definition;
+	definition.Manifest.Name = "Factory tab lifecycle";
+	definition.Manifest.Id = "test.factory-tab-lifecycle";
+	definition.Open = [](studio::CppPluginContext &, std::string &) { return true; };
+	engine::world::WorldId firstWorld;
+	Entity firstScript = NULL_ENTITY;
+	definition.Close = [&](studio::CppPluginContext &context) {
+		if (!rearrange) return;
+		rearrange = false;
+		studio::FactoryPluginProbe::Close(*context.Owner, 0);
+		studio::FactoryPluginProbe::Open(*context.Owner, firstWorld, firstScript);
+	};
+	std::string error;
+	auto registration = studio::RegisterCppPlugin(definition, error);
+	INFO(error);
+	REQUIRE(registration.IsOpen());
+	studio::Editor editor;
+	editor.Universe = std::make_unique<engine::world::Universe>();
+	REQUIRE(studio::FactoryPluginProbe::Start(editor));
+	auto &session = studio::FactoryPluginProbe::Session(editor);
+	engine::world::DataFactoryWorldRequest create{
+		.InstanceId = "factory-tabs", .Seed = 41, .TickRate = 60.0, .OperationId = "create-tabs"
+	};
+	const auto created = session.CreateWorld(create);
+	REQUIRE(created.Status == engine::world::DataFactoryStatus::Ok);
+	firstWorld = editor.Universe->Create({.Name = Name("tabs-first")});
+	const auto secondWorld = editor.Universe->Create({.Name = Name("tabs-second")});
+	auto createScript = [&](engine::world::WorldId world, const char *path, const char *source) {
+		Entity script = NULL_ENTITY;
+		editor.Universe->Enter(world, [&](Store &store) {
+			script = store.CreateInstance(engine::script::ScriptClass(), "Script");
+			engine::script::SetSourcePath(store, script, Name(path));
+			if (store.Resource<engine::script::SourceCache>() == nullptr)
+				store.SetResource(engine::script::SourceCache{});
+			store.ResourceMutable<engine::script::SourceCache>()->Set(Name(path), source);
+		});
+		return script;
+	};
+	firstScript = createScript(firstWorld, "Scripts/first.luau", "first source");
+	const Entity secondScript = createScript(secondWorld, "Scripts/second.luau", "second source");
+	REQUIRE(firstScript != NULL_ENTITY);
+	REQUIRE(secondScript != NULL_ENTITY);
+	studio::FactoryPluginProbe::Open(editor, firstWorld, firstScript);
+	studio::FactoryPluginProbe::Open(editor, secondWorld, secondScript);
+	REQUIRE(studio::FactoryPluginProbe::Tabs(editor).size() == 2);
+	const uint64_t oldFirstIdentity = studio::FactoryPluginProbe::Tabs(editor)[0].FactoryTabIdentity;
+	const uint64_t secondIdentity = studio::FactoryPluginProbe::Tabs(editor)[1].FactoryTabIdentity;
+	studio::FactoryPluginProbe::SetDraft(editor, 1, "unsaved second draft");
+
+	engine::control::Surface surface("studio-test", "test");
+	studio::FactoryPluginProbe::InstallTools(editor, surface);
+	const auto tool =
+		std::find_if(surface.Registered().begin(), surface.Registered().end(), [](const auto &entry) {
+			return entry.Name == "run_script_package";
+		});
+	REQUIRE(tool != surface.Registered().end());
+	const std::string source = "return";
+	const std::string hash =
+		engine::assets::Hasher::Of(std::as_bytes(std::span(source.data(), source.size()))).ToHex();
+	const std::string manifest =
+		"{\"format\":\"atomic.data-script.v1\",\"entry\":\"package.luau\",\"source_hash\":\"" + hash +
+		"\",\"assets\":[],\"parameters\":[],\"capabilities\":[],\"budget\":{\"source_bytes\":1024,"
+		"\"asset_bytes\":0,\"assets\":0,\"parameters\":0},\"seed\":0}";
+	const nlohmann::json request = {
+		{"instance_id", "factory-tabs"},
+		{"expected_tick", created.Clock.Tick},
+		{"expected_world_epoch", created.WorldEpoch},
+		{"expected_world_version", created.WorldVersion},
+		{"operation_id", "package-tabs"},
+		{"language", "luau"},
+		{"manifest", manifest},
+		{"source_base64", "cmV0dXJu"},
+		{"assets", nlohmann::json::array()}
+	};
+	rearrange = true;
+	std::string failure;
+	const auto reply = tool->Call(request, failure);
+	REQUIRE(failure.empty());
+	REQUIRE(reply["terminal"] == "completed");
+	CHECK_FALSE(rearrange);
+	const auto &tabs = studio::FactoryPluginProbe::Tabs(editor);
+	REQUIRE(tabs.size() == 2);
+	CHECK(tabs[0].FactoryTabIdentity == secondIdentity);
+	CHECK(tabs[0].World == secondWorld);
+	CHECK(tabs[0].Instance == secondScript);
+	CHECK(tabs[0].Text == "unsaved second draft");
+	CHECK(tabs[0].Modified);
+	CHECK(tabs[1].FactoryTabIdentity != oldFirstIdentity);
+	CHECK(tabs[1].World == firstWorld);
+	CHECK(tabs[1].Instance == firstScript);
+	CHECK(tabs[1].Text == "first source");
+}
+
+TEST_CASE("plugin reload waits for a widget callback to finish", "[studio][plugins]") {
+	engine::scene::EnsureClassTree();
+	const bool javascript = GENERATE(false, true);
+	const bool failCallback = GENERATE(false, true);
+	const bool outerEntry = GENERATE(false, true);
+	const bool nativeThrow = GENERATE(false, true);
+	Folder folder;
+	const auto path = folder.Root / "config" / "plugins" / "reload-callback";
+	std::filesystem::create_directories(path);
+	std::ofstream(path / "plugin.json")
+		<< (javascript ? R"({"name":"Reload Callback","main":"main.js"})" : R"({"name":"Reload Callback"})");
+	std::ofstream source(path / (javascript ? "main.js" : "main.luau"));
+	if (javascript) {
+		source << "const panel = plugin.CreateWidget('Reload', true);\n"
+				  "plugin.SetWidgetRender(panel, function() { plugin.NativeReload(); "
+			   << (failCallback ? "throw new Error('callback failed');" : "") << " });\n";
+	} else {
+		source << "local panel = plugin.CreateWidget('Reload', true)\n"
+				  "plugin.SetWidgetRender(panel, function() plugin.NativeReload() "
+			   << (failCallback ? "error('callback failed')" : "") << " end)\n";
+	}
+	source.close();
+
+	std::vector<std::string> events;
+	bool requested = false;
+	struct Context {
+		ImGuiContext *Handle = ImGui::CreateContext();
+		Context() {
+			ImGuiIO &io = ImGui::GetIO();
+			io.DisplaySize = ImVec2(1280, 720);
+			io.DeltaTime = 1.0f / 60.0f;
+			io.IniFilename = nullptr;
+			io.Fonts->AddFontDefault();
+			io.Fonts->Build();
+		}
+		~Context() {
+			ImGui::DestroyContext(Handle);
+		}
+	} context;
+	studio::Editor editor;
+	editor.Universe = std::make_unique<engine::world::Universe>();
+	editor.Active = editor.Universe->Create({.Name = Name("reload-callback")});
+	auto requestReload = [&] {
+		if (!requested) {
+			requested = true;
+			events.emplace_back("before reload");
+			editor.LoadPlugins();
+			editor.LoadPlugins();
+			events.emplace_back("after reload");
+		}
+	};
+	studio::CppPluginDefinition definition;
+	definition.Manifest.Name = "Reload Binding";
+	definition.Manifest.Id = "test.reload-binding";
+	definition.Open = [&](studio::CppPluginContext &context, std::string &error) {
+		events.emplace_back("open");
+		return context.Bindings->Add(
+			"NativeReload",
+			[&](auto, auto &, auto &) {
+				requestReload();
+				return true;
+			},
+			error,
+			static_cast<studio::PluginBindingLanguages>(PluginBindingLanguage::Both)
+		);
+	};
+	definition.Close = [&](studio::CppPluginContext &) { events.emplace_back("close"); };
+	std::string error;
+	auto registration = studio::RegisterCppPlugin(definition, error);
+	INFO(error);
+	REQUIRE(registration.IsOpen());
+
+	editor.LoadPlugins();
+	REQUIRE(editor.ScriptPlugins.size() == 1);
+	INFO(editor.ScriptPlugins.front().Error);
+	REQUIRE(editor.ScriptPlugins.front().Running);
+	if (nativeThrow) {
+		REQUIRE(editor.ScriptPlugins.front().Widgets.size() == 1);
+		editor.ScriptPlugins.front().Widgets.front().NativeRender = [&] {
+			requestReload();
+			throw std::runtime_error("native render failed");
+		};
+	}
+	ImGui::NewFrame();
+	auto draw = [&] {
+		if (nativeThrow) {
+			CHECK_THROWS_AS(editor.DrawPluginWidgets(), std::runtime_error);
+			ImGui::End();
+		} else {
+			editor.DrawPluginWidgets();
+		}
+	};
+	if (outerEntry) {
+		editor.Universe->Enter(editor.Active, [&](Store &) {
+			draw();
+			editor.LoadPlugins();
+			CHECK((events == std::vector<std::string>{"open", "before reload", "after reload"}));
+		});
+	} else {
+		draw();
+	}
+	ImGui::Render();
+	if (outerEntry || nativeThrow) editor.PumpPlugins(0.0f);
+	CHECK((events == std::vector<std::string>{"open", "before reload", "after reload", "close", "open"}));
+	REQUIRE(editor.ScriptPlugins.size() == 1);
+	INFO(editor.ScriptPlugins.front().Error);
+	CHECK(editor.ScriptPlugins.front().Running);
+}
+
+TEST_CASE("native plugin close can request reload without reentering lifecycle", "[studio][plugins]") {
+	engine::scene::EnsureClassTree();
+	Folder folder;
+	bool closing = false;
+	bool reentered = false;
+	size_t opened = 0;
+	size_t closed = 0;
+	studio::Editor editor;
+	editor.Universe = std::make_unique<engine::world::Universe>();
+	editor.Active = editor.Universe->Create({.Name = Name("reload-from-close")});
+	studio::CppPluginDefinition definition;
+	definition.Manifest.Name = "Reload From Close";
+	definition.Manifest.Id = "test.reload-from-close";
+	definition.Open = [&](studio::CppPluginContext &, std::string &) {
+		opened++;
+		reentered |= closing;
+		return true;
+	};
+	definition.Close = [&](studio::CppPluginContext &) {
+		closed++;
+		reentered |= closing;
+		closing = true;
+		editor.LoadPlugins();
+		editor.LoadPlugins();
+		closing = false;
+	};
+	std::string error;
+	auto registration = studio::RegisterCppPlugin(definition, error);
+	INFO(error);
+	REQUIRE(registration.IsOpen());
+	editor.LoadPlugins();
+	editor.LoadPlugins();
+	CHECK_FALSE(reentered);
+	CHECK(opened == 2);
+	CHECK(closed == 1);
+	editor.PumpPlugins(0.0f);
+	editor.PumpPlugins(0.0f);
+	CHECK_FALSE(reentered);
+	CHECK(opened == 2);
+	CHECK(closed == 1);
+	editor.Shutdown();
+	CHECK_FALSE(reentered);
+	CHECK(opened == 2);
+	CHECK(closed == 2);
+}
+
+TEST_CASE("native plugins registered during startup are discovered", "[studio][plugins]") {
+	engine::scene::EnsureClassTree();
+	Folder folder;
+	studio::CppPluginRegistration later;
+	bool laterOpened = false;
+	studio::Editor editor;
+	editor.Universe = std::make_unique<engine::world::Universe>();
+	editor.Active = editor.Universe->Create({.Name = Name("registration-during-startup")});
+	studio::CppPluginDefinition definition;
+	definition.Manifest.Name = "Register During Startup";
+	definition.Manifest.Id = "test.register-during-startup";
+	definition.Open = [&](studio::CppPluginContext &, std::string &error) {
+		if (!later.IsOpen()) {
+			studio::CppPluginDefinition added;
+			added.Manifest.Name = "Registered Later";
+			added.Manifest.Id = "test.registered-later";
+			added.Open = [&](studio::CppPluginContext &, std::string &) {
+				laterOpened = true;
+				return true;
+			};
+			later = studio::RegisterCppPlugin(std::move(added), error);
+		}
+		return later.IsOpen();
+	};
+	std::string error;
+	auto registration = studio::RegisterCppPlugin(definition, error);
+	INFO(error);
+	REQUIRE(registration.IsOpen());
+	editor.LoadPlugins();
+	REQUIRE(later.IsOpen());
+	CHECK_FALSE(laterOpened);
+	editor.PumpPlugins(0.0f);
+	CHECK(laterOpened);
+}
+
+TEST_CASE("native heartbeat reload waits for plugin iteration", "[studio][plugins]") {
+	engine::scene::EnsureClassTree();
+	Folder folder;
+	bool requested = false;
+	bool beating = false;
+	bool reentered = false;
+	size_t opened = 0;
+	studio::Editor editor;
+	editor.Universe = std::make_unique<engine::world::Universe>();
+	editor.Active = editor.Universe->Create({.Name = Name("heartbeat-reload")});
+	studio::CppPluginDefinition definition;
+	definition.Manifest.Name = "Heartbeat Reload";
+	definition.Manifest.Id = "test.heartbeat-reload";
+	definition.Open = [&](studio::CppPluginContext &, std::string &) {
+		opened++;
+		reentered |= beating;
+		return true;
+	};
+	definition.Close = [&](studio::CppPluginContext &) { reentered |= beating; };
+	definition.Heartbeat = [&](studio::CppPluginContext &context, float, std::string &) {
+		if (!requested) {
+			requested = true;
+			beating = true;
+			context.Owner->LoadPlugins();
+			beating = false;
+		}
+		return true;
+	};
+	std::string error;
+	auto registration = studio::RegisterCppPlugin(definition, error);
+	INFO(error);
+	REQUIRE(registration.IsOpen());
+	editor.LoadPlugins();
+	editor.PumpPlugins(0.0f);
+	CHECK(requested);
+	CHECK_FALSE(reentered);
+	CHECK(opened == 1);
+	editor.PumpPlugins(0.0f);
+	CHECK(opened == 2);
+}
+
+TEST_CASE("playtest plugin close reload waits for world removal", "[studio][plugins]") {
+	engine::scene::EnsureClassTree();
+	Folder folder;
+	bool requested = false;
+	bool closing = false;
+	bool reentered = false;
+	studio::Editor editor;
+	editor.Universe = std::make_unique<engine::world::Universe>();
+	editor.Active = editor.Universe->Create({.Name = Name("studio-world")});
+	const auto playtestWorld = editor.Universe->Create({.Name = Name("playtest-world")});
+	studio::CppPluginDefinition definition;
+	definition.Manifest.Name = "Playtest Close Reload";
+	definition.Manifest.Id = "test.playtest-close-reload";
+	definition.Manifest.Runs = studio::PluginTarget(PluginRunTarget::PlaytestServer);
+	definition.Open = [&](studio::CppPluginContext &, std::string &) {
+		reentered |= closing;
+		return true;
+	};
+	definition.Close = [&](studio::CppPluginContext &context) {
+		reentered |= closing;
+		if (!requested) {
+			requested = true;
+			closing = true;
+			context.Owner->LoadPlugins();
+			closing = false;
+		}
+	};
+	std::string error;
+	auto registration = studio::RegisterCppPlugin(definition, error);
+	INFO(error);
+	REQUIRE(registration.IsOpen());
+	editor.LoadPlugins();
+	editor.StartPlaytestPlugins(playtestWorld, PluginRunTarget::PlaytestServer);
+	REQUIRE(editor.PlaytestPluginSets.size() == 1);
+	editor.StopPlaytestPlugins(playtestWorld);
+	CHECK(requested);
+	CHECK_FALSE(reentered);
+	CHECK(editor.PlaytestPluginSets.empty());
+	editor.PumpPlugins(0.0f);
+	CHECK(editor.PlaytestPluginSets.empty());
+}
+
+TEST_CASE("playtest heartbeat stops its client after plugin iteration", "[studio][plugins]") {
+	engine::parallel::Jobs::Start(1);
+	engine::scene::EnsureClassTree();
+	Folder folder;
+	bool beating = false;
+	bool requested = false;
+	bool closedDuringHeartbeat = false;
+	studio::Editor editor;
+	editor.Universe = std::make_unique<engine::world::Universe>();
+	const auto authority = editor.Universe->Create({.Name = Name("playtest-authority")});
+	editor.Active = authority;
+	editor.Universe->Enter(authority, [](Store &store) { engine::scene::InstallServices(store); });
+
+	auto link = std::make_unique<studio::PlayLink>();
+	std::string error;
+	REQUIRE(link->Start(*editor.Universe, authority, 60.0f, error, "client"));
+	const auto replica = link->ReplicaWorld();
+	studio::Editor::WorldRun run;
+	run.World = authority;
+	run.Mode = studio::RunMode::Play;
+	run.Links.push_back(std::move(link));
+	editor.Runs.push_back(std::move(run));
+
+	studio::CppPluginDefinition definition;
+	definition.Manifest.Name = "Stop Own Client";
+	definition.Manifest.Id = "test.stop-own-client";
+	definition.Manifest.Runs = studio::PluginTarget(PluginRunTarget::PlaytestClient);
+	definition.Open = [](studio::CppPluginContext &, std::string &) { return true; };
+	definition.Close = [&](studio::CppPluginContext &) { closedDuringHeartbeat |= beating; };
+	definition.Heartbeat = [&](studio::CppPluginContext &context, float, std::string &) {
+		if (!requested) {
+			requested = true;
+			beating = true;
+			context.Owner->StopPlayLink(*context.Owner->Runs.front().Links.front());
+			beating = false;
+		}
+		return true;
+	};
+	auto registration = studio::RegisterCppPlugin(definition, error);
+	INFO(error);
+	REQUIRE(registration.IsOpen());
+	editor.LoadPlugins();
+	editor.StartPlaytestPlugins(replica, PluginRunTarget::PlaytestClient);
+	REQUIRE(editor.PlaytestPluginSets.size() == 1);
+
+	editor.PumpPlugins(0.0f);
+	CHECK(requested);
+	CHECK_FALSE(closedDuringHeartbeat);
+	CHECK(editor.Runs.front().Links.front()->IsRunning());
+	editor.PumpPlugins(0.0f);
+	CHECK_FALSE(editor.Runs.front().Links.front()->IsRunning());
+	CHECK(editor.PlaytestPluginSets.empty());
+	editor.Runs.clear();
+}
+
 TEST_CASE("faulted C++ plugins close before losing their bindings", "[studio][plugins]") {
 	Store store("faulted-native-plugin");
 	PluginBindingRegistry registry;
@@ -612,6 +1482,29 @@ TEST_CASE("toolbar composition uses stable overrides", "[studio][plugins]") {
 		CHECK(std::none_of(items.begin(), items.end(), [&](const auto &item) { return item.Key == hidden; }));
 	}
 	CHECK_FALSE(composed.PinnedRows.empty());
+}
+
+TEST_CASE("composed toolbar tooltips own plugin metadata", "[studio][plugins]") {
+	studio::PluginPresentation plugin = DefaultPresentation();
+	REQUIRE_FALSE(plugin.Toolbars.empty());
+	REQUIRE_FALSE(plugin.Toolbars.front().Buttons.empty());
+	plugin.Toolbars.front().Buttons.front().Tooltip = "before reload";
+	std::vector<studio::PluginPresentation *> plugins = {&plugin};
+
+	auto composed = ComposeToolbar(plugins, {});
+	REQUIRE_FALSE(composed.PinnedRows.empty());
+	REQUIRE_FALSE(composed.PinnedRows.front().Cells.empty());
+	REQUIRE_FALSE(composed.PinnedRows.front().Cells.front().Items.empty());
+	const std::string &ownedTooltip = composed.PinnedRows.front().Cells.front().Items.front().Tooltip;
+	CHECK(ownedTooltip == "before reload");
+
+	plugin.Toolbars.front().Buttons.front().Tooltip = "after reload";
+	CHECK(ownedTooltip == "before reload");
+	composed = ComposeToolbar(plugins, {});
+	REQUIRE_FALSE(composed.PinnedRows.empty());
+	REQUIRE_FALSE(composed.PinnedRows.front().Cells.empty());
+	REQUIRE_FALSE(composed.PinnedRows.front().Cells.front().Items.empty());
+	CHECK(composed.PinnedRows.front().Cells.front().Items.front().Tooltip == "after reload");
 }
 
 TEST_CASE("toolbar preferences round trip by stable text keys", "[studio][plugins]") {
@@ -950,6 +1843,215 @@ TEST_CASE("a plugin that throws every beat is switched off", "[studio][plugins]"
 
 	// A stopped plugin is not beaten again.
 	CHECK(BeatPlugins(plugins, 1.0f / 60.0f) == 1);
+}
+
+TEST_CASE(
+	"a plugin's task.wait and task.delay resume on its beats in a world that never ticks", "[studio][plugins]"
+) {
+	engine::scene::EnsureClassTree();
+	Folder folder;
+	if (GENERATE(false, true)) {
+		folder.AddWithMain(
+			"waiter",
+			R"({"name": "Waiter", "main": "main.js"})",
+			"main.js",
+			"function mark(name) { const folder = Instance.new('Folder'); folder.Name = name; folder.Parent "
+			"= "
+			"workspace; }\n"
+			"task.delay(0.05, () => mark('Delayed'));\n"
+			"game.GetService('RunService').Heartbeat.Connect(() => mark('Beat'));\n"
+			"task.spawn(async () => { const waited = await task.wait(0.1); if (waited >= 0.1) "
+			"mark('Waited'); "
+			"if (time() >= 0.1 && elapsedTime() === time()) mark('Timed'); });\n"
+		);
+	} else {
+		folder.Add(
+			"waiter",
+			R"({"name": "Waiter"})",
+			"local function mark(name)\n"
+			"  local folder = Instance.new('Folder')\n"
+			"  folder.Name = name\n"
+			"  folder.Parent = workspace\n"
+			"end\n"
+			"task.delay(0.05, mark, 'Delayed')\n"
+			"game:GetService('RunService').Heartbeat:Connect(function() mark('Beat') end)\n"
+			"local waited = task.wait(0.1)\n"
+			"if waited >= 0.1 then mark('Waited') end\n"
+			"if time() >= 0.1 and elapsedTime() == time() then mark('Timed') end\n"
+		);
+	}
+
+	// The edit world: nothing advances its tick.
+	Store store("plugins");
+	std::vector<LoadedPlugin> plugins = DiscoverPlugins(folder.Root);
+	StartPlugins(plugins, store);
+	REQUIRE(Named(plugins, "Waiter")->Running);
+
+	const auto marked = [&](std::string_view name) {
+		return store.FindFirstChild(engine::scene::WorkspaceOf(store), name) != NULL_ENTITY;
+	};
+	for (int beat = 0; beat < 2; beat++)
+		BeatPlugins(plugins, 1.0f / 60.0f);
+	CHECK(marked("Beat"));
+	CHECK_FALSE(marked("Delayed"));
+	CHECK_FALSE(marked("Waited"));
+
+	for (int beat = 0; beat < 2; beat++)
+		BeatPlugins(plugins, 1.0f / 60.0f);
+	CHECK(marked("Delayed"));
+	CHECK_FALSE(marked("Waited"));
+
+	for (int beat = 0; beat < 3; beat++)
+		BeatPlugins(plugins, 1.0f / 60.0f);
+	CHECK(marked("Waited"));
+	// `time()` reads the same beats, so it moved while the world's clock did not.
+	CHECK(marked("Timed"));
+	CHECK(store.Time().Tick == 0);
+	CHECK(Named(plugins, "Waiter")->Error.empty());
+}
+
+TEST_CASE(
+	"a plugin's animator previews a buffered clip in a world being edited without saving it",
+	"[studio][plugins]"
+) {
+	engine::scene::EnsureClassTree();
+	Folder folder;
+	folder.Add(
+		"preview",
+		R"({"name": "Preview"})",
+		"local clip = Instance.new('AnimationBuffer')\n"
+		"local records = buffer.create(clip.KeyframeBytes * 2)\n"
+		"for index = 0, 1 do\n"
+		"  local offset = index * clip.KeyframeBytes\n"
+		"  buffer.writef32(records, offset + 4, index)\n"
+		"  buffer.writef32(records, offset + 28, math.sin(index * 0.5))\n"
+		"  buffer.writef32(records, offset + 32, math.cos(index * 0.5))\n"
+		"end\n"
+		"assert(clip:BakeAnimation(1, records))\n"
+		"clip.Parent = workspace\n"
+		"local rig = Instance.new('SkinnedMeshPart')\n"
+		"rig.Name = 'Rig'\n"
+		"rig.Parent = workspace\n"
+		"local root = Instance.new('Bone')\n"
+		"root.Parent = rig\n"
+		"rig:SetBones({ root })\n"
+		"local animator = Instance.new('Animator')\n"
+		"animator.Rig = rig\n"
+		"animator.EvaluationThrottled = false\n"
+		"animator.Parent = rig\n"
+		"local animation = Instance.new('Animation')\n"
+		"animation.AnimationBuffer = clip\n"
+		"animation.Parent = animator\n"
+		"local track = Instance.new('AnimationTrack')\n"
+		"track.Name = 'Idle'\n"
+		"track.Animation = animation\n"
+		"track.FadeTime = 0\n"
+		"track.WeightTarget = 1\n"
+		"track.Looped = true\n"
+		"track.IsPlaying = true\n"
+		"track.Parent = animator\n"
+		"root:GetPropertyChangedSignal('Transform'):Connect(function() rig.Name = 'BoneChanged' end)\n"
+	);
+
+	studio::Editor editor;
+	editor.Universe = std::make_unique<engine::world::Universe>();
+	const auto world = editor.Universe->Create({.Name = Name("edited")});
+	REQUIRE(world.IsValid());
+	std::vector<LoadedPlugin> plugins = DiscoverPlugins(folder.Root);
+	editor.Universe->Enter(world, [&](Store &store) { StartPlugins(plugins, store); });
+	REQUIRE(Named(plugins, "Preview")->Running);
+	REQUIRE_FALSE(editor.IsRunning(world));
+
+	Entity rig = NULL_ENTITY;
+	Entity track = NULL_ENTITY;
+	Entity bone = NULL_ENTITY;
+	editor.Universe->Enter(world, [&](Store &store) {
+		rig = store.FindFirstChild(engine::scene::WorkspaceOf(store), "Rig");
+		REQUIRE(rig != NULL_ENTITY);
+		track = store.FindFirstChild(rig, "Idle", true);
+		bone = store.FindFirstChildOfClass(rig, engine::ecs::Classes::Find(Name("Bone")));
+	});
+	REQUIRE(track != NULL_ENTITY);
+	REQUIRE(bone != NULL_ENTITY);
+
+	// Change signals fire at a phase boundary, and nothing here runs phases, so
+	// each frame flushes them by hand. The plugin's own setup writes go first.
+	size_t fired = 0;
+	const auto boundary = [&] {
+		editor.Universe->Enter(world, [&](Store &store) {
+			fired = store.FlushSignals();
+			store.ClearChanges();
+			BeatPlugins(plugins, 0.0f);
+		});
+	};
+	boundary();
+	editor.Universe->Enter(world, [&](Store &store) {
+		if (store.InstanceNameOf(rig) != Name("Rig")) (void)store.SetInstanceName(rig, "Rig");
+		store.ClearChanges();
+	});
+
+	studio::FactoryPluginProbe::PrepareHistory(editor);
+	std::string saved;
+	editor.Universe->Enter(world, [&](Store &store) {
+		saved = engine::game::WriteInstanceDocument(store, engine::scene::WorkspaceOf(store));
+	});
+	REQUIRE_FALSE(saved.empty());
+
+	const auto frame = [&] {
+		editor.Universe->Enter(world, [&](Store &) { BeatPlugins(plugins, 0.25f); });
+		studio::FactoryPluginProbe::Step(editor, 0.25f);
+		// The skin palette is what the renderer draws, so that is what is read.
+		engine::core::CFrame pose;
+		studio::FactoryPluginProbe::PresentPreview(editor, world, [&] {
+			editor.Universe->Enter(world, [&](Store &store) {
+				(void)engine::render::EvaluateAnimations(store);
+				(void)engine::scene::ResolveBones(store);
+				engine::render::DrawList drawn;
+				drawn.Instances.emplace_back().Source = rig.Id;
+				engine::render::CollectSkinPalettes(store, drawn);
+				REQUIRE(drawn.JointFrames.size() == 1);
+				pose = drawn.JointFrames[0];
+			});
+		});
+		boundary();
+		return pose;
+	};
+	const engine::core::CFrame first = frame();
+	const engine::core::CFrame second = frame();
+	const engine::core::CFrame third = frame();
+	// The preview reaches the picture: the pose moves from frame to frame.
+	CHECK_FALSE(first.FuzzyEq(second, 1e-4f));
+	CHECK_FALSE(second.FuzzyEq(third, 1e-4f));
+
+	// And never the world: the rows, the document, the modified flag and the
+	// undo log are as the plugin authored them, and its listener heard nothing.
+	editor.Universe->Enter(world, [&](Store &store) {
+		CHECK(store.InstanceNameOf(rig) == Name("Rig"));
+		const auto *playing = store.Get<engine::scene::AnimationTrack>(track);
+		REQUIRE(playing != nullptr);
+		CHECK(playing->Playing);
+		CHECK(playing->TimePosition == 0.0f);
+		CHECK(store.Get<engine::scene::Bone>(bone)->Transform.FuzzyEq(engine::core::CFrame{}, 0.0f));
+		CHECK_FALSE(store.HasResource<engine::scene::AnimationPreview>());
+		// The tracks' clock moved and the world's did not.
+		CHECK(store.Time().Tick == 0);
+		CHECK(engine::game::WriteInstanceDocument(store, engine::scene::WorkspaceOf(store)) == saved);
+	});
+	CHECK_FALSE(editor.HasUnsavedChanges());
+	CHECK_FALSE(studio::FactoryPluginProbe::CanUndo(editor));
+
+	// The listener does hear an authored write to the same row.
+	editor.Universe->Enter(world, [&](Store &store) {
+		engine::scene::Bone authored = *store.Get<engine::scene::Bone>(bone);
+		authored.Transform = engine::core::CFrame(engine::core::Vector3{0.0f, 1.0f, 0.0f});
+		store.Set(bone, authored);
+	});
+	boundary();
+	editor.Universe->Enter(world, [&](Store &store) {
+		CHECK(store.InstanceNameOf(rig) == Name("BoneChanged"));
+	});
+	CHECK(fired == 1);
+	CHECK(Named(plugins, "Preview")->Error.empty());
 }
 
 TEST_CASE("restarting a plugin drops callbacks owned by its old runtime", "[studio][plugins]") {
@@ -1388,6 +2490,136 @@ TEST_CASE("a dock widget exposes its retained DockWidgetPluginGui", "[studio][pl
 	CHECK_FALSE(store.Alive(root));
 }
 
+TEST_CASE("a growing widget callback keeps its close state", "[studio][plugins][gui]") {
+	engine::scene::EnsureClassTree();
+	Folder folder;
+	const auto path = folder.Root / "config" / "plugins" / "growing-widget";
+	std::filesystem::create_directories(path);
+	std::ofstream(path / "plugin.json") << R"({"name":"Growing Widget"})";
+	std::ofstream(path / "main.luau") << "local panel = plugin.CreateWidget('Original', true)\n"
+										 "local done = false\n"
+										 "plugin.SetWidgetRender(panel, function()\n"
+										 "  if done then return end\n"
+										 "  done = true\n"
+										 "  for i = 1, 32 do plugin.CreateWidget('Extra ' .. i, false) end\n"
+										 "  plugin.SetWidgetOpen(panel, false)\n"
+										 "end)\n";
+	struct Context {
+		ImGuiContext *Handle = ImGui::CreateContext();
+		Context() {
+			ImGuiIO &io = ImGui::GetIO();
+			io.DisplaySize = ImVec2(1280, 720);
+			io.DeltaTime = 1.0f / 60.0f;
+			io.IniFilename = nullptr;
+			io.Fonts->AddFontDefault();
+			io.Fonts->Build();
+		}
+		~Context() {
+			ImGui::DestroyContext(Handle);
+		}
+	} context;
+	studio::Editor editor;
+	editor.Universe = std::make_unique<engine::world::Universe>();
+	editor.Active = editor.Universe->Create({.Name = Name("widget-world")});
+	editor.LoadPlugins();
+	REQUIRE(editor.ScriptPlugins.size() == 1);
+	REQUIRE(editor.ScriptPlugins.front().Running);
+	REQUIRE(editor.ScriptPlugins.front().Widgets.size() == 1);
+	const Entity gui = editor.ScriptPlugins.front().Widgets.front().Gui;
+	ImGui::NewFrame();
+	editor.DrawPluginWidgets();
+	ImGui::Render();
+	CHECK_FALSE(editor.ScriptPlugins.front().Widgets.front().Open);
+	editor.Universe->Enter(editor.Active, [&](Store &store) {
+		const auto *layer = store.Get<engine::gui::Layer>(gui);
+		REQUIRE(layer != nullptr);
+		CHECK_FALSE(layer->Enabled);
+	});
+}
+
+TEST_CASE("plugin widget text boxes accept supplementary Unicode", "[studio][plugins][gui][input]") {
+	engine::scene::EnsureClassTree();
+	Folder folder;
+	const auto path = folder.Root / "config" / "plugins" / "text-widget";
+	std::filesystem::create_directories(path);
+	std::ofstream(path / "plugin.json") << R"({"name":"Text Widget"})";
+	std::ofstream(path / "main.luau") << "local widget = plugin.CreateWidget('Text', true)\n"
+										 "local entry = Instance.new('TextBox')\n"
+										 "entry.Name = 'Entry'\n"
+										 "entry.Size = UDim2.fromOffset(180, 40)\n"
+										 "entry.Parent = plugin.GetWidgetGui(widget)\n";
+	struct Context {
+		ImGuiContext *Handle = ImGui::CreateContext();
+		Context() {
+			ImGuiIO &io = ImGui::GetIO();
+			io.DisplaySize = ImVec2(1280, 720);
+			io.DeltaTime = 1.0f / 60.0f;
+			io.IniFilename = nullptr;
+			io.Fonts->AddFontDefault();
+			io.Fonts->Build();
+		}
+		~Context() {
+			ImGui::DestroyContext(Handle);
+		}
+	} context;
+	studio::Editor editor;
+	editor.Universe = std::make_unique<engine::world::Universe>();
+	editor.Active = editor.Universe->Create({.Name = Name("widget-input")});
+	editor.Universe->Enter(editor.Active, [](Store &store) { (void)engine::gui::InstallGuiServices(store); });
+	editor.LoadPlugins();
+	REQUIRE(editor.ScriptPlugins.size() == 1);
+	INFO(editor.ScriptPlugins.front().Error);
+	REQUIRE(editor.ScriptPlugins.front().Running);
+	REQUIRE(editor.ScriptPlugins.front().Widgets.size() == 1);
+	const Entity gui = editor.ScriptPlugins.front().Widgets.front().Gui;
+	Entity entry;
+	editor.Universe->Enter(editor.Active, [&](Store &store) {
+		entry = store.FindFirstChild(gui, "Entry");
+		REQUIRE(entry != engine::ecs::NULL_ENTITY);
+		REQUIRE(engine::gui::Focus(store, entry));
+	});
+	ImGui::NewFrame();
+	ImGui::SetNextWindowFocus();
+	editor.DrawPluginWidgets();
+	ImGui::Render();
+	const std::string window =
+		studio::PluginWidgetLabel(editor.ScriptPlugins.front(), editor.ScriptPlugins.front().Widgets.front());
+	ImGui::SetWindowFocus(window.c_str());
+	ImGui::GetIO().AddInputCharactersUTF8("hello caf\xC3\xA9 \xF0\x9F\x98\x80");
+	ImGui::NewFrame();
+	editor.DrawPluginWidgets();
+	CHECK(editor.GuiTextInputFrame == ImGui::GetFrameCount());
+	ImGui::Render();
+	editor.Universe->Enter(editor.Active, [&](const Store &store) {
+		const auto *label = store.Get<engine::gui::Label>(entry);
+		REQUIRE(label != nullptr);
+		CHECK(label->Text == "hello caf\xC3\xA9 \xF0\x9F\x98\x80");
+	});
+	editor.Universe->Enter(editor.Active, [&](Store &store) {
+		auto *element = store.GetMutable<engine::gui::Element>(entry);
+		REQUIRE(element != nullptr);
+		element->Visible = false;
+	});
+	ImGui::GetIO().AddInputCharactersUTF8("x");
+	ImGui::NewFrame();
+	editor.DrawPluginWidgets();
+	CHECK(editor.GuiTextInputFrame != ImGui::GetFrameCount());
+	ImGui::Render();
+	editor.Universe->Enter(editor.Active, [&](const Store &store) {
+		const auto *label = store.Get<engine::gui::Label>(entry);
+		REQUIRE(label != nullptr);
+		CHECK(label->Text == "hello caf\xC3\xA9 \xF0\x9F\x98\x80");
+	});
+	ImGui::NewFrame();
+	ImGui::SetNextWindowFocus();
+	ImGui::Begin("other panel");
+	CHECK(ImGui::IsWindowFocused());
+	ImGui::End();
+	editor.DrawPluginWidgets();
+	CHECK(editor.GuiTextInputFrame != ImGui::GetFrameCount());
+	ImGui::Render();
+}
+
 TEST_CASE("a widget renders through its callback and only then", "[studio][plugins]") {
 	engine::scene::EnsureClassTree();
 	Folder folder;
@@ -1568,4 +2800,568 @@ TEST_CASE("Selection refuses the wrong shape and skips the wrong items", "[studi
 	// Five items were skipped across the two calls, which is what the warning
 	// counts.
 	CHECK(surface->Ignored == 5);
+}
+
+namespace {
+	void WriteFile(const std::filesystem::path &path, const char *text) {
+		std::filesystem::create_directories(path.parent_path());
+		std::ofstream(path) << text;
+	}
+}
+
+TEST_CASE("a playtest client plugin builds its tree in a replica", "[studio][plugins][replication]") {
+	engine::scene::EnsureClassTree();
+	Folder folder;
+	const std::filesystem::path root = folder.Root / "replica-tool";
+	WriteFile(root / "plugin.json", R"({"name": "Replica Tool", "runs": "playtest-client"})");
+	WriteFile(
+		root / "main.luau",
+		"assert(require('./lib').answer == 42)\n"
+		"assert(require(script.Parent.Kit.Tool) == 7, 'a script in a model file builds in a replica')\n"
+		"assert(script.Parent.Config.Inner.Value == 'kept', 'a model property is written locally')\n"
+		"local made = Instance.new('Folder')\n"
+		"made.Parent = script.Parent\n"
+		"ran = true\n"
+	);
+	WriteFile(root / "lib.luau", "return {answer = 42}\n");
+	WriteFile(
+		root / "Config.model.json",
+		R"({"className": "Folder", "children": [{"name": "Inner", "className": "StringValue", "properties": {"Value": "kept"}}]})"
+	);
+	WriteFile(
+		root / "Kit.rbxmx",
+		R"(<roblox version="4"><Item class="Folder"><Properties><string name="Name">Kit</string></Properties>)"
+		R"(<Item class="ModuleScript"><Properties><string name="Name">Tool</string>)"
+		R"(<ProtectedString name="Source"><![CDATA[return 7]]></ProtectedString></Properties></Item></Item></roblox>)"
+	);
+
+	Store replica("replica-plugin");
+	const Entity game =
+		replica.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Folder")), "Game");
+	replica.SetAdoptOnly(true);
+	std::vector<LoadedPlugin> plugins = DiscoverPlugins(folder.Root);
+	StartPlugins(plugins, replica, {}, PluginRunTarget::PlaytestClient);
+	REQUIRE(plugins.size() == 1);
+	INFO(plugins.front().Error);
+	REQUIRE(plugins.front().Running);
+
+	const Entity instance = plugins.front().Tree.Instance();
+	CHECK(Store::IsPredicted(instance));
+	CHECK(Store::IsPredicted(replica.ParentOf(instance)));
+	CHECK(Store::IsPredicted(replica.FindFirstChild(instance, "Config")));
+
+	// Authority over the game's own rows is unchanged.
+	CHECK(
+		replica.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Folder")), "x") == NULL_ENTITY
+	);
+	std::string renamed = "Renamed";
+	CHECK_FALSE(replica.SetProperty(game, engine::core::Name("Name"), &renamed, sizeof(renamed)));
+}
+
+TEST_CASE("a plugin folder is its instance tree and require follows it", "[studio][plugins][require]") {
+	engine::scene::EnsureClassTree();
+	Folder folder;
+	const std::filesystem::path root = folder.Root / "anatomy";
+	WriteFile(root / "plugin.json", R"({"name": "Anatomy"})");
+	WriteFile(
+		root / "main.luau",
+		"local a = require('./core/a')\n"
+		"assert(a.value == 42, 'core/a sees shared/b')\n"
+		"assert(require(script.Parent.core.a) == a, 'a path and an instance are one module')\n"
+		"assert(script.Parent:IsA('Plugin'))\n"
+		"assert(script.Parent.Parent:IsA('PluginGuiService'))\n"
+		"assert(script.Parent.Config.Inner:IsA('Folder'), 'a model.json is its instances')\n"
+		"local ok, refused = pcall(require, '../../outside')\n"
+		"assert(not ok and string.find(refused, \"leaves plugin 'Anatomy'\"), refused)\n"
+		"local ok2, cycle = pcall(require, './loop/x')\n"
+		"assert(not ok2 and string.find(cycle, \"'loop/y.luau' requires 'loop/x.luau'\"), cycle)\n"
+		"local ok3, line = pcall(require, './broken')\n"
+		"assert(not ok3 and string.find(line, 'broken.luau:2'), line)\n"
+		"ran = (ran or 0) + 1\n"
+	);
+	WriteFile(root / "core" / "a.luau", "local b = require('../shared/b')\nreturn {value = b.base * 2}\n");
+	WriteFile(root / "shared" / "b.luau", "return {base = 21}\n");
+	WriteFile(root / "loop" / "x.luau", "return require('./y')\n");
+	WriteFile(root / "loop" / "y.luau", "return require('./x')\n");
+	WriteFile(root / "broken.luau", "local x = 1\nerror('boom')\n");
+	WriteFile(root / "extra.server.luau", "assert(script.Name == 'extra')\n");
+	WriteFile(
+		root / "Config.model.json",
+		R"({"className": "Folder", "children": [{"name": "Inner", "className": "Folder"}]})"
+	);
+
+	Store store("plugin-require");
+	std::vector<LoadedPlugin> plugins = DiscoverPlugins(folder.Root);
+	StartPlugins(plugins, store);
+	REQUIRE(plugins.size() == 1);
+	INFO(plugins.front().Error);
+	REQUIRE(plugins.front().Running);
+
+	const Entity service = store.FindFirstRoot("PluginGuiService");
+	REQUIRE(service != NULL_ENTITY);
+	CHECK(store.Has<engine::ecs::NotArchivable>(service));
+	const Entity instance = plugins.front().Tree.Instance();
+	CHECK(store.ParentOf(instance) == service);
+	CHECK(store.InstanceNameOf(instance).Text() == "Anatomy");
+	const Entity core = store.FindFirstChild(instance, "core");
+	REQUIRE(core != NULL_ENTITY);
+	CHECK(store.IsA(store.FindFirstChild(core, "a"), engine::script::ModuleScriptClass()));
+	CHECK(store.IsA(store.FindFirstChild(instance, "extra"), engine::script::ScriptClass()));
+
+	// A world script never runs a plugin's scripts: the plugin host does.
+	CHECK(engine::script::ScriptsIn(store, true, true).empty());
+
+	plugins.clear();
+	CHECK_FALSE(store.Alive(instance));
+}
+
+TEST_CASE("plugin is a Plugin instance with Roblox's members", "[studio][plugins]") {
+	engine::scene::EnsureClassTree();
+	Folder folder;
+	folder.Add(
+		"roblox",
+		R"({"name": "Roblox Shaped", "id": "roblox-shaped"})",
+		"assert(plugin.Name == 'Roblox Shaped')\n"
+		"assert(plugin:IsA('Plugin'))\n"
+		"local toolbar = plugin:CreateToolbar('Shapes')\n"
+		"assert(toolbar.Parent == plugin)\n"
+		"local button = toolbar:CreateButton('make', 'Make a shape', 'rbxassetid://1', 'Make')\n"
+		"button.ClickableWhenViewportHidden = true\n"
+		"clicks = 0\n"
+		"button.Click:Connect(function() clicks += 1; plugin:SetSetting('clicks', clicks) end)\n"
+		"assert(plugin:GetSetting('missing') == nil)\n"
+		"local info = DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Float, true, false, 200, 300, 150, "
+		"150)\n"
+		"local widget = plugin:CreateDockWidgetPluginGui('ShapePanel', info)\n"
+		"widget.Title = 'Shape Panel'\n"
+		"assert(widget.Title == 'Shape Panel' and widget.Enabled)\n"
+		"assert(widget.Parent == game:GetService('PluginGuiService'))\n"
+		"local action = plugin:CreatePluginAction('shape.make', 'Make Shape', 'Makes one', '', true)\n"
+		"assert(action.ActionId == 'shape.make')\n"
+		"assert(plugin.CreateToolbar ~= nil and type(plugin.CreateWidget) == 'function')\n"
+		"plugin.Deactivation:Connect(function() deactivated = true end)\n"
+		"plugin:Activate(true)\n"
+		"assert(plugin:IsActivated() and plugin:IsActivatedWithExclusiveMouse())\n"
+		"assert(plugin:GetMouse():IsA('PluginMouse'))\n"
+		"assert(type(plugin:GetSelectedRibbonTool()) == 'string')\n"
+	);
+
+	studio::Editor editor;
+	Store store("plugin-roblox");
+	std::vector<LoadedPlugin> plugins = DiscoverPlugins(folder.Root);
+	StartPlugins(plugins, store, [&editor, &store](LoadedPlugin &plugin) {
+		return studio::MakePluginSurface(editor, plugin, store);
+	});
+	REQUIRE(plugins.size() == 1);
+	LoadedPlugin &plugin = plugins.front();
+	INFO(plugin.Error);
+	REQUIRE(plugin.Running);
+
+	REQUIRE(plugin.Toolbars.size() == 1);
+	REQUIRE(plugin.Toolbars[0].Buttons.size() == 1);
+	const PluginButton &button = plugin.Toolbars[0].Buttons[0];
+	CHECK(button.Name == "Make");
+	CHECK(button.Id == "make");
+	CHECK(button.ClickableWhenViewportHidden);
+	REQUIRE(plugin.Widgets.size() == 1);
+	CHECK(plugin.Widgets[0].Title == "Shape Panel");
+	REQUIRE(plugin.Actions.size() == 1);
+	CHECK(plugin.Actions[0].Text == "Make Shape");
+
+	// A press fires `Click`, and the handler's setting reaches the disk.
+	REQUIRE(plugin.Vm->FireHostEvent(button.Instance, "Click", {}));
+	std::ifstream settings(studio::PluginSettingsPath(plugin));
+	REQUIRE(settings);
+	CHECK(nlohmann::json::parse(settings).at("clicks") == 1);
+	CHECK(plugin.Vm->Run("assert(plugin:GetSetting('clicks') == 1)", "check"));
+
+	REQUIRE(
+		plugin.Vm->Run("plugin.Unloading:Connect(function() plugin:SetSetting('unloaded', true) end)", "u")
+	);
+	const Entity widgetGui = plugin.Widgets[0].Gui;
+	const std::filesystem::path settingsPath = studio::PluginSettingsPath(plugin);
+	studio::UnloadPlugins(plugins);
+	CHECK(plugins.empty());
+	CHECK_FALSE(store.Alive(widgetGui));
+	std::ifstream after(settingsPath);
+	CHECK(nlohmann::json::parse(after).at("unloaded") == true);
+}
+
+TEST_CASE("plugin menus wait for a choice and selection changes are signals", "[studio][plugins]") {
+	engine::scene::EnsureClassTree();
+	Folder folder;
+	folder.Add(
+		"menus",
+		R"({"name": "Menus"})",
+		"local Selection = game:GetService('Selection')\n"
+		"local changed = 0\n"
+		"local connection\n"
+		"connection = Selection.SelectionChanged:Connect(function()\n"
+		"\tchanged += 1\n"
+		"\tconnection:Disconnect()\n"
+		"\tplugin:SetSetting('changed', changed)\n"
+		"end)\n"
+		"Selection.SelectionChanged:Once(function() plugin:SetSetting('once', true) end)\n"
+		"local menu = plugin:CreatePluginMenu('main', 'Main')\n"
+		"assert(menu:IsA('PluginMenu') and menu.Title == 'Main')\n"
+		"local one = menu:AddNewAction('menus.one', 'One')\n"
+		"local sub = plugin:CreatePluginMenu('sub', 'More')\n"
+		"sub:AddNewAction('menus.two', 'Two')\n"
+		"menu:AddSeparator()\n"
+		"menu:AddMenu(sub)\n"
+		"task.spawn(function() plugin:SetSetting('picked', menu:ShowAsync() == one) end)\n"
+	);
+
+	studio::Editor editor;
+	Store store("plugin-menus");
+	std::vector<LoadedPlugin> plugins = DiscoverPlugins(folder.Root);
+	StartPlugins(plugins, store, [&editor, &store](LoadedPlugin &plugin) {
+		return studio::MakePluginSurface(editor, plugin, store);
+	});
+	REQUIRE(plugins.size() == 1);
+	LoadedPlugin &plugin = plugins.front();
+	INFO(plugin.Error);
+	REQUIRE(plugin.Running);
+
+	// Two menus, the submenu row after a separator, and menu-only actions.
+	REQUIRE(plugin.Menus.size() == 2);
+	REQUIRE(plugin.Menus[0].Rows.size() == 3);
+	CHECK(plugin.Menus[0].Rows[1].Target == NULL_ENTITY);
+	CHECK(plugin.Menus[0].Rows[2].Submenu);
+	REQUIRE(plugin.Actions.size() == 2);
+	CHECK_FALSE(plugin.Actions[0].Listed);
+
+	// `ShowAsync` suspended its caller; choosing answers with the action.
+	REQUIRE(plugin.Showing.Token != 0);
+	CHECK(plugin.Showing.Menu == plugin.Menus[0].Instance);
+	const auto setting = [&plugin](const char *key) {
+		std::ifstream file(studio::PluginSettingsPath(plugin));
+		const nlohmann::json settings = file ? nlohmann::json::parse(file, nullptr, false) : nlohmann::json();
+		return settings.is_object() && settings.contains(key) ? settings.at(key) : nlohmann::json();
+	};
+	CHECK(setting("picked").is_null());
+	REQUIRE(plugin.Vm->ResolveHostCall(
+		plugin.Showing.Token, true, engine::script::HostValue::Of(plugin.Actions[0].Instance), {}
+	));
+	REQUIRE(plugin.Vm->Heartbeat(0.0f));
+	CHECK(setting("picked") == true);
+
+	// One dispatcher in the host's slot fans out to every connection, and a
+	// disconnected one stops hearing.
+	REQUIRE(plugin.OnSelectionChanged.Valid());
+	CHECK(plugin.Vm->Invoke(plugin.OnSelectionChanged, {}));
+	CHECK(plugin.Vm->Invoke(plugin.OnSelectionChanged, {}));
+	CHECK(setting("changed") == 1);
+	CHECK(setting("once") == true);
+}
+
+TEST_CASE("a JavaScript plugin gets the Plugin object and relative require", "[studio][plugins][require]") {
+	engine::scene::EnsureClassTree();
+	Folder folder;
+	const std::filesystem::path root = folder.Root / "javascript";
+	WriteFile(root / "plugin.json", R"({"name": "JS Shaped", "main": "main.js"})");
+	WriteFile(
+		root / "main.js",
+		"const counter = require('./core/counter');\n"
+		"if (counter.base !== 42) throw new Error('core/counter sees shared/base');\n"
+		"if (require(script.Parent.FindFirstChild('core').FindFirstChild('counter')) !== counter)\n"
+		"\tthrow new Error('a path and an instance are one module');\n"
+		"let cycle = '';\n"
+		"try { require('./loop/x'); } catch (error) { cycle = String(error); }\n"
+		"if (!cycle.includes(\"'loop/y.js' requires 'loop/x.js'\")) throw new Error(cycle);\n"
+		"if (!plugin.IsA('Plugin') || plugin.Name !== 'JS Shaped') throw new Error('plugin object');\n"
+		"const toolbar = plugin.CreateToolbar('JS Tools');\n"
+		"const button = toolbar.CreateButton('js-make', 'Make one', '', 'Make');\n"
+		"plugin.CreateLabel(toolbar, 'Ready');\n"
+		"button.Click.Connect(() => plugin.SetSetting('clicks', 1));\n"
+		"plugin.Unloading.Connect(() => plugin.SetSetting('unloaded', true));\n"
+	);
+	WriteFile(
+		root / "core" / "counter.js",
+		"const shared = require('../shared/base');\nreturn { base: shared.value * 2 };\n"
+	);
+	WriteFile(root / "shared" / "base.js", "return { value: 21 };\n");
+	WriteFile(root / "loop" / "x.js", "return require('./y');\n");
+	WriteFile(root / "loop" / "y.js", "return require('./x');\n");
+	WriteFile(root / "extra.server.js", "plugin.SetSetting('extra', script.Name);\n");
+	WriteFile(root / "ignored.server.luau", "error('a Luau script in a JavaScript plugin does not run')\n");
+
+	studio::Editor editor;
+	Store store("plugin-javascript");
+	std::vector<LoadedPlugin> plugins = DiscoverPlugins(folder.Root);
+	StartPlugins(plugins, store, [&editor, &store](LoadedPlugin &plugin) {
+		return studio::MakePluginSurface(editor, plugin, store);
+	});
+	REQUIRE(plugins.size() == 1);
+	LoadedPlugin &plugin = plugins.front();
+	INFO(plugin.Error);
+	REQUIRE(plugin.Running);
+	REQUIRE(plugin.Toolbars.size() == 1);
+	REQUIRE(plugin.Toolbars[0].Buttons.size() == 2);
+
+	REQUIRE(plugin.Vm->FireHostEvent(plugin.Toolbars[0].Buttons[0].Instance, "Click", {}));
+	const std::filesystem::path settingsPath = studio::PluginSettingsPath(plugin);
+	studio::UnloadPlugins(plugins);
+	std::ifstream file(settingsPath);
+	REQUIRE(file);
+	const nlohmann::json settings = nlohmann::json::parse(file);
+	CHECK(settings.at("clicks") == 1);
+	CHECK(settings.at("extra") == "extra");
+	CHECK(settings.at("unloaded") == true);
+}
+
+TEST_CASE("a script outside a plugin has no plugin surface", "[studio][plugins][security]") {
+	engine::scene::EnsureClassTree();
+	Store store("game-world");
+	const auto game = engine::script::MakeRuntime(store, engine::script::Language::Luau);
+	REQUIRE(game != nullptr);
+	CHECK(game->Run("assert(plugin == nil)", "game"));
+	CHECK_FALSE(game->Run("game:GetService('PluginGuiService')", "game"));
+	CHECK(game->LastError().find("plugin-host") != std::string::npos);
+	// A game's path require walks the game's tree from a script; a chunk with
+	// none has nothing to be relative to, and never reaches a plugin resolver.
+	CHECK_FALSE(game->Run("require('./x')", "game"));
+	CHECK(game->LastError().find("no requiring script") != std::string::npos);
+}
+
+TEST_CASE("every example plugin loads, answers its buttons and unloads", "[studio][plugins][examples]") {
+	engine::scene::EnsureClassTree();
+	Folder folder;
+	studio::Editor editor;
+	Store store("example-plugins");
+	std::vector<LoadedPlugin> plugins = DiscoverPlugins(STUDIO_EXAMPLE_PLUGINS);
+	REQUIRE(plugins.size() == 4);
+	StartPlugins(plugins, store, [&editor, &store](LoadedPlugin &plugin) {
+		return studio::MakePluginSurface(editor, plugin, store);
+	});
+
+	std::vector<Entity> made;
+	for (LoadedPlugin &plugin : plugins) {
+		INFO(plugin.Manifest.Name << ": " << plugin.Error);
+		REQUIRE(plugin.Running);
+		made.push_back(plugin.Tree.Instance());
+		REQUIRE_FALSE(plugin.Toolbars.empty());
+		for (const PluginToolbar &toolbar : plugin.Toolbars) {
+			for (const PluginButton &button : toolbar.Buttons) {
+				CHECK(plugin.Vm->FireHostEvent(button.Instance, "Click", {}));
+			}
+		}
+		for (const PluginWidget &widget : plugin.Widgets)
+			made.push_back(widget.Gui);
+	}
+
+	studio::UnloadPlugins(plugins);
+	for (const Entity instance : made)
+		CHECK_FALSE(store.Alive(instance));
+}
+
+namespace {
+	// Native dialogs that answer at once: a save or open lands in `Folder`,
+	// and the clipboard is a string.
+	class FakeNative final : public studio::PluginNative {
+	  public:
+		std::filesystem::path Folder;
+		std::string Clipboard;
+		std::string LastFilter;
+
+		void SaveFile(
+			std::string_view name, std::vector<studio::PluginFileFilter> filters, Answer answer
+		) override {
+			if (!filters.empty()) LastFilter = filters.front().Pattern;
+			answer((Folder / name).string());
+		}
+		void OpenFile(std::vector<studio::PluginFileFilter>, Answer answer) override {
+			answer((Folder / "big.bin").string());
+		}
+		void OpenFolder(Answer answer) override {
+			answer(Folder.string());
+		}
+		bool SetClipboard(const std::string &text) override {
+			Clipboard = text;
+			return true;
+		}
+		std::string GetClipboard() override {
+			return Clipboard;
+		}
+	};
+
+	nlohmann::json SettingOf(const LoadedPlugin &plugin, const char *key) {
+		std::ifstream file(studio::PluginSettingsPath(plugin));
+		const nlohmann::json settings = file ? nlohmann::json::parse(file, nullptr, false) : nlohmann::json();
+		return settings.is_object() && settings.contains(key) ? settings.at(key) : nlohmann::json();
+	}
+}
+
+TEST_CASE("plugin files go through a dialog and the clipboard round trips", "[studio][plugins][files]") {
+	engine::scene::EnsureClassTree();
+	Folder folder;
+	const std::filesystem::path out = folder.Root / "out";
+	std::filesystem::create_directories(out);
+	const std::string luau =
+		"task.spawn(function()\n"
+		"\tlocal big = buffer.fromstring(string.rep(string.char(0, 1, 255, 10), 262144))\n"
+		"\tlocal saved = plugin:SaveFile('big.bin', big, {{ Name = 'Binary', Pattern = 'bin' }})\n"
+		"\tlocal opened = plugin.OpenFile({{ Pattern = 'bin' }})\n"
+		"\tplugin:SetSetting('same', saved == 'big.bin' and opened.Name == 'big.bin'\n"
+		"\t\tand buffer.tostring(opened.Data) == buffer.tostring(big))\n"
+		"\tplugin:SetSetting('folder', plugin:SaveFolder('pack', {\n"
+		"\t\t['character.json'] = '{}', ['tiles/1001.png'] = buffer.fromstring('png') }))\n"
+		"\tlocal ok, err = pcall(function() return plugin:SaveFolder('x', { ['../out'] = 'no' }) end)\n"
+		"\tplugin:SetSetting('escape', not ok and string.find(err, 'inside') ~= nil)\n"
+		"\tplugin:SetClipboard('share')\n"
+		"\tplugin:SetSetting('clip', plugin:GetClipboard())\n"
+		"end)\n";
+	const std::string javascript =
+		"(async () => {\n"
+		"\tconst big = new Uint8Array(1048576);\n"
+		"\tfor (let i = 0; i < big.length; i++) big[i] = i % 251;\n"
+		"\tconst saved = await plugin.SaveFile('big.bin', big);\n"
+		"\tconst opened = await plugin.OpenFile([{ Name: 'Binary', Pattern: 'bin' }]);\n"
+		"\tlet same = saved === 'big.bin' && opened.Data.length === big.length;\n"
+		"\tfor (let i = 0; same && i < big.length; i++) same = opened.Data[i] === big[i];\n"
+		"\tplugin.SetSetting('same', same);\n"
+		"\tplugin.SetSetting('folder', await plugin.SaveFolder('pack', {\n"
+		"\t\t'character.json': '{}', 'tiles/1001.png': new Uint8Array([1, 2]) }));\n"
+		"\tplugin.SetSetting('escape', true);\n"
+		"\tplugin.SetClipboard('share');\n"
+		"\tplugin.SetSetting('clip', plugin.GetClipboard());\n"
+		"})();\n";
+	const bool isLuau = GENERATE(true, false);
+	if (isLuau)
+		folder.Add("files", R"({"name": "Files"})", luau.c_str());
+	else
+		folder.AddWithMain("files", R"({"name": "Files", "main": "main.js"})", "main.js", javascript.c_str());
+
+	studio::Editor editor;
+	auto native = std::make_unique<FakeNative>();
+	FakeNative &fake = *native;
+	fake.Folder = out;
+	editor.PluginNativeHost = std::move(native);
+	Store store("plugin-files");
+	std::vector<LoadedPlugin> plugins = DiscoverPlugins(folder.Root);
+	StartPlugins(plugins, store, [&editor, &store](LoadedPlugin &plugin) {
+		return studio::MakePluginSurface(editor, plugin, store);
+	});
+	REQUIRE(plugins.size() == 1);
+	LoadedPlugin &plugin = plugins.front();
+	INFO(plugin.Error);
+	REQUIRE(plugin.Running);
+
+	// Each file call waits for its dialog and resumes on a later beat.
+	for (int beat = 0; beat < 3; beat++) {
+		CHECK(plugin.Filing.Token != 0);
+		editor.ResolvePluginFiles(plugins);
+		REQUIRE(plugin.Vm->Heartbeat(0.0f));
+	}
+	INFO(plugin.Vm->LastError());
+	CHECK(plugin.Filing.Token == 0);
+	CHECK(std::filesystem::file_size(out / "big.bin") == 1048576u);
+	CHECK(SettingOf(plugin, "same") == true);
+	CHECK(SettingOf(plugin, "folder") == "pack");
+	CHECK(std::filesystem::exists(out / "pack" / "character.json"));
+	CHECK(std::filesystem::exists(out / "pack" / "tiles" / "1001.png"));
+	CHECK(SettingOf(plugin, "escape") == true);
+	CHECK(fake.Clipboard == "share");
+	CHECK(SettingOf(plugin, "clip") == "share");
+	if (isLuau) CHECK(fake.LastFilter == "bin");
+}
+
+TEST_CASE("a plugin runtime holds what its manifest's memory limit allows", "[studio][plugins][memory]") {
+	engine::scene::EnsureClassTree();
+	Folder folder;
+	folder.Add("big", R"({"name": "Big", "memoryMegabytes": 256})", "");
+	folder.Add("small", R"({"name": "Small"})", "");
+	Store store("plugin-memory");
+	std::vector<LoadedPlugin> plugins = DiscoverPlugins(folder.Root);
+	StartPlugins(plugins, store);
+	const LoadedPlugin *big = Named(plugins, "Big");
+	const LoadedPlugin *small = Named(plugins, "Small");
+	REQUIRE(big != nullptr);
+	REQUIRE(small != nullptr);
+	REQUIRE(big->Running);
+	REQUIRE(small->Running);
+
+	const char *hold = "local keep = {} for i = 1, 200 do keep[i] = buffer.create(1024 * 1024) end";
+	CHECK(big->Vm->Run(hold, "hold"));
+	CHECK_FALSE(small->Vm->Run(hold, "hold"));
+}
+
+TEST_CASE("plugin ReadFile reads data files inside the plugin's own folder", "[studio][plugins][files]") {
+	engine::scene::EnsureClassTree();
+	Folder folder;
+	folder.Add(
+		"data",
+		R"({"name": "Data"})",
+		"local bytes = plugin:ReadFile('family/human/data.bin')\n"
+		"plugin:SetSetting('read', buffer.len(bytes) == 3 and buffer.readu8(bytes, 2) == 255)\n"
+		"plugin:SetSetting('flat', buffer.len(plugin.ReadFile('family/human/data.bin')) == 3)\n"
+		"plugin:SetSetting('missing', plugin:ReadFile('nothing.bin') == nil)\n"
+		"plugin:SetSetting('escape', not pcall(function() return plugin:ReadFile('../x') end))\n"
+		"plugin:SetSetting('absolute', not pcall(function() return plugin:ReadFile('/etc/hostname') end))\n"
+	);
+	std::filesystem::create_directories(folder.Root / "data" / "family" / "human");
+	std::ofstream(folder.Root / "data" / "family" / "human" / "data.bin", std::ios::binary)
+		<< std::string("\x01\x02\xff", 3);
+	std::ofstream(folder.Root / "x") << "outside";
+
+	studio::Editor editor;
+	Store store("plugin-read-file");
+	std::vector<LoadedPlugin> plugins = DiscoverPlugins(folder.Root);
+	StartPlugins(plugins, store, [&editor, &store](LoadedPlugin &plugin) {
+		return studio::MakePluginSurface(editor, plugin, store);
+	});
+	REQUIRE(plugins.size() == 1);
+	LoadedPlugin &plugin = plugins.front();
+	INFO(plugin.Error);
+	REQUIRE(plugin.Running);
+	CHECK(SettingOf(plugin, "read") == true);
+	CHECK(SettingOf(plugin, "flat") == true);
+	CHECK(SettingOf(plugin, "missing") == true);
+	CHECK(SettingOf(plugin, "escape") == true);
+	CHECK(SettingOf(plugin, "absolute") == true);
+}
+
+TEST_CASE("plugin text fields hold long text up to their limit", "[studio][plugins][gui][input]") {
+	engine::scene::EnsureClassTree();
+	Folder folder;
+	const auto path = folder.Root / "config" / "plugins" / "long-text";
+	std::filesystem::create_directories(path);
+	std::ofstream(path / "plugin.json") << R"({"name":"Long Text"})";
+	std::ofstream(path / "main.luau")
+		<< "local panel = plugin.CreateWidget('Share', true)\n"
+		   "local share = string.rep('abcdé', 4096)\n"
+		   "plugin.SetWidgetRender(panel, function()\n"
+		   "  plugin:SetSetting('single', plugin.InputText('Share', share) == share)\n"
+		   "  plugin:SetSetting('multi', plugin.InputTextMultiline('Many', share) == share)\n"
+		   "  plugin:SetSetting('cut', plugin.InputText('Cut', 'abé', 3))\n"
+		   "end)\n";
+	struct Context {
+		ImGuiContext *Handle = ImGui::CreateContext();
+		Context() {
+			ImGuiIO &io = ImGui::GetIO();
+			io.DisplaySize = ImVec2(1280, 720);
+			io.DeltaTime = 1.0f / 60.0f;
+			io.IniFilename = nullptr;
+			io.Fonts->AddFontDefault();
+			io.Fonts->Build();
+		}
+		~Context() {
+			ImGui::DestroyContext(Handle);
+		}
+	} context;
+	studio::Editor editor;
+	editor.Universe = std::make_unique<engine::world::Universe>();
+	editor.Active = editor.Universe->Create({.Name = Name("text-world")});
+	editor.LoadPlugins();
+	REQUIRE(editor.ScriptPlugins.size() == 1);
+	const LoadedPlugin &plugin = editor.ScriptPlugins.front();
+	INFO(plugin.Error);
+	REQUIRE(plugin.Running);
+	ImGui::NewFrame();
+	editor.DrawPluginWidgets();
+	ImGui::Render();
+	// 24 KiB of text survives both fields, and a cut never splits a character.
+	CHECK(SettingOf(plugin, "single") == true);
+	CHECK(SettingOf(plugin, "multi") == true);
+	CHECK(SettingOf(plugin, "cut") == "ab");
 }

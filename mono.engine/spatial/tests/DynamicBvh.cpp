@@ -17,6 +17,7 @@ TEST_SUITE_ID("engine.spatial.dynamicbvh")
 TEST_DEPENDS("engine.core.types.aabb")
 TEST_DEPENDS("engine.core.types.ray")
 TEST_DEPENDS("engine.spatial.layermask")
+TEST_TIER("fast")
 
 using engine::core::AABB;
 using engine::core::Ray;
@@ -107,6 +108,63 @@ TEST_CASE("dynamic hierarchy keeps nearest ray hits and bounded output determini
 	REQUIRE(result.Overflowed);
 	CHECK(hits[0].Id == 3u);
 	CHECK(hits[1].Id == 9u);
+	std::array<engine::core::RayHit, 3> complete{};
+	const auto exact = RaycastAll(tree, ray, 10.0f, LayerMask::All(), complete);
+	CHECK_FALSE(exact.Overflowed);
+	REQUIRE(exact.Written == complete.size());
+	CHECK(complete[0].Id == 3u);
+	CHECK(complete[1].Id == 9u);
+	CHECK(complete[2].Id == 5u);
+	CHECK(RaycastAll(tree, ray, 10.0f, LayerMask::All(), {}).Overflowed);
+	CHECK_FALSE(RaycastAll(tree, ray, 1.0f, LayerMask::All(), {}).Overflowed);
+}
+
+TEST_CASE("dynamic hierarchy diagonal rays match grid hits through empty segment bounds", "[dynamicbvh]") {
+	std::vector<Proxy> proxies;
+	for (uint64_t row = 0; row < 16; ++row) {
+		for (uint64_t column = 0; column < 16; ++column) {
+			proxies.push_back(
+				{1 + row * 16 + column,
+				 AABB::FromCentre({float(column) * 2, 0, float(row) * 2}, {.4f, .4f, .4f}),
+				 LayerMask::Only(uint32_t((row + column) % 2))}
+			);
+		}
+	}
+	DynamicBvh tree;
+	HashGrid grid;
+	tree.Rebuild(proxies);
+	grid.Rebuild(proxies);
+	const std::array rays{
+		Ray{{-2, 0, -2}, Vector3{1, 0, 1}.Unit()},
+		Ray{{32, 0, 32}, Vector3{-1, 0, -1}.Unit()},
+		Ray{{-2, 0, -1}, Vector3{1, 0, 1}.Unit()},
+		Ray{{-2, -.1f, -2}, Vector3{1, .01f, 1}.Unit()},
+		Ray{{0, .4f, 0}, Vector3::XAxis},
+		Ray{{0, .4f, 0}, Vector3{-1, -0.0f, 0}},
+	};
+	for (const Ray &ray : rays) {
+		for (float distance : {1.0f, 8.0f, 48.0f}) {
+			for (LayerMask mask : {LayerMask::All(), LayerMask::Only(0), LayerMask::Only(1)}) {
+				const auto actual = Raycast(tree, ray, distance, mask);
+				const auto expected = Raycast(grid, ray, distance, mask);
+				REQUIRE(actual.has_value() == expected.has_value());
+				if (actual) {
+					CHECK(actual->Id == expected->Id);
+					CHECK(actual->Distance == expected->Distance);
+					CHECK(actual->Normal == expected->Normal);
+				}
+				std::array<engine::core::RayHit, 2> actualHits{}, expectedHits{};
+				const auto found = RaycastAll(tree, ray, distance, mask, actualHits);
+				const auto reference = RaycastAll(grid, ray, distance, mask, expectedHits);
+				REQUIRE(found.Written == reference.Written);
+				CHECK(found.Overflowed == reference.Overflowed);
+				for (size_t index = 0; index < found.Written; ++index) {
+					CHECK(actualHits[index].Id == expectedHits[index].Id);
+					CHECK(actualHits[index].Distance == expectedHits[index].Distance);
+				}
+			}
+		}
+	}
 }
 
 TEST_CASE("dynamic hierarchy filters layers and supports sphere and swept-box candidates", "[dynamicbvh]") {
@@ -402,4 +460,125 @@ TEST_CASE("property-style sync histories match independent grid queries", "[dyna
 		std::sort(rebuiltIds.begin(), rebuiltIds.begin() + referenceResult.Written);
 		CHECK(std::equal(syncedIds.begin(), syncedIds.begin() + syncedResult.Written, rebuiltIds.begin()));
 	}
+}
+
+TEST_CASE("bounded dynamic hierarchy avoids eager pairs and counts rejected nodes", "[dynamicbvh]") {
+	using engine::spatial::TraversalBudget;
+	DynamicBvh tree;
+	std::vector<Proxy> proxies;
+	for (uint64_t id = 0; id < 64; id++)
+		proxies.push_back(Cube(id, 0.0f));
+	TraversalBudget build{10000};
+	REQUIRE(tree.Rebuild(proxies, build));
+	CHECK_FALSE(tree.Stats().PairCacheAvailable);
+	CHECK(tree.Stats().CachedPairs == 0);
+	TraversalBudget pairs{10};
+	size_t emitted = 0;
+	CHECK_FALSE(tree.ForEachOverlappingPair(
+		[&](const Proxy &, const Proxy &) {
+			emitted++;
+			return true;
+		},
+		pairs
+	));
+	CHECK(pairs.Exhausted);
+	CHECK(pairs.Remaining == 0);
+	CHECK(emitted < 64 * 63 / 2);
+	TraversalBudget completePairs{100000};
+	emitted = 0;
+	REQUIRE(tree.ForEachOverlappingPair(
+		[&](const Proxy &, const Proxy &) {
+			emitted++;
+			return true;
+		},
+		completePairs
+	));
+	CHECK(emitted == 64 * 63 / 2);
+
+	std::array<uint64_t, 64> ids{};
+	TraversalBudget rejected{1};
+	const auto query = OverlapBox(
+		tree, AABB::FromCentre(Vector3::Zero, Vector3{1.0f, 1.0f, 1.0f}), LayerMask{}, ids, rejected
+	);
+	CHECK(query.BudgetExhausted);
+	CHECK_FALSE(query.Overflowed);
+	CHECK(query.Written == 0);
+	TraversalBudget denied{0};
+	CHECK_FALSE(tree.Rebuild(proxies, denied));
+	CHECK(tree.ProxyCount() == 0);
+}
+
+TEST_CASE("bounded dynamic sync preserves contained leaves and admits escaped rebuilds", "[dynamicbvh]") {
+	using engine::spatial::TraversalBudget;
+	DynamicBvh tree;
+	std::array<Proxy, 2> proxies{Cube(7, 0.0f), Cube(3, 1.0f)};
+	TraversalBudget build{10000};
+	REQUIRE(tree.Rebuild(proxies, build));
+	proxies[0] = Cube(7, 0.1f);
+	TraversalBudget contained{2};
+	REQUIRE(tree.Sync(proxies, tree.Preflight(proxies), contained));
+	CHECK(contained.Remaining == 0);
+	CHECK(Overlap(tree) == std::vector<uint64_t>{3, 7});
+	proxies[0] = Cube(7, 2.0f);
+	TraversalBudget escaped{10000};
+	REQUIRE(tree.Sync(proxies, tree.Preflight(proxies), escaped));
+	CHECK_FALSE(tree.Stats().PairCacheAvailable);
+	CHECK(Overlap(tree) == std::vector<uint64_t>{3, 7});
+	std::array<uint64_t, 8> ids{};
+	TraversalBudget sweep{10000};
+	const auto found = ShapeCast(
+		tree,
+		AABB::FromCentre(Vector3::Zero, Vector3{0.1f, 0.1f, 0.1f}),
+		Vector3{3.0f, 0.0f, 0.0f},
+		LayerMask::All(),
+		ids,
+		sweep
+	);
+	CHECK_FALSE(found.BudgetExhausted);
+	CHECK(found.Written == 2);
+}
+
+TEST_CASE("bounded hierarchy sync keeps finite extreme Morton coordinates defined", "[dynamicbvh]") {
+	DynamicBvh tree;
+	std::array<Proxy, 3> proxies{Cube(1, 0.0f), Cube(2, -10.0f), Cube(3, 10.0f)};
+	tree.Rebuild(proxies);
+	const float far = std::numeric_limits<float>::max();
+	proxies[1].Bounds = AABB{Vector3{-far, -far, -far}, Vector3{-far, -far, -far}};
+	proxies[2].Bounds = AABB{Vector3{far, far, far}, Vector3{far, far, far}};
+	const auto preflight = tree.Preflight(proxies);
+	REQUIRE(preflight.Compatible);
+	REQUIRE(preflight.EscapedLeaves == 2);
+	engine::spatial::TraversalBudget budget{10000};
+	REQUIRE(tree.Sync(proxies, preflight, budget));
+	std::array<uint64_t, 8> ids{};
+	engine::spatial::TraversalBudget queryBudget{10000};
+	const auto result = OverlapBox(
+		tree, AABB::FromCentre(Vector3::Zero, Vector3{1.0f, 1.0f, 1.0f}), LayerMask::All(), ids, queryBudget
+	);
+	REQUIRE_FALSE(result.BudgetExhausted);
+	REQUIRE(result.Written == 1);
+	CHECK(ids[0] == 1);
+}
+
+TEST_CASE("bounded hierarchy cancels actual ordering work before publishing", "[dynamicbvh]") {
+	DynamicBvh tree;
+	std::array<Proxy, 3> proxies{Cube(1, 3.0f), Cube(2, 1.0f), Cube(3, 2.0f)};
+	engine::spatial::TraversalBudget noComparisons{proxies.size() * 8};
+	CHECK_FALSE(tree.Rebuild(proxies, noComparisons));
+	CHECK(noComparisons.Exhausted);
+	CHECK(tree.ProxyCount() == 0);
+
+	std::vector<Proxy> dense;
+	for (uint64_t index = 0; index < 64; index++)
+		dense.push_back(Cube(64 - index, 0.0f));
+	engine::spatial::TraversalBudget build{10000};
+	REQUIRE(tree.Rebuild(dense, build));
+	std::array<uint64_t, 64> ids{};
+	engine::spatial::TraversalBudget inserts{200};
+	const auto result = OverlapBox(
+		tree, AABB::FromCentre(Vector3::Zero, Vector3{1.0f, 1.0f, 1.0f}), LayerMask::All(), ids, inserts
+	);
+	CHECK(result.BudgetExhausted);
+	CHECK_FALSE(result.Overflowed);
+	CHECK(result.Written < dense.size());
 }

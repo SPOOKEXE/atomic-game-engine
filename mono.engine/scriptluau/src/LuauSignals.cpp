@@ -1,6 +1,7 @@
 #include "LuauBindings.hpp"
 
 #include <engine/core/Log.hpp>
+#include <engine/script/Capabilities.hpp>
 
 #include <lualib.h>
 #include <string>
@@ -133,6 +134,17 @@ namespace engine::script {
 			lua_setmetatable(state, -2);
 		}
 
+		// Warns once per signal kind when the calling chunk lacks the
+		// capability the signal needs. The connection is still made.
+		void WarnCapability(lua_State *state, LuauContext &context, const SignalHandle &signal) {
+			if (!IsGuiInputSignal(signal.Kind)) return;
+			const std::string warning =
+				SignalCapabilityWarning(*context.World, ExecutionRole(state), signal.Kind, signal.Subject);
+			if (warning.empty() || !context.CapabilityWarned.insert(static_cast<uint8_t>(signal.Kind)).second)
+				return;
+			ENGINE_WARN("[script] {}", warning);
+		}
+
 		// `signal:Connect(fn)` -> RBXScriptConnection
 		int SignalConnect(lua_State *state) {
 			LuauContext &context = UpvalueContext(state);
@@ -141,6 +153,7 @@ namespace engine::script {
 			}
 			SignalHandle &signal = CheckSignal(state, 1);
 			luaL_checktype(state, 2, LUA_TFUNCTION);
+			WarnCapability(state, context, signal);
 
 			// **`.Changed` starts observing on the first connection**, not when
 			// the instance is made. Observing a component is an archetype move,
@@ -157,7 +170,7 @@ namespace engine::script {
 			// vector in the same integer; neither `SignalTable` nor anything
 			// else shared may interpret one.
 			lua_pushvalue(state, 2);
-			const int reference = lua_ref(state, -1);
+			const int reference = RetainLuauValue(state, -1);
 			lua_pop(state, 1);
 
 			const ConnectionId id =
@@ -179,6 +192,7 @@ namespace engine::script {
 			}
 			SignalHandle &signal = CheckSignal(state, 1);
 			luaL_checktype(state, 2, LUA_TFUNCTION);
+			WarnCapability(state, context, signal);
 
 			if (signal.Kind == SignalKind::Changed || signal.Kind == SignalKind::PropertyChanged) {
 				context.Changes.Watch(*context.World, signal.Subject);
@@ -186,7 +200,7 @@ namespace engine::script {
 			WatchTreeFor(context, signal.Kind);
 
 			lua_pushvalue(state, 2);
-			const int reference = lua_ref(state, -1);
+			const int reference = RetainLuauValue(state, -1);
 			lua_pop(state, 1);
 
 			const ConnectionId id =
@@ -245,7 +259,7 @@ namespace engine::script {
 			if (context.Signals.Disconnect(id, released)) {
 				// Released **after** the table has forgotten it, so a fire in
 				// progress cannot reach a ref that no longer resolves.
-				lua_unref(state, released);
+				ReleaseLuauValue(state, released);
 			}
 
 			// Disconnecting twice is not an error. A cleanup path runs whether
@@ -381,9 +395,16 @@ namespace engine::script {
 			// difference: `SetGeometry` may wait for its deterministic owner-thread
 			// commit, and a signal handler must be able to wait for the same legal
 			// resume sources as a top-level script or `task.spawn`.
+			if (!PushLuauValue(state, connection.Callback)) {
+				lua_pop(state, 1);
+				return;
+			}
+			const ecs::Entity owner = context.RetainedValues.at(connection.Callback).Source;
+			lua_pop(state, 1);
 			lua_State *thread = lua_newthread(state);
+			context.ThreadSources.insert_or_assign(thread, owner);
 			luaL_sandboxthread(thread);
-			lua_getref(state, connection.Callback);
+			PushLuauValue(state, connection.Callback);
 			for (int index = 1; index <= arguments; index++) {
 				lua_pushvalue(state, base + index);
 			}
@@ -422,7 +443,7 @@ namespace engine::script {
 		for (const ConnectionId id : spent) {
 			CallbackRef released = 0;
 			if (context.Signals.Disconnect(id, released)) {
-				lua_unref(state, released);
+				ReleaseLuauValue(state, released);
 			}
 		}
 

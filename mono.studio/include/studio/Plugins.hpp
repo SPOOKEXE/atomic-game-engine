@@ -16,6 +16,13 @@
 //       align-tool/
 //         plugin.json     { "name": "Align", "main": "main.luau" }
 //         main.luau
+//         core/a.luau     require("./core/a") from main.luau
+//
+// A plugin's folder is mirrored as instances under a `Plugin` in the world's
+// `PluginGuiService`, and `plugin` is that instance in Luau. `require` takes a
+// `ModuleScript` or a path relative to the requiring script. See
+// `BuildPluginInstances`, `ResolvePluginRequire` and
+// `docs/engine/STUDIO_PLUGINS.md`.
 //
 // ## What a plugin can reach, and why it needs no new surface for it
 //
@@ -163,11 +170,12 @@
 // @tier client
 
 #include <engine/assets/Texture.hpp>
-#include <engine/ecs/Store.hpp>
+#include <engine/ecs/StoreFwd.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Input.hpp>
+#include <engine/script/ComputeBridgeFwd.hpp>
 #include <engine/script/Host.hpp>
-#include <engine/script/Runtime.hpp>
+#include <engine/script/Language.hpp>
 #include <engine/ui/Theme.hpp>
 #include <engine/world/Universe.hpp>
 
@@ -177,12 +185,23 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
+
+struct SDL_Window;
+
+namespace engine::script {
+	class Runtime;
+}
+
+namespace studio {
+	struct PluginImageGraphEditor;
+}
 
 namespace studio {
 	class Editor;
@@ -450,7 +469,6 @@ namespace studio {
 		Explorer,
 		Properties,
 		ComponentInspector,
-		ScriptEditor,
 		DatasetEditor,
 		RobloxImport,
 	};
@@ -474,6 +492,11 @@ namespace studio {
 	const char *Describe(PluginDock dock);
 	std::optional<PluginDock> ParsePluginDock(std::string_view text);
 	//@}
+
+	// The memory a plugin runtime gets without `"memoryMegabytes"`, and the
+	// most it may ask for.
+	inline constexpr size_t PLUGIN_MEMORY_DEFAULT_MEGABYTES = 64u;
+	inline constexpr size_t PLUGIN_MEMORY_MAX_MEGABYTES = 1024u;
 
 	// What a `plugin.json` says.
 	//
@@ -510,6 +533,12 @@ namespace studio {
 		// The Studio-owned contexts that receive an instance. Old manifests run
 		// only while authoring, which preserves their existing behaviour.
 		PluginRunTargets Runs = PluginTarget(PluginRunTarget::Studio);
+
+		// The most memory the plugin's runtime may hold, from
+		// `"memoryMegabytes"`. Plugins are editor tools somebody installed, so
+		// they may ask for more than a game runtime gets, up to
+		// `PLUGIN_MEMORY_MAX_MEGABYTES`.
+		size_t MemoryMegabytes = PLUGIN_MEMORY_DEFAULT_MEGABYTES;
 	};
 
 	// A toolbar a plugin asked for, and the buttons on it.
@@ -564,6 +593,18 @@ namespace studio {
 		// Native control group when `Kind` is `Builtin`.
 		BuiltinStudioTool Builtin = BuiltinStudioTool::None;
 
+		// The `PluginToolbarButton` a `toolbar:CreateButton` made, whose
+		// `Click` event a press fires. Null for a flat `plugin.CreateButton`.
+		engine::ecs::Entity Instance;
+
+		// Roblox's button state, written through the instance's members.
+		// A disabled button draws greyed out and cannot be pressed.
+		//@{
+		bool Enabled = true;
+		std::string Icon;
+		bool ClickableWhenViewportHidden = false;
+		//@}
+
 		// Stable grid cell names. Empty means automatic placement in declaration
 		// order, which preserves every pre-grid plugin.
 		//@{
@@ -607,6 +648,9 @@ namespace studio {
 		std::vector<PluginToolbarTrack> Rows;
 		std::vector<PluginToolbarTrack> Columns;
 		//@}
+
+		// The `PluginToolbar` a `plugin:CreateToolbar` made, or null.
+		engine::ecs::Entity Instance;
 	};
 
 	// A docked panel a plugin asked for.
@@ -631,6 +675,10 @@ namespace studio {
 
 		// Immediate-mode render callback for a native C++ plugin widget.
 		std::function<void()> NativeRender;
+
+		// An image graph node editor drawn into the widget, when the plugin hosts one.
+		// Shared so this header needs only the declaration.
+		std::shared_ptr<PluginImageGraphEditor> ImageGraph;
 
 		// Native dispatch for widgets contributed by Default Studio. Installed
 		// plugins leave this as `None` and render through their VM callback.
@@ -678,6 +726,10 @@ namespace studio {
 		std::string Id;
 		PluginDock Dock = PluginDock::Floating;
 		//@}
+
+		// `widget:BindToClose(f)`. When set, closing the window calls this
+		// instead, and the plugin decides whether to set `Enabled` false.
+		engine::script::HostCallback OnClose;
 
 		// Window constraints in scaled pixels. A zero maximum means unbounded.
 		//@{
@@ -728,6 +780,145 @@ namespace studio {
 
 	class PluginBindingRegistry;
 
+	// A `plugin:CreatePluginAction`. Studio lists every action under the
+	// Plugins menu, and choosing one fires its instance's `Triggered`.
+	//
+	// @since v0.26
+	struct PluginActionRecord {
+		engine::ecs::Entity Instance;
+		std::string Id;
+		std::string Text;
+		std::string StatusTip;
+		std::string Icon;
+		bool AllowBinding = true;
+		// False for one `PluginMenu:AddNewAction` made, which only its menu shows.
+		bool Listed = true;
+	};
+
+	// A `plugin:CreatePluginMenu`: rows of actions, submenus and separators,
+	// shown at the mouse by `PluginMenu:ShowAsync`.
+	//
+	// @since v0.26
+	struct PluginMenuRecord {
+		// One row. A null `Target` is a separator.
+		struct Row {
+			engine::ecs::Entity Target;
+			bool Submenu = false;
+		};
+
+		engine::ecs::Entity Instance;
+		std::string Id;
+		std::string Title;
+		std::string Icon;
+		std::vector<Row> Rows;
+	};
+
+	// Owns a plugin's instance subtree: its `Plugin` under `PluginGuiService`
+	// and everything mirrored from its folder. Destroying or resetting the
+	// handle destroys the subtree; moving it hands the subtree over.
+	//
+	// The store must outlive the handle, which is the same promise a plugin's
+	// surface already makes.
+	//
+	// @since v0.26
+	class PluginInstanceTree {
+	  public:
+		PluginInstanceTree() = default;
+		PluginInstanceTree(engine::ecs::Store &store, engine::ecs::Entity root) : World(&store), Root(root) {}
+		~PluginInstanceTree();
+		PluginInstanceTree(const PluginInstanceTree &) = delete;
+		PluginInstanceTree &operator=(const PluginInstanceTree &) = delete;
+		PluginInstanceTree(PluginInstanceTree &&other) noexcept;
+		PluginInstanceTree &operator=(PluginInstanceTree &&other) noexcept;
+
+		// Destroys the subtree now, if it is still alive.
+		void Reset();
+
+		// Lets go of the subtree without touching the world. For a playtest
+		// world, which Stop discards whole and which may already be gone.
+		void Forget() {
+			World = nullptr;
+			Root = engine::ecs::NULL_ENTITY;
+		}
+
+		// The `Plugin` instance, or null.
+		engine::ecs::Entity Instance() const {
+			return Root;
+		}
+
+	  private:
+		engine::ecs::Store *World = nullptr;
+		engine::ecs::Entity Root;
+	};
+
+	// One choice a file dialog offers: a label and `;`-separated extensions
+	// without dots, such as `png;jpg`. `*` matches every file.
+	//
+	// @since v0.26.1
+	struct PluginFileFilter {
+		std::string Name;
+		std::string Pattern;
+	};
+
+	// The native dialogs and clipboard behind `plugin.SaveFile`, `OpenFile`,
+	// `SaveFolder`, `SetClipboard` and `GetClipboard`.
+	//
+	// The dialog picks the path, so a plugin never names one. `Editor` holds the
+	// SDL one; tests swap in a fake that answers without a window.
+	//
+	// @since v0.26.1
+	class PluginNative {
+	  public:
+		// Called once with the chosen path, or with nothing when cancelled. May
+		// run on another thread.
+		using Answer = std::function<void(std::optional<std::string>)>;
+
+		virtual ~PluginNative() = default;
+
+		// Asks where to save a file, suggesting `name`.
+		virtual void
+		SaveFile(std::string_view name, std::vector<PluginFileFilter> filters, Answer answer) = 0;
+
+		// Asks for one existing file.
+		virtual void OpenFile(std::vector<PluginFileFilter> filters, Answer answer) = 0;
+
+		// Asks for a folder to save into.
+		virtual void OpenFolder(Answer answer) = 0;
+
+		// The system clipboard as UTF-8 text.
+		//@{
+		virtual bool SetClipboard(const std::string &text) = 0;
+		virtual std::string GetClipboard() = 0;
+		//@}
+	};
+
+	// The SDL dialogs and clipboard, parented to `*window` when it is set.
+	//
+	// @param window Where the editor keeps its window, read at each call.
+	std::unique_ptr<PluginNative> MakeSdlPluginNative(SDL_Window *const *window);
+
+	// Dialog answers waiting for the plugin beat, keyed by the suspended
+	// call's token. Shared with the `PluginNative::Answer`s in flight, which
+	// may outlive a plugin or run on another thread.
+	//
+	// @since v0.26.1
+	struct PluginDialogAnswers {
+		std::mutex Lock;
+		std::vector<std::pair<uint64_t, std::optional<std::string>>> Ready;
+	};
+
+	// The most a plugin may read or write through one file call, and the most
+	// `InputText` holds. Stated in `docs/engine/STUDIO_PLUGINS.md`.
+	//
+	// @since v0.26.1
+	//@{
+	inline constexpr size_t PLUGIN_FILE_MAX_BYTES = 256u * 1024u * 1024u;
+	// The largest file `plugin:ReadFile` reads from the plugin's own folder.
+	inline constexpr size_t PLUGIN_DATA_FILE_MAX_BYTES = 64u * 1024u * 1024u;
+	inline constexpr size_t PLUGIN_INPUT_MAX_BYTES = 64u * 1024u;
+	inline constexpr size_t PLUGIN_CLIPBOARD_MAX_BYTES = 16u * 1024u * 1024u;
+	//@}
+
 	// One script plugin instance. A definition may have one instance per
 	// matching Studio, playtest-server, or playtest-client world.
 	//
@@ -763,13 +954,142 @@ namespace studio {
 		engine::script::HostCallback OnRecordingFinished;
 		//@}
 
+		// A history call this plugin made while the editor was busy.
+		struct PendingHistoryCall {
+			// What the suspended caller resumes on.
+			uint64_t Token = 0;
+			// The `ChangeHistoryService` member, without the service prefix.
+			std::string Method;
+			// What it was passed.
+			std::vector<engine::script::HostValue> Arguments;
+		};
+
+		// `ChangeHistoryService` calls that replay or rewrite history, made from
+		// inside an editor callback and waiting for the editor's next safe point.
+		// See `Editor::RunPendingPluginHistory`. Cleared whenever the VM is, so
+		// a restarted plugin never runs a call its previous run made.
+		std::vector<PendingHistoryCall> PendingHistory;
+
 		// Its half of the seam, kept alive as long as its runtime is.
 		//
 		// **A `unique_ptr` because `HostSurface` is not copyable and the plugin
 		// list is**, and because the runtime holds a raw pointer to it - so it
 		// has to sit still while the vector it lives beside grows.
 		std::unique_ptr<engine::script::HostSurface> Surface;
+
+		// The `Plugin` instance and its mirrored folder. Declared after
+		// `Surface` so it is destroyed first; `UnloadPlugins` fires
+		// `Unloading` before either goes.
+		//
+		// @since v0.26
+		PluginInstanceTree Tree;
+
+		// Every mirrored script instance and the file it came from, relative
+		// to `Root` with `/` separators. Chunk names and `require` errors use
+		// these paths.
+		std::unordered_map<uint64_t, std::string> Files;
+
+		// What `plugin:CreatePluginAction` made, in creation order.
+		std::vector<PluginActionRecord> Actions;
+
+		// What `plugin:CreatePluginMenu` made, in creation order.
+		std::vector<PluginMenuRecord> Menus;
+
+		// The menu `PluginMenu:ShowAsync` is showing, and the caller waiting on
+		// it. `Token` is zero when nothing is shown.
+		struct ShownMenu {
+			uint64_t Token = 0;
+			engine::ecs::Entity Menu;
+			// Whether the popup has been opened, so a closed one reads as dismissed.
+			bool Opened = false;
+			// Whether it closed, and the action chosen (null when dismissed).
+			bool Closed = false;
+			engine::ecs::Entity Chosen;
+		};
+		ShownMenu Showing;
+
+		// The file call waiting on a native dialog. `Token` is zero when none
+		// is. `Editor::ResolvePluginFiles` does the reading or writing once the
+		// dialog answers.
+		//
+		// @since v0.26.1
+		struct FileRequest {
+			enum class Kind : uint8_t { Save, Open, Folder };
+			uint64_t Token = 0;
+			Kind Call = Kind::Save;
+			// What `SaveFile` writes.
+			std::string Bytes;
+			// What `SaveFolder` writes: the folder's name and each relative
+			// path with its bytes.
+			std::string Folder;
+			std::vector<std::pair<std::string, std::string>> Files;
+			// Whether `OpenFile` answers a string rather than a buffer.
+			bool AsText = false;
+		};
+		FileRequest Filing;
+
+		// `Selection.SelectionChanged`'s one dispatcher; see `IsHostSignal`.
+		engine::script::HostCallback OnSelectionChanged;
+
+		// The `PluginMouse` `plugin:GetMouse` returns, made on first use.
+		engine::ecs::Entity Mouse;
+
+		// `plugin:Activate`. Studio keeps at most one plugin active; activating
+		// another fires this one's `Deactivation`.
+		//@{
+		bool Activated = false;
+		bool ExclusiveMouse = false;
+		//@}
 	};
+
+	// Fires `Unloading` on every running plugin, then destroys them.
+	//
+	// The one way a plugin list is emptied, so a plugin always hears it is
+	// going while its VM, surface and instances are still alive.
+	//
+	// @since v0.26
+	void UnloadPlugins(std::vector<LoadedPlugin> &plugins);
+
+	// The world's `PluginGuiService`, created when missing. It is not
+	// archivable, so it never reaches a save file or a Play snapshot.
+	//
+	// @since v0.26
+	engine::ecs::Entity EnsurePluginGuiService(engine::ecs::Store &store);
+
+	// Mirrors a plugin's folder as instances under a new `Plugin` instance.
+	//
+	// A folder becomes a `Folder`, or the script its `init.luau` describes.
+	// `X.server.luau` is a `Script`, `X.client.luau` a `LocalScript`, and any
+	// other `.luau` or `.lua` file a `ModuleScript`. The manifest's `main` is
+	// always a `Script`. Every script carries its program, so `require` and
+	// the entry run never read the world's source cache.
+	//
+	// @param plugin Whose folder. Fills `Tree` and `Files`.
+	// @param store  The world the plugin runs against.
+	// @return The scripts to run, `main` first and the rest in tree order.
+	// @since v0.26
+	std::vector<engine::ecs::Entity> BuildPluginInstances(LoadedPlugin &plugin, engine::ecs::Store &store);
+
+	// Resolves a plugin's `require("./path")` over its instance tree, with
+	// Luau's require-by-string rule: a leading dot or two dots start at the requiring
+	// script's parent, `@self/` at the script itself. A path that would leave
+	// the `Plugin` instance is refused with a message naming the plugin.
+	//
+	// @since v0.26
+	bool ResolvePluginRequire(
+		const LoadedPlugin &plugin,
+		const engine::ecs::Store &store,
+		engine::ecs::Entity requirer,
+		std::string_view path,
+		engine::ecs::Entity &module,
+		std::string &error
+	);
+
+	// Where a plugin's `plugin:SetSetting` values persist: one JSON file per
+	// plugin id under `ConfigRoot() / "plugin-settings"`.
+	//
+	// @since v0.26
+	std::filesystem::path PluginSettingsPath(const PluginPresentation &plugin);
 
 	// Script languages a dynamic native binding is visible to.
 	// @since v0.21
@@ -1023,6 +1343,8 @@ namespace studio {
 		float Width = 92.0f;
 		size_t Order = 0;
 		std::string ControlLabel;
+		// Owned snapshot; changing source metadata requires toolbar layout invalidation.
+		std::string Tooltip;
 		//@}
 	};
 
@@ -1143,6 +1465,25 @@ namespace studio {
 	// @since v0.12
 	void SetPluginDrawing(engine::script::HostSurface &surface, bool drawing);
 
+	// Runs one deferred `ChangeHistoryService` call for a plugin.
+	//
+	// The same code a call made at a safe point runs, so a deferred undo
+	// reconnects open script tabs exactly as an immediate one does.
+	//
+	// @param plugin    The plugin that made the call. Its surface must exist.
+	// @param method    The member, without the service prefix.
+	// @param arguments What it was passed.
+	// @param result    The call's answer.
+	// @param failure   Why it failed.
+	// @return Whether it succeeded.
+	bool RunPluginHistoryCall(
+		LoadedPlugin &plugin,
+		std::string_view method,
+		engine::script::HostArguments arguments,
+		engine::script::HostValue &result,
+		std::string &failure
+	);
+
 	// Where plugins are looked for.
 	//
 	// `ConfigRoot() / "plugins"`, so it moves with the rest of the studio's
@@ -1195,6 +1536,8 @@ namespace studio {
 	// @param target  Whether the plugin runs in Studio or a play world.
 	// @param world   The world identity associated with the runtime.
 	// @param bindings Optional registry receiving plugin bindings.
+	// @param compute Optional factory invoked with the runtime VM identity and ECS storage incarnation
+	//                to provide a host-bound compute bridge.
 	// @since v0.12
 	void StartPlugins(
 		std::vector<LoadedPlugin> &plugins,
@@ -1202,7 +1545,8 @@ namespace studio {
 		const std::function<std::unique_ptr<engine::script::HostSurface>(LoadedPlugin &)> &surface = {},
 		PluginRunTarget target = PluginRunTarget::Studio,
 		engine::world::WorldId world = {},
-		PluginBindingRegistry *bindings = nullptr
+		PluginBindingRegistry *bindings = nullptr,
+		engine::script::ComputeBridgeFactory compute = {}
 	);
 
 	// Beats every running plugin once.

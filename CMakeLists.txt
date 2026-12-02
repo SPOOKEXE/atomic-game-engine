@@ -37,13 +37,14 @@ set_property(DIRECTORY APPEND
 
 # One compiler for every Linux build: GCC. Generated output depends on it
 # (`ecs::HasPadding` needs `__builtin_clear_padding`, which clang lacks, so
-# docs/ECS_COMPONENTS.md reads differently under clang), and `just check`
+# docs/engine/ECS_COMPONENTS.md reads differently under clang), and `just check`
 # compares builds against files the GCC `ci` preset wrote. The libFuzzer builds
 # are the exception, since libFuzzer is clang-only; they arrive with a
 # MONO_FUZZ_* option set on the command line.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND
    NOT (MONO_FUZZ_GUI OR MONO_FUZZ_BAKE OR MONO_FUZZ_SHADER OR MONO_FUZZ_PRESENTATION OR
-        MONO_FUZZ_PORTAL_EXCHANGE))
+        MONO_FUZZ_PORTAL_EXCHANGE OR MONO_FUZZ_WEATHER OR MONO_FUZZ_PROCEDURAL OR
+        MONO_FUZZ_PROCEDURAL_DESCRIPTION OR MONO_FUZZ_PROCEDURAL_STATE))
 	message(FATAL_ERROR
 		"Linux builds use GCC; this configure picked ${CMAKE_CXX_COMPILER_ID} (${CMAKE_CXX_COMPILER}).\n"
 		"  Reconfigure without a compiler override: `cmake --preset <name> --fresh`.")
@@ -254,6 +255,37 @@ if(NOT MONO_DEBUG_INFO MATCHES "^(full|line-tables)$")
 		"MONO_DEBUG_INFO is '${MONO_DEBUG_INFO}'. It is full or line-tables.")
 endif()
 
+# Keep full debug information in a `.dwo` beside each object instead of copying
+# it into every program that links the object.
+#
+# Every test and program links the engine statically, so without this each of
+# about thirty binaries carries its own copy of the engine's debug information.
+# Measured on `dev` over `client`, `test_ecs` and `test_scene`, ccache warm:
+#
+#   |              | `client` | build dir | edit one engine file, relink |
+#   |--------------|----------|-----------|------------------------------|
+#   | stock        | 413 MB   | 5.7 GB    | 2.2 s                        |
+#   | split DWARF  | 189 MB   | 4.8 GB    | 1.0 s                        |
+#
+# gdb resolves lines, types and scopes the same from both. `.debug_line` stays
+# in the program, so Tracy and crash backtraces keep file and line.
+#
+# **Only for a build that is not shipped.** The `.dwo` files stay in the build
+# directory, so a packaged program would arrive without them. `dist-dev`
+# packages a `full` build and turns this off.
+#
+# Applied to vendored code too, through the directory's compile options, since
+# vendors take the build type's full `-g` and are linked into every program.
+set(mono_split_dwarf_default OFF)
+if(MONO_DEBUG_INFO STREQUAL "full" AND NOT MSVC AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
+	CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
+	set(mono_split_dwarf_default ON)
+endif()
+option(MONO_SPLIT_DWARF "Keep full debug information in .dwo files beside objects" ${mono_split_dwarf_default})
+if(MONO_SPLIT_DWARF)
+	add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-gsplit-dwarf>)
+endif()
+
 # On: compile shaders with the glslc built from mono.vendor/shaderc. Off: find
 # one on PATH.
 #
@@ -299,7 +331,11 @@ else()
 		list(APPEND MONO_COMPILE_OPTIONS -Werror)
 	endif()
 	if(NOT MONO_OPTIMISE)
-		list(APPEND MONO_COMPILE_OPTIONS -O0 -fno-omit-frame-pointer)
+		# One section per function, so every call between two functions leaves
+		# a relocation in the object. `just dead-code` builds its call graph
+		# from those; a call inside one shared `.text` needs none and is
+		# invisible. It only reads unoptimised builds, so only they pay for it.
+		list(APPEND MONO_COMPILE_OPTIONS -O0 -fno-omit-frame-pointer -ffunction-sections)
 	else()
 		# -O3, stated here rather than inherited from RelWithDebInfo's -O2.
 		#
@@ -364,7 +400,7 @@ endif()
 # 1894 direct hits. **A factor of eighteen**, for a tool nobody has to think
 # about again. Wall clock fell from 186 s to 21.5 s across those runs, but the
 # machine was differently loaded and CPU-seconds is the figure that does not
-# depend on that. `docs/ARCH_REVIEW.md` §E carries the rest.
+# depend on that. `docs/retired/ARCH_REVIEW.md` §E carries the rest.
 #
 # **Set before the first `add_subdirectory` on purpose.** A compiler launcher is
 # read when a target is created, so a line further down would cover the engine
@@ -389,19 +425,17 @@ endif()
 # every preset builds in a directory of its own - without this, six presets
 # store the same vendor translation unit six times and a capped cache spends
 # itself evicting entries another preset is about to ask for again.
-# Relativised paths are rewritten to the asking directory on a hit, which is
-# what keeps debug information and depfiles correct across preset boundaries.
-# A different machine checks out elsewhere and hashes differently, so entries
-# are shared between presets and never between machines.
+# `-ffile-prefix-map=<source root>=.` makes objects hold no absolute path, so a
+# hit restored into another checkout (an agent worktree, a second clone) carries
+# correct relative DWARF and `__FILE__` paths. Debuggers resolve them from the
+# repository root. This lets every checkout share one cache instead of each
+# storing a full build of its own and evicting the others.
 #
 # `CCACHE_NOHASHDIR=true` beside it, because relativising is not the same as
 # ignoring: the working directory still enters the hash as a relative path,
-# and every preset builds in a directory of its own. Without this, the base
-# directory only shares a cache with a checkout in the same place, and two
-# presets in one checkout still miss each other on every translation unit.
-# Sources and include lines are absolute and identical between presets here,
-# so the directory a build was launched from carries no information the hash
-# would miss. The two exceptions keep missing honestly: a preset-specific
+# and every preset builds in a directory of its own. Without this, two presets
+# in one checkout miss each other on every translation unit.
+# The two exceptions keep missing honestly: a preset-specific
 # generated `-I` dir names a different directory, and GCC writes
 # nondeterministic bytes into every `.gch`, so precompiled-header users never
 # share across presets whatever is set here.
@@ -412,11 +446,13 @@ endif()
 # requests dependency files with `-MD`, which is what depend mode hashes.
 # Direct hits still work; a miss compiles once instead of expanding the PCH.
 #
-# Two calls per build still report as errors, and they are the two PCH
-# *generation* steps - ccache cannot parse a header as a source, so it passes
-# them to the compiler untouched. Correct, and 0.11% of the build.
+# PCH regeneration must remove its old output before calling ccache. GCC's
+# -include otherwise finds that same .gch as an input, which changes during
+# compilation and prevents caching both the PCH and its unchanged consumers.
+# CompilerCache.cmake handles only that generation step; ordinary compiles
+# retain their PCH. A cached regeneration restores identical PCH bytes.
 #
-# Passed through `cmake -E env` rather than left to each developer's
+# Passed through the compiler launcher rather than left to each developer's
 # `ccache.conf`, so the setting travels with the build. A machine-local config
 # would make the cache behave differently depending on who ran it, which is the
 # third category of rule `AGENTS.md` rule 6 refuses to allow. `sccache` reads no
@@ -454,14 +490,25 @@ if(MONO_CCACHE)
 	# could diagnose.
 	find_program(MONO_COMPILER_CACHE NAMES ccache sccache NO_CACHE)
 	if(MONO_COMPILER_CACHE)
-		if(MONO_COMPILER_CACHE MATCHES "ccache")
-		set(MONO_CACHE_LAUNCHER
-			"${CMAKE_COMMAND}" -E env
-			"CCACHE_SLOPPINESS=pch_defines,time_macros"
-			"CCACHE_BASEDIR=${CMAKE_SOURCE_DIR}"
-			"CCACHE_NOHASHDIR=true"
-			"CCACHE_DEPEND=true"
-			"${MONO_COMPILER_CACHE}")
+		get_filename_component(MONO_COMPILER_CACHE_NAME "${MONO_COMPILER_CACHE}" NAME_WE)
+		if(MONO_COMPILER_CACHE_NAME STREQUAL "ccache")
+			set(MONO_CACHE_LAUNCHER
+				"${CMAKE_COMMAND}" -P "${CMAKE_SOURCE_DIR}/mono.build/CompilerCache.cmake"
+				"${MONO_COMPILER_CACHE}" "${CMAKE_SOURCE_DIR}" --)
+			# Strip the checkout path from objects so checkouts share cache entries.
+			if(NOT MSVC AND NOT CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+				add_compile_options("-ffile-prefix-map=${CMAKE_SOURCE_DIR}=.")
+			endif()
+			# Clang embeds input mtimes in PCH files unless told otherwise, so a
+			# fresh checkout misses ccache even when every header has the same bytes.
+			foreach(language IN ITEMS C CXX)
+				if(NOT MSVC AND
+				   NOT CMAKE_${language}_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC" AND
+				   CMAKE_${language}_COMPILER_ID MATCHES "^(Clang|AppleClang)$")
+					list(APPEND CMAKE_${language}_COMPILE_OPTIONS_CREATE_PCH
+						-Xclang -fno-pch-timestamp)
+				endif()
+			endforeach()
 		else()
 			set(MONO_CACHE_LAUNCHER "${MONO_COMPILER_CACHE}")
 		endif()
@@ -469,6 +516,17 @@ if(MONO_CCACHE)
 		set(CMAKE_C_COMPILER_LAUNCHER   ${MONO_CACHE_LAUNCHER})
 		set(CMAKE_CXX_COMPILER_LAUNCHER ${MONO_CACHE_LAUNCHER})
 		message(STATUS "compiler cache: ${MONO_COMPILER_CACHE}")
+
+		# Runs before any compile and fails the build when ccache is nearly full.
+		# The dependencies are added at the end of this file, once every target
+		# exists. See mono.build/CompilerCacheGuard.cmake.
+		if(MONO_COMPILER_CACHE_NAME STREQUAL "ccache")
+			add_custom_target(mono_ccache_guard
+				COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_SOURCE_DIR}/mono.build/CompilerCacheGuard.cmake"
+					"${MONO_COMPILER_CACHE}"
+				COMMENT "Checking ccache has room"
+				VERBATIM)
+		endif()
 	else()
 		# Named rather than hinted at, because "install ccache" is not obvious
 		# to somebody who has never seen a build take three minutes without one.
@@ -483,6 +541,38 @@ endif()
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/mono.build")
 include(MonoVendor)
 
+# Apply link choices after vendor targets exist, before first-party targets do.
+include(MonoLinker)
+mono_vendor_compress_debug(glslc_exe)
+include(MonoVendorThin)
+mono_vendor_thin(SPIRV-Tools-opt)
+mono_vendor_thin(SPIRV-Tools-static)
+mono_vendor_thin(glslang)
+mono_vendor_thin(spirv-cross-core)
+mono_vendor_thin(spirv-cross-glsl)
+mono_vendor_thin(spirv-cross-msl)
+mono_vendor_thin(Luau.Analysis)
+mono_vendor_thin(Luau.Ast)
+mono_vendor_thin(Luau.Bytecode)
+mono_vendor_thin(Luau.Compiler)
+mono_vendor_thin(Luau.VM)
+mono_vendor_thin(harfbuzz)
+mono_vendor_thin(vendor_imgui)
+mono_vendor_thin(spdlog)
+mono_vendor_thin(rbxl_zstd)
+mono_vendor_thin(cryptopp)
+mono_vendor_thin(rbxl)
+mono_vendor_thin(Catch2)
+include(MonoObjectDebug)
+list(APPEND MONO_COMPILE_OPTIONS ${MONO_OBJECT_DEBUG_OPTIONS})
+mono_vendor_object_debug(SPIRV-Tools-opt)
+mono_vendor_object_debug(SPIRV-Tools-static)
+mono_vendor_object_debug(glslang)
+mono_vendor_object_debug(Luau.Analysis)
+mono_vendor_object_debug(cryptopp)
+mono_vendor_object_debug(rbxl)
+mono_vendor_object_debug(Catch2)
+
 # After MonoVendor, so that glslc_exe exists to be named. Only the presentation
 # modules own GLSL, so a server-only configure needs no shader compiler at all.
 #
@@ -492,7 +582,20 @@ set(MONO_GLSLC_DEPENDS "")
 if(MONO_BUILD_CLIENT)
 	if(MONO_VENDORED_GLSLC)
 		set(MONO_GLSLC "$<TARGET_FILE:glslc_exe>")
-		set(MONO_GLSLC_DEPENDS glslc_exe)
+		# Shader steps depend on the compiler's hash rather than its binary, so
+		# each one reads the hash instead of computing it. See
+		# mono.build/ShaderCompilerIdentity.cmake.
+		set(MONO_GLSLC_ID "${CMAKE_BINARY_DIR}/glslc.sha256")
+		add_custom_command(
+			OUTPUT "${MONO_GLSLC_ID}"
+			COMMAND "${CMAKE_COMMAND}" "-DMONO_SHADER_COMPILER=${MONO_GLSLC}"
+				"-DMONO_SHADER_COMPILER_ID=${MONO_GLSLC_ID}"
+				-P "${CMAKE_SOURCE_DIR}/mono.build/ShaderCompilerIdentity.cmake"
+			DEPENDS glslc_exe "${CMAKE_SOURCE_DIR}/mono.build/ShaderCompilerIdentity.cmake"
+			COMMENT "Hashing glslc"
+			VERBATIM)
+		add_custom_target(glslc_identity DEPENDS "${MONO_GLSLC_ID}")
+		set(MONO_GLSLC_DEPENDS glslc_identity "${MONO_GLSLC_ID}")
 	else()
 		find_program(MONO_GLSLC glslc REQUIRED
 			DOC "GLSL to SPIR-V compiler, from shaderc")
@@ -607,18 +710,10 @@ endif()
 # The content origin. `shared` tier rather than `server`, so the tier rule
 # itself - not a guard here - is what keeps a graphics stack off its link line.
 #
-# **The library is built whenever the server is, and the program is what
-# MONO_BUILD_CDN gates.** Since v0.9 a server can attach an origin and serve its
-# own disk, the local store, so `Mono::cdn` is on `mono.server`'s link
-# line and has to exist under the `server` preset, which sets MONO_BUILD_CDN
-# OFF. The alternative was a conditional dependency and an `#ifdef` around the
-# attachment, which would make "does this server serve content" a build-time
-# question with two code paths, and rule 6 asks for the opposite.
-#
-# It costs the `server` preset a `shared` library holding a hash, a socket and a
-# compressor. It costs the staged tree nothing: the cdn *executable* is still
-# gated, so `--preset server` stages no origin binary.
-if(MONO_BUILD_CDN OR MONO_BUILD_SERVER)
+# The server links this library for an attached origin, and the client-gated
+# contentimport tool links it to publish assets. MONO_BUILD_CDN controls the
+# executable separately, so neither configuration needs to stage that program.
+if(MONO_BUILD_CDN OR MONO_BUILD_SERVER OR MONO_BUILD_CLIENT)
 	add_subdirectory(mono.cdn)
 endif()
 
@@ -660,3 +755,24 @@ else()
 	message(STATUS "  headers    once per source file")
 endif()
 message(STATUS "")
+
+# Every compiled target waits for the ccache check, vendored ones included.
+if(TARGET mono_ccache_guard)
+	function(mono_guard_compiles directory)
+		get_property(targets DIRECTORY "${directory}" PROPERTY BUILDSYSTEM_TARGETS)
+		foreach(target IN LISTS targets)
+			get_target_property(type ${target} TYPE)
+			if(type MATCHES "^(STATIC_LIBRARY|SHARED_LIBRARY|MODULE_LIBRARY|OBJECT_LIBRARY|EXECUTABLE)$")
+				get_target_property(imported ${target} IMPORTED)
+				if(NOT imported)
+					add_dependencies(${target} mono_ccache_guard)
+				endif()
+			endif()
+		endforeach()
+		get_property(children DIRECTORY "${directory}" PROPERTY SUBDIRECTORIES)
+		foreach(child IN LISTS children)
+			mono_guard_compiles("${child}")
+		endforeach()
+	endfunction()
+	mono_guard_compiles("${CMAKE_SOURCE_DIR}")
+endif()

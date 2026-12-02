@@ -1,7 +1,5 @@
 # L12 [client]. The editor's toolkit, and the target that makes Dear ImGui
-# public. `Mono::nodegraph`, over in `mono.studio/`, vendors it too but
-# privately - no public header there names an ImGui type, so this is still the
-# only place a consumer gets `<imgui.h>` from.
+# public: the only place a consumer gets `<imgui.h>` from.
 #
 # **`render` deliberately does not depend on this and never should.** The edge
 # runs the other way: this module implements `render::FrameOverlayHook`, which
@@ -40,6 +38,10 @@ mono_add_library(ui
 		# stands: nothing in `mono.engine` may depend on `ui`, and `mono.client`
 		# still does not link it.
 		Engine::gui
+
+		# L4, `shared`. The ImGui painter for node graph views draws what
+		# `angview` decides; the interaction itself never lives here.
+		Engine::angview
 
 	# SDL_Window and SDL_Event appear in the public header as forward
 	# declarations only, exactly as `render` declares SDL_Window. The GPU types

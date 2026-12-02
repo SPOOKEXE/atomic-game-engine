@@ -1,14 +1,23 @@
+#include <engine/core/Clock.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/gui/Services.hpp>
+#include <engine/physics/WorkBudget.hpp>
 #include <engine/replication/Defaults.hpp>
-#include <engine/scene/ActiveCamera.hpp>
-#include <engine/scene/Characters.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/Controls.hpp>
-#include <engine/scene/Input.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Input.hpp>
+#include <engine/scene/environment/WeatherClock.hpp>
+#include <engine/script/Instances.hpp>
+#include <engine/script/PlayerGui.hpp>
+#include <engine/script/RemoteEvent.hpp>
+#include <engine/script/Runtime.hpp>
+#include <engine/weather/Clock.hpp>
 #include <engine/world/Postbox.hpp>
 #include <engine/world/Universe.hpp>
 
@@ -39,11 +48,7 @@ namespace studio {
 		}
 
 		size_t PosedEntities(Store &store) {
-			size_t count = 0;
-			store.Each<const engine::scene::Transform>(
-				[&count](engine::ecs::Entity, const engine::scene::Transform &) { count++; }
-			);
-			return count;
+			return store.CountMatching<const engine::scene::Transform>();
 		}
 	}
 
@@ -61,6 +66,7 @@ namespace studio {
 			error = "this link is already running";
 			return false;
 		}
+		ReplicaRuntime_.reset();
 
 		if (!authority.IsValid() || universe.IsRemote(authority)) {
 			error = "there is no local world to be the authority";
@@ -105,9 +111,39 @@ namespace studio {
 
 		engine::replication::InterpolationSettings interpolation;
 		interpolation.TickRate = tickRate;
+		RemoteEvents_.clear();
+		RemoteEventBytes_ = 0;
+		engine::script::RuntimeLimits limits;
+		// The replica starts empty; its client runtime must speak the language the
+		// authority's scripts will arrive in.
+		universe.Enter(authority, [&](Store &store) {
+			for (const engine::ecs::Entity script : engine::script::ScriptsIn(store, true, true)) {
+				if (!engine::script::ActiveSourceOf(store, script).IsValid()) continue;
+				limits.EmptyLanguage = engine::script::ActiveLanguageOf(store, script);
+				break;
+			}
+		});
+		limits.Compute = ComputeHost ? ComputeHost(std::string(settings.Name.Text()))
+									 : engine::script::ComputeBridgeFactory{};
+		limits.NodeGraphs = NodeGraphs;
+		limits.RemoteEventSender = [this](std::span<const std::byte> message) {
+			constexpr size_t maximumMessages = 64;
+			constexpr size_t maximumBytes =
+				maximumMessages * engine::script::REMOTE_EVENT_MAXIMUM_MESSAGE_BYTES;
+			if (!IsRunning() || Player_ == engine::ecs::NULL_ENTITY || message.empty() ||
+				message.size() > engine::script::REMOTE_EVENT_MAXIMUM_MESSAGE_BYTES ||
+				RemoteEvents_.size() >= maximumMessages || message.size() > maximumBytes - RemoteEventBytes_)
+				return false;
+			RemoteEvents_.push_back({Handle, std::vector<std::byte>(message.begin(), message.end())});
+			RemoteEventBytes_ += message.size();
+			return true;
+		};
 
 		universe.Enter(
-			replica, [&interpolation, authorityName, label](Store &store, engine::ecs::Scheduler &systems) {
+			replica,
+			[this, &interpolation, &limits, authorityName, label](
+				Store &store, engine::ecs::Scheduler &systems
+			) {
 				// **Both refusals first, because the build now asks about them.**
 				// Replicas cannot publish bus writes or mint authoritative entities,
 				// and `BuildReplicatedWorld` opens a VM and installs `GuiService` -
@@ -128,7 +164,7 @@ namespace studio {
 				// Replicas present received state and run the client's own scripts;
 				// they do not simulate. The runtime is held by the scheduler, which
 				// drops it with the world.
-				(void)client::BuildReplicatedWorld(store, systems, interpolation);
+				ReplicaRuntime_ = client::BuildReplicatedWorld(store, systems, interpolation, limits);
 			}
 		);
 
@@ -137,19 +173,22 @@ namespace studio {
 		// collide with the server's generated runtime camera.
 		const ViewportCameraPose initialCamera = DefaultViewportCamera();
 		bool cameraCreated = false;
+		uint64_t replicaIdentity = 0;
 		universe.Enter(replica, [&](Store &store) {
+			replicaIdentity = store.Identity();
 			cameraCreated =
 				client::AimReplicaViewer(store, initialCamera.Frame, {}) != engine::ecs::NULL_ENTITY;
 		});
 		if (!cameraCreated) {
 			error = "could not create the client runtime camera";
+			ReplicaRuntime_.reset();
 			(void)universe.Destroy(replica);
 			return false;
 		}
 
 		for (const engine::replication::ReplicatedComponent &component :
 			 engine::replication::DefaultReplicatedComponents()) {
-			Server.Replicate(Name(component.Name), component.Detection);
+			Server.Replicate(Name(component.Name), component.Detection, component.Resource);
 
 			// After `Replicate`, which is what declares the slot this names. The
 			// editor applies the same filter as a real server, or playing in the
@@ -164,8 +203,34 @@ namespace studio {
 		// that alone would still admit the camera's instance, transform and lens
 		// into a joining client's snapshot. Filter the entity before structure and
 		// component replication so each replica keeps only its predicted viewer.
-		Server.SetInterest([](engine::replication::ClientId, engine::ecs::Entity entity, const Store &store) {
-			return !store.Has<engine::scene::TransientComponent>(entity);
+		Server.SetInterestBatch([this](
+									engine::replication::ClientId,
+									const Store &store,
+									std::span<const engine::ecs::Entity> entities,
+									std::span<uint8_t> accepted
+								) {
+			// Service lookup walks the hierarchy. Resolve it once for this pass,
+			// rather than once per entity, and keep all visibility checks live.
+			const bool furnished = engine::scene::PlayersOf(store) != engine::ecs::NULL_ENTITY;
+			if (furnished) {
+				Visibility_.Select(store, Player_, entities, accepted);
+			} else {
+				// Bare stores are useful link fixtures; service worlds use real server visibility.
+				for (size_t index = 0; index < entities.size(); ++index)
+					accepted[index] = !engine::ecs::IsClientLocalInstance(store, entities[index]);
+			}
+			// Only viewport cameras carry the tag, so find each tagged entity in
+			// the ascending candidates rather than asking every candidate.
+			for (const engine::ecs::Entity entity : Transient_) {
+				const auto found = std::lower_bound(
+					entities.begin(),
+					entities.end(),
+					entity,
+					[](engine::ecs::Entity left, engine::ecs::Entity right) { return left.Id < right.Id; }
+				);
+				if (found != entities.end() && found->Id == entity.Id)
+					accepted[static_cast<size_t>(found - entities.begin())] = 0;
+			}
 		});
 
 		Handle = Server.Admit();
@@ -186,6 +251,7 @@ namespace studio {
 		// world while holding it, which is the same discipline every other
 		// studio pass follows.
 		universe.Enter(authority, [this, label, adopt](Store &store) {
+			engine::scene::ClientVisibilityCache::Observe(store);
 			// **An adopted player is already in the world with a body.** A
 			// teleport rebuilt them there from the arriving payload; admitting a
 			// second would put the same person in twice, which is the one thing
@@ -206,8 +272,8 @@ namespace studio {
 				// order and for its reason**: a `ScreenGui` a script reaches
 				// for from a spawn handler has to exist by the time the handler
 				// runs. `StarterGui` is a template and what a player sees is
-				// their own copy - see `gui::ResetPlayerGui`.
-				(void)engine::gui::ResetPlayerGui(store, Player_);
+				// their own copy - see `script::ResetPlayerGui`.
+				(void)engine::script::ResetPlayerGui(store, Player_);
 				(void)engine::scene::LoadCharacter(store, Player_);
 			}
 		});
@@ -227,6 +293,7 @@ namespace studio {
 
 		Authority_ = authority;
 		Replica_ = replica;
+		ReplicaIdentity_ = replicaIdentity;
 		Last = LinkReport{};
 
 		ENGINE_INFO(
@@ -285,6 +352,19 @@ namespace studio {
 		return PortalLinkArrival{destination, player};
 	}
 
+	void PlayLink::GatherTransient(Store &store) {
+		Transient_.clear();
+		store.Each<const engine::scene::TransientComponent>([&](engine::ecs::Entity entity,
+																const engine::scene::TransientComponent &) {
+			Transient_.push_back(entity);
+		});
+		std::sort(
+			Transient_.begin(), Transient_.end(), [](engine::ecs::Entity left, engine::ecs::Entity right) {
+				return left.Id < right.Id;
+			}
+		);
+	}
+
 	bool PlayLink::StartAfterPortal(
 		engine::world::Universe &universe, const PlayLink &departing, double tickRate, std::string &error
 	) {
@@ -305,7 +385,7 @@ namespace studio {
 		ArrivingCamera_ = std::move(camera);
 		if (ArrivingCamera_.has_value()) {
 			universe.Enter(Replica_, [&](Store &store) {
-				(void)client::AimReplicaViewer(store, ArrivingCamera_->Frame, ArrivingCamera_->Lens);
+				(void)client::AimReplicaViewer(store, ArrivingCamera_->Frame, ArrivingCamera_->Lens, true);
 			});
 		}
 		return true;
@@ -339,18 +419,140 @@ namespace studio {
 		return std::move(PortalSuccessor_);
 	}
 
-	void PlayLink::Step(engine::world::Universe &universe) {
+	void PlayLink::Step(engine::world::Universe &universe, const RuntimeLookup &runtimeOf) {
 		PlayLink *link = this;
-		StepMany(universe, std::span<PlayLink *const>(&link, 1));
+		StepMany(universe, std::span<PlayLink *const>(&link, 1), runtimeOf);
 	}
 
-	void PlayLink::StepMany(engine::world::Universe &universe, std::span<PlayLink *const> links) {
+	bool PlayLink::FlushPausedState(engine::world::Universe &universe) {
+		PlayLink *link = this;
+		return FlushPausedMany(universe, std::span<PlayLink *const>(&link, 1)) != 0;
+	}
+
+	size_t PlayLink::FlushPausedMany(engine::world::Universe &universe, std::span<PlayLink *const> links) {
+		ENGINE_PROFILE("paused play links (batched)");
+		struct Pending {
+			PlayLink *Link = nullptr;
+			LinkReport Report;
+			uint64_t ClockPublication = 0;
+			bool PhysicsBlocked = false;
+			std::vector<std::vector<std::byte>> ClockAnchors;
+		};
+		const double nowSeconds = engine::core::Clock::Seconds();
+		static thread_local std::vector<Pending> pending;
+		static thread_local std::vector<engine::replication::Authority::PublishRequest> requests;
+		pending.clear();
+		requests.clear();
+		pending.reserve(links.size());
+		requests.reserve(links.size());
+		for (PlayLink *link : links) {
+			if (link == nullptr || !link->IsRunning()) continue;
+			Pending &step = pending.emplace_back();
+			step.Link = link;
+			step.Report.TotalMessages = link->Last.TotalMessages;
+			step.Report.TotalBytes = link->Last.TotalBytes;
+			const auto actualState = universe.StateOf(link->Authority_);
+			universe.Enter(link->Authority_, [&](Store &store) {
+				if (const auto *work = engine::physics::PhysicsWorkBudgetOf(store); work && work->Blocked) {
+					step.PhysicsBlocked = true;
+					return;
+				}
+				// Before anything asks what this client may see.
+				(void)engine::scene::SyncReplicate(store);
+				(void)engine::weather::SetWeatherWorldPaused(
+					store,
+					actualState == engine::world::WorldState::Suspended ||
+						actualState == engine::world::WorldState::Faulted
+				);
+				(void)engine::weather::PrepareWeatherClockPublication(store, nowSeconds);
+				const auto *publication = store.Resource<engine::scene::WeatherClockPublication>();
+				if (!publication || publication->Generation == link->WeatherPublication_) return;
+				step.ClockPublication = publication->Generation;
+				for (const auto &[provider, clock] : engine::weather::WeatherClockSamples(store)) {
+					if (!link->Server.Interested(link->Handle, provider, store)) continue;
+					engine::core::ByteWriter encoded;
+					engine::scene::WriteWeatherClockUpdate(encoded, provider, clock);
+					step.ClockAnchors.emplace_back(encoded.Bytes().begin(), encoded.Bytes().end());
+				}
+			});
+		}
+		const auto publish = [&](auto &&self, size_t index) -> void {
+			if (index == pending.size()) {
+				(void)engine::replication::Authority::PublishMany(requests);
+				return;
+			}
+			Pending &step = pending[index];
+			if (step.PhysicsBlocked) {
+				self(self, index + 1);
+				return;
+			}
+			PlayLink &link = *step.Link;
+			universe.Enter(link.Authority_, [&](Store &store) {
+				step.Report.Tick = store.Time().Tick;
+				step.Report.ServerEntities = PosedEntities(store);
+				link.GatherTransient(store);
+				// The tick's scripts have run, so their reparents are placed now.
+				(void)engine::scene::SyncReplicate(store);
+				requests.push_back({link.Server, store, step.Report.Tick});
+				self(self, index + 1);
+				requests.pop_back();
+			});
+		};
+		publish(publish, 0);
+		size_t delivered = 0;
+		for (Pending &step : pending) {
+			if (step.PhysicsBlocked) continue;
+			PlayLink &link = *step.Link;
+			const auto messages = link.Server.Outgoing(link.Handle);
+			step.Report.Messages = messages.size();
+			step.Report.SignedRows = link.Server.Stats().SignedRows;
+			step.Report.SignedBytes = link.Server.Stats().SignedBytes;
+			universe.Enter(link.Replica_, [&](Store &store) {
+				for (const auto &message : messages) {
+					step.Report.Bytes += message.size();
+					step.Report.Downstream.Count(message);
+					step.Report.LargestMessage = std::max(step.Report.LargestMessage, message.size());
+					(void)link.Client.Receive(store, message);
+				}
+				for (const auto &anchor : step.ClockAnchors) {
+					++step.Report.Messages;
+					step.Report.Bytes += anchor.size();
+					step.Report.Downstream.Count(anchor);
+					step.Report.LargestMessage = std::max(step.Report.LargestMessage, anchor.size());
+					(void)engine::scene::AcceptWeatherClockUpdate(store, anchor, nowSeconds, 0);
+				}
+				engine::scene::SynchronizeWeatherClocks(store, nowSeconds, 0);
+				step.Report.Applied = link.Client.Applied();
+				step.Report.ClientEntities = PosedEntities(store);
+				client::RecordReplicatedTick(store, step.Report.Applied, link.Client.PublicationRevision());
+			});
+			if (step.ClockPublication != 0) link.WeatherPublication_ = step.ClockPublication;
+			const auto acknowledgement = link.Client.Acknowledge();
+			if (!acknowledgement.empty()) {
+				step.Report.Upstream.Count(acknowledgement);
+				(void)link.Server.Receive(link.Handle, acknowledgement);
+			}
+			if (step.Report.Messages != 0) ++delivered;
+			step.Report.TotalMessages += step.Report.Messages;
+			step.Report.TotalBytes += step.Report.Bytes;
+			link.Last = step.Report;
+		}
+		return delivered;
+	}
+
+	void PlayLink::StepMany(
+		engine::world::Universe &universe, std::span<PlayLink *const> links, const RuntimeLookup &runtimeOf
+	) {
 		ENGINE_PROFILE("play links (batched)");
 
 		struct Pending {
 			PlayLink *Link = nullptr;
 			LinkReport Report;
+			uint64_t ClockPublication = 0;
+			bool PhysicsBlocked = false;
+			std::vector<std::vector<std::byte>> ClockAnchors;
 		};
+		const double nowSeconds = engine::core::Clock::Seconds();
 		static thread_local std::vector<Pending> pending;
 		static thread_local std::vector<engine::replication::Authority::PublishRequest> requests;
 		static thread_local std::vector<engine::ecs::Entity> spawned;
@@ -383,6 +585,17 @@ namespace studio {
 						const engine::scene::MoveIntent intent = engine::scene::ReadMoveIntent(store);
 						wanted.Direction = intent.Direction;
 						wanted.Jump = intent.Jump;
+						// The crossing this view has followed, so the authority can
+						// turn a direction read before the view learned of a newer one.
+						if (const auto *view = store.Resource<engine::scene::CameraController>()) {
+							const glm::quat seen = view->TransitFrame.Rotation();
+							wanted.HasTransit = true;
+							wanted.TransitSerial = view->SeenTransit;
+							wanted.TransitRotation[0] = seen.x;
+							wanted.TransitRotation[1] = seen.y;
+							wanted.TransitRotation[2] = seen.z;
+							wanted.TransitRotation[3] = seen.w;
+						}
 						if (auto *input = store.ResourceMutable<engine::scene::InputState>();
 							input != nullptr) {
 							input->ConsumeTaps();
@@ -395,19 +608,60 @@ namespace studio {
 					hasInput = engine::game::DecodeMoveInput(engine::game::EncodeMoveInput(wanted), arrived);
 				}
 
-				universe.Enter(link->Authority_, [link, hasInput, &arrived](Store &store) {
-					if (hasInput) {
-						(void)engine::game::ApplyMoveInput(store, link->Player_, arrived);
-					}
+				const auto actualState = universe.StateOf(link->Authority_);
+				universe.Enter(
+					link->Authority_,
+					[link, hasInput, &arrived, &runtimeOf, &step, actualState, nowSeconds](Store &store) {
+						if (const auto *work = engine::physics::PhysicsWorkBudgetOf(store);
+							work && work->Blocked) {
+							step.PhysicsBlocked = true;
+							return;
+						}
+						// Before anything asks what this client may see.
+						(void)engine::scene::SyncReplicate(store);
+						(void)engine::weather::SetWeatherWorldPaused(
+							store,
+							actualState == engine::world::WorldState::Suspended ||
+								actualState == engine::world::WorldState::Faulted
+						);
+						(void)engine::weather::PrepareWeatherClockPublication(store, nowSeconds);
+						if (const auto *publication =
+								store.Resource<engine::scene::WeatherClockPublication>();
+							publication && publication->Generation != link->WeatherPublication_) {
+							step.ClockPublication = publication->Generation;
+							for (const auto &[provider, clock] :
+								 engine::weather::WeatherClockSamples(store)) {
+								if (!link->Server.Interested(link->Handle, provider, store)) continue;
+								engine::core::ByteWriter encoded;
+								engine::scene::WriteWeatherClockUpdate(encoded, provider, clock);
+								step.ClockAnchors.emplace_back(
+									encoded.Bytes().begin(), encoded.Bytes().end()
+								);
+							}
+						}
+						// Identity comes from this admitted link, never replica state or event payload.
+						if (store.Alive(link->Player_) &&
+							store.IsA(link->Player_, engine::scene::PlayerClass()) && runtimeOf) {
+							if (auto *runtime = runtimeOf(link->Authority_); runtime != nullptr)
+								for (const auto &message : link->RemoteEvents_)
+									if (message.Sender == link->Handle)
+										(void)runtime->DeliverRemoteEvent(message.Bytes, link->Player_);
+						}
+						link->RemoteEvents_.clear();
+						link->RemoteEventBytes_ = 0;
+						if (hasInput) {
+							(void)engine::game::ApplyMoveInput(store, link->Player_, arrived);
+						}
 
-					spawned.clear();
-					if (engine::scene::UpdateRespawns(store, spawned) == 0) {
-						return;
+						spawned.clear();
+						if (engine::scene::UpdateRespawns(store, spawned) == 0) {
+							return;
+						}
+						for (const engine::ecs::Entity player : spawned) {
+							(void)engine::script::ResetPlayerGui(store, player);
+						}
 					}
-					for (const engine::ecs::Entity player : spawned) {
-						(void)engine::gui::ResetPlayerGui(store, player);
-					}
-				});
+				);
 			}
 		}
 
@@ -422,9 +676,16 @@ namespace studio {
 
 			Pending &step = pending[index];
 			PlayLink &link = *step.Link;
+			if (step.PhysicsBlocked) {
+				self(self, index + 1);
+				return;
+			}
 			universe.Enter(link.Authority_, [&](Store &store) {
 				step.Report.Tick = store.Time().Tick;
 				step.Report.ServerEntities = PosedEntities(store);
+				link.GatherTransient(store);
+				// The tick's scripts have run, so their reparents are placed now.
+				(void)engine::scene::SyncReplicate(store);
 				requests.push_back({link.Server, store, step.Report.Tick});
 				self(self, index + 1);
 				requests.pop_back();
@@ -435,20 +696,36 @@ namespace studio {
 		{
 			ENGINE_PROFILE("play links.deliver");
 			for (Pending &step : pending) {
+				if (step.PhysicsBlocked) continue;
 				PlayLink &link = *step.Link;
 				const std::span<const std::vector<std::byte>> messages = link.Server.Outgoing(link.Handle);
 				step.Report.Messages = messages.size();
+				step.Report.SignedRows = link.Server.Stats().SignedRows;
+				step.Report.SignedBytes = link.Server.Stats().SignedBytes;
 
-				universe.Enter(link.Replica_, [&link, &step, messages](Store &store) {
+				universe.Enter(link.Replica_, [&link, &step, messages, nowSeconds](Store &store) {
 					for (const std::vector<std::byte> &message : messages) {
 						step.Report.Bytes += message.size();
+						step.Report.Downstream.Count(message);
+						step.Report.Downstream.Count(message);
 						step.Report.LargestMessage = std::max(step.Report.LargestMessage, message.size());
 						link.Client.Receive(store, message);
 					}
+					for (const auto &anchor : step.ClockAnchors) {
+						++step.Report.Messages;
+						step.Report.Bytes += anchor.size();
+						step.Report.Downstream.Count(anchor);
+						step.Report.Downstream.Count(anchor);
+						step.Report.LargestMessage = std::max(step.Report.LargestMessage, anchor.size());
+						(void)engine::scene::AcceptWeatherClockUpdate(store, anchor, nowSeconds, 0);
+					}
+					engine::scene::SynchronizeWeatherClocks(store, nowSeconds, 0);
 
 					step.Report.Applied = link.Client.Applied();
 					step.Report.ClientEntities = PosedEntities(store);
-					client::RecordReplicatedTick(store, step.Report.Applied);
+					client::RecordReplicatedTick(
+						store, step.Report.Applied, link.Client.PublicationRevision()
+					);
 					if (link.ArrivingCamera_.has_value()) {
 						const auto *active = store.Resource<engine::scene::ActiveCamera>();
 						const auto *character = store.Get<engine::scene::Character>(
@@ -462,9 +739,11 @@ namespace studio {
 						}
 					}
 				});
+				if (step.ClockPublication != 0) link.WeatherPublication_ = step.ClockPublication;
 
 				const std::vector<std::byte> acknowledgement = link.Client.Acknowledge();
 				if (!acknowledgement.empty()) {
+					step.Report.Upstream.Count(acknowledgement);
 					link.Server.Receive(link.Handle, acknowledgement);
 				}
 
@@ -473,9 +752,34 @@ namespace studio {
 				link.Last = step.Report;
 			}
 		}
+		for (const Pending &step : pending) {
+			if (step.PhysicsBlocked) continue;
+			universe.Enter(step.Link->Authority_, [&](Store &store) {
+				if (const auto *held = store.Resource<engine::scene::WeatherClockPublication>();
+					held && held->Pending && held->Generation == step.Link->WeatherPublication_) {
+					auto delivered = *held;
+					delivered.Pending = false;
+					store.SetResource(delivered);
+				}
+			});
+		}
+	}
+
+	uint64_t PlayLink::ReplicaRuntimeIdentity() const {
+		const auto runtime = ReplicaRuntime_.lock();
+		return runtime != nullptr ? runtime->Identity() : 0;
+	}
+
+	bool PlayLink::DeliverGuiEvents(std::span<const engine::gui::GuiEvent> events) {
+		if (!IsRunning()) return false;
+		const auto runtime = ReplicaRuntime_.lock();
+		if (runtime == nullptr) return false;
+		runtime->DeliverGuiEvents(events);
+		return true;
 	}
 
 	void PlayLink::Stop(engine::world::Universe &universe) {
+		ReplicaRuntime_.reset();
 		if (!IsRunning()) {
 			return;
 		}
@@ -503,6 +807,7 @@ namespace studio {
 		const engine::world::WorldId replica = Replica_;
 		Replica_ = engine::world::WorldId{};
 		Authority_ = engine::world::WorldId{};
+		WeatherPublication_ = 0;
 		Last = LinkReport{};
 		PortalTransfer_.reset();
 		DepartingCamera_.reset();
@@ -513,5 +818,7 @@ namespace studio {
 		Server = engine::replication::Authority{};
 		Client = engine::replication::Replica{};
 		Handle = engine::replication::ClientId{};
+		RemoteEvents_.clear();
+		RemoteEventBytes_ = 0;
 	}
 }

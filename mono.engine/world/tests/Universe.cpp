@@ -1,6 +1,9 @@
+#include "UniverseProfiling.hpp"
+
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/core/Random.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
@@ -21,6 +24,36 @@
 #include <vector>
 
 TEST_SUITE_ID("engine.world.universe")
+TEST_TIER("fast")
+
+TEST_CASE("entry state follows nested and throwing callbacks", "[world][universe]") {
+	engine::world::Universe universe;
+	const auto first = universe.Create({.Name = engine::core::Name("entry-first")});
+	const auto second = universe.Create({.Name = engine::core::Name("entry-second")});
+	CHECK_FALSE(universe.IsEntering());
+	CHECK(universe.Enter(first, [&](engine::ecs::Store &) {
+		CHECK(universe.IsEntering());
+		CHECK(universe.Enter(second, [&](engine::ecs::Store &) {
+			CHECK(universe.IsEntering());
+		}) == engine::world::WorldStatus::Ok);
+		CHECK(universe.IsEntering());
+	}) == engine::world::WorldStatus::Ok);
+	CHECK_FALSE(universe.IsEntering());
+	CHECK_THROWS_AS(
+		universe.Enter(
+			first,
+			[&](engine::ecs::Store &) {
+				CHECK(universe.IsEntering());
+				throw std::runtime_error("stop");
+			}
+		),
+		std::runtime_error
+	);
+	CHECK_FALSE(universe.IsEntering());
+	CHECK(universe.Enter(engine::world::WorldId{999999}, [](engine::ecs::Store &) {
+	}) == engine::world::WorldStatus::NoSuchWorld);
+	CHECK_FALSE(universe.IsEntering());
+}
 
 using engine::core::Name;
 using engine::core::Random;
@@ -117,6 +150,167 @@ TEST_CASE("a world is created and found by name", "[world]") {
 	REQUIRE(universe.Find(Name("world.lobby")) == id);
 	REQUIRE(universe.NameOf(id) == Name("world.lobby"));
 	REQUIRE(universe.StateOf(id) == WorldState::Active);
+}
+
+TEST_CASE("renaming a world preserves its identity and bus memberships", "[world]") {
+	Universe universe;
+	const WorldId hole = universe.Create(Named("rename.hole"));
+	const WorldId listener = universe.Create(Named("rename.listener"));
+	const WorldId speaker = universe.Create(Named("rename.speaker"));
+	REQUIRE(universe.Destroy(hole) == WorldStatus::Ok);
+	Entity entity;
+	universe.Enter(listener, [&](Store &store) {
+		entity = store.Create();
+		store.Set<Counter>(entity, Counter{42});
+		engine::world::Postbox box(store);
+		REQUIRE(box.Subscribe("rename.topic"));
+		REQUIRE(box.OpenChannel("rename.channel").Expected());
+	});
+	universe.Tick(0.0f);
+	universe.Enter(listener, [](Store &store) {
+		if (auto *inbox = store.ResourceMutable<engine::world::Inbox>()) inbox->Arrived.clear();
+	});
+
+	REQUIRE(universe.Rename(listener, Name("rename.new")) == WorldStatus::Ok);
+	CHECK(universe.Find(Name("rename.listener")) == WorldId{});
+	CHECK(universe.Find(Name("rename.new")) == listener);
+	universe.Enter(listener, [&](Store &store) {
+		CHECK(store.Name() == "rename.new");
+		REQUIRE(store.Alive(entity));
+		CHECK(store.Get<Counter>(entity)->Value == 42);
+	});
+	universe.Enter(speaker, [](Store &store) {
+		engine::world::Postbox box(store);
+		REQUIRE(box.Publish("rename.topic", {}));
+		REQUIRE(box.SendTo("rename.new", "rename.channel", {}).Expected());
+	});
+	universe.Tick(0.0f);
+	universe.Enter(listener, [](Store &store) {
+		const auto deliveries = engine::world::Postbox(store).Deliveries();
+		CHECK(deliveries.size() == 2);
+	});
+}
+
+TEST_CASE("world rename refuses outstanding work without changing it", "[world]") {
+	Universe universe;
+	const WorldId id = universe.Create(Named("rename.busy"));
+	const WorldId other = universe.Create(Named("rename.other"));
+	CHECK(universe.Rename(WorldId{999}, Name("rename.new")) == WorldStatus::NoSuchWorld);
+	CHECK(universe.Rename(id, {}) == WorldStatus::NoName);
+	CHECK(universe.Rename(id, Name("rename.other")) == WorldStatus::NameTaken);
+	universe.Enter(other, [](Store &store) {
+		REQUIRE(engine::world::Postbox(store).Publish("rename.pending", {}));
+	});
+	CHECK(universe.Rename(id, Name("rename.new")) == WorldStatus::Busy);
+	universe.Enter(other, [](Store &store) {
+		REQUIRE(store.Resource<engine::world::Outbox>()->Pending.size() == 1);
+	});
+	CHECK(universe.NameOf(id) == Name("rename.busy"));
+	universe.Tick(0.0f);
+
+	REQUIRE(universe.ConfigurePresentation(1));
+	const auto endpoint = universe.OpenPresentation(id, Name("rename.endpoint"));
+	REQUIRE(endpoint.Status == engine::world::PresentationStatus::Ok);
+	CHECK(universe.Rename(id, Name("rename.new")) == WorldStatus::Busy);
+	CHECK(universe.LookupPresentation(id, "rename.endpoint") == endpoint.Address);
+	REQUIRE(universe.ClosePresentation(endpoint.Address) == engine::world::PresentationStatus::Ok);
+	REQUIRE(universe.Rename(id, Name("rename.new")) == WorldStatus::Ok);
+}
+
+TEST_CASE("world rename refuses remote ownership and replay traffic", "[world]") {
+	SECTION("remote worlds") {
+		Universe universe;
+		const WorldId local = universe.Create(Named("rename.local"));
+		const WorldId remote = universe.CreateRemote(Named("rename.remote"), Name("rename.host"));
+		REQUIRE(remote.IsValid());
+		CHECK(universe.Rename(local, Name("rename.new")) == WorldStatus::Busy);
+		CHECK(universe.NameOf(local) == Name("rename.local"));
+		CHECK(universe.NameOf(remote) == Name("rename.remote"));
+	}
+	SECTION("replay") {
+		Universe universe;
+		const WorldId local = universe.Create(Named("rename.local"));
+		engine::world::Envelope message;
+		message.From = Name("rename.local");
+		universe.InjectTraffic({message});
+		CHECK(universe.Rename(local, Name("rename.new")) == WorldStatus::Busy);
+		CHECK(universe.NameOf(local) == Name("rename.local"));
+	}
+}
+
+TEST_CASE("world rename retires only the explicitly owned presentation endpoints", "[world]") {
+	Universe universe;
+	const WorldId world = universe.Create(Named("rename.receipts"));
+	const WorldId other = universe.Create(Named("rename.other.receipts"));
+	REQUIRE(universe.ConfigurePresentation(1));
+	const auto one = universe.OpenPresentation(world, Name("one"));
+	const auto two = universe.OpenPresentation(world, Name("two"));
+	const auto foreign = universe.OpenPresentation(other, Name("foreign"));
+	REQUIRE(one.Status == engine::world::PresentationStatus::Ok);
+	REQUIRE(two.Status == engine::world::PresentationStatus::Ok);
+	REQUIRE(foreign.Status == engine::world::PresentationStatus::Ok);
+	const std::array own{one.Address, two.Address};
+	const std::array missing{one.Address};
+	const std::array extra{one.Address, two.Address, foreign.Address};
+	auto stale = own;
+	++stale[0].Generation;
+	const auto verify = [&] {
+		CHECK(universe.NameOf(world) == Name("rename.receipts"));
+		CHECK(universe.LookupPresentation(world, "one") == one.Address);
+		CHECK(universe.LookupPresentation(world, "two") == two.Address);
+		CHECK(universe.LookupPresentation(other, "foreign") == foreign.Address);
+	};
+	CHECK(universe.Rename(world, Name("rename.receipts.new"), missing) == WorldStatus::Busy);
+	CHECK(universe.Rename(world, Name("rename.receipts.new"), extra) == WorldStatus::Busy);
+	CHECK(universe.Rename(world, Name("rename.receipts.new"), stale) == WorldStatus::Busy);
+	verify();
+	REQUIRE(
+		universe.SendPresentation(world, one.Address, foreign.Address, 1, {}) ==
+		engine::world::PresentationStatus::Ok
+	);
+	CHECK(universe.Rename(world, Name("rename.receipts.new"), own) == WorldStatus::Busy);
+	verify();
+	CHECK(universe.PresentationQueueUsage().Messages == 1);
+	CHECK(universe.TakePresentation(foreign.Address).size() == 1);
+	REQUIRE(universe.Rename(world, Name("rename.receipts.new"), own) == WorldStatus::Ok);
+	CHECK(universe.NameOf(world) == Name("rename.receipts.new"));
+	CHECK(universe.LookupPresentation(other, "foreign") == foreign.Address);
+	CHECK(universe.ClosePresentation(one.Address) == engine::world::PresentationStatus::NoEndpoint);
+	CHECK(universe.ClosePresentation(two.Address) == engine::world::PresentationStatus::NoEndpoint);
+}
+
+TEST_CASE("unknown queued presentation payload blocks an unrelated rename", "[world]") {
+	Universe universe;
+	const WorldId sender = universe.Create(Named("unknown.sender"));
+	const WorldId receiver = universe.Create(Named("unknown.receiver"));
+	const WorldId other = universe.Create(Named("unknown.other"));
+	REQUIRE(universe.ConfigurePresentation(1));
+	const auto from = universe.OpenPresentation(sender, Name("from"));
+	const auto to = universe.OpenPresentation(receiver, Name("to"));
+	REQUIRE(from.Status == engine::world::PresentationStatus::Ok);
+	REQUIRE(to.Status == engine::world::PresentationStatus::Ok);
+	REQUIRE(
+		universe.SendPresentation(sender, from.Address, to.Address, 1, {}) ==
+		engine::world::PresentationStatus::Ok
+	);
+	CHECK(universe.Rename(other, Name("unknown.renamed")) == WorldStatus::Busy);
+	CHECK(universe.TakePresentation(to.Address).size() == 1);
+	CHECK(universe.Rename(other, Name("unknown.renamed")) == WorldStatus::Ok);
+}
+
+TEST_CASE("world rename refuses a tick in flight", "[world]") {
+	Universe universe;
+	const WorldId id = universe.Create(Named("rename.inflight"));
+	WorldStatus status = WorldStatus::Ok;
+	universe.Enter(id, [&](Store &, Scheduler &systems) {
+		systems.Add("rename while ticking", Phase::Simulation, [&](Store &) {
+			status = universe.Rename(id, Name("rename.changed"));
+		});
+	});
+	universe.Tick(1.0f / 60.0f);
+	CHECK(status == WorldStatus::Busy);
+	CHECK(universe.NameOf(id) == Name("rename.inflight"));
+	CHECK_FALSE(universe.Find(Name("rename.changed")).IsValid());
 }
 
 TEST_CASE("a world selects a rendering profile by stable name", "[world]") {
@@ -264,6 +458,63 @@ TEST_CASE("a suspended world costs nothing and does not accumulate", "[world]") 
 
 	// One more tick, not six hundred.
 	REQUIRE(universe.StatisticsOf(id).Ticks == 2);
+}
+
+TEST_CASE("state observers share driver-owned storage after queued and worker transitions", "[world]") {
+	Pool pool(2);
+	UniverseSettings settings;
+	settings.Mode = ExecutionMode::WorldParallel;
+	Universe universe(settings);
+	const auto driver = std::this_thread::get_id();
+	const auto id = universe.Create(Named("world.state_observers"));
+	Populate(universe, id, 1);
+	unsigned first = 0, second = 0;
+	REQUIRE(universe.OnState([&](WorldId changed, Store &store, WorldState) {
+		CHECK(changed == id);
+		CHECK(std::this_thread::get_id() == driver);
+		CHECK(store.IsOnOwningThread());
+		CHECK_FALSE(universe.OnState([](WorldId, Store &, WorldState) {}));
+		++first;
+	}));
+	REQUIRE(universe.OnState([&](WorldId, Store &, WorldState) { ++second; }));
+	universe.Tick(1.0f / 60.0f);
+	REQUIRE(universe.SetState(id, WorldState::Suspended) == WorldStatus::Ok);
+	CHECK(first == 1);
+	CHECK(second == 1);
+	REQUIRE(universe.SetState(id, WorldState::Suspended) == WorldStatus::Ok);
+	CHECK(first == 1);
+	REQUIRE(universe.SetState(id, WorldState::Active) == WorldStatus::Ok);
+	CHECK(first == 2);
+	CHECK(second == 2);
+
+	UniverseSettings serialSettings;
+	serialSettings.Mode = ExecutionMode::WorldSerial;
+	Universe sequential(serialSettings);
+	const auto queued = sequential.Create(Named("world.queued_state"));
+	unsigned queuedCalls = 0;
+	REQUIRE(sequential.OnState([&](WorldId changed, Store &store, WorldState state) {
+		CHECK(changed == queued);
+		CHECK(state == WorldState::Suspended);
+		CHECK(store.IsOnOwningThread());
+		++queuedCalls;
+	}));
+	sequential.Enter(queued, [&](Store &, Scheduler &systems) {
+		systems.Add("queue_suspend", Phase::Simulation, [&](Store &) {
+			REQUIRE(sequential.SetState(queued, WorldState::Suspended) == WorldStatus::Ok);
+			CHECK(queuedCalls == 0);
+		});
+	});
+	sequential.Tick(1.0f / 60.0f);
+	CHECK(queuedCalls == 1);
+	CHECK(sequential.StateOf(queued) == WorldState::Suspended);
+}
+
+TEST_CASE("state observer registration refuses empty callbacks and bounds local storage", "[world]") {
+	Universe universe;
+	CHECK_FALSE(universe.OnState({}));
+	for (int index = 0; index < 16; ++index)
+		REQUIRE(universe.OnState([](WorldId, Store &, WorldState) {}));
+	CHECK_FALSE(universe.OnState([](WorldId, Store &, WorldState) {}));
 }
 
 TEST_CASE("an idle world ticks at its idle rate", "[world]") {
@@ -461,6 +712,9 @@ TEST_CASE("small world batches stay on the driver unless dispatch is forced", "[
 	CHECK_FALSE(has(pair.Names, "worlds (serial)"));
 	CHECK(hasEdge(pair, "worlds (pinned workers)", "world.branch.0"));
 	CHECK(hasEdge(pair, "world.branch.0", "ecs.systems"));
+	CHECK(hasEdge(pair, "world.branch.0", "tick setup"));
+	CHECK(hasEdge(pair, "world.branch.0", "tick prepare"));
+	CHECK(hasEdge(pair, "world.branch.0", "tick commit"));
 	CHECK(hasEdge(pair, "ecs.systems", "input"));
 	CHECK(hasEdge(pair, "ecs.systems", "simulation"));
 	CHECK(hasEdge(pair, "ecs.systems", "physics"));
@@ -1254,4 +1508,67 @@ TEST_CASE("a rate changed between frames takes effect on the next one", "[world]
 	// The same tenth of a second at 10 Hz is one.
 	universe.Tick(1.0f / 10.0f);
 	CHECK(universe.StatisticsOf(id).Ticks == 7);
+}
+
+TEST_CASE("worker tick housekeeping preserves inclusive and self accounting", "[world][profiling]") {
+	using namespace engine;
+	world::World profiledWorld(world::WorldId{}, Named("profile-accounting"));
+	const std::array<ecs::Scheduler::Timing, 1> timings{{{"profile-system", ecs::Phase::Simulation, 7.0f}}};
+	const bool enabled = core::FrameGraph::IsEnabled();
+	core::FrameGraph::SetEnabled(true);
+	core::FrameGraph::BeginFrame();
+	world::ReportWorkerSchedulerTimings(profiledWorld, timings, 20.0f, {3.0f, 5.0f, 2.0f});
+	core::FrameGraph::EndFrame();
+	const auto &spans = core::FrameGraph::Spans();
+	float selfMilliseconds = 0;
+	for (size_t index = 0; index < spans.size(); ++index) {
+		const auto &span = spans[index];
+		CHECK(span.Reported);
+		selfMilliseconds += span.SelfMilliseconds;
+		if (span.Name == "profile-accounting") CHECK(span.SelfMilliseconds == 3.0f);
+		if (span.Name == "tick prepare") {
+			REQUIRE(span.Parent < index);
+			CHECK(spans[span.Parent].Name == "profile-accounting");
+			CHECK(span.Category == core::ProfileCategory::Simulation);
+			CHECK(span.SelfMilliseconds == 5.0f);
+		}
+	}
+	CHECK(selfMilliseconds == 20.0f);
+	core::FrameGraph::SetEnabled(enabled);
+}
+
+TEST_CASE("worker worlds with no systems retain tick housekeeping across catch-up", "[world][profiling]") {
+	Pool pool{4};
+	if (Jobs::PinnedWorkerCount() < 2) {
+		SUCCEED("this platform or process affinity exposes fewer than two pinned workers");
+		return;
+	}
+	const int ticks = GENERATE(1, 3);
+	UniverseSettings settings;
+	settings.WorldParallelFloorMilliseconds = 0;
+	Universe universe(settings);
+	universe.Create(Named("empty-worker-first"));
+	universe.Create(Named("empty-worker-second"));
+	const bool enabled = engine::core::FrameGraph::IsEnabled();
+	engine::core::FrameGraph::SetEnabled(true);
+	engine::core::FrameGraph::BeginFrame();
+	universe.Tick(static_cast<float>(ticks) / 60.0f);
+	engine::core::FrameGraph::EndFrame();
+	constexpr std::array<std::string_view, 3> phaseNames{"tick setup", "tick prepare", "tick commit"};
+	std::array<unsigned, 3> counts{};
+	const auto &spans = engine::core::FrameGraph::Spans();
+	for (size_t index = 0; index < spans.size(); ++index) {
+		const auto &span = spans[index];
+		for (size_t phase = 0; phase < counts.size(); ++phase) {
+			if (span.Name != phaseNames[phase]) continue;
+			++counts[phase];
+			CHECK(span.Reported);
+			CHECK(span.Milliseconds > 0);
+			REQUIRE(span.Parent < index);
+			CHECK(spans[span.Parent].Name.starts_with("empty-worker-"));
+		}
+	}
+	CHECK(counts == std::array<unsigned, 3>{2, 2, 2});
+	CHECK(universe.Statistics().SimulationTicks == static_cast<uint64_t>(ticks * 2));
+	engine::core::FrameGraph::SetEnabled(enabled);
 }

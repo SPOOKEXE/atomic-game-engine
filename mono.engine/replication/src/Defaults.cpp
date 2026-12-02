@@ -1,7 +1,9 @@
 #include <engine/ecs/Components.hpp>
+#include <engine/ecs/Schema.hpp>
 #include <engine/ecs/TypeDescriptor.hpp>
 #include <engine/replication/Defaults.hpp>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -23,7 +25,7 @@ namespace engine::replication {
 		//
 		// **`effects.` was proposed at v0.19 and refused, and the refusal is
 		// worth keeping here because the proposal is a reasonable one to make
-		// twice.** `docs/ARCH_REVIEW.md` §D3 noticed that no particle, beam or
+		// twice.** `docs/retired/ARCH_REVIEW.md` §D3 noticed that no particle, beam or
 		// trail ever reaches a client and read that as an omission. It is the
 		// design, and adding the prefix would break joining outright:
 		//
@@ -48,7 +50,22 @@ namespace engine::replication {
 		// crossing - `ecs.InstanceClass` already does - and the client rebuilding
 		// the component from its class. That is a feature with a design, not a
 		// prefix.
+		//
+		// A script-declared component never needs a prefix or an entry here. The
+		// `replicated` tag is what shares it: `Authority::DiscoverSchemas` picks
+		// it up, sends the definition by name, and the join snapshot carries it
+		// so a sealed client can register it mid-session.
 		constexpr std::string_view SHARED_PREFIXES[] = {"scene.", "gui."};
+		// Copied authority weather records are named individually. Derived caches
+		// and listener receipt state remain private even though they share a module.
+		constexpr std::string_view WEATHER_COMPONENTS[] = {
+			"weather.Events", "weather.RuntimeState", "weather.StatefulCheckpoint"
+		};
+		bool PartOfWeather(std::string_view component) {
+			for (const auto named : WEATHER_COMPONENTS)
+				if (component == named) return true;
+			return false;
+		}
 
 		bool UnderASharedPrefix(std::string_view component) {
 			for (const std::string_view prefix : SHARED_PREFIXES) {
@@ -116,11 +133,12 @@ namespace engine::replication {
 		//
 		// **`script.SourceCache` must never be here.** It is a world resource:
 		// one table of every program the world holds, keyed by path, with no
-		// owner projection. Resources cross as complete tables after any owner
-		// selection: `ecs.AttributeTable` selects visible owners, but this cache
-		// would expose `ServerScriptService`'s programs to every client.
-		// `script.Program` crosses instead: it sits on the instance, so it follows
-		// the instance's visibility rule, and `script::MirrorSourcePrograms`
+		// entity to hang it on. Interest filters entities, so a resource can
+		// only cross whole - and whole means `ServerScriptService`'s programs on
+		// every client, which is the leak `scene::VisibleToClients` was added to
+		// close for the instances themselves. `script.Program` is the row that
+		// crosses instead: it sits on the instance, so it is hidden by exactly
+		// the rule that hides the instance, and `script::MirrorSourcePrograms`
 		// never writes one for a `Script`.
 		//
 		// A prefix could not have said that, and the suite is what keeps it
@@ -144,15 +162,6 @@ namespace engine::replication {
 			return false;
 		}
 
-		constexpr std::string_view WORLD_RESOURCES[] = {"physics.Storm", "ecs.AttributeTable"};
-
-		bool IsSharedWorldResource(std::string_view component) {
-			for (const std::string_view named : WORLD_RESOURCES) {
-				if (component == named) return true;
-			}
-			return false;
-		}
-
 		// The two written by a system every tick, so the dirty bits already
 		// know.
 		//
@@ -167,9 +176,9 @@ namespace engine::replication {
 		// `scene.Visual` and `scene.Bounds` passed that search and are exactly
 		// as write-once as `scene.Transform` looked from the same angle - and
 		// `mono.unified_tests/tests/Harness.cpp` still failed five cases,
-		// because a real system reaches both through `Store::GetMutable<T>` and
-		// `Store::EachBatch<T>`, which hand out raw column pointers and set no
-		// bit *by design* - the cost that path exists to avoid is exactly the
+		// because a real system reaches both through `Store::EachBatch<T>`,
+		// which hands out raw column pointers and sets no bit *by design*
+		// (`GetMutable<T>` does mark) - the cost that path exists to avoid is exactly the
 		// per-row check `Observed` would add back. A grep across call sites
 		// cannot rule that out for a component it has not been told is safe;
 		// only a system's own author can say a component is never reached that
@@ -180,7 +189,8 @@ namespace engine::replication {
 		// and worth reducing, but not by guessing a component's write path from
 		// outside the module that owns it.
 		bool WrittenEveryTick(std::string_view component) {
-			return component == "scene.Transform" || component == "scene.Motion";
+			return component == "scene.Transform" || component == "scene.Motion" ||
+				   component == "scene.WeatherClock" || component == "weather.RuntimeState";
 		}
 	}
 
@@ -233,6 +243,8 @@ namespace engine::replication {
 		// Label arguments and bindings also own bounded strings. They are
 		// authored rows, so excluding them would make localized labels and
 		// binding declarations disappear from replicas.
+		// GPU particle fields own bounded spawn samples. Their codec carries
+		// authored emitter data; observation avoids hashing vector addresses.
 		//
 		// They are the same shape as `script.Program` one row up: an author
 		// writes the text and then leaves it alone for the life of the world, so
@@ -242,10 +254,20 @@ namespace engine::replication {
 			   component == "gui.NodeCanvasGroup" || component == "gui.VirtualCollection" ||
 			   component == "script.Program" || component == "scene.EditableMesh" ||
 			   component == "scene.EditableImage" || component == "scene.TextContent" ||
-			   component == "scene.ShaderSource";
+			   component == "scene.ShaderSource" || component == "scene.ImageGraph" ||
+			   component == "scene.GpuParticleField" || component == "scene.WeatherAcceptedDefinition" ||
+			   component == "weather.Events" || component == "weather.StatefulCheckpoint";
 	}
 
 	bool LocalToTheClient(std::string_view component) {
+		// Monotonic receipt times and visual slew debt belong to the receiving machine.
+		if (component == "scene.WeatherClockEstimate" || component == "scene.WeatherClockPublication" ||
+			component == "scene.WeatherClockInbox" || component == "scene.WeatherWorldPause" ||
+			component == "weather.RuntimeCache" || component == "weather.Listener" ||
+			component == "weather.GroundQuery" || component == "weather.StatefulState" ||
+			component == "weather.StatefulInitializationFailure" || component == "weather.EpochHistory")
+			return true;
+		if (component == "ecs.ClientLocal" || component == "ecs.InstanceProjection") return true;
 		// **The client makes its own main camera, and the component that says
 		// *which* camera that is, is the one to keep local.** `ActiveCamera`
 		// names the live one and `client::AimReplicaViewer` mints a predicted
@@ -333,6 +355,14 @@ namespace engine::replication {
 		// second door into that room and it was open.
 		if (component == "scene.PreviousTransform" || component == "scene.Rendered" ||
 			component == "scene.RenderedSignature") {
+			return true;
+		}
+
+		// The world-membership marker and its memo, for the same two reasons:
+		// every host derives its own from its own tree, and an arriving memo
+		// would let the first `SyncWorldMembership` skip a walk it owes.
+		if (component == "scene.OutsideWorld" || component == "scene.WorldMembershipMemo" ||
+			component == "scene.SplitCollisionCell") {
 			return true;
 		}
 
@@ -474,13 +504,19 @@ namespace engine::replication {
 			std::vector<ReplicatedComponent> found;
 
 			for (size_t index = 0; index < ecs::Components::Count(); index++) {
+				if (ecs::Schemas::Of(ecs::ComponentId{static_cast<uint32_t>(index)}) != nullptr) continue;
 				const ecs::TypeDescriptor &type =
 					ecs::Components::Describe(ecs::ComponentId{static_cast<uint32_t>(index)});
 
 				const std::string_view name = type.Name.Text();
-				const bool resource = IsSharedWorldResource(name);
-				const bool shared =
-					UnderASharedPrefix(name) || PartOfAnInstance(name) || PartOfAScript(name) || resource;
+				// Attributes are selected by visible owner. Workspace surface budgets
+				// have no owning entity, so their two values cross as world resources.
+				// `world.ServerClock` is the authority's Unix time, which a replica's
+				// `os.time()` and `Workspace:GetServerTimeNow()` read.
+				const bool resource = name == "ecs.AttributeTable" || name == "scene.SurfaceBounces" ||
+									  name == "scene.SurfaceLimit" || name == "world.ServerClock";
+				const bool shared = resource || UnderASharedPrefix(name) || PartOfAnInstance(name) ||
+									PartOfAScript(name) || PartOfWeather(name);
 				if (!shared || LocalToTheClient(name)) {
 					continue;
 				}
@@ -578,6 +614,13 @@ namespace engine::replication {
 					}
 				);
 			}
+			// What an instance is goes first. A new entity's first values cross
+			// one component at a time in this order, and a part with every
+			// surface but no name or parent is not yet an instance a script can
+			// find.
+			std::stable_partition(found.begin(), found.end(), [](const ReplicatedComponent &component) {
+				return PartOfAnInstance(component.Name);
+			});
 			return found;
 		}();
 		return table;

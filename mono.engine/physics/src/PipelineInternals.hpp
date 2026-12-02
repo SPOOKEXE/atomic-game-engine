@@ -21,6 +21,12 @@ namespace engine::physics {
 
 	// Reaches the resource's storage, and nothing else.
 	struct PipelineInternals {
+		using ContactBatchOffsets = PhysicsWorld::ContactBatchOffsets;
+
+		static std::vector<ContactBatchOffsets> &ManifoldBatchOffsets(PhysicsWorld &world) {
+			return world.ManifoldBatchOffsets;
+		}
+
 		// The index over colliders that can move, rebuilt every tick.
 		static spatial::HashGrid &DynamicIndex(PhysicsWorld &world) {
 			return world.DynamicIndex;
@@ -331,6 +337,16 @@ namespace engine::physics {
 		// Whether the static index is known to be out of date.
 		static bool &StaticStale(PhysicsWorld &world) {
 			return world.StaticStale;
+		}
+
+		// Static record positions by entity id; see `PhysicsWorld::StaticSlots`.
+		static std::unordered_map<uint64_t, uint32_t> &StaticSlots(PhysicsWorld &world) {
+			return world.StaticSlots;
+		}
+
+		// How many times the static index was patched in place.
+		static uint64_t &StaticPatchCount(PhysicsWorld &world) {
+			return world.StaticPatchCount;
 		}
 
 		// The store change counter as of the last time the static set was

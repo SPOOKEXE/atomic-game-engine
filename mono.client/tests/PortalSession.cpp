@@ -1,3 +1,6 @@
+#include "FrameObservation.hpp"
+#include "FrameObservationChannel.hpp"
+
 #include <engine/assets/Manifest.hpp>
 #include <engine/assets/Mesh.hpp>
 #include <engine/assets/Texture.hpp>
@@ -5,25 +8,29 @@
 #include <engine/core/Clock.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/delivery/GroupCodec.hpp>
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/game/Content.hpp>
 #include <engine/game/PortalSession.hpp>
 #include <engine/net/Transport.hpp>
 #include <engine/parallel/Process.hpp>
-#include <engine/render/PortalExchange.hpp>
+#include <engine/parallel/ProcessChannel.hpp>
+#include <engine/render/portal/PortalExchange.hpp>
 #include <engine/replication/Defaults.hpp>
 #include <engine/replication/Listener.hpp>
-#include <engine/scene/CameraPortalTopology.hpp>
-#include <engine/scene/Characters.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/portals/CameraPortalTopology.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/PresentationStream.hpp>
 
-#include <SDL3/SDL.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <fstream>
 #include <nlohmann/json.hpp>
@@ -31,6 +38,7 @@
 
 TEST_SUITE_ID("client.portalsession")
 TEST_DEPENDS("engine.game.portalsession")
+TEST_DEPENDS("client.frame-observation-channel")
 
 static void RunPortalSuccessor(int outcome) {
 	using namespace engine;
@@ -45,6 +53,7 @@ static void RunPortalSuccessor(int outcome) {
 	const bool readinessExpiry = outcome == 7;
 	const bool readinessDisconnect = outcome == 8;
 	const bool delayedDestination = outcome == 16;
+	const bool returnSeam = renderContent && !delayedDestination;
 	const bool withheldSnapshot = readinessExpiry || readinessDisconnect;
 	const bool retryRefusal = outcome == 1 || lostCancellationAck || withheldSnapshot;
 	CAPTURE(outcome);
@@ -61,6 +70,8 @@ static void RunPortalSuccessor(int outcome) {
 		const auto pane = scene::MakePart(source, part);
 		part.Frame = core::CFrame({0, 3, -30});
 		const auto exit = scene::MakePart(source, part);
+		REQUIRE(source.SetInstanceName(pane, "Pane"));
+		REQUIRE(source.SetInstanceName(exit, "Exit"));
 		REQUIRE(source.SetParent(pane, scene::WorkspaceOf(source)));
 		REQUIRE(source.SetParent(exit, scene::WorkspaceOf(source)));
 		const auto portal = source.CreateInstance(ecs::Classes::Find(core::Name("Portal")), "Window");
@@ -125,6 +136,7 @@ static void RunPortalSuccessor(int outcome) {
 		offer.Through = scene::SeamMapping(seams.front());
 	}
 	std::optional<replication::ClientId> sourcePeer;
+	std::optional<assets::PublicKey> sourceIdentity;
 	std::vector<std::pair<replication::ClientId, game::PortalSessionMessage>> sourceReplies,
 		destinationReplies;
 	bool proceeded = false, resumed = false, committed = false, destinationInput = false;
@@ -238,6 +250,54 @@ static void RunPortalSuccessor(int outcome) {
 			store.GetMutable<scene::SurfaceAppearance>(part)->ColourMap = core::Name(published.Name);
 	};
 	if (renderContent) contentWall(destination, destinationContent);
+	if (outcome == 0) {
+		// The arrival eye may look back through the far endpoint. Keep that route
+		// paired with the source seam instead of advertising an empty destination.
+		scene::PartDesc part;
+		part.Frame = core::CFrame({0, 3, -30});
+		part.Size = {40, 40, .4f};
+		const auto pane = scene::MakePart(destination, part);
+		part.Frame = core::CFrame({0, 3, -5});
+		const auto exit = scene::MakePart(destination, part);
+		REQUIRE(destination.SetInstanceName(pane, "Exit"));
+		REQUIRE(destination.SetInstanceName(exit, "Pane"));
+		REQUIRE(destination.SetParent(pane, scene::WorkspaceOf(destination)));
+		REQUIRE(destination.SetParent(exit, scene::WorkspaceOf(destination)));
+		const auto portal = destination.CreateInstance(ecs::Classes::Find(core::Name("Portal")), "Window");
+		REQUIRE(destination.SetParent(portal, pane));
+		destination.Set(portal, scene::Portal{exit, core::Name("source")});
+		std::vector<scene::PortalSeam> sourceSeams, destinationSeams;
+		REQUIRE(scene::GatherPortalSeams(source, sourceSeams) == 1);
+		REQUIRE(scene::GatherPortalSeams(destination, destinationSeams) == 1);
+		const auto sourceToDestination = scene::SeamMapping(sourceSeams.front());
+		const auto destinationToSource = scene::SeamMapping(destinationSeams.front());
+		const core::Vector3 samplePoint{2, 5, -8};
+		const core::Vector3 sampleDirection{.3f, .5f, -.8f};
+		CHECK(
+			(destinationToSource.Point(sourceToDestination.Point(samplePoint)) - samplePoint).Magnitude() <
+			0.01f
+		);
+		CHECK(
+			(destinationToSource.Rotate(sourceToDestination.Rotate(sampleDirection)) - sampleDirection)
+				.Magnitude() < 0.001f
+		);
+	}
+	if (returnSeam) {
+		// The source observation remains live only while the successor has a
+		// linked return seam. Keep it outside the camera's prewarm radius so this
+		// content test retains the source without adding another eye request.
+		scene::PartDesc paneDesc;
+		paneDesc.Frame = core::CFrame({1000, 3, -5});
+		paneDesc.Size = {40, 40, .4f};
+		const auto pane = scene::MakePart(destination, paneDesc);
+		paneDesc.Frame = core::CFrame({1100, 3, -5});
+		const auto exit = scene::MakePart(destination, paneDesc);
+		REQUIRE(destination.SetParent(pane, scene::WorkspaceOf(destination)));
+		REQUIRE(destination.SetParent(exit, scene::WorkspaceOf(destination)));
+		const auto portal = destination.CreateInstance(ecs::Classes::Find(core::Name("Portal")), "Return");
+		REQUIRE(destination.SetParent(portal, pane));
+		destination.Set(portal, scene::Portal{exit, core::Name("source")});
+	}
 	bool destinationContentRequestedBeforeAdoption = false;
 	const auto contentRequest =
 		[&](ContentPublication &published, replication::ClientId peer, std::span<const std::byte> bytes) {
@@ -310,11 +370,33 @@ static void RunPortalSuccessor(int outcome) {
 					reply.Message.Sequence = ++topologySequence;
 					reply.Message.Correlation = frame.Message.Correlation;
 					std::string failure;
-					REQUIRE(
-						scene::EncodeCameraPortalTopology(
-							{frame.Message.To.World, 1, {}}, reply.Message.Payload, failure
-						)
+					scene::CameraPortalTopology topology{frame.Message.To.World, topologySequence, {}};
+					ecs::Store *owner = nullptr;
+					if (frame.Message.To.World == "source") {
+						owner = &source;
+					} else if (frame.Message.To.World == offer.Claim.Destination) {
+						owner = &destination;
+					}
+					if (owner != nullptr) {
+						std::vector<scene::PortalSeam> seams;
+						scene::GatherPortalSeams(*owner, seams);
+						for (const auto &seam : seams) {
+							if (!seam.Crosses) continue;
+							scene::CameraPortalMouth mouth;
+							REQUIRE(
+								scene::CopyCameraPortalMouth(
+									owner->GetFullName(seam.Camera), seam, mouth, failure
+								)
+							);
+							topology.Mouths.push_back(std::move(mouth));
+						}
+					}
+					std::sort(
+						topology.Mouths.begin(),
+						topology.Mouths.end(),
+						[](const auto &left, const auto &right) { return left.Name < right.Name; }
 					);
+					REQUIRE(scene::EncodeCameraPortalTopology(topology, reply.Message.Payload, failure));
 					REQUIRE(stream.Queue(reply) == world::PresentationStatus::Ok);
 					continue;
 				}
@@ -391,6 +473,8 @@ static void RunPortalSuccessor(int outcome) {
 		if (request.Kind == game::PortalSessionKind::Fresh) {
 			sourceFresh++;
 			sourcePeer = peer;
+			sourceIdentity = from.IdentityOf(peer);
+			REQUIRE(sourceIdentity.has_value());
 			game::PortalSessionMessage ready;
 			ready.Kind = game::PortalSessionKind::Ready;
 			ready.Attempt = request.Attempt;
@@ -435,7 +519,7 @@ static void RunPortalSuccessor(int outcome) {
 				CHECK(now - *offerSentAt >= 15);
 				CHECK(request.Diagnostic == "destination connection or snapshot did not become ready");
 				REQUIRE(destinationPeer.has_value());
-				CHECK(to->IdentityOf(*destinationPeer) == from.IdentityOf(*sourcePeer));
+				CHECK(to->IdentityOf(*destinationPeer) == sourceIdentity);
 			}
 			if (readinessDisconnect) {
 				CHECK(transportLost);
@@ -459,7 +543,7 @@ static void RunPortalSuccessor(int outcome) {
 		}
 		if (receivePresentation(*destinationPresentation, destinationConsumers, bytes)) {
 			destinationPeer = peer;
-			CHECK(to->IdentityOf(peer) == from.IdentityOf(*sourcePeer));
+			CHECK(to->IdentityOf(peer) == sourceIdentity);
 			if (delayedDestination && !destinationLatencyAppliedAt) {
 				REQUIRE(to->SetSimulatedLatency(peer, 150));
 				destinationLatencyAppliedAt = now;
@@ -486,7 +570,7 @@ static void RunPortalSuccessor(int outcome) {
 		}
 		CHECK(request.Claim == offer.Claim);
 		CHECK(request.Attempt == offer.Attempt);
-		CHECK(to->IdentityOf(peer) == from.IdentityOf(*sourcePeer));
+		CHECK(to->IdentityOf(peer) == sourceIdentity);
 		if (delayedDestination && request.Kind == game::PortalSessionKind::Resume)
 			delayedResumeReceivedAt = now;
 		if (delayedDestination && request.Kind == game::PortalSessionKind::Commit)
@@ -519,6 +603,8 @@ static void RunPortalSuccessor(int outcome) {
 	to->OnUserMessage(destinationMessages);
 	const auto config = core::Paths::Base() / "portal-successor.ini";
 	std::ofstream(config).close();
+	const auto absentStore = config.string() + ".no-content";
+	REQUIRE_FALSE(std::filesystem::exists(absentStore));
 	parallel::Process child;
 	std::vector<std::string> arguments{
 		"--headless",
@@ -532,6 +618,8 @@ static void RunPortalSuccessor(int outcome) {
 							 : "5",
 		"--config",
 		config.string(),
+		"--cdn",
+		"dir:" + absentStore,
 		"--connect",
 		net::Endpoint::LoopbackIPv4(sourceSocket->Local().Port).Text(),
 		"--server-key",
@@ -540,22 +628,18 @@ static void RunPortalSuccessor(int outcome) {
 		"-1"
 	};
 	if (observeContent) {
-		const auto absentStore = config.string() + ".no-content";
-		REQUIRE_FALSE(std::filesystem::exists(absentStore));
 		arguments.insert(
-			arguments.end(),
-			{"--cdn",
-			 "dir:" + absentStore,
-			 "--publisher-key",
-			 identity->Public().ToHex(),
-			 "--content-cache",
-			 ""}
+			arguments.end(), {"--publisher-key", identity->Public().ToHex(), "--content-cache", ""}
 		);
 	}
-	const auto captures =
-		core::Paths::Base() / ("portal-published-owner-" + std::to_string(outcome) + "-frames");
+	static std::atomic<uint64_t> nextObservationRun{1};
+	client::FrameObservationChannelRequest observationRequest;
+	parallel::ProcessChannel observationChannel;
+	client::FrameObservationChannelSummary observations;
+	std::string observationFailure;
+	bool receivedObservations = false, observationAcknowledged = false, observationClosed = false;
 	if (renderContent) {
-		std::filesystem::remove_all(captures);
+		observationRequest.Run = nextObservationRun.fetch_add(1);
 		const auto emptyScene = core::Paths::Base() / "portal-published-empty.luau";
 		std::ofstream(emptyScene)
 			<< (lateLocalDemand ? R"(
@@ -585,13 +669,55 @@ end)
 			 "64",
 			 "--script",
 			 emptyScene.string(),
-			 "--capture-sequence",
-			 captures.string()}
+			 "--frame-observation-channel",
+			 std::to_string(observationRequest.Run)}
 		);
 	}
-	REQUIRE(
-		child.Start(core::Paths::Base().parent_path() / "client" / core::Paths::Program("client"), arguments)
-	);
+	if (renderContent) {
+		observationChannel = parallel::MakeProcessChannel(client::FrameObservationChannelSettings());
+		REQUIRE(observationChannel.Valid());
+		REQUIRE(
+			observationChannel.Local->Send(
+				client::EncodeFrameObservationChannelRequest(observationRequest)
+			) == parallel::ChannelStatus::Ok
+		);
+	}
+	const auto program = core::Paths::Base().parent_path() / "client" / core::Paths::Program("client");
+	const bool started = renderContent ? child.Start(program, arguments, std::move(observationChannel.Remote))
+									   : child.Start(program, arguments);
+	REQUIRE(started);
+	const auto drainObservations = [&] {
+		if (!renderContent || observationClosed) return;
+		std::vector<std::byte> bytes;
+		for (;;) {
+			const auto status = observationChannel.Local->Receive(bytes);
+			if (status == parallel::ChannelStatus::Empty) return;
+			if (status == parallel::ChannelStatus::Closed) {
+				observationClosed = true;
+				return;
+			}
+			if (status != parallel::ChannelStatus::Ok) {
+				observationFailure = "native observation channel receive failed";
+				return;
+			}
+			if (receivedObservations || !observationFailure.empty()) {
+				observationFailure = "duplicate native observation summary";
+				return;
+			}
+			receivedObservations = client::DecodeFrameObservationChannelSummary(
+				bytes, observationRequest, observations, observationFailure
+			);
+			const bool accepted =
+				receivedObservations && observations.Complete && observations.RunResult == 0;
+			const auto acknowledgement = client::EncodeFrameObservationChannelAcknowledgement(
+				observationRequest.Run, observations.Generation, accepted
+			);
+			observationAcknowledged =
+				observationChannel.Local->Send(acknowledgement) == parallel::ChannelStatus::Ok;
+			if (!observationAcknowledged && observationFailure.empty())
+				observationFailure = "native observation acknowledgement failed";
+		}
+	};
 
 	bool offered = false;
 	uint64_t tick = 0;
@@ -601,6 +727,7 @@ end)
 																					  : 20
 															 );
 	while (child.Poll().Alive() && std::chrono::steady_clock::now() < deadline) {
+		drainObservations();
 		now = core::Clock::Seconds();
 		from.Poll(now);
 		to->Poll(now);
@@ -694,8 +821,22 @@ end)
 		to->Flush(now);
 		std::this_thread::sleep_for(std::chrono::milliseconds(5));
 	}
+	drainObservations();
 	const auto ended = child.Poll();
 	REQUIRE_FALSE(ended.Alive());
+	if (renderContent) {
+		INFO(observationFailure);
+		REQUIRE(observationFailure.empty());
+		REQUIRE(receivedObservations);
+		REQUIRE(observationAcknowledged);
+		REQUIRE(observationClosed);
+		REQUIRE(observations.Complete);
+		REQUIRE(observations.Failure.empty());
+		REQUIRE(observations.Generation != 0);
+		REQUIRE(observations.CapturedFrames > 0);
+		REQUIRE(observations.Latest);
+		CHECK(observations.RunResult == 0);
+	}
 	CHECK(ended.Reason == parallel::ExitReason::Exited);
 	CHECK(ended.Code == 0);
 	CHECK(offered);
@@ -709,8 +850,7 @@ end)
 	if (observeContent) {
 		CHECK(lateContentAuthored);
 		CHECK(sourceManifestWaited);
-		// The delayed successor resolves its own camera after adoption. With no
-		// return seam visible, the old source eye creates no late content demand.
+		// Delayed admission does not request the source bundle.
 		CHECK(sourceContent.BundleRequests == (delayedDestination ? 0 : 1));
 		if (renderContent) {
 			CHECK(destinationContentRequestedBeforeAdoption);
@@ -726,22 +866,8 @@ end)
 				CHECK(*sourceContent.FirstBundleReplyAt > *destinationInputAt);
 				CHECK(now > *sourceContent.FirstBundleReplyAt + 1);
 			}
-			std::filesystem::path latest;
-			uint64_t lastFrame = 0;
-			for (const auto &entry : std::filesystem::directory_iterator(captures)) {
-				if (entry.path().extension() != ".bmp") continue;
-				const auto frame = std::stoull(entry.path().stem().string());
-				if (latest.empty() || frame > lastFrame) {
-					lastFrame = frame;
-					latest = entry.path();
-				}
-			}
-			REQUIRE_FALSE(latest.empty());
-			auto metadata = latest;
-			metadata.replace_extension(".json");
-			std::ifstream recorded(metadata);
-			REQUIRE(recorded.good());
-			const auto finalFrame = nlohmann::json::parse(recorded);
+			const auto &finalFrame = observations.Latest->Metadata;
+
 			CHECK(
 				finalFrame.at(meshContent ? "delivered_meshes" : "delivered_textures") ==
 				(refuseSourceContent || delayedDestination ? 1
@@ -752,20 +878,10 @@ end)
 			if (retireSource) {
 				CHECK(sourceClosed);
 				CHECK_FALSE(finalFrame.contains("retained_world"));
-				nlohmann::json retained;
-				uint64_t retainedFrame = 0;
-				for (const auto &entry : std::filesystem::directory_iterator(captures)) {
-					if (entry.path().extension() != ".json") continue;
-					std::ifstream input(entry.path());
-					const auto sample = nlohmann::json::parse(input);
-					if (!sample.contains("retained_world") || sample.at("delivered_textures") != 2) continue;
-					const auto number = sample.at("frame").get<uint64_t>();
-					if (retained.empty() || number > retainedFrame) {
-						retained = sample;
-						retainedFrame = number;
-					}
-				}
-				REQUIRE_FALSE(retained.empty());
+				REQUIRE(observations.Retained);
+				const auto &retained = observations.Retained->Metadata;
+				CHECK(retained.contains("retained_world"));
+				CHECK(retained.at("delivered_textures") == 2);
 				CHECK(retained.at("pending_content") == 0);
 				CHECK(retained.at("content_owner") == "client.portal.1");
 				const auto &before = retained.at("gpu_memory");
@@ -790,15 +906,25 @@ end)
 			CHECK(finalFrame.at("content_owner") == "client.portal.1");
 			CHECK(finalFrame.at("view_world") == "client.portal.1");
 			CHECK_FALSE(finalFrame.at("eye_image").get<bool>());
-			std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> image(
-				SDL_LoadBMP(latest.string().c_str()), SDL_DestroySurface
+			const auto &image = observations.Latest->Image;
+			REQUIRE(image.Status == render::SceneCaptureStatus::Ready);
+			REQUIRE(image.Format == render::ResourceImageFormat::RGBA8_UNorm);
+			REQUIRE(image.Width == 64);
+			REQUIRE(image.Height == 64);
+			REQUIRE(image.RowStride == image.Width * 4);
+			REQUIRE(image.Pixels.size() == image.RowStride * image.Height);
+			const size_t pixel = (image.Height / 8) * image.RowStride + (image.Width / 8) * 4;
+			const uint8_t red = image.Pixels[pixel];
+			const uint8_t green = image.Pixels[pixel + 1];
+			const uint8_t blue = image.Pixels[pixel + 2];
+			CAPTURE(
+				observations.Latest->ClientFrame,
+				image.Frame,
+				red,
+				green,
+				blue,
+				destinationContent.BundleRequests
 			);
-			REQUIRE(image);
-			Uint8 red = 0, green = 0, blue = 0, alpha = 0;
-			REQUIRE(
-				SDL_ReadSurfacePixel(image.get(), image->w / 8, image->h / 8, &red, &green, &blue, &alpha)
-			);
-			CAPTURE(latest, red, green, blue, destinationContent.BundleRequests);
 			CHECK(blue > 2 * red);
 			CHECK(blue > 60);
 		} else
@@ -810,12 +936,13 @@ end)
 	if (outcome >= 2) CHECK(sourceInputsDuringContinuation > 0);
 	CHECK(sourceFresh == 1);
 	CHECK(destinationFresh == 0);
-	CHECK_FALSE(sourceConsumers.Endpoints.empty());
+	const bool portalConsumersExpected = outcome == 0 || delayedDestination || returnSeam;
+	CHECK(sourceConsumers.Endpoints.empty() == !portalConsumersExpected);
 	CHECK(destinationConsumers.Revision != 0);
-	CHECK(destinationConsumers.Endpoints.empty() == (outcome != 0 && !delayedDestination));
+	CHECK(destinationConsumers.Endpoints.empty() == !portalConsumersExpected);
 	CHECK(destinationConsumers.Session == sourceConsumers.Session);
 	CHECK(requestedImage == (outcome == 0));
-	CHECK(requestedEye == (outcome == 0 || delayedDestination));
+	CHECK(requestedEye == (outcome == 0));
 	CHECK(refusalSeen == retryRefusal);
 	CHECK(destinationRefusalSeen == (outcome == 2 || outcome == 3));
 	CHECK(transportLost == (outcome == 4 || outcome == 5 || readinessDisconnect));
@@ -829,69 +956,71 @@ end)
 }
 
 TEST_CASE(
-	"client product adopts a portal successor without a fresh avatar", "[client][portal-successor][gpu][.]"
+	"client product adopts a portal successor without a fresh avatar",
+	"[slow][client][portal-successor][gpu][.]"
 ) {
 	RunPortalSuccessor(GENERATE(0, 1, 2, 3, 4, 5));
 }
 
 TEST_CASE(
 	"client retries a lost portal cancellation acknowledgement",
-	"[client][portal-successor][portal-cancel-ack][gpu][.]"
+	"[slow][client][portal-successor][portal-cancel-ack][gpu][.]"
 ) {
 	RunPortalSuccessor(6);
 }
 
 TEST_CASE(
 	"client cancels an expired live successor and accepts a later transfer",
-	"[client][portal-successor][portal-readiness-expiry][gpu][.]"
+	"[slow][client][portal-successor][portal-readiness-expiry][gpu][.]"
 ) {
 	RunPortalSuccessor(7);
 }
 
 TEST_CASE(
 	"client cancels a disconnected unready successor and accepts a later transfer",
-	"[client][portal-successor][portal-readiness-disconnect][gpu][.]"
+	"[slow][client][portal-successor][portal-readiness-disconnect][gpu][.]"
 ) {
 	RunPortalSuccessor(8);
 }
 
 TEST_CASE(
 	"client completes a delayed portal successor admission",
-	"[client][portal-successor][portal-delay][gpu][.]"
+	"[slow][client][portal-successor][portal-delay][gpu][.]"
 ) {
 	RunPortalSuccessor(16);
 }
 
 TEST_CASE(
 	"portal observation retains its admitted content route after player adoption",
-	"[client][portal-observation-content][gpu][.]"
+	"[slow][client][portal-observation-content][gpu][.]"
 ) {
 	RunPortalSuccessor(9);
 }
 
 TEST_CASE(
 	"late source delivery cannot replace successor same-name assets",
-	"[client][portal-published-owner][gpu][.]"
+	"[slow][client][portal-published-owner][gpu][.]"
 ) {
 	RunPortalSuccessor(GENERATE(10, 11));
 }
 
 TEST_CASE(
-	"refused source content leaves successor assets intact", "[client][portal-published-refusal][gpu][.]"
+	"refused source content leaves successor assets intact",
+	"[slow][client][portal-published-refusal][gpu][.]"
 ) {
 	RunPortalSuccessor(GENERATE(12, 13));
 }
 
 TEST_CASE(
 	"a newly served world can request an already delivered name later",
-	"[client][portal-published-late-demand][gpu][.]"
+	"[slow][client][portal-published-late-demand][gpu][.]"
 ) {
 	RunPortalSuccessor(14);
 }
 
 TEST_CASE(
 	"expired source observation retires its texture and preserves the successor",
-	"[client][portal-published-retirement][gpu][.]"
+	"[slow][client][portal-published-retirement][gpu][.]"
 ) {
 	RunPortalSuccessor(15);
 }

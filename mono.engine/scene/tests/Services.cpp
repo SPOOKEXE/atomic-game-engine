@@ -9,11 +9,15 @@
 // symptom would be a script resolving the empty one.
 
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Components.hpp>
+#include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/environment/Sunlight.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -23,6 +27,7 @@
 #include <vector>
 
 TEST_SUITE_ID("engine.scene.services")
+TEST_TIER("fast")
 
 using engine::core::Name;
 using engine::ecs::Classes;
@@ -59,6 +64,32 @@ namespace services_test {
 		});
 		return found;
 	}
+
+	const engine::scene::ClientVisibilityException *
+	VisibilityException(const std::vector<engine::scene::ClientVisibilityException> &rows, Entity entity) {
+		const auto found = std::find_if(rows.begin(), rows.end(), [entity](const auto &row) {
+			return row.EntityId == entity.Id;
+		});
+		return found == rows.end() ? nullptr : &*found;
+	}
+
+	// Brings `ecs::Replicate` current, as a host does before it selects, then
+	// checks the batch against the single-instance answer.
+	std::vector<uint8_t>
+	SelectWithScalarParity(Store &store, Entity player, std::span<const Entity> instances) {
+		(void)engine::scene::SyncReplicate(store);
+		std::vector<uint8_t> accepted(instances.size(), 0xff);
+		engine::scene::SelectVisibleToPlayer(store, player, instances, accepted);
+		for (size_t index = 0; index < instances.size(); ++index) {
+			const Entity instance = instances[index];
+			const Entity owner = engine::scene::PrivatePlayerOwning(store, instance);
+			const bool expected =
+				engine::scene::VisibleToClients(store, instance) && (owner == NULL_ENTITY || owner == player);
+			INFO("instance=" << instance.Id << " player=" << player.Id);
+			CHECK(accepted[index] == static_cast<uint8_t>(expected));
+		}
+		return accepted;
+	}
 }
 
 TEST_CASE("a furnished world has every fixture, once", "[scene][services]") {
@@ -76,6 +107,12 @@ TEST_CASE("a furnished world has every fixture, once", "[scene][services]") {
 	CHECK(Classes::Describe(Classes::Find(Name("WorldModel"))).Creatable);
 	CHECK_FALSE(Classes::Describe(store.ClassOf(workspace)).Creatable);
 	CHECK_FALSE(Classes::Describe(Classes::Find(Name("Lighting"))).Creatable);
+	const Entity terrain = store.FindFirstChild(workspace, "Terrain");
+	REQUIRE(terrain != NULL_ENTITY);
+	CHECK_FALSE(Classes::Describe(Classes::Find(Name("Terrain"))).Creatable);
+	CHECK(store.Protected(terrain));
+	CHECK_FALSE(store.DestroyAuthored(terrain));
+	CHECK(store.Alive(terrain));
 
 	for (const std::string_view name :
 		 {"Workspace",
@@ -101,13 +138,11 @@ TEST_CASE("a furnished world has every fixture, once", "[scene][services]") {
 	CHECK(store.FindFirstChild(starterPlayer, "StarterPlayerScripts") != NULL_ENTITY);
 	CHECK(store.FindFirstChild(starterPlayer, "StarterCharacterScripts") != NULL_ENTITY);
 
-	// **No camera, and its absence is the contract.** A camera belongs to
-	// whoever is looking rather than to the game: the editor makes one for its
-	// viewport, a client makes one for its player, and several people editing
-	// one game make one each. Furnishing a world with one would write somebody's
-	// viewpoint into every file made from it - see `scene::TransientComponent`,
-	// and `studio::Editor::EnsureViewerCamera` for who does make it.
-	CHECK(store.FindFirstChild(workspace, "Camera") == NULL_ENTITY);
+	const Entity camera = store.FindFirstChild(workspace, "Camera");
+	REQUIRE(camera != NULL_ENTITY);
+	CHECK(store.IsA(camera, engine::scene::CameraClass()));
+	REQUIRE(store.Resource<engine::scene::ActiveCamera>() != nullptr);
+	CHECK(store.Resource<engine::scene::ActiveCamera>()->Entity == camera);
 }
 
 TEST_CASE("installing twice furnishes nothing twice", "[scene][services]") {
@@ -127,14 +162,103 @@ TEST_CASE("installing twice furnishes nothing twice", "[scene][services]") {
 	CHECK(services_test::RootsNamed(store, "Lighting") == 1);
 	CHECK(store.FindFirstChild(first, "Floor") != NULL_ENTITY);
 
-	// And still no camera: the viewer's, not the world's.
+	// Installing the services again keeps the same world camera.
 	size_t cameras = 0;
 	store.EachChild(first, [&](Entity child) {
 		if (store.InstanceNameOf(child) == Name("Camera")) {
 			cameras++;
 		}
 	});
-	CHECK(cameras == 0);
+	CHECK(cameras == 1);
+}
+
+TEST_CASE("installing services leaves the tree columns trackable", "[scene][services]") {
+	services_test::Ready();
+
+	// A mutable pointer to these columns turns off, for the store's lifetime,
+	// the locality memo every script property read uses, and reads get several
+	// times slower with nothing failing.
+	Store store("services.escape");
+	(void)InstallServices(store);
+	(void)InstallServices(store);
+	CHECK_FALSE(store.ComponentMutationEscaped(engine::ecs::Components::Of<engine::ecs::Hierarchy>()));
+	CHECK_FALSE(store.ComponentMutationEscaped(engine::ecs::Components::Of<engine::ecs::InstanceClass>()));
+}
+
+TEST_CASE("installing existing services does not mark them changed", "[scene][services]") {
+	services_test::Ready();
+	Store store("services.unchanged");
+	const Entity workspace = InstallServices(store);
+	REQUIRE(workspace != NULL_ENTITY);
+	const Entity terrain = store.FindFirstChild(workspace, "Terrain");
+	REQUIRE(terrain != NULL_ENTITY);
+	store.Observe<ServiceComponent>();
+	store.Observe<engine::ecs::InstanceName>();
+	store.ClearChanges();
+	const auto version = store.ComponentChangeVersion<ServiceComponent>();
+	const auto nameVersion = store.ComponentChangeVersion<engine::ecs::InstanceName>();
+
+	REQUIRE(InstallServices(store) == workspace);
+	CHECK(store.ComponentChangeVersion<ServiceComponent>() == version);
+	CHECK_FALSE(store.Changed<ServiceComponent>(workspace));
+	CHECK(store.ComponentChangeVersion<engine::ecs::InstanceName>() == nameVersion);
+	CHECK_FALSE(store.Changed<engine::ecs::InstanceName>(terrain));
+	CHECK(store.Protected(workspace));
+}
+
+TEST_CASE("world cameras stay local to their authority", "[scene][services][camera]") {
+	services_test::Ready();
+	Store first("services.camera.first");
+	Store second("services.camera.second");
+	const Entity workspace = InstallServices(first);
+	InstallServices(second);
+	const Entity camera = engine::scene::WorldCameraOf(first);
+	const Entity other = engine::scene::WorldCameraOf(second);
+	REQUIRE(camera != NULL_ENTITY);
+	REQUIRE(other != NULL_ENTITY);
+	first.GetMutable<engine::scene::Camera>(camera)->FieldOfViewRadians = 0.6f;
+	CHECK(second.Get<engine::scene::Camera>(other)->FieldOfViewRadians != 0.6f);
+	CHECK(first.ParentOf(camera) == workspace);
+	CHECK_FALSE(engine::scene::VisibleToClients(first, camera));
+
+	const Entity child = first.CreateInstance(engine::scene::PartClass(), "CameraChild");
+	REQUIRE(first.SetParent(child, camera));
+	CHECK_FALSE(engine::scene::VisibleToClients(first, child));
+	const std::array entities{workspace, camera, child};
+	const auto accepted = services_test::SelectWithScalarParity(first, NULL_ENTITY, entities);
+	CHECK(accepted[0] == 1);
+	CHECK(accepted[1] == 0);
+	CHECK(accepted[2] == 0);
+}
+
+TEST_CASE(
+	"reinstalling services preserves an explicitly cleared current camera", "[scene][services][camera]"
+) {
+	services_test::Ready();
+	Store store("services.camera.cleared");
+	const Entity workspace = InstallServices(store);
+	const Entity camera = engine::scene::WorldCameraOf(store);
+	REQUIRE(camera != NULL_ENTITY);
+	REQUIRE(store.SetProperty(workspace, Name("CurrentCamera"), &NULL_ENTITY, sizeof(Entity)));
+	REQUIRE(store.Resource<engine::scene::ActiveCamera>()->Entity == NULL_ENTITY);
+	InstallServices(store);
+	CHECK(engine::scene::WorldCameraOf(store) == camera);
+	CHECK(store.Resource<engine::scene::ActiveCamera>()->Entity == NULL_ENTITY);
+}
+
+TEST_CASE("reinstalling services replaces a destroyed current camera", "[scene][services][camera]") {
+	services_test::Ready();
+	Store store("services.camera.destroyed");
+	const Entity workspace = InstallServices(store);
+	const Entity fallback = engine::scene::WorldCameraOf(store);
+	const Entity selected = store.CreateInstance(engine::scene::CameraClass(), "OtherCamera");
+	REQUIRE(selected != NULL_ENTITY);
+	REQUIRE(store.SetParent(selected, workspace));
+	REQUIRE(store.SetProperty(workspace, Name("CurrentCamera"), &selected, sizeof(selected)));
+	store.DestroyInstance(selected);
+	REQUIRE_FALSE(store.Alive(selected));
+	InstallServices(store);
+	CHECK(store.Resource<engine::scene::ActiveCamera>()->Entity == fallback);
 }
 
 TEST_CASE("a service carries its scope and Lighting carries more", "[scene][services]") {
@@ -165,15 +289,13 @@ TEST_CASE("a service carries its scope and Lighting carries more", "[scene][serv
 		ServiceScope::Client
 	);
 
-	// Lighting alone has the second component. Eight unused floats on the other
-	// eight services is eight floats in every snapshot of every world.
+	// Lighting alone carries solar and ambient settings on its second component.
 	const Entity lighting = store.FindFirstRoot("Lighting");
 	REQUIRE(lighting != NULL_ENTITY);
 	const LightingServiceComponent *lightingState = store.Get<LightingServiceComponent>(lighting);
 	REQUIRE(lightingState != nullptr);
 	CHECK(lightingState->Ambient == engine::core::Color3{0.078f, 0.078f, 0.078f});
 	CHECK(lightingState->OutdoorAmbient == engine::core::Color3{0.058f, 0.058f, 0.058f});
-	CHECK(lightingState->FogColor == engine::core::Color3{0.0f, 0.0f, 0.0f});
 	CHECK(lightingState->Brightness == 0.440f);
 	CHECK(lightingState->ClockTime == 14.0f);
 	CHECK(store.Get<LightingServiceComponent>(storage) == nullptr);
@@ -212,27 +334,15 @@ TEST_CASE("fixture identity is read-only and Lighting inputs are bounded", "[sce
 	const float negativeBrightness = -4.0f;
 	const float lateClock = 31.0f;
 	const float impossibleLatitude = 120.0f;
-	const float negativeBloom = -4.0f;
-	const float excessiveRadius = 1000.0f;
-	const float negativeDepthOfField = -4.0f;
-	const float excessiveGodRayRadius = 1000.0f;
 	REQUIRE(store.SetProperty(lighting, Name("Brightness"), &negativeBrightness, sizeof(float)));
 	REQUIRE(store.SetProperty(lighting, Name("ClockTime"), &lateClock, sizeof(float)));
 	REQUIRE(store.SetProperty(lighting, Name("GeographicLatitude"), &impossibleLatitude, sizeof(float)));
-	REQUIRE(store.SetProperty(lighting, Name("BloomIntensity"), &negativeBloom, sizeof(float)));
-	REQUIRE(store.SetProperty(lighting, Name("BloomRadius"), &excessiveRadius, sizeof(float)));
-	REQUIRE(store.SetProperty(lighting, Name("DepthOfFieldIntensity"), &negativeDepthOfField, sizeof(float)));
-	REQUIRE(store.SetProperty(lighting, Name("GodRayRadius"), &excessiveGodRayRadius, sizeof(float)));
 
 	const LightingServiceComponent *state = store.Get<LightingServiceComponent>(lighting);
 	REQUIRE(state != nullptr);
 	CHECK(state->Brightness == 0.0f);
 	CHECK(state->ClockTime == 24.0f);
 	CHECK(state->GeographicLatitude == 90.0f);
-	CHECK(state->BloomIntensity == 0.0f);
-	CHECK(state->BloomRadius == 128.0f);
-	CHECK(state->DepthOfFieldIntensity == 0.0f);
-	CHECK(state->GodRayRadius == 512.0f);
 
 	const uint32_t everyBit = UINT32_MAX;
 	const uint32_t post = engine::scene::FeatureBit(engine::scene::RenderFeature::PostProcessing);
@@ -240,6 +350,31 @@ TEST_CASE("fixture identity is read-only and Lighting inputs are bounded", "[sce
 	REQUIRE(store.SetProperty(lighting, Name("RenderFeatureDisableMask"), &post, sizeof(post)));
 	CHECK(state->RenderFeatures.Enable == engine::scene::ALL_RENDER_FEATURES);
 	CHECK(state->RenderFeatures.Disable == post);
+}
+
+TEST_CASE("Lighting chooses its ambient occlusion quality by name", "[scene][services]") {
+	services_test::Ready();
+	Store store("services.ambient-occlusion");
+	InstallServices(store);
+	const Entity lighting = store.FindFirstRoot("Lighting");
+	REQUIRE(lighting != NULL_ENTITY);
+
+	Name quality;
+	REQUIRE(store.GetProperty(lighting, Name("AmbientOcclusionQuality"), &quality, sizeof(quality)));
+	CHECK(quality == Name("Full"));
+	CHECK_FALSE(engine::scene::LightingOf(store).HalfResolutionAmbientOcclusion);
+
+	const Name half("Half");
+	REQUIRE(store.SetProperty(lighting, Name("AmbientOcclusionQuality"), &half, sizeof(half)));
+	REQUIRE(store.GetProperty(lighting, Name("AmbientOcclusionQuality"), &quality, sizeof(quality)));
+	CHECK(quality == half);
+	CHECK(engine::scene::LightingOf(store).HalfResolutionAmbientOcclusion);
+
+	const Name unknown("Quarter");
+	CHECK_FALSE(store.SetProperty(lighting, Name("AmbientOcclusionQuality"), &unknown, sizeof(unknown)));
+	const Name full("Full");
+	REQUIRE(store.SetProperty(lighting, Name("AmbientOcclusionQuality"), &full, sizeof(full)));
+	CHECK_FALSE(engine::scene::LightingOf(store).HalfResolutionAmbientOcclusion);
 }
 
 TEST_CASE("a server-scoped service and everything under it is hidden from clients", "[scene][services]") {
@@ -252,6 +387,7 @@ TEST_CASE("a server-scoped service and everything under it is hidden from client
 
 	Store store("services.scope");
 	REQUIRE(InstallServices(store) != NULL_ENTITY);
+	(void)engine::scene::SyncReplicate(store);
 
 	const Entity serverStorage = store.FindFirstRoot("ServerStorage");
 	const Entity serverScripts = store.FindFirstRoot("ServerScriptService");
@@ -267,18 +403,78 @@ TEST_CASE("a server-scoped service and everything under it is hidden from client
 	CHECK(engine::scene::VisibleToClients(store, replicated));
 	CHECK(engine::scene::VisibleToClients(store, workspace));
 
-	// **Containment and not the row**, which is the whole reason this walks. The
-	// same instance moved from one service to another must change answer with
-	// nothing else edited - a flag copied onto descendants would be the version
-	// that goes stale on a reparent.
+	// **Containment decides, and a reparent moves the answer.** The same
+	// instance moved from one service to another changes answer with nothing
+	// else edited, once the sync has placed it.
 	const Entity secret = store.CreateInstance(Classes::Find(Name("Part")), "Secret");
 	REQUIRE(secret != NULL_ENTITY);
 
 	store.SetParent(secret, serverStorage);
+	(void)engine::scene::SyncReplicate(store);
+	CHECK_FALSE(store.Has<engine::ecs::Replicate>(secret));
 	CHECK_FALSE(engine::scene::VisibleToClients(store, secret));
 
 	store.SetParent(secret, workspace);
+	(void)engine::scene::SyncReplicate(store);
+	CHECK(store.Has<engine::ecs::Replicate>(secret));
 	CHECK(engine::scene::VisibleToClients(store, secret));
+
+	// A sync that finds nothing to change changes nothing.
+	CHECK(engine::scene::SyncReplicate(store) == 0);
+}
+
+TEST_CASE("Replicates false keeps an instance and its subtree on the server", "[scene][services]") {
+	services_test::Ready();
+
+	Store store("services.replicates");
+	const Entity workspace = InstallServices(store);
+	const Entity serverStorage = store.FindFirstRoot("ServerStorage");
+	const auto folder = Classes::Find(Name("Folder"));
+	const Entity model = store.CreateInstance(folder, "Model");
+	const Entity inner = store.CreateInstance(folder, "Inner");
+	REQUIRE(store.SetParent(model, workspace));
+	REQUIRE(store.SetParent(inner, model));
+	(void)engine::scene::SyncReplicate(store);
+	CHECK(engine::scene::VisibleToClients(store, inner));
+
+	// Through the property a script or the properties panel writes.
+	const engine::ecs::PropertyDescriptor *replicates = nullptr;
+	for (const auto &property : Classes::Describe(store.ClassOf(model)).Properties)
+		if (property.Name == Name("Replicates")) replicates = &property;
+	REQUIRE(replicates != nullptr);
+	bool value = true;
+	REQUIRE(replicates->Get(store, model, &value));
+	CHECK(value);
+	value = false;
+	REQUIRE(replicates->Set(store, model, &value));
+	value = true;
+	REQUIRE(replicates->Get(store, model, &value));
+	CHECK_FALSE(value);
+
+	CHECK_FALSE(engine::scene::VisibleToClients(store, model));
+	CHECK_FALSE(engine::scene::VisibleToClients(store, inner));
+	std::vector<engine::scene::ClientVisibilityException> rows;
+	engine::scene::CollectClientVisibilityExceptions(store, rows);
+	CHECK(services_test::VisibilityException(rows, inner) != nullptr);
+	const std::array instances{model, inner};
+	const auto accepted = services_test::SelectWithScalarParity(store, NULL_ENTITY, instances);
+	CHECK(accepted[0] == 0);
+	CHECK(accepted[1] == 0);
+
+	// The author's answer survives a trip through somewhere that does not
+	// replicate, so moving it back does not publish it.
+	REQUIRE(store.SetParent(model, serverStorage));
+	(void)engine::scene::SyncReplicate(store);
+	REQUIRE(store.Has<engine::ecs::Replicate>(model));
+	CHECK_FALSE(store.Has<engine::ecs::Replicate>(inner));
+	REQUIRE(store.SetParent(model, workspace));
+	(void)engine::scene::SyncReplicate(store);
+	CHECK_FALSE(engine::scene::VisibleToClients(store, inner));
+
+	value = true;
+	REQUIRE(replicates->Set(store, model, &value));
+	CHECK(engine::scene::VisibleToClients(store, model));
+	CHECK(engine::scene::VisibleToClients(store, inner));
 }
 
 TEST_CASE("an orphan is not replicated outside a service", "[scene][services]") {
@@ -299,6 +495,383 @@ TEST_CASE("an orphan is not replicated outside a service", "[scene][services]") 
 	REQUIRE(loose != NULL_ENTITY);
 	CHECK(engine::scene::ScopeOfInstance(store, loose) == ServiceScope::Shared);
 	CHECK_FALSE(engine::scene::VisibleToClients(store, loose));
+}
+
+TEST_CASE("an unscoped visibility survey clears restrictions and reuses capacity", "[scene][services]") {
+	services_test::Ready();
+	Store store("services.visibility-unscoped");
+	const Entity loose = store.CreateInstance(Classes::Find(Name("Folder")), "Loose");
+	store.Set(loose, engine::ecs::ClientLocal{});
+	std::vector<engine::scene::ClientVisibilityException> rows;
+	rows.reserve(64);
+	const size_t capacity = rows.capacity();
+	rows.push_back({loose.Id, engine::scene::ClientVisibilityExceptionKind::Hidden, {}});
+	CHECK_FALSE(engine::scene::VisibleToClients(store, loose));
+	engine::scene::CollectClientVisibilityExceptions(store, rows);
+	CHECK(rows.empty());
+	CHECK(rows.capacity() == capacity);
+
+	store.Set(loose, ServiceComponent{});
+	engine::scene::CollectClientVisibilityExceptions(store, rows);
+	REQUIRE(rows.size() == 1);
+	CHECK(rows[0].EntityId == loose.Id);
+	store.Remove<ServiceComponent>(loose);
+	engine::scene::CollectClientVisibilityExceptions(store, rows);
+	CHECK(rows.empty());
+	CHECK(rows.capacity() == capacity);
+}
+
+TEST_CASE("visibility surveys use exact service classes and fresh nearest scopes", "[scene][services]") {
+	services_test::Ready();
+	Store store("services.visibility-scopes");
+	std::vector<Entity> services;
+	for (const char *name :
+		 {"Workspace",
+		  "Lighting",
+		  "ReplicatedFirst",
+		  "ReplicatedStorage",
+		  "StarterGui",
+		  "StarterPack",
+		  "Players",
+		  "Teams",
+		  "StarterPlayerScripts",
+		  "StarterCharacterScripts"}) {
+		const Entity service = store.CreateInstance(Classes::Find(Name(name)), name);
+		REQUIRE(service != NULL_ENTITY);
+		store.Set(service, ServiceComponent{ServiceScope::Shared, false});
+		services.push_back(service);
+	}
+	std::vector<engine::scene::ClientVisibilityException> rows;
+	engine::scene::CollectClientVisibilityExceptions(store, rows);
+	for (const Entity service : services) {
+		CHECK(engine::scene::VisibleToClients(store, service));
+		CHECK(services_test::VisibilityException(rows, service) == nullptr);
+	}
+
+	const Entity outer = services[0];
+	const Entity nearest = services[3];
+	const Entity child = store.CreateInstance(Classes::Find(Name("Folder")), "Child");
+	REQUIRE(store.SetParent(nearest, outer));
+	REQUIRE(store.SetParent(child, nearest));
+	store.Set(outer, ServiceComponent{ServiceScope::Server, false});
+	engine::scene::CollectClientVisibilityExceptions(store, rows);
+	CHECK(engine::scene::VisibleToClients(store, child));
+	CHECK(services_test::VisibilityException(rows, child) == nullptr);
+	store.Set(nearest, ServiceComponent{ServiceScope::Server, false});
+	engine::scene::CollectClientVisibilityExceptions(store, rows);
+	CHECK_FALSE(engine::scene::VisibleToClients(store, child));
+	REQUIRE(services_test::VisibilityException(rows, child) != nullptr);
+	CHECK(
+		services_test::VisibilityException(rows, child)->Kind ==
+		engine::scene::ClientVisibilityExceptionKind::Hidden
+	);
+	store.Set(nearest, ServiceComponent{ServiceScope::Client, false});
+	engine::scene::CollectClientVisibilityExceptions(store, rows);
+	CHECK(engine::scene::VisibleToClients(store, child));
+	CHECK(services_test::VisibilityException(rows, child) == nullptr);
+
+	const auto subclass =
+		Classes::Register("VisibilityWorkspaceSubclass", Classes::Find(Name("Workspace")), {});
+	const Entity other = store.CreateInstance(subclass, "OtherService");
+	store.Set(other, ServiceComponent{ServiceScope::Shared, false});
+	REQUIRE(store.SetParent(child, other));
+	engine::scene::CollectClientVisibilityExceptions(store, rows);
+	CHECK_FALSE(engine::scene::VisibleToClients(store, child));
+	REQUIRE(services_test::VisibilityException(rows, child) != nullptr);
+	REQUIRE(store.SetParent(child, NULL_ENTITY));
+	engine::scene::CollectClientVisibilityExceptions(store, rows);
+	CHECK_FALSE(engine::scene::VisibleToClients(store, child));
+	REQUIRE(services_test::VisibilityException(rows, child) != nullptr);
+}
+
+TEST_CASE("visibility surveys refresh raw markers and exact runtime-local ancestry", "[scene][services]") {
+	services_test::Ready();
+	Store store("services.visibility-local");
+	const Entity workspace = InstallServices(store);
+	const Entity child = store.CreateInstance(Classes::Find(Name("Folder")), "Child");
+	REQUIRE(store.SetParent(child, workspace));
+	std::vector<engine::scene::ClientVisibilityException> rows;
+	const auto checkChild = [&](bool visible) {
+		engine::scene::CollectClientVisibilityExceptions(store, rows);
+		CHECK(engine::scene::VisibleToClients(store, child) == visible);
+		CHECK((services_test::VisibilityException(rows, child) == nullptr) == visible);
+		const std::array instances{child};
+		CHECK(services_test::SelectWithScalarParity(store, NULL_ENTITY, instances)[0] == visible);
+	};
+	checkChild(true);
+
+	const Entity raw = store.Create();
+	store.Set(raw, engine::ecs::Hierarchy{});
+	store.Set(raw, engine::ecs::ClientLocal{});
+	REQUIRE_FALSE(store.Has<engine::ecs::InstanceClass>(raw));
+	REQUIRE(store.SetParent(raw, workspace));
+	REQUIRE(store.SetParent(child, raw));
+	checkChild(false);
+	store.Remove<engine::ecs::ClientLocal>(raw);
+	checkChild(true);
+	REQUIRE(store.SetParent(child, workspace));
+	store.Destroy(raw);
+	checkChild(true);
+
+	const Entity camera = store.CreatePredictedInstance(engine::scene::CameraClass(), "BareCamera");
+	REQUIRE(camera != NULL_ENTITY);
+	REQUIRE_FALSE(store.Has<engine::ecs::ClientLocal>(camera));
+	REQUIRE(store.SetParent(camera, workspace));
+	REQUIRE(store.SetParent(child, camera));
+	checkChild(false);
+	REQUIRE(store.SetParent(child, workspace));
+	checkChild(true);
+	store.DestroyInstance(camera);
+	checkChild(true);
+	const auto cameraSubclass =
+		Classes::Register("VisibilityCameraSubclass", engine::scene::CameraClass(), {});
+	REQUIRE_FALSE(Classes::Describe(cameraSubclass).RuntimeLocal);
+	const Entity derivedCamera = store.CreatePredictedInstance(cameraSubclass, "DerivedCamera");
+	REQUIRE(derivedCamera != NULL_ENTITY);
+	REQUIRE_FALSE(store.Has<engine::ecs::ClientLocal>(derivedCamera));
+	REQUIRE(store.SetParent(derivedCamera, workspace));
+	REQUIRE(store.SetParent(child, derivedCamera));
+	checkChild(true);
+	REQUIRE(store.SetParent(child, workspace));
+	store.DestroyInstance(derivedCamera);
+
+	const auto changingClass =
+		Classes::Register("VisibilityChangingLocality", Classes::Find(Name("Folder")), {});
+	const Entity changing = store.CreateInstance(changingClass, "Changing");
+	REQUIRE(store.SetParent(changing, workspace));
+	REQUIRE(store.SetParent(child, changing));
+	checkChild(true);
+	Classes::SetRuntimeLocal(changingClass, true);
+	checkChild(false);
+	Classes::SetRuntimeLocal(changingClass, false);
+	checkChild(true);
+	store.DestroyInstance(changing);
+	engine::scene::CollectClientVisibilityExceptions(store, rows);
+	CHECK(services_test::VisibilityException(rows, changing) == nullptr);
+	CHECK(services_test::VisibilityException(rows, child) == nullptr);
+}
+
+TEST_CASE("batched player visibility preserves scopes and private ownership", "[scene][services]") {
+	services_test::Ready();
+	Store store("services.visibility-batch");
+	const Entity workspace = InstallServices(store);
+	const Entity mine = engine::scene::AddPlayer(store, "Mine");
+	const Entity theirs = engine::scene::AddPlayer(store, "Theirs");
+	REQUIRE(mine != NULL_ENTITY);
+	REQUIRE(theirs != NULL_ENTITY);
+	const auto folder = Classes::Find(Name("Folder"));
+	const Entity ordinary = store.CreateInstance(folder, "PublicChild");
+	REQUIRE(store.SetParent(ordinary, theirs));
+	const std::array publicRows{workspace, mine, theirs, ordinary};
+	for (const Entity viewer : {mine, theirs, NULL_ENTITY}) {
+		const auto accepted = services_test::SelectWithScalarParity(store, viewer, publicRows);
+		CHECK(std::all_of(accepted.begin(), accepted.end(), [](uint8_t value) { return value == 1; }));
+	}
+
+	for (const std::string_view name :
+		 {engine::scene::PLAYER_GUI_NAME,
+		  engine::scene::PLAYER_SCRIPTS_NAME,
+		  engine::scene::BACKPACK_NAME,
+		  engine::scene::STARTER_GEAR_NAME}) {
+		const Entity container = store.FindFirstChild(theirs, name);
+		REQUIRE(container != NULL_ENTITY);
+		const Entity child = store.CreateInstance(folder, "PrivateChild");
+		REQUIRE(store.SetParent(child, container));
+		const std::array privateRows{container, child};
+		for (const Entity viewer : {mine, theirs, NULL_ENTITY}) {
+			const auto accepted = services_test::SelectWithScalarParity(store, viewer, privateRows);
+			CHECK(accepted[0] == (viewer == theirs));
+			CHECK(accepted[1] == (viewer == theirs));
+		}
+		REQUIRE(store.SetInstanceName(container, "PublicContainer"));
+		CHECK(services_test::SelectWithScalarParity(store, mine, privateRows)[1] == 1);
+		REQUIRE(store.SetInstanceName(container, name));
+		REQUIRE(store.SetParent(child, ordinary));
+		CHECK(services_test::SelectWithScalarParity(store, mine, privateRows)[1] == 1);
+		REQUIRE(store.SetParent(child, container));
+		CHECK(services_test::SelectWithScalarParity(store, mine, privateRows)[1] == 0);
+	}
+
+	const Entity child = store.CreateInstance(folder, "ScopedChild");
+	for (const char *name :
+		 {"Workspace",
+		  "Lighting",
+		  "ReplicatedFirst",
+		  "ReplicatedStorage",
+		  "StarterGui",
+		  "StarterPack",
+		  "Players",
+		  "Teams",
+		  "StarterPlayerScripts",
+		  "StarterCharacterScripts"}) {
+		const Entity service = store.CreateInstance(Classes::Find(Name(name)), name);
+		store.Set(service, ServiceComponent{ServiceScope::Shared, false});
+		REQUIRE(store.SetParent(service, workspace));
+		REQUIRE(store.SetParent(child, service));
+		const std::array instances{service, child};
+		for (const auto scope : {ServiceScope::Shared, ServiceScope::Server, ServiceScope::Client}) {
+			store.Set(service, ServiceComponent{scope, false});
+			const auto accepted = services_test::SelectWithScalarParity(store, mine, instances);
+			CHECK(accepted[0] == (scope != ServiceScope::Server));
+			CHECK(accepted[1] == (scope != ServiceScope::Server));
+		}
+	}
+	const auto subclass = Classes::Register("BatchWorkspaceSubclass", Classes::Find(Name("Workspace")), {});
+	const Entity other = store.CreateInstance(subclass, "OtherService");
+	store.Set(other, ServiceComponent{ServiceScope::Shared, false});
+	REQUIRE(store.SetParent(child, other));
+	std::array instances{other, child};
+	CHECK(services_test::SelectWithScalarParity(store, mine, instances)[1] == 0);
+	REQUIRE(store.SetParent(child, NULL_ENTITY));
+	CHECK(services_test::SelectWithScalarParity(store, mine, instances)[1] == 0);
+	store.DestroyInstance(child);
+	instances = {NULL_ENTITY, child};
+	const auto accepted = services_test::SelectWithScalarParity(store, mine, instances);
+	CHECK(accepted[0] == 0);
+	CHECK(accepted[1] == 0);
+}
+
+TEST_CASE("batched player visibility clears mismatched output spans", "[scene][services]") {
+	services_test::Ready();
+	Store store("services.visibility-batch-size");
+	const std::array instances{InstallServices(store)};
+	std::array<uint8_t, 2> accepted{0xff, 0xff};
+	engine::scene::SelectVisibleToPlayer(store, NULL_ENTITY, instances, accepted);
+	CHECK(accepted == std::array<uint8_t, 2>{0, 0});
+	accepted.fill(0xff);
+	engine::scene::SelectVisibleToPlayer(store, NULL_ENTITY, {}, accepted);
+	CHECK(accepted == std::array<uint8_t, 2>{0, 0});
+	engine::scene::SelectVisibleToPlayer(store, NULL_ENTITY, instances, {});
+	engine::scene::SelectVisibleToPlayer(store, NULL_ENTITY, {}, {});
+}
+
+TEST_CASE("the client visibility cache reuses an answer only while the tree holds", "[scene][services]") {
+	services_test::Ready();
+	Store store("services.visibility-cache");
+	const Entity workspace = InstallServices(store);
+	const Entity server = store.FindFirstRoot("ServerStorage");
+	const Entity part = store.CreateInstance(Classes::Find(Name("Folder")), "Moved");
+	REQUIRE(store.SetParent(part, workspace));
+	const std::array instances{part};
+	std::array<uint8_t, 1> accepted{};
+
+	// Unobserved inputs could change without a version moving, so nothing is cached.
+	engine::scene::ClientVisibilityCache cache;
+	cache.Select(store, NULL_ENTITY, instances, accepted);
+	cache.Select(store, NULL_ENTITY, instances, accepted);
+	CHECK_FALSE(cache.Reused());
+
+	engine::scene::ClientVisibilityCache::Observe(store);
+	(void)engine::scene::SyncReplicate(store);
+	cache.Select(store, NULL_ENTITY, instances, accepted);
+	CHECK(accepted[0] == 1);
+	cache.Select(store, NULL_ENTITY, instances, accepted);
+	CHECK(cache.Reused());
+	CHECK(accepted[0] == 1);
+
+	REQUIRE(store.SetParent(part, server));
+	(void)engine::scene::SyncReplicate(store);
+	cache.Select(store, NULL_ENTITY, instances, accepted);
+	CHECK_FALSE(cache.Reused());
+	CHECK(accepted[0] == 0);
+}
+
+// The cache answers a changed tree by selecting only new and written rows.
+// Each step must agree with a full selection, including a moved subtree whose
+// children were not written themselves.
+TEST_CASE("the client visibility cache updates a changed tree in place", "[scene][services]") {
+	services_test::Ready();
+	Store store("services.visibility-incremental");
+	const Entity workspace = InstallServices(store);
+	const Entity server = store.FindFirstRoot("ServerStorage");
+	engine::scene::ClientVisibilityCache::Observe(store);
+	const engine::ecs::ClassId folder = Classes::Find(Name("Folder"));
+	std::vector<Entity> made;
+	for (int index = 0; index < 8; index++) {
+		made.push_back(store.CreateInstance(folder, "Item"));
+		REQUIRE(store.SetParent(made.back(), workspace));
+	}
+	const Entity group = store.CreateInstance(folder, "Group");
+	REQUIRE(store.SetParent(group, workspace));
+	const Entity inner = store.CreateInstance(folder, "Inner");
+	REQUIRE(store.SetParent(inner, group));
+
+	engine::scene::ClientVisibilityCache cache;
+	const auto check = [&] {
+		std::vector<Entity> instances;
+		store.EachEntity([&](Entity entity) {
+			if (store.Alive(entity)) instances.push_back(entity);
+		});
+		std::sort(instances.begin(), instances.end(), [](Entity a, Entity b) { return a.Id < b.Id; });
+		std::vector<uint8_t> cached(instances.size()), full(instances.size());
+		(void)engine::scene::SyncReplicate(store);
+		cache.Select(store, NULL_ENTITY, instances, cached);
+		engine::scene::SelectVisibleToPlayer(store, NULL_ENTITY, instances, full);
+		CHECK(cached == full);
+	};
+	check();
+	store.ClearChanges();
+
+	// New rows, a destroyed row and a row moved out of sight.
+	made.push_back(store.CreateInstance(folder, "Late"));
+	REQUIRE(store.SetParent(made.back(), workspace));
+	store.DestroyInstance(made[0]);
+	REQUIRE(store.SetParent(made[1], server));
+	check();
+
+	// A subtree moved out of sight: only its root was written.
+	REQUIRE(store.SetParent(group, server));
+	check();
+	store.ClearChanges();
+	REQUIRE(store.SetParent(group, workspace));
+	check();
+}
+
+TEST_CASE(
+	"visibility restrictions preserve player privacy and sort complete entity ids", "[scene][services]"
+) {
+	services_test::Ready();
+	Store store("services.visibility-owners");
+	const Entity workspace = InstallServices(store);
+	const Entity player = engine::scene::AddPlayer(store, "Owner");
+	const Entity otherPlayer = engine::scene::AddPlayer(store, "Other");
+	REQUIRE(player != NULL_ENTITY);
+	REQUIRE(otherPlayer != NULL_ENTITY);
+	const Entity publicPart = store.CreateInstance(Classes::Find(Name("Folder")), "Public");
+	const Entity playerPart = store.CreateInstance(Classes::Find(Name("Folder")), "PlayerChild");
+	REQUIRE(store.SetParent(publicPart, workspace));
+	REQUIRE(store.SetParent(playerPart, player));
+	const Entity high{(uint64_t{7} << 32) | 400};
+	const Entity low{(uint64_t{1} << 32) | 500};
+	REQUIRE(store.CreateAt(high));
+	REQUIRE(store.CreateAt(low));
+	store.Set(high, engine::ecs::ClientLocal{});
+	store.Set(low, engine::ecs::ClientLocal{});
+	std::vector<engine::scene::ClientVisibilityException> rows;
+	engine::scene::CollectClientVisibilityExceptions(store, rows);
+	CHECK(std::is_sorted(rows.begin(), rows.end(), [](const auto &left, const auto &right) {
+		return left.EntityId < right.EntityId;
+	}));
+	REQUIRE(services_test::VisibilityException(rows, high) != nullptr);
+	REQUIRE(services_test::VisibilityException(rows, low) != nullptr);
+	CHECK(rows.back().EntityId == high.Id);
+	CHECK(services_test::VisibilityException(rows, publicPart) == nullptr);
+	CHECK(services_test::VisibilityException(rows, player) == nullptr);
+	CHECK(services_test::VisibilityException(rows, otherPlayer) == nullptr);
+	const auto *required = services_test::VisibilityException(rows, playerPart);
+	REQUIRE(required != nullptr);
+	CHECK(required->Kind == engine::scene::ClientVisibilityExceptionKind::RequirePlayer);
+	CHECK(required->Owner == NULL_ENTITY);
+	for (const Entity owner : {player, otherPlayer}) {
+		for (const char *name : {"PlayerGui", "PlayerScripts", "Backpack", "StarterGear"}) {
+			const Entity container = store.FindFirstChild(owner, name);
+			REQUIRE(container != NULL_ENTITY);
+			const auto *entry = services_test::VisibilityException(rows, container);
+			REQUIRE(entry != nullptr);
+			CHECK(entry->Kind == engine::scene::ClientVisibilityExceptionKind::OwnerOnly);
+			CHECK(entry->Owner == owner);
+		}
+	}
 }
 
 TEST_CASE("what is under a player belongs to that player", "[scene][services]") {
@@ -601,6 +1174,7 @@ TEST_CASE("every player container is that player's alone", "[scene][services]") 
 
 		// Every one of them is still shared-scope, because the *service* is -
 		// the two rules answer different questions and both have to hold.
+		(void)engine::scene::SyncReplicate(store);
 		CHECK(engine::scene::VisibleToClients(store, ours));
 	}
 

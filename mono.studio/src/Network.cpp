@@ -33,6 +33,7 @@
 #include <engine/assets/Manifest.hpp>
 #include <engine/assets/Material.hpp>
 #include <engine/assets/Mesh.hpp>
+#include <engine/assets/Shader.hpp>
 #include <engine/assets/Texture.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/core/FrameGraph.hpp>
@@ -40,15 +41,22 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/delivery/Client.hpp>
 #include <engine/delivery/Uploader.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/game/CollisionContent.hpp>
-#include <engine/render/Animation.hpp>
-#include <engine/scene/Materials.hpp>
-#include <engine/scene/MeshCatalogue.hpp>
-#include <engine/scene/PublishedCatalogue.hpp>
+#include <engine/gui/PlayerGui.hpp>
+#include <engine/imagegraph/Reference.hpp>
+#include <engine/render/compute/ImageGraph.hpp>
+#include <engine/render/presentation/Animation.hpp>
+#include <engine/scene/content/Materials.hpp>
+#include <engine/scene/content/MeshCatalogue.hpp>
+#include <engine/scene/content/PublishedCatalogue.hpp>
+#include <engine/scene/editable/ImageGraph.hpp>
+#include <engine/script/MeshSource.hpp>
 #include <engine/ui/Theme.hpp>
 
 #include <algorithm>
 #include <client/ContentDemand.hpp>
+#include <client/DebugPanel.hpp>
 #include <filesystem>
 #include <fstream>
 #include <imgui.h>
@@ -339,6 +347,10 @@ namespace studio {
 			}
 			DrainContent();
 		}
+		// Script-authored graphs need no origin, so their image slots are found even
+		// before (or without) a content catalogue.
+		if (!ContentRequested) CollectImageGraphReferences();
+		(void)RefreshLiveImageGraphs();
 		PumpAssetExport();
 
 		if (ContentUploads) {
@@ -498,7 +510,18 @@ namespace studio {
 			ContentBudget.Spend(asset->Bytes.size());
 			engine::core::ByteReader reader(asset->Bytes);
 
-			if (asset->Kind == engine::assets::AssetKind::Mesh) {
+			if (asset->Kind == engine::assets::AssetKind::ImageGraph) {
+				engine::imagegraph::Diagnostic diagnostic;
+				const std::string_view encoded(
+					reinterpret_cast<const char *>(asset->Bytes.data()), asset->Bytes.size()
+				);
+				if (ImageGraphContent.Admit(asset->Name, asset->Root.ToHex(), encoded, diagnostic)) {
+					ContentResident.Remember(name, asset->Kind, asset->Root);
+				} else if (!diagnostic.Message.empty()) {
+					RecordContentAssetFailure(name);
+					ENGINE_WARN("content: graph {} refused: {}", asset->Name, diagnostic.Message);
+				}
+			} else if (asset->Kind == engine::assets::AssetKind::Mesh) {
 				engine::assets::MeshData mesh;
 				if (!engine::assets::Mesh::Read(reader, mesh)) {
 					RecordContentAssetFailure(name);
@@ -521,6 +544,7 @@ namespace studio {
 					);
 					VisualResourceRevision++;
 					ContentMeshes++;
+					ContentScannedAtRevision.clear();
 					ContentResident.Remember(name, asset->Kind, asset->Root);
 
 					// **The sheets its submeshes name, recorded where they are
@@ -554,15 +578,20 @@ namespace studio {
 					// above make, and `PrepareWorld` is where it is spent.
 					engine::game::MergeCollisionShapes(ContentShapes, arrived);
 
-					EachOpenWorld([&name, triangles, &sheets, &arrived](engine::ecs::Store &store) {
-						engine::scene::RecordMesh(store, name, triangles, sheets);
-						engine::game::MergeCollisionShapes(store, arrived);
-					});
+					const std::shared_ptr<const engine::scene::MeshSource> readable =
+						engine::script::BuildMeshSource(mesh);
+					EachOpenWorld(
+						[&name, triangles, &sheets, &arrived, &readable](engine::ecs::Store &store) {
+							engine::scene::RecordMesh(store, name, triangles, sheets);
+							engine::scene::RecordMeshSource(store, name, readable);
+							engine::game::MergeCollisionShapes(store, arrived);
+						}
+					);
 
 					// **Kept, because a world can arrive after a mesh does.**
 					// `PrepareWorldIn` gives a newly created or restored world these
 					// facts before its scripts or property panel read them.
-					ContentMeshFacts[name.Id()] = RegisteredMesh{triangles, sheets};
+					ContentMeshFacts[name.Id()] = RegisteredMesh{triangles, sheets, readable};
 				} else {
 					RecordContentAssetFailure(name);
 				}
@@ -591,20 +620,26 @@ namespace studio {
 					RecordContentAssetFailure(name);
 				}
 			} else if (asset->Kind == engine::assets::AssetKind::Shader) {
-				// **Handed over whole, not decoded.** A shader asset is a SPIR-V
-				// module; there is nothing here to parse, and a renderer holding
-				// a compiler for content it did not write is how a frame ends up
-				// paying for one. `Renderer::AddShader` takes the bytes and a
-				// `raster` or `dispatch` node names them.
-				//
 				// **Only what a runtime can read.** GLSL routes to this kind too
 				// - what somebody publishes is what they wrote - and
 				// `IsRuntimeReadable` is what says it has not been baked yet.
-				// TODO(shader-assets): register baked modules in the graph shader
-				// store with their stage metadata. `Renderer::AddShader` is only the
-				// material fragment-variant path and cannot safely accept compute or
-				// vertex modules routed through this common asset kind.
+				// A baked module is registered as a graph shader under its asset
+				// name, so a `raster` or `dispatch` node whose `shader`
+				// parameter names it uses it. Material fragments keep their own
+				// `AddShader` route; this store keys every variant by stage.
 				if (engine::assets::IsRuntimeReadable(asset->Name)) {
+					engine::assets::ShaderData shader;
+					std::string failure;
+					if (!engine::assets::Shader::Read(reader, shader) ||
+						!Renderer.AddGraphShader(name, shader, failure)) {
+						ENGINE_WARN(
+							"content: shader '{}' not registered: {}",
+							asset->Name,
+							failure.empty() ? "unreadable" : failure
+						);
+						RecordContentAssetFailure(name);
+						continue;
+					}
 					ContentShaders++;
 				}
 				RecordContentAssetFootprint(name, asset->Bytes.size(), 0, 0);
@@ -632,7 +667,7 @@ namespace studio {
 				// one thing; recording its colour and forgetting its normals
 				// would draw a part textured and flat, which reads as the normal
 				// map being broken rather than absent.
-				const engine::scene::MaterialMaps maps{
+				engine::scene::MaterialMaps maps{
 					.Colour = engine::core::Name(material.ColourMap),
 					.Normal = engine::core::Name(material.NormalMap),
 					.Roughness = engine::core::Name(material.RoughnessMap),
@@ -640,7 +675,23 @@ namespace studio {
 					.Height = engine::core::Name(material.HeightMap),
 					.Metalness = engine::core::Name(material.MetalnessMap),
 					.Emissive = engine::core::Name(material.EmissiveMap),
+					.PackedPbr = engine::core::Name(material.PackedPbrMap),
+					.RoughnessChannel = material.RoughnessChannel,
+					.OcclusionChannel = material.OcclusionChannel,
+					.HeightChannel = material.HeightChannel,
+					.MetalnessChannel = material.MetalnessChannel,
+					.SpecularFactor = material.SpecularFactor,
+					.TransmissionFactor = material.TransmissionFactor,
+					.IndexOfRefraction = material.IndexOfRefraction,
+					.Thickness = material.Thickness,
+					.Shader = engine::core::Name(material.Shader),
+					.Texture0 = engine::core::Name(material.Texture0),
+					.Texture1 = engine::core::Name(material.Texture1),
 				};
+				std::copy(
+					std::begin(material.Parameters), std::end(material.Parameters), maps.Parameters.begin()
+				);
+				maps.ParameterMask = material.ParameterMask;
 				EachOpenWorld([&name, &maps](engine::ecs::Store &store) {
 					engine::scene::RecordMaterial(store, name, maps);
 				});
@@ -759,7 +810,16 @@ namespace studio {
 						return;
 					}
 					ContentScannedAtRevision[world.Index] = revision;
-					client::CollectWantedContent(store, wanted);
+					std::vector<engine::core::Name> references;
+					client::CollectWantedContent(store, references);
+					auto &graphs = ImageGraphReferences[world.Index];
+					graphs.clear();
+					for (const auto name : references) {
+						if (engine::imagegraph::IsReference(name.Text()))
+							graphs.push_back(name);
+						else
+							wanted.push_back(name);
+					}
 				});
 			});
 		}
@@ -781,6 +841,24 @@ namespace studio {
 		wanted.resize(kept);
 	}
 
+	void Editor::CollectImageGraphReferences() {
+		ENGINE_PROFILE_CAT("content.demand.imagegraphs", engine::core::ProfileCategory::Assets);
+		Universe->EachWorld([this](engine::world::WorldId world) {
+			Universe->Enter(world, [this, world](engine::ecs::Store &store) {
+				const uint64_t revision = client::WantedContentRevision(store);
+				const auto scanned = GraphScannedAtRevision.find(world.Index);
+				if (scanned != GraphScannedAtRevision.end() && scanned->second == revision) return;
+				GraphScannedAtRevision[world.Index] = revision;
+				std::vector<engine::core::Name> references;
+				client::CollectWantedContent(store, references);
+				auto &graphs = ImageGraphReferences[world.Index];
+				graphs.clear();
+				for (const auto name : references)
+					if (engine::imagegraph::IsReference(name.Text())) graphs.push_back(name);
+			});
+		});
+	}
+
 	bool Editor::RequestContentAsset(const engine::core::Name &asset) {
 		// **The already-asked probe first, and the order is the whole cost of
 		// this function on an idle frame.** Every name a world carries reaches
@@ -794,6 +872,14 @@ namespace studio {
 		// A built-in now enters `ContentAsked` on its first sight, which is six
 		// extra ids and no change in what is fetched: the check below still
 		// refuses it before anything is requested.
+		if (asset.IsValid() && engine::imagegraph::IsEditableImageReference(asset.Text())) return false;
+		if (asset.IsValid() && engine::imagegraph::IsReference(asset.Text())) {
+			engine::imagegraph::Reference reference;
+			if (!engine::imagegraph::ParseReference(asset.Text(), reference) ||
+				reference.Kind != engine::imagegraph::ReferenceKind::Asset)
+				return false;
+			return RequestContentAsset(engine::core::Name(reference.Name));
+		}
 		if (!ContentClient || !asset.IsValid() || !ContentAsked.insert(asset.Id()).second) {
 			return false;
 		}
@@ -830,6 +916,271 @@ namespace studio {
 		// request finishing rather than on it succeeding.
 		Renderer.ExpectTexture(asset);
 		return true;
+	}
+
+	const engine::imagegraph::Document *Editor::FindLiveImageGraph(engine::core::Name asset) const {
+		const auto *record = ImageGraphContent.Find(asset.Text());
+		return record ? &record->Authored : nullptr;
+	}
+
+	bool Editor::RefreshLiveImageGraphs() {
+		ENGINE_PROFILE_CAT("content.imagegraphs", engine::core::ProfileCategory::Assets);
+		using namespace engine;
+		bool changed = false;
+		struct Demand {
+			core::Name Owner;
+			core::Name Name;
+			core::Name Asset;
+			std::vector<core::Name> Outputs;
+			std::vector<imagegraph::InputOverride> Inputs;
+			uint64_t Revision = 0;
+			// World that owns the instance, for mesh attribute lowering.
+			world::WorldId World{};
+			// Script-authored graph JSON that replaces Asset when present.
+			std::string Document{};
+		};
+		std::vector<Demand> demands;
+		std::vector<uint32_t> openWorlds;
+		for (auto &[key, applied] : AppliedImageGraphs)
+			applied.Seen = false;
+		Universe->EachWorld([&](world::WorldId world) {
+			openWorlds.push_back(world.Index);
+			const auto owner = Universe->NameOf(world);
+			// Upload local pixels before graph evaluation observes their revisions.
+			if (ModeOf(world) != RunMode::Play || ClientSettings.EnableEditableImages)
+				Universe->Enter(world, [&](ecs::Store &store) {
+					changed = EditableImages.Refresh(store, Renderer, owner) > 0 || changed;
+				});
+			const auto references = ImageGraphReferences.find(world.Index);
+			if (references != ImageGraphReferences.end()) {
+				for (const auto uri : references->second) {
+					imagegraph::Reference reference;
+					if (!imagegraph::ParseReference(uri.Text(), reference) ||
+						reference.Kind != imagegraph::ReferenceKind::Asset)
+						continue;
+					const core::Name graphName("imagegraph://" + reference.Name);
+					auto found = std::find_if(demands.begin(), demands.end(), [&](const Demand &demand) {
+						return !demand.Owner.IsValid() && demand.Name == graphName;
+					});
+					if (found == demands.end()) {
+						demands.push_back({{}, graphName, core::Name(reference.Name), {uri}, {}, 0, world});
+					} else
+						found->Outputs.push_back(uri);
+				}
+			}
+			// Copy controls while entering the world. GPU work runs after leaving it.
+			Universe->Enter(world, [&](ecs::Store &store) {
+				store.Observe<scene::ImageGraph>();
+				const uint64_t inputVersion = store.ComponentChangeVersion<scene::ImageGraph>();
+				store.Each<const scene::ImageGraph>([&](ecs::Entity instance,
+														const scene::ImageGraph &graph) {
+					// PlayerGui keeps canonical templates beside the live local copy.
+					// Only the copy owns the imagegraph-instance reference at runtime.
+					if (gui::IsPlayerGuiSource(store, instance)) return;
+					if (!imagegraph::IsReferenceToken(graph.InstanceKey.Text()) ||
+						(!imagegraph::IsRuntimeAsset(graph.Graph.Text()) && graph.Document.empty()))
+						return;
+					Demand demand{
+						owner,
+						core::Name("imagegraph-instance://" + std::string(graph.InstanceKey.Text())),
+						graph.Graph,
+						{},
+						{},
+						inputVersion,
+						world,
+						graph.Document
+					};
+					if (references != ImageGraphReferences.end()) {
+						for (const auto uri : references->second) {
+							imagegraph::Reference reference;
+							if (imagegraph::ParseReference(uri.Text(), reference) &&
+								reference.Kind == imagegraph::ReferenceKind::Instance &&
+								reference.Name == graph.InstanceKey.Text())
+								demand.Outputs.push_back(uri);
+						}
+					}
+					if (demand.Outputs.empty()) return;
+					for (const auto &input : graph.Inputs) {
+						imagegraph::InputValue value;
+						switch (input.Kind) {
+						case scene::ImageGraphInputKind::Number:
+							value = input.Number;
+							break;
+						case scene::ImageGraphInputKind::Boolean:
+							value = input.Boolean;
+							break;
+						case scene::ImageGraphInputKind::Colour:
+							value = input.Colour;
+							break;
+						case scene::ImageGraphInputKind::String:
+							value = input.String;
+							break;
+						}
+						demand.Inputs.push_back({std::string(input.Name.Text()), std::move(value)});
+					}
+					demands.push_back(std::move(demand));
+				});
+			});
+		});
+		std::erase_if(ImageGraphReferences, [&](const auto &entry) {
+			return std::find(openWorlds.begin(), openWorlds.end(), entry.first) == openWorlds.end();
+		});
+		for (Demand &demand : demands) {
+			std::sort(demand.Outputs.begin(), demand.Outputs.end(), [](auto a, auto b) {
+				return a.Id() < b.Id();
+			});
+			demand.Outputs.erase(
+				std::unique(demand.Outputs.begin(), demand.Outputs.end()), demand.Outputs.end()
+			);
+			const uint64_t key = (uint64_t(demand.Owner.Id()) << 32) | demand.Name.Id();
+			auto &applied = AppliedImageGraphs[key];
+			applied.Seen = true;
+			applied.Owner = demand.Owner;
+			applied.Name = demand.Name;
+			if (std::count_if(demands.begin(), demands.end(), [&](const Demand &other) {
+					return other.Owner == demand.Owner && other.Name == demand.Name;
+				}) != 1)
+				continue;
+			imagegraph::Diagnostic diagnostic;
+			// Says once why a graph does not publish, rather than every frame it retries.
+			const auto report = [&] {
+				std::string message = diagnostic.Node + ": " + diagnostic.Message;
+				if (message == applied.Reported) return;
+				ENGINE_WARN("image graph {}: {}", demand.Name.Text(), message);
+				applied.Reported = std::move(message);
+			};
+			const imagegraph::Document *authored = nullptr;
+			uint64_t contentRevision = 0;
+			if (!demand.Document.empty()) {
+				// A script-authored document is admitted like signed content and parsed
+				// once per text; it needs no cook, publish or asset request.
+				const uint64_t hash = std::hash<std::string>{}(demand.Document) | 1;
+				if (applied.DocumentHash != hash) {
+					applied.DocumentHash = hash;
+					applied.Runtime.reset();
+					imagegraph::Document parsed;
+					if (imagegraph::AdmitRuntimeDocument(demand.Document, parsed, diagnostic))
+						applied.Runtime = std::move(parsed);
+				}
+				if (!applied.Runtime) continue;
+				authored = &*applied.Runtime;
+				contentRevision = hash;
+			} else {
+				(void)RequestContentAsset(demand.Asset);
+				const auto *record = ImageGraphContent.Find(demand.Asset.Text());
+				if (!record) continue;
+				applied.DocumentHash = 0;
+				applied.Runtime.reset();
+				authored = &record->Authored;
+				contentRevision = record->Revision;
+			}
+			const bool edited = applied.Asset != demand.Asset || applied.ContentRevision != contentRevision ||
+								applied.InputRevision != demand.Revision || applied.Outputs != demand.Outputs;
+			// Mesh revisions are not graph revisions, so mesh graphs re-lower every scan.
+			// Lowering needs the owning world, which direct asset references lack.
+			const bool lowers = render::HasMeshAttributes(*authored);
+			if (lowers && !demand.Owner.IsValid()) continue;
+			if (edited || lowers) {
+				imagegraph::Document resolved;
+				std::vector<std::string> sources;
+				std::vector<std::string_view> selectedOutputs;
+				for (const auto uri : demand.Outputs) {
+					const auto text = uri.Text();
+					selectedOutputs.push_back(text.substr(text.find('#') + 1));
+				}
+				if (!imagegraph::ResolveInputs(*authored, demand.Inputs, resolved, diagnostic) ||
+					!imagegraph::RuntimeSources(resolved, sources, diagnostic, selectedOutputs))
+					continue;
+				for (const auto &source : sources) {
+					const core::Name texture(source);
+					(void)RequestContentAsset(texture);
+				}
+				std::vector<render::ImageGraphSourceBinding> bindings;
+				uint64_t lowered = 0;
+				if (lowers) {
+					bool accepted = false;
+					Universe->Enter(demand.World, [&](ecs::Store &store) {
+						accepted =
+							ImageGraphMeshes.Lower(store, demand.Owner, resolved, bindings, diagnostic);
+					});
+					if (!accepted) {
+						report();
+						continue;
+					}
+					for (const auto &node : resolved.Nodes)
+						if (const auto *source = std::get_if<imagegraph::Source>(&node.Value))
+							lowered = (lowered ^ std::hash<std::string>{}(source->Path)) * 1099511628211ull;
+				}
+				if (edited || lowered != applied.Lowered) {
+					// Each output admits its own sources; an unavailable cone must not stall another.
+					for (const auto &node : resolved.Nodes) {
+						const auto *source = std::get_if<imagegraph::Source>(&node.Value);
+						if (!source ||
+							std::any_of(bindings.begin(), bindings.end(), [&](const auto &binding) {
+								return binding.Path == source->Path &&
+									   binding.Interpretation == source->Interpretation;
+							}))
+							continue;
+						// World-local pixels and lowered mesh tiles live in the owner's namespace.
+						const bool local = imagegraph::IsEditableImageReference(source->Path) ||
+										   source->Path.starts_with("imagegraph-mesh-attribute/");
+						bindings.push_back(
+							{source->Path,
+							 core::Name(source->Path),
+							 local ? demand.Owner : core::Name{},
+							 source->Interpretation}
+						);
+					}
+					if (!engine::render::SetImageGraph(
+							Renderer, demand.Owner, demand.Name, resolved, bindings, diagnostic
+						)) {
+						report();
+						continue;
+					}
+					applied.Asset = demand.Asset;
+					applied.ContentRevision = contentRevision;
+					applied.InputRevision = demand.Revision;
+					applied.Outputs = demand.Outputs;
+					applied.Lowered = lowered;
+				}
+			}
+			for (const auto output : demand.Outputs) {
+				imagegraph::Reference reference;
+				if (!imagegraph::ParseReference(output.Text(), reference)) continue;
+				const auto evaluation = engine::render::EvaluateImageGraph(
+					Renderer, demand.Owner, demand.Name, reference.Output, output, diagnostic
+				);
+				if (evaluation == render::ImageGraphEvaluation::Updated) changed = true;
+				if (evaluation == render::ImageGraphEvaluation::Refused) {
+					report();
+					continue;
+				}
+				const core::Name needed =
+					engine::render::ImageGraphNeededSource(Renderer, demand.Owner, demand.Name);
+				if (!needed.IsValid()) continue;
+				bool provided = true;
+				Universe->Enter(demand.World, [&](ecs::Store &store) {
+					provided = ImageGraphMeshes.Provide(store, Renderer, demand.Owner, needed, diagnostic);
+				});
+				if (!provided) report();
+			}
+		}
+		std::vector<core::Name> retired;
+		std::erase_if(AppliedImageGraphs, [&](const auto &entry) {
+			const auto &applied = entry.second;
+			if (applied.Seen) return false;
+			retired.push_back(applied.Owner);
+			changed = engine::render::DropImageGraph(Renderer, applied.Owner, applied.Name) || changed;
+			return true;
+		});
+		// Tiles are shared by content, so they go when their world's last graph does.
+		for (const core::Name owner : retired)
+			if (std::none_of(AppliedImageGraphs.begin(), AppliedImageGraphs.end(), [&](const auto &entry) {
+					return entry.second.Owner == owner;
+				}))
+				ImageGraphMeshes.Forget(Renderer, owner);
+		if (changed) ++VisualResourceRevision;
+		return changed;
 	}
 
 	void Editor::UploadStore() {
@@ -1051,6 +1402,30 @@ namespace studio {
 				ImGui::EndTabItem();
 			}
 			ImGui::EndTabBar();
+		}
+
+		// --- replication traffic ----------------------------------------------
+		//
+		// One dropdown per Play client: server-to-replica messages and the
+		// replica's acknowledgements, by message kind, over the run.
+		bool anyLink = false;
+		for (const WorldRun &run : Runs) {
+			for (const std::unique_ptr<PlayLink> &link : run.Links) {
+				if (link == nullptr) continue;
+				if (!anyLink) ImGui::SeparatorText("Play traffic");
+				anyLink = true;
+				const LinkReport &report = link->Report();
+				const std::string name = Universe != nullptr
+											 ? std::string(Universe->NameOf(link->ReplicaWorld()).Text())
+											 : "client";
+				const std::string title = name + "  " + client::FormatBytes(report.TotalBytes) + " in " +
+										  std::to_string(report.TotalMessages) + " messages###traffic-" +
+										  name;
+				if (ImGui::CollapsingHeader(title.c_str()))
+					client::DrawTrafficBreakdown(
+						("##traffic-" + name).c_str(), report.Downstream, report.Upstream, "down", "up"
+					);
+			}
 		}
 
 		// --- downloading ------------------------------------------------------

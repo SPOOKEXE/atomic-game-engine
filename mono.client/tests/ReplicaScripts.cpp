@@ -33,6 +33,7 @@
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -61,17 +62,15 @@ using engine::script::Runtime;
 namespace {
 	constexpr float FRAME_SECONDS = 1.0f / 60.0f;
 
-	// The two spellings of "append to the log", which is all the programs below
-	// differ by. `engine.script.guisurface`'s trick: a chunk's globals are its
-	// own and `Run` reports whether it ran rather than what it evaluated to, so
-	// the answer crosses as an attribute on the `Workspace`.
-	//
-	// **An attribute rather than a property, and that is not a workaround.**
-	// `ecs::SetAttribute` writes a table on the world; `Store::SetProperty` is
-	// refused in a replica. A client script that could log through the second one
-	// would mean the trust boundary was not there.
-	const char *NOTE = "local function note(mark)\n"
-					   "	workspace:SetAttribute('log', (workspace:GetAttribute('log') or '') .. mark)\n"
+	// Script results stay on a client-created row. grug must not use logging
+	// to give a LocalScript permission to change authoritative Workspace data.
+	const char *NOTE = "local log = workspace:FindFirstChild('ClientScriptLog')\n"
+					   "if not log then\n"
+					   "log = Instance.new('Folder', workspace)\n"
+					   "log.Name = 'ClientScriptLog'\n"
+					   "end\n"
+					   "local function note(mark)\n"
+					   "log:SetAttribute('log', (log:GetAttribute('log') or '') .. mark)\n"
 					   "end\n";
 
 	// A client's replica: the VM opens over an empty world, the world arrives,
@@ -156,18 +155,13 @@ namespace {
 		}
 
 		std::string Log() {
-			engine::ecs::AttributeValue value;
-			if (!engine::ecs::GetAttribute(World, engine::scene::WorkspaceOf(World), Name("log"), value)) {
-				return {};
-			}
-			return value.String;
+			return Read("log");
 		}
 
 		std::string Read(const char *attribute) {
 			engine::ecs::AttributeValue value;
-			if (!engine::ecs::GetAttribute(
-					World, engine::scene::WorkspaceOf(World), Name(attribute), value
-				)) {
+			const Entity log = World.FindFirstChild(engine::scene::WorkspaceOf(World), "ClientScriptLog");
+			if (!engine::ecs::GetAttribute(World, log, Name(attribute), value)) {
 				return {};
 			}
 			return value.String;
@@ -255,6 +249,67 @@ TEST_CASE(
 	replica.Tick();
 
 	CHECK(replica.Log() == "early ");
+}
+
+TEST_CASE(
+	"a joining replica runs only ReplicatedFirst until its tree is built", "[client][replication][scripting]"
+) {
+	Replica replica;
+	replica.World.SetResource(engine::world::Replica{});
+	replica.Arrive();
+
+	const Entity first =
+		engine::scene::ServiceOf(replica.World, engine::ecs::Classes::Find(Name("ReplicatedFirst")));
+	const Entity mine = replica.ContainerOf(replica.Local, engine::scene::PLAYER_SCRIPTS_NAME);
+	replica.Program("Early", first, true, std::string(NOTE) + "note('early ')\n");
+	replica.Program("Mine", mine, true, std::string(NOTE) + "note('mine ')\n");
+
+	replica.Adopt();
+	replica.Tick();
+	replica.Tick();
+	CHECK(replica.Log() == "early ");
+
+	// The joining snapshot has been applied; assets may still be loading.
+	replica.World.ResourceMutable<engine::world::Replica>()->Joined = true;
+	replica.Tick();
+	CHECK(replica.Log() == "early mine ");
+}
+
+TEST_CASE(
+	"a replica switches to the language its client scripts arrive in", "[client][replication][scripting]"
+) {
+	Replica replica;
+	REQUIRE(replica.Scripts->Which() == engine::script::Language::Luau);
+	replica.Arrive();
+
+	const Entity mine = replica.ContainerOf(replica.Local, engine::scene::PLAYER_SCRIPTS_NAME);
+	replica.Programs.Set(
+		Name("Mine.js"),
+		"let log = workspace.FindFirstChild('ClientScriptLog');\n"
+		"if (!log) { log = Instance.new('Folder'); log.Name = 'ClientScriptLog'; log.Parent = workspace; }\n"
+		"log.SetAttribute('log', (log.GetAttribute('log') || '') + 'js ');\n"
+	);
+	const Entity script = engine::script::MakeScript(replica.World, "Mine.js", "Mine", true);
+	REQUIRE(replica.World.SetParent(script, mine));
+	replica.Adopt();
+
+	bool settled = false;
+	const auto fresh =
+		client::AdoptReplicaScriptLanguage(replica.World, replica.Systems, {}, *replica.Scripts, settled);
+	CHECK(settled);
+	REQUIRE(fresh != nullptr);
+	CHECK(fresh->Which() == engine::script::Language::JavaScript);
+	CHECK(replica.Log() == "js ");
+
+	// The scheduler now beats the fresh runtime, which ran the script once.
+	replica.Tick();
+	replica.Tick();
+	CHECK(replica.Log() == "js ");
+
+	// Already in the right language: nothing to switch.
+	settled = false;
+	CHECK(client::AdoptReplicaScriptLanguage(replica.World, replica.Systems, {}, *fresh, settled) == nullptr);
+	CHECK(settled);
 }
 
 TEST_CASE("a script that arrived is started once and not once per tick", "[client][replication][scripting]") {
@@ -390,11 +445,15 @@ TEST_CASE(
 		"Writer",
 		mine,
 		true,
-		"local ok, err = pcall(function() workspace.Rock.Transparency = 0.5 end)\n"
-		"workspace:SetAttribute('refused', tostring(not ok))\n"
-		"workspace:SetAttribute('why', tostring(err))\n"
-		"local made = pcall(function() Instance.new('Part', workspace) end)\n"
-		"workspace:SetAttribute('minted', tostring(made))\n"
+		std::string(NOTE) +
+			"local ok, err = pcall(function() workspace.Rock.Transparency = 0.5 end)\n"
+			"log:SetAttribute('refused', tostring(not ok))\n"
+			"log:SetAttribute('why', tostring(err))\n"
+			"local attribute = pcall(function() workspace:SetAttribute('authority', true) end)\n"
+			"log:SetAttribute('attributeRefused', tostring(not attribute))\n"
+			"local made = Instance.new('Part', workspace)\n"
+			"made.Name = 'Minted'\n"
+			"made.Transparency = 0.25\n"
 	);
 
 	replica.Adopt();
@@ -405,16 +464,26 @@ TEST_CASE(
 	// delta, so the refusal has to arrive as an error at the line that made it.
 	CHECK(replica.Read("refused") == "true");
 	CHECK(replica.Read("why").find("replica") != std::string::npos);
+	CHECK(replica.Read("attributeRefused") == "true");
+	engine::ecs::AttributeValue authorityAttribute;
+	CHECK_FALSE(
+		engine::ecs::GetAttribute(
+			replica.World, engine::scene::WorkspaceOf(replica.World), Name("authority"), authorityAttribute
+		)
+	);
 
 	// And the value did not move.
 	const auto *visual = replica.World.Get<engine::scene::Visual>(part);
 	REQUIRE(visual != nullptr);
 	CHECK(visual->Transparency == 0.0f);
 
-	// `Instance.new` answers a null entity in an adopt-only store, which the
-	// binding turns into an error of its own - a client script cannot mint a row
-	// the authority is also handing indices out for.
-	CHECK(replica.Read("minted") == "false");
+	const Entity minted = replica.World.FindFirstChild(engine::scene::WorkspaceOf(replica.World), "Minted");
+	REQUIRE(minted != NULL_ENTITY);
+	CHECK(Store::IsPredicted(minted));
+	CHECK(engine::ecs::IsClientLocalInstance(replica.World, minted));
+	const auto *mintedVisual = replica.World.Get<engine::scene::Visual>(minted);
+	REQUIRE(mintedVisual != nullptr);
+	CHECK(mintedVisual->Transparency == 0.25f);
 }
 
 TEST_CASE("tearing a replica down leaves no runtime alive", "[client][replication][scripting]") {
@@ -440,4 +509,63 @@ TEST_CASE("tearing a replica down leaves no runtime alive", "[client][replicatio
 	// the same way on purpose: a runtime that survived its store would be a
 	// use-after-free on the next beat.
 	CHECK(watched.expired());
+}
+
+TEST_CASE("a client follows a published node graph on its own canvas", "[client][replication][scripting]") {
+	Replica replica;
+	replica.Arrive();
+	const Entity carrier = replica.World.CreateInstance(engine::ecs::Classes::Find(Name("Folder")), "Graph");
+	REQUIRE(replica.World.SetParent(carrier, engine::scene::WorkspaceOf(replica.World)));
+	const auto publish = [&](const char *text) {
+		engine::ecs::AttributeValue value;
+		value.Type = engine::ecs::PropertyType::String;
+		value.String = text;
+		REQUIRE(engine::ecs::SetAttribute(replica.World, carrier, Name("NodeGraphDocument"), value));
+	};
+	publish("ang 1\nnode \"one\" \"value\" 0 0 0 \"\" no no\n");
+	replica.Program(
+		"Follow",
+		replica.ContainerOf(replica.Local, engine::scene::PLAYER_SCRIPTS_NAME),
+		true,
+		std::string(NOTE) + R"(
+local registry = NodeGraph.Registry.new()
+registry:DefineNode({
+	Id = "value",
+	Inputs = { { Name = "in", Type = "number", Default = 1 } },
+	Outputs = { { Name = "out", Type = "number" } },
+	Evaluate = function(_, i) return { out = i["in"] + 1 } end,
+})
+local graph = NodeGraph.Graph.subscribe(registry, workspace:WaitForChild("Graph"))
+local canvas = Instance.new("NodeCanvas")
+canvas.Name = "Canvas"
+canvas.Parent = workspace
+local view = NodeGraph.View.new(graph)
+view.Parent = canvas
+note(#graph:GetNodes() .. " ")
+workspace:WaitForChild("Graph"):GetAttributeChangedSignal("NodeGraphDocument"):Connect(function()
+	local runner = NodeGraph.Runner.new(graph)
+	runner:Run()
+	note("out " .. tostring(runner:Output("two", "out")))
+end)
+)"
+	);
+	replica.Adopt();
+	replica.Tick();
+	CHECK(replica.Log() == "1 ");
+	publish(
+		"ang 1\nnode \"one\" \"value\" 0 0 0 \"\" no no\nnode \"two\" \"value\" 0 300 0 \"\" no no\n"
+		"link \"one\" \"out\" \"two\" \"in\"\n"
+	);
+	for (int tick = 0; tick < 4; tick++) {
+		replica.Tick();
+	}
+	CHECK(replica.Log() == "1 out 3");
+	const Entity canvas = replica.World.FindFirstChild(engine::scene::WorkspaceOf(replica.World), "Canvas");
+	REQUIRE(canvas != NULL_ENTITY);
+	size_t drawn = 0;
+	replica.World.EachChild(canvas, [&](Entity child) {
+		CHECK(Store::IsPredicted(child));
+		drawn++;
+	});
+	CHECK(drawn == 3);
 }

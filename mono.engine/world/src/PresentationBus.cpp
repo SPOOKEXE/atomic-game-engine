@@ -346,6 +346,88 @@ namespace engine::world {
 		});
 	}
 
+	bool PresentationBus::CanReplaceWorld(core::Name world) const {
+		for (const auto &queued : Pending) {
+			if (queued.Message.From.World == world.Text() || queued.Message.To.World == world.Text())
+				continue;
+			if (!queued.WorldReferences ||
+				std::find(queued.WorldReferences->begin(), queued.WorldReferences->end(), world.Text()) !=
+					queued.WorldReferences->end())
+				return false;
+		}
+		return true;
+	}
+
+	void PresentationBus::BeginStaging() {
+		Staging = true;
+		StagedMetrics = {};
+	}
+
+	void PresentationBus::CountMetric(Metric metric, double amount) {
+		static constexpr std::array<std::string_view, static_cast<size_t>(Metric::Count)> names{
+			"world.presentation.enqueued.messages",
+			"world.presentation.enqueued.bytes",
+			"world.presentation.discarded.messages",
+			"world.presentation.discarded.bytes",
+			"world.presentation.taken.messages",
+			"world.presentation.taken.bytes"
+		};
+		const size_t index = static_cast<size_t>(metric);
+		if (Staging) {
+			StagedMetrics[index].Value += amount;
+			++StagedMetrics[index].Samples;
+			return;
+		}
+		core::Metrics::Count(names[index], amount);
+	}
+
+	void PresentationBus::CommitStaging() noexcept {
+		if (!Staging) return;
+		Staging = false;
+		for (size_t index = 0; index < StagedMetrics.size(); ++index) {
+			const auto staged = StagedMetrics[index];
+			if (staged.Samples == 0) continue;
+			try {
+				CountMetric(static_cast<Metric>(index), staged.Value);
+				for (uint32_t sample = 1; sample < staged.Samples; ++sample)
+					CountMetric(static_cast<Metric>(index), 0.0);
+			} catch (...) {
+				// The live bus has already committed. Its traffic totals remain
+				// authoritative if the process-wide metrics sink cannot allocate.
+			}
+		}
+		StagedMetrics = {};
+	}
+
+	bool
+	PresentationBus::CanRetireWorld(core::Name world, std::span<const PresentationAddress> receipts) const {
+		for (const auto &queued : Pending) {
+			if (queued.Message.From.World == world.Text() || queued.Message.To.World == world.Text() ||
+				!queued.WorldReferences ||
+				std::find(queued.WorldReferences->begin(), queued.WorldReferences->end(), world.Text()) !=
+					queued.WorldReferences->end())
+				return false;
+		}
+		size_t count = 0;
+		for (const Endpoint &endpoint : Endpoints) {
+			if (endpoint.Address.World != world.Text()) continue;
+			if (endpoint.Host.IsValid() ||
+				std::count(receipts.begin(), receipts.end(), endpoint.Address) != 1)
+				return false;
+			++count;
+		}
+		return count == receipts.size();
+	}
+
+	void PresentationBus::RetireWorld(std::span<const PresentationAddress> receipts) {
+		if (receipts.empty()) return;
+		std::erase_if(Endpoints, [&](const Endpoint &endpoint) {
+			return std::find(receipts.begin(), receipts.end(), endpoint.Address) != receipts.end();
+		});
+		DirectoryRevision += receipts.size();
+		RoutesRevision += receipts.size();
+	}
+
 	bool PresentationBus::Reset(uint64_t session, const PresentationLimits &limits) {
 		if (session == 0 || session <= Session) {
 			return false;
@@ -364,8 +446,11 @@ namespace engine::world {
 		return true;
 	}
 
-	PresentationStatus
-	PresentationBus::Route(const PresentationMessage &message, std::span<const std::byte> payload) {
+	PresentationStatus PresentationBus::Route(
+		const PresentationMessage &message,
+		std::span<const std::byte> payload,
+		std::optional<std::span<const std::string_view>> worldReferences
+	) {
 		const Endpoint *destination = Find(message.To);
 		if (destination == nullptr) {
 			return PresentationStatus::NoEndpoint;
@@ -397,13 +482,23 @@ namespace engine::world {
 			{payload.begin(), payload.end()},
 			message.Priority
 		};
-		Pending.push_back({destination->Host, std::move(owned)});
+		QueuedMessage queued;
+		queued.Host = destination->Host;
+		queued.Message = std::move(owned);
+		// Keep oversized dependency sets conservative without extending queue bounds.
+		if (worldReferences && worldReferences->size() <= 16 &&
+			std::all_of(worldReferences->begin(), worldReferences->end(), [](std::string_view name) {
+				return !name.empty() && name.size() <= MAX_PRESENTATION_NAME;
+			})) {
+			queued.WorldReferences.emplace(worldReferences->begin(), worldReferences->end());
+		}
+		Pending.push_back(std::move(queued));
 		Size.Bytes += bytes;
 		Size.Messages++;
 		TrafficTotals.EnqueuedMessages++;
 		TrafficTotals.EnqueuedBytes += bytes;
-		core::Metrics::Count("world.presentation.enqueued.messages", 1);
-		core::Metrics::Count("world.presentation.enqueued.bytes", static_cast<double>(bytes));
+		CountMetric(Metric::EnqueuedMessages, 1);
+		CountMetric(Metric::EnqueuedBytes, static_cast<double>(bytes));
 		return PresentationStatus::Ok;
 	}
 
@@ -412,7 +507,8 @@ namespace engine::world {
 		const PresentationAddress &to,
 		uint64_t correlation,
 		std::span<const std::byte> payload,
-		PresentationPriority priority
+		PresentationPriority priority,
+		std::optional<std::span<const std::string_view>> worldReferences
 	) {
 		Endpoint *source = Find(from);
 		if (source == nullptr) {
@@ -431,7 +527,7 @@ namespace engine::world {
 			return PresentationStatus::TooLarge;
 		}
 		PresentationMessage message{source->Address, to, source->Sequence + 1, correlation, {}, priority};
-		const PresentationStatus status = Route(message, payload);
+		const PresentationStatus status = Route(message, payload, worldReferences);
 		if (status == PresentationStatus::Ok) {
 			source->Sequence++;
 		}
@@ -528,14 +624,14 @@ namespace engine::world {
 		if (discarded) {
 			TrafficTotals.DiscardedMessages += messages;
 			TrafficTotals.DiscardedBytes += bytes;
-			core::Metrics::Count("world.presentation.discarded.messages", static_cast<double>(messages));
-			core::Metrics::Count("world.presentation.discarded.bytes", static_cast<double>(bytes));
+			CountMetric(Metric::DiscardedMessages, static_cast<double>(messages));
+			CountMetric(Metric::DiscardedBytes, static_cast<double>(bytes));
 			return;
 		}
 		TrafficTotals.TakenMessages += messages;
 		TrafficTotals.TakenBytes += bytes;
-		core::Metrics::Count("world.presentation.taken.messages", static_cast<double>(messages));
-		core::Metrics::Count("world.presentation.taken.bytes", static_cast<double>(bytes));
+		CountMetric(Metric::TakenMessages, static_cast<double>(messages));
+		CountMetric(Metric::TakenBytes, static_cast<double>(bytes));
 	}
 
 }

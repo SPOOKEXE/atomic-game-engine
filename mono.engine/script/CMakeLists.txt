@@ -31,7 +31,23 @@ mono_add_library(script
 		Engine::core
 		Engine::ecs
 		Engine::effects
+		Engine::imagecodec
 		Engine::scene
+		Engine::computegraph
+
+		# The neutral procedural service owns scheduling and verified asset digests.
+		Engine::procedural
+
+		# L9, lateral. `ImageGraph:SetGraphDocument` refuses a script-authored graph
+		# with the same reader and checks signed content passes through, at the call.
+		Engine::imagegraph
+
+		# L8. WeatherCompute:Sample reads the same accepted model as native consumers.
+		Engine::weather
+
+		# L4, downward. NodeGraphService builds, runs and draws graphs with the
+		# same library every engine node graph uses.
+		Engine::angview
 
 		# L7, `shared`. **The same edge as `scene`, one dimension down.** A
 		# script's vocabulary is the class tree, and there are two of them: a
@@ -64,8 +80,43 @@ mono_add_library(script
 		# bounding box of a rotated part would be plausible and wrong, which is
 		# the failure `physics/Query.hpp` says that function exists for.
 		#
-		# The only edge from `script` to a simulation module, and it is one-way:
+		# This simulation query edge is one-way:
 		# nothing in `physics` knows a script exists.
 		Engine::physics
 		Engine::parallel
+	# Its own translation unit so the contraction flag below reaches only it.
+	NO_UNITY
+		src/MeshKernels.cpp
 )
+
+# **`MeshKernels` promises identical bytes on every platform**, and GCC fuses
+# `a * x + y` into an FMA by default (`-ffp-contract=fast`) on targets that have
+# one. A fused and an unfused sum round differently, so the kernels turn it off.
+if(MSVC)
+	set_source_files_properties(src/MeshKernels.cpp PROPERTIES COMPILE_OPTIONS "/fp:precise")
+else()
+	set_source_files_properties(src/MeshKernels.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
+
+option(MONO_FUZZ_PROCEDURAL_STATE "Build procedural snapshot readers with libFuzzer and sanitizers" OFF)
+if(MONO_FUZZ_PROCEDURAL_STATE)
+	if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+		message(FATAL_ERROR "MONO_FUZZ_PROCEDURAL_STATE requires Clang with libFuzzer")
+	endif()
+	# Direct compilation instruments the private readers and their nested payloads.
+	# Separate archive objects prevent unity batches from redefining those symbols.
+	set_target_properties(engine_script engine_procedural engine_core PROPERTIES UNITY_BUILD OFF)
+	add_executable(fuzz_procedural_state
+		fuzz/ProceduralState.cpp
+		src/ProceduralState.cpp src/ProceduralInputs.cpp src/BakedProceduralReference.cpp
+		../procedural/src/Canonical.cpp ../procedural/src/CanonicalDecode.cpp
+		../procedural/src/Artifact.cpp ../procedural/src/AuthoredInputs.cpp
+		../core/src/Bytes.cpp)
+	target_include_directories(fuzz_procedural_state PRIVATE include src)
+	target_link_libraries(fuzz_procedural_state PRIVATE Engine::script)
+	target_compile_options(fuzz_procedural_state PRIVATE
+		-fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -O1 -g)
+	target_link_options(fuzz_procedural_state PRIVATE -fsanitize=fuzzer,address,undefined)
+	set_target_properties(fuzz_procedural_state PROPERTIES
+		UNITY_BUILD OFF RUNTIME_OUTPUT_DIRECTORY "${MONO_STAGE_ROOT}/fuzz")
+endif()

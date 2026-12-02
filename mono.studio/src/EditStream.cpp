@@ -1,7 +1,10 @@
+#include "V5WelcomeRetry.hpp"
+
 #include <engine/core/Bytes.hpp>
-#include <engine/core/Clock.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/game/Game.hpp>
 #include <engine/game/Values.hpp>
 
 #include <algorithm>
@@ -57,7 +60,11 @@ namespace studio {
 
 		// The frame version. Refused when unknown, for the reason every other
 		// format here gives: a reader that guesses mis-parses hostile bytes.
-		constexpr uint16_t EDIT_VERSION = 3;
+		constexpr uint16_t EDIT_VERSION = 4;
+		constexpr uint16_t LEGACY_EDIT_VERSION = 3;
+		constexpr uint16_t HANDSHAKE_VERSION = 5;
+		// Version 4 plus incoming references on single-node rebuilds.
+		constexpr uint16_t INCOMING_EDIT_VERSION = 6;
 
 		// The most records one waypoint may carry.
 		//
@@ -98,7 +105,9 @@ namespace studio {
 		// length field is what somebody writes to make a peer allocate.
 		constexpr uint32_t MAXIMUM_LOCKS = 256;
 
-		void WriteRecords(engine::core::ByteWriter &writer, std::span<const EditRecord> records) {
+		void WriteRecords(
+			engine::core::ByteWriter &writer, std::span<const EditRecord> records, uint16_t version
+		) {
 			writer.WriteUInt32(static_cast<uint32_t>(records.size()));
 			for (const EditRecord &record : records) {
 				writer.WriteUInt8(static_cast<uint8_t>(record.Kind));
@@ -117,10 +126,28 @@ namespace studio {
 				writer.WriteUInt32(static_cast<uint32_t>(record.UiImportParents.size()));
 				for (const InstancePath &parent : record.UiImportParents)
 					WritePath(writer, parent);
+				if (version >= 4) {
+					writer.WriteUInt8(record.SingleNodeDocument ? 1 : 0);
+					writer.WriteUInt32(static_cast<uint32_t>(record.DocumentReferences.size()));
+					for (const auto &reference : record.DocumentReferences) {
+						writer.WriteString(reference.Property);
+						WritePath(writer, reference.Target);
+					}
+					WritePath(writer, record.BeforeReference);
+					WritePath(writer, record.AfterReference);
+				}
+				if (version == INCOMING_EDIT_VERSION) {
+					writer.WriteUInt32(static_cast<uint32_t>(record.IncomingReferences.size()));
+					for (const auto &reference : record.IncomingReferences) {
+						writer.WriteString(reference.Property);
+						WritePath(writer, reference.Owner);
+					}
+				}
 			}
 		}
 
-		bool ReadRecords(engine::core::ByteReader &reader, std::vector<EditRecord> &records) {
+		bool
+		ReadRecords(engine::core::ByteReader &reader, std::vector<EditRecord> &records, uint16_t version) {
 			const uint32_t count = reader.ReadUInt32();
 			if (reader.Failed() || count > MAXIMUM_RECORDS) {
 				return false;
@@ -145,6 +172,9 @@ namespace studio {
 				record.Document = reader.ReadString();
 				record.Property = reader.ReadString();
 				record.PropertyType = reader.ReadUInt8();
+				if (version < 4 && record.Kind == CommandKind::Property &&
+					record.PropertyType == static_cast<uint8_t>(engine::ecs::PropertyType::Reference))
+					return false;
 				record.Before = reader.ReadString();
 				record.After = reader.ReadString();
 				record.Description = reader.ReadString();
@@ -160,6 +190,48 @@ namespace studio {
 				record.UiImportParents.resize(parents);
 				for (InstancePath &parent : record.UiImportParents)
 					if (!ReadPath(reader, parent)) return false;
+				if (version >= 4) {
+					const uint8_t singleNode = reader.ReadUInt8();
+					const uint32_t references = reader.ReadUInt32();
+					if (reader.Failed() || singleNode > 1 || references > MAXIMUM_RECORDS) return false;
+					record.SingleNodeDocument = singleNode != 0;
+					record.DocumentReferences.reserve(references);
+					for (uint32_t referenceIndex = 0; referenceIndex < references; ++referenceIndex) {
+						EditRecord::DocumentReference reference;
+						reference.Property = reader.ReadString();
+						if (reader.Failed() || reference.Property.empty() ||
+							!ReadPath(reader, reference.Target) || reference.Target.empty())
+							return false;
+						record.DocumentReferences.push_back(std::move(reference));
+					}
+					if (!ReadPath(reader, record.BeforeReference) || !ReadPath(reader, record.AfterReference))
+						return false;
+					const bool referenceProperty =
+						record.Kind == CommandKind::Property &&
+						record.PropertyType == static_cast<uint8_t>(engine::ecs::PropertyType::Reference);
+					if ((record.SingleNodeDocument && record.Kind != CommandKind::Create &&
+						 record.Kind != CommandKind::Destroy) ||
+						(!record.SingleNodeDocument && !record.DocumentReferences.empty()) ||
+						(!referenceProperty &&
+						 (!record.BeforeReference.empty() || !record.AfterReference.empty())))
+						return false;
+				}
+				if (version == INCOMING_EDIT_VERSION) {
+					const uint32_t incoming = reader.ReadUInt32();
+					if (reader.Failed() || incoming > MAXIMUM_RECORDS) return false;
+					record.IncomingReferences.reserve(incoming);
+					for (uint32_t referenceIndex = 0; referenceIndex < incoming; ++referenceIndex) {
+						EditRecord::IncomingReference reference;
+						reference.Property = reader.ReadString();
+						if (reader.Failed() || reference.Property.empty() ||
+							!ReadPath(reader, reference.Owner) || reference.Owner.empty())
+							return false;
+						record.IncomingReferences.push_back(std::move(reference));
+					}
+					if (!record.IncomingReferences.empty() &&
+						(record.Kind != CommandKind::Create || !record.SingleNodeDocument))
+						return false;
+				}
 
 				if (reader.Failed()) {
 					return false;
@@ -253,11 +325,35 @@ namespace studio {
 
 	std::vector<std::byte> EncodeMessage(const EditMessage &message) {
 		engine::core::ByteWriter writer;
+		const bool extended =
+			message.Kind == EditFrame::Waypoint &&
+			std::any_of(message.Records.begin(), message.Records.end(), [](const EditRecord &record) {
+				return record.SingleNodeDocument || !record.DocumentReferences.empty() ||
+					   (record.Kind == CommandKind::Property &&
+						record.PropertyType == static_cast<uint8_t>(engine::ecs::PropertyType::Reference));
+			});
+		const bool incoming =
+			message.Kind == EditFrame::Waypoint &&
+			std::any_of(message.Records.begin(), message.Records.end(), [](const EditRecord &record) {
+				return !record.IncomingReferences.empty();
+			});
+		const bool v5 = message.Kind == EditFrame::V5Hello || message.Kind == EditFrame::V5Welcome;
+		const uint16_t version = v5			? HANDSHAKE_VERSION
+								 : incoming ? INCOMING_EDIT_VERSION
+								 : extended ? EDIT_VERSION
+											: LEGACY_EDIT_VERSION;
 		writer.WriteUInt32(EDIT_MAGIC);
-		writer.WriteUInt16(EDIT_VERSION);
+		writer.WriteUInt16(version);
 		writer.WriteUInt8(static_cast<uint8_t>(message.Kind));
 
 		switch (message.Kind) {
+		case EditFrame::V5Hello:
+			writer.WriteRaw(message.GuestSession.Value.data(), message.GuestSession.Value.size());
+			break;
+		case EditFrame::V5Welcome:
+			writer.WriteRaw(message.GuestSession.Value.data(), message.GuestSession.Value.size());
+			writer.WriteRaw(message.HostSession.Value.data(), message.HostSession.Value.size());
+			break;
 		case EditFrame::Request:
 		case EditFrame::Release:
 		case EditFrame::Granted:
@@ -291,7 +387,7 @@ namespace studio {
 			break;
 
 		case EditFrame::Waypoint:
-			WriteRecords(writer, message.Records);
+			WriteRecords(writer, message.Records, version);
 			break;
 		}
 
@@ -307,19 +403,42 @@ namespace studio {
 
 	std::optional<EditMessage> DecodeMessage(std::span<const std::byte> bytes) {
 		engine::core::ByteReader reader(bytes);
-		if (reader.ReadUInt32() != EDIT_MAGIC || reader.ReadUInt16() != EDIT_VERSION) {
+		if (reader.ReadUInt32() != EDIT_MAGIC) {
 			return std::nullopt;
 		}
+		const uint16_t version = reader.ReadUInt16();
+		if (version != EDIT_VERSION && version != LEGACY_EDIT_VERSION && version != HANDSHAKE_VERSION &&
+			version != INCOMING_EDIT_VERSION)
+			return std::nullopt;
 
 		const uint8_t kind = reader.ReadUInt8();
-		if (reader.Failed() || kind > static_cast<uint8_t>(EditFrame::PresenceGone)) {
+		if (reader.Failed() || kind > static_cast<uint8_t>(EditFrame::V5Welcome)) {
 			return std::nullopt;
 		}
+		const bool v5 = kind == static_cast<uint8_t>(EditFrame::V5Hello) ||
+						kind == static_cast<uint8_t>(EditFrame::V5Welcome);
+		if ((version == HANDSHAKE_VERSION) != v5) return std::nullopt;
+		if (version == INCOMING_EDIT_VERSION && kind != static_cast<uint8_t>(EditFrame::Waypoint))
+			return std::nullopt;
 
 		EditMessage message;
 		message.Kind = static_cast<EditFrame>(kind);
 
 		switch (message.Kind) {
+		case EditFrame::V5Hello:
+		case EditFrame::V5Welcome: {
+			const auto guest = reader.ReadRawView(network::SessionId::BYTES);
+			if (reader.Failed()) return std::nullopt;
+			std::copy(guest.begin(), guest.end(), message.GuestSession.Value.begin());
+			if (!message.GuestSession.IsValid()) return std::nullopt;
+			if (message.Kind == EditFrame::V5Welcome) {
+				const auto host = reader.ReadRawView(network::SessionId::BYTES);
+				if (reader.Failed()) return std::nullopt;
+				std::copy(host.begin(), host.end(), message.HostSession.Value.begin());
+				if (!message.HostSession.IsValid()) return std::nullopt;
+			}
+			break;
+		}
 		case EditFrame::Request:
 		case EditFrame::Release:
 		case EditFrame::Granted:
@@ -379,7 +498,7 @@ namespace studio {
 			break;
 
 		case EditFrame::Waypoint:
-			if (!ReadRecords(reader, message.Records)) {
+			if (!ReadRecords(reader, message.Records, version)) {
 				return std::nullopt;
 			}
 			break;
@@ -405,8 +524,18 @@ namespace studio {
 	DescribeEdits(CommandLog &log, engine::world::Universe &universe, std::span<const Command> commands) {
 		std::vector<EditRecord> records;
 		records.reserve(commands.size());
+		const bool rawWaypoint = std::any_of(commands.begin(), commands.end(), [](const Command &command) {
+			return command.SingleNodeDocument;
+		});
 
 		for (const Command &command : commands) {
+			// Procedural authority and rendering profile history are edits local
+			// to this editor. Neither has an instance path or is part of the peer
+			// protocol.
+			if (command.Kind == CommandKind::ProceduralAuthority ||
+				command.Kind == CommandKind::RenderingProfile) {
+				continue;
+			}
 			if (!command.World.IsValid()) {
 				continue;
 			}
@@ -421,6 +550,7 @@ namespace studio {
 			record.After = engine::game::FormatValue(command.After);
 			record.Description = command.Description;
 			record.UiDocument = command.Import.Encoded;
+			record.SingleNodeDocument = command.SingleNodeDocument;
 
 			// The paths are read out of the store while the instances still
 			// exist, which is why this runs from `Watcher::Committed` and not
@@ -445,12 +575,42 @@ namespace studio {
 					return;
 				}
 
-				// A destroy is recorded *before* the destroy, so its subject is
-				// still alive here - and a create's is alive because it was
-				// just made.
-				record.Subject = PathOf(store, subject);
+				// Prepared destruction retains its subject's path before mutation.
+				record.Subject =
+					command.PublicationSubject.empty() ? PathOf(store, subject) : command.PublicationSubject;
 				record.OldParent = PathOf(store, oldParent);
 				record.NewParent = PathOf(store, newParent);
+				if (command.Kind == CommandKind::Property &&
+					command.After.Type == engine::ecs::PropertyType::Reference) {
+					record.BeforeReference = PathOf(store, log.Resolve(command.BeforeReference));
+					record.AfterReference = PathOf(store, log.Resolve(command.AfterReference));
+					if ((command.BeforeReference && record.BeforeReference.empty()) ||
+						(command.AfterReference && record.AfterReference.empty()))
+						usable = false;
+				}
+				for (const auto &reference : command.DocumentReferences) {
+					const InstancePath target = reference.TargetPath.empty()
+													? PathOf(store, log.Resolve(reference.Target))
+													: reference.TargetPath;
+					if (target.empty()) {
+						usable = false;
+						return;
+					}
+					record.DocumentReferences.push_back({std::string(reference.Property.Text()), target});
+				}
+				// Only a rebuild restores references into itself; a destroy clears them.
+				if (command.Kind == CommandKind::Create && command.SingleNodeDocument) {
+					for (const auto &reference : command.IncomingReferences) {
+						const Entity owner = log.Resolve(reference.Owner);
+						const InstancePath path =
+							store.Alive(owner) ? PathOf(store, owner) : InstancePath(reference.OwnerPath);
+						if (path.empty()) {
+							usable = false;
+							return;
+						}
+						record.IncomingReferences.push_back({std::string(reference.Property.Text()), path});
+					}
+				}
 
 				// A create rebuilds from its document under `OldParent`, so the
 				// subject's own path is not needed at the far end; everything
@@ -460,8 +620,54 @@ namespace studio {
 				}
 			});
 
+			const bool carriesReferences = (command.Kind == CommandKind::Property &&
+											command.After.Type == engine::ecs::PropertyType::Reference) ||
+										   !command.DocumentReferences.empty() ||
+										   !record.IncomingReferences.empty();
 			if (!usable) {
+				if (carriesReferences || rawWaypoint) {
+					ENGINE_WARN(
+						"team create: reference edit '{}' has an unavailable path", command.Description
+					);
+					return {};
+				}
 				continue;
+			}
+			if (carriesReferences || rawWaypoint) {
+				bool unique = true;
+				universe.Enter(command.World, [&](Store &store) {
+					if (command.Kind != CommandKind::Create) {
+						const bool subjectUnique =
+							command.PublicationSubject.empty()
+								? ResolveUniquePath(store, record.Subject) == log.Resolve(command.Subject)
+								: command.PublicationSubjectUnique;
+						if (!subjectUnique) unique = false;
+					}
+					if (command.BeforeReference && ResolveUniquePath(store, record.BeforeReference) !=
+													   log.Resolve(command.BeforeReference))
+						unique = false;
+					if (command.AfterReference && ResolveUniquePath(store, record.AfterReference) !=
+													  log.Resolve(command.AfterReference))
+						unique = false;
+					for (size_t index = 0; index < command.DocumentReferences.size(); ++index) {
+						const auto &reference = command.DocumentReferences[index];
+						const bool targetUnique =
+							reference.TargetPath.empty()
+								? ResolveUniquePath(store, record.DocumentReferences[index].Target) ==
+									  log.Resolve(reference.Target)
+								: reference.TargetPathUnique;
+						if (!targetUnique) unique = false;
+					}
+					for (const auto &reference : record.IncomingReferences)
+						if (ResolveUniquePath(store, reference.Owner) == NULL_ENTITY) unique = false;
+				});
+				if (!unique) {
+					ENGINE_WARN(
+						"team create: reference edit '{}' has an ambiguous or unavailable path",
+						command.Description
+					);
+					return {};
+				}
 			}
 			records.push_back(std::move(record));
 		}
@@ -469,19 +675,52 @@ namespace studio {
 		return records;
 	}
 
-	size_t
-	ApplyEdits(CommandLog &log, engine::world::Universe &universe, std::span<const EditRecord> records) {
-		std::vector<Command> commands;
-		commands.reserve(records.size());
+	static size_t ApplyEditsChecked(
+		CommandLog &log,
+		engine::world::Universe &universe,
+		std::span<const EditRecord> records,
+		bool &rejected
+	) {
+		rejected = false;
+		// A strict waypoint that fails part way is reversed, so it lands whole or
+		// not at all.
+		std::vector<Command> applied;
+		applied.reserve(records.size());
+		const auto reject = [&]() -> size_t {
+			log.RevertForeign(applied);
+			rejected = true;
+			return 0;
+		};
+		const bool rawWaypoint = std::any_of(records.begin(), records.end(), [](const EditRecord &record) {
+			return record.SingleNodeDocument;
+		});
 
-		for (const EditRecord &record : records) {
+		enum class Prepared : uint8_t { Ready, Skip, Unresolved, Reject };
+		const auto strictRecord = [&](const EditRecord &record) {
+			return rawWaypoint ||
+				   (record.Kind == CommandKind::Property &&
+					record.PropertyType == static_cast<uint8_t>(engine::ecs::PropertyType::Reference)) ||
+				   !record.DocumentReferences.empty() || !record.IncomingReferences.empty();
+		};
+		// Builds the local command for one record, resolving its paths now.
+		const auto prepare = [&](const EditRecord &record, Command &command) -> Prepared {
+			if (rawWaypoint && record.Kind == CommandKind::Create) {
+				std::string error;
+				if (!engine::game::ValidateInstanceDocument(record.Document, error)) {
+					ENGINE_WARN(
+						"team create: invalid instance document in '{}': {}", record.Description, error
+					);
+					return Prepared::Reject;
+				}
+			}
 			const WorldId world = WorldNamed(universe, record.World);
 			if (!world.IsValid()) {
+				if (rawWaypoint) return Prepared::Reject;
 				// A scene this editor does not have. Dropped rather than
 				// created: a stream that conjured a world would have two
 				// editors disagreeing about what the project contains, and the
 				// place to fix that is the join rather than each edit.
-				continue;
+				return Prepared::Skip;
 			}
 
 			engine::gui::UiDocument imported;
@@ -489,24 +728,32 @@ namespace studio {
 				engine::core::ByteReader reader(record.UiDocument);
 				engine::gui::DocumentReport report;
 				if (!engine::gui::DecodeDocument(reader, imported, report) || imported.Roots.empty() ||
-					record.UiImportParents.empty() || record.UiImportParents.size() != imported.Roots.size())
-					continue;
+					record.UiImportParents.empty() ||
+					record.UiImportParents.size() != imported.Roots.size()) {
+					if (rawWaypoint) return Prepared::Reject;
+					return Prepared::Skip;
+				}
 			}
 
-			Command command;
+			command = Command{};
 			command.Kind = record.Kind;
 			command.World = world;
 			command.Document = record.Document;
+			command.SingleNodeDocument = record.SingleNodeDocument;
 			command.Property = engine::core::Name(record.Property);
 			command.Description = record.Description;
 
 			if (record.Kind == CommandKind::Property) {
 				const auto type = static_cast<engine::ecs::PropertyType>(record.PropertyType);
 				std::string reason;
-				if (!engine::game::ParseValue(type, record.Before, command.Before, reason) ||
-					!engine::game::ParseValue(type, record.After, command.After, reason)) {
+				if (type == engine::ecs::PropertyType::Reference) {
+					command.Before.Type = type;
+					command.After.Type = type;
+				} else if (!engine::game::ParseValue(type, record.Before, command.Before, reason) ||
+						   !engine::game::ParseValue(type, record.After, command.After, reason)) {
 					ENGINE_WARN("team create: could not read '{}': {}", record.Description, reason);
-					continue;
+					if (rawWaypoint) return Prepared::Reject;
+					return Prepared::Skip;
 				}
 			}
 
@@ -521,7 +768,12 @@ namespace studio {
 						out = EditId{};
 						return !required;
 					}
-					const Entity found = ResolvePath(store, path);
+					const bool referenceRecord =
+						(record.Kind == CommandKind::Property &&
+						 record.PropertyType == static_cast<uint8_t>(engine::ecs::PropertyType::Reference)) ||
+						!record.DocumentReferences.empty();
+					const Entity found = (referenceRecord || rawWaypoint) ? ResolveUniquePath(store, path)
+																		  : ResolvePath(store, path);
 					if (found == NULL_ENTITY) {
 						return !required;
 					}
@@ -563,17 +815,95 @@ namespace studio {
 				// parent that does not resolve is a subtree rebuilt as a root
 				// rather than a refusal - `CommandLog::Apply` already makes
 				// that choice and this must not make a different one.
-				track(record.OldParent, command.OldParent, false);
-				track(record.NewParent, command.NewParent, false);
+				const bool referenceRecord =
+					(record.Kind == CommandKind::Property &&
+					 record.PropertyType == static_cast<uint8_t>(engine::ecs::PropertyType::Reference)) ||
+					!record.DocumentReferences.empty();
+				if (!track(
+						record.OldParent,
+						command.OldParent,
+						(referenceRecord || rawWaypoint) && !record.OldParent.empty()
+					) ||
+					!track(
+						record.NewParent,
+						command.NewParent,
+						(referenceRecord || rawWaypoint) && !record.NewParent.empty()
+					)) {
+					usable = false;
+					return;
+				}
+				if (record.Kind == CommandKind::Property &&
+					command.After.Type == engine::ecs::PropertyType::Reference &&
+					(!track(record.BeforeReference, command.BeforeReference, false) ||
+					 !track(record.AfterReference, command.AfterReference, false) ||
+					 (!record.BeforeReference.empty() && !command.BeforeReference) ||
+					 (!record.AfterReference.empty() && !command.AfterReference))) {
+					usable = false;
+					return;
+				}
+				for (const auto &reference : record.DocumentReferences) {
+					EditId target;
+					if (!track(reference.Target, target, true)) {
+						usable = false;
+						return;
+					}
+					command.DocumentReferences.push_back(
+						{engine::core::Name(reference.Property), target, {}}
+					);
+				}
+				for (const auto &reference : record.IncomingReferences) {
+					EditId owner;
+					if (!track(reference.Owner, owner, true)) {
+						usable = false;
+						return;
+					}
+					command.IncomingReferences.push_back({owner, engine::core::Name(reference.Property), {}});
+				}
 			});
 
-			if (!usable) {
+			return usable ? Prepared::Ready : Prepared::Unresolved;
+		};
+
+		// Every path names the world before this waypoint. A path that names
+		// nothing there may name what an earlier record creates, so it is tried
+		// again once that record has landed.
+		std::vector<Command> commands(records.size());
+		std::vector<Prepared> states(records.size());
+		for (size_t index = 0; index < records.size(); ++index) {
+			states[index] = prepare(records[index], commands[index]);
+			if (states[index] == Prepared::Reject) return reject();
+		}
+		for (size_t index = 0; index < records.size(); ++index) {
+			const EditRecord &record = records[index];
+			if (states[index] == Prepared::Unresolved) states[index] = prepare(record, commands[index]);
+			if (states[index] == Prepared::Reject) return reject();
+			if (states[index] == Prepared::Skip) continue;
+			const bool strict = strictRecord(record);
+			if (states[index] == Prepared::Unresolved) {
+				if (strict) {
+					ENGINE_WARN(
+						"team create: reference edit '{}' has an ambiguous or unavailable path",
+						record.Description
+					);
+					return reject();
+				}
 				continue;
 			}
-			commands.push_back(std::move(command));
+			if (log.ApplyForeignCommand(commands[index])) {
+				applied.push_back(std::move(commands[index]));
+			} else if (strict) {
+				ENGINE_WARN("team create: reference edit '{}' could not be applied", record.Description);
+				return reject();
+			}
 		}
 
-		return log.ApplyForeign(commands);
+		return applied.size();
+	}
+
+	size_t
+	ApplyEdits(CommandLog &log, engine::world::Universe &universe, std::span<const EditRecord> records) {
+		bool rejected = false;
+		return ApplyEditsChecked(log, universe, records, rejected);
 	}
 
 	// -------------------------------------------------------------------------
@@ -585,7 +915,8 @@ namespace studio {
 		CommandLog &log,
 		engine::world::Universe &universe,
 		uint16_t editorLimit,
-		const network::SessionKey *accessKey
+		const network::SessionKey *accessKey,
+		bool enableV5Handshake
 	) {
 		// **QUIC by default, which is `ListenerSettings`'s own default and not a
 		// choice made here.** The studio has one host path and one join path and
@@ -600,6 +931,11 @@ namespace studio {
 		serving.Quic.BytesPerTick = serving.Session.Link.BytesPerTick;
 
 		std::unique_ptr<EditStream> stream(new EditStream(log, universe));
+		stream->V5Enabled = enableV5Handshake;
+		if (enableV5Handshake) {
+			stream->V5LocalSession = network::SessionId::Draw();
+			if (!stream->V5LocalSession.IsValid()) return nullptr;
+		}
 		stream->EditorLimit = editorLimit;
 		if (accessKey != nullptr) {
 			stream->ServerIdentity = DeriveIdentity(*accessKey, SERVER_IDENTITY_DOMAIN);
@@ -652,9 +988,15 @@ namespace studio {
 		double nowSeconds,
 		CommandLog &log,
 		engine::world::Universe &universe,
-		const network::SessionKey *accessKey
+		const network::SessionKey *accessKey,
+		bool enableV5Handshake
 	) {
 		std::unique_ptr<EditStream> stream(new EditStream(log, universe));
+		stream->V5Enabled = enableV5Handshake;
+		if (enableV5Handshake) {
+			stream->V5LocalSession = network::SessionId::Draw();
+			if (!stream->V5LocalSession.IsValid()) return nullptr;
+		}
 		stream->Unused = std::make_unique<Store>("teamcreate.unused");
 		// No transport choice here either: the connector opens with QUIC and
 		// falls back if the host refuses. An editor joining another editor has
@@ -716,6 +1058,9 @@ namespace studio {
 		held.Subject = CommonRoot(records);
 		held.Payload = EncodeEdits(records);
 		held.Records = records;
+		for (const Command &command : commands)
+			if (command.Kind == CommandKind::Create)
+				held.Created.emplace_back(command.World, command.Subject);
 		held.AskedAtSeconds = nowSeconds;
 
 		if (Server != nullptr) {
@@ -854,19 +1199,46 @@ namespace studio {
 	}
 
 	void EditStream::Forget(engine::replication::ClientId client) {
+		std::erase_if(V5Members, [client](const auto &member) { return member.first == client; });
+		std::erase_if(V5PendingWelcomes, [client](const auto &member) { return member.Client == client; });
 		const auto member = std::find_if(Members.begin(), Members.end(), [client](const auto &held) {
 			return held.second == client;
 		});
 		if (member != Members.end()) {
+			const EditorId editor = member->first;
 			EditMessage gone;
 			gone.Kind = EditFrame::PresenceGone;
-			gone.Holder = member->first;
-			Broadcast(EncodeMessage(gone), engine::core::Clock::Seconds(), client);
-			std::erase_if(Presences, [editor = member->first](const RemotePresence &presence) {
+			gone.Holder = editor;
+			Broadcast(EncodeMessage(gone), PollingAt, client);
+			std::erase_if(Presences, [editor](const RemotePresence &presence) {
 				return presence.Editor == editor;
 			});
 			Members.erase(member);
+			for (const Waiting &woken : Holds.ReleaseAll(editor, PollingAt)) {
+				Grant(woken.Holder, woken.Subject, PollingAt);
+			}
+			PublishLocks(PollingAt);
 		}
+	}
+
+	void EditStream::FlushV5Welcomes(double nowSeconds) {
+		if (Server == nullptr) return;
+		detail::RetryV5Welcomes(V5PendingWelcomes, nowSeconds, RETRY_SECONDS, [&](const auto &pending) {
+			const auto client = pending.Client;
+			const auto guest = pending.Guest;
+			const auto found = std::find_if(V5Members.begin(), V5Members.end(), [client](const auto &member) {
+				return member.first == client;
+			});
+			const bool fresh = found == V5Members.end();
+			if (fresh) V5Members.reserve(V5Members.size() + 1);
+			EditMessage welcome;
+			welcome.Kind = EditFrame::V5Welcome;
+			welcome.GuestSession = guest;
+			welcome.HostSession = V5LocalSession;
+			if (!Server->SendTo(client, EncodeMessage(welcome), nowSeconds)) return false;
+			if (fresh) V5Members.emplace_back(client, guest);
+			return true;
+		});
 	}
 
 	size_t EditStream::Broadcast(
@@ -930,6 +1302,36 @@ namespace studio {
 		}
 
 		switch (message->Kind) {
+		case EditFrame::V5Hello: {
+			if (Server == nullptr || !V5Enabled) return;
+			const auto found = std::find_if(V5Members.begin(), V5Members.end(), [from](const auto &member) {
+				return member.first == from;
+			});
+			const auto pending =
+				std::find_if(V5PendingWelcomes.begin(), V5PendingWelcomes.end(), [from](const auto &member) {
+					return member.Client == from;
+				});
+			if ((found != V5Members.end() && found->second != message->GuestSession) ||
+				(pending != V5PendingWelcomes.end() && pending->Guest != message->GuestSession)) {
+				Tally.Malformed++;
+				return;
+			}
+			if (pending == V5PendingWelcomes.end())
+				V5PendingWelcomes.emplace_back(from, message->GuestSession);
+			return;
+		}
+
+		case EditFrame::V5Welcome:
+			if (Client == nullptr || !V5Enabled || Me == HOST_EDITOR ||
+				message->GuestSession != V5LocalSession ||
+				(V5HostSession.IsValid() && V5HostSession != message->HostSession)) {
+				Tally.Malformed++;
+				return;
+			}
+			V5HostSession = message->HostSession;
+			V5Exhausted = false;
+			return;
+
 		case EditFrame::Locks:
 			// A guest taking the host's picture of whose turn it is. Never
 			// consulted to decide anything - a decision two processes could
@@ -1049,16 +1451,40 @@ namespace studio {
 		}
 
 		Tally.Received++;
-		Tally.Applied += ApplyEdits(*Log, *Worlds, message->Records);
+		bool rejected = false;
+		Tally.Applied += ApplyEditsChecked(*Log, *Worlds, message->Records, rejected);
+		if (rejected)
+			ENGINE_WARN("team create: waypoint rejected before replay; peer resynchronization is required");
 
 		// **And then everything of this editor's that has not gone yet, on
 		// top.** The waypoint just applied was ordered by the host *before*
 		// them; without the replay this machine would sit on a value the host
 		// has already superseded while everybody else moved on.
+		//
+		// A create or an import already put its instances here when it was
+		// made, so applying it again would build a second copy for every
+		// foreign waypoint that lands while it waits. A created instance is
+		// moved to the back of its siblings instead, which is where the host
+		// puts it, so a path naming the first of two same-named siblings means
+		// the same instance everywhere. Everything else is applied again.
 		for (const Held &waiting : Pending) {
-			if (Overlaps(waiting.Subject, CommonRoot(message->Records))) {
-				ApplyEdits(*Log, *Worlds, waiting.Records);
+			if (rejected || !Overlaps(waiting.Subject, CommonRoot(message->Records))) continue;
+			for (const auto &[world, id] : waiting.Created) {
+				const Entity created = Log->Resolve(id);
+				if (created == NULL_ENTITY) continue;
+				Worlds->Enter(world, [&](Store &store) {
+					if (!store.Alive(created)) return;
+					const Entity parent = store.ParentOf(created);
+					if (parent == NULL_ENTITY) return;
+					store.SetParent(created, NULL_ENTITY);
+					store.SetParent(created, parent);
+				});
 			}
+			std::vector<EditRecord> restated;
+			for (const EditRecord &record : waiting.Records)
+				if (record.Kind != CommandKind::Create && record.Kind != CommandKind::UiDocumentImport)
+					restated.push_back(record);
+			if (!restated.empty()) ApplyEdits(*Log, *Worlds, restated);
 		}
 
 		if (Server != nullptr) {
@@ -1067,11 +1493,12 @@ namespace studio {
 			// makes a path resolve to the same instance in every editor;
 			// sending it back to its author would have them apply their own
 			// change twice.
-			Broadcast(payload, nowSeconds, from);
-			Tally.Relayed++;
+			if (!rejected) {
+				Broadcast(payload, nowSeconds, from);
+				Tally.Relayed++;
+			}
 
-			// The turn is over the moment the edit has landed and gone out.
-			// Whoever was next gets it now, and their edit lands on top.
+			// Release the turn even on rejection so the next editor can proceed.
 			const InstancePath root = CommonRoot(message->Records);
 			for (const Waiting &woken : Holds.Release(root, sender, nowSeconds)) {
 				Grant(woken.Holder, woken.Subject, nowSeconds);
@@ -1122,6 +1549,7 @@ namespace studio {
 			// fills, and a link that is working perfectly gives up.
 			Server->Flush(nowSeconds);
 			Server->Advance(nowSeconds);
+			FlushV5Welcomes(nowSeconds);
 			return;
 		}
 		if (Client != nullptr) {
@@ -1134,6 +1562,18 @@ namespace studio {
 				hello.Kind = EditFrame::Hello;
 				Greeted = Client->SendUser(EncodeMessage(hello), nowSeconds);
 			}
+			if (V5Enabled && Connected() && !V5HostSession.IsValid() && !V5Exhausted &&
+				(V5LastHelloAt < 0.0 || nowSeconds - V5LastHelloAt >= RETRY_SECONDS)) {
+				if (V5HelloAttempts >= 3) {
+					V5Exhausted = true;
+				} else {
+					EditMessage hello;
+					hello.Kind = EditFrame::V5Hello;
+					hello.GuestSession = V5LocalSession;
+					if (Client->SendUser(EncodeMessage(hello), nowSeconds)) ++V5HelloAttempts;
+				}
+				V5LastHelloAt = nowSeconds;
+			}
 
 			Client->Advance(nowSeconds);
 
@@ -1145,6 +1585,10 @@ namespace studio {
 				// and selection boxes while a reconnect starts with a fresh welcome.
 				Me = HOST_EDITOR;
 				Greeted = false;
+				V5HostSession = {};
+				V5LastHelloAt = -1.0;
+				V5HelloAttempts = 0;
+				V5Exhausted = false;
 				Presences.clear();
 				Holds.Adopt({});
 			}

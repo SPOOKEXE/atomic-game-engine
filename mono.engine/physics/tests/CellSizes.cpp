@@ -1,5 +1,6 @@
 #include "../../spatial/tests/fixtures/GridDiagnostics.hpp"
 #include "PipelineInternals.hpp"
+#include "fixtures/CellSizeJobs.hpp"
 #include "fixtures/CellSizeParity.hpp"
 #include "fixtures/SteppingScene.hpp"
 
@@ -13,56 +14,82 @@
 #include <cmath>
 #include <vector>
 
+using engine::physics::testing::JobPoolFixture;
+
+namespace {
+
+	struct SerialComputeFixture {
+		const bool Previous = engine::parallel::ForceSerialCompute();
+
+		explicit SerialComputeFixture(bool serial) {
+			engine::parallel::SetForceSerialCompute(serial);
+		}
+		~SerialComputeFixture() {
+			engine::parallel::SetForceSerialCompute(Previous);
+		}
+
+		SerialComputeFixture(const SerialComputeFixture &) = delete;
+		SerialComputeFixture &operator=(const SerialComputeFixture &) = delete;
+	};
+}
+
 TEST_SUITE_ID("engine.physics.cell-sizes")
 TEST_DEPENDS("engine.physics.broadphase")
 TEST_DEPENDS("engine.physics.narrowphase")
 TEST_DEPENDS("engine.physics.solver")
+TEST_DEPENDS("engine.parallel.jobs")
 
-TEST_CASE("cell size preserves ordered contacts and body state in stress scenes", "[physics][cell-sizes]") {
+TEST_CASE(
+	"cell size preserves ordered contacts and body state in stress scenes", "[slow][physics][cell-sizes]"
+) {
+	JobPoolFixture jobPool;
 	using namespace engine::physics::testing;
-	for (const Layout layout : {Layout::Pile, Layout::Stacks, Layout::Scattered}) {
+	constexpr std::array cellSizes{4.0f, 2.0f, 1.0f};
+	for (const Layout layout : {Layout::Pile, Layout::Stacks, Layout::Scattered, Layout::MixedScale}) {
 		CAPTURE(static_cast<int>(layout));
-		std::array worlds{
-			BuildScene(layout, 4000, 4.0f), BuildScene(layout, 4000, 2.0f), BuildScene(layout, 4000, 1.0f)
+		// The pile overlaps nearly every body, so its cost grows much faster than
+		// its count: 4000 bodies took 151 s of this case on `dev`, 1000 take 12 s
+		// and still make 3663 dense contacts. The other layouts keep 4000, which
+		// is what reaches the grid's multi-shard candidate path (2048 proxies per
+		// shard). The 4000-body pile stays measured in `benchmarks/CellSizes.cpp`.
+		const size_t bodies = layout == Layout::Pile ? 1000 : 4000;
+		std::array floors{
+			BuildScene(layout, 0, cellSizes[0]),
+			BuildScene(layout, 0, cellSizes[1]),
+			BuildScene(layout, 0, cellSizes[2])
 		};
-		// Include the dense initial pile and its ten-step warm start, then the eight runner warmups and five
-		// measured ticks.
+		std::array worlds{
+			BuildScene(layout, bodies, cellSizes[0]),
+			BuildScene(layout, bodies, cellSizes[1]),
+			BuildScene(layout, bodies, cellSizes[2])
+		};
+		// Cover initial overlap resolution, warm-started contacts and settled contact ticks.
 		for (size_t tick = 0; tick < 23; tick++) {
-			CAPTURE(tick);
-			for (auto &world : worlds)
-				Tick(*world);
+			// Change visit order within the same stress run to expose shared scratch leaking between worlds.
+			const bool reverse = tick % 2 != 0;
+			CAPTURE(tick, reverse);
+			const size_t worldCount = worlds.size() * 2;
+			for (size_t visit = 0; visit < worldCount; visit++) {
+				const size_t index = reverse ? worldCount - 1 - visit : visit;
+				const size_t variant = index / 2;
+				// The 4m reference stays serial; finer grids exercise real workers.
+				const SerialComputeFixture compute(variant == 0);
+				Tick(index % 2 == 0 ? *floors[variant] : *worlds[variant]);
+			}
+			const CellSizeSnapshot expectedFloor = Capture(*floors[0]);
 			const CellSizeSnapshot expected = Capture(*worlds[0]);
 			for (size_t variant = 1; variant < worlds.size(); variant++) {
-				CAPTURE(variant);
+				CAPTURE(cellSizes[variant]);
+				const CellSizeSnapshot actualFloor = Capture(*floors[variant]);
+				REQUIRE(actualFloor.Pairs == expectedFloor.Pairs);
+				REQUIRE(actualFloor.Manifolds == expectedFloor.Manifolds);
+				REQUIRE(actualFloor.Events == expectedFloor.Events);
+				REQUIRE(actualFloor.Bodies == expectedFloor.Bodies);
 				const CellSizeSnapshot actual = Capture(*worlds[variant]);
 				REQUIRE(actual.Pairs == expected.Pairs);
 				REQUIRE(actual.Manifolds == expected.Manifolds);
 				REQUIRE(actual.Events == expected.Events);
 				REQUIRE(actual.Bodies == expected.Bodies);
-			}
-		}
-	}
-}
-
-TEST_CASE("representative cell-size scenes preserve exact output in both orders", "[physics][cell-sizes]") {
-	using namespace engine;
-	using namespace engine::physics::testing;
-	for (const Layout layout : {Layout::Pile, Layout::Stacks, Layout::Scattered, Layout::MixedScale}) {
-		for (const bool reverse : {false, true}) {
-			CAPTURE(static_cast<int>(layout), reverse);
-			auto floor4 = BuildScene(layout, 0, 4.0f);
-			auto scene4 = BuildScene(layout, 4000, 4.0f);
-			auto floor2 = BuildScene(layout, 0, 2.0f);
-			auto scene2 = BuildScene(layout, 4000, 2.0f);
-			std::array<ecs::Store *, 4> worlds{floor4.get(), scene4.get(), floor2.get(), scene2.get()};
-			const std::array<size_t, 4> order =
-				reverse ? std::array<size_t, 4>{2, 3, 0, 1} : std::array<size_t, 4>{0, 1, 2, 3};
-			for (size_t tick = 0; tick < 23; tick++) {
-				CAPTURE(tick);
-				for (const size_t index : order)
-					Tick(*worlds[index]);
-				REQUIRE(SameSnapshot(Capture(*floor4), Capture(*floor2)));
-				REQUIRE(SameSnapshot(Capture(*scene4), Capture(*scene2)));
 			}
 		}
 	}

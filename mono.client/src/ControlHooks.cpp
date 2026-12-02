@@ -5,10 +5,13 @@
 #include "DataCaptureDriver.hpp"
 #include "DataFactoryPausedPresentation.hpp"
 #include "DisplayedSceneView.hpp"
+#include "GuiActions.hpp"
 #include "NamedCaptureView.hpp"
+#include "WorldSystems.hpp"
 
 #include <engine/assets/ContentHash.hpp>
 #include <engine/audio/Wav.hpp>
+#include <engine/control/DataScriptPackage.hpp>
 #include <engine/control/Surface.hpp>
 #include <engine/control/features/DataCapture.hpp>
 #include <engine/control/features/DataScene.hpp>
@@ -41,23 +44,25 @@
 #include <engine/parallel/ProcessChannel.hpp>
 #include <engine/parallel/Settings.hpp>
 #include <engine/physics/Clock.hpp>
-#include <engine/render/DebugText.hpp>
-#include <engine/render/MeshTable.hpp>
-#include <engine/render/PipelineAdmission.hpp>
 #include <engine/render/Renderer.hpp>
-#include <engine/render/ScriptDataCaptureBridge.hpp>
-#include <engine/render/TextureTable.hpp>
-#include <engine/render/WorldView.hpp>
-#include <engine/scene/ActiveCamera.hpp>
-#include <engine/scene/Characters.hpp>
-#include <engine/scene/Controls.hpp>
-#include <engine/scene/Input.hpp>
-#include <engine/scene/Materials.hpp>
+#include <engine/render/capture/ScriptDataCaptureBridge.hpp>
+#include <engine/render/interface/DebugText.hpp>
+#include <engine/render/pipeline/PipelineAdmission.hpp>
+#include <engine/render/presentation/WorldView.hpp>
+#include <engine/render/resources/MeshTable.hpp>
+#include <engine/render/resources/TextureTable.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/Shaders.hpp>
-#include <engine/scene/Sunlight.hpp>
-#include <engine/scene/SurfaceCameras.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Input.hpp>
+#include <engine/scene/content/Materials.hpp>
+#include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/environment/Sunlight.hpp>
 #include <engine/script/DataSceneService.hpp>
+#include <engine/script/DataScriptPackageTransaction.hpp>
+#include <engine/script/Runtime.hpp>
 #include <engine/script/TeleportRequest.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/world/HostLink.hpp>
@@ -72,11 +77,7 @@
 #include <bit>
 #include <chrono>
 #include <client/Client.hpp>
-#include <client/DataScriptPackage.hpp>
-#include <client/DataScriptPackageTransaction.hpp>
-#include <client/GuiActions.hpp>
 #include <client/Replicated.hpp>
-#include <client/WorldSystems.hpp>
 #include <cmath>
 #include <cstddef>
 #include <fstream>
@@ -426,11 +427,11 @@ namespace client {
 				 .Dependencies = {"client.data-factory-lifecycle"},
 				 .Limits = {}},
 				[dataFactoryContext](engine::control::HookRegistration &) {
-					AddDataScriptPackageTool(
+					engine::control::AddDataScriptPackageTool(
 						dataFactoryContext.Surface,
 						[dataFactoryContext](const engine::script::DataScriptRequest &request) {
 							Client &host = dataFactoryContext.Host;
-							return ExecuteDataScriptPackageTransaction(
+							return engine::script::ExecuteDataScriptPackageTransaction(
 								{
 									.Universe = dataFactoryContext.Universe,
 									.Session = dataFactoryContext.Session,

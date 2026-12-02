@@ -73,11 +73,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace studio {
@@ -130,6 +132,16 @@ namespace studio {
 
 		// One serializable component changed as an atomic authored value.
 		UiComponent,
+
+		// The world's procedural authoring resource changed as one edit.
+		ProceduralAuthority,
+
+		// A world name and its authored portal destinations change together.
+		RenameWorld,
+
+		// One of the universe's rendering profiles changed, as a whole document.
+		// Local to this editor and not part of the peer protocol.
+		RenderingProfile,
 	};
 
 	// What to do with a recording that has finished.
@@ -187,6 +199,8 @@ namespace studio {
 
 		// Which scene it happened in.
 		engine::world::WorldId World;
+		// Store incarnation whose world was replaced before this edit could be replayed.
+		uint64_t UnavailableWorld = 0;
 
 		// What was edited.
 		EditId Subject;
@@ -200,6 +214,51 @@ namespace studio {
 
 		// The subtree, for the kinds that have to rebuild one.
 		std::string Document;
+
+		// A document-local item and its stable editor identity.
+		struct DocumentBinding {
+			// The item id stored in the instance document.
+			uint32_t LocalId;
+			// The editor identity restored for that item.
+			EditId Instance;
+		};
+		// Tracked identities belonging to the serialized subtree.
+		std::vector<DocumentBinding> DocumentBindings;
+
+		// A reference from a single-node document to a surviving instance.
+		struct DocumentReference {
+			// The reference property on the rebuilt node.
+			engine::core::Name Property;
+			// The target's editor identity.
+			EditId Target;
+			// The target path before the original action, for peer publication.
+			std::vector<std::string> TargetPath;
+			// Whether the captured target path was unique before mutation.
+			bool TargetPathUnique = false;
+		};
+		// References omitted from a single-node document.
+		std::vector<DocumentReference> DocumentReferences;
+		// A surviving instance which referred to the destroyed node.
+		struct IncomingReference {
+			// Stable editor identity of the owner.
+			EditId Owner;
+			// The reference property on the owner.
+			engine::core::Name Property;
+			// Owner path before destruction, for peer publication.
+			std::vector<std::string> OwnerPath;
+		};
+		// Incoming references to restore when rebuilding a single node.
+		std::vector<IncomingReference> IncomingReferences;
+		// Children attached after the original deletion and detached by a later redo.
+		std::vector<EditId> AdditionalChildren;
+		// The last destroyed handle, used only to recognize stale local references.
+		engine::ecs::Entity DestroyedSubject;
+		// Whether the document intentionally excludes surviving children.
+		bool SingleNodeDocument = false;
+		// Subject path before destruction, retained for publication after removal.
+		std::vector<std::string> PublicationSubject;
+		// Whether the captured subject path was unique before mutation.
+		bool PublicationSubjectUnique = false;
 
 		// The encoded canonical GUI document for `UiDocumentImport`. Its root,
 		// theme, and attachment ids are deliberately kept beside the bytes: ECS
@@ -222,6 +281,10 @@ namespace studio {
 
 		engine::game::PropertyValue Before; // What it read before the edit.
 		engine::game::PropertyValue After;	// What it reads after it.
+		// Stable identity of the previous reference target.
+		EditId BeforeReference;
+		// Stable identity of the new reference target.
+		EditId AfterReference;
 
 		// An opaque component change, carried in its registered serialization.
 		// The component name is stable; its process-local id is resolved only
@@ -231,6 +294,33 @@ namespace studio {
 		std::vector<std::byte> ComponentBefore;
 		// Serialized component state after the edit.
 		std::vector<std::byte> ComponentAfter;
+
+		// Canonical authored authority bytes before the command. Empty means absent.
+		std::vector<std::byte> AuthorityBefore;
+		// Canonical authored authority bytes after the command. Empty means absent.
+		std::vector<std::byte> AuthorityAfter;
+
+		// A portal whose destination follows the world name.
+		struct WorldRenamePortal {
+			// The world containing the portal.
+			engine::world::WorldId World;
+			// The portal's stable edit identity.
+			EditId Instance;
+			// Store incarnation whose world is no longer available.
+			uint64_t UnavailableWorld = 0;
+		};
+		// `RenderingProfile`: which profile, and its text before and after.
+		// Empty text means the profile did not exist on that side.
+		engine::core::Name ProfileName;
+		std::string ProfileBefore;
+		std::string ProfileAfter;
+
+		// The world name before the rename.
+		engine::core::Name WorldNameBefore;
+		// The world name after the rename.
+		engine::core::Name WorldNameAfter;
+		// Portals changed together with the world name.
+		std::vector<WorldRenamePortal> WorldRenamePortals;
 
 		// What to call this in the Edit menu - "Delete Part", not "Destroy".
 		std::string Description;
@@ -303,6 +393,40 @@ namespace studio {
 		// @param universe The universe whose worlds it will edit. Must outlive
 		//                 the log.
 		explicit CommandLog(engine::world::Universe &universe) : Universe(&universe) {}
+
+		// The coordinator must not throw, must leave state unchanged on failure,
+		// and must not mutate portal components or world membership on success.
+		void SetWorldRenameCoordinator(
+			std::function<bool(engine::world::WorldId, engine::core::Name, engine::core::Name)> coordinator
+		) {
+			WorldRenameCoordinator = std::move(coordinator);
+		}
+		// Applies one rendering profile's text, or removes the profile for empty
+		// text. Undo and redo of a `RenderingProfile` command call this; it must
+		// leave state unchanged when it returns false.
+		void
+		SetRenderingProfileApplier(std::function<bool(engine::core::Name, const std::string &)> applier) {
+			RenderingProfileApplier = std::move(applier);
+		}
+
+		// Records one rendering profile replacement that has already been
+		// applied. `world` is the world the edit is attributed to.
+		void RecordRenderingProfile(
+			engine::world::WorldId world,
+			engine::core::Name profile,
+			std::string before,
+			std::string after,
+			std::string description
+		);
+
+		// Runs after a committed rename to invalidate presentation state.
+		void
+		SetWorldRenameFinalizer(std::function<void(engine::world::WorldId, engine::core::Name)> finalizer) {
+			WorldRenameFinalizer = std::move(finalizer);
+		}
+		// Renames one world and its currently authored portal destinations as a
+		// single undoable waypoint. Refuses when history cannot record it.
+		bool RenameWorld(engine::world::WorldId world, engine::core::Name desired);
 
 		// Gives an instance an id, or returns the one it already has.
 		//
@@ -387,6 +511,48 @@ namespace studio {
 			std::string description
 		);
 
+		// A reparent record whose allocations are complete before the tree changes.
+		struct PreparedReparent {
+			// Starts without a reserved slot.
+			PreparedReparent() = default;
+			// Releases an unused slot.
+			~PreparedReparent();
+			PreparedReparent(const PreparedReparent &) = delete;
+			PreparedReparent &operator=(const PreparedReparent &) = delete;
+			// Transfers the reservation.
+			PreparedReparent(PreparedReparent &&other) noexcept;
+			// Replaces this reservation with another.
+			PreparedReparent &operator=(PreparedReparent &&other) noexcept;
+			// The history entry, or empty when recording is disabled.
+			std::optional<Command> Entry;
+			// The prebuilt publication copy.
+			std::vector<Command> Publication;
+			// Owns one reserved slot until committed or abandoned.
+			CommandLog *Owner = nullptr;
+		};
+
+		// Prepares a reparent in an active batch or recording. May throw before
+		// the corresponding tree change, and must be followed immediately by
+		// CommitReparent after that change succeeds.
+		//
+		// @param world Which scene owns the instance.
+		// @param instance The instance being moved.
+		// @param from The parent actually being left, or null.
+		// @param to The destination parent, or null.
+		// @param description The history label.
+		// @return A record ready to commit after the tree changes.
+		PreparedReparent PrepareReparent(
+			engine::world::WorldId world,
+			engine::ecs::Entity instance,
+			engine::ecs::Entity from,
+			engine::ecs::Entity to,
+			std::string description
+		);
+		// Commits a prepared record without allocating or publishing callbacks.
+		//
+		// @param prepared The record prepared before the tree changed.
+		void CommitReparent(PreparedReparent &&prepared) noexcept;
+
 		// Records one property write.
 		//
 		// **Refuses a write that changed nothing**, because a property panel
@@ -416,6 +582,15 @@ namespace studio {
 			engine::world::WorldId world,
 			engine::ecs::Entity instance,
 			engine::core::Name component,
+			std::vector<std::byte> before,
+			std::vector<std::byte> after,
+			std::string description
+		);
+
+		// Records one canonical procedural authority replacement. Empty before
+		// bytes represent a world that had no authority resource yet.
+		void RecordProceduralAuthority(
+			engine::world::WorldId world,
 			std::vector<std::byte> before,
 			std::vector<std::byte> after,
 			std::string description
@@ -455,7 +630,8 @@ namespace studio {
 		// @param name        What the action is called, for logging.
 		// @param displayName What to show a person. Empty uses `name`.
 		// @return The identifier to pass to `FinishRecording`, or nothing when
-		//         a recording is already in progress or the log is disabled.
+		//         a recording is already in progress, the log is disabled, or a
+		//         start listener finished or replaced the new recording.
 		//         **Nothing is a refusal to record, not a licence to edit
 		//         anyway** - a caller that ignores it and edits produces changes
 		//         that land in whatever recording is already open.
@@ -469,10 +645,15 @@ namespace studio {
 		//        having kept the identifier - Roblox's rule, and it is the one
 		//        case where not knowing is the normal situation.
 		// @param operation  What to do with it.
+		// @param afterRollback Called after cancellation rollback, before listeners.
 		// @return `false` when no recording is in progress, or when the
 		//         identifier does not match one that is.
 		// @since v0.13
-		bool FinishRecording(std::string_view identifier, FinishOperation operation);
+		bool FinishRecording(
+			std::string_view identifier,
+			FinishOperation operation,
+			const std::function<void()> &afterRollback = {}
+		);
 
 		// Whether a recording is in progress.
 		//
@@ -560,7 +741,8 @@ namespace studio {
 			// peer has to apply to arrive at the same document, and it is
 			// handed over once per waypoint rather than once per command
 			// because a peer that applied half of a group would be showing a
-			// state the author never saw.
+			// state the author never saw. An undo or redo is handed over too,
+			// under a fresh waypoint, as the forward edit it made.
 			std::function<void(uint64_t, std::span<const Command>)> Committed;
 
 			// A waypoint was undone, by name.
@@ -618,18 +800,36 @@ namespace studio {
 		// @since v0.13
 		size_t ApplyForeign(std::span<const Command> commands);
 
+		// Applies one foreign command outside undo, keeping in `command` what
+		// reversing it needs.
+		//
+		// @param command The command, updated as `Apply` captures its reverse.
+		// @return Whether it landed.
+		bool ApplyForeignCommand(Command &command);
+
+		// Reverses foreign commands applied by `ApplyForeignCommand`, newest
+		// first, when the waypoint they belong to is rejected part way.
+		//
+		// @param applied The commands in the order they were applied.
+		void RevertForeign(std::span<Command> applied);
+
 		// Reports whether there is anything to undo.
 		//
 		// @return `true` when the undo stack is not empty.
 		bool CanUndo() const {
-			return !Done.empty();
+			return BatchDepth == 0 && !Done.empty();
 		}
 
 		// Reports whether there is anything to redo.
 		//
 		// @return `true` when the redo stack is not empty.
 		bool CanRedo() const {
-			return !Undone.empty();
+			return BatchDepth == 0 && !Undone.empty();
+		}
+
+		// Discards redo after an edit made outside the command log.
+		void DiscardRedo() {
+			Undone.clear();
 		}
 
 		// What undo would reverse, for the menu item's label.
@@ -660,16 +860,18 @@ namespace studio {
 		// commands inside one are ordered and reversing them forwards would
 		// re-create a parent after restoring the child that hangs from it.
 		//
+		// @param afterReplay Called after a successful replay, before listeners.
 		// @return `true` when anything was reversed. `false` when there was
 		//         nothing to undo, or when every command's subject no longer
 		//         resolves - which is dropped rather than applied to whatever
 		//         now occupies the row.
-		bool Undo();
+		bool Undo(const std::function<void()> &afterReplay = {});
 
 		// Reapplies the most recently undone waypoint.
 		//
+		// @param afterReplay Called after a successful replay, before listeners.
 		// @return `true` when anything was reapplied.
-		bool Redo();
+		bool Redo(const std::function<void()> &afterReplay = {});
 
 		// Throws both stacks away.
 		//
@@ -731,12 +933,85 @@ namespace studio {
 		}
 
 	  private:
+		friend class Editor;
+
+		// Groups one editor action without opening a plugin recording.
+		class Batch {
+		  public:
+			explicit Batch(
+				CommandLog &log, bool group, uint64_t continueWaypoint = 0, uint64_t continueRevision = 0
+			);
+			~Batch();
+			Batch(const Batch &) = delete;
+			Batch &operator=(const Batch &) = delete;
+			void Finish();
+			uint64_t Waypoint() const {
+				return AssignedWaypoint;
+			}
+
+		  private:
+			CommandLog *Owner = nullptr;
+			bool OwnsWaypoint = false;
+			uint64_t AssignedWaypoint = 0;
+		};
+		void FinishBatch(bool defer);
+		void FlushBatchPublications();
+
+		// Owns a deletion snapshot whose allocations precede destruction.
+		struct PreparedDestroy {
+			// Starts without a reserved slot.
+			PreparedDestroy() = default;
+			// Releases any unused slot.
+			~PreparedDestroy();
+			PreparedDestroy(const PreparedDestroy &) = delete;
+			PreparedDestroy &operator=(const PreparedDestroy &) = delete;
+			// Transfers ownership of the reserved slot.
+			PreparedDestroy(PreparedDestroy &&other) noexcept;
+			// Replaces this reservation with another.
+			PreparedDestroy &operator=(PreparedDestroy &&other) noexcept;
+			// The recorded subtree, or empty when recording is disabled.
+			std::optional<Command> Entry;
+			// The prebuilt publication copy for this batch.
+			std::vector<Command> Publication;
+			// Owns one reserved slot until the operation commits or is abandoned.
+			CommandLog *Owner = nullptr;
+		};
+		PreparedDestroy PrepareDestroy(
+			engine::ecs::Store &store,
+			engine::world::WorldId world,
+			engine::ecs::Entity instance,
+			std::string description
+		);
+		void CommitDestroy(PreparedDestroy &&prepared) noexcept;
+		// An incoming reference observed immediately before a raw node removal.
+		struct RawIncomingReference {
+			engine::ecs::Entity Owner;
+			engine::core::Name Property;
+		};
+		PreparedDestroy PrepareHistoryCommand(Command command);
+		std::vector<PreparedDestroy> PrepareRawNodeDestroy(
+			engine::ecs::Store &store,
+			engine::world::WorldId world,
+			engine::ecs::Entity instance,
+			std::span<const RawIncomingReference> incoming,
+			std::string description
+		);
+		void CommitRawNodeDestroy(std::vector<PreparedDestroy> &&prepared) noexcept;
+
+		// Appends the forward edit a peer applies when this log replays
+		// `command` in `forward`'s direction. Call before `Apply`, so the subject
+		// path is read from the document the peers still hold.
+		void AppendReplayPublication(std::vector<Command> &publication, const Command &command, bool forward);
+
 		// Applies one command in one direction.
 		//
 		// @param command The command.
 		// @param forward `true` to apply it, `false` to reverse it.
 		// @return `true` when it landed.
 		bool Apply(Command &command, bool forward);
+		bool ApplyWorldRename(const Command &command, bool forward);
+		void CaptureInstanceDocument(Command &command, engine::ecs::Store &store, engine::ecs::Entity root);
+		void FinalizeWorldRename(engine::world::WorldId world, engine::core::Name previous);
 
 		// Points an id at a different entity, after a rebuild gave it one.
 		//
@@ -750,7 +1025,8 @@ namespace studio {
 		// establish that a tracked parent belongs to this command's world.
 		engine::ecs::Entity ResolveInWorld(EditId id, engine::world::WorldId world) const;
 
-		// Pushes onto the undo stack, dropping the oldest past `DEPTH`.
+		// Pushes onto the undo stack, dropping whole old waypoints past `DEPTH`.
+		// An open recording can exceed the limit until a later edit evicts it.
 		//
 		// **Recording clears the redo stack**, which is the ordinary rule: once
 		// you have done something new, the branch you had undone is not
@@ -758,7 +1034,7 @@ namespace studio {
 		// against a world that has moved on.
 		//
 		// @param command The command to record.
-		void Push(Command &&command);
+		void Push(Command &&command, std::vector<Command> *preparedSnapshot = nullptr);
 
 		// Reverses and drops every command back to `depth`.
 		//
@@ -779,6 +1055,21 @@ namespace studio {
 
 		// The recording in progress, if any.
 		Recording Open;
+		uint64_t BatchWaypoint = 0;
+		uint64_t Revision = 0;
+		size_t BatchDepth = 0;
+		size_t BatchPublishing = 0;
+		// Protects prepared history slots from commands recorded by nested hooks.
+		size_t PreparedHistoryCount = 0;
+		bool BatchDraining = false;
+		std::vector<Command> BatchSnapshot;
+		// Keeps outstanding prepared slots when a nested batch publishes.
+		std::vector<Command> SpareBatchSnapshot;
+		struct BatchPublication {
+			uint64_t Waypoint;
+			std::vector<Command> Commands;
+		};
+		std::vector<BatchPublication> BatchPublications;
 
 		// Where waypoint numbers come from. Monotonic, so a waypoint that was
 		// undone and superseded cannot be confused with a later one.
@@ -807,6 +1098,10 @@ namespace studio {
 		bool Replaying = false;
 
 		Watcher Listener;
+		std::function<bool(engine::world::WorldId, engine::core::Name, engine::core::Name)>
+			WorldRenameCoordinator;
+		std::function<bool(engine::core::Name, const std::string &)> RenderingProfileApplier;
+		std::function<void(engine::world::WorldId, engine::core::Name)> WorldRenameFinalizer;
 
 		// What an id currently names: a world and a handle within it.
 		//
@@ -825,9 +1120,11 @@ namespace studio {
 		struct Bound {
 			engine::world::WorldId World;
 			engine::ecs::Entity Instance;
+			uint64_t UnavailableWorld = 0;
 
 			bool operator==(const Bound &other) const {
-				return World == other.World && Instance == other.Instance;
+				return World == other.World && Instance == other.Instance &&
+					   UnavailableWorld == other.UnavailableWorld;
 			}
 		};
 
@@ -840,10 +1137,53 @@ namespace studio {
 			}
 		};
 
+		// A replacement is prepared without changing the live history.
+		struct PreparedWorldRemap {
+			// Maps one original world to its replacement or a tombstone.
+			struct World {
+				// World receiving surviving history entries.
+				engine::world::WorldId Replacement;
+				// Incarnation retained when the original world is unavailable.
+				uint64_t OriginalIdentity = 0;
+				// Whether entries for the original must remain tombstoned.
+				bool Unavailable = false;
+			};
+			// Scratch state shared with the preallocated store visitor.
+			struct Validation {
+				// Entity whose binding is being checked.
+				engine::ecs::Entity Instance;
+				// Whether that entity is alive in the visited store.
+				bool Alive = false;
+			};
+			// World mappings indexed by the original world ID.
+			std::unordered_map<uint32_t, World> Worlds;
+			// Liveness of existing bindings before the replacement.
+			std::unordered_map<uint64_t, bool> WasAlive;
+			// Stable scratch storage retained by the store visitor.
+			std::unique_ptr<Validation> Checking;
+			// Preallocated visitor used during the no-allocation commit.
+			std::function<void(engine::ecs::Store &, engine::ecs::Scheduler &)> CheckAlive;
+		};
+
+		std::optional<PreparedWorldRemap>
+		PrepareWorldRemap(engine::world::Universe &candidate, engine::core::Name affected, bool reset) const;
+		std::optional<PreparedWorldRemap> PrepareRetiredWorldRemap(engine::world::WorldId world) const;
+		std::optional<PreparedWorldRemap> PrepareWorldRemapInternal(
+			engine::world::Universe *candidate,
+			engine::world::WorldId retired,
+			engine::core::Name affected,
+			bool reset
+		) const;
+		void CommitWorldRemap(PreparedWorldRemap &&prepared) noexcept;
+		bool HasUnavailableWorld(const Command &command) const;
+		std::pair<engine::world::WorldId, engine::ecs::Entity> ResolveBinding(EditId id) const;
+		void EnsureReverseIds();
+
 		// The id table, both ways. Forward is what `Resolve` reads; reverse is
 		// what stops `Track` minting a second id for an instance that has one.
 		std::unordered_map<uint64_t, Bound> Entities;
 		std::unordered_map<Bound, uint64_t, BoundHash> Ids;
+		bool ReverseIdsComplete = true;
 
 		uint64_t NextId = 1;
 	};

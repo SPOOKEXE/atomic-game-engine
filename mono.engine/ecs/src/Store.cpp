@@ -5,6 +5,7 @@
 
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Log.hpp>
+#include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/ecs/Store.hpp>
@@ -12,7 +13,10 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <new>
+#include <stdexcept>
+#include <unordered_map>
 
 namespace engine::ecs {
 
@@ -97,9 +101,11 @@ namespace engine::ecs {
 		};
 	}
 
-	Store::Store(std::string_view name)
-		: State(new StoreState()), StoreName(name), Incarnation(NextStoreIdentity()),
-		  Owner(CallingThreadToken()) {
+	Store::Store(std::string_view name) : Incarnation(NextStoreIdentity()), Owner(CallingThreadToken()) {
+		auto state = std::make_unique<StoreState>();
+		State = state.get();
+		State->DiagnosticNames.emplace_back(name);
+		StoreName = State->DiagnosticNames.back();
 		// **The other door into the instance model.** A world can be made and
 		// filled from a snapshot without a single `Classes::Register` running
 		// first, and the names in that snapshot have to mean what they meant
@@ -111,10 +117,18 @@ namespace engine::ecs {
 		SetResource(WorldTime{});
 
 		ENGINE_TRACE("store '{}' created", StoreName);
+		(void)state.release();
 	}
 
 	Store::~Store() {
 		delete State;
+	}
+
+	void Store::Rename(std::string_view name) {
+		RequireOwningThread("Rename");
+		if (StoreName == name) return;
+		State->DiagnosticNames.emplace_back(name);
+		StoreName = State->DiagnosticNames.back();
 	}
 
 	void Store::BindToCallingThread() {
@@ -219,7 +233,9 @@ namespace engine::ecs {
 	bool Store::Promote(Entity predicted, Entity authoritative) {
 		RequireOwningThread("Promote");
 
-		return PromoteEntity(*State, StoreName, predicted, authoritative);
+		const bool promoted = PromoteEntity(*State, StoreName, predicted, authoritative);
+		if (promoted) Incarnation = NextStoreIdentity();
+		return promoted;
 	}
 
 	void Store::SetAdoptOnly(bool adoptOnly) {
@@ -259,6 +275,21 @@ namespace engine::ecs {
 		return true;
 	}
 
+	bool Store::DestroyAuthoredPrepared(
+		Entity instance,
+		bool (*prepare)(void *),
+		void *context,
+		bool followReparents,
+		bool (*nestedPrepare)(void *, Entity, bool),
+		void (*nestedFinish)(void *, Entity, bool, bool) noexcept
+	) {
+		RequireOwningThread("DestroyAuthoredPrepared");
+		if (Protected(instance)) return false;
+		return engine::ecs::DestroyInstancePrepared(
+			*State, instance, prepare, context, followReparents, nestedPrepare, nestedFinish
+		);
+	}
+
 	bool Store::SetParentAuthored(Entity instance, Entity parent) {
 		if (Protected(instance)) {
 			ENGINE_WARN(
@@ -268,6 +299,19 @@ namespace engine::ecs {
 		}
 
 		return SetParent(instance, parent);
+	}
+
+	ReparentResult Store::SetParentAuthoredPrepared(
+		Entity instance, Entity parent, void (*prepare)(void *, Entity, Entity), void *context
+	) {
+		RequireOwningThread("SetParentAuthoredPrepared");
+		if (Protected(instance)) {
+			ENGINE_WARN(
+				"'{}' is a fixture of this world and may not be reparented", InstanceNameOf(instance).Text()
+			);
+			return ReparentResult::Refused;
+		}
+		return engine::ecs::SetParentPrepared(*State, instance, parent, prepare, context, true);
 	}
 
 	Entity Store::MintNamed(std::string_view name, bool predicted) {
@@ -320,6 +364,29 @@ namespace engine::ecs {
 		// Before rather than after, because there is no "after": once the row
 		// is vacated its own links are gone and there is nothing left to unlink
 		// it by.
+		StoreState::NestedDestroy *nested = State->NestedDestroyScope;
+		while (nested != nullptr &&
+			   (nested->Handling || !IsEntityAlive(*State, nested->Subject) ||
+				(entity != nested->Subject && !engine::ecs::IsDescendantOf(*State, nested->Subject, entity))))
+			nested = nested->Previous;
+		struct NestedCall {
+			StoreState &State;
+			StoreState::NestedDestroy *Scope;
+			Entity Root;
+			bool Prepared = false;
+			~NestedCall() {
+				if (Scope == nullptr) return;
+				if (Prepared && Scope->Finish != nullptr)
+					Scope->Finish(Scope->Context, Root, true, !IsEntityAlive(State, Root));
+				Scope->Handling = false;
+			}
+		} call{*State, State->Announcing != 0 ? nested : nullptr, entity};
+		if (call.Scope != nullptr) {
+			call.Scope->Handling = true;
+			if (call.Scope->Prepare != nullptr && !call.Scope->Prepare(call.Scope->Context, entity, true))
+				return;
+			call.Prepared = true;
+		}
 		DetachFromTree(*State, entity);
 
 		DestroyEntity(*State, entity);
@@ -335,6 +402,11 @@ namespace engine::ecs {
 		const EntityId key = EntityId::Of(entity);
 		if (State->Directory.Alive(key.Index, key.Generation)) {
 			return false;
+		}
+		if (State->Directory.Live(key.Index)) {
+			// A replacement can arrive before the old generation's retirement.
+			// Retire its row and tree links before replacing the directory location.
+			Destroy(EntityId::Pack(key.Index, State->Directory.Generation(key.Index)));
 		}
 
 		// The sender's index *and* generation. Matching on the index alone
@@ -405,6 +477,29 @@ namespace engine::ecs {
 		return bytes;
 	}
 
+	std::vector<Store::ComponentUsage> Store::ComponentUsages() const {
+		std::vector<ComponentUsage> usages;
+		std::unordered_map<uint32_t, size_t> index;
+		for (const Archetype &table : State->Tables) {
+			for (size_t position = 0; position < table.ColumnCount(); ++position) {
+				const Column &column = table.ColumnAt(position);
+				const auto [at, added] = index.try_emplace(column.Type().Index, usages.size());
+				if (added) usages.push_back({.Component = column.Type()});
+				ComponentUsage &usage = usages[at->second];
+				usage.Rows += table.Rows();
+				usage.ResidentBytes += column.ResidentBytes();
+			}
+		}
+		return usages;
+	}
+
+	size_t Store::EntityCount() const {
+		size_t rows = 0;
+		for (const Archetype &table : State->Tables)
+			rows += table.Rows();
+		return rows;
+	}
+
 	// --- components --------------------------------------------------------
 
 	// Qualified, every one of them. The public runtime-keyed methods below
@@ -424,7 +519,9 @@ namespace engine::ecs {
 	}
 
 	void *Store::GetRawMutable(Entity entity, ComponentId id) {
-		return engine::ecs::GetComponentMutable(*State, entity, id);
+		void *value = engine::ecs::GetComponentMutable(*State, entity, id);
+		if (value != nullptr) EscapeMutable(id);
+		return value;
 	}
 
 	void Store::RemoveRaw(Entity entity, ComponentId id) {
@@ -701,6 +798,12 @@ namespace engine::ecs {
 
 	Entity Store::CreateInstance(ClassId id, std::string_view name) {
 		RequireOwningThread("CreateInstance");
+		// Class locality applies equally to importers, authoring tools, and scripts.
+		if (Classes::Describe(id).RuntimeLocal) {
+			const Entity local = CreatePredictedInstance(id, name);
+			if (local != NULL_ENTITY) Set(local, ClientLocal{});
+			return local;
+		}
 
 		// The same check `Create` makes, because this mints from the same
 		// authoritative range. It was missing, and `scene::MakePart` grew a copy
@@ -802,6 +905,40 @@ namespace engine::ecs {
 		Entity instance, const PropertyDescriptor &descriptor, const void *value, size_t bytes
 	) {
 		return SetPropertyValue(instance, descriptor, value, bytes, true);
+	}
+
+	bool Store::GetStoredReference(Entity instance, core::Name property, Entity &target) const {
+		const PropertyDescriptor *descriptor = FindProperty(*this, instance, property);
+		if (descriptor == nullptr || descriptor->Type != PropertyType::Reference ||
+			descriptor->Size != sizeof(Entity)) {
+			return false;
+		}
+		if (descriptor->GetStoredReference != nullptr) {
+			return descriptor->GetStoredReference(*this, instance, &target);
+		}
+		return false;
+	}
+
+	bool Store::RestoreStoredReferences(std::span<const StoredReferenceUpdate> updates) {
+		RequireOwningThread("RestoreStoredReferences");
+		std::vector<Entity *> slots;
+		slots.reserve(updates.size());
+		for (const auto &update : updates) {
+			const PropertyDescriptor *descriptor = FindProperty(*this, update.Owner, update.Property);
+			if (descriptor == nullptr || descriptor->Type != PropertyType::Reference ||
+				!descriptor->Writable || descriptor->PrepareStoredReference == nullptr ||
+				(AdoptOnly() &&
+				 !(descriptor->PredictedWritable && IsPredicted(update.Owner) && Alive(update.Owner))))
+				return false;
+			Entity *slot = descriptor->PrepareStoredReference(*this, update.Owner, update.Replacement);
+			if (slot == nullptr || *slot != update.Expected ||
+				std::find(slots.begin(), slots.end(), slot) != slots.end())
+				return false;
+			slots.push_back(slot);
+		}
+		for (size_t index = 0; index < updates.size(); ++index)
+			*slots[index] = updates[index].Replacement;
+		return true;
 	}
 
 	bool Store::RestoreReference(Entity instance, core::Name property, Entity target) {
@@ -943,11 +1080,19 @@ namespace engine::ecs {
 	void Store::OnDescendantRemoving(std::function<void(Entity, Entity)> body) {
 		RequireOwningThread("OnDescendantRemoving");
 
-		State->BeforeRemoving = std::move(body);
+		if (!body) {
+			State->BeforeRemoving.reset();
+			return;
+		}
+		State->BeforeRemoving = std::make_shared<const std::function<void(Entity, Entity)>>(std::move(body));
 	}
 
 	void Store::ClearDescendantRemoving() {
 		State->BeforeRemoving = {};
+	}
+
+	bool Store::HasDescendantRemoving() const {
+		return static_cast<bool>(State->BeforeRemoving);
 	}
 
 	std::string Store::GetFullName(Entity instance) const {
@@ -977,14 +1122,36 @@ namespace engine::ecs {
 	}
 
 	Entity Store::FindFirstRoot(std::string_view name) const {
+		ENGINE_HEAP_SCOPE("ecs root lookup");
 		const core::Name wanted(name);
 
+		// Roots, handles and names all come from the layout and the name
+		// column, so a remembered answer holds while both epochs repeat. Only
+		// the owning thread reaches here: `Each` below requires it.
+		const ComponentId names = Components::Of<InstanceName>();
+		const bool cacheable = !ComponentMutationEscaped(names);
+		const uint64_t nameVersion = ComponentMutationVersion(names);
+		if (cacheable) {
+			for (const StoreState::RootLookup &lookup : State->RootLookups) {
+				if (lookup.Valid && lookup.Name == wanted && lookup.Layout == State->LayoutRevision &&
+					lookup.Names == nameVersion)
+					return lookup.Found;
+			}
+		}
+
 		Entity found = NULL_ENTITY;
-		EachRoot([&](Entity root) {
-			if (found == NULL_ENTITY && InstanceNameOf(root) == wanted) {
-				found = root;
+		const_cast<Store *>(this)->Each<const Hierarchy>([&](Entity entity, const Hierarchy &node) {
+			if (node.Parent == NULL_ENTITY && (found == NULL_ENTITY || entity.Id < found.Id) &&
+				InstanceNameOf(entity) == wanted) {
+				found = entity;
 			}
 		});
+		if (cacheable) {
+			StoreState::RootLookup &slot = State->RootLookups[State->NextRootLookup];
+			State->NextRootLookup =
+				static_cast<uint8_t>((State->NextRootLookup + 1) % State->RootLookups.size());
+			slot = {wanted, found, State->LayoutRevision, nameVersion, true};
+		}
 		return found;
 	}
 
@@ -1016,13 +1183,26 @@ namespace engine::ecs {
 		return CloneInstanceInRange(source, false);
 	}
 
+	Entity Store::CloneInstance(Entity source, const std::function<void(Entity, Entity)> &cloned) {
+		RequireOwningThread("CloneInstance");
+		if (!MayMintAuthoritative("CloneInstance")) return NULL_ENTITY;
+		return CloneInstanceInRange(source, false, &cloned);
+	}
+
 	Entity Store::ClonePredictedInstance(Entity source) {
 		RequireOwningThread("ClonePredictedInstance");
 
 		return CloneInstanceInRange(source, true);
 	}
 
-	Entity Store::CloneInstanceInRange(Entity source, bool predicted) {
+	Entity Store::ClonePredictedInstance(Entity source, const std::function<void(Entity, Entity)> &cloned) {
+		RequireOwningThread("ClonePredictedInstance");
+		return CloneInstanceInRange(source, true, &cloned);
+	}
+
+	Entity Store::CloneInstanceInRange(
+		Entity source, bool predicted, const std::function<void(Entity, Entity)> *cloned
+	) {
 		std::vector<engine::ecs::ClonedPair> made;
 		const Entity copy = engine::ecs::CloneInstance(
 			*State, source, made, predicted ? EntityRange::Predicted : EntityRange::Authoritative
@@ -1042,6 +1222,12 @@ namespace engine::ecs {
 		// because a property is reached through generated conversions that take
 		// a `Store`, and that layer holds a `StoreState`.
 		for (const engine::ecs::ClonedPair &pair : made) {
+			for (const core::Name name : AttributeNames(*this, pair.Source)) {
+				AttributeValue value;
+				if (GetAttribute(*this, pair.Source, name, value)) {
+					SetAttribute(*this, pair.Copy, name, value);
+				}
+			}
 			for (const PropertyDescriptor &property : PropertiesOf(pair.Copy)) {
 				if (property.Type != PropertyType::Reference || !property.Writable ||
 					property.Get == nullptr || property.Set == nullptr) {
@@ -1064,6 +1250,10 @@ namespace engine::ecs {
 			}
 		}
 
+		if (cloned != nullptr) {
+			for (const engine::ecs::ClonedPair &pair : made)
+				(*cloned)(pair.Source, pair.Copy);
+		}
 		return copy;
 	}
 
@@ -1101,11 +1291,64 @@ namespace engine::ecs {
 		return std::find(State->Watched.begin(), State->Watched.end(), id) != State->Watched.end();
 	}
 
+	void Store::ReserveChangedEntities(ComponentId id, size_t additional) {
+		RequireOwningThread("ReserveChangedEntities");
+		if (!ObservedRaw(id)) return;
+		auto &changed = State->ChangedEntities[id.Index];
+		if (additional > changed.max_size() - changed.size()) {
+			throw std::length_error("changed entity reservation exceeds maximum size");
+		}
+		changed.reserve(changed.size() + additional);
+	}
+
+	void *Store::GetScopedMutable(Entity entity, ComponentId id) {
+		RequireOwningThread("SetProperty");
+		return engine::ecs::GetComponentMutable(*State, entity, id);
+	}
+
+	void Store::EscapeMutable(ComponentId id) {
+		if (!id.IsValid()) return;
+		if (State->ComponentMutations.size() <= id.Index) {
+			State->ComponentMutations.resize(static_cast<size_t>(id.Index) + 1);
+		}
+		State->ComponentMutations[id.Index].Escaped = true;
+	}
+
+	uint64_t Store::LayoutRevision() const {
+		return State->LayoutRevision;
+	}
+
+	uint64_t Store::ComponentMutationVersion(ComponentId id) const {
+		return id.IsValid() && id.Index < State->ComponentMutations.size()
+				   ? State->ComponentMutations[id.Index].Version
+				   : 0;
+	}
+
+	bool Store::ComponentMutationEscaped(ComponentId id) const {
+		return id.IsValid() && id.Index < State->ComponentMutations.size() &&
+			   State->ComponentMutations[id.Index].Escaped;
+	}
+
 	uint64_t Store::ComponentChangeVersionRaw(ComponentId id) const {
 		if (!id.IsValid() || id.Index >= State->ComponentChanges.size()) {
 			return 0;
 		}
 		return State->ComponentChanges[id.Index];
+	}
+
+	uint64_t Store::ComponentClearedChangeVersionRaw(ComponentId id) const {
+		if (!id.IsValid() || id.Index >= State->ComponentClearedChanges.size()) {
+			return 0;
+		}
+		return State->ComponentClearedChanges[id.Index];
+	}
+
+	std::span<const Entity> Store::ChangedEntitiesRaw(ComponentId id) const {
+		if (!id.IsValid() || id.Index >= State->ChangedEntities.size() ||
+			id.Index >= State->ComponentChanges.size() || State->ComponentChanges[id.Index] == 0) {
+			return {};
+		}
+		return State->ChangedEntities[id.Index];
 	}
 
 	uint64_t Store::ComponentMembershipVersionRaw(ComponentId id) const {
@@ -1226,7 +1469,10 @@ namespace engine::ecs {
 
 		const ComponentId terms[] = {component, Components::Of<DirtyBits>()};
 		const DeferScope defer(*this);
-		VisitChangedRuns(terms, component, body);
+		VisitChangedRuns(terms, component, [&](const Entity *entities, void *values, size_t rows) {
+			if (rows != 0) EscapeMutable(component);
+			body(entities, values, rows);
+		});
 	}
 
 	void
@@ -1238,7 +1484,34 @@ namespace engine::ecs {
 
 		const ComponentId terms[] = {component};
 		const DeferScope defer(*this);
-		VisitRuns(terms, component, body);
+		VisitRuns(terms, component, [&](const Entity *entities, void *values, size_t rows) {
+			if (rows != 0) EscapeMutable(component);
+			body(entities, values, rows);
+		});
+	}
+
+	void Store::EachConstRuns(
+		ComponentId component, const std::function<void(const Entity *, const void *, size_t)> &body
+	) {
+		RequireOwningThread("EachConstRuns");
+		if (!component.IsValid()) return;
+		const ComponentId terms[] = {component};
+		const DeferScope defer(*this);
+		VisitRuns(terms, component, [&](const Entity *entities, void *values, size_t rows) {
+			body(entities, values, rows);
+		});
+	}
+
+	void Store::EachConstChangedRuns(
+		ComponentId component, const std::function<void(const Entity *, const void *, size_t)> &body
+	) {
+		RequireOwningThread("EachConstChangedRuns");
+		if (!component.IsValid()) return;
+		const ComponentId terms[] = {component, Components::Of<DirtyBits>()};
+		const DeferScope defer(*this);
+		VisitChangedRuns(terms, component, [&](const Entity *entities, void *values, size_t rows) {
+			body(entities, values, rows);
+		});
 	}
 
 	void Store::VisitRuns(
@@ -1428,12 +1701,22 @@ namespace engine::ecs {
 
 	void Store::MarkAllChangedRaw(ComponentId component) {
 		RequireOwningThread("MarkAllChanged");
+		if (component.IsValid()) {
+			if (State->ComponentMutations.size() <= component.Index) {
+				State->ComponentMutations.resize(static_cast<size_t>(component.Index) + 1);
+			}
+			State->ComponentMutations[component.Index].Version++;
+		}
 
 		if (!component.IsValid() || State->Watched.empty()) {
 			return;
 		}
 
 		const ComponentId bitsId = Components::Of<DirtyBits>();
+		// A component that only shares a tracked table is not observed, and nothing
+		// would ever clear a list filled for it.
+		const bool observed =
+			component.Index < State->ComponentChanges.size() && State->ComponentChanges[component.Index] != 0;
 
 		for (Archetype &table : State->Tables) {
 			Column *bits = table.Find(bitsId);
@@ -1463,8 +1746,9 @@ namespace engine::ecs {
 				const size_t end = ChunkEnd(row, table.Rows());
 				for (; row < end; row++) {
 					DirtyBits &dirty = rows[row - start];
-					if (!dirty.Test(position) && component.Index < State->ChangedEntities.size()) {
-						State->ChangedEntities[component.Index].push_back(table.Entities()[row]);
+					if (!observed) continue;
+					if (!dirty.Test(position)) {
+						ListChanged(*State, component, table.Entities()[row]);
 					}
 					dirty.Mark(position);
 				}
@@ -1503,8 +1787,10 @@ namespace engine::ecs {
 			}
 		}
 		for (const ComponentId watched : State->Watched) {
+			State->ComponentClearedChanges[watched.Index] = State->ComponentChanges[watched.Index];
 			State->ChangedEntities[watched.Index].clear();
 		}
+		State->ListedWithoutBit.clear();
 	}
 
 	uint64_t Store::ChangeVersion() const {
@@ -1520,17 +1806,38 @@ namespace engine::ecs {
 	bool Store::Load(core::ByteReader &reader) {
 		RequireOwningThread("Load");
 
-		const bool loaded = LoadSnapshot(*State, StoreName, reader);
+		// Reserve the stable name entry before changing world state, so publishing
+		// a loaded name cannot fail after the snapshot has already been applied.
+		State->DiagnosticNames.emplace_back(StoreName);
+		std::string &snapshotName = State->DiagnosticNames.back();
+		bool loaded;
+		try {
+			loaded = LoadSnapshot(*State, snapshotName, reader);
+		} catch (...) {
+			State->DiagnosticNames.pop_back();
+			Incarnation = NextStoreIdentity();
+			throw;
+		}
 		Incarnation = NextStoreIdentity();
+		if (snapshotName == StoreName) {
+			State->DiagnosticNames.pop_back();
+		} else {
+			StoreName = snapshotName;
+		}
 		return loaded;
 	}
 
 	bool Store::LoadContents(core::ByteReader &reader) {
 		RequireOwningThread("LoadContents");
 
-		const std::string destinationName = StoreName;
-		const bool loaded = LoadSnapshot(*State, StoreName, reader);
-		StoreName = destinationName;
+		std::string snapshotName(StoreName);
+		bool loaded;
+		try {
+			loaded = LoadSnapshot(*State, snapshotName, reader);
+		} catch (...) {
+			Incarnation = NextStoreIdentity();
+			throw;
+		}
 		Incarnation = NextStoreIdentity();
 		return loaded;
 	}
@@ -1549,10 +1856,15 @@ namespace engine::ecs {
 		return destination.LoadContents(reader);
 	}
 
-	bool Store::Apply(core::ByteReader &reader, ApplyMode mode, ApplyClock clock) {
+	bool Store::Apply(
+		core::ByteReader &reader,
+		ApplyMode mode,
+		ApplyClock clock,
+		const std::function<bool(ComponentId)> &resourceAllow
+	) {
 		RequireOwningThread("Apply");
 
-		const bool applied = ApplySnapshot(*State, reader, mode, clock);
+		const bool applied = ApplySnapshot(*State, reader, mode, clock, resourceAllow);
 		if (applied) {
 			// Snapshot columns can replace source bytes without increasing their
 			// revisions. Invalidate incarnation-based caches even for equal images.

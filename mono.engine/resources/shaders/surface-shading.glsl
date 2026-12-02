@@ -1,4 +1,5 @@
 #include "seam-mask.glsl"
+#include "udim.glsl"
 
 layout(location = 0) in vec3 inNormal;
 layout(location = 1) in vec4 inColour;
@@ -11,7 +12,11 @@ layout(location = 7) flat in vec3 inSurfaceColour;
 layout(location = 8) flat in vec4 inEmission;
 layout(location = 9) flat in uvec2 inFeaturePolicy;
 
+// AUTHORED_SURFACE: a script's Surface function replaces shadeSurface, so the
+// outputs and the refraction and layer samplers are left to the generated main.
+#ifndef AUTHORED_SURFACE
 layout(location = 0) out vec4 outColour;
+#endif
 
 // Fragment samplers are set 2 for SPIR-V; uniform buffers are set 3.
 layout(set = 2, binding = 0) uniform sampler2D shadowMap;
@@ -34,6 +39,7 @@ layout(set = 2, binding = 7) uniform sampler2D emissiveMap;
 layout(set = 2, binding = 8) uniform sampler2D heightMap;
 layout(set = 2, binding = 9) uniform sampler2D metalnessMap;
 layout(set = 2, binding = 10) uniform sampler2D packedPbrMap;
+#ifndef AUTHORED_SURFACE
 // The transparent node binds its completed opaque source here. It is a
 // different texture from the active colour target, so transmission never reads
 // and writes the same image in one render pass.
@@ -41,6 +47,19 @@ layout(set = 2, binding = 11) uniform sampler2D refractionImage;
 // Wider opaque raster from this camera. Its central rectangle matches the
 // presented view and its border contains geometry outside that view.
 layout(set = 2, binding = 12) uniform sampler2D refractionGuardImage;
+
+#ifndef WEATHER_LAYER_BOUNDS
+layout(set = 2, binding = 13) uniform sampler2D reservedLayerOpaque;
+layout(set = 2, binding = 14) uniform sampler2D reservedLayerPrevious;
+#endif
+#endif
+
+struct WeatherShadowState {
+	vec4 Regions[4];
+	vec4 Controls;
+	vec4 ToSun;
+	vec4 Receiver;
+};
 
 layout(set = 3, binding = 0) uniform Lighting {
 	vec4 Direction;
@@ -122,7 +141,21 @@ layout(set = 3, binding = 0) uniform Lighting {
 	vec4 PackedPbrChannels;
 	// x: authored IOR. y: authored surface thickness in metres.
 	vec4 Transmission;
+	WeatherShadowState CloudShadow;
+	// An authored shader's own values; see engine-surface.glsl.
+	vec4 Parameter0;
+	vec4 Parameter1;
+	vec4 Parameter2;
+	vec4 Parameter3;
+	// x mask of the floats set. y, z whether texture 0 and 1 are bound.
+	vec4 ParameterState;
 } lighting;
+
+#define WEATHER_SHADOW_INLINE_STATE
+#define WEATHER_SHADOW_SAMPLER_BINDING 15
+#define weatherShadow lighting.CloudShadow
+#include "weather-shadow-lighting.glsl"
+#undef weatherShadow
 
 float PackedPbrValue(vec2 uv, float channel) {
 	return texture(packedPbrMap, uv)[int(channel + 0.5)];
@@ -475,6 +508,7 @@ vec3 FresnelSchlick(float cosine, vec3 base) {
 	return base + (1.0 - base) * pow(clamp(1.0 - cosine, 0.0, 1.0), 5.0);
 }
 
+#ifndef AUTHORED_SURFACE
 void shadeSurface() {
 	const uint features = ResolvedSurfaceFeatures();
 	vec3 normal = normalize(inNormal);
@@ -492,6 +526,7 @@ void shadeSurface() {
 	// repeats them, which is right for a whole sheet and catastrophic for a cell:
 	// without this a coordinate of 1.2 would land two cells further along and a
 	// GIF on a tiled surface would show several frames at once.
+	if (OutsideUdimTile(inTexCoord, lighting.Flipbook.w)) discard;
 	vec2 localUv = fract(inTexCoord);
 	vec2 cellUv = localUv * lighting.Flipbook.x + lighting.Flipbook.yz;
 	if ((features & FEATURE_DISPLACEMENT) != 0u && lighting.Surface.z > 0.5) {
@@ -585,7 +620,7 @@ void shadeSurface() {
 	vec3 diffuse = albedo * (1.0 - fresnel) * (1.0 - metalness);
 	vec3 ambientAlbedo = mix(albedo, baseReflectance, metalness);
 	vec3 ambient = ambientAlbedo * (lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * sky) * occlusion;
-	vec3 direct = (diffuse * lambert + specular) * lighting.Direct.rgb * shadow;
+	vec3 direct = (diffuse * lambert + specular) * lighting.Direct.rgb * shadow * WeatherShadowFactor(inWorldPosition);
 	vec3 lit = ambient + direct + diffuse * LocalLight(normal) + emissive;
 	lit = mix(lit, lighting.FogColour.rgb, FogFactor());
 
@@ -745,3 +780,4 @@ void shadeSurface() {
 	// twice and make a 0.2 glass surface nearly disappear.
 	outColour = vec4(Encode(transmitted), 1.0);
 }
+#endif

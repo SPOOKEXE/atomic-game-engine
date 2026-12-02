@@ -236,6 +236,25 @@ namespace engine::ecs {
 	// @threadsafe
 	class Schemas {
 	  public:
+		// Bounds a schema description before receiver allocation or registration.
+		static constexpr size_t MAXIMUM_DEFINITION_BYTES = 65536;
+		// Bounds the fields carried by one schema description.
+		static constexpr size_t MAXIMUM_DEFINITION_FIELDS = 256;
+		// Bounds component, field, enum and representation names in descriptions.
+		static constexpr size_t MAXIMUM_DEFINITION_NAME_BYTES = 256;
+		// Bounds one `string` field's value. A save, a join snapshot and a
+		// replication delta all carry it whole, so a larger value is refused by
+		// `WriteField`, by the script bindings and by the reader. 64 KiB holds a
+		// 22 KiB base64 payload with room to spare.
+		static constexpr size_t MAXIMUM_STRING_BYTES = 65536;
+
+		// Changes when component definitions or component tags change.
+		static uint64_t Revision();
+		// Writes one bounded definition using stable field and type spellings.
+		static bool WriteDefinition(ComponentId component, core::ByteWriter &writer);
+		// Validates the complete definition before registering any component type.
+		static bool ReadDefinition(core::Name component, core::ByteReader &reader);
+
 		// Why a registration was refused.
 		//
 		// Returned rather than aborted, which is the one place this diverges
@@ -259,10 +278,6 @@ namespace engine::ecs {
 			// The name is already registered, and by something with a different
 			// field set - or by a C++ type, which is the same collision.
 			Conflict,
-
-			// The component table is closed. Registering now would take an id
-			// decided by whichever world happened to run first.
-			Sealed,
 
 			// The name is empty.
 			Unnamed,
@@ -319,8 +334,12 @@ namespace engine::ecs {
 		//         under it.
 		static const Schema *Find(core::Name name);
 
-		// Replaces the metadata tags on a component. Tags are descriptive names
-		// such as `deprecated`, `experiment`, or `constant`.
+		// Replaces the metadata tags on a component. Most tags are descriptive,
+		// such as `deprecated`, `experiment`, or `constant`. Two have behaviour:
+		// `replicated` shares the component with clients, and `saved` (or
+		// `replicated`) makes `Store::Save` carry its definition so a process
+		// that never declared it can load the snapshot. Refused past
+		// `MAXIMUM_DEFINITION_FIELDS` tags.
 		static bool SetTags(ComponentId component, std::span<const std::string_view> tags);
 
 		// Replaces the metadata tags on one field of a described component.

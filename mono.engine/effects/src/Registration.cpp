@@ -232,6 +232,7 @@ namespace engine::effects {
 			for (size_t index = 0; index < count; index++) {
 				systems[index].Blocks.clear();
 				systems[index].FrameParents.clear();
+				systems[index].BatchKeys.clear();
 				systems[index].TextureRevision = 0;
 				systems[index].Free.clear();
 				systems[index].Used = 0;
@@ -292,6 +293,15 @@ namespace engine::effects {
 						buffers[index].Vertices.clear();
 						buffers[index].Runs.clear();
 					}
+				}
+			);
+			ecs::Components::Register<BeamCadenceCache>(
+				"effects.BeamCadenceCache",
+				[](core::ByteWriter &, const void *, size_t) {},
+				[](core::ByteReader &, void *destination, size_t count) {
+					auto *caches = static_cast<BeamCadenceCache *>(destination);
+					for (size_t index = 0; index < count; ++index)
+						caches[index] = {};
 				}
 			);
 		}

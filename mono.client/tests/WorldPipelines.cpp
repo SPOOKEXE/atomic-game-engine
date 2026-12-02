@@ -3,8 +3,8 @@
 
 #include <engine/core/Paths.hpp>
 #include <engine/graph/PipelineDocument.hpp>
-#include <engine/render/Capabilities.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/render/pipeline/Capabilities.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -34,6 +34,13 @@ TEST_CASE("texture budget command-line values stay explicit and bounded", "[clie
 	CHECK_FALSE(client::Options::TextureBudgetBytesForMiB(0));
 	CHECK_FALSE(client::Options::TextureBudgetBytesForMiB(-1));
 	CHECK_FALSE(client::Options::TextureBudgetBytesForMiB(std::numeric_limits<int64_t>::max()));
+}
+
+TEST_CASE("the client streams texture mips by default inside the default table", "[client][options]") {
+	const client::Options options;
+	CHECK(options.TextureStreamingBytes > 0);
+	CHECK(options.TextureStreamingBytes < 512u * 1024u * 1024u);
+	CHECK(options.TextureStreamingUploadBytes > 0);
 }
 
 namespace {

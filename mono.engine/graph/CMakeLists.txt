@@ -22,6 +22,9 @@ mono_add_library(graph
 	TIER shared
 	DEPS
 		Engine::core
+		Engine::graphcore
+		# Built-in nodes and the EngineGraph executor run on the ang runner.
+		Engine::ang
 		Engine::ecs
 		Engine::parallel
 

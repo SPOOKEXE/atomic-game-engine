@@ -6,6 +6,7 @@
 #include <engine/ecs/TypeDescriptor.hpp>
 
 #include <cstring>
+#include <exception>
 #include <map>
 #include <new>
 #include <span>
@@ -206,8 +207,8 @@ namespace engine::ecs {
 			type.Write(again, restored.Data(), COUNT);
 			const std::span<const std::byte> first = writer.Bytes();
 			const std::span<const std::byte> second = again.Bytes();
-			const bool same =
-				first.size() == second.size() && std::memcmp(first.data(), second.data(), first.size()) == 0;
+			const bool same = first.size() == second.size() &&
+							  (first.empty() || std::memcmp(first.data(), second.data(), first.size()) == 0);
 
 			type.Destruct(restored.Data(), COUNT);
 
@@ -341,38 +342,53 @@ namespace engine::ecs {
 		return PaddingIsDetectable();
 	}
 
-	std::vector<ComponentComplaint> AuditComponents() {
-		std::vector<ComponentComplaint> complaints;
+	namespace {
+		// Runs every rule over the components whose name starts with `prefix`.
+		std::vector<ComponentComplaint> AuditMatching(std::string_view prefix) {
+			std::vector<ComponentComplaint> complaints;
 
-		for (size_t index = 0; index < Components::Count(); index++) {
-			const TypeDescriptor &type = Components::Describe(ComponentId{static_cast<uint32_t>(index)});
+			for (size_t index = 0; index < Components::Count(); index++) {
+				const TypeDescriptor &type = Components::Describe(ComponentId{static_cast<uint32_t>(index)});
+				// Filtered before any hook runs, so another suite's deliberately
+				// broken fixture in the same process is never called.
+				if (!type.Name.Text().starts_with(prefix)) continue;
 
-			CheckShape(type, complaints);
-			CheckPadding(type, complaints);
+				CheckShape(type, complaints);
+				CheckPadding(type, complaints);
 
-			// The three below run the descriptor's own hooks, so a descriptor
-			// that failed the shape check is skipped rather than called through
-			// a null pointer.
-			if (type.DefaultConstruct == nullptr || type.Destruct == nullptr) {
-				continue;
+				// The three below run the descriptor's own hooks, so a descriptor
+				// that failed the shape check is skipped rather than called through
+				// a null pointer.
+				if (type.DefaultConstruct == nullptr || type.Destruct == nullptr) {
+					continue;
+				}
+
+				// A hook that throws is a finding about that component, not a
+				// reason to abandon the sweep of every other one.
+				try {
+					CheckDeterminism(type, complaints);
+					CheckRoundTrip(type, complaints);
+					CheckWire(type, complaints);
+				} catch (const std::exception &error) {
+					complaints.push_back(
+						{type.Name,
+						 std::string("a serialisation hook threw during the audit: ") + error.what()}
+					);
+				} catch (...) {
+					complaints.push_back({type.Name, "a serialisation hook threw during the audit"});
+				}
 			}
 
-			CheckDeterminism(type, complaints);
-			CheckRoundTrip(type, complaints);
-			CheckWire(type, complaints);
+			return complaints;
 		}
+	}
 
-		return complaints;
+	std::vector<ComponentComplaint> AuditComponents() {
+		return AuditMatching({});
 	}
 
 	std::vector<ComponentComplaint> AuditComponents(std::string_view prefix) {
-		std::vector<ComponentComplaint> kept;
-		for (ComponentComplaint &complaint : AuditComponents()) {
-			if (complaint.Component.Text().starts_with(prefix)) {
-				kept.push_back(std::move(complaint));
-			}
-		}
-		return kept;
+		return AuditMatching(prefix);
 	}
 
 	std::string Describe(const std::vector<ComponentComplaint> &complaints) {
@@ -408,6 +424,21 @@ namespace engine::ecs {
 		// through a constructed `std::string`, which a byte buffer is not.
 		bool SafeInRawBytes(PropertyType type) {
 			return type != PropertyType::String;
+		}
+
+		std::vector<std::byte>
+		PropertyWriteBytes(const Store &store, Entity instance, const ComponentSet &components) {
+			core::ByteWriter writer;
+			for (const ComponentId component : components.Ids()) {
+				const void *value = store.GetComponent(instance, component);
+				writer.WriteUInt8(value != nullptr);
+				if (!value) continue;
+				const auto &type = Components::Describe(component);
+				writer.WriteRaw(value, type.Size);
+				// Object bytes alone miss edits inside an existing string or vector allocation.
+				if (!type.Trivial && type.Serialisable) type.Write(writer, value, 1);
+			}
+			return {writer.Bytes().begin(), writer.Bytes().end()};
 		}
 	}
 
@@ -574,6 +605,15 @@ namespace engine::ecs {
 					scratch.ObserveComponent(component);
 				}
 				scratch.ClearChanges();
+				const auto beforeWrite = PropertyWriteBytes(scratch, instance, *property.Writes);
+				const auto unmarkedMutation = [&](const std::vector<std::byte> &beforeComponents,
+												  const std::vector<std::byte> &beforeValue,
+												  const std::vector<std::byte> &afterValue) {
+					for (const ComponentId component : property.Writes->Ids())
+						if (scratch.ChangedComponent(instance, component)) return false;
+					return !ComparableAsBytes(property.Type) || beforeValue != afterValue ||
+						   beforeComponents != PropertyWriteBytes(scratch, instance, *property.Writes);
+				};
 
 				if (!property.Set(scratch, instance, first.data())) {
 					fault("refuses the value its own getter just produced");
@@ -585,6 +625,7 @@ namespace engine::ecs {
 					fault("cannot be read back after a write its own setter accepted");
 					continue;
 				}
+				bool unmarkedChange = unmarkedMutation(beforeWrite, first, second);
 
 				// **Convergence rather than exactness, because a conversion is
 				// allowed to round.** `FieldOfView` stores radians and shows
@@ -596,14 +637,17 @@ namespace engine::ecs {
 					std::vector<std::byte> settled = second;
 					bool converged = false;
 					for (int attempt = 0; attempt < SETTLING_WRITES && !converged; attempt++) {
+						const auto beforeSettlingWrite =
+							PropertyWriteBytes(scratch, instance, *property.Writes);
+						scratch.ClearChanges();
 						if (!property.Set(scratch, instance, settled.data())) {
 							break;
 						}
-
 						std::vector<std::byte> next(property.Size);
 						if (!property.Get(scratch, instance, next.data())) {
 							break;
 						}
+						unmarkedChange |= unmarkedMutation(beforeSettlingWrite, settled, next);
 
 						converged = next == settled;
 						settled = std::move(next);
@@ -630,12 +674,9 @@ namespace engine::ecs {
 					continue;
 				}
 
-				bool marked = false;
-				for (const ComponentId component : property.Writes->Ids()) {
-					marked = marked || scratch.ChangedComponent(instance, component);
-				}
-
-				if (!marked) {
+				// Accepted write-backs may be clean when neither the property nor its backing storage
+				// changes.
+				if (unmarkedChange) {
 					fault(
 						"marks none of the components it says it writes, so a script's assignment "
 						"never reaches a delta. Reach the bytes through `Store::GetMutable` rather "

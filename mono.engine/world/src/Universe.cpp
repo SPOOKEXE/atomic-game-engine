@@ -4,16 +4,22 @@
 #include <engine/core/Clock.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/world/Universe.hpp>
+#include <engine/world/WallClock.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 
 namespace engine::world {
 
 	void ReportWorkerSchedulerTimings(
-		World &world, std::span<const ecs::Scheduler::Timing> timings, float worldMilliseconds
+		World &world,
+		std::span<const ecs::Scheduler::Timing> timings,
+		float worldMilliseconds,
+		const std::array<float, 3> &tickPhaseMilliseconds
 	) {
 		float systemsMilliseconds = 0.0f;
 		for (const ecs::Scheduler::Timing &timing : timings) {
@@ -26,28 +32,43 @@ namespace engine::world {
 			core::ProfileCategory::ECS,
 			worldMilliseconds
 		);
-		core::FrameGraph::ReportedScope systemsScope(
-			"ecs.systems", core::ProfileCategory::ECS, systemsMilliseconds
-		);
-
-		for (uint8_t phaseIndex = 0; phaseIndex < static_cast<uint8_t>(ecs::Phase::Count); phaseIndex++) {
-			const auto phase = static_cast<ecs::Phase>(phaseIndex);
-			float phaseMilliseconds = 0.0f;
-			for (const ecs::Scheduler::Timing &timing : timings) {
-				if (timing.RunPhase == phase) {
-					phaseMilliseconds += timing.Milliseconds;
-				}
+		constexpr std::array<std::string_view, 3> phaseNames{"tick setup", "tick prepare", "tick commit"};
+		const auto reportTickPhase = [&](WorldProfiling::Phase phase) {
+			if (tickPhaseMilliseconds[phase] > 0.0f) {
+				core::FrameGraph::Report(
+					phaseNames[phase], core::ProfileCategory::Simulation, tickPhaseMilliseconds[phase]
+				);
 			}
-
-			core::FrameGraph::ReportedScope phaseScope(
-				ecs::GetPhaseName(phase), core::ProfileCategory::ECS, phaseMilliseconds
+		};
+		reportTickPhase(WorldProfiling::Setup);
+		reportTickPhase(WorldProfiling::Prepare);
+		{
+			core::FrameGraph::ReportedScope systemsScope(
+				"ecs.systems", core::ProfileCategory::ECS, systemsMilliseconds
 			);
-			for (const ecs::Scheduler::Timing &timing : timings) {
-				if (timing.RunPhase == phase) {
-					core::FrameGraph::Report(timing.Name, core::ProfileCategory::ECS, timing.Milliseconds);
+
+			for (uint8_t phaseIndex = 0; phaseIndex < static_cast<uint8_t>(ecs::Phase::Count); phaseIndex++) {
+				const auto phase = static_cast<ecs::Phase>(phaseIndex);
+				float phaseMilliseconds = 0.0f;
+				for (const ecs::Scheduler::Timing &timing : timings) {
+					if (timing.RunPhase == phase) {
+						phaseMilliseconds += timing.Milliseconds;
+					}
+				}
+
+				core::FrameGraph::ReportedScope phaseScope(
+					ecs::GetPhaseName(phase), core::ProfileCategory::ECS, phaseMilliseconds
+				);
+				for (const ecs::Scheduler::Timing &timing : timings) {
+					if (timing.RunPhase == phase) {
+						core::FrameGraph::Report(
+							timing.Name, core::ProfileCategory::ECS, timing.Milliseconds
+						);
+					}
 				}
 			}
 		}
+		reportTickPhase(WorldProfiling::Commit);
 	}
 
 	Universe::Universe(const UniverseSettings &settings)
@@ -91,6 +112,26 @@ namespace engine::world {
 
 	const World *Universe::Reach(WorldId id) const {
 		return WorldDirectory{Registry, Hosts}.Reach(id);
+	}
+
+	// Lanes finish no sooner than the heaviest world or an even share of the
+	// total, and each lane woken costs a handover. Overlap pays when what it
+	// saves covers the floor for every lane it wakes.
+	bool Universe::LanesPay(std::span<const unsigned> lanes, float total, float heaviest) const {
+		// Distinct lanes, by mask while they fit in one; past that every entry
+		// is counted, which only overstates the cost.
+		uint64_t seen = 0;
+		size_t woken = 0;
+		for (const unsigned lane : lanes) {
+			if (lane >= LaneCount) continue;
+			if (lane < 64) {
+				if ((seen & (uint64_t{1} << lane)) != 0) continue;
+				seen |= uint64_t{1} << lane;
+			}
+			woken++;
+		}
+		const float overlapped = std::max(heaviest, woken > 0 ? total / static_cast<float>(woken) : total);
+		return total - overlapped >= Settings_.WorldParallelFloorMilliseconds * static_cast<float>(woken);
 	}
 
 	void Universe::RefreshLanes(unsigned laneCount) {
@@ -140,36 +181,37 @@ namespace engine::world {
 		// and destroys instanced subareas all day does not grow its registry
 		// forever. Handles are not recycled into stale references because a
 		// destroyed world's handle stops resolving the moment its slot is null.
-		const auto place = [this, &settings, host](size_t index) {
-			const WorldId id{static_cast<uint32_t>(index)};
-			Registry[index] = std::make_unique<World>(id, settings);
-			Hosts[index] = host;
-
-			if (host.IsValid()) {
-				// Never ticked here, and its store is never read. The driver
-				// holds it so that the buses and the directory still know it
-				// exists.
-				Registry[index]->SetState(WorldState::Remote);
-			}
-			RefreshLanes(parallel::Jobs::PinnedWorkerCount());
-			return id;
-		};
-
 		Hosts.resize(Registry.size());
 
 		for (size_t index = 0; index < Registry.size(); index++) {
 			if (Registry[index] == nullptr) {
-				return place(index);
+				return AdoptAt(settings, host, index);
 			}
 		}
 
 		Registry.emplace_back();
 		Hosts.emplace_back();
-		return place(Registry.size() - 1);
+		return AdoptAt(settings, host, Registry.size() - 1);
+	}
+
+	WorldId Universe::AdoptAt(const WorldSettings &settings, core::Name host, size_t index) {
+		if (index >= WorldId::INVALID || index >= Registry.size() || Registry[index] != nullptr) return {};
+		const WorldId id{static_cast<uint32_t>(index)};
+		Registry[index] = std::make_unique<World>(id, settings);
+		if (Settings_.WallClockEpoch >= 0.0) {
+			Registry[index]->Store_.SetResource(WallClock{Settings_.WallClockEpoch, LastClockSample, 0, 0});
+		}
+		Registry[index]->ClockSample = LastClockSample;
+		Registry[index]->StampWallClock();
+		Hosts[index] = host;
+		if (host.IsValid()) Registry[index]->SetState(WorldState::Remote);
+		RefreshLanes(parallel::Jobs::PinnedWorkerCount());
+		return id;
 	}
 
 	WorldId Universe::Create(const WorldSettings &settings, WorldStatus *status) {
 		RequireDriverThread("Create");
+		NoteGlobalMutation();
 
 		const auto report = [status](WorldStatus value) {
 			if (status != nullptr) {
@@ -207,6 +249,7 @@ namespace engine::world {
 
 	WorldId Universe::CreateRemote(const WorldSettings &settings, core::Name host, WorldStatus *status) {
 		RequireDriverThread("CreateRemote");
+		NoteGlobalMutation();
 
 		const auto report = [status](WorldStatus value) {
 			if (status != nullptr) {
@@ -255,6 +298,8 @@ namespace engine::world {
 
 	WorldStatus Universe::Destroy(WorldId id) {
 		RequireDriverThread("Destroy");
+		NoteGlobalMutation();
+		if (RetainedMutation(id)) return WorldStatus::Busy;
 
 		if (Reach(id) == nullptr) {
 			return WorldStatus::NoSuchWorld;
@@ -282,6 +327,8 @@ namespace engine::world {
 
 	WorldStatus Universe::SetState(WorldId id, WorldState state) {
 		RequireDriverThread("SetState");
+		NoteGlobalMutation();
+		if (RetainedMutation(id)) return WorldStatus::Busy;
 
 		World *world = Reach(id);
 		if (world == nullptr) {
@@ -297,12 +344,41 @@ namespace engine::world {
 			return WorldStatus::Ok;
 		}
 
-		world->SetState(state);
+		ApplyState(id, state);
 		return WorldStatus::Ok;
+	}
+
+	bool Universe::OnState(std::function<void(WorldId, ecs::Store &, WorldState)> observer) {
+		RequireDriverThread("OnState");
+		if (Ticking || !observer || StateObservers.size() >= 16) return false;
+		StateObservers.push_back(std::move(observer));
+		return true;
+	}
+
+	void Universe::ApplyState(WorldId id, WorldState state) {
+		World *world = Reach(id);
+		if (!world) return;
+		const auto before = world->State();
+		world->SetState(state);
+		if (world->State() == before || IsRemote(id)) return;
+		world->Storage().BindToCallingThread();
+		// Reuse the structural queue while stores are borrowed. An observer may
+		// request a later transition but cannot destroy this store mid-notification.
+		struct NotificationGuard {
+			bool &Ticking;
+			~NotificationGuard() {
+				Ticking = false;
+			}
+		} guard{Ticking};
+		Ticking = true;
+		for (const auto &observer : StateObservers)
+			observer(id, world->Storage(), world->State());
 	}
 
 	WorldStatus Universe::Recover(WorldId id) {
 		RequireDriverThread("Recover");
+		NoteGlobalMutation();
+		if (RetainedMutation(id)) return WorldStatus::Busy;
 
 		World *world = Reach(id);
 		if (world == nullptr) {
@@ -345,9 +421,7 @@ namespace engine::world {
 			break;
 
 		case Control::Kind::SetState:
-			if (World *world = Reach(control.Target); world != nullptr) {
-				world->SetState(control.State);
-			}
+			ApplyState(control.Target, control.State);
 			break;
 
 		case Control::Kind::Recover:
@@ -429,6 +503,8 @@ namespace engine::world {
 
 	WorldStatus Universe::Reconfigure(WorldId id, const WorldSettings &settings) {
 		RequireDriverThread("Reconfigure");
+		NoteGlobalMutation();
+		if (RetainedMutation(id)) return WorldStatus::Busy;
 		World *world = Reach(id);
 		if (world == nullptr) {
 			return WorldStatus::NoSuchWorld;
@@ -437,14 +513,51 @@ namespace engine::world {
 		return WorldStatus::Ok;
 	}
 
+	WorldStatus Universe::Rename(WorldId id, core::Name name) {
+		return Rename(id, name, {});
+	}
+
+	WorldStatus Universe::Rename(WorldId id, core::Name name, std::span<const PresentationAddress> retiring) {
+		RequireDriverThread("Rename");
+		NoteGlobalMutation();
+		if (RetainedMutation(id)) return WorldStatus::Busy;
+		World *world = Reach(id);
+		if (world == nullptr) return WorldStatus::NoSuchWorld;
+		if (!name.IsValid()) return WorldStatus::NoName;
+		if (name == world->Name()) return WorldStatus::Ok;
+		if (Find(name).IsValid()) return WorldStatus::NameTaken;
+		if (Ticking || TickExchangeFrameOpen() || Settings_.Federated || !Router->RenameReady() ||
+			!PresentationMessages.CanRetireWorld(world->Name(), retiring))
+			return WorldStatus::Busy;
+
+		for (size_t index = 0; index < Registry.size(); ++index) {
+			if (Registry[index] == nullptr) continue;
+			if (IsRemote(WorldId(static_cast<uint32_t>(index)))) return WorldStatus::Busy;
+			ecs::Store &store = Registry[index]->Storage();
+			store.BindToCallingThread();
+			if (const Outbox *outbox = store.Resource<Outbox>(); outbox && !outbox->Pending.empty())
+				return WorldStatus::Busy;
+			if (const Inbox *inbox = store.Resource<Inbox>(); inbox && !inbox->Arrived.empty())
+				return WorldStatus::Busy;
+		}
+		if (HasTickExchangeEndpoints()) return WorldStatus::Busy;
+		world->Rename(name);
+		PresentationMessages.RetireWorld(retiring);
+		return WorldStatus::Ok;
+	}
+
 	bool Universe::TakeReplicationTick(WorldId id) {
 		RequireDriverThread("TakeReplicationTick");
+		NoteGlobalMutation();
+		if (RetainedMutation(id)) return false;
 		World *world = Reach(id);
 		return world != nullptr && world->TakeReplicationTick();
 	}
 
 	WorldStatus Universe::SetRenderingProfile(WorldId id, core::Name profile) {
 		RequireDriverThread("SetRenderingProfile");
+		NoteGlobalMutation();
+		if (RetainedMutation(id)) return WorldStatus::Busy;
 		World *world = Reach(id);
 		if (world == nullptr) {
 			return WorldStatus::NoSuchWorld;
@@ -470,31 +583,37 @@ namespace engine::world {
 
 	void Universe::SetMode(ExecutionMode mode) {
 		RequireDriverThread("SetMode");
+		NoteGlobalMutation();
 		Settings_.Mode = mode;
 	}
 
 	void Universe::SetMaximumCatchUpTicks(int ticks) {
 		RequireDriverThread("SetMaximumCatchUpTicks");
+		NoteGlobalMutation();
 		Settings_.MaximumCatchUpTicks = std::max(ticks, 1);
 	}
 
 	void Universe::SetWorldParallelFloorMilliseconds(float milliseconds) {
 		RequireDriverThread("SetWorldParallelFloorMilliseconds");
+		NoteGlobalMutation();
 		Settings_.WorldParallelFloorMilliseconds = std::max(milliseconds, 0.0f);
 	}
 
 	void Universe::SetBusBudgetPerTick(uint32_t budget) {
 		RequireDriverThread("SetBusBudgetPerTick");
+		NoteGlobalMutation();
 		Settings_.BusBudgetPerTick = budget;
 	}
 
 	void Universe::SetChannelQueueLimit(uint32_t limit) {
 		RequireDriverThread("SetChannelQueueLimit");
+		NoteGlobalMutation();
 		Settings_.ChannelQueueLimit = limit;
 	}
 
 	void Universe::SetChannelsPerWorld(uint32_t channels) {
 		RequireDriverThread("SetChannelsPerWorld");
+		NoteGlobalMutation();
 		Settings_.ChannelsPerWorld = channels;
 	}
 
@@ -510,6 +629,7 @@ namespace engine::world {
 
 	size_t Universe::IngestTraffic(core::Name host, std::span<const Envelope> traffic) {
 		RequireDriverThread("IngestTraffic");
+		NoteGlobalMutation();
 		return Router->Ingest(host, traffic, WorldDirectory{Registry, Hosts});
 	}
 
@@ -518,16 +638,20 @@ namespace engine::world {
 	}
 
 	std::vector<RemoteDelivery> Universe::TakeOutbound() {
+		RequireDriverThread("TakeOutbound");
+		NoteGlobalMutation();
 		return Router->TakeOutbound();
 	}
 
 	bool Universe::Deliver(core::Name world, const Delivery &delivery) {
 		RequireDriverThread("Deliver");
+		NoteGlobalMutation();
 		return Router->QueueDelivery(Find(world), delivery, WorldDirectory{Registry, Hosts}, Settings_);
 	}
 
 	void Universe::InjectTraffic(std::vector<Envelope> traffic) {
 		RequireDriverThread("InjectTraffic");
+		NoteGlobalMutation();
 		Router->Inject(std::move(traffic));
 	}
 
@@ -546,16 +670,19 @@ namespace engine::world {
 
 	BusStatus Universe::SetSharedStoreValue(BusKind store, core::Name key, std::span<const std::byte> value) {
 		RequireDriverThread("SetSharedStoreValue");
+		NoteGlobalMutation();
 		return Router->SetSharedStoreValue(store, key, value);
 	}
 
 	BusStatus Universe::RemoveSharedStoreValue(BusKind store, core::Name key) {
 		RequireDriverThread("RemoveSharedStoreValue");
+		NoteGlobalMutation();
 		return Router->RemoveSharedStoreValue(store, key);
 	}
 
 	BusStatus Universe::ReplaceSharedStoreEntries(BusKind store, std::span<const SharedStoreEntry> entries) {
 		RequireDriverThread("ReplaceSharedStoreEntries");
+		NoteGlobalMutation();
 		return Router->ReplaceSharedStoreEntries(store, entries);
 	}
 
@@ -567,6 +694,12 @@ namespace engine::world {
 	}
 
 	bool Universe::Save(core::ByteWriter &writer) const {
+		return SaveInternal(writer, {}, nullptr);
+	}
+
+	bool Universe::SaveInternal(
+		core::ByteWriter &writer, core::Name affected, std::vector<std::byte> *affectedStore
+	) const {
 		RequireDriverThread("Save");
 		if (Ticking) return false;
 
@@ -593,6 +726,7 @@ namespace engine::world {
 			writer.WriteDouble(world->Settings().IdleTickRate);
 			writer.WriteDouble(world->Settings().PhysicsTickRate);
 			writer.WriteDouble(world->Settings().ReplicationTickRate);
+			writer.WriteDouble(world->Settings().ScriptTickRate);
 			writer.WriteDouble(world->Settings().GlobalSimulatedNetworkLatency);
 			writer.WriteUInt8(static_cast<uint8_t>(world->Settings().IsolationLevel));
 			writer.WriteUInt32(world->Settings().FaultLimit);
@@ -605,14 +739,32 @@ namespace engine::world {
 			// answering for a world that is still running somewhere else.
 			writer.WriteName(index < Hosts.size() ? Hosts[index] : core::Name{});
 
+			const auto clock = world->Timestep.Capture();
+			core::FixedTimestep checkedClock;
+			if (!checkedClock.Restore(clock) || !std::isfinite(world->ReplicationAccumulator) ||
+				world->ReplicationAccumulator < 0.0) {
+				return false;
+			}
+			writer.WriteDouble(clock.Rate);
+			writer.WriteDouble(clock.Accumulator);
+			writer.WriteUInt64(clock.Ticks);
+			writer.WriteUInt64(clock.DroppedTicks);
+			writer.WriteDouble(world->ReplicationAccumulator);
+			writer.WriteBool(world->ReplicationPending);
+			writer.WriteBool(world->HoldingChanges);
+			writer.WriteUInt64(world->Stats.ReplicationTicks);
+			writer.WriteUInt32(world->Stats.Faults);
+			writer.WriteUInt32(world->ConsecutiveFaults);
+
 			// Length-prefixed, so a reader that does not understand a world can
 			// skip it rather than losing its place in the stream.
-			core::ByteWriter storage;
+			core::ByteWriter storage(0, writer.Remaining());
 			if (!const_cast<World *>(world.get())->Storage().Save(storage)) {
 				return false;
 			}
 			writer.WriteUInt32(static_cast<uint32_t>(storage.Size()));
 			writer.WriteRaw(storage.Bytes().data(), storage.Size());
+			if (affectedStore != nullptr && world->Name() == affected) *affectedStore = storage.TakeBytes();
 		}
 
 		// --- buses ---
@@ -622,6 +774,63 @@ namespace engine::world {
 	}
 
 	bool Universe::Load(core::ByteReader &reader) {
+		RequireDriverThread("Load");
+		NoteGlobalMutation();
+		if (RetainedSourceRevision != 0) {
+			RetentionViolation = true;
+			return false;
+		}
+		return LoadInternal(reader, nullptr, {});
+	}
+
+	uint64_t Universe::MutationRevision() const noexcept {
+		RequireDriverThread("MutationRevision");
+		return GlobalMutationRevision;
+	}
+
+	void Universe::NoteGlobalMutation() noexcept {
+		if (GlobalMutationRevision != UINT64_MAX) ++GlobalMutationRevision;
+	}
+
+	bool Universe::StageReplacement(
+		const Universe &live, core::Name affected, size_t byteLimit, std::vector<std::byte> *affectedStore
+	) {
+		RequireDriverThread("StageReplacement");
+		live.RequireDriverThread("StageReplacement source");
+		const uint64_t revision = live.MutationRevision();
+		core::ByteWriter bytes(0, byteLimit);
+		if (!live.SaveInternal(bytes, affected, affectedStore)) return false;
+		core::ByteReader reader(bytes.Bytes());
+		return LoadReplacement(reader, live, affected, revision) && reader.Remaining() == 0;
+	}
+
+	bool Universe::LoadReplacement(
+		core::ByteReader &reader, const Universe &live, core::Name affected, uint64_t sourceRevision
+	) {
+		if (&live == this || live.Ticking || live.TickExchangeFrameOpen() || RetainedSourceRevision != 0 ||
+			live.RetainedSourceRevision != 0 || sourceRevision == UINT64_MAX ||
+			live.MutationRevision() != sourceRevision)
+			return false;
+		RequireDriverThread("LoadReplacement");
+		live.RequireDriverThread("LoadReplacement source");
+		const WorldId target = live.Find(affected);
+		for (const auto &control : live.Pending) {
+			if ((control.What == Control::Kind::Create && control.Settings.Name == affected) ||
+				(control.What != Control::Kind::Create && control.Target == target && target.IsValid()))
+				return false;
+		}
+		NoteGlobalMutation();
+		RetainedSourceRevision = sourceRevision;
+		RetainedSource = &live;
+		if (!LoadInternal(reader, &live, affected) || live.MutationRevision() != sourceRevision) {
+			RetainedSourceRevision = 0;
+			RetainedSource = nullptr;
+			return false;
+		}
+		return true;
+	}
+
+	bool Universe::LoadInternal(core::ByteReader &reader, const Universe *layout, core::Name affected) {
 		RequireDriverThread("Load");
 		if (Ticking) return false;
 
@@ -636,6 +845,8 @@ namespace engine::world {
 			LaneByWorld.clear();
 			Pending.clear();
 			Router->Reset();
+			RetainedWorlds.clear();
+			RetentionViolation = false;
 			return false;
 		};
 
@@ -647,8 +858,10 @@ namespace engine::world {
 		}
 
 		const uint32_t version = reader.ReadUInt32();
-		if (version != SNAPSHOT_VERSION) {
-			ENGINE_ERROR("universe: snapshot version {}, this build reads {}.", version, SNAPSHOT_VERSION);
+		if (version != SNAPSHOT_VERSION && version != 7 && version != 6) {
+			ENGINE_ERROR(
+				"universe: snapshot version {}, this build reads 6, 7 and {}.", version, SNAPSHOT_VERSION
+			);
 			return abandon();
 		}
 
@@ -658,6 +871,10 @@ namespace engine::world {
 		Settings_.Federated = reader.ReadBool();
 		Settings_.ChannelQueueLimit = reader.ReadUInt32();
 		Settings_.ChannelsPerWorld = reader.ReadUInt32();
+		if (layout != nullptr) {
+			Registry.resize(layout->Registry.size());
+			Hosts.resize(layout->Registry.size());
+		}
 
 		const uint32_t worlds = reader.ReadUInt32();
 		for (uint32_t index = 0; index < worlds && !reader.Failed(); index++) {
@@ -667,6 +884,7 @@ namespace engine::world {
 			settings.IdleTickRate = reader.ReadDouble();
 			settings.PhysicsTickRate = reader.ReadDouble();
 			settings.ReplicationTickRate = reader.ReadDouble();
+			if (version >= 7) settings.ScriptTickRate = reader.ReadDouble();
 			settings.GlobalSimulatedNetworkLatency = reader.ReadDouble();
 			settings.IsolationLevel = static_cast<Isolation>(reader.ReadUInt8());
 			settings.FaultLimit = reader.ReadUInt32();
@@ -674,6 +892,29 @@ namespace engine::world {
 
 			const auto state = static_cast<WorldState>(reader.ReadUInt8());
 			const core::Name host = reader.ReadName();
+			core::FixedTimestep::State clock;
+			double replicationAccumulator = 0.0;
+			uint8_t replicationPending = 0;
+			uint8_t holdingChanges = 0;
+			uint64_t replicationTicks = 0;
+			uint32_t faults = 0;
+			uint32_t consecutiveFaults = 0;
+			if (version >= 8) {
+				clock.Rate = reader.ReadDouble();
+				clock.Accumulator = reader.ReadDouble();
+				clock.Ticks = reader.ReadUInt64();
+				clock.DroppedTicks = reader.ReadUInt64();
+				replicationAccumulator = reader.ReadDouble();
+				replicationPending = reader.ReadUInt8();
+				holdingChanges = reader.ReadUInt8();
+				replicationTicks = reader.ReadUInt64();
+				faults = reader.ReadUInt32();
+				consecutiveFaults = reader.ReadUInt32();
+				if (!std::isfinite(replicationAccumulator) || replicationAccumulator < 0.0 ||
+					replicationPending > 1 || holdingChanges > 1) {
+					return abandon();
+				}
+			}
 
 			// The other side of the length prefix Save wrote. Sized to nothing
 			// when the reader has already failed, because a length read out of
@@ -688,14 +929,29 @@ namespace engine::world {
 				return abandon();
 			}
 
-			const WorldId id = Adopt(settings, host);
+			const WorldId requested = layout == nullptr ? WorldId{} : layout->Find(settings.Name);
+			if (layout != nullptr && (!requested.IsValid() || layout->HostOf(requested) != host))
+				return abandon();
+			const WorldId id =
+				layout == nullptr ? Adopt(settings, host) : AdoptAt(settings, host, requested.Index);
+			if (!id.IsValid()) return abandon();
 			World *world = Reach(id);
 
 			core::ByteReader worldReader(storage);
 			if (!world->Storage().Load(worldReader)) {
 				return abandon();
 			}
-			world->SetState(state);
+			if (version >= 8) {
+				if (!world->Timestep.Restore(clock)) return abandon();
+				world->ReplicationAccumulator = replicationAccumulator;
+				world->ReplicationPending = replicationPending != 0;
+				world->HoldingChanges = holdingChanges != 0;
+				world->Stats.DroppedTicks = clock.DroppedTicks;
+				world->Stats.ReplicationTicks = replicationTicks;
+				world->Stats.Faults = faults;
+				world->ConsecutiveFaults = consecutiveFaults;
+			}
+			ApplyState(id, state);
 		}
 
 		// After the worlds, so a subscriber naming one resolves against the
@@ -706,17 +962,109 @@ namespace engine::world {
 		if (reader.Failed()) {
 			return abandon();
 		}
+		if (layout != nullptr) {
+			if (Count() != layout->Count() || layout->MutationRevision() != RetainedSourceRevision)
+				return abandon();
+			// Snapshot format intentionally omits transient router queues. Keep the
+			// live router's complete value state in this isolated candidate instead.
+			Router = std::make_unique<BusRouter>(*layout->Router);
+			Settings_ = layout->Settings_;
+			Stats = layout->Stats;
+			LaneByWorld = layout->LaneByWorld;
+			LaneCount = layout->LaneCount;
+			Pending = layout->Pending;
+			RetainedWorlds.resize(Registry.size());
+			for (size_t index = 0; index < Registry.size(); ++index) {
+				if (Registry[index] == nullptr || Registry[index]->Name() == affected) continue;
+				if (index >= layout->Registry.size() || !layout->Registry[index] ||
+					layout->Registry[index]->Name() != Registry[index]->Name())
+					return abandon();
+				RetainedWorlds[index] = {
+					Registry[index]->Name(), layout->Registry[index]->Storage().Identity()
+				};
+			}
+		}
 
 		return true;
 	}
 
+	bool Universe::IsRetained(WorldId id) const {
+		return id.IsValid() && id.Index < RetainedWorlds.size() && RetainedWorlds[id.Index].Identity != 0;
+	}
+
+	uint64_t Universe::ProjectedStoreIdentity(WorldId id) const {
+		return IsRetained(id) ? RetainedWorlds[id.Index].Identity : 0;
+	}
+
+	uint64_t Universe::StoreIdentityOf(WorldId id) const noexcept {
+		const World *world = Reach(id);
+		return world == nullptr ? 0 : const_cast<World *>(world)->Storage().Identity();
+	}
+
+	bool Universe::RetainedMutation(WorldId id) {
+		if (!IsRetained(id)) return false;
+		RetentionViolation = true;
+		return true;
+	}
+
+	bool Universe::CanCommitRetainedWorlds(const Universe &live) const noexcept {
+		if (&live == this || !IsOnDriverThread() || !live.IsOnDriverThread() || Ticking || live.Ticking ||
+			EntryDepth != 0 || live.EntryDepth != 0 || TickExchangeFrameOpen() ||
+			live.TickExchangeFrameOpen() || RetentionViolation || RetainedSourceRevision == 0 ||
+			RetainedSource != &live || live.RetainedSourceRevision != 0 ||
+			live.MutationRevision() != RetainedSourceRevision)
+			return false;
+		for (size_t index = 0; index < RetainedWorlds.size(); ++index) {
+			const auto &expected = RetainedWorlds[index];
+			if (expected.Identity == 0) continue;
+			if (index >= live.Registry.size() || index >= Registry.size() || !Registry[index] ||
+				!live.Registry[index] || live.Registry[index]->Name() != expected.Name ||
+				Registry[index]->Name() != expected.Name ||
+				live.Registry[index]->Storage().Identity() != expected.Identity ||
+				live.HostOf(WorldId(static_cast<uint32_t>(index))) != Hosts[index])
+				return false;
+		}
+		return true;
+	}
+
+	bool Universe::CommitRetainedWorlds(Universe &live) noexcept {
+		if (!CanCommitRetainedWorlds(live)) return false;
+		NoteGlobalMutation();
+		for (size_t index = 0; index < RetainedWorlds.size(); ++index)
+			if (RetainedWorlds[index].Identity != 0) Registry[index].swap(live.Registry[index]);
+		RetainedWorlds.clear();
+		RetainedSourceRevision = 0;
+		RetainedSource = nullptr;
+		live.NoteGlobalMutation();
+		return true;
+	}
+
+	bool Universe::CanReplaceWith(const Universe &candidate, bool transferRetained) const noexcept {
+		if (&candidate == this || !IsOnDriverThread() || !candidate.IsOnDriverThread() || Ticking ||
+			candidate.Ticking || TickExchangeFrameOpen() || candidate.TickExchangeFrameOpen() ||
+			EntryDepth != 0 || candidate.EntryDepth != 0 || RetainedSourceRevision != 0)
+			return false;
+		if (transferRetained) return candidate.CanCommitRetainedWorlds(*this);
+		return candidate.RetainedSourceRevision == 0;
+	}
+
 	void Universe::ReplaceWith(Universe &candidate) {
 		RequireDriverThread("ReplaceWith");
+		NoteGlobalMutation();
 		candidate.RequireDriverThread("ReplaceWith");
+		if (RetainedSourceRevision != 0) {
+			RetentionViolation = true;
+			return;
+		}
+		if (candidate.RetainedSourceRevision != 0) {
+			candidate.RetentionViolation = true;
+			return;
+		}
 		if (Ticking || candidate.Ticking) {
 			std::abort();
 		}
 
+		candidate.NoteGlobalMutation();
 		// The candidate was loaded and rehydrated before this point. Swapping the
 		// owned state is the commit: the old universe remains intact until every
 		// parser and rehydration check has accepted the checkpoint.
@@ -730,6 +1078,7 @@ namespace engine::world {
 		swap(LaneCount, candidate.LaneCount);
 		swap(Pending, candidate.Pending);
 		swap(Router, candidate.Router);
+		PresentationMessages.CommitStaging();
 
 		// These are per-frame scratch spans into the old registry. No paused
 		// checkpoint has a running batch, so clearing them preserves the next
@@ -745,7 +1094,29 @@ namespace engine::world {
 	}
 
 	void Universe::Tick(float frameSeconds) {
+		double sample = 0.0;
+		if (Settings_.WallClockEpoch >= 0.0) {
+			PinnedClockSeconds += static_cast<double>(frameSeconds);
+			sample = PinnedClockSeconds;
+		} else {
+			sample = SampleClockSeconds();
+		}
+		Tick(frameSeconds, sample);
+	}
+
+	void Universe::Tick(float frameSeconds, double clockSeconds) {
 		RequireDriverThread("Tick");
+		// Handed to every world before any of them ticks, so all of this
+		// driver tick's scripts read one `os.clock()` value.
+		LastClockSample = clockSeconds;
+		for (const auto &world : Registry) {
+			if (world != nullptr) world->ClockSample = clockSeconds;
+		}
+		NoteGlobalMutation();
+		if (!RetainedWorlds.empty()) {
+			RetentionViolation = true;
+			return;
+		}
 		ENGINE_PROFILE_CAT("Universe::Tick", engine::core::ProfileCategory::Simulation);
 		if (Ticking) {
 			ENGINE_ERROR("universe: Tick called while an exchange frame is open");
@@ -872,15 +1243,16 @@ namespace engine::world {
 		bool parallel = false;
 		{
 			ENGINE_PROFILE_CAT("select dispatch", engine::core::ProfileCategory::Simulation);
-			float estimatedWorldMilliseconds = 0.0f;
+			float estimated = 0.0f;
+			float heaviest = 0.0f;
 			for (size_t index = 0; index < ActiveList.size(); index++) {
-				estimatedWorldMilliseconds += ActiveList[index]->Statistics().LastTickMilliseconds *
-											  static_cast<float>(OwedList[index]);
+				const float estimate = ActiveList[index]->Statistics().LastTickMilliseconds *
+									   static_cast<float>(OwedList[index]);
+				estimated += estimate;
+				heaviest = std::max(heaviest, estimate);
 			}
-
 			parallel = Settings_.Mode == ExecutionMode::WorldParallel && !parallel::ForceSerialCompute() &&
-					   order.size() > 1 &&
-					   estimatedWorldMilliseconds >= Settings_.WorldParallelFloorMilliseconds;
+					   order.size() > 1 && LanesPay(DispatchLanes, estimated, heaviest);
 		}
 
 		if (parallel && !ActiveList.empty() && LaneCount > 0) {
@@ -911,10 +1283,8 @@ namespace engine::world {
 				"worlds (pinned workers)", core::ProfileCategory::ECS, batch.BusyMilliseconds
 			);
 
-			// Rebuild the hierarchy the worker thread would have recorded: world,
-			// scheduler, phase, then system. Flat system reports made `ecs.systems`
-			// look like a leaf and erased the distinction between pre-simulation,
-			// simulation, post-simulation and pre-render.
+			// Preserve tick housekeeping beside the scheduler subtree so worker
+			// setup, preparation and commit remain attributable after the join.
 			for (size_t at = 0; at < ActiveList.size(); at++) {
 				World *world = ActiveList[at];
 				if (world == nullptr || OwedList[at] == 0) {
@@ -922,7 +1292,10 @@ namespace engine::world {
 				}
 
 				ReportWorkerSchedulerTimings(
-					*world, world->Systems().Timings(), world->Statistics().LastTickMilliseconds
+					*world,
+					world->Systems().Timings(),
+					world->Statistics().LastTickMilliseconds,
+					WorldProfiling::TickPhases(*world)
 				);
 			}
 		} else {
@@ -975,6 +1348,11 @@ namespace engine::world {
 
 	WorldStatus Universe::StepPaused(WorldId id, const std::function<void()> &boundary) {
 		RequireDriverThread("StepPaused");
+		NoteGlobalMutation();
+		if (!RetainedWorlds.empty()) {
+			RetentionViolation = true;
+			return WorldStatus::Busy;
+		}
 		if (Ticking) {
 			return WorldStatus::WrongThread;
 		}
@@ -1024,6 +1402,8 @@ namespace engine::world {
 
 	WorldStatus Universe::Present(WorldId id, float frameSeconds, float alpha) {
 		RequireDriverThread("Present");
+		NoteGlobalMutation();
+		if (RetainedMutation(id)) return WorldStatus::Busy;
 
 		if (Reach(id) == nullptr) {
 			return WorldStatus::NoSuchWorld;
@@ -1041,6 +1421,10 @@ namespace engine::world {
 		std::span<const Presentation> requests, const std::function<void(WorldId, ecs::Store &)> &collect
 	) {
 		RequireDriverThread("PresentMany");
+		NoteGlobalMutation();
+		for (const auto &request : requests) {
+			if (RetainedMutation(request.World)) return 0;
+		}
 
 		if (Ticking) return 0;
 
@@ -1105,6 +1489,7 @@ namespace engine::world {
 
 	WorldStatus Universe::Enter(WorldId id, const std::function<void(ecs::Store &, ecs::Scheduler &)> &body) {
 		RequireDriverThread("Enter");
+		if (RetainedMutation(id)) return WorldStatus::Busy;
 
 		if (Ticking) {
 			// The world may be mid-tick on a worker, and the store's affinity
@@ -1120,11 +1505,25 @@ namespace engine::world {
 
 		// Rebound because the last thread to hold it was a job worker.
 		world->Storage().BindToCallingThread();
+		struct EntryScope {
+			size_t &Depth;
+			explicit EntryScope(size_t &depth) : Depth(depth) {
+				++Depth;
+			}
+			~EntryScope() {
+				--Depth;
+			}
+		} entry(EntryDepth);
 		body(world->Storage(), world->Systems());
 		return WorldStatus::Ok;
 	}
 
 	WorldStatus Universe::Enter(WorldId id, const std::function<void(ecs::Store &)> &body) {
 		return Enter(id, [&body](ecs::Store &store, ecs::Scheduler &) { body(store); });
+	}
+
+	bool Universe::IsEntering() const {
+		RequireDriverThread("IsEntering");
+		return EntryDepth != 0;
 	}
 }

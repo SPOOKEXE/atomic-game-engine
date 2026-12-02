@@ -64,7 +64,7 @@
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/effects/Particles.hpp>
-#include <engine/scene/VectorField.hpp>
+#include <engine/scene/environment/VectorField.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -202,20 +202,6 @@ namespace engine::effects {
 		bool Refused = false;
 	};
 	static_assert(sizeof(EmitterSlot) == 12);
-
-	// Where an emitter emits from, in world space.
-	//
-	// **One column read and never a walk.** An emitter parented to an
-	// `Attachment` takes that attachment's resolved world frame, and one parented
-	// to a part takes the part's `Transform` - both of which are already there by
-	// the time this runs, because `ResolveAttachments` is registered ahead of it.
-	// An emitter parented to neither emits from the origin, which is visible and
-	// therefore better than emitting nothing.
-	//
-	// @param store   The world.
-	// @param emitter The emitter instance.
-	// @return Its world-space frame.
-	core::CFrame EmitterFrame(const ecs::Store &store, ecs::Entity emitter);
 
 	// How big the volume an emitter spawns inside is, as a half-extent.
 	//
@@ -366,11 +352,11 @@ namespace engine::effects {
 		// Variable timing is resolved from the world's texture catalogue. The
 		// name remains stable across content replacement and world boundaries.
 		core::Name FlipbookTexture;
-		// Rate converting particle age to time in the variable frame timeline.
+		// Multiplier applied to variable frame durations.
 		float FlipbookTimelineScale = 1.0f;
-		// Whether frame durations come from the resolved texture sequence.
+		// Whether the texture uses per-frame durations instead of a fixed rate.
 		bool VariableFlipbookTiming = false;
-		// Whether the resolved sequence cannot provide usable frame timing.
+		// Set when authored variable timing could not be resolved or validated.
 		bool InvalidFlipbookTiming = false;
 	};
 
@@ -611,6 +597,12 @@ namespace engine::effects {
 		// step never read it, and growing their hot row made the earlier cached
 		// spawn-plan experiment slower. The index is the block index.
 		std::vector<ecs::Entity> FrameParents;
+
+		// A fold of the authored fields `render::CollectParticleBatches` copies
+		// into each batch, by block index. An authored edit moves
+		// `LayoutRevision` only when this key changes, so a script that rewrites
+		// `Rate` or `Enabled` every tick keeps the presented layout.
+		std::vector<uint64_t> BatchKeys;
 
 		// The texture catalogue revision already reflected in `Blocks`.
 		uint64_t TextureRevision = 0;

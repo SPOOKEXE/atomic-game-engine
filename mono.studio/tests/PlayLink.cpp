@@ -11,8 +11,12 @@
 // about pixels and would be worthless, because the whole value of the panel is
 // the difference between the two sides.
 
+#include "PlayedInput.hpp"
+
 #include <engine/core/Paths.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Instance.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/effects/ParticleSystem.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/examples/DemosLoader.hpp>
@@ -21,35 +25,45 @@
 #include <engine/parallel/Jobs.hpp>
 #include <engine/physics/Characters.hpp>
 #include <engine/physics/Pipeline.hpp>
-#include <engine/render/PortalImageHost.hpp>
+#include <engine/physics/WorkBudget.hpp>
 #include <engine/render/Renderer.hpp>
-#include <engine/render/WorldPresentation.hpp>
-#include <engine/scene/ActiveCamera.hpp>
+#include <engine/render/capture/FrameCapture.hpp>
+#include <engine/render/portal/PortalImageHost.hpp>
+#include <engine/render/presentation/WorldPresentation.hpp>
+#include <engine/replication/Defaults.hpp>
 #include <engine/scene/Attachments.hpp>
-#include <engine/scene/Characters.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/Controls.hpp>
-#include <engine/scene/EditableImage.hpp>
-#include <engine/scene/EditableMesh.hpp>
 #include <engine/scene/Enums.hpp>
-#include <engine/scene/Gravity.hpp>
-#include <engine/scene/Input.hpp>
 #include <engine/scene/Ownership.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/ShaderLens.hpp>
-#include <engine/scene/Sunlight.hpp>
-#include <engine/scene/SurfaceCameras.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/Wire.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Input.hpp>
+#include <engine/scene/content/ShaderLens.hpp>
+#include <engine/scene/editable/EditableImage.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/environment/WeatherClock.hpp>
+#include <engine/scene/environment/WeatherCompute.hpp>
+#include <engine/scene/portals/CameraPortalView.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/PortalTransfer.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/weather/Clock.hpp>
+#include <engine/weather/Runtime.hpp>
 #include <engine/world/Postbox.hpp>
 #include <engine/world/Universe.hpp>
 
 #include <SDL3/SDL.h>
+#include <SDL3/SDL_events.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -216,6 +230,10 @@ namespace {
 				engine::script::MakeScript(store, engine::examples::ExamplePath(script), script) !=
 				engine::ecs::NULL_ENTITY
 			);
+			REQUIRE(
+				engine::examples::MountDemoCamera(store, engine::examples::ExamplePath(script)) !=
+				engine::ecs::NULL_ENTITY
+			);
 			engine::script::RuntimeLimits limits;
 			limits.Role = engine::script::HostRole{.Server = true, .Client = true, .Studio = true};
 			std::string error;
@@ -232,6 +250,34 @@ namespace {
 			engine::core::Paths::SetAssetsOverride(Previous);
 		}
 	};
+}
+
+TEST_CASE("blocked physics never enters Play replica snapshots", "[studio][playlink][work-budget]") {
+	Fixture fixture;
+	const Entity body = fixture.Spawn(1);
+	PlayLink link;
+	std::string error;
+	REQUIRE(link.Start(fixture.Worlds, fixture.Authority, TICK_RATE, error));
+	SECTION("a pending join") {}
+	SECTION("an established replica") {
+		fixture.Step(link, 2);
+		REQUIRE(fixture.ReplicaX(link, body).has_value());
+	}
+	const auto before = fixture.ReplicaX(link, body);
+	fixture.Worlds.Enter(fixture.Authority, [&](Store &store) {
+		engine::physics::RegisterPhysicsComponents();
+		engine::physics::PhysicsWorkBudget failed;
+		failed.Blocked = true;
+		failed.ExhaustedStage = engine::physics::PhysicsWorkStage::Solver;
+		store.SetResource(failed);
+		store.Set(body, Transform{CFrame{Vector3{40, 0, 0}}});
+	});
+	const auto messages = link.Report().TotalMessages;
+	link.Step(fixture.Worlds);
+	CHECK_FALSE(link.FlushPausedState(fixture.Worlds));
+	CHECK(fixture.ReplicaX(link, body) == before);
+	CHECK(link.Report().TotalMessages == messages);
+	link.Stop(fixture.Worlds);
 }
 
 TEST_CASE("a play link gives the run a second world", "[studio][playlink]") {
@@ -280,6 +326,9 @@ TEST_CASE("studio play carries procedural PBR content into its replica", "[studi
 		CHECK(link.Report().Bytes <= 50 * 1024);
 	}
 	fixture.Worlds.Enter(link.ReplicaWorld(), [](Store &store) {
+		const Entity sharedAssets =
+			engine::scene::ServiceOf(store, engine::ecs::Classes::Find(Name("ReplicatedStorage")));
+		REQUIRE(sharedAssets != engine::ecs::NULL_ENTITY);
 		const std::array maps{
 			"PbrDemo_Colour",
 			"PbrDemo_Normal",
@@ -290,8 +339,9 @@ TEST_CASE("studio play carries procedural PBR content into its replica", "[studi
 		};
 		std::array<Name, std::tuple_size_v<decltype(maps)>> mapContent{};
 		for (size_t index = 0; index < maps.size(); index++) {
-			const Entity imageEntity = InScene(store, maps[index]);
+			const Entity imageEntity = store.FindFirstChild(sharedAssets, maps[index]);
 			REQUIRE(imageEntity != engine::ecs::NULL_ENTITY);
+			CHECK(store.ParentOf(imageEntity) == sharedAssets);
 			const auto *image = store.Get<engine::scene::EditableImage>(imageEntity);
 			REQUIRE(image != nullptr);
 			CHECK(image->Width == 256);
@@ -302,8 +352,10 @@ TEST_CASE("studio play carries procedural PBR content into its replica", "[studi
 		}
 
 		for (const char *partName : {"DefaultPbr", "CoolStonePbr", "FillStonePbr", "WarmStonePbr"}) {
-			const Entity meshEntity = InScene(store, std::string(partName) + "_ReliefMesh");
+			const Entity meshEntity =
+				store.FindFirstChild(sharedAssets, std::string(partName) + "_ReliefMesh");
 			REQUIRE(meshEntity != engine::ecs::NULL_ENTITY);
+			CHECK(store.ParentOf(meshEntity) == sharedAssets);
 			const auto *mesh = store.Get<engine::scene::EditableMesh>(meshEntity);
 			REQUIRE(mesh != nullptr);
 			CHECK(mesh->Positions.size() == 85 * 113);
@@ -364,6 +416,12 @@ TEST_CASE(
 			store.Get<engine::scene::Character>(engine::scene::CharacterOf(store, link.Player()));
 		REQUIRE(active != nullptr);
 		REQUIRE(character != nullptr);
+		CHECK(store.ParentOf(active->Entity) == engine::scene::WorkspaceOf(store));
+		size_t cameraCount = 0;
+		store.Each<const engine::scene::Camera>([&](Entity entity, const engine::scene::Camera &) {
+			if (store.ClassOf(entity) == engine::scene::CameraClass()) ++cameraCount;
+		});
+		CHECK(cameraCount == 1);
 		const auto *subject = store.Get<engine::scene::CameraSubject>(active->Entity);
 		REQUIRE(subject != nullptr);
 		CHECK(subject->Automatic);
@@ -499,7 +557,7 @@ TEST_CASE("server and client viewport cameras stay local through a play link", "
 	serverPose.Frame.Position = Vector3{31.0f, 17.0f, -9.0f};
 	Entity serverCamera;
 	fixture.Worlds.Enter(fixture.Authority, [&](Store &store) {
-		serverCamera = studio::CreateRuntimeCamera(store, "ServerCamera", serverPose);
+		serverCamera = studio::CreateRuntimeCamera(store, serverPose);
 	});
 	REQUIRE(serverCamera != engine::ecs::NULL_ENTITY);
 
@@ -509,10 +567,22 @@ TEST_CASE("server and client viewport cameras stay local through a play link", "
 	fixture.Step(link, 32);
 
 	Entity clientCamera;
-	fixture.Worlds.Enter(link.ReplicaWorld(), [&](const Store &store) {
+	fixture.Worlds.Enter(link.ReplicaWorld(), [&](Store &store) {
 		clientCamera = studio::RuntimeCameraOf(store);
 		REQUIRE(clientCamera != engine::ecs::NULL_ENTITY);
-		CHECK_FALSE(store.Alive(serverCamera));
+		CHECK(engine::scene::WorldCameraOf(store) == engine::ecs::NULL_ENTITY);
+		// Entity numbers are local to each store; count and inspect this client's own eye.
+		size_t cameras = 0;
+		store.Each<const engine::scene::Camera>([&](Entity entity, const engine::scene::Camera &) {
+			if (store.ClassOf(entity) == engine::scene::CameraClass()) {
+				++cameras;
+				CHECK(entity == clientCamera);
+			}
+		});
+		CHECK(cameras == 1);
+		CHECK(Store::IsPredicted(clientCamera));
+		CHECK(store.InstanceNameOf(clientCamera) == Name("Camera"));
+		CHECK(store.Has<engine::ecs::ClientLocal>(clientCamera));
 		CHECK(store.Get<Transform>(clientCamera)->Frame.Position != serverPose.Frame.Position);
 	});
 
@@ -523,12 +593,19 @@ TEST_CASE("server and client viewport cameras stay local through a play link", "
 	focusedPose.Frame.Position = Vector3{8.0f, 41.0f, -16.0f};
 	Entity focusedCamera;
 	fixture.Worlds.Enter(fixture.Authority, [&](Store &store) {
-		focusedCamera = studio::CreateRuntimeCamera(store, "FocusedServerCamera", focusedPose);
+		focusedCamera = studio::CreateRuntimeCamera(store, focusedPose);
 	});
 	REQUIRE(focusedCamera != engine::ecs::NULL_ENTITY);
 	fixture.Step(link, 4);
-	fixture.Worlds.Enter(link.ReplicaWorld(), [&](const Store &store) {
-		CHECK_FALSE(store.Alive(focusedCamera));
+	fixture.Worlds.Enter(link.ReplicaWorld(), [&](Store &store) {
+		size_t cameras = 0;
+		store.Each<const engine::scene::Camera>([&](Entity entity, const engine::scene::Camera &) {
+			if (store.ClassOf(entity) == engine::scene::CameraClass()) {
+				++cameras;
+				CHECK(entity == clientCamera);
+			}
+		});
+		CHECK(cameras == 1);
 		CHECK(store.Get<Transform>(clientCamera)->Frame.Position != focusedPose.Frame.Position);
 	});
 
@@ -655,6 +732,62 @@ TEST_CASE("a value written after the join crosses too", "[studio][playlink]") {
 	// this arrived as a change rather than in a fresh snapshot.
 	CHECK(link.Report().Applied > 0);
 	CHECK(link.Report().TotalMessages > 1);
+}
+
+TEST_CASE("workspace surface resources cross snapshots and deltas", "[studio][playlink][surfacebudget]") {
+	Fixture fixture;
+	engine::scene::RegisterSceneClasses();
+	const auto replicated = engine::replication::DefaultReplicatedComponents();
+	const auto limitRow = std::find_if(replicated.begin(), replicated.end(), [](const auto &component) {
+		return component.Name == "scene.SurfaceLimit";
+	});
+	const auto bouncesRow = std::find_if(replicated.begin(), replicated.end(), [](const auto &component) {
+		return component.Name == "scene.SurfaceBounces";
+	});
+	REQUIRE(limitRow != replicated.end());
+	REQUIRE(bouncesRow != replicated.end());
+	CHECK(limitRow->Resource);
+	CHECK(bouncesRow->Resource);
+	Entity workspace = engine::ecs::NULL_ENTITY;
+	fixture.Worlds.Enter(fixture.Authority, [&](Store &store) {
+		engine::scene::InstallServices(store);
+		workspace = engine::scene::WorkspaceOf(store);
+		int32_t panes = 320;
+		int32_t bounces = 1;
+		REQUIRE(store.SetProperty(workspace, Name("MaxSurfaces"), &panes, sizeof(panes)));
+		REQUIRE(store.SetProperty(workspace, Name("SurfaceBounces"), &bounces, sizeof(bounces)));
+	});
+
+	PlayLink link;
+	std::string error;
+	REQUIRE(link.Start(fixture.Worlds, fixture.Authority, TICK_RATE, error));
+	fixture.Step(link, 32);
+
+	auto replicaValues = [&]() {
+		std::pair<int32_t, int32_t> values{};
+		fixture.Worlds.Enter(link.ReplicaWorld(), [&](Store &store) {
+			const auto *limit = store.Resource<engine::scene::SurfaceLimit>();
+			const auto *depth = store.Resource<engine::scene::SurfaceBounces>();
+			if (limit != nullptr) {
+				values.first = limit->Panes;
+			}
+			if (depth != nullptr) {
+				values.second = depth->Levels;
+			}
+		});
+		return values;
+	};
+
+	CHECK((replicaValues() == std::pair<int32_t, int32_t>{320, 1}));
+
+	fixture.Worlds.Enter(fixture.Authority, [workspace](Store &store) {
+		int32_t panes = 96;
+		int32_t bounces = 2;
+		REQUIRE(store.SetProperty(workspace, Name("MaxSurfaces"), &panes, sizeof(panes)));
+		REQUIRE(store.SetProperty(workspace, Name("SurfaceBounces"), &bounces, sizeof(bounces)));
+	});
+	fixture.Step(link, 4);
+	CHECK((replicaValues() == std::pair<int32_t, int32_t>{96, 2}));
 }
 
 TEST_CASE("stopping takes the client view away with it", "[studio][playlink]") {
@@ -818,7 +951,7 @@ TEST_CASE("a mirror arrives on the client whole", "[studio][playlink]") {
 
 	// The pane is told what it shows, on the client, by the client. The face is
 	// at z = -0.2 and the eye at z = 20, so the reflection lands at z = -20.4 -
-	// the same arithmetic `scene/tests/SurfaceCameras.cpp` pins, reached here
+	// the same arithmetic `scene/tests/cameras/SurfaceCameras.cpp` pins, reached here
 	// through the wire rather than through a parent set in this process.
 	// **Slot 0, and derived rather than received.** The number is not on the
 	// wire at all now - each end hands out slots in entity order, and a replica
@@ -946,6 +1079,9 @@ TEST_CASE(
 		}
 		destinationImage = store.CreateInstance(engine::scene::EditableImageClass(), "ArrivalImage");
 		REQUIRE(destinationImage != engine::ecs::NULL_ENTITY);
+		REQUIRE(store.SetParent(destinationImage, WorkspaceOf(store)));
+		(void)engine::scene::SyncReplicate(store);
+		REQUIRE(VisibleToClients(store, destinationImage));
 		REQUIRE(engine::scene::ResizeEditableImage(store, destinationImage, 1024, 1024));
 		auto *image = store.GetMutable<engine::scene::EditableImage>(destinationImage);
 		REQUIRE(image != nullptr);
@@ -1063,6 +1199,15 @@ TEST_CASE(
 		CHECK(image->Width == 1024);
 		CHECK(image->Height == 1024);
 		CHECK(image->Pixels.size() == 1024u * 1024u * 4u);
+		CHECK(store.ParentOf(destinationImage) == WorkspaceOf(store));
+		bool pixelsMatch = true;
+		for (size_t index = 0; index < image->Pixels.size(); ++index) {
+			if (image->Pixels[index] != static_cast<uint8_t>(index)) {
+				pixelsMatch = false;
+				break;
+			}
+		}
+		CHECK(pixelsMatch);
 	});
 	CHECK(arriving.Player() == arrival->Player);
 	CHECK(arriving.ReplicaWorld() != resident.ReplicaWorld());
@@ -1659,14 +1804,16 @@ namespace {
 		Frame(const Frame &) = delete;
 		Frame &operator=(const Frame &) = delete;
 
-		// Opens a frame with `key` held, and closes the previous one.
-		void HoldKey(ImGuiKey key, bool down) {
-			ImGui::NewFrame();
-			ImGui::GetIO().AddKeyEvent(key, down);
-			ImGui::EndFrame();
-
-			// A second frame, so the event queued above is in `KeysData` while
-			// the frame is open - which is the state `DrivePlayer` reads.
+		// Holds `key` the way a real keyboard does: an SDL event into the
+		// editor's translator, which is where `DrivePlayer` reads keys from.
+		// Leaves an imgui frame open for the flags `DrivePlayer` still reads.
+		void HoldKey(studio::Editor &editor, SDL_Keycode key, bool down) {
+			SDL_Event event{};
+			event.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+			event.key.key = key;
+			event.key.down = down;
+			editor.PlayedInput->Translator.HandleEvent(event);
+			if (Open) ImGui::EndFrame();
 			ImGui::NewFrame();
 			Open = true;
 		}
@@ -1756,7 +1903,7 @@ TEST_CASE("a client viewport hands its keyboard to the character", "[studio][pla
 		REQUIRE(engine::scene::CharacterOf(store, local->Instance) != engine::ecs::NULL_ENTITY);
 	});
 
-	frame.HoldKey(ImGuiKey_W, true);
+	frame.HoldKey(editor, SDLK_W, true);
 
 	// Selection owns the keyboard. Pointer ownership adds mouse input, but a
 	// hovered panel cannot make a client walk until that viewport is selected.
@@ -1908,7 +2055,7 @@ TEST_CASE("only the selected client viewport receives input", "[studio][playlink
 		return std::pair<float, bool>{magnitude, focused};
 	};
 
-	frame.HoldKey(ImGuiKey_W, true);
+	frame.HoldKey(editor, SDLK_W, true);
 	editor.DriveCamera();
 
 	const auto [walking, hasKeyboard] = intentIn(first);
@@ -2113,7 +2260,7 @@ TEST_CASE("a client that leaves takes its character with it", "[studio][playlink
 
 TEST_CASE("a player destroyed by anything else loses its character too", "[studio][playlink]") {
 	// **The registration, not the function.** `scene::ReclaimOrphanedCharacters`
-	// has its own cases in `mono.engine/scene/tests/Characters.cpp`; what this
+	// has its own cases in `mono.engine/scene/tests/characters/Characters.cpp`; what this
 	// one asks is whether anything ever calls it - which is the failure mode
 	// that produced it, since the rule existed twice as a line two callers had
 	// to remember and nowhere as a rule.
@@ -2434,6 +2581,189 @@ TEST_CASE("a character through a portal takes the client's camera round with it"
 	});
 }
 
+TEST_CASE("a half-turn portal keeps a held strafe on the screen's right", "[studio][playlink]") {
+	// User report: through a pane pair whose exit faces the opposite axis, the
+	// view turns round and a held D then walks towards the screen's left. The
+	// intent the client sends must stay on the presented camera's right.
+	// **The bug this closes is invisible to every other test in the engine,
+	// because it only exists once there are two worlds.** `CrossPortals` maps a
+	// crossing body and its velocity on the host that simulates it, and a
+	// player's view direction is not in either - it is `CameraController::
+	// Angles`, a resource on the host that is *looking*. In a Play run those are
+	// two different worlds: the authority walks the character, the replica draws
+	// for the player. So a pair of panes that turns a corner used to leave the
+	// eye pointing the way it came in - the character apparently spinning ninety
+	// degrees on the spot, and W walking sideways from then on, because
+	// `ReadMoveIntent` steers by that same yaw.
+	//
+	// `scene::PortalTransit` is the fact that crosses and `FollowPortalTransit`
+	// is what reads it. This case is the only place both ends are real.
+	Fixture fixture;
+
+	fixture.Worlds.Enter(fixture.Authority, [](Store &store, engine::ecs::Scheduler &systems) {
+		engine::scene::RegisterSceneClasses();
+
+		// The same calls in the same order as `Editor::BuildWorld`, for the
+		// reason the walking case above spells out.
+		client::InstallPresentation(store, systems, 256);
+		engine::scene::InstallServices(store);
+
+		engine::physics::PreparePhysicsWorld(store);
+		engine::physics::RegisterPhysicsSystems(systems);
+
+		engine::scene::PrepareGravity(store);
+		engine::scene::RegisterGravitySystem(systems);
+
+		engine::scene::RegisterOwnershipSystem(systems);
+
+		const Entity workspace = engine::scene::WorkspaceOf(store);
+
+		engine::scene::PartDesc floor;
+		floor.Size = Vector3{400.0f, 4.0f, 400.0f};
+		floor.Frame = CFrame(Vector3{0.0f, -2.0f, 0.0f});
+		floor.Simulated = false;
+
+		const Entity ground = engine::scene::MakePart(store, floor);
+		store.SetInstanceName(ground, "SpawnLocation");
+		store.SetParent(ground, workspace);
+
+		// **The pane the walk meets.** A yaw of zero looks along -Z and W walks
+		// away from the camera, so the character sets off northward - and this
+		// stands in the way of it with its `Back` face, which is +Z, pointing
+		// back at where it started.
+		engine::scene::PartDesc near_;
+		near_.Size = Vector3{16.0f, 9.0f, 0.4f};
+		near_.Frame = CFrame(Vector3{0.0f, 4.5f, -6.0f});
+		near_.Simulated = false;
+
+		const Entity nearPane = engine::scene::MakePart(store, near_);
+		store.SetInstanceName(nearPane, "NearPane");
+		store.SetParent(nearPane, workspace);
+
+		// **And the far one, turned a quarter, which is what makes this a corner
+		// rather than a corridor.** Its own `Back` is +Z in its own frame, and
+		// the quarter turn puts that at +X in the world - so a body that walks
+		// north into the near pane comes out of this one walking east, ninety
+		// degrees from where it went in.
+		engine::scene::PartDesc far_;
+		far_.Size = Vector3{16.0f, 9.0f, 0.4f};
+		far_.Frame = CFrame(Vector3{100.0f, 4.5f, 0.0f}) * CFrame::Angles(0.0f, 0.0f, 0.0f);
+		far_.Simulated = false;
+
+		const Entity farPane = engine::scene::MakePart(store, far_);
+		store.SetInstanceName(farPane, "FarPane");
+		store.SetParent(farPane, workspace);
+
+		const Entity hole = store.CreateInstance(engine::ecs::Classes::Find(Name("SurfaceCamera")), "Hole");
+
+		engine::scene::SurfaceCamera target;
+		target.Face = engine::scene::NormalId::Back;
+		store.Set<engine::scene::SurfaceCamera>(hole, target);
+		store.Set<engine::scene::Portal>(hole, engine::scene::Portal{farPane});
+		store.SetParent(hole, nearPane);
+
+		// The return hole, as NonEuclidean's `link` adds to every pair: the exit
+		// pane leads back too, so a body that has just come out stands at a
+		// portal's plane.
+		const Entity back = store.CreateInstance(engine::ecs::Classes::Find(Name("SurfaceCamera")), "Back");
+		store.Set<engine::scene::SurfaceCamera>(back, target);
+		store.Set<engine::scene::Portal>(back, engine::scene::Portal{nearPane});
+		store.SetParent(back, farPane);
+	});
+
+	PlayLink link;
+	std::string error;
+	REQUIRE(link.Start(fixture.Worlds, fixture.Authority, TICK_RATE, error));
+
+	const Entity player = link.Player();
+	REQUIRE(player != engine::ecs::NULL_ENTITY);
+
+	Entity root = engine::ecs::NULL_ENTITY;
+	Entity humanoid = engine::ecs::NULL_ENTITY;
+	fixture.Worlds.Enter(fixture.Authority, [&](Store &store) {
+		const auto *rig = store.Get<engine::scene::Character>(engine::scene::CharacterOf(store, player));
+		REQUIRE(rig != nullptr);
+		root = rig->Root;
+		humanoid = rig->Humanoid;
+	});
+
+	// Onto the floor first, so what follows is walking rather than the tail of
+	// the drop.
+	fixture.Step(link, 30);
+
+	// The client's own camera, following its own character - which is what
+	// `scene::FollowOwnCharacter` does on a real client and what makes the yaw
+	// below somebody's view rather than a spare number.
+	fixture.Worlds.Enter(link.ReplicaWorld(), [&](Store &store) {
+		const Entity eye = client::AimReplicaViewer(store, CFrame{}, engine::scene::Camera{});
+		REQUIRE(eye != engine::ecs::NULL_ENTITY);
+		REQUIRE(engine::scene::FollowOwnCharacter(store));
+		auto *camera = store.ResourceMutable<engine::scene::CameraController>();
+		REQUIRE(camera != nullptr);
+		CHECK(store.Get<engine::scene::CameraSubject>(eye)->Target == humanoid);
+		camera->Angles = engine::core::Vector2{0.0f, 0.0f};
+
+		auto *input = store.ResourceMutable<engine::scene::InputState>();
+		REQUIRE(input != nullptr);
+		input->Focused = true;
+		input->Down.Set(engine::scene::KeyCode::W, true);
+	});
+
+	// **Ticked and presented, because the camera pass is a `PreRender` one.**
+	// `Universe::Tick` runs the simulation phases and `Universe::Present` runs
+	// `PreRender` alone - a replica's `replica-camera` lives in the second,
+	// which is the editor's every-frame path and is what a test that only ticks
+	// never reaches.
+	for (int frame = 0; frame < 60; frame++) {
+		fixture.Step(link, 1);
+		fixture.Worlds.Present(link.ReplicaWorld(), FRAME_SECONDS, 1.0f);
+	}
+
+	fixture.Worlds.Enter(fixture.Authority, [&](Store &store) {
+		const auto *went = store.Get<engine::scene::PortalTransit>(root);
+		REQUIRE(went != nullptr);
+		CHECK(went->Serial >= 1u);
+	});
+
+	// Now strafe: W up, D down, and present a few more frames.
+	fixture.Worlds.Enter(link.ReplicaWorld(), [&](Store &store) {
+		auto *input = store.ResourceMutable<engine::scene::InputState>();
+		input->Down.Set(engine::scene::KeyCode::W, false);
+		input->Down.Set(engine::scene::KeyCode::D, true);
+	});
+	uint64_t crossed = 0;
+	fixture.Worlds.Enter(fixture.Authority, [&](Store &store) {
+		crossed = store.Get<engine::scene::PortalTransit>(root)->Serial;
+		const auto *placed = store.Get<Transform>(root);
+		REQUIRE(placed != nullptr);
+		// One crossing: the body walked on out of the exit instead of being sent
+		// back through it by a direction read before the view turned.
+		CHECK(crossed == 1u);
+		CHECK(placed->Frame.Position.Z > 1.0f);
+	});
+	for (int frame = 0; frame < 120; frame++) {
+		fixture.Step(link, 1);
+		fixture.Worlds.Present(link.ReplicaWorld(), FRAME_SECONDS, 1.0f);
+	}
+	// Strafing along the exit pane must not send the body back through it.
+	fixture.Worlds.Enter(fixture.Authority, [&](Store &store) {
+		CHECK(store.Get<engine::scene::PortalTransit>(root)->Serial == crossed);
+	});
+	fixture.Worlds.Enter(link.ReplicaWorld(), [&](Store &store) {
+		const auto *active = store.Resource<engine::scene::ActiveCamera>();
+		REQUIRE(active != nullptr);
+		const auto *eye = store.Get<Transform>(active->Entity);
+		REQUIRE(eye != nullptr);
+		const engine::scene::MoveIntent intent = engine::scene::ReadMoveIntent(store);
+		const Vector3 right = eye->Frame.RightVector();
+		INFO(
+			"intent " << intent.Direction.X << "," << intent.Direction.Z << " screen right " << right.X << ","
+					  << right.Z
+		);
+		CHECK(intent.Direction.Dot(right) > 0.9f);
+	});
+}
+
 TEST_CASE("stopping a world takes the clients that walked into it too", "[studio][playlink]") {
 	// **A run owns a client and a client plays a world, and a portal is what
 	// makes those two different worlds.** `FollowTeleports` re-homes a
@@ -2555,6 +2885,45 @@ TEST_CASE(
 }
 
 namespace {
+	WorldId ResolvePortalWalkEye(
+		Universe &worlds,
+		const PlayLink &link,
+		WorldId visual,
+		CFrame &eye,
+		engine::scene::Camera &lens,
+		bool check
+	) {
+		std::string before;
+		worlds.Enter(link.ReplicaWorld(), [&](Store &store) {
+			const auto *active = store.Resource<engine::scene::ActiveCamera>();
+			REQUIRE(active != nullptr);
+			if (const auto *control = store.Resource<engine::scene::CameraController>())
+				before = "mode=" + std::to_string(static_cast<int>(control->Mode)) + " ";
+			if (const auto *history = store.Get<engine::scene::CameraPortalView>(active->Entity)) {
+				before += "route depth=" + std::to_string(history->Route.size()) +
+						  " history world=" + history->World +
+						  " map x=" + std::to_string(history->FromInput.Frame.Position.X) +
+						  " z=" + std::to_string(history->FromInput.Frame.Position.Z);
+			}
+		});
+		const CFrame storedEye = eye;
+		const WorldId resolved =
+			client::ResolveCameraPortalWorld(worlds, link.ReplicaWorld(), visual, eye, lens);
+		if (check) {
+			INFO(before);
+			INFO(
+				"stored eye " << storedEye.Position.X << "," << storedEye.Position.Y << ","
+							  << storedEye.Position.Z
+			);
+			INFO("resolved eye " << eye.Position.X << "," << eye.Position.Y << "," << eye.Position.Z);
+			CHECK(resolved == link.AuthorityWorld());
+			CHECK((eye.Position - storedEye.Position).Magnitude() <= WIRE_POSITION_TOLERANCE_METRES);
+			CHECK(eye.LookVector().Dot(storedEye.LookVector()) > .9999f);
+			CHECK(eye.UpVector().Dot(storedEye.UpVector()) > .9999f);
+		}
+		return resolved;
+	}
+
 	struct PortalWalkImages {
 		engine::render::Renderer Render;
 		engine::render::PortalImageHost Images;
@@ -2588,6 +2957,9 @@ namespace {
 			mesh.Indices = {0, 1, 2, 0, 2, 3, 2, 1, 0, 3, 2, 0};
 			mesh.ComputeBounds();
 			REQUIRE(Render.AddMesh(Name("walk-marker"), mesh));
+			Vector3 extent;
+			REQUIRE(Render.MeshExtentOf(Name("walk-marker"), extent));
+			REQUIRE_FALSE(Render.MeshExtentOf(Name("walk-marker"), extent, Name("OtherRoom")));
 			engine::assets::TextureData white;
 			white.Width = white.Height = 1;
 			white.Format = engine::assets::TextureFormat::RGBA8;
@@ -2633,24 +3005,20 @@ namespace {
 				});
 			}
 			for (auto world : worlds.Worlds()) {
-				if (!worlds.IsRemote(world)) worlds.Present(world, 0, 1);
+				if (worlds.IsRemote(world)) continue;
+				// This fixture's custom assets share the renderer's global residency.
+				Images.SetContentOwner(world, {});
+				worlds.Present(world, 0, 1);
 			}
-			const CFrame storedEye = view.CameraFrame;
-			visual = client::ResolveCameraPortalWorld(
-				worlds, link.ReplicaWorld(), visual, view.CameraFrame, view.Camera
+			INFO("image frame " << Frame);
+			visual = ResolvePortalWalkEye(
+				worlds,
+				link,
+				visual,
+				view.CameraFrame,
+				view.Camera,
+				AssertResolvedEye && Frame >= 27 && Frame <= 80
 			);
-			if (AssertResolvedEye && Frame >= 27 && Frame <= 80) {
-				CHECK(visual == link.AuthorityWorld());
-				// The replica eye is decoded from the position wire grid before its
-				// route is reconciled with the authority world.  A valid handoff may
-				// therefore differ by the documented wire-position bound.
-				CHECK(
-					(view.CameraFrame.Position - storedEye.Position).Magnitude() <=
-					WIRE_POSITION_TOLERANCE_METRES
-				);
-				CHECK(view.CameraFrame.LookVector().Dot(storedEye.LookVector()) > .9999f);
-				CHECK(view.CameraFrame.UpVector().Dot(storedEye.UpVector()) > .9999f);
-			}
 			REQUIRE(visual.IsValid());
 			view.World = visual.Index;
 			view.WorldName = worlds.NameOf(visual);
@@ -2710,14 +3078,14 @@ namespace {
 			ImportedFrames += imported;
 			const auto path = Directory / (std::to_string(Frame++) + ".bmp");
 			std::filesystem::remove(path);
-			Render.RequestSceneCapture(path, 0);
+			render::RequestSceneCapture(Render, path, 0);
 			render::OverlayImage overlay;
 			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 			do {
 				(void)Render.Render(std::span(&view, 1), overlay, nullptr, true);
-				if (Render.CapturePending()) SDL_Delay(1);
-			} while (Render.CapturePending() && std::chrono::steady_clock::now() < deadline);
-			REQUIRE_FALSE(Render.CapturePending());
+				if (render::CapturePending(Render)) SDL_Delay(1);
+			} while (render::CapturePending(Render) && std::chrono::steady_clock::now() < deadline);
+			REQUIRE_FALSE(render::CapturePending(Render));
 			INFO(path.string());
 			std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> bitmap(
 				SDL_LoadBMP(path.string().c_str()), SDL_DestroySurface
@@ -2795,21 +3163,26 @@ static void WalkPortalReplicas(bool gpu) {
 			pane.Size = {16, 9, .4f};
 			pane.Frame = CFrame({0, 4.5f, -6});
 			const auto near = MakePart(store, pane);
+			store.SetInstanceName(near, "NearMouth");
 			store.SetParent(near, WorkspaceOf(store));
 			pane.Frame = CFrame({0, 4.5f, -5.6f}) * CFrame::Angles(0, std::numbers::pi_v<float>, 0);
 			const auto far = MakePart(store, pane);
+			store.SetInstanceName(far, "FarMouth");
 			store.SetParent(far, WorkspaceOf(store));
-			store.GetMutable<Collider>(far)->Trigger = true;
-			store.GetMutable<Visual>(far)->Transparency = 1;
+			// Each receiving mouth carries the exact inverse of the source seam.
+			const auto mouth = world == destination ? far : near;
+			const auto proxy = world == destination ? near : far;
+			store.GetMutable<Collider>(proxy)->Trigger = true;
+			store.GetMutable<Visual>(proxy)->Transparency = 1;
 			const auto hole = store.CreateInstance(engine::ecs::Classes::Find(Name("Portal")), "Door");
 			SurfaceCamera surface;
 			surface.Face = NormalId::Back;
 			store.Set(hole, surface);
 			Portal portal;
-			portal.Destination = far;
+			portal.Destination = proxy;
 			portal.DestinationWorld = Name(world == destination ? "Scene" : "OtherRoom");
 			store.Set(hole, portal);
-			store.SetParent(hole, near);
+			store.SetParent(hole, mouth);
 			if (gpu) {
 				PartDesc marker;
 				marker.Mesh = Name("walk-marker");
@@ -2989,6 +3362,10 @@ WalkTunnelsPortal(bool gpu, bool authorityVisual = false, bool diagonal = true, 
 			engine::script::MakeScript(store, engine::examples::ExamplePath("Tunnels.luau"), "Tunnels") !=
 			engine::ecs::NULL_ENTITY
 		);
+		REQUIRE(
+			engine::examples::MountDemoCamera(store, engine::examples::ExamplePath("Tunnels.luau")) !=
+			engine::ecs::NULL_ENTITY
+		);
 		engine::script::RuntimeLimits limits;
 		limits.Role = engine::script::HostRole{.Server = true, .Client = true, .Studio = true};
 		std::string error;
@@ -3060,7 +3437,20 @@ WalkTunnelsPortal(bool gpu, bool authorityVisual = false, bool diagonal = true, 
 		input->Focused = true;
 		input->Down.Set(engine::scene::KeyCode::W, true);
 	});
-	if (images) {
+	const auto resolveCpuEye = [&](bool check) {
+		CFrame eye;
+		engine::scene::Camera lens;
+		fixture.Worlds.Enter(link.ReplicaWorld(), [&](Store &store) {
+			const auto *active = store.Resource<engine::scene::ActiveCamera>();
+			REQUIRE(active != nullptr);
+			eye = store.Get<Transform>(active->Entity)->Frame;
+			lens = *store.Get<engine::scene::Camera>(active->Entity);
+		});
+		for (const auto world : fixture.Worlds.Worlds())
+			if (!fixture.Worlds.IsRemote(world)) fixture.Worlds.Present(world, 0, 1);
+		(void)ResolvePortalWalkEye(fixture.Worlds, link, link.AuthorityWorld(), eye, lens, check);
+	};
+	{
 		fixture.Worlds.Enter(link.ReplicaWorld(), [](Store &store) {
 			auto *control = store.ResourceMutable<engine::scene::CameraController>();
 			REQUIRE(control != nullptr);
@@ -3070,7 +3460,10 @@ WalkTunnelsPortal(bool gpu, bool authorityVisual = false, bool diagonal = true, 
 			REQUIRE(engine::scene::PlaceCamera(store));
 		});
 		fixture.Worlds.Present(link.ReplicaWorld(), FRAME_SECONDS, 1.0f);
-		images->Draw(fixture.Worlds, link, false, false, true);
+		if (images)
+			images->Draw(fixture.Worlds, link, false, false, true);
+		else
+			resolveCpuEye(false);
 		fixture.Worlds.Enter(link.ReplicaWorld(), [diagonal, shortTunnel](Store &store) {
 			auto *control = store.ResourceMutable<engine::scene::CameraController>();
 			REQUIRE(control != nullptr);
@@ -3087,9 +3480,13 @@ WalkTunnelsPortal(bool gpu, bool authorityVisual = false, bool diagonal = true, 
 	Vector3 crossingPosition;
 	float lowestY = 1000.0f;
 	for (int tick = 0; tick < 240 && (!crossed || tick < crossedTick + 60); ++tick) {
+		INFO("walk tick " << tick);
 		fixture.Step(link);
 		fixture.Worlds.Present(link.ReplicaWorld(), FRAME_SECONDS, 1.0f);
-		if (images) images->Draw(fixture.Worlds, link, false, false, !crossed);
+		if (images)
+			images->Draw(fixture.Worlds, link, false, false, !crossed);
+		else
+			resolveCpuEye(tick + 1 >= 27 && tick + 1 <= 80);
 		fixture.Worlds.Enter(fixture.Authority, [&](Store &store) {
 			const auto *placement = store.Get<Transform>(root);
 			REQUIRE(placement != nullptr);
@@ -3187,7 +3584,244 @@ TEST_CASE(
 	WalkTunnelsPortal(true, true, false, false);
 }
 TEST_CASE(
-	"portal images follow the walking player through replica handoff", "[studio][gpu][portal-walk-images][.]"
+	"portal images follow the walking player through replica handoff",
+	"[slow][studio][gpu][portal-walk-images][.]"
 ) {
 	WalkPortalReplicas(true);
+}
+
+TEST_CASE(
+	"paused Play links finish joins and freeze weather without advancing simulation",
+	"[studio][playlink][weather]"
+) {
+	engine::weather::RegisterWeatherRuntimeComponents();
+	Fixture fixture;
+	Entity provider;
+	fixture.Worlds.Enter(fixture.Authority, [&](Store &store, engine::ecs::Scheduler &systems) {
+		provider = store.Create("WeatherLayer");
+		store.Set(provider, engine::scene::WeatherCompute{});
+		engine::weather::RegisterWeatherClockSystem(systems);
+	});
+	REQUIRE(fixture.Worlds.OnState([](WorldId, Store &store, engine::world::WorldState state) {
+		(void)engine::weather::SetWeatherWorldPaused(store, state == engine::world::WorldState::Suspended);
+	}));
+	fixture.Worlds.Tick(0.1f);
+	PlayLink link;
+	std::string error;
+	REQUIRE(link.Start(fixture.Worlds, fixture.Authority, TICK_RATE, error));
+	// Pause before the replica's initial snapshot has completed.
+	REQUIRE(
+		fixture.Worlds.SetState(fixture.Authority, engine::world::WorldState::Suspended) ==
+		engine::world::WorldStatus::Ok
+	);
+	uint64_t weatherTick = 0;
+	double sourceElapsed = 0;
+	fixture.Worlds.Enter(fixture.Authority, [&](Store &store) {
+		weatherTick = engine::scene::WeatherClockOf(store, provider).Tick;
+		sourceElapsed = store.Time().Elapsed;
+	});
+	REQUIRE(link.FlushPausedState(fixture.Worlds));
+	fixture.Worlds.Enter(fixture.Authority, [](Store &store) {
+		store.SetResource(engine::scene::WeatherClockPublication{});
+	});
+	for (int flush = 0; flush < 64; ++flush)
+		(void)link.FlushPausedState(fixture.Worlds);
+	fixture.Worlds.Enter(link.ReplicaWorld(), [&](Store &store) {
+		REQUIRE(store.Get<engine::scene::WeatherClock>(provider));
+		const auto clock = engine::scene::WeatherClockOf(store, provider);
+		CHECK(clock.Tick == weatherTick);
+		CHECK_FALSE(clock.Paused);
+		CHECK(clock.WorldPaused);
+		CHECK(store.Time().Elapsed == 0);
+	});
+	fixture.Worlds.Enter(fixture.Authority, [&](Store &store) {
+		CHECK(store.Time().Elapsed == sourceElapsed);
+		CHECK(engine::scene::WeatherClockOf(store, provider).Tick == weatherTick);
+	});
+	link.Stop(fixture.Worlds);
+}
+
+TEST_CASE(
+	"Play links admit one heartbeat per client without a new simulation tick", "[studio][playlink][weather]"
+) {
+	engine::weather::RegisterWeatherRuntimeComponents();
+	Fixture fixture;
+	Entity provider;
+	fixture.Worlds.Enter(fixture.Authority, [&](Store &store, engine::ecs::Scheduler &systems) {
+		provider = store.Create("HeartbeatLayer");
+		store.Set(provider, engine::scene::WeatherCompute{});
+		engine::weather::RegisterWeatherClockSystem(systems);
+	});
+	fixture.Worlds.Tick(0.1f);
+	PlayLink first, second;
+	std::string error;
+	REQUIRE(first.Start(fixture.Worlds, fixture.Authority, TICK_RATE, error));
+	REQUIRE(second.Start(fixture.Worlds, fixture.Authority, TICK_RATE, error));
+	std::array<PlayLink *, 2> links{&first, &second};
+	for (uint32_t frame = 0; frame < 64; ++frame)
+		PlayLink::StepMany(fixture.Worlds, links);
+	uint64_t expectedSequence = 0;
+	uint64_t expectedTick = 0;
+	uint64_t simulationTick = 0;
+	fixture.Worlds.Enter(fixture.Authority, [&](Store &store) {
+		auto clock = *store.Get<engine::scene::WeatherClock>(provider);
+		clock.Tick += 20;
+		store.Set(provider, clock);
+		expectedTick = clock.Tick;
+		expectedSequence = clock.Sequence + 1;
+		simulationTick = store.Time().Tick;
+		auto publication = *store.Resource<engine::scene::WeatherClockPublication>();
+		publication.Pending = false;
+		publication.NextHeartbeatSeconds = 0;
+		store.SetResource(publication);
+	});
+	PlayLink::StepMany(fixture.Worlds, links);
+	for (PlayLink *link : links) {
+		fixture.Worlds.Enter(link->ReplicaWorld(), [&](Store &store) {
+			const auto *clock = store.Get<engine::scene::WeatherClock>(provider);
+			REQUIRE(clock);
+			CHECK(clock->Sequence == expectedSequence);
+			CHECK(clock->Tick == expectedTick);
+		});
+		CHECK_FALSE(link->FlushPausedState(fixture.Worlds));
+	}
+	fixture.Worlds.Enter(fixture.Authority, [&](Store &store) {
+		CHECK(store.Time().Tick == simulationTick);
+		CHECK(store.Get<engine::scene::WeatherClock>(provider)->Sequence == expectedSequence);
+	});
+	first.Stop(fixture.Worlds);
+	second.Stop(fixture.Worlds);
+}
+TEST_CASE("replica runtime identity changes across play link restarts", "[studio][playlink][input]") {
+	Fixture fixture;
+	PlayLink link;
+	CHECK(link.ReplicaRuntimeIdentity() == 0);
+	std::string error;
+	REQUIRE(link.Start(fixture.Worlds, fixture.Authority, TICK_RATE, error));
+	const uint64_t first = link.ReplicaRuntimeIdentity();
+	REQUIRE(first != 0);
+	link.Stop(fixture.Worlds);
+	CHECK(link.ReplicaRuntimeIdentity() == 0);
+	REQUIRE(link.Start(fixture.Worlds, fixture.Authority, TICK_RATE, error));
+	CHECK(link.ReplicaRuntimeIdentity() != 0);
+	CHECK(link.ReplicaRuntimeIdentity() != first);
+	link.Stop(fixture.Worlds);
+}
+
+TEST_CASE(
+	"paused Play links publish generic edits without advancing simulation", "[studio][playlink][paused-edit]"
+) {
+	Fixture fixture;
+	Entity moved, removed, parent;
+	fixture.Worlds.Enter(fixture.Authority, [&](Store &store) {
+		moved = store.CreateInstance(engine::scene::PartClass(), "Moved");
+		removed = store.CreateInstance(engine::scene::PartClass(), "Removed");
+		parent = store.CreateInstance(engine::scene::PartClass(), "Parent");
+		store.Set(moved, Transform{CFrame(Vector3{1, 0, 0})});
+		store.Set(removed, Transform{CFrame(Vector3{2, 0, 0})});
+		store.Set(parent, Transform{CFrame(Vector3{3, 0, 0})});
+	});
+	PlayLink link;
+	std::string error;
+	REQUIRE(link.Start(fixture.Worlds, fixture.Authority, TICK_RATE, error));
+	fixture.Step(link, 4);
+	REQUIRE(fixture.ReplicaX(link, moved).has_value());
+	REQUIRE(
+		fixture.Worlds.SetState(fixture.Authority, engine::world::WorldState::Suspended) ==
+		engine::world::WorldStatus::Ok
+	);
+	for (int flush = 0; flush < 8; ++flush)
+		(void)link.FlushPausedState(fixture.Worlds);
+	uint64_t tick = 0;
+	Entity created;
+	fixture.Worlds.Enter(fixture.Authority, [&](Store &store) {
+		tick = store.Time().Tick;
+		store.Set(moved, Transform{CFrame(Vector3{42, 0, 0})});
+		auto visual = *std::as_const(store).Get<Visual>(moved);
+		visual.Transparency = 0.75f;
+		store.Set(moved, visual);
+		REQUIRE(store.SetParent(moved, parent));
+		store.Destroy(removed);
+		created = store.CreateInstance(engine::scene::PartClass(), "Created");
+		store.Set(created, Transform{CFrame(Vector3{17, 0, 0})});
+		store.Set(created, Visual{});
+	});
+	REQUIRE(link.FlushPausedState(fixture.Worlds));
+	for (int flush = 0; flush < 8; ++flush)
+		(void)link.FlushPausedState(fixture.Worlds);
+	fixture.Worlds.Enter(link.ReplicaWorld(), [&](const Store &store) {
+		REQUIRE(store.Get<Transform>(moved));
+		CHECK_THAT(
+			store.Get<Transform>(moved)->Frame.Position.X,
+			Catch::Matchers::WithinAbs(42.0f, WIRE_POSITION_TOLERANCE_METRES)
+		);
+		CHECK(store.Get<Visual>(moved)->Transparency == 0.75f);
+		REQUIRE(store.Get<engine::ecs::Hierarchy>(moved));
+		CHECK(store.Get<engine::ecs::Hierarchy>(moved)->Parent == parent);
+		CHECK_FALSE(store.Alive(removed));
+		REQUIRE(store.Get<Transform>(created));
+		CHECK_THAT(
+			store.Get<Transform>(created)->Frame.Position.X,
+			Catch::Matchers::WithinAbs(17.0f, WIRE_POSITION_TOLERANCE_METRES)
+		);
+	});
+	fixture.Worlds.Enter(fixture.Authority, [&](const Store &store) { CHECK(store.Time().Tick == tick); });
+	link.Stop(fixture.Worlds);
+}
+
+TEST_CASE(
+	"paused links share one explicit collection round and see later raw edits",
+	"[studio][playlink][paused-edit]"
+) {
+	Fixture fixture;
+	const Entity entity = fixture.Spawn(1);
+	PlayLink first, second;
+	std::string error;
+	REQUIRE(first.Start(fixture.Worlds, fixture.Authority, TICK_RATE, error));
+	REQUIRE(second.Start(fixture.Worlds, fixture.Authority, TICK_RATE, error));
+	REQUIRE(
+		fixture.Worlds.SetState(fixture.Authority, engine::world::WorldState::Suspended) ==
+		engine::world::WorldStatus::Ok
+	);
+	std::array<PlayLink *, 2> links{&first, &second};
+	for (int flush = 0; flush < 64; ++flush)
+		(void)PlayLink::FlushPausedMany(fixture.Worlds, links);
+	REQUIRE(fixture.ReplicaX(first, entity).has_value());
+	REQUIRE(fixture.ReplicaX(second, entity).has_value());
+	Visual *retained = nullptr;
+	uint64_t tick = 0;
+	fixture.Worlds.Enter(fixture.Authority, [&](Store &store) {
+		retained = store.GetMutable<Visual>(entity);
+		tick = store.Time().Tick;
+	});
+	REQUIRE(retained);
+	const auto expectTransparency = [&](PlayLink &link, float value) {
+		fixture.Worlds.Enter(link.ReplicaWorld(), [&](const Store &store) {
+			REQUIRE(store.Get<Visual>(entity));
+			CHECK(store.Get<Visual>(entity)->Transparency == value);
+		});
+	};
+	for (const float value : {0.25f, 0.75f}) {
+		retained->Transparency = value;
+		REQUIRE(PlayLink::FlushPausedMany(fixture.Worlds, links) == 2);
+		CHECK(first.Report().SignedRows > 0);
+		CHECK(second.Report().SignedRows == 0);
+		CHECK(second.Report().SignedBytes == 0);
+		expectTransparency(first, value);
+		expectTransparency(second, value);
+	}
+
+	// Independent calls begin fresh rounds, even without a new simulation tick.
+	retained->Transparency = 0.5f;
+	REQUIRE(first.FlushPausedState(fixture.Worlds));
+	expectTransparency(first, 0.5f);
+	expectTransparency(second, 0.75f);
+	retained->Transparency = 0.125f;
+	REQUIRE(second.FlushPausedState(fixture.Worlds));
+	CHECK(first.Report().SignedRows > 0);
+	CHECK(second.Report().SignedRows > 0);
+	expectTransparency(second, 0.125f);
+	fixture.Worlds.Enter(fixture.Authority, [&](const Store &store) { CHECK(store.Time().Tick == tick); });
+	first.Stop(fixture.Worlds);
+	second.Stop(fixture.Worlds);
 }

@@ -1,4 +1,5 @@
 #include "PipelineInternals.hpp"
+#include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
 #include <engine/core/FrameGraph.hpp>
@@ -8,11 +9,13 @@
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/Contacts.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Solver.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/WorldMembership.hpp>
 
 #include <cstddef>
 #include <span>
@@ -92,13 +95,30 @@ namespace engine::physics {
 		}
 	}
 
+	namespace {
+		// Rows per worker for the correction write. A hash lookup per row puts
+		// the crossover far below the three-add figure `Store::EachParallel`
+		// quotes.
+		constexpr size_t PUBLISH_TRANSFORM_GRAIN = 2048;
+		// Manifolds per worker for the touch flags: two component reads each.
+		constexpr size_t PUBLISH_EVENT_GRAIN = 4096;
+	}
+
 	void Publish(ecs::Store &store) {
+		ChargePhysicsWork(store, PhysicsWorkStage::Solver, 0);
 		ENGINE_PROFILE_CAT("physics.publish", core::ProfileCategory::Physics);
 
 		PhysicsWorld *world = PreparedWorldMutable(store);
 		if (world == nullptr) {
 			return;
 		}
+
+		// Reserve publication before any transform, sleep or event mutation,
+		// including retirement of contacts absent from this step's manifolds.
+		ChargePhysicsWork(store, PhysicsWorkStage::Solver, PipelineInternals::TouchingLast(*world).size());
+		ChargePhysicsWork(store, PhysicsWorkStage::Solver, world->Manifolds().size());
+		ChargePhysicsWork(store, PhysicsWorkStage::Solver, store.Query<const scene::Motion>().Count());
+		ChargePhysicsWork(store, PhysicsWorkStage::Solver, PipelineInternals::Bodies(*world).size());
 
 		// --- overlaps --------------------------------------------------------
 		//
@@ -108,7 +128,7 @@ namespace engine::physics {
 		// `SolverBody::CorrectionLinear`, which is why there is no quaternion
 		// step here to keep in agreement with the integrator's.
 		//
-		// **Written through the reference an `Each` hands out, and never
+		// **Written through the reference a query hands out, and never
 		// through `Store::Set`.** A write through `Set` stamps the row, and
 		// `SyncBroadphase` reads those stamps to decide whether *static*
 		// geometry moved - a stamp left on a body that later falls asleep, and
@@ -121,17 +141,23 @@ namespace engine::physics {
 		{
 			ENGINE_PROFILE_CAT("physics.publish-transform", core::ProfileCategory::Physics);
 			if (!bodies.empty() && delta > 0.0f) {
-				store.Each<scene::Transform, const scene::Motion>(
-					[bodies,
-					 &bodyIndex,
-					 delta](ecs::Entity entity, scene::Transform &transform, const scene::Motion &) {
-						const SolverBody *body = BodyOf(bodies, bodyIndex, entity);
-						if (body == nullptr || !body->Movable) {
-							return;
-						}
-						transform.Frame.Position = transform.Frame.Position + body->CorrectionLinear * delta;
-					}
-				);
+				// Each row reads the solver's arrays and writes only its own
+				// Transform, so rows run on workers.
+				store.Query<scene::Transform, const scene::Motion>()
+					.Without<scene::OutsideWorld>()
+					.EachParallel(
+						[bodies,
+						 &bodyIndex,
+						 delta](ecs::Entity entity, scene::Transform &transform, const scene::Motion &) {
+							const SolverBody *body = BodyOf(bodies, bodyIndex, entity);
+							if (body == nullptr || !body->Movable) {
+								return;
+							}
+							transform.Frame.Position =
+								transform.Frame.Position + body->CorrectionLinear * delta;
+						},
+						PUBLISH_TRANSFORM_GRAIN
+					);
 			}
 		}
 
@@ -205,9 +231,13 @@ namespace engine::physics {
 		// `Motion`" - still answers no for every row this touches.
 		{
 			ENGINE_PROFILE_CAT("physics.publish-structural", core::ProfileCategory::Physics);
-			store.Each<const scene::Motion>([&store](ecs::Entity entity, const scene::Motion &) {
-				store.MarkChanged<scene::Transform>(entity);
-			});
+			// A parked body was not integrated, so its transform did not move.
+			const PhysicsWorkBudget *window = PhysicsWorkBudgetOf(store);
+			store.Query<const scene::Motion>().Without<scene::OutsideWorld>().Each(
+				[&store, window](ecs::Entity entity, const scene::Motion &) {
+					if (!PhysicsBodyParked(window, entity)) store.MarkChanged<scene::Transform>(entity);
+				}
+			);
 		}
 
 		// --- events ----------------------------------------------------------
@@ -224,13 +254,20 @@ namespace engine::physics {
 			std::vector<CandidatePair> &now = PipelineInternals::TouchingNow(*world);
 			now.clear();
 
+			// `CanTouch` off on either side: the contact is still solved, and
+			// nothing is reported for it.
+			const auto touchDisabled = [&store](ecs::Entity entity) {
+				const auto *collider = store.Get<scene::Collider>(entity);
+				return collider != nullptr && collider->TouchDisabled;
+			};
 			size_t previous = 0;
 			const auto retire = [&](const CandidatePair &limit, bool all) {
 				while (previous < last.size() && (all || last[previous] < limit)) {
 					const CandidatePair gone = last[previous];
 					previous++;
 
-					if (StillRestingTogether(store, *world, gone)) {
+					if (!touchDisabled(gone.A) && !touchDisabled(gone.B) &&
+						StillRestingTogether(store, *world, gone)) {
 						now.push_back(gone);
 						events.push_back(ContactEvent{gone.A, gone.B, ContactPhase::Persisted});
 						continue;
@@ -239,9 +276,35 @@ namespace engine::physics {
 				}
 			};
 
-			for (const ContactManifold &manifold : world->Manifolds()) {
+			// Search, then merge. Whether each manifold's touch is off is two
+			// component reads, done on workers; the ordered merge stays serial.
+			const std::span<const ContactManifold> manifolds = world->Manifolds();
+			static thread_local std::vector<uint8_t> ownerMuted;
+			std::vector<uint8_t> &muted = ownerMuted;
+			muted.resize(manifolds.size());
+			parallel::Jobs::For(manifolds.size(), PUBLISH_EVENT_GRAIN, [&](size_t begin, size_t end) {
+				for (size_t at = begin; at < end; at++)
+					muted[at] = touchDisabled(manifolds[at].A) || touchDisabled(manifolds[at].B) ? 1 : 0;
+			});
+			// `events` is appended to, not rebuilt: NarrowPhase clears it, and a
+			// Publish that runs without one keeps adding. An exact reserve here
+			// would reallocate and copy the whole list on every call, so it
+			// grows geometrically through push_back instead.
+			now.reserve(manifolds.size() + last.size());
+
+			for (size_t at = 0; at < manifolds.size(); at++) {
+				const ContactManifold &manifold = manifolds[at];
 				const CandidatePair pair{manifold.A, manifold.B};
 				retire(pair, false);
+				if (muted[at] != 0) {
+					// A pair that was touching when its touch was switched
+					// off ends, so no listener is left waiting on it.
+					if (previous < last.size() && last[previous] == pair) {
+						previous++;
+						events.push_back(ContactEvent{pair.A, pair.B, ContactPhase::Ended});
+					}
+					continue;
+				}
 
 				ContactPhase phase = ContactPhase::Began;
 				if (previous < last.size() && last[previous] == pair) {

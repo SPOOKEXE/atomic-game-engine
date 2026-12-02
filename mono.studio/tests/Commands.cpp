@@ -1,3 +1,4 @@
+#include <stdexcept>
 // Undo and redo, which is the half of the editor a test can reach entirely.
 //
 // **`CommandLog` was separated from `Editor` so this file could exist**, for
@@ -13,17 +14,20 @@
 
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/game/Game.hpp>
 #include <engine/game/Values.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/script/ProceduralJobs.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -122,13 +126,12 @@ namespace {
 			return count;
 		}
 
-		// The first child of a parent, which is how a rebuilt root is reached -
-		// the handle it had before the rebuild is not the handle it has now.
-		Entity FirstChild(Entity parent) {
+		// Finds a named child after undo rebuilds it with a new handle.
+		Entity FindChild(Entity parent, std::string_view name) {
 			Entity first = NULL_ENTITY;
 			Worlds.Enter(Scene, [&](Store &store) {
-				store.EachChild(parent, [&first](Entity child) {
-					if (first == NULL_ENTITY) {
+				store.EachChild(parent, [&first, &store, name](Entity child) {
+					if (first == NULL_ENTITY && store.InstanceNameOf(child) == Name(name)) {
 						first = child;
 					}
 				});
@@ -199,6 +202,63 @@ TEST_CASE("an empty log has nothing to undo or redo", "[studio][commands]") {
 	CHECK(fixture.Log.Depth() == 0);
 }
 
+TEST_CASE(
+	"procedural authority undo restores a fresh authority and leaves published output alone",
+	"[studio][commands]"
+) {
+	Fixture fixture;
+	engine::script::RegisterProceduralComponents();
+	std::vector<std::byte> after;
+	uint64_t configuredIncarnation = 0;
+	const engine::procedural::RegionScope scope{0, 0, 16};
+	fixture.Worlds.Enter(fixture.Scene, [&](Store &store) {
+		engine::procedural::Diagnostic diagnostic;
+		REQUIRE(
+			engine::script::ConfigureProceduralWorld(
+				store,
+				"undo-test",
+				engine::procedural::ForestVillageDefaults("forest-village", 42),
+				std::span(&scope, 1),
+				std::span<const engine::script::ProceduralSource>{},
+				diagnostic
+			)
+		);
+		const auto *authority = store.Resource<engine::script::ProceduralAuthority>();
+		REQUIRE(authority != nullptr);
+		configuredIncarnation = authority->Incarnation;
+		std::vector<uint8_t> encoded;
+		REQUIRE(engine::script::EncodeProceduralAuthority(store, encoded, diagnostic));
+		after.assign(
+			reinterpret_cast<const std::byte *>(encoded.data()),
+			reinterpret_cast<const std::byte *>(encoded.data() + encoded.size())
+		);
+		engine::script::ProceduralPublished published;
+		published.Regions.push_back({scope, {}, {}, {42}, 7, 11});
+		store.SetResource(published);
+	});
+
+	fixture.Log.RecordProceduralAuthority(fixture.Scene, {}, std::move(after), "Configure Procedural World");
+	REQUIRE(fixture.Log.Undo());
+	fixture.Worlds.Enter(fixture.Scene, [](Store &store) {
+		CHECK(store.Resource<engine::script::ProceduralAuthority>() == nullptr);
+		const auto *published = store.Resource<engine::script::ProceduralPublished>();
+		REQUIRE(published != nullptr);
+		REQUIRE(published->Regions.size() == 1);
+		CHECK(published->Regions[0].ArtifactBytes == std::vector<uint8_t>{42});
+	});
+
+	REQUIRE(fixture.Log.Redo());
+	fixture.Worlds.Enter(fixture.Scene, [configuredIncarnation](Store &store) {
+		const auto *authority = store.Resource<engine::script::ProceduralAuthority>();
+		REQUIRE(authority != nullptr);
+		CHECK(authority->Incarnation != configuredIncarnation);
+		const auto *published = store.Resource<engine::script::ProceduralPublished>();
+		REQUIRE(published != nullptr);
+		REQUIRE(published->Regions.size() == 1);
+		CHECK(published->Regions[0].ArtifactBytes == std::vector<uint8_t>{42});
+	});
+}
+
 TEST_CASE("undoing an insert takes the instance away", "[studio][commands]") {
 	Fixture fixture;
 	const Entity part = fixture.Insert(fixture.Workspace(), "Part");
@@ -218,16 +278,16 @@ TEST_CASE("redoing an insert brings it back under the same parent", "[studio][co
 	const Entity workspace = fixture.Workspace();
 	const Entity part = fixture.Insert(workspace, "Part");
 
-	REQUIRE(fixture.ChildCount(workspace) == 1);
+	REQUIRE(fixture.ChildCount(workspace) == 3);
 	REQUIRE(fixture.Log.Undo());
-	REQUIRE(fixture.ChildCount(workspace) == 0);
+	REQUIRE(fixture.ChildCount(workspace) == 2);
 
 	REQUIRE(fixture.Log.Redo());
 
 	// **The count, not the handle.** A rebuild produces a new entity, which is
 	// the whole reason the log does not hold one - asserting the old handle came
 	// back would be asserting something the design says is impossible.
-	CHECK(fixture.ChildCount(workspace) == 1);
+	CHECK(fixture.ChildCount(workspace) == 3);
 	CHECK_FALSE(fixture.Alive(part));
 }
 
@@ -241,14 +301,14 @@ TEST_CASE("undoing a delete rebuilds the subtree, children and all", "[studio][c
 	REQUIRE(fixture.ChildCount(parent) == 2);
 
 	fixture.Destroy(parent, "Parent");
-	REQUIRE(fixture.ChildCount(workspace) == 0);
+	REQUIRE(fixture.ChildCount(workspace) == 2);
 
 	REQUIRE(fixture.Log.Undo());
-	REQUIRE(fixture.ChildCount(workspace) == 1);
+	REQUIRE(fixture.ChildCount(workspace) == 3);
 
-	// The rebuilt root is a new handle, so the children are counted through the
-	// parent the workspace now has rather than through the one that was deleted.
-	const Entity rebuilt = fixture.FirstChild(workspace);
+	// The rebuilt root is a new handle. Resolve it by name, skipping the
+	// Terrain and camera that remain under Workspace throughout the edit.
+	const Entity rebuilt = fixture.FindChild(workspace, "Parent");
 
 	REQUIRE(rebuilt != NULL_ENTITY);
 	CHECK(fixture.ChildCount(rebuilt) == 2);
@@ -307,6 +367,34 @@ TEST_CASE("a property edit undoes to the old value and redoes to the new", "[stu
 	CHECK(redone.Vector3.X == 7.0f);
 	CHECK(redone.Vector3.Y == 8.0f);
 	CHECK(redone.Vector3.Z == 9.0f);
+}
+
+TEST_CASE("reference property history follows a rebuilt target", "[studio][commands][reference]") {
+	Fixture fixture;
+	engine::game::RegisterGameClasses();
+	const Entity workspace = fixture.Workspace();
+	const Entity first = fixture.Insert(workspace, "First");
+	const Entity second = fixture.Insert(workspace, "Second");
+	Entity camera = NULL_ENTITY;
+	fixture.Worlds.Enter(fixture.Scene, [&](Store &store) {
+		camera = store.CreateInstance(engine::ecs::Classes::Find(Name("SurfaceCamera")), "Camera");
+		REQUIRE(store.SetParent(camera, workspace));
+		REQUIRE(store.SetProperty(camera, Name("CameraSubject"), &first, sizeof(first)));
+	});
+	fixture.Log.Clear();
+	PropertyValue after;
+	after.Type = engine::ecs::PropertyType::Reference;
+	after.Reference = second;
+	fixture.Write(camera, Name("CameraSubject"), after);
+	fixture.Destroy(first, "First");
+	REQUIRE(fixture.Log.Undo());
+	const Entity rebuilt = fixture.FindChild(workspace, "First");
+	REQUIRE(rebuilt != NULL_ENTITY);
+	REQUIRE(rebuilt != first);
+	REQUIRE(fixture.Log.Undo());
+	PropertyValue restored;
+	REQUIRE(fixture.Read(camera, Name("CameraSubject"), restored));
+	CHECK(restored.Reference == rebuilt);
 }
 
 TEST_CASE("a write that changed nothing is not recorded", "[studio][commands]") {
@@ -484,6 +572,57 @@ TEST_CASE("forgetting a scene nothing was recorded in changes nothing", "[studio
 	CHECK(fixture.Log.Depth() == 1);
 }
 
+TEST_CASE("forgetting a scene preserves waypoint and recording boundaries", "[studio][commands]") {
+	Fixture fixture;
+	const WorldId removed = fixture.Worlds.Create({.Name = Name("Removed")});
+	fixture.Worlds.Enter(removed, [&](Store &store) {
+		engine::scene::InstallServices(store);
+		const Entity part = store.CreateInstance(engine::scene::PartClass(), "Removed");
+		store.SetParent(part, engine::scene::WorkspaceOf(store));
+		fixture.Log.RecordCreate(store, removed, part, "Insert removed");
+	});
+	const Entity workspace = fixture.Workspace();
+	const Entity previous = fixture.Insert(workspace, "Previous");
+
+	SECTION("waypoints group every edit after the surviving cut") {
+		fixture.Log.SetWaypoint("Previous edits");
+		fixture.Log.Forget(removed);
+		const Entity first = fixture.Insert(workspace, "First");
+		const Entity second = fixture.Insert(workspace, "Second");
+		fixture.Log.SetWaypoint("Both edits");
+		REQUIRE(fixture.Log.Undo());
+		CHECK(fixture.Alive(previous));
+		CHECK_FALSE(fixture.Alive(first));
+		CHECK_FALSE(fixture.Alive(second));
+	}
+
+	SECTION("cancelling a recording reverses its surviving edits") {
+		const auto recording = fixture.Log.TryBeginRecording("Recording");
+		REQUIRE(recording.has_value());
+		fixture.Worlds.Enter(removed, [&](Store &store) {
+			const Entity part = store.CreateInstance(engine::scene::PartClass(), "Recorded removed");
+			store.SetParent(part, engine::scene::WorkspaceOf(store));
+			fixture.Log.RecordCreate(store, removed, part, "Recorded removed");
+		});
+		const Entity created = fixture.Insert(workspace, "Recorded");
+		fixture.Log.Forget(removed);
+		REQUIRE(fixture.Log.FinishRecording(*recording, studio::FinishOperation::Cancel));
+		CHECK(fixture.Alive(previous));
+		CHECK_FALSE(fixture.Alive(created));
+	}
+
+	SECTION("appending a recording joins the preceding surviving edit") {
+		const auto recording = fixture.Log.TryBeginRecording("Recording");
+		REQUIRE(recording.has_value());
+		const Entity created = fixture.Insert(workspace, "Recorded");
+		fixture.Log.Forget(removed);
+		REQUIRE(fixture.Log.FinishRecording(*recording, studio::FinishOperation::Append));
+		REQUIRE(fixture.Log.Undo());
+		CHECK_FALSE(fixture.Alive(previous));
+		CHECK_FALSE(fixture.Alive(created));
+	}
+}
+
 TEST_CASE("the history reads oldest first, and the last entry is what undo reverses", "[studio][commands]") {
 	// **What the History panel walks.** The stacks are stored as stacks - the
 	// back is the top - and a history list reads downwards in the order things
@@ -541,7 +680,7 @@ TEST_CASE("a recording is one step however many edits are in it", "[studio][comm
 	fixture.Insert(workspace, "A");
 	fixture.Insert(workspace, "B");
 	fixture.Insert(workspace, "C");
-	REQUIRE(fixture.ChildCount(workspace) == 3);
+	REQUIRE(fixture.ChildCount(workspace) == 5);
 
 	REQUIRE(fixture.Log.FinishRecording(*recording, studio::FinishOperation::Commit));
 	CHECK_FALSE(fixture.Log.IsRecordingInProgress());
@@ -550,11 +689,11 @@ TEST_CASE("a recording is one step however many edits are in it", "[studio][comm
 	// Ctrl+Z for one action, and three messages on the wire for one action.
 	CHECK(fixture.Log.Depth() == 3);
 	REQUIRE(fixture.Log.Undo());
-	CHECK(fixture.ChildCount(workspace) == 0);
+	CHECK(fixture.ChildCount(workspace) == 2);
 	CHECK_FALSE(fixture.Log.CanUndo());
 
 	REQUIRE(fixture.Log.Redo());
-	CHECK(fixture.ChildCount(workspace) == 3);
+	CHECK(fixture.ChildCount(workspace) == 5);
 	CHECK_FALSE(fixture.Log.CanRedo());
 }
 
@@ -582,21 +721,21 @@ TEST_CASE("cancelling a recording puts back what it changed", "[studio][commands
 	const Entity workspace = fixture.Workspace();
 
 	fixture.Insert(workspace, "Kept");
-	REQUIRE(fixture.ChildCount(workspace) == 1);
+	REQUIRE(fixture.ChildCount(workspace) == 3);
 	const size_t before = fixture.Log.Depth();
 
 	const auto recording = fixture.Log.TryBeginRecording("Insert two");
 	REQUIRE(recording.has_value());
 	fixture.Insert(workspace, "A");
 	fixture.Insert(workspace, "B");
-	REQUIRE(fixture.ChildCount(workspace) == 3);
+	REQUIRE(fixture.ChildCount(workspace) == 5);
 
 	// **The identifier is ignored for a cancel**, which is Roblox's rule and is
 	// the one case where not having kept it is the normal situation: a plugin
 	// abandoning its own edit knows it has one open.
 	REQUIRE(fixture.Log.FinishRecording({}, studio::FinishOperation::Cancel));
 
-	CHECK(fixture.ChildCount(workspace) == 1);
+	CHECK(fixture.ChildCount(workspace) == 3);
 	CHECK(fixture.Log.Depth() == before);
 
 	// Nothing on the redo stack. A cancel is "this never happened", not "step
@@ -605,7 +744,50 @@ TEST_CASE("cancelling a recording puts back what it changed", "[studio][commands
 
 	// And the edit before it is still reachable.
 	REQUIRE(fixture.Log.Undo());
-	CHECK(fixture.ChildCount(workspace) == 0);
+	CHECK(fixture.ChildCount(workspace) == 2);
+}
+
+TEST_CASE("cancelling a recording at the history limit reverses its edits", "[studio][commands]") {
+	Fixture fixture;
+	const Entity workspace = fixture.Workspace();
+	for (size_t index = 0; index < CommandLog::DEPTH; ++index) {
+		fixture.Insert(workspace, "Previous");
+	}
+	const auto recording = fixture.Log.TryBeginRecording("Insert");
+	REQUIRE(recording.has_value());
+	const Entity created = fixture.Insert(workspace, "Temporary");
+	REQUIRE(fixture.Alive(created));
+	REQUIRE(fixture.Log.FinishRecording(*recording, studio::FinishOperation::Cancel));
+	CHECK_FALSE(fixture.Alive(created));
+}
+
+TEST_CASE("recordings retain whole waypoints at the history limit", "[studio][commands]") {
+	Fixture fixture;
+	const Entity workspace = fixture.Workspace();
+	for (size_t index = 0; index < CommandLog::DEPTH; ++index) {
+		fixture.Insert(workspace, "Previous");
+	}
+
+	size_t published = 0;
+	CommandLog::Watcher watcher;
+	watcher.Committed = [&](uint64_t, std::span<const studio::Command> commands) {
+		published = commands.size();
+	};
+	fixture.Log.Watch(std::move(watcher));
+	const auto recording = fixture.Log.TryBeginRecording("Large edit");
+	REQUIRE(recording.has_value());
+	for (size_t index = 0; index < CommandLog::DEPTH + 1; ++index) {
+		fixture.Insert(workspace, "Grouped");
+	}
+	REQUIRE(fixture.Log.Depth() == CommandLog::DEPTH + 1);
+	REQUIRE(fixture.Log.FinishRecording(*recording, studio::FinishOperation::Commit));
+	CHECK(published == CommandLog::DEPTH + 1);
+	REQUIRE(fixture.Log.Undo());
+	CHECK(fixture.ChildCount(workspace) == CommandLog::DEPTH + 2);
+	REQUIRE(fixture.Log.Redo());
+	CHECK(fixture.ChildCount(workspace) == 2 * CommandLog::DEPTH + 3);
+	fixture.Insert(workspace, "Later");
+	CHECK(fixture.Log.Depth() == 1);
 }
 
 TEST_CASE("appending folds a recording into the step before it", "[studio][commands]") {
@@ -620,13 +802,13 @@ TEST_CASE("appending folds a recording into the step before it", "[studio][comma
 	fixture.Insert(workspace, "Third");
 	REQUIRE(fixture.Log.FinishRecording(*recording, studio::FinishOperation::Append));
 
-	REQUIRE(fixture.ChildCount(workspace) == 3);
+	REQUIRE(fixture.ChildCount(workspace) == 5);
 	CHECK(fixture.Log.Depth() == 3);
 
 	// One undo, because the recording was folded into the waypoint before it -
 	// which is what a drag that resumes should feel like.
 	REQUIRE(fixture.Log.Undo());
-	CHECK(fixture.ChildCount(workspace) == 0);
+	CHECK(fixture.ChildCount(workspace) == 2);
 	CHECK_FALSE(fixture.Log.CanUndo());
 }
 
@@ -643,7 +825,7 @@ TEST_CASE("a waypoint merges everything since the previous cut", "[studio][comma
 	CHECK(fixture.Log.NextUndo() == "Insert two parts");
 
 	REQUIRE(fixture.Log.Undo());
-	CHECK(fixture.ChildCount(workspace) == 0);
+	CHECK(fixture.ChildCount(workspace) == 2);
 	CHECK_FALSE(fixture.Log.CanUndo());
 
 	// **The editor never calls it, and is unaffected.** Two inserts with no cut
@@ -654,7 +836,7 @@ TEST_CASE("a waypoint merges everything since the previous cut", "[studio][comma
 	uncut.Insert(theirs, "A");
 	uncut.Insert(theirs, "B");
 	REQUIRE(uncut.Log.Undo());
-	CHECK(uncut.ChildCount(theirs) == 1);
+	CHECK(uncut.ChildCount(theirs) == 3);
 }
 
 TEST_CASE("a cut cannot merge across an undo", "[studio][commands]") {
@@ -671,7 +853,7 @@ TEST_CASE("a cut cannot merge across an undo", "[studio][commands]") {
 	// waypoint that no longer holds what it did when it was made.
 	fixture.Log.SetWaypoint("Insert C");
 	REQUIRE(fixture.Log.Undo());
-	CHECK(fixture.ChildCount(workspace) == 1);
+	CHECK(fixture.ChildCount(workspace) == 3);
 }
 
 TEST_CASE("resetting collapses the history and reverts nothing", "[studio][commands]") {
@@ -690,7 +872,134 @@ TEST_CASE("resetting collapses the history and reverts nothing", "[studio][comma
 	CHECK_FALSE(fixture.Log.CanRedo());
 
 	// A floor rather than a restore. What is on screen is what was on screen.
-	CHECK(fixture.ChildCount(workspace) == 1);
+	CHECK(fixture.ChildCount(workspace) == 3);
+}
+
+TEST_CASE("reset or undo keeps an open recording's boundary current", "[studio][commands]") {
+	Fixture fixture;
+	const Entity workspace = fixture.Workspace();
+	fixture.Insert(workspace, "Before recording");
+	const auto recording = fixture.Log.TryBeginRecording("Recording");
+	REQUIRE(recording.has_value());
+
+	const auto checkRecording = [&] {
+		const Entity first = fixture.Insert(workspace, "First recorded");
+		const Entity second = fixture.Insert(workspace, "Second recorded");
+
+		SECTION("cancel reverses all edits made after the new boundary") {
+			REQUIRE(fixture.Log.FinishRecording(*recording, studio::FinishOperation::Cancel));
+			CHECK_FALSE(fixture.Alive(first));
+			CHECK_FALSE(fixture.Alive(second));
+		}
+		SECTION("append publishes all edits made after the new boundary") {
+			size_t published = 0;
+			studio::CommandLog::Watcher watcher;
+			watcher.Committed = [&](uint64_t, std::span<const studio::Command> commands) {
+				published = commands.size();
+			};
+			fixture.Log.Watch(std::move(watcher));
+			REQUIRE(fixture.Log.FinishRecording(*recording, studio::FinishOperation::Append));
+			CHECK(published == 2);
+			REQUIRE(fixture.Log.Undo());
+			CHECK_FALSE(fixture.Alive(first));
+			CHECK_FALSE(fixture.Alive(second));
+		}
+	};
+	SECTION("resetting history during a recording") {
+		fixture.Log.ResetWaypoints();
+		checkRecording();
+	}
+	SECTION("undoing prior history during a recording") {
+		REQUIRE(fixture.Log.Undo());
+		checkRecording();
+	}
+	SECTION("undoing and redoing prior history during a recording") {
+		REQUIRE(fixture.Log.Undo());
+		REQUIRE(fixture.Log.Redo());
+		checkRecording();
+	}
+	SECTION("clearing history during a recording") {
+		fixture.Log.Clear();
+		checkRecording();
+	}
+}
+
+TEST_CASE("redoing an open recording's edits keeps them inside the recording", "[studio][commands]") {
+	Fixture fixture;
+	const Entity workspace = fixture.Workspace();
+	const Entity previous = fixture.Insert(workspace, "Previous");
+	const auto recording = fixture.Log.TryBeginRecording("Recording");
+	REQUIRE(recording.has_value());
+	const Entity created = fixture.Insert(workspace, "Recorded");
+	REQUIRE(fixture.Log.Undo());
+	CHECK_FALSE(fixture.Alive(created));
+	REQUIRE(fixture.Log.Redo());
+
+	SECTION("cancel reverses the redone edit") {
+		REQUIRE(fixture.Log.FinishRecording(*recording, studio::FinishOperation::Cancel));
+		CHECK(fixture.Alive(previous));
+		CHECK(fixture.ChildCount(workspace) == 3);
+	}
+	SECTION("append folds the redone edit into the previous waypoint") {
+		size_t published = 0;
+		studio::CommandLog::Watcher watcher;
+		watcher.Committed = [&](uint64_t, std::span<const studio::Command> commands) {
+			published = commands.size();
+		};
+		fixture.Log.Watch(std::move(watcher));
+		REQUIRE(fixture.Log.FinishRecording(*recording, studio::FinishOperation::Append));
+		CHECK(published == 1);
+		REQUIRE(fixture.Log.Undo());
+		CHECK_FALSE(fixture.Alive(previous));
+		CHECK(fixture.ChildCount(workspace) == 2);
+	}
+}
+
+TEST_CASE("cancelling a recording discards its undone edits", "[studio][commands]") {
+	Fixture fixture;
+	const Entity workspace = fixture.Workspace();
+	const Entity previous = fixture.Insert(workspace, "Previous");
+	const auto recording = fixture.Log.TryBeginRecording("Recording");
+	REQUIRE(recording.has_value());
+	const Entity recorded = fixture.Insert(workspace, "Recorded");
+	REQUIRE(fixture.Log.Undo());
+	CHECK_FALSE(fixture.Alive(recorded));
+
+	SECTION("cancel cannot redo the cancelled edit") {
+		REQUIRE(fixture.Log.FinishRecording(*recording, studio::FinishOperation::Cancel));
+		CHECK(fixture.Alive(previous));
+		CHECK_FALSE(fixture.Log.CanRedo());
+	}
+	SECTION("cancel preserves redo for prior history") {
+		REQUIRE(fixture.Log.Undo());
+		CHECK_FALSE(fixture.Alive(previous));
+		REQUIRE(fixture.Log.FinishRecording(*recording, studio::FinishOperation::Cancel));
+		REQUIRE(fixture.Log.CanRedo());
+		REQUIRE(fixture.Log.Redo());
+		CHECK(fixture.ChildCount(workspace) == 3);
+		CHECK_FALSE(fixture.Log.CanRedo());
+	}
+}
+
+TEST_CASE("cancelling a recording preserves prior redo order", "[studio][commands]") {
+	Fixture fixture;
+	const Entity workspace = fixture.Workspace();
+	fixture.Insert(workspace, "First");
+	fixture.Insert(workspace, "Second");
+	const auto recording = fixture.Log.TryBeginRecording("Recording");
+	REQUIRE(recording.has_value());
+	fixture.Insert(workspace, "Cancelled");
+	REQUIRE(fixture.Log.Undo());
+	REQUIRE(fixture.Log.Undo());
+	REQUIRE(fixture.Log.Undo());
+	REQUIRE(fixture.Log.FinishRecording(*recording, studio::FinishOperation::Cancel));
+
+	REQUIRE(fixture.Log.Redo());
+	CHECK(fixture.Log.NextUndo() == "Insert First");
+	REQUIRE(fixture.Log.Redo());
+	CHECK(fixture.Log.NextUndo() == "Insert Second");
+	CHECK_FALSE(fixture.Log.CanRedo());
+	CHECK(fixture.ChildCount(workspace) == 4);
 }
 
 TEST_CASE("a disabled log records nothing and forgets what it had", "[studio][commands]") {
@@ -760,15 +1069,92 @@ TEST_CASE("a watcher hears a waypoint once, whole", "[studio][commands]") {
 	CHECK(started == 1);
 	CHECK(finished == 1);
 
+	// Undo and redo change the document peers hold, so each publishes its
+	// whole effect as one forward waypoint.
 	REQUIRE(fixture.Log.Undo());
 	CHECK(undone == "Insert C");
+	REQUIRE(commits.size() == 3);
+	CHECK(commits[2] == 3);
 	REQUIRE(fixture.Log.Redo());
 	CHECK(redone == "Insert C");
+	REQUIRE(commits.size() == 4);
+	CHECK(commits[3] == 3);
+}
 
-	// Undo and redo publish nothing. They are this author's navigation of their
-	// own history, and a peer is told about the edits rather than about the
-	// walking.
-	CHECK(commits.size() == 2);
+TEST_CASE("a recording replaced during its start callback is refused", "[studio][commands]") {
+	Fixture fixture;
+	std::optional<std::string> replacement;
+	std::string startedIdentifier;
+	studio::CommandLog::Watcher watcher;
+	watcher.RecordingStarted = [&](const studio::Recording &recording) {
+		if (recording.Name != "A") return;
+		fixture.Log.FinishRecording(recording.Identifier, studio::FinishOperation::Cancel);
+		startedIdentifier = recording.Identifier;
+		replacement = fixture.Log.TryBeginRecording("B");
+	};
+	fixture.Log.Watch(std::move(watcher));
+	const auto first = fixture.Log.TryBeginRecording("A");
+	REQUIRE(replacement);
+	CHECK_FALSE(first);
+	CHECK_FALSE(startedIdentifier.empty());
+	CHECK(startedIdentifier != *replacement);
+	CHECK(fixture.Log.IsRecordingInProgress(*replacement));
+	CHECK(fixture.Log.InFlight().Name == "B");
+}
+
+TEST_CASE("recording listeners cannot replace the waypoint being published", "[studio][commands]") {
+	Fixture fixture;
+	const Entity workspace = fixture.Workspace();
+	std::vector<std::string> published;
+	bool undone = false;
+	studio::CommandLog::Watcher watcher;
+	watcher.Committed = [&](uint64_t, std::span<const studio::Command> group) {
+		for (const auto &command : group)
+			published.push_back(command.Description);
+	};
+	watcher.RecordingFinished = [&](const studio::Recording &, studio::FinishOperation) {
+		undone = fixture.Log.Undo();
+		fixture.Insert(workspace, "B");
+	};
+	fixture.Log.Watch(std::move(watcher));
+	const auto recording = fixture.Log.TryBeginRecording("A");
+	REQUIRE(recording);
+	fixture.Insert(workspace, "A");
+	REQUIRE(fixture.Log.FinishRecording(*recording, studio::FinishOperation::Commit));
+	CHECK(undone);
+	// The insert, its undo, then the listener's own insert.
+	REQUIRE(published.size() == 3);
+	CHECK(published[0] == "Insert A");
+	CHECK(published[1] == "Insert A");
+	CHECK(published[2] == "Insert B");
+}
+
+TEST_CASE("recording listeners can commit a new waypoint after cancellation", "[studio][commands]") {
+	Fixture fixture;
+	const Entity workspace = fixture.Workspace();
+	std::vector<std::string> published;
+	bool nestedFinished = false;
+	studio::CommandLog::Watcher watcher;
+	watcher.Committed = [&](uint64_t, std::span<const studio::Command> group) {
+		for (const auto &command : group)
+			published.push_back(command.Description);
+	};
+	watcher.RecordingFinished = [&](const studio::Recording &, studio::FinishOperation operation) {
+		if (operation != studio::FinishOperation::Cancel) return;
+		const auto nested = fixture.Log.TryBeginRecording("B");
+		if (!nested) return;
+		fixture.Insert(workspace, "B");
+		nestedFinished = fixture.Log.FinishRecording(*nested, studio::FinishOperation::Commit);
+	};
+	fixture.Log.Watch(std::move(watcher));
+	const auto recording = fixture.Log.TryBeginRecording("A");
+	REQUIRE(recording);
+	const Entity canceled = fixture.Insert(workspace, "A");
+	REQUIRE(fixture.Log.FinishRecording(*recording, studio::FinishOperation::Cancel));
+	CHECK(nestedFinished);
+	CHECK_FALSE(fixture.Alive(canceled));
+	REQUIRE(published.size() == 1);
+	CHECK(published[0] == "Insert B");
 }
 
 TEST_CASE("a cancelled recording is never published", "[studio][commands]") {
@@ -790,7 +1176,7 @@ TEST_CASE("a cancelled recording is never published", "[studio][commands]") {
 	// to apply - and telling them would be telling them about a state that
 	// never existed anywhere.
 	CHECK(commits == 0);
-	CHECK(fixture.ChildCount(workspace) == 0);
+	CHECK(fixture.ChildCount(workspace) == 2);
 }
 
 TEST_CASE("a foreign waypoint lands without entering this author's history", "[studio][commands]") {
@@ -825,11 +1211,187 @@ TEST_CASE("a foreign waypoint lands without entering this author's history", "[s
 	}
 
 	CHECK(peer.Log.ApplyForeign(sent) == 2);
-	CHECK(peer.ChildCount(peer.Workspace()) == 2);
+	CHECK(peer.ChildCount(peer.Workspace()) == 4);
 
 	// **Applied and not recorded.** Ctrl+Z is a promise about what you did, and
 	// an editor that reversed a colleague's change because you pressed it once
 	// too often would be an editor nobody could work in.
 	CHECK(peer.Log.Depth() == 0);
 	CHECK_FALSE(peer.Log.CanUndo());
+}
+
+TEST_CASE("per-call replay callbacks precede listeners and do not persist", "[studio][commands]") {
+	Fixture fixture;
+	std::vector<std::string> events;
+	CHECK_FALSE(fixture.Log.Undo([&] { events.push_back("unexpected"); }));
+	CHECK_FALSE(fixture.Log.Redo([&] { events.push_back("unexpected"); }));
+	CHECK(events.empty());
+
+	fixture.Log.SetWorldRenameCoordinator([&](WorldId id, Name expected, Name desired) {
+		return fixture.Worlds.NameOf(id) == expected &&
+			   fixture.Worlds.Rename(id, desired) == engine::world::WorldStatus::Ok;
+	});
+	REQUIRE(fixture.Log.RenameWorld(fixture.Scene, Name("NewScene")));
+	CommandLog::Watcher watcher;
+	watcher.Undone = [&](std::string_view) { events.push_back("undo listener"); };
+	watcher.Redone = [&](std::string_view) {
+		events.push_back("redo listener");
+		CHECK(fixture.Log.Undo());
+	};
+	fixture.Log.Watch(std::move(watcher));
+	REQUIRE(fixture.Log.Undo([&] { events.push_back("undo hook"); }));
+	REQUIRE(fixture.Log.Redo([&] { events.push_back("redo hook"); }));
+	CHECK((
+		events ==
+		std::vector<std::string>{"undo hook", "undo listener", "redo hook", "redo listener", "undo listener"}
+	));
+}
+
+TEST_CASE(
+	"world rename moves portal names and refuses failed undo without moving history", "[studio][commands]"
+) {
+	Fixture fixture;
+	const WorldId other = fixture.Worlds.Create({.Name = Name("Other")});
+	Entity portal;
+	fixture.Worlds.Enter(other, [&](Store &store) {
+		portal = store.Create();
+		engine::scene::Portal component;
+		component.DestinationWorld = Name("Scene");
+		store.Set(portal, component);
+	});
+	bool permitted = true;
+	fixture.Log.SetWorldRenameCoordinator([&](WorldId id, Name expected, Name desired) {
+		return permitted && fixture.Worlds.NameOf(id) == expected &&
+			   fixture.Worlds.Rename(id, desired) == engine::world::WorldStatus::Ok;
+	});
+	const auto destination = [&] {
+		Name value;
+		fixture.Worlds.Enter(other, [&](Store &store) {
+			value = store.Get<engine::scene::Portal>(portal)->DestinationWorld;
+		});
+		return value;
+	};
+	int finalized = 0;
+	fixture.Log.SetWorldRenameFinalizer([&](WorldId id, Name previous) {
+		CHECK(id == fixture.Scene);
+		CHECK(previous == (finalized == 1 ? Name("NewScene") : Name("Scene")));
+		++finalized;
+		throw std::runtime_error("cleanup failure");
+	});
+	permitted = false;
+	CHECK_FALSE(fixture.Log.RenameWorld(fixture.Scene, Name("NewScene")));
+	CHECK_FALSE(fixture.Log.CanUndo());
+	CHECK(destination() == Name("Scene"));
+	permitted = true;
+	REQUIRE(fixture.Log.RenameWorld(fixture.Scene, Name("NewScene")));
+	fixture.Log.SetWaypoint("After rename");
+	CHECK(finalized == 1);
+	CHECK(fixture.Worlds.NameOf(fixture.Scene) == Name("NewScene"));
+	CHECK(destination() == Name("NewScene"));
+	permitted = false;
+	CHECK_FALSE(fixture.Log.Undo());
+	CHECK(fixture.Log.CanUndo());
+	CHECK_FALSE(fixture.Log.CanRedo());
+	CHECK(fixture.Worlds.NameOf(fixture.Scene) == Name("NewScene"));
+	CHECK(destination() == Name("NewScene"));
+	permitted = true;
+	REQUIRE(fixture.Log.Undo());
+	CHECK(fixture.Worlds.NameOf(fixture.Scene) == Name("Scene"));
+	CHECK(destination() == Name("Scene"));
+	CHECK(finalized == 2);
+	permitted = false;
+	CHECK_FALSE(fixture.Log.Redo());
+	CHECK(fixture.Log.CanRedo());
+	CHECK(destination() == Name("Scene"));
+	permitted = true;
+	REQUIRE(fixture.Log.Redo());
+	CHECK(finalized == 3);
+	CHECK(fixture.Worlds.NameOf(fixture.Scene) == Name("NewScene"));
+	CHECK(destination() == Name("NewScene"));
+}
+
+TEST_CASE("world rename preserves unrelated existing destination", "[studio][commands]") {
+	Fixture fixture;
+	const WorldId other = fixture.Worlds.Create({.Name = Name("Other")});
+	Entity oldPortal;
+	Entity futurePortal;
+	fixture.Worlds.Enter(other, [&](Store &store) {
+		oldPortal = store.Create();
+		futurePortal = store.Create();
+		engine::scene::Portal portal;
+		portal.DestinationWorld = Name("Scene");
+		store.Set(oldPortal, portal);
+		portal.DestinationWorld = Name("NewScene");
+		store.Set(futurePortal, portal);
+	});
+	fixture.Log.SetWorldRenameCoordinator([&](WorldId id, Name expected, Name desired) {
+		return fixture.Worlds.NameOf(id) == expected &&
+			   fixture.Worlds.Rename(id, desired) == engine::world::WorldStatus::Ok;
+	});
+	REQUIRE(fixture.Log.RenameWorld(fixture.Scene, Name("NewScene")));
+	REQUIRE(fixture.Log.Undo());
+	fixture.Worlds.Enter(other, [&](Store &store) {
+		CHECK(store.Get<engine::scene::Portal>(oldPortal)->DestinationWorld == Name("Scene"));
+		CHECK(store.Get<engine::scene::Portal>(futurePortal)->DestinationWorld == Name("NewScene"));
+	});
+	REQUIRE(fixture.Log.Redo());
+}
+
+TEST_CASE("world rename follows a restored descendant portal", "[studio][commands]") {
+	Fixture fixture;
+	const WorldId destination = fixture.Worlds.Create({.Name = Name("Destination")});
+	const Entity parent = fixture.Insert(fixture.Workspace(), "Parent");
+	Entity portal = NULL_ENTITY;
+	fixture.Worlds.Enter(fixture.Scene, [&](Store &store) {
+		portal = store.CreateInstance(engine::ecs::Classes::Find(Name("Portal")), "NestedPortal");
+		REQUIRE(portal != NULL_ENTITY);
+		REQUIRE(store.SetParent(portal, parent));
+		store.GetMutable<engine::scene::Portal>(portal)->DestinationWorld = Name("Destination");
+	});
+	fixture.Log.SetWorldRenameCoordinator([&](WorldId id, Name expected, Name desired) {
+		return fixture.Worlds.NameOf(id) == expected &&
+			   fixture.Worlds.Rename(id, desired) == engine::world::WorldStatus::Ok;
+	});
+	REQUIRE(fixture.Log.RenameWorld(destination, Name("Renamed")));
+	fixture.Destroy(parent, "Parent");
+	REQUIRE(fixture.Log.Undo());
+	const Entity restoredParent = fixture.FindChild(fixture.Workspace(), "Parent");
+	REQUIRE(restoredParent != NULL_ENTITY);
+	const Entity restoredPortal = fixture.FindChild(restoredParent, "NestedPortal");
+	REQUIRE(restoredPortal != NULL_ENTITY);
+	REQUIRE(fixture.Log.Undo());
+	fixture.Worlds.Enter(fixture.Scene, [&](Store &store) {
+		CHECK(store.Get<engine::scene::Portal>(restoredPortal)->DestinationWorld == Name("Destination"));
+	});
+	REQUIRE(fixture.Log.Redo());
+	fixture.Worlds.Enter(fixture.Scene, [&](Store &store) {
+		CHECK(store.Get<engine::scene::Portal>(restoredPortal)->DestinationWorld == Name("Renamed"));
+	});
+	REQUIRE(fixture.Log.Redo());
+	REQUIRE(fixture.Log.Undo());
+	REQUIRE(fixture.Log.Undo());
+}
+
+TEST_CASE("forgetting a world cuts a dependent rename and earlier history", "[studio][commands]") {
+	Fixture fixture;
+	fixture.Insert(fixture.Workspace(), "Before");
+	const WorldId other = fixture.Worlds.Create({.Name = Name("Other")});
+	fixture.Worlds.Enter(other, [&](Store &store) {
+		const Entity portal = store.Create();
+		engine::scene::Portal component;
+		component.DestinationWorld = Name("Scene");
+		store.Set(portal, component);
+	});
+	fixture.Log.SetWorldRenameCoordinator([&](WorldId id, Name expected, Name desired) {
+		return fixture.Worlds.NameOf(id) == expected &&
+			   fixture.Worlds.Rename(id, desired) == engine::world::WorldStatus::Ok;
+	});
+	REQUIRE(fixture.Log.RenameWorld(fixture.Scene, Name("NewScene")));
+	fixture.Insert(fixture.Workspace(), "After");
+	REQUIRE(fixture.Log.Depth() == 3);
+	fixture.Log.Forget(other);
+	REQUIRE(fixture.Log.Depth() == 1);
+	REQUIRE(fixture.Log.Undo());
+	CHECK(fixture.Worlds.NameOf(fixture.Scene) == Name("NewScene"));
+	CHECK_FALSE(fixture.Log.CanUndo());
 }

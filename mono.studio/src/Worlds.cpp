@@ -1,8 +1,14 @@
+#include "SourceEditor.hpp"
+
 #include <engine/core/Profiling.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/examples/DemosLoader.hpp>
 #include <engine/examples/Scene.hpp>
 #include <engine/game/Game.hpp>
+#include <engine/render/portal/PortalImageHost.hpp>
 #include <engine/scene/Awake.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/script/Instances.hpp>
 #include <engine/ui/Theme.hpp>
 #include <engine/world/Enums.hpp>
 #include <engine/world/Lifecycle.hpp>
@@ -14,7 +20,9 @@
 #include <imgui.h>
 #include <string>
 #include <studio/Editor.hpp>
+#include <studio/TeamCreate.hpp>
 #include <studio/Widgets.hpp>
+#include <unordered_map>
 #include <vector>
 
 namespace studio {
@@ -37,7 +45,16 @@ namespace studio {
 	}
 
 	void Editor::DrawExampleSceneItems() {
-		const std::vector<engine::examples::DemoEntry> demos = engine::examples::DemosLoader().List();
+		// **Read from disk when the menu or popup opens, not every frame it
+		// stays open.** Listing walks two folders, and a menu held open would
+		// walk them sixty times a second. Opening the menu again picks up a
+		// scene staged since.
+		static std::vector<engine::examples::DemoEntry> demos;
+		static bool listed = false;
+		if (!listed || ImGui::IsWindowAppearing()) {
+			demos = engine::examples::DemosLoader().List();
+			listed = true;
+		}
 		if (demos.empty()) {
 			// A build staged without the examples is a real situation. Saying so
 			// beats an empty list, which reads as the editor being broken.
@@ -69,6 +86,21 @@ namespace studio {
 		if (ImGui::BeginMenu("Create World From Demo")) {
 			DrawExampleSceneItems();
 			ImGui::EndMenu();
+		}
+	}
+
+	void Editor::RequestNewWorld() {
+		AskingNewWorld = true;
+		NewWorldError.clear();
+		size_t number = Universe->Count() + 1;
+		for (;;) {
+			NameBuffer = "World " + std::to_string(number++);
+			const auto worlds = Universe->Worlds();
+			if (std::none_of(worlds.begin(), worlds.end(), [this](WorldId id) {
+					return Universe->NameOf(id).Text() == NameBuffer;
+				})) {
+				break;
+			}
 		}
 	}
 
@@ -121,8 +153,7 @@ namespace studio {
 		// a running world would leave a `WorldRun` naming storage that is gone;
 		// that path carries its own guard.
 		if (ImGui::Button("New")) {
-			AskingNewWorld = true;
-			NameBuffer = "World " + std::to_string(Universe->Count() + 1);
+			RequestNewWorld();
 		}
 		ImGui::SameLine();
 		if (ImGui::Button("Import...")) {
@@ -270,10 +301,7 @@ namespace studio {
 	}
 
 	void Editor::DrawWorldActions(WorldId world) {
-		// **This scene's state, not the program's.** Renaming a world rebuilds
-		// it, which a *running* world cannot survive - but a world sitting in
-		// edit beside one that runs is renameable, and that is the whole point
-		// of scenes running independently. See `WorldRun`.
+		// A running scene cannot be renamed while its traffic uses its name.
 		// **A client view is not a scene, so nothing that authors one applies to
 		// it.** It exists between Play and Stop, its rows are somebody else's,
 		// and it is never written to a game file - so renaming, duplicating,
@@ -301,16 +329,13 @@ namespace studio {
 		const RunMode mode = ModeOf(world);
 
 		if (ImGui::MenuItem("Play", nullptr, mode == RunMode::Play, local)) {
-			PendingRunWorld = world;
-			PendingRunMode = mode == RunMode::Play ? RunMode::Edit : RunMode::Play;
+			PendingRuns.push_back({world, mode == RunMode::Play ? RunMode::Edit : RunMode::Play, false});
 		}
 		if (ImGui::MenuItem("Run", nullptr, mode == RunMode::Server, local)) {
-			PendingRunWorld = world;
-			PendingRunMode = mode == RunMode::Server ? RunMode::Edit : RunMode::Server;
+			PendingRuns.push_back({world, mode == RunMode::Server ? RunMode::Edit : RunMode::Server, false});
 		}
 		if (ImGui::MenuItem("Stop", nullptr, false, mode != RunMode::Edit)) {
-			PendingRunWorld = world;
-			PendingRunMode = RunMode::Edit;
+			PendingRuns.push_back({world, RunMode::Edit, false});
 		}
 
 		// **Teleport is not Set Active, and the difference is what the
@@ -350,7 +375,13 @@ namespace studio {
 
 		ImGui::Separator();
 
-		if (ImGui::MenuItem("Rename...", nullptr, false, editing && local)) {
+		if (ImGui::MenuItem(
+				"Rename...",
+				nullptr,
+				false,
+				editing && local && !AnyRunning() && FactoryHost == nullptr &&
+					(Team == nullptr || Team->Edits() == nullptr)
+			)) {
 			// Queued, because the prompt has to outlive this popup - a modal
 			// opened from inside one closes with it.
 			RenamingWorld = world;
@@ -365,6 +396,10 @@ namespace studio {
 		if (ImGui::MenuItem("Export...", nullptr, false, local)) {
 			PendingActivate = world;
 			AskingExport = true;
+			// The world-file product, not whatever the last export chose: a
+			// stale product would refuse this `.aworld` name.
+			ExportChoices = ExportOptions{};
+			ExportChoices.Product = engine::game::ExportProduct::WorldFile;
 			PathBuffer =
 				std::string(Label(Universe->NameOf(world))) + std::string(engine::game::WORLD_EXTENSION);
 		}
@@ -607,16 +642,16 @@ namespace studio {
 		// which is unreadable without a name on it.
 		ENGINE_PROFILE("count instances");
 
+		// Instances, not entities: a world holds rows that are not instances -
+		// the camera the client installs, a predicted entity - and counting
+		// those would report a number the explorer does not show. An instance
+		// is a row whose `InstanceClass` names a class, so this walks that one
+		// column rather than looking the class up per entity.
 		size_t counted = 0;
 		Universe->Enter(world, [&counted](Store &store) {
-			store.EachEntity([&](engine::ecs::Entity entity) {
-				// Instances, not entities. A world holds rows that are not
-				// instances - the camera the client installs, a predicted entity
-				// - and counting those would report a number the explorer does
-				// not show.
-				if (store.ClassOf(entity).IsValid()) {
-					counted++;
-				}
+			store.Each<const engine::ecs::InstanceClass>([&](engine::ecs::Entity,
+															 const engine::ecs::InstanceClass &declared) {
+				counted += declared.Class.IsValid() ? 1u : 0u;
 			});
 		});
 
@@ -651,12 +686,7 @@ namespace studio {
 		// **Queued like every other world action.** `SetRunMode` destroys and
 		// rebuilds the world, and doing that from inside the popup drawing the
 		// row would pull the list out from under the loop walking it.
-		if (PendingRunWorld.IsValid()) {
-			const WorldId world = PendingRunWorld;
-			const RunMode mode = PendingRunMode;
-			PendingRunWorld = WorldId{};
-			SetRunMode(world, mode);
-		}
+		ApplyPendingRunActions();
 
 		if (PendingDuplicateWorld.IsValid()) {
 			const WorldId source = PendingDuplicateWorld;
@@ -691,8 +721,18 @@ namespace studio {
 	}
 
 	bool Editor::DuplicateWorld(WorldId source) {
+		for (OpenScript &tab : Scripts) {
+			if (tab.World != source) continue;
+			if (!RefreshExternalScript(tab, true) || tab.External.Conflict) {
+				Say("resolve the external editor conflict before copying the scene",
+					engine::core::LogLevel::Warning);
+				return false;
+			}
+		}
 		std::string error;
-		const std::string document = engine::game::WriteWorldDocument(*Universe, source, error);
+		std::vector<engine::game::InstanceDocumentIdentity> sourceIdentities;
+		const std::string document =
+			engine::game::WriteWorldDocument(*Universe, source, error, &sourceIdentities);
 		if (document.empty()) {
 			Say("could not copy that scene: " + error, engine::core::LogLevel::Error);
 			return false;
@@ -722,9 +762,115 @@ namespace studio {
 			return false;
 		}
 
-		const WorldId copy = engine::game::ReadWorldDocument(*Universe, document, wanted, error);
+		struct PendingEdit {
+			uint32_t LocalId;
+			bool Shader;
+			bool JavaScript;
+			Name Path;
+			std::string Text;
+		};
+		struct ProgramState {
+			uint32_t LocalId;
+			std::optional<engine::script::LuaSourceContainer> Lua;
+			std::optional<engine::script::JavaScriptSourceContainer> Js;
+			std::optional<engine::script::CodeSourceContainerSelector> Selector;
+		};
+		std::vector<ProgramState> programs;
+		std::vector<PendingEdit> edits;
+		bool sourcesUnchanged = true;
+		Universe->Enter(source, [&](Store &store) {
+			for (const auto &identity : sourceIdentities) {
+				const auto *lua = store.Get<engine::script::LuaSourceContainer>(identity.Instance);
+				const auto *js = store.Get<engine::script::JavaScriptSourceContainer>(identity.Instance);
+				const auto *selector =
+					store.Get<engine::script::CodeSourceContainerSelector>(identity.Instance);
+				if (lua == nullptr && js == nullptr && selector == nullptr) continue;
+				ProgramState state{identity.LocalId, {}, {}, {}};
+				if (lua) state.Lua = *lua;
+				if (js) state.Js = *js;
+				if (selector) state.Selector = *selector;
+				programs.push_back(std::move(state));
+			}
+			for (const OpenScript &tab : Scripts) {
+				if (tab.World != source || !tab.Modified) continue;
+				std::string current;
+				bool readable = false;
+				const auto identity =
+					std::find_if(sourceIdentities.begin(), sourceIdentities.end(), [&](const auto &row) {
+						return row.Instance == tab.Instance;
+					});
+				if (identity == sourceIdentities.end() ||
+					!ReadOpenedSource(
+						store, tab.Instance, tab.Shader, tab.JavaScript, tab.Path, current, readable
+					) ||
+					!readable || !tab.SourceBaselineReadable || current != tab.SourceBaseline) {
+					sourcesUnchanged = false;
+					break;
+				}
+				edits.push_back({identity->LocalId, tab.Shader, tab.JavaScript, tab.Path, tab.Text});
+			}
+		});
+		if (!sourcesUnchanged) {
+			Say("a script source changed while its tab was open, so the scene was not copied",
+				engine::core::LogLevel::Warning);
+			return false;
+		}
+
+		std::vector<engine::game::InstanceDocumentIdentity> targetIdentities;
+		const WorldId copy =
+			engine::game::ReadWorldDocument(*Universe, document, wanted, error, &targetIdentities);
 		if (!copy.IsValid()) {
 			Say("could not copy that scene: " + error, engine::core::LogLevel::Error);
+			return false;
+		}
+		std::unordered_map<uint32_t, engine::ecs::Entity> targetById;
+		targetById.reserve(targetIdentities.size());
+		for (const auto &identity : targetIdentities)
+			targetById.emplace(identity.LocalId, identity.Instance);
+		bool editsCopied = true;
+		Universe->Enter(copy, [&](Store &store) {
+			for (const ProgramState &program : programs) {
+				const auto target = targetById.find(program.LocalId);
+				if (target == targetById.end()) {
+					editsCopied = false;
+					return;
+				}
+				if (program.Lua)
+					store.Set(target->second, *program.Lua);
+				else
+					store.Remove<engine::script::LuaSourceContainer>(target->second);
+				if (program.Js)
+					store.Set(target->second, *program.Js);
+				else
+					store.Remove<engine::script::JavaScriptSourceContainer>(target->second);
+				if (program.Selector)
+					store.Set(target->second, *program.Selector);
+				else
+					store.Remove<engine::script::CodeSourceContainerSelector>(target->second);
+			}
+			for (PendingEdit &edit : edits) {
+				const auto target = targetById.find(edit.LocalId);
+				if (target == targetById.end()) {
+					editsCopied = false;
+					break;
+				}
+
+				const bool written =
+					edit.Shader ? WriteSourceDocument(
+									  store, target->second, SourceDocumentKind::Shader, edit.Path, edit.Text
+								  )
+								: WriteProgramDocument(
+									  store, target->second, edit.JavaScript, false, edit.Path, edit.Text
+								  );
+				if (!written) {
+					editsCopied = false;
+					break;
+				}
+			}
+		});
+		if (!editsCopied) {
+			Universe->Destroy(copy);
+			Say("could not copy the unsaved script edits", engine::core::LogLevel::Error);
 			return false;
 		}
 
@@ -758,64 +904,33 @@ namespace studio {
 			return false;
 		}
 
-		// **A world is renamed by being written out and read back, and the
-		// reason is rule 4.** A world's name is what a bus envelope, a
-		// subscription and a teleport all carry, so `world::Universe` has no
-		// rename and should not grow one - a live world renamed underneath its
-		// pending traffic is stranded, and nothing would report it.
-		//
-		// In Edit mode there is no traffic: nothing ticks and no script has
-		// subscribed to anything. So the safe rename is the one that goes
-		// through the save format, and that is why the menu item is disabled
-		// while a game is running.
-		//
-		// **The handle survives.** `Universe::Adopt` reuses the hole a destroyed
-		// world leaves, so recreating immediately takes the same slot - the
-		// scene keeps its `WorldId` and its place in the list, which is what
-		// stops a rename from quietly reordering the save file.
-		std::string error;
-		const std::string document = engine::game::WriteWorldDocument(*Universe, world, error);
-		if (document.empty()) {
-			Say("could not rename that scene: " + error, engine::core::LogLevel::Error);
-			return false;
-		}
-
-		// Script tabs first: their entity handles do not survive the world being
-		// rebuilt, and a tab that saved afterwards would write into storage that
-		// had been freed.
-		for (size_t index = Scripts.size(); index > 0; index--) {
-			if (Scripts[index - 1].World == world) {
-				CloseScriptTab(index - 1);
+		if (Commands == nullptr) return false;
+		Commands->SetWorldRenameCoordinator([this](WorldId target, Name expected, Name desired) {
+			if (Universe == nullptr || Universe->NameOf(target) != expected || AnyRunning() ||
+				FactoryHost != nullptr || (Team != nullptr && Team->Edits() != nullptr))
+				return false;
+			for (const WorldId candidate : Universe->Worlds()) {
+				if (Universe->IsRemote(candidate) || IsReplicaWorld(candidate)) return false;
 			}
-		}
-
-		const bool wasActive = world == Active;
-		ReleaseWorldResidency(world);
-		Universe->Destroy(world);
-
-		const WorldId renamed = engine::game::ReadWorldDocument(*Universe, document, wanted, error);
-		if (!renamed.IsValid()) {
-			// The world is gone and the replacement was refused. Loud, because
-			// an author whose scene disappeared needs to know it was this and
-			// not something they did.
-			Say("the scene was lost while renaming it: " + error, engine::core::LogLevel::Error);
+			std::vector<engine::world::PresentationAddress> receipts;
+			if (PortalImages != nullptr && !PortalImages->RenameReceipts(target, receipts)) return false;
+			if (Universe->Rename(target, desired, receipts) != engine::world::WorldStatus::Ok) return false;
+			return true;
+		});
+		Commands->SetWorldRenameFinalizer([this](WorldId target, Name previous) {
+			if (PortalImages != nullptr) PortalImages->RemoveWorld(target, previous);
+			Renderer.ForgetWorld(target.Index, previous);
+			Renderer.DropContentOwner(previous);
 			InstanceCounts.clear();
-			ClearSelection();
-			Active = Universe->Worlds().empty() ? WorldId{} : Universe->Worlds().front();
-			SelectionWorld = Active;
+		});
+		if (!Commands->RenameWorld(world, wanted)) {
+			ShowOutput = true;
+			ShowWarnings = true;
+			FocusOutput = 3;
+			Say("could not rename scene while edits or world traffic are active",
+				engine::core::LogLevel::Warning);
 			return false;
 		}
-
-		Universe->Enter(renamed, [](Store &store, engine::ecs::Scheduler &systems) {
-			client::InstallPresentation(store, systems, 256);
-		});
-
-		InstanceCounts.clear();
-		if (wasActive) {
-			Active = renamed;
-		}
-		SelectionWorld = Active;
-		ClearSelection();
 		MarkModified();
 
 		Say("renamed '" + std::string(Label(current)) + "' to '" + std::string(Label(wanted)) + "'");

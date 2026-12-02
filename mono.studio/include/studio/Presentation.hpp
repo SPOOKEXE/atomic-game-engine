@@ -36,8 +36,10 @@
 //
 // @tier L13 · client
 
+#include <engine/core/FixedTimestep.hpp>
 #include <engine/core/Name.hpp>
-#include <engine/render/WorldPresentation.hpp>
+#include <engine/render/FrameResult.hpp>
+#include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/world/Enums.hpp>
 
@@ -59,12 +61,22 @@ namespace studio {
 	);
 
 	// Builds the filtered particle selection and its ECS-backed revision key.
-	engine::render::ParticleBatchSelection StudioParticleSelection(engine::ecs::Store &store);
+	//
+	// A running world drops `Enabled` from the filter: its particle system keeps
+	// a disabled emitter's block while the particles fade, as a client shows
+	// them, and releasing the block moves the layout itself. The Edit preview
+	// hides a disabled emitter at once, so its revision also follows emitter
+	// edits.
+	engine::render::ParticleBatchSelection
+	StudioParticleSelection(engine::ecs::Store &store, bool worldRunning = false);
 
 	// Collects the particle snapshot shown by Studio, or clears the retained
 	// snapshot when the global particle view is hidden.
 	size_t CollectStudioParticleBatches(
-		engine::ecs::Store &store, engine::render::ParticleFrame &frame, bool renderingEnabled
+		engine::ecs::Store &store,
+		engine::render::ParticleFrame &frame,
+		bool renderingEnabled,
+		bool worldRunning = false
 	);
 
 	// Advances the existing resident particle system for an authored Edit-mode
@@ -100,6 +112,10 @@ namespace studio {
 		bool Valid = false;
 		//@}
 
+		// Simulation ticks per second of the world this snapshot describes.
+		// Sampled every frame by the caller; it refreshes once a second itself.
+		engine::core::RateMeter Simulation;
+
 		// Refreshes the visible values when their deadline expires or the
 		// focused viewport changes. Returns whether the snapshot was sampled.
 		bool Refresh(
@@ -123,7 +139,7 @@ namespace studio {
 		//@}
 
 		// Whether all four ceilings are bypassed.
-		bool Uncapped = false;
+		bool Uncapped = true;
 	};
 
 	// Resolves the one ceiling applied to the joined simulation and rendering

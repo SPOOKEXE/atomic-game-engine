@@ -5,9 +5,9 @@
 #include <engine/assets/Mesh.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/Renderer.hpp>
-#include <engine/scene/CloudDensity.hpp>
 #include <engine/scene/DrawInstance.hpp>
-#include <engine/scene/Sunlight.hpp>
+#include <engine/scene/environment/CloudDensity.hpp>
+#include <engine/scene/environment/Sunlight.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -150,7 +150,6 @@ namespace {
 		environment.AirCompute.Samples = 24;
 		environment.AirCompute.Enabled = true;
 		environment.HasClouds = true;
-		environment.HasCloudCompute = true;
 		environment.CloudLayer.Colour = {1.0f, 0.72f, 0.46f};
 		// Storm clouds are deliberately broad but not opaque, leaving enough sky
 		// for the atmosphere capture while exposing the compute path's darkening.
@@ -166,7 +165,6 @@ namespace {
 		environment.CloudVolume.Seed = 91;
 		environment.CloudVolume.Steps = 32;
 		environment.CloudVolume.Shader = scene::CloudComputeShader::Storm;
-		environment.CloudVolume.Enabled = true;
 		environment.CloudTime = 0.75;
 	}
 
@@ -214,7 +212,10 @@ TEST_CASE(
 
 	view.Lighting.VolumeCount = 0;
 	OverlayImage overlay;
-	REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("fog")));
+	const auto empty = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+	REQUIRE(empty.Submitted);
+	CHECK_FALSE(empty.Ran(core::Name("fog")));
+	CHECK_FALSE(fixture.Render.ViewPassActivity(view.Slot).Fog);
 	const CapturedImage withoutVolumes = CaptureResource(
 		fixture.Render, core::Name("tonemapped"), view.Slot, EXTENT, EXTENT, ImageFormat::Rgba8Unorm
 	);
@@ -362,17 +363,17 @@ TEST_CASE(
 	CHECK(CompareImages(combined.View(), withoutGodRays.View()).MismatchedPixels > EXTENT / 2);
 
 	view.Lighting.GodRayIntensity = 1.5f;
-	view.Lighting.EnvironmentState.HasCloudCompute = false;
+	view.Lighting.EnvironmentState.HasClouds = false;
 	fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-	const CapturedImage withoutCloudCompute = CaptureResource(
+	const CapturedImage withoutClouds = CaptureResource(
 		fixture.Render, core::Name("tonemapped"), view.Slot, EXTENT, EXTENT, ImageFormat::Rgba8Unorm
 	);
 	// Clouds occupy a bounded sky region around the receiver. One tenth of the
 	// capture rejects a sparse dispatch artifact while avoiding a boundary that
 	// changes when one antialiased sky edge moves by a few pixels.
-	CHECK(CompareImages(combined.View(), withoutCloudCompute.View()).MismatchedPixels > EXTENT * EXTENT / 10);
+	CHECK(CompareImages(combined.View(), withoutClouds.View()).MismatchedPixels > EXTENT * EXTENT / 10);
 
-	view.Lighting.EnvironmentState.HasCloudCompute = true;
+	view.Lighting.EnvironmentState.HasClouds = true;
 	view.Lighting.EnvironmentState.HasAtmosphere = false;
 	view.Lighting.EnvironmentState.HasAtmosphereCompute = false;
 	fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
@@ -380,4 +381,60 @@ TEST_CASE(
 		fixture.Render, core::Name("tonemapped"), view.Slot, EXTENT, EXTENT, ImageFormat::Rgba8Unorm
 	);
 	CHECK(CompareImages(combined.View(), withoutAtmosphere.View()).MismatchedPixels > EXTENT * EXTENT / 8);
+}
+
+TEST_CASE("a camera inside a local fog volume still sees it", "[render][gpu][volume]") {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	const core::Name pipeline("volume.gpu.inside");
+	InstallCapturePipeline(fixture.Render, pipeline, core::Name("volume-inside-test-boundary"));
+
+	const core::Name receiver("volume.gpu.inside.receiver");
+	REQUIRE(fixture.Render.AddMesh(receiver, Receiver()));
+	scene::DrawInstance instance;
+	instance.Source = 1;
+	instance.Mesh = receiver;
+	instance.Frame.Position = {0.0f, 0.0f, -6.0f};
+	instance.HalfExtent = {4.0f, 4.0f, 0.01f};
+	instance.Tint = {0.65f, 0.65f, 0.65f};
+	instance.CastShadow = false;
+
+	SceneTarget target{EXTENT, EXTENT};
+	View view;
+	view.World = 223;
+	view.WorldName = core::Name("volume.gpu.inside.world");
+	view.Pipeline = pipeline;
+	view.Target = &target;
+	view.Camera.FieldOfViewRadians = 1.5707963267948966f;
+	view.Camera.NearPlane = 0.25f;
+	view.Camera.FarPlane = 32.0f;
+	view.Instances = std::span(&instance, 1);
+	view.OverrideLighting = true;
+	view.Lighting.Ambient = {1.0f, 1.0f, 1.0f};
+	view.Lighting.OutdoorAmbient = {};
+	view.Lighting.Direct = {};
+	OverlayImage overlay;
+
+	view.Lighting.VolumeCount = 0;
+	REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
+	const CapturedImage withoutVolume = CaptureResource(
+		fixture.Render, core::Name("tonemapped"), view.Slot, EXTENT, EXTENT, ImageFormat::Rgba8Unorm
+	);
+
+	// The eye sits at the volume's centre, so every view ray starts inside it.
+	for (const scene::VolumeShape shape : {scene::VolumeShape::Box, scene::VolumeShape::Ellipsoid}) {
+		scene::VolumeState volume = Volume({1.0f, 0.05f, 0.0f});
+		volume.Frame.Position = {0.0f, 0.0f, 0.0f};
+		volume.HalfExtent = {5.0f, 5.0f, 5.0f};
+		volume.Shape = shape;
+		view.Lighting.Volumes[0] = volume;
+		view.Lighting.VolumeCount = 1;
+		REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("fog")));
+		const CapturedImage inside = CaptureResource(
+			fixture.Render, core::Name("tonemapped"), view.Slot, EXTENT, EXTENT, ImageFormat::Rgba8Unorm
+		);
+		const ImageComparison effect = CompareImages(withoutVolume.View(), inside.View());
+		INFO("shape=" << int(shape) << " changed pixels=" << effect.MismatchedPixels);
+		CHECK(effect.MismatchedPixels > size_t(EXTENT) * EXTENT / 2);
+	}
 }

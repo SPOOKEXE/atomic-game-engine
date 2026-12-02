@@ -8,10 +8,11 @@
 #include <engine/assets/Manifest.hpp>
 #include <engine/delivery/Client.hpp>
 #include <engine/delivery/Source.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/game/Project.hpp>
 #include <engine/scene/Part.hpp>
-#include <engine/scene/Shaders.hpp>
+#include <engine/scene/content/Shaders.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/testing/Suite.hpp>
@@ -124,6 +125,19 @@ TEST_CASE("grounding copies verified processed assets and their signed manifest"
 	REQUIRE(grounding.State == studio::AssetGroundingState::Complete);
 	CHECK(grounding.Completed == 2);
 	CHECK(grounding.Error.empty());
+
+	engine::world::Universe worlds;
+	studio::ContentSources content;
+	studio::ExportRequest request;
+	request.Product = engine::game::ExportProduct::WorldFile;
+	request.Destination = tree.Root / "world.aworld";
+	auto preflight = studio::PreflightExport(request, worlds, content, client.get(), {});
+	CHECK(preflight.ProcessedAssets == 0);
+	CHECK(preflight.ProcessedBytes == 0);
+	request.IncludeProcessedAssets = true;
+	preflight = studio::PreflightExport(request, worlds, content, client.get(), {});
+	CHECK(preflight.ProcessedAssets == 2);
+	CHECK(preflight.ProcessedBytes == Bytes("processed mesh").size() + Bytes("processed texture").size());
 
 	auto grounded = engine::assets::ChunkStore::Open(destinationPath, false);
 	REQUIRE(grounded.has_value());
@@ -298,19 +312,14 @@ TEST_CASE("world export flushes unsaved Program and ShaderScript buffers", "[stu
 	});
 	REQUIRE(program != engine::ecs::NULL_ENTITY);
 	REQUIRE(shader != engine::ecs::NULL_ENTITY);
-	studio::OpenScript programTab;
-	programTab.World = editor.Active;
-	programTab.Instance = program;
-	programTab.Text = "print('exported program')";
-	programTab.Modified = true;
-	editor.Scripts.push_back(std::move(programTab));
-	studio::OpenScript shaderTab;
-	shaderTab.World = editor.Active;
-	shaderTab.Instance = shader;
-	shaderTab.Shader = true;
-	shaderTab.Text = "void main() { discard; }";
-	shaderTab.Modified = true;
-	editor.Scripts.push_back(std::move(shaderTab));
+	editor.OpenScriptTab(editor.Active, program);
+	REQUIRE(editor.Scripts.size() == 1);
+	editor.Scripts.back().Text = "print('exported program')";
+	editor.Scripts.back().Modified = true;
+	editor.OpenScriptTab(editor.Active, shader);
+	REQUIRE(editor.Scripts.size() == 2);
+	editor.Scripts.back().Text = "void main() { discard; }";
+	editor.Scripts.back().Modified = true;
 
 	studio::ExportOptions choices;
 	choices.Product = engine::game::ExportProduct::WorldFile;

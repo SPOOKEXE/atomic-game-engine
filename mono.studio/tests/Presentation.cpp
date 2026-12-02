@@ -14,6 +14,7 @@
 // `client::InstallPresentation` the editor installs.
 
 #include <engine/ecs/Scheduler.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/effects/ParticleSystem.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Part.hpp>
@@ -171,6 +172,12 @@ TEST_CASE(
 	settings = store.GetMutable<engine::effects::ParticleEmitter>(emitter);
 	REQUIRE(settings != nullptr);
 	settings->Enabled = false;
+	// Before the next refresh the block is still resident and the system's
+	// revisions are unchanged, so only the selection revision drops the batch.
+	CHECK(engine::render::CollectParticleBatches(store, frame, StudioParticleSelection(store)) == 0);
+	// A running world shows the resident block's fading particles, as a client does.
+	engine::render::ParticleFrame running;
+	CHECK(engine::render::CollectParticleBatches(store, running, StudioParticleSelection(store, true)) == 1);
 	REQUIRE(AdvanceStudioParticlePreview(store, 1.0f / 60.0f, false, true));
 	CHECK(engine::render::CollectParticleBatches(store, frame, StudioParticleSelection(store)) == 0);
 	CHECK_FALSE(ParticleEmitterVisibleInStudio(store, emitter, *settings));
@@ -196,22 +203,26 @@ TEST_CASE(
 }
 
 TEST_CASE("a running world is not reduced to the input-idle rate", "[studio][presentation]") {
-	const PresentationRates rates{120.0f, 20.0f, 120.0f, 10.0f};
+	const PresentationRates rates{120.0f, 20.0f, 120.0f, 10.0f, false};
 
 	CHECK(PresentationCeiling(rates, true, true, true) == 120.0f);
 	CHECK(PresentationCeiling(rates, true, false, true) == 20.0f);
 }
 
 TEST_CASE("renderer focus and the active subsystem rates limit presentation", "[studio][presentation]") {
-	const PresentationRates rates{120.0f, 20.0f, 100.0f, 10.0f};
+	const PresentationRates rates{120.0f, 20.0f, 100.0f, 10.0f, false};
 
 	CHECK(PresentationCeiling(rates, true, true, false) == 100.0f);
 	CHECK(PresentationCeiling(rates, false, true, false) == 10.0f);
 	CHECK(PresentationCeiling(PresentationRates{}, true, true, true) == 0.0f);
+	const PresentationRates defaults{120.0f, 20.0f, 100.0f, 10.0f};
+	CHECK(defaults.Uncapped);
+	CHECK(PresentationCeiling(defaults, true, true, false) == 0.0f);
+	CHECK(PresentationCeiling(defaults, false, false, true) == 0.0f);
 
-	const PresentationRates interfaceUnlimited{0.0f, 0.0f, 165.0f, 60.0f};
+	const PresentationRates interfaceUnlimited{0.0f, 0.0f, 165.0f, 60.0f, false};
 	CHECK(PresentationCeiling(interfaceUnlimited, true, true, false) == 165.0f);
-	const PresentationRates sliderUnlimited{361.0f, 361.0f, 165.0f, 60.0f};
+	const PresentationRates sliderUnlimited{361.0f, 361.0f, 165.0f, 60.0f, false};
 	CHECK(PresentationCeiling(sliderUnlimited, true, true, false) == 165.0f);
 
 	const PresentationRates uncapped{120.0f, 20.0f, 100.0f, 10.0f, true};

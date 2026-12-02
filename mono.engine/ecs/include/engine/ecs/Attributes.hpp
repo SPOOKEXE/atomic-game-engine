@@ -158,12 +158,16 @@ namespace engine::ecs {
 	};
 
 	// Copies attributes for the supplied visible authority instances only.
-	// Dead and predicted owners are excluded; runtime revisions are omitted.
-	// Work is bounded by the supplied owner list and its attributes.
-	// @param store The authoritative world containing the attribute table.
-	// @param instances The visible owner handles selected by the caller.
-	// @return An independent table containing only those owners' attributes.
+	// Predicted, client-local and dead owners are excluded. Work is bounded by
+	// the supplied owner list and its attributes; runtime revisions are omitted.
 	AttributeTable SelectAttributes(const Store &store, std::span<const Entity> instances);
+
+	// Gives an incoming copy of the table revisions that continue `previous`.
+	// A replica replaces its whole table when a new one arrives and the wire
+	// carries no revisions, so without this every arrival would restart them
+	// and a changed value could repeat its old revision. Unchanged values keep
+	// their revision; changed, added and removed ones get a new one.
+	void CarryAttributeRevisions(const AttributeTable &previous, AttributeTable &incoming);
 
 	// Reads one attribute.
 	//
@@ -173,6 +177,13 @@ namespace engine::ecs {
 	// @param out      Filled in on success; left alone otherwise.
 	// @return `false` when the instance has no such attribute.
 	bool GetAttribute(const Store &store, Entity instance, core::Name name, AttributeValue &out);
+
+	// Whether any instance carries an attribute called `name`. Walks only the
+	// instances that have attributes, so a caller about to look `name` up on
+	// every drawn instance can skip all of them when nothing has it.
+	//
+	// @since v0.26
+	bool AnyAttributeNamed(const Store &store, core::Name name);
 
 	// Returns the latest write revision of one attribute, or zero when it has
 	// never been written in this incarnation of the world.  Revisions are
@@ -191,7 +202,8 @@ namespace engine::ecs {
 	// @param instance The instance. Must be alive.
 	// @param name     The attribute's name.
 	// @param value    What to store. `Opaque` removes.
-	// @return `false` for a dead instance, a refused type, or an adopt-only store.
+	// @return `false` for a dead instance, a refused type, or a table that
+	//         cannot be created in an adopt-only store.
 	bool SetAttribute(Store &store, Entity instance, core::Name name, const AttributeValue &value);
 
 	// Every attribute an instance carries, by name.

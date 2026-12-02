@@ -10,6 +10,8 @@ mistakes. **Read the module's `AGENTS.md` before changing anything in it.**
 
 NEVER ADD AGENT AS CO-AUTHOR CREDITS OR GENERATED FOOTERS.
 
+NEVER INCLUDE "grug" OR MODEL NAMES IN COMMIT MESSAGES.
+
 NEVER USE EM-DASHES.
 
 ---
@@ -31,6 +33,11 @@ These are critical to AI operations.
 ## Exceptions
 
 - Important changes (of which will be verified)
+
+---
+
+Build ccache note:
+1. "The plugin agent cleared 8.4 GB of ccache entries because the cache was full and the build stopped." this is likely a cache miss bug. If it is NOT a cache miss bug, increase until satisfied and see the difference. If it consumes gigabytes, it is likely a cache miss bug and will need to be debugged and fixes.
 
 ---
 
@@ -216,6 +223,30 @@ Three cases depart from the default deliberately:
 
 Anything else without a suite is a gap, not a convention. Prefer to separate by subfolder and e2e for end-to-end,
 but flat is OK.
+
+**Run the test tier that fits the moment.** Plan a test's cost as well as what it
+covers: cheap, fast suites carry the day-to-day loop, and longer validation
+waits for the pull request. Even the pull-request tier must stay fast to run,
+so a case that takes minutes is fenced off rather than paid on every push.
+
+| When | Command | What runs |
+|---|---|---|
+| While writing a feature | `just test-fast` | The `TEST_TIER("fast")` smoke set: one or a few suites per core module, no GPU. Seconds. |
+| Before each commit | `just test-pre-commit` | Every suite, no GPU cases, no `[slow]` cases. A few minutes. |
+| On a pull request | `just preset=ci check-pr` | The full suite with headless GPU cases, minus `[slow]`, plus format, architecture, source, shader, binding, typecheck, determinism, replay and smoke checks. `.githooks/pre-push` runs it too. |
+| Before a release or at a milestone's end | `just check` | `check-pr`, then every `[slow]` case through `just test-slow`. |
+
+`just test` (only what the change touched) still works for "did I break
+anything" between those steps. Two rules keep the tiers honest:
+
+- **Tag a case `[slow]` when it takes ten seconds or more** on `dev`. Today those
+  are the long physics cell-size, portal walk and session, and replication
+  stress cases. Write a new long case the same way. Do not fence off a fast case
+  that merely feels important.
+- **Add `TEST_TIER("fast")` only to a suite that finishes in about a second,
+  needs no GPU, and covers a core path** a new feature could break. Keep the set
+  to a few suites per module. A smoke set that grows into the full suite stops
+  being run.
 
 **Comment the decision, not the mechanics.** `// increment the counter` above
 `counter++` is noise.
@@ -418,7 +449,8 @@ the one that gets believed.
 
 ## CHATGPT MODEL RULES
 
-Specifically for orchestrating models with Codex (chatgpt models) - Astra or Sol, primarily Sol.
+Use `gpt-6.1-sol` for implementation with low or medium reasoning, and for planning with xhigh reasoning.
 
-You must spawn luna subagents for quick edits, terra agents for implementation, and review by READING with Sol then modifying with terra. Astra is only for complex one-shot reading.
-You want to minimize astra output tokens but contain enough detail for the dumber models to get right, and minimise agent actions and context size for Astra as it is significantly costly.
+Use Luna subagents for quick edits. Before modifying code, do a read-only review with `gpt-6.1-sol`, then make the changes with `gpt-6.1-sol`.
+
+Keep tasks and context focused to reduce unnecessary agent work and output.

@@ -2,9 +2,14 @@
 #include <engine/effects/Particles.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/gui/Components.hpp>
-#include <engine/scene/Animation.hpp>
-#include <engine/scene/Atmosphere.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/LevelOfDetail.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/content/MeshCatalogue.hpp>
+#include <engine/scene/content/TileSets.hpp>
+#include <engine/scene/editable/ImageGraph.hpp>
+#include <engine/scene/environment/Atmosphere.hpp>
 
 #include <client/ContentDemand.hpp>
 #include <unordered_set>
@@ -20,9 +25,9 @@ namespace client {
 		template <class T> void ObserveRevision(engine::ecs::Store &store, uint64_t &revision) {
 			store.Observe<T>();
 			revision = Fold(revision, store.ComponentChangeVersion<T>());
-			// Removal changes the answer too. The change channel records writes and
-			// additions; the live count covers a row that disappeared entirely.
-			revision = Fold(revision, store.CountMatching<T>());
+			// Membership epochs include removals, destruction and replacements
+			// with unchanged counts, without querying matching archetypes.
+			revision = Fold(revision, store.ComponentMembershipVersion<T>());
 		}
 
 		// Appends one name if it is a name at all.
@@ -31,7 +36,22 @@ namespace client {
 			std::unordered_set<uint32_t> &seen,
 			const engine::core::Name &name
 		) {
-			if (name.IsValid() && seen.insert(name.Id()).second) {
+			if (!name.IsValid()) return;
+			// A UDIM set wants each of its tiles rather than its own name.
+			if (engine::scene::IsTileSet(name.Text())) {
+				if (!seen.insert(name.Id()).second) return;
+				for (const auto &tile : engine::scene::ExpandTileSet(name.Text()))
+					if (seen.insert(tile.Texture.Id()).second) out.push_back(tile.Texture);
+				return;
+			}
+			// So does the layer set of a texture array.
+			if (engine::scene::IsLayerSet(name.Text())) {
+				if (!seen.insert(name.Id()).second) return;
+				for (const auto &layer : engine::scene::ExpandLayerSet(name.Text()))
+					if (seen.insert(layer.Id()).second) out.push_back(layer);
+				return;
+			}
+			if (seen.insert(name.Id()).second) {
 				out.push_back(name);
 			}
 		}
@@ -44,6 +64,10 @@ namespace client {
 		ObserveRevision<engine::scene::Sound>(store, revision);
 		ObserveRevision<engine::scene::SurfaceAppearance>(store, revision);
 		ObserveRevision<engine::gui::Picture>(store, revision);
+		ObserveRevision<engine::gui::Scrolling>(store, revision);
+		ObserveRevision<engine::scene::LODAuto>(store, revision);
+		ObserveRevision<engine::scene::LODCustom>(store, revision);
+		ObserveRevision<engine::scene::ImageGraph>(store, revision);
 		ObserveRevision<engine::effects::ParticleEmitter>(store, revision);
 		ObserveRevision<engine::effects::Beam>(store, revision);
 		ObserveRevision<engine::effects::Trail>(store, revision);
@@ -68,9 +92,21 @@ namespace client {
 			}
 		}
 
-		store.Each<const engine::scene::Visual>([&out, &seen](
-													engine::ecs::Entity, const engine::scene::Visual &visual
-												) { Want(out, seen, visual.Mesh); });
+		store.Each<const engine::scene::ImageGraph>(
+			[&out, &seen](engine::ecs::Entity, const engine::scene::ImageGraph &graph) {
+				Want(out, seen, graph.Graph);
+			}
+		);
+
+		const auto *meshes = store.Resource<engine::scene::MeshCatalogue>();
+		store.Each<const engine::scene::Visual>(
+			[&out, &seen, meshes](engine::ecs::Entity, const engine::scene::Visual &visual) {
+				Want(out, seen, visual.Mesh);
+				if (meshes)
+					for (const auto texture : meshes->Sheets(visual.Mesh))
+						Want(out, seen, texture);
+			}
+		);
 
 		store.Each<const engine::scene::MaterialRef>(
 			[&out, &seen](engine::ecs::Entity, const engine::scene::MaterialRef &material) {
@@ -103,6 +139,8 @@ namespace client {
 				Want(out, seen, appearance.MetalnessMap);
 				Want(out, seen, appearance.EmissiveMap);
 				Want(out, seen, appearance.PackedPbrMap);
+				Want(out, seen, appearance.MaterialTexture0);
+				Want(out, seen, appearance.MaterialTexture1);
 			}
 		);
 
@@ -111,6 +149,22 @@ namespace client {
 				Want(out, seen, picture.Image);
 				Want(out, seen, picture.HoverImage);
 				Want(out, seen, picture.PressedImage);
+			}
+		);
+
+		store.Each<const engine::gui::Scrolling>(
+			[&out, &seen](engine::ecs::Entity, const engine::gui::Scrolling &scrolling) {
+				Want(out, seen, scrolling.TopImage);
+				Want(out, seen, scrolling.MidImage);
+				Want(out, seen, scrolling.BottomImage);
+			}
+		);
+		store.Each<const engine::scene::LODAuto>([&out, &seen](
+													 engine::ecs::Entity, const engine::scene::LODAuto &lod
+												 ) { Want(out, seen, lod.Billboard); });
+		store.Each<const engine::scene::LODCustom>(
+			[&out, &seen](engine::ecs::Entity, const engine::scene::LODCustom &lod) {
+				Want(out, seen, lod.Billboard);
 			}
 		);
 

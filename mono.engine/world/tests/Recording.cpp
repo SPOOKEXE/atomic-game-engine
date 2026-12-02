@@ -1,14 +1,20 @@
 #include <engine/core/Name.hpp>
 #include <engine/core/Random.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Postbox.hpp>
 #include <engine/world/Recording.hpp>
 #include <engine/world/Universe.hpp>
+#include <engine/world/WallClock.hpp>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <bit>
 #include <cstring>
+#include <limits>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -131,6 +137,7 @@ TEST_CASE("worlds, their state and their storage all come back", "[world]") {
 	Universe source;
 	WorldSettings busySettings = Named("snap.busy", 60.0);
 	busySettings.GlobalSimulatedNetworkLatency = 37.5;
+	busySettings.ScriptTickRate = 17.0;
 	const WorldId busy = source.Create(busySettings);
 	const WorldId dozing = source.Create(Named("snap.dozing", 30.0));
 	REQUIRE(source.SetRenderingProfile(busy, Name("Cinematic")) == engine::world::WorldStatus::Ok);
@@ -158,9 +165,231 @@ TEST_CASE("worlds, their state and their storage all come back", "[world]") {
 	REQUIRE(TallyIn(restored, restoredBusy) == TallyIn(source, busy));
 	REQUIRE(restored.SettingsOf(restoredBusy).RenderingProfile == Name("Cinematic"));
 	REQUIRE(restored.SettingsOf(restoredBusy).GlobalSimulatedNetworkLatency == 37.5);
+	REQUIRE(restored.SettingsOf(restoredBusy).ScriptTickRate == 17.0);
 
 	// State came back too, so a suspended world does not silently wake up.
 	REQUIRE(restored.StateOf(restored.Find(Name("snap.dozing"))) == WorldState::Suspended);
+}
+
+TEST_CASE("version six universe snapshots retain the default script tick rate", "[world]") {
+	Universe source;
+	WorldSettings settings = Named("snap.legacy");
+	settings.ScriptTickRate = 17.0;
+	source.Create(settings);
+	settings.Name = Name("snap.legacy.second");
+	settings.ScriptTickRate = 23.0;
+	source.Create(settings);
+	ByteWriter writer;
+	REQUIRE(source.Save(writer));
+
+	// Version six had the same layout without the script tick rate field.
+	ByteReader cursor(writer.Bytes());
+	(void)cursor.ReadUInt64();
+	(void)cursor.ReadUInt32();
+	(void)cursor.ReadUInt8();
+	(void)cursor.ReadInt32();
+	(void)cursor.ReadUInt32();
+	(void)cursor.ReadBool();
+	(void)cursor.ReadUInt32();
+	(void)cursor.ReadUInt32();
+	REQUIRE(cursor.ReadUInt32() == 2);
+	std::vector<size_t> scriptOffsets;
+	std::vector<std::pair<size_t, size_t>> cadenceRanges;
+	for (int index = 0; index < 2; ++index) {
+		(void)cursor.ReadName();
+		(void)cursor.ReadDouble();
+		(void)cursor.ReadDouble();
+		(void)cursor.ReadDouble();
+		(void)cursor.ReadDouble();
+		scriptOffsets.push_back(writer.Size() - cursor.Remaining());
+		(void)cursor.ReadDouble(); // script tick rate, absent in version six
+		(void)cursor.ReadDouble(); // network latency
+		(void)cursor.ReadUInt8();
+		(void)cursor.ReadUInt32();
+		(void)cursor.ReadName();
+		(void)cursor.ReadUInt8();
+		(void)cursor.ReadName();
+		const size_t cadenceStart = writer.Size() - cursor.Remaining();
+		(void)cursor.ReadDouble(); // timestep rate
+		(void)cursor.ReadDouble(); // accumulated time
+		(void)cursor.ReadUInt64(); // returned ticks
+		(void)cursor.ReadUInt64(); // dropped ticks
+		(void)cursor.ReadDouble(); // replication accumulator
+		(void)cursor.ReadUInt8();  // replication pending
+		(void)cursor.ReadUInt8();  // retaining changes
+		(void)cursor.ReadUInt64(); // replication ticks
+		(void)cursor.ReadUInt32(); // faults
+		(void)cursor.ReadUInt32(); // consecutive faults
+		cadenceRanges.emplace_back(cadenceStart, writer.Size() - cursor.Remaining());
+		const uint32_t length = cursor.ReadUInt32();
+		std::vector<std::byte> storage(length);
+		if (!storage.empty()) cursor.ReadRaw(storage.data(), storage.size());
+	}
+	REQUIRE_FALSE(cursor.Failed());
+	std::vector<std::byte> legacy7(writer.Bytes().begin(), writer.Bytes().end());
+	for (auto range = cadenceRanges.rbegin(); range != cadenceRanges.rend(); ++range) {
+		REQUIRE(range->second <= legacy7.size());
+		legacy7.erase(legacy7.begin() + range->first, legacy7.begin() + range->second);
+	}
+	legacy7[8] = std::byte{7};
+	Universe restored7;
+	ByteReader reader7(legacy7);
+	REQUIRE(restored7.Load(reader7));
+	CHECK(restored7.SettingsOf(restored7.Find(Name("snap.legacy"))).ScriptTickRate == 17.0);
+	CHECK(restored7.SettingsOf(restored7.Find(Name("snap.legacy.second"))).ScriptTickRate == 23.0);
+
+	std::vector<std::byte> legacy(writer.Bytes().begin(), writer.Bytes().end());
+	for (size_t index = cadenceRanges.size(); index-- > 0;) {
+		const auto [begin, end] = cadenceRanges[index];
+		legacy.erase(legacy.begin() + begin, legacy.begin() + end);
+		const size_t script = scriptOffsets[index];
+		legacy.erase(legacy.begin() + script, legacy.begin() + script + sizeof(double));
+	}
+	legacy[8] = std::byte{6};
+
+	Universe restored;
+	ByteReader reader(legacy);
+	REQUIRE(restored.Load(reader));
+	CHECK(restored.SettingsOf(restored.Find(Name("snap.legacy"))).ScriptTickRate == 0.0);
+	CHECK(restored.SettingsOf(restored.Find(Name("snap.legacy.second"))).ScriptTickRate == 0.0);
+}
+
+TEST_CASE("universe snapshots preserve an unfinished world timestep", "[world][cadence-snapshot]") {
+	Universe source;
+	const WorldId world = source.Create(Named("snap.partial", 10.0));
+	source.Tick(0.06f);
+	REQUIRE(source.StatisticsOf(world).Ticks == 0);
+	ByteWriter writer;
+	REQUIRE(source.Save(writer));
+	Universe restored;
+	ByteReader reader(writer.Bytes());
+	REQUIRE(restored.Load(reader));
+	const WorldId loaded = restored.Find(Name("snap.partial"));
+	REQUIRE(loaded.IsValid());
+	source.Tick(0.05f);
+	restored.Tick(0.05f);
+	REQUIRE(source.StatisticsOf(world).Ticks == 1);
+	CHECK(restored.StatisticsOf(loaded).Ticks == 1);
+}
+
+TEST_CASE("universe snapshots preserve pending and held replication changes", "[world][cadence-snapshot]") {
+	Universe source;
+	auto settings = Named("snap.replication", 60.0);
+	settings.ReplicationTickRate = 20.0;
+	const WorldId world = source.Create(settings);
+	Entity subject{};
+	source.Enter(world, [&](Store &store, Scheduler &systems) {
+		store.Observe<Tally>();
+		subject = store.Create();
+		store.Set(subject, Tally{});
+		systems.Add("write-once", Phase::Simulation, [subject](Store &current) {
+			if (current.Time().Tick == 1) current.GetMutable<Tally>(subject)->Value = 17;
+		});
+	});
+	source.Tick(1.0f / 60.0f);
+	REQUIRE_FALSE(source.TakeReplicationTick(world));
+	ByteWriter writer;
+	REQUIRE(source.Save(writer));
+	Universe restored;
+	ByteReader reader(writer.Bytes());
+	REQUIRE(restored.Load(reader));
+	const WorldId loaded = restored.Find(Name("snap.replication"));
+	REQUIRE(loaded.IsValid());
+	for (int tick = 0; tick < 2; ++tick) {
+		source.Tick(1.0f / 60.0f);
+		restored.Tick(1.0f / 60.0f);
+		CHECK(source.TakeReplicationTick(world) == restored.TakeReplicationTick(loaded));
+	}
+	CHECK(restored.StatisticsOf(loaded).ReplicationTicks == 1);
+	restored.Enter(loaded, [&](Store &store) {
+		size_t changed = 0;
+		store.EachChanged<Tally>([&](Entity entity, Tally &value) {
+			CHECK(entity == subject);
+			CHECK(value.Value == 17);
+			++changed;
+		});
+		CHECK(changed == 1);
+	});
+
+	Universe pending;
+	REQUIRE(pending.Create(Named("snap.pending")).IsValid());
+	pending.Tick(1.0f / 60.0f);
+	ByteWriter pendingBytes;
+	REQUIRE(pending.Save(pendingBytes));
+	Universe pendingRestored;
+	ByteReader pendingReader(pendingBytes.Bytes());
+	REQUIRE(pendingRestored.Load(pendingReader));
+	const WorldId pendingLoaded = pendingRestored.Find(Name("snap.pending"));
+	CHECK(pendingRestored.TakeReplicationTick(pendingLoaded));
+	CHECK_FALSE(pendingRestored.TakeReplicationTick(pendingLoaded));
+}
+
+TEST_CASE("universe snapshots preserve the fault recovery limit", "[world][cadence-snapshot]") {
+	Universe source;
+	auto settings = Named("snap.fault");
+	settings.FaultLimit = 1;
+	const WorldId world = source.Create(settings);
+	source.Enter(world, [](Store &, Scheduler &systems) {
+		systems.Add("fail", Phase::Simulation, [](Store &) { throw std::runtime_error("expected"); });
+	});
+	source.Tick(1.0f / 60.0f);
+	REQUIRE(source.StateOf(world) == WorldState::Faulted);
+	ByteWriter writer;
+	REQUIRE(source.Save(writer));
+	Universe restored;
+	ByteReader reader(writer.Bytes());
+	REQUIRE(restored.Load(reader));
+	const WorldId loaded = restored.Find(Name("snap.fault"));
+	CHECK(restored.StatisticsOf(loaded).Faults == 1);
+	CHECK(restored.Recover(loaded) == engine::world::WorldStatus::Ok);
+	CHECK(restored.StateOf(loaded) == WorldState::Faulted);
+}
+
+TEST_CASE("universe snapshots reject malformed clock state", "[world][cadence-snapshot]") {
+	Universe source;
+	source.Create(Named("snap.invalid-clock"));
+	ByteWriter writer;
+	REQUIRE(source.Save(writer));
+	ByteReader cursor(writer.Bytes());
+	(void)cursor.ReadUInt64();
+	(void)cursor.ReadUInt32();
+	(void)cursor.ReadUInt8();
+	(void)cursor.ReadInt32();
+	(void)cursor.ReadUInt32();
+	(void)cursor.ReadBool();
+	(void)cursor.ReadUInt32();
+	(void)cursor.ReadUInt32();
+	REQUIRE(cursor.ReadUInt32() == 1);
+	(void)cursor.ReadName();
+	for (int index = 0; index < 6; ++index)
+		(void)cursor.ReadDouble();
+	(void)cursor.ReadUInt8();
+	(void)cursor.ReadUInt32();
+	(void)cursor.ReadName();
+	(void)cursor.ReadUInt8();
+	(void)cursor.ReadName();
+	REQUIRE_FALSE(cursor.Failed());
+	const size_t clock = writer.Size() - cursor.Remaining();
+	const auto rejectDouble = [&](size_t offset, double value) {
+		std::vector<std::byte> damaged(writer.Bytes().begin(), writer.Bytes().end());
+		const uint64_t bits = std::bit_cast<uint64_t>(value);
+		for (size_t byte = 0; byte < sizeof(bits); ++byte)
+			damaged[clock + offset + byte] = std::byte((bits >> (byte * 8)) & 0xffu);
+		Universe restored;
+		ByteReader reader(damaged);
+		CHECK_FALSE(restored.Load(reader));
+	};
+	rejectDouble(0, 0.0);
+	rejectDouble(0, std::numeric_limits<double>::quiet_NaN());
+	rejectDouble(8, -1.0);
+	rejectDouble(32, std::numeric_limits<double>::infinity());
+	for (const size_t offset : {size_t{40}, size_t{41}}) {
+		std::vector<std::byte> damaged(writer.Bytes().begin(), writer.Bytes().end());
+		damaged[clock + offset] = std::byte{2};
+		Universe restored;
+		ByteReader reader(damaged);
+		CHECK_FALSE(restored.Load(reader));
+	}
 }
 
 TEST_CASE("bus state comes back", "[world]") {
@@ -499,6 +728,51 @@ TEST_CASE("bus traffic is reproduced rather than re-derived", "[world]") {
 }
 
 // --- refusals -------------------------------------------------------------
+
+TEST_CASE("a replay hands back the pinned date and every os.clock sample", "[world]") {
+	// A script may branch on `os.clock()` and on the date, so a replay has to
+	// reproduce both: the epoch from the snapshot, the samples from the barriers.
+	engine::world::UniverseSettings pinned;
+	pinned.WallClockEpoch = 1000.0;
+	Universe live(pinned);
+	const WorldId id = live.Create(Named("rec.clock"));
+
+	Recorder recorder;
+	REQUIRE(recorder.Begin(live));
+	for (int frame = 0; frame < 3; frame++) {
+		live.Tick(1.0f / 60.0f);
+		recorder.Capture(live, 1.0f / 60.0f);
+	}
+	CHECK(live.ClockSample() == Catch::Approx(3.0 / 60.0));
+	live.Enter(id, [](Store &store) {
+		const auto *clock = store.Resource<engine::world::WallClock>();
+		REQUIRE(clock != nullptr);
+		CHECK(clock->UnixEpoch == 1000.0);
+		CHECK(clock->UtcOffsetSeconds == 0);
+		CHECK(clock->TickClock == Catch::Approx(3.0 / 60.0));
+		const auto *server = store.Resource<engine::world::ServerClock>();
+		REQUIRE(server != nullptr);
+		CHECK(server->UnixAtTickZero == Catch::Approx(1000.0));
+		CHECK(server->TickDelta == Catch::Approx(1.0 / 60.0));
+	});
+
+	ByteWriter writer;
+	REQUIRE(recorder.Write(writer));
+	Replayer replayer;
+	ByteReader reader(writer.Bytes());
+	REQUIRE(replayer.Load(reader));
+
+	// A live universe, so only the recording can be where the values come from.
+	Universe replayed;
+	REQUIRE(replayer.Restore(replayed));
+	REQUIRE(replayer.Run(replayed) == 3);
+	replayed.Enter(replayed.Find(Name("rec.clock")), [](Store &store) {
+		const auto *clock = store.Resource<engine::world::WallClock>();
+		REQUIRE(clock != nullptr);
+		CHECK(clock->UnixEpoch == 1000.0);
+		CHECK(clock->TickClock == Catch::Approx(3.0 / 60.0));
+	});
+}
 
 TEST_CASE("a recorder that was never begun writes nothing", "[world]") {
 	Recorder recorder;

@@ -7,15 +7,14 @@
 # **The page it writes was hand-maintained and listed ten of the engine's
 # twenty-nine modules.** That is the failure a hand-maintained list of a
 # generated fact always has: adding a module means remembering a file nobody
-# opens, and nothing objects when you do not. `docs/ARCH_REVIEW.md` §B found it,
+# opens, and nothing objects when you do not. `docs/retired/ARCH_REVIEW.md` §B found it,
 # and it is the same data `just test-architecture` already checks - so the page
 # is now a walk of the tree ordered by the graph.
 #
-# **The tree decides what is listed and the graph decides the order.** A glob
-# finds every `AGENTS.md`, so a module that exists is listed whether or not it is
-# in the expectation; the layers put them bottom upward, which is the order the
-# dependency rule reads in. A directory the graph does not know goes last rather
-# than being dropped, because a page missing an entry is the bug being fixed.
+# **The graph decides which modules are ordered.** Modules with an `AGENTS.md`
+# or nonempty prose under `docs/*.md` are listed, with graph modules ordered by
+# layer. Directories outside the graph that carry an `AGENTS.md` go last rather
+# than being dropped.
 #
 # `-DCHECK=YES` compares instead of writing, which is what `just docs-check-pages`
 # runs. Rule 6: a rule the build does not check is documentation, and "this page
@@ -75,9 +74,8 @@ endfunction()
 # a member is `mono.<name>`, and a tool is under `mono.tools`.
 #
 # **The glob at the end is not a fourth guess, it is the general case.** A module
-# can live under the one program that owns it - `mono.studio/nodegraph` is a node
-# editor nothing else links - and hard-coding a prefix per owner is a list that
-# goes stale the next time one moves.
+# can live under the one program that owns it, and hard-coding a prefix per
+# owner is a list that goes stale the next time one moves.
 function(_directory_of name out)
 	foreach(candidate "mono.engine/${name}" "mono.${name}" "mono.tools/${name}")
 		if(IS_DIRECTORY "${ROOT}/${candidate}")
@@ -114,6 +112,26 @@ endforeach()
 list(SORT MONO_PRESENT)
 list(REMOVE_DUPLICATES MONO_PRESENT)
 
+_graph_keys(modules module_names)
+foreach(name IN LISTS module_names)
+	_directory_of("${name}" directory)
+	if(directory STREQUAL "")
+		continue()
+	endif()
+
+	file(GLOB prose "${ROOT}/${directory}/docs/*.md")
+	foreach(file IN LISTS prose)
+		file(READ "${file}" contents)
+		string(STRIP "${contents}" contents)
+		if(NOT contents STREQUAL "")
+			list(APPEND MONO_PRESENT "${directory}")
+			break()
+		endif()
+	endforeach()
+endforeach()
+list(SORT MONO_PRESENT)
+list(REMOVE_DUPLICATES MONO_PRESENT)
+
 # The order: the engine's own table, then the layers bottom upward, then the
 # programs, then the tooling, then whatever the graph did not name.
 set(MONO_ORDER "")
@@ -128,7 +146,6 @@ endmacro()
 
 _take("mono.engine")
 
-_graph_keys(modules module_names)
 _graph_keys(programs program_names)
 
 # Layer by layer rather than sorting pairs, because CMake has no sort key and a
@@ -202,26 +219,76 @@ foreach(directory IN LISTS MONO_PRESENT)
 	list(APPEND MONO_ORDER "${directory}")
 endforeach()
 
+# Classify the existing ordered walk, rather than maintaining another module
+# inventory. Directory owners cover overview/tools even without a graph row;
+# unknown directories and future layer bands remain visible under Other guides.
+function(_category_of directory out)
+	if(directory STREQUAL "mono.engine")
+		set(category overview)
+	elseif(directory MATCHES "^mono\\.tools(/|$)")
+		set(category tools)
+	else()
+		set(category other)
+		foreach(name IN LISTS module_names program_names)
+			_directory_of("${name}" candidate)
+			if(NOT candidate STREQUAL directory)
+				continue()
+			endif()
+			string(JSON layer ERROR_VARIABLE error GET "${MONO_EXPECTED}" modules ${name} layer)
+			if(error OR layer STREQUAL "")
+				set(category products)
+			elseif(layer GREATER_EQUAL 1 AND layer LESS_EQUAL 4)
+				set(category foundations)
+			elseif(layer GREATER_EQUAL 5 AND layer LESS_EQUAL 8)
+				set(category simulation)
+			elseif(layer GREATER_EQUAL 9 AND layer LESS_EQUAL 11)
+				set(category execution)
+			elseif(layer GREATER_EQUAL 12 AND layer LESS_EQUAL 13)
+				set(category runtime)
+			endif()
+			break()
+		endforeach()
+	endif()
+	set(${out} "${category}" PARENT_SCOPE)
+endfunction()
+
+set(MONO_CATEGORIES overview foundations simulation execution runtime products tools other)
+set(MONO_TITLE_overview "Engine overview")
+set(MONO_TITLE_foundations "Foundations (L1-4)")
+set(MONO_TITLE_simulation "Scene and simulation (L5-8)")
+set(MONO_TITLE_execution "Content and execution (L9-11)")
+set(MONO_TITLE_runtime "Runtime (L12-13)")
+set(MONO_TITLE_products "Products")
+set(MONO_TITLE_tools "Tools")
+set(MONO_TITLE_other "Other guides")
+set(MONO_DESCRIPTION_overview "Shared invariants for every engine library.")
+set(MONO_DESCRIPTION_foundations "Platform values, parallel work, storage and world ticking.")
+set(MONO_DESCRIPTION_simulation "Geometry, authored scenes, assets and simulation systems.")
+set(MONO_DESCRIPTION_execution "Content processing, scripting and transport services.")
+set(MONO_DESCRIPTION_runtime "High-level runtime and presentation systems.")
+set(MONO_DESCRIPTION_products "Programs and their owned modules outside the engine layer stack.")
+set(MONO_DESCRIPTION_tools "Developer tools and their module guides.")
+set(MONO_DESCRIPTION_other "Guides outside the current graph categories, preserved for discovery.")
+set(MONO_DIRECTORY_START "\n\n@htmlonly\n<div class=\"docs-directory\">\n@endhtmlonly\n")
+set(MONO_MODULE_DIRECTORY_START "\n\n@htmlonly\n<div class=\"docs-directory docs-module-directory\">\n@endhtmlonly\n")
+set(MONO_DIRECTORY_END "\n\n@htmlonly\n</div>\n@endhtmlonly\n")
+
 set(MONO_PAGE
-"# Module invariants
+"# Module guides
 
-One page per module, each holding the rules that catch real mistakes in that
-module rather than the ones that apply everywhere. **Read the one for a module
-before changing anything in it** - [AGENTS.md](@ref md_AGENTS) says why, and the
-layer stack it describes is what decides which of these a module may read.
-
-The engine bottom to top, then the programs, then the tooling. A module carrying
-prose of its own beyond its invariants has it listed underneath.
-
-**Generated.** `mono.tools/architecture/WriteModulePages.cmake` walks the tree
-for every `AGENTS.md` and orders them by the layers in `expected_graph.json`, so
-a module that exists is listed. Run `just docs-pages` after adding one;
-`just docs-pages-check` is what fails when it has not been run.
+Find module invariants and guides by engine layer or owning product. Read the
+owning module's invariants before changing its code;
+[AGENTS.md](@ref md_AGENTS) explains the shared rules.
 ")
 
+set(MONO_MODULE_PAGES "")
 foreach(directory IN LISTS MONO_ORDER)
-	_page_id("${directory}/AGENTS.md" id)
-	string(APPEND MONO_PAGE "\n- @subpage ${id}")
+	_category_of("${directory}" category)
+	set(module_pages "")
+	if(EXISTS "${ROOT}/${directory}/AGENTS.md")
+		_page_id("${directory}/AGENTS.md" id)
+		list(APPEND module_pages "${id}")
+	endif()
 
 	# The prose a module keeps beside its invariants. `docs/` only: a markdown
 	# file anywhere else under a module is data for a tool or a fixture's
@@ -242,11 +309,51 @@ foreach(directory IN LISTS MONO_ORDER)
 
 		file(RELATIVE_PATH relative "${ROOT}" "${file}")
 		_page_id("${relative}" id)
-		string(APPEND MONO_PAGE "\n- @subpage ${id}")
+		list(APPEND module_pages "${id}")
 	endforeach()
+
+	list(LENGTH module_pages page_count)
+	get_filename_component(label "${directory}" NAME)
+	string(REGEX REPLACE "^mono\\." "" label "${label}")
+	string(REGEX REPLACE "^mono\\." "" owner_path "${directory}")
+	if(NOT directory MATCHES "^mono\\.(engine|tools)/" AND owner_path MATCHES "/")
+		set(label "${owner_path}")
+	endif()
+	if(page_count GREATER 1)
+		# Derive the wrapper identity from its full directory, independently of its label.
+		_page_id("${directory}" encoded_directory)
+		string(REGEX REPLACE "^md_" "docs_module_" module_id "${encoded_directory}")
+		string(APPEND MONO_LINKS_${category} "\n- @subpage ${module_id} \"${label}\"\n\n  `${directory}/`\n")
+		string(APPEND MONO_MODULE_PAGES "\n\n@page ${module_id} ${label}\n\nGuides and invariants for `${directory}/`.${MONO_DIRECTORY_START}")
+		foreach(id IN LISTS module_pages)
+			if(id MATCHES "_2AGENTS$")
+				string(APPEND MONO_MODULE_PAGES "\n- @subpage ${id} \"Invariants\"")
+			else()
+				string(APPEND MONO_MODULE_PAGES "\n- @subpage ${id}")
+			endif()
+		endforeach()
+		string(APPEND MONO_MODULE_PAGES "${MONO_DIRECTORY_END}")
+	else()
+		foreach(id IN LISTS module_pages)
+			string(APPEND MONO_LINKS_${category} "\n- @subpage ${id} \"${label}\"\n\n  `${directory}/`\n")
+		endforeach()
+	endif()
 endforeach()
 
-string(APPEND MONO_PAGE "\n")
+string(APPEND MONO_PAGE "${MONO_DIRECTORY_START}")
+foreach(category IN LISTS MONO_CATEGORIES)
+	if(NOT "${MONO_LINKS_${category}}" STREQUAL "")
+		string(APPEND MONO_PAGE "\n- @subpage docs_modules_${category}\n\n  ${MONO_DESCRIPTION_${category}}\n")
+	endif()
+endforeach()
+string(APPEND MONO_PAGE "${MONO_DIRECTORY_END}")
+string(APPEND MONO_PAGE "\n\nGenerated from the module graph and source guides. After adding module documentation,\nrun `just docs-pages`; `just docs-pages-check` checks this index.")
+foreach(category IN LISTS MONO_CATEGORIES)
+	if(NOT "${MONO_LINKS_${category}}" STREQUAL "")
+		string(APPEND MONO_PAGE "\n\n@page docs_modules_${category} ${MONO_TITLE_${category}}\n\n${MONO_DESCRIPTION_${category}}${MONO_MODULE_DIRECTORY_START}${MONO_LINKS_${category}}${MONO_DIRECTORY_END}")
+	endif()
+endforeach()
+string(APPEND MONO_PAGE "${MONO_MODULE_PAGES}")
 
 if(CHECK)
 	if(NOT EXISTS "${OUT}")
@@ -258,7 +365,7 @@ if(CHECK)
 		message(FATAL_ERROR
 			"${OUT} is stale.\n"
 			"  It is generated from mono.tools/architecture/expected_graph.json and the "
-			"AGENTS.md files in the tree. Run `just docs-pages` and commit the result.")
+			"AGENTS.md and docs/*.md files in the tree. Run `just docs-pages` and commit the result.")
 	endif()
 
 	list(LENGTH MONO_ORDER entries)

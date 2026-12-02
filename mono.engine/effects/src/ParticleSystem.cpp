@@ -6,16 +6,38 @@
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/TextureCatalogue.hpp>
-#include <engine/scene/VectorField.hpp>
+#include <engine/scene/content/TextureCatalogue.hpp>
+#include <engine/scene/environment/VectorField.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <type_traits>
 #include <utility>
 
 namespace engine::effects {
+
+	namespace {
+		// Visits rows of `T` written since `seen`, then advances `seen`. When a
+		// ClearChanges dropped writes this caller never saw, every row is visited,
+		// because the changed list no longer names them.
+		// @return True when the component's version moved.
+		template <class T, class Body>
+		bool VisitWrittenSince(ecs::Store &store, uint64_t &seen, Body &&body) {
+			using Component = std::remove_const_t<T>;
+			const uint64_t version = store.ComponentChangeVersion<Component>();
+			if (version == seen) return false;
+			if (version < seen || seen < store.ComponentClearedChangeVersion<Component>()) {
+				store.Each<T>(body);
+			} else {
+				store.EachChanged<T>(body);
+			}
+			seen = version;
+			return true;
+		}
+	}
 
 	namespace {
 		using core::CFrame;
@@ -608,6 +630,11 @@ namespace engine::effects {
 	}
 
 	namespace {
+		// Where an emitter parented to `parent` emits from, in world space.
+		// An `Attachment` gives its resolved world frame and a part its
+		// `Transform`, both already resolved because `ResolveAttachments` runs
+		// first. Any other parent gives the origin, which is visible and so
+		// better than emitting nothing.
 		core::CFrame FrameOfParent(const ecs::Store &store, ecs::Entity parent) {
 			if (parent == ecs::NULL_ENTITY) {
 				return {};
@@ -624,10 +651,6 @@ namespace engine::effects {
 			}
 			return {};
 		}
-	}
-
-	core::CFrame EmitterFrame(const ecs::Store &store, ecs::Entity emitter) {
-		return FrameOfParent(store, store.ParentOf(emitter));
 	}
 
 	namespace {
@@ -848,6 +871,27 @@ namespace engine::effects {
 		return true;
 	}
 
+	namespace {
+		// Folds the authored fields `render::CollectParticleBatches` copies into
+		// a batch. Keep the two lists the same.
+		uint64_t BatchKeyOf(const ParticleEmitter &emitter) {
+			uint64_t key = 0xcbf29ce484222325ull;
+			const auto fold = [&key](uint64_t value) {
+				key ^= value;
+				key *= 0x100000001b3ull;
+			};
+			fold(std::hash<core::Name>{}(emitter.Texture));
+			fold(static_cast<uint64_t>(emitter.Flipbook));
+			fold(std::bit_cast<uint32_t>(emitter.ZOffset));
+			fold(std::bit_cast<uint32_t>(emitter.LightEmission));
+			fold(std::bit_cast<uint32_t>(emitter.LightInfluence));
+			fold(static_cast<uint64_t>(emitter.Orientation));
+			fold(emitter.Additive ? 1u : 0u);
+			fold(emitter.SoftParticles ? 1u : 0u);
+			return key;
+		}
+	}
+
 	size_t
 	RefreshEmitters(ecs::Store &store, EmitterActivationPredicate activation, uint64_t activationRevision) {
 		ENGINE_PROFILE_CAT("refresh emitters", core::ProfileCategory::Simulation);
@@ -864,6 +908,27 @@ namespace engine::effects {
 		const bool activationChanged = system->ActivationPolicyRevision != activationRevision;
 		system->ActivationPolicyRevision = activationRevision;
 
+		// **No emitter and nothing left to reclaim: nothing below can matter.**
+		// The parent gather would otherwise collect and sort every moved
+		// transform in the world each tick, which in a world of twenty thousand
+		// moving parts and no particles was the whole cost of this system. The
+		// change versions still advance so the first emitter starts from now.
+		if (system->Statistics.Blocks == 0 && system->RetiringBlocks.empty() &&
+			store.CountMatching<ParticleEmitter>() == 0 && store.CountMatching<EmitterSlot>() == 0) {
+			system->TransformChangeVersion = store.ComponentChangeVersion<scene::Transform>();
+			system->AttachmentChangeVersion = store.ComponentChangeVersion<scene::Attachment>();
+			system->BoundsChangeVersion = store.ComponentChangeVersion<scene::Bounds>();
+			system->MotionChangeVersion = store.ComponentChangeVersion<scene::Motion>();
+			system->VectorField2DChangeVersion = store.ComponentChangeVersion<scene::VectorField2D>();
+			system->VectorField3DChangeVersion = store.ComponentChangeVersion<scene::VectorField3D>();
+			system->HierarchyChangeVersion = store.ComponentChangeVersion<ecs::Hierarchy>();
+			system->EmitterChangeVersion = store.ComponentChangeVersion<ParticleEmitter>();
+			system->EmitterSlotChangeVersion = store.ComponentChangeVersion<EmitterSlot>();
+			system->Statistics.EmitterClaimAttempts = 0;
+			system->EmitterRows = 0;
+			return 0;
+		}
+
 		// Parent frames are stable far more often than emitters spawn. Gather the
 		// moved rows once, then leave every unchanged block's cached frame alone.
 		// A sorted id list stays cheap both for the ordinary empty case and for a
@@ -875,58 +940,46 @@ namespace engine::effects {
 		bool fieldComponentsChanged = false;
 		{
 			ENGINE_PROFILE_CAT("emitters.changed-parents", core::ProfileCategory::Simulation);
-			const uint64_t transformVersion = store.ComponentChangeVersion<scene::Transform>();
-			if (system->TransformChangeVersion != transformVersion) {
-				ENGINE_PROFILE_CAT("emitters.changed-transform", core::ProfileCategory::Simulation);
-				store.EachChanged<scene::Transform>([](ecs::Entity entity, scene::Transform &) {
+			VisitWrittenSince<const scene::Transform>(
+				store, system->TransformChangeVersion, [](ecs::Entity entity, const scene::Transform &) {
 					movedParents.push_back(entity.Id);
-				});
-				system->TransformChangeVersion = transformVersion;
-			}
+				}
+			);
 
-			const uint64_t attachmentVersion = store.ComponentChangeVersion<scene::Attachment>();
-			if (system->AttachmentChangeVersion != attachmentVersion) {
-				ENGINE_PROFILE_CAT("emitters.changed-attachment", core::ProfileCategory::Simulation);
-				store.EachChanged<scene::Attachment>([](ecs::Entity entity, scene::Attachment &) {
+			VisitWrittenSince<const scene::Attachment>(
+				store, system->AttachmentChangeVersion, [](ecs::Entity entity, const scene::Attachment &) {
 					movedParents.push_back(entity.Id);
-				});
-				system->AttachmentChangeVersion = attachmentVersion;
-			}
+				}
+			);
 
-			const uint64_t boundsVersion = store.ComponentChangeVersion<scene::Bounds>();
-			if (system->BoundsChangeVersion != boundsVersion) {
-				ENGINE_PROFILE_CAT("emitters.changed-bounds", core::ProfileCategory::Simulation);
-				store.EachChanged<scene::Bounds>([](ecs::Entity entity, scene::Bounds &) {
+			VisitWrittenSince<const scene::Bounds>(
+				store, system->BoundsChangeVersion, [](ecs::Entity entity, const scene::Bounds &) {
 					movedParents.push_back(entity.Id);
-				});
-				system->BoundsChangeVersion = boundsVersion;
-			}
+				}
+			);
 
-			const uint64_t motionVersion = store.ComponentChangeVersion<scene::Motion>();
-			if (system->MotionChangeVersion != motionVersion) {
-				ENGINE_PROFILE_CAT("emitters.changed-motion", core::ProfileCategory::Simulation);
-				store.EachChanged<scene::Motion>([](ecs::Entity entity, scene::Motion &) {
+			VisitWrittenSince<const scene::Motion>(
+				store, system->MotionChangeVersion, [](ecs::Entity entity, const scene::Motion &) {
 					movedParents.push_back(entity.Id);
-				});
-				system->MotionChangeVersion = motionVersion;
-			}
+				}
+			);
 
-			const uint64_t field2DVersion = store.ComponentChangeVersion<scene::VectorField2D>();
-			if (system->VectorField2DChangeVersion != field2DVersion) {
-				fieldComponentsChanged = true;
-				store.EachChanged<scene::VectorField2D>([](ecs::Entity entity, scene::VectorField2D &) {
-					changedFields.push_back(entity.Id);
-				});
-				system->VectorField2DChangeVersion = field2DVersion;
-			}
-			const uint64_t field3DVersion = store.ComponentChangeVersion<scene::VectorField3D>();
-			if (system->VectorField3DChangeVersion != field3DVersion) {
-				fieldComponentsChanged = true;
-				store.EachChanged<scene::VectorField3D>([](ecs::Entity entity, scene::VectorField3D &) {
-					changedFields.push_back(entity.Id);
-				});
-				system->VectorField3DChangeVersion = field3DVersion;
-			}
+			fieldComponentsChanged = VisitWrittenSince<const scene::VectorField2D>(
+										 store,
+										 system->VectorField2DChangeVersion,
+										 [](ecs::Entity entity, const scene::VectorField2D &) {
+											 changedFields.push_back(entity.Id);
+										 }
+									 ) ||
+									 fieldComponentsChanged;
+			fieldComponentsChanged = VisitWrittenSince<const scene::VectorField3D>(
+										 store,
+										 system->VectorField3DChangeVersion,
+										 [](ecs::Entity entity, const scene::VectorField3D &) {
+											 changedFields.push_back(entity.Id);
+										 }
+									 ) ||
+									 fieldComponentsChanged;
 			std::sort(movedParents.begin(), movedParents.end());
 			movedParents.erase(std::unique(movedParents.begin(), movedParents.end()), movedParents.end());
 		}
@@ -934,17 +987,17 @@ namespace engine::effects {
 		bool emitterHierarchyChanged = false;
 		{
 			ENGINE_PROFILE_CAT("emitters.changed-hierarchy", core::ProfileCategory::Simulation);
-			const uint64_t hierarchyVersion = store.ComponentChangeVersion<ecs::Hierarchy>();
-			if (system->HierarchyChangeVersion != hierarchyVersion) {
-				store.EachChanged<ecs::Hierarchy>([&](ecs::Entity entity, ecs::Hierarchy &) {
-					emitterHierarchyChanged =
-						emitterHierarchyChanged || store.Get<EmitterSlot>(entity) != nullptr;
-					if (store.Get<scene::VectorField2D>(entity) != nullptr ||
-						store.Get<scene::VectorField3D>(entity) != nullptr) {
-						changedFields.push_back(entity.Id);
+			{
+				VisitWrittenSince<const ecs::Hierarchy>(
+					store, system->HierarchyChangeVersion, [&](ecs::Entity entity, const ecs::Hierarchy &) {
+						emitterHierarchyChanged =
+							emitterHierarchyChanged || store.Get<EmitterSlot>(entity) != nullptr;
+						if (store.Get<scene::VectorField2D>(entity) != nullptr ||
+							store.Get<scene::VectorField3D>(entity) != nullptr) {
+							changedFields.push_back(entity.Id);
+						}
 					}
-				});
-				system->HierarchyChangeVersion = hierarchyVersion;
+				);
 			}
 		}
 		std::sort(changedFields.begin(), changedFields.end());
@@ -1016,60 +1069,64 @@ namespace engine::effects {
 		size_t changedEmitters = 0;
 		{
 			ENGINE_PROFILE_CAT("emitters.changed-authored", core::ProfileCategory::Simulation);
-			const uint64_t emitterVersion = store.ComponentChangeVersion<ParticleEmitter>();
-			if (system->EmitterChangeVersion != emitterVersion) {
-				store.EachChanged<ParticleEmitter>([&](ecs::Entity entity, ParticleEmitter &emitter) {
-					changedEmitters++;
-					EmitterSlot *slot = store.GetMutable<EmitterSlot>(entity);
-					if (slot == nullptr) {
-						return;
-					}
+			{
+				VisitWrittenSince<ParticleEmitter>(
+					store, system->EmitterChangeVersion, [&](ecs::Entity entity, ParticleEmitter &emitter) {
+						changedEmitters++;
+						EmitterSlot *slot = store.GetMutable<EmitterSlot>(entity);
+						if (slot == nullptr) {
+							return;
+						}
 
-					slot->Enabled = emitter.Enabled;
-					slot->Configured = true;
-					slot->Refused = false;
-					layoutChanged = true;
+						slot->Enabled = emitter.Enabled;
+						slot->Configured = true;
+						slot->Refused = false;
 
-					if (slot->Index == NO_SLOT || slot->Index >= system->Blocks.size()) {
-						return;
-					}
+						if (slot->Index == NO_SLOT || slot->Index >= system->Blocks.size()) {
+							return;
+						}
+						const uint64_t batchKey = BatchKeyOf(emitter);
+						if (system->BatchKeys[slot->Index] != batchKey) {
+							system->BatchKeys[slot->Index] = batchKey;
+							layoutChanged = true;
+						}
 
-					EmitterBlock &block = system->Blocks[slot->Index];
-					EmitterRuntime &runtime = system->RuntimeStates[slot->Index];
-					RefreshSpawnState(store, entity, emitter, system->SpawnStates[slot->Index]);
-					RefreshRuntimeState(emitter, runtime);
-					block.RateOverDistance = emitter.RateOverDistance;
-					const bool continuouslyEmitting =
-						runtime.Enabled && (runtime.ContinuousRate > 0.0f || block.RateOverDistance > 0.0f);
-					if (system->DeviceStepped && !continuouslyEmitting && runtime.Live > 0 &&
-						!runtime.DeviceRetiring) {
-						runtime.DeviceRetiring = true;
-						runtime.Idle = 0.0f;
-						runtime.Live = std::max(runtime.Live, 1u);
-						system->RetiringBlocks.push_back(slot->Index);
-					} else if (continuouslyEmitting && runtime.DeviceRetiring) {
-						runtime.DeviceRetiring = false;
-						runtime.Idle = 0.0f;
-						std::erase(system->RetiringBlocks, slot->Index);
-					}
-					// Spawn state and the rate now live in the resident parameter table.
-					// Every authored emitter write therefore invalidates that row even when
-					// its playback and force fields happened to stay equal.
-					block.Revision++;
-					residentChanged = true;
-					if (block.ParticleLimit != emitter.MaxParticles) {
-						releaseBlock(*slot);
-						return;
-					}
-
-					SampleCurves(emitter, block.Curves);
-					block.CurveRevision++;
-					residentChanged = true;
-					if (ApplyPlayback(store, emitter, block, true, catalogueChanged)) {
+						EmitterBlock &block = system->Blocks[slot->Index];
+						EmitterRuntime &runtime = system->RuntimeStates[slot->Index];
+						RefreshSpawnState(store, entity, emitter, system->SpawnStates[slot->Index]);
+						RefreshRuntimeState(emitter, runtime);
+						block.RateOverDistance = emitter.RateOverDistance;
+						const bool continuouslyEmitting = runtime.Enabled && (runtime.ContinuousRate > 0.0f ||
+																			  block.RateOverDistance > 0.0f);
+						if (system->DeviceStepped && !continuouslyEmitting && runtime.Live > 0 &&
+							!runtime.DeviceRetiring) {
+							runtime.DeviceRetiring = true;
+							runtime.Idle = 0.0f;
+							runtime.Live = std::max(runtime.Live, 1u);
+							system->RetiringBlocks.push_back(slot->Index);
+						} else if (continuouslyEmitting && runtime.DeviceRetiring) {
+							runtime.DeviceRetiring = false;
+							runtime.Idle = 0.0f;
+							std::erase(system->RetiringBlocks, slot->Index);
+						}
+						// Spawn state and the rate now live in the resident parameter table.
+						// Every authored emitter write therefore invalidates that row even when
+						// its playback and force fields happened to stay equal.
 						block.Revision++;
+						residentChanged = true;
+						if (block.ParticleLimit != emitter.MaxParticles) {
+							releaseBlock(*slot);
+							return;
+						}
+
+						SampleCurves(emitter, block.Curves);
+						block.CurveRevision++;
+						residentChanged = true;
+						if (ApplyPlayback(store, emitter, block, true, catalogueChanged)) {
+							block.Revision++;
+						}
 					}
-				});
-				system->EmitterChangeVersion = emitterVersion;
+				);
 			}
 		}
 		const uint64_t slotChangeVersion = store.ComponentChangeVersion<EmitterSlot>();
@@ -1225,8 +1282,11 @@ namespace engine::effects {
 					// Resolve parent-derived state only when the relationship changed
 					// or an observed transform, attachment, bounds or motion row moved. The
 					// steady path is one retained-entity comparison and a binary
-					// search rather than two sparse-column lookups per emitter.
-					const ecs::Entity parent = store.ParentOf(entity);
+					// search rather than two sparse-column lookups per emitter. A
+					// reparent writes the emitter's own observed `Hierarchy` row, so
+					// with no such write this tick the retained parent is current.
+					const ecs::Entity parent =
+						emitterHierarchyChanged ? store.ParentOf(entity) : system->FrameParents[slot.Index];
 					const bool parentChanged = system->FrameParents[slot.Index] != parent;
 					const bool parentMoved =
 						std::binary_search(movedParents.begin(), movedParents.end(), parent.Id);
@@ -1391,12 +1451,14 @@ namespace engine::effects {
 					system->SpawnStates[reused] = spawnState;
 					system->RuntimeStates[reused] = runtime;
 					system->FrameParents[reused] = parent;
+					system->BatchKeys[reused] = BatchKeyOf(*emitter);
 				} else {
 					slot.Index = static_cast<uint32_t>(system->Blocks.size());
 					system->Blocks.push_back(block);
 					system->SpawnStates.push_back(spawnState);
 					system->RuntimeStates.push_back(runtime);
 					system->FrameParents.push_back(parent);
+					system->BatchKeys.push_back(BatchKeyOf(*emitter));
 				}
 				if (system->DeviceStepped && !runtime.Enabled) {
 					system->RuntimeStates[slot.Index].DeviceRetiring = true;

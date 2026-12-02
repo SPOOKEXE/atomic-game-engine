@@ -1,12 +1,14 @@
 // The ground grid, the origin axes, the selection outline, and picking.
 //
-// **Everything here is drawn into a viewport panel's imgui draw list rather than
-// by the renderer**, because `mono.engine/render` has no debug-line facility at
-// all and adding a primitive path at L12 for an editor's furniture is the wrong
-// place for it. See `Editor::OverlaySlot` for why it is appended after
-// `DriveCamera` instead of where the panel drew, and `studio/Projection.hpp` for
-// the arithmetic and the two traps it exists to avoid.
+// **Everything here is drawn into a viewport panel's imgui draw list rather
+// than by the renderer**, because `mono.engine/render` has no debug-line
+// facility at all and adding a primitive path at L12 for an editor's furniture
+// is the wrong place for it. See `Editor::OverlaySlot` for why it is appended
+// after `DriveCamera` instead of where the panel drew, and
+// `studio/Projection.hpp` for the arithmetic and the two traps it exists to
+// avoid.
 
+#include "GuiInputText.hpp"
 #include "LodPreview.hpp"
 
 #include <engine/core/Profiling.hpp>
@@ -14,14 +16,17 @@
 #include <engine/game/Values.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Components.hpp>
+#include <engine/gui/Registration.hpp>
+#include <engine/gui/SemanticSnapshotCodec.hpp>
+#include <engine/gui/Services.hpp>
 #include <engine/gui/Typing.hpp>
-#include <engine/render/SpatialCanvas.hpp>
-#include <engine/scene/ActiveCamera.hpp>
+#include <engine/render/interface/SpatialCanvas.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/LevelOfDetail.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/spatial/HashGrid.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/script/Runtime.hpp>
 #include <engine/spatial/Query.hpp>
 #include <engine/ui/Theme.hpp>
 
@@ -30,12 +35,16 @@
 
 #include <algorithm>
 #include <array>
+#include <client/GuiInput.hpp>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
 #include <imgui.h>
 #include <limits>
 #include <optional>
 #include <string>
 #include <studio/Editor.hpp>
+#include <studio/TeamCreate.hpp>
 #include <studio/Viewports.hpp>
 #include <vector>
 
@@ -162,10 +171,41 @@ namespace studio {
 			return linear * linear;
 		}
 
+		// The projection camera-dependent behaviour uses: the panel's own, or
+		// the locked virtual camera's when one is held. LOD picks from this,
+		// so a diagnostic that measured from the inspection camera would name
+		// a level the renderer is not drawing.
+		PanelProjection
+		BehaviourProjection(const PanelProjection &panel, const ViewportDiagnostics &diagnostics) {
+			if (!diagnostics.FrustumLocked || !panel.IsValid()) {
+				return panel;
+			}
+			engine::scene::Camera lens;
+			lens.FieldOfViewRadians = diagnostics.FrozenFieldOfView > 0.0f ? diagnostics.FrozenFieldOfView
+																		   : panel.FieldOfViewRadians;
+			lens.NearPlane = panel.Near;
+			lens.FarPlane = panel.Far;
+			const glm::vec2 size =
+				panel.RenderSize.x > 0.0f && panel.RenderSize.y > 0.0f ? panel.RenderSize : panel.ImageSize;
+			const float aspect =
+				diagnostics.FrozenAspectRatio > 0.0f ? diagnostics.FrozenAspectRatio : size.x / size.y;
+
+			PanelProjection behaviour = panel;
+			behaviour.Matrix =
+				engine::scene::ResolveCamera(diagnostics.FrozenFrustum, lens, aspect).ViewProjection;
+			behaviour.Eye = diagnostics.FrozenFrustum.Position;
+			behaviour.CameraFrame = diagnostics.FrozenFrustum;
+			behaviour.FieldOfViewRadians = lens.FieldOfViewRadians;
+			return behaviour;
+		}
+
+		// Labels each MeshPart with the level `behaviour` selects, placed on
+		// `panel`, the picture actually shown.
 		void DrawActiveLodLabels(
 			Store &store,
 			ImDrawList *list,
 			const PanelProjection &panel,
+			const PanelProjection &behaviour,
 			const std::array<float, 3> &distanceBands
 		) {
 			store.Each<
@@ -179,7 +219,7 @@ namespace studio {
 					return;
 				}
 				const std::optional<uint8_t> active =
-					ActiveLodForViewport(store, entity, panel, distanceBands);
+					ActiveLodForViewport(store, entity, behaviour, distanceBands);
 				if (!active.has_value()) {
 					return;
 				}
@@ -212,7 +252,7 @@ namespace studio {
 				list->AddText(ImVec2(x + 5.0f, y + 4.0f), IM_COL32(255, 235, 150, 255), label.c_str());
 			});
 		}
-	}
+	} // namespace
 
 	void Editor::ConfigureGroundGrid(engine::render::View &view, WorldId shown) const {
 		if (!ShowGrid || !shown.IsValid() || IsReplicaWorld(shown)) {
@@ -265,12 +305,8 @@ namespace studio {
 			frame = slot.PresentedFrame;
 		}
 
-		// **The lens does not need `PresentWorld`'s far-plane adjustment.** For
-		// a perspective matrix the divide is by `w = -z_view`, which depends on
-		// neither the near nor the far plane, so the x and y a point lands at
-		// are decided by the field of view, the aspect ratio and the camera
-		// frame alone. Reproducing `FarPlane = max(FarPlane, reach * 40)` here
-		// would be a second copy of a number that cannot affect the answer.
+		// The x and y projection depends on the field of view and frame, while
+		// spatial picking also needs the clip planes of the displayed image.
 		engine::scene::Camera lens;
 		if (usePresentedCamera && slot.PresentedFieldOfView > 0.0f) {
 			// The lens the picture was taken with, for the same reason as the
@@ -278,6 +314,8 @@ namespace studio {
 			// reading this frame's while the texture holds last frame's is the
 			// same mismatch one dimension along.
 			lens.FieldOfViewRadians = slot.PresentedFieldOfView;
+			if (slot.PresentedNearPlane > 0.0f) lens.NearPlane = slot.PresentedNearPlane;
+			if (slot.PresentedFarPlane > lens.NearPlane) lens.FarPlane = slot.PresentedFarPlane;
 		}
 
 		const Entity follow = extra != nullptr ? extra->Follow : FollowCamera;
@@ -285,13 +323,29 @@ namespace studio {
 		// A followed camera brings its own field of view, exactly as
 		// `PresentWorld` honours it - looking through a camera while ignoring
 		// its lens is looking through something else.
-		if (!usePresentedCamera && follow != NULL_ENTITY && shown.IsValid() && Universe != nullptr) {
+		if (!usePresentedCamera && follow != NULL_ENTITY && shown.IsValid() && Universe != nullptr &&
+			!IsRunning(shown) && !IsReplicaWorld(shown)) {
 			Universe->Enter(shown, [&](Store &store) {
 				if (store.Alive(follow)) {
+					if (const auto *transform = store.Get<engine::scene::Transform>(follow)) {
+						frame = transform->Frame;
+					}
 					if (const auto *component = store.Get<engine::scene::Camera>(follow)) {
 						lens = *component;
 					}
 				}
+			});
+		}
+		if (!usePresentedCamera && shown.IsValid() && Universe != nullptr && !IsReplicaWorld(shown) &&
+			(IsRunning(shown) || follow == NULL_ENTITY)) {
+			Universe->Enter(shown, [&](Store &store) {
+				const auto *active = store.Resource<engine::scene::ActiveCamera>();
+				const Entity camera =
+					active != nullptr && store.Alive(active->Entity) &&
+							store.ClassOf(active->Entity) == engine::scene::WorldCameraClass()
+						? active->Entity
+						: engine::scene::WorldCameraOf(store);
+				if (const auto *component = store.Get<engine::scene::Camera>(camera)) lens = *component;
 			});
 		}
 
@@ -332,6 +386,9 @@ namespace studio {
 
 		projection.Matrix = matrices.ViewProjection;
 		projection.Eye = frame.Position;
+		projection.CameraFrame = frame;
+		projection.FieldOfViewRadians = lens.FieldOfViewRadians;
+		projection.Far = lens.FarPlane;
 		projection.ImageMin = glm::vec2(slot.X, slot.Y);
 		projection.ImageSize = glm::vec2(slot.Width, slot.Height);
 		projection.RenderSize = glm::vec2(renderWidth, renderHeight);
@@ -353,6 +410,265 @@ namespace studio {
 		// directions would be a third thing to learn.
 		constexpr ImU32 FACING_LOOK = IM_COL32(85, 130, 235, 235);
 		constexpr ImU32 FACING_UP = IM_COL32(115, 215, 105, 235);
+	} // namespace
+
+	bool Editor::GizmoDragStoreMatches() {
+		if (Universe == nullptr || !Dragging.World.IsValid()) return false;
+		bool matches = false;
+		Universe->Enter(Dragging.World, [&](const Store &store) {
+			matches = store.Identity() == Dragging.StoreIdentity;
+		});
+		return matches;
+	}
+
+	bool Editor::PrepareGizmoCandidate(engine::world::Universe &candidate, std::string &detail) {
+		if (Dragging.Axis < 0 || !Dragging.Moved || !GizmoDragStoreMatches()) return true;
+		const auto candidateWorld = candidate.Find(Universe->NameOf(Dragging.World));
+		if (!candidateWorld.IsValid()) {
+			detail = "gizmo world is missing from replacement candidate";
+			return false;
+		}
+		if (candidate.IsRetained(candidateWorld)) return true;
+
+		std::vector<bool> live(Dragging.Instances.size());
+		Universe->Enter(Dragging.World, [&](const Store &store) {
+			for (size_t index = 0; index < Dragging.Instances.size(); ++index)
+				live[index] = store.Alive(Dragging.Instances[index]);
+		});
+		bool restored = true;
+		const auto status = candidate.Enter(candidateWorld, [&](Store &store) {
+			for (size_t index = 0; index < Dragging.Instances.size(); ++index) {
+				const Entity instance = Dragging.Instances[index];
+				if (!live[index]) continue;
+				if (!store.Alive(instance)) {
+					restored = false;
+					break;
+				}
+				if (Dragging.Pivots) {
+					const CFrame &pivot = Dragging.BeforePivot[index];
+					if (!store.SetPropertyAuthored(
+							instance, engine::core::Name("PivotOffset"), &pivot, sizeof(pivot)
+						)) {
+						restored = false;
+						break;
+					}
+					continue;
+				}
+				if (Dragging.Mode == ToolMode::Scale) {
+					const Vector3 size = Dragging.BeforeSize[index] * 2.0f;
+					if (!store.Get<engine::scene::Bounds>(instance) ||
+						!store.SetPropertyAuthored(
+							instance, engine::core::Name("Size"), &size, sizeof(size)
+						)) {
+						restored = false;
+						break;
+					}
+				}
+				const auto *transform = store.Get<engine::scene::Transform>(instance);
+				if (!transform) {
+					restored = false;
+					break;
+				}
+				engine::scene::Transform original = *transform;
+				original.Frame = Dragging.Before[index];
+				store.Set(instance, original);
+			}
+		});
+		if (status != engine::world::WorldStatus::Ok || !restored) {
+			detail = "gizmo instances changed in replacement candidate";
+			return false;
+		}
+		return true;
+	}
+
+	void Editor::CancelGizmoDrag() {
+		if (Dragging.Axis >= 0 && Dragging.Moved && Universe != nullptr && Dragging.World.IsValid()) {
+			Universe->Enter(Dragging.World, [&](Store &store) {
+				if (store.Identity() != Dragging.StoreIdentity) return;
+				for (size_t index = 0; index < Dragging.Instances.size(); ++index) {
+					const Entity instance = Dragging.Instances[index];
+					if (!store.Alive(instance)) continue;
+					if (Dragging.Pivots) {
+						const CFrame &pivot = Dragging.BeforePivot[index];
+						(void)store.SetPropertyAuthored(
+							instance, engine::core::Name("PivotOffset"), &pivot, sizeof(pivot)
+						);
+						continue;
+					}
+					if (Dragging.Mode == ToolMode::Scale &&
+						store.Get<engine::scene::Bounds>(instance) != nullptr) {
+						const Vector3 size = Dragging.BeforeSize[index] * 2.0f;
+						(void)store.SetPropertyAuthored(
+							instance, engine::core::Name("Size"), &size, sizeof(size)
+						);
+					}
+					if (const auto *transform = store.Get<engine::scene::Transform>(instance)) {
+						engine::scene::Transform restored = *transform;
+						restored.Frame = Dragging.Before[index];
+						store.Set<engine::scene::Transform>(instance, restored);
+					}
+				}
+			});
+		}
+		Dragging = GizmoDrag{};
+	}
+
+	bool Editor::SurfaceDragStoreMatches() {
+		if (Universe == nullptr || !SurfaceDragging.World.IsValid()) return false;
+		bool matches = false;
+		Universe->Enter(SurfaceDragging.World, [&](const Store &store) {
+			matches = store.Identity() == SurfaceDragging.StoreIdentity;
+		});
+		return matches;
+	}
+
+	bool Editor::PrepareSurfaceCandidate(engine::world::Universe &candidate, std::string &detail) {
+		if (!SurfaceDragging.Active || !SurfaceDragging.Moved || !SurfaceDragStoreMatches()) return true;
+		const auto candidateWorld = candidate.Find(Universe->NameOf(SurfaceDragging.World));
+		if (!candidateWorld.IsValid()) {
+			detail = "surface drag world is missing from replacement candidate";
+			return false;
+		}
+		if (candidate.IsRetained(candidateWorld)) return true;
+		std::vector<bool> live(SurfaceDragging.Instances.size());
+		Universe->Enter(SurfaceDragging.World, [&](const Store &store) {
+			for (size_t index = 0; index < live.size(); ++index)
+				live[index] = store.Alive(SurfaceDragging.Instances[index]);
+		});
+		bool restored = true;
+		const auto status = candidate.Enter(candidateWorld, [&](Store &store) {
+			for (size_t index = 0; index < live.size(); ++index) {
+				if (!live[index]) continue;
+				const Entity instance = SurfaceDragging.Instances[index];
+				const auto *transform = store.Get<engine::scene::Transform>(instance);
+				if (!store.Alive(instance) || transform == nullptr) {
+					restored = false;
+					break;
+				}
+				auto original = *transform;
+				original.Frame = SurfaceDragging.Before[index];
+				store.Set(instance, original);
+			}
+		});
+		if (status != engine::world::WorldStatus::Ok || !restored) {
+			detail = "surface drag instances changed in replacement candidate";
+			return false;
+		}
+		return true;
+	}
+
+	bool Editor::PrepareGuiCandidate(engine::world::Universe &candidate, std::string &detail) {
+		auto restore = [&](WorldId world,
+						   uint64_t identity,
+						   Entity instance,
+						   bool resize,
+						   const engine::core::UDim2 &position,
+						   const engine::core::UDim2 &size) {
+			if (Universe == nullptr || !world.IsValid()) return true;
+			bool live = false;
+			Universe->Enter(world, [&](const Store &store) {
+				live = store.Identity() == identity && store.Alive(instance);
+			});
+			if (!live) return true;
+			const WorldId target = candidate.Find(Universe->NameOf(world));
+			if (!target.IsValid()) {
+				detail = "GUI drag world is missing from replacement candidate";
+				return false;
+			}
+			if (candidate.IsRetained(target)) return true;
+			bool restored = false;
+			const auto status = candidate.Enter(target, [&](Store &store) {
+				if (!store.Alive(instance)) return;
+				const auto &value = resize ? size : position;
+				restored = store.SetPropertyAuthored(
+					instance, engine::core::Name(resize ? "Size" : "Position"), &value, sizeof(value)
+				);
+			});
+			if (status != engine::world::WorldStatus::Ok || !restored) {
+				detail = "GUI drag instance changed in replacement candidate";
+				return false;
+			}
+			return true;
+		};
+		if (PendingGuiEdit.Wanted && !restore(
+										 PendingGuiEdit.World,
+										 PendingGuiEdit.StoreIdentity,
+										 PendingGuiEdit.Instance,
+										 PendingGuiEdit.Resize,
+										 PendingGuiEdit.BeforePosition,
+										 PendingGuiEdit.BeforeSize
+									 ))
+			return false;
+		if (GuiDragging.Instance != NULL_ENTITY && GuiDragging.Moved &&
+			!restore(
+				GuiDragging.World,
+				GuiDragging.StoreIdentity,
+				GuiDragging.Instance,
+				GuiDragging.Resize,
+				GuiDragging.BeforePosition,
+				GuiDragging.BeforeSize
+			))
+			return false;
+		return true;
+	}
+
+	void Editor::CancelGuiDrag() {
+		auto restore = [&](WorldId world,
+						   uint64_t identity,
+						   Entity instance,
+						   bool resize,
+						   const engine::core::UDim2 &position,
+						   const engine::core::UDim2 &size) {
+			if (Universe == nullptr || !world.IsValid()) return;
+			Universe->Enter(world, [&](Store &store) {
+				if (store.Identity() != identity || !store.Alive(instance)) return;
+				const auto &value = resize ? size : position;
+				(void)store.SetPropertyAuthored(
+					instance, engine::core::Name(resize ? "Size" : "Position"), &value, sizeof(value)
+				);
+			});
+		};
+		if (GuiDragging.Instance != NULL_ENTITY && GuiDragging.Moved)
+			restore(
+				GuiDragging.World,
+				GuiDragging.StoreIdentity,
+				GuiDragging.Instance,
+				GuiDragging.Resize,
+				GuiDragging.BeforePosition,
+				GuiDragging.BeforeSize
+			);
+		else if (PendingGuiEdit.Wanted)
+			restore(
+				PendingGuiEdit.World,
+				PendingGuiEdit.StoreIdentity,
+				PendingGuiEdit.Instance,
+				PendingGuiEdit.Resize,
+				PendingGuiEdit.BeforePosition,
+				PendingGuiEdit.BeforeSize
+			);
+		GuiDragging = {};
+		PendingGuiEdit = {};
+	}
+
+	void Editor::CancelSurfaceDrag() {
+		if (SurfaceDragging.Active && SurfaceDragging.Moved && Universe != nullptr &&
+			SurfaceDragging.World.IsValid()) {
+			Universe->Enter(SurfaceDragging.World, [&](Store &store) {
+				if (store.Identity() != SurfaceDragging.StoreIdentity) return;
+				for (size_t index = 0; index < SurfaceDragging.Instances.size(); ++index) {
+					const Entity instance = SurfaceDragging.Instances[index];
+					if (!store.Alive(instance)) continue;
+					if (const auto *transform = store.Get<engine::scene::Transform>(instance)) {
+						auto restored = *transform;
+						restored.Frame = SurfaceDragging.Before[index];
+						store.Set(instance, restored);
+					}
+				}
+			});
+		}
+		SurfaceDragging = SurfaceGrab{};
+		SurfaceGesture = ViewportGesture{};
+		BoxSelection = BoxSelectionAction{};
 	}
 
 	void Editor::DrawViewportOverlays() {
@@ -386,29 +702,30 @@ namespace studio {
 				projections[index] = ProjectionFor(index);
 			}
 		}
-		const auto cancelSurfaceGesture = [this]() {
-			if (SurfaceDragging.Active && SurfaceDragging.Moved && SurfaceDragging.World.IsValid() &&
-				Universe != nullptr) {
-				Universe->Enter(SurfaceDragging.World, [&](Store &store) {
-					for (size_t index = 0; index < SurfaceDragging.Instances.size(); ++index) {
-						if (auto *transform =
-								store.GetMutable<engine::scene::Transform>(SurfaceDragging.Instances[index]))
-							transform->Frame = SurfaceDragging.Before[index];
-					}
-				});
-			}
-			SurfaceDragging = SurfaceGrab{};
-			SurfaceGesture = ViewportGesture{};
-			BoxSelection = BoxSelectionAction{};
-		};
 		{
 			ENGINE_PROFILE_CAT("overlay gesture state", engine::core::ProfileCategory::Render);
+			if (Dragging.Axis >= 0 &&
+				(Dragging.Viewport >= Overlays.size() || !Overlays[Dragging.Viewport].Drawn ||
+				 Overlays[Dragging.Viewport].List == nullptr || !projections[Dragging.Viewport].IsValid() ||
+				 ViewportWorld(Dragging.Viewport) != Dragging.World || SelectionWorld != Dragging.World ||
+				 Selection != Dragging.Selection || !GizmoDragStoreMatches())) {
+				CancelGizmoDrag();
+			}
+			if (SurfaceDragging.Active &&
+				(SurfaceDragging.Viewport >= Overlays.size() || !Overlays[SurfaceDragging.Viewport].Drawn ||
+				 Overlays[SurfaceDragging.Viewport].List == nullptr ||
+				 !projections[SurfaceDragging.Viewport].IsValid() ||
+				 ViewportWorld(SurfaceDragging.Viewport) != SurfaceDragging.World ||
+				 SelectionWorld != SurfaceDragging.World || Selection != SurfaceDragging.Selection ||
+				 !SurfaceDragStoreMatches())) {
+				CancelSurfaceDrag();
+			}
 			if (SurfaceGesture.Active) {
 				const size_t viewport = SurfaceGesture.Viewport;
 				if (viewport >= Overlays.size() || !Overlays[viewport].Drawn ||
 					Overlays[viewport].List == nullptr || !projections[viewport].IsValid() ||
 					ViewportWorld(viewport) != SurfaceGesture.World)
-					cancelSurfaceGesture();
+					CancelSurfaceDrag();
 			}
 		}
 
@@ -431,16 +748,24 @@ namespace studio {
 					continue;
 				}
 
+				// Clipped to the panel like the grid pass below: a cursor or handle
+				// projected past the edge would otherwise draw over a neighbouring panel.
+				const OverlaySlot &slot = Overlays[index];
+				slot.List->PushClipRect(
+					ImVec2(slot.X, slot.Y), ImVec2(slot.X + slot.Width, slot.Y + slot.Height), true
+				);
 				if (DrawGizmo(index, panel) && index == PendingPick.Viewport) {
 					overHandle = true;
 				}
 				DrawDirectionGizmo(index, panel);
 				DrawCursor(index, panel);
+				slot.List->PopClipRect();
 			}
 		}
 
 		{
 			ENGINE_PROFILE_CAT("overlay picking", engine::core::ProfileCategory::Render);
+			UpdatePluginMouse(projections);
 			if (PendingPick.Wanted) {
 				const PendingPickAction pick = PendingPick;
 				PendingPick = PendingPickAction{};
@@ -541,12 +866,22 @@ namespace studio {
 					ImVec2(slot.X, slot.Y), ImVec2(slot.X + slot.Width, slot.Y + slot.Height), true
 				);
 
-				DrawColliderOutlines(index, panel);
-				DrawAdornments(index, panel);
+				{
+					ENGINE_PROFILE_CAT("collider outlines", engine::core::ProfileCategory::Render);
+					DrawColliderOutlines(index, panel);
+				}
+				{
+					ENGINE_PROFILE_CAT("adornments", engine::core::ProfileCategory::Render);
+					DrawAdornments(index, panel);
+				}
+				const ViewportState *diagnosed = ExtraAt(index);
+				const PanelProjection behaviour = BehaviourProjection(
+					panel, diagnosed != nullptr ? diagnosed->Diagnostics : MainViewportDiagnostics
+				);
 				if (ShowActiveLod && Universe != nullptr) {
 					const std::array<float, 3> distanceBands = LodMinimumDistances(Prefs);
 					Universe->Enter(ViewportWorld(index), [&](Store &store) {
-						DrawActiveLodLabels(store, list, panel, distanceBands);
+						DrawActiveLodLabels(store, list, panel, behaviour, distanceBands);
 					});
 				}
 
@@ -610,7 +945,9 @@ namespace studio {
 					// These rings are screen-space guides for the distance preferences.
 					// They are centred beneath the camera so the three thresholds remain
 					// readable while orbiting instead of becoming world geometry.
-					const Vector3 centre{panel.Eye.X, 0.0f, panel.Eye.Z};
+					// Under the locked virtual camera when one is held, since
+					// that is where the renderer measures distance from.
+					const Vector3 centre{behaviour.Eye.X, 0.0f, behaviour.Eye.Z};
 					const std::array<float, 3> distances = LodMinimumDistances(Prefs);
 					for (size_t level = 0; level < 3; level++) {
 						const float radius = distances[level];
@@ -921,23 +1258,52 @@ namespace studio {
 				}
 
 				if (shown.IsValid() && Team != nullptr && Team->Edits() != nullptr) {
-					const ImU32 remoteColour = IM_COL32(255, 180, 70, 230);
 					for (const RemotePresence &remote : Team->Edits()->RemotePresences()) {
 						if (remote.World != Universe->NameOf(shown).Text()) continue;
 
+						// Each collaborator is a ball flying at their camera,
+						// tinted by editor id, with their name on a billboard tag
+						// above it. The ball is 1.5 studs across and shrinks with
+						// distance; a floor keeps a far one visible.
+						const float hue = static_cast<float>((remote.Editor * 47u) % 360u) / 360.0f;
+						ImVec4 tint{};
+						ImGui::ColorConvertHSVtoRGB(hue, 0.65f, 1.0f, tint.x, tint.y, tint.z);
+						const ImU32 remoteColour =
+							ImGui::ColorConvertFloat4ToU32(ImVec4(tint.x, tint.y, tint.z, 0.92f));
+						const ImU32 shade = ImGui::ColorConvertFloat4ToU32(
+							ImVec4(tint.x * 0.55f, tint.y * 0.55f, tint.z * 0.55f, 0.92f)
+						);
 						glm::vec2 at{};
-						if (panel.WorldToPanel(remote.Position, at)) {
+						float radius = 0.0f;
+						if (panel.ProjectSphere(remote.Position, 0.75f, at, radius)) {
+							radius = std::clamp(radius, 5.0f, 80.0f);
 							const ImVec2 point(at.x, at.y);
-							list->AddTriangleFilled(
-								ImVec2(point.x, point.y - 9.0f),
-								ImVec2(point.x - 6.0f, point.y + 5.0f),
-								ImVec2(point.x + 6.0f, point.y + 5.0f),
-								remoteColour
-							);
-							list->AddText(
-								ImVec2(point.x + 9.0f, point.y - 8.0f),
+							list->AddCircleFilled(point, radius, shade, 24);
+							list->AddCircleFilled(
+								ImVec2(point.x - radius * 0.15f, point.y - radius * 0.15f),
+								radius * 0.8f,
 								remoteColour,
-								remote.DisplayName.c_str()
+								24
+							);
+							list->AddCircleFilled(
+								ImVec2(point.x - radius * 0.35f, point.y - radius * 0.38f),
+								radius * 0.22f,
+								IM_COL32(255, 255, 255, 170),
+								12
+							);
+							list->AddCircle(point, radius, IM_COL32(0, 0, 0, 200), 24, 1.0f);
+
+							const char *name =
+								remote.DisplayName.empty() ? "Studio" : remote.DisplayName.c_str();
+							const ImVec2 text = ImGui::CalcTextSize(name);
+							const ImVec2 tagMin(
+								point.x - text.x * 0.5f - 4.0f, point.y - radius - text.y - 8.0f
+							);
+							const ImVec2 tagMax(point.x + text.x * 0.5f + 4.0f, point.y - radius - 4.0f);
+							list->AddRectFilled(tagMin, tagMax, IM_COL32(0, 0, 0, 200));
+							list->AddRect(tagMin, tagMax, remoteColour);
+							list->AddText(
+								ImVec2(tagMin.x + 4.0f, tagMin.y + 2.0f), IM_COL32(255, 255, 255, 255), name
 							);
 						}
 
@@ -1153,6 +1519,11 @@ namespace studio {
 
 	bool Editor::DrawGizmo(size_t viewport, const PanelProjection &panel) {
 		const WorldId world = ViewportWorld(viewport);
+		if (Dragging.Axis >= 0 && Dragging.Viewport == viewport &&
+			(world != Dragging.World || SelectionWorld != Dragging.World || Selection != Dragging.Selection ||
+			 !GizmoDragStoreMatches())) {
+			CancelGizmoDrag();
+		}
 		if (world != SelectionWorld) {
 			return false;
 		}
@@ -1396,6 +1767,8 @@ namespace studio {
 				Dragging.Axis = hovered;
 				Dragging.Sign = hoveredSign;
 				Dragging.Viewport = viewport;
+				Dragging.World = world;
+				Dragging.Selection = Selection;
 				Dragging.Grabbed = grabbed;
 				Dragging.GrabbedPoint = grabbedPoint;
 				Dragging.Centre = centre;
@@ -1428,6 +1801,7 @@ namespace studio {
 				Dragging.Pivots = PivotEditing && mode != ToolMode::Scale;
 
 				Universe->Enter(world, [&](Store &store) {
+					Dragging.StoreIdentity = store.Identity();
 					for (const Entity instance : Selection) {
 						if (!store.Alive(instance)) {
 							continue;
@@ -1454,10 +1828,12 @@ namespace studio {
 				float delta = 0.0f;
 				float radians = 0.0f;
 				bool tracking = false;
+				bool resolved = false;
 
 				if (Dragging.Mode == ToolMode::Rotate) {
 					Vector3 now;
 					if (IntersectRayPlane(anchor, axis, ray, now)) {
+						resolved = true;
 						// The signed angle between where the drag began on this
 						// plane and where the cursor is now, measured about the
 						// axis. `atan2` of the cross onto the axis against the
@@ -1479,6 +1855,7 @@ namespace studio {
 				} else {
 					float now = 0.0f;
 					if (ClosestPointOnAxis(anchor, axis, ray, now)) {
+						resolved = true;
 						delta = now - Dragging.Grabbed;
 
 						if (SnapEnabled && SnapDistance > 0.0f) {
@@ -1489,8 +1866,14 @@ namespace studio {
 					}
 				}
 
-				if (tracking) {
-					Dragging.Moved = true;
+				if (resolved && (tracking || Dragging.Moved)) {
+					// Returning to the grab point must restore the captured state.
+					// An unresolved ray leaves the last valid placement untouched.
+					if (!tracking) {
+						delta = 0.0f;
+						radians = 0.0f;
+					}
+					Dragging.Moved = tracking;
 
 					// **Applied from the frames captured on grab**, not
 					// accumulated onto the live ones. Accumulating drifts,
@@ -1537,7 +1920,7 @@ namespace studio {
 									// point: a translation has no origin.
 									offset.Position =
 										was.Position + frame.Inverse().VectorToWorldSpace(axis * delta);
-								} else {
+								} else if (tracking) {
 									// **About the pivot's own position, not the
 									// selection's centre.** A move gizmo swings a
 									// group because that is what turning a group
@@ -1570,6 +1953,7 @@ namespace studio {
 								break;
 
 							case ToolMode::Rotate: {
+								if (!tracking) break;
 								// **About the selection's centre, not each
 								// instance's own origin.** Turning a group has
 								// to swing it, and rotating every member in
@@ -1648,7 +2032,8 @@ namespace studio {
 								// still, which is a face moving through the one
 								// it is supposed to be anchored to.
 								constexpr float SMALLEST_HALF = 0.01f;
-								const float nowHalf = std::max(wasHalf + gain, SMALLEST_HALF);
+								const float nowHalf =
+									tracking ? std::max(wasHalf + gain, SMALLEST_HALF) : wasHalf;
 								const float applied = nowHalf - wasHalf;
 
 								Vector3 grown = was;
@@ -1893,9 +2278,10 @@ namespace studio {
 			return std::nullopt;
 		}
 
-		engine::spatial::HashGrid grid;
-		grid.Rebuild(proxies);
-		return engine::spatial::Raycast(grid, ray, PICK_REACH);
+		// One ray over boxes gathered for it: a straight pass. Building a grid
+		// here spent over five million cell entries on a large imported map,
+		// every time the cursor moved.
+		return engine::spatial::RaycastProxies(proxies, ray, PICK_REACH);
 	}
 
 	bool Editor::DragOnSurface(size_t viewport, const PanelProjection &panel) {
@@ -1905,27 +2291,16 @@ namespace studio {
 		// a room. Roblox's drag, and the reason Select is not simply "no tool".
 		const WorldId world = ViewportWorld(viewport);
 		if (!world.IsValid() || Universe == nullptr) {
+			if (SurfaceDragging.Active && SurfaceDragging.Viewport == viewport) CancelSurfaceDrag();
 			return false;
 		}
 
 		const bool holding = SurfaceDragging.Active && SurfaceDragging.Viewport == viewport;
 		const bool ownsGesture = SurfaceGesture.Active && SurfaceGesture.Viewport == viewport;
-		if ((ownsGesture && SurfaceGesture.World != world) || (holding && SurfaceDragging.World != world)) {
-			if (holding && SurfaceDragging.Moved && SurfaceDragging.World.IsValid()) {
-				Universe->Enter(SurfaceDragging.World, [&](Store &store) {
-					for (size_t index = 0; index < SurfaceDragging.Instances.size(); ++index) {
-						if (store.Alive(SurfaceDragging.Instances[index])) {
-							if (auto *transform = store.GetMutable<engine::scene::Transform>(
-									SurfaceDragging.Instances[index]
-								))
-								transform->Frame = SurfaceDragging.Before[index];
-						}
-					}
-				});
-			}
-			SurfaceDragging = SurfaceGrab{};
-			SurfaceGesture = ViewportGesture{};
-			BoxSelection = BoxSelectionAction{};
+		if ((ownsGesture && SurfaceGesture.World != world) ||
+			(holding && (SurfaceDragging.World != world || SelectionWorld != world ||
+						 Selection != SurfaceDragging.Selection || !SurfaceDragStoreMatches()))) {
+			CancelSurfaceDrag();
 			return false;
 		}
 
@@ -1982,8 +2357,10 @@ namespace studio {
 			SurfaceDragging.Viewport = viewport;
 			SurfaceDragging.World = world;
 			SurfaceDragging.Primary = taken;
+			SurfaceDragging.Selection = Selection;
 
 			Universe->Enter(world, [&](Store &store) {
+				SurfaceDragging.StoreIdentity = store.Identity();
 				for (const Entity instance : Selection) {
 					if (!store.Alive(instance)) {
 						continue;
@@ -2225,6 +2602,53 @@ namespace studio {
 		return false;
 	}
 
+	void Editor::UpdatePluginMouse(std::span<const PanelProjection> projections) {
+		const LoadedPlugin *active = nullptr;
+		for (const LoadedPlugin &plugin : ScriptPlugins) {
+			if (plugin.Activated && plugin.Running) active = &plugin;
+		}
+		if (active == nullptr) {
+			PluginMouse.Valid = false;
+			return;
+		}
+
+		const ImVec2 pointer = ImGui::GetMousePos();
+		for (size_t index = 0; index < Overlays.size() && index < projections.size(); index++) {
+			const OverlaySlot &slot = Overlays[index];
+			const PanelProjection &panel = projections[index];
+			if (!slot.Drawn || !panel.IsValid() || !panel.ContainsPanel(glm::vec2(pointer.x, pointer.y)))
+				continue;
+
+			const float x = pointer.x - slot.X;
+			const float y = pointer.y - slot.Y;
+			if (!PluginMouse.Valid || x != PluginMouse.X || y != PluginMouse.Y) {
+				PendingPluginMouseEvents.emplace_back("Move");
+			}
+			const Ray ray = panel.PanelToRay(glm::vec2(pointer.x, pointer.y));
+			const WorldId shown = ViewportWorld(index);
+			const std::optional<engine::core::RayHit> hit =
+				shown.IsValid() && Universe != nullptr ? RaycastWorld(shown, ray, {}) : std::nullopt;
+			PluginMouse.Valid = true;
+			PluginMouse.X = x;
+			PluginMouse.Y = y;
+			PluginMouse.ViewSizeX = slot.Width;
+			PluginMouse.ViewSizeY = slot.Height;
+			PluginMouse.Origin = ray.Origin;
+			PluginMouse.Target = hit.has_value() ? Entity(hit->Id) : NULL_ENTITY;
+			PluginMouse.Hit =
+				engine::core::CFrame(hit.has_value() ? hit->Position : ray.Origin + ray.Direction * 1000.0f);
+			if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+				PendingPluginMouseEvents.emplace_back("Button1Down");
+			if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
+				PendingPluginMouseEvents.emplace_back("Button1Up");
+
+			// An exclusive mouse is the plugin's: Studio does not also select.
+			if (active->ExclusiveMouse) PendingPick = PendingPickAction{};
+			return;
+		}
+		PluginMouse.Valid = false;
+	}
+
 	void Editor::PickInViewport(size_t viewport, float x, float y, bool add, const PanelProjection &panel) {
 		// A pick can be queued before a toolbar press in the same frame. Check
 		// again at execution so putting the tool down cannot select through a
@@ -2247,13 +2671,19 @@ namespace studio {
 		// The command list carries the paint order and clips already resolved by
 		// gui; rebuilding a second hit test here would make Studio disagree with
 		// what it just drew.
-		if (!IsRunning(shown) && viewport < Overlays.size()) {
+		if (!IsRunning(shown) && !IsReplicaWorld(shown) && viewport < Overlays.size()) {
 			const OverlaySlot &slot = Overlays[viewport];
-			if (slot.Drawn && slot.List != nullptr) {
+			if (slot.Drawn && slot.List != nullptr && slot.Width > 0.0f && slot.Height > 0.0f) {
 				const ViewportCanvas canvas =
 					CanvasForViewport(slot.X, slot.Y, slot.Width, slot.Height, x, y);
+				const auto &commands = GuiLists[viewport].Commands();
+				const float canvasX = commands.CanvasSize.X > 0.0f ? commands.CanvasSize.X : canvas.Width;
+				const float canvasY = commands.CanvasSize.Y > 0.0f ? commands.CanvasSize.Y : canvas.Height;
 				const Entity gui = engine::gui::PickVisibleScreen(
-					GuiLists[viewport].Commands(), engine::core::Vector2{canvas.PointerX, canvas.PointerY}
+					commands,
+					engine::core::Vector2{
+						canvas.PointerX * canvasX / canvas.Width, canvas.PointerY * canvasY / canvas.Height
+					}
 				);
 				if (gui != NULL_ENTITY) {
 					Select(shown, gui, add);
@@ -2305,15 +2735,24 @@ namespace studio {
 		if (!shown.IsValid()) {
 			return;
 		}
-		if (GuiRouterWorlds[index] != shown) {
-			GuiRouters[index].Forget();
-			AdornmentRouters[index].Forget();
-			GuiRouterWorlds[index] = shown;
-		}
 		const ViewportGuiSource source = ViewportGuiSourceFor(IsRunning(shown), IsReplicaWorld(shown));
 		if (source == ViewportGuiSource::None) {
-			GuiRouters[index].Forget();
+			if (GuiRouterWorlds[index].IsValid()) RetireViewportGuiInput(index);
 			return;
+		}
+
+		// A router's hover and held press belong to one world, store and script
+		// runtime. When any of them changes under this viewport the old ones are
+		// cancelled before the new world sees a pointer.
+		uint64_t currentStore = 0;
+		Universe->Enter(shown, [&](Store &store) { currentStore = store.Identity(); });
+		const uint64_t currentRuntime = ViewportGuiRuntimeIdentity(shown);
+		if (GuiRouterWorlds[index] != shown || GuiRouterStoreIdentities[index] != currentStore ||
+			GuiRouterRuntimeIdentities[index] != currentRuntime) {
+			RetireViewportGuiInput(index);
+			GuiRouterWorlds[index] = shown;
+			GuiRouterStoreIdentities[index] = currentStore;
+			GuiRouterRuntimeIdentities[index] = currentRuntime;
 		}
 
 		ViewportState *viewport = ExtraAt(index);
@@ -2339,6 +2778,7 @@ namespace studio {
 		// appearing under a stationary pointer lights up one frame later.
 		request.Hovered = GuiRouters[index].Hovered();
 		request.Pressed = GuiRouters[index].Pressed();
+		request.Wire = GuiRouters[index].NodeWire();
 		if (preview.State != GuiPreviewState::None && SelectionWorld == shown && Selection.size() == 1) {
 			const Entity selectedGui = Selection.front();
 			if (preview.State == GuiPreviewState::Hovered) {
@@ -2356,43 +2796,28 @@ namespace studio {
 			canvas.PointerX * request.Display.Width / canvas.Width,
 			canvas.PointerY * request.Display.Height / canvas.Height,
 		};
+		// Hover follows the mouse into any viewport; a press needs the viewport
+		// selected, which the same click does before this runs.
 		const bool selected = FocusedIsViewport && FocusedViewport == index;
 		pointer.Down = selected && ImGui::IsMouseDown(ImGuiMouseButton_Left);
 		pointer.ScreenOnly = true;
 
-		// The same notches the client hands over, so a `ScrollingFrame` moves by
-		// the same amount in the editor as in the game. `pointer.Inside` below
-		// is what stops a wheel meant for a docked panel reaching the world.
-		pointer.Wheel = selected ? ImGui::GetIO().MouseWheel : 0.0f;
-
-		// **imgui owns the mouse whenever it is over its own chrome**, and a
-		// panel docked over the viewport is exactly that. Without this the
-		// game's UI would receive clicks meant for the explorer sitting on top
-		// of it - the keyboard twin of which `DrawShortcuts` already fixed.
-		//
-		// **And it owns the mouse while an item is held, which used to swallow
-		// every press.** `IsWindowHovered` is false whenever *any* item is
-		// active - imgui's `g.ActiveId != 0` test - and the item active through
-		// a click in the viewport is this panel's own `##surface`, the button
-		// `DrawViewport` lays over the image so the camera can be driven. So on
-		// the frame the mouse went down, `Inside` went false, `Pick` found
-		// nothing and `Router::Holding` never latched: no press shade on an
-		// `AutoButtonColor` button, and no `Activated` ever.
-		//
-		// **This panel's own drag is the one blocked item worth seeing
-		// through**, rather than `AllowWhenBlockedByActiveItem`, which would
-		// see through all of them - a slider being dragged in the properties
-		// panel is imgui's mouse and the game's UI should not light up under it
-		// on the way past.
+		// **imgui owns the mouse whenever it is over its own chrome**, so a
+		// panel docked over the viewport takes the pointer from the game's UI.
+		// `IsWindowHovered` is also false while any item is active, and the
+		// item active through a click here is this panel's own `##surface`, so
+		// this panel's drag (`driving`) is the one blocked item seen through.
 		const bool driving = viewport != nullptr ? viewport->Active : ViewportActive;
-
 		const bool previewControlsCapture =
 			index < GuiPreviewControlsCapture.size() && GuiPreviewControlsCapture[index];
-		pointer.Inside = !previewControlsCapture && selected &&
-						 (ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) || driving) &&
+		pointer.Inside = !previewControlsCapture && (ImGui::IsWindowHovered() || driving) &&
 						 ImGui::IsMouseHoveringRect(
 							 ImVec2(slot.X, slot.Y), ImVec2(slot.X + slot.Width, slot.Y + slot.Height), false
 						 );
+
+		// The same notches the client hands over, so a `ScrollingFrame` moves by
+		// the same amount in the editor as in the game.
+		pointer.Wheel = pointer.Inside ? ImGui::GetIO().MouseWheel : 0.0f;
 		std::vector<engine::gui::GuiEvent> events;
 		Universe->Enter(shown, [&](Store &store) {
 			if (index < GuiLocalizations.size()) {
@@ -2414,22 +2839,21 @@ namespace studio {
 			const ViewportState *diagnosticViewport = ExtraAt(index);
 			const ViewportDiagnostics &diagnostics =
 				diagnosticViewport != nullptr ? diagnosticViewport->Diagnostics : MainViewportDiagnostics;
-			if (diagnostics.FrustumLocked) {
-				engine::scene::Camera camera;
-				if (const auto *active = store.Resource<engine::scene::ActiveCamera>(); active != nullptr) {
-					if (const auto *found = store.Get<engine::scene::Camera>(active->Entity)) {
-						camera = *found;
-					}
-				}
-				// Match the virtual eye that supplied visibility and LOD for the image
-				// below. A frozen orientation leaves billboards facing a camera the
-				// inspection view no longer uses.
-				const engine::core::CFrame &virtualEye = diagnostics.EffectiveFrustum(slot.PresentedFrame);
-				engine::render::ResolveSpatialCanvases(store, request.Display, &camera, &virtualEye);
-			} else {
-				engine::render::ResolveSpatialCanvases(store, request.Display);
-			}
+			engine::scene::Camera viewportCamera;
+			if (panel.FieldOfViewRadians > 0.0f) viewportCamera.FieldOfViewRadians = panel.FieldOfViewRadians;
+			viewportCamera.NearPlane = panel.Near;
+			viewportCamera.FarPlane = panel.Far;
+			// Frozen visibility keeps its position but follows the inspection
+			// orientation.
+			const engine::core::CFrame &behaviourEye = diagnostics.EffectiveFrustum(panel.CameraFrame);
+			engine::render::ResolveSpatialCanvases(store, request.Display, &viewportCamera, &behaviourEye);
+			const uint64_t previousSignature = GuiLists[index].Signature();
 			GuiLists[index].Rebuild(store, request);
+			// A list the person is touching that changed (a hover or press
+			// shade, a typed character) is drawn next, ahead of the panels'
+			// turn order, so feedback lands on the following frame.
+			if ((pointer.Inside || selected) && GuiLists[index].Signature() != previousSignature)
+				GuiRedrawViewport = index;
 			if (NativeAccessibility != nullptr && selected) {
 				NativeAccessibility->SetWindowFocused(
 					(SDL_GetWindowFlags(Window) & SDL_WINDOW_INPUT_FOCUS) != 0
@@ -2445,8 +2869,10 @@ namespace studio {
 				for (const client::AccessibilityAction &action : NativeAccessibility->Drain()) {
 					if (!client::IsCurrentAccessibilityAction(
 							action, accessibilityEpoch, GuiLists[index].Commands()
-						))
+						)) {
+						client::ReportAccessibilityRejection(action, "target or origin is no longer current");
 						continue;
+					}
 					const std::span<const engine::gui::GuiEvent> semantic = GuiRouters[index].UpdateSemantic(
 						store, GuiLists[index].Commands(), action.Target, action.Action
 					);
@@ -2454,24 +2880,23 @@ namespace studio {
 				}
 			}
 			(void)ViewportImages.Render(Renderer, store, GuiLists[index].Commands(), PreviewSlot() + 1);
-			if (engine::gui::PickScreen(store, GuiLists[index].Commands(), pointer.Position) == NULL_ENTITY) {
-				engine::render::SpatialPointer spatial;
-				if (engine::render::ResolveSpatialPointer(
-						store, GuiLists[index].Commands(), request.Display, pointer.Position, spatial
-					)) {
-					pointer.Position = spatial.Position;
-					pointer.Collector = spatial.Collector;
-					pointer.ScreenOnly = false;
-				}
-			}
-
-			// **Copied out of the router's span before the world is left.**
-			// `Router::Update` returns a view into a vector it reuses every
-			// frame, and the runtime this is about to be handed to is reached
-			// outside this callback.
-			const std::span<const engine::gui::GuiEvent> produced =
-				GuiRouters[index].Update(store, GuiLists[index].Commands(), pointer);
-			events.assign(produced.begin(), produced.end());
+			const float aspect = panel.RenderSize.y > 0.0f ? panel.RenderSize.x / panel.RenderSize.y : 0.0f;
+			client::GuiFrameInput frameInput;
+			frameInput.Pointer = pointer;
+			client::GuiFrameEvents routed;
+			client::RouteGuiPointerFrame(
+				store,
+				GuiLists[index].Commands(),
+				request.Display,
+				GuiRouters[index],
+				frameInput,
+				routed,
+				&viewportCamera,
+				&panel.CameraFrame,
+				aspect,
+				&behaviourEye
+			);
+			events.insert(events.end(), routed.Pointer.begin(), routed.Pointer.end());
 
 			// The image-space ray uses the same projection that draws the overlay.
 			// UI owns the pointer first, then a visible adornment may capture either
@@ -2493,82 +2918,6 @@ namespace studio {
 					events.insert(events.end(), routed.begin(), routed.end());
 				}
 			}
-
-			// **Typing, which this panel routed clicks for and never delivered.**
-			// A `TextBox` in a studio viewport took focus from a click, showed a
-			// caret, and then ignored the keyboard: `gui::Type` was called by
-			// `mono.client` and by nothing here, so the editor was the one place
-			// a text box could be focused and not typed into.
-			//
-			// **From imgui rather than from `input::Translator`**, because the
-			// studio has no translator - it is an imgui application and its
-			// keyboard arrives in `ImGuiIO`. `InputQueueCharacters` is already
-			// the decoded text, which is the same thing `Typing::Text` wants and
-			// the reason this needs no key-code table.
-			//
-			// **Only when imgui does not want the keyboard itself.** A person
-			// renaming a part in the explorer is typing into an imgui field, and
-			// `WantTextInput` is how imgui says so. A focused `TextBox` in the
-			// world is invisible to imgui, so that flag is false exactly when
-			// this should run.
-			//
-			// **Only for the selected panel, and only while the keyboard is
-			// actually in it.** The same selection gate routes pointer input, so
-			// text and pointer events stay with one viewport.
-			//
-			// `FocusedIsViewport` as well as `FocusedViewport`, and the header on
-			// the pair says why: the index keeps naming the last viewport when
-			// focus moves to the explorer or the properties panel, deliberately,
-			// so the transport readout does not blank. The bool is the one that
-			// goes false - which is exactly the difference between typing into a
-			// text box in the world and typing into a property field.
-			const ImGuiIO &io = ImGui::GetIO();
-			if (index == FocusedViewport && FocusedIsViewport && !io.WantTextInput) {
-				engine::gui::Typing typing;
-
-				// **A local the view outlives.** `Typing::Text` is a
-				// `string_view`, so the bytes have to live until `Type` has run -
-				// which is what `input::Translator` provides on the client side
-				// and what has to be provided here.
-				std::string entered;
-				for (int character : io.InputQueueCharacters) {
-					// The queue is UTF-32 and `Typing::Text` is UTF-8. Anything
-					// outside the basic plane is dropped rather than truncated,
-					// because half a code point in a `Label::Text` is a string
-					// nothing downstream can measure.
-					if (character > 0 && character < 0x80) {
-						entered.push_back(static_cast<char>(character));
-					} else if (character >= 0x80 && character < 0x800) {
-						entered.push_back(static_cast<char>(0xC0 | (character >> 6)));
-						entered.push_back(static_cast<char>(0x80 | (character & 0x3F)));
-					} else if (character >= 0x800 && character < 0x10000) {
-						entered.push_back(static_cast<char>(0xE0 | (character >> 12)));
-						entered.push_back(static_cast<char>(0x80 | ((character >> 6) & 0x3F)));
-						entered.push_back(static_cast<char>(0x80 | (character & 0x3F)));
-					}
-				}
-
-				typing.Text = entered;
-				typing.Backspace = ImGui::IsKeyPressed(ImGuiKey_Backspace, true);
-				typing.Submit = ImGui::IsKeyPressed(ImGuiKey_Enter, false);
-				typing.Extend = io.KeyShift;
-
-				// One step per press, like the client's: `Typing::Caret` is a
-				// direction and not a count.
-				if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, true)) {
-					typing.Caret = -1;
-				} else if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, true)) {
-					typing.Caret = 1;
-				}
-
-				if (const engine::gui::TypeResult typed = engine::gui::Type(store, typing); typed.Released) {
-					engine::gui::GuiEvent released;
-					released.Kind = engine::gui::EventKind::FocusReleased;
-					released.Instance = typed.Instance;
-					released.Entered = true;
-					events.push_back(released);
-				}
-			}
 		});
 
 		// The selection outline reads the resolved rectangle the same canonical
@@ -2577,6 +2926,7 @@ namespace studio {
 		if (SelectionWorld == shown && !Selection.empty()) {
 			struct SelectedRect {
 				Entity Instance;
+				uint64_t StoreIdentity;
 				engine::gui::Resolved Resolved;
 				engine::gui::Element Element;
 			};
@@ -2597,7 +2947,9 @@ namespace studio {
 					const auto *resolved = store.Get<engine::gui::Resolved>(instance);
 					const auto *element = store.Get<engine::gui::Element>(instance);
 					if (resolved != nullptr && element != nullptr) {
-						selectedRects.push_back(SelectedRect{instance, *resolved, *element});
+						selectedRects.push_back(
+							SelectedRect{instance, store.Identity(), *resolved, *element}
+						);
 					}
 				}
 			});
@@ -2611,32 +2963,43 @@ namespace studio {
 			);
 			for (const SelectedRect &selectedRect : selectedRects) {
 				const engine::gui::Resolved &resolved = selectedRect.Resolved;
+				const float scaleX = slot.Width / request.Display.Width;
+				const float scaleY = slot.Height / request.Display.Height;
 				const ImVec2 minimum(
-					slot.X + resolved.AbsolutePosition.X, slot.Y + resolved.AbsolutePosition.Y
+					slot.X + resolved.AbsolutePosition.X * scaleX,
+					slot.Y + resolved.AbsolutePosition.Y * scaleY
 				);
 				const ImVec2 maximum(
-					minimum.x + resolved.AbsoluteSize.X, minimum.y + resolved.AbsoluteSize.Y
+					minimum.x + resolved.AbsoluteSize.X * scaleX, minimum.y + resolved.AbsoluteSize.Y * scaleY
 				);
 				draw->AddRect(minimum, maximum, IM_COL32(80, 170, 255, 255), 0.0f, 0, 2.0f);
 
 				// The lower-right square is deliberately small and has a separate hit
 				// target: moving a panel is the common operation, and a whole edge
 				// that resized would make ordinary selection and dragging frustrating.
-				const ImVec2 handle(minimum.x + resolved.AbsoluteSize.X, minimum.y + resolved.AbsoluteSize.Y);
+				const ImVec2 handle = maximum;
 				draw->AddRectFilled(
 					ImVec2(handle.x - 4.0f, handle.y - 4.0f),
 					ImVec2(handle.x + 4.0f, handle.y + 4.0f),
 					IM_COL32(80, 170, 255, 255)
 				);
 
-				const bool editable = !IsRunning(shown) && CurrentTool == ToolMode::Select && pointer.Inside;
+				const bool editable = !IsRunning(shown) && !IsReplicaWorld(shown) &&
+									  CurrentTool == ToolMode::Select && pointer.Inside;
 				const bool contains = mouse.x >= minimum.x && mouse.x <= maximum.x && mouse.y >= minimum.y &&
 									  mouse.y <= maximum.y;
 				const bool onHandle =
 					std::abs(mouse.x - handle.x) <= 8.0f && std::abs(mouse.y - handle.y) <= 8.0f;
 				if (editable && GuiDragging.Instance == NULL_ENTITY &&
-					ImGui::IsMouseClicked(ImGuiMouseButton_Left) && contains) {
+					ImGui::IsMouseClicked(ImGuiMouseButton_Left) && (contains || onHandle)) {
+					// The GUI owns this press even when the pointer never moves.
+					if (SurfaceGesture.Active && SurfaceGesture.Viewport == index &&
+						SurfaceGesture.World == shown) {
+						SurfaceGesture = ViewportGesture{};
+						BoxSelection = BoxSelectionAction{};
+					}
 					GuiDragging.World = shown;
+					GuiDragging.StoreIdentity = selectedRect.StoreIdentity;
 					GuiDragging.Instance = selectedRect.Instance;
 					GuiDragging.Viewport = index;
 					GuiDragging.Position = selectedRect.Element.Position;
@@ -2651,15 +3014,16 @@ namespace studio {
 				GuiDragging.Viewport == index) {
 				if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
 					const ImVec2 delta = ImGui::GetIO().MouseDelta;
-					if (delta.x != 0.0f || delta.y != 0.0f) {
+					if (!ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+						(delta.x != 0.0f || delta.y != 0.0f)) {
 						if (GuiDragging.Resize) {
-							const float canvasX = delta.x * canvas.Width / slot.Width;
-							const float canvasY = delta.y * canvas.Height / slot.Height;
+							const float canvasX = delta.x * request.Display.Width / slot.Width;
+							const float canvasY = delta.y * request.Display.Height / slot.Height;
 							GuiDragging.Size.X.Offset = std::max(0.0f, GuiDragging.Size.X.Offset + canvasX);
 							GuiDragging.Size.Y.Offset = std::max(0.0f, GuiDragging.Size.Y.Offset + canvasY);
 						} else {
-							GuiDragging.Position.X.Offset += delta.x * canvas.Width / slot.Width;
-							GuiDragging.Position.Y.Offset += delta.y * canvas.Height / slot.Height;
+							GuiDragging.Position.X.Offset += delta.x * request.Display.Width / slot.Width;
+							GuiDragging.Position.Y.Offset += delta.y * request.Display.Height / slot.Height;
 						}
 						GuiDragging.Moved = true;
 					}
@@ -2667,6 +3031,7 @@ namespace studio {
 					if (GuiDragging.Moved) {
 						PendingGuiEdit = {
 							.World = GuiDragging.World,
+							.StoreIdentity = GuiDragging.StoreIdentity,
 							.Instance = GuiDragging.Instance,
 							.Position = GuiDragging.Position,
 							.Size = GuiDragging.Size,
@@ -2680,6 +3045,7 @@ namespace studio {
 					if (GuiDragging.Moved) {
 						PendingGuiEdit = {
 							.World = GuiDragging.World,
+							.StoreIdentity = GuiDragging.StoreIdentity,
 							.Instance = GuiDragging.Instance,
 							.Position = GuiDragging.Position,
 							.Size = GuiDragging.Size,
@@ -2707,13 +3073,159 @@ namespace studio {
 		// `WorldRun` holds - an edit-mode viewport routes and paints so that
 		// hover and press shades behave while authoring, and there is no VM to
 		// tell. That is the same split `RunMode` already draws everywhere else.
+		DeliverViewportGuiEvents(shown, events);
+	}
+
+	// Routes the selected viewport's GUI keys: arrow and pad navigation,
+	// activation, and typing into a focused `TextBox`. Script key signals do
+	// not come from here; `DrivePlayer` copies the keyboard into the world.
+	void Editor::RouteViewportGuiKeyboard() {
+		const size_t index = FocusedViewport;
+		if (!FocusedIsViewport || index >= Overlays.size() || index >= GuiLists.size() ||
+			index >= GuiRouters.size() || index >= GuiRouterWorlds.size() || Universe == nullptr ||
+			!Overlays[index].Drawn || ImGui::GetIO().WantTextInput) {
+			return;
+		}
+		const WorldId shown = ViewportWorld(index);
+		if (!shown.IsValid() || GuiRouterWorlds[index] != shown ||
+			ViewportGuiSourceFor(IsRunning(shown), IsReplicaWorld(shown)) == ViewportGuiSource::None) {
+			return;
+		}
+		// ImGui is Studio's keyboard: it owns SDL text input and spreads a fast
+		// press over frames. Its edges are turned into the same frame input the
+		// client builds from its translator, and routed by the same code.
+		const ImGuiIO &io = ImGui::GetIO();
+		const auto pressed = [](ImGuiKey key) { return ImGui::IsKeyPressed(key, false); };
+		constexpr std::pair<ImGuiKey, engine::scene::KeyCode> NAVIGATION_KEYS[] = {
+			{ImGuiKey_UpArrow, engine::scene::KeyCode::Up},
+			{ImGuiKey_DownArrow, engine::scene::KeyCode::Down},
+			{ImGuiKey_LeftArrow, engine::scene::KeyCode::Left},
+			{ImGuiKey_RightArrow, engine::scene::KeyCode::Right},
+			{ImGuiKey_Enter, engine::scene::KeyCode::Return},
+			{ImGuiKey_Space, engine::scene::KeyCode::Space},
+			{ImGuiKey_Escape, engine::scene::KeyCode::Escape},
+		};
+		std::vector<engine::scene::KeyCode> keys;
+		for (const auto &[from, to] : NAVIGATION_KEYS)
+			if (pressed(from)) keys.push_back(to);
+		constexpr std::pair<ImGuiKey, engine::scene::ControllerButton> NAVIGATION_PAD[] = {
+			{ImGuiKey_GamepadDpadUp, engine::scene::ControllerButton::DPadUp},
+			{ImGuiKey_GamepadDpadDown, engine::scene::ControllerButton::DPadDown},
+			{ImGuiKey_GamepadDpadLeft, engine::scene::ControllerButton::DPadLeft},
+			{ImGuiKey_GamepadDpadRight, engine::scene::ControllerButton::DPadRight},
+			{ImGuiKey_GamepadFaceDown, engine::scene::ControllerButton::A},
+			{ImGuiKey_GamepadFaceRight, engine::scene::ControllerButton::B},
+		};
+		engine::scene::ControllerState pad;
+		for (const auto &[from, to] : NAVIGATION_PAD)
+			if (pressed(from)) pad.Slots[0].Buttons |= 1u << static_cast<uint8_t>(to);
+
+		std::vector<engine::gui::GuiEvent> events;
+		Universe->Enter(shown, [&](Store &store) {
+			// Typing only reaches a focused box this viewport actually shows.
+			const Entity focusedTextBox = engine::gui::FocusedTextBox(store);
+			const bool textBoxVisible =
+				focusedTextBox != engine::ecs::NULL_ENTITY &&
+				std::any_of(
+					GuiLists[index].Commands().Commands.begin(),
+					GuiLists[index].Commands().Commands.end(),
+					[&](const engine::gui::DrawCommand &command) { return command.Source == focusedTextBox; }
+				);
+			std::vector<engine::input::PresentationEditEvent> edits;
+			if (textBoxVisible) {
+				GuiTextInputFrame = ImGui::GetFrameCount();
+				const auto edit = [&](engine::input::PresentationEditKind kind, std::string text = {}) {
+					edits.push_back({kind, std::move(text), io.KeyShift});
+				};
+				if (std::string entered = GuiInputText(io); !entered.empty())
+					edit(engine::input::PresentationEditKind::Text, std::move(entered));
+				if (ImGui::IsKeyPressed(ImGuiKey_Backspace, true))
+					edit(engine::input::PresentationEditKind::Backspace);
+				if (pressed(ImGuiKey_Enter)) edit(engine::input::PresentationEditKind::Submit);
+				if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, true))
+					edit(engine::input::PresentationEditKind::CaretLeft);
+				else if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, true))
+					edit(engine::input::PresentationEditKind::CaretRight);
+			}
+
+			// Cancel belongs to a box this viewport shows. A box focused through
+			// another viewport keeps its focus when Escape is pressed here.
+			if (!textBoxVisible) {
+				std::erase(keys, engine::scene::KeyCode::Escape);
+				pad.Slots[0].Buttons &= ~(1u << static_cast<uint8_t>(engine::scene::ControllerButton::B));
+			}
+			client::GuiFrameInput frameInput;
+			frameInput.KeyPresses = keys;
+			frameInput.Controllers = pad;
+			frameInput.Edits = edits;
+			client::GuiFrameEvents routed;
+			client::RouteGuiKeyboard(
+				store, GuiLists[index].Commands(), GuiRouters[index], frameInput, routed
+			);
+			events = routed.Ordered();
+		});
+		DeliverViewportGuiEvents(shown, events);
+	}
+
+	// Cancels whatever the viewport's router holds, tells the script runtime that
+	// still owns it, and forgets the router so the next world starts clean.
+	void Editor::RetireViewportGuiInput(size_t index) {
+		if (index >= GuiRouters.size()) return;
+		std::vector<engine::gui::GuiEvent> events;
+		const WorldId shown = GuiRouterWorlds[index];
+		if (Universe != nullptr && shown.IsValid() && Universe->NameOf(shown).IsValid()) {
+			Universe->Enter(shown, [&](Store &store) {
+				if (store.Identity() != GuiRouterStoreIdentities[index] ||
+					ViewportGuiRuntimeIdentity(shown) != GuiRouterRuntimeIdentities[index])
+					return;
+				engine::gui::Pointer cancelled;
+				cancelled.Inside = false;
+				cancelled.Cancelled = true;
+				const auto emitted = GuiRouters[index].Update(store, GuiLists[index].Commands(), cancelled);
+				events.insert(events.end(), emitted.begin(), emitted.end());
+			});
+		}
+		GuiRouters[index].Forget();
+		AdornmentRouters[index].Forget();
+		GuiRouterWorlds[index] = {};
+		GuiRouterStoreIdentities[index] = 0;
+		GuiRouterRuntimeIdentities[index] = 0;
+		DeliverViewportGuiEvents(shown, events);
+	}
+
+	uint64_t Editor::ViewportGuiRuntimeIdentity(WorldId world) const {
+		for (const WorldRun &run : Runs) {
+			if (run.World == world && run.Runtime != nullptr) return run.Runtime->Identity();
+			for (const auto &link : run.Links)
+				if (link != nullptr && link->ReplicaWorld() == world) return link->ReplicaRuntimeIdentity();
+		}
+		return 0;
+	}
+
+	void Editor::RetireWorldGuiInput(WorldId world) {
+		for (size_t index = 0; index < GuiRouterWorlds.size(); ++index)
+			if (GuiRouterWorlds[index] == world) RetireViewportGuiInput(index);
+	}
+
+	void Editor::RetireAllGuiInput() {
+		for (size_t index = 0; index < GuiRouterWorlds.size(); ++index)
+			if (GuiRouterWorlds[index].IsValid()) RetireViewportGuiInput(index);
+	}
+
+	void Editor::DeliverViewportGuiEvents(WorldId shown, std::span<const engine::gui::GuiEvent> events) {
 		if (!events.empty()) {
 			for (const WorldRun &run : Runs) {
-				if (run.World != shown || run.Runtime == nullptr) {
-					continue;
+				if (run.World == shown && run.Runtime != nullptr) {
+					run.Runtime->DeliverGuiEvents(events);
+					break;
 				}
-				run.Runtime->DeliverGuiEvents(events);
-				break;
+				const auto client = std::find_if(run.Links.begin(), run.Links.end(), [&](const auto &link) {
+					return link != nullptr && link->ReplicaWorld() == shown;
+				});
+				if (client != run.Links.end()) {
+					(void)(*client)->DeliverGuiEvents(events);
+					break;
+				}
 			}
 		}
 	}
@@ -2766,4 +3278,4 @@ namespace studio {
 		GuiPreviewControlsCapture[index] = capturesPointer;
 		return capturesPointer;
 	}
-}
+} // namespace studio

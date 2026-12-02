@@ -2,26 +2,29 @@
 
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/Components.hpp>
+#include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/parallel/Jobs.hpp>
+#include <engine/physics/Query.hpp>
 #include <engine/replication/Protocol.hpp>
 #include <engine/replication/SnapshotBuffer.hpp>
-#include <engine/scene/ActiveCamera.hpp>
 #include <engine/scene/Attachments.hpp>
-#include <engine/scene/CameraContinuation.hpp>
-#include <engine/scene/Characters.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/Controls.hpp>
 #include <engine/scene/DrawInstance.hpp>
-#include <engine/scene/Input.hpp>
-#include <engine/scene/Materials.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/SurfaceCameras.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/Wire.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/cameras/CameraContinuation.hpp>
+#include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Input.hpp>
+#include <engine/scene/content/Materials.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -45,6 +48,7 @@ TEST_DEPENDS("engine.scene.drawinstance")
 TEST_DEPENDS("engine.scene.attachments")
 TEST_DEPENDS("engine.scene.materials")
 TEST_DEPENDS("engine.physics.characters")
+TEST_TIER("fast")
 
 using Catch::Approx;
 using engine::core::CFrame;
@@ -320,6 +324,50 @@ TEST_CASE("prediction correction shares one bounded body and camera pose", "[cli
 	CHECK(store.Resource<client::LocalPlayerPrediction>()->CorrectionSeconds == 0);
 }
 
+TEST_CASE("replica fallback keeps edited camera settings until a handoff", "[client][camera]") {
+	Replica replica;
+	auto &store = replica.World;
+	const auto *active = store.Resource<engine::scene::ActiveCamera>();
+	REQUIRE(active != nullptr);
+	CHECK(Store::IsPredicted(active->Entity));
+	CHECK(store.ParentOf(active->Entity) == engine::scene::WorkspaceOf(store));
+	const Entity camera = client::AimReplicaViewer(store, CFrame{}, engine::scene::Camera{});
+	REQUIRE(camera != engine::ecs::NULL_ENTITY);
+	CHECK(Store::IsPredicted(camera));
+	auto edited = *store.Get<engine::scene::Camera>(camera);
+	edited.FieldOfViewRadians = 0.7f;
+	edited.ImageWidth = 640;
+	store.Set(camera, edited);
+
+	CHECK(client::AimReplicaViewer(store, CFrame(Vector3{2, 3, 4}), {}) == camera);
+	CHECK(store.Get<engine::scene::Camera>(camera)->FieldOfViewRadians == 0.7f);
+	CHECK(store.Get<engine::scene::Camera>(camera)->ImageWidth == 640);
+	CHECK(store.Get<Transform>(camera)->Frame.Position == Vector3{2, 3, 4});
+
+	engine::scene::Camera arrival = edited;
+	arrival.ImageWidth = 320;
+	CHECK(client::AimReplicaViewer(store, CFrame{}, arrival, true) == camera);
+	CHECK(store.Get<engine::scene::Camera>(camera)->ImageWidth == 320);
+}
+
+TEST_CASE("replica presentation preserves a cleared current camera", "[client][camera]") {
+	Replica replica;
+	auto &store = replica.World;
+	const auto *active = store.Resource<engine::scene::ActiveCamera>();
+	REQUIRE(active != nullptr);
+	const Entity original = active->Entity;
+	REQUIRE(store.Alive(original));
+	store.SetResource(engine::scene::ActiveCamera{engine::ecs::NULL_ENTITY});
+	for (int frame = 0; frame < 2; ++frame) {
+		CHECK(client::AimReplicaViewer(store, CFrame{}, engine::scene::Camera{}) == engine::ecs::NULL_ENTITY);
+		CHECK(store.Resource<engine::scene::ActiveCamera>()->Entity == engine::ecs::NULL_ENTITY);
+	}
+	CHECK(store.Alive(original));
+	size_t count = 0;
+	store.Each<const engine::scene::Camera>([&](Entity, const auto &) { ++count; });
+	CHECK(count == 1);
+}
+
 TEST_CASE(
 	"local prediction respects scripted and unrelated camera subjects", "[client][prediction][camera]"
 ) {
@@ -551,6 +599,10 @@ TEST_CASE("a replica keeps its third-person camera inside received walls", "[cli
 	const Entity camera = client::AimReplicaViewer(replica.World, CFrame{}, engine::scene::Camera{});
 	REQUIRE(camera != engine::ecs::NULL_ENTITY);
 	CHECK(replica.World.ClassOf(camera) == engine::ecs::Classes::Find(engine::core::Name("Camera")));
+	CHECK(Store::IsPredicted(camera));
+	CHECK(replica.World.InstanceNameOf(camera) == engine::core::Name("Camera"));
+	CHECK(replica.World.Has<engine::ecs::ClientLocal>(camera));
+	CHECK(replica.World.Has<engine::scene::TransientComponent>(camera));
 
 	auto *controller = replica.World.ResourceMutable<engine::scene::CameraController>();
 	REQUIRE(controller != nullptr);
@@ -745,6 +797,8 @@ TEST_CASE("a replica draws every field of what it was sent", "[client][replicati
 	sent.CastShadow = false;
 
 	replica.SpawnLooking(sent);
+	// Test the copy itself without surface-camera aiming replacing its slot.
+	replica.World.RemoveResource<engine::scene::ActiveCamera>();
 	replica.Draw();
 
 	REQUIRE(replica.Instances().size() == 1);
@@ -1617,4 +1671,47 @@ TEST_CASE(
 	replica.Draw();
 	REQUIRE(replica.Instances().size() == 1);
 	CHECK_FALSE(replica.Instances()[0].Shader.IsValid());
+}
+
+TEST_CASE(
+	"paused replica publication refreshes draw pose without advancing simulation tick",
+	"[client][replication]"
+) {
+	Replica replica;
+	const Entity part = replica.Spawn();
+	replica.World.Set(part, engine::scene::Collider{});
+	replica.World.Set(part, Transform{CFrame(Vector3{1, 0, 0})});
+	client::RecordReplicatedTick(replica.World, 10, 1);
+	replica.DrawFrames(16);
+	REQUIRE(replica.Instances().size() == 1);
+	CHECK(replica.Drawn() == Approx(1));
+	REQUIRE(engine::physics::Raycast(replica.World, {{1, 3, 0}, {0, -1, 0}}, 5));
+	auto *buffer = replica.World.ResourceMutable<SnapshotBuffer>();
+	const double renderTick = buffer->RenderTick();
+	replica.World.Set(part, Transform{CFrame(Vector3{7, 0, 0})});
+	client::RecordReplicatedTick(replica.World, 10, 2);
+	CHECK(buffer->RenderTick() == renderTick);
+	CHECK(buffer->Newest() == 10);
+	REQUIRE(engine::physics::Raycast(replica.World, {{7, 3, 0}, {0, -1, 0}}, 5));
+	CHECK_FALSE(engine::physics::Raycast(replica.World, {{1, 3, 0}, {0, -1, 0}}, 5));
+	replica.Draw();
+	CHECK(replica.Drawn() == Approx(7));
+	replica.World.Set(part, Transform{CFrame(Vector3{99, 0, 0})});
+	client::RecordReplicatedTick(replica.World, 10, 2);
+	replica.Draw();
+	CHECK(replica.Drawn() == Approx(7));
+}
+
+TEST_CASE(
+	"tick-zero replica draws current paused ECS pose before interpolation starts", "[client][replication]"
+) {
+	Replica replica;
+	const Entity part = replica.Spawn();
+	for (float x : {1.0f, 7.0f}) {
+		replica.World.Set(part, Transform{CFrame(Vector3{x, 0, 0})});
+		client::RecordReplicatedTick(replica.World, 0, 1);
+		replica.Draw();
+		REQUIRE(replica.Instances().size() == 1);
+		CHECK(replica.Drawn() == Approx(x));
+	}
 }

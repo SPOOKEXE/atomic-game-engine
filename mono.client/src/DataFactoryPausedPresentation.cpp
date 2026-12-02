@@ -1,7 +1,7 @@
 #include "DataFactoryPausedPresentation.hpp"
 
 #include <engine/ecs/Store.hpp>
-#include <engine/scene/ActiveCamera.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
 
 #include <client/Compositor.hpp>
 
@@ -18,7 +18,14 @@ namespace client {
 		const auto *camera = store.Get<engine::scene::Camera>(active->Entity);
 		if (placement == nullptr || camera == nullptr) return std::nullopt;
 		if (!views.Publish(
-				world, placement->Frame, *camera, draw->Instances, store.Time().Tick, 1.0f, draw->JointFrames
+				world,
+				placement->Frame,
+				*camera,
+				draw->Instances,
+				store.Time().Tick,
+				1.0f,
+				draw->JointFrames,
+				draw->RowsRevision
 			))
 			return std::nullopt;
 		return PausedDataFactoryPresentation{

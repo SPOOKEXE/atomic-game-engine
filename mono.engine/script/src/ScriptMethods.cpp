@@ -51,30 +51,50 @@
 //
 // @tier L9 · shared
 
+#include "ImageGraphReadback.hpp"
+#include "WeatherMethods.hpp"
+
 #include <engine/assets/Animation.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Instance.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/effects/ParticleSystem.hpp>
+#include <engine/gui/PlayerGui.hpp>
+#include <engine/gui/Services.hpp>
+#include <engine/imagecodec/Image.hpp>
+#include <engine/imagegraph/Content.hpp>
 #include <engine/physics/BodyMotion.hpp>
-#include <engine/scene/Accessories.hpp>
-#include <engine/scene/Animation.hpp>
 #include <engine/scene/Awake.hpp>
 #include <engine/scene/BreakGroup.hpp>
-#include <engine/scene/Characters.hpp>
-#include <engine/scene/Controls.hpp>
-#include <engine/scene/EditableImage.hpp>
-#include <engine/scene/EditableMesh.hpp>
 #include <engine/scene/Ownership.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/Tagging.hpp>
+#include <engine/scene/characters/Accessories.hpp>
+#include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/content/MaterialLayout.hpp>
+#include <engine/scene/content/RenderPasses.hpp>
+#include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/content/TileSets.hpp>
+#include <engine/scene/editable/EditableImage.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/editable/ImageGraph.hpp>
+#include <engine/scene/environment/GpuParticleField.hpp>
+#include <engine/script/InstanceShim.hpp>
+#include <engine/script/PlayerGui.hpp>
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/Subtree.hpp>
 #include <engine/script/Tasks.hpp>
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <span>
@@ -89,6 +109,87 @@ namespace engine::script {
 		using core::Name;
 		using ecs::AttributeValue;
 		using ecs::Entity;
+
+		bool ClientExecution(const ScriptCall &call) {
+			return call.Role().Client && !call.Role().Server;
+		}
+
+		Entity ScriptReadSubject(ScriptCall &call) {
+			return InstanceForScriptRead(call.World(), call.Subject(), ClientExecution(call));
+		}
+
+		void RequireOwnedMutation(ScriptCall &call, Entity instance) {
+			if (!ClientExecution(call) && !call.World().AdoptOnly() &&
+				ecs::IsClientLocalInstance(call.World(), instance))
+				call.Raise("server scripts cannot change client-local instances");
+			if ((ClientExecution(call) || call.World().AdoptOnly()) &&
+				!(ecs::Store::IsPredicted(instance) && ecs::IsClientLocalInstance(call.World(), instance))) {
+				call.Raise("client scripts may only change their own local instances");
+			}
+		}
+
+		void RequireOwnedSubtree(ScriptCall &call, Entity instance) {
+			RequireOwnedMutation(call, instance);
+			call.World().EachDescendant(instance, [&](Entity child) { RequireOwnedMutation(call, child); });
+		}
+
+		void RequireOwnedPlacements(ScriptCall &call, std::span<const Entity> instances) {
+			auto &store = call.World();
+			if (ClientExecution(call) || store.AdoptOnly()) {
+				for (const Entity instance : instances)
+					RequireOwnedSubtree(call, instance);
+				return;
+			}
+			if (!ecs::HasClientLocalInstances(store)) return;
+
+			// No callbacks or locality writes occur during validation. Consecutive roots
+			// can share exact-class and parent proofs until this call finishes checking.
+			ecs::ClassId previousClass;
+			bool classLocal = false;
+			Entity previousParent = ecs::NULL_ENTITY;
+			bool parentLocal = false;
+			// A server store holds few `ClientLocal` rows (a camera, say), so
+			// they are listed once and compared by id rather than probed per
+			// part; many fall back to the probe.
+			constexpr size_t LISTED_MARKS = 16;
+			const size_t markedCount = store.CountMatching<ecs::ClientLocal>();
+			std::array<Entity, LISTED_MARKS> marked{};
+			size_t listed = 0;
+			if (markedCount <= LISTED_MARKS)
+				store.Each<const ecs::ClientLocal>([&](Entity entity, const ecs::ClientLocal &) {
+					if (listed < LISTED_MARKS) marked[listed++] = entity;
+				});
+			const auto isMarked = [&](Entity instance) {
+				if (markedCount > LISTED_MARKS) return store.Has<ecs::ClientLocal>(instance);
+				return std::find(marked.begin(), marked.begin() + listed, instance) !=
+					   marked.begin() + listed;
+			};
+			for (const Entity instance : instances) {
+				bool local = isMarked(instance);
+				if (!local) {
+					const ecs::ClassId current = store.ClassOf(instance);
+					if (current != previousClass) {
+						previousClass = current;
+						classLocal = ecs::Classes::Describe(current).RuntimeLocal;
+					}
+					local = classLocal;
+				}
+				const auto *hierarchy = local ? nullptr : store.Get<ecs::Hierarchy>(instance);
+				if (!local) {
+					const Entity parent = hierarchy == nullptr ? ecs::NULL_ENTITY : hierarchy->Parent;
+					if (parent != previousParent) {
+						previousParent = parent;
+						// This root is nonlocal itself; probing it retains the original depth bound.
+						parentLocal = ecs::IsClientLocalInstance(store, instance);
+					}
+					local = parentLocal;
+				}
+				if (local) call.Raise("server scripts cannot change client-local instances");
+				if (hierarchy != nullptr && hierarchy->FirstChild != ecs::NULL_ENTITY) {
+					store.EachDescendant(instance, [&](Entity child) { RequireOwnedMutation(call, child); });
+				}
+			}
+		}
 
 		// --- the pivot pair --------------------------------------------------
 		//
@@ -115,6 +216,7 @@ namespace engine::script {
 
 		// `instance:PivotTo(target)`
 		void PivotTo(ScriptCall &call) {
+			RequireOwnedSubtree(call, call.Subject());
 			const core::CFrame target = call.AsCFrame(0);
 
 			// The answer is dropped on purpose: Roblox's `PivotTo` returns
@@ -145,6 +247,7 @@ namespace engine::script {
 		// the parts hides it until somebody notices the other half never left.
 		void BulkMoveTo(ScriptCall &call) {
 			const PlacementBatch batch = call.ReadPlacements(0);
+			RequireOwnedPlacements(call, batch.Instances);
 			if (!batch.LengthsMatch) {
 				call.Raise("BulkMoveTo needs as many placements as parts");
 			}
@@ -165,6 +268,8 @@ namespace engine::script {
 		// pivot is for - back onto the per-instance path this exists to get off.
 		void BulkPivotTo(ScriptCall &call) {
 			const PlacementBatch batch = call.ReadPlacements(0);
+			for (const Entity instance : batch.Instances)
+				RequireOwnedSubtree(call, instance);
 			if (!batch.LengthsMatch) {
 				call.Raise("BulkPivotTo needs as many targets as parts");
 			}
@@ -277,15 +382,25 @@ namespace engine::script {
 			// is reading `player.Character` on the next line and hoping the
 			// assignment has landed - and a caller ignoring the answer reads
 			// exactly as Roblox's does.
-			call.ReturnInstance(scene::LoadCharacter(call.World(), call.Subject()));
+			const Entity character = scene::LoadCharacter(call.World(), call.Subject());
+			if (character != ecs::NULL_ENTITY) {
+				(void)ResetPlayerGui(call.World(), call.Subject());
+				const auto *local = call.World().Resource<scene::LocalPlayer>();
+				if (local != nullptr && local->Instance == call.Subject())
+					(void)gui::RefreshPlayerGuiProjection(call.World(), call.Subject(), character);
+			}
+			call.ReturnInstance(character);
 		}
 
 		void CutTo(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
 			call.ReturnBoolean(scene::CutCamera(call.World(), call.Subject(), call.AsCFrame(0)));
 		}
 
 		// Humanoid:AddAccessory uses the same authority and matching rules as C++.
 		void AddAccessory(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
+			RequireOwnedSubtree(call, call.AsInstance(0));
 			const auto &store = call.World();
 			const Entity character = store.ParentOf(call.Subject());
 			const auto *rig = store.Get<scene::Character>(character);
@@ -311,17 +426,19 @@ namespace engine::script {
 
 		// `instance:AddTag(name)`
 		void AddTag(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
 			call.ReturnBoolean(scene::AddTag(call.World(), call.Subject(), Name(call.AsString(0))));
 		}
 
 		// `instance:RemoveTag(name)`
 		void RemoveTag(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
 			call.ReturnBoolean(scene::RemoveTag(call.World(), call.Subject(), Name(call.AsString(0))));
 		}
 
 		// `instance:HasTag(name)`
 		void HasTag(ScriptCall &call) {
-			call.ReturnBoolean(scene::HasTag(call.World(), call.Subject(), Name(call.AsString(0))));
+			call.ReturnBoolean(scene::HasTag(call.World(), ScriptReadSubject(call), Name(call.AsString(0))));
 		}
 
 		// `instance:GetTags()` - every tag this instance carries, sorted.
@@ -338,7 +455,7 @@ namespace engine::script {
 		// asked.
 		void GetTags(ScriptCall &call) {
 			const ecs::Store &store = call.World();
-			const scene::Tags *tags = store.Get<scene::Tags>(call.Subject());
+			const scene::Tags *tags = store.Get<scene::Tags>(ScriptReadSubject(call));
 			const scene::TagTable *table = store.Resource<scene::TagTable>();
 			if (tags == nullptr || table == nullptr) {
 				call.ReturnStrings({});
@@ -362,6 +479,437 @@ namespace engine::script {
 			call.ReturnStrings(spellings);
 		}
 
+		Name ImageGraphArgumentName(ScriptCall &call, size_t index) {
+			const auto text = call.AsString(index);
+			if (!scene::ImageGraphTokenValid(text))
+				call.Raise("image graph names must be bounded portable tokens");
+			return Name(text);
+		}
+		void RequireImageGraph(ScriptCall &call) {
+			if (call.World().Get<scene::ImageGraph>(call.Subject()) == nullptr)
+				call.Raise("method needs an ImageGraph");
+		}
+		void ImageGraphSetInput(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
+			RequireImageGraph(call);
+			const Name name = ImageGraphArgumentName(call, 0);
+			const uint32_t revision = call.World().Get<scene::ImageGraph>(call.Subject())->Revision;
+			bool accepted = false;
+			if (call.IsNil(1))
+				accepted = scene::ResetImageGraphInput(call.World(), call.Subject(), name);
+			else {
+				AttributeValue value;
+				call.ReadAttribute(1, value);
+				scene::ImageGraphInput input;
+				input.Name = name;
+				switch (value.Type) {
+				case ecs::PropertyType::Bool:
+					input.Kind = scene::ImageGraphInputKind::Boolean;
+					input.Boolean = value.Bool;
+					break;
+				case ecs::PropertyType::Int32:
+					input.Number = value.Int32;
+					break;
+				case ecs::PropertyType::Int64:
+					input.Number = static_cast<double>(value.Int64);
+					break;
+				case ecs::PropertyType::Float:
+					input.Number = value.Float;
+					break;
+				case ecs::PropertyType::Double:
+					input.Number = value.Double;
+					break;
+				case ecs::PropertyType::Color3: {
+					input.Kind = scene::ImageGraphInputKind::Colour;
+					const std::array channels{value.Color3.R, value.Color3.G, value.Color3.B};
+					for (size_t channel = 0; channel < channels.size(); ++channel) {
+						const double channelValue = channels[channel];
+						if (!std::isfinite(channelValue) || channelValue < 0 || channelValue > 1)
+							call.Raise("image graph colours must be finite and within 0..1");
+						input.Colour[channel] = static_cast<uint8_t>(std::lround(channelValue * 255));
+					}
+					break;
+				}
+				case ecs::PropertyType::String:
+					input.Kind = scene::ImageGraphInputKind::String;
+					input.String = std::move(value.String);
+					break;
+				default:
+					call.Raise("image graph inputs accept number, boolean, Color3 or string");
+				}
+				accepted = scene::SetImageGraphInput(call.World(), call.Subject(), input);
+			}
+			if (!accepted) call.Raise("image graph input write refused");
+			if (call.World().Get<scene::ImageGraph>(call.Subject())->Revision != revision)
+				call.Changes().Record(call.Subject(), Name("Inputs"));
+		}
+		void ImageGraphGetInput(ScriptCall &call) {
+			RequireImageGraph(call);
+			scene::ImageGraphInput input;
+			if (!scene::GetImageGraphInput(
+					call.World(), call.Subject(), ImageGraphArgumentName(call, 0), input
+				)) {
+				call.ReturnNil();
+				return;
+			}
+			AttributeValue value;
+			switch (input.Kind) {
+			case scene::ImageGraphInputKind::Number:
+				value.Type = ecs::PropertyType::Double;
+				value.Double = input.Number;
+				break;
+			case scene::ImageGraphInputKind::Boolean:
+				value.Type = ecs::PropertyType::Bool;
+				value.Bool = input.Boolean;
+				break;
+			case scene::ImageGraphInputKind::Colour:
+				value.Type = ecs::PropertyType::Color3;
+				value.Color3 = core::Color3::FromLinear(
+					input.Colour[0] / 255.0f, input.Colour[1] / 255.0f, input.Colour[2] / 255.0f
+				);
+				break;
+			case scene::ImageGraphInputKind::String:
+				value.Type = ecs::PropertyType::String;
+				value.String = input.String;
+				break;
+			}
+			call.ReturnAttribute(value);
+		}
+		// `graph:SetGraphDocument(json)`: admits a graph authored at runtime with the same
+		// reader and checks as cooked content, then stores it in place of `Graph`. Nil
+		// clears it. No cook or publish step; local editable images and meshes are allowed.
+		void ImageGraphSetDocument(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
+			RequireImageGraph(call);
+			const std::string document = call.IsNil(0) ? std::string() : call.AsString(0);
+			if (!document.empty()) {
+				imagegraph::Document admitted;
+				imagegraph::Diagnostic diagnostic;
+				if (!imagegraph::AdmitRuntimeDocument(document, admitted, diagnostic)) {
+					const std::string message = "image graph document refused: " +
+												(diagnostic.Node.empty() ? "" : diagnostic.Node + ": ") +
+												diagnostic.Message;
+					call.Raise(message.c_str());
+				}
+			}
+			const uint32_t revision = call.World().Get<scene::ImageGraph>(call.Subject())->Revision;
+			if (!scene::SetImageGraphDocument(call.World(), call.Subject(), document))
+				call.Raise("image graph document write refused");
+			if (call.World().Get<scene::ImageGraph>(call.Subject())->Revision != revision)
+				call.Changes().Record(call.Subject(), Name("GraphDocument"));
+		}
+		void ImageGraphGetDocument(ScriptCall &call) {
+			RequireImageGraph(call);
+			call.ReturnString(call.World().Get<scene::ImageGraph>(call.Subject())->Document);
+		}
+		void ImageGraphGetImage(ScriptCall &call) {
+			RequireImageGraph(call);
+			const auto output = call.IsNil(0) ? Name{} : ImageGraphArgumentName(call, 0);
+			const auto image = scene::ImageGraphContentName(call.World(), call.Subject(), output);
+			if (!image.IsValid())
+				call.Raise(
+					"image graph has no asset or document, an invalid output or a duplicate instance key"
+				);
+			call.ReturnString(image.Text());
+		}
+
+		// `graph:ReadImage(output?)` and `editableImage:ReadImage()`: the texels as a buffer,
+		// or nil when the graph cannot be evaluated here. A graph's bytes follow its output
+		// format (RGBA8, R16F or RGBA16F, little-endian, top row first) from the CPU
+		// evaluator, so two runs give the same bytes. Synchronous: it costs the whole bake.
+		void ReadImage(ScriptCall &call) {
+			if (call.World().Get<scene::EditableImage>(call.Subject()) != nullptr) {
+				call.ReturnBytes(scene::EditableImageToBuffer(call.World(), call.Subject()));
+				return;
+			}
+			RequireImageGraph(call);
+			const std::string output =
+				call.IsNil(0) ? std::string() : std::string(ImageGraphArgumentName(call, 0).Text());
+			imagegraph::Image image;
+			imagegraph::Diagnostic diagnostic;
+			if (!ReadImageGraph(call.World(), call.Subject(), output, image, diagnostic)) {
+				call.ReturnNil();
+				return;
+			}
+			call.ReturnBytes(image.Pixels);
+		}
+
+		// One slot value from a `{ [1001] = contentId }` table; empty clears.
+		Name ComposeTiles(ScriptCall &call, const ScriptValue &table, const std::string &method) {
+			if (table.Tag != ValueTag::Map && !(table.Tag == ValueTag::Array && table.Items.empty()))
+				call.Raise((method + " takes a table of tile numbers to content ids").c_str());
+			std::vector<scene::UdimTile> tiles;
+			for (const auto &[key, value] : table.Entries) {
+				uint32_t tile = 0;
+				const auto parsed = std::from_chars(key.data(), key.data() + key.size(), tile);
+				if (parsed.ec != std::errc{} || parsed.ptr != key.data() + key.size() ||
+					tile < scene::UDIM_FIRST_TILE || tile > scene::UDIM_LAST_TILE ||
+					value.Tag != ValueTag::String || value.Text.empty())
+					call.Raise((method + " needs tiles 1001 to 1100 mapped to content ids").c_str());
+				tiles.push_back({static_cast<uint16_t>(tile), Name(value.Text)});
+			}
+			const std::string composed = scene::ComposeTileSet(tiles);
+			if (!tiles.empty() && composed.empty())
+				call.Raise((method + " refused a content id holding '|'").c_str());
+			return Name(composed);
+		}
+
+		// `meshPart:SetTileTextures(slot, { [1001] = contentId, ... })`: writes a UDIM set
+		// into one texture slot (`TextureID`, `NormalMap`, ...) as the slot's value, so it
+		// replicates and saves like a single name. Nil or an empty table clears the slot.
+		void SetTileTextures(ScriptCall &call) {
+			static constexpr std::array<std::string_view, 10> SLOTS{
+				"TextureID",
+				"NormalMap",
+				"RoughnessMap",
+				"MetalnessMap",
+				"OcclusionMap",
+				"HeightMap",
+				"EmissiveMap",
+				"PackedPbrMap",
+				"MaterialTexture0",
+				"MaterialTexture1"
+			};
+			const std::string slot = call.AsString(0);
+			if (std::find(SLOTS.begin(), SLOTS.end(), slot) == SLOTS.end())
+				call.Raise("SetTileTextures needs a texture slot such as TextureID or NormalMap");
+			const ecs::PropertyDescriptor *property = ScriptableProperty(call.World(), call.Subject(), slot);
+			if (property == nullptr || !property->Writable || property->Type != ecs::PropertyType::Name)
+				call.Raise("SetTileTextures needs a MeshPart");
+			Name value;
+			if (!call.IsNil(1)) {
+				ScriptValue table;
+				CodecStatus why{};
+				if (!call.ReadValue(1, table, why))
+					call.Raise("SetTileTextures takes a table of tile numbers to content ids");
+				value = ComposeTiles(call, table, "SetTileTextures");
+			}
+			if (!WriteInstanceProperty(
+					call.World(), call.Subject(), *property, &value, sizeof(value), ClientExecution(call)
+				))
+				call.Raise("SetTileTextures could not write the slot");
+		}
+
+		// The part a material method is about, the layout of the shader it wears.
+		// A `Material` stands for the part it is in.
+		std::pair<ecs::Entity, scene::MaterialLayout> MaterialSubject(ScriptCall &call) {
+			ecs::Store &world = call.World();
+			ecs::Entity part = call.Subject();
+			if (world.Get<scene::MaterialRef>(part) != nullptr) part = world.ParentOf(part);
+			if (part == ecs::NULL_ENTITY || world.Get<scene::SurfaceAppearance>(part) == nullptr)
+				call.Raise("a material value needs a part, or a Material inside one");
+			Name shader;
+			world.EachChild(part, [&](ecs::Entity child) {
+				const auto *material = world.Get<scene::MaterialRef>(child);
+				if (material != nullptr && material->Shader.IsValid()) shader = material->Shader;
+			});
+			// The base's own values come first in a layer stack, at the same floats,
+			// so they resolve even before the stack is composed.
+			const Name effective = world.Get<scene::SurfaceAppearance>(part)->Shader;
+			const bool layered = effective.Text().starts_with("layers/");
+			if (!shader.IsValid() && !layered) call.Raise("the part has no Material with a Shader");
+			scene::MaterialLayout layout;
+			if (shader.IsValid()) {
+				const scene::ShaderText text = scene::ShaderTextOf(world, shader);
+				if (!text.Found)
+					call.Raise(("no ShaderScript named '" + std::string(shader.Text()) + "'").c_str());
+				layout = scene::ParseMaterialLayout(text.Code);
+			}
+			if (layered) {
+				const scene::MaterialLayout stack =
+					scene::ParseMaterialLayout(scene::ShaderTextOf(world, effective).Code);
+				for (const auto &parameter : stack.Parameters)
+					if (layout.Find(parameter.Name) == nullptr) layout.Parameters.push_back(parameter);
+				for (size_t slot = layout.Textures.size(); slot < stack.Textures.size(); ++slot)
+					layout.Textures.push_back(stack.Textures[slot]);
+			}
+			return {part, std::move(layout)};
+		}
+
+		// Writes one property of `part` the way a script's own assignment would.
+		void WriteMaterialProperty(
+			ScriptCall &call, ecs::Entity part, std::string_view name, const void *value, size_t size
+		) {
+			const ecs::PropertyDescriptor *property = ScriptableProperty(call.World(), part, name);
+			if (property == nullptr ||
+				!WriteInstanceProperty(call.World(), part, *property, value, size, ClientExecution(call)))
+				call.Raise("the part refused the material value");
+		}
+
+		// The numbers a script value carries, or zero of them.
+		size_t MaterialValueOf(const ecs::AttributeValue &value, std::array<float, 4> &out) {
+			switch (value.Type) {
+			case ecs::PropertyType::Int32:
+				out[0] = static_cast<float>(value.Int32);
+				return 1;
+			case ecs::PropertyType::Int64:
+				out[0] = static_cast<float>(value.Int64);
+				return 1;
+			case ecs::PropertyType::Float:
+				out[0] = value.Float;
+				return 1;
+			case ecs::PropertyType::Double:
+				out[0] = static_cast<float>(value.Double);
+				return 1;
+			case ecs::PropertyType::Bool:
+				out[0] = value.Bool ? 1.0f : 0.0f;
+				return 1;
+			case ecs::PropertyType::Vector2:
+				out = {value.Vector2.X, value.Vector2.Y};
+				return 2;
+			case ecs::PropertyType::Vector3:
+				out = {value.Vector3.X, value.Vector3.Y, value.Vector3.Z};
+				return 3;
+			case ecs::PropertyType::Color3:
+				out = {value.Color3.R, value.Color3.G, value.Color3.B};
+				return 3;
+			case ecs::PropertyType::Rect:
+				out = {value.Rect.Min.X, value.Rect.Min.Y, value.Rect.Max.X, value.Rect.Max.Y};
+				return 4;
+			default:
+				return 0;
+			}
+		}
+
+		// The numbers argument 1 holds for `parameter`, or none to clear it.
+		size_t ReadMaterialValue(
+			ScriptCall &call, const scene::MaterialParameter &parameter, std::array<float, 4> &values
+		) {
+			if (call.IsNil(1)) return 0;
+			ecs::AttributeValue value;
+			call.ReadAttribute(1, value);
+			const size_t count = MaterialValueOf(value, values);
+			if (count != parameter.Components)
+				call.Raise(("'" + parameter.Name + "' takes " + std::to_string(parameter.Components) +
+							" number(s)")
+							   .c_str());
+			return count;
+		}
+
+		// `SetMaterialParameter` on a RenderPass.
+		void SetPassParameter(ScriptCall &call, const std::string &name, const scene::RenderPass &pass) {
+			const scene::ShaderText text = scene::ShaderTextOf(call.World(), pass.Shader);
+			if (!text.Found) call.Raise("the pass names no ShaderScript");
+			const scene::MaterialLayout layout = scene::ParseMaterialLayout(text.Code);
+			const scene::MaterialParameter *parameter = layout.Find(name);
+			if (parameter == nullptr) call.Raise(("the shader declares no parameter '" + name + "'").c_str());
+			std::array<float, 4> values{};
+			const size_t count = ReadMaterialValue(call, *parameter, values);
+			scene::SurfaceAppearance held;
+			std::copy(
+				std::begin(pass.Parameters), std::end(pass.Parameters), std::begin(held.MaterialParameters)
+			);
+			held.MaterialParameterMask = pass.ParameterMask;
+			scene::SetMaterialParameter(held, *parameter, values.data(), count);
+			const std::string encoded = scene::FormatMaterialParameters(held);
+			WriteMaterialProperty(call, call.Subject(), "Parameters", &encoded, sizeof(encoded));
+		}
+
+		// The layout of the shader a `Material` names, for values set on it.
+		scene::MaterialLayout MaterialOwnLayout(ScriptCall &call, const scene::MaterialRef &material) {
+			if (!material.Shader.IsValid()) call.Raise("the Material has no Shader");
+			const scene::ShaderText text = scene::ShaderTextOf(call.World(), material.Shader);
+			if (!text.Found)
+				call.Raise(("no ShaderScript named '" + std::string(material.Shader.Text()) + "'").c_str());
+			return scene::ParseMaterialLayout(text.Code);
+		}
+
+		// `SetMaterialParameter` on a Material: its own value, under the part's.
+		void SetMaterialRefParameter(
+			ScriptCall &call, const std::string &name, const scene::MaterialRef &material
+		) {
+			const scene::MaterialLayout layout = MaterialOwnLayout(call, material);
+			const scene::MaterialParameter *parameter = layout.Find(name);
+			if (parameter == nullptr) call.Raise(("the shader declares no parameter '" + name + "'").c_str());
+			std::array<float, 4> values{};
+			const size_t count = ReadMaterialValue(call, *parameter, values);
+			scene::SurfaceAppearance held;
+			std::copy(
+				std::begin(material.Parameters),
+				std::end(material.Parameters),
+				std::begin(held.MaterialParameters)
+			);
+			held.MaterialParameterMask = material.ParameterMask;
+			scene::SetMaterialParameter(held, *parameter, values.data(), count);
+			const std::string encoded = scene::FormatMaterialParameters(held);
+			WriteMaterialProperty(call, call.Subject(), "Parameters", &encoded, sizeof(encoded));
+		}
+
+		// `part:SetMaterialParameter(name, value)`: one value its shader declared with
+		// `#pragma parameter`. Nil goes back to the shader's default. On a
+		// `Material` it sets the material's value, which the part's own overrides.
+		void SetMaterialParameter(ScriptCall &call) {
+			const std::string name = call.AsString(0);
+			if (const auto *pass = call.World().Get<scene::RenderPass>(call.Subject())) {
+				SetPassParameter(call, name, *pass);
+				return;
+			}
+			if (const auto *material = call.World().Get<scene::MaterialRef>(call.Subject())) {
+				SetMaterialRefParameter(call, name, *material);
+				return;
+			}
+			const auto [part, layout] = MaterialSubject(call);
+			const scene::MaterialParameter *parameter = layout.Find(name);
+			if (parameter == nullptr) call.Raise(("the shader declares no parameter '" + name + "'").c_str());
+			std::array<float, 4> values{};
+			const size_t count = ReadMaterialValue(call, *parameter, values);
+			scene::SurfaceAppearance appearance = *call.World().Get<scene::SurfaceAppearance>(part);
+			scene::SetMaterialParameter(appearance, *parameter, values.data(), count);
+			const std::string encoded = scene::FormatMaterialParameters(appearance);
+			WriteMaterialProperty(call, part, "MaterialParameters", &encoded, sizeof(encoded));
+		}
+
+		// `part:SetMaterialTexture(name, content)`: a texture its shader declared with
+		// `#pragma texture`, as one content id or a `{ [1001] = id }` UDIM set, or for
+		// a `#pragma texture name[N]` array a list of up to N ids. On a
+		// `Material` it sets the material's texture, which the part's own overrides.
+		void SetMaterialTexture(ScriptCall &call) {
+			const std::string name = call.AsString(0);
+			const auto *material = call.World().Get<scene::MaterialRef>(call.Subject());
+			// A Material holds its own textures; a part, the ones over them.
+			const auto [part, layout] = material != nullptr
+											? std::pair(call.Subject(), MaterialOwnLayout(call, *material))
+											: MaterialSubject(call);
+			const int slot = layout.FindTexture(name);
+			if (slot < 0) call.Raise(("the shader declares no texture '" + name + "'").c_str());
+			Name content;
+			if (!call.IsNil(1)) {
+				ScriptValue value;
+				CodecStatus why{};
+				if (!call.ReadValue(1, value, why))
+					call.Raise("SetMaterialTexture takes a content id or tiles");
+				const uint32_t layers =
+					static_cast<size_t>(slot) < layout.TextureLayers.size() ? layout.TextureLayers[slot] : 0;
+				if (layers > 0) {
+					// An array takes its layers in order: one id or a list of them.
+					std::vector<Name> named;
+					if (value.Tag == ValueTag::String) {
+						named.emplace_back(value.Text);
+					} else if (value.Tag == ValueTag::Array) {
+						for (const auto &item : value.Items) {
+							if (item.Tag != ValueTag::String || item.Text.empty())
+								call.Raise("SetMaterialTexture takes a list of content ids for an array");
+							named.emplace_back(item.Text);
+						}
+					} else {
+						call.Raise("SetMaterialTexture takes a list of content ids for an array");
+					}
+					if (named.size() > layers)
+						call.Raise(("'" + name + "' holds " + std::to_string(layers) + " layer(s)").c_str());
+					const std::string composed = scene::ComposeLayerSet(named);
+					if (composed.empty()) call.Raise("SetMaterialTexture refused a content id holding '|'");
+					content = Name(composed);
+				} else if (value.Tag == ValueTag::String) {
+					content = Name(value.Text);
+				} else {
+					content = ComposeTiles(call, value, "SetMaterialTexture");
+				}
+			}
+			WriteMaterialProperty(
+				call, part, slot == 0 ? "MaterialTexture0" : "MaterialTexture1", &content, sizeof(content)
+			);
+		}
+
 		// --- the attributes ----------------------------------------------------
 		//
 		// **The same marshalling as a property and deliberately so.** An
@@ -377,7 +925,7 @@ namespace engine::script {
 			const Name name(call.AsString(0));
 
 			AttributeValue value;
-			if (!ecs::GetAttribute(call.World(), call.Subject(), name, value)) {
+			if (!ecs::GetAttribute(call.World(), ScriptReadSubject(call), name, value)) {
 				// **Nil for an attribute nobody set**, which is Roblox's answer
 				// and the only one a script can act on: an error would make
 				// `if part:GetAttribute("Health") then` a crash rather than a
@@ -398,6 +946,7 @@ namespace engine::script {
 		// `ecs::SetAttribute` carries the argument for why removal is not a
 		// method of its own.
 		void SetAttribute(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
 			const Name name(call.AsString(0));
 
 			// An `Opaque` value is what `ecs::SetAttribute` reads as remove, and
@@ -434,9 +983,9 @@ namespace engine::script {
 			// be state a method body could get wrong, and this is the surface
 			// nobody should be able to get wrong twice.
 			std::vector<std::pair<Name, AttributeValue>> found;
-			for (const Name &name : ecs::AttributeNames(call.World(), call.Subject())) {
+			for (const Name &name : ecs::AttributeNames(call.World(), ScriptReadSubject(call))) {
 				AttributeValue value;
-				if (!ecs::GetAttribute(call.World(), call.Subject(), name, value)) {
+				if (!ecs::GetAttribute(call.World(), ScriptReadSubject(call), name, value)) {
 					continue;
 				}
 				found.emplace_back(name, std::move(value));
@@ -456,7 +1005,11 @@ namespace engine::script {
 			// The cost is that an attribute sharing a name with a property fires
 			// both listeners. That is a collision an author can see and avoid, and
 			// the alternative is a parallel signal path for a case nobody has hit.
-			call.ReturnSignal(SignalKind::PropertyChanged, Name(call.AsString(0)));
+			const Name name(call.AsString(0));
+			// A replicated value reaches the attribute table without a script
+			// write on this VM, so the queue polls its revision as well.
+			call.Changes().WatchAttribute(call.World(), call.Subject(), ScriptReadSubject(call), name);
+			call.ReturnSignal(SignalKind::PropertyChanged, name);
 		}
 
 		// --- the tree ---------------------------------------------------------
@@ -485,11 +1038,12 @@ namespace engine::script {
 				call.ReturnBoolean(false);
 				return;
 			}
-			call.ReturnBoolean(ecs::Classes::IsA(call.World().ClassOf(call.Subject()), wanted));
+			call.ReturnBoolean(ecs::Classes::IsA(call.World().ClassOf(ScriptReadSubject(call)), wanted));
 		}
 
 		// `instance:Destroy()`
 		void Destroy(ScriptCall &call) {
+			RequireOwnedSubtree(call, call.Subject());
 			const Entity instance = call.Subject();
 
 			// **The signal table is told before the storage is**, and it is told
@@ -518,6 +1072,7 @@ namespace engine::script {
 
 		// `instance:ClearAllChildren()`
 		void ClearAllChildren(ScriptCall &call) {
+			RequireOwnedSubtree(call, call.Subject());
 			ecs::Store &store = call.World();
 
 			// Collected first. `DestroyInstance` unlinks from the sibling list
@@ -541,7 +1096,7 @@ namespace engine::script {
 		// for it - `ReturnInstance` is what turns a null entity into each
 		// language's own nothing.
 		void Clone(ScriptCall &call) {
-			call.ReturnInstance(call.World().CloneInstance(call.Subject()));
+			call.ReturnInstance(CloneScriptInstance(call.World(), call.Subject(), ClientExecution(call)));
 		}
 
 		// `instance:GetChildren()`
@@ -549,7 +1104,9 @@ namespace engine::script {
 			const ecs::Store &store = call.World();
 
 			std::vector<Entity> children;
-			store.EachChild(call.Subject(), [&](Entity child) { children.push_back(child); });
+			EachInstanceChild(
+				store, call.Subject(), [&](Entity child) { children.push_back(child); }, ClientExecution(call)
+			);
 
 			call.ReturnInstances(children);
 		}
@@ -560,9 +1117,12 @@ namespace engine::script {
 		// and the one a script writing a recursive walk by hand would produce.
 		void GetDescendants(ScriptCall &call) {
 			std::vector<Entity> found;
-			EachDescendant(call.World(), call.Subject(), [&](Entity descendant) {
-				found.push_back(descendant);
-			});
+			EachInstanceDescendant(
+				call.World(),
+				call.Subject(),
+				[&](Entity descendant) { found.push_back(descendant); },
+				ClientExecution(call)
+			);
 
 			call.ReturnInstances(found);
 		}
@@ -573,9 +1133,13 @@ namespace engine::script {
 		// script calling `FindFirstChild("Humanoid", true)` got the non-recursive
 		// answer - nil for anything not a direct child - and nothing said so.
 		void FindFirstChild(ScriptCall &call) {
-			call.ReturnInstance(
-				call.World().FindFirstChild(call.Subject(), call.AsString(0), call.OptionalBoolean(1, false))
-			);
+			call.ReturnInstance(FindInstanceChild(
+				call.World(),
+				call.Subject(),
+				call.AsString(0),
+				call.OptionalBoolean(1, false),
+				ClientExecution(call)
+			));
 		}
 
 		// `instance:WaitForChild(name, timeout)`
@@ -613,7 +1177,9 @@ namespace engine::script {
 			// method.** A child that is already there is answered on the tick it
 			// was asked for; only a miss suspends, which is the half a lookup
 			// cannot do.
-			if (const Entity found = store.FindFirstChild(call.Subject(), name); found != ecs::NULL_ENTITY) {
+			if (const Entity found =
+					FindInstanceChild(store, call.Subject(), name, false, ClientExecution(call));
+				found != ecs::NULL_ENTITY) {
 				call.ReturnInstance(found);
 				return;
 			}
@@ -632,7 +1198,10 @@ namespace engine::script {
 			// script gives up after a different amount of simulation on a busy
 			// machine than on an idle one.
 			const uint64_t waiter = call.Waiters().Add(
-				call.Subject(), name, store.Time().Tick + TicksFor(store, call.AsNumber(1))
+				call.Subject(),
+				name,
+				call.Clock().Now(store) + call.Clock().CountFor(store, call.AsNumber(1)),
+				ClientExecution(call)
 			);
 
 			if (waiter == 0) {
@@ -644,41 +1213,81 @@ namespace engine::script {
 			call.AwaitChild(waiter);
 		}
 
+		Entity FindScriptChild(ScriptCall &call, ecs::ClassId wanted, bool derived, bool recursive) {
+			if (!wanted.IsValid()) return ecs::NULL_ENTITY;
+			Entity found;
+			const auto match = [&](Entity child) {
+				if (found != ecs::NULL_ENTITY) return;
+				if (derived ? call.World().IsA(child, wanted) : call.World().ClassOf(child) == wanted)
+					found = child;
+			};
+			EachInstanceChild(call.World(), call.Subject(), match, ClientExecution(call));
+			if (found == ecs::NULL_ENTITY && recursive)
+				EachInstanceDescendant(call.World(), call.Subject(), match, ClientExecution(call));
+			return found;
+		}
+
 		// `instance:FindFirstChildOfClass(className)`
 		void FindFirstChildOfClass(ScriptCall &call) {
-			call.ReturnInstance(call.World().FindFirstChildOfClass(call.Subject(), ClassArgument(call, 0)));
+			call.ReturnInstance(FindScriptChild(call, ClassArgument(call, 0), false, false));
 		}
 
 		// `instance:FindFirstChildWhichIsA(className, recursive)`
 		void FindFirstChildWhichIsA(ScriptCall &call) {
-			const ecs::ClassId wanted = ClassArgument(call, 0);
 			call.ReturnInstance(
-				call.World().FindFirstChildWhichIsA(call.Subject(), wanted, call.OptionalBoolean(1, false))
+				FindScriptChild(call, ClassArgument(call, 0), true, call.OptionalBoolean(1, false))
 			);
+		}
+
+		Entity FindScriptAncestor(ScriptCall &call, const std::function<bool(Entity)> &matches) {
+			for (Entity ancestor = call.World().ParentOf(ScriptReadSubject(call));
+				 ancestor != ecs::NULL_ENTITY;
+				 ancestor = call.World().ParentOf(ancestor)) {
+				if (InstanceVisibleToScript(call.World(), ancestor, ClientExecution(call)) &&
+					matches(ancestor))
+					return ancestor;
+			}
+			return ecs::NULL_ENTITY;
 		}
 
 		// `instance:FindFirstAncestor(name)`
 		void FindFirstAncestor(ScriptCall &call) {
-			call.ReturnInstance(call.World().FindFirstAncestor(call.Subject(), call.AsString(0)));
+			const std::string name = call.AsString(0);
+			const Name wanted(name);
+			call.ReturnInstance(
+				name.empty() ? ecs::NULL_ENTITY : FindScriptAncestor(call, [&](Entity ancestor) {
+					return call.World().InstanceNameOf(ancestor) == wanted;
+				})
+			);
 		}
 
 		// `instance:FindFirstAncestorOfClass(className)`
 		void FindFirstAncestorOfClass(ScriptCall &call) {
+			const auto wanted = ClassArgument(call, 0);
 			call.ReturnInstance(
-				call.World().FindFirstAncestorOfClass(call.Subject(), ClassArgument(call, 0))
+				wanted.IsValid()
+					? FindScriptAncestor(
+						  call, [&](Entity ancestor) { return call.World().ClassOf(ancestor) == wanted; }
+					  )
+					: ecs::NULL_ENTITY
 			);
 		}
 
 		// `instance:FindFirstAncestorWhichIsA(className)`
 		void FindFirstAncestorWhichIsA(ScriptCall &call) {
+			const auto wanted = ClassArgument(call, 0);
 			call.ReturnInstance(
-				call.World().FindFirstAncestorWhichIsA(call.Subject(), ClassArgument(call, 0))
+				wanted.IsValid()
+					? FindScriptAncestor(
+						  call, [&](Entity ancestor) { return call.World().IsA(ancestor, wanted); }
+					  )
+					: ecs::NULL_ENTITY
 			);
 		}
 
 		// `instance:GetFullName()`
 		void GetFullName(ScriptCall &call) {
-			call.ReturnString(call.World().GetFullName(call.Subject()));
+			call.ReturnString(call.World().GetFullName(ScriptReadSubject(call)));
 		}
 
 		// `instance:IsDescendantOf(ancestor)`
@@ -690,7 +1299,10 @@ namespace engine::script {
 		// script and the render gate cannot disagree about whether something is
 		// in the scene.
 		void IsDescendantOf(ScriptCall &call) {
-			call.ReturnBoolean(call.World().IsDescendantOf(call.Subject(), call.AsInstance(0)));
+			call.ReturnBoolean(call.World().IsDescendantOf(
+				ScriptReadSubject(call),
+				InstanceForScriptRead(call.World(), call.AsInstance(0), ClientExecution(call))
+			));
 		}
 
 		// `instance:IsAncestorOf(descendant)`
@@ -701,7 +1313,10 @@ namespace engine::script {
 		// answer with the arguments swapped, so there is nothing here for the
 		// two to disagree about.
 		void IsAncestorOf(ScriptCall &call) {
-			call.ReturnBoolean(call.World().IsDescendantOf(call.AsInstance(0), call.Subject()));
+			call.ReturnBoolean(call.World().IsDescendantOf(
+				InstanceForScriptRead(call.World(), call.AsInstance(0), ClientExecution(call)),
+				ScriptReadSubject(call)
+			));
 		}
 
 		// `instance:GetPropertyChangedSignal(name)`
@@ -729,6 +1344,8 @@ namespace engine::script {
 
 		// `instance:KeepWorldAwake(reason)`
 		void KeepWorldAwake(ScriptCall &call) {
+			if (ClientExecution(call) || call.World().AdoptOnly())
+				call.Raise("world sleep is owned by the server");
 			// **The reason is required**, which is the one thing this surface
 			// insists on. A world that will not sleep costs a machine until
 			// somebody works out what is holding it up, and the answer should be
@@ -741,6 +1358,8 @@ namespace engine::script {
 
 		// `instance:LetWorldSleep()`
 		void LetWorldSleep(ScriptCall &call) {
+			if (ClientExecution(call) || call.World().AdoptOnly())
+				call.Raise("world sleep is owned by the server");
 			scene::LetWorldSleep(call.World(), call.Subject());
 		}
 
@@ -777,6 +1396,7 @@ namespace engine::script {
 		// guard was added beside it. Asking the two questions in this order is
 		// one body that refuses in both.
 		void SetNetworkOwner(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
 			const Entity player = call.IsNil(0) ? ecs::NULL_ENTITY : call.AsInstance(0);
 
 			if (!scene::SetNetworkOwner(call.World(), call.Subject(), player)) {
@@ -828,6 +1448,7 @@ namespace engine::script {
 
 		// `editableMesh:AddVertex(position, normal?, uv?)`
 		void EditableMeshAddVertex(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
 			const core::Vector3 position = AsVector3(call, 0, "AddVertex");
 			const core::Vector3 normal = call.Arguments() > 1 && !call.IsNil(1)
 											 ? AsVector3(call, 1, "AddVertex")
@@ -852,6 +1473,7 @@ namespace engine::script {
 		// work" is ordinary control flow and not a bug to stop the script
 		// over.
 		void EditableMeshAddTriangle(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
 			if (call.World().Get<scene::EditableMesh>(call.Subject()) == nullptr) {
 				call.Raise("AddTriangle needs an EditableMesh");
 			}
@@ -875,12 +1497,14 @@ namespace engine::script {
 		// swap-and-pop this can otherwise silently walk into, and a script
 		// asking "did that work" is the ordinary way to stay clear of it.
 		void EditableMeshRemoveTriangle(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
 			const auto id = static_cast<uint32_t>(call.AsNumber(0));
 			call.ReturnBoolean(scene::RemoveTriangle(call.World(), call.Subject(), id));
 		}
 
 		// `editableMesh:SetVertexPosition(id, position)`
 		void EditableMeshSetVertexPosition(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
 			const auto id = static_cast<uint32_t>(call.AsNumber(0));
 			const core::Vector3 position = AsVector3(call, 1, "SetVertexPosition");
 			call.ReturnBoolean(scene::SetVertexPosition(call.World(), call.Subject(), id, position));
@@ -888,6 +1512,7 @@ namespace engine::script {
 
 		// `editableMesh:SetVertexNormal(id, normal)`
 		void EditableMeshSetVertexNormal(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
 			const auto id = static_cast<uint32_t>(call.AsNumber(0));
 			const core::Vector3 normal = AsVector3(call, 1, "SetVertexNormal");
 			call.ReturnBoolean(scene::SetVertexNormal(call.World(), call.Subject(), id, normal));
@@ -895,6 +1520,7 @@ namespace engine::script {
 
 		// `editableMesh:SetVertexUV(id, uv)`
 		void EditableMeshSetVertexUV(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
 			const auto id = static_cast<uint32_t>(call.AsNumber(0));
 			const core::Vector2 uv = AsVector2(call, 1, "SetVertexUV");
 			call.ReturnBoolean(scene::SetVertexUV(call.World(), call.Subject(), id, uv));
@@ -902,6 +1528,7 @@ namespace engine::script {
 
 		// `editableMesh:SetVertexColor(id, colour, alpha?)`
 		void EditableMeshSetVertexColor(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
 			const auto id = static_cast<uint32_t>(call.AsNumber(0));
 			const core::Color3 colour = AsColor3(call, 1, "SetVertexColor");
 			const float alpha =
@@ -915,6 +1542,7 @@ namespace engine::script {
 		// deterministic mesh batch and the world row is changed once, on its owner
 		// thread, after the target revision is checked.
 		void EditableMeshSetGeometry(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
 			if (call.World().Get<scene::EditableMesh>(call.Subject()) == nullptr) {
 				call.Raise("SetGeometry needs an EditableMesh");
 			}
@@ -924,8 +1552,307 @@ namespace engine::script {
 			call.AwaitEditableMesh(std::move(geometry));
 		}
 
+		// A whole-number argument inside `[0, maximum]`, or a raise naming the method.
+		uint32_t AsIndex(ScriptCall &call, size_t index, double maximum, const char *message) {
+			const double value = call.AsNumber(index);
+			if (!std::isfinite(value) || value < 0 || value > maximum || std::floor(value) != value) {
+				call.Raise(message);
+			}
+			return static_cast<uint32_t>(value);
+		}
+
+		// An array of at most `limit` numbers, or a raise.
+		std::vector<double> AsNumberList(ScriptCall &call, size_t index, size_t limit, const char *message) {
+			ScriptValue value;
+			CodecStatus why = CodecStatus::Ok;
+			if (!call.ReadValue(index, value, why) ||
+				(value.Tag != ValueTag::Array && !(value.Tag == ValueTag::Map && value.Entries.empty())) ||
+				value.Items.size() > limit) {
+				call.Raise(message);
+			}
+			std::vector<double> numbers;
+			for (const ScriptValue &item : value.Items) {
+				if (item.Tag != ValueTag::Number) call.Raise(message);
+				numbers.push_back(item.Number);
+			}
+			return numbers;
+		}
+
+		// `editableMesh:SetVertexSkin(vertex, joints, weights)`
+		void EditableMeshSetVertexSkin(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
+			if (call.World().Get<scene::EditableMesh>(call.Subject()) == nullptr) {
+				call.Raise("SetVertexSkin needs an EditableMesh");
+			}
+			const uint32_t vertex = AsIndex(call, 0, 4294967295.0, "SetVertexSkin needs a vertex id");
+			const char *message = "SetVertexSkin takes up to four joints and as many weights";
+			const std::vector<double> joints = AsNumberList(call, 1, 4, message);
+			const std::vector<double> weights = AsNumberList(call, 2, 4, message);
+			if (joints.size() != weights.size()) call.Raise(message);
+			std::array<uint16_t, 4> slots{};
+			std::array<float, 4> amounts{};
+			for (size_t slot = 0; slot < joints.size(); slot++) {
+				if (!(joints[slot] >= 0) || joints[slot] >= scene::MAX_JOINTS ||
+					std::floor(joints[slot]) != joints[slot]) {
+					call.ReturnBoolean(false);
+					return;
+				}
+				slots[slot] = static_cast<uint16_t>(joints[slot]);
+				amounts[slot] = static_cast<float>(weights[slot]);
+			}
+			call.ReturnBoolean(
+				scene::SetVertexSkin(
+					call.World(),
+					call.Subject(),
+					vertex,
+					std::span(slots.data(), joints.size()),
+					std::span(amounts.data(), weights.size())
+				)
+			);
+		}
+
+		// `editableMesh:GetVertexSkin(vertex)` -> `{ Joints, Weights }` or nil
+		void EditableMeshGetVertexSkin(ScriptCall &call) {
+			const auto *mesh = call.World().Get<scene::EditableMesh>(call.Subject());
+			if (mesh == nullptr) call.Raise("GetVertexSkin needs an EditableMesh");
+			const uint32_t vertex = AsIndex(call, 0, 4294967295.0, "GetVertexSkin needs a vertex id");
+			if (vertex >= mesh->Positions.size()) {
+				call.ReturnNil();
+				return;
+			}
+			ScriptValue joints{ValueTag::Array};
+			ScriptValue weights{ValueTag::Array};
+			for (size_t slot = 0; slot < 4; slot++) {
+				ScriptValue joint{ValueTag::Number};
+				ScriptValue weight{ValueTag::Number};
+				if (!mesh->Joints.empty()) {
+					joint.Number = mesh->Joints[vertex][slot];
+					weight.Number = mesh->Weights[vertex][slot];
+				}
+				joints.Items.push_back(joint);
+				weights.Items.push_back(weight);
+			}
+			ScriptValue record{ValueTag::Map};
+			record.Entries.emplace_back("Joints", std::move(joints));
+			record.Entries.emplace_back("Weights", std::move(weights));
+			call.ReturnValue(record);
+		}
+
+		// `editableMesh:SetVertexAttribute(vertex, channel, values)`
+		void EditableMeshSetVertexAttribute(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
+			if (call.World().Get<scene::EditableMesh>(call.Subject()) == nullptr) {
+				call.Raise("SetVertexAttribute needs an EditableMesh");
+			}
+			const uint32_t vertex = AsIndex(call, 0, 4294967295.0, "SetVertexAttribute needs a vertex id");
+			const uint32_t channel = AsIndex(
+				call, 1, scene::EDITABLE_ATTRIBUTE_CHANNELS - 1, "SetVertexAttribute channel is 0 to 3"
+			);
+			const std::vector<double> values =
+				AsNumberList(call, 2, 4, "SetVertexAttribute takes up to four numbers");
+			scene::EditableAttribute value{};
+			for (size_t component = 0; component < values.size(); component++)
+				value[component] = static_cast<float>(values[component]);
+			call.ReturnBoolean(
+				scene::SetVertexAttribute(call.World(), call.Subject(), vertex, channel, value)
+			);
+		}
+
+		// Reads a `SetGeometryFromBuffer` layout record. Returns why it was
+		// refused, or empty.
+		std::string ReadBufferLayout(const ScriptValue &value, scene::EditableBufferLayout &out) {
+			if (value.Tag != ValueTag::Map) return "the layout must be a record";
+			const auto whole = [](const ScriptValue &number, uint32_t &into) {
+				if (number.Tag != ValueTag::Number || !std::isfinite(number.Number) || number.Number < 0 ||
+					number.Number > 4294967295.0 || std::floor(number.Number) != number.Number)
+					return false;
+				into = static_cast<uint32_t>(number.Number);
+				return true;
+			};
+			uint32_t stride = 0;
+			bool counted = false;
+			for (const auto &[key, entry] : value.Entries)
+				if (key == "Stride" && !whole(entry, stride)) return "Stride must be a whole number of bytes";
+			struct Named {
+				const char *Name;
+				scene::EditableBufferField *Field;
+			};
+			const Named fields[] = {
+				{"Position", &out.Position},
+				{"Normal", &out.Normal},
+				{"UV", &out.UV},
+				{"Color", &out.Colour},
+				{"Alpha", &out.Alpha},
+				{"Joints", &out.Joints},
+				{"Weights", &out.Weights},
+				{"Attribute0", &out.Attributes[0]},
+				{"Attribute1", &out.Attributes[1]},
+				{"Attribute2", &out.Attributes[2]},
+				{"Attribute3", &out.Attributes[3]},
+			};
+			for (const auto &[key, entry] : value.Entries) {
+				if (key == "Stride") continue;
+				if (key == "VertexCount") {
+					if (!whole(entry, out.VertexCount)) return "VertexCount must be a whole number";
+					counted = true;
+					continue;
+				}
+				if (key == "IndexFormat") {
+					if (entry.Tag != ValueTag::String || (entry.Text != "u16" && entry.Text != "u32"))
+						return "IndexFormat must be \"u16\" or \"u32\"";
+					out.WideIndices = entry.Text == "u32";
+					continue;
+				}
+				const auto named =
+					std::find_if(std::begin(fields), std::end(fields), [&](const Named &field) {
+						return key == field.Name;
+					});
+				if (named == std::end(fields)) return "unknown layout field " + key;
+				scene::EditableBufferField &field = *named->Field;
+				field.Present = true;
+				field.Stride = stride;
+				if (entry.Tag == ValueTag::Number) {
+					if (!whole(entry, field.Offset)) return key + " must be a byte offset";
+					continue;
+				}
+				if (entry.Tag != ValueTag::Map) return key + " must be an offset or { Offset, Stride }";
+				bool offset = false;
+				for (const auto &[part, number] : entry.Entries) {
+					if (part == "Offset" && whole(number, field.Offset)) {
+						offset = true;
+					} else if (part != "Stride" || !whole(number, field.Stride)) {
+						return key + " takes only a whole Offset and Stride";
+					}
+				}
+				if (!offset) return key + " needs an Offset";
+			}
+			if (!counted) return "the layout needs a VertexCount";
+			return {};
+		}
+
+		// The largest vertex buffer `SetGeometryFromBuffer` copies: the vertex
+		// ceiling at the widest vertex every field together can describe.
+		constexpr size_t MAXIMUM_VERTEX_BUFFER_BYTES = size_t(scene::MAXIMUM_EDITABLE_MESH_VERTICES) * 128;
+		constexpr size_t MAXIMUM_INDEX_BUFFER_BYTES = size_t(scene::MAXIMUM_EDITABLE_MESH_INDICES) * 4;
+
+		// `editableMesh:SetGeometryFromBuffer(layout, vertices, indices)`
+		//
+		// `SetGeometry` without a VM value per vertex: the bytes are copied once
+		// and decoded in C++, then committed through the same transaction.
+		void EditableMeshSetGeometryFromBuffer(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
+			if (call.World().Get<scene::EditableMesh>(call.Subject()) == nullptr) {
+				call.Raise("SetGeometryFromBuffer needs an EditableMesh");
+			}
+			ScriptValue layoutValue;
+			CodecStatus why = CodecStatus::Ok;
+			if (!call.ReadValue(0, layoutValue, why))
+				call.Raise("SetGeometryFromBuffer needs a layout record");
+			scene::EditableBufferLayout layout;
+			if (const std::string refused = ReadBufferLayout(layoutValue, layout); !refused.empty()) {
+				call.Raise(("SetGeometryFromBuffer: " + refused).c_str());
+			}
+			const std::vector<std::byte> vertices = call.AsBytes(1, MAXIMUM_VERTEX_BUFFER_BYTES);
+			const std::vector<std::byte> indices = call.AsBytes(2, MAXIMUM_INDEX_BUFFER_BYTES);
+			scene::EditableMeshGeometry geometry;
+			if (const std::string refused =
+					scene::DecodeEditableMeshBuffers(layout, vertices, indices, geometry);
+				!refused.empty()) {
+				call.Raise(("SetGeometryFromBuffer: " + refused).c_str());
+			}
+			call.AwaitEditableMesh(std::move(geometry));
+		}
+
+		// The optional `first, count` pair at `index` of a stream call.
+		std::pair<uint32_t, std::optional<uint32_t>>
+		AsVertexRange(ScriptCall &call, size_t index, const char *message) {
+			uint32_t first = 0;
+			std::optional<uint32_t> count;
+			if (call.Arguments() > index && !call.IsNil(index))
+				first = AsIndex(call, index, 4294967295.0, message);
+			if (call.Arguments() > index + 1 && !call.IsNil(index + 1))
+				count = AsIndex(call, index + 1, 4294967295.0, message);
+			return {first, count};
+		}
+
+		// `editableMesh:SetVertexStreamFromBuffer(field, buffer, first?, count?)`
+		//
+		// Rewrites one vertex stream from packed little-endian records without
+		// replacing the mesh. False, changing nothing, for a range or length
+		// that does not match.
+		void EditableMeshSetVertexStreamFromBuffer(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
+			if (call.World().Get<scene::EditableMesh>(call.Subject()) == nullptr) {
+				call.Raise("SetVertexStreamFromBuffer needs an EditableMesh");
+			}
+			struct Named {
+				const char *Name;
+				scene::EditableVertexStream Stream;
+			};
+			static constexpr Named streams[] = {
+				{"Position", scene::EditableVertexStream::Position},
+				{"Normal", scene::EditableVertexStream::Normal},
+				{"UV", scene::EditableVertexStream::UV},
+				{"Color", scene::EditableVertexStream::Colour},
+				{"Attribute0", scene::EditableVertexStream::Attribute0},
+				{"Attribute1", scene::EditableVertexStream::Attribute1},
+				{"Attribute2", scene::EditableVertexStream::Attribute2},
+				{"Attribute3", scene::EditableVertexStream::Attribute3},
+				{"Weld", scene::EditableVertexStream::Weld},
+			};
+			const std::string field(call.AsString(0));
+			const auto named = std::find_if(std::begin(streams), std::end(streams), [&](const Named &entry) {
+				return field == entry.Name;
+			});
+			if (named == std::end(streams)) {
+				call.Raise(
+					"SetVertexStreamFromBuffer field is Position, Normal, UV, Color, Attribute0 to "
+					"Attribute3 or Weld"
+				);
+			}
+			const std::vector<std::byte> bytes = call.AsBytes(1, MAXIMUM_VERTEX_BUFFER_BYTES);
+			const auto [first, count] =
+				AsVertexRange(call, 2, "SetVertexStreamFromBuffer first and count are vertex counts");
+			call.ReturnBoolean(
+				scene::SetEditableVertexStream(
+					call.World(), call.Subject(), named->Stream, bytes, first, count
+				)
+			);
+		}
+
+		// `editableMesh:RecalculateNormals(first?, count?)`
+		void EditableMeshRecalculateNormals(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
+			if (call.World().Get<scene::EditableMesh>(call.Subject()) == nullptr) {
+				call.Raise("RecalculateNormals needs an EditableMesh");
+			}
+			const auto [first, count] =
+				AsVertexRange(call, 0, "RecalculateNormals first and count are vertex counts");
+			call.ReturnBoolean(
+				scene::RecalculateEditableMeshNormals(call.World(), call.Subject(), first, count)
+			);
+		}
+
+		// `skinnedMeshPart:SetBones(bones)`
+		void SkinnedMeshPartSetBones(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
+			if (call.World().Get<scene::Skeleton>(call.Subject()) == nullptr) {
+				call.Raise("SetBones needs a SkinnedMeshPart");
+			}
+			std::vector<Entity> bones;
+			call.ReadInstances(0, bones);
+			for (const Entity bone : bones)
+				RequireOwnedMutation(call, bone);
+			if (const std::string refused = scene::BindSkeletonBones(call.World(), call.Subject(), bones);
+				!refused.empty()) {
+				call.Raise(("SetBones: " + refused).c_str());
+			}
+			call.ReturnNil();
+		}
+
 		// `editableMesh:Clear()` or `particleEmitter:Clear()`
 		void EditableMeshClear(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
 			if (call.World().Get<effects::ParticleEmitter>(call.Subject()) != nullptr) {
 				call.ReturnBoolean(effects::ClearParticles(call.World(), call.Subject()));
 				return;
@@ -954,6 +1881,7 @@ namespace engine::script {
 		// Procedural keyframes are fixed 36-byte little-endian records:
 		// joint u16, reserved u16, time f32, position xyz f32, quaternion xyzw f32.
 		void BakeAnimation(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
 			RequireAnimationBuffer(call, "BakeAnimation");
 			const float duration = static_cast<float>(call.AsNumber(0));
 			constexpr size_t MAXIMUM_INPUT =
@@ -1010,6 +1938,7 @@ namespace engine::script {
 		}
 
 		void SetAnimationData(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
 			RequireAnimationBuffer(call, "SetAnimationData");
 			const std::vector<std::byte> bytes = call.AsBytes(0, scene::AnimationBuffer::MAXIMUM_BYTES);
 			core::ByteReader reader(bytes);
@@ -1027,12 +1956,14 @@ namespace engine::script {
 		}
 
 		void ClearAnimationData(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
 			RequireAnimationBuffer(call, "ClearAnimationData");
 			call.ReturnBoolean(scene::SetAnimationBuffer(call.World(), call.Subject(), {}));
 		}
 
 		// `particleEmitter:Emit(count)`
 		void ParticleEmitterEmit(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
 			const double requested = call.AsNumber(0);
 			if (!std::isfinite(requested) || requested < 0.0 || requested > 4294967295.0 ||
 				std::floor(requested) != requested) {
@@ -1058,6 +1989,7 @@ namespace engine::script {
 
 		// `editableImage:Resize(width, height)`
 		void EditableImageResize(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
 			RequireEditableImage(call, "Resize");
 			const auto width = static_cast<uint32_t>(call.AsNumber(0));
 			const auto height = static_cast<uint32_t>(call.AsNumber(1));
@@ -1074,14 +2006,96 @@ namespace engine::script {
 		// raises through `AsBytes`; a bounded buffer with the wrong exact length
 		// returns false from the scene layer without changing the image.
 		void EditableImageFromBuffer(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
 			RequireEditableImage(call, "FromBuffer");
 			const std::vector<std::byte> pixels =
 				call.AsBytes(0, static_cast<size_t>(scene::MAXIMUM_EDITABLE_IMAGE_PIXELS) * 4);
 			call.ReturnBoolean(scene::EditableImageFromBuffer(call.World(), call.Subject(), pixels));
 		}
 
+		bool ImageEncodedFormat(std::string_view name, imagecodec::Format &format) {
+			if (name == "png")
+				format = imagecodec::Format::Png;
+			else if (name == "jpeg")
+				format = imagecodec::Format::Jpeg;
+			else
+				return false;
+			return true;
+		}
+		bool
+		ImportEncodedImage(ScriptCall &call, std::span<const std::byte> bytes, imagecodec::Format format) {
+			imagecodec::Image decoded;
+			std::string failure;
+			if (!imagecodec::Decode(bytes, format, decoded, failure)) return false;
+			return scene::SetEditableImagePixels(
+				call.World(),
+				call.Subject(),
+				decoded.Width,
+				decoded.Height,
+				decoded.Pixels,
+				scene::EditableImageSpace::SRGB
+			);
+		}
+		void EditableImageFromBase64(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
+			RequireEditableImage(call, "FromBase64");
+			const auto formatName = call.AsBoundedString(1, 16);
+			imagecodec::Format format = imagecodec::Format::Png;
+			if (formatName != "rgba8" && !ImageEncodedFormat(formatName, format)) {
+				call.ReturnBoolean(false);
+				return;
+			}
+			const auto *held = call.World().Get<scene::EditableImage>(call.Subject());
+			if (formatName == "rgba8" && (held->Width == 0 || held->Height == 0 ||
+										  held->Width > scene::MAXIMUM_EDITABLE_IMAGE_IMPORT_WIDTH ||
+										  held->Height > scene::MAXIMUM_EDITABLE_IMAGE_IMPORT_HEIGHT)) {
+				call.ReturnBoolean(false);
+				return;
+			}
+			const auto text = call.AsBoundedString(0, 11059200);
+			std::vector<std::byte> bytes;
+			std::string failure;
+			if (!imagecodec::DecodeBase64(text, bytes, failure)) {
+				call.ReturnBoolean(false);
+				return;
+			}
+			if (formatName == "rgba8") {
+				call.ReturnBoolean(
+					scene::SetEditableImagePixels(
+						call.World(), call.Subject(), held->Width, held->Height, bytes, held->Space
+					)
+				);
+				return;
+			}
+			call.ReturnBoolean(ImportEncodedImage(call, bytes, format));
+		}
+		void EditableImageFromEncodedBuffer(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
+			RequireEditableImage(call, "FromEncodedBuffer");
+			imagecodec::Format format = imagecodec::Format::Png;
+			if (!ImageEncodedFormat(call.AsBoundedString(1, 16), format)) {
+				call.ReturnBoolean(false);
+				return;
+			}
+			const auto bytes = call.AsBytes(0, scene::MAXIMUM_EDITABLE_IMAGE_IMPORT_BYTES);
+			call.ReturnBoolean(ImportEncodedImage(call, bytes, format));
+		}
+		void EditableImageToBase64(ScriptCall &call) {
+			RequireEditableImage(call, "ToBase64");
+			const auto *held = call.World().Get<scene::EditableImage>(call.Subject());
+			std::string encoded;
+			if (held->Width <= scene::MAXIMUM_EDITABLE_IMAGE_IMPORT_WIDTH &&
+				held->Height <= scene::MAXIMUM_EDITABLE_IMAGE_IMPORT_HEIGHT) {
+				const auto bytes = scene::EditableImageToBuffer(call.World(), call.Subject());
+				std::string failure;
+				(void)imagecodec::EncodeBase64(bytes, encoded, failure);
+			}
+			call.ReturnString(encoded);
+		}
+
 		// `editableImage:DrawRectangle(position, size, colour, transparency?)`
 		void EditableImageDrawRectangle(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
 			RequireEditableImage(call, "DrawRectangle");
 			const core::Vector2 position = AsVector2(call, 0, "DrawRectangle");
 			const core::Vector2 size = AsVector2(call, 1, "DrawRectangle");
@@ -1095,6 +2109,7 @@ namespace engine::script {
 
 		// `editableImage:DrawLine(from, to, colour, transparency?)`
 		void EditableImageDrawLine(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
 			RequireEditableImage(call, "DrawLine");
 			const core::Vector2 from = AsVector2(call, 0, "DrawLine");
 			const core::Vector2 to = AsVector2(call, 1, "DrawLine");
@@ -1106,6 +2121,7 @@ namespace engine::script {
 
 		// `editableImage:DrawCircle(centre, radius, colour, transparency?)`
 		void EditableImageDrawCircle(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
 			RequireEditableImage(call, "DrawCircle");
 			const core::Vector2 centre = AsVector2(call, 0, "DrawCircle");
 			const auto radius = static_cast<float>(call.AsNumber(1));
@@ -1156,6 +2172,7 @@ namespace engine::script {
 		}
 
 		void SetLinearVelocity(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
 			if (!physics::SetLinearVelocity(
 					call.World(), call.Subject(), AsVector3(call, 0, "SetLinearVelocity")
 				)) {
@@ -1164,6 +2181,7 @@ namespace engine::script {
 		}
 
 		void SetAngularVelocity(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
 			if (!physics::SetAngularVelocity(
 					call.World(), call.Subject(), AsVector3(call, 0, "SetAngularVelocity")
 				)) {
@@ -1172,12 +2190,14 @@ namespace engine::script {
 		}
 
 		void ApplyImpulse(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
 			if (!physics::ApplyImpulse(call.World(), call.Subject(), AsVector3(call, 0, "ApplyImpulse"))) {
 				call.Raise("ApplyImpulse needs a simulated dynamic BasePart and a physics world");
 			}
 		}
 
 		void SetAppliedForce(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
 			if (!physics::SetAppliedForce(
 					call.World(), call.Subject(), AsVector3(call, 0, "SetAppliedForce")
 				)) {
@@ -1186,6 +2206,7 @@ namespace engine::script {
 		}
 
 		void SetAppliedTorque(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
 			if (!physics::SetAppliedTorque(
 					call.World(), call.Subject(), AsVector3(call, 0, "SetAppliedTorque")
 				)) {
@@ -1193,9 +2214,42 @@ namespace engine::script {
 			}
 		}
 
+		void SetSpawnSamples(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
+			if (call.World().Get<scene::GpuParticleField>(call.Subject()) == nullptr) {
+				call.ReturnBoolean(false);
+				return;
+			}
+			const auto bytes = call.AsBytes(
+				0, scene::MAX_GPU_PARTICLE_SPAWN_SAMPLES * scene::GPU_PARTICLE_SPAWN_SAMPLE_BYTES
+			);
+			call.ReturnBoolean(scene::SetGpuParticleSpawnSamples(call.World(), call.Subject(), bytes));
+		}
+		void SetParticleLayer(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
+			if (call.World().Get<scene::GpuParticleField>(call.Subject()) == nullptr) {
+				call.ReturnBoolean(false);
+				return;
+			}
+			const double index = call.AsNumber(0);
+			if (!std::isfinite(index) || index < 0 || index > 2 || std::floor(index) != index) {
+				call.ReturnBoolean(false);
+				return;
+			}
+			scene::GpuParticleStyle style;
+			style.Colour = AsColor3(call, 1, "SetLayer");
+			style.Alpha = static_cast<float>(call.AsNumber(2));
+			style.Size = static_cast<float>(call.AsNumber(3));
+			style.Acceleration = AsVector3(call, 4, "SetLayer");
+			call.ReturnBoolean(
+				scene::SetGpuParticleStyle(call.World(), call.Subject(), static_cast<uint32_t>(index), style)
+			);
+		}
+
 		// `breakGroup:Break()` releases its authored pieces. Damage, health and
 		// debris policy remain outside this low-level structural operation.
 		void Break(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
 			const ecs::ClassId breakGroup = ecs::Classes::Find(Name("BreakGroup"));
 			if (!breakGroup.IsValid() || !call.World().IsA(call.Subject(), breakGroup)) {
 				call.Raise("Break needs a BreakGroup");
@@ -1209,7 +2263,19 @@ namespace engine::script {
 		// catalogue: a method table is a map from a name to a callable and no
 		// entry can be reached before another. Grouped by what they do, so a
 		// reader can see that the four attribute calls arrived together.
-		constexpr std::array<InstanceMethod, 72> SCRIPT_METHODS{{
+		constexpr std::array<InstanceMethod, 94> SCRIPT_METHODS{{
+			{"Sample", SampleWeather},
+			{"SetSpawnSamples", SetSpawnSamples},
+			{"SetLayer", SetParticleLayer},
+			{"SetInput", ImageGraphSetInput},
+			{"GetInput", ImageGraphGetInput},
+			{"GetImage", ImageGraphGetImage},
+			{"SetGraphDocument", ImageGraphSetDocument},
+			{"GetGraphDocument", ImageGraphGetDocument},
+			{"ReadImage", ReadImage},
+			{"SetTileTextures", SetTileTextures},
+			{"SetMaterialParameter", SetMaterialParameter},
+			{"SetMaterialTexture", SetMaterialTexture},
 			{"GetPivot", GetPivot},
 			{"PivotTo", PivotTo},
 			{"BulkMoveTo", BulkMoveTo},
@@ -1234,6 +2300,13 @@ namespace engine::script {
 			{"SetVertexUV", EditableMeshSetVertexUV},
 			{"SetVertexColor", EditableMeshSetVertexColor},
 			{"SetGeometry", EditableMeshSetGeometry},
+			{"SetGeometryFromBuffer", EditableMeshSetGeometryFromBuffer},
+			{"SetVertexSkin", EditableMeshSetVertexSkin},
+			{"GetVertexSkin", EditableMeshGetVertexSkin},
+			{"SetVertexAttribute", EditableMeshSetVertexAttribute},
+			{"SetVertexStreamFromBuffer", EditableMeshSetVertexStreamFromBuffer},
+			{"RecalculateNormals", EditableMeshRecalculateNormals},
+			{"SetBones", SkinnedMeshPartSetBones},
 			{"Clear", EditableMeshClear},
 			{"Emit", ParticleEmitterEmit},
 
@@ -1245,6 +2318,9 @@ namespace engine::script {
 			{"Resize", EditableImageResize},
 			{"ToBuffer", EditableImageToBuffer},
 			{"FromBuffer", EditableImageFromBuffer},
+			{"FromBase64", EditableImageFromBase64},
+			{"FromEncodedBuffer", EditableImageFromEncodedBuffer},
+			{"ToBase64", EditableImageToBase64},
 			{"DrawRectangle", EditableImageDrawRectangle},
 			{"DrawLine", EditableImageDrawLine},
 			{"DrawCircle", EditableImageDrawCircle},

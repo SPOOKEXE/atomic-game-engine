@@ -300,6 +300,35 @@ namespace engine::script {
 		//
 		// @since v0.16
 		TweenCompleted,
+
+		// `field.OnParticleCollision`. The subject is the
+		// `PhysicalParticleField`, and the handler is called with one table
+		// describing the hit (`ParticleEvents.hpp`). Server and client each
+		// fire their own from the same deterministic particles.
+		//
+		// @since v0.26
+		ParticleCollision,
+
+		// `TeleportService.Teleported` - a player was handed to the server
+		// holding the destination. Called with the player and the place. The
+		// player stays until its client disconnects, when `PlayerRemoving` fires.
+		//
+		// @since v0.26
+		Teleported,
+
+		// `TeleportService.TeleportInitFailed` - a teleport to another server
+		// did not happen: the destination refused or never answered. Called
+		// with the player, the place and why. The player is still here.
+		//
+		// @since v0.26
+		TeleportInitFailed,
+
+		// An event a host declared on a class, such as a plugin button's
+		// `Click`. The subject is the instance and the filter is the event's
+		// name. See `HostSurface` and `Runtime::FireHostEvent`.
+		//
+		// @since v0.26
+		HostEvent,
 	};
 
 	// Whether a tree change is a player arriving in or leaving the `Players`
@@ -416,6 +445,9 @@ namespace engine::script {
 		// @param released Filled in with the callable to release.
 		// @return `false` when the handle names nothing live.
 		bool Disconnect(ConnectionId id, CallbackRef &released);
+
+		// forget registrations when their source script stops; the VM releases the value.
+		bool DropCallback(CallbackRef callback);
 
 		// Reports whether a handle names a live connection.
 		//

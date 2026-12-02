@@ -1,5 +1,7 @@
 #pragma once
 
+#include "weather/WeatherShadows.hpp"
+
 // The device-side layouts and the frame-wide constants every part of the
 // renderer shares.
 //
@@ -10,16 +12,16 @@
 // still obey: the device layout is private and stays private, so nothing here
 // reaches a public header.
 
-#include "InstancePacking.hpp"
-#include "RenderNodeExecutor.hpp"
+#include "pipeline/RenderNodeExecutor.hpp"
+#include "presentation/InstancePacking.hpp"
 
 #include <engine/graph/RenderGraph.hpp>
 #include <engine/graph/Schedule.hpp>
-#include <engine/render/GraphRunner.hpp>
-#include <engine/render/MeshTable.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/render/pipeline/GraphRunner.hpp>
+#include <engine/render/resources/MeshTable.hpp>
 #include <engine/scene/DrawInstance.hpp>
-#include <engine/scene/Sunlight.hpp>
+#include <engine/scene/environment/Sunlight.hpp>
 
 #include <SDL3/SDL_gpu.h>
 #include <glm/mat4x4.hpp>
@@ -27,6 +29,7 @@
 #include <glm/vec4.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -103,6 +106,8 @@ namespace engine::render {
 		glm::vec4 Material{0.0f, 0.0f, 0.0f, 0.0f};
 
 		// Where the current animation cell sits: x the scale, yz the offset.
+		// w is the UDIM tile `DrawSlots` is drawing (1001 and up), zero for an
+		// ordinary draw; written per draw like the cell, see udim.glsl.
 		//
 		// **A transform rather than a cell index**, so a still image is the
 		// identity and the shader needs no branch per fragment -
@@ -176,6 +181,13 @@ namespace engine::render {
 		glm::vec4 PackedPbrChannels{0.0f, 0.0f, 0.0f, 0.0f};
 		// x: dielectric IOR, y: surface thickness in metres.
 		glm::vec4 Transmission{1.5f, 0.0f, 0.0f, 0.0f};
+		// Appended after the established material prefix for native forward sunlight.
+		WeatherShadowLightingUniforms CloudShadow;
+		// What an authored shader declared (`scene::MaterialLayout`): sixteen
+		// floats, then x the mask of those set, y and z whether texture 0 and 1
+		// are bound.
+		glm::vec4 Parameters[4]{};
+		glm::vec4 ParameterState{0.0f};
 	};
 
 	struct ShadowUniforms {
@@ -184,6 +196,7 @@ namespace engine::render {
 		glm::vec4 SeamSecond{0.0f, 0.0f, 0.0f, 0.0f};
 		glm::vec4 SeamCentre{0.0f, 0.0f, 0.0f, 0.0f};
 		glm::vec4 Material{1.0f, 0.0f, 0.0f, 0.0f};
+		// xyz the flipbook cell, w the UDIM tile as in `LightingUniforms`.
 		glm::vec4 Flipbook{1.0f, 0.0f, 0.0f, 0.0f};
 	};
 
@@ -279,6 +292,38 @@ namespace engine::render {
 		glm::vec4 CloudCentreEnabled{};
 	};
 
+	// The sky pass block: the leading PbrUniforms members through Shadow, then
+	// the resolved StarsEffect. `SkyUniformsOf` copies the shared prefix.
+	struct SkyUniforms {
+		glm::mat4 InverseViewProjection{1.0f};
+		glm::mat4 LightViewProjection{1.0f};
+		glm::vec4 Planes{};
+		glm::vec4 Target{};
+		glm::vec4 Direction{};
+		glm::vec4 Ambient{};
+		glm::vec4 OutdoorAmbient{};
+		glm::vec4 Direct{};
+		glm::vec4 Eye{};
+		glm::vec4 CameraDepth{};
+		glm::vec4 FogColour{};
+		glm::vec4 Fog{};
+		glm::vec4 Shadow{};
+
+		// x: density, y: radius in screen pixels, z: brightness, w: seed bits.
+		glm::vec4 StarShape{};
+		// rgb: base tint, w: colour variation.
+		glm::vec4 StarColour{};
+		// x: twinkle, y: horizon fade (sine of elevation), z: seconds, w: enabled.
+		glm::vec4 StarMotion{};
+	};
+	static_assert(offsetof(SkyUniforms, StarShape) == offsetof(PbrUniforms, SeamCentre));
+	static_assert(offsetof(SkyUniforms, Shadow) == offsetof(PbrUniforms, Shadow));
+
+	// The sky pass uniforms for one view: `pass` supplies the shared prefix and
+	// `stars` the star field. A disabled field leaves StarMotion.w at zero, and
+	// the shader then skips the star loop entirely.
+	SkyUniforms SkyUniformsOf(const PbrUniforms &pass, const scene::StarsEffect &stars, double seconds);
+
 	// The built-in bloom and tone-map passes share these controls. This stays
 	// separate from PbrUniforms because authored post-process shaders have a
 	// stable one-sampler, no-uniform contract.
@@ -367,7 +412,7 @@ namespace engine::render {
 	//
 	// **Two matrices and a plane per beam, and the second matrix is the
 	// surprising one.** The casters are left in the near room and the
-	// *receiver* is mapped back to it - see `NON-EUCLIDEAN.md` Part V.3 -
+	// *receiver* is mapped back to it - see `docs/retired/NON-EUCLIDEAN.md` Part V.3 -
 	// so a far-side fragment goes through `Back` before it goes through
 	// `Light`, and the plane is what says it was on the far side to begin
 	// with.
@@ -466,6 +511,14 @@ namespace engine::render {
 
 	// Measured resize threshold; keeps targets stable during viewport drags.
 	constexpr uint32_t SCENE_TARGET_BLOCK = 64;
+
+	// Frames a scene target may stay bigger than one unchanged wanted size
+	// before it is replaced by one that fits. A panel being dragged changes the
+	// size every frame and keeps its texture; a layout that has settled, such
+	// as Studio's first frames at window size before its panels open, stops
+	// paying for the pixels it no longer draws, and for every per-view target
+	// sized from it.
+	constexpr uint32_t SCENE_TARGET_SETTLE_FRAMES = 30;
 
 	// Rounds up to the next whole block, saturating rather than wrapping.
 	inline uint32_t BlockUp(uint32_t value) {

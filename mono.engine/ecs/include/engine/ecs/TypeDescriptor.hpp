@@ -24,72 +24,17 @@
 
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Name.hpp>
+#include <engine/ecs/ComponentId.hpp>
 #include <engine/ecs/Enums.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <new>
 #include <string_view>
 #include <type_traits>
 
 namespace engine::ecs {
-
-	// A dense process-local handle for one registered component type.
-	//
-	// Assigned in registration order, so two runs of the same binary that
-	// register the same types in the same order agree - which is what lets an
-	// archetype be identified by a sorted list of these rather than by names.
-	// Registration order is fixed by doing it at startup; see Components.
-	//
-	// @since v0.2
-	struct ComponentId {
-		// The value no registration produces.
-		static constexpr uint32_t INVALID = 0xFFFFFFFFu;
-
-		// The registration index, or INVALID.
-		uint32_t Index = INVALID;
-
-		// Creates an invalid id.
-		constexpr ComponentId() = default;
-
-		// Creates an id from a registration index.
-		//
-		// @param index The registration index to wrap.
-		constexpr explicit ComponentId(uint32_t index) : Index(index) {}
-
-		// Reports whether this id names a registered type.
-		//
-		// @return `true` when the id came from a registration.
-		constexpr bool IsValid() const {
-			return Index != INVALID;
-		}
-
-		// Compares registration indices for equality.
-		//
-		// @param other The id to compare.
-		// @return `true` when both name the same type.
-		constexpr bool operator==(const ComponentId &other) const {
-			return Index == other.Index;
-		}
-
-		// Compares registration indices for inequality.
-		//
-		// @param other The id to compare.
-		// @return `true` when the ids name different types.
-		constexpr bool operator!=(const ComponentId &other) const {
-			return Index != other.Index;
-		}
-
-		// Orders by registration index, which is what keeps a component set
-		// canonical: one sorted list per set of types, whatever order the
-		// caller named them in.
-		//
-		// @param other The id to compare.
-		// @return `true` when this id was registered first.
-		constexpr bool operator<(const ComponentId &other) const {
-			return Index < other.Index;
-		}
-	};
 
 	// A component's second serialisation: the compact, lossy form it crosses a
 	// replication wire in.
@@ -224,6 +169,12 @@ namespace engine::ecs {
 		// this is not a second format and cannot make a saved value lossy.
 		uint32_t MaximumSerialisedBytes = 0;
 
+		// Optional: a key that changes whenever `Write`'s bytes for this value
+		// would. Equal keys for one entity mean equal bytes, so replication can
+		// keep a row's signature without encoding it again. Null means no such
+		// promise, and every signing encodes the value.
+		uint64_t (*ContentRevision)(const void *value) = nullptr;
+
 		// The compact form this type crosses a replication wire in, if it has
 		// one. Empty means the wire carries `Write`'s bytes unchanged.
 		//
@@ -350,6 +301,14 @@ namespace engine::ecs {
 		return false;
 	}
 
+	namespace detail {
+		// Match array-construction unwinding if a destructor also throws.
+		template <class T> void DestroyPartial(T *values, size_t count) noexcept {
+			while (count > 0)
+				values[--count].~T();
+		}
+	}
+
 	// Builds the descriptor for a concrete type.
 	//
 	// Every hook is generated here, where `T` is still known. Serialisation is
@@ -384,8 +343,13 @@ namespace engine::ecs {
 
 		descriptor.DefaultConstruct = [](void *destination, size_t count) {
 			auto *values = static_cast<T *>(destination);
-			for (size_t index = 0; index < count; index++) {
-				new (values + index) T();
+			size_t constructed = 0;
+			try {
+				for (; constructed < count; ++constructed)
+					::new (static_cast<void *>(values + constructed)) T();
+			} catch (...) {
+				detail::DestroyPartial(values, constructed);
+				throw;
 			}
 		};
 
@@ -400,8 +364,13 @@ namespace engine::ecs {
 			descriptor.CopyConstruct = [](void *destination, const void *source, size_t count) {
 				auto *values = static_cast<T *>(destination);
 				const auto *from = static_cast<const T *>(source);
-				for (size_t index = 0; index < count; index++) {
-					new (values + index) T(from[index]);
+				size_t constructed = 0;
+				try {
+					for (; constructed < count; ++constructed)
+						::new (static_cast<void *>(values + constructed)) T(from[constructed]);
+				} catch (...) {
+					detail::DestroyPartial(values, constructed);
+					throw;
 				}
 			};
 		}
@@ -410,8 +379,13 @@ namespace engine::ecs {
 			descriptor.MoveConstruct = [](void *destination, void *source, size_t count) {
 				auto *values = static_cast<T *>(destination);
 				auto *from = static_cast<T *>(source);
-				for (size_t index = 0; index < count; index++) {
-					new (values + index) T(std::move(from[index]));
+				size_t constructed = 0;
+				try {
+					for (; constructed < count; ++constructed)
+						::new (static_cast<void *>(values + constructed)) T(std::move(from[constructed]));
+				} catch (...) {
+					detail::DestroyPartial(values, constructed);
+					throw;
 				}
 			};
 		}

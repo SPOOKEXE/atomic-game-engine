@@ -41,7 +41,7 @@
 // **Idempotent is not free, and the caller decides when to spend it.** This is
 // several walks of a store, so a client that ran it on every world on every
 // frame spent all of them to learn nothing on every frame but the ones where an asset
-// reference changed - `docs/ARCH_REVIEW.md` F1. `WantedContentRevision` is the
+// reference changed - `docs/retired/ARCH_REVIEW.md` F1. `WantedContentRevision` is the
 // component-specific gate shared by the client and Studio.
 //
 // @tier L13 · client
@@ -59,7 +59,7 @@ namespace client {
 	// A cheap fingerprint of every ECS column that can name content.
 	//
 	// The first call starts the ECS's component-specific change channels. Later
-	// calls are constant in entity count: a version and row count per component.
+	// calls read mutation and membership epochs per component, without counting rows.
 	// This is what lets a host avoid rediscovering identical texture names just
 	// because particles advanced or another viewport asked to draw the world.
 	uint64_t WantedContentRevision(engine::ecs::Store &store);

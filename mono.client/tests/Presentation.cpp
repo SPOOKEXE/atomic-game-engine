@@ -16,18 +16,18 @@
 #include <engine/effects/Registration.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/physics/Pipeline.hpp>
-#include <engine/physics/Storm.hpp>
 #include <engine/replication/SnapshotBuffer.hpp>
-#include <engine/scene/ActiveCamera.hpp>
 #include <engine/scene/Attachments.hpp>
-#include <engine/scene/CameraPortalView.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/GpuParticleField.hpp>
-#include <engine/scene/Materials.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/SurfaceCameras.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/content/Materials.hpp>
+#include <engine/scene/environment/GpuParticleField.hpp>
+#include <engine/scene/portals/CameraPortalView.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Postbox.hpp>
 #include <engine/world/Universe.hpp>
@@ -37,6 +37,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <array>
 #include <client/ActiveScenes.hpp>
 #include <client/Replicated.hpp>
 #include <client/Scene.hpp>
@@ -45,6 +46,7 @@
 #include <vector>
 
 TEST_SUITE_ID("client.presentation")
+TEST_TIER("fast")
 
 using engine::core::Name;
 using engine::core::Vector3;
@@ -54,6 +56,174 @@ using engine::ecs::Store;
 using engine::world::Universe;
 using engine::world::WorldId;
 using engine::world::WorldSettings;
+
+TEST_CASE(
+	"portal eye tracking preserves untracked observations and requires an image host", "[client][portal]"
+) {
+	struct TrackingCase {
+		std::string_view Label;
+		client::PortalEyeTracking Tracking;
+		bool Enabled;
+	};
+	const std::array cases{
+		TrackingCase{"untracked joined headless", {.Joined = true, .ImagesAvailable = true}, false},
+		TrackingCase{
+			"tracked joined headless", {.Joined = true, .ImagesAvailable = true, .CameraStarted = true}, true
+		},
+		TrackingCase{"windowed joined", {.Joined = true, .Windowed = true, .ImagesAvailable = true}, true},
+		TrackingCase{"observed before join", {.Observing = true, .ImagesAvailable = true}, true},
+		TrackingCase{
+			"missing image host",
+			{.Joined = true, .Observing = true, .Windowed = true, .CameraStarted = true},
+			false
+		},
+		TrackingCase{"window before join", {.Windowed = true, .ImagesAvailable = true}, false},
+		TrackingCase{"camera before join", {.ImagesAvailable = true, .CameraStarted = true}, false},
+	};
+	for (const auto &test : cases) {
+		CAPTURE(test.Label);
+		CHECK(client::PortalEyeTracked(test.Tracking) == test.Enabled);
+	}
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	Universe worlds;
+	const auto world = worlds.Create({.Name = Name("tracking")});
+	client::PortalEyeTracking tracking{.Joined = true, .ImagesAvailable = true};
+	CHECK_FALSE(client::PortalEyeTracked(worlds, world, tracking));
+	Entity camera;
+	worlds.Enter(world, [&](Store &store) {
+		camera = store.CreateInstance(scene::CameraClass(), "Eye");
+		store.SetResource(scene::ActiveCamera{camera});
+		store.Set(camera, scene::CameraPortalView{});
+	});
+	CHECK_FALSE(client::PortalEyeTracked(worlds, world, tracking));
+	worlds.Enter(world, [&](Store &store) {
+		auto history = *store.Get<scene::CameraPortalView>(camera);
+		history.Started = true;
+		store.Set(camera, history);
+	});
+	CHECK(client::PortalEyeTracked(worlds, world, tracking));
+	tracking.ImagesAvailable = false;
+	CHECK_FALSE(client::PortalEyeTracked(worlds, world, tracking));
+}
+
+TEST_CASE(
+	"portal observation policy distinguishes resolved return links from unresolved eye routes",
+	"[client][portal]"
+) {
+	using client::PortalObservationUse;
+	using engine::scene::PortalSeam;
+	const Name source("source"), destination("destination"), third("third");
+	PortalSeam returning;
+	returning.Crosses = true;
+	returning.DestinationWorld = source;
+	auto nonCrossing = returning;
+	nonCrossing.Crosses = false;
+	auto otherRoom = returning;
+	otherRoom.DestinationWorld = third;
+	struct PolicyCase {
+		std::string_view Label;
+		Name Candidate;
+		Name Observed;
+		bool Known;
+		std::vector<PortalSeam> Seams;
+		bool EyeNeeded;
+		bool ContentNeeded;
+	};
+	const std::array cases{
+		PolicyCase{"unknown empty topology", destination, source, false, {}, true, true},
+		PolicyCase{"known empty topology", destination, source, true, {}, false, false},
+		PolicyCase{"crossing return", destination, source, true, {returning}, true, true},
+		PolicyCase{"noncrossing return", destination, source, true, {nonCrossing}, false, false},
+		PolicyCase{"crossing third-world route", destination, source, true, {otherRoom}, false, true},
+		PolicyCase{"same authored world", source, source, true, {}, true, true},
+		PolicyCase{"unknown authored candidate", {}, source, true, {}, true, true},
+		PolicyCase{"unknown authored observation", destination, {}, true, {}, true, true},
+	};
+	for (const auto &test : cases) {
+		CAPTURE(test.Label);
+		CHECK(
+			client::PortalObservationNeeded(test.Candidate, test.Observed, test.Known, test.Seams) ==
+			test.EyeNeeded
+		);
+		CHECK(
+			client::PortalObservationNeeded(
+				test.Candidate, test.Observed, test.Known, test.Seams, PortalObservationUse::ContentDemand
+			) == test.ContentNeeded
+		);
+	}
+	// Topology updates are decisions about this snapshot, without a sticky demand gate.
+	std::vector<PortalSeam> changing;
+	CHECK(
+		client::PortalObservationNeeded(
+			destination, source, false, changing, PortalObservationUse::ContentDemand
+		)
+	);
+	CHECK_FALSE(
+		client::PortalObservationNeeded(
+			destination, source, true, changing, PortalObservationUse::ContentDemand
+		)
+	);
+	changing.push_back(returning);
+	CHECK(
+		client::PortalObservationNeeded(
+			destination, source, true, changing, PortalObservationUse::ContentDemand
+		)
+	);
+	changing.clear();
+	CHECK_FALSE(
+		client::PortalObservationNeeded(
+			destination, source, true, changing, PortalObservationUse::ContentDemand
+		)
+	);
+}
+
+TEST_CASE(
+	"portal observation topology reads retain unknown worlds and resolve local authored identities",
+	"[client][portal]"
+) {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	Universe worlds;
+	const auto destination = worlds.Create({.Name = Name("client.destination")});
+	const auto source = worlds.Create({.Name = Name("client.source")});
+	const auto remote = worlds.CreateRemote({.Name = Name("remote.destination")}, Name("host"));
+	REQUIRE(destination.IsValid());
+	REQUIRE(source.IsValid());
+	REQUIRE(remote.IsValid());
+	worlds.Enter(destination, [&](Store &store) {
+		world::Replica replica{};
+		replica.Active = true;
+		replica.Of = Name("destination");
+		store.SetResource(replica);
+	});
+	worlds.Enter(source, [&](Store &store) {
+		world::Replica replica{};
+		replica.Active = true;
+		replica.Of = Name("source");
+		store.SetResource(replica);
+	});
+	const auto now = std::chrono::steady_clock::now();
+	for (const auto use :
+		 {client::PortalObservationUse::ResolvedEye, client::PortalObservationUse::ContentDemand}) {
+		CHECK_FALSE(client::PortalObservationNeeded(worlds, destination, Name("source"), nullptr, now, use));
+		CHECK(client::PortalObservationNeeded(worlds, source, Name("source"), nullptr, now, use));
+		CHECK(client::PortalObservationNeeded(worlds, remote, Name("source"), nullptr, now, use));
+		CHECK(client::PortalObservationNeeded(worlds, WorldId{}, Name("source"), nullptr, now, use));
+	}
+	worlds.Enter(destination, [&](Store &store) { store.SetResource(world::Replica{}); });
+	CHECK(
+		client::PortalObservationNeeded(
+			worlds, destination, Name("source"), nullptr, now, client::PortalObservationUse::ContentDemand
+		)
+	);
+	REQUIRE(worlds.Destroy(destination) == world::WorldStatus::Ok);
+	CHECK(
+		client::PortalObservationNeeded(
+			worlds, destination, Name("source"), nullptr, now, client::PortalObservationUse::ContentDemand
+		)
+	);
+}
 
 TEST_CASE("active scenes copy valid cameras after one presentation batch", "[client][active-scenes]") {
 	using namespace engine;
@@ -234,27 +404,29 @@ TEST_CASE("active scenes submit a collected GPU particle field", "[client][activ
 	using namespace engine;
 	effects::RegisterEffectComponents();
 	scene::RegisterSceneClasses();
-	physics::RegisterStormComponents();
 	render::RegisterPresentationComponents();
 	Universe worlds({.Mode = world::ExecutionMode::WorldParallel});
-	const auto stormWorld = worlds.Create({.Name = Name("Storm")});
-	worlds.Enter(stormWorld, [](Store &store) {
+	const auto fieldWorld = worlds.Create({.Name = Name("Field")});
+	worlds.Enter(fieldWorld, [](Store &store) {
 		const auto camera = store.CreateInstance(scene::CameraClass(), "Eye");
 		store.Set(camera, scene::Transform{core::CFrame(Vector3{0, 80, 240})});
 		store.Set(camera, scene::Camera{});
 		store.SetResource(scene::ActiveCamera{camera});
 		store.SetResource(render::DrawList{});
-		physics::Storm storm;
-		storm.State.Position = {12, 0, -8};
-		storm.State.ElapsedSeconds = 42.0f;
-		physics::SetStorm(store, storm);
-		const auto field = store.CreateInstance(ecs::Classes::Find(Name("GpuParticleField")), "Funnel");
-		store.Set(field, scene::GpuParticleField{.RequestedCount = 262'144, .Seed = 73});
+		const auto field = store.CreateInstance(ecs::Classes::Find(Name("GpuParticleField")), "Particles");
+		store.Set(field, scene::Transform{core::CFrame(Vector3{12, 0, -8})});
+		scene::GpuParticleField particles{};
+		particles.RequestedCount = 262'144;
+		particles.Seed = 73;
+		particles.SpawnSamples.push_back(
+			{.Position = {1, 2, 3}, .Lifetime = 4, .Velocity = {0, 5, 0}, .Layer = 0}
+		);
+		store.Set(field, particles);
 	});
 
 	client::ActiveSceneCollector collector;
 	const std::array demands{
-		client::ActiveSceneDemand{world::Presentation{stormWorld, .016f, .25f}, Name("storm-pipeline")},
+		client::ActiveSceneDemand{world::Presentation{fieldWorld, .016f, .25f}, Name("field-pipeline")},
 	};
 	REQUIRE(collector.Collect(worlds, demands, {960, 540}) == 1);
 	const client::ActiveScene &scene = collector.Scenes().front();
@@ -262,10 +434,11 @@ TEST_CASE("active scenes submit a collected GPU particle field", "[client][activ
 	REQUIRE(scene.View.GpuParticles.has_value());
 	CHECK(scene.View.GpuParticles->Field.Seed == 73);
 	CHECK(scene.View.GpuParticles->Field.RequestedCount == 262'144);
-	CHECK(scene.View.GpuParticles->Centre == Vector3{12, 0, -8});
-	CHECK(scene.View.GpuParticles->Seconds == 42.0f);
+	CHECK(scene.View.GpuParticles->Frame.Position == Vector3{12, 0, -8});
+	REQUIRE(scene.View.GpuParticles->Field.SpawnSamples.size() == 1);
+	CHECK(scene.View.GpuParticles->Field.SpawnSamples.front().Position == Vector3{1, 2, 3});
 
-	collector.SubmitBatch(stormWorld, scene.View, 960, 540, false, {}, [](std::span<render::View> views) {
+	collector.SubmitBatch(fieldWorld, scene.View, 960, 540, false, {}, [](std::span<render::View> views) {
 		REQUIRE(views.size() == 1);
 		REQUIRE(views.front().GpuParticles.has_value());
 		CHECK(views.front().GpuParticles->Field.Seed == 73);
@@ -279,24 +452,25 @@ TEST_CASE(
 	using namespace engine;
 	client::ActiveScene activeScene;
 	activeScene.Frame = std::make_unique<render::WorldViewFrame>();
-	activeScene.Frame->GpuParticles = render::GpuParticleFieldView{
-		.Field = {.RequestedCount = 262'144, .Seed = 73},
-		.Storm = scene::EfPreset(scene::EfCategory::EF3),
-		.Centre = {12, 0, -8},
-		.Seconds = 42.0f,
-	};
+	render::GpuParticleFieldView particles{};
+	particles.Field.RequestedCount = 262'144;
+	particles.Field.Seed = 73;
+	particles.Frame = core::CFrame(Vector3{12, 0, -8});
+	activeScene.Frame->GpuParticles = particles;
 	render::View view;
 	client::BindDisplayedSceneFields(&activeScene, view);
 	REQUIRE(view.GpuParticles.has_value());
 	CHECK(view.GpuParticles->Field.Seed == 73);
-	CHECK(view.GpuParticles->Centre == Vector3{12, 0, -8});
-	CHECK(view.GpuParticles->Seconds == 42.0f);
+	CHECK(view.GpuParticles->Frame.Position == Vector3{12, 0, -8});
 
 	client::BindDisplayedSceneFields(nullptr, view);
 	CHECK_FALSE(view.GpuParticles.has_value());
 }
 
-TEST_CASE("a trailing eye draws its original world after body admission", "[client][camera-portal-world]") {
+TEST_CASE(
+	"a trailing eye routes raster and visibility together after body admission",
+	"[client][camera-portal-world]"
+) {
 	using namespace engine;
 	scene::RegisterSceneClasses();
 	replication::RegisterReplicationComponents();
@@ -304,25 +478,75 @@ TEST_CASE("a trailing eye draws its original world after body admission", "[clie
 	const auto near = worlds.Create({.Name = Name("Near")});
 	const auto far = worlds.Create({.Name = Name("Far")});
 	const auto replica = worlds.Create({.Name = Name("Far (client)")});
-	scene::CameraPortalView history;
+	const int poseKind = GENERATE(0, 1, 2);
+	CAPTURE(poseKind);
 	core::CFrame original(Vector3{1, 2, 3});
+	scene::SeamTransform through;
+	SECTION("rotated and scaled body rebase") {
+		through = {
+			core::CFrame(Vector3{10, 20, 30}) * core::CFrame::Angles(.3f, .7f, .2f),
+			Vector3{4, 5, 6},
+			GENERATE(.5f, 1.0f, 2.0f)
+		};
+	}
+	SECTION("near-pane eye carries the captured 24.99 millimetre route") {
+		core::CFrame source(Vector3{-.0741596222f, 4.00173187f, -3.19892597f});
+		source.QuaternionY = .108287171f;
+		source.QuaternionW = -.994119763f;
+		core::CFrame route(Vector3{2.79760883e-7f, 0, .0249886513f});
+		route.QuaternionY = -4.37113883e-8f;
+		route.QuaternionW = -1;
+		original = route * source;
+		through.Frame = route.Inverse();
+	}
+	scene::CameraPortalView history;
 	REQUIRE(scene::StepCameraPortalView(history, "Near", original, {}) == scene::CameraPortalStep::Settled);
-	scene::SeamTransform through{
-		core::CFrame(Vector3{10, 20, 30}) * core::CFrame::Angles(.3f, .7f, .2f), Vector3{4, 5, 6}, .5f
-	};
 	REQUIRE(scene::RebaseCameraPortalView(history, through));
+	Entity camera;
 	worlds.Enter(replica, [&](Store &store) {
 		store.SetResource(world::Replica{true, Name("Far"), Name("viewer")});
-		const auto camera = store.CreateInstance(scene::CameraClass(), "Eye");
+		camera = store.CreateInstance(scene::CameraClass(), "Eye");
 		store.Set(camera, history);
 		store.SetResource(scene::ActiveCamera{camera});
 	});
-	auto eye = through.Place(original);
-	scene::Camera lens;
-	const float nearPlane = lens.NearPlane;
-	CHECK(client::ResolveCameraPortalWorld(worlds, replica, far, eye, lens) == near);
-	CHECK((eye.Position - original.Position).Magnitude() < .0001f);
-	CHECK(lens.NearPlane == Catch::Approx(nearPlane * 2));
+	const auto raster = poseKind == 2 ? original * core::CFrame(Vector3{.03f, -.02f, .01f}) *
+											core::CFrame::Angles(.1f, -.2f, .3f)
+									  : original;
+	render::View sourceView;
+	sourceView.CameraFrame = through.Place(raster);
+	if (poseKind != 0) sourceView.VisibilityFrame = through.Place(original);
+	const float nearPlane = sourceView.Camera.NearPlane;
+	const float farPlane = sourceView.Camera.FarPlane;
+	for (size_t frame = 0; frame < 2; ++frame) {
+		CAPTURE(frame);
+		auto view = sourceView;
+		CHECK(client::ResolvePortalEyeView(worlds, replica, far, view) == near);
+		REQUIRE(view.VisibilityFrame.has_value());
+		CHECK(view.VisibilityFrame->FuzzyEq(original, .0001f));
+		CHECK(view.CameraFrame.FuzzyEq(raster, .0001f));
+		CHECK(view.Camera.NearPlane == Catch::Approx(nearPlane / through.Scale));
+		CHECK(view.Camera.FarPlane == Catch::Approx(farPlane / through.Scale));
+		if (poseKind != 2) {
+			CHECK(view.CameraFrame.Position == view.VisibilityFrame->Position);
+			CHECK(view.CameraFrame.Rotation() == view.VisibilityFrame->Rotation());
+		}
+	}
+	worlds.Enter(replica, [&](Store &store) {
+		history.World = "Unavailable";
+		store.Set(camera, history);
+	});
+	auto unavailable = sourceView;
+	CHECK_FALSE(client::ResolvePortalEyeView(worlds, replica, far, unavailable).IsValid());
+	CHECK(unavailable.CameraFrame.Position == sourceView.CameraFrame.Position);
+	CHECK(unavailable.CameraFrame.Rotation() == sourceView.CameraFrame.Rotation());
+	CHECK(unavailable.VisibilityFrame.has_value() == sourceView.VisibilityFrame.has_value());
+	if (sourceView.VisibilityFrame) {
+		REQUIRE(unavailable.VisibilityFrame.has_value());
+		CHECK(unavailable.VisibilityFrame->Position == sourceView.VisibilityFrame->Position);
+		CHECK(unavailable.VisibilityFrame->Rotation() == sourceView.VisibilityFrame->Rotation());
+	}
+	CHECK(unavailable.Camera.NearPlane == nearPlane);
+	CHECK(unavailable.Camera.FarPlane == farPlane);
 }
 
 TEST_CASE(
@@ -535,6 +759,107 @@ TEST_CASE(
 	images.RemoveWorld(near);
 	(void)viewer.Destroy(near);
 	CHECK((images.Topology(remoteFar, next) != nullptr) == (available && persistentOwner));
+}
+
+TEST_CASE("a fresh following eye starts its route at the subject", "[client][camera-portal-world]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	const float scale = GENERATE(.5f, 1.0f, 2.0f);
+	const bool reset = GENERATE(false, true);
+	const bool offsetReceivingFace = GENERATE(false, true);
+	const int armKind = GENERATE(0, 1, 2, 3, 4, 5);
+	CAPTURE(scale, reset, offsetReceivingFace, armKind);
+	Universe worlds;
+	const auto near = worlds.Create({.Name = Name("Near")});
+	const auto far = worlds.Create({.Name = Name("Far")});
+	const auto placement = core::CFrame(Vector3{11, 7, -13}) * core::CFrame::Angles(.3f, -.7f, .2f);
+	const auto install = [&](WorldId world, bool reverse) {
+		worlds.Enter(world, [&](Store &store) {
+			const auto pane = store.CreateInstance(scene::PartClass(), reverse ? "StandIn" : "Door");
+			const auto standIn = store.CreateInstance(scene::PartClass(), reverse ? "Door" : "StandIn");
+			const core::CFrame front = placement;
+			const auto back =
+				placement * core::CFrame(Vector3{0, 0, -.2f}) * core::CFrame::Angles(0, 3.14159265f, 0);
+			store.Set(pane, scene::Transform{reverse ? back : front});
+			auto receivingFrame = reverse ? front : back;
+			// The decoded return target differs from the native receiving face.
+			if (reverse && offsetReceivingFace)
+				receivingFrame.Position =
+					receivingFrame.Position + placement.VectorToWorldSpace(Vector3{0, 0, -.02498865f});
+			store.Set(standIn, scene::Transform{receivingFrame});
+			const float paneScale = reverse ? scale : 1.0f;
+			const float standInScale = reverse ? 1.0f : scale;
+			store.Set(pane, scene::Bounds{{2 * paneScale, 3 * paneScale, .1f}});
+			store.Set(standIn, scene::Bounds{{2 * standInScale, 3 * standInScale, .1f}});
+			const auto portal = store.CreateInstance(ecs::Classes::Find(Name("Portal")), "Portal");
+			REQUIRE(store.SetParent(portal, pane));
+			store.Set(
+				portal,
+				scene::Portal{.Destination = standIn, .DestinationWorld = Name(reverse ? "Near" : "Far")}
+			);
+		});
+	};
+	install(near, false);
+	install(far, true);
+	const float lateral = armKind == 2 ? 5.0f : 0.0f;
+	const core::CFrame head = placement * core::CFrame(Vector3{lateral, 0, 1});
+	const core::CFrame crossed = placement * core::CFrame(Vector3{lateral, 0, -1});
+	const core::CFrame native = placement * core::CFrame(Vector3{lateral, 0, 2});
+	const core::CFrame continued = placement * core::CFrame(Vector3{lateral, 0, 3});
+	const auto initialEye = armKind == 1 ? native : (armKind == 3 ? head : crossed);
+	Entity camera;
+	scene::PortalSeam seam;
+	worlds.Enter(near, [&](Store &store) {
+		camera = store.CreateInstance(scene::CameraClass(), "Eye");
+		store.SetResource(scene::ActiveCamera{camera});
+		if (armKind != 5) {
+			const auto root = store.Create();
+			store.Set(root, scene::Transform{head});
+			const auto humanoid = store.CreateInstance(ecs::Classes::Find(Name("Humanoid")), "Subject");
+			scene::Humanoid rig;
+			rig.RootPart = root;
+			store.Set(humanoid, rig);
+			store.Set(camera, scene::CameraSubject{humanoid, false});
+			scene::CameraController controller;
+			controller.Mode = armKind == 4 ? scene::CameraMode::Scriptable : scene::CameraMode::Classic;
+			controller.HeadHeight = 0;
+			store.SetResource(controller);
+		}
+		std::vector<scene::PortalSeam> seams;
+		REQUIRE(scene::GatherPortalSeams(store, seams) == 1);
+		seam = seams.front();
+	});
+	if (reset) {
+		auto eye = native;
+		scene::Camera lens;
+		REQUIRE(client::ResolveCameraPortalWorld(worlds, near, near, eye, lens) == near);
+		worlds.Enter(near, [&](Store &store) { store.Set(camera, scene::CameraPortalView{}); });
+	}
+	const bool foreign = armKind == 0;
+	const auto CheckEye = [&](const core::CFrame &input, bool routed) {
+		auto eye = input;
+		scene::Camera lens;
+		const scene::Camera originalLens = lens;
+		CHECK(client::ResolveCameraPortalWorld(worlds, near, near, eye, lens) == (routed ? far : near));
+		const auto expected = routed ? scene::SeamMapping(seam).Place(input) : input;
+		CHECK(eye.FuzzyEq(expected, .0001f));
+		CHECK(lens.NearPlane == Catch::Approx(originalLens.NearPlane * (routed ? scale : 1.0f)));
+		CHECK(lens.FarPlane == Catch::Approx(originalLens.FarPlane * (routed ? scale : 1.0f)));
+		worlds.Enter(near, [&](Store &store) {
+			const auto *history = store.Get<scene::CameraPortalView>(camera);
+			REQUIRE(history != nullptr);
+			CHECK(history->World == (routed ? "Far" : "Near"));
+			CHECK(history->Route.size() == (routed ? 1 : 0));
+		});
+	};
+	CheckEye(initialEye, foreign);
+	if (foreign) {
+		CheckEye(native, false);
+		CheckEye(continued, false);
+		CheckEye(crossed, true);
+		CheckEye(native, false);
+		CheckEye(continued, false);
+	}
 }
 
 TEST_CASE(
@@ -1233,7 +1558,7 @@ TEST_CASE("what a part looks like reaches the draw list whole", "[client][presen
 //
 // Asserted through `Universe::Present` rather than by calling
 // `AimSurfaceCameras` directly, because what was wrong was the registration and
-// nothing else: `scene/tests/SurfaceCameras.cpp` already proves the arithmetic,
+// nothing else: `scene/tests/cameras/SurfaceCameras.cpp` already proves the arithmetic,
 // and it passed the whole time the mirror was white.
 TEST_CASE("a world that only presents still aims its mirrors", "[client][presentation]") {
 	Universe universe;
@@ -2004,6 +2329,7 @@ TEST_CASE("foreground portal bodies come from the viewer's replica", "[client][p
 }
 
 TEST_CASE("a mapped follow arm keeps the pose the camera already has", "[client][camera-portal-world]") {
+	const bool rebased = GENERATE(false, true);
 	// **The arm and the eye are one decision, and this is where they came apart.**
 	// A follow camera whose subject has just walked through a same-world mouth
 	// swings its arm back out through the mouth it came in by, and `PlaceCamera`
@@ -2026,24 +2352,35 @@ TEST_CASE("a mapped follow arm keeps the pose the camera already has", "[client]
 		REQUIRE(engine::scene::GatherPortalSeams(store, seams) == 2);
 		REQUIRE(engine::scene::PlaceCamera(store));
 		placed = store.Get<engine::scene::Transform>(pair.Camera)->Frame;
+		if (rebased) {
+			engine::scene::CameraPortalView history;
+			REQUIRE(
+				engine::scene::StepCameraPortalView(
+					history, universe.NameOf(pair.World).Text(), placed, {}
+				) == engine::scene::CameraPortalStep::Settled
+			);
+			REQUIRE(
+				engine::scene::RebaseCameraPortalView(history, engine::scene::SeamMapping(seams.front()))
+			);
+			REQUIRE(history.Route.empty());
+			REQUIRE((history.FromInput.Place({}).Position).Magnitude() > 1.0f);
+			store.Set(pair.Camera, history);
+		}
 	});
 
 	// The arm really did cross, and the map is what carried it: the eye is in
 	// the plain's chart, twelve studs out from the mouth, rather than up the
 	// corridor where the orbit was. A case that stopped here would prove nothing.
-	const engine::core::CFrame orbit = placed * engine::core::CFrame{}.Inverse();
-	(void)orbit;
 	CHECK(placed.Position.X == Catch::Approx(0.0f).margin(0.5f));
 	CHECK(placed.Position.Z == Catch::Approx(12.0f).margin(0.5f));
 
-	engine::core::CFrame eye = placed;
-	engine::scene::Camera lens;
-	engine::world::WorldId resolved;
-	universe.Enter(pair.World, [&](Store &store) { (void)store; });
-	resolved = client::ResolveCameraPortalWorld(universe, pair.World, pair.World, eye, lens);
+	engine::render::View view;
+	view.CameraFrame = placed;
+	const auto resolved = client::ResolvePortalEyeView(universe, pair.World, pair.World, view);
 
 	// The world is unchanged - one world holds both charts - and the pose is
-	// untouched, because the route has no map of its own to compose onto it.
+	// untouched. A body-rebased empty route must discard its previous input map.
 	CHECK(resolved == pair.World);
-	CHECK(eye.FuzzyEq(placed, .0001f));
+	CHECK(view.CameraFrame.FuzzyEq(placed, .0001f));
+	CHECK(view.VisibilityCameraFrame().FuzzyEq(placed, .0001f));
 }

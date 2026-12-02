@@ -36,6 +36,9 @@ mono_add_library(examples
 		# "'ParticleEmitter' is not a registered class" out of its heartbeat in
 		# every program but the client, which registered them on its own path.
 		Engine::effects
+
+		# Synchronize authored colliders before startup Heartbeat when physics is prepared.
+		Engine::physics
 		Engine::graph
 
 		Engine::script
@@ -49,30 +52,55 @@ mono_add_library(examples
 
 # Staged rather than referenced in place: a program started from anywhere finds
 # them, and `--assets` moves them with everything else. Validate the whole
-# source tree so a non-Luau file cannot silently miss the staging globs.
+# source tree so an unsupported file cannot silently miss the staging globs.
+set(example_javascript_twins TownCadence.js BufferCompute.js ForestVillage.js)
 file(GLOB_RECURSE example_script_assets CONFIGURE_DEPENDS
 	"${CMAKE_CURRENT_SOURCE_DIR}/assets/scripts/*")
 foreach(asset IN LISTS example_script_assets)
 	get_filename_component(asset_extension "${asset}" LAST_EXT)
-	if(NOT asset_extension STREQUAL ".luau")
-		message(FATAL_ERROR "examples: demo script asset ${asset} must be Luau")
+	file(RELATIVE_PATH asset_relative "${CMAKE_CURRENT_SOURCE_DIR}/assets/scripts" "${asset}")
+	if(asset_extension STREQUAL ".luau" OR asset_relative IN_LIST example_javascript_twins)
+		continue()
 	endif()
+	if(asset_relative MATCHES "^client/DemoCameras/([^/]+)\\.client\\.js$")
+		set(camera_stem "${CMAKE_MATCH_1}")
+		if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/scripts/client/DemoCameras/${camera_stem}.client.luau")
+			continue()
+		endif()
+	endif()
+	message(FATAL_ERROR "examples: demo script asset ${asset} must be Luau or a paired JavaScript demo")
 endforeach()
 
-# Reconfiguration removes outputs from older demo catalogs that staged JS twins.
+# Retire stale twins while preserving the explicitly paired milestone demos.
 file(GLOB_RECURSE staged_javascript_demos
 	"${MONO_STAGE_ROOT}/assets/examples/scripts/*.js"
 	"${MONO_STAGE_ROOT}/assets/examples/scripts/*.js.map")
-if(staged_javascript_demos)
-	file(REMOVE ${staged_javascript_demos})
-endif()
+foreach(staged_demo IN LISTS staged_javascript_demos)
+	file(RELATIVE_PATH staged_relative "${MONO_STAGE_ROOT}/assets/examples/scripts" "${staged_demo}")
+	string(REGEX REPLACE "\\.map$" "" staged_javascript "${staged_relative}")
+	set(preserve_javascript FALSE)
+	if(staged_javascript IN_LIST example_javascript_twins)
+		set(preserve_javascript TRUE)
+	elseif(staged_javascript MATCHES "^client/DemoCameras/([^/]+)\\.client\\.js$")
+		set(camera_stem "${CMAKE_MATCH_1}")
+		if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/scripts/client/DemoCameras/${camera_stem}.client.js" AND
+		   EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/scripts/client/DemoCameras/${camera_stem}.client.luau")
+			set(preserve_javascript TRUE)
+		endif()
+	endif()
+	if(NOT preserve_javascript)
+		file(REMOVE "${staged_demo}")
+	endif()
+endforeach()
 
 file(GLOB example_scenes CONFIGURE_DEPENDS
-	"${CMAKE_CURRENT_SOURCE_DIR}/assets/scripts/*.luau")
+	"${CMAKE_CURRENT_SOURCE_DIR}/assets/scripts/*.luau"
+	"${CMAKE_CURRENT_SOURCE_DIR}/assets/scripts/*.js")
 
 # Client camera programs retain their template path alongside each builder.
 file(GLOB_RECURSE demo_camera_scripts CONFIGURE_DEPENDS
-	"${CMAKE_CURRENT_SOURCE_DIR}/assets/scripts/client/DemoCameras/*.luau")
+	"${CMAKE_CURRENT_SOURCE_DIR}/assets/scripts/client/DemoCameras/*.luau"
+	"${CMAKE_CURRENT_SOURCE_DIR}/assets/scripts/client/DemoCameras/*.js")
 foreach(companion IN LISTS demo_camera_scripts)
 	file(RELATIVE_PATH companion_relative "${CMAKE_CURRENT_SOURCE_DIR}/assets/scripts" "${companion}")
 	set(companion_staged "${MONO_STAGE_ROOT}/assets/examples/scripts/${companion_relative}")
@@ -205,7 +233,7 @@ set(flipbook_staged "${MONO_STAGE_ROOT}/assets/examples/effects/fox_dance.atex")
 add_custom_command(
 	OUTPUT "${flipbook_staged}"
 	COMMAND ${CMAKE_COMMAND} -E make_directory "${MONO_STAGE_ROOT}/assets/examples/effects"
-	COMMAND $<TARGET_FILE:assetc>
+	COMMAND assetc
 		--input "${CMAKE_CURRENT_SOURCE_DIR}/assets/effects"
 		--output "${MONO_STAGE_ROOT}/assets/examples/effects"
 		--flipbook-side 8

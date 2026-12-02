@@ -275,18 +275,18 @@ movement rather than a solved body, and the input arrives once per tick.
 
 ## The grain is measured and the default is wrong for this body
 
-`INTEGRATE_GRAIN` is 1024, from `benchmarks/Integrate.cpp` in the `bench`
-preset. `Jobs::DEFAULT_GRAIN` is 4096 and, through `Jobs::MINIMUM_GRAINS`, would
-refuse to dispatch anything below 32768 rows - measured at twenty thousand
-entities that is 73.5 microseconds against 27.3 for the same body.
+`INTEGRATE_GRAIN` is 384, from `benchmarks/Integrate.cpp` in the `bench`
+preset, which puts the inline floor at 3072 rows. `Jobs::DEFAULT_GRAIN` is 4096
+and, through `Jobs::MINIMUM_GRAINS`, would refuse to dispatch anything below
+32768 rows - measured at twenty thousand entities that is about 97 microseconds
+against 20 for the same body.
 
-**It was 512 until the build moved to `-O3`, and the reason it moved is the
-reason this section exists.** A grain is a ratio between the cost of a row and
-the cost of a handover, and only the first of those changed: the serial column
-halved and the handover stayed at about 31 microseconds, so the crossover went
-from ~4096 rows to ~8000 and the grain that puts the floor there doubled.
-Nothing in the build noticed. `docs/DEFERRED.md` D00012 is the entry about that
-failure mode.
+**A grain is a ratio between the cost of a row and the cost of a handover**,
+and either side can move without the build noticing. At 1024 the floor sat at
+8192 rows and at 512 it sat at 4096; against the lock-free `Jobs` handover the
+4000 entity row ran inline at about three times its dispatched cost, so the
+grain is 384. `docs/DEFERRED.md` D00012 is the
+entry about that failure mode.
 
 Changing it is a measurement, not an opinion, and the numbers in
 `Integrate.hpp` are re-taken from that suite rather than adjusted to match a
@@ -428,6 +428,15 @@ Four more properties a reviewer should hold to:
   `Jobs::For` hands out ranges in index order, so the largest group has to start
   first or it is the whole critical path. Reordering groups changes no
   arithmetic *because* they are disjoint; reordering rows inside one would.
+- **The colour sweeps are one dispatch, and its participant count is free.**
+  A connected island takes the graph-colouring path, up to
+  `SOLVER_COLOR_MAX_WAVES` colours; a dense pile settles near thirty. Every
+  wave of every sweep runs inside one `Jobs::For`, where participants claim
+  blocks of the current wave from a counter and wait for that wave's claimed
+  blocks before the next. Within a wave each movable body is in at most one
+  manifold, so which participant ran which block changes no number, and the
+  count may follow `Jobs::WorkerCount()` without making the trajectory a
+  function of the machine.
 
 ## `Store::Get` does not scale, and the narrow phase is what proved it
 

@@ -1,8 +1,115 @@
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/gui/PlayerGui.hpp>
+#include <engine/scene/Part.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/script/InstanceShim.hpp>
 
+#include <array>
+#include <cstdint>
+
 namespace engine::script {
+
+	namespace {
+		// Server visibility answers for one store, kept while nothing the
+		// ancestor walk reads can have changed. Membership, parents and
+		// creation move the layout revision; class and projection values move
+		// their mutation versions, and an escaped pointer to either disables the
+		// memo. Direct mapped by entity id: a collision recomputes.
+		struct VisibilityMemo {
+			static constexpr size_t SLOTS = 4096;
+
+			uint64_t Identity = 0;
+			uint64_t Layout = 0;
+			uint64_t Classes = 0;
+			uint64_t Projections = 0;
+			uint64_t Parents = 0;
+			uint64_t ClassRevision = 0;
+			std::array<uint64_t, SLOTS> Ids{};
+			std::array<bool, SLOTS> Visible{};
+		};
+
+		bool ServerVisible(const ecs::Store &store, ecs::Entity instance) {
+			const ecs::ComponentId classes = ecs::Components::Of<ecs::InstanceClass>();
+			const ecs::ComponentId projections = ecs::Components::Of<ecs::InstanceProjection>();
+			const auto walk = [&] {
+				return !ecs::IsClientLocalInstance(store, instance) && !gui::IsPlayerGuiCopy(store, instance);
+			};
+			// A snapshot apply writes parents as values without a reparent.
+			const ecs::ComponentId parents = ecs::Components::Of<ecs::Hierarchy>();
+			if (store.ComponentMutationEscaped(classes) || store.ComponentMutationEscaped(projections) ||
+				store.ComponentMutationEscaped(parents))
+				return walk();
+
+			thread_local VisibilityMemo memo;
+			const uint64_t layout = store.LayoutRevision();
+			const uint64_t classVersion = store.ComponentMutationVersion(classes);
+			const uint64_t projectionVersion = store.ComponentMutationVersion(projections);
+			const uint64_t parentVersion = store.ComponentMutationVersion(parents);
+			const uint64_t classRevision = ecs::Classes::Revision();
+			if (memo.Identity != store.Identity() || memo.Layout != layout || memo.Classes != classVersion ||
+				memo.Projections != projectionVersion || memo.Parents != parentVersion ||
+				memo.ClassRevision != classRevision) {
+				memo.Identity = store.Identity();
+				memo.Layout = layout;
+				memo.Classes = classVersion;
+				memo.Projections = projectionVersion;
+				memo.Parents = parentVersion;
+				memo.ClassRevision = classRevision;
+				memo.Ids.fill(0);
+			}
+
+			const size_t slot = (instance.Id ^ (instance.Id >> 21)) % VisibilityMemo::SLOTS;
+			if (memo.Ids[slot] == instance.Id) return memo.Visible[slot];
+			const bool visible = walk();
+			memo.Ids[slot] = instance.Id;
+			memo.Visible[slot] = visible;
+			return visible;
+		}
+	}
+
+	bool InstanceVisibleToScript(const ecs::Store &store, ecs::Entity instance, bool clientExecution) {
+		if (!store.Alive(instance)) return false;
+		return clientExecution || store.AdoptOnly() ? !gui::IsPlayerGuiSource(store, instance)
+													: ServerVisible(store, instance);
+	}
+
+	ecs::Entity InstanceForScriptRead(const ecs::Store &store, ecs::Entity instance, bool clientExecution) {
+		if (instance == ecs::NULL_ENTITY) return instance;
+		if ((clientExecution || store.AdoptOnly()) &&
+			(!store.Alive(instance) || gui::IsPlayerGuiSource(store, instance))) {
+			return gui::FindPlayerGuiCopy(store, instance);
+		}
+		return InstanceVisibleToScript(store, instance, clientExecution) ? instance : ecs::NULL_ENTITY;
+	}
+
+	void EachInstanceChild(
+		const ecs::Store &store,
+		ecs::Entity instance,
+		const std::function<void(ecs::Entity)> &body,
+		bool clientExecution
+	) {
+		instance = InstanceForScriptRead(store, instance, clientExecution);
+		if (instance == ecs::NULL_ENTITY) return;
+		store.EachChild(instance, [&](ecs::Entity child) {
+			if (InstanceVisibleToScript(store, child, clientExecution)) body(child);
+		});
+	}
+
+	void EachInstanceDescendant(
+		const ecs::Store &store,
+		ecs::Entity instance,
+		const std::function<void(ecs::Entity)> &body,
+		bool clientExecution
+	) {
+		instance = InstanceForScriptRead(store, instance, clientExecution);
+		if (instance == ecs::NULL_ENTITY) return;
+		store.EachDescendant(instance, [&](ecs::Entity child) {
+			if (InstanceVisibleToScript(store, child, clientExecution)) body(child);
+		});
+	}
 
 	std::vector<const ecs::PropertyDescriptor *>
 	ScriptableProperties(const ecs::Store &store, ecs::Entity instance) {
@@ -30,9 +137,18 @@ namespace engine::script {
 		ecs::Entity instance,
 		const ecs::PropertyDescriptor &property,
 		void *value,
-		size_t bytes
+		size_t bytes,
+		bool clientExecution
 	) {
-		return property.Scriptable && store.GetProperty(instance, property, value, bytes);
+		instance = InstanceForScriptRead(store, instance, clientExecution);
+		if (instance == ecs::NULL_ENTITY || !property.Scriptable ||
+			!store.GetProperty(instance, property, value, bytes))
+			return false;
+		if (property.Type == ecs::PropertyType::Reference && bytes == sizeof(ecs::Entity)) {
+			auto &reference = *static_cast<ecs::Entity *>(value);
+			reference = InstanceForScriptRead(store, reference, clientExecution);
+		}
+		return true;
 	}
 
 	bool WriteInstanceProperty(
@@ -40,14 +156,52 @@ namespace engine::script {
 		ecs::Entity instance,
 		const ecs::PropertyDescriptor &property,
 		const void *value,
-		size_t bytes
+		size_t bytes,
+		bool clientExecution
 	) {
-		return property.Scriptable && property.Writable &&
-			   store.SetProperty(instance, property, value, bytes);
+		if (!property.Scriptable || !property.Writable) return false;
+		const bool client = clientExecution || store.AdoptOnly();
+		if (!client && ecs::IsClientLocalInstance(store, instance)) return false;
+		if (!client && property.Type == ecs::PropertyType::Reference && value != nullptr &&
+			bytes == sizeof(ecs::Entity) &&
+			ecs::IsClientLocalInstance(store, *static_cast<const ecs::Entity *>(value)))
+			return false;
+		if (client && property.Kind == ecs::PropertyKind::Resource && !property.PredictedWritable)
+			return false;
+		const bool owned = ecs::Store::IsPredicted(instance) && store.Alive(instance) &&
+						   ecs::IsClientLocalInstance(store, instance);
+		bool standaloneCamera = false;
+		if (clientExecution && !store.AdoptOnly() && !owned &&
+			store.ClassOf(instance) == scene::WorldCameraClass()) {
+			const auto *active = store.Resource<scene::ActiveCamera>();
+			const auto *local = store.Resource<scene::LocalPlayer>();
+			standaloneCamera = local != nullptr && store.Alive(local->Instance) && active != nullptr &&
+							   active->Entity == instance;
+		}
+		if ((clientExecution || store.AdoptOnly()) && !owned && !standaloneCamera &&
+			!(property.PredictedWritable && ecs::Store::IsPredicted(instance)))
+			return false;
+		if (!owned) return store.SetProperty(instance, property, value, bytes);
+		return store.SetPropertyAuthored(instance, property, value, bytes);
 	}
 
-	ecs::Entity FindInstanceChild(const ecs::Store &store, ecs::Entity instance, std::string_view name) {
-		return store.FindFirstChild(instance, name);
+	ecs::Entity FindInstanceChild(
+		const ecs::Store &store,
+		ecs::Entity instance,
+		std::string_view name,
+		bool recursive,
+		bool clientExecution
+	) {
+		if (name.empty()) return ecs::NULL_ENTITY;
+		const core::Name wanted(name);
+		ecs::Entity found;
+		const auto match = [&](ecs::Entity child) {
+			if (found == ecs::NULL_ENTITY && store.InstanceNameOf(child) == wanted) found = child;
+		};
+		EachInstanceChild(store, instance, match, clientExecution);
+		if (found == ecs::NULL_ENTITY && recursive)
+			EachInstanceDescendant(store, instance, match, clientExecution);
+		return found;
 	}
 
 	bool InstanceAlive(const ecs::Store &store, ecs::Entity instance) {
@@ -70,8 +224,9 @@ namespace engine::script {
 		return store.ParentOf(instance);
 	}
 
-	InstanceCreateResult
-	CreateScriptInstance(ecs::Store &store, std::string_view className, ecs::Entity parent) {
+	InstanceCreateResult CreateScriptInstance(
+		ecs::Store &store, std::string_view className, ecs::Entity parent, bool clientExecution
+	) {
 		const ecs::ClassId id = ecs::Classes::Find(core::Name(className));
 		if (!id.IsValid()) {
 			return {.Failure = InstanceCreateFailure::UnknownClass};
@@ -80,15 +235,40 @@ namespace engine::script {
 			return {.Failure = InstanceCreateFailure::NotCreatable};
 		}
 
-		const ecs::Entity instance = store.CreateInstance(id, className);
+		if (!clientExecution && !store.AdoptOnly() &&
+			(ecs::Classes::Describe(id).RuntimeLocal || ecs::IsClientLocalInstance(store, parent)))
+			return {.Failure = InstanceCreateFailure::StoreRefused};
+
+		const bool local = clientExecution || store.AdoptOnly() || ecs::Classes::Describe(id).RuntimeLocal ||
+						   ecs::IsClientLocalInstance(store, parent);
+		const ecs::Entity instance =
+			local ? store.CreatePredictedInstance(id, className) : store.CreateInstance(id, className);
 		if (instance == ecs::NULL_ENTITY) {
 			return {.Failure = InstanceCreateFailure::StoreRefused};
 		}
+
+		if (local) store.Set(instance, ecs::ClientLocal{});
 
 		if (parent != ecs::NULL_ENTITY && !store.SetParent(instance, parent)) {
 			store.DestroyInstance(instance);
 			return {.Failure = InstanceCreateFailure::ParentRefused};
 		}
 		return {.Instance = instance};
+	}
+	ecs::Entity CloneScriptInstance(ecs::Store &store, ecs::Entity source, bool clientExecution) {
+		if (!clientExecution && !store.AdoptOnly() && ecs::IsClientLocalInstance(store, source))
+			return ecs::NULL_ENTITY;
+		const bool local = clientExecution || store.AdoptOnly() || ecs::IsClientLocalInstance(store, source);
+		const ecs::Entity copy = local ? store.ClonePredictedInstance(source) : store.CloneInstance(source);
+		if (local && copy != ecs::NULL_ENTITY) {
+			std::vector<ecs::Entity> pending{copy};
+			while (!pending.empty()) {
+				const ecs::Entity instance = pending.back();
+				pending.pop_back();
+				store.Set(instance, ecs::ClientLocal{});
+				store.EachChild(instance, [&](ecs::Entity child) { pending.push_back(child); });
+			}
+		}
+		return copy;
 	}
 }

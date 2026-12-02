@@ -361,6 +361,11 @@ namespace engine::physics {
 		// immovable for the tick, so a sweep asks `Movable` and gets the answer
 		// without a second question.
 		bool Asleep = false;
+
+		// Whether the body sits outside this tick's rotating window (see
+		// `PhysicsWorkBudget::WindowTurn`). Immovable like a sleeper, but it
+		// keeps its `scene::Motion` and its resting time.
+		bool Parked = false;
 	};
 
 	// One contact point's accumulated impulse, kept for the next tick.
@@ -1021,6 +1026,14 @@ namespace engine::physics {
 			return StaticRebuildCount;
 		}
 
+		// How many times moved anchored colliders were patched into the static
+		// index in place instead of rebuilding it.
+		//
+		// @return A counter that only increases.
+		uint64_t StaticPatches() const {
+			return StaticPatchCount;
+		}
+
 		// How many contact rows the last solve built.
 		//
 		// **The length of `Rows()`, which is not `Rows().size()`.** The row
@@ -1136,6 +1149,14 @@ namespace engine::physics {
 		}
 
 	  private:
+		// Prefix offsets give each narrow-phase batch four disjoint output ranges.
+		struct ContactBatchOffsets {
+			size_t Touching = 0;
+			size_t Speculative = 0;
+			size_t Persistent = 0;
+			size_t Candidate = 0;
+		};
+
 		// The two indexes and their parallel records.
 		//
 		// `Proxy::Id` in these grids is the **index into the matching record
@@ -1209,10 +1230,11 @@ namespace engine::physics {
 		std::vector<ContactEvent> EventList;
 
 		// One retained output list per fixed narrow-phase range. Workers append
-		// only to their own list, then the owner concatenates the lists in input
+		// only to their own list, then fixed prefix offsets compact the lists in input
 		// range order. That keeps the manifold list a function of the pair list
 		// without a shared cursor or a serial scan of every candidate pair.
 		std::vector<std::vector<ContactManifold>> ManifoldBatches;
+		std::vector<ContactBatchOffsets> ManifoldBatchOffsets;
 
 		// Separated, approaching pairs for the solver only. They stay apart from
 		// `ManifoldList` so game code never receives a touch before one occurs.
@@ -1243,9 +1265,8 @@ namespace engine::physics {
 		// `size()` instead is a walk over last tick's tail, and a stale row is a
 		// contact between two bodies that are no longer touching.
 		std::vector<SolverBody> BodyList;
-		// Lookup-only index over `BodyList`, rebuilt with it. No system walks this
-		// table: body and contact order stay in their sorted arrays, while passes
-		// that need one known entity avoid repeating binary searches.
+		// Lookup-only index over `BodyList`, retaining nodes for surviving full entity ids.
+		// No system walks the table: body and contact order stay in their sorted arrays.
 		std::unordered_map<uint64_t, size_t> BodyIndexByOwner;
 		// A retained membership list for Solve's dense BasePart load pass.
 		std::vector<uint8_t> SolverBodyLoaded;
@@ -1396,6 +1417,11 @@ namespace engine::physics {
 
 		bool StaticStale = true;
 
+		// Each static collider's position in the static records and index, by
+		// entity id, so a moved anchored part can be patched in place rather
+		// than rebuilding every static collider. Filled by each rebuild.
+		std::unordered_map<uint64_t, uint32_t> StaticSlots;
+
 		// Whether the grids size themselves. See `CellSizeMeasured`.
 		//
 		// **Snapshotted with the cell size**, because it decides what the
@@ -1413,6 +1439,7 @@ namespace engine::physics {
 
 		uint64_t DynamicRebuildCount = 0;
 		uint64_t StaticRebuildCount = 0;
+		uint64_t StaticPatchCount = 0;
 
 		// How many bodies the continuous step has clamped short of a surface.
 		uint64_t SweptBodyCount = 0;

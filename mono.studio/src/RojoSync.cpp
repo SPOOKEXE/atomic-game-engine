@@ -4,6 +4,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/EnumTable.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/game/Values.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
@@ -28,6 +29,32 @@ namespace studio {
 		using engine::ecs::PropertyType;
 		using engine::ecs::Store;
 		using nlohmann::json;
+
+		using engine::script::InstanceRange;
+
+		// A model-file instance in the range the caller asked for. A plugin's
+		// tree is local and never saved or replicated, so it asks for the
+		// predicted range, the only one a replica may mint in.
+		Entity MakeModelInstance(Store &store, ClassId klass, std::string_view name, InstanceRange range) {
+			return range == InstanceRange::Predicted ? store.CreatePredictedInstance(klass, name)
+													 : store.CreateInstance(klass, name);
+		}
+
+		// A model-file property. A local build in a replica is written through
+		// the explicit local path rather than a runtime write the replica would
+		// refuse; everything else is an ordinary document write.
+		bool WriteModelProperty(
+			Store &store,
+			Entity instance,
+			const engine::ecs::PropertyDescriptor &descriptor,
+			const engine::game::PropertyValue &value,
+			InstanceRange range
+		) {
+			if (range == InstanceRange::Predicted && store.AdoptOnly()) {
+				return engine::game::WriteAuthoredProperty(store, instance, descriptor, value);
+			}
+			return engine::game::WriteProperty(store, instance, descriptor, value);
+		}
 
 		// Whether a name ends with a suffix.
 		bool EndsWith(std::string_view text, std::string_view suffix) {
@@ -355,7 +382,13 @@ namespace studio {
 		// silently dropped - which is the difference between "this engine has no
 		// `Reflectance`" and "your file has a typo", and an author needs to be
 		// told which.
-		void ApplyMetadata(Store &store, Entity instance, const json &document, RojoSyncReport &report) {
+		void ApplyMetadata(
+			Store &store,
+			Entity instance,
+			const json &document,
+			RojoSyncReport &report,
+			InstanceRange range = InstanceRange::Authoritative
+		) {
 			if (!document.is_object()) {
 				return;
 			}
@@ -385,7 +418,7 @@ namespace studio {
 					continue;
 				}
 
-				if (!engine::game::WriteProperty(store, instance, *found, value)) {
+				if (!WriteModelProperty(store, instance, *found, value, range)) {
 					report.Notes.push_back(entry.key() + " was refused by the world - skipped");
 				}
 			}
@@ -722,7 +755,12 @@ namespace studio {
 		// it: a `.model.json` is a `.meta.json` with a class name and children,
 		// and Rojo documents them with one property syntax on purpose.
 		Entity BuildModel(
-			Store &store, const json &document, const std::string &fallback, RojoSyncReport &report, int depth
+			Store &store,
+			const json &document,
+			const std::string &fallback,
+			RojoSyncReport &report,
+			int depth,
+			InstanceRange range = InstanceRange::Authoritative
 		) {
 			// The same bound `EmitLuauValue` takes, for the same reason.
 			constexpr int MAXIMUM_DEPTH = 64;
@@ -733,18 +771,18 @@ namespace studio {
 			const std::string className = document.value("className", std::string("Folder"));
 			const std::string name = document.value("name", fallback);
 
-			const Entity node = store.CreateInstance(ClassFor(className, report), name);
+			const Entity node = MakeModelInstance(store, ClassFor(className, report), name, range);
 			if (node == NULL_ENTITY) {
 				return NULL_ENTITY;
 			}
 			report.Instances++;
 
-			ApplyMetadata(store, node, document, report);
+			ApplyMetadata(store, node, document, report, range);
 
 			if (const auto children = document.find("children");
 				children != document.end() && children->is_array()) {
 				for (const json &child : *children) {
-					const Entity built = BuildModel(store, child, "Model", report, depth + 1);
+					const Entity built = BuildModel(store, child, "Model", report, depth + 1, range);
 					if (built != NULL_ENTITY) {
 						store.SetParent(built, node);
 					}
@@ -991,6 +1029,9 @@ namespace studio {
 			// engine is smaller than Roblox, and would bury the notes that are
 			// about this file.
 			size_t Absent = 0;
+
+			// Which entity range every instance this file builds takes.
+			InstanceRange Range = InstanceRange::Authoritative;
 		};
 
 		// A source key nothing in this import already holds.
@@ -1052,14 +1093,15 @@ namespace studio {
 			if (script && source != nullptr) {
 				const std::string key = StagedKey(import, path);
 				if (StageProgramSource(store, key, source->As<std::string>())) {
-					instance = module ? engine::script::MakeModule(store, key, name)
-									  : engine::script::MakeScript(store, key, name, local);
+					instance = module ? engine::script::MakeModule(store, key, name, import.Range)
+									  : engine::script::MakeScript(store, key, name, local, import.Range);
 					import.Report.Scripts++;
 				}
 			}
 
 			if (instance == NULL_ENTITY) {
-				instance = store.CreateInstance(ClassFor(node.ClassName, import.Report), name);
+				instance =
+					MakeModelInstance(store, ClassFor(node.ClassName, import.Report), name, import.Range);
 			}
 			if (instance == NULL_ENTITY) {
 				return NULL_ENTITY;
@@ -1086,7 +1128,7 @@ namespace studio {
 					continue;
 				}
 
-				if (!engine::game::WriteProperty(store, instance, *found, value)) {
+				if (!WriteModelProperty(store, instance, *found, value, import.Range)) {
 					import.Report.Notes.push_back(
 						name + "." + property.Name + " was refused by the world - skipped"
 					);
@@ -1125,7 +1167,8 @@ namespace studio {
 			const std::string &key,
 			const std::string &name,
 			RojoSyncReport &report,
-			RobloxReader read
+			RobloxReader read,
+			InstanceRange range = InstanceRange::Authoritative
 		) {
 			const std::string leaf = file.filename().string();
 
@@ -1158,7 +1201,7 @@ namespace studio {
 				return NULL_ENTITY;
 			}
 
-			RobloxImport import{report, {}, 0};
+			RobloxImport import{report, {}, 0, range};
 			const Entity built = BuildRobloxInstance(store, model.Roots[0], name, key, import, 0);
 
 			if (import.Absent > 0) {
@@ -1688,6 +1731,35 @@ namespace studio {
 		}
 	}
 
+	Entity BuildRojoModelFile(
+		Store &store,
+		const std::filesystem::path &file,
+		const std::string &keyPrefix,
+		RojoSyncReport &report,
+		engine::script::InstanceRange range
+	) {
+		const std::string leaf = file.filename().string();
+		std::string name = file.stem().string();
+		if (EndsWith(leaf, ".model.json")) {
+			name.resize(name.size() - std::string_view(".model").size());
+			json document;
+			if (!ReadJsonFile(file, document, report)) return NULL_ENTITY;
+			return BuildModel(store, document, name, report, 0, range);
+		}
+		if (EndsWith(leaf, ".rbxm") || EndsWith(leaf, ".rbxmx")) {
+			return BuildRobloxModel(
+				store,
+				file,
+				keyPrefix + leaf,
+				name,
+				report,
+				EndsWith(leaf, ".rbxmx") ? engine::bake::ReadRobloxModelXml : engine::bake::ReadRobloxModel,
+				range
+			);
+		}
+		return NULL_ENTITY;
+	}
+
 	engine::ecs::ClassId FolderClass() {
 		// A function-local static, so the class exists before the first caller
 		// reads an id from it and cannot be registered twice.
@@ -1742,6 +1814,13 @@ namespace studio {
 		// staged. Register the class tree now rather than relying on a directory
 		// file to call `MakeScript` later in the walk.
 		(void)engine::script::ScriptClass();
+
+		// Every `$path` below is relative to the project's folder, and so is
+		// every source key it stages. A process that misses the cache reads
+		// from here, not from its own working directory.
+		store.SetResource(
+			engine::script::SourceRoot{std::filesystem::absolute(root).lexically_normal().generic_string()}
+		);
 
 		// **The tree's own children, not the tree itself.** The root node is the
 		// `DataModel`, which this engine models as the world rather than as an

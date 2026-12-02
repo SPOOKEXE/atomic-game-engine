@@ -30,6 +30,8 @@
 #include "LuauBindings.hpp"
 
 #include <engine/ecs/Attributes.hpp>
+#include <engine/script/EcsInstanceMethods.hpp>
+#include <engine/script/InstanceShim.hpp>
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/Subtree.hpp>
 
@@ -214,7 +216,11 @@ namespace engine::script {
 			// raises for anything else, which unwinds out of here before the
 			// object exists.
 			explicit LuauCall(lua_State *state)
-				: State(state), Context(UpvalueContext(state)), Self(CheckInstanceArgument(state, RECEIVER)) {
+				: State(state), Context(UpvalueContext(state)), Self(CheckInstanceArgument(state, RECEIVER)),
+				  Execution(ExecutionRole(state)) {
+				if (!(Execution.Client && !Execution.Server) && !Context.World->AdoptOnly() &&
+					ecs::IsClientLocalInstance(*Context.World, Self))
+					Raise("server scripts cannot access client-local instances");
 			}
 
 			// The same call on a service, whose receiver is its own table.
@@ -228,7 +234,8 @@ namespace engine::script {
 			struct OnService {};
 
 			LuauCall(lua_State *state, OnService)
-				: State(state), Context(UpvalueContext(state)), Self(ecs::NULL_ENTITY) {}
+				: State(state), Context(UpvalueContext(state)), Self(ecs::NULL_ENTITY),
+				  Execution(ExecutionRole(state)) {}
 
 			// How many values the method left on the stack.
 			int Results() const {
@@ -237,6 +244,10 @@ namespace engine::script {
 
 			ecs::Store &World() override {
 				return *Context.World;
+			}
+
+			uint64_t RuntimeIdentity() const override {
+				return Context.RuntimeIdentity;
 			}
 
 			ChangeQueue &Changes() override {
@@ -252,7 +263,15 @@ namespace engine::script {
 			}
 
 			const HostRole &Role() const override {
-				return Context.Role;
+				return Execution;
+			}
+
+			const std::shared_ptr<ComputeBridge> &Compute() const override {
+				return Context.Compute;
+			}
+
+			std::shared_ptr<ProceduralEndpoint> Procedural() override {
+				return Context.Package ? nullptr : Context.Procedural;
 			}
 
 			const std::shared_ptr<DataCaptureBridge> &DataCapture() const override {
@@ -282,8 +301,62 @@ namespace engine::script {
 				return Context.Waiters;
 			}
 
+			const TaskClock &Clock() const override {
+				return Context.Clock;
+			}
+
 			ComputeJobs &Computations() override {
 				return Context.Computations;
+			}
+
+			NodeGraphLibrary &NodeGraphs() override {
+				if (Context.NodeGraphs == nullptr) {
+					lua_State *main = Context.State;
+					Context.NodeGraphs = std::make_unique<NodeGraphLibrary>(
+						[main](CallbackRef callback) { ReleaseLuauValue(main, callback); },
+						Context.NodeGraphSource
+					);
+				}
+				return *Context.NodeGraphs;
+			}
+
+			bool InvokeCallback(
+				CallbackRef callback,
+				std::span<const ScriptValue> arguments,
+				ScriptValue &result,
+				std::string &error,
+				bool readOnly
+			) override {
+				lua_rawcheckstack(State, static_cast<int>(arguments.size()) + 2);
+				if (!PushLuauValue(State, callback) || !lua_isfunction(State, -1)) {
+					lua_settop(State, lua_gettop(State) - 1);
+					error = "the callback is gone";
+					return false;
+				}
+				for (const ScriptValue &argument : arguments) {
+					PushScriptValue(State, argument);
+				}
+				// pcall rather than call: an error here is the node's failure, not this call's.
+				if (readOnly) {
+					Context.ReadOnlyDepth++;
+				}
+				const int status = lua_pcall(State, static_cast<int>(arguments.size()), 1, 0);
+				if (readOnly) {
+					Context.ReadOnlyDepth--;
+				}
+				if (status != LUA_OK) {
+					const char *message = lua_tostring(State, -1);
+					error = message != nullptr ? message : "the callback raised";
+					lua_pop(State, 1);
+					return false;
+				}
+				CodecStatus why = CodecStatus::Ok;
+				const bool read = ReadScriptValue(State, lua_gettop(State), result, 0, why);
+				lua_pop(State, 1);
+				if (!read) {
+					error = "the callback returned a value with no script form";
+				}
+				return read;
 			}
 
 			Entity Subject() const override {
@@ -324,6 +397,14 @@ namespace engine::script {
 				// `luaL_checklstring` rather than `luaL_checkstring`, so an
 				// embedded zero in a string a script built survives instead of
 				// truncating the value at it.
+				return std::string(text, length);
+			}
+
+			std::string AsBoundedString(size_t index, size_t maximum) override {
+				if (lua_type(State, Slot(index)) != LUA_TSTRING) Raise("expected a string");
+				size_t length = 0;
+				const char *text = luaL_checklstring(State, Slot(index), &length);
+				if (length > maximum) Raise("string is too large");
 				return std::string(text, length);
 			}
 
@@ -397,15 +478,8 @@ namespace engine::script {
 				const int count = static_cast<int>(lua_objlen(State, parts));
 				const int placed = static_cast<int>(lua_objlen(State, placements));
 
-				instances.reserve(static_cast<size_t>(count));
 				frames.reserve(static_cast<size_t>(count));
-
-				for (int at = 1; at <= count; at++) {
-					lua_rawgeti(State, parts, at);
-					const ecs::Entity instance = CheckInstanceArgument(State, -1);
-					lua_pop(State, 1);
-					instances.push_back(instance);
-				}
+				ReadInstanceArrayArgument(State, parts, instances);
 
 				for (int at = 1; at <= placed; at++) {
 					lua_rawgeti(State, placements, at);
@@ -464,7 +538,10 @@ namespace engine::script {
 					geometry.Alphas.push_back(
 						lua_isnoneornil(State, -1) ? 0.0f : static_cast<float>(lua_tonumber(State, -1))
 					);
-					lua_pop(State, 2);
+					lua_pop(State, 1);
+
+					ReadVertexSkin(geometry, at - 1, vertexCount);
+					lua_pop(State, 1);
 				}
 
 				const size_t indexCount = lua_objlen(State, indices);
@@ -484,6 +561,77 @@ namespace engine::script {
 				}
 			}
 
+			// Reads up to four numbers from the array at `slot` into `out`.
+			size_t ReadInfluenceArray(int slot, float *out) {
+				luaL_checktype(State, slot, LUA_TTABLE);
+				const size_t count = lua_objlen(State, slot);
+				if (count > 4) {
+					Raise("EditableMesh vertex Joints and Weights hold at most four values");
+				}
+				for (size_t at = 1; at <= count; at++) {
+					lua_rawgeti(State, slot, static_cast<int>(at));
+					if (lua_type(State, -1) != LUA_TNUMBER) {
+						Raise("EditableMesh vertex Joints and Weights must hold numbers");
+					}
+					out[at - 1] = static_cast<float>(lua_tonumber(State, -1));
+					lua_pop(State, 1);
+				}
+				return count;
+			}
+
+			// The optional `Joints` and `Weights` of the vertex record on top of
+			// the stack. Any vertex with a skin gives every vertex one.
+			void ReadVertexSkin(scene::EditableMeshGeometry &geometry, size_t vertex, size_t vertexCount) {
+				lua_getfield(State, -1, "Joints");
+				lua_getfield(State, -2, "Weights");
+				const bool hasJoints = !lua_isnoneornil(State, -2);
+				const bool hasWeights = !lua_isnoneornil(State, -1);
+				if (hasJoints != hasWeights) {
+					Raise("EditableMesh vertex Joints and Weights must be given together");
+				}
+				if (hasJoints) {
+					float joints[4]{};
+					float weights[4]{};
+					const size_t jointCount = ReadInfluenceArray(lua_absindex(State, -2), joints);
+					const size_t weightCount = ReadInfluenceArray(lua_absindex(State, -1), weights);
+					if (jointCount != weightCount) {
+						Raise("EditableMesh vertex Joints and Weights must be the same length");
+					}
+					if (geometry.Joints.empty()) {
+						geometry.Joints.assign(vertexCount, scene::EditableJoints{});
+						geometry.Weights.assign(vertexCount, scene::EditableWeights{});
+					}
+					for (size_t slot = 0; slot < jointCount; slot++) {
+						if (!(joints[slot] >= 0.0f) || joints[slot] >= 65536.0f ||
+							std::floor(joints[slot]) != joints[slot]) {
+							Raise("EditableMesh vertex Joints must be palette slots");
+						}
+						geometry.Joints[vertex][slot] = static_cast<uint16_t>(joints[slot]);
+						geometry.Weights[vertex][slot] = weights[slot];
+					}
+				}
+				lua_pop(State, 2);
+			}
+
+			void ReadInstances(size_t index, std::vector<ecs::Entity> &out) override {
+				out.clear();
+				const int list = Slot(index);
+				luaL_checktype(State, list, LUA_TTABLE);
+				ReadInstanceArrayArgument(State, list, out);
+			}
+
+			void ReturnRecord(const ScriptValue &fields, std::span<const NamedBytes> buffers) override {
+				PushScriptValue(State, fields);
+				for (const NamedBytes &buffer : buffers) {
+					void *destination = lua_newbuffer(State, buffer.Bytes.size());
+					if (!buffer.Bytes.empty()) {
+						std::memcpy(destination, buffer.Bytes.data(), buffer.Bytes.size());
+					}
+					lua_setfield(State, -2, std::string(buffer.Name).c_str());
+				}
+				Pushed++;
+			}
+
 			void ReadAttribute(size_t index, AttributeValue &out) override {
 				out = ReadLuauAttribute(State, Slot(index));
 			}
@@ -495,6 +643,18 @@ namespace engine::script {
 				// JSON are one shape rather than two that agree until somebody
 				// edits one.
 				return ReadScriptValue(State, Slot(index), out, 0, why);
+			}
+
+			bool ReadBoundedValue(size_t index, ScriptValue &out, CodecStatus &why, size_t maximum) override {
+				ValueReadBudget budget{maximum};
+				if (!budget.Charge(sizeof(ScriptValue))) {
+					why = CodecStatus::TooLarge;
+					return false;
+				}
+				ScriptValue candidate;
+				if (!ReadScriptValue(State, Slot(index), candidate, 0, why, &budget)) return false;
+				out = std::move(candidate);
+				return true;
 			}
 
 			void ReadFieldNames(size_t index, std::vector<std::string> &out) override {
@@ -544,13 +704,13 @@ namespace engine::script {
 				luaL_checktype(State, Slot(index), LUA_TFUNCTION);
 
 				lua_pushvalue(State, Slot(index));
-				const int reference = lua_ref(State, -1);
+				const int reference = RetainLuauValue(State, -1);
 				lua_pop(State, 1);
 				return reference;
 			}
 
 			void ReleaseCallback(CallbackRef callback) override {
-				lua_unref(State, callback);
+				ReleaseLuauValue(State, callback);
 			}
 
 			HostCallback RetainHostCallback(size_t index) override {
@@ -560,7 +720,7 @@ namespace engine::script {
 				luaL_checktype(State, Slot(index), LUA_TFUNCTION);
 
 				lua_pushvalue(State, Slot(index));
-				const int reference = lua_ref(State, -1);
+				const int reference = RetainLuauValue(State, -1);
 				lua_pop(State, 1);
 				const HostCallback callback{++Context.NextHostCallback};
 				Context.HostCallbacks.emplace(callback.Id, reference);
@@ -572,7 +732,7 @@ namespace engine::script {
 				if (found == Context.HostCallbacks.end()) {
 					return;
 				}
-				lua_unref(State, found->second);
+				ReleaseLuauValue(State, found->second);
 				Context.HostCallbacks.erase(found);
 			}
 
@@ -656,9 +816,12 @@ namespace engine::script {
 
 			void ReturnInstances(std::span<const Entity> values) override {
 				lua_createtable(State, static_cast<int>(values.size()), 0);
-				for (size_t index = 0; index < values.size(); index++) {
-					PushInstanceValue(State, values[index]);
-					lua_rawseti(State, -2, static_cast<int>(index) + 1);
+				int written = 0;
+				const bool client = Execution.Client && !Execution.Server;
+				for (const Entity value : values) {
+					if (!InstanceVisibleToScript(*Context.World, value, client)) continue;
+					PushInstanceValue(State, value);
+					lua_rawseti(State, -2, ++written);
 				}
 				Pushed++;
 			}
@@ -725,6 +888,7 @@ namespace engine::script {
 			}
 
 			void ReturnInstance(ecs::Entity value) override {
+				value = InstanceForScriptRead(*Context.World, value, Execution.Client && !Execution.Server);
 				// **Nil for a null, and `PushInstanceValue` does not do that.**
 				// It is the raw pusher: it makes a userdata whatever it is
 				// handed, so a null entity came out as an instance handle to
@@ -776,7 +940,7 @@ namespace engine::script {
 				std::vector<CallbackRef> released;
 				Context.Signals.DropSubject(subject, released);
 				for (const CallbackRef reference : released) {
-					lua_unref(State, reference);
+					ReleaseLuauValue(State, reference);
 				}
 			}
 
@@ -787,7 +951,7 @@ namespace engine::script {
 					Context.Signals,
 					Context.Changes,
 					instance,
-					[state](CallbackRef reference) { lua_unref(state, reference); }
+					[state](CallbackRef reference) { ReleaseLuauValue(state, reference); }
 				);
 			}
 
@@ -850,9 +1014,8 @@ namespace engine::script {
 			// @param key     What that table keys this thread on.
 			void Suspend(std::unordered_map<uint64_t, lua_State *> &waiting, uint64_t key) {
 				lua_pushthread(State);
-				lua_xmove(State, Context.State, 1);
-				const int reference = lua_ref(Context.State, -1);
-				lua_pop(Context.State, 1);
+				const CallbackRef reference = RetainLuauValue(State, -1);
+				lua_pop(State, 1);
 
 				Context.Threads.insert_or_assign(State, reference);
 				waiting.insert_or_assign(key, State);
@@ -897,6 +1060,7 @@ namespace engine::script {
 			lua_State *State;
 			LuauContext &Context;
 			Entity Self;
+			HostRole Execution;
 			int Pushed = 0;
 			bool Yielded = false;
 		};
@@ -907,6 +1071,8 @@ namespace engine::script {
 		// every other bound function in this module carries. Upvalue 2 is the row.
 		int NeutralLuauMethod(lua_State *state) {
 			const int row = static_cast<int>(lua_tointeger(state, lua_upvalueindex(3)));
+			const char *name = NeutralInstanceMethods()[static_cast<size_t>(row)].Name;
+			if (!ReadOnlyMethodName(name)) RequireWorldWritable(state, name);
 
 			LuauCall call(state);
 			NeutralInstanceMethods()[static_cast<size_t>(row)].Function(call);
@@ -934,6 +1100,8 @@ namespace engine::script {
 		int NeutralLuauServiceMethod(lua_State *state) {
 			const auto *row =
 				static_cast<const ServiceMethod *>(lua_tolightuserdata(state, lua_upvalueindex(3)));
+
+			if (!ReadOnlyMethodName(row->Name)) RequireWorldWritable(state, row->Name);
 
 			LuauCall call(state, LuauCall::OnService{});
 			row->Function(call);
@@ -1026,6 +1194,7 @@ namespace engine::script {
 		// the two are the same fact from a script's side: this name cannot be
 		// assigned. Naming the service as well as the field is what tells a
 		// misspelling from a genuinely read-only property.
+		RequireWorldWritable(state, field);
 		const ServiceProperty *property = PropertyNamed(surface, field);
 		if (property == nullptr || property->Set == nullptr) {
 			luaL_errorL(state, "%s.%s is read-only", surface.Name, field);
@@ -1103,7 +1272,7 @@ namespace engine::script {
 					firstError += trace;
 				}
 			}
-			lua_unref(state, reference);
+			ReleaseLuauValue(state, reference);
 		}
 		context.EditableMeshes.ClearCompletions();
 		return firstError;
@@ -1144,7 +1313,7 @@ namespace engine::script {
 				const char *message = lua_tostring(thread, -1);
 				firstError = message != nullptr ? message : "a resumed compute job failed";
 			}
-			lua_unref(state, reference);
+			ReleaseLuauValue(state, reference);
 		}
 		context.Computations.ClearCompletions();
 		return firstError;

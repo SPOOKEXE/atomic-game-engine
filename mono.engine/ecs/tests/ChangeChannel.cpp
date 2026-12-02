@@ -6,6 +6,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <limits>
+#include <stdexcept>
 #include <vector>
 
 TEST_SUITE_ID("engine.ecs.changechannel")
@@ -84,6 +86,33 @@ TEST_CASE("an observed write is recorded", "[ecs]") {
 	store.Set<Spot>(entity, Spot{1.0f});
 
 	REQUIRE(store.Changed<Spot>(entity));
+}
+
+TEST_CASE("reserving change entries preserves tracked writes", "[ecs]") {
+	Store store("reserved changes");
+	const auto spot = Components::Of<Spot>();
+	store.ReserveChangedEntities(spot, std::numeric_limits<size_t>::max());
+	store.Observe<Spot>();
+	std::vector<Entity> entities;
+	for (int index = 0; index < 4; ++index) {
+		const Entity entity = store.Create();
+		store.Set<Spot>(entity, Spot{});
+		entities.push_back(entity);
+	}
+	store.ClearChanges();
+	store.GetMutable<Spot>(entities[0])->X = 1.0f;
+	const auto version = store.ComponentChangeVersion<Spot>();
+	REQUIRE_THROWS_AS(
+		store.ReserveChangedEntities(spot, std::numeric_limits<size_t>::max()), std::length_error
+	);
+	CHECK(store.ComponentChangeVersion<Spot>() == version);
+	CHECK(ChangedSpots(store) == std::vector<Entity>{entities[0]});
+	store.ReserveChangedEntities(spot, entities.size());
+	for (Entity entity : entities)
+		store.GetMutable<Spot>(entity)->X += 1.0f;
+	CHECK(ChangedSpots(store) == entities);
+	for (Entity entity : entities)
+		CHECK(store.Changed<Spot>(entity));
 }
 
 TEST_CASE("observing is idempotent", "[ecs]") {
@@ -380,6 +409,39 @@ TEST_CASE("component change epochs ignore unrelated writes", "[ecs]") {
 	REQUIRE(store.ComponentChangeVersion<Drift>() == held);
 }
 
+TEST_CASE("cleared component epochs identify discarded change records", "[ecs]") {
+	Store store("cleared-component-epochs");
+	REQUIRE(store.ComponentClearedChangeVersion<Spot>() == 0);
+	store.Observe<Spot>();
+	store.Observe<Drift>();
+	const Entity entity = store.Create();
+	store.Set(entity, Spot{1.0f});
+	store.Set(entity, Drift{2.0f});
+	REQUIRE(store.ComponentClearedChangeVersion<Spot>() == 0);
+	const uint64_t first = store.ComponentChangeVersion<Spot>();
+	store.ClearChanges();
+	CHECK(store.ComponentClearedChangeVersion<Spot>() == first);
+	CHECK(store.ComponentClearedChangeVersion<Drift>() == store.ComponentChangeVersion<Drift>());
+	CHECK_FALSE(store.Changed<Spot>(entity));
+
+	store.Set(entity, Spot{3.0f});
+	store.Set(entity, Spot{4.0f});
+	CHECK(store.ComponentChangeVersion<Spot>() > first);
+	CHECK(store.ComponentClearedChangeVersion<Spot>() == first);
+	CHECK(store.Changed<Spot>(entity));
+	store.ClearChanges();
+	CHECK(store.ComponentClearedChangeVersion<Spot>() == store.ComponentChangeVersion<Spot>());
+	const uint64_t held = store.ComponentClearedChangeVersion<Spot>();
+	store.ClearChanges();
+	CHECK(store.ComponentClearedChangeVersion<Spot>() == held);
+	CHECK(store.ComponentClearedChangeVersion<Quiet>() == 0);
+
+	store.Clear();
+	CHECK(store.ComponentClearedChangeVersion<Spot>() == 0);
+	store.Observe<Spot>();
+	CHECK(store.ComponentClearedChangeVersion<Spot>() == 0);
+}
+
 TEST_CASE("component membership epochs follow structural changes", "[ecs]") {
 	Store store("test");
 	store.Observe<Spot>();
@@ -390,6 +452,9 @@ TEST_CASE("component membership epochs follow structural changes", "[ecs]") {
 	REQUIRE(spotBefore != 0);
 	REQUIRE(driftBefore != 0);
 	REQUIRE(store.ComponentMembershipVersion<Quiet>() == 0);
+	REQUIRE(store.ComponentMembershipVersion(Components::Of<Spot>()) == spotBefore);
+	REQUIRE(store.ComponentMembershipVersion(Components::Of<Quiet>()) == 0);
+	REQUIRE(store.ComponentMembershipVersion(engine::ecs::ComponentId{}) == 0);
 
 	const Entity entity = store.Create();
 	store.Set<Spot>(entity, Spot{1.0f});
@@ -410,6 +475,9 @@ TEST_CASE("component membership epochs follow structural changes", "[ecs]") {
 
 	store.Remove<Spot>(entity);
 	REQUIRE(store.ComponentMembershipVersion<Spot>() > spotAfterAdd);
+	REQUIRE(
+		store.ComponentMembershipVersion(Components::Of<Spot>()) == store.ComponentMembershipVersion<Spot>()
+	);
 }
 
 TEST_CASE("component membership epoch detects equal-count replacement", "[ecs]") {
@@ -454,7 +522,7 @@ TEST_CASE("runtime component epochs match typed observation", "[ecs]") {
 	CHECK(store.ComponentChangeVersion(spot) > before);
 }
 
-TEST_CASE("a batch write moves the counter but sets no bit", "[ecs]") {
+TEST_CASE("a batch write sets no bit and moves no counter", "[ecs]") {
 	// The documented gap. EachBatch hands out raw column pointers precisely to
 	// avoid a per-row check, so a write through one cannot set a bit - and a
 	// content signature is what closes it for a consumer that needs row
@@ -476,6 +544,59 @@ TEST_CASE("a batch write moves the counter but sets no bit", "[ecs]") {
 	REQUIRE(store.Get<Spot>(entity)->X == 3.0f);
 	REQUIRE_FALSE(store.Changed<Spot>(entity));
 	REQUIRE(store.ChangeVersion() == before);
+}
+
+TEST_CASE("removing and re-adding a changed component lists the entity once", "[ecs]") {
+	Store store("readd");
+	store.Observe<Spot>();
+	store.Observe<Drift>();
+
+	const Entity entity = store.Create();
+	store.Set<Drift>(entity, Drift{});
+	store.Set<Spot>(entity, Spot{});
+	store.Remove<Spot>(entity);
+	store.Set<Spot>(entity, Spot{1.0f});
+
+	CHECK(ChangedSpots(store) == std::vector<Entity>{entity});
+	CHECK(store.ChangedEntitiesOf<Spot>().size() == 1);
+
+	// The memory of the move ends with the window: a write after the clear is new.
+	store.ClearChanges();
+	store.Remove<Spot>(entity);
+	store.Set<Spot>(entity, Spot{2.0f});
+	CHECK(ChangedSpots(store) == std::vector<Entity>{entity});
+}
+
+TEST_CASE("marking an unobserved component in a tracked table queues nothing", "[ecs]") {
+	Store store("unobserved-mark");
+	store.Observe<Spot>();
+
+	const Entity entity = store.Create();
+	store.Set<Spot>(entity, Spot{});
+	store.Set<Quiet>(entity, Quiet{});
+	store.MarkAllChanged<Quiet>();
+
+	// Observing afterwards must not surface a list that nothing was clearing.
+	store.Observe<Quiet>();
+	CHECK(store.ChangedEntitiesOf<Quiet>().empty());
+}
+
+TEST_CASE("a write before a component is observed does not hide the next one", "[ecs]") {
+	// The table tracks changes because Spot is observed. A Drift write before
+	// Drift is observed must not leave a bit behind, or the first write after
+	// observation would read as a repeat and never be listed.
+	Store store("late-observe");
+	store.Observe<Spot>();
+	const Entity entity = store.Create();
+	store.Set<Spot>(entity, Spot{});
+	store.Set<Drift>(entity, Drift{});
+	CHECK_FALSE(store.Changed<Drift>(entity));
+
+	store.Observe<Drift>();
+	store.Set<Drift>(entity, Drift{1.0f});
+	std::vector<Entity> found;
+	store.EachChanged<Drift>([&](Entity changed, Drift &) { found.push_back(changed); });
+	CHECK(found == std::vector<Entity>{entity});
 }
 
 // --- runs, for a delta --------------------------------------------------------

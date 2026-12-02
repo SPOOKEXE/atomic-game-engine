@@ -25,7 +25,17 @@
         "MONO_BUILD_SERVER": "ON",
         "MONO_BUILD_CDN": "ON",
         "MONO_BUILD_TESTS": "ON",
+        "MONO_THIN_VENDOR_ARCHIVES": "ON",
         "MONO_TRACY": "ON"
+      }
+    },
+    {
+      "name": "dev-quick",
+      "inherits": "dev",
+      "displayName": "dev-quick - dev tests with the fallback Tracy timer",
+      "cacheVariables": {
+        "TRACY_TIMER_FALLBACK": "ON",
+        "TRACY_DISALLOW_HW_TIMER": "ON"
       }
     },
     {
@@ -95,6 +105,7 @@
       "displayName": "ci \u2014 dev, with warnings fatal",
       "cacheVariables": {
         "MONO_WERROR": "ON",
+        "MONO_THIN_VENDOR_ARCHIVES": "OFF",
         "MONO_DEBUG_INFO": "line-tables",
         "MONO_UNITY_BUILD": "ON"
       }
@@ -107,6 +118,7 @@
         "MONO_BUILD_BENCH": "ON",
         "MONO_BUILD_TESTS": "OFF",
         "MONO_BUILD_CDN": "OFF",
+        "MONO_THIN_VENDOR_ARCHIVES": "ON",
         "MONO_HEAP_PROFILE": "ON"
       }
     },
@@ -147,7 +159,8 @@
         "MONO_OPTIMISE_LEVEL": "1",
         "MONO_HEAP_PROFILE": "ON",
         "MONO_ASSERTS": "ON",
-        "MONO_DEBUG_INFO": "full"
+        "MONO_DEBUG_INFO": "full",
+        "MONO_SPLIT_DWARF": "OFF"
       }
     },
     {
@@ -166,6 +179,10 @@
     {
       "name": "dev",
       "configurePreset": "dev"
+    },
+    {
+      "name": "dev-quick",
+      "configurePreset": "dev-quick"
     },
     {
       "name": "release",
@@ -224,6 +241,13 @@
     {
       "name": "dev",
       "configurePreset": "dev",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "dev-quick",
+      "configurePreset": "dev-quick",
       "output": {
         "outputOnFailure": true
       }

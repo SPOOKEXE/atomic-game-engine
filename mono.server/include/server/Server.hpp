@@ -12,7 +12,7 @@
 #include <engine/datastore/Provider.hpp>
 #include <engine/delivery/Source.hpp>
 #include <engine/ecs/Scheduler.hpp>
-#include <engine/ecs/Store.hpp>
+#include <engine/ecs/StoreFwd.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
 #include <engine/net/Transport.hpp>
@@ -58,6 +58,7 @@ namespace engine::assets {
 }
 
 namespace engine::scene {
+	struct ClientVisibilityException;
 	struct CollisionShapes;
 }
 
@@ -153,6 +154,17 @@ namespace server {
 		// Run every tick back to back instead of pacing to TickRate. For
 		// measuring the simulation rather than the sleep between ticks.
 		bool Unpaced = false;
+
+		// Pins real time to this Unix second, or negative for the live clock.
+		// `--wall-clock`, which `just determinism` and `just replay-check` pass
+		// so two runs agree on every date a script reads. See
+		// `world::UniverseSettings::WallClockEpoch`.
+		double WallClock = -1.0;
+
+		// Seconds between renewals of a routed portal departure's lease request,
+		// until its destination confirms adoption. Tests shorten it so they can
+		// watch a renewal without waiting out the real period.
+		double PortalLeaseRenewSeconds = 5.0;
 
 		// Whether to manage world lifetime at all.
 		//
@@ -282,7 +294,7 @@ namespace server {
 		// write into `core::Metrics`; the only reader in the tree was the
 		// client's F5 overlay, which a server does not have. So every counter a
 		// host produced went into a sink and was thrown away at exit -
-		// `docs/ARCH_REVIEW.md` §G2.
+		// `docs/retired/ARCH_REVIEW.md` §G2.
 		//
 		// **Off by default, and that is deliberate rather than timid.** A report
 		// on a schedule is output nobody asked for, and a host's log is scraped:
@@ -846,9 +858,14 @@ namespace server {
 		//
 		// @param store     The world to build into.
 		// @param scheduler The systems to install.
+		// @param runtime   Receives candidate ownership instead of publishing it to the host.
 		// @return `false` when a named scene could not be loaded.
-		bool
-		BuildWorld(engine::world::WorldId id, engine::ecs::Store &store, engine::ecs::Scheduler &scheduler);
+		bool BuildWorld(
+			engine::world::WorldId id,
+			engine::ecs::Store &store,
+			engine::ecs::Scheduler &scheduler,
+			std::shared_ptr<engine::script::Runtime> *runtime = nullptr
+		);
 
 		// Expands `Worlds` into one balanced local partition and supervised
 		// remote partitions before the job pool or any world exists.
@@ -935,6 +952,9 @@ namespace server {
 		// has no physics at all - does not.
 		void InstallCollisionShapes(engine::ecs::Store &store);
 
+		// Installs the systems and services used by a factory candidate world.
+		void PrepareFactoryWorld(engine::ecs::Store &store, engine::ecs::Scheduler &scheduler);
+
 		// Builds the relay that answers clients' content routes.
 		//
 		// @return `false` when relay mode was asked for and could not be set up,
@@ -971,6 +991,18 @@ namespace server {
 		void PumpPortalSessions(double nowSeconds);
 		void PumpPortalDepartures(double nowSeconds);
 		void PumpPortalApproaches(double nowSeconds);
+
+		// Moves teleported players between servers. Sends a leaving player's
+		// client to the destination once it answers and fires
+		// `TeleportService.Teleported`. A refusal or no answer clears the
+		// in-flight mark and fires `TeleportService.TeleportInitFailed`. Also
+		// answers arrivals from other servers, refusing what this world cannot
+		// take, and drops arrivals nobody claimed in time.
+		void PumpTeleportHandoffs(double nowSeconds);
+
+		// Hands a reserved arrival to the client that presented its token, or
+		// refuses with the same `PortalSession` reply a fresh admission uses.
+		void ClaimTeleport(engine::replication::ClientId client, const engine::game::TeleportClaim &claim);
 		void ProceedThroughPortal(
 			engine::replication::ClientId client, const engine::game::PortalSessionMessage &request
 		);
@@ -1321,6 +1353,23 @@ namespace server {
 		};
 		// One route per client bounds route discovery and destination prewarm work.
 		std::unordered_map<uint32_t, PortalApproach> PortalApproaches;
+
+		// A client whose player left for another server, keyed by claim token.
+		struct TeleportDepartureWait {
+			engine::replication::ClientId Client;
+			engine::ecs::Entity Player;
+			std::string Place;
+			double Deadline = 0;
+		};
+		std::unordered_map<std::string, TeleportDepartureWait> TeleportDepartures;
+
+		// A player who arrived from another server, keyed by claim token.
+		struct TeleportReservation {
+			engine::ecs::Entity Player;
+			std::string Client;
+			double Deadline = 0;
+		};
+		std::unordered_map<std::string, TeleportReservation> TeleportReservations;
 		uint64_t NextPortalAttempt = 1;
 		engine::world::PresentationAddress PortalSessionEndpoint;
 		engine::parallel::Process ImageProcess;
@@ -1388,19 +1437,7 @@ namespace server {
 		// `ServerStorage`. Everything absent from it is public. The batch callback
 		// merge-walks it with the authority's sorted candidates, so it does one
 		// player-slot lookup per client instead of one per candidate.
-		enum class VisibilityExceptionKind : uint8_t {
-			Hidden,
-			RequirePlayer,
-			OwnerOnly,
-		};
-
-		struct VisibilityException {
-			uint64_t EntityId = 0;
-			VisibilityExceptionKind Kind = VisibilityExceptionKind::Hidden;
-			engine::ecs::Entity Owner;
-		};
-
-		std::vector<VisibilityException> VisibilityExceptions;
+		std::vector<engine::scene::ClientVisibilityException> VisibilityExceptions;
 
 		// The store `Listener::Publish` is walking, for as long as it is walking
 		// it. Null at every other moment.

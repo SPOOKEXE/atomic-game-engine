@@ -1,10 +1,19 @@
+#include <engine/ecs/Schema.hpp>
 #include <engine/replication/Protocol.hpp>
 
+#include <bit>
+#include <cstddef>
+#include <type_traits>
 #include <utility>
 
 namespace engine::replication {
 
 	namespace {
+		constexpr bool PACKED_ENTITY_IDS =
+			std::endian::native == std::endian::little && std::is_trivially_copyable_v<ecs::Entity> &&
+			std::is_standard_layout_v<ecs::Entity> && sizeof(ecs::Entity) == sizeof(uint64_t) &&
+			offsetof(ecs::Entity, Id) == 0;
+
 		void WriteFront(core::ByteWriter &writer, MessageKind kind) {
 			writer.WriteUInt16(PROTOCOL_VERSION);
 			writer.WriteUInt8(static_cast<uint8_t>(kind));
@@ -30,8 +39,13 @@ namespace engine::replication {
 
 		void WriteEntities(core::ByteWriter &writer, const std::vector<ecs::Entity> &entities) {
 			writer.WriteUInt32(static_cast<uint32_t>(entities.size()));
-			for (const ecs::Entity entity : entities) {
-				writer.WriteUInt64(entity.Id);
+			// The wire is little endian. Copy handles only when their object layout agrees.
+			if constexpr (PACKED_ENTITY_IDS) {
+				writer.WriteRaw(entities.data(), entities.size() * sizeof(uint64_t));
+			} else {
+				for (const ecs::Entity entity : entities) {
+					writer.WriteUInt64(entity.Id);
+				}
 			}
 		}
 
@@ -46,8 +60,12 @@ namespace engine::replication {
 			}
 
 			into.resize(count);
-			for (uint32_t index = 0; index < count; index++) {
-				into[index] = ecs::Entity{reader.ReadUInt64()};
+			if constexpr (PACKED_ENTITY_IDS) {
+				return reader.ReadRaw(into.data(), static_cast<size_t>(count) * sizeof(uint64_t));
+			} else {
+				for (uint32_t index = 0; index < count; index++) {
+					into[index] = ecs::Entity{reader.ReadUInt64()};
+				}
 			}
 			return !reader.Failed();
 		}
@@ -73,6 +91,8 @@ namespace engine::replication {
 			return "group signatures";
 		case MessageKind::Disputed:
 			return "disputed";
+		case MessageKind::Schemas:
+			return "schemas";
 		}
 		return "?";
 	}
@@ -83,10 +103,19 @@ namespace engine::replication {
 		writer.WriteRaw(identify.Signature.Value.data(), identify.Signature.Value.size());
 	}
 
+	void WriteMessage(core::ByteWriter &writer, const SchemaChunk &chunk) {
+		WriteFront(writer, MessageKind::Schemas);
+		writer.WriteName(chunk.Component);
+		writer.WriteUInt32(chunk.TotalBytes);
+		writer.WriteUInt32(chunk.Offset);
+		WriteBytes(writer, chunk.Bytes);
+	}
+
 	void WriteMessage(core::ByteWriter &writer, const SnapshotChunk &chunk) {
 		WriteFront(writer, MessageKind::SnapshotChunk);
 		writer.WriteUInt8(static_cast<uint8_t>(chunk.Stage));
 		writer.WriteUInt64(chunk.Tick);
+		writer.WriteUInt64(chunk.Revision);
 		writer.WriteUInt32(chunk.TotalBytes);
 		writer.WriteUInt32(chunk.Offset);
 		WriteBytes(writer, chunk.Bytes);
@@ -95,7 +124,9 @@ namespace engine::replication {
 	void WriteMessage(core::ByteWriter &writer, const Delta &delta) {
 		WriteFront(writer, MessageKind::Delta);
 		writer.WriteUInt64(delta.Tick);
+		writer.WriteUInt64(delta.Revision);
 		writer.WriteUInt64(delta.Baseline);
+		writer.WriteUInt64(delta.BaselineRevision);
 
 		writer.WriteUInt16(delta.Part);
 		writer.WriteBool(delta.Final);
@@ -106,6 +137,7 @@ namespace engine::replication {
 			writer.WriteName(component.Component);
 			WriteEntities(writer, component.Entities);
 			WriteBytes(writer, component.Values);
+			WriteEntities(writer, component.Removed);
 		}
 	}
 
@@ -128,10 +160,28 @@ namespace engine::replication {
 		const uint16_t version = reader.ReadUInt16();
 		const uint8_t kind = reader.ReadUInt8();
 		if (reader.Failed() || version != PROTOCOL_VERSION ||
-			kind > static_cast<uint8_t>(MessageKind::Disputed)) {
+			kind > static_cast<uint8_t>(MessageKind::Schemas)) {
 			return std::nullopt;
 		}
 		return static_cast<MessageKind>(kind);
+	}
+
+	void TrafficBreakdown::Count(std::span<const std::byte> message) {
+		if (const auto kind = PeekMessageKind(message)) {
+			const auto index = static_cast<size_t>(*kind);
+			++Messages[index];
+			Bytes[index] += message.size();
+		} else {
+			++UnknownMessages;
+			UnknownBytes += message.size();
+		}
+	}
+
+	uint64_t TrafficBreakdown::TotalBytes() const {
+		uint64_t total = UnknownBytes;
+		for (const uint64_t bytes : Bytes)
+			total += bytes;
+		return total;
 	}
 
 	void WriteMessage(core::ByteWriter &writer, const User &user) {
@@ -168,6 +218,7 @@ namespace engine::replication {
 	void WriteMessage(core::ByteWriter &writer, const Applied &applied) {
 		WriteFront(writer, MessageKind::Applied);
 		writer.WriteUInt64(applied.Tick);
+		writer.WriteUInt64(applied.Revision);
 		writer.WriteUInt64(applied.ConsumedInput);
 	}
 
@@ -177,7 +228,7 @@ namespace engine::replication {
 		}
 
 		const uint8_t kind = reader.ReadUInt8();
-		if (reader.Failed() || kind > static_cast<uint8_t>(MessageKind::Disputed)) {
+		if (reader.Failed() || kind > static_cast<uint8_t>(MessageKind::Schemas)) {
 			return false;
 		}
 
@@ -185,18 +236,37 @@ namespace engine::replication {
 		read.Kind = static_cast<MessageKind>(kind);
 
 		switch (read.Kind) {
+		case MessageKind::Schemas: {
+			const std::string_view name = reader.ReadString();
+			read.Schema.TotalBytes = reader.ReadUInt32();
+			read.Schema.Offset = reader.ReadUInt32();
+			const uint32_t count = reader.ReadUInt32();
+			if (reader.Failed() || name.empty() ||
+				name.size() > ecs::Schemas::MAXIMUM_DEFINITION_NAME_BYTES ||
+				read.Schema.TotalBytes < sizeof(uint32_t) ||
+				read.Schema.TotalBytes > ecs::Schemas::MAXIMUM_DEFINITION_BYTES || count == 0 ||
+				count > reader.Remaining() ||
+				static_cast<uint64_t>(read.Schema.Offset) + count > read.Schema.TotalBytes)
+				return false;
+			read.Schema.Bytes.resize(count);
+			reader.ReadRaw(read.Schema.Bytes.data(), count);
+			read.Schema.Component = core::Name(name);
+			break;
+		}
+
 		case MessageKind::SnapshotChunk: {
 			// Range-checked here rather than cast blindly, for the reason this
 			// module's `AGENTS.md` gives about `MessageKind`: a value outside
 			// the enum reaches a `-Wswitch`-checked switch that has no arm for
 			// it, and the compiler cannot warn about a number it never saw.
 			const uint8_t stage = reader.ReadUInt8();
-			if (reader.Failed() || stage > static_cast<uint8_t>(SnapshotStage::World)) {
+			if (reader.Failed() || stage > static_cast<uint8_t>(SnapshotStage::Overlay)) {
 				return false;
 			}
 			read.Chunk.Stage = static_cast<SnapshotStage>(stage);
 
 			read.Chunk.Tick = reader.ReadUInt64();
+			read.Chunk.Revision = reader.ReadUInt64();
 			read.Chunk.TotalBytes = reader.ReadUInt32();
 			read.Chunk.Offset = reader.ReadUInt32();
 			if (reader.Failed() || !ReadBytes(reader, read.Chunk.Bytes)) {
@@ -212,7 +282,9 @@ namespace engine::replication {
 
 		case MessageKind::Delta: {
 			read.Delta.Tick = reader.ReadUInt64();
+			read.Delta.Revision = reader.ReadUInt64();
 			read.Delta.Baseline = reader.ReadUInt64();
+			read.Delta.BaselineRevision = reader.ReadUInt64();
 			read.Delta.Part = reader.ReadUInt16();
 			read.Delta.Final = reader.ReadBool();
 			read.Delta.ConsumedInput = reader.ReadUInt64();
@@ -233,7 +305,8 @@ namespace engine::replication {
 				if (reader.Failed() || !component.Component.IsValid()) {
 					return false;
 				}
-				if (!ReadEntities(reader, component.Entities) || !ReadBytes(reader, component.Values)) {
+				if (!ReadEntities(reader, component.Entities) || !ReadBytes(reader, component.Values) ||
+					!ReadEntities(reader, component.Removed)) {
 					return false;
 				}
 				read.Delta.Components.push_back(std::move(component));
@@ -259,6 +332,7 @@ namespace engine::replication {
 
 		case MessageKind::Applied:
 			read.Applied.Tick = reader.ReadUInt64();
+			read.Applied.Revision = reader.ReadUInt64();
 			read.Applied.ConsumedInput = reader.ReadUInt64();
 			break;
 

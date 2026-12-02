@@ -170,12 +170,29 @@ declare interface RBXScriptConnection {
 
 declare interface HeartbeatSignal {
 	Connect(handler: (deltaTime: number) => void): RBXScriptConnection;
+	Once(handler: (deltaTime: number) => void): RBXScriptConnection;
 }
 
 declare interface ChangedSignal {
 	Connect(handler: (property: string) => void): RBXScriptConnection;
 	Once(handler: (property: string) => void): RBXScriptConnection;
 	Equals(other: ChangedSignal): boolean;
+}
+
+// `ChangeHistoryService`'s events, answered in Studio plugins only.
+declare interface HistoryWaypointSignal {
+	Connect(handler: (waypoint: string) => void): RBXScriptConnection;
+	Once(handler: (waypoint: string) => void): RBXScriptConnection;
+}
+
+declare interface RecordingStartedSignal {
+	Connect(handler: (name: string, displayName: string) => void): RBXScriptConnection;
+	Once(handler: (name: string, displayName: string) => void): RBXScriptConnection;
+}
+
+declare interface RecordingFinishedSignal {
+	Connect(handler: (name: string, displayName: string, identifier: string, operation: string) => void): RBXScriptConnection;
+	Once(handler: (name: string, displayName: string, identifier: string, operation: string) => void): RBXScriptConnection;
 }
 
 declare interface RemoteEventSignal {
@@ -362,6 +379,27 @@ declare interface SoundService {
 	SetListener(listenerType: Enum.ListenerType, listener?: Instance | null): void;
 }
 
+// One collision group's properties, as `PhysicsService` hands them back. A
+// record and not a live object: read it again to see a later change.
+declare interface CollisionGroup {
+	Name: string;
+	// Every group this one collides with, itself included when it does.
+	CollidesWith: string[];
+}
+
+// Collision groups, read only. Registration and the collide matrix are set by
+// C++ and Studio, because the registry is shared by every world.
+declare interface PhysicsService {
+	// How many groups are registered, at least one: `Default` always exists.
+	readonly CollisionGroupCount: number;
+
+	// The named group, or null when nothing registered it.
+	GetCollisionGroup(name: string): CollisionGroup | null;
+
+	// Every group, in registration order, `Default` first.
+	GetCollisionGroups(): CollisionGroup[];
+}
+
 declare type EngineAttribute =
 	| boolean
 	| number
@@ -459,6 +497,7 @@ declare interface EnumItem { readonly Name: string; readonly EnumType: string; E
 
 declare namespace Enum {
 	interface AlphaMode extends EnumItem { readonly __enum: "AlphaMode"; }
+	interface AmbientOcclusionQuality extends EnumItem { readonly __enum: "AmbientOcclusionQuality"; }
 	interface AnimationPriority extends EnumItem { readonly __enum: "AnimationPriority"; }
 	interface ApplyStrokeMode extends EnumItem { readonly __enum: "ApplyStrokeMode"; }
 	interface AspectType extends EnumItem { readonly __enum: "AspectType"; }
@@ -478,11 +517,14 @@ declare namespace Enum {
 	interface EasingStyle extends EnumItem { readonly __enum: "EasingStyle"; }
 	interface ElasticBehavior extends EnumItem { readonly __enum: "ElasticBehavior"; }
 	interface FillDirection extends EnumItem { readonly __enum: "FillDirection"; }
+	interface FinishRecordingOperation extends EnumItem { readonly __enum: "FinishRecordingOperation"; }
 	interface Font extends EnumItem { readonly __enum: "Font"; }
 	interface HorizontalAlignment extends EnumItem { readonly __enum: "HorizontalAlignment"; }
+	interface InitialDockState extends EnumItem { readonly __enum: "InitialDockState"; }
 	interface InputPortLayout extends EnumItem { readonly __enum: "InputPortLayout"; }
 	interface ItemLineAlignment extends EnumItem { readonly __enum: "ItemLineAlignment"; }
 	interface KeyCode extends EnumItem { readonly __enum: "KeyCode"; }
+	interface LayerBlend extends EnumItem { readonly __enum: "LayerBlend"; }
 	interface LensShape extends EnumItem { readonly __enum: "LensShape"; }
 	interface LineJoinMode extends EnumItem { readonly __enum: "LineJoinMode"; }
 	interface ListenerType extends EnumItem { readonly __enum: "ListenerType"; }
@@ -493,13 +535,17 @@ declare namespace Enum {
 	interface NodePortDirection extends EnumItem { readonly __enum: "NodePortDirection"; }
 	interface NodePortEdge extends EnumItem { readonly __enum: "NodePortEdge"; }
 	interface NormalId extends EnumItem { readonly __enum: "NormalId"; }
+	interface ParticleChannel extends EnumItem { readonly __enum: "ParticleChannel"; }
 	interface ParticleEmitterShape extends EnumItem { readonly __enum: "ParticleEmitterShape"; }
 	interface ParticleEmitterShapeInOut extends EnumItem { readonly __enum: "ParticleEmitterShapeInOut"; }
 	interface ParticleEmitterShapeStyle extends EnumItem { readonly __enum: "ParticleEmitterShapeStyle"; }
 	interface ParticleFlipbookLayout extends EnumItem { readonly __enum: "ParticleFlipbookLayout"; }
 	interface ParticleFlipbookMode extends EnumItem { readonly __enum: "ParticleFlipbookMode"; }
 	interface ParticleOrientation extends EnumItem { readonly __enum: "ParticleOrientation"; }
+	interface ParticleResponse extends EnumItem { readonly __enum: "ParticleResponse"; }
+	interface PassStage extends EnumItem { readonly __enum: "PassStage"; }
 	interface ResamplerMode extends EnumItem { readonly __enum: "ResamplerMode"; }
+	interface RibbonTool extends EnumItem { readonly __enum: "RibbonTool"; }
 	interface ScaleType extends EnumItem { readonly __enum: "ScaleType"; }
 	interface ScriptLanguage extends EnumItem { readonly __enum: "ScriptLanguage"; }
 	interface ScrollBarInset extends EnumItem { readonly __enum: "ScrollBarInset"; }
@@ -526,7 +572,12 @@ declare namespace Enum {
 	interface VerticalAlignment extends EnumItem { readonly __enum: "VerticalAlignment"; }
 	interface VerticalScrollBarPosition extends EnumItem { readonly __enum: "VerticalScrollBarPosition"; }
 	interface ViewportUpdateMode extends EnumItem { readonly __enum: "ViewportUpdateMode"; }
+	interface VolumeChannel extends EnumItem { readonly __enum: "VolumeChannel"; }
 	interface VolumeShape extends EnumItem { readonly __enum: "VolumeShape"; }
+	interface WeatherBoundary extends EnumItem { readonly __enum: "WeatherBoundary"; }
+	interface WeatherDomain extends EnumItem { readonly __enum: "WeatherDomain"; }
+	interface WeatherMode extends EnumItem { readonly __enum: "WeatherMode"; }
+	interface WeatherTopBoundary extends EnumItem { readonly __enum: "WeatherTopBoundary"; }
 	interface ZIndexBehavior extends EnumItem { readonly __enum: "ZIndexBehavior"; }
 
 	const AlphaMode: {
@@ -534,6 +585,10 @@ declare namespace Enum {
 		readonly Transparency: AlphaMode;
 		readonly TintMask: AlphaMode;
 		readonly Opaque: AlphaMode;
+	};
+	const AmbientOcclusionQuality: {
+		readonly Full: AmbientOcclusionQuality;
+		readonly Half: AmbientOcclusionQuality;
 	};
 	const AnimationPriority: {
 		readonly Core: AnimationPriority;
@@ -588,6 +643,7 @@ declare namespace Enum {
 		readonly LockFirstPerson: CameraType;
 		readonly ShiftLock: CameraType;
 		readonly Scriptable: CameraType;
+		readonly Custom: CameraType;
 	};
 	const CloudComputeShader: {
 		readonly Cumulus: CloudComputeShader;
@@ -642,6 +698,11 @@ declare namespace Enum {
 		readonly Horizontal: FillDirection;
 		readonly Vertical: FillDirection;
 	};
+	const FinishRecordingOperation: {
+		readonly Commit: FinishRecordingOperation;
+		readonly Cancel: FinishRecordingOperation;
+		readonly Append: FinishRecordingOperation;
+	};
 	const Font: {
 		readonly Regular: Font;
 		readonly Bold: Font;
@@ -652,6 +713,13 @@ declare namespace Enum {
 		readonly Left: HorizontalAlignment;
 		readonly Center: HorizontalAlignment;
 		readonly Right: HorizontalAlignment;
+	};
+	const InitialDockState: {
+		readonly Top: InitialDockState;
+		readonly Bottom: InitialDockState;
+		readonly Left: InitialDockState;
+		readonly Right: InitialDockState;
+		readonly Float: InitialDockState;
 	};
 	const InputPortLayout: {
 		readonly Manual: InputPortLayout;
@@ -749,6 +817,13 @@ declare namespace Enum {
 		readonly Thumbstick1: KeyCode;
 		readonly Thumbstick2: KeyCode;
 	};
+	const LayerBlend: {
+		readonly Over: LayerBlend;
+		readonly Multiply: LayerBlend;
+		readonly Add: LayerBlend;
+		readonly Screen: LayerBlend;
+		readonly Height: LayerBlend;
+	};
 	const LensShape: {
 		readonly Sphere: LensShape;
 	};
@@ -797,6 +872,12 @@ declare namespace Enum {
 		readonly Bottom: NormalId;
 		readonly Front: NormalId;
 	};
+	const ParticleChannel: {
+		readonly Rain: ParticleChannel;
+		readonly Snow: ParticleChannel;
+		readonly Hail: ParticleChannel;
+		readonly All: ParticleChannel;
+	};
 	const ParticleEmitterShape: {
 		readonly Box: ParticleEmitterShape;
 		readonly Sphere: ParticleEmitterShape;
@@ -833,9 +914,30 @@ declare namespace Enum {
 		readonly VelocityParallel: ParticleOrientation;
 		readonly VelocityPerpendicular: ParticleOrientation;
 	};
+	const ParticleResponse: {
+		readonly Bounce: ParticleResponse;
+		readonly Stick: ParticleResponse;
+		readonly Die: ParticleResponse;
+	};
+	const PassStage: {
+		readonly Lighting: PassStage;
+		readonly Transparent: PassStage;
+	};
 	const ResamplerMode: {
 		readonly Default: ResamplerMode;
 		readonly Pixelated: ResamplerMode;
+	};
+	const RibbonTool: {
+		readonly None: RibbonTool;
+		readonly Select: RibbonTool;
+		readonly Scale: RibbonTool;
+		readonly Rotate: RibbonTool;
+		readonly Move: RibbonTool;
+		readonly Transform: RibbonTool;
+		readonly ColorPicker: RibbonTool;
+		readonly MaterialPicker: RibbonTool;
+		readonly Group: RibbonTool;
+		readonly Ungroup: RibbonTool;
 	};
 	const ScaleType: {
 		readonly Stretch: ScaleType;
@@ -991,9 +1093,32 @@ declare namespace Enum {
 		readonly FixedRate: ViewportUpdateMode;
 		readonly Manual: ViewportUpdateMode;
 	};
+	const VolumeChannel: {
+		readonly Fog: VolumeChannel;
+		readonly Humidity: VolumeChannel;
+		readonly Condensate: VolumeChannel;
+		readonly Rain: VolumeChannel;
+	};
 	const VolumeShape: {
 		readonly Box: VolumeShape;
 		readonly Ellipsoid: VolumeShape;
+	};
+	const WeatherBoundary: {
+		readonly Periodic: WeatherBoundary;
+		readonly Closed: WeatherBoundary;
+		readonly Open: WeatherBoundary;
+	};
+	const WeatherDomain: {
+		readonly Bounded: WeatherDomain;
+		readonly Horizon: WeatherDomain;
+	};
+	const WeatherMode: {
+		readonly Procedural: WeatherMode;
+		readonly Stateful: WeatherMode;
+	};
+	const WeatherTopBoundary: {
+		readonly Closed: WeatherTopBoundary;
+		readonly Escape: WeatherTopBoundary;
 	};
 	const ZIndexBehavior: {
 		readonly Global: ZIndexBehavior;
@@ -1183,18 +1308,117 @@ declare const Scope: {
 	new: () => Scope;
 };
 
+// A moment in UTC, held to the millisecond, with Roblox's members. `valueOf`
+// is its milliseconds, so `<` and `>` compare two of them; `Equals` is `==`.
+// Every date here replays: `now` is the world's anchored real time plus its
+// simulated time. Formats are en-us whatever locale is named.
+declare interface DateTimeParts {
+	Year: number;
+	Month: number;
+	Day: number;
+	Hour: number;
+	Minute: number;
+	Second: number;
+	Millisecond: number;
+}
+
 declare interface DateTime {
 	readonly UnixTimestamp: number;
 	readonly UnixTimestampMillis: number;
+	ToUniversalTime(): DateTimeParts;
+	ToLocalTime(): DateTimeParts;
+	ToIsoDate(): string;
+	FormatUniversalTime(format: string, locale: string): string;
+	FormatLocalTime(format: string, locale: string): string;
+	Equals(other: DateTime): boolean;
+	valueOf(): number;
 }
 
 declare const DateTime: {
-	// **Always throws**, hence `never`, and the refusal is the design: a world's
-	// clock is simulated, and a script branching on wall time produces a run
-	// that does not replay. The two below are what to use instead.
-	now: () => never;
+	now: () => DateTime;
+	// This engine's sugar for `now`.
+	GetUTCNow: () => DateTime;
+	// This world's simulated seconds as a date in 1970.
 	fromSimulated: () => DateTime;
 	fromUnixTimestamp: (seconds: number) => DateTime;
+	fromUnixTimestampMillis: (milliseconds: number) => DateTime;
+	fromUniversalTime: (
+		year?: number, month?: number, day?: number, hour?: number, minute?: number,
+		second?: number, millisecond?: number
+	) => DateTime;
+	fromLocalTime: (
+		year?: number, month?: number, day?: number, hour?: number, minute?: number,
+		second?: number, millisecond?: number
+	) => DateTime;
+	// `undefined` on text that is not an ISO 8601 date.
+	fromIsoDate: (iso: string) => DateTime | undefined;
+};
+
+declare interface OsDateTable {
+	year: number;
+	month: number;
+	day: number;
+	hour?: number;
+	min?: number;
+	sec?: number;
+	wday?: number;
+	yday?: number;
+	isdst?: boolean;
+}
+
+// Luau's `os`, over the same anchored clock as `DateTime`. `clock` is a real
+// timer sampled once per tick, so every script in one tick reads one value.
+declare const os: {
+	clock: () => number;
+	time: (date?: OsDateTable) => number;
+	date: (format?: string, time?: number) => string | OsDateTable;
+	difftime: (later: number, earlier?: number) => number;
+};
+
+// A stream is an ArrayBuffer or a typed-array view over the bytes it covers.
+type MeshStream = ArrayBuffer | ArrayBufferView;
+
+// Bulk, deterministic kernels over packed little-endian vertex streams: f32
+// values, u32 indices, u16 skin indices. Each returns false and writes nothing
+// when a stream is too short for its count or an index is out of range.
+// `script/MeshKernels.hpp` gives every layout.
+declare const MeshKernels: {
+	// out[i] += a * x[i] for count f32 values.
+	readonly Axpy: (out: MeshStream, a: number, x: MeshStream, count: number) => boolean;
+	// out[v * stride + k] += weights[v] * x[v * stride + k].
+	readonly WeightedAxpy: (out: MeshStream, weights: MeshStream, x: MeshStream, count: number, stride: number) => boolean;
+	// Linear blend skinning: 3x4 row-major matrices, 4 u16 indices and 4 f32
+	// weights per vertex.
+	readonly Transform: (
+		out: MeshStream,
+		input: MeshStream,
+		matrices: MeshStream,
+		indices: MeshStream,
+		weights: MeshStream,
+		count: number,
+	) => boolean;
+	// Area-weighted normals over u32 triangles; weld names each vertex's
+	// canonical vertex so seam duplicates share a normal.
+	readonly Normals: (
+		out: MeshStream,
+		positions: MeshStream,
+		triangles: MeshStream,
+		weld: MeshStream | null | undefined,
+		count: number,
+	) => boolean;
+	// Masked Laplacian smoothing over CSR adjacency (u32 offsets, u32 neighbours).
+	readonly Laplacian: (
+		out: MeshStream,
+		positions: MeshStream,
+		adjacency: [MeshStream, MeshStream] | { offsets: MeshStream; neighbours: MeshStream },
+		mask: MeshStream | null | undefined,
+		iterations: number,
+		amount: number,
+	) => boolean;
+	// out[i] = input[indices[i]], each element width 4-byte words.
+	readonly Gather: (out: MeshStream, input: MeshStream, indices: MeshStream, width: number) => boolean;
+	// out[indices[i]] = input[i]; a later entry wins a shared slot.
+	readonly Scatter: (out: MeshStream, input: MeshStream, indices: MeshStream, width: number) => boolean;
 };
 
 // --- the class tree -------------------------------------------------------
@@ -1202,6 +1426,7 @@ declare const DateTime: {
 declare interface Instance {
 	Name: string;
 	Parent: Instance;
+	Replicates: boolean;
 	readonly Changed: ChangedSignal;
 	IsA(className: string): boolean;
 	AddTag(tag: string): boolean;
@@ -1259,6 +1484,10 @@ declare interface Instance {
 	ApplyImpulse(impulse: Vector3): void;
 	SetAppliedForce(force: Vector3): void;
 	SetAppliedTorque(torque: Vector3): void;
+	// WeatherCompute only. Missing, disabled or unavailable models return null.
+	Sample(positionMetres: Vector3, groundHeightMetres?: number | null): WeatherSample | null;
+	SetSpawnSamples(samples: ArrayBuffer): boolean;
+	SetLayer(index: number, colour: Color3, alpha: number, size: number, acceleration: Vector3): boolean;
 	Break(): number;
 	SetLocalTransparency(value: number): void;
 	AddVertex(position: Vector3, normal?: Vector3, uv?: Vector2): number;
@@ -1268,7 +1497,14 @@ declare interface Instance {
 	SetVertexNormal(vertex: number, normal: Vector3): boolean;
 	SetVertexUV(vertex: number, uv: Vector2): boolean;
 	SetVertexColor(vertex: number, colour: Color3, alpha?: number): boolean;
-	SetGeometry(vertices: { Position: Vector3; Normal?: Vector3; UV?: Vector2; Color?: Color3; Alpha?: number }[], indices: number[]): Promise<boolean>;
+	SetGeometry(vertices: { Position: Vector3; Normal?: Vector3; UV?: Vector2; Color?: Color3; Alpha?: number; Joints?: number[]; Weights?: number[] }[], indices: number[]): Promise<boolean>;
+	SetGeometryFromBuffer(layout: EditableMeshBufferLayout, vertices: ArrayBuffer | ArrayBufferView, indices: ArrayBuffer | ArrayBufferView): Promise<boolean>;
+	SetVertexSkin(vertex: number, joints: number[], weights: number[]): boolean;
+	GetVertexSkin(vertex: number): { Joints: number[]; Weights: number[] } | null;
+	SetVertexAttribute(vertex: number, channel: number, values: number[]): boolean;
+	SetVertexStreamFromBuffer(field: "Position" | "Normal" | "UV" | "Color" | "Attribute0" | "Attribute1" | "Attribute2" | "Attribute3" | "Weld", buffer: ArrayBuffer | ArrayBufferView, first?: number, count?: number): boolean;
+	RecalculateNormals(first?: number, count?: number): boolean;
+	SetBones(bones: Instance[]): void;
 	Clear(): boolean;
 	/** Each keyframe is little-endian: joint u16 at 0, reserved u16 at 2, time f32 at 4, position xyz at 8, and quaternion xyzw at 20. */
 	BakeAnimation(duration: number, keyframes: ArrayBuffer): boolean;
@@ -1284,11 +1520,31 @@ declare interface Instance {
 	 * Buffers above the 64 MiB image ceiling raise before the image changes. */
 	ToBuffer(): ArrayBuffer;
 	FromBuffer(buffer: ArrayBuffer): boolean;
+	/** Bounded 1920x1080 imports; malformed data leaves the image unchanged. */
+	FromBase64(encoded: string, format: 'rgba8' | 'png' | 'jpeg'): boolean;
+	FromEncodedBuffer(buffer: ArrayBuffer, format: 'png' | 'jpeg'): boolean;
+	/** Raw RGBA8 bytes in current image space; empty string on export refusal. */
+	ToBase64(): string;
 	GetAttribute(name: string): EngineAttribute | null;
 	SetAttribute(name: string, value: EngineAttribute | null): void;
+	/** ImageGraph overrides; null restores the graph default. */
+	SetInput(name: string, value: number | boolean | Color3 | string | null): void;
+	GetInput(name: string): number | boolean | Color3 | string | null;
+	GetImage(output?: string): string;
+	/** ImageGraph JSON authored at runtime; validated like cooked content, null clears. */
+	SetGraphDocument(document: string | null): void;
+	GetGraphDocument(): string;
+	/** CPU-evaluated texels of an ImageGraph output in its format, or an EditableImage's RGBA8; null when a graph source cannot resolve in this world. */
+	ReadImage(output?: string): ArrayBuffer | null;
+	/** MeshPart UDIM set for one texture slot; null or {} clears it. */
+	SetTileTextures(slot: string, tiles: { [tile: number]: string } | null): void;
+	/** A value the part's shader declares with #pragma parameter; null restores its default. */
+	SetMaterialParameter(name: string, value: number | Vector2 | Vector3 | Color3 | Rect | null): void;
+	/** A texture it declares with #pragma texture: one content id or a UDIM set. */
+	SetMaterialTexture(name: string, content: string | { [tile: number]: string } | null): void;
 	GetAttributes(): { [name: string]: EngineAttribute };
 	GetAttributeChangedSignal(name: string): PropertyChangedSignal;
-	SetComponent(component: string, values: { [field: string]: any }): void;
+	SetComponent(component: string, values?: { [field: string]: any }): void;
 	GetComponent(component: string): { [field: string]: any } | null;
 	HasComponent(component: string): boolean;
 	RemoveComponent(component: string): void;
@@ -1351,20 +1607,15 @@ declare interface VectorField3D extends PVInstance {
 	Vector: Vector3;
 }
 
-declare interface GpuParticleField extends Instance {
-	CondensationAlpha: number;
-	CondensationColor: Color3;
-	CondensationSize: number;
-	DebrisAlpha: number;
-	DebrisColor: Color3;
-	DebrisSize: number;
+declare interface GpuParticleField extends PVInstance {
+	Bounds: Vector3;
 	Enabled: boolean;
 	Layers: number;
-	RainAlpha: number;
-	RainColor: Color3;
-	RainSize: number;
 	RequestedCount: number;
 	Seed: number;
+	Source: Instance;
+	SourceScale: number;
+	VelocityResponse: number;
 }
 
 declare interface BasePart extends PVInstance {
@@ -1377,6 +1628,7 @@ declare interface BasePart extends PVInstance {
 	AngularDamping: number;
 	CanCollide: boolean;
 	CanQuery: boolean;
+	CanTouch: boolean;
 	CastShadow: boolean;
 	CollisionGeometry: string;
 	CollisionGroup: string;
@@ -1405,15 +1657,6 @@ declare interface BasePart extends PVInstance {
 }
 
 declare interface Part extends BasePart {
-	StormDragCoefficient: number;
-	StormEnabled: boolean;
-	StormExposedArea: number;
-	StormForceScale: number;
-	StormMaximumBendRadians: number;
-	StormResponsePerSecond: number;
-	StormRestFrame: CFrame;
-	StormVegetationEnabled: boolean;
-	StormWindSpeedForMaximumBend: number;
 }
 
 declare interface SpawnLocation extends Part {
@@ -1476,6 +1719,9 @@ declare interface MeshPart extends BasePart {
 	Lod3Ratio: number;
 	LodBillboardTexture: string;
 	LodTargetQuadArea: number;
+	MaterialParameters: string;
+	MaterialTexture0: string;
+	MaterialTexture1: string;
 	MeshId: string;
 	MetalnessMap: string;
 	NormalMap: string;
@@ -1499,8 +1745,9 @@ declare interface SkinnedMeshPart extends MeshPart {
 }
 
 declare interface Camera extends PVInstance {
-	CameraSubject: Instance;
+	CameraSubject: Instance | null;
 	CameraSubjectAutomatic: boolean;
+	CameraType: Enum.CameraType;
 	FarPlaneZ: number;
 	FieldOfView: number;
 	ImageHeight: number;
@@ -1511,6 +1758,9 @@ declare interface Camera extends PVInstance {
 	RenderFeatureDisableMask: number;
 	RenderFeatureEnableMask: number;
 	SurfaceSize: Vector3;
+}
+
+declare interface WorldCamera extends Camera {
 }
 
 declare interface SurfaceCamera extends Camera {
@@ -1549,7 +1799,11 @@ declare interface Attachment extends Instance {
 }
 
 declare interface Material extends Instance {
+	Keywords: string;
 	MaterialId: string;
+	MaterialTexture0: string;
+	MaterialTexture1: string;
+	Parameters: string;
 	Shader: string;
 }
 
@@ -1691,27 +1945,30 @@ declare interface AtmosphereProcedural extends AtmosphereComponent {
 	Shader: Enum.AtmosphereProceduralShader;
 }
 
-declare interface Clouds extends Instance {
+declare interface CloudCompute extends Instance {
+	CellSize: number;
 	Color: Color3;
 	Cover: number;
 	Density: number;
+	Detail: number;
 	Enabled: boolean;
+	Height: number;
+	Seed: number;
+	Shader: Enum.CloudComputeShader;
+	Source: Instance;
+	Steps: number;
+	Thickness: number;
 	WindDirection: Vector2;
 	WindSpeed: number;
 }
 
-declare interface CloudProcedural extends Clouds {
-}
-
-declare interface CloudCompute extends CloudProcedural {
-	CellSize: number;
-	ComputeEnabled: boolean;
-	Detail: number;
-	Height: number;
-	Seed: number;
-	Shader: Enum.CloudComputeShader;
-	Steps: number;
-	Thickness: number;
+declare interface CloudShadows extends Instance {
+	Cascades: number;
+	DistanceMetres: number;
+	Enabled: boolean;
+	Resolution: number;
+	Strength: number;
+	UpdateSeconds: number;
 }
 
 declare interface Volume extends PVInstance {
@@ -1726,7 +1983,30 @@ declare interface Volume extends PVInstance {
 	Seed: number;
 	ShadowSteps: number;
 	Shape: Enum.VolumeShape;
+	Source: Instance;
+	SourceChannel: Enum.VolumeChannel;
+	SourceScale: number;
 	Steps: number;
+}
+
+declare interface PhysicalParticleField extends PVInstance {
+	Acceleration: Vector3;
+	Bounds: Vector3;
+	Color: Color3;
+	Enabled: boolean;
+	Jitter: number;
+	Lifetime: number;
+	MaxEventsPerStep: number;
+	MaxParticles: number;
+	Radius: number;
+	Rate: number;
+	Response: Enum.ParticleResponse;
+	Restitution: number;
+	Seed: number;
+	Source: Instance;
+	SourceChannel: Enum.ParticleChannel;
+	SourceScale: number;
+	Velocity: Vector3;
 }
 
 declare interface ShaderLens extends PVInstance {
@@ -1762,7 +2042,6 @@ declare interface SkyboxCompute extends Instance {
 	HorizonColor: Color3;
 	Seed: number;
 	Shader: Enum.SkyboxComputeShader;
-	StarDensity: number;
 	SunSize: number;
 	ZenithColor: Color3;
 }
@@ -1810,11 +2089,6 @@ declare interface JointInstance extends Instance {
 }
 
 declare interface Weld extends JointInstance {
-	StormBreakForce: number;
-	StormDamageRate: number;
-	StormIntegrity: number;
-	StormLinkEnabled: boolean;
-	StormMaterialStrength: number;
 }
 
 declare interface WeldConstraint extends Instance {
@@ -1822,16 +2096,144 @@ declare interface WeldConstraint extends Instance {
 	Enabled: boolean;
 	Part0: Instance;
 	Part1: Instance;
-	StormBreakForce: number;
-	StormDamageRate: number;
-	StormIntegrity: number;
-	StormLinkEnabled: boolean;
-	StormMaterialStrength: number;
+}
+
+declare interface BloomEffect extends Instance {
+	Enabled: boolean;
+	Intensity: number;
+	Radius: number;
+	Threshold: number;
+}
+
+declare interface DepthOfFieldEffect extends Instance {
+	Enabled: boolean;
+	FocusDistance: number;
+	FocusRange: number;
+	Intensity: number;
+	Radius: number;
+}
+
+declare interface GodRaysEffect extends Instance {
+	Enabled: boolean;
+	Intensity: number;
+	Radius: number;
+	Threshold: number;
+}
+
+declare interface FogEffect extends Instance {
+	Color: Color3;
+	Enabled: boolean;
+	End: number;
+	Start: number;
+}
+
+declare interface WeatherCompute extends CloudCompute {
+	readonly AlgorithmVersion: number;
+	AtmosphereDensityStrength: number;
+	AtmosphereGlareSuppression: number;
+	AtmosphereHazeStrength: number;
+	BaseHeightMetres: number;
+	BasePressureHectopascals: number;
+	BaseTemperatureCelsius: number;
+	BoundaryX: Enum.WeatherBoundary;
+	BoundaryZ: Enum.WeatherBoundary;
+	CellSizeMetres: number;
+	CondensateScale: number;
+	Coverage: number;
+	readonly DefinitionRevision: number;
+	Domain: Enum.WeatherDomain;
+	ExtentMetres: Vector3;
+	FeatureCells: number;
+	FogStrength: number;
+	FrontContrast: number;
+	GroundVapourFluxKilogramsPerSquareMetreSecond: number;
+	GrowthRate: number;
+	HailIntensity: number;
+	HorizonDistanceMetres: number;
+	IceFraction: number;
+	LayerName: string;
+	LiftMetresPerSecond: number;
+	LightningRate: number;
+	LodError: number;
+	MaintenanceSeconds: number;
+	MaximumLod: number;
+	MaximumResidentBricks: number;
+	Mode: Enum.WeatherMode;
+	Paused: boolean;
+	PrecipitationRate: number;
+	PressureVariationHectopascals: number;
+	RainFallSpeedMetresPerSecond: number;
+	ShadowCascades: number;
+	ShadowDistanceMetres: number;
+	ShadowResolution: number;
+	ShadowStrength: number;
+	ShadowUpdateSeconds: number;
+	ShadowsEnabled: boolean;
+	ShearMetresPerSecond: number;
+	StormIntensity: number;
+	TemperatureLapseCelsiusPerKilometre: number;
+	TemperatureVariationCelsius: number;
+	TerrainRevision: number;
+	ThicknessMetres: number;
+	TickRate: number;
+	TimeScale: number;
+	TopBoundary: Enum.WeatherTopBoundary;
+	TurbulenceMetresPerSecond: number;
+	VapourMixingRatio: number;
+	VapourScale: number;
+	WeatherEnabled: boolean;
+	WindMetresPerSecond: Vector3;
+}
+
+declare interface StarsEffect extends Instance {
+	Brightness: number;
+	Color: Color3;
+	ColorVariation: number;
+	Density: number;
+	Enabled: boolean;
+	HorizonFade: number;
+	Seed: number;
+	Size: number;
+	Twinkle: number;
 }
 
 declare interface ShaderScript extends Instance {
+	readonly CompileError: string;
 	readonly Revision: number;
 	Source: string;
+}
+
+declare interface ShaderModule extends Instance {
+	readonly Revision: number;
+	Source: string;
+}
+
+declare interface MaterialLayer extends Instance {
+	Blend: Enum.LayerBlend;
+	Channels: string;
+	Enabled: boolean;
+	Mask: string;
+	Opacity: number;
+	Order: number;
+	Shader: string;
+}
+
+declare interface MaterialGraph extends Instance {
+	readonly CompileError: string;
+	readonly Revision: number;
+	Source: string;
+}
+
+declare interface RenderPass extends Instance {
+	Composite: boolean;
+	Demand: string;
+	Enabled: boolean;
+	Order: number;
+	Output: string;
+	Parameters: string;
+	Scale: number;
+	Shader: string;
+	Stage: Enum.PassStage;
 }
 
 declare interface LensShader extends Instance {
@@ -1850,6 +2252,7 @@ declare interface EditableMesh extends Instance {
 }
 
 declare interface EditableImage extends Instance {
+	ColorSpace: string;
 	readonly ContentId: string;
 	PackingAttributes: number;
 	PackingFormat: string;
@@ -1858,9 +2261,16 @@ declare interface EditableImage extends Instance {
 	readonly Size: Vector2;
 }
 
+declare interface ImageGraph extends Instance {
+	Graph: string;
+	InstanceKey: string;
+	Output: string;
+}
+
 declare interface LuaSourceContainer extends Instance {
 	Disabled: boolean;
 	Language: Enum.ScriptLanguage;
+	Source: string;
 }
 
 declare interface Script extends LuaSourceContainer {
@@ -1878,6 +2288,82 @@ declare interface RemoteEvent extends Instance {
 }
 
 declare interface BindableEvent extends Instance {
+}
+
+declare interface PluginGuiService extends Instance {
+}
+
+declare interface Plugin extends Instance {
+	readonly GridSize: number;
+	readonly CollisionEnabled: boolean;
+	readonly IsDebuggable: boolean;
+	readonly Deactivation: GuiSignal;
+	readonly Unloading: GuiSignal;
+	CreateToolbar(name: string): PluginToolbar;
+	CreatePluginAction(actionId: string, text: string, statusTip: string, iconName?: string, allowBinding?: boolean): PluginAction;
+	CreatePluginMenu(id: string, title?: string, icon?: string): PluginMenu;
+	CreateDockWidgetPluginGui(pluginGuiId: string, info: DockWidgetPluginGuiInfo): DockWidgetPluginGui;
+	CreateDockWidgetPluginGuiAsync(pluginGuiId: string, info: DockWidgetPluginGuiInfo): DockWidgetPluginGui;
+	GetMouse(): PluginMouse;
+	GetSetting(key: string): unknown;
+	SetSetting(key: string, value: unknown): void;
+	Activate(exclusiveMouse: boolean): void;
+	Deactivate(): void;
+	IsActivated(): boolean;
+	IsActivatedWithExclusiveMouse(): boolean;
+	GetSelectedRibbonTool(): string;
+	SelectRibbonTool(tool: Enum.RibbonTool | string): void;
+	OpenScript(script: Instance, lineNumber?: number): void;
+	SaveFile(name: string, data: string | Uint8Array | ArrayBuffer, filters?: { Name?: string; Pattern: string }[]): Promise<string | null>;
+	OpenFile(filters?: { Name?: string; Pattern: string }[], asText?: boolean): Promise<{ Name: string; Data: Uint8Array | string } | null>;
+	SaveFolder(name: string, files: Record<string, string | Uint8Array | ArrayBuffer>): Promise<string | null>;
+	ReadFile(path: string): Uint8Array | null;
+	SetClipboard(text: string): void;
+	GetClipboard(): string;
+}
+
+declare interface PluginToolbar extends Instance {
+	CreateButton(buttonId: string, tooltip: string, iconName: string, text?: string): PluginToolbarButton;
+}
+
+declare interface PluginToolbarButton extends Instance {
+	Enabled: boolean;
+	Icon: string;
+	ClickableWhenViewportHidden: boolean;
+	readonly Click: GuiSignal;
+	SetActive(active: boolean): void;
+}
+
+declare interface PluginAction extends Instance {
+	readonly ActionId: string;
+	readonly Text: string;
+	readonly StatusTip: string;
+	readonly AllowBinding: boolean;
+	readonly Triggered: GuiSignal;
+}
+
+declare interface PluginMenu extends Instance {
+	Title: string;
+	Icon: string;
+	AddAction(action: PluginAction): void;
+	AddNewAction(actionId: string, text: string, icon?: string): PluginAction;
+	AddMenu(menu: PluginMenu): void;
+	AddSeparator(): void;
+	Clear(): boolean;
+	ShowAsync(): Promise<PluginAction | null>;
+}
+
+declare interface PluginMouse extends Instance {
+	readonly X: number;
+	readonly Y: number;
+	readonly ViewSizeX: number;
+	readonly ViewSizeY: number;
+	readonly Hit: CFrame;
+	readonly Origin: CFrame;
+	readonly Target: Instance | null;
+	readonly Button1Down: GuiSignal;
+	readonly Button1Up: GuiSignal;
+	readonly Move: GuiSignal;
 }
 
 declare interface ParticleEmitter extends Instance {
@@ -2359,6 +2845,8 @@ declare interface PluginGui extends LayerCollector {
 }
 
 declare interface DockWidgetPluginGui extends PluginGui {
+	Title: string;
+	BindToClose(callback?: () => void): void;
 }
 
 declare interface UIBase extends Instance {
@@ -2532,37 +3020,22 @@ declare interface Workspace extends WorldRoot {
 	CurrentCamera: Instance;
 	MaxSurfaces: number;
 	SurfaceBounces: number;
-	TerrainChunkSize: number;
-	TerrainEnabled: boolean;
-	TerrainGenerator: string;
-	TerrainSeed: number;
-	TerrainViewDistance: number;
+	readonly Terrain: Terrain;
 	Raycast(origin: Vector3, direction: Vector3, params?: RaycastParams): RaycastResult | null;
 	RaycastThroughPortals(origin: Vector3, direction: Vector3, params?: RaycastParams): RaycastResult | null;
 	OverlapBox(centre: Vector3, size: Vector3, params?: RaycastParams): Instance[];
 	OverlapSphere(centre: Vector3, radius: number, params?: RaycastParams): Instance[];
 	BlockCast(from: CFrame, size: Vector3, motion: Vector3, params?: RaycastParams): Instance[];
 	SphereCast(from: Vector3, radius: number, motion: Vector3, params?: RaycastParams): Instance[];
+	GetServerTimeNow(): number;
 }
 
 declare interface Lighting extends Service {
 	Ambient: Color3;
-	BloomIntensity: number;
-	BloomRadius: number;
-	BloomThreshold: number;
+	AmbientOcclusionQuality: Enum.AmbientOcclusionQuality;
 	Brightness: number;
 	ClockTime: number;
-	DepthOfFieldFocusDistance: number;
-	DepthOfFieldFocusRange: number;
-	DepthOfFieldIntensity: number;
-	DepthOfFieldRadius: number;
-	FogColor: Color3;
-	FogEnd: number;
-	FogStart: number;
 	GeographicLatitude: number;
-	GodRayIntensity: number;
-	GodRayRadius: number;
-	GodRayThreshold: number;
 	OutdoorAmbient: Color3;
 	PostProcessShader: string;
 	RenderFeatureDisableMask: number;
@@ -2585,6 +3058,20 @@ declare interface StarterGui extends Service {
 }
 
 declare interface ChangeHistoryService extends Service {
+	TryBeginRecording(name: string, displayName?: string): string | null;
+	FinishRecording(identifier: string, operation: Enum.FinishRecordingOperation, finalOptions?: Record<string, unknown>): boolean;
+	IsRecordingInProgress(identifier?: string): boolean;
+	GetCanUndo(): [boolean, string?];
+	GetCanRedo(): [boolean, string?];
+	Undo(): void;
+	Redo(): void;
+	SetWaypoint(name: string): void;
+	ResetWaypoints(): void;
+	SetEnabled(enabled: boolean): void;
+	readonly OnUndo: HistoryWaypointSignal;
+	readonly OnRedo: HistoryWaypointSignal;
+	readonly OnRecordingStarted: RecordingStartedSignal;
+	readonly OnRecordingFinished: RecordingFinishedSignal;
 }
 
 declare interface StarterPack extends Service {
@@ -2627,6 +3114,16 @@ declare interface Team extends Instance {
 	TeamColor: Color3;
 }
 
+declare interface Terrain extends Instance {
+	ChunkExtent: number;
+	ChunkResolution: number;
+	Enabled: boolean;
+	Generator: string;
+	Seed: number;
+	VerticalExtent: number;
+	ViewDistance: number;
+}
+
 // --- the bus services ------------------------------------------------------
 
 // Every word `script::DescribeStatus` can hand back, generated from that
@@ -2661,6 +3158,12 @@ declare interface TeleportService {
 	/** A correlated authority result, delivered at the next client script beat. */
 	readonly TeleportResult: TeleportResultSignal;
 
+	/** A player was handed to the server holding the destination; it stays until its client leaves. */
+	readonly Teleported: TeleportedSignal;
+
+	/** A teleport to another server did not happen; the player is still here. */
+	readonly TeleportInitFailed: TeleportInitFailedSignal;
+
 	// The ProcessReceipt-style authority hook. Only `Processed` permits the
 	// server to move the assigned player; `Message` travels back to the client.
 	TeleportRequested: ((request: {
@@ -2684,6 +3187,16 @@ declare interface TeleportResultSignal {
 	Once(handler: (id: number, decision: Enum.TeleportRequestDecision, message: string) => void): RBXScriptConnection;
 }
 
+declare interface TeleportedSignal {
+	Connect(handler: (player: Instance, place: string) => void): RBXScriptConnection;
+	Once(handler: (player: Instance, place: string) => void): RBXScriptConnection;
+}
+
+declare interface TeleportInitFailedSignal {
+	Connect(handler: (player: Instance, place: string, message: string) => void): RBXScriptConnection;
+	Once(handler: (player: Instance, place: string, message: string) => void): RBXScriptConnection;
+}
+
 declare interface MemoryStoreService {
 	GetAsync(key: string): Promise<StoreReply>;
 	SetAsync(key: string, value: unknown): Promise<StoreReply>;
@@ -2697,8 +3210,36 @@ declare interface DataStoreService {
 	RemoveAsync(key: string): Promise<StoreReply>;
 }
 
+// Copied accepted weather values in the named physical units. Tick and Epoch are exact decimal
+// uint64 text. Mutating this dictionary never changes the atmosphere.
+declare interface WeatherSample {
+	Layer: string;
+	Mode: "Procedural" | "Stateful";
+	Tick: string;
+	Epoch: string;
+	DefinitionRevision: number;
+	CondensateKilogramsPerCubicMetre: number;
+	VapourKilogramsPerKilogram: number;
+	TemperatureCelsius: number;
+	PressureHectopascals: number;
+	WindMetresPerSecond: Vector3;
+	IceFraction: number;
+	LiquidMillimetresPerHour: number;
+	SnowMillimetresPerHour: number;
+	HailMillimetresPerHour: number;
+	MeltingFraction: number;
+	SpawnSeed: number;
+	FogExtinctionPerMetre: number;
+	ChargeSeparation: number;
+	HailGrowth: number;
+}
+
 declare interface RunService {
 	readonly Heartbeat: HeartbeatSignal;
+	IsServer(): boolean;
+	IsClient(): boolean;
+	IsStudio(): boolean;
+	IsReplica(): boolean;
 }
 
 // One channel's arrivals, handed back by `OpenChannel`. `(message,
@@ -2754,10 +3295,98 @@ declare interface ContentService {
 	GetFlipbook(texture: string): { Side: number; Frames: number; FrameRate: number } | null;
 
 	GetTriangleCount(mesh: string): number;
+
+	// The lens shaders the engine ships, which `ShaderLens.Shader` may name
+	// without a `LensShader` instance.
+	GetBuiltInLensShaders(): string[];
+
+	// A received mesh's geometry and skeleton, or null before it arrives and on
+	// a headless server. `Vertices` feeds `EditableMesh.SetGeometryFromBuffer`.
+	ReadMesh(mesh: string): MeshReadout | null;
 }
 
-// Runs a rectangular batch of values compatible with `math.noise` without
-// holding the VM thread. The result is flat and row-major.
+type EditableMeshBufferField = number | { Offset: number; Stride?: number };
+interface EditableMeshBufferLayout {
+	VertexCount: number;
+	IndexFormat?: "u16" | "u32";
+	Stride?: number;
+	Position: EditableMeshBufferField;
+	Normal?: EditableMeshBufferField;
+	UV?: EditableMeshBufferField;
+	Color?: EditableMeshBufferField;
+	Alpha?: EditableMeshBufferField;
+	Joints?: EditableMeshBufferField;
+	Weights?: EditableMeshBufferField;
+	Attribute0?: EditableMeshBufferField;
+	Attribute1?: EditableMeshBufferField;
+	Attribute2?: EditableMeshBufferField;
+	Attribute3?: EditableMeshBufferField;
+}
+interface MeshReadout {
+	VertexCount: number;
+	IndexCount: number;
+	JointCount: number;
+	Layout: EditableMeshBufferLayout;
+	Vertices: ArrayBuffer;
+	Indices: ArrayBuffer;
+	Submeshes: { FirstIndex: number; IndexCount: number }[];
+	Skeleton: { Name: string; Parent: number; Rest: CFrame; InverseBind: CFrame }[];
+}
+
+type ComputeElement = "u32" | "f32" | "f32x4";
+type ComputeAccess = "Read" | "Write" | "ReadWrite";
+// Opaque decimal ticket. Keep its string form; it can exceed exact numeric range.
+declare const computeTicketBrand: unique symbol;
+type ComputeTicket = string & { readonly [computeTicketBrand]: true };
+interface ComputeBuffer {
+	Name: string;
+	Type: ComputeElement;
+	Capacity: number;
+	Count?: number;
+	CountBuffer?: string;
+	Access?: ComputeAccess;
+	External?: boolean;
+}
+interface ComputePort {
+	Name: string;
+	Type: ComputeElement;
+	Access?: ComputeAccess;
+	Set: number;
+	Binding: number;
+	MinimumBytes?: number;
+}
+type ComputeBuiltIn = "compute-classify.comp" | "compute-scan.comp" | "compute-add-offsets.comp" | "compute-scatter.comp";
+type ComputeKernel = {
+	Name: string;
+	Version?: number;
+	Local: [number, number, number];
+	Ports: ComputePort[];
+} & ({ Source: string; BuiltIn?: never } | { Source?: never; BuiltIn: ComputeBuiltIn });
+interface ComputeBinding { Port: string; Buffer: string; }
+interface ComputePass {
+	Name: string;
+	Kernel: string;
+	DispatchBuffer: string;
+	Bindings: ComputeBinding[];
+}
+interface ComputePlan {
+	Buffers: ComputeBuffer[];
+	Kernels: ComputeKernel[];
+	Passes: ComputePass[];
+	ErrorBuffers?: string[];
+}
+interface ComputeInput { Name: string; Type: ComputeElement; Count: number; }
+interface ComputeOutputRequest { Name: string; MaximumElements: number; }
+interface ComputeRequest { Inputs: ComputeInput[]; Outputs: ComputeOutputRequest[]; }
+interface ComputeOutput { Name: string; Type: ComputeElement; Count: number; Bytes: number; }
+interface ComputePoll {
+	Status: "pending" | "complete" | "failed" | "cancelled";
+	Code: string;
+	Detail: string;
+	Outputs: ComputeOutput[];
+}
+
+// CPU noise batches and owner-bound asynchronous GPU buffer graphs.
 declare interface ComputeService {
 	NoiseGridAsync(
 		width: number,
@@ -2768,6 +3397,209 @@ declare interface ComputeService {
 		context?: "Serial" | "Threaded" | "Processed",
 		originY?: number
 	): Promise<number[]>;
+	StockGraph(name: "StableCompactU32", capacity: number): ComputePlan;
+	DefineGraph(name: string, plan: ComputePlan): ComputeTicket;
+	// Copied buffers follow Inputs order and contain exactly Count * element stride bytes.
+	SubmitGraph(name: string, request: ComputeRequest, ...inputs: ArrayBuffer[]): ComputeTicket;
+	PollGraph(ticket: ComputeTicket): ComputePoll;
+	// A read copies at most 65536 bytes from a completed output.
+	ReadGraphResult(ticket: ComputeTicket, name: string, offset: number, maximumBytes: number): ArrayBuffer;
+	CancelGraph(ticket: ComputeTicket): boolean;
+	ReleaseGraph(ticket: ComputeTicket): boolean;
+}
+
+type NpcCadenceDomain = "perception" | "behaviour";
+type NpcCadenceReason = "current" | "first_update" | "scheduled" | "maximum_staleness"
+	| "revision_changed" | "critical" | "demotion_hold" | "invalid_policy" | "clock_reset";
+interface NpcCadenceAdmission { due: boolean; reason: NpcCadenceReason; token: number; }
+interface NpcPerception { visible: boolean; target_position: Vector3; }
+
+// Node graphs a script builds, runs and draws. See NodeGraphService.hpp.
+type NodeGraphHandle = number;
+interface NodeGraphNodeReport { Status: string; Note: string; Milliseconds: number; Bytes: number; }
+interface NodeGraphReport { RunNumber: number; Ran: number; Cached: number; Skipped: number; Waiting: number;
+	Failed: number; Bypassed: number; Budget: number; Milliseconds: number; Complete: boolean; PeakBytes: number;
+	RetainedBytes: number; Nodes: Record<string, NodeGraphNodeReport>; }
+interface NodeGraphConnection { Connected: boolean; Disconnect(): void; }
+interface NodeGraphSignal { Connect(handler: (info: any) => void): NodeGraphConnection; }
+declare class NodeGraphRegistry {
+	constructor();
+	DefineType(id: string, spec?: { Label?: string; Wire?: Color3 }): void;
+	DefineNode(spec: { Id: string; Version?: number; Category?: string; Label?: string; Inputs?: any[]; Outputs?: any[];
+		Params?: any[]; Pure?: boolean; Bypass?: { Input: string; Output: string }[];
+		Evaluate?: (ctx: { Node: string }, inputs: Record<string, any>) => Record<string, any> | undefined }): void;
+	Destroy(): void;
+}
+declare class NodeGraphGraph {
+	constructor(registry: NodeGraphRegistry);
+	Registry: NodeGraphRegistry;
+	AddNode(def: string, params?: Record<string, any>, position?: { X: number; Y: number }, id?: string): string;
+	RemoveNode(node: string): boolean;
+	Link(from: string, fromPort: string, to: string, toPort: string): void;
+	Unlink(from: string, fromPort: string, to: string, toPort: string): boolean;
+	SetParam(node: string, name: string, value: any): void;
+	MoveNode(node: string, position: { X: number; Y: number }): void;
+	SetBypass(node: string, bypassed: boolean): void;
+	SetCollapsed(node: string, collapsed: boolean): void;
+	Save(): string;
+	Load(text: string): void;
+	PublishTo(instance: Instance): void;
+	Commit(): void;
+	static load(registry: NodeGraphRegistry, text: string): NodeGraphGraph;
+	static subscribe(registry: NodeGraphRegistry, instance: Instance): NodeGraphGraph;
+	static fromImageGraph(instance: ImageGraph): NodeGraphGraph;
+	static fromProcedural(): NodeGraphGraph;
+	static hostNames(): string[];
+	static fromHost(name: string): NodeGraphGraph;
+	GetNodes(): any[];
+	GetLinks(): any[];
+	Validate(domain?: string): any[];
+	Destroy(): void;
+}
+declare class NodeGraphRunner {
+	constructor(graph: NodeGraphGraph, domain?: string);
+	Graph: NodeGraphGraph;
+	Domain: string;
+	PreRun: NodeGraphSignal; PostRun: NodeGraphSignal; PreNode: NodeGraphSignal; PostNode: NodeGraphSignal;
+	PreCompute: NodeGraphSignal; PostCompute: NodeGraphSignal;
+	Run(inputs?: Record<string, Record<string, any>>): NodeGraphReport;
+	RunAsync(inputs?: Record<string, Record<string, any>>): Promise<NodeGraphReport>;
+	Output(node: string, port: string): any;
+	Destroy(): void;
+}
+declare class NodeGraphView {
+	constructor(graph: NodeGraphGraph, options?: Record<string, any>);
+	Graph: NodeGraphGraph;
+	Parent: Instance | undefined;
+	Paint: ((commands: any[], graph: NodeGraphGraph) => void) | undefined;
+	Size: { X: number; Y: number } | undefined;
+	SetTheme(options: Record<string, any>): void;
+	GetDrawCommands(size?: { X: number; Y: number }): any[];
+	Refresh(): void;
+	Destroy(): void;
+}
+declare const NodeGraph: {
+	Registry: typeof NodeGraphRegistry;
+	Graph: typeof NodeGraphGraph;
+	Runner: typeof NodeGraphRunner;
+	View: typeof NodeGraphView;
+	Themes: string[];
+	Domains: string[];
+};
+declare interface NodeGraphService {
+	CreateRegistry(): NodeGraphHandle;
+	DefineType(registry: NodeGraphHandle, id: string, spec?: any): void;
+	DefineNode(registry: NodeGraphHandle, spec: any, evaluate?: any): void;
+	CreateGraph(registry: NodeGraphHandle): NodeGraphHandle;
+	AddNode(graph: NodeGraphHandle, def: string, params?: any, x?: number, y?: number, id?: string): string;
+	RemoveNode(graph: NodeGraphHandle, node: string): boolean;
+	Link(graph: NodeGraphHandle, from: string, fromPort: string, to: string, toPort: string): void;
+	Unlink(graph: NodeGraphHandle, from: string, fromPort: string, to: string, toPort: string): boolean;
+	SetParam(graph: NodeGraphHandle, node: string, name: string, value: any): void;
+	MoveNode(graph: NodeGraphHandle, node: string, x: number, y: number): void;
+	SetBypass(graph: NodeGraphHandle, node: string, bypassed?: boolean): void;
+	SetCollapsed(graph: NodeGraphHandle, node: string, collapsed?: boolean): void;
+	Save(graph: NodeGraphHandle): string;
+	Load(graph: NodeGraphHandle, text: string): void;
+	OpenImageGraph(document: string): { Graph: NodeGraphHandle; Registry: NodeGraphHandle };
+	WriteImageGraph(graph: NodeGraphHandle): string;
+	OpenProcedural(): { Graph: NodeGraphHandle; Registry: NodeGraphHandle };
+	HostGraphNames(): string[];
+	OpenHostGraph(name: string): { Graph: NodeGraphHandle; Registry: NodeGraphHandle };
+	GetNodes(graph: NodeGraphHandle): any[];
+	GetLinks(graph: NodeGraphHandle): any[];
+	Validate(graph: NodeGraphHandle, domain?: string): any[];
+	CreateRunner(graph: NodeGraphHandle, domain?: string): NodeGraphHandle;
+	SetHook(runner: NodeGraphHandle, name: string, hook?: any): void;
+	Run(runner: NodeGraphHandle, inputs?: any): NodeGraphReport;
+	Output(runner: NodeGraphHandle, node: string, port: string): any;
+	CreateView(graph: NodeGraphHandle, options?: any): NodeGraphHandle;
+	SetViewTheme(view: NodeGraphHandle, options: any): void;
+	SetViewRun(view: NodeGraphHandle, runner: NodeGraphHandle): void;
+	GetDrawCommands(view: NodeGraphHandle, width: number, height: number): any[];
+	RenderView(view: NodeGraphHandle, canvas: Instance): void;
+	SyncView(view: NodeGraphHandle): void;
+	ResetView(view: NodeGraphHandle): void;
+	Destroy(handle: NodeGraphHandle): void;
+	ObjectCount(): number;
+	ThemeNames(): string[];
+	Domains(): string[];
+}
+
+// Admission and publication for authored NPC work and optional presentation tiers.
+// Omitted presentation pairs preserve existing policy or keep new subjects full fidelity.
+declare interface UpdateCadenceService {
+	Configure(actor: Instance, identity: string, perceptionIntervalTicks: number,
+		perceptionMaximumStalenessTicks: number, behaviourIntervalTicks: number,
+		behaviourMaximumStalenessTicks: number, demotionDelayTicks: number,
+		visualPoseIntervalTicks?: number, visualPoseMaximumStalenessTicks?: number,
+		cosmeticEffectsIntervalTicks?: number, cosmeticEffectsMaximumStalenessTicks?: number): boolean;
+	SetCombat(actor: Instance, active: boolean): boolean;
+	BeginUpdate(actor: Instance, domain: NpcCadenceDomain, sourceRevision: number): NpcCadenceAdmission;
+	CommitPerception(actor: Instance, token: number, sourceRevision: number,
+		visible: boolean, targetPosition: Vector3, completed: boolean): boolean;
+	CommitBehaviour(actor: Instance, token: number, sourceRevision: number,
+		moveDirection: Vector3, completed: boolean): boolean;
+	Perception(actor: Instance): NpcPerception | null;
+	Behaviour(actor: Instance): Vector3 | null;
+	CombatReady(actor: Instance, sourceRevision: number): boolean;
+}
+
+declare const proceduralTicketBrand: unique symbol;
+type ProceduralTicket = string & { readonly [proceduralTicketBrand]: true };
+interface ProceduralRegion { X: number; Z: number; Cells: number; }
+interface ProceduralSourceKey { Kind: "Village" | "Entrance"; Name: string; }
+interface ProceduralSource extends ProceduralSourceKey {
+	X: number;
+	Z: number;
+	TargetVillage?: string;
+}
+interface ProceduralParameter { Node: string; Name: string; Value: number; }
+interface ForestVillageConfiguration {
+	Name: string;
+	// Unsigned 64-bit seed in decimal string form.
+	Seed: string;
+	Regions: ProceduralRegion[];
+	Sources: ProceduralSource[];
+	Parameters?: ProceduralParameter[];
+}
+interface ProceduralSpline { Name: string; EntranceName: string; ControlX: number; ControlZ: number; }
+type ProceduralOverride = { TargetId: string; Action: "Delete" } | {
+	TargetId: string;
+	Action: "Replace";
+	X: number;
+	Z: number;
+	RotationQuarterTurns: number;
+	Variant: number;
+	Material: number;
+	SourceName: string;
+};
+interface ProceduralProgress {
+	Status: "Pending" | "Ready" | "Canceled" | "Failed" | "Published";
+	CandidateCells: number;
+	WorkUnits: number;
+	SpatialTests: number;
+	Placements: number;
+	Roads: number;
+	ArtifactDigest: string;
+	Diagnostic: string;
+}
+
+// Copied CPU generation and signed baked-region references.
+declare interface ProceduralService {
+	ConfigureForestVillage(configuration: ForestVillageConfiguration): boolean;
+	SetSource(source: ProceduralSource): boolean;
+	RemoveSource(source: ProceduralSourceKey): boolean;
+	SetSpline(spline: ProceduralSpline): boolean;
+	RemoveSpline(name: string): boolean;
+	SetOverride(override: ProceduralOverride): boolean;
+	RemoveOverride(targetId: string): boolean;
+	Generate(scope: ProceduralRegion, mesh: EditableMesh, part: MeshPart): ProceduralTicket;
+	UseBaked(scope: ProceduralRegion, mesh: EditableMesh, part: MeshPart, descriptionName: string): boolean;
+	Progress(ticket: ProceduralTicket): ProceduralProgress;
+	Cancel(ticket: ProceduralTicket): boolean;
+	Publish(tickets: ProceduralTicket[]): boolean;
+	Release(ticket: ProceduralTicket): boolean;
 }
 
 interface DataSceneOptions {
@@ -3005,6 +3837,9 @@ declare const MemoryStoreService: MemoryStoreService;
 declare const DataStoreService: DataStoreService;
 declare const RunService: RunService;
 declare const ComputeService: ComputeService;
+declare const UpdateCadenceService: UpdateCadenceService;
+declare const NodeGraphService: NodeGraphService;
+declare const ProceduralService: ProceduralService;
 declare const DataSceneService: DataSceneService;
 declare const TweenService: TweenService;
 declare const Debris: Debris;
@@ -3023,6 +3858,7 @@ declare const ContextActionService: ContextActionService;
 declare const SettingsService: SettingsService;
 declare const UserInputService: UserInputService;
 declare const SoundService: SoundService;
+declare const PhysicsService: PhysicsService;
 
 // The world this script runs on. `game` is the universe above it.
 declare const workspace: Workspace;
@@ -3032,7 +3868,9 @@ declare const workspace: Workspace;
 // world object is not an argument.
 interface EngineWorld {
 	// Declares a component, or agrees with one already declared with exactly
-	// these fields. Returns whether this call created it.
+	// these fields. Returns whether this call created it. A `string` value
+	// holds at most 65536 bytes. Legal at any time; a declaration that
+	// disagrees with one already held throws.
 	DefineComponent(component: string, fields: { [field: string]: string }): boolean;
 
 	HasComponentType(component: string): boolean;
@@ -3040,6 +3878,9 @@ interface EngineWorld {
 	// The field list a component was declared with, in a shape
 	// `DefineComponent` accepts back.
 	GetComponentSchema(component: string): { [field: string]: string } | null;
+	// Replaces a component's tags. `replicated` shares it with clients, which
+	// learn the definition from the server. A world save carries every script
+	// component an instance holds, tagged or not.
 	SetComponentTags(component: string, tags: string[]): boolean;
 	SetComponentFieldTags(component: string, field: string, tags: string[]): boolean;
 	ExposeComponentField(component: string, field: string, exposed: boolean): boolean;
@@ -3062,9 +3903,142 @@ interface EngineWorld {
 	QueryFiltered(include: string[], exclude: string[]): Instance[];
 
 	Count(...components: string[]): number;
+
+	// Calls the last argument once per entity carrying every named component,
+	// as `body(entity, value...)`, each value what `GetComponent` answers.
+	// Engine components work too. Matches are gathered first, and an entity an
+	// earlier call destroyed or stripped is skipped, so a body may write.
+	ForEach(
+		...args: [...components: string[], body: (entity: Instance, ...values: ({ [field: string]: any } | null)[]) => void]
+	): void;
+
+	// `ForEach` as a read-only pass. Every write (`SetComponent`, a property
+	// assignment, `Instance.new`, a method not named like a read) throws inside
+	// the body, and the visit order is not promised.
+	ForEachParallel(
+		...args: [...components: string[], body: (entity: Instance, ...values: ({ [field: string]: any } | null)[]) => void]
+	): void;
 }
 
 declare const World: EngineWorld;
+
+// A Studio plugin's own `Plugin` instance, matching the Luau half. The plugin
+// host installs it, with `Selection`, `ChangeHistoryService` and
+// `DockWidgetPluginGuiInfo` below, in a plugin VM and nowhere else.
+declare const plugin: Plugin;
+
+// Studio's selection. Each call takes and answers an array of instances.
+declare interface SelectionService {
+	Get(): Instance[];
+	Set(instances: Instance[]): void;
+	Add(instances: Instance[]): void;
+	Remove(instances: Instance[]): void;
+	readonly SelectionChanged: GuiSignal;
+}
+
+declare const Selection: SelectionService;
+
+// The universe's rendering profiles, read only. A profile is named by the
+// string a world's `RenderingProfile` setting holds.
+declare interface RenderPipelineService {
+	// Every profile name.
+	GetProfiles(): string[];
+	// Where each moved node sits on the canvas. A node never moved is absent.
+	// Null for an unknown profile.
+	GetNodePositions(profile: string): { [node: string]: { X: number; Y: number } } | null;
+	// What wiring a `from` output into a `to` input drops, such as
+	// `("RGBA16F", "RGBA8")`, or null when nothing is lost.
+	WhatIsLost(from: string, to: string): string | null;
+	// Every node in document order. Null for an unknown profile.
+	GetNodes(profile: string): RenderPipelineNode[] | null;
+	// Every registered node kind, sorted by `Kind`.
+	GetNodeKinds(): RenderPipelineNodeKind[];
+
+	// The edits. Each is one undoable step in Studio's history, groups into a
+	// `ChangeHistoryService` recording like any other edit, and throws with
+	// the reason when refused. Every world selecting the profile renders it.
+
+	// Adds a node of a registered kind at `(x, y)` with every port unwired.
+	AddNode(profile: string, name: string, kind: string, x?: number, y?: number): void;
+	MoveNode(profile: string, name: string, x: number, y: number): void;
+	SetNodeEnabled(profile: string, name: string, enabled: boolean): void;
+	// Wires an output into an input of the same resource kind, and returns
+	// the resource they now share. An unwired output gets a new resource named
+	// `<node>.<port>`.
+	ConnectPorts(profile: string, from: string, output: string, to: string, input: string): string;
+	// Leaves one port's row empty.
+	DisconnectPort(profile: string, node: string, port: string): void;
+}
+
+// One port binding of a pipeline node. `Resource` is absent for an empty row.
+declare interface RenderPipelineBinding {
+	Port: string;
+	Resource?: string;
+}
+
+// One node of a rendering profile, as `RenderPipelineService.GetNodes` reads it.
+declare interface RenderPipelineNode {
+	Name: string;
+	Kind: string;
+	Scope: string;
+	Enabled: boolean;
+	X: number;
+	Y: number;
+	// Whether the node has been placed at all; an unplaced node sits at 0, 0.
+	Moved: boolean;
+	Reads: RenderPipelineBinding[];
+	Writes: RenderPipelineBinding[];
+	Parameters: { [key: string]: string };
+}
+
+// One slot of a node kind.
+declare interface RenderPipelinePort {
+	Name: string;
+	Kind: string;
+	Format: string;
+	Required: boolean;
+	Summary: string;
+}
+
+// One registered node kind and its slots.
+declare interface RenderPipelineNodeKind {
+	Kind: string;
+	Label: string;
+	Summary: string;
+	Category: string;
+	// Produces something from nothing, so it needs no input.
+	Source: boolean;
+	// May appear more than once in one profile.
+	Repeatable: boolean;
+	Inputs: RenderPipelinePort[];
+	Outputs: RenderPipelinePort[];
+}
+
+declare const RenderPipelineService: RenderPipelineService;
+declare const ChangeHistoryService: ChangeHistoryService;
+
+// `DockWidgetPluginGuiInfo.new(...)`, a plain object rather than an instance.
+interface DockWidgetPluginGuiInfo {
+	InitialDockState?: string;
+	InitialEnabled?: boolean;
+	InitialEnabledShouldOverrideRestore?: boolean;
+	FloatingXSize?: number;
+	FloatingYSize?: number;
+	MinWidth?: number;
+	MinHeight?: number;
+}
+
+declare const DockWidgetPluginGuiInfo: {
+	new: (
+		initialDockState?: Enum.InitialDockState | string,
+		initialEnabled?: boolean,
+		initialEnabledShouldOverrideRestore?: boolean,
+		floatingXSize?: number,
+		floatingYSize?: number,
+		minWidth?: number,
+		minHeight?: number
+	) => DockWidgetPluginGuiInfo;
+};
 
 // An alias for `null`, because this is a Roblox-shaped API and a Roblox author
 // writes `part.Parent = nil`. A third empty value would be a footgun wearing a
@@ -3104,6 +4078,8 @@ declare const game: {
 		(service: "Teams"): Teams;
 		(service: "RunService"): RunService;
 		(service: "ComputeService"): ComputeService;
+		(service: "UpdateCadenceService"): UpdateCadenceService;
+		(service: "ProceduralService"): ProceduralService;
 		(service: "DataSceneService"): DataSceneService;
 		(service: "MessagingService"): MessagingService;
 		(service: "TeleportService"): TeleportService;
@@ -3118,6 +4094,9 @@ declare const game: {
 		(service: "ContextActionService"): ContextActionService;
 		(service: "UserInputService"): UserInputService;
 		(service: "SoundService"): SoundService;
+		(service: "PhysicsService"): PhysicsService;
+		(service: "Selection"): SelectionService;
+		(service: "RenderPipelineService"): RenderPipelineService;
 	};
 };
 
@@ -3166,10 +4145,10 @@ declare const Instance: {
 		(className: "Atmosphere", parent?: Instance): Atmosphere;
 		(className: "AtmosphereComponent", parent?: Instance): AtmosphereComponent;
 		(className: "AtmosphereProcedural", parent?: Instance): AtmosphereProcedural;
-		(className: "Clouds", parent?: Instance): Clouds;
-		(className: "CloudProcedural", parent?: Instance): CloudProcedural;
 		(className: "CloudCompute", parent?: Instance): CloudCompute;
+		(className: "CloudShadows", parent?: Instance): CloudShadows;
 		(className: "Volume", parent?: Instance): Volume;
+		(className: "PhysicalParticleField", parent?: Instance): PhysicalParticleField;
 		(className: "ShaderLens", parent?: Instance): ShaderLens;
 		(className: "GravitationalLens", parent?: Instance): GravitationalLens;
 		(className: "SkyboxTextures", parent?: Instance): SkyboxTextures;
@@ -3182,10 +4161,21 @@ declare const Instance: {
 		(className: "SpringConstraint", parent?: Instance): SpringConstraint;
 		(className: "Weld", parent?: Instance): Weld;
 		(className: "WeldConstraint", parent?: Instance): WeldConstraint;
+		(className: "BloomEffect", parent?: Instance): BloomEffect;
+		(className: "DepthOfFieldEffect", parent?: Instance): DepthOfFieldEffect;
+		(className: "GodRaysEffect", parent?: Instance): GodRaysEffect;
+		(className: "FogEffect", parent?: Instance): FogEffect;
+		(className: "WeatherCompute", parent?: Instance): WeatherCompute;
+		(className: "StarsEffect", parent?: Instance): StarsEffect;
 		(className: "ShaderScript", parent?: Instance): ShaderScript;
+		(className: "ShaderModule", parent?: Instance): ShaderModule;
+		(className: "MaterialLayer", parent?: Instance): MaterialLayer;
+		(className: "MaterialGraph", parent?: Instance): MaterialGraph;
+		(className: "RenderPass", parent?: Instance): RenderPass;
 		(className: "LensShader", parent?: Instance): LensShader;
 		(className: "EditableMesh", parent?: Instance): EditableMesh;
 		(className: "EditableImage", parent?: Instance): EditableImage;
+		(className: "ImageGraph", parent?: Instance): ImageGraph;
 		(className: "Script", parent?: Instance): Script;
 		(className: "LocalScript", parent?: Instance): LocalScript;
 		(className: "ModuleScript", parent?: Instance): ModuleScript;

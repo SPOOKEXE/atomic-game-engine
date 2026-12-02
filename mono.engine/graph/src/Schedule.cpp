@@ -1,10 +1,15 @@
 #include <engine/core/Log.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/Schedule.hpp>
+#include <engine/graphcore/Compile.hpp>
 
 #include <algorithm>
 #include <charconv>
+#include <cstdint>
+#include <new>
+#include <stdexcept>
 #include <unordered_set>
+#include <utility>
 
 namespace engine::graph {
 
@@ -62,11 +67,17 @@ namespace engine::graph {
 			return "the resource dependencies form a cycle";
 		case ScheduleStatus::InvalidHint:
 			return "a scheduling hint is not valid";
+		case ScheduleStatus::LimitExceeded:
+			return "the render graph exceeds dependency compilation limits";
+		case ScheduleStatus::AllocationFailed:
+			return "render dependency compilation could not allocate storage";
 		}
 		return "unknown";
 	}
 
 	namespace {
+		constexpr size_t DEPENDENCY_WORD_BITS = 64;
+
 		uint8_t RankOfScope(NodeScope scope, bool setup) {
 			switch (scope) {
 			case NodeScope::World:
@@ -100,7 +111,7 @@ namespace engine::graph {
 			const auto inspect = [&](std::span<const ResourceId> resources) {
 				ExecutionQueue queue = ExecutionQueue::Graphics;
 				for (const ResourceId id : resources) {
-					const ResourceDesc *resource = graph.FindResource(id);
+					const ResourceDesc *resource = graph.FindResourceDesc(id);
 					if (resource == nullptr) {
 						continue;
 					}
@@ -193,19 +204,23 @@ namespace engine::graph {
 
 		void AddDependency(
 			std::vector<std::vector<size_t>> &outgoing,
-			std::vector<std::unordered_set<size_t>> &incoming,
+			std::vector<uint64_t> &incoming,
+			size_t wordsPerRow,
 			size_t before,
 			size_t after
 		) {
-			if (before == after || !incoming[after].insert(before).second) {
-				return;
-			}
+			if (before == after) return;
+			auto &word = incoming[after * wordsPerRow + before / DEPENDENCY_WORD_BITS];
+			const uint64_t bit = uint64_t{1} << (before % DEPENDENCY_WORD_BITS);
+			if ((word & bit) != 0) return;
+			word |= bit;
 			outgoing[before].push_back(after);
 		}
 	}
 
-	ScheduleStatus CompileSchedule(const RenderGraph &graph, ExecutionSchedule &out, core::Name &offender) {
-		out.Clear();
+	ScheduleStatus
+	CompileSchedule(const RenderGraph &graph, ExecutionSchedule &out, core::Name &offender) try {
+		ExecutionSchedule candidate;
 
 		core::Name invalid;
 		if (graph.Validate(invalid) != GraphStatus::Ok) {
@@ -231,87 +246,93 @@ namespace engine::graph {
 		const size_t setupCount = static_cast<size_t>(firstView - nodes.begin());
 		const auto rank = [&](size_t index) { return RankOfScope(nodes[index]->Scope, index < setupCount); };
 		std::vector<std::vector<size_t>> outgoing(count);
-		std::vector<std::unordered_set<size_t>> incoming(count);
+		const size_t wordsPerRow = (count + DEPENDENCY_WORD_BITS - 1) / DEPENDENCY_WORD_BITS;
+		// RenderGraph caps the enabled set at 256; membership never orders outgoing edges.
+		std::vector<uint64_t> incoming(count * wordsPerRow);
 
-		for (uint32_t resourceValue = 1; resourceValue <= graph.ResourceCount(); resourceValue++) {
-			const ResourceId resource{resourceValue};
-			const ResourceDesc *desc = graph.FindResource(resource);
+		{
 			std::vector<size_t> writers;
-			for (size_t index = 0; index < count; index++) {
-				if (std::find(nodes[index]->Writes.begin(), nodes[index]->Writes.end(), resource) !=
-					nodes[index]->Writes.end()) {
-					writers.push_back(index);
-				}
-			}
-
-			for (size_t index = 1; index < writers.size(); index++) {
-				AddDependency(outgoing, incoming, writers[index - 1], writers[index]);
-			}
-
-			for (size_t reader = 0; reader < count; reader++) {
-				if (std::find(nodes[reader]->Reads.begin(), nodes[reader]->Reads.end(), resource) ==
-					nodes[reader]->Reads.end()) {
-					continue;
-				}
-
-				size_t producer = count;
-				for (const size_t writer : writers) {
-					if (writer < reader) {
-						producer = writer;
+			for (uint32_t resourceValue = 1; resourceValue <= graph.ResourceCount(); resourceValue++) {
+				const ResourceId resource{resourceValue};
+				const ResourceDesc *desc = graph.FindResourceDesc(resource);
+				writers.clear();
+				for (size_t index = 0; index < count; index++) {
+					if (std::find(nodes[index]->Writes.begin(), nodes[index]->Writes.end(), resource) !=
+						nodes[index]->Writes.end()) {
+						writers.push_back(index);
 					}
 				}
 
-				if (producer == count && writers.size() == 1 && writers[0] != reader &&
-					(desc == nullptr || desc->Lifetime != ResourceLifetime::History)) {
-					producer = writers[0];
+				for (size_t index = 1; index < writers.size(); index++) {
+					AddDependency(outgoing, incoming, wordsPerRow, writers[index - 1], writers[index]);
 				}
 
-				if (producer == count) {
-					if (desc == nullptr || !desc->External) {
-						offender = desc != nullptr ? desc->Name : nodes[reader]->Name;
-						ENGINE_WARN(
-							"'{}' reads '{}' and nothing in the graph writes it",
-							nodes[reader]->Name.Text(),
-							offender.Text()
-						);
-						return ScheduleStatus::MissingProducer;
-					}
-					// A history read observes the completed previous generation. Its later
-					// writer updates the next generation and must not form a same-frame cycle.
-					if (desc->Lifetime == ResourceLifetime::History) {
+				for (size_t reader = 0; reader < count; reader++) {
+					if (std::find(nodes[reader]->Reads.begin(), nodes[reader]->Reads.end(), resource) ==
+						nodes[reader]->Reads.end()) {
 						continue;
 					}
-					const auto later = std::find_if(writers.begin(), writers.end(), [reader](size_t writer) {
-						return writer > reader;
-					});
-					if (later != writers.end()) {
-						AddDependency(outgoing, incoming, reader, *later);
+
+					size_t producer = count;
+					for (const size_t writer : writers) {
+						if (writer < reader) {
+							producer = writer;
+						}
 					}
-					continue;
-				}
 
-				if (rank(producer) > rank(reader)) {
-					offender = nodes[reader]->Name;
-					ENGINE_WARN(
-						"'{}' reads something '{}' writes at a narrower scope",
-						nodes[reader]->Name.Text(),
-						nodes[producer]->Name.Text()
-					);
-					return ScheduleStatus::ScopeDependency;
-				}
-				AddDependency(outgoing, incoming, producer, reader);
+					if (producer == count && writers.size() == 1 && writers[0] != reader &&
+						(desc == nullptr || desc->Lifetime != ResourceLifetime::History)) {
+						producer = writers[0];
+					}
 
-				// The reader consumes this version before the next writer replaces
-				// it. A producer edge alone lets that overwrite enter the reader's
-				// wave, which is a read-write race on a GPU even when the graph is
-				// acyclic. This is the anti-dependency that keeps resource versions
-				// alive through their last consumer.
-				const auto nextWriter =
-					std::find_if(writers.begin(), writers.end(), [producer](size_t writer) {
-						return writer > producer;
-					});
-				if (nextWriter != writers.end()) {
-					AddDependency(outgoing, incoming, reader, *nextWriter);
+					if (producer == count) {
+						if (desc == nullptr || !desc->External) {
+							offender = desc != nullptr ? desc->Name : nodes[reader]->Name;
+							ENGINE_WARN(
+								"'{}' reads '{}' and nothing in the graph writes it",
+								nodes[reader]->Name.Text(),
+								offender.Text()
+							);
+							return ScheduleStatus::MissingProducer;
+						}
+						// A history read observes the completed previous generation. Its later
+						// writer updates the next generation and must not form a same-frame cycle.
+						if (desc->Lifetime == ResourceLifetime::History) {
+							continue;
+						}
+						const auto later =
+							std::find_if(writers.begin(), writers.end(), [reader](size_t writer) {
+								return writer > reader;
+							});
+						if (later != writers.end()) {
+							AddDependency(outgoing, incoming, wordsPerRow, reader, *later);
+						}
+						continue;
+					}
+
+					if (rank(producer) > rank(reader)) {
+						offender = nodes[reader]->Name;
+						ENGINE_WARN(
+							"'{}' reads something '{}' writes at a narrower scope",
+							nodes[reader]->Name.Text(),
+							nodes[producer]->Name.Text()
+						);
+						return ScheduleStatus::ScopeDependency;
+					}
+					AddDependency(outgoing, incoming, wordsPerRow, producer, reader);
+
+					// The reader consumes this version before the next writer replaces
+					// it. A producer edge alone lets that overwrite enter the reader's
+					// wave, which is a read-write race on a GPU even when the graph is
+					// acyclic. This is the anti-dependency that keeps resource versions
+					// alive through their last consumer.
+					const auto nextWriter =
+						std::find_if(writers.begin(), writers.end(), [producer](size_t writer) {
+							return writer > producer;
+						});
+					if (nextWriter != writers.end()) {
+						AddDependency(outgoing, incoming, wordsPerRow, reader, *nextWriter);
+					}
 				}
 			}
 		}
@@ -326,88 +347,91 @@ namespace engine::graph {
 		for (size_t before = 0; before < count; before++) {
 			for (size_t after = 0; after < count; after++) {
 				if (rank(before) < rank(after)) {
-					AddDependency(outgoing, incoming, before, after);
+					AddDependency(outgoing, incoming, wordsPerRow, before, after);
 				}
 				// Frame setup and world setup share an ordered prefix. Keep their
 				// authored boundary while allowing independent world work to overlap.
 				if (before < after && after < setupCount && nodes[before]->Scope != nodes[after]->Scope) {
-					AddDependency(outgoing, incoming, before, after);
+					AddDependency(outgoing, incoming, wordsPerRow, before, after);
 				}
 			}
 		}
 
-		std::vector<size_t> remaining(count);
-		for (size_t index = 0; index < count; index++) {
-			remaining[index] = incoming[index].size();
+		std::vector<graphcore::Dependency> dependencies;
+		for (size_t before = 0; before < count; ++before)
+			for (const size_t after : outgoing[before])
+				dependencies.push_back(
+					{static_cast<graphcore::NodeIndex>(before), static_cast<graphcore::NodeIndex>(after)}
+				);
+		const graphcore::Limits limits{
+			.MaximumNodes = RenderGraph::MAXIMUM_NODES,
+			.MaximumConnections = size_t{RenderGraph::MAXIMUM_NODES} * (RenderGraph::MAXIMUM_NODES - 1),
+		};
+		graphcore::Topology topology;
+		graphcore::Diagnostic diagnostic;
+		const auto status = graphcore::CompileDependencies(count, dependencies, limits, topology, diagnostic);
+		if (status != graphcore::CompileStatus::Ok && status != graphcore::CompileStatus::Cycle) {
+			offender = {};
+			if (status == graphcore::CompileStatus::LimitExceeded) return ScheduleStatus::LimitExceeded;
+			if (status == graphcore::CompileStatus::AllocationFailed) return ScheduleStatus::AllocationFailed;
+			return ScheduleStatus::InvalidGraph;
 		}
-
+		// A reachable bad hint precedes a later cycle in the established refusal order.
+		// Prefix waves are diagnostics, never a partially installed schedule.
+		const auto &waves =
+			status == graphcore::CompileStatus::Cycle ? diagnostic.AcyclicPrefixWaves : topology.Waves;
+		std::vector<uint8_t> completed(count);
 		size_t emitted = 0;
-		while (emitted < count) {
+		for (const auto &ready : waves) {
 			ExecutionWave wave;
-			std::vector<size_t> ready;
-			for (size_t index = 0; index < count; index++) {
-				if (remaining[index] == 0) {
-					ready.push_back(index);
-					remaining[index] = static_cast<size_t>(-1);
-				}
-			}
-
-			if (ready.empty()) {
-				// **Every node still in the cycle, not only the first.**
-				// `offender` holds one name and a cycle needs at least two to be
-				// findable, so the rest go to the log rather than nowhere.
-				bool named = false;
-				for (size_t index = 0; index < count; index++) {
-					if (remaining[index] != static_cast<size_t>(-1)) {
-						if (!named) {
-							offender = nodes[index]->Name;
-							named = true;
-						}
-						ENGINE_WARN("'{}' is in the unschedulable cycle", nodes[index]->Name.Text());
-					}
-				}
-				out.Clear();
-				return ScheduleStatus::Cycle;
-			}
-
 			std::unordered_set<uint8_t> queues;
 			bool permitsOverlap = false;
 			bool forcesSerial = false;
-			for (const size_t index : ready) {
+			for (const auto index : ready) {
 				ScheduledNode scheduled;
 				if (!ReadHints(graph, *nodes[index], ids[index], scheduled)) {
 					offender = nodes[index]->Name;
 					ENGINE_WARN("'{}' carries a hint this build cannot read", offender.Text());
-					out.Clear();
 					return ScheduleStatus::InvalidHint;
 				}
 				queues.insert(static_cast<uint8_t>(scheduled.Queue));
 				permitsOverlap = permitsOverlap || scheduled.AsyncEligible;
 				forcesSerial = forcesSerial || scheduled.Async == AsyncPolicy::Serial;
 				wave.Nodes.push_back(scheduled);
-				for (const size_t next : outgoing[index]) {
-					remaining[next]--;
-				}
+				completed[index] = 1;
 			}
 			wave.Concurrent = queues.size() > 1 && permitsOverlap && !forcesSerial;
 			emitted += ready.size();
-			out.Waves.push_back(std::move(wave));
+			candidate.Waves.push_back(std::move(wave));
 		}
-
-		offender = core::Name{};
+		if (status == graphcore::CompileStatus::Cycle) {
+			offender = diagnostic.Blocked < count ? nodes[diagnostic.Blocked]->Name : core::Name{};
+			for (size_t index = 0; index < count; ++index)
+				if (!completed[index])
+					ENGINE_WARN("'{}' is in the unschedulable cycle", nodes[index]->Name.Text());
+			return ScheduleStatus::Cycle;
+		}
 
 		// The wave shape is what decides how much of a frame can overlap, and it
 		// is computed once at compile and never reported. `--log graph=debug`
 		// answers "why is nothing running on the compute queue".
-		ENGINE_DEBUG("scheduled {} node(s) into {} wave(s)", emitted, out.Waves.size());
-		for (size_t index = 0; index < out.Waves.size(); index++) {
+		ENGINE_DEBUG("scheduled {} node(s) into {} wave(s)", emitted, candidate.Waves.size());
+		for (size_t index = 0; index < candidate.Waves.size(); index++) {
 			ENGINE_TRACE(
 				"wave {}: {} node(s), {}",
 				index,
-				out.Waves[index].Nodes.size(),
-				out.Waves[index].Concurrent ? "concurrent" : "serial"
+				candidate.Waves[index].Nodes.size(),
+				candidate.Waves[index].Concurrent ? "concurrent" : "serial"
 			);
 		}
+		out = std::move(candidate);
+		offender = {};
 		return ScheduleStatus::Ok;
+	} catch (const std::bad_alloc &) {
+		offender = {};
+		return ScheduleStatus::AllocationFailed;
+	} catch (const std::length_error &) {
+		offender = {};
+		return ScheduleStatus::AllocationFailed;
 	}
 }

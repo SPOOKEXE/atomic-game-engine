@@ -1,13 +1,18 @@
 #include "Sha256.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <exception>
 #include <fstream>
+#include <iterator>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <testrunner/Process.hpp>
 #include <testrunner/Report.hpp>
 #include <testrunner/Runner.hpp>
+#include <thread>
 #include <utility>
 
 namespace testrunner {
@@ -173,7 +178,10 @@ namespace testrunner {
 
 		const auto listed = Run({binary.string(), "--mono-suites"});
 		if (!listed.Started || listed.ExitCode != 0) {
-			return suites;
+			std::string failure = "suite discovery failed for " + binary.string() + ": ";
+			failure += listed.Started ? "exit " + std::to_string(listed.ExitCode) : "could not start";
+			if (!listed.Output.empty()) failure += "\n" + listed.Output;
+			throw std::runtime_error(failure);
 		}
 
 		std::istringstream lines(listed.Output);
@@ -183,7 +191,7 @@ namespace testrunner {
 				continue;
 			}
 
-			// id <TAB> source <TAB> comma-separated dependencies
+			// id, source, dependencies, tier, scenario group, optional slow-case presence
 			const auto fields = Split(line, '\t');
 			if (fields.size() < 2 || fields[0].empty()) {
 				continue;
@@ -196,6 +204,7 @@ namespace testrunner {
 			// the runner's working directory escapes the tree - every suite
 			// then misses its closure and signs over its source alone.
 			suite.Source = Normalise(build / fields[1]);
+			suite.Build = build;
 			suite.Binary = binary;
 
 			if (fields.size() > 2 && !fields[2].empty()) {
@@ -206,19 +215,82 @@ namespace testrunner {
 				}
 			}
 
+			if (fields.size() > 3) {
+				suite.Tier = fields[3];
+			}
+
+			if (fields.size() > 4) suite.ScenarioGroup = fields[4];
+			if (fields.size() > 5) {
+				if (fields[5] == "slow=0") suite.HasSlowCases = false;
+				if (fields[5] == "slow=1") suite.HasSlowCases = true;
+			}
 			suites.push_back(std::move(suite));
 		}
 
 		return suites;
 	}
 
-	std::string CatchFilter(const Suite &suite, bool gpuTests) {
-		std::string filter = "[#" + suite.Source.stem().string() + "]";
-		if (!gpuTests) return filter + "~[gpu]~[.]";
+	std::vector<Suite> ReadSuites(const std::vector<fs::path> &binaries, const fs::path &build, size_t jobs) {
+		if (binaries.empty()) return {};
+
+		std::vector<std::vector<Suite>> registries(binaries.size());
+		std::vector<std::exception_ptr> failures(binaries.size());
+		std::atomic<size_t> next{0};
+		const auto read = [&] {
+			for (size_t index = next++; index < binaries.size(); index = next++) {
+				try {
+					registries[index] = ReadSuites(binaries[index], build);
+				} catch (...) {
+					// Return discovery and filesystem/allocation failures after joining.
+					failures[index] = std::current_exception();
+				}
+			}
+		};
+
+		const size_t width = std::min(std::max(jobs, size_t{1}), binaries.size());
+		if (width == 1) {
+			read();
+		} else {
+			// Tracy's startup calibration makes serial discovery expensive. Overlap
+			// binary discovery without changing profiling or suite isolation.
+			std::vector<std::thread> workers;
+			workers.reserve(width);
+			struct JoinOnExit {
+				std::vector<std::thread> &Workers;
+				~JoinOnExit() {
+					for (auto &worker : Workers) {
+						if (worker.joinable()) worker.join();
+					}
+				}
+			} join{workers};
+			for (size_t slot = 0; slot < width; slot++)
+				workers.emplace_back(read);
+		}
+
+		std::vector<Suite> suites;
+		for (size_t index = 0; index < binaries.size(); index++) {
+			if (failures[index]) std::rethrow_exception(failures[index]);
+			auto &registry = registries[index];
+			suites.insert(
+				suites.end(),
+				std::make_move_iterator(registry.begin()),
+				std::make_move_iterator(registry.end())
+			);
+		}
+		return suites;
+	}
+
+	std::string CatchFilter(const Suite &suite, bool gpuTests, SlowCases slow) {
+		const std::string filter = "[#" + suite.Source.stem().string() + "]";
+		// Appended to every specification, since a union only narrows per term.
+		const std::string slowTerm = slow == SlowCases::Skip   ? "~[slow]"
+									 : slow == SlowCases::Only ? "[slow]"
+															   : "";
+		if (!gpuTests) return filter + "~[gpu]~[.]" + slowTerm;
 
 		// A GPU run explicitly selects hidden GPU cases while leaving process
 		// helpers hidden. Catch combines comma-separated specifications as a union.
-		return filter + "~[.]," + filter + "[gpu]";
+		return filter + "~[.]" + slowTerm + "," + filter + "[gpu]" + slowTerm;
 	}
 
 	ReportScratchDirectory::ReportScratchDirectory(const fs::path &build) {
@@ -247,7 +319,12 @@ namespace testrunner {
 	}
 
 	bool RunSuite(
-		const Suite &suite, const fs::path &scratch, bool gpuTests, std::string &output, SuiteReport &report
+		const Suite &suite,
+		const fs::path &scratch,
+		bool gpuTests,
+		SlowCases slow,
+		std::string &output,
+		SuiteReport &report
 	) {
 		std::error_code error;
 		fs::remove(scratch, error);
@@ -265,7 +342,7 @@ namespace testrunner {
 			 // selection is a successful run with a zero-case Mono report.
 			 "--allow-running-no-tests",
 			 "-#",
-			 CatchFilter(suite, gpuTests),
+			 CatchFilter(suite, gpuTests, slow),
 			 "--reporter",
 			 "console::out=-",
 			 "--reporter",
@@ -284,6 +361,9 @@ namespace testrunner {
 
 		SuiteReport parsed;
 		if (ReadSuiteReport(scratch, parsed)) {
+			report.FormatVersion = parsed.FormatVersion;
+			report.FailureExitCode = parsed.FailureExitCode;
+			report.ExpectedCases = parsed.ExpectedCases;
 			report.CasesPassed = parsed.CasesPassed;
 			report.CasesFailed = parsed.CasesFailed;
 			report.CasesSkipped = parsed.CasesSkipped;
@@ -295,7 +375,145 @@ namespace testrunner {
 			output += "test binary exited successfully without a complete Mono report: " + scratch.string();
 			return false;
 		}
-		return result.ExitCode == 0;
+		return result.ExitCode == 0 && report.CasesFailed == 0 && report.AssertionsFailed == 0;
+	}
+
+	std::vector<std::vector<const Suite *>> PlanSuiteGroups(const std::vector<const Suite *> &selected) {
+		std::vector<std::vector<const Suite *>> groups;
+		for (const Suite *suite : selected) {
+			auto group = std::find_if(groups.begin(), groups.end(), [&](const auto &candidate) {
+				const Suite &first = *candidate.front();
+				return !suite->ScenarioGroup.empty() && first.ScenarioGroup == suite->ScenarioGroup &&
+					   first.Binary == suite->Binary && first.Tier == suite->Tier;
+			});
+			if (group == groups.end())
+				groups.push_back({suite});
+			else
+				group->push_back(suite);
+		}
+		return groups;
+	}
+
+	std::vector<SuiteReport> RunSuiteGroup(
+		const std::vector<const Suite *> &suites,
+		const fs::path &scratch,
+		bool gpuTests,
+		SlowCases slow,
+		std::string &output
+	) {
+		std::vector<SuiteReport> reports(suites.size());
+		for (size_t index = 0; index < suites.size(); index++) {
+			reports[index].Id = suites[index]->Id;
+			reports[index].Ran = true;
+		}
+		if (suites.empty()) return reports;
+		if (suites.size() == 1) {
+			reports[0].Passed = RunSuite(*suites[0], scratch, gpuTests, slow, output, reports[0]);
+			return reports;
+		}
+		const auto reject = [&](const std::string &reason) {
+			if (!output.empty() && output.back() != '\n') output += '\n';
+			output += "invalid shared scenario report: " + reason;
+			for (auto &report : reports)
+				report.Passed = false;
+		};
+		if (PlanSuiteGroups(suites).size() != 1) {
+			reject("incompatible suites");
+			return reports;
+		}
+		std::map<fs::path, size_t> owners;
+		std::set<std::string> stems;
+		std::string filter;
+		for (size_t index = 0; index < suites.size(); index++) {
+			if (!owners.emplace(Normalise(suites[index]->Source), index).second ||
+				!stems.insert(suites[index]->Source.stem().string()).second) {
+				reject("ambiguous source ownership");
+				return reports;
+			}
+			if (!filter.empty()) filter += ',';
+			filter += CatchFilter(*suites[index], gpuTests, slow);
+		}
+		std::error_code error;
+		fs::remove(scratch, error);
+		if (error) {
+			reject("could not clear " + scratch.string() + ": " + error.message());
+			return reports;
+		}
+		const auto started = std::chrono::steady_clock::now();
+		const auto result = Run(
+			{suites.front()->Binary.string(),
+			 "--allow-running-no-tests",
+			 "-#",
+			 filter,
+			 "--reporter",
+			 "console::out=-",
+			 "--reporter",
+			 "mono::out=" + scratch.string()}
+		);
+		const auto elapsed = static_cast<unsigned long long>(
+			std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started)
+				.count()
+		);
+		output = result.Output;
+		// Divide only shared process overhead; each case keeps its measured cost.
+		const auto apportion = [&](unsigned long long caseTime) {
+			const auto overhead = elapsed > caseTime ? elapsed - caseTime : 0;
+			for (size_t index = 0; index < reports.size(); index++)
+				reports[index].Microseconds = reports[index].CaseMicroseconds() + overhead / reports.size() +
+											  (index < overhead % reports.size() ? 1 : 0);
+		};
+		apportion(0);
+		SuiteReport parsed;
+		if (!result.Started || !ReadSuiteReport(scratch, parsed) || parsed.FormatVersion != 3) {
+			reject("child did not produce a complete Mono report");
+			return reports;
+		}
+		// A child reports `__FILE__`, which is relative to the build directory
+		// when the compiler cache rewrites paths, exactly like discovery's.
+		const auto reported = [&](const fs::path &source) {
+			return Normalise(source.is_relative() ? suites.front()->Build / source : source);
+		};
+		std::map<fs::path, unsigned> expectedSources;
+		for (const auto &[source, expected] : parsed.ExpectedCases) {
+			if (!expectedSources.emplace(reported(source), expected).second ||
+				(expected != 0 && !owners.contains(reported(source)))) {
+				reject("ambiguous or unselected manifest source: " + source.string());
+				return reports;
+			}
+		}
+		for (const auto &owner : owners) {
+			const auto &source = owner.first;
+			if (!expectedSources.contains(source)) {
+				reject("selected source missing from workload manifest: " + source.string());
+				return reports;
+			}
+		}
+
+		for (const auto &entry : parsed.Cases) {
+			const auto owner = owners.find(reported(entry.Source));
+			if (entry.Source.empty() || owner == owners.end()) {
+				reject("unknown or missing case source: " + entry.Source.string());
+				return reports;
+			}
+			auto &report = reports[owner->second];
+			report.Cases.push_back(entry);
+			report.CasesPassed += !entry.Failed && !entry.Skipped;
+			report.CasesFailed += entry.Failed;
+			report.CasesSkipped += entry.Skipped;
+			report.AssertionsPassed += entry.AssertionsPassed;
+			report.AssertionsFailed += entry.AssertionsFailed;
+		}
+		apportion(parsed.CaseMicroseconds());
+		// A non-test process failure must never make a sibling look green.
+		const int expectedExit =
+			parsed.AssertionsFailed > 0 || parsed.CasesFailed > 0 ? parsed.FailureExitCode : 0;
+		if (result.ExitCode != expectedExit) {
+			reject("child exit does not match its reported case failures");
+			return reports;
+		}
+		for (auto &report : reports)
+			report.Passed = report.CasesFailed == 0 && report.AssertionsFailed == 0;
+		return reports;
 	}
 
 	DependencyClosures ReadDependencyClosures(const fs::path &build) {
@@ -318,6 +536,7 @@ namespace testrunner {
 		std::istringstream lines(dumped.Output);
 		std::string line;
 		std::vector<fs::path> current;
+		std::map<fs::path, fs::path> normalisedPaths;
 		bool collecting = false;
 
 		auto flush = [&] {
@@ -351,9 +570,53 @@ namespace testrunner {
 			}
 
 			// Ninja prints paths relative to the build directory.
-			current.push_back(Normalise(build / line.substr(start)));
+			fs::path rawPath = build / line.substr(start);
+			const auto cached = normalisedPaths.find(rawPath);
+			if (cached != normalisedPaths.end()) {
+				current.push_back(cached->second);
+			} else {
+				fs::path normalisedPath = Normalise(rawPath);
+				normalisedPaths.emplace(std::move(rawPath), normalisedPath);
+				current.push_back(std::move(normalisedPath));
+			}
 		}
 		flush();
+
+		// Ask the build graph for harness inputs rather than keeping a file list.
+		// Binary intersections keep a benchmark's registry independent of Catch's
+		// test main and keep unrelated linked production sources out of signatures.
+		const auto inputsFor = [&](const std::string &target) {
+			std::set<fs::path> inputs;
+			const auto result = Run({"ninja", "-C", build.string(), "-t", "inputs", target});
+			if (!result.Started || result.ExitCode != 0) return inputs;
+			std::istringstream paths(result.Output);
+			std::string path;
+			while (std::getline(paths, path))
+				if (!path.empty()) inputs.insert(Normalise(build / path));
+			return inputs;
+		};
+		std::set<fs::path> harnessSources;
+		for (const auto *target : {"mono_testmain", "mono_suites"}) {
+			const auto inputs = inputsFor(target);
+			harnessSources.insert(inputs.begin(), inputs.end());
+		}
+		const auto configureInputs = inputsFor("build.ninja");
+		auto binaries = FindBinaries(build, "tests");
+		const auto benchmarks = FindBinaries(build, "bench");
+		binaries.insert(binaries.end(), benchmarks.begin(), benchmarks.end());
+		for (const auto &binary : binaries) {
+			const auto binaryInputs = inputsFor(fs::relative(binary, build).generic_string());
+			std::set<fs::path> common;
+			for (const auto &source : harnessSources) {
+				if (!binaryInputs.contains(source)) continue;
+				const auto closure = closures.find(source);
+				if (closure == closures.end()) continue;
+				common.insert(closure->second.begin(), closure->second.end());
+				for (const auto &configureInput : configureInputs)
+					if (configureInput.parent_path() == source.parent_path()) common.insert(configureInput);
+			}
+			if (!common.empty()) closures[Normalise(binary)] = {common.begin(), common.end()};
+		}
 
 		return closures;
 	}
@@ -402,6 +665,23 @@ namespace testrunner {
 
 			Sha256 hash;
 			hash.Update(id);
+			hash.Update("\nscenario-group:");
+			hash.Update(suite.ScenarioGroup);
+			hash.Update("\ntier:");
+			hash.Update(suite.Tier);
+			hash.Update("\nbinary:");
+			hash.Update(Normalise(suite.Binary).string());
+
+			const auto harness = closures.find(Normalise(suite.Binary));
+			std::vector<std::string> harnessDigests;
+			if (harness != closures.end())
+				for (const auto &file : harness->second)
+					harnessDigests.push_back(HashFile(file, fileHashes));
+			if (!suite.Binary.empty() && harness == closures.end())
+				warnings.push_back("no derived common harness inputs for '" + id + "'");
+			std::sort(harnessDigests.begin(), harnessDigests.end());
+			for (const auto &digest : harnessDigests)
+				hash.Update(digest);
 
 			const auto closure = closures.find(suite.Source);
 			std::vector<std::string> digests;

@@ -9,11 +9,11 @@
 // shipped game because a default was optimistic. This is the thing that sets
 // it.
 //
-// **The universe is the game and a world is a scene.** `LuauBindings.hpp` already
-// maps `game` to `world::Universe` and `workspace` to the world a script runs
-// on; the explorer draws exactly that, so what an author sees in the tree and
-// what a script reaches through `game` are the same object rather than two
-// models kept in step.
+// **The universe is the game and a world is a scene.** `LuauBindings.hpp`
+// already maps `game` to `world::Universe` and `workspace` to the world a
+// script runs on; the explorer draws exactly that, so what an author sees in
+// the tree and what a script reaches through `game` are the same object rather
+// than two models kept in step.
 //
 // **Nothing in this program is world state.** Selection, expansion, which
 // panels are open, where the camera is - none of it enters a store, crosses a
@@ -27,6 +27,7 @@
 // `world::Universe::Save` and `Load` are exactly that operation and already
 // exist; this program is the first caller with a reason to use them.
 
+#include <engine/angview/View.hpp>
 #include <engine/assets/Animation.hpp>
 #include <engine/assets/AssetKind.hpp>
 #include <engine/assets/LocalStore.hpp>
@@ -43,33 +44,40 @@
 #include <engine/delivery/IntakeBudget.hpp>
 #include <engine/delivery/Uploader.hpp>
 #include <engine/ecs/Entity.hpp>
-#include <engine/ecs/Store.hpp>
+#include <engine/ecs/StoreFwd.hpp>
 #include <engine/effects/Particles.hpp>
 #include <engine/effects/Ribbon.hpp>
-#include <engine/examples/DemosLoader.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Input.hpp>
+#include <engine/gui/InputContinuity.hpp>
 #include <engine/gui/SettingsMenu.hpp>
-#include <engine/render/AdornmentGeometry.hpp>
-#include <engine/render/DebugPanels.hpp>
-#include <engine/render/EditableImages.hpp>
-#include <engine/render/EditableMeshes.hpp>
-#include <engine/render/FrameStatistics.hpp>
-#include <engine/render/InterfacePass.hpp>
-#include <engine/render/PortalImageHost.hpp>
-#include <engine/render/PresentationSchedule.hpp>
+#include <engine/imagegraph/Content.hpp>
 #include <engine/render/Renderer.hpp>
-#include <engine/render/RuntimeDiagnostics.hpp>
-#include <engine/render/ShaderLibrary.hpp>
-#include <engine/render/ViewportFrames.hpp>
-#include <engine/render/WorldPresentation.hpp>
+#include <engine/render/compute/ImageGraphMeshes.hpp>
+#include <engine/render/diagnostics/DebugPanels.hpp>
+#include <engine/render/diagnostics/FrameStatistics.hpp>
+#include <engine/render/diagnostics/RuntimeDiagnostics.hpp>
+#include <engine/render/interface/AdornmentGeometry.hpp>
+#include <engine/render/interface/InterfacePass.hpp>
+#include <engine/render/interface/ViewportFrames.hpp>
+#include <engine/render/portal/PortalImageHost.hpp>
+#include <engine/render/presentation/PresentationSchedule.hpp>
+#include <engine/render/presentation/WorldPresentation.hpp>
+#include <engine/render/resources/EditableImages.hpp>
+#include <engine/render/resources/EditableMeshes.hpp>
+#include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/Shaders.hpp>
-#include <engine/scene/TextureCatalogue.hpp>
-#include <engine/script/Runtime.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/content/MeshCatalogue.hpp>
+#include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/content/TextureCatalogue.hpp>
+#include <engine/script/Debugger.hpp>
+#include <engine/script/Host.hpp>
+#include <engine/script/Language.hpp>
 #include <engine/ui/Interface.hpp>
 #include <engine/ui/Theme.hpp>
 #include <engine/world/DataStore.hpp>
@@ -86,11 +94,9 @@
 #include <discord/Link.hpp>
 #include <filesystem>
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <nlohmann/json_fwd.hpp>
-#include <nodegraph/Editor.hpp>
-#include <nodegraph/Evaluate.hpp>
-#include <nodegraph/Graph.hpp>
 #include <optional>
 #include <span>
 #include <string>
@@ -105,6 +111,7 @@
 #include <studio/ContentSources.hpp>
 #include <studio/Diagnostics.hpp>
 #include <studio/Export.hpp>
+#include <studio/GraphHistory.hpp>
 #include <studio/Hierarchy.hpp>
 #include <studio/Operators.hpp>
 #include <studio/PlayLink.hpp>
@@ -114,13 +121,14 @@
 #include <studio/Preview.hpp>
 #include <studio/Projection.hpp>
 #include <studio/RobloxImport.hpp>
-#include <studio/TeamCreate.hpp>
+#include <studio/SelectionTracking.hpp>
 #include <studio/ViewportDiagnostics.hpp>
 #include <studio/Viewports.hpp>
 #include <studio/Widgets.hpp>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 struct SDL_Window;
@@ -137,13 +145,37 @@ struct ImGuiTableSortSpecs;
 // to name one parameter type would make a headless suite compile a UI library.
 struct ImGuiTableSortSpecs;
 
+namespace engine::examples {
+	struct DemoEntry;
+}
+
+namespace engine::net {
+	struct Endpoint;
+}
+
+namespace engine::script {
+	class Runtime;
+}
+
+namespace studio::frame_graph_detail {
+	struct FlameGeometry;
+}
+
 namespace studio {
+
 	struct ComponentPanelProbe;
 	struct UiAuthoringProbe;
 	struct ToolsProbe;
 	struct ViewportCameraProbe;
+	struct FactoryPluginProbe;
 	struct PlayedInputAdapter;
+	struct ImageComposerState;
+	struct AssetPipelineState;
+	class ProceduralEditor;
+	struct ProceduralPanelState;
 	class DataFactoryHost;
+	class TeamCreate;
+	struct WeatherAudio;
 
 	using engine::ecs::Entity;
 	using engine::world::WorldId;
@@ -245,6 +277,9 @@ namespace studio {
 
 		// Where the first user lives, so a click can select in that world.
 		engine::world::WorldId World;
+
+		// Store incarnation in which the entry was scanned.
+		uint64_t StoreIdentity = 0;
 
 		// The first instance found using it.
 		Entity First;
@@ -394,6 +429,13 @@ namespace studio {
 		// @since v0.14
 		int FramesInFlight = 2;
 
+		// Start with Decoupled Display on, from `--decoupled-display`.
+		bool DecoupledDisplay = false;
+
+		// Clients each Play opens, from `--play-clients`. Clamped to
+		// `Editor::MAXIMUM_COMMAND_LINE_PLAY_CLIENTS`; the menu offers fewer.
+		int PlayClients = 1;
+
 		// A Rojo project or universe file to sync once the scene exists.
 		//
 		// **So that an external project can be checked without a person driving
@@ -417,8 +459,10 @@ namespace studio {
 		// Read staged data from here instead of from beside the binary.
 		std::filesystem::path Assets;
 
-		// Simulation ticks per second while running.
+		// Simulation ticks per second while running. `TickRateAuthored` says
+		// `--tick-rate` set it, so the preference does not replace it.
 		double TickRate = 60.0;
+		bool TickRateAuthored = false;
 
 		// Everything imgui draws is multiplied by this. See
 		// `ui::InterfaceSettings::Scale`.
@@ -457,6 +501,11 @@ namespace studio {
 
 		// The frame graph, which is the second of the two panels above.
 		bool ShowFrameGraph = false;
+
+		// Open every panel at start-up, as View > Show Every Panel does. A
+		// headless run with this draws every panel, which is how a smoke run
+		// reaches panels no command opens.
+		bool ShowEveryPanel = false;
 
 		// Select the frame graph's docked tab on its first submitted frame.
 		//
@@ -525,6 +574,11 @@ namespace studio {
 		// collection on at all. Empty means neither.
 		std::filesystem::path ProfileSnapshot;
 
+		// Where to write the run's folded span stacks, each with its own time
+		// rather than its children's. Empty folds nothing. It turns frame
+		// collection on exactly as `ProfileSnapshot` does.
+		std::filesystem::path ProfileFolded;
+
 		// How long a world with nobody in it keeps ticking before it closes.
 		//
 		// **On the command line because five minutes is untestable.** The
@@ -532,6 +586,8 @@ namespace studio {
 		// at all cannot wait for it, and neither can somebody demonstrating the
 		// lifecycle.
 		float IdleCloseSeconds = 300.0f;
+		// Whether the idle delay was supplied on the command line.
+		bool IdleCloseSecondsAuthored = false;
 
 		// Run with no window at all.
 		//
@@ -545,20 +601,9 @@ namespace studio {
 		// Needs `--frames`, because a headless run has no window to close.
 		bool Headless = false;
 
-		// Draw as fast as the GPU allows: no vblank and no ceiling.
-		//
-		// **The client's flag, and it removes a different thing in each.** The
-		// client is paced by the display until this is passed. The editor never
-		// is - `Editor::VerticalSync` is off from the start, because the hands
-		// doing the work feel every millisecond between the mouse and the
-		// viewport - so what is left to remove here are the four presentation
-		// rates that keep a still scene off a laptop's fans.
-		//
-		// Which makes this a benchmark's flag rather than a comfort one: pass it
-		// when the number being read is the maximum presentation throughput.
-		// The scheduled rates never sleep or slow the update loop, but they still
-		// deliberately leave time between images. See
-		// `render::Renderer::SetVerticalSync`.
+		// Force uncapped presentation for this run, overriding saved ceilings and
+		// disabling pacing controls. False leaves the preferences in charge;
+		// fresh preferences already default to uncapped presentation.
 		bool Uncapped = false;
 
 		// Write the world the viewport is showing to this file, then carry on.
@@ -586,6 +631,27 @@ namespace studio {
 		//
 		// @since v0.10
 		std::string CaptureWorld;
+
+		// Team Create at start-up, for scripted checks and quick sessions.
+		// `TeamHost` hosts on that port (0 picks one); `TeamJoin` dials a
+		// `host:port`. `TeamName` is the name collaborators see.
+		int TeamHost = -1;
+		std::string TeamJoin;
+		std::string TeamName;
+
+		// Start the editor camera here, looking at the origin, as `X,Y,Z`.
+		std::string CameraStart;
+
+		// Open the Asset Pipeline panel on a new pipeline of this name.
+		std::string AssetPipelineStart;
+
+		// Press Bake once on that pipeline at startup.
+		bool AssetPipelineBake = false;
+
+		// A bundled demo to add as a world at start-up, by file name, or empty.
+		// It is what `Create World From Demo` does, reachable without a window
+		// so a headless run can measure one demo.
+		std::string Demo;
 
 		// Seconds to advance the animation clock by per frame, or 0 to measure it.
 		// See `Editor::SampleFrame`.
@@ -625,7 +691,8 @@ namespace studio {
 		int SurfaceBounces = 0;
 	};
 
-	// One staged document and the last content shared by Studio and an external editor.
+	// One staged document and the last content shared by Studio and an external
+	// editor.
 	struct ExternalDocument {
 		// The file watched for external writes.
 		std::filesystem::path Path;
@@ -635,6 +702,8 @@ namespace studio {
 		std::filesystem::file_time_type Written{};
 		// Whether both editors changed the baseline differently.
 		bool Conflict = false;
+		// Last external content observed while the conflict was active.
+		std::string ConflictingText;
 
 		// Whether this tab currently has a staged external document.
 		bool Active() const {
@@ -650,12 +719,25 @@ namespace studio {
 		// same path and closing one must not save over the other.
 		WorldId World;
 
-		// The instance, so the tab can follow a rename and close itself when
-		// the script is deleted.
+		// The instance, so the tab follows renames and saved scripts close on
+		// deletion.
 		Entity Instance;
+
+		// Identity used to reconnect an unsaved buffer after undo restores it.
+		EditId RecoveryId;
+
+		// The opening identity keeps the window stable when the instance is rebuilt.
+		WorldId WindowWorld;
+		// The instance portion of the original window identity.
+		Entity WindowInstance;
+		// Distinguishes tab lifetimes when a plugin closes and reopens a window.
+		uint64_t FactoryTabIdentity = 0;
 
 		// Whether this tab writes a `ShaderSource` rather than `SourceCache`.
 		bool Shader = false;
+
+		// The language whose source was opened, even if the instance later switches.
+		bool JavaScript = false;
 
 		// The asset-relative path its text is filed under.
 		engine::core::Name Path;
@@ -666,8 +748,30 @@ namespace studio {
 		// filesystem's problem.
 		std::string Text;
 
+		// Source state at opening or the most recent successful save.
+		std::string SourceBaseline;
+		// Whether the source could be read when the baseline was recorded.
+		bool SourceBaselineReadable = false;
+
 		// Whether the buffer differs from what the world holds.
 		bool Modified = false;
+		// Whether its most recent write failed and needs explicit recovery.
+		bool SaveFailed = false;
+
+		// Whether something other than this tab, such as a plugin setting
+		// `Source`, replaced the program while the buffer held unsaved edits.
+		// The edits are kept and `OutsidePath`/`OutsideText` hold the new
+		// program until the author picks one.
+		bool ChangedOutside = false;
+		// The program the world now holds, while `ChangedOutside`.
+		engine::core::Name OutsidePath;
+		// Its text.
+		std::string OutsideText;
+		// The source cache state last compared, so an unchanged world costs two
+		// integer compares per tab per frame rather than a read.
+		uint64_t SeenCacheIdentity = 0;
+		// The cache write count last compared.
+		uint64_t SeenCacheRevision = 0;
 
 		// The optional live file bridge to a desktop source editor.
 		ExternalDocument External;
@@ -867,6 +971,8 @@ namespace studio {
 		bool Initialise(const Options &options);
 
 		// Tears everything down, in the reverse of the order it came up.
+		// A request inside an editor callback stops the loop and is drained when
+		// Run returns, or by a later safe call to Shutdown.
 		void Shutdown();
 
 		// Runs until the window is closed or the frame budget is spent.
@@ -879,6 +985,8 @@ namespace studio {
 		friend struct UiAuthoringProbe;
 		friend struct ToolsProbe;
 		friend struct ViewportCameraProbe;
+		friend struct MaterialPreviewProbe;
+		friend struct FactoryPluginProbe;
 		friend struct ViewportGuiControlsProbe;
 
 		// --- the frame ------------------------------------------------------
@@ -892,6 +1000,16 @@ namespace studio {
 		// of SDL's queue, preserving native event order.
 		void PumpEvents(const SDL_Event *first = nullptr);
 		void Simulate(float frameSeconds);
+		// Advances the preview play heads of tracks in worlds that are not
+		// running, by the frame time, so an edited rig previews its clip. The
+		// stored tracks keep their authored values. Called by `Simulate`.
+		void PreviewEditAnimations(float frameSeconds);
+		// Runs `present` with each edit world's preview play heads installed as
+		// a `scene::AnimationPreview`, and removes them after. The previewed
+		// pose reaches the picture through that resource and never a `Bone` row.
+		// A world with no preview is presented as it is.
+		void
+		PresentWithAnimationPreview(std::span<const WorldId> worlds, const std::function<void()> &present);
 		void Present(float frameSeconds);
 
 		// The frame rate, and where the frame went.
@@ -1070,6 +1188,26 @@ namespace studio {
 		// @since v0.14
 		std::vector<std::string> ScriptSiblings(const OpenScript &tab);
 
+		// The script's world as completion nodes, for resolving
+		// `script.Parent.Door` and `workspace:WaitForChild("Map")` by name.
+		// Breadth-first from the roots and capped, so a huge world costs a
+		// bounded walk per query.
+		//
+		// @param tab        The script being edited.
+		// @param scriptNode Set to the script's own node, or -1.
+		// @return The nodes, parents before children.
+		// @since v0.26
+		std::vector<CompletionNode> ScriptTree(const OpenScript &tab, int &scriptNode);
+
+		// The signature hint above the caret while a call's arguments are
+		// typed: the callee's parameters with the current one highlighted.
+		//
+		// @param tab      The script being edited.
+		// @param fieldMin The code field's top-left, in screen space.
+		// @param fieldId  The multiline field's hierarchical imgui id.
+		// @since v0.26
+		void DrawScriptSignature(OpenScript &tab, ImVec2 fieldMin, unsigned int fieldId);
+
 		// The breakpoint on a line of a script, or null.
 		//
 		// @param path The script's source path.
@@ -1141,7 +1279,10 @@ namespace studio {
 
 		// Puts whichever viewport shows `world` at a distance where a sphere of
 		// `radius` about `centre` fills the frame, keeping the orientation.
-		void FrameViewportOn(WorldId world, const engine::core::Vector3 &centre, float radius);
+		// Returns false if no open viewport displays the world.
+		bool FrameViewportOn(
+			WorldId world, const engine::core::Vector3 &centre, float radius, bool stopFollowing = false
+		);
 
 		// Frames everything drawable in `world`.
 		//
@@ -1156,9 +1297,7 @@ namespace studio {
 		// went unnoticed rather than why it was fine.
 		//
 		// @param world The world to look at.
-		// @return False when the world holds nothing drawable yet, which is the
-		//         ordinary state of an example world before Play runs its
-		//         script - the caller retries.
+		// @return False when nothing is drawable yet or no viewport shows the world.
 		bool FrameWorldContents(WorldId world);
 
 		// Worlds added from an example that have not been framed yet.
@@ -1271,6 +1410,9 @@ namespace studio {
 		// directly, so it cannot drift from what the keys actually do.
 		void DrawKeybindSettings();
 
+		// Applies a captured key after all panels have settled their focus.
+		void FinishKeybindCapture(bool modalAtFrameStart);
+
 		// The Preferences page that decides what Discord says this editor is
 		// doing.
 		//
@@ -1301,13 +1443,41 @@ namespace studio {
 		// makes the layout theirs rather than ours - and a closable panel with
 		// no way back is a panel somebody loses permanently.
 		void DrawViewMenu();
+		// Opens or closes every panel, extra viewport and running plugin widget.
+		void SetEveryPanel(bool open);
+
+		// Every panel's open flag with the id `panels.json` stores it under.
+		// The one list `SetEveryPanel` and the per-scene memory both walk, so
+		// a panel added here is covered by both. Viewports other than the
+		// main one are not here: they are counted per scene instead.
+		std::vector<std::pair<const char *, bool *>> PanelToggles();
+
+		// Swaps the open panels when the active scene changes, once a frame.
+		// What the scene being left had open is remembered, and what the scene
+		// being entered had open last time is restored. A scene never seen
+		// keeps whatever is open now.
+		void TrackScenePanels();
+
+		// Writes what is open now into the memory for the current scene.
+		void RememberScenePanels();
+
+		// Which panels each scene had open. See `ScenePanels`.
+		ScenePanels ScenePanelMemory;
+		// The key of the scene whose panels are showing. Empty before the
+		// first scene is seen.
+		std::string PanelSceneKey;
+		// The world that key names. Held because `Active` has already moved on
+		// by the time the scene being left is remembered.
+		WorldId PanelSceneWorld;
 
 		// Keyboard shortcuts, read after every panel has drawn.
 		//
 		// See the body: `io.WantTextInput` is only meaningful once whatever
 		// field is going to claim the keyboard has claimed it, which is why this
 		// is not part of `DrawMenuBar`.
-		void DrawShortcuts();
+		// @param modalAtFrameStart Whether a modal held the keyboard before panels
+		// drew.
+		void DrawShortcuts(bool modalAtFrameStart);
 
 		// Moves the camera back so the selection fills the view.
 		//
@@ -1371,7 +1541,8 @@ namespace studio {
 		bool DrivePlayer(WorldId world, bool pointer, bool active, bool selected);
 
 	  private:
-		// Releases every played world's transient input while a modal owns the editor.
+		// Releases every played world's transient input while a modal owns the
+		// editor.
 		void ReleaseViewportInput();
 
 		// Adds a client to whatever run the given world belongs to.
@@ -1512,8 +1683,9 @@ namespace studio {
 
 		// Starts typing a new name over an instance's row in the tree.
 		//
+		// @param world The world containing the instance.
 		// @param instance The instance to rename. Ignored when it is null.
-		void BeginRename(Entity instance);
+		void BeginRename(WorldId world, Entity instance);
 
 		// Opens the path down to an instance, so the tree can show it.
 		//
@@ -1565,6 +1737,9 @@ namespace studio {
 		// Applies what the Worlds panel queued, from outside `Universe::Enter`.
 		void ApplyPendingWorldActions();
 
+		// Applies queued transport requests after callback and world scopes finish.
+		void ApplyPendingRunActions();
+
 		// The world with this slot index, or an invalid handle.
 		//
 		// **A `WorldId` cannot be rebuilt from an index alone** - the handle
@@ -1590,7 +1765,35 @@ namespace studio {
 		// @param parent   What to parent it to there, or null for a root.
 		// @return `false` when it could not be written, rebuilt, or either
 		//         world is remote. The source is left untouched on failure.
-		bool MoveInstanceToWorld(WorldId source, Entity instance, WorldId target, Entity parent);
+		// @param rebuilt  Optional output pairing each moved source instance with
+		//                 its rebuilt instance in `target`.
+		// @param announce Whether to select the result and report the move.
+		bool MoveInstanceToWorld(
+			WorldId source,
+			Entity instance,
+			WorldId target,
+			Entity parent,
+			std::vector<std::pair<Entity, Entity>> *rebuilt = nullptr,
+			bool announce = true
+		);
+
+		// Moves several roots of one world into another as one gesture.
+		//
+		// Each root goes through `MoveInstanceToWorld`, so a root nested under
+		// another selected root moves with it rather than on its own. References
+		// from one moved subtree to another are captured first and restored on
+		// the rebuilt instances afterwards; a reference a removal listener changed
+		// during the move is left as the listener wrote it.
+		//
+		// @param source    The world they are in.
+		// @param instances The roots, in selection order.
+		// @param target    The world they are going to.
+		// @param parent    What to parent them to there, or null for roots.
+		// @return `false` when no root moved. A failure part way leaves the roots
+		//         already moved in `target` and says how many moved.
+		bool MoveInstancesToWorld(
+			WorldId source, std::span<const Entity> instances, WorldId target, Entity parent
+		);
 
 		// Opens and closes worlds as a player moves between them.
 		//
@@ -1664,6 +1867,8 @@ namespace studio {
 		// reference and a data race. So a panel records what was asked for and
 		// this applies it once, outside.
 		void ApplyPendingActions();
+		// Discard requests tied to stores replaced by a committed factory swap.
+		void CancelPendingWorldActions();
 
 		// --- selection -------------------------------------------------------
 
@@ -1679,6 +1884,14 @@ namespace studio {
 		void RetargetEditingViewport(size_t index, WorldId world);
 
 		void Select(WorldId world, Entity instance, bool add);
+		// Replaces the instance selection without recording no-op changes.
+		// @param world The world containing the selected instances.
+		// @param instances The new ordered selection.
+		void ReplaceSelection(WorldId world, std::vector<Entity> instances);
+		// Replaces an instance selection without allocating for an unchanged list.
+		// @param world The world containing the selected instances.
+		// @param instances The new ordered selection.
+		void ReplaceSelection(WorldId world, std::initializer_list<Entity> instances);
 		void ClearSelection();
 
 		// Draws the grid, the axes and the selection outline into every panel
@@ -1689,6 +1902,14 @@ namespace studio {
 		// reintroduces the one-frame swim silently - it still draws, and it
 		// still looks right whenever the camera is still.
 		void DrawViewportOverlays();
+		void CancelGizmoDrag();
+		bool GizmoDragStoreMatches();
+		bool PrepareGizmoCandidate(engine::world::Universe &candidate, std::string &detail);
+		void CancelSurfaceDrag();
+		bool SurfaceDragStoreMatches();
+		bool PrepareSurfaceCandidate(engine::world::Universe &candidate, std::string &detail);
+		bool PrepareGuiCandidate(engine::world::Universe &candidate, std::string &detail);
+		void CancelGuiDrag();
 
 		// Compiles and paints the world's own `ScreenGui` tree over one panel.
 		//
@@ -1696,13 +1917,24 @@ namespace studio {
 		// where a player would see it: it is the game's interface, so it
 		// belongs on top of the game and beneath the tools looking at the game.
 		//
-		// Runs from `DrawViewportOverlays` rather than from `DrawViewport` for
-		// the reason `OverlaySlot` gives about the gizmo - the panel rectangle
-		// is only settled once every panel has drawn.
+		// Draws inside the viewport window; keyboard routing happens separately
+		// after every panel has had a chance to take focus.
 		//
 		// @param index Which viewport panel.
 		// @param panel The projection already resolved for this panel.
 		void DrawViewportGui(size_t index, const PanelProjection &panel);
+
+		// Routes keyboard input after all panels have had a chance to take focus.
+		void RouteViewportGuiKeyboard();
+		// Cancels and forgets the router of one viewport, every viewport showing
+		// `world`, or all of them, delivering the cancellation to scripts.
+		//@{
+		void RetireViewportGuiInput(size_t index);
+		void RetireWorldGuiInput(WorldId world);
+		void RetireAllGuiInput();
+		//@}
+		uint64_t ViewportGuiRuntimeIdentity(WorldId world) const;
+		void DeliverViewportGuiEvents(WorldId world, std::span<const engine::gui::GuiEvent> events);
 
 		// Draws the editor's GUI preview controls before the viewport surface
 		// claims input, and reports whether those controls own the pointer.
@@ -1762,6 +1994,12 @@ namespace studio {
 		// @param add      Whether to add to the selection rather than replace.
 		// @param panel    That panel's mapping for this frame.
 		void PickInViewport(size_t viewport, float x, float y, bool add, const PanelProjection &panel);
+
+		// Tracks the pointer over a viewport for the active plugin's
+		// `PluginMouse`, queuing its events. Takes an exclusive mouse's click
+		// away from selection.
+		// @since v0.26
+		void UpdatePluginMouse(std::span<const PanelProjection> projections);
 
 		// Starts, draws, and commits a rectangle selection begun on empty space.
 		// Returns true while the rectangle owns the left mouse gesture.
@@ -1826,6 +2064,11 @@ namespace studio {
 		//@{
 		void DrawRenderPipeline();
 		void PrepareRenderPipelineCanvas();
+		// Applies an inspector or library edit to the canvas graph as an undo
+		// step; `amend` folds it into the newest step instead.
+		bool ApplyRenderPipelineEdit(const engine::ang::Edit &edit, bool amend = false);
+		void UndoRenderPipeline();
+		void RedoRenderPipeline();
 		void DrawRenderPipelineLibrary();
 		void DrawRenderPipelineInspector();
 		void DrawRenderPipelineSchedule();
@@ -1837,6 +2080,21 @@ namespace studio {
 		DrawProfileImage(engine::core::Name resource, uint32_t width, uint32_t height, float maximumWidth);
 		void LoadRenderPipeline(WorldId world, engine::core::Name pipeline);
 		bool SaveRenderPipeline();
+
+		// Replaces one rendering profile with `after` as one undoable step in
+		// `Commands`, which is how plugin edits through `RenderPipelineService`
+		// land. Refuses, filling `error`, when there is no history to record into.
+		bool EditRenderingProfile(
+			engine::core::Name profile,
+			const engine::graph::PipelineDocument &after,
+			std::string description,
+			std::string &error
+		);
+
+		// Sets one profile from its text, or removes it for empty text, and
+		// reloads the pipeline editor when it has that profile open. What undo
+		// and redo of a `RenderingProfile` command call.
+		bool ApplyRenderingProfileText(engine::core::Name profile, const std::string &text);
 
 		// The pipeline as a grid: passes across, resources down, what each does
 		// to each where they meet.
@@ -1854,7 +2112,8 @@ namespace studio {
 		// canvas widgets. Resource images and channel histograms live under the
 		// profile access grid so both views read the same graph document.
 
-		// TODO(asset-pipeline): add a separate editor for asset processing graphs.
+		// The asset processing graphs are a separate editor: `DrawAssetPipeline`
+		// edits the world's `bake::PipelineSet` on the same canvas library.
 
 		//@}
 
@@ -2125,7 +2384,7 @@ namespace studio {
 		// Publishes `raw/` into `processed/`.
 		//
 		// @param hexSeed 64 hex characters of Ed25519 seed. Not stored.
-		void PublishAssets(const std::string &hexSeed);
+		bool PublishAssets(const std::string &hexSeed);
 
 		// A modal listing the store's published assets of one kind.
 		//
@@ -2283,6 +2542,12 @@ namespace studio {
 		// this editor already registered with its renderer.
 		void ApplyKnownContentFacts(engine::ecs::Store &store) const;
 
+		// Keeps a world's `script::SourceRoot` across Play, Stop and reload:
+		// records the one `from` carries and gives it to `to`, which may be the
+		// same world restored or a Play client's replica. A client never reads
+		// a project's relative paths from Studio's own directory.
+		void HandSourceRoot(engine::world::WorldId from, engine::world::WorldId to);
+
 		// What is moving between this editor and its origins.
 		//
 		// **The panel that makes `ContentSources` observable.** The settings
@@ -2435,8 +2700,29 @@ namespace studio {
 
 		// Discovers, starts and beats the plugins. See `studio/Plugins.hpp`.
 		//@{
-		void LoadPlugins();
+		void LoadPlugins(bool preservePlaytest = false);
+		void LoadPluginsNow(bool preservePlaytest);
 		void PumpPlugins(float delta);
+		//@}
+
+		// Runs plugin history calls that waited for a safe point.
+		//
+		// A plugin's `ChangeHistoryService` undo, redo, cancel, reset or
+		// enable made from inside an editor callback would replay commands under
+		// the frame that is still running the plugin. Such a call suspends the
+		// plugin and lands in its `PendingHistory`; this runs each one, oldest
+		// first, once nothing is on the stack, and answers the plugin through
+		// `Runtime::ResolveHostCall`. The plugin resumes at its next heartbeat.
+		//
+		// Does nothing while `WorldLifecycleBlocked`.
+		void RunPendingPluginHistory();
+
+		// The last token handed to a suspended plugin call: a deferred history
+		// call or a `PluginMenu:ShowAsync`.
+		uint64_t PluginHistoryTokens = 0;
+
+		// Plugin panel drawing and playtest plugin lifetimes.
+		//@{
 		void DrawPlugins();
 		void DrawRobloxImport();
 		void StartPlaytestPlugins(WorldId world, PluginRunTarget target);
@@ -2472,6 +2758,29 @@ namespace studio {
 		// Draws every open plugin panel, each in its own window.
 		void DrawPluginWidgets();
 
+		// The context menu a plugin's `PluginMenu:ShowAsync` opened, if any.
+		// The choice is held until `ResolvePluginMenus` answers the caller.
+		void DrawPluginMenuPopups();
+
+		// Resumes `ShowAsync` callers whose menu closed, from the plugin beat.
+		void ResolvePluginMenus();
+
+		// Answers file calls whose dialog closed, from the plugin beat: writes
+		// or reads the chosen path and resumes the caller. An answer whose
+		// plugin is gone is dropped.
+		//
+		// @param plugins The plugins whose `Filing` may be waiting.
+		// @since v0.26.1
+		void ResolvePluginFiles(std::vector<LoadedPlugin> &plugins);
+
+		// The dialogs and clipboard plugin file calls use. Swapped in tests.
+		//
+		// @since v0.26.1
+		std::unique_ptr<PluginNative> PluginNativeHost = MakeSdlPluginNative(&Window);
+
+		// Where `PluginNativeHost` answers land until `ResolvePluginFiles`.
+		std::shared_ptr<PluginDialogAnswers> PluginDialogMailbox = std::make_shared<PluginDialogAnswers>();
+
 		// Draws one native control group contributed by Default Studio.
 		void DrawBuiltinStudioTool(BuiltinStudioTool tool);
 
@@ -2491,6 +2800,47 @@ namespace studio {
 			bool drawing,
 			engine::script::HostArguments arguments = {}
 		);
+
+		// Fires a host event (`Click`, `Triggered`, `Deactivation`, ...) on one
+		// of a plugin's instances, counting a raise as a fault like
+		// `InvokePlugin` does.
+		//
+		// @since v0.26
+		void FirePluginEvent(
+			LoadedPlugin &plugin,
+			Entity subject,
+			std::string_view event,
+			engine::script::HostArguments arguments = {}
+		);
+
+		// Makes `plugin` the one active plugin, firing `Deactivation` on the
+		// one it replaces. A null plugin deactivates whichever is active.
+		//
+		// @since v0.26
+		void ActivatePlugin(LoadedPlugin *plugin, bool exclusiveMouse);
+
+		// The plugin menu: a toggle per installed plugin, persisted like the
+		// manager's, then every plugin action. Drawn inside a menu or popup.
+		// @since v0.26
+		void DrawPluginMenu();
+
+		// Where the pointer is over a viewport, for `PluginMouse`. Updated by
+		// the overlay each frame while a plugin is active; its events are
+		// queued and fired from `PumpPlugins`, outside any drawing.
+		//
+		// @since v0.26
+		struct PluginMouseState {
+			bool Valid = false;
+			float X = 0.0f;
+			float Y = 0.0f;
+			float ViewSizeX = 0.0f;
+			float ViewSizeY = 0.0f;
+			engine::core::CFrame Hit;
+			engine::core::Vector3 Origin;
+			Entity Target;
+		};
+		PluginMouseState PluginMouse;
+		std::vector<std::string> PendingPluginMouseEvents;
 
 		// Points the command log at the plugins and, when one is open, at the
 		// team-create edit stream.
@@ -2546,6 +2896,10 @@ namespace studio {
 		// What was published last, so the frame that changed nothing does
 		// nothing. Sorted, because it is compared against a sorted selection.
 		std::vector<Entity> PublishedSelection;
+
+		// Set when `PublishSelection` publishes a change, and cleared once
+		// plugins have heard `Selection.SelectionChanged` for it.
+		bool PluginSelectionChanged = false;
 
 		// Reads the config folder, and moves anything found beside the binary.
 		//
@@ -2698,8 +3052,15 @@ namespace studio {
 			// The textures its submeshes named, so the editor can ask for them
 			// without decoding the mesh a second time.
 			std::vector<engine::core::Name> Sheets;
+
+			// The readable geometry `ContentService:ReadMesh` answers with,
+			// shared by every world.
+			std::shared_ptr<const engine::scene::MeshSource> Source;
 		};
 		std::unordered_map<uint32_t, RegisteredMesh> ContentMeshFacts;
+		// Each world's project folder by world name, so a restored or reloaded
+		// world gets back the `SourceRoot` its snapshot does not carry.
+		std::unordered_map<std::string, std::string> SourceRoots;
 		std::unordered_map<uint32_t, engine::assets::AnimationData> ContentAnimationFacts;
 		std::unordered_map<uint32_t, engine::scene::FlipbookFacts> ContentTextureFacts;
 
@@ -2753,6 +3114,46 @@ namespace studio {
 		// A retry with an already resident verified root must not decode, upload or
 		// invalidate the scene again.
 		ContentResidency ContentResident;
+		// Signed image graph documents admitted from the current content session.
+		engine::imagegraph::Content ImageGraphContent;
+		// Graph references gathered from content-bearing instances by ECS row.
+		std::unordered_map<uint32_t, std::vector<engine::core::Name>> ImageGraphReferences;
+		// Revisions last applied for each live graph asset.
+		struct AppliedImageGraph {
+			// World that owns the graph.
+			engine::core::Name Owner;
+			// Graph name within its owner.
+			engine::core::Name Name;
+			// Image asset containing the graph document.
+			engine::core::Name Asset;
+			// Content revision last applied.
+			uint64_t ContentRevision = 0;
+			// Input revision last applied.
+			uint64_t InputRevision = 0;
+			// Graph outputs currently requested by the owner.
+			std::vector<engine::core::Name> Outputs;
+			// Hash of the script-authored document last parsed, or zero for an asset.
+			uint64_t DocumentHash = 0;
+			// The admitted script-authored document, when one parsed.
+			std::optional<engine::imagegraph::Document> Runtime;
+			// Signature of the lowered mesh attribute sources last installed.
+			uint64_t Lowered = 0;
+			// Last refusal logged for this graph.
+			std::string Reported;
+			// Whether the graph appeared in the latest live scan.
+			bool Seen = false;
+		};
+		// Previously applied graph state, keyed by its stable runtime identity.
+		std::unordered_map<uint64_t, AppliedImageGraph> AppliedImageGraphs;
+		// Finds the live graph document for a content asset.
+		const engine::imagegraph::Document *FindLiveImageGraph(engine::core::Name asset) const;
+		// Rebuilds live graph state after content or input revisions change.
+		bool RefreshLiveImageGraphs();
+		// Records image graph references without a content catalogue, for graphs that
+		// need no origin. Gated on each world's content revision like the full scan.
+		void CollectImageGraphReferences();
+		// Content revision each world last had its graph references collected at.
+		std::unordered_map<uint32_t, uint64_t> GraphScannedAtRevision;
 
 		// Last content-reference revision scanned per open world. This is a
 		// reader watermark, not a second copy of the world's asset references.
@@ -2837,6 +3238,11 @@ namespace studio {
 		// @param project The path to `default.project.json`.
 		void SyncRojo(const std::filesystem::path &project);
 
+		// `SyncRojo` through the Roblox translator: `RojoBasePlace`, when set,
+		// is imported first, then the project syncs on top and every script is
+		// linted against what this engine provides.
+		void SyncRojoThroughRoblox(const std::filesystem::path &project);
+
 		// Builds every world a `main.universe.json` names.
 		//
 		// **The universe counterpart of `SyncRojo`, and a separate command
@@ -2868,15 +3274,11 @@ namespace studio {
 		//               reason rather than only the absence.
 		void DrawDebugValues(const std::vector<engine::script::DebugLocal> *values, const char *empty);
 
-		// Which capture the debugger panel is showing.
-		//
-		// **An index rather than a pointer, because the hit log is bounded and
-		// rolls.** A pointer into it would dangle the moment a loop pushed the
-		// sixty-fifth capture; an index that has gone past the end reads as
-		// "pick a capture", which is the honest answer.
+		// Runtime and capture identities keep selection stable when the hit log
+		// rolls.
 		//@{
-		uint32_t SelectedWorld = 0;
-		size_t SelectedHit = 0;
+		uint64_t SelectedRuntime = 0;
+		uint64_t SelectedHit = 0;
 		size_t SelectedFrame = 0;
 		//@}
 
@@ -2899,6 +3301,14 @@ namespace studio {
 		// @return `true` when it is selected.
 		bool IsSelected(Entity instance) const;
 
+		// What a drag that started on `instance` carries: the whole selection
+		// when the instance is part of a multi-selection in `world`, else
+		// nothing, which means the instance moves alone.
+		// @param world    The world the drag started in.
+		// @param instance The instance the drag started on.
+		// @return The selected instances, or empty.
+		std::vector<Entity> DraggedSelection(WorldId world, Entity instance) const;
+
 		// --- actions ----------------------------------------------------------
 
 		// Replaces everything with an empty game.
@@ -2906,6 +3316,22 @@ namespace studio {
 		// **Refused while anything is running**, for the reason the Worlds panel
 		// states: the snapshot Stop restores was taken before the run began.
 		void NewGame();
+		// Releases references to worlds before replacing the universe contents.
+		void ResetWorldReferences();
+
+		// Interactive operations that can discard the current game.
+		enum class DestructiveAction { None, NewGame, OpenGame, Exit };
+		// Includes unsaved script buffers as well as world edits.
+		bool HasUnsavedChanges() const;
+		// Queues an operation until unsaved changes are explicitly discarded.
+		void RequestDestructiveAction(DestructiveAction action, std::filesystem::path path = {});
+		// Runs the queued operation after confirmation, if one is needed.
+		void ExecuteDestructiveAction();
+		// Saves, then runs the queued operation. A game with no path opens
+		// Save As first and the operation waits in `AfterSaveAction`.
+		void SaveThenExecuteDestructiveAction();
+		// Runs the operation that waited on a Save As, once it has saved.
+		void ResumeAfterSave();
 
 		// Loads a game file, adopting its path.
 		//
@@ -2922,34 +3348,21 @@ namespace studio {
 
 		// Writes the whole game, adopting the path.
 		//
-		// **Adopting is what separates this from `ExportActiveWorld`**: the
-		// title changes, the modified marker clears, and Ctrl+S writes here from
-		// then on.
+		// **Adopting is what separates this from an export**: the title
+		// changes, the modified marker clears, and Ctrl+S writes here from then
+		// on.
 		//
 		// @param path Where to write.
 		// @return `false` when it could not be written.
 		bool SaveGame(const std::filesystem::path &path);
 
-		// Writes the active world alone, without adopting the path.
-		//
-		// @param path Where to write.
-		// @return `false` when it could not be written.
-		bool ExportActiveWorld(const std::filesystem::path &path);
+		// Opens the Save As prompt with the current path, or a name made from
+		// the game's name when it has never been saved. What the File menu,
+		// the key and the palette all open.
+		void BeginSaveAs();
 
 		// Writes one captured world alone, without adopting the path.
 		bool ExportWorldFile(engine::world::WorldId world, const std::filesystem::path &path);
-
-		// Writes the universe and every world in it, without adopting the path.
-		//
-		// **Separate from Save As rather than a second name for it.** Save As
-		// adopts: the title changes, the modified marker clears and Ctrl+S
-		// writes there from then on. An export is a copy handed to somebody
-		// else, and an author who exported one and then pressed Ctrl+S would
-		// otherwise have overwritten the copy instead of their own file.
-		//
-		// @param path Where to write.
-		// @return `false` when the file would not be written.
-		bool ExportUniverse(const std::filesystem::path &path);
 
 		// Starts an export after applying its optional processed-asset policy.
 		// Asset grounding is pumped across frames and writes the document only
@@ -2975,7 +3388,8 @@ namespace studio {
 		engine::game::UniverseFileOptions UniverseOptions(bool includePublicCdns) const;
 
 		// Flushes every modified Program and ShaderScript editor buffer.
-		void FlushExportBuffers();
+		// @return False if any buffer could not be written.
+		bool FlushExportBuffers();
 
 		// Advances the optional asset copy and writes its captured document when
 		// the copy completes. The caller pumps `ContentClient` first.
@@ -2996,7 +3410,8 @@ namespace studio {
 		// universe's owner thread.
 		void PumpWorldImport();
 
-		// True while the asynchronous world-import preparation still owns staged input.
+		// True while the asynchronous world-import preparation still owns staged
+		// input.
 		bool WorldImportInProgress() const;
 
 		// Adds another game's worlds to this universe, keeping what is here.
@@ -3104,6 +3519,9 @@ namespace studio {
 		// @param world The world whose instances to open.
 		void ExpandWorldTree(WorldId world);
 
+		// Opens the new world dialog with an available default name.
+		void RequestNewWorld();
+
 		// Adds an empty world to the universe.
 		//
 		// @param name What to call it.
@@ -3132,15 +3550,22 @@ namespace studio {
 		// **One edit and not one per instance**, so undoing a multi-selection
 		// delete brings all of it back rather than the last one.
 		void DeleteSelection();
+		// Destroys the specified instances without changing a later selection.
+		void DeleteInstances(WorldId world, const std::vector<Entity> &instances);
 
 		// Clones everything selected and selects the copies.
 		void DuplicateSelection();
+		// Duplicates the specified instances without replacing a later selection.
+		void DuplicateInstances(WorldId world, const std::vector<Entity> &instances);
 
 		// Opens a script in a tab, or focuses the tab it is already in.
 		//
 		// @param world    Which world it lives in.
 		// @param instance The `Script` to open.
-		void OpenScriptTab(WorldId world, Entity instance);
+		// @param line     A 1-based line to put the caret on, or 0 to leave it.
+		void OpenScriptTab(WorldId world, Entity instance, int line = 0);
+		// Allocates an identity for one script tab lifetime.
+		uint64_t AllocateFactoryTabIdentity();
 
 		// Writes a tab's text back into its instance.
 		//
@@ -3148,19 +3573,50 @@ namespace studio {
 		// game file's content - saving the game is what puts it on disk.
 		//
 		// @param tab The tab to save.
-		void SaveScriptTab(OpenScript &tab);
+		// @return False if its source cannot be written.
+		bool SaveScriptTab(OpenScript &tab);
+
+		// Brings each open script tab up to date with a program its world now
+		// holds, such as one a plugin set through `Source`. An unmodified buffer
+		// takes the new text; one with unsaved edits keeps them and is marked
+		// `ChangedOutside`. Runs once a frame, outside `Universe::Enter`.
+		void FollowScriptSources();
 
 		// Stages and opens a tab in the configured desktop editor.
 		void OpenScriptExternally(OpenScript &tab);
 
-		// Pulls a non-conflicting external write into a tab.
-		void RefreshExternalScript(OpenScript &tab);
+		// Pulls a non-conflicting external write into a tab. Force checks disk at
+		// save and discard boundaries, even when the normal poll is throttled.
+		// Returns false when an active external document cannot be read.
+		bool RefreshExternalScript(OpenScript &tab, bool force = false);
 
 		// Closes a tab, discarding nothing - the text is already in the
 		// instance if it was saved, and a tab is a view rather than a document.
 		//
 		// @param index Which tab.
 		void CloseScriptTab(size_t index);
+
+		// Removes all script tabs and their completion and hover state.
+		void ClearScriptTabs();
+
+		// Whether a history action is currently applying an editor edit.
+		bool HistoryActionInProgress() const;
+
+		// Whether a callback still borrows state a world lifecycle action replaces.
+		bool WorldLifecycleBlocked() const;
+
+		// Whether a recording can finish without interrupting an editor action.
+		bool CanFinishRecording() const;
+
+		// Finishes a recording and reconnects tabs when cancellation rebuilds
+		// instances.
+		bool FinishRecording(std::string_view identifier, FinishOperation operation);
+
+		// Tracks open scripts before history can destroy their instances.
+		void TrackScriptTabs();
+
+		// Reconnects tabs to instances restored by history.
+		void RebindScriptTabs();
 
 		// --- running -----------------------------------------------------------
 
@@ -3189,7 +3645,18 @@ namespace studio {
 		//
 		// @param world The world whose resident storage is no longer needed.
 		void ReleaseWorldResidency(WorldId world);
-		// Releases renderer targets, GUI compilation, and viewport state retained for one world.
+
+		// Drops the editable mesh and image upload scopes of a store.
+		//
+		// @param identity The store's `Identity()`; zero does nothing.
+		void ForgetEditableUploads(uint64_t identity);
+
+		// Drops saved viewport poses for a world whose slot is being retired.
+		void ForgetWorldViewportCameras(WorldId world);
+		// Forgets world-bound editor actions without touching the world's store.
+		void ForgetWorldEditingState(WorldId world);
+		// Releases renderer targets, GUI compilation, and viewport state retained for
+		// one world.
 		void ReleaseWorldPresentation(WorldId world);
 
 		// Stops one local play client after releasing its replica's residency.
@@ -3277,11 +3744,14 @@ namespace studio {
 
 		// Installs this product's ordered permanent control hooks once.
 		void EnableControlFeatures();
-		// Activates the editor-owned control rows after the shared rows are available.
+		// Activates the editor-owned control rows after the shared rows are
+		// available.
 		void ActivateControlHooks();
-		// Starts the editor-owned data-factory host and registers its control features.
+		// Starts the editor-owned data-factory host and registers its control
+		// features.
 		bool StartDataFactoryHost();
-		// Rebuilds client-owned runtime state required before a restored factory world is published.
+		// Rebuilds client-owned runtime state required before a restored factory
+		// world is published.
 		bool PrepareDataFactoryWorld(engine::world::Universe &universe, WorldId world, std::string &detail);
 
 		// The editor's own tools, staged into its product hook.
@@ -3320,15 +3790,19 @@ namespace studio {
 		// Whether the front screenshot request has reached the renderer.
 		bool ControlScreenshotIssued = false;
 
-		// A click injected through SDL. The release waits until a presented ImGui
-		// frame has observed the press, matching a physical button lifecycle.
+		// A click injected through SDL waits for pointer hover, a presented press,
+		// and a presented release so tab bars receive the same sequence as a user
+		// click.
 		struct ControlClick {
-			// Screen position, SDL button, and press-observation state.
+			// Ordered stages of an injected click across presented frames.
+			enum class Phase : uint8_t { Hover, Down, Release };
+			// Screen position, SDL button, phase, and SDL press-observation state.
 			//@{
 			float X = 0.0f;
 			float Y = 0.0f;
 			uint8_t Button = 0;
 			bool DownProcessed = false;
+			Phase Current = Phase::Hover;
 			//@}
 		};
 		// The synthetic click currently crossing the frame boundary.
@@ -3352,7 +3826,8 @@ namespace studio {
 		// Text storage must outlive the queued SDL event, whose payload is a
 		// pointer. It is released after the event crosses the frame loop.
 		struct ControlText {
-			// Owned UTF-8 text whose storage remains valid until SDL consumes the queued event.
+			// Owned UTF-8 text whose storage remains valid until SDL consumes the
+			// queued event.
 			std::string Text;
 			// Whether processed.
 			bool Processed = false;
@@ -3433,10 +3908,14 @@ namespace studio {
 		// whatever connected.
 		engine::control::Surface ControlSurface{
 			"atomic-studio",
-			"The editor of the atomic game engine, live. `engine_info` and `world_list` are the two "
-			"worth calling first: the universe is the game and each world under it is a scene, which "
-			"is the same mapping a script sees through `game` and `workspace`. Worlds run "
-			"independently - `world_run` starts one without starting the rest, and stopping restores "
+			"The editor of the atomic game engine, live. "
+			"`engine_info` and `world_list` are the two "
+			"worth calling first: the universe is the game and each "
+			"world under it is a scene, which "
+			"is the same mapping a script sees through `game` and "
+			"`workspace`. Worlds run "
+			"independently - `world_run` starts one without "
+			"starting the rest, and stopping restores "
 			"the snapshot taken when it started."
 		};
 		// Permanent product rows close while their editor-owned services still exist.
@@ -3445,7 +3924,8 @@ namespace studio {
 		engine::control::HookLease StudioControlHook;
 		// Owns input automation while the Studio window accepts queued events.
 		engine::control::HookLease StudioInputControlHook;
-		// Owns the camera calibration row while the renderer and universe are available.
+		// Owns the camera calibration row while the renderer and universe are
+		// available.
 		engine::control::HookLease StudioSceneRenderingHook;
 
 		// The window and the things that draw into it.
@@ -3488,6 +3968,8 @@ namespace studio {
 
 		// The identical ledger, for `EditableImage`.
 		engine::render::EditableImageUploader EditableImages;
+		// Mesh attribute tiles lowered to data sources for live image graphs.
+		engine::render::ImageGraphMeshUploader ImageGraphMeshes;
 
 		// The embedded Play client's live presentation choices. Edit mode ignores
 		// them so authoring never hides content by accident.
@@ -3495,6 +3977,8 @@ namespace studio {
 		bool ShowClientSettings = false;
 		engine::render::OverlayImage Overlay;
 		engine::render::InterfacePass GameInterface;
+		engine::core::Name GameInterfaceImageOwner;
+		engine::core::Name GameInterfaceImageFallbackOwner;
 		engine::ui::Interface Interface;
 		engine::render::ViewportFrames ViewportImages;
 		engine::core::FrameClock Clock;
@@ -3505,6 +3989,11 @@ namespace studio {
 		// wherever this object was declared. Same reason `client::Client` holds
 		// its own that way.
 		std::unique_ptr<engine::world::Universe> Universe;
+		// Weather audio opens only for a focused Play viewport with due thunder.
+		std::unique_ptr<WeatherAudio> WeatherAudio_;
+		// Pumps due weather events for the focused Play viewport or silences stale
+		// playback.
+		void PumpWeatherAudio();
 		// Selected portal images.
 		std::unique_ptr<engine::render::PortalImageHost> PortalImages;
 		// Selected factory host.
@@ -3567,12 +4056,19 @@ namespace studio {
 		// The three are mutually exclusive as a *view*: `ClearRootSelection`
 		// is what makes "an instance is selected" and "a root is selected" one
 		// question rather than two flags that drift.
-		//@{
-		bool UniverseSelected = false;
-		WorldId SelectedWorldRow;
-		WorldId SelectionWorld;
-		std::vector<Entity> Selection;
-		//@}
+	  private:
+		// Changes whenever the selection view changes.
+		uint64_t SelectionChangeRevision = 0;
+
+	  public:
+		// Whether the universe root is selected.
+		SelectionRootFlag UniverseSelected{&SelectionChangeRevision};
+		// The selected world root, if any.
+		SelectionWorldHandle SelectedWorldRow{&SelectionChangeRevision};
+		// The world containing the selected instances.
+		SelectionWorldHandle SelectionWorld{&SelectionChangeRevision};
+		// The ordered instance selection.
+		SelectionList Selection{&SelectionChangeRevision};
 
 		// One record per world the explorer has drawn. See `WorldTree`.
 		std::vector<WorldTree> Trees;
@@ -3593,6 +4089,7 @@ namespace studio {
 		// name is not world state, and writing each keystroke through would put
 		// one undo entry on the stack per character.
 		//@{
+		WorldId RenameInstanceWorld;
 		Entity Renaming;
 		std::string RenameBuffer;
 		//@}
@@ -3609,7 +4106,10 @@ namespace studio {
 		//
 		// A `Pending*` like the rest: the menu is drawn inside `Universe::Enter`
 		// and `BeginRename` enters the world to read the name it seeds with.
+		//@{
+		WorldId PendingRenameStartWorld;
 		Entity PendingRenameStart;
+		//@}
 
 		// Where a shift-click measures its range from.
 		//
@@ -3667,7 +4167,21 @@ namespace studio {
 		// rows; Studio owns only these one-frame snapshots, whose capacity stays
 		// warm when a million-row scene is presented repeatedly.
 		std::vector<engine::scene::DrawInstance> DrawnInstances;
-		engine::render::ParticleFrame Particles;
+		// One retained particle frame per source world, keyed by world name and
+		// never erased, so its layout revision keeps rising across Stop and Play.
+		// A viewport that collects the authority and then a Play client keeps
+		// both layouts instead of rebuilding one on every switch.
+		// `DrawnParticles` is the frame this viewport's view reads; null draws none.
+		std::unordered_map<engine::core::Name, engine::render::ParticleFrame> ParticleFrames;
+		// Edit-mode animation preview per world name: each track's last seen
+		// authored row and its previewed copy. A track whose row changes, by a
+		// plugin or an edit, restarts its preview from the new row.
+		struct PreviewedTrack {
+			engine::scene::AnimationTrack Authored;
+			engine::scene::AnimationTrack Preview;
+		};
+		std::unordered_map<engine::core::Name, std::unordered_map<Entity, PreviewedTrack>> AnimationPreviews;
+		engine::render::ParticleFrame *DrawnParticles = nullptr;
 
 		std::vector<engine::effects::RibbonVertex> RibbonVertices;
 		std::vector<engine::effects::RibbonRun> RibbonRuns;
@@ -3732,6 +4246,31 @@ namespace studio {
 			// scene's authored content, and it is the same call Duplicate and
 			// Rename already make.
 			std::string Snapshot;
+
+			// Authored script identities in the snapshot, used to restore open tabs.
+			std::vector<engine::game::InstanceDocumentIdentity> SnapshotIdentities;
+
+			// A script identity follows history rebuilds during the run.
+			struct SnapshotScript {
+				// History identity of the script.
+				EditId Tracked;
+				// Instance number in the saved world document.
+				uint32_t LocalId = 0;
+			};
+			// Authored scripts matched to their history identities.
+			std::vector<SnapshotScript> SnapshotScripts;
+
+			// An open tab can outlive a history clear while its instance is absent.
+			struct SnapshotTab {
+				// Original world portion of the tab's window identity.
+				WorldId WindowWorld;
+				// Original entity portion of the tab's window identity.
+				Entity WindowInstance;
+				// Instance number in the saved world document.
+				uint32_t LocalId = 0;
+			};
+			// Open tabs matched to their snapshot instance.
+			std::vector<SnapshotTab> SnapshotTabs;
 
 			// The VM, for as long as the world runs.
 			//
@@ -3843,6 +4382,11 @@ namespace studio {
 		// resolved from the link rather than cached on the viewport.
 		WorldId VisualWorldOf(WorldId world) const;
 
+		// The scene the Run menu, the run keys and the palette act on: the
+		// focused viewport's world, or the scene a Play client view belongs
+		// to. The toolbar resolves the same world through `RunOwning`.
+		WorldId RunScope();
+
 		// Where an edit made in this world lands.
 		//
 		// **The question the explorer's tag and the properties badge both ask**,
@@ -3886,7 +4430,10 @@ namespace studio {
 		// erase. -1 is no tab open.
 		//@{
 		std::vector<OpenScript> Scripts;
+		uint64_t NextFactoryTabIdentity = 1;
 		int ActiveScript = -1;
+		// Frame on which the focused script consumed the Save shortcut.
+		int ScriptSaveFrame = -1;
 		// Frames left to bring an explicitly opened script editor to the front.
 		// The count survives a dockspace rebuild, just like the worlds panel's
 		// focus request.
@@ -3911,10 +4458,17 @@ namespace studio {
 		// @since v0.14
 		//@{
 		bool ScriptPopupOpen = false;
+		WorldId ScriptPopupWorld;
+		Entity ScriptPopupInstance;
 		int ScriptPopupChoice = 0;
 		int ScriptPopupAnchor = -1;
 		int ScriptPopupCaret = -1;
 		std::vector<Completion> ScriptCompletions;
+
+		// The call the caret is inside, refreshed with the completion list.
+		//
+		// @since v0.26
+		std::optional<SignatureHelp> ScriptSignature;
 
 		// The language the list was built against, kept so the popup's footer
 		// can look a keyword's doc line up without re-resolving the tab's
@@ -3934,8 +4488,8 @@ namespace studio {
 		// the tab's siblings inside `Universe::Enter` and a tooltip rests on
 		// one word for many frames. The anchor keeps two occurrences of one
 		// spelling apart - assignment following can answer differently for
-		// each - and the instance keeps two tabs in two languages from
-		// serving each other's answer. Empty text with a non-empty word is a
+		// each - and the world and instance keep scripts in different worlds
+		// from serving each other's answer. Empty text with a non-empty word is a
 		// remembered "nothing to say", which is what stops the walk repeating
 		// every frame over a word the editor does not know.
 		//
@@ -3944,6 +4498,7 @@ namespace studio {
 		std::string ScriptHoverWord;
 		std::string ScriptHoverText;
 		int ScriptHoverAnchor = -1;
+		WorldId ScriptHoverWorld;
 		Entity ScriptHoverInstance;
 		//@}
 
@@ -3996,6 +4551,52 @@ namespace studio {
 		// appended at the back, which is the one shape a vector is bad at.
 		std::deque<Message> Output;
 
+		// Messages are immutable after append. Serial bounds invalidate this owned
+		// display index after append, front trimming or Clear.
+		struct OutputDisplay {
+			// One filtered message with its cached vertical placement and height.
+			struct Row {
+				// Index into the output deque for the message this row displays.
+				size_t MessageIndex = 0;
+				// Row's vertical offset from the start of the panel.
+				float Offset = 0;
+				// Text extent measured with the active output font.
+				float Height = 0;
+			};
+			// Visible rows after applying the level toggles and text filter.
+			std::vector<Row> Rows;
+			// Text filter used to build `Rows`.
+			std::string Filter;
+			// Serial of the first output message when `Rows` was built.
+			uint64_t First = 0;
+			// Serial of the last output message when `Rows` was built.
+			uint64_t Last = 0;
+			// Output message count when `Rows` was built.
+			size_t Count = 0;
+			// Font identity used to measure the displayed rows.
+			const void *Font = nullptr;
+			// Font bake used to measure the displayed rows.
+			uint32_t FontBake = 0;
+			// Font size used to measure the displayed rows.
+			float FontSize = 0;
+			// Vertical spacing used between displayed rows.
+			float Spacing = 0;
+			// Total vertical extent of the displayed rows.
+			float TotalHeight = 0;
+			// Screen-space origin used to place rows after scrolling.
+			float LayoutOrigin = 0;
+			// Widest displayed row, used to size the content region.
+			float MaximumWidth = 0;
+			// Whether row offsets and total height are current for `LayoutOrigin`.
+			bool LayoutReady = false;
+			// Level toggles used to build `Rows`.
+			uint8_t Levels = 0;
+			// Whether `Rows` matches the current output and display settings.
+			bool Ready = false;
+		};
+		// Owned display index for the retained Output messages.
+		OutputDisplay OutputRows;
+
 		// The engine log, teed into that panel. See `PanelSink` in `Editor.cpp`:
 		// a script's `print` and the error that stopped it are the two things an
 		// author actually wants there, and both arrive through the logger rather
@@ -4004,30 +4605,8 @@ namespace studio {
 
 		// --- the viewport ------------------------------------------------------
 
-		// Puts this panel's own camera in the world it is showing, and names it
-		// the world's live one.
-		//
-		// **The camera is the viewer's, not the game's.** The editor makes one
-		// to show its point of view, a client makes one for its player, and when
-		// several people edit one game they each make their own - so it carries
-		// `scene::TransientComponent` and is never written into a game file.
-		// Everything else about it is ordinary: it is in `Workspace`, the
-		// explorer shows it, the properties panel edits it, and a script sees it
-		// where it expects the current camera to be.
-		//
-		// **One per panel, not one per world, and that is the whole point.** A
-		// single shared `Camera` instance was written by whichever panel drew
-		// last - the studio round-robins one viewport per frame - so its `CFrame`
-		// flickered between viewpoints every frame, the properties panel showed
-		// a field nobody could edit, and `workspace.CurrentCamera` meant "the
-		// panel that happened to draw most recently".
-		//
-		// **`ActiveCamera` is set every frame rather than at creation.** It used
-		// to be named once, when the instance was minted, so a script assigning
-		// `workspace.CurrentCamera` took the world's eye away from the editor
-		// permanently - and `scene::AimSurfaceCameras` reflects through whatever
-		// that names, so every mirror in the scene quietly started reflecting
-		// from a camera the viewport was not looking through.
+		// Prepares the world camera for a panel, or a temporary eye when a
+		// different world's scene is being presented through this panel.
 		//
 		// @param viewport 0 is the main panel, 1..`Extras.size()` the others.
 		// @param world    The world this panel is showing.
@@ -4036,39 +4615,25 @@ namespace studio {
 		// @param follow   The instance being looked through, or null. Its camera
 		//                 is followed rather than driven, so dragging its
 		//                 `CFrame` in the properties panel is not fought.
+		// @param temporary Whether this is a borrowed cross-world eye.
 		void EnsureViewerCamera(
 			size_t viewport,
 			WorldId world,
 			const engine::core::CFrame &eye,
 			const engine::scene::Camera &lens,
-			Entity follow
+			Entity follow,
+			bool temporary = false
 		);
 
-		// Destroys a panel's camera, if it has one.
-		//
-		// **Closing a panel has to take its camera with it**, or a studio that
-		// has had four viewports open over a session leaves four cameras in the
-		// world - none of them driven, all of them in the explorer, and one of
-		// them still named as the world's active one.
+		// Releases a panel's reference and destroys any borrowed presentation eye.
 		//
 		// @param viewport Which panel.
 		void ReleaseViewerCamera(size_t viewport);
 
 		// A `Camera` instance the main viewport looks through, or null.
 		//
-		// **Because "I moved the Camera and nothing happened" is the obvious
-		// complaint and the answer used to be a design note.** The editor's own
-		// camera is deliberately not an entity - one that lived in the scene
-		// would be saved into the game file, replicated, and reset by Stop. The
-		// consequence was that the `Camera` instance in the tree looked like the
-		// thing driving the viewport and drove nothing at all: an author could
-		// edit its CFrame all day and watch the view sit still.
-		//
-		// Looking through one is the reconciliation. The free camera is still
-		// what an editor flies; a followed camera is the scene's, and moving it
-		// moves the view because that is what it means to look through it.
-		// Right-dragging to fly detaches, which is how somebody gets back
-		// without finding a menu.
+		// Looking through a camera follows its placement and lens. Right-dragging
+		// returns the panel to its free view.
 		Entity FollowCamera;
 
 		// The main viewport's eye.
@@ -4099,10 +4664,8 @@ namespace studio {
 
 		// What a viewport panel is looking at, and from where.
 		//
-		// **A camera per panel, and neither is world state.** Two panels
-		// sharing one camera would be one view drawn twice; the whole point of
-		// the second is to watch a different world, or the same world from
-		// somewhere else, while the first stays where it was put.
+		// Each panel keeps its own inspection pose. Panels prepare their world's
+		// camera in turn when they present.
 		struct ViewportState {
 			// Editor-only GUI preview settings for this panel.
 			GuiPreviewSettings GuiPreview;
@@ -4135,6 +4698,8 @@ namespace studio {
 
 			// Whether the panel exists at all.
 			bool Open = false;
+			// Restore this panel after the View menu hides all panels.
+			bool HiddenByViewMenu = false;
 
 			// The panel this one should split beside on its next `Begin`, plus one,
 			// or zero when no split is pending.
@@ -4241,18 +4806,24 @@ namespace studio {
 			//@{
 			engine::core::CFrame PresentedFrame;
 			float PresentedFieldOfView = 0.0f;
+			float PresentedNearPlane = 0.0f;
+			float PresentedFarPlane = 0.0f;
 			engine::world::WorldId PresentedWorld;
 			bool Presented = false;
 			//@}
+
+			// Drop frame-local draw state while keeping the last rendered camera.
+			void ClearFrame() {
+				List = nullptr;
+				X = Y = Width = Height = 0.0f;
+				RenderWidth = RenderHeight = 0;
+				Drawn = false;
+			}
 		};
 
 		// How many extra panels a fresh editor starts with, beyond the main one.
 		//
-		// **Three, and it is a starting point rather than a ceiling now.** They
-		// exist closed, which costs a `ViewportState` each and no device memory
-		// - a closed panel drops its `SceneTarget` - so having a few ready is
-		// what makes the View menu's first three entries work with no wait.
-		// `AddViewport` makes more.
+		// Extra panels are created on demand by `AddViewport`.
 		static constexpr size_t DEFAULT_EXTRA_VIEWPORTS = 0;
 
 		// **The slot the asset preview owns, past every viewport panel.**
@@ -4283,33 +4854,14 @@ namespace studio {
 		// opening them who decides to pay it. See `PresentWorld`.
 		std::vector<ViewportState> Extras;
 
-		// A panel's own camera instance, and the world it was minted in.
-		//
-		// **The world is held beside the entity because an entity handle alone
-		// cannot say where it lives.** A panel can be repointed at another
-		// world, and the camera it made in the old one has to be destroyed
-		// there - `Universe::Enter` needs the id to do it, and by then the panel
-		// is already showing something else.
+		// The world camera, or a temporary eye for a cross-world presentation.
 		struct ViewerCamera {
-			// The camera and the world it was minted in.
+			// Entity handles are only meaningful within their world.
 			//@{
 			WorldId World;
 			Entity Instance;
+			bool Temporary = false;
 			//@}
-
-			// The lens this panel last wrote, or nothing when it has not written
-			// one.
-			//
-			// **What makes `FieldOfView` editable in the properties panel.** The
-			// editor used to assign the whole `Camera` component every frame, so
-			// an author's value survived one frame and snapped back to 69.9008
-			// degrees. `studio::ViewerLensToWrite` compares against this to tell
-			// "the editor's own value, unchanged" from "somebody has taken it",
-			// and reset with the rest of the record when the camera is re-minted
-			// - which is right, because the row that was edited is gone.
-			//
-			// @since v0.15
-			std::optional<engine::scene::Camera> Lens;
 		};
 
 		// Indexed by viewport slot: 0 is the main panel, 1.. are the
@@ -4331,6 +4883,7 @@ namespace studio {
 		// `gui::Compiled` is for. A fresh one per frame would compute a
 		// signature, find nothing to compare it against and rebuild every time.
 		std::vector<engine::gui::Compiled> GuiLists;
+
 		// Per-viewport locale caches used while compiling game UI.
 		std::vector<engine::gui::LocalizationCache> GuiLocalizations;
 
@@ -4395,6 +4948,8 @@ namespace studio {
 		struct GuiCanvasDrag {
 			// World containing the manipulated GUI instance.
 			WorldId World;
+			// Store incarnation captured at the start of the drag.
+			uint64_t StoreIdentity = 0;
 			// Manipulated GUI instance.
 			Entity Instance;
 			// Viewport where the drag began.
@@ -4421,6 +4976,8 @@ namespace studio {
 		struct PendingGuiCanvasEdit {
 			// World containing the edited GUI instance.
 			WorldId World;
+			// Store incarnation where this edit originated.
+			uint64_t StoreIdentity = 0;
 			// Edited GUI instance.
 			Entity Instance;
 			// Requested authored position.
@@ -4610,6 +5167,12 @@ namespace studio {
 			// Which panel the drag started in, so turning to another viewport
 			// mid-drag does not retarget it.
 			size_t Viewport = 0;
+			// World whose instances were captured when the drag began.
+			WorldId World;
+			// Store incarnation, so a rebuilt world cannot receive stale writes.
+			uint64_t StoreIdentity = 0;
+			// Selection captured at grab, used to detect a change during the drag.
+			std::vector<Entity> Selection;
 
 			// Where along the axis the cursor was when it was grabbed. The
 			// difference from this is the translation, which is what stops the
@@ -4714,6 +5277,10 @@ namespace studio {
 			size_t Viewport = 0;
 			// Stable identifier for world.
 			WorldId World;
+			// Store incarnation that owns the captured entities.
+			uint64_t StoreIdentity = 0;
+			// Selection at the start, including members without transforms.
+			std::vector<Entity> Selection;
 
 			// The part that was taken hold of. The rest of the selection is
 			// carried by the same rigid transform this one gets, which is what
@@ -4891,18 +5458,47 @@ namespace studio {
 		// up. `Options::Uncapped` bypasses the persisted choice for one run and is
 		// never written back.
 		//
-		// **Off by default, and the pair is one decision.** An editor is a
-		// program with hands on it, and vertical sync puts the display's refresh
-		// between the mouse and the viewport - 16.7 ms on a 60 Hz panel before
-		// the compositor takes its turn. The cost of turning it off is a
-		// viewport spinning as fast as the GPU allows, which the rates below
-		// answer; the two ship together because either one alone is a worse
-		// default than what they are now.
+		// Off by default to keep the display's refresh out of the input path.
+		// The Preferences page can enable it when display pacing is preferred.
 		bool VerticalSync = false;
 
-		// Whether the adaptive presentation ceilings are bypassed. The rates stay
-		// intact so turning this off restores the previous pacing policy.
-		bool Uncapped = false;
+		// "Decoupled Display" on the Compute page. The loop never sleeps in
+		// the driver: when a frame is due at the monitor's rate it polls the
+		// swapchain (`Renderer::PollForFrame`), presents if an image is free,
+		// and otherwise carries on with input and simulation and polls again,
+		// so ticks are never held behind the display.
+		bool DecoupledDisplay = true;
+		// Frames a second a decoupled loop presents; 0 follows the monitor.
+		float DisplayRateHz = 60.0f;
+		// Single-frame buffer: with a mailbox swapchain the loop renders every
+		// iteration and the display shows the newest finished frame. Off, a
+		// frame is drawn only when the display is free and the loop yields
+		// until it finishes.
+		bool LatestFrame = false;
+		// The last poll found no free image, so the next wait is a short one.
+		bool DisplayPollMissed = false;
+		// The monitor's refresh rate, or 60 when SDL cannot say.
+		float DisplayRefreshHz() const;
+
+		// Loop, present and simulation tick rates for the Decoupled Display
+		// readout. `Run` counts loops and presents, `Simulate` adds the ticks
+		// `Universe::Tick` ran, and `SampleLoopRates` turns the counts into
+		// per-second rates twice a second.
+		struct LoopRates {
+			uint64_t Loops = 0;
+			uint64_t Presents = 0;
+			uint64_t SimulationTicks = 0;
+			double WindowStart = 0.0;
+			float LoopHz = 0.0f;
+			float PresentHz = 0.0f;
+			float SimulationHz = 0.0f;
+		};
+		LoopRates Rates;
+		void SampleLoopRates();
+
+		// Bypass adaptive presentation ceilings by default. Saved preferences can
+		// restore the four configured rates without changing the simulation tick.
+		bool Uncapped = true;
 
 		// The image deadline, independent of the update loop. A busy swapchain
 		// does not consume its opportunity, and a late image does not cause a
@@ -4969,6 +5565,10 @@ namespace studio {
 		bool FocusFind = false;
 		std::string ComponentFilter;
 		std::string CollectionTagDraft;
+		engine::core::Name CollectionTagOriginal;
+		bool CollectionTagEditing = false;
+		bool CollectionTagFocus = false;
+		uint64_t CollectionTagContext = 0;
 		//@}
 
 		// What the output panel is showing, and what it is searching for.
@@ -5006,6 +5606,34 @@ namespace studio {
 		bool OrbitCamera = false;
 		bool DirectionLocked = false;
 		std::unordered_map<std::string, std::string> ComponentConfigDrafts;
+		WorldId ComponentDraftWorld;
+		uint64_t ComponentDraftEntity = 0;
+		uint64_t ComponentDraftSelectionRevision = 0;
+		uint64_t ComponentDraftStoreIdentity = 0;
+		uint32_t ComponentDraftEpoch = 0;
+		uint32_t ComponentDraftFrame = 0;
+		uint64_t PropertyWidgetContext = 0;
+		uint64_t PropertyWidgetSelectionRevision = 0;
+		uint64_t PropertyWidgetStoreIdentity = 0;
+		uint32_t PropertyWidgetEpoch = 0;
+		uint32_t PropertyWidgetFrame = 0;
+		bool PropertyWidgetContextValid = false;
+		// Last value written for one subject and property in a drag gesture.
+		struct PropertyGestureValue {
+			// Stable identity of the edited instance.
+			EditId Subject;
+			// Name of the edited property.
+			engine::core::Name Property;
+			// Value expected before the next gesture update.
+			engine::game::PropertyValue After;
+		};
+		std::vector<PropertyGestureValue> PropertyGestureValues;
+		uint64_t PropertyGestureWaypoint = 0;
+		uint64_t PropertyGestureRevision = 0;
+		uint64_t PropertyGestureStore = 0;
+		uint64_t PropertyGestureContext = 0;
+		uint32_t PropertyGestureWidget = 0;
+		CommandLog *PropertyGestureLog = nullptr;
 		//@}
 
 		// Whether particle emitters are drawn in Studio viewports. Kept separate
@@ -5088,12 +5716,36 @@ namespace studio {
 		// @since v0.19
 		bool ColliderHideTextures = true;
 
-		// The adornment geometry for the viewport being drawn, kept between
-		// frames so a steady selection stops allocating - which is the property
-		// `render::AdornmentGeometry` is built for and documents.
-		//
-		// @since v0.17
-		engine::render::AdornmentGeometry Adornments;
+		// One viewport's adornments: its own geometry, whose shape reuse needs
+		// the same world every frame, and the panel-space primitives last drawn
+		// from it. Those are replayed while the geometry revision and every
+		// projection input repeat, so a still camera skips reprojection.
+		struct AdornmentView {
+			struct Line {
+				float FromX = 0.0f, FromY = 0.0f, ToX = 0.0f, ToY = 0.0f;
+				uint32_t Colour = 0;
+				float Width = 0.0f;
+			};
+			struct Face {
+				std::array<float, 8> Points{};
+				uint32_t Colour = 0;
+			};
+			engine::render::AdornmentGeometry Geometry;
+			std::vector<Line> Lines;
+			std::vector<Face> Faces;
+			// Geometry lines counted against the segment cap when this was projected.
+			size_t Attempted = 0;
+			bool Valid = false;
+			uint64_t GeometryRevision = 0;
+			// Every input projection reads, compared bit for bit.
+			std::array<float, 16> Matrix{};
+			std::array<float, 3> Eye{};
+			std::array<float, 5> Image{};
+			std::array<float, 4> Slot{};
+			float StyleAlpha = 0.0f;
+		};
+		// Indexed by viewport like `Overlays`.
+		std::vector<AdornmentView> AdornmentViews;
 		// Light path probe geometry drawn for viewport diagnostics.
 		engine::render::LightPathGeometry LightPathProbes;
 		// Lights collected for diagnostic overlays.
@@ -5278,6 +5930,9 @@ namespace studio {
 		// window, which is what stops them disagreeing.
 		bool FocusedIsViewport = false;
 
+		// Frame in which a focused world or plugin TextBox owns keyboard input.
+		int GuiTextInputFrame = -1;
+
 		// Whether a viewport claimed focus from a click during this frame.
 		//
 		// **A click has to outrank `IsWindowFocused`, and only for one frame.**
@@ -5344,6 +5999,12 @@ namespace studio {
 		bool AskingOpen = false;
 		bool AskingUniverseLoadPermissions = false;
 		//@}
+		// Interactive replacement awaiting confirmation of unsaved changes.
+		DestructiveAction PendingDestructiveAction = DestructiveAction::None;
+		// Open target retained while confirmation is pending.
+		std::filesystem::path PendingDestructivePath;
+		// Quit requested while another modal may still need attention.
+		bool QuitRequested = false;
 
 		// Whether the Rojo sync dock is open. See `DrawRojoSync`.
 		bool ShowRojoSync = false;
@@ -5353,6 +6014,9 @@ namespace studio {
 		//@{
 		char RojoProjectPath[4096] = {};
 		char RojoUniversePath[4096] = {};
+		// The Rojo panel's "Roblox" option and the place it imports first.
+		bool RojoThroughRoblox = false;
+		char RojoBasePlace[4096] = {};
 		//@}
 		// Which of the file modals is up. At most one at a time.
 		//@{
@@ -5362,6 +6026,8 @@ namespace studio {
 		bool AskingImport = false;
 		bool AskingImportUniverse = false;
 		bool AskingNewWorld = false;
+		// The current new world creation error, if any.
+		std::string NewWorldError;
 		//@}
 		// What the modal's two text fields hold.
 		//
@@ -5389,7 +6055,8 @@ namespace studio {
 		// One world import prepared away from the UI thread. The worker touches
 		// only its result bytes and atomics; `PumpWorldImport` owns the universe.
 		//@{
-		// Joined by PumpWorldImport or Shutdown before its result fields are read or destroyed.
+		// Joined by PumpWorldImport or Shutdown before its result fields are read or
+		// destroyed.
 		std::thread WorldImportWorker;
 		engine::game::PreparedWorldImport PreparedWorld;
 		std::string WorldImportError;
@@ -5400,6 +6067,9 @@ namespace studio {
 		std::atomic<bool> WorldImportDone{false};
 		bool WorldImportSucceeded = false;
 		bool WorldImportCommitPending = false;
+		// The `--camera` pose, held for the world `--demo` imports so that world
+		// opens there too instead of at the default pose a new world gets.
+		std::optional<ViewportCameraPose> DemoCameraPose;
 		engine::core::Name WorldImportDestination;
 		bool WorldImportActive = false;
 		//@}
@@ -5411,6 +6081,13 @@ namespace studio {
 		engine::game::GameInfo PendingUniverseOpenInfo;
 		bool AllowUniverseHttp = false;
 		size_t UniverseLoadScope = 0;
+		// A Save As target that already exists, waiting for the Replace
+		// confirmation. Empty when nothing is waiting.
+		std::filesystem::path ConfirmOverwritePath;
+		// The New, Open or Exit that chose Save in the unsaved-changes prompt
+		// and is waiting for Save As to finish. Dropped if Save As is closed.
+		DestructiveAction AfterSaveAction = DestructiveAction::None;
+		std::filesystem::path AfterSavePath;
 		//@}
 
 		// What the explorer's, the properties panel's and the keybind page's
@@ -5427,6 +6104,8 @@ namespace studio {
 		// An `int` rather than the enum so that `Keybinds.hpp` - and through it
 		// imgui - stays out of this header.
 		int RebindingAction = -1;
+		// Frame on which the capture row was activated.
+		int RebindingStartFrame = -1;
 
 		// --- queued actions -------------------------------------------------
 		//
@@ -5470,6 +6149,9 @@ namespace studio {
 
 			// What to parent them to, or null for a root.
 			Entity Parent;
+
+			// Store that produced the dragged handles, or zero for a direct command.
+			uint64_t StoreIdentity = 0;
 		};
 
 		// A reparent whose two ends are in different worlds.
@@ -5489,9 +6171,16 @@ namespace studio {
 			WorldId Target;
 			Entity Instance;
 			//@}
-
 			// What to parent it to in `Target`, or null for a root there.
 			Entity Parent;
+
+			// Source store incarnation captured by the drag gesture.
+			uint64_t SourceIdentity = 0;
+			// Destination store incarnation captured when the drop is accepted.
+			uint64_t TargetIdentity = 0;
+			// Every root of a multi-selection drag, `Instance` among them; empty
+			// when only `Instance` moves.
+			std::vector<Entity> Instances;
 		};
 
 		// A script the explorer asked to open, applied outside `Universe::Enter`.
@@ -5537,7 +6226,11 @@ namespace studio {
 		std::string UiThemeTokenDraft = "token";
 		std::string UiAnimationMarkerDraft = "marker";
 		std::unordered_map<std::string, std::string> UiAuthoringTextDrafts;
+		// The selected world, store incarnation and entity form the draft identity.
+		WorldId UiAuthoringDraftWorld;
 		uint64_t UiAuthoringDraftEntity = 0;
+		uint64_t UiAuthoringDraftStoreIdentity = 0;
+		uint64_t UiAuthoringDraftSelectionRevision = 0;
 		uint32_t UiAuthoringDraftEpoch = 0;
 		bool ShowComponents = true;
 		bool ShowScripts = false;
@@ -5545,10 +6238,14 @@ namespace studio {
 		bool ShowDataStores = false;
 		bool ShowCdn = false;
 		bool ShowOutput = true;
+		int FocusOutput = 0;
 		//@}
 
 		// Closed by default: it is a panel somebody opens to change one thing.
 		bool ShowSettings = false;
+		// Set when Preferences is opened by a command, consumed by its next
+		// `Begin`.
+		bool FocusSettings = false;
 
 		// The dataset editor's selected store, row, filter and typed JSON draft.
 		//@{
@@ -5589,7 +6286,8 @@ namespace studio {
 		// Per-CDN-item CPU, GPU, and residency accounting. See `DrawAssetProfiler`.
 		bool ShowAssetProfiler = false;
 
-		// Last-tick solver topology and measured frame-graph stages. See `DrawPhysicsSolver`.
+		// Last-tick solver topology and measured frame-graph stages. See
+		// `DrawPhysicsSolver`.
 		bool ShowPhysicsSolver = false;
 		// Profiler Snapshot declaration.
 		struct ProfilerSnapshot {
@@ -5599,7 +6297,8 @@ namespace studio {
 			float FrameMilliseconds = 0.0f;
 			// Captured frame milliseconds outside any named profiler span.
 			float UnmarkedMilliseconds = 0.0f;
-			// Number of profiler spans discarded because the retained frame buffer filled.
+			// Number of profiler spans discarded because the retained frame buffer
+			// filled.
 			size_t Dropped = 0;
 			// Spans kept in their declared order.
 			std::vector<DiagnosticSpan> Spans;
@@ -5639,7 +6338,6 @@ namespace studio {
 		// panel for it.
 		//@{
 		bool ShowRenderPipeline = false;
-		bool ShowAssetsPipeline = false;
 
 		// The frame as a grid rather than as a canvas: every pass across the
 		// top, every resource down the side. See `Editor::DrawPipelineProfile`.
@@ -5661,18 +6359,23 @@ namespace studio {
 		// `PipelineSet`. It reloads when the world or selected pipeline changes,
 		// never while a gesture is in progress.
 		//@{
-		nodegraph::Graph RenderPipelineGraph;
-		nodegraph::Canvas RenderPipelineCanvas;
-		nodegraph::Evaluator RenderPipelinePreviewEvaluator;
+		engine::ang::Graph RenderPipelineGraph;
+		std::unique_ptr<engine::angview::View> RenderPipelineCanvas;
+		GraphHistory RenderPipelineHistory;
+		// Inspector field being edited, so one drag or typing run is one undo step.
+		std::string RenderPipelineEditing;
+		// Preview pictures by node id, and the painter handle each one is drawn
+		// under. The canvas asks NodeImages for a handle and aspect at layout
+		// time; the painter resolves the handle to the texture each frame.
+		std::unordered_map<std::string, uint64_t> RenderPipelinePreviewHandles;
 		std::unordered_map<uint64_t, void *> RenderPipelinePreviewTextures;
-
-		// The shape of each of those pictures, width over height. See
-		// `nodegraph::Editor::Aspects`: a graph resource's preview keeps the
-		// resource's shape and a node's slot is square.
+		// Width over height of each picture, so a resource keeps its shape.
 		std::unordered_map<uint64_t, float> RenderPipelinePreviewAspects;
 		std::unordered_map<uint32_t, size_t> RenderPipelineRenderedSlots;
 		engine::graph::PipelineDocument RenderPipelineBasis;
 		WorldId RenderPipelineWorld;
+		// World index the panels last tried to load, successful or not.
+		std::optional<uint32_t> RenderPipelineTriedWorld;
 		engine::core::Name RenderPipelineName;
 		engine::core::Name RenderPipelineInstalledName;
 		std::string RenderPipelineLoaded;
@@ -5683,7 +6386,8 @@ namespace studio {
 		double RenderPipelinePreviewNext = 0.0;
 		bool RenderPipelineDirty = false;
 		bool RenderPipelineSaveAsWanted = false;
-		bool RenderPipelineCanvasReady = false;
+		// Frame the canvas once it next knows its size.
+		bool RenderPipelineFrameWanted = false;
 		//@}
 
 		// Where the add-file and add-folder dialogs are looking.
@@ -5796,6 +6500,13 @@ namespace studio {
 		// the class table is rebuilt by registration - rule 3, and the reason
 		// every handle in this editor is a value.
 		engine::core::Name PickerProperty;
+
+		// World selected when the picker opens.
+		WorldId PickerWorld;
+		// Incarnation of that world's store.
+		uint64_t PickerStoreIdentity = 0;
+		// Instances selected when the picker opens.
+		std::vector<Entity> PickerSelection;
 
 		// The class that declared the chosen row. Two unrelated classes may use
 		// the same property spelling, and confirming one picker must not write the
@@ -5988,6 +6699,7 @@ namespace studio {
 		bool RobloxMappingsLoaded = false;
 		bool RobloxImportApplied = false;
 		bool RobloxImportDisableScripts = true;
+		bool RobloxImportConvertTerrain = true;
 		int RobloxSelectedScript = -1;
 		char RobloxImportFilter[256] = {};
 		//@}
@@ -6000,8 +6712,144 @@ namespace studio {
 		//@{
 		bool PluginStateLoaded = false;
 		PluginReloadTracker PluginReloader;
+		// Reload waits for widget iteration and active world entries to finish.
+		size_t PluginWidgetDrawDepth = 0;
+		size_t PluginUseDepth = 0;
+		bool PluginReloadPending = false;
+		// A deferred Studio-only reload may keep playtest runtimes on retained
+		// stores.
+		bool PluginReloadPreservesPlaytest = false;
+		bool PluginReloadInProgress = false;
 		std::vector<PluginReloadRoot> PluginReloadRoots;
 		double NextPluginRootScanSeconds = 0.0;
+		//@}
+
+		// Isolated procedural preview and editor-only input drafts.
+		bool ShowProcedural = false;
+		// Isolated editor for procedural preview edits.
+		std::unique_ptr<ProceduralEditor> ProceduralPreview;
+		// Draft values shown by the procedural panel.
+		std::unique_ptr<ProceduralPanelState> ProceduralPanel;
+		// World currently associated with the preview.
+		WorldId ProceduralWorld{};
+		// Renderer ownership key for preview content.
+		engine::core::Name ProceduralPreviewOwner{};
+		// Renderer key for the captured preview image.
+		engine::core::Name ProceduralPreviewTexture{};
+		// A replaced image and its successor can both be retired before the next
+		// draw. New captures wait while either slot is held by main or platform draw
+		// data.
+		std::array<engine::core::Name, 2> RetiredProceduralPreviewTextures{};
+		// Renderer handle used by the panel image widget.
+		void *ProceduralPreviewHandle = nullptr;
+		// Whether the preview slot should be refreshed.
+		bool ProceduralPreviewWanted = false;
+		// Whether old preview resources are waiting for draw-data retirement.
+		bool ProceduralReleasePending = false;
+		// Revision represented by the last rendered preview.
+		uint32_t ProceduralRenderedRevision = 0;
+		// Mesh represented by the last rendered preview.
+		engine::ecs::Entity ProceduralRenderedMesh{};
+		// Orbit angle represented by the last rendered preview.
+		float ProceduralRenderedOrbit = 0.0f;
+		// Material graph preview: the selected `MaterialGraph` on a turning
+		// sphere (or cube or plane), drawn through the shared preview slot.
+		bool ShowMaterialPreview = false;
+		// Whether the preview slot should draw the graph this frame.
+		bool MaterialPreviewWanted = false;
+		// The graph shown: its world, entity and name (the shader name parts use).
+		WorldId MaterialPreviewWorld{};
+		engine::ecs::Entity MaterialPreviewGraph{};
+		engine::core::Name MaterialPreviewName{};
+		// 0 sphere, 1 cube, 2 plane.
+		int MaterialPreviewShape = 0;
+		// Turntable angle and whether it turns.
+		float MaterialPreviewOrbit = 0.0f;
+		bool MaterialPreviewTurning = true;
+		// Captures alternate between two names, so the one on screen is never
+		// the one being replaced; `MaterialPreviewShown` is which is displayed.
+		std::array<engine::core::Name, 2> MaterialPreviewTextures{};
+		int MaterialPreviewShown = -1;
+		void *MaterialPreviewHandle = nullptr;
+		// Frames since the last capture, so a capture waits for the draw data
+		// holding the previous one to retire.
+		uint32_t MaterialPreviewAge = 0;
+		// The graph source revision last compiled, and its first error.
+		uint64_t MaterialPreviewRevision = 0;
+		std::string MaterialPreviewError;
+		engine::render::ShaderCompiler MaterialPreviewCompiler;
+		// Whether the preview shapes are uploaded.
+		bool MaterialPreviewMeshes = false;
+		// Draws the material preview panel.
+		void DrawMaterialPreview();
+		// Renders the graph into the preview slot and captures it.
+		bool RenderMaterialPreviewSlot();
+
+		// Draws the procedural panel and tracks preview changes.
+		void DrawProceduralGeneration();
+		// Applies pending procedural edits and preview work.
+		void ApplyProceduralPending();
+		// Renders the isolated preview into its texture slot.
+		bool RenderProceduralPreviewSlot();
+		// Releases the isolated preview and content, retiring its displayed image.
+		// Returns false while draw data still holds all retirement slots.
+		bool ReleaseProceduralPreview();
+		// Cancels composer and procedural work associated with one retired world.
+		void CancelPendingAuthoringActions(WorldId world);
+		// Adds a texture to the bounded retirement handoff.
+		bool RetireProceduralPreviewTexture(engine::core::Name texture);
+		// Drops a retired texture after matching main and platform draw data finish.
+		void ReleaseRetiredProceduralPreviewTexture(engine::core::Name texture);
+
+		// Image Composer state belongs to this editor instance.
+		//@{
+		bool ShowImageComposer = false;
+		std::unique_ptr<ImageComposerState> ImageComposer;
+		void DrawImageComposer();
+		void ReleaseImageComposerPreview();
+		void ApplyImageComposerPending();
+
+		// The Asset Pipeline panel (`AssetPipeline.cpp`): a node canvas over the
+		// selected world's bake pipelines. Save, Delete and Bake queue here and
+		// `ApplyAssetPipelinePending` runs them outside `Universe::Enter`.
+		bool ShowAssetPipeline = false;
+		std::unique_ptr<AssetPipelineState> AssetPipeline;
+		void DrawAssetPipeline();
+		void ApplyAssetPipelinePending();
+		void EnsureAssetPipelineState();
+
+		// Opens the panel on a new starter pipeline of this name in the
+		// selected world (`--asset-pipeline NAME`).
+		void OpenAssetPipeline(const std::string &name, bool bake = false);
+		void DrawImageGraphInstanceInputs(engine::ecs::Store &, Entity);
+		// Input override edit queued for application to an instance.
+		struct PendingImageGraphInput {
+			// World containing the target instance.
+			WorldId World;
+			// Instance whose graph input will change.
+			Entity Instance;
+			// Input override to apply.
+			engine::imagegraph::InputOverride Input;
+			// Whether to clear the override instead of setting it.
+			bool Reset = false;
+		};
+		std::vector<PendingImageGraphInput> ImageGraphInputEdits;
+		// Composer output assignment queued for the selected instances.
+		struct PendingComposerApply {
+			// World containing the selected instances.
+			WorldId World;
+			// Instances receiving the composer output.
+			std::vector<Entity> Instances;
+			// Property that will reference the output.
+			engine::core::Name Property;
+			// Image graph asset to apply.
+			engine::core::Name Graph;
+			// Named output within the graph.
+			engine::core::Name Output;
+		};
+		PendingComposerApply ComposerApply;
+		uint64_t ComposerInstanceSerial = 0;
+
 		//@}
 
 		// Native and script plugins have separate ownership. `Plugins` is only
@@ -6075,8 +6923,34 @@ namespace studio {
 		// empty one is "do not filter on this" rather than "match nothing".
 		FindQuery Find;
 
-		// What matched, rebuilt every frame the panel is open.
+		// What matched. Class/name-only predicates reuse this display copy after
+		// validating a full live-name fingerprint; computed predicates stay live.
 		std::vector<FindResult> FindResults;
+		// Newline labels need the original variable-height row submission.
+		bool FindUniformRows = true;
+		// Font-dependent label extent retained between unchanged searches.
+		struct FindDisplay {
+			// Font whose metrics produced the label extent.
+			const void *Font = nullptr;
+			// Font bake identity used to measure labels.
+			uint32_t FontBake = 0;
+			// Effective font size used to measure labels.
+			float FontSize = 0;
+			// Widest formatted Name/Class label, excluding the leading spacing.
+			float MaximumTextWidth = 0;
+			// A result rebuild invalidates the retained label extent.
+			bool Dirty = true;
+		};
+		// Metrics for the current search result labels.
+		FindDisplay FindRows;
+		// Query that produced `FindResults`.
+		FindQuery LastFind;
+		// Explorer world used to produce `FindResults`.
+		WorldId LastFindWorld;
+		// Fingerprint of the matching worlds' entity names and classes.
+		uint64_t FindFingerprint = 0;
+		// Whether the cached fingerprint can validate the current result list.
+		bool FindFingerprintReady = false;
 
 		// Whether the walk stopped early. Reported, never silent.
 		bool FindTruncated = false;
@@ -6189,19 +7063,16 @@ namespace studio {
 		// responding rather than an error.
 		static constexpr int MAXIMUM_PLAY_CLIENTS = 4;
 
+		// The most `--play-clients` admits. A stress run asks for more company
+		// than the menu offers, and has no window to stop responding.
+		static constexpr int MAXIMUM_COMMAND_LINE_PLAY_CLIENTS = 16;
+
 		// --- the debug panels -------------------------------------------------
 		//
-		// **Drawn into the overlay rather than as imgui windows, and reused
-		// rather than rebuilt.** `render::DrawDebugPanels` is what the client
-		// draws with, so the editor's frame graph is the same panel with the
-		// same columns - an fps figure that meant something slightly different
-		// in two programs is worse than not having one in the editor.
-		//
-		// **No keys of their own.** They are panels like every other panel:
-		// opened from the View menu, docked where somebody wants them, closed
-		// with their own button. The client's F3/F5 could not be reused here -
-		// F5 is Play - and inventing a second set of function keys for the
-		// editor was a decision worth not making twice.
+		// Ordinary imgui windows reading the same profiler data as the client's
+		// overlay. The View menu owns visibility; the client's F3/F4/F5 are gameplay
+		// controls.
+
 		//@{
 		bool ShowStatistics = false;
 		bool ShowFrameGraph = false;
@@ -6248,9 +7119,8 @@ namespace studio {
 		// is on screen now, look less often, or look at what is typical rather
 		// than at whichever frame happened to be last.
 		struct FrameGraphView {
-			// Nothing is sampled and nothing is published while this is set.
-			// The panel keeps drawing whatever it last published, which is the
-			// point: a frozen graph can be read.
+			// Timing snapshots and their headline counters stop sampling while set.
+			// Cache decisions continue collecting with their own sampled display.
 			bool Paused = false;
 
 			// Index into `FRAME_GRAPH_INTERVALS`. Zero means every frame.
@@ -6262,6 +7132,10 @@ namespace studio {
 
 			// `ImGui::GetTime()` at which the next publish is due.
 			double NextPublish = 0.0;
+			// Latest image graph evaluation totals included in this view.
+			engine::render::ImageGraphStatistics ImageGraphProfile{};
+			// Time the next image graph profile snapshot is due.
+			double NextImageGraphProfile = 0.0;
 
 			// The published snapshot - what is drawn.
 			//@{
@@ -6280,13 +7154,79 @@ namespace studio {
 			std::vector<uint32_t> FocusedSourceIndices;
 			uint32_t FocusRoot = engine::core::FrameGraph::NO_PARENT;
 			uint32_t FocusedDisplayRows = 0;
+			// Flat row buckets and retained clipped indices for one flame paint pass.
+			struct FlamePass {
+				//@{
+				// Prefix offsets that group span indices by display row.
+				std::vector<uint32_t> RowOffsets;
+				// Per-row cursors used while filling the row buckets.
+				std::vector<uint32_t> WriteOffsets;
+				// Span indices arranged by row for clipped painting.
+				std::vector<uint32_t> Indices;
+				// Span indices in their original order for this pass.
+				std::vector<uint32_t> OriginalIndices;
+				// Retained span indices inside the current clipped row range.
+				std::vector<uint32_t> Visible;
+				// First row included by the last clipping pass.
+				uint32_t FirstRow = 0;
+				// Exclusive end row included by the last clipping pass.
+				uint32_t EndRow = 0;
+				// Whether `Visible` matches the stored clipped row range.
+				bool Prepared = false;
+				//@}
+			};
+			// Snapshot metadata is rebuilt with layout, rather than rescanned during
+			// paint.
+			struct FlameCache {
+				//@{
+				// Geometry belongs to this retained snapshot, while input and layout stay
+				// live.
+				std::array<std::shared_ptr<frame_graph_detail::FlameGeometry>, 2> Geometry;
+				// Changed whenever layout or the published snapshot is rebuilt.
+				uint64_t Revision = 0;
+				// Row buckets for accounting, CPU and GPU flame spans.
+				std::array<FlamePass, 3> Passes;
+				// Number of rows occupied by non-GPU spans.
+				uint32_t CpuRows = 0;
+				// Number of rows occupied by GPU spans.
+				uint32_t GpuRows = 0;
+				// Longest GPU span in the retained snapshot.
+				float GpuMaximumMilliseconds = 0;
+				// Sample count belonging to the longest retained GPU span.
+				uint32_t GpuMaximumSamples = 0;
+				// Whether any non-GPU span was moved below its tree depth to avoid
+				// overlap.
+				bool HasOverlap = false;
+				//@}
+			};
+			FlameCache Flame;
+			FlameCache FocusedFlame;
 			bool DisplayDirty = true;
+			// Row indices keep table sorting out of the captured hierarchy.
+			std::vector<size_t> TableOrder;
+			// Rebuilt after a new display snapshot or changed table sort specs.
+			bool TableOrderDirty = true;
 			engine::core::ProfileOwner OwnerFilter = engine::core::ProfileOwner::All;
 			std::array<float, static_cast<size_t>(engine::core::ProfileOwner::Count)> OwnerMilliseconds{};
+			// Simulation or render work only; applied after the owner filter.
+			engine::core::ProfileDomain DomainFilter = engine::core::ProfileDomain::All;
+			std::array<float, static_cast<size_t>(engine::core::ProfileDomain::Count)> DomainMilliseconds{};
+			// Whether either filter is narrowing `Spans` into `FilteredSpans`.
+			bool Filtering() const {
+				return OwnerFilter != engine::core::ProfileOwner::All ||
+					   DomainFilter != engine::core::ProfileDomain::All;
+			}
+			// The spans the graph is built from.
+			const std::vector<DiagnosticSpan> &Selected() const {
+				return Filtering() ? FilteredSpans : Spans;
+			}
 			float FrameMilliseconds = 0.0f;
 			float IdleMilliseconds = 0.0f;
 			float UnmarkedMilliseconds = 0.0f;
 			size_t Dropped = 0;
+			engine::render::FrameSummary PresentationSummary{};
+			size_t DroppedGpuMarks = 0;
+			bool HasPresentationSummary = false;
 			// Frames represented by the published snapshot. Kept apart from the
 			// next interval's running count so the label does not jump back to zero
 			// immediately after publishing a mean.
@@ -6347,6 +7287,24 @@ namespace studio {
 			// renderer's round-robin cursor so the table does not switch subjects
 			// every frame when several panels are open.
 			size_t CacheViewport = 0;
+			// Sampling changes diagnostic text at 4 Hz without changing live
+			// collection.
+			engine::render::PresentationCacheProfile CacheProfile;
+			// Separate sampled row order for viewport and host tables.
+			std::array<std::vector<size_t>, 2> CacheOrder;
+			// Profile revision used to build each table's row order.
+			std::array<uint64_t, 2> CacheOrderRevision{};
+			// Increments when a new cache profile sample invalidates table ordering.
+			uint64_t CacheProfileRevision = 0;
+			// Effective pass inputs and submitted work from the selected view, sampled
+			// together.
+			engine::render::PassActivity CachePassActivity;
+			// Submitted work reported for the sampled viewport.
+			engine::render::FrameResult CacheRecording;
+			// ImGui time when the next cache profile sample is due.
+			double NextCacheProfile = 0.0;
+			// Viewport represented by the sampled profile and recording metadata.
+			size_t SampledCacheViewport = SIZE_MAX;
 		};
 
 		// What the frame-graph panel is showing. Held across frames, which is
@@ -6446,17 +7404,36 @@ namespace studio {
 		// A world the Worlds panel asked to make active, applied after it draws.
 		WorldId PendingActivate;
 
-		// A run change asked for from the Worlds panel, applied after it draws.
-		//
-		// **Queued because `SetRunMode` rebuilds the world.** Starting or stopping
-		// a scene from inside the popup drawn for its own row would destroy the
-		// world while the loop listing it still held its handle.
-		//@{
-		WorldId PendingRunWorld;
-		RunMode PendingRunMode = RunMode::Edit;
+		// A client action deferred until plugin and world callbacks return.
+		enum class PendingClientAction { None, Stop, Remove };
+		// One queued run or client change, or a request to stop every run.
+		struct PendingRunAction {
+			// The target world, ignored when stopping all runs.
+			WorldId World;
+			// The requested mode, ignored when stopping all runs.
+			RunMode Mode = RunMode::Edit;
+			// Whether this request stops every run.
+			bool All = false;
+			// The queued client operation, if any.
+			PendingClientAction Client = PendingClientAction::None;
+			// Replica store incarnation, to reject a reused world slot.
+			uint64_t ClientIdentity = 0;
+		};
+		// Queues one run-mode change unless an identical one is already waiting,
+		// so a request retried on every pass does not pile up.
+		void QueueRunOnce(WorldId world, RunMode mode);
+		// Run requests in arrival order, applied outside world and plugin callbacks.
+		std::deque<PendingRunAction> PendingRuns;
+		// Requests admitted to the current owner-loop pass.
+		std::deque<PendingRunAction> ReadyRuns;
+		// Replica removal currently executing, retained during its callbacks.
+		uint64_t ActiveClientRemoval = 0;
+		// Prevents nested drains while a request invokes callbacks.
+		bool ApplyingRunActions = false;
+		// The world queued for duplication.
 		WorldId PendingDuplicateWorld;
+		// The world queued as a teleport destination.
 		WorldId PendingTeleport;
-		//@}
 
 		// A world whose state a menu asked to change, and what to. Both, so
 		// that Open and Close are one queued action rather than two flags that
@@ -6471,12 +7448,14 @@ namespace studio {
 		WorldId PendingRenameWorld;
 		std::string PendingRenameTo;
 		//@}
-		// A camera to look through, which viewport owns that request, and whether
-		// the menu asked at all. The two flags are separate because "look through
-		// nothing" is a real request.
+		// A camera-view request and the world and viewport that owned the menu.
+		// A null camera means stop following, rather than no request.
 		//@{
 		Entity PendingLookThrough;
+		Entity PendingLookThroughPrevious;
+		WorldId PendingLookThroughWorld;
 		size_t PendingLookThroughViewport = 0;
+		std::string PendingLookThroughTitle;
 		bool PendingLookThroughSet = false;
 		//@}
 
@@ -6487,17 +7466,22 @@ namespace studio {
 		//@{
 		WorldId PendingZoomWorld;
 		Entity PendingZoomTo;
+		WorldId PendingZoomSelectionWorld;
+		std::vector<Entity> PendingZoomSelection;
 		//@}
 
-		// Whether the selection is to be duplicated or destroyed after the
-		// panels finish drawing.
-		//
-		// Flags rather than actions because the subject is already known - it is
-		// whatever is selected, and reading it here would be reading it a frame
-		// early.
+		// Captures the world and selection when a context action is requested.
 		//@{
-		bool PendingDuplicate = false;
-		bool PendingDelete = false;
+		struct PendingSelectionAction {
+			// The world containing the captured instances.
+			WorldId World;
+			// The instances selected when the action was requested.
+			std::vector<Entity> Instances;
+		};
+		// The queued duplication, if any.
+		PendingSelectionAction PendingDuplicate;
+		// The queued deletion, if any.
+		PendingSelectionAction PendingDelete;
 		//@}
 
 		// The scene the rename prompt is for, and whether it is open. Held
@@ -6596,9 +7580,25 @@ namespace studio {
 		// through it did.
 		//@{
 		bool Running = false;
+		bool ShutdownInProgress = false;
+		bool ShutdownPending = false;
+		size_t DeleteActionDepth = 0;
+		// Roots currently being announced, used to join reentrant deletes to their
+		// history.
+		std::vector<std::pair<WorldId, Entity>> ActiveDeleteRoots;
 		int64_t FramesDrawn = 0;
 		engine::render::FrameResult LastFrame;
 		float PresentationDeltaSeconds = 0.0f;
+		//@}
+
+		// The viewport whose GUI changed under interaction this frame, drawn
+		// next ahead of the turn order, and whether last frame was such a turn.
+		std::optional<size_t> GuiRedrawViewport;
+		bool GuiRedrawServed = false;
+		// World and runtime incarnations owned by each viewport router.
+		//@{
+		std::vector<uint64_t> GuiRouterStoreIdentities;
+		std::vector<uint64_t> GuiRouterRuntimeIdentities;
 		//@}
 	};
 
@@ -6610,4 +7610,4 @@ namespace studio {
 	// definition in `Editor.cpp` for what a row means and why the keys are
 	// fixed.
 	const std::array<Editor::DefaultWorldEntry, 15> &DefaultWorldCatalogue();
-}
+} // namespace studio

@@ -16,7 +16,7 @@
 // **It also refuses a component that is saved, raw-serialised and padded at
 // once**, which is the trio that leaks uninitialised bytes into an `.agame` and
 // turns `just determinism` red a very long way from the type at fault. That was
-// a paragraph in `docs/ARCH_REVIEW.md` §D claiming to be a check until v0.19;
+// a paragraph in `docs/retired/ARCH_REVIEW.md` §D claiming to be a check until v0.19;
 // the tool printed the two columns and compared neither.
 //
 // The pattern is `expected_graph.json`'s and `bindings`': a checked-in
@@ -42,6 +42,7 @@
 #include <engine/replication/SnapshotBuffer.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/script/SourceCache.hpp>
+#include <engine/weather/Runtime.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <algorithm>
@@ -192,6 +193,7 @@ namespace {
 		engine::ecs::RegisterAttributeComponents();
 		engine::world::RegisterMailboxTypes();
 		engine::scene::RegisterSceneComponents();
+		engine::weather::RegisterWeatherRuntimeComponents();
 		engine::gui::RegisterGuiComponents();
 		engine::physics::RegisterPhysicsComponents();
 		engine::effects::RegisterEffectComponents();
@@ -346,7 +348,9 @@ int main(int argc, char **argv) {
 
 	// `Get` hands back an optional, so the default lives in the `value_or`
 	// rather than in a `Has` test that would read the option twice.
-	const std::filesystem::path out{std::string(arguments.Get("out").value_or("docs/ECS_COMPONENTS.md"))};
+	const std::filesystem::path out{
+		std::string(arguments.Get("out").value_or("docs/engine/ECS_COMPONENTS.md"))
+	};
 	const std::filesystem::path purposesPath{
 		std::string(arguments.Get("purposes").value_or("mono.tools/componentdoc/purposes.md"))
 	};
@@ -397,7 +401,7 @@ int main(int argc, char **argv) {
 	// exactly this reason, and `ecs::HasPadding` is what notices when one stops.
 	//
 	// **The trio was clean when the catalogue landed and nothing checked it.**
-	// `docs/ARCH_REVIEW.md` §D said it was "checked every time the catalogue
+	// `docs/retired/ARCH_REVIEW.md` §D said it was "checked every time the catalogue
 	// regenerates"; the tool printed the two columns and compared neither, so
 	// the rule was a paragraph. Root `AGENTS.md` rule 6 is what this closes.
 	//

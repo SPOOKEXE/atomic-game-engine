@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <studio/Config.hpp>
@@ -33,6 +34,39 @@ using studio::ReadConfigDocument;
 using studio::RecentProjects;
 using studio::SetConfigRoot;
 using studio::WriteConfigDocument;
+
+namespace studio {
+	struct ToolsProbe {
+		static void
+		SetLifecycle(Editor &editor, bool automatic, engine::world::IdleSleep mode, float seconds) {
+			editor.AutoManageWorlds = automatic;
+			editor.IdleSleepMode = mode;
+			editor.IdleCloseSeconds = seconds;
+		}
+		static void SetIdleOverride(Editor &editor, float seconds) {
+			editor.Settings.IdleCloseSecondsAuthored = true;
+			editor.IdleCloseSeconds = seconds;
+		}
+		static void SaveConfiguration(Editor &editor) {
+			editor.SaveConfiguration();
+		}
+		static void LoadConfiguration(Editor &editor) {
+			editor.LoadConfiguration();
+		}
+		static bool AutomaticWorlds(const Editor &editor) {
+			return editor.AutoManageWorlds;
+		}
+		static engine::world::IdleSleep SleepMode(const Editor &editor) {
+			return editor.IdleSleepMode;
+		}
+		static float SleepSeconds(const Editor &editor) {
+			return editor.IdleCloseSeconds;
+		}
+		static void DrawGeneralSettings(Editor &editor) {
+			editor.DrawGeneralSettings();
+		}
+	};
+}
 
 namespace {
 	// A scratch config folder, restored on the way out so one case cannot
@@ -65,6 +99,68 @@ namespace {
 
 TEST_CASE("studio double buffers frames by default", "[studio][config]") {
 	CHECK(studio::Options{}.FramesInFlight == 2);
+	CHECK_FALSE(studio::Options{}.Uncapped);
+	CHECK(studio::Options{}.TickRate == 60.0);
+}
+
+TEST_CASE("world lifecycle settings survive restarting Studio", "[studio][config]") {
+	Scratch scratch;
+	studio::Editor written;
+	studio::ToolsProbe::SetLifecycle(written, false, engine::world::IdleSleep::Never, 123.0f);
+	studio::ToolsProbe::SaveConfiguration(written);
+	studio::Editor restored;
+	studio::ToolsProbe::LoadConfiguration(restored);
+	CHECK_FALSE(studio::ToolsProbe::AutomaticWorlds(restored));
+	CHECK(studio::ToolsProbe::SleepMode(restored) == engine::world::IdleSleep::Never);
+	CHECK(studio::ToolsProbe::SleepSeconds(restored) == 123.0f);
+	studio::Editor overridden;
+	studio::ToolsProbe::SetIdleOverride(overridden, 5.0f);
+	studio::ToolsProbe::LoadConfiguration(overridden);
+	CHECK(studio::ToolsProbe::SleepSeconds(overridden) == 5.0f);
+	studio::ToolsProbe::SaveConfiguration(overridden);
+	studio::Editor reopened;
+	studio::ToolsProbe::LoadConfiguration(reopened);
+	CHECK(studio::ToolsProbe::SleepSeconds(reopened) == 123.0f);
+}
+
+TEST_CASE("editing the idle slider replaces a command line override", "[studio][config][input]") {
+	Scratch scratch;
+	studio::Editor editor;
+	studio::ToolsProbe::SetIdleOverride(editor, 60.0f);
+	studio::ToolsProbe::LoadConfiguration(editor);
+	ImGuiContext *context = ImGui::CreateContext();
+	auto &io = ImGui::GetIO();
+	io.DisplaySize = ImVec2(1000, 900);
+	io.DeltaTime = 1.0f / 60.0f;
+	io.IniFilename = nullptr;
+	io.Fonts->AddFontDefault();
+	io.Fonts->Build();
+	const auto frame = [&]() {
+		ImGui::NewFrame();
+		ImGui::SetNextWindowPos({20, 20}, ImGuiCond_Always);
+		ImGui::SetNextWindowSize({700, 800}, ImGuiCond_Always);
+		ImGui::SetNextWindowFocus();
+		ImGui::Begin("Lifecycle settings", nullptr, ImGuiWindowFlags_NoTitleBar);
+		studio::ToolsProbe::DrawGeneralSettings(editor);
+		const ImGuiID slider = ImGui::GetID("Close after");
+		ImGui::End();
+		ImGui::Render();
+		return slider;
+	};
+	const ImGuiID slider = frame();
+	ImGui::ActivateItemByID(slider);
+	frame();
+	io.AddKeyEvent(ImGuiKey_RightArrow, true);
+	frame();
+	io.AddKeyEvent(ImGuiKey_RightArrow, false);
+	frame();
+	const float edited = studio::ToolsProbe::SleepSeconds(editor);
+	CHECK(edited != 60.0f);
+	ImGui::DestroyContext(context);
+	studio::ToolsProbe::SaveConfiguration(editor);
+	studio::Editor reopened;
+	studio::ToolsProbe::LoadConfiguration(reopened);
+	CHECK(studio::ToolsProbe::SleepSeconds(reopened) == edited);
 }
 
 TEST_CASE("LOD distance preferences feed live viewport settings", "[studio][config][lod]") {
@@ -107,6 +203,7 @@ TEST_CASE("a missing document is not an error", "[studio][config]") {
 
 	Preferences preferences;
 	CHECK_FALSE(preferences.Load());
+	CHECK(preferences.Uncapped);
 
 	RecentProjects recent;
 	CHECK_FALSE(recent.Load());
@@ -156,6 +253,7 @@ TEST_CASE("preferences round trip and are read forward", "[studio][config]") {
 	written.LOD1Distance = 24.0f;
 	written.LOD2Distance = 48.0f;
 	written.LOD3Distance = 96.0f;
+	written.ViewDistance = 8000.0f;
 	written.DataStoreEnabled = true;
 	written.DataStoreRoot = "/tmp/atomic-stores";
 	written.DataStoreEnvironment = engine::world::SharedStoreEnvironment::Live;
@@ -173,9 +271,12 @@ TEST_CASE("preferences round trip and are read forward", "[studio][config]") {
 	written.SnapDegrees = 45.0f;
 	written.PivotEditing = true;
 	written.ControlPort = 9001;
-	written.ShowControl = true;
 	written.Sides = studio::ScaleSide::BothHalf;
-	written.Uncapped = true;
+	written.Uncapped = false;
+	written.InterfaceActiveHz = 144.0f;
+	written.InterfaceIdleHz = 24.0f;
+	written.RendererFocusedHz = 100.0f;
+	written.RendererUnfocusedHz = 12.0f;
 	REQUIRE(written.Save());
 
 	Preferences read;
@@ -187,6 +288,7 @@ TEST_CASE("preferences round trip and are read forward", "[studio][config]") {
 	CHECK(read.LOD1Distance == 24.0f);
 	CHECK(read.LOD2Distance == 48.0f);
 	CHECK(read.LOD3Distance == 96.0f);
+	CHECK(read.ViewDistance == 8000.0f);
 	CHECK(read.DataStoreEnabled);
 	CHECK(read.DataStoreRoot == "/tmp/atomic-stores");
 	CHECK(read.DataStoreEnvironment == engine::world::SharedStoreEnvironment::Live);
@@ -204,8 +306,11 @@ TEST_CASE("preferences round trip and are read forward", "[studio][config]") {
 	CHECK(read.SnapDegrees == 45.0f);
 	CHECK(read.PivotEditing);
 	CHECK(read.ControlPort == 9001);
-	CHECK(read.ShowControl);
-	CHECK(read.Uncapped);
+	CHECK_FALSE(read.Uncapped);
+	CHECK(read.InterfaceActiveHz == 144.0f);
+	CHECK(read.InterfaceIdleHz == 24.0f);
+	CHECK(read.RendererFocusedHz == 100.0f);
+	CHECK(read.RendererUnfocusedHz == 12.0f);
 
 	// **Written as its name rather than its index**, so reordering `ScaleSide`
 	// cannot silently change how everybody's scale drag behaves. A name nobody
@@ -346,6 +451,31 @@ TEST_CASE("a field of the wrong type falls back rather than throwing", "[studio]
 	REQUIRE(preferences.Load());
 	CHECK(preferences.SnapDistance == 3.0f);
 	CHECK(preferences.ShowGrid);
+}
+
+TEST_CASE("each scene's open panels survive restarting Studio", "[studio][config]") {
+	Scratch scratch;
+	const std::string saved = studio::ScenePanels::Key("/games/castle.agame", "Keep");
+	const std::string untitled = studio::ScenePanels::Key({}, "World 1");
+
+	studio::ScenePanels written;
+	written.Scenes[saved].Open = {{"explorer", false}, {"debugger", true}};
+	written.Scenes[saved].Viewports = 2;
+	written.Scenes[untitled].Open = {{"output", true}};
+	REQUIRE(written.Save());
+
+	studio::ScenePanels read;
+	REQUIRE(read.Load());
+	REQUIRE(read.Scenes.size() == 2);
+	CHECK(read.Scenes[saved].Open == written.Scenes[saved].Open);
+	CHECK(read.Scenes[saved].Viewports == 2);
+	CHECK(read.Scenes[untitled].Open == written.Scenes[untitled].Open);
+
+	// Two worlds of one game are two scenes, not one.
+	CHECK(
+		studio::ScenePanels::Key("/games/castle.agame", "Keep") !=
+		studio::ScenePanels::Key("/games/castle.agame", "Moat")
+	);
 }
 
 TEST_CASE("the recent list keeps the newest first and drops the oldest", "[studio][config]") {

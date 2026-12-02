@@ -5,10 +5,10 @@
 #include <engine/net/Transport.hpp>
 #include <engine/parallel/Process.hpp>
 #include <engine/parallel/ProcessChannel.hpp>
-#include <engine/render/PortalExchange.hpp>
-#include <engine/render/PortalImageDemand.hpp>
-#include <engine/render/PortalImageRuntime.hpp>
-#include <engine/render/PortalTopologyHost.hpp>
+#include <engine/render/portal/PortalExchange.hpp>
+#include <engine/render/portal/PortalImageDemand.hpp>
+#include <engine/render/portal/PortalImageRuntime.hpp>
+#include <engine/render/portal/PortalTopologyHost.hpp>
 #include <engine/replication/Connector.hpp>
 #include <engine/replication/Defaults.hpp>
 #include <engine/replication/Listener.hpp>
@@ -32,7 +32,7 @@ TEST_DEPENDS("engine.render.portalimagehost")
 
 TEST_CASE(
 	"listening Server launches a live image producer and relays its pixels",
-	"[client][server-presentation-host][gpu][.]"
+	"[slow][client][server-presentation-host][gpu][.]"
 ) {
 	using namespace engine;
 	using namespace engine::render;
@@ -83,7 +83,8 @@ TEST_CASE(
 			}
 			return quoted + "'";
 		};
-		const auto wrapper = core::Paths::Base() / "portal-producer-lifetime.sh";
+		const auto wrapper = core::Paths::Base() / "presentation-host" / "portal-producer-lifetime.sh";
+		std::filesystem::create_directories(wrapper.parent_path());
 		std::ofstream script(wrapper);
 		script << "#!/bin/sh\nexec " << quote(producerProgram) << " \"$@\" --profile-seconds 2 --config "
 			   << quote(configPath) << "\n";
@@ -304,7 +305,7 @@ TEST_CASE(
 
 TEST_CASE(
 	"client product serves a saved or replicated world over its inherited driver link",
-	"[client][presentation-host][gpu][.]"
+	"[slow][client][presentation-host][gpu][.]"
 ) {
 	using namespace engine;
 	using namespace engine::render;

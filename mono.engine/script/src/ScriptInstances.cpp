@@ -3,15 +3,20 @@
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/ecs/Property.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/gui/PlayerGui.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/script/InstanceShim.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -53,6 +58,7 @@ namespace engine::script {
 
 			// **Not scriptable** - `LuaSourceContainer` carries the argument.
 			property.Scriptable = false;
+			property.DocumentSourcePath = true;
 
 			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
 				const Container *held = store.Get<Container>(instance);
@@ -97,6 +103,16 @@ namespace engine::script {
 			});
 			property.Writes = property.Reads;
 			property.Scriptable = false;
+			// The language-specific properties and selector carry this state.
+			// Keep the alias readable so older documents still load.
+			property.DocumentWritable = false;
+			// With no explicit language, a matching Luau path wins the ambiguous
+			// case where both language containers and the alias name one file.
+			static const std::array canonical{core::Name("LuaSource")};
+			property.DocumentSupersededBy = canonical;
+			property.DocumentAliasRequiredBy = core::Name("Language");
+			property.DocumentAliasRequiredValue = core::Name("JavaScript");
+			property.DocumentAliasSatisfiedBy = core::Name("JavaScriptSource");
 
 			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
 				*static_cast<core::Name *>(out) = ActiveSourceOf(store, instance);
@@ -237,6 +253,46 @@ namespace engine::script {
 			ecs::Classes::Register("RemoteEvent", instance, {});
 			ecs::Classes::Register("BindableEvent", instance, {});
 
+			// --- Studio plugins ----------------------------------------------
+			//
+			// Roblox's plugin object model. Studio's plugin host builds these
+			// under `PluginGuiService` and answers their methods, properties and
+			// events through `HostSurface` `@Class` members, so they carry no
+			// components and nothing here knows what an editor is. Registered
+			// here rather than in `mono.studio` so the declarations, schema and
+			// completion see them. None is creatable by a script.
+			const ecs::ClassId pluginService = ecs::Classes::Register("PluginGuiService", instance, {});
+			ecs::Classes::SetKind(pluginService, ecs::ClassKind::Service);
+			for (const std::string_view name :
+				 {"Plugin",
+				  "PluginToolbar",
+				  "PluginToolbarButton",
+				  "PluginAction",
+				  "PluginMenu",
+				  "PluginMouse"}) {
+				const ecs::ClassId id = ecs::Classes::Register(name, instance, {});
+				ecs::Classes::SetCreatable(id, false);
+			}
+			ecs::Classes::SetCreatable(pluginService, false);
+			ecs::EnumTable::Register("InitialDockState", "Top");
+			ecs::EnumTable::Register("InitialDockState", "Bottom");
+			ecs::EnumTable::Register("InitialDockState", "Left");
+			ecs::EnumTable::Register("InitialDockState", "Right");
+			ecs::EnumTable::Register("InitialDockState", "Float");
+			for (const std::string_view tool :
+				 {"None",
+				  "Select",
+				  "Scale",
+				  "Rotate",
+				  "Move",
+				  "Transform",
+				  "ColorPicker",
+				  "MaterialPicker",
+				  "Group",
+				  "Ungroup"}) {
+				ecs::EnumTable::Register("RibbonTool", tool);
+			}
+
 			// --- the two containers, and the switch between them --------------
 			//
 			// **`Source` is the active one and is what every tool already asks
@@ -262,6 +318,10 @@ namespace engine::script {
 			ecs::Classes::Computed(container, LanguageProperty());
 
 			ecs::Classes::Computed(container, DisabledProperty());
+			for (const ecs::PropertyDescriptor &property : ecs::Classes::Describe(container).Properties)
+				(void)ecs::Classes::SetPropertiesTag(container, property.Spelling, core::Name("Scripting"));
+			for (const std::string_view property : {"Language", "Disabled"})
+				(void)ecs::Classes::SetPropertiesTag(container, property, core::Name("Behavior"));
 			return script;
 		}
 	}
@@ -333,8 +393,10 @@ namespace engine::script {
 
 		const ecs::ClassId scriptId = ecs::Classes::Find(core::Name("Script"));
 		const ecs::ClassId localId = ecs::Classes::Find(core::Name("LocalScript"));
-		const ecs::Entity starterPlayer =
-			scene::ServiceOf(store, ecs::Classes::Find(core::Name("StarterPlayer")));
+		const ecs::Entity starterGui = store.FindFirstRoot("StarterGui");
+		const ecs::Entity starterPlayer = store.FindFirstRoot("StarterPlayer");
+		// Studio's plugin host runs these itself, in the plugin's own runtime.
+		const ecs::Entity plugins = store.FindFirstRoot("PluginGuiService");
 
 		std::vector<ecs::Entity> found;
 		// **The Luau container is what every script instance has**, whichever
@@ -358,12 +420,14 @@ namespace engine::script {
 			// a `LocalScript` where `IsClient()` is; a single-player host is
 			// both and runs both, which is exactly right rather than a special
 			// case.
-			// StarterPlayer contains templates; only per-player copies may run.
-			const bool playerTemplate =
-				starterPlayer != ecs::NULL_ENTITY && store.IsDescendantOf(entity, starterPlayer);
-			if ((isServerScript && server) || (isLocalScript && client && !playerTemplate)) {
-				found.push_back(entity);
-			}
+			const bool serverProgram =
+				isServerScript && server && InstanceVisibleToScript(store, entity, false);
+			const bool clientProgram =
+				isLocalScript && client && !gui::IsPlayerGuiSource(store, entity) &&
+				(starterGui == ecs::NULL_ENTITY || !store.IsDescendantOf(entity, starterGui)) &&
+				(starterPlayer == ecs::NULL_ENTITY || !store.IsDescendantOf(entity, starterPlayer));
+			const bool plugin = plugins != ecs::NULL_ENTITY && store.IsDescendantOf(entity, plugins);
+			if ((serverProgram || clientProgram) && !plugin) found.push_back(entity);
 		});
 
 		// Creation order, so a world loaded the same way twice runs its scripts
@@ -384,6 +448,12 @@ namespace engine::script {
 		// another player's scripts for the few ticks before the notice lands.
 		const scene::LocalPlayer *viewer = store.Resource<scene::LocalPlayer>();
 		const ecs::Entity self = viewer != nullptr ? viewer->Instance : ecs::NULL_ENTITY;
+		// A replica still receiving its joining snapshot holds part of a tree.
+		// Only `ReplicatedFirst` runs before the whole tree is built, so no
+		// script looks for an instance that has not arrived yet. Assets need
+		// not have loaded.
+		const auto *replica = store.Resource<world::Replica>();
+		const bool joining = replica != nullptr && replica->Active && !replica->Joined;
 
 		std::vector<ecs::Entity> found;
 		for (const ecs::Entity instance : ScriptsIn(store, false, true)) {
@@ -393,6 +463,7 @@ namespace engine::script {
 				found.push_back(instance);
 				continue;
 			}
+			if (joining) continue;
 
 			if (self != ecs::NULL_ENTITY && scene::PlayerOwning(store, instance) == self) {
 				found.push_back(instance);
@@ -406,8 +477,11 @@ namespace engine::script {
 		return ecs::Classes::Find(core::Name("ModuleScript"));
 	}
 
-	ecs::Entity MakeModule(ecs::Store &store, std::string_view path, std::string_view name) {
-		const ecs::Entity instance = store.CreateInstance(ModuleScriptClass(), name);
+	ecs::Entity
+	MakeModule(ecs::Store &store, std::string_view path, std::string_view name, InstanceRange range) {
+		const ecs::Entity instance = range == InstanceRange::Predicted
+										 ? store.CreatePredictedInstance(ModuleScriptClass(), name)
+										 : store.CreateInstance(ModuleScriptClass(), name);
 		if (instance == ecs::NULL_ENTITY) {
 			return ecs::NULL_ENTITY;
 		}
@@ -526,10 +600,14 @@ namespace engine::script {
 		return root;
 	}
 
-	ecs::Entity MakeScript(ecs::Store &store, std::string_view path, std::string_view name, bool local) {
+	ecs::Entity MakeScript(
+		ecs::Store &store, std::string_view path, std::string_view name, bool local, InstanceRange range
+	) {
 		const ecs::ClassId id = local ? LocalScriptClass() : ScriptClass();
 
-		const ecs::Entity instance = store.CreateInstance(id, name);
+		const ecs::Entity instance = range == InstanceRange::Predicted
+										 ? store.CreatePredictedInstance(id, name)
+										 : store.CreateInstance(id, name);
 		if (instance == ecs::NULL_ENTITY) {
 			return ecs::NULL_ENTITY;
 		}

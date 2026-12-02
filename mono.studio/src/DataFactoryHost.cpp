@@ -1,9 +1,10 @@
+#include "DataFactoryHost.hpp"
+
 #include <engine/control/DataScriptPackage.hpp>
 #include <engine/control/features/PhysicsObservation.hpp>
 
 #include <nlohmann/json.hpp>
 #include <stdexcept>
-#include <studio/DataFactoryHost.hpp>
 
 namespace studio {
 
@@ -37,7 +38,12 @@ namespace studio {
 
 		Worlds = &universe;
 		Lifecycle = std::make_unique<engine::world::DataFactorySession>(universe);
+		Lifecycle->SetRetainUnaffectedWorlds(callbacks.RetainUnaffectedWorlds);
+		Lifecycle->SetSafePoint(std::move(callbacks.SafePoint));
+		Lifecycle->SetCandidatePrepare(std::move(callbacks.CandidatePrepare));
+		Lifecycle->SetCandidateFinal(std::move(callbacks.CandidateFinal));
 		Lifecycle->SetWorldLifecycle(std::move(callbacks.Lifecycle));
+		Lifecycle->SetWorldLifecycleAbort(std::move(callbacks.LifecycleAbort));
 		Lifecycle->SetPauseParticipant(std::move(callbacks.Pause));
 		Lifecycle->SetRehydrate(std::move(callbacks.Rehydrate));
 		PackageDependencies = std::move(callbacks.PackageDependencies);
@@ -46,6 +52,9 @@ namespace studio {
 
 	bool DataFactoryHost::Tick(float frameSeconds) {
 		if (Worlds == nullptr || Lifecycle == nullptr) return false;
+		// Requests held while the editor was busy run before the tick, so the
+		// world they produce is the one that advances.
+		Lifecycle->RunDeferredRequests();
 		for (const engine::world::WorldId world : Worlds->Worlds()) {
 			if (Worlds->StateOf(world) != engine::world::WorldState::Active) continue;
 			Worlds->Tick(frameSeconds);

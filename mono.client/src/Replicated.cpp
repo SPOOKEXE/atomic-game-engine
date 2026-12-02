@@ -1,28 +1,41 @@
+#include "EffectsPresentation.hpp"
+
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/ecs/Instance.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/game/Game.hpp>
+#include <engine/game/PhysicalParticles.hpp>
 #include <engine/game/Play.hpp>
+#include <engine/game/WeatherGround.hpp>
+#include <engine/gui/PlayerGui.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/physics/Broadphase.hpp>
 #include <engine/physics/Characters.hpp>
 #include <engine/physics/Integrate.hpp>
 #include <engine/physics/Pipeline.hpp>
-#include <engine/scene/ActiveCamera.hpp>
+#include <engine/render/presentation/Animation.hpp>
 #include <engine/scene/Attachments.hpp>
-#include <engine/scene/CameraContinuation.hpp>
-#include <engine/scene/Characters.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/Controls.hpp>
-#include <engine/scene/Input.hpp>
-#include <engine/scene/Materials.hpp>
+#include <engine/scene/MakeDrawInstance.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/SurfaceCameras.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/cameras/CameraContinuation.hpp>
+#include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Input.hpp>
+#include <engine/scene/content/Materials.hpp>
+#include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/script/Instances.hpp>
+#include <engine/script/Runtime.hpp>
+#include <engine/weather/Clock.hpp>
 
 #include <algorithm>
 #include <client/Replicated.hpp>
@@ -32,7 +45,9 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
+#include <type_traits>
 
 namespace client {
 
@@ -56,6 +71,18 @@ namespace client {
 	using engine::scene::Visual;
 
 	namespace {
+		void ParentReplicaCamera(Store &store) {
+			const auto *active = store.Resource<engine::scene::ActiveCamera>();
+			if (active == nullptr || !store.Alive(active->Entity) || !Store::IsPredicted(active->Entity) ||
+				!store.Has<engine::ecs::ClientLocal>(active->Entity) ||
+				!store.Has<engine::scene::TransientComponent>(active->Entity) ||
+				store.ClassOf(active->Entity) != engine::scene::CameraClass())
+				return;
+			const Entity workspace = engine::scene::WorkspaceOf(store);
+			if (workspace != engine::ecs::NULL_ENTITY && store.ParentOf(active->Entity) != workspace)
+				store.SetParent(active->Entity, workspace);
+		}
+
 		// Local prediction is transient client state. A saved replica must
 		// restart from an authority tick instead of resuming a stale input run.
 		void WriteLocalPlayerPredictions(engine::core::ByteWriter &, const void *, size_t) {}
@@ -296,7 +323,7 @@ namespace client {
 			// `collect-instances` has had one since v0.5 and this is its twin
 			// for a replicated world, so a `--connect` run's `pre-render` bar
 			// had a hole in it exactly the size of the loop below - which is
-			// also the number `docs/ARCH_REVIEW.md` F3 asks for and nobody
+			// also the number `docs/retired/ARCH_REVIEW.md` F3 asks for and nobody
 			// could read.
 			ENGINE_PROFILE_CAT("collect-replicated", engine::core::ProfileCategory::Simulation);
 
@@ -316,7 +343,9 @@ namespace client {
 			const double reckonSeconds = buffer->DeadReckonSeconds();
 
 			// Entity joins are required here; retain draw-list capacity.
+			// Rebuilt from interpolated snapshots on every collection.
 			drawList->Instances.clear();
+			drawList->RowsRevision = engine::render::NextDrawRowsRevision();
 			drawList->Instances.reserve(store.CountMatching<Transform, Bounds, Visual>());
 
 			// The authority owns ancestry filtering; the replica only honors `Visible`.
@@ -331,7 +360,7 @@ namespace client {
 			// quarter of the serial work at about **400 rows**. That is a very
 			// low crossover and the loop clears it by fifty times: at 20,000
 			// rows a perfect split across 23 workers would be about 75 us
-			// against 1.542 ms. `docs/ARCH_REVIEW.md` F3 is right that the
+			// against 1.542 ms. `docs/retired/ARCH_REVIEW.md` F3 is right that the
 			// blocker is not the loop shape, and it is right that the
 			// crossover is not the argument either - so the argument has to be
 			// written down rather than implied by leaving it serial.
@@ -366,15 +395,45 @@ namespace client {
 			const auto *prediction = store.Resource<LocalPlayerPrediction>();
 			const CFrame presented =
 				prediction && prediction->Active ? PredictionPresentationFrame(store, *prediction) : CFrame{};
+
+			// Which optional components the current row's table carries. Rows of
+			// one table arrive together and their component list is the same
+			// interned span, so it is resolved once per table and a row only
+			// pays a `Get` for a component its table actually has.
+			struct OptionalColumns {
+				const engine::ecs::ComponentId *Table = nullptr;
+				bool Limb = false, Appearance = false, Tagged = false, Local = false, LodAuto = false,
+					 LodCustom = false, LodSettings = false, Effects = false;
+			} optional;
+			const auto columnsFor = [&store, &optional](Entity entity) {
+				const std::span<const engine::ecs::ComponentId> carried = store.ComponentsOf(entity);
+				if (carried.data() == optional.Table && optional.Table != nullptr) return;
+				const auto has = [&carried]<class T>(std::type_identity<T>) {
+					return std::binary_search(
+						carried.begin(), carried.end(), engine::ecs::Components::Of<T>()
+					);
+				};
+				optional.Table = carried.data();
+				optional.Limb = has(std::type_identity<engine::scene::CharacterLimb>{});
+				optional.Appearance = has(std::type_identity<SurfaceAppearance>{});
+				optional.Tagged = has(std::type_identity<Tags>{});
+				optional.Local = has(std::type_identity<LocalTransparency>{});
+				optional.LodAuto = has(std::type_identity<engine::scene::LODAuto>{});
+				optional.LodCustom = has(std::type_identity<engine::scene::LODCustom>{});
+				optional.LodSettings = has(std::type_identity<engine::scene::LODSettings>{});
+				optional.Effects = has(std::type_identity<engine::scene::RenderEffects>{});
+			};
 			store.Each<const Transform, const Bounds, const Visual>(
-				[drawList, buffer, &store, reckonSeconds, &presented](
+				[drawList, buffer, &store, reckonSeconds, &presented, &optional, &columnsFor](
 					Entity entity, const Transform &transform, const Bounds &bounds, const Visual &visual
 				) {
 					if (!visual.Visible) {
 						return;
 					}
+					columnsFor(entity);
 
-					const auto *limb = store.Get<engine::scene::CharacterLimb>(entity);
+					const auto *limb =
+						optional.Limb ? store.Get<engine::scene::CharacterLimb>(entity) : nullptr;
 					std::optional<CFrame> interpolated;
 					if (limb != nullptr) {
 						interpolated = buffer->Sample(limb->Root);
@@ -398,8 +457,9 @@ namespace client {
 						interpolated = DeadReckon(store, entity, *interpolated, bounds, reckonSeconds);
 					}
 
-					const SurfaceAppearance *appearance = store.Get<SurfaceAppearance>(entity);
-					const Tags *tags = store.Get<Tags>(entity);
+					const SurfaceAppearance *appearance =
+						optional.Appearance ? store.Get<SurfaceAppearance>(entity) : nullptr;
+					const Tags *tags = optional.Tagged ? store.Get<Tags>(entity) : nullptr;
 
 					// **Local, and never over the wire.** A replica's own copy
 					// of `scene::LocalTransparency` is this machine's alone -
@@ -409,7 +469,8 @@ namespace client {
 					// and `tags` already are here: an optional join is exactly
 					// what a plain `Each` can express and a batched parallel
 					// walk cannot.
-					const LocalTransparency *local = store.Get<LocalTransparency>(entity);
+					const LocalTransparency *local =
+						optional.Local ? store.Get<LocalTransparency>(entity) : nullptr;
 
 					// Every replicated visual field, through the builder both
 					// collectors share. Fully transparent rows stop here, before
@@ -428,10 +489,10 @@ namespace client {
 						// the two above it, and for the same reason: most
 						// rows are not a limb of anything.
 						limb,
-						store.Get<engine::scene::LODAuto>(entity),
-						store.Get<engine::scene::LODCustom>(entity),
-						store.Get<engine::scene::LODSettings>(entity),
-						store.Get<engine::scene::RenderEffects>(entity)
+						optional.LodAuto ? store.Get<engine::scene::LODAuto>(entity) : nullptr,
+						optional.LodCustom ? store.Get<engine::scene::LODCustom>(entity) : nullptr,
+						optional.LodSettings ? store.Get<engine::scene::LODSettings>(entity) : nullptr,
+						optional.Effects ? store.Get<engine::scene::RenderEffects>(entity) : nullptr
 					);
 					if (!(instance.Transparency >= 1.0f)) {
 						drawList->Instances.push_back(instance);
@@ -464,6 +525,7 @@ namespace client {
 			// however far the character walked since the last tick. After the
 			// metric for the reason `engine::render::CollectInstances` gives.
 			(void)engine::scene::CutAndCloneSeams(store, drawList->Instances);
+			engine::scene::AppendPhysicalParticleRows(store, drawList->Instances);
 
 			engine::core::Metrics::Count("replica.behind.ticks", buffer->Behind());
 			engine::core::Metrics::Count("replica.stalls", static_cast<double>(buffer->Stats().Stalls));
@@ -486,6 +548,16 @@ namespace client {
 		engine::ecs::Components::Register<NativePlayerPrediction>(
 			"client.NativePlayerPrediction", WriteNativePredictions, ReadNativePredictions
 		);
+	}
+
+	namespace {
+		// Runs client scripts as they arrive over the wire, once each.
+		Scheduler::System ReplicaScripts(std::shared_ptr<engine::script::Runtime> runtime) {
+			return [runtime = std::move(runtime)](Store &world) {
+				ParentReplicaCamera(world);
+				(void)runtime->RunNewScripts(engine::script::ClientScriptsIn(world));
+			};
+		}
 	}
 
 	std::shared_ptr<engine::script::Runtime> BuildReplicatedWorld(
@@ -552,6 +624,9 @@ namespace client {
 		// the walls the authority sent. The broadphase is derived presentation
 		// state here: it indexes received colliders and never moves a body.
 		engine::physics::PreparePhysicsWorld(store);
+		engine::weather::RegisterWeatherClockSystem(scheduler);
+		engine::game::RegisterWeatherGroundSystem(scheduler);
+		engine::game::RegisterPhysicalParticleSystem(scheduler);
 
 		// **The two resources that make a replica somewhere a player stands
 		// rather than somewhere they watch.** Both are on
@@ -563,25 +638,9 @@ namespace client {
 		store.SetResource(engine::scene::ControllerState{});
 		store.SetResource(engine::scene::CameraController{});
 
-		// **First in the phase, because everything below is derived from it.**
-		// A replica never ticks a simulation, so the `PreSimulation` copy every
-		// other host installs has nothing to hang off - this is the replica's
-		// only resolve, and without it `Attachment::WorldFrame` stayed at the
-		// identity for the whole session. What that looked like was a
-		// `PointLight` parented to an attachment lighting the world origin
-		// rather than the lamp it hangs from: `engine::render::CollectLights` reads the
-		// cache and there was nobody to fill it. The script surface was never
-		// affected - `Attachment.WorldCFrame` is a computed property that
-		// resolves on the spot - but its *change signal* was, for the reason
-		// `server::PrepareSimulation` gives.
-		//
-		// **Resolved again here rather than trusted from the wire.** The
-		// authority's answer arrives a tick old and against uninterpolated
-		// transforms; this world draws from interpolated ones, so a lamp placed
-		// from the wire would sit where its part was at the last snapshot.
-		scheduler.Add("resolve-attachments", Phase::PreRender, [](Store &store) {
-			(void)engine::scene::ResolveAttachments(store);
-		});
+		// Scripts create local emitters and trails here. Use the same device
+		// requests and attachment/ribbon passes as other displayed worlds.
+		InstallEffectsPresentation(store, scheduler);
 
 		// PreRender derives draw data and mirror aim; the replica does not simulate.
 		//
@@ -591,6 +650,7 @@ namespace client {
 		// the body that arrived over the wire - a client never calls
 		// `LoadCharacter`, so there is no spawn moment for it to hook.
 		scheduler.Add("replica-camera", Phase::PreRender, [](Store &store) {
+			ParentReplicaCamera(store);
 			AdvancePositionCorrection(store);
 			(void)engine::scene::UpdateCameraControl(store);
 			(void)engine::scene::FollowOwnCharacter(store);
@@ -618,12 +678,18 @@ namespace client {
 		scheduler.Add("resolve-materials", Phase::PreRender, [](Store &world) {
 			(void)engine::scene::ResolveMaterials(world);
 		});
+		engine::render::RegisterAnimationPresentationSystems(scheduler);
 		scheduler.Add(
 			"collect-replicated",
 			Phase::PreRender,
 			CollectReplicated,
 			SystemOrder{
-				{}, {"resolve-attachments", "pose-characters", "aim-surface-cameras", "resolve-materials"}
+				{},
+				{"resolve-attachments",
+				 "pose-characters",
+				 "aim-surface-cameras",
+				 "resolve-materials",
+				 "resolve-bones"}
 			}
 		);
 
@@ -639,6 +705,11 @@ namespace client {
 		// before the join.
 		scheduler.Add("replica-gui-services", Phase::PreSimulation, [](Store &world) {
 			(void)engine::gui::InstallGuiServices(world);
+			const auto *local = world.Resource<engine::scene::LocalPlayer>();
+			if (local != nullptr)
+				(void)engine::gui::RefreshPlayerGuiProjection(
+					world, local->Instance, engine::scene::CharacterOf(world, local->Instance)
+				);
 		});
 
 		// **A client's VM, over a world it does not own.** The role is what
@@ -646,10 +717,17 @@ namespace client {
 		// and `ClientScriptsIn` adds the container half below.
 		engine::script::RuntimeLimits limits = runtimeLimits;
 		limits.Role = engine::script::HostRole::OfClient();
+		// Every replica owns a camera before scripts or a viewport need it. The
+		// Workspace may arrive later, when ParentReplicaCamera attaches it.
+		if (AimReplicaViewer(store, {}, {}) == engine::ecs::NULL_ENTITY) {
+			ENGINE_ERROR("replica '{}': could not create its camera", store.Name());
+			return nullptr;
+		}
 
 		std::string failure;
 		std::shared_ptr<engine::script::Runtime> runtime =
 			engine::game::StartWorldScripts(store, scheduler, limits, failure);
+		ParentReplicaCamera(store);
 
 		// Reported rather than returned. A replica is empty at this point, so
 		// there is nothing here to fail - but the parameter is filled in by the
@@ -658,6 +736,7 @@ namespace client {
 		if (!failure.empty()) {
 			ENGINE_ERROR("replica '{}': {}", store.Name(), failure);
 		}
+		if (!runtime) return nullptr;
 
 		// **The one thing about a replica's scripts that is not a host's.** A
 		// host starts a world's scripts once because the world is already built;
@@ -669,34 +748,97 @@ namespace client {
 		// `Phase::Simulation`: a script that arrived this tick connects to
 		// `RunService.Heartbeat` in time to be beaten on the same tick, which is
 		// the ordering every other loader already gives.
-		scheduler.Add("replica-scripts", Phase::PreSimulation, [runtime](Store &world) {
-			(void)runtime->RunNewScripts(engine::script::ClientScriptsIn(world));
-		});
+		scheduler.Add(
+			"replica-scripts",
+			Phase::PreSimulation,
+			ReplicaScripts(runtime),
+			{},
+			engine::ecs::SystemLifetime::WorldBound
+		);
 
 		return runtime;
 	}
 
-	Entity AimReplicaViewer(Store &store, const CFrame &frame, const engine::scene::Camera &lens) {
+	std::shared_ptr<engine::script::Runtime> AdoptReplicaScriptLanguage(
+		Store &store,
+		Scheduler &scheduler,
+		const engine::script::RuntimeLimits &runtimeLimits,
+		const engine::script::Runtime &current,
+		bool &settled
+	) {
+		std::vector<Entity> arrived = engine::script::ClientScriptsIn(store);
+		std::erase_if(arrived, [&](Entity script) {
+			return !engine::script::ActiveSourceOf(store, script).IsValid();
+		});
+		if (arrived.empty()) return nullptr;
+		settled = true;
+		const engine::script::Language language = engine::script::ActiveLanguageOf(store, arrived.front());
+		// A script in the current language may already have run; a world that
+		// mixes languages is refused below as it is everywhere else.
+		const bool anyCurrent = std::ranges::any_of(arrived, [&](Entity script) {
+			return engine::script::ActiveLanguageOf(store, script) == current.Which();
+		});
+		if (language == current.Which() || anyCurrent) return nullptr;
+
+		engine::script::RuntimeLimits limits = runtimeLimits;
+		limits.Role = engine::script::HostRole::OfClient();
+		limits.EmptyLanguage = language;
+		// The fresh runtime's heartbeat is taken from `WorldScriptHeartbeat`;
+		// this scheduler only receives the duplicate registration.
+		Scheduler scratch;
+		std::string failure;
+		std::shared_ptr<engine::script::Runtime> fresh =
+			engine::game::StartWorldScripts(store, scratch, limits, failure);
+		if (!failure.empty()) ENGINE_ERROR("replica '{}': {}", store.Name(), failure);
+		if (!fresh) return nullptr;
+		const bool beat = scheduler.Replace(
+			"script-heartbeat",
+			scheduler.SystemRevision("script-heartbeat") + 1,
+			engine::game::WorldScriptHeartbeat(fresh, true)
+		);
+		const bool scripts = scheduler.Replace(
+			"replica-scripts", scheduler.SystemRevision("replica-scripts") + 1, ReplicaScripts(fresh)
+		);
+		if (!beat || !scripts) {
+			ENGINE_ERROR("replica '{}': could not switch its scripts to the server's language", store.Name());
+			return nullptr;
+		}
+		ENGINE_INFO(
+			"replica '{}': client scripts arrived in {}, runtime switched",
+			store.Name(),
+			language == engine::script::Language::JavaScript ? "JavaScript" : "Luau"
+		);
+		return fresh;
+	}
+
+	Entity AimReplicaViewer(
+		Store &store, const CFrame &frame, const engine::scene::Camera &lens, bool updateFallbackLens
+	) {
 		const auto *active = store.Resource<engine::scene::ActiveCamera>();
+		// A present resource with no camera records an intentional script choice.
+		if (active != nullptr && active->Entity == engine::ecs::NULL_ENTITY) return engine::ecs::NULL_ENTITY;
 		Entity camera = active != nullptr ? active->Entity : engine::ecs::NULL_ENTITY;
 
-		if (camera == engine::ecs::NULL_ENTITY || !store.Alive(camera)) {
-			// **Predicted, not authoritative.** The high range is the client's
-			// own and the authority never allocates from it, so this camera
-			// cannot become the same entity as something the server made.
-			camera = store.CreatePredictedInstance(engine::scene::CameraClass(), "ReplicaViewer");
+		if (camera == engine::ecs::NULL_ENTITY || !store.Alive(camera) ||
+			store.ClassOf(camera) == engine::scene::WorldCameraClass()) {
+			// The reserved local range cannot collide with received authored rows.
+			camera = store.CreatePredictedInstance(engine::scene::CameraClass(), "Camera");
 			if (camera == engine::ecs::NULL_ENTITY) {
 				return camera;
 			}
 
+			store.Set(camera, engine::ecs::ClientLocal{});
+			store.Set(camera, engine::scene::TransientComponent{});
 			store.Set(camera, engine::scene::Transform{frame});
 			store.Set(camera, lens);
 
 			engine::scene::ActiveCamera live;
 			live.Entity = camera;
 			store.SetResource(live);
+			ParentReplicaCamera(store);
 			return camera;
 		}
+		ParentReplicaCamera(store);
 
 		// The local world's pose is only a fallback while automatic follow waits
 		// for a subject. Explicit selections and scripted cameras own their pose.
@@ -716,21 +858,28 @@ namespace client {
 			store.Set(camera, engine::scene::Transform{frame});
 		}
 
-		if (const auto *current = store.Get<engine::scene::Camera>(camera);
-			current == nullptr || current->FieldOfViewRadians != lens.FieldOfViewRadians ||
-			current->NearPlane != lens.NearPlane || current->FarPlane != lens.FarPlane) {
-			store.Set(camera, lens);
+		if (updateFallbackLens) {
+			if (const auto *current = store.Get<engine::scene::Camera>(camera);
+				current == nullptr || current->FieldOfViewRadians != lens.FieldOfViewRadians ||
+				current->NearPlane != lens.NearPlane || current->FarPlane != lens.FarPlane ||
+				current->MaxImageWidth != lens.MaxImageWidth ||
+				current->MaxImageHeight != lens.MaxImageHeight || current->ImageWidth != lens.ImageWidth ||
+				current->ImageHeight != lens.ImageHeight ||
+				current->RenderFeatures.Enable != lens.RenderFeatures.Enable ||
+				current->RenderFeatures.Disable != lens.RenderFeatures.Disable) {
+				store.Set(camera, lens);
+			}
 		}
 
 		return camera;
 	}
 
-	void RecordReplicatedTick(Store &store, uint64_t tick) {
+	void RecordReplicatedTick(Store &store, uint64_t tick, uint64_t publication) {
 		auto *buffer = store.ResourceMutable<SnapshotBuffer>();
-		if (buffer == nullptr || tick == 0 || buffer->Holds(tick)) {
+		if (buffer == nullptr || tick == 0 || buffer->Holds(tick, publication)) {
 			return;
 		}
-		buffer->RecordTick(tick);
+		buffer->RecordTick(tick, publication);
 
 		store.Each<const Transform>([buffer, tick, &store](Entity entity, const Transform &transform) {
 			const auto *transit = store.Get<engine::scene::PortalTransit>(entity);

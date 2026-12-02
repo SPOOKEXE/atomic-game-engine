@@ -36,11 +36,10 @@
 
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Scheduler.hpp>
-#include <engine/ecs/Store.hpp>
+#include <engine/ecs/StoreFwd.hpp>
 #include <engine/game/Xml.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/script/Debugger.hpp>
-#include <engine/script/Runtime.hpp>
 #include <engine/world/Universe.hpp>
 #include <engine/world/World.hpp>
 
@@ -48,9 +47,16 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <limits>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
+
+namespace engine::script {
+	class Runtime;
+	struct RuntimeLimits;
+}
 
 namespace engine::game {
 
@@ -265,6 +271,38 @@ namespace engine::game {
 
 	// --- one instance ------------------------------------------------------
 
+	// An identity local to one document, paired with its in-memory entity.
+	struct InstanceDocumentIdentity {
+		// Identifier used within this document.
+		uint32_t LocalId = 0;
+		// Entity written or restored for that identifier.
+		ecs::Entity Instance;
+	};
+
+	// A reference to an instance outside a single-node document.
+	struct InstanceDocumentExternalReference {
+		// The property on the written instance.
+		core::Name Property;
+		// The target in the source store, to be mapped by the caller.
+		ecs::Entity Target;
+	};
+
+	// Writes one instance without its children. Document-writable external
+	// references are returned separately because a local id cannot name them.
+	// The caller must map these source-store handles to its own stable identities.
+	//
+	// @param store The world containing the instance.
+	// @param instance The instance to write.
+	// @param externalReferences Filled with references outside the document; cleared on failure.
+	// @param identities Optional output for the written instance; cleared on failure.
+	// @return The document, or empty when the instance cannot be written.
+	std::string WriteInstanceNodeDocument(
+		ecs::Store &store,
+		ecs::Entity instance,
+		std::vector<InstanceDocumentExternalReference> &externalReferences,
+		std::vector<InstanceDocumentIdentity> *identities = nullptr
+	);
+
 	// Writes one instance and everything under it as a standalone document.
 	//
 	// **What makes an instance movable between two worlds.** An `ecs::Entity`
@@ -279,11 +317,23 @@ namespace engine::game {
 	//
 	// @param store    The world it lives in.
 	// @param instance The root of the subtree.
+	// @param identities Optional output for the instances actually written; cleared on failure.
 	// @return The document, or empty when the entity is dead or is not an
 	//         instance.
-	std::string WriteInstanceDocument(ecs::Store &store, ecs::Entity instance);
+	std::string WriteInstanceDocument(
+		ecs::Store &store, ecs::Entity instance, std::vector<InstanceDocumentIdentity> *identities = nullptr
+	);
+
+	// Validates the structure and serialized property values without creating instances.
+	// Setters, external references and world-specific constraints are checked on replay.
+	// @param document The instance document to inspect.
+	// @param error Filled in with why, on failure.
+	// @return True when the document passes these read-only checks.
+	bool ValidateInstanceDocument(std::string_view document, std::string &error);
 
 	// Rebuilds an instance document into a world, under a parent.
+	// Serialized classes and values are checked before mutation. A setter or
+	// callback failure may still leave partial instances and source entries.
 	//
 	// **References out of the subtree do not survive**, and are warned about
 	// rather than refused. A property pointing at something that stayed behind
@@ -296,9 +346,45 @@ namespace engine::game {
 	// @param parent   What to parent the subtree to, or a null entity to make
 	//                 it a root.
 	// @param error    Filled in with why, on failure.
+	// @param identities Optional output for instances successfully read; cleared on failure.
 	// @return The rebuilt instance, or a null entity.
 	ecs::Entity ReadInstanceDocument(
-		ecs::Store &store, std::string_view document, ecs::Entity parent, std::string &error
+		ecs::Store &store,
+		std::string_view document,
+		ecs::Entity parent,
+		std::string &error,
+		std::vector<InstanceDocumentIdentity> *identities = nullptr
+	);
+
+	// Writes disjoint instance trees with shared document-local references.
+	// Roots must be live, non-transient instances and must not overlap.
+	// Transient and client-local descendants are omitted, as in a single document.
+	// @param store The source world.
+	// @param roots The ordered roots to write.
+	// @param identities Optional output for all written instances.
+	// @return The document, or empty when the roots cannot be written.
+	std::string WriteInstanceForestDocument(
+		ecs::Store &store,
+		std::span<const ecs::Entity> roots,
+		std::vector<InstanceDocumentIdentity> *identities = nullptr
+	);
+
+	// Rebuilds a forest and resolves references across all its roots.
+	// A failed read may leave partial instances and source entries in the store.
+	// @param store The destination world.
+	// @param document A document produced by WriteInstanceForestDocument.
+	// @param parent Parent for each root, or a null entity.
+	// @param error Filled with the reason for failure.
+	// @param roots The rebuilt roots in document order, cleared on failure.
+	// @param identities Optional output for all rebuilt instances.
+	// @return True when every root was rebuilt.
+	bool ReadInstanceForestDocument(
+		ecs::Store &store,
+		std::string_view document,
+		ecs::Entity parent,
+		std::string &error,
+		std::vector<ecs::Entity> &roots,
+		std::vector<InstanceDocumentIdentity> *identities = nullptr
 	);
 
 	// Writes one world as a standalone document, without touching a disk.
@@ -311,8 +397,17 @@ namespace engine::game {
 	// @param universe The universe holding it.
 	// @param world    Which world.
 	// @param error    Filled in with why, on failure.
-	// @return The document, or empty when the world is unknown or remote.
-	std::string WriteWorldDocument(world::Universe &universe, world::WorldId world, std::string &error);
+	// @param identities Optional output for the instances written, cleared on failure.
+	// @param maximumBytes Maximum encoded output bytes.
+	// @return The document, or empty when the world is unknown, remote, or its authored content cannot be
+	// encoded.
+	std::string WriteWorldDocument(
+		world::Universe &universe,
+		world::WorldId world,
+		std::string &error,
+		std::vector<InstanceDocumentIdentity> *identities = nullptr,
+		size_t maximumBytes = std::numeric_limits<size_t>::max()
+	);
 
 	// Reads a standalone world document, creating a world for it.
 	//
@@ -321,9 +416,14 @@ namespace engine::game {
 	// @param rename   A name to use instead of the document's, or an invalid
 	//                 Name to keep what the document said.
 	// @param error    Filled in with why, on failure.
+	// @param identities Optional output for restored instances, cleared on failure.
 	// @return The new world, or an invalid handle.
 	world::WorldId ReadWorldDocument(
-		world::Universe &universe, std::string_view document, core::Name rename, std::string &error
+		world::Universe &universe,
+		std::string_view document,
+		core::Name rename,
+		std::string &error,
+		std::vector<InstanceDocumentIdentity> *identities = nullptr
 	);
 
 	// Exports one world as a standalone document.
@@ -365,6 +465,14 @@ namespace engine::game {
 		world::Universe &universe, const PreparedWorldImport &prepared, core::Name rename, std::string &error
 	);
 
+	// Selects whether script startup starts a new cadence or resumes a snapshot.
+	enum class ScriptClockStart : uint8_t {
+		// Start a fresh cadence using the requested rate.
+		Reset,
+		// Keep a restored cadence, initializing it when the resource is absent.
+		Preserve,
+	};
+
 	// Starts every script a world holds, and keeps them running.
 	//
 	// **The one place three programs agree about what "running a game" means.**
@@ -383,10 +491,10 @@ namespace engine::game {
 	// same reason. A caller that drops its copy leaves the world holding the
 	// last one.
 	//
-	// **Luau, and a world whose scripts are JavaScript runs nothing.** The
-	// runtime is per world and `script::LanguageOf` picks per file;
-	// reconciling those is a design decision rather than an oversight, and it
-	// is stated here rather than discovered.
+	// **One VM per world, with the language selected by its scripts.** Every
+	// role-selected script with source must use the same language. An empty
+	// world uses `limits.EmptyLanguage`; mixed languages are refused before
+	// runtime creation.
 	//
 	// @param store     The world.
 	// @param scheduler The systems to install the heartbeat into.
@@ -400,15 +508,22 @@ namespace engine::game {
 	//                    on a script's top level fire at all - that code has
 	//                    already executed by the time this returns.
 	// @param scriptTickRate Fixed script heartbeat rate, or zero to use the world rate.
-	// @return The runtime, which is never null.
+	// @param clockStart Whether to reset the script clock or keep restored cadence.
+	// @return The runtime, or nullptr when selected scripts mix languages.
 	std::shared_ptr<script::Runtime> StartWorldScripts(
 		ecs::Store &store,
 		ecs::Scheduler &scheduler,
 		const script::RuntimeLimits &limits,
 		std::string &error,
 		const script::Debugger *breakpoints = nullptr,
-		double scriptTickRate = 0.0
+		double scriptTickRate = 0.0,
+		ScriptClockStart clockStart = ScriptClockStart::Reset
 	);
+
+	// The "script-heartbeat" system `StartWorldScripts` installs, for a host
+	// that replaces a world's runtime and must point the heartbeat at the new
+	// one. `client` also runs newly arrived client scripts first.
+	ecs::Scheduler::System WorldScriptHeartbeat(std::shared_ptr<script::Runtime> runtime, bool client);
 
 	// --- the whole game ----------------------------------------------------
 
@@ -526,7 +641,7 @@ namespace engine::game {
 	//
 	// @param universe The universe to write.
 	// @param name     The game's name.
-	// @return The document.
+	// @return The document, or empty when authored content cannot be encoded.
 	std::string WriteGame(world::Universe &universe, core::Name name);
 
 	// Builds a game document carrying the universe's rendering profiles.

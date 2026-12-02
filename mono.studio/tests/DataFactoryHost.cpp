@@ -1,13 +1,17 @@
+#include "DataFactoryHost.hpp"
+
 #include "../../mono.engine/control/tests/HookFixture.hpp"
 
 #include <engine/assets/ContentHash.hpp>
 #include <engine/control/Server.hpp>
 #include <engine/control/Surface.hpp>
 #include <engine/core/Name.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/script/DataScriptPackage.hpp>
+#include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
 
@@ -17,7 +21,6 @@
 #include <nlohmann/json.hpp>
 #include <span>
 #include <stdexcept>
-#include <studio/DataFactoryHost.hpp>
 #include <studio/Editor.hpp>
 #include <vector>
 
@@ -117,7 +120,7 @@ namespace {
 	}
 }
 
-TEST_CASE("Studio keeps its optional control surface after an occupied port", "[studio][data-factory]") {
+TEST_CASE("Studio keeps its optional control surface after an occupied port", "[studio][data-factory][gpu]") {
 	engine::control::Server occupied;
 	REQUIRE(occupied.Start(0));
 
@@ -130,7 +133,7 @@ TEST_CASE("Studio keeps its optional control surface after an occupied port", "[
 	editor.Shutdown();
 }
 
-TEST_CASE("Studio factory startup refuses an occupied required control port", "[studio][data-factory]") {
+TEST_CASE("Studio factory startup refuses an occupied required control port", "[studio][data-factory][gpu]") {
 	engine::control::Server occupied;
 	REQUIRE(occupied.Start(0));
 
@@ -172,6 +175,45 @@ TEST_CASE("Studio factory host owns an isolated lifecycle", "[studio][data-facto
 	CHECK(removed.Status == engine::world::DataFactoryStatus::Ok);
 	CHECK(removed.Tombstone);
 	CHECK(worlds.Count() == 0);
+}
+
+TEST_CASE("Studio factory host validates the final replacement candidate", "[studio][data-factory]") {
+	engine::world::Universe worlds;
+	studio::DataFactoryHost host;
+	std::string detail;
+	bool rejectReset = false;
+	unsigned calls = 0;
+	auto callbacks = Callbacks();
+	callbacks.CandidateFinal = [&](engine::world::Universe &,
+								   engine::core::Name,
+								   engine::world::DataFactoryCandidateFinalOperation operation,
+								   std::string &failure) {
+		++calls;
+		if (rejectReset && operation == engine::world::DataFactoryCandidateFinalOperation::Reset) {
+			failure = "history staging refused";
+			return false;
+		}
+		return true;
+	};
+	REQUIRE(host.Start(worlds, std::move(callbacks), detail));
+	const auto created = host.Session()->CreateWorld(Request("episode", "create"));
+	REQUIRE(created.Status == engine::world::DataFactoryStatus::Ok);
+	const auto world = worlds.Find(engine::core::Name("episode"));
+	uint64_t identity = 0;
+	worlds.Enter(world, [&](const engine::ecs::Store &store) { identity = store.Identity(); });
+	auto reset = Request("episode", "reset");
+	reset.ExpectedWorldEpoch = created.WorldEpoch;
+	reset.ExpectedWorldVersion = created.WorldVersion;
+	reset.ExpectedTick = created.Clock.Tick;
+	rejectReset = true;
+	const auto refused = host.Session()->ResetWorld(reset);
+	CHECK(refused.Status == engine::world::DataFactoryStatus::RestoreIncomplete);
+	CHECK(refused.Detail == "history staging refused");
+	CHECK(calls == 2);
+	uint64_t current = 0;
+	worlds.Enter(world, [&](const engine::ecs::Store &store) { current = store.Identity(); });
+	CHECK(current == identity);
+	CHECK(host.Session()->Inspect("episode").WorldVersion == created.WorldVersion);
 }
 
 TEST_CASE("Studio factory runner advances only a resumed lifecycle world", "[studio][data-factory]") {
@@ -403,10 +445,15 @@ TEST_CASE("Studio factory exposes fenced authored-affordance reads", "[studio][d
 	REQUIRE(worlds.Enter(world, [](engine::ecs::Store &store) {
 		engine::scene::EnsureClassTree();
 		const engine::ecs::Entity part = engine::scene::MakePart(store, {});
-		auto *affordance = store.GetMutable<engine::scene::AuthoredAffordance>(part);
-		affordance->Id = engine::core::Name("studio/door");
-		affordance->Kind = engine::scene::AuthoredAffordanceKind::Interactable;
-		affordance->Enabled = true;
+		store.Set(
+			part,
+			engine::scene::AuthoredAffordance{
+				.Id = engine::core::Name("studio/door"),
+				.Kind = engine::scene::AuthoredAffordanceKind::Interactable,
+				.Enabled = true,
+				.Reserved = {}
+			}
+		);
 	}) == engine::world::WorldStatus::Ok);
 	const nlohmann::json listed = Ask(surface, "tools/list");
 	const auto tool = std::ranges::find_if(listed["result"]["tools"], [](const nlohmann::json &item) {

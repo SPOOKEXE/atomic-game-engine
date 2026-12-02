@@ -6,7 +6,14 @@ mono_add_library(assetc
 		Engine::core
 		Engine::assets
 		Engine::bake
+		Engine::procedural
+		Engine::imagegraph
 )
+
+# The end-to-end benchmark joins the ECS host to the ordinary asset cooker.
+if(TARGET bench_assetc)
+	target_link_libraries(bench_assetc PRIVATE Engine::script)
+endif()
 
 add_executable(assetc app/main.cpp)
 target_link_libraries(assetc PRIVATE Tool::assetc Engine::core Engine::assets Engine::bake)

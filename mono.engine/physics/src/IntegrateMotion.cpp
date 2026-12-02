@@ -1,4 +1,5 @@
 #include "Integration.hpp"
+#include "WorkBudgetInternal.hpp"
 
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
@@ -7,10 +8,19 @@
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/Integrate.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/WorldMembership.hpp>
 
 namespace engine::physics {
 
 	void IntegrateMotion(ecs::Store &store) {
+		const auto movingCount =
+			store.Query<const scene::Transform, const scene::Motion>().Without<scene::OutsideWorld>().Count();
+		const PhysicsWorkBudget *budget = PhysicsWorkBudgetOf(store);
+		// A windowed tick integrates only its admitted bodies; see `WindowTurn`.
+		const bool windowed = budget != nullptr && budget->InProgress && budget->Windowed;
+		ChargePhysicsWork(
+			store, PhysicsWorkStage::Integration, windowed ? budget->Active.size() : movingCount
+		);
 		ENGINE_PROFILE_CAT("physics.integrate", core::ProfileCategory::Physics);
 
 		// The fixed step delta, read from the world. A system takes no float
@@ -31,8 +41,9 @@ namespace engine::physics {
 		// the static index every tick, forever. A consumer that needs a
 		// replication delta out of an integrated world marks it in its own
 		// publish step, where the claim belongs.
-		store.EachParallel<scene::Transform, const scene::Motion>(
-			[delta](ecs::Entity, scene::Transform &transform, const scene::Motion &motion) {
+		store.Query<scene::Transform, const scene::Motion>().Without<scene::OutsideWorld>().EachParallel(
+			[delta, budget](ecs::Entity entity, scene::Transform &transform, const scene::Motion &motion) {
+				if (PhysicsBodyParked(budget, entity)) return;
 				IntegrateOne(transform, motion, delta);
 			},
 			INTEGRATE_GRAIN

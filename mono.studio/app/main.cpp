@@ -12,6 +12,7 @@
 #include <engine/core/Flags.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/parallel/Jobs.hpp>
+#include <engine/parallel/Process.hpp>
 #include <engine/parallel/Settings.hpp>
 #include <engine/script/ComputeJobs.hpp>
 
@@ -51,17 +52,30 @@ int main(int argc, char **argv) {
 	);
 	arguments.Flag("headless", "Run with no window (needs --frames)");
 	arguments.Flag("data-factory", "Start an empty isolated Studio data-factory host (needs --mcp-port)");
-	arguments.Flag("uncapped", "Draw with no frame rate ceiling (default 120 fps)");
+	arguments.Flag(
+		"uncapped", "Force no frame rate ceiling, overriding saved pacing (fresh default: uncapped)"
+	);
 
 	// The client's names for the same two panels. See `Options::ShowStatistics`.
 	arguments.Flag("stats", "Open the statistics panel (F7)");
 	arguments.Flag("graph", "Open and select the frame graph (F8)");
+	arguments.Flag("all-panels", "Open every panel at startup, as View > Show Every Panel does");
 	arguments.Flag("assets", "Open the assets manager");
 	arguments.Flag("viewport2", "Open the second viewport (same as --viewports 2)");
 
 	arguments.Value("game", "PATH", "Game file to open at startup (.agame or .auniverse)");
+	arguments.Value(
+		"demo", "NAME", "Add a world from this bundled demo at startup (for example Animation.luau)"
+	);
 	arguments.Value("rojo", "PATH", "Sync this Rojo project or universe at startup ($ATOMIC_ROJO_PROJECT)");
 	arguments.Value("import-roblox", "PATH", "Convert one Roblox place without opening Studio");
+	arguments.Value("report-rows", "N", "Rows per section in the --import-roblox report (default 25)");
+	arguments.Flag("no-terrain", "Skip terrain for --import-roblox");
+	arguments.Value(
+		"roblox-place",
+		"PATH",
+		"With --import-roblox of a Rojo project: a place imported first, code synced on top"
+	);
 	arguments.Value("output-world", "PATH", "Write --import-roblox as this .aworld file");
 	arguments.Value("config-root", "DIR", "Keep this run's Studio configuration in DIR");
 	arguments.Value("width", "PX", "Window width (default 1600)");
@@ -72,13 +86,22 @@ int main(int argc, char **argv) {
 	arguments.Value("viewports", "N", "Open N viewport panels at startup (default 1)");
 	arguments.Value("capture", "PATH", "Write the viewport's world to a BMP and carry on");
 	arguments.Value("capture-world", "NAME", "Point --capture at this scene rather than the active one");
+	arguments.Value("team-host", "PORT", "Host a Team Create session on this port at startup (0 picks one)");
+	arguments.Value("team-join", "HOST:PORT", "Join a Team Create session at startup");
+	arguments.Value("team-name", "NAME", "Name other Team Create editors see");
+	arguments.Value("asset-pipeline", "NAME", "Open the Asset Pipeline panel on a new pipeline of this name");
+	arguments.Flag("asset-pipeline-bake", "Press Bake once on the --asset-pipeline pipeline at startup");
+	arguments.Value("camera", "X,Y,Z", "Start the editor camera here, looking at the origin");
 	arguments.Value("profile-snapshot", "PATH", "Write a frame-graph snapshot when the run ends");
+	arguments.Value("profile-folded", "PATH", "Write folded frame-graph stacks when the run ends");
 	arguments.Value(
 		"heap-report", "PATH", "Write a heap profile when the run ends, and sample while running"
 	);
 	arguments.Value("frames-in-flight", "N", "Frames the CPU may queue ahead of the GPU: 1 to 3 (default 2)");
 	arguments.Value("idle-close", "SECONDS", "Close an empty world after this long (default 300)");
 	arguments.Value("run", "MODE", "Start in edit, server or play (default edit)");
+	arguments.Value("play-clients", "N", "Clients each Play opens: 1 to 16 (default 1)");
+	arguments.Flag("decoupled-display", "Never wait for the display; present only when it is free");
 	arguments.Value(
 		"surface-bounces",
 		"N",
@@ -171,6 +194,14 @@ int main(int argc, char **argv) {
 			return 1;
 		}
 
+		// The editor starts the job pool when its window opens; a headless port
+		// needs it for parallel terrain meshing and script lint.
+		engine::parallel::Jobs::Start(engine::parallel::WorkersPerHost(1));
+		studio::RobloxImportOptions portOptions;
+		portOptions.ConvertTerrain = !arguments.Has("no-terrain");
+		if (auto place = arguments.Get("roblox-place")) {
+			portOptions.BasePlace = std::filesystem::path(*place);
+		}
 		studio::RobloxWorldPortResult report;
 		if (!studio::PortRobloxPlace(
 				std::filesystem::path(*robloxSource),
@@ -178,30 +209,14 @@ int main(int argc, char **argv) {
 				assetMappings,
 				classMappings,
 				report,
-				error
+				error,
+				portOptions
 			)) {
 			std::fprintf(stderr, "%s\n", error.c_str());
 			return 1;
 		}
-		std::printf(
-			"%zu instances, %zu classes, %zu missing classes, %zu missing properties, %zu type conflicts, "
-			"%zu approximations\n",
-			report.Analysis.Instances,
-			report.Analysis.Classes,
-			report.Analysis.MissingClasses.size(),
-			report.Analysis.MissingProperties.size(),
-			report.Analysis.ConflictingProperties.size(),
-			report.Analysis.Substitutions.size()
-		);
-		for (const studio::RobloxClassSubstitution &substitution : report.Analysis.Substitutions) {
-			std::printf(
-				"  %s -> %s: %zu instance(s), %s\n",
-				substitution.SourceClass.c_str(),
-				substitution.TargetClass.c_str(),
-				substitution.Instances,
-				substitution.Note.c_str()
-			);
-		}
+		const auto rows = static_cast<size_t>(std::max<int64_t>(arguments.GetInteger("report-rows", 25), 1));
+		std::fputs(studio::FormatRobloxPortReport(report, rows).c_str(), stdout);
 		return 0;
 	}
 
@@ -221,6 +236,7 @@ int main(int argc, char **argv) {
 	options.Scale = static_cast<float>(arguments.GetNumber("scale", options.Scale));
 	options.ScaleAuthored = arguments.Has("scale");
 	options.TickRate = arguments.GetNumber("tick-rate", options.TickRate);
+	options.TickRateAuthored = arguments.Has("tick-rate");
 	options.MaximumFrames = arguments.GetInteger("frames", -1);
 	// **`Has` then `GetInteger`, and the two-step is the opt-in.** A bare
 	// `GetInteger` with a fallback would open the port on every run, because a
@@ -238,13 +254,13 @@ int main(int argc, char **argv) {
 	options.Headless = arguments.Has("headless");
 	options.DataFactory = arguments.Has("data-factory");
 	options.Uncapped = arguments.Has("uncapped");
-	// A flag turns a panel on for this run; the file remembers what was left
-	// open. Neither can turn the other's off, which is the honest reading of two
-	// booleans that both mean "show it".
-	options.ShowStatistics = arguments.Has("stats") || preferences.ShowStatistics;
-	options.ShowFrameGraph = arguments.Has("graph") || preferences.ShowFrameGraph;
+	// A flag turns a panel on for this run, on top of what the scene had open
+	// last time (`panels.json`, applied by `Editor::TrackScenePanels`).
+	options.ShowStatistics = arguments.Has("stats");
+	options.ShowFrameGraph = arguments.Has("graph");
 	options.FocusFrameGraph = arguments.Has("graph");
-	options.ShowAssetsPanel = arguments.Has("assets") || preferences.ShowAssets;
+	options.ShowEveryPanel = arguments.Has("all-panels");
+	options.ShowAssetsPanel = arguments.Has("assets");
 	// **`--viewport2` is the old spelling of `--viewports 2` and still works.**
 	// Whichever asks for more wins, because both mean "open at least this many"
 	// and neither can sensibly close a panel the other opened.
@@ -293,8 +309,27 @@ int main(int argc, char **argv) {
 			return 2;
 		}
 	}
+	if (auto demo = arguments.Get("demo")) {
+		options.Demo = *demo;
+	}
 	if (auto world = arguments.Get("capture-world")) {
 		options.CaptureWorld = *world;
+	}
+	if (auto port = arguments.Get("team-host")) {
+		options.TeamHost = std::atoi(std::string(*port).c_str());
+	}
+	if (auto address = arguments.Get("team-join")) {
+		options.TeamJoin = *address;
+	}
+	if (auto name = arguments.Get("team-name")) {
+		options.TeamName = *name;
+	}
+	if (auto pipeline = arguments.Get("asset-pipeline")) {
+		options.AssetPipelineStart = *pipeline;
+	}
+	options.AssetPipelineBake = arguments.Has("asset-pipeline-bake");
+	if (auto camera = arguments.Get("camera")) {
+		options.CameraStart = *camera;
 	}
 	if (auto capture = arguments.Get("capture")) {
 		options.Capture = std::filesystem::path(*capture);
@@ -312,16 +347,22 @@ int main(int argc, char **argv) {
 			options.FixedAnimationStep = 1.0 / 60.0;
 		}
 	}
+	if (auto folded = arguments.Get("profile-folded")) {
+		options.ProfileFolded = std::filesystem::path(*folded);
+	}
 	if (auto snapshot = arguments.Get("profile-snapshot")) {
 		options.ProfileSnapshot = std::filesystem::path(*snapshot);
 	}
 	if (auto report = arguments.Get("heap-report")) {
 		options.HeapReport = std::filesystem::path(*report);
 	}
+	options.DecoupledDisplay = arguments.Has("decoupled-display");
+	options.PlayClients = static_cast<int>(arguments.GetInteger("play-clients", options.PlayClients));
 	options.FramesInFlight =
 		static_cast<int>(arguments.GetInteger("frames-in-flight", options.FramesInFlight));
 	options.IdleCloseSeconds =
 		static_cast<float>(arguments.GetNumber("idle-close", options.IdleCloseSeconds));
+	options.IdleCloseSecondsAuthored = arguments.Has("idle-close");
 	if (auto assets = arguments.Get("override-assets-directory")) {
 		options.Assets = std::filesystem::path(*assets);
 	}

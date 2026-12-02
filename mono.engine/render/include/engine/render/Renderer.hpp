@@ -6,6 +6,7 @@
 
 #include <engine/assets/ContentHash.hpp>
 #include <engine/assets/Mesh.hpp>
+#include <engine/assets/Shader.hpp>
 #include <engine/assets/Texture.hpp>
 #include <engine/assets/TextureSequence.hpp>
 #include <engine/core/types/AABB.hpp>
@@ -13,28 +14,40 @@
 #include <engine/effects/ParticleSystem.hpp>
 #include <engine/effects/Particles.hpp>
 #include <engine/effects/Ribbon.hpp>
+#include <engine/graph/EngineGraph.hpp>
 #include <engine/graph/Frustum.hpp>
 #include <engine/graph/PipelineProfile.hpp>
 #include <engine/graph/RenderGraph.hpp>
 #include <engine/graph/Schedule.hpp>
-#include <engine/render/Capabilities.hpp>
-#include <engine/render/DataCapture.hpp>
-#include <engine/render/Flipbook.hpp>
-#include <engine/render/GraphRunner.hpp>
-#include <engine/render/Overlay.hpp>
-#include <engine/render/PipelineAdmission.hpp>
-#include <engine/render/PortalCaptureTreeCompose.hpp>
-#include <engine/render/PresentationDamage.hpp>
-#include <engine/render/Readback.hpp>
-#include <engine/render/ResourceImage.hpp>
-#include <engine/render/VisibilityObservation.hpp>
-#include <engine/scene/CloudDensity.hpp>
+#include <engine/imagegraph/Document.hpp>
+#include <engine/render/FrameResult.hpp>
+#include <engine/render/ImageGraphBinding.hpp>
+#include <engine/render/SceneLight.hpp>
+#include <engine/render/StartupProgress.hpp>
+#include <engine/render/SurfaceView.hpp>
+#include <engine/render/View.hpp>
+#include <engine/render/capture/DataCapture.hpp>
+#include <engine/render/capture/Readback.hpp>
+#include <engine/render/capture/SceneCapture.hpp>
+#include <engine/render/capture/VisibilityObservation.hpp>
+#include <engine/render/interface/FrameOverlayHook.hpp>
+#include <engine/render/interface/Overlay.hpp>
+#include <engine/render/pipeline/Capabilities.hpp>
+#include <engine/render/pipeline/GraphRunner.hpp>
+#include <engine/render/pipeline/PipelineAdmission.hpp>
+#include <engine/render/portal/PortalCaptureTreeCompose.hpp>
+#include <engine/render/presentation/PresentationDamage.hpp>
+#include <engine/render/resources/Flipbook.hpp>
+#include <engine/render/resources/ResourceImage.hpp>
+#include <engine/render/resources/TextureTable.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
-#include <engine/scene/GpuParticleField.hpp>
-#include <engine/scene/Storm.hpp>
-#include <engine/scene/Sunlight.hpp>
-#include <engine/scene/SurfaceCameras.hpp>
+#include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/environment/CloudDensity.hpp>
+#include <engine/scene/environment/GpuParticleField.hpp>
+#include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/environment/VectorField.hpp>
+#include <engine/script/ComputeBridgeFwd.hpp>
 
 // `SurfaceView::Projection` is a matrix. glm has always arrived here through
 // `core/types/CFrame.hpp` and `graph/Frustum.hpp`, but a header that names a
@@ -42,12 +55,14 @@
 #include <glm/mat4x4.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <unordered_map>
@@ -59,1384 +74,21 @@ namespace engine::graph {
 	class PipelineDocument;
 }
 
+namespace engine::imagegraph {
+	struct Document;
+	struct Diagnostic;
+}
+
 namespace engine::render {
-	// Planner outcome recorded with a portal view for capture diagnostics.
-	enum class PortalDemandStatus { Ready, Hidden, Invalid, Unsupported };
-
-	// Distinguishes the two geometric refusals folded into PortalDemandStatus::Hidden.
-	enum class PortalDemandHiddenReason { None, Frustum, ClipPlane };
-
 	struct TextureBatchImage;
 	class DataFactoryHookBind;
 	struct PackedMeshData;
+	struct MeshVertexPatch;
 	enum class MeshCopyStatus : uint8_t;
 	enum class TextureCopyStatus : uint8_t;
 	class ShaderLibrary;
 	struct PortalImageBinding;
-	struct PortalShadowImageBinding;
-	struct PortalShadowImage;
-	struct PortalImageReply;
-	struct PortalImageLayerSet;
 	struct PortalImageCapture;
-	struct PortalCaptureTree;
-	struct ImportedPortalCaptureTree;
-	struct PortalCaptureLenses;
-	struct PortalImageImportUsage;
-
-	struct SceneLight;
-
-	// A second view, rendered into a texture instead of the swapchain.
-	//
-	// Surface textures are double-buffered, so what a pane shows the screen is
-	// the frame before. **What a pane shows *another pane* is not**, and stopped
-	// being so in v0.15: the levels below the first are rendered inside the frame
-	// by a recursion, from cameras derived level by level. See `PaneNormal` for
-	// what that needs and why iterating could not supply it.
-	//
-	// **Mirrors and cross-world windows, and since v0.15 nothing else.** A
-	// same-world portal used to be one of these and is a `PortalView` now, for
-	// the reason that type states in full: the two derive a sub-camera by
-	// different rules, and only one of them is a reflection.
-	//
-	// @since v0.6
-	struct SurfaceView {
-		// Which surface index this renders, matching `scene::Visual::Surface` on
-		// whatever samples it.
-		//
-		// **The pairing is by number and nothing else**, which is what lets a
-		// replica reflect at all: the wire carries components and not the tree,
-		// so "the camera belonging to this pane" cannot be a parent link on the
-		// far end. `scene::AimSurfaceCameras` is what makes the two numbers
-		// agree, by writing the camera's index onto the pane it is parented to.
-		//
-		// At or above `scene::MAX_SURFACES` the view is dropped with a line in
-		// the log, rather than silently rendering nothing.
-		int16_t Index = 0;
-
-		// Where the surface camera is, in world space.
-		core::CFrame Frame;
-
-		// The pane this camera projects off, when it is a mirror parented to one.
-		//
-		// **What lets the surface pass descend, and the whole of what it was
-		// missing.** `Frame` and `Projection` are a camera *already placed from
-		// the eye*, so a pane appearing inside another pane's picture was drawn
-		// and sampled from a viewpoint nobody was looking from - the coordinate
-		// leaves the texture's rectangle and `opaque.frag` falls back to the flat
-		// lit pane, which is what "a mirror in a mirror shows a blank slab" was.
-		//
-		// A mirror's camera is a function of the pane and the viewer -
-		// `scene::ReflectCamera` - so a pass holding the *rectangle* can place
-		// that camera for a viewer that is not the eye, which is exactly what the
-		// level below a mirror needs. `PortalView` carries the same four vectors
-		// for the same reason, and neither type reads them off a component,
-		// because measuring a face is `scene::GatherSurfacePanes`' job.
-		//
-		// **A zero `PaneNormal` means "not a pane this pass may descend into"**,
-		// and it is the ordinary case rather than an error: a camera parented to
-		// the world has no face to reflect through, and one showing another
-		// world's instances has no local geometry behind it. Both keep the single
-		// eye-derived image they have always had.
-		//
-		// `Centre ± First ± Second` is the four corners, as everywhere else.
-		//
-		// @since v0.15
-		//@{
-		core::Vector3 PaneCentre;
-		core::Vector3 PaneNormal;
-		core::Vector3 PaneFirst;
-		core::Vector3 PaneSecond;
-		//@}
-
-		// The lens the pane's author gave the camera, which is what a camera
-		// placed for a deeper viewer has to be fitted at.
-		//
-		// **Carried rather than read back out of `Projection`.** The near plane is
-		// recoverable from a projection matrix and the far plane is recoverable
-		// badly, and both are already known where the pane was measured - so a
-		// recursion that recovered them would be deriving, once per level, two
-		// numbers that were handed over for free.
-		//
-		// @since v0.15
-		//@{
-		float PaneNear = 0.1f;
-		float PaneFar = 500.0f;
-		//@}
-
-		// What it renders through, already built.
-		//
-		// **A projection handed in rather than a field of view derived here**,
-		// and the change is what a portal rests on. A surface frustum is fitted
-		// to a pane's four corners and is therefore **off-axis** - the four
-		// edges lean independently, so a viewer standing to one side gets
-		// exactly the pane instead of twice its width; and for a portal it is
-		// also **obliquely clipped**, with the near plane skewed onto the
-		// destination's plane so the wall the hole leads through cannot draw
-		// across it. Neither is expressible as an angle and two distances,
-		// which is what this field used to be.
-		//
-		// Built by `scene::SurfaceProjection` from the `scene::SurfaceLens` that
-		// `scene::AimSurfaceCameras` fits, so the renderer neither measures a
-		// pane nor knows what a portal is.
-		//
-		// @since v0.14
-		glm::mat4 Projection{1.0f};
-
-		// What moved the pane into the space this view was fitted to.
-		//
-		// **A pane samples its image by projecting its own world position, so a
-		// camera that was fitted somewhere else needs the pane taken there
-		// too.** The surface is rendered with the view's own matrix and read
-		// back with that matrix times this one; `scene::SurfaceLens::Mapping` is
-		// where the two are argued out.
-		//
-		// Identity is a mirror, and is what a host that has never heard of a
-		// portal leaves it as - including one filling this struct by hand.
-		//
-		// @since v0.14
-		glm::mat4 Mapping{1.0f};
-
-		// How wide the texture is. Square is not required; a wide mirror wants a
-		// wide target, and giving it a square one wastes half the texels.
-		uint32_t Width = 1024;
-
-		// How tall the texture is.
-		uint32_t Height = 1024;
-
-		// How opaque the projected image is, 0 transparent to 1 solid.
-		//
-		// **The image's own opacity and not the part's**, which is the whole
-		// distinction `scene::SurfaceCamera::ImageTransparency` exists to make:
-		// how much of the world shows through the glass and how much of the glass
-		// shows through the reflection are two facts, and writing the image with
-		// the part's alpha meant fading a mirror faded its reflection to nothing.
-		//
-		// Carried as opacity rather than as transparency because that is what the
-		// shader multiplies by; the flip happens once, where the component is
-		// read, rather than in a shader nobody can put a breakpoint in.
-		float ImageOpacity = 1.0f;
-
-		// What the image is put through before a pane shows it.
-		//
-		// **A grade at the sampling site rather than a second pass.** The
-		// surface texture holds an ordinary picture of the world whatever this
-		// says; `opaque.frag` applies the effect where the pane reads it. So an
-		// effect costs no render target, no extra pipeline and no bind, and the
-		// surfaces that ask for none pay for none.
-		//
-		// From `scene::SurfaceCamera::Effect`.
-		//
-		// @since v0.13
-		scene::SurfaceEffect Effect = scene::SurfaceEffect::None;
-
-		// Which tags an instance must carry to be drawn into this surface, or
-		// zero for all of them.
-		//
-		// From `scene::SurfaceCamera::TagFilter`. **Applied per instance in the
-		// draw loop rather than by re-ordering the draw list**, because the
-		// order is shared by every view and a filter is per view: partitioning
-		// it for one surface would be partitioning it for all of them, and the
-		// screen pass would then draw the group instead of the world.
-		uint32_t TagFilter = 0;
-
-		// How many times a second this surface may redraw, or zero for every
-		// frame.
-		//
-		// From `scene::SurfaceCamera::FPS`, and honoured beside the content
-		// signature rather than instead of it: a surface redraws when its image
-		// has changed **and** it is visible **and** its interval has elapsed.
-		// The three are independent reasons to skip, and a surface that fails
-		// any of them keeps the texture it has along with the matrices that
-		// drew it.
-		//
-		// **Needs `Renderer::SetAnimationTime`**, which is the frame clock this
-		// class already has. A host that never sets one leaves it at zero, and
-		// a surface capped against a clock that never advances would render once
-		// and freeze - so a non-advancing clock is treated as uncapped.
-		//
-		// @since v0.15
-		float FPS = 0.0f;
-
-		// Which instances this surface draws, when they are not this world's.
-		//
-		// **What makes a portal able to show another world**, and it is a range
-		// rather than a second draw list because the renderer uploads one
-		// instance buffer per frame. A host that wants world B seen through
-		// world A's pane puts B's instances in `Render`'s `foreign` argument and
-		// names that range here; the surface pass then draws exactly it.
-		//
-		// **An offset into `foreign`, not into the world's own list**, and the
-		// two are separate arguments for the reason that split exists: joined,
-		// the far world would be culled, ordered and drawn as part of this one.
-		// The renderer moves the range into buffer space itself, after the
-		// ordering that would otherwise have invalidated it.
-		//
-		// **`Count == 0` means "this world", which is every mirror and every
-		// same-world portal.** Those draw the `scene::ScenePlan`'s own runs -
-		// the world minus the pane being rendered, plus every other pane - which
-		// is the arrangement that makes a mirror of a mirror work and is not
-		// something a foreign range can participate in: the plan describes this
-		// world's partitioning and knows nothing about the appended tail.
-		//
-		// So a foreign surface is drawn **plainly and in one run**. A pane in
-		// the far world shows as a flat pane rather than as a recursive image,
-		// which is the same fallback a surface with no frame yet already gets
-		// and is right for the same reason - a hole through a hole into a third
-		// world is a feature nobody has asked for and would need a plan per
-		// world per frame to serve.
-		//
-		// @since v0.14
-		//@{
-		uint32_t InstanceFirst = 0;
-		uint32_t InstanceCount = 0;
-		//@}
-
-		// Cross-world captures use the destination world's lighting and local
-		// lights. Mirrors and same-world captures leave this disabled and inherit
-		// the view's current lighting.
-		//@{
-		scene::WorldLighting Lighting;
-		std::vector<SceneLight> Lights;
-		bool OverrideLighting = false;
-		//@}
-	};
-
-	// One same-world portal, as the recursive pass needs it.
-	//
-	// **Beside `surfaces` and never one of them, because a hole and a mirror are
-	// not the same map.** Both passes are recursions now and both derive each
-	// level's camera from the level above - that much stopped being a difference
-	// in v0.15, and the machinery for opening a pass and drawing the world into
-	// it is shared between them. What is left is the rule itself, and it is not
-	// close to the same: a mirror reflects the viewer through one plane, and a
-	// hole carries it through `destination · half-turn · source⁻¹` onto a second
-	// pane that may be turned, moved and resized anywhere at all.
-	//
-	// **And what the pane reads back differs with it.** A hole's sub-render is
-	// the screen's own frustum skewed onto the far plane, so its pane samples by
-	// screen position and lines up texel for texel. A mirror's is fitted to its
-	// own rectangle, so its pane samples by projecting its world position through
-	// the matrix that drew the level. Merging the two entries would mean one of
-	// them carrying the other's fields empty.
-	//
-	// `NON-EUCLIDEAN.md`'s Part III is the whole argument for the hole, and
-	// CodeParade's `Portal.cpp` is the model.
-	//
-	// Local portals derive recursive views. External portals sample an owned
-	// image reply using its fitted capture mapping and never render local geometry
-	// as a substitute for an unavailable destination.
-	//
-	// @since v0.15
-	struct PortalView {
-		// Which surface slot the pane's draw instances carry, from
-		// `scene::DrawInstance::Surface`.
-		//
-		// **How the pass finds the pane's geometry, and it draws no geometry of
-		// its own.** The quad is the pane part already in the draw list, which
-		// `scene::PartitionSurfaces` has already grouped into a run of its own -
-		// so there is no second mesh, no vertex buffer, and nothing coplanar with
-		// the pane to fight it for depth.
-		int16_t Index = 0;
-
-		// ImportedImage is a renderer-local generation handle. ImagePortal names
-		// the authored entrance. ExternalImage stays true while an image is absent.
-		bool ExternalImage = false;
-		// Planner outcome for this aperture. It is diagnostic metadata and does
-		// not change the renderer's external image mode.
-		PortalDemandStatus ImageDemandStatus = PortalDemandStatus::Invalid;
-		// Geometric reason a hidden demand did not produce a capture.
-		PortalDemandHiddenReason ImageHiddenReason = PortalDemandHiddenReason::None;
-		// Whether the aperture intersects the demand culling frustum.
-		bool ImageFrustumVisible = false;
-		// Culling frame used for ImageDemandStatus. It can differ from the raster
-		// camera while a presentation route retains its source eye.
-		core::CFrame ImageDemandCamera;
-		// Revision of the camera used to classify this demand.
-		uint64_t ImageCameraRevision = 0;
-		// Generation handle of the accepted imported image, or zero.
-		uint64_t ImportedImage = 0;
-		// Authored portal key used to resolve that imported image.
-		core::Name ImagePortal;
-		// Imported HDR radiance sampled only by deferred seam spill, or zero.
-		uint64_t ImportedLightImage = 0;
-		// Capture key and source-world side paired with ImportedLightImage.
-		core::Name LightImagePortal;
-		core::Vector3 LightOutward; // Source portal's outward light direction.
-
-		// The slot of the hole at the far end of this one, or -1 for none.
-		//
-		// **Skipped by the level this one opens**, which is CodeParade's
-		// `skipPortal` argument and is the same saving. A sub-camera stands at
-		// the far pane looking away from it, so the far pane is at the level's
-		// own clip plane: rendering through it produces a scene that is then
-		// entirely clipped away, at the cost of a full sub-render. Cheaper to
-		// name it than to draw it and throw it away.
-		int8_t Partner = -1;
-
-		// The pane's plane and rectangle in world space, exactly as
-		// `scene::PortalSeam` states them: `Centre ± First ± Second` is the four
-		// corners and `Normal` is the face's own normal.
-		//
-		// **The rectangle and not the pane's box**, because what has to be culled
-		// per level is the hole rather than the slab it is cut into, and because
-		// the sub-camera is derived by mapping *this* rectangle rather than
-		// anything the draw list holds.
-		//@{
-		core::Vector3 Centre;
-		core::Vector3 Normal;
-		core::Vector3 First;
-		core::Vector3 Second;
-		//@}
-
-		// The map to the far side.
-		//
-		// **One map and not one per side, which is the point.** It carries this
-		// pane's front hemisphere to the far pane's back one and its back to the
-		// far pane's front, so it is right at the top level and right at every
-		// level below where the sub-camera has stepped through - and it is the
-		// exact map `scene::CrossPortals` moves a body by, so what the hole shows
-		// and where walking into it puts you cannot come apart. CodeParade's
-		// `Portal::Warp::delta`, which is likewise one matrix for both sides.
-		scene::SeamTransform Warp;
-
-		// Which tags an instance must carry to be drawn through this hole, or
-		// zero for all of them. `SurfaceView::TagFilter`'s argument, unchanged.
-		uint32_t TagFilter = 0;
-	};
-
-	// What a portal can show this frame. The degraded states are named so a
-	// frame missing destination content says why, instead of passing as
-	// continuity or failing without a reason.
-	enum class PortalPresentation {
-		// Drawn from the local world, or from an accepted destination image.
-		Current,
-		// The planner did not demand an image: hidden, invalid or unsupported.
-		// PortalView::ImageDemandStatus and ImageHiddenReason say which.
-		Unrequested,
-		// Demanded, but no destination image has been accepted yet, so nothing
-		// beyond the aperture can be drawn, including a body already past it.
-		AwaitingImage,
-	};
-
-	// Classifies one portal view from its demand outcome and accepted image.
-	inline PortalPresentation PresentationOf(const PortalView &view) {
-		if (!view.ExternalImage) return PortalPresentation::Current;
-		if (view.ImageDemandStatus != PortalDemandStatus::Ready) return PortalPresentation::Unrequested;
-		return view.ImportedImage != 0 ? PortalPresentation::Current : PortalPresentation::AwaitingImage;
-	}
-
-	// How many levels of portal recursion a renderer will go to.
-	//
-	// **A ceiling rather than a budget**, because the pool is allocated per level
-	// per slot at viewport resolution: four levels of a sixteen-slot scene would
-	// be sixty-four full-screen colour and depth pairs, which is video memory
-	// nobody asked for. Anything a caller asks for above this is clamped, with
-	// the frame drawn rather than refused.
-	//
-	// @since v0.15
-	inline constexpr uint32_t MAX_PORTAL_DEPTH = 4;
-
-	// How many levels of mirror-in-mirror a renderer will resolve.
-	//
-	// **A ceiling for the same reason `MAX_PORTAL_DEPTH` is one, and it arrived
-	// with the same change.** While the surface pass resolved a chain by running
-	// itself again, depth cost one extra pass per visible pane per level and an
-	// ambitious number merely wasted time. It is a recursion now - each level
-	// descends into every *other* pane it can see - so the passes go as
-	// `panes × (panes - 1) ^ (depth - 1)` before the per-level visibility test
-	// takes them back down, and a scene that asked for eight would ask the device
-	// for something it cannot finish inside a frame.
-	//
-	// Three rather than four, because a mirror is not a hole: what you see at
-	// the third bounce is a few pixels of a few pixels and the fourth is not
-	// distinguishable from the ambient it fades into, whereas a corridor of
-	// portals is the whole subject of the scene it appears in.
-	//
-	// Anything above this is clamped, with the frame drawn rather than refused.
-	//
-	// **It is also what the automatic depth is bounded by**, and that is the
-	// half worth stating: `SetSurfaceBounces(0)` lets each viewport measure its
-	// own depth from the frame it just drew, and a corridor of facing panes says
-	// "one deeper" at every level for ever. This is what stops it, and it is why
-	// `scene::NextSurfaceBounces` takes a ceiling rather than knowing one.
-	//
-	// @since v0.15
-	inline constexpr uint32_t MAX_SURFACE_DEPTH = 3;
-
-	// How many local lights one frame may carry.
-	//
-	// **This is the one home of the number, and `opaque.frag` is told it.**
-	// `mono.engine/render/CMakeLists.txt` reads the value out of this
-	// declaration and passes `-DMAX_LIGHTS` to glslc, so the shader's loop bound
-	// and the uniform buffer this sizes cannot disagree - there is no second
-	// literal left to drift. Changing it here changes both.
-	//
-	// It was spelled twice until v0.10 and nothing checked it, which `AGENTS.md`
-	// rule 6 calls documentation rather than a constraint. The reason it is
-	// arranged so a mismatch is impossible, rather than tested for, is that it
-	// could not be tested for: what gets staged is SPIR-V, and the constant is
-	// folded away by then.
-	//
-	// A mismatch was never a validation error. It is a light set that silently
-	// reads past its own count or stops short of it - which looks like one lamp
-	// not working.
-	//
-	// **Keep this a plain integer literal on one line.** The configure step
-	// matches it with a regex and fails loudly if it cannot, so an expression
-	// here is a configure error rather than a silent revert to a stale value.
-	//
-	// @since v0.10
-	inline constexpr size_t MAX_SCENE_LIGHTS = 16;
-
-	// One local light, resolved into world space.
-	//
-	// **Resolved rather than an entity, for `SurfaceView`'s reason**: this is what
-	// the device layer takes, and a world's identifier in it would be a world's
-	// business leaking into a pipeline. `scene::Light` says what a light *is*;
-	// where it shines from is its parent's, and the client walks that.
-	//
-	// @since v0.10
-	struct SceneLight {
-		// Where it is, in world space.
-		core::Vector3 Position;
-
-		// How far it reaches, in metres. Past this it contributes nothing, which
-		// is what lets a fragment reject it with one compare.
-		float Range = 8.0f;
-
-		// Its colour, already multiplied by brightness.
-		//
-		// **Multiplied here rather than in the shader**, because brightness is a
-		// scalar an author sets and the shader wants a colour - folding them at
-		// the boundary is one multiply per light per frame against one per light
-		// per *fragment*.
-		core::Color3 Colour{1.0f, 1.0f, 1.0f};
-
-		// Which way a spot points. Ignored when `ConeCosine` is -1.
-		core::Vector3 Direction{0.0f, -1.0f, 0.0f};
-
-		// The cosine of the cone's half-angle, or -1 for a point light.
-		//
-		// **A cosine and not an angle**, because the test is a dot product: an
-		// angle would be an `acos` per light per fragment to compare something the
-		// dot product already gives.
-		float ConeCosine = -1.0f;
-
-		// The authored request for a depth-tested local-light term. The renderer
-		// retains this alongside the resolved row so final lighting and capture
-		// make the same availability decision.
-		bool Shadows = false;
-
-		// Interned runtime identity of the authored DataFactoryId, when present.
-		core::Name DataFactoryId = {};
-	};
-
-	// One portal pane a particle can be drawn through.
-	//
-	// **Flattened out of `scene::PortalSeam` and `scene::SeamTransform` rather
-	// than carrying them**, because the step shader needs exactly seven things
-	// and those two types carry rather more - a pane's entities, the part its far
-	// end is on, whether the viewer crosses it. A seam is uploaded per frame per
-	// pane, so what it carries is what it costs.
-	//
-	// The rectangle test is `scene::SeamCarries` and the mapping is
-	// `scene::SeamTransform::Point`; `particle-step.comp` states both again in
-	// the form it applies them.
-	//
-	// @since v0.17
-	struct ParticleSeam {
-		// The pane's plane: a point on it and its face's unit normal.
-		//@{
-		core::Vector3 Centre;
-		core::Vector3 Normal;
-		//@}
-
-		// The pane's half-axes in the world, so `Centre ± First ± Second` is the
-		// rectangle.
-		//@{
-		core::Vector3 First;
-		core::Vector3 Second;
-		//@}
-
-		// Where a point on this side lands on the far one, and what it is scaled
-		// about - which is `Centre`.
-		core::CFrame Mapping;
-
-		// `scene::SeamTransform::Scale`: 1 for a mirror and for any matched pair.
-		float Scale = 1.0f;
-	};
-
-	// One emitter's worth of particles, and the state they share.
-	//
-	// **A batch rather than a per-particle description, and that is the whole of
-	// why `effects::ParticleInstance` is twenty-eight bytes.** Texture, blend mode
-	// and flipbook layout are the same for every particle of one emitter, so they
-	// travel once per emitter and the particles carry nothing but what varies.
-	// Half a million particles times the four bytes a texture name would have cost
-	// is two megabytes a frame.
-	//
-	// **A pointer to the block and not a copy of the particles**, and since v0.17
-	// not a span of them either. The device owns the pool: `particle-step.comp`
-	// integrates and shades from the block's own parameters and writes the
-	// finished instances straight into the sorted draw stream, so what has to
-	// cross is the block - its frame, its drag, its curves, its run of the pool -
-	// and not half a million particles. The block is the caller's and is read
-	// during the call. Batch state is copied only so later cameras in that same
-	// call can draw the already-prepared pool; its block pointer is never read
-	// after `Render` returns.
-	//
-	// @since v0.10
-	struct ParticleBatch {
-		// This emitter's block: where its run of the pool is and what the step
-		// should do to it.
-		//
-		// Null draws nothing. The renderer reads `First`, `Capacity`, `Frame`,
-		// `Acceleration`, `Drag`, `Locked`, the flipbook fields and all four
-		// curves out of it, and reads nothing else.
-		const effects::EmitterBlock *Block = nullptr;
-
-		// Spawn configuration and device-owned rate counters for this block.
-		// These are separate from EmitterBlock so the host fallback can stream its
-		// compact runtime row without pulling curves and transforms into cache.
-		//@{
-		const effects::EmitterSpawnState *Spawn = nullptr;
-		const effects::EmitterRuntime *Runtime = nullptr;
-		//@}
-
-		// Which block this is, from `effects::EmitterSlot::Index`.
-		//
-		// **The index and not only the pointer**, because the renderer keeps two
-		// device tables indexed by block and a note of what it last told each
-		// row. A pointer says where
-		// the block is in this frame's list; the index says which block it *is*,
-		// which is what survives a frame.
-		uint32_t Index = 0;
-
-		// Which texture, by name. Invalid draws an untextured quad, which is a
-		// visible flat square rather than nothing.
-		core::Name Texture;
-
-		// How many cells the flipbook has on each side. One is not a flipbook.
-		//
-		// **A side rather than a layout enum**, because that is what the shader
-		// divides by - converting an enum to a side in the renderer would be
-		// doing per emitter what `effects::FlipbookSide` already does at compile
-		// time on the other side of the boundary.
-		float FlipbookSide = 1.0f;
-
-		// How far towards the eye the quads are nudged, in metres.
-		float ZOffset = 0.0f;
-
-		// How blending moves from ordinary alpha to additive, and how much the
-		// world's lighting modulates the particle colour.
-		//@{
-		float LightEmission = 0.0f;
-		float LightInfluence = 0.0f;
-		//@}
-
-		// Whether the colour is added to the target rather than blended into it.
-		//
-		// **Selects a pipeline and not a uniform**, because blend state is baked
-		// into a pipeline. Batches are drawn blended-first then additive, so the
-		// pipeline is bound twice per frame rather than once per emitter.
-		bool Additive = false;
-
-		// Whether the quad keeps world up rather than the camera's.
-		//
-		// From `effects::ParticleOrientation::FacingCameraWorldUp`, which is what
-		// stops a column of smoke rolling when the camera does.
-		bool WorldUp = false;
-
-		// Whether an untextured quad receives the analytic soft-disc mask.
-		bool SoftParticles = false;
-
-		// Explicit padding, for the reason every `Reserved` in the engine exists.
-		uint8_t Reserved = 0;
-	};
-
-	// An offscreen colour target the world is drawn into instead of the window.
-	//
-	// **The editor's requirement, and the transparent-window trick it replaced
-	// could not work.** A studio wants the world inside a dockable panel, and
-	// the obvious cheap answer - draw the world to the swapchain and put a
-	// background-less imgui window over it - fails the moment that window is
-	// actually docked. `imgui.cpp`'s `central_node_hole` is only punched while
-	// the central node is *empty*, so docking a panel into it makes the
-	// dockspace fill its whole rectangle with `ImGuiCol_WindowBg` and paint over
-	// the frame. The hole is a hole, not a panel.
-	//
-	// So the world goes into a texture and the panel shows it. That is what
-	// every editor does, and it buys more than the fix: the viewport becomes an
-	// ordinary window that docks, floats, resizes and closes like every other,
-	// and several views become a matter of several targets rather than a second
-	// arrangement of the window.
-	//
-	// The texture is the swapchain's format, because the pipelines that draw
-	// into it were built against that format, and it is sampleable, because
-	// something has to show it.
-	//
-	// @since v0.7
-	struct SceneTarget {
-		// How wide the texture is, in pixels. Zero draws to the window instead.
-		uint32_t Width = 0;
-
-		// How tall the texture is, in pixels. Zero draws to the window instead.
-		uint32_t Height = 0;
-
-		// Reports whether this asks for an offscreen target at all.
-		//
-		// @return `true` when both dimensions are positive.
-		bool IsValid() const {
-			return Width > 0 && Height > 0;
-		}
-	};
-
-	// Render-local binding from an authored world to its admitted content session.
-	struct WorldContentOwner {
-		// Stable name of the world that authored the content references.
-		core::Name World;
-		// Content residency namespace admitted for that world.
-		core::Name Owner;
-	};
-
-	// An owned copy of the authored request and analytical field that one frame
-	// gives to the device. No renderer path retains or dereferences a world row.
-	struct GpuParticleFieldView {
-		// The authored enable, layer, count and seed request.
-		scene::GpuParticleField Field;
-		// Analytical wind and geometry values that drive particle motion.
-		scene::TornadoParameters Storm;
-		// World-space position of the storm centre.
-		core::Vector3 Centre;
-		// Elapsed seconds in the storm state copied for this view.
-		float Seconds = 0.0f;
-	};
-
-	// One camera invocation in a graph-owned frame.
-	//
-	// Spans are borrowed for the duration of `Renderer::Render`. A batch groups
-	// views by `World` and `Pipeline`, runs world-scoped nodes once for each
-	// group, records every view into one command buffer, then submits once.
-	//
-	// @since v0.17
-	struct View {
-		// Immutable packed cloud density copied from the source world.
-		std::optional<scene::CloudDensitySnapshot> CloudDensity;
-		// An HDR image owned by this world and viewport. The eye-image node defaults
-		// to whole-eye projection; seam intermediates require its explicit projection option.
-		// Zero denotes an unavailable image.
-		uint64_t EyeImage = 0;
-		// Nearest first, sharing EyeImageKey and the base image's capture identity.
-		std::array<uint64_t, 2> EyeTransparentImages{};
-		// Premultiplied world-space interface layer over the eye image.
-		uint64_t EyeSpatialOverlayImage = 0;
-		// Stable portal key shared by every eye-image layer.
-		core::Name EyeImageKey;
-
-		// Primary-eye body selection. Rig is a local root handle; Player is the
-		// stable account identity used to resolve that root in another world.
-		// Secondary views and shadow casters retain these rows.
-		uint64_t EyeRig = 0;
-		// Stable account identity of the first-person player, when known.
-		std::optional<int64_t> EyePlayer;
-		// Sorted indices into Instances. Import selection has no local ECS handle.
-		std::span<const uint32_t> EyeHiddenRows;
-		// Which retained parts of this view differ from the last completed
-		// presentation. The conservative default preserves callers that do not
-		// yet provide independent signatures.
-		PresentationDamage Damage{
-			.Scene = true,
-			.GameInterface = true,
-			.HostInterface = true,
-			.Viewport = true,
-			.Overlay = true,
-			.Objects = true,
-			.Particles = true,
-			.Environment = true,
-			.Portals = true,
-		};
-
-		// The eye transform and lens for this invocation.
-		//@{
-		core::CFrame CameraFrame;
-		// The pose used for culling and camera-dependent collection. Empty keeps
-		// ordinary views on CameraFrame. The free CameraFrame still supplies raster
-		// projection, so callers can inspect from a different position while these
-		// camera-dependent decisions stay anchored to VisibilityFrame.
-		std::optional<core::CFrame> VisibilityFrame;
-		// arch-waiver ecs-copy: each View is one render invocation, not retained world state.
-		scene::Camera Camera;
-		// Set by the product's completed world snapshot barrier. A queued data
-		// capture only becomes Ready when this exact identity reaches its graph
-		// capture node; an empty value is intentionally not a data-factory frame.
-		std::string SnapshotId;
-		// Identity and ordering supplied by the completed render-sample producer.
-		// Motion capture refuses history when this is empty, a sequence is skipped,
-		// or CameraCut marks a restore, rebinding, or projection discontinuity.
-		std::string CameraTemporalId;
-		uint64_t CameraTemporalSequence = 0;
-		bool CameraCut = false;
-		//@}
-
-		// Returns the frame used for culling and camera-dependent collection.
-		const core::CFrame &VisibilityCameraFrame() const {
-			return VisibilityFrame.has_value() ? *VisibilityFrame : CameraFrame;
-		}
-
-		// Explicit clip-space projection for a fitted or portal capture. Uses
-		// right-handed, Y-up, 0..1 depth coordinates for both culling and drawing.
-		// Camera still supplies image limits and the background depth distance.
-		std::optional<glm::mat4> Projection = {};
-
-		// Copied lens captures keep their accepted time without changing world clocks.
-		std::optional<float> LensTimeSeconds;
-		// Residency namespace for copied lens shaders and textures.
-		std::optional<core::Name> LensContentOwner;
-		// A retained captured program group, independent of authored world content.
-		uint64_t LensPrograms = 0;
-
-		// Borrowed world data consumed by view-scoped nodes.
-		//@{
-		std::span<const scene::DrawInstance> Instances;
-		// Studio may force distant meshes to a coarser level than the projected-area
-		// selector asks for. Negative first distance leaves the area rule alone.
-		std::array<float, 3> LodMinimumDistances{-1.0f, -1.0f, -1.0f};
-		// Whether offscreen LOD clusters are dropped before indirect drawing.
-		bool EnableLODCulling = true;
-		std::span<const DataCaptureObjectLabel> ObjectLabels;
-		std::span<const DataCaptureSemanticLabel> SemanticLabels;
-		std::span<const DataCapturePartLabel> PartLabels;
-		bool ObjectLabelsValid = true;
-		bool SemanticLabelsValid = true;
-		bool PartLabelsValid = true;
-		std::span<const core::CFrame> JointFrames;
-		std::span<const SurfaceView> Surfaces;
-		//@}
-
-		// The offscreen destination, or null for the presenting view.
-		const SceneTarget *Target = nullptr;
-
-		// Which persistent renderer target bank this view owns.
-		size_t Slot = 0;
-		// Nonzero only for one bridge-coordinated capture group. It keeps a
-		// generated physical slot from admitting an unrelated logical-slot ticket.
-		uint64_t CaptureGroup = 0;
-
-		// A stable key shared only by views of the same logical world.
-		uint64_t World = 0;
-
-		// The persistent identity of that world for resident visual state. Entity
-		// handles and particle block indices collide between stores, so both the
-		// instance rows and particle pool use this with `World`.
-		core::Name WorldName;
-
-		// Native rows use ContentOwner; copied rows select by SourceWorld.
-		// Unbound worlds retain the shared namespace for callers without scoped content.
-		// Built-in assets always use shared residency.
-		core::Name ContentOwner;
-		// Borrowed owner mappings for draw rows copied from other worlds.
-		std::span<const WorldContentOwner> ForeignContentOwners;
-
-		// Resolves a copied row's source world to its content residency owner.
-		core::Name ContentOwnerOf(core::Name sourceWorld) const {
-			if (!sourceWorld.IsValid() || sourceWorld == WorldName) return ContentOwner;
-			for (const WorldContentOwner &binding : ForeignContentOwners) {
-				if (binding.World == sourceWorld) return binding.Owner;
-			}
-			return {};
-		}
-
-		// A graph installed through `Renderer::SetPipeline`, or invalid for the default.
-		core::Name Pipeline;
-
-		// Optional request-owned limits for recursive image work. Pixels excludes
-		// the primary view and is shared by portal and mirror captures.
-		struct SurfaceCaptureBudget {
-			// Remaining nested capture depth.
-			uint32_t Depth = 0;
-			// Remaining offscreen pixel allowance.
-			uint64_t Pixels = 0;
-		};
-		// Limits shared by recursive portal and surface captures, if set.
-		std::optional<SurfaceCaptureBudget> SurfaceBudget;
-
-		// Borrowed transparent and lighting work for this view.
-		//@{
-		std::span<const ParticleBatch> Particles;
-
-		// The panes a particle can be drawn through, already flattened.
-		//
-		// Empty in a scene with no portals, which is nearly all of them. See
-		// `ParticleSeam`.
-		std::span<const ParticleSeam> ParticleSeams;
-
-		// Which simulation revision produced the particle blocks and seams. An
-		// unchanged value needs only another device step for the new
-		// visual delta; ParticleLayoutRevision separately owns ordering.
-		uint64_t ParticleRevision = 0;
-
-		// Which emitter membership and material ordering `Particles` describes.
-		// Unlike ParticleRevision, this stays constant while only simulation and
-		// resident block values advance.
-		uint64_t ParticleLayoutRevision = 0;
-
-		// Which resident parameter and curve-table content `Particles` names.
-		uint64_t ParticleResidentRevision = 0;
-
-		// How far to advance the particle simulation, in seconds.
-		//
-		// **The frame's step and not the tick's.** The device steps once per
-		// rendered frame, so this is time since the last one; spawning still
-		// happens on the tick, and the two agree because both are rates per
-		// second.
-		//
-		// **Consumed by the first view of this logical world in one `Render`
-		// call.** A mirror, a surface camera and the room are several pictures of
-		// the same particles, so the renderer prepares the pool once and later
-		// cameras reuse it even when they repeat this value. Two different worlds
-		// own different pools and each may advance once. Zero draws the last
-		// prepared state, which is also what a paused view wants.
-		float ParticleDelta = 0.0f;
-
-		// How many blocks the world's pool has ever handed out, from
-		// `effects::ParticleSystem::Blocks`.
-		//
-		// **The whole list and not this frame's batches**, because the tables the
-		// renderer keeps are indexed by block: sizing them to the highest block
-		// drawn would re-create them - and lose what every other row held - the
-		// first time a further emitter claimed a later one.
-		uint32_t ParticleBlocks = 0;
-
-		// How many slots the device pool must hold, from
-		// `effects::ParticleSystem::Capacity`.
-		//
-		// **Declared by the caller rather than inferred from the batches**,
-		// because the pool is allocated once and the blocks index into it: a
-		// buffer sized to this frame's highest block would be re-created the
-		// first time a further emitter claimed a later one.
-		uint32_t ParticlePool = 0;
-
-		std::span<const effects::RibbonVertex> RibbonVertices;
-		std::span<const effects::RibbonRun> RibbonRuns;
-		std::optional<GpuParticleFieldView> GpuParticles;
-		std::span<const SceneLight> Lights;
-		//@}
-
-		// Borrowed cross-world geometry and portal descriptions.
-		//@{
-		std::span<const scene::DrawInstance> Foreign;
-		std::span<const core::CFrame> ForeignJointFrames;
-		std::span<const PortalView> Portals;
-		//@}
-
-		// Per-world lighting used when `OverrideLighting` is true.
-		scene::WorldLighting Lighting;
-
-		// Whether to replace the renderer's current lighting for this view.
-		bool OverrideLighting = false;
-
-		// Complete shadow domain in this world's coordinates. Source and body passes
-		// share this bound to reproduce the native combined scene's raster grid.
-		// Must be finite, ordered and contain every drawable row in this view.
-		std::optional<core::AABB> DirectionalShadowBounds;
-		// Renderer-local imported source depth, combined with this view's body casters.
-		// Requires the exact imported domain in DirectionalShadowBounds.
-		uint64_t ImportedDirectionalShadow = 0;
-
-		// The editor's ground grid, drawn in this view or not drawn at all.
-		//
-		// **On the view rather than in the pipeline document, because the grid
-		// is a property of who is looking.** A profile is chosen per world and
-		// the studio shows one world in several panels - a replica panel beside
-		// an authored one - so a grid wired into the graph would appear in the
-		// panel that exists to show exactly what a player sees. `Renderer`
-		// draws it as one triangle at the head of the transparent pass, which
-		// already has the depth attached; `grid.frag` carries the rest.
-		//
-		// @since v0.19
-		struct GroundGrid {
-			// Whether to draw it at all. Off, so a client pays one branch.
-			bool Enabled = false;
-
-			// Studs between thin lines, and how many cells to a heavy one.
-			//@{
-			float Step = 4.0f;
-			float Major = 8.0f;
-			//@}
-
-			// The studs at which it has faded out entirely.
-			float Reach = 480.0f;
-
-			// An overall multiplier on every line's alpha, so a host can dim
-			// the whole grid without restating its colours.
-			float Strength = 1.0f;
-
-			// World-space X/Z origin used for line placement and the two axes.
-			// The ground plane itself remains at Y zero.
-			core::Vector3 Offset{};
-
-			// The line colour, and the alpha a heavy line reaches.
-			//@{
-			core::Color3 Colour{0.6f, 0.65f, 0.75f};
-			float Alpha = 0.5f;
-			//@}
-
-			// The two axes at the origin: X red, Z blue, the convention every
-			// editor uses. `AxisAlpha` is theirs for the same reason `Alpha` is
-			// the grid's.
-			//@{
-			core::Color3 AxisX{0.85f, 0.30f, 0.32f};
-			core::Color3 AxisZ{0.32f, 0.50f, 0.90f};
-			float AxisAlpha = 0.65f;
-			//@}
-		};
-
-		// This view's grid. Off unless the view says otherwise, so a client that
-		// never mentions it draws none.
-		GroundGrid Grid;
-	};
-
-	// How much of a slot's texture the world was actually drawn into.
-	//
-	// **The texture is bigger than the panel on purpose, and this is how a
-	// caller finds the part that is the picture.** A target allocated to the
-	// panel's exact size has to be destroyed and created again on every frame
-	// of a drag - and worse than the allocation, the *new* texture is not the
-	// one the interface already recorded a bind of, so the panel spends the
-	// whole drag showing the previous frame's image stretched to a rectangle it
-	// was never drawn for. Rounding the allocation up to a block keeps one
-	// texture alive across the whole drag, which means the image the panel
-	// samples is the one this frame drew.
-	//
-	// What that costs is a border of pixels nothing draws into, and what it
-	// needs is for whoever shows the texture to sample only the corner that is
-	// the world. These are those coordinates: `(0, 0)` to `(U, V)`.
-	//
-	// @since v0.7
-	struct SceneExtent {
-		// The right edge of the drawn region, as a fraction of the texture.
-		float U = 1.0f;
-
-		// The bottom edge of the drawn region, as a fraction of the texture.
-		float V = 1.0f;
-
-		// The pixel rectangle represented by this image. A panel may already
-		// have requested another size while its round-robin view still holds
-		// this one, so the sampling fractions alone cannot say whether showing
-		// it would stretch the camera projection.
-		//@{
-		uint32_t DrawnWidth = 0;
-		uint32_t DrawnHeight = 0;
-		//@}
-	};
-
-	// The backend handles a hook needs to build its own pipelines.
-	//
-	// **Opaque on purpose.** `Device` is an `SDL_GPUDevice *` and `ColourFormat`
-	// is an `SDL_GPUTextureFormat`, and neither name appears here - this header
-	// says it holds no SDL GPU type and that sentence is load-bearing. A hook
-	// casts them back, which is a cast a caller writes once in a file that
-	// already includes SDL, rather than SDL appearing on the include line of
-	// everything that draws.
-	//
-	// @since v0.7
-	struct BackendHandles {
-		// The GPU device, as an `SDL_GPUDevice *`. Null before Initialise.
-		void *Device = nullptr;
-
-		// The swapchain's colour format, as an `SDL_GPUTextureFormat`.
-		//
-		// A pipeline built against the wrong one is a validation error at
-		// creation on some drivers and a corrupt image on others, which is why
-		// it is handed over rather than guessed.
-		uint32_t ColourFormat = 0;
-	};
-
-	// Device-resource callbacks attached to a custom native node handler.
-	//
-	// Reinstall runs after each device creation, including a renderer that was
-	// shut down and initialised again. Release runs before that device is
-	// destroyed and before a replacement handler takes ownership of the kind.
-	// Both may be empty for a handler that owns no device resources.
-	//
-	// @since v0.20
-	struct NodeHandlerLifecycle {
-		// Recreates resources against the new device. False refuses Initialise or
-		// leaves an existing handler installed during replacement.
-		std::function<bool(BackendHandles)> Reinstall;
-
-		// Releases resources while the device is still valid.
-		std::function<void(BackendHandles)> Release;
-	};
-
-	// The attachment contract for world-space UI. Display uses Backend().ColourFormat;
-	// Hdr uses RGBA16F and preserves radiance until the portal's display conversion.
-	enum class WorldColourTarget : uint8_t { Display, Hdr };
-
-	// One prepared spatial batch rendered into caller-owned RGBA16F/D32F scratch
-	// attachments. Device handles stay local to the frame-owning renderer.
-	struct WorldInterfaceCapture {
-		// Opaque handle to the active GPU command buffer.
-		void *Command = nullptr;
-		// Opaque handle to the open render pass.
-		void *Pass = nullptr;
-		// Transform from world space into this attachment's clip space.
-		glm::mat4 ViewProjection{1};
-		// Camera pose used for world-space interface placement.
-		core::CFrame Camera;
-		// Ambient light colour applied to interface geometry.
-		core::Color3 Ambient;
-		// Direction of sunlight used by interface shading.
-		core::Vector3 Sun;
-		// Scratch attachment width in pixels.
-		uint32_t Width = 0;
-		// Scratch attachment height in pixels.
-		uint32_t Height = 0;
-	};
-
-	// A layer that records into this renderer's frame.
-	//
-	// **This exists so that Dear ImGui is not in the engine.** An editor needs
-	// its chrome inside the same command buffer as the world - SDL's GPU API
-	// acquires a swapchain texture once per command buffer, so a second pass in
-	// a second buffer is not an option - and the two ways to arrange that are
-	// both worse than this one. Putting imgui in `render` puts it on every
-	// shipping client's link line to draw nothing. Exposing `SDL_GPUCommandBuffer`
-	// on `Render` breaks the rule at the top of this file.
-	//
-	// So the renderer hands over its command buffer and render pass as `void *`,
-	// and `mono.engine/ui` is the only module in the repository that knows what
-	// Dear ImGui is. The lost type safety is real and is the price; it is paid
-	// at exactly two call sites, both inside one file.
-	//
-	// **`Prepare` is outside every render pass and `Record` is inside a render
-	// pass.** That split is not stylistic: uploading vertices is a copy pass, and
-	// a copy pass cannot be started while a render pass is open. A hook that
-	// uploaded from `Record` would work until the first frame with enough
-	// widgets to grow its buffer.
-	//
-	// A game interface hook records into the graph's `interface` image. A host
-	// overlay hook records after `output-image`, directly onto the swapchain.
-	// Keeping those roles separate prevents Studio chrome from becoming part of
-	// a universe's rendering profile or its node previews.
-	//
-	// @since v0.7
-	// @client
-	class FrameOverlayHook {
-	  public:
-		virtual ~FrameOverlayHook() = default;
-
-		// Uploads whatever this frame needs, before any render pass is open.
-		//
-		// @param commandBuffer The frame's `SDL_GPUCommandBuffer *`.
-		// @return `false` to skip `Record` - nothing to draw, which is not an
-		//         error and not a reason to fail the frame.
-		virtual bool Prepare(void *commandBuffer) = 0;
-
-		// Called after the frame command buffer has been accepted or rejected.
-		// Hooks that retain device output use this to advance a pixel baseline only
-		// after the bytes that produced it are owned by SDL.
-		virtual void CompleteFrame(bool) {}
-
-		// Batch indices remain stable between Prepare calls. Scratch capture writes
-		// fragment depth as well as colour, for composition with other world layers.
-		virtual bool SupportsWorldLayers() const {
-			return !AffectsScene();
-		}
-		// Reports whether a prepared world-space overlay must be recorded.
-		virtual bool HasWorldOverlay() const {
-			return false;
-		}
-		// Returns the number of prepared world-space batches.
-		virtual size_t WorldBatchCount() const {
-			return 0;
-		}
-		// Records one world-space batch and returns its submitted draw count.
-		virtual uint32_t RecordWorldBatch(const WorldInterfaceCapture &, size_t) {
-			return 0;
-		}
-
-		// Records world-space interface collectors into an open scene pass.
-		//
-		// The default keeps editor hooks screen-only. A game interface backend
-		// overrides it for `SurfaceGui` and `BillboardGui`, using the same upload
-		// `Prepare` made for the final screen pass.
-		virtual uint32_t RecordWorld(
-			void *,
-			void *,
-			const glm::mat4 &,
-			const core::CFrame &,
-			const core::Color3 &,
-			const core::Vector3 &,
-			uint32_t,
-			uint32_t,
-			bool,
-			WorldColourTarget = WorldColourTarget::Display
-		) {
-			return 0;
-		}
-
-		// Whether a game-interface change also changes world-space pixels. Screen
-		// UI returns false; SurfaceGui and BillboardGui implementations return true.
-		virtual bool AffectsScene() const {
-			return false;
-		}
-
-		// Records draw commands into the supplied image target.
-		//
-		// @param commandBuffer The frame's `SDL_GPUCommandBuffer *`.
-		// @param renderPass    An open `SDL_GPURenderPass *` with no depth
-		//                      attachment.
-		virtual void Record(void *commandBuffer, void *renderPass) = 0;
-	};
-
-	// What one `Render` call submitted, and whether it reached the display.
-	//
-	// A default result means no frame was presented, including while the window
-	// is minimised or resizing and when the renderer is unavailable.
-	//
-	// @since v0.1
-	// @client
-	struct FrameResult {
-		// Whether the renderer submitted this frame's command buffer. Unlike
-		// Presented, this stays true for a confirmed headless offscreen frame.
-		bool Submitted = false;
-
-		// Whether SDL accepted a command buffer for presentation.
-		bool Presented = false;
-
-		// Number of opaque and overlay draw calls submitted for this frame.
-		uint32_t DrawCalls = 0;
-
-		// Number of opaque mesh triangles submitted for this frame.
-		uint64_t Triangles = 0;
-
-		// How many instances showed a surface texture.
-		uint32_t SurfaceInstances = 0;
-
-		// How many surface cameras re-rendered this frame.
-		//
-		// **Not how many exist**, which is the whole reason it is worth
-		// reporting. A surface whose scene has not changed keeps the texture it
-		// has and runs no pass, so a room with four mirrors in it costs four
-		// passes on the frames something moves and none on the frames nothing
-		// does. Those two frames are indistinguishable from the draw-call count
-		// - a skipped surface pass and one that ran and changed nothing look
-		// identical from there - and this is the number that tells them apart.
-		//
-		// Zero with mirrors on screen is the ordinary case for a still scene and
-		// is not a failure. Equal to the mirror count on every frame means the
-		// signature is never matching, which usually means something in the draw
-		// list is moving that nobody thinks is moving.
-		//
-		// @since v0.8
-		uint32_t SurfacePasses = 0;
-
-		// How many portal sub-renders this frame ran.
-		//
-		// **Reported separately from `SurfacePasses` because it is the number
-		// that goes up fastest.** A level is a whole scene rendered from a
-		// camera that did not exist a moment ago, and the count is holes times
-		// levels in the worst case - so this is where a corridor of portals
-		// shows up, and where `graph::VisiblePane` doing its job shows up as the
-		// same corridor costing two.
-		//
-		// @since v0.15
-		uint32_t PortalPasses = 0;
-
-		// A requested visible subcapture could not fit its depth or pixel limit.
-		bool SurfaceBudgetExceeded = false;
-
-		// Whether this frame rebuilt the retained plan for mirror and portal
-		// surface captures. The cache diagnostics use this to distinguish a
-		// stable camera hit from a descriptor or camera change.
-		bool SurfaceCapturePlanWrite = false;
-
-		// How many ribbon vertices were submitted this frame.
-		//
-		// Two per segment, so a beam is twenty-two and a trail is at most
-		// thirty-two. Reported beside the particle count because the two are the
-		// same question asked of the other half of the module.
-		//
-		// @since v0.10
-		uint32_t RibbonVertices = 0;
-
-		// How many particles were submitted this frame.
-		//
-		// **Reported because the number is the whole diagnosis for a scene that
-		// is slow and looks fine.** An emitter whose rate ran away is invisible -
-		// the particles are small and transparent - and shows up here as a count
-		// an order of magnitude above what the scene should have.
-		//
-		// @since v0.10
-		uint32_t Particles = 0;
-
-		// How many particle quads reached a draw in any camera pass. This may exceed
-		// Particles when portals draw the pool again. Zero means resident simulation
-		// changed no scene pixel and the particle image can remain cached.
-		uint32_t ParticlesDrawn = 0;
-
-		// How many mesh instances or particle quads the frustum rejected.
-		//
-		// **Reported rather than inferred**, because the interesting number is
-		// the ratio and the denominator is the caller's draw list - which the
-		// caller has and this does not need to repeat. A camera framing its own
-		// scene culls almost nothing and a camera inside a large world culls
-		// almost everything; a reading that never moves means the frustum is
-		// wrong, not that the scene is small.
-		uint32_t Culled = 0;
-
-		// How many chunks the resident instance pool spans, and how many contain
-		// a row uploaded by this view.
-		//
-		// **Resident rows, not draw-order rows.** Visibility and ordering are a
-		// separate uint index stream, so a camera turn or a frustum edge no longer
-		// moves packed rows. A chunk is dirty only when a stable entity slot is
-		// new or its packed transform, scale, rotation, or colour changed.
-		//
-		// The upload-order experiment that preceded residency rewrote 100% when a
-		// cull or membership edit shifted rows. This pair measures the stable-slot
-		// result that experiment selected.
-		//
-		// Equal counts every frame in a still scene means resident rows are still
-		// changing and the delta is not paying.
-		//
-		// @since v0.19
-		//@{
-		uint32_t InstanceChunks = 0;
-		uint32_t InstanceChunksDirty = 0;
-		//@}
-
-		// The same resident-pool measurement at row granularity. Chunks say how
-		// scattered a copy is; rows say how many 36-byte payloads actually crossed.
-		//@{
-		uint32_t InstanceRows = 0;
-		uint32_t InstanceRowsDirty = 0;
-		//@}
-
-		// Resource traffic declared by the graph after world and view scopes are
-		// expanded for this frame. QueueTransferBytes is visibility traffic across
-		// logical queues, not necessarily a physical memory copy.
-		//@{
-		uint64_t ScheduledReadBytes = 0;
-		uint64_t ScheduledWriteBytes = 0;
-		uint64_t QueueTransferBytes = 0;
-		//@}
-
-		// Bytes actually copied from CPU staging memory, and any dedicated SDL
-		// copy command buffers that carried them. Unlike the scheduled figures
-		// above, these are observed backend traffic for this frame. Ordinary frame
-		// uploads are recorded into the main buffer, so a non-zero buffer count
-		// identifies a transfer that could not join the batch.
-		//@{
-		uint64_t UploadedBytes = 0;
-		uint32_t UploadCommandBuffers = 0;
-		//@}
-
-		// Compute work recorded this frame, and how often an async-eligible
-		// dispatch was safe to submit on its own command buffer before any
-		// dependency-bound work entered the main stream.
-		//@{
-		uint32_t ComputeDispatches = 0;
-		uint32_t AsyncComputeCommandBuffers = 0;
-		//@}
-
-		// Later-transfer command buffers submitted after the main buffer:
-		// resource previews and file captures download through them, so on SDL's
-		// one unified queue they read the frame's finished images without a
-		// copy pass inside the graphics stream. Owned HDR exports instead copy
-		// at their graph read and share the scene fence to preserve alias lifetimes.
-		//
-		// @since v0.17
-		uint32_t DownloadCommandBuffers = 0;
-
-		// Command buffers the traffic plan splits the frame into, summed over
-		// the pipelines this frame ran. SDL submits them serially on its one
-		// unified queue; the count is the boundary a backend with independent
-		// device queues would exploit, reported beside `ConcurrentWaves` for
-		// the same reason.
-		//
-		// @since v0.17
-		uint32_t TrafficCommandBuffers = 0;
-
-		// Dependency waves containing independent work on more than one queue.
-		// SDL records them serially, but the count remains useful to a backend that
-		// exposes native async queues and to the Studio profiler.
-		uint32_t ConcurrentWaves = 0;
-
-		// Graph nodes that submitted work, in first-submission order.
-		//
-		// Names replace the old six-bit physical-pass mask. A world can author
-		// more than six nodes and the result must report the graph it actually
-		// ran rather than squeeze it back into the removed fixed renderer.
-		std::vector<core::Name> Nodes;
-
-		// Whether a named graph node submitted work this frame.
-		bool Ran(core::Name node) const {
-			return std::find(Nodes.begin(), Nodes.end(), node) != Nodes.end();
-		}
-
-		// Adds one view's counters while keeping node names unique and ordered.
-		void Accumulate(const FrameResult &view);
-	};
-
-	// Logical payload held by the renderer's live GPU resources.
-	//
-	// SDL does not expose backend heap commitments portably, so these figures
-	// count the bytes requested for buffers, transfer buffers, textures, mip
-	// levels, and samples. Driver alignment, pipelines, samplers, shaders, and
-	// swapchain images are deliberately outside the total.
-	//
-	// `AllocatedBytes`, `ReleasedBytes`, and the allocation counts are cumulative
-	// for the device lifetime. Live bytes can stay flat while a target is rebuilt
-	// every frame, so these figures distinguish residency from allocation churn.
-	//
-	// @since v0.19
-	// @client
-	struct GpuMemoryStatistics {
-		// Current, peak, and cumulative logical payload bytes.
-		//@{
-		uint64_t LiveBytes = 0;
-		uint64_t PeakBytes = 0;
-		uint64_t AllocatedBytes = 0;
-		uint64_t ReleasedBytes = 0;
-		//@}
-
-		// Current payload bytes by resource family.
-		//@{
-		uint64_t BufferBytes = 0;
-		uint64_t TransferBufferBytes = 0;
-		uint64_t TextureBytes = 0;
-		//@}
-
-		// Current live resources by family.
-		//@{
-		uint64_t Buffers = 0;
-		uint64_t TransferBuffers = 0;
-		uint64_t Textures = 0;
-		//@}
-
-		// Cumulative creations by resource family.
-		//@{
-		uint64_t BufferAllocations = 0;
-		uint64_t TransferBufferAllocations = 0;
-		uint64_t TextureAllocations = 0;
-		//@}
-	};
-
-	// One content mesh's live instance rows and the latest staged GPU delta.
-	// A row is one `GpuInstance`, so `StagedBytes` is exact transfer payload.
-	// @client
-	struct AssetResidencyStatistics {
-		// Asset whose instance residency is being measured.
-		core::Name Name;
-		// Instance rows already resident on the device.
-		uint32_t ResidentInstances = 0;
-		// Instance rows included in the latest staged delta.
-		uint32_t StagedInstances = 0;
-		// Bytes in that staged instance delta.
-		uint64_t StagedBytes = 0;
-	};
 
 	// Owns the client GPU device, window claim, pipelines, and per-frame upload resources.
 	//
@@ -1515,17 +167,22 @@ namespace engine::render {
 		// @param retainSourceTextures Keep bounded decoded base pixels for factory export.
 		// @param textureBudgetBytes Content texture capacity. Zero keeps the normal
 		//        `TextureTable::MAXIMUM_BYTES` safety limit.
+		// @param progress Optional owner-thread progress pump; false cancels startup.
+		//        Must not call renderer methods while compilation is running.
 		// @return True when the device, pipelines and geometry are ready.
 		bool Initialise(
 			SDL_Window *window,
 			uint32_t framesInFlight = 1,
 			bool retainSourceTextures = false,
-			size_t textureBudgetBytes = 0
+			size_t textureBudgetBytes = 0,
+			const StartupProgressCallback &progress = {}
 		);
 
 		// An owned copy of the last successfully submitted visibility snapshot.
 		// A submission is not a claim that pixels survived depth or blending.
 		VisibilitySnapshot Visibility() const;
+		// Effective pass gates for the last scene recording in this viewport.
+		PassActivity ViewPassActivity(size_t slot = 0) const;
 
 		// Whether this renderer has a window to present to.
 		//
@@ -1536,118 +193,6 @@ namespace engine::render {
 		//
 		// Calling this on an uninitialised renderer has no effect.
 		void Shutdown();
-
-		// Queues owned, authenticated linear RGBA16F pixels for the portal-capture
-		// node. Returns zero on refusal. Changed pixels or fitted-view revisions
-		// invalidate the previous handle; identical radiance avoids another upload.
-		uint64_t QueuePortalImage(const PortalImageBinding &binding, PortalImageReply &&reply);
-		// Immutable copied D32 source map. Zero means refused; readiness follows submission.
-		uint64_t QueuePortalShadowImage(const PortalShadowImageBinding &binding, PortalShadowImage &&image);
-		// Lossless source depth retained in a storage buffer, decoded by the native shadow node.
-		// Subnormal samples use raw D32 storage because fragment output can flush them.
-		// Shares import CPU/GPU budgets; refusal preserves the input.
-		uint64_t
-		QueuePackedPortalShadowImage(const PortalShadowImageBinding &binding, PortalShadowImage &&image);
-		// Reports whether an accepted shadow image has finished device upload.
-		bool IsPortalShadowImageReady(uint64_t handle) const;
-		// Retires a shadow-image handle and its resident resources.
-		bool DropPortalShadowImage(uint64_t handle);
-
-		// Queue a complete copied set into new slots, retaining previous imports.
-		// Handles are base first, then ordered transparent layers. Refusal preserves
-		// input and handles; optional resident cache entries may be evicted for allocation.
-		bool QueuePortalImageLayerSet(
-			const PortalImageBinding &binding, PortalImageLayerSet &&layers, std::span<uint64_t> handles
-		);
-		// True only after every member of this exact base handle's set was submitted.
-		// Dropping any member with DropPortalImage retires the entire set.
-		bool PortalImageLayerSetReady(uint64_t base) const;
-
-		// Imports an authenticated tree into independent groups. Zero means refusal;
-		// older trees survive, but the supplied pixel storage may have been consumed.
-		uint64_t QueuePortalCaptureTree(const PortalImageBinding &root, PortalCaptureTree &&tree);
-		// Queue-safe readiness: every node's uploads were successfully submitted.
-		// This does not claim GPU fence completion or nested body composition parity.
-		bool PortalCaptureTreeReady(uint64_t token) const;
-		// Borrowed until tree retirement or renderer shutdown; null before readiness.
-		const ImportedPortalCaptureTree *FindPortalCaptureTree(uint64_t token) const;
-		// Independent display/candidate ownership, bounded to two live leases per renderer.
-		// Leases keep the original charged images, without extending transport deadlines.
-		// The lease owner must hard Drop on endpoint or authorization retirement.
-		uint64_t AcquirePortalCaptureTreeLease(uint64_t token);
-		// Releases one independently owned tree lease.
-		void ReleasePortalCaptureTreeLease(uint64_t lease);
-		// Release the original import owner. Hard Drop revokes every lease as well.
-		void ReleasePortalCaptureTree(uint64_t token);
-		// Revokes the import owner and all leases for a captured tree.
-		void DropPortalCaptureTree(uint64_t token);
-
-		// Compose destination-space opaque body rows against an accepted room group.
-		// The view supplies only body geometry, its palettes and a caller-owned target;
-		// camera and lighting come from the capture. World and slot must match its owner.
-		// Returns an owned resident image for aperture sampling, or zero on refusal.
-		// Reuses the preceding composed image for this binding; DropPortalImage retires it.
-		uint64_t ComposePortalBodyImage(const PortalImageCapture &capture, const View &body);
-		// Composes current body through an admitted tree, returning an owned root image.
-		// Child cameras must clip their mapped entrance. Failure preserves existing images.
-		uint64_t ComposePortalCaptureTree(uint64_t token, const View &rootBody);
-		// Copies body geometry, palettes and content-owner mappings; captured lighting replaces
-		// caller lights. One job owns at most the tree metadata byte limit in copied work.
-		// Unsupported borrowed inputs are refused. Tree retirement cancels its job.
-		// Pending with no request waits for submitted GPU work. BudgetExceeded can be retried.
-		// Invalid responses preserve the pending request; only Poll transfers a completed image.
-		PortalTreeCompositionStatus
-		BeginPortalCaptureTreeComposition(uint64_t tree, const View &rootBody, uint64_t &job);
-		// Transfers completed composition progress and its image once.
-		PortalTreeCompositionProgress PollPortalCaptureTreeComposition(uint64_t job);
-		// Supplies an owned source shadow image to a waiting tree job.
-		PortalTreeCompositionStatus AcceptPortalCaptureTreeShadow(uint64_t job, PortalShadowImage &&image);
-		// The host authenticates the manifest envelope. Assembly bytes share all portal import
-		// CPU admission; mismatched metadata is refused before allocation. One node assembles at a time.
-		PortalTreeCompositionStatus
-		BeginPortalCaptureTreeShadowAssembly(uint64_t job, const PortalShadowSnapshot &manifest);
-		// The final tile attempts composition. BudgetExceeded retains the complete map; Commit
-		// retries without replaying tiles. Only Poll transfers a completed composition image.
-		PortalTreeCompositionStatus
-		AcceptPortalCaptureTreeShadowTile(uint64_t job, uint32_t node, std::span<const std::byte> packet);
-		// Retries composition from a complete assembled shadow map.
-		PortalTreeCompositionStatus CommitPortalCaptureTreeShadowAssembly(uint64_t job, uint32_t node);
-		// Cancels pending requests and owned work for a composition job.
-		void CancelPortalCaptureTreeComposition(uint64_t job);
-
-		// Two independently leased preparations admit every source shadow before a pose is copied.
-		// Poll Complete means every map upload has finished; no image is transferred.
-		// Requests carry accepted eye identity. The source's declared native shadow domain is
-		// checked during preparation; exact all-node body/domain agreement is checked at pose Begin.
-		PortalTreeCompositionStatus
-		BeginPortalCaptureTreePreparation(uint64_t tree, const View &referenceBody, uint64_t &preparation);
-		// Reports upload completion and next missing shadow request.
-		PortalTreeCompositionProgress PollPortalCaptureTreePreparation(uint64_t preparation);
-		// Supplies a complete source shadow image to a preparation.
-		PortalTreeCompositionStatus
-		AcceptPortalPreparedShadow(uint64_t preparation, PortalShadowImage &&image);
-		// The preparation equivalents assemble one authenticated source map before its
-		// ordered GPU upload. They use the reference body's exact per-node fit.
-		PortalTreeCompositionStatus BeginPortalCaptureTreePreparationShadowAssembly(
-			uint64_t preparation, const PortalShadowSnapshot &manifest
-		);
-		// Adds an authenticated tile to the preparation's current source map.
-		PortalTreeCompositionStatus AcceptPortalPreparedShadowTile(
-			uint64_t preparation, uint32_t node, std::span<const std::byte> packet
-		);
-		// Admits a fully assembled source map without replaying its tiles.
-		PortalTreeCompositionStatus CommitPortalPreparedShadowAssembly(uint64_t preparation, uint32_t node);
-		// Cancels one shadow-preparation lease and its pending uploads.
-		void CancelPortalCaptureTreePreparation(uint64_t preparation);
-		// Reuses prepared GPU maps with one latest-pose snapshot and one final queue fence.
-		// Existing composition Poll/Cancel APIs own completion; source maps remain reusable.
-		PortalTreeCompositionStatus
-		BeginPreparedPortalCaptureTreeComposition(uint64_t preparation, const View &rootBody, uint64_t &job);
-
-		// Invalidates one owned image at an owning-thread frame boundary.
-		bool DropPortalImage(uint64_t handle);
-		// Reports current CPU and GPU budgets used by imported portal images.
-		PortalImageImportUsage PortalImageUsage() const;
 
 		// Releases GPU residency owned by one world while keeping shared content
 		// such as meshes and images available to the remaining worlds.
@@ -1681,6 +226,9 @@ namespace engine::render {
 		// Retires one mesh in `owner` without releasing that owner's unrelated resources.
 		// Its storage follows MeshTable's deferred-frame reuse rule.
 		bool DropMesh(const core::Name &name, core::Name owner = {});
+		// Rewrites part of one resident mesh's vertices in place, see
+		// `MeshTable::Patch`. Sent with the next frame's residency upload.
+		bool PatchMesh(const core::Name &name, const MeshVertexPatch &patch, core::Name owner = {});
 		// Uploads validated, prepacked mesh streams under one content owner.
 		bool AddPackedMesh(const core::Name &name, const PackedMeshData &mesh, core::Name owner = {});
 		// Copies a bounded resident mesh for a host-owned export. This never reads
@@ -1878,82 +426,6 @@ namespace engine::render {
 
 		// Returns the last completed preview without waiting for the GPU.
 		ReadbackImage Readback() const;
-
-		// Queue one image from an enabled capture node, without waiting for the
-		// device. Six requests/results may be held. Resident colour captures are
-		// bounded to 512x512; copied pixels use the shared 64 MiB staging bound.
-		// Directional shadow captures use PORTAL_SHADOW_EXTENT. A full queue refuses
-		// before recording.
-		// The node must run before a result exists. File captures remain independent.
-		bool RequestResourceImage(const ResourceImageRequest &request);
-
-		// Admit one to six captures together, or leave the queue unchanged. All
-		// requests must use one pipeline, view and delivery mode, with distinct tokens.
-		// This reserves queue slots only; publication must still validate every result.
-		bool RequestResourceImages(std::span<const ResourceImageRequest> requests);
-
-		// Assign a renderer-local token and queue atomically. Zero means refusal.
-		uint64_t QueueResourceImage(
-			core::Name pipeline,
-			core::Name node,
-			size_t viewSlot = 0,
-			ResourceImageDelivery delivery = ResourceImageDelivery::CopiedPixels,
-			std::string expectedSnapshotId = {}
-		);
-
-		// Generate tokens and admit the whole capture group. Refusal preserves outputs.
-		bool QueueResourceImages(
-			core::Name pipeline,
-			std::span<const core::Name> nodes,
-			size_t viewSlot,
-			ResourceImageDelivery delivery,
-			std::span<uint64_t> tokens
-		);
-
-		// Check successful resident submission and exact extent before publishing a
-		// receipt. This neither waits for the GPU nor transfers capture ownership.
-		bool CanPublishResourceImage(uint64_t token, uint32_t width, uint32_t height) const;
-
-		// Move a submitted resident capture into this renderer's portal ownership.
-		// Ordered GPU submissions make it usable without a CPU readback or wait.
-		// Zero refuses without consuming the capture. No device handle crosses hosts.
-		uint64_t AdoptResourceImage(uint64_t token, const PortalImageBinding &binding);
-
-		// Adopt one capture frame as a group, preserving captures, previous imports
-		// and output handles on refusal. Tokens and destination owners must be
-		// distinct; all captures must share pipeline, view, frame and extent.
-		bool AdoptResourceImages(
-			std::span<const uint64_t> tokens,
-			std::span<const PortalImageBinding> bindings,
-			std::span<uint64_t> handles
-		);
-
-		// Take only this caller's completed request when several producers share a renderer.
-		std::optional<ResourceImage> TakeResourceImage(uint64_t token);
-
-		// Take a bounded copied group in token order only when every result is ready.
-		// Missing, duplicate, resident or pending tokens consume nothing. Failed
-		// captures are returned too, so callers can retire a refused layer set.
-		std::optional<std::vector<ResourceImage>> TakeResourceImages(std::span<const uint64_t> tokens);
-
-		// Poll completed scene fences and move out owned image bytes exactly once.
-		std::vector<ResourceImage> TakeResourceImages();
-
-		// Suppress delivery. A submitted copy keeps its slot until its fence signals.
-		bool CancelResourceImage(uint64_t token);
-
-		// Queues every requested render-graph capture atomically. The named node
-		// must be an enabled `capture` node; unsupported channels stay explicit in
-		// the later poll rather than being filled with invented labels.
-		bool QueueDataCapture(const DataCaptureRequest &request, DataCaptureTicket &ticket);
-
-		// Returns Pending until every underlying GPU fence has completed. Ready
-		// planes own tightly packed bytes and BLAKE3-256 hashes, so they remain
-		// immutable after the renderer reuses its transfer buffers.
-		DataCapturePoll PollDataCapture(DataCaptureTicket &ticket);
-
-		// Cancels all outstanding resource transfers named by a ticket.
-		void CancelDataCapture(DataCaptureTicket &ticket);
 
 		// Render-owned hook state. Script and world adapters use it through their
 		// implementation files; no hook type crosses those public boundaries.
@@ -2273,6 +745,10 @@ namespace engine::render {
 		// @since v0.10
 		void *TextureHandle(const core::Name &name, core::Name owner = {}) const;
 
+		// Whether TextureHandle's RGB is decoded from sRGB during hardware sampling.
+		// Missing textures return false, with the same exact owner lookup as the handle.
+		bool TextureSamplesSRGB(const core::Name &name, core::Name owner = {}) const;
+
 		// Where a texture's current animation cell sits.
 		//
 		// **For an interface painter, which has a name and no table.** The
@@ -2298,6 +774,10 @@ namespace engine::render {
 		// Changes when registered render resources are admitted, replaced or removed.
 		// Scoped to this renderer lifetime; callers also track their world/endpoint identity.
 		uint64_t ResourceRevision() const;
+
+		/// Whether submitted weather evolution still needs a completion poll.
+		/// A zero world selects all worlds owned by this renderer.
+		bool HasPendingWeatherWork(uint64_t world = 0) const;
 
 		// How big a registered texture is, in source pixels.
 		//
@@ -2329,6 +809,20 @@ namespace engine::render {
 		// @return `false` for a name this renderer does not hold.
 		// @since v0.10
 		bool DropTexture(const core::Name &name, core::Name owner = {});
+
+		// Builds an authored `Pass` for drawing over the lit image, reading the
+		// named `images` in binding order; `compute` for SPIR-V of a `Compute`
+		// pass. Same rules for replacing and refusing as `AddShader`.
+		bool AddPassShader(
+			const core::Name &name,
+			std::span<const uint32_t> spirv,
+			core::Name owner = {},
+			std::span<const core::Name> images = {},
+			bool compute = false
+		);
+
+		// Whether a pass of that name is ready.
+		bool HasPassShader(const core::Name &name, core::Name owner = {}) const;
 
 		// Registers a fragment shader under a name a draw instance can select.
 		//
@@ -2366,12 +860,26 @@ namespace engine::render {
 		//         The error is logged with the shader's name.
 		// @since v0.15
 		// Identical owner, name and words reuse the pipeline without a frame wait or invalidation.
-		bool AddShader(const core::Name &name, std::span<const uint32_t> spirv, core::Name owner = {});
+		// @param gbuffer The same surface for the G-buffer pass, or empty.
+		// @param vertex  The surface's `Vertex` hook in each engine vertex stage,
+		//                in `VertexStage` order, or empty for the engine's own.
+		bool AddShader(
+			const core::Name &name,
+			std::span<const uint32_t> spirv,
+			core::Name owner = {},
+			std::span<const uint32_t> gbuffer = {},
+			std::span<const std::vector<uint32_t>> vertex = {}
+		);
 
 		// Reflects and admits a material fragment against the renderer's named
 		// sampler slots, then installs it through the normal replacement path.
-		bool
-		AddMaterialShader(const core::Name &name, std::span<const uint32_t> spirv, core::Name owner = {});
+		bool AddMaterialShader(
+			const core::Name &name,
+			std::span<const uint32_t> spirv,
+			core::Name owner = {},
+			std::span<const uint32_t> gbuffer = {},
+			std::span<const std::vector<uint32_t>> vertex = {}
+		);
 
 		// Forgets a registered shader and frees its pipelines.
 		//
@@ -2391,6 +899,33 @@ namespace engine::render {
 		// @return `true` when a variant exists for it.
 		// @since v0.15
 		bool HasShader(const core::Name &name, core::Name owner = {}) const;
+
+		// Registers a cooked shader asset for render graph nodes.
+		//
+		// A `raster` or `dispatch` node whose `shader` parameter names this
+		// resolves here before the engine's staged modules, so a baked module
+		// published as content can drive a graph pass. Every vertex, fragment
+		// and compute variant is kept by stage; a node takes the variant of the
+		// stage it records. Material shaders stay on `AddShader`, which has a
+		// fixed fragment interface this store does not check.
+		//
+		// Replacing or dropping a name waits for the frame in flight and
+		// releases cached graph pipelines, so the next frame rebuilds them.
+		//
+		// @param name    What a graph node's `shader` parameter names.
+		// @param data    The decoded asset. Copied.
+		// @param failure Why nothing was registered.
+		// @return `false` when no variant has a stage and payload this
+		//         renderer can use.
+		bool AddGraphShader(const core::Name &name, const assets::ShaderData &data, std::string &failure);
+
+		// Forgets a graph shader. Nodes naming it fall back to staged modules.
+		//
+		// @return `false` for a name this renderer does not hold.
+		bool DropGraphShader(const core::Name &name);
+
+		// Whether a graph shader is registered under this name.
+		bool HasGraphShader(const core::Name &name) const;
 
 		// Registers one `LensShader` fragment module. Lens programs have exactly
 		// two sampler slots, HDR scene colour then linear depth, and one pushed
@@ -2412,11 +947,13 @@ namespace engine::render {
 		// Exact accepted device program; zero means no installed lens for this owner.
 		assets::ContentHash LensShaderHash(const core::Name &name, core::Name owner = {}) const;
 
-		// Retain immutable captured lens programs independently of world replica residency.
-		// Zero means empty input or refusal. Matching live name/hash sets share a token.
-		uint64_t RetainPortalLensPrograms(const PortalCaptureLenses &lenses);
-		// Drops one reference to a retained captured lens-program group.
-		void ReleasePortalLensPrograms(uint64_t token);
+		// Keys authored shaders (materials, the post-process grade, lenses) by
+		// each view's world name, and a copied row's by its source world,
+		// instead of by the content owner. For a host that keeps meshes and
+		// imported textures shared but prepares shaders per world, as Studio
+		// does, so a world that names no shader cannot drop another's. The
+		// client's content owner is its world name, so it needs no switch.
+		void SetShaderOwnersFollowWorlds(bool follow);
 
 		// Reconciles one owner's device programs against current accepted modules.
 		// Material and lens demand are separate; a missing grade restores engine tonemap.
@@ -2426,7 +963,8 @@ namespace engine::render {
 			std::span<const core::Name> materials,
 			std::span<const core::Name> lenses,
 			core::Name postProcess,
-			core::Name owner = {}
+			core::Name owner = {},
+			std::span<const core::Name> passes = {}
 		);
 
 		// Selects this shader in place of the engine tonemap for one content owner.
@@ -2496,6 +1034,27 @@ namespace engine::render {
 		//         mid-resize, which is not an error and not a reason to stop
 		//         ticking. Headless always succeeds; it waits for nothing.
 		bool WaitForFrame();
+
+		// `WaitForFrame` without the wait: claims this frame's image only if the
+		// swapchain has one free now. A miss returns `false` straight away, so a
+		// loop can keep simulating and poll again rather than sleep in the
+		// driver. Pair with `SetDecoupledDisplay`.
+		//
+		// @return Whether a frame was claimed. Headless always succeeds.
+		bool PollForFrame();
+
+		// Chooses the present mode for a polled loop: mailbox where the window
+		// supports it, so the display shows only the newest frame and never
+		// blocks a submit, and vertical sync otherwise. Disabling restores
+		// vertical sync; a caller wanting immediate mode calls
+		// `SetVerticalSync(false)` after. Queued like `SetVerticalSync`.
+		//
+		// @return False without a device.
+		bool SetDecoupledDisplay(bool enabled);
+
+		// Whether the requested present mode is mailbox, so a submitted frame
+		// replaces any queued one and presenting never blocks.
+		bool PresentsLatestFrame() const;
 
 		// Reports whether the caller is the thread that owns this renderer.
 		//
@@ -2599,131 +1158,10 @@ namespace engine::render {
 		// that graph yet.
 		void *ResourceTexture(core::Name resource, size_t slot = 0) const;
 
-		// Requests a coarse retained copy of a graph image. The renderer refreshes
-		// it after the graph has produced every stage, so an editor may display it
-		// at a lower rate without the live target changing underneath the panel.
-		// Spectrum reversal changes only this copy and maps each displayed colour
-		// channel from n to 255 - n.
-		//
-		// @param pipeline        The installed graph that owns the image.
-		// @param resource        The graph image to retain.
-		// @param slot            The viewport that produced it.
-		// @param reverseSpectrum Whether to reverse its displayed RGB spectrum.
-		void RefreshResourcePreview(
-			core::Name pipeline, core::Name resource, size_t slot = 0, bool reverseSpectrum = false
-		);
-
 		// The most recently refreshed retained copy, or null before its first frame.
 		void *ResourcePreviewTexture(core::Name pipeline, core::Name resource, size_t slot = 0) const;
 
-		// How wide that copy is against its height.
-		//
-		// **A preview keeps the resource's own shape**, capped at 256 on its
-		// long side, so a full-screen target's preview is as wide as the screen
-		// - and a caller that drew it into a square slot squashed it. The
-		// node-graph canvas is such a caller; `nodegraph::Editor::Aspects` is
-		// what this feeds.
-		//
-		// @param pipeline The installed graph that owns the image.
-		// @param resource The graph image.
-		// @param slot     The viewport that produced it.
-		// @return Width over height, or 0 when there is no such preview.
-		float ResourcePreviewAspect(core::Name pipeline, core::Name resource, size_t slot = 0) const;
-
-		// Keeps a copy of what a scene slot currently holds, under a name.
-		//
-		// **A slot is scratch and this is how a picture outlives it.** There are
-		// a handful of slots and they are drawn into on rotation, so whatever is
-		// in one is gone within a few frames - which is why the studio's mesh
-		// preview could only ever show the row under the cursor. A captured copy
-		// is an ordinary entry in the texture table: `TextureHandle` returns it,
-		// `DropTexture` releases it, and a list can draw a hundred of them.
-		//
-		// **The drawn rectangle, not the allocation.** A target is rounded up to
-		// a block, so the copy is `SceneTextureExtent`'s rectangle and samples
-		// whole - a consumer needs the handle and nothing else, which is the
-		// coupling this exists to end.
-		//
-		// **Costs device memory that nothing reclaims on its own.** Each capture
-		// is four bytes a texel against `TextureTable::MAXIMUM_BYTES`, so a
-		// caller building them per row owes an eviction policy; the studio's
-		// thumbnail cache is one.
-		//
-		// @param slot The slot to copy. Must have been drawn into.
-		// @param name The name to publish the copy under. Replaces one already
-		//             there, releasing it.
-		// @return `false` for a slot never drawn into, an invalid name, or a
-		//         texture table with no room.
-		// @since v0.10
-		bool CaptureSceneTexture(size_t slot, const core::Name &name);
-
-		// Which corner of that slot's texture the world is in.
-		//
-		// **It describes the texture `SceneTexture` returns right now**, which
-		// is the one an interface recording a bind right now will sample - so
-		// the two are read together and stay a matched pair through a resize.
-		// On the frame a target is reallocated the interface binds the outgoing
-		// texture, and this reports the outgoing texture's rectangle with it.
-		//
-		// While a panel is merely being dragged the allocation does not change,
-		// so this trails the rectangle the frame is about to draw by one frame's
-		// worth of drag - under a pixel of scale, against a whole stale frame
-		// stretched to the wrong shape before targets were allocated in blocks.
-		// See `SceneExtent`.
-		//
-		// @param slot Which offscreen target to ask about.
-		// @return The drawn fraction, or the whole texture when that slot has
-		//         never been drawn into.
-		SceneExtent SceneTextureExtent(size_t slot = 0) const;
-
-		// The drawn fraction of `ResourceTexture`, including half-resolution
-		// resources such as ambient occlusion.
-		SceneExtent ResourceTextureExtent(core::Name resource, size_t slot = 0) const;
-
-		// Writes the next offscreen frame's world to a file, once.
-		//
-		// **What makes an editor checkable without a screen.** Driving a window
-		// and photographing a display is a test that depends on nobody else
-		// using the machine and on the compositor cooperating; this reads the
-		// texture the frame was actually drawn into. It costs a fence wait, so
-		// it happens on the frames a caller asks for and no others.
-		//
-		// Only the world, and deliberately: the chrome is drawn onto the window
-		// and the window is the swapchain, which SDL does not promise is
-		// readable. What this answers is "did the scene render", which is the
-		// question a renderer is asked.
-		//
-		// **Which viewport, because a host with two draws them in turn.** The
-		// request is made after one panel's `Render` returns and consumed by the
-		// *next* one, so a caller that asked while panel A was showing got
-		// panel B's picture - and with a scene per panel that is a photograph of
-		// a world nobody named. Naming the slot makes the request wait for that
-		// panel's turn instead of taking whichever came next.
-		//
-		// @param path Where to write a BMP. Empty cancels a pending request.
-		// @param slot Which viewport's scene to photograph, or `ANY_VIEWPORT`
-		//             for whichever draws next - which is the old behaviour and
-		//             is right for a host with one panel.
-		void RequestSceneCapture(std::filesystem::path path, size_t slot = ANY_VIEWPORT);
-
-		// Writes the next complete host overlay to a file, once.
-		//
-		// The swapchain is write-only, so a requested frame records the host
-		// overlay into a readable target and blits that target to the window. The
-		// extra image and blit exist only on a requested frame.
-		//
-		// This is asynchronous with respect to the caller: `Render` consumes the
-		// request and performs the GPU wait needed to write the BMP.
-		//
-		// @param path Where to write a BMP. Empty cancels a pending request.
-		void RequestWindowCapture(std::filesystem::path path);
-
-		// Whether either kind of file capture is waiting for a frame.
-		//
-		// @return `true` until the renderer has completed the requested readback.
-		bool CapturePending() const;
-
-		// Any viewport will do. See `RequestSceneCapture`.
+		// Any viewport will do. See `render::RequestSceneCapture`.
 		//
 		// @since v0.15
 		static constexpr size_t ANY_VIEWPORT = static_cast<size_t>(-1);
@@ -2732,6 +1170,10 @@ namespace engine::render {
 		//
 		// @return The handles, both empty before Initialise.
 		BackendHandles Backend() const;
+		// Supplies fixed world/view ownership; Runtime adds its VM and storage identities.
+		script::ComputeBridgeFactory ComputeForWorld(std::string world, uint32_t view = UINT32_MAX);
+		// Pumps copied compute work even when presentation is skipped or minimized.
+		void PumpCompute();
 
 	  private:
 		bool AdoptResourceImagesInternal(
@@ -2807,10 +1249,14 @@ namespace engine::render {
 		// nameable from `src/nodes/`. Naming it through one class keeps the
 		// definition private to `src/RendererState.hpp` and adds no type a
 		// consumer of this header can do anything with. `src/ViewRecording.hpp`
-		// carries the split's argument; `docs/ARCH_REVIEW.md` C2 is the finding.
+		// carries the split's argument; `docs/retired/ARCH_REVIEW.md` C2 is the finding.
 		friend class ViewRecording;
 		friend class DataFactoryHookBind;
 		friend class FrameBatch;
+		// Every feature's free functions reach `State` through this one class,
+		// so a new feature adds a header beside this one instead of members
+		// here. See `src/RendererAccess.hpp`.
+		friend class RendererAccess;
 
 		// The thread that called `Initialise`, and the only one that may record.
 		//

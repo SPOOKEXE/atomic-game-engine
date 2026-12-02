@@ -12,7 +12,7 @@
 // a game reads `scene::InputState`, which `input::Translator` writes, and that
 // is the half that genuinely belongs to the engine.
 //
-// `docs/ARCH_REVIEW.md` C6 named this, and it was right: an engine module at
+// `docs/retired/ARCH_REVIEW.md` C6 named this, and it was right: an engine module at
 // L12 whose job is input had thirteen members that only a profiler and a HUD
 // could want, and exactly one target in the repository - this one - ever named
 // them.
@@ -77,6 +77,8 @@ namespace client {
 		WriteProfilerSnapshot,
 		// Toggles wireframe rendering.
 		ToggleWireframe,
+		// Toggles the interactive F9 debug panel.
+		ToggleDebugPanel,
 
 		// Counts actions and is not itself an action.
 		Count,
@@ -114,6 +116,17 @@ namespace client {
 		// @client
 		bool HandleEvent(const SDL_Event &event);
 
+		// Records an automation event separately from physical input.
+		//
+		// @param event The synthetic event supplied by the caller-owned pump.
+		// @return True when the action layer consumed the event.
+		// @client
+		bool HandleSyntheticEvent(const SDL_Event &event);
+
+		// Clears synthetic action holds and edges without changing physical input.
+		// @client
+		void CancelSyntheticInput();
+
 		// Starts an input frame by clearing fired edges while preserving held
 		// states. Call once before pumping that frame's events, not after them.
 		//
@@ -138,7 +151,10 @@ namespace client {
 		bool Held(client::Action action) const;
 
 	  private:
-		bool FiredThisFrame[static_cast<size_t>(Action::Count)] = {};
-		bool HeldNow[static_cast<size_t>(Action::Count)] = {};
+		bool HandleEventFrom(const SDL_Event &event, bool synthetic);
+		bool PhysicalFired[static_cast<size_t>(Action::Count)] = {};
+		bool SyntheticFired[static_cast<size_t>(Action::Count)] = {};
+		bool PhysicalHeld[static_cast<size_t>(Action::Count)] = {};
+		bool SyntheticHeld[static_cast<size_t>(Action::Count)] = {};
 	};
 }

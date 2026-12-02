@@ -2,8 +2,11 @@
 
 #include <algorithm>
 #include <initializer_list>
+#include <limits>
 #include <mutex>
+#include <new>
 #include <tuple>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 
@@ -28,7 +31,19 @@ namespace engine::graph {
 			// moves anything. A linear scan would be fine at six kinds and
 			// wrong at sixty.
 			std::unordered_map<uint32_t, size_t> Index;
+			uint64_t Revision = 0;
+			bool RevisionExhausted = false;
+			bool BuiltinsCanonical = false;
 		};
+
+		void Changed(Table &table) {
+			table.BuiltinsCanonical = false;
+			if (table.Revision == std::numeric_limits<uint64_t>::max()) {
+				table.RevisionExhausted = true;
+			} else {
+				++table.Revision;
+			}
+		}
 
 		Table &Kinds() {
 			static Table table;
@@ -36,11 +51,109 @@ namespace engine::graph {
 		}
 
 		void Reindex(Table &table) {
-			table.Index.clear();
 			for (size_t position = 0; position < table.Specs.size(); position++) {
-				table.Index[table.Specs[position].Kind.Id()] = position;
+				table.Index.at(table.Specs[position].Kind.Id()) = position;
 			}
 		}
+
+		bool BuildDeclaration(NodeKindSpec &spec) {
+			if (spec.Inputs.size() > NodeCatalogue::MAXIMUM_SCHEMA_PORTS ||
+				spec.Outputs.size() > NodeCatalogue::MAXIMUM_SCHEMA_PORTS - spec.Inputs.size())
+				return false;
+			size_t identityBytes = 0;
+			const auto countText = [&](std::string_view text) {
+				if (text.size() > NodeCatalogue::MAXIMUM_SCHEMA_IDENTITY_BYTES - identityBytes) return false;
+				identityBytes += text.size();
+				return true;
+			};
+			if (!countText(spec.Kind.Text())) return false;
+			for (const auto *side : {&spec.Inputs, &spec.Outputs})
+				for (const auto &port : *side) {
+					const auto type = ResourcePortType(port.Kind);
+					if (type.empty() || !countText(port.Name.Text()) || !countText(type)) return false;
+				}
+			graphcore::NodeSchema declaration{.Id = std::string(spec.Kind.Text())};
+			declaration.Ports.reserve(spec.Inputs.size() + spec.Outputs.size());
+			for (const auto direction : {PortDirection::Input, PortDirection::Output}) {
+				const auto &side = direction == PortDirection::Input ? spec.Inputs : spec.Outputs;
+				for (const auto &port : side)
+					declaration.Ports.push_back({
+						.Id = std::string(port.Name.Text()),
+						.ValueType = std::string(ResourcePortType(port.Kind)),
+						.Direction = direction == PortDirection::Input ? graphcore::PortDirection::Input
+																	   : graphcore::PortDirection::Output,
+						.MaximumConnections = 1,
+						// Missing render inputs remain authoring warnings, not compilation refusals.
+						.Optional = true,
+					});
+			}
+			const graphcore::Limits limits{
+				.MaximumSchemas = 1,
+				.MaximumPorts = NodeCatalogue::MAXIMUM_SCHEMA_PORTS,
+				.MaximumIdentityBytes = NodeCatalogue::MAXIMUM_SCHEMA_IDENTITY_BYTES,
+			};
+			graphcore::Diagnostic diagnostic;
+			if (graphcore::ValidateSchemas(std::span(&declaration, 1), limits, diagnostic) !=
+				graphcore::CompileStatus::Ok)
+				return false;
+			spec.Declaration = std::move(declaration);
+			return true;
+		}
+	}
+
+	std::string_view ResourcePortType(ResourceKind kind) {
+		switch (kind) {
+		case ResourceKind::Colour:
+			return "render.colour";
+		case ResourceKind::Depth:
+			return "render.depth";
+		case ResourceKind::Texture:
+			return "render.texture";
+		case ResourceKind::Storage:
+			return "render.storage";
+		case ResourceKind::Buffer:
+			return "render.buffer";
+		case ResourceKind::Camera:
+			return "render.camera";
+		case ResourceKind::Entities:
+			return "render.entities";
+		}
+		return {};
+	}
+
+	bool ResourceKindFromPortType(std::string_view type, ResourceKind &out) {
+		for (const auto kind :
+			 {ResourceKind::Colour,
+			  ResourceKind::Depth,
+			  ResourceKind::Texture,
+			  ResourceKind::Storage,
+			  ResourceKind::Buffer,
+			  ResourceKind::Camera,
+			  ResourceKind::Entities})
+			if (type == ResourcePortType(kind)) {
+				out = kind;
+				return true;
+			}
+		return false;
+	}
+
+	const graphcore::PortSchema *NodeKindSpec::DeclaredPort(PortDirection direction, size_t index) const {
+		if (direction != PortDirection::Input && direction != PortDirection::Output) return nullptr;
+		const auto sharedDirection = direction == PortDirection::Input ? graphcore::PortDirection::Input
+																	   : graphcore::PortDirection::Output;
+		for (const auto &port : Declaration.Ports)
+			if (port.Direction == sharedDirection && index-- == 0) return &port;
+		return nullptr;
+	}
+
+	const graphcore::PortSchema *
+	NodeKindSpec::DeclaredPort(PortDirection direction, std::string_view name) const {
+		if (direction != PortDirection::Input && direction != PortDirection::Output) return nullptr;
+		const auto sharedDirection = direction == PortDirection::Input ? graphcore::PortDirection::Input
+																	   : graphcore::PortDirection::Output;
+		for (const auto &port : Declaration.Ports)
+			if (port.Direction == sharedDirection && port.Id == name) return &port;
+		return nullptr;
 	}
 
 	const char *Describe(PortDirection direction) {
@@ -180,16 +293,7 @@ namespace engine::graph {
 		}
 
 		ExecutionQueue QueueFor(const NodeKindSpec &spec) {
-			if (Named(
-					spec.Kind,
-					{"viewer",
-					 "capture",
-					 "shadow-capture",
-					 "mesh-residency",
-					 "delta-upload",
-					 "output-image",
-					 "blit"}
-				)) {
+			if (Named(spec.Kind, {"viewer", "capture", "shadow-capture", "output-image", "blit"})) {
 				return ExecutionQueue::Transfer;
 			}
 			if (Named(
@@ -210,6 +314,11 @@ namespace engine::graph {
 					 "select-lod",
 					 "skybox-compute",
 					 "clouds-compute",
+					 "weather-field",
+					 "weather-summary",
+					 "weather-integrate",
+					 "weather-reconstruct",
+					 "weather-shadow-map",
 					 "tessellate",
 					 "global-illumination",
 					 "raytrace",
@@ -394,6 +503,7 @@ namespace engine::graph {
 
 		void AddExecutionMetadata(NodeKindSpec &spec) {
 			spec.Queue = QueueFor(spec);
+			spec.TransferOnlyFallback = Named(spec.Kind, {"mesh-residency", "delta-upload"});
 			spec.BuiltInBackend = Named(
 				spec.Kind,
 				{"world",
@@ -433,6 +543,13 @@ namespace engine::graph {
 				 "hzb",
 				 "skybox-compute",
 				 "clouds-compute",
+				 "weather-residency",
+				 "weather-field",
+				 "weather-summary",
+				 "weather-integrate",
+				 "weather-history",
+				 "weather-reconstruct",
+				 "weather-shadow-map",
 				 "ssao",
 				 "deferred-lighting",
 				 "sky",
@@ -545,25 +662,40 @@ namespace engine::graph {
 	}
 
 	bool NodeCatalogue::Register(NodeKindSpec spec) {
-		if (!spec.Kind.IsValid()) {
+		if (!spec.Kind.IsValid()) return false;
+		try {
+			if (!BuildDeclaration(spec)) return false;
+			Table &table = Kinds();
+			const std::lock_guard<std::mutex> held(table.Guard);
+			const auto found = table.Index.find(spec.Kind.Id());
+			static_assert(std::is_nothrow_move_assignable_v<NodeKindSpec>);
+			static_assert(std::is_nothrow_move_constructible_v<NodeKindSpec>);
+			if (found != table.Index.end()) {
+				table.Specs[found->second] = std::move(spec);
+				Changed(table);
+				return true;
+			}
+			// Complete every allocating step before publishing the new entry.
+			// Reindex only updates keys already reserved and inserted here.
+			if (table.Specs.size() == table.Specs.capacity()) {
+				const size_t available = table.Specs.max_size() - table.Specs.capacity();
+				if (available == 0) return false;
+				const size_t growth = std::max(size_t{1}, std::min(table.Specs.capacity(), available));
+				table.Specs.reserve(table.Specs.capacity() + growth);
+			}
+			table.Index.emplace(spec.Kind.Id(), 0);
+			table.Specs.push_back(std::move(spec));
+			std::sort(
+				table.Specs.begin(), table.Specs.end(), [](const NodeKindSpec &a, const NodeKindSpec &b) {
+					return a.Kind.Text() < b.Kind.Text();
+				}
+			);
+			Reindex(table);
+			Changed(table);
+			return true;
+		} catch (const std::bad_alloc &) {
 			return false;
 		}
-
-		Table &table = Kinds();
-		const std::lock_guard<std::mutex> held(table.Guard);
-
-		const auto found = table.Index.find(spec.Kind.Id());
-		if (found != table.Index.end()) {
-			table.Specs[found->second] = std::move(spec);
-			return true;
-		}
-
-		table.Specs.push_back(std::move(spec));
-		std::sort(table.Specs.begin(), table.Specs.end(), [](const NodeKindSpec &a, const NodeKindSpec &b) {
-			return a.Kind.Text() < b.Kind.Text();
-		});
-		Reindex(table);
-		return true;
 	}
 
 	const NodeKindSpec *NodeCatalogue::Find(core::Name kind) {
@@ -585,6 +717,7 @@ namespace engine::graph {
 		const std::lock_guard<std::mutex> held(table.Guard);
 		table.Specs.clear();
 		table.Index.clear();
+		Changed(table);
 	}
 
 	bool RegisterNodeKind(NodeKindSpec spec) {
@@ -592,6 +725,14 @@ namespace engine::graph {
 	}
 
 	void RegisterRenderNodeKinds() {
+		Table &registry = Kinds();
+		uint64_t startRevision;
+		{
+			const std::lock_guard<std::mutex> held(registry.Guard);
+			if (registry.BuiltinsCanonical) return;
+			startRevision = registry.Revision;
+		}
+
 		using K = ResourceKind;
 		using F = ResourceFormat;
 		using C = NodeCategory;
@@ -657,7 +798,7 @@ namespace engine::graph {
 			 C::Draw,
 			 // **Per world, and this is the distinction the boolean could not
 			 // make.** Four split-screen views of one world sample one atlas;
-			 // two worlds need two. `RenderGraph::Execute` was already running
+			 // two worlds need two. `ExecuteRenderStage` was already running
 			 // the shared block once per distinct world - the vocabulary is
 			 // only now catching up with it.
 			 S::World,
@@ -841,6 +982,100 @@ namespace engine::graph {
 			 {{"clouds", K::Storage, RGBA16, true, "The completed world environment history."}},
 			 "Composites clouds into the stable world environment image."},
 
+			{"weather-residency",
+			 "Weather residency",
+			 C::Composite,
+			 S::World,
+			 {},
+			 {{"pages", K::Buffer, F::R8, true, "Current resident weather brick page keys."},
+			  {"previous-pages", K::Buffer, F::R8, true, "Previous LOD page keys for temporal transitions."}},
+			 "Uploads the bounded set of resident weather brick keys for this world.",
+			 true},
+
+			{"weather-field",
+			 "Weather field",
+			 C::Composite,
+			 S::World,
+			 {{"pages", K::Buffer, F::R8, true, "Resident weather brick page keys."}},
+			 {{"field", K::Buffer, F::R8, true, "Retained packed canonical weather samples."}},
+			 "Generates world weather at the accepted weather tick; unchanged inputs reuse the field.",
+			 false},
+
+			{"weather-summary",
+			 "Weather summary",
+			 C::Composite,
+			 S::World,
+			 {{"field", K::Buffer, F::R8, true, "Completed packed weather samples."},
+			  {"pages", K::Buffer, F::R8, true, "Resident weather brick page keys."}},
+			 {{"summary", K::Buffer, F::R8, true, "Conservative brick density and occupancy summaries."}},
+			 "Reduces weather cells for bounded volume traversal and lazy maintenance."},
+
+			{"weather-shadow-map",
+			 "Weather shadow map",
+			 C::Composite,
+			 S::World,
+			 {{"field", K::Buffer, F::R8, true, "Completed packed canonical weather samples."},
+			  {"pages", K::Buffer, F::R8, true, "Resident weather brick page keys."}},
+			 {{"shadow", K::Storage, RGBA16, true, "Optical depth in four cloud-height bands."}},
+			 "Builds the world's cloud optical-depth atlas for receiver-height-aware directional "
+			 "transmission."},
+
+			{"weather-history",
+			 "Weather history",
+			 C::Composite,
+			 S::View,
+			 {},
+			 {{"history", K::Texture, RGBA16, true, "Previous per-view cloud radiance and transmittance."},
+			  {"history-depth", K::Texture, RGBA16, true, "Previous per-view cloud depth metadata."}},
+			 "Provides retained per-view weather images from the preceding frame.",
+			 true},
+
+			{"weather-integrate",
+			 "Weather integrate",
+			 C::Composite,
+			 S::View,
+			 {{"colour", K::Texture, RGBA16, true, "Scene colour before participating weather."},
+			  {"depth", K::Texture, D24, true, "Opaque depth clipping the view ray."},
+			  {"field", K::Buffer, F::R8, true, "The world's completed packed weather field."},
+			  {"summary", K::Buffer, F::R8, true, "Conservative brick traversal bounds."},
+			  {"pages", K::Buffer, F::R8, true, "Current resident weather brick page keys."},
+			  {"previous-pages", K::Buffer, F::R8, true, "Previous LOD page keys for temporal transitions."}},
+			 {{"clouds", K::Storage, RGBA16, true, "Half-resolution cloud scattering and transmittance."},
+			  {"cloud-depth", K::Storage, RGBA16, true, "Half-resolution cloud depth metadata."}},
+			 "Integrates world-space volumetric weather at half resolution independently for each view."},
+
+			{"weather-reconstruct",
+			 "Weather reconstruct",
+			 C::Composite,
+			 S::View,
+			 {{"colour", K::Texture, RGBA16, true, "Sky-lit scene colour."},
+			  {"depth", K::Texture, D24, true, "Opaque depth clipping the view ray."},
+			  {"clouds",
+			   K::Texture,
+			   RGBA16,
+			   true,
+			   "Current half-resolution cloud scattering and transmittance."},
+			  {"cloud-depth", K::Texture, RGBA16, true, "Current half-resolution cloud depth metadata."},
+			  {"history",
+			   K::Texture,
+			   RGBA16,
+			   false,
+			   "Previous cloud radiance and transmittance, absent on the first frame."},
+			  {"history-depth",
+			   K::Texture,
+			   RGBA16,
+			   false,
+			   "Previous cloud depth metadata, absent on the first frame."}},
+			 {{"resolved",
+			   K::Storage,
+			   RGBA16,
+			   true,
+			   "Depth-aware half-resolution temporal result consumed by full-resolution reconstruction.",
+			   true},
+			  {"colour", K::Storage, RGBA16, true, "Full-resolution cloud and fog composition."}},
+			 "Reprojects retained cloud history, reconstructs at full resolution, and stores current "
+			 "half-resolution history."},
+
 			{"particles",
 			 "Particles",
 			 C::Draw,
@@ -929,6 +1164,11 @@ namespace engine::graph {
 			  {"occlusion", K::Texture, F::R8, false, "Ambient visibility, one when open."},
 			  {"lights", K::Buffer, RGBA8, false, "The tile lists."},
 			  {"shadow", K::Texture, D32, false, "The shadow atlas."},
+			  {"weather-shadow",
+			   K::Texture,
+			   RGBA16,
+			   false,
+			   "Cloud optical depth by height band for directional transmission."},
 			  {"portal-light",
 			   K::Texture,
 			   LDR,
@@ -944,8 +1184,11 @@ namespace engine::graph {
 			   K::Colour,
 			   F::RGBA32F,
 			   false,
-			   "Directional radiance per visibility and original visibility. Requires lighting-baseline."}},
-			 "Shades the G-buffer. One pass over the screen, however much geometry "
+			   "Directional radiance after fog/cloud transmission and before solid/portal visibility. "
+			   "Requires lighting-baseline."}},
+			 "Shades the G-buffer. Cloud transmission attenuates directional radiance before solid/portal "
+			 "visibility. "
+			 "One pass over the screen, however much geometry "
 			 "went into it.",
 			 false,
 			 "deferred-lighting.frag"},
@@ -1167,7 +1410,7 @@ namespace engine::graph {
 			 {{"colour", K::Texture, RGBA16, true, "The frame."},
 			  {"depth", K::Texture, R32, true, "To decide the circle of confusion."}},
 			 {{"colour", K::Colour, RGBA16, true, "Near and far blurred, composited."}},
-			 "Near and far fields at half resolution, composited back.",
+			 "A depth-aware disc gather over each blurred pixel; focused pixels pass through.",
 			 false,
 			 "dof.frag"},
 
@@ -1811,6 +2054,7 @@ namespace engine::graph {
 			 "Writes a frame to a file. What --capture does today, as a node."},
 		};
 
+		uint64_t installed = 0;
 		for (const Kind &row : table) {
 			NodeKindSpec spec;
 			spec.Kind = core::Name(row.Name);
@@ -1841,7 +2085,16 @@ namespace engine::graph {
 			fill(row.Outputs, spec.Outputs);
 			AddExecutionMetadata(spec);
 
-			NodeCatalogue::Register(std::move(spec));
+			if (NodeCatalogue::Register(std::move(spec))) ++installed;
+		}
+		{
+			const std::lock_guard<std::mutex> held(registry.Guard);
+			// Only this invocation may have changed the registry during the
+			// rebuild, or a concurrent replacement could have won after its row.
+			if (!registry.RevisionExhausted && installed == table.size() &&
+				registry.Revision - startRevision == installed) {
+				registry.BuiltinsCanonical = true;
+			}
 		}
 	}
 }

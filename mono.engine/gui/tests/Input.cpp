@@ -1,11 +1,16 @@
+#include "Modal.hpp"
+#include "PointerFrameFacts.hpp"
+#include "PointerSelectors.hpp"
+
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Input.hpp>
-#include <engine/gui/Modal.hpp>
+#include <engine/gui/InputContinuity.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
+#include <engine/gui/Typing.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -15,6 +20,7 @@
 #include <limits>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.gui.input")
@@ -230,6 +236,46 @@ TEST_CASE("a cancelled touch ends capture without activating its button", "[gui]
 	CHECK(world.Has(events, EventKind::InputEnded, button));
 	CHECK_FALSE(world.Has(events, EventKind::Activated, button));
 	CHECK(world.Route.Pressed() == NULL_ENTITY);
+}
+
+TEST_CASE("cancellation while held cannot create a new press before release", "[gui][input]") {
+	World world("gui_input.held_cancel");
+	const Entity screen = world.Make("ScreenGui");
+	const Entity first = world.Make("TextButton", screen);
+	const Entity second = world.Make("TextButton", screen);
+	world.Box(first, 0.0f, 0.0f, 80.0f, 40.0f);
+	world.Box(second, 100.0f, 0.0f, 80.0f, 40.0f);
+	world.Compile();
+	Pointer pointer;
+	pointer.Position = Vector2{20.0f, 20.0f};
+	pointer.Down = true;
+	world.Route.Update(world.Data, world.List.Commands(), pointer);
+	REQUIRE(world.Route.Pressed() == first);
+
+	pointer.Cancelled = true;
+	pointer.Inside = false;
+	const auto cancelled = world.Route.Update(world.Data, world.List.Commands(), pointer);
+	CHECK(world.Has(std::vector<GuiEvent>(cancelled.begin(), cancelled.end()), EventKind::MouseLeave, first));
+	CHECK(world.Route.Hovered() == NULL_ENTITY);
+	CHECK(world.Route.Pressed() == NULL_ENTITY);
+	pointer.Cancelled = false;
+	pointer.Inside = true;
+	pointer.Position = Vector2{120.0f, 20.0f};
+	const auto held = world.Route.Update(world.Data, world.List.Commands(), pointer);
+	CHECK_FALSE(world.Has(std::vector<GuiEvent>(held.begin(), held.end()), EventKind::InputBegan, second));
+	CHECK(world.Route.Pressed() == NULL_ENTITY);
+	pointer.Down = false;
+	const auto released = world.Route.Update(world.Data, world.List.Commands(), pointer);
+	CHECK_FALSE(
+		world.Has(std::vector<GuiEvent>(released.begin(), released.end()), EventKind::Activated, second)
+	);
+
+	pointer.Down = true;
+	world.Route.Update(world.Data, world.List.Commands(), pointer);
+	CHECK(world.Route.Pressed() == second);
+	pointer.Down = false;
+	const auto clicked = world.Route.Update(world.Data, world.List.Commands(), pointer);
+	CHECK(world.Has(std::vector<GuiEvent>(clicked.begin(), clicked.end()), EventKind::Activated, second));
 }
 
 TEST_CASE("a modal scope blocks outside pointer and semantic targets", "[gui][input][modal]") {
@@ -1109,6 +1155,8 @@ TEST_CASE("a drawn node link takes pointer input along its rotated wire", "[gui]
 	CHECK(Pick(world.Data, list, Vector2{100.0f, 100.0f}) == link);
 	CHECK(Pick(world.Data, list, Vector2{110.0f, 110.0f}) == link);
 	CHECK(Pick(world.Data, list, Vector2{110.0f, 120.0f}) == NULL_ENTITY);
+	CHECK(ContainsDrawCommand(world.Data, list, segment, Vector2{110.0f, 110.0f}));
+	CHECK_FALSE(ContainsDrawCommand(world.Data, list, segment, Vector2{110.0f, 120.0f}));
 
 	Pointer pointer;
 	pointer.Position = Vector2{110.0f, 110.0f};
@@ -1120,6 +1168,24 @@ TEST_CASE("a drawn node link takes pointer input along its rotated wire", "[gui]
 	pointer.Down = false;
 	const auto released = world.Route.Update(world.Data, list, pointer);
 	CHECK(world.Has(std::vector<GuiEvent>(released.begin(), released.end()), EventKind::Activated, link));
+}
+
+TEST_CASE("draw command containment uses collector transform, rotation and clip", "[gui][input]") {
+	World world("gui_input.command_containment");
+	const Entity screen = world.Make("ScreenGui");
+	const Entity frame = world.Make("Frame", screen);
+	DrawList list;
+	list.Transforms.push_back({screen, Vector2{100.0f, 100.0f}, Vector2{2.0f, 2.0f}});
+	DrawCommand command;
+	command.Source = frame;
+	command.Collector = screen;
+	command.Bounds = engine::core::Rect{0.0f, 0.0f, 100.0f, 20.0f};
+	command.Clip = engine::core::Rect{0.0f, 0.0f, 100.0f, 100.0f};
+	command.Rotation = 90.0f;
+	CHECK(ContainsDrawCommand(world.Data, list, command, Vector2{200.0f, 120.0f}));
+	CHECK_FALSE(ContainsDrawCommand(world.Data, list, command, Vector2{110.0f, 110.0f}));
+	command.Clip = engine::core::Rect{40.0f, 0.0f, 60.0f, 20.0f};
+	CHECK_FALSE(ContainsDrawCommand(world.Data, list, command, Vector2{200.0f, 160.0f}));
 }
 
 TEST_CASE("dragging a scroll bar moves the canvas and presses nothing", "[gui][input]") {
@@ -1308,6 +1374,649 @@ TEST_CASE("a drag on a scrolling frame's background moves its canvas", "[gui][in
 	CHECK(world.Data.Get<Scrolling>(frame)->CanvasPosition.Y == Approx(50.0f));
 }
 
+TEST_CASE("a press outside a scrolling frame cannot start its canvas drag", "[gui][input]") {
+	World world("gui_input.canvasdrag_outside");
+	const Entity screen = world.Make("ScreenGui");
+	const Entity frame = world.Make("ScrollingFrame", screen);
+	world.Box(frame, 0.0f, 0.0f, 100.0f, 100.0f);
+	Scrolling scrolling;
+	scrolling.CanvasSize = UDim2{0.0f, 100.0f, 0.0f, 400.0f};
+	world.Data.Set(frame, scrolling);
+
+	world.Move(400.0f, 400.0f, true);
+	CHECK(world.Route.CanvasHeld() == NULL_ENTITY);
+}
+
+TEST_CASE("canvas dragging stays within the pointer collector", "[gui][input]") {
+	World world("gui_input.canvasdrag_collector");
+	const Entity screen = world.Make("ScreenGui");
+	const Entity surface = world.Make("ScreenGui");
+	world.Data.Set(surface, SpatialCanvas{});
+	const Entity screenFrame = world.Make("ScrollingFrame", screen);
+	const Entity surfaceFrame = world.Make("ScrollingFrame", surface);
+	Scrolling scrolling;
+	ScrollState state;
+	state.WindowSize = Vector2{100.0f, 100.0f};
+	state.CanvasSize = Vector2{100.0f, 400.0f};
+	world.Data.Set(screenFrame, scrolling);
+	world.Data.Set(surfaceFrame, scrolling);
+	world.Data.Set(screenFrame, state);
+	world.Data.Set(surfaceFrame, state);
+
+	DrawList list;
+	for (const auto &[frame, collector] :
+		 {std::pair{screenFrame, screen}, std::pair{surfaceFrame, surface}}) {
+		DrawCommand command;
+		command.Source = frame;
+		command.Collector = collector;
+		command.Bounds = engine::core::Rect{0.0f, 0.0f, 100.0f, 100.0f};
+		command.Clip = command.Bounds;
+		list.Commands.push_back(command);
+	}
+	Pointer pointer;
+	pointer.Position = Vector2{50.0f, 50.0f};
+	pointer.Down = true;
+	Entity expected = screenFrame;
+	SECTION("explicit collector") {
+		pointer.Collector = screen;
+	}
+	SECTION("screen pointer") {
+		pointer.ScreenOnly = true;
+	}
+	SECTION("transformed collector") {
+		list.Transforms.push_back({screen, Vector2{100.0f, 100.0f}, Vector2{2.0f, 2.0f}});
+		pointer.Position = Vector2{150.0f, 150.0f};
+		pointer.Collector = screen;
+	}
+	SECTION("outside the canvas") {
+		pointer.Inside = false;
+		expected = NULL_ENTITY;
+	}
+	world.Route.Update(world.Data, list, pointer);
+	CHECK(world.Route.CanvasHeld() == expected);
+	if (!list.Transforms.empty()) {
+		pointer.Position.Y -= 20.0f;
+		world.Route.Update(world.Data, list, pointer);
+		CHECK(world.Data.Get<Scrolling>(screenFrame)->CanvasPosition.Y == Approx(10.0f));
+	}
+}
+
+TEST_CASE("virtual input events retain the picked item identity", "[gui][input]") {
+	World world("gui_input.virtual_identity");
+	const Entity screen = world.Make("ScreenGui");
+	const Entity other = world.Make("ScreenGui");
+	world.Data.Set(other, SpatialCanvas{});
+	const Entity button = world.Make("TextButton", screen);
+	const Entity collection = world.Make("Frame", screen);
+	const Entity otherCollection = world.Make("Frame", screen);
+
+	DrawList list;
+	DrawCommand chosen;
+	chosen.Source = button;
+	chosen.Collector = screen;
+	chosen.Bounds = engine::core::Rect{0.0f, 0.0f, 100.0f, 100.0f};
+	chosen.Clip = chosen.Bounds;
+	chosen.Collection = collection;
+	chosen.Key = "chosen";
+	chosen.Index = 7;
+	list.Commands.push_back(chosen);
+
+	Pointer pointer;
+	pointer.Position = Vector2{5.0f, 5.0f};
+	pointer.Down = true;
+	pointer.Collector = screen;
+	SECTION("scaled collector") {
+		list.Transforms.push_back({screen, Vector2{100.0f, 100.0f}, Vector2{2.0f, 2.0f}});
+		pointer.Position = Vector2{150.0f, 150.0f};
+	}
+	SECTION("clipped command") {
+		DrawCommand hidden = chosen;
+		hidden.Collection = otherCollection;
+		hidden.Key = "hidden";
+		hidden.Clip = engine::core::Rect{75.0f, 75.0f, 100.0f, 100.0f};
+		list.Commands.push_back(hidden);
+	}
+	SECTION("rotated command") {
+		DrawCommand rotated = chosen;
+		rotated.Collection = otherCollection;
+		rotated.Key = "rotated";
+		rotated.Bounds = engine::core::Rect{0.0f, 0.0f, 100.0f, 20.0f};
+		rotated.Rotation = 90.0f;
+		list.Commands.push_back(rotated);
+	}
+	SECTION("different collector") {
+		DrawCommand spatial = chosen;
+		spatial.Collector = other;
+		spatial.Collection = otherCollection;
+		spatial.Key = "spatial";
+		list.Commands.push_back(spatial);
+	}
+	const auto pressed = world.Route.Update(world.Data, list, pointer);
+	size_t checked = 0;
+	for (const GuiEvent &event : pressed) {
+		if (event.Kind != EventKind::MouseEnter && event.Kind != EventKind::InputBegan) continue;
+		CHECK(event.Instance == button);
+		CHECK(event.Collection == collection);
+		CHECK(event.Key == "chosen");
+		CHECK(event.Index == 7);
+		++checked;
+	}
+	CHECK(checked == 2);
+	pointer.Down = false;
+	const auto released = world.Route.Update(world.Data, list, pointer);
+	checked = 0;
+	for (const GuiEvent &event : released) {
+		if (event.Kind != EventKind::InputEnded && event.Kind != EventKind::Activated) continue;
+		CHECK(event.Collection == collection);
+		CHECK(event.Key == "chosen");
+		CHECK(event.Index == 7);
+		++checked;
+	}
+	CHECK(checked == 2);
+}
+
+TEST_CASE("a screen-only pointer rejects an explicitly named spatial collector", "[gui][input]") {
+	World world("gui_input.screen_only_spatial");
+	const Entity surface = world.Make("ScreenGui");
+	world.Data.Set(surface, SpatialCanvas{});
+	const Entity button = world.Make("TextButton", surface);
+	DrawCommand command;
+	command.Source = button;
+	command.Collector = surface;
+	command.Bounds = engine::core::Rect{0.0f, 0.0f, 100.0f, 100.0f};
+	command.Clip = command.Bounds;
+	DrawList list;
+	list.Commands.push_back(command);
+	Pointer pointer;
+	pointer.Position = Vector2{50.0f, 50.0f};
+	pointer.Down = true;
+	pointer.Collector = surface;
+	pointer.ScreenOnly = true;
+	const auto events = world.Route.Update(world.Data, list, pointer);
+	CHECK(events.empty());
+	CHECK(world.Route.Pressed() == NULL_ENTITY);
+}
+
+namespace {
+	struct ScopedPointerWorld {
+		World Scene{"gui_input.scoped_pointer"};
+		Entity Screen = Scene.Make("ScreenGui");
+		Entity Surface = Scene.Make("ScreenGui");
+		DrawList List;
+
+		ScopedPointerWorld() {
+			Scene.Data.Set(Surface, SpatialCanvas{});
+		}
+
+		Entity Add(std::string_view name, Entity collector, int32_t order) {
+			const Entity entity = Scene.Make(name, collector);
+			Scene.Box(entity, 0.0f, 0.0f, 100.0f, 100.0f);
+			Resolved resolved;
+			resolved.AbsoluteSize = Vector2{100.0f, 100.0f};
+			resolved.Clip = engine::core::Rect{0.0f, 0.0f, 100.0f, 100.0f};
+			resolved.Order = order;
+			resolved.Rendered = true;
+			Scene.Data.Set(entity, resolved);
+
+			DrawCommand command;
+			command.Source = entity;
+			command.Collector = collector;
+			command.Bounds = resolved.Clip;
+			command.Clip = resolved.Clip;
+			List.Commands.push_back(command);
+			return entity;
+		}
+
+		void Scrollable(Entity entity, bool thumb) {
+			Scrolling scrolling;
+			ScrollState state;
+			state.WindowSize = Vector2{100.0f, 100.0f};
+			state.CanvasSize = Vector2{100.0f, 200.0f};
+			if (thumb) state.VerticalThumb = engine::core::Rect{90.0f, 0.0f, 100.0f, 50.0f};
+			Scene.Data.Set(entity, scrolling);
+			Scene.Data.Set(entity, state);
+		}
+	};
+}
+
+TEST_CASE("pointer eligibility is side effect free and operation aware", "[gui][input]") {
+	ScopedPointerWorld fixture;
+	const Entity frame = fixture.Add("ScrollingFrame", fixture.Screen, 1);
+	fixture.Scrollable(frame, false);
+	Pointer pointer;
+	pointer.Position = Vector2{50.0f, 50.0f};
+	pointer.ScreenOnly = true;
+	CHECK_FALSE(fixture.Scene.Route.WantsPointer(fixture.Scene.Data, fixture.List, pointer));
+
+	pointer.Wheel = -1.0f;
+	CHECK(fixture.Scene.Route.WantsPointer(fixture.Scene.Data, fixture.List, pointer));
+	CHECK(fixture.Scene.Data.Get<Scrolling>(frame)->CanvasPosition.Y == Approx(0.0f));
+	CHECK(fixture.Scene.Route.CanvasHeld() == NULL_ENTITY);
+	CHECK(fixture.Scene.Route.CapturedCollector(fixture.Scene.Data) == NULL_ENTITY);
+
+	pointer.Wheel = 0.0f;
+	pointer.Down = true;
+	CHECK(fixture.Scene.Route.WantsPointer(fixture.Scene.Data, fixture.List, pointer));
+	CHECK(fixture.Scene.Data.Get<ScrollMotion>(frame) == nullptr);
+	fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	REQUIRE(fixture.Scene.Route.CanvasHeld() == frame);
+	CHECK(fixture.Scene.Route.CapturedCollector(fixture.Scene.Data) == fixture.Screen);
+	pointer.Inside = false;
+	CHECK(fixture.Scene.Route.WantsPointer(fixture.Scene.Data, fixture.List, pointer));
+	pointer.Collector = fixture.Surface;
+	pointer.ScreenOnly = false;
+	CHECK_FALSE(fixture.Scene.Route.WantsPointer(fixture.Scene.Data, fixture.List, pointer));
+}
+
+TEST_CASE("spatial capture excludes a screen eligibility query", "[gui][input]") {
+	ScopedPointerWorld fixture;
+	const Entity screen = fixture.Add("TextButton", fixture.Screen, 1);
+	const Entity surface = fixture.Add("ScrollingFrame", fixture.Surface, 2);
+	fixture.Scrollable(surface, false);
+	Pointer pointer;
+	pointer.Position = Vector2{50.0f, 50.0f};
+	pointer.Down = true;
+	pointer.Collector = fixture.Surface;
+	fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	REQUIRE(fixture.Scene.Route.CanvasHeld() == surface);
+	CHECK(fixture.Scene.Route.CapturedCollector(fixture.Scene.Data) == fixture.Surface);
+	CHECK(fixture.Scene.Route.WantsPointer(fixture.Scene.Data, fixture.List, pointer));
+	pointer.Collector = NULL_ENTITY;
+	pointer.ScreenOnly = true;
+	CHECK_FALSE(fixture.Scene.Route.WantsPointer(fixture.Scene.Data, fixture.List, pointer));
+	CHECK(fixture.Scene.Data.Alive(screen));
+}
+
+TEST_CASE("lost canvas capture cannot create a new press before release", "[gui][input]") {
+	ScopedPointerWorld fixture;
+	const Entity screen = fixture.Add("TextButton", fixture.Screen, 1);
+	const Entity frame = fixture.Add("ScrollingFrame", fixture.Surface, 2);
+	fixture.Scrollable(frame, false);
+	Pointer pointer;
+	pointer.Position = Vector2{50.0f, 50.0f};
+	pointer.Down = true;
+	pointer.Collector = fixture.Surface;
+	fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	REQUIRE(fixture.Scene.Route.CanvasHeld() == frame);
+	SECTION("destroyed frame") {
+		fixture.Scene.Data.Destroy(frame);
+	}
+	SECTION("detached frame") {
+		REQUIRE(fixture.Scene.Data.SetParent(frame, NULL_ENTITY));
+	}
+	fixture.List.Commands.pop_back();
+	pointer.Collector = NULL_ENTITY;
+	pointer.ScreenOnly = true;
+	const auto held = fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	CHECK(fixture.Scene.Route.CanvasHeld() == NULL_ENTITY);
+	CHECK_FALSE(
+		fixture.Scene.Has(std::vector<GuiEvent>(held.begin(), held.end()), EventKind::InputBegan, screen)
+	);
+	pointer.Down = false;
+	const auto released = fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	CHECK_FALSE(fixture.Scene.Has(
+		std::vector<GuiEvent>(released.begin(), released.end()), EventKind::Activated, screen
+	));
+	pointer.Down = true;
+	fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	CHECK(fixture.Scene.Route.Pressed() == screen);
+	pointer.Down = false;
+	const auto clicked = fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	CHECK(
+		fixture.Scene.Has(std::vector<GuiEvent>(clicked.begin(), clicked.end()), EventKind::Activated, screen)
+	);
+}
+
+TEST_CASE("lost drag detector capture ends without an invalid event", "[gui][input]") {
+	ScopedPointerWorld fixture;
+	const Entity screen = fixture.Add("TextButton", fixture.Screen, 1);
+	const Entity frame = fixture.Add("Frame", fixture.Surface, 2);
+	const Entity detector = fixture.Scene.Make("UIDragDetector", frame);
+	fixture.Scene.Data.Set(detector, DragDetector{});
+	Pointer pointer;
+	pointer.Position = Vector2{50.0f, 50.0f};
+	pointer.Down = true;
+	pointer.Collector = fixture.Surface;
+	fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	REQUIRE(fixture.Scene.Route.DragHeld() == detector);
+	SECTION("destroyed frame") {
+		fixture.Scene.Data.Destroy(frame);
+	}
+	SECTION("detached frame") {
+		REQUIRE(fixture.Scene.Data.SetParent(frame, NULL_ENTITY));
+	}
+	SECTION("destroyed detector") {
+		fixture.Scene.Data.Destroy(detector);
+	}
+	fixture.List.Commands.pop_back();
+	pointer.Collector = NULL_ENTITY;
+	pointer.ScreenOnly = true;
+	const auto held = fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	CHECK(fixture.Scene.Route.DragHeld() == NULL_ENTITY);
+	for (const GuiEvent &event : held) {
+		CHECK(event.Instance != NULL_ENTITY);
+		CHECK(event.Kind != EventKind::DragContinue);
+		CHECK(event.Kind != EventKind::InputBegan);
+	}
+	pointer.Down = false;
+	const auto released = fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	CHECK_FALSE(fixture.Scene.Has(
+		std::vector<GuiEvent>(released.begin(), released.end()), EventKind::Activated, screen
+	));
+	pointer.Down = true;
+	fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	CHECK(fixture.Scene.Route.Pressed() == screen);
+}
+
+TEST_CASE("lost scrollbar capture ends while the button remains held", "[gui][input]") {
+	ScopedPointerWorld fixture;
+	const Entity screen = fixture.Add("TextButton", fixture.Screen, 1);
+	const Entity frame = fixture.Add("ScrollingFrame", fixture.Surface, 2);
+	fixture.Scrollable(frame, true);
+	Pointer pointer;
+	pointer.Position = Vector2{95.0f, 10.0f};
+	pointer.Down = true;
+	pointer.Collector = fixture.Surface;
+	fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	REQUIRE(fixture.Scene.Route.ScrollBarHeld() == frame);
+	SECTION("destroyed frame") {
+		fixture.Scene.Data.Destroy(frame);
+	}
+	SECTION("detached frame") {
+		REQUIRE(fixture.Scene.Data.SetParent(frame, NULL_ENTITY));
+	}
+	fixture.List.Commands.pop_back();
+	pointer.Collector = NULL_ENTITY;
+	pointer.ScreenOnly = true;
+	const auto held = fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	CHECK(fixture.Scene.Route.ScrollBarHeld() == NULL_ENTITY);
+	CHECK_FALSE(
+		fixture.Scene.Has(std::vector<GuiEvent>(held.begin(), held.end()), EventKind::InputBegan, screen)
+	);
+	pointer.Down = false;
+	const auto released = fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	CHECK_FALSE(fixture.Scene.Has(
+		std::vector<GuiEvent>(released.begin(), released.end()), EventKind::Activated, screen
+	));
+}
+
+TEST_CASE("destroying a pressed control does not dispatch to a dead instance", "[gui][input]") {
+	ScopedPointerWorld fixture;
+	const Entity screen = fixture.Add("TextButton", fixture.Screen, 1);
+	const Entity surface = fixture.Add("TextButton", fixture.Surface, 2);
+	Pointer pointer;
+	pointer.Position = Vector2{50.0f, 50.0f};
+	pointer.Down = true;
+	pointer.Collector = fixture.Surface;
+	fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	REQUIRE(fixture.Scene.Route.Pressed() == surface);
+	fixture.Scene.Data.Destroy(surface);
+	fixture.List.Commands.pop_back();
+	pointer.Collector = NULL_ENTITY;
+	pointer.ScreenOnly = true;
+	const auto held = fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	CHECK(fixture.Scene.Route.Pressed() == NULL_ENTITY);
+	for (const GuiEvent &event : held) {
+		CHECK(event.Instance != surface);
+		CHECK(event.Kind != EventKind::InputBegan);
+	}
+	pointer.Down = false;
+	const auto released = fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	for (const GuiEvent &event : released)
+		CHECK(event.Instance != surface);
+	CHECK_FALSE(fixture.Scene.Has(
+		std::vector<GuiEvent>(released.begin(), released.end()), EventKind::Activated, screen
+	));
+}
+
+TEST_CASE("pointer eligibility observes current modal scope without mutation", "[gui][input][modal]") {
+	ScopedPointerWorld fixture;
+	const Entity background = fixture.Add("ScrollingFrame", fixture.Screen, 1);
+	fixture.Scrollable(background, false);
+	const Entity modal = fixture.Add("Frame", fixture.Screen, 2);
+	const Entity scope = fixture.Scene.Make("UIModalScope", modal);
+	fixture.Scene.Data.Set(scope, ModalScope{});
+	Pointer pointer;
+	pointer.Position = Vector2{50.0f, 50.0f};
+	pointer.Down = true;
+	pointer.ScreenOnly = true;
+	CHECK_FALSE(fixture.Scene.Route.WantsPointer(fixture.Scene.Data, fixture.List, pointer));
+	CHECK(fixture.Scene.Route.CanvasHeld() == NULL_ENTITY);
+	CHECK(fixture.Scene.Data.Get<ScrollMotion>(background) == nullptr);
+}
+
+TEST_CASE("modal routing follows scope changes with many siblings", "[gui][input][modal]") {
+	ScopedPointerWorld fixture;
+	const Entity background = fixture.Add("TextButton", fixture.Screen, 1);
+	const Entity dialog = fixture.Scene.Make("Frame", fixture.Screen);
+	const Entity scope = fixture.Scene.Make("UIModalScope", dialog);
+	fixture.Scene.Data.Set(scope, ModalScope{.Enabled = false});
+	for (int index = 0; index < 300; ++index) {
+		const Entity decoration = fixture.Add("Frame", fixture.Screen, index + 2);
+		fixture.Scene.Data.SetParent(decoration, dialog);
+		fixture.List.Commands.back().Bounds = engine::core::Rect{200.0f, 200.0f, 300.0f, 300.0f};
+		fixture.List.Commands.back().Clip = fixture.List.Commands.back().Bounds;
+	}
+	Pointer pointer;
+	pointer.Position = Vector2{50.0f, 50.0f};
+	pointer.ScreenOnly = true;
+	pointer.Down = true;
+	CHECK(fixture.Scene.Route.WantsPointer(fixture.Scene.Data, fixture.List, pointer));
+	fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	CHECK(fixture.Scene.Route.Pressed() == background);
+	pointer.Down = false;
+	fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+
+	fixture.Scene.Data.GetMutable<ModalScope>(scope)->Enabled = true;
+	pointer.Down = true;
+	CHECK_FALSE(fixture.Scene.Route.WantsPointer(fixture.Scene.Data, fixture.List, pointer));
+	fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	CHECK(fixture.Scene.Route.Pressed() == NULL_ENTITY);
+	pointer.Down = false;
+	fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+
+	fixture.Scene.Data.GetMutable<ModalScope>(scope)->Enabled = false;
+	pointer.Down = true;
+	CHECK(fixture.Scene.Route.WantsPointer(fixture.Scene.Data, fixture.List, pointer));
+	fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	CHECK(fixture.Scene.Route.Pressed() == background);
+}
+
+TEST_CASE("modal routing preserves its ancestor search limit", "[gui][input][modal]") {
+	for (const int depth : {255, 256, 257}) {
+		INFO("modal depth: " << depth);
+		ScopedPointerWorld fixture;
+		const Entity background = fixture.Add("TextButton", fixture.Screen, 1);
+		const Entity dialog = fixture.Scene.Make("Frame", fixture.Screen);
+		const Entity scope = fixture.Scene.Make("UIModalScope", dialog);
+		fixture.Scene.Data.Set(scope, ModalScope{});
+		Entity current = dialog;
+		Entity sharedAncestor;
+		for (int index = 1; index < depth; ++index) {
+			current = fixture.Scene.Make("Frame", current);
+			if (index == 1) sharedAncestor = current;
+		}
+		DrawCommand deep = fixture.List.Commands.front();
+		deep.Source = current;
+		deep.Bounds = engine::core::Rect{200.0f, 200.0f, 300.0f, 300.0f};
+		deep.Clip = deep.Bounds;
+		fixture.List.Commands.push_back(deep);
+		// A second collector makes its modal lookup cache the common ancestor
+		// before the deeper command is visited in the same routing pass.
+		DrawCommand shallow = deep;
+		shallow.Source = sharedAncestor;
+		shallow.Collector = fixture.Surface;
+		fixture.List.Commands.push_back(shallow);
+
+		Pointer pointer;
+		pointer.Position = Vector2{50.0f, 50.0f};
+		pointer.ScreenOnly = true;
+		pointer.Down = true;
+		CHECK(fixture.Scene.Route.WantsPointer(fixture.Scene.Data, fixture.List, pointer) == (depth > 256));
+		fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+		CHECK(fixture.Scene.Route.Pressed() == (depth > 256 ? background : NULL_ENTITY));
+	}
+}
+
+TEST_CASE("pointer eligibility previews modal capture cancellation", "[gui][input][modal]") {
+	ScopedPointerWorld fixture;
+	const Entity background = fixture.Add("ScrollingFrame", fixture.Screen, 1);
+	fixture.Scrollable(background, false);
+	Pointer pointer;
+	pointer.Position = Vector2{50.0f, 50.0f};
+	pointer.Down = true;
+	pointer.ScreenOnly = true;
+	fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	REQUIRE(fixture.Scene.Route.CanvasHeld() == background);
+	const Entity modal = fixture.Add("Frame", fixture.Screen, 2);
+	const Entity scope = fixture.Scene.Make("UIModalScope", modal);
+	fixture.Scene.Data.Set(scope, ModalScope{});
+	pointer.Inside = false;
+	CHECK_FALSE(fixture.Scene.Route.WantsPointer(fixture.Scene.Data, fixture.List, pointer));
+	CHECK(fixture.Scene.Route.CanvasHeld() == background);
+	fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	CHECK(fixture.Scene.Route.CanvasHeld() == NULL_ENTITY);
+}
+
+TEST_CASE("pointer eligibility recognizes transformed drag detectors", "[gui][input]") {
+	ScopedPointerWorld fixture;
+	const Entity frame = fixture.Add("Frame", fixture.Screen, 1);
+	const Entity detector = fixture.Scene.Make("UIDragDetector", frame);
+	fixture.Scene.Data.Set(detector, DragDetector{});
+	fixture.List.Transforms.push_back({fixture.Screen, Vector2{100.0f, 100.0f}, Vector2{2.0f, 2.0f}});
+	Pointer pointer;
+	pointer.Position = Vector2{150.0f, 150.0f};
+	pointer.Down = true;
+	pointer.ScreenOnly = true;
+	CHECK(fixture.Scene.Route.WantsPointer(fixture.Scene.Data, fixture.List, pointer));
+	CHECK(fixture.Scene.Route.DragHeld() == NULL_ENTITY);
+	fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	CHECK(fixture.Scene.Route.DragHeld() == detector);
+}
+
+TEST_CASE("scrollbar capture respects pointer collector and presentation scale", "[gui][input]") {
+	ScopedPointerWorld fixture;
+	const Entity screen = fixture.Add("ScrollingFrame", fixture.Screen, 1);
+	const Entity surface = fixture.Add("ScrollingFrame", fixture.Surface, 2);
+	fixture.Scrollable(screen, true);
+	fixture.Scrollable(surface, true);
+
+	Pointer pointer;
+	pointer.Down = true;
+	pointer.Position = Vector2{95.0f, 10.0f};
+	Entity expected = screen;
+	SECTION("screen pointer") {
+		pointer.ScreenOnly = true;
+	}
+	SECTION("explicit collector") {
+		pointer.Collector = fixture.Screen;
+	}
+	SECTION("outside canvas") {
+		pointer.Inside = false;
+		expected = NULL_ENTITY;
+	}
+	SECTION("scaled collector") {
+		fixture.List.Transforms.push_back({fixture.Screen, Vector2{100.0f, 100.0f}, Vector2{2.0f, 2.0f}});
+		pointer.Collector = fixture.Screen;
+		pointer.Position = Vector2{290.0f, 120.0f};
+	}
+	fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	CHECK(fixture.Scene.Route.ScrollBarHeld() == expected);
+	if (!fixture.List.Transforms.empty()) {
+		pointer.Position.Y += 40.0f;
+		fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+		CHECK(fixture.Scene.Data.Get<Scrolling>(screen)->CanvasPosition.Y == Approx(40.0f));
+	}
+}
+
+TEST_CASE("drag detectors respect pointer collector and presentation scale", "[gui][input]") {
+	ScopedPointerWorld fixture;
+	const Entity screen = fixture.Add("Frame", fixture.Screen, 1);
+	const Entity surface = fixture.Add("Frame", fixture.Surface, 2);
+	const Entity screenDetector = fixture.Scene.Make("UIDragDetector", screen);
+	const Entity surfaceDetector = fixture.Scene.Make("UIDragDetector", surface);
+	fixture.Scene.Data.Set(screenDetector, DragDetector{});
+	fixture.Scene.Data.Set(surfaceDetector, DragDetector{});
+
+	Pointer pointer;
+	pointer.Down = true;
+	pointer.Position = Vector2{50.0f, 50.0f};
+	Entity expected = screenDetector;
+	SECTION("screen pointer") {
+		pointer.ScreenOnly = true;
+	}
+	SECTION("explicit collector") {
+		pointer.Collector = fixture.Screen;
+	}
+	SECTION("outside canvas") {
+		pointer.Inside = false;
+		expected = NULL_ENTITY;
+	}
+	SECTION("scaled collector") {
+		fixture.List.Transforms.push_back({fixture.Screen, Vector2{100.0f, 100.0f}, Vector2{2.0f, 2.0f}});
+		pointer.Collector = fixture.Screen;
+		pointer.Position = Vector2{150.0f, 150.0f};
+	}
+	fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	CHECK(fixture.Scene.Route.DragHeld() == expected);
+	if (!fixture.List.Transforms.empty()) {
+		pointer.Position.X += 20.0f;
+		fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+		CHECK(fixture.Scene.Data.Get<Element>(screen)->Position.X.Offset == Approx(10.0f));
+	}
+}
+
+TEST_CASE("wheel input respects pointer collector and presentation scale", "[gui][input]") {
+	ScopedPointerWorld fixture;
+	const Entity screen = fixture.Add("ScrollingFrame", fixture.Screen, 1);
+	const Entity surface = fixture.Add("ScrollingFrame", fixture.Surface, 2);
+	fixture.Scrollable(screen, false);
+	fixture.Scrollable(surface, false);
+
+	Pointer pointer;
+	pointer.Position = Vector2{50.0f, 50.0f};
+	pointer.Wheel = -1.0f;
+	SECTION("screen pointer") {
+		pointer.ScreenOnly = true;
+	}
+	SECTION("explicit collector") {
+		pointer.Collector = fixture.Screen;
+	}
+	SECTION("scaled collector") {
+		fixture.List.Transforms.push_back({fixture.Screen, Vector2{100.0f, 100.0f}, Vector2{2.0f, 2.0f}});
+		pointer.Collector = fixture.Screen;
+		pointer.Position = Vector2{150.0f, 150.0f};
+	}
+	fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	CHECK(fixture.Scene.Data.Get<Scrolling>(screen)->CanvasPosition.Y == Approx(60.0f));
+	CHECK(fixture.Scene.Data.Get<Scrolling>(surface)->CanvasPosition.Y == Approx(0.0f));
+}
+
+TEST_CASE("node canvas wheel input stays in the pointer collector", "[gui][input][nodecanvas]") {
+	ScopedPointerWorld fixture;
+	const Entity screen = fixture.Add("NodeCanvas", fixture.Screen, 1);
+	const Entity surface = fixture.Add("NodeCanvas", fixture.Surface, 2);
+	fixture.Scene.Data.Set(screen, NodeCanvas{});
+	fixture.Scene.Data.Set(surface, NodeCanvas{});
+	Pointer pointer;
+	pointer.Position = Vector2{50.0f, 50.0f};
+	pointer.Wheel = 1.0f;
+	SECTION("screen pointer") {
+		pointer.ScreenOnly = true;
+	}
+	SECTION("explicit collector") {
+		pointer.Collector = fixture.Screen;
+	}
+	SECTION("scaled collector") {
+		fixture.List.Transforms.push_back({fixture.Screen, Vector2{100.0f, 100.0f}, Vector2{2.0f, 2.0f}});
+		pointer.Collector = fixture.Screen;
+		pointer.Position = Vector2{150.0f, 150.0f};
+	}
+	fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	CHECK(fixture.Scene.Data.Get<NodeCanvas>(screen)->Zoom == Approx(1.1f));
+	CHECK(fixture.Scene.Data.Get<NodeCanvas>(surface)->Zoom == Approx(1.0f));
+}
+
 TEST_CASE("a press on something active is not a canvas drag", "[gui][input]") {
 	// **The rule that keeps a list usable.** A button inside a scrolling frame
 	// has to stay clickable, so only a press on the frame's own background is a
@@ -1447,4 +2156,719 @@ TEST_CASE("a frame with nothing to scroll only stretches when told Always", "[gu
 
 	CHECK(pullFor(ElasticBehavior::WhenScrollable) == Approx(0.0f));
 	CHECK(pullFor(ElasticBehavior::Always) == Approx(-20.0f));
+}
+
+TEST_CASE("queued release validates the displayed scene after its press", "[gui][input][decision]") {
+	World world("gui_input.decision_fifo");
+	const Entity screen = world.Make("ScreenGui");
+	const Entity button = world.Make("TextButton", screen);
+	world.Box(button, 10, 10, 80, 40);
+	world.Compile();
+	Pointer press;
+	press.Position = Vector2{30, 20};
+	press.Down = true;
+	Pointer release = press;
+	release.Down = false;
+	auto frame = world.Route.CapturePointerFrame(world.Data, world.List.Commands());
+	REQUIRE(frame.Valid());
+	world.Route.Update(world.Data, world.List.Commands(), press);
+	CHECK(world.Route.MatchesPointerFrame(world.Data, world.List.Commands(), frame, release));
+	const auto events = world.Route.Update(world.Data, world.List.Commands(), release);
+	CHECK(std::any_of(events.begin(), events.end(), [button](const auto &event) {
+		return event.Kind == EventKind::Activated && event.Instance == button;
+	}));
+}
+
+TEST_CASE("displayed frame detects a changed text caret", "[gui][input][decision]") {
+	ScopedPointerWorld fixture;
+	fixture.Add("TextBox", fixture.Screen, 1);
+	DrawCommand text = fixture.List.Commands.back();
+	text.Kind = DrawKind::Text;
+	text.TextSize = 16;
+	text.LineHeight = 1;
+	text.Shaping.Lines.push_back({});
+	text.Shaping.GraphemeBoundaries = {0, 1};
+	text.Shaping.CaretStops = {{0, 0, 0}, {0, 1, 0}};
+	fixture.List.Commands.push_back(text);
+	Pointer pointer;
+	pointer.ScreenOnly = true;
+	pointer.Position = Vector2{50, 10};
+	pointer.Down = true;
+	auto frame = fixture.Scene.Route.CapturePointerFrame(fixture.Scene.Data, fixture.List);
+	REQUIRE(frame.Valid());
+	CHECK(fixture.Scene.Route.MatchesPointerFrame(fixture.Scene.Data, fixture.List, frame, pointer));
+	fixture.List.Commands.back().Shaping.CaretStops[0].X = 100000;
+	CHECK_FALSE(fixture.Scene.Route.MatchesPointerFrame(fixture.Scene.Data, fixture.List, frame, pointer));
+}
+
+TEST_CASE("displayed frame tracks scrollbar state", "[gui][input][decision]") {
+	ScopedPointerWorld fixture;
+	const Entity scrolling = fixture.Add("ScrollingFrame", fixture.Screen, 1);
+	fixture.Scrollable(scrolling, true);
+	Pointer pointer;
+	pointer.ScreenOnly = true;
+	pointer.Position = Vector2{95, 10};
+	pointer.Down = true;
+	auto frame = fixture.Scene.Route.CapturePointerFrame(fixture.Scene.Data, fixture.List);
+	REQUIRE(frame.Valid());
+	CHECK(frame.PointerStatus(pointer) == PointerFrameStatus::Consume);
+	CHECK(fixture.Scene.Route.MatchesPointerFrame(fixture.Scene.Data, fixture.List, frame, pointer));
+	fixture.Scene.Data.GetMutable<ScrollState>(scrolling)->VerticalThumb.Max.Y += 1;
+	CHECK_FALSE(fixture.Scene.Route.MatchesPointerFrame(fixture.Scene.Data, fixture.List, frame, pointer));
+}
+
+TEST_CASE(
+	"displayed pointer frames keep immutable hits and reject stale live targets", "[gui][input][decision]"
+) {
+	ScopedPointerWorld fixture;
+	const Entity button = fixture.Add("TextButton", fixture.Screen, 1);
+	Pointer pointer;
+	pointer.ScreenOnly = true;
+	pointer.Position = Vector2{50, 50};
+	pointer.Down = true;
+	auto frame = fixture.Scene.Route.CapturePointerFrame(fixture.Scene.Data, fixture.List);
+	REQUIRE(frame.Valid());
+	CHECK(frame.StoreIdentity() == fixture.Scene.Data.Identity());
+	CHECK(frame.RetainedBytes() > 0);
+	CHECK(frame.PointerStatus(pointer) == PointerFrameStatus::Consume);
+	CHECK(frame.PaintOrder(pointer) == 1);
+	CHECK(fixture.Scene.Route.MatchesPointerFrame(fixture.Scene.Data, fixture.List, frame, pointer));
+	fixture.Scene.Data.GetMutable<Element>(button)->Interactable = false;
+	CHECK(frame.PointerStatus(pointer) == PointerFrameStatus::Consume);
+	CHECK_FALSE(fixture.Scene.Route.MatchesPointerFrame(fixture.Scene.Data, fixture.List, frame, pointer));
+	auto moved = std::move(frame);
+	CHECK_FALSE(frame.Valid());
+	CHECK(frame.RetainedBytes() == 0);
+	CHECK(moved.Valid());
+	CHECK(moved.RetainedBytes() > 0);
+	pointer.Position = Vector2{500, 500};
+	CHECK(moved.PointerStatus(pointer) == PointerFrameStatus::Pass);
+	CHECK(moved.PaintOrder(pointer) == 0);
+	CHECK(frame.PointerStatus(pointer) == PointerFrameStatus::Invalid);
+}
+
+TEST_CASE("displayed frame validation does not charge the held virtual key twice", "[gui][input][decision]") {
+	ScopedPointerWorld fixture;
+	fixture.Add("TextButton", fixture.Screen, 1);
+	fixture.List.Commands.back().Collection = fixture.Screen;
+	fixture.List.Commands.back().Key = std::string(40000, 'k');
+	Pointer pointer;
+	pointer.ScreenOnly = true;
+	pointer.Position = Vector2{50, 50};
+	pointer.Down = true;
+	auto frame = fixture.Scene.Route.CapturePointerFrame(fixture.Scene.Data, fixture.List);
+	REQUIRE(frame.Valid());
+	fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	pointer.Down = false;
+	CHECK(fixture.Scene.Route.MatchesPointerFrame(fixture.Scene.Data, fixture.List, frame, pointer));
+}
+
+TEST_CASE("displayed frame reports oversized hit samples as invalid", "[gui][input][decision]") {
+	ScopedPointerWorld fixture;
+	fixture.Add("TextButton", fixture.Screen, 1);
+	const DrawCommand copy = fixture.List.Commands.back();
+	fixture.List.Commands.resize(4097, copy);
+	auto frame = fixture.Scene.Route.CapturePointerFrame(fixture.Scene.Data, fixture.List);
+	REQUIRE(frame.Valid());
+	Pointer pointer;
+	pointer.ScreenOnly = true;
+	pointer.Position = Vector2{50, 50};
+	pointer.Down = true;
+	CHECK(frame.PointerStatus(pointer) == PointerFrameStatus::Invalid);
+	CHECK_FALSE(fixture.Scene.Route.MatchesPointerFrame(fixture.Scene.Data, fixture.List, frame, pointer));
+}
+
+TEST_CASE("displayed command respects its source collector modal scope", "[gui][input][decision]") {
+	ScopedPointerWorld fixture;
+	const Entity modal = fixture.Add("Frame", fixture.Screen, 1);
+	fixture.List.Commands.back().Bounds = engine::core::Rect{150, 150, 200, 200};
+	fixture.List.Commands.back().Clip = fixture.List.Commands.back().Bounds;
+	const Entity scope = fixture.Scene.Make("UIModalScope", modal);
+	fixture.Scene.Data.Set(scope, ModalScope{});
+	const Entity target = fixture.Add("Frame", fixture.Screen, 2);
+	const Entity detector = fixture.Scene.Make("UIDragDetector", target);
+	fixture.Scene.Data.Set(detector, DragDetector{});
+	fixture.List.Commands.back().Collector = fixture.Surface;
+	Pointer pointer;
+	pointer.Collector = fixture.Surface;
+	pointer.Position = Vector2{50, 50};
+	pointer.Down = true;
+	auto frame = fixture.Scene.Route.CapturePointerFrame(fixture.Scene.Data, fixture.List);
+	REQUIRE(frame.Valid());
+	CHECK(frame.PointerStatus(pointer) == PointerFrameStatus::Pass);
+	CHECK(fixture.Scene.Route.MatchesPointerFrame(fixture.Scene.Data, fixture.List, frame, pointer));
+	fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	CHECK(fixture.Scene.Route.DragHeld() == NULL_ENTITY);
+}
+
+TEST_CASE("displayed gesture targets reject changed routing state", "[gui][input][decision]") {
+	ScopedPointerWorld fixture;
+	Pointer pointer;
+	pointer.ScreenOnly = true;
+	pointer.Position = Vector2{50, 50};
+	pointer.Down = true;
+	SECTION("drag detector disabled") {
+		const Entity target = fixture.Add("Frame", fixture.Screen, 1);
+		const Entity detector = fixture.Scene.Make("UIDragDetector", target);
+		fixture.Scene.Data.Set(detector, DragDetector{});
+		auto frame = fixture.Scene.Route.CapturePointerFrame(fixture.Scene.Data, fixture.List);
+		REQUIRE(frame.PointerStatus(pointer) == PointerFrameStatus::Consume);
+		fixture.Scene.Data.GetMutable<DragDetector>(detector)->Enabled = false;
+		CHECK_FALSE(
+			fixture.Scene.Route.MatchesPointerFrame(fixture.Scene.Data, fixture.List, frame, pointer)
+		);
+	}
+	SECTION("canvas overshoot changed") {
+		const Entity target = fixture.Add("ScrollingFrame", fixture.Screen, 1);
+		fixture.Scrollable(target, false);
+		fixture.Scene.Data.Set(target, ScrollMotion{});
+		auto frame = fixture.Scene.Route.CapturePointerFrame(fixture.Scene.Data, fixture.List);
+		REQUIRE(frame.PointerStatus(pointer) == PointerFrameStatus::Consume);
+		fixture.Scene.Data.GetMutable<ScrollMotion>(target)->Overshoot.Y = 4.0f;
+		CHECK_FALSE(
+			fixture.Scene.Route.MatchesPointerFrame(fixture.Scene.Data, fixture.List, frame, pointer)
+		);
+	}
+	SECTION("wheel position changed") {
+		const Entity target = fixture.Add("ScrollingFrame", fixture.Screen, 1);
+		fixture.Scrollable(target, false);
+		pointer.Down = false;
+		pointer.Wheel = -1;
+		auto frame = fixture.Scene.Route.CapturePointerFrame(fixture.Scene.Data, fixture.List);
+		REQUIRE(frame.PointerStatus(pointer) == PointerFrameStatus::Consume);
+		fixture.Scene.Data.GetMutable<Scrolling>(target)->CanvasPosition.Y = 4.0f;
+		CHECK_FALSE(
+			fixture.Scene.Route.MatchesPointerFrame(fixture.Scene.Data, fixture.List, frame, pointer)
+		);
+	}
+}
+
+TEST_CASE("closed modal cleanup preserves an unchanged displayed frame", "[gui][input][decision]") {
+	ScopedPointerWorld fixture;
+	const Entity modal = fixture.Add("Frame", fixture.Screen, 1);
+	const Entity scope = fixture.Scene.Make("UIModalScope", modal);
+	fixture.Scene.Data.Set(scope, ModalScope{});
+	Pointer pointer;
+	pointer.ScreenOnly = true;
+	pointer.Position = Vector2{50, 50};
+	fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	fixture.Scene.Data.GetMutable<ModalScope>(scope)->Enabled = false;
+	auto frame = fixture.Scene.Route.CapturePointerFrame(fixture.Scene.Data, fixture.List);
+	REQUIRE(frame.Valid());
+	fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	CHECK(fixture.Scene.Route.MatchesPointerFrame(fixture.Scene.Data, fixture.List, frame, pointer));
+}
+
+TEST_CASE("displayed disabled buttons still block spatial input", "[gui][input][decision]") {
+	ScopedPointerWorld fixture;
+	const Entity button = fixture.Add("TextButton", fixture.Screen, 1);
+	fixture.Scene.Data.GetMutable<Element>(button)->Interactable = false;
+	Pointer pointer;
+	pointer.ScreenOnly = true;
+	pointer.Position = Vector2{50, 50};
+	pointer.Down = true;
+	auto frame = fixture.Scene.Route.CapturePointerFrame(fixture.Scene.Data, fixture.List);
+	REQUIRE(frame.Valid());
+	CHECK(frame.PointerStatus(pointer) == PointerFrameStatus::Consume);
+	CHECK(fixture.Scene.Route.WantsPointer(fixture.Scene.Data, fixture.List, pointer));
+	const auto events = fixture.Scene.Route.Update(fixture.Scene.Data, fixture.List, pointer);
+	CHECK(events.empty());
+}
+
+TEST_CASE("displayed authoring picks include noninteractive spatial GUI", "[gui][input][decision]") {
+	ScopedPointerWorld fixture;
+	const Entity decoration = fixture.Add("Frame", fixture.Surface, 1);
+	fixture.List.Commands.back().Collection = fixture.Surface;
+	fixture.List.Commands.back().Key = "row";
+	Pointer pointer;
+	pointer.Collector = fixture.Surface;
+	pointer.Position = Vector2{50, 50};
+	pointer.Down = true;
+	auto frame = fixture.Scene.Route.CapturePointerFrame(fixture.Scene.Data, fixture.List);
+	REQUIRE(frame.Valid());
+	CHECK(frame.PointerStatus(pointer) == PointerFrameStatus::Pass);
+	CHECK(frame.VisibleAt(pointer) == decoration);
+	CHECK(frame.VisiblePaintOrder(pointer) == 1);
+	CHECK(fixture.Scene.Route.MatchesVisibleFrame(fixture.Scene.Data, fixture.List, frame, pointer));
+	fixture.List.Commands.back().Key = "other";
+	CHECK_FALSE(fixture.Scene.Route.MatchesVisibleFrame(fixture.Scene.Data, fixture.List, frame, pointer));
+	CHECK(frame.VisibleAt(pointer) == decoration);
+	pointer.ScreenOnly = true;
+	CHECK(frame.VisibleAt(pointer) == NULL_ENTITY);
+}
+
+TEST_CASE("displayed text press rejects a changed focus-clear effect", "[gui][input][decision]") {
+	ScopedPointerWorld fixture;
+	const Entity box = fixture.Add("TextBox", fixture.Screen, 1);
+	fixture.Scene.Data.GetMutable<Label>(box)->Text = "shown";
+	Pointer pointer;
+	pointer.ScreenOnly = true;
+	pointer.Position = Vector2{50, 50};
+	pointer.Down = true;
+	auto frame = fixture.Scene.Route.CapturePointerFrame(fixture.Scene.Data, fixture.List);
+	REQUIRE(frame.Valid());
+	CHECK(fixture.Scene.Route.MatchesPointerFrame(fixture.Scene.Data, fixture.List, frame, pointer));
+	fixture.Scene.Data.GetMutable<Label>(box)->Text = "changed";
+	CHECK_FALSE(fixture.Scene.Route.MatchesPointerFrame(fixture.Scene.Data, fixture.List, frame, pointer));
+	fixture.Scene.Data.GetMutable<Label>(box)->Text = "shown";
+	fixture.Scene.Data.GetMutable<Entry>(box)->ClearTextOnFocus =
+		!fixture.Scene.Data.Get<Entry>(box)->ClearTextOnFocus;
+	CHECK_FALSE(fixture.Scene.Route.MatchesPointerFrame(fixture.Scene.Data, fixture.List, frame, pointer));
+}
+TEST_CASE("displayed frame retains initial Store and Router continuity", "[gui][input][pointer]") {
+	World world("initial continuity");
+	auto screen = world.Make("ScreenGui");
+	auto box = world.Make("TextBox", screen);
+	world.Box(box, 0, 0, 80, 40);
+	auto *label = world.Data.GetMutable<Label>(box);
+	REQUIRE(label);
+	label->Text = "shown";
+	REQUIRE(Focus(world.Data, box));
+	world.Compile();
+	auto ordinary = world.Route.CapturePointerFrame(world.Data, world.List.Commands());
+	REQUIRE(ordinary.Valid());
+	CHECK(ordinary.InitialInputContinuity() == nullptr);
+	CHECK(ordinary.InitialRouterContinuity() == nullptr);
+	auto frame = world.Route.CapturePointerFrameWithContinuity(world.Data, world.List.Commands(), 71);
+	REQUIRE(frame.Valid());
+	REQUIRE(frame.InitialInputContinuity());
+	REQUIRE(frame.InitialRouterContinuity());
+	CHECK(frame.RetainedBytes() > ordinary.RetainedBytes());
+	CHECK(MatchesInputContinuity(world.Data, *frame.InitialInputContinuity()));
+	CHECK(world.Route.MatchesRouterContinuity(world.Data, *frame.InitialRouterContinuity(), 71));
+	CHECK_FALSE(world.Route.MatchesRouterContinuity(world.Data, *frame.InitialRouterContinuity(), 72));
+	world.Data.GetMutable<Label>(box)->Text = "changed";
+	CHECK_FALSE(MatchesInputContinuity(world.Data, *frame.InitialInputContinuity()));
+}
+
+TEST_CASE("semantic frame refuses navigation to an undisplayed control", "[gui][input][semantic]") {
+	World world("semantic displayed navigation");
+	auto screen = world.Make("ScreenGui");
+	auto first = world.Make("TextButton", screen);
+	auto shown = world.Make("TextButton", screen);
+	world.Box(first, 0, 0, 80, 40);
+	world.Box(shown, 0, 120, 80, 40);
+	world.Data.GetMutable<Element>(first)->Selectable = true;
+	world.Data.GetMutable<Element>(shown)->Selectable = true;
+	world.Compile();
+	REQUIRE(Select(world.Data, first));
+	auto frame = world.Route.CapturePointerFrameWithContinuity(world.Data, world.List.Commands(), 11);
+	REQUIRE(frame.Valid());
+	REQUIRE(frame.InitialRouterContinuity());
+	CHECK(world.Route.MatchesSemanticFrame(
+		world.Data, world.List.Commands(), frame, *frame.InitialRouterContinuity(), 11, SemanticAction::Down
+	));
+	auto late = world.Make("TextButton", screen);
+	world.Box(late, 0, 60, 80, 40);
+	world.Data.GetMutable<Element>(late)->Selectable = true;
+	world.Compile();
+	CHECK_FALSE(world.Route.MatchesSemanticFrame(
+		world.Data, world.List.Commands(), frame, *frame.InitialRouterContinuity(), 11, SemanticAction::Down
+	));
+	CHECK(world.Data.Get<GuiServiceState>(GuiServiceOf(world.Data))->SelectedObject == first);
+}
+TEST_CASE("semantic frame validates targeted focus text and collector", "[gui][input][semantic]") {
+	World world("semantic targeted focus");
+	auto screen = world.Make("ScreenGui");
+	auto box = world.Make("TextBox", screen);
+	world.Box(box, 0, 0, 80, 40);
+	world.Data.GetMutable<Label>(box)->Text = "shown";
+	world.Compile();
+	auto frame = world.Route.CapturePointerFrameWithContinuity(world.Data, world.List.Commands(), 11);
+	REQUIRE(frame.Valid());
+	REQUIRE(frame.InitialRouterContinuity());
+	CHECK(world.Route.MatchesTargetedSemanticFrame(
+		world.Data,
+		world.List.Commands(),
+		frame,
+		*frame.InitialRouterContinuity(),
+		11,
+		box,
+		screen,
+		SemanticAction::Focus
+	));
+	world.Data.GetMutable<Label>(box)->Text = "changed";
+	CHECK_FALSE(world.Route.MatchesTargetedSemanticFrame(
+		world.Data,
+		world.List.Commands(),
+		frame,
+		*frame.InitialRouterContinuity(),
+		11,
+		box,
+		screen,
+		SemanticAction::Focus
+	));
+	CHECK_FALSE(world.Route.MatchesTargetedSemanticFrame(
+		world.Data,
+		world.List.Commands(),
+		frame,
+		*frame.InitialRouterContinuity(),
+		11,
+		box,
+		Entity{999},
+		SemanticAction::Focus
+	));
+}
+TEST_CASE("two ordered navigation actions use the updated selection", "[gui][input][semantic]") {
+	World world("semantic ordered navigation");
+	auto screen = world.Make("ScreenGui");
+	auto first = world.Make("TextButton", screen);
+	auto second = world.Make("TextButton", screen);
+	auto third = world.Make("TextButton", screen);
+	world.Box(first, 0, 0, 80, 40);
+	world.Box(second, 0, 60, 80, 40);
+	world.Box(third, 0, 120, 80, 40);
+	for (auto e : {first, second, third})
+		world.Data.GetMutable<Element>(e)->Selectable = true;
+	world.Compile();
+	REQUIRE(Select(world.Data, first));
+	auto frame = world.Route.CapturePointerFrameWithContinuity(world.Data, world.List.Commands(), 11);
+	REQUIRE(frame.Valid());
+	REQUIRE(frame.InitialRouterContinuity());
+	CHECK(world.Route.MatchesSemanticFrame(
+		world.Data, world.List.Commands(), frame, *frame.InitialRouterContinuity(), 11, SemanticAction::Down
+	));
+	world.Route.UpdateSemantic(world.Data, world.List.Commands(), SemanticAction::Down);
+	CHECK(world.Data.Get<GuiServiceState>(GuiServiceOf(world.Data))->SelectedObject == second);
+	auto continuity = world.Route.CaptureRouterContinuity(world.Data, 1024 * 1024, 11);
+	REQUIRE(continuity.Valid());
+	CHECK(world.Route.MatchesSemanticFrame(
+		world.Data, world.List.Commands(), frame, continuity, 11, SemanticAction::Down
+	));
+	world.Route.UpdateSemantic(world.Data, world.List.Commands(), SemanticAction::Down);
+	CHECK(world.Data.Get<GuiServiceState>(GuiServiceOf(world.Data))->SelectedObject == third);
+}
+
+TEST_CASE("semantic frame tracks modal selection restoration", "[gui][input][semantic]") {
+	World world("semantic modal restoration");
+	const auto screen = world.Make("ScreenGui");
+	const auto outside = world.Make("TextButton", screen);
+	const auto dialog = world.Make("Frame", screen);
+	const auto scope = world.Make("UIModalScope", dialog);
+	const auto inside = world.Make("TextButton", dialog);
+	world.Box(outside, 0, 0, 80, 40);
+	world.Box(dialog, 100, 0, 100, 80);
+	world.Box(inside, 0, 0, 80, 40);
+	world.Data.GetMutable<Element>(outside)->Selectable = true;
+	world.Data.GetMutable<Element>(inside)->Selectable = true;
+	world.Data.Set(scope, ModalScope{});
+	REQUIRE(Select(world.Data, outside));
+	world.Compile();
+	auto frame = world.Route.CapturePointerFrameWithContinuity(world.Data, world.List.Commands(), 11);
+	REQUIRE(frame.Valid());
+	REQUIRE(frame.InitialRouterContinuity());
+	CHECK(world.Route.MatchesSemanticFrame(
+		world.Data, world.List.Commands(), frame, *frame.InitialRouterContinuity(), 11, SemanticAction::Down
+	));
+	world.Route.UpdateSemantic(world.Data, world.List.Commands(), SemanticAction::Down);
+	CHECK(world.Data.Get<GuiServiceState>(GuiServiceOf(world.Data))->SelectedObject == inside);
+	world.Data.GetMutable<ModalScope>(scope)->Enabled = false;
+	world.Compile();
+	auto closed = world.Route.CapturePointerFrameWithContinuity(world.Data, world.List.Commands(), 11);
+	REQUIRE(closed.Valid());
+	REQUIRE(closed.InitialRouterContinuity());
+	CHECK(world.Route.MatchesSemanticFrame(
+		world.Data, world.List.Commands(), closed, *closed.InitialRouterContinuity(), 11, SemanticAction::Down
+	));
+	world.Route.UpdateSemantic(world.Data, world.List.Commands(), SemanticAction::Down);
+	CHECK(world.Data.Get<GuiServiceState>(GuiServiceOf(world.Data))->SelectedObject == outside);
+}
+TEST_CASE("semantic frame permits no-service modal navigation no-op", "[gui][input][semantic]") {
+	World world("semantic no service");
+	auto screen = world.Make("ScreenGui");
+	auto dialog = world.Make("Frame", screen);
+	auto scope = world.Make("UIModalScope", dialog);
+	world.Box(dialog, 0, 0, 100, 100);
+	world.Data.Set(scope, ModalScope{});
+	world.Data.DestroyInstance(GuiServiceOf(world.Data));
+	world.Compile();
+	auto frame = world.Route.CapturePointerFrameWithContinuity(world.Data, world.List.Commands(), 11);
+	REQUIRE(frame.Valid());
+	REQUIRE(frame.InitialRouterContinuity());
+	CHECK(world.Route.MatchesSemanticFrame(
+		world.Data, world.List.Commands(), frame, *frame.InitialRouterContinuity(), 11, SemanticAction::Down
+	));
+	CHECK(world.Route.UpdateSemantic(world.Data, world.List.Commands(), SemanticAction::Down).empty());
+}
+
+TEST_CASE("semantic modal transition validates captured canvas continuity", "[gui][input][semantic]") {
+	World world("semantic modal canvas");
+	const auto screen = world.Make("ScreenGui");
+	const auto canvas = world.Make("ScrollingFrame", screen);
+	world.Box(canvas, 0, 0, 100, 100);
+	Scrolling scrolling;
+	scrolling.CanvasSize = UDim2{0, 100, 0, 400};
+	world.Data.Set(canvas, scrolling);
+	world.Move(40, 80, true);
+	REQUIRE(world.Route.CanvasHeld() == canvas);
+	const auto dialog = world.Make("Frame", screen);
+	const auto scope = world.Make("UIModalScope", dialog);
+	const auto button = world.Make("TextButton", dialog);
+	world.Box(dialog, 120, 0, 100, 80);
+	world.Box(button, 0, 0, 80, 40);
+	world.Data.GetMutable<Element>(button)->Selectable = true;
+	world.Data.Set(scope, ModalScope{});
+	world.Compile();
+	auto frame = world.Route.CapturePointerFrameWithContinuity(world.Data, world.List.Commands(), 11);
+	REQUIRE(frame.Valid());
+	REQUIRE(frame.InitialRouterContinuity());
+	auto *motion = world.Data.GetMutable<ScrollMotion>(canvas);
+	REQUIRE(motion);
+	const bool held = motion->Held;
+	motion->Held = !held;
+	CHECK_FALSE(world.Route.MatchesSemanticFrame(
+		world.Data, world.List.Commands(), frame, *frame.InitialRouterContinuity(), 11, SemanticAction::Down
+	));
+	motion->Held = held;
+	CHECK(world.Route.MatchesSemanticFrame(
+		world.Data, world.List.Commands(), frame, *frame.InitialRouterContinuity(), 11, SemanticAction::Down
+	));
+	world.Route.UpdateSemantic(world.Data, world.List.Commands(), SemanticAction::Down);
+	CHECK(world.Route.CanvasHeld() == NULL_ENTITY);
+	CHECK_FALSE(world.Data.Get<ScrollMotion>(canvas)->Held);
+}
+
+TEST_CASE(
+	"typing validates displayed entry editability without freezing ordered text", "[gui][input][semantic]"
+) {
+	World world("typing displayed entry");
+	auto screen = world.Make("ScreenGui");
+	auto box = world.Make("TextBox", screen);
+	world.Box(box, 0, 0, 80, 40);
+	auto *entry = world.Data.GetMutable<Entry>(box);
+	entry->ClearTextOnFocus = false;
+	entry->TextEditable = false;
+	world.Data.GetMutable<Label>(box)->Text = "before";
+	REQUIRE(Focus(world.Data, box));
+	world.Compile();
+	auto frame = world.Route.CapturePointerFrameWithContinuity(world.Data, world.List.Commands(), 11);
+	REQUIRE(frame.Valid());
+	CHECK(world.Route.MatchesTypingFrame(world.Data, world.List.Commands(), frame));
+	world.Data.GetMutable<Entry>(box)->TextEditable = true;
+	auto refreshed = CaptureInputContinuity(world.Data, 1024 * 1024);
+	REQUIRE(refreshed);
+	REQUIRE(MatchesInputContinuity(world.Data, *refreshed));
+	CHECK_FALSE(world.Route.MatchesTypingFrame(world.Data, world.List.Commands(), frame));
+	world.Data.GetMutable<Entry>(box)->TextEditable = false;
+	world.Data.GetMutable<Label>(box)->Text = "ordered earlier text";
+	CHECK(world.Route.MatchesTypingFrame(world.Data, world.List.Commands(), frame));
+}
+
+TEST_CASE(
+	"captured canvas continuation follows ordered motion without accepting outside writes",
+	"[gui][input][pointer]"
+) {
+	World world("captured canvas continuation");
+	auto screen = world.Make("ScreenGui");
+	auto canvas = world.Make("ScrollingFrame", screen);
+	world.Box(canvas, 0, 0, 100, 100);
+	Scrolling scrolling;
+	scrolling.CanvasSize = UDim2{0, 100, 0, 400};
+	world.Data.Set(canvas, scrolling);
+	world.Compile();
+	auto frame = world.Route.CapturePointerFrameWithContinuity(world.Data, world.List.Commands(), 11);
+	REQUIRE(frame.Valid());
+	Pointer pointer;
+	pointer.Position = {40, 80};
+	pointer.ScreenOnly = true;
+	pointer.Down = true;
+	world.Route.Update(world.Data, world.List.Commands(), pointer);
+	REQUIRE(world.Route.CanvasHeld() == canvas);
+	pointer.Position = {40, 60};
+	world.Route.Update(world.Data, world.List.Commands(), pointer);
+	world.Compile();
+	auto witness = world.Route.CaptureRouterContinuity(world.Data, 1024 * 1024, 11);
+	REQUIRE(witness.Valid());
+	pointer.Position = {40, 50};
+	CHECK_FALSE(world.Route.MatchesPointerFrame(world.Data, world.List.Commands(), frame, pointer));
+	CHECK_FALSE(
+		world.Route.MatchesCapturedCanvasFrame(world.Data, world.List.Commands(), frame, pointer, witness, 11)
+	);
+	auto displayed = world.Route.CapturePointerFrameWithContinuity(world.Data, world.List.Commands(), 11);
+	REQUIRE(displayed.Valid());
+	CHECK(world.Route.MatchesCapturedCanvasFrame(
+		world.Data, world.List.Commands(), displayed, pointer, witness, 11
+	));
+	pointer.Wheel = 1.0f;
+	CHECK_FALSE(
+		world.Route.MatchesCapturedCanvasFrame(world.Data, world.List.Commands(), frame, pointer, witness, 11)
+	);
+	pointer.Wheel = 0.0f;
+	pointer.Down = false;
+	CHECK_FALSE(
+		world.Route.MatchesCapturedCanvasFrame(world.Data, world.List.Commands(), frame, pointer, witness, 11)
+	);
+	pointer.Down = true;
+	pointer.Collector = Entity{999};
+	CHECK_FALSE(
+		world.Route.MatchesCapturedCanvasFrame(world.Data, world.List.Commands(), frame, pointer, witness, 11)
+	);
+	pointer.Collector = {};
+	auto *scroll = world.Data.GetMutable<Scrolling>(canvas);
+	REQUIRE(scroll);
+	scroll->CanvasPosition.Y += 5;
+	CHECK_FALSE(
+		world.Route.MatchesCapturedCanvasFrame(world.Data, world.List.Commands(), frame, pointer, witness, 11)
+	);
+	world.Data.Remove<ScrollState>(canvas);
+	auto missing = world.Route.CaptureRouterContinuity(world.Data, 1024 * 1024, 11);
+	REQUIRE(missing.Valid());
+	CHECK_FALSE(
+		world.Route.MatchesCapturedCanvasFrame(world.Data, world.List.Commands(), frame, pointer, missing, 11)
+	);
+}
+
+TEST_CASE("captured canvas continuation refuses undisplayed hover targets", "[gui][input][pointer]") {
+	World world("captured canvas hover change");
+	auto screen = world.Make("ScreenGui");
+	auto canvas = world.Make("ScrollingFrame", screen);
+	world.Box(canvas, 0, 0, 100, 100);
+	Scrolling scrolling;
+	scrolling.CanvasSize = UDim2{0, 100, 0, 400};
+	world.Data.Set(canvas, scrolling);
+	world.Compile();
+	auto frame = world.Route.CapturePointerFrameWithContinuity(world.Data, world.List.Commands(), 11);
+	REQUIRE(frame.Valid());
+	Pointer pointer;
+	pointer.Position = {40, 80};
+	pointer.ScreenOnly = true;
+	pointer.Down = true;
+	world.Route.Update(world.Data, world.List.Commands(), pointer);
+	REQUIRE(world.Route.CanvasHeld() == canvas);
+	pointer.Position = {40, 60};
+	world.Route.Update(world.Data, world.List.Commands(), pointer);
+	auto late = world.Make("TextButton", screen);
+	world.Box(late, 0, 0, 100, 100);
+	world.Compile();
+	auto witness = world.Route.CaptureRouterContinuity(world.Data, 1024 * 1024, 11);
+	REQUIRE(witness.Valid());
+	pointer.Position = {40, 50};
+	CHECK_FALSE(
+		world.Route.MatchesCapturedCanvasFrame(world.Data, world.List.Commands(), frame, pointer, witness, 11)
+	);
+}
+
+TEST_CASE(
+	"captured detector continues ordered movement and rejects external changes", "[gui][input][pointer]"
+) {
+	World world("captured detector continuation");
+	const Entity screen = world.Make("ScreenGui");
+	const Entity panel = world.Make("TextButton", screen);
+	world.Box(panel, 100, 100, 80, 40);
+	const Entity detector = world.Make("UIDragDetector", panel);
+	world.Data.Set(detector, DragDetector{});
+	world.Compile();
+	auto frame = world.Route.CapturePointerFrameWithContinuity(world.Data, world.List.Commands(), 11);
+	REQUIRE(frame.Valid());
+	Pointer pointer;
+	pointer.Position = {120, 110};
+	pointer.ScreenOnly = true;
+	pointer.Down = true;
+	world.Route.Update(world.Data, world.List.Commands(), pointer);
+	REQUIRE(world.Route.DragHeld() == detector);
+	pointer.Position = {150, 120};
+	world.Route.Update(world.Data, world.List.Commands(), pointer);
+	world.Compile();
+	auto witness = world.Route.CaptureRouterContinuity(world.Data, 1024 * 1024, 11);
+	REQUIRE(witness.Valid());
+	pointer.Position = {155, 120};
+	CHECK_FALSE(world.Route.MatchesPointerFrame(world.Data, world.List.Commands(), frame, pointer));
+	CHECK_FALSE(world.Route.MatchesCapturedDetectorFrame(
+		world.Data, world.List.Commands(), frame, pointer, witness, 11
+	));
+	auto displayed = world.Route.CapturePointerFrameWithContinuity(world.Data, world.List.Commands(), 11);
+	REQUIRE(displayed.Valid());
+	CHECK(world.Route.MatchesCapturedDetectorFrame(
+		world.Data, world.List.Commands(), displayed, pointer, witness, 11
+	));
+	world.Data.GetMutable<DragDetector>(detector)->Axis.X = 2;
+	CHECK_FALSE(world.Route.MatchesCapturedDetectorFrame(
+		world.Data, world.List.Commands(), frame, pointer, witness, 11
+	));
+	auto modified = world.Route.CaptureRouterContinuity(world.Data, 1024 * 1024, 11);
+	REQUIRE(modified.Valid());
+	CHECK_FALSE(world.Route.MatchesCapturedDetectorFrame(
+		world.Data, world.List.Commands(), displayed, pointer, modified, 11
+	));
+	world.Data.GetMutable<DragDetector>(detector)->Axis.X = 1;
+	pointer.Down = false;
+	CHECK(world.Route.MatchesCapturedDetectorFrame(
+		world.Data, world.List.Commands(), displayed, pointer, witness, 11
+	));
+	world.Route.Update(world.Data, world.List.Commands(), pointer);
+	auto idle = world.Route.CaptureRouterContinuity(world.Data, 1024 * 1024, 11);
+	REQUIRE(idle.Valid());
+	CHECK(world.Route.MatchesIdlePointerFrame(world.Data, world.List.Commands(), frame, pointer, idle, 11));
+	pointer.Position.X += 1;
+	CHECK_FALSE(
+		world.Route.MatchesIdlePointerFrame(world.Data, world.List.Commands(), frame, pointer, idle, 11)
+	);
+	auto current = world.Route.CapturePointerFrameWithContinuity(world.Data, world.List.Commands(), 11);
+	REQUIRE(current.Valid());
+	CHECK(world.Route.MatchesIdlePointerFrame(world.Data, world.List.Commands(), current, pointer, idle, 11));
+	const auto moved = world.Route.Update(world.Data, world.List.Commands(), pointer);
+	CHECK(std::any_of(moved.begin(), moved.end(), [](const GuiEvent &event) {
+		return event.Kind == EventKind::MouseMoved;
+	}));
+	pointer.Position.X -= 1;
+	pointer.Down = true;
+	const Entity late = world.Make("TextButton", screen);
+	world.Box(late, 145, 110, 30, 30);
+	world.Compile();
+	auto changed = world.Route.CaptureRouterContinuity(world.Data, 1024 * 1024, 11);
+	REQUIRE(changed.Valid());
+	CHECK_FALSE(world.Route.MatchesCapturedDetectorFrame(
+		world.Data, world.List.Commands(), frame, pointer, changed, 11
+	));
+}
+TEST_CASE("detector rejects unrelated authored movement after capture", "[gui][input][pointer]") {
+	World world("detector provenance");
+	const Entity screen = world.Make("ScreenGui");
+	const Entity panel = world.Make("TextButton", screen);
+	world.Box(panel, 100, 100, 100, 100);
+	const Entity detector = world.Make("UIDragDetector", panel);
+	world.Data.Set(detector, DragDetector{});
+	world.Compile();
+	auto frame = world.Route.CapturePointerFrameWithContinuity(world.Data, world.List.Commands(), 11);
+	REQUIRE(frame.Valid());
+	Pointer pointer;
+	pointer.Position = {120, 120};
+	pointer.ScreenOnly = true;
+	pointer.Down = true;
+	world.Route.Update(world.Data, world.List.Commands(), pointer);
+	REQUIRE(world.Route.DragHeld() == detector);
+	world.Data.GetMutable<Element>(panel)->Position.X.Offset += 5;
+	world.Compile();
+	auto witness = world.Route.CaptureRouterContinuity(world.Data, 1024 * 1024, 11);
+	REQUIRE(witness.Valid());
+	pointer.Position.X += 1;
+	CHECK_FALSE(world.Route.MatchesCapturedDetectorFrame(
+		world.Data, world.List.Commands(), frame, pointer, witness, 11
+	));
+}
+TEST_CASE("canvas capture rejects unrelated scroll before witness refresh", "[gui][input][pointer]") {
+	World world("canvas provenance");
+	const Entity screen = world.Make("ScreenGui");
+	const Entity canvas = world.Make("ScrollingFrame", screen);
+	world.Box(canvas, 0, 0, 100, 100);
+	Scrolling scrolling;
+	scrolling.CanvasSize = UDim2{0, 100, 0, 400};
+	world.Data.Set(canvas, scrolling);
+	world.Compile();
+	auto frame = world.Route.CapturePointerFrameWithContinuity(world.Data, world.List.Commands(), 11);
+	REQUIRE(frame.Valid());
+	Pointer pointer;
+	pointer.Position = {40, 80};
+	pointer.ScreenOnly = true;
+	pointer.Down = true;
+	world.Route.Update(world.Data, world.List.Commands(), pointer);
+	REQUIRE(world.Route.CanvasHeld() == canvas);
+	world.Data.GetMutable<Scrolling>(canvas)->CanvasPosition.Y = 40;
+	world.Compile();
+	auto witness = world.Route.CaptureRouterContinuity(world.Data, 1024 * 1024, 11);
+	REQUIRE(witness.Valid());
+	pointer.Position = {40, 75};
+	CHECK_FALSE(
+		world.Route.MatchesCapturedCanvasFrame(world.Data, world.List.Commands(), frame, pointer, witness, 11)
+	);
 }

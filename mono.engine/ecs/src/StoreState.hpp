@@ -24,15 +24,18 @@
 #include <engine/ecs/SparseSet.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace engine::ecs {
@@ -264,7 +267,21 @@ namespace engine::ecs {
 	};
 
 	// Everything one world owns.
+	// One class's defaults as `Classes::ResolveDefaults` gave them, and the
+	// registry revision they were resolved at.
+	struct ResolvedClassDefaults {
+		uint64_t Revision = 0;
+		std::vector<std::pair<ComponentId, const void *>> Values;
+	};
+
 	struct StoreState {
+		// Defaults per class index, so creating an instance does not take the
+		// class registry's lock and walk the ancestry once per component.
+		std::unordered_map<uint32_t, ResolvedClassDefaults> ClassDefaults;
+
+		// Historical diagnostic names back views already returned by Store::Name.
+		std::deque<std::string> DiagnosticNames;
+
 		// The tables. A deque so that a reference to one survives another being
 		// created - a query plan holds indices, but the flush path holds
 		// references across an append.
@@ -299,15 +316,50 @@ namespace engine::ecs {
 		// that cannot be.** Its whole contract is that the handler is called
 		// while the thing is still there - which a queue drained at the next
 		// barrier cannot offer, because by then it has gone.
-		std::function<void(Entity, Entity)> BeforeRemoving;
+		std::shared_ptr<const std::function<void(Entity, Entity)>> BeforeRemoving;
 
-		// Whether a removal is already being announced.
+		// How many removal announcements are running, innermost last.
 		//
-		// A handler may destroy or reparent something, and `DestroyInstance`
-		// unparents every row on its way out - so without this the announcement
-		// of one removal would announce the removals it causes, and a handler
-		// that moved what it was told about would not stop.
-		bool Removing = false;
+		// A handler may destroy or reparent something, and that removal is
+		// announced in turn. The depth is capped so a handler that keeps moving
+		// what it was told about still stops.
+		uint32_t Announcing = 0;
+
+		// Set while an announced destroy unparents its own rows, which the
+		// announcement already covered.
+		bool SilentRemoval = false;
+
+		// Counts parent link changes. An announcement re-checks ancestry only
+		// when a handler changed the tree, so an undisturbed walk stays linear.
+		uint64_t TreeRevision = 0;
+
+		// Counts every change to which table, row, handle or parent an entity
+		// has: relocation, vacating, promotion, reparenting, clears and loads.
+		// Component value writes never move it. See `Store::LayoutRevision`.
+		uint64_t LayoutRevision = 0;
+
+		// Recent `Store::FindFirstRoot` answers. One stays valid while the
+		// layout and the instance-name epoch both repeat and names never escaped.
+		struct RootLookup {
+			core::Name Name;
+			Entity Found;
+			uint64_t Layout = 0;
+			uint64_t Names = 0;
+			bool Valid = false;
+		};
+		std::array<RootLookup, 4> RootLookups{};
+		uint8_t NextRootLookup = 0;
+
+		// Active authored deletion, scoped to its synchronous removal callbacks.
+		struct NestedDestroy {
+			Entity Subject;
+			bool (*Prepare)(void *, Entity, bool) = nullptr;
+			void (*Finish)(void *, Entity, bool, bool) noexcept = nullptr;
+			void *Context = nullptr;
+			NestedDestroy *Previous = nullptr;
+			bool Handling = false;
+		};
+		NestedDestroy *NestedDestroyScope = nullptr;
 
 		// Named entities, both ways. Names are optional and most entities have
 		// none, so this is a map rather than a column.
@@ -362,7 +414,17 @@ namespace engine::ecs {
 		// component is not observed. A consumer interested in one component can
 		// reject an unchanged frame without scanning every dirty-bit row in every
 		// matching archetype.
+		// Nonserialized evidence for consumers that can reuse unchanged source bytes.
+		struct MutationEvidence {
+			uint64_t Version = 0;
+			bool Escaped = false;
+		};
+		std::vector<MutationEvidence> ComponentMutations;
+
 		std::vector<uint64_t> ComponentChanges;
+
+		// Write epochs at the last dirty-row clear, for consumers that may skip ticks.
+		std::vector<uint64_t> ComponentClearedChanges;
 
 		// One monotonic epoch per observed component, advanced when an entity
 		// gains or loses that component, including when the entity is destroyed.
@@ -372,6 +434,10 @@ namespace engine::ecs {
 		// the row's dirty bit. Row-wise consumers then scale with actual writes;
 		// `DirtyBits` remains the source for consumers that need contiguous runs.
 		std::vector<std::vector<Entity>> ChangedEntities;
+		// Entity ids still listed in `ChangedEntities` after a move dropped their
+		// set bit, so removing and re-adding a component does not list them twice.
+		// Empty unless that happened since the last clear.
+		std::vector<std::unordered_set<uint64_t>> ListedWithoutBit;
 		uint64_t WatchEpoch = 0;
 		uint64_t Changes = 0;
 
@@ -440,6 +506,14 @@ namespace engine::ecs {
 	//                row yet.
 	// @param toTable The table to move it into.
 	void Relocate(StoreState &state, uint32_t index, EntityLocation from, uint32_t toTable);
+
+	// Appends a first write of an observed component to its changed list, unless
+	// a move since the last clear left the entity listed without its bit.
+	//
+	// @param state  The world.
+	// @param id     The observed component.
+	// @param entity The written entity.
+	void ListChanged(StoreState &state, ComponentId id, Entity entity);
 
 	// Drops an entity's row, leaving the directory alone.
 	//
@@ -532,6 +606,10 @@ namespace engine::ecs {
 	// @param id    The resource type.
 	// @return A pointer to the value, or `nullptr` when unset.
 	const void *GetResourceValue(const StoreState &state, ComponentId id);
+
+	// Empties a world without allocating its replacement clock.
+	// Used by snapshot recovery after the replacement clock is prepared.
+	void ClearWorldWithoutClock(StoreState &state);
 
 	// Empties a world and gives it a fresh clock.
 	//

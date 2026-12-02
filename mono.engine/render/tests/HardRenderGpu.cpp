@@ -44,7 +44,7 @@ namespace {
 		return R"glsl(#version 450
 layout(location = 0) in vec2 inUv;
 layout(location = 0) out vec4 outColour;
-layout(set = 0, binding = 0) uniform sampler2D source;
+layout(set = 2, binding = 0) uniform sampler2D source;
 layout(set = 3, binding = 0, std140) uniform Pass {
 	mat4 ViewProjection;
 	mat4 InverseViewProjection;
@@ -336,8 +336,18 @@ TEST_CASE("dedicated tessellation expands and draws a GPU mesh", "[render][gpu][
 	const auto frame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
 	REQUIRE(frame.Ran(core::Name("hard-adaptive-tessellation")));
 	REQUIRE(frame.Ran(core::Name("hard-tessellated-draw")));
-	CHECK(frame.ComputeDispatches > 0);
-	CHECK(frame.ComputeDispatches == 3);
+	// Tessellation is the only compute work; the disabled environment clears
+	// and copies its outputs without dispatching sky or cloud shaders.
+	CHECK(frame.ComputeDispatches == 1);
+	CHECK(
+		PositiveRadiance(
+			CaptureRgba16(
+				fixture.Render, core::Name("hard-tessellated-colour"), view.Slot, target.Width, target.Height
+			),
+			target.Width,
+			target.Height
+		) > 0
+	);
 }
 
 TEST_CASE("bounded GI and raytrace write retained GPU images", "[render][gpu][hard-render][.]") {

@@ -1,3 +1,5 @@
+#include "EffectsPresentation.hpp"
+
 #include <engine/assets/Builtin.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
@@ -5,42 +7,55 @@
 #include <engine/core/Random.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
+#include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Property.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/effects/ParticleSystem.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/examples/Scene.hpp>
 #include <engine/game/CollisionContent.hpp>
+#include <engine/game/PhysicalParticles.hpp>
+#include <engine/game/WeatherGround.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
+#include <engine/graph/PipelineGraph.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/physics/Characters.hpp>
+#include <engine/physics/Clock.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Query.hpp>
-#include <engine/render/Animation.hpp>
-#include <engine/render/PortalGeometryDraw.hpp>
+#include <engine/render/portal/PortalGeometryDraw.hpp>
+#include <engine/render/presentation/Animation.hpp>
 #include <engine/replication/SnapshotBuffer.hpp>
-#include <engine/scene/ActiveCamera.hpp>
-#include <engine/scene/Animation.hpp>
 #include <engine/scene/Attachments.hpp>
-#include <engine/scene/CameraPortalView.hpp>
-#include <engine/scene/Characters.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/Controls.hpp>
-#include <engine/scene/Gravity.hpp>
-#include <engine/scene/Input.hpp>
 #include <engine/scene/Interpolation.hpp>
-#include <engine/scene/Materials.hpp>
-#include <engine/scene/MeshCatalogue.hpp>
 #include <engine/scene/Ownership.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/Skinning.hpp>
-#include <engine/scene/SurfaceCameras.hpp>
-#include <engine/scene/Visibility.hpp>
 #include <engine/scene/Wire.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/cameras/ViewEye.hpp>
+#include <engine/scene/cameras/Visibility.hpp>
+#include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/content/Materials.hpp>
+#include <engine/scene/content/MeshCatalogue.hpp>
+#include <engine/scene/environment/GpuParticleField.hpp>
+#include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/portals/CameraPortalView.hpp>
+#include <engine/script/NodeGraphService.hpp>
+#include <engine/script/PlayerGui.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/weather/Clock.hpp>
+#include <engine/weather/Runtime.hpp>
+#include <engine/weather/StatefulRuntime.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <algorithm>
@@ -106,6 +121,14 @@ namespace client {
 			const ActiveCamera *active = store.Resource<ActiveCamera>();
 			if (active == nullptr || active->Entity == engine::ecs::NULL_ENTITY ||
 				!store.Alive(active->Entity) || !store.Has<FallbackCameraMarker>(active->Entity)) {
+				return;
+			}
+
+			const auto *control = store.Resource<engine::scene::CameraController>();
+			if (control != nullptr && control->Mode == engine::scene::CameraMode::Scriptable) {
+				return;
+			}
+			if (engine::scene::CameraSubjectRoot(store, active->Entity) != engine::ecs::NULL_ENTITY) {
 				return;
 			}
 
@@ -179,6 +202,11 @@ namespace client {
 		// was `PostSimulation`, and it fails a world that presents without
 		// ticking: the studio edits a suspended world, and it would have shown
 		// nothing until somebody pressed play.
+		// **Also once per tick, last.** Two ticks can run between rendered frames,
+		// and the second one's clear would discard the first one's tree changes
+		// before `PreRender` sees them, forcing a whole-tree walk. Syncing at the
+		// end of each tick keeps the change records whole; a steady tick costs
+		// the epoch check.
 		void SyncVisibility(Store &store) {
 			(void)engine::scene::SyncRendered(store);
 		}
@@ -210,7 +238,16 @@ namespace client {
 
 	namespace {
 		Entity InstallCamera(Store &store) {
-			const Entity camera = store.Create();
+			const Entity camera = store.CreatePredictedInstance(engine::scene::CameraClass(), "Camera");
+			if (camera == engine::ecs::NULL_ENTITY) {
+				return camera;
+			}
+			store.Set(camera, engine::ecs::ClientLocal{});
+			store.Set(camera, engine::scene::TransientComponent{});
+			const Entity workspace = engine::scene::WorkspaceOf(store);
+			if (workspace != engine::ecs::NULL_ENTITY) {
+				store.SetParent(camera, workspace);
+			}
 			store.Set<Transform>(camera, Transform{});
 			store.Set<engine::scene::Camera>(camera, engine::scene::Camera{});
 			store.Set<engine::scene::CameraSubject>(camera, {});
@@ -366,8 +403,8 @@ namespace client {
 		using namespace engine;
 		scene::CameraPortalView history;
 		ecs::Entity camera = ecs::NULL_ENTITY;
-		std::optional<scene::SeamTransform> carriedArm;
 		std::optional<core::CFrame> armInput;
+		std::optional<core::CFrame> followingHead;
 		bool subjectFollowing = false;
 		universe.Enter(inputWorld, [&](Store &store) {
 			if (const auto *active = store.Resource<scene::ActiveCamera>()) {
@@ -382,6 +419,7 @@ namespace client {
 				subjectFollowing = true;
 				const core::Vector3 head =
 					placement->Frame.Position + controller->Basis.UpVector() * controller->HeadHeight;
+				followingHead = core::CFrame(head);
 				const core::CFrame orbit = scene::CameraOrbit(
 					*controller,
 					placement->Frame.Position,
@@ -394,7 +432,6 @@ namespace client {
 					if ((placed.Position - eye.Position).Magnitude() < .001f &&
 						placed.LookVector().Dot(eye.LookVector()) > .9999f &&
 						placed.UpVector().Dot(eye.UpVector()) > .9999f) {
-						carriedArm = pane;
 						// **The mapped arm, and the reason is the guard above.** The
 						// comparison only passes when `PlaceCamera` already produced
 						// exactly this pose, so the authored input for the route has to
@@ -425,9 +462,9 @@ namespace client {
 				   (leftAtOrigin.Position - rightAtOrigin.Position).Magnitude() < .001f &&
 				   std::abs(glm::dot(leftAtOrigin.Rotation(), rightAtOrigin.Rotation())) > .9999f;
 		};
-		// A physical blocker can shorten a local arm before it reaches a pane. With no
-		// active route that eye belongs with its subject, rather than a stale projection.
-		if (subjectFollowing && !carriedArm && history.Route.empty() && history.Started &&
+		// Following placement has already resolved its arm. After body continuation,
+		// an empty local route must drop its old map instead of carrying that eye twice.
+		if (subjectFollowing && history.Route.empty() && history.Started &&
 			history.World == authored.Text() && !sameMap(history.FromInput, {}))
 			history = {};
 		// A route can start before a replica learns its authored name, and then
@@ -443,6 +480,13 @@ namespace client {
 			if (name == authored) return visualWorld;
 			return ResolveDestinationWorld(worlds, visualWorld, name);
 		};
+		// Resuming follow can place the eye across a foreign pane immediately.
+		// Start in the subject's chart, then let the finite seam loop trace the
+		// arm. A locally mapped arm already carries its pose and must not be retraced.
+		if (!history.Started && followingHead && !armInput &&
+			scene::StepCameraPortalView(history, authored.Text(), *followingHead, {}) ==
+				scene::CameraPortalStep::Invalid)
+			return {};
 		std::vector<scene::PortalSeam> seams;
 		const core::CFrame authoredInput = armInput.value_or(eye);
 		for (size_t hop = 0; hop < scene::MAX_CAMERA_PORTAL_ROUTE_HOPS; ++hop) {
@@ -499,6 +543,9 @@ namespace client {
 				if (history.Route.size() < routeDepth) {
 					const auto returned = resolve(core::Name(history.World));
 					if (!returned.IsValid()) return {};
+					// The mapped crossing plane can differ from the receiving face.
+					// Consume the endpoint so the next frame cannot cross that gap again.
+					history.Previous = history.FromInput.Place(authoredInput);
 					universe.Enter(inputWorld, [&](Store &store) { store.Set(camera, history); });
 					lens.NearPlane *= history.FromInput.Scale;
 					lens.FarPlane *= history.FromInput.Scale;
@@ -831,12 +878,11 @@ namespace client {
 				Phase::PreRender,
 				[](Store &world) {
 					const auto *active = world.Resource<ActiveCamera>();
-					const engine::scene::Transform *eye =
-						active == nullptr ? nullptr : world.Get<engine::scene::Transform>(active->Entity);
+					CFrame eye;
+					const bool hasEye =
+						active != nullptr && engine::scene::ResolveViewEye(world, active->Entity, eye);
 					(void)engine::effects::BuildRibbons(
-						world,
-						eye == nullptr ? Vector3::Zero : eye->Frame.Position,
-						static_cast<float>(world.Time().Elapsed)
+						world, hasEye ? eye.Position : Vector3::Zero, static_cast<float>(world.Time().Elapsed)
 					);
 				},
 				SystemOrder{{}, {"resolve-attachments"}}
@@ -947,6 +993,10 @@ namespace client {
 		constexpr uint32_t MAXIMUM_PARTICLE_POOL = 1048576;
 	}
 
+	void InstallEffectsPresentation(Store &store, Scheduler &scheduler) {
+		InstallEffects(store, scheduler, DEFAULT_PARTICLE_POOL, MAXIMUM_PARTICLE_POOL);
+	}
+
 	bool BuildScriptedWorld(
 		Store &store,
 		Scheduler &scheduler,
@@ -990,12 +1040,55 @@ namespace client {
 		// argument.
 		InstallInputResources(store);
 
+		// Startup source receives the same local eye as a replicated client.
+		Entity startupFallback = engine::ecs::NULL_ENTITY;
+		const auto *initial = store.Resource<ActiveCamera>();
+		if (initial != nullptr && store.Alive(initial->Entity) &&
+			store.ClassOf(initial->Entity) == engine::scene::WorldCameraClass()) {
+			// A standalone client shares this world with its local authority.
+			store.Set(initial->Entity, FallbackCameraMarker{});
+		}
+		if (initial == nullptr ||
+			(initial->Entity != engine::ecs::NULL_ENTITY && !store.Alive(initial->Entity))) {
+			const Entity camera = InstallCamera(store);
+			if (camera == engine::ecs::NULL_ENTITY) {
+				ENGINE_ERROR("could not establish the local camera");
+				return false;
+			}
+			store.SetResource(ActiveCamera{camera});
+			startupFallback = camera;
+		}
+
 		// The scene, the components and the systems that move it are the
 		// engine's and every program's. What follows is the client's half.
+		// Keep a host's clock settings, while making startup heartbeat queries
+		// available on standalone scenes.
+		if (engine::physics::PhysicsClockOf(store) == nullptr) engine::physics::PreparePhysicsWorld(store);
 		std::string error;
-		if (!engine::examples::LoadScene(store, scheduler, path, error, runtime, limits)) {
+		engine::script::RuntimeLimits standalone;
+		standalone.Role = engine::script::HostRole::OfBoth();
+		if (!engine::examples::LoadScene(
+				store, scheduler, path, error, runtime, limits != nullptr ? limits : &standalone
+			)) {
 			ENGINE_ERROR("script '{}' failed:\n{}", path, error);
 			return false;
+		}
+		if (const auto *active = store.Resource<ActiveCamera>();
+			startupFallback != engine::ecs::NULL_ENTITY && active != nullptr &&
+			active->Entity != engine::ecs::NULL_ENTITY && active->Entity != startupFallback &&
+			store.Has<FallbackCameraMarker>(startupFallback)) {
+			bool retained = false;
+			const auto scripts = store.FindFirstChild(localPlayer, "PlayerScripts");
+			const auto companion = store.FindFirstChild(scripts, "DemoCamera");
+			store.EachChild(companion, [&](Entity marker) {
+				Entity published{};
+				if (store.InstanceNameOf(marker) == engine::core::Name("PublishedCamera") &&
+					store.GetProperty(marker, engine::core::Name("Value"), &published, sizeof(published)))
+					retained |= published == startupFallback;
+			});
+			// Only this call's temporary native eye is retired. A companion may
+			// explicitly retain it among named views even while another is active.
+			if (!retained) store.DestroyInstance(startupFallback);
 		}
 
 		// A standalone scripted client is an authority, not a passive replica.
@@ -1004,11 +1097,13 @@ namespace client {
 		// non-zero MoveDirection for ever while no integrator consumed the Motion
 		// it produced. Anchored examples still cost no body work because they have
 		// no Simulated rows.
-		engine::physics::PreparePhysicsWorld(store);
 		engine::physics::RegisterPhysicsSystems(scheduler);
 		engine::scene::PrepareGravity(store);
 		engine::scene::RegisterGravitySystem(scheduler);
 		engine::scene::RegisterOwnershipSystem(scheduler);
+		engine::weather::RegisterWeatherClockSystem(scheduler);
+		engine::game::RegisterWeatherGroundSystem(scheduler);
+		engine::game::RegisterPhysicalParticleSystem(scheduler);
 
 		// The script has now finished authoring `StarterGui`. Clone that completed
 		// template rather than the empty service that existed before it ran. An
@@ -1021,29 +1116,24 @@ namespace client {
 			store.EachChild(starterGui, [&hasTemplate](Entity) { hasTemplate = true; });
 		}
 		if (hasTemplate) {
-			(void)engine::gui::ResetPlayerGui(store, localPlayer);
+			(void)engine::script::ResetPlayerGui(store, localPlayer);
 		}
 
 		const float extent = store.Resource<WorldBounds>()->HalfExtent;
 
-		// **A scene that placed its own camera keeps it.** `MoveCamera` is this
-		// client's placeholder - it orbits whatever `ActiveCamera` names so that
-		// a scene with no camera of its own is still looked at from somewhere -
-		// and running it beside a script that aimed one is two things writing
-		// one `Transform`, the second winning silently every tick.
-		//
-		// That is not hypothetical: `Mirrors-1-world.luau` computes its
-		// reflection camera from where the eye stands, so an orbiting eye makes
-		// the reflection correct for a position the viewer is no longer at. The
-		// mirror looked broken and the camera was the reason.
+		// Scripts can replace the initial local eye. Only the marked native
+		// fallback receives orbit updates, and Scriptable mode suspends them.
 		const auto *existing = store.Resource<ActiveCamera>();
 		const bool scripted = existing != nullptr && existing->Entity != engine::ecs::NULL_ENTITY &&
 							  store.Alive(existing->Entity);
+		const bool cleared = existing != nullptr && existing->Entity == engine::ecs::NULL_ENTITY;
 
-		const Entity camera = scripted ? existing->Entity : InstallCamera(store);
+		const Entity camera = scripted	? existing->Entity
+							  : cleared ? engine::ecs::NULL_ENTITY
+										: InstallCamera(store);
 		InstallResources(store, camera, extent, std::max<uint32_t>(reserve, 1));
 
-		if (!scripted) {
+		if (store.Has<FallbackCameraMarker>(camera)) {
 			store.SetResource(
 				FallbackCameraState{
 					engine::scene::FindSpawn(store).Position != Vector3::Zero,
@@ -1058,6 +1148,7 @@ namespace client {
 			(void)engine::scene::ResolveMaterials(world);
 		});
 		scheduler.Add("sync-rendered", Phase::PreRender, SyncVisibility);
+		scheduler.Add("sync-rendered-tick", Phase::Replication, SyncVisibility);
 		scheduler.Add(
 			"aim-surface-cameras", Phase::PreRender, AimSurfaces, SystemOrder{{}, {"sync-rendered"}}
 		);
@@ -1078,20 +1169,10 @@ namespace client {
 		// phase", `physics::RegisterCharacterSystems` says the pose runs before
 		// the draw list is built, and `camera-control` says `PlaceCamera` sees
 		// this frame's distance.
-		InstallEffects(store, scheduler, DEFAULT_PARTICLE_POOL, MAXIMUM_PARTICLE_POOL);
+		InstallEffectsPresentation(store, scheduler);
 		InstallControls(store, scheduler);
-		scheduler.Add("advance-animation-tracks", Phase::Simulation, [](Store &world) {
-			(void)engine::scene::AdvanceAnimationTracks(world);
-		});
-		scheduler.Add("evaluate-animations", Phase::PreRender, [](Store &world) {
-			(void)engine::render::EvaluateAnimations(world);
-		});
-		scheduler.Add(
-			"resolve-bones",
-			Phase::PreRender,
-			[](Store &world) { (void)engine::scene::ResolveBones(world); },
-			SystemOrder{{}, {"evaluate-animations"}}
-		);
+		engine::scene::RegisterAnimationClockSystem(scheduler);
+		engine::render::RegisterAnimationPresentationSystems(scheduler);
 
 		scheduler.Add(
 			"collect-instances",
@@ -1120,13 +1201,21 @@ namespace client {
 		RegisterClientComponents();
 
 		const auto *existing = store.Resource<ActiveCamera>();
+		Entity camera = engine::ecs::NULL_ENTITY;
 		if (existing != nullptr && existing->Entity != engine::ecs::NULL_ENTITY &&
 			store.Alive(existing->Entity)) {
-			return false;
+			if (store.ClassOf(existing->Entity) != engine::scene::WorldCameraClass()) return false;
+			camera = existing->Entity;
+			if (store.Has<FallbackCameraMarker>(camera) && store.HasResource<FallbackCameraState>())
+				return false;
+			store.Set(camera, FallbackCameraMarker{});
 		}
 
 		ActiveCamera live;
-		live.Entity = InstallCamera(store);
+		live.Entity = camera == engine::ecs::NULL_ENTITY ? InstallCamera(store) : camera;
+		if (live.Entity == engine::ecs::NULL_ENTITY) {
+			return false;
+		}
 		store.SetResource(live);
 		store.SetResource(
 			FallbackCameraState{
@@ -1147,6 +1236,20 @@ namespace client {
 		}
 		scheduler.Add("move-camera", Phase::Simulation, MoveCamera);
 		return true;
+	}
+
+	std::shared_ptr<const engine::script::NodeGraphHost>
+	PipelineGraphHost(const engine::graph::PipelineSet &profiles) {
+		const engine::graph::PipelineSet *set = &profiles;
+		return std::make_shared<engine::script::NodeGraphHost>(engine::script::NodeGraphHost{
+			.Names = [set] { return engine::graph::PipelineGraphNames(*set); },
+			.Open = [set](
+						std::string_view name,
+						engine::ang::Registry &types,
+						engine::ang::Graph &graph,
+						std::string &error
+					) { return engine::graph::OpenPipelineGraph(*set, name, types, graph, error); },
+		});
 	}
 
 	engine::core::Name InstallRenderingProfiles(
@@ -1199,6 +1302,7 @@ namespace client {
 	}
 
 	void RegisterClientComponents() {
+		engine::weather::RegisterWeatherRuntimeComponents();
 		// **The simulation's components, registered here because this program
 		// was the only one not doing it.** `mono.server` calls this from
 		// `Simulation.cpp` and `mono.studio` from `Editor.cpp`; the client
@@ -1238,6 +1342,8 @@ namespace client {
 
 	void InstallPresentation(Store &store, Scheduler &scheduler, uint32_t reserve) {
 		RegisterClientComponents();
+		store.Observe<engine::scene::GpuParticleField>();
+		store.Observe<engine::weather::StatefulWeatherCheckpoint>();
 
 		// Game-file and studio worlds need the same built-in metadata.
 		RecordBuiltinMeshes(store);
@@ -1310,6 +1416,7 @@ namespace client {
 		});
 
 		scheduler.Add("sync-rendered", Phase::PreRender, SyncVisibility);
+		scheduler.Add("sync-rendered-tick", Phase::Replication, SyncVisibility);
 
 		// **And the mirrors, which only `BuildScriptedWorld` was installing.**
 		// That is why a mirror worked under `--scene` and was a plain white
@@ -1341,20 +1448,10 @@ namespace client {
 		// **And before the collection, for the reason `BuildScriptedWorld`
 		// gives at length**: what these install in `PreRender` is what the draw
 		// list is built from. The collection dependencies state that order.
-		InstallEffects(store, scheduler, DEFAULT_PARTICLE_POOL, MAXIMUM_PARTICLE_POOL);
+		InstallEffectsPresentation(store, scheduler);
 		InstallControls(store, scheduler);
-		scheduler.Add("advance-animation-tracks", Phase::Simulation, [](Store &world) {
-			(void)engine::scene::AdvanceAnimationTracks(world);
-		});
-		scheduler.Add("evaluate-animations", Phase::PreRender, [](Store &world) {
-			(void)engine::render::EvaluateAnimations(world);
-		});
-		scheduler.Add(
-			"resolve-bones",
-			Phase::PreRender,
-			[](Store &world) { (void)engine::scene::ResolveBones(world); },
-			SystemOrder{{}, {"evaluate-animations"}}
-		);
+		engine::scene::RegisterAnimationClockSystem(scheduler);
+		engine::render::RegisterAnimationPresentationSystems(scheduler);
 
 		scheduler.Add(
 			"collect-instances",

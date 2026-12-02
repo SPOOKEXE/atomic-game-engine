@@ -13,6 +13,7 @@
 // same types in a different order therefore visit rows in a different order,
 // and a floating-point sum over those rows diverges. Registering everything
 // during single-threaded startup is what pins it - which is what `Seal` is for.
+// A described (script) type is the exception; `RegisterDescribed` says why.
 //
 // @tier L3 · shared
 
@@ -50,7 +51,9 @@ namespace engine::ecs {
 		// @return The dense id for `T`.
 		template <class T> static ComponentId Register(std::string_view name) {
 			const core::Name key(name);
-			return Adopt(key, DescribeType<T>(key), Slot<T>(), false);
+			return Adopt(
+				key, DescribeType<T>(key), Slot<T>(), false, std::is_nothrow_default_constructible_v<T>
+			);
 		}
 
 		// Registers `T` with an explicit name, writer and reader.
@@ -63,13 +66,15 @@ namespace engine::ecs {
 		// @param write Appends `count` values to a writer.
 		// @param read  Reads `count` already-constructed values back.
 		// @param maximumSerialisedBytes Maximum encoded size per component value.
+		// @param contentRevision Optional key that moves whenever the encoded bytes would.
 		// @return The dense id for `T`.
 		template <class T>
 		static ComponentId Register(
 			std::string_view name,
 			void (*write)(core::ByteWriter &, const void *, size_t),
 			void (*read)(core::ByteReader &, void *, size_t),
-			uint32_t maximumSerialisedBytes = 0
+			uint32_t maximumSerialisedBytes = 0,
+			uint64_t (*contentRevision)(const void *) = nullptr
 		) {
 			const core::Name key(name);
 			TypeDescriptor descriptor = DescribeType<T>(key);
@@ -77,13 +82,14 @@ namespace engine::ecs {
 			descriptor.Read = read;
 			descriptor.Serialisable = write != nullptr && read != nullptr;
 			descriptor.MaximumSerialisedBytes = maximumSerialisedBytes;
+			descriptor.ContentRevision = contentRevision;
 
 			// The caller's writer replaces the object representation, so
 			// neither padding nor a process-local id inside `T` can reach a
 			// file through it. That is the whole reason this overload exists,
 			// and `AuditComponents` reads this flag to know not to complain.
 			descriptor.RawSerialisation = false;
-			return Adopt(key, descriptor, Slot<T>(), false);
+			return Adopt(key, descriptor, Slot<T>(), false, std::is_nothrow_default_constructible_v<T>);
 		}
 
 		// Registers `T` under an explicit name with a compact wire form.
@@ -101,7 +107,7 @@ namespace engine::ecs {
 			const core::Name key(name);
 			TypeDescriptor descriptor = DescribeType<T>(key);
 			descriptor.Wire = wire;
-			return Adopt(key, descriptor, Slot<T>(), false);
+			return Adopt(key, descriptor, Slot<T>(), false, std::is_nothrow_default_constructible_v<T>);
 		}
 
 		// The id for `T`, registering it under its compiler-spelled name if it
@@ -126,7 +132,9 @@ namespace engine::ecs {
 			// claim.
 			static const ComponentId id = [] {
 				const core::Name key(TypeNameOf<T>());
-				return Adopt(key, DescribeType<T>(key), Slot<T>(), true);
+				return Adopt(
+					key, DescribeType<T>(key), Slot<T>(), true, std::is_nothrow_default_constructible_v<T>
+				);
 			}();
 			return id;
 		}
@@ -169,9 +177,11 @@ namespace engine::ecs {
 		// type. It must therefore be a distinct object per described type and
 		// must outlive every use of the component.
 		//
-		// Aborts on a sealed table, exactly as `Of<T>()` does. A caller that can
-		// report a refusal instead should ask `Sealed()` first;
-		// `Schemas::Register` does.
+		// **Accepted on a sealed table.** The seal pins C++ registration order,
+		// but nothing outside this process sees a described id: snapshots, saves
+		// and the replication wire carry the name, and a store iterates its own
+		// tables in the order it created them. That is what lets a plugin
+		// declare after startup and a client learn a server's schema mid-session.
 		//
 		// @param name       The stable name to register under.
 		// @param descriptor Everything the storage needs to handle the type.
@@ -180,7 +190,7 @@ namespace engine::ecs {
 		// @since v0.12
 		static ComponentId
 		RegisterDescribed(std::string_view name, const TypeDescriptor &descriptor, ComponentId &slot) {
-			return Adopt(core::Name(name), descriptor, slot, false);
+			return Adopt(core::Name(name), descriptor, slot, false, false, true);
 		}
 
 		// The descriptor behind an id.
@@ -205,7 +215,8 @@ namespace engine::ecs {
 
 		// Closes the table to new types.
 		//
-		// After this, registering a type that has no id aborts. Called once
+		// After this, registering a C++ type that has no id aborts; a
+		// described type is still accepted. Called once
 		// startup has registered everything and before any world ticks in
 		// parallel.
 		static void Seal();
@@ -244,7 +255,19 @@ namespace engine::ecs {
 		// @param automatic   Whether `name` is the compiler-derived fallback,
 		//                    which yields to an explicit registration rather
 		//                    than conflicting with it.
-		static ComponentId
-		Adopt(core::Name name, const TypeDescriptor &descriptor, ComponentId &slot, bool automatic);
+		// @param noThrow     Whether the typed default constructor cannot throw.
+		// @param described   Whether this is a described type, which a sealed
+		//                    table still accepts.
+		static ComponentId Adopt(
+			core::Name name,
+			const TypeDescriptor &descriptor,
+			ComponentId &slot,
+			bool automatic,
+			bool noThrow,
+			bool described = false
+		);
+
+		friend class Column;
+		static TypeDescriptor CopyForRead(ComponentId id, bool &noThrow);
 	};
 }

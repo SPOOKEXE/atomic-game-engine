@@ -4,11 +4,12 @@
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/examples/Scene.hpp>
-#include <engine/render/WorldPresentation.hpp>
-#include <engine/render/WorldView.hpp>
-#include <engine/scene/ActiveCamera.hpp>
+#include <engine/render/presentation/WorldPresentation.hpp>
+#include <engine/render/presentation/WorldView.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/Visibility.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/cameras/Visibility.hpp>
+#include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -37,11 +38,13 @@ TEST_CASE("lighting stress scene reaches bounded camera lighting payloads", "[re
 	const StagedAssets assets;
 	engine::ecs::Store store("render.lighting.stress");
 	engine::ecs::Scheduler systems;
+	engine::script::RuntimeLimits limits;
+	limits.Role = {.Server = true, .Client = true};
 	std::string error;
 	INFO(error);
 	REQUIRE(
 		engine::examples::LoadScene(
-			store, systems, engine::examples::ExamplePath("LightingStress.luau"), error
+			store, systems, engine::examples::ExamplePath("LightingStress.luau"), error, nullptr, &limits
 		)
 	);
 
@@ -54,6 +57,7 @@ TEST_CASE("lighting stress scene reaches bounded camera lighting payloads", "[re
 	const auto *active = store.Resource<engine::scene::ActiveCamera>();
 	REQUIRE(draw != nullptr);
 	REQUIRE(active != nullptr);
+	REQUIRE(engine::ecs::Store::IsPredicted(active->Entity));
 	const auto *transform = store.Get<engine::scene::Transform>(active->Entity);
 	const auto *camera = store.Get<engine::scene::Camera>(active->Entity);
 	REQUIRE(transform != nullptr);

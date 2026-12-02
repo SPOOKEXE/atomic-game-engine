@@ -1,3 +1,5 @@
+#include <engine/ecs/Store.hpp>
+
 #include <algorithm>
 #include <studio/InstancePath.hpp>
 
@@ -60,6 +62,32 @@ namespace studio {
 			found = next;
 		}
 
+		return found;
+	}
+
+	Entity ResolveUniquePath(const Store &store, const InstancePath &path) {
+		if (path.empty()) return NULL_ENTITY;
+		Entity found = NULL_ENTITY;
+		size_t matches = 0;
+		store.EachRoot([&](Entity root) {
+			if (store.InstanceNameOf(root).Text() == path.front()) {
+				found = root;
+				++matches;
+			}
+		});
+		if (matches != 1) return NULL_ENTITY;
+		for (size_t index = 1; index < path.size(); ++index) {
+			Entity next = NULL_ENTITY;
+			matches = 0;
+			store.EachChild(found, [&](Entity child) {
+				if (store.InstanceNameOf(child).Text() == path[index]) {
+					next = child;
+					++matches;
+				}
+			});
+			if (matches != 1) return NULL_ENTITY;
+			found = next;
+		}
 		return found;
 	}
 

@@ -1,6 +1,7 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Components.hpp>
+#include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 
 #include <algorithm>
@@ -34,11 +35,16 @@ namespace engine::ecs {
 	AttributeTable SelectAttributes(const Store &store, std::span<const Entity> instances) {
 		AttributeTable selected;
 		const AttributeTable *table = TableOf(store);
-		if (table == nullptr) return selected;
+		if (table == nullptr || table->Entities.empty()) return selected;
 		for (const Entity instance : instances) {
-			if (!store.Alive(instance) || Store::IsPredicted(instance)) continue;
+			// The table first: most instances carry no attributes, and the
+			// locality test below walks an instance's whole ancestry.
 			const auto found = table->Entities.find(instance.Id);
-			if (found != table->Entities.end()) selected.Entities.try_emplace(instance.Id, found->second);
+			if (found == table->Entities.end()) continue;
+			if (!store.Alive(instance) || Store::IsPredicted(instance) ||
+				IsClientLocalInstance(store, instance))
+				continue;
+			selected.Entities.try_emplace(instance.Id, found->second);
 		}
 		return selected;
 	}
@@ -61,6 +67,16 @@ namespace engine::ecs {
 
 		out = found->second;
 		return true;
+	}
+
+	bool AnyAttributeNamed(const Store &store, core::Name name) {
+		const AttributeTable *table = TableOf(store);
+		if (table == nullptr || !name.IsValid()) return false;
+		for (const auto &[entity, attributes] : table->Entities) {
+			(void)entity;
+			if (attributes.contains(name.Id())) return true;
+		}
+		return false;
 	}
 
 	uint64_t AttributeRevision(const Store &store, Entity instance, core::Name name) {
@@ -465,6 +481,58 @@ namespace engine::ecs {
 				}
 			}
 		}
+	}
+
+	void CarryAttributeRevisions(const AttributeTable &previous, AttributeTable &incoming) {
+		// Same bytes on the wire form means the same value, which spares
+		// `AttributeValue` a hand-written equality that would drift from the
+		// codec the first time a type is added.
+		const auto same = [](const AttributeValue &left, const AttributeValue &right) {
+			if (left.Type != right.Type) return false;
+			core::ByteWriter a;
+			core::ByteWriter b;
+			WriteValue(a, left);
+			WriteValue(b, right);
+			return std::ranges::equal(a.Bytes(), b.Bytes());
+		};
+		AttributeTable carried;
+		carried.Entities = std::move(incoming.Entities);
+		// Starts from what `incoming` holds so a revision with no value, as a
+		// caller's merged local rows may carry, survives. Every entry with a
+		// value is rewritten below.
+		carried.Revisions = std::move(incoming.Revisions);
+		carried.NextRevision = std::max(previous.NextRevision, incoming.NextRevision);
+		for (const auto &[id, attributes] : carried.Entities) {
+			const auto before = previous.Entities.find(id);
+			const auto revisions = previous.Revisions.find(id);
+			for (const auto &[name, value] : attributes) {
+				const AttributeValue *old = nullptr;
+				if (before != previous.Entities.end()) {
+					const auto found = before->second.find(name);
+					if (found != before->second.end()) old = &found->second;
+				}
+				uint64_t kept = 0;
+				if (old != nullptr && same(*old, value) && revisions != previous.Revisions.end()) {
+					const auto found = revisions->second.find(name);
+					if (found != revisions->second.end()) kept = found->second;
+				}
+				if (kept != 0)
+					carried.Revisions[id][name] = kept;
+				else
+					BumpRevision(carried, Entity{id}, core::Name::FromId(name));
+			}
+		}
+		// A value the previous table had and the incoming one lacks was
+		// removed, and a removal is a change a listener must hear.
+		for (const auto &[id, attributes] : previous.Entities) {
+			const auto now = carried.Entities.find(id);
+			for (const auto &[name, value] : attributes) {
+				(void)value;
+				if (now == carried.Entities.end() || !now->second.contains(name))
+					BumpRevision(carried, Entity{id}, core::Name::FromId(name));
+			}
+		}
+		incoming = std::move(carried);
 	}
 
 	void RegisterAttributeComponents() {

@@ -7,23 +7,30 @@
 #include <engine/core/Paths.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Scheduler.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/examples/Scene.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
+#include <engine/physics/WorkBudget.hpp>
 #include <engine/replication/Connector.hpp>
 #include <engine/scene/Attachments.hpp>
-#include <engine/scene/Characters.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/Controls.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Wire.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Controls.hpp>
 #include <engine/script/DataScriptPackageTransaction.hpp>
+#include <engine/script/Instances.hpp>
+#include <engine/script/SourceCache.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/weather/Clock.hpp>
 #include <engine/world/DataFactory.hpp>
+#include <engine/world/Recording.hpp>
 #include <engine/world/Universe.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -36,9 +43,11 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <server/Server.hpp>
 #include <server/Simulation.hpp>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -91,6 +100,76 @@ TEST_CASE("a thousand worlds leave main for presentation and use every worker co
 	REQUIRE(plan.Processes == 12);
 	REQUIRE(plan.LocalWorlds == 0);
 	REQUIRE(plan.RemoteHosts == 11);
+}
+
+TEST_CASE("automatic world faults publish frozen weather from the owner entry", "[server][weather]") {
+	server::Options options;
+	options.Entities = 0;
+	options.Listening = true;
+	options.Unpaced = true;
+	options.MaximumTicks = -1;
+	server::Server host;
+	REQUIRE(host.Initialise(options));
+	Entity provider;
+	engine::scene::WeatherClock failedClock;
+	host.Worlds().Enter(host.Primary(), [&](Store &store, Scheduler &systems) {
+		provider = store.Create("FaultWeather");
+		store.Set(provider, engine::scene::WeatherCompute{});
+		systems.Add("weather.test-fault", Phase::Simulation, [&](Store &faulting) {
+			host.Stop();
+			if (const auto *clock = faulting.Get<engine::scene::WeatherClock>(provider)) failedClock = *clock;
+			throw std::runtime_error("weather fixture failure");
+		});
+	});
+	(void)host.Run();
+	REQUIRE(failedClock.Sequence > 0);
+	REQUIRE(host.Worlds().StateOf(host.Primary()) == engine::world::WorldState::Faulted);
+	host.Enter([&](Store &store) {
+		const auto *clock = store.Get<engine::scene::WeatherClock>(provider);
+		REQUIRE(clock);
+		CHECK(clock->WorldPaused);
+		CHECK_FALSE(clock->Paused);
+		CHECK(clock->Tick == failedClock.Tick);
+		CHECK(clock->Fraction == failedClock.Fraction);
+		CHECK(clock->ElapsedSeconds == failedClock.ElapsedSeconds);
+		CHECK(clock->Sequence > failedClock.Sequence);
+		REQUIRE(store.Resource<engine::scene::WeatherClockPublication>());
+		CHECK(store.Resource<engine::scene::WeatherClockPublication>()->Scheduled);
+	});
+	host.Shutdown();
+}
+
+TEST_CASE("blocked physics prevents faulted server weather publication", "[server][work-budget]") {
+	server::Options options;
+	options.Entities = 0;
+	options.Listening = true;
+	options.Unpaced = true;
+	options.MaximumTicks = -1;
+	server::Server host;
+	REQUIRE(host.Initialise(options));
+	host.Worlds().Enter(host.Primary(), [&](Store &store, Scheduler &systems) {
+		const Entity provider = store.Create("BudgetWeather");
+		store.Set(provider, engine::scene::WeatherCompute{});
+		engine::physics::PhysicsWorkBudget failed;
+		failed.Blocked = true;
+		failed.ExhaustedStage = engine::physics::PhysicsWorkStage::Solver;
+		store.SetResource(failed);
+		systems.Add(
+			"budget.stop-host",
+			Phase::Input,
+			[&](Store &) { host.Stop(); },
+			engine::ecs::SystemOrder{{"physics.editable-mesh"}, {}}
+		);
+	});
+	(void)host.Run();
+	REQUIRE(host.Worlds().StateOf(host.Primary()) == engine::world::WorldState::Faulted);
+	host.Enter([](Store &store) {
+		REQUIRE(engine::physics::PhysicsWorkBudgetOf(store));
+		CHECK(engine::physics::PhysicsWorkBudgetOf(store)->Blocked);
+		const auto *publication = store.Resource<engine::scene::WeatherClockPublication>();
+		CHECK((publication == nullptr || !publication->Scheduled));
+	});
+	host.Shutdown();
 }
 
 TEST_CASE("server benchmark duration rejects invalid intervals", "[server][benchmark]") {
@@ -201,12 +280,55 @@ TEST_CASE("a server data factory owns one isolated lifecycle world", "[server][d
 	CHECK(session.ResetWorld(reset).WorldVersion == resetReply.WorldVersion);
 	checkFactoryWorld();
 
-	const DataFactoryWorldRequest retire{
-		.Operation = DataFactoryWorldOperation::Retire,
+	const auto resetAgain = session.ResetWorld({
+		.Operation = DataFactoryWorldOperation::Reset,
 		.InstanceId = "server-factory-world",
+		.Seed = 19,
+		.TickRate = 30.0,
 		.ExpectedWorldEpoch = resetReply.WorldEpoch,
 		.ExpectedWorldVersion = resetReply.WorldVersion,
 		.ExpectedTick = resetReply.Clock.Tick,
+		.OperationId = "server-reset-again",
+	});
+	REQUIRE(resetAgain.Status == DataFactoryStatus::Ok);
+	CHECK(host.Worlds().Count() == 1);
+	auto retirementRevision = resetAgain;
+	SECTION("retire a constructed world") {}
+	SECTION("a rejected reset keeps the live world") {
+		const auto liveWorld = host.Primary();
+		const size_t liveEntities = Entities(host.Worlds(), liveWorld);
+		session.SetPauseParticipant([](auto, auto, bool, std::string &) { return false; });
+		const auto rejected = session.ResetWorld({
+			.Operation = DataFactoryWorldOperation::Reset,
+			.InstanceId = "server-factory-world",
+			.Seed = 20,
+			.TickRate = 60.0,
+			.ExpectedWorldEpoch = resetAgain.WorldEpoch,
+			.ExpectedWorldVersion = resetAgain.WorldVersion,
+			.ExpectedTick = resetAgain.Clock.Tick,
+			.OperationId = "server-rejected-reset",
+		});
+		CHECK(rejected.Status == DataFactoryStatus::RestoreIncomplete);
+		CHECK(host.Primary() == liveWorld);
+		CHECK(Entities(host.Worlds(), liveWorld) == liveEntities);
+		CHECK(session.Inspect("server-factory-world").WorldVersion == resetAgain.WorldVersion);
+		session.SetPauseParticipant([](auto, auto, bool, std::string &) { return true; });
+	}
+	SECTION("restore a checkpoint before retirement") {
+		std::string checkpoint;
+		REQUIRE(session.Checkpoint("server-factory-world", checkpoint).Status == DataFactoryStatus::Ok);
+		retirementRevision = session.Restore("server-factory-world", checkpoint);
+		REQUIRE(retirementRevision.Status == DataFactoryStatus::Ok);
+		CHECK(host.Worlds().NameOf(host.Primary()).Text() == "server-factory-world");
+		CHECK(host.Worlds().Count() == 1);
+	}
+
+	const DataFactoryWorldRequest retire{
+		.Operation = DataFactoryWorldOperation::Retire,
+		.InstanceId = "server-factory-world",
+		.ExpectedWorldEpoch = retirementRevision.WorldEpoch,
+		.ExpectedWorldVersion = retirementRevision.WorldVersion,
+		.ExpectedTick = retirementRevision.Clock.Tick,
 		.OperationId = "server-retire",
 	};
 	const auto retired = session.RetireWorld(retire);
@@ -218,14 +340,198 @@ TEST_CASE("a server data factory owns one isolated lifecycle world", "[server][d
 	host.Shutdown();
 }
 
-TEST_CASE("server packages rehydrate systems without adding benchmark entities", "[server][data-factory]") {
+TEST_CASE("server factory reset preserves unrelated live world systems", "[server][data-factory]") {
 	server::Options options;
-	options.Entities = 4;
+	options.MaximumTicks = 0;
+	options.Unpaced = true;
 	options.DataFactory = true;
 	options.ControlPort = 0;
 	server::Server host;
 	REQUIRE(host.Initialise(options));
 	auto &session = *host.DataFactorySession();
+	const auto created = session.CreateWorld({
+		.Operation = DataFactoryWorldOperation::Create,
+		.InstanceId = "factory-world",
+		.TickRate = 60.0,
+		.OperationId = "retention-create",
+	});
+	REQUIRE(created.Status == DataFactoryStatus::Ok);
+	engine::world::WorldSettings holeSettings;
+	holeSettings.Name = engine::core::Name("retention-hole");
+	const auto hole = host.Worlds().Create(holeSettings);
+	REQUIRE(hole.IsValid());
+	engine::world::WorldSettings otherSettings;
+	otherSettings.Name = engine::core::Name("unrelated-server-world");
+	otherSettings.TickRate = 60.0;
+	const auto other = host.Worlds().Create(otherSettings);
+	REQUIRE(other.IsValid());
+	REQUIRE(host.Worlds().Destroy(hole) == engine::world::WorldStatus::Ok);
+	Store *original = nullptr;
+	uint64_t identity = 0;
+	unsigned calls = 0;
+	REQUIRE(host.Worlds().Enter(other, [&](Store &store, Scheduler &scheduler) {
+		original = &store;
+		identity = store.Identity();
+		scheduler.Add("server.retained-test", Phase::Simulation, [&](Store &visited) {
+			CHECK(&visited == original);
+			CHECK(host.Worlds().NameOf(other) == otherSettings.Name);
+			++calls;
+		});
+	}) == engine::world::WorldStatus::Ok);
+	host.Worlds().Tick(1.0f / 60.0f);
+	REQUIRE(calls == 1);
+	const auto factoryWorld = host.Primary();
+	session.SetPauseParticipant([](auto, auto, bool, std::string &) { return false; });
+	const auto refused = session.ResetWorld({
+		.Operation = DataFactoryWorldOperation::Reset,
+		.InstanceId = "factory-world",
+		.TickRate = 60.0,
+		.ExpectedWorldEpoch = created.WorldEpoch,
+		.ExpectedWorldVersion = created.WorldVersion,
+		.ExpectedTick = created.Clock.Tick,
+		.OperationId = "retention-refused-reset",
+	});
+	CHECK(refused.Status == DataFactoryStatus::RestoreIncomplete);
+	CHECK(host.Primary() == factoryWorld);
+	CHECK(host.Worlds().Find(otherSettings.Name) == other);
+	REQUIRE(host.Worlds().Enter(other, [&](Store &store, Scheduler &scheduler) {
+		CHECK(&store == original);
+		CHECK(store.Identity() == identity);
+		CHECK(scheduler.HasSystem("server.retained-test", Phase::Simulation));
+	}) == engine::world::WorldStatus::Ok);
+	session.SetPauseParticipant([](auto, auto, bool, std::string &) { return true; });
+	const auto reset = session.ResetWorld({
+		.Operation = DataFactoryWorldOperation::Reset,
+		.InstanceId = "factory-world",
+		.TickRate = 60.0,
+		.ExpectedWorldEpoch = created.WorldEpoch,
+		.ExpectedWorldVersion = created.WorldVersion,
+		.ExpectedTick = created.Clock.Tick,
+		.OperationId = "retention-reset",
+	});
+	REQUIRE(reset.Status == DataFactoryStatus::Ok);
+	CHECK(host.Primary() == factoryWorld);
+	const auto restored = host.Worlds().Find(engine::core::Name("unrelated-server-world"));
+	REQUIRE(restored.IsValid());
+	CHECK(restored == other);
+	REQUIRE(host.Worlds().Enter(restored, [&](Store &store, Scheduler &scheduler) {
+		CHECK(&store == original);
+		CHECK(store.Identity() == identity);
+		CHECK(scheduler.HasSystem("server.retained-test", Phase::Simulation));
+	}) == engine::world::WorldStatus::Ok);
+	host.Worlds().Tick(1.0f / 60.0f);
+	CHECK(calls == 2);
+	const auto packaged = engine::script::ExecuteDataScriptPackageTransaction(
+		{.Universe = host.Worlds(),
+		 .Session = session,
+		 .RuntimeOf = [](auto) -> engine::script::Runtime * { return nullptr; },
+		 .DiscardRuntime = [](auto) {},
+		 .MakeRuntime =
+			 [](Store &store, const engine::script::RuntimeLimits &limits) {
+				 return engine::script::MakeRuntime(store, engine::script::Language::Luau, limits);
+			 },
+		 .RunPackage = engine::script::RunDataScriptPackage,
+		 .InstallSystems = [](Store &, Scheduler &systems) { server::RegisterServerDiagnostics(systems); },
+		 .Admit =
+			 [](std::string_view source, std::string_view entry, std::string &error) {
+				 return engine::script::CheckDataScriptPackageSource(
+					 engine::script::Language::Luau, source, entry, error
+				 );
+			 },
+		 .Role = engine::script::HostRole::OfServer()},
+		{.InstanceId = "factory-world",
+		 .Manifest = PackageManifest("return"),
+		 .Source = "return",
+		 .Assets = {},
+		 .SourceHash = {},
+		 .Name = "package",
+		 .ExpectedTick = reset.Clock.Tick,
+		 .ExpectedEpoch = reset.WorldEpoch,
+		 .ExpectedVersion = reset.WorldVersion}
+	);
+	REQUIRE(packaged.Ran);
+	CHECK(host.Primary() == factoryWorld);
+	CHECK(host.Worlds().Find(otherSettings.Name) == other);
+	REQUIRE(host.Worlds().Enter(other, [&](Store &store, Scheduler &scheduler) {
+		CHECK(&store == original);
+		CHECK(store.Identity() == identity);
+		CHECK(scheduler.HasSystem("server.retained-test", Phase::Simulation));
+	}) == engine::world::WorldStatus::Ok);
+	host.Worlds().Tick(1.0f / 60.0f);
+	CHECK(calls == 3);
+	const auto retired = session.RetireWorld({
+		.Operation = DataFactoryWorldOperation::Retire,
+		.InstanceId = "factory-world",
+		.ExpectedWorldEpoch = packaged.Lifecycle.WorldEpoch,
+		.ExpectedWorldVersion = packaged.Lifecycle.WorldVersion,
+		.ExpectedTick = packaged.Lifecycle.Clock.Tick,
+		.OperationId = "retention-retire",
+	});
+	REQUIRE(retired.Status == DataFactoryStatus::Ok);
+	CHECK(host.Primary() == other);
+	CHECK(host.Worlds().Find(otherSettings.Name) == other);
+	host.Worlds().Tick(1.0f / 60.0f);
+	CHECK(calls == 4);
+	host.Shutdown();
+}
+
+TEST_CASE(
+	"factory retirement chooses a surviving primary after reentrant teardown", "[server][data-factory]"
+) {
+	server::Options options;
+	options.MaximumTicks = 0;
+	options.Unpaced = true;
+	options.DataFactory = true;
+	options.ControlPort = 0;
+	server::Server host;
+	REQUIRE(host.Initialise(options));
+	auto &session = *host.DataFactorySession();
+	const auto created = session.CreateWorld({
+		.Operation = DataFactoryWorldOperation::Create,
+		.InstanceId = "factory-retirement",
+		.TickRate = 60.0,
+		.OperationId = "create-retirement",
+	});
+	REQUIRE(created.Status == DataFactoryStatus::Ok);
+	const auto factory = host.Primary();
+	engine::world::WorldSettings firstSettings;
+	firstSettings.Name = engine::core::Name("first-survivor");
+	const auto first = host.Worlds().Create(firstSettings);
+	engine::world::WorldSettings secondSettings;
+	secondSettings.Name = engine::core::Name("second-survivor");
+	const auto second = host.Worlds().Create(secondSettings);
+	REQUIRE(first.IsValid());
+	REQUIRE(second.IsValid());
+	bool destructorRan = false;
+	engine::world::WorldStatus removed = engine::world::WorldStatus::NoSuchWorld;
+	REQUIRE(host.Worlds().Enter(factory, [&](Store &, Scheduler &scheduler) {
+		auto teardown = std::shared_ptr<int>(new int(0), [&](int *value) {
+			delete value;
+			destructorRan = true;
+			removed = host.Worlds().Destroy(first);
+		});
+		scheduler.Add("retirement-teardown", Phase::Simulation, [teardown](Store &) {});
+	}) == engine::world::WorldStatus::Ok);
+	const auto retired = session.RetireWorld({
+		.Operation = DataFactoryWorldOperation::Retire,
+		.InstanceId = "factory-retirement",
+		.ExpectedWorldEpoch = created.WorldEpoch,
+		.ExpectedWorldVersion = created.WorldVersion,
+		.ExpectedTick = created.Clock.Tick,
+		.OperationId = "retire-reentrant",
+	});
+	REQUIRE(retired.Status == DataFactoryStatus::Ok);
+	CHECK(destructorRan);
+	CHECK(removed == engine::world::WorldStatus::Ok);
+	CHECK(host.Primary() == second);
+	CHECK(host.Worlds().Find(secondSettings.Name) == second);
+	host.Shutdown();
+}
+
+TEST_CASE("server packages preserve authored entities and install diagnostics", "[server][data-factory]") {
+	engine::world::Universe universe;
+	engine::world::DataFactorySession session(universe);
+	session.SetPauseParticipant([](auto, auto, bool, std::string &) { return true; });
 	const auto created = session.CreateWorld(
 		{.Operation = DataFactoryWorldOperation::Create,
 		 .InstanceId = "package-world",
@@ -234,10 +540,42 @@ TEST_CASE("server packages rehydrate systems without adding benchmark entities",
 		 .OperationId = "create"}
 	);
 	REQUIRE(created.Status == DataFactoryStatus::Ok);
+	const auto world = universe.Find(engine::core::Name("package-world"));
+	std::shared_ptr<engine::script::Runtime> runtime;
+	REQUIRE(universe.Enter(world, [&](Store &store, Scheduler &systems) {
+		engine::scene::RegisterSceneClasses();
+		const Entity workspace = engine::scene::InstallServices(store);
+		engine::ecs::AttributeValue count;
+		count.Type = engine::ecs::PropertyType::Double;
+		count.Double = 4;
+		REQUIRE(engine::ecs::SetAttribute(store, workspace, engine::core::Name("ServerDefaultCount"), count));
+		std::string error;
+		engine::script::RuntimeLimits limits;
+		limits.Role = engine::script::HostRole::OfServer();
+		REQUIRE(
+			engine::examples::LoadScene(
+				store, systems, engine::examples::ExamplePath("ServerDefault.luau"), error, &runtime, &limits
+			)
+		);
+		// Authored scripts cannot be discarded by package replacement. Retain the
+		// authored entities and give the fixture a fresh, discardable binding VM.
+		systems = Scheduler{};
+		runtime.reset();
+		runtime = engine::script::MakeRuntime(store, engine::script::Language::Luau, limits);
+		REQUIRE(runtime != nullptr);
+	}) == engine::world::WorldStatus::Ok);
+	const size_t authoredEntities = Entities(universe, world);
+	size_t discardedRuntimes = 0;
 	const auto run = [&](const engine::world::DataFactoryReply &before) {
 		return engine::script::ExecuteDataScriptPackageTransaction(
-			{.Universe = host.Worlds(),
+			{.Universe = universe,
 			 .Session = session,
+			 .RuntimeOf = [&](auto) { return runtime.get(); },
+			 .DiscardRuntime =
+				 [&](auto) {
+					 if (runtime) ++discardedRuntimes;
+					 runtime.reset();
+				 },
 			 .MakeRuntime =
 				 [](Store &store, const engine::script::RuntimeLimits &limits) {
 					 return engine::script::MakeRuntime(store, engine::script::Language::Luau, limits);
@@ -265,11 +603,14 @@ TEST_CASE("server packages rehydrate systems without adding benchmark entities",
 	};
 	const auto first = run(session.Inspect("package-world"));
 	REQUIRE(first.Ran);
-	const size_t afterFirst = Entities(host.Worlds(), host.Primary());
+	CHECK(discardedRuntimes == 1);
+	CHECK(runtime == nullptr);
+	CHECK(Entities(universe, world) == authoredEntities);
 	const auto second = run(session.Inspect("package-world"));
 	REQUIRE(second.Ran);
-	CHECK(Entities(host.Worlds(), host.Primary()) == afterFirst);
-	REQUIRE(host.Worlds().Enter(host.Primary(), [](Store &, Scheduler &systems) {
+	CHECK(discardedRuntimes == 1);
+	CHECK(Entities(universe, world) == authoredEntities);
+	REQUIRE(universe.Enter(world, [](Store &, Scheduler &systems) {
 		CHECK(systems.HasSystem("chat", Phase::PreSimulation));
 		CHECK(systems.HasSystem("report", Phase::PreRender));
 	}) == engine::world::WorldStatus::Ok);
@@ -873,6 +1214,78 @@ TEST_CASE("a recorded run replays to the same state", "[server]") {
 	std::filesystem::remove(recording);
 }
 
+TEST_CASE("server replay preserves pending observed changes while rebinding", "[server][replay]") {
+	const bool withScript = GENERATE(false, true);
+	CAPTURE(withScript);
+	const auto recording = std::filesystem::temp_directory_path() / "mono-server-replay-pending.rec";
+	std::filesystem::remove(recording);
+	Entity changed;
+	Entity scriptTarget;
+	uint64_t version = 0;
+	{
+		server::Server host;
+		REQUIRE(host.Initialise(Headless(0, 0)));
+		host.Enter([&](Store &store) {
+			changed = store.CreateInstance(engine::scene::PartClass(), "pending");
+			REQUIRE(changed != engine::ecs::NULL_ENTITY);
+			if (withScript) {
+				scriptTarget = store.CreateInstance(engine::scene::PartClass(), "script-target");
+				REQUIRE(scriptTarget != engine::ecs::NULL_ENTITY);
+				const Entity workspace = engine::scene::WorkspaceOf(store);
+				REQUIRE(workspace != engine::ecs::NULL_ENTITY);
+				REQUIRE(store.SetParent(scriptTarget, workspace));
+				if (store.Resource<engine::script::SourceCache>() == nullptr)
+					store.SetResource(engine::script::SourceCache{});
+				const engine::core::Name path("replay-observed.luau");
+				store.ResourceMutable<engine::script::SourceCache>()->Set(
+					path, "workspace:FindFirstChild('script-target').Position = Vector3.new(9, 0, 0)"
+				);
+				const Entity script = engine::script::MakeScript(store, path.Text(), "replay-script", false);
+				REQUIRE(script != engine::ecs::NULL_ENTITY);
+				REQUIRE(store.SetParent(script, workspace));
+			}
+			store.Observe<Transform>();
+			store.ClearChanges();
+			auto *transform = store.GetMutable<Transform>(changed);
+			REQUIRE(transform != nullptr);
+			transform->Frame.Position.X = 42.0f;
+			REQUIRE(store.Changed<Transform>(changed));
+			version = store.ComponentChangeVersion<Transform>();
+		});
+		engine::world::Recorder recorder;
+		REQUIRE(recorder.Begin(host.Worlds()));
+		engine::core::ByteWriter bytes;
+		REQUIRE(recorder.Write(bytes));
+		std::ofstream file(recording, std::ios::binary);
+		REQUIRE(file.good());
+		file.write(
+			reinterpret_cast<const char *>(bytes.Bytes().data()), static_cast<std::streamsize>(bytes.Size())
+		);
+		REQUIRE(file.good());
+		host.Shutdown();
+	}
+	{
+		server::Server host;
+		server::Options options;
+		options.ReplayPath = recording;
+		REQUIRE(host.Initialise(options));
+		host.Enter([&](Store &store) {
+			REQUIRE(store.Alive(changed));
+			CHECK(store.Changed<Transform>(changed));
+			if (withScript) {
+				REQUIRE(store.Alive(scriptTarget));
+				CHECK(store.Get<Transform>(scriptTarget)->Frame.Position.X == 9.0f);
+				CHECK(store.Changed<Transform>(scriptTarget));
+				CHECK(store.ComponentChangeVersion<Transform>() > version);
+			} else {
+				CHECK(store.ComponentChangeVersion<Transform>() == version);
+			}
+		});
+		host.Shutdown();
+	}
+	std::filesystem::remove(recording);
+}
+
 TEST_CASE("recording a replay reproduces the recording it replayed", "[server]") {
 	const bool listening = GENERATE(false, true);
 	CAPTURE(listening);
@@ -1117,7 +1530,8 @@ TEST_CASE(
 }
 
 TEST_CASE(
-	"source portal admission holds the rig until client acceptance", "[server][portal-session][source-lease]"
+	"source portal admission holds the rig until client acceptance",
+	"[slow][server][portal-session][source-lease]"
 ) {
 	using namespace engine;
 	const int outcome = GENERATE(0, 1, 2, 3, 4, 5);
@@ -1142,6 +1556,10 @@ TEST_CASE(
 	}
 	options.Listening = true;
 	options.Transport = net::WireMode::Datagram;
+	// A routed departure renews its lease on this period; the waits below are
+	// one period plus a margin rather than the real five seconds.
+	options.PortalLeaseRenewSeconds = 0.25;
+	constexpr auto renewalWait = std::chrono::milliseconds(350);
 	server::Server host;
 	REQUIRE(host.Initialise(options));
 	scene::RegisterSceneClasses();
@@ -1560,7 +1978,7 @@ TEST_CASE(
 			CHECK(request.Claim == route.Claim);
 			CHECK(request.Attempt == route.Attempt);
 		}
-		const auto renewalAt = std::chrono::steady_clock::now() + std::chrono::milliseconds(5100);
+		const auto renewalAt = std::chrono::steady_clock::now() + renewalWait;
 		while (std::chrono::steady_clock::now() < renewalAt) {
 			poll();
 			std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -1579,7 +1997,7 @@ TEST_CASE(
 		adopted.Kind = game::PortalSessionKind::LeaseAdopted;
 		adoption(adopted);
 		adoption(adopted);
-		const auto retiredAt = std::chrono::steady_clock::now() + std::chrono::milliseconds(5100);
+		const auto retiredAt = std::chrono::steady_clock::now() + renewalWait;
 		while (std::chrono::steady_clock::now() < retiredAt) {
 			poll();
 			std::this_thread::sleep_for(std::chrono::milliseconds(10));

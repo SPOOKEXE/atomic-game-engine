@@ -28,6 +28,7 @@
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Schema.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/world/Universe.hpp>
 
 #include <algorithm>
@@ -393,6 +394,31 @@ namespace engine::control {
 			return true;
 		}
 
+		// The identity of the store a world holds now. Ids are only meaningful
+		// against it: Stop rebuilds a world from its snapshot and the new store
+		// reuses id numbers.
+		uint64_t StoreIdentityOf(world::Universe &universe, WorldId world) {
+			return universe.StoreIdentityOf(world);
+		}
+
+		// The optional `store` argument: an id read before the world was rebuilt
+		// would silently name a different instance, so a caller that passes the
+		// `store` it was given is refused once that store is gone.
+		bool
+		CurrentStore(world::Universe &universe, WorldId world, const json &arguments, std::string &failure) {
+			if (!arguments.contains("store")) return true;
+			if (!arguments["store"].is_number_unsigned()) {
+				failure = "`store` must be the unsigned identity world_tree reported";
+				return false;
+			}
+			const uint64_t current = StoreIdentityOf(universe, world);
+			if (arguments["store"].get<uint64_t>() == current) return true;
+			failure = "that world was rebuilt since its ids were read (store " +
+					  std::to_string(arguments["store"].get<uint64_t>()) + ", now " +
+					  std::to_string(current) + "); read ids again from world_tree";
+			return false;
+		}
+
 		// The `world` argument every tool shares.
 		//
 		// **Missing means the first one**, which is what a program with a single
@@ -405,22 +431,33 @@ namespace engine::control {
 					failure = "this program has no worlds";
 					return {};
 				}
-				return worlds.front();
+				return CurrentStore(universe, worlds.front(), arguments, failure) ? worlds.front()
+																				  : WorldId{};
 			}
 
 			const std::string wanted = arguments["world"].get<std::string>();
 			const WorldId found = universe.Find(core::Name(wanted.c_str()));
 			if (!found.IsValid()) {
 				failure = "no world called '" + wanted + "' - call world_list";
+				return found;
 			}
-			return found;
+			return CurrentStore(universe, found, arguments, failure) ? found : WorldId{};
 		}
 
 		json WorldSchema() {
 			return json{
 				{"type", "object"},
 				{"properties",
-				 json{{"world", json{{"type", "string"}, {"description", "Which scene, by name."}}}}},
+				 json{
+					 {"world", json{{"type", "string"}, {"description", "Which scene, by name."}}},
+					 {"store",
+					  json{
+						  {"type", "integer"},
+						  {"description",
+						   "Optional. The store identity world_tree reported; the call is refused if the "
+						   "world was rebuilt since, so an old id cannot name a different instance."}
+					  }},
+				 }},
 			};
 		}
 
@@ -621,6 +658,15 @@ namespace engine::control {
 			return true;
 		}
 
+		// Why a property write was refused, said plainly rather than as a bare
+		// false: an adopt-only store is a replica and takes no writes; otherwise
+		// the property's setter rejected the value itself (out of range, an
+		// unknown name, a reference to the wrong kind of instance).
+		inline std::string RefusedWrite(const Store &store) {
+			return store.AdoptOnly() ? "the scene is a replica and refuses writes"
+									 : "the property refused that value";
+		}
+
 		// Converts one JSON value into a property's storage and writes it.
 		bool WriteProperty(
 			Store &store,
@@ -638,7 +684,31 @@ namespace engine::control {
 
 				const std::string text = value.get<std::string>();
 				if (!store.SetProperty(instance, property, &text, sizeof(text))) {
-					failure = "the world refused the write - it may be running or a replica";
+					failure = RefusedWrite(store);
+					return false;
+				}
+				return true;
+			}
+
+			// A reference is the entity id a read reports, with null or the 0 a
+			// read gives for an empty reference clearing it. Checked against this
+			// scene here, because only the instance write has the store; the
+			// property's own setter decides whether the class it names is
+			// acceptable.
+			if (property.Type == PropertyType::Reference) {
+				ecs::Entity target;
+				if (value.is_number_unsigned()) {
+					target = ecs::Entity{value.get<uint64_t>()};
+					if (target != ecs::NULL_ENTITY && !store.Alive(target)) {
+						failure = "no instance with that id is alive in this scene";
+						return false;
+					}
+				} else if (!value.is_null()) {
+					failure = "a reference takes an instance id or null";
+					return false;
+				}
+				if (!store.SetProperty(instance, property, &target, sizeof(target))) {
+					failure = RefusedWrite(store);
 					return false;
 				}
 				return true;
@@ -657,9 +727,7 @@ namespace engine::control {
 			}
 
 			if (!store.SetProperty(instance, property, bytes, property.Size)) {
-				// The store refuses a write on an adopt-only world, which is what
-				// a replica is. Said plainly rather than as a bare false.
-				failure = "the world refused the write - it may be running or a replica";
+				failure = RefusedWrite(store);
 				return false;
 			}
 			return true;
@@ -692,7 +760,12 @@ namespace engine::control {
 		return json{{"components", std::move(out)}, {"count", ecs::Components::Count()}};
 	}
 
-	inline void Surface::AddUniverseTools(world::Universe &universe, bool writable, bool includeEngineInfo) {
+	inline void Surface::AddUniverseTools(
+		world::Universe &universe,
+		bool writable,
+		bool includeEngineInfo,
+		std::function<void(world::WorldId)> onMutation
+	) {
 		world::Universe *worlds = &universe;
 
 		if (includeEngineInfo)
@@ -719,7 +792,7 @@ namespace engine::control {
 		//
 		// Every field here comes from the registry rather than from a list kept
 		// beside it, for `componentdoc`'s reason: a hand-maintained copy of a
-		// generated fact is the one that goes stale. `docs/ECS_COMPONENTS.md` is
+		// generated fact is the one that goes stale. `docs/engine/ECS_COMPONENTS.md` is
 		// the same table with a written purpose per row, which this cannot carry
 		// because the purpose lives in a file and not in the process.
 		//
@@ -826,7 +899,9 @@ namespace engine::control {
 				});
 
 				return json{
-					{"world", std::string(worlds->NameOf(world).Text())}, {"roots", std::move(roots)}
+					{"world", std::string(worlds->NameOf(world).Text())},
+					{"store", StoreIdentityOf(*worlds, world)},
+					{"roots", std::move(roots)}
 				};
 			},
 		});
@@ -845,7 +920,7 @@ namespace engine::control {
 				if (!failure.empty()) {
 					return nullptr;
 				}
-				if (!arguments.contains("id")) {
+				if (!arguments.contains("id") || !arguments["id"].is_number_unsigned()) {
 					failure = "instance_get needs an `id` - take one from world_tree";
 					return nullptr;
 				}
@@ -861,6 +936,7 @@ namespace engine::control {
 					found = true;
 					out = json{
 						{"id", instance.Id},
+						{"store", store.Identity()},
 						{"name", std::string(store.InstanceNameOf(instance).Text())},
 						{"properties", ReadProperties(store, instance)},
 					};
@@ -890,7 +966,7 @@ namespace engine::control {
 					schema["properties"]["parent"] = json{{"type", "integer"}};
 					return schema;
 				},
-				[worlds](const json &arguments, std::string &failure) -> json {
+				[worlds, onMutation](const json &arguments, std::string &failure) -> json {
 					const WorldId world = WorldArgument(*worlds, arguments, failure);
 					if (!failure.empty()) return nullptr;
 					if (worlds->IsRemote(world)) {
@@ -955,7 +1031,12 @@ namespace engine::control {
 						failure = "the scene could not create an entity";
 						return nullptr;
 					}
-					return json{{"id", created.Id}, {"world", std::string(worlds->NameOf(world).Text())}};
+					if (onMutation) onMutation(world);
+					return json{
+						{"id", created.Id},
+						{"store", StoreIdentityOf(*worlds, world)},
+						{"world", std::string(worlds->NameOf(world).Text())}
+					};
 				},
 			});
 
@@ -969,7 +1050,7 @@ namespace engine::control {
 					schema["required"] = json::array({"id"});
 					return schema;
 				},
-				[worlds](const json &arguments, std::string &failure) -> json {
+				[worlds, onMutation](const json &arguments, std::string &failure) -> json {
 					const WorldId world = WorldArgument(*worlds, arguments, failure);
 					if (!failure.empty()) return nullptr;
 					if (worlds->IsRemote(world)) {
@@ -994,6 +1075,7 @@ namespace engine::control {
 							store.Destroy(entity);
 					});
 					if (!failure.empty()) return nullptr;
+					if (onMutation) onMutation(world);
 					return json{{"id", entity.Id}, {"ok", true}};
 				},
 			});
@@ -1001,7 +1083,8 @@ namespace engine::control {
 			Add(Tool{
 				"instance_set",
 				"Writes one property of one instance. Vector3 and Color3 take an object of named "
-				"components; an enum takes its member name as a string.",
+				"components; an enum takes its member name as a string; a reference takes an instance "
+				"id from the same scene, or null to clear it.",
 				[] {
 					json schema = WorldSchema();
 					schema["properties"]["id"] = json{{"type", "integer"}};
@@ -1010,12 +1093,13 @@ namespace engine::control {
 					schema["required"] = json::array({"id", "property", "value"});
 					return schema;
 				},
-				[worlds](const json &arguments, std::string &failure) -> json {
+				[worlds, onMutation](const json &arguments, std::string &failure) -> json {
 					const WorldId world = WorldArgument(*worlds, arguments, failure);
 					if (!failure.empty()) {
 						return nullptr;
 					}
-					if (!arguments.contains("id") || !arguments.contains("property")) {
+					if (!arguments.contains("id") || !arguments["id"].is_number_unsigned() ||
+						!arguments.contains("property")) {
 						failure = "instance_set needs `id`, `property` and `value`";
 						return nullptr;
 					}
@@ -1025,6 +1109,7 @@ namespace engine::control {
 					const json value = arguments.value("value", json(nullptr));
 
 					std::string problem;
+					bool changed = false;
 					worlds->Enter(world, [&](Store &store) {
 						if (!store.Alive(instance)) {
 							problem = "no such instance";
@@ -1050,13 +1135,20 @@ namespace engine::control {
 							problem = "'" + name + "' is read-only";
 							return;
 						}
-						WriteProperty(store, instance, *found, value, problem);
+						const json before = onMutation ? ReadProperty(store, instance, *found) : json();
+						if (WriteProperty(store, instance, *found, value, problem)) {
+							if (onMutation) {
+								const json after = ReadProperty(store, instance, *found);
+								changed = before.is_null() || after.is_null() || before != after;
+							}
+						}
 					});
 
 					if (!problem.empty()) {
 						failure = problem;
 						return nullptr;
 					}
+					if (changed && onMutation) onMutation(world);
 					return json{{"ok", true}};
 				},
 			});
@@ -1171,7 +1263,7 @@ namespace engine::control {
 				if (!failure.empty()) {
 					return nullptr;
 				}
-				if (!arguments.contains("id") || !arguments["id"].is_number()) {
+				if (!arguments.contains("id") || !arguments["id"].is_number_unsigned()) {
 					failure = "which entity? - call entity_query or world_tree";
 					return nullptr;
 				}
@@ -1224,7 +1316,7 @@ namespace engine::control {
 					schema["required"] = json::array({"id", "component"});
 					return schema;
 				},
-				[worlds](const json &arguments, std::string &failure) -> json {
+				[worlds, onMutation](const json &arguments, std::string &failure) -> json {
 					const WorldId world = WorldArgument(*worlds, arguments, failure);
 					if (!failure.empty()) return nullptr;
 					if (worlds->IsRemote(world)) {
@@ -1259,6 +1351,7 @@ namespace engine::control {
 							store.RemoveComponent(entity, component);
 					});
 					if (!failure.empty()) return nullptr;
+					if (onMutation) onMutation(world);
 					return json{
 						{"id", entity.Id}, {"component", std::string(schema->Name().Text())}, {"ok", true}
 					};
@@ -1269,7 +1362,8 @@ namespace engine::control {
 				"component_set",
 				"Writes fields of one component on one entity, adding it when the entity does not "
 				"carry it yet. Fields left out keep what they had; a fresh component starts at "
-				"zero. Vector3 and Color3 take an object of named components, as instance_set does.",
+				"zero. Vector3 and Color3 take an object of named components, as instance_set does. "
+				"Replica scenes cannot be changed here.",
 				[] {
 					json schema = WorldSchema();
 					schema["properties"]["id"] = json{{"type", "integer"}};
@@ -1278,12 +1372,16 @@ namespace engine::control {
 					schema["required"] = json::array({"id", "component", "fields"});
 					return schema;
 				},
-				[worlds](const json &arguments, std::string &failure) -> json {
+				[worlds, onMutation](const json &arguments, std::string &failure) -> json {
 					const WorldId world = WorldArgument(*worlds, arguments, failure);
 					if (!failure.empty()) {
 						return nullptr;
 					}
-					if (!arguments.contains("id") || !arguments["id"].is_number()) {
+					if (worlds->IsRemote(world)) {
+						failure = "that scene is owned by another process";
+						return nullptr;
+					}
+					if (!arguments.contains("id") || !arguments["id"].is_number_unsigned()) {
 						failure = "which entity? - call entity_query or world_tree";
 						return nullptr;
 					}
@@ -1300,8 +1398,13 @@ namespace engine::control {
 
 					const ecs::Entity entity(arguments["id"].get<uint64_t>());
 					json written = json::array();
+					bool changed = false;
 
 					worlds->Enter(world, [&](Store &store) {
+						if (store.AdoptOnly()) {
+							failure = "that scene is a replica";
+							return;
+						}
 						if (!store.Alive(entity)) {
 							failure = "no such entity in that scene";
 							return;
@@ -1317,9 +1420,12 @@ namespace engine::control {
 
 						// The current value first, so a field the caller left
 						// out keeps it.
-						if (const void *held = store.GetComponent(entity, id); held != nullptr) {
+						const void *held = store.GetComponent(entity, id);
+						if (held != nullptr) {
 							descriptor.Destruct(value.data(), 1);
 							descriptor.CopyConstruct(value.data(), held, 1);
+						} else {
+							changed = true;
 						}
 
 						for (const auto &field : arguments["fields"].items()) {
@@ -1355,6 +1461,33 @@ namespace engine::control {
 						}
 
 						if (failure.empty()) {
+							if (onMutation && held != nullptr) {
+								for (const auto &field : arguments["fields"].items()) {
+									const ecs::FieldDescriptor *found =
+										schema->Find(std::string_view(field.key()));
+									alignas(8) std::array<std::byte, 8> beforeScratch{};
+									alignas(8) std::array<std::byte, 8> afterScratch{};
+									const void *before =
+										ecs::Schemas::ReadField(held, *found, beforeScratch.data());
+									const void *after =
+										ecs::Schemas::ReadField(value.data(), *found, afterScratch.data());
+									if (before == nullptr || after == nullptr) {
+										changed = true;
+										break;
+									}
+									const json oldValue =
+										found->Type == PropertyType::String
+											? json(*static_cast<const std::string *>(before))
+											: ValueToJson(found->Type, before);
+									const json newValue = found->Type == PropertyType::String
+															  ? json(*static_cast<const std::string *>(after))
+															  : ValueToJson(found->Type, after);
+									if (oldValue.is_null() || newValue.is_null() || oldValue != newValue) {
+										changed = true;
+										break;
+									}
+								}
+							}
 							store.SetComponent(entity, id, value.data());
 						}
 						descriptor.Destruct(value.data(), 1);
@@ -1363,6 +1496,7 @@ namespace engine::control {
 					if (!failure.empty()) {
 						return nullptr;
 					}
+					if (changed && onMutation) onMutation(world);
 					return json{
 						{"id", entity.Id},
 						{"component", std::string(schema->Name().Text())},

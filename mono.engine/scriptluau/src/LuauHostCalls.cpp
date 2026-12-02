@@ -26,8 +26,11 @@
 #include "LuauBindings.hpp"
 
 #include <engine/core/Log.hpp>
+#include <engine/script/EcsInstanceMethods.hpp>
 
 #include <algorithm>
+#include <cstdlib>
+#include <luacode.h>
 #include <lualib.h>
 #include <string>
 #include <string_view>
@@ -110,6 +113,13 @@ namespace engine::script {
 				return true;
 			}
 
+			case LUA_TBUFFER: {
+				size_t length = 0;
+				const auto *bytes = static_cast<const char *>(lua_tobuffer(state, index, &length));
+				out = HostValue::Bytes(std::string(bytes, length));
+				return true;
+			}
+
 			case LUA_TFUNCTION: {
 				// **The registry, and a counter for the id.** An address would
 				// be stable and would also be an address, which this module's
@@ -117,7 +127,7 @@ namespace engine::script {
 				LuauContext &context = ContextOf(state);
 
 				lua_pushvalue(state, index);
-				const int reference = lua_ref(state, -1);
+				const int reference = RetainLuauValue(state, -1);
 				lua_pop(state, 1);
 
 				const HostCallback callback{++context.NextHostCallback};
@@ -265,6 +275,11 @@ namespace engine::script {
 			case HostTag::CFrame:
 				*PushCFrame(state) = value.Frame;
 				return;
+			case HostTag::Buffer: {
+				void *bytes = lua_newbuffer(state, value.Text.size());
+				std::copy(value.Text.begin(), value.Text.end(), static_cast<char *>(bytes));
+				return;
+			}
 
 			case HostTag::Array: {
 				lua_newtable(state);
@@ -292,6 +307,54 @@ namespace engine::script {
 				return;
 			}
 			lua_pushnil(state);
+		}
+
+		// Sends one call to the host and pushes its answer, raising its refusal
+		// or suspending the caller when the host asked to.
+		int AnswerHostCall(
+			lua_State *state, LuauContext &context, const char *name, std::vector<HostValue> &arguments
+		) {
+			if (!ReadOnlyMethodName(name)) RequireWorldWritable(state, name);
+			HostValue result;
+			std::string failure;
+
+			// A data-script package has to finish within its run, so it never waits.
+			const bool suspendable = lua_isyieldable(state) != 0 && context.Package == nullptr;
+			HostSurface &host = *context.Host;
+			const HostSurface::CallState enclosing = host.BeginCall(suspendable);
+			const bool answered = host.Call(name, arguments, result, failure);
+			const uint64_t token = host.EndCall(enclosing);
+
+			if (!answered) {
+				// **The host's own words.** A program refusing a call knows why
+				// and the script author is the person who has to act on it, so
+				// nothing here rewrites the message.
+				luaL_errorL(state, "%s: %s", name, failure.c_str());
+			}
+
+			if (token != 0) {
+				// Held like any suspended thread, so it outlives the gap until
+				// `PumpHostCalls` resumes it with the host's answer.
+				lua_pushthread(state);
+				const CallbackRef reference = RetainLuauValue(state, -1);
+				lua_pop(state, 1);
+				context.Threads.insert_or_assign(state, reference);
+				context.AwaitedHostCalls.insert_or_assign(token, state);
+				return lua_yield(state, 0);
+			}
+
+			// A tuple answer is several return values, which is Roblox's shape
+			// for calls like `ChangeHistoryService:GetCanUndo()`.
+			if (result.Tag == HostTag::Array && result.Spread) {
+				lua_checkstack(state, static_cast<int>(result.Items.size()));
+				for (const HostValue &item : result.Items) {
+					PushHostValue(state, item);
+				}
+				return static_cast<int>(result.Items.size());
+			}
+
+			PushHostValue(state, result);
+			return 1;
 		}
 
 		// `host.<Name>(...)`, for whichever name this closure was built with.
@@ -332,19 +395,247 @@ namespace engine::script {
 				arguments.push_back(std::move(value));
 			}
 
-			HostValue result;
-			std::string failure;
+			return AnswerHostCall(state, context, name, arguments);
+		}
+	}
 
-			if (!context.Host->Call(name, arguments, result, failure)) {
-				// **The host's own words.** A program refusing a call knows why
-				// and the script author is the person who has to act on it, so
-				// nothing here rewrites the message.
-				luaL_errorL(state, "%s: %s", name, failure.c_str());
+	namespace {
+		// Reads stack values `first..top` as host arguments for `name`.
+		std::vector<HostValue> ReadHostArguments(lua_State *state, int first, const char *name) {
+			const int count = lua_gettop(state);
+			std::vector<HostValue> arguments;
+			arguments.reserve(static_cast<size_t>(std::max(0, count - first + 1)));
+			for (int at = first; at <= count; at++) {
+				HostValue value;
+				if (!ReadHostValue(state, at, value, 0)) {
+					luaL_errorL(state, "argument %d of %s has no host representation", at - first + 1, name);
+				}
+				arguments.push_back(std::move(value));
+			}
+			return arguments;
+		}
+
+		// Whether stack slot `index` holds the instance `subject`.
+		bool IsSubject(lua_State *state, int index, Entity subject) {
+			void *value = lua_touserdatatagged(state, index, TAG_INSTANCE);
+			return value != nullptr && *static_cast<Entity *>(value) == subject;
+		}
+
+		// `instance:Method(...)` for a host-declared `@Class:Method`, or a flat
+		// host call reached through the host global.
+		//
+		// Upvalues: the context, the member name or nil, the flat name or nil,
+		// and the subject instance. A colon call (argument one is the subject)
+		// goes to the member; any other call goes to the flat name when there
+		// is one, so `plugin.CreateToolbar("x")` keeps its table meaning while
+		// `plugin:CreateToolbar("x")` gets Roblox's.
+		int HostMemberCall(lua_State *state) {
+			LuauContext &context = UpvalueContext(state);
+			if (context.Host == nullptr) {
+				luaL_errorL(state, "this program offers no host surface");
+			}
+			const char *member = lua_tostring(state, lua_upvalueindex(3));
+			const char *flat = lua_tostring(state, lua_upvalueindex(4));
+			void *held = lua_touserdatatagged(state, lua_upvalueindex(5), TAG_INSTANCE);
+			const Entity subject = held != nullptr ? *static_cast<Entity *>(held) : Entity{};
+
+			const bool colon = lua_gettop(state) >= 1 && IsSubject(state, 1, subject);
+			if (member != nullptr && (colon || flat == nullptr)) {
+				std::vector<HostValue> arguments = ReadHostArguments(state, colon ? 2 : 1, member);
+				arguments.insert(arguments.begin(), HostValue::Of(subject));
+				return AnswerHostCall(state, context, member, arguments);
+			}
+			std::vector<HostValue> arguments = ReadHostArguments(state, 1, flat);
+			return AnswerHostCall(state, context, flat, arguments);
+		}
+
+		// The first `@Class<separator>name` the host declares for `instance`'s
+		// class or one of its ancestors, or empty.
+		std::string
+		FindHostMember(LuauContext &context, Entity instance, char separator, std::string_view name) {
+			if (context.HostMembers.empty()) return {};
+			ecs::ClassId owner = context.World->ClassOf(instance);
+			while (owner.IsValid()) {
+				const ecs::ClassInfo &info = ecs::Classes::Describe(owner);
+				std::string key = "@" + std::string(info.Name.Text()) + separator + std::string(name);
+				if (context.HostMembers.contains(key)) return key;
+				owner = info.Parent;
+			}
+			return {};
+		}
+
+		void PushMemberClosure(
+			lua_State *state,
+			LuauContext &context,
+			Entity instance,
+			const std::string &member,
+			const std::string &flat,
+			std::string_view name
+		) {
+			lua_pushlightuserdata(state, &context);
+			if (member.empty())
+				lua_pushnil(state);
+			else
+				lua_pushlstring(state, member.data(), member.size());
+			if (flat.empty())
+				lua_pushnil(state);
+			else
+				lua_pushlstring(state, flat.data(), flat.size());
+			PushInstanceValue(state, instance);
+			const std::string debugName(name);
+			lua_pushcclosure(state, HostMemberCall, debugName.c_str(), 4);
+		}
+
+		// Builds a signal around one raw host member; see `IsHostSignal`. The
+		// handler list lives in Luau so the host keeps one callback per member,
+		// and a direct call `Service.OnX(f)` still reaches the host unchanged.
+		constexpr std::string_view SIGNAL_FACTORY = R"(
+local raw = ...
+local handlers = {}
+local installed = false
+local function dispatch(...)
+	for _, handler in table.clone(handlers) do
+		handler(...)
+	end
+end
+local function connect(once, handler)
+	if type(handler) ~= "function" then
+		error("Connect expects a function", 3)
+	end
+	if not installed then
+		raw(dispatch)
+		installed = true
+	end
+	local connection = { Connected = true }
+	local entry
+	function connection.Disconnect()
+		if not connection.Connected then
+			return
+		end
+		connection.Connected = false
+		local at = table.find(handlers, entry)
+		if at then
+			table.remove(handlers, at)
+		end
+	end
+	entry = if once then function(...)
+		connection.Disconnect()
+		handler(...)
+	end else handler
+	table.insert(handlers, entry)
+	return connection
+end
+return setmetatable({
+	Connect = function(_, handler)
+		return connect(false, handler)
+	end,
+	Once = function(_, handler)
+		return connect(true, handler)
+	end,
+}, {
+	__call = function(_, ...)
+		installed = false
+		return raw(...)
+	end,
+})
+)";
+
+		// Replaces the raw host function on top of the stack with a signal
+		// table wrapping it. Leaves the raw function in place if the factory
+		// cannot be built, so the member still works as a plain call.
+		void WrapSignal(lua_State *state) {
+			lua_CompileOptions options = {};
+			size_t bytecodeSize = 0;
+			char *bytecode =
+				luau_compile(SIGNAL_FACTORY.data(), SIGNAL_FACTORY.size(), &options, &bytecodeSize);
+			if (bytecode == nullptr) {
+				return;
+			}
+			const int loaded = luau_load(state, "=signal", bytecode, bytecodeSize, 0);
+			std::free(bytecode);
+			if (loaded != 0) {
+				ENGINE_ERROR("host signal factory did not load: {}", lua_tostring(state, -1));
+				lua_pop(state, 1);
+				return;
 			}
 
-			PushHostValue(state, result);
-			return 1;
+			lua_pushvalue(state, -2);
+			if (lua_pcall(state, 1, 1, 0) != LUA_OK) {
+				ENGINE_ERROR("host signal factory failed: {}", lua_tostring(state, -1));
+				lua_pop(state, 1);
+				return;
+			}
+			lua_setreadonly(state, -1, 1);
+			lua_remove(state, -2);
 		}
+	}
+
+	bool PushHostMember(lua_State *state, Entity instance, std::string_view name) {
+		LuauContext &context = ContextOf(state);
+		if (context.Host == nullptr) return false;
+
+		const std::string method = FindHostMember(context, instance, ':', name);
+		const bool global = context.HostGlobal != ecs::NULL_ENTITY && instance == context.HostGlobal;
+		const std::string flat =
+			global && context.HostFlatNames.contains(std::string(name)) ? std::string(name) : std::string();
+		if (!method.empty() || !flat.empty()) {
+			PushMemberClosure(state, context, instance, method, flat, name);
+			return true;
+		}
+
+		if (const std::string event = FindHostMember(context, instance, '!', name); !event.empty()) {
+			PushSignal(state, SignalKind::HostEvent, instance, core::Name(name));
+			return true;
+		}
+
+		if (const std::string property = FindHostMember(context, instance, '.', name); !property.empty()) {
+			std::vector<HostValue> arguments{HostValue::Of(instance)};
+			HostValue result;
+			std::string failure;
+			HostSurface &host = *context.Host;
+			const HostSurface::CallState enclosing = host.BeginCall(false);
+			const bool answered = host.Call(property, arguments, result, failure);
+			host.EndCall(enclosing);
+			if (!answered) {
+				luaL_errorL(state, "%s: %s", property.c_str(), failure.c_str());
+			}
+			PushHostValue(state, result);
+			return true;
+		}
+		return false;
+	}
+
+	bool WriteHostMember(lua_State *state, Entity instance, std::string_view name, int valueIndex) {
+		LuauContext &context = ContextOf(state);
+		if (context.Host == nullptr) return false;
+		const std::string property = FindHostMember(context, instance, '.', name);
+		if (property.empty()) return false;
+		RequireWorldWritable(state, property.c_str());
+
+		std::vector<HostValue> arguments{HostValue::Of(instance), HostValue{}};
+		if (!ReadHostValue(state, valueIndex, arguments[1], 0)) {
+			luaL_errorL(state, "the value for %s has no host representation", property.c_str());
+		}
+		HostValue result;
+		std::string failure;
+		HostSurface &host = *context.Host;
+		const HostSurface::CallState enclosing = host.BeginCall(false);
+		const bool answered = host.Call(property, arguments, result, failure);
+		host.EndCall(enclosing);
+		if (!answered) {
+			luaL_errorL(state, "%s: %s", property.c_str(), failure.c_str());
+		}
+		return true;
+	}
+
+	std::string
+	FireHostEvent(lua_State *state, Entity subject, std::string_view event, HostArguments arguments) {
+		for (const HostValue &argument : arguments) {
+			PushHostValue(state, argument);
+		}
+		return FireSignal(
+			state, SignalKind::HostEvent, subject, static_cast<int>(arguments.size()), core::Name(event)
+		);
 	}
 
 	void OpenHost(lua_State *state) {
@@ -386,10 +677,18 @@ namespace engine::script {
 		std::vector<std::string> flat;
 		std::vector<std::pair<std::string, std::vector<std::string>>> services;
 
+		context.HostMembers.clear();
+		context.HostFlatNames.clear();
+		context.HostGlobal = context.Host->GlobalInstance();
 		for (const std::string &name : context.Host->Names()) {
+			if (!name.empty() && name.front() == '@') {
+				context.HostMembers.insert(name);
+				continue;
+			}
 			const size_t dot = name.find('.');
 			if (dot == std::string::npos) {
 				flat.push_back(name);
+				context.HostFlatNames.insert(name);
 				continue;
 			}
 
@@ -424,6 +723,12 @@ namespace engine::script {
 		// the first one's replacement.
 		lua_setreadonly(state, -1, 1);
 
+		// An instance global replaces the table. The flat names stay reachable
+		// as members of that instance through `PushHostMember`.
+		if (context.HostGlobal != ecs::NULL_ENTITY) {
+			lua_pop(state, 1);
+			PushInstanceValue(state, context.HostGlobal);
+		}
 		const std::string global(context.Host->GlobalName());
 		lua_setfield(state, -2, global.c_str());
 
@@ -442,6 +747,9 @@ namespace engine::script {
 				lua_pushvalue(state, -3);
 
 				lua_pushcclosure(state, HostCall, method.c_str(), 3);
+				if (IsHostSignal(method)) {
+					WrapSignal(state);
+				}
 				lua_setfield(state, -2, method.c_str());
 			}
 
@@ -457,6 +765,7 @@ namespace engine::script {
 
 	bool
 	CallHostCallback(lua_State *state, HostCallback callback, HostArguments arguments, HostValue *result) {
+		ReapLuauSources(state);
 		LuauContext &context = ContextOf(state);
 
 		const auto found = context.HostCallbacks.find(callback.Id);
@@ -464,20 +773,59 @@ namespace engine::script {
 			return false;
 		}
 
-		lua_getref(state, found->second);
+		if (!PushLuauValue(state, found->second)) {
+			lua_pop(state, 1);
+			return false;
+		}
+		const ecs::Entity source = context.RetainedValues.at(found->second).Source;
 		for (const HostValue &argument : arguments) {
 			PushHostValue(state, argument);
 		}
 
-		const int results = result != nullptr ? 1 : 0;
-		if (lua_pcall(state, static_cast<int>(arguments.size()), results, 0) != LUA_OK) {
+		if (result == nullptr) {
+			// **A handler whose answer nobody reads runs as its own coroutine**,
+			// as a signal connection does, so it may wait: on `task.wait`, or on
+			// a host call the host answers later. One whose answer is read has to
+			// finish inside this call, so it stays a plain call that cannot wait.
+			//
+			// A handler whose script has gone, or a nil one, does nothing, as
+			// `CallLuauValue` treats them.
+			if ((source != ecs::NULL_ENTITY && !context.World->Alive(source)) ||
+				lua_isnil(state, -static_cast<int>(arguments.size()) - 1)) {
+				lua_pop(state, static_cast<int>(arguments.size()) + 1);
+				return true;
+			}
+			lua_State *thread = lua_newthread(state);
+			context.ThreadSources.insert_or_assign(thread, source);
+			luaL_sandboxthread(thread);
+			lua_insert(state, -static_cast<int>(arguments.size()) - 2);
+			lua_xmove(state, thread, static_cast<int>(arguments.size()) + 1);
+			const int status = lua_resume(thread, state, static_cast<int>(arguments.size()));
+			bool ok = true;
+			if (status == LUA_YIELD && !ThreadIsScheduled(context, thread)) {
+				ENGINE_ERROR("host callback yielded without a deterministic resume source");
+				ok = false;
+			} else if (status != LUA_OK && status != LUA_YIELD) {
+				const char *message = lua_tostring(thread, -1);
+				ENGINE_ERROR("host callback failed: {}", message != nullptr ? message : "unknown");
+				ok = false;
+			}
+			lua_pop(state, 1);
+			return ok;
+		}
+
+		const int results = 1;
+		if (CallLuauValue(state, static_cast<int>(arguments.size()), results, 0) != LUA_OK) {
 			const char *message = lua_tostring(state, -1);
 			ENGINE_ERROR("host callback failed: {}", message != nullptr ? message : "unknown");
 			lua_pop(state, 1);
 			return false;
 		}
-		if (result != nullptr) {
+		{
+			const ecs::Entity previous = ExecutionSource(state);
+			context.ThreadSources.insert_or_assign(state, source);
 			const bool read = ReadHostValue(state, -1, *result, 0);
+			context.ThreadSources.insert_or_assign(state, previous);
 			lua_pop(state, 1);
 			if (!read) {
 				ENGINE_ERROR("host callback returned a value with no host representation");
@@ -485,6 +833,44 @@ namespace engine::script {
 			}
 		}
 		return true;
+	}
+
+	std::string PumpHostCalls(lua_State *state) {
+		LuauContext &context = ContextOf(state);
+		if (context.HostResolutions.empty()) return {};
+		std::vector<LuauContext::HostResolution> resolutions;
+		resolutions.swap(context.HostResolutions);
+
+		std::string firstError;
+		for (LuauContext::HostResolution &resolution : resolutions) {
+			const auto waiting = context.AwaitedHostCalls.find(resolution.Token);
+			if (waiting == context.AwaitedHostCalls.end()) continue;
+			lua_State *thread = waiting->second;
+			context.AwaitedHostCalls.erase(waiting);
+			const auto held = context.Threads.find(thread);
+			if (held == context.Threads.end()) continue;
+			const CallbackRef reference = held->second;
+			context.Threads.erase(held);
+
+			int status = LUA_OK;
+			if (resolution.Succeeded) {
+				PushHostValue(thread, resolution.Value);
+				status = lua_resume(thread, nullptr, 1);
+			} else {
+				lua_pushstring(thread, resolution.Failure.c_str());
+				status = lua_resumeerror(thread, nullptr);
+			}
+			if (status != LUA_OK && status != LUA_YIELD && firstError.empty()) {
+				const char *message = lua_tostring(thread, -1);
+				firstError = message != nullptr ? message : "a resumed host call failed";
+				if (const char *trace = lua_debugtrace(thread); trace != nullptr) {
+					firstError += "\n";
+					firstError += trace;
+				}
+			}
+			ReleaseLuauValue(state, reference);
+		}
+		return firstError;
 	}
 
 	void ReleaseHostCallback(lua_State *state, HostCallback callback) {
@@ -495,7 +881,7 @@ namespace engine::script {
 			return;
 		}
 
-		lua_unref(state, found->second);
+		ReleaseLuauValue(state, found->second);
 		context.HostCallbacks.erase(found);
 	}
 }

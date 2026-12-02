@@ -1690,6 +1690,149 @@ TEST_CASE("entity lifecycle tools create, parent, remove, and destroy on the own
 	CHECK(Called(surface, "entity_destroy", json{{"id", raw["id"]}})["ok"]);
 }
 
+TEST_CASE("universe mutation observer reports successful edits outside the world", "[control]") {
+	const auto root = Classes::RegisterInstanceRoot();
+	const std::string className = Unique("observed-class");
+	REQUIRE(Classes::Register(className, root, {}).IsValid());
+	const std::string component = Unique("observed-component");
+	const FieldSpec fields[] = {
+		{"Amount", PropertyType::Int32},
+		{"Label", PropertyType::String},
+		{"Small", PropertyType::Int32, {}, FieldPacking::Int4},
+	};
+	REQUIRE(Schemas::Register(component, fields).Why == Schemas::Status::Ok);
+	Universe universe;
+	const WorldId world = MakeWorld(universe, "control-observed");
+	Surface surface("test", "a suite");
+	size_t edits = 0;
+	RegisterCustomFeature(surface, "observed.universe", [&](Surface &target) {
+		target.AddUniverseTools(universe, true, false, [&](WorldId changed) {
+			CHECK(changed == world);
+			bool entered = false;
+			universe.Enter(changed, [&](Store &) { entered = true; });
+			CHECK(entered);
+			++edits;
+		});
+	});
+	const json created = Called(surface, "entity_create", json{{"class", className}, {"name", "Before"}});
+	CHECK(edits == 1);
+	Called(surface, "instance_set", json{{"id", created["id"]}, {"property", "Name"}, {"value", "Before"}});
+	CHECK(edits == 1);
+	Called(surface, "instance_set", json{{"id", created["id"]}, {"property", "Name"}, {"value", "After"}});
+	CHECK(edits == 2);
+	bool failed = false;
+	Called(
+		surface, "instance_set", json{{"id", created["id"]}, {"property", "Missing"}, {"value", 1}}, failed
+	);
+	CHECK(failed);
+	CHECK(edits == 2);
+	Called(
+		surface,
+		"component_set",
+		json{{"id", created["id"]}, {"component", component}, {"fields", {{"Amount", 7}}}}
+	);
+	CHECK(edits == 3);
+	Called(
+		surface,
+		"component_set",
+		json{{"id", created["id"]}, {"component", component}, {"fields", {{"Amount", 8}, {"Missing", 1}}}},
+		failed
+	);
+	CHECK(failed);
+	CHECK(edits == 3);
+	CHECK(
+		Called(
+			surface, "component_get", json{{"id", created["id"]}, {"component", component}}
+		)["fields"]["Amount"] == 7
+	);
+	Called(
+		surface,
+		"component_set",
+		json{{"id", created["id"]}, {"component", component}, {"fields", {{"Amount", 7}}}}
+	);
+	CHECK(edits == 3);
+	Called(
+		surface,
+		"component_set",
+		json{{"id", created["id"]}, {"component", component}, {"fields", json::object()}}
+	);
+	CHECK(edits == 3);
+	Called(
+		surface,
+		"component_set",
+		json{{"id", created["id"]}, {"component", component}, {"fields", {{"Label", "hello"}}}}
+	);
+	CHECK(edits == 4);
+	Called(
+		surface,
+		"component_set",
+		json{{"id", created["id"]}, {"component", component}, {"fields", {{"Label", "hello"}}}}
+	);
+	CHECK(edits == 4);
+	Called(
+		surface,
+		"component_set",
+		json{{"id", created["id"]}, {"component", component}, {"fields", {{"Small", 99}}}}
+	);
+	CHECK(edits == 5);
+	Called(
+		surface,
+		"component_set",
+		json{{"id", created["id"]}, {"component", component}, {"fields", {{"Small", 99}}}}
+	);
+	CHECK(edits == 5);
+	universe.Enter(world, [&](Store &store) { store.SetAdoptOnly(true); });
+	Called(
+		surface,
+		"component_set",
+		json{{"id", created["id"]}, {"component", component}, {"fields", {{"Amount", 8}}}},
+		failed
+	);
+	CHECK(failed);
+	CHECK(edits == 5);
+	universe.Enter(world, [&](Store &store) { store.SetAdoptOnly(false); });
+	Called(surface, "component_remove", json{{"id", created["id"]}, {"component", component}});
+	CHECK(edits == 6);
+	Called(surface, "entity_destroy", json{{"id", created["id"]}});
+	CHECK(edits == 7);
+}
+
+TEST_CASE("ids carry their store and are refused after the world is rebuilt", "[control]") {
+	const auto root = Classes::RegisterInstanceRoot();
+	const std::string className = Unique("rebuilt-class");
+	const auto klass = Classes::Register(className, root, {});
+	REQUIRE(klass.IsValid());
+
+	Universe universe;
+	const WorldId world = MakeWorld(universe, "control-rebuilt");
+	Entity fixture;
+	universe.Enter(world, [&](Store &store) { fixture = store.CreateInstance(klass, "Fixture"); });
+	Surface surface("test", "a suite");
+	EnableUniverse(surface, universe);
+
+	const json tree = Called(surface, "world_tree", json::object());
+	REQUIRE(tree.contains("store"));
+	const uint64_t store = tree["store"].get<uint64_t>();
+	CHECK(store == universe.StoreIdentityOf(world));
+	CHECK(Called(surface, "instance_get", json{{"id", fixture.Id}, {"store", store}})["name"] == "Fixture");
+
+	// A save and load rebuilds every store, as Stop does from its snapshot.
+	engine::core::ByteWriter saved;
+	REQUIRE(universe.Save(saved));
+	engine::core::ByteReader reader(saved.Bytes());
+	REQUIRE(universe.Load(reader));
+	REQUIRE(universe.StoreIdentityOf(universe.Worlds().front()) != store);
+
+	bool failed = false;
+	const json refused = Called(surface, "instance_get", json{{"id", fixture.Id}, {"store", store}}, failed);
+	CHECK(failed);
+	CHECK(refused["error"].get<std::string>().find("rebuilt") != std::string::npos);
+	// Without `store` the call is unchanged, which is what existing clients send.
+	failed = false;
+	Called(surface, "world_tree", json::object(), failed);
+	CHECK_FALSE(failed);
+}
+
 TEST_CASE("entity lifecycle tools refuse invalid and protected mutations", "[control]") {
 	const auto root = Classes::RegisterInstanceRoot();
 	const std::string className = Unique("protected-class");
@@ -1734,6 +1877,39 @@ TEST_CASE("entity lifecycle tools refuse invalid and protected mutations", "[con
 	CHECK(Called(
 			  surface, "component_get", json{{"id", fixture.Id}, {"component", component}}
 	).contains("fields"));
+	Called(
+		surface,
+		"component_set",
+		json{
+			{"id", static_cast<double>(fixture.Id) + 0.5},
+			{"component", component},
+			{"fields", json{{"Amount", 42}}}
+		},
+		failed
+	);
+	CHECK(failed);
+	Called(
+		surface,
+		"component_set",
+		json{{"id", -1}, {"component", component}, {"fields", json{{"Amount", 42}}}},
+		failed
+	);
+	CHECK(failed);
+	CHECK(
+		Called(
+			surface, "component_get", json{{"id", fixture.Id}, {"component", component}}
+		)["fields"]["Amount"] == 7
+	);
+	const double fractionalId = static_cast<double>(fixture.Id) + 0.5;
+	Called(surface, "instance_get", json{{"id", fractionalId}}, failed);
+	CHECK(failed);
+	Called(surface, "component_get", json{{"id", fractionalId}, {"component", component}}, failed);
+	CHECK(failed);
+	Called(
+		surface, "instance_set", json{{"id", fractionalId}, {"property", "Name"}, {"value", "Wrong"}}, failed
+	);
+	CHECK(failed);
+	CHECK(Called(surface, "instance_get", json{{"id", fixture.Id}})["name"] == "Fixture");
 	Called(surface, "entity_create", json{{"class", abstractName}}, failed);
 	CHECK(failed);
 	Called(surface, "entity_create", json{{"class", className}, {"parent", 999999u}}, failed);
@@ -1749,6 +1925,20 @@ TEST_CASE("entity lifecycle tools refuse invalid and protected mutations", "[con
 
 	universe.Enter(world, [&](Store &store) { store.SetAdoptOnly(true); });
 	CHECK(
+		Called(
+			surface,
+			"component_set",
+			json{{"id", fixture.Id}, {"component", component}, {"fields", json{{"Amount", 11}}}},
+			failed
+		)["error"] == "that scene is a replica"
+	);
+	CHECK(failed);
+	CHECK(
+		Called(
+			surface, "component_get", json{{"id", fixture.Id}, {"component", component}}
+		)["fields"]["Amount"] == 7
+	);
+	CHECK(
 		Called(surface, "entity_create", json::object(), failed)["error"] ==
 		"that scene is a replica and cannot mint authoritative entities"
 	);
@@ -1762,6 +1952,23 @@ TEST_CASE("entity lifecycle tools refuse invalid and protected mutations", "[con
 		Called(
 			surface, "component_remove", json{{"id", fixture.Id}, {"component", component}}, failed
 		)["error"] == "that scene is a replica"
+	);
+	CHECK(failed);
+	WorldSettings remoteSettings;
+	remoteSettings.Name = Name("control-remote");
+	REQUIRE(universe.CreateRemote(remoteSettings, Name("other-host")).IsValid());
+	CHECK(
+		Called(
+			surface,
+			"component_set",
+			json{
+				{"world", "control-remote"},
+				{"id", fixture.Id},
+				{"component", component},
+				{"fields", json{{"Amount", 11}}}
+			},
+			failed
+		)["error"] == "that scene is owned by another process"
 	);
 	CHECK(failed);
 }
@@ -2565,7 +2772,8 @@ TEST_CASE(
 	"[control][data-capture][discovery-schema]"
 ) {
 	std::ifstream input(
-		std::filesystem::path(__FILE__).parent_path() / "fixtures" / "DataCaptureSchemas.json"
+		std::filesystem::path(MONO_SOURCE_ROOT) / "mono.engine/control/tests" / "fixtures" /
+		"DataCaptureSchemas.json"
 	);
 	REQUIRE(input.good());
 	const json expected = json::parse(input).at("schemas");

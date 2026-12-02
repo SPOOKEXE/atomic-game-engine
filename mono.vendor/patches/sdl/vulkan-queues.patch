@@ -1,0 +1,1117 @@
+Add opt-in project-private Vulkan queues while preserving SDL resource lifetime.
+
+WHY THIS IS A PATCH
+    The engine needs separate compute and transfer queue submissions on the same
+    VkDevice and real SDL resources. Upstream SDL creates one unified queue and
+    provides no public queue-selection or semaphore-dependency API. This private
+    project extension is not submitted upstream. The tracked SDL submodule stays
+    pristine; mono.build/MonoSdlQueues.cmake applies this patch to an archived build copy.
+
+BUILD AND ABI
+    Compile the copied SDL target with ATOMIC_GPU_QUEUE_EXTENSION and private
+    include paths for mono.build/private and SDL's src/video/khronos. Without the
+    define, no private header is needed. Runtime opt-in defaults false. The
+    versioned callback table in AtomicGpuQueues.h is obtained through existing
+    SDL device-property exports, so no SDL dynapi or shared-library exports change.
+
+SYNCHRONIZATION AND LIFETIME
+    The extension requests graphics, dedicated compute and dedicated transfer
+    families when available. Pools are keyed by acquiring thread and family.
+    Bounded graph semaphores are copied into each SDL command buffer. All graph
+    waits use ALL_COMMANDS in ABI v1. SDL submit, fence and reference cleanup remain
+    authoritative. Concurrent sharing removes family ownership handoffs; ordinary
+    image layouts and explicit graph data dependencies still apply. Owner-created
+    frozen facades pin the selected buffer/texture generation for worker packets;
+    sampler and pipeline leases pin their native objects. Workers never cycle or
+    release frozen handles. Batch completion and maintenance refuse live leases.
+    The optional presentation-batch begin accepts only the single outstanding
+    owner graphics command with acquired swapchain presentation data and keeps it
+    with its caller.
+    An owner signal covers SDL's implicit texture-initialization submissions.
+    Recording batches exclude defragmentation; explicit maintenance drains queues
+    before using SDL's existing compaction path. Empty maintenance does not wait.
+    Valid acquiring-thread submissions consume the command even on failure;
+    pre-submit failures drop command references, but VK_ERROR_DEVICE_LOST from
+    vkQueueSubmit retains the command until the device-wait retirement boundary.
+    Present failures retain successfully submitted work until its fence completes.
+    Owner-registered native cleanup callbacks run once after SDL's final all-device
+    wait and before native device destruction. They receive whether queue retirement
+    was confirmed; an unconfirmed drain logs an error and callbacks abandon native
+    handles.
+
+VALIDATION
+    An isolated headless RTX 4090 fixture passed ordinary opt-out and opt-in paths:
+    transfer buffer/texture upload, semaphore handoff, actual compute dispatch,
+    graphics download and exact byte parity. Local Khronos validation was enabled
+    with synchronization checks and reported no diagnostics. This demonstrates
+    correctness, not measured physical hardware overlap or recording speedup.
+    Frozen-resource and deferred-cleanup callbacks need engine integration
+    validation after rebuilding.
+
+WHEN IT STOPS APPLYING
+    Pinned SDL commit: fa2c02bb6e21974a89ea9824bc53c9932abe5f9c.
+    Re-point the common-header initializer, pool key, logical-device creation,
+    allocation/barrier helpers, submission and callback publication hunks. Do not
+    edit mono.vendor/sdl in place. The private header and patch budget constants
+    are checked at compile time. Apply after vulkan-texture-cancellation.patch.
+
+--- a/src/gpu/SDL_gpu.c
++++ b/src/gpu/SDL_gpu.c
+@@ -1644,8 +1644,6 @@
+     SDL_GPUDevice *device)
+ {
+     SDL_GPUCommandBuffer *command_buffer;
+-    CommandBufferCommonHeader *commandBufferHeader;
+-
+     CHECK_DEVICE_MAGIC(device, NULL);
+ 
+     command_buffer = device->AcquireCommandBuffer(
+@@ -1655,7 +1653,13 @@
+         return NULL;
+     }
+ 
+-    commandBufferHeader = (CommandBufferCommonHeader *)command_buffer;
++    SDL_GPU_InitializeCommandBuffer(device, command_buffer);
++    return command_buffer;
++}
++
++void SDL_GPU_InitializeCommandBuffer(SDL_GPUDevice *device, SDL_GPUCommandBuffer *command_buffer)
++{
++    CommandBufferCommonHeader *commandBufferHeader = (CommandBufferCommonHeader *)command_buffer;
+     commandBufferHeader->device = device;
+     commandBufferHeader->render_pass.command_buffer = command_buffer;
+     commandBufferHeader->compute_pass.command_buffer = command_buffer;
+@@ -1683,7 +1687,6 @@
+         SDL_zeroa(commandBufferHeader->compute_pass.read_write_storage_buffer_bound);
+     }
+ 
+-    return command_buffer;
+ }
+ 
+ // Uniforms
+--- a/src/gpu/SDL_sysgpu.h
++++ b/src/gpu/SDL_sysgpu.h
+@@ -1199,6 +1199,8 @@
+ extern "C" {
+ #endif
+ 
++extern void SDL_GPU_InitializeCommandBuffer(SDL_GPUDevice *device, SDL_GPUCommandBuffer *command_buffer);
++
+ extern SDL_GPUBootstrap VulkanDriver;
+ extern SDL_GPUBootstrap D3D12Driver;
+ extern SDL_GPUBootstrap MetalDriver;
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -33,6 +33,18 @@
+ 
+ #include "../SDL_sysgpu.h"
+ #include "../../events/SDL_windowevents_c.h"
++
++#ifdef ATOMIC_GPU_QUEUE_EXTENSION
++#include "AtomicGpuQueues.h"
++#endif
++
++/* Project-local opt-in queue support; upstream defaults remain unchanged. */
++#define ATOMIC_QUEUE_COUNT 3
++#define ATOMIC_QUEUE_MAX_SEMAPHORES 128
++#ifdef ATOMIC_GPU_QUEUE_EXTENSION
++SDL_COMPILE_TIME_ASSERT(atomic_queue_count, ATOMIC_GPU_QUEUE_COUNT == ATOMIC_QUEUE_COUNT);
++SDL_COMPILE_TIME_ASSERT(atomic_queue_semaphore_budget, ATOMIC_GPU_QUEUES_MAX_SEMAPHORES == ATOMIC_QUEUE_MAX_SEMAPHORES);
++#endif
+ 
+ // Global Vulkan Loader Entry Points
+ 
+@@ -531,7 +543,7 @@
+     VkDeviceSize size;
+ 
+     SDL_AtomicInt referenceCount;
+-    bool transitioned;
++    SDL_AtomicInt transitioned;
+     bool markedForDestroy; // so that defrag doesn't double-free
+     VulkanUniformBuffer *uniformBufferForDefrag;
+ };
+@@ -898,6 +910,7 @@
+ typedef struct CommandPoolHashTableKey
+ {
+     SDL_ThreadID threadID;
++    Uint32 queueFamilyIndex;
+ } CommandPoolHashTableKey;
+ 
+ typedef struct RenderPassHashTableKey
+@@ -944,6 +957,13 @@
+ 
+     VkCommandBuffer commandBuffer;
+     VulkanCommandPool *commandPool;
++    Uint32 atomicQueueClass;
++    bool atomicAcquired;
++    Uint32 atomicWaitCount;
++    Uint32 atomicSignalCount;
++    VkSemaphore atomicWaits[ATOMIC_QUEUE_MAX_SEMAPHORES];
++    VkPipelineStageFlags atomicWaitStages[ATOMIC_QUEUE_MAX_SEMAPHORES];
++    VkSemaphore atomicSignals[ATOMIC_QUEUE_MAX_SEMAPHORES];
+ 
+     VulkanPresentData *presentDatas;
+     Uint32 presentDataCount;
+@@ -1094,6 +1114,7 @@
+ struct VulkanCommandPool
+ {
+     SDL_ThreadID threadID;
++    Uint32 queueFamilyIndex;
+     VkCommandPool commandPool;
+ 
+     VulkanCommandBuffer **inactiveCommandBuffers;
+@@ -1159,6 +1180,28 @@
+     VkQueue unifiedQueue;
+     SDL_AtomicInt cancellationInitializationFault;
+     VulkanCommandBuffer *failedCancellations;
++    bool atomicQueuesEnabled;
++    bool atomicRecordingBatch;
++    bool atomicMaintenance;
++    SDL_ThreadID atomicOwner;
++    SDL_AtomicInt atomicOutstandingCommands;
++    SDL_AtomicInt atomicFrozenResources;
++    Uint32 atomicQueueFamilies[ATOMIC_QUEUE_COUNT];
++    VkQueue atomicQueues[ATOMIC_QUEUE_COUNT];
++    VkQueueFlags atomicQueueFlags[ATOMIC_QUEUE_COUNT];
++    Uint32 atomicQueueCounts[ATOMIC_QUEUE_COUNT];
++    Uint32 atomicTimestampBits[ATOMIC_QUEUE_COUNT];
++    Uint32 atomicSharingFamilies[ATOMIC_QUEUE_COUNT];
++    Uint32 atomicSharingCount;
++#ifdef ATOMIC_GPU_QUEUE_EXTENSION
++    AtomicGpuQueuesV1 atomicApi;
++    struct {
++        void (SDLCALL *cleanup)(void *userdata, bool resourcesRetired);
++        void *userdata;
++    } atomicDeviceCleanups[8];
++    Uint32 atomicDeviceCleanupCount;
++    bool atomicDestroying;
++#endif
+ 
+     VulkanCommandBuffer **submittedCommandBuffers;
+     Uint32 submittedCommandBufferCount;
+@@ -2677,6 +2720,14 @@
+         &dstStages,
+         &memoryBarrier.dstAccessMask);
+ 
++    if (renderer->atomicQueuesEnabled) {
++        /* Queue-independent scopes preserve SDL's default-state transitions. */
++        srcStages = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
++        dstStages = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
++        memoryBarrier.srcAccessMask = memoryBarrier.srcAccessMask ? VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT : 0;
++        memoryBarrier.dstAccessMask = memoryBarrier.dstAccessMask ? VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT : 0;
++    }
++
+     renderer->vkCmdPipelineBarrier(
+         commandBuffer->commandBuffer,
+         srcStages,
+@@ -2689,7 +2740,7 @@
+         0,
+         NULL);
+ 
+-    buffer->transitioned = true;
++    SDL_SetAtomicInt(&buffer->transitioned, 1);
+ }
+ 
+ static void VULKAN_INTERNAL_TextureMemoryBarrier(
+@@ -2804,6 +2855,14 @@
+         return;
+     }
+ 
++    if (renderer->atomicQueuesEnabled) {
++        /* Queue-independent scopes preserve SDL's default-state transitions. */
++        srcStages = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
++        dstStages = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
++        memoryBarrier.srcAccessMask = memoryBarrier.srcAccessMask ? VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT : 0;
++        memoryBarrier.dstAccessMask = memoryBarrier.dstAccessMask ? VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT : 0;
++    }
++
+     renderer->vkCmdPipelineBarrier(
+         commandBuffer->commandBuffer,
+         srcStages,
+@@ -3524,14 +3583,15 @@
+ 
+ static Uint32 SDLCALL VULKAN_INTERNAL_CommandPoolHashFunction(void *userdata, const void *key)
+ {
+-    return (Uint32)((CommandPoolHashTableKey *)key)->threadID;
++    const CommandPoolHashTableKey *poolKey = (const CommandPoolHashTableKey *)key;
++    return (Uint32)poolKey->threadID ^ (poolKey->queueFamilyIndex * 0x9e3779b9u);
+ }
+ 
+ static bool SDLCALL VULKAN_INTERNAL_CommandPoolHashKeyMatch(void *userdata, const void *aKey, const void *bKey)
+ {
+     CommandPoolHashTableKey *a = (CommandPoolHashTableKey *)aKey;
+     CommandPoolHashTableKey *b = (CommandPoolHashTableKey *)bKey;
+-    return a->threadID == b->threadID;
++    return a->threadID == b->threadID && a->queueFamilyIndex == b->queueFamilyIndex;
+ }
+ 
+ static void SDLCALL VULKAN_INTERNAL_CommandPoolHashDestroy(void *userdata, const void *key, const void *value)
+@@ -4270,7 +4330,7 @@
+     buffer->usage = usageFlags;
+     buffer->type = type;
+     buffer->markedForDestroy = false;
+-    buffer->transitioned = false;
++    SDL_SetAtomicInt(&buffer->transitioned, 0);
+ 
+     createinfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+     createinfo.pNext = NULL;
+@@ -4280,6 +4340,11 @@
+     createinfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+     createinfo.queueFamilyIndexCount = 1;
+     createinfo.pQueueFamilyIndices = &renderer->queueFamilyIndex;
++    if (renderer->atomicQueuesEnabled && renderer->atomicSharingCount > 1) {
++        createinfo.sharingMode = VK_SHARING_MODE_CONCURRENT;
++        createinfo.queueFamilyIndexCount = renderer->atomicSharingCount;
++        createinfo.pQueueFamilyIndices = renderer->atomicSharingFamilies;
++    }
+ 
+     // Set transfer bits so we can defrag
+     createinfo.usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+@@ -4995,6 +5060,9 @@
+     VulkanRenderer *renderer = (VulkanRenderer *)device->driverData;
+     VulkanMemorySubAllocator *allocator;
+ 
++#ifdef ATOMIC_GPU_QUEUE_EXTENSION
++    renderer->atomicDestroying = true;
++#endif
+     // Device destruction requires all other device calls to have ended.
+     // An unproven repair must not enter another unbounded device-idle wait.
+     // Do not destroy even a window fence while a repair remains pending.
+@@ -5022,7 +5090,32 @@
+ 
+     SDL_free(renderer->claimedWindows);
+ 
++#ifdef ATOMIC_GPU_QUEUE_EXTENSION
++    bool resourcesRetired = VULKAN_Wait(device->driverData);
++    if (renderer->atomicDeviceCleanupCount > 0) {
++        if (!resourcesRetired) {
++            SDL_LockMutex(renderer->submitLock);
++            VkResult result = renderer->vkDeviceWaitIdle(renderer->logicalDevice);
++            SDL_UnlockMutex(renderer->submitLock);
++            resourcesRetired = result == VK_SUCCESS || result == VK_ERROR_DEVICE_LOST;
++            if (!resourcesRetired) {
++                SDL_LogError(SDL_LOG_CATEGORY_GPU,
++                    "Atomic GPU deferred cleanup cannot confirm resource retirement: vkDeviceWaitIdle %s; abandoning native handles",
++                    VkErrorMessages(result));
++            }
++        }
++        Uint32 cleanupCount = renderer->atomicDeviceCleanupCount;
++        renderer->atomicDeviceCleanupCount = 0;
++        for (Uint32 i = 0; i < cleanupCount; ++i) {
++            void (SDLCALL *cleanup)(void *, bool) = renderer->atomicDeviceCleanups[i].cleanup;
++            void *userdata = renderer->atomicDeviceCleanups[i].userdata;
++            SDL_zero(renderer->atomicDeviceCleanups[i]);
++            cleanup(userdata, resourcesRetired);
++        }
++    }
++#else
+     VULKAN_Wait(device->driverData);
++#endif
+ 
+     SDL_free(renderer->submittedCommandBuffers);
+ 
+@@ -5836,6 +5929,11 @@
+     imageCreateInfo.queueFamilyIndexCount = 0;
+     imageCreateInfo.pQueueFamilyIndices = NULL;
+     imageCreateInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
++    if (renderer->atomicQueuesEnabled && renderer->atomicSharingCount > 1) {
++        imageCreateInfo.sharingMode = VK_SHARING_MODE_CONCURRENT;
++        imageCreateInfo.queueFamilyIndexCount = renderer->atomicSharingCount;
++        imageCreateInfo.pQueueFamilyIndices = renderer->atomicSharingFamilies;
++    }
+ 
+     vulkanResult = renderer->vkCreateImage(
+         renderer->logicalDevice,
+@@ -9633,13 +9731,15 @@
+ 
+ static VulkanCommandPool *VULKAN_INTERNAL_FetchCommandPool(
+     VulkanRenderer *renderer,
+-    SDL_ThreadID threadID)
++    SDL_ThreadID threadID,
++    Uint32 queueFamilyIndex)
+ {
+     VulkanCommandPool *vulkanCommandPool = NULL;
+     VkCommandPoolCreateInfo commandPoolCreateInfo;
+     VkResult vulkanResult;
+     CommandPoolHashTableKey key;
+     key.threadID = threadID;
++    key.queueFamilyIndex = queueFamilyIndex;
+ 
+     bool result = SDL_FindInHashTable(
+         renderer->commandPoolHashTable,
+@@ -9655,7 +9755,7 @@
+     commandPoolCreateInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+     commandPoolCreateInfo.pNext = NULL;
+     commandPoolCreateInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+-    commandPoolCreateInfo.queueFamilyIndex = renderer->queueFamilyIndex;
++    commandPoolCreateInfo.queueFamilyIndex = queueFamilyIndex;
+ 
+     vulkanResult = renderer->vkCreateCommandPool(
+         renderer->logicalDevice,
+@@ -9670,6 +9770,7 @@
+     }
+ 
+     vulkanCommandPool->threadID = threadID;
++    vulkanCommandPool->queueFamilyIndex = queueFamilyIndex;
+ 
+     vulkanCommandPool->inactiveCommandBufferCapacity = 0;
+     vulkanCommandPool->inactiveCommandBufferCount = 0;
+@@ -9684,6 +9785,7 @@
+ 
+     CommandPoolHashTableKey *allocedKey = SDL_malloc(sizeof(CommandPoolHashTableKey));
+     allocedKey->threadID = threadID;
++    allocedKey->queueFamilyIndex = queueFamilyIndex;
+ 
+     SDL_InsertIntoHashTable(
+         renderer->commandPoolHashTable,
+@@ -9695,7 +9797,8 @@
+ 
+ static VulkanCommandBuffer *VULKAN_INTERNAL_GetInactiveCommandBufferFromPool(
+     VulkanRenderer *renderer,
+-    SDL_ThreadID threadID)
++    SDL_ThreadID threadID,
++    Uint32 queueFamilyIndex)
+ {
+     VulkanCommandPool *commandPool;
+     VulkanCommandBuffer *commandBuffer;
+@@ -9704,7 +9807,7 @@
+         SDL_SetError("Texture cancellation initialization failed; recreate the GPU device");
+         return NULL;
+     }
+-    commandPool = VULKAN_INTERNAL_FetchCommandPool(renderer, threadID);
++    commandPool = VULKAN_INTERNAL_FetchCommandPool(renderer, threadID, queueFamilyIndex);
+     if (commandPool == NULL) {
+         return NULL;
+     }
+@@ -9723,8 +9826,9 @@
+     return commandBuffer;
+ }
+ 
+-static SDL_GPUCommandBuffer *VULKAN_AcquireCommandBuffer(
+-    SDL_GPURenderer *driverData)
++static SDL_GPUCommandBuffer *VULKAN_INTERNAL_AcquireQueueCommandBuffer(
++    SDL_GPURenderer *driverData,
++    Uint32 queueClass)
+ {
+     VulkanRenderer *renderer = (VulkanRenderer *)driverData;
+     VkResult result;
+@@ -9732,15 +9836,33 @@
+ 
+     SDL_ThreadID threadID = SDL_GetCurrentThreadID();
+ 
++    if (renderer->atomicQueuesEnabled) {
++        SDL_LockMutex(renderer->submitLock);
++        if (threadID != renderer->atomicOwner &&
++            (renderer->atomicMaintenance || !renderer->atomicRecordingBatch)) {
++            SDL_UnlockMutex(renderer->submitLock);
++            SDL_SetError("Atomic GPU worker acquisition requires an active recording batch");
++            return NULL;
++        }
++        SDL_AddAtomicInt(&renderer->atomicOutstandingCommands, 1);
++        SDL_UnlockMutex(renderer->submitLock);
++    }
++
+     SDL_LockMutex(renderer->acquireCommandBufferLock);
+ 
+     VulkanCommandBuffer *commandBuffer =
+-        VULKAN_INTERNAL_GetInactiveCommandBufferFromPool(renderer, threadID);
++        VULKAN_INTERNAL_GetInactiveCommandBufferFromPool(renderer, threadID, renderer->atomicQueueFamilies[queueClass]);
+ 
+     if (commandBuffer == NULL) {
+         SDL_UnlockMutex(renderer->acquireCommandBufferLock);
++        if (renderer->atomicQueuesEnabled) SDL_AddAtomicInt(&renderer->atomicOutstandingCommands, -1);
+         return NULL;
+     }
++
++    commandBuffer->atomicQueueClass = queueClass;
++    commandBuffer->atomicAcquired = renderer->atomicQueuesEnabled;
++    commandBuffer->atomicWaitCount = 0;
++    commandBuffer->atomicSignalCount = 0;
+ 
+     DescriptorSetCache *descriptorSetCache =
+         VULKAN_INTERNAL_AcquireDescriptorSetCache(renderer);
+@@ -9824,13 +9946,20 @@
+         commandBuffer->commandBuffer,
+         VK_COMMAND_BUFFER_RESET_RELEASE_RESOURCES_BIT);
+ 
+-    CHECK_VULKAN_ERROR_AND_RETURN(result, vkResetCommandBuffer, NULL);
+-
+-    if (!VULKAN_INTERNAL_BeginCommandBuffer(renderer, commandBuffer)) {
++    if (result != VK_SUCCESS || !VULKAN_INTERNAL_BeginCommandBuffer(renderer, commandBuffer)) {
++        if (commandBuffer->atomicAcquired) {
++            commandBuffer->atomicAcquired = false;
++            SDL_AddAtomicInt(&renderer->atomicOutstandingCommands, -1);
++        }
+         return NULL;
+     }
+ 
+     return (SDL_GPUCommandBuffer *)commandBuffer;
++}
++
++static SDL_GPUCommandBuffer *VULKAN_AcquireCommandBuffer(SDL_GPURenderer *driverData)
++{
++    return VULKAN_INTERNAL_AcquireQueueCommandBuffer(driverData, 0);
+ }
+ 
+ static bool VULKAN_QueryFence(
+@@ -10204,6 +10333,11 @@
+     VulkanPresentData *presentData;
+ 
+     *swapchainTexture = NULL;
++    if (renderer->atomicQueuesEnabled && (vulkanCommandBuffer->atomicQueueClass != 0 ||
++        vulkanCommandBuffer->commandPool->threadID != SDL_GetCurrentThreadID())) {
++        SDL_SetError("Atomic GPU swapchain acquisition requires the acquiring graphics thread");
++        return false;
++    }
+     if (swapchainTextureWidth) {
+         *swapchainTextureWidth = 0;
+     }
+@@ -10856,7 +10990,8 @@
+     }
+     result = renderer->vkDeviceWaitIdle(renderer->logicalDevice);
+ 
+-    if (result != VK_SUCCESS) {
++    if (result != VK_SUCCESS &&
++        !(renderer->atomicQueuesEnabled && result == VK_ERROR_DEVICE_LOST)) {
+         if (renderer->debugMode) {
+             SDL_LogError(SDL_LOG_CATEGORY_GPU, "%s %s", "vkDeviceWaitIdle", VkErrorMessages(result));
+         }
+@@ -10864,6 +10999,13 @@
+         SDL_UnlockMutex(renderer->submitLock);
+         return false;
+     }
++    if (result == VK_ERROR_DEVICE_LOST) {
++        if (renderer->debugMode) {
++            SDL_LogError(SDL_LOG_CATEGORY_GPU, "%s %s", "vkDeviceWaitIdle", VkErrorMessages(result));
++        }
++        SDL_SetError("%s %s", "vkDeviceWaitIdle", VkErrorMessages(result));
++        /* The lost-device wait boundary retires pending submitted work too. */
++    }
+ 
+     for (i = renderer->submittedCommandBufferCount - 1; i >= 0; i -= 1) {
+         commandBuffer = renderer->submittedCommandBuffers[i];
+@@ -10874,7 +11016,7 @@
+ 
+     SDL_UnlockMutex(renderer->submitLock);
+ 
+-    return true;
++    return result == VK_SUCCESS;
+ }
+ 
+ static SDL_GPUFence *VULKAN_SubmitAndAcquireFence(
+@@ -10902,6 +11044,22 @@
+ 
+     renderer->submittedCommandBuffers[renderer->submittedCommandBufferCount] = vulkanCommandBuffer;
+     renderer->submittedCommandBufferCount += 1;
++}
++
++/* Failed submission never reached a queue. The next acquisition resets this buffer. */
++static void VULKAN_INTERNAL_DisposeUnsubmittedAtomicCommand(VulkanCommandBuffer *commandBuffer)
++{
++    VulkanRenderer *renderer = commandBuffer->renderer;
++    SDL_LockMutex(renderer->submitLock);
++    if (commandBuffer->inFlightFence) {
++        VULKAN_ReleaseFence((SDL_GPURenderer *)renderer, (SDL_GPUFence *)commandBuffer->inFlightFence);
++        commandBuffer->inFlightFence = NULL;
++    }
++    commandBuffer->autoReleaseFence = false;
++    VULKAN_INTERNAL_CleanCommandBuffer(renderer, commandBuffer, true);
++    commandBuffer->atomicAcquired = false;
++    SDL_AddAtomicInt(&renderer->atomicOutstandingCommands, -1);
++    SDL_UnlockMutex(renderer->submitLock);
+ }
+ 
+ static bool VULKAN_Submit(
+@@ -10913,7 +11071,9 @@
+     VkPresentInfoKHR presentInfo;
+     VulkanPresentData *presentData;
+     VkResult vulkanResult, presentResult = VK_SUCCESS;
+-    VkPipelineStageFlags waitStages[MAX_PRESENT_COUNT];
++    VkPipelineStageFlags waitStages[MAX_PRESENT_COUNT + ATOMIC_QUEUE_MAX_SEMAPHORES];
++    VkSemaphore combinedWaits[MAX_PRESENT_COUNT + ATOMIC_QUEUE_MAX_SEMAPHORES];
++    VkSemaphore combinedSignals[MAX_PRESENT_COUNT + ATOMIC_QUEUE_MAX_SEMAPHORES];
+     Uint32 swapchainImageIndex;
+     VulkanTextureSubresource *swapchainTextureSubresource;
+     VulkanMemorySubAllocator *allocator;
+@@ -10921,6 +11081,16 @@
+         (renderer->claimedWindowCount > 0 && vulkanCommandBuffer->swapchainRequested) ||
+         renderer->claimedWindowCount == 0;
+ 
++    if (renderer->atomicQueuesEnabled && (vulkanCommandBuffer->commandPool->threadID != SDL_GetCurrentThreadID() ||
++        !vulkanCommandBuffer->atomicAcquired)) {
++        return SDL_SetError("Atomic GPU command submission requires its acquiring thread");
++    }
++    if (renderer->atomicQueuesEnabled &&
++        (vulkanCommandBuffer->waitSemaphoreCount > MAX_PRESENT_COUNT ||
++         vulkanCommandBuffer->signalSemaphoreCount > MAX_PRESENT_COUNT)) {
++        VULKAN_INTERNAL_DisposeUnsubmittedAtomicCommand(vulkanCommandBuffer);
++        return SDL_SetError("Atomic GPU swapchain semaphore budget exceeded");
++    }
+     SDL_LockMutex(renderer->submitLock);
+ 
+     if (SDL_GetAtomicInt(&renderer->cancellationInitializationFault)) {
+@@ -10948,7 +11118,9 @@
+             swapchainTextureSubresource);
+     }
+ 
+-    if (performCleanups &&
++    if ((performCleanups || renderer->atomicMaintenance) &&
++        (!renderer->atomicQueuesEnabled || renderer->atomicMaintenance) &&
++        vulkanCommandBuffer->atomicQueueClass == 0 &&
+         renderer->allocationsToDefragCount > 0 &&
+         !renderer->defragInProgress) {
+         if (!VULKAN_INTERNAL_DefragmentMemory(renderer, vulkanCommandBuffer))
+@@ -10959,12 +11131,14 @@
+ 
+     if (!VULKAN_INTERNAL_EndCommandBuffer(renderer, vulkanCommandBuffer)) {
+         SDL_UnlockMutex(renderer->submitLock);
++        if (renderer->atomicQueuesEnabled) VULKAN_INTERNAL_DisposeUnsubmittedAtomicCommand(vulkanCommandBuffer);
+         return false;
+     }
+ 
+     vulkanCommandBuffer->inFlightFence = VULKAN_INTERNAL_AcquireFenceFromPool(renderer);
+     if (vulkanCommandBuffer->inFlightFence == NULL) {
+         SDL_UnlockMutex(renderer->submitLock);
++        if (renderer->atomicQueuesEnabled) VULKAN_INTERNAL_DisposeUnsubmittedAtomicCommand(vulkanCommandBuffer);
+         return false;
+     }
+ 
+@@ -10981,16 +11155,46 @@
+     submitInfo.waitSemaphoreCount = vulkanCommandBuffer->waitSemaphoreCount;
+     submitInfo.pSignalSemaphores = vulkanCommandBuffer->signalSemaphores;
+     submitInfo.signalSemaphoreCount = vulkanCommandBuffer->signalSemaphoreCount;
++    if (renderer->atomicQueuesEnabled) {
++        SDL_memcpy(combinedWaits, vulkanCommandBuffer->waitSemaphores, vulkanCommandBuffer->waitSemaphoreCount * sizeof(VkSemaphore));
++        SDL_memcpy(combinedSignals, vulkanCommandBuffer->signalSemaphores, vulkanCommandBuffer->signalSemaphoreCount * sizeof(VkSemaphore));
++        SDL_memcpy(combinedWaits + submitInfo.waitSemaphoreCount, vulkanCommandBuffer->atomicWaits, vulkanCommandBuffer->atomicWaitCount * sizeof(VkSemaphore));
++        SDL_memcpy(waitStages + submitInfo.waitSemaphoreCount, vulkanCommandBuffer->atomicWaitStages, vulkanCommandBuffer->atomicWaitCount * sizeof(VkPipelineStageFlags));
++        SDL_memcpy(combinedSignals + submitInfo.signalSemaphoreCount, vulkanCommandBuffer->atomicSignals, vulkanCommandBuffer->atomicSignalCount * sizeof(VkSemaphore));
++        submitInfo.waitSemaphoreCount += vulkanCommandBuffer->atomicWaitCount;
++        submitInfo.signalSemaphoreCount += vulkanCommandBuffer->atomicSignalCount;
++        submitInfo.pWaitSemaphores = combinedWaits;
++        submitInfo.pSignalSemaphores = combinedSignals;
++    }
+ 
+     vulkanResult = renderer->vkQueueSubmit(
+-        renderer->unifiedQueue,
++        renderer->atomicQueues[vulkanCommandBuffer->atomicQueueClass],
+         1,
+         &submitInfo,
+         vulkanCommandBuffer->inFlightFence->fence);
+ 
+     if (vulkanResult != VK_SUCCESS) {
+-        SDL_UnlockMutex(renderer->submitLock);
++        if (renderer->atomicQueuesEnabled && vulkanResult == VK_ERROR_DEVICE_LOST) {
++            /* Queue submission may have reached the device before it was lost. */
++            vulkanCommandBuffer->autoReleaseFence = true;
++            if (vulkanCommandBuffer->atomicAcquired) {
++                vulkanCommandBuffer->atomicAcquired = false;
++                SDL_AddAtomicInt(&renderer->atomicOutstandingCommands, -1);
++            }
++            VULKAN_INTERNAL_ReleaseCommandBuffer(vulkanCommandBuffer);
++            SDL_UnlockMutex(renderer->submitLock);
++        } else {
++            SDL_UnlockMutex(renderer->submitLock);
++            if (renderer->atomicQueuesEnabled) {
++                VULKAN_INTERNAL_DisposeUnsubmittedAtomicCommand(vulkanCommandBuffer);
++            }
++        }
+         CHECK_VULKAN_ERROR_AND_RETURN(vulkanResult, vkQueueSubmit, false);
++    }
++
++    if (vulkanCommandBuffer->atomicAcquired) {
++        vulkanCommandBuffer->atomicAcquired = false;
++        SDL_AddAtomicInt(&renderer->atomicOutstandingCommands, -1);
+     }
+ 
+     // Present, if applicable
+@@ -11032,6 +11236,7 @@
+             presentData->windowData->needsSurfaceRecreate = true;
+         } else {
+             if (presentResult != VK_SUCCESS) {
++                if (renderer->atomicQueuesEnabled) vulkanCommandBuffer->autoReleaseFence = true;
+                 VULKAN_INTERNAL_ReleaseCommandBuffer(vulkanCommandBuffer);
+                 SDL_UnlockMutex(renderer->submitLock);
+             }
+@@ -11256,7 +11461,7 @@
+ 
+             // Copy buffer contents if necessary
+             if (
+-                currentRegion->vulkanBuffer->type == VULKAN_BUFFER_TYPE_GPU && currentRegion->vulkanBuffer->transitioned) {
++                currentRegion->vulkanBuffer->type == VULKAN_BUFFER_TYPE_GPU && SDL_GetAtomicInt(&currentRegion->vulkanBuffer->transitioned)) {
+                 VULKAN_INTERNAL_BufferTransitionFromDefaultUsage(
+                     renderer,
+                     commandBuffer,
+@@ -12669,6 +12874,409 @@
+     return 1;
+ }
+ 
++
++static void VULKAN_INTERNAL_SelectAtomicQueues(VulkanRenderer *renderer)
++{
++    Uint32 count = 0;
++    VkQueueFamilyProperties *families;
++    for (Uint32 q = 0; q < ATOMIC_QUEUE_COUNT; ++q) {
++        renderer->atomicQueueFamilies[q] = renderer->queueFamilyIndex;
++    }
++    if (!renderer->atomicQueuesEnabled) return;
++    renderer->vkGetPhysicalDeviceQueueFamilyProperties(renderer->physicalDevice, &count, NULL);
++    families = SDL_stack_alloc(VkQueueFamilyProperties, count);
++    renderer->vkGetPhysicalDeviceQueueFamilyProperties(renderer->physicalDevice, &count, families);
++    for (Uint32 i = 0; i < count; ++i) {
++        VkQueueFlags flags = families[i].queueFlags;
++        if (!families[i].queueCount) continue;
++        if ((flags & VK_QUEUE_COMPUTE_BIT) && !(flags & VK_QUEUE_GRAPHICS_BIT)) {
++            renderer->atomicQueueFamilies[1] = i;
++        }
++        if ((flags & VK_QUEUE_TRANSFER_BIT) && !(flags & ~(VK_QUEUE_TRANSFER_BIT | VK_QUEUE_SPARSE_BINDING_BIT))) {
++            renderer->atomicQueueFamilies[2] = i;
++        }
++    }
++    for (Uint32 q = 0; q < ATOMIC_QUEUE_COUNT; ++q) {
++        Uint32 family = renderer->atomicQueueFamilies[q];
++        renderer->atomicQueueFlags[q] = families[family].queueFlags;
++        renderer->atomicQueueCounts[q] = families[family].queueCount;
++        renderer->atomicTimestampBits[q] = families[family].timestampValidBits;
++        bool found = false;
++        for (Uint32 j = 0; j < renderer->atomicSharingCount; ++j) {
++            found |= renderer->atomicSharingFamilies[j] == family;
++        }
++        if (!found) renderer->atomicSharingFamilies[renderer->atomicSharingCount++] = family;
++    }
++    SDL_stack_free(families);
++}
++
++#ifdef ATOMIC_GPU_QUEUE_EXTENSION
++static bool SDLCALL VULKAN_AtomicBeginBatch(SDL_GPUDevice *device)
++{
++    VulkanRenderer *renderer = (VulkanRenderer *)device->driverData;
++    bool accepted;
++    SDL_LockMutex(renderer->submitLock);
++    accepted = !SDL_GetAtomicInt(&renderer->cancellationInitializationFault) &&
++        SDL_GetCurrentThreadID() == renderer->atomicOwner && !renderer->atomicRecordingBatch &&
++        !renderer->atomicMaintenance && SDL_GetAtomicInt(&renderer->atomicOutstandingCommands) == 0 &&
++        SDL_GetAtomicInt(&renderer->atomicFrozenResources) == 0;
++    if (accepted) renderer->atomicRecordingBatch = true;
++    SDL_UnlockMutex(renderer->submitLock);
++    return accepted ? true : SDL_SetError("Atomic GPU batch requires idle owner recording state");
++}
++
++static bool SDLCALL VULKAN_AtomicBeginBatchWithPresentation(
++    SDL_GPUDevice *device,
++    SDL_GPUCommandBuffer *presentationCommand)
++{
++    if (device == NULL || presentationCommand == NULL) {
++        return SDL_SetError("Atomic GPU presentation batch requires a device and command buffer");
++    }
++    VulkanRenderer *renderer = (VulkanRenderer *)device->driverData;
++    VulkanCommandBuffer *presentation = (VulkanCommandBuffer *)presentationCommand;
++    bool accepted;
++
++    SDL_LockMutex(renderer->submitLock);
++    accepted = !SDL_GetAtomicInt(&renderer->cancellationInitializationFault) &&
++        SDL_GetCurrentThreadID() == renderer->atomicOwner &&
++        !renderer->atomicRecordingBatch && !renderer->atomicMaintenance && !renderer->atomicDestroying &&
++        SDL_GetAtomicInt(&renderer->atomicOutstandingCommands) == 1 &&
++        SDL_GetAtomicInt(&renderer->atomicFrozenResources) == 0 &&
++        presentation != NULL && presentation->renderer == renderer &&
++        presentation->common.device == device && !presentation->common.submitted &&
++        presentation->commandPool != NULL && presentation->commandPool->threadID == renderer->atomicOwner &&
++        presentation->commandPool->queueFamilyIndex == renderer->atomicQueueFamilies[0] &&
++        presentation->atomicQueueClass == 0 && presentation->atomicAcquired && presentation->presentDataCount > 0;
++    if (accepted) renderer->atomicRecordingBatch = true;
++    SDL_UnlockMutex(renderer->submitLock);
++    return accepted ? true : SDL_SetError("Atomic GPU batch requires its unsubmitted owner presentation command");
++}
++
++static bool SDLCALL VULKAN_AtomicEndBatch(SDL_GPUDevice *device)
++{
++    VulkanRenderer *renderer = (VulkanRenderer *)device->driverData;
++    bool accepted;
++    SDL_LockMutex(renderer->submitLock);
++    accepted = SDL_GetCurrentThreadID() == renderer->atomicOwner && renderer->atomicRecordingBatch &&
++        SDL_GetAtomicInt(&renderer->atomicOutstandingCommands) == 0 &&
++        SDL_GetAtomicInt(&renderer->atomicFrozenResources) == 0;
++    if (accepted) renderer->atomicRecordingBatch = false;
++    SDL_UnlockMutex(renderer->submitLock);
++    return accepted ? true : SDL_SetError("Atomic GPU batch still owns command buffers or frozen resources");
++}
++
++static SDL_GPUCommandBuffer *SDLCALL VULKAN_AtomicAcquire(SDL_GPUDevice *device, uint32_t queueClass)
++{
++    VulkanRenderer *renderer = (VulkanRenderer *)device->driverData;
++    SDL_GPUCommandBuffer *command;
++    if (queueClass >= ATOMIC_QUEUE_COUNT) {
++        SDL_SetError("Atomic GPU queue class is invalid");
++        return NULL;
++    }
++    if ((queueClass == 1 && !(renderer->atomicQueueFlags[queueClass] & VK_QUEUE_COMPUTE_BIT)) ||
++        (queueClass == 2 && !(renderer->atomicQueueFlags[queueClass] & (VK_QUEUE_TRANSFER_BIT | VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)))) {
++        SDL_SetError("Atomic GPU queue lacks required capability");
++        return NULL;
++    }
++    command = VULKAN_INTERNAL_AcquireQueueCommandBuffer(device->driverData, queueClass);
++    if (command) SDL_GPU_InitializeCommandBuffer(device, command);
++    return command;
++}
++
++static bool SDLCALL VULKAN_AtomicSetDependencies(SDL_GPUCommandBuffer *command, uint32_t waitCount,
++    const VkSemaphore *waits, const VkPipelineStageFlags *waitStages, uint32_t signalCount, const VkSemaphore *signals)
++{
++    VulkanCommandBuffer *buffer = (VulkanCommandBuffer *)command;
++    if (!buffer || buffer->commandPool->threadID != SDL_GetCurrentThreadID() || !buffer->atomicAcquired ||
++        waitCount > ATOMIC_QUEUE_MAX_SEMAPHORES || signalCount > ATOMIC_QUEUE_MAX_SEMAPHORES ||
++        (waitCount && (!waits || !waitStages)) || (signalCount && !signals)) {
++        return SDL_SetError("Atomic GPU dependency arguments or recording thread are invalid");
++    }
++    for (Uint32 i = 0; i < waitCount; ++i) {
++        if (waits[i] == VK_NULL_HANDLE || waitStages[i] != VK_PIPELINE_STAGE_ALL_COMMANDS_BIT) {
++            return SDL_SetError("Atomic GPU waits require binary semaphores and ALL_COMMANDS scope");
++        }
++        for (Uint32 j = 0; j < i; ++j) {
++            if (waits[i] == waits[j]) return SDL_SetError("Atomic GPU duplicate semaphore wait");
++        }
++    }
++    for (Uint32 i = 0; i < signalCount; ++i) {
++        if (signals[i] == VK_NULL_HANDLE) return SDL_SetError("Atomic GPU signal semaphore is null");
++        for (Uint32 j = 0; j < i; ++j) {
++            if (signals[i] == signals[j]) return SDL_SetError("Atomic GPU duplicate semaphore signal");
++        }
++        for (Uint32 j = 0; j < waitCount; ++j) {
++            if (signals[i] == waits[j]) return SDL_SetError("Atomic GPU semaphore cannot wait and signal in one submission");
++        }
++    }
++    if (waitCount) {
++        SDL_memcpy(buffer->atomicWaits, waits, waitCount * sizeof(VkSemaphore));
++        SDL_memcpy(buffer->atomicWaitStages, waitStages, waitCount * sizeof(VkPipelineStageFlags));
++    }
++    if (signalCount) SDL_memcpy(buffer->atomicSignals, signals, signalCount * sizeof(VkSemaphore));
++    buffer->atomicWaitCount = waitCount;
++    buffer->atomicSignalCount = signalCount;
++    return true;
++}
++
++static VkCommandBuffer SDLCALL VULKAN_AtomicNativeCommandBuffer(SDL_GPUCommandBuffer *command)
++{
++    VulkanCommandBuffer *buffer = (VulkanCommandBuffer *)command;
++    if (!buffer || buffer->commandPool->threadID != SDL_GetCurrentThreadID() || !buffer->atomicAcquired) {
++        SDL_SetError("Atomic GPU native handle requires its acquiring recording thread");
++        return VK_NULL_HANDLE;
++    }
++    return buffer->commandBuffer;
++}
++
++/* Facades pin shared backing. Ordinary SDL release would mark it for destruction. */
++static void VULKAN_INTERNAL_ReleaseFrozenResource(AtomicGpuResource *resource)
++{
++    switch (resource->Kind) {
++    case ATOMIC_GPU_RESOURCE_BUFFER: {
++        VulkanBufferContainer *container = (VulkanBufferContainer *)resource->Handle;
++        (void)SDL_AtomicDecRef(&container->activeBuffer->referenceCount);
++        SDL_free(container->buffers);
++        SDL_free(container);
++        break;
++    }
++    case ATOMIC_GPU_RESOURCE_TEXTURE: {
++        VulkanTextureContainer *container = (VulkanTextureContainer *)resource->Handle;
++        (void)SDL_AtomicDecRef(&container->activeTexture->referenceCount);
++        SDL_free(container->textures);
++        SDL_free(container);
++        break;
++    }
++    case ATOMIC_GPU_RESOURCE_SAMPLER:
++        (void)SDL_AtomicDecRef(&((VulkanSampler *)resource->Handle)->referenceCount);
++        break;
++    case ATOMIC_GPU_RESOURCE_GRAPHICS_PIPELINE:
++        (void)SDL_AtomicDecRef(&((VulkanGraphicsPipeline *)resource->Handle)->referenceCount);
++        break;
++    case ATOMIC_GPU_RESOURCE_COMPUTE_PIPELINE:
++        (void)SDL_AtomicDecRef(&((VulkanComputePipeline *)resource->Handle)->referenceCount);
++        break;
++    }
++    SDL_zero(*resource);
++}
++
++static bool SDLCALL VULKAN_AtomicFreezeResources(SDL_GPUDevice *device, Uint32 count,
++    const AtomicGpuResource *sources, AtomicGpuResource *outputs)
++{
++    VulkanRenderer *renderer;
++    AtomicGpuResource inputs[ATOMIC_GPU_QUEUES_MAX_RESOURCES];
++    Uint32 completed = 0;
++    if (!device || count > ATOMIC_GPU_QUEUES_MAX_RESOURCES || (count && (!sources || !outputs))) {
++        return SDL_SetError("Atomic GPU freeze arguments are invalid");
++    }
++    renderer = (VulkanRenderer *)device->driverData;
++    if (SDL_GetCurrentThreadID() != renderer->atomicOwner || !renderer->atomicRecordingBatch ||
++        SDL_GetAtomicInt(&renderer->atomicFrozenResources) > SDL_MAX_SINT32 - (Sint32)count) {
++        return SDL_SetError("Atomic GPU freeze requires an active owner recording batch");
++    }
++    if (count) {
++        SDL_memcpy(inputs, sources, count * sizeof(*inputs));
++        SDL_memset(outputs, 0, count * sizeof(*outputs));
++    }
++    for (Uint32 i = 0; i < count; ++i) {
++        if (!inputs[i].Handle || inputs[i].Kind > ATOMIC_GPU_RESOURCE_COMPUTE_PIPELINE) {
++            return SDL_SetError("Atomic GPU freeze resource kind or handle is invalid");
++        }
++    }
++    for (; completed < count; ++completed) {
++        AtomicGpuResource *input = &inputs[completed];
++        AtomicGpuResource *output = &outputs[completed];
++        output->Kind = input->Kind;
++        switch (input->Kind) {
++        case ATOMIC_GPU_RESOURCE_BUFFER: {
++            VulkanBufferContainer *source = (VulkanBufferContainer *)input->Handle;
++            VulkanBufferContainer *container = SDL_malloc(sizeof(*container));
++            if (!container) goto allocation_failed;
++            *container = *source;
++            container->buffers = SDL_malloc(sizeof(*container->buffers));
++            if (!container->buffers) {
++                SDL_free(container);
++                goto allocation_failed;
++            }
++            container->buffers[0] = container->activeBuffer;
++            container->bufferCount = 1;
++            container->bufferCapacity = 1;
++            container->debugName = NULL;
++            SDL_AtomicIncRef(&container->activeBuffer->referenceCount);
++            output->Handle = container;
++            break;
++        }
++        case ATOMIC_GPU_RESOURCE_TEXTURE: {
++            VulkanTextureContainer *source = (VulkanTextureContainer *)input->Handle;
++            VulkanTextureContainer *container = SDL_malloc(sizeof(*container));
++            if (!container) goto allocation_failed;
++            *container = *source;
++            container->textures = SDL_malloc(sizeof(*container->textures));
++            if (!container->textures) {
++                SDL_free(container);
++                goto allocation_failed;
++            }
++            container->textures[0] = container->activeTexture;
++            container->textureCount = 1;
++            container->textureCapacity = 1;
++            container->header.info.props = 0;
++            container->debugName = NULL;
++            container->canBeCycled = false;
++            SDL_AtomicIncRef(&container->activeTexture->referenceCount);
++            output->Handle = container;
++            break;
++        }
++        case ATOMIC_GPU_RESOURCE_SAMPLER:
++            SDL_AtomicIncRef(&((VulkanSampler *)input->Handle)->referenceCount);
++            output->Handle = input->Handle;
++            break;
++        case ATOMIC_GPU_RESOURCE_GRAPHICS_PIPELINE:
++            SDL_AtomicIncRef(&((VulkanGraphicsPipeline *)input->Handle)->referenceCount);
++            output->Handle = input->Handle;
++            break;
++        case ATOMIC_GPU_RESOURCE_COMPUTE_PIPELINE:
++            SDL_AtomicIncRef(&((VulkanComputePipeline *)input->Handle)->referenceCount);
++            output->Handle = input->Handle;
++            break;
++        }
++    }
++    SDL_AddAtomicInt(&renderer->atomicFrozenResources, (Sint32)count);
++    return true;
++
++allocation_failed:
++    for (Uint32 i = 0; i < completed; ++i) VULKAN_INTERNAL_ReleaseFrozenResource(&outputs[i]);
++    SDL_memset(outputs, 0, count * sizeof(*outputs));
++    return SDL_SetError("Atomic GPU frozen resource allocation failed");
++}
++
++static bool SDLCALL VULKAN_AtomicReleaseFrozenResources(SDL_GPUDevice *device, Uint32 count, AtomicGpuResource *resources)
++{
++    VulkanRenderer *renderer;
++    if (!device || count > ATOMIC_GPU_QUEUES_MAX_RESOURCES || (count && !resources)) {
++        return SDL_SetError("Atomic GPU frozen release arguments are invalid");
++    }
++    renderer = (VulkanRenderer *)device->driverData;
++    if (SDL_GetCurrentThreadID() != renderer->atomicOwner || !renderer->atomicRecordingBatch ||
++        SDL_GetAtomicInt(&renderer->atomicFrozenResources) < (Sint32)count) {
++        return SDL_SetError("Atomic GPU frozen release requires its owner recording batch");
++    }
++    for (Uint32 i = 0; i < count; ++i) {
++        if (!resources[i].Handle || resources[i].Kind > ATOMIC_GPU_RESOURCE_COMPUTE_PIPELINE) {
++            return SDL_SetError("Atomic GPU frozen release resource kind or handle is invalid");
++        }
++        if (resources[i].Kind == ATOMIC_GPU_RESOURCE_BUFFER || resources[i].Kind == ATOMIC_GPU_RESOURCE_TEXTURE) {
++            for (Uint32 j = 0; j < i; ++j) {
++                if (resources[j].Handle == resources[i].Handle) {
++                    return SDL_SetError("Atomic GPU frozen release repeats a resource facade");
++                }
++            }
++        }
++    }
++    for (Uint32 i = 0; i < count; ++i) VULKAN_INTERNAL_ReleaseFrozenResource(&resources[i]);
++    SDL_AddAtomicInt(&renderer->atomicFrozenResources, -(Sint32)count);
++    return true;
++}
++
++static bool SDLCALL VULKAN_AtomicMaintainIdle(SDL_GPUDevice *device)
++{
++    VulkanRenderer *renderer = (VulkanRenderer *)device->driverData;
++    bool accepted;
++    bool success;
++    SDL_LockMutex(renderer->submitLock);
++    accepted = !SDL_GetAtomicInt(&renderer->cancellationInitializationFault) &&
++        SDL_GetCurrentThreadID() == renderer->atomicOwner && !renderer->atomicRecordingBatch &&
++        !renderer->atomicMaintenance && SDL_GetAtomicInt(&renderer->atomicOutstandingCommands) == 0 &&
++        SDL_GetAtomicInt(&renderer->atomicFrozenResources) == 0;
++    if (accepted) {
++        SDL_LockMutex(renderer->allocatorLock);
++        if (renderer->allocationsToDefragCount == 0) {
++            SDL_UnlockMutex(renderer->allocatorLock);
++            SDL_UnlockMutex(renderer->submitLock);
++            return true;
++        }
++        SDL_UnlockMutex(renderer->allocatorLock);
++        renderer->atomicMaintenance = true;
++    }
++    SDL_UnlockMutex(renderer->submitLock);
++    if (!accepted) return SDL_SetError("Atomic GPU maintenance requires idle owner recording state");
++    success = VULKAN_Wait(device->driverData);
++    if (success && renderer->allocationsToDefragCount > 0) {
++        SDL_GPUCommandBuffer *command = VULKAN_AcquireCommandBuffer(device->driverData);
++        success = command != NULL;
++        if (command) {
++            success = VULKAN_Submit(command);
++        }
++        if (success) success = VULKAN_Wait(device->driverData);
++    }
++    SDL_LockMutex(renderer->submitLock);
++    renderer->atomicMaintenance = false;
++    SDL_UnlockMutex(renderer->submitLock);
++    return success;
++}
++
++static bool SDLCALL VULKAN_AtomicDeferDeviceCleanup(SDL_GPUDevice *device,
++    void (SDLCALL *cleanup)(void *userdata, bool resourcesRetired), void *userdata)
++{
++    VulkanRenderer *renderer;
++    if (!device || !cleanup) return SDL_SetError("Atomic GPU device cleanup arguments are invalid");
++    renderer = (VulkanRenderer *)device->driverData;
++    SDL_LockMutex(renderer->submitLock);
++    if (SDL_GetCurrentThreadID() != renderer->atomicOwner || renderer->atomicRecordingBatch ||
++        renderer->atomicMaintenance || renderer->atomicDestroying ||
++        SDL_GetAtomicInt(&renderer->atomicOutstandingCommands) != 0 ||
++        SDL_GetAtomicInt(&renderer->atomicFrozenResources) != 0 ||
++        renderer->atomicDeviceCleanupCount >= SDL_arraysize(renderer->atomicDeviceCleanups)) {
++        SDL_UnlockMutex(renderer->submitLock);
++        return SDL_SetError("Atomic GPU device cleanup requires idle owner state and an available callback slot");
++    }
++    for (Uint32 i = 0; i < renderer->atomicDeviceCleanupCount; ++i) {
++        if (renderer->atomicDeviceCleanups[i].cleanup == cleanup &&
++            renderer->atomicDeviceCleanups[i].userdata == userdata) {
++            SDL_UnlockMutex(renderer->submitLock);
++            return SDL_SetError("Atomic GPU device cleanup is already registered");
++        }
++    }
++    renderer->atomicDeviceCleanups[renderer->atomicDeviceCleanupCount].cleanup = cleanup;
++    renderer->atomicDeviceCleanups[renderer->atomicDeviceCleanupCount].userdata = userdata;
++    ++renderer->atomicDeviceCleanupCount;
++    SDL_UnlockMutex(renderer->submitLock);
++    return true;
++}
++
++static bool VULKAN_AtomicPublish(SDL_GPUDevice *device)
++{
++    VulkanRenderer *renderer = (VulkanRenderer *)device->driverData;
++    AtomicGpuQueuesV1 *api = &renderer->atomicApi;
++    if (!renderer->atomicQueuesEnabled) return true;
++    SDL_zero(*api);
++    api->StructSize = sizeof(*api);
++    api->AbiVersion = ATOMIC_GPU_QUEUES_ABI_VERSION;
++    api->Instance = renderer->instance;
++    api->PhysicalDevice = renderer->physicalDevice;
++    api->Device = renderer->logicalDevice;
++    api->GetDeviceProcAddr = renderer->vkGetDeviceProcAddr;
++    api->Properties = renderer->physicalDeviceProperties.properties;
++    for (Uint32 q = 0; q < ATOMIC_QUEUE_COUNT; ++q) {
++        api->Family[q] = renderer->atomicQueueFamilies[q];
++        api->QueueCount[q] = renderer->atomicQueueCounts[q];
++        api->QueueFlags[q] = renderer->atomicQueueFlags[q];
++        api->TimestampValidBits[q] = renderer->atomicTimestampBits[q];
++        api->Queue[q] = renderer->atomicQueues[q];
++    }
++    api->BeginRecordingBatch = VULKAN_AtomicBeginBatch;
++    api->EndRecordingBatch = VULKAN_AtomicEndBatch;
++    api->MaintainIdle = VULKAN_AtomicMaintainIdle;
++    api->Acquire = VULKAN_AtomicAcquire;
++    api->SetDependencies = VULKAN_AtomicSetDependencies;
++    api->NativeCommandBuffer = VULKAN_AtomicNativeCommandBuffer;
++    api->FreezeResources = VULKAN_AtomicFreezeResources;
++    api->ReleaseFrozenResources = VULKAN_AtomicReleaseFrozenResources;
++    api->DeferDeviceCleanup = VULKAN_AtomicDeferDeviceCleanup;
++    api->BeginRecordingBatchWithPresentation = VULKAN_AtomicBeginBatchWithPresentation;
++    return SDL_SetPointerProperty(renderer->props, ATOMIC_GPU_QUEUES_DEVICE_PROPERTY, api);
++}
++#endif
++
+ static Uint8 VULKAN_INTERNAL_CreateLogicalDevice(
+     VulkanRenderer *renderer,
+     VulkanFeatures *features)
+@@ -12680,7 +13288,11 @@
+     const char **deviceExtensions;
+ 
+     VkDeviceQueueCreateInfo queueCreateInfo;
++    VkDeviceQueueCreateInfo atomicQueueCreateInfos[ATOMIC_QUEUE_COUNT];
++    Uint32 atomicQueueCreateCount = 0;
+     float queuePriority = 1.0f;
++
++    VULKAN_INTERNAL_SelectAtomicQueues(renderer);
+ 
+     queueCreateInfo.sType =
+         VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+@@ -12736,6 +13348,15 @@
+     deviceCreateInfo.flags = 0;
+     deviceCreateInfo.queueCreateInfoCount = 1;
+     deviceCreateInfo.pQueueCreateInfos = &queueCreateInfo;
++    if (renderer->atomicQueuesEnabled) {
++        for (Uint32 i = 0; i < renderer->atomicSharingCount; ++i) {
++            atomicQueueCreateInfos[i] = queueCreateInfo;
++            atomicQueueCreateInfos[i].queueFamilyIndex = renderer->atomicSharingFamilies[i];
++            ++atomicQueueCreateCount;
++        }
++        deviceCreateInfo.queueCreateInfoCount = atomicQueueCreateCount;
++        deviceCreateInfo.pQueueCreateInfos = atomicQueueCreateInfos;
++    }
+     deviceCreateInfo.enabledLayerCount = 0;
+     deviceCreateInfo.ppEnabledLayerNames = NULL;
+     deviceCreateInfo.enabledExtensionCount = GetDeviceExtensionCount(
+@@ -12829,6 +13450,10 @@
+         renderer->queueFamilyIndex,
+         0,
+         &renderer->unifiedQueue);
++    for (Uint32 q = 0; q < ATOMIC_QUEUE_COUNT; ++q) {
++        renderer->vkGetDeviceQueue(renderer->logicalDevice, renderer->atomicQueueFamilies[q], 0,
++            &renderer->atomicQueues[q]);
++    }
+ 
+     return 1;
+ }
+@@ -12975,6 +13600,10 @@
+     renderer->debugMode = debugMode;
+     renderer->preferLowPower = preferLowPower;
+     renderer->allowedFramesInFlight = 2;
++    renderer->atomicOwner = SDL_GetCurrentThreadID();
++#ifdef ATOMIC_GPU_QUEUE_EXTENSION
++    renderer->atomicQueuesEnabled = SDL_GetBooleanProperty(props, ATOMIC_GPU_QUEUES_CREATE_PROPERTY, false);
++#endif
+ 
+     if (!VULKAN_INTERNAL_PrepareVulkan(renderer, &features, props)) {
+         SET_STRING_ERROR("Failed to initialize Vulkan!");
+@@ -13284,6 +13913,12 @@
+     renderer->allocationsToDefrag = SDL_malloc(
+         renderer->allocationsToDefragCapacity * sizeof(VulkanMemoryAllocation *));
+ 
++#ifdef ATOMIC_GPU_QUEUE_EXTENSION
++    if (!VULKAN_AtomicPublish(result)) {
++        VULKAN_DestroyDevice(result);
++        return NULL;
++    }
++#endif
+     return result;
+ }
+ 

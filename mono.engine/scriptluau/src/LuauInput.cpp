@@ -20,7 +20,8 @@
 
 #include "LuauBindings.hpp"
 
-#include <engine/scene/Input.hpp>
+#include <engine/scene/characters/Input.hpp>
+#include <engine/script/InputEdges.hpp>
 
 #include <cstddef>
 #include <lualib.h>
@@ -196,10 +197,10 @@ namespace engine::script {
 					return;
 				}
 
-				lua_getref(state, connection.Callback);
+				PushLuauValue(state, connection.Callback);
 				const int arguments = push();
 
-				if (lua_pcall(state, arguments, 0, 0) != LUA_OK) {
+				if (CallLuauValue(state, arguments, 0, 0) != LUA_OK) {
 					if (firstError.empty()) {
 						const char *message = lua_tostring(state, -1);
 						firstError = message != nullptr ? message : "an input listener failed";
@@ -223,7 +224,7 @@ namespace engine::script {
 			for (const ConnectionId id : spent) {
 				CallbackRef released = 0;
 				if (live.Signals.Disconnect(id, released)) {
-					lua_unref(state, released);
+					ReleaseLuauValue(state, released);
 				}
 			}
 		}
@@ -261,7 +262,7 @@ namespace engine::script {
 					return;
 				}
 
-				lua_getref(state, action->Callback);
+				PushLuauValue(state, action->Callback);
 				lua_pushstring(state, action->Name.c_str());
 				PushEnumItem(state, core::Name("UserInputState"), report.State);
 
@@ -272,7 +273,7 @@ namespace engine::script {
 				// got nil. A behaviour change, and a stated one.
 				PushInputObject(state, report);
 
-				if (lua_pcall(state, 3, 1, 0) != LUA_OK) {
+				if (CallLuauValue(state, 3, 1, 0) != LUA_OK) {
 					if (firstError.empty()) {
 						const char *message = lua_tostring(state, -1);
 						firstError = message != nullptr ? message : "a bound action failed";
@@ -304,7 +305,8 @@ namespace engine::script {
 		if (input == nullptr && controllers == nullptr) {
 			return {};
 		}
-		if ((input == nullptr || !input->HasFrameEvents()) &&
+		InputEdges &edges = ContextOf(state).ReportedInput;
+		if ((input == nullptr || (!input->HasFrameEvents() && !edges.Pending(*input))) &&
 			(controllers == nullptr || !controllers->HasFrameEvents())) {
 			return {};
 		}
@@ -378,8 +380,8 @@ namespace engine::script {
 		for (size_t index = 0; input != nullptr && index < static_cast<size_t>(KeyCode::KeyboardCount);
 			 index++) {
 			const auto key = static_cast<KeyCode>(index);
-			const bool began = input->WasKeyPressed(key);
-			if (!began && !input->WasKeyReleased(key)) {
+			const bool began = edges.Began(*input, key);
+			if (!began && !edges.Ended(*input, key)) {
 				continue;
 			}
 
@@ -459,8 +461,8 @@ namespace engine::script {
 		// hear. No bound actions here, for the reason `RunBoundActions` gives.
 		for (size_t index = 0; input != nullptr && index < static_cast<size_t>(MouseButton::Count); index++) {
 			const auto button = static_cast<MouseButton>(index);
-			const bool began = input->WasButtonPressed(button);
-			if (!began && !input->WasButtonReleased(button)) {
+			const bool began = edges.Began(*input, button);
+			if (!began && !edges.Ended(*input, button)) {
 				continue;
 			}
 
@@ -491,6 +493,7 @@ namespace engine::script {
 			FireInputSignal(state, core::Name("InputChanged"), pushReport(report), firstError);
 		}
 
+		if (input != nullptr) edges.Report(*input);
 		return firstError;
 	}
 }

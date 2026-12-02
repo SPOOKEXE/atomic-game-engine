@@ -22,8 +22,8 @@
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Entity.hpp>
-#include <engine/ecs/Store.hpp>
-#include <engine/scene/EditableMesh.hpp>
+#include <engine/ecs/StoreFwd.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/script/Actions.hpp>
 #include <engine/script/Bus.hpp>
 #include <engine/script/Changes.hpp>
@@ -33,6 +33,7 @@
 #include <engine/script/Debris.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/Signals.hpp>
+#include <engine/script/Tasks.hpp>
 #include <engine/script/Tweens.hpp>
 
 #include <cstddef>
@@ -46,6 +47,9 @@
 
 namespace engine::script {
 	class DataCaptureBridge;
+	class ComputeBridge;
+	class NodeGraphLibrary;
+	class ProceduralEndpoint;
 	class DataLifecycleBridge;
 	// Two parallel placement arrays owned by one runtime's marshalling scratch.
 	//
@@ -82,6 +86,11 @@ namespace engine::script {
 		ScriptCall &operator=(const ScriptCall &) = delete;
 		ScriptCall(ScriptCall &&) = delete;
 		ScriptCall &operator=(ScriptCall &&) = delete;
+
+		// Returns this call's runtime identity, or zero for unsupported adapters.
+		virtual uint64_t RuntimeIdentity() const {
+			return 0;
+		}
 
 		// The world this VM builds into.
 		virtual ecs::Store &World() = 0;
@@ -123,6 +132,17 @@ namespace engine::script {
 		// requests only, so a script call cannot touch renderer-owned state.
 		virtual const std::shared_ptr<DataCaptureBridge> &DataCapture() const = 0;
 
+		// The endpoint is bound to this actual VM identity by the host.
+		virtual const std::shared_ptr<ComputeBridge> &Compute() const {
+			static const std::shared_ptr<ComputeBridge> unavailable;
+			return unavailable;
+		}
+
+		// The host-bound procedural endpoint for this runtime, when installed.
+		virtual std::shared_ptr<ProceduralEndpoint> Procedural() {
+			return {};
+		}
+
 		// Returns the host bridge that owns asynchronous data-lifecycle requests.
 		virtual const std::shared_ptr<DataLifecycleBridge> &DataLifecycle() const = 0;
 
@@ -147,9 +167,44 @@ namespace engine::script {
 		// `ChildWaiters.hpp`.
 		virtual ChildWaiters &Waiters() = 0;
 
+		// What this VM's task, child-wait and debris deadlines count in.
+		virtual const TaskClock &Clock() const = 0;
+
 		// The typed computations owned by this runtime. A submission copies its
 		// inputs and no VM or world state crosses the worker boundary.
 		virtual ComputeJobs &Computations() = 0;
+
+		// The node graph registries, graphs, runners and views this VM owns.
+		//
+		// **Per VM, beside `Computations`**: what a script built is its own and
+		// another runtime over the same world never sees it. See
+		// `NodeGraphService.hpp`.
+		virtual NodeGraphLibrary &NodeGraphs() = 0;
+
+		// Calls a function retained with `RetainCallback`, now, on this thread,
+		// and keeps its first return value.
+		//
+		// For a library that runs script code inside one of its own calls - a
+		// node graph runs a script node's `Evaluate` inside `Run`. The function
+		// may not yield. `readOnly` refuses world writes for the call, the guard
+		// `World:ForEachParallel` uses.
+		//
+		// @return `false` with `error` set when the function raised or returned
+		//         a value with no script form.
+		virtual bool InvokeCallback(
+			CallbackRef callback,
+			std::span<const ScriptValue> arguments,
+			ScriptValue &result,
+			std::string &error,
+			bool readOnly
+		) {
+			(void)callback;
+			(void)arguments;
+			(void)result;
+			(void)readOnly;
+			error = "this script context cannot call back into script";
+			return false;
+		}
 
 		// Who is listening to which bus topic in this VM.
 		//
@@ -189,6 +244,13 @@ namespace engine::script {
 
 		// An argument as a string. Raises when it is not one.
 		virtual std::string AsString(size_t index) = 0;
+
+		// Strict string arguments bounded before the owned copy. VM adapters also
+		// bound any encoding conversion; unsupported adapters refuse explicitly.
+		virtual std::string AsBoundedString(size_t, size_t) {
+			Raise("bounded strings are not supported by this adapter");
+			return {};
+		}
 
 		// An argument as an owned byte buffer. Luau accepts `buffer`; JavaScript
 		// accepts `ArrayBuffer`. The copy prevents VM memory from escaping the call.
@@ -284,6 +346,11 @@ namespace engine::script {
 		// @param why   Set when the answer is `false`.
 		// @return `false` when the value has no representation.
 		virtual bool ReadValue(size_t index, ScriptValue &out, CodecStatus &why) = 0;
+		// Bounds the owned tree before allocation. Unsupported adapters refuse explicitly.
+		virtual bool ReadBoundedValue(size_t, ScriptValue &, CodecStatus &why, size_t) {
+			why = CodecStatus::Unsupported;
+			return false;
+		}
 
 		// The field names of a record argument. Raises when it is not one.
 		//
@@ -375,13 +442,19 @@ namespace engine::script {
 		// Two array arguments, read as complete editable-mesh geometry.
 		//
 		// The first array holds vertex records with `Position` and optional
-		// `Normal`, `UV`, `Color` and `Alpha` fields. The second holds triangle
+		// `Normal`, `UV`, `Color`, `Alpha`, `Joints` and `Weights` fields. The second holds triangle
 		// indices. Defaults are filled here so the shared transaction always has
 		// parallel semantic arrays and never has to inspect a VM value.
 		//
 		// @param index    Zero-based index of the vertex array. Indices follow it.
 		// @param geometry Cleared and filled.
 		virtual void ReadEditableMeshGeometry(size_t index, scene::EditableMeshGeometry &geometry) = 0;
+
+		// An array argument holding only instances, in order. Raises when it is
+		// not one. `SkinnedMeshPart:SetBones` is the caller.
+		virtual void ReadInstances(size_t, std::vector<ecs::Entity> &) {
+			Raise("instance lists are not supported by this adapter");
+		}
 
 		// Keeps an argument that is a function, and hands back the VM's name for
 		// it. Raises when it is not one.
@@ -555,6 +628,20 @@ namespace engine::script {
 
 		// A fresh VM-owned byte buffer, copied from neutral storage.
 		virtual void ReturnBytes(std::span<const std::byte> value) = 0;
+
+		// One named byte block of a record returned by `ReturnRecord`.
+		struct NamedBytes {
+			std::string_view Name;
+			std::span<const std::byte> Bytes;
+		};
+
+		// A `ValueTag::Map` record with byte buffer fields added beside its
+		// entries. `ScriptValue` has no buffer tag because it is a wire format,
+		// so the buffers travel separately and only on this door.
+		// `ContentService:ReadMesh` is the caller.
+		virtual void ReturnRecord(const ScriptValue &, std::span<const NamedBytes>) {
+			Raise("records with buffers are not supported by this adapter");
+		}
 
 		// A list of strings, as the one-based array each language means by one.
 		//

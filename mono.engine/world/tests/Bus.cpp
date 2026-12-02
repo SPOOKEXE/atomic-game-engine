@@ -2,6 +2,7 @@
 
 #include <engine/core/Name.hpp>
 #include <engine/core/Random.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Postbox.hpp>
@@ -17,6 +18,7 @@
 #include <vector>
 
 TEST_SUITE_ID("engine.world.bus")
+TEST_TIER("fast")
 
 using engine::core::Name;
 using engine::core::Random;

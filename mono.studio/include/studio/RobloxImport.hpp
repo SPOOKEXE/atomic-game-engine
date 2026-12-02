@@ -10,9 +10,11 @@
 #include <engine/bake/RobloxModel.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace engine::ecs {
@@ -69,6 +71,21 @@ namespace studio {
 		std::string Note;
 	};
 
+	// One place a recovered script reaches for a service, class, enum or
+	// module this engine cannot provide. Reported once per script and name.
+	struct RobloxScriptFinding {
+		// Slash-separated path of the script instance.
+		std::string InstancePath;
+		// 1-based line of the first use.
+		size_t Line = 0;
+		// `service`, `class`, `enum` or `require`.
+		std::string Kind;
+		// What the script named: `MarketplaceService`, `Enum.Material`, an asset id.
+		std::string Name;
+		// Why the engine cannot provide it.
+		std::string Message;
+	};
+
 	// Summary of class and property compatibility before import.
 	struct RobloxImportAnalysis {
 		// Total decoded instance count.
@@ -83,6 +100,10 @@ namespace studio {
 		std::vector<RobloxPropertyGap> ConflictingProperties;
 		// Source classes represented by fallback engine classes.
 		std::vector<RobloxClassSubstitution> Substitutions;
+		// Values the decoder could not represent, grouped by class, property and reason.
+		std::vector<RobloxPropertySkip> LostProperties;
+		// Script uses of services, classes and enums this engine lacks.
+		std::vector<RobloxScriptFinding> ScriptFindings;
 	};
 
 	// One external Roblox asset and its author-selected local replacement.
@@ -109,11 +130,18 @@ namespace studio {
 		// Roblox scripts are useful source material, but running them before their
 		// classes and services are ported makes an imported scene fail on boot.
 		bool DisableScripts = true;
+		// Rebuild `Terrain.SmoothGrid` as one EditableMesh MeshPart for the
+		// ground and one for the water, in a `TerrainMesh` model under Workspace.
+		bool ConvertTerrain = true;
+		// For a Rojo project: a Roblox place imported through this translator
+		// before the project syncs on top, the way `rojo build` combines a
+		// place's map with a project's code. Empty for code only.
+		std::filesystem::path BasePlace;
 	};
 
 	// Counts and diagnostics produced while building an edit world.
 	struct RobloxImportResult {
-		// Number of source instances created in the destination world.
+		// Number of instances created in the destination world, terrain box parts included.
 		size_t Instances = 0;
 		// Number of existing service roots reused by the import.
 		size_t ReusedRoots = 0;
@@ -129,16 +157,49 @@ namespace studio {
 		std::vector<RobloxPropertySkip> SkippedProperties;
 		// Source classes imported through alternative engine classes.
 		std::vector<RobloxClassSubstitution> Substitutions;
+		// CollectionService tags applied.
+		size_t Tags = 0;
+		// Attributes applied.
+		size_t Attributes = 0;
+		// Terrain chunks decoded from `SmoothGrid`.
+		size_t TerrainChunks = 0;
+		// Solid terrain voxels found, before merging.
+		size_t TerrainVoxels = 0;
+		// Triangles in the terrain's ground and water meshes.
+		size_t TerrainTriangles = 0;
+		size_t TerrainWaterTriangles = 0;
 		// Human-readable import notes.
 		std::vector<std::string> Notes;
 	};
 
+	// Wall-clock seconds for each phase of `PortRobloxPlace`.
+	struct RobloxPortTimings {
+		double Read = 0.0;
+		double Analyze = 0.0;
+		double Import = 0.0;
+		double Export = 0.0;
+		double Validate = 0.0;
+		// Process peak resident memory in MiB at the end of each phase, so a
+		// rise between two entries belongs to the later phase.
+		double PeakAfterRead = 0.0;
+		double PeakAfterAnalyze = 0.0;
+		double PeakAfterImport = 0.0;
+		double PeakAfterExport = 0.0;
+		double PeakAfterValidate = 0.0;
+	};
+
 	// Analysis and import output from porting a place into a world document.
 	struct RobloxWorldPortResult {
+		// Where the time went.
+		RobloxPortTimings Timings;
 		// Compatibility analysis completed before writing the destination.
 		RobloxImportAnalysis Analysis;
 		// Result of creating the destination edit world.
 		RobloxImportResult Import;
+		// Rojo `$path` entries that named nothing on disk. Only filled by a
+		// Rojo sync; reported apart from the notes because each one is a part
+		// of the project that did not arrive.
+		std::vector<std::string> MissingPaths;
 	};
 
 	// One recovered script's eligibility for a generated Rojo project.
@@ -213,7 +274,9 @@ namespace studio {
 	);
 
 	// Converts one Roblox place through the same analysis and import path as
-	// the widget, then writes a standalone world document.
+	// the widget, then writes a standalone world document. A `.json` source is
+	// a Rojo project: it is synced into a fresh world, its scripts are linted
+	// the same way, and the world is written and checked the same way.
 	bool PortRobloxPlace(
 		const std::filesystem::path &source,
 		const std::filesystem::path &destination,
@@ -222,6 +285,23 @@ namespace studio {
 		RobloxWorldPortResult &out,
 		std::string &error,
 		const RobloxImportOptions &options = {}
+	);
+
+	// A plain-text port report: totals, then missing classes, approximations,
+	// property gaps, lost values, terrain and script findings, each section
+	// cut to `rows` lines with a count of what was left out.
+	std::string FormatRobloxPortReport(const RobloxWorldPortResult &report, size_t rows);
+
+	// Syncs a Rojo project into `store` through the Roblox translator: the
+	// options' base place (if any) is imported first, the project is synced
+	// on top reusing its service roots, and every staged script is linted.
+	// `out.Analysis` describes the base place; `out.Import` counts both.
+	bool ImportRobloxRojoProject(
+		engine::ecs::Store &store,
+		const std::filesystem::path &project,
+		const RobloxImportOptions &options,
+		RobloxWorldPortResult &out,
+		std::string &error
 	);
 
 	// Asset choices are editor preferences, not part of the imported world.
@@ -233,6 +313,46 @@ namespace studio {
 	bool LoadRobloxClassMappings(RobloxClassMappings &out, std::string &error);
 	// Persists Roblox-to-engine class replacement choices for later imports.
 	bool SaveRobloxClassMappings(const RobloxClassMappings &mappings, std::string &error);
+
+	// One surface of Roblox terrain as a triangle mesh, in studs. Every
+	// vertex carries the material of the voxel face it belongs to.
+	struct RobloxTerrainSurface {
+		std::vector<engine::core::Vector3> Positions;
+		std::vector<engine::core::Vector3> Normals;
+		std::vector<uint8_t> Materials;
+		std::vector<uint32_t> Indices;
+		engine::core::Vector3 Minimum;
+		engine::core::Vector3 Maximum;
+	};
+
+	// Decoded terrain as two surfaces: the solid ground and the water.
+	struct RobloxTerrainMesh {
+		// Faces of solid voxels that touch air or water.
+		RobloxTerrainSurface Solid;
+		// Faces of water voxels that touch air.
+		RobloxTerrainSurface Water;
+		size_t Chunks = 0;
+		size_t SolidVoxels = 0;
+		size_t UnknownMaterialVoxels = 0;
+	};
+
+	// Decodes `Terrain.SmoothGrid` into surface meshes. A voxel at least half
+	// full is solid. Only faces between a voxel and a different kind of
+	// neighbour are kept, across chunk edges too, and coplanar faces of one
+	// material merge into rectangles. Fails on a malformed buffer; `out` is
+	// untouched then.
+	bool BuildRobloxTerrainMesh(std::string_view bytes, RobloxTerrainMesh &out, std::string &error);
+
+	// Roblox's name for a terrain material id, such as `Grass` or `Water`.
+	std::string_view RobloxTerrainMaterialName(uint8_t material);
+
+	// A terrain material's colour: the place's `Terrain.MaterialColors` entry
+	// when it set one, otherwise Roblox's default.
+	engine::core::Color3 RobloxTerrainMaterialColor(uint8_t material, std::string_view materialColors);
+
+	// Scans recovered scripts for services, classes, enums and asset requires
+	// this engine cannot provide. Services are checked against a fresh world.
+	std::vector<RobloxScriptFinding> LintRobloxScripts(const engine::bake::RobloxModel &model);
 
 	// Returns the stable display name for a decoded Roblox asset kind.
 	const char *Describe(engine::bake::RobloxAssetKind kind);

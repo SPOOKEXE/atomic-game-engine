@@ -30,7 +30,7 @@
 
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Scheduler.hpp>
-#include <engine/ecs/Store.hpp>
+#include <engine/ecs/StoreFwd.hpp>
 #include <engine/world/Bus.hpp>
 #include <engine/world/Enums.hpp>
 #include <engine/world/Postbox.hpp>
@@ -39,6 +39,7 @@
 #include <engine/world/TickExchange.hpp>
 #include <engine/world/World.hpp>
 
+#include <array>
 #include <cstddef>
 #include <functional>
 #include <memory>
@@ -72,19 +73,26 @@ namespace engine::world {
 		// ticks in one frame - it will only fall further behind.
 		int MaximumCatchUpTicks = 8;
 
-		// Minimum estimated work across the active worlds before their ticks take
-		// ownership of the worker pool. The estimate is the previous measured tick
-		// cost multiplied by ticks owed. Below this floor the driver runs the batch
-		// directly and leaves the pool available to systems inside each world.
+		// Estimated handover cost of one lane. Active worlds take ownership of
+		// the worker pool only when overlapping them saves at least this much
+		// per lane woken. A world's estimate is its previous measured tick cost
+		// multiplied by ticks owed, and lanes finish no sooner than the heaviest
+		// world or an even share of the total. Below the floor the driver runs the
+		// batch directly and leaves the pool available to systems inside each
+		// world. Joined tick-exchange stages use their own previous body cost
+		// instead of charging each bookkeeping dispatch for the entire world's
+		// simulation.
 		//
-		// The O0 to O3 simulation sweep measures an empty worker dispatch at 8 to
-		// 58 microseconds on the development machine. Fifty microseconds keeps tiny
-		// worlds out of that noisy crossover while preserving coarse world-level
-		// parallelism for expensive simulations. Zero forces every multi-world
-		// batch onto its assigned lanes.
+		// `Jobs::ForWorkers` wakes only the lanes it names.
+		// `engine.world.bench.barrier` puts the crossover between three and five
+		// microseconds a lane: two worlds of 100k, which estimate about 13 us
+		// each, tick faster on two lanes than in turn, while fifty small worlds
+		// over twelve lanes, or one world of 100k beside seven of 1k, tick faster
+		// on the driver. Zero forces every multi-world batch onto its assigned
+		// lanes.
 		//
 		// @since v0.20
-		float WorldParallelFloorMilliseconds = 0.05f;
+		float WorldParallelFloorMilliseconds = 0.004f;
 
 		// Whether the buses live in another process.
 		//
@@ -98,6 +106,16 @@ namespace engine::world {
 		// The default is a universe that owns its buses, which is a driver, a
 		// single-process server, and a client. A host says so explicitly.
 		bool Federated = false;
+
+		// Pins real time, for a run that must be byte-identical to another.
+		//
+		// Negative is the live clock: each world anchors to the machine's Unix
+		// time when it is created, and each driver tick samples a real timer for
+		// `os.clock()`. Zero or more pins every world's anchor to this Unix
+		// time with a UTC offset of zero, and `os.clock()` reads the sum of the
+		// frame seconds the driver was handed, so two runs given the same
+		// frames agree. `just determinism` pins it.
+		double WallClockEpoch = -1.0;
 
 		// How many bus operations one world may issue per tick.
 		//
@@ -408,6 +426,25 @@ namespace engine::world {
 		// @return `Ok`, or `NoSuchWorld`.
 		WorldStatus Reconfigure(WorldId id, const WorldSettings &settings);
 
+		// Renames a local world in place while routing is quiescent. Existing
+		// entities and name-independent subscriptions retain their identities.
+		// The caller must stop external activity and update references to the old
+		// name. A world state alone does not say whether a host will tick again.
+		//
+		// @param id The world to rename.
+		// @param name Its new nonempty, unique name.
+		// @return Busy if traffic, endpoints, remote worlds or exchange are active.
+		WorldStatus Rename(WorldId id, core::Name name);
+
+		// As above, retiring exactly these locally owned presentation endpoints as
+		// part of the rename. Any other endpoint or queued presentation is Busy.
+		//
+		// @param id The world to rename.
+		// @param name Its new nonempty, unique name.
+		// @param retiring Exact endpoint receipts the caller owns and will forget.
+		// @return The rename status.
+		WorldStatus Rename(WorldId id, core::Name name, std::span<const PresentationAddress> retiring);
+
 		// Whether a world has ticked past its replication clock since this was
 		// last asked, clearing the answer.
 		//
@@ -458,6 +495,13 @@ namespace engine::world {
 		// @return Whether it was applied or queued.
 		WorldStatus SetState(WorldId id, WorldState state);
 
+		// Appends a local observer for requested state transitions after tick workers have joined.
+		// The borrowed store is bound to the driver thread, as with Enter. Observers
+		// cannot re-enter or retain it; structural requests wait for the next barrier.
+		// Up to sixteen observers
+		// coexist; callbacks remain local and never enter snapshots or messages.
+		bool OnState(std::function<void(WorldId, ecs::Store &, WorldState)> observer);
+
 		// Clears a world's fault so it ticks again.
 		//
 		// @param id The world to recover.
@@ -470,6 +514,20 @@ namespace engine::world {
 		// @param frameSeconds Wall seconds since the previous driver tick.
 		// @tick
 		void Tick(float frameSeconds);
+
+		// `Tick`, with the real timer sample handed in rather than read. What a
+		// replay uses, so every world sees the `os.clock()` value it saw live.
+		//
+		// @param frameSeconds Wall seconds since the previous driver tick.
+		// @param clockSeconds The timer sample this tick's worlds read.
+		// @tick
+		void Tick(float frameSeconds, double clockSeconds);
+
+		// The timer sample the latest driver tick handed its worlds. What a
+		// recording keeps per barrier.
+		double ClockSample() const {
+			return LastClockSample;
+		}
 
 		// Whether a driver tick or paused manual tick is currently running.
 		// Control adapters use this to refuse work that cannot reach a new
@@ -567,6 +625,11 @@ namespace engine::world {
 		// @return Whether the world exists.
 		WorldStatus Enter(WorldId id, const std::function<void(ecs::Store &)> &body);
 
+		// Reports whether the driver is inside an Enter callback for this universe.
+		//
+		// @return True until the outermost Enter callback returns or throws.
+		bool IsEntering() const;
+
 		// Diagnostics for the most recent driver tick.
 		//
 		// @return The statistics, copied.
@@ -598,7 +661,7 @@ namespace engine::world {
 		// @param ticks The new catch-up limit.
 		void SetMaximumCatchUpTicks(int ticks);
 
-		// Changes the measured-cost floor for dispatching a multi-world batch.
+		// Changes the per-lane cost floor for dispatching a multi-world batch.
 		//
 		// @param milliseconds Non-negative wall milliseconds. Zero always dispatches.
 		void SetWorldParallelFloorMilliseconds(float milliseconds);
@@ -702,6 +765,50 @@ namespace engine::world {
 		// @return `false` on a corrupt, truncated or wrong-version snapshot.
 		bool Load(core::ByteReader &reader);
 
+		// Saves and loads a replacement while witnessing source mutations.
+		// The source must outlive the candidate until transfer or discard.
+		// @param live Universe whose unaffected worlds will be retained.
+		// @param affected Stable name of the world being replaced.
+		// @param byteLimit Maximum snapshot size in bytes.
+		// @param affectedStore Optional snapshot bytes of the affected store, if present.
+		// @return False if the snapshot or its world layout cannot be staged.
+		bool StageReplacement(
+			const Universe &live,
+			core::Name affected,
+			size_t byteLimit,
+			std::vector<std::byte> *affectedStore = nullptr
+		);
+
+		// Reports whether this candidate will retain the live world at `id`.
+		// @param id Candidate world slot.
+		// @return True if its original world is reserved for commit.
+		bool IsRetained(WorldId id) const;
+
+		// Returns the identity the retained world's store will have after commit.
+		// @param id Candidate world slot.
+		// @return Original store identity, or zero for a non-retained world.
+		uint64_t ProjectedStoreIdentity(WorldId id) const;
+		// Reports the current incarnation of a world's store without exposing it.
+		// @param id World slot to inspect.
+		// @return Store identity, or zero when the world is absent.
+		uint64_t StoreIdentityOf(WorldId id) const noexcept;
+
+		// Transfers reserved live worlds into this candidate without allocation.
+		// This must immediately precede `live.ReplaceWith(*this)` on success.
+		// @param live Universe originally passed to LoadReplacement.
+		// @return False without transferring anything if a reservation is stale.
+		bool CommitRetainedWorlds(Universe &live) noexcept;
+		// Checks a retention plan without modifying either universe.
+		// @param live Universe originally passed to LoadReplacement.
+		// @return True if every reservation still names the original store.
+		bool CanCommitRetainedWorlds(const Universe &live) const noexcept;
+
+		// Checks whether a candidate can be swapped at the current safe point.
+		// @param candidate Fully prepared replacement universe.
+		// @param transferRetained True when reserved live worlds will be transferred first.
+		// @return False if either universe or the transfer plan is not ready.
+		bool CanReplaceWith(const Universe &candidate, bool transferRetained = false) const noexcept;
+
 		// Replaces this universe's state with a fully loaded candidate.
 		//
 		// `Load` clears its target on a malformed stream. A checkpoint host loads
@@ -772,8 +879,8 @@ namespace engine::world {
 		// @return The deliveries, in barrier order.
 		std::vector<RemoteDelivery> TakeOutbound();
 
-		// The snapshot format this build writes and accepts.
-		static constexpr uint32_t SNAPSHOT_VERSION = 6;
+		// The snapshot format this build writes; versions 6 and 7 remain readable.
+		static constexpr uint32_t SNAPSHOT_VERSION = 8;
 
 		// Reports whether the caller is the driver thread.
 		//
@@ -781,8 +888,15 @@ namespace engine::world {
 		// @threadsafe
 		bool IsOnDriverThread() const;
 
-		// Host-control presentation API. Call outside tick batches on the driver
-		// thread. Session numbers are assigned by host control, never by a world.
+		// Copies presentation state into an isolated replacement candidate and
+		// retires endpoints belonging to the world being replaced.
+		// @param source The live universe whose presentation state is copied.
+		// @param affected Stable name of the world being replaced or created.
+		// @return Whether both universes are at a safe point and queued traffic
+		//         outside the target can be proven not to reference it.
+		bool PreparePresentationReplacement(const Universe &source, core::Name affected);
+
+		// Configures a host-assigned presentation session outside tick batches.
 		bool ConfigurePresentation(uint64_t session, const PresentationLimits &limits = {});
 		// Opens a named presentation endpoint for a local world.
 		PresentationOpen OpenPresentation(WorldId world, core::Name channel);
@@ -804,13 +918,16 @@ namespace engine::world {
 		// Closes a locally opened presentation endpoint.
 		PresentationStatus ClosePresentation(const PresentationAddress &address);
 		// Routes a local world's presentation payload through its endpoint receipts.
+		// A present worldReferences list must name every world in the payload.
+		// Omit it when payload dependencies are unknown.
 		PresentationStatus SendPresentation(
 			WorldId source,
 			const PresentationAddress &from,
 			const PresentationAddress &to,
 			uint64_t correlation,
 			std::span<const std::byte> payload,
-			PresentationPriority priority = PresentationPriority::Routine
+			PresentationPriority priority = PresentationPriority::Routine,
+			std::optional<std::span<const std::string_view>> worldReferences = std::nullopt
 		);
 		// Admits presentation traffic from an authenticated remote host.
 		PresentationStatus IngestPresentation(core::Name host, const PresentationMessage &message);
@@ -865,11 +982,30 @@ namespace engine::world {
 		bool TickExchangeFrameOpen() const;
 
 	  private:
+		enum class ExchangeWork : uint8_t {
+			Input,
+			Collect,
+			Serve,
+			Apply,
+			Simulation,
+			Commit,
+			BarrierCollect,
+			BarrierApply,
+			Cancel,
+			Count
+		};
+		bool ExchangeUsesWorkers(ExchangeWork work) const;
 		// Returns whether the body ran on workers. The caller owns any worker
 		// timing report, after the join has made its measurements safe to read.
 		bool DispatchExchangeWorlds(
-			const std::function<void(size_t)> &body, std::span<float> worldMilliseconds = {}
+			ExchangeWork work,
+			const std::function<void(size_t)> &body,
+			std::span<float> worldMilliseconds = {}
 		);
+		// A costly simulation stage must not send cheap exchange bookkeeping to
+		// the pool. Retain joined body cost separately for each dispatch stage.
+		std::array<float, static_cast<size_t>(ExchangeWork::Count)> ExchangeWorkMilliseconds{};
+		std::vector<float> ExchangeWorldMilliseconds;
 		void CompleteExchangeFrame();
 		enum class ExchangePhase : uint8_t {
 			Closed,
@@ -901,9 +1037,27 @@ namespace engine::world {
 		};
 
 		void Apply(const Control &control);
+		void ApplyState(WorldId id, WorldState state);
 		void DrainControls();
 		void RefreshLanes(unsigned laneCount);
+
+		// Whether spreading `total` milliseconds of world work over `lanes`
+		// saves more than the per-lane floor costs. Lanes finish no sooner than
+		// `heaviest`, the most expensive single world, or an even share.
+		bool LanesPay(std::span<const unsigned> lanes, float total, float heaviest) const;
 		WorldId Adopt(const WorldSettings &settings, core::Name host = {});
+		WorldId AdoptAt(const WorldSettings &settings, core::Name host, size_t index);
+		bool SaveInternal(
+			core::ByteWriter &writer, core::Name affected, std::vector<std::byte> *affectedStore
+		) const;
+		bool LoadInternal(core::ByteReader &reader, const Universe *layout, core::Name affected);
+		bool LoadReplacement(
+			core::ByteReader &reader, const Universe &live, core::Name affected, uint64_t sourceRevision
+		);
+		uint64_t MutationRevision() const noexcept;
+		bool RetainedMutation(WorldId id);
+		void NoteGlobalMutation() noexcept;
+		friend class DataFactorySession;
 		World *Reach(WorldId id);
 		const World *Reach(WorldId id) const;
 		void RequireDriverThread(const char *what) const;
@@ -916,6 +1070,16 @@ namespace engine::world {
 		// Held by pointer so that a reference to one survives the list growing,
 		// and so that destroying a world does not move its neighbours.
 		std::vector<std::unique_ptr<World>> Registry;
+
+		struct RetainedWorld {
+			core::Name Name;
+			uint64_t Identity = 0;
+		};
+		std::vector<RetainedWorld> RetainedWorlds;
+		bool RetentionViolation = false;
+		uint64_t GlobalMutationRevision = 1;
+		uint64_t RetainedSourceRevision = 0;
+		const Universe *RetainedSource = nullptr;
 
 		// The host holding each world, parallel to `Registry`. An invalid Name
 		// is a world this process holds.
@@ -936,6 +1100,7 @@ namespace engine::world {
 		unsigned LaneCount = 0;
 
 		std::vector<Control> Pending;
+		std::vector<std::function<void(WorldId, ecs::Store &, WorldState)>> StateObservers;
 
 		// Reused between driver ticks rather than rebuilt, because the active
 		// list is walked every frame and most frames it is nearly the same.
@@ -958,6 +1123,12 @@ namespace engine::world {
 		std::unique_ptr<class BusRouter> Router;
 
 		std::thread::id Driver;
+		size_t EntryDepth = 0;
 		bool Ticking = false;
+
+		// The timer sample of the latest driver tick, and the pinned clock's
+		// running total of frame seconds. See `UniverseSettings::WallClockEpoch`.
+		double LastClockSample = 0.0;
+		double PinnedClockSeconds = 0.0;
 	};
 }

@@ -36,6 +36,7 @@
 namespace engine::world {
 	class Universe;
 	class DataFactorySession;
+	struct WorldId;
 }
 
 namespace engine::script {
@@ -110,25 +111,25 @@ namespace engine::control {
 		Up,
 	};
 
-	// One input action delivered across the host's input boundary.
+	// Validated input action passed from a control tool to the host.
 	struct InputAutomationEvent {
 		// Input category being emulated.
 		InputAutomationKind Kind = InputAutomationKind::MouseMove;
 		// Click, press, or release state for buttons and keys.
 		InputAutomationState State = InputAutomationState::Click;
-		// Horizontal pointer coordinate for mouse movement and button events.
+		// Horizontal pointer position for pointer events.
 		float X = 0.0f;
-		// Vertical pointer coordinate for mouse movement and button events.
+		// Vertical pointer position for pointer events.
 		float Y = 0.0f;
-		// Signed vertical wheel movement in notches.
+		// Wheel notches for a wheel event.
 		float Wheel = 0.0f;
-		// Named mouse button, when `Kind` is MouseButton.
+		// Mouse button name for a button event.
 		std::string Button;
-		// Named key, when `Kind` is Key.
+		// Key name for a key event.
 		std::string Key;
-		// UTF-8 text, when `Kind` is Text.
+		// Text inserted by a text event.
 		std::string Text;
-		// Modifier names accompanying a key event.
+		// Modifier keys held with the event.
 		std::vector<std::string> Modifiers;
 	};
 
@@ -288,7 +289,13 @@ namespace engine::control {
 		//                 fails is worse than one that was never listed.
 		// @param includeEngineInfo Whether to publish the generic engine_info row.
 		//                 Products with a richer replacement own that row themselves.
-		void AddUniverseTools(world::Universe &universe, bool writable = true, bool includeEngineInfo = true);
+		// @param onMutation Called after a successful edit, outside the world entry.
+		void AddUniverseTools(
+			world::Universe &universe,
+			bool writable = true,
+			bool includeEngineInfo = true,
+			std::function<void(world::WorldId)> onMutation = {}
+		);
 
 		// Installs the module graph and the layer table.
 		//

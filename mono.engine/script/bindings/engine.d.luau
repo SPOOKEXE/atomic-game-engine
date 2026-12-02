@@ -186,6 +186,22 @@ declare extern type RemoteEventSignal with
 	function Once(self, handler: (payload: string, sender: Player?) -> ()): RBXScriptConnection
 end
 
+-- `ChangeHistoryService`'s events, answered in Studio plugins only.
+declare extern type HistoryWaypointSignal with
+	function Connect(self, handler: (waypoint: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (waypoint: string) -> ()): RBXScriptConnection
+end
+
+declare extern type RecordingStartedSignal with
+	function Connect(self, handler: (name: string, displayName: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (name: string, displayName: string) -> ()): RBXScriptConnection
+end
+
+declare extern type RecordingFinishedSignal with
+	function Connect(self, handler: (name: string, displayName: string, identifier: string, operation: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (name: string, displayName: string, identifier: string, operation: string) -> ()): RBXScriptConnection
+end
+
 -- --- input ------------------------------------------------------------------
 --
 -- **Hand-written, because these two are script globals rather than classes.**
@@ -545,6 +561,9 @@ end
 declare extern type Enum_AlphaMode extends EnumItem with
 end
 
+declare extern type Enum_AmbientOcclusionQuality extends EnumItem with
+end
+
 declare extern type Enum_AnimationPriority extends EnumItem with
 end
 
@@ -602,10 +621,16 @@ end
 declare extern type Enum_FillDirection extends EnumItem with
 end
 
+declare extern type Enum_FinishRecordingOperation extends EnumItem with
+end
+
 declare extern type Enum_Font extends EnumItem with
 end
 
 declare extern type Enum_HorizontalAlignment extends EnumItem with
+end
+
+declare extern type Enum_InitialDockState extends EnumItem with
 end
 
 declare extern type Enum_InputPortLayout extends EnumItem with
@@ -615,6 +640,9 @@ declare extern type Enum_ItemLineAlignment extends EnumItem with
 end
 
 declare extern type Enum_KeyCode extends EnumItem with
+end
+
+declare extern type Enum_LayerBlend extends EnumItem with
 end
 
 declare extern type Enum_LensShape extends EnumItem with
@@ -647,6 +675,9 @@ end
 declare extern type Enum_NormalId extends EnumItem with
 end
 
+declare extern type Enum_ParticleChannel extends EnumItem with
+end
+
 declare extern type Enum_ParticleEmitterShape extends EnumItem with
 end
 
@@ -665,7 +696,16 @@ end
 declare extern type Enum_ParticleOrientation extends EnumItem with
 end
 
+declare extern type Enum_ParticleResponse extends EnumItem with
+end
+
+declare extern type Enum_PassStage extends EnumItem with
+end
+
 declare extern type Enum_ResamplerMode extends EnumItem with
+end
+
+declare extern type Enum_RibbonTool extends EnumItem with
 end
 
 declare extern type Enum_ScaleType extends EnumItem with
@@ -746,7 +786,22 @@ end
 declare extern type Enum_ViewportUpdateMode extends EnumItem with
 end
 
+declare extern type Enum_VolumeChannel extends EnumItem with
+end
+
 declare extern type Enum_VolumeShape extends EnumItem with
+end
+
+declare extern type Enum_WeatherBoundary extends EnumItem with
+end
+
+declare extern type Enum_WeatherDomain extends EnumItem with
+end
+
+declare extern type Enum_WeatherMode extends EnumItem with
+end
+
+declare extern type Enum_WeatherTopBoundary extends EnumItem with
 end
 
 declare extern type Enum_ZIndexBehavior extends EnumItem with
@@ -758,6 +813,10 @@ declare Enum: {
 		Transparency: Enum_AlphaMode,
 		TintMask: Enum_AlphaMode,
 		Opaque: Enum_AlphaMode,
+	},
+	AmbientOcclusionQuality: {
+		Full: Enum_AmbientOcclusionQuality,
+		Half: Enum_AmbientOcclusionQuality,
 	},
 	AnimationPriority: {
 		Core: Enum_AnimationPriority,
@@ -812,6 +871,7 @@ declare Enum: {
 		LockFirstPerson: Enum_CameraType,
 		ShiftLock: Enum_CameraType,
 		Scriptable: Enum_CameraType,
+		Custom: Enum_CameraType,
 	},
 	CloudComputeShader: {
 		Cumulus: Enum_CloudComputeShader,
@@ -866,6 +926,11 @@ declare Enum: {
 		Horizontal: Enum_FillDirection,
 		Vertical: Enum_FillDirection,
 	},
+	FinishRecordingOperation: {
+		Commit: Enum_FinishRecordingOperation,
+		Cancel: Enum_FinishRecordingOperation,
+		Append: Enum_FinishRecordingOperation,
+	},
 	Font: {
 		Regular: Enum_Font,
 		Bold: Enum_Font,
@@ -876,6 +941,13 @@ declare Enum: {
 		Left: Enum_HorizontalAlignment,
 		Center: Enum_HorizontalAlignment,
 		Right: Enum_HorizontalAlignment,
+	},
+	InitialDockState: {
+		Top: Enum_InitialDockState,
+		Bottom: Enum_InitialDockState,
+		Left: Enum_InitialDockState,
+		Right: Enum_InitialDockState,
+		Float: Enum_InitialDockState,
 	},
 	InputPortLayout: {
 		Manual: Enum_InputPortLayout,
@@ -973,6 +1045,13 @@ declare Enum: {
 		Thumbstick1: Enum_KeyCode,
 		Thumbstick2: Enum_KeyCode,
 	},
+	LayerBlend: {
+		Over: Enum_LayerBlend,
+		Multiply: Enum_LayerBlend,
+		Add: Enum_LayerBlend,
+		Screen: Enum_LayerBlend,
+		Height: Enum_LayerBlend,
+	},
 	LensShape: {
 		Sphere: Enum_LensShape,
 	},
@@ -1021,6 +1100,12 @@ declare Enum: {
 		Bottom: Enum_NormalId,
 		Front: Enum_NormalId,
 	},
+	ParticleChannel: {
+		Rain: Enum_ParticleChannel,
+		Snow: Enum_ParticleChannel,
+		Hail: Enum_ParticleChannel,
+		All: Enum_ParticleChannel,
+	},
 	ParticleEmitterShape: {
 		Box: Enum_ParticleEmitterShape,
 		Sphere: Enum_ParticleEmitterShape,
@@ -1057,9 +1142,30 @@ declare Enum: {
 		VelocityParallel: Enum_ParticleOrientation,
 		VelocityPerpendicular: Enum_ParticleOrientation,
 	},
+	ParticleResponse: {
+		Bounce: Enum_ParticleResponse,
+		Stick: Enum_ParticleResponse,
+		Die: Enum_ParticleResponse,
+	},
+	PassStage: {
+		Lighting: Enum_PassStage,
+		Transparent: Enum_PassStage,
+	},
 	ResamplerMode: {
 		Default: Enum_ResamplerMode,
 		Pixelated: Enum_ResamplerMode,
+	},
+	RibbonTool: {
+		None: Enum_RibbonTool,
+		Select: Enum_RibbonTool,
+		Scale: Enum_RibbonTool,
+		Rotate: Enum_RibbonTool,
+		Move: Enum_RibbonTool,
+		Transform: Enum_RibbonTool,
+		ColorPicker: Enum_RibbonTool,
+		MaterialPicker: Enum_RibbonTool,
+		Group: Enum_RibbonTool,
+		Ungroup: Enum_RibbonTool,
 	},
 	ScaleType: {
 		Stretch: Enum_ScaleType,
@@ -1215,9 +1321,32 @@ declare Enum: {
 		FixedRate: Enum_ViewportUpdateMode,
 		Manual: Enum_ViewportUpdateMode,
 	},
+	VolumeChannel: {
+		Fog: Enum_VolumeChannel,
+		Humidity: Enum_VolumeChannel,
+		Condensate: Enum_VolumeChannel,
+		Rain: Enum_VolumeChannel,
+	},
 	VolumeShape: {
 		Box: Enum_VolumeShape,
 		Ellipsoid: Enum_VolumeShape,
+	},
+	WeatherBoundary: {
+		Periodic: Enum_WeatherBoundary,
+		Closed: Enum_WeatherBoundary,
+		Open: Enum_WeatherBoundary,
+	},
+	WeatherDomain: {
+		Bounded: Enum_WeatherDomain,
+		Horizon: Enum_WeatherDomain,
+	},
+	WeatherMode: {
+		Procedural: Enum_WeatherMode,
+		Stateful: Enum_WeatherMode,
+	},
+	WeatherTopBoundary: {
+		Closed: Enum_WeatherTopBoundary,
+		Escape: Enum_WeatherTopBoundary,
 	},
 	ZIndexBehavior: {
 		Global: Enum_ZIndexBehavior,
@@ -1428,20 +1557,73 @@ declare Scope: {
 	new: () -> Scope,
 }
 
--- A plain table rather than a userdata: it is a value over a number and
--- nothing more.
-type DateTime = {
-	UnixTimestamp: number,
-	UnixTimestampMillis: number,
+-- A moment in UTC, held to the millisecond, with Roblox's members. Years
+-- 1400 through 9999. `==`, `<` and `<=` compare two of them.
+--
+-- **Every date here replays.** `now` is the world's anchored real time plus its
+-- simulated time, never a fresh read of the machine's clock, so two runs from
+-- one snapshot see the same dates. Formats are en-us whatever locale is named.
+declare extern type DateTime with
+	UnixTimestamp: number
+	UnixTimestampMillis: number
+	function ToUniversalTime(self): DateTimeParts
+	function ToLocalTime(self): DateTimeParts
+	function ToIsoDate(self): string
+	function FormatUniversalTime(self, format: string, locale: string): string
+	function FormatLocalTime(self, format: string, locale: string): string
+end
+
+type DateTimeParts = {
+	Year: number,
+	Month: number,
+	Day: number,
+	Hour: number,
+	Minute: number,
+	Second: number,
+	Millisecond: number,
 }
 
 declare DateTime: {
-	-- **Always raises**, hence `never`, and the refusal is the design: a world's
-	-- clock is simulated, and a script branching on wall time produces a run
-	-- that does not replay. The two below are what to use instead.
-	now: () -> never,
+	now: () -> DateTime,
+	-- This engine's sugar for `now`, callable with `.` or `:`.
+	GetUTCNow: (self: any?) -> DateTime,
+	-- This world's simulated seconds as a date in 1970.
 	fromSimulated: () -> DateTime,
 	fromUnixTimestamp: (seconds: number) -> DateTime,
+	fromUnixTimestampMillis: (milliseconds: number) -> DateTime,
+	fromUniversalTime: (
+		year: number?, month: number?, day: number?, hour: number?, minute: number?,
+		second: number?, millisecond: number?
+	) -> DateTime,
+	fromLocalTime: (
+		year: number?, month: number?, day: number?, hour: number?, minute: number?,
+		second: number?, millisecond: number?
+	) -> DateTime,
+	-- `nil` on text that is not an ISO 8601 date.
+	fromIsoDate: (iso: string) -> DateTime?,
+}
+
+-- Bulk, deterministic kernels over packed little-endian vertex streams: f32
+-- values, u32 indices, u16 skin indices. Each returns false and writes nothing
+-- when a stream is too short for its count or an index is out of range.
+-- `script/MeshKernels.hpp` gives every layout.
+declare MeshKernels: {
+	-- out[i] += a * x[i] for count f32 values.
+	Axpy: (out: buffer, a: number, x: buffer, count: number) -> boolean,
+	-- out[v * stride + k] += weights[v] * x[v * stride + k].
+	WeightedAxpy: (out: buffer, weights: buffer, x: buffer, count: number, stride: number) -> boolean,
+	-- Linear blend skinning: 3x4 row-major matrices, 4 u16 indices and 4 f32
+	-- weights per vertex.
+	Transform: (out: buffer, input: buffer, matrices: buffer, indices: buffer, weights: buffer, count: number) -> boolean,
+	-- Area-weighted normals over u32 triangles; weld names each vertex's
+	-- canonical vertex so seam duplicates share a normal.
+	Normals: (out: buffer, positions: buffer, triangles: buffer, weld: buffer?, count: number) -> boolean,
+	-- Masked Laplacian smoothing over CSR adjacency (u32 offsets, u32 neighbours).
+	Laplacian: (out: buffer, positions: buffer, adjacency: { buffer } | { offsets: buffer, neighbours: buffer }, mask: buffer?, iterations: number, amount: number) -> boolean,
+	-- out[i] = input[indices[i]], each element width 4-byte words.
+	Gather: (out: buffer, input: buffer, indices: buffer, width: number) -> boolean,
+	-- out[indices[i]] = input[i]; a later entry wins a shared slot.
+	Scatter: (out: buffer, input: buffer, indices: buffer, width: number) -> boolean,
 }
 
 -- --- the class tree -------------------------------------------------------
@@ -1450,6 +1632,7 @@ declare extern type Instance with
 	read Name: string
 	write Name: string?
 	Parent: Instance
+	Replicates: boolean
 	Changed: ChangedSignal
 	function IsA(self, className: string): boolean
 	function AddTag(self, tag: string): boolean
@@ -1507,6 +1690,10 @@ declare extern type Instance with
 	function ApplyImpulse(self, impulse: Vector3): ()
 	function SetAppliedForce(self, force: Vector3): ()
 	function SetAppliedTorque(self, torque: Vector3): ()
+	-- WeatherCompute only. Missing, disabled or unavailable models return nil.
+	function Sample(self, positionMetres: Vector3, groundHeightMetres: number?): WeatherSample?
+	function SetSpawnSamples(self, samples: buffer): boolean
+	function SetLayer(self, index: number, colour: Color3, alpha: number, size: number, acceleration: Vector3): boolean
 	function Break(self): number
 	function SetLocalTransparency(self, value: number): ()
 	function AddVertex(self, position: Vector3, normal: Vector3?, uv: Vector2?): number
@@ -1516,7 +1703,14 @@ declare extern type Instance with
 	function SetVertexNormal(self, vertex: number, normal: Vector3): boolean
 	function SetVertexUV(self, vertex: number, uv: Vector2): boolean
 	function SetVertexColor(self, vertex: number, colour: Color3, alpha: number?): boolean
-	function SetGeometry(self, vertices: { { Position: Vector3, Normal: Vector3?, UV: Vector2?, Color: Color3?, Alpha: number? } }, indices: { number }): boolean
+	function SetGeometry(self, vertices: { { Position: Vector3, Normal: Vector3?, UV: Vector2?, Color: Color3?, Alpha: number?, Joints: { number }?, Weights: { number }? } }, indices: { number }): boolean
+	function SetGeometryFromBuffer(self, layout: EditableMeshBufferLayout, vertices: buffer, indices: buffer): boolean
+	function SetVertexSkin(self, vertex: number, joints: { number }, weights: { number }): boolean
+	function GetVertexSkin(self, vertex: number): { Joints: { number }, Weights: { number } }?
+	function SetVertexAttribute(self, vertex: number, channel: number, values: { number }): boolean
+	function SetVertexStreamFromBuffer(self, field: "Position" | "Normal" | "UV" | "Color" | "Attribute0" | "Attribute1" | "Attribute2" | "Attribute3" | "Weld", buffer: buffer, first: number?, count: number?): boolean
+	function RecalculateNormals(self, first: number?, count: number?): boolean
+	function SetBones(self, bones: { Instance }): ()
 	function Clear(self): boolean
 	-- Each keyframe is little-endian: joint u16 at 0, reserved u16 at 2, time f32 at 4, position xyz at 8, and quaternion xyzw at 20.
 	function BakeAnimation(self, duration: number, keyframes: buffer): boolean
@@ -1532,11 +1726,32 @@ declare extern type Instance with
 	-- Buffers above the 64 MiB image ceiling raise before the image changes.
 	function ToBuffer(self): buffer
 	function FromBuffer(self, buffer: buffer): boolean
+	-- Bounded 1920x1080 imports; malformed data leaves the image unchanged.
+	function FromBase64(self, encoded: string, format: "rgba8" | "png" | "jpeg"): boolean
+	function FromEncodedBuffer(self, buffer: buffer, format: "png" | "jpeg"): boolean
+	-- Raw RGBA8 bytes in the current image space; empty string on export refusal.
+	function ToBase64(self): string
 	function GetAttribute(self, name: string): EngineAttribute?
 	function SetAttribute(self, name: string, value: EngineAttribute?): ()
+	-- ImageGraph overrides; nil restores the graph default.
+	function SetInput(self, name: string, value: (number | boolean | Color3 | string)?): ()
+	function GetInput(self, name: string): (number | boolean | Color3 | string)?
+	function GetImage(self, output: string?): string
+	-- ImageGraph JSON authored at runtime; validated like cooked content, nil clears.
+	function SetGraphDocument(self, document: string?): ()
+	function GetGraphDocument(self): string
+	-- CPU-evaluated texels of an ImageGraph output in its format, or an EditableImage's
+	-- RGBA8; nil when a graph source cannot resolve in this world.
+	function ReadImage(self, output: string?): buffer?
+	-- MeshPart UDIM set for one texture slot; nil or {} clears it.
+	function SetTileTextures(self, slot: string, tiles: { [number]: string }?): ()
+	-- A value the part's shader declares with #pragma parameter; nil restores its default.
+	function SetMaterialParameter(self, name: string, value: (number | Vector2 | Vector3 | Color3 | Rect)?): ()
+	-- A texture it declares with #pragma texture: one content id or a UDIM set.
+	function SetMaterialTexture(self, name: string, content: (string | { [number]: string })?): ()
 	function GetAttributes(self): { [string]: EngineAttribute }
 	function GetAttributeChangedSignal(self, name: string): PropertyChangedSignal
-	function SetComponent(self, component: string, values: { [string]: any }): ()
+	function SetComponent(self, component: string, values: { [string]: any }?): ()
 	function GetComponent(self, component: string): { [string]: any }?
 	function HasComponent(self, component: string): boolean
 	function RemoveComponent(self, component: string): ()
@@ -1599,20 +1814,15 @@ declare extern type VectorField3D extends PVInstance with
 	Vector: Vector3
 end
 
-declare extern type GpuParticleField extends Instance with
-	CondensationAlpha: number
-	CondensationColor: Color3
-	CondensationSize: number
-	DebrisAlpha: number
-	DebrisColor: Color3
-	DebrisSize: number
+declare extern type GpuParticleField extends PVInstance with
+	Bounds: Vector3
 	Enabled: boolean
 	Layers: number
-	RainAlpha: number
-	RainColor: Color3
-	RainSize: number
 	RequestedCount: number
 	Seed: number
+	Source: Instance
+	SourceScale: number
+	VelocityResponse: number
 end
 
 declare extern type BasePart extends PVInstance with
@@ -1626,6 +1836,7 @@ declare extern type BasePart extends PVInstance with
 	AngularDamping: number
 	CanCollide: boolean
 	CanQuery: boolean
+	CanTouch: boolean
 	CastShadow: boolean
 	read CollisionGeometry: string
 	write CollisionGeometry: string?
@@ -1658,15 +1869,6 @@ declare extern type BasePart extends PVInstance with
 end
 
 declare extern type Part extends BasePart with
-	StormDragCoefficient: number
-	StormEnabled: boolean
-	StormExposedArea: number
-	StormForceScale: number
-	StormMaximumBendRadians: number
-	StormResponsePerSecond: number
-	StormRestFrame: CFrame
-	StormVegetationEnabled: boolean
-	StormWindSpeedForMaximumBend: number
 end
 
 declare extern type SpawnLocation extends Part with
@@ -1743,6 +1945,11 @@ declare extern type MeshPart extends BasePart with
 	read LodBillboardTexture: string
 	write LodBillboardTexture: string?
 	LodTargetQuadArea: number
+	MaterialParameters: string
+	read MaterialTexture0: string
+	write MaterialTexture0: string?
+	read MaterialTexture1: string
+	write MaterialTexture1: string?
 	read MeshId: string
 	write MeshId: string?
 	read MetalnessMap: string
@@ -1774,8 +1981,9 @@ declare extern type SkinnedMeshPart extends MeshPart with
 end
 
 declare extern type Camera extends PVInstance with
-	CameraSubject: Instance
+	CameraSubject: Instance?
 	CameraSubjectAutomatic: boolean
+	CameraType: Enum_CameraType
 	FarPlaneZ: number
 	FieldOfView: number
 	ImageHeight: number
@@ -1786,6 +1994,9 @@ declare extern type Camera extends PVInstance with
 	RenderFeatureDisableMask: number
 	RenderFeatureEnableMask: number
 	SurfaceSize: Vector3
+end
+
+declare extern type WorldCamera extends Camera with
 end
 
 declare extern type SurfaceCamera extends Camera with
@@ -1827,8 +2038,15 @@ declare extern type Attachment extends Instance with
 end
 
 declare extern type Material extends Instance with
+	read Keywords: string
+	write Keywords: string?
 	read MaterialId: string
 	write MaterialId: string?
+	read MaterialTexture0: string
+	write MaterialTexture0: string?
+	read MaterialTexture1: string
+	write MaterialTexture1: string?
+	Parameters: string
 	read Shader: string
 	write Shader: string?
 end
@@ -1974,27 +2192,30 @@ declare extern type AtmosphereProcedural extends AtmosphereComponent with
 	Shader: Enum_AtmosphereProceduralShader
 end
 
-declare extern type Clouds extends Instance with
+declare extern type CloudCompute extends Instance with
+	CellSize: number
 	Color: Color3
 	Cover: number
 	Density: number
+	Detail: number
 	Enabled: boolean
+	Height: number
+	Seed: number
+	Shader: Enum_CloudComputeShader
+	Source: Instance
+	Steps: number
+	Thickness: number
 	WindDirection: Vector2
 	WindSpeed: number
 end
 
-declare extern type CloudProcedural extends Clouds with
-end
-
-declare extern type CloudCompute extends CloudProcedural with
-	CellSize: number
-	ComputeEnabled: boolean
-	Detail: number
-	Height: number
-	Seed: number
-	Shader: Enum_CloudComputeShader
-	Steps: number
-	Thickness: number
+declare extern type CloudShadows extends Instance with
+	Cascades: number
+	DistanceMetres: number
+	Enabled: boolean
+	Resolution: number
+	Strength: number
+	UpdateSeconds: number
 end
 
 declare extern type Volume extends PVInstance with
@@ -2009,7 +2230,30 @@ declare extern type Volume extends PVInstance with
 	Seed: number
 	ShadowSteps: number
 	Shape: Enum_VolumeShape
+	Source: Instance
+	SourceChannel: Enum_VolumeChannel
+	SourceScale: number
 	Steps: number
+end
+
+declare extern type PhysicalParticleField extends PVInstance with
+	Acceleration: Vector3
+	Bounds: Vector3
+	Color: Color3
+	Enabled: boolean
+	Jitter: number
+	Lifetime: number
+	MaxEventsPerStep: number
+	MaxParticles: number
+	Radius: number
+	Rate: number
+	Response: Enum_ParticleResponse
+	Restitution: number
+	Seed: number
+	Source: Instance
+	SourceChannel: Enum_ParticleChannel
+	SourceScale: number
+	Velocity: Vector3
 end
 
 declare extern type ShaderLens extends PVInstance with
@@ -2052,7 +2296,6 @@ declare extern type SkyboxCompute extends Instance with
 	HorizonColor: Color3
 	Seed: number
 	Shader: Enum_SkyboxComputeShader
-	StarDensity: number
 	SunSize: number
 	ZenithColor: Color3
 end
@@ -2100,11 +2343,6 @@ declare extern type JointInstance extends Instance with
 end
 
 declare extern type Weld extends JointInstance with
-	StormBreakForce: number
-	StormDamageRate: number
-	StormIntegrity: number
-	StormLinkEnabled: boolean
-	StormMaterialStrength: number
 end
 
 declare extern type WeldConstraint extends Instance with
@@ -2112,16 +2350,150 @@ declare extern type WeldConstraint extends Instance with
 	Enabled: boolean
 	Part0: Instance
 	Part1: Instance
-	StormBreakForce: number
-	StormDamageRate: number
-	StormIntegrity: number
-	StormLinkEnabled: boolean
-	StormMaterialStrength: number
+end
+
+declare extern type BloomEffect extends Instance with
+	Enabled: boolean
+	Intensity: number
+	Radius: number
+	Threshold: number
+end
+
+declare extern type DepthOfFieldEffect extends Instance with
+	Enabled: boolean
+	FocusDistance: number
+	FocusRange: number
+	Intensity: number
+	Radius: number
+end
+
+declare extern type GodRaysEffect extends Instance with
+	Enabled: boolean
+	Intensity: number
+	Radius: number
+	Threshold: number
+end
+
+declare extern type FogEffect extends Instance with
+	Color: Color3
+	Enabled: boolean
+	End: number
+	Start: number
+end
+
+declare extern type WeatherCompute extends CloudCompute with
+	read AlgorithmVersion: number
+	AtmosphereDensityStrength: number
+	AtmosphereGlareSuppression: number
+	AtmosphereHazeStrength: number
+	BaseHeightMetres: number
+	BasePressureHectopascals: number
+	BaseTemperatureCelsius: number
+	BoundaryX: Enum_WeatherBoundary
+	BoundaryZ: Enum_WeatherBoundary
+	CellSizeMetres: number
+	CondensateScale: number
+	Coverage: number
+	read DefinitionRevision: number
+	Domain: Enum_WeatherDomain
+	ExtentMetres: Vector3
+	FeatureCells: number
+	FogStrength: number
+	FrontContrast: number
+	GroundVapourFluxKilogramsPerSquareMetreSecond: number
+	GrowthRate: number
+	HailIntensity: number
+	HorizonDistanceMetres: number
+	IceFraction: number
+	read LayerName: string
+	write LayerName: string?
+	LiftMetresPerSecond: number
+	LightningRate: number
+	LodError: number
+	MaintenanceSeconds: number
+	MaximumLod: number
+	MaximumResidentBricks: number
+	Mode: Enum_WeatherMode
+	Paused: boolean
+	PrecipitationRate: number
+	PressureVariationHectopascals: number
+	RainFallSpeedMetresPerSecond: number
+	ShadowCascades: number
+	ShadowDistanceMetres: number
+	ShadowResolution: number
+	ShadowStrength: number
+	ShadowUpdateSeconds: number
+	ShadowsEnabled: boolean
+	ShearMetresPerSecond: number
+	StormIntensity: number
+	TemperatureLapseCelsiusPerKilometre: number
+	TemperatureVariationCelsius: number
+	TerrainRevision: number
+	ThicknessMetres: number
+	TickRate: number
+	TimeScale: number
+	TopBoundary: Enum_WeatherTopBoundary
+	TurbulenceMetresPerSecond: number
+	VapourMixingRatio: number
+	VapourScale: number
+	WeatherEnabled: boolean
+	WindMetresPerSecond: Vector3
+end
+
+declare extern type StarsEffect extends Instance with
+	Brightness: number
+	Color: Color3
+	ColorVariation: number
+	Density: number
+	Enabled: boolean
+	HorizonFade: number
+	Seed: number
+	Size: number
+	Twinkle: number
 end
 
 declare extern type ShaderScript extends Instance with
+	read CompileError: string
 	read Revision: number
 	Source: string
+end
+
+declare extern type ShaderModule extends Instance with
+	read Revision: number
+	Source: string
+end
+
+declare extern type MaterialLayer extends Instance with
+	Blend: Enum_LayerBlend
+	Channels: string
+	Enabled: boolean
+	read Mask: string
+	write Mask: string?
+	Opacity: number
+	Order: number
+	read Shader: string
+	write Shader: string?
+end
+
+declare extern type MaterialGraph extends Instance with
+	read CompileError: string
+	read Revision: number
+	Source: string
+end
+
+declare extern type RenderPass extends Instance with
+	Composite: boolean
+	read Demand: string
+	write Demand: string?
+	Enabled: boolean
+	Order: number
+	read Output: string
+	write Output: string?
+	Parameters: string
+	Scale: number
+	read Shader: string
+	write Shader: string?
+	Stage: Enum_PassStage
 end
 
 declare extern type LensShader extends Instance with
@@ -2141,6 +2513,8 @@ declare extern type EditableMesh extends Instance with
 end
 
 declare extern type EditableImage extends Instance with
+	read ColorSpace: string
+	write ColorSpace: string?
 	read ContentId: string
 	PackingAttributes: number
 	read PackingFormat: string
@@ -2150,9 +2524,19 @@ declare extern type EditableImage extends Instance with
 	read Size: Vector2
 end
 
+declare extern type ImageGraph extends Instance with
+	read Graph: string
+	write Graph: string?
+	read InstanceKey: string
+	write InstanceKey: string?
+	read Output: string
+	write Output: string?
+end
+
 declare extern type LuaSourceContainer extends Instance with
 	Disabled: boolean
 	Language: Enum_ScriptLanguage
+	Source: string
 end
 
 declare extern type Script extends LuaSourceContainer with
@@ -2170,6 +2554,82 @@ declare extern type RemoteEvent extends Instance with
 end
 
 declare extern type BindableEvent extends Instance with
+end
+
+declare extern type PluginGuiService extends Instance with
+end
+
+declare extern type Plugin extends Instance with
+	read GridSize: number
+	read CollisionEnabled: boolean
+	read IsDebuggable: boolean
+	Deactivation: GuiSignal
+	Unloading: GuiSignal
+	function CreateToolbar(self, name: string): PluginToolbar
+	function CreatePluginAction(self, actionId: string, text: string, statusTip: string, iconName: string?, allowBinding: boolean?): PluginAction
+	function CreateDockWidgetPluginGui(self, pluginGuiId: string, info: DockWidgetPluginGuiInfo): DockWidgetPluginGui
+	function CreateDockWidgetPluginGuiAsync(self, pluginGuiId: string, info: DockWidgetPluginGuiInfo): DockWidgetPluginGui
+	function GetMouse(self): PluginMouse
+	function GetSetting(self, key: string): any
+	function SetSetting(self, key: string, value: any): ()
+	function Activate(self, exclusiveMouse: boolean): ()
+	function Deactivate(self): ()
+	function IsActivated(self): boolean
+	function IsActivatedWithExclusiveMouse(self): boolean
+	function GetSelectedRibbonTool(self): string
+	function SelectRibbonTool(self, tool: Enum_RibbonTool | string): ()
+	function OpenScript(self, script: Instance, lineNumber: number?): ()
+	function CreatePluginMenu(self, id: string, title: string?, icon: string?): PluginMenu
+	function SaveFile(self, name: string, data: string | buffer, filters: { { Name: string?, Pattern: string } }?): string?
+	function OpenFile(self, filters: { { Name: string?, Pattern: string } }?, asText: boolean?): { Name: string, Data: buffer | string }?
+	function SaveFolder(self, name: string, files: { [string]: string | buffer }): string?
+	function ReadFile(self, path: string): buffer?
+	function SetClipboard(self, text: string): ()
+	function GetClipboard(self): string
+end
+
+declare extern type PluginToolbar extends Instance with
+	function CreateButton(self, buttonId: string, tooltip: string, iconName: string, text: string?): PluginToolbarButton
+end
+
+declare extern type PluginToolbarButton extends Instance with
+	Enabled: boolean
+	Icon: string
+	ClickableWhenViewportHidden: boolean
+	Click: GuiSignal
+	function SetActive(self, active: boolean): ()
+end
+
+declare extern type PluginAction extends Instance with
+	read ActionId: string
+	read Text: string
+	read StatusTip: string
+	read AllowBinding: boolean
+	Triggered: GuiSignal
+end
+
+declare extern type PluginMenu extends Instance with
+	Title: string
+	Icon: string
+	function AddAction(self, action: PluginAction): ()
+	function AddNewAction(self, actionId: string, text: string, icon: string?): PluginAction
+	function AddMenu(self, menu: PluginMenu): ()
+	function AddSeparator(self): ()
+	function Clear(self): boolean
+	function ShowAsync(self): PluginAction?
+end
+
+declare extern type PluginMouse extends Instance with
+	read X: number
+	read Y: number
+	read ViewSizeX: number
+	read ViewSizeY: number
+	read Hit: CFrame
+	read Origin: CFrame
+	read Target: Instance?
+	Button1Down: GuiSignal
+	Button1Up: GuiSignal
+	Move: GuiSignal
 end
 
 declare extern type ParticleEmitter extends Instance with
@@ -2682,6 +3142,8 @@ declare extern type PluginGui extends LayerCollector with
 end
 
 declare extern type DockWidgetPluginGui extends PluginGui with
+	Title: string
+	function BindToClose(self, callback: (() -> ())?): ()
 end
 
 declare extern type UIBase extends Instance with
@@ -2857,16 +3319,12 @@ declare extern type Workspace extends WorldRoot with
 	CurrentCamera: Instance
 	MaxSurfaces: number
 	SurfaceBounces: number
-	TerrainChunkSize: number
-	TerrainEnabled: boolean
-	read TerrainGenerator: string
-	write TerrainGenerator: string?
-	TerrainSeed: number
-	TerrainViewDistance: number
+	read Terrain: Terrain
 	function OverlapBox(self, centre: Vector3, size: Vector3, params: RaycastParams?): { Instance }
 	function OverlapSphere(self, centre: Vector3, radius: number, params: RaycastParams?): { Instance }
 	function BlockCast(self, from: CFrame, size: Vector3, motion: Vector3, params: RaycastParams?): { Instance }
 	function SphereCast(self, from: Vector3, radius: number, motion: Vector3, params: RaycastParams?): { Instance }
+	function GetServerTimeNow(self): number
 	function RaycastThroughPortals(self, origin: Vector3, direction: Vector3, params: RaycastParams?): {
 		Instance: Instance,
 		Position: Vector3,
@@ -2885,22 +3343,10 @@ end
 
 declare extern type Lighting extends Service with
 	Ambient: Color3
-	BloomIntensity: number
-	BloomRadius: number
-	BloomThreshold: number
+	AmbientOcclusionQuality: Enum_AmbientOcclusionQuality
 	Brightness: number
 	ClockTime: number
-	DepthOfFieldFocusDistance: number
-	DepthOfFieldFocusRange: number
-	DepthOfFieldIntensity: number
-	DepthOfFieldRadius: number
-	FogColor: Color3
-	FogEnd: number
-	FogStart: number
 	GeographicLatitude: number
-	GodRayIntensity: number
-	GodRayRadius: number
-	GodRayThreshold: number
 	OutdoorAmbient: Color3
 	read PostProcessShader: string
 	write PostProcessShader: string?
@@ -2924,6 +3370,20 @@ declare extern type StarterGui extends Service with
 end
 
 declare extern type ChangeHistoryService extends Service with
+	function TryBeginRecording(self, name: string, displayName: string?): string?
+	function FinishRecording(self, identifier: string, operation: Enum_FinishRecordingOperation, finalOptions: { [string]: any }?): boolean
+	function IsRecordingInProgress(self, identifier: string?): boolean
+	function GetCanUndo(self): (boolean, string?)
+	function GetCanRedo(self): (boolean, string?)
+	function Undo(self): ()
+	function Redo(self): ()
+	function SetWaypoint(self, name: string): ()
+	function ResetWaypoints(self): ()
+	function SetEnabled(self, enabled: boolean): ()
+	OnUndo: HistoryWaypointSignal
+	OnRedo: HistoryWaypointSignal
+	OnRecordingStarted: RecordingStartedSignal
+	OnRecordingFinished: RecordingFinishedSignal
 end
 
 declare extern type StarterPack extends Service with
@@ -2979,6 +3439,17 @@ declare extern type Team extends Instance with
 	TeamColor: Color3
 end
 
+declare extern type Terrain extends Instance with
+	ChunkExtent: number
+	ChunkResolution: number
+	Enabled: boolean
+	read Generator: string
+	write Generator: string?
+	Seed: number
+	VerticalExtent: number
+	ViewDistance: number
+end
+
 -- --- the bus services ------------------------------------------------------
 
 -- Every word `script::DescribeStatus` can hand back, generated from that
@@ -2996,6 +3467,14 @@ declare extern type TeleportService with
 	-- A correlated authority result, delivered at the next client script beat.
 	TeleportResult: TeleportResultSignal
 
+	-- A player was handed to the server holding the destination. The player
+	-- stays until its client disconnects, when `PlayerRemoving` fires.
+	Teleported: TeleportedSignal
+
+	-- A teleport to another server did not happen: the destination refused or
+	-- never answered. The player is still here.
+	TeleportInitFailed: TeleportInitFailedSignal
+
 	-- The authority request a client made. The server chooses whether it was
 	-- handled, and only `Processed` makes the player leave this world.
 	TeleportRequested: ((request: {
@@ -3007,9 +3486,10 @@ declare extern type TeleportService with
 		Message: string?,
 	})?
 
-	-- Sends a player to another world in this universe, with an optional
-	-- payload. The player is removed from *this* world by the call: nothing
-	-- crosses but a name and the data, and the destination rebuilds them.
+	-- Sends a player to another world, with an optional payload. Nothing
+	-- crosses but a name and the data, and the destination rebuilds them. In
+	-- this process the player is removed by the call; a place on another
+	-- server keeps the player here until its client has moved and left.
 	function Teleport(self, placeName: string, player: Instance, data: any?): ()
 
 	-- What arrived with this client's player, or nil. Nil on a server, where
@@ -3029,6 +3509,16 @@ declare extern type TeleportResultSignal with
 	function Once(
 		self, handler: (id: number, decision: Enum_TeleportRequestDecision, message: string) -> ()
 	): RBXScriptConnection
+end
+
+declare extern type TeleportedSignal with
+	function Connect(self, handler: (player: Instance, place: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (player: Instance, place: string) -> ()): RBXScriptConnection
+end
+
+declare extern type TeleportInitFailedSignal with
+	function Connect(self, handler: (player: Instance, place: string, message: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (player: Instance, place: string, message: string) -> ()): RBXScriptConnection
 end
 
 -- One channel's arrivals. `OpenChannel` hands one back per channel, so two
@@ -3140,10 +3630,105 @@ declare extern type ContentService with
 	-- The same number `MeshPart.TrianglesCount` gives, asked about a mesh
 	-- rather than a part - so a layout can be sized before anything is built.
 	function GetTriangleCount(self, mesh: string): number
+
+	-- The lens shaders the engine ships, which `ShaderLens.Shader` may name
+	-- without a `LensShader` instance.
+	function GetBuiltInLensShaders(self): { string }
+
+	-- A received mesh's geometry and skeleton, or nil before it arrives and
+	-- on a headless server. `Vertices` is consecutive blocks that `Layout`
+	-- describes, so it feeds `EditableMesh:SetGeometryFromBuffer` directly.
+	-- Joint slots and `Parent` count from zero; a root's parent is -1.
+	function ReadMesh(self, mesh: string): MeshReadout?
 end
 
--- Runs a rectangular batch of values compatible with `math.noise` without
--- holding the VM thread. The result is flat and row-major.
+-- Where each field of a packed vertex buffer sits. A number is a byte offset
+-- using `Stride`; a record gives its own. f32 fields, u16 joints, u16 or u32
+-- indices.
+export type EditableMeshBufferField = number | { Offset: number, Stride: number? }
+export type EditableMeshBufferLayout = {
+	VertexCount: number,
+	IndexFormat: ("u16" | "u32")?,
+	Stride: number?,
+	Position: EditableMeshBufferField,
+	Normal: EditableMeshBufferField?,
+	UV: EditableMeshBufferField?,
+	Color: EditableMeshBufferField?,
+	Alpha: EditableMeshBufferField?,
+	Joints: EditableMeshBufferField?,
+	Weights: EditableMeshBufferField?,
+	Attribute0: EditableMeshBufferField?,
+	Attribute1: EditableMeshBufferField?,
+	Attribute2: EditableMeshBufferField?,
+	Attribute3: EditableMeshBufferField?,
+}
+export type MeshReadout = {
+	VertexCount: number,
+	IndexCount: number,
+	JointCount: number,
+	Layout: EditableMeshBufferLayout,
+	Vertices: buffer,
+	Indices: buffer,
+	Submeshes: { { FirstIndex: number, IndexCount: number } },
+	Skeleton: { { Name: string, Parent: number, Rest: CFrame, InverseBind: CFrame } },
+}
+
+export type ComputeElement = "u32" | "f32" | "f32x4"
+export type ComputeAccess = "Read" | "Write" | "ReadWrite"
+-- Opaque decimal ticket. Keep its string form; it can exceed exact numeric range.
+export type ComputeTicket = string
+export type ComputeBuffer = {
+	Name: string,
+	Type: ComputeElement,
+	Capacity: number,
+	Count: number?,
+	CountBuffer: string?,
+	Access: ComputeAccess?,
+	External: boolean?,
+}
+export type ComputePort = {
+	Name: string,
+	Type: ComputeElement,
+	Access: ComputeAccess?,
+	Set: number,
+	Binding: number,
+	MinimumBytes: number?,
+}
+export type ComputeKernel = {
+	Name: string,
+	Version: number?,
+	-- Exactly three local workgroup dimensions.
+	Local: { number },
+	Ports: { ComputePort },
+	-- Exactly one of Source or BuiltIn must be supplied.
+	Source: string?,
+	BuiltIn: ("compute-classify.comp" | "compute-scan.comp" | "compute-add-offsets.comp" | "compute-scatter.comp")?,
+}
+export type ComputeBinding = { Port: string, Buffer: string }
+export type ComputePass = {
+	Name: string,
+	Kernel: string,
+	DispatchBuffer: string,
+	Bindings: { ComputeBinding },
+}
+export type ComputePlan = {
+	Buffers: { ComputeBuffer },
+	Kernels: { ComputeKernel },
+	Passes: { ComputePass },
+	ErrorBuffers: { string }?,
+}
+export type ComputeInput = { Name: string, Type: ComputeElement, Count: number }
+export type ComputeOutputRequest = { Name: string, MaximumElements: number }
+export type ComputeRequest = { Inputs: { ComputeInput }, Outputs: { ComputeOutputRequest } }
+export type ComputeOutput = { Name: string, Type: ComputeElement, Count: number, Bytes: number }
+export type ComputePoll = {
+	Status: "pending" | "complete" | "failed" | "cancelled",
+	Code: string,
+	Detail: string,
+	Outputs: { ComputeOutput },
+}
+
+-- CPU noise batches and owner-bound asynchronous GPU buffer graphs.
 declare extern type ComputeService with
 	function NoiseGridAsync(
 		self,
@@ -3155,6 +3740,220 @@ declare extern type ComputeService with
 		context: "Serial" | "Threaded" | "Processed"?,
 		originY: number?
 	): { number }
+	function StockGraph(self, name: "StableCompactU32", capacity: number): ComputePlan
+	function DefineGraph(self, name: string, plan: ComputePlan): ComputeTicket
+	-- Copied buffers follow Inputs order and contain exactly Count * element stride bytes.
+	function SubmitGraph(self, name: string, request: ComputeRequest, ...: buffer): ComputeTicket
+	function PollGraph(self, ticket: ComputeTicket): ComputePoll
+	-- A read copies at most 65536 bytes from a completed output.
+	function ReadGraphResult(self, ticket: ComputeTicket, name: string, offset: number, maximumBytes: number): buffer
+	function CancelGraph(self, ticket: ComputeTicket): boolean
+	function ReleaseGraph(self, ticket: ComputeTicket): boolean
+end
+
+export type NpcCadenceDomain = "perception" | "behaviour"
+export type NpcCadenceReason = "current" | "first_update" | "scheduled" | "maximum_staleness"
+	| "revision_changed" | "critical" | "demotion_hold" | "invalid_policy" | "clock_reset"
+export type NpcCadenceAdmission = { due: boolean, reason: NpcCadenceReason, token: number }
+export type NpcPerception = { visible: boolean, target_position: Vector3 }
+
+-- Node graphs a script builds, runs and draws. The service works on handles;
+-- the NodeGraph global wraps them in objects. See NodeGraphService.hpp.
+export type NodeGraphHandle = number
+export type NodeGraphPort = { Name: string, Type: string?, Optional: boolean?, MaximumLinks: number?, Default: any?,
+	Generic: string?, Constraints: { string }? }
+export type NodeGraphParam = { Name: string, Type: string?, Default: any?, Label: string?, Widget: string?,
+	Minimum: number?, Maximum: number? }
+export type NodeGraphNodeSpec = { Id: string, Version: number?, Category: string?, Label: string?,
+	Inputs: { NodeGraphPort }?, Outputs: { NodeGraphPort }?, Params: { NodeGraphParam }?, Pure: boolean?,
+	Bypass: { { Input: string, Output: string } }?, Evaluate: ((ctx: { Node: string }, inputs: { [string]: any }) -> { [string]: any }?)? }
+export type NodeGraphNodeReport = { Status: string, Note: string, Milliseconds: number, Bytes: number }
+export type NodeGraphReport = { RunNumber: number, Ran: number, Cached: number, Skipped: number, Waiting: number,
+	Failed: number, Bypassed: number, Budget: number, Milliseconds: number, Complete: boolean, PeakBytes: number,
+	RetainedBytes: number, Nodes: { [string]: NodeGraphNodeReport } }
+export type NodeGraphHookInfo = { Node: string?, Def: string?, Wave: number?, RunNumber: number, Status: string?,
+	Milliseconds: number? }
+export type NodeGraphConnection = { Connected: boolean, Disconnect: (self: NodeGraphConnection) -> () }
+export type NodeGraphSignal = { Connect: (self: NodeGraphSignal, handler: (info: NodeGraphHookInfo) -> ()) -> NodeGraphConnection }
+export type NodeGraphRegistry = {
+	DefineType: (self: NodeGraphRegistry, id: string, spec: { Label: string?, Wire: Color3? }?) -> (),
+	DefineNode: (self: NodeGraphRegistry, spec: NodeGraphNodeSpec) -> (),
+	Destroy: (self: NodeGraphRegistry) -> (),
+}
+export type NodeGraphGraph = {
+	Registry: NodeGraphRegistry,
+	AddNode: (self: NodeGraphGraph, def: string, params: { [string]: any }?, position: Vector2?, id: string?) -> string,
+	RemoveNode: (self: NodeGraphGraph, node: string) -> boolean,
+	Link: (self: NodeGraphGraph, from: string, fromPort: string, to: string, toPort: string) -> (),
+	Unlink: (self: NodeGraphGraph, from: string, fromPort: string, to: string, toPort: string) -> boolean,
+	SetParam: (self: NodeGraphGraph, node: string, name: string, value: any) -> (),
+	MoveNode: (self: NodeGraphGraph, node: string, position: Vector2) -> (),
+	SetBypass: (self: NodeGraphGraph, node: string, bypassed: boolean) -> (),
+	SetCollapsed: (self: NodeGraphGraph, node: string, collapsed: boolean) -> (),
+	Save: (self: NodeGraphGraph) -> string,
+	Load: (self: NodeGraphGraph, text: string) -> (),
+	PublishTo: (self: NodeGraphGraph, instance: Instance) -> (),
+	Commit: (self: NodeGraphGraph) -> (),
+	GetNodes: (self: NodeGraphGraph) -> { { Id: string, Def: string, X: number, Y: number, Bypassed: boolean, Collapsed: boolean, Params: { [string]: any } } },
+	GetLinks: (self: NodeGraphGraph) -> { { From: string, FromPort: string, To: string, ToPort: string } },
+	Validate: (self: NodeGraphGraph, domain: string?) -> { { Code: string, Message: string, Node: string, Port: string } },
+	Destroy: (self: NodeGraphGraph) -> (),
+}
+export type NodeGraphRunner = {
+	Graph: NodeGraphGraph,
+	Domain: string,
+	PreRun: NodeGraphSignal, PostRun: NodeGraphSignal, PreNode: NodeGraphSignal, PostNode: NodeGraphSignal,
+	PreCompute: NodeGraphSignal, PostCompute: NodeGraphSignal,
+	Run: (self: NodeGraphRunner, inputs: { [string]: { [string]: any } }?) -> NodeGraphReport,
+	RunAsync: (self: NodeGraphRunner, inputs: { [string]: { [string]: any } }?) -> NodeGraphReport,
+	Output: (self: NodeGraphRunner, node: string, port: string) -> any,
+	Destroy: (self: NodeGraphRunner) -> (),
+}
+export type NodeGraphDrawCommand = { Kind: string, Ax: number, Ay: number, Bx: number, By: number, Cx: number,
+	Cy: number, Dx: number, Dy: number, Fill: Color3, FillAlpha: number, Stroke: Color3, StrokeAlpha: number,
+	Thickness: number, Radius: number, TextSize: number, Text: string }
+export type NodeGraphView = {
+	Graph: NodeGraphGraph,
+	Parent: Instance?,
+	Paint: ((commands: { NodeGraphDrawCommand }, graph: NodeGraphGraph) -> ())?,
+	Size: Vector2?,
+	SetTheme: (self: NodeGraphView, options: { [string]: any }) -> (),
+	GetDrawCommands: (self: NodeGraphView, size: Vector2?) -> { NodeGraphDrawCommand },
+	Refresh: (self: NodeGraphView) -> (),
+	Destroy: (self: NodeGraphView) -> (),
+}
+declare NodeGraph: {
+	Registry: { new: () -> NodeGraphRegistry },
+	Graph: {
+		new: (registry: NodeGraphRegistry) -> NodeGraphGraph,
+		load: (registry: NodeGraphRegistry, text: string) -> NodeGraphGraph,
+		subscribe: (registry: NodeGraphRegistry, instance: Instance) -> NodeGraphGraph,
+		fromImageGraph: (instance: ImageGraph) -> NodeGraphGraph,
+		fromProcedural: () -> NodeGraphGraph,
+		hostNames: () -> { string },
+		fromHost: (name: string) -> NodeGraphGraph,
+	},
+	Runner: { new: (graph: NodeGraphGraph, domain: string?) -> NodeGraphRunner },
+	View: { new: (graph: NodeGraphGraph, options: { [string]: any }?) -> NodeGraphView },
+	Themes: { string },
+	Domains: { string },
+}
+
+declare extern type NodeGraphService with
+	function CreateRegistry(self): NodeGraphHandle
+	function DefineType(self, registry: NodeGraphHandle, id: string, spec: any?): ()
+	function DefineNode(self, registry: NodeGraphHandle, spec: any, evaluate: any?): ()
+	function CreateGraph(self, registry: NodeGraphHandle): NodeGraphHandle
+	function AddNode(self, graph: NodeGraphHandle, def: string, params: any?, x: number?, y: number?, id: string?): string
+	function RemoveNode(self, graph: NodeGraphHandle, node: string): boolean
+	function Link(self, graph: NodeGraphHandle, from: string, fromPort: string, to: string, toPort: string): ()
+	function Unlink(self, graph: NodeGraphHandle, from: string, fromPort: string, to: string, toPort: string): boolean
+	function SetParam(self, graph: NodeGraphHandle, node: string, name: string, value: any): ()
+	function MoveNode(self, graph: NodeGraphHandle, node: string, x: number, y: number): ()
+	function SetBypass(self, graph: NodeGraphHandle, node: string, bypassed: boolean?): ()
+	function SetCollapsed(self, graph: NodeGraphHandle, node: string, collapsed: boolean?): ()
+	function Save(self, graph: NodeGraphHandle): string
+	function Load(self, graph: NodeGraphHandle, text: string): ()
+	function OpenImageGraph(self, document: string): { Graph: NodeGraphHandle, Registry: NodeGraphHandle }
+	function WriteImageGraph(self, graph: NodeGraphHandle): string
+	function OpenProcedural(self): { Graph: NodeGraphHandle, Registry: NodeGraphHandle }
+	function HostGraphNames(self): { string }
+	function OpenHostGraph(self, name: string): { Graph: NodeGraphHandle, Registry: NodeGraphHandle }
+	function GetNodes(self, graph: NodeGraphHandle): any
+	function GetLinks(self, graph: NodeGraphHandle): any
+	function Validate(self, graph: NodeGraphHandle, domain: string?): any
+	function CreateRunner(self, graph: NodeGraphHandle, domain: string?): NodeGraphHandle
+	function SetHook(self, runner: NodeGraphHandle, name: string, hook: any?): ()
+	function Run(self, runner: NodeGraphHandle, inputs: any?): NodeGraphReport
+	function Output(self, runner: NodeGraphHandle, node: string, port: string): any
+	function CreateView(self, graph: NodeGraphHandle, options: any?): NodeGraphHandle
+	function SetViewTheme(self, view: NodeGraphHandle, options: any): ()
+	function SetViewRun(self, view: NodeGraphHandle, runner: NodeGraphHandle): ()
+	function GetDrawCommands(self, view: NodeGraphHandle, width: number, height: number): { NodeGraphDrawCommand }
+	function RenderView(self, view: NodeGraphHandle, canvas: Instance): ()
+	function SyncView(self, view: NodeGraphHandle): ()
+	function ResetView(self, view: NodeGraphHandle): ()
+	function Destroy(self, handle: NodeGraphHandle): ()
+	function ObjectCount(self): number
+	function ThemeNames(self): { string }
+	function Domains(self): { string }
+end
+
+-- Admission and publication for authored NPC work and optional presentation tiers.
+-- Omitted presentation pairs preserve existing policy or keep new subjects full fidelity.
+declare extern type UpdateCadenceService with
+	function Configure(self, actor: Instance, identity: string, perceptionIntervalTicks: number,
+		perceptionMaximumStalenessTicks: number, behaviourIntervalTicks: number,
+		behaviourMaximumStalenessTicks: number, demotionDelayTicks: number,
+		visualPoseIntervalTicks: number?, visualPoseMaximumStalenessTicks: number?,
+		cosmeticEffectsIntervalTicks: number?, cosmeticEffectsMaximumStalenessTicks: number?): boolean
+	function SetCombat(self, actor: Instance, active: boolean): boolean
+	function BeginUpdate(self, actor: Instance, domain: NpcCadenceDomain, sourceRevision: number): NpcCadenceAdmission
+	function CommitPerception(self, actor: Instance, token: number, sourceRevision: number,
+		visible: boolean, targetPosition: Vector3, completed: boolean): boolean
+	function CommitBehaviour(self, actor: Instance, token: number, sourceRevision: number,
+		moveDirection: Vector3, completed: boolean): boolean
+	function Perception(self, actor: Instance): NpcPerception?
+	function Behaviour(self, actor: Instance): Vector3?
+	function CombatReady(self, actor: Instance, sourceRevision: number): boolean
+end
+
+export type ProceduralTicket = string
+export type ProceduralRegion = { X: number, Z: number, Cells: number }
+export type ProceduralSourceKey = { Kind: "Village" | "Entrance", Name: string }
+export type ProceduralSource = {
+	Kind: "Village" | "Entrance",
+	Name: string,
+	X: number,
+	Z: number,
+	TargetVillage: string?,
+}
+export type ProceduralParameter = { Node: string, Name: string, Value: number }
+export type ForestVillageConfiguration = {
+	Name: string,
+	-- Unsigned 64-bit seed in decimal string form.
+	Seed: string,
+	Regions: { ProceduralRegion },
+	Sources: { ProceduralSource },
+	Parameters: { ProceduralParameter }?,
+}
+export type ProceduralSpline = { Name: string, EntranceName: string, ControlX: number, ControlZ: number }
+export type ProceduralOverride = { TargetId: string, Action: "Delete" } | {
+	TargetId: string,
+	Action: "Replace",
+	X: number,
+	Z: number,
+	RotationQuarterTurns: number,
+	Variant: number,
+	Material: number,
+	SourceName: string,
+}
+export type ProceduralProgress = {
+	Status: "Pending" | "Ready" | "Canceled" | "Failed" | "Published",
+	CandidateCells: number,
+	WorkUnits: number,
+	SpatialTests: number,
+	Placements: number,
+	Roads: number,
+	ArtifactDigest: string,
+	Diagnostic: string,
+}
+
+-- Copied CPU generation and signed baked-region references.
+declare extern type ProceduralService with
+	function ConfigureForestVillage(self, configuration: ForestVillageConfiguration): boolean
+	function SetSource(self, source: ProceduralSource): boolean
+	function RemoveSource(self, source: ProceduralSourceKey): boolean
+	function SetSpline(self, spline: ProceduralSpline): boolean
+	function RemoveSpline(self, name: string): boolean
+	function SetOverride(self, override: ProceduralOverride): boolean
+	function RemoveOverride(self, targetId: string): boolean
+	function Generate(self, scope: ProceduralRegion, mesh: EditableMesh, part: MeshPart): ProceduralTicket
+	function UseBaked(self, scope: ProceduralRegion, mesh: EditableMesh, part: MeshPart, descriptionName: string): boolean
+	function Progress(self, ticket: ProceduralTicket): ProceduralProgress
+	function Cancel(self, ticket: ProceduralTicket): boolean
+	function Publish(self, tickets: { ProceduralTicket }): boolean
+	function Release(self, ticket: ProceduralTicket): boolean
 end
 
 -- A copied, non-parented capture request. CameraId is `current_view` or a
@@ -3286,7 +4085,7 @@ declare extern type HttpService with
 	--
 	-- **Deterministic**, and that is a decision rather than an oversight: a
 	-- value drawn from a clock or from system entropy makes a run that does not
-	-- replay, which is why this VM has no `os` either. Two runs of one world
+	-- replay, which is why `os` reads an anchored clock here. Two runs of one world
 	-- hand out the same sequence, so this is an identifier for things inside a
 	-- world and never a token, a secret, or a name a second machine has to
 	-- agree is distinct.
@@ -3405,6 +4204,30 @@ declare extern type RunService with
 	function IsReplica(self): boolean
 end
 
+-- Copied accepted weather values in the named physical units. Tick and Epoch are exact decimal
+-- uint64 text. Mutating this dictionary never changes the atmosphere.
+declare extern type WeatherSample with
+	Layer: string
+	Mode: string
+	Tick: string
+	Epoch: string
+	DefinitionRevision: number
+	CondensateKilogramsPerCubicMetre: number
+	VapourKilogramsPerKilogram: number
+	TemperatureCelsius: number
+	PressureHectopascals: number
+	WindMetresPerSecond: Vector3
+	IceFraction: number
+	LiquidMillimetresPerHour: number
+	SnowMillimetresPerHour: number
+	HailMillimetresPerHour: number
+	MeltingFraction: number
+	SpawnSeed: number
+	FogExtinctionPerMetre: number
+	ChargeSeparation: number
+	HailGrowth: number
+end
+
 -- The shared analytical tornado field. Configure and Preset require the
 -- authoritative server role; the remaining queries are read-only everywhere.
 declare extern type StormFieldSample with
@@ -3455,11 +4278,36 @@ declare DataStoreService: DataStoreService
 declare RunService: RunService
 declare Storm: StormService
 declare ComputeService: ComputeService
+declare UpdateCadenceService: UpdateCadenceService
+declare NodeGraphService: NodeGraphService
+declare ProceduralService: ProceduralService
+-- One collision group's properties, as `PhysicsService` hands them back. A
+-- record and not a live object: read it again to see a later change.
+export type CollisionGroup = {
+	Name: string,
+	-- Every group this one collides with, itself included when it does.
+	CollidesWith: { string },
+}
+
+-- Collision groups, read only. Registration and the collide matrix are set by
+-- C++ and Studio, because the registry is shared by every world.
+declare extern type PhysicsService with
+	-- How many groups are registered, at least one: `Default` always exists.
+	read CollisionGroupCount: number
+
+	-- The named group, or nil when nothing registered it.
+	function GetCollisionGroup(self, name: string): CollisionGroup?
+
+	-- Every group, in registration order, `Default` first.
+	function GetCollisionGroups(self): { CollisionGroup }
+end
+
 declare DataSceneService: DataSceneService
 declare ContentService: ContentService
 declare CollectionService: CollectionService
 declare HttpService: HttpService
 declare SoundService: SoundService
+declare PhysicsService: PhysicsService
 declare TweenService: TweenService
 declare Debris: Debris
 
@@ -3485,6 +4333,9 @@ declare extern type EngineWorld with
 	-- The field types are the engine's own spellings - `number`, `boolean`,
 	-- `string`, `float`, `int32`, `Vector3`, `CFrame`, `Color3`, `Instance` and
 	-- the rest - or `Enum.<set>` for a value that must be a registered member.
+	-- A `string` value holds at most 65536 bytes. Legal at any time, including
+	-- after startup; a declaration that disagrees with one already held raises
+	-- an error a `pcall` can read.
 	function DefineComponent(self, component: string, fields: { [string]: string }): boolean
 
 	function HasComponentType(self, component: string): boolean
@@ -3492,6 +4343,9 @@ declare extern type EngineWorld with
 	-- The field list a component was declared with, in a shape
 	-- `DefineComponent` accepts back.
 	function GetComponentSchema(self, component: string): { [string]: string }?
+	-- Replaces a component's tags. `replicated` shares it with clients, which
+	-- learn the definition from the server. A world save carries every script
+	-- component an instance holds, tagged or not.
 	function SetComponentTags(self, component: string, tags: { string }): boolean
 	function SetComponentFieldTags(self, component: string, field: string, tags: { string }): boolean
 	function ExposeComponentField(self, component: string, field: string, exposed: boolean): boolean
@@ -3514,12 +4368,128 @@ declare extern type EngineWorld with
 	function QueryFiltered(self, include: { string }, exclude: { string }): { Instance }
 
 	function Count(self, ...: string): number
+
+	-- Calls the last argument once per entity carrying every named component,
+	-- as `body(entity, value...)`, each value what `GetComponent` answers.
+	-- Engine components work too. Matches are gathered first, and an entity an
+	-- earlier call destroyed or stripped is skipped, so a body may write.
+	function ForEach(self, ...: any): ()
+
+	-- `ForEach` as a read-only pass. Every write (`SetComponent`, a property
+	-- assignment, `Instance.new`, a method not named like a read) raises inside
+	-- the body, and the visit order is not promised.
+	function ForEachParallel(self, ...: any): ()
 end
 
 declare World: EngineWorld
 
 -- The instance this chunk was loaded from, set on the thread after the sandbox.
 declare script: LuaSourceContainer
+
+-- A Studio plugin's own `Plugin` instance. Nil in every script that is not
+-- running as a plugin, which is the only place this name is defined.
+declare plugin: Plugin
+
+-- Studio's selection, offered to plugins by the editor's host surface. Each
+-- call takes and answers an array of instances.
+declare extern type SelectionService with
+	function Get(self): { Instance }
+	function Set(self, instances: { Instance }): ()
+	function Add(self, instances: { Instance }): ()
+	function Remove(self, instances: { Instance }): ()
+	SelectionChanged: GuiSignal
+end
+
+-- The universe's rendering profiles, read only, offered to plugins by the
+-- editor's host surface. A profile is named by the string a world's
+-- `RenderingProfile` setting holds.
+declare extern type RenderPipelineService with
+	-- Every profile name.
+	function GetProfiles(self): { string }
+	-- Where each moved node sits on the canvas. A node never moved is absent.
+	-- Nil for an unknown profile.
+	function GetNodePositions(self, profile: string): { [string]: { X: number, Y: number } }?
+	-- What wiring a `from` output into a `to` input drops, such as
+	-- `("RGBA16F", "RGBA8")`, or nil when nothing is lost.
+	function WhatIsLost(self, from: string, to: string): string?
+	-- Every node in document order. `Resource` is nil for an empty row. Nil
+	-- for an unknown profile.
+	function GetNodes(self, profile: string): { RenderPipelineNode }?
+	-- Every registered node kind, sorted by `Kind`.
+	function GetNodeKinds(self): { RenderPipelineNodeKind }
+
+	-- The edits. Each is one undoable step in Studio's history, groups into a
+	-- `ChangeHistoryService` recording like any other edit, and raises with
+	-- the reason when refused. Every world selecting the profile renders it.
+
+	-- Adds a node of a registered kind at `(x, y)` with every port unwired.
+	function AddNode(self, profile: string, name: string, kind: string, x: number?, y: number?): ()
+	function MoveNode(self, profile: string, name: string, x: number, y: number): ()
+	function SetNodeEnabled(self, profile: string, name: string, enabled: boolean): ()
+	-- Wires an output into an input of the same resource kind, and answers
+	-- the resource they now share. An unwired output gets a new resource
+	-- named `<node>.<port>`.
+	function ConnectPorts(self, profile: string, from: string, output: string, to: string, input: string): string
+	-- Leaves one port's row empty.
+	function DisconnectPort(self, profile: string, node: string, port: string): ()
+end
+
+-- One port binding of a pipeline node.
+export type RenderPipelineBinding = { Port: string, Resource: string? }
+
+-- One node of a rendering profile, as `RenderPipelineService:GetNodes` reads it.
+export type RenderPipelineNode = {
+	Name: string,
+	Kind: string,
+	Scope: string,
+	Enabled: boolean,
+	X: number,
+	Y: number,
+	-- Whether the node has been placed at all; an unplaced node sits at 0, 0.
+	Moved: boolean,
+	Reads: { RenderPipelineBinding },
+	Writes: { RenderPipelineBinding },
+	Parameters: { [string]: string },
+}
+
+-- One slot of a node kind.
+export type RenderPipelinePort = {
+	Name: string,
+	Kind: string,
+	Format: string,
+	Required: boolean,
+	Summary: string,
+}
+
+-- One registered node kind and its slots.
+export type RenderPipelineNodeKind = {
+	Kind: string,
+	Label: string,
+	Summary: string,
+	Category: string,
+	-- Produces something from nothing, so it needs no input.
+	Source: boolean,
+	-- May appear more than once in one profile.
+	Repeatable: boolean,
+	Inputs: { RenderPipelinePort },
+	Outputs: { RenderPipelinePort },
+}
+
+-- `DockWidgetPluginGuiInfo.new(...)`, a plain table here rather than a userdata.
+type DockWidgetPluginGuiInfo = {
+	InitialDockState: string?,
+	InitialEnabled: boolean?,
+	InitialEnabledShouldOverrideRestore: boolean?,
+	FloatingXSize: number?,
+	FloatingYSize: number?,
+	MinWidth: number?,
+	MinHeight: number?,
+}
+declare DockWidgetPluginGuiInfo: {
+	new: (initialDockState: Enum_InitialDockState | string?, initialEnabled: boolean?,
+		initialEnabledShouldOverrideRestore: boolean?, floatingXSize: number?, floatingYSize: number?,
+		minWidth: number?, minHeight: number?) -> DockWidgetPluginGuiInfo,
+}
 
 -- `require(moduleScript)`, and declaring it here is what makes it checkable.
 --
@@ -3535,7 +4505,12 @@ declare script: LuaSourceContainer
 -- it likes, and there is no static link from an instance to the file behind it.
 -- That is the cost of `require` taking an instance, and it is the same cost
 -- Roblox pays.
-declare require: (module: Instance) -> any
+--
+-- A string is a path relative to the calling script (`./a`, `../shared/b`,
+-- `@self/x`), in game scripts and plugins alike. `scriptcheck` and luau-lsp (`definitions-string-require.patch`)
+-- put the frontend's resolver back on this binding, so a string require is
+-- typed as the module it names.
+declare require: (module: Instance | string) -> any
 
 declare warn: (...any) -> ()
 declare wait: (seconds: number?) -> number
@@ -3575,13 +4550,19 @@ type Services = {
 	TeleportService: TeleportService,
 	ContentService: ContentService,
 	ComputeService: ComputeService,
+	UpdateCadenceService: UpdateCadenceService,
+	NodeGraphService: NodeGraphService,
+	ProceduralService: ProceduralService,
 	DataSceneService: DataSceneService,
 	CollectionService: CollectionService,
 	HttpService: HttpService,
 	CrossWorldService: CrossWorldService,
 	ContextActionService: ContextActionServiceType,
 	SettingsService: SettingsServiceType,
+	Selection: SelectionService,
+	RenderPipelineService: RenderPipelineService,
 	SoundService: SoundService,
+	PhysicsService: PhysicsService,
 	UserInputService: UserInputServiceType,
 	MemoryStoreService: MemoryStoreService,
 	DataStoreService: DataStoreService,
@@ -3633,10 +4614,10 @@ type CreatableInstances = {
 	Atmosphere: Atmosphere,
 	AtmosphereComponent: AtmosphereComponent,
 	AtmosphereProcedural: AtmosphereProcedural,
-	Clouds: Clouds,
-	CloudProcedural: CloudProcedural,
 	CloudCompute: CloudCompute,
+	CloudShadows: CloudShadows,
 	Volume: Volume,
+	PhysicalParticleField: PhysicalParticleField,
 	ShaderLens: ShaderLens,
 	GravitationalLens: GravitationalLens,
 	SkyboxTextures: SkyboxTextures,
@@ -3649,10 +4630,21 @@ type CreatableInstances = {
 	SpringConstraint: SpringConstraint,
 	Weld: Weld,
 	WeldConstraint: WeldConstraint,
+	BloomEffect: BloomEffect,
+	DepthOfFieldEffect: DepthOfFieldEffect,
+	GodRaysEffect: GodRaysEffect,
+	FogEffect: FogEffect,
+	WeatherCompute: WeatherCompute,
+	StarsEffect: StarsEffect,
 	ShaderScript: ShaderScript,
+	ShaderModule: ShaderModule,
+	MaterialLayer: MaterialLayer,
+	MaterialGraph: MaterialGraph,
+	RenderPass: RenderPass,
 	LensShader: LensShader,
 	EditableMesh: EditableMesh,
 	EditableImage: EditableImage,
+	ImageGraph: ImageGraph,
 	Script: Script,
 	LocalScript: LocalScript,
 	ModuleScript: ModuleScript,

@@ -148,6 +148,12 @@ namespace engine::graph {
 		// An authored hint contradicts itself, such as demanding a queue the
 		// node's own work cannot run on.
 		InvalidHint,
+
+		// Bounded shared dependency compilation refused the graph size.
+		LimitExceeded,
+
+		// Validation or schedule compilation could not allocate its derived storage.
+		AllocationFailed,
 	};
 
 	// One line naming a status, for a message a person reads.
@@ -157,6 +163,7 @@ namespace engine::graph {
 	const char *Describe(ScheduleStatus status);
 
 	// Derives data dependencies, a stable topological order, and independent
-	// execution waves. Disabled nodes do not participate.
+	// execution waves. Disabled nodes do not participate. Every refusal leaves
+	// out unchanged, including invalid hints, cycles and allocation failure.
 	ScheduleStatus CompileSchedule(const RenderGraph &graph, ExecutionSchedule &out, core::Name &offender);
 }

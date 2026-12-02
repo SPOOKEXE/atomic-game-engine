@@ -10,11 +10,14 @@
 //
 // @tier L3 · shared
 
-#include <engine/ecs/Store.hpp>
+#include <engine/ecs/StoreFwd.hpp>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <functional>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -82,7 +85,7 @@ namespace engine::ecs {
 		//@}
 	};
 
-	// Result of validating the authored system graph.
+	// Result of validating a system graph or its replacement bindings.
 	enum class SystemScheduleStatus : uint8_t {
 		Ready,
 		EmptyName,
@@ -90,6 +93,7 @@ namespace engine::ecs {
 		UnknownDependency,
 		CrossPhaseDependency,
 		Cycle,
+		IncompatibleBinding,
 	};
 
 	// One actionable schedule validation result.
@@ -100,6 +104,15 @@ namespace engine::ecs {
 		std::string System;
 		std::string Dependency;
 		//@}
+	};
+
+	// Whether a callback may follow serialized state into a replacement Store.
+	enum class SystemLifetime : uint8_t {
+		// Reads world state from its Store argument. Captured context must outlive replacement.
+		Portable,
+		// Captures a Store or its runtime. Replacement requires a fresh binding;
+		// otherwise the registration retires with the original Store.
+		WorldBound,
 	};
 
 	// Runs named systems in fixed phase order and dependency waves.
@@ -122,14 +135,19 @@ namespace engine::ecs {
 		using ParallelSystem = std::function<void(const Store &)>;
 
 		Scheduler() = default;
-		// Rebinds accumulated timing-name views to the copied registrations.
+		// Copies registrations and rebinds timing-name views to the copied names.
+		// Throws std::logic_error if another thread is executing a system in the
+		// source or if its callables are already being copied. Reentrant copies
+		// from the executing thread are allowed.
 		Scheduler(const Scheduler &other);
 		// Strong exception guarantee: a failed copy leaves this scheduler intact.
+		// The same concurrent-copy restrictions as the copy constructor apply.
 		Scheduler &operator=(const Scheduler &other);
-		// Moving the system storage also moves the strings behind the timing views.
-		Scheduler(Scheduler &&other) noexcept = default;
-		// Replaces this scheduler with the moved registrations and timing views.
-		Scheduler &operator=(Scheduler &&other) noexcept = default;
+		// Transfers the owned registration state and its timing names.
+		Scheduler(Scheduler &&other) noexcept;
+		// Transfers registrations and their owned timing-name storage.
+		// Concurrent operations on either scheduler must be externally synchronized.
+		Scheduler &operator=(Scheduler &&other) noexcept;
 
 		// `name` is copied, so a caller may build one. It becomes the span
 		// label in the overlay and in Tracy.
@@ -138,12 +156,31 @@ namespace engine::ecs {
 		// @param phase  The phase in which the system runs.
 		// @param system The callable to run with the current store.
 		// @param order  Named dependencies within the phase.
-		void Add(std::string_view name, Phase phase, System system, SystemOrder order = {});
+		// @param lifetime Whether captured context belongs to this Store.
+		void
+		Add(std::string_view name,
+			Phase phase,
+			System system,
+			SystemOrder order = {},
+			SystemLifetime lifetime = SystemLifetime::Portable);
 
 		// Adds a read-only system eligible to share a dependency wave with other
 		// read-only systems. Its observable result must not depend on execution
 		// order, and captured output must be disjoint or synchronized.
-		void AddParallel(std::string_view name, Phase phase, ParallelSystem system, SystemOrder order = {});
+		void AddParallel(
+			std::string_view name,
+			Phase phase,
+			ParallelSystem system,
+			SystemOrder order = {},
+			SystemLifetime lifetime = SystemLifetime::Portable
+		);
+
+		// Preserves portable callbacks, their state, order, mode and revisions from
+		// the accepted schedule. Fresh matching bindings replace WorldBound bodies;
+		// missing WorldBound registrations retire. Fresh bindings must remain WorldBound
+		// with the original execution mode. New host registrations are appended.
+		// A failed graph validation or copy leaves this scheduler unchanged.
+		SystemScheduleIssue PreserveForWorldReplacement(const Scheduler &original);
 
 		// Replaces one named system without moving it in phase or dependency graph.
 		// A strictly increasing revision prevents an older reload from winning.
@@ -156,6 +193,10 @@ namespace engine::ecs {
 
 		// Returns the active revision of one unambiguous named system.
 		uint64_t SystemRevision(std::string_view name) const;
+
+		// Changes whenever registrations or callbacks are edited or assigned.
+		// Timing collection and execution do not change this process-local witness.
+		uint64_t RegistrationRevision() const;
 
 		// Reports whether one phase already contains a system with this name.
 		bool HasSystem(std::string_view name, Phase phase) const;
@@ -171,6 +212,10 @@ namespace engine::ecs {
 		// One rate for everything, which is what a server is. A client drives
 		// the clock itself and calls RunPhases, because its simulation and its
 		// rendering do not advance together.
+		//
+		// Like RunPhases, may throw std::logic_error on conflicting callback
+		// execution. A nested Tick clears timings for the retained state. A
+		// failure does not roll back the clock, timings or completed systems.
 		//
 		// @param store        The world storage to advance and run.
 		// @param deltaSeconds Simulated seconds advanced before systems run.
@@ -193,6 +238,12 @@ namespace engine::ecs {
 		//     }
 		//     store.SetFrame(frameDelta, alpha);
 		//     scheduler.RunPhases(store, Phase::RenderPreparation, Phase::Render);
+		//
+		// A run retains its schedule across registration changes and assignment.
+		// A later system observes a replacement made before its invocation.
+		// Throws std::logic_error if a callable is already running on another
+		// thread, or if callback admission overlaps a copy of this scheduler.
+		// Nested execution of a callable on its current thread is allowed.
 		//
 		// @param store The world storage handed to each matching system.
 		// @param first The first phase to run.
@@ -219,68 +270,75 @@ namespace engine::ecs {
 		// Returns accumulated per-system costs since ClearTimings.
 		//
 		// The returned reference and its name views remain valid only until the
-		// next non-const operation on this Scheduler.
+		// next non-const operation on this Scheduler. Callers must synchronize
+		// access against concurrent execution and timing changes.
 		//
 		// @return Timing rows for systems that have run since the last clear.
-		const std::vector<Timing> &Timings() const {
-			return LastTimings;
-		}
+		const std::vector<Timing> &Timings() const;
 
 		// Returns the number of registered systems.
 		//
 		// @return The current registration count across all phases.
-		size_t SystemCount() const {
-			return Systems.size();
-		}
+		size_t SystemCount() const;
 
 	  private:
-		enum class Execution : uint8_t {
-			Serial,
-			ParallelReadOnly,
-		};
-
-		struct Registered {
-			// Owned, so that the string_view handed to the profiler outlives
-			// the frame that recorded it.
-			std::string Name;
-			Phase RunPhase = Phase::Simulation;
-			System Body;
-			ParallelSystem ParallelBody;
-			SystemOrder Order;
-			uint64_t Revision = 1;
-			Execution Mode = Execution::Serial;
-		};
-
-		struct Wave {
-			std::vector<size_t> Systems;
-			bool Parallel = false;
-		};
-
+		enum class Execution : uint8_t;
+		struct Registered;
+		struct Wave;
+		struct TimingGroup;
+		struct TimingRegistration;
+		struct State;
+		struct Invocation;
 		static constexpr size_t NO_TIMING_ROW = static_cast<size_t>(-1);
-
-		struct TimingGroup {
-			size_t RepresentativeSystem = 0;
-			size_t ActiveRow = NO_TIMING_ROW;
-		};
-
-		struct TimingRegistration {
-			size_t Group = 0;
-			bool NewGroup = false;
-		};
-
 		using Schedule = std::array<std::vector<Wave>, static_cast<size_t>(Phase::Count)>;
 
-		SystemScheduleIssue BuildSchedule(Schedule &schedule) const;
-		void EnsureSchedule();
-		TimingRegistration PrepareTimingRegistration(std::string_view name);
-		void RebindTimingNames();
-		void RecordTiming(size_t systemIndex, float milliseconds);
+		static thread_local Invocation *ActiveInvocation;
+		std::shared_ptr<State> GetState() const;
+		static SystemScheduleIssue BuildSchedule(State *state, Schedule &schedule);
+		static void EnsureSchedule(State *state);
+		static TimingRegistration PrepareTimingRegistration(State *state, std::string_view name);
+		static void RebindTimingNames(State *state);
+		static void RecordTiming(State *state, size_t systemIndex, float milliseconds);
+		static void RecordTimingLocked(State *state, size_t systemIndex, float milliseconds);
+		static void ClearStateTimings(State *state);
+		static void
+		RunStatePhases(const std::shared_ptr<State> &state, Store &store, Phase first, Phase last);
+		// The scheduler's state, swapped whole on copy and move and created on
+		// first use from any thread. A lock rather than
+		// `std::atomic<std::shared_ptr>`, which Apple's standard library does
+		// not provide. Each operation holds it for one pointer copy.
+		class StateSlot {
+		  public:
+			std::shared_ptr<State> load() const {
+				const std::lock_guard lock(Lock);
+				return Value;
+			}
+			void store(std::shared_ptr<State> value) {
+				const std::lock_guard lock(Lock);
+				Value = std::move(value);
+			}
+			std::shared_ptr<State> exchange(std::shared_ptr<State> value) {
+				const std::lock_guard lock(Lock);
+				Value.swap(value);
+				return value;
+			}
+			// Stores `desired` only when the slot still holds `expected`;
+			// otherwise writes the current value to `expected`.
+			bool compare_exchange_strong(std::shared_ptr<State> &expected, std::shared_ptr<State> desired) {
+				const std::lock_guard lock(Lock);
+				if (Value != expected) {
+					expected = Value;
+					return false;
+				}
+				Value = std::move(desired);
+				return true;
+			}
 
-		std::vector<Registered> Systems;
-		std::vector<Timing> LastTimings;
-		std::vector<size_t> SystemTimingGroups;
-		std::vector<TimingGroup> TimingGroups;
-		Schedule Compiled;
-		bool ScheduleDirty = true;
+		  private:
+			mutable std::mutex Lock;
+			std::shared_ptr<State> Value;
+		};
+		mutable StateSlot State_;
+		std::atomic<uint64_t> RegistrationRevision_{0};
 	};
 } // namespace engine::ecs

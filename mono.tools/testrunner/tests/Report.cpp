@@ -7,6 +7,7 @@
 #include <testrunner/Report.hpp>
 
 TEST_SUITE_ID("tools.testrunner.report")
+TEST_SCENARIO_GROUP("tools.testrunner.report")
 
 namespace fs = std::filesystem;
 using testrunner::CaseReport;
@@ -286,6 +287,28 @@ TEST_CASE("a row from the cache says so", "[report]") {
 	// row that lies by omission.
 	REQUIRE(page.find("pass (cached)") != std::string::npos);
 	REQUIRE(page.find("1 were unchanged") != std::string::npos);
+}
+
+TEST_CASE("a fresh slow-only report distinguishes empty suites from cached results", "[report]") {
+	SuiteReport empty;
+	empty.Id = "engine.core.no-slow-cases";
+	empty.Passed = true;
+	empty.NoSlowCases = true;
+	const auto freshMarkdown = testrunner::RenderMarkdown({empty});
+	const auto freshHtml = testrunner::RenderHtml({empty});
+	CHECK(freshMarkdown.find("0 ran; 0 were unchanged") != std::string::npos);
+	CHECK(freshMarkdown.find("1 had no slow cases") != std::string::npos);
+	CHECK(freshMarkdown.find("pass (cached)") == std::string::npos);
+	CHECK(freshMarkdown.find("no slow cases") != std::string::npos);
+	CHECK(freshHtml.find("0 ran &middot; 0 carried forward") != std::string::npos);
+	CHECK(freshHtml.find("1 without slow cases") != std::string::npos);
+	CHECK(freshHtml.find("pass (cached)") == std::string::npos);
+
+	const auto mixed =
+		testrunner::RenderHtml({empty, Make("engine.core.ran", 1), Make("engine.ecs.cached", 1, 0, false)});
+	CHECK(mixed.find("1 ran &middot; 1 carried forward") != std::string::npos);
+	CHECK(mixed.find("1 without slow cases") != std::string::npos);
+	CHECK(mixed.find("pass (cached)") != std::string::npos);
 }
 
 // ---------------------------------------------------------------------------
@@ -576,4 +599,63 @@ TEST_CASE("both documents land where they were asked for", "[report]") {
 	REQUIRE(fs::exists(directory / "test-output.html"));
 	REQUIRE(Read(directory / "test-output.md").find("`engine.core.arguments`") != std::string::npos);
 	REQUIRE(Read(directory / "test-output.html").find("<!doctype html>") != std::string::npos);
+}
+
+TEST_CASE("v3 reports retain ownership and reject incomplete attribution", "[report][scenario]") {
+	SuiteReport report;
+	const std::string valid =
+		"# mono test report "
+		"v3\nfailure-exit\t42\nsource\t1\t/src/First.cpp\nmanifest-end\ncase\tpass\t2\t0\t10\t/src/"
+		"First.cpp\tcheck\ntotal\t1\t0\t0\t2\t0\n";
+	REQUIRE(testrunner::ParseSuiteReport(valid, report));
+	REQUIRE(report.Cases.size() == 1);
+	CHECK(report.Cases[0].Source == "/src/First.cpp");
+	CHECK(report.Cases[0].AssertionsPassed == 2);
+	for (const std::string &invalid :
+		 {std::string(
+			  "# mono test report "
+			  "v3\nfailure-exit\t42\nsource\t1\t/src/"
+			  "First.cpp\nmanifest-end\ncase\tpass\t2\t0\t10\t\tcheck\ntotal\t1\t0\t0\t2\t0\n"
+		  ),
+		  std::string(
+			  "# mono test report "
+			  "v3\nfailure-exit\t42\nsource\t1\t/src/First.cpp\nmanifest-end\ncase\tpass\t2\t0\t10\t/src/"
+			  "First.cpp\tcheck\n"
+		  ),
+		  std::string(
+			  "# mono test report "
+			  "v3\nfailure-exit\t42\nsource\t1\t/src/First.cpp\nmanifest-end\ncase\tpass\t2\t0\t10\t/src/"
+			  "First.cpp\tcheck\ntotal\t1\t0\t0\t3\t0\n"
+		  ),
+		  std::string(
+			  "# mono test report "
+			  "v3\nfailure-exit\t42\nsource\t2\t/src/First.cpp\nmanifest-end\ncase\tpass\t2\t0\t10\t/src/"
+			  "First.cpp\tcheck\ncase\tpass\t2\t0\t10\t/src/"
+			  "First.cpp\tcheck\ntotal\t2\t0\t0\t4\t0\n"
+		  )}) {
+		INFO(invalid);
+		CHECK_FALSE(testrunner::ParseSuiteReport(invalid, report));
+	}
+}
+
+TEST_CASE("v3 source manifests prove filtered zero and eligible case completeness", "[report][scenario]") {
+	SuiteReport report;
+	const std::string prefix = "# mono test report v3\nfailure-exit\t42\n";
+	const std::string cases = "case\tpass\t2\t0\t10\t/src/First.cpp\tcheck\ntotal\t1\t0\t0\t2\t0\n";
+	CHECK(
+		testrunner::ParseSuiteReport(
+			prefix + "source\t1\t/src/First.cpp\nsource\t0\t/src/Second.cpp\nmanifest-end\n" + cases, report
+		)
+	);
+	CHECK(report.FailureExitCode == 42);
+	CHECK(report.ExpectedCases.at("/src/Second.cpp") == 0);
+	for (const auto &manifest :
+		 {"source\t1\t/src/First.cpp\nsource\t1\t/src/Second.cpp\nmanifest-end\n",
+		  "source\t1\t/src/First.cpp\nsource\t1\t/src/First.cpp\nmanifest-end\n",
+		  "source\t1\t/src/Second.cpp\nmanifest-end\n",
+		  "source\t1\t/src/First.cpp\n",
+		  "manifest-end\nsource\t1\t/src/First.cpp\n"}) {
+		INFO(manifest);
+		CHECK_FALSE(testrunner::ParseSuiteReport(prefix + manifest + cases, report));
+	}
 }

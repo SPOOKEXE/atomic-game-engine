@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <studio/ContentSources.hpp>
 #include <studio/Editor.hpp>
 #include <studio/Keybinds.hpp>
@@ -157,6 +158,7 @@ namespace studio {
 		float minutes = IdleCloseSeconds / 60.0f;
 		if (ImGui::SliderFloat("Close after", &minutes, 0.5f, MAXIMUM_MINUTES, "%.1f min")) {
 			IdleCloseSeconds = minutes * 60.0f;
+			Settings.IdleCloseSecondsAuthored = false;
 		}
 		ImGui::EndDisabled();
 		ImGui::EndDisabled();
@@ -171,13 +173,8 @@ namespace studio {
 
 		ImGui::SeparatorText("Frames");
 
-		// **Vertical sync, then a cap, and the cap only matters without it.**
-		// The two are one decision presented as two controls because they fail
-		// differently: sync ties the frame to the display, which costs a whole
-		// refresh of latency between the mouse and the viewport, so the editor
-		// ships with it off and a 120 fps ceiling instead. Ticking it back on is
-		// for a viewport that tears; the ceiling is what keeps a still scene
-		// from spinning the fans once it is off.
+		// Display pacing and configured ceilings are optional. Fresh preferences
+		// bypass both; the per-run --uncapped override locks these controls.
 		// **Asked for from here and applied at the top of the next frame**, which
 		// is the renderer's business and is worth knowing about at the one call
 		// site that clicks it mid-frame. This panel is drawn *after*
@@ -187,7 +184,8 @@ namespace studio {
 		// `render::Renderer::SetVerticalSync`.
 		const bool forcedUncapped = Settings.Uncapped;
 
-		ImGui::BeginDisabled(forcedUncapped);
+		// Decoupled Display owns the present mode while it is on.
+		ImGui::BeginDisabled(forcedUncapped || DecoupledDisplay);
 		if (ImGui::Checkbox("Vertical sync", &VerticalSync)) {
 			if (Renderer.SetVerticalSync(VerticalSync)) {
 				Say(VerticalSync ? "frames are paced by the display" : "vertical sync off");
@@ -211,6 +209,8 @@ namespace studio {
 		// stop.
 		ImGui::Spacing();
 		ImGui::SeparatorText("Rates");
+		ImGui::Checkbox("Uncapped presentation", &Uncapped);
+		ImGui::BeginDisabled(Uncapped);
 
 		ImGui::TextDisabled("the lowest ceiling that applies is the image presentation rate");
 
@@ -245,6 +245,7 @@ namespace studio {
 			"so this is the one worth setting low."
 		);
 
+		ImGui::EndDisabled();
 		ImGui::EndDisabled();
 
 		ImGui::TextDisabled("without a cap the editor draws as fast as it can, which on a still");
@@ -297,6 +298,21 @@ namespace studio {
 			"%.1f studs",
 			ImGuiSliderFlags_AlwaysClamp
 		);
+
+		ImGui::SeparatorText("Viewport");
+		ImGui::SetNextItemWidth(engine::ui::Scaled(160.0f));
+		ImGui::DragFloat(
+			"View distance",
+			&Prefs.ViewDistance,
+			100.0f,
+			Preferences::MINIMUM_VIEW_DISTANCE,
+			Preferences::MAXIMUM_VIEW_DISTANCE,
+			"%.0f studs",
+			ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic
+		);
+		if (ImGui::IsItemHovered()) {
+			ImGui::SetTooltip("How far the edit viewport draws before clipping.");
+		}
 	}
 
 	void Editor::DrawAppearanceSettings() {
@@ -543,6 +559,7 @@ namespace studio {
 	}
 
 	void Editor::DrawKeybindSettings() {
+		if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) RebindingAction = -1;
 		// **The table is the source of truth, not a picture of one.**
 		// `DrawShortcuts` reads exactly these rows, so a key changed here is
 		// changed everywhere - including the labels in the menus, which ask the
@@ -551,6 +568,7 @@ namespace studio {
 		// edits one of them.
 		ImGui::SetNextItemWidth(-1.0f);
 		TextField("##keybind-filter", KeybindFilter, "Search Actions");
+		if (ImGui::IsItemActive()) RebindingAction = -1;
 		ImGui::TextDisabled("Use ESC to set as unbound");
 
 		ImGui::Spacing();
@@ -560,7 +578,7 @@ namespace studio {
 
 		const float height = ImGui::GetContentRegionAvail().y - engine::ui::Scaled(engine::ui::Size::Bar);
 
-		if (ImGui::BeginTable("##keybinds", 4, FLAGS, ImVec2(0.0f, std::max(height, 0.0f)))) {
+		if (ImGui::BeginTable("##keybinds", 4, FLAGS, ImVec2(0.0f, std::max(height, 1.0f)))) {
 			ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 0.26f);
 			ImGui::TableSetupColumn("Shortcut", ImGuiTableColumnFlags_WidthStretch, 0.22f);
 			ImGui::TableSetupColumn("Where", ImGuiTableColumnFlags_WidthStretch, 0.16f);
@@ -597,29 +615,6 @@ namespace studio {
 					ImGui::TextUnformatted("press a key…");
 					ImGui::PopStyleColor();
 
-					if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-						RebindingAction = -1;
-					} else if (const Chord pressed = Keybinds::Pressed(); pressed.IsBound()) {
-						// **Says what it is about to take, before taking it.**
-						// `Set` unbinds the loser either way; without this the
-						// only evidence is a shortcut that quietly stopped
-						// working somewhere else in the editor.
-						const Action holder = Keybinds::Holder(pressed, binding.Bound);
-
-						Keybinds::Set(binding.Bound, pressed);
-						RebindingAction = -1;
-
-						std::string said = std::string(binding.Name) + " is now " + pressed.Text();
-						if (holder != Action::Count) {
-							for (const Keybind &other : Keybinds::All()) {
-								if (other.Bound == holder) {
-									said += " - taken from " + std::string(other.Name);
-									break;
-								}
-							}
-						}
-						Say(said);
-					}
 				} else {
 					const std::string text = binding.Keys.Text();
 					const bool bound = binding.Keys.IsBound();
@@ -630,6 +625,7 @@ namespace studio {
 
 					if (ImGui::Selectable(bound ? text.c_str() : "unbound##none", false)) {
 						RebindingAction = index;
+						RebindingStartFrame = ImGui::GetFrameCount();
 					}
 
 					if (!bound) {
@@ -693,6 +689,40 @@ namespace studio {
 		// Said out loud rather than discovered. See `Keybinds::Set`.
 		ImGui::TextUnformatted("not saved yet - bindings last for this run");
 		ImGui::PopStyleColor();
+	}
+
+	void Editor::FinishKeybindCapture(bool modalAtFrameStart) {
+		if (RebindingAction < 0) return;
+		ImGuiWindow *preferences = ImGui::FindWindowByName(PREFERENCES);
+		ImGuiWindow *focused = GImGui->NavWindow;
+		if (preferences == nullptr || !preferences->Active || preferences->Collapsed || focused == nullptr ||
+			modalAtFrameStart || ImGui::GetTopMostPopupModal() != nullptr ||
+			!ImGui::IsWindowChildOf(focused, preferences, true, false)) {
+			RebindingAction = -1;
+			return;
+		}
+		if (RebindingStartFrame == ImGui::GetFrameCount()) return;
+		const ImGuiIO &io = ImGui::GetIO();
+		if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !io.KeyCtrl && !io.KeyShift && !io.KeyAlt) {
+			Keybinds::Set(static_cast<Action>(RebindingAction), Chord{});
+			RebindingAction = -1;
+			return;
+		}
+		const Chord pressed = Keybinds::Pressed();
+		if (!pressed.IsBound()) return;
+		const Action action = static_cast<Action>(RebindingAction);
+		const Action holder = Keybinds::Holder(pressed, action);
+		std::string name;
+		std::string previous;
+		for (const Keybind &binding : Keybinds::All()) {
+			if (binding.Bound == action) name = binding.Name;
+			if (binding.Bound == holder) previous = binding.Name;
+		}
+		Keybinds::Set(action, pressed);
+		RebindingAction = -1;
+		std::string said = name + " is now " + pressed.Text();
+		if (!previous.empty()) said += " - taken from " + previous;
+		Say(said);
 	}
 
 	void Editor::DrawContentSettings() {
@@ -998,24 +1028,85 @@ namespace studio {
 		ImGui::PopStyleColor();
 
 		ImGui::Spacing();
+		ImGui::SeparatorText("Display");
+		if (ImGui::Checkbox("Decoupled Display", &DecoupledDisplay)) {
+			if (Renderer.SetDecoupledDisplay(DecoupledDisplay)) {
+				if (!DecoupledDisplay && !VerticalSync) (void)Renderer.SetVerticalSync(false);
+				DisplayPollMissed = false;
+				Modified = true;
+				Say(DecoupledDisplay ? "frames go to the display only when it is free"
+									 : "display pacing restored");
+			} else {
+				DecoupledDisplay = !DecoupledDisplay;
+			}
+		}
+		if (ImGui::IsItemHovered()) {
+			ImGui::SetTooltip(
+				"Simulation and input never wait for the display. A frame is drawn at the\n"
+				"monitor's rate only when the swapchain has a free image; otherwise the loop\n"
+				"carries on and polls again. Overrides the presentation rates."
+			);
+		}
+
+		if (DecoupledDisplay) {
+			// Render is frames presented, decoupled is loop iterations (input
+			// and simulation run once per loop), sim is world ticks summed
+			// across every running world.
+			ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
+			ImGui::Text(
+				"render %.0f fps | decoupled %.0f fps | sim %.0f Hz",
+				Rates.PresentHz,
+				Rates.LoopHz,
+				Rates.SimulationHz
+			);
+			ImGui::PopStyleColor();
+		}
+
+		ImGui::BeginDisabled(!DecoupledDisplay);
+		ImGui::SetNextItemWidth(engine::ui::Scaled(120.0f));
+		if (ImGui::InputFloat("Display rate (fps, 0 = monitor)", &DisplayRateHz, 0.0f, 0.0f, "%.0f")) {
+			DisplayRateHz = std::clamp(DisplayRateHz, 0.0f, 1000.0f);
+			Modified = true;
+		}
+		if (ImGui::Checkbox("Single-frame buffer", &LatestFrame)) Modified = true;
+		if (ImGui::IsItemHovered()) {
+			ImGui::SetTooltip(
+				"On: render every loop and the display shows the newest finished frame\n"
+				"(needs mailbox presentation; otherwise it behaves as off).\n"
+				"Off: draw only when the display is free, and wait for that frame to finish."
+			);
+		}
+		if (DecoupledDisplay && LatestFrame && !Renderer.PresentsLatestFrame()) {
+			ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::WarningColour());
+			ImGui::TextUnformatted("no mailbox on this display: waiting for each frame instead");
+			ImGui::PopStyleColor();
+		}
+		ImGui::EndDisabled();
+		float tickRate = static_cast<float>(Settings.TickRate);
+		ImGui::SetNextItemWidth(engine::ui::Scaled(120.0f));
+		ImGui::BeginDisabled(Settings.TickRateAuthored);
+		if (ImGui::InputFloat("Tick rate (Hz, next run)", &tickRate, 0.0f, 0.0f, "%.0f")) {
+			Settings.TickRate = std::clamp(static_cast<double>(tickRate), 1.0, 1000.0);
+			Modified = true;
+		}
+		ImGui::EndDisabled();
+
+		ImGui::Spacing();
 		ImGui::SeparatorText("Dispatch");
 
-		// The engine pool, world lanes and render pipeline preview are independently
-		// selectable domains. The master includes all three.
+		// The engine pool and world lanes are independently selectable domains.
+		// The master includes both.
 		bool engineSerial = engine::parallel::ForceSerialCompute();
 		bool worldsSerial = Universe->Settings().Mode == engine::world::ExecutionMode::WorldSerial;
-		bool renderPreviewSerial = RenderPipelinePreviewEvaluator.IsSerial();
-		bool serial = engineSerial && worldsSerial && renderPreviewSerial;
+		bool serial = engineSerial && worldsSerial;
 		if (ImGui::Checkbox("Force all serial compute", &serial)) {
 			engine::parallel::SetForceSerialCompute(serial);
 			Universe->SetMode(
 				serial ? engine::world::ExecutionMode::WorldSerial
 					   : engine::world::ExecutionMode::WorldParallel
 			);
-			RenderPipelinePreviewEvaluator.SetSerial(serial);
 			engineSerial = serial;
 			worldsSerial = serial;
-			renderPreviewSerial = serial;
 			Modified = true;
 			Say(serial ? "every compute dispatch now runs on the thread that asked"
 					   : "parallel dispatch restored");
@@ -1046,9 +1137,6 @@ namespace studio {
 							 : engine::world::ExecutionMode::WorldParallel
 			);
 			Modified = true;
-		}
-		if (ImGui::Checkbox("Render pipeline preview", &renderPreviewSerial)) {
-			RenderPipelinePreviewEvaluator.SetSerial(renderPreviewSerial);
 		}
 		ImGui::Unindent();
 
@@ -1131,8 +1219,9 @@ namespace studio {
 			ImGui::PushID(entry.Key.data(), entry.Key.data() + entry.Key.size());
 
 			bool enabled = DefaultWorldEnabled(entry.Key);
-			const std::string label(entry.World);
-			if (ImGui::Checkbox(label.c_str(), &enabled)) {
+			// Catalogue views point into string literals, so their data stays
+			// null-terminated without a per-frame label allocation.
+			if (ImGui::Checkbox(entry.World.data(), &enabled)) {
 				SetDefaultWorldEnabled(entry.Key, enabled);
 			}
 
@@ -1141,7 +1230,7 @@ namespace studio {
 			// under each row: thirteen paragraphs stacked is a page nobody reads
 			// the top of.
 			if (ImGui::IsItemHovered()) {
-				ImGui::SetTooltip("%s", std::string(entry.Note).c_str());
+				ImGui::SetTooltip("%s", entry.Note.data());
 			}
 
 			// The scene that builds it, dimmed on the same row - an annotation
@@ -1173,58 +1262,43 @@ namespace studio {
 
 	void Editor::DrawSettings() {
 		if (!ShowSettings) {
+			RebindingAction = -1;
 			return;
 		}
 
+		// Brought to the front when it was opened from a menu, a key or the
+		// palette, so it does not open hidden behind its dock neighbour.
+		if (FocusSettings) {
+			FocusSettings = false;
+			ImGui::SetNextWindowFocus();
+		}
 		if (!ImGui::Begin(PREFERENCES, &ShowSettings)) {
+			RebindingAction = -1;
 			ImGui::End();
 			return;
 		}
 
-		// **Pages rather than one long panel.** Appearance is read once and
-		// forgotten; keybinds are a table somebody searches. Stacking them
-		// would put a scroll bar between a person and whichever one they came
-		// for.
-		if (ImGui::BeginTabBar("##settings")) {
-			if (ImGui::BeginTabItem("General")) {
-				DrawGeneralSettings();
+		// Keep navigation fixed while each page retains its own scroll position.
+		if (ImGui::BeginTabBar("##settings", ImGuiTabBarFlags_FittingPolicyScroll)) {
+			const auto page = [&](const char *label, void (Editor::*draw)()) {
+				if (!ImGui::BeginTabItem(label)) return false;
+				ImGui::PushID(label);
+				if (ImGui::BeginChild("##page")) (this->*draw)();
+				ImGui::EndChild();
+				ImGui::PopID();
 				ImGui::EndTabItem();
-			}
-
-			if (ImGui::BeginTabItem("Appearance")) {
-				DrawAppearanceSettings();
-				ImGui::EndTabItem();
-			}
-
-			if (ImGui::BeginTabItem("Script Editor")) {
-				DrawScriptEditorSettings();
-				ImGui::EndTabItem();
-			}
-
-			if (ImGui::BeginTabItem("Default Worlds")) {
-				DrawDefaultWorldSettings();
-				ImGui::EndTabItem();
-			}
-
-			if (ImGui::BeginTabItem("Compute")) {
-				DrawComputeSettings();
-				ImGui::EndTabItem();
-			}
-
-			if (ImGui::BeginTabItem("Discord Presence")) {
-				DrawDiscordSettings();
-				ImGui::EndTabItem();
-			}
-
-			if (ImGui::BeginTabItem("Keybinds")) {
-				DrawKeybindSettings();
-				ImGui::EndTabItem();
-			} else {
-				// A rebind left half-finished on a page nobody is looking at is
-				// a key that binds itself to whatever is typed next.
+				return true;
+			};
+			page("General", &Editor::DrawGeneralSettings);
+			page("Appearance", &Editor::DrawAppearanceSettings);
+			page("Script Editor", &Editor::DrawScriptEditorSettings);
+			page("Default Worlds", &Editor::DrawDefaultWorldSettings);
+			page("Compute", &Editor::DrawComputeSettings);
+			page("Discord Presence", &Editor::DrawDiscordSettings);
+			if (!page("Keybinds", &Editor::DrawKeybindSettings)) {
+				// Hidden captures must not bind the next key typed on another page.
 				RebindingAction = -1;
 			}
-
 			ImGui::EndTabBar();
 		}
 

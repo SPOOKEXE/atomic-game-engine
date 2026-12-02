@@ -8,8 +8,9 @@
 #include <engine/scene/LevelOfDetail.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
-#include <engine/scene/RenderFeatures.hpp>
-#include <engine/scene/Skinning.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/content/RenderFeatures.hpp>
 #include <engine/spatial/LayerMask.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -19,6 +20,7 @@
 #include <array>
 
 TEST_SUITE_ID("engine.scene.part")
+TEST_TIER("fast")
 // MakePart's collider defaults are spatial::LayerMask values.
 TEST_DEPENDS("engine.spatial.layermask")
 
@@ -433,6 +435,19 @@ TEST_CASE("CanQuery controls participation in spatial queries", "[scene][part]")
 	CHECK(Read<bool>(store, part, "CanQuery"));
 	REQUIRE(Write(store, part, "CanQuery", false));
 	CHECK_FALSE(store.Get<Collider>(part)->CanQuery);
+}
+
+TEST_CASE("CanTouch is the inverse of the touch-disabled flag", "[scene][part]") {
+	Store store("property_test");
+	const Entity part = MakePart(store, PartDesc{});
+
+	// On by default, which is also what the zeroed padding of an older raw
+	// save reads as.
+	CHECK(Read<bool>(store, part, "CanTouch"));
+	CHECK_FALSE(store.Get<Collider>(part)->TouchDisabled);
+	REQUIRE(Write(store, part, "CanTouch", false));
+	CHECK(store.Get<Collider>(part)->TouchDisabled);
+	CHECK_FALSE(Read<bool>(store, part, "CanTouch"));
 }
 
 TEST_CASE("Kinematic gives a script-owned part a dynamic broadphase proxy", "[scene][part]") {

@@ -9,6 +9,7 @@
 #include <engine/assets/Animation.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Paths.hpp>
+#include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Components.hpp>
@@ -19,14 +20,16 @@
 #include <engine/parallel/Jobs.hpp>
 #include <engine/physics/Broadphase.hpp>
 #include <engine/physics/Pipeline.hpp>
-#include <engine/scene/ActiveCamera.hpp>
-#include <engine/scene/Animation.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/EditableImage.hpp>
-#include <engine/scene/EditableMesh.hpp>
-#include <engine/scene/Input.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/characters/Input.hpp>
+#include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/editable/EditableImage.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
@@ -36,6 +39,7 @@
 #include <engine/world/DataFactory.hpp>
 #include <engine/world/Postbox.hpp>
 #include <engine/world/Universe.hpp>
+#include <engine/world/WallClock.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -53,6 +57,7 @@
 
 TEST_SUITE_ID("engine.scripthost.scripting")
 TEST_DEPENDS("engine.scene.part")
+TEST_TIER("fast")
 
 using Catch::Approx;
 using engine::ecs::Entity;
@@ -67,6 +72,19 @@ using engine::script::Runtime;
 using engine::script::RuntimeLimits;
 
 namespace {
+	bool RunLocalCameraFixture(Store &store, Runtime &runtime, Language language, std::string_view source) {
+		const engine::core::Name path(language == Language::Luau ? "local-camera.luau" : "local-camera.js");
+		if (!store.HasResource<engine::script::SourceCache>())
+			store.SetResource(engine::script::SourceCache{});
+		store.ResourceMutable<engine::script::SourceCache>()->Set(path, std::string(source));
+		const auto instance =
+			store.CreatePredictedInstance(engine::script::LocalScriptClass(), "CameraProgram");
+		store.Set(instance, engine::ecs::ClientLocal{});
+		engine::script::SetSourcePath(store, instance, path);
+		const bool ran = runtime.RunInstance(instance);
+		INFO(runtime.LastError());
+		return ran;
+	}
 
 	// Where a script's content lives now.
 	//
@@ -92,7 +110,6 @@ namespace {
 	}
 	void RegisterClasses() {
 		engine::scene::EnsureClassTree();
-		engine::physics::RegisterPhysicsClasses();
 	}
 
 	// Runs a chunk and reports the error rather than a bare false, so a failing
@@ -532,7 +549,11 @@ TEST_CASE("workspace enumerates the world's roots", "[scripting]") {
 		-- Not a root: it has a parent.
 		local child = Instance.new('Part', first)
 
-		assert(#workspace:GetChildren() == 2, 'the world counted its roots wrong')
+		local terrain = workspace:FindFirstChildOfClass('Terrain')
+		assert(terrain ~= nil and terrain.Name == 'Terrain', 'generated Terrain missing')
+		assert(workspace:FindFirstChild('Terrain') == terrain, 'Terrain name resolves elsewhere')
+		assert(workspace:FindFirstChild('Camera'):IsA('Camera'), 'world camera missing')
+		assert(#workspace:GetChildren() == 4, 'the world counted its roots wrong')
 		assert(workspace:FindFirstChild('Second') == second, 'a root was not found')
 		assert(workspace.First == first, 'a root is not reachable by name')
 	)");
@@ -703,7 +724,6 @@ TEST_CASE("the clock is the world's, never the wall", "[scripting]") {
 		assert(time() == 0, 'a fresh world is not at zero')
 		assert(tick() == 0, 'a fresh world has ticked')
 		assert(elapsedTime() == time(), 'two names for one number disagree')
-		assert(os == nil, 'os is reachable')
 	)");
 
 	store.AdvanceTick(1.0f / 60.0f);
@@ -715,17 +735,128 @@ TEST_CASE("the clock is the world's, never the wall", "[scripting]") {
 	)");
 }
 
-TEST_CASE("DateTime.now refuses and names what to use", "[scripting]") {
+namespace {
+	// A store anchored at 2023-11-14T22:13:20.500Z, an hour east of UTC, with a
+	// timer sample of 42.25 seconds - what `world::World` stamps, by hand.
+	void Anchor(Store &store) {
+		engine::world::RegisterWallClockTypes();
+		store.SetResource(engine::world::WallClock{1700000000.5, 42.25, 3600, 0});
+	}
+}
+
+TEST_CASE("os and DateTime read the world's anchored clock", "[scripting]") {
 	RegisterClasses();
 	Store store("script_test");
+	Anchor(store);
 	const auto runtime = MakeRuntime(store, Language::Luau);
 
-	CHECK_FALSE(runtime->Run("DateTime.now()"));
-	CHECK(runtime->LastError().find("fromSimulated") != std::string::npos);
+	MustRun(*runtime, R"(
+		assert(DateTime.now().UnixTimestampMillis == 1700000000500, tostring(DateTime.now().UnixTimestampMillis))
+		assert(DateTime.now().UnixTimestamp == 1700000000, 'UnixTimestamp is not whole seconds')
+		assert(DateTime:GetUTCNow() == DateTime.now(), 'GetUTCNow with a colon is not now')
+		assert(DateTime.GetUTCNow() == DateTime.now(), 'GetUTCNow with a dot is not now')
+		assert(os.time() == 1700000000, tostring(os.time()))
+		assert(os.clock() == 42.25, tostring(os.clock()))
+		assert(workspace:GetServerTimeNow() == 1700000000.5, tostring(workspace:GetServerTimeNow()))
+		assert(typeof(DateTime.now()) == 'DateTime', typeof(DateTime.now()))
+	)");
+
+	// Simulated time moves the date; nothing reads the machine.
+	for (int tick = 0; tick < 60; tick++)
+		store.AdvanceTick(1.0f / 60.0f);
+	MustRun(*runtime, R"(
+		assert(math.abs(DateTime.now().UnixTimestampMillis - 1700000001500) <= 1, 'a second of ticks did not move the date')
+		assert(os.clock() == 42.25, 'os.clock moved without a tick sample')
+	)");
+}
+
+TEST_CASE("DateTime has Roblox's constructors, members and formats", "[scripting]") {
+	RegisterClasses();
+	Store store("script_test");
+	Anchor(store);
+	const auto runtime = MakeRuntime(store, Language::Luau);
 
 	MustRun(*runtime, R"(
-		assert(DateTime.fromSimulated().UnixTimestamp == 0, 'a fresh world is not at zero')
-		assert(DateTime.fromUnixTimestamp(1700000000).UnixTimestamp == 1700000000, 'a given timestamp moved')
+		local date = DateTime.fromUniversalTime(2020, 1, 2, 10, 30, 45, 123)
+		assert(date.UnixTimestampMillis == 1577961045123, tostring(date.UnixTimestampMillis))
+		assert(date:ToIsoDate() == '2020-01-02T10:30:45Z', date:ToIsoDate())
+		assert(tostring(date) == date:ToIsoDate(), 'tostring is not the ISO date')
+
+		local utc = date:ToUniversalTime()
+		assert(utc.Year == 2020 and utc.Month == 1 and utc.Day == 2, 'date fields')
+		assert(utc.Hour == 10 and utc.Minute == 30 and utc.Second == 45 and utc.Millisecond == 123, 'time fields')
+		assert(date:ToLocalTime().Hour == 11, 'local time is not an hour east')
+		assert(DateTime.fromLocalTime(2020, 1, 2, 11, 30, 45, 123) == date, 'fromLocalTime is not the inverse')
+
+		assert(date:FormatUniversalTime('dddd, MMMM Do YYYY h:mm:ss A', 'en-us')
+			== 'Thursday, January 2nd 2020 10:30:45 AM', date:FormatUniversalTime('dddd, MMMM Do YYYY h:mm:ss A', 'en-us'))
+		assert(date:FormatUniversalTime('LLLL', 'en-us') == 'Thursday, January 2, 2020 10:30 AM', date:FormatUniversalTime('LLLL', 'en-us'))
+		assert(date:FormatUniversalTime('[Day] DDD, HH:mm:ss.SSS', 'en-us') == 'Day 2, 10:30:45.123', 'literal text and milliseconds')
+		assert(date:FormatLocalTime('HH:mm', 'en-us') == '11:30', date:FormatLocalTime('HH:mm', 'en-us'))
+
+		assert(DateTime.fromIsoDate('2020-01-02T10:30:45.123Z') == date, 'ISO round trip')
+		assert(DateTime.fromIsoDate('2020-01-02T11:30:45.123+01:00') == date, 'ISO offset')
+		assert(DateTime.fromIsoDate('not a date') == nil, 'bad ISO text is not nil')
+		assert(DateTime.fromIsoDate('2021-02-30') == nil, 'February 30th parsed')
+
+		assert(DateTime.fromUnixTimestamp(1577961045).UnixTimestampMillis == 1577961045000, 'fromUnixTimestamp')
+		assert(DateTime.fromUnixTimestampMillis(1577961045123) == date, 'fromUnixTimestampMillis')
+		assert(DateTime.fromUniversalTime(2020, 13, 1):ToIsoDate() == '2021-01-01T00:00:00Z', 'month 13 did not roll over')
+		assert(DateTime.fromUniversalTime().UnixTimestamp == 0, 'the defaults are not the epoch')
+
+		local later = DateTime.fromUnixTimestampMillis(date.UnixTimestampMillis + 1)
+		assert(date < later and date <= later and not (later < date) and date ~= later, 'comparisons')
+		assert(not pcall(DateTime.fromUniversalTime, 10000), 'year 10000 was accepted')
+		assert(not pcall(DateTime.fromUniversalTime, 1399, 12, 31), 'year 1399 was accepted')
+	)");
+}
+
+TEST_CASE("os.date and os.time follow Luau over the anchored clock", "[scripting]") {
+	RegisterClasses();
+	Store store("script_test");
+	Anchor(store);
+	const auto runtime = MakeRuntime(store, Language::Luau);
+
+	MustRun(*runtime, R"(
+		local t = 1577961045
+		assert(os.date('!%Y-%m-%d %H:%M:%S', t) == '2020-01-02 10:30:45', os.date('!%Y-%m-%d %H:%M:%S', t))
+		assert(os.date('%H', t) == '11', 'local os.date is not an hour east')
+		assert(os.date('!%c', t) == 'Thu Jan 02 10:30:45 2020', os.date('!%c', t))
+		assert(os.date('%z', t) == '+0100' and os.date('!%Z', t) == 'UTC', 'zones')
+		local fields = os.date('!*t', t)
+		assert(fields.year == 2020 and fields.month == 1 and fields.day == 2 and fields.hour == 10, 'table date')
+		assert(fields.wday == 5 and fields.yday == 2 and fields.isdst == false, 'table weekday')
+		assert(os.time({year = 2020, month = 1, day = 2, hour = 10, min = 30, sec = 45}) == t, 'os.time of a table')
+		assert(os.time({year = 2020, month = 1, day = 2}) == t - 10 * 3600 - 30 * 60 - 45 + 12 * 3600, 'hour defaults to noon')
+		assert(not pcall(os.time, {year = 2020}), 'a table with no day was accepted')
+		assert(not pcall(os.date, '%Q', t), 'an unknown conversion was accepted')
+		assert(os.difftime(t, t - 5) == 5, 'difftime')
+		assert(os.date('!%Y', nil) == '2023', 'os.date without a time is not now')
+	)");
+}
+
+TEST_CASE("a replica reads the server's clock", "[scripting]") {
+	RegisterClasses();
+	Store store("script_test");
+	Anchor(store);
+	store.SetResource(engine::world::Replica{});
+	// The server's tick 0 was at 1800000000 and it ticks at 4 Hz; this replica
+	// last applied its tick 2, with nothing elapsed here since.
+	store.SetResource(engine::world::ServerClock{1800000000.0, 0.25});
+	store.SetResource(engine::world::AuthorityTick{2, 0.0});
+	const auto runtime = MakeRuntime(store, Language::Luau);
+
+	MustRun(*runtime, R"(
+		assert(workspace:GetServerTimeNow() == 1800000000.5, tostring(workspace:GetServerTimeNow()))
+		assert(os.time() == 1800000000, 'os.time is not the server clock')
+		assert(os.clock() == 42.25, 'os.clock is not this machine timer')
+	)");
+
+	// A quiet server sends nothing, and the replica's own ticks carry its clock on.
+	for (int tick = 0; tick < 30; tick++)
+		store.AdvanceTick(1.0f / 60.0f);
+	MustRun(*runtime, R"(
+		assert(math.abs(workspace:GetServerTimeNow() - 1800000001.0) < 1e-3, tostring(workspace:GetServerTimeNow()))
 	)");
 }
 
@@ -827,44 +958,6 @@ TEST_CASE("a replica refuses a write and says so", "[scripting]") {
 }
 
 // --- enums ------------------------------------------------------------------
-
-TEST_CASE("Luau authors optional storm response, link, and vegetation components", "[scripting][storm]") {
-	RegisterClasses();
-	Store store("script_storm_authoring");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		local part = Instance.new('Part')
-		assert(part.StormEnabled, 'storm response default is not visible')
-		part.StormExposedArea = 6.5
-		part.StormDragCoefficient = 1.3
-		part.StormForceScale = 0.4
-		part.StormEnabled = false
-		assert(math.abs(part.StormExposedArea - 6.5) < 0.001)
-		assert(math.abs(part.StormDragCoefficient - 1.3) < 0.001)
-		assert(math.abs(part.StormForceScale - 0.4) < 0.001 and not part.StormEnabled)
-
-		part.StormRestFrame = CFrame.new(2, 3, 4)
-		part.StormMaximumBendRadians = 0.7
-		part.StormResponsePerSecond = 8
-		part.StormWindSpeedForMaximumBend = 120
-		part.StormVegetationEnabled = false
-		assert(part.StormRestFrame.Position == Vector3.new(2, 3, 4))
-		assert(math.abs(part.StormMaximumBendRadians - 0.7) < 0.001)
-		assert(math.abs(part.StormResponsePerSecond - 8) < 0.001)
-		assert(math.abs(part.StormWindSpeedForMaximumBend - 120) < 0.001 and not part.StormVegetationEnabled)
-
-		for _, className in {'Weld', 'WeldConstraint'} do
-			local link = Instance.new(className)
-			link.StormBreakForce = 450
-			link.StormMaterialStrength = 1.8
-			link.StormLinkEnabled = false
-			assert(math.abs(link.StormBreakForce - 450) < 0.001)
-			assert(math.abs(link.StormMaterialStrength - 1.8) < 0.001)
-			assert(not link.StormLinkEnabled)
-		end
-	)");
-}
 
 TEST_CASE("an enum property takes a member and refuses a stranger", "[scripting]") {
 	RegisterClasses();
@@ -1053,13 +1146,13 @@ TEST_CASE("javascript reads the camera class", "[scripting][js]") {
 	Store store("script_test");
 	const auto runtime = MakeRuntime(store, Language::JavaScript);
 
-	MustRun(*runtime, R"(
+	REQUIRE(RunLocalCameraFixture(store, *runtime, Language::JavaScript, R"(
 		const camera = Instance.new('Camera');
 		camera.Name = 'JsCamera';
 		camera.Parent = workspace;
 		camera.FieldOfView = 90;
 		if (Math.abs(camera.FieldOfView - 90) > 1e-3) throw new Error('FieldOfView did not round-trip');
-	)");
+	)"));
 
 	const Entity camera = InScene(store, "JsCamera");
 	REQUIRE(camera != engine::ecs::NULL_ENTITY);
@@ -1375,6 +1468,126 @@ TEST_CASE("SetGeometry has the same promise barrier in JavaScript", "[scripting]
 	CHECK(store.Get<engine::scene::EditableMesh>(mesh)->Indices.size() == 3);
 }
 
+TEST_CASE("vertex skin and attribute channels round trip through Luau", "[scripting][editablemesh]") {
+	RegisterClasses();
+	engine::scene::EditableMeshClass();
+	Store store("script_test");
+	const auto runtime = MakeRuntime(store, Language::Luau);
+
+	MustRun(*runtime, R"(
+		local mesh = Instance.new("EditableMesh")
+		mesh.Name = "Skinned"
+		local id = mesh:AddVertex(Vector3.new(0, 0, 0))
+		assert(mesh:SetVertexSkin(id, { 2, 5 }, { 0.25, 0.75 }))
+		local skin = mesh:GetVertexSkin(id)
+		assert(skin.Joints[1] == 2 and skin.Joints[2] == 5 and skin.Joints[3] == 0)
+		assert(skin.Weights[2] == 0.75)
+		assert(not mesh:SetVertexSkin(id, { 300 }, { 1 }), "a slot past the palette ceiling is refused")
+		assert(not pcall(mesh.SetVertexSkin, mesh, id, { 1, 2, 3, 4, 5 }, { 1, 1, 1, 1, 1 }))
+		assert(mesh:GetVertexSkin(9) == nil)
+		assert(mesh:SetVertexAttribute(id, 3, { 1, 2, 3, 4 }))
+		assert(not pcall(mesh.SetVertexAttribute, mesh, id, 4, { 1 }))
+
+		local bulk = Instance.new("EditableMesh")
+		bulk.Name = "BulkSkinPending"
+		assert(bulk:SetGeometry({
+			{ Position = Vector3.new(0, 0, 0), Joints = { 0, 1 }, Weights = { 0.5, 0.5 } },
+			{ Position = Vector3.new(1, 0, 0) },
+			{ Position = Vector3.new(0, 0, 1), Joints = { 1 }, Weights = { 1 } },
+		}, { 0, 2, 1 }))
+		bulk.Name = "BulkSkinned"
+	)");
+	const auto *skinned = store.Get<engine::scene::EditableMesh>(InScene(store, "Skinned"));
+	REQUIRE(skinned != nullptr);
+	CHECK(skinned->Attributes[3][0] == engine::scene::EditableAttribute{1, 2, 3, 4});
+
+	Beat(store, *runtime);
+	const Entity bulk = InScene(store, "BulkSkinned");
+	REQUIRE(bulk != engine::ecs::NULL_ENTITY);
+	const auto *geometry = store.Get<engine::scene::EditableMesh>(bulk);
+	REQUIRE(geometry->Joints.size() == 3);
+	CHECK(geometry->Joints[0] == engine::scene::EditableJoints{0, 1, 0, 0});
+	CHECK(geometry->Weights[1] == engine::scene::EditableWeights{});
+	CHECK(geometry->Joints[2][0] == 1);
+}
+
+TEST_CASE("vertex streams and normals rewrite from buffers in both languages", "[scripting][editablemesh]") {
+	RegisterClasses();
+	engine::scene::EditableMeshClass();
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		Store store("script_test");
+		const auto runtime = MakeRuntime(store, language);
+		if (language == Language::Luau) {
+			MustRun(*runtime, R"(
+				local mesh = Instance.new("EditableMesh")
+				mesh.Name = "Streamed"
+				local a = mesh:AddVertex(Vector3.new(0, 0, 0))
+				local b = mesh:AddVertex(Vector3.new(1, 0, 0))
+				local c = mesh:AddVertex(Vector3.new(0, 0, 1))
+				mesh:AddTriangle(a, c, b)
+				local moved = buffer.create(12)
+				buffer.writef32(moved, 0, 5)
+				buffer.writef32(moved, 4, 6)
+				buffer.writef32(moved, 8, 7)
+				assert(mesh:SetVertexStreamFromBuffer("Position", moved, 2, 1))
+				assert(not mesh:SetVertexStreamFromBuffer("Position", moved, 0, 2), "short buffer")
+				assert(not pcall(mesh.SetVertexStreamFromBuffer, mesh, "Joints", moved))
+				local weld = buffer.create(4)
+				buffer.writeu32(weld, 0, 0)
+				assert(mesh:SetVertexStreamFromBuffer("Weld", weld, 1, 1))
+				assert(mesh:RecalculateNormals())
+				assert(not mesh:RecalculateNormals(4, 1))
+			)");
+		} else {
+			MustRun(*runtime, R"(
+				const mesh = Instance.new('EditableMesh');
+				mesh.Name = 'Streamed';
+				const a = mesh.AddVertex(Vector3.new(0, 0, 0));
+				const b = mesh.AddVertex(Vector3.new(1, 0, 0));
+				const c = mesh.AddVertex(Vector3.new(0, 0, 1));
+				mesh.AddTriangle(a, c, b);
+				if (!mesh.SetVertexStreamFromBuffer('Position', new Float32Array([5, 6, 7]), 2, 1))
+					throw new Error('position stream refused');
+				if (mesh.SetVertexStreamFromBuffer('Position', new Float32Array([5, 6, 7]), 0, 2))
+					throw new Error('short buffer accepted');
+				if (!mesh.SetVertexStreamFromBuffer('Weld', new Uint32Array([0]), 1, 1))
+					throw new Error('weld refused');
+				if (!mesh.RecalculateNormals()) throw new Error('normals refused');
+			)");
+		}
+		const auto *held = store.Get<engine::scene::EditableMesh>(InScene(store, "Streamed"));
+		REQUIRE(held != nullptr);
+		CHECK(held->Positions[2] == engine::core::Vector3{5, 6, 7});
+		CHECK(held->Welds == std::vector<uint32_t>{0, 0, 2});
+		CHECK(held->Normals[0].Y != 1.0f);
+	}
+}
+
+TEST_CASE("SetGeometry carries Joints and Weights in JavaScript", "[scripting][editablemesh][js]") {
+	RegisterClasses();
+	engine::scene::EditableMeshClass();
+	Store store("script_test");
+	const auto runtime = MakeRuntime(store, Language::JavaScript);
+
+	MustRun(*runtime, R"(
+		const mesh = Instance.new('EditableMesh');
+		mesh.Name = 'JsSkinPending';
+		(async () => {
+			const accepted = await mesh.SetGeometry([
+				{ Position: Vector3.new(0, 0, 0), Joints: [3], Weights: [1] },
+				{ Position: Vector3.new(1, 0, 0) },
+				{ Position: Vector3.new(0, 0, 1) },
+			], [0, 2, 1]);
+			if (!accepted) throw new Error('refused');
+			if (mesh.GetVertexSkin(0).Joints[0] !== 3) throw new Error('skin lost');
+			mesh.Name = 'JsSkinned';
+		})();
+	)");
+	Beat(store, *runtime);
+	INFO(runtime->LastError());
+	REQUIRE(InScene(store, "JsSkinned") != engine::ecs::NULL_ENTITY);
+}
+
 TEST_CASE("a later edit cancels a stale SetGeometry result", "[scripting][editablemesh]") {
 	RegisterClasses();
 	engine::scene::EditableMeshClass();
@@ -1568,6 +1781,31 @@ TEST_CASE("an attribute change reaches a listener", "[scripting]") {
 	)");
 }
 
+TEST_CASE("an attribute written outside any script reaches a listener", "[scripting]") {
+	// A replica's attributes arrive by replication, not through a script's
+	// `SetAttribute`, so the listener has to hear the table change itself.
+	RegisterClasses();
+	Store store("script_test");
+	const auto runtime = MakeRuntime(store, Language::Luau);
+
+	MustRun(*runtime, R"(
+		local part = Instance.new("Part")
+		part.Name = "Watched"
+		part.Parent = workspace
+		part:GetAttributeChangedSignal("Score"):Connect(function()
+			part.Name = "Heard" .. tostring(part:GetAttribute("Score"))
+		end)
+	)");
+	const Entity part = InScene(store, "Watched");
+	REQUIRE(part != engine::ecs::NULL_ENTITY);
+	engine::ecs::AttributeValue value;
+	value.Type = engine::ecs::PropertyType::Double;
+	value.Double = 4;
+	REQUIRE(engine::ecs::SetAttribute(store, part, engine::core::Name("Score"), value));
+	Beat(store, *runtime);
+	CHECK(InScene(store, "Heard4") == part);
+}
+
 // --- what the input and the gui cases both need ------------------------------
 //
 // **Above both sections rather than beside the gui one, because
@@ -1656,16 +1894,10 @@ TEST_CASE("UserInputService answers from the world's input state", "[scripting]"
 
 		-- **The one field that travels towards the client.** A script sets it and
 		-- the client applies it to the window on the next frame.
-		-- **Through a local, which is how a Roblox script is written anyway** -
-		-- `local UIS = game:GetService("UserInputService")`. It is also the only
-		-- form that works: `luaL_sandbox` enables Luau's `safeenv`, so a bare
-		-- `Global.Field` compiles to a `GETIMPORT` that resolves once and caches
-		-- the *value*, and a property read that way never changes again.
-		-- `DEFERRED.md` D00030 carries it.
-		local uis = game:GetService('UserInputService')
-		uis.MouseBehavior = Enum.MouseBehavior.LockCenter
+		assert(UserInputService.MouseBehavior == Enum.MouseBehavior.Default)
+		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
 		assert(
-			uis.MouseBehavior == Enum.MouseBehavior.LockCenter,
+			UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter,
 			'MouseBehavior did not round-trip'
 		)
 	)");
@@ -1702,14 +1934,24 @@ TEST_CASE("client scripts add ESC menu actions and receive their activation", "[
 			REQUIRE(runtime != nullptr);
 
 			const char *source = language == Language::Luau ? R"(
+				local log = Instance.new('Folder', workspace)
+				log.Name = 'ActionLog'
 				local activated = SettingsService:SetMenuAction('respawn', 'Respawn Character')
 				activated:Connect(function(name)
-					workspace.Name = name
+					assert(not pcall(function() workspace.Name = name end))
+					log.Name = name
 				end)
 			)"
 															: R"(
+				const log = Instance.new('Folder', workspace);
+				log.Name = 'ActionLog';
 				const activated = SettingsService.SetMenuAction('respawn', 'Respawn Character');
-				activated.Connect((name) => { workspace.Name = name; });
+				activated.Connect((name) => {
+					let refused = false;
+					try { workspace.Name = name; } catch (_) { refused = true; }
+					if (!refused) throw new Error('authority write permitted');
+					log.Name = name;
+				});
 			)";
 			MustRun(*runtime, source);
 
@@ -1720,9 +1962,14 @@ TEST_CASE("client scripts add ESC menu actions and receive their activation", "[
 
 			const Entity workspace = engine::scene::WorkspaceOf(store);
 			REQUIRE(workspace != engine::ecs::NULL_ENTITY);
+			const Entity log = store.FindFirstChild(workspace, "ActionLog");
+			REQUIRE(log != engine::ecs::NULL_ENTITY);
+			CHECK(Store::IsPredicted(log));
+			CHECK(engine::ecs::IsClientLocalInstance(store, log));
 			runtime->DeliverSettingsMenuAction(engine::core::Name("respawn"));
 			REQUIRE(runtime->Heartbeat(0.016f));
-			CHECK(store.InstanceNameOf(workspace) == engine::core::Name("respawn"));
+			CHECK(store.InstanceNameOf(log) == engine::core::Name("respawn"));
+			CHECK(store.InstanceNameOf(workspace) == engine::core::Name("Workspace"));
 
 			MustRun(
 				*runtime,
@@ -1754,12 +2001,24 @@ TEST_CASE("data-factory actions commit at one paused script tick", "[scripting][
 				MustRun(
 					*runtime,
 					language == Language::Luau ? R"(
+							local log = Instance.new('Folder', workspace)
+							log.Name = 'ActionLog'
 							local activated = SettingsService:SetMenuAction('respawn', 'Respawn Character')
-							activated:Connect(function(name) workspace.Name = workspace.Name .. name end)
+							activated:Connect(function(name)
+								assert(not pcall(function() workspace.Name = name end))
+								log.Name = log.Name .. name
+							end)
 						)"
 											   : R"(
+							const log = Instance.new('Folder', workspace);
+							log.Name = 'ActionLog';
 							const activated = SettingsService.SetMenuAction('respawn', 'Respawn Character');
-							activated.Connect((name) => { workspace.Name += name; });
+							activated.Connect((name) => {
+								let refused = false;
+								try { workspace.Name = name; } catch (_) { refused = true; }
+								if (!refused) throw new Error('authority write permitted');
+								log.Name += name;
+							});
 						)"
 				);
 				systems.Add(
@@ -1817,7 +2076,11 @@ TEST_CASE("data-factory actions commit at one paused script tick", "[scripting][
 			CHECK(universe.StatisticsOf(world).Ticks == 1);
 			universe.Enter(world, [](const Store &store) {
 				const Entity workspace = engine::scene::WorkspaceOf(store);
-				CHECK(store.InstanceNameOf(workspace) == engine::core::Name("Workspacerespawn"));
+				CHECK(store.InstanceNameOf(workspace) == engine::core::Name("Workspace"));
+				const Entity log = store.FindFirstChild(workspace, "ActionLogrespawn");
+				REQUIRE(log != engine::ecs::NULL_ENTITY);
+				CHECK(Store::IsPredicted(log));
+				CHECK(engine::ecs::IsClientLocalInstance(store, log));
 			});
 
 			// A non-suspended target is refused before it can consume a manual
@@ -1833,7 +2096,11 @@ TEST_CASE("data-factory actions commit at one paused script tick", "[scripting][
 			CHECK(universe.StatisticsOf(world).Ticks == 1);
 			universe.Enter(world, [](const Store &store) {
 				const Entity workspace = engine::scene::WorkspaceOf(store);
-				CHECK(store.InstanceNameOf(workspace) == engine::core::Name("Workspacerespawn"));
+				CHECK(store.InstanceNameOf(workspace) == engine::core::Name("Workspace"));
+				const Entity log = store.FindFirstChild(workspace, "ActionLogrespawn");
+				REQUIRE(log != engine::ecs::NULL_ENTITY);
+				CHECK(Store::IsPredicted(log));
+				CHECK(engine::ecs::IsClientLocalInstance(store, log));
 			});
 		}
 	}
@@ -1972,6 +2239,56 @@ TEST_CASE("an input signal hands over an InputObject", "[scripting]") {
 		local held = UIS:GetMouseButtonsPressed()
 		assert(#held == 0, 'nothing is pressed')
 	)");
+}
+
+TEST_CASE("a key that went down on a frame with no tick still begins", "[scripting][input]") {
+	// Hosts roll `Previous` every frame and scripts pump once per tick, so the
+	// frame a key went down on may never be pumped.
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		RegisterClasses();
+		Store store(language == Language::Luau ? "edge_luau" : "edge_js");
+		store.SetResource(engine::scene::InputState{});
+		const auto runtime = MakeRuntime(store, language);
+		REQUIRE(runtime != nullptr);
+		const Entity log = MakeLog(store);
+		MustRun(
+			*runtime,
+			language == Language::Luau ? R"(
+				local log = workspace:FindFirstChild('Log')
+				game:GetService('UserInputService').InputBegan:Connect(function(object)
+					log.Name = log.Name .. 'began:' .. object.KeyCode.Name .. ';'
+				end)
+				game:GetService('UserInputService').InputEnded:Connect(function(object)
+					log.Name = log.Name .. 'ended:' .. object.KeyCode.Name .. ';'
+				end)
+			)"
+									   : R"(
+				const log = workspace.FindFirstChild('Log');
+				game.GetService('UserInputService').InputBegan.Connect(object => {
+					log.Name = log.Name + 'began:' + object.KeyCode.Name + ';';
+				});
+				game.GetService('UserInputService').InputEnded.Connect(object => {
+					log.Name = log.Name + 'ended:' + object.KeyCode.Name + ';';
+				});
+			)"
+		);
+		auto &input = *store.ResourceMutable<engine::scene::InputState>();
+		REQUIRE(runtime->Heartbeat(0.016f));
+
+		// Two frames, no tick between them: H goes down, then is held.
+		input.Previous = input.Down;
+		input.Down.Set(engine::scene::KeyCode::H, true);
+		input.Previous = input.Down;
+		REQUIRE(runtime->Heartbeat(0.016f));
+		CHECK(Trace(store, log) == "began:H;");
+
+		// Two more frames, no tick between them: H comes up.
+		input.Previous = input.Down;
+		input.Down.Set(engine::scene::KeyCode::H, false);
+		input.Previous = input.Down;
+		REQUIRE(runtime->Heartbeat(0.016f));
+		CHECK(Trace(store, log) == "began:H;ended:H;");
+	}
 }
 
 TEST_CASE("keyboard edge dispatch preserves order and callback rebinding", "[scripting][input]") {
@@ -3167,8 +3484,8 @@ TEST_CASE("a script can make a camera, aim it and ask which is live", "[scriptin
 	Store store("script_test");
 	const auto runtime = MakeRuntime(store, Language::Luau);
 
-	MustRun(*runtime, R"(
-		assert(workspace.CurrentCamera == nil, 'a fresh world already has a camera')
+	const bool ran = RunLocalCameraFixture(store, *runtime, Language::Luau, R"(
+		assert(workspace.CurrentCamera:IsA('Camera'), 'the world has no camera')
 
 		local camera = Instance.new('Camera')
 		camera.Name = 'Main'
@@ -3185,6 +3502,8 @@ TEST_CASE("a script can make a camera, aim it and ask which is live", "[scriptin
 		workspace.CurrentCamera = nil
 		assert(workspace.CurrentCamera == nil, 'detaching did not take')
 	)");
+	INFO(runtime->LastError());
+	REQUIRE(ran);
 
 	// Degrees out, radians stored - the same split `Orientation` makes.
 	const Entity camera = InScene(store, "Main");
@@ -3204,8 +3523,8 @@ TEST_CASE("javascript aims the same camera through the same resource", "[scripti
 	Store store("script_test");
 	const auto runtime = MakeRuntime(store, Language::JavaScript);
 
-	MustRun(*runtime, R"(
-		if (workspace.CurrentCamera !== null) throw new Error('a fresh world already has a camera');
+	REQUIRE(RunLocalCameraFixture(store, *runtime, Language::JavaScript, R"(
+		if (!workspace.CurrentCamera.IsA('Camera')) throw new Error('the world has no camera');
 
 		const camera = Instance.new('Camera');
 		camera.Name = 'Main';
@@ -3222,7 +3541,7 @@ TEST_CASE("javascript aims the same camera through the same resource", "[scripti
 
 		workspace.CurrentCamera = null;
 		if (workspace.CurrentCamera !== null) throw new Error('detaching did not take');
-	)");
+	)"));
 
 	// The same degrees-out, radians-stored split the Luau case asserts, reached
 	// through the other VM.
@@ -3239,11 +3558,17 @@ TEST_CASE("CurrentCamera refuses something that is not a camera", "[scripting]")
 	Store store("script_test");
 	const auto runtime = MakeRuntime(store, Language::Luau);
 
-	CHECK_FALSE(runtime->Run("workspace.CurrentCamera = Instance.new('Part')"));
+	CHECK_FALSE(RunLocalCameraFixture(
+		store, *runtime, Language::Luau, "workspace.CurrentCamera = Instance.new('Part')"
+	));
+	CHECK(runtime->LastError().find("Camera") != std::string::npos);
 
 	// And the same refusal from the other VM, for the same reason.
 	const auto javascript = MakeRuntime(store, Language::JavaScript);
-	CHECK_FALSE(javascript->Run("workspace.CurrentCamera = Instance.new('Part');"));
+	CHECK_FALSE(RunLocalCameraFixture(
+		store, *javascript, Language::JavaScript, "workspace.CurrentCamera = Instance.new('Part');"
+	));
+	CHECK(javascript->LastError().find("Camera") != std::string::npos);
 }
 
 // --- transparency and collision groups --------------------------------------
@@ -3519,9 +3844,10 @@ TEST_CASE("javascript task.cancel unschedules a resume", "[scripting][js]") {
 	CHECK(store.Get<Transform>(InScene(store, "JsCancelled"))->Frame.Position.X == Approx(0.0f));
 }
 
-TEST_CASE("javascript has the clock and refuses the wall one", "[scripting][js]") {
+TEST_CASE("javascript has the clock and the anchored dates", "[scripting][js]") {
 	RegisterClasses();
 	Store store("script_test");
+	Anchor(store);
 	const auto runtime = MakeRuntime(store, Language::JavaScript);
 
 	MustRun(*runtime, R"(
@@ -3529,14 +3855,25 @@ TEST_CASE("javascript has the clock and refuses the wall one", "[scripting][js]"
 		if (tick() !== 0) throw new Error('a fresh world has ticked');
 		if (elapsedTime() !== time()) throw new Error('two names for one number disagree');
 		if (typeof Date !== 'undefined') throw new Error('Date is reachable');
-	)");
 
-	CHECK_FALSE(runtime->Run("DateTime.now();"));
-	CHECK(runtime->LastError().find("fromSimulated") != std::string::npos);
+		if (DateTime.now().UnixTimestampMillis !== 1700000000500) throw new Error('now');
+		if (!DateTime.GetUTCNow().Equals(DateTime.now())) throw new Error('GetUTCNow');
+		if (os.time() !== 1700000000) throw new Error('os.time');
+		if (os.clock() !== 42.25) throw new Error('os.clock');
+		if (workspace.GetServerTimeNow() !== 1700000000.5) throw new Error('GetServerTimeNow');
+		if (typeOf(DateTime.now()) !== 'DateTime') throw new Error(typeOf(DateTime.now()));
 
-	MustRun(*runtime, R"(
-		if (DateTime.fromSimulated().UnixTimestamp !== 0) throw new Error('not at zero');
-		if (DateTime.fromUnixTimestamp(17e8).UnixTimestamp !== 17e8) throw new Error('a timestamp moved');
+		const date = DateTime.fromUniversalTime(2020, 1, 2, 10, 30, 45, 123);
+		if (date.ToIsoDate() !== '2020-01-02T10:30:45Z') throw new Error(date.ToIsoDate());
+		if (date.ToLocalTime().Hour !== 11) throw new Error('local hour');
+		if (date.FormatUniversalTime('LLLL', 'en-us') !== 'Thursday, January 2, 2020 10:30 AM')
+			throw new Error(date.FormatUniversalTime('LLLL', 'en-us'));
+		if (!DateTime.fromIsoDate('2020-01-02T10:30:45.123Z').Equals(date)) throw new Error('ISO');
+		if (DateTime.fromIsoDate('nope') !== undefined) throw new Error('bad ISO');
+		if (!(date < DateTime.fromUnixTimestampMillis(date.UnixTimestampMillis + 1))) throw new Error('compare');
+		if (os.date('!%Y-%m-%d %H:%M:%S', 1577961045) !== '2020-01-02 10:30:45') throw new Error('os.date');
+		if (os.time({year: 2020, month: 1, day: 2, hour: 10, min: 30, sec: 45}) !== 1577961045) throw new Error('os.time table');
+		if (os.date('!*t', 1577961045).wday !== 5) throw new Error('weekday');
 	)");
 }
 
@@ -3800,14 +4137,16 @@ TEST_CASE("a script is an instance with a class and a source", "[scripting][inst
 	CHECK(store.Get<engine::script::LuaSourceContainer>(program) != nullptr);
 }
 
-// **A script may not read or write anybody's source, including its own.** That
-// is the boundary the split exists for: the step budget, the memory ceiling and
-// the host role all assume the program is the one an author wrote, and a script
-// that could rewrite another one makes all three decorative.
+// **A game script may not read or write anybody's source, including its own.**
+// That is the boundary the split exists for: the step budget, the memory ceiling
+// and the host role all assume the program is the one an author wrote, and a
+// script that could rewrite another one makes all three decorative.
 //
-// The author's path is unaffected - the properties panel, a game file and the
-// Rojo sync write through `Store::SetProperty`, which is what the C++ below
-// stands for.
+// `Source` is a member, as in Roblox, and refuses with the capability it needs
+// (PluginSecurity), the way `PluginGuiService` does. The two containers are not
+// members at all. The author's path is unaffected - the properties panel, a game
+// file and the Rojo sync write through `Store::SetProperty`, which is what the
+// C++ below stands for.
 TEST_CASE("a script cannot reach another script's source", "[scripting][instances]") {
 	RegisterClasses();
 	(void)engine::script::ScriptClass();
@@ -3821,14 +4160,13 @@ TEST_CASE("a script cannot reach another script's source", "[scripting][instance
 
 	const auto runtime = MakeRuntime(store, Language::Luau);
 
-	// Not a member, rather than a member that refuses: the error message itself
-	// would otherwise tell a program what is there to reach for.
 	MustRun(*runtime, R"(
 		local program = workspace:FindFirstChild('Behaviour')
 		assert(program ~= nil, 'the script is not in the tree')
 
-		local ok = pcall(function() return program.Source end)
+		local ok, refused = pcall(function() return program.Source end)
 		assert(not ok, 'a script read another script Source')
+		assert(string.find(refused, 'plugin-host', 1, true), refused)
 
 		ok = pcall(function() program.Source = 'evil.luau' end)
 		assert(not ok, 'a script wrote another script Source')
@@ -3844,9 +4182,12 @@ TEST_CASE("a script cannot reach another script's source", "[scripting][instance
 	MustRun(*javascript, R"(
 		const program = workspace.FindFirstChild('Behaviour');
 		if (program === null) throw new Error('the script is not in the tree');
-		if ('Source' in program || 'LuaSource' in program || 'JavaScriptSource' in program) {
-			throw new Error('a private source property is discoverable');
+		if ('LuaSource' in program || 'JavaScriptSource' in program) {
+			throw new Error('a private source container is discoverable');
 		}
+		let refused = '';
+		try { program.Source = 'evil.js'; } catch (e) { refused = String(e); }
+		if (!refused.includes('plugin-host')) throw new Error('a script wrote Source: ' + refused);
 	)");
 
 	// And the author still can, through the same property surface a panel uses.
@@ -3908,19 +4249,6 @@ TEST_CASE("a world's scripts are selected by the host's role", "[scripting][inst
 	CHECK(engine::script::ScriptsIn(store, false, true) == std::vector<Entity>{onClient});
 	CHECK(engine::script::ScriptsIn(store, true, true) == std::vector<Entity>{onServer, onClient});
 	CHECK(engine::script::ScriptsIn(store, false, false).empty());
-
-	engine::scene::InstallServices(store);
-	const Entity starter =
-		engine::scene::ServiceOf(store, engine::ecs::Classes::Find(engine::core::Name("StarterPlayer")));
-	const Entity templates = store.FindFirstChild(starter, "StarterPlayerScripts");
-	REQUIRE(templates != engine::ecs::NULL_ENTITY);
-	store.SetParent(onClient, templates);
-	CHECK(engine::script::ScriptsIn(store, false, true).empty());
-	const Entity player = engine::scene::AddPlayer(store, "viewer", true, 1);
-	const Entity scripts = store.FindFirstChild(player, "PlayerScripts");
-	const Entity copied = store.FindFirstChild(scripts, "OnClient");
-	REQUIRE(copied != engine::ecs::NULL_ENTITY);
-	CHECK(engine::script::ScriptsIn(store, false, true) == std::vector<Entity>{copied});
 }
 
 TEST_CASE("a disabled script is not selected", "[scripting][instances]") {
@@ -4576,26 +4904,25 @@ TEST_CASE("a javascript hit reports the surface it touched", "[scripting][raycas
 
 // --- the surface camera -----------------------------------------------------
 
-TEST_CASE("SurfaceSize turns a camera into one that renders to a texture", "[scripting][surface]") {
-	// **Structural, so the component's presence is the query.** A camera with
-	// no `SurfaceCamera` is an ordinary camera and a consumer walks past it;
-	// setting a size is what makes it one that renders offscreen.
+TEST_CASE("SurfaceSize resizes and clears a SurfaceCamera", "[scripting][surface]") {
+	// **Structural, so the component's presence is the query.** A SurfaceCamera
+	// starts with its render target; setting a zero size removes that facet, and
+	// a later positive size restores it.
 	RegisterClasses();
 	Store store("script_test");
 	const auto runtime = MakeRuntime(store, Language::Luau);
 
 	MustRun(*runtime, R"(
-		local camera = Instance.new('Camera')
+		local camera = Instance.new('SurfaceCamera')
 		camera.Name = 'Reflection'
 		camera.Parent = workspace
 
-		assert(camera.SurfaceSize == Vector3.new(0, 0, 0), 'a fresh camera renders to a texture')
+		assert(camera.SurfaceSize == Vector3.new(1024, 1024, 0), 'a fresh SurfaceCamera has its default target')
 
 		camera.SurfaceSize = Vector3.new(1024, 512, 0)
 		assert(camera.SurfaceSize == Vector3.new(1024, 512, 0), 'the size did not round-trip')
 
-		-- Back to nothing takes the component away again, which is what makes
-		-- the property structural rather than a flag.
+		-- Zero size removes the SurfaceCamera facet, so the property reads as empty.
 		camera.SurfaceSize = Vector3.new(0, 0, 0)
 		assert(camera.SurfaceSize == Vector3.new(0, 0, 0), 'clearing did not take')
 	)");
@@ -4645,7 +4972,7 @@ TEST_CASE("a part is a mirror because a surface camera is parented to it", "[scr
 
 	// Nothing has aimed anything yet, so the pane is an ordinary part. The slot
 	// arrives from `AimSurfaceCameras`, which needs a viewer - see
-	// `scene/tests/SurfaceCameras.cpp` for the pass itself.
+	// `scene/tests/cameras/SurfaceCameras.cpp` for the pass itself.
 	CHECK(store.Get<Visual>(pane)->Surface == -1);
 	CHECK(store.FindFirstChild(pane, "Reflection") != engine::ecs::NULL_ENTITY);
 }
@@ -4656,9 +4983,11 @@ TEST_CASE("javascript reaches the surface camera too", "[scripting][surface][js]
 	const auto runtime = MakeRuntime(store, Language::JavaScript);
 
 	MustRun(*runtime, R"(
-		const camera = Instance.new('Camera');
+		const camera = Instance.new('SurfaceCamera');
 		camera.Name = 'JsReflection';
 		camera.SurfaceSize = Vector3.new(512, 256, 0);
+		const resized = camera.SurfaceSize;
+		if (resized.X !== 512 || resized.Y !== 256 || resized.Z !== 0) throw new Error('the size did not round-trip');
 		camera.Parent = workspace;
 
 		const pane = Instance.new('Part');
@@ -4667,6 +4996,19 @@ TEST_CASE("javascript reaches the surface camera too", "[scripting][surface][js]
 	)");
 
 	const auto *surface = store.Get<engine::scene::SurfaceCamera>(InScene(store, "JsReflection"));
+	REQUIRE(surface != nullptr);
+	CHECK(surface->Width == 512);
+	CHECK(surface->Height == 256);
+
+	MustRun(*runtime, R"(
+		workspace.FindFirstChild('JsReflection').SurfaceSize = Vector3.new(0, 0, 0);
+		const cleared = workspace.FindFirstChild('JsReflection').SurfaceSize;
+		if (cleared.X !== 0 || cleared.Y !== 0 || cleared.Z !== 0) throw new Error('clearing did not take');
+	)");
+	CHECK(store.Get<engine::scene::SurfaceCamera>(InScene(store, "JsReflection")) == nullptr);
+
+	MustRun(*runtime, "workspace.FindFirstChild('JsReflection').SurfaceSize = Vector3.new(512, 256, 0)");
+	surface = store.Get<engine::scene::SurfaceCamera>(InScene(store, "JsReflection"));
 	REQUIRE(surface != nullptr);
 	CHECK(surface->Width == 512);
 	CHECK(surface->Height == 256);
@@ -4793,6 +5135,24 @@ TEST_CASE("require evaluates a module and hands back its value", "[scripting]") 
 	MustRun(*runtime, R"(
 		local mod = require(workspace.Mod)
 		assert(mod.Answer == 42, 'the module did not return its table')
+	)");
+}
+
+TEST_CASE("modules read live workspace camera properties", "[scripting][camera]") {
+	RegisterClasses();
+	Store store("module-camera");
+	StageModule(
+		store,
+		"camera.luau",
+		"CameraReader",
+		"return function() return workspace.CurrentCamera.FieldOfView end"
+	);
+	const auto runtime = MakeRuntime(store, Language::Luau);
+	MustRun(*runtime, R"(
+		local read = require(workspace.CameraReader)
+		local before = read()
+		workspace.CurrentCamera.FieldOfView = 45
+		assert(math.abs(read() - 45) < 0.01 and math.abs(before - 45) > 0.1)
 	)");
 }
 
@@ -5007,7 +5367,7 @@ TEST_CASE("the tree lookups reach past the direct children", "[scripting]") {
 	Store store("script_test");
 	const auto runtime = MakeRuntime(store, Language::Luau);
 
-	MustRun(*runtime, R"(
+	REQUIRE(RunLocalCameraFixture(store, *runtime, Language::Luau, R"(
 		local outer = Instance.new('Part', workspace)
 		outer.Name = 'Outer'
 
@@ -5051,7 +5411,7 @@ TEST_CASE("the tree lookups reach past the direct children", "[scripting]") {
 		-- Nothing found is nil, not a userdata wrapping the null handle.
 		assert(outer:FindFirstChild('Absent', true) == nil, 'a miss was not nil')
 		assert(outer:FindFirstAncestorOfClass('Nonexistent') == nil, 'an unknown class matched')
-	)");
+	)"));
 }
 
 TEST_CASE("javascript reaches the same tree lookups", "[scripting][js]") {
@@ -6977,4 +7337,41 @@ TEST_CASE("both languages refuse the Unit of a zero vector", "[scripting][js]") 
 		CHECK_FALSE(ok);
 		CHECK(runtime->LastError().find("zero vector") != std::string::npos);
 	}
+}
+
+TEST_CASE("a Material holds its own shader values under the part's", "[scripting][material]") {
+	RegisterClasses();
+	(void)engine::scene::ShaderScriptClass();
+	Store store("material_values");
+	const auto runtime = MakeRuntime(store, Language::Luau);
+	MustRun(*runtime, R"(
+		local shader = Instance.new("ShaderScript")
+		shader.Name = "tinted"
+		shader.Source = "#pragma parameter vec3 tint = 1, 1, 1\n#pragma parameter float gain = 1\n#pragma texture detail\n"
+			.. "void Surface(SurfaceInput i, inout SurfaceOutput o) { o.Albedo = tint * gain; }\n"
+		shader.Parent = workspace
+		local part = Instance.new("MeshPart")
+		part.Name = "Body"
+		part.Parent = workspace
+		local material = Instance.new("Material")
+		material.Shader = "tinted"
+		material.Parent = part
+		material:SetMaterialParameter("tint", Color3.new(1, 0.5, 0.25))
+		material:SetMaterialTexture("detail", "skin/detail.atex")
+		part:SetMaterialParameter("gain", 2)
+		assert(material.Parameters == "0=1;1=0.5;2=0.25", "material holds " .. material.Parameters)
+		assert(material.MaterialTexture0 == "skin/detail.atex", "material texture " .. material.MaterialTexture0)
+		assert(part.MaterialParameters == "3=2", "part holds " .. part.MaterialParameters)
+		local ok = pcall(function() material:SetMaterialParameter("missing", 1) end)
+		assert(not ok, "an undeclared name is refused")
+		local layered = Instance.new("ShaderScript")
+		layered.Name = "layered"
+		layered.Source = "#pragma texture details[2]\n"
+			.. "void Surface(SurfaceInput i, inout SurfaceOutput o) { o.Albedo = texture(details, vec3(i.UV, 0)).rgb; }\n"
+		layered.Parent = workspace
+		material.Shader = "layered"
+		material:SetMaterialTexture("details", { "a.atex", "b.atex" })
+		assert(material.MaterialTexture0 == "layers:a.atex|b.atex", "array holds " .. material.MaterialTexture0)
+		assert(not pcall(function() material:SetMaterialTexture("details", { "a", "b", "c" }) end), "too many layers")
+	)");
 }

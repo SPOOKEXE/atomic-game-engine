@@ -1,21 +1,24 @@
 #include "PortalRenderOperations.hpp"
+#include "portal/PortalCaptureTreeImport.hpp"
+#include "portal/PortalResidentImages.hpp"
+#include "portal/PortalShadowTransport.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/graph/PipelineDocument.hpp>
-#include <engine/render/PortalCaptureTreeImport.hpp>
-#include <engine/render/PortalGeometryDraw.hpp>
-#include <engine/render/PortalImageHost.hpp>
-#include <engine/render/PortalResidentImages.hpp>
-#include <engine/render/PortalShadowTransport.hpp>
-#include <engine/render/ShaderLibrary.hpp>
+#include <engine/render/portal/PortalGeometryDraw.hpp>
+#include <engine/render/portal/PortalImageHost.hpp>
+#include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/world/HostLink.hpp>
 #include <engine/world/Universe.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <string_view>
 
 namespace engine::render {
 	struct PortalImageHost::Impl {
@@ -164,10 +167,26 @@ namespace engine::render {
 			std::optional<ShadowRoute> Route;
 			PortalShadowPull Pull;
 			std::vector<std::byte> Wire;
+			std::vector<core::Name> BodyWorlds;
 			uint64_t Image = 0;
 			bool Preparation = false;
 		};
 		std::optional<BodyComposition> BodyJob;
+		static void AddBodyWorlds(std::vector<core::Name> &worlds, const View &body) {
+			const auto add = [&](core::Name world) {
+				if (world.IsValid() && std::find(worlds.begin(), worlds.end(), world) == worlds.end())
+					worlds.push_back(world);
+			};
+			add(body.WorldName);
+			add(body.ContentOwner);
+			add(body.ImageGraphWorldName);
+			add(body.ParticleWorldName);
+			if (body.LensContentOwner) add(*body.LensContentOwner);
+			for (const auto &owner : body.ForeignContentOwners) {
+				add(owner.World);
+				add(owner.Owner);
+			}
+		}
 		struct PreparationTicket {
 			uint64_t Token = 0, Tree = 0;
 			size_t Slot = 0;
@@ -214,8 +233,15 @@ namespace engine::render {
 				if (now >= cancel.Deadline || !CurrentEndpoint(cancel.From) || !CurrentEndpoint(cancel.To))
 					return true;
 				if (now < cancel.Retry) return false;
+				const std::array<std::string_view, 1> worlds{cancel.Pull.TargetProducer.World};
 				const auto sent = Universe.SendPresentation(
-					cancel.World, cancel.From, cancel.To, cancel.Correlation, cancel.Wire
+					cancel.World,
+					cancel.From,
+					cancel.To,
+					cancel.Correlation,
+					cancel.Wire,
+					world::PresentationPriority::Routine,
+					worlds
 				);
 				if (sent != world::PresentationStatus::Ok && sent != world::PresentationStatus::Full)
 					return true;
@@ -446,8 +472,16 @@ namespace engine::render {
 				}
 			}
 			if (job.Stage != BodyStage::Pull || now < job.Retry) return;
-			const auto sent =
-				Universe.SendPresentation(job.World, job.Address, job.Producer, job.Correlation, job.Wire);
+			const std::array<std::string_view, 1> worlds{job.Pull.TargetProducer.World};
+			const auto sent = Universe.SendPresentation(
+				job.World,
+				job.Address,
+				job.Producer,
+				job.Correlation,
+				job.Wire,
+				world::PresentationPriority::Routine,
+				worlds
+			);
 			if (sent != world::PresentationStatus::Ok && sent != world::PresentationStatus::Full) {
 				AbortBody(now);
 				return;
@@ -995,7 +1029,23 @@ namespace engine::render {
 		}
 		state.InboxUse = {};
 		for (auto &source : state.Sources) {
-			(void)source.Runtime->Poll(now);
+			std::array<PortalShadowReplyExpectation, MAX_IMPORTED_PORTAL_IMAGES + 1> expected;
+			size_t count = 0;
+			for (const auto &cancel : state.PendingShadowCancellations)
+				if (cancel.From == source.Address && now < cancel.Deadline &&
+					state.CurrentEndpoint(cancel.From) && state.CurrentEndpoint(cancel.To))
+					expected[count++] = {cancel.To, cancel.From, cancel.Correlation, cancel.Wire};
+			if (state.BodyJob && state.BodyJob->Stage == Impl::BodyStage::Pull &&
+				state.BodyJob->Address == source.Address && now < state.BodyJob->Deadline &&
+				state.CurrentEndpoint(state.BodyJob->Address) &&
+				state.CurrentEndpoint(state.BodyJob->Producer) && state.BodySource())
+				expected[count++] = {
+					state.BodyJob->Producer,
+					state.BodyJob->Address,
+					state.BodyJob->Correlation,
+					state.BodyJob->Wire
+				};
+			(void)source.Runtime->PollExpected(now, std::span(expected).first(count));
 			state.RetireCompositions(source);
 			while (auto reply = source.Runtime->TakeShadowReply())
 				state.AcceptShadowReply(*reply, now);
@@ -1139,6 +1189,8 @@ namespace engine::render {
 			return PortalTreeCompositionStatus::Invalid;
 		const auto *tree = state.Render.FindCaptureTree(capture->Tree);
 		if (!tree || tree->Nodes.empty()) return PortalTreeCompositionStatus::Invalid;
+		std::vector<core::Name> bodyWorlds;
+		Impl::AddBodyWorlds(bodyWorlds, body);
 		const auto publishedProducer = tree->Nodes.front().Producer;
 		const auto status = state.Render.BeginComposition(capture->Tree, body, token);
 		if (status != PortalTreeCompositionStatus::Pending) return status;
@@ -1161,6 +1213,7 @@ namespace engine::render {
 		job.Producer = capture->Producer;
 		job.Portal = portal;
 		job.Eye = capture->Binding.Expected;
+		job.BodyWorlds = std::move(bodyWorlds);
 		job.Deadline = *deadline;
 		job.Route = Impl::ShadowRoute{
 			capture->Tree,
@@ -1218,6 +1271,8 @@ namespace engine::render {
 			return PortalTreeCompositionStatus::Invalid;
 		const auto *tree = state.Render.FindCaptureTree(capture->Tree);
 		if (!tree || tree->Nodes.empty()) return PortalTreeCompositionStatus::Invalid;
+		std::vector<core::Name> bodyWorlds;
+		Impl::AddBodyWorlds(bodyWorlds, referenceBody);
 		const auto status = state.Render.BeginPreparation(capture->Tree, referenceBody, token);
 		if (status != PortalTreeCompositionStatus::Pending) return status;
 		const auto deadline = source->Runtime->PinCapture(
@@ -1238,6 +1293,7 @@ namespace engine::render {
 		job.Producer = capture->Producer;
 		job.Portal = portal;
 		job.Eye = capture->Binding.Expected;
+		job.BodyWorlds = std::move(bodyWorlds);
 		job.Deadline = *deadline;
 		job.Preparation = true;
 		job.Route = Impl::ShadowRoute{
@@ -1301,8 +1357,11 @@ namespace engine::render {
 		if (found == state.PreparedBodies.end() || now >= found->Deadline ||
 			!state.CurrentEndpoint(found->Address) || !state.CurrentEndpoint(found->Producer))
 			return PortalTreeCompositionStatus::Invalid;
+		auto bodyWorlds = found->BodyWorlds;
+		Impl::AddBodyWorlds(bodyWorlds, body);
 		const auto status = state.Render.BeginPreparedComposition(preparation, body, jobToken);
 		if (status != PortalTreeCompositionStatus::Pending) return status;
+		found->BodyWorlds = std::move(bodyWorlds);
 		found->Preparation = false;
 		found->Token = jobToken;
 		found->Stage = Impl::BodyStage::Submitted;
@@ -1427,11 +1486,127 @@ namespace engine::render {
 			return true;
 		});
 	}
-	void PortalImageHost::RemoveWorld(world::WorldId world) {
-		// A removed world may own a nested node or body assets, not just the root reply.
-		State->AbortBody(State->LastTime.value_or(Time{}));
+	bool PortalImageHost::RenameReceipts(
+		world::WorldId world, std::vector<world::PresentationAddress> &receipts
+	) const {
+		const core::Name worldName = State->Universe.NameOf(world);
+		const auto name = worldName.Text();
+		for (const auto &binding : State->ContentBindings) {
+			if (binding.World == world) continue;
+			if (binding.Owner == worldName ||
+				std::any_of(binding.Foreign.begin(), binding.Foreign.end(), [&](const auto &foreign) {
+					return foreign.World == worldName || foreign.Owner == worldName;
+				}))
+				return false;
+		}
+		const auto bodyReferences = [&](const Impl::BodyComposition &body) {
+			return body.World == world || body.Address.World == name || body.Producer.World == name ||
+				   (body.Route &&
+					(body.Route->World == world || body.Route->Address.World == name ||
+					 body.Route->Producer.World == name || body.Route->PublishedProducer.World == name)) ||
+				   std::any_of(body.BodyWorlds.begin(), body.BodyWorlds.end(), [&](core::Name entry) {
+					   return entry.Text() == name;
+				   });
+		};
+		if ((State->BodyJob && bodyReferences(*State->BodyJob)) ||
+			std::any_of(State->PreparedBodies.begin(), State->PreparedBodies.end(), bodyReferences))
+			return false;
+		for (const auto &cancel : State->PendingShadowCancellations)
+			if (cancel.World == world || cancel.From.World == name || cancel.To.World == name ||
+				cancel.Pull.TargetProducer.World == name)
+				return false;
+		for (const auto &source : State->Sources) {
+			for (const auto &composition : source.Compositions) {
+				if (composition.Address.World == name || composition.Producer.World == name ||
+					(composition.Route &&
+					 (composition.Route->World == world || composition.Route->Address.World == name ||
+					  composition.Route->Producer.World == name ||
+					  composition.Route->PublishedProducer.World == name)))
+					return false;
+			}
+			const bool referenced = source.World == world || source.Runtime->ReferencesWorld(name);
+			const bool routed =
+				std::any_of(source.Portals.begin(), source.Portals.end(), [world](const auto &portal) {
+					return portal.Destination == world;
+				});
+			if (!referenced && !routed) continue;
+			const auto affectedPortal = [&](core::Name portal) {
+				return referenced ||
+					   std::any_of(source.Portals.begin(), source.Portals.end(), [&](const auto &entry) {
+						   return entry.Name == portal && entry.Destination == world;
+					   });
+			};
+			if ((State->BodyJob && State->BodyJob->Slot == source.Slot &&
+				 affectedPortal(State->BodyJob->Portal)) ||
+				std::any_of(
+					State->PreparedBodies.begin(),
+					State->PreparedBodies.end(),
+					[&](const auto &body) { return body.Slot == source.Slot && affectedPortal(body.Portal); }
+				) ||
+				std::any_of(
+					State->PreparationTickets.begin(),
+					State->PreparationTickets.end(),
+					[&](const auto &ticket) {
+						return ticket.Slot == source.Slot && affectedPortal(ticket.Portal);
+					}
+				) ||
+				std::any_of(
+					source.Compositions.begin(), source.Compositions.end(), [&](const auto &composition) {
+						return affectedPortal(composition.Portal);
+					}
+				))
+				return false;
+			if (referenced ? !source.Runtime->RenameIdle()
+						   : !source.Runtime->RenameIdleForUnrelatedRoute(name))
+				return false;
+		}
+		for (const auto &producer : State->Producers)
+			if (!producer.Runtime->RenameIdleFor(name)) return false;
+		const auto append = [&](const auto &entry) {
+			if (entry.World == world &&
+				State->Universe.LookupPresentation(world, entry.Address.Channel) == entry.Address)
+				receipts.push_back(entry.Address);
+		};
+		for (const auto &entry : State->Producers)
+			append(entry);
+		for (const auto &entry : State->Producers)
+			if (entry.World == world) entry.Runtime->AppendWorldReceipts(receipts);
+		for (const auto &entry : State->Sources)
+			append(entry);
+		State->Topology.AppendWorldReceipts(world, receipts);
+		return true;
+	}
+	void PortalImageHost::RemoveWorld(world::WorldId world, core::Name previousName) {
+		const core::Name removedName = previousName.IsValid() ? previousName : State->Universe.NameOf(world);
+		const auto sourceAffected = [&](size_t slot, core::Name portal) {
+			const auto source =
+				std::find_if(State->Sources.begin(), State->Sources.end(), [slot](const auto &entry) {
+					return entry.Slot == slot;
+				});
+			if (source == State->Sources.end() || !removedName.IsValid()) return true;
+			return source->World == world || source->Runtime->ReferencesWorld(removedName.Text()) ||
+				   std::any_of(source->Portals.begin(), source->Portals.end(), [&](const auto &entry) {
+					   return entry.Name == portal && entry.Destination == world;
+				   });
+		};
+		const auto bodyAffected = [&](const Impl::BodyComposition &body) {
+			return !removedName.IsValid() || body.World == world ||
+				   body.Address.World == removedName.Text() || body.Producer.World == removedName.Text() ||
+				   sourceAffected(body.Slot, body.Portal) ||
+				   (body.Route &&
+					(body.Route->World == world || body.Route->Address.World == removedName.Text() ||
+					 body.Route->Producer.World == removedName.Text() ||
+					 body.Route->PublishedProducer.World == removedName.Text())) ||
+				   std::find(body.BodyWorlds.begin(), body.BodyWorlds.end(), removedName) !=
+					   body.BodyWorlds.end();
+		};
+		if (State->BodyJob && bodyAffected(*State->BodyJob))
+			State->AbortBody(State->LastTime.value_or(Time{}));
+		std::erase_if(State->PreparationTickets, [&](const auto &ticket) {
+			return sourceAffected(ticket.Slot, ticket.Portal);
+		});
 		for (auto prepared = State->PreparedBodies.begin(); prepared != State->PreparedBodies.end();) {
-			if (prepared->World != world) {
+			if (!bodyAffected(*prepared)) {
 				++prepared;
 				continue;
 			}
@@ -1441,7 +1616,7 @@ namespace engine::render {
 			prepared = State->PreparedBodies.erase(prepared);
 		}
 		if (State->OwnedShaders) {
-			auto owner = State->Universe.NameOf(world);
+			auto owner = previousName.IsValid() ? previousName : State->Universe.NameOf(world);
 			for (const auto &binding : State->ContentBindings)
 				if (binding.World == world) owner = binding.Owner;
 			State->OwnedShaders->DropOwner(owner);
@@ -1452,7 +1627,7 @@ namespace engine::render {
 		std::erase_if(State->RetainedBodyPolicies, [world](const auto &policy) {
 			return policy.World == world;
 		});
-		State->Topology.RemoveWorld(world);
+		State->Topology.RemoveWorld(world, previousName);
 		for (auto &source : State->Sources) {
 			std::erase_if(source.Portals, [&](const Impl::DemandedPortal &portal) {
 				if (portal.Destination != world) {
@@ -1473,8 +1648,10 @@ namespace engine::render {
 			(void)State->Universe.ClosePresentation(producer.Address);
 			return true;
 		});
-		for (auto &source : State->Sources)
-			State->RetireCompositions(source);
+		// A checked rename leaves unrelated compositions intact.
+		if (!previousName.IsValid())
+			for (auto &source : State->Sources)
+				State->RetireCompositions(source);
 		std::erase_if(State->Sources, [&](Impl::Source &source) {
 			if (source.World != world) {
 				return false;

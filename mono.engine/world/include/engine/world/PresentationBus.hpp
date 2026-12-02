@@ -7,9 +7,13 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Name.hpp>
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace engine::world {
@@ -186,12 +190,15 @@ namespace engine::world {
 		// Invalidates all receipts and pending traffic; session must increase.
 		bool Reset(uint64_t session, const PresentationLimits &limits = {});
 		// Admits a locally sent message and queues any required outbound copy.
+		// A present list declares every world named in the payload; omit it if
+		// that information is unknown. Endpoint worlds are checked separately.
 		PresentationStatus Send(
 			const PresentationAddress &from,
 			const PresentationAddress &to,
 			uint64_t correlation,
 			std::span<const std::byte> payload,
-			PresentationPriority priority = PresentationPriority::Routine
+			PresentationPriority priority = PresentationPriority::Routine,
+			std::optional<std::span<const std::string_view>> worldReferences = std::nullopt
 		);
 		// Validates the sender against an authenticated host connection.
 		// Admits a message from an authenticated remote host.
@@ -209,6 +216,39 @@ namespace engine::world {
 		PresentationTraffic Traffic() const;
 
 	  private:
+		friend class Universe;
+		// Kinds of metrics deferred by an isolated candidate.
+		enum class Metric : uint8_t {
+			EnqueuedMessages,
+			EnqueuedBytes,
+			DiscardedMessages,
+			DiscardedBytes,
+			TakenMessages,
+			TakenBytes,
+			Count
+		};
+		// Counter totals and sample counts accumulated before commit.
+		struct StagedMetric {
+			// The counter value accumulated by the candidate.
+			double Value = 0.0;
+			// The number of observations contributing to Value.
+			uint32_t Samples = 0;
+		};
+		// Refuses queued payloads that may reference a replaced world.
+		bool CanReplaceWorld(core::Name world) const;
+		// Defers metric publication while a candidate may still be rejected.
+		void BeginStaging();
+		// Publishes the accepted candidate's metrics after the universe swap.
+		void CommitStaging() noexcept;
+		// Records a metric locally or in the process-wide sink.
+		void CountMetric(Metric metric, double amount);
+		// Whether this bus is an uncommitted replacement candidate.
+		bool Staging = false;
+		// The candidate's unpublished metric totals.
+		std::array<StagedMetric, static_cast<size_t>(Metric::Count)> StagedMetrics{};
+		// Only Universe may validate and retire these together, at a driver boundary.
+		bool CanRetireWorld(core::Name world, std::span<const PresentationAddress> receipts) const;
+		void RetireWorld(std::span<const PresentationAddress> receipts);
 		PresentationStatus
 		ApplyDirectory(core::Name host, const PresentationDirectory &directory, bool routes);
 		struct Endpoint {
@@ -218,7 +258,11 @@ namespace engine::world {
 		};
 		Endpoint *Find(const PresentationAddress &address);
 		const Endpoint *Find(const PresentationAddress &address) const;
-		PresentationStatus Route(const PresentationMessage &message, std::span<const std::byte> payload);
+		PresentationStatus Route(
+			const PresentationMessage &message,
+			std::span<const std::byte> payload,
+			std::optional<std::span<const std::string_view>> worldReferences = std::nullopt
+		);
 		PresentationStatus Accept(core::Name host, const PresentationMessage &message, bool driver);
 		void Purge(const PresentationAddress &address);
 		void ReportRetired(PresentationQueueSize before, bool discarded);
@@ -235,7 +279,11 @@ namespace engine::world {
 		std::vector<DirectoryVersion> DirectoryVersions;
 		PresentationLimits Limits;
 		std::vector<Endpoint> Endpoints;
-		std::vector<PresentationOutbound> Pending;
+		struct QueuedMessage : PresentationOutbound {
+			// Absent means the opaque payload has unknown world dependencies.
+			std::optional<std::vector<std::string>> WorldReferences;
+		};
+		std::vector<QueuedMessage> Pending;
 		PresentationQueueSize Size;
 		PresentationTraffic TrafficTotals;
 	};

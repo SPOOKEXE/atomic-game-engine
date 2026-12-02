@@ -64,6 +64,18 @@ namespace engine::ecs {
 	// spans of them out. Include `Classes.hpp` to read one.
 	struct PropertyDescriptor;
 
+	// One conditional reference repair in a prepared batch.
+	struct StoredReferenceUpdate {
+		// Instance holding the reference.
+		Entity Owner;
+		// Reference property on the owner.
+		core::Name Property;
+		// Stored handle required before replacement.
+		Entity Expected;
+		// Handle to assign after validation.
+		Entity Replacement;
+	};
+
 	// What a query matches on, in three parts.
 	//
 	// **Every one of them is answered per archetype, never per row.** Whether a
@@ -125,6 +137,11 @@ namespace engine::ecs {
 		std::string_view Name() const {
 			return StoreName;
 		}
+
+		// Changes the diagnostic name without invalidating previously returned views.
+		// The store must be owned by the calling thread.
+		// @param name The new diagnostic name to copy and retain.
+		void Rename(std::string_view name);
 
 		// Process-local storage incarnation for caches holding entity identities.
 		// Changes on construction, Clear, Load, LoadContents and successful Apply.
@@ -270,7 +287,7 @@ namespace engine::ecs {
 		// them apart. The failure is not a crash: it is two different things
 		// quietly becoming one, discovered later and somewhere else.
 		//
-		// Set, `Create` and `CreateInstance` return `NULL_ENTITY` and say so
+		// Set, `Create` and authoritative `CreateInstance` return `NULL_ENTITY` and say so
 		// once. Two things are deliberately unaffected:
 		//
 		//   - **`CreatePredicted`**, because the predicted range is exactly the
@@ -426,6 +443,21 @@ namespace engine::ecs {
 			return static_cast<T *>(GetRawMutable(entity, Components::Of<T>()));
 		}
 
+		// Mutable access for a write that finishes before the calling function
+		// returns. The write is recorded exactly as `GetMutable` records it, but
+		// the type is not marked escaped, so consumers that trust its mutation
+		// version keep trusting it. Only for a pointer that is used at once and
+		// never retained, with no other store call in between that a consumer
+		// could observe. An escaped type forces every such consumer to compare
+		// every row on every pass.
+		//
+		// @param entity The entity whose component is written.
+		// @return A mutable component pointer, or `nullptr` when absent.
+		template <class T> T *GetMutableImmediate(Entity entity) {
+			RequireOwningThread("GetMutableImmediate");
+			return static_cast<T *>(GetScopedMutable(entity, Components::Of<T>()));
+		}
+
 		// Mutable access that deliberately does **not** count as a write.
 		//
 		// `GetMutable` cannot know whether the caller used the pointer it
@@ -462,7 +494,9 @@ namespace engine::ecs {
 		// @return A mutable component pointer, or `nullptr` when absent.
 		template <class T> T *GetUnobserved(Entity entity) {
 			RequireOwningThread("GetUnobserved");
-			return const_cast<T *>(static_cast<const T *>(GetRaw(entity, Components::Of<T>())));
+			auto *value = const_cast<T *>(static_cast<const T *>(GetRaw(entity, Components::Of<T>())));
+			if (value != nullptr) EscapeMutable(Components::Of<T>());
+			return value;
 		}
 
 		// Removes one component type without destroying the entity.
@@ -756,29 +790,27 @@ namespace engine::ecs {
 		// that is a storage-layout problem rather than something more threads
 		// would fix.
 		//
-		// **This is slower than Each below a crossover, and the crossover is far
-		// higher than it looks.** Re-measured by `engine.ecs.bench.iteration` in
-		// the `bench` preset at `-O3`, on a 24-thread machine, over three float
-		// adds per row - the cheapest body there is:
+		// **This is slower than Each below a crossover.** Measured by
+		// `engine.ecs.bench.iteration` in the `bench` preset at `-O3`, on a
+		// 24-thread machine, over three float adds per row - the cheapest body
+		// there is. Medians of interleaved runs on a loaded machine; the rows
+		// below 64k force a dispatch with a grain of 1024, because the default
+		// grain runs them inline:
 		//
 		//     entities       Each   EachParallel
-		//        8 192    1.45 us      25.9 us     18x slower
-		//       32 768    5.54 us      31.5 us      5.7x slower
-		//      131 072    23.3 us      36.1 us      1.5x slower
-		//      262 144    49.1 us      48.6 us     the crossover
-		//      500 000    96.1 us      72.1 us      1.3x faster
+		//        8 192    1.85 us       2.6 us     1.4x slower, forced
+		//       32 768    6.9 us        9.2 us     1.3x slower, forced
+		//       65 536   14.4 us        7.3 us     2x faster, default grain
+		//      100 000   22.0 us       11.8 us     1.9x faster
+		//      262 144   59.1 us       32.2 us     1.8x faster
 		//
-		// **Below 262,144 rows this call is a loss, and the default grain lets
-		// it be made from 32,768.** Two things moved it there and only one of
-		// them is this module's: the serial loop halved when the build went to
-		// `-O3`, and it had already fallen by half again with the chunked
-		// storage. The pool's handover did not move - about 31 us, measured
-		// empty by `engine.parallel.bench.dispatch` - so the row count that
-		// repays it went up by the same factor the loop came down.
+		// The default grain's floor of 32,768 rows sits near the crossover for
+		// this body. The pool's handover is the lock-free one described in
+		// `parallel/AGENTS.md`, about a microsecond for a narrow dispatch.
 		//
-		// The ceiling past the crossover is about 1.3x rather than the core
-		// count, and that is memory bandwidth rather than threads: at 500k rows
-		// both paths are streaming twelve megabytes out of DRAM.
+		// The ceiling past the crossover is under 2x rather than the core count,
+		// and that is memory bandwidth rather than threads: at 500k rows both
+		// paths are streaming twelve megabytes out of DRAM.
 		//
 		// **A body more expensive than three adds crosses far sooner and should
 		// pass a grain.** `physics::IntegrateMotion` carries a `CFrame` per row
@@ -1110,7 +1142,8 @@ namespace engine::ecs {
 		// A column copy per component rather than a constructor call, which is
 		// also what makes `Clone` need no separate machinery.
 		//
-		// Mints an **authoritative** entity, so an adopt-only store refuses it
+		// Exact classes marked RuntimeLocal mint a predicted, ClientLocal instance.
+		// Other classes mint an authoritative entity, so an adopt-only store refuses it
 		// exactly as it refuses `Create`. That check used to be missing here,
 		// and `scene::MakePart` carried a copy of it because this path walked
 		// straight past the flag - one minting path honouring the rule and one
@@ -1120,7 +1153,7 @@ namespace engine::ecs {
 		// @param id   The class to instantiate.
 		// @param name The instance's name, which need not be unique.
 		// @return The new instance, NULL_ENTITY for an invalid class, or
-		//         NULL_ENTITY in an adopt-only store.
+		//         NULL_ENTITY for an authoritative class in an adopt-only store.
 		Entity CreateInstance(ClassId id, std::string_view name = {});
 
 		// Creates a locally predicted instance from a class prototype.
@@ -1151,12 +1184,19 @@ namespace engine::ecs {
 		// @return The copy, or NULL_ENTITY when the source is not an instance.
 		Entity CloneInstance(Entity source);
 
+		// Copies an instance and reports each source and copy after references are remapped.
+		// Non-archivable instances and their descendants are omitted.
+		Entity CloneInstance(Entity source, const std::function<void(Entity, Entity)> &cloned);
+
 		// Copies an instance and its subtree into the predicted entity range.
 		//
 		// @param source The instance to copy.
 		// @return The predicted copy, parented nowhere, or NULL_ENTITY when the
 		//         source is not an archivable instance.
 		Entity ClonePredictedInstance(Entity source);
+
+		// Copies into the predicted range and reports each source and copy.
+		Entity ClonePredictedInstance(Entity source, const std::function<void(Entity, Entity)> &cloned);
 
 		// Destroys an instance and everything under it.
 		//
@@ -1189,6 +1229,27 @@ namespace engine::ecs {
 		// @param instance The root of the subtree to destroy.
 		// @return `false` when `Protected` refuses it, having destroyed nothing.
 		bool DestroyAuthored(Entity instance);
+
+		// Announces removal, then validates a prepared authoring operation before destroying.
+		// The callback must only read this store. A refusal performs no further
+		// destruction, but changes made by removal listeners remain in the world.
+		// Refuses while structural writes are deferred.
+		// @param instance The root of the subtree to destroy.
+		// @param prepare Synchronous validation after removal listeners have run.
+		// @param context Caller-owned data passed to the validation callback.
+		// @param followReparents Announce any new ancestry when a listener moves the root.
+		// @param nestedPrepare Optional read-only preparation before a listener destroys the root or its
+		// ancestor.
+		// @param nestedFinish Optional non-throwing completion callback for that nested destruction.
+		// @return True when the subtree was destroyed.
+		bool DestroyAuthoredPrepared(
+			Entity instance,
+			bool (*prepare)(void *),
+			void *context,
+			bool followReparents = false,
+			bool (*nestedPrepare)(void *, Entity, bool) = nullptr,
+			void (*nestedFinish)(void *, Entity, bool, bool) noexcept = nullptr
+		);
 
 		// The class an entity was created as.
 		//
@@ -1252,6 +1313,19 @@ namespace engine::ecs {
 		// Ordinary property type, writability and store authority checks apply.
 		// @return false when lookup or target validation refuses the reference.
 		bool RestoreReference(Entity instance, core::Name property, Entity target);
+
+		// Reads the stored world-local handle even when its target is no longer alive.
+		// References without an explicit stored getter are refused.
+		//
+		// @param instance The owner of the reference.
+		// @param property The reference property name.
+		// @param target Receives the stored handle on success.
+		// @return True when the stored reference can be read.
+		bool GetStoredReference(Entity instance, core::Name property, Entity &target) const;
+
+		// Prepares all supported slots before changing any reference. Returns false
+		// if a slot is unsupported, changed, or rejects its replacement.
+		bool RestoreStoredReferences(std::span<const StoredReferenceUpdate> updates);
 
 		// The named form of `SetPropertyAuthored`.
 		//
@@ -1358,6 +1432,20 @@ namespace engine::ecs {
 		// @param parent   The new parent, or NULL_ENTITY to detach.
 		// @return `false` when the move was refused.
 		bool SetParentAuthored(Entity instance, Entity parent);
+
+		// Prepares authoring history after removal callbacks and before links change.
+		// The callback must not mutate this store. It may throw; then this outer
+		// reparent does not change links, though removal callback effects remain.
+		// It runs only for a change and receives the actual old and new parents.
+		//
+		// @param instance The instance to move.
+		// @param parent The new parent, or NULL_ENTITY to detach.
+		// @param prepare Optional history preparation callback.
+		// @param context Caller-owned context passed to the callback.
+		// @return Whether the move was refused, unchanged, or applied.
+		ReparentResult SetParentAuthoredPrepared(
+			Entity instance, Entity parent, void (*prepare)(void *, Entity, Entity), void *context
+		);
 
 		// Refuses an author's `Destroy` and `.Parent` on this instance.
 		//
@@ -1541,6 +1629,10 @@ namespace engine::ecs {
 		// a `lua_State *` outlives the state unless something takes it back.
 		void ClearDescendantRemoving();
 
+		// Reports whether a synchronous removal listener is installed.
+		// @return True while removals can invoke that listener.
+		bool HasDescendantRemoving() const;
+
 		// The dotted path from the root of the tree down to an instance.
 		//
 		// **From the world's root, and there is no `game.` in front of it.** A
@@ -1705,6 +1797,25 @@ namespace engine::ecs {
 			return ComponentChangeVersionRaw(Components::Of<T>());
 		}
 
+		// The write epoch at the last ClearChanges, even when no rows were dirty.
+		// A consumer with an older retained write epoch cannot use EachChanged<T>
+		// alone to recover every unseen write. Zero means no clear since observation.
+		// The watermark is carried by current snapshots with the pending changes.
+		//
+		// @return The last cleared write epoch for `T`, or zero when unobserved.
+		template <class T> uint64_t ComponentClearedChangeVersion() const {
+			return ComponentClearedChangeVersionRaw(Components::Of<T>());
+		}
+
+		// Every entity first written in `T` since the last ClearChanges, in
+		// write order. It can name an entity since destroyed. A read that may
+		// run on another thread, valid until the next write or clear.
+		//
+		// @return The changed entities, or empty when `T` is unobserved.
+		template <class T> std::span<const Entity> ChangedEntitiesOf() const {
+			return ChangedEntitiesRaw(Components::Of<T>());
+		}
+
 		// The monotonic membership epoch for one observed component.
 		// It advances when an entity gains or loses `T`, including destruction.
 		// Existing-value writes do not advance it. Zero means the component is not observed.
@@ -1720,9 +1831,44 @@ namespace engine::ecs {
 			RequireOwningThread("Observe");
 			ObserveRaw(id);
 		}
+
+		// Reserves change-list space for additional first writes to an observed type.
+		// No-op for an unobserved type. The bounded writes must run on the owner
+		// thread without intervening writes or changes to observation. Allocation
+		// failure and excessive counts throw before changing the recorded changes.
+		// @param id The component type to reserve for.
+		// @param additional Maximum number of newly dirty entities to add.
+		void ReserveChangedEntities(ComponentId id, size_t additional);
+
+		// Source-byte evidence is independent of observation and never serialized.
+		// A mutable pointer can outlive its acquisition, so escaped types require
+		// a fresh comparison even when their version has not moved.
+		// @param id The component type.
+		// @return Its source-byte and membership mutation epoch.
+		uint64_t ComponentMutationVersion(ComponentId id) const;
+
+		// Whether mutable access may still write without advancing the epoch.
+		// @param id The component type.
+		// @return True after a mutable pointer or reference has escaped.
+		bool ComponentMutationEscaped(ComponentId id) const;
+
+		// Runtime counterpart of the cleared-write watermark query.
+		// @param id The observed component type.
+		// @return Its last cleared write epoch, or zero when unobserved.
+		uint64_t ComponentClearedChangeVersion(ComponentId id) const {
+			return ComponentClearedChangeVersionRaw(id);
+		}
+
 		// Returns the current mutation version for one component type.
 		uint64_t ComponentChangeVersion(ComponentId id) const {
 			return ComponentChangeVersionRaw(id);
+		}
+
+		// Returns the membership epoch for a component identified at runtime.
+		// @param id The component type to query.
+		// @return The membership epoch, or zero if the component is unobserved.
+		uint64_t ComponentMembershipVersion(ComponentId id) const {
+			return ComponentMembershipVersionRaw(id);
 		}
 
 		// Reports whether one entity's `T` was written since the last
@@ -1859,10 +2005,13 @@ namespace engine::ecs {
 		template <class T, class Body> void EachChanged(Body &&body) {
 			RequireOwningThread("EachChanged");
 
-			const ComponentId id = Components::Of<T>();
+			const ComponentId id = Components::Of<std::remove_const_t<T>>();
 			const DeferScope defer(*this);
 
-			VisitChanged(id, [&](Entity entity, void *value) { body(entity, *static_cast<T *>(value)); });
+			VisitChanged(id, [&](Entity entity, void *value) {
+				EscapeMutableTerms<T>();
+				body(entity, *static_cast<T *>(value));
+			});
 		}
 
 		// Visits every *run* of adjacent changed rows, as arrays.
@@ -1881,14 +2030,29 @@ namespace engine::ecs {
 		template <class T, class Body> void EachChangedBatch(Body &&body) {
 			RequireOwningThread("EachChangedBatch");
 
-			const ComponentId id = Components::Of<T>();
+			const ComponentId id = Components::Of<std::remove_const_t<T>>();
 			const ComponentId terms[] = {id, Components::Of<DirtyBits>()};
 			const DeferScope defer(*this);
 
-			VisitChangedRuns(terms, id, [&body](const Entity *entities, void *values, size_t rows) {
+			VisitChangedRuns(terms, id, [&](const Entity *entities, void *values, size_t rows) {
+				if (rows != 0) EscapeMutableTerms<T>();
 				body(entities, static_cast<T *>(values), rows);
 			});
 		}
+
+		// Visits all rows without exposing mutable column pointers.
+		// @param component The component type to visit.
+		// @param body Receives each contiguous run of entities and const values.
+		void EachConstRuns(
+			ComponentId component, const std::function<void(const Entity *, const void *, size_t)> &body
+		);
+
+		// Visits dirty rows without exposing mutable column pointers.
+		// @param component The observed component type to visit.
+		// @param body Receives each contiguous run of changed entities and const values.
+		void EachConstChangedRuns(
+			ComponentId component, const std::function<void(const Entity *, const void *, size_t)> &body
+		);
 
 		// `EachChangedBatch`, for a component named at runtime.
 		//
@@ -1905,6 +2069,7 @@ namespace engine::ecs {
 		// @param component The component to walk.
 		// @param body      Called as `body(const Entity *, void *, size_t rows)`
 		//                  for each run, with `rows` always non-zero.
+
 		void EachChangedRuns(
 			ComponentId component, const std::function<void(const Entity *, void *, size_t)> &body
 		);
@@ -2052,6 +2217,15 @@ namespace engine::ecs {
 		// @return A counter that only increases.
 		uint64_t ChangeVersion() const;
 
+		// Which entities exist, the table and row each occupies, its handle
+		// and its parent. Advances on every relocation, removal, promotion,
+		// reparent, clear and load; component value writes leave it still. A
+		// consumer that derives membership or ancestry can reuse that answer
+		// while this and `Identity` both repeat.
+		//
+		// @return A counter that only increases within this store.
+		uint64_t LayoutRevision() const;
+
 		// --- snapshots -----------------------------------------------------
 
 		// Writes the whole world: entities, tables, resources, names, clock.
@@ -2134,8 +2308,15 @@ namespace engine::ecs {
 		// @param reader The snapshot to apply.
 		// @param mode   What to do with entities the snapshot does not mention.
 		// @param clock  Restore saved time, or preserve this world's clock for replicated state.
+		// @param resourceAllow Optional resource filter, called after the snapshot validates.
+		//                      A false result retains the current resource without affecting entities.
 		// @return `false` when the snapshot could not be read.
-		bool Apply(core::ByteReader &reader, ApplyMode mode, ApplyClock clock = ApplyClock::RestoreSnapshot);
+		bool Apply(
+			core::ByteReader &reader,
+			ApplyMode mode,
+			ApplyClock clock = ApplyClock::RestoreSnapshot,
+			const std::function<bool(ComponentId)> &resourceAllow = {}
+		);
 
 		// Empties the world: every entity, table, resource and name.
 		//
@@ -2143,46 +2324,12 @@ namespace engine::ecs {
 		// one where every system has to check.
 		void Clear();
 
-		// The snapshot format this build writes and accepts.
+		// The snapshot format this build writes. Versions 8 and 9 remain readable.
 		//
-		// A reader refuses anything else outright. A format that tries to be
-		// tolerant of versions it has never seen is one that restores a world
-		// nobody can reason about.
-		//
-		// **2 - the entity directory is two runs rather than one.** The
-		// directory is written as a run of `Capacity()` entries, and the index
-		// space now has two regions with 2³¹ indices between them, so a version
-		// 1 reader handed a version 2 stream would read the predicted run's
-		// generations as authoritative slots and silently produce a world with
-		// entities nothing named. Bumped rather than sniffed, because the two
-		// layouts are indistinguishable from the bytes alone.
-		//
-		// **3 - `ecs.InstanceClass` is written as the class's name.** It was the
-		// registration index, which is `AGENTS.md` rule 4 in a file: nothing
-		// restores the class table the way `Load` restores the directory, so a
-		// world reloaded by a build that registered its classes in another order
-		// came back with every instance the wrong class. The bump is here rather
-		// than left to the reader because a length prefix read as a `ClassId`
-		// does not fail on that field - it consumes the bytes of the values
-		// behind it, and the load dies somewhere unrelated with nothing naming
-		// the cause.
-		//
-		// A component's serialiser is not the envelope this version usually
-		// describes, and that is not a reason to leave it. `ecs.InstanceName`
-		// went the same way at v0.8 without one, and every world saved before it
-		// loaded with its names garbled rather than being refused.
-		//
-		// **4 - a script's source path is written as its text.**
-		// `script.LuaSourceContainer` and its JavaScript twin hold a
-		// `core::Name` and had no writer of their own, so raw serialisation put
-		// an *interning index* in the file - the exact hazard
-		// `DescribeType`'s warning names. A world written by one process and
-		// read by another resolved every script's path to whatever that process
-		// happened to have interned in that slot, which is a game file that
-		// loads cleanly and runs the wrong programs. Same shape as 3, one type
-		// along, and refused for the same reason: a length prefix read as a
-		// four-byte id consumes the values behind it.
-		static constexpr uint32_t SNAPSHOT_VERSION = 7;
+		// Version 9 preserves pending component and tree change feeds. Version
+		// 10 carries the definition of every described component tagged `saved`
+		// or `replicated`.
+		static constexpr uint32_t SNAPSHOT_VERSION = 10;
 
 		// The number of tables this world holds.
 		//
@@ -2209,6 +2356,30 @@ namespace engine::ecs {
 		//
 		// @return The resident bytes.
 		size_t ResidentStorageBytes() const;
+
+		// One component's share of this world, for a memory panel.
+		struct ComponentUsage {
+			// Which component.
+			ComponentId Component{};
+
+			// Live rows holding it, across every table.
+			size_t Rows = 0;
+
+			// Column bytes resident for it, live rows or not. Summed over the
+			// usages this is `ResidentStorageBytes` less the entity id arrays and
+			// the directory.
+			size_t ResidentBytes = 0;
+		};
+
+		// Every component with at least one table in this world, by component.
+		//
+		// A diagnostic, walked on request: one entry per table column.
+		//
+		// @return Unordered usages, one per component.
+		std::vector<ComponentUsage> ComponentUsages() const;
+
+		// Live entities, the sum of every table's rows.
+		size_t EntityCount() const;
 
 	  private:
 		// One table's rows, resolved for one term list.
@@ -2301,6 +2472,7 @@ namespace engine::ecs {
 
 		template <class... Ts, class Body, size_t... Indices>
 		void VisitRows(const TableSlice &slice, Body &body, std::index_sequence<Indices...>) {
+			if (slice.Rows != 0) EscapeMutableTerms<Ts...>();
 			size_t row = 0;
 			while (row < slice.Rows) {
 				const size_t chunk = Column::ChunkOf(row);
@@ -2318,6 +2490,7 @@ namespace engine::ecs {
 
 		template <class... Ts, class Body, size_t... Indices>
 		void VisitBatch(const TableSlice &slice, Body &body, std::index_sequence<Indices...>) {
+			if (slice.Rows != 0) EscapeMutableTerms<Ts...>();
 			// One call per chunk. `EachBatch` promises nothing about where a
 			// batch ends, and the constraint the other way - that rows inside
 			// one batch are adjacent - is exactly what a chunk boundary is.
@@ -2335,6 +2508,7 @@ namespace engine::ecs {
 		size_t VisitBatchParallel(
 			const TableSlice &slice, Body &body, size_t grain, size_t base, std::index_sequence<Indices...>
 		) {
+			if (slice.Rows != 0) EscapeMutableTerms<Ts...>();
 			if (slice.Rows == 0) {
 				return 0;
 			}
@@ -2360,6 +2534,7 @@ namespace engine::ecs {
 		size_t VisitBatchEntitiesParallel(
 			const TableSlice &slice, Body &body, size_t grain, size_t base, std::index_sequence<Indices...>
 		) {
+			if (slice.Rows != 0) EscapeMutableTerms<Ts...>();
 			if (slice.Rows == 0) {
 				return 0;
 			}
@@ -2387,6 +2562,7 @@ namespace engine::ecs {
 		void VisitRowsParallel(
 			const TableSlice &slice, Body &body, size_t grain, std::index_sequence<Indices...>
 		) {
+			if (slice.Rows != 0) EscapeMutableTerms<Ts...>();
 			if (slice.Rows == 0) {
 				return;
 			}
@@ -2406,6 +2582,18 @@ namespace engine::ecs {
 					row = stop;
 				}
 			});
+		}
+
+		friend class Classes;
+		// Generated property setters finish the write before returning to callers.
+		void *GetScopedMutable(Entity entity, ComponentId id);
+
+		void EscapeMutable(ComponentId id);
+		template <class T> void EscapeMutableTerm() {
+			if constexpr (!std::is_const_v<T>) EscapeMutable(Components::Of<T>());
+		}
+		template <class... Ts> void EscapeMutableTerms() {
+			(EscapeMutableTerm<Ts>(), ...);
 		}
 
 		// --- the non-template half -----------------------------------------
@@ -2438,6 +2626,8 @@ namespace engine::ecs {
 		void ObserveRaw(ComponentId id);
 		bool ObservedRaw(ComponentId id) const;
 		uint64_t ComponentChangeVersionRaw(ComponentId id) const;
+		uint64_t ComponentClearedChangeVersionRaw(ComponentId id) const;
+		std::span<const Entity> ChangedEntitiesRaw(ComponentId id) const;
 		uint64_t ComponentMembershipVersionRaw(ComponentId id) const;
 		Connection Listen(ComponentId id, std::function<void(Store &, Entity, const void *)> body);
 		bool ChangedRaw(Entity entity, ComponentId id) const;
@@ -2475,7 +2665,9 @@ namespace engine::ecs {
 		// past the rule for a whole version.
 		bool MayMintAuthoritative(const char *what);
 
-		Entity CloneInstanceInRange(Entity source, bool predicted);
+		Entity CloneInstanceInRange(
+			Entity source, bool predicted, const std::function<void(Entity, Entity)> *cloned = nullptr
+		);
 
 		bool SetPropertyValue(
 			Entity instance,
@@ -2526,7 +2718,7 @@ namespace engine::ecs {
 		// which is what a `unique_ptr` member over an incomplete `StoreState`
 		// would have needed anyway.
 		StoreState *State = nullptr;
-		std::string StoreName;
+		std::string_view StoreName;
 		uint64_t Incarnation = 0;
 		std::atomic<uintptr_t> Owner;
 	};

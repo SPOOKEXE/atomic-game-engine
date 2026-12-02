@@ -1,25 +1,33 @@
+#include "PropertyTags.hpp"
+
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Name.hpp>
+#include <engine/core/Profiling.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Components.hpp>
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
-#include <engine/scene/ActiveCamera.hpp>
-#include <engine/scene/Characters.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/Shaders.hpp>
-#include <engine/scene/SurfaceCameras.hpp>
 #include <engine/scene/Teams.hpp>
-#include <engine/scene/Terrain.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/content/Terrain.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <type_traits>
+#include <unordered_map>
 #include <vector>
 
 namespace engine::scene {
@@ -40,6 +48,7 @@ namespace engine::scene {
 		// either way and a table that drifted from the enum would rename a
 		// service's audience silently.
 		constexpr std::array<std::string_view, 3> SCOPES{"Shared", "Server", "Client"};
+		constexpr std::array<std::string_view, 3> FINISH_OPERATIONS{"Commit", "Cancel", "Append"};
 
 		core::Name ScopeName(ServiceScope scope) {
 			const auto index = static_cast<size_t>(scope);
@@ -646,158 +655,125 @@ namespace engine::scene {
 			return property;
 		}
 
-		// --- the terrain recipe, on `workspace` ------------------------------
-		//
-		// **`SurfaceBouncesProperty`'s exact shape, five times over.**
-		// `scene::Terrain` is a resource for `WorldBounds`' reason - authored, one
-		// per world, and nothing derives it - so `instance` is unread here as it
-		// is there, and the resource is the only storage.
-		//
-		// **On `workspace` rather than on a `Terrain` instance**, which is where
-		// Roblox puts it. Roblox's `Terrain` is a `BasePart` singleton that
-		// `Instance.new` refuses to make a second of, and this engine has no way to
-		// register a class that cannot be constructed; a resource is one per world
-		// by construction, which is the property that mattered. `Terrain.hpp`
-		// carries the whole argument, including why the chunks the recipe produces
-		// are never stored.
-		//
-		// **Read through `TerrainSettings` and written through `TerrainOf`**, so a
-		// world that has never had terrain answers the defaults rather than
-		// acquiring a resource from inside a read - which is `TrianglesOf`'s split
-		// against `MeshesOf`, and it matters here for the same reason: a getter
-		// that made a structural write would make one on every properties-panel
-		// refresh.
-
-		PropertyDescriptor TerrainGeneratorProperty() {
+		// `Workspace.Terrain` resolves the one generated Terrain child. Keeping
+		// the reference as a tree lookup avoids storing an entity handle beside
+		// the hierarchy that already owns the relationship.
+		PropertyDescriptor WorkspaceTerrainProperty() {
 			PropertyDescriptor property;
-			property.Name = core::Name("TerrainGenerator");
-			property.Type = PropertyType::Name;
+			property.Name = core::Name("Terrain");
+			property.Type = PropertyType::Reference;
+			property.ReferenceClass = core::Name("Terrain");
+			property.Size = sizeof(Entity);
+			property.Kind = PropertyKind::Computed;
+			property.Writable = false;
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<ecs::Hierarchy>()});
+			property.Writes = &ecs::ComponentSet::Intern({});
+			property.Get = [](const Store &store, Entity workspace, void *out) -> bool {
+				const ClassId terrain = Classes::Find(core::Name("Terrain"));
+				*static_cast<Entity *>(out) =
+					terrain.IsValid() ? store.FindFirstChildWhichIsA(workspace, terrain) : NULL_ENTITY;
+				return true;
+			};
+			return property;
+		}
+
+		template <auto Member> PropertyDescriptor TerrainExtentProperty(const char *name) {
+			PropertyDescriptor property;
+			property.Name = core::Name(name);
+			property.Type = PropertyType::Float;
+			property.Size = sizeof(float);
+			property.Kind = PropertyKind::Computed;
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Terrain>()});
+			property.Writes = property.Reads;
+			property.Get = [](const Store &store, Entity instance, void *out) -> bool {
+				const Terrain *terrain = store.Get<Terrain>(instance);
+				if (terrain == nullptr) return false;
+				float value = terrain->*Member;
+				if constexpr (Member == &Terrain::ChunkExtent) {
+					value = std::clamp(value, 0.0f, MAX_CHUNK_EXTENT);
+				} else {
+					value = std::max(value, 0.0f);
+				}
+				*static_cast<float *>(out) = value;
+				return true;
+			};
+			property.Set = [](Store &store, Entity instance, const void *value) -> bool {
+				const float authored = *static_cast<const float *>(value);
+				if (!(authored >= 0.0f)) return false;
+				Terrain *terrain = store.GetMutable<Terrain>(instance);
+				if (terrain == nullptr) return false;
+				if constexpr (Member == &Terrain::ChunkExtent) {
+					terrain->*Member = std::min(authored, MAX_CHUNK_EXTENT);
+				} else {
+					terrain->*Member = authored;
+				}
+				return true;
+			};
+			return property;
+		}
+
+		PropertyDescriptor TerrainChunkResolutionProperty() {
+			PropertyDescriptor property;
+			property.Name = core::Name("ChunkResolution");
+			property.Type = PropertyType::Int32;
+			property.Size = sizeof(int32_t);
+			property.Kind = PropertyKind::Computed;
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Terrain>()});
+			property.Writes = property.Reads;
+			property.Get = [](const Store &store, Entity instance, void *out) -> bool {
+				const Terrain *terrain = store.Get<Terrain>(instance);
+				if (terrain == nullptr) return false;
+				*static_cast<int32_t *>(out) =
+					std::min<int32_t>(terrain->ChunkResolution, MAX_CHUNK_RESOLUTION);
+				return true;
+			};
+			property.Set = [](Store &store, Entity instance, const void *value) -> bool {
+				const int32_t authored = *static_cast<const int32_t *>(value);
+				if (authored < 0) return false;
+				Terrain *terrain = store.GetMutable<Terrain>(instance);
+				if (terrain == nullptr) return false;
+				terrain->ChunkResolution =
+					static_cast<uint16_t>(std::min<int32_t>(authored, MAX_CHUNK_RESOLUTION));
+				return true;
+			};
+			return property;
+		}
+
+		constexpr std::array<std::string_view, 2> AMBIENT_OCCLUSION_QUALITIES{"Full", "Half"};
+
+		// `Lighting.AmbientOcclusionQuality`, by member name. Reads `Full` for a
+		// service that has never been given a choice, and the first write adds
+		// the component that holds it.
+		PropertyDescriptor AmbientOcclusionQualityProperty() {
+			PropertyDescriptor property;
+			property.Name = core::Name("AmbientOcclusionQuality");
+			property.Type = PropertyType::Enum;
+			property.EnumName = core::Name("AmbientOcclusionQuality");
 			property.Size = sizeof(core::Name);
-			property.Kind = PropertyKind::Resource;
-			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Terrain>()});
+			property.Kind = PropertyKind::Computed;
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<AmbientOcclusionSettings>()});
 			property.Writes = property.Reads;
-
-			property.Get = [](const ecs::Store &store, ecs::Entity, void *out) -> bool {
-				*static_cast<core::Name *>(out) = TerrainSettings(store).Generator;
+			property.Get = [](const Store &store, Entity instance, void *out) -> bool {
+				const auto *settings = store.Get<AmbientOcclusionSettings>(instance);
+				const size_t index = settings == nullptr ? 0 : static_cast<size_t>(settings->Quality);
+				if (index >= AMBIENT_OCCLUSION_QUALITIES.size()) return false;
+				*static_cast<core::Name *>(out) = core::Name(AMBIENT_OCCLUSION_QUALITIES[index]);
 				return true;
 			};
-
-			property.Set = [](ecs::Store &store, ecs::Entity, const void *value) -> bool {
-				TerrainOf(store).Generator = *static_cast<const core::Name *>(value);
-				return true;
-			};
-
-			return property;
-		}
-
-		PropertyDescriptor TerrainSeedProperty() {
-			PropertyDescriptor property;
-			property.Name = core::Name("TerrainSeed");
-			property.Type = PropertyType::Int64;
-			property.Size = sizeof(int64_t);
-			property.Kind = PropertyKind::Resource;
-			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Terrain>()});
-			property.Writes = property.Reads;
-
-			// **`Int64` and not `Int32`, and the reinterpretation is the point.**
-			// The field is a `uint64_t` because a seed is a bit pattern rather than
-			// a quantity, and `PropertyType` has no unsigned member - so a seed a
-			// script wrote as a negative number has to come back as the same
-			// negative number rather than as something clamped.
-			property.Get = [](const ecs::Store &store, ecs::Entity, void *out) -> bool {
-				*static_cast<int64_t *>(out) = static_cast<int64_t>(TerrainSettings(store).Seed);
-				return true;
-			};
-
-			property.Set = [](ecs::Store &store, ecs::Entity, const void *value) -> bool {
-				TerrainOf(store).Seed = static_cast<uint64_t>(*static_cast<const int64_t *>(value));
-				return true;
-			};
-
-			return property;
-		}
-
-		PropertyDescriptor TerrainEnabledProperty() {
-			PropertyDescriptor property;
-			property.Name = core::Name("TerrainEnabled");
-			property.Type = PropertyType::Bool;
-			property.Size = sizeof(bool);
-			property.Kind = PropertyKind::Resource;
-			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Terrain>()});
-			property.Writes = property.Reads;
-
-			property.Get = [](const ecs::Store &store, ecs::Entity, void *out) -> bool {
-				*static_cast<bool *>(out) = TerrainSettings(store).Enabled;
-				return true;
-			};
-
-			property.Set = [](ecs::Store &store, ecs::Entity, const void *value) -> bool {
-				TerrainOf(store).Enabled = *static_cast<const bool *>(value);
-				return true;
-			};
-
-			return property;
-		}
-
-		// The two distances, and both are clamped rather than refused.
-		//
-		// `TerrainSettings` clamps on read regardless - the values arrive from a
-		// file and a wire as often as from here - so refusing a large one at the
-		// setter would be a second statement of the same rule that only covered
-		// the script door. What the setter owes is that a negative number does not
-		// reach the row at all, which is `SurfaceBouncesProperty`'s refusal: too
-		// large is a world asking for more than a machine will allocate, and below
-		// zero is a world asking for something the word does not mean.
-
-		PropertyDescriptor TerrainChunkSizeProperty() {
-			PropertyDescriptor property;
-			property.Name = core::Name("TerrainChunkSize");
-			property.Type = PropertyType::Float;
-			property.Size = sizeof(float);
-			property.Kind = PropertyKind::Resource;
-			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Terrain>()});
-			property.Writes = property.Reads;
-
-			property.Get = [](const ecs::Store &store, ecs::Entity, void *out) -> bool {
-				*static_cast<float *>(out) = TerrainSettings(store).ChunkExtent;
-				return true;
-			};
-
-			property.Set = [](ecs::Store &store, ecs::Entity, const void *value) -> bool {
-				const float metres = *static_cast<const float *>(value);
-				if (!(metres >= 0.0f)) {
-					return false;
+			property.Set = [](Store &store, Entity instance, const void *value) -> bool {
+				const core::Name named = *static_cast<const core::Name *>(value);
+				for (size_t index = 0; index < AMBIENT_OCCLUSION_QUALITIES.size(); index++) {
+					if (named != core::Name(AMBIENT_OCCLUSION_QUALITIES[index])) continue;
+					const auto quality = static_cast<AmbientOcclusionQuality>(index);
+					if (auto *settings = store.GetMutable<AmbientOcclusionSettings>(instance)) {
+						settings->Quality = quality;
+					} else {
+						store.Set(instance, AmbientOcclusionSettings{quality});
+					}
+					return true;
 				}
-				TerrainOf(store).ChunkExtent = std::min(metres, MAX_CHUNK_EXTENT);
-				return true;
+				return false;
 			};
-
-			return property;
-		}
-
-		PropertyDescriptor TerrainViewDistanceProperty() {
-			PropertyDescriptor property;
-			property.Name = core::Name("TerrainViewDistance");
-			property.Type = PropertyType::Float;
-			property.Size = sizeof(float);
-			property.Kind = PropertyKind::Resource;
-			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Terrain>()});
-			property.Writes = property.Reads;
-
-			property.Get = [](const ecs::Store &store, ecs::Entity, void *out) -> bool {
-				*static_cast<float *>(out) = TerrainSettings(store).ViewDistance;
-				return true;
-			};
-
-			property.Set = [](ecs::Store &store, ecs::Entity, const void *value) -> bool {
-				const float metres = *static_cast<const float *>(value);
-				if (!(metres >= 0.0f)) {
-					return false;
-				}
-				TerrainOf(store).ViewDistance = metres;
-				return true;
-			};
-
 			return property;
 		}
 
@@ -835,6 +811,11 @@ namespace engine::scene {
 			EnsureClassTree();
 
 			ecs::EnumTable::Register("ServiceScope", SCOPES);
+
+			// `ChangeHistoryService:FinishRecording`'s operations. Registered
+			// beside the service rather than by the editor that answers it, so
+			// the bindings generator declares `Enum.FinishRecordingOperation`.
+			ecs::EnumTable::Register("FinishRecordingOperation", FINISH_OPERATIONS);
 
 			const ClassId instance = Classes::Find(core::Name("Instance"));
 			const ClassId worldRoot = Classes::Find(core::Name("WorldRoot"));
@@ -949,19 +930,18 @@ namespace engine::scene {
 			Classes::Computed(workspace, SurfaceBouncesProperty());
 			Classes::Computed(workspace, MaxSurfacesProperty());
 
-			// **The terrain recipe, beside the two above and for their reason.**
-			// A statement about the scene rather than a quality setting a session
-			// picks: which graph makes this world's ground, and with what seed, is
-			// what the world *is*. `TerrainResolution` and `TerrainHeight` are
-			// deliberately not here - both are numbers a generator is authored
-			// against rather than dials an author turns while playing, and a
-			// property surface that offered every field would be six ways to make
-			// a world that does not come back the same.
-			Classes::Computed(workspace, TerrainEnabledProperty());
-			Classes::Computed(workspace, TerrainGeneratorProperty());
-			Classes::Computed(workspace, TerrainSeedProperty());
-			Classes::Computed(workspace, TerrainChunkSizeProperty());
-			Classes::Computed(workspace, TerrainViewDistanceProperty());
+			Classes::Computed(workspace, WorkspaceTerrainProperty());
+
+			const ClassId terrain =
+				Classes::Register("Terrain", instance, std::array{ecs::Components::Of<Terrain>()});
+			Classes::SetCreatable(terrain, false);
+			Classes::Property<&Terrain::Seed>(terrain, "Seed");
+			Classes::Property<&Terrain::Generator>(terrain, "Generator");
+			Classes::Property<&Terrain::Enabled>(terrain, "Enabled");
+			Classes::Computed(terrain, TerrainExtentProperty<&Terrain::ChunkExtent>("ChunkExtent"));
+			Classes::Computed(terrain, TerrainExtentProperty<&Terrain::VerticalExtent>("VerticalExtent"));
+			Classes::Computed(terrain, TerrainExtentProperty<&Terrain::ViewDistance>("ViewDistance"));
+			Classes::Computed(terrain, TerrainChunkResolutionProperty());
 
 			const ClassId players = Classes::Find(core::Name("Players"));
 			Classes::Computed(players, LocalPlayerProperty());
@@ -974,44 +954,11 @@ namespace engine::scene {
 			const ClassId lighting = Classes::Find(core::Name("Lighting"));
 			Classes::Property<&LightingServiceComponent::Ambient>(lighting, "Ambient");
 			Classes::Property<&LightingServiceComponent::OutdoorAmbient>(lighting, "OutdoorAmbient");
-			Classes::Property<&LightingServiceComponent::FogColor>(lighting, "FogColor");
 			Classes::ClampedProperty<&LightingServiceComponent::Brightness, 0.0f, 10000.0f>(
 				lighting, "Brightness"
 			);
 			Classes::ClampedProperty<&LightingServiceComponent::ClockTime, 0.0f, 24.0f>(
 				lighting, "ClockTime"
-			);
-			Classes::Property<&LightingServiceComponent::FogStart>(lighting, "FogStart");
-			Classes::Property<&LightingServiceComponent::FogEnd>(lighting, "FogEnd");
-			Classes::ClampedProperty<&LightingServiceComponent::BloomThreshold, 0.0f, 10000.0f>(
-				lighting, "BloomThreshold"
-			);
-			Classes::ClampedProperty<&LightingServiceComponent::BloomIntensity, 0.0f, 100.0f>(
-				lighting, "BloomIntensity"
-			);
-			Classes::ClampedProperty<&LightingServiceComponent::BloomRadius, 0.0f, 128.0f>(
-				lighting, "BloomRadius"
-			);
-			Classes::ClampedProperty<&LightingServiceComponent::DepthOfFieldIntensity, 0.0f, 1.0f>(
-				lighting, "DepthOfFieldIntensity"
-			);
-			Classes::ClampedProperty<&LightingServiceComponent::DepthOfFieldFocusDistance, 0.0f, 100000.0f>(
-				lighting, "DepthOfFieldFocusDistance"
-			);
-			Classes::ClampedProperty<&LightingServiceComponent::DepthOfFieldFocusRange, 0.0f, 100000.0f>(
-				lighting, "DepthOfFieldFocusRange"
-			);
-			Classes::ClampedProperty<&LightingServiceComponent::DepthOfFieldRadius, 0.0f, 128.0f>(
-				lighting, "DepthOfFieldRadius"
-			);
-			Classes::ClampedProperty<&LightingServiceComponent::GodRayIntensity, 0.0f, 100.0f>(
-				lighting, "GodRayIntensity"
-			);
-			Classes::ClampedProperty<&LightingServiceComponent::GodRayThreshold, 0.0f, 10000.0f>(
-				lighting, "GodRayThreshold"
-			);
-			Classes::ClampedProperty<&LightingServiceComponent::GodRayRadius, 0.0f, 512.0f>(
-				lighting, "GodRayRadius"
 			);
 			Classes::ClampedProperty<&LightingServiceComponent::GeographicLatitude, -90.0f, 90.0f>(
 				lighting, "GeographicLatitude"
@@ -1025,6 +972,46 @@ namespace engine::scene {
 				LightingRenderFeatureMaskProperty<&RenderFeaturePolicy::Disable>("RenderFeatureDisableMask")
 			);
 			Classes::Computed(lighting, PostProcessShaderProperty());
+			ecs::EnumTable::Register("AmbientOcclusionQuality", AMBIENT_OCCLUSION_QUALITIES);
+			Classes::Computed(lighting, AmbientOcclusionQualityProperty());
+
+			TagDeclaredProperties(service, core::Name("Behavior"));
+			TagDeclaredProperties(workspace, core::Name("World"));
+			TagDeclaredProperties(player, core::Name("Player"));
+			TagDeclaredProperties(team, core::Name("Player"));
+			TagDeclaredProperties(terrain, core::Name("Terrain"));
+			TagDeclaredProperties(players, core::Name("Player"));
+			TagDeclaredProperties(lighting, core::Name("Lighting"));
+			TagProperty(player, "Character", "Character");
+			for (const std::string_view property : {"PlayerGui", "PlayerScripts", "Backpack", "StarterGear"})
+				TagProperty(player, property, "Identity");
+			for (const std::string_view property :
+				 {"DisplayName", "UserId", "Team", "RespawnTime", "LocalSimulatedNetworkLatency"})
+				TagProperty(player, property, "Player");
+			for (const std::string_view property :
+				 {"MaxPlayers", "RespawnTime", "CharacterAutoLoads", "LocalPlayer", "NumPlayers"})
+				TagProperty(players, property, "Player");
+			for (const std::string_view property :
+				 {"Seed",
+				  "Generator",
+				  "Enabled",
+				  "ChunkExtent",
+				  "VerticalExtent",
+				  "ViewDistance",
+				  "ChunkResolution"})
+				TagProperty(terrain, property, property == "Enabled" ? "Behavior" : "Terrain");
+			for (const std::string_view property :
+				 {"Ambient", "OutdoorAmbient", "Brightness", "ClockTime", "GeographicLatitude"})
+				TagProperty(lighting, property, "Lighting");
+			for (const std::string_view property :
+				 {"RenderFeatureEnableMask",
+				  "RenderFeatureDisableMask",
+				  "PostProcessShader",
+				  "AmbientOcclusionQuality"})
+				TagProperty(lighting, property, "Rendering");
+			for (const std::string_view property :
+				 {"CurrentCamera", "SurfaceBounces", "MaxSurfaces", "Terrain"})
+				TagProperty(workspace, property, property == "CurrentCamera" ? "Camera" : "Rendering");
 
 			return service;
 		}
@@ -1124,36 +1111,339 @@ namespace engine::scene {
 		return service != nullptr ? service->Scope : ServiceScope::Shared;
 	}
 
-	bool VisibleToClients(const Store &store, Entity instance) {
-		Entity at = instance;
-		// ServiceComponent is the fixture fact. Workspace is a WorldRoot in the
-		// class tree, so using `IsA("Service")` here would make its entire scene
-		// disappear from replication even though it carries the same scope row.
-		while (at != NULL_ENTITY && store.Get<ServiceComponent>(at) == nullptr) {
-			at = store.ParentOf(at);
-		}
-		if (at == NULL_ENTITY) {
-			return false;
+	namespace {
+		std::array<ClassId, 11> ClientVisibleServiceClasses() {
+			return {
+				Classes::Find(core::Name("Workspace")),
+				Classes::Find(core::Name("Lighting")),
+				Classes::Find(core::Name("ReplicatedFirst")),
+				Classes::Find(core::Name("ReplicatedStorage")),
+				Classes::Find(core::Name("StarterGui")),
+				Classes::Find(core::Name("StarterPack")),
+				Classes::Find(core::Name("Players")),
+				Classes::Find(core::Name("Teams")),
+				Classes::Find(core::Name("StarterPlayerScripts")),
+				Classes::Find(core::Name("StarterCharacterScripts")),
+				Classes::Find(core::Name("GuiService")),
+			};
 		}
 
-		const ClassId allowed[] = {
-			Classes::Find(core::Name("Workspace")),
-			Classes::Find(core::Name("Lighting")),
-			Classes::Find(core::Name("ReplicatedFirst")),
-			Classes::Find(core::Name("ReplicatedStorage")),
-			Classes::Find(core::Name("StarterGui")),
-			Classes::Find(core::Name("StarterPack")),
-			Classes::Find(core::Name("Players")),
-			Classes::Find(core::Name("Teams")),
-			Classes::Find(core::Name("StarterPlayerScripts")),
-			Classes::Find(core::Name("StarterCharacterScripts")),
+		bool
+		ServiceVisibleToClients(const Store &store, Entity service, const std::array<ClassId, 11> &allowed) {
+			if (std::find(allowed.begin(), allowed.end(), store.ClassOf(service)) == allowed.end())
+				return false;
+
+			const ServiceComponent *component = store.Get<ServiceComponent>(service);
+			if (component == nullptr && allowed.back().IsValid() &&
+				store.ClassOf(service) == allowed.back() && store.ParentOf(service) == NULL_ENTITY)
+				return true;
+			return component != nullptr && component->Scope != ServiceScope::Server;
+		}
+
+		Entity PrivatePlayerOwningWithClass(const Store &store, Entity instance, ClassId player) {
+			if (!player.IsValid()) return NULL_ENTITY;
+
+			Entity at = instance;
+			while (at != NULL_ENTITY) {
+				const Entity parent = store.ParentOf(at);
+				if (parent != NULL_ENTITY && store.IsA(parent, player)) {
+					const core::Name name = store.InstanceNameOf(at);
+					if (name == core::Name(PLAYER_GUI_NAME) || name == core::Name(PLAYER_SCRIPTS_NAME) ||
+						name == core::Name(BACKPACK_NAME) || name == core::Name(STARTER_GEAR_NAME)) {
+						return parent;
+					}
+				}
+				at = parent;
+			}
+			return NULL_ENTITY;
+		}
+	}
+
+	namespace {
+		// Whether `instance` may replicate by where it is, given the same
+		// answer for its parent. The location half of `ecs::Replicate`.
+		bool ReplicatedLocation(
+			const Store &store,
+			Entity instance,
+			Entity parent,
+			bool parentReplicated,
+			const std::array<ClassId, 11> &allowed
+		) {
+			const ClassId klass = store.ClassOf(instance);
+			if (store.Has<ecs::ClientLocal>(instance) || Classes::Describe(klass).RuntimeLocal) return false;
+			if (store.Get<ServiceComponent>(instance) != nullptr)
+				return ServiceVisibleToClients(store, instance, allowed);
+			// Replicas own their cameras, so the authority's camera stays here.
+			if (klass == WorldCameraClass()) return false;
+			const ClassId guiService = allowed.back();
+			// GUI owns this service at the same layer as scene, so it cannot
+			// carry scene's service component. Only the service root is
+			// visible; its children are not.
+			if (parent == NULL_ENTITY) return guiService.IsValid() && klass == guiService;
+			if (guiService.IsValid() && store.ClassOf(parent) == guiService &&
+				store.ParentOf(parent) == NULL_ENTITY)
+				return false;
+			return parentReplicated;
+		}
+
+		// Whether an instance carries `Replicate` and every `Replicate` on
+		// its way to the root says yes.
+		bool ReplicatesWithAncestors(const Store &store, Entity instance) {
+			const ecs::Replicate *own = store.Get<ecs::Replicate>(instance);
+			if (own == nullptr || !own->Replicates) return false;
+			for (Entity at = store.ParentOf(instance); at != NULL_ENTITY; at = store.ParentOf(at)) {
+				const ecs::Replicate *row = store.Get<ecs::Replicate>(at);
+				if (row != nullptr && !row->Replicates) return false;
+			}
+			return true;
+		}
+	}
+
+	size_t SyncReplicate(Store &store) {
+		ENGINE_PROFILE_CAT("scene.SyncReplicate", core::ProfileCategory::ECS);
+		const auto allowed = ClientVisibleServiceClasses();
+
+		// One walk down from every root. Each instance's answer is its own
+		// rows and its parent's answer, so nothing is visited twice and no
+		// ancestor is walked again for each descendant.
+		struct Visit {
+			Entity At;
+			Entity Parent;
+			bool ParentReplicated = false;
 		};
-		if (std::find(std::begin(allowed), std::end(allowed), store.ClassOf(at)) == std::end(allowed)) {
-			return false;
+		static thread_local std::vector<Visit> stack;
+		static thread_local std::vector<Entity> attach;
+		static thread_local std::vector<Entity> detach;
+		stack.clear();
+		attach.clear();
+		detach.clear();
+		store.EachRoot([&](Entity root) { stack.push_back({root, NULL_ENTITY, false}); });
+		while (!stack.empty()) {
+			const Visit visit = stack.back();
+			stack.pop_back();
+			const bool replicated =
+				ReplicatedLocation(store, visit.At, visit.Parent, visit.ParentReplicated, allowed);
+			const ecs::Replicate *row = store.Get<ecs::Replicate>(visit.At);
+			// An author's false is kept wherever the instance goes.
+			if (replicated && row == nullptr)
+				attach.push_back(visit.At);
+			else if (!replicated && row != nullptr && row->Replicates)
+				detach.push_back(visit.At);
+			store.EachChild(visit.At, [&](Entity child) { stack.push_back({child, visit.At, replicated}); });
 		}
 
-		const ServiceComponent *component = store.Get<ServiceComponent>(at);
-		return component != nullptr && component->Scope != ServiceScope::Server;
+		// Structural changes after the walk, never during it.
+		for (const Entity entity : attach)
+			store.Set(entity, ecs::Replicate{});
+		for (const Entity entity : detach)
+			store.Remove<ecs::Replicate>(entity);
+		return attach.size() + detach.size();
+	}
+
+	bool VisibleToClients(const Store &store, Entity instance) {
+		return store.Alive(instance) && ReplicatesWithAncestors(store, instance);
+	}
+
+	void SelectVisibleToPlayer(
+		const Store &store, Entity player, std::span<const Entity> instances, std::span<uint8_t> accepted
+	) {
+		if (instances.size() != accepted.size()) {
+			std::fill(accepted.begin(), accepted.end(), uint8_t{0});
+			return;
+		}
+		if (instances.empty()) return;
+
+		const ClassId playerClass = Classes::Find(core::Name("Player"));
+		const core::Name privateNames[] = {
+			core::Name(PLAYER_GUI_NAME),
+			core::Name(PLAYER_SCRIPTS_NAME),
+			core::Name(BACKPACK_NAME),
+			core::Name(STARTER_GEAR_NAME),
+		};
+
+		// Each answer is the entity's own rows combined with its parent's
+		// answer, so one pass resolves every shared ancestor once instead of
+		// walking it again for each descendant. `Withheld` is a `Replicate`
+		// saying no at or above the row; `Owner` is the player whose private
+		// container it is under.
+		struct Chain {
+			bool Withheld = false;
+			Entity Owner;
+		};
+		std::unordered_map<uint64_t, Chain> chains;
+		chains.reserve(instances.size());
+		std::vector<Entity> climb;
+		const auto chainOf = [&](Entity start) -> Chain {
+			if (start == NULL_ENTITY) return {};
+			climb.clear();
+			for (Entity at = start; at != NULL_ENTITY && !chains.contains(at.Id); at = store.ParentOf(at))
+				climb.push_back(at);
+			for (auto entry = climb.rbegin(); entry != climb.rend(); ++entry) {
+				const Entity at = *entry;
+				const Entity parent = store.ParentOf(at);
+				const Chain above = parent == NULL_ENTITY ? Chain{} : chains.at(parent.Id);
+				Chain chain;
+				const ecs::Replicate *row = store.Get<ecs::Replicate>(at);
+				chain.Withheld = above.Withheld || (row != nullptr && !row->Replicates);
+				chain.Owner = above.Owner;
+				if (playerClass.IsValid() && parent != NULL_ENTITY && store.IsA(parent, playerClass)) {
+					const core::Name name = store.InstanceNameOf(at);
+					if (std::ranges::find(privateNames, name) != std::end(privateNames)) chain.Owner = parent;
+				}
+				chains.emplace(at.Id, chain);
+			}
+			return chains.at(start.Id);
+		};
+
+		for (size_t index = 0; index < instances.size(); ++index) {
+			const Entity instance = instances[index];
+			accepted[index] = 0;
+			if (!store.Alive(instance) || !store.Has<ecs::Replicate>(instance)) continue;
+			const Chain own = chainOf(instance);
+			if (own.Withheld) continue;
+			accepted[index] = own.Owner == NULL_ENTITY || own.Owner == player;
+		}
+	}
+
+	namespace {
+		// Every input `SelectVisibleToPlayer` reads, folded. Zero when one of
+		// them is unobserved, which disables the cache rather than freezing it.
+		uint64_t ClientVisibilityStamp(const Store &store) {
+			uint64_t stamp = 0;
+			bool observed = true;
+			const auto fold = [&]<typename T>(std::type_identity<T>) {
+				observed = observed && store.Observed<T>();
+				stamp = MixSignature(stamp, store.ComponentChangeVersion<T>());
+				stamp = MixSignature(stamp, store.ComponentMembershipVersion<T>());
+			};
+			fold(std::type_identity<ecs::Hierarchy>{});
+			fold(std::type_identity<ecs::InstanceClass>{});
+			fold(std::type_identity<ecs::InstanceName>{});
+			fold(std::type_identity<ecs::Replicate>{});
+			return observed ? (stamp == 0 ? 1 : stamp) : 0;
+		}
+	}
+
+	void ClientVisibilityCache::Observe(Store &store) {
+		store.Observe<ecs::Hierarchy>();
+		store.Observe<ecs::InstanceClass>();
+		store.Observe<ecs::InstanceName>();
+		store.Observe<ecs::Replicate>();
+	}
+
+	namespace {
+		std::array<uint64_t, 3> VisibilityRowVersions(const Store &store) {
+			return {
+				store.ComponentChangeVersion<ecs::Hierarchy>(),
+				store.ComponentChangeVersion<ecs::InstanceClass>(),
+				store.ComponentChangeVersion<ecs::InstanceName>(),
+			};
+		}
+		std::array<uint64_t, 2> VisibilityListVersions(const Store &store) {
+			return {
+				store.ComponentChangeVersion<ecs::Replicate>(),
+				store.ComponentMembershipVersion<ecs::Replicate>(),
+			};
+		}
+	}
+
+	void ClientVisibilityCache::Select(
+		const Store &store, Entity player, std::span<const Entity> instances, std::span<uint8_t> accepted
+	) {
+		const uint64_t stamp = ClientVisibilityStamp(store);
+		const bool same = stamp != 0 && Valid && Source == store.Identity() && player == Player &&
+						  accepted.size() == instances.size();
+		LastReused = same && stamp == Stamp && Instances.size() == instances.size() &&
+					 std::equal(instances.begin(), instances.end(), Instances.begin());
+		if (LastReused) {
+			std::copy(Accepted.begin(), Accepted.end(), accepted.begin());
+			return;
+		}
+
+		const auto rowVersions = VisibilityRowVersions(store);
+		const auto listVersions = VisibilityListVersions(store);
+		const auto byId = [](Entity left, Entity right) { return left.Id < right.Id; };
+		// In place only when every write since the last answer is still in the
+		// change lists (no clear dropped one) and no whole-list input moved.
+		bool incremental = same && listVersions == ListVersions &&
+						   store.ComponentClearedChangeVersion<ecs::Hierarchy>() <= RowVersions[0] &&
+						   store.ComponentClearedChangeVersion<ecs::InstanceClass>() <= RowVersions[1] &&
+						   store.ComponentClearedChangeVersion<ecs::InstanceName>() <= RowVersions[2];
+		static thread_local std::vector<Entity> written;
+		if (incremental) {
+			written.clear();
+			for (const auto changed :
+				 {store.ChangedEntitiesOf<ecs::Hierarchy>(),
+				  store.ChangedEntitiesOf<ecs::InstanceClass>(),
+				  store.ChangedEntitiesOf<ecs::InstanceName>()})
+				written.insert(written.end(), changed.begin(), changed.end());
+			std::sort(written.begin(), written.end(), byId);
+			written.erase(std::unique(written.begin(), written.end()), written.end());
+			// A written row with children that changed its own parent or name
+			// may have moved a whole subtree, whose rows were not written
+			// themselves. Adding a child writes the parent too, so the write
+			// alone is not enough to say the subtree moved.
+			for (const Entity entity : written) {
+				if (!store.Alive(entity) || !store.HasChildren(entity)) continue;
+				const auto found = std::lower_bound(Instances.begin(), Instances.end(), entity, byId);
+				if (found == Instances.end() || *found != entity) continue;
+				const size_t at = static_cast<size_t>(found - Instances.begin());
+				if (store.ParentOf(entity) != Parents[at] || store.InstanceNameOf(entity) != Names[at]) {
+					incremental = false;
+					break;
+				}
+			}
+		}
+
+		static thread_local std::vector<Entity> parents;
+		static thread_local std::vector<core::Name> names;
+		parents.resize(instances.size());
+		names.resize(instances.size());
+		const auto record = [&](size_t index) {
+			const Entity instance = instances[index];
+			const bool alive = store.Alive(instance);
+			parents[index] = alive ? store.ParentOf(instance) : NULL_ENTITY;
+			names[index] = alive ? store.InstanceNameOf(instance) : core::Name{};
+		};
+		if (incremental) {
+			Recompute.clear();
+			size_t previous = 0;
+			for (size_t index = 0; index < instances.size(); index++) {
+				const Entity instance = instances[index];
+				while (previous < Instances.size() && Instances[previous].Id < instance.Id)
+					previous++;
+				const bool known = previous < Instances.size() && Instances[previous] == instance;
+				if (known && !std::binary_search(written.begin(), written.end(), instance, byId)) {
+					accepted[index] = Accepted[previous];
+					parents[index] = Parents[previous];
+					names[index] = Names[previous];
+				} else {
+					Recompute.push_back(instance);
+					record(index);
+				}
+			}
+			Recomputed.assign(Recompute.size(), 0);
+			SelectVisibleToPlayer(store, player, Recompute, Recomputed);
+			size_t next = 0;
+			for (size_t index = 0; index < instances.size() && next < Recompute.size(); index++)
+				if (instances[index] == Recompute[next]) accepted[index] = Recomputed[next++];
+		} else {
+			SelectVisibleToPlayer(store, player, instances, accepted);
+			for (size_t index = 0; index < instances.size(); index++)
+				record(index);
+		}
+
+		Valid = stamp != 0 && accepted.size() == instances.size();
+		if (!Valid) return;
+		Stamp = stamp;
+		Source = store.Identity();
+		Player = player;
+		RowVersions = rowVersions;
+		ListVersions = listVersions;
+		Instances.assign(instances.begin(), instances.end());
+		Accepted.assign(accepted.begin(), accepted.end());
+		Parents.assign(parents.begin(), parents.end());
+		Names.assign(names.begin(), names.end());
 	}
 
 	Entity PlayerOwning(const Store &store, Entity instance) {
@@ -1178,24 +1468,40 @@ namespace engine::scene {
 	}
 
 	Entity PrivatePlayerOwning(const Store &store, Entity instance) {
-		const ClassId player = Classes::Find(core::Name("Player"));
-		if (!player.IsValid()) {
-			return NULL_ENTITY;
-		}
+		return PrivatePlayerOwningWithClass(store, instance, Classes::Find(core::Name("Player")));
+	}
 
-		Entity at = instance;
-		while (at != NULL_ENTITY) {
-			const Entity parent = store.ParentOf(at);
-			if (parent != NULL_ENTITY && store.IsA(parent, player)) {
-				const core::Name name = store.InstanceNameOf(at);
-				if (name == core::Name(PLAYER_GUI_NAME) || name == core::Name(PLAYER_SCRIPTS_NAME) ||
-					name == core::Name(BACKPACK_NAME) || name == core::Name(STARTER_GEAR_NAME)) {
-					return parent;
-				}
+	void CollectClientVisibilityExceptions(Store &store, std::vector<ClientVisibilityException> &out) {
+		out.clear();
+		if (store.CountMatching<ServiceComponent>() == 0) return;
+
+		// Current before it is read: what was reparented, created or retagged
+		// since the last survey is placed by this, not by a stale row.
+		(void)SyncReplicate(store);
+		store.EachEntity([&](Entity entity) {
+			if (!ReplicatesWithAncestors(store, entity)) {
+				out.push_back({entity.Id, ClientVisibilityExceptionKind::Hidden, {}});
+				return;
 			}
-			at = parent;
+
+			const Entity owner = PlayerOwning(store, entity);
+			if (owner == NULL_ENTITY || entity == owner) return;
+			const Entity privateOwner = PrivatePlayerOwning(store, entity);
+			const auto kind = privateOwner == NULL_ENTITY ? ClientVisibilityExceptionKind::RequirePlayer
+														  : ClientVisibilityExceptionKind::OwnerOnly;
+			out.push_back({entity.Id, kind, privateOwner});
+		});
+		std::sort(out.begin(), out.end(), [](const auto &left, const auto &right) {
+			return left.EntityId < right.EntityId;
+		});
+	}
+
+	bool InPlayerGui(const Store &store, Entity instance, Entity player) {
+		if (!store.Alive(instance) || !store.Alive(player) || !store.IsA(player, PlayerClass())) {
+			return false;
 		}
-		return NULL_ENTITY;
+		const Entity container = store.FindFirstChild(player, PLAYER_GUI_NAME);
+		return container != NULL_ENTITY && instance != container && store.IsDescendantOf(instance, container);
 	}
 
 	ecs::ClassId PlayerClass() {
@@ -1419,7 +1725,7 @@ namespace engine::scene {
 				}
 			}
 
-			if (ServiceComponent *component = store.GetMutable<ServiceComponent>(existing);
+			if (const ServiceComponent *component = store.Get<ServiceComponent>(existing);
 				component != nullptr) {
 				// **`Fixture` finally refuses something.** The field has said
 				// since v0.7 that an author may not delete or reparent a
@@ -1443,16 +1749,78 @@ namespace engine::scene {
 			}
 		}
 
-		// **No camera here, and that is the correction.** A camera belongs to
-		// whoever is looking, not to the world: the editor makes one to show its
-		// viewport, a client makes one for its player, and several people editing
-		// one game make one each. `InstallServices` furnishes a world with what
-		// the *game* has, and a viewpoint is not that - putting one here wrote
-		// somebody's camera into every game file, which is what
-		// `TransientComponent` now exists to prevent.
-		//
-		// The viewer creates its own and marks it transient. See
-		// `studio::Editor::EnsureViewerCamera`.
+		// Terrain is a singleton content instance rather than a service. Keep it
+		// directly under Workspace so both the tree and `Workspace.Terrain` name it.
+		const ClassId terrainClass = Classes::Find(core::Name("Terrain"));
+		if (workspace != NULL_ENTITY && terrainClass.IsValid()) {
+			std::vector<Entity> terrains;
+			std::vector<Entity> namedLegacyContent;
+			// Read-only, so a const term: a mutable one marks the parent column
+			// escaped for the store's lifetime, which turns off the locality
+			// memo every script read relies on (`ecs::IsClientLocalInstance`).
+			store.Each<const ecs::Hierarchy>([&](Entity entity, const ecs::Hierarchy &) {
+				if (store.IsA(entity, terrainClass)) {
+					terrains.push_back(entity);
+				} else if (store.ParentOf(entity) == workspace &&
+						   store.InstanceNameOf(entity) == core::Name("Terrain")) {
+					namedLegacyContent.push_back(entity);
+				}
+			});
+			std::sort(terrains.begin(), terrains.end(), [](Entity left, Entity right) {
+				return left.Id < right.Id;
+			});
+
+			bool createdTerrain = false;
+			Entity terrain = terrains.empty() ? NULL_ENTITY : terrains.front();
+			if (terrain == NULL_ENTITY) {
+				terrain = store.CreateInstance(terrainClass, "Terrain");
+				if (terrain != NULL_ENTITY) {
+					store.SetParent(terrain, workspace);
+					createdTerrain = true;
+				} else {
+					ENGINE_WARN("Terrain fixture could not be created");
+				}
+			}
+
+			if (terrain != NULL_ENTITY) {
+				if (store.ParentOf(terrain) != workspace) store.SetParent(terrain, workspace);
+				if (store.InstanceNameOf(terrain) != core::Name("Terrain")) {
+					store.SetInstanceName(terrain, "Terrain");
+				}
+
+				// Old terrain helpers used a Folder named Terrain. Nest that authored
+				// container under the new singleton so it no longer shadows the class.
+				for (const Entity legacy : namedLegacyContent) {
+					if (!store.SetParent(legacy, terrain)) {
+						store.SetInstanceName(legacy, "LegacyTerrain");
+						ENGINE_WARN("legacy Terrain content could not be nested under the Terrain fixture");
+					}
+				}
+
+				// Resolve duplicate imported singletons by the lowest entity id. Move
+				// their children before deleting them so nested authored content survives.
+				for (size_t index = 1; index < terrains.size(); ++index) {
+					const Entity duplicate = terrains[index];
+					std::vector<Entity> children;
+					store.EachChild(duplicate, [&](Entity child) { children.push_back(child); });
+					for (const Entity child : children)
+						store.SetParent(child, terrain);
+					ENGINE_WARN("duplicate Terrain fixture removed from Workspace");
+					store.DestroyInstance(duplicate);
+				}
+
+				if (const Terrain *legacy = store.Resource<Terrain>(); legacy != nullptr) {
+					if (createdTerrain || store.Get<Terrain>(terrain) == nullptr) {
+						store.Set(terrain, *legacy);
+					}
+					store.RemoveResource<Terrain>();
+				}
+
+				store.Protect(terrain);
+			}
+		}
+
+		(void)EnsureWorldCamera(store);
 
 		return workspace;
 	}

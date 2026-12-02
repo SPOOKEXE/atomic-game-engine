@@ -1,4 +1,5 @@
 #include "Inertia.hpp"
+#include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
 #include <engine/ecs/Store.hpp>
@@ -7,6 +8,7 @@
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
+#include <engine/scene/WorldMembership.hpp>
 
 #include <array>
 #include <cmath>
@@ -158,19 +160,32 @@ namespace engine::physics {
 	}
 
 	void ApplyPersistentLoads(ecs::Store &store) {
-		const float delta = PhysicsStepSeconds(store);
+		ChargePhysicsWork(store, PhysicsWorkStage::Integration, 0);
 		PhysicsWorld *world = PreparedWorldMutable(store);
-		if (world == nullptr) {
-			return;
-		}
+		if (world == nullptr) return;
+		if (const auto *budget = PhysicsWorkBudgetOf(store))
+			AdmitPhysicsCount(
+				store,
+				PhysicsWorkStage::Integration,
+				store.Query<const scene::Collider>().Count(),
+				budget->Limits.Colliders
+			);
+		ChargePhysicsWork(
+			store,
+			PhysicsWorkStage::Integration,
+			store.Query<const scene::Transform, const scene::Motion>().Count()
+		);
+		const float delta = PhysicsStepSeconds(store);
 
 		// Sleep removes `Motion` as the archetype move that takes a body out of
 		// the dynamic set. An active persistent load is an instruction to keep
 		// simulating, so restore that row before this step's integration. The
 		// structural writes stay outside the query that discovers them.
 		std::vector<ecs::Entity> loadedSleepers;
-		store.Query<const scene::Collider, const scene::RigidBody>().With<scene::Simulated>().Each(
-			[&](ecs::Entity entity, const scene::Collider &, const scene::RigidBody &body) {
+		store.Query<const scene::Collider, const scene::RigidBody>()
+			.With<scene::Simulated>()
+			.Without<scene::OutsideWorld>()
+			.Each([&](ecs::Entity entity, const scene::Collider &, const scene::RigidBody &body) {
 				if (body.Kind != scene::BodyKind::Dynamic ||
 					(body.AppliedForce == core::Vector3::Zero && body.AppliedTorque == core::Vector3::Zero)) {
 					return;
@@ -179,22 +194,24 @@ namespace engine::physics {
 				if (!store.Has<scene::Motion>(entity)) {
 					loadedSleepers.push_back(entity);
 				}
-			}
-		);
+			});
 		for (const ecs::Entity entity : loadedSleepers) {
 			store.Set<scene::Motion>(entity, scene::Motion{});
 		}
 
+		const PhysicsWorkBudget *budget = PhysicsWorkBudgetOf(store);
 		store.Query<scene::Motion, const scene::Transform, const scene::Collider, const scene::RigidBody>()
 			.With<scene::Simulated>()
-			.Each([&store, delta](
+			.Without<scene::OutsideWorld>()
+			.Each([&store, delta, budget](
 					  ecs::Entity entity,
 					  scene::Motion &motion,
 					  const scene::Transform &transform,
 					  const scene::Collider &collider,
 					  const scene::RigidBody &body
 				  ) {
-				if (body.Kind != scene::BodyKind::Dynamic) {
+				// A parked body takes its load on the tick it is simulated.
+				if (body.Kind != scene::BodyKind::Dynamic || PhysicsBodyParked(budget, entity)) {
 					return;
 				}
 				const float mass = scene::MassOf(collider, body, store.Get<scene::PhysicsProperties>(entity));

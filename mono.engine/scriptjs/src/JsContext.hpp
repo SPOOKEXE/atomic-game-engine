@@ -21,11 +21,14 @@
 #include <engine/script/Bus.hpp>
 #include <engine/script/Changes.hpp>
 #include <engine/script/ChildWaiters.hpp>
+#include <engine/script/ComputeBridge.hpp>
 #include <engine/script/ComputeJobs.hpp>
 #include <engine/script/DataCaptureBridge.hpp>
 #include <engine/script/DataLifecycleBridge.hpp>
 #include <engine/script/Debris.hpp>
 #include <engine/script/EditableMeshJobs.hpp>
+#include <engine/script/InputEdges.hpp>
+#include <engine/script/NodeGraphService.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/Scope.hpp>
 #include <engine/script/ScriptCall.hpp>
@@ -38,10 +41,12 @@
 #include <quickjs.h>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace engine::script {
 	class DataScriptPackageContext;
+	class JavaScriptRuntime;
 
 	// One neutral service property installed in this VM, and the service it is
 	// on.
@@ -64,16 +69,35 @@ namespace engine::script {
 	// @since v0.5
 	struct JsContext {
 		const DataScriptPackageContext *Package = nullptr;
+		uint64_t RuntimeIdentity = 0;
 		ecs::Store *World = nullptr;
+		// Non-owning bridge for native callbacks that enter this VM outside a runtime method.
+		JavaScriptRuntime *OwnerRuntime = nullptr;
 
 		// What the host is, for `RunService.IsServer()` and friends.
 		HostRole Role;
+		std::function<bool(std::span<const std::byte>)> RemoteEventSender;
+
+		// Bytecode filenames identify immutable script side even after a callback resumes.
+		struct SourceOrigin {
+			HostRole Role;
+			std::string OriginalName;
+			std::string CompiledName;
+			ecs::Entity Source;
+		};
+		std::unordered_map<JSAtom, SourceOrigin> SourceOrigins;
+		HostRole ClientFallback{false, true, false};
+		bool HasClientSource = false;
+		// Host result marshalling retains returned functions after their JS frame has unwound.
+		ecs::Entity RetainingSource;
 
 		// The services this runtime may reach.
 		ScriptCapabilities Access = ScriptCapabilities::None;
 
 		// Installed by the host after bindings exist, one bridge per runtime.
 		std::shared_ptr<DataCaptureBridge> DataCapture;
+		std::shared_ptr<ComputeBridge> Compute{};
+		std::shared_ptr<ProceduralEndpoint> Procedural{};
 		std::shared_ptr<DataLifecycleBridge> DataLifecycle;
 
 		// The program surface installed for plugin runtimes.
@@ -90,8 +114,28 @@ namespace engine::script {
 		std::string HostGlobal;
 		std::vector<std::string> HostServices;
 
+		// The host's `@Class` member names, installed on class prototypes by
+		// `InstallJsHostMembers`, and the instance standing for the host global.
+		std::vector<std::string> HostMembers;
+		ecs::Entity HostInstance;
+
+		// `require`: how a string resolves, each module's value by instance id
+		// (one map per execution side, as on the Luau side), and the modules
+		// being evaluated, for cycle errors.
+		ModuleResolver ModuleHost;
+		std::unordered_map<uint64_t, CallbackRef> Modules;
+		std::unordered_map<uint64_t, CallbackRef> ClientModules;
+		std::vector<ecs::Entity> LoadingModules;
+
 		// The shared machinery.
 		SignalTable Signals;
+
+		// Signal kinds a capability warning was already printed for, so a
+		// panel of thirty buttons warns once rather than thirty times.
+		std::unordered_set<uint8_t> CapabilityWarned;
+
+		// What the input pump last reported, so edges survive frames with no tick.
+		InputEdges ReportedInput;
 		ScopeTable Scopes;
 
 		// Reused by the two bulk placement methods. The runtime is single-threaded,
@@ -101,6 +145,8 @@ namespace engine::script {
 
 		ChangeQueue Changes;
 		TaskQueue Tasks;
+		// What `Tasks`, `Waiters` and `Debris` deadlines count in.
+		TaskClock Clock;
 
 		// What `ContextActionService` has bound, highest priority first.
 		//
@@ -125,6 +171,20 @@ namespace engine::script {
 		// upvalue. Appended to as each service is installed and never reordered:
 		// a function already built holds its index.
 		std::vector<ScriptMethod> ServiceMethods;
+
+		// The script-visible name of each `ServiceMethods` row, at the same index,
+		// so a read-only pass can decide by name which calls it allows.
+		std::vector<const char *> ServiceMethodNames;
+
+		// How many `World.ForEachParallel` bodies are running. Above zero, every
+		// binding that writes the world refuses through `JsWorldWritable`.
+		uint32_t ReadOnlyDepth = 0;
+
+		// The `NodeGraph` objects this context built, made on first use. Reset
+		// before the context is freed, because dropping one releases values.
+		// Engine graphs the host shows; handed to the library when it is made.
+		std::shared_ptr<const NodeGraphHost> NodeGraphSource;
+		std::unique_ptr<NodeGraphLibrary> NodeGraphs;
 
 		// Every neutral service property installed in this VM, flattened.
 		//
@@ -185,6 +245,8 @@ namespace engine::script {
 		JSClassID ConnectionClass = 0;
 		JSClassID ScopeClass = 0;
 		JSClassID RaycastParamsClass = 0;
+		// `DateTime`, an `int64_t` of Unix milliseconds.
+		JSClassID DateTimeClass = 0;
 
 		// What `TweenService.Create` hands back. A class of its own rather than
 		// an instance object, for the reason `TAG_TWEEN` gives on the Luau side:
@@ -208,7 +270,12 @@ namespace engine::script {
 		// Slots are recycled through `FreeRefs` rather than the vector growing
 		// without bound: a game that connects and disconnects every frame would
 		// otherwise leak an index per frame for the life of the world.
-		std::vector<JSValue> Callables;
+		struct Callable {
+			JSValue Value = JS_UNDEFINED;
+			ecs::Entity Source;
+			uint64_t Generation = 1;
+		};
+		std::vector<Callable> Callables;
 		std::vector<CallbackRef> FreeRefs;
 
 		// One prototype per ECS class, built the first time an instance of it
@@ -247,6 +314,22 @@ namespace engine::script {
 		// id come from two counters that know nothing about each other, and what
 		// each resolves *with* is different.
 		std::unordered_map<uint64_t, CallbackRef> AwaitedChildren;
+
+		// Which promise waits on which suspended host call, keyed by the host's
+		// token, and the host's answers since the last heartbeat. A rejection
+		// carries the host's refusal, so both settlers are kept.
+		struct HostAwait {
+			CallbackRef Resolve = 0;
+			CallbackRef Reject = 0;
+		};
+		struct HostResolution {
+			uint64_t Token = 0;
+			bool Succeeded = false;
+			HostValue Value;
+			std::string Failure;
+		};
+		std::unordered_map<uint64_t, HostAwait> AwaitedHostCalls;
+		std::vector<HostResolution> HostResolutions;
 
 		EditableMeshJobs EditableMeshes;
 		std::unordered_map<uint64_t, CallbackRef> AwaitedEditableMeshes;

@@ -26,14 +26,17 @@
 
 #include <engine/core/Name.hpp>
 #include <engine/core/types/Color3.hpp>
-#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/ClassId.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/scene/Enums.hpp>
-#include <engine/scene/RenderFeatures.hpp>
+#include <engine/scene/content/RenderFeatures.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string_view>
+#include <vector>
 
 namespace engine::ecs {
 	class Store;
@@ -43,28 +46,15 @@ namespace engine::scene {
 
 	// Marks an instance as made by whoever is looking, not by an author.
 	//
-	// **A camera is the reason this exists, and Team Create is the reason it is
-	// a component rather than a special case in the writer.** The camera in
-	// `Workspace` is the *viewer's*: the editor makes one to show its own point
-	// of view, a client makes one for the player, and when several people edit
-	// one game they each make their own. None of them is content - a game file
-	// that carried somebody's camera would hand their viewpoint to everyone who
-	// opened it, and a second person joining would add a second one to the file
-	// forever.
+	// Temporary presentation eyes and other viewer-created instances carry this
+	// tag. The world's default camera is authored content and does not carry it.
 	//
 	// So this is skipped by `game::WriteWorldBody` and everything under it. The
 	// instance is real in every other way: it is in the tree, scripts see it,
 	// the properties panel edits it. It simply does not survive being written
 	// out, because it was never the file's to keep.
 	//
-	// **A tag since v0.19, because presence was always the whole of it.** It
-	// carried a four-byte `Reserved` that existed only so the struct had a body
-	// - a column of nothing but padding on every viewer-made instance, and four
-	// bytes in every snapshot row describing a fact the row's existence already
-	// stated. A snapshot still carries it: `ecs::WriteComponents` names the
-	// entity and writes nothing for a zero-sized component, which is how
-	// `scene.Simulated` and `ecs.NotArchivable` already cross a file. Stop still
-	// puts the editor's camera back exactly as it was.
+	// Snapshots carry the tag; game documents omit the tagged subtree.
 	//
 	// Ask with `Store::Has`, not with `Store::Get`. A tag has no column to point
 	// into.
@@ -99,11 +89,10 @@ namespace engine::scene {
 	// What `Lighting` holds that no other service does.
 	//
 	// **A component of its own rather than fields on `ServiceComponent`.** Every
-	// service carries that one; exactly one of them has a fog colour, and a
-	// shared component with eight unused floats on every service is eight
-	// floats in every snapshot of every world.
+	// service carries that one; only Lighting carries the solar and ambient
+	// values. Effect children hold their own authored controls.
 	//
-	// `LightingOf` resolves these into the directional, ambient and fog values
+	// `LightingOf` resolves these into the directional and ambient values
 	// consumed by every view of this world.
 	//
 	// @since v0.7
@@ -114,51 +103,11 @@ namespace engine::scene {
 		// The ambient term outdoors, which a sky replaces indoors.
 		core::Color3 OutdoorAmbient{0.058f, 0.058f, 0.058f};
 
-		// What distance fades to.
-		core::Color3 FogColor{0.0f, 0.0f, 0.0f};
-
 		// How strong the sun is.
 		float Brightness = 0.440f;
 
 		// The time of day, in hours. 14 is Roblox's default afternoon.
 		float ClockTime = 14.0f;
-
-		// Where fog starts, in studs.
-		float FogStart = 0.0f;
-
-		// Where fog is total, in studs. The default is far enough out to read as
-		// no fog at all.
-		float FogEnd = 100000.0f;
-
-		// HDR radiance begins contributing to bloom above this value.
-		float BloomThreshold = 1.0f;
-
-		// How strongly the filtered bright radiance is added before tone mapping.
-		float BloomIntensity = 0.0f;
-
-		// The bloom filter radius, in display pixels.
-		float BloomRadius = 6.0f;
-
-		// How strongly depth outside the focus range is blurred. Zero disables it.
-		float DepthOfFieldIntensity = 0.0f;
-
-		// The camera-forward distance that remains sharp, in studs.
-		float DepthOfFieldFocusDistance = 24.0f;
-
-		// The sharp range around DepthOfFieldFocusDistance, in studs.
-		float DepthOfFieldFocusRange = 8.0f;
-
-		// The maximum depth-of-field sample radius, in display pixels.
-		float DepthOfFieldRadius = 6.0f;
-
-		// How strongly screen-space shafts from the visible sun are added. Zero disables them.
-		float GodRayIntensity = 0.0f;
-
-		// HDR radiance begins contributing to the screen-space shafts above this value.
-		float GodRayThreshold = 1.0f;
-
-		// How far each god-ray sample moves toward the projected sun, in display pixels.
-		float GodRayRadius = 48.0f;
 
 		// Which latitude the sun's arc is computed for, in degrees.
 		float GeographicLatitude = 41.733f;
@@ -166,6 +115,27 @@ namespace engine::scene {
 		// World defaults for render features. Cameras and visual instances may
 		// override individual bits without changing these authored values.
 		RenderFeaturePolicy RenderFeatures;
+	};
+
+	// How ambient occlusion is traced, chosen per world on `Lighting`.
+	//
+	// @since v0.26
+	enum class AmbientOcclusionQuality : uint8_t {
+		// Every pixel traces its own samples.
+		Full,
+		// A quarter of the pixels trace, and a depth-aware upsample fills the
+		// rest so occlusion does not bleed across depth edges.
+		Half,
+	};
+
+	// `Lighting.AmbientOcclusionQuality`. A component of its own on the
+	// Lighting service, so worlds saved before it existed load unchanged and a
+	// service without one traces at `Full`. On the service entity rather than a
+	// world resource so it reaches Play clients with the rest of `Lighting`.
+	//
+	// @since v0.26
+	struct AmbientOcclusionSettings {
+		AmbientOcclusionQuality Quality = AmbientOcclusionQuality::Full;
 	};
 
 	// What `Players` holds that no other service does.
@@ -530,11 +500,11 @@ namespace engine::scene {
 	// replicated to every client along with everything else. A game's server
 	// scripts and its unreleased content went down the wire.
 	//
-	// **These are predicates and not a filter, and that split is the tier.**
+	// **These rules take a store, and that split is the tier.**
 	// `mono.engine/replication` does not depend on `scene` and must not: the
 	// wire's job is to move components and it has no business knowing what a
 	// service is. `replication::Authority::Interest` is the hook that exists for
-	// exactly this - a host that knows both sides installs a predicate built from
+	// exactly this - a host that knows both sides installs a selector built from
 	// these. So the *rule* lives here, beside the scope it reads, and the
 	// *plumbing* lives in whoever owns a connection.
 
@@ -557,19 +527,119 @@ namespace engine::scene {
 	// @since v0.15
 	ServiceScope ScopeOfInstance(const ecs::Store &store, ecs::Entity instance);
 
+	// Attaches `ecs::Replicate` where clients are shown things and removes it
+	// where they are not.
+	//
+	// The location rule, applied once per instance from the top down: a
+	// client-local instance (marked, or of a runtime-local class) is never
+	// shown; a service is shown when it is exactly Workspace, Lighting,
+	// ReplicatedFirst, ReplicatedStorage, StarterGui, StarterPack, Players,
+	// Teams, StarterPlayerScripts or StarterCharacterScripts and its scope is
+	// not Server; the root GuiService is shown and its children are not; the
+	// world camera stays with its authority; anything else follows its parent,
+	// and an orphan is not shown. A row whose author set `Replicates` to false
+	// is kept wherever the instance is, so moving it back does not publish it.
+	//
+	// Hosts call this right before deciding what to send, after the tick's
+	// scripts have run; `CollectClientVisibilityExceptions` calls it itself.
+	//
+	// @param store The world.
+	// @return How many rows were attached or removed.
+	size_t SyncReplicate(ecs::Store &store);
+
 	// Whether a client may be shown this instance at all.
 	//
-	// **A whitelist by scope rather than a blacklist by name**, which is the
-	// difference between a rule and a list somebody has to remember. A tenth
-	// service added tomorrow is covered the moment it declares a scope; a list of
-	// forbidden names would not have covered it, and the failure would be silent
-	// and in the direction of leaking.
+	// Reads `ecs::Replicate` and nothing else: the instance must carry one
+	// that says yes, and no `Replicate` above it may say no. Current only after
+	// `SyncReplicate`.
 	//
 	// @param store    The world.
 	// @param instance Anything in the tree.
-	// @return `false` for anything under a `Server`-scoped service.
+	// @return Whether the instance replicates.
 	// @since v0.15
 	bool VisibleToClients(const ecs::Store &store, ecs::Entity instance);
+
+	// Applies client visibility and private-container ownership to one batch.
+	// Visibility is `VisibleToClients`' rule, resolved once per shared ancestor
+	// within this call; current only after `SyncReplicate`.
+	// Writes every accepted byte. Unequal spans clear the output and select nothing.
+	void SelectVisibleToPlayer(
+		const ecs::Store &store,
+		ecs::Entity player,
+		std::span<const ecs::Entity> instances,
+		std::span<uint8_t> accepted
+	);
+
+	// Remembers `SelectVisibleToPlayer`'s answer between publishes.
+	//
+	// The answer reads only ancestry, names and `ecs::Replicate` rows. While none of those has changed and
+	// the player and instance list are the same, the previous answer is reused instead of walking every
+	// instance's ancestors again. A store that does not observe all of them is never cached; `Observe` turns
+	// that on.
+	//
+	// @since v0.26
+	class ClientVisibilityCache {
+	  public:
+		// Starts the change tracking the cache depends on. Call once per world.
+		static void Observe(ecs::Store &store);
+
+		// `SelectVisibleToPlayer`, reusing the last answer when it still holds.
+		// When the tree changed, only new candidates and rows written since the
+		// last call are selected again, unless a written row has children or a
+		// `Replicate` row changed, which redoes the whole list.
+		void Select(
+			const ecs::Store &store,
+			ecs::Entity player,
+			std::span<const ecs::Entity> instances,
+			std::span<uint8_t> accepted
+		);
+
+		// Whether the last `Select` reused the previous answer.
+		bool Reused() const {
+			return LastReused;
+		}
+
+	  private:
+		uint64_t Stamp = 0;
+		uint64_t Source = 0;
+		// Column epochs at the last answer: written versions of the three
+		// per-row inputs, and both versions of the whole-list `Replicate` input.
+		std::array<uint64_t, 3> RowVersions{};
+		std::array<uint64_t, 2> ListVersions{};
+		// Each answered row's parent and name, beside `Instances`.
+		std::vector<ecs::Entity> Parents;
+		std::vector<core::Name> Names;
+		std::vector<ecs::Entity> Recompute;
+		std::vector<uint8_t> Recomputed;
+		ecs::Entity Player;
+		std::vector<ecs::Entity> Instances;
+		std::vector<uint8_t> Accepted;
+		bool Valid = false;
+		bool LastReused = false;
+	};
+
+	// A restriction over the otherwise public rows in one completed visibility survey.
+	enum class ClientVisibilityExceptionKind : uint8_t {
+		Hidden,
+		RequirePlayer,
+		OwnerOnly,
+	};
+
+	// Process-local derived data, consumed before the world changes again.
+	struct ClientVisibilityException {
+		// Full Entity::Id used to match and order this survey restriction.
+		uint64_t EntityId = 0;
+		// Visibility restriction that applies to this entity.
+		ClientVisibilityExceptionKind Kind = ClientVisibilityExceptionKind::Hidden;
+		// Private player handle for OwnerOnly; null for other restriction kinds.
+		ecs::Entity Owner = ecs::NULL_ENTITY;
+	};
+
+	// Collects `VisibleToClients` and player-container restrictions in full entity-id order,
+	// after bringing `ecs::Replicate` current with `SyncReplicate`. The output is cleared and
+	// its capacity reused. A world with no ServiceComponent declares no restrictions,
+	// preserving the host's unscoped-world behaviour.
+	void CollectClientVisibilityExceptions(ecs::Store &store, std::vector<ClientVisibilityException> &out);
 
 	// Which player's own subtree this instance is in, or a null entity.
 	//
@@ -589,4 +659,8 @@ namespace engine::scene {
 
 	// Which player's private container owns this instance, or a null entity.
 	ecs::Entity PrivatePlayerOwning(const ecs::Store &store, ecs::Entity instance);
+
+	// True only below this player's direct PlayerGui container. The container
+	// itself and other players' interfaces do not grant local GUI write access.
+	bool InPlayerGui(const ecs::Store &store, ecs::Entity instance, ecs::Entity player);
 }

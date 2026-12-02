@@ -2,7 +2,7 @@
 
 // @tier L12 · shared
 
-#include <engine/ecs/Store.hpp>
+#include <engine/ecs/StoreFwd.hpp>
 #include <engine/net/ConnectionStats.hpp>
 #include <engine/net/Cookie.hpp>
 #include <engine/net/Endpoint.hpp>
@@ -115,6 +115,15 @@ namespace engine::replication {
 		//
 		// @param nowSeconds The current time.
 		void Advance(double nowSeconds);
+
+		// Ends the session on purpose, before the connector is destroyed.
+		//
+		// Under QUIC the server hears a CONNECTION_CLOSE and frees the slot at
+		// once. The datagram wire has no goodbye frame, so its server still
+		// waits out the idle timeout. `Live()` is false afterwards.
+		//
+		// @param nowSeconds The current time.
+		void Disconnect(double nowSeconds);
 
 		// Sends what the player did this tick.
 		// @param tick       The tick the input was produced for.
@@ -241,11 +250,32 @@ namespace engine::replication {
 			Replica_.OnPreface(std::move(callback));
 		}
 
+		// Observes the store after each admitted poll, including polls with no new data.
+		// Receipt time is caller-supplied monotonic seconds; RTT is measured by the
+		// active transport. Presentation clocks can extrapolate without this module
+		// knowing which components consume those observations.
+		void OnTiming(std::function<void(ecs::Store &, double, double)> callback) {
+			Timing = std::move(callback);
+		}
+
+		// Offers copied application state to an adapter before ordinary user routing.
+		// Returning true consumes the payload. The callback receives the borrowed
+		// replica store, monotonic receipt seconds and measured RTT seconds.
+		void
+		OnUserState(std::function<bool(ecs::Store &, std::span<const std::byte>, double, double)> callback) {
+			UserState = std::move(callback);
+		}
+
 		// The last tick applied in full.
 		//
 		// @return The tick, or zero before joining.
 		uint64_t Applied() const {
 			return Replica_.Applied();
+		}
+
+		// Last fully applied publication, including updates within one simulation tick.
+		uint64_t PublicationRevision() const {
+			return Replica_.PublicationRevision();
 		}
 
 		// Inputs awaiting the selected delta or application-pose acknowledgement.
@@ -342,6 +372,10 @@ namespace engine::replication {
 
 			// Ticks applied to the replica in full.
 			uint64_t Applied = 0;
+
+			// Every inbound and outbound message, by kind.
+			TrafficBreakdown Received;
+			TrafficBreakdown Sent;
 		};
 
 		// What this connection has done.
@@ -442,7 +476,12 @@ namespace engine::replication {
 
 		// Whoever is carrying something over this link. See OnUserMessage.
 		std::function<void(std::span<const std::byte>)> UserMessages;
+		std::function<void(ecs::Store &, double, double)> Timing;
+		std::function<bool(ecs::Store &, std::span<const std::byte>, double, double)> UserState;
 
 		Statistics Stats_;
+
+		// `Port->Send`, counted into `Stats_.Sent` when the port accepts it.
+		bool SendCounted(std::span<const std::byte> message, double nowSeconds);
 	};
 }

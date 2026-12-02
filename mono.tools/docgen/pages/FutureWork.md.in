@@ -1,0 +1,92 @@
+# System plans {#docs_future_work}
+
+Plans for each engine system, grouped by area.
+
+@htmlonly
+<div class="docs-directory">
+@endhtmlonly
+
+- @subpage docs_future_rendering
+
+  Image graphs, pixel composer, cameras and visual effects.
+- @subpage docs_future_worlds
+
+  Physics, weather, procedural worlds, characters, navigation and streaming.
+- @subpage docs_future_runtime
+
+  Audio, input, game UI, sessions and platform integration.
+
+@MONO_DOCS_ADDITIONAL_LINK@
+
+@htmlonly
+</div>
+@endhtmlonly
+
+@page docs_future_rendering Rendering and images
+
+Image graphs, pixel composer, cameras and visual effects.
+
+@htmlonly
+<div class="docs-directory">
+@endhtmlonly
+
+- @subpage md_docs_2future-work_2IMAGE__BUFFERS
+- @subpage md_docs_2future-work_2IMAGEGRAPH__2D
+- @subpage md_docs_2future-work_2IMAGEGRAPH__2D__PLAN
+- @subpage md_docs_2future-work_2IMAGEGRAPH__LIVE
+- @subpage md_docs_2future-work_2IMAGEGRAPH__LIVE__PLAN
+- @subpage md_docs_2future-work_2IMGGRAPH-VERSION-SPLIT
+- @subpage md_docs_2future-work_2v026-pixel-composer
+- @subpage md_docs_2system-plans_2camera-and-cinematics
+- @subpage md_docs_2system-plans_2vfx-system
+
+@htmlonly
+</div>
+@endhtmlonly
+
+@page docs_future_worlds Worlds and simulation
+
+Physics, weather, procedural worlds, characters, navigation and streaming.
+
+@htmlonly
+<div class="docs-directory">
+@endhtmlonly
+
+- @subpage md_docs_2system-plans_2physics-expansion
+- @subpage md_docs_2system-plans_2portals
+- @subpage md_docs_2system-plans_2replication
+- @subpage md_docs_2system-plans_2procedural-generation
+- @subpage md_docs_2system-plans_2terrain-system
+- @subpage md_docs_2system-plans_2weather-system
+- @subpage md_docs_2system-plans_2PLAN-procedural-planets
+- @subpage md_docs_2system-plans_2FULL-PLANET-DEMO
+- @subpage md_docs_2system-plans_2world-streaming
+- @subpage md_docs_2system-plans_2character-system
+- @subpage md_docs_2system-plans_2navigation-ai-system
+- @subpage md_docs_2system-plans_2prefab-package-system
+
+@htmlonly
+</div>
+@endhtmlonly
+
+@page docs_future_runtime Runtime, editor and platforms
+
+Audio, input, game UI, sessions and platform integration.
+
+@htmlonly
+<div class="docs-directory">
+@endhtmlonly
+
+- @subpage md_docs_2system-plans_2audio-system
+- @subpage md_docs_2system-plans_2input-system
+- @subpage md_docs_2system-plans_2session-and-social
+- @subpage md_docs_2system-plans_2ui-system
+- @subpage md_docs_2system-plans_2MOBILE
+- @subpage md_docs_2system-plans_2vr-system
+- @subpage md_docs_2system-plans_2virtual-device-service
+
+@htmlonly
+</div>
+@endhtmlonly
+
+@MONO_DOCS_ADDITIONAL_PAGE@

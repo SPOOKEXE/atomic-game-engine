@@ -1,18 +1,25 @@
 #include <engine/core/Metrics.hpp>
 #include <engine/ecs/Components.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/effects/Registration.hpp>
+#include <engine/game/PhysicalParticles.hpp>
+#include <engine/game/WeatherGround.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/physics/Characters.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/scene/Attachments.hpp>
-#include <engine/scene/Characters.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/Gravity.hpp>
 #include <engine/scene/Ownership.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/environment/Gravity.hpp>
+#include <engine/script/PlayerGui.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/weather/Clock.hpp>
+#include <engine/weather/Runtime.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <cstring>
@@ -71,6 +78,9 @@ namespace server {
 		// reads ownership yet, because the day something does is the day this
 		// being absent is a bug rather than a gap.
 		engine::scene::RegisterOwnershipSystem(scheduler);
+		engine::weather::RegisterWeatherClockSystem(scheduler);
+		engine::game::RegisterWeatherGroundSystem(scheduler);
+		engine::game::RegisterPhysicalParticleSystem(scheduler);
 
 		// **Who a teleport brings in, and it must not depend on scripts.** A
 		// destination is chosen by a script in *another* world, so a world can be
@@ -87,11 +97,12 @@ namespace server {
 		// writer. The input half stays out: a server has no keyboard, and what
 		// moves a client-owned character here is its submitted `Motion`.
 		engine::physics::RegisterCharacterSystems(scheduler);
+		engine::scene::RegisterAnimationClockSystem(scheduler);
 
 		// **The respawn loop, and it is here rather than in `physics` because
 		// half of it is `gui`'s.** A spawn is two things: a new body, which is
 		// `scene::UpdateRespawns`, and a fresh copy of `StarterGui` in the
-		// player's own `PlayerGui`, which is `gui::ResetPlayerGui` - and `scene`
+		// player's own `PlayerGui`, which is `script::ResetPlayerGui` - and `scene`
 		// may not link `gui`, so the two meet in whoever hosts. That is the same
 		// split `ResetPlayerGui`'s own header states from the other side, and it
 		// is why the pass hands back who it spawned instead of doing it all.
@@ -114,7 +125,7 @@ namespace server {
 				}
 
 				for (const engine::ecs::Entity player : spawned) {
-					(void)engine::gui::ResetPlayerGui(store, player);
+					(void)engine::script::ResetPlayerGui(store, player);
 				}
 			},
 			SystemOrder{{}, {"character.link"}}
@@ -158,6 +169,7 @@ namespace server {
 	}
 
 	void RegisterServerComponents() {
+		engine::weather::RegisterWeatherRuntimeComponents();
 		// The optional bus diagnostic opens a Postbox. Register its resources
 		// here with the rest of the program's stable component names so a test or
 		// tool that prepares the scheduler before constructing a Universe cannot

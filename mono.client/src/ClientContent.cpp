@@ -1,4 +1,6 @@
 #include "ContentSequence.hpp"
+#include "FrameObservation.hpp"
+#include "PortalEyeHandoff.hpp"
 
 #include <engine/assets/Animation.hpp>
 #include <engine/assets/ContentForm.hpp>
@@ -12,14 +14,16 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/examples/PackagedAssets.hpp>
 #include <engine/game/CollisionContent.hpp>
-#include <engine/render/Animation.hpp>
-#include <engine/render/AutomaticMeshLod.hpp>
+#include <engine/imagegraph/Reference.hpp>
+#include <engine/render/presentation/Animation.hpp>
+#include <engine/render/resources/AutomaticMeshLod.hpp>
 #include <engine/scene/Audio.hpp>
 #include <engine/scene/CollisionShapes.hpp>
-#include <engine/scene/Materials.hpp>
-#include <engine/scene/MeshCatalogue.hpp>
-#include <engine/scene/PublishedCatalogue.hpp>
-#include <engine/scene/TextureCatalogue.hpp>
+#include <engine/scene/content/Materials.hpp>
+#include <engine/scene/content/MeshCatalogue.hpp>
+#include <engine/scene/content/PublishedCatalogue.hpp>
+#include <engine/scene/content/TextureCatalogue.hpp>
+#include <engine/script/MeshSource.hpp>
 
 #include <algorithm>
 #include <client/Client.hpp>
@@ -38,29 +42,26 @@ namespace client {
 
 		for (const engine::examples::PackagedAsset &asset : engine::examples::PackagedAssets()) {
 			if (std::filesystem::path(asset.Name).extension() != ".atex") continue;
-			std::error_code error;
-			const size_t size = static_cast<size_t>(std::filesystem::file_size(asset.Path, error));
-			if (error) continue;
-			std::vector<std::byte> bytes(size);
-			std::ifstream input(asset.Path, std::ios::binary);
-			input.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-			engine::assets::TextureData image;
-			engine::core::ByteReader reader(bytes);
-			if ((!input.good() && !input.eof()) || !engine::assets::Texture::Read(reader, image)) {
-				ENGINE_WARN("examples: packaged texture '{}' is unreadable", asset.Path.string());
-				continue;
-			}
-			const engine::core::Name name(asset.Name);
-			content.PackagedTextures.push_back({.Name = name, .Data = std::move(image), .Facts = {}});
-			const engine::assets::TextureData &stored = content.PackagedTextures.back().Data;
-			content.PackagedTextures.back().Facts = {
-				.Side = stored.FlipbookSide,
-				.Frames = stored.FlipbookFrames,
-				.FrameRate = stored.FlipbookFrameRate,
-				.FrameDurations = stored.FlipbookFrameDurations,
-				.CumulativeEnds = {},
-			};
+			content.PackagedTextures.push_back(
+				{.Name = engine::core::Name(asset.Name), .Path = asset.Path.string()}
+			);
 		}
+	}
+
+	// Reads one packaged `.atex` file. Returns false, after a warning, when it is missing or unreadable.
+	static bool ReadPackagedTexture(const std::string &path, engine::assets::TextureData &image) {
+		std::error_code error;
+		const size_t size = static_cast<size_t>(std::filesystem::file_size(path, error));
+		if (error) return false;
+		std::vector<std::byte> bytes(size);
+		std::ifstream input(path, std::ios::binary);
+		input.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+		engine::core::ByteReader reader(bytes);
+		if ((!input.good() && !input.eof()) || !engine::assets::Texture::Read(reader, image)) {
+			ENGINE_WARN("examples: packaged texture '{}' is unreadable", path);
+			return false;
+		}
+		return true;
 	}
 
 	void Client::IndexPackagedAudio() {
@@ -169,7 +170,25 @@ namespace client {
 		ContentWorlds.assign(Simulated.begin(), Simulated.end());
 		if (ReportedJoin) ContentWorlds.push_back(Replicated);
 		PumpContent(*ContentState, ContentWorlds);
-		if (PortalPrevious) PumpContent(*PortalPrevious->Content, std::span(&PortalPrevious->World, 1));
+		// Suppress new source demand only when the same tracked eye path will retire it.
+		// An untracked headless observation still serves independently of that path.
+		if (PortalPrevious && (!PortalEyeTracked(
+								   *Universe_,
+								   Replicated,
+								   {.Joined = ReportedJoin,
+									.Observing = ObservationEnabled(*this, Settings.CaptureSequence),
+									.Windowed = Windowed,
+									.ImagesAvailable = PortalImages != nullptr}
+							   ) ||
+							   PortalObservationNeeded(
+								   *Universe_,
+								   Replicated,
+								   PortalPrevious->Authored,
+								   PortalImages.get(),
+								   std::chrono::steady_clock::now(),
+								   PortalObservationUse::ContentDemand
+							   )))
+			PumpContent(*PortalPrevious->Content, std::span(&PortalPrevious->World, 1));
 		if (PortalNext && PortalNext->Content && PortalNext->World.IsValid())
 			PumpContent(*PortalNext->Content, std::span(&PortalNext->World, 1));
 	}
@@ -213,6 +232,7 @@ namespace client {
 		}
 
 		content.Client = std::move(built);
+		content.Procedural = std::make_unique<ProceduralContent>();
 
 		// **Everything asked for is asked for again.** A rebuilt client holds none
 		// of the previous one's requests, and the demand walk only asks for what
@@ -289,12 +309,21 @@ namespace client {
 		for (const auto owner : content.Owners) {
 			if (!content.PackagedOwners.insert(owner.Id()).second) continue;
 			for (const ContentSession::PackagedTexture &texture : content.PackagedTextures) {
+				engine::assets::TextureData image;
+				if (!ReadPackagedTexture(texture.Path, image)) continue;
+				const engine::scene::FlipbookFacts facts{
+					.Side = image.FlipbookSide,
+					.Frames = image.FlipbookFrames,
+					.FrameRate = image.FlipbookFrameRate,
+					.FrameDurations = image.FlipbookFrameDurations,
+					.CumulativeEnds = {},
+				};
 				VisualResourcesChanged =
-					Renderer.AddTexture(texture.Name, texture.Data, owner) || VisualResourcesChanged;
+					Renderer.AddTexture(texture.Name, image, owner) || VisualResourcesChanged;
 				for (const auto world : worlds) {
 					if (Universe_->NameOf(world) != owner) continue;
-					Universe_->Enter(world, [&texture](engine::ecs::Store &store) {
-						engine::scene::RecordTexture(store, texture.Name, texture.Facts);
+					Universe_->Enter(world, [&texture, &facts](engine::ecs::Store &store) {
+						engine::scene::RecordTexture(store, texture.Name, facts);
 					});
 				}
 			}
@@ -319,6 +348,10 @@ namespace client {
 			}
 		}
 		if (!content.Client) {
+			// No origin to fetch from, but script-authored graphs still need the image
+			// slots that name them; the scan records only graph references here.
+			RequestWantedContent(content, worlds);
+			RefreshImageGraphs(content, worlds);
 			return;
 		}
 
@@ -380,6 +413,12 @@ namespace client {
 		// admitted.
 
 		ENGINE_PROFILE_CAT("content.intake", engine::core::ProfileCategory::Assets);
+		content.Procedural->BeginFrame();
+		for (const engine::world::WorldId id : worlds)
+			Universe_->Enter(id, [&](engine::ecs::Store &store) {
+				content.Procedural->PumpWorld(store, *content.Client, ContentBudget);
+			});
+		content.Procedural->EndFrame(*content.Client);
 
 		size_t kept = 0;
 		for (const engine::delivery::RequestId id : content.Pending) {
@@ -427,7 +466,15 @@ namespace client {
 			const engine::core::Name name(asset->Name);
 			engine::core::ByteReader reader(asset->Bytes);
 
-			if (asset->Kind == engine::assets::AssetKind::Mesh) {
+			if (asset->Kind == engine::assets::AssetKind::ImageGraph) {
+				engine::imagegraph::Diagnostic diagnostic;
+				const std::string_view encoded(
+					reinterpret_cast<const char *>(asset->Bytes.data()), asset->Bytes.size()
+				);
+				if (!content.GraphContent.Admit(asset->Name, asset->Root.ToHex(), encoded, diagnostic) &&
+					!diagnostic.Message.empty())
+					ENGINE_WARN("content: graph {} refused: {}", asset->Name, diagnostic.Message);
+			} else if (asset->Kind == engine::assets::AssetKind::Mesh) {
 				engine::assets::MeshData mesh;
 				{
 					ENGINE_PROFILE_CAT("mesh decode", engine::core::ProfileCategory::Assets);
@@ -456,6 +503,8 @@ namespace client {
 				if (uploaded) {
 					VisualResourcesChanged = true;
 					ContentMeshes++;
+					// Newly admitted submesh references must join the next ECS demand scan.
+					content.ScannedAtRevision.clear();
 
 					const auto generated =
 						engine::render::BuildAutomaticMeshLods(*Universe_, worlds, name, mesh);
@@ -516,11 +565,17 @@ namespace client {
 
 					const engine::core::Vector3 size = mesh.Maximum - mesh.Minimum;
 
-					const auto record =
-						[&name, triangles, &sheets, &skinning, &arrived, size](engine::ecs::Store &store) {
-							engine::scene::RecordMesh(store, name, triangles, sheets, skinning, size);
-							engine::game::MergeCollisionShapes(store, arrived);
-						};
+					// One readable copy shared by every world, for `ReadMesh`.
+					const std::shared_ptr<const engine::scene::MeshSource> readable =
+						engine::script::BuildMeshSource(mesh);
+
+					const auto record = [&name, triangles, &sheets, &skinning, &arrived, size, &readable](
+											engine::ecs::Store &store
+										) {
+						engine::scene::RecordMesh(store, name, triangles, sheets, skinning, size);
+						engine::scene::RecordMeshSource(store, name, readable);
+						engine::game::MergeCollisionShapes(store, arrived);
+					};
 
 					for (const engine::world::WorldId id : worlds) {
 						Universe_->Enter(id, record);
@@ -588,7 +643,7 @@ namespace client {
 				// one thing; recording its colour and forgetting its normals
 				// would draw a part textured and flat, which reads as the normal
 				// map being broken rather than absent.
-				const engine::scene::MaterialMaps maps{
+				engine::scene::MaterialMaps maps{
 					.Colour = engine::core::Name(material.ColourMap),
 					.Normal = engine::core::Name(material.NormalMap),
 					.Roughness = engine::core::Name(material.RoughnessMap),
@@ -605,7 +660,14 @@ namespace client {
 					.TransmissionFactor = material.TransmissionFactor,
 					.IndexOfRefraction = material.IndexOfRefraction,
 					.Thickness = material.Thickness,
+					.Shader = engine::core::Name(material.Shader),
+					.Texture0 = engine::core::Name(material.Texture0),
+					.Texture1 = engine::core::Name(material.Texture1),
 				};
+				std::copy(
+					std::begin(material.Parameters), std::end(material.Parameters), maps.Parameters.begin()
+				);
+				maps.ParameterMask = material.ParameterMask;
 
 				// **Deliberately not asked for here**, unlike a mesh's sheets, and
 				// the asymmetry is the point. Every material in the catalogue
@@ -636,6 +698,12 @@ namespace client {
 					if (const auto error = Shaders.InstallCooked(name, shader, "material", owner))
 						ENGINE_WARN("content: shader {} refused: {}", asset->Name, *error);
 				}
+				// The same module is also a graph shader, so render graph nodes
+				// naming it resolve the same way they do in Studio.
+				std::string graphFailure;
+				if (!Renderer.AddGraphShader(name, shader, graphFailure) &&
+					Renderer.Backend().Device != nullptr)
+					ENGINE_DEBUG("content: shader {} has no graph stage: {}", asset->Name, graphFailure);
 			} else if (asset->Kind == engine::assets::AssetKind::Animation) {
 				if (engine::assets::FormOfName(asset->Name) == engine::assets::ContentForm::ASeq) {
 					engine::assets::TextureSequenceData sequence;
@@ -704,6 +772,7 @@ namespace client {
 				}
 			}
 		}
+		RefreshImageGraphs(content, worlds);
 		content.Pending.resize(kept);
 
 		// Appended after the walk, never during it. See `RequestTexture`.
@@ -774,15 +843,16 @@ namespace client {
 			return;
 		}
 
-		Universe_->Enter(world, [&content, world](engine::ecs::Store &store) {
+		const auto owner = Universe_->NameOf(world);
+		Universe_->Enter(world, [&content, world, owner](engine::ecs::Store &store) {
 			// **The gate, and it is a small fixed set of integer compares.**
 			// `CollectWantedContent`
 			// is several walks of the store, and this used to run all of them on
-			// every world on every frame - `docs/ARCH_REVIEW.md` F1, which is
+			// every world on every frame - `docs/retired/ARCH_REVIEW.md` F1, which is
 			// explicit that this is work that should not happen rather than
 			// work to parallelise. `WantedContentRevision` watches only columns
 			// that can carry an asset name. Its monotonic component versions survive
-			// `ClearChanges`, and live row counts cover removals, so the reader
+			// `ClearChanges`, and membership epochs cover removals, so the reader
 			// cannot miss a write between pumps. Particle simulation, transforms,
 			// ticks, and additional cameras leave it unchanged.
 			const uint64_t revision = WantedContentRevision(store);
@@ -793,6 +863,7 @@ namespace client {
 			content.ScannedAtRevision[world.Index] = revision;
 
 			CollectWantedContent(store, content.Wanted);
+			content.GraphReferences[owner.Id()].clear();
 		});
 	}
 
@@ -815,7 +886,22 @@ namespace client {
 	void Client::RequestAsset(
 		ContentSession &content, const engine::core::Name &texture, engine::core::Name requestingOwner
 	) {
-		if (!content.Client || !texture.IsValid()) return;
+		if (!texture.IsValid()) return;
+		if (engine::imagegraph::IsEditableImageReference(texture.Text())) return;
+		if (engine::imagegraph::IsReference(texture.Text())) {
+			engine::imagegraph::Reference reference;
+			if (!engine::imagegraph::ParseReference(texture.Text(), reference)) return;
+			for (const auto owner : content.Owners) {
+				if (requestingOwner.IsValid() && owner != requestingOwner) continue;
+				auto &references = content.GraphReferences[owner.Id()];
+				if (std::find(references.begin(), references.end(), texture) == references.end())
+					references.push_back(texture);
+			}
+			if (reference.Kind == engine::imagegraph::ReferenceKind::Asset)
+				RequestAsset(content, engine::core::Name(reference.Name), requestingOwner);
+			return;
+		}
+		if (!content.Client) return;
 		// Attempts are remembered per owner, including failures. A later world can
 		// demand an already-seen name without making old worlds fetch it again.
 		const auto alreadyAsked = [&](engine::core::Name owner) {

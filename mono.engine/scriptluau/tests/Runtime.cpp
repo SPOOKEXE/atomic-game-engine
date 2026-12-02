@@ -13,12 +13,11 @@
 #include <engine/assets/ContentHash.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/ecs/Store.hpp>
-#include <engine/physics/Storm.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/Shaders.hpp>
+#include <engine/scene/content/Shaders.hpp>
 #include <engine/script/DataScriptExecutor.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
@@ -27,11 +26,13 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <luacodegen.h>
 #include <memory>
 #include <string>
 #include <string_view>
 
 TEST_SUITE_ID("engine.scriptluau.runtime")
+TEST_TIER("fast")
 // A script's vocabulary is the class tree, so a change to it has to re-run this.
 TEST_DEPENDS("engine.scene.part")
 TEST_DEPENDS("engine.scene.shaders")
@@ -104,6 +105,87 @@ TEST_CASE("the luau adapter opens a runtime on its own", "[scriptluau]") {
 	CHECK_FALSE(runtime->CanDiscardForWorldSwap());
 }
 
+TEST_CASE("the luau adapter exposes requested-byte allocator accounting", "[scriptluau][memory]") {
+	RegisterClasses();
+	Store store("scriptluau_memory");
+	const auto runtime = MakeLuauRuntime(store);
+	const auto snapshot = runtime->MemorySnapshot();
+	CHECK(snapshot.Basis == engine::script::VmMemoryBasis::RequestedBytes);
+	CHECK(snapshot.LiveBytes > 0);
+	CHECK(snapshot.LiveBlocks > 0);
+	REQUIRE(snapshot.PeakLiveBytes.has_value());
+	CHECK(*snapshot.PeakLiveBytes >= snapshot.LiveBytes);
+	CHECK(snapshot.GrowthBytes.has_value());
+	CHECK(snapshot.GrowthOps.has_value());
+}
+
+TEST_CASE("retained Luau buffers raise live allocator bytes and blocks", "[scriptluau][memory]") {
+	RegisterClasses();
+	Store store("scriptluau_retained_memory");
+	const auto runtime = MakeLuauRuntime(store);
+	runtime->BeginMemoryWindow();
+	const auto before = runtime->MemorySnapshot();
+	REQUIRE(runtime->Run(R"(
+		local retained = buffer.create(262144)
+		task.defer(function() assert(buffer.len(retained) == 262144) end)
+	)"));
+	const auto after = runtime->MemorySnapshot();
+	REQUIRE(after.PeakLiveBytes.has_value());
+	REQUIRE(after.GrowthBytes.has_value());
+	REQUIRE(after.GrowthOps.has_value());
+	CHECK(after.LiveBytes >= before.LiveBytes + 262144);
+	CHECK(after.LiveBlocks > before.LiveBlocks);
+	CHECK(*after.PeakLiveBytes >= after.LiveBytes);
+	CHECK(*after.GrowthBytes >= *before.GrowthBytes + 262144);
+	CHECK(*after.GrowthOps > *before.GrowthOps);
+}
+
+TEST_CASE("refused Luau buffer allocation stays outside allocator counters", "[scriptluau][memory]") {
+	RegisterClasses();
+	Store store("scriptluau_bounded_memory");
+	constexpr size_t limit = 8u * 1024u * 1024u;
+	constexpr size_t refusedSize = 16u * 1024u * 1024u;
+	engine::script::RuntimeLimits limits{};
+	limits.MemoryBytes = limit;
+	const auto runtime = MakeLuauRuntime(store, limits);
+	const auto before = runtime->MemorySnapshot();
+	REQUIRE(before.GrowthBytes.has_value());
+	runtime->BeginMemoryWindow();
+	CHECK_FALSE(runtime->Run("buffer.create(16 * 1024 * 1024)"));
+	CHECK_FALSE(runtime->LastError().empty());
+	const auto after = runtime->MemorySnapshot();
+	REQUIRE(after.PeakLiveBytes.has_value());
+	REQUIRE(after.GrowthBytes.has_value());
+	CHECK(after.LiveBytes <= limit);
+	CHECK(*after.PeakLiveBytes <= limit);
+	// Compilation and error reporting may allocate, but the refused buffer
+	// must not be charged as successful growth.
+	CHECK(*after.GrowthBytes - *before.GrowthBytes < refusedSize);
+	runtime->BeginMemoryWindow();
+	const auto reset = runtime->MemorySnapshot();
+	CHECK(reset.PeakLiveBytes == reset.LiveBytes);
+	CHECK(reset.GrowthBytes == after.GrowthBytes);
+}
+
+TEST_CASE("Luau collects garbage before a heap near its limit refuses", "[scriptluau][memory]") {
+	RegisterClasses();
+	Store store("scriptluau_pressure");
+	engine::script::RuntimeLimits limits{};
+	limits.MemoryBytes = 64u * 1024u * 1024u;
+	const auto runtime = MakeLuauRuntime(store, limits);
+	// 40 MB stays live while 200 MB of short-lived buffers come and go.
+	REQUIRE(runtime->Run(
+		"local live = {}\n"
+		"for i = 1, 40 do live[i] = buffer.create(1024 * 1024) end\n"
+		"for i = 1, 200 do local scratch = buffer.create(1024 * 1024); buffer.writeu8(scratch, 0, i % 256) "
+		"end\n"
+		"assert(#live == 40)\n"
+	));
+	CHECK(runtime->MemorySnapshot().LiveBytes <= limits.MemoryBytes);
+	// The limit still holds for memory that is live.
+	CHECK_FALSE(runtime->Run("local keep = {} for i = 1, 80 do keep[i] = buffer.create(1024 * 1024) end"));
+}
+
 TEST_CASE("the luau adapter builds into the world it was handed", "[scriptluau]") {
 	RegisterClasses();
 	Store store("scriptluau_test");
@@ -135,46 +217,6 @@ TEST_CASE("a data package can set a detached RigKeypoint joint", "[scriptluau][d
 	);
 	CHECK(result.Terminal == engine::script::DataScriptPackageRunResult::State::Completed);
 	CHECK(result.Error.empty());
-}
-
-TEST_CASE(
-	"the luau storm service authors one physics resource and samples its field", "[scriptluau][storm]"
-) {
-	RegisterClasses();
-	Store store("scriptluau_storm");
-	const auto runtime = MakeLuauRuntime(store);
-
-	REQUIRE(runtime->Run(R"(
-		Storm.Preset("EF4")
-		Storm.Configure({ Position = Vector3.new(4, 0, 8), LifecycleEnabled = true })
-		local field = Storm.Sample(Vector3.new(32, 12, 8))
-		local snapshot = Storm.Snapshot()
-		local visibility = Storm.Visibility(Vector3.new(32, 12, 8), 400)
-		local damage = Storm.Damage(Vector3.new(32, 12, 8))
-		assert(field.Influence > 0 and snapshot.Position == Vector3.new(4, 0, 8))
-		assert(snapshot.Parameters.Energy > 0 and snapshot.LifecycleEnabled)
-		assert(visibility.EffectiveDistance > 0 and damage.Potential >= 0)
-	)"));
-
-	const engine::physics::Storm *storm = engine::physics::StormOf(store);
-	REQUIRE(storm != nullptr);
-	CHECK(storm->State.Position.FuzzyEq({4.0f, 0.0f, 8.0f}));
-	CHECK(storm->State.LifecycleEnabled);
-}
-
-TEST_CASE("the luau storm service refuses client-side authoring", "[scriptluau][storm]") {
-	RegisterClasses();
-	Store store("scriptluau_storm_client");
-	const auto runtime = MakeLuauRuntime(
-		store,
-		{
-			.Role = engine::script::HostRole::OfClient(),
-		}
-	);
-
-	CHECK_FALSE(runtime->Run("Storm.Configure({ Energy = 1 })"));
-	CHECK(runtime->LastError().find("authoritative server") != std::string::npos);
-	CHECK(engine::physics::StormOf(store) == nullptr);
 }
 
 TEST_CASE("luau package runtime exposes only immutable package data", "[scriptluau][data-script-package]") {
@@ -489,6 +531,36 @@ TEST_CASE("luau refuses virtual classes and still creates their leaves", "[scrip
 	CHECK(runtime->Run("assert(Instance.new('Part'):IsA('BasePart'))"));
 }
 
+// Scripts key tables by instance, so every path back to one entity must hand
+// over the same userdata, and a weak-keyed entry must live while it is held.
+TEST_CASE("every path to an instance returns one Luau value", "[scriptluau]") {
+	RegisterClasses();
+	Store store("scriptluau_instance_identity");
+
+	const auto runtime = MakeLuauRuntime(store);
+	const bool ran = runtime->Run(R"(
+local m = Instance.new('Model')
+m.Name = 'Held'
+m.Parent = workspace
+local found = workspace:FindFirstChildOfClass('Model')
+assert(rawequal(found, m) and found == m)
+assert(({ [m] = true })[workspace:FindFirstChild('Held')])
+local listed = false
+for _, child in workspace:GetChildren() do
+    listed = listed or rawequal(child, m)
+end
+assert(listed)
+assert(rawequal(m.Parent, workspace) and rawequal(game.Workspace, workspace))
+local weak = setmetatable({}, { __mode = 'k' })
+weak[m] = 1
+found = nil
+for _ = 1, 200000 do local _ = {} end
+assert(weak[workspace.Held] == 1)
+)");
+	INFO(runtime->LastError());
+	CHECK(ran);
+}
+
 TEST_CASE("luau creates shader scripts and writes their source", "[scriptluau][shaders]") {
 	RegisterClasses();
 	engine::scene::ShaderScriptClass();
@@ -509,4 +581,143 @@ TEST_CASE("luau creates shader scripts and writes their source", "[scriptluau][s
 	REQUIRE(shader.Found);
 	CHECK(shader.Code == "#version 450\nvoid main() {}");
 	CHECK(shader.Revision > 0);
+}
+
+TEST_CASE("module factories and deferred Luau work keep their caller side", "[scriptluau][client]") {
+	using namespace engine;
+	RegisterClasses();
+	Store store("scriptluau_module_ownership");
+	StageModule(store, "factory.luau", "Factory", R"(
+local server = game:GetService('RunService'):IsServer()
+local initial = Instance.new('Part', workspace)
+initial.Name = server and 'ServerModuleInit' or 'ClientModuleInit'
+return function(name)
+    assert(game:GetService('RunService'):IsServer() == server)
+    local part = Instance.new('Part', workspace)
+    part.Name = name
+end
+)");
+	const std::string_view source = R"(
+local server = game:GetService('RunService'):IsServer()
+local prefix = server and 'ServerModule' or 'ClientModule'
+local make = require(workspace.Factory)
+make(prefix)
+task.defer(function() make(prefix .. 'Deferred') end)
+local changedEnvironment = function()
+    local part = Instance.new('Part', workspace)
+    part.Name = prefix .. 'Environment'
+end
+assert(not pcall(function()
+    setfenv(changedEnvironment, {Instance = Instance, workspace = workspace})
+end))
+changedEnvironment()
+)";
+	const auto runtime = MakeLuauRuntime(store, {.Role = script::HostRole::OfBoth()});
+	REQUIRE(runtime != nullptr);
+	for (const bool client : {false, true}) {
+		const auto path = client ? "client-module.luau" : "server-module.luau";
+		store.ResourceMutable<script::SourceCache>()->Set(core::Name(path), source);
+		const auto instance = script::MakeScript(store, path, client ? "Client" : "Server", client);
+		REQUIRE(instance != ecs::NULL_ENTITY);
+		const bool ran = runtime->RunInstance(instance);
+		INFO(runtime->LastError());
+		REQUIRE(ran);
+	}
+	const bool ticked = runtime->Heartbeat(1.0f / 60.0f);
+	INFO(runtime->LastError());
+	REQUIRE(ticked);
+	for (const std::string_view suffix : {"", "Init", "Deferred", "Environment"}) {
+		const auto client =
+			store.FindFirstChild(scene::WorkspaceOf(store), "ClientModule" + std::string(suffix));
+		const auto server =
+			store.FindFirstChild(scene::WorkspaceOf(store), "ServerModule" + std::string(suffix));
+		REQUIRE(client != ecs::NULL_ENTITY);
+		REQUIRE(server != ecs::NULL_ENTITY);
+		CHECK(ecs::Store::IsPredicted(client));
+		CHECK(store.Has<ecs::ClientLocal>(client));
+		CHECK_FALSE(ecs::Store::IsPredicted(server));
+	}
+}
+
+namespace {
+	// A skinning loop over a 4096-vertex buffer that writes a digest of its
+	// output bytes to `workspace.Name`. `header` goes first, so `--!native`
+	// opts the whole chunk in.
+	std::string SkinDigest(std::string_view header) {
+		return std::string(header) + R"(
+local count = 4096
+local input, out = buffer.create(count * 12), buffer.create(count * 12)
+for i = 0, count * 3 - 1 do buffer.writef32(input, i * 4, (i % 97) * 0.013 - 0.5) end
+local function skin(m: {number})
+	for v = 0, count - 1 do
+		local o = v * 12
+		local x, y, z = buffer.readf32(input, o), buffer.readf32(input, o + 4), buffer.readf32(input, o + 8)
+		buffer.writef32(out, o, m[1] * x + m[2] * y + m[3] * z + m[4])
+		buffer.writef32(out, o + 4, m[5] * x + m[6] * y + m[7] * z + m[8])
+		buffer.writef32(out, o + 8, m[9] * x + m[10] * y + m[11] * z + m[12])
+	end
+end
+skin({0.9, 0.1, 0, 0.2, -0.1, 0.95, 0.05, 0, 0, 0, 1.1, -0.3})
+local hash = 5381
+for i = 0, count * 12 - 1 do hash = (hash * 33 + buffer.readu8(out, i)) % 4294967296 end
+local v = vector.create(1, 2, 3)
+workspace.Name = `{hash} {vector.dot(v, v)}`
+)";
+	}
+
+	std::string RunDigest(engine::script::ScriptOrigin origin, std::string_view header, bool &native) {
+		RegisterClasses();
+		Store store("luau_native");
+		engine::scene::InstallServices(store);
+		const auto runtime = MakeLuauRuntime(store, {.Role = {}, .Origin = origin});
+		REQUIRE(runtime != nullptr);
+		native = runtime->NativeCode();
+		const bool ran = runtime->Run(SkinDigest(header));
+		INFO(runtime->LastError());
+		REQUIRE(ran);
+		return std::string(store.InstanceNameOf(engine::scene::WorkspaceOf(store)).Text());
+	}
+}
+
+TEST_CASE("only a plugin runtime runs native code, and it agrees with bytecode", "[script][luau][native]") {
+	bool native = false;
+	const std::string game = RunDigest(engine::script::ScriptOrigin::Game, "--!native", native);
+	CHECK_FALSE(native);
+
+	const std::string interpreted = RunDigest(engine::script::ScriptOrigin::Plugin, "", native);
+	const std::string compiled = RunDigest(engine::script::ScriptOrigin::Plugin, "--!native", native);
+	CHECK(native == (luau_codegen_supported() != 0));
+	CHECK(game == interpreted);
+	CHECK(compiled == interpreted);
+	CHECK(interpreted.ends_with(" 14"));
+}
+
+// A plugin times its own work, so its `os.clock()` moves inside one function. A
+// game's stays on the per-tick sample, which is what keeps a replay exact.
+TEST_CASE("only a plugin's os.clock moves within a tick", "[scriptluau][clock]") {
+	constexpr std::string_view source = R"(
+local before = os.clock()
+local sum = 0
+for i = 1, 1000000 do sum += i end
+local after = os.clock()
+workspace.Name = after > before and 'moved' or 'held'
+if debug then
+    debug.profilebegin('outer')
+    debug.profilebegin('left open')
+    debug.profileend()
+end
+)";
+	for (const auto origin : {engine::script::ScriptOrigin::Game, engine::script::ScriptOrigin::Plugin}) {
+		RegisterClasses();
+		Store store("luau_clock");
+		engine::scene::InstallServices(store);
+		const auto runtime = MakeLuauRuntime(store, {.Role = {}, .Origin = origin});
+		REQUIRE(runtime != nullptr);
+		const bool ran = runtime->Run(source);
+		INFO(runtime->LastError());
+		REQUIRE(ran);
+		const bool plugin = origin == engine::script::ScriptOrigin::Plugin;
+		CHECK(store.InstanceNameOf(engine::scene::WorkspaceOf(store)).Text() == (plugin ? "moved" : "held"));
+		CHECK(runtime->Run("assert(debug == nil)") != plugin);
+	}
 }

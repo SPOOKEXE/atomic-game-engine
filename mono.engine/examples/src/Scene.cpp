@@ -2,20 +2,25 @@
 #include <engine/core/Paths.hpp>
 #include <engine/ecs/Enums.hpp>
 #include <engine/ecs/Property.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/examples/DemosLoader.hpp>
 #include <engine/examples/Scene.hpp>
+#include <engine/gui/PlayerGui.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
+#include <engine/physics/Broadphase.hpp>
+#include <engine/physics/Clock.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/Controls.hpp>
 #include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Controls.hpp>
 #include <engine/script/Instances.hpp>
+#include <engine/script/PlayerGui.hpp>
 #include <engine/script/Runtime.hpp>
-#include <engine/script/SourceCache.hpp>
 #include <engine/scripthost/Runtime.hpp>
 
 #include <algorithm>
@@ -51,9 +56,8 @@ namespace engine::examples {
 			path = DemosLoader().Directory(DemoKind::Script) / "client" / "DemoCameras" / filename;
 			if (!std::filesystem::is_regular_file(path, failure)) return ecs::NULL_ENTITY;
 		}
-		const auto starter = scene::ServiceOf(store, ecs::Classes::Find(core::Name("StarterPlayer")));
-		const auto scripts =
-			scene::ServiceUnder(store, starter, ecs::Classes::Find(core::Name("StarterPlayerScripts")));
+		const auto starter = store.FindFirstRoot("StarterPlayer");
+		const auto scripts = store.FindFirstChild(starter, "StarterPlayerScripts");
 		if (scripts == ecs::NULL_ENTITY) return ecs::NULL_ENTITY;
 		const auto absolute = std::filesystem::absolute(path);
 		const auto relative = std::filesystem::relative(absolute, core::Paths::Assets(), failure);
@@ -81,9 +85,14 @@ namespace engine::examples {
 		bool StartDemoCamera(Store &store, script::Runtime &runtime, ecs::Entity source, std::string &error) {
 			if (source == ecs::NULL_ENTITY || !runtime.Role().Client) return true;
 			const auto *local = store.Resource<scene::LocalPlayer>();
-			const auto player = local != nullptr && store.Alive(local->Instance)
-									? local->Instance
-									: scene::AddPlayer(store, "Player", true, 1);
+			const bool joined = local == nullptr || !store.Alive(local->Instance);
+			const auto player = joined ? scene::AddPlayer(store, "Player", true, 1) : local->Instance;
+			// A player that joins after the scene ran gets StarterGui copied into
+			// its PlayerGui, as the client does on join. Either way the local
+			// copies a client script reads and writes are made before it starts,
+			// so it sees the interface the scene just built.
+			if (joined) (void)script::ResetPlayerGui(store, player);
+			(void)gui::RefreshPlayerGuiProjection(store, player, scene::CharacterOf(store, player));
 			const auto scripts = store.FindFirstChild(player, "PlayerScripts");
 			if (scripts == ecs::NULL_ENTITY) {
 				error = "the local player has no PlayerScripts for the demo camera";
@@ -92,6 +101,21 @@ namespace engine::examples {
 			// The player can precede the scene builder. Clone the completed config,
 			// rather than running the template or retaining an earlier empty copy.
 			if (const auto old = store.FindFirstChild(scripts, "DemoCamera"); old != ecs::NULL_ENTITY) {
+				store.EachChild(old, [&](ecs::Entity marker) {
+					const auto name = store.InstanceNameOf(marker);
+					if ((name != core::Name("PublishedCamera") && name != core::Name("PublishedRoot")) ||
+						store.ClassOf(marker) != ecs::Classes::Find(core::Name("ObjectValue")))
+						return;
+					ecs::Entity published{};
+					if (!store.GetProperty(marker, core::Name("Value"), &published, sizeof(published)) ||
+						!store.Alive(published) || !Store::IsPredicted(published) ||
+						!ecs::IsClientLocalInstance(store, published))
+						return;
+					if (name == core::Name("PublishedCamera") &&
+						store.ClassOf(published) != scene::CameraClass())
+						return;
+					store.DestroyInstance(published);
+				});
 				store.DestroyInstance(old);
 			}
 			const auto camera = store.ClonePredictedInstance(source);
@@ -99,6 +123,8 @@ namespace engine::examples {
 				error = "the world refused the local demo camera script";
 				return false;
 			}
+			store.Set(camera, ecs::ClientLocal{});
+			store.EachDescendant(camera, [&](ecs::Entity child) { store.Set(child, ecs::ClientLocal{}); });
 			store.SetParent(camera, scripts);
 			if (!store.HasResource<scene::CameraController>()) store.SetResource(scene::CameraController{});
 			if (runtime.RunNewScripts(std::array{camera}) != 1) {
@@ -107,6 +133,7 @@ namespace engine::examples {
 			}
 			return true;
 		}
+
 		// Where a scene's own Luau modules are staged.
 		//
 		// `Magic.luau` and `Magic` both answer the same directory, so a
@@ -307,7 +334,6 @@ namespace engine::examples {
 			error = runtime->LastError().empty() ? "the scene script did not run" : runtime->LastError();
 			return false;
 		}
-
 		if (!StartDemoCamera(store, *runtime, demoCamera, error)) return false;
 
 		// **One beat with a zero delta before measuring, and that is what makes
@@ -322,6 +348,9 @@ namespace engine::examples {
 		//
 		// A zero delta rather than a tick's worth: this must not move the
 		// simulation forward, only settle it.
+		// Physics remains optional for bare loads; when a host prepared it,
+		// refresh authored colliders before startup heartbeat queries run.
+		if (physics::PhysicsClockOf(store) != nullptr) physics::SyncBroadphase(store);
 		if (!runtime->Heartbeat(0.0f)) {
 			error = runtime->LastError();
 			return false;
@@ -356,19 +385,33 @@ namespace engine::examples {
 			(void)scene::SnapPortalTransit(world);
 		});
 
-		scheduler.Add("script-heartbeat", Phase::Simulation, [runtime](Store &world) {
-			// **The fixed tick delta, never a frame time.** A script
-			// integrating against wall time puts the scene somewhere else
-			// on a busy machine, and the recording stops replaying - which
-			// is the desync rule 5 names arriving through the call a script
-			// uses most.
-			if (!runtime->Heartbeat(world.Time().Delta)) {
-				// Logged once per tick rather than swallowed. A scene that
-				// silently stopped animating is a bug report with nothing
-				// in it.
-				ENGINE_ERROR("heartbeat: {}", runtime->LastError());
-			}
-		});
+		scheduler.Add(
+			"script-heartbeat",
+			Phase::Simulation,
+			[runtime](Store &world) {
+				if (runtime->Role().Client) runtime->RunNewScripts(script::ClientScriptsIn(world));
+				// **The fixed tick delta, never a frame time.** A script
+				// integrating against wall time puts the scene somewhere else
+				// on a busy machine, and the recording stops replaying - which
+				// is the desync rule 5 names arriving through the call a script
+				// uses most.
+				if (!runtime->Heartbeat(world.Time().Delta)) {
+					// Logged once per tick rather than swallowed. A scene that
+					// silently stopped animating is a bug report with nothing
+					// in it.
+					ENGINE_ERROR("heartbeat: {}", runtime->LastError());
+				}
+				// After the beat, so the PlayerGui copies StartDemoCamera made
+				// show what the scene wrote to their sources on this same tick.
+				if (const auto *local = world.Resource<scene::LocalPlayer>();
+					runtime->Role().Client && local != nullptr)
+					(void)gui::RefreshPlayerGuiProjection(
+						world, local->Instance, scene::CharacterOf(world, local->Instance)
+					);
+			},
+			{},
+			ecs::SystemLifetime::WorldBound
+		);
 
 		// **Handed back only on success**, so a caller cannot be given a VM for
 		// a world this function has just emptied.

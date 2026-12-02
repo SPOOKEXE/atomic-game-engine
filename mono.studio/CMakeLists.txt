@@ -14,12 +14,6 @@
 # harness is: under the `server` preset there is no renderer to link and this is
 # absent rather than stubbed.
 
-# The node graph library this editor is the only consumer of; its own
-# CMakeLists says why it lives here rather than in `mono.engine/`. Declared
-# before the library below, which names `Mono::nodegraph` and needs the alias
-# to exist by then.
-add_subdirectory(nodegraph)
-
 mono_add_library(studio
 	TIER client
 	NAMESPACE Mono
@@ -30,8 +24,13 @@ mono_add_library(studio
 		Engine::world
 		Engine::datastore
 		Engine::scene
+		Engine::weather
+		# The focused Play viewport consumes listener-local weather thunder.
+		Engine::audio
 		Engine::effects
 		Engine::script
+		# The procedural editor authors recipes and compares canonical region keys.
+		Engine::procedural
 
 		# L11, `shared`. **Because script plugins and the command bar each open
 		# their own VM.** `Plugins.cpp`, `CommandBar.cpp` and `ScriptEditor.cpp` each
@@ -40,6 +39,7 @@ mono_add_library(studio
 		Engine::scripthost
 
 		Engine::graph
+		Engine::imagegraph
 
 		# L6, `shared`. The simulation. **Named here rather than reached
 		# through `Engine::script`**, which is where it was arriving from: since
@@ -69,26 +69,10 @@ mono_add_library(studio
 		Engine::examples
 
 		# L12, `client`. The renderer, and the interface layer that records into
-		# its frames. `Engine::ui` is where Dear ImGui is public; `nodegraph`
-		# below vendors it too, but privately.
+		# its frames. `Engine::ui` is where Dear ImGui is public, with the
+		# ImGui painter for `angview` node graph canvases.
 		Engine::render
 		Engine::ui
-
-		# `client`, no layer. The node graph, its evaluator and its canvas -
-		# `nodegraph/` beside this file since v0.19. It was a vendored submodule
-		# until v0.18.0 and `Engine::nodegraph` until v0.19, and it is here now
-		# because this is the only target in the repository that links it: an
-		# imgui-carrying `client` library nothing in the engine reaches is an
-		# editor widget library, not a layer of the engine.
-		#
-		# **Public, and it has to be.** `studio::Editor` holds the render
-		# pipeline graph, canvas and evaluator by value. Those types are named
-		# in `studio/Editor.hpp` and cannot be hidden without a pimpl over the
-		# editor's whole state.
-		#
-		# Production graph editors register their own node types in this target;
-		# the library itself has no host-specific vocabulary.
-		Mono::nodegraph
 
 		# `shared`. The origin policy used when the editor publishes its
 		# engine-owned local content workspace. Store paths, imports and listings
@@ -169,6 +153,30 @@ mono_add_library(studio
 	ALLOW_TIER_ESCAPE Mono::server
 )
 
+# The engine API dump, embedded so script completion resolves members, services
+# and signatures without reading the repository at run time. Configure watches
+# the file, so `just bindings` reaches the editor on the next build. Chunked
+# because MSVC refuses one raw string literal over 65,535 bytes.
+set(studio_api_dump "${CMAKE_SOURCE_DIR}/mono.engine/script/bindings/api-dump.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${studio_api_dump}")
+file(READ "${studio_api_dump}" studio_api_dump_contents)
+string(LENGTH "${studio_api_dump_contents}" studio_api_dump_total)
+set(STUDIO_API_DUMP_LITERALS "")
+set(studio_api_dump_index 0)
+set(studio_api_dump_offset 0)
+while(studio_api_dump_offset LESS studio_api_dump_total)
+	string(SUBSTRING "${studio_api_dump_contents}" ${studio_api_dump_offset} 16384 studio_api_dump_chunk)
+	string(APPEND STUDIO_API_DUMP_LITERALS
+		"\tR\"API_DUMP_${studio_api_dump_index}(${studio_api_dump_chunk})API_DUMP_${studio_api_dump_index}\"\n")
+	math(EXPR studio_api_dump_offset "${studio_api_dump_offset} + 16384")
+	math(EXPR studio_api_dump_index "${studio_api_dump_index} + 1")
+endwhile()
+configure_file(
+	"${CMAKE_CURRENT_SOURCE_DIR}/cmake/EngineApiDump.hpp.in"
+	"${CMAKE_CURRENT_BINARY_DIR}/generated/EngineApiDump.hpp"
+	@ONLY)
+target_include_directories(studio_lib PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+
 mono_add_program(studio
 	TIER client
 	SOURCE app/main.cpp
@@ -180,6 +188,8 @@ mono_add_program(studio
 # The product MCP contract suite speaks the loopback wire directly.
 if(TARGET test_studio)
 	target_link_libraries(test_studio PRIVATE Vendor::asio Vendor::json)
+	# The example plugins are loaded by `studio.plugins` straight from the tree.
+	target_compile_definitions(test_studio PRIVATE STUDIO_EXAMPLE_PLUGINS="${CMAKE_CURRENT_SOURCE_DIR}/plugins")
 endif()
 
 # --- the studio's own panels, authored in TypeScript --------------------------

@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -91,6 +92,19 @@ namespace invariants_test {
 		uint32_t Second = 0;
 	};
 
+	// A transient resource can be serialisable while its writer emits no bytes.
+	struct EmptyEncoded {
+		uint32_t Value = 0;
+	};
+
+	void WriteEmpty(ByteWriter &, const void *, size_t) {}
+
+	void ReadEmpty(ByteReader &, void *destination, size_t count) {
+		auto *values = static_cast<EmptyEncoded *>(destination);
+		for (size_t index = 0; index < count; index++)
+			values[index] = {};
+	}
+
 	void WriteLopsided(ByteWriter &writer, const void *source, size_t count) {
 		const auto *values = static_cast<const Lopsided *>(source);
 		for (size_t index = 0; index < count; index++) {
@@ -119,7 +133,7 @@ namespace invariants_test {
 
 	std::vector<std::string> RulesFor(std::string_view component) {
 		std::vector<std::string> found;
-		for (const ComponentComplaint &complaint : AuditComponents()) {
+		for (const ComponentComplaint &complaint : AuditComponents(component)) {
 			if (complaint.Component.Text() == component) {
 				found.push_back(complaint.Rule);
 			}
@@ -167,6 +181,12 @@ TEST_CASE("a reader that consumes less than its writer produced is named", "[ecs
 	Components::Register<Lopsided>("test.Lopsided", WriteLopsided, ReadLopsided);
 
 	REQUIRE(Mentions(RulesFor("test.Lopsided"), "different number of bytes"));
+}
+
+TEST_CASE("a zero-byte codec survives the component audit", "[ecs][invariants]") {
+	Components::Register<EmptyEncoded>("test.EmptyEncoded", WriteEmpty, ReadEmpty);
+
+	REQUIRE(RulesFor("test.EmptyEncoded").empty());
 }
 
 TEST_CASE("a wire format that lies about its width is named", "[ecs][invariants]") {
@@ -218,6 +238,25 @@ TEST_CASE("a wire decoder that is not total is named", "[ecs][invariants]") {
 	REQUIRE(Mentions(RulesFor("test.Partial"), "total over its input"));
 }
 
+namespace invariants_test {
+	struct Throwing {
+		uint32_t Value = 0;
+	};
+	void WriteThrowing(ByteWriter &writer, const void *source, size_t count) {
+		const auto *values = static_cast<const Throwing *>(source);
+		for (size_t index = 0; index < count; index++)
+			writer.WriteUInt32(values[index].Value);
+	}
+	void ReadThrowing(ByteReader &, void *, size_t) {
+		throw std::runtime_error("refused");
+	}
+}
+
+TEST_CASE("a reader that throws is named rather than ending the audit", "[ecs][invariants]") {
+	Components::Register<Throwing>("test.Throwing", WriteThrowing, ReadThrowing);
+	REQUIRE(Mentions(RulesFor("test.Throwing"), "threw during the audit"));
+}
+
 TEST_CASE("every component this module registers obeys every rule", "[ecs][invariants]") {
 	// **Kept to `ecs.`, which is this module's own.** The rest of this binary's
 	// registry is the fixtures every other suite here declares, and several of
@@ -242,6 +281,7 @@ TEST_CASE("every component this module registers obeys every rule", "[ecs][invar
 namespace invariants_test {
 	struct Dial {
 		float Value = 0.5f;
+		uint32_t HiddenWrites = 0;
 	};
 
 	// Declared once and shared, because `Classes::Register` is idempotent and a
@@ -285,7 +325,33 @@ namespace invariants_test {
 	}
 }
 
-TEST_CASE("a setter that reaches the bytes behind the store's back is named", "[ecs][invariants]") {
+TEST_CASE("a clean idempotent setter preserves dirty tracking for actual changes", "[ecs][invariants]") {
+	PropertyDescriptor property = DialProperty("Idempotent");
+	property.Set = [](Store &store, Entity instance, const void *value) -> bool {
+		const auto *dial = store.Get<Dial>(instance);
+		if (dial == nullptr) return false;
+		const float requested = *static_cast<const float *>(value);
+		if (dial->Value == requested) return true;
+		store.GetMutable<Dial>(instance)->Value = requested;
+		return true;
+	};
+	Classes::Computed(Widget(), property);
+	CHECK(PropertyRulesFor("Idempotent").empty());
+
+	Store store("invariants.idempotent");
+	const auto instance = store.CreateInstance(Widget(), "dial");
+	store.Observe<Dial>();
+	store.ClearChanges();
+	const float changed = .75f;
+	REQUIRE(property.Set(store, instance, &changed));
+	CHECK(store.Get<Dial>(instance)->Value == changed);
+	CHECK(store.Changed<Dial>(instance));
+	store.ClearChanges();
+	REQUIRE(property.Set(store, instance, &changed));
+	CHECK_FALSE(store.Changed<Dial>(instance));
+}
+
+TEST_CASE("a setter that changes bytes behind the store's back is named", "[ecs][invariants]") {
 	PropertyDescriptor property = DialProperty("Unmarked");
 
 	// `const_cast` off a `Get` rather than `GetMutable`, which is the shape of
@@ -297,13 +363,25 @@ TEST_CASE("a setter that reaches the bytes behind the store's back is named", "[
 		if (dial == nullptr) {
 			return false;
 		}
-		const_cast<Dial *>(dial)->Value = *static_cast<const float *>(value);
+		const_cast<Dial *>(dial)->Value = *static_cast<const float *>(value) + 1.0f;
 		return true;
 	};
 
 	Classes::Computed(Widget(), property);
 
 	REQUIRE(Mentions(PropertyRulesFor("Unmarked"), "marks none of the components"));
+}
+
+TEST_CASE("an unchanged getter does not hide reverted unmarked backing mutations", "[ecs][invariants]") {
+	PropertyDescriptor property = DialProperty("HiddenMutation");
+	property.Set = [](Store &store, Entity instance, const void *) -> bool {
+		const auto *dial = store.Get<Dial>(instance);
+		if (dial == nullptr) return false;
+		const_cast<Dial *>(dial)->HiddenWrites ^= 1;
+		return true;
+	};
+	Classes::Computed(Widget(), property);
+	REQUIRE(Mentions(PropertyRulesFor("HiddenMutation"), "marks none of the components"));
 }
 
 TEST_CASE("a read-only property whose setter writes is named", "[ecs][invariants]") {

@@ -2,6 +2,28 @@
 
 L12, `client` tier. Absent from the server binary entirely.
 
+## Layout
+
+`src/`, `include/engine/render/` and `tests/` share one set of seam folders.
+The frame core (`Renderer`, `RendererState`, the scene and target passes)
+stays at the root. Put a new file in the folder of the seam it serves:
+
+| Folder | Holds |
+|---|---|
+| `capture/` | data capture, view recording, readback, observation |
+| `compute/` | compute graphs and the image graph GPU host |
+| `diagnostics/` | debug panels, statistics, timestamps, probes |
+| `interface/` | GUI passes, glyph atlases, spatial canvases, viewport frames, overlay |
+| `nodes/` | render pipeline node families (`src/` only) |
+| `pipeline/` | graph runner, pipeline compiler and registry, node executor |
+| `portal/` | portal exchange, capture trees, portal images and shadows |
+| `presentation/` | world presentation, frame batching, instance packing, animation |
+| `resources/` | mesh, texture and shader tables, editable meshes and images, LOD |
+| `weather/` | weather GPU simulation, residency, effects and shadows |
+
+Private headers are included by their path from `src/`, for example
+`#include "portal/PortalResidentImages.hpp"`. All of it is one CMake target.
+
 ## No SDL GPU header in a public header, and no SDL GPU type in `Renderer.hpp`
 
 Two claims, and they are not the same claim. Keeping them apart is the point,
@@ -29,6 +51,28 @@ Until v0.19 this section claimed the first sentence for every public header,
 which was true of `Renderer.hpp` and false of the module. If a third header
 grows an SDL type, the question to answer here is why it is not a fourth
 mistake.
+
+## A feature is a header of free functions, not members of `Renderer`
+
+`Renderer.hpp` is included by about 300 build outputs, so every line added to
+it rebuilds most of the tree. `Renderer` keeps the core: lifetime, frames,
+meshes, textures, shaders, pipelines and settings. A feature (path tracing,
+texture streaming, image graphs, data capture, scene and resource capture,
+portal images, spatial depth, pipeline observation) is declared as free
+functions in `engine::render`, first parameter `Renderer &`, in its own header
+under `include/engine/render/<area>/`:
+
+    render::TraceReference(renderer, view, 64, rgba);   // raytrace/PathTracer.hpp
+
+The definition stays in `src/` and reaches the private state through the one
+friend that exists for this, `src/RendererAccess.hpp`:
+
+    auto &State = RendererAccess::State(renderer);
+
+A new feature therefore adds a header and a definition and leaves
+`Renderer.hpp` alone. Add a member only when the core itself changes. A
+widely included header that only passes a `Renderer &` along declares
+`class Renderer;` instead of including `Renderer.hpp`.
 
 ## What crosses into this module is `scene`, and the conversion happens here
 
@@ -239,7 +283,7 @@ strictly better: the old one could only catch a seventh entry added to one side.
 left.** A pass drawn by calling `SDL_BeginGPURenderPass` inline is invisible to
 the graph, and `src/Renderer.cpp` did that inside a `RenderView` that ran 5,485
 lines - two fifths of the module - holding its node handlers as lambdas over its
-own locals. `docs/ARCH_REVIEW.md` C2 is the finding; `D00016` is the entry.
+own locals. `docs/retired/ARCH_REVIEW.md` C2 is the finding; `D00016` is the entry.
 
 **Fifteen calls rather than the eighteen C2 counted**, because three of the
 eighteen were `ENGINE_ERROR` strings naming the function rather than calls to
@@ -306,7 +350,7 @@ developer waits on is the wall clock, and the module no longer has a unit long
 enough to be the whole build's critical path - which was the other half of C2's
 argument.
 
-**`docs/ARCH_REVIEW.md` E2 estimated 22 s off the tree's wall clock and that
+**`docs/retired/ARCH_REVIEW.md` E2 estimated 22 s off the tree's wall clock and that
 number is stale.** It was derived from `Renderer.cpp` at 31.2 s, measured with
 another job stealing 420% CPU and before E1's include fixes landed. The same
 unit is 10.6 s today, so the saving available from this change was at most about
@@ -418,7 +462,7 @@ does not have to be published to be tested.
 
 **What that file is, and what it is not.** Until v0.19 this section pointed at a
 `Primitives.hpp` and a `tests/Primitives.cpp` that did not exist, and
-`docs/ARCH_REVIEW.md` B recorded the gap as "the built-in shapes are back inside
+`docs/retired/ARCH_REVIEW.md` B recorded the gap as "the built-in shapes are back inside
 `src/Renderer.cpp` and `src/InterfacePass.cpp`, where nothing checks their
 winding". **That description was wrong and the gap was real.** The built-in
 shapes are `assets::MakeBuiltin` and `assets/tests/Builtin.cpp` checks every
@@ -473,34 +517,28 @@ target and bound to another.
 pass would run and its result would be discarded, which is a caller mistake
 worth reporting rather than a state to tolerate.
 
-## A frame is recorded by one thread, and that is a contract
+## Public renderer ownership stays on the owner thread
 
 `Render` and `Shutdown` abort when called from a thread other than the one that
-called `Initialise`. Draw several viewports one after another; do not record two
-frames at once.
+called `Initialise`. There is no public rebind, and two public frames are never
+recorded at once. Viewports remain ordered so each world pass writes its scene
+target before the interface pass samples it in the final composition.
 
-This is a design decision rather than a limitation nobody got round to lifting.
-The passes share **one command buffer and one device**, so parallel recording
-would serialise at submit and buy nothing - and it would cost the property that
-makes a viewport correct, which is that the world pass writes a scene target
-*before* the interface pass samples it in the same buffer. An editor's imgui
-draw lists are recorded before the renderer runs and bind whatever texture
-exists at that moment, so the ordering inside one buffer is the whole reason a
-docked viewport shows this frame instead of the last one.
+An opt-in private recording path is allowed because owner-thread profiling
+measured CPU recording cost: with GCC 13.3.0 `-O3`, the `bench` preset, an RTX 4090,
+Vulkan, and NVIDIA 580.173.02, 1,024 resident named-mesh runs per view and a
+moving camera at 128x128 took 264-287 us of draw-slot self time for one view and
+2.10-2.20 ms for eight views. CPU spans had zero drops. This measures CPU work;
+it does not establish GPU overlap.
 
-**It is checked rather than written down, because this repository has twice
-found a claim that had quietly stopped being true.** v0.7 recorded the
-sequential-drawing decision in `ROADMAP.md` and enforced nothing; a sentence in
-a document is not a constraint, and the failure it guards against - a second
-viewport recording from a worker - produces a driver validation error or a frame
-of somebody else's geometry, neither of which points back at the thread that
-caused it.
-
-There is deliberately **no handoff**, unlike `ecs::Store::BindToCallingThread`.
-A store is picked up by a different worker every tick and a device is not, so a
-public rebind here would be a seam for exactly the thing the contract forbids.
-Revisit when a viewport's *record* is measurable; at the sizes measured it is
-not.
+Workers may record only immutable copied plans into private per-thread command
+contexts, in a bounded batch. Each SDL command buffer must be acquired, used,
+and submitted or canceled on the same thread. Workers do not prepare or cycle
+resources, publish shared resources, or compose the frame. The owner freezes
+resource generations, establishes explicit dependencies, prepares and cycles
+resources, joins every worker before publication and final ordered composition,
+and cleans up failed work. A working serial fallback remains available. Public
+renderer ownership and lifecycle stay on the owner thread.
 
 ## One buffer pair for every mesh, and a name resolves to a range
 

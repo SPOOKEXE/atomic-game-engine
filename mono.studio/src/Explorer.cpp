@@ -1,21 +1,29 @@
 #include "SourceEditor.hpp"
 
+#include <engine/core/Paths.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/game/Values.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/script/Instances.hpp>
+#include <engine/script/SourceCache.hpp>
 #include <engine/ui/Fonts.hpp>
 #include <engine/ui/PerCallSite.hpp>
 #include <engine/ui/Theme.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
+#include <filesystem>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <studio/Complete.hpp>
 #include <studio/Editor.hpp>
 #include <studio/Keybinds.hpp>
 #include <studio/Widgets.hpp>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace studio {
@@ -27,18 +35,14 @@ namespace studio {
 	using engine::ecs::Store;
 
 	namespace {
-		// The drag-and-drop payload: an entity, moved within one world.
-		//
-		// **Within one world, and the type name is what enforces it.** An
-		// `Entity` is a handle inside one store and means nothing in another,
-		// so a payload accepted across worlds would reparent a row onto a
-		// number that happens to exist there. The world is carried alongside
-		// and checked rather than assumed.
+		// A drag retains its source store incarnation because world and entity
+		// handles can both be reused before the mouse is released.
 		constexpr const char *DRAG_TYPE = "studio.instance";
 
 		struct DragPayload {
 			uint32_t World = 0;
 			engine::ecs::Entity Instance;
+			uint64_t StoreIdentity = 0;
 		};
 
 		// A cached, filtered list of every class an author may insert.
@@ -178,13 +182,20 @@ namespace studio {
 		if (ImGui::MenuItem(
 				"Rename", Keybinds::Of(Action::Rename).Text().c_str(), false, haveInstance && !service
 			)) {
+			PendingRenameStartWorld = world;
 			PendingRenameStart = instance;
 		}
-		if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, haveInstance)) {
-			PendingDuplicate = true;
+		if (ImGui::MenuItem(
+				"Duplicate", Keybinds::Of(Action::Duplicate).Text().c_str(), false, haveInstance
+			)) {
+			PendingDuplicate.World = world;
+			PendingDuplicate.Instances =
+				world == SelectionWorld && IsSelected(instance) ? Selection : std::vector<Entity>{instance};
 		}
-		if (ImGui::MenuItem("Delete", "Del", false, haveInstance)) {
-			PendingDelete = true;
+		if (ImGui::MenuItem("Delete", Keybinds::Of(Action::Delete).Text().c_str(), false, haveInstance)) {
+			PendingDelete.World = world;
+			PendingDelete.Instances =
+				world == SelectionWorld && IsSelected(instance) ? Selection : std::vector<Entity>{instance};
 		}
 
 		if (haveInstance) {
@@ -208,7 +219,10 @@ namespace studio {
 				const bool following = follow == instance;
 				if (ImGui::MenuItem(following ? "Stop Looking Through" : "Look Through Camera")) {
 					PendingLookThrough = following ? NULL_ENTITY : instance;
+					PendingLookThroughPrevious = follow;
+					PendingLookThroughWorld = world;
 					PendingLookThroughViewport = FocusedViewport;
+					PendingLookThroughTitle = ViewportTitle(FocusedViewport);
 					PendingLookThroughSet = true;
 				}
 			}
@@ -222,10 +236,13 @@ namespace studio {
 			if (ImGui::MenuItem("Zoom To", nullptr, false, placed)) {
 				PendingZoomWorld = world;
 				PendingZoomTo = instance;
+				PendingZoomSelectionWorld = SelectionWorld;
+				PendingZoomSelection = Selection;
 			}
 
 			if (ImGui::MenuItem("Unparent")) {
 				PendingReparent.World = world;
+				PendingReparent.StoreIdentity = store.Identity();
 				PendingReparent.Parent = NULL_ENTITY;
 				PendingReparent.Instances.clear();
 
@@ -240,30 +257,46 @@ namespace studio {
 		}
 	}
 
-	void Editor::FrameViewportOn(WorldId world, const engine::core::Vector3 &centre, float radius) {
+	bool Editor::FrameViewportOn(
+		WorldId world, const engine::core::Vector3 &centre, float radius, bool stopFollowing
+	) {
 		// A part may be authored flat on an axis - a pane is - and one flat on
 		// all three would put the camera inside it.
 		radius = std::max(radius, 0.5f);
 
-		// The viewport this applies to: the focused one when it is showing the
-		// world, and the main one otherwise.
-		//
-		// **One panel rather than every panel showing the world.** Two viewports
-		// both jumping because a row was right-clicked once is the surprise; the
-		// second panel is usually the one being kept still on purpose.
-		size_t panel = 0;
-		if (FocusedIsViewport && ViewportWorld(FocusedViewport) == world) {
+		// Replica viewports use their runtime camera, not the editor camera.
+		const auto matches = [&](size_t index) {
+			const bool open = index == 0 ? ShowViewport : index <= Extras.size() && Extras[index - 1].Open;
+			if (!open) {
+				return false;
+			}
+			const WorldId shown = ViewportWorld(index);
+			const ViewportState *view = ExtraAt(index);
+			const Entity follow = view != nullptr ? view->Follow : FollowCamera;
+			return shown == world && !IsReplicaWorld(shown) &&
+				   (stopFollowing || follow == NULL_ENTITY || IsRunning(shown));
+		};
+		size_t panel = Extras.size() + 1;
+		if (FocusedIsViewport && matches(FocusedViewport)) {
 			panel = FocusedViewport;
-		} else if (Active != world) {
+		} else if (matches(0)) {
+			panel = 0;
+		} else {
 			for (size_t index = 1; index <= Extras.size(); index++) {
-				if (Extras[index - 1].Open && ViewportWorld(index) == world) {
+				if (matches(index)) {
 					panel = index;
 					break;
 				}
 			}
 		}
+		if (panel > Extras.size()) {
+			return false;
+		}
 
 		ViewportState *view = ExtraAt(panel);
+		if (stopFollowing) {
+			(view != nullptr ? view->Follow : FollowCamera) = NULL_ENTITY;
+		}
 		engine::core::CFrame &frame = view != nullptr ? view->Frame : CameraFrame;
 		const float yaw = view != nullptr ? view->Yaw : CameraYaw;
 		const float pitch = view != nullptr ? view->Pitch : CameraPitch;
@@ -287,6 +320,7 @@ namespace studio {
 				.VectorToWorldSpace(engine::core::Vector3{0.0f, 0.0f, -1.0f});
 
 		frame = engine::core::CFrame(centre - forward * distance, frame.Rotation());
+		return true;
 	}
 
 	bool Editor::FrameWorldContents(WorldId world) {
@@ -342,12 +376,15 @@ namespace studio {
 		}
 
 		const engine::core::Vector3 centre = (lowest + highest) * 0.5f;
-		FrameViewportOn(world, centre, ((highest - lowest) * 0.5f).Magnitude());
-		return true;
+		return FrameViewportOn(world, centre, ((highest - lowest) * 0.5f).Magnitude());
 	}
 
 	void Editor::ZoomViewportTo(WorldId world, Entity instance) {
 		if (!world.IsValid() || instance == NULL_ENTITY) {
+			return;
+		}
+		if (IsReplicaWorld(world)) {
+			Say("the client camera cannot be framed by the editor", engine::core::LogLevel::Warning);
 			return;
 		}
 
@@ -379,7 +416,26 @@ namespace studio {
 			return;
 		}
 
-		FrameViewportOn(world, placement.Position, radius);
+		if (!FrameViewportOn(world, placement.Position, radius, true)) {
+			const auto open = [&](size_t index) {
+				return index == 0 ? ShowViewport : index <= Extras.size() && Extras[index - 1].Open;
+			};
+			size_t panel = FocusedViewport;
+			if (!open(panel)) {
+				panel = 0;
+				while (panel <= Extras.size() && !open(panel)) {
+					panel++;
+				}
+			}
+			if (panel > Extras.size()) {
+				Say("show a viewport to frame the selection", engine::core::LogLevel::Warning);
+				return;
+			}
+			RetargetEditingViewport(panel, world);
+			if (!FrameViewportOn(world, placement.Position, radius, true)) {
+				return;
+			}
+		}
 		Say("framed the selection");
 	}
 
@@ -395,36 +451,27 @@ namespace studio {
 		return Trees.back();
 	}
 
-	void Editor::BeginRename(engine::ecs::Entity instance) {
-		if (instance == NULL_ENTITY) {
+	void Editor::BeginRename(WorldId world, engine::ecs::Entity instance) {
+		if (!world.IsValid() || instance == NULL_ENTITY) {
 			return;
 		}
 
-		bool service = false;
-		if (SelectionWorld.IsValid()) {
-			Universe->Enter(SelectionWorld, [&](Store &store) {
-				service =
-					store.Alive(instance) && store.Get<engine::scene::ServiceComponent>(instance) != nullptr;
-			});
-		}
-		if (service) {
+		bool allowed = false;
+		std::string name;
+		Universe->Enter(world, [&](Store &store) {
+			if (store.Alive(instance) && store.Get<engine::scene::ServiceComponent>(instance) == nullptr) {
+				allowed = true;
+				name = Label(store.InstanceNameOf(instance));
+			}
+		});
+		if (!allowed) {
 			return;
 		}
 
+		RenameInstanceWorld = world;
 		Renaming = instance;
 		RenameFocus = true;
-		RenameBuffer.clear();
-
-		// Seeded with the name it has, because a rename is almost always an
-		// edit of the current name rather than a replacement for it - and a
-		// field that opened empty would make "Part" into "Part2" a retype.
-		if (SelectionWorld.IsValid()) {
-			Universe->Enter(SelectionWorld, [&](Store &store) {
-				if (store.Alive(instance)) {
-					RenameBuffer = Label(store.InstanceNameOf(instance));
-				}
-			});
-		}
+		RenameBuffer = std::move(name);
 	}
 
 	void Editor::OpenPathTo(WorldId world, engine::ecs::Entity instance) {
@@ -451,6 +498,12 @@ namespace studio {
 	void Editor::SelectRange(
 		WorldId world, const HierarchyView &view, engine::ecs::Entity anchor, engine::ecs::Entity to, bool add
 	) {
+		// An entity handle only identifies a row within its own world.
+		if (world != SelectionWorld) {
+			Select(world, to, add);
+			SelectionAnchor = to;
+			return;
+		}
 		if (ViewportWorld(FocusedViewport) != world) {
 			RetargetEditingViewport(FocusedViewport, world);
 		}
@@ -469,22 +522,19 @@ namespace studio {
 		// remember shift-clicking from is no longer on screen.
 		if (range.empty()) {
 			Select(world, to, add);
+			SelectionAnchor = to;
 			return;
 		}
 
-		if (world != SelectionWorld) {
-			Selection.clear();
-			SelectionWorld = world;
-		}
-		if (!add) {
-			Selection.clear();
-		}
+		std::vector<Entity> next;
+		if (add) next = static_cast<const std::vector<Entity> &>(Selection);
 
 		for (const HierarchyRow &row : range) {
-			if (std::find(Selection.begin(), Selection.end(), row.Instance) == Selection.end()) {
-				Selection.push_back(row.Instance);
+			if (std::find(next.begin(), next.end(), row.Instance) == next.end()) {
+				next.push_back(row.Instance);
 			}
 		}
+		ReplaceSelection(world, std::move(next));
 
 		// **The anchor does not move.** Shift-clicking a second time has to
 		// re-measure from the same place, or dragging the range back over
@@ -547,7 +597,7 @@ namespace studio {
 				// Ours to assert every frame, because the row list was built
 				// from it. imgui still toggles its own copy on a click, and
 				// `IsItemToggledOpen` below is how that reaches us.
-				const bool renaming = row.Instance == Renaming;
+				const bool renaming = world == RenameInstanceWorld && row.Instance == Renaming;
 
 				ImGui::SetNextItemOpen(row.Open);
 
@@ -589,13 +639,27 @@ namespace studio {
 					}
 				}
 
+				ImGuiStorage *storage = ImGui::GetStateStorage();
+				const ImGuiID pendingClick = ImGui::GetID("##pending-selection-click");
 				if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !toggled) {
 					const ImGuiIO &io = ImGui::GetIO();
+					const bool selectedGroup = !io.KeyCtrl && !io.KeyShift && world == SelectionWorld &&
+											   Selection.size() > 1 && IsSelected(row.Instance);
+					storage->SetBool(pendingClick, selectedGroup);
 					if (io.KeyShift && SelectionAnchor != NULL_ENTITY) {
 						SelectRange(world, tree.View, SelectionAnchor, row.Instance, io.KeyCtrl);
-					} else {
+					} else if (!selectedGroup) {
 						Select(world, row.Instance, io.KeyCtrl);
 						SelectionAnchor = row.Instance;
+					} else {
+						SelectionAnchor = row.Instance;
+					}
+				}
+				if (ImGui::IsItemDeactivated() && storage->GetBool(pendingClick, false)) {
+					storage->SetBool(pendingClick, false);
+					if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) && hovered &&
+						!ImGui::IsMouseDragPastThreshold(ImGuiMouseButton_Left)) {
+						Select(world, row.Instance, false);
 					}
 				}
 
@@ -619,8 +683,8 @@ namespace studio {
 				// --- drag and drop ------------------------------------------
 
 				if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoDisableHover)) {
-					const DragPayload payload{world.Index, row.Instance};
-					ImGui::SetDragDropPayload(DRAG_TYPE, &payload, sizeof(payload));
+					const DragPayload payload{world.Index, row.Instance, store.Identity()};
+					ImGui::SetDragDropPayload(DRAG_TYPE, &payload, sizeof(payload), ImGuiCond_Once);
 
 					// Dragging a row that is part of the selection drags the
 					// selection, which is what the highlight already promised.
@@ -651,6 +715,7 @@ namespace studio {
 
 						if (moved->World == world.Index) {
 							PendingReparent.World = world;
+							PendingReparent.StoreIdentity = moved->StoreIdentity;
 							PendingReparent.Parent = row.Instance;
 							PendingReparent.Instances.clear();
 
@@ -664,6 +729,9 @@ namespace studio {
 							PendingMove.Instance = moved->Instance;
 							PendingMove.Target = world;
 							PendingMove.Parent = row.Instance;
+							PendingMove.SourceIdentity = moved->StoreIdentity;
+							PendingMove.TargetIdentity = store.Identity();
+							PendingMove.Instances = DraggedSelection(WorldFor(moved->World), moved->Instance);
 						}
 					}
 					ImGui::EndDragDropTarget();
@@ -718,8 +786,10 @@ namespace studio {
 						PendingRenameInstance.Instance = row.Instance;
 						PendingRenameInstance.To = RenameBuffer;
 						Renaming = NULL_ENTITY;
+						RenameInstanceWorld = {};
 					} else if (ImGui::IsItemDeactivated()) {
 						Renaming = NULL_ENTITY;
+						RenameInstanceWorld = {};
 					}
 
 					if (row.Depth > 0) {
@@ -812,17 +882,55 @@ namespace studio {
 			WorldId pickWorld;
 			Entity pick = NULL_ENTITY;
 			if (ImGui::BeginChild("##explorer-search-results", ImVec2(0.0f, 120.0f))) {
-				for (size_t index = 0; index < FindResults.size(); index++) {
-					const FindResult &result = FindResults[index];
-					ImGui::PushID(static_cast<int>(index));
-					const bool selected = SelectionWorld == result.World && IsSelected(result.Instance);
-					if (ImGui::Selectable("##result", selected)) {
-						pickWorld = result.World;
-						pick = result.Instance;
+				auto &metrics = FindRows;
+				const auto *font = ImGui::GetFont();
+				const uint32_t fontBake = ImGui::GetFontBaked()->BakedId;
+				const float fontSize = ImGui::GetFontSize();
+				if (metrics.Dirty || metrics.Font != font || metrics.FontBake != fontBake ||
+					metrics.FontSize != fontSize) {
+					metrics.MaximumTextWidth = 0;
+					std::string text;
+					for (const auto &result : FindResults) {
+						text = result.Name.c_str();
+						text += " (";
+						text += result.Class.c_str();
+						text += ')';
+						metrics.MaximumTextWidth =
+							std::max(metrics.MaximumTextWidth, ImGui::CalcTextSize(text.c_str()).x);
 					}
-					ImGui::SameLine();
-					ImGui::Text("%s (%s)", result.Name.c_str(), result.Class.c_str());
-					ImGui::PopID();
+					metrics.Font = font;
+					metrics.FontBake = fontBake;
+					metrics.FontSize = fontSize;
+					metrics.Dirty = false;
+				}
+				const auto drawResults = [&](int first, int last) {
+					for (int index = first; index < last; index++) {
+						const FindResult &result = FindResults[static_cast<size_t>(index)];
+						ImGui::PushID(static_cast<int>(index));
+						const bool selected = SelectionWorld == result.World && IsSelected(result.Instance);
+						if (ImGui::Selectable("##result", selected)) {
+							pickWorld = result.World;
+							pick = result.Instance;
+						}
+						ImGui::SameLine();
+						ImGui::Text("%s (%s)", result.Name.c_str(), result.Class.c_str());
+						ImGui::PopID();
+					}
+				};
+				if (FindUniformRows) {
+					ImGuiListClipper clipper;
+					clipper.Begin(static_cast<int>(FindResults.size()));
+					while (clipper.Step())
+						drawResults(clipper.DisplayStart, clipper.DisplayEnd);
+				} else {
+					drawResults(0, static_cast<int>(FindResults.size()));
+				}
+				if (!FindResults.empty()) {
+					// Clipped labels still determine the complete horizontal extent.
+					// Keep the existing next-row position and vertical scroll range.
+					const auto spacing = ImGui::GetStyle().ItemSpacing;
+					ImGui::SetCursorPosY(ImGui::GetCursorPosY() - spacing.y);
+					ImGui::Dummy({metrics.MaximumTextWidth + spacing.x, 0});
 				}
 			}
 			ImGui::EndChild();
@@ -893,10 +1001,9 @@ namespace studio {
 			// restores one world from its own document, so a scene added during
 			// a run is in no snapshot and survives.
 			if (ImGui::MenuItem("New World...")) {
-				AskingNewWorld = true;
-				NameBuffer = "World " + std::to_string(Universe->Count() + 1);
+				RequestNewWorld();
 			}
-			if (ImGui::MenuItem("Import World...", nullptr, false, !AnyRunning())) {
+			if (ImGui::MenuItem("Import World...")) {
 				AskingImport = true;
 				PathBuffer = ConfigPath("worlds").string();
 			}
@@ -996,10 +1103,17 @@ namespace studio {
 							PendingMove.Instance = moved->Instance;
 							PendingMove.Target = world;
 							PendingMove.Parent = NULL_ENTITY;
+							PendingMove.SourceIdentity = moved->StoreIdentity;
+							PendingMove.TargetIdentity = 0;
+							PendingMove.Instances = DraggedSelection(WorldFor(moved->World), moved->Instance);
+							Universe->Enter(world, [&](const Store &store) {
+								PendingMove.TargetIdentity = store.Identity();
+							});
 						} else {
 							// Same world, so it is an unparent rather than a
 							// move: the instance becomes a root where it is.
 							PendingReparent.World = world;
+							PendingReparent.StoreIdentity = moved->StoreIdentity;
 							PendingReparent.Parent = NULL_ENTITY;
 							PendingReparent.Instances.clear();
 
@@ -1106,8 +1220,14 @@ namespace studio {
 	}
 
 	bool Editor::MoveInstanceToWorld(
-		WorldId source, engine::ecs::Entity instance, WorldId target, engine::ecs::Entity parent
+		WorldId source,
+		engine::ecs::Entity instance,
+		WorldId target,
+		engine::ecs::Entity parent,
+		std::vector<std::pair<Entity, Entity>> *rebuiltInstances,
+		bool announce
 	) {
+		if (rebuiltInstances != nullptr) rebuiltInstances->clear();
 		if (!source.IsValid() || !target.IsValid() || source == target) {
 			return false;
 		}
@@ -1120,34 +1240,481 @@ namespace studio {
 				engine::core::LogLevel::Warning);
 			return false;
 		}
+		if (IsReplicaWorld(source) || IsReplicaWorld(target)) {
+			Say("instances cannot move between a play client and another world",
+				engine::core::LogLevel::Warning);
+			return false;
+		}
 
-		// **Read first, in its own `Enter`.** Two worlds cannot be entered at
-		// once - the affinity check aborts on re-entry - so the subtree becomes
-		// a document while the source is open, and the document is what crosses.
+		// Tabs in the moved subtree may have received external writes since the
+		// last frame. Pull them in before constructing the source document.
+		std::vector<size_t> movedTabs;
+		Universe->Enter(source, [&](const Store &store) {
+			for (size_t index = 0; index < Scripts.size(); ++index) {
+				const OpenScript &tab = Scripts[index];
+				if (tab.World != source || !store.Alive(tab.Instance)) continue;
+				for (Entity at = tab.Instance; at != NULL_ENTITY && store.Alive(at);
+					 at = store.ParentOf(at)) {
+					if (at == instance) {
+						movedTabs.push_back(index);
+						break;
+					}
+				}
+			}
+		});
+		for (const size_t index : movedTabs) {
+			OpenScript &tab = Scripts[index];
+			if (!RefreshExternalScript(tab, true) || tab.External.Conflict) {
+				Say("resolve the external editor conflict before moving", engine::core::LogLevel::Warning);
+				return false;
+			}
+		}
+		std::vector<Name> unreadableTargetPaths;
+		for (OpenScript &tab : Scripts) {
+			if (tab.World == target && !RefreshExternalScript(tab, true) && tab.Path.IsValid())
+				unreadableTargetPaths.push_back(tab.Path);
+		}
+
+		// Capture the source in its own entry and pass a document to the destination.
 		std::string document;
 		Name moved;
+		bool protectedInstance = false;
+		bool changedSource = false;
+		bool omittedInstance = false;
+		struct PendingSource {
+			Entity Instance;
+			bool Shader;
+			bool JavaScript;
+			Name Path;
+			std::string Text;
+		};
+		std::vector<PendingSource> pendingSources;
+		std::optional<engine::script::SourceCache> sourceCache;
+		std::vector<engine::game::InstanceDocumentIdentity> sourceIdentities;
+		struct SavedLanguage {
+			uint32_t LocalId;
+			std::optional<engine::script::LuaSourceContainer> Lua;
+			std::optional<engine::script::JavaScriptSourceContainer> JavaScript;
+			std::optional<engine::script::CodeSourceContainerSelector> Selector;
+		};
+		std::vector<SavedLanguage> languages;
+		struct SourceReading {
+			Name Path;
+			bool Readable = false;
+			std::string Text;
+		};
+		std::vector<SourceReading> originalSources;
+		struct AdditionalProperty {
+			Entity Instance;
+			Name Property;
+			engine::ecs::PropertyType Type;
+			bool Readable;
+			Name NameValue;
+			Entity Reference;
+			std::string Text;
+			bool operator==(const AdditionalProperty &) const = default;
+		};
+		const auto additionalProperties = [&](const Store &store, const auto &identities) {
+			std::vector<AdditionalProperty> result;
+			for (const auto &identity : identities) {
+				for (const auto &property : store.PropertiesOf(identity.Instance)) {
+					using engine::ecs::PropertyType;
+					if (!property.Writable) continue;
+					const bool omitted = !property.DocumentWritable ||
+										 property.Type == PropertyType::Reference ||
+										 property.Spelling == "CameraType";
+					engine::game::PropertyValue value;
+					const bool readable =
+						engine::game::ReadProperty(store, identity.Instance, property, value);
+					AdditionalProperty captured{
+						identity.Instance, property.Name, property.Type, readable, {}, {}, {}
+					};
+					if (readable && omitted) {
+						if (property.Type == PropertyType::Reference)
+							captured.Reference = value.Reference;
+						else if (property.Type == PropertyType::Name || property.Type == PropertyType::Enum)
+							captured.NameValue = value.Name;
+						else
+							captured.Text = engine::game::FormatValue(value);
+					}
+					result.push_back(std::move(captured));
+				}
+			}
+			return result;
+		};
+		std::vector<AdditionalProperty> originalAdditionalProperties;
+		Entity sourceParent = NULL_ENTITY;
 		Universe->Enter(source, [&](Store &store) {
 			if (!store.Alive(instance)) {
 				return;
 			}
 			moved = store.InstanceNameOf(instance);
-			document = engine::game::WriteInstanceDocument(store, instance);
+			sourceParent = store.ParentOf(instance);
+			if (store.Protected(instance)) {
+				protectedInstance = true;
+				return;
+			}
+			for (const OpenScript &tab : Scripts) {
+				if (tab.World != source || !tab.Modified || !store.Alive(tab.Instance)) continue;
+				for (Entity at = tab.Instance; at != NULL_ENTITY && store.Alive(at);
+					 at = store.ParentOf(at)) {
+					if (at == instance) {
+						std::string current;
+						bool readable = false;
+						if (!ReadOpenedSource(
+								store, tab.Instance, tab.Shader, tab.JavaScript, tab.Path, current, readable
+							) ||
+							!readable || !tab.SourceBaselineReadable || current != tab.SourceBaseline) {
+							changedSource = true;
+							break;
+						}
+						pendingSources.push_back(
+							{tab.Instance, tab.Shader, tab.JavaScript, tab.Path, tab.Text}
+						);
+						break;
+					}
+				}
+			}
+			if (const auto *cache = store.Resource<engine::script::SourceCache>()) sourceCache = *cache;
+			document = engine::game::WriteInstanceDocument(store, instance, &sourceIdentities);
+			originalAdditionalProperties = additionalProperties(store, sourceIdentities);
+			size_t subtreeCount = 1;
+			store.EachDescendant(instance, [&](Entity) { ++subtreeCount; });
+			omittedInstance = sourceIdentities.size() != subtreeCount;
+			for (const auto &identity : sourceIdentities) {
+				const auto *lua = store.Get<engine::script::LuaSourceContainer>(identity.Instance);
+				const auto *js = store.Get<engine::script::JavaScriptSourceContainer>(identity.Instance);
+				const auto *selector =
+					store.Get<engine::script::CodeSourceContainerSelector>(identity.Instance);
+				if (lua == nullptr && js == nullptr && selector == nullptr) continue;
+				SavedLanguage language{
+					.LocalId = identity.LocalId, .Lua = {}, .JavaScript = {}, .Selector = {}
+				};
+				if (lua) language.Lua = *lua;
+				if (js) language.JavaScript = *js;
+				if (selector) language.Selector = *selector;
+				const auto rememberSource = [&](Name path) {
+					if (!path.IsValid()) return;
+					std::string text;
+					std::string error;
+					const bool readable = engine::script::ReadSource(store, path, text, error);
+					originalSources.push_back({path, readable, std::move(text)});
+				};
+				if (lua) rememberSource(lua->Path);
+				if (js) rememberSource(js->Path);
+				languages.push_back(std::move(language));
+			}
 		});
 
+		if (changedSource) {
+			Say("the script source changed while its tab was open, so it was not moved",
+				engine::core::LogLevel::Warning);
+			return false;
+		}
+		if (protectedInstance) {
+			Say("that instance is protected, so it was not moved", engine::core::LogLevel::Warning);
+			return false;
+		}
+		if (omittedInstance) {
+			Say("the subtree contains instances that cannot be moved between worlds",
+				engine::core::LogLevel::Warning);
+			return false;
+		}
 		if (document.empty()) {
 			Say("that instance could not be written out, so it was not moved", engine::core::LogLevel::Error);
 			return false;
 		}
+		// The document sent to the destination is later rewritten for dirty tabs
+		// and path conflicts; retain the source view for post-notification validation.
+		const std::string sourceDocument = document;
+		std::unordered_set<uint64_t> sourceEntityIds;
+		sourceEntityIds.reserve(sourceIdentities.size());
+		for (const auto &identity : sourceIdentities)
+			sourceEntityIds.insert(identity.Instance.Id);
+		std::unordered_multimap<uint64_t, const PendingSource *> pendingByEntity;
+		pendingByEntity.reserve(pendingSources.size());
+		for (const auto &pending : pendingSources)
+			pendingByEntity.emplace(pending.Instance.Id, &pending);
+		struct PathContent {
+			Name Path;
+			std::string Text;
+			bool Readable;
+		};
+		std::vector<PathContent> occupied;
+		std::vector<Name> reserved;
+		std::optional<engine::script::SourceCache> targetCache;
+		Universe->Enter(target, [&](Store &store) {
+			if (const auto *cache = store.Resource<engine::script::SourceCache>()) {
+				targetCache = *cache;
+				for (const auto &row : cache->Entries())
+					occupied.push_back({row.Path, row.Text, true});
+			}
+			const auto reservePath = [&](Name path) {
+				if (!path.IsValid() || std::any_of(occupied.begin(), occupied.end(), [&](const auto &row) {
+						return row.Path == path;
+					}))
+					return;
+				std::string text;
+				std::string error;
+				const bool readable = engine::script::ReadSource(store, path, text, error);
+				occupied.push_back({path, std::move(text), readable});
+			};
+			store.Each<const engine::script::LuaSourceContainer>([&](Entity, const auto &container) {
+				reservePath(container.Path);
+			});
+			store.Each<const engine::script::JavaScriptSourceContainer>([&](Entity, const auto &container) {
+				reservePath(container.Path);
+			});
+		});
+		for (const OpenScript &tab : Scripts) {
+			if (tab.World == target && !tab.Shader && tab.Path.IsValid() &&
+				(tab.Modified || tab.External.Conflict ||
+				 std::find(unreadableTargetPaths.begin(), unreadableTargetPaths.end(), tab.Path) !=
+					 unreadableTargetPaths.end()))
+				occupied.push_back({tab.Path, {}, false});
+		}
+		for (const auto &row : occupied)
+			reserved.push_back(row.Path);
+
+		// Prepare every referenced source together. A destination or another tab
+		// may already use the same path for different text.
+		Store copy("studio-move-document");
+		std::vector<engine::game::InstanceDocumentIdentity> copiedIdentities;
+		std::string copyError;
+		const Entity copyRoot =
+			engine::game::ReadInstanceDocument(copy, document, NULL_ENTITY, copyError, &copiedIdentities);
+		if (copyRoot == NULL_ENTITY) {
+			Say("could not prepare the scripts for moving", engine::core::LogLevel::Error);
+			return false;
+		}
+		const auto restoreLanguage = [](Store &store, Entity entity, const SavedLanguage &language) {
+			if (language.Lua)
+				store.Set(entity, *language.Lua);
+			else
+				store.Remove<engine::script::LuaSourceContainer>(entity);
+			if (language.JavaScript)
+				store.Set(entity, *language.JavaScript);
+			else
+				store.Remove<engine::script::JavaScriptSourceContainer>(entity);
+			if (language.Selector)
+				store.Set(entity, *language.Selector);
+			else
+				store.Remove<engine::script::CodeSourceContainerSelector>(entity);
+		};
+		for (const SavedLanguage &language : languages) {
+			const auto found =
+				std::find_if(copiedIdentities.begin(), copiedIdentities.end(), [&](const auto &row) {
+					return row.LocalId == language.LocalId;
+				});
+			if (found != copiedIdentities.end()) restoreLanguage(copy, found->Instance, language);
+		}
+
+		// The instance document carries only active source rows. The private copy
+		// also needs inactive cached programs before it can remap either path.
+		if (sourceCache) copy.SetResource(*sourceCache);
+		struct CopiedSource {
+			Entity Instance;
+			Name Path;
+			std::string Text;
+			bool Lua;
+			bool Readable;
+		};
+		std::vector<CopiedSource> sources;
+		for (const auto &identity : copiedIdentities) {
+			const auto add = [&](Name path, bool lua) {
+				if (!path.IsValid()) return;
+				std::string text;
+				std::string error;
+				const bool readable = engine::script::ReadSource(copy, path, text, error);
+				sources.push_back({identity.Instance, path, std::move(text), lua, readable});
+				reserved.push_back(path);
+			};
+			if (const auto *lua = copy.Get<engine::script::LuaSourceContainer>(identity.Instance))
+				add(lua->Path, true);
+			if (const auto *js = copy.Get<engine::script::JavaScriptSourceContainer>(identity.Instance))
+				add(js->Path, false);
+		}
+		for (const PendingSource &pending : pendingSources) {
+			const auto original =
+				std::find_if(sourceIdentities.begin(), sourceIdentities.end(), [&](const auto &row) {
+					return row.Instance == pending.Instance;
+				});
+			const auto restored =
+				original == sourceIdentities.end()
+					? copiedIdentities.end()
+					: std::find_if(copiedIdentities.begin(), copiedIdentities.end(), [&](const auto &row) {
+						  return row.LocalId == original->LocalId;
+					  });
+			if (restored == copiedIdentities.end()) {
+				Say("could not prepare the unsaved scripts for moving", engine::core::LogLevel::Error);
+				return false;
+			}
+			if (pending.Shader) {
+				Name unused;
+				if (!WriteSourceDocument(
+						copy, restored->Instance, SourceDocumentKind::Shader, unused, pending.Text
+					))
+					return false;
+				continue;
+			}
+			const bool lua = !pending.JavaScript;
+			auto found = std::find_if(sources.begin(), sources.end(), [&](const auto &row) {
+				return row.Instance == restored->Instance && row.Lua == lua;
+			});
+			if ((found == sources.end() && pending.Path.IsValid()) ||
+				(found != sources.end() && found->Path != pending.Path)) {
+				Say("the script source changed while its tab was open, so it was not moved",
+					engine::core::LogLevel::Warning);
+				return false;
+			}
+			if (found == sources.end()) {
+				sources.push_back({restored->Instance, Name{}, pending.Text, lua, true});
+			} else {
+				found->Text = pending.Text;
+				found->Readable = true;
+			}
+		}
+		for (CopiedSource &sourceFile : sources) {
+			const auto conflict = std::find_if(occupied.begin(), occupied.end(), [&](const auto &row) {
+				return row.Path == sourceFile.Path &&
+					   (!row.Readable || !sourceFile.Readable || row.Text != sourceFile.Text);
+			});
+			if (!sourceFile.Path.IsValid() || conflict != occupied.end()) {
+				if (!sourceFile.Readable) {
+					Say("a conflicting script source could not be read", engine::core::LogLevel::Error);
+					return false;
+				}
+				const std::filesystem::path original(
+					sourceFile.Path.IsValid() ? std::string(sourceFile.Path.Text())
+											  : (sourceFile.Lua ? "Scripts/Script.luau" : "Scripts/Script.js")
+				);
+				for (size_t suffix = 1;; ++suffix) {
+					const auto candidate =
+						original.parent_path() / (original.stem().string() + "_" + std::to_string(suffix) +
+												  original.extension().string());
+					const Name name(candidate.generic_string());
+					std::error_code error;
+					const bool exists =
+						std::filesystem::exists(engine::core::Paths::Assets() / candidate, error);
+					if (error) return false;
+					if (!exists && std::find(reserved.begin(), reserved.end(), name) == reserved.end()) {
+						sourceFile.Path = name;
+						reserved.push_back(name);
+						break;
+					}
+				}
+			}
+			if (sourceFile.Lua) {
+				auto component = copy.Get<engine::script::LuaSourceContainer>(sourceFile.Instance) == nullptr
+									 ? engine::script::LuaSourceContainer{}
+									 : *copy.Get<engine::script::LuaSourceContainer>(sourceFile.Instance);
+				component.Path = sourceFile.Path;
+				copy.Set(sourceFile.Instance, component);
+			} else {
+				auto component =
+					copy.Get<engine::script::JavaScriptSourceContainer>(sourceFile.Instance) == nullptr
+						? engine::script::JavaScriptSourceContainer{}
+						: *copy.Get<engine::script::JavaScriptSourceContainer>(sourceFile.Instance);
+				component.Path = sourceFile.Path;
+				copy.Set(sourceFile.Instance, component);
+			}
+			if (sourceFile.Readable) {
+				if (copy.Resource<engine::script::SourceCache>() == nullptr)
+					copy.SetResource(engine::script::SourceCache{});
+				copy.ResourceMutable<engine::script::SourceCache>()->Set(sourceFile.Path, sourceFile.Text);
+			}
+			occupied.push_back({sourceFile.Path, sourceFile.Text, sourceFile.Readable});
+		}
+		std::vector<engine::game::InstanceDocumentIdentity> finalIdentities;
+		document = engine::game::WriteInstanceDocument(copy, copyRoot, &finalIdentities);
+		if (document.empty()) return false;
 
 		std::string error;
 		engine::ecs::Entity rebuilt = NULL_ENTITY;
+		std::optional<std::pair<uint64_t, uint64_t>> targetCacheWitness;
+		uint64_t targetIdentity = 0;
+		std::vector<std::pair<Entity, Entity>> targetHierarchy;
+		targetHierarchy.reserve(finalIdentities.size());
+		bool targetHierarchyComplete = false;
+		std::vector<engine::game::InstanceDocumentIdentity> rebuiltIdentities;
 		Universe->Enter(target, [&](Store &store) {
 			// A parent that died between the drop and here leaves the subtree
 			// at the world's root, which is where a drop onto a world row puts
 			// it anyway.
 			const engine::ecs::Entity into =
 				parent != NULL_ENTITY && store.Alive(parent) ? parent : NULL_ENTITY;
-			rebuilt = engine::game::ReadInstanceDocument(store, document, into, error);
+			std::vector<Entity> before;
+			const auto collect = [&](const auto &body) {
+				if (into == NULL_ENTITY)
+					store.EachRoot(body);
+				else
+					store.EachChild(into, body);
+			};
+			collect([&](Entity child) { before.push_back(child); });
+			std::vector<engine::game::InstanceDocumentIdentity> targetIdentities;
+			rebuilt = engine::game::ReadInstanceDocument(store, document, into, error, &targetIdentities);
+			if (rebuilt != NULL_ENTITY) {
+				for (const auto &identity : finalIdentities) {
+					const auto language =
+						std::find_if(languages.begin(), languages.end(), [&](const auto &row) {
+							return row.LocalId == identity.LocalId;
+						});
+					if (language == languages.end()) continue;
+					const auto found =
+						std::find_if(targetIdentities.begin(), targetIdentities.end(), [&](const auto &row) {
+							return row.LocalId == identity.LocalId;
+						});
+					if (found == targetIdentities.end()) continue;
+					SavedLanguage prepared{
+						.LocalId = identity.LocalId, .Lua = {}, .JavaScript = {}, .Selector = {}
+					};
+					if (const auto *lua = copy.Get<engine::script::LuaSourceContainer>(identity.Instance))
+						prepared.Lua = *lua;
+					if (const auto *js =
+							copy.Get<engine::script::JavaScriptSourceContainer>(identity.Instance))
+						prepared.JavaScript = *js;
+					if (const auto *selector =
+							copy.Get<engine::script::CodeSourceContainerSelector>(identity.Instance))
+						prepared.Selector = *selector;
+					restoreLanguage(store, found->Instance, prepared);
+				}
+				for (const CopiedSource &sourceFile : sources) {
+					if (!sourceFile.Readable) continue;
+					if (store.Resource<engine::script::SourceCache>() == nullptr)
+						store.SetResource(engine::script::SourceCache{});
+					store.ResourceMutable<engine::script::SourceCache>()->Set(
+						sourceFile.Path, sourceFile.Text
+					);
+				}
+			}
+			if (rebuilt != NULL_ENTITY) {
+				targetIdentity = store.Identity();
+				if (const auto *cache = store.Resource<engine::script::SourceCache>())
+					targetCacheWitness.emplace(cache->Identity(), cache->Revision());
+				targetHierarchyComplete = targetIdentities.size() == finalIdentities.size();
+				rebuiltIdentities = targetIdentities;
+				for (const auto &identity : targetIdentities) {
+					if (targetHierarchy.size() == targetHierarchy.capacity() ||
+						!store.Alive(identity.Instance)) {
+						targetHierarchyComplete = false;
+						break;
+					}
+					targetHierarchy.emplace_back(identity.Instance, store.ParentOf(identity.Instance));
+				}
+			}
+			if (rebuilt == NULL_ENTITY) {
+				std::vector<Entity> added;
+				collect([&](Entity child) {
+					if (std::find(before.begin(), before.end(), child) == before.end())
+						added.push_back(child);
+				});
+				for (Entity child : added)
+					store.DestroyInstance(child);
+				if (targetCache)
+					store.SetResource(*targetCache);
+				else
+					store.RemoveResource<engine::script::SourceCache>();
+			}
 		});
 
 		if (rebuilt == NULL_ENTITY) {
@@ -1160,59 +1727,401 @@ namespace studio {
 			return false;
 		}
 
-		// Script tabs first, for `RenameWorld`'s reason: a tab holds an entity
-		// handle in the world being left, and one that saved afterwards would
-		// write into storage that had been freed.
-		for (size_t index = Scripts.size(); index > 0; index--) {
-			if (Scripts[index - 1].World == source) {
-				bool inside = false;
-				Universe->Enter(source, [&](Store &store) {
-					for (engine::ecs::Entity at = Scripts[index - 1].Instance;
-						 at != NULL_ENTITY && store.Alive(at);
-						 at = store.ParentOf(at)) {
-						if (at == instance) {
-							inside = true;
-							break;
+		bool removed = false;
+		bool validationAccepted = false;
+		std::exception_ptr removalFailure;
+		try {
+			Universe->Enter(source, [&](Store &store) {
+				if (!store.Alive(instance)) return;
+				auto validateSource = [&] {
+					if (!store.Alive(instance) || store.ParentOf(instance) != sourceParent) return false;
+					size_t currentCount = 1;
+					store.EachDescendant(instance, [&](Entity) { ++currentCount; });
+					if (currentCount != sourceIdentities.size()) return false;
+					std::vector<engine::game::InstanceDocumentIdentity> currentIdentities;
+					if (engine::game::WriteInstanceDocument(store, instance, &currentIdentities) !=
+							sourceDocument ||
+						currentIdentities.size() != sourceIdentities.size())
+						return false;
+					if (additionalProperties(store, currentIdentities) != originalAdditionalProperties)
+						return false;
+					size_t languageIndex = 0;
+					for (size_t index = 0; index < currentIdentities.size(); ++index) {
+						const auto &current = currentIdentities[index];
+						const auto &original = sourceIdentities[index];
+						if (current.LocalId != original.LocalId || current.Instance != original.Instance)
+							return false;
+						const SavedLanguage *saved =
+							languageIndex < languages.size() &&
+									languages[languageIndex].LocalId == current.LocalId
+								? &languages[languageIndex++]
+								: nullptr;
+						const auto *lua = store.Get<engine::script::LuaSourceContainer>(current.Instance);
+						const auto *js =
+							store.Get<engine::script::JavaScriptSourceContainer>(current.Instance);
+						const auto *selector =
+							store.Get<engine::script::CodeSourceContainerSelector>(current.Instance);
+						if (saved == nullptr) {
+							if (lua || js || selector) return false;
+							continue;
 						}
+						if (static_cast<bool>(saved->Lua) != (lua != nullptr) ||
+							static_cast<bool>(saved->JavaScript) != (js != nullptr) ||
+							static_cast<bool>(saved->Selector) != (selector != nullptr) ||
+							(lua && lua->Path != saved->Lua->Path) ||
+							(js && js->Path != saved->JavaScript->Path) ||
+							(selector && selector->Active != saved->Selector->Active))
+							return false;
 					}
+					for (const auto &original : originalSources) {
+						std::string text;
+						std::string error;
+						const bool readable = engine::script::ReadSource(store, original.Path, text, error);
+						if (readable != original.Readable || (readable && text != original.Text))
+							return false;
+					}
+					size_t pendingCount = 0;
+					for (OpenScript &tab : Scripts) {
+						if (tab.World != source) continue;
+						if (!sourceEntityIds.contains(tab.Instance.Id)) continue;
+						if (!RefreshExternalScript(tab, true) || tab.External.Conflict) return false;
+						if (!tab.Modified) continue;
+						++pendingCount;
+						const auto range = pendingByEntity.equal_range(tab.Instance.Id);
+						const auto found = std::find_if(range.first, range.second, [&](const auto &entry) {
+							const auto &row = *entry.second;
+							return row.Shader == tab.Shader && row.JavaScript == tab.JavaScript &&
+								   row.Path == tab.Path && row.Text == tab.Text;
+						});
+						if (found == range.second) return false;
+						std::string current;
+						bool readable = false;
+						if (!ReadOpenedSource(
+								store, tab.Instance, tab.Shader, tab.JavaScript, tab.Path, current, readable
+							) ||
+							!readable || !tab.SourceBaselineReadable || current != tab.SourceBaseline)
+							return false;
+					}
+					return pendingCount == pendingSources.size();
+				};
+				auto prepare = [&] {
+					validationAccepted = validateSource();
+					return validationAccepted;
+				};
+				removed = store.DestroyAuthoredPrepared(
+					instance,
+					[](void *context) { return (*static_cast<decltype(prepare) *>(context))(); },
+					&prepare
+				);
+			});
+		} catch (...) {
+			// If destruction began, keeping the destination protects against a
+			// partially destroyed source when an allocation or component hook throws.
+			removalFailure = std::current_exception();
+		}
+		if (!removed) {
+			bool copyRetained = false;
+			bool sourceAlive = false;
+			Universe->Enter(source, [&](const Store &store) { sourceAlive = store.Alive(instance); });
+			if (sourceAlive && (!removalFailure || !validationAccepted))
+				Universe->Enter(target, [&](Store &store) {
+					const auto cacheMatches = [&] {
+						const auto *cache = store.Resource<engine::script::SourceCache>();
+						return (!cache && !targetCacheWitness) ||
+							   (cache && targetCacheWitness &&
+								cache->Identity() == targetCacheWitness->first &&
+								cache->Revision() == targetCacheWitness->second);
+					};
+					const auto targetMatches = [&] {
+						if (store.Identity() != targetIdentity || !targetHierarchyComplete ||
+							targetHierarchy.empty() || !cacheMatches())
+							return false;
+						size_t children = 0;
+						for (const auto &[entity, parent] : targetHierarchy) {
+							if (!store.Alive(entity) || store.ParentOf(entity) != parent) return false;
+							store.EachChild(entity, [&](Entity) { ++children; });
+						}
+						return children == targetHierarchy.size() - 1 &&
+							   engine::game::WriteInstanceDocument(store, rebuilt) == document;
+					};
+					if (!targetMatches()) {
+						copyRetained = store.Identity() == targetIdentity && store.Alive(rebuilt);
+						return;
+					}
+					// A removal listener can edit components which no document witness
+					// can inspect. Notify it, but retain the copy if it was installed.
+					const bool hadListener = store.HasDescendantRemoving();
+					auto prepareCleanup = [&] {
+						return !hadListener && !store.HasDescendantRemoving() && targetMatches() &&
+							   !store.HasDescendantRemoving();
+					};
+					if (!store.Alive(rebuilt) ||
+						!store.DestroyAuthoredPrepared(
+							rebuilt,
+							[](void *context) {
+								return (*static_cast<decltype(prepareCleanup) *>(context))();
+							},
+							&prepareCleanup
+						) ||
+						!cacheMatches()) {
+						copyRetained = store.Identity() == targetIdentity && store.Alive(rebuilt);
+						return;
+					}
+					if (targetCache)
+						store.SetResource(*targetCache);
+					else
+						store.RemoveResource<engine::script::SourceCache>();
 				});
-
-				if (inside) {
-					CloseScriptTab(index - 1);
-				}
-			}
+			if (!sourceAlive)
+				Say("the source changed during the move; a destination copy may remain",
+					engine::core::LogLevel::Warning);
+			else if (copyRetained)
+				Say("the move failed; the destination copy was retained", engine::core::LogLevel::Warning);
+			if (removalFailure) std::rethrow_exception(removalFailure);
+			if (sourceAlive && !copyRetained)
+				Say("the source instance could not be removed, so it was not moved",
+					engine::core::LogLevel::Error);
+			return false;
+		}
+		for (size_t index = Scripts.size(); index > 0; --index) {
+			const OpenScript &tab = Scripts[index - 1];
+			if (tab.World != source) continue;
+			if (std::any_of(sourceIdentities.begin(), sourceIdentities.end(), [&](const auto &identity) {
+					return identity.Instance == tab.Instance;
+				}))
+				CloseScriptTab(index - 1);
 		}
 
-		Universe->Enter(source, [&](Store &store) {
-			if (store.Alive(instance)) {
-				// **The subtree, and unlinked from its parent.** `Destroy`
-				// takes this one row and leaves the rest: the children stay
-				// alive in a world nothing can reach them from, and the parent
-				// keeps naming a freed handle as a child. A move that leaves
-				// the source world holding both is not a move.
-				// Authored: the Delete key is a person asking, and a fixture
-				// refuses it exactly as a script's `Destroy()` does.
-				(void)store.DestroyAuthored(instance);
-			}
-		});
-
 		InstanceCounts.clear();
+		MarkModified();
+
+		if (rebuiltInstances != nullptr) {
+			// Local ids are shared by the source and rebuilt documents, so they
+			// pair each original with its copy.
+			for (const auto &original : sourceIdentities) {
+				const auto copied =
+					std::find_if(rebuiltIdentities.begin(), rebuiltIdentities.end(), [&](const auto &row) {
+						return row.LocalId == original.LocalId;
+					});
+				if (copied != rebuiltIdentities.end())
+					rebuiltInstances->emplace_back(original.Instance, copied->Instance);
+			}
+		}
+		if (!announce) return true;
 
 		// The selection follows the instance, which is what makes the move feel
 		// like a move rather than like a delete and a paste somewhere else.
-		SelectionWorld = target;
-		Selection.assign(1, rebuilt);
+		ClearRootSelection();
+		ReplaceSelection(target, {rebuilt});
 		SelectionAnchor = rebuilt;
 		OpenPathTo(target, rebuilt);
 		RevealSelection = true;
 
-		MarkModified();
 		Say("moved '" + std::string(Label(moved)) + "' to '" + std::string(Label(Universe->NameOf(target))) +
 			"'");
 		return true;
 	}
 
+	std::vector<Entity> Editor::DraggedSelection(WorldId world, Entity instance) const {
+		if (world != SelectionWorld || Selection.size() < 2 || !IsSelected(instance)) return {};
+		return Selection;
+	}
+
+	bool Editor::MoveInstancesToWorld(
+		WorldId source, std::span<const Entity> instances, WorldId target, Entity parent
+	) {
+		if (instances.size() == 1) return MoveInstanceToWorld(source, instances.front(), target, parent);
+		if (instances.empty() || !source.IsValid() || !target.IsValid() || source == target) return false;
+
+		// A reference from one moved subtree to another. Within one subtree
+		// the document keeps it; across two it is written as external and has
+		// to be restored once both copies exist.
+		struct CrossLink {
+			Entity Owner;
+			Name Property;
+			Entity Target;
+			size_t OwnerRoot = 0;
+			size_t TargetRoot = 0;
+		};
+		std::vector<Entity> roots;
+		Universe->Enter(source, [&](Store &store) {
+			for (const Entity instance : instances) {
+				if (!store.Alive(instance) || std::find(roots.begin(), roots.end(), instance) != roots.end())
+					continue;
+				bool nested = false;
+				for (const Entity other : instances) {
+					if (other != instance && store.Alive(other) && store.IsDescendantOf(instance, other)) {
+						nested = true;
+						break;
+					}
+				}
+				if (!nested) roots.push_back(instance);
+			}
+		});
+		if (roots.size() == 1) return MoveInstanceToWorld(source, roots.front(), target, parent);
+		if (roots.empty()) return false;
+
+		// Reads every cross-root reference held under `root`. `from` is the
+		// first root not yet moved: an earlier root's instances are destroyed,
+		// so a reference naming one reads as cleared rather than as a target.
+		const auto collect = [&](Store &store, size_t root, size_t from, auto &&found) {
+			const auto rootOf = [&](Entity entity) -> std::optional<size_t> {
+				for (size_t index = from; index < roots.size(); ++index) {
+					if (entity == roots[index] || store.IsDescendantOf(entity, roots[index])) return index;
+				}
+				return std::nullopt;
+			};
+			const auto visit = [&](Entity owner) {
+				for (const auto &property : store.PropertiesOf(owner)) {
+					if (property.Type != engine::ecs::PropertyType::Reference || !property.Writable) continue;
+					engine::game::PropertyValue value;
+					const bool readable = engine::game::ReadProperty(store, owner, property, value);
+					const bool live =
+						readable && value.Reference != NULL_ENTITY && store.Alive(value.Reference);
+					const auto targetRoot = live ? rootOf(value.Reference) : std::nullopt;
+					found(owner, property.Name, readable, live ? value.Reference : NULL_ENTITY, targetRoot);
+				}
+			};
+			visit(roots[root]);
+			store.EachDescendant(roots[root], visit);
+		};
+
+		// The links as the selection held them before anything moved, kept to
+		// recognise a reference that an earlier root's move cleared.
+		std::vector<CrossLink> original;
+		Universe->Enter(source, [&](Store &store) {
+			for (size_t index = 0; index < roots.size(); ++index) {
+				collect(
+					store,
+					index,
+					0,
+					[&](Entity owner, Name property, bool, Entity referenced, std::optional<size_t> root) {
+						if (root && *root != index)
+							original.push_back({owner, property, referenced, index, *root});
+					}
+				);
+			}
+		});
+
+		std::vector<CrossLink> links;
+		std::unordered_map<uint64_t, Entity> copies;
+		std::vector<Entity> rebuiltRoots;
+		size_t movedCount = 0;
+		for (size_t index = 0; index < roots.size(); ++index) {
+			// Read this root's references again: a removal listener run by an
+			// earlier root may have rewritten them, and its edit is what moves.
+			// A reference that now reads as cleared, where the original named
+			// an instance already moved, is that move's doing and is restored.
+			Universe->Enter(source, [&](Store &store) {
+				if (!store.Alive(roots[index])) return;
+				collect(
+					store,
+					index,
+					index,
+					[&](Entity owner,
+						Name property,
+						bool readable,
+						Entity referenced,
+						std::optional<size_t> root) {
+						if (root) {
+							if (*root != index) links.push_back({owner, property, referenced, index, *root});
+							return;
+						}
+						if (readable && referenced != NULL_ENTITY) return;
+						const auto was =
+							std::find_if(original.begin(), original.end(), [&](const CrossLink &link) {
+								return link.Owner == owner && link.Property == property &&
+									   link.TargetRoot < index;
+							});
+						if (was != original.end()) links.push_back(*was);
+					}
+				);
+			});
+			std::vector<std::pair<Entity, Entity>> rebuilt;
+			if (!MoveInstanceToWorld(source, roots[index], target, parent, &rebuilt, false)) break;
+			++movedCount;
+			for (const auto &[from, copy] : rebuilt)
+				copies[from.Id] = copy;
+			const auto root = std::find_if(rebuilt.begin(), rebuilt.end(), [&](const auto &row) {
+				return row.first == roots[index];
+			});
+			if (root != rebuilt.end()) rebuiltRoots.push_back(root->second);
+		}
+		if (movedCount == 0) return false;
+
+		size_t lost = 0;
+		Universe->Enter(target, [&](Store &store) {
+			for (const CrossLink &link : links) {
+				const auto owner = copies.find(link.Owner.Id);
+				const auto referenced = copies.find(link.Target.Id);
+				if (owner == copies.end() || referenced == copies.end()) {
+					// Only one end moved, so there is nothing in this world to point at.
+					if (link.OwnerRoot < movedCount) ++lost;
+					continue;
+				}
+				if (!store.Alive(owner->second) || !store.Alive(referenced->second) ||
+					!store.RestoreReference(owner->second, link.Property, referenced->second))
+					++lost;
+			}
+		});
+
+		ClearRootSelection();
+		ReplaceSelection(target, rebuiltRoots);
+		SelectionAnchor = rebuiltRoots.empty() ? NULL_ENTITY : rebuiltRoots.front();
+		if (!rebuiltRoots.empty()) OpenPathTo(target, rebuiltRoots.front());
+		RevealSelection = true;
+
+		const std::string world(Label(Universe->NameOf(target)));
+		if (movedCount < roots.size()) {
+			Say("moved " + std::to_string(movedCount) + " of " + std::to_string(roots.size()) +
+					" instances to '" + world + "'; the rest stayed where they were",
+				engine::core::LogLevel::Warning);
+		} else {
+			Say("moved " + std::to_string(movedCount) + " instances to '" + world + "'");
+		}
+		if (lost != 0) {
+			Say(std::to_string(lost) + " reference(s) between the moved instances could not be restored",
+				engine::core::LogLevel::Warning);
+		}
+		return true;
+	}
+
+	void Editor::CancelPendingWorldActions() {
+		ImageGraphInputEdits.clear();
+		ComposerApply = {};
+		(void)ReleaseProceduralPreview();
+		PendingInsert = {};
+		PendingReparent = {};
+		PendingMove = {};
+		PendingOpenScript = {};
+		PendingDuplicate = {};
+		PendingDelete = {};
+		PendingRemoveWorld = {};
+		PendingActivate = {};
+		PendingRuns.clear();
+		ReadyRuns.clear();
+		PendingDuplicateWorld = {};
+		PendingTeleport = {};
+		PendingWorldState = {};
+		PendingLookThrough = NULL_ENTITY;
+		PendingLookThroughPrevious = NULL_ENTITY;
+		PendingLookThroughWorld = {};
+		PendingLookThroughTitle.clear();
+		PendingLookThroughSet = false;
+		PendingZoomWorld = {};
+		PendingZoomTo = NULL_ENTITY;
+		PendingZoomSelectionWorld = {};
+		PendingZoomSelection.clear();
+		PendingFrame.clear();
+		PendingPick = {};
+		PendingCursor = {};
+		BoxSelection = {};
+	}
+
 	void Editor::ApplyPendingActions() {
+		ApplyImageComposerPending();
+		ApplyAssetPipelinePending();
+		ApplyProceduralPending();
 		// **Everything any panel queued, applied outside `Universe::Enter` and
 		// outside every panel.**
 		//
@@ -1235,12 +2144,20 @@ namespace studio {
 		// A viewport can close, switch worlds, or select another object while its
 		// drag is held. Preview writes already reached the world in those cases,
 		// so restore the captured value instead of leaving a change with no undo.
+		bool guiDragStoreMatches = false;
+		if (GuiDragging.Instance != NULL_ENTITY && Universe != nullptr && GuiDragging.World.IsValid()) {
+			Universe->Enter(GuiDragging.World, [&](const Store &store) {
+				guiDragStoreMatches = store.Identity() == GuiDragging.StoreIdentity;
+			});
+		}
 		if (GuiDragging.Instance != NULL_ENTITY &&
-			(GuiDragging.Viewport >= Overlays.size() || !Overlays[GuiDragging.Viewport].Drawn ||
+			(!guiDragStoreMatches || GuiDragging.Viewport >= Overlays.size() ||
+			 !Overlays[GuiDragging.Viewport].Drawn ||
 			 ViewportWorld(GuiDragging.Viewport) != GuiDragging.World ||
 			 SelectionWorld != GuiDragging.World || !IsSelected(GuiDragging.Instance))) {
 			PendingGuiEdit = {
 				.World = GuiDragging.World,
+				.StoreIdentity = GuiDragging.StoreIdentity,
 				.Instance = GuiDragging.Instance,
 				.Position = GuiDragging.BeforePosition,
 				.Size = GuiDragging.BeforeSize,
@@ -1259,7 +2176,7 @@ namespace studio {
 			bool wrote = false;
 			if (authoritative) {
 				Universe->Enter(edit.World, [&](Store &store) {
-					if (!store.Alive(edit.Instance)) {
+					if (store.Identity() != edit.StoreIdentity || !store.Alive(edit.Instance)) {
 						return;
 					}
 					const engine::core::Name property(edit.Resize ? "Size" : "Position");
@@ -1297,6 +2214,13 @@ namespace studio {
 			}
 		}
 
+		if (PendingReparent.World.IsValid() && PendingReparent.StoreIdentity != 0) {
+			bool matches = false;
+			Universe->Enter(PendingReparent.World, [&](const Store &store) {
+				matches = store.Identity() == PendingReparent.StoreIdentity;
+			});
+			if (!matches) PendingReparent = {};
+		}
 		if (PendingReparent.World.IsValid()) {
 			const WorldId world = PendingReparent.World;
 			const bool authoritative = AuthorityOf(world) == EditAuthority::Authoritative;
@@ -1304,16 +2228,11 @@ namespace studio {
 			const std::vector<engine::ecs::Entity> moving = PendingReparent.Instances;
 			PendingReparent = PendingReparentAction{};
 
-			// One record per instance, taken while the world is open, and
-			// applied there too. `RecordReparent` is outside the `Enter`
-			// because the command log enters the world itself.
-			struct Applied {
-				engine::ecs::Entity Instance;
-				engine::ecs::Entity Was;
-				std::string Named;
-			};
-			std::vector<Applied> applied;
+			// Keep completed moves in the batch even if a later move throws.
+			std::vector<engine::ecs::Entity> applied;
 			size_t refused = 0;
+			std::optional<CommandLog::Batch> batch;
+			if (Commands != nullptr) batch.emplace(*Commands, authoritative);
 
 			// **The nested members dropped before the world is entered**, by
 			// `TopMost` - a free function over the compiled tree, tested as
@@ -1322,6 +2241,7 @@ namespace studio {
 			// model on the way.
 			std::vector<engine::ecs::Entity> topMost;
 			TopMost(TreeFor(world).View, moving, topMost);
+			applied.reserve(topMost.size());
 
 			Universe->Enter(world, [&](Store &store) {
 				for (const engine::ecs::Entity instance : topMost) {
@@ -1332,39 +2252,41 @@ namespace studio {
 						return;
 					}
 
-					// Read before the write, because the parent it had is the
-					// whole of what undo needs and there is no way to ask
-					// afterwards.
-					const engine::ecs::Entity was = store.ParentOf(instance);
-					std::string named(Label(store.InstanceNameOf(instance)));
-
-					// **Refused rather than allowed to cycle.** `SetParent`
-					// already refuses to make an instance its own ancestor - a
-					// cycle in the tree is a hang in every walk of it rather
-					// than a wrong answer - and this reports the refusal
-					// instead of leaving a drag that silently did nothing.
-					if (store.SetParentAuthored(instance, parent)) {
-						applied.push_back(Applied{instance, was, std::move(named)});
-					} else {
-						refused++;
+					struct HistoryPreparation {
+						CommandLog *Log;
+						WorldId World;
+						engine::ecs::Entity Instance;
+						std::string Description;
+						CommandLog::PreparedReparent Prepared;
+					};
+					HistoryPreparation history{
+						authoritative ? Commands.get() : nullptr, world, instance, {}, {}
+					};
+					if (history.Log != nullptr)
+						history.Description = "Move " + std::string(Label(store.InstanceNameOf(instance)));
+					const auto prepare = [](void *context, Entity from, Entity to) {
+						auto &pending = *static_cast<HistoryPreparation *>(context);
+						pending.Prepared = pending.Log->PrepareReparent(
+							pending.World, pending.Instance, from, to, std::move(pending.Description)
+						);
+					};
+					const auto result = store.SetParentAuthoredPrepared(
+						instance, parent, history.Log != nullptr ? +prepare : nullptr, &history
+					);
+					if (result == engine::ecs::ReparentResult::Changed) {
+						if (history.Log != nullptr) history.Log->CommitReparent(std::move(history.Prepared));
+						if (authoritative) MarkModified();
+						applied.push_back(instance);
+					} else if (result == engine::ecs::ReparentResult::Refused) {
+						++refused;
 					}
 				}
 			});
 
-			// **Recorded only for the ones that landed.** A refused reparent is
-			// not an edit, and logging one would put an entry on the stack
-			// whose undo restores the parent it never left.
-			if (authoritative && Commands != nullptr) {
-				for (const Applied &entry : applied) {
-					Commands->RecordReparent(world, entry.Instance, entry.Was, parent, "Move " + entry.Named);
-				}
-			}
+			if (batch) batch->Finish();
 
 			if (!applied.empty()) {
-				OpenPathTo(world, applied.front().Instance);
-				if (authoritative) {
-					MarkModified();
-				}
+				OpenPathTo(world, applied.front());
 			}
 
 			if (refused > 0) {
@@ -1374,8 +2296,10 @@ namespace studio {
 
 		if (PendingRenameStart != NULL_ENTITY) {
 			const engine::ecs::Entity starting = PendingRenameStart;
+			const WorldId world = PendingRenameStartWorld;
 			PendingRenameStart = NULL_ENTITY;
-			BeginRename(starting);
+			PendingRenameStartWorld = {};
+			BeginRename(world, starting);
 		}
 
 		if (PendingRenameInstance.World.IsValid()) {
@@ -1424,29 +2348,70 @@ namespace studio {
 			}
 		}
 
+		if (PendingMove.Source.IsValid() && PendingMove.SourceIdentity != 0) {
+			bool sourceMatches = false;
+			bool targetMatches = false;
+			Universe->Enter(PendingMove.Source, [&](const Store &store) {
+				sourceMatches = store.Identity() == PendingMove.SourceIdentity;
+			});
+			Universe->Enter(PendingMove.Target, [&](const Store &store) {
+				targetMatches = store.Identity() == PendingMove.TargetIdentity;
+			});
+			if (!sourceMatches || !targetMatches) PendingMove = {};
+		}
 		if (PendingMove.Source.IsValid()) {
 			const PendingMoveAction move = PendingMove;
 			PendingMove = PendingMoveAction{};
-			MoveInstanceToWorld(move.Source, move.Instance, move.Target, move.Parent);
+			if (move.Instances.size() > 1)
+				MoveInstancesToWorld(move.Source, move.Instances, move.Target, move.Parent);
+			else
+				MoveInstanceToWorld(move.Source, move.Instance, move.Target, move.Parent);
 		}
 
 		if (PendingLookThroughSet) {
 			PendingLookThroughSet = false;
-			ViewportState *viewport = ExtraAt(PendingLookThroughViewport);
-			Entity &follow = viewport != nullptr ? viewport->Follow : FollowCamera;
-			follow = PendingLookThrough;
+			const size_t index = PendingLookThroughViewport;
+			const WorldId world = PendingLookThroughWorld;
+			const Entity requested = PendingLookThrough;
+			const Entity previous = PendingLookThroughPrevious;
+			const std::string title = std::move(PendingLookThroughTitle);
 			PendingLookThrough = NULL_ENTITY;
+			PendingLookThroughPrevious = NULL_ENTITY;
+			PendingLookThroughWorld = {};
+			ViewportState *viewport = ExtraAt(index);
+			const bool open = index == 0 ? ShowViewport : viewport != nullptr && viewport->Open;
+			if (open && Universe != nullptr && world.IsValid() && ViewportWorld(index) == world &&
+				title == ViewportTitle(index)) {
+				Entity &follow = viewport != nullptr ? viewport->Follow : FollowCamera;
+				bool valid = requested == NULL_ENTITY;
+				if (!valid) {
+					Universe->Enter(world, [&](Store &store) {
+						const ClassId cameraClass = Classes::Find(Name("Camera"));
+						valid = store.Alive(requested) && cameraClass.IsValid() &&
+								store.IsA(requested, cameraClass);
+					});
+				}
+				if (valid && follow == previous) {
+					follow = requested;
 
-			Say(follow == NULL_ENTITY ? "back to the editor camera"
-									  : "looking through the scene's camera - right-drag to fly");
+					Say(follow == NULL_ENTITY ? "back to the editor camera"
+											  : "looking through the scene's camera - right-drag to fly");
+				}
+			}
 		}
 
 		if (PendingZoomWorld.IsValid()) {
 			const WorldId world = PendingZoomWorld;
 			const Entity instance = PendingZoomTo;
+			const bool selectionUnchanged =
+				PendingZoomSelectionWorld == SelectionWorld && PendingZoomSelection == Selection;
 			PendingZoomWorld = WorldId{};
 			PendingZoomTo = NULL_ENTITY;
-			ZoomViewportTo(world, instance);
+			PendingZoomSelectionWorld = WorldId{};
+			PendingZoomSelection.clear();
+			if (selectionUnchanged) {
+				ZoomViewportTo(world, instance);
+			}
 		}
 
 		if (PendingOpenScript.World.IsValid()) {
@@ -1455,14 +2420,16 @@ namespace studio {
 			PendingOpenScript = PendingScriptAction{};
 		}
 
-		if (PendingDuplicate) {
-			PendingDuplicate = false;
-			DuplicateSelection();
+		if (PendingDuplicate.World.IsValid()) {
+			auto action = std::move(PendingDuplicate);
+			PendingDuplicate = {};
+			DuplicateInstances(action.World, action.Instances);
 		}
 
-		if (PendingDelete) {
-			PendingDelete = false;
-			DeleteSelection();
+		if (PendingDelete.World.IsValid()) {
+			auto action = std::move(PendingDelete);
+			PendingDelete = {};
+			DeleteInstances(action.World, action.Instances);
 		}
 
 		if (PendingRemoveWorld.IsValid()) {

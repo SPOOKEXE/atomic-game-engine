@@ -1,8 +1,13 @@
+#include "UiExternalImport.hpp"
+
+#include "UiImportAdapters.hpp"
+
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/parallel/Jobs.hpp>
+#include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/testing/Suite.hpp>
@@ -14,8 +19,6 @@
 #include <filesystem>
 #include <fstream>
 #include <studio/Commands.hpp>
-#include <studio/UiExternalImport.hpp>
-#include <studio/UiImportAdapters.hpp>
 
 TEST_SUITE_ID("studio.ui_external_import")
 
@@ -128,6 +131,14 @@ TEST_CASE(
 
 	later = "locale,key,text\nfr,menu.play,Démarrer\n";
 	REQUIRE(store.SetProperty(override, engine::core::Name("Value"), &later, sizeof(later)));
+	CHECK(cache.Refresh(store)->Resolve(message, "fr") == "Démarrer");
+
+	// Removing an observed component changes membership without a value write.
+	store.Remove<engine::scene::TextContent>(override);
+	engine::gui::LocalizationCache fresh;
+	CHECK(cache.Refresh(store)->Resolve(message, "fr") == fresh.Refresh(store)->Resolve(message, "fr"));
+	CHECK(cache.Refresh(store)->Resolve(message, "fr") == "Play");
+	store.Set(override, engine::scene::TextContent{later});
 	CHECK(cache.Refresh(store)->Resolve(message, "fr") == "Démarrer");
 }
 

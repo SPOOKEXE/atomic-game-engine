@@ -52,20 +52,35 @@
 
 #include <engine/ecs/Entity.hpp>
 #include <engine/replication/Authority.hpp>
+#include <engine/replication/Protocol.hpp>
 #include <engine/replication/Replica.hpp>
-#include <engine/scene/CameraContinuation.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/cameras/CameraContinuation.hpp>
+#include <engine/script/ComputeBridgeFwd.hpp>
 #include <engine/script/PortalTransfer.hpp>
 #include <engine/world/World.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace engine::world {
 	class Universe;
+}
+
+namespace engine::script {
+	struct NodeGraphHost;
+	class Runtime;
+}
+
+namespace engine::gui {
+	struct GuiEvent;
 }
 
 namespace studio {
@@ -104,6 +119,12 @@ namespace studio {
 		// What those messages weighed, in bytes.
 		size_t Bytes = 0;
 
+		// Component rows hashed for this link's last publication round.
+		size_t SignedRows = 0;
+
+		// Source or encoded bytes hashed for that publication round.
+		size_t SignedBytes = 0;
+
 		// The largest single message, which is the number that says whether a
 		// tick would have crossed a real link. `net` adds a header and a tag to
 		// each of these, so a figure near the message limit is already one that
@@ -125,6 +146,12 @@ namespace studio {
 
 		// The replica's side of that comparison.
 		size_t ClientEntities = 0;
+
+		// Every message delivered over the run, by kind: server to replica
+		// (weather clock anchors count as unnamed) and the replica's
+		// acknowledgements back. Cumulative, like `TotalBytes`.
+		engine::replication::TrafficBreakdown Downstream;
+		engine::replication::TrafficBreakdown Upstream;
 	};
 
 	// An authority over one world and a replica of it in another.
@@ -135,11 +162,23 @@ namespace studio {
 	// @since v0.7
 	class PlayLink {
 	  public:
+		// A host lookup borrowed only during Step, inside the authority's world scope.
+		using RuntimeLookup = std::function<engine::script::Runtime *(engine::world::WorldId)>;
 		PlayLink();
 		~PlayLink() = default;
 
 		PlayLink(const PlayLink &) = delete;
 		PlayLink &operator=(const PlayLink &) = delete;
+
+		// Binds renderer compute factories before starting a replica runtime.
+		void SetComputeHost(engine::script::ComputeWorldBridgeFactory factory) {
+			ComputeHost = std::move(factory);
+		}
+
+		// Engine graphs the replica's scripts can open.
+		void SetNodeGraphHost(std::shared_ptr<const engine::script::NodeGraphHost> host) {
+			NodeGraphs = std::move(host);
+		}
 
 		// Creates the replica world beside `authority` and admits a client.
 		//
@@ -228,11 +267,32 @@ namespace studio {
 		// Does nothing when the link was never started.
 		//
 		// @param universe The editor's universe.
-		void Step(engine::world::Universe &universe);
+		// @param runtimeOf Scoped authority runtime lookup for copied client events.
+		void Step(engine::world::Universe &universe, const RuntimeLookup &runtimeOf = {});
+		// Delivers final suspension anchors and unfinished joins without running inputs,
+		// respawns or scripts. Direct in-process delivery has zero transport RTT.
+		bool FlushPausedState(engine::world::Universe &universe);
+
+		// Publishes paused links in one explicit round without running simulation.
+		// @param universe The editor's universe.
+		// @param links Paused links to publish and deliver together.
+		// @return The number of links that delivered messages or clock anchors.
+		static size_t FlushPausedMany(engine::world::Universe &universe, std::span<PlayLink *const> links);
 
 		// Steps independent in-process clients together. Their authority signing
 		// work is submitted as one engine batch across all served scenes.
-		static void StepMany(engine::world::Universe &universe, std::span<PlayLink *const> links);
+		static void StepMany(
+			engine::world::Universe &universe,
+			std::span<PlayLink *const> links,
+			const RuntimeLookup &runtimeOf = {}
+		);
+
+		// Copies viewport input into this replica's local script queue.
+		// The replica scheduler owns the runtime; this link never prolongs its lifetime.
+		//
+		// @param events Events from this replica's compiled GUI.
+		// @return Whether a live replica runtime accepted the events.
+		bool DeliverGuiEvents(std::span<const engine::gui::GuiEvent> events);
 
 		// Destroys the replica world and forgets the client.
 		//
@@ -243,6 +303,14 @@ namespace studio {
 		engine::world::WorldId ReplicaWorld() const {
 			return Replica_;
 		}
+
+		// Process-local incarnation of the last replica store, or zero before starting.
+		uint64_t ReplicaIdentity() const {
+			return ReplicaIdentity_;
+		}
+
+		// Incarnation of the live replica runtime, or zero if none is active.
+		uint64_t ReplicaRuntimeIdentity() const;
 
 		// The world this client is a client *of*.
 		//
@@ -280,15 +348,36 @@ namespace studio {
 		}
 
 	  private:
+		engine::script::ComputeWorldBridgeFactory ComputeHost{};
+		std::shared_ptr<const engine::script::NodeGraphHost> NodeGraphs{};
 		engine::world::WorldId Authority_;
 		engine::world::WorldId Replica_;
+		uint64_t ReplicaIdentity_ = 0;
 
 		engine::replication::Authority Server;
 		engine::replication::Replica Client;
 		engine::replication::ClientId Handle;
+		// Last copied weather publication admitted by this link, independent of simulation tick acks.
+		uint64_t WeatherPublication_ = 0;
+		std::weak_ptr<engine::script::Runtime> ReplicaRuntime_;
+
+		// Copied client envelopes, drained at the next authority script barrier.
+		struct PendingRemoteEvent {
+			engine::replication::ClientId Sender;
+			std::vector<std::byte> Bytes;
+		};
+		std::vector<PendingRemoteEvent> RemoteEvents_;
+		size_t RemoteEventBytes_ = 0;
 
 		// The player this client was given, in the authority's world.
 		engine::ecs::Entity Player_;
+		// The replica's visibility answer, reused while the tree holds still.
+		engine::scene::ClientVisibilityCache Visibility_;
+		// Authority entities tagged `TransientComponent`, ascending by id. Filled on
+		// the owner thread before each publish by `GatherTransient`, because the
+		// interest selector runs on a worker and cannot walk a column.
+		std::vector<engine::ecs::Entity> Transient_;
+		void GatherTransient(engine::ecs::Store &store);
 
 		// Display label used by legacy teleport following.
 		std::string PlayerName_;

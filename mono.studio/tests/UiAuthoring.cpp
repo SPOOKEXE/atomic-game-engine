@@ -14,6 +14,7 @@
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/script/Host.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
 
@@ -26,7 +27,9 @@
 #include <string>
 #include <studio/Commands.hpp>
 #include <studio/Editor.hpp>
+#include <studio/Plugins.hpp>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("studio.ui-authoring")
@@ -36,6 +39,32 @@ namespace studio {
 	struct UiAuthoringProbe {
 		static void Draw(Editor &editor) {
 			editor.DrawUiAuthoring();
+		}
+		static void Select(Editor &editor, engine::world::WorldId world, engine::ecs::Entity instance) {
+			editor.Select(world, instance, false);
+		}
+
+		static ImGuiID SelectedItemId(const Editor &editor, const char *label) {
+			ImGuiWindow *window = ImGui::FindWindowByName("UI Authoring");
+			if (window == nullptr || editor.Selection.empty()) return 0;
+			const int world = static_cast<int>(editor.SelectionWorld.Index);
+			const int low = static_cast<int>(editor.Selection.front().Id);
+			const int high = static_cast<int>(editor.Selection.front().Id >> 32U);
+			ImGuiID id = ImHashData(&world, sizeof(world), window->ID);
+			id = ImHashData(&low, sizeof(low), id);
+			id = ImHashData(&high, sizeof(high), id);
+			const int epoch = static_cast<int>(editor.UiAuthoringDraftEpoch);
+			id = ImHashData(&epoch, sizeof(epoch), id);
+			return ImHashStr(label, 0, id);
+		}
+
+		static bool ExtractButtonHovered(const Editor &editor) {
+			return ImGui::GetCurrentContext()->HoveredId ==
+				   SelectedItemId(editor, "Extract repeated direct values");
+		}
+
+		static bool RuleClassHovered(const Editor &editor) {
+			return ImGui::GetCurrentContext()->HoveredId == SelectedItemId(editor, "rule class");
 		}
 
 		static engine::ecs::Entity Insert(
@@ -81,6 +110,299 @@ namespace {
 			engine::parallel::Jobs::Stop();
 		}
 	};
+}
+
+TEST_CASE("UI authoring text editing stays with its selected world", "[studio][ui-authoring][input]") {
+	Context context;
+	Jobs jobs;
+	engine::scene::RegisterSceneClasses();
+	engine::gui::RegisterGuiClasses();
+	studio::Editor editor;
+	editor.Universe = std::make_unique<engine::world::Universe>();
+	editor.Commands = std::make_unique<studio::CommandLog>(*editor.Universe);
+	const auto firstWorld = editor.Universe->Create({.Name = engine::core::Name("draft-first")});
+	const auto secondWorld = editor.Universe->Create({.Name = engine::core::Name("draft-second")});
+	engine::ecs::Entity first;
+	engine::ecs::Entity second;
+	const auto makeStyle = [&](auto world, const char *name, engine::ecs::Entity &entity) {
+		editor.Universe->Enter(world, [&](engine::ecs::Store &store) {
+			entity = store.CreateInstance(engine::gui::GuiClass("UIStyle"), "Style");
+			engine::gui::UIStyle style;
+			style.Rule.Class = engine::core::Name(name);
+			store.Set(entity, style);
+		});
+	};
+	makeStyle(firstWorld, "aaaaa", first);
+	makeStyle(secondWorld, "bbbbb", second);
+	REQUIRE(first == second);
+	editor.SelectionWorld = firstWorld;
+	editor.Selection = {first};
+	editor.ShowUiAuthoring = true;
+	const auto frame = [&](float x, float y, bool down) {
+		auto &io = ImGui::GetIO();
+		io.AddMousePosEvent(x, y);
+		io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+		ImGui::NewFrame();
+		ImGui::LogToBuffer();
+		ImGui::SetNextWindowPos(ImVec2(20, 20), ImGuiCond_Always);
+		ImGui::SetNextWindowSize(ImVec2(640, 480), ImGuiCond_Always);
+		studio::UiAuthoringProbe::Draw(editor);
+		const bool hovered = studio::UiAuthoringProbe::RuleClassHovered(editor);
+		const std::string log = GImGui->LogBuffer.c_str();
+		ImGui::LogFinish();
+		ImGui::Render();
+		return std::pair(hovered, log);
+	};
+	float fieldY = 0.0f;
+	for (float y = 20.0f; y < 500.0f; y += 2.0f) {
+		if (!frame(250.0f, y, false).first) continue;
+		fieldY = y;
+		break;
+	}
+	REQUIRE(fieldY > 0.0f);
+	frame(250.0f, fieldY, true);
+	frame(250.0f, fieldY, false);
+	ImGui::GetIO().AddInputCharacter('X');
+	REQUIRE(frame(250.0f, fieldY, false).second.find('X') != std::string::npos);
+	editor.SelectionWorld = secondWorld;
+	editor.Selection = {second};
+	const std::string secondLog = frame(250.0f, fieldY, false).second;
+	CHECK(secondLog.find("bbbbb") != std::string::npos);
+	CHECK(secondLog.find('X') == std::string::npos);
+	frame(250.0f, fieldY, false);
+	frame(250.0f, fieldY, true);
+	frame(250.0f, fieldY, false);
+	ImGui::GetIO().AddInputCharacter('Z');
+	REQUIRE(frame(250.0f, fieldY, false).second.find('Z') != std::string::npos);
+	frame(900.0f, 650.0f, false);
+	frame(900.0f, 650.0f, true);
+	frame(900.0f, 650.0f, false);
+	editor.Universe->Enter(firstWorld, [&](engine::ecs::Store &store) {
+		CHECK(store.Get<engine::gui::UIStyle>(first)->Rule.Class == engine::core::Name("aaaaa"));
+	});
+	editor.Universe->Enter(secondWorld, [&](engine::ecs::Store &store) {
+		CHECK(store.Get<engine::gui::UIStyle>(second)->Rule.Class.Text().find('Z') != std::string_view::npos);
+	});
+}
+
+TEST_CASE(
+	"UI authoring discards drafts when their selection or store changes", "[studio][ui-authoring][input]"
+) {
+	Context context;
+	Jobs jobs;
+	engine::scene::RegisterSceneClasses();
+	engine::gui::RegisterGuiClasses();
+	studio::Editor editor;
+	editor.Universe = std::make_unique<engine::world::Universe>();
+	editor.Commands = std::make_unique<studio::CommandLog>(*editor.Universe);
+	const auto world = editor.Universe->Create({.Name = engine::core::Name("rebuilt-ui-draft")});
+	engine::ecs::Entity selected;
+	const auto create = [&](engine::ecs::Store &store, const char *name) {
+		const auto entity = store.CreateInstance(engine::gui::GuiClass("UIStyle"), "Style");
+		engine::gui::UIStyle style;
+		style.Rule.Class = engine::core::Name(name);
+		store.Set(entity, style);
+		return entity;
+	};
+	editor.Universe->Enter(world, [&](engine::ecs::Store &store) { selected = create(store, "aaaaa"); });
+	editor.SelectionWorld = world;
+	editor.Selection = {selected};
+	editor.ShowUiAuthoring = true;
+	const auto frame = [&](float x, float y, bool down, bool collapsed = false) {
+		auto &io = ImGui::GetIO();
+		io.AddMousePosEvent(x, y);
+		io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+		ImGui::NewFrame();
+		ImGui::LogToBuffer();
+		ImGui::SetNextWindowPos(ImVec2(20, 20), ImGuiCond_Always);
+		ImGui::SetNextWindowSize(ImVec2(640, 480), ImGuiCond_Always);
+		if (editor.ShowUiAuthoring) ImGui::SetNextWindowCollapsed(collapsed, ImGuiCond_Always);
+		studio::UiAuthoringProbe::Draw(editor);
+		const bool hovered = studio::UiAuthoringProbe::RuleClassHovered(editor);
+		const std::string log = GImGui->LogBuffer.c_str();
+		ImGui::LogFinish();
+		ImGui::Render();
+		return std::pair(hovered, log);
+	};
+	float fieldY = 0.0f;
+	for (float y = 20.0f; y < 500.0f; y += 2.0f) {
+		if (!frame(250.0f, y, false).first) continue;
+		fieldY = y;
+		break;
+	}
+	REQUIRE(fieldY > 0.0f);
+	frame(250.0f, fieldY, true);
+	frame(250.0f, fieldY, false);
+	ImGui::GetIO().AddInputCharacter('X');
+	REQUIRE(frame(250.0f, fieldY, false).second.find('X') != std::string::npos);
+	engine::ecs::Entity replacement = selected;
+	const char *expected = "aaaaa";
+	SECTION("world store is rebuilt") {
+		REQUIRE(editor.Universe->Destroy(world) == engine::world::WorldStatus::Ok);
+		const auto rebuilt = editor.Universe->Create({.Name = engine::core::Name("rebuilt-ui-draft-again")});
+		REQUIRE(rebuilt == world);
+		editor.Universe->Enter(rebuilt, [&](engine::ecs::Store &store) {
+			replacement = create(store, "bbbbb");
+		});
+		REQUIRE(replacement == selected);
+		expected = "bbbbb";
+	}
+	SECTION("selection becomes empty") {
+		editor.Selection.clear();
+		frame(250.0f, fieldY, false);
+		editor.Selection = {selected};
+	}
+	SECTION("selection changes to a non-UI instance") {
+		engine::ecs::Entity other;
+		editor.Universe->Enter(world, [&](engine::ecs::Store &store) {
+			other = store.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Folder")), "Other");
+		});
+		editor.Selection = {other};
+		frame(250.0f, fieldY, false);
+		editor.Selection = {selected};
+	}
+	SECTION("selection contains multiple instances") {
+		engine::ecs::Entity other;
+		editor.Universe->Enter(world, [&](engine::ecs::Store &store) {
+			other = store.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Folder")), "Other");
+		});
+		editor.Selection = {selected, other};
+		frame(250.0f, fieldY, false);
+		editor.Selection = {selected};
+	}
+	SECTION("selection changes while the panel is hidden") {
+		editor.ShowUiAuthoring = false;
+		editor.Selection.clear();
+		frame(250.0f, fieldY, false);
+		editor.Selection = {selected};
+		frame(250.0f, fieldY, false);
+		editor.ShowUiAuthoring = true;
+	}
+	SECTION("selection changes while the panel is collapsed") {
+		editor.Selection.clear();
+		frame(250.0f, fieldY, false, true);
+		editor.Selection = {selected};
+		frame(250.0f, fieldY, false, true);
+	}
+	SECTION("hiding the panel without changing selection retains the draft") {
+		editor.ShowUiAuthoring = false;
+		frame(250.0f, fieldY, false);
+		editor.ShowUiAuthoring = true;
+		CHECK(frame(250.0f, fieldY, false).second.find('X') != std::string::npos);
+		return;
+	}
+	SECTION("selection changes away and back between hidden frames") {
+		engine::ecs::Entity other;
+		editor.Universe->Enter(world, [&](engine::ecs::Store &store) {
+			other = store.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Folder")), "Other");
+		});
+		editor.ShowUiAuthoring = false;
+		frame(250.0f, fieldY, false);
+		studio::UiAuthoringProbe::Select(editor, world, other);
+		studio::UiAuthoringProbe::Select(editor, world, selected);
+		editor.ShowUiAuthoring = true;
+	}
+	SECTION("public selection writes change away and back between frames") {
+		engine::ecs::Entity other;
+		editor.Universe->Enter(world, [&](engine::ecs::Store &store) {
+			other = store.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Folder")), "Other");
+		});
+		editor.Selection = {other};
+		editor.Selection = {selected};
+	}
+	SECTION("direct public world index changes away and back") {
+		const auto other = editor.Universe->Create({.Name = engine::core::Name("other-selection-world")});
+		editor.SelectionWorld.Index = other.Index;
+		editor.SelectionWorld.Index = world.Index;
+	}
+	SECTION("root selection changes away and back") {
+		editor.UniverseSelected = true;
+		editor.UniverseSelected = false;
+	}
+	SECTION("reselecting the same instance preserves the draft") {
+		studio::UiAuthoringProbe::Select(editor, world, selected);
+		editor.Selection = {selected};
+		editor.SelectionWorld = world;
+		CHECK(frame(250.0f, fieldY, false).second.find('X') != std::string::npos);
+		return;
+	}
+	SECTION("plugin adds and removes an instance between frames") {
+		engine::ecs::Entity other;
+		editor.Universe->Enter(world, [&](engine::ecs::Store &store) {
+			other = store.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Folder")), "Other");
+		});
+		engine::ecs::Store pluginStore("ui-selection-plugin");
+		studio::LoadedPlugin plugin;
+		auto surface = studio::MakePluginSurface(editor, plugin, pluginStore);
+		using engine::script::HostValue;
+		const std::array arguments{HostValue::List({HostValue::Of(other)})};
+		HostValue result;
+		std::string error;
+		REQUIRE(surface->Call("Selection.Add", arguments, result, error));
+		REQUIRE(surface->Call("Selection.Remove", arguments, result, error));
+	}
+	SECTION("plugin setting the same instance preserves the draft") {
+		engine::ecs::Store pluginStore("ui-selection-plugin");
+		studio::LoadedPlugin plugin;
+		auto surface = studio::MakePluginSurface(editor, plugin, pluginStore);
+		using engine::script::HostValue;
+		const std::array arguments{HostValue::List({HostValue::Of(selected)})};
+		HostValue result;
+		std::string error;
+		REQUIRE(surface->Call("Selection.Set", arguments, result, error));
+		CHECK(frame(250.0f, fieldY, false).second.find('X') != std::string::npos);
+		return;
+	}
+	const std::string displayed = frame(250.0f, fieldY, false).second;
+	CHECK(displayed.find(expected) != std::string::npos);
+	CHECK(displayed.find('X') == std::string::npos);
+	frame(900.0f, 650.0f, false);
+	frame(900.0f, 650.0f, true);
+	frame(900.0f, 650.0f, false);
+	editor.Universe->Enter(world, [&](engine::ecs::Store &store) {
+		CHECK(store.Get<engine::gui::UIStyle>(replacement)->Rule.Class == engine::core::Name(expected));
+	});
+}
+
+TEST_CASE("inactive UI authoring text follows external property edits", "[studio][ui-authoring]") {
+	Context context;
+	Jobs jobs;
+	engine::scene::RegisterSceneClasses();
+	engine::gui::RegisterGuiClasses();
+	studio::Editor editor;
+	editor.Universe = std::make_unique<engine::world::Universe>();
+	editor.Commands = std::make_unique<studio::CommandLog>(*editor.Universe);
+	const auto world = editor.Universe->Create({.Name = engine::core::Name("ui-draft")});
+	engine::ecs::Entity style;
+	editor.Universe->Enter(world, [&](engine::ecs::Store &store) {
+		style = store.CreateInstance(engine::gui::GuiClass("UIStyle"), "Style");
+		engine::gui::UIStyle authored;
+		authored.Rule.Class = engine::core::Name("before");
+		store.Set(style, authored);
+	});
+	editor.SelectionWorld = world;
+	editor.Selection = {style};
+	editor.ShowUiAuthoring = true;
+	const auto frame = [&] {
+		ImGui::NewFrame();
+		ImGui::LogToBuffer();
+		ImGui::SetNextWindowPos(ImVec2(20, 20), ImGuiCond_Always);
+		ImGui::SetNextWindowSize(ImVec2(600, 500), ImGuiCond_Always);
+		studio::UiAuthoringProbe::Draw(editor);
+		const std::string log = GImGui->LogBuffer.c_str();
+		ImGui::LogFinish();
+		ImGui::Render();
+		return log;
+	};
+	CHECK(frame().find("before") != std::string::npos);
+	editor.Universe->Enter(world, [&](engine::ecs::Store &store) {
+		auto updated = *store.Get<engine::gui::UIStyle>(style);
+		updated.Rule.Class = engine::core::Name("after");
+		store.Set(style, updated);
+	});
+	const std::string updated = frame();
+	CHECK(updated.find("after") != std::string::npos);
+	CHECK(updated.find("before") == std::string::npos);
 }
 
 TEST_CASE("inserting a ScreenGui places its visible tree in StarterGui", "[studio][ui-authoring][gui]") {
@@ -563,29 +885,38 @@ TEST_CASE(
 	editor.Selection = {screen};
 	editor.ShowUiAuthoring = true;
 	const size_t beforeExtraction = editor.Commands->Undoable().size();
-	const auto draw = [&](float y, bool down) {
+	const auto draw = [&](float x, float y, bool down) {
 		ImGuiIO &io = ImGui::GetIO();
-		io.AddMousePosEvent(250.0f, y);
+		io.AddMousePosEvent(x, y);
 		io.AddMouseButtonEvent(0, down);
 		ImGui::NewFrame();
 		ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
 		ImGui::SetNextWindowSize(ImVec2(640.0f, 480.0f), ImGuiCond_Always);
 		studio::UiAuthoringProbe::Draw(editor);
+		const bool extractHovered = studio::UiAuthoringProbe::ExtractButtonHovered(editor);
 		ImGui::Render();
+		return extractHovered;
 	};
-	// The action shares the Styles row with Add local style. Probe only its
-	// horizontal range so no other authoring action can be activated.
-	for (float y = 150.0f; y < 260.0f; y += 5.0f) {
-		draw(y, false);
-		draw(y, true);
-		draw(y, false);
+	const auto clickExtractButton = [&]() {
+		// Find the item by its ImGui ID so unrelated panels and prior UI layout do
+		// not turn a guessed coordinate into a different authoring action.
+		for (float y = 20.0f; y < 500.0f; y += 2.0f) {
+			if (!draw(250.0f, y, false)) continue;
+			draw(250.0f, y, true);
+			draw(250.0f, y, false);
+			return true;
+		}
+		return false;
+	};
+	REQUIRE(clickExtractButton());
+	{
 		bool extracted = false;
 		editor.Universe->Enter(world, [&](engine::ecs::Store &store) {
 			extracted =
 				store.Get<engine::gui::UITheme>(theme)->Tokens.Find(engine::core::Name("BackgroundColor3")) !=
 				nullptr;
 		});
-		if (extracted) break;
+		CHECK(extracted);
 	}
 
 	editor.Universe->Enter(world, [&](engine::ecs::Store &store) {
@@ -647,11 +978,7 @@ TEST_CASE(
 		REQUIRE(otherBinding != nullptr);
 		otherBinding->Theme = theme;
 	});
-	for (float y = 150.0f; y < 260.0f; y += 5.0f) {
-		draw(y, false);
-		draw(y, true);
-		draw(y, false);
-	}
+	REQUIRE(clickExtractButton());
 	editor.Universe->Enter(world, [&](engine::ecs::Store &store) {
 		CHECK(
 			store.Get<engine::gui::UITheme>(theme)->Tokens.Find(engine::core::Name("BackgroundColor3")) ==
@@ -675,11 +1002,7 @@ TEST_CASE(
 		store.Set(theme, value);
 	});
 	const size_t beforeConflictingExtraction = editor.Commands->Undoable().size();
-	for (float y = 150.0f; y < 260.0f; y += 5.0f) {
-		draw(y, false);
-		draw(y, true);
-		draw(y, false);
-	}
+	REQUIRE(clickExtractButton());
 	CHECK(editor.Commands->Undoable().size() == beforeConflictingExtraction);
 	editor.Universe->Enter(world, [&](engine::ecs::Store &store) {
 		const auto *token =

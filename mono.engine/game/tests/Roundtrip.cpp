@@ -6,31 +6,51 @@
 // a second one, and asks whether something specific survived: the tree, the
 // values, the references, the script text, the world settings.
 
+#include <engine/core/Bytes.hpp>
+#include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Components.hpp>
+#include <engine/ecs/Schema.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/game/Values.hpp>
-#include <engine/scene/Characters.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/Controls.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/Shaders.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/editable/ImageGraph.hpp>
+#include <engine/scene/environment/Atmosphere.hpp>
+#include <engine/scene/environment/LightingEffects.hpp>
+#include <engine/scene/environment/Sunlight.hpp>
+#include <engine/script/InstanceShim.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <fstream>
+#include <new>
+#include <span>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 TEST_SUITE_ID("engine.game.roundtrip")
+TEST_TIER("fast")
 
 using engine::core::CFrame;
 using engine::core::Color3;
@@ -49,6 +69,554 @@ using engine::game::XmlStatus;
 using engine::world::Universe;
 using engine::world::WorldId;
 using engine::world::WorldSettings;
+
+TEST_CASE("world documents reject duplicate instance identities", "[game][roundtrip]") {
+	Universe worlds;
+	std::string error;
+	std::vector<engine::game::InstanceDocumentIdentity> identities;
+	const std::string duplicate = "<World format=\"3\" name=\"Duplicate\">"
+								  "<Item class=\"Part\" name=\"First\" id=\"1\"/>"
+								  "<Item class=\"Part\" name=\"Second\" id=\"1\"/>"
+								  "<Item class=\"SurfaceCamera\" name=\"Camera\" id=\"2\">"
+								  "<Property name=\"CameraSubject\" type=\"ref\">1</Property></Item>"
+								  "</World>";
+	CHECK_FALSE(engine::game::ReadWorldDocument(worlds, duplicate, {}, error, &identities).IsValid());
+	CHECK(error == "duplicate instance id 1 in world 'Duplicate'");
+	CHECK(identities.empty());
+	CHECK_FALSE(worlds.Find(Name("Duplicate")).IsValid());
+	const std::string nested = "<World format=\"3\" name=\"Nested\">"
+							   "<Item class=\"Part\" name=\"Parent\" id=\"1\">"
+							   "<Item class=\"Part\" name=\"Child\" id=\"1\"/></Item></World>";
+	CHECK_FALSE(engine::game::ReadWorldDocument(worlds, nested, {}, error, &identities).IsValid());
+	CHECK_FALSE(worlds.Find(Name("Nested")).IsValid());
+	const std::string prefix = "<World format=\"3\" name=\"Prefix\">"
+							   "<Item class=\"Part\" id=\"1\"/><Item class=\"Part\" id=\"1x\"/></World>";
+	CHECK_FALSE(engine::game::ReadWorldDocument(worlds, prefix, {}, error, &identities).IsValid());
+	CHECK_FALSE(worlds.Find(Name("Prefix")).IsValid());
+
+	const std::string legacy = "<World format=\"3\" name=\"Legacy\">"
+							   "<Item class=\"Part\" name=\"First\"/>"
+							   "<Item class=\"Part\" name=\"Second\" id=\"0\"/>"
+							   "<Item class=\"Part\" name=\"Third\" id=\"0\"/>"
+							   "</World>";
+	CHECK(engine::game::ReadWorldDocument(worlds, legacy, {}, error, &identities).IsValid());
+	const std::string ignored =
+		"<World format=\"3\" name=\"Ignored\"><Other>"
+		"<Item class=\"Part\" id=\"1\"/></Other><Item class=\"Part\" id=\"1\"/></World>";
+	CHECK(engine::game::ReadWorldDocument(worlds, ignored, {}, error, &identities).IsValid());
+	const std::string firstWorld =
+		"<World format=\"3\" name=\"FirstWorld\"><Item class=\"Part\" name=\"Part\" id=\"1\"/></World>";
+	const std::string secondWorld =
+		"<World format=\"3\" name=\"SecondWorld\"><Item class=\"Part\" name=\"Part\" id=\"1\"/></World>";
+	CHECK(engine::game::ReadWorldDocument(worlds, firstWorld, {}, error, &identities).IsValid());
+	REQUIRE(identities.size() == 1);
+	CHECK(identities.front().LocalId == 1);
+	CHECK(engine::game::ReadWorldDocument(worlds, secondWorld, {}, error, &identities).IsValid());
+	REQUIRE(identities.size() == 1);
+	CHECK(identities.front().LocalId == 1);
+	const std::string reference = "<World format=\"3\" name=\"Reference\">"
+								  "<Item class=\"Part\" name=\"Target\" id=\"1\"/>"
+								  "<Item class=\"SurfaceCamera\" name=\"Camera\" id=\"2\">"
+								  "<Property name=\"CameraSubject\" type=\"ref\">1</Property></Item></World>";
+	const WorldId referenceWorld = engine::game::ReadWorldDocument(worlds, reference, {}, error, &identities);
+	REQUIRE(referenceWorld.IsValid());
+	REQUIRE(identities.size() == 2);
+	Entity target = NULL_ENTITY;
+	Entity camera = NULL_ENTITY;
+	for (const auto &identity : identities) {
+		if (identity.LocalId == 1) target = identity.Instance;
+		if (identity.LocalId == 2) camera = identity.Instance;
+	}
+	worlds.Enter(referenceWorld, [&](Store &store) {
+		const auto *subject = store.Get<engine::scene::CameraSubject>(camera);
+		REQUIRE(subject != nullptr);
+		CHECK(subject->Target == target);
+	});
+}
+
+TEST_CASE("duplicate instance identities are rejected before rebuilding", "[game][roundtrip]") {
+	engine::game::RegisterGameClasses();
+	Store store("duplicate identity");
+	const Entity existing = store.CreateInstance(engine::scene::PartClass(), "Existing");
+	engine::script::SourceCache cache;
+	cache.Set(Name("keep.luau"), "original");
+	store.SetResource(cache);
+	const std::string document =
+		"<Instance format=\"3\"><Sources><Source path=\"keep.luau\">replaced</Source></Sources>"
+		"<Item class=\"Part\" name=\"Parent\" id=\"1\">"
+		"<Item class=\"Part\" name=\"Child\" id=\"1\"/></Item></Instance>";
+	std::string error;
+	CHECK_FALSE(engine::game::ValidateInstanceDocument(document, error));
+	CHECK(engine::game::ReadInstanceDocument(store, document, NULL_ENTITY, error) == NULL_ENTITY);
+	size_t roots = 0;
+	store.EachRoot([&](Entity) { ++roots; });
+	CHECK(roots == 1);
+	CHECK(store.Alive(existing));
+	REQUIRE(store.Resource<engine::script::SourceCache>() != nullptr);
+	REQUIRE(store.Resource<engine::script::SourceCache>()->Find(Name("keep.luau")) != nullptr);
+	CHECK(*store.Resource<engine::script::SourceCache>()->Find(Name("keep.luau")) == "original");
+}
+
+TEST_CASE("instance reader preflights before changing the world", "[game][roundtrip]") {
+	engine::game::RegisterGameClasses();
+	Store store("instance preflight");
+	const Entity existing = store.CreateInstance(engine::scene::PartClass(), "Existing");
+	engine::script::SourceCache cache;
+	cache.Set(Name("keep.luau"), "original");
+	store.SetResource(cache);
+	std::string child;
+	SECTION("unknown class") {
+		child = "<Item class=\"NoSuchClass\" name=\"Child\" id=\"2\"/>";
+	}
+	SECTION("malformed property") {
+		child = "<Item class=\"Part\" name=\"Child\" id=\"2\">"
+				"<Property name=\"Anchored\" type=\"bool\">invalid</Property></Item>";
+	}
+	const std::string document =
+		"<Instance format=\"3\"><Sources><Source path=\"keep.luau\">replaced</Source></Sources>"
+		"<Item class=\"Part\" name=\"Parent\" id=\"1\">" +
+		child + "</Item></Instance>";
+	std::string error;
+	std::vector<engine::game::InstanceDocumentIdentity> identities;
+	CHECK(
+		engine::game::ReadInstanceDocument(store, document, NULL_ENTITY, error, &identities) == NULL_ENTITY
+	);
+	CHECK_FALSE(error.empty());
+	CHECK(identities.empty());
+	CHECK(store.Alive(existing));
+	size_t roots = 0;
+	store.EachRoot([&](Entity) { ++roots; });
+	CHECK(roots == 1);
+	const auto *after = store.Resource<engine::script::SourceCache>();
+	REQUIRE(after);
+	const auto *source = after->Find(Name("keep.luau"));
+	REQUIRE(source);
+	CHECK(*source == "original");
+}
+
+TEST_CASE("retired cloud class names load as CloudCompute", "[game][roundtrip][clouds]") {
+	engine::game::RegisterGameClasses();
+	const engine::ecs::ClassId cloudCompute = engine::ecs::Classes::Find(Name("CloudCompute"));
+	const std::string legacy = GENERATE(std::string("Clouds"), std::string("CloudProcedural"));
+	Store store("legacy clouds");
+	const std::string document = "<Instance format=\"3\"><Item class=\"" + legacy +
+								 "\" name=\"Sky\" id=\"1\">"
+								 "<Property name=\"Color\" type=\"Color3\">0.25, 0.5, 0.75</Property>"
+								 "<Property name=\"Cover\" type=\"float\">0.3</Property>"
+								 "<Property name=\"Density\" type=\"float\">0.9</Property>"
+								 "<Property name=\"WindSpeed\" type=\"float\">11</Property>"
+								 "<Property name=\"Enabled\" type=\"bool\">false</Property>"
+								 "</Item></Instance>";
+	std::string error;
+	const Entity cloud = engine::game::ReadInstanceDocument(store, document, NULL_ENTITY, error);
+	INFO(error);
+	REQUIRE(cloud != NULL_ENTITY);
+	CHECK(store.ClassOf(cloud) == cloudCompute);
+	const auto *look = store.Get<engine::scene::Clouds>(cloud);
+	REQUIRE(look != nullptr);
+	CHECK(look->Colour.G == Catch::Approx(0.5f));
+	CHECK(look->Cover == Catch::Approx(0.3f));
+	CHECK(look->Density == Catch::Approx(0.9f));
+	CHECK(look->WindSpeed == Catch::Approx(11.0f));
+	CHECK_FALSE(look->Enabled);
+	// The shape it never authored is the class default.
+	REQUIRE(store.Get<engine::scene::CloudCompute>(cloud) != nullptr);
+	CHECK(store.Get<engine::scene::CloudCompute>(cloud)->Steps == engine::scene::CloudCompute{}.Steps);
+}
+
+TEST_CASE("world document output limit preserves the source world", "[game][roundtrip]") {
+	engine::game::RegisterGameClasses();
+	Universe worlds;
+	WorldSettings settings;
+	settings.Name = Name("Bounded");
+	const WorldId world = worlds.Create(settings);
+	Entity part = NULL_ENTITY;
+	worlds.Enter(world, [&](Store &store) {
+		part = store.CreateInstance(engine::scene::PartClass(), "Part");
+	});
+	std::string error;
+	const std::string unlimited = engine::game::WriteWorldDocument(worlds, world, error);
+	REQUIRE_FALSE(unlimited.empty());
+	std::vector<engine::game::InstanceDocumentIdentity> identities;
+	CHECK(engine::game::WriteWorldDocument(worlds, world, error, &identities, unlimited.size()) == unlimited);
+	REQUIRE_FALSE(identities.empty());
+	CHECK(engine::game::WriteWorldDocument(worlds, world, error, &identities, unlimited.size() - 1).empty());
+	CHECK_FALSE(error.empty());
+	CHECK(identities.empty());
+	CHECK(worlds.Enter(world, [&](Store &store) {
+		CHECK(store.Alive(part));
+	}) == engine::world::WorldStatus::Ok);
+}
+
+TEST_CASE("world document capture preserves unrelated length errors", "[game][roundtrip]") {
+	engine::game::RegisterGameClasses();
+	const auto klass =
+		engine::ecs::Classes::Register("test.ThrowingDocumentProperty", engine::scene::PartClass(), {});
+	engine::ecs::PropertyDescriptor descriptor;
+	descriptor.Name = Name("ThrowingDocumentProperty");
+	descriptor.Type = engine::ecs::PropertyType::Float;
+	descriptor.Size = sizeof(float);
+	descriptor.Get = [](const Store &, Entity, void *) -> bool {
+		throw std::length_error("property getter failure");
+	};
+	engine::ecs::Classes::Computed(klass, descriptor);
+	Universe worlds;
+	WorldSettings settings;
+	settings.Name = Name("Throwing");
+	const WorldId world = worlds.Create(settings);
+	worlds.Enter(world, [&](Store &store) { REQUIRE(store.CreateInstance(klass, "Part") != NULL_ENTITY); });
+	std::string error;
+	try {
+		(void)engine::game::WriteWorldDocument(worlds, world, error);
+		FAIL("expected the property getter to throw");
+	} catch (const engine::game::XmlOutputLimit &) {
+		FAIL("unrelated property error was treated as an XML output limit");
+	} catch (const std::length_error &exception) {
+		CHECK(std::string_view(exception.what()) == "property getter failure");
+	}
+	CHECK(worlds.Enter(world, [](Store &) {}) == engine::world::WorldStatus::Ok);
+}
+
+TEST_CASE("instance document preflight preserves reader exceptions", "[game][roundtrip]") {
+	engine::game::RegisterGameClasses();
+	std::string document;
+	SECTION("unknown properties are ignored") {
+		document = "<Instance format=\"3\"><Item id=\"1\" class=\"Part\" name=\"Part\">"
+				   "<Property name=\"RemovedProperty\" type=\"bool\">invalid</Property></Item></Instance>";
+	}
+	SECTION("viewer camera mode is ignored") {
+		document = "<Instance format=\"3\"><Item id=\"1\" class=\"WorldCamera\" name=\"Camera\">"
+				   "<Property name=\"CameraType\" type=\"bool\">invalid</Property></Item></Instance>";
+	}
+	SECTION("explicit terrain overrides legacy fields") {
+		document = "<Instance format=\"3\"><Item id=\"1\" class=\"Workspace\" name=\"Workspace\">"
+				   "<Property name=\"TerrainSeed\">invalid</Property>"
+				   "<Item id=\"2\" class=\"Terrain\" name=\"Terrain\"/></Item></Instance>";
+	}
+	std::string error;
+	REQUIRE(engine::game::ValidateInstanceDocument(document, error));
+	Store store("preflight acceptance");
+	CHECK(engine::game::ReadInstanceDocument(store, document, NULL_ENTITY, error) != NULL_ENTITY);
+}
+
+TEST_CASE("instance document identities follow emitted items across a rebuild", "[game][roundtrip]") {
+	engine::game::RegisterGameClasses();
+	Store source("identity source");
+	const Entity root = source.CreateInstance(engine::scene::PartClass(), "Root");
+	const Entity first = source.CreateInstance(engine::scene::PartClass(), "Repeated");
+	const Entity second = source.CreateInstance(engine::scene::PartClass(), "Repeated");
+	const Entity nested = source.CreateInstance(engine::scene::PartClass(), "Nested");
+	const Entity transient = source.CreateInstance(engine::scene::PartClass(), "Transient");
+	REQUIRE(source.SetParent(first, root));
+	REQUIRE(source.SetParent(second, root));
+	REQUIRE(source.SetParent(nested, second));
+	REQUIRE(source.SetParent(transient, root));
+	source.Set(transient, engine::scene::TransientComponent{});
+
+	std::vector<engine::game::InstanceDocumentIdentity> before;
+	const std::string document = engine::game::WriteInstanceDocument(source, root, &before);
+	REQUIRE_FALSE(document.empty());
+	CHECK(document == engine::game::WriteInstanceDocument(source, root));
+	REQUIRE(before.size() == 4);
+	CHECK(std::none_of(before.begin(), before.end(), [&](const auto &row) {
+		return row.Instance == transient;
+	}));
+
+	Store target("identity target");
+	std::vector<engine::game::InstanceDocumentIdentity> after;
+	std::string error;
+	const Entity copy = engine::game::ReadInstanceDocument(target, document, NULL_ENTITY, error, &after);
+	INFO(error);
+	REQUIRE(target.Alive(copy));
+	REQUIRE(after.size() == before.size());
+	const auto restored = [&](Entity original) {
+		const auto found = std::find_if(before.begin(), before.end(), [&](const auto &row) {
+			return row.Instance == original;
+		});
+		if (found == before.end()) return NULL_ENTITY;
+		const auto match = std::find_if(after.begin(), after.end(), [&](const auto &row) {
+			return row.LocalId == found->LocalId;
+		});
+		return match == after.end() ? NULL_ENTITY : match->Instance;
+	};
+	CHECK(restored(root) == copy);
+	REQUIRE(restored(first) != NULL_ENTITY);
+	REQUIRE(restored(second) != NULL_ENTITY);
+	CHECK(restored(first) != restored(second));
+	CHECK(target.ParentOf(restored(first)) == copy);
+	CHECK(target.ParentOf(restored(second)) == copy);
+	CHECK(target.ParentOf(restored(nested)) == restored(second));
+	CHECK(engine::game::ReadInstanceDocument(target, "bad", NULL_ENTITY, error, &after) == NULL_ENTITY);
+	CHECK(after.empty());
+}
+
+TEST_CASE("single-node documents expose references to surviving children", "[game][roundtrip]") {
+	using namespace engine;
+	game::RegisterGameClasses();
+	Store source("node-source");
+	const Entity camera = source.CreateInstance(ecs::Classes::Find(Name("SurfaceCamera")), "Camera");
+	const Entity child = source.CreateInstance(scene::PartClass(), "Subject");
+	REQUIRE(source.SetParent(child, camera));
+	REQUIRE(source.SetProperty(camera, Name("CameraSubject"), &child, sizeof(child)));
+	std::vector<game::InstanceDocumentExternalReference> external;
+	std::vector<game::InstanceDocumentIdentity> identities;
+	const std::string document = game::WriteInstanceNodeDocument(source, camera, external, &identities);
+	REQUIRE_FALSE(document.empty());
+	REQUIRE(identities.size() == 1);
+	CHECK(identities.front().Instance == camera);
+	REQUIRE(external.size() == 1);
+	CHECK(external.front().Property == Name("CameraSubject"));
+	CHECK(external.front().Target == child);
+	Store target("node-target");
+	std::string error;
+	const Entity rebuilt = game::ReadInstanceDocument(target, document, NULL_ENTITY, error);
+	INFO(error);
+	REQUIRE(rebuilt != NULL_ENTITY);
+	CHECK_FALSE(target.HasChildren(rebuilt));
+	const auto *subject = target.Get<scene::CameraSubject>(rebuilt);
+	REQUIRE(subject != nullptr);
+	CHECK(subject->Target == NULL_ENTITY);
+	REQUIRE(source.SetProperty(camera, Name("CameraSubject"), &camera, sizeof(camera)));
+	const std::string selfDocument = game::WriteInstanceNodeDocument(source, camera, external);
+	REQUIRE_FALSE(selfDocument.empty());
+	CHECK(external.empty());
+	const Entity selfCopy = game::ReadInstanceDocument(target, selfDocument, NULL_ENTITY, error);
+	REQUIRE(selfCopy != NULL_ENTITY);
+	const auto *selfSubject = target.Get<scene::CameraSubject>(selfCopy);
+	REQUIRE(selfSubject != nullptr);
+	CHECK(selfSubject->Target == selfCopy);
+
+	const Entity rootScript = script::MakeScript(source, "Scripts/root.luau", "RootScript");
+	const Entity nested = script::MakeScript(source, "Scripts/child.luau", "ChildScript");
+	REQUIRE(source.SetParent(nested, rootScript));
+	script::SourceCache cache;
+	cache.Set(Name("Scripts/root.luau"), "print('root')");
+	cache.Set(Name("Scripts/child.luau"), "print('child')");
+	source.SetResource(cache);
+	const std::string scriptDocument =
+		game::WriteInstanceNodeDocument(source, rootScript, external, &identities);
+	REQUIRE_FALSE(scriptDocument.empty());
+	CHECK(scriptDocument.find("Scripts/root.luau") != std::string::npos);
+	CHECK(scriptDocument.find("Scripts/child.luau") == std::string::npos);
+	CHECK(external.empty());
+	REQUIRE(identities.size() == 1);
+	CHECK(identities.front().Instance == rootScript);
+
+	CHECK(game::WriteInstanceNodeDocument(source, NULL_ENTITY, external, &identities).empty());
+	CHECK(external.empty());
+	CHECK(identities.empty());
+}
+
+TEST_CASE("instance forests retain references and sources across roots", "[game][roundtrip]") {
+	using namespace engine;
+	game::RegisterGameClasses();
+	Store source("forest-source");
+	const Entity camera = source.CreateInstance(ecs::Classes::Find(Name("SurfaceCamera")), "Camera");
+	const Entity model = source.CreateInstance(scene::ModelClass(), "Model");
+	const Entity part = source.CreateInstance(scene::PartClass(), "Target");
+	REQUIRE(source.SetParent(part, model));
+	REQUIRE(source.SetProperty(camera, Name("CameraSubject"), &part, sizeof(part)));
+	const Entity scriptInstance = script::MakeScript(source, "Scripts/forest.luau", "Script");
+	script::SourceCache cache;
+	cache.Set(Name("Scripts/forest.luau"), "print('forest')");
+	cache.Set(Name("Scripts/unrelated.luau"), "print('other')");
+	source.SetResource(cache);
+
+	const std::array roots{camera, model, scriptInstance};
+	std::vector<game::InstanceDocumentIdentity> before;
+	const std::string document = game::WriteInstanceForestDocument(source, roots, &before);
+	REQUIRE_FALSE(document.empty());
+	CHECK(document.find("Scripts/unrelated.luau") == std::string::npos);
+	CHECK(
+		game::WriteInstanceForestDocument(source, std::span(&camera, 1)) ==
+		game::WriteInstanceDocument(source, camera)
+	);
+	Store target("forest-target");
+	const Entity parent = target.CreateInstance(scene::ModelClass(), "Parent");
+	std::vector<Entity> restoredRoots;
+	std::vector<game::InstanceDocumentIdentity> after;
+	std::string error;
+	REQUIRE(game::ReadInstanceForestDocument(target, document, parent, error, restoredRoots, &after));
+	REQUIRE(restoredRoots.size() == roots.size());
+	REQUIRE(before.size() == after.size());
+	const auto restored = [&](Entity original) {
+		const auto found = std::find_if(before.begin(), before.end(), [&](const auto &row) {
+			return row.Instance == original;
+		});
+		if (found == before.end()) return NULL_ENTITY;
+		const auto match = std::find_if(after.begin(), after.end(), [&](const auto &row) {
+			return row.LocalId == found->LocalId;
+		});
+		return match == after.end() ? NULL_ENTITY : match->Instance;
+	};
+	for (size_t index = 0; index < roots.size(); ++index) {
+		CHECK(restoredRoots[index] == restored(roots[index]));
+		CHECK(target.ParentOf(restoredRoots[index]) == parent);
+	}
+	const auto *subject = target.Get<scene::CameraSubject>(restored(camera));
+	REQUIRE(subject != nullptr);
+	CHECK(subject->Target == restored(part));
+	CHECK(target.ParentOf(restored(part)) == restored(model));
+	const auto *restoredCache = target.Resource<script::SourceCache>();
+	REQUIRE(restoredCache != nullptr);
+	REQUIRE(restoredCache->Find(Name("Scripts/forest.luau")) != nullptr);
+	CHECK(*restoredCache->Find(Name("Scripts/forest.luau")) == "print('forest')");
+	CHECK(restoredCache->Find(Name("Scripts/unrelated.luau")) == nullptr);
+
+	CHECK(game::WriteInstanceForestDocument(source, std::array{camera, camera}, &before).empty());
+	CHECK(before.empty());
+	CHECK(game::WriteInstanceForestDocument(source, std::array{model, part}).empty());
+	CHECK(game::WriteInstanceForestDocument(source, {}).empty());
+	CHECK_FALSE(
+		game::ReadInstanceForestDocument(
+			target,
+			"<Instance format=\"1\"><Item id=\"1\"/><Item id=\"1\"/></Instance>",
+			parent,
+			error,
+			restoredRoots,
+			&after
+		)
+	);
+	CHECK(restoredRoots.empty());
+	CHECK(after.empty());
+	const Entity invalidParent = target.Create();
+	CHECK_FALSE(
+		game::ReadInstanceForestDocument(target, document, invalidParent, error, restoredRoots, &after)
+	);
+	CHECK_FALSE(error.empty());
+	CHECK(restoredRoots.empty());
+	CHECK(after.empty());
+	CHECK_FALSE(
+		game::ReadInstanceForestDocument(
+			target,
+			"<Instance format=\"1\"><Sources><Source path=\"Scripts/forest.luau\">changed</Source>"
+			"</Sources><Item class=\"Part\" name=\"Partial\" id=\"1\" />"
+			"<Item class=\"MissingClass\" name=\"Bad\" id=\"2\" /></Instance>",
+			parent,
+			error,
+			restoredRoots,
+			&after
+		)
+	);
+	CHECK(restoredRoots.empty());
+	CHECK(after.empty());
+	CHECK(target.FindFirstChild(parent, "Partial") == NULL_ENTITY);
+	const auto *unchangedCache = target.Resource<script::SourceCache>();
+	REQUIRE(unchangedCache != nullptr);
+	REQUIRE(unchangedCache->Find(Name("Scripts/forest.luau")) != nullptr);
+	CHECK(*unchangedCache->Find(Name("Scripts/forest.luau")) == "print('forest')");
+}
+
+TEST_CASE(
+	"authored Lighting effect children survive XML export and import", "[game][roundtrip][lighting-effects]"
+) {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	Store source("game.lighting-effects.source");
+	scene::InstallServices(source);
+	const Entity lighting = scene::ServiceOf(source, ecs::Classes::Find(Name("Lighting")));
+	const auto add = [&]<typename Effect>(const char *className, Effect settings) {
+		const Entity child = source.CreateInstance(ecs::Classes::Find(Name(className)), className);
+		REQUIRE(source.SetParent(child, lighting));
+		source.Set(child, settings);
+	};
+	add("BloomEffect", scene::BloomEffect{.Intensity = 0.7f, .Threshold = 1.5f, .Radius = 9.0f});
+	add("DepthOfFieldEffect",
+		scene::DepthOfFieldEffect{
+			.Intensity = 0.4f, .FocusDistance = 32.0f, .FocusRange = 12.0f, .Radius = 7.0f
+		});
+	add("GodRaysEffect",
+		scene::GodRaysEffect{.Intensity = 0.6f, .Threshold = 1.2f, .Radius = 64.0f, .Enabled = false});
+	add("FogEffect", scene::FogEffect{.Color = {0.1f, 0.2f, 0.3f}, .Start = 16.0f, .End = 96.0f});
+	const std::string document = game::WriteInstanceDocument(source, lighting);
+	REQUIRE_FALSE(document.empty());
+	Store restored("game.lighting-effects.restored");
+	std::string error;
+	const Entity copy = game::ReadInstanceDocument(restored, document, NULL_ENTITY, error);
+	INFO(error);
+	REQUIRE(copy != NULL_ENTITY);
+	const auto childNamed = [&](const char *className) {
+		Entity found = NULL_ENTITY;
+		restored.EachChild(copy, [&](Entity child) {
+			if (restored.ClassOf(child) == ecs::Classes::Find(Name(className))) found = child;
+		});
+		REQUIRE(found != NULL_ENTITY);
+		return found;
+	};
+	const auto *bloom = restored.Get<scene::BloomEffect>(childNamed("BloomEffect"));
+	REQUIRE(bloom != nullptr);
+	CHECK(bloom->Intensity == 0.7f);
+	CHECK(bloom->Threshold == 1.5f);
+	CHECK(bloom->Radius == 9.0f);
+	const auto *depth = restored.Get<scene::DepthOfFieldEffect>(childNamed("DepthOfFieldEffect"));
+	REQUIRE(depth != nullptr);
+	CHECK(depth->Intensity == 0.4f);
+	CHECK(depth->FocusDistance == 32.0f);
+	CHECK(depth->FocusRange == 12.0f);
+	CHECK(depth->Radius == 7.0f);
+	const auto *rays = restored.Get<scene::GodRaysEffect>(childNamed("GodRaysEffect"));
+	REQUIRE(rays != nullptr);
+	CHECK(rays->Intensity == 0.6f);
+	CHECK(rays->Threshold == 1.2f);
+	CHECK(rays->Radius == 64.0f);
+	CHECK_FALSE(rays->Enabled);
+	const auto *fog = restored.Get<scene::FogEffect>(childNamed("FogEffect"));
+	REQUIRE(fog != nullptr);
+	CHECK(fog->Color == Color3{0.1f, 0.2f, 0.3f});
+	CHECK(fog->Start == 16.0f);
+	CHECK(fog->End == 96.0f);
+	const auto resolved = scene::LightingOf(restored);
+	CHECK(resolved.BloomIntensity == 0.7f);
+	CHECK(resolved.DepthOfFieldIntensity == 0.4f);
+	CHECK(resolved.GodRayIntensity == 0.0f);
+	CHECK(resolved.FogColor == fog->Color);
+}
+
+TEST_CASE(
+	"authored live image graph properties preserve typed overrides and references", "[game][imagegraph]"
+) {
+	engine::scene::RegisterSceneClasses();
+	Store source("game.imagegraph.source");
+	const auto entity = source.CreateInstance(engine::scene::ImageGraphClass(), "WeatherGraph");
+	REQUIRE(engine::scene::SetImageGraphInstanceKey(source, entity, Name("weather")));
+	REQUIRE(engine::scene::SetImageGraphAsset(source, entity, Name("graphs/weather.aimagegraph")));
+	REQUIRE(engine::scene::SetImageGraphOutput(source, entity, Name("mask")));
+	std::array<engine::scene::ImageGraphInput, 4> inputs;
+	inputs[0].Name = Name("opacity");
+	inputs[0].Number = .75;
+	inputs[1].Name = Name("enabled");
+	inputs[1].Kind = engine::scene::ImageGraphInputKind::Boolean;
+	inputs[1].Boolean = true;
+	inputs[2].Name = Name("tint");
+	inputs[2].Kind = engine::scene::ImageGraphInputKind::Colour;
+	inputs[2].Colour = {12, 34, 56, 78};
+	inputs[3].Name = Name("source");
+	inputs[3].Kind = engine::scene::ImageGraphInputKind::String;
+	inputs[3].String = "textures/cloud.png";
+	REQUIRE(engine::scene::SetImageGraphInputs(source, entity, inputs));
+	const auto encoded = engine::game::WriteInstanceDocument(source, entity);
+	CHECK(encoded.find("Inputs") != std::string::npos);
+	Store restored("game.imagegraph.restored");
+	std::string error;
+	const auto reopened = engine::game::ReadInstanceDocument(restored, encoded, NULL_ENTITY, error);
+	INFO(error);
+	REQUIRE(reopened != NULL_ENTITY);
+	REQUIRE(restored.Get<engine::scene::ImageGraph>(reopened) != nullptr);
+	CHECK(
+		restored.Get<engine::scene::ImageGraph>(reopened)->Inputs ==
+		source.Get<engine::scene::ImageGraph>(entity)->Inputs
+	);
+	CHECK(
+		engine::scene::ImageGraphContentName(restored, reopened).Text() ==
+		"imagegraph-instance://weather#mask"
+	);
+	const auto duplicate = engine::game::ReadInstanceDocument(restored, encoded, NULL_ENTITY, error);
+	CHECK(duplicate == NULL_ENTITY);
+	CHECK(
+		engine::scene::ImageGraphContentName(restored, reopened).Text() ==
+		"imagegraph-instance://weather#mask"
+	);
+}
 
 namespace {
 	// Everything a document can name has to be registered before one is read,
@@ -138,6 +706,73 @@ TEST_CASE("a universe of worlds survives a save and a load", "[game][roundtrip]"
 	CHECK(found);
 
 	std::filesystem::remove(path);
+}
+
+TEST_CASE("workspace surface budgets survive a game save and load", "[game][roundtrip][surfacebudget]") {
+	RegisterEverything();
+
+	Universe source;
+	const WorldId world = AddWorld(source, "SurfaceBudget");
+	source.Enter(world, [](Store &store) {
+		engine::scene::InstallServices(store);
+		const Entity workspace = engine::scene::WorkspaceOf(store);
+		int32_t panes = 320;
+		int32_t bounces = 1;
+		REQUIRE(store.SetProperty(workspace, Name("MaxSurfaces"), &panes, sizeof(panes)));
+		REQUIRE(store.SetProperty(workspace, Name("SurfaceBounces"), &bounces, sizeof(bounces)));
+	});
+
+	const auto path = ScratchFile("engine-game-surface-budget.agame");
+	std::string error;
+	REQUIRE(SaveGame(source, Name("SurfaceBudget"), path, error));
+
+	Universe loaded;
+	GameInfo info;
+	REQUIRE(LoadGame(loaded, path, info, error));
+	const WorldId restored = loaded.Find(Name("SurfaceBudget"));
+	REQUIRE(restored.IsValid());
+	loaded.Enter(restored, [](Store &store) {
+		engine::scene::InstallServices(store);
+		const Entity workspace = engine::scene::WorkspaceOf(store);
+		CHECK(PropertyOf<int32_t>(store, workspace, "MaxSurfaces") == 320);
+		CHECK(PropertyOf<int32_t>(store, workspace, "SurfaceBounces") == 1);
+	});
+	std::filesystem::remove(path);
+}
+
+TEST_CASE(
+	"workspace surface resources survive an ECS snapshot", "[game][roundtrip][surfacebudget][snapshot]"
+) {
+	RegisterEverything();
+	Store source("game.surfacebudget.snapshot.source");
+	source.SetResource(engine::scene::SurfaceLimit{320});
+	source.SetResource(engine::scene::SurfaceBounces{1});
+	engine::core::ByteWriter writer;
+	REQUIRE(source.Save(writer));
+
+	Store restored("game.surfacebudget.snapshot.restored");
+	engine::core::ByteReader reader(writer.Bytes());
+	REQUIRE(restored.Load(reader));
+	REQUIRE(restored.Resource<engine::scene::SurfaceLimit>() != nullptr);
+	REQUIRE(restored.Resource<engine::scene::SurfaceBounces>() != nullptr);
+	CHECK(restored.Resource<engine::scene::SurfaceLimit>()->Panes == 320);
+	CHECK(restored.Resource<engine::scene::SurfaceBounces>()->Levels == 1);
+}
+
+TEST_CASE("workspace surface resource readers reject negative values", "[game][roundtrip][surfacebudget]") {
+	RegisterEverything();
+	const auto checkRejected = [](engine::ecs::ComponentId component, void *value) {
+		engine::core::ByteWriter writer;
+		writer.WriteInt32(-1);
+		engine::core::ByteReader reader(writer.Bytes());
+		engine::ecs::Components::Describe(component).Read(reader, value, 1);
+		CHECK(reader.Failed());
+	};
+
+	engine::scene::SurfaceLimit limit;
+	engine::scene::SurfaceBounces bounces;
+	checkRejected(engine::ecs::Components::Of<engine::scene::SurfaceLimit>(), &limit);
+	checkRejected(engine::ecs::Components::Of<engine::scene::SurfaceBounces>(), &bounces);
 }
 
 TEST_CASE("a multi-file universe restores authored settings and shader scripts", "[game][roundtrip]") {
@@ -527,6 +1162,12 @@ TEST_CASE("a world's services are in the file like anything else", "[game][round
 	const WorldId world = AddWorld(source, "Lobby");
 	source.Enter(world, [](Store &store) {
 		const Entity workspace = engine::scene::InstallServices(store);
+		const Entity camera = engine::scene::WorldCameraOf(store);
+		REQUIRE(camera != NULL_ENTITY);
+		store.GetMutable<engine::scene::Camera>(camera)->FieldOfViewRadians = 0.8f;
+		engine::scene::CameraController control;
+		control.Mode = engine::scene::CameraMode::Scriptable;
+		store.SetResource(control);
 		store.SetParent(store.CreateInstance(engine::scene::PartClass(), "Baseplate"), workspace);
 
 		const Entity storage = store.FindFirstRoot("ServerStorage");
@@ -549,8 +1190,13 @@ TEST_CASE("a world's services are in the file like anything else", "[game][round
 		const Entity workspace = store.FindFirstRoot("Workspace");
 		REQUIRE(workspace != NULL_ENTITY);
 		CHECK(ChildNamed(store, workspace, "Baseplate") != NULL_ENTITY);
-		// The viewer's camera is not in the file - see the transient case below.
-		CHECK(ChildNamed(store, workspace, "Camera") == NULL_ENTITY);
+		const Entity camera = ChildNamed(store, workspace, "Camera");
+		REQUIRE(camera != NULL_ENTITY);
+		CHECK(store.Get<engine::scene::Camera>(camera)->FieldOfViewRadians == Catch::Approx(0.8f));
+		engine::scene::InstallServices(store);
+		CHECK(engine::scene::WorldCameraOf(store) == camera);
+		CHECK(store.Resource<engine::scene::ActiveCamera>()->Entity == camera);
+		CHECK(store.Resource<engine::scene::CameraController>() == nullptr);
 
 		const Entity starter = store.FindFirstRoot("StarterPlayer");
 		REQUIRE(starter != NULL_ENTITY);
@@ -665,11 +1311,7 @@ TEST_CASE("an instance moves between two worlds", "[game][roundtrip]") {
 }
 
 TEST_CASE("a viewer's own instances are not written into the file", "[game][roundtrip]") {
-	// **The camera belongs to whoever is looking, not to the game.** The editor
-	// makes one to show its viewport, a client makes one for its player, and
-	// several people editing one game make one each. Writing any of them out
-	// would hand one person's viewpoint to everybody who opened the file - and
-	// with several editors, would add one per person per save, forever.
+	// A temporary viewer is not part of the saved world camera.
 	RegisterEverything();
 
 	Universe universe;
@@ -682,7 +1324,7 @@ TEST_CASE("a viewer's own instances are not written into the file", "[game][roun
 		store.SetParent(store.CreateInstance(engine::scene::PartClass(), "Floor"), workspace);
 
 		// The viewer's: goes.
-		const Entity camera = store.CreateInstance(engine::scene::CameraClass(), "Camera");
+		const Entity camera = store.CreateInstance(engine::scene::CameraClass(), "Viewer");
 		store.SetParent(camera, workspace);
 		store.Set(camera, engine::scene::TransientComponent{});
 
@@ -698,7 +1340,7 @@ TEST_CASE("a viewer's own instances are not written into the file", "[game][roun
 	REQUIRE_FALSE(document.empty());
 
 	CHECK(document.find("Floor") != std::string::npos);
-	CHECK(document.find("\"Camera\"") == std::string::npos);
+	CHECK(document.find("name=\"Viewer\"") == std::string::npos);
 	CHECK(document.find("CameraRig") == std::string::npos);
 
 	// And it reads back without them, rather than with a hole where they were.
@@ -709,7 +1351,89 @@ TEST_CASE("a viewer's own instances are not written into the file", "[game][roun
 		const Entity workspace = store.FindFirstRoot("Workspace");
 		REQUIRE(workspace != NULL_ENTITY);
 		CHECK(ChildNamed(store, workspace, "Floor") != NULL_ENTITY);
-		CHECK(ChildNamed(store, workspace, "Camera") == NULL_ENTITY);
+		CHECK(ChildNamed(store, workspace, "Camera") != NULL_ENTITY);
+		CHECK(ChildNamed(store, workspace, "Viewer") == NULL_ENTITY);
+	});
+}
+
+TEST_CASE("legacy viewer camera modes do not prevent loading", "[game][roundtrip][camera]") {
+	RegisterEverything();
+	Universe universe;
+	std::string error;
+	const WorldId world = engine::game::ReadWorldDocument(
+		universe,
+		R"(<World format="3" name="LegacyCamera"><Item class="Workspace" name="Workspace" id="1"><Item class="WorldCamera" name="Camera" id="2"><Property name="CameraType" type="enum">Scriptable</Property></Item></Item></World>)",
+		Name("LegacyCamera"),
+		error
+	);
+	INFO(error);
+	REQUIRE(world.IsValid());
+	universe.Enter(world, [](Store &store) {
+		engine::scene::InstallServices(store);
+		CHECK(engine::scene::WorldCameraOf(store) != NULL_ENTITY);
+		CHECK(store.Resource<engine::scene::CameraController>() == nullptr);
+	});
+}
+
+TEST_CASE("legacy Workspace terrain properties import onto Workspace.Terrain", "[game][roundtrip][terrain]") {
+	RegisterEverything();
+	Universe universe;
+	const std::string legacy = R"(<World format="3" name="LegacyTerrain">
+		<Item class="Workspace" name="Workspace" id="1">
+			<Property name="TerrainEnabled" type="bool">true</Property>
+			<Property name="TerrainGenerator" type="string">terrain_test.Legacy</Property>
+			<Property name="TerrainSeed" type="int64">-7</Property>
+			<Property name="TerrainChunkSize" type="float">48</Property>
+			<Property name="TerrainViewDistance" type="float">900</Property>
+		</Item>
+	</World>)";
+	std::string error;
+	const WorldId world = engine::game::ReadWorldDocument(universe, legacy, Name("LegacyTerrain"), error);
+	REQUIRE(world.IsValid());
+
+	universe.Enter(world, [](Store &store) {
+		const Entity workspace = engine::scene::WorkspaceOf(store);
+		REQUIRE(workspace != NULL_ENTITY);
+		engine::scene::InstallServices(store);
+		Entity terrain = NULL_ENTITY;
+		REQUIRE(store.GetProperty(workspace, Name("Terrain"), &terrain, sizeof(terrain)));
+		REQUIRE(terrain != NULL_ENTITY);
+		const auto *recipe = store.Get<engine::scene::Terrain>(terrain);
+		REQUIRE(recipe != nullptr);
+		CHECK(recipe->Enabled);
+		CHECK(recipe->Generator == Name("terrain_test.Legacy"));
+		CHECK(recipe->Seed == static_cast<uint64_t>(-7));
+		CHECK(recipe->ChunkExtent == 48.0f);
+		CHECK(recipe->ViewDistance == 900.0f);
+		CHECK_FALSE(store.HasResource<engine::scene::Terrain>());
+	});
+}
+
+TEST_CASE(
+	"explicit Workspace.Terrain wins over legacy Workspace terrain properties", "[game][roundtrip][terrain]"
+) {
+	RegisterEverything();
+	Universe universe;
+	const std::string mixed = R"(<World format="3" name="MixedTerrain">
+		<Item class="Workspace" name="Workspace" id="1">
+			<Property name="TerrainEnabled" type="bool">true</Property>
+			<Item class="Terrain" name="Terrain" id="2">
+				<Property name="Enabled" type="bool">false</Property>
+			</Item>
+		</Item>
+	</World>)";
+	std::string error;
+	const WorldId world = engine::game::ReadWorldDocument(universe, mixed, Name("MixedTerrain"), error);
+	REQUIRE(world.IsValid());
+
+	universe.Enter(world, [](Store &store) {
+		const Entity workspace = engine::scene::WorkspaceOf(store);
+		engine::scene::InstallServices(store);
+		Entity terrain = NULL_ENTITY;
+		REQUIRE(store.GetProperty(workspace, Name("Terrain"), &terrain, sizeof(terrain)));
+		REQUIRE(terrain != NULL_ENTITY);
+		CHECK_FALSE(store.Get<engine::scene::Terrain>(terrain)->Enabled);
+		CHECK_FALSE(store.HasResource<engine::scene::Terrain>());
 	});
 }
 
@@ -867,6 +1591,202 @@ TEST_CASE("a script's text is in the file, not a path to it", "[game][roundtrip]
 	});
 
 	std::filesystem::remove(path);
+}
+
+TEST_CASE(
+	"game files preserve both script languages and an implicit selector", "[game][roundtrip][scripts]"
+) {
+	RegisterEverything();
+	Universe source;
+	const WorldId world = AddWorld(source, "Start");
+	source.Enter(world, [&](Store &store) {
+		const Entity dual = engine::script::MakeScript(store, "Scripts/active.js", "Dual");
+		store.Set(dual, engine::script::LuaSourceContainer{.Path = Name("Scripts/inactive.luau")});
+		const Entity implicit = engine::script::MakeScript(store, "Scripts/placeholder.luau", "Implicit");
+		store.Set(implicit, engine::script::LuaSourceContainer{.Path = Name("Scripts/implicit.js")});
+		store.Remove<engine::script::CodeSourceContainerSelector>(implicit);
+		engine::script::SourceCache cache;
+		cache.Set(Name("Scripts/active.js"), "active javascript");
+		cache.Set(Name("Scripts/inactive.luau"), "inactive luau");
+		cache.Set(Name("Scripts/implicit.js"), "implicit luau");
+		store.SetResource(cache);
+	});
+
+	const auto path = ScratchFile("engine-game-script-languages.agame");
+	std::string error;
+	REQUIRE(SaveGame(source, Name("Languages"), path, error));
+	Universe loaded;
+	GameInfo info;
+	REQUIRE(LoadGame(loaded, path, info, error));
+	loaded.Enter(loaded.Find(Name("Start")), [&](Store &store) {
+		const Entity dual = store.FindFirstRoot("Dual");
+		const Entity implicit = store.FindFirstRoot("Implicit");
+		REQUIRE(dual != NULL_ENTITY);
+		REQUIRE(implicit != NULL_ENTITY);
+		const auto *lua = store.Get<engine::script::LuaSourceContainer>(dual);
+		const auto *javascript = store.Get<engine::script::JavaScriptSourceContainer>(dual);
+		REQUIRE(lua != nullptr);
+		REQUIRE(javascript != nullptr);
+		CHECK(lua->Path == Name("Scripts/inactive.luau"));
+		CHECK(javascript->Path == Name("Scripts/active.js"));
+		CHECK(engine::script::ActiveLanguageOf(store, dual) == engine::script::Language::JavaScript);
+		CHECK(engine::script::ActiveLanguageOf(store, implicit) == engine::script::Language::Luau);
+		CHECK(engine::script::ActiveSourceOf(store, implicit) == Name("Scripts/implicit.js"));
+		CHECK(store.Get<engine::script::JavaScriptSourceContainer>(implicit) == nullptr);
+	});
+	std::filesystem::remove(path);
+}
+
+TEST_CASE(
+	"instance documents preserve script language while reading legacy source", "[game][roundtrip][scripts]"
+) {
+	RegisterEverything();
+	Store source("script-source");
+	const Entity script = engine::script::MakeScript(source, "Scripts/original.luau", "Implicit");
+	source.Set(script, engine::script::LuaSourceContainer{.Path = Name("Scripts/implicit.js")});
+	source.Remove<engine::script::CodeSourceContainerSelector>(script);
+	const std::string document = engine::game::WriteInstanceDocument(source, script);
+	CHECK(document.find("name=\"Source\"") == std::string::npos);
+	Store restored("script-restored");
+	std::string error;
+	const Entity copy = engine::game::ReadInstanceDocument(restored, document, NULL_ENTITY, error);
+	INFO(error);
+	REQUIRE(copy != NULL_ENTITY);
+	CHECK(engine::script::ActiveLanguageOf(restored, copy) == engine::script::Language::Luau);
+	CHECK(engine::script::ActiveSourceOf(restored, copy) == Name("Scripts/implicit.js"));
+	CHECK(restored.Get<engine::script::JavaScriptSourceContainer>(copy) == nullptr);
+
+	const Entity legacy = engine::game::ReadInstanceDocument(
+		restored,
+		R"(<Instance format="3"><Item class="Script" name="Legacy" id="1"><Property name="Source">Scripts/legacy.js</Property></Item></Instance>)",
+		NULL_ENTITY,
+		error
+	);
+	INFO(error);
+	REQUIRE(legacy != NULL_ENTITY);
+	CHECK(engine::script::ActiveLanguageOf(restored, legacy) == engine::script::Language::JavaScript);
+	CHECK(engine::script::ActiveSourceOf(restored, legacy) == Name("Scripts/legacy.js"));
+	const Entity mixed = engine::game::ReadInstanceDocument(
+		restored,
+		R"(<Instance format="3"><Item class="Script" name="Mixed" id="1"><Property name="LuaSource">Scripts/implicit.js</Property><Property name="Source">Scripts/implicit.js</Property></Item></Instance>)",
+		NULL_ENTITY,
+		error
+	);
+	INFO(error);
+	REQUIRE(mixed != NULL_ENTITY);
+	CHECK(engine::script::ActiveLanguageOf(restored, mixed) == engine::script::Language::Luau);
+	CHECK(engine::script::ActiveSourceOf(restored, mixed) == Name("Scripts/implicit.js"));
+	CHECK(restored.Get<engine::script::JavaScriptSourceContainer>(mixed) == nullptr);
+	const Entity legacyJavaScript = engine::game::ReadInstanceDocument(
+		restored,
+		R"(<Instance format="3"><Item class="Script" id="1"><Property name="JavaScriptSource">Scripts/active.js</Property><Property name="Source">Scripts/active.js</Property></Item></Instance>)",
+		NULL_ENTITY,
+		error
+	);
+	INFO(error);
+	REQUIRE(legacyJavaScript != NULL_ENTITY);
+	CHECK(
+		engine::script::ActiveLanguageOf(restored, legacyJavaScript) == engine::script::Language::JavaScript
+	);
+	CHECK(engine::script::ActiveSourceOf(restored, legacyJavaScript) == Name("Scripts/active.js"));
+	const Entity ambiguous = engine::game::ReadInstanceDocument(
+		restored,
+		R"(<Instance format="3"><Item class="Script" id="1"><Property name="LuaSource">Scripts/shared.js</Property><Property name="JavaScriptSource">Scripts/shared.js</Property><Property name="Source">Scripts/shared.js</Property></Item></Instance>)",
+		NULL_ENTITY,
+		error
+	);
+	INFO(error);
+	REQUIRE(ambiguous != NULL_ENTITY);
+	CHECK(engine::script::ActiveLanguageOf(restored, ambiguous) == engine::script::Language::Luau);
+	const Entity explicitJavaScript = engine::game::ReadInstanceDocument(
+		restored,
+		R"(<Instance format="3"><Item class="Script" id="1"><Property name="LuaSource">Scripts/shared.js</Property><Property name="Source">Scripts/shared.js</Property><Property name="Language">JavaScript</Property></Item></Instance>)",
+		NULL_ENTITY,
+		error
+	);
+	INFO(error);
+	REQUIRE(explicitJavaScript != NULL_ENTITY);
+	CHECK(
+		engine::script::ActiveLanguageOf(restored, explicitJavaScript) == engine::script::Language::JavaScript
+	);
+	CHECK(engine::script::ActiveSourceOf(restored, explicitJavaScript) == Name("Scripts/shared.js"));
+	for (const std::string_view explicitLanguage : {
+			 R"(<Instance format="3"><Item class="Script" id="1"><Property name="Language">Luau</Property><Property name="Source">Scripts/active.js</Property><Property name="LuaSource">Scripts/other.luau</Property></Item></Instance>)",
+			 R"(<Instance format="3"><Item class="Script" id="1"><Property name="Source">Scripts/active.js</Property><Property name="LuaSource">Scripts/other.luau</Property><Property name="Language">Luau</Property></Item></Instance>)"
+		 }) {
+		const Entity selected =
+			engine::game::ReadInstanceDocument(restored, explicitLanguage, NULL_ENTITY, error);
+		INFO(error);
+		REQUIRE(selected != NULL_ENTITY);
+		CHECK(engine::script::ActiveLanguageOf(restored, selected) == engine::script::Language::Luau);
+		CHECK(engine::script::ActiveSourceOf(restored, selected) == Name("Scripts/other.luau"));
+	}
+	for (const std::string_view legacyMixed : {
+			 R"(<Instance format="3"><Item class="Script" id="1"><Property name="LuaSource">Scripts/old.luau</Property><Property name="Source">Scripts/active.js</Property></Item></Instance>)",
+			 R"(<Instance format="3"><Item class="Script" id="1"><Property name="Source">Scripts/active.js</Property><Property name="LuaSource">Scripts/old.luau</Property></Item></Instance>)"
+		 }) {
+		const Entity distinct = engine::game::ReadInstanceDocument(restored, legacyMixed, NULL_ENTITY, error);
+		INFO(error);
+		REQUIRE(distinct != NULL_ENTITY);
+		CHECK(engine::script::ActiveLanguageOf(restored, distinct) == engine::script::Language::JavaScript);
+		CHECK(engine::script::ActiveSourceOf(restored, distinct) == Name("Scripts/active.js"));
+		const auto *lua = restored.Get<engine::script::LuaSourceContainer>(distinct);
+		REQUIRE(lua != nullptr);
+		CHECK(lua->Path == Name("Scripts/old.luau"));
+	}
+
+	const Entity dual = engine::script::MakeScript(source, "Scripts/active.js", "Dual");
+	source.Set(dual, engine::script::LuaSourceContainer{.Path = Name("Scripts/inactive.luau")});
+	engine::script::SourceCache cache;
+	cache.Set(Name("Scripts/active.js"), "active javascript");
+	cache.Set(Name("Scripts/inactive.luau"), "inactive luau");
+	source.SetResource(cache);
+	const std::string dualDocument = engine::game::WriteInstanceDocument(source, dual);
+	const Entity dualCopy = engine::game::ReadInstanceDocument(restored, dualDocument, NULL_ENTITY, error);
+	INFO(error);
+	REQUIRE(dualCopy != NULL_ENTITY);
+	const auto *restoredCache = restored.Resource<engine::script::SourceCache>();
+	REQUIRE(restoredCache != nullptr);
+	const std::string *activeText = restoredCache->Find(Name("Scripts/active.js"));
+	const std::string *inactiveText = restoredCache->Find(Name("Scripts/inactive.luau"));
+	REQUIRE(activeText != nullptr);
+	REQUIRE(inactiveText != nullptr);
+	CHECK(*activeText == "active javascript");
+	CHECK(*inactiveText == "inactive luau");
+}
+
+TEST_CASE(
+	"legacy script aliases retain document validation and source containers", "[game][roundtrip][scripts]"
+) {
+	RegisterEverything();
+	Store restored("legacy-script");
+	std::string error;
+
+	SECTION("a superseded alias with an invalid type is rejected") {
+		const Entity copy = engine::game::ReadInstanceDocument(
+			restored,
+			R"(<Instance format="3"><Item class="Script" id="1"><Property name="Source" type="float">Scripts/shared.js</Property><Property name="LuaSource" type="string">Scripts/shared.js</Property></Item></Instance>)",
+			NULL_ENTITY,
+			error
+		);
+		CHECK(copy == NULL_ENTITY);
+		CHECK(error.find("Source") != std::string::npos);
+	}
+
+	SECTION("a canonical JavaScript source does not create a Luau source") {
+		const Entity copy = engine::game::ReadInstanceDocument(
+			restored,
+			R"(<Instance format="3"><Item class="Script" id="1"><Property name="JavaScriptSource">Scripts/active.luau</Property><Property name="Source">Scripts/active.luau</Property><Property name="Language">JavaScript</Property></Item></Instance>)",
+			NULL_ENTITY,
+			error
+		);
+		INFO(error);
+		REQUIRE(copy != NULL_ENTITY);
+		CHECK(engine::script::ActiveLanguageOf(restored, copy) == engine::script::Language::JavaScript);
+		CHECK(engine::script::ActiveSourceOf(restored, copy) == Name("Scripts/active.luau"));
+		const auto *lua = restored.Get<engine::script::LuaSourceContainer>(copy);
+		CHECK((lua == nullptr || !lua->Path.IsValid()));
+	}
 }
 
 TEST_CASE("a reference pointing forward in the tree resolves", "[game][roundtrip]") {
@@ -1137,6 +2057,56 @@ TEST_CASE("a load that fails leaves the universe empty", "[game][roundtrip]") {
 	std::filesystem::remove(path);
 }
 
+TEST_CASE("world document identities follow authored instances across a copy", "[game][roundtrip]") {
+	RegisterEverything();
+	Universe universe;
+	const WorldId source = AddWorld(universe, "Identities");
+	Entity first;
+	Entity second;
+	Entity transient;
+	universe.Enter(source, [&](Store &store) {
+		first = store.CreateInstance(engine::scene::PartClass(), "Repeated");
+		second = store.CreateInstance(engine::scene::PartClass(), "Repeated");
+		transient = store.CreateInstance(engine::scene::PartClass(), "Transient");
+		store.Set(transient, engine::scene::TransientComponent{});
+		REQUIRE(store.SetParent(second, first));
+	});
+	std::string error;
+	std::vector<engine::game::InstanceDocumentIdentity> before;
+	const std::string document = engine::game::WriteWorldDocument(universe, source, error, &before);
+	REQUIRE_FALSE(document.empty());
+	CHECK(document == engine::game::WriteWorldDocument(universe, source, error));
+	CHECK(std::none_of(before.begin(), before.end(), [&](const auto &row) {
+		return row.Instance == transient;
+	}));
+	const auto firstRow =
+		std::find_if(before.begin(), before.end(), [&](const auto &row) { return row.Instance == first; });
+	const auto secondRow =
+		std::find_if(before.begin(), before.end(), [&](const auto &row) { return row.Instance == second; });
+	REQUIRE(firstRow != before.end());
+	REQUIRE(secondRow != before.end());
+	std::vector<engine::game::InstanceDocumentIdentity> after;
+	const WorldId copy =
+		engine::game::ReadWorldDocument(universe, document, Name("Identities copy"), error, &after);
+	REQUIRE(copy.IsValid());
+	const auto restoredFirst = std::find_if(after.begin(), after.end(), [&](const auto &row) {
+		return row.LocalId == firstRow->LocalId;
+	});
+	const auto restoredSecond = std::find_if(after.begin(), after.end(), [&](const auto &row) {
+		return row.LocalId == secondRow->LocalId;
+	});
+	REQUIRE(restoredFirst != after.end());
+	REQUIRE(restoredSecond != after.end());
+	universe.Enter(copy, [&](Store &store) {
+		CHECK(store.ParentOf(restoredSecond->Instance) == restoredFirst->Instance);
+		CHECK(store.InstanceNameOf(restoredSecond->Instance) == Name("Repeated"));
+	});
+	CHECK_FALSE(
+		engine::game::ReadWorldDocument(universe, document, Name("Identities"), error, &after).IsValid()
+	);
+	CHECK(after.empty());
+}
+
 TEST_CASE("a world copies and renames without touching a disk", "[game][roundtrip]") {
 	// **What the studio's Duplicate and Rename are made of.** Both are a write
 	// followed by a read, and going through a temporary file to do them would
@@ -1201,7 +2171,58 @@ TEST_CASE("a renamed world keeps its handle and its place", "[game][roundtrip]")
 }
 
 TEST_CASE(
-	"camera follow selection survives documents and internal clone remapping",
+	"imported ordinary cameras stay local while surface cameras remain authored",
+	"[game][roundtrip][camera-local]"
+) {
+	RegisterEverything();
+	Store store("imported-local-camera");
+	std::string error;
+	const Entity rig = engine::game::ReadInstanceDocument(
+		store,
+		R"(<Instance format="3"><Item class="Model" name="Rig" id="1">
+<Item class="Camera" name="Camera" id="2"><Item class="Part" name="LocalChild" id="3" /></Item>
+<Item class="SurfaceCamera" name="Surface" id="4" />
+</Item></Instance>)",
+		NULL_ENTITY,
+		error
+	);
+	INFO(error);
+	REQUIRE(store.Alive(rig));
+	const Entity camera = store.FindFirstChild(rig, "Camera");
+	const Entity surface = store.FindFirstChild(rig, "Surface");
+	REQUIRE(store.IsPredicted(camera));
+	CHECK(store.Has<engine::ecs::ClientLocal>(camera));
+	const Entity localChild = store.FindFirstChild(camera, "LocalChild");
+	REQUIRE(store.IsPredicted(localChild));
+	CHECK(store.Has<engine::ecs::ClientLocal>(localChild));
+	const auto *placement = engine::script::ScriptableProperty(store, localChild, "CFrame");
+	REQUIRE(placement != nullptr);
+	const CFrame pose(Vector3{2.0f, 3.0f, 4.0f});
+	REQUIRE(engine::script::WriteInstanceProperty(store, localChild, *placement, &pose, sizeof(pose), true));
+	CFrame observed;
+	REQUIRE(store.GetProperty(localChild, *placement, &observed, sizeof(observed)));
+	CHECK(observed.Position == pose.Position);
+	REQUIRE(store.Alive(surface));
+	CHECK_FALSE(store.IsPredicted(surface));
+	CHECK_FALSE(engine::ecs::IsClientLocalInstance(store, surface));
+
+	const std::string authored = engine::game::WriteInstanceDocument(store, rig);
+	CHECK(authored.find("class=\"Camera\"") == std::string::npos);
+	CHECK(authored.find("LocalChild") == std::string::npos);
+	CHECK(authored.find("class=\"SurfaceCamera\"") != std::string::npos);
+
+	Store restored("restored-surface-camera");
+	const Entity reopened = engine::game::ReadInstanceDocument(restored, authored, NULL_ENTITY, error);
+	INFO(error);
+	REQUIRE(restored.Alive(reopened));
+	CHECK(restored.FindFirstChild(reopened, "Camera") == NULL_ENTITY);
+	const Entity retained = restored.FindFirstChild(reopened, "Surface");
+	REQUIRE(restored.Alive(retained));
+	CHECK(restored.ClassOf(retained) == engine::ecs::Classes::Find(Name("SurfaceCamera")));
+}
+
+TEST_CASE(
+	"surface camera follow selection survives documents and internal clone remapping",
 	"[game][roundtrip][camera-subject]"
 ) {
 	const bool humanoidTarget = GENERATE(false, true);
@@ -1224,7 +2245,8 @@ TEST_CASE(
 			for (const bool selected : {false, true}) {
 				const std::string name =
 					std::string(automatic ? "Automatic" : "Explicit") + (selected ? "Target" : "Nil");
-				const Entity camera = store.CreateInstance(engine::scene::CameraClass(), name);
+				const Entity camera =
+					store.CreateInstance(engine::ecs::Classes::Find(Name("SurfaceCamera")), name);
 				store.SetParent(camera, group);
 				const Entity target = selected ? subject : NULL_ENTITY;
 				REQUIRE(store.SetProperty(camera, Name("CameraSubject"), &target, sizeof(target)));
@@ -1343,4 +2365,195 @@ TEST_CASE(
 		);
 		CHECK(error.empty());
 	}
+}
+
+namespace {
+	// Declares a script component the way `World:DeclareComponent` does, once
+	// per process, with `tags`. Names are this file's so no other case collides.
+	engine::ecs::ComponentId DeclareScriptComponent(
+		const std::string &name,
+		std::span<const engine::ecs::FieldSpec> fields,
+		std::span<const std::string_view> tags
+	) {
+		const auto result = engine::ecs::Schemas::Register(name, fields);
+		REQUIRE(result.Why == engine::ecs::Schemas::Status::Ok);
+		engine::ecs::Schemas::SetTags(result.Id, tags);
+		return result.Id;
+	}
+
+	// Adds a described component at its default value, as a script's
+	// `SetComponent(name, {})` does.
+	void AddDefault(Store &store, Entity entity, engine::ecs::ComponentId component) {
+		const engine::ecs::Schema &schema = *engine::ecs::Schemas::Of(component);
+		const engine::ecs::TypeDescriptor &type = engine::ecs::Components::Describe(component);
+		void *bytes = ::operator new(schema.Size(), std::align_val_t(schema.Alignment()));
+		type.DefaultConstruct(bytes, 1);
+		store.SetComponent(entity, component, bytes);
+		type.Destruct(bytes, 1);
+		::operator delete(bytes, std::align_val_t(schema.Alignment()));
+	}
+
+	// Writes one field of a described component through its schema.
+	template <typename Value>
+	void SetField(
+		Store &store, Entity entity, engine::ecs::ComponentId component, const char *field, Value value
+	) {
+		const auto *descriptor = engine::ecs::Schemas::Of(component)->Find(std::string_view(field));
+		REQUIRE(descriptor != nullptr);
+		void *data = store.GetComponentMutable(entity, component);
+		REQUIRE(data != nullptr);
+		*reinterpret_cast<Value *>(static_cast<std::byte *>(data) + descriptor->Offset) = value;
+	}
+
+	template <typename Value>
+	Value GetField(const Store &store, Entity entity, engine::ecs::ComponentId component, const char *field) {
+		const auto *descriptor = engine::ecs::Schemas::Of(component)->Find(std::string_view(field));
+		REQUIRE(descriptor != nullptr);
+		const void *data = store.GetComponent(entity, component);
+		REQUIRE(data != nullptr);
+		return *reinterpret_cast<const Value *>(static_cast<const std::byte *>(data) + descriptor->Offset);
+	}
+}
+
+TEST_CASE(
+	"saved script components and attributes survive a game save and load", "[game][roundtrip][components]"
+) {
+	using engine::ecs::FieldSpec;
+	using engine::ecs::PropertyType;
+	RegisterEverything();
+
+	const std::array<FieldSpec, 3> bodyFields{{
+		{.Name = "Genome", .Type = PropertyType::String},
+		{.Name = "Revision", .Type = PropertyType::Int32},
+		{.Name = "Anchor", .Type = PropertyType::Reference},
+	}};
+	const std::array<std::string_view, 2> savedTags{"replicated", "saved"};
+	const auto body = DeclareScriptComponent("engine.game.roundtrip.Body", bodyFields, savedTags);
+	const std::array<FieldSpec, 1> scratchFields{{{.Name = "Value", .Type = PropertyType::Int32}}};
+	const auto scratch = DeclareScriptComponent("engine.game.roundtrip.Scratch", scratchFields, {});
+
+	// 22 KiB, the size of a real genome, with every character XML escapes.
+	std::string genome;
+	while (genome.size() < 22 * 1024)
+		genome += "<a b=\"c\">&'\n";
+
+	Universe source;
+	const WorldId start = AddWorld(source, "Start");
+	source.Enter(start, [&](Store &store) {
+		const Entity subject = store.CreateInstance(engine::scene::PartClass(), "Subject");
+		const Entity anchor = store.CreateInstance(engine::scene::PartClass(), "Anchor");
+		store.SetParent(anchor, subject);
+		AddDefault(store, subject, body);
+		SetField(store, subject, body, "Genome", genome);
+		SetField(store, subject, body, "Revision", int32_t{7});
+		SetField(store, subject, body, "Anchor", anchor);
+		AddDefault(store, subject, scratch);
+		engine::ecs::AttributeValue label;
+		label.Type = PropertyType::String;
+		label.String = "torso";
+		REQUIRE(engine::ecs::SetAttribute(store, subject, Name("Label"), label));
+		engine::ecs::AttributeValue weight;
+		weight.Type = PropertyType::Double;
+		weight.Double = 0.25;
+		REQUIRE(engine::ecs::SetAttribute(store, anchor, Name("Weight"), weight));
+	});
+
+	const auto path = ScratchFile("engine-game-saved-components.agame");
+	std::string error;
+	REQUIRE(SaveGame(source, Name("Saved"), path, error));
+	const std::string written = WriteGame(source, Name("Saved"));
+	// Untagged still saves: an instance carrying a script component writes it.
+	CHECK(written.find("engine.game.roundtrip.Scratch") != std::string::npos);
+	CHECK(written.find("<ComponentDefinitions>") != std::string::npos);
+
+	Universe loaded;
+	GameInfo info;
+	REQUIRE(LoadGame(loaded, path, info, error));
+	loaded.Enter(loaded.Find(Name("Start")), [&](Store &store) {
+		const Entity subject = store.FindFirstRoot("Subject");
+		REQUIRE(subject != NULL_ENTITY);
+		const Entity anchor = ChildNamed(store, subject, "Anchor");
+		REQUIRE(anchor != NULL_ENTITY);
+		REQUIRE(store.HasComponent(subject, body));
+		CHECK(store.HasComponent(subject, scratch));
+		CHECK(GetField<std::string>(store, subject, body, "Genome") == genome);
+		CHECK(GetField<int32_t>(store, subject, body, "Revision") == 7);
+		CHECK(GetField<Entity>(store, subject, body, "Anchor") == anchor);
+		engine::ecs::AttributeValue value;
+		REQUIRE(engine::ecs::GetAttribute(store, subject, Name("Label"), value));
+		CHECK(value.String == "torso");
+		REQUIRE(engine::ecs::GetAttribute(store, anchor, Name("Weight"), value));
+		CHECK(value.Double == 0.25);
+	});
+	std::filesystem::remove(path);
+
+	// A process that never declared the component, as a Studio whose plugin
+	// has not loaded yet: the file's definition registers it with its tags.
+	std::string fresh = engine::game::WriteWorldDocument(source, start, error);
+	for (size_t at = fresh.find("roundtrip.Body"); at != std::string::npos; at = fresh.find("roundtrip.Body"))
+		fresh.replace(at, 14, "roundtrip.Late");
+	Universe late;
+	const WorldId restored = engine::game::ReadWorldDocument(late, fresh, {}, error);
+	REQUIRE(restored.IsValid());
+	const auto declared = engine::ecs::Components::Find(Name("engine.game.roundtrip.Late"));
+	REQUIRE(declared.IsValid());
+	CHECK(engine::ecs::Schemas::Tags(declared) == std::vector<std::string>{"replicated", "saved"});
+	late.Enter(restored, [&](Store &store) {
+		const Entity subject = store.FindFirstRoot("Subject");
+		REQUIRE(subject != NULL_ENTITY);
+		CHECK(GetField<std::string>(store, subject, declared, "Genome") == genome);
+	});
+}
+
+TEST_CASE(
+	"a saved component whose definition disagrees loads its instance without it",
+	"[game][roundtrip][components]"
+) {
+	using engine::ecs::FieldSpec;
+	using engine::ecs::PropertyType;
+	RegisterEverything();
+
+	const std::array<FieldSpec, 1> declared{{{.Name = "Count", .Type = PropertyType::Int32}}};
+	const std::array<FieldSpec, 1> other{{{.Name = "Count", .Type = PropertyType::String}}};
+	const std::array<std::string_view, 1> savedTags{"saved"};
+	const auto kept = DeclareScriptComponent("engine.game.roundtrip.Kept", declared, savedTags);
+	const auto foreign = DeclareScriptComponent("engine.game.roundtrip.Foreign", other, savedTags);
+
+	Universe source;
+	const WorldId world = AddWorld(source, "Mismatch");
+	source.Enter(world, [&](Store &store) {
+		const Entity subject = store.CreateInstance(engine::scene::PartClass(), "Subject");
+		AddDefault(store, subject, kept);
+		SetField(store, subject, kept, "Count", int32_t{3});
+	});
+	std::string error;
+	std::string document = engine::game::WriteWorldDocument(source, world, error);
+	REQUIRE_FALSE(document.empty());
+
+	// The file now declares `Kept` with `Foreign`'s layout, as a file from a
+	// plugin build whose field changed type would.
+	const auto hexOf = [](engine::ecs::ComponentId component) {
+		engine::core::ByteWriter bytes;
+		REQUIRE(engine::ecs::Schemas::WriteDefinition(component, bytes));
+		std::string text;
+		for (const std::byte value : bytes.Bytes()) {
+			constexpr char HEX[] = "0123456789abcdef";
+			text += HEX[std::to_integer<int>(value) >> 4];
+			text += HEX[std::to_integer<int>(value) & 15];
+		}
+		return text;
+	};
+	const std::string mine = hexOf(kept);
+	const size_t at = document.find(mine);
+	REQUIRE(at != std::string::npos);
+	document.replace(at, mine.size(), hexOf(foreign));
+
+	Universe loaded;
+	const WorldId restored = engine::game::ReadWorldDocument(loaded, document, {}, error);
+	REQUIRE(restored.IsValid());
+	loaded.Enter(restored, [&](Store &store) {
+		const Entity subject = store.FindFirstRoot("Subject");
+		REQUIRE(subject != NULL_ENTITY);
+		CHECK_FALSE(store.HasComponent(subject, kept));
+	});
 }

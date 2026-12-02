@@ -9,9 +9,13 @@
   <b>A 3D game engine for developers looking for more advanced and friendly capabilities.</b>
 </p>
 
+<p align="center">
+  <img src="assets/demos/readme-tunnels-demo.gif" width="800px">
+</p>
+
 ## Version
 
-Current Version: **v0.24.0**
+Current Version: **v0.26.1**
 
 Project Start Date: **1st August 2026**
 

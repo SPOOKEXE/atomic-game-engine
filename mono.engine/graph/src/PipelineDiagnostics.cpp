@@ -55,21 +55,26 @@ namespace engine::graph {
 			return spec->Category == NodeCategory::Output || spec->Category == NodeCategory::Interface;
 		}
 
+		const PortSpec *SlotMetadata(const NodeKindSpec &spec, const Node &node, size_t slot, bool reading) {
+			const auto direction = reading ? PortDirection::Input : PortDirection::Output;
+			const auto &bound = reading ? node.ReadPorts : node.WritePorts;
+			const auto *declaration = slot < bound.size() && bound[slot].IsValid()
+										  ? spec.DeclaredPort(direction, bound[slot].Text())
+										  : spec.DeclaredPort(direction, slot);
+			if (!declaration) return nullptr;
+			const auto &metadata = reading ? spec.Inputs : spec.Outputs;
+			for (const auto &port : metadata)
+				if (port.Name.Text() == declaration->Id) return &port;
+			return nullptr;
+		}
+
 		bool UsedInside(const Node &node, ResourceId resource) {
 			const auto *spec = NodeCatalogue::Find(node.Kind);
 			if (!spec) return false;
 			for (size_t index = 0; index < node.Writes.size(); ++index) {
 				if (node.Writes[index] != resource) continue;
-				if (index < node.WritePorts.size() && node.WritePorts[index].IsValid()) {
-					const auto port = std::find_if(
-						spec->Outputs.begin(), spec->Outputs.end(), [&](const PortSpec &candidate) {
-							return candidate.Name == node.WritePorts[index];
-						}
-					);
-					if (port != spec->Outputs.end() && port->InternalUse) return true;
-				} else if (index < spec->Outputs.size() && spec->Outputs[index].InternalUse) {
-					return true;
-				}
+				const auto *port = SlotMetadata(*spec, node, index, false);
+				if (port && port->InternalUse) return true;
 			}
 			return false;
 		}
@@ -83,22 +88,10 @@ namespace engine::graph {
 			if (spec == nullptr) {
 				return false;
 			}
-			const std::vector<PortSpec> &side = reading ? spec->Inputs : spec->Outputs;
-			const std::vector<core::Name> &bound = reading ? node.ReadPorts : node.WritePorts;
-			if (slot < bound.size() && bound[slot].IsValid()) {
-				const auto named = std::find_if(side.begin(), side.end(), [&](const PortSpec &port) {
-					return port.Name == bound[slot];
-				});
-				if (named == side.end()) {
-					return false;
-				}
-				out = named->Format;
-			} else {
-				if (slot >= side.size()) {
-					return false;
-				}
-				out = side[slot].Format;
-			}
+			const auto *port = SlotMetadata(*spec, node, slot, reading);
+			if (!port) return false;
+			out = port->Format;
+
 			if (!reading && node.Kind == core::Name("blit")) {
 				const std::string *format = node.Parameter(core::Name("format"));
 				if (format != nullptr && !ParseResourceFormat(*format, out)) {
@@ -109,7 +102,7 @@ namespace engine::graph {
 		}
 
 		std::string NameOf(const RenderGraph &graph, ResourceId resource) {
-			const ResourceDesc *desc = graph.FindResource(resource);
+			const ResourceDesc *desc = graph.FindResourceDesc(resource);
 			return desc == nullptr ? std::string("?") : std::string(desc->Name.Text());
 		}
 
@@ -127,7 +120,7 @@ namespace engine::graph {
 		// read" is not one either; and a pass writing one is producing the frame
 		// rather than feeding a later pass.
 		bool IsExternal(const RenderGraph &graph, ResourceId resource) {
-			const ResourceDesc *desc = graph.FindResource(resource);
+			const ResourceDesc *desc = graph.FindResourceDesc(resource);
 			return desc != nullptr && desc->External;
 		}
 	}
@@ -216,8 +209,8 @@ namespace engine::graph {
 						DiagnosticKind::DeadResource,
 						DiagnosticSeverity::Warning,
 						rows[writer].Body->Name,
-						graph.FindResource(resource) == nullptr ? core::Name{}
-																: graph.FindResource(resource)->Name,
+						graph.FindResourceDesc(resource) == nullptr ? core::Name{}
+																	: graph.FindResourceDesc(resource)->Name,
 						"'" + NameOf(graph, resource) + "' is written here and read by nothing",
 					}
 				);
@@ -295,7 +288,7 @@ namespace engine::graph {
 						DiagnosticKind::WastedWrite,
 						DiagnosticSeverity::Warning,
 						rows[first].Body->Name,
-						graph.FindResource(resource)->Name,
+						graph.FindResourceDesc(resource)->Name,
 						"'" + NameOf(graph, resource) + "' is overwritten by '" +
 							std::string(rows[next].Body->Name.Text()) + "' before anything reads it",
 					}
@@ -315,8 +308,8 @@ namespace engine::graph {
 						DiagnosticKind::UnwrittenRead,
 						DiagnosticSeverity::Warning,
 						row.Body->Name,
-						graph.FindResource(resource) == nullptr ? core::Name{}
-																: graph.FindResource(resource)->Name,
+						graph.FindResourceDesc(resource) == nullptr ? core::Name{}
+																	: graph.FindResourceDesc(resource)->Name,
 						"'" + NameOf(graph, resource) + "' is read here and written by nothing",
 					}
 				);
@@ -355,10 +348,11 @@ namespace engine::graph {
 				// A slot the catalogue calls a texture is sampled; one it calls
 				// a colour or depth target is bound as an attachment.
 				const NodeKindSpec *spec = NodeCatalogue::Find(row.Body->Kind);
-				if (spec == nullptr || slot >= spec->Inputs.size()) {
+				const auto *port = spec ? spec->DeclaredPort(PortDirection::Input, slot) : nullptr;
+				if (port == nullptr) {
 					continue;
 				}
-				if (spec->Inputs[slot].Kind != ResourceKind::Texture) {
+				if (port->ValueType != ResourcePortType(ResourceKind::Texture)) {
 					continue;
 				}
 
@@ -367,8 +361,8 @@ namespace engine::graph {
 						DiagnosticKind::SamplesOwnTarget,
 						DiagnosticSeverity::Warning,
 						row.Body->Name,
-						graph.FindResource(resource) == nullptr ? core::Name{}
-																: graph.FindResource(resource)->Name,
+						graph.FindResourceDesc(resource) == nullptr ? core::Name{}
+																	: graph.FindResourceDesc(resource)->Name,
 						"'" + NameOf(graph, resource) +
 							"' is sampled and written by the same pass; cycling leaves it undefined, "
 							"so this wants two resources and a ping-pong",
@@ -472,8 +466,8 @@ namespace engine::graph {
 						DiagnosticKind::OutOfOrder,
 						DiagnosticSeverity::Warning,
 						rows[at].Body->Name,
-						graph.FindResource(resource) == nullptr ? core::Name{}
-																: graph.FindResource(resource)->Name,
+						graph.FindResourceDesc(resource) == nullptr ? core::Name{}
+																	: graph.FindResourceDesc(resource)->Name,
 						"declared before '" + std::string(rows[earliest].Body->Name.Text()) +
 							"', which writes the '" + NameOf(graph, resource) +
 							"' it reads - the frame runs in the right order and the list does not",
@@ -496,7 +490,7 @@ namespace engine::graph {
 				// into it report as overspent. Skipped rather than given a
 				// sentinel format, because a format that means "not an image"
 				// would have to be understood everywhere a format is.
-				const ResourceDesc *described = graph.FindResource(resource);
+				const ResourceDesc *described = graph.FindResourceDesc(resource);
 				if (described != nullptr && described->Kind == ResourceKind::Entities) {
 					continue;
 				}
@@ -545,7 +539,7 @@ namespace engine::graph {
 							DiagnosticKind::FormatOverspend,
 							DiagnosticSeverity::Warning,
 							row.Body->Name,
-							graph.FindResource(resource)->Name,
+							graph.FindResourceDesc(resource)->Name,
 							"'" + NameOf(graph, resource) + "' is written as " +
 								std::string(Describe(produced)) + " and no reader takes more than " +
 								std::to_string(widest) + " bits a pixel",
@@ -554,7 +548,7 @@ namespace engine::graph {
 				}
 
 				if (row.Body->Kind == core::Name("blit") && !row.Body->Reads.empty()) {
-					const ResourceDesc *source = graph.FindResource(row.Body->Reads.front());
+					const ResourceDesc *source = graph.FindResourceDesc(row.Body->Reads.front());
 					if (source != nullptr && IsLossy(source->Format, produced)) {
 						found.push_back(
 							Diagnostic{
@@ -576,7 +570,7 @@ namespace engine::graph {
 							DiagnosticKind::LossyWire,
 							DiagnosticSeverity::Warning,
 							row.Body->Name,
-							graph.FindResource(resource)->Name,
+							graph.FindResourceDesc(resource)->Name,
 							"'" + NameOf(graph, resource) +
 								"' is read as a narrower format than it is written",
 						}
@@ -589,7 +583,7 @@ namespace engine::graph {
 							DiagnosticKind::UnusedAlpha,
 							DiagnosticSeverity::Hint,
 							row.Body->Name,
-							graph.FindResource(resource)->Name,
+							graph.FindResourceDesc(resource)->Name,
 							"'" + NameOf(graph, resource) + "' has an alpha channel no reader looks at",
 						}
 					);

@@ -14,6 +14,8 @@
 
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/Attributes.hpp>
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -30,8 +32,10 @@ using engine::core::ByteReader;
 using engine::core::ByteWriter;
 using engine::core::Name;
 using engine::ecs::AttributeNames;
+using engine::ecs::AttributeTable;
 using engine::ecs::AttributeTypeAllowed;
 using engine::ecs::AttributeValue;
+using engine::ecs::CarryAttributeRevisions;
 using engine::ecs::ClearAttributes;
 using engine::ecs::Entity;
 using engine::ecs::GetAttribute;
@@ -184,6 +188,96 @@ namespace attributes_test {
 }
 
 using namespace attributes_test;
+
+TEST_CASE("selected attribute exports include only visible authority owners", "[ecs][attributes]") {
+	using namespace engine::ecs;
+	RegisterAttributeComponents();
+	Store source("attribute-export");
+	const auto instanceClass = Classes::RegisterInstanceRoot();
+	const Entity visible = source.CreateInstance(instanceClass, "Visible");
+	const Entity hidden = source.CreateInstance(instanceClass, "Hidden");
+	const Entity localRoot = source.CreateInstance(instanceClass, "ClientLocal");
+	const Entity localChild = source.CreateInstance(instanceClass, "LocalChild");
+	REQUIRE(source.SetParent(localChild, localRoot));
+	source.Set(localRoot, ClientLocal{});
+	const Entity predicted = source.CreatePredictedInstance(instanceClass, "Predicted");
+	const auto values = EveryType();
+	for (const Entity owner : {visible, hidden, localRoot, localChild, predicted}) {
+		for (const auto &value : values)
+			REQUIRE(SetAttribute(source, owner, KeyFor(value.Type), value));
+	}
+	const std::array owners{visible, localRoot, localChild, predicted, visible, NULL_ENTITY};
+	AttributeTable selected = SelectAttributes(source, owners);
+	REQUIRE(selected.Entities.size() == 1);
+	CHECK(selected.Entities.contains(visible.Id));
+	CHECK(selected.Revisions.empty());
+	AttributeValue changed;
+	changed.Type = PropertyType::String;
+	changed.String = "server edit after capture";
+	REQUIRE(SetAttribute(source, visible, KeyFor(changed.Type), changed));
+	Store exported("exported");
+	REQUIRE(exported.CreateAt(visible));
+	exported.SetResource(selected);
+	ByteWriter writer;
+	REQUIRE(exported.Save(writer));
+	Store restored("restored");
+	ByteReader reader(writer.Bytes());
+	REQUIRE(restored.Load(reader));
+	for (const auto &value : values) {
+		AttributeValue actual;
+		REQUIRE(GetAttribute(restored, visible, KeyFor(value.Type), actual));
+		CHECK(Same(value, actual));
+		for (const Entity omitted : {hidden, localRoot, localChild, predicted})
+			CHECK_FALSE(GetAttribute(restored, omitted, KeyFor(value.Type), actual));
+	}
+}
+
+TEST_CASE("instance clones preserve independent attributes throughout their subtree", "[ecs][attributes]") {
+	RegisterAttributeComponents();
+	const auto instanceClass = engine::ecs::Classes::RegisterInstanceRoot();
+	for (const bool predicted : {false, true}) {
+		Store store("clone-attributes");
+		const Entity source = store.CreateInstance(instanceClass, "Source");
+		const Entity child = store.CreateInstance(instanceClass, "Child");
+		REQUIRE(store.SetParent(child, source));
+		const auto values = EveryType();
+		for (const auto &value : values) {
+			REQUIRE(SetAttribute(store, source, KeyFor(value.Type), value));
+			REQUIRE(SetAttribute(store, child, KeyFor(value.Type), value));
+		}
+		const Name textKey = KeyFor(PropertyType::String);
+		const auto sourceRevision = AttributeRevision(store, source, textKey);
+		store.SetAdoptOnly(predicted);
+		const Entity copy = predicted ? store.ClonePredictedInstance(source) : store.CloneInstance(source);
+		REQUIRE(copy != engine::ecs::NULL_ENTITY);
+		CHECK(Store::IsPredicted(copy) == predicted);
+		const Entity copiedChild = store.FindFirstChild(copy, "Child");
+		REQUIRE(copiedChild != engine::ecs::NULL_ENTITY);
+		CHECK(Store::IsPredicted(copiedChild) == predicted);
+		for (const auto &value : values) {
+			INFO(engine::ecs::Describe(value.Type));
+			for (const Entity cloned : {copy, copiedChild}) {
+				AttributeValue back;
+				REQUIRE(GetAttribute(store, cloned, KeyFor(value.Type), back));
+				CHECK(Same(value, back));
+			}
+		}
+		CHECK(AttributeRevision(store, source, textKey) == sourceRevision);
+		CHECK(AttributeRevision(store, copy, textKey) != 0);
+		AttributeValue changed;
+		changed.Type = PropertyType::String;
+		changed.String = "copy text";
+		REQUIRE(SetAttribute(store, copy, textKey, changed));
+		AttributeValue original;
+		REQUIRE(GetAttribute(store, source, textKey, original));
+		CHECK(original.String != changed.String);
+		store.DestroyInstance(source);
+		AttributeValue retained;
+		REQUIRE(GetAttribute(store, copiedChild, textKey, retained));
+		CHECK(retained.String == original.String);
+		CHECK(store.Alive(copy));
+	}
+}
 
 TEST_CASE("every attribute type a world may hold survives a save", "[ecs][attributes]") {
 	// **The case this file exists for.** An attribute reaches a save file
@@ -415,6 +509,51 @@ TEST_CASE("an attribute revision advances for each effective table mutation", "[
 	CHECK(AttributeRevision(store, instance, key) == removed);
 }
 
+TEST_CASE(
+	"a replaced table keeps revisions for unchanged values and moves changed ones", "[ecs][attributes]"
+) {
+	// A replica replaces its whole table on each arrival and every read restarts
+	// revisions at one, so without carrying them a changed value could land on
+	// the revision its old value had and a listener would never hear it.
+	const Name kept("Kept");
+	const Name changed("Changed");
+	const Name dropped("Dropped");
+	const auto table = [&](int32_t keptValue, int32_t changedValue, bool withDropped) {
+		AttributeTable result;
+		AttributeValue value;
+		value.Type = PropertyType::Int32;
+		value.Int32 = keptValue;
+		result.Entities[3][kept.Id()] = value;
+		value.Int32 = changedValue;
+		result.Entities[3][changed.Id()] = value;
+		if (withDropped) result.Entities[3][dropped.Id()] = value;
+		uint64_t revision = 1;
+		for (const auto &[name, ignored] : result.Entities[3]) {
+			(void)ignored;
+			result.Revisions[3][name] = revision++;
+		}
+		result.NextRevision = revision;
+		return result;
+	};
+
+	AttributeTable previous = table(1, 2, true);
+	AttributeTable incoming = table(1, 5, false);
+	CarryAttributeRevisions(previous, incoming);
+
+	CHECK(incoming.Revisions[3][kept.Id()] == previous.Revisions[3][kept.Id()]);
+	CHECK(incoming.Revisions[3][changed.Id()] >= previous.NextRevision);
+	CHECK(incoming.Revisions[3][dropped.Id()] >= previous.NextRevision);
+	CHECK(incoming.Entities[3].size() == 2);
+	CHECK(incoming.NextRevision > incoming.Revisions[3][changed.Id()]);
+
+	// Arriving again unchanged moves nothing.
+	AttributeTable again = table(1, 5, false);
+	const AttributeTable settled = incoming;
+	CarryAttributeRevisions(settled, again);
+	CHECK(again.Revisions[3][kept.Id()] == settled.Revisions.at(3).at(kept.Id()));
+	CHECK(again.Revisions[3][changed.Id()] == settled.Revisions.at(3).at(changed.Id()));
+}
+
 TEST_CASE("a dead instance takes neither a read nor a write", "[ecs][attributes]") {
 	RegisterAttributeComponents();
 
@@ -509,26 +648,4 @@ TEST_CASE("a recycled entity does not inherit the dead one's attributes", "[ecs]
 	// 32-bit key cannot tell apart.
 	AttributeValue read;
 	CHECK_FALSE(GetAttribute(store, second, Name("Carried"), read));
-}
-
-TEST_CASE("attribute selection copies only visible authority owners", "[ecs][attributes]") {
-	RegisterAttributeComponents();
-	Store store("attribute-selection");
-	const Entity visible = store.Create();
-	const Entity hidden = store.Create();
-	const Entity predicted = store.CreatePredicted();
-	const Entity dead = store.Create();
-	AttributeValue score;
-	score.Type = PropertyType::Int32;
-	score.Int32 = 7;
-	for (const Entity entity : {visible, hidden, predicted, dead}) {
-		REQUIRE(SetAttribute(store, entity, Name("Score"), score));
-	}
-	store.Destroy(dead);
-	const auto selected = SelectAttributes(store, std::array{visible, visible, predicted, dead});
-	REQUIRE(selected.Entities.size() == 1);
-	CHECK(selected.Entities.at(static_cast<uint32_t>(visible.Id)).at(Name("Score").Id()).Int32 == 7);
-	CHECK(selected.Revisions.empty());
-	CHECK(AttributeRevision(store, visible, Name("Score")) > 0);
-	CHECK(AttributeNames(store, hidden) == std::vector<Name>{Name("Score")});
 }

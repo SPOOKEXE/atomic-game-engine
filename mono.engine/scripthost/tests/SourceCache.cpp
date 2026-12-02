@@ -6,9 +6,11 @@
 // to run and do not - the file on disk is stale by exactly one edit, which is
 // the hardest possible version of that bug to see.
 
+#include <engine/core/Bytes.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
@@ -16,6 +18,7 @@
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <filesystem>
 #include <fstream>
@@ -81,6 +84,27 @@ TEST_CASE("a path with nothing cached falls through to the filesystem", "[script
 	CHECK(program == "-- from disk");
 
 	std::filesystem::remove(path);
+}
+
+TEST_CASE("a relative path reads from the world's source root", "[script][sourcecache]") {
+	Store store = MakeWorld();
+
+	// A Rojo project keys its sources relative to the project file. Without the
+	// root a relative path falls to `Paths::Assets()`, which is the directory
+	// the running program happens to be staged in.
+	const std::filesystem::path root = std::filesystem::temp_directory_path() / "engine-sourcecache-root";
+	std::filesystem::create_directories(root / "src");
+	std::ofstream(root / "src" / "Hud.client.luau", std::ios::binary) << "-- from the project";
+
+	std::string program;
+	std::string error;
+	CHECK_FALSE(ReadSource(store, Name("src/Hud.client.luau"), program, error));
+
+	store.SetResource(engine::script::SourceRoot{root.string()});
+	REQUIRE(ReadSource(store, Name("src/Hud.client.luau"), program, error));
+	CHECK(program == "-- from the project");
+
+	std::filesystem::remove_all(root);
 }
 
 TEST_CASE("a miss is a failure with a reason, never an empty program", "[script][sourcecache]") {
@@ -211,11 +235,11 @@ TEST_CASE("the mirror follows a selected JavaScript source without a cache edit"
 
 	const engine::script::SourceCache *heldCache = store.Resource<engine::script::SourceCache>();
 	REQUIRE(heldCache != nullptr);
-	const uint64_t generation = heldCache->Generation;
+	const uint64_t generation = heldCache->Revision();
 	engine::script::SetSourcePath(store, local, Name("Local.ts"));
 	const engine::script::SourceCache *unchangedCache = store.Resource<engine::script::SourceCache>();
 	REQUIRE(unchangedCache != nullptr);
-	CHECK(unchangedCache->Generation == generation);
+	CHECK(unchangedCache->Revision() == generation);
 
 	engine::script::MirrorSourcePrograms(store, mirror);
 
@@ -223,6 +247,66 @@ TEST_CASE("the mirror follows a selected JavaScript source without a cache edit"
 	REQUIRE(selected != nullptr);
 	CHECK(selected->Path == Name("Local.ts"));
 	CHECK(selected->Text == "// JavaScript source");
+}
+
+TEST_CASE("the mirror follows a replaced cache with the same write count", "[script][sourcecache]") {
+	Store store = MakeWorld();
+	SourceCache first;
+	first.Set(Name("Local.luau"), "-- first");
+	store.SetResource(first);
+	const auto local = engine::script::MakeScript(store, "Local.luau", "Local", true);
+	engine::script::SourceMirror mirror;
+	engine::script::MirrorSourcePrograms(store, mirror);
+	REQUIRE(store.Get<engine::script::Program>(local)->Text == "-- first");
+
+	SourceCache second;
+	second.Set(Name("Local.luau"), "-- replacement");
+	store.SetResource(second);
+	engine::script::MirrorSourcePrograms(store, mirror);
+	REQUIRE(store.Get<engine::script::Program>(local));
+	CHECK(store.Get<engine::script::Program>(local)->Text == "-- replacement");
+}
+
+TEST_CASE("source cache identity changes on copy, move, and replacement", "[script][sourcecache]") {
+	SourceCache original;
+	original.Set(Name("local.luau"), "text");
+	SourceCache copied(original);
+	CHECK(copied.Identity() != original.Identity());
+	CHECK(copied.Revision() == original.Revision());
+	const auto beforeMove = copied.Identity();
+	SourceCache moved(std::move(copied));
+	CHECK(moved.Identity() != beforeMove);
+	CHECK(copied.Identity() != beforeMove);
+	CHECK(*moved.Find(Name("local.luau")) == "text");
+
+	const auto beforeCopyAssignment = copied.Identity();
+	copied = original;
+	CHECK(copied.Identity() != beforeCopyAssignment);
+	const auto beforeMoveAssignment = copied.Identity();
+	copied = std::move(moved);
+	CHECK(copied.Identity() != beforeMoveAssignment);
+	CHECK(*copied.Find(Name("local.luau")) == "text");
+}
+
+TEST_CASE("source cache snapshot retains ordered content", "[script][sourcecache]") {
+	Store store = MakeWorld();
+	SourceCache cache;
+	cache.Set(Name("one.luau"), "one");
+	cache.Set(Name("two.luau"), "two");
+	store.SetResource(cache);
+	engine::core::ByteWriter writer;
+	REQUIRE(store.Save(writer));
+	Store restored = MakeWorld();
+	engine::core::ByteReader reader(writer.Bytes());
+	REQUIRE(restored.Load(reader));
+	const auto *result = restored.Resource<SourceCache>();
+	REQUIRE(result);
+	REQUIRE(result->Entries().size() == 2);
+	CHECK(result->Entries()[0].Path == Name("one.luau"));
+	CHECK(result->Entries()[0].Text == "one");
+	CHECK(result->Entries()[1].Path == Name("two.luau"));
+	CHECK(result->Entries()[1].Text == "two");
+	CHECK(result->Identity() != cache.Identity());
 }
 
 TEST_CASE("a tick that edited nothing writes no row", "[script][sourcecache]") {
@@ -371,4 +455,81 @@ TEST_CASE("a row naming another path is not the program to run", "[script][sourc
 	CHECK_FALSE(engine::script::ReadProgram(store, instance, path, program, error));
 	CHECK(path == Name("Now.luau"));
 	CHECK_FALSE(error.empty());
+}
+
+TEST_CASE(
+	"a plugin sets Source on every script class and a game script is refused", "[script][sourcecache]"
+) {
+	const Language language = GENERATE(Language::Luau, Language::JavaScript);
+	const bool luau = language == Language::Luau;
+	INFO((luau ? "luau" : "javascript"));
+	Store store = MakeWorld();
+	engine::scene::InstallServices(store);
+	const std::string extension = luau ? ".luau" : ".js";
+
+	// A running server script that counts its own starts.
+	SourceCache cache;
+	cache.Set(
+		Name("counter" + extension),
+		luau ? "workspace:SetAttribute('Starts', (workspace:GetAttribute('Starts') or 0) + 1)\n"
+			 : "workspace.SetAttribute('Starts', (workspace.GetAttribute('Starts') || 0) + 1);\n"
+	);
+	cache.Set(Name("module" + extension), luau ? "return 1\n" : "return 1;\n");
+	store.SetResource(cache);
+	const auto counter = engine::script::MakeScript(store, "counter" + extension, "Counter", false);
+	const auto hud = engine::script::MakeScript(store, "module" + extension, "Hud", true);
+	const auto module = engine::script::MakeModule(store, "module" + extension, "Lib");
+	for (const auto instance : {counter, hud, module}) {
+		REQUIRE(store.SetParent(instance, engine::scene::WorkspaceOf(store)));
+	}
+
+	RuntimeLimits game;
+	game.Role = engine::script::HostRole::OfServer();
+	const auto running = MakeRuntime(store, language, game);
+	REQUIRE(running->RunWorldScripts() == 1);
+
+	RuntimeLimits plugin;
+	plugin.Role = engine::script::HostRole::OfServer();
+	plugin.Role.Studio = true;
+	plugin.Origin = engine::script::ScriptOrigin::Plugin;
+	const auto editor = MakeRuntime(store, language, plugin);
+	const bool edited = editor->Run(
+		luau ? "for _, name in {'Counter', 'Hud', 'Lib'} do\n"
+			   "  local s = workspace[name]\n"
+			   "  s.Source = '-- edited ' .. name\n"
+			   "  assert(s.Source == '-- edited ' .. name, s.Source)\n"
+			   "end\n"
+			 : "for (const name of ['Counter', 'Hud', 'Lib']) {\n"
+			   "  const s = workspace.FindFirstChild(name);\n"
+			   "  s.Source = '// edited ' + name;\n"
+			   "  if (s.Source !== '// edited ' + name) throw new Error(s.Source);\n"
+			   "}\n"
+	);
+	INFO(editor->LastError());
+	REQUIRE(edited);
+
+	// Two scripts that shared one file now hold their own text.
+	std::string program;
+	std::string error;
+	REQUIRE(engine::script::ReadScriptSourceText(store, hud, program, error));
+	CHECK(program.ends_with("Hud"));
+	REQUIRE(engine::script::ReadScriptSourceText(store, module, program, error));
+	CHECK(program.ends_with("Lib"));
+
+	// The running script is not restarted by the edit.
+	const std::vector<engine::ecs::Entity> scripts{counter};
+	CHECK(running->RunNewScripts(scripts) == 0);
+	CHECK(running->Run(
+		luau ? "assert(workspace:GetAttribute('Starts') == 1)"
+			 : "if (workspace.GetAttribute('Starts') !== 1) throw 1;"
+	));
+
+	// And a game script may neither read nor set it.
+	for (const char *source :
+		 {luau ? "local _ = workspace.Counter.Source" : "workspace.FindFirstChild('Counter').Source;",
+		  luau ? "workspace.Counter.Source = 'x'" : "workspace.FindFirstChild('Counter').Source = 'x';"}) {
+		INFO(source);
+		CHECK_FALSE(running->Run(source));
+		CHECK(running->LastError().find("only be read or set by a plugin") != std::string::npos);
+	}
 }

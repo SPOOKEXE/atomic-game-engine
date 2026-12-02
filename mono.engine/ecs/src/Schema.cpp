@@ -7,6 +7,7 @@
 #include <engine/core/types/UDim.hpp>
 #include <engine/core/types/Vector2.hpp>
 #include <engine/core/types/Vector3.hpp>
+#include <engine/ecs/EnumTable.hpp>
 #include <engine/ecs/Schema.hpp>
 
 #include <algorithm>
@@ -21,6 +22,7 @@
 #include <mutex>
 #include <new>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 
@@ -280,6 +282,9 @@ namespace engine::ecs {
 			return static_cast<const std::byte *>(blob) + offset;
 		}
 
+		static_assert(std::is_nothrow_default_constructible_v<std::string>);
+		static_assert(std::is_nothrow_move_constructible_v<std::string>);
+
 		// --- the per-field halves of the six hooks ---------------------------
 		//
 		// Every one of these is a loop over `Schema::Fields()`, and the blob is
@@ -306,12 +311,24 @@ namespace engine::ecs {
 
 		void CopyOne(const Schema &schema, void *blob, const void *source) {
 			std::memset(blob, 0, schema.Size());
-			for (const FieldDescriptor &field : schema.Fields()) {
-				if (Owns(field.Type)) {
-					new (StringAt(blob, field.Offset)) std::string(*StringAt(source, field.Offset));
-				} else {
-					std::memcpy(FieldAt(blob, field.Offset), FieldAt(source, field.Offset), field.Size);
+			const auto fields = schema.Fields();
+			size_t done = 0;
+			try {
+				for (; done < fields.size(); ++done) {
+					const FieldDescriptor &field = fields[done];
+					if (Owns(field.Type)) {
+						new (StringAt(blob, field.Offset)) std::string(*StringAt(source, field.Offset));
+					} else {
+						std::memcpy(FieldAt(blob, field.Offset), FieldAt(source, field.Offset), field.Size);
+					}
 				}
+			} catch (...) {
+				// Only earlier owned fields completed construction.
+				while (done > 0) {
+					const FieldDescriptor &field = fields[--done];
+					if (Owns(field.Type)) std::destroy_at(StringAt(blob, field.Offset));
+				}
+				throw;
 			}
 		}
 
@@ -399,7 +416,12 @@ namespace engine::ecs {
 				case PropertyType::String:
 					// The value is already constructed - `Read`'s contract is
 					// that it reads back over live values - so this assigns.
-					*static_cast<std::string *>(value) = reader.ReadString();
+					if (const std::string_view text = reader.ReadString();
+						text.size() <= Schemas::MAXIMUM_STRING_BYTES) {
+						*static_cast<std::string *>(value) = text;
+					} else {
+						reader.Fail();
+					}
 					break;
 				case PropertyType::Reference:
 					static_cast<Entity *>(value)->Id = reader.ReadUInt64();
@@ -418,6 +440,7 @@ namespace engine::ecs {
 
 		struct SchemaRegistry {
 			std::mutex Guard;
+			std::atomic<uint64_t> Revision{1};
 
 			// A deque because `Of` hands back a pointer and registration
 			// continues afterwards - `Components`' own descriptor table is a
@@ -499,8 +522,14 @@ namespace engine::ecs {
 			const Schema &schema = LiveAt(slot);
 			auto *bytes = static_cast<std::byte *>(destination);
 			const auto *from = static_cast<const std::byte *>(source);
-			for (size_t value = 0; value < count; value++) {
-				CopyOne(schema, bytes + value * schema.Size(), from + value * schema.Size());
+			size_t done = 0;
+			try {
+				for (; done < count; ++done)
+					CopyOne(schema, bytes + done * schema.Size(), from + done * schema.Size());
+			} catch (...) {
+				while (done > 0)
+					DestructOne(schema, bytes + --done * schema.Size());
+				throw;
 			}
 		}
 
@@ -816,7 +845,9 @@ namespace engine::ecs {
 		}
 		if (field.Packing == FieldPacking::Native) {
 			if (Owns(field.Type)) {
-				*StringAt(component, field.Offset) = *static_cast<const std::string *>(value);
+				const auto &text = *static_cast<const std::string *>(value);
+				if (text.size() > MAXIMUM_STRING_BYTES) return false;
+				*StringAt(component, field.Offset) = text;
 			} else {
 				std::memcpy(FieldAt(component, field.Offset), value, LayoutOf(field.Type).Size);
 			}
@@ -981,10 +1012,6 @@ namespace engine::ecs {
 			return {{}, Status::Conflict, false};
 		}
 
-		if (Components::Sealed()) {
-			return {{}, Status::Sealed, false};
-		}
-
 		if (registry.Entries.size() >= MAX_SCHEMAS) {
 			return {{}, Status::Exhausted, false};
 		}
@@ -1034,6 +1061,7 @@ namespace engine::ecs {
 
 		registry.ByName.emplace(key.Id(), index);
 		registry.ByComponent.emplace(id.Index, index);
+		registry.Revision.fetch_add(1, std::memory_order_release);
 
 		return {id, Status::Ok, true};
 	}
@@ -1059,6 +1087,8 @@ namespace engine::ecs {
 	}
 
 	bool Schemas::SetTags(ComponentId component, std::span<const std::string_view> tags) {
+		// Bounded because a snapshot carries the tags beside the definition.
+		if (tags.size() > MAXIMUM_DEFINITION_FIELDS) return false;
 		auto &registry = SchemaRegistryOf();
 		std::lock_guard lock(registry.Guard);
 		const auto found = registry.ByComponent.find(component.Index);
@@ -1074,6 +1104,7 @@ namespace engine::ecs {
 				schema.TagNames.emplace_back(tag);
 			}
 		}
+		registry.Revision.fetch_add(1, std::memory_order_release);
 		return true;
 	}
 
@@ -1171,5 +1202,76 @@ namespace engine::ecs {
 		registry.Entries.clear();
 		registry.ByName.clear();
 		registry.ByComponent.clear();
+		registry.Revision.fetch_add(1, std::memory_order_release);
+	}
+
+	uint64_t Schemas::Revision() {
+		return SchemaRegistryOf().Revision.load(std::memory_order_acquire);
+	}
+
+	bool Schemas::WriteDefinition(ComponentId component, core::ByteWriter &writer) {
+		const Schema *schema = Of(component);
+		if (schema == nullptr || schema->Fields().size() > MAXIMUM_DEFINITION_FIELDS) return false;
+		size_t bytes = sizeof(uint32_t);
+		for (const FieldDescriptor &field : schema->Fields()) {
+			if (field.Spelling.size() > MAXIMUM_DEFINITION_NAME_BYTES ||
+				field.Enum.Text().size() > MAXIMUM_DEFINITION_NAME_BYTES)
+				return false;
+			bytes += 4 * sizeof(uint32_t) + field.Spelling.size() +
+					 std::string_view(Describe(field.Type)).size() +
+					 std::string_view(Describe(field.Packing)).size() + field.Enum.Text().size();
+			if (bytes > MAXIMUM_DEFINITION_BYTES) return false;
+		}
+		core::ByteWriter definition(bytes, MAXIMUM_DEFINITION_BYTES);
+		definition.WriteUInt32(static_cast<uint32_t>(schema->Fields().size()));
+		for (const FieldDescriptor &field : schema->Fields()) {
+			definition.WriteString(field.Spelling);
+			definition.WriteString(Describe(field.Type));
+			definition.WriteString(Describe(field.Packing));
+			definition.WriteString(field.Enum.Text());
+		}
+		writer.WriteRaw(definition.Bytes().data(), definition.Size());
+		return true;
+	}
+
+	bool Schemas::ReadDefinition(core::Name component, core::ByteReader &reader) {
+		if (!component.IsValid() || component.Text().size() > MAXIMUM_DEFINITION_NAME_BYTES ||
+			reader.Remaining() > MAXIMUM_DEFINITION_BYTES)
+			return false;
+		const uint32_t count = reader.ReadUInt32();
+		if (reader.Failed() || count > MAXIMUM_DEFINITION_FIELDS) return false;
+		std::vector<FieldSpec> fields;
+		fields.reserve(count);
+		for (uint32_t index = 0; index < count; ++index) {
+			FieldSpec field;
+			field.Name = reader.ReadString();
+			const std::string_view type = reader.ReadString();
+			const std::string_view packing = reader.ReadString();
+			field.Enum = reader.ReadString();
+			if (reader.Failed() || field.Name.empty() || field.Name.size() > MAXIMUM_DEFINITION_NAME_BYTES ||
+				type.size() > MAXIMUM_DEFINITION_NAME_BYTES ||
+				packing.size() > MAXIMUM_DEFINITION_NAME_BYTES ||
+				field.Enum.size() > MAXIMUM_DEFINITION_NAME_BYTES)
+				return false;
+			if (type == "Enum")
+				field.Type = PropertyType::Enum;
+			else if (!TypeNamed(type, field.Type))
+				return false;
+			bool packingFound = false;
+			for (uint8_t candidate = 0; candidate <= static_cast<uint8_t>(FieldPacking::Bool); ++candidate) {
+				const auto representation = static_cast<FieldPacking>(candidate);
+				if (packing == Describe(representation)) {
+					field.Packing = representation;
+					packingFound = true;
+					break;
+				}
+			}
+			if (!packingFound ||
+				(field.Type == PropertyType::Enum && !EnumTable::Known(core::Name(field.Enum))))
+				return false;
+			fields.push_back(field);
+		}
+		if (reader.Failed() || !reader.AtEnd()) return false;
+		return Register(component.Text(), fields).Why == Status::Ok;
 	}
 }

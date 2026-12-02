@@ -11,7 +11,9 @@
 #include "DisplayColour.hpp"
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
-#include "VulkanTimestamps.hpp"
+#include "diagnostics/VulkanTimestamps.hpp"
+#include "pipeline/GraphBufferRoles.hpp"
+#include "presentation/GpuCommandIdentity.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
@@ -73,12 +75,27 @@ namespace engine::render {
 		// clip the world - but shrinking is not, and refusing to shrink for a
 		// factor of two is what stops a drag from reallocating on the way back
 		// down as well as on the way up. See `SCENE_TARGET_BLOCK`.
+		//
+		// A smaller size that holds for `SCENE_TARGET_SETTLE_FRAMES` frames is
+		// fitted too, so a target is not left oversized for good by a layout
+		// that started big and settled smaller.
 		if (target.Texture && wantWidth <= target.Width && wantHeight <= target.Height) {
 			const bool wasteful = target.Width >= wantWidth * 2 || target.Height >= wantHeight * 2;
-			if (!wasteful) {
+			bool settled = false;
+			if (wantWidth == target.Width && wantHeight == target.Height) {
+				target.SettlingFrames = 0;
+			} else if (wantWidth == target.SettlingWidth && wantHeight == target.SettlingHeight) {
+				settled = ++target.SettlingFrames >= SCENE_TARGET_SETTLE_FRAMES;
+			} else {
+				target.SettlingWidth = wantWidth;
+				target.SettlingHeight = wantHeight;
+				target.SettlingFrames = 1;
+			}
+			if (!wasteful && !settled) {
 				return true;
 			}
 		}
+		target.SettlingFrames = 0;
 
 		if (target.Texture) {
 			// **Retired rather than released.** An interface hook has already
@@ -239,6 +256,15 @@ namespace engine::render {
 		return true;
 	}
 
+	void Renderer::Impl::QuarantineSpatialDepths() {
+		for (const StagedSpatialDepth &staged : GraphResources.StagedSpatialDepths) {
+			if (staged.Slot >= SceneSlots.size()) continue;
+			auto &owner = SceneSlots[staged.Slot].SpatialDepth;
+			if (owner) (void)owner->Abandon(staged.Key);
+		}
+		GraphResources.StagedSpatialDepths.clear();
+	}
+
 	void Renderer::Impl::DropStagedSceneFrames() {
 		FinishPortalImports(nullptr, false);
 		for (ResourceImageSlot &slot : GraphResources.Images) {
@@ -259,35 +285,59 @@ namespace engine::render {
 			}
 		}
 		GraphResources.StagedSceneFrames.clear();
+		// Failed command retirement may be uncertain. Keep depth reservations
+		// charged and untouched until the device is idle at shutdown.
+		QuarantineSpatialDepths();
 	}
 
 	bool Renderer::Impl::SubmitSceneCommand(SDL_GPUCommandBuffer *command) {
 		PendingSceneSubmission submission;
-		for (uint32_t index = 0; index < GraphResources.Images.size(); index++) {
-			if (GraphResources.Images[index].Phase == ResourceImagePhase::Recorded) {
-				submission.Images[submission.ImageCount++] = index;
+		{
+			ENGINE_PROFILE_CAT("submit.scene gather staged images", core::ProfileCategory::Render);
+			for (uint32_t index = 0; index < GraphResources.Images.size(); index++) {
+				if (GraphResources.Images[index].Phase == ResourceImagePhase::Recorded) {
+					submission.Images[submission.ImageCount++] = index;
+				}
 			}
 		}
-		if (GraphResources.StagedSceneFrames.empty() && submission.ImageCount == 0) {
-			const bool submitted = SDL_SubmitGPUCommandBuffer(command);
-			FinishPortalImports(command, submitted);
+		if (GraphResources.StagedSceneFrames.empty() && GraphResources.StagedSpatialDepths.empty() &&
+			submission.ImageCount == 0) {
+			bool submitted = false;
+			{
+				ENGINE_PROFILE_CAT("submit.scene SDL handoff", core::ProfileCategory::Render);
+				submitted = SDL_SubmitGPUCommandBuffer(command);
+			}
+			{
+				ENGINE_PROFILE_CAT("submit.scene publish state", core::ProfileCategory::Render);
+				FinishPortalImports(command, submitted);
+			}
 			return submitted;
 		}
 
-		SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
+		SDL_GPUFence *fence = nullptr;
+		{
+			ENGINE_PROFILE_CAT("submit.scene SDL handoff", core::ProfileCategory::Render);
+			fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
+		}
 		if (fence == nullptr) {
+			ENGINE_PROFILE_CAT("submit.scene publish state", core::ProfileCategory::Render);
 			DropStagedSceneFrames();
 			return false;
 		}
 
-		FinishPortalImports(command, true);
-		submission.Fence = fence;
-		submission.Frames = std::move(GraphResources.StagedSceneFrames);
-		for (uint32_t index = 0; index < submission.ImageCount; index++) {
-			GraphResources.Images[submission.Images[index]].Phase = ResourceImagePhase::Submitted;
+		{
+			ENGINE_PROFILE_CAT("submit.scene publish state", core::ProfileCategory::Render);
+			FinishPortalImports(command, true);
+			submission.Fence = fence;
+			submission.Frames = std::move(GraphResources.StagedSceneFrames);
+			submission.SpatialDepths = std::move(GraphResources.StagedSpatialDepths);
+			for (uint32_t index = 0; index < submission.ImageCount; index++) {
+				GraphResources.Images[submission.Images[index]].Phase = ResourceImagePhase::Submitted;
+			}
+			GraphResources.PendingSceneSubmissions.push_back(std::move(submission));
+			GraphResources.StagedSceneFrames.clear();
+			GraphResources.StagedSpatialDepths.clear();
 		}
-		GraphResources.PendingSceneSubmissions.push_back(std::move(submission));
-		GraphResources.StagedSceneFrames.clear();
 		return true;
 	}
 
@@ -328,6 +378,29 @@ namespace engine::render {
 				}
 			}
 
+			bool depthPending = false;
+			for (StagedSpatialDepth &staged : submission.SpatialDepths) {
+				if (!staged.Key.Frame) continue;
+				if (staged.Slot >= SceneSlots.size() || !SceneSlots[staged.Slot].SpatialDepth) {
+					staged.Key = {};
+					continue;
+				}
+				auto &owner = SceneSlots[staged.Slot].SpatialDepth;
+				if (owner->Status(staged.Key) == SpatialDepthFrameStatus::Unknown) {
+					staged.Key = {};
+					continue;
+				}
+				const bool retired =
+					staged.Publishable ? owner->Publish(staged.Key) : owner->Abort(Device, staged.Key);
+				if (retired)
+					staged.Key = {};
+				else
+					depthPending = true;
+			}
+			if (depthPending) {
+				++index;
+				continue;
+			}
 			SDL_ReleaseGPUFence(Device, submission.Fence);
 			for (uint32_t image = 0; image < submission.ImageCount; image++) {
 				CollectResourceImage(submission.Images[image]);
@@ -427,6 +500,9 @@ namespace engine::render {
 			  slot.ObjectIds,
 			  slot.SemanticIds,
 			  slot.PartIds,
+			  slot.PassColour,
+			  slot.PassScratch[0],
+			  slot.PassScratch[1],
 			  slot.LinearDepth,
 			  slot.FirstSurfaceValidity,
 			  slot.CameraMotionVectors,
@@ -434,6 +510,7 @@ namespace engine::render {
 			  slot.SecondSurfaceDepth,
 			  slot.SecondSurfaceValidity,
 			  slot.Occlusion,
+			  slot.HalfOcclusion,
 			  slot.Lit,
 			  slot.SkyLit,
 			  slot.RefractionGuard,
@@ -442,6 +519,8 @@ namespace engine::render {
 				gpu::ReleaseTexture(Device, texture);
 			}
 		}
+		for (auto &[name, image] : slot.PassImages)
+			if (image.Texture != nullptr) gpu::ReleaseTexture(Device, image.Texture);
 		// A resized or released target must not lend its old producer frame to
 		// the next allocation.
 		slot.OcclusionProvenance = {};
@@ -557,6 +636,12 @@ namespace engine::render {
 		}
 		made.Occlusion =
 			texture(SDL_GPU_TEXTUREFORMAT_R8_UNORM, dimensions.OcclusionWidth, dimensions.OcclusionHeight);
+		if (dimensions.HalfOcclusion)
+			made.HalfOcclusion = texture(
+				SDL_GPU_TEXTUREFORMAT_R8_UNORM,
+				(dimensions.OcclusionWidth + 1) / 2,
+				(dimensions.OcclusionHeight + 1) / 2
+			);
 		made.Lit =
 			texture(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, dimensions.LitWidth, dimensions.LitHeight);
 		made.SkyLit =
@@ -570,7 +655,8 @@ namespace engine::render {
 			(dimensions.SecondSurface &&
 			 (made.SecondSurfaceZ == nullptr || made.SecondSurfaceDepth == nullptr ||
 			  made.SecondSurfaceValidity == nullptr)) ||
-			made.Occlusion == nullptr || made.Lit == nullptr || made.SkyLit == nullptr) {
+			made.Occlusion == nullptr || (dimensions.HalfOcclusion && made.HalfOcclusion == nullptr) ||
+			made.Lit == nullptr || made.SkyLit == nullptr) {
 			ENGINE_ERROR(
 				"render graph targets for {}x{} view: {}",
 				dimensions.ViewWidth,
@@ -648,7 +734,7 @@ namespace engine::render {
 			if (write->Pipeline == &pipeline && write->Resource == resource && write->Scope == scope &&
 				write->Owner == owner &&
 				GraphHistoryCurrentProducer(
-					!write->Submitted, write->Command == readCommand, write->Submitted
+					!write->Submitted, write->Command == GpuCommandIdentity(readCommand), write->Submitted
 				)) {
 				return FindGraphTarget(pipeline, resource, scope, owner);
 			}
@@ -683,21 +769,39 @@ namespace engine::render {
 		uint64_t signature
 	) {
 		for (PendingGraphHistoryWrite &write : GraphResources.PendingHistoryWrites) {
-			if (write.Pipeline == &pipeline && write.Command == command && write.Resource == resource &&
-				write.Scope == scope && write.Owner == owner) {
+			if (write.Pipeline == &pipeline && write.Command == GpuCommandIdentity(command) &&
+				write.Resource == resource && write.Scope == scope && write.Owner == owner) {
 				write.Signature = signature;
 				write.Submitted = false;
 				return;
 			}
 		}
 		GraphResources.PendingHistoryWrites.push_back(
-			{&pipeline, command, resource, scope, owner, signature, false}
+			{&pipeline, GpuCommandIdentity(command), resource, scope, owner, signature, false}
 		);
 	}
 
 	void Renderer::Impl::CommitPendingGraphHistoryWrites(SDL_GPUCommandBuffer *command) {
+		for (auto &slot : SceneSlots) {
+			auto &working = slot.ForwardWorking;
+			if (working.Command != GpuCommandIdentity(command) || command == nullptr) continue;
+			slot.ForwardPipeline = working.Pipeline;
+			slot.ForwardRevision = working.Revision;
+			slot.ForwardWorld = working.World;
+			slot.ForwardUnavailable = !working.Ready;
+			if (working.Ready) {
+				slot.ForwardedTextures.swap(working.Textures);
+				slot.Activity = working.Activity;
+				slot.ContentSignature = working.ContentSignature;
+			} else {
+				slot.ForwardedTextures.clear();
+				slot.Activity = {};
+				slot.ContentSignature = 0;
+			}
+			working.Command = nullptr;
+		}
 		for (PendingGraphHistoryWrite &write : GraphResources.PendingHistoryWrites) {
-			if (write.Command != command || write.Submitted) continue;
+			if (write.Command != GpuCommandIdentity(command) || write.Submitted) continue;
 			if (write.Pipeline != nullptr) {
 				CommitGraphHistoryWrite(
 					*write.Pipeline, write.Resource, write.Scope, write.Owner, write.Signature
@@ -709,13 +813,31 @@ namespace engine::render {
 	}
 
 	void Renderer::Impl::DiscardPendingGraphHistoryWrites(SDL_GPUCommandBuffer *command) {
+		// A failed batch can still submit a partial image. Its intermediate targets
+		// cannot promise old pixels, so invalidate bindings and retry the scene.
+		for (auto &slot : SceneSlots) {
+			auto &working = slot.ForwardWorking;
+			if (working.Command == nullptr ||
+				(command != nullptr && working.Command != GpuCommandIdentity(command)))
+				continue;
+			slot.ForwardPipeline = working.Pipeline;
+			slot.ForwardRevision = working.Revision;
+			slot.ForwardWorld = working.World;
+			slot.ForwardUnavailable = true;
+			slot.ForwardedTextures.clear();
+			slot.Activity = {};
+			slot.ContentSignature = 0;
+			working.Command = nullptr;
+		}
 		if (command == nullptr) {
 			GraphResources.PendingHistoryWrites.clear();
 		} else {
 			auto firstRetained = std::remove_if(
 				GraphResources.PendingHistoryWrites.begin(),
 				GraphResources.PendingHistoryWrites.end(),
-				[command](const PendingGraphHistoryWrite &write) { return write.Command == command; }
+				[command](const PendingGraphHistoryWrite &write) {
+					return write.Command == GpuCommandIdentity(command);
+				}
 			);
 			GraphResources.PendingHistoryWrites.erase(
 				firstRetained, GraphResources.PendingHistoryWrites.end()
@@ -733,15 +855,70 @@ namespace engine::render {
 	core::Name Renderer::Impl::GraphTargetName(const InstalledPipeline &pipeline, core::Name resource) const {
 		for (uint32_t value = 1; value <= pipeline.Graph.ResourceCount(); value++) {
 			const graph::ResourceId id{value};
-			const graph::ResourceDesc *desc = pipeline.Graph.FindResource(id);
+			const graph::ResourceDesc *desc = pipeline.Graph.FindResourceDesc(id);
 			if (desc == nullptr || desc->Name != resource) {
 				continue;
 			}
 			const graph::ResourceId allocation = pipeline.Aliases.AllocationOf(id);
-			const graph::ResourceDesc *physical = pipeline.Graph.FindResource(allocation);
+			const graph::ResourceDesc *physical = pipeline.Graph.FindResourceDesc(allocation);
 			return physical != nullptr ? physical->Name : resource;
 		}
 		return resource;
+	}
+
+	bool Renderer::Impl::RetainFrameTargetExtent(
+		GraphTarget &current, SDL_GPUTextureFormat format, uint32_t width, uint32_t height
+	) {
+		// Enough for a few panels of different shapes. A window being dragged
+		// asks for a new extent every frame, and those must not accumulate.
+		constexpr size_t MAXIMUM_RETAINED_EXTENTS = 4;
+
+		const size_t currentIndex = static_cast<size_t>(&current - GraphResources.Targets.data());
+		const auto sameKey = [&](const GraphTarget &other) {
+			return other.Pipeline == GraphResources.Targets[currentIndex].Pipeline &&
+				   other.Resource == GraphResources.Targets[currentIndex].Resource &&
+				   other.Scope == GraphResources.Targets[currentIndex].Scope &&
+				   other.Owner == GraphResources.Targets[currentIndex].Owner;
+		};
+
+		size_t retained = 0;
+		size_t oldest = currentIndex;
+		for (size_t index = currentIndex + 1; index < GraphResources.Targets.size(); index++) {
+			GraphTarget &other = GraphResources.Targets[index];
+			if (!sameKey(other)) {
+				continue;
+			}
+			if (other.Texture != nullptr && other.Format == format && other.Width == width &&
+				other.Height == height) {
+				std::swap(GraphResources.Targets[currentIndex], other);
+				return true;
+			}
+			retained++;
+			// Rows behind the front are in the order they were set aside, so
+			// the first one found has waited longest.
+			if (oldest == currentIndex) {
+				oldest = index;
+			}
+		}
+
+		if (retained + 1 >= MAXIMUM_RETAINED_EXTENTS && oldest != currentIndex) {
+			GraphTarget &evicted = GraphResources.Targets[oldest];
+			if (evicted.Texture != nullptr) {
+				gpu::ReleaseTexture(Device, evicted.Texture);
+			}
+			GraphResources.Targets.erase(GraphResources.Targets.begin() + static_cast<ptrdiff_t>(oldest));
+		}
+
+		// Set the extent in use aside and leave the front row empty for the
+		// caller to fill. Appended, so the reference the caller holds is only
+		// invalid if the vector grew, and it is rebound by index there.
+		GraphTarget aside = GraphResources.Targets[currentIndex];
+		GraphTarget &front = GraphResources.Targets[currentIndex];
+		front.Texture = nullptr;
+		front.HistorySignature = 0;
+		front.HistoryReady = false;
+		GraphResources.Targets.push_back(aside);
+		return false;
 	}
 
 	Renderer::Impl::NamedTexture Renderer::Impl::EnsureGraphTarget(
@@ -749,9 +926,10 @@ namespace engine::render {
 		graph::ResourceId resource,
 		uint64_t owner,
 		uint32_t viewWidth,
-		uint32_t viewHeight
+		uint32_t viewHeight,
+		bool authoredExtent
 	) {
-		const graph::ResourceDesc *desc = pipeline.Graph.FindResource(resource);
+		const graph::ResourceDesc *desc = pipeline.Graph.FindResourceDesc(resource);
 		if (desc == nullptr || desc->Kind == graph::ResourceKind::Texture ||
 			desc->Kind == graph::ResourceKind::Buffer || desc->Kind == graph::ResourceKind::Camera ||
 			desc->Kind == graph::ResourceKind::Entities) {
@@ -759,16 +937,22 @@ namespace engine::render {
 		}
 
 		bool presentationImage = false;
+		bool clearableSky = false;
+		bool haveWriter = false;
 		for (uint32_t value = 1; value <= pipeline.Graph.Count(); value++) {
 			const graph::Node *writer = pipeline.Graph.Find(graph::NodeId{value});
 			if (writer == nullptr ||
 				std::find(writer->Writes.begin(), writer->Writes.end(), resource) == writer->Writes.end()) {
 				continue;
 			}
-			presentationImage = writer->Kind == core::Name("present") ||
-								writer->Kind == core::Name("interface") ||
-								writer->Kind == core::Name("overlay");
-			break;
+			if (!haveWriter) {
+				// Tonemap already produces display-encoded colour and its pipeline uses ColourFormat.
+				presentationImage =
+					writer->Kind == core::Name("tonemap") || writer->Kind == core::Name("present") ||
+					writer->Kind == core::Name("interface") || writer->Kind == core::Name("overlay");
+				haveWriter = true;
+			}
+			clearableSky |= writer->Kind == core::Name("skybox-compute");
 		}
 		if (desc->External && desc->Lifetime == graph::ResourceLifetime::External && !presentationImage) {
 			return {};
@@ -781,7 +965,12 @@ namespace engine::render {
 
 		uint32_t width = 0;
 		uint32_t height = 0;
-		desc->Resolve(viewWidth, viewHeight, width, height);
+		if (authoredExtent) {
+			width = viewWidth;
+			height = viewHeight;
+		} else {
+			desc->Resolve(viewWidth, viewHeight, width, height);
+		}
 		const graph::NodeScope scope = ResourceScope(pipeline, resource);
 		const core::Name targetName = GraphTargetName(pipeline, desc->Name);
 		for (GraphTarget &target : GraphResources.Targets) {
@@ -791,9 +980,26 @@ namespace engine::render {
 			}
 			if (target.Texture != nullptr && target.Format == format && target.Width == width &&
 				target.Height == height) {
+				target.UsedFrame = FrameCounter;
 				return NamedTexture{target.Texture, width, height, format};
 			}
-			if (target.Texture != nullptr) {
+			if (target.Texture != nullptr && scope == graph::NodeScope::Frame &&
+				desc->Lifetime != graph::ResourceLifetime::History) {
+				// **A frame-wide image is shared by every view, and views differ
+				// in size.** Two editor viewports of different shapes each asked
+				// for this image at their own extent, so it was released and
+				// created again for every view on every frame. The other extents
+				// are kept as later rows with the same key. Every lookup takes
+				// the first row that matches a key, so the extent in use is
+				// swapped to the front and nothing else has to know.
+				if (RetainFrameTargetExtent(target, format, width, height)) {
+					target.UsedFrame = FrameCounter;
+					return NamedTexture{target.Texture, width, height, format};
+				}
+				// The list may have grown, so `target` is not safe to keep. The
+				// front row is empty now and the second pass fills it.
+				return EnsureGraphTarget(pipeline, resource, owner, viewWidth, viewHeight, authoredExtent);
+			} else if (target.Texture != nullptr) {
 				gpu::ReleaseTexture(Device, target.Texture);
 				target.Texture = nullptr;
 			}
@@ -804,6 +1010,7 @@ namespace engine::render {
 			info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
 			if (desc->Kind == graph::ResourceKind::Storage) {
 				info.usage |= SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+				if (clearableSky) info.usage |= SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
 			} else if (desc->Kind == graph::ResourceKind::Depth) {
 				info.usage |= SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
 			} else {
@@ -818,6 +1025,7 @@ namespace engine::render {
 			target.Format = format;
 			target.Width = width;
 			target.Height = height;
+			target.UsedFrame = FrameCounter;
 			if (target.Texture == nullptr) {
 				ENGINE_ERROR("graph target '{}': {}", desc->Name.Text(), SDL_GetError());
 				return {};
@@ -826,7 +1034,7 @@ namespace engine::render {
 		}
 
 		GraphResources.Targets.push_back(GraphTarget{pipeline.Name, targetName, scope, owner});
-		return EnsureGraphTarget(pipeline, resource, owner, viewWidth, viewHeight);
+		return EnsureGraphTarget(pipeline, resource, owner, viewWidth, viewHeight, authoredExtent);
 	}
 
 	SDL_GPUBuffer *Renderer::Impl::FindGraphBuffer(
@@ -847,14 +1055,20 @@ namespace engine::render {
 		graph::ResourceId resource,
 		uint64_t owner,
 		uint32_t viewWidth,
-		uint32_t viewHeight
+		uint32_t viewHeight,
+		uint64_t actualBytes
 	) {
-		const graph::ResourceDesc *desc = pipeline.Graph.FindResource(resource);
-		if (desc == nullptr || desc->Kind != graph::ResourceKind::Buffer || desc->External ||
+		const graph::ResourceDesc *desc = pipeline.Graph.FindResourceDesc(resource);
+		// History is graph-owned; its External flag also excludes it from transient aliasing.
+		if (desc == nullptr || desc->Kind != graph::ResourceKind::Buffer ||
+			(desc->External && desc->Lifetime != graph::ResourceLifetime::History) ||
 			desc->BufferStride == 0) {
 			return nullptr;
 		}
-		const uint64_t bytes = desc->Bytes(viewWidth, viewHeight);
+		const uint64_t declaredBytes = desc->Bytes(viewWidth, viewHeight);
+		if (actualBytes != 0 && (actualBytes > declaredBytes || actualBytes % desc->BufferStride != 0))
+			return nullptr;
+		const uint64_t bytes = actualBytes != 0 ? actualBytes : declaredBytes;
 		if (bytes == 0 || bytes > MAX_GRAPH_BUFFER_BYTES || bytes > UINT32_MAX) {
 			ENGINE_WARN(
 				"graph buffer '{}' requests {} bytes, over the {} byte limit",
@@ -865,9 +1079,10 @@ namespace engine::render {
 			return nullptr;
 		}
 		SDL_GPUBufferUsageFlags usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
-		if (desc->Name == core::Name("tessellated-vertices")) usage |= SDL_GPU_BUFFERUSAGE_VERTEX;
-		if (desc->Name == core::Name("tessellated-indices")) usage |= SDL_GPU_BUFFERUSAGE_INDEX;
-		if (desc->Name == core::Name("tessellated-commands")) usage |= SDL_GPU_BUFFERUSAGE_INDIRECT;
+		const auto roles = detail::GraphBufferRoles(pipeline.Graph, resource);
+		if (roles & detail::VertexBuffer) usage |= SDL_GPU_BUFFERUSAGE_VERTEX;
+		if (roles & detail::IndexBuffer) usage |= SDL_GPU_BUFFERUSAGE_INDEX;
+		if (roles & detail::IndirectBuffer) usage |= SDL_GPU_BUFFERUSAGE_INDIRECT;
 		if (desc->Access == graph::ResourceAccess::Write ||
 			desc->Access == graph::ResourceAccess::ReadWrite ||
 			desc->Access == graph::ResourceAccess::Automatic) {
@@ -893,7 +1108,9 @@ namespace engine::render {
 		}
 		if (entry != nullptr && entry->Buffer != nullptr && entry->Bytes == bytes && entry->Usage == usage)
 			return entry->Buffer;
-		if (total + bytes > MAX_GRAPH_BUFFER_TOTAL_BYTES) {
+		const uint64_t computeBytes = ComputeBufferBytes();
+		if (computeBytes > MAX_GRAPH_BUFFER_TOTAL_BYTES ||
+			total + bytes > MAX_GRAPH_BUFFER_TOTAL_BYTES - computeBytes) {
 			ENGINE_WARN(
 				"graph buffers for '{}' exceed the {} byte budget",
 				pipeline.Name.Text(),
@@ -1059,7 +1276,7 @@ namespace engine::render {
 		SDL_GPUTextureCreateInfo depth{};
 		depth.type = SDL_GPU_TEXTURETYPE_2D;
 		depth.format = DepthFormat;
-		depth.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+		depth.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
 		depth.width = width;
 		depth.height = height;
 		depth.layer_count_or_depth = 1;
@@ -1210,7 +1427,7 @@ namespace engine::render {
 		SDL_GPUTextureCreateInfo depth{};
 		depth.type = SDL_GPU_TEXTURETYPE_2D;
 		depth.format = DepthFormat;
-		depth.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+		depth.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
 		depth.width = width;
 		depth.height = height;
 		depth.layer_count_or_depth = 1;
@@ -1313,7 +1530,7 @@ namespace engine::render {
 		SDL_GPUTextureCreateInfo depth{};
 		depth.type = SDL_GPU_TEXTURETYPE_2D;
 		depth.format = DepthFormat;
-		depth.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+		depth.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
 		depth.width = width;
 		depth.height = height;
 		depth.layer_count_or_depth = 1;

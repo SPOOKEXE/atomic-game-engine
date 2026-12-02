@@ -4,8 +4,10 @@
 // top of it, which is `Instance.hpp` plus the instance half of `Store.hpp`.
 
 #include "ClassTree.hpp"
+#include "Instances.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/HeapProfile.hpp>
 #include <engine/core/Random.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
@@ -16,7 +18,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <memory>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -26,6 +30,7 @@ TEST_DEPENDS("engine.ecs.classes")
 
 using engine::core::ByteReader;
 using engine::core::ByteWriter;
+using engine::core::HeapProfile;
 using engine::core::Name;
 using engine::core::Random;
 using engine::ecs::Classes;
@@ -41,6 +46,128 @@ using engine::ecs::Store;
 
 using namespace ecs_test;
 
+TEST_CASE("prepared authored destruction validates after notifications", "[ecs][instance][destroy]") {
+	Store store("prepared-destroy");
+	const auto &tree = ClassTree();
+	const Entity parent = store.CreateInstance(tree.Model, "parent");
+	const Entity child = store.CreateInstance(tree.Part, "child");
+	REQUIRE(store.SetParent(child, parent));
+	unsigned notifications = 0;
+	store.OnDescendantRemoving([&](Entity, Entity subject) {
+		if (subject == child) ++notifications;
+	});
+	bool accept = false;
+	auto validate = [](void *context) { return *static_cast<bool *>(context); };
+	CHECK_FALSE(store.DestroyAuthoredPrepared(child, validate, &accept));
+	CHECK(store.Alive(child));
+	CHECK(store.ParentOf(child) == parent);
+	CHECK(notifications == 1);
+	accept = true;
+	CHECK(store.DestroyAuthoredPrepared(child, validate, &accept));
+	CHECK_FALSE(store.Alive(child));
+	CHECK(notifications == 2);
+}
+
+TEST_CASE("reparent validation does not publish hierarchy writes", "[ecs][instance][reparent]") {
+	engine::ecs::StoreState state;
+	const auto &tree = ClassTree();
+	const auto hierarchy = Components::Of<Hierarchy>();
+	REQUIRE(engine::ecs::WatchComponent(state, hierarchy));
+	const Entity parent = engine::ecs::CreateInstance(state, tree.Model, "parent");
+	const Entity child = engine::ecs::CreateInstance(state, tree.Part, "child");
+	REQUIRE(engine::ecs::SetParent(state, child, parent));
+	const auto version = state.ComponentChanges[hierarchy.Index];
+
+	SECTION("same parent") {
+		CHECK(engine::ecs::SetParent(state, child, parent));
+	}
+	SECTION("cycle") {
+		CHECK_FALSE(engine::ecs::SetParent(state, parent, child));
+	}
+	SECTION("invalid parent") {
+		const Entity invalid = engine::ecs::CreateEntity(state);
+		CHECK_FALSE(engine::ecs::SetParent(state, child, invalid));
+	}
+	CHECK(state.ComponentChanges[hierarchy.Index] == version);
+}
+
+TEST_CASE("reparent prepares change queues after nested callbacks", "[ecs][instance][reparent]") {
+	engine::ecs::StoreState state;
+	const auto &tree = ClassTree();
+	const auto hierarchy = Components::Of<Hierarchy>();
+	REQUIRE(engine::ecs::WatchComponent(state, hierarchy));
+	const Entity original = engine::ecs::CreateInstance(state, tree.Model, "original");
+	const Entity intermediate = engine::ecs::CreateInstance(state, tree.Model, "intermediate");
+	const Entity destination = engine::ecs::CreateInstance(state, tree.Model, "destination");
+	const Entity child = engine::ecs::CreateInstance(state, tree.Part, "child");
+	REQUIRE(engine::ecs::SetParent(state, child, original));
+	state.WatchTree = true;
+	bool callbackRan = false;
+	state.BeforeRemoving =
+		std::make_shared<const std::function<void(Entity, Entity)>>([&](Entity, Entity subject) {
+			if (subject != child || callbackRan) return;
+			callbackRan = true;
+			REQUIRE(engine::ecs::SetParent(state, child, intermediate));
+			state.TreeChanges.shrink_to_fit();
+			state.ChangedEntities[hierarchy.Index].shrink_to_fit();
+		});
+	REQUIRE(engine::ecs::SetParent(state, child, destination));
+	CHECK(callbackRan);
+	CHECK(engine::ecs::ParentOf(state, child) == destination);
+	REQUIRE(state.TreeChanges.size() == 2);
+	CHECK(state.TreeChanges[0].From == original);
+	CHECK(state.TreeChanges[0].To == intermediate);
+	CHECK(state.TreeChanges[1].From == intermediate);
+	CHECK(state.TreeChanges[1].To == destination);
+}
+
+TEST_CASE("clone refuses and rolls back when a descendant cannot be allocated", "[ecs][instance][clone]") {
+	engine::ecs::StoreState state;
+	const auto &tree = ClassTree();
+	const Entity parent = engine::ecs::CreateInstance(state, tree.Part, "parent");
+	const Entity first = engine::ecs::CreateInstance(state, tree.Part, "first");
+	const Entity second = engine::ecs::CreateInstance(state, tree.Part, "second");
+	REQUIRE(engine::ecs::SetParent(state, first, parent));
+	REQUIRE(engine::ecs::SetParent(state, second, parent));
+	engine::ecs::EntityRange range = engine::ecs::EntityRange::Authoritative;
+	bool deferred = false;
+	SECTION("predicted range") {
+		range = engine::ecs::EntityRange::Predicted;
+	}
+	SECTION("authoritative range") {}
+	SECTION("inside a deferred query") {
+		deferred = true;
+	}
+
+	// Two reusable slots allow the root and one child to be copied before the
+	// other child exhausts the range. Restore models this without billions of rows.
+	std::vector<Entity> fillers;
+	const uint32_t alreadyIssued = range == engine::ecs::EntityRange::Authoritative ? 3 : 0;
+	for (uint32_t index = alreadyIssued; index < engine::ecs::SparseSet::FIRST_PAGE_SIZE; ++index) {
+		fillers.push_back(engine::ecs::CreateEntity(state, range));
+		REQUIRE(fillers.back() != NULL_ENTITY);
+	}
+	engine::ecs::DestroyEntity(state, fillers.back());
+	fillers.pop_back();
+	engine::ecs::DestroyEntity(state, fillers.back());
+	state.Directory.FinishRestore(
+		range == engine::ecs::EntityRange::Authoritative ? engine::ecs::SparseSet::AUTHORITATIVE_INDICES : 3,
+		range == engine::ecs::EntityRange::Predicted ? engine::ecs::SparseSet::PREDICTED_INDICES : 0
+	);
+	const size_t before = state.Directory.LiveCount();
+	state.WatchTree = true;
+	state.DeferDepth = deferred ? 1 : 0;
+
+	std::vector<engine::ecs::ClonedPair> made;
+	CHECK(engine::ecs::CloneInstance(state, parent, made, range) == NULL_ENTITY);
+	CHECK(state.Directory.LiveCount() == before);
+	CHECK(made.empty());
+	CHECK(state.TreeChanges.empty());
+	CHECK(state.Commands.empty());
+	CHECK(engine::ecs::ParentOf(state, first) == parent);
+	CHECK(engine::ecs::ParentOf(state, second) == parent);
+}
+
 namespace {
 	std::vector<Name> ChildNames(const Store &store, Entity parent) {
 		std::vector<Name> names;
@@ -50,6 +177,52 @@ namespace {
 }
 
 // --- the three components every instance carries ---------------------------
+
+TEST_CASE("locality absence follows live markers and exact class policy", "[ecs][instance][client-local]") {
+	Store store("locality-absence");
+	const auto &tree = ClassTree();
+	const ClassId localClass = Classes::Register("test.LocalityAbsence", tree.Instance, {});
+	Classes::SetRuntimeLocal(localClass, true);
+	CHECK_FALSE(engine::ecs::HasClientLocalInstances(store));
+	const Entity ordinary = store.CreateInstance(tree.Part, "ordinary");
+	const Entity child = store.CreateInstance(tree.Part, "child");
+	REQUIRE(store.SetParent(child, ordinary));
+	CHECK_FALSE(engine::ecs::HasClientLocalInstances(store));
+
+	const Entity marker = store.Create();
+	store.Set(marker, engine::ecs::ClientLocal{});
+	CHECK(engine::ecs::HasClientLocalInstances(store));
+	store.Remove<engine::ecs::ClientLocal>(marker);
+	CHECK_FALSE(engine::ecs::HasClientLocalInstances(store));
+
+	const Entity local = store.CreatePredictedInstance(localClass, "local-without-marker");
+	REQUIRE(local != NULL_ENTITY);
+	REQUIRE_FALSE(store.Has<engine::ecs::ClientLocal>(local));
+	CHECK(engine::ecs::HasClientLocalInstances(store));
+	REQUIRE(store.SetParent(child, local));
+	CHECK(engine::ecs::IsClientLocalInstance(store, child));
+	REQUIRE(store.SetParent(child, ordinary));
+	CHECK_FALSE(engine::ecs::IsClientLocalInstance(store, child));
+	store.Destroy(local);
+	CHECK_FALSE(engine::ecs::HasClientLocalInstances(store));
+
+	const ClassId changingClass = Classes::Register("test.ChangingLocality", tree.Instance, {});
+	const Entity changing = store.CreateInstance(changingClass, "changing");
+	CHECK_FALSE(engine::ecs::HasClientLocalInstances(store));
+	Classes::SetRuntimeLocal(changingClass, true);
+	CHECK(engine::ecs::HasClientLocalInstances(store));
+	CHECK(engine::ecs::IsClientLocalInstance(store, changing));
+	Classes::SetRuntimeLocal(changingClass, false);
+	CHECK_FALSE(engine::ecs::HasClientLocalInstances(store));
+	CHECK_FALSE(engine::ecs::IsClientLocalInstance(store, changing));
+
+	// A marker added to an ancestor after a read changes the answer.
+	CHECK_FALSE(engine::ecs::IsClientLocalInstance(store, child));
+	store.Set(ordinary, engine::ecs::ClientLocal{});
+	CHECK(engine::ecs::IsClientLocalInstance(store, child));
+	store.Remove<engine::ecs::ClientLocal>(ordinary);
+	CHECK_FALSE(engine::ecs::IsClientLocalInstance(store, child));
+}
 
 TEST_CASE("the instance components are registered under explicit names", "[ecs][instance]") {
 	// **A file, a wire and a recording all carry these strings**, so renaming
@@ -72,6 +245,9 @@ TEST_CASE("the instance components are registered under explicit names", "[ecs][
 	REQUIRE(Components::Find(Name("ecs.InstanceClass")) == Components::Of<InstanceClass>());
 	REQUIRE(Components::Find(Name("ecs.Hierarchy")) == Components::Of<Hierarchy>());
 	REQUIRE(Components::Find(Name("ecs.InstanceName")) == Components::Of<engine::ecs::InstanceName>());
+	REQUIRE(
+		Components::Find(Name("ecs.InstanceProjection")) == Components::Of<engine::ecs::InstanceProjection>()
+	);
 
 	// Not the compiler's spelling, which is what they had before.
 	REQUIRE_FALSE(Components::Find(Name("Hierarchy")).IsValid());
@@ -108,6 +284,26 @@ TEST_CASE("an instance name crosses a snapshot as text", "[ecs][instance]") {
 	REQUIRE(restored.InstanceNameOf(child) == Name("Wheel"));
 	REQUIRE_FALSE(restored.InstanceNameOf(anonymous).IsValid());
 	REQUIRE(restored.FindFirstChild(model, "Wheel") == child);
+}
+
+TEST_CASE("instance projection links are cleared by snapshots", "[ecs][instance]") {
+	const Tree &tree = ClassTree();
+	Store source("projection-snapshot");
+	const Entity model = source.CreateInstance(tree.Model, "Model");
+	const Entity child = source.CreateInstance(tree.Part, "Child");
+	source.SetParent(child, model);
+	source.Set(child, engine::ecs::InstanceProjection{model, true});
+
+	ByteWriter writer;
+	REQUIRE(source.Save(writer));
+
+	Store restored("projection-restored");
+	ByteReader reader(writer.Bytes());
+	REQUIRE(restored.Load(reader));
+	const auto *projection = restored.Get<engine::ecs::InstanceProjection>(child);
+	REQUIRE(projection != nullptr);
+	CHECK(projection->Source == NULL_ENTITY);
+	CHECK_FALSE(projection->Active);
 }
 
 TEST_CASE("an instance class crosses as its registered name", "[ecs][instance]") {
@@ -311,6 +507,183 @@ TEST_CASE("reparenting unlinks from the old parent", "[ecs]") {
 	REQUIRE(ChildNames(store, first).empty());
 	REQUIRE(ChildNames(store, second).size() == 1);
 	REQUIRE(store.ParentOf(part) == second);
+}
+
+TEST_CASE("tree changes report the parent left after a removing callback reparents", "[ecs][instance]") {
+	const Tree &tree = ClassTree();
+	Store store("reentrant-parent");
+	const Entity first = store.CreateInstance(tree.Model, "first");
+	const Entity intervening = store.CreateInstance(tree.Model, "intervening");
+	const Entity destination = store.CreateInstance(tree.Model, "destination");
+	const Entity child = store.CreateInstance(tree.Part, "child");
+	REQUIRE(store.SetParent(child, first));
+	store.ObserveTree();
+	bool moved = false;
+	CHECK_FALSE(store.HasDescendantRemoving());
+	store.OnDescendantRemoving([&](Entity, Entity subject) {
+		if (subject != child || moved) return;
+		moved = true;
+		REQUIRE(store.SetParent(child, intervening));
+	});
+	CHECK(store.HasDescendantRemoving());
+	REQUIRE(store.SetParent(child, destination));
+	store.ClearDescendantRemoving();
+	CHECK_FALSE(store.HasDescendantRemoving());
+	REQUIRE(moved);
+	CHECK(store.ParentOf(child) == destination);
+	std::vector<engine::ecs::TreeChange> changes;
+	store.TakeTreeChanges(changes);
+	REQUIRE(changes.size() == 2);
+	CHECK(changes[0].Instance == child);
+	CHECK(changes[0].From == first);
+	CHECK(changes[0].To == intervening);
+	CHECK(changes[1].Instance == child);
+	CHECK(changes[1].From == intervening);
+	CHECK(changes[1].To == destination);
+}
+
+TEST_CASE("authored reparent prepares history after removal callbacks", "[ecs][instance][reparent]") {
+	const Tree &tree = ClassTree();
+	Store store("prepared-reparent");
+	const Entity original = store.CreateInstance(tree.Model, "original");
+	const Entity intermediate = store.CreateInstance(tree.Model, "intermediate");
+	const Entity destination = store.CreateInstance(tree.Model, "destination");
+	const Entity child = store.CreateInstance(tree.Part, "child");
+	REQUIRE(store.SetParent(child, original));
+	using Result = engine::ecs::ReparentResult;
+	struct Capture {
+		Store *World;
+		Entity Child;
+		Entity From = NULL_ENTITY;
+		Entity To = NULL_ENTITY;
+		bool Called = false;
+		bool Throw = false;
+	};
+	Capture capture{&store, child};
+	const auto prepare = [](void *context, Entity from, Entity to) {
+		auto &capture = *static_cast<Capture *>(context);
+		capture.Called = true;
+		capture.From = from;
+		capture.To = to;
+		CHECK(capture.World->ParentOf(capture.Child) == from);
+		if (capture.Throw) throw std::runtime_error("history preparation failed");
+	};
+
+	SECTION("callback changes the source") {
+		bool moved = false;
+		store.OnDescendantRemoving([&](Entity, Entity subject) {
+			if (subject != child || moved) return;
+			moved = true;
+			REQUIRE(store.SetParent(child, intermediate));
+		});
+		CHECK(store.SetParentAuthoredPrepared(child, destination, prepare, &capture) == Result::Changed);
+		CHECK(capture.Called);
+		CHECK(capture.From == intermediate);
+		CHECK(capture.To == destination);
+		CHECK(store.ParentOf(child) == destination);
+	}
+	SECTION("callback completes the move") {
+		bool moved = false;
+		store.OnDescendantRemoving([&](Entity, Entity subject) {
+			if (subject != child || moved) return;
+			moved = true;
+			REQUIRE(store.SetParent(child, destination));
+		});
+		CHECK(store.SetParentAuthoredPrepared(child, destination, prepare, &capture) == Result::Unchanged);
+		CHECK_FALSE(capture.Called);
+		CHECK(store.ParentOf(child) == destination);
+	}
+	SECTION("preparation throws before links change") {
+		capture.Throw = true;
+		CHECK_THROWS_AS(
+			store.SetParentAuthoredPrepared(child, destination, prepare, &capture), std::runtime_error
+		);
+		CHECK(capture.Called);
+		CHECK(store.ParentOf(child) == original);
+	}
+	SECTION("protected or unchanged moves do not prepare") {
+		CHECK(store.SetParentAuthoredPrepared(child, original, prepare, &capture) == Result::Unchanged);
+		store.Protect(child);
+		CHECK(store.SetParentAuthoredPrepared(child, destination, prepare, &capture) == Result::Refused);
+		CHECK_FALSE(capture.Called);
+		CHECK(store.ParentOf(child) == original);
+	}
+	SECTION("a removal callback can protect the instance") {
+		store.OnDescendantRemoving([&](Entity, Entity subject) {
+			if (subject == child) store.Protect(child);
+		});
+		CHECK(store.SetParentAuthoredPrepared(child, destination, prepare, &capture) == Result::Refused);
+		CHECK_FALSE(capture.Called);
+		CHECK(store.ParentOf(child) == original);
+	}
+	SECTION("reentry during preparation refuses the stale outer move") {
+		struct Reentry {
+			Store *World;
+			Entity Child;
+			Entity Destination;
+		};
+		Reentry reentry{&store, child, intermediate};
+		const auto reenter = [](void *context, Entity, Entity) {
+			auto &reentry = *static_cast<Reentry *>(context);
+			REQUIRE(reentry.World->SetParent(reentry.Child, reentry.Destination));
+		};
+		CHECK(store.SetParentAuthoredPrepared(child, destination, reenter, &reentry) == Result::Refused);
+		CHECK(store.ParentOf(child) == intermediate);
+	}
+}
+
+TEST_CASE("a removing callback can complete or invalidate a reparent", "[ecs][instance]") {
+	const Tree &tree = ClassTree();
+	Store store("reentrant-parent-validation");
+	const Entity original = store.CreateInstance(tree.Model, "original");
+	const Entity destination = store.CreateInstance(tree.Model, "destination");
+	const Entity child = store.CreateInstance(tree.Part, "child");
+	REQUIRE(store.SetParent(child, original));
+	store.ObserveTree();
+	bool callbackRan = false;
+	SECTION("callback already moved the child") {
+		store.OnDescendantRemoving([&](Entity, Entity subject) {
+			if (subject != child || callbackRan) return;
+			callbackRan = true;
+			REQUIRE(store.SetParent(child, destination));
+		});
+		REQUIRE(store.SetParent(child, destination));
+		CHECK(store.ParentOf(child) == destination);
+		std::vector<engine::ecs::TreeChange> changes;
+		store.TakeTreeChanges(changes);
+		REQUIRE(changes.size() == 1);
+		CHECK(changes[0].From == original);
+		CHECK(changes[0].To == destination);
+	}
+	SECTION("callback destroys the destination") {
+		store.OnDescendantRemoving([&](Entity, Entity subject) {
+			if (subject != child || callbackRan) return;
+			callbackRan = true;
+			store.DestroyInstance(destination);
+		});
+		CHECK_FALSE(store.SetParent(child, destination));
+		CHECK(store.ParentOf(child) == original);
+		std::vector<engine::ecs::TreeChange> changes;
+		store.TakeTreeChanges(changes);
+		CHECK(changes.empty());
+	}
+	SECTION("callback makes the destination a descendant") {
+		store.OnDescendantRemoving([&](Entity, Entity subject) {
+			if (subject != child || callbackRan) return;
+			callbackRan = true;
+			REQUIRE(store.SetParent(destination, child));
+		});
+		CHECK_FALSE(store.SetParent(child, destination));
+		CHECK(store.ParentOf(child) == original);
+		std::vector<engine::ecs::TreeChange> changes;
+		store.TakeTreeChanges(changes);
+		REQUIRE(changes.size() == 1);
+		CHECK(changes[0].Instance == destination);
+		CHECK(changes[0].From == NULL_ENTITY);
+		CHECK(changes[0].To == child);
+	}
+	CHECK(callbackRan);
+	store.ClearDescendantRemoving();
 }
 
 TEST_CASE("unparenting to nothing leaves a root", "[ecs]") {
@@ -1209,6 +1582,30 @@ TEST_CASE("Clone skips what is not archivable", "[ecs][instance]") {
 	}
 }
 
+TEST_CASE("clone reports the source of every copied instance", "[ecs][instance]") {
+	const Tree &tree = ClassTree();
+	Store store("clone-identities");
+	const Entity parent = store.CreateInstance(tree.Model, "Parent");
+	const Entity kept = store.CreateInstance(tree.Part, "Kept");
+	const Entity skipped = store.CreateInstance(tree.Part, "Skipped");
+	store.SetParent(kept, parent);
+	store.SetParent(skipped, parent);
+	store.Set<engine::ecs::NotArchivable>(skipped, engine::ecs::NotArchivable{});
+	std::vector<std::pair<Entity, Entity>> pairs;
+	const auto capture = [&](Entity source, Entity copy) { pairs.emplace_back(source, copy); };
+	Entity copy;
+	SECTION("authoritative") {
+		copy = store.CloneInstance(parent, capture);
+	}
+	SECTION("predicted") {
+		copy = store.ClonePredictedInstance(parent, capture);
+	}
+	REQUIRE(copy != NULL_ENTITY);
+	REQUIRE(pairs.size() == 2);
+	CHECK(pairs[0] == std::pair(parent, copy));
+	CHECK(pairs[1] == std::pair(kept, store.FindFirstChild(copy, "Kept")));
+}
+
 TEST_CASE("a clone rewires references that pointed inside it", "[ecs][instance]") {
 	// **The line Roblox draws, and the only one that makes both cases work.** A
 	// weld naming the two parts it joins has to name the two *new* parts, or
@@ -1332,22 +1729,83 @@ TEST_CASE("roots come back in creation order, not insertion order", "[ecs][insta
 }
 
 TEST_CASE("FindFirstRoot takes the first root with the name", "[ecs][instance]") {
+	ENGINE_HEAP_SCOPE("find-root");
 	const Tree &tree = ClassTree();
 	Store store("find-root");
 
+	const Entity unnamed = store.CreateInstance(tree.Model);
 	const Entity first = store.CreateInstance(tree.Model, "Same");
-	const Entity second = store.CreateInstance(tree.Model, "Same");
+	const Entity second = store.CreateInstance(tree.Part, "Same");
+	const Entity predicted = store.CreatePredictedInstance(tree.Model, "Same");
 	const Entity buried = store.CreateInstance(tree.Part, "Buried");
 	store.SetParent(buried, first);
 
 	CHECK(store.FindFirstRoot("Same") == first);
 	CHECK(second != NULL_ENTITY);
+	CHECK(predicted.Id > second.Id);
+	CHECK(store.FindFirstRoot("") == unnamed);
 
-	// Not a root, so not found - this searches the world's own children and
-	// not its whole tree.
+	// Component edits move rows between archetypes without changing root order.
+	store.Set<ecs_test::Visual>(first, ecs_test::Visual{});
+	store.Remove<ecs_test::Visual>(first);
+	CHECK(store.FindFirstRoot("Same") == first);
+
+	// Detaching makes the child a root; reparenting removes it from this search.
+	REQUIRE(store.SetParent(buried, NULL_ENTITY));
+	CHECK(store.FindFirstRoot("Buried") == buried);
+	REQUIRE(store.SetParent(buried, first));
 	CHECK(store.FindFirstRoot("Buried") == NULL_ENTITY);
+
+	// The recycled slot has a newer generation, so its full id sorts after second.
+	store.Destroy(first);
+	const Entity recycled = store.CreateInstance(tree.Model, "Same");
+	REQUIRE(recycled != NULL_ENTITY);
+	REQUIRE(recycled.Id > second.Id);
+	CHECK(store.FindFirstRoot("Same") == second);
+
 	CHECK(store.FindFirstRoot("Nothing") == NULL_ENTITY);
-	CHECK(store.FindFirstRoot("") == NULL_ENTITY);
+
+	// Warm the interned names and query path before checking repeated lookups.
+	for (int call = 0; call < 4; call++) {
+		CHECK(store.FindFirstRoot("Same") == second);
+	}
+	if (HeapProfile::IsCompiledIn()) {
+		uint32_t lookupNode = 0;
+		for (uint32_t node = 1; node < HeapProfile::NodeCount(); node++) {
+			if (HeapProfile::Path(node).ends_with("find-root;ecs root lookup")) {
+				lookupNode = node;
+				break;
+			}
+		}
+		REQUIRE(lookupNode != 0);
+		struct LookupTotals {
+			uint64_t Blocks = 0;
+			uint64_t Bytes = 0;
+		};
+		const auto totalsWithinLookup = [&] {
+			LookupTotals totals;
+			for (uint32_t node = 1; node < HeapProfile::NodeCount(); node++) {
+				uint32_t ancestor = node;
+				while (ancestor != lookupNode && ancestor != 0) {
+					ancestor = HeapProfile::Node(ancestor).Parent;
+				}
+				if (ancestor != lookupNode) {
+					continue;
+				}
+				const auto profile = HeapProfile::Node(node);
+				totals.Blocks += profile.TotalBlocks;
+				totals.Bytes += profile.TotalBytes;
+			}
+			return totals;
+		};
+		const LookupTotals before = totalsWithinLookup();
+		for (int call = 0; call < 8; call++) {
+			CHECK(store.FindFirstRoot("Same") == second);
+		}
+		const LookupTotals after = totalsWithinLookup();
+		CHECK(after.Blocks == before.Blocks);
+		CHECK(after.Bytes == before.Bytes);
+	}
 }
 
 // --- the O(1) questions ----------------------------------------------------
@@ -1531,4 +1989,169 @@ TEST_CASE(
 	store.SetAdoptOnly(true);
 	CHECK_FALSE(store.RestoreReference(part, Name("Target"), target));
 	CHECK(store.Get<Link>(part)->Target == NULL_ENTITY);
+}
+
+TEST_CASE("prepared destroy observes nested subtree removal", "[ecs][instance][prepared-destroy]") {
+	const Tree &tree = ClassTree();
+	Store store("nested-destroy");
+	const Entity parent = store.CreateInstance(tree.Model, "Parent");
+	const Entity child = store.CreateInstance(tree.Part, "Child");
+	REQUIRE(store.SetParent(child, parent));
+	struct Capture {
+		Store *World;
+		Entity Subject;
+		Entity Root = NULL_ENTITY;
+		Name ChildName{};
+		bool Completed = false;
+	} capture{&store, child};
+	bool callbackRan = false;
+	bool removeAncestor = false;
+	SECTION("root") {}
+	SECTION("ancestor") {
+		removeAncestor = true;
+	}
+	store.OnDescendantRemoving([&](Entity, Entity subject) {
+		if (subject != child || callbackRan) return;
+		callbackRan = true;
+		REQUIRE(store.SetInstanceName(child, "Edited"));
+		store.DestroyInstance(removeAncestor ? parent : child);
+	});
+	const bool outer = store.DestroyAuthoredPrepared(
+		child,
+		nullptr,
+		&capture,
+		true,
+		[](void *data, Entity root, bool) {
+			auto &value = *static_cast<Capture *>(data);
+			value.Root = root;
+			value.ChildName = value.World->InstanceNameOf(value.Subject);
+			return true;
+		},
+		[](void *data, Entity, bool, bool completed) noexcept {
+			static_cast<Capture *>(data)->Completed = completed;
+		}
+	);
+	CHECK_FALSE(outer);
+	CHECK(callbackRan);
+	CHECK(capture.Completed);
+	CHECK(capture.Root == (removeAncestor ? parent : child));
+	CHECK(capture.ChildName == Name("Edited"));
+}
+
+TEST_CASE("a removal a listener causes is announced too", "[ecs][instance][removal]") {
+	const Tree &tree = ClassTree();
+	Store store("nested-announcement");
+	const Entity root = store.CreateInstance(tree.Model, "root");
+	const Entity parent = store.CreateInstance(tree.Model, "parent");
+	const Entity child = store.CreateInstance(tree.Part, "child");
+	const Entity other = store.CreateInstance(tree.Part, "other");
+	REQUIRE(store.SetParent(parent, root));
+	REQUIRE(store.SetParent(child, parent));
+	REQUIRE(store.SetParent(other, root));
+	std::vector<std::pair<Entity, Entity>> events;
+	bool removed = false;
+	store.OnDescendantRemoving([&](Entity ancestor, Entity subject) {
+		events.emplace_back(ancestor, subject);
+		if (subject == child && !removed) {
+			removed = true;
+			store.DestroyInstance(other);
+		}
+	});
+	store.DestroyInstance(child);
+	const auto saw = [&](Entity ancestor, Entity subject) {
+		return std::count(events.begin(), events.end(), std::pair{ancestor, subject}) == 1;
+	};
+	CHECK(saw(parent, child));
+	CHECK(saw(root, child));
+	CHECK(saw(root, other));
+	CHECK_FALSE(store.Alive(child));
+	CHECK_FALSE(store.Alive(other));
+}
+
+TEST_CASE("a listener that moves what it is told about still stops", "[ecs][instance][removal]") {
+	const Tree &tree = ClassTree();
+	Store store("nested-moves");
+	const Entity first = store.CreateInstance(tree.Model, "first");
+	const Entity second = store.CreateInstance(tree.Model, "second");
+	const Entity child = store.CreateInstance(tree.Part, "child");
+	REQUIRE(store.SetParent(child, first));
+	size_t calls = 0;
+	store.OnDescendantRemoving([&](Entity ancestor, Entity subject) {
+		++calls;
+		if (subject == child) store.SetParent(child, ancestor == first ? second : first);
+	});
+	store.SetParent(child, NULL_ENTITY);
+	CHECK(calls > 1);
+	CHECK(calls < 64);
+	CHECK(store.Alive(child));
+}
+
+TEST_CASE("removal listener can clear or replace itself safely", "[ecs][instance][removal]") {
+	const Tree &tree = ClassTree();
+	Store store("listener-lifetime");
+	const Entity root = store.CreateInstance(tree.Model, "root");
+	const Entity parent = store.CreateInstance(tree.Model, "parent");
+	const Entity child = store.CreateInstance(tree.Part, "child");
+	const Entity destination = store.CreateInstance(tree.Model, "destination");
+	REQUIRE(store.SetParent(parent, root));
+	REQUIRE(store.SetParent(child, parent));
+	int first = 0, second = 0;
+	SECTION("clear") {
+		auto value = std::make_shared<int>(41);
+		store.OnDescendantRemoving([value, &store, &first](Entity, Entity) {
+			++first;
+			store.ClearDescendantRemoving();
+			CHECK(*value == 41);
+		});
+		value.reset();
+		REQUIRE(store.SetParent(child, destination));
+		CHECK(first == 1);
+		CHECK_FALSE(store.HasDescendantRemoving());
+	}
+	SECTION("replace") {
+		auto value = std::make_shared<int>(42);
+		store.OnDescendantRemoving([value, &store, &first, &second](Entity, Entity) {
+			++first;
+			store.OnDescendantRemoving([&second](Entity, Entity) { ++second; });
+			CHECK(*value == 42);
+		});
+		value.reset();
+		REQUIRE(store.SetParent(child, destination));
+		CHECK(first == 1);
+		CHECK(second == 1);
+	}
+}
+
+TEST_CASE(
+	"removal listener preserves captured state and unwinds after exceptions", "[ecs][instance][removal]"
+) {
+	const Tree &tree = ClassTree();
+	Store store("listener-state");
+	const Entity root = store.CreateInstance(tree.Model, "root");
+	const Entity parent = store.CreateInstance(tree.Model, "parent");
+	const Entity child = store.CreateInstance(tree.Part, "child");
+	const Entity destination = store.CreateInstance(tree.Model, "destination");
+	REQUIRE(store.SetParent(parent, root));
+	REQUIRE(store.SetParent(child, parent));
+	SECTION("mutable capture") {
+		int observed = 0;
+		store.OnDescendantRemoving([count = 0, &observed](Entity, Entity) mutable { observed = ++count; });
+		REQUIRE(store.SetParent(child, destination));
+		CHECK(observed == 2);
+	}
+	SECTION("throw and retry") {
+		bool fail = true;
+		int calls = 0;
+		store.OnDescendantRemoving([&](Entity, Entity) {
+			++calls;
+			if (fail) {
+				fail = false;
+				throw std::runtime_error("listener failed");
+			}
+		});
+		CHECK_THROWS_AS(store.SetParent(child, destination), std::runtime_error);
+		CHECK(store.ParentOf(child) == parent);
+		REQUIRE(store.SetParent(child, destination));
+		CHECK(calls == 3);
+	}
 }

@@ -3,7 +3,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <string>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.graph.schedule")
@@ -24,6 +26,53 @@ namespace {
 		node.Scope = scope;
 		return node;
 	}
+
+	RenderGraph AcceptedGraph() {
+		RenderGraph graph;
+		const auto entities = Resource(graph, "accepted-entities", ResourceKind::Entities);
+		const auto storage = Resource(graph, "accepted-storage", ResourceKind::Storage);
+		const auto output = Resource(graph, "accepted-output", ResourceKind::Storage);
+		auto cpu = NodeOf("accepted-cull", "frustum-cull");
+		cpu.Writes = {entities};
+		REQUIRE(graph.AddNode(std::move(cpu)).IsValid());
+		auto compute = NodeOf("accepted-compute", "compute");
+		compute.Writes = {storage};
+		compute.Parameters = {
+			{Name("queue"), "compute"},
+			{Name("async"), "allow"},
+			{Name("culling"), "occlusion"},
+			{Name("dispatch.x"), "32"},
+			{Name("dispatch.y"), "18"},
+			{Name("dispatch.z"), "2"}
+		};
+		REQUIRE(graph.AddNode(std::move(compute)).IsValid());
+		auto consumer = NodeOf("accepted-consumer", "compute");
+		consumer.Reads = {storage};
+		consumer.Writes = {output};
+		REQUIRE(graph.AddNode(std::move(consumer)).IsValid());
+		return graph;
+	}
+
+	void CheckRetained(const ExecutionSchedule &actual, const ExecutionSchedule &accepted) {
+		REQUIRE(actual.Waves.size() == accepted.Waves.size());
+		for (size_t wave = 0; wave < accepted.Waves.size(); wave++) {
+			CHECK(actual.Waves[wave].Concurrent == accepted.Waves[wave].Concurrent);
+			REQUIRE(actual.Waves[wave].Nodes.size() == accepted.Waves[wave].Nodes.size());
+			for (size_t index = 0; index < accepted.Waves[wave].Nodes.size(); index++) {
+				const auto &held = actual.Waves[wave].Nodes[index];
+				const auto &expected = accepted.Waves[wave].Nodes[index];
+				CHECK(held.Node == expected.Node);
+				CHECK(held.Queue == expected.Queue);
+				CHECK(held.Async == expected.Async);
+				CHECK(held.Culling == expected.Culling);
+				CHECK(held.GroupsX == expected.GroupsX);
+				CHECK(held.GroupsY == expected.GroupsY);
+				CHECK(held.GroupsZ == expected.GroupsZ);
+				CHECK(held.AsyncEligible == expected.AsyncEligible);
+			}
+		}
+	}
+
 }
 
 TEST_CASE("the last authored writer supplies a later reader", "[graph][schedule]") {
@@ -241,6 +290,40 @@ TEST_CASE("several writers of one resource remain explicitly ordered", "[graph][
 	CHECK(graph.Find(schedule.Waves[1].Nodes[0].Node)->Name == Name("transparent"));
 }
 
+TEST_CASE("writer lists are independent across resources", "[graph][schedule]") {
+	bool external = false;
+	SECTION("external input stays independent") {
+		external = true;
+	}
+	SECTION("missing input is refused") {}
+	RenderGraph graph;
+	const ResourceId written = Resource(graph, "written", ResourceKind::Colour);
+	const ResourceId input = Resource(graph, "independent-input", ResourceKind::Colour, external);
+	for (const char *name : {"first-writer", "second-writer"}) {
+		Node writer = NodeOf(name, "opaque");
+		writer.Writes = {written};
+		REQUIRE(graph.AddNode(std::move(writer)).IsValid());
+	}
+	Node reader = NodeOf("independent-reader", "capture");
+	reader.Reads = {input};
+	REQUIRE(graph.AddNode(std::move(reader)).IsValid());
+	ExecutionSchedule schedule;
+	Name offender;
+	const auto status = CompileSchedule(graph, schedule, offender);
+	if (!external) {
+		CHECK(status == ScheduleStatus::MissingProducer);
+		CHECK(offender == Name("independent-input"));
+		return;
+	}
+	REQUIRE(status == ScheduleStatus::Ok);
+	REQUIRE(schedule.Waves.size() == 2);
+	REQUIRE(schedule.Waves[0].Nodes.size() == 2);
+	REQUIRE(schedule.Waves[1].Nodes.size() == 1);
+	CHECK(graph.Find(schedule.Waves[0].Nodes[0].Node)->Name == Name("first-writer"));
+	CHECK(graph.Find(schedule.Waves[0].Nodes[1].Node)->Name == Name("independent-reader"));
+	CHECK(graph.Find(schedule.Waves[1].Nodes[0].Node)->Name == Name("second-writer"));
+}
+
 TEST_CASE("a reader finishes before the next writer replaces its version", "[graph][schedule]") {
 	RenderGraph graph;
 	const ResourceId colour = Resource(graph, "colour", ResourceKind::Colour, true);
@@ -360,7 +443,9 @@ TEST_CASE("every schedule status and queue has a stable name", "[graph][schedule
 		  ScheduleStatus::MissingProducer,
 		  ScheduleStatus::ScopeDependency,
 		  ScheduleStatus::Cycle,
-		  ScheduleStatus::InvalidHint}) {
+		  ScheduleStatus::InvalidHint,
+		  ScheduleStatus::LimitExceeded,
+		  ScheduleStatus::AllocationFailed}) {
 		CHECK(std::string(Describe(status)) != "unknown");
 	}
 	for (const ExecutionQueue queue :
@@ -373,5 +458,243 @@ TEST_CASE("every schedule status and queue has a stable name", "[graph][schedule
 	for (const CullingMode mode :
 		 {CullingMode::Inherit, CullingMode::None, CullingMode::Frustum, CullingMode::Occlusion}) {
 		CHECK(std::string(Describe(mode)) != "unknown");
+	}
+}
+
+TEST_CASE(
+	"reachable invalid hints precede a disconnected cycle while blocked hints do not", "[graph][schedule]"
+) {
+	RenderGraph graph;
+	const auto first = Resource(graph, "cycle-first", ResourceKind::Storage);
+	const auto second = Resource(graph, "cycle-second", ResourceKind::Storage);
+	const auto spare = Resource(graph, "spare", ResourceKind::Storage);
+	const auto output = Resource(graph, "blocked-output", ResourceKind::Storage);
+	Node blocked = NodeOf("blocked-low", "compute");
+	blocked.Reads = {first};
+	blocked.Writes = {output};
+	Node left = NodeOf("cycle-left", "compute");
+	left.Reads = {second};
+	left.Writes = {first};
+	Node right = NodeOf("cycle-right", "compute");
+	right.Reads = {first};
+	right.Writes = {second};
+	Node independent = NodeOf("independent", "compute");
+	independent.Writes = {spare};
+	ScheduleStatus expected = ScheduleStatus::Cycle;
+	Name expectedOffender("blocked-low");
+	SECTION("invalid hint on an emitted node precedes the cycle") {
+		independent.Parameters = {{Name("dispatch.x"), "zero"}};
+		expected = ScheduleStatus::InvalidHint;
+		expectedOffender = independent.Name;
+	}
+	SECTION("invalid hint on a blocked node is never evaluated") {
+		blocked.Parameters = {{Name("dispatch.x"), "zero"}};
+	}
+	SECTION("cycle without invalid hints reports the first blocked descendant") {}
+	graph.AddNode(blocked);
+	graph.AddNode(left);
+	graph.AddNode(right);
+	graph.AddNode(independent);
+	ExecutionSchedule schedule;
+	Name offender;
+	REQUIRE(CompileSchedule(AcceptedGraph(), schedule, offender) == ScheduleStatus::Ok);
+	const auto accepted = schedule;
+	CHECK(CompileSchedule(graph, schedule, offender) == expected);
+	CHECK(offender == expectedOffender);
+	CheckRetained(schedule, accepted);
+}
+
+TEST_CASE(
+	"hint refusal follows complete declaration-ordered waves before a later cycle", "[graph][schedule]"
+) {
+	RenderGraph graph;
+	const auto prefix = Resource(graph, "prefix", ResourceKind::Storage);
+	const auto first = Resource(graph, "first", ResourceKind::Storage);
+	const auto second = Resource(graph, "second", ResourceKind::Storage);
+	const auto a = Resource(graph, "cycle-a", ResourceKind::Storage);
+	const auto b = Resource(graph, "cycle-b", ResourceKind::Storage);
+	Node later = NodeOf("later-wave-low-index", "compute");
+	later.Reads = {prefix};
+	later.Writes = {first};
+	later.Parameters = {{Name("dispatch.x"), "zero"}};
+	graph.AddNode(later);
+	Node earlier = NodeOf("first-wave-higher-index", "compute");
+	earlier.Writes = {second};
+	earlier.Parameters = {{Name("dispatch.x"), "zero"}};
+	graph.AddNode(earlier);
+	Node source = NodeOf("source", "compute");
+	source.Writes = {prefix};
+	graph.AddNode(source);
+	Node left = NodeOf("left", "compute");
+	left.Reads = {b};
+	left.Writes = {a};
+	graph.AddNode(left);
+	Node right = NodeOf("right", "compute");
+	right.Reads = {a};
+	right.Writes = {b};
+	graph.AddNode(right);
+	ExecutionSchedule schedule;
+	Name offender;
+	CHECK(CompileSchedule(graph, schedule, offender) == ScheduleStatus::InvalidHint);
+	CHECK(offender == earlier.Name);
+	CHECK(schedule.Waves.empty());
+}
+
+TEST_CASE("unregistered render kinds retain resource-based scheduling fallbacks", "[graph][schedule]") {
+	RenderGraph graph;
+	const auto entities = Resource(graph, "entities", ResourceKind::Entities);
+	const auto storage = Resource(graph, "storage", ResourceKind::Storage);
+	Node cpu = NodeOf("unregistered-cpu", "schedule-custom-cpu");
+	cpu.Writes = {entities};
+	graph.AddNode(cpu);
+	Node compute = NodeOf("unregistered-compute", "schedule-custom-compute");
+	compute.Writes = {storage};
+	graph.AddNode(compute);
+	ExecutionSchedule schedule;
+	Name offender;
+	REQUIRE(CompileSchedule(graph, schedule, offender) == ScheduleStatus::Ok);
+	REQUIRE(schedule.Waves.size() == 1);
+	REQUIRE(schedule.Waves[0].Nodes.size() == 2);
+	CHECK(schedule.Waves[0].Nodes[0].Node == NodeId{1});
+	CHECK(schedule.Waves[0].Nodes[0].Queue == ExecutionQueue::Cpu);
+	CHECK(schedule.Waves[0].Nodes[1].Node == NodeId{2});
+	CHECK(schedule.Waves[0].Nodes[1].Queue == ExecutionQueue::Compute);
+	CHECK(schedule.Waves[0].Concurrent);
+	CHECK_FALSE(offender.IsValid());
+}
+
+TEST_CASE("render schedule refusals preserve accepted waves and execution metadata", "[graph][schedule]") {
+	const auto acceptedGraph = AcceptedGraph();
+	ExecutionSchedule schedule;
+	Name offender;
+	REQUIRE(CompileSchedule(acceptedGraph, schedule, offender) == ScheduleStatus::Ok);
+	REQUIRE(schedule.Waves.size() == 2);
+	REQUIRE(schedule.Waves[0].Concurrent);
+	const auto accepted = schedule;
+	RenderGraph refused;
+	ScheduleStatus expected = ScheduleStatus::MissingProducer;
+	Name expectedOffender("missing");
+	SECTION("missing producer") {
+		const auto missing = Resource(refused, "missing", ResourceKind::Storage);
+		auto reader = NodeOf("missing-reader", "compute");
+		reader.Reads = {missing};
+		refused.AddNode(std::move(reader));
+	}
+	SECTION("invalid graph") {
+		auto node = NodeOf("invalid-resource", "compute");
+		node.Reads = {ResourceId{999}};
+		refused.AddNode(std::move(node));
+		expected = ScheduleStatus::InvalidGraph;
+		expectedOffender = Name("invalid-resource");
+	}
+	SECTION("scope regression") {
+		const auto depth = Resource(refused, "late", ResourceKind::Depth);
+		auto reader = NodeOf("early-world", "shadow", NodeScope::World);
+		reader.Reads = {depth};
+		refused.AddNode(std::move(reader));
+		auto writer = NodeOf("late-view", "opaque");
+		writer.Writes = {depth};
+		refused.AddNode(std::move(writer));
+		expected = ScheduleStatus::ScopeDependency;
+		expectedOffender = Name("early-world");
+	}
+	SECTION("late invalid hint after an accepted prefix") {
+		const auto storage = Resource(refused, "prefix", ResourceKind::Storage);
+		const auto output = Resource(refused, "bad-output", ResourceKind::Storage);
+		auto prefix = NodeOf("valid-prefix", "compute");
+		prefix.Writes = {storage};
+		refused.AddNode(std::move(prefix));
+		auto invalid = NodeOf("bad-dispatch", "compute");
+		invalid.Reads = {storage};
+		invalid.Writes = {output};
+		invalid.Parameters = {{Name("dispatch.x"), "zero"}};
+		refused.AddNode(std::move(invalid));
+		expected = ScheduleStatus::InvalidHint;
+		expectedOffender = Name("bad-dispatch");
+	}
+	SECTION("cycle") {
+		const auto left = Resource(refused, "left", ResourceKind::Storage);
+		const auto right = Resource(refused, "right", ResourceKind::Storage);
+		auto first = NodeOf("first-cycle", "compute");
+		first.Reads = {right};
+		first.Writes = {left};
+		refused.AddNode(std::move(first));
+		auto second = NodeOf("second-cycle", "compute");
+		second.Reads = {left};
+		second.Writes = {right};
+		refused.AddNode(std::move(second));
+		expected = ScheduleStatus::Cycle;
+		expectedOffender = Name("first-cycle");
+	}
+	CHECK(CompileSchedule(refused, schedule, offender) == expected);
+	CHECK(offender == expectedOffender);
+	CheckRetained(schedule, accepted);
+	std::vector<Name> ran;
+	for (const auto &wave : schedule.Waves)
+		for (const auto &node : wave.Nodes) {
+			REQUIRE(acceptedGraph.Find(node.Node) != nullptr);
+			ran.push_back(acceptedGraph.Find(node.Node)->Name);
+		}
+	CHECK(
+		ran == std::vector<Name>{Name("accepted-cull"), Name("accepted-compute"), Name("accepted-consumer")}
+	);
+}
+
+TEST_CASE("scope and duplicate resource dependencies preserve boundary-node waves", "[graph][schedule]") {
+	RenderGraph graph;
+	const auto external = Resource(graph, "external-input", ResourceKind::Storage, true);
+	std::array<Node, 256> nodes;
+	for (size_t index = 0; index < nodes.size(); ++index) {
+		const std::string name = "boundary-node-" + std::to_string(index);
+		const auto scope = index < 64 ? NodeScope::World : index < 128 ? NodeScope::View : NodeScope::Frame;
+		nodes[index] = NodeOf(name.c_str(), "compute", scope);
+		nodes[index].Reads = {external};
+	}
+	// Duplicate resource prerequisites also coincide with the world/view/frame boundaries.
+	// The late frame producer must run before its earlier-authored frame consumer.
+	const std::array<std::pair<size_t, size_t>, 6> links{
+		{{0, 63}, {63, 64}, {64, 127}, {127, 128}, {255, 128}, {128, 129}}
+	};
+	for (size_t link = 0; link < links.size(); ++link)
+		for (size_t duplicate = 0; duplicate < 2; ++duplicate) {
+			const std::string name =
+				"boundary-link-" + std::to_string(link) + "-" + std::to_string(duplicate);
+			const auto resource = Resource(graph, name.c_str(), ResourceKind::Storage);
+			REQUIRE(resource.IsValid());
+			nodes[links[link].first].Writes.push_back(resource);
+			nodes[links[link].second].Reads.push_back(resource);
+		}
+	std::array<NodeId, 256> ids;
+	for (size_t index = 0; index < nodes.size(); ++index) {
+		ids[index] = graph.AddNode(std::move(nodes[index]));
+		REQUIRE(ids[index].IsValid());
+	}
+	ExecutionSchedule schedule;
+	Name offender;
+	REQUIRE(CompileSchedule(graph, schedule, offender) == ScheduleStatus::Ok);
+	CHECK_FALSE(offender.IsValid());
+	// Independent work stays in authored order within each scope. Only the six
+	// declared prerequisites split these otherwise concurrent-ready scope groups.
+	std::array<std::vector<NodeId>, 7> expected;
+	for (size_t index = 0; index < 63; ++index)
+		expected[0].push_back(ids[index]);
+	expected[1] = {ids[63]};
+	for (size_t index = 64; index < 127; ++index)
+		expected[2].push_back(ids[index]);
+	expected[3] = {ids[127]};
+	for (size_t index = 130; index < 256; ++index)
+		expected[4].push_back(ids[index]);
+	expected[5] = {ids[128]};
+	expected[6] = {ids[129]};
+	REQUIRE(schedule.Waves.size() == expected.size());
+	for (size_t wave = 0; wave < expected.size(); ++wave) {
+		CAPTURE(wave);
+		CHECK_FALSE(schedule.Waves[wave].Concurrent);
+		REQUIRE(schedule.Waves[wave].Nodes.size() == expected[wave].size());
+		for (size_t index = 0; index < expected[wave].size(); ++index) {
+			CAPTURE(index);
+			CHECK(schedule.Waves[wave].Nodes[index].Node == expected[wave][index]);
+			CHECK(schedule.Waves[wave].Nodes[index].Queue == ExecutionQueue::Compute);
+		}
 	}
 }

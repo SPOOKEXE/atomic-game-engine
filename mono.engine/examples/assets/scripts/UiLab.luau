@@ -4,17 +4,16 @@
 local BLACK = Color3.new(0, 0, 0)
 local WHITE = Color3.new(1, 1, 1)
 local SURFACE = Color3.fromRGB(20, 20, 20)
-local HOVER = Color3.fromRGB(36, 36, 36)
 local BORDER = Color3.fromRGB(90, 90, 90)
 local MUTED = Color3.fromRGB(168, 168, 168)
 local ACCENT = Color3.fromRGB(75, 210, 230)
-local MAX_ITEMS = 8
 
 local screen = Instance.new("ScreenGui")
 screen.Name = "LabScreen"
 screen.IgnoreGuiInset = false
 
--- Studio authors the template; a client connects handlers to its live PlayerGui tree.
+-- This script authors the interface. The client script connects its handlers
+-- to the player's copy.
 local localPlayer = game:GetService("Players").LocalPlayer
 if localPlayer then
 	local playerGui = localPlayer:FindFirstChild("PlayerGui")
@@ -106,7 +105,7 @@ divider.BorderSizePixel = 0
 divider.Parent = content
 
 local clickButton = button("ClickButton", "TEXT BUTTON", 0, 92, 0.6, 42)
-local clickStroke = outline("ClickOutline", clickButton)
+outline("ClickOutline", clickButton)
 
 local imageButton = Instance.new("ImageButton")
 imageButton.Name = "ImageButton"
@@ -118,7 +117,7 @@ imageButton.AutoButtonColor = false
 imageButton.Image = "engine.Checker"
 imageButton.ImageColor3 = WHITE
 imageButton.Parent = content
-local imageStroke = outline("ImageOutline", imageButton)
+outline("ImageOutline", imageButton)
 
 local clickCount = label("ClickCount", "text 0  /  image 0", 141, 22, content)
 clickCount.TextColor3 = MUTED
@@ -140,7 +139,7 @@ entry.TextColor3 = WHITE
 entry.TextSize = 16
 entry.TextXAlignment = Enum.TextXAlignment.Left
 entry.Parent = content
-local entryStroke = outline("EntryOutline", entry)
+outline("EntryOutline", entry)
 local entryState = label("EntryState", "idle", 249, 22, content)
 entryState.TextColor3 = MUTED
 entryState.TextSize = 14
@@ -150,9 +149,9 @@ scaleTitle.TextSize = 14
 local scale075 = button("Scale075", "75%", 0, 309, 0.333, 36)
 local scale100 = button("Scale100", "100%", 0.333, 309, 0.333, 36)
 local scale150 = button("Scale150", "150%", 0.666, 309, 0.334, 36)
-local scale075Stroke = outline("Scale075Outline", scale075)
-local scale100Stroke = outline("Scale100Outline", scale100)
-local scale150Stroke = outline("Scale150Outline", scale150)
+outline("Scale075Outline", scale075)
+outline("Scale100Outline", scale100)
+outline("Scale150Outline", scale150)
 
 local scaleSample = Instance.new("TextButton")
 scaleSample.Name = "ScaleSample"
@@ -261,11 +260,11 @@ dragDetector.Parent = dragTarget
 local dynamicTitle = label("DynamicTitle", "TREE CONTROLS", 936, 18, content)
 dynamicTitle.TextSize = 14
 local toggleVisibility = button("ToggleVisibility", "HIDE / SHOW", 0, 961, 0.5, 36)
-local toggleStroke = outline("ToggleOutline", toggleVisibility)
+outline("ToggleOutline", toggleVisibility)
 local createItem = button("CreateItem", "CREATE", 0.5, 961, 0.25, 36)
-local createStroke = outline("CreateOutline", createItem)
+outline("CreateOutline", createItem)
 local destroyItem = button("DestroyItem", "DELETE", 0.75, 961, 0.25, 36)
-local destroyStroke = outline("DestroyOutline", destroyItem)
+outline("DestroyOutline", destroyItem)
 local visibilityTarget = label("VisibilityTarget", "VISIBILITY TARGET", 1005, 20, content)
 visibilityTarget.TextColor3 = ACCENT
 visibilityTarget.TextSize = 14
@@ -277,261 +276,10 @@ items.BackgroundColor3 = BLACK
 items.BorderSizePixel = 0
 items.Parent = content
 local reset = button("Reset", "RESET ALL", 0, 1120, 1, 38)
-local resetStroke = outline("ResetOutline", reset)
+outline("ResetOutline", reset)
 local status = label("Status", "", 1165, 20, content)
 status.TextColor3 = MUTED
 status.TextSize = 11
 
-local createdItems: {TextButton} = {}
-
-local function countOf(name: string): number
-	local value = screen:GetAttribute(name)
-	if type(value) == "number" then
-		return value
-	end
-	return 0
-end
-
-local function show(message: string)
-	feedbackLabel.Text = message
-	screen:SetAttribute("status", message)
-	local submitted = ""
-	local submittedValue = screen:GetAttribute("submitted")
-	if type(submittedValue) == "string" then
-		submitted = submittedValue
-	end
-	status.Text = string.format(
-		"textClicks=%d imageClicks=%d sampleClicks=%d created=%d scale=%.2f submitted=%q " ..
-			"selectedRow=%d visible=%s focused=%s dragStarts=%d dragEnds=%d submitCount=%d event=%q",
-		countOf("textClicks"), countOf("imageClicks"), countOf("sampleClicks"), countOf("created"),
-		countOf("scale"), submitted,
-		countOf("selectedRow"), tostring(screen:GetAttribute("visible") == true),
-		tostring(screen:GetAttribute("focused") == true), countOf("dragStarts"), countOf("dragEnds"),
-		countOf("submitCount"), message
-	)
-end
-
-local function refreshClicks()
-	clickCount.Text = string.format("text %d  /  image %d", countOf("textClicks"), countOf("imageClicks"))
-end
-
-local function setScale(value: number)
-	scaleControl.Scale = value
-	screen:SetAttribute("scale", value)
-	scaleValue.Text = string.format("scale %.2f", value)
-	scale075Stroke.Color = if value == 0.75 then ACCENT else BORDER
-	scale100Stroke.Color = if value == 1 then ACCENT else BORDER
-	scale150Stroke.Color = if value == 1.5 then ACCENT else BORDER
-	show(string.format("scale %.2f", value))
-end
-
-local function selectRow(index: number)
-	local previous = countOf("selectedRow")
-	if previous > 0 then
-		rows[previous].BackgroundColor3 = SURFACE
-	end
-	rows[index].BackgroundColor3 = HOVER
-	screen:SetAttribute("selectedRow", index)
-	selected.Text = string.format("selected: %02d", index)
-	show(string.format("row %02d selected", index))
-end
-
-local function createChild()
-	local count = #createdItems
-	if count >= MAX_ITEMS then
-		show("item limit 8")
-		return
-	end
-	local index = count + 1
-	local item = Instance.new("TextButton")
-	item.Name = "CreatedItem" .. index
-	item.Position = UDim2.new(((index - 1) % 4) * 0.25, 0, 0, math.floor((index - 1) / 4) * 36)
-	item.Size = UDim2.new(0.25, -4, 0, 32)
-	item.BackgroundColor3 = SURFACE
-	item.BorderSizePixel = 0
-	item.Text = string.format("ITEM %d", index)
-	item.TextColor3 = WHITE
-	item.TextSize = 13
-	item.Parent = items
-	item.Activated:Connect(function()
-		show(item.Name .. " activated")
-	end)
-	createdItems[index] = item
-	screen:SetAttribute("created", index)
-	show(string.format("item %d created", index))
-end
-
-local function destroyChild()
-	local count = #createdItems
-	if count == 0 then
-		show("no item to delete")
-		return
-	end
-	local item = table.remove(createdItems, count)
-	assert(item, "item count disagrees with created items")
-	item:Destroy()
-	screen:SetAttribute("created", count - 1)
-	show(string.format("item %d deleted", count))
-end
-
-local function resetAll()
-	entry:VirtualUnfocus()
-	screen:SetAttribute("textClicks", 0)
-	screen:SetAttribute("imageClicks", 0)
-	screen:SetAttribute("sampleClicks", 0)
-	screen:SetAttribute("submitted", "")
-	screen:SetAttribute("submitCount", 0)
-	screen:SetAttribute("focused", false)
-	screen:SetAttribute("selectedRow", 0)
-	screen:SetAttribute("visible", true)
-	screen:SetAttribute("dragStarts", 0)
-	screen:SetAttribute("dragEnds", 0)
-	refreshClicks()
-	clickButton.BackgroundColor3 = SURFACE
-	clickButton.TextColor3 = WHITE
-	clickStroke.Color = BORDER
-	imageButton.BackgroundColor3 = SURFACE
-	imageButton.ImageColor3 = WHITE
-	imageStroke.Color = BORDER
-	entry.Text = ""
-	entryState.Text = "idle"
-	entryStroke.Color = BORDER
-	for index = 1, 12 do
-		rows[index].BackgroundColor3 = SURFACE
-	end
-	selected.Text = "selected: none"
-	scrollList.CanvasPosition = Vector2.new(0, 0)
-	visibilityTarget.Visible = true
-	setScale(1)
-	dragTarget.Position = UDim2.new(0, 12, 0, 19)
-	while #createdItems > 0 do
-		local item = table.remove(createdItems)
-		assert(item, "item count disagrees with created items")
-		item:Destroy()
-	end
-	screen:SetAttribute("created", 0)
-	show("ready")
-end
-
-local function feedback(control: GuiObject, stroke: UIStroke)
-	control.MouseEnter:Connect(function()
-		stroke.Color = ACCENT
-		control.BackgroundColor3 = HOVER
-		show(control.Name .. " hover")
-	end)
-	control.MouseLeave:Connect(function()
-		stroke.Color = BORDER
-		control.BackgroundColor3 = SURFACE
-	end)
-	control.MouseButton1Down:Connect(function()
-		control.BackgroundColor3 = WHITE
-		show(control.Name .. " pressed")
-	end)
-	control.MouseButton1Up:Connect(function()
-		control.BackgroundColor3 = HOVER
-	end)
-end
-
-feedback(clickButton, clickStroke)
-feedback(imageButton, imageStroke)
-feedback(toggleVisibility, toggleStroke)
-feedback(createItem, createStroke)
-feedback(destroyItem, destroyStroke)
-feedback(reset, resetStroke)
-
-clickButton.MouseButton1Down:Connect(function()
-	clickButton.TextColor3 = BLACK
-end)
-clickButton.MouseButton1Up:Connect(function()
-	clickButton.TextColor3 = WHITE
-end)
-clickButton.MouseLeave:Connect(function()
-	clickButton.TextColor3 = WHITE
-end)
-imageButton.MouseEnter:Connect(function()
-	imageButton.ImageColor3 = ACCENT
-end)
-imageButton.MouseLeave:Connect(function()
-	imageButton.ImageColor3 = WHITE
-end)
-imageButton.MouseButton1Down:Connect(function()
-	imageButton.ImageColor3 = BLACK
-end)
-imageButton.MouseButton1Up:Connect(function()
-	imageButton.ImageColor3 = ACCENT
-end)
-
-clickButton.Activated:Connect(function()
-	screen:SetAttribute("textClicks", countOf("textClicks") + 1)
-	refreshClicks()
-	show("text button activated")
-end)
-
-imageButton.Activated:Connect(function()
-	screen:SetAttribute("imageClicks", countOf("imageClicks") + 1)
-	refreshClicks()
-	show("image button activated")
-end)
-
-scaleSample.Activated:Connect(function()
-	screen:SetAttribute("sampleClicks", countOf("sampleClicks") + 1)
-	show("scaled sample activated")
-end)
-
-entry.Focused:Connect(function()
-	screen:SetAttribute("focused", true)
-	entryStroke.Color = ACCENT
-	entryState.Text = "focused"
-	show("entry focused")
-end)
-
-entry.FocusLost:Connect(function(enterPressed: boolean)
-	screen:SetAttribute("focused", false)
-	entryStroke.Color = BORDER
-	if enterPressed then
-		screen:SetAttribute("submitted", entry.Text)
-		screen:SetAttribute("submitCount", countOf("submitCount") + 1)
-		entryState.Text = "submitted: " .. entry.Text
-		show("entry submitted")
-	else
-		entryState.Text = "focus lost"
-		show("entry focus lost")
-	end
-end)
-
-scale075.Activated:Connect(function()
-	setScale(0.75)
-end)
-scale100.Activated:Connect(function()
-	setScale(1)
-end)
-scale150.Activated:Connect(function()
-	setScale(1.5)
-end)
-
-for index = 1, 12 do
-	rows[index].Activated:Connect(function()
-		selectRow(index)
-	end)
-end
-
-dragDetector.DragStart:Connect(function()
-	screen:SetAttribute("dragStarts", countOf("dragStarts") + 1)
-	show("drag started")
-end)
-dragDetector.DragEnd:Connect(function()
-	screen:SetAttribute("dragEnds", countOf("dragEnds") + 1)
-	show("drag ended")
-end)
-
-toggleVisibility.Activated:Connect(function()
-	local visible = screen:GetAttribute("visible") ~= false
-	visibilityTarget.Visible = not visible
-	screen:SetAttribute("visible", not visible)
-	show(if visible then "target hidden" else "target visible")
-end)
-createItem.Activated:Connect(createChild)
-destroyItem.Activated:Connect(destroyChild)
-reset.Activated:Connect(resetAll)
-
-resetAll()
+-- Player input only reaches the client, so every handler and the lab's state
+-- live in client/DemoCameras/UiLab.client.luau, on the player's copy of it.

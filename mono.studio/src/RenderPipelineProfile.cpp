@@ -2,6 +2,7 @@
 #include <engine/graph/ExecutionPlan.hpp>
 #include <engine/graph/PipelineProfile.hpp>
 #include <engine/graph/Schedule.hpp>
+#include <engine/render/capture/SceneTextures.hpp>
 
 #include <algorithm>
 #include <imgui.h>
@@ -48,7 +49,7 @@ namespace studio {
 			}
 			return;
 		}
-		if (RenderPipelineWorld != Active || RenderPipelineGraph.Nodes().empty()) {
+		if (RenderPipelineNeedsLoad(RenderPipelineTriedWorld, Active.Index)) {
 			LoadRenderPipeline(Active, {});
 		}
 		if (!ImGui::Begin("Pipeline Profile", &ShowPipelineProfile)) {
@@ -261,7 +262,8 @@ namespace studio {
 		const float available = std::max(ImGui::GetContentRegionAvail().x, 64.0f);
 		const float shown = std::min(available, maximumWidth);
 		const float aspect = static_cast<float>(width) / static_cast<float>(height);
-		const engine::render::SceneExtent extent = Renderer.ResourceTextureExtent(resource, 0);
+		const engine::render::SceneExtent extent =
+			engine::render::ResourceTextureExtent(Renderer, resource, 0);
 		ImGui::Image(
 			reinterpret_cast<ImTextureID>(texture),
 			ImVec2{shown, shown / std::max(aspect, 0.01f)},
@@ -313,7 +315,8 @@ namespace studio {
 		const float available = std::max(ImGui::GetContentRegionAvail().x, 64.0f);
 		const float shown = std::min(available, 420.0f);
 		const float aspect = static_cast<float>(WorldTarget.Width) / static_cast<float>(WorldTarget.Height);
-		const engine::render::SceneExtent extent = Renderer.ResourceTextureExtent(ProfileWatched, 0);
+		const engine::render::SceneExtent extent =
+			engine::render::ResourceTextureExtent(Renderer, ProfileWatched, 0);
 		ImGui::Image(
 			reinterpret_cast<ImTextureID>(texture),
 			ImVec2{shown, shown / std::max(aspect, 0.01f)},

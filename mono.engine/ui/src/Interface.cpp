@@ -1,6 +1,9 @@
+#include "DrawSignature.hpp"
+
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
-#include <engine/render/InterfacePass.hpp>
+#include <engine/render/Renderer.hpp>
+#include <engine/render/interface/InterfacePass.hpp>
 #include <engine/ui/Fonts.hpp>
 #include <engine/ui/GuiPainter.hpp>
 #include <engine/ui/Interface.hpp>
@@ -75,54 +78,6 @@ namespace engine::ui {
 			}
 		}
 
-		uint64_t FoldBytes(uint64_t hash, const void *data, size_t size) {
-			constexpr uint64_t PRIME = 1099511628211ull;
-			const auto *bytes = static_cast<const std::byte *>(data);
-			hash = (hash ^ size) * PRIME;
-
-			// One dependent multiply per machine word rather than per byte. The
-			// signature is process-local, and folding the byte count first keeps a
-			// short buffer distinct from a longer one with a zero tail.
-			size_t index = 0;
-			for (; index + sizeof(uint64_t) <= size; index += sizeof(uint64_t)) {
-				uint64_t word = 0;
-				std::memcpy(&word, bytes + index, sizeof(word));
-				hash = (hash ^ word) * PRIME;
-			}
-			if (index < size) {
-				uint64_t word = 0;
-				std::memcpy(&word, bytes + index, size - index);
-				hash = (hash ^ word) * PRIME;
-			}
-			return hash;
-		}
-
-		uint64_t DrawGeometrySignature(const ImDrawData *draw) {
-			if (draw == nullptr) {
-				return 0;
-			}
-
-			uint64_t hash = 1469598103934665603ull;
-			hash = FoldBytes(hash, &draw->DisplayPos, sizeof(draw->DisplayPos));
-			hash = FoldBytes(hash, &draw->DisplaySize, sizeof(draw->DisplaySize));
-			hash = FoldBytes(hash, &draw->FramebufferScale, sizeof(draw->FramebufferScale));
-			for (const ImDrawList *list : draw->CmdLists) {
-				hash = FoldBytes(hash, list->VtxBuffer.Data, list->VtxBuffer.Size * sizeof(ImDrawVert));
-				hash = FoldBytes(hash, list->IdxBuffer.Data, list->IdxBuffer.Size * sizeof(ImDrawIdx));
-				for (const ImDrawCmd &command : list->CmdBuffer) {
-					hash = FoldBytes(hash, &command.ClipRect, sizeof(command.ClipRect));
-					// The unresolved atlas pointer is the texture's identity in a
-					// headless frame. GetTexID asserts until a graphics backend uploads
-					// it, while this pair is valid in both headed and headless hosts.
-					hash = FoldBytes(hash, &command.TexRef, sizeof(command.TexRef));
-					hash = FoldBytes(hash, &command.ElemCount, sizeof(command.ElemCount));
-					hash = FoldBytes(hash, &command.IdxOffset, sizeof(command.IdxOffset));
-					hash = FoldBytes(hash, &command.VtxOffset, sizeof(command.VtxOffset));
-					hash = FoldBytes(hash, &command.UserCallback, sizeof(command.UserCallback));
-				}
-			}
-			return hash;
-		}
 	}
 
 	struct Interface::Impl {
@@ -134,6 +89,7 @@ namespace engine::ui {
 		std::vector<PendingEvent> AutomationEvents;
 
 		render::InterfacePass Spatial;
+		bool SpatialReady = false;
 		double SpatialSeconds = 0.0;
 		ImGuiContext *Context = nullptr;
 
@@ -258,6 +214,7 @@ namespace engine::ui {
 		State->Spatial.SetImageSource([this, &renderer](const core::Name &name) {
 			render::InterfaceImage image;
 			image.Texture = renderer.TextureHandle(name);
+			image.SampledSRGB = renderer.TextureSamplesSRGB(name);
 			if (image.Texture == nullptr) {
 				return image;
 			}
@@ -282,6 +239,11 @@ namespace engine::ui {
 			// The atlas is normally built by the renderer backend. Nothing will,
 			// and `NewFrame` asserts on an atlas that has not been.
 			io.Fonts->Build();
+
+			// The windowed SDL GPU backend honours `ImDrawCmd::VtxOffset`, so a
+			// panel may build more than 65,536 vertices there. Declaring the same
+			// here keeps a headless run from aborting on lists a window draws.
+			io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
 
 			State->Ready = true;
 			State->Drawable = false;
@@ -476,7 +438,7 @@ namespace engine::ui {
 		State->Draw = ImGui::GetDrawData();
 		{
 			ENGINE_PROFILE_CAT("ui.signature", core::ProfileCategory::Render);
-			State->DrawSignature = DrawGeometrySignature(State->Draw);
+			State->DrawSignature = draw_signature_detail::DrawGeometrySignature(State->Draw);
 		}
 	}
 
@@ -527,29 +489,26 @@ namespace engine::ui {
 		return ImGui::GetIO().WantCaptureKeyboard;
 	}
 
-	void Interface::SubmitSpatial(
-		const gui::DrawList &list,
-		const core::Vector2 &canvas,
-		const core::Vector2 &targetPixels,
-		ecs::Store &store,
-		double seconds
-	) {
-		State->SpatialSeconds = seconds;
-		State->Spatial.Submit(list, canvas, targetPixels, store);
+	render::OverlayRecordStatus Interface::LayerAvailability(render::OverlayLayer layer) const {
+		return layer == render::OverlayLayer::Spatial ? State->Spatial.LayerAvailability(layer)
+													  : render::OverlayRecordStatus::Unknown;
 	}
 
-	void Interface::SetSpatialViewportSource(std::function<render::InterfaceImage(ecs::Entity)> resolve) {
-		State->Spatial.SetViewportSource(std::move(resolve));
+	render::OverlayLayerContent Interface::LayerContent(render::OverlayLayer layer) const {
+		return layer == render::OverlayLayer::Spatial ? State->Spatial.LayerContent(layer)
+													  : render::OverlayLayerContent::Unknown;
 	}
 
 	bool Interface::Prepare(void *commandBuffer) {
 		ENGINE_PROFILE_CAT("ui.prepare", core::ProfileCategory::Render);
+		State->SpatialReady = false;
 
 		if (!State->Ready || commandBuffer == nullptr) {
 			return false;
 		}
 		const ScopedContext context(State->Context);
 		const bool spatial = State->Spatial.Prepare(commandBuffer);
+		State->SpatialReady = spatial;
 		if (!State->Drawable) {
 			return spatial;
 		}
@@ -604,6 +563,30 @@ namespace engine::ui {
 			alwaysOnTop,
 			target
 		);
+	}
+
+	render::OverlayRecordStatus Interface::RecordWorldChecked(
+		const render::WorldInterfaceCapture &capture,
+		bool alwaysOnTop,
+		render::WorldColourTarget target,
+		uint32_t &draws
+	) {
+		if (!State->SpatialReady) {
+			draws = RecordWorld(
+				capture.Command,
+				capture.Pass,
+				capture.ViewProjection,
+				capture.Camera,
+				capture.Ambient,
+				capture.Sun,
+				capture.Width,
+				capture.Height,
+				alwaysOnTop,
+				target
+			);
+			return render::OverlayRecordStatus::Failed;
+		}
+		return State->Spatial.RecordWorldChecked(capture, alwaysOnTop, target, draws);
 	}
 
 	void Interface::Record(void *commandBuffer, void *renderPass) {

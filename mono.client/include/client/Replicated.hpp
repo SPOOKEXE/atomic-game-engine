@@ -73,14 +73,14 @@
 
 #include <engine/core/types/CFrame.hpp>
 #include <engine/ecs/Scheduler.hpp>
-#include <engine/ecs/Store.hpp>
+#include <engine/ecs/StoreFwd.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
 #include <engine/replication/Protocol.hpp>
 #include <engine/replication/SnapshotBuffer.hpp>
-#include <engine/scene/Characters.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/Controls.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Controls.hpp>
 #include <engine/script/Runtime.hpp>
 
 #include <array>
@@ -294,6 +294,24 @@ namespace client {
 		const engine::script::RuntimeLimits &limits = {}
 	);
 
+	// Switches a replica's client runtime to the language its client scripts
+	// arrive in. A replica's runtime starts before anything has arrived, in
+	// `limits.EmptyLanguage`, which a `--connect` client cannot know. Call
+	// between ticks until `settled` turns true: once client scripts with source
+	// have arrived. When they are in another language and none in the current
+	// one exists, a fresh runtime runs them and replaces the old one in the
+	// "script-heartbeat" and "replica-scripts" systems.
+	//
+	// @return The fresh runtime for the caller to hold instead, or nullptr
+	//         when nothing changed.
+	std::shared_ptr<engine::script::Runtime> AdoptReplicaScriptLanguage(
+		engine::ecs::Store &store,
+		engine::ecs::Scheduler &scheduler,
+		const engine::script::RuntimeLimits &limits,
+		const engine::script::Runtime &current,
+		bool &settled
+	);
+
 	// Records where everything in a replicated world is, at the tick that put it
 	// there.
 	//
@@ -304,14 +322,15 @@ namespace client {
 	// frame rate dipped below the tick rate, and the buffer would then be
 	// interpolating across gaps that the network never produced.
 	//
-	// Cheap to call on a tick already recorded - it asks the buffer first and
+	// Cheap to call on a publication already recorded - it asks the buffer first and
 	// walks nothing.
 	//
 	// @param store The replicated world, after the connection wrote into it.
 	// @param tick  The last tick applied in full, from
 	//        `engine::replication::Connector::Applied`. Zero does nothing:
 	//        the snapshot has not landed and there is no state to record.
-	void RecordReplicatedTick(engine::ecs::Store &store, uint64_t tick);
+	// @param publication Completed publication revision, including paused editor edits.
+	void RecordReplicatedTick(engine::ecs::Store &store, uint64_t tick, uint64_t publication = 0);
 
 	// Removes authoritative rows the server withdrew from this replica's visibility.
 	// Predicted rows belong to this client and a server cannot legitimately name them.
@@ -344,16 +363,20 @@ namespace client {
 	// right to merge them - but the reserved high range is a client's own, and a
 	// camera nobody else can see is precisely what it is for.
 	//
-	// Created on the first call and reused after. The supplied pose and lens are
-	// fallback values while automatic follow waits for a subject; explicit
-	// selections and scripted cameras retain their own values. Unchanged fallback
-	// values cause no writes. Destroying the world destroys the local camera.
+	// Created on the first call and reused after. An explicitly cleared current
+	// camera remains clear. The pose is a fallback while automatic follow waits
+	// for a subject. The lens is installed on creation and preserved afterwards
+	// unless a portal handoff explicitly replaces it.
 	//
 	// @param store The replicated world.
 	// @param frame Where this client's camera is, in world space.
 	// @param lens  Its field of view and clipping distances.
+	// @param updateFallbackLens Whether to replace the lens during a handoff.
 	// @return The camera entity, or `NULL_ENTITY` when one could not be made.
 	engine::ecs::Entity AimReplicaViewer(
-		engine::ecs::Store &store, const engine::core::CFrame &frame, const engine::scene::Camera &lens
+		engine::ecs::Store &store,
+		const engine::core::CFrame &frame,
+		const engine::scene::Camera &lens,
+		bool updateFallbackLens = false
 	);
 }

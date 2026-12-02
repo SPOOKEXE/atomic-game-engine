@@ -144,7 +144,8 @@
 //
 // @tier client
 
-#include <engine/ecs/Store.hpp>
+#include <engine/ecs/StoreFwd.hpp>
+#include <engine/script/Instances.hpp>
 #include <engine/world/Universe.hpp>
 
 #include <filesystem>
@@ -369,6 +370,26 @@ namespace studio {
 		engine::world::Universe &worlds,
 		RojoUniverseReport &report,
 		std::string &error
+	);
+
+	// Builds one `*.model.json`, `*.rbxm` or `*.rbxmx` into an unparented
+	// instance named after the file, as a project sync would. Studio plugin
+	// folders mirror model files through this.
+	//
+	// @param keyPrefix Prepended to the file name to key scripts a binary model
+	//                  carries in the world's source cache.
+	// @param range     `Predicted` for a tree local to this process, such as a
+	//                  plugin's, which a replica may build. Game loading keeps
+	//                  the default.
+	// @return The instance, or null when the file is none of the three or could
+	//         not be built; `report` says why.
+	// @since v0.26
+	engine::ecs::Entity BuildRojoModelFile(
+		engine::ecs::Store &store,
+		const std::filesystem::path &file,
+		const std::string &keyPrefix,
+		RojoSyncReport &report,
+		engine::script::InstanceRange range = engine::script::InstanceRange::Authoritative
 	);
 
 	// The class every plain directory becomes.

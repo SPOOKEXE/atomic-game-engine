@@ -24,6 +24,7 @@
 // queue, so a reaction runs at a point the engine picked. A JS engine without
 // that API would have had to be rejected on rule 5 alone.
 
+#include "JavaScriptRuntime.hpp"
 #include "JsBindings.hpp"
 
 #include <engine/core/Log.hpp>
@@ -38,14 +39,19 @@
 #include <engine/core/types/Vector2.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/EnumTable.hpp>
-#include <engine/scene/Characters.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/script/Capabilities.hpp>
 #include <engine/script/Datatypes.hpp>
+#include <engine/script/DateTime.hpp>
 #include <engine/script/InstanceShim.hpp>
+#include <engine/script/RemoteEvent.hpp>
 #include <engine/script/Subtree.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <cmath>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -172,6 +178,19 @@ namespace engine::script {
 
 			ecs::Store *world = bound.World;
 			bound.World->OnDescendantRemoving([context, world](Entity ancestor, Entity leaving) {
+				JavaScriptRuntime *runtime = JsOf(context).OwnerRuntime;
+				if (runtime == nullptr) {
+					ENGINE_WARN("[script] DescendantRemoving has no owning JavaScript runtime");
+					return;
+				}
+				JavaScriptRuntime::EntryGuard guard(*runtime);
+				if (!guard) {
+					ENGINE_WARN(
+						"[script] a DescendantRemoving handler was refused: {}", runtime->LastError()
+					);
+					return;
+				}
+
 				JSValue subject = MakeJsInstance(context, leaving);
 
 				// **Logged rather than returned**, because there is nowhere to
@@ -231,6 +250,14 @@ namespace engine::script {
 				bound.Changes.Watch(*bound.World, signal->Subject);
 			}
 			WatchJsTreeFor(context, signal->Kind);
+			if (IsGuiInputSignal(signal->Kind)) {
+				const std::string warning = SignalCapabilityWarning(
+					*bound.World, JsExecutionRole(context), signal->Kind, signal->Subject
+				);
+				if (!warning.empty() &&
+					bound.CapabilityWarned.insert(static_cast<uint8_t>(signal->Kind)).second)
+					ENGINE_WARN("[script] {}", warning);
+			}
 
 			const ConnectionId id = bound.Signals.Connect(
 				signal->Kind, signal->Subject, Retain(context, argv[0]), signal->Property
@@ -312,6 +339,61 @@ namespace engine::script {
 			return JsEntityOf(context, self);
 		}
 
+		bool IsJsRemoteEvent(JSContext *context, ecs::Entity instance) {
+			return JsOf(context).World->IsA(instance, ecs::Classes::Find(Name("RemoteEvent")));
+		}
+
+		JSValue RemoteEventSignal(JSContext *context, JSValueConst self) {
+			const auto &role = JsExecutionRole(context);
+			const Entity instance = InstanceForScriptRead(
+				*JsOf(context).World, SelfEntity(context, self), role.Client && !role.Server
+			);
+			if (!IsJsRemoteEvent(context, instance))
+				return JS_ThrowTypeError(context, "OnServerEvent requires a RemoteEvent");
+			return MakeJsSignal(context, SignalKind::RemoteEvent, instance);
+		}
+
+		JSValue RemoteEventFireServer(JSContext *context, JSValueConst self, int count, JSValueConst *argv) {
+			auto &bound = JsOf(context);
+			const auto &role = JsExecutionRole(context);
+			const Entity instance =
+				InstanceForScriptRead(*bound.World, SelfEntity(context, self), role.Client && !role.Server);
+			if (!role.Client || !IsJsRemoteEvent(context, instance) ||
+				scene::ScopeOfInstance(*bound.World, instance) == scene::ServiceScope::Server)
+				return JS_ThrowTypeError(context, "FireServer is only available on a client RemoteEvent");
+			if (count != 1 || !JS_IsString(argv[0]))
+				return JS_ThrowTypeError(context, "FireServer takes one bounded string payload");
+			const JSValue lengthValue = JS_GetPropertyStr(context, argv[0], "length");
+			uint32_t characters = 0;
+			const int lengthStatus = JS_ToUint32(context, &characters, lengthValue);
+			JS_FreeValue(context, lengthValue);
+			if (lengthStatus < 0) return JS_EXCEPTION;
+			if (characters > REMOTE_EVENT_MAXIMUM_PAYLOAD_BYTES)
+				return JS_ThrowTypeError(context, "RemoteEvent payload exceeds the byte limit");
+			size_t bytes = 0;
+			const char *payload = JS_ToCStringLen(context, &bytes, argv[0]);
+			if (payload == nullptr) return JS_EXCEPTION;
+			std::vector<std::byte> message;
+			const bool encoded = EncodeRemoteEvent(
+				bound.World->GetFullName(instance), std::as_bytes(std::span(payload, bytes)), message
+			);
+			JS_FreeCString(context, payload);
+			if (!encoded) return JS_ThrowTypeError(context, "RemoteEvent could not encode this payload");
+			if (bound.Role.Server) {
+				const auto *local = bound.World->Resource<scene::LocalPlayer>();
+				const Entity sender = local != nullptr && bound.World->Alive(local->Instance) &&
+											  bound.World->IsA(local->Instance, scene::PlayerClass())
+										  ? local->Instance
+										  : ecs::NULL_ENTITY;
+				std::string error;
+				if (!DeliverJsRemoteEvent(context, message, sender, error))
+					return JS_ThrowTypeError(context, "RemoteEvent delivery failed: %s", error.c_str());
+			} else if (!bound.RemoteEventSender || !bound.RemoteEventSender(message)) {
+				return JS_ThrowTypeError(context, "RemoteEvent could not send this payload");
+			}
+			return JS_UNDEFINED;
+		}
+
 		// `instance.Changed` - a getter, because it takes no arguments and
 		// Roblox spells it as a property.
 		JSValue InstanceChanged(JSContext *context, JSValueConst self) {
@@ -339,7 +421,12 @@ namespace engine::script {
 		// --- the codec bridge ------------------------------------------------
 
 		bool ObjectToScriptValue(
-			JSContext *context, JSValueConst value, ScriptValue &out, uint32_t depth, CodecStatus &why
+			JSContext *context,
+			JSValueConst value,
+			ScriptValue &out,
+			uint32_t depth,
+			CodecStatus &why,
+			ValueReadBudget *budget
 		);
 
 		// --- task ------------------------------------------------------------
@@ -365,7 +452,7 @@ namespace engine::script {
 
 		JSValue TaskWait(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
 			JsContext &bound = JsOf(context);
-			const uint64_t ticks = TicksFor(*bound.World, Number(context, argc, argv, 0, 0.0));
+			const uint64_t ticks = bound.Clock.CountFor(*bound.World, Number(context, argc, argv, 0, 0.0));
 
 			CallbackRef resolver = 0;
 			JSValue promise = MakePendingPromise(context, resolver);
@@ -373,7 +460,7 @@ namespace engine::script {
 				return promise;
 			}
 
-			bound.Tasks.Delay(resolver, bound.World->Time().Tick + ticks);
+			bound.Tasks.Delay(resolver, bound.Clock.Now(*bound.World) + ticks);
 			bound.WaitTicks.insert_or_assign(resolver, ticks);
 			return promise;
 		}
@@ -410,10 +497,10 @@ namespace engine::script {
 			}
 
 			JsContext &bound = JsOf(context);
-			const uint64_t ticks = TicksFor(*bound.World, Number(context, argc, argv, 0, 0.0));
+			const uint64_t ticks = bound.Clock.CountFor(*bound.World, Number(context, argc, argv, 0, 0.0));
 
 			const CallbackRef reference = Retain(context, argv[1]);
-			bound.Tasks.Delay(reference, bound.World->Time().Tick + ticks);
+			bound.Tasks.Delay(reference, bound.Clock.Now(*bound.World) + ticks);
 			return JS_NewInt32(context, reference);
 		}
 
@@ -445,38 +532,302 @@ namespace engine::script {
 		// --- the clock -------------------------------------------------------
 
 		JSValue ClockTime(JSContext *context, JSValueConst, int, JSValueConst *) {
-			return JS_NewFloat64(context, JsOf(context).World->Time().Elapsed);
+			return JS_NewFloat64(context, JsOf(context).Clock.Elapsed(*JsOf(context).World));
 		}
 
 		JSValue ClockTick(JSContext *context, JSValueConst, int, JSValueConst *) {
 			return JS_NewFloat64(context, static_cast<double>(JsOf(context).World->Time().Tick));
 		}
 
-		JSValue DateTimeNow(JSContext *context, JSValueConst, int, JSValueConst *) {
-			return JS_ThrowTypeError(
-				context,
-				"DateTime.now() does not exist here: a world's clock is simulated, and a script "
-				"branching on wall time produces a run that does not replay. Use "
-				"DateTime.fromSimulated() or DateTime.fromUnixTimestamp(n)"
-			);
+		// --- os and DateTime -------------------------------------------------
+		//
+		// The same values `LuauHost.cpp` hands a Luau script: the world's
+		// anchored real time plus simulated time, and one timer sample per
+		// tick. `DateTime.hpp` has the calendar.
+
+		int64_t NowMillis(JSContext *context) {
+			const JsContext &bound = JsOf(context);
+			return static_cast<int64_t>(std::llround(UnixNow(*bound.World, bound.Clock) * 1000.0));
 		}
 
-		JSValue MakeDateTime(JSContext *context, double seconds) {
-			JSValue object = JS_NewObject(context);
-			JS_SetPropertyStr(context, object, "UnixTimestamp", JS_NewFloat64(context, seconds));
-			JS_SetPropertyStr(
-				context, object, "UnixTimestampMillis", JS_NewFloat64(context, seconds * 1000.0)
-			);
-			JS_PreventExtensions(context, object);
+		int64_t LocalOffsetMillis(JSContext *context) {
+			const JsContext &bound = JsOf(context);
+			return static_cast<int64_t>(UtcOffsetNow(*bound.World, bound.Clock)) * 1000;
+		}
+
+		JSValue MakeDateTime(JSContext *context, int64_t millis) {
+			if (!datetime::InRange(millis)) {
+				return JS_ThrowRangeError(
+					context, "DateTime is out of range: it holds the years 1400 through 9999"
+				);
+			}
+			JSValue object = JS_NewObjectClass(context, static_cast<int>(JsOf(context).DateTimeClass));
+			if (JS_IsException(object)) return object;
+			JS_SetOpaque(object, new int64_t(millis));
 			return object;
 		}
 
+		const int64_t *DateTimeOf(JSContext *context, JSValueConst value) {
+			auto *held = static_cast<const int64_t *>(JS_GetOpaque(value, JsOf(context).DateTimeClass));
+			return held;
+		}
+
+		void FreeDateTime(JSRuntime *, JSValue value) {
+			JSClassID id = 0;
+			delete static_cast<int64_t *>(JS_GetAnyOpaque(value, &id));
+		}
+
+		std::string
+		StringArgument(JSContext *context, int argc, JSValueConst *argv, int index, const char *fallback) {
+			if (index >= argc || JS_IsUndefined(argv[index])) return fallback;
+			const char *text = JS_ToCString(context, argv[index]);
+			if (text == nullptr) return fallback;
+			std::string copy(text);
+			JS_FreeCString(context, text);
+			return copy;
+		}
+
+		int64_t CivilArguments(JSContext *context, int argc, JSValueConst *argv) {
+			const auto field = [&](int index, double fallback) {
+				return static_cast<int64_t>(Number(context, argc, argv, index, fallback));
+			};
+			return datetime::FromCivil(
+				field(0, 1970), field(1, 1), field(2, 1), field(3, 0), field(4, 0), field(5, 0), field(6, 0)
+			);
+		}
+
+		JSValue DateTimeNow(JSContext *context, JSValueConst, int, JSValueConst *) {
+			return MakeDateTime(context, NowMillis(context));
+		}
+
 		JSValue DateTimeFromSimulated(JSContext *context, JSValueConst, int, JSValueConst *) {
-			return MakeDateTime(context, JsOf(context).World->Time().Elapsed);
+			const JsContext &bound = JsOf(context);
+			return MakeDateTime(
+				context, static_cast<int64_t>(std::llround(bound.Clock.Elapsed(*bound.World) * 1000.0))
+			);
 		}
 
 		JSValue DateTimeFromUnix(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
-			return MakeDateTime(context, Number(context, argc, argv, 0, 0.0));
+			return MakeDateTime(
+				context, static_cast<int64_t>(std::llround(Number(context, argc, argv, 0, 0.0) * 1000.0))
+			);
+		}
+
+		JSValue DateTimeFromUnixMillis(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
+			return MakeDateTime(
+				context, static_cast<int64_t>(std::llround(Number(context, argc, argv, 0, 0.0)))
+			);
+		}
+
+		JSValue DateTimeFromUniversal(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
+			return MakeDateTime(context, CivilArguments(context, argc, argv));
+		}
+
+		JSValue DateTimeFromLocal(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
+			return MakeDateTime(context, CivilArguments(context, argc, argv) - LocalOffsetMillis(context));
+		}
+
+		// `undefined` on text that is not an ISO 8601 date, where Luau gets `nil`.
+		JSValue DateTimeFromIso(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
+			const std::optional<int64_t> millis =
+				datetime::ParseIso(StringArgument(context, argc, argv, 0, ""));
+			return millis ? MakeDateTime(context, *millis) : JS_UNDEFINED;
+		}
+
+		JSValue PartsObject(JSContext *context, int64_t millis) {
+			const datetime::Civil civil = datetime::ToCivil(millis);
+			JSValue object = JS_NewObject(context);
+			JS_SetPropertyStr(
+				context, object, "Year", JS_NewFloat64(context, static_cast<double>(civil.Year))
+			);
+			JS_SetPropertyStr(context, object, "Month", JS_NewInt32(context, civil.Month));
+			JS_SetPropertyStr(context, object, "Day", JS_NewInt32(context, civil.Day));
+			JS_SetPropertyStr(context, object, "Hour", JS_NewInt32(context, civil.Hour));
+			JS_SetPropertyStr(context, object, "Minute", JS_NewInt32(context, civil.Minute));
+			JS_SetPropertyStr(context, object, "Second", JS_NewInt32(context, civil.Second));
+			JS_SetPropertyStr(context, object, "Millisecond", JS_NewInt32(context, civil.Millisecond));
+			return object;
+		}
+
+		// One `DateTime` method, by `magic`: the getters and the methods share
+		// the receiver check.
+		JSValue
+		DateTimeMember(JSContext *context, JSValueConst self, int argc, JSValueConst *argv, int magic) {
+			const int64_t *held = DateTimeOf(context, self);
+			if (held == nullptr) return JS_ThrowTypeError(context, "not a DateTime");
+			const int64_t millis = *held;
+			switch (magic) {
+			case 0:
+				return PartsObject(context, millis);
+			case 1:
+				return PartsObject(context, millis + LocalOffsetMillis(context));
+			case 2:
+				return JS_NewString(context, datetime::ToIso(millis).c_str());
+			case 3:
+				return JS_NewString(
+					context, datetime::Format(millis, StringArgument(context, argc, argv, 0, "")).c_str()
+				);
+			case 4:
+				return JS_NewString(
+					context,
+					datetime::Format(
+						millis + LocalOffsetMillis(context), StringArgument(context, argc, argv, 0, "")
+					)
+						.c_str()
+				);
+			case 5: {
+				const int64_t *other = argc > 0 ? DateTimeOf(context, argv[0]) : nullptr;
+				return JS_NewBool(context, other != nullptr && *other == millis);
+			}
+			default:
+				// `valueOf`, so `<` and `>` compare two dates.
+				return JS_NewFloat64(context, static_cast<double>(millis));
+			}
+		}
+
+		JSValue DateTimeGet(JSContext *context, JSValueConst self, int magic) {
+			const int64_t *held = DateTimeOf(context, self);
+			if (held == nullptr) return JS_ThrowTypeError(context, "not a DateTime");
+			return JS_NewFloat64(
+				context, static_cast<double>(magic == 0 ? datetime::FloorSeconds(*held) : *held)
+			);
+		}
+
+		JSValue OsClock(JSContext *context, JSValueConst, int, JSValueConst *) {
+			const JsContext &bound = JsOf(context);
+			return JS_NewFloat64(context, ClockNow(*bound.World, bound.Clock));
+		}
+
+		// `os.time(table?)`, a date table read as UTC, as in Luau.
+		JSValue OsTime(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
+			if (argc < 1 || JS_IsUndefined(argv[0]) || JS_IsNull(argv[0])) {
+				return JS_NewFloat64(
+					context, static_cast<double>(datetime::FloorSeconds(NowMillis(context)))
+				);
+			}
+			int64_t fields[6] = {};
+			const struct {
+				const char *Name;
+				std::optional<int64_t> Fallback;
+			} NAMES[] = {
+				{"year", std::nullopt},
+				{"month", std::nullopt},
+				{"day", std::nullopt},
+				{"hour", 12},
+				{"min", 0},
+				{"sec", 0}
+			};
+			for (size_t index = 0; index < 6; index++) {
+				JSValue value = JS_GetPropertyStr(context, argv[0], NAMES[index].Name);
+				double number = 0.0;
+				if (JS_IsNumber(value) && JS_ToFloat64(context, &number, value) == 0) {
+					fields[index] = static_cast<int64_t>(number);
+				} else if (NAMES[index].Fallback) {
+					fields[index] = *NAMES[index].Fallback;
+				} else {
+					JS_FreeValue(context, value);
+					return JS_ThrowTypeError(context, "field '%s' missing in date table", NAMES[index].Name);
+				}
+				JS_FreeValue(context, value);
+			}
+			const int64_t millis =
+				datetime::FromCivil(fields[0], fields[1], fields[2], fields[3], fields[4], fields[5], 0);
+			if (!datetime::InRange(millis)) return JS_UNDEFINED;
+			return JS_NewFloat64(context, static_cast<double>(datetime::FloorSeconds(millis)));
+		}
+
+		JSValue OsDate(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
+			std::string format = StringArgument(context, argc, argv, 0, "%c");
+			const int64_t millis = argc < 2 || JS_IsUndefined(argv[1])
+									   ? NowMillis(context)
+									   : static_cast<int64_t>(Number(context, argc, argv, 1, 0.0)) * 1000;
+			int32_t offset = static_cast<int32_t>(LocalOffsetMillis(context) / 1000);
+			if (!format.empty() && format.front() == '!') {
+				format.erase(0, 1);
+				offset = 0;
+			}
+			const int64_t shifted = millis + static_cast<int64_t>(offset) * 1000;
+			if (format.starts_with("*t")) {
+				const datetime::Civil civil = datetime::ToCivil(shifted);
+				JSValue object = JS_NewObject(context);
+				JS_SetPropertyStr(
+					context, object, "year", JS_NewFloat64(context, static_cast<double>(civil.Year))
+				);
+				JS_SetPropertyStr(context, object, "month", JS_NewInt32(context, civil.Month));
+				JS_SetPropertyStr(context, object, "day", JS_NewInt32(context, civil.Day));
+				JS_SetPropertyStr(context, object, "hour", JS_NewInt32(context, civil.Hour));
+				JS_SetPropertyStr(context, object, "min", JS_NewInt32(context, civil.Minute));
+				JS_SetPropertyStr(context, object, "sec", JS_NewInt32(context, civil.Second));
+				JS_SetPropertyStr(context, object, "wday", JS_NewInt32(context, civil.Weekday + 1));
+				JS_SetPropertyStr(context, object, "yday", JS_NewInt32(context, civil.YearDay));
+				JS_SetPropertyStr(context, object, "isdst", JS_FALSE);
+				return object;
+			}
+			std::string error;
+			const std::string text = datetime::StrFTime(shifted, format, offset, error);
+			if (!error.empty()) return JS_ThrowTypeError(context, "os.date: %s", error.c_str());
+			return JS_NewStringLen(context, text.data(), text.size());
+		}
+
+		JSValue OsDifftime(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
+			return JS_NewFloat64(
+				context, Number(context, argc, argv, 0, 0.0) - Number(context, argc, argv, 1, 0.0)
+			);
+		}
+
+		void InstallDateTime(JSContext *context, JSValueConst global) {
+			JsContext &bound = JsOf(context);
+			JSRuntime *runtime = JS_GetRuntime(context);
+			JSClassDef definition{};
+			definition.class_name = "DateTime";
+			definition.finalizer = FreeDateTime;
+			JS_NewClassID(runtime, &bound.DateTimeClass);
+			JS_NewClass(runtime, bound.DateTimeClass, &definition);
+
+			static const JSCFunctionListEntry members[] = {
+				JS_CGETSET_MAGIC_DEF("UnixTimestamp", DateTimeGet, nullptr, 0),
+				JS_CGETSET_MAGIC_DEF("UnixTimestampMillis", DateTimeGet, nullptr, 1),
+				JS_CFUNC_MAGIC_DEF("ToUniversalTime", 0, DateTimeMember, 0),
+				JS_CFUNC_MAGIC_DEF("ToLocalTime", 0, DateTimeMember, 1),
+				JS_CFUNC_MAGIC_DEF("ToIsoDate", 0, DateTimeMember, 2),
+				JS_CFUNC_MAGIC_DEF("toString", 0, DateTimeMember, 2),
+				JS_CFUNC_MAGIC_DEF("FormatUniversalTime", 2, DateTimeMember, 3),
+				JS_CFUNC_MAGIC_DEF("FormatLocalTime", 2, DateTimeMember, 4),
+				JS_CFUNC_MAGIC_DEF("Equals", 1, DateTimeMember, 5),
+				JS_CFUNC_MAGIC_DEF("valueOf", 0, DateTimeMember, 6),
+			};
+			JSValue proto = JS_NewObject(context);
+			JS_SetPropertyFunctionList(context, proto, members, static_cast<int>(std::size(members)));
+			JS_SetClassProto(context, bound.DateTimeClass, proto);
+
+			// `GetUTCNow` is this engine's sugar for `now`.
+			static const JSCFunctionListEntry constructors[] = {
+				JS_CFUNC_DEF("now", 0, DateTimeNow),
+				JS_CFUNC_DEF("GetUTCNow", 0, DateTimeNow),
+				JS_CFUNC_DEF("fromSimulated", 0, DateTimeFromSimulated),
+				JS_CFUNC_DEF("fromUnixTimestamp", 1, DateTimeFromUnix),
+				JS_CFUNC_DEF("fromUnixTimestampMillis", 1, DateTimeFromUnixMillis),
+				JS_CFUNC_DEF("fromUniversalTime", 7, DateTimeFromUniversal),
+				JS_CFUNC_DEF("fromLocalTime", 7, DateTimeFromLocal),
+				JS_CFUNC_DEF("fromIsoDate", 1, DateTimeFromIso),
+			};
+			JSValue table = JS_NewObject(context);
+			JS_SetPropertyFunctionList(
+				context, table, constructors, static_cast<int>(std::size(constructors))
+			);
+			JS_PreventExtensions(context, table);
+			JS_SetPropertyStr(context, global, "DateTime", table);
+
+			static const JSCFunctionListEntry os[] = {
+				JS_CFUNC_DEF("clock", 0, OsClock),
+				JS_CFUNC_DEF("time", 1, OsTime),
+				JS_CFUNC_DEF("date", 2, OsDate),
+				JS_CFUNC_DEF("difftime", 2, OsDifftime),
+			};
+			JSValue library = JS_NewObject(context);
+			JS_SetPropertyFunctionList(context, library, os, static_cast<int>(std::size(os)));
+			JS_PreventExtensions(context, library);
+			JS_SetPropertyStr(context, global, "os", library);
 		}
 
 		// --- typeOf and warn -------------------------------------------------
@@ -513,6 +864,7 @@ namespace engine::script {
 				{bound.ConnectionClass, "RBXScriptConnection"},
 				{bound.EnumItemClass, "EnumItem"},
 				{bound.RaycastParamsClass, "RaycastParams"},
+				{bound.DateTimeClass, "DateTime"},
 			};
 
 			for (const auto &entry : CLASSES) {
@@ -560,8 +912,22 @@ namespace engine::script {
 	// --- the codec bridge, in full -------------------------------------------
 
 	namespace {
+		bool CodecReadStringFits(JSContext *context, JSValueConst value, const ValueReadBudget *budget) {
+			if (!budget) return true;
+			const auto size = JS_GetPropertyStr(context, value, "length");
+			int64_t characters = 0;
+			const auto status = JS_ToInt64(context, &characters, size);
+			JS_FreeValue(context, size);
+			return status >= 0 && characters >= 0 && static_cast<uint64_t>(characters) <= CODEC_MAX_BYTES &&
+				   static_cast<uint64_t>(characters) < budget->Remaining / 2;
+		}
 		bool ArrayToScriptValue(
-			JSContext *context, JSValueConst value, ScriptValue &out, uint32_t depth, CodecStatus &why
+			JSContext *context,
+			JSValueConst value,
+			ScriptValue &out,
+			uint32_t depth,
+			CodecStatus &why,
+			ValueReadBudget *budget
 		) {
 			out = ScriptValue{ValueTag::Array};
 
@@ -570,10 +936,14 @@ namespace engine::script {
 			JS_ToUint32(context, &length, lengthValue);
 			JS_FreeValue(context, lengthValue);
 
+			if (budget && !budget->Charge(length, sizeof(ScriptValue))) {
+				why = CodecStatus::TooLarge;
+				return false;
+			}
 			out.Items.resize(length);
 			for (uint32_t index = 0; index < length; index++) {
 				JSValue item = JS_GetPropertyUint32(context, value, index);
-				const bool ok = ToScriptValue(context, item, out.Items[index], depth + 1, why);
+				const bool ok = ToScriptValue(context, item, out.Items[index], depth + 1, why, budget);
 				JS_FreeValue(context, item);
 				if (!ok) {
 					return false;
@@ -583,7 +953,12 @@ namespace engine::script {
 		}
 
 		bool ObjectToScriptValue(
-			JSContext *context, JSValueConst value, ScriptValue &out, uint32_t depth, CodecStatus &why
+			JSContext *context,
+			JSValueConst value,
+			ScriptValue &out,
+			uint32_t depth,
+			CodecStatus &why,
+			ValueReadBudget *budget
 		) {
 			out = ScriptValue{ValueTag::Map};
 
@@ -596,16 +971,30 @@ namespace engine::script {
 				return false;
 			}
 
-			bool ok = true;
+			bool ok = !budget || budget->Charge(count, sizeof(std::pair<std::string, ScriptValue>));
+			if (!ok) why = CodecStatus::TooLarge;
+			if (budget && ok) out.Entries.reserve(count);
 			for (uint32_t index = 0; index < count && ok; index++) {
 				JSValue key = JS_AtomToString(context, properties[index].atom);
 				size_t length = 0;
-				const char *text = JS_ToCStringLen(context, &length, key);
+				const bool fits = CodecReadStringFits(context, key, budget);
+				const char *text = fits ? JS_ToCStringLen(context, &length, key) : nullptr;
+				if (!fits || (budget && (length > CODEC_MAX_BYTES || !budget->Charge(length + 1, 2)))) {
+					why = CodecStatus::TooLarge;
+					ok = false;
+				}
 
+				if (!ok || text == nullptr) {
+					if (ok) why = CodecStatus::Unsupported;
+					ok = false;
+					JS_FreeCString(context, text);
+					JS_FreeValue(context, key);
+					break;
+				}
 				JSValue held = JS_GetProperty(context, value, properties[index].atom);
 
 				ScriptValue child;
-				ok = text != nullptr && ToScriptValue(context, held, child, depth + 1, why);
+				ok = ok && text != nullptr && ToScriptValue(context, held, child, depth + 1, why, budget);
 				if (ok) {
 					out.Entries.emplace_back(std::string(text, length), std::move(child));
 				}
@@ -624,7 +1013,12 @@ namespace engine::script {
 	}
 
 	bool ToScriptValue(
-		JSContext *context, JSValueConst value, ScriptValue &out, uint32_t depth, CodecStatus &why
+		JSContext *context,
+		JSValueConst value,
+		ScriptValue &out,
+		uint32_t depth,
+		CodecStatus &why,
+		ValueReadBudget *budget
 	) {
 		if (depth > CODEC_MAX_DEPTH) {
 			// **Depth is how a cycle is caught here**, rather than a visited
@@ -652,6 +1046,10 @@ namespace engine::script {
 			return true;
 		}
 		if (JS_IsString(value)) {
+			if (!CodecReadStringFits(context, value, budget)) {
+				why = CodecStatus::TooLarge;
+				return false;
+			}
 			size_t length = 0;
 			const char *text = JS_ToCStringLen(context, &length, value);
 			if (text == nullptr) {
@@ -659,6 +1057,11 @@ namespace engine::script {
 				return false;
 			}
 
+			if (budget && (length > CODEC_MAX_BYTES || !budget->Charge(length + 1, 2))) {
+				JS_FreeCString(context, text);
+				why = CodecStatus::TooLarge;
+				return false;
+			}
 			out = ScriptValue{ValueTag::String};
 			out.Text.assign(text, length);
 			JS_FreeCString(context, text);
@@ -682,7 +1085,7 @@ namespace engine::script {
 		}
 
 		if (JS_IsArray(value) != 0) {
-			return ArrayToScriptValue(context, value, out, depth, why);
+			return ArrayToScriptValue(context, value, out, depth, why, budget);
 		}
 		if (JS_IsFunction(context, value)) {
 			// A function, an instance, or anything holding a pointer. **An
@@ -697,7 +1100,7 @@ namespace engine::script {
 				why = CodecStatus::Unsupported;
 				return false;
 			}
-			return ObjectToScriptValue(context, value, out, depth, why);
+			return ObjectToScriptValue(context, value, out, depth, why, budget);
 		}
 
 		why = CodecStatus::Unsupported;
@@ -745,6 +1148,50 @@ namespace engine::script {
 
 	// --- the pumps ------------------------------------------------------------
 
+	bool DeliverJsRemoteEvent(
+		JSContext *context, std::span<const std::byte> bytes, ecs::Entity sender, std::string &error
+	) {
+		auto &bound = JsOf(context);
+		auto &store = *bound.World;
+		if (!bound.Role.Server || (sender != ecs::NULL_ENTITY &&
+								   (!store.Alive(sender) || !store.IsA(sender, scene::PlayerClass())))) {
+			error = "RemoteEvent delivery requires an authority and a live admitted Player";
+			return false;
+		}
+		RemoteEventMessage message;
+		if (!DecodeRemoteEvent(bytes, message)) {
+			error = "malformed RemoteEvent envelope";
+			return false;
+		}
+		const auto eventClass = ecs::Classes::Find(Name("RemoteEvent"));
+		Entity subject = ecs::NULL_ENTITY;
+		bool ambiguous = false;
+		store.Each<const ecs::InstanceClass>([&](Entity entity, const ecs::InstanceClass &) {
+			if (ambiguous || !InstanceVisibleToScript(store, entity, false) ||
+				scene::ScopeOfInstance(store, entity) == scene::ServiceScope::Server ||
+				!store.IsA(entity, eventClass) || store.GetFullName(entity) != message.Event)
+				return;
+			if (subject != ecs::NULL_ENTITY)
+				ambiguous = true;
+			else
+				subject = entity;
+		});
+		if (subject == ecs::NULL_ENTITY || ambiguous) {
+			error = "RemoteEvent target is missing or ambiguous";
+			return false;
+		}
+		JSValue arguments[]{
+			JS_NewStringLen(
+				context, reinterpret_cast<const char *>(message.Payload.data()), message.Payload.size()
+			),
+			MakeJsInstance(context, sender)
+		};
+		error = FireJsSignal(context, SignalKind::RemoteEvent, subject, 2, arguments);
+		for (const JSValue value : arguments)
+			JS_FreeValue(context, value);
+		return error.empty();
+	}
+
 	std::string FireJsSignal(
 		JSContext *context, SignalKind kind, Entity subject, int count, JSValueConst *arguments, Name property
 	) {
@@ -760,8 +1207,7 @@ namespace engine::script {
 				return;
 			}
 
-			JSValue result =
-				JS_Call(context, Held(context, connection.Callback), JS_UNDEFINED, count, arguments);
+			JSValue result = InvokeJsCallback(context, connection.Callback, count, arguments);
 
 			// **Every connection runs even when one throws**, and the first
 			// error is what the host hears about. A handler that threw once
@@ -794,6 +1240,7 @@ namespace engine::script {
 
 	std::string PumpJsChanges(JSContext *context) {
 		JsContext &bound = JsOf(context);
+		if (bound.World != nullptr) bound.Changes.PollAttributes(*bound.World);
 		if (bound.Changes.Empty()) {
 			return {};
 		}
@@ -816,8 +1263,7 @@ namespace engine::script {
 					return;
 				}
 
-				JSValue result =
-					JS_Call(context, Held(context, connection.Callback), JS_UNDEFINED, 0, nullptr);
+				JSValue result = InvokeJsCallback(context, connection.Callback, 0, nullptr);
 				if (JS_IsException(result)) {
 					const std::string message = ExceptionOf(context, "a property listener failed");
 					if (firstError.empty()) {
@@ -916,7 +1362,7 @@ namespace engine::script {
 		}
 
 		std::vector<ChildWaiters::Resumption> ready;
-		bound.Waiters.Advance(*bound.World, bound.World->Time().Tick, ready);
+		bound.Waiters.Advance(*bound.World, bound.Clock.Now(*bound.World), ready);
 
 		std::string firstError;
 		for (const ChildWaiters::Resumption &resumption : ready) {
@@ -939,7 +1385,7 @@ namespace engine::script {
 			// what `ExceptionOf` does: a pending exception left there would
 			// surface in whatever this VM did next, a long way from the resume
 			// that threw.
-			JSValue result = JS_Call(context, Held(context, resolver), JS_UNDEFINED, 1, &child);
+			JSValue result = InvokeJsCallback(context, resolver, 1, &child);
 			if (JS_IsException(result)) {
 				const std::string message = ExceptionOf(context, "a resumed WaitForChild failed");
 				if (firstError.empty()) {
@@ -1119,15 +1565,11 @@ namespace engine::script {
 
 			JSValue argument = JS_UNDEFINED;
 			if (isWait) {
-				argument = JS_NewFloat64(
-					context,
-					static_cast<double>(waited->second) * static_cast<double>(bound.World->Time().Delta)
-				);
+				argument = JS_NewFloat64(context, bound.Clock.SecondsOf(*bound.World, waited->second));
 				bound.WaitTicks.erase(waited);
 			}
 
-			JSValue result =
-				JS_Call(context, Held(context, reference), JS_UNDEFINED, isWait ? 1 : 0, &argument);
+			JSValue result = InvokeJsCallback(context, reference, isWait ? 1 : 0, &argument);
 			if (JS_IsException(result)) {
 				const std::string message = ExceptionOf(context, "a resumed task failed");
 				if (firstError.empty()) {
@@ -1142,7 +1584,7 @@ namespace engine::script {
 
 		// Delayed work first, then deferred - the same order the Luau side
 		// uses, so a world scripted in either language sees one sequence.
-		bound.Tasks.Advance(bound.World->Time().Tick, resume);
+		bound.Tasks.Advance(bound.Clock.Now(*bound.World), resume);
 		bound.Tasks.DrainDeferred(resume);
 		return firstError;
 	}
@@ -1188,6 +1630,14 @@ namespace engine::script {
 		}
 	}
 
+	void InstallJsRemoteEventMembers(JSContext *context, JSValueConst prototype) {
+		static const JSCFunctionListEntry entries[] = {
+			JS_CGETSET_DEF("OnServerEvent", RemoteEventSignal, nullptr),
+			JS_CFUNC_DEF("FireServer", 1, RemoteEventFireServer),
+		};
+		JS_SetPropertyFunctionList(context, prototype, entries, static_cast<int>(std::size(entries)));
+	}
+
 	void InstallJsInstanceMethods(JSContext *context) {
 		JsContext &bound = JsOf(context);
 		JSValue global = JS_GetGlobalObject(context);
@@ -1204,6 +1654,7 @@ namespace engine::script {
 			JS_CGETSET_DEF("PlayerRemoving", InstanceTreeSignal<SignalKind::PlayerRemoving>, nullptr),
 			JS_CGETSET_DEF("CharacterAdded", InstanceTreeSignal<SignalKind::CharacterAdded>, nullptr),
 			JS_CGETSET_DEF("CharacterRemoving", InstanceTreeSignal<SignalKind::CharacterRemoving>, nullptr),
+			JS_CGETSET_DEF("OnParticleCollision", InstanceTreeSignal<SignalKind::ParticleCollision>, nullptr),
 
 			// The 2D tree's input. Same template, because a gui signal is a
 			// handle onto `SignalTable` exactly as a tree signal is - what
@@ -1325,28 +1776,13 @@ namespace engine::script {
 			context, global, "elapsedTime", JS_NewCFunction(context, ClockTime, "elapsedTime", 0)
 		);
 		JS_SetPropertyStr(context, global, "tick", JS_NewCFunction(context, ClockTick, "tick", 0));
-		{
-			JSValue table = JS_NewObject(context);
-			JS_SetPropertyStr(context, table, "now", JS_NewCFunction(context, DateTimeNow, "now", 0));
-			JS_SetPropertyStr(
-				context,
-				table,
-				"fromSimulated",
-				JS_NewCFunction(context, DateTimeFromSimulated, "fromSimulated", 0)
-			);
-			JS_SetPropertyStr(
-				context,
-				table,
-				"fromUnixTimestamp",
-				JS_NewCFunction(context, DateTimeFromUnix, "fromUnixTimestamp", 1)
-			);
-			JS_SetPropertyStr(context, global, "DateTime", table);
-		}
+		InstallDateTime(context, global);
 
 		JS_SetPropertyStr(context, global, "typeOf", JS_NewCFunction(context, TypeOf, "typeOf", 1));
 		JS_SetPropertyStr(context, global, "warn", JS_NewCFunction(context, Warn, "warn", 1));
 
 		InstallJsDatatypes(context, global);
+		InstallJsMeshKernels(context, global);
 
 		// **Before the services, because one of them produces it.** A bound
 		// action's handler is handed an `InputObject`, and a class registered
@@ -1376,6 +1812,9 @@ namespace engine::script {
 		// After `InstallJsInstanceMethods`, which `OpenJsBindings` ran - this
 		// adds the component half of the ECS surface to the table it built.
 		InstallJsEcs(context, global);
+
+		// After the services, whose NodeGraphService the prelude wraps.
+		InstallJsNodeGraph(context, global);
 
 		JS_FreeValue(context, global);
 	}

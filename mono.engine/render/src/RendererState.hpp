@@ -1,8 +1,11 @@
 #pragma once
-
-#include "FramePreparation.hpp"
-#include "GraphHistory.hpp"
-#include "PortalCaptureTreeWork.hpp"
+#include "capture/SpatialDepthFrames.hpp"
+#include "compute/ScriptComputeBridge.hpp"
+#include "pipeline/GraphHistory.hpp"
+#include "portal/PortalCaptureTreeWork.hpp"
+#include "presentation/FramePreparation.hpp"
+#include "presentation/GpuCommandIdentity.hpp"
+#include "weather/WeatherCapture.hpp"
 
 // `Renderer::Impl` - every device object the renderer owns, and the operations
 // over them.
@@ -14,20 +17,26 @@
 // `include/`, and `render/AGENTS.md`'s rule that no SDL header appears in a
 // public header is what confines it to `src/`.
 
-#include "GpuHeap.hpp"
-#include "IndexResidency.hpp"
-#include "InstanceResidency.hpp"
-#include "LodSelection.hpp"
-#include "ParticleWork.hpp"
-#include "PipelineCompiler.hpp"
-#include "RenderStageProbe.hpp"
 #include "RenderTypes.hpp"
-#include "ResourcePreview.hpp"
-#include "ShaderBinary.hpp"
-#include "SurfaceCaptureCache.hpp"
-#include "SurfaceCapturePlan.hpp"
-#include "Tessellation.hpp"
-#include "VulkanTimestamps.hpp"
+#include "compute/ImageGraphGpu.hpp"
+#include "diagnostics/RenderStageProbe.hpp"
+#include "diagnostics/VulkanTimestamps.hpp"
+#include "pipeline/PipelineCompiler.hpp"
+#include "portal/PortalCaptureTreeImport.hpp"
+#include "portal/PortalShadowImageImport.hpp"
+#include "portal/SurfaceCaptureCache.hpp"
+#include "portal/SurfaceCapturePlan.hpp"
+#include "presentation/GpuQueueBatch.hpp"
+#include "presentation/ParticleWork.hpp"
+#include "resources/GpuHeap.hpp"
+#include "resources/IndexResidency.hpp"
+#include "resources/InstanceResidency.hpp"
+#include "resources/LodSelection.hpp"
+#include "resources/ResourcePreview.hpp"
+#include "resources/ShaderBinary.hpp"
+#include "resources/Tessellation.hpp"
+#include "weather/WeatherGpu.hpp"
+#include "weather/WeatherTemporal.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -37,28 +46,35 @@
 #include <engine/graph/PipelineProfile.hpp>
 #include <engine/graph/RenderGraph.hpp>
 #include <engine/graph/Schedule.hpp>
-#include <engine/render/DataFactoryHookBind.hpp>
-#include <engine/render/MeshTable.hpp>
-#include <engine/render/PortalCaptureTreeImport.hpp>
-#include <engine/render/PortalImageImport.hpp>
-#include <engine/render/PortalShadowImageImport.hpp>
+#include <engine/imagegraph/Reference.hpp>
 #include <engine/render/Renderer.hpp>
-#include <engine/render/ShaderCompiler.hpp>
-#include <engine/render/TextureTable.hpp>
-#include <engine/render/VisibilityObservation.hpp>
+#include <engine/render/capture/DataFactoryHookBind.hpp>
+#include <engine/render/capture/VisibilityObservation.hpp>
+#include <engine/render/pipeline/PipelineObserver.hpp>
+#include <engine/render/portal/PortalImageImport.hpp>
+#include <engine/render/raytrace/Bvh.hpp>
+#include <engine/render/resources/MeshTable.hpp>
+#include <engine/render/resources/ShaderCompiler.hpp>
+#include <engine/render/resources/TextureTable.hpp>
+#include <engine/scene/content/TileSets.hpp>
 
 #include <SDL3/SDL_gpu.h>
 #include <SDL3/SDL_video.h>
 #include <glm/mat4x4.hpp>
+#include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
+#include <functional>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -68,6 +84,7 @@
 #include <vector>
 
 namespace engine::render {
+	class StartupCompilation;
 	// Which half of the two-pass transparent-layer capture a draw records.
 	enum class TransparentLayerPhase : uint8_t { None, Nearest, Colour };
 
@@ -85,14 +102,32 @@ namespace engine::render {
 	struct Renderer::Impl {
 		SDL_Window *Window = nullptr;
 		SDL_GPUDevice *Device = nullptr;
+		GpuQueueBatch GpuQueues;
+		GpuDrawPacket *DrawPacketCapture = nullptr;
 		RenderStageProbe StageProbe;
 		DeviceCaps Caps;
+		ImageGraphGpuState ImageGraphs;
+		bool EnsureImageGraphPipelines();
+		// Creates the publication pipeline for one target slot on first use.
+		bool EnsureImageGraphPublication(size_t slot);
+		ImageGraphEvaluation AdvanceImageGraphJob(
+			const ImageGraphJobRequest &,
+			const imagegraph::ExecutionPlan &,
+			std::span<SDL_GPUTexture *const> sourceTextures,
+			std::span<const assets::TextureFormat> sourceFormats,
+			const imagegraph::ImageExtent &published,
+			imagegraph::Diagnostic &
+		);
 
 		using InstalledPipeline = engine::render::InstalledPipeline;
 		using PipelineCompilation = engine::render::PipelineCompilation;
 
 		uint64_t PipelineRevision = 0;
 		uint64_t RenderGeneration = 0;
+		uint64_t SpatialRendererIdentity = 0;
+		uint64_t NextSpatialFrame = 1;
+		SpatialDepthBudget SpatialDepthMemory;
+		SpatialDepthReadback SpatialDepthReads;
 		std::optional<InstalledPipeline> EngineDefault;
 		std::vector<InstalledPipeline> InstalledPipelines;
 		core::Name ActiveGraph;
@@ -123,14 +158,17 @@ namespace engine::render {
 				if (installed.Name != pipeline.Name) continue;
 				installed = std::move(pipeline);
 				installed.Revision = ++PipelineRevision;
+				BuildRoles(installed);
 				return;
 			}
 			pipeline.Revision = ++PipelineRevision;
+			BuildRoles(pipeline);
 			InstalledPipelines.push_back(std::move(pipeline));
 		}
 
 		void InstallDefault(InstalledPipeline pipeline) {
 			pipeline.Revision = ++PipelineRevision;
+			BuildRoles(pipeline);
 			EngineDefault = std::move(pipeline);
 		}
 
@@ -159,7 +197,9 @@ namespace engine::render {
 				.Compiled = pipeline.Compiled,
 				.Schedule = pipeline.Schedule,
 				.Aliases = pipeline.Aliases,
-				.Profile = graph::ProfilePipeline(pipeline.Graph, pipeline.Compiled, viewWidth, viewHeight),
+				.Profile = graph::ProfilePipeline(
+					pipeline.Graph, pipeline.Compiled, viewWidth, viewHeight, pipeline.IdentitySources
+				),
 			};
 		}
 
@@ -193,104 +233,133 @@ namespace engine::render {
 			VolumeLit,
 		};
 
+		// The role one node output plays, or nothing when the node's kind fixes
+		// no role and a later writer of the same resource may still decide.
+		static std::optional<ResourceRole> RoleOfWrite(const graph::Node *node, size_t output) {
+			if (node->Kind == core::Name("shadow")) {
+				return ResourceRole::Shadow;
+			}
+			if (node->Kind == core::Name("last-frame")) {
+				return ResourceRole::PreviousFrame;
+			}
+			if (node->Kind == core::Name("surface-capture")) {
+				constexpr std::array roles{
+					ResourceRole::Surface, ResourceRole::PortalImage, ResourceRole::PortalLight
+				};
+				return output < roles.size() ? roles[output] : ResourceRole::Unknown;
+			}
+			if (node->Kind == core::Name("mirror-capture")) {
+				return ResourceRole::Surface;
+			}
+			if (node->Kind == core::Name("portal-capture")) {
+				// Output 0 is the recursion pool, output 1 the seam
+				// light-field atlas - the default document's order.
+				return output == 0 ? ResourceRole::PortalImage : ResourceRole::PortalLight;
+			}
+			if (node->Kind == core::Name("portal-tonemap")) {
+				return ResourceRole::PortalDisplay;
+			}
+			if (node->Kind == core::Name("gbuffer")) {
+				constexpr std::array roles{
+					ResourceRole::Albedo,
+					ResourceRole::Normal,
+					ResourceRole::Material,
+					ResourceRole::Emissive,
+					ResourceRole::MeshUv,
+					ResourceRole::ObjectIds,
+					ResourceRole::SemanticIds,
+					ResourceRole::PartIds,
+					ResourceRole::Depth,
+				};
+				return output < roles.size() ? roles[output] : ResourceRole::Unknown;
+			}
+			if (node->Kind == core::Name("forward")) {
+				return output == 1 ? ResourceRole::Depth : ResourceRole::Unknown;
+			}
+			if (node->Kind == core::Name("camera-motion")) {
+				return ResourceRole::CameraMotionVectors;
+			}
+			if (node->Kind == core::Name("depth-linearise")) {
+				const auto *background = node->Parameter(core::Name("background"));
+				// Exported zero-background depth must not overwrite lighting's far-background
+				// texture.
+				return background && *background == "zero" ? ResourceRole::Unknown
+														   : ResourceRole::LinearDepth;
+			}
+			if (node->Kind == core::Name("depth-validity")) {
+				return ResourceRole::FirstSurfaceValidity;
+			}
+			if (node->Kind == core::Name("depth-peel")) {
+				constexpr std::array roles{
+					ResourceRole::SecondSurfaceZ,
+					ResourceRole::SecondSurfaceDepth,
+					ResourceRole::SecondSurfaceValidity,
+				};
+				return output < roles.size() ? roles[output] : ResourceRole::Unknown;
+			}
+			if (node->Kind == core::Name("ssao")) {
+				return ResourceRole::Occlusion;
+			}
+			if (node->Kind == core::Name("deferred-lighting")) {
+				return output < node->WritePorts.size() &&
+							   (node->WritePorts[output] == core::Name("lighting-baseline") ||
+								node->WritePorts[output] == core::Name("directional-response") ||
+								(node->WritePorts[output].Text().starts_with("local-light-response-") ||
+								 node->WritePorts[output].Text().starts_with(
+									 "local-light-shadow-visibility-"
+								 )))
+						   ? ResourceRole::Unknown
+						   : ResourceRole::Lit;
+			}
+			if (node->Kind == core::Name("sky")) {
+				return ResourceRole::SkyLit;
+			}
+			if (node->Kind == core::Name("fog")) {
+				return ResourceRole::VolumeLit;
+			}
+			return std::nullopt;
+		}
+
+		// Every resource role of one pipeline, worked out once when it is
+		// installed. An installed graph never changes, and `RoleFor` runs for
+		// every texture a node resolves, so the walk over every node and the
+		// interned kind names it compares must not happen per lookup.
+		static void BuildRoles(InstalledPipeline &pipeline) {
+			pipeline.Roles.clear();
+			for (uint32_t value = 1; value <= pipeline.Graph.Count(); value++) {
+				const graph::Node *node = pipeline.Graph.Find(graph::NodeId{value});
+				if (node == nullptr) {
+					continue;
+				}
+				for (size_t output = 0; output < node->Writes.size(); output++) {
+					const graph::ResourceDesc *desc = pipeline.Graph.FindResourceDesc(node->Writes[output]);
+					if (desc == nullptr) {
+						continue;
+					}
+					const bool decided =
+						std::any_of(pipeline.Roles.begin(), pipeline.Roles.end(), [&](const auto &entry) {
+							return entry.first == desc->Name.Id();
+						});
+					if (decided) {
+						continue;
+					}
+					// The first writer whose kind names a role wins, which is
+					// the order the per-lookup walk used to answer in.
+					if (const auto role = RoleOfWrite(node, output)) {
+						pipeline.Roles.emplace_back(desc->Name.Id(), static_cast<uint8_t>(*role));
+					}
+				}
+			}
+		}
+
 		ResourceRole RoleFor(core::Name resource) const {
 			const InstalledPipeline *pipeline = PipelineFor(ActiveGraph);
 			if (pipeline == nullptr) {
 				return ResourceRole::Unknown;
 			}
-			for (uint32_t value = 1; value <= pipeline->Graph.Count(); value++) {
-				const graph::Node *node = pipeline->Graph.Find(graph::NodeId{value});
-				if (node == nullptr) {
-					continue;
-				}
-				for (size_t output = 0; output < node->Writes.size(); output++) {
-					const graph::ResourceDesc *desc = pipeline->Graph.FindResource(node->Writes[output]);
-					if (desc == nullptr || desc->Name != resource) {
-						continue;
-					}
-					if (node->Kind == core::Name("shadow")) {
-						return ResourceRole::Shadow;
-					}
-					if (node->Kind == core::Name("last-frame")) {
-						return ResourceRole::PreviousFrame;
-					}
-					if (node->Kind == core::Name("surface-capture")) {
-						constexpr std::array roles{
-							ResourceRole::Surface, ResourceRole::PortalImage, ResourceRole::PortalLight
-						};
-						return output < roles.size() ? roles[output] : ResourceRole::Unknown;
-					}
-					if (node->Kind == core::Name("mirror-capture")) {
-						return ResourceRole::Surface;
-					}
-					if (node->Kind == core::Name("portal-capture")) {
-						// Output 0 is the recursion pool, output 1 the seam
-						// light-field atlas - the default document's order.
-						return output == 0 ? ResourceRole::PortalImage : ResourceRole::PortalLight;
-					}
-					if (node->Kind == core::Name("portal-tonemap")) {
-						return ResourceRole::PortalDisplay;
-					}
-					if (node->Kind == core::Name("gbuffer")) {
-						constexpr std::array roles{
-							ResourceRole::Albedo,
-							ResourceRole::Normal,
-							ResourceRole::Material,
-							ResourceRole::Emissive,
-							ResourceRole::MeshUv,
-							ResourceRole::ObjectIds,
-							ResourceRole::SemanticIds,
-							ResourceRole::PartIds,
-							ResourceRole::Depth,
-						};
-						return output < roles.size() ? roles[output] : ResourceRole::Unknown;
-					}
-					if (node->Kind == core::Name("forward")) {
-						return output == 1 ? ResourceRole::Depth : ResourceRole::Unknown;
-					}
-					if (node->Kind == core::Name("camera-motion")) {
-						return ResourceRole::CameraMotionVectors;
-					}
-					if (node->Kind == core::Name("depth-linearise")) {
-						const auto *background = node->Parameter(core::Name("background"));
-						// Exported zero-background depth must not overwrite lighting's far-background
-						// texture.
-						return background && *background == "zero" ? ResourceRole::Unknown
-																   : ResourceRole::LinearDepth;
-					}
-					if (node->Kind == core::Name("depth-validity")) {
-						return ResourceRole::FirstSurfaceValidity;
-					}
-					if (node->Kind == core::Name("depth-peel")) {
-						constexpr std::array roles{
-							ResourceRole::SecondSurfaceZ,
-							ResourceRole::SecondSurfaceDepth,
-							ResourceRole::SecondSurfaceValidity,
-						};
-						return output < roles.size() ? roles[output] : ResourceRole::Unknown;
-					}
-					if (node->Kind == core::Name("ssao")) {
-						return ResourceRole::Occlusion;
-					}
-					if (node->Kind == core::Name("deferred-lighting")) {
-						return output < node->WritePorts.size() &&
-									   (node->WritePorts[output] == core::Name("lighting-baseline") ||
-										node->WritePorts[output] == core::Name("directional-response") ||
-										(node->WritePorts[output].Text().starts_with(
-											 "local-light-response-"
-										 ) ||
-										 node->WritePorts[output].Text().starts_with(
-											 "local-light-shadow-visibility-"
-										 )))
-								   ? ResourceRole::Unknown
-								   : ResourceRole::Lit;
-					}
-					if (node->Kind == core::Name("sky")) {
-						return ResourceRole::SkyLit;
-					}
-					if (node->Kind == core::Name("fog")) {
-						return ResourceRole::VolumeLit;
-					}
+			for (const auto &[identifier, role] : pipeline->Roles) {
+				if (identifier == resource.Id()) {
+					return static_cast<ResourceRole>(role);
 				}
 			}
 			return ResourceRole::Unknown;
@@ -313,6 +382,20 @@ namespace engine::render {
 
 		PreviewReadback Preview;
 		core::Name Inspected;
+
+		// The pipeline ObservePipeline named, the frame being recorded and the
+		// last one published.
+		core::Name ObservedPipeline;
+		graph::EngineObserver Observer;
+		PipelineRun ObservedScratch;
+		PipelineRun ObservedRun;
+		uint64_t ObservedFrame = 0;
+		int64_t ObservedStart = 0;
+		int64_t ObservedNodeStart = 0;
+
+		// The observer for this pipeline's execution, or null. The first view of a
+		// frame publishes the frame before it.
+		graph::EngineObserver *ObserverFor(core::Name pipeline);
 		size_t InspectedSlot = Renderer::ANY_VIEWPORT;
 		uint64_t FrameCounter = 0;
 		bool PreviewSubmitted = false;
@@ -332,6 +415,28 @@ namespace engine::render {
 			}
 		};
 		BatchSubmitResult BatchSubmit;
+		struct FrameBatchScratch {
+			std::vector<FrameViewIdentity> Identities;
+			std::vector<FrameViewGroup> Groups;
+			std::vector<size_t> Order;
+			std::vector<ViewMutationIdentity> Restorations;
+			std::vector<const InstalledPipeline *> PlannedPipelines;
+			std::vector<uint64_t> Worlds;
+
+			void Clear() {
+				Identities.clear();
+				Order.clear();
+				Restorations.clear();
+				PlannedPipelines.clear();
+				Worlds.clear();
+				// Keep nested capacities without retaining borrowed pipeline identities.
+				for (FrameViewGroup &group : Groups) {
+					group.Identity = {};
+					group.Views.clear();
+				}
+			}
+		};
+		FrameBatchScratch BatchScratch;
 		bool BatchActive = false;
 		bool BatchFirst = false;
 		bool BatchFinal = false;
@@ -344,6 +449,7 @@ namespace engine::render {
 		size_t BatchViewIndex = 0;
 		size_t BatchWorldIndex = 0;
 		SDL_GPUTexture *BatchSwapchain = nullptr;
+		SDL_GPUCommandBuffer *BatchPresentationCommand = nullptr;
 		uint32_t BatchWidth = 0;
 		uint32_t BatchHeight = 0;
 		uint32_t BatchTimingSlot = VulkanTimestamps::NO_SLOT;
@@ -474,7 +580,7 @@ namespace engine::render {
 			PendingCaptureTimings[slot].clear();
 		}
 
-		static constexpr uint32_t SURFACE_FRAGMENT_SAMPLERS = 13;
+		static constexpr uint32_t SURFACE_FRAGMENT_SAMPLERS = 16;
 		SDL_GPUGraphicsPipeline *OpaquePipeline = nullptr;
 		// Optional built-in states compile on first use. Arrays outlive startup's
 		// stack descriptors; their pointers are rebound after records have moved.
@@ -571,9 +677,11 @@ namespace engine::render {
 		SDL_GPUGraphicsPipeline *InterfaceLayerColourPipeline = nullptr;
 		bool EnsureInterfaceLayer();
 		SDL_GPUGraphicsPipeline *SsaoPipeline = nullptr;
+		SDL_GPUGraphicsPipeline *SsaoUpsamplePipeline = nullptr;
 		SDL_GPUGraphicsPipeline *PackChannelsPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *DeferredLightingPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *SkyPipeline = nullptr;
+		SDL_GPUGraphicsPipeline *WeatherFallbackPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *VolumePipeline = nullptr;
 		SDL_GPUGraphicsPipeline *BloomPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *DepthOfFieldPipeline = nullptr;
@@ -585,6 +693,60 @@ namespace engine::render {
 		SDL_GPUGraphicsPipeline *TonemapPipeline = nullptr;
 		SDL_GPUComputePipeline *EnvironmentSkyCompute = nullptr;
 		SDL_GPUComputePipeline *EnvironmentCloudCompute = nullptr;
+		SDL_GPUComputePipeline *WeatherClockCompute = nullptr;
+		SDL_GPUComputePipeline *WeatherFieldCompute = nullptr;
+		SDL_GPUComputePipeline *WeatherShadowCompute = nullptr;
+		SDL_GPUComputePipeline *WeatherSummaryCompute = nullptr;
+		SDL_GPUComputePipeline *WeatherRaysCompute = nullptr;
+		// Bakes a world's field into `WeatherBake`; see weather-bake.comp.
+		SDL_GPUComputePipeline *WeatherBakeCompute = nullptr;
+		// Bakes clipmap level 0 from it; see weather-detail.comp.
+		SDL_GPUComputePipeline *WeatherDetailCompute = nullptr;
+		// Fills the march's 3D binding where no world bake exists (captures).
+		WeatherBake WeatherFallbackBake;
+		SDL_GPUComputePipeline *WeatherTemporalCompute = nullptr;
+		SDL_GPUComputePipeline *WeatherReconstructCompute = nullptr;
+		struct WeatherTemporalTarget {
+			size_t Slot = 0;
+			uint64_t World = 0;
+			core::Name Pipeline;
+			WeatherTemporalHistory History;
+		};
+		std::vector<WeatherTemporalTarget> WeatherTemporalTargets;
+		WeatherTemporalHistory &WeatherTemporalAt(size_t slot, uint64_t world, core::Name pipeline);
+		void ReleaseWeatherTemporalSlot(size_t slot);
+		void ForgetWeatherTemporalWorld(uint64_t world);
+		void ReleaseWeatherTemporalHistories();
+		void CommitWeatherTemporalWrites(const void *command);
+		void DiscardWeatherTemporalWrites(const void *command = nullptr);
+		SDL_GPUComputePipeline *WeatherEvolutionCompute = nullptr;
+		// Private fixture clock; live weather presentation uses steady_clock when absent.
+		std::optional<double> WeatherPresentationSeconds;
+		std::vector<WeatherGpuGeneration> WeatherGenerations;
+		// The resident weather field a pipeline keeps for one world, or null.
+		// Every pass that reads a world's field finds it here.
+		WeatherGpuGeneration *WeatherFieldOf(uint64_t world, core::Name pipeline) {
+			for (WeatherGpuGeneration &generation : WeatherGenerations)
+				if (generation.World == world && generation.Pipeline == pipeline) return &generation;
+			return nullptr;
+		}
+		std::vector<std::unique_ptr<WeatherPhysicalOwner>> WeatherPhysicalOwners;
+		WeatherPhysicalOwner &WeatherPhysicalFor(uint64_t world, uint64_t recipeSignature);
+		void PruneWeatherPhysicalOwners();
+		std::vector<WeatherGpuWorldView> WeatherViews;
+		bool HasPendingWeatherWork(uint64_t world = 0) const {
+			for (const auto &owner : WeatherPhysicalOwners)
+				if ((!world || owner->World == world) && (owner->Physical.Fence || owner->CatchupPending))
+					return true;
+			for (const auto &generation : WeatherGenerations)
+				if ((!world || generation.World == world) &&
+					(generation.Topology.WorkActive || generation.Topology.ClassificationActive ||
+					 generation.TransitionAlpha < 1.0f))
+					return true;
+			return false;
+		}
+		void ForgetWeatherWorld(uint64_t world);
+		void ReleaseWeatherPipelines();
 
 		// Each owner selects one grade. Missing owners use the engine tonemap.
 		struct PostProcessVariant {
@@ -592,6 +754,22 @@ namespace engine::render {
 			assets::ContentHash CodeHash;
 			SDL_GPUGraphicsPipeline *Pipeline = nullptr;
 		};
+		// An authored pass: one pipeline that fills scratch and one that blends
+		// over the lit image by alpha.
+		struct PassVariant {
+			assets::ContentHash CodeHash;
+			SDL_GPUGraphicsPipeline *Scratch = nullptr;
+			SDL_GPUGraphicsPipeline *Composite = nullptr;
+			// Set instead of the two above for a compute pass.
+			SDL_GPUComputePipeline *Compute = nullptr;
+			// The named images the pass reads, bound after the G-buffer.
+			std::vector<core::Name> Images;
+		};
+		std::unordered_map<uint64_t, PassVariant> PassPipelines;
+		void ReleasePass(PassVariant &variant);
+		std::unordered_map<uint64_t, assets::ContentHash> PassRefusals;
+		std::array<scene::ResolvedPass, scene::MAX_RENDER_PASSES> Passes{};
+		size_t PassCount = 0;
 		std::unordered_map<uint32_t, PostProcessVariant> PostProcessPipelines;
 
 		struct PbrDimensions {
@@ -608,6 +786,8 @@ namespace engine::render {
 			bool FirstSurfaceValidity = false;
 			bool SecondSurface = false;
 			bool CameraMotion = false;
+			// Whether ambient occlusion traces into a half-resolution target first.
+			bool HalfOcclusion = false;
 
 			bool operator==(const PbrDimensions &) const = default;
 		};
@@ -621,6 +801,16 @@ namespace engine::render {
 			SDL_GPUTexture *ObjectIds = nullptr;
 			SDL_GPUTexture *SemanticIds = nullptr;
 			SDL_GPUTexture *PartIds = nullptr;
+			// Authored passes: the lit image they read and what each leaves for the
+			// next, at Lit size, made on the first frame that runs one.
+			SDL_GPUTexture *PassColour = nullptr;
+			std::array<SDL_GPUTexture *, 2> PassScratch{};
+			// Images passes drew by `Output` name, and the part of each drawn.
+			struct PassImage {
+				SDL_GPUTexture *Texture = nullptr;
+				glm::vec2 Scale{1.0f};
+			};
+			std::unordered_map<uint32_t, PassImage> PassImages;
 			SDL_GPUTexture *LinearDepth = nullptr;
 			SDL_GPUTexture *FirstSurfaceValidity = nullptr;
 			SDL_GPUTexture *CameraMotionVectors = nullptr;
@@ -637,6 +827,8 @@ namespace engine::render {
 			SDL_GPUTexture *SecondSurfaceDepth = nullptr;
 			SDL_GPUTexture *SecondSurfaceValidity = nullptr;
 			SDL_GPUTexture *Occlusion = nullptr;
+			// Half-resolution trace target, present only for `HalfOcclusion`.
+			SDL_GPUTexture *HalfOcclusion = nullptr;
 			// Kept with the allocation so a graph cache hit retains the frame that
 			// actually produced this occlusion image.
 			AmbientOcclusionProvenance OcclusionProvenance;
@@ -679,7 +871,8 @@ namespace engine::render {
 			SDL_GPUTexture *destination,
 			uint32_t width,
 			uint32_t height,
-			uint32_t &dispatches
+			uint32_t &dispatches,
+			const std::function<void()> &beginWork
 		);
 		bool RecordEnvironmentClouds(
 			const scene::Environment &environment,
@@ -688,8 +881,14 @@ namespace engine::render {
 			SDL_GPUTexture *destination,
 			uint32_t width,
 			uint32_t height,
-			uint32_t &dispatches
+			uint32_t &dispatches,
+			bool opaqueSkySource,
+			const std::function<void()> &beginWork,
+			bool weatherIntegrationEnabled = false
 		);
+		bool IsBlackEnvironment(
+			const scene::Environment &environment, const void *command, SDL_GPUTexture *texture
+		) const;
 		void ReleaseEnvironments();
 		void CommitEnvironmentWrites(SDL_GPUCommandBuffer *command);
 		void DiscardEnvironmentWrites(SDL_GPUCommandBuffer *command = nullptr);
@@ -725,6 +924,9 @@ namespace engine::render {
 				uint32_t Height = 0;
 				uint64_t HistorySignature = 0;
 				bool HistoryReady = false;
+				// `FrameCounter` when the texture was last handed out. See
+				// `ReleaseIdleFrameTargets`.
+				uint64_t UsedFrame = 0;
 			};
 
 			std::vector<GraphTarget> Targets;
@@ -781,9 +983,15 @@ namespace engine::render {
 				uint32_t Frame = 0;
 				uint64_t Sequence = 0;
 			};
+			struct StagedSpatialDepth {
+				size_t Slot = 0;
+				SpatialDepthFrameKey Key;
+				bool Publishable = false;
+			};
 			struct PendingSceneSubmission {
 				SDL_GPUFence *Fence = nullptr;
 				std::vector<StagedSceneFrame> Frames;
+				std::vector<StagedSpatialDepth> SpatialDepths;
 				std::array<uint32_t, RESOURCE_IMAGE_CAPACITY> Images{};
 				uint32_t ImageCount = 0;
 			};
@@ -823,6 +1031,7 @@ namespace engine::render {
 			size_t NextResidentCache = 0;
 			uint64_t NextResourceImageToken = 1;
 			std::vector<StagedSceneFrame> StagedSceneFrames;
+			std::vector<StagedSpatialDepth> StagedSpatialDepths;
 			std::vector<PendingSceneSubmission> PendingSceneSubmissions;
 			std::vector<SDL_GPUTexture *> RetiredTextures;
 		};
@@ -832,14 +1041,18 @@ namespace engine::render {
 		using ResourcePreviewTarget = GraphResourceCache::ResourcePreviewTarget;
 		using StagedSceneFrame = GraphResourceCache::StagedSceneFrame;
 		using PendingSceneSubmission = GraphResourceCache::PendingSceneSubmission;
+		using StagedSpatialDepth = GraphResourceCache::StagedSpatialDepth;
 		using ResourceImageSlot = GraphResourceCache::ResourceImageSlot;
 		using ResourceImagePhase = GraphResourceCache::ResourceImagePhase;
 		using ResidentImagePair = GraphResourceCache::ResidentImagePair;
 		static constexpr size_t RESOURCE_IMAGE_CAPACITY = GraphResourceCache::RESOURCE_IMAGE_CAPACITY;
 		GraphResourceCache GraphResources;
 
-		// Authored buffers are transient scratch. These caps bound a document before
-		// one unchecked width, height and stride turn into an unbounded allocation.
+		// One device owner accounts for ordinary graph buffers and every compute VM.
+		std::shared_ptr<ScriptComputeBridge> ComputeRegistry{};
+		uint64_t GraphBufferBytes() const;
+		uint64_t ComputeBufferBytes() const;
+		// Bound unchecked width, height and stride before resource allocation.
 		static constexpr uint64_t MAX_GRAPH_BUFFER_BYTES = 64u * 1024u * 1024u;
 		static constexpr uint64_t MAX_GRAPH_BUFFER_TOTAL_BYTES = 256u * 1024u * 1024u;
 		struct TessellationState {
@@ -890,12 +1103,21 @@ namespace engine::render {
 		void DiscardPendingGraphHistoryWrites(SDL_GPUCommandBuffer *command = nullptr);
 		void ClearSubmittedGraphHistoryWrites();
 		core::Name GraphTargetName(const InstalledPipeline &pipeline, core::Name resource) const;
+		// Makes room for a frame-wide target at a new extent without releasing
+		// the extent it has. Returns true when an earlier extent that matches was
+		// swapped into `current`; otherwise `current`'s texture has been set
+		// aside as a later row and the caller creates a new one. The target list
+		// may grow, so `current` must not be used after a false return.
+		bool RetainFrameTargetExtent(
+			GraphTarget &current, SDL_GPUTextureFormat format, uint32_t width, uint32_t height
+		);
 		NamedTexture EnsureGraphTarget(
 			const InstalledPipeline &pipeline,
 			graph::ResourceId resource,
 			uint64_t owner,
 			uint32_t viewWidth,
-			uint32_t viewHeight
+			uint32_t viewHeight,
+			bool authoredExtent = false
 		);
 		SDL_GPUBuffer *FindGraphBuffer(
 			const InstalledPipeline &pipeline, core::Name resource, graph::NodeScope scope, uint64_t owner
@@ -905,7 +1127,8 @@ namespace engine::render {
 			graph::ResourceId resource,
 			uint64_t owner,
 			uint32_t viewWidth,
-			uint32_t viewHeight
+			uint32_t viewHeight,
+			uint64_t actualBytes = 0
 		);
 
 		struct GraphRasterPipeline {
@@ -938,6 +1161,20 @@ namespace engine::render {
 		};
 		std::vector<GraphCaptureReceipt> GraphCaptureReceipts;
 		std::unordered_map<std::string, uint64_t> GraphCaptureFrames;
+
+		// Cooked shader assets registered for graph nodes, by name then stage.
+		// See `Renderer::AddGraphShader`.
+		struct GraphShaderModule {
+			ShaderStage Stage = ShaderStage::Fragment;
+			std::string EntryPoint;
+			std::vector<uint8_t> SpirV;
+			std::vector<uint8_t> Msl;
+		};
+		std::unordered_map<std::string, std::vector<GraphShaderModule>> GraphShaders;
+
+		// Releases every cached graph raster and compute pipeline, so nodes
+		// rebuild against changed graph shaders. Targets and buffers stay.
+		void ReleaseGraphPipelines();
 
 		bool GraphShaderCode(
 			const graph::Node &node, ShaderStage stage, std::vector<uint8_t> &bytes, std::string &entryPoint
@@ -981,6 +1218,9 @@ namespace engine::render {
 		// behind a wall. Null when the shader failed to build, which disables
 		// the grid and nothing else.
 		SDL_GPUGraphicsPipeline *GridPipeline = nullptr;
+		SDL_GPUGraphicsPipeline *HdrGridPipeline = nullptr;
+		// Grid-only composition reads the immutable colour and depth in one draw.
+		SDL_GPUGraphicsPipeline *HdrGridCompositePipeline = nullptr;
 
 		// --- shader variants --------------------------------------------------
 		//
@@ -1013,6 +1253,25 @@ namespace engine::render {
 			SDL_GPUGraphicsPipeline *PackedTransparent = nullptr;
 			SDL_GPUGraphicsPipeline *PackedHdrOpaque = nullptr;
 			SDL_GPUGraphicsPipeline *PackedHdrTransparent = nullptr;
+			// A surface's own G-buffer draw; null for a whole program, which is
+			// drawn lit ahead of the pass.
+			SDL_GPUShader *GBufferFragment = nullptr;
+			SDL_GPUGraphicsPipeline *GBuffer = nullptr;
+			SDL_GPUGraphicsPipeline *PackedGBuffer = nullptr;
+			// A surface with a `Vertex` hook: its own vertex stages, in
+			// `VertexStage` order, and shadow pipelines that move with it.
+			std::array<SDL_GPUShader *, 4> Vertex{};
+			SDL_GPUGraphicsPipeline *Shadow = nullptr;
+			SDL_GPUGraphicsPipeline *PackedShadow = nullptr;
+			bool Deformed() const {
+				return Vertex[0] != nullptr;
+			}
+			// Which authored texture slots are arrays; see `MaterialArraySlots`.
+			uint8_t ArraySlots = 0;
+			// Drawn ahead of the G-buffer rather than in it.
+			bool DrawnAhead() const {
+				return HdrOpaque != nullptr && GBuffer == nullptr;
+			}
 		};
 
 		// A material name resolves within its residency owner.
@@ -1064,7 +1323,12 @@ namespace engine::render {
 		SDL_GPUVertexAttribute VariantAttributes[5]{};
 		SDL_GPUColorTargetDescription VariantOpaqueTarget{};
 		SDL_GPUColorTargetDescription VariantBlendedTarget{};
+		std::array<SDL_GPUColorTargetDescription, 8> VariantGBufferTargets{};
 		SDL_GPUGraphicsPipelineCreateInfo VariantOpaqueInfo{};
+		// The shadow pipeline's description and fragment stage, for a surface
+		// whose `Vertex` hook moves its shadow.
+		SDL_GPUGraphicsPipelineCreateInfo VariantShadowInfo{};
+		SDL_GPUShader *ShadowFragmentShader = nullptr;
 		SDL_GPUGraphicsPipelineCreateInfo VariantBlendedInfo{};
 		bool VariantsReady = false;
 		//@}
@@ -1075,6 +1339,8 @@ namespace engine::render {
 			// Anything with no variants: the shadow, overlay, particle and
 			// ribbon passes. A slot's shader is ignored while one is bound.
 			Other,
+			// The shadow map: the engine's pipeline, or a deforming surface's own.
+			Shadow,
 			GBuffer,
 			DepthPeel,
 			Opaque,
@@ -1098,7 +1364,7 @@ namespace engine::render {
 
 		// Indices surviving culling.
 		std::vector<uint32_t> Visible;
-		// Camera and portal selection read Drawable throughout synchronous Begin/Finish.
+		// Camera and portal selection borrow input or Drawable during synchronous Begin/Finish.
 		std::span<const scene::DrawInstance> VisibleInstances;
 
 		// The whole draw list, ordered for the surface camera. What the shadow
@@ -1144,8 +1410,38 @@ namespace engine::render {
 		// Named resources can change without changing any submitted draw row.
 		// Active view scope for native environment, particle and ribbon texture bindings.
 		core::Name ActiveContentOwner;
+		core::Name ActiveImageGraphWorld;
+		core::Name ActiveLocalImageGraphWorld;
 		static core::Name MeshContentOwner(core::Name name, core::Name owner);
-		static core::Name TextureContentOwner(core::Name name, core::Name owner);
+		// The mesh namespace for `name` drawn by a view scoped to `owner`, from
+		// `world`. Studio views keep assets shared but upload each world's
+		// `editable-mesh://` names under the world, because the name is an entity
+		// id two worlds can share; one uploaded under the world is found there.
+		core::Name ViewMeshOwner(core::Name name, core::Name owner, core::Name world) const {
+			const core::Name scoped = MeshContentOwner(name, owner);
+			if (scoped.IsValid() || !world.IsValid() || !name.Text().starts_with("editable-mesh://"))
+				return scoped;
+			return Meshes.Has(name, world) ? world : scoped;
+		}
+		static core::Name TextureContentOwner(core::Name name, core::Name owner, core::Name world = {});
+		// See `Renderer::SetShaderOwnersFollowWorlds`.
+		bool ShaderOwnersFollowWorlds = false;
+		// The shader namespace for a row of `view` from `sourceWorld`.
+		core::Name ShaderOwnerOf(const View &view, core::Name sourceWorld) const {
+			if (!ShaderOwnersFollowWorlds) return view.ContentOwnerOf(sourceWorld);
+			return sourceWorld.IsValid() ? sourceWorld : view.WorldName;
+		}
+		core::Name TextureContentOwnerWithFallback(
+			core::Name name, core::Name owner, core::Name world, core::Name authoredWorld
+		) const {
+			const core::Name local = TextureContentOwner(name, owner, world);
+			if (!authoredWorld.IsValid() || authoredWorld == world || Textures.Find(name, local) != nullptr)
+				return local;
+			return TextureContentOwner(name, owner, authoredWorld);
+		}
+		core::Name ParticleTextureOwner(
+			core::Name name, core::Name contentOwner, core::Name sourceWorld, core::Name authoredWorld
+		) const;
 
 		uint64_t ResourceEpoch = 0;
 
@@ -1242,6 +1538,7 @@ namespace engine::render {
 		float GodRayIntensity = 0.0f;
 		float GodRayThreshold = 1.0f;
 		float GodRayRadius = 48.0f;
+		scene::StarsEffect Stars{.Enabled = false};
 		scene::Environment EnvironmentState;
 		std::array<scene::VolumeState, scene::MAX_SCENE_VOLUMES> Volumes{};
 		size_t VolumeCount = 0;
@@ -1251,6 +1548,11 @@ namespace engine::render {
 		std::vector<scene::CloudDensityGpuNode> CloudDensityUploadedNodes;
 		std::array<scene::ShaderLensState, scene::MAX_SCENE_SHADER_LENSES> ShaderLenses{};
 		size_t ShaderLensCount = 0;
+		// The world feature layer and occlusion quality from the last
+		// `SetLighting`, kept so `CurrentLighting` hands every pass what the
+		// world authored rather than defaults.
+		scene::RenderFeaturePolicy WorldRenderFeatures;
+		bool HalfResolutionAmbientOcclusion = false;
 
 		// What is in each slot of the instance buffer, filled in the same loop
 		// that fills the buffer itself.
@@ -1261,6 +1563,10 @@ namespace engine::render {
 		std::vector<const MeshEntry *> SlotMesh;
 		std::vector<core::Name> SlotTexture;
 		std::vector<core::Name> SlotContentOwner;
+		// Each slot's shader namespace; see `ShaderOwnerOf`.
+		std::vector<core::Name> SlotShaderOwner;
+		std::vector<core::Name> SlotImageGraphWorld;
+		std::vector<core::Name> SlotImageGraphFallbackWorld;
 		std::vector<core::Name> SlotNormalMap;
 		std::vector<core::Name> SlotRoughnessMap;
 		std::vector<core::Name> SlotOcclusionMap;
@@ -1273,6 +1579,15 @@ namespace engine::render {
 		std::vector<float> SlotTransmissionFactor;
 		std::vector<float> SlotIndexOfRefraction;
 		std::vector<float> SlotThickness;
+		// An authored material's values per slot.
+		struct MaterialValues {
+			float Values[16] = {};
+			uint16_t Mask = 0;
+			bool operator==(const MaterialValues &) const = default;
+		};
+		std::vector<core::Name> SlotMaterialTexture0;
+		std::vector<core::Name> SlotMaterialTexture1;
+		std::vector<MaterialValues> SlotMaterialValues;
 		std::vector<scene::SurfaceResampleMode> SlotResample;
 		// Whether a shadow run needs per-material alpha or seam state.
 		std::vector<uint8_t> SlotShadowDetail;
@@ -1319,6 +1634,9 @@ namespace engine::render {
 		SDL_GPUBuffer *InstanceBuffer = nullptr;
 		SDL_GPUTransferBuffer *InstanceTransfer = nullptr;
 		uint32_t InstanceCapacity = 0;
+		SDL_GPUBuffer *InstancePrefixBuffer = nullptr;
+		uint32_t InstancePrefixCapacityBytes = 0;
+		bool EnsureInstancePrefixCapacity(uint32_t bytes);
 		SDL_GPUBuffer *InstanceIndexBuffer = nullptr;
 		SDL_GPUTransferBuffer *InstanceIndexTransfer = nullptr;
 		uint32_t InstanceIndexCapacity = 0;
@@ -1326,6 +1644,11 @@ namespace engine::render {
 		SDL_GPUTransferBuffer *SkinOffsetTransfer = nullptr;
 		SDL_GPUBuffer *JointBuffer = nullptr;
 		SDL_GPUTransferBuffer *JointTransfer = nullptr;
+		// Bound in place of any instance storage buffer a view has not set up.
+		// A view that packed no instances leaves the four above unset or naming
+		// another view's buffers, and it draws no instanced geometry, so this is
+		// never read; it exists so a scene pass always binds valid buffers.
+		SDL_GPUBuffer *EmptyStorageBuffer = nullptr;
 
 		// Packed rows are world-owned. Several cameras looking at one world share
 		// this pool and upload changed rows once; each target keeps only its own
@@ -1478,6 +1801,26 @@ namespace engine::render {
 		};
 		OcclusionPlan OcclusionFrame;
 
+		// Parsed UDIM sets by slot name id. A set is one interned name, so its
+		// parse never changes and is kept for the renderer's life.
+		std::unordered_map<uint32_t, std::vector<scene::UdimTile>> TileSets;
+		// Content on its way: requested, or an image graph output not published yet.
+		bool AwaitingTexture(const core::Name &name, core::Name owner) const {
+			return Textures.Expecting(name, owner) ||
+				   (name.IsValid() && imagegraph::IsReference(name.Text()));
+		}
+		// Whether a set's tile draws. An explicit set's tiles always do, with the slot's
+		// default until their texture arrives; a prefix set only probes for its tiles.
+		bool TileDraws(core::Name set, const core::Name &texture, core::Name owner) const {
+			return !set.Text().starts_with("udim://") || Textures.Find(texture, owner) != nullptr ||
+				   AwaitingTexture(texture, owner);
+		}
+		const std::vector<scene::UdimTile> &TileSetOf(core::Name name) {
+			auto [found, inserted] = TileSets.try_emplace(name.Id());
+			if (inserted) found->second = scene::ExpandTileSet(name.Text());
+			return found->second;
+		}
+
 		// Whether two slots may share one instanced draw. Everything a run
 		// binds per draw has to agree, so this is the run-break rule - the one
 		// `DrawSlots` walks with and the occlusion plan must walk with, or the
@@ -1486,6 +1829,9 @@ namespace engine::render {
 			return SlotLod[next] == SlotLod[slot] && SlotMesh[next] == SlotMesh[slot] &&
 				   SlotTexture[next] == SlotTexture[slot] &&
 				   SlotContentOwner[next] == SlotContentOwner[slot] &&
+				   SlotShaderOwner[next] == SlotShaderOwner[slot] &&
+				   SlotImageGraphWorld[next] == SlotImageGraphWorld[slot] &&
+				   SlotImageGraphFallbackWorld[next] == SlotImageGraphFallbackWorld[slot] &&
 				   SlotNormalMap[next] == SlotNormalMap[slot] &&
 				   SlotRoughnessMap[next] == SlotRoughnessMap[slot] &&
 				   SlotOcclusionMap[next] == SlotOcclusionMap[slot] &&
@@ -1497,9 +1843,12 @@ namespace engine::render {
 				   SlotSpecularFactor[next] == SlotSpecularFactor[slot] &&
 				   SlotTransmissionFactor[next] == SlotTransmissionFactor[slot] &&
 				   SlotIndexOfRefraction[next] == SlotIndexOfRefraction[slot] &&
-				   SlotThickness[next] == SlotThickness[slot] && SlotResample[next] == SlotResample[slot] &&
-				   SlotShader[next] == SlotShader[slot] && SlotSeam[next] == SlotSeam[slot] &&
-				   SlotSeamFirst[next] == SlotSeamFirst[slot] &&
+				   SlotThickness[next] == SlotThickness[slot] &&
+				   SlotMaterialTexture0[next] == SlotMaterialTexture0[slot] &&
+				   SlotMaterialTexture1[next] == SlotMaterialTexture1[slot] &&
+				   SlotMaterialValues[next] == SlotMaterialValues[slot] &&
+				   SlotResample[next] == SlotResample[slot] && SlotShader[next] == SlotShader[slot] &&
+				   SlotSeam[next] == SlotSeam[slot] && SlotSeamFirst[next] == SlotSeamFirst[slot] &&
 				   SlotSeamSecond[next] == SlotSeamSecond[slot] &&
 				   SlotSeamCentre[next] == SlotSeamCentre[slot] &&
 				   SlotSeamLight[next] == SlotSeamLight[slot] && SlotTwoSided[next] == SlotTwoSided[slot];
@@ -1544,47 +1893,85 @@ namespace engine::render {
 		SDL_GPUComputePipeline *ParticleEmit = nullptr;
 		SDL_GPUComputePipeline *ParticleScatter = nullptr;
 
-		// The analytical storm field shares no allocation or simulation path with
-		// authored emitters. Its one state row is both compute storage and the
-		// vertex stream. A bounded front cohort feeds the depth-sliced cloud draw,
-		// so even fifty million particles remain device-local.
+		// Authored initial conditions seed device-local state. Only a bounded draw
+		// cohort crosses the raster pipeline; the full requested population stays
+		// resident and is stepped on the device.
 		SDL_GPUComputePipeline *GpuParticleFieldStep = nullptr;
 		SDL_GPUGraphicsPipeline *GpuParticleFieldPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *HdrGpuParticleFieldPipeline = nullptr;
 		struct GpuParticleFieldWorld {
 			uint64_t Id = 0;
 			core::Name Name;
+			ecs::Entity Source = ecs::NULL_ENTITY;
+			bool Weather = false;
+			size_t ViewSlot = 0;
 			SDL_GPUBuffer *States = nullptr;
 			uint32_t Capacity = 0;
 			uint32_t ActiveCount = 0;
 			uint32_t RequestedCount = 0;
 			uint32_t Seed = 0;
 			uint8_t Layers = 0;
-			float TopHeight = 1.0f;
-			float CentreY = 0.0f;
-			core::Vector3 Centre;
-			float CoreRadius = 1.0f;
-			float InfluenceRadius = 1.0f;
+			SDL_GPUBuffer *Samples = nullptr;
+			SDL_GPUTransferBuffer *SampleTransfer = nullptr;
+			uint32_t SampleCapacity = 0;
+			bool SamplesDirty = true;
+			bool SampleUploadPending = false;
+			core::CFrame Frame;
+			scene::VectorFieldSample ForceField;
+
 			scene::GpuParticleField Field;
 			scene::WorldLighting Lighting;
 			bool ResetPending = true;
 			bool SubmissionPending = false;
+			uint64_t PreparedFrame = std::numeric_limits<uint64_t>::max();
+			ecs::Entity DefinitionSource = ecs::NULL_ENTITY;
+			uint64_t DefinitionRevision = 0;
+			bool DefinitionValid = false;
 		};
 		std::vector<GpuParticleFieldWorld> GpuParticleFieldWorlds;
 		GpuParticleFieldWorld *ActiveGpuParticleFieldWorld = nullptr;
+		std::vector<size_t> ActiveGpuParticleFieldIndices;
 
-		GpuParticleFieldWorld &GpuParticleFieldWorldFor(uint64_t id, core::Name name) {
+		GpuParticleFieldWorld &GpuParticleFieldWorldFor(
+			uint64_t id, core::Name name, ecs::Entity source, bool weather, size_t viewSlot
+		) {
 			for (GpuParticleFieldWorld &world : GpuParticleFieldWorlds) {
-				if (world.Id == id && world.Name == name) return world;
+				if (world.Id == id && world.Name == name && world.Source == source &&
+					world.Weather == weather && world.ViewSlot == viewSlot)
+					return world;
 			}
 			GpuParticleFieldWorld world;
 			world.Id = id;
 			world.Name = name;
+			world.Source = source;
+			world.Weather = weather;
+			world.ViewSlot = viewSlot;
 			GpuParticleFieldWorlds.push_back(std::move(world));
 			return GpuParticleFieldWorlds.back();
 		}
 		bool ReserveGpuParticleField(uint32_t count);
-		bool PrepareGpuParticleField(const View &view, SDL_GPUCommandBuffer *command, uint32_t timingSlot);
+		struct GpuParticleFieldPreparation {
+			uint32_t Dispatches = 0;
+			uint32_t Count = 0;
+		};
+		GpuParticleFieldPreparation
+		PrepareGpuParticleFields(const View &view, SDL_GPUCommandBuffer *command, uint32_t timingSlot);
+		GpuParticleFieldPreparation PrepareGpuParticleField(
+			const View &view,
+			const GpuParticleFieldView &source,
+			bool weather,
+			SDL_GPUCommandBuffer *command,
+			uint32_t timingSlot
+		);
+		uint32_t DrawOneGpuParticleField(
+			SDL_GPUCommandBuffer *command,
+			SDL_GPURenderPass *pass,
+			const glm::mat4 &viewProjection,
+			const core::CFrame &eye,
+			uint64_t &triangles,
+			uint32_t &particlesDrawn,
+			WorldColourTarget target
+		);
 		uint32_t DrawGpuParticleField(
 			SDL_GPUCommandBuffer *command,
 			SDL_GPURenderPass *pass,
@@ -1698,14 +2085,6 @@ namespace engine::render {
 			TransparentLayerPhase layer = TransparentLayerPhase::None
 		);
 
-		// This frame's groups, and the batch order they were built from.
-		//
-		// Members rather than locals, so the capacity survives the frame - the
-		// same argument `DrawOrder` makes one screen up.
-		std::vector<ParticleGroup> ParticleGroups;
-		std::vector<ParticleCullSpan> ParticleSpans;
-		std::vector<uint32_t> ParticleOrder;
-
 		// --- the device-resident pool -----------------------------------------
 		//
 		// **The particles live here and are simulated here.** Until v0.17 the
@@ -1735,6 +2114,12 @@ namespace engine::render {
 			SDL_GPUTransferBuffer *WorkStaging = nullptr;
 			uint32_t WorkCapacity = 0;
 			//@}
+
+			// Emission runs once per admitted emitter, while integration visits
+			// every slot. Both lists derive from the same prepared layout.
+			SDL_GPUBuffer *EmitWork = nullptr;
+			SDL_GPUTransferBuffer *EmitWorkStaging = nullptr;
+			uint32_t EmitWorkCapacity = 0;
 
 			// The two tables the step reads by block index, and the one staging
 			// staging records that feed them.
@@ -1797,7 +2182,6 @@ namespace engine::render {
 			SDL_GPUBuffer *Timeline = nullptr;
 			std::unordered_map<uint64_t, uint32_t> TimelineOffsets;
 			uint64_t TimelineRevision = 0;
-			uint64_t TimelineLayoutRevision = 0;
 			uint64_t TimelineResidentRevision = 0;
 			bool TimelineIncomplete = false;
 			core::Name TimelineOwner;
@@ -1806,6 +2190,8 @@ namespace engine::render {
 			//@{
 			uint32_t WorkItems = 0;
 			uint32_t WorkUpdates = 0;
+			uint32_t EmitWorkItems = 0;
+			uint32_t EmitWorkUpdates = 0;
 			uint32_t SeamCount = 0;
 			uint32_t ParamUpdates = 0;
 			uint32_t CurveUpdates = 0;
@@ -1838,6 +2224,8 @@ namespace engine::render {
 			std::vector<ParticleGroup> PreparedGroups;
 			std::vector<ParticleCullSpan> PreparedSpans;
 			std::vector<uint32_t> PreparedOrder;
+			std::vector<ParticleWorkBlock> PreparedWorkBlocks;
+			bool VariableTimeline = false;
 			bool PreparedCullingSafe = true;
 
 			// Emitter bounds and their folded runs are host facts. Keep the last
@@ -1889,7 +2277,7 @@ namespace engine::render {
 		bool ReserveParticlePool(uint32_t slots, SDL_GPUCommandBuffer *command);
 		bool PrepareParticleTimeline(const View &view, SDL_GPUCommandBuffer *command);
 		bool ReserveParticleTables(uint32_t blocks, SDL_GPUCommandBuffer *command);
-		bool ReserveParticleStaging(uint32_t workItems, uint32_t seams);
+		bool ReserveParticleStaging(uint32_t workItems, uint32_t emitters, uint32_t seams);
 		//@}
 
 		// Runs changed-state uploads, emission and integration in the frame's
@@ -1969,9 +2357,27 @@ namespace engine::render {
 		// own - a colour and a depth texture per frame, which is exactly the
 		// cost `GraphResources.RetiredTextures` exists to avoid paying even once.
 		struct SceneSlot {
+			std::unique_ptr<SpatialDepthFrames> SpatialDepth;
 			static constexpr size_t RETAINED_FRAMES = 3;
 			uint64_t ContentSignature = 0;
 			static constexpr uint32_t NO_RETAINED_FRAME = UINT32_MAX;
+			PassActivity Activity;
+			core::Name ForwardPipeline;
+			uint64_t ForwardRevision = 0;
+			uint64_t ForwardWorld = 0;
+			bool ForwardUnavailable = false;
+			// Non-owning current-image bindings, bounded by the installed graph.
+			std::vector<NamedTexture> ForwardedTextures;
+			struct WorkingForwardSet {
+				core::Name Pipeline;
+				uint64_t Revision = 0;
+				uint64_t World = 0;
+				uint64_t ContentSignature = 0;
+				PassActivity Activity;
+				std::vector<NamedTexture> Textures;
+				bool Ready = false;
+				SDL_GPUCommandBuffer *Command = nullptr;
+			} ForwardWorking;
 
 			// Stable mesh and resident identities beside a retained viewport.
 			// Particle-only redraws still fill object draw metadata from the ECS rows,
@@ -1995,6 +2401,13 @@ namespace engine::render {
 			uint32_t DrawnWidth = 0;
 			uint32_t DrawnHeight = 0;
 
+			// The smaller block-rounded size this target has been asked for on
+			// consecutive frames while it kept its bigger texture, and for how
+			// many. See `SCENE_TARGET_SETTLE_FRAMES`.
+			uint32_t SettlingWidth = 0;
+			uint32_t SettlingHeight = 0;
+			uint32_t SettlingFrames = 0;
+
 			// Per-slot depth matches the block-rounded colour target dimensions.
 			SDL_GPUTexture *Depth = nullptr;
 			uint32_t DepthWidth = 0;
@@ -2014,6 +2427,8 @@ namespace engine::render {
 			std::vector<InstanceSourceRow> InstanceSources;
 			std::vector<uint32_t> InstanceSourceOrder;
 			bool InstanceSourcesReady = false;
+			// `InstanceResidency::Generation` when `InstanceSources` was recorded.
+			uint64_t InstanceSourcesGeneration = 0;
 			std::vector<uint32_t> SkinOffsets;
 			std::vector<uint32_t> JointWords;
 			uint64_t SkinOffsetSignature = 0;
@@ -2059,6 +2474,27 @@ namespace engine::render {
 		};
 
 		std::vector<SceneSlot> SceneSlots;
+		NamedTexture ForwardedTexture(
+			const InstalledPipeline &pipeline,
+			core::Name resource,
+			size_t slot,
+			SDL_GPUCommandBuffer *command = nullptr
+		) const {
+			if (slot >= SceneSlots.size()) return {};
+			const auto &scene = SceneSlots[slot];
+			const auto &working = scene.ForwardWorking;
+			const bool pending = command != nullptr && working.Command == GpuCommandIdentity(command) &&
+								 working.Pipeline == pipeline.Name && working.Revision == pipeline.Revision;
+			if (!pending &&
+				(scene.ForwardPipeline != pipeline.Name || scene.ForwardRevision != pipeline.Revision))
+				return {};
+			const auto &textures = pending ? working.Textures : scene.ForwardedTextures;
+			for (uint32_t value = 1; value <= pipeline.Graph.ResourceCount(); ++value) {
+				const auto *desc = pipeline.Graph.FindResourceDesc(graph::ResourceId{value});
+				if (desc && desc->Name == resource && value <= textures.size()) return textures[value - 1];
+			}
+			return {};
+		}
 
 		// One data-factory capture keeps its logical planes together. Shared
 		// capture nodes reduce thirteen resource-backed logical planes to at most
@@ -2194,7 +2630,9 @@ namespace engine::render {
 				world.StateInitialisationPending = false;
 			}
 			for (GpuParticleFieldWorld &world : GpuParticleFieldWorlds) {
-				if (!world.SubmissionPending) continue;
+				if (!world.SubmissionPending && !world.SampleUploadPending) continue;
+				if (!submitted && world.SampleUploadPending) world.SamplesDirty = true;
+				world.SampleUploadPending = false;
 				// A command buffer that never submitted cannot have initialized the
 				// replacement buffer. Re-run the device-only reset next frame.
 				if (!submitted) world.ResetPending = true;
@@ -2210,6 +2648,38 @@ namespace engine::render {
 				gpu::ReleaseTexture(Device, texture);
 			}
 			GraphResources.RetiredTextures.clear();
+			ReleaseIdleFrameTargets();
+		}
+
+		// Frames a frame-wide graph image may go unused before it is released.
+		static constexpr uint64_t IDLE_FRAME_TARGET_FRAMES = 120;
+
+		// Releases frame-wide graph images set aside for a view extent that no
+		// view has asked for lately. `RetainFrameTargetExtent` keeps extra
+		// extents behind the row in use so differently shaped viewports do not
+		// reallocate every frame; one left over from a shape that no longer
+		// exists, such as the window-sized one an editor draws before its
+		// panels open, would otherwise be held until shutdown. The first row of
+		// a key is never released here, so an image written once and read on
+		// later frames keeps its texture. Called at the top of a frame, when no
+		// draw list can name one.
+		void ReleaseIdleFrameTargets() {
+			auto &targets = GraphResources.Targets;
+			for (size_t index = targets.size(); index > 0; index--) {
+				GraphTarget &target = targets[index - 1];
+				if (target.Scope != graph::NodeScope::Frame || target.Texture == nullptr ||
+					target.UsedFrame + IDLE_FRAME_TARGET_FRAMES >= FrameCounter)
+					continue;
+				const bool setAside = std::any_of(
+					targets.begin(), targets.begin() + (index - 1), [&](const GraphTarget &other) {
+						return other.Pipeline == target.Pipeline && other.Resource == target.Resource &&
+							   other.Scope == target.Scope && other.Owner == target.Owner;
+					}
+				);
+				if (!setAside) continue;
+				gpu::ReleaseTexture(Device, target.Texture);
+				targets.erase(targets.begin() + static_cast<ptrdiff_t>(index - 1));
+			}
 		}
 
 		// --- the frame that has been waited for but not yet recorded ----------
@@ -2223,11 +2693,15 @@ namespace engine::render {
 		// Whether `BeginFrame` has claimed this frame and `Render` has not yet
 		// consumed it.
 		bool FrameClaimed = false;
+		bool PendingPresentationPrepared = false;
 
 		// A present mode asked for, waiting for a legal moment to be set.
 		//
 		// Changing present mode recreates the swapchain; apply only before acquire.
 		SDL_GPUPresentMode PendingPresentMode = SDL_GPU_PRESENTMODE_VSYNC;
+		// Set by `Renderer::PollForFrame` for one `BeginFrame`: try the
+		// swapchain without waiting, and treat a busy one as a missed poll.
+		bool PollAcquire = false;
 		bool PresentModePending = false;
 
 		// Sets it, if one was asked for. Safe only while no frame is claimed.
@@ -2269,6 +2743,7 @@ namespace engine::render {
 				return true;
 			}
 			if (Device == nullptr) {
+				PendingPresentationPrepared = false;
 				return false;
 			}
 			PollSceneFrames();
@@ -2284,6 +2759,7 @@ namespace engine::render {
 			// that true once the wait moved ahead of the interface - an editor
 			// records its draw lists between the two calls.
 			DrainRetiredScenes();
+			PendingPresentationPrepared = !Headless() && GpuQueues.PreparePresentationAcquire();
 
 			SDL_GPUCommandBuffer *command = nullptr;
 			{
@@ -2291,6 +2767,7 @@ namespace engine::render {
 				command = SDL_AcquireGPUCommandBuffer(Device);
 			}
 			if (command == nullptr) {
+				PendingPresentationPrepared = false;
 				ENGINE_ERROR("SDL_AcquireGPUCommandBuffer: {}", SDL_GetError());
 				return false;
 			}
@@ -2328,12 +2805,18 @@ namespace engine::render {
 				// counting that as rendering work makes the renderer look like
 				// the most expensive thing in a frame it spent waiting.
 				ENGINE_PROFILE_CAT("display waiting", core::ProfileCategory::Idle);
+				// A poll asks once and never sleeps: no free image is a null
+				// texture, handled below like a minimised window.
 				acquired =
-					SDL_WaitAndAcquireGPUSwapchainTexture(command, Window, &swapchain, &width, &height);
+					PollAcquire
+						? SDL_AcquireGPUSwapchainTexture(command, Window, &swapchain, &width, &height)
+						: SDL_WaitAndAcquireGPUSwapchainTexture(command, Window, &swapchain, &width, &height);
 			}
 
 			if (!acquired || swapchain == nullptr) {
-				// Minimised, or mid-resize. Not an error, and not a reason to
+				PendingPresentationPrepared = false;
+				// Minimised, mid-resize, or a poll that found no free image. Not
+				// an error, and not a reason to
 				// stop ticking - the simulation carries on and the next frame
 				// presents.
 				//
@@ -2372,6 +2855,7 @@ namespace engine::render {
 			PendingWidth = 0;
 			PendingHeight = 0;
 			FrameClaimed = false;
+			PendingPresentationPrepared = false;
 		}
 
 		// Gets rid of a frame that was claimed and will never be recorded.
@@ -2382,6 +2866,7 @@ namespace engine::render {
 		// trip through the submit path, which is the correct price for a caller
 		// that waited for a frame and then decided to quit.
 		void AbandonFrame() {
+			PendingPresentationPrepared = false;
 			if (!FrameClaimed) {
 				return;
 			}
@@ -2397,7 +2882,7 @@ namespace engine::render {
 		}
 
 		// Where the next capture goes, or empty for none. See
-		// `Renderer::RequestSceneCapture`.
+		// `render::RequestSceneCapture`.
 		std::filesystem::path CapturePath;
 
 		// Where the next complete host overlay goes, or empty for none.
@@ -2406,7 +2891,7 @@ namespace engine::render {
 		// Which viewport's scene the pending capture wants, or `ANY_VIEWPORT`.
 		//
 		// **A panel per scene means the next `Render` is usually the wrong
-		// one.** See `Renderer::RequestSceneCapture`: the request outlives the
+		// one.** See `render::RequestSceneCapture`: the request outlives the
 		// call that made it, and honouring it in whichever call comes next
 		// photographs whatever that panel happens to be showing.
 		size_t CaptureSlot = Renderer::ANY_VIEWPORT;
@@ -2416,6 +2901,26 @@ namespace engine::render {
 		SDL_GPUTexture *WindowCaptureTexture = nullptr;
 		uint32_t WindowCaptureWidth = 0;
 		uint32_t WindowCaptureHeight = 0;
+
+		struct OwnedSceneCapture {
+			SceneCaptureRequest Request;
+			SceneCaptureResult Result;
+			SDL_GPUTransferBuffer *Transfer = nullptr;
+			SDL_GPUTextureFormat Format = SDL_GPU_TEXTUREFORMAT_INVALID;
+			bool Complete = false;
+		};
+		static constexpr size_t SCENE_CAPTURE_BYTE_LIMIT = 64u * 1024u * 1024u;
+		std::array<OwnedSceneCapture, 4> SceneCaptures;
+		bool HasSceneCaptureTransfers() const;
+		void CompleteSceneCaptures(bool succeeded);
+		bool ReadCapture(
+			SDL_GPUTransferBuffer *from,
+			uint32_t width,
+			uint32_t height,
+			SDL_GPUTextureFormat format,
+			SceneCaptureResult &result
+		) const;
+		bool WriteCapture(const SceneCaptureResult &image, const std::filesystem::path &path) const;
 
 		bool WriteCapture(
 			SDL_GPUTransferBuffer *from,
@@ -2757,6 +3262,7 @@ namespace engine::render {
 		// reallocation `SCENE_TARGET_BLOCK` exists to avoid one layer up. The
 		// high-water mark is bounded by `scene::MAX_SURFACES`.
 		struct SurfaceBank {
+			WeatherCaptureScratch WeatherCapture;
 			SurfaceCapturePlan CapturePlan;
 			SurfaceCaptureCache CaptureCache;
 			std::vector<effects::RibbonVertex> CaptureRibbonSource;
@@ -2927,6 +3433,63 @@ namespace engine::render {
 		// memory and removes the case rather than making it rarer.
 		SDL_GPUTexture *FallbackTexture = nullptr;
 
+		// GPU texture arrays built from a `layers:` set, keyed by the set's name
+		// and owner, rebuilt when a layer's content changes.
+		struct LayeredTextureEntry {
+			SDL_GPUTexture *Texture = nullptr;
+			std::vector<uint64_t> Revisions;
+		};
+		std::unordered_map<uint64_t, LayeredTextureEntry> LayeredTextures;
+		// One white layer, bound where an array slot has nothing to read.
+		SDL_GPUTexture *FallbackArrayTexture = nullptr;
+
+		// The UV-space draw of each `bake/` surface, and what each output was
+		// last baked from.
+		struct BakeVariant {
+			assets::ContentHash CodeHash;
+			SDL_GPUGraphicsPipeline *Pipeline = nullptr;
+			uint8_t ArraySlots = 0;
+		};
+		std::unordered_map<uint64_t, BakeVariant> BakePipelines;
+		std::unordered_map<uint64_t, uint64_t> BakedRevisions;
+		SDL_GPUShader *BakeVertexShader = nullptr;
+		// Builds or replaces a bake pipeline; false when it cannot be built.
+		bool AddBakeVariant(const core::Name &name, core::Name owner, std::span<const uint32_t> spirv);
+		// The reference path tracer's state: mesh trees by mesh and owner, the
+		// pipeline, and the running average.
+		struct ReferenceTrace {
+			struct MeshTree {
+				uint64_t Revision = 0;
+				std::unique_ptr<MeshBvh> Tree;
+				// Texture coordinates of each corner, in the tree's leaf order.
+				std::vector<glm::vec2> Uvs;
+			};
+			std::unordered_map<uint64_t, MeshTree> Meshes;
+			SDL_GPUComputePipeline *Pipeline = nullptr;
+			// Colour and material (roughness, metalness) textures, each blitted
+			// into a cell of an atlas the tracer samples.
+			SDL_GPUTexture *ColourAtlas = nullptr;
+			SDL_GPUTexture *MaterialAtlas = nullptr;
+			SDL_GPUTexture *Accumulation = nullptr;
+			uint32_t Width = 0, Height = 0;
+			uint64_t Signature = 0;
+			uint32_t Frame = 0;
+			uint32_t Samples = 0;
+		};
+		ReferenceTrace Reference;
+
+		// Asks the texture table for the detail `view`'s drawn textures need.
+		void RequestTextureDetail(const View &view);
+		// Draws the bakes `views` ask for that have not run at their revision.
+		void RunSurfaceBakes(std::span<const View> views);
+		// The array a `layers:` set names, each layer resolved within its own
+		// owner; null until every layer is resident.
+		SDL_GPUTexture *LayeredTexture(
+			const core::Name &set, core::Name owner, const std::function<core::Name(core::Name)> &ownerOf
+		);
+		// The white single-layer array, made on first use.
+		SDL_GPUTexture *EnsureFallbackArrayTexture();
+
 		SDL_GPUTexture *OverlayTexture = nullptr;
 		SDL_GPUTransferBuffer *OverlayTransfer = nullptr;
 		SDL_GPUSampler *OverlaySampler = nullptr;
@@ -2965,7 +3528,11 @@ namespace engine::render {
 			uint32_t threadsY
 		) const;
 
-		bool CreatePipelines();
+		// Non-owning, valid only within the joined startup compilation scope.
+		StartupCompilation *Compilation = nullptr;
+		std::vector<SDL_GPUShader *> *StartupShaders = nullptr;
+
+		bool CreatePipelines(SDL_GPUTextureFormat swapchainFormat);
 
 		// Binds a pipeline and records which family it belongs to.
 		//
@@ -2985,7 +3552,16 @@ namespace engine::render {
 		// @param spirv The module. Must declare the sampler and uniform slots
 		//              `opaque.frag` does - see `Renderer::AddShader`.
 		// @return `false` when the shader or either pipeline could not be built.
-		bool AddShaderVariant(const core::Name &name, std::span<const uint32_t> spirv, core::Name owner);
+		// Frees a variant's own vertex stages and shadow pipelines.
+		void ReleaseVariantVertex(ShaderVariant &variant);
+
+		bool AddShaderVariant(
+			const core::Name &name,
+			std::span<const uint32_t> spirv,
+			core::Name owner,
+			std::span<const uint32_t> gbuffer = {},
+			std::span<const std::vector<uint32_t>> vertex = {}
+		);
 
 		// Releases one variant's shader and pipelines.
 		void DropShaderVariant(const core::Name &name, core::Name owner);
@@ -3049,7 +3625,8 @@ namespace engine::render {
 			uint64_t &triangles,
 			const IndirectPhase *indirect = nullptr,
 			SlotSelection selection = SlotSelection::All,
-			VisibilityPass visibilityPass = VisibilityPass::Secondary
+			VisibilityPass visibilityPass = VisibilityPass::Secondary,
+			core::Name weatherPipeline = {}
 		);
 
 		void RecordVisibilityDraw(uint32_t first, uint32_t count);
@@ -3085,6 +3662,7 @@ namespace engine::render {
 		bool SubmitSceneCommand(SDL_GPUCommandBuffer *command);
 		bool SubmitFrameBatchCommand(SDL_GPUCommandBuffer *command);
 		void DropStagedSceneFrames();
+		void QuarantineSpatialDepths();
 		void PollSceneFrames();
 		bool EnsureHistory(size_t slot, uint32_t width, uint32_t height);
 
@@ -3097,6 +3675,21 @@ namespace engine::render {
 		bool Headless() const {
 			return Window == nullptr;
 		}
+
+		// Headless frame pacing. A swapchain stops the CPU running more than
+		// the allowed frames ahead of the GPU; headless has none, so without
+		// this the CPU queues frames without limit, every queued frame holds
+		// its resources, and GPU memory grows by gigabytes a second. After each
+		// headless frame `ThrottleHeadlessFrames` submits an empty command
+		// buffer with a fence, which on one queue signals when that frame is
+		// done, and waits on the oldest once more than the allowed number are
+		// outstanding.
+		//@{
+		std::deque<SDL_GPUFence *> HeadlessFrames;
+		uint32_t AllowedFramesInFlight = 1;
+		void ThrottleHeadlessFrames();
+		void ReleaseHeadlessFrames();
+		//@}
 
 		// The colour format every pipeline and the scene target are built
 		// against.

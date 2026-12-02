@@ -1,5 +1,6 @@
 #include "StoreState.hpp"
 
+#include <engine/core/Log.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/ChangeChannel.hpp>
 #include <engine/ecs/Components.hpp>
@@ -20,10 +21,27 @@ namespace engine::ecs {
 		// Row removal cannot be represented by ChangedRows, so cache consumers
 		// also get an epoch for observed components entering or leaving a table.
 		void MarkMembershipChanged(StoreState &state, ComponentId id) {
+			if (state.ComponentMutations.size() <= id.Index) {
+				state.ComponentMutations.resize(static_cast<size_t>(id.Index) + 1);
+			}
+			state.ComponentMutations[id.Index].Version++;
 			if (id.Index < state.ComponentMembershipChanges.size() &&
 				state.ComponentMembershipChanges[id.Index] != 0) {
 				state.ComponentMembershipChanges[id.Index]++;
 			}
+		}
+
+		// Reports, once per component set, a tracked table too wide for its bits.
+		// Components past `DirtyBits::CAPACITY` keep their versions and lists but
+		// `Changed` and the run visitors cannot see them.
+		void ReportUntrackable(const ComponentSet &set) {
+			static std::unordered_set<uint64_t> reported;
+			if (set.Size() <= DirtyBits::CAPACITY || !reported.insert(set.Id()).second) return;
+			ENGINE_ERROR(
+				"ecs: a table of {} components carries change bits for only the first {}",
+				set.Size(),
+				DirtyBits::CAPACITY
+			);
 		}
 
 		// The set a table actually holds, which gains a DirtyBits column when
@@ -39,7 +57,9 @@ namespace engine::ecs {
 
 			for (const ComponentId id : set.Ids()) {
 				if (Watching(state, id)) {
-					return set.With(Components::Of<DirtyBits>());
+					const ComponentSet &tracked = set.With(Components::Of<DirtyBits>());
+					ReportUntrackable(tracked);
+					return tracked;
 				}
 			}
 			return set;
@@ -51,6 +71,10 @@ namespace engine::ecs {
 		// which is the same position its column sits at - so this is an index
 		// the caller already has rather than a second lookup.
 		void MarkWritten(StoreState &state, uint32_t table, uint32_t row, ComponentId id) {
+			if (state.ComponentMutations.size() <= id.Index) {
+				state.ComponentMutations.resize(static_cast<size_t>(id.Index) + 1);
+			}
+			state.ComponentMutations[id.Index].Version++;
 			if (state.Watched.empty()) {
 				return;
 			}
@@ -67,14 +91,18 @@ namespace engine::ecs {
 				return;
 			}
 
-			const size_t position = static_cast<size_t>(at - ids.begin());
-			auto *dirty = static_cast<DirtyBits *>(bits->At(row));
-			const bool firstWrite = !dirty->Test(position);
-			dirty->Mark(position);
+			// Bits are kept for observed components only. A bit set while nobody
+			// observed the component would read as "already written" once
+			// somebody did, so its next real write would not be listed and
+			// `EachChanged` would never report it.
 			if (id.Index < state.ComponentChanges.size() && state.ComponentChanges[id.Index] != 0) {
+				const size_t position = static_cast<size_t>(at - ids.begin());
+				auto *dirty = static_cast<DirtyBits *>(bits->At(row));
+				const bool firstWrite = !dirty->Test(position);
+				dirty->Mark(position);
 				state.ComponentChanges[id.Index]++;
 				if (firstWrite) {
-					state.ChangedEntities[id.Index].push_back(archetype.Entities()[row]);
+					ListChanged(state, id, archetype.Entities()[row]);
 				}
 			}
 			state.Changes++;
@@ -95,6 +123,10 @@ namespace engine::ecs {
 			state.ComponentMembershipChanges.resize(static_cast<size_t>(id.Index) + 1, 0);
 		}
 		state.ComponentChanges[id.Index] = 1;
+		if (state.ComponentClearedChanges.size() <= id.Index) {
+			state.ComponentClearedChanges.resize(static_cast<size_t>(id.Index) + 1, 0);
+		}
+		state.ComponentClearedChanges[id.Index] = 0;
 		state.ComponentMembershipChanges[id.Index] = 1;
 
 		// The edges are now wrong rather than merely cold: a table holding this
@@ -118,6 +150,14 @@ namespace engine::ecs {
 		return index;
 	}
 
+	void ListChanged(StoreState &state, ComponentId id, Entity entity) {
+		if (id.Index < state.ListedWithoutBit.size()) {
+			auto &listed = state.ListedWithoutBit[id.Index];
+			if (!listed.empty() && listed.erase(entity.Id) != 0) return;
+		}
+		state.ChangedEntities[id.Index].push_back(entity);
+	}
+
 	void Relocate(StoreState &state, uint32_t index, EntityLocation from, uint32_t toTable) {
 		if (from.Archetype == toTable) {
 			// Tracking columns are derived from the requested component set. A
@@ -126,6 +166,7 @@ namespace engine::ecs {
 			// itself and then remove its source.
 			return;
 		}
+		state.LayoutRevision++;
 
 		Archetype &destination = state.Tables[toTable];
 		const Entity entity = EntityId::Pack(index, state.Directory.Generation(index));
@@ -135,10 +176,11 @@ namespace engine::ecs {
 		const ComponentSet &toSet = destination.Set();
 		// DirtyBits can change with tracking setup, but observed user membership
 		// only changes when one of these watched IDs differs between the sets.
-		for (const ComponentId id : state.Watched) {
-			if (fromSet.Contains(id) != toSet.Contains(id)) {
-				MarkMembershipChanged(state, id);
-			}
+		for (const ComponentId id : fromSet.Ids()) {
+			if (!toSet.Contains(id)) MarkMembershipChanged(state, id);
+		}
+		for (const ComponentId id : toSet.Ids()) {
+			if (!fromSet.Contains(id)) MarkMembershipChanged(state, id);
 		}
 
 		uint32_t row = 0;
@@ -146,6 +188,23 @@ namespace engine::ecs {
 			row = static_cast<uint32_t>(destination.Append(entity));
 		} else {
 			Archetype &source = state.Tables[from.Archetype];
+			// A dropped component with its bit set stays in its changed list, so a
+			// re-add before the next clear must not list the entity again.
+			if (const Column *bits = source.Find(Components::Of<DirtyBits>()); bits != nullptr) {
+				const uint64_t mask = static_cast<const DirtyBits *>(bits->At(from.Row))->Mask;
+				const std::span<const ComponentId> ids = fromSet.Ids();
+				for (size_t position = 0;
+					 mask != 0 && position < ids.size() && position < DirtyBits::CAPACITY;
+					 position++) {
+					const ComponentId id = ids[position];
+					if ((mask & (uint64_t{1} << position)) == 0 || toSet.Contains(id)) continue;
+					if (id.Index >= state.ComponentChanges.size() || state.ComponentChanges[id.Index] == 0)
+						continue;
+					if (state.ListedWithoutBit.size() <= id.Index)
+						state.ListedWithoutBit.resize(id.Index + 1);
+					state.ListedWithoutBit[id.Index].insert(entity.Id);
+				}
+			}
 			row = static_cast<uint32_t>(destination.AdoptRow(source, from.Row, entity));
 
 			const Entity moved = source.RemoveSwapBack(from.Row);
@@ -163,12 +222,11 @@ namespace engine::ecs {
 		if (from.Archetype == EntityLocation::NO_ARCHETYPE) {
 			return;
 		}
+		state.LayoutRevision++;
 
 		Archetype &table = state.Tables[from.Archetype];
-		for (const ComponentId id : state.Watched) {
-			if (table.Set().Contains(id)) {
-				MarkMembershipChanged(state, id);
-			}
+		for (const ComponentId id : table.Set().Ids()) {
+			MarkMembershipChanged(state, id);
 		}
 		const Entity moved = table.RemoveSwapBack(from.Row);
 		if (moved != NULL_ENTITY) {
@@ -265,19 +323,28 @@ namespace engine::ecs {
 		}
 
 		if (state.DeferDepth > 0) {
-			const TypeDescriptor &descriptor = Components::Describe(id);
+			const TypeDescriptor descriptor = Components::Describe(id);
 
-			// The value is copied because the caller's may be a temporary that
-			// is gone by the time the loop ends. Allocated at the component's
-			// own alignment rather than the allocator's default, since a
-			// component may be over-aligned.
-			void *payload = nullptr;
+			// The value can outlive the caller's temporary. Keep it owned until
+			// the command is published, including if construction or queue growth fails.
+			struct PendingPayload {
+				const TypeDescriptor &Descriptor;
+				void *Data = nullptr;
+				bool Constructed = false;
+				~PendingPayload() noexcept {
+					if (Data == nullptr) return;
+					if (Constructed) Descriptor.Destruct(Data, 1);
+					::operator delete(Data, std::align_val_t(Descriptor.Alignment));
+				}
+			} pending{descriptor};
 			if (descriptor.Size > 0) {
-				payload = ::operator new(descriptor.Size, std::align_val_t(descriptor.Alignment));
-				descriptor.CopyConstruct(payload, value, 1);
+				pending.Data = ::operator new(descriptor.Size, std::align_val_t(descriptor.Alignment));
+				descriptor.CopyConstruct(pending.Data, value, 1);
+				pending.Constructed = true;
 			}
 
-			state.Commands.push_back(Command{Command::Kind::Set, entity, id, payload});
+			state.Commands.push_back(Command{Command::Kind::Set, entity, id, pending.Data});
+			pending.Data = nullptr;
 			return;
 		}
 
@@ -355,7 +422,7 @@ namespace engine::ecs {
 		// absent still have to be distinguishable - so a tag reports the column
 		// itself. Dereferencing it is meaningless for an empty type either way;
 		// what matters is that null means absent.
-		return column->Describe().Size == 0 ? static_cast<const void *>(column) : column->At(location->Row);
+		return column->IsTag() ? static_cast<const void *>(column) : column->At(location->Row);
 	}
 
 	void *GetComponentMutable(StoreState &state, Entity entity, ComponentId id) {
@@ -365,7 +432,7 @@ namespace engine::ecs {
 		// used it is not knowable from here, and a change reported that did not
 		// happen costs a consumer one wasted rebuild - where a change missed
 		// costs it correctness.
-		if (value != nullptr && !state.Watched.empty()) {
+		if (value != nullptr) {
 			const EntityId key = EntityId::Of(entity);
 			const EntityLocation *location = state.Directory.Locate(key.Index);
 			if (location != nullptr && location->Archetype != EntityLocation::NO_ARCHETYPE) {
@@ -443,10 +510,11 @@ namespace engine::ecs {
 		}
 
 		const Column &column = *found;
-		return column.Describe().Size == 0 ? static_cast<const void *>(&column) : column.At(0);
+		return column.IsTag() ? static_cast<const void *>(&column) : column.At(0);
 	}
 
-	void ClearWorld(StoreState &state) {
+	void ClearWorldWithoutClock(StoreState &state) {
+		state.LayoutRevision++;
 		state.Tables.clear();
 		state.TableBySet.clear();
 
@@ -460,9 +528,17 @@ namespace engine::ecs {
 		state.Plans.clear();
 		state.Commands.clear();
 		state.Watched.clear();
+		state.ComponentChanges.clear();
+		state.ComponentClearedChanges.clear();
 		state.ComponentMembershipChanges.clear();
+		state.ChangedEntities.clear();
+		state.ListedWithoutBit.clear();
+		state.TreeChanges.clear();
 		state.DeferDepth = 0;
+	}
 
+	void ClearWorld(StoreState &state) {
+		ClearWorldWithoutClock(state);
 		const WorldTime clock{};
 		SetResourceValue(state, Components::Of<WorldTime>(), &clock);
 	}

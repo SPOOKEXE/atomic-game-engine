@@ -22,6 +22,7 @@
 // @tier L3 · shared
 
 #include <engine/core/Name.hpp>
+#include <engine/ecs/ClassId.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/Enums.hpp>
 
@@ -29,47 +30,39 @@
 
 namespace engine::ecs {
 
-	// A dense process-local handle for one registered class.
-	//
-	// @since v0.2
-	struct ClassId {
-		// The value no registration produces.
-		static constexpr uint32_t INVALID = 0xFFFFFFFFu;
+	class Store;
 
-		// The registration index, or INVALID.
-		uint32_t Index = INVALID;
-
-		// Creates an invalid id.
-		constexpr ClassId() = default;
-
-		// Creates an id from a registration index.
-		//
-		// @param index The registration index to wrap.
-		constexpr explicit ClassId(uint32_t index) : Index(index) {}
-
-		// Reports whether this id names a registered class.
-		//
-		// @return `true` when the id came from a registration.
-		constexpr bool IsValid() const {
-			return Index != INVALID;
-		}
-
-		// Compares registration indices for equality.
-		//
-		// @param other The id to compare.
-		// @return `true` when both name the same class.
-		constexpr bool operator==(const ClassId &other) const {
-			return Index == other.Index;
-		}
-
-		// Compares registration indices for inequality.
-		//
-		// @param other The id to compare.
-		// @return `true` when the ids name different classes.
-		constexpr bool operator!=(const ClassId &other) const {
-			return Index != other.Index;
-		}
+	// Outcome of an authored reparent after removal callbacks have run.
+	enum class ReparentResult : uint8_t {
+		// The instance or destination is invalid, protected, or would form a cycle.
+		Refused,
+		// The instance already has the requested parent.
+		Unchanged,
+		// The instance was moved to the requested parent.
+		Changed,
 	};
+
+	// Client-created state stays in this viewer and never becomes authored content.
+	struct ClientLocal {};
+
+	// A viewer-local projection paired with the authored instance it presents.
+	// It is metadata for exact source/copy identity checks and never crosses a save or wire.
+	struct InstanceProjection {
+		// Authored instance represented by this viewer-local row.
+		Entity Source;
+		// Whether this row currently participates in the source/copy pairing.
+		bool Active = false;
+	};
+
+	// Local ownership includes descendants of a local instance or viewer-only class.
+	bool IsClientLocalInstance(const Store &store, Entity instance);
+
+	// Reports whether any marker or exact viewer-only class can make a subtree local.
+	// The answer is fresh; retain it only while the batch cannot change locality.
+	//
+	// @param store The world on its owning thread.
+	// @return Whether any instance can have client-local ancestry.
+	bool HasClientLocalInstances(Store &store);
 
 	// Which class an entity was created as.
 	//
@@ -174,4 +167,23 @@ namespace engine::ecs {
 	//
 	// @since v0.75
 	struct NotArchivable {};
+
+	// Present on an instance that sits where clients are shown things, and
+	// holding whether its author lets it be shown.
+	//
+	// **Presence is the location and the bool is the author.** The engine keeps
+	// presence current: `scene::SyncReplicate` attaches one to every instance
+	// under a client-visible service (`Workspace`, `ReplicatedStorage`,
+	// `StarterGui` and the rest) and removes it elsewhere, so replication reads
+	// this row rather than walking to a service. `Replicates` is the author's
+	// switch, `Instance.Replicates` to a script and the properties panel, and
+	// false withholds the instance and everything under it. A false value is
+	// kept when the instance moves somewhere that does not replicate, so moving
+	// it back does not silently publish it again.
+	//
+	// Saved with the place and carried by Team Create; never sent to clients,
+	// which have no use for it.
+	struct Replicate {
+		bool Replicates = true;
+	};
 }

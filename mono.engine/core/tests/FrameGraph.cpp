@@ -19,6 +19,7 @@
 
 TEST_SUITE_ID("engine.core.framegraph")
 TEST_DEPENDS("engine.core.metrics")
+TEST_TIER("fast")
 
 using engine::core::FrameGraph;
 using engine::core::ProfileCategory;
@@ -848,6 +849,33 @@ TEST_CASE("reported siblings occupy adjacent logical time inside their parent", 
 	CHECK(spans[3].StartMilliseconds == spans[2].StartMilliseconds + 2.0f);
 }
 
+TEST_CASE("late device durations do not shift reported CPU siblings", "[framegraph]") {
+	Collecting collecting;
+
+	FrameGraph::BeginFrame();
+	{
+		FrameGraph::Scope submit("submit", ProfileCategory::Render);
+		FrameGraph::Report("worker before", ProfileCategory::ECS, 2.0f);
+		FrameGraph::Report("gpu late query", ProfileCategory::Gpu, 100.0f);
+		FrameGraph::Report("worker after", ProfileCategory::ECS, 3.0f);
+	}
+	FrameGraph::Report("root gpu query", ProfileCategory::Gpu, 1.0f);
+	FrameGraph::EndFrame();
+
+	const auto &spans = FrameGraph::Spans();
+	REQUIRE(spans.size() == 5);
+	CHECK(spans[1].Parent == 0);
+	CHECK(spans[2].Parent == 0);
+	CHECK(spans[2].Category == ProfileCategory::Gpu);
+	CHECK(spans[2].Reported);
+	CHECK(spans[2].Milliseconds == 100.0f);
+	CHECK(spans[2].StartMilliseconds == 0.0f);
+	CHECK(spans[3].StartMilliseconds == spans[1].StartMilliseconds + spans[1].Milliseconds);
+	CHECK(spans[4].Parent == FrameGraph::NO_PARENT);
+	CHECK(spans[4].StartMilliseconds == 0.0f);
+	CHECK(FrameGraph::CategoryMilliseconds(ProfileCategory::Gpu) == 101.0f);
+}
+
 TEST_CASE("reported world branches remain nested and adjacent", "[framegraph]") {
 	Collecting collecting;
 
@@ -981,6 +1009,24 @@ TEST_CASE("every profile owner and all filter have distinct names", "[framegraph
 	}
 
 	CHECK(engine::core::GetProfileOwnerName(ProfileOwner::Count) == "?");
+}
+
+TEST_CASE("every category belongs to the simulation, render or other domain", "[framegraph]") {
+	using engine::core::DomainOf;
+	using engine::core::ProfileDomain;
+	for (const ProfileCategory category :
+		 {ProfileCategory::ECS,
+		  ProfileCategory::Physics,
+		  ProfileCategory::Simulation,
+		  ProfileCategory::Script,
+		  ProfileCategory::Network})
+		CHECK(DomainOf(category) == ProfileDomain::Simulation);
+	CHECK(DomainOf(ProfileCategory::Render) == ProfileDomain::Render);
+	CHECK(DomainOf(ProfileCategory::Gpu) == ProfileDomain::Render);
+	CHECK(DomainOf(ProfileCategory::Idle) == ProfileDomain::Other);
+	CHECK(DomainOf(ProfileCategory::Count) == ProfileDomain::Other);
+	CHECK(engine::core::GetProfileDomainName(ProfileDomain::Simulation) == "simulation");
+	CHECK(engine::core::GetProfileDomainName(ProfileDomain::Count) == "?");
 }
 
 TEST_CASE("the subsystem categories carved out of ECS total separately", "[framegraph]") {

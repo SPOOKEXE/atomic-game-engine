@@ -7,7 +7,7 @@
 
 PROJECT_NAME           = "@PROJECT_NAME@"
 PROJECT_NUMBER         = "@PROJECT_VERSION@"
-PROJECT_BRIEF          = "@PROJECT_DESCRIPTION@"
+PROJECT_BRIEF          = "Engine documentation"
 PROJECT_LOGO           = "@MONO_DOCS_LOGO@"
 OUTPUT_DIRECTORY       = "@MONO_DOCS_OUTPUT@"
 
@@ -34,10 +34,11 @@ INPUT                  = @MONO_DOCS_INPUT@
 RECURSIVE              = YES
 
 # The repository's own prose is part of the documentation rather than a separate
-# thing somebody has to know to go and read, so the markdown comes in beside the
-# headers and README.md becomes the front page.
+# thing somebody has to know to go and read. The configured Home page provides
+# task routes; README.md remains the linked project overview beside the headers.
 FILE_PATTERNS          = *.hpp *.md
 USE_MDFILE_AS_MAINPAGE = "@MONO_DOCS_MAINPAGE@"
+LAYOUT_FILE            = "@MONO_DOCS_OUTPUT@/Layout.xml"
 
 # `[Running from somewhere else](#running-from-somewhere-else)` is how a link
 # within a document is written, and it is what GitHub renders. Doxygen's own
@@ -73,18 +74,15 @@ TOC_INCLUDE_HEADINGS   = 2
 # merely untidy.
 EXCLUDE                = @MONO_DOCS_EXCLUDE@
 
-# Benchmarks, tests and the custom-node example are private fixtures. They build
-# against the public API but their helper headers are not part of that API.
-# Anchor exclusions below this checkout: an ancestor named .cache or src must
-# not hide recursively discovered public headers and markdown.
-EXCLUDE_PATTERNS       = "@CMAKE_SOURCE_DIR@/*/tests/*" \
-                         "@CMAKE_SOURCE_DIR@/*/benchmarks/*" \
-                         "@CMAKE_SOURCE_DIR@/*/src/*" \
-                         "@CMAKE_SOURCE_DIR@/*/app/*" \
-                         "@CMAKE_SOURCE_DIR@/mono.engine/render/examples/*" \
-                         "@CMAKE_SOURCE_DIR@/.cache/*" \
-                         "@CMAKE_SOURCE_DIR@/CLAUDE.md" \
-                         "@CMAKE_SOURCE_DIR@/*/CLAUDE.md"
+# Custom examples and benchmark files are private fixtures, not public API.
+EXCLUDE_PATTERNS       = */tests/* \
+                         */fixtures/* \
+                         */src/* \
+                         */app/* \
+                         */mono.engine/render/examples/* \
+                         */benchmarks/* \
+                         */.cache/* \
+                         */CLAUDE.md
 
 # ---------------------------------------------------------------------------
 # The filter
@@ -178,6 +176,7 @@ ALIASES += "tick=\xrefitem tickbound \"Tick bound\" \"Tick-bound API\" "
 GENERATE_HTML          = YES
 GENERATE_LATEX         = NO
 GENERATE_TREEVIEW      = YES
+TREEVIEW_WIDTH         = 260
 DISABLE_INDEX          = NO
 FULL_SIDEBAR           = NO
 HTML_OUTPUT            = html

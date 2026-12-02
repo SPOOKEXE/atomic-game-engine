@@ -106,10 +106,6 @@ namespace studio {
 		uint64_t ProcessedAssets = 0;
 		// Total byte length of processed asset payloads selected for export.
 		uint64_t ProcessedBytes = 0;
-		// Estimated uncompressed byte length of the staged export tree.
-		uint64_t EstimatedUncompressedBytes = 0;
-		// Estimated final archive byte length after packaging.
-		uint64_t EstimatedArchiveBytes = 0;
 		// Whether publisher key valid.
 		bool PublisherKeyValid = false;
 		// Whether public http included.
@@ -127,11 +123,13 @@ namespace studio {
 		engine::game::ProjectValidationReport &report
 	);
 
-	// Inspects the current world, catalogue, sources, permissions, and destination.
+	// Inspects the selected world or universe, catalogue, sources, permissions, and destination.
+	// activeWorld selects the world for a WorldFile request.
 	ExportPreflight PreflightExport(
 		const ExportRequest &request,
 		const engine::world::Universe &universe,
 		const ContentSources &content,
-		const engine::delivery::AssetClient *client
+		const engine::delivery::AssetClient *client,
+		engine::world::WorldId activeWorld
 	);
 }

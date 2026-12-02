@@ -36,8 +36,9 @@
 // @tier L9 · shared
 
 #include <engine/ecs/Scheduler.hpp>
-#include <engine/ecs/Store.hpp>
-#include <engine/gui/Input.hpp>
+#include <engine/ecs/StoreFwd.hpp>
+#include <engine/gui/Event.hpp>
+#include <engine/script/ComputeBridgeFwd.hpp>
 #include <engine/script/DataCaptureBridge.hpp>
 #include <engine/script/DataLifecycleBridge.hpp>
 #include <engine/script/Debugger.hpp>
@@ -52,12 +53,14 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace engine::script {
+	class ProceduralEndpoint;
 	class DataScriptPackageContext;
 	struct DataScriptPackageRunResult;
 
@@ -206,6 +209,32 @@ namespace engine::script {
 		return granted;
 	}
 
+	// How a runtime answers `require` with a string, and what its chunks are
+	// called.
+	//
+	// **Empty by default, and an empty resolver is the game's rule:**
+	// `ResolveGameRequire` walks the instance tree from the calling script. A
+	// Studio plugin is a folder of files mirrored as instances, so its host
+	// supplies both halves and keeps paths inside the plugin. Either way a
+	// string resolves to an instance, so `require("./a")` and
+	// `require(script.Parent.a)` share one cached value.
+	//
+	// @since v0.26
+	struct ModuleResolver {
+		// Finds the module `path` names, relative to the requiring instance.
+		// Fills `error` in the words a script author should read.
+		std::function<
+			bool(ecs::Entity requirer, std::string_view path, ecs::Entity &module, std::string &error)>
+			Resolve;
+
+		// The chunk name for a module instance, or empty for the default.
+		// Plugins answer the file's path relative to their own folder, so a
+		// traceback reads `core/Genome.luau:120`.
+		std::function<std::string(ecs::Entity module)> ChunkName;
+	};
+
+	struct NodeGraphHost;
+
 	// What bounds a script, and what a host may change about it.
 	//
 	// Both limits are refusals rather than throttles: past either one the script
@@ -214,11 +243,19 @@ namespace engine::script {
 	//
 	// @since v0.5
 	struct RuntimeLimits {
+		// The language a world-script runtime uses when its world holds no
+		// scripts yet. A Play replica starts empty and receives the authority's
+		// scripts later, so its host passes the authority's language here.
+		Language EmptyLanguage = Language::Luau;
 		// Host-owned, runtime-scoped adapters. They are never process globals and
 		// service calls may only enqueue work for their owning host thread.
 		std::shared_ptr<DataCaptureBridge> DataCapture{};
 		// Host-owned lifecycle adapter for copied package and world state.
 		std::shared_ptr<DataLifecycleBridge> DataLifecycle{};
+		// Engine graphs `NodeGraph` can open here. Empty on hosts that show none.
+		std::shared_ptr<const NodeGraphHost> NodeGraphs{};
+		// Host-bound typed GPU work. Empty on hosts without a renderer.
+		ComputeBridgeFactory Compute{};
 		// The client host supplies the reliable, ordered user lane. It receives a
 		// complete RemoteEvent envelope and must copy it before returning.
 		std::function<bool(std::span<const std::byte>)> RemoteEventSender{};
@@ -274,6 +311,13 @@ namespace engine::script {
 		// Whether this runtime may execute package code without world scripts.
 		bool PackageOnly = false;
 
+		// String `require` and chunk naming. See `ModuleResolver`.
+		ModuleResolver Modules{};
+
+		// Leaves the `[server]`/`[client]` suffix off chunk names. A plugin's
+		// role never varies, so its tracebacks read as plain file paths.
+		bool BareChunkNames = false;
+
 		// Resolves an automatic profile or returns the explicitly granted set.
 		constexpr ScriptCapabilities EffectiveCapabilities() const {
 			return HasCapabilities(Capabilities, ScriptCapabilities::Automatic)
@@ -296,6 +340,31 @@ namespace engine::script {
 		// Whether it ran without raising. A script that failed half way through
 		// has a step count and it is not comparable to one that finished.
 		bool Completed = true;
+	};
+
+	// VM-owned allocator accounting. The bases describe different byte measures
+	// and must not be compared across languages or with process RSS.
+	enum class VmMemoryBasis : uint8_t {
+		Unavailable,
+		RequestedBytes,
+		QuickJsChargedBytes,
+	};
+
+	// Snapshot of VM allocator usage using the adapter's declared accounting basis.
+	struct VmMemorySnapshot {
+		// Accounting basis used for the byte and block values below.
+		VmMemoryBasis Basis = VmMemoryBasis::Unavailable;
+		// Currently live VM allocator bytes, when the adapter can report them.
+		uint64_t LiveBytes = 0;
+		// Currently live allocator blocks, when the adapter can report them.
+		uint64_t LiveBlocks = 0;
+		// Peak is since BeginMemoryWindow; growth totals are since VM creation.
+		// An empty field means the adapter has no exact counter for that measure.
+		std::optional<uint64_t> PeakLiveBytes;
+		// Cumulative successful positive allocation growth since VM creation.
+		std::optional<uint64_t> GrowthBytes;
+		// Count of successful positive allocation-size changes since VM creation.
+		std::optional<uint64_t> GrowthOps;
 	};
 
 	// One source location in a script stack sample.
@@ -425,8 +494,16 @@ namespace engine::script {
 	//
 	// @since v0.5
 	class Runtime {
+	  private:
+		const uint64_t IdentityValue;
+
 	  public:
-		virtual ~Runtime() = default;
+		virtual ~Runtime();
+
+		// Process-local lifetime nonce, never a saved script or world identity.
+		uint64_t Identity() const {
+			return IdentityValue;
+		}
 
 		// Runs one verified package with its package-only global installed by
 		// the adapter. Ordinary Run never gains this extra host surface.
@@ -581,6 +658,20 @@ namespace engine::script {
 		// client calls this only after matching the id to a request it sent.
 		void DeliverTeleportResult(TeleportResult result);
 
+		// Queues `TeleportService.Teleported` for the next script barrier. The
+		// host calls this once the destination server accepted the player.
+		//
+		// @param player The player handed over, still in this world.
+		// @param place  The destination place name.
+		void DeliverTeleported(ecs::Entity player, std::string place);
+
+		// Queues `TeleportService.TeleportInitFailed` for the next script barrier.
+		//
+		// @param player  The player that stayed.
+		// @param place   The destination place name.
+		// @param message Why the teleport did not happen.
+		void DeliverTeleportInitFailed(ecs::Entity player, std::string place, std::string message);
+
 		// How many gui events are waiting for the next beat.
 		//
 		// For a test and for a panel. A number that only grows is a host
@@ -594,6 +685,17 @@ namespace engine::script {
 		//
 		// @return The language.
 		virtual Language Which() const = 0;
+
+		// Whether this runtime runs opted-in chunks as native code.
+		//
+		// True only for a Luau plugin runtime on a machine the native backend
+		// supports; every other runtime interprets. Studio names it in the
+		// plugin's start line so a machine without the backend is visible.
+		//
+		// @return True when native code generation is on.
+		virtual bool NativeCode() const {
+			return false;
+		}
 
 		// What a script running here may name.
 		//
@@ -708,7 +810,8 @@ namespace engine::script {
 		// Reports whether queued work allows this runtime to be discarded.
 		bool CanDiscardForWorldSwap() const {
 			return WorldSwapDiscardable && PendingGuiEvents.empty() && PendingSettingsMenuActions.empty() &&
-				   PendingTeleportResults.empty();
+				   PendingTeleportResults.empty() && PendingTeleported.empty() &&
+				   PendingTeleportFailures.empty();
 		}
 
 		// The world this runtime builds into.
@@ -730,8 +833,7 @@ namespace engine::script {
 		// **Before the first `Run`, because the global is built from
 		// `HostSurface::Names`.** A host installed afterwards is a `host` table
 		// a chunk already captured, and `luaL_sandbox` makes that capture
-		// permanent - see `D00030`, which is the same mechanism biting a
-		// different surface.
+		// permanent.
 		//
 		// The surface must outlive this runtime. A null one removes the global.
 		//
@@ -754,6 +856,11 @@ namespace engine::script {
 		// deliberate: a host calls this from its own frame in response to a
 		// person, not from inside a tick over a world somebody is iterating.
 		//
+		// The handler runs as its own coroutine, as a signal connection does, so
+		// it may wait on a legal resume source - `task.wait`, or a host call the
+		// host suspended. It returns here at its first wait and resumes at a
+		// later heartbeat.
+		//
 		// @param callback  What to call.
 		// @param arguments What to pass, in order.
 		// @return `false` when the handler raised or the callback is unknown;
@@ -767,10 +874,45 @@ namespace engine::script {
 
 		// Calls a script callback and keeps its one return value in the shared
 		// host-value tree. A request handler needs an authority decision, unlike
-		// a button callback whose return is intentionally ignored.
+		// a button callback whose return is intentionally ignored. The answer is
+		// needed now, so in Luau this handler cannot wait.
 		virtual bool Invoke(HostCallback callback, HostArguments arguments, HostValue &result) {
 			(void)result;
 			return Invoke(callback, arguments);
+		}
+
+		// Answers a host call that suspended its caller.
+		//
+		// **Delivered at the next `Heartbeat`, not here.** A host resolves from
+		// its own frame, and resuming a script from inside it would run plugin
+		// code under whatever the host was doing. The reply waits for the barrier
+		// like a bus reply does, and the caller resumes with `value`, or raises
+		// `failure` when `succeeded` is false.
+		//
+		// @param token     The token the host passed to `HostSurface::SuspendCaller`.
+		// @param succeeded Whether the call succeeded.
+		// @param value     The call's answer when it succeeded.
+		// @param failure   The script error to raise when it did not.
+		// @return `false` when no caller in this runtime waits on `token`.
+		virtual bool ResolveHostCall(uint64_t token, bool succeeded, HostValue value, std::string failure) {
+			(void)token;
+			(void)succeeded;
+			(void)value;
+			(void)failure;
+			return false;
+		}
+
+		// Fires a host-declared instance event (`@Class!Event`) at every
+		// connection on `subject`. Each handler runs as its own coroutine.
+		//
+		// @return `false` when a handler raised, with `LastError` set, or when
+		//         this runtime has no host events.
+		// @since v0.26
+		virtual bool FireHostEvent(ecs::Entity subject, std::string_view event, HostArguments arguments) {
+			(void)subject;
+			(void)event;
+			(void)arguments;
+			return false;
 		}
 
 		// Lets go of a function a script handed the host.
@@ -812,6 +954,15 @@ namespace engine::script {
 		virtual uint64_t StepsTaken() const {
 			return 0;
 		}
+
+		// Read at diagnostic boundaries, outside timed script execution. Growth
+		// counts only successful positive requested-size changes, not all calls.
+		virtual VmMemorySnapshot MemorySnapshot() const {
+			return {};
+		}
+
+		// Start a new peak window without changing limits or cumulative totals.
+		virtual void BeginMemoryWindow() {}
 
 		// What each script cost when it last ran, most expensive first.
 		//
@@ -866,7 +1017,17 @@ namespace engine::script {
 			return Breakpoints;
 		}
 
-		// Returns the host-owned capture adapter, or an empty pointer when absent.
+		// Returns the typed compute endpoint bound to this VM and storage incarnation.
+		const std::shared_ptr<ComputeBridge> &ComputeEndpoint() const {
+			return Compute;
+		}
+
+		// Shared CPU procedural endpoint, bound after ordinary world bindings open.
+		const std::shared_ptr<ProceduralEndpoint> &ProceduralEndpointForWorld() const {
+			return Procedural;
+		}
+
+		// The host-owned capture adapter for this runtime.
 		const std::shared_ptr<DataCaptureBridge> &CaptureBridge() const {
 			return DataCapture;
 		}
@@ -881,10 +1042,7 @@ namespace engine::script {
 		//
 		// @param store The world. Outlives the runtime.
 		// @param limits Where the scripts stand and what they may access.
-		Runtime(ecs::Store &store, const RuntimeLimits &limits)
-			: Store(store), HostRoleValue(limits.Role), ScriptOriginValue(limits.Origin),
-			  ScriptCapabilitiesValue(limits.EffectiveCapabilities()), DataCapture(limits.DataCapture),
-			  DataLifecycle(limits.DataLifecycle), PackageOnly(limits.PackageOnly) {}
+		Runtime(ecs::Store &store, const RuntimeLimits &limits);
 
 		// The world this runtime builds into. A reference rather than a handle,
 		// because a VM is created for one world and dies with it.
@@ -902,6 +1060,12 @@ namespace engine::script {
 		std::shared_ptr<DataCaptureBridge> DataCapture;
 		// Host-owned adapter used for copied package lifecycle operations.
 		std::shared_ptr<DataLifecycleBridge> DataLifecycle;
+		// Host-owned typed compute adapter, empty when compute is unavailable.
+		std::shared_ptr<ComputeBridge> Compute{};
+		// Revocable CPU procedural endpoint bound to this runtime and world.
+		std::shared_ptr<ProceduralEndpoint> Procedural{};
+		// Called by each adapter after class/component registration is complete.
+		void BindProceduralEndpoint();
 		// True when this runtime is restricted to package execution.
 		bool PackageOnly = false;
 		// Prevents discard after work has crossed the world-swap boundary.
@@ -939,6 +1103,22 @@ namespace engine::script {
 		// Authority answers waiting for the next script barrier, in network order.
 		// The client admits only ids in its bounded outbox before adding one here.
 		std::vector<TeleportResult> PendingTeleportResults;
+		// Handed-over players waiting for `TeleportService.Teleported`, in order.
+		std::vector<std::pair<ecs::Entity, std::string>> PendingTeleported;
+		// A failed teleport waiting for `TeleportService.TeleportInitFailed`.
+		struct TeleportFailure {
+			// The player that stayed.
+			ecs::Entity Player;
+			// Destination place name.
+			std::string Place;
+			// Why it failed.
+			std::string Message;
+		};
+		std::vector<TeleportFailure> PendingTeleportFailures;
+		// The next `scene::ParticleCollisionLog` sequence this runtime has not
+		// delivered. Zero until the first pump, which starts at the log's end
+		// so a runtime never replays collisions from before it existed.
+		uint64_t ParticleCollisionCursor = 0;
 		// True until a world swap makes this runtime's state non-discardable.
 		bool WorldSwapDiscardable = true;
 
@@ -1026,4 +1206,9 @@ namespace engine::script {
 	// @param scheduler The world's scheduler.
 	// @since v0.15
 	void RegisterTeleportAdmission(ecs::Scheduler &scheduler);
+
+	// Opens `TELEPORT_HANDOFF_CHANNEL` on a world holding `TeleportHandoffs` and
+	// keeps what arrived on it this tick. Runs inside `RegisterTeleportAdmission`'s
+	// system; a world without the resource is untouched.
+	void CollectTeleportHandoffAnswers(ecs::Store &store);
 }

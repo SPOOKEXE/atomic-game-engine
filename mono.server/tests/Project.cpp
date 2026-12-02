@@ -3,6 +3,7 @@
 #include <engine/assets/Manifest.hpp>
 #include <engine/assets/Signature.hpp>
 #include <engine/core/Paths.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/examples/DemosLoader.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/game/Project.hpp>
@@ -28,12 +29,13 @@
 TEST_SUITE_ID("server.project")
 TEST_DEPENDS("engine.game.project")
 TEST_DEPENDS("server.host")
+TEST_TIER("fast")
 
 namespace {
 	namespace fs = std::filesystem;
 
 	// The world loader puts each <Source> child in this cache.
-	constexpr size_t BLADEBORNE_SOURCE_COUNT = 15;
+	constexpr size_t BLADEBORNE_SOURCE_COUNT = 14;
 
 	struct Tree {
 		fs::path Root;

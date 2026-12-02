@@ -1,56 +1,47 @@
-# Demo projects
-The staged sample set contains Luau scripts and authored `.aworld` files. Sources live under
-[`mono.engine/examples/assets`](../mono.engine/examples/assets). Use the
-examples to inspect behavior, then run them through the same headless client
-that ships.
 
-See [demo coverage](DEMO_COVERAGE.md) for each scene's feature mix, role,
-launch requirements, and asset dependencies.
+# Demos
 
-```console
-just preset=dev demo-check
-just preset=dev demo-check 240
-```
+## Information
 
-`demo-check` builds the client, runs every staged top-level Luau script plus
-every staged `.aworld` file, and writes a BMP, full client log and
-`results.json` under a unique `.cache/build/<preset>/demo-check/` directory.
-It uses Vulkan with dummy audio, captures at 640 by 360, and checks the exit
-status, error/critical/heartbeat log markers and BMP header, pixel format,
-payload and dimensions. Ordinary runs have a 45-second limit. `StressPhysics`
-and `PbrTextureUniqueStress` have a 600-second limit. The 4K texture stress
-also requests its documented 9,216 MiB texture budget.
+These are built-in demo projects that are available to all users under the dropdown.
 
-For focused reruns, call the script directly:
+<img src="../assets/demos/built-in-demo-dropdown-list.png" width="500px">
 
-```console
-python3 scripts/demos/check-demos.py --build .cache/build/dev \
-  --only '^(EditableImage|Particles)\.luau$' --frames 240 --timeout 60
-```
+## Demo GIFs
 
-The headless sweep checks that each demo starts, runs and produces a valid
-capture. It does not compare rendered pixels or prove interaction behavior.
-Open captures for visual review when the appearance matters. Use the focused
-tests and real client checks for behavior that a startup capture cannot prove.
+### Blackhole Lens Effect
+<img src="../assets/demos/blackhole-lens-effect-demo.gif" width="1000px">
 
-## image and particle examples
+### Block Cyclone
+<img src="../assets/demos/block-cyclone-demo.gif" width="1000px">
 
-- [`EditableImage.luau`](../mono.engine/examples/assets/scripts/EditableImage.luau)
-  draws into a live image and applies its `ContentId` to a mesh part.
-- [`Meshes.luau`](../mono.engine/examples/assets/scripts/Meshes.luau) and
-  [`MeshGrid.luau`](../mono.engine/examples/assets/scripts/MeshGrid.luau)
-  include a deliberately missing texture. Its purple checkerboard marks a
-  known missing asset; it is separate from imported meshes whose textures are
-  still loading.
-- [`Assets.luau`](../mono.engine/examples/assets/scripts/Assets.luau) uses the
-  built-in `engine.Checker` as an intentional placeholder while content loads.
-- [`ParticleFlipbooks.luau`](../mono.engine/examples/assets/scripts/ParticleFlipbooks.luau)
-  compares playback modes using the packaged `effects/fox_dance.atex` atlas.
-  [`Particles.luau`](../mono.engine/examples/assets/scripts/Particles.luau)
-  includes both a feature row and a large emitter grid.
+### Finite Repeating Mirrors
+<img src="../assets/demos/finite-repeating-mirrors.gif" width="1000px">
 
+### Magic Framegraph
+<img src="../assets/demos/magic-framegraph-demo.gif" width="1000px">
 
-`PbrTextureUniqueStress.luau` is a memory stress scene, not a normal sample.
-Its 100 unique 4096-square RGBA8 images account for about 6.25 GiB before
-renderer allocations. The checker sets the larger texture budget and gives it
-a longer run limit when the full staged set runs.
+### Magic Heap
+<img src="../assets/demos/magic-heap-demo.gif" width="1000px">
+
+### Material Ball LOD
+<img src="../assets/demos/material-ball-lod-demo.gif" width="1000px">
+
+### Mirror Shaders
+<img src="../assets/demos/mirror-shaders-demo.gif" width="1000px">
+
+### Non-Euclidean Tunnels
+<img src="../assets/demos/non-euclidean-tunnels-demo.gif" width="1000px">
+
+### Particle Flipbook
+<img src="../assets/demos/particle-flipbook-demo.gif" width="1000px">
+
+### Particles Stress
+<img src="../assets/demos/particles-stress-demo.gif" width="1000px">
+
+### Portal Lights
+<img src="../assets/demos/portal-lights.gif" width="1000px">
+
+### Weather Volume Cloud
+<img src="../assets/demos/weather-volume-cloud-demo.gif" width="1000px">
+

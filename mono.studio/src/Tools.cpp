@@ -34,9 +34,12 @@
 // Every one of the writes is one command, so it undoes in one press - which is
 // the thing a per-instance loop gets wrong by default.
 
+#include "InsertTarget.hpp"
+
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/game/Values.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/ui/Metrics.hpp>
@@ -124,6 +127,8 @@ namespace studio {
 		const engine::core::Name key(property);
 		size_t written = 0;
 		const bool authoritative = AuthorityOf(SelectionWorld) == EditAuthority::Authoritative;
+		std::optional<CommandLog::Batch> batch;
+		if (Commands != nullptr) batch.emplace(*Commands, authoritative);
 
 		Universe->Enter(SelectionWorld, [&](Store &store) {
 			for (const Entity instance : Selection) {
@@ -141,6 +146,7 @@ namespace studio {
 				if (!store.SetPropertyAuthored(instance, key, &value, sizeof(value))) {
 					continue;
 				}
+				if (authoritative) MarkModified();
 
 				if (authoritative && Commands != nullptr) {
 					engine::game::PropertyValue before;
@@ -156,11 +162,9 @@ namespace studio {
 				written++;
 			}
 		});
+		if (batch) batch->Finish();
 
 		if (written > 0) {
-			if (authoritative) {
-				MarkModified();
-			}
 			Say(std::string(label) + ": " + std::to_string(written) + " instance(s)");
 		}
 	}
@@ -174,6 +178,8 @@ namespace studio {
 		const engine::core::CFrame identity;
 		size_t written = 0;
 		const bool authoritative = AuthorityOf(SelectionWorld) == EditAuthority::Authoritative;
+		std::optional<CommandLog::Batch> batch;
+		if (Commands != nullptr) batch.emplace(*Commands, authoritative);
 
 		Universe->Enter(SelectionWorld, [&](Store &store) {
 			for (const Entity instance : Selection) {
@@ -192,6 +198,7 @@ namespace studio {
 				if (!store.SetPropertyAuthored(instance, key, &identity, sizeof(identity))) {
 					continue;
 				}
+				if (authoritative) MarkModified();
 
 				if (authoritative && Commands != nullptr) {
 					engine::game::PropertyValue before;
@@ -207,11 +214,9 @@ namespace studio {
 				written++;
 			}
 		});
+		if (batch) batch->Finish();
 
 		if (written > 0) {
-			if (authoritative) {
-				MarkModified();
-			}
 			Say("reset the pivot of " + std::to_string(written) + " instance(s)");
 		}
 	}
@@ -225,7 +230,10 @@ namespace studio {
 		const bool all = DrawingBuiltinTool == BuiltinStudioTool::None;
 
 		if (all || DrawingBuiltinTool == BuiltinStudioTool::InsertObject) {
-			ImGui::BeginDisabled(!Active.IsValid());
+			const WorldId world = InsertTargetWorld(
+				ViewportWorld(FocusedViewport), SelectedWorldRow, SelectionWorld, !Selection.empty()
+			);
+			ImGui::BeginDisabled(!world.IsValid());
 			if (ImGui::Button("Insert Object")) {
 				ImGui::OpenPopup("insert-object");
 			}
@@ -237,7 +245,7 @@ namespace studio {
 			if (ImGui::BeginPopup("insert-object")) {
 				if (const engine::ecs::ClassId chosen = DrawClassPicker("insert-toolbar"); chosen.IsValid()) {
 					InsertInstance(
-						Active, chosen, Selection.empty() ? engine::ecs::NULL_ENTITY : Selection.front()
+						world, chosen, Selection.empty() ? engine::ecs::NULL_ENTITY : Selection.front()
 					);
 					ImGui::CloseCurrentPopup();
 				}
@@ -586,7 +594,10 @@ namespace studio {
 				continue;
 			}
 			const engine::ecs::ClassId klass = engine::ecs::Classes::Find(Name(program.Class));
-			const bool hasScene = Universe != nullptr && Active.IsValid();
+			const WorldId world = InsertTargetWorld(
+				ViewportWorld(FocusedViewport), SelectedWorldRow, SelectionWorld, !Selection.empty()
+			);
+			const bool hasScene = Universe != nullptr && world.IsValid();
 			const float buttonWidth =
 				ImGui::CalcTextSize(program.Class).x + ImGui::GetStyle().FramePadding.x * 2.0f;
 
@@ -595,7 +606,7 @@ namespace studio {
 				// Queued for the same reason the explorer's own menu queues it:
 				// `InsertInstance` enters the world, and entering twice is what
 				// the affinity check exists to catch.
-				PendingInsert.World = Active;
+				PendingInsert.World = world;
 				PendingInsert.Class = klass;
 				PendingInsert.Parent = Selection.empty() ? engine::ecs::NULL_ENTITY : Selection.front();
 			}

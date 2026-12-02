@@ -29,12 +29,23 @@
 #include <engine/audio/Mixer.hpp>
 #include <engine/audio/Sample.hpp>
 #include <engine/audio/Spatial.hpp>
+#include <engine/core/HeapProfile.hpp>
 #include <engine/testing/Bench.hpp>
 
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <iostream>
 #include <memory>
+#include <span>
+#include <stdexcept>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -55,6 +66,39 @@ using engine::audio::StereoGain;
 using engine::testing::Consume;
 
 namespace mixing_bench {
+
+	bool LatencyMode() {
+		const char *mode = std::getenv("MONO_B0_LATENCY");
+		if (!mode || std::string_view(mode) == "0") return false;
+		if (std::string_view(mode) != "1") throw std::runtime_error("MONO_B0_LATENCY must be 0 or 1");
+		const char *memory = std::getenv("MONO_BENCH_MEMORY");
+		if (memory && std::string_view(memory) != "0")
+			throw std::runtime_error("B0 latency requires MONO_BENCH_MEMORY=0");
+		if (engine::core::HeapProfile::IsCompiledIn())
+			throw std::runtime_error("B0 latency requires heap profiling compiled out");
+		return true;
+	}
+
+	size_t LatencyOption(const char *name, size_t fallback, size_t minimum, size_t maximum) {
+		const char *value = std::getenv(name);
+		if (!value) return fallback;
+		const std::string_view text(value);
+		size_t result = 0;
+		const auto parsed = std::from_chars(text.data(), text.data() + text.size(), result);
+		if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || result < minimum ||
+			result > maximum)
+			throw std::runtime_error(std::string(name) + " is outside its bounded integer range");
+		return result;
+	}
+
+	template <class Value> void PrintTails(const char *name, std::vector<Value> samples) {
+		if (samples.empty()) throw std::runtime_error("B0 latency cohort has no observations");
+		std::sort(samples.begin(), samples.end());
+		const auto rank = [&](size_t percent) { return samples[(samples.size() * percent + 99) / 100 - 1]; };
+		std::cout << ' ' << name << "_samples=" << samples.size() << ' ' << name << "_p50=" << rank(50) << ' '
+				  << name << "_p95=" << rank(95) << ' ' << name << "_p99=" << rank(99) << ' ' << name
+				  << "_max=" << samples.back();
+	}
 
 	// One block, at the default block size. The deadline every row is read
 	// against: 512 frames at 48 kHz is 10.67 ms.
@@ -81,27 +125,41 @@ namespace mixing_bench {
 		return tone;
 	}
 
-	// A mixer with `voices` players, each through its own fader into the output.
-	//
-	// **Built once per shape and reused**, because constructing a graph
-	// allocates and a device thread never does. `ApplyPending` rather than
-	// posting through the queue and rendering, so the graph is in a known state
-	// before the first measured block.
-	AudioMixer &GraphOf(size_t voices, bool spatial) {
-		static std::vector<std::pair<std::pair<size_t, bool>, std::unique_ptr<AudioMixer>>> built;
-		for (auto &[key, mixer] : built) {
-			if (key.first == voices && key.second == spatial) {
-				return *mixer;
+	struct VoiceInput {
+		float Pan = 0.0f;
+		EmitterPlacement Placement{};
+	};
+
+	// grug author once so the mixer and scalar oracle receive identical stored float inputs.
+	std::vector<VoiceInput> BuildInputs(size_t voices, bool spatial) {
+		std::vector<VoiceInput> inputs(voices);
+		for (size_t voice = 0; voice < voices; ++voice) {
+			const float offset = static_cast<float>(voice);
+			if (spatial) {
+				// grug keep emitters inside the falloff window, where distance and panning both do work.
+				inputs[voice].Placement =
+					EmitterPlacement{std::sin(offset) * 20.0f, 0.0f, std::cos(offset) * 20.0f, 5.0f, 60.0f};
+			} else {
+				inputs[voice].Pan = std::sin(offset) * 0.8f;
 			}
 		}
+		return inputs;
+	}
 
+	// grug build routing outside measured Render calls, including first-block probes.
+	std::unique_ptr<AudioMixer> BuildMixer(std::span<const VoiceInput> inputs, bool spatial) {
+		const size_t voices = inputs.size();
 		auto mixer = std::make_unique<AudioMixer>();
 		engine::audio::AudioGraph &graph = mixer->Graph();
 		const NodeId output{engine::audio::AudioGraph::OUTPUT_ID};
+		size_t activeVoices = 0;
 
 		for (size_t voice = 0; voice < voices; voice++) {
 			const NodeId player = graph.Add(NodeKind::Player);
 			const NodeId stage = graph.Add(spatial ? NodeKind::Emitter : NodeKind::Fader);
+			if (!player.IsValid() || !stage.IsValid()) {
+				throw std::runtime_error("audio benchmark graph refused a voice node");
+			}
 
 			if (engine::audio::Node *node = graph.Find(player)) {
 				node->Sound = Tone();
@@ -112,29 +170,291 @@ namespace mixing_bench {
 				// real mix looks like and what makes the memory traffic honest.
 				node->Cursor = static_cast<double>(voice * 37u % 40'000u);
 				node->Gain = 0.5f;
+				++activeVoices;
+			} else {
+				throw std::runtime_error("audio benchmark graph lost a player node");
 			}
 
 			if (engine::audio::Node *node = graph.Find(stage)) {
 				node->Gain = 0.5f;
-				if (spatial) {
-					// Scattered around the listener and inside the falloff
-					// window, so distance attenuation actually computes rather
-					// than short-circuiting on "silent" or "full volume".
-					const auto offset = static_cast<float>(voice);
-					node->Placement = EmitterPlacement{
-						std::sin(offset) * 20.0f, 0.0f, std::cos(offset) * 20.0f, 5.0f, 60.0f
-					};
-				} else {
-					node->Pan = std::sin(static_cast<float>(voice)) * 0.8f;
-				}
+				if (spatial)
+					node->Placement = inputs[voice].Placement;
+				else
+					node->Pan = inputs[voice].Pan;
+			} else {
+				throw std::runtime_error("audio benchmark graph lost a voice stage");
 			}
 
-			graph.Connect(player, stage);
-			graph.Connect(stage, output);
+			if (!graph.Connect(player, stage) || !graph.Connect(stage, output)) {
+				throw std::runtime_error("audio benchmark graph refused a voice connection");
+			}
+		}
+		const size_t expectedNodes = 1 + voices * 2;
+		if (activeVoices != voices || graph.Count() != expectedNodes ||
+			graph.Order().size() != expectedNodes) {
+			throw std::runtime_error("audio benchmark graph did not activate the requested voices");
 		}
 
-		built.emplace_back(std::make_pair(voices, spatial), std::move(mixer));
+		return mixer;
+	}
+
+	// grug keep timing fixtures separate from the diagnostic first/next block mixers.
+	AudioMixer &GraphOf(size_t voices, bool spatial) {
+		static std::vector<std::pair<std::pair<size_t, bool>, std::unique_ptr<AudioMixer>>> built;
+		for (auto &[key, mixer] : built) {
+			if (key.first == voices && key.second == spatial) return *mixer;
+		}
+		const auto inputs = BuildInputs(voices, spatial);
+		built.emplace_back(std::make_pair(voices, spatial), BuildMixer(inputs, spatial));
 		return *built.back().second;
+	}
+
+	template <class Work> void ProbeHeap(const char *name, Work work) {
+		using engine::core::HeapProfile;
+		if (!HeapProfile::IsCompiledIn())
+			throw std::runtime_error("runtime heap probe requires MONO_HEAP_PROFILE");
+		// grug single owner and no device threads: reset makes nested tags share one call's process peak.
+		HeapProfile::ResetTotals();
+		const auto before = HeapProfile::Totals();
+		{
+			ENGINE_HEAP_SCOPE(name);
+			work();
+		}
+		const auto after = HeapProfile::Totals();
+		int64_t peak = 0;
+		bool found = false;
+		for (uint32_t index = 1; index < HeapProfile::NodeCount(); ++index) {
+			const auto node = HeapProfile::Node(index);
+			if (node.Parent == HeapProfile::ROOT && node.Name == name) {
+				found = true;
+				peak = node.PeakBytes;
+			}
+		}
+		if (!found) throw std::runtime_error("runtime benchmark heap scope was not recorded");
+		std::cout << "# b0 heap\t" << name << '\t' << (after.TotalBytes - before.TotalBytes) << '\t'
+				  << (after.TotalBlocks - before.TotalBlocks) << '\t' << (after.LiveBytes - before.LiveBytes)
+				  << '\t' << after.LiveBytes << '\t' << peak << '\t' << after.LiveBlocks << '\t'
+				  << after.PeakBytes << '\t' << before.LiveBytes << '\t'
+				  << (after.PeakBytes - before.LiveBytes) << '\t' << after.OverheadBytes << '\t'
+				  << HeapProfile::BlockOverhead() << '\t' << (after.DroppedScopes - before.DroppedScopes)
+				  << '\t' << (after.ForeignFrees - before.ForeignFrees) << '\n';
+	}
+
+	void PrintHeapBasis() {
+		std::cout << "# b0 heap basis\ttracked_cpp_requested_payload=1\t"
+				  << "malloc_gpu_excluded=1\twork_invocations=1\tfixtures_prepared=1\t"
+				  << "reference_setup_excluded=1\toutput_retained_at_snapshot=1\t"
+				  << "scope_peak=exclusive\tprocess_peak=single_call_since_reset\t"
+				  << "fixtures_references_resident=1\tpeak_above_entry=additional_tracked_payload_not_rss\t"
+				  << "external_contention_invalidates_timing=1\ttiming_valid=0\t"
+				  << "counters=process_local\n";
+		std::cout << "# b0 heap v3\tname\tprocess_allocated_bytes\tprocess_allocated_blocks\t"
+				  << "process_retained_bytes\tprocess_live_bytes\tscope_self_peak_bytes\t"
+				  << "process_live_blocks\tprocess_peak_since_reset_bytes\tbaseline_live_bytes\t"
+				  << "process_peak_above_entry_live_bytes\t"
+				  << "process_header_overhead_model_bytes\tblock_overhead_bytes\t"
+				  << "dropped_scopes_delta\tforeign_frees_delta\n";
+	}
+
+	struct MixReference {
+		std::array<float, BLOCK * 2> Samples{};
+		float Peak = 0.0f;
+		bool Clipped = false;
+	};
+
+	// grug scalar oracle sums authored voice order, then clips once at the output.
+	MixReference ReferenceMix(
+		std::span<const VoiceInput> inputs, bool spatial, uint64_t beginSample, float outputGain = 1.0f
+	) {
+		MixReference expected;
+		const SoundRef source = Tone();
+		for (size_t voice = 0; voice < inputs.size(); ++voice) {
+			const StereoGain gain =
+				spatial ? engine::audio::Place(engine::audio::ListenerPose{}, inputs[voice].Placement)
+						: engine::audio::PanGain(inputs[voice].Pan);
+			for (size_t frame = 0; frame < BLOCK; ++frame) {
+				const size_t cursor = (voice * 37u % 40'000u + beginSample + frame) % source->Frames();
+				const auto sample = source->Frame(cursor);
+				const float left = sample[0] * 0.5f;
+				const float right = sample[1] * 0.5f;
+				// grug force the stored stage's float rounding before the output sum; no fused multiply-add.
+				const volatile float stageLeft = left * (0.5f * gain.Left);
+				const volatile float stageRight = right * (0.5f * gain.Right);
+				expected.Samples[frame * 2] += stageLeft;
+				expected.Samples[frame * 2 + 1] += stageRight;
+			}
+		}
+		for (float &sample : expected.Samples) {
+			if (outputGain != 1.0f) sample *= outputGain;
+			expected.Peak = std::max(expected.Peak, std::abs(sample));
+			expected.Clipped |= sample > 1.0f || sample < -1.0f;
+			sample = std::clamp(sample, -1.0f, 1.0f);
+		}
+		return expected;
+	}
+
+	uint64_t SampleHash(const SampleBuffer &output) {
+		uint64_t hash = 14695981039346656037ULL;
+		for (float sample : output.Data()) {
+			const uint32_t bits = std::bit_cast<uint32_t>(sample);
+			for (uint32_t shift = 0; shift < 32; shift += 8) {
+				hash ^= (bits >> shift) & 0xffu;
+				hash *= 1099511628211ULL;
+			}
+		}
+		return hash;
+	}
+
+	void MeasureLatency(size_t voices, bool spatial, size_t commands, const char *workload) {
+		const size_t trials = LatencyOption("MONO_B0_TRIALS", 101, 1, 512);
+		const size_t warmups = LatencyOption("MONO_B0_WARMUPS", 8, 0, 128);
+		const auto inputs = BuildInputs(voices, spatial);
+		auto mixer = BuildMixer(inputs, spatial);
+		SampleBuffer output(AudioFormat{}, BLOCK);
+		std::vector<uint64_t> durations;
+		durations.reserve(trials);
+		for (size_t trial = 0; trial < warmups + trials; ++trial) {
+			const uint64_t begin = mixer->Clock();
+			const uint64_t serial = mixer->ObservationSerial();
+			for (size_t index = 0; index < commands; ++index) {
+				Command command;
+				command.Kind = CommandKind::SetGain;
+				command.Target = mixer->Graph().Output();
+				command.Value = .5f;
+				command.AtSample = begin + (BLOCK / commands) * index;
+				if (!mixer->Commands().Post(command))
+					throw std::runtime_error("B0 audio command queue refused");
+			}
+			const auto started = std::chrono::steady_clock::now();
+			const auto report = mixer->Render(output);
+			const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
+									 std::chrono::steady_clock::now() - started
+			)
+									 .count();
+			// Oracle generation and every sample/trace comparison follow the clock.
+			const auto expected = ReferenceMix(inputs, spatial, begin, commands ? .5f : 1.0f);
+			if (!std::equal(
+					output.Data().begin(),
+					output.Data().end(),
+					expected.Samples.begin(),
+					expected.Samples.end()
+				) ||
+				report.Frames != BLOCK || report.Applied != commands ||
+				report.Segments != std::max(size_t{1}, commands) || report.Peak != expected.Peak ||
+				report.Clipped != expected.Clipped || report.Finished != 0 || report.BeginSample != begin ||
+				report.EndSample != begin + BLOCK || mixer->Clock() != begin + BLOCK ||
+				report.ObservationSerial != serial + 1 ||
+				mixer->ObservationSerial() != report.ObservationSerial || mixer->Commands().Dropped() != 0 ||
+				!mixer->LastFinishedSources().empty() || mixer->LastAppliedCommands().size() != commands)
+				throw std::runtime_error("B0 audio full sample/report oracle failed");
+			for (size_t index = 0; index < commands; ++index) {
+				const auto &event = mixer->LastAppliedCommands()[index];
+				const auto offset = (BLOCK / commands) * index;
+				if (event.Kind != CommandKind::SetGain || event.Target != mixer->Graph().Output() ||
+					event.RequestedSample != begin + offset || event.AppliedSample != begin + offset ||
+					event.OffsetFrames != offset || event.Status != engine::audio::PlaybackStatus::Applied)
+					throw std::runtime_error("B0 audio sample-deadline trace oracle failed");
+			}
+			if (elapsed <= 0) throw std::runtime_error("B0 audio clock did not advance");
+			if (trial >= warmups) durations.push_back(static_cast<uint64_t>(elapsed));
+		}
+		std::cout << "b0-audio-latency workload=" << workload << " voices=" << voices
+				  << " spatial=" << spatial << " commands=" << commands << " frames=" << BLOCK
+				  << " warmups=" << warmups
+				  << " measurement=individual_mixer_render_not_device_callback_scheduling device=none "
+					 "full_samples=1 full_trace=1"
+				  << " oracle_outside_clock=1 harness_summary=not_individual_latency quantile=nearest_rank "
+					 "heap=compiled_out quiet_host=unverified"
+				  << " tail_valid=" << (trials >= 100)
+				  << " callback_period_ns=" << double(BLOCK) * 1e9 / AudioFormat{}.SampleRate;
+		PrintTails("render_ns", durations);
+		std::cout << '\n';
+	}
+
+	void ProbeMix(const char *firstName, const char *nextName, size_t voices, bool spatial) {
+		const auto inputs = BuildInputs(voices, spatial);
+		auto mixer = BuildMixer(inputs, spatial);
+		SampleBuffer output(AudioFormat{}, BLOCK);
+		uint64_t previousSerial = mixer->ObservationSerial();
+		for (const char *name : {firstName, nextName}) {
+			const uint64_t beginSample = mixer->Clock();
+			const MixReference expected = ReferenceMix(inputs, spatial, beginSample);
+			MixReport report;
+			ProbeHeap(name, [&] { report = mixer->Render(output); });
+			if (output.Data().size() != expected.Samples.size() ||
+				!std::equal(output.Data().begin(), output.Data().end(), expected.Samples.begin()) ||
+				report.Frames != BLOCK || report.Applied != 0 || report.Segments != 1 ||
+				report.Finished != 0 || report.Peak != expected.Peak || report.Clipped != expected.Clipped ||
+				report.BeginSample != beginSample || report.EndSample != beginSample + BLOCK ||
+				mixer->Clock() != beginSample + BLOCK || report.ObservationSerial != previousSerial + 1 ||
+				mixer->ObservationSerial() != report.ObservationSerial ||
+				!mixer->LastAppliedCommands().empty() || !mixer->LastFinishedSources().empty()) {
+				const auto actual = output.Data();
+				const size_t sharedSamples = std::min(actual.size(), expected.Samples.size());
+				size_t firstMismatch = 0;
+				while (firstMismatch < sharedSamples &&
+					   actual[firstMismatch] == expected.Samples[firstMismatch])
+					++firstMismatch;
+				std::cerr << "# b0 audio mismatch\t" << name
+						  << "\texpected_samples=" << expected.Samples.size()
+						  << "\tactual_samples=" << actual.size();
+				if (firstMismatch < sharedSamples)
+					std::cerr << "\tsample_index=" << firstMismatch << "\texpected_bits="
+							  << std::bit_cast<uint32_t>(expected.Samples[firstMismatch])
+							  << "\tactual_bits=" << std::bit_cast<uint32_t>(actual[firstMismatch]);
+				else
+					std::cerr << "\tsample_index=none";
+				std::cerr << "\texpected_peak_bits=" << std::bit_cast<uint32_t>(expected.Peak)
+						  << "\tactual_peak_bits=" << std::bit_cast<uint32_t>(report.Peak)
+						  << "\texpected_clipped=" << expected.Clipped
+						  << "\tactual_clipped=" << report.Clipped << "\tframes=" << report.Frames
+						  << "\tapplied=" << report.Applied << "\tsegments=" << report.Segments
+						  << "\tfinished=" << report.Finished << "\texpected_begin=" << beginSample
+						  << "\tactual_begin=" << report.BeginSample
+						  << "\texpected_end=" << beginSample + BLOCK << "\tactual_end=" << report.EndSample
+						  << "\tclock=" << mixer->Clock() << "\texpected_serial=" << previousSerial + 1
+						  << "\treport_serial=" << report.ObservationSerial
+						  << "\tmixer_serial=" << mixer->ObservationSerial()
+						  << "\tapplied_commands=" << mixer->LastAppliedCommands().size()
+						  << "\tfinished_sources=" << mixer->LastFinishedSources().size() << '\n'
+						  << std::flush;
+				throw std::runtime_error("audio memory probe samples, report or clock changed");
+			}
+			previousSerial = report.ObservationSerial;
+			std::cout << "# b0 runtime oracle\t" << name << "\tfull_samples=1\tvoices=" << voices
+					  << "\tspatial=" << spatial << "\tframes=" << report.Frames
+					  << "\tbegin_sample=" << report.BeginSample << "\tend_sample=" << report.EndSample
+					  << "\tpeak=" << report.Peak << "\tclipped=" << report.Clipped
+					  << "\tsample_fnv1a64=" << SampleHash(output) << '\n';
+		}
+	}
+
+	void ProbeMemoryOnce() {
+		static const bool probed = [] {
+			const char *setting = std::getenv("MONO_BENCH_MEMORY");
+			if (setting == nullptr || setting[0] != '1' || setting[1] != '\0') return true;
+			PrintHeapBasis();
+			ProbeMix(
+				"b0 audio runtime empty prepared first", "b0 audio runtime empty prepared next", 0, false
+			);
+			ProbeMix(
+				"b0 audio runtime simple prepared first", "b0 audio runtime simple prepared next", 1, false
+			);
+			ProbeMix(
+				"b0 audio runtime busy prepared first", "b0 audio runtime busy prepared next", 64, false
+			);
+			ProbeMix(
+				"b0 audio runtime complex prepared first",
+				"b0 audio runtime complex prepared next",
+				511,
+				false
+			);
+			ProbeMix(
+				"b0 audio runtime spatial prepared first", "b0 audio runtime spatial prepared next", 64, true
+			);
+			return true;
+		}();
+		(void)probed;
 	}
 
 	// The output buffer, held the way a device callback holds one.
@@ -154,6 +474,12 @@ using namespace mixing_bench;
 // that passes 100% is where the audio breaks.
 
 BENCH("Render · 1 voice", 100) {
+	if (LatencyMode()) {
+		MeasureLatency(0, false, 0, "empty");
+		MeasureLatency(1, false, 0, "Render-1_voice");
+		return;
+	}
+	ProbeMemoryOnce();
 	AudioMixer &mixer = GraphOf(1, false);
 	SampleBuffer &out = Out();
 	for (size_t block = 0; block < 100; block++) {
@@ -163,6 +489,10 @@ BENCH("Render · 1 voice", 100) {
 }
 
 BENCH("Render · 16 voices", 100) {
+	if (LatencyMode()) {
+		MeasureLatency(16, false, 0, "Render-16_voices");
+		return;
+	}
 	AudioMixer &mixer = GraphOf(16, false);
 	SampleBuffer &out = Out();
 	for (size_t block = 0; block < 100; block++) {
@@ -172,6 +502,10 @@ BENCH("Render · 16 voices", 100) {
 }
 
 BENCH("Render · 64 voices", 100) {
+	if (LatencyMode()) {
+		MeasureLatency(64, false, 0, "Render-64_voices");
+		return;
+	}
 	AudioMixer &mixer = GraphOf(64, false);
 	SampleBuffer &out = Out();
 	for (size_t block = 0; block < 100; block++) {
@@ -181,6 +515,10 @@ BENCH("Render · 64 voices", 100) {
 }
 
 BENCH("Render · 256 voices", 100) {
+	if (LatencyMode()) {
+		MeasureLatency(256, false, 0, "Render-256_voices");
+		return;
+	}
 	// A busy scene: a firefight, a crowd, a machine room. Nothing stops a game
 	// reaching this, which is exactly why the number has to exist before
 	// somebody's player finds it.
@@ -192,12 +530,16 @@ BENCH("Render · 256 voices", 100) {
 	}
 }
 
-BENCH("Render · 512 voices", 50) {
-	// Half of `MAXIMUM_NODES` spent on players alone. **If this row is inside
-	// the budget, the graph's own bound is the effective voice cap and no
-	// separate one is needed**; if it is outside, the cap has to come from
-	// somewhere and this row says where.
-	AudioMixer &mixer = GraphOf(512, false);
+BENCH("Render · 511 voices", 50) {
+	if (LatencyMode()) {
+		MeasureLatency(511, false, 0, "Render-511_voices");
+		return;
+	}
+	// 511 players, 511 stages, and the output use 1023 of 1024 node slots.
+	// **If this row is inside the budget, the graph's own bound is the effective
+	// voice cap and no separate one is needed**; if it is outside, the cap has to
+	// come from somewhere and this row says where.
+	AudioMixer &mixer = GraphOf(511, false);
 	SampleBuffer &out = Out();
 	for (size_t block = 0; block < 50; block++) {
 		const MixReport report = mixer.Render(out);
@@ -213,6 +555,10 @@ BENCH("Render · 512 voices", 50) {
 // whether ambience should be spatial or simply mixed.
 
 BENCH("Render · 64 spatial voices", 100) {
+	if (LatencyMode()) {
+		MeasureLatency(64, true, 0, "Render-64_spatial_voices");
+		return;
+	}
 	AudioMixer &mixer = GraphOf(64, true);
 	SampleBuffer &out = Out();
 	for (size_t block = 0; block < 100; block++) {
@@ -222,6 +568,10 @@ BENCH("Render · 64 spatial voices", 100) {
 }
 
 BENCH("Render · 256 spatial voices", 100) {
+	if (LatencyMode()) {
+		MeasureLatency(256, true, 0, "Render-256_spatial_voices");
+		return;
+	}
 	AudioMixer &mixer = GraphOf(256, true);
 	SampleBuffer &out = Out();
 	for (size_t block = 0; block < 100; block++) {
@@ -240,6 +590,10 @@ BENCH("Render · 256 spatial voices", 100) {
 // header calls the common case. These rows are what the uncommon case costs.
 
 BENCH("Render · 64 voices, no commands", 100) {
+	if (LatencyMode()) {
+		MeasureLatency(64, false, 0, "Render-64_voices,_no_commands");
+		return;
+	}
 	AudioMixer &mixer = GraphOf(64, false);
 	SampleBuffer &out = Out();
 	size_t segments = 0;
@@ -250,6 +604,10 @@ BENCH("Render · 64 voices, no commands", 100) {
 }
 
 BENCH("Render · 64 voices, 8 commands split across the block", 100) {
+	if (LatencyMode()) {
+		MeasureLatency(64, false, 8, "Render-64_voices,_8_commands_split_across_the_block");
+		return;
+	}
 	AudioMixer &mixer = GraphOf(64, false);
 	SampleBuffer &out = Out();
 	engine::audio::CommandQueue &queue = mixer.Commands();
@@ -273,6 +631,10 @@ BENCH("Render · 64 voices, 8 commands split across the block", 100) {
 }
 
 BENCH("Render · 64 voices, 64 commands split across the block", 100) {
+	if (LatencyMode()) {
+		MeasureLatency(64, false, 64, "Render-64_voices,_64_commands_split_across_the_block");
+		return;
+	}
 	// **The pathological case: a split every eight frames.** A tick that
 	// scheduled a great many things inside one block gets this, and the shape to
 	// look for is whether the cost grows with the *splits* or with the frames -

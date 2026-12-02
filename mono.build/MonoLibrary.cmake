@@ -106,11 +106,9 @@ function(_mono_add_shaders name target defines)
 	# including file's own directory.
 	#
 	# Every stage in the module depends on every one of them, which is coarser
-	# than tracking real include edges and is the right trade: a shader fragment
-	# is a handful of files, over-building one module's shaders costs a second,
-	# and the alternative failure is the one this build already refuses to
-	# tolerate - an edit that leaves a stale `.spv` on disk and surfaces as a
-	# pipeline that will not create.
+	# than tracking real include edges. The cache avoids recompiling unchanged
+	# inputs while retaining these dependencies, so a shared fragment edit cannot
+	# leave a stale `.spv` that surfaces as a pipeline that will not create.
 	file(GLOB_RECURSE shader_headers CONFIGURE_DEPENDS "${source_dir}/*.glsl")
 
 	if(NOT MONO_GLSLC)
@@ -132,14 +130,29 @@ function(_mono_add_shaders name target defines)
 	foreach(shader IN LISTS sources)
 		get_filename_component(shader_name "${shader}" NAME)
 		set(spv "${stage}/${shader_name}.spv")
+		get_source_file_property(shader_options "${shader}" MONO_GLSLC_OPTIONS)
+		if(shader_options STREQUAL "NOTFOUND")
+			set(shader_options "")
+		endif()
+		set(shader_flags ${define_flags} ${shader_options})
 		add_custom_command(
 			OUTPUT "${spv}"
-			COMMAND ${MONO_GLSLC} ${define_flags} -I "${source_dir}" "${shader}" -o "${spv}"
+			COMMAND "${CMAKE_COMMAND}"
+				"-DMONO_SHADER_CACHE=${CMAKE_SOURCE_DIR}/.cache/shaders"
+				"-DMONO_SHADER_COMPILER=${MONO_GLSLC}"
+				"-DMONO_SHADER_COMPILER_ID=${MONO_GLSLC_ID}"
+				"-DMONO_SHADER_SOURCE=${shader}"
+				"-DMONO_SHADER_OUTPUT=${spv}"
+				"-DMONO_SHADER_INCLUDE=${source_dir}"
+				"-DMONO_SHADER_FLAGS=${shader_flags}"
+				"-DMONO_SHADER_HEADERS=${shader_headers}"
+				-P "${MONO_LIBRARY_DIR}/ShaderCache.cmake"
 			# The compiler is a dependency, not just a command. Without it a
 			# shaderc bump leaves every .spv on disk stale, and the mismatch
 			# surfaces as a pipeline that fails to create. The `.glsl` fragments
 			# are dependencies for the same reason - see the glob above.
 			DEPENDS "${shader}" ${shader_headers} ${MONO_GLSLC_DEPENDS}
+				"${MONO_LIBRARY_DIR}/ShaderCache.cmake"
 			COMMENT "SPIR-V ${name}/${shader_name}"
 			VERBATIM
 		)
@@ -291,20 +304,23 @@ endfunction()
 # Paying for a header once instead of once per file
 # ---------------------------------------------------------------------------
 
-# The standard headers a precompiled header is worth building out of.
+# The headers a precompiled header is worth building out of.
 #
-# The sixteen most-included ones across the first-party tree, counted rather
-# than guessed - `<vector>` appears in 608 files, `<string>` in 441. Standard
-# headers only, and that is the rule rather than an accident: a PCH holding an
+# The sixteen most-included standard headers across the first-party tree,
+# counted rather than guessed - `<vector>` appears in 608 files, `<string>` in
+# 441 - plus `pch/Catch2.hpp`, which only test targets can see. No engine
+# headers, and that is the rule rather than an accident: a PCH holding an
 # engine header would have to be rebuilt whenever that header changed, which is
 # the case a developer waits through, and it could only be given to targets that
-# link the module it came from. Adding `core/Log.hpp`, `core/Name.hpp` and the
-# two hot value types to this list was measured at 14.7% against 14.0% for the
-# list as it stands - a fifth of a percent for a coupling.
+# link the module it came from. Adding
+# `core/Log.hpp`, `core/Name.hpp` and the two hot value types to this list was
+# measured at 14.7% against 14.0% for the list as it stands - a fifth of a
+# percent for a coupling.
 set(MONO_PCH_HEADERS
 	"<algorithm>" "<array>" "<cmath>" "<cstddef>" "<cstdint>" "<cstring>"
 	"<filesystem>" "<functional>" "<memory>" "<optional>" "<span>" "<string>"
-	"<string_view>" "<unordered_map>" "<utility>" "<vector>")
+	"<string_view>" "<unordered_map>" "<utility>" "<vector>"
+	"${CMAKE_CURRENT_LIST_DIR}/pch/Catch2.hpp")
 
 # Whichever of the two header-amortising strategies this preset asked for.
 #
@@ -328,7 +344,7 @@ set(MONO_PCH_HEADERS
 # **10.4% weighted, which is why this ranks below the unity build rather than
 # above it.** That is the opposite of the usual intuition about precompiled
 # headers and it is the reason the number was taken rather than assumed;
-# `docs/ARCH_REVIEW.md` §E2 measured 11% independently, and the unity build
+# `docs/retired/ARCH_REVIEW.md` §E2 measured 11% independently, and the unity build
 # measured 59% over the whole library set.
 #
 # **`unity_allowed` is FALSE for every test and benchmark binary, and that is a
@@ -338,20 +354,31 @@ set(MONO_PCH_HEADERS
 # that name. One file, one suite, one pair of objects. Concatenating eight test
 # files puts eight of each in one translation unit, which is 509 redefinitions
 # across the tree and not a thing renaming can fix: the contract the runner
-# reads is that a suite *is* a file. Those binaries take the precompiled header
-# instead. `release` builds no tests at all, so the preset this matters to is
-# `ci`.
+# reads is that a suite *is* a file. Those binaries can take the precompiled
+# header when enough sources share it. `release` builds no tests at all, so the
+# preset this matters to is `ci`.
 #
 # One place for all three kinds, so that libraries, test binaries and benchmark
 # binaries cannot end up on settings that disagree.
 function(_mono_batch_headers target sources unity_allowed)
+	list(LENGTH sources source_count)
+	set(pch_min_sources 2)
+	if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+		# GCC 13, full debug, no ccache: median clean CPU time for six 3-5 source
+		# targets was 0.54-0.89 s lower without a PCH. Single-file incremental CPU
+		# time was up to 0.20 s higher, across three interleaved samples each.
+		# Six 6-8 source targets differed by at most 0.24 s clean CPU; without a
+		# PCH, single-file incremental CPU was 0.08-0.20 s higher.
+		# Skipping each PCH also saves about 77 MiB in the dev build.
+		set(pch_min_sources 8)
+	endif()
 	if(MONO_UNITY_BUILD AND unity_allowed)
 		set_target_properties(${target} PROPERTIES
 			UNITY_BUILD ON
 			UNITY_BUILD_MODE BATCH
 			UNITY_BUILD_BATCH_SIZE ${MONO_UNITY_BATCH})
 		_mono_keep_spdlog_sources_apart("${sources}")
-	elseif(MONO_PCH)
+	elseif(MONO_PCH AND source_count GREATER pch_min_sources)
 		target_precompile_headers(${target} PRIVATE ${MONO_PCH_HEADERS})
 	endif()
 endfunction()
@@ -445,6 +472,7 @@ function(mono_add_library name)
 
 	if(sources)
 		add_library(${target} STATIC ${sources} ${headers})
+		set_property(TARGET ${target} PROPERTY STATIC_LIBRARY_OPTIONS "${MONO_ARCHIVE_OPTIONS}")
 	else()
 		# Header-only modules still need a target so that tiers and the
 		# dependency graph stay complete.
@@ -559,7 +587,11 @@ function(mono_add_tests name)
 	set(target test_${name})
 	add_executable(${target} ${sources})
 	target_link_libraries(${target} PRIVATE ${ARG_DEPS} Engine::testmain Catch2::Catch2)
-	target_compile_definitions(${target} PRIVATE ENGINE_LOG_CATEGORY="${name}")
+	# MONO_SOURCE_ROOT locates checked-in fixtures. `__FILE__` cannot: with
+	# CCACHE_BASEDIR it is relative to the build directory, so it only resolves
+	# when a suite happens to run from there.
+	target_compile_definitions(${target} PRIVATE
+		ENGINE_LOG_CATEGORY="${name}" MONO_SOURCE_ROOT="${CMAKE_SOURCE_DIR}")
 	_mono_bind_profile_owner(${target} ${name})
 	target_compile_options(${target} PRIVATE ${MONO_COMPILE_OPTIONS})
 	if(MONO_COMPILE_DEFINITIONS)
@@ -642,7 +674,10 @@ function(mono_add_benchmarks name)
 	set(target bench_${name})
 	add_executable(${target} ${sources})
 	target_link_libraries(${target} PRIVATE ${ARG_DEPS} Engine::benchmain)
-	target_compile_definitions(${target} PRIVATE ENGINE_LOG_CATEGORY="${name}")
+	# MONO_SOURCE_ROOT for the reason test executables carry it: with
+	# CCACHE_BASEDIR `__FILE__` is relative to the build directory.
+	target_compile_definitions(${target} PRIVATE
+		ENGINE_LOG_CATEGORY="${name}" MONO_SOURCE_ROOT="${CMAKE_SOURCE_DIR}")
 	_mono_bind_profile_owner(${target} ${name})
 	_mono_batch_headers(${target} "${sources}" FALSE)
 

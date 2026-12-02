@@ -1,11 +1,16 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Components.hpp>
+#include <engine/ecs/Schema.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/replication/Observation.hpp>
 #include <engine/replication/Replica.hpp>
 #include <engine/replication/Submission.hpp>
+#include <engine/world/Postbox.hpp>
+#include <engine/world/WallClock.hpp>
 
 #include <algorithm>
+#include <unordered_set>
 
 namespace engine::replication {
 
@@ -31,6 +36,25 @@ namespace engine::replication {
 		return Assembling ? Outstanding : 0;
 	}
 
+	uint64_t Replica::ResourceTick(core::Name component) const {
+		const auto found =
+			std::find_if(ResourceTicks.begin(), ResourceTicks.end(), [component](const auto &entry) {
+				return entry.first == component;
+			});
+		return found == ResourceTicks.end() ? 0 : found->second;
+	}
+
+	void Replica::RememberResource(core::Name component, uint64_t tick) {
+		const auto found =
+			std::find_if(ResourceTicks.begin(), ResourceTicks.end(), [component](const auto &entry) {
+				return entry.first == component;
+			});
+		if (found == ResourceTicks.end())
+			ResourceTicks.emplace_back(component, tick);
+		else
+			found->second = std::max(found->second, tick);
+	}
+
 	void Replica::SetObservations(
 		core::Name world, core::Name authority, ClientId client, ReplicationObservations *observations
 	) {
@@ -45,16 +69,18 @@ namespace engine::replication {
 	}
 
 	bool Replica::Count(const replication::Delta &delta, bool applied) {
-		if (!Counting.Counting || delta.Tick > Counting.Tick) {
+		const uint64_t revision = delta.Revision == 0 ? delta.Tick : delta.Revision;
+		if (!Counting.Counting || revision > Counting.Revision) {
 			if (Counting.Counting && !Counting.Whole) {
 				Stats_.Incomplete++;
 			}
 
 			Counting = Parts{};
 			Counting.Tick = delta.Tick;
+			Counting.Revision = revision;
 			Counting.ConsumedInput = delta.ConsumedInput;
 			Counting.Counting = true;
-		} else if (delta.Tick < Counting.Tick) {
+		} else if (revision < Counting.Revision) {
 			return false;
 		}
 
@@ -83,16 +109,55 @@ namespace engine::replication {
 		return true;
 	}
 
+	ApplyStatus Replica::Apply(const SchemaChunk &chunk) {
+		if (chunk.TotalBytes < sizeof(uint32_t) ||
+			chunk.TotalBytes > ecs::Schemas::MAXIMUM_DEFINITION_BYTES ||
+			static_cast<uint64_t>(chunk.Offset) + chunk.Bytes.size() > chunk.TotalBytes)
+			return ApplyStatus::BadChunk;
+		if (SchemaComponent != chunk.Component || SchemaBytes.size() != chunk.TotalBytes) {
+			if (SchemaOutstanding != 0) return ApplyStatus::BadChunk;
+			SchemaComponent = chunk.Component;
+			SchemaBytes.assign(chunk.TotalBytes, std::byte{0});
+			SchemaReceived.assign(chunk.TotalBytes, false);
+			SchemaOutstanding = chunk.TotalBytes;
+		}
+		for (size_t index = 0; index < chunk.Bytes.size(); ++index) {
+			const size_t at = chunk.Offset + index;
+			if (SchemaReceived[at] && SchemaBytes[at] != chunk.Bytes[index]) return ApplyStatus::Malformed;
+		}
+		for (size_t index = 0; index < chunk.Bytes.size(); ++index) {
+			const size_t at = chunk.Offset + index;
+			if (!SchemaReceived[at]) {
+				SchemaReceived[at] = true;
+				--SchemaOutstanding;
+			}
+			SchemaBytes[at] = chunk.Bytes[index];
+		}
+		if (SchemaOutstanding != 0) return ApplyStatus::Ok;
+		core::ByteReader definition(SchemaBytes);
+		const bool accepted = ecs::Schemas::ReadDefinition(chunk.Component, definition);
+		SchemaComponent = {};
+		SchemaBytes.clear();
+		SchemaReceived.clear();
+		return accepted ? ApplyStatus::Ok : ApplyStatus::Malformed;
+	}
+
 	ApplyStatus Replica::Apply(ecs::Store &store, const SnapshotChunk &chunk) {
 		ENGINE_PROFILE_CAT("replica.snapshot", core::ProfileCategory::Network);
+		const uint64_t revision = chunk.Revision == 0 ? chunk.Tick : chunk.Revision;
+		if ((Joined_ && revision == AppliedRevision_) ||
+			(chunk.Stage == SnapshotStage::Preface && Prefaced_ && revision == PrefacedRevision))
+			return ApplyStatus::Stale;
+		if (revision < AppliedRevision_ || (Counting.Counting && revision < Counting.Revision))
+			return ApplyStatus::Stale;
 
 		// **The stage is part of the buffer's identity, beside the tick.** A join
 		// is two blobs taken at one tick, so two of the same length would
 		// otherwise be assembled into one another - half a preface spliced under
 		// half a world, restored without a complaint from anything.
-		if (!Assembling || chunk.Tick != SnapshotTick || chunk.Stage != Stage ||
-			Snapshot.size() != chunk.TotalBytes) {
-			if (Assembling && chunk.Tick < SnapshotTick) {
+		if (!Assembling || revision != SnapshotRevision || chunk.Tick != SnapshotTick ||
+			chunk.Stage != Stage || Snapshot.size() != chunk.TotalBytes) {
+			if (Assembling && revision < SnapshotRevision) {
 				return ApplyStatus::Stale;
 			}
 
@@ -100,6 +165,7 @@ namespace engine::replication {
 			Received.assign(chunk.TotalBytes, false);
 			Outstanding = chunk.TotalBytes;
 			SnapshotTick = chunk.Tick;
+			SnapshotRevision = revision;
 			Stage = chunk.Stage;
 			Assembling = true;
 		}
@@ -127,13 +193,20 @@ namespace engine::replication {
 		// would destroy everything it does not mention - which on a re-snapshot
 		// is the entire world the client already holds, wiped a moment before
 		// being sent it again.
-		const bool preface = Stage == SnapshotStage::Preface;
+		const bool preface = Stage != SnapshotStage::World;
+		std::vector<core::Name> resources;
 
 		core::ByteReader reader(Snapshot);
 		if (!store.Apply(
 				reader,
 				preface ? ecs::ApplyMode::Overlay : ecs::ApplyMode::Authoritative,
-				ecs::ApplyClock::PreserveLocal
+				ecs::ApplyClock::PreserveLocal,
+				[&](ecs::ComponentId id) {
+					const core::Name component = ecs::Components::Describe(id).Name;
+					if (ResourceTick(component) > SnapshotRevision) return false;
+					resources.push_back(component);
+					return true;
+				}
 			)) {
 			// Apply through the store's scratch path to avoid partial state.
 			ENGINE_ERROR("replication: the joining snapshot could not be restored.");
@@ -142,18 +215,21 @@ namespace engine::replication {
 			Received.clear();
 			return ApplyStatus::BadSnapshot;
 		}
+		for (const auto component : resources)
+			RememberResource(component, SnapshotRevision);
 
 		Assembling = false;
 		Snapshot.clear();
 		Snapshot.shrink_to_fit();
 		Received.clear();
 
-		if (preface) {
+		if (Stage == SnapshotStage::Preface) {
 			// **The join is not over and `Applied` does not move.** What has
 			// arrived is the part a loading screen is made of; acknowledging the
 			// tick it was taken at would tell the server this client holds a
 			// world it has been sent a corner of.
 			Prefaced_ = true;
+			PrefacedRevision = SnapshotRevision;
 			Stats_.Prefaces++;
 
 			// **Here rather than left to the caller's next poll**, because the
@@ -168,6 +244,13 @@ namespace engine::replication {
 			return ApplyStatus::Ok;
 		}
 
+		if (Stage == SnapshotStage::Overlay) {
+			Stats_.Overlays++;
+			Applied_ = SnapshotTick;
+			AppliedRevision_ = SnapshotRevision;
+			return ApplyStatus::Ok;
+		}
+
 		Counting = Parts{};
 
 		// **A snapshot is the whole world, so nothing in it is half-built.**
@@ -178,7 +261,9 @@ namespace engine::replication {
 		Arriving_.clear();
 
 		Applied_ = SnapshotTick;
+		AppliedRevision_ = SnapshotRevision;
 		Joined_ = true;
+		if (auto *marker = store.ResourceMutable<world::Replica>()) marker->Joined = true;
 		Stats_.Snapshots++;
 		return ApplyStatus::Ok;
 	}
@@ -191,21 +276,32 @@ namespace engine::replication {
 			return ApplyStatus::Stale;
 		}
 
-		if (delta.Tick < Applied_) {
+		const uint64_t revision = delta.Revision == 0 ? delta.Tick : delta.Revision;
+		if (delta.Tick < Applied_ || revision < AppliedRevision_ ||
+			(Counting.Counting && revision < Counting.Revision)) {
 			Stats_.Stale++;
 			return ApplyStatus::Stale;
 		}
 
-		if (delta.ConsumedInput < ConsumedInput_ || (Counting.Counting && delta.Tick == Counting.Tick &&
+		if (delta.ConsumedInput < ConsumedInput_ || (Counting.Counting && revision == Counting.Revision &&
 													 delta.ConsumedInput != Counting.ConsumedInput))
 			return ApplyStatus::Malformed;
 
 		// **The write itself is shared with the inbound direction**, which is
 		// what `Submission.hpp` is for: a delta going up the wire is the same
 		// bytes as one coming down, and the only difference is whether the
-		// sender was allowed to say it. No filter here - the sender is the
-		// authority.
-		const WriteOutcome outcome = WriteComponents(store, delta);
+		// sender was allowed to say it. Authority entity values are accepted;
+		// resource values must also respect the reliable channel's accepted tick.
+		std::vector<core::Name> resources;
+		const WriteOutcome outcome = WriteComponents(store, delta, {}, [&](core::Name component) {
+			if (ResourceTick(component) > revision) return false;
+			resources.push_back(component);
+			return true;
+		});
+		// Submission preserves completed writes when a later row is malformed.
+		// Their freshness must survive that same partial application.
+		for (const auto component : resources)
+			RememberResource(component, revision);
 		if (outcome.Status != ApplyStatus::Ok) {
 			return outcome.Status;
 		}
@@ -281,6 +377,7 @@ namespace engine::replication {
 		ReleaseArrivals(store);
 
 		Applied_ = delta.Tick;
+		AppliedRevision_ = revision;
 		ConsumedInput_ = Counting.ConsumedInput;
 		return ApplyStatus::Ok;
 	}
@@ -336,7 +433,33 @@ namespace engine::replication {
 			Stats_.Stale++;
 			return ApplyStatus::Stale;
 		}
+		if (!structure.Created.empty() && !structure.Destroyed.empty()) {
+			const std::unordered_set<ecs::Entity> created(structure.Created.begin(), structure.Created.end());
+			if (std::ranges::any_of(structure.Destroyed, [&](ecs::Entity entity) {
+					return created.contains(entity);
+				}))
+				return ApplyStatus::Malformed;
+		}
 
+		// A replacement can reuse the index of a destroyed child in this message.
+		// Unlink the old generation before adopting the new directory entry.
+		for (const ecs::Entity entity : structure.Destroyed) {
+			store.SetParent(entity, ecs::NULL_ENTITY);
+			store.Destroy(entity);
+		}
+		// Nothing to give a parent back to. Left in the list it would be a
+		// `SetParent` on a dead handle every time a tick completed. One pass over
+		// the held arrivals rather than one per destroyed row.
+		if (!structure.Destroyed.empty() && !Arriving_.empty()) {
+			static thread_local std::vector<uint64_t> gone;
+			gone.clear();
+			for (const ecs::Entity entity : structure.Destroyed)
+				gone.push_back(entity.Id);
+			std::sort(gone.begin(), gone.end());
+			std::erase_if(Arriving_, [](const Arrival &arriving) {
+				return std::binary_search(gone.begin(), gone.end(), arriving.Entity.Id);
+			});
+		}
 		for (const ecs::Entity entity : structure.Created) {
 			// One poll can drain a forget and a later reappearance. The newest
 			// structure says this row is visible again. Discard its old row before
@@ -353,14 +476,6 @@ namespace engine::replication {
 			// entity exists, because the delta that parents it may be the very
 			// next message.
 			Arriving_.push_back(Arrival{entity, ecs::NULL_ENTITY, Stats_.Deltas});
-		}
-		for (const ecs::Entity entity : structure.Destroyed) {
-			store.SetParent(entity, ecs::NULL_ENTITY);
-			store.Destroy(entity);
-
-			// Nothing to give a parent back to. Left in the list it would be a
-			// `SetParent` on a dead handle every time a tick completed.
-			std::erase_if(Arriving_, [entity](const Arrival &arriving) { return arriving.Entity == entity; });
 		}
 		Forgotten_.insert(Forgotten_.end(), structure.Forgotten.begin(), structure.Forgotten.end());
 
@@ -444,6 +559,10 @@ namespace engine::replication {
 		bool tickAvailable = false;
 		bool baselineAvailable = false;
 		switch (read.Kind) {
+		case MessageKind::Schemas:
+			result = Apply(read.Schema);
+			break;
+
 		case MessageKind::SnapshotChunk:
 			tick = read.Chunk.Tick;
 			tickAvailable = true;
@@ -483,6 +602,16 @@ namespace engine::replication {
 			Stats_.Malformed++;
 			result = ApplyStatus::Malformed;
 			break;
+		}
+
+		// The authority's tick, for `os.time()` and `GetServerTimeNow` on this
+		// replica: see `world::AuthorityTick`.
+		const bool carriesState = read.Kind == MessageKind::SnapshotChunk ||
+								  read.Kind == MessageKind::Delta || read.Kind == MessageKind::Structure;
+		if (result == ApplyStatus::Ok && tickAvailable && carriesState) {
+			static const bool registered = (world::RegisterWallClockTypes(), true);
+			(void)registered;
+			store.SetResource(world::AuthorityTick{tick, store.Time().Elapsed});
 		}
 
 		if (Observations != nullptr) {
@@ -525,7 +654,7 @@ namespace engine::replication {
 		}
 
 		core::ByteWriter writer;
-		WriteMessage(writer, replication::Applied{Applied_, ConsumedInput_});
+		WriteMessage(writer, replication::Applied{Applied_, ConsumedInput_, AppliedRevision_});
 		return {writer.Bytes().begin(), writer.Bytes().end()};
 	}
 

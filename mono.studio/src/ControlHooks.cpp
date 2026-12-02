@@ -1,6 +1,7 @@
 // Studio-owned composition for optional control rows.
 
 #include "ControlAutomation.hpp"
+#include "DataFactoryHost.hpp"
 
 #include <engine/control/features/DataScene.hpp>
 #include <engine/control/features/Script.hpp>
@@ -16,7 +17,6 @@
 #include <functional>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
-#include <studio/DataFactoryHost.hpp>
 #include <studio/Editor.hpp>
 
 namespace studio {
@@ -108,7 +108,14 @@ namespace studio {
 			.Interactive = {
 				// Studio owns its richer engine_info row through its product hook.
 				PermanentHook{
-					"builtin.universe", [this] { ControlSurface.AddUniverseTools(*Universe, true, false); }
+					"builtin.universe",
+					[this] {
+						ControlSurface.AddUniverseTools(*Universe, true, false, [this](WorldId world) {
+							if (IsReplicaWorld(world)) return;
+							MarkModified();
+							if (Commands != nullptr) Commands->DiscardRedo();
+						});
+					}
 				},
 				PermanentHook{"builtin.architecture", [this] { ControlSurface.AddArchitectureTools(); }},
 				PermanentHook{"builtin.script", [this] { ControlSurface.AddScriptTools(); }},
@@ -168,7 +175,11 @@ namespace studio {
 								failure = std::string("could not queue ") + what + ": " + SDL_GetError();
 								return false;
 							}
-							host.Interface.QueueAutomationEvent(input);
+							// The overlay retains synthetic pointer position after polling; text and wheel
+							// events arrive through SDL once.
+							if (input.type != SDL_EVENT_TEXT_INPUT && input.type != SDL_EVENT_MOUSE_WHEEL) {
+								host.Interface.QueueAutomationEvent(input);
+							}
 							return true;
 						};
 						const auto motion = [&](float x, float y) {
@@ -193,6 +204,13 @@ namespace studio {
 							}
 							const uint8_t button = MouseButton(event.Button);
 							if (!motion(event.X, event.Y)) return json(nullptr);
+							if (event.State == engine::control::InputAutomationState::Click) {
+								host.PendingControlClick =
+									Editor::ControlClick{event.X, event.Y, button, false};
+								return json{
+									{"queued", true}, {"x", event.X}, {"y", event.Y}, {"button", event.Button}
+								};
+							}
 							SDL_Event input{};
 							input.type = event.State == engine::control::InputAutomationState::Up
 											 ? SDL_EVENT_MOUSE_BUTTON_UP
@@ -205,10 +223,6 @@ namespace studio {
 							input.button.x = event.X;
 							input.button.y = event.Y;
 							if (!push(input, "mouse button")) return json(nullptr);
-							if (event.State == engine::control::InputAutomationState::Click) {
-								host.PendingControlClick =
-									Editor::ControlClick{event.X, event.Y, button, false};
-							}
 							return json{
 								{"queued", true}, {"x", event.X}, {"y", event.Y}, {"button", event.Button}
 							};
