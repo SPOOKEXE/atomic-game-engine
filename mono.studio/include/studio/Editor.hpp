@@ -5392,7 +5392,8 @@ namespace studio {
 		// @since v0.13
 		bool DragOnSurface(size_t viewport, const PanelProjection &panel);
 
-		// The nearest drawable thing along a ray.
+		// The nearest drawable thing along a ray, tested against each part's
+		// oriented box rather than the axis-aligned box around it.
 		//
 		// **Built from what is drawable rather than from the physics
 		// broadphase**, for the reason `PickInViewport` gives: an editor picks

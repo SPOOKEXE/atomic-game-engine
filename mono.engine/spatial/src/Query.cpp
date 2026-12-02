@@ -163,20 +163,32 @@ namespace engine::spatial {
 		}
 	}
 
-	std::optional<core::RayHit>
-	RaycastProxies(std::span<const Proxy> proxies, const core::Ray &ray, float maxDistance, LayerMask mask) {
+	void CastRay(
+		std::span<const Proxy> proxies,
+		const core::Ray &ray,
+		float maxDistance,
+		LayerMask mask,
+		RayVisitor visit
+	) {
+		if (!CanTravel(ray, maxDistance)) {
+			return;
+		}
+		const RayReciprocal reciprocal{ray.Direction};
+		float reach = maxDistance;
+		for (const Proxy &proxy : proxies) {
+			if (!proxy.Layers.Overlaps(mask)) continue;
+			const BoxHit box = IntersectRayBox(ray, reciprocal, proxy.Bounds, reach);
+			if (box.Touched) reach = visit(proxy, box.Distance, reach);
+		}
+	}
+
+	std::optional<core::RayHit> RaycastBox(const core::Ray &ray, const core::AABB &box, float maxDistance) {
 		if (!CanTravel(ray, maxDistance)) {
 			return std::nullopt;
 		}
-		const RayReciprocal reciprocal{ray.Direction};
-		std::optional<core::RayHit> nearest;
-		for (const Proxy &proxy : proxies) {
-			if (!proxy.Layers.Overlaps(mask)) continue;
-			const BoxHit box = IntersectRayBox(ray, reciprocal, proxy.Bounds, maxDistance);
-			if (!box.Touched || (nearest && nearest->Distance <= box.Distance)) continue;
-			nearest = core::RayHit{proxy.Id, box.Distance, ray.PointAt(box.Distance), box.Normal};
-		}
-		return nearest;
+		const BoxHit hit = IntersectRayBox(ray, RayReciprocal{ray.Direction}, box, maxDistance);
+		if (!hit.Touched) return std::nullopt;
+		return core::RayHit{0, hit.Distance, ray.PointAt(hit.Distance), hit.Normal};
 	}
 
 	void

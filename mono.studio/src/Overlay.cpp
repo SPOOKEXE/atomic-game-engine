@@ -2231,8 +2231,10 @@ namespace studio {
 		}
 
 		// Built from what is drawable now. See the declaration for why this is
-		// not the physics broadphase.
+		// not the physics broadphase. Each proxy's box bounds the part; the
+		// part's own frame and size sit beside it for the exact test.
 		std::vector<engine::spatial::Proxy> proxies;
+		std::vector<std::pair<engine::core::CFrame, engine::core::Vector3>> parts;
 
 		Universe->Enter(world, [&](Store &store) {
 			store.Each<engine::scene::Transform, engine::scene::Bounds>(
@@ -2270,18 +2272,43 @@ namespace studio {
 					proxy.Bounds = OrientedBoxBounds(transform.Frame, bounds.HalfExtent);
 					proxy.Layers = engine::spatial::LayerMask::All();
 					proxies.push_back(proxy);
+					parts.emplace_back(transform.Frame, bounds.HalfExtent);
 				}
 			);
 		});
 
-		if (proxies.empty()) {
-			return std::nullopt;
-		}
-
 		// One ray over boxes gathered for it: a straight pass. Building a grid
 		// here spent over five million cell entries on a large imported map,
 		// every time the cursor moved.
-		return engine::spatial::RaycastProxies(proxies, ray, PICK_REACH);
+		//
+		// **The part, not its bounding box.** The box of a rotated part reaches
+		// past its corners, so a click in the empty space beside a diagonal
+		// beam used to select the beam. A box the ray enters is tested again
+		// in the part's own frame, where it is axis-aligned; the rotation keeps
+		// the direction unit, so the distance needs no rescaling.
+		std::optional<engine::core::RayHit> nearest;
+		const auto exact = [&](const engine::spatial::Proxy &proxy, float, float reach) {
+			const auto &[frame, half] = parts[static_cast<size_t>(&proxy - proxies.data())];
+			const Ray local{frame.PointToObjectSpace(ray.Origin), frame.VectorToObjectSpace(ray.Direction)};
+			const std::optional<engine::core::RayHit> hit =
+				engine::spatial::RaycastBox(local, engine::core::AABB{-half, half}, reach);
+			if (!hit || (nearest && (hit->Distance > nearest->Distance ||
+									 (hit->Distance == nearest->Distance && proxy.Id >= nearest->Id)))) {
+				return reach;
+			}
+			nearest = engine::core::RayHit{
+				proxy.Id, hit->Distance, ray.PointAt(hit->Distance), frame.VectorToWorldSpace(hit->Normal)
+			};
+			return hit->Distance;
+		};
+		engine::spatial::CastRay(
+			std::span<const engine::spatial::Proxy>{proxies},
+			ray,
+			PICK_REACH,
+			engine::spatial::LayerMask::All(),
+			exact
+		);
+		return nearest;
 	}
 
 	bool Editor::DragOnSurface(size_t viewport, const PanelProjection &panel) {

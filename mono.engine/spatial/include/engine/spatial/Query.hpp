@@ -1,6 +1,6 @@
 #pragma once
 
-// Asking a hash grid what is where.
+// Asking a hash grid, a hierarchy or a plain list of boxes what is where.
 //
 // **Everything here answers against boxes.** A grid holds a `Proxy`, a proxy
 // holds an `AABB`, and that is the whole of what these functions know about a
@@ -10,19 +10,21 @@
 // `OverlapSphere` from a metre away, correctly, and it is the caller's job to
 // decide that the exact shapes do not touch.
 //
-// **There will be two functions called `Raycast`.** This one hits proxy boxes
-// in an index. The one `physics` will grow hits colliders, and will call this
-// one to find the candidates it then tests exactly. Reaching for the wrong one
+// **There are two functions called `Raycast`.** This one hits proxy boxes in
+// an index. `physics::Raycast` hits colliders: it walks the same `CastRay`
+// and tests each candidate exactly inside the walk. Reaching for the wrong one
 // does not fail to compile and does not obviously fail at runtime - it returns
 // a plausible answer that is a box away from the right one.
 //
-// **The storage is the caller's.** Every query but one writes into a span the
+// **The storage is the caller's.** Every list query writes into a span the
 // caller owns and returns what it learned about the writing, so a system that
 // queries every tick allocates nothing. `CODE_FORMAT.md` bans an output
 // parameter "where a return value works", and here it does not work: the
 // container has to be the caller's, and `QueryResult` is the struct return that
-// carries the rest. `Raycast` is the exception because there is at most one
-// answer and it fits in the return - the same shape as `assets::Grant::Open`.
+// carries the rest. `Raycast` and `RaycastBox` are the exceptions because
+// there is at most one answer and it fits in the return - the same shape as
+// `assets::Grant::Open` - and `CastRay` hands each candidate to the caller's
+// visitor instead of storing anything.
 //
 // @tier L6 · shared
 
@@ -131,25 +133,24 @@ namespace engine::spatial {
 	std::optional<core::RayHit>
 	Raycast(const HashGrid &grid, const core::Ray &ray, float maxDistance, LayerMask mask = LayerMask::All());
 
-	// Finds the nearest proxy box a ray meets, testing every proxy once.
+	// The same walk over a plain list of boxes, testing every proxy once.
 	//
-	// For a single cast over boxes gathered just for it, where building a
-	// `HashGrid` would cost far more than the cast: a grid over a large map
-	// spends millions of cell entries to answer one ray. Equal distances keep
-	// the earlier proxy in `proxies`.
-	//
-	// @param proxies     The boxes to test.
-	// @param ray         Origin and **unit** direction.
-	// @param maxDistance How far to travel, in metres.
-	// @param mask        Which layers to consider.
-	// @return The nearest hit, or nothing.
-	// @threadsafe
-	std::optional<core::RayHit> RaycastProxies(
+	// For a cast over boxes gathered just for it, where building an index
+	// would cost far more than the cast: a grid over a large map spends
+	// millions of cell entries to answer one ray. Visits in list order.
+	void CastRay(
 		std::span<const Proxy> proxies,
 		const core::Ray &ray,
 		float maxDistance,
-		LayerMask mask = LayerMask::All()
+		LayerMask mask,
+		RayVisitor visit
 	);
+
+	// Where a ray enters one axis-aligned box, with the face it entered
+	// through, or nothing. `Id` is zero. For a caller testing a shape of its
+	// own in the shape's local frame, such as an oriented box.
+	// @threadsafe
+	std::optional<core::RayHit> RaycastBox(const core::Ray &ray, const core::AABB &box, float maxDistance);
 
 	// Finds the nearest matching DynamicBvh proxy hit by the ray.
 	std::optional<core::RayHit> Raycast(

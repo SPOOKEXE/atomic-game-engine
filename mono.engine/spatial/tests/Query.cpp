@@ -138,8 +138,8 @@ TEST_CASE("the nearest box wins, not the first cell walked", "[query]") {
 }
 
 TEST_CASE("a raycast over a proxy list matches the grid's answer", "[query]") {
-	// `RaycastProxies` exists so a one-off cast need not build a grid. It must
-	// answer exactly as a grid over the same boxes does.
+	// The list walk exists so a one-off cast need not build a grid. A nearest
+	// visitor over it must answer exactly as a grid over the same boxes does.
 	std::vector<Proxy> proxies;
 	for (uint64_t id = 1; id <= 400; ++id) {
 		const float x = float((id * 37) % 61) - 30.0f;
@@ -156,10 +156,21 @@ TEST_CASE("a raycast over a proxy list matches the grid's answer", "[query]") {
 			Vector3{std::cos(angle), 0.15f * std::sin(angle * 3.0f), std::sin(angle)}.Unit();
 		const Ray ray{Vector3{0.1f, 0.2f, 0.3f} - direction * 40.0f, direction};
 		const auto expected = Raycast(grid, ray, 100.0f);
-		const auto actual = engine::spatial::RaycastProxies(proxies, ray, 100.0f);
+		std::optional<RayHit> actual;
+		const auto nearest = [&](const Proxy &proxy, float entry, float reach) {
+			if (actual &&
+				(entry > actual->Distance || (entry == actual->Distance && proxy.Id >= actual->Id))) {
+				return reach;
+			}
+			actual = engine::spatial::RaycastBox(ray, proxy.Bounds, reach);
+			actual->Id = proxy.Id;
+			return entry;
+		};
+		CastRay(std::span<const Proxy>{proxies}, ray, 100.0f, LayerMask::All(), nearest);
 		REQUIRE(actual.has_value() == expected.has_value());
 		if (!expected) continue;
 		++hits;
+		CHECK(actual->Id == expected->Id);
 		CHECK(actual->Distance == Approx(expected->Distance));
 		CHECK(actual->Normal == expected->Normal);
 	}
