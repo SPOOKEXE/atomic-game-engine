@@ -406,9 +406,12 @@ namespace engine::scene {
 	// A controller with no subject leaves the camera where it is, which is what
 	// makes a free-fly camera possible without a fourth mode.
 	//
-	// @param store The world.
+	// @param store   The world.
+	// @param subject Where to treat the subject's root as standing instead of
+	//                its `Transform`, for a client drawing its own character
+	//                from a prediction the rows do not hold.
 	// @return `true` when a camera was placed.
-	bool PlaceCamera(ecs::Store &store);
+	bool PlaceCamera(ecs::Store &store, const core::CFrame *subject = nullptr);
 
 	// Resolves a camera's target to the part it follows. Humanoids use RootPart;
 	// a subject carrying its own Transform remains a supported simple rig.

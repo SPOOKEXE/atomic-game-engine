@@ -16,11 +16,19 @@
 //
 // @tier L8 · shared
 
+#include <engine/core/types/CFrame.hpp>
+#include <engine/core/types/Vector3.hpp>
+#include <engine/ecs/Entity.hpp>
+
 #include <cstddef>
 
 namespace engine::ecs {
 	class Scheduler;
 	class Store;
+}
+
+namespace engine::scene {
+	struct Collider;
 }
 
 namespace engine::physics {
@@ -148,4 +156,33 @@ namespace engine::physics {
 	// @param store The world.
 	// @return How many characters had a direction removed.
 	size_t ClipCharacterVelocity(ecs::Store &store);
+
+	// Clips one walking body's velocity for a tick against the static
+	// geometry of `store`, exactly as `ClipCharacterVelocity` clips every
+	// humanoid's: the feet put on the ground or on a kerb up to a step high,
+	// the walk turned along that ground, and slid along any wall ahead.
+	//
+	// For a pose that is not the row's own, which is a client predicting its
+	// own character against the walls its replica indexes: the same answer as
+	// the authority's is what leaves the authority only small corrections.
+	// Does nothing for a world with no prepared index.
+	//
+	// @param store     The world whose static index is asked.
+	// @param body      The body, never its own obstacle.
+	// @param collider  The body's collider.
+	// @param height    The character's height; the centre is half of it over the feet.
+	// @param tolerance The humanoid's ground tolerance.
+	// @param delta     The tick length the walk covers.
+	// @param frame     The body's pose, moved onto the ground it stands on.
+	// @param linear    The walk velocity, clipped in place.
+	void ClipCharacterWalk(
+		ecs::Store &store,
+		ecs::Entity body,
+		const scene::Collider &collider,
+		float height,
+		float tolerance,
+		float delta,
+		core::CFrame &frame,
+		core::Vector3 &linear
+	);
 }

@@ -107,8 +107,35 @@ namespace client {
 				histories[index] = {};
 		}
 
+		// Turns a predicted walk against the solid geometry the replica indexes
+		// for its camera, through the same `physics::ClipCharacterWalk` the
+		// authority's character controller runs: onto a kerb it would climb and
+		// along a wall it would stop at. Without it the local character walks
+		// into a wall for every unacknowledged tick and each snapshot pulls it
+		// back out.
+		void ClipPredictedWalk(Store &store, LocalPlayerPrediction &prediction, float delta) {
+			const auto *collider = store.Get<engine::scene::Collider>(prediction.Root);
+			if (collider == nullptr) return;
+			engine::physics::ClipCharacterWalk(
+				store,
+				prediction.Root,
+				*collider,
+				prediction.Humanoid.Height,
+				prediction.Humanoid.GroundTolerance,
+				delta,
+				prediction.Frame,
+				prediction.Linear
+			);
+		}
+
+		// Advances the local prediction by one move. With a store the walk is
+		// clipped against the replica's geometry first; the portal replays pass
+		// none, because their poses are in another world's coordinates.
 		void AdvanceLocalPlayerPrediction(
-			LocalPlayerPrediction &prediction, const engine::game::MoveInput &move, float delta
+			LocalPlayerPrediction &prediction,
+			const engine::game::MoveInput &move,
+			float delta,
+			Store *store = nullptr
 		) {
 			prediction.Humanoid.MoveDirection = move.Direction;
 			prediction.Linear.X = move.Direction.X * prediction.Humanoid.WalkSpeed;
@@ -119,17 +146,22 @@ namespace client {
 				prediction.Humanoid.Grounded = false;
 			}
 
+			if (store != nullptr) ClipPredictedWalk(*store, prediction, delta);
+
 			prediction.Frame =
 				engine::physics::Advanced(prediction.Frame, prediction.Linear, prediction.Angular, delta);
 		}
 
 		bool ReplayLocalPlayerInput(
-			LocalPlayerPrediction &prediction, const engine::game::MoveInput &move, float fallbackStep
+			LocalPlayerPrediction &prediction,
+			const engine::game::MoveInput &move,
+			float fallbackStep,
+			Store *store = nullptr
 		) {
 			if (move.StepSeconds > std::numeric_limits<float>::max()) return false;
 			// Timed input retains its source clock when replay moves to another world.
 			const float step = move.StepSeconds > 0 ? static_cast<float>(move.StepSeconds) : fallbackStep;
-			AdvanceLocalPlayerPrediction(prediction, move, step);
+			AdvanceLocalPlayerPrediction(prediction, move, step, store);
 			return true;
 		}
 
@@ -174,7 +206,10 @@ namespace client {
 			AdvanceLocalPlayerPrediction(prediction, move, static_cast<float>(delta - skipped));
 		}
 
-		constexpr float MAX_POSITION_CORRECTION_SECONDS = 1.f;
+		// The longest blend a correction gets, two studs at the default walk.
+		// A longer one is a teleport or a respawn rather than a misprediction,
+		// and is snapped instead of drawn sliding there.
+		constexpr float MAX_POSITION_CORRECTION_SECONDS = .25f;
 
 		void RetainPositionCorrection(const LocalPlayerPrediction &previous, LocalPlayerPrediction &next) {
 			if (!previous.Active || previous.Player != next.Player || previous.Root != next.Root) return;
@@ -191,7 +226,8 @@ namespace client {
 				return;
 			}
 			// Fixed-duration large corrections can cancel walking for the whole blend.
-			// Limit their speed to half walking speed; snap corrections beyond one second.
+			// Limit their speed to half walking speed; snap corrections longer than
+			// the blend limit.
 			const float speed = std::max(.01f, next.Humanoid.WalkSpeed * .5f);
 			next.CorrectionSeconds = std::max(.1f, distance / speed);
 			if (next.CorrectionSeconds > MAX_POSITION_CORRECTION_SECONDS) {
@@ -240,22 +276,23 @@ namespace client {
 			return std::nullopt;
 		}
 
-		void OffsetReplicaCameraForPrediction(Store &store) {
+		// Places the replica's camera around where its own character is drawn,
+		// which is the prediction rather than the authority's row, so the eye
+		// and the body move together and a portal arm is mapped from the drawn
+		// pose. Any other subject is placed from its row.
+		void PlaceReplicaCamera(Store &store) {
 			const auto *prediction = store.Resource<LocalPlayerPrediction>();
 			const auto *active = store.Resource<engine::scene::ActiveCamera>();
-			const auto *control = store.Resource<engine::scene::CameraController>();
-			if (!prediction || !prediction->Active || !active || !control ||
-				control->Mode == engine::scene::CameraMode::Scriptable)
-				return;
-			const Entity subject = engine::scene::CameraSubjectRoot(store, active->Entity);
-			const auto presented =
-				PredictedFrame(store, subject, PredictionPresentationFrame(store, *prediction));
-			if (!presented) return;
-			const auto *authoritative = store.Get<Transform>(subject);
-			auto *camera = store.GetMutable<Transform>(active->Entity);
-			if (!authoritative || !camera) return;
-			const engine::core::Vector3 offset = presented->Position - authoritative->Frame.Position;
-			camera->Frame = CFrame{camera->Frame.Position + offset, camera->Frame.Rotation()};
+			if (prediction != nullptr && prediction->Active && active != nullptr) {
+				const Entity subject = engine::scene::CameraSubjectRoot(store, active->Entity);
+				const auto presented =
+					PredictedFrame(store, subject, PredictionPresentationFrame(store, *prediction));
+				if (presented.has_value()) {
+					(void)engine::scene::PlaceCamera(store, &*presented);
+					return;
+				}
+			}
+			(void)engine::scene::PlaceCamera(store);
 		}
 
 		// Derives render poses from received ticks; interpolated poses never enter ECS.
@@ -655,8 +692,7 @@ namespace client {
 			(void)engine::scene::UpdateCameraControl(store);
 			(void)engine::scene::FollowOwnCharacter(store);
 			(void)engine::physics::UpdatePoppercam(store);
-			(void)engine::scene::PlaceCamera(store);
-			OffsetReplicaCameraForPrediction(store);
+			PlaceReplicaCamera(store);
 		});
 
 		// **Posed here and never stepped here.** A character's limbs hang off a
@@ -979,7 +1015,7 @@ namespace client {
 		for (const engine::replication::Input &input : unconfirmed) {
 			engine::game::MoveInput move;
 			if (engine::game::DecodeMoveInput(input.Bytes, move)) {
-				(void)ReplayLocalPlayerInput(prediction, move, delta);
+				(void)ReplayLocalPlayerInput(prediction, move, delta, &store);
 			}
 		}
 		RetainPositionCorrection(previousPrediction, prediction);
@@ -1030,7 +1066,7 @@ namespace client {
 		if (prediction == nullptr || !prediction->Active) {
 			return;
 		}
-		AdvanceLocalPlayerPrediction(*prediction, move, delta);
+		AdvanceLocalPlayerPrediction(*prediction, move, delta, &store);
 	}
 	bool BeginPortalInputHistory(
 		Store &store,

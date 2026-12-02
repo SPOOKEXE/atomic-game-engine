@@ -327,7 +327,7 @@ namespace engine::scene {
 		return CFrame(eye, orientation.Rotation());
 	}
 
-	bool PlaceCamera(ecs::Store &store) {
+	bool PlaceCamera(ecs::Store &store, const core::CFrame *subjectOverride) {
 		const auto *controller = store.Resource<CameraController>();
 		const auto *active = store.Resource<ActiveCamera>();
 		if (controller == nullptr || active == nullptr) {
@@ -344,11 +344,12 @@ namespace engine::scene {
 			// where it is rather than moved to the origin.
 			return false;
 		}
+		const Vector3 root = subjectOverride != nullptr ? subjectOverride->Position : subject->Frame.Position;
 
-		const Vector3 head = subject->Frame.Position + controller->Basis.UpVector() * controller->HeadHeight;
+		const Vector3 head = root + controller->Basis.UpVector() * controller->HeadHeight;
 		const float distance =
 			controller->OccludedDistance >= 0.0f ? controller->OccludedDistance : controller->Distance;
-		CFrame pose = CameraOrbit(*controller, subject->Frame.Position, distance);
+		CFrame pose = CameraOrbit(*controller, root, distance);
 
 		// The arm goes through a portal if one is in the way of it. A following
 		// eye must reach the same room the pane projects, rather than stopping in

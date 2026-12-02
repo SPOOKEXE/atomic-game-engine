@@ -52,6 +52,7 @@
 
 #include <engine/ecs/Entity.hpp>
 #include <engine/replication/Authority.hpp>
+#include <engine/replication/Prediction.hpp>
 #include <engine/replication/Protocol.hpp>
 #include <engine/replication/Replica.hpp>
 #include <engine/scene/Services.hpp>
@@ -371,6 +372,19 @@ namespace studio {
 
 		// The player this client was given, in the authority's world.
 		engine::ecs::Entity Player_;
+
+		// The owning client's moves the authority has not simulated yet. The
+		// replica draws its own character from `client::LocalPlayerPrediction`,
+		// and every snapshot resets that prediction to the authority's pose and
+		// replays these, so the authority only corrects what the client drew.
+		engine::replication::Prediction Moves_;
+		// Sequence number of the newest move, one per replica tick.
+		uint64_t MoveSequence_ = 0;
+		// Replica tick the newest move was read on.
+		uint64_t MoveReadTick_ = 0;
+		// Each move applied to the authority and the authority tick it was
+		// applied on, oldest first. A snapshot of a later tick has simulated it.
+		std::vector<std::pair<uint64_t, uint64_t>> MovesApplied_;
 		// The replica's visibility answer, reused while the tree holds still.
 		engine::scene::ClientVisibilityCache Visibility_;
 		// Authority entities tagged `TransientComponent`, ascending by id. Filled on

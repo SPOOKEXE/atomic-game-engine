@@ -1,0 +1,225 @@
+// The owning client of a Play run predicts its own character.
+//
+// The authority applies a key press on the tick after it is read and the
+// replica then draws other bodies a jitter budget behind the newest snapshot.
+// Drawing the local character through that same buffer is a character that
+// starts and stops several frames after the key, which is the delay this suite
+// pins: the replica draws its own character from the local prediction, and the
+// authority only corrects it.
+
+#include <engine/ecs/Store.hpp>
+#include <engine/parallel/Jobs.hpp>
+#include <engine/physics/Pipeline.hpp>
+#include <engine/render/presentation/WorldPresentation.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/DrawInstance.hpp>
+#include <engine/scene/Ownership.hpp>
+#include <engine/scene/Part.hpp>
+#include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Input.hpp>
+#include <engine/scene/environment/Gravity.hpp>
+#include <engine/testing/Suite.hpp>
+#include <engine/world/Universe.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <client/Replicated.hpp>
+#include <client/Scene.hpp>
+#include <cmath>
+#include <optional>
+#include <studio/PlayLink.hpp>
+
+TEST_SUITE_ID("studio.playprediction")
+TEST_DEPENDS("studio.playlink")
+
+using engine::core::CFrame;
+using engine::core::Name;
+using engine::core::Vector3;
+using engine::ecs::Entity;
+using engine::ecs::Store;
+using engine::scene::Transform;
+using engine::world::Universe;
+using engine::world::WorldId;
+using engine::world::WorldSettings;
+
+namespace {
+	constexpr double TICK_RATE = 60.0;
+	constexpr float FRAME_SECONDS = 1.0f / static_cast<float>(TICK_RATE);
+
+	// An authority furnished the way `Editor::BuildWorld` furnishes one, with a
+	// floor, and one play client admitted to it.
+	struct Session {
+		Universe Worlds;
+		WorldId Authority;
+		studio::PlayLink Link;
+		Entity Root;
+
+		Session() {
+			engine::parallel::Jobs::Start(1);
+			engine::scene::RegisterSceneComponents();
+			engine::scene::RegisterSceneClasses();
+
+			WorldSettings settings;
+			settings.Name = Name("Scene");
+			settings.TickRate = TICK_RATE;
+			Authority = Worlds.Create(settings);
+			Worlds.Enter(Authority, [](Store &store, engine::ecs::Scheduler &systems) {
+				client::InstallPresentation(store, systems, 256);
+				engine::scene::InstallServices(store);
+				engine::physics::PreparePhysicsWorld(store);
+				engine::physics::RegisterPhysicsSystems(systems);
+				engine::scene::PrepareGravity(store);
+				engine::scene::RegisterGravitySystem(systems);
+				engine::scene::RegisterOwnershipSystem(systems);
+
+				engine::scene::PartDesc floor;
+				floor.Size = Vector3{400.0f, 4.0f, 400.0f};
+				floor.Frame = CFrame(Vector3{0.0f, -2.0f, 0.0f});
+				floor.Simulated = false;
+				const Entity ground = engine::scene::MakePart(store, floor);
+				store.SetInstanceName(ground, "SpawnLocation");
+				store.SetParent(ground, engine::scene::WorkspaceOf(store));
+			});
+
+			std::string error;
+			REQUIRE(Link.Start(Worlds, Authority, TICK_RATE, error));
+			Worlds.Enter(Authority, [&](Store &store) {
+				const auto *rig =
+					store.Get<engine::scene::Character>(engine::scene::CharacterOf(store, Link.Player()));
+				REQUIRE(rig != nullptr);
+				Root = rig->Root;
+			});
+		}
+
+		~Session() {
+			Link.Stop(Worlds);
+			engine::parallel::Jobs::Stop();
+		}
+
+		Session(const Session &) = delete;
+		Session &operator=(const Session &) = delete;
+
+		// One editor frame: the link, the universe's tick, then the client's
+		// presentation, in `Editor::Simulate` and `Editor::Present` order.
+		void Frame() {
+			Link.Step(Worlds);
+			Worlds.Tick(FRAME_SECONDS);
+			Worlds.Present(Link.ReplicaWorld(), FRAME_SECONDS, 1.0f);
+		}
+
+		void Hold(bool forward) {
+			Worlds.Enter(Link.ReplicaWorld(), [forward](Store &store) {
+				auto *input = store.ResourceMutable<engine::scene::InputState>();
+				REQUIRE(input != nullptr);
+				input->Focused = true;
+				input->Down.Set(engine::scene::KeyCode::W, forward);
+			});
+		}
+
+		Vector3 AuthorityRoot() {
+			Vector3 at;
+			Worlds.Enter(Authority, [&](Store &store) { at = store.Get<Transform>(Root)->Frame.Position; });
+			return at;
+		}
+
+		// Where the client draws its own character's torso this frame.
+		std::optional<Vector3> DrawnLimb() {
+			std::optional<Vector3> at;
+			Worlds.Enter(Link.ReplicaWorld(), [&](Store &store) {
+				const auto *list = store.Resource<engine::render::DrawList>();
+				if (list == nullptr) return;
+				for (const auto &instance : list->Instances) {
+					const auto *limb = store.Get<engine::scene::CharacterLimb>(Entity(instance.Source));
+					if (limb != nullptr && limb->Root == Root) {
+						at = instance.Frame.Position;
+						return;
+					}
+				}
+			});
+			return at;
+		}
+	};
+}
+
+TEST_CASE(
+	"a play client draws its own walk on the frame the key goes down", "[studio][playlink][prediction]"
+) {
+	Session session;
+	for (int frame = 0; frame < 45; frame++) {
+		session.Frame();
+	}
+	const Vector3 authorityStart = session.AuthorityRoot();
+	const std::optional<Vector3> drawnStart = session.DrawnLimb();
+	REQUIRE(drawnStart.has_value());
+
+	// Frames until each side has moved a few centimetres, counted from the
+	// frame the key was first read.
+	session.Hold(true);
+	std::optional<int> authorityMoved;
+	std::optional<int> drawnMoved;
+	for (int frame = 1; frame <= 30; frame++) {
+		session.Frame();
+		const Vector3 authority = session.AuthorityRoot();
+		const std::optional<Vector3> drawn = session.DrawnLimb();
+		REQUIRE(drawn.has_value());
+		if (!authorityMoved && (authority - authorityStart).Magnitude() > 0.05f) authorityMoved = frame;
+		if (!drawnMoved && (*drawn - *drawnStart).Magnitude() > 0.05f) drawnMoved = frame;
+	}
+	REQUIRE(authorityMoved.has_value());
+	REQUIRE(drawnMoved.has_value());
+	INFO("authority moved on frame " << *authorityMoved << ", client drew it on frame " << *drawnMoved);
+	CHECK(*drawnMoved <= *authorityMoved);
+
+	// Walking steadily, the drawn character is where the authority is, not a
+	// snapshot buffer behind it. Half a tick of walking either way, plus the
+	// wire's own position error.
+	const Vector3 authority = session.AuthorityRoot() - authorityStart;
+	const Vector3 drawn = *session.DrawnLimb() - *drawnStart;
+	INFO("authority walked " << authority.Magnitude() << ", client drew " << drawn.Magnitude());
+	CHECK(std::abs(drawn.Magnitude() - authority.Magnitude()) < 16.0f * FRAME_SECONDS * 1.5f);
+
+	// And it stops on the frame the key comes up.
+	session.Hold(false);
+	session.Frame();
+	const Vector3 released = *session.DrawnLimb();
+	for (int frame = 0; frame < 10; frame++) {
+		session.Frame();
+	}
+	const Vector3 rest = *session.DrawnLimb();
+	INFO("drawn moved " << (rest - released).Magnitude() << " after the key came up");
+	CHECK((rest - released).Magnitude() < 16.0f * FRAME_SECONDS * 1.5f);
+}
+
+TEST_CASE(
+	"a play client walking into a wall is held at it by the authority", "[studio][playlink][prediction]"
+) {
+	Session session;
+	const float startZ = session.AuthorityRoot().Z;
+	session.Worlds.Enter(session.Authority, [&](Store &store) {
+		engine::scene::PartDesc wall;
+		wall.Size = Vector3{40.0f, 10.0f, 1.0f};
+		wall.Frame = CFrame(Vector3{0.0f, 5.0f, startZ - 6.0f});
+		wall.Simulated = false;
+		store.SetParent(engine::scene::MakePart(store, wall), engine::scene::WorkspaceOf(store));
+	});
+	for (int frame = 0; frame < 45; frame++) {
+		session.Frame();
+	}
+	const std::optional<Vector3> drawnStart = session.DrawnLimb();
+	REQUIRE(drawnStart.has_value());
+
+	// Two seconds pressed against the wall. The client clips its predicted
+	// walk the way the authority clips the real one, so the two agree and no
+	// correction builds up while the key is held.
+	session.Hold(true);
+	for (int frame = 0; frame < 120; frame++) {
+		session.Frame();
+	}
+	const Vector3 authority = session.AuthorityRoot();
+	const Vector3 drawn = *session.DrawnLimb();
+	INFO("authority z " << authority.Z << ", drawn z " << drawn.Z << ", start z " << startZ);
+	CHECK(authority.Z > startZ - 6.0f);
+	CHECK(std::abs((drawn.Z - drawnStart->Z) - (authority.Z - startZ)) < 16.0f * FRAME_SECONDS);
+}

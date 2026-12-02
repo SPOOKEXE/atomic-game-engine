@@ -85,27 +85,28 @@ namespace engine::physics {
 		// scene needs to disagree.
 		constexpr float MINIMUM_WALKABLE_NORMAL = 0.6f;
 
-		// How far above its feet a character finds its own ground.
+		// How tall a ledge a walking character climbs without jumping, in metres
+		// above its feet.
 		//
 		// **A step, and the reason it is not a tolerance.** `Humanoid::
-		// GroundTolerance` asks whether the feet are on something and is a
-		// sixth of a stud; this asks what they should be standing on, and a
-		// surface a stud higher than the feet is a kerb to step onto rather
-		// than a wall to stop at. One stud is a fifth of the default character
-		// and about a real step; two - Roblox's - lets a body walk onto things
-		// it visibly should not.
+		// GroundTolerance` asks whether the feet are on something and is a sixth
+		// of a stud; this asks what they should be standing on, and a surface a
+		// stud higher than the feet is a kerb to step onto rather than a wall to
+		// stop at. One stud is a fifth of the default character and about a real
+		// step; two - Roblox's - lets a body walk onto things it visibly should
+		// not.
 		constexpr float CHARACTER_STEP_HEIGHT = 1.0f;
+
+		// How far above the feet a wall sweep starts on a tick that stepped up.
+		// The step leaves the box flush on the kerb's top and touching its riser,
+		// and a sweep starting on that corner may answer with the riser's normal
+		// and stop the walk on the step it just climbed.
+		constexpr float STEP_SWEEP_CLEARANCE = 0.01f;
 
 		// How far above a full step the riser probe starts, so a ledge exactly
 		// `CHARACTER_STEP_HEIGHT` tall is met from above rather than from its
 		// own top face, where a ray is a coin flip.
 		constexpr float STEP_PROBE_CLEARANCE = 0.05f;
-
-		// How far above the feet the wall sweep starts on a tick that stepped
-		// up. The step leaves the box flush on the kerb's top and touching its
-		// riser, and a sweep starting on that corner may answer with the
-		// riser's normal and stop the walk on the step it just climbed.
-		constexpr float STEP_SWEEP_CLEARANCE = 0.01f;
 
 		// Keep the two relations distinguishable in the frame graph. Walking the
 		// cached plans is cheaper than counting them first when a populated world
@@ -398,134 +399,145 @@ namespace engine::physics {
 		return woken;
 	}
 
-	// Removes the part of a character's commanded velocity that points into
-	// something solid, so the walk slides along a wall instead of pressing
-	// through it.
-	//
-	// **The bug this exists for.** `scene::StepCharacters` hard-assigns
-	// `Motion::Linear.X/Z` from `MoveDirection * WalkSpeed` every
-	// `PreSimulation`, and its comment defends that at length: replacing rather
-	// than adding is what makes a character controller a controller, and it is
-	// right about responsiveness. What it also does is throw away the contact
-	// impulse the solver produced last tick, unintegrated. The solver's only
-	// remaining answer is position correction, which is capped at
-	// `MAXIMUM_CORRECTION_SPEED` - 3 m/s - and a default `WalkSpeed` of 16 beats
-	// that better than five to one. So a character walked at a wall advances
-	// into it at the difference and comes out the far side, which is the
-	// "you phase through blocks" report. Measured: net advance into a step was
-	// 0.2167 studs a tick against a commanded 0.2667, and the missing 0.05 is
-	// exactly 3 m/s over a sixtieth of a second. At `WalkSpeed` 2 - under the
-	// cap - the same character stops dead at the face and stays there.
-	//
-	// **Why the continuous sweep does not already catch it.** `SweepFastBodies`
-	// admits a body only when its step is long relative to its own thinnest
-	// half-extent (`Continuous.cpp:95`), because that is the tunnelling
-	// question. A walk step is 0.267 against a half-extent of 0.5, so a
-	// character never qualifies - it is not passing *through* the block in one
-	// tick, it is leaning on it for twenty.
-	//
-	// **Here rather than in `scene`, and that is the layering.** `scene` is L7
-	// and cannot see a collider index; this module is L8 and already owns the
-	// character pass. So the intent is formed in `scene` and clipped here,
-	// immediately after, before the integrator has run.
-	//
-	// **Two passes, because a corner is two walls.** Removing the component
-	// along the first normal can leave the velocity pointing into the second;
-	// running the sweep again on the clipped vector is standard
-	// collide-and-slide and is where it stops - a third pass only matters for a
-	// wedge sharper than anything a character can stand in.
-	//
-	// @param store The world.
-	// @return How many characters were clipped.
-	size_t ClipCharacterVelocity(ecs::Store &store) {
-		// **Silent like `WakeMovingCharacters`, and guarded the same way.**
-		// `PreparedWorldMutable` complains once per call by design - a world
-		// with no solver produces no contacts at all, so `WorldResource.cpp`
-		// would rather say so every tick than let one startup line scroll away.
-		// That is right for a step that needs a solver and wrong for this one:
-		// a client's own world is presented and never simulated, and this pass
-		// runs on it through `character.control` like every other. Asking the
-		// loud accessor put `physics has no PhysicsWorld resource` in the log
-		// sixty times a second for a world that was never meant to have one.
-		//
-		// The name lookup first, for the reason that file gives: the typed
-		// lookup would *register* the resource under the compiler's spelling in
-		// the act of finding it missing.
-		if (!PhysicsWorldRegistered()) {
-			return 0;
-		}
-		PhysicsWorld *world = store.ResourceMutable<PhysicsWorld>();
-		if (world == nullptr) {
-			return 0;
-		}
-
-		const spatial::HashGrid &index = PipelineInternals::StaticIndex(*world);
-		const std::vector<ColliderRecord> &records = PipelineInternals::StaticRecords(*world);
-		if (records.empty()) {
-			return 0;
-		}
-
-		const float delta = PhysicsStepSeconds(store);
-		if (!(delta > 0.0f)) {
-			return 0;
-		}
-
-		std::vector<uint64_t> &candidates = PipelineInternals::CandidateBuffer(*world);
-		if (candidates.size() < records.size()) {
-			candidates.resize(records.size());
-		}
-
-		const ecs::Store &reader = store;
-		size_t clipped = 0;
-
-		// **The baked shapes, resolved once for the walk.** Without them a
-		// `Hull` or a `Mesh` collider is demoted to a box the size of the part
-		// - `ShapeInstance` says so where it takes a null pointer - and for a
-		// terrain chunk that box is the whole chunk, the full height of it. A
-		// character standing on such a chunk starts every sweep *inside* that
-		// box, which the zero-fraction skip below then throws away: so a
-		// script-built heightfield clipped nothing at all, and a walk into a
-		// mountainside went into the mountainside.
-		const scene::CollisionShapes *baked = scene::CollisionShapesOf(store);
-
-		// Gathered before the walk, because clipping writes `Motion` on a body
-		// that is usually not the row the humanoid sits on - a rig puts the
-		// humanoid beside the parts. Writing through a second handle while an
-		// `Each` over `Humanoid` is running is the structural change the store
-		// refuses.
-		// The body, plus the three figures the slope projection below needs off
-		// the humanoid it belongs to.
-		struct Walker {
-			ecs::Entity Body;
-			float Height = 0.0f;
-			float GroundTolerance = 0.0f;
+	namespace {
+		// A kerb a walking body can step onto.
+		struct StepUp {
+			ecs::Entity Owner;
+			core::Vector3 Normal;
+			float Top = 0.0f;
 		};
 
-		std::vector<Walker> bodies;
-		store.Each<const scene::Humanoid>([&](ecs::Entity row, const scene::Humanoid &humanoid) {
-			if (!humanoid.Enabled || scene::IsDead(humanoid)) {
-				return;
+		// Finds the walkable top of a ledge just past a walking body's leading
+		// face, at most `CHARACTER_STEP_HEIGHT` over its feet, with headroom over
+		// the body for the lift.
+		//
+		// **The root's box reaches its full height down to the feet**, so the
+		// wall sweep stops it at a kerb's face while the ground probe under its
+		// centre still sees the lower floor. This probe lands past the leading
+		// face at this tick's travel instead.
+		std::optional<StepUp> FindStepUp(
+			ecs::Store &store,
+			const scene::Collider &collider,
+			const core::CFrame &frame,
+			float height,
+			const core::Vector3 &walk,
+			float delta,
+			ecs::Entity body
+		) {
+			const core::Vector3 pace{walk.X, 0.0f, walk.Z};
+			const float speed = pace.Magnitude();
+			if (!(speed > 1e-4f) || !(delta > 0.0f)) {
+				return std::nullopt;
 			}
-			bodies.push_back(
-				Walker{
-					humanoid.RootPart == ecs::NULL_ENTITY ? row : humanoid.RootPart,
-					humanoid.Height,
-					humanoid.GroundTolerance,
-				}
-			);
-		});
 
-		for (const auto &[body, height, tolerance] : bodies) {
+			const auto solid = [&](const std::optional<ColliderHit> &hit) {
+				if (!hit.has_value()) return false;
+				const scene::Collider *found = store.Get<scene::Collider>(hit->Owner);
+				return found == nullptr || !found->Trigger;
+			};
+
+			// The leading face's distance from the centre along the walk.
+			const core::Vector3 heading = pace * (1.0f / speed);
+			const core::Vector3 local = frame.VectorToObjectSpace(heading);
+			const float reach = collider.Shape == scene::ShapeKind::Box
+									? std::abs(local.X) * collider.Extent.X +
+										  std::abs(local.Y) * collider.Extent.Y +
+										  std::abs(local.Z) * collider.Extent.Z
+									: collider.Extent.X;
+
+			// From a little over a step above the feet. A face taller than a step
+			// starts the ray inside its part, which reports distance zero and is
+			// refused.
+			const core::Vector3 feet = frame.Position - core::Vector3{0.0f, height * 0.5f, 0.0f};
+			const float rise = CHARACTER_STEP_HEIGHT + STEP_PROBE_CLEARANCE;
+			const core::Vector3 lead = feet + heading * (reach + speed * delta);
+			const core::Ray down{lead + core::Vector3{0.0f, rise, 0.0f}, core::Vector3{0.0f, -1.0f, 0.0f}};
+			const std::optional<ColliderHit> kerb =
+				RaycastThroughPortals(store, down, rise, spatial::LayerMask::All(), body);
+			if (!solid(kerb) || !(kerb->Distance > 1e-3f) || !(kerb->Normal.Y > MINIMUM_WALKABLE_NORMAL)) {
+				return std::nullopt;
+			}
+
+			const float top = down.Origin.Y - kerb->Distance;
+			const float step = top - feet.Y;
+			if (!(step > 1e-3f) || step > CHARACTER_STEP_HEIGHT + 1e-3f) {
+				return std::nullopt;
+			}
+
+			// Headroom: the head may not be lifted into a ceiling.
+			const core::Ray up{
+				frame.Position + core::Vector3{0.0f, height * 0.5f, 0.0f}, core::Vector3{0.0f, 1.0f, 0.0f}
+			};
+			if (solid(RaycastThroughPortals(store, up, step, spatial::LayerMask::All(), body))) {
+				return std::nullopt;
+			}
+			return StepUp{kerb->Owner, kerb->Normal, top};
+		}
+
+		// The static geometry a walk is clipped against, gathered once per call.
+		struct WalkIndex {
+			const spatial::HashGrid *Index = nullptr;
+			const std::vector<ColliderRecord> *Records = nullptr;
+			std::vector<uint64_t> *Candidates = nullptr;
+			const scene::CollisionShapes *Baked = nullptr;
+		};
+
+		// The prepared index of `store`, or nothing for a world with no
+		// solver or no static geometry. Silent, for `ClipCharacterVelocity`'s
+		// reason below.
+		std::optional<WalkIndex> IndexForWalk(ecs::Store &store) {
+			if (!PhysicsWorldRegistered()) {
+				return std::nullopt;
+			}
+			PhysicsWorld *world = store.ResourceMutable<PhysicsWorld>();
+			if (world == nullptr) {
+				return std::nullopt;
+			}
+			const std::vector<ColliderRecord> &records = PipelineInternals::StaticRecords(*world);
+			if (records.empty()) {
+				return std::nullopt;
+			}
+			std::vector<uint64_t> &candidates = PipelineInternals::CandidateBuffer(*world);
+			if (candidates.size() < records.size()) {
+				candidates.resize(records.size());
+			}
+			// **The baked shapes, resolved once for the walk.** Without them a
+			// `Hull` or a `Mesh` collider is demoted to a box the size of the part
+			// - `ShapeInstance` says so where it takes a null pointer - and for a
+			// terrain chunk that box is the whole chunk, the full height of it. A
+			// character standing on such a chunk starts every sweep *inside* that
+			// box, which the zero-fraction skip below then throws away: so a
+			// script-built heightfield clipped nothing at all, and a walk into a
+			// mountainside went into the mountainside.
+			return WalkIndex{
+				&PipelineInternals::StaticIndex(*world),
+				&records,
+				&candidates,
+				scene::CollisionShapesOf(store)
+			};
+		}
+
+		// One body's walk against `walk`: put on the ground or kerb under it,
+		// turned along that ground, and slid along any wall ahead. Writes the
+		// pose and the velocity it was given; returns whether a wall took part
+		// of the walk.
+		bool ClipWalk(
+			ecs::Store &store,
+			const WalkIndex &geometry,
+			ecs::Entity body,
+			const scene::Collider &collider,
+			float height,
+			float tolerance,
+			float delta,
+			core::CFrame &frame,
+			core::Vector3 &linear
+		) {
+			const ecs::Store &reader = store;
+			const spatial::HashGrid &index = *geometry.Index;
+			const std::vector<ColliderRecord> &records = *geometry.Records;
+			std::vector<uint64_t> &candidates = *geometry.Candidates;
+			const scene::CollisionShapes *baked = geometry.Baked;
 			bool stepped = false;
-			const scene::Transform *placement = reader.Get<scene::Transform>(body);
-			const scene::Collider *collider = reader.Get<scene::Collider>(body);
-			scene::Motion *motion = store.GetMutable<scene::Motion>(body);
-			if (placement == nullptr || collider == nullptr || motion == nullptr) {
-				continue;
-			}
-			if (collider->Trigger || !reader.Has<scene::Simulated>(body)) {
-				continue;
-			}
 
 			// **The walk is turned along the ground before it is swept against
 			// anything**, and its absence is why a character could not climb a
@@ -568,8 +580,7 @@ namespace engine::physics {
 			// deliberately not the ground's, and a snap on the frame it started
 			// would put the body straight back down.
 			{
-				const core::Vector3 feet =
-					placement->Frame.Position - core::Vector3{0.0f, height * 0.5f, 0.0f};
+				const core::Vector3 feet = frame.Position - core::Vector3{0.0f, height * 0.5f, 0.0f};
 
 				// **From a step above the feet, which is what makes it a step
 				// rather than a ground test.** `GroundCharacters` asks whether
@@ -581,8 +592,7 @@ namespace engine::physics {
 				// because that is how far the surface can have moved under the
 				// body since the last one - which is what keeps a character on
 				// a descending slope instead of launching off every rise.
-				const float travelled =
-					core::Vector3{motion->Linear.X, 0.0f, motion->Linear.Z}.Magnitude() * delta;
+				const float travelled = core::Vector3{linear.X, 0.0f, linear.Z}.Magnitude() * delta;
 				const float below = tolerance + travelled;
 
 				const core::Ray under{
@@ -607,61 +617,21 @@ namespace engine::physics {
 				bool solidFloor = solid(ground);
 				float surface = solidFloor ? feet.Y + CHARACTER_STEP_HEIGHT - ground->Distance : 0.0f;
 
-				// **The riser in front, found from the far side of the leading
-				// face.** The probe above stands under the centre, and the
-				// root's box reaches its full height down to the feet, so the
-				// sweep below stops the box at a kerb's face while the centre
-				// is still over the lower floor. This probe lands
-				// just past the leading face, at this tick's travel, from a
-				// little over a step above the feet, and a walkable top found
-				// there that is higher than the centre's floor and no more
-				// than a step above the feet becomes the ground the body is
-				// put on. A face taller than a step starts the ray inside the
-				// part, which reports distance zero and is refused.
-				const core::Vector3 pace{motion->Linear.X, 0.0f, motion->Linear.Z};
-				const float paceSpeed = pace.Magnitude();
-				if (paceSpeed > 1e-4f && !(motion->Linear.Y > 0.0f)) {
-					const core::Vector3 heading = pace * (1.0f / paceSpeed);
-					const core::Vector3 local = placement->Frame.VectorToObjectSpace(heading);
-					const float reach = collider->Shape == scene::ShapeKind::Box
-											? std::abs(local.X) * collider->Extent.X +
-												  std::abs(local.Y) * collider->Extent.Y +
-												  std::abs(local.Z) * collider->Extent.Z
-											: collider->Extent.X;
-					const float rise = CHARACTER_STEP_HEIGHT + STEP_PROBE_CLEARANCE;
-					const core::Vector3 lead = feet + heading * (reach + paceSpeed * delta);
-					const core::Ray down{
-						lead + core::Vector3{0.0f, rise, 0.0f}, core::Vector3{0.0f, -1.0f, 0.0f}
-					};
-					const std::optional<ColliderHit> kerb =
-						RaycastThroughPortals(store, down, rise, spatial::LayerMask::All(), body);
-					if (solid(kerb) && kerb->Distance > 1e-3f && kerb->Normal.Y > MINIMUM_WALKABLE_NORMAL) {
-						const float top = down.Origin.Y - kerb->Distance;
-						const float step = top - feet.Y;
-						const bool higher = !solidFloor || top > surface + 1e-3f;
-
-						// Headroom: the head may not be lifted into a ceiling.
-						bool clear = true;
-						if (higher && step > 1e-3f) {
-							const core::Ray up{
-								placement->Frame.Position + core::Vector3{0.0f, height * 0.5f, 0.0f},
-								core::Vector3{0.0f, 1.0f, 0.0f}
-							};
-							clear = !solid(
-								RaycastThroughPortals(store, up, step, spatial::LayerMask::All(), body)
-							);
-						}
-						if (higher && step > 1e-3f && step <= CHARACTER_STEP_HEIGHT + 1e-3f && clear) {
-							ground = kerb;
-							surface = top;
-							solidFloor = true;
-							stepped = true;
-						}
+				// **The riser in front**, which the probe above cannot see from
+				// under the centre. See `FindStepUp`.
+				if (!(linear.Y > 0.0f)) {
+					const std::optional<StepUp> kerb =
+						FindStepUp(store, collider, frame, height, linear, delta, body);
+					if (kerb.has_value() && (!solidFloor || kerb->Top > surface + 1e-3f)) {
+						ground = ColliderHit{kerb->Owner, 0.0f, {}, kerb->Normal};
+						surface = kerb->Top;
+						solidFloor = true;
+						stepped = true;
 					}
 				}
 
 				if (solidFloor) {
-					const core::Vector3 walk{motion->Linear.X, 0.0f, motion->Linear.Z};
+					const core::Vector3 walk{linear.X, 0.0f, linear.Z};
 					const float speed = walk.Magnitude();
 					const core::Vector3 &face = ground->Normal;
 
@@ -685,7 +655,7 @@ namespace engine::physics {
 					// solver ejecting a body from geometry it is buried in, and
 					// putting the feet on top is the answer to that rather than
 					// something to stand out of the way of.
-					const bool jumping = motion->Linear.Y > 0.0f && lift < 1e-3f;
+					const bool jumping = linear.Y > 0.0f && lift < 1e-3f;
 
 					if (face.Y > MINIMUM_WALKABLE_NORMAL && !jumping) {
 						// **The feet are put on the face.** Position and not
@@ -694,9 +664,7 @@ namespace engine::physics {
 						// the solver's correction is capped at a speed and a
 						// slope is not a speed.
 						if (std::abs(lift) > 1e-4f) {
-							if (scene::Transform *moved = store.GetMutable<scene::Transform>(body)) {
-								moved->Frame.Position.Y += lift;
-							}
+							frame.Position.Y += lift;
 						}
 
 						// **And the walk follows the face**, rescaled to the
@@ -706,14 +674,14 @@ namespace engine::physics {
 						const float length = along.Magnitude();
 						if (speed > 1e-4f && length > 1e-4f) {
 							const core::Vector3 slope = along * (speed / length);
-							motion->Linear.X = slope.X;
-							motion->Linear.Z = slope.Z;
+							linear.X = slope.X;
+							linear.Z = slope.Z;
 						}
 
 						// The vertical is the snap's now. Left as gravity it
 						// would accumulate a fall the snap has to undo every
 						// tick, which is the jitter this replaces.
-						motion->Linear.Y = 0.0f;
+						linear.Y = 0.0f;
 					} else if (!jumping) {
 						// **Too steep to walk up, so it is not walked into.**
 						// The drive keeps only what runs across the face and
@@ -722,8 +690,8 @@ namespace engine::physics {
 						// through. Not rescaled: pushing into a wall should
 						// cost speed.
 						if (speed > 1e-4f) {
-							motion->Linear.X = along.X;
-							motion->Linear.Z = along.Z;
+							linear.X = along.X;
+							linear.Z = along.Z;
 						}
 
 						// **And back out of the face, along the face.**
@@ -765,9 +733,7 @@ namespace engine::physics {
 						// it cannot stand on is the sticky cliff this is meant
 						// to prevent.
 						if (lift > 1e-4f) {
-							if (scene::Transform *moved = store.GetMutable<scene::Transform>(body)) {
-								moved->Frame.Position = moved->Frame.Position + face * (lift * face.Y);
-							}
+							frame.Position = frame.Position + face * (lift * face.Y);
 						}
 					}
 				}
@@ -787,7 +753,7 @@ namespace engine::physics {
 				// narrower than the body - but a hillside is not narrow, and
 				// this is the difference between a character stopping at a
 				// mountain and walking into it.
-				const core::Vector3 walk{motion->Linear.X, 0.0f, motion->Linear.Z};
+				const core::Vector3 walk{linear.X, 0.0f, linear.Z};
 				const float walking = walk.Magnitude();
 				if (walking > 1e-4f) {
 					const core::Vector3 heading = walk * (1.0f / walking);
@@ -795,13 +761,13 @@ namespace engine::physics {
 					// From the knee rather than the centre, so a kerb the step
 					// above would climb is not read as a wall.
 					const core::Vector3 knee =
-						placement->Frame.Position -
+						frame.Position -
 						core::Vector3{0.0f, height * 0.5f - CHARACTER_STEP_HEIGHT * 1.5f, 0.0f};
 
 					const auto ahead = RaycastThroughPortals(
 						store,
 						core::Ray{knee, heading},
-						walking * delta + collider->Extent.X,
+						walking * delta + collider.Extent.X,
 						spatial::LayerMask::All(),
 						body
 					);
@@ -812,13 +778,13 @@ namespace engine::physics {
 					if (ahead.has_value() && (wall == nullptr || !wall->Trigger) &&
 						ahead->Normal.Y <= MINIMUM_WALKABLE_NORMAL) {
 						const core::Vector3 across = walk - ahead->Normal * walk.Dot(ahead->Normal);
-						motion->Linear.X = across.X;
-						motion->Linear.Z = across.Z;
+						linear.X = across.X;
+						linear.Z = across.Z;
 					}
 				}
 			}
 
-			const ColliderRecord self{body, collider->Layer, collider->Mask};
+			const ColliderRecord self{body, collider.Layer, collider.Mask};
 			bool touched = false;
 
 			for (int pass = 0; pass < 2; pass++) {
@@ -837,13 +803,13 @@ namespace engine::physics {
 				// a speed position correction cannot answer. So this asks only
 				// the horizontal question and leaves the vertical to the parts
 				// of the pipeline that already get it right.
-				const core::Vector3 travel{motion->Linear.X * delta, 0.0f, motion->Linear.Z * delta};
+				const core::Vector3 travel{linear.X * delta, 0.0f, linear.Z * delta};
 				const float distance = travel.Magnitude();
 				if (!(distance > 1e-5f)) {
 					break;
 				}
 
-				core::CFrame from = placement->Frame;
+				core::CFrame from = frame;
 				if (stepped) {
 					from.Position.Y += STEP_SWEEP_CLEARANCE;
 				}
@@ -851,15 +817,15 @@ namespace engine::physics {
 				ahead.Position = from.Position + travel;
 
 				const core::AABB envelope =
-					ShapeWorldBounds(*collider, from).Union(ShapeWorldBounds(*collider, ahead));
+					ShapeWorldBounds(collider, from).Union(ShapeWorldBounds(collider, ahead));
 
 				const spatial::QueryResult found =
-					spatial::OverlapBox(index, envelope, collider->Mask, candidates);
+					spatial::OverlapBox(index, envelope, collider.Mask, candidates);
 				if (found.Written == 0) {
 					break;
 				}
 
-				const ShapeInstance moving{from, collider->Extent, collider->Shape};
+				const ShapeInstance moving{from, collider.Extent, collider.Shape};
 
 				// The earliest hit, tie-broken by entity id for the reason
 				// `SweepFastBodies` gives: the grid walk's order is a property
@@ -914,7 +880,7 @@ namespace engine::physics {
 							continue;
 						}
 
-						const core::Vector3 horizontal{motion->Linear.X, 0.0f, motion->Linear.Z};
+						const core::Vector3 horizontal{linear.X, 0.0f, linear.Z};
 						if (horizontal.Dot(outward) >= 0.0f) {
 							continue;
 						}
@@ -970,20 +936,155 @@ namespace engine::physics {
 				// velocity is already moving away from is a surface being left,
 				// and removing anything there would stop a character walking out
 				// of a doorway it has just entered.
-				const core::Vector3 horizontal{motion->Linear.X, 0.0f, motion->Linear.Z};
+				const core::Vector3 horizontal{linear.X, 0.0f, linear.Z};
 				const float into = horizontal.Dot(wall);
 				if (into >= 0.0f) {
 					break;
 				}
 
 				const core::Vector3 slid = horizontal - wall * into;
-				motion->Linear.X = slid.X;
-				motion->Linear.Z = slid.Z;
+				linear.X = slid.X;
+				linear.Z = slid.Z;
 				touched = true;
 			}
 
-			if (touched) {
+			return touched;
+		}
+	}
+
+	void ClipCharacterWalk(
+		ecs::Store &store,
+		ecs::Entity body,
+		const scene::Collider &collider,
+		float height,
+		float tolerance,
+		float delta,
+		core::CFrame &frame,
+		core::Vector3 &linear
+	) {
+		if (collider.Trigger || !(delta > 0.0f)) {
+			return;
+		}
+		if (const std::optional<WalkIndex> geometry = IndexForWalk(store)) {
+			(void)ClipWalk(store, *geometry, body, collider, height, tolerance, delta, frame, linear);
+		}
+	}
+
+	// Removes the part of a character's commanded velocity that points into
+	// something solid, so the walk slides along a wall instead of pressing
+	// through it.
+	//
+	// **The bug this exists for.** `scene::StepCharacters` hard-assigns
+	// `Motion::Linear.X/Z` from `MoveDirection * WalkSpeed` every
+	// `PreSimulation`, and its comment defends that at length: replacing rather
+	// than adding is what makes a character controller a controller, and it is
+	// right about responsiveness. What it also does is throw away the contact
+	// impulse the solver produced last tick, unintegrated. The solver's only
+	// remaining answer is position correction, which is capped at
+	// `MAXIMUM_CORRECTION_SPEED` - 3 m/s - and a default `WalkSpeed` of 16 beats
+	// that better than five to one. So a character walked at a wall advances
+	// into it at the difference and comes out the far side, which is the
+	// "you phase through blocks" report. Measured: net advance into a step was
+	// 0.2167 studs a tick against a commanded 0.2667, and the missing 0.05 is
+	// exactly 3 m/s over a sixtieth of a second. At `WalkSpeed` 2 - under the
+	// cap - the same character stops dead at the face and stays there.
+	//
+	// **Why the continuous sweep does not already catch it.** `SweepFastBodies`
+	// admits a body only when its step is long relative to its own thinnest
+	// half-extent (`Continuous.cpp:95`), because that is the tunnelling
+	// question. A walk step is 0.267 against a half-extent of 0.5, so a
+	// character never qualifies - it is not passing *through* the block in one
+	// tick, it is leaning on it for twenty.
+	//
+	// **Here rather than in `scene`, and that is the layering.** `scene` is L7
+	// and cannot see a collider index; this module is L8 and already owns the
+	// character pass. So the intent is formed in `scene` and clipped here,
+	// immediately after, before the integrator has run.
+	//
+	// **Two passes, because a corner is two walls.** Removing the component
+	// along the first normal can leave the velocity pointing into the second;
+	// running the sweep again on the clipped vector is standard
+	// collide-and-slide and is where it stops - a third pass only matters for a
+	// wedge sharper than anything a character can stand in.
+	//
+	// @param store The world.
+	// @return How many characters were clipped.
+	size_t ClipCharacterVelocity(ecs::Store &store) {
+		// **Silent like `WakeMovingCharacters`, and guarded the same way.**
+		// `PreparedWorldMutable` complains once per call by design - a world
+		// with no solver produces no contacts at all, so `WorldResource.cpp`
+		// would rather say so every tick than let one startup line scroll away.
+		// That is right for a step that needs a solver and wrong for this one:
+		// a client's own world is presented and never simulated, and this pass
+		// runs on it through `character.control` like every other. Asking the
+		// loud accessor put `physics has no PhysicsWorld resource` in the log
+		// sixty times a second for a world that was never meant to have one.
+		//
+		// The name lookup first, for the reason that file gives: the typed
+		// lookup would *register* the resource under the compiler's spelling in
+		// the act of finding it missing.
+		const std::optional<WalkIndex> geometry = IndexForWalk(store);
+		if (!geometry.has_value()) {
+			return 0;
+		}
+
+		const float delta = PhysicsStepSeconds(store);
+		if (!(delta > 0.0f)) {
+			return 0;
+		}
+
+		const ecs::Store &reader = store;
+		size_t clipped = 0;
+
+		// Gathered before the walk, because clipping writes `Motion` on a body
+		// that is usually not the row the humanoid sits on - a rig puts the
+		// humanoid beside the parts. Writing through a second handle while an
+		// `Each` over `Humanoid` is running is the structural change the store
+		// refuses.
+		// The body, plus the three figures the slope projection below needs off
+		// the humanoid it belongs to.
+		struct Walker {
+			ecs::Entity Body;
+			float Height = 0.0f;
+			float GroundTolerance = 0.0f;
+		};
+
+		std::vector<Walker> bodies;
+		store.Each<const scene::Humanoid>([&](ecs::Entity row, const scene::Humanoid &humanoid) {
+			if (!humanoid.Enabled || scene::IsDead(humanoid)) {
+				return;
+			}
+			bodies.push_back(
+				Walker{
+					humanoid.RootPart == ecs::NULL_ENTITY ? row : humanoid.RootPart,
+					humanoid.Height,
+					humanoid.GroundTolerance,
+				}
+			);
+		});
+
+		for (const auto &[body, height, tolerance] : bodies) {
+			const scene::Transform *placement = reader.Get<scene::Transform>(body);
+			const scene::Collider *collider = reader.Get<scene::Collider>(body);
+			scene::Motion *motion = store.GetMutable<scene::Motion>(body);
+			if (placement == nullptr || collider == nullptr || motion == nullptr) {
+				continue;
+			}
+			if (collider->Trigger || !reader.Has<scene::Simulated>(body)) {
+				continue;
+			}
+
+			const core::CFrame before = placement->Frame;
+			core::CFrame frame = before;
+			if (ClipWalk(
+					store, *geometry, body, *collider, height, tolerance, delta, frame, motion->Linear
+				)) {
 				clipped++;
+			}
+			if (frame.Position != before.Position) {
+				if (scene::Transform *moved = store.GetMutable<scene::Transform>(body)) {
+					moved->Frame.Position = frame.Position;
+				}
 			}
 		}
 

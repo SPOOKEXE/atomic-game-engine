@@ -3517,12 +3517,14 @@ WalkTunnelsPortal(bool gpu, bool authorityVisual = false, bool diagonal = true, 
 				const auto *control = store.Resource<engine::scene::CameraController>();
 				REQUIRE(rootPose != nullptr);
 				REQUIRE(control != nullptr);
-				const Vector3 head =
-					rootPose->Frame.Position + control->Basis.UpVector() * control->HeadHeight;
+				// The eye follows the body the client draws, which is its own
+				// prediction rather than the authority's row.
+				const auto drawn = client::PresentedPlayerPrediction(store);
+				const Vector3 subject = drawn.has_value() ? drawn->Position : rootPose->Frame.Position;
+				const Vector3 head = subject + control->Basis.UpVector() * control->HeadHeight;
 				const float armDistance =
 					control->OccludedDistance >= 0.0f ? control->OccludedDistance : control->Distance;
-				const CFrame orbit =
-					engine::scene::CameraOrbit(*control, rootPose->Frame.Position, armDistance);
+				const CFrame orbit = engine::scene::CameraOrbit(*control, subject, armDistance);
 				engine::scene::SeamTransform through;
 				if (engine::scene::PortalCrossing(store, head, orbit.Position, through)) {
 					cameraArmProjected = true;

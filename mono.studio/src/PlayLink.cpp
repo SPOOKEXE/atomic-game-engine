@@ -47,6 +47,12 @@ namespace studio {
 			return settings;
 		}
 
+		// The most moves the client draws ahead of the newest snapshot. In a
+		// running link it is one or two; past this the authority has stopped
+		// answering, as it does while a body waits at a portal, and the drawn
+		// character waits for it rather than walking on alone.
+		constexpr size_t MAXIMUM_PREDICTED_MOVES = 8;
+
 		size_t PosedEntities(Store &store) {
 			return store.CountMatching<const engine::scene::Transform>();
 		}
@@ -577,14 +583,24 @@ namespace studio {
 				step.Report.TotalMessages = link->Last.TotalMessages;
 				step.Report.TotalBytes = link->Last.TotalBytes;
 
+				// **One move per replica tick, predicted locally as it is read.**
+				// The replica draws its own character from the prediction, so
+				// the key moves it on this frame rather than a snapshot buffer
+				// later. A frame that did not tick sends nothing new: the
+				// authority keeps the last direction, and the prediction has
+				// already advanced by exactly one tick for it.
 				engine::game::MoveInput arrived;
 				bool hasInput = false;
 				if (link->Player_ != engine::ecs::NULL_ENTITY) {
 					engine::game::MoveInput wanted;
-					universe.Enter(link->Replica_, [&wanted](Store &store) {
+					universe.Enter(link->Replica_, [&wanted, &arrived, &hasInput, link](Store &store) {
+						const uint64_t tick = store.Time().Tick;
+						if (tick == link->MoveReadTick_) return;
+						link->MoveReadTick_ = tick;
 						const engine::scene::MoveIntent intent = engine::scene::ReadMoveIntent(store);
 						wanted.Direction = intent.Direction;
 						wanted.Jump = intent.Jump;
+						wanted.StepSeconds = store.Time().Delta;
 						// The crossing this view has followed, so the authority can
 						// turn a direction read before the view learned of a newer one.
 						if (const auto *view = store.Resource<engine::scene::CameraController>()) {
@@ -604,8 +620,15 @@ namespace studio {
 							controllers != nullptr) {
 							controllers->ConsumeTaps();
 						}
+						const std::vector<std::byte> encoded = engine::game::EncodeMoveInput(wanted);
+						hasInput = engine::game::DecodeMoveInput(encoded, arrived);
+						if (hasInput) {
+							(void)link->Moves_.Record(++link->MoveSequence_, encoded);
+							if (link->Moves_.Ahead() <= MAXIMUM_PREDICTED_MOVES) {
+								client::PredictLocalPlayerMove(store, arrived, store.Time().Delta);
+							}
+						}
 					});
-					hasInput = engine::game::DecodeMoveInput(engine::game::EncodeMoveInput(wanted), arrived);
 				}
 
 				const auto actualState = universe.StateOf(link->Authority_);
@@ -651,6 +674,7 @@ namespace studio {
 						link->RemoteEventBytes_ = 0;
 						if (hasInput) {
 							(void)engine::game::ApplyMoveInput(store, link->Player_, arrived);
+							link->MovesApplied_.push_back({link->MoveSequence_, store.Time().Tick});
 						}
 
 						spawned.clear();
@@ -725,6 +749,23 @@ namespace studio {
 					step.Report.ClientEntities = PosedEntities(store);
 					client::RecordReplicatedTick(
 						store, step.Report.Applied, link.Client.PublicationRevision()
+					);
+					// The snapshot is the authority's correction: the local
+					// character restarts from it and replays what it has not seen.
+					// A move applied on an authority tick older than this
+					// snapshot's has been simulated into it.
+					auto &applied = link.MovesApplied_;
+					auto simulated = applied.begin();
+					while (simulated != applied.end() && simulated->second < step.Report.Applied) {
+						(void)link.Moves_.Reconcile(simulated->first);
+						++simulated;
+					}
+					applied.erase(applied.begin(), simulated);
+					const std::span<const engine::replication::Input> pending = link.Moves_.Pending();
+					client::ReconcileLocalPlayerPrediction(
+						store,
+						step.Report.Applied,
+						pending.first(std::min(pending.size(), MAXIMUM_PREDICTED_MOVES))
 					);
 					if (link.ArrivingCamera_.has_value()) {
 						const auto *active = store.Resource<engine::scene::ActiveCamera>();
