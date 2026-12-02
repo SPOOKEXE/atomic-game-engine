@@ -17,7 +17,7 @@
 #include <string>
 
 TEST_SUITE_ID("engine.scripthost.geometry")
-TEST_DEPENDS("engine.script.geometry")
+TEST_DEPENDS("engine.core.geometry")
 
 using engine::ecs::Store;
 using engine::script::Language;

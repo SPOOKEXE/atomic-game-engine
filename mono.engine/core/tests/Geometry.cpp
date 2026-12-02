@@ -4,7 +4,7 @@
 // faces, and the tree answers are checked against a brute-force pass over the
 // same triangles.
 
-#include <engine/script/Geometry.hpp>
+#include <engine/core/Geometry.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -15,10 +15,10 @@
 #include <optional>
 #include <vector>
 
-TEST_SUITE_ID("engine.script.geometry")
+TEST_SUITE_ID("engine.core.geometry")
 TEST_TIER("fast")
 
-namespace geo = engine::script::geometry;
+namespace geo = engine::core::geometry;
 using Catch::Approx;
 using engine::core::Vector3;
 

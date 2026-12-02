@@ -8,16 +8,16 @@
 //   corners  9 f32 per triangle, in triangle order
 // Nodes are built by median split on the widest centre axis.
 
-#include <engine/script/Geometry.hpp>
+#include <engine/core/Geometry.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <limits>
 
-namespace engine::script::geometry {
+namespace engine::core::geometry {
 
-	using core::Vector3;
+	using Vector3 = engine::core::Vector3;
 
 	namespace {
 		constexpr uint32_t MAGIC = 0x31545254u; // "TRT1"
