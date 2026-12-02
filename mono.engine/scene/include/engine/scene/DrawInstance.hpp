@@ -359,6 +359,12 @@ namespace engine::scene {
 		float LodTargetQuadArea = 0.0f;
 		// Per-item distance floors. An all-zero row inherits the active view.
 		float LodMinimumDistances[LOD_LEVELS - 1] = {};
+		// Inherited `LODHider::Distance`. Zero never hides; each view compares it
+		// with its own eye in `HideByDistance`.
+		float LodHideDistance = 0.0f;
+		// Explicit padding: the distance alone leaves the eight-aligned row with a
+		// four-byte tail hole.
+		uint32_t LodHideReserved = 0;
 		// Rule used to interpret the LOD inputs.
 		LodStrategy LodStrategyMode = LodStrategy::None;
 		// Number of valid levels including Mesh.
@@ -376,6 +382,37 @@ namespace engine::scene {
 		// Keeps the flat payload free of implicit tail padding.
 		uint16_t SkinReserved[5] = {};
 	};
+
+	// Copies an inherited hide distance into a draw row. Null never hides.
+	inline void ApplyDrawHider(DrawInstance &instance, const LODHider *hider) {
+		instance.LodHideDistance = hider == nullptr ? 0.0f : hider->Distance;
+	}
+
+	// Whether any row carries a hide distance. A view skips `HideByDistance` without one.
+	bool AnyLodHider(std::span<const DrawInstance> instances);
+
+	// Whether a row is past its hide distance for an eye.
+	//
+	// The comparison is `distance >= LodHideDistance`, the same edge the LOD
+	// distance floors use, and a distance of zero or below never hides.
+	bool PastHideDistance(const DrawInstance &instance, const core::Vector3 &eye);
+
+	// Copies the rows one view draws, dropping those past their hide distance.
+	// Marked indices are remapped exactly as `KeepLoaded` remaps them.
+	//
+	// @param instances The view's rows.
+	// @param eye       The view's culling eye.
+	// @param out       Cleared, then filled with the rows to draw.
+	// @param marked    Sorted indices into `instances` to carry across.
+	// @param retained  Cleared and filled with marked indices into `out`, when supplied.
+	// @since v0.26
+	void HideByDistance(
+		std::span<const DrawInstance> instances,
+		const core::Vector3 &eye,
+		std::vector<DrawInstance> &out,
+		std::span<const uint32_t> marked = {},
+		std::vector<uint32_t> *retained = nullptr
+	);
 
 	// Copies optional LOD and graph-effect state into an existing draw row.
 	//

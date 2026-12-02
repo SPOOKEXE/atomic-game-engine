@@ -512,6 +512,52 @@ TEST_CASE(
 	CHECK(world.Effects.Attachments[0].Node == Name("presentation.parity.outline"));
 }
 
+TEST_CASE("a container's LOD and hide rows reach drawn descendants", "[render][presentation][lod]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	ecs::Store store("presentation-inherited-lod");
+	store.SetResource(render::DrawList{});
+	const ecs::Entity workspace = scene::InstallServices(store);
+	const ecs::Entity model = store.CreateInstance(ecs::Classes::Find(Name("Model")), "Grove");
+	REQUIRE(store.SetParent(model, workspace));
+	const ecs::Entity part = scene::MakePart(store, scene::PartDesc{});
+	REQUIRE(store.SetParent(part, model));
+	scene::Visual visual = *store.Get<scene::Visual>(part);
+	visual.Mesh = Name("presentation.inherited.tree");
+	store.Set(part, visual);
+
+	scene::LODAuto policy;
+	policy.Meshes[0] = Name("presentation.inherited.model-only");
+	policy.Levels = 2;
+	store.Set(model, policy);
+	store.Set(model, scene::LODHider{120.0f});
+	REQUIRE(scene::SyncRendered(store) == 1);
+
+	const auto row = [&]() -> const scene::DrawInstance & {
+		render::CollectInstances(store, render::DrawCollectionTime::CurrentTick);
+		const auto *drawList = store.Resource<render::DrawList>();
+		REQUIRE(drawList != nullptr);
+		REQUIRE(drawList->Instances.size() == 1);
+		return drawList->Instances.front();
+	};
+	const scene::DrawInstance &inherited = row();
+	CHECK(inherited.LodStrategyMode == scene::LodStrategy::Decimated);
+	CHECK(inherited.LodLevels == 2);
+	CHECK(inherited.LodMeshes[0] == scene::AutoMeshLodArtifactName(visual.Mesh, 1, policy.Ratios[0]));
+	CHECK(inherited.LodHideDistance == 120.0f);
+
+	// An edit on the non-drawable holder still reaches the row.
+	store.Set(model, scene::LODHider{60.0f});
+	CHECK(row().LodHideDistance == 60.0f);
+
+	// A reparent out of the holder re-resolves the row on the next collection.
+	REQUIRE(store.SetParent(part, workspace));
+	const scene::DrawInstance &moved = row();
+	CHECK(moved.LodStrategyMode == scene::LodStrategy::None);
+	CHECK(moved.LodHideDistance == 0.0f);
+}
+
 TEST_CASE("data-factory object labels sort stable ids by bytes", "[render][presentation]") {
 	engine::scene::RegisterSceneClasses();
 	engine::render::RegisterPresentationComponents();

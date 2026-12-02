@@ -489,19 +489,10 @@ namespace engine::scene::part_detail {
 			  "Lod3Ratio",
 			  "LodTargetQuadArea",
 			  "LodBillboardTexture",
-			  "Lod1Distance",
-			  "Lod2Distance",
-			  "Lod3Distance",
 			  "AutoLod1MeshId",
 			  "AutoLod2MeshId",
 			  "AutoLod3MeshId",
-			  "AutoLod1Ratio",
-			  "AutoLod2Ratio",
-			  "AutoLod3Ratio",
-			  "AutoLodTargetQuadArea",
 			  "AutoLodBillboardTexture",
-			  "AutoLodLevels",
-			  "AutoLodStrategy",
 			  "CustomLod1MeshId",
 			  "CustomLod2MeshId",
 			  "CustomLod3MeshId",
@@ -512,6 +503,21 @@ namespace engine::scene::part_detail {
 			  "CustomLodBillboardTexture",
 			  "CustomLodLevels"})
 			TagProperty(meshPart, property, "LOD");
+		// The inheritable policy declared for containers and parts alike. The
+		// `Geometry` sweep above reaches `BasePart`'s copies, so they are put back.
+		for (const std::string_view property :
+			 {"AutoLodEnabled",
+			  "AutoLodStrategy",
+			  "AutoLodLevels",
+			  "AutoLod1Ratio",
+			  "AutoLod2Ratio",
+			  "AutoLod3Ratio",
+			  "AutoLodTargetQuadArea",
+			  "Lod1Distance",
+			  "Lod2Distance",
+			  "Lod3Distance",
+			  "LODHideDistance"})
+			TagProperty(basePart, property, "LOD");
 		for (const std::string_view property : {"TeamColor", "Forced"})
 			TagProperty(spawnLocation, property, "Player");
 		for (const std::string_view property : {"Neutral", "Enabled"})

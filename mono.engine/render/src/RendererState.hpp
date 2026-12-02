@@ -1382,6 +1382,10 @@ namespace engine::render {
 		// allocating after its first one - the rule every buffer here follows.
 		std::vector<scene::DrawInstance> Drawable;
 		std::vector<uint32_t> DrawableHidden;
+		// The rows left after `scene::HideByDistance`, and the eye-hidden indices
+		// remapped into them. Filled only when a row carries a hide distance.
+		std::vector<scene::DrawInstance> DrawableNear;
+		std::vector<uint32_t> DrawableNearHidden;
 
 		// The same, for the rows belonging to *other* worlds - see `Render`'s
 		// `foreign` argument. A separate buffer rather than a tail on `Drawable`

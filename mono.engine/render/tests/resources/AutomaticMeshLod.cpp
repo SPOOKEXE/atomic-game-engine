@@ -93,6 +93,29 @@ TEST_CASE("automatic LOD decimates the editable-demo triangle count", "[render][
 	CHECK(artifacts[1].Name == scene::AutoMeshLodArtifactName(base, 2, 0.12f));
 }
 
+TEST_CASE("automatic LOD on a model builds levels for the parts under it", "[render][lod][automatic]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	ecs::Store store("lod.inherited-bake");
+	const core::Name base("editable-mesh://lod-inherited");
+	const ecs::Entity model = store.CreateInstance(ecs::Classes::Find(core::Name("Model")), "model");
+	const ecs::Entity part = store.CreateInstance(ecs::Classes::Find(core::Name("MeshPart")), "part");
+	REQUIRE(store.SetParent(part, model));
+	scene::Visual visual;
+	visual.Mesh = base;
+	store.Set(part, visual);
+	scene::LODAuto policy;
+	policy.Levels = 2;
+	policy.Ratios[0] = 0.3f;
+	// The model's own artifact name must not stand in for the part's level.
+	policy.Meshes[0] = core::Name("lod.inherited.model-only");
+	store.Set(model, policy);
+
+	const auto artifacts = render::BuildAutomaticMeshLods(store, base, Grid(8));
+	REQUIRE(artifacts.size() == 1);
+	CHECK(artifacts[0].Name == scene::AutoMeshLodArtifactName(base, 1, 0.3f));
+}
+
 TEST_CASE(
 	"automatic LOD uploader registers and replaces built-in levels", "[render][gpu][lod][automatic][.]"
 ) {

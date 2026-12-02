@@ -97,6 +97,10 @@ namespace engine::render {
 			SourceRevision LODCustom{};
 			// Source revision for level of detail settings.
 			SourceRevision LODSettings{};
+			// Source revision for LOD hide distances.
+			SourceRevision LODHider{};
+			// Source revision for the instance tree, which inherited LOD rows follow.
+			SourceRevision Hierarchy{};
 			// Source revision for render effects.
 			SourceRevision RenderEffects{};
 		};

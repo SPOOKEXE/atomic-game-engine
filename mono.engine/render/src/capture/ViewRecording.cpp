@@ -545,6 +545,20 @@ namespace engine::render {
 				State->DrawableHidden.assign(source.EyeHiddenRows.begin(), source.EyeHiddenRows.end());
 			}
 
+			// Hide distances are per view: each view measures from its own eye.
+			if (scene::AnyLodHider(instances)) {
+				ENGINE_PROFILE_CAT("hide by distance", core::ProfileCategory::Render);
+				scene::HideByDistance(
+					instances,
+					behaviourFrame.Position,
+					State->DrawableNear,
+					State->DrawableHidden,
+					&State->DrawableNearHidden
+				);
+				State->DrawableHidden.swap(State->DrawableNearHidden);
+				instances = State->DrawableNear;
+			}
+
 			// **The other worlds pay the same toll.** A destination whose meshes
 			// have not arrived here would otherwise come up as the field of
 			// cubes described above - seen through a portal, which is the one

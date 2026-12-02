@@ -150,6 +150,19 @@ namespace engine::scene {
 		float MinimumDistances[LOD_LEVELS - 1] = {};
 	};
 
+	// A distance past which an item is not drawn at all, instead of coarsened.
+	//
+	// Measured from each view's eye to the item's centre, the same distance the
+	// LOD floors in `LODSettings` use. On a container it applies to every
+	// drawable descendant unless a nearer one carries its own row;
+	// `ResolveInheritedLod` is the one place that decides.
+	//
+	// @since v0.26
+	struct LODHider {
+		// World units. Zero or below never hides.
+		float Distance = 0.0f;
+	};
+
 	// A resolved automatic/custom ladder copied into a draw snapshot.
 	//
 	// This is not registered as ECS storage. `LODAuto` and `LODCustom`

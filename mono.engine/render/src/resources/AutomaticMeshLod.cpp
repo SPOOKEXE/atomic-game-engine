@@ -7,6 +7,7 @@
 #include <engine/render/resources/EditableMeshes.hpp>
 #include <engine/render/resources/MeshTable.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/InheritedLod.hpp>
 #include <engine/scene/LevelOfDetail.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
@@ -27,31 +28,32 @@ namespace engine::render {
 	BuildAutomaticMeshLods(ecs::Store &store, const core::Name &base, const assets::MeshData &mesh) {
 		std::vector<AutomaticMeshLodArtifact> generated;
 		if (!base.IsValid() || !mesh.IsValid()) return generated;
-		store.Each<const scene::Visual, const scene::LODAuto>([&](ecs::Entity,
-																  const scene::Visual &visual,
-																  const scene::LODAuto &automatic) {
-			if (visual.Mesh != base || (automatic.Strategy != scene::LodStrategy::Decimated &&
-										automatic.Strategy != scene::LodStrategy::Reduced))
-				return;
-			const uint8_t levels =
-				static_cast<uint8_t>(std::clamp<size_t>(automatic.Levels, 1, scene::LOD_LEVELS));
-			for (size_t slot = 0; slot < scene::LOD_LEVELS - 1; slot++) {
-				const uint8_t level = static_cast<uint8_t>(slot + 1);
-				if (level >= levels || automatic.Meshes[slot].IsValid()) continue;
-				const core::Name name =
-					scene::AutoMeshLodArtifactName(base, level, automatic.Ratios[slot], automatic.Strategy);
-				if (!name.IsValid() ||
-					std::any_of(generated.begin(), generated.end(), [&](const auto &artifact) {
-						return artifact.Name == name;
-					}))
-					continue;
-				assets::MeshData output;
-				const bool built = automatic.Strategy == scene::LodStrategy::Reduced
-									   ? assets::ReduceMesh(mesh, automatic.Ratios[slot], output)
-									   : assets::DecimateMesh(mesh, automatic.Ratios[slot], output);
-				if (built) generated.push_back({name, std::move(output), {}, {}});
+		scene::EachAutomaticLod(
+			store, [&](ecs::Entity, const scene::Visual &visual, const scene::LODAuto &automatic) {
+				if (visual.Mesh != base || (automatic.Strategy != scene::LodStrategy::Decimated &&
+											automatic.Strategy != scene::LodStrategy::Reduced))
+					return;
+				const uint8_t levels =
+					static_cast<uint8_t>(std::clamp<size_t>(automatic.Levels, 1, scene::LOD_LEVELS));
+				for (size_t slot = 0; slot < scene::LOD_LEVELS - 1; slot++) {
+					const uint8_t level = static_cast<uint8_t>(slot + 1);
+					if (level >= levels || automatic.Meshes[slot].IsValid()) continue;
+					const core::Name name = scene::AutoMeshLodArtifactName(
+						base, level, automatic.Ratios[slot], automatic.Strategy
+					);
+					if (!name.IsValid() ||
+						std::any_of(generated.begin(), generated.end(), [&](const auto &artifact) {
+							return artifact.Name == name;
+						}))
+						continue;
+					assets::MeshData output;
+					const bool built = automatic.Strategy == scene::LodStrategy::Reduced
+										   ? assets::ReduceMesh(mesh, automatic.Ratios[slot], output)
+										   : assets::DecimateMesh(mesh, automatic.Ratios[slot], output);
+					if (built) generated.push_back({name, std::move(output), {}, {}});
+				}
 			}
-		});
+		);
 		return generated;
 	}
 
@@ -66,53 +68,54 @@ namespace engine::render {
 
 		for (const world::WorldId id : worlds) {
 			universe.Enter(id, [&](ecs::Store &store) {
-				store.Each<const scene::Visual, const scene::LODAuto>([&](ecs::Entity,
-																		  const scene::Visual &visual,
-																		  const scene::LODAuto &automatic) {
-					if (visual.Mesh != base || (automatic.Strategy != scene::LodStrategy::Decimated &&
-												automatic.Strategy != scene::LodStrategy::Reduced))
-						return;
+				scene::EachAutomaticLod(
+					store, [&](ecs::Entity, const scene::Visual &visual, const scene::LODAuto &automatic) {
+						if (visual.Mesh != base || (automatic.Strategy != scene::LodStrategy::Decimated &&
+													automatic.Strategy != scene::LodStrategy::Reduced))
+							return;
 
-					const uint8_t levels =
-						static_cast<uint8_t>(std::clamp<size_t>(automatic.Levels, 1, scene::LOD_LEVELS));
-					std::array<float, scene::LOD_LEVELS - 1> ratios;
-					std::array<core::Name, scene::LOD_LEVELS - 1> names;
-					size_t count = 0;
-					for (size_t slot = 0; slot < scene::LOD_LEVELS - 1; slot++) {
-						const uint8_t level = static_cast<uint8_t>(slot + 1);
-						if (level >= levels || automatic.Meshes[slot].IsValid()) continue;
-						const core::Name name = scene::AutoMeshLodArtifactName(
-							base, level, automatic.Ratios[slot], automatic.Strategy
-						);
-						if (!name.IsValid()) continue;
-						ratios[count] = automatic.Ratios[slot];
-						names[count++] = name;
-					}
-					if (count == 0) return;
+						const uint8_t levels =
+							static_cast<uint8_t>(std::clamp<size_t>(automatic.Levels, 1, scene::LOD_LEVELS));
+						std::array<float, scene::LOD_LEVELS - 1> ratios;
+						std::array<core::Name, scene::LOD_LEVELS - 1> names;
+						size_t count = 0;
+						for (size_t slot = 0; slot < scene::LOD_LEVELS - 1; slot++) {
+							const uint8_t level = static_cast<uint8_t>(slot + 1);
+							if (level >= levels || automatic.Meshes[slot].IsValid()) continue;
+							const core::Name name = scene::AutoMeshLodArtifactName(
+								base, level, automatic.Ratios[slot], automatic.Strategy
+							);
+							if (!name.IsValid()) continue;
+							ratios[count] = automatic.Ratios[slot];
+							names[count++] = name;
+						}
+						if (count == 0) return;
 
-					std::array<assets::MeshData, scene::LOD_LEVELS - 1> ladder;
-					const std::span<const float> wanted(ratios.data(), count);
-					const std::span<assets::MeshData> outputs(ladder.data(), count);
-					const bool built = automatic.Strategy == scene::LodStrategy::Reduced
-										   ? assets::BuildReducedMeshLodLadder(mesh, wanted, outputs)
-										   : assets::BuildMeshLodLadder(mesh, wanted, outputs);
-					if (!built) {
-						ENGINE_WARN("render: {} cannot build its automatic mesh LOD ladder", base.Text());
-						return;
-					}
+						std::array<assets::MeshData, scene::LOD_LEVELS - 1> ladder;
+						const std::span<const float> wanted(ratios.data(), count);
+						const std::span<assets::MeshData> outputs(ladder.data(), count);
+						const bool built = automatic.Strategy == scene::LodStrategy::Reduced
+											   ? assets::BuildReducedMeshLodLadder(mesh, wanted, outputs)
+											   : assets::BuildMeshLodLadder(mesh, wanted, outputs);
+						if (!built) {
+							ENGINE_WARN("render: {} cannot build its automatic mesh LOD ladder", base.Text());
+							return;
+						}
 
-					for (size_t slot = 0; slot < count; slot++) {
-						auto found = std::find_if(generated.begin(), generated.end(), [&](const auto &row) {
-							return row.Name == names[slot];
-						});
-						if (found == generated.end()) {
-							generated.push_back({names[slot], std::move(ladder[slot]), {id}, {}});
-						} else if (std::find(found->Worlds.begin(), found->Worlds.end(), id) ==
-								   found->Worlds.end()) {
-							found->Worlds.push_back(id);
+						for (size_t slot = 0; slot < count; slot++) {
+							auto found =
+								std::find_if(generated.begin(), generated.end(), [&](const auto &row) {
+									return row.Name == names[slot];
+								});
+							if (found == generated.end()) {
+								generated.push_back({names[slot], std::move(ladder[slot]), {id}, {}});
+							} else if (std::find(found->Worlds.begin(), found->Worlds.end(), id) ==
+									   found->Worlds.end()) {
+								found->Worlds.push_back(id);
+							}
 						}
 					}
-				});
+				);
 			});
 		}
 		return generated;
@@ -234,22 +237,24 @@ namespace engine::render {
 	std::vector<AutomaticMeshLodUploader::Request>
 	AutomaticMeshLodUploader::Requests(ecs::Store &store, core::Name base) {
 		std::vector<Request> requests;
-		store.Each<const scene::Visual, const scene::LODAuto>([&](ecs::Entity,
-																  const scene::Visual &visual,
-																  const scene::LODAuto &automatic) {
-			if (visual.Mesh != base || (automatic.Strategy != scene::LodStrategy::Decimated &&
-										automatic.Strategy != scene::LodStrategy::Reduced))
-				return;
-			const uint8_t levels =
-				static_cast<uint8_t>(std::clamp<size_t>(automatic.Levels, 1, scene::LOD_LEVELS));
-			for (size_t slot = 0; slot < scene::LOD_LEVELS - 1; slot++) {
-				const uint8_t level = static_cast<uint8_t>(slot + 1);
-				if (level >= levels || automatic.Meshes[slot].IsValid()) continue;
-				const core::Name name =
-					scene::AutoMeshLodArtifactName(base, level, automatic.Ratios[slot], automatic.Strategy);
-				if (name.IsValid()) requests.push_back({name, automatic.Ratios[slot], automatic.Strategy});
+		scene::EachAutomaticLod(
+			store, [&](ecs::Entity, const scene::Visual &visual, const scene::LODAuto &automatic) {
+				if (visual.Mesh != base || (automatic.Strategy != scene::LodStrategy::Decimated &&
+											automatic.Strategy != scene::LodStrategy::Reduced))
+					return;
+				const uint8_t levels =
+					static_cast<uint8_t>(std::clamp<size_t>(automatic.Levels, 1, scene::LOD_LEVELS));
+				for (size_t slot = 0; slot < scene::LOD_LEVELS - 1; slot++) {
+					const uint8_t level = static_cast<uint8_t>(slot + 1);
+					if (level >= levels || automatic.Meshes[slot].IsValid()) continue;
+					const core::Name name = scene::AutoMeshLodArtifactName(
+						base, level, automatic.Ratios[slot], automatic.Strategy
+					);
+					if (name.IsValid())
+						requests.push_back({name, automatic.Ratios[slot], automatic.Strategy});
+				}
 			}
-		});
+		);
 		std::sort(requests.begin(), requests.end(), [](const Request &left, const Request &right) {
 			return left.Name.Id() < right.Name.Id();
 		});
@@ -426,8 +431,8 @@ namespace engine::render {
 		if (scope == Scopes.end()) scope = Scopes.emplace(Scopes.end(), Scope{store.Identity(), owner, {}});
 		std::unordered_map<uint32_t, std::vector<Request>> requested;
 		std::vector<core::Name> demanded;
-		store.Each<const scene::Visual, const scene::LODAuto>(
-			[&](ecs::Entity, const scene::Visual &visual, const scene::LODAuto &automatic) {
+		scene::EachAutomaticLod(
+			store, [&](ecs::Entity, const scene::Visual &visual, const scene::LODAuto &automatic) {
 				if (!visual.Mesh.IsValid()) return;
 				if (!includeEditable && visual.Mesh.Text().starts_with("editable-mesh://")) return;
 				auto [entry, inserted] = requested.try_emplace(visual.Mesh.Id());

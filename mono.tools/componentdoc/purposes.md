@@ -151,9 +151,10 @@ scene.StarsEffect | On a child of `Lighting`: the procedural point-star field dr
 scene.DepthOfFieldEffect | On a child of `Lighting`: whether depth of field contributes and its blur intensity, focus distance, focus range and radius.
 scene.FogEffect | On a child of `Lighting`: whether distance fog contributes, its colour and the start and end distances of its linear fade.
 scene.GodRaysEffect | On a child of `Lighting`: whether sun shafts contribute and their intensity, brightness threshold and spread radius.
-scene.LODAuto | Automatically produced coarse mesh artifacts, their triangle ratios, generation strategy, level count, projected quad-area target, and optional final billboard texture.
+scene.LODAuto | Automatically produced coarse mesh artifacts, their triangle ratios, generation strategy, level count, projected quad-area target, and optional final billboard texture. On a container its policy reaches every drawable descendant without a nearer row.
 scene.LODCustom | Per-level authored mesh overrides and an optional final billboard texture. Nil fields inherit the matching `scene.LODAuto` field and valid fields take precedence.
-scene.LODSettings | Per-item LOD distance floors. An all-zero row inherits the active view's default mesh LOD distances.
+scene.LODHider | The distance from each view's eye past which an item is not drawn. Applies to every drawable below its holder unless a nearer row overrides; zero never hides.
+scene.LODSettings | Per-item LOD distance floors, inherited by drawable descendants. An all-zero row inherits the active view's default mesh LOD distances.
 scene.RenderEffects | A bounded list of compute and post-processing graph nodes attached to one visual, with selection masks, ordering, revisions, stages, and enabled state; Studio offers compatible enabled visual nodes from the active profile plus `None` to clear a slot.
 scene.LocalPlayer | Resource: the `Player` this host is looking through, or null on a server. It backs the `Players.LocalPlayer` property.
 scene.LocalTransparency | A per-viewer override of `Visual::Transparency`, written only through `SetLocalTransparency`, that fades a part standing between the camera and what it is watching.

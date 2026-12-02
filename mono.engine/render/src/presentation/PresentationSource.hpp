@@ -5,11 +5,10 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
+#include <engine/scene/InheritedLod.hpp>
 #include <engine/scene/MakeDrawInstance.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/cameras/Visibility.hpp>
-
-#include <tuple>
 
 namespace engine::render {
 	namespace presentation_source_detail {
@@ -45,8 +44,12 @@ namespace engine::render {
 			AppendType<WorldFields, presentation_source_detail::ComponentList<scene::CharacterLimb>>;
 		using ViewportFields =
 			presentation_source_detail::ComponentList<scene::Transform, scene::Bounds, scene::Visual>;
-		using RenderStateFields = presentation_source_detail::
-			ComponentList<scene::LODAuto, scene::LODCustom, scene::LODSettings, scene::RenderEffects>;
+		using RenderStateFields = presentation_source_detail::ComponentList<
+			scene::LODAuto,
+			scene::LODCustom,
+			scene::LODSettings,
+			scene::LODHider,
+			scene::RenderEffects>;
 
 		template <class... Components>
 		static bool HasAll(
@@ -92,15 +95,6 @@ namespace engine::render {
 			return Query(store, RiggedWorldFields{}, WorldFilters{});
 		}
 
-		template <class... Components>
-		static auto ReadComponents(
-			const ecs::Store &store,
-			ecs::Entity entity,
-			presentation_source_detail::ComponentList<Components...>
-		) {
-			return std::tuple<const Components *...>{store.Get<Components>(entity)...};
-		}
-
 		// Whether any entity carries a component ApplyOptionalRenderState reads.
 		// With none present the apply leaves every row unchanged.
 		template <class... Components>
@@ -112,12 +106,20 @@ namespace engine::render {
 			return AnyOf(store, RenderStateFields{});
 		}
 
+		// Copies LOD, hider and effect state into a row. Automatic policy, distance
+		// floors and hider thresholds come from the nearest self-or-ancestor row,
+		// so this walks the hierarchy once per row and only on a full rebuild.
 		static void
 		ApplyOptionalRenderState(const ecs::Store &store, ecs::Entity entity, scene::DrawInstance &instance) {
-			const auto inputs = ReadComponents(store, entity, RenderStateFields{});
-			std::apply(
-				[&](auto... components) { scene::ApplyDrawRenderState(instance, components...); }, inputs
+			const scene::InheritedLod inherited = scene::ResolveInheritedLod(store, entity);
+			scene::ApplyDrawRenderState(
+				instance,
+				inherited.Automatic ? &*inherited.Automatic : nullptr,
+				store.Get<scene::LODCustom>(entity),
+				inherited.Settings,
+				store.Get<scene::RenderEffects>(entity)
 			);
+			scene::ApplyDrawHider(instance, inherited.Hider);
 		}
 
 		// Builds the shared geometry row from already resolved query columns.

@@ -9,7 +9,7 @@
 
 namespace engine::render {
 	void FinalizePresentationSourceRows(ecs::Store &store, DrawList &drawList, bool removeFullyTransparent) {
-		// Four lookups a row for components most worlds never add.
+		// An ancestor walk a row, paid only when a world holds a LOD, hider or effect row.
 		if (PresentationSource::AnyRenderState(store)) {
 			for (scene::DrawInstance &instance : drawList.Instances) {
 				PresentationSource::ApplyOptionalRenderState(store, ecs::Entity(instance.Source), instance);

@@ -156,6 +156,7 @@ namespace registration_test {
 		"scene.FogEffect",
 		"scene.StarsEffect",
 		"scene.LightEmitter",
+		"scene.LODHider",
 	};
 }
 

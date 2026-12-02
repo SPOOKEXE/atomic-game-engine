@@ -2,6 +2,7 @@
 
 #include "presentation/PresentationSourceDamageTable.hpp"
 
+#include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/cameras/Visibility.hpp>
@@ -31,6 +32,23 @@ namespace engine::render {
 			[&](const auto &...source) { (source.Collect(store, drawList, drawable, damage), ...); },
 			presentation_source_damage_detail::SOURCE_TABLE
 		);
+		// Inherited LOD and hider rows follow the tree, so any tree edit re-resolves
+		// every row while a world holds one. Without one the tree is not an input.
+		{
+			store.Observe<ecs::Hierarchy>();
+			DrawList::SourceRevision &seen = drawList.Revisions.Hierarchy;
+			const DrawList::SourceRevision now{
+				store.ComponentChangeVersion<ecs::Hierarchy>(),
+				store.ComponentMembershipVersion<ecs::Hierarchy>()
+			};
+			const bool inherited = store.CountMatching<scene::LODAuto>() != 0 ||
+								   store.CountMatching<scene::LODSettings>() != 0 ||
+								   store.CountMatching<scene::LODHider>() != 0;
+			if (drawList.SourcesReady && inherited &&
+				(now.Writes != seen.Writes || now.Membership != seen.Membership))
+				damage.Full = true;
+			seen = now;
+		}
 		// A previewed pose moves no row, so it is pose damage while a preview is
 		// installed and on the frame after one, which draws the authored pose again.
 		const auto *preview = store.Resource<scene::AnimationPreview>();

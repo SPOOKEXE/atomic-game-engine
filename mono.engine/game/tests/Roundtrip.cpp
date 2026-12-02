@@ -1544,6 +1544,47 @@ TEST_CASE("property values survive exactly", "[game][roundtrip]") {
 	std::filesystem::remove(path);
 }
 
+TEST_CASE("container LOD policy survives a save even at its defaults", "[game][roundtrip][lod]") {
+	RegisterEverything();
+	Universe source;
+	const WorldId world = AddWorld(source, "Start");
+	source.Enter(world, [&](Store &store) {
+		const Entity model = store.CreateInstance(engine::ecs::Classes::Find(Name("Model")), "Grove");
+		const Entity folder = store.CreateInstance(engine::ecs::Classes::Find(Name("Folder")), "Rocks");
+		const Entity part = store.CreateInstance(engine::ecs::Classes::Find(Name("MeshPart")), "Rock");
+		REQUIRE(store.SetParent(part, folder));
+		const bool enabled = true;
+		REQUIRE(store.SetProperty(model, Name("AutoLodEnabled"), &enabled, sizeof(enabled)));
+		const float distance = 250.0f;
+		REQUIRE(store.SetProperty(folder, Name("LODHideDistance"), &distance, sizeof(distance)));
+		const float ratio = 0.3f;
+		REQUIRE(store.SetProperty(part, Name("AutoLod1Ratio"), &ratio, sizeof(ratio)));
+	});
+
+	const auto path = ScratchFile("engine-game-lod.agame");
+	std::string error;
+	REQUIRE(SaveGame(source, Name("Lod"), path, error));
+	Universe loaded;
+	GameInfo info;
+	REQUIRE(LoadGame(loaded, path, info, error));
+	loaded.Enter(loaded.Find(Name("Start")), [&](Store &store) {
+		const Entity model = store.FindFirstRoot("Grove");
+		const Entity folder = store.FindFirstRoot("Rocks");
+		REQUIRE(model != NULL_ENTITY);
+		REQUIRE(folder != NULL_ENTITY);
+		CHECK(store.Get<engine::scene::LODAuto>(model) != nullptr);
+		const auto *hider = store.Get<engine::scene::LODHider>(folder);
+		REQUIRE(hider != nullptr);
+		CHECK(hider->Distance == 250.0f);
+		const Entity part = store.FindFirstChild(folder, "Rock");
+		REQUIRE(part != NULL_ENTITY);
+		const auto *policy = store.Get<engine::scene::LODAuto>(part);
+		REQUIRE(policy != nullptr);
+		CHECK(policy->Ratios[0] == 0.3f);
+	});
+	std::filesystem::remove(path);
+}
+
 TEST_CASE("a script's text is in the file, not a path to it", "[game][roundtrip]") {
 	RegisterEverything();
 

@@ -3,6 +3,7 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/InheritedLod.hpp>
 #include <engine/scene/LevelOfDetail.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 
@@ -124,9 +125,10 @@ namespace studio {
 		const auto *visual = store.Get<engine::scene::Visual>(instance);
 		const auto *bounds = store.Get<engine::scene::Bounds>(instance);
 		const auto *transform = store.Get<engine::scene::Transform>(instance);
-		const auto *automatic = store.Get<engine::scene::LODAuto>(instance);
+		const engine::scene::InheritedLod inherited = engine::scene::ResolveInheritedLod(store, instance);
+		const auto *automatic = inherited.Automatic ? &*inherited.Automatic : nullptr;
 		const auto *custom = store.Get<engine::scene::LODCustom>(instance);
-		const auto *settings = store.Get<engine::scene::LODSettings>(instance);
+		const auto *settings = inherited.Settings;
 		const auto *catalogue = store.Resource<engine::scene::MeshCatalogue>();
 		if (!visual || !bounds || !transform || !catalogue || !visual->Mesh.IsValid()) {
 			return std::nullopt;

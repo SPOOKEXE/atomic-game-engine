@@ -178,6 +178,7 @@ namespace engine::scene {
 				c, Pair(BitsOf(instance.LodTargetQuadArea), static_cast<uint32_t>(instance.LodStrategyMode))
 			);
 			d = MixSignature(d, Pair(instance.LodLevels, 0u));
+			c = MixSignature(c, Pair(BitsOf(instance.LodHideDistance), 0u));
 			d = MixSignature(
 				d,
 				Pair(
@@ -564,5 +565,43 @@ namespace engine::scene {
 		}
 
 		return plan;
+	}
+
+	bool AnyLodHider(std::span<const DrawInstance> instances) {
+		return std::any_of(instances.begin(), instances.end(), [](const DrawInstance &instance) {
+			return instance.LodHideDistance > 0.0f;
+		});
+	}
+
+	bool PastHideDistance(const DrawInstance &instance, const core::Vector3 &eye) {
+		if (!(instance.LodHideDistance > 0.0f)) return false;
+		return (instance.Frame.Position - eye).Magnitude() >= instance.LodHideDistance;
+	}
+
+	void HideByDistance(
+		std::span<const DrawInstance> instances,
+		const core::Vector3 &eye,
+		std::vector<DrawInstance> &out,
+		std::span<const uint32_t> marked,
+		std::vector<uint32_t> *retained
+	) {
+		out.clear();
+		out.reserve(instances.size());
+		if (retained) {
+			retained->clear();
+			retained->reserve(marked.size());
+		}
+		size_t nextMark = 0;
+		for (size_t index = 0; index < instances.size(); ++index) {
+			const DrawInstance &instance = instances[index];
+			if (PastHideDistance(instance, eye)) continue;
+			if (retained) {
+				while (nextMark < marked.size() && marked[nextMark] < index)
+					++nextMark;
+				if (nextMark < marked.size() && marked[nextMark] == index)
+					retained->push_back(static_cast<uint32_t>(out.size()));
+			}
+			out.push_back(instance);
+		}
 	}
 }

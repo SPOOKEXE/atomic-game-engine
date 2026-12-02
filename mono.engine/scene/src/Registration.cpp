@@ -2591,6 +2591,8 @@ namespace engine::scene {
 		ecs::Components::Register<StarsEffect>("scene.StarsEffect");
 		// Appended for the same reason; explicit padding keeps the generated form deterministic.
 		ecs::Components::Register<LightEmitter>("scene.LightEmitter");
+		// Appended for the same reason. One float, so the object representation is the format.
+		ecs::Components::Register<LODHider>("scene.LODHider");
 	}
 
 	void RegisterSceneClasses() {

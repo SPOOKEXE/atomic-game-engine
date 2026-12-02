@@ -401,6 +401,64 @@ namespace engine::scene::part_detail {
 		return property;
 	}
 
+	// `AutoLodEnabled`: whether this instance holds an automatic LOD policy.
+	//
+	// Presence is the switch, so a policy left at its defaults still saves and
+	// still reaches descendants. False removes the row; the other `AutoLod*`
+	// setters add one with defaults when they write.
+	PropertyDescriptor AutoLodEnabledProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("AutoLodEnabled");
+		property.Type = PropertyType::Bool;
+		property.Size = sizeof(bool);
+		property.Kind = PropertyKind::Structural;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<LODAuto>()});
+		property.Writes = property.Reads;
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			*static_cast<bool *>(out) = store.Get<LODAuto>(instance) != nullptr;
+			return true;
+		};
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			const bool enabled = *static_cast<const bool *>(value);
+			if (enabled == (store.Get<LODAuto>(instance) != nullptr)) return true;
+			if (enabled) {
+				store.Set(instance, LODAuto{});
+			} else {
+				store.Remove<LODAuto>(instance);
+			}
+			return true;
+		};
+		return property;
+	}
+
+	// `LODHideDistance`: past this many world units the instance and its
+	// descendants are not drawn. Zero or below removes the row, so a cleared
+	// distance stops blocking an ancestor's.
+	PropertyDescriptor LodHideDistanceProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("LODHideDistance");
+		property.Type = PropertyType::Float;
+		property.Size = sizeof(float);
+		property.Kind = PropertyKind::Structural;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<LODHider>()});
+		property.Writes = property.Reads;
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			const LODHider *hider = store.Get<LODHider>(instance);
+			*static_cast<float *>(out) = hider == nullptr ? 0.0f : hider->Distance;
+			return true;
+		};
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			const float distance = *static_cast<const float *>(value);
+			if (std::isfinite(distance) && distance > 0.0f) {
+				store.Set(instance, LODHider{distance});
+			} else if (store.Get<LODHider>(instance) != nullptr) {
+				store.Remove<LODHider>(instance);
+			}
+			return true;
+		};
+		return property;
+	}
+
 	template <size_t Slot, RenderEffectStage Stage>
 	PropertyDescriptor RenderEffectNodeProperty(const char *name) {
 		static_assert(Slot < MAX_RENDER_EFFECT_ATTACHMENTS);
@@ -877,21 +935,35 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Computed(meshPart, LodRatioProperty<LODAuto, 3>("Lod3Ratio"));
 		ecs::Classes::Computed(meshPart, LodTargetQuadAreaProperty<LODAuto>("LodTargetQuadArea"));
 		ecs::Classes::Computed(meshPart, LodBillboardProperty<LODCustom>("LodBillboardTexture"));
-		ecs::Classes::Computed(meshPart, LodDistanceProperty<1>("Lod1Distance"));
-		ecs::Classes::Computed(meshPart, LodDistanceProperty<2>("Lod2Distance"));
-		ecs::Classes::Computed(meshPart, LodDistanceProperty<3>("Lod3Distance"));
+
+		// Policy that may sit on any container or part and reaches every drawable
+		// below it; `ResolveInheritedLod` decides which row applies. Mesh names and
+		// billboards stay on `MeshPart`, because they belong to one base mesh.
+		const ecs::ClassId folderClass = ecs::Classes::Find(core::Name("Folder"));
+		for (auto property : {
+				 AutoLodEnabledProperty(),
+				 AutoLodStrategyProperty(),
+				 LodLevelsProperty<LODAuto>("AutoLodLevels"),
+				 LodRatioProperty<LODAuto, 1>("AutoLod1Ratio"),
+				 LodRatioProperty<LODAuto, 2>("AutoLod2Ratio"),
+				 LodRatioProperty<LODAuto, 3>("AutoLod3Ratio"),
+				 LodTargetQuadAreaProperty<LODAuto>("AutoLodTargetQuadArea"),
+				 LodDistanceProperty<1>("Lod1Distance"),
+				 LodDistanceProperty<2>("Lod2Distance"),
+				 LodDistanceProperty<3>("Lod3Distance"),
+				 LodHideDistanceProperty(),
+			 }) {
+			property.PropertiesTag = core::Name("LOD");
+			for (const ecs::ClassId owner : {folderClass, classes.modelClass, basePart}) {
+				ecs::Classes::Computed(owner, property);
+			}
+		}
 
 		for (const auto &property : {
 				 LodMeshProperty<LODAuto, 1>("AutoLod1MeshId"),
 				 LodMeshProperty<LODAuto, 2>("AutoLod2MeshId"),
 				 LodMeshProperty<LODAuto, 3>("AutoLod3MeshId"),
-				 LodRatioProperty<LODAuto, 1>("AutoLod1Ratio"),
-				 LodRatioProperty<LODAuto, 2>("AutoLod2Ratio"),
-				 LodRatioProperty<LODAuto, 3>("AutoLod3Ratio"),
-				 LodTargetQuadAreaProperty<LODAuto>("AutoLodTargetQuadArea"),
 				 LodBillboardProperty<LODAuto>("AutoLodBillboardTexture"),
-				 LodLevelsProperty<LODAuto>("AutoLodLevels"),
-				 AutoLodStrategyProperty(),
 				 LodMeshProperty<LODCustom, 1>("CustomLod1MeshId"),
 				 LodMeshProperty<LODCustom, 2>("CustomLod2MeshId"),
 				 LodMeshProperty<LODCustom, 3>("CustomLod3MeshId"),
