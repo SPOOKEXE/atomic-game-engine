@@ -85,9 +85,7 @@ TEST_CASE("a snapped character's limbs snap with it", "[scene][interpolation]") 
 	// A head still posed in the room the root left, which is what a replica
 	// holds until `PoseCharacters` runs.
 	const Entity head = Body(store, Vector3{0.0f, 4.5f, 0.0f}, Vector3{0.0f, 4.5f, 0.0f});
-	store.Set(
-		head, engine::scene::CharacterLimb{walker, CFrame(Vector3{0.0f, 1.5f, 0.0f}), 0}
-	);
+	store.Set(head, engine::scene::CharacterLimb{walker, CFrame(Vector3{0.0f, 1.5f, 0.0f}), 0});
 
 	REQUIRE(engine::scene::SnapPortalTransit(store) == 1);
 
