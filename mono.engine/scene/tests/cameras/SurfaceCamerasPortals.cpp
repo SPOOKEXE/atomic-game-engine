@@ -289,6 +289,56 @@ TEST_CASE("a body that walks into a portal comes out of the far one", "[scene][s
 	CHECK(engine::scene::CrossPortals(mirror.World) == 0);
 }
 
+TEST_CASE("a crossing character's limbs blend inside the room it arrives in", "[scene][surfacecameras]") {
+	// A character is a root plus limb rows that `PoseCharacters` places at
+	// `root * Offset` after the crossing. Each limb keeps its own previous frame,
+	// so a limb left in the room the root came from is blended across the
+	// teleport and the whole figure vanishes for the crossing frame.
+	Mirror mirror;
+
+	const Entity far =
+		mirror.World.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Part")), "Far");
+	mirror.World.Set<Transform>(far, Transform{CFrame(Vector3{100.0f, 0.0f, 0.0f})});
+	mirror.World.Set<Bounds>(far, Bounds{Vector3{8.0f, 4.5f, 0.2f}});
+	mirror.World.Set<engine::scene::Portal>(mirror.Reflection, engine::scene::Portal{far});
+
+	const Entity root =
+		mirror.World.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Part")), "Root");
+	mirror.World.Set<Transform>(root, Transform{CFrame(Vector3{0.0f, 0.0f, -1.0f})});
+	mirror.World.Set<engine::scene::PreviousTransform>(
+		root, engine::scene::PreviousTransform{CFrame(Vector3{0.0f, 0.0f, 1.0f})}
+	);
+	mirror.World.Set<engine::scene::Motion>(
+		root, engine::scene::Motion{Vector3{0.0f, 0.0f, -16.0f}, Vector3::Zero}
+	);
+
+	// A head a stud and a half above the root, posed where the tick began.
+	const CFrame offset(Vector3{0.0f, 1.5f, 0.0f});
+	const Entity head =
+		mirror.World.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Part")), "Head");
+	mirror.World.Set<engine::scene::CharacterLimb>(head, engine::scene::CharacterLimb{root, offset, 0});
+	mirror.World.Set<Transform>(head, Transform{CFrame(Vector3{0.0f, 1.5f, 1.0f})});
+	mirror.World.Set<engine::scene::PreviousTransform>(
+		head, engine::scene::PreviousTransform{CFrame(Vector3{0.0f, 1.5f, 1.0f})}
+	);
+
+	REQUIRE(engine::scene::CrossPortals(mirror.World) == 1);
+	REQUIRE(engine::scene::PoseCharacters(mirror.World) == 1);
+
+	// The head's previous frame went through the same map as the root's, so the
+	// two stay one rigid figure at every blend between the ticks.
+	const CFrame rootBefore = mirror.World.Get<engine::scene::PreviousTransform>(root)->Frame;
+	const CFrame headBefore = mirror.World.Get<engine::scene::PreviousTransform>(head)->Frame;
+	CHECK(((rootBefore * offset).Position - headBefore.Position).Magnitude() < TOLERANCE);
+
+	// Halfway through the tick the head is drawn at the far pane, not in the
+	// hundred units between the two.
+	const CFrame headNow = mirror.World.Get<Transform>(head)->Frame;
+	const Vector3 drawn = headBefore.NLerp(headNow, 0.5f).Position;
+	CHECK_THAT(drawn.X, Catch::Matchers::WithinAbs(100.0f, TOLERANCE));
+	CHECK_THAT(drawn.Y, Catch::Matchers::WithinAbs(1.5f, TOLERANCE));
+}
+
 TEST_CASE("an active free camera flies through the portal it crosses", "[scene][surfacecameras]") {
 	// A scripted camera has a transform but no velocity. The body-only query
 	// therefore left it in the source corridor even though the pane already

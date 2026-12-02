@@ -47,7 +47,8 @@ namespace engine::scene {
 	// seam that carried the body is the authority's knowledge; what arrives here
 	// is a position, and the honest thing to draw for a position that teleported
 	// is the position. One tick of lost smoothing at the moment of a crossing is
-	// invisible next to the streak it replaces.
+	// invisible next to the streak it replaces. The limbs of a snapped root are
+	// snapped with it, to the root's placement times their rest offset.
 	//
 	// **Nothing to send.** `scene::PortalTransit` already crosses the wire for
 	// the camera's benefit, so this reads a serial that is already there rather

@@ -10,6 +10,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/characters/Characters.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -72,6 +73,29 @@ TEST_CASE("a crossing collapses the blend onto where the body is now", "[scene][
 	REQUIRE(seen != nullptr);
 	CHECK(seen->Serial == 1);
 	CHECK(engine::scene::SnapPortalTransit(store) == 0);
+}
+
+TEST_CASE("a snapped character's limbs snap with it", "[scene][interpolation]") {
+	engine::scene::RegisterSceneComponents();
+
+	Store store("interpolation.limbs");
+	const Entity walker = Body(store, Vector3{0.0f, 3.0f, 0.0f}, Vector3{100.0f, 3.0f, 0.0f});
+	store.Set(walker, PortalTransit{.Frame = {}, .Scale = 1.0f, .Serial = 1});
+
+	// A head still posed in the room the root left, which is what a replica
+	// holds until `PoseCharacters` runs.
+	const Entity head = Body(store, Vector3{0.0f, 4.5f, 0.0f}, Vector3{0.0f, 4.5f, 0.0f});
+	store.Set(
+		head, engine::scene::CharacterLimb{walker, CFrame(Vector3{0.0f, 1.5f, 0.0f}), 0}
+	);
+
+	REQUIRE(engine::scene::SnapPortalTransit(store) == 1);
+
+	// Without this the head blends from the old room to the new one while the
+	// root stands still, and the figure comes apart for the crossing frame.
+	const Vector3 before = store.Get<PreviousTransform>(head)->Frame.Position;
+	CHECK(before.X == 100.0f);
+	CHECK(before.Y == 4.5f);
 }
 
 TEST_CASE("a second crossing snaps again", "[scene][interpolation]") {

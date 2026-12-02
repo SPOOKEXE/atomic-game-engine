@@ -66,8 +66,9 @@ namespace engine::scene {
 		// Carries both ends of one tick through a seam and leaves them on the
 		// destination side. Bodies and scriptable cameras use the same operation;
 		// keeping it here prevents the eye and the thing it watches disagreeing
-		// about the landing plane.
-		void CarryCrossingFrames(
+		// about the landing plane. Returns the push applied to `previous` before
+		// the map, so the parts a body carries can take the same one.
+		Vector3 CarryCrossingFrames(
 			const PortalSeam &hole, const SeamTransform &through, CFrame &placement, CFrame &previous
 		) {
 			const float side = SeamOffset(hole, previous.Position) > 0.0f ? -1.0f : 1.0f;
@@ -77,13 +78,40 @@ namespace engine::scene {
 			placement = through.Place(CFrame{placement.Position + clear, placement.Rotation()});
 
 			const float leaving = SeamOffset(hole, previous.Position) * side;
+			Vector3 push{};
 			if (leaving < LANDING_CLEARANCE) {
-				previous = CFrame{
-					previous.Position + hole.Normal * (side * (LANDING_CLEARANCE - leaving)),
-					previous.Rotation()
-				};
+				push = hole.Normal * (side * (LANDING_CLEARANCE - leaving));
+				previous = CFrame{previous.Position + push, previous.Rotation()};
 			}
 			previous = through.Place(previous);
+			return push;
+		}
+
+		// A body carried through a seam this tick, and how its previous frame went.
+		struct CarriedBody {
+			ecs::Entity Body;
+			SeamTransform Through;
+			Vector3 Push;
+		};
+
+		// Maps the previous frame of every limb hanging off a carried root the
+		// way `CarryCrossingFrames` mapped the root's. `PoseCharacters` places
+		// limbs on the destination side before the frame is drawn, so a limb
+		// whose previous frame stayed in the room it left is blended across the
+		// teleport and the whole character vanishes into the gap for a tick.
+		void CarryCrossingLimbs(Store &store, std::span<const CarriedBody> carried) {
+			if (carried.empty()) return;
+			store.Each<const CharacterLimb, PreviousTransform>(
+				[&](Entity, const CharacterLimb &limb, PreviousTransform &before) {
+					for (const CarriedBody &body : carried) {
+						if (body.Body != limb.Root) continue;
+						before.Frame = body.Through.Place(
+							CFrame{before.Frame.Position + body.Push, before.Frame.Rotation()}
+						);
+						return;
+					}
+				}
+			);
 		}
 	}
 
@@ -235,7 +263,7 @@ namespace engine::scene {
 
 		// Bodies whose frame and velocity the walk rewrote through its references,
 		// which set no change bit; reported after the walk.
-		std::vector<ecs::Entity> carried;
+		std::vector<CarriedBody> carried;
 
 		// Whose walk intent has to turn with them, and by what.
 		//
@@ -365,7 +393,7 @@ namespace engine::scene {
 					// speed it went into the large end crosses the far room in a
 					// fraction of the time, which reads as the portal firing you
 					// out rather than as a change of scale.
-					CarryCrossingFrames(hole, through, placement.Frame, before.Frame);
+					const Vector3 push = CarryCrossingFrames(hole, through, placement.Frame, before.Frame);
 					motion.Linear = through.Carry(motion.Linear);
 
 					// **And the spin, by the same rotation but not by the same
@@ -392,7 +420,7 @@ namespace engine::scene {
 					// therefore positive. A mirror is the only thing here with a
 					// reflection in it, and nothing crosses a mirror.
 					motion.Angular = through.Rotate(motion.Angular);
-					carried.push_back(entity);
+					carried.push_back(CarriedBody{entity, through, push});
 
 					// **And where it started the tick, or the frames between now
 					// and the next tick draw it halfway between two rooms.**
@@ -506,10 +534,11 @@ namespace engine::scene {
 		// visits, and `ResizeCrosser` walks the world twice to find them - an
 		// `Each` opened inside another one is a great deal of machinery to run
 		// per crossing when a crossing is already over.
-		for (const ecs::Entity body : carried) {
-			store.MarkChanged<Transform>(body);
-			store.MarkChanged<Motion>(body);
+		for (const CarriedBody &body : carried) {
+			store.MarkChanged<Transform>(body.Body);
+			store.MarkChanged<Motion>(body.Body);
 		}
+		CarryCrossingLimbs(store, carried);
 		for (const Resize &change : resized) {
 			ResizeCrosser(store, change.Body, change.Scale);
 		}
