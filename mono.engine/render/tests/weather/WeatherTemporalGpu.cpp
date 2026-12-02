@@ -479,7 +479,9 @@ TEST_CASE(
 	gpu.Run(uniforms, 4, clouds, media, true);
 	// Column 2 is clear now but beside the cloud: the subpixel jitter puts its
 	// ray in the cloud on other frames, so its history is the edge's coverage
-	// and blends in. Column 3 has no cloud beside it and keeps the clear sky.
+	// and blends in. Column 3 has no cloud beside it and keeps the clear sky:
+	// the history everywhere is cloud, as after a cloud has moved away, so
+	// this is the bound on ghosting, one low-resolution pixel past the edge.
 	const auto edge = gpu.Pixel(2, 1, true);
 	CHECK(edge[0] == Catch::Approx(.15f * 0 + .85f * .25f).margin(.002));
 	CHECK(edge[3] == Catch::Approx(.15f * 1 + .85f * .5f).margin(.002));
