@@ -349,7 +349,6 @@ namespace engine::render {
 	}
 
 	uint64_t ComposePortalCaptureTree(Renderer &renderer, uint64_t token, const View &rootBody) {
-		auto &State = RendererAccess::State(renderer);
 		RendererAccess::RequireOwningThread(renderer, "ComposePortalCaptureTree");
 		ENGINE_PROFILE("compose current portal capture tree");
 		const auto *tree = FindPortalCaptureTree(renderer, token);

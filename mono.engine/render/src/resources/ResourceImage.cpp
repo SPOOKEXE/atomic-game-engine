@@ -126,7 +126,6 @@ namespace engine::render {
 	}
 
 	bool RequestResourceImage(Renderer &renderer, const ResourceImageRequest &request) {
-		auto &State = RendererAccess::State(renderer);
 		return RequestResourceImages(renderer, std::span(&request, 1));
 	}
 

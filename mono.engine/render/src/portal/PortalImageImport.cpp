@@ -829,7 +829,6 @@ namespace engine::render {
 	}
 
 	uint64_t ComposePortalBodyImage(Renderer &renderer, const PortalImageCapture &capture, const View &body) {
-		auto &State = RendererAccess::State(renderer);
 		if (capture.Tree != 0) return ComposePortalCaptureTree(renderer, capture.Tree, body);
 		// A composed eye is a finished picture and is drawn by the eye output,
 		// which takes only complete-world images. A pane samples it either way.
