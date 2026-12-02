@@ -6,11 +6,13 @@
 // hosting produces an invitation somebody can pass on, and that leaving takes
 // it all back down.
 
+#include <engine/delivery/Source.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Values.hpp>
 #include <engine/net/Endpoint.hpp>
 #include <engine/parallel/Jobs.hpp>
+#include <engine/parallel/Process.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -677,7 +679,9 @@ TEST_CASE("everybody in the session can join the host's team test", "[studio][te
 
 	const std::filesystem::path place = PlaceFile("join");
 	std::string trouble;
-	REQUIRE(session.Host().StartTeamTest(place, 0, session.Now, trouble));
+	studio::TeamTestContent content;
+	content.PublisherKey = std::string(64, 'c');
+	REQUIRE(session.Host().StartTeamTest(place, 0, content, session.Now, trouble));
 	REQUIRE(session.Programs[0].All.size() == 1);
 	const Launched &server = *session.Programs[0].All[0];
 	CHECK(server.Program == "fake-server");
@@ -701,6 +705,8 @@ TEST_CASE("everybody in the session can join the host's team test", "[studio][te
 	CHECK(client.Program == "fake-client");
 	CHECK(client.After("--connect") == engine::net::Endpoint::LoopbackIPv4(port).Text());
 	CHECK(client.After("--reconnect-attempts") == "0");
+	// The host's publisher reached the guest with the offer.
+	CHECK(client.After("--publisher-key") == content.PublisherKey);
 	const auto expected =
 		studio::TeamTestClientArguments(engine::net::Endpoint::LoopbackIPv4(port), session.Host().TeamTest());
 	CHECK(client.Arguments == expected);
@@ -723,7 +729,7 @@ TEST_CASE(
 	TeamSession session(3);
 	REQUIRE(session.PumpUntil([&] { return session.Connected(); }));
 	std::string trouble;
-	REQUIRE(session.Host().StartTeamTest(PlaceFile("stop"), 0, session.Now, trouble));
+	REQUIRE(session.Host().StartTeamTest(PlaceFile("stop"), 0, {}, session.Now, trouble));
 	REQUIRE(session.PumpUntil([&] {
 		for (size_t index = 1; index <= 3; ++index)
 			if (session.Guest(index).TeamTest().State != studio::TeamTestState::Running) return false;
@@ -750,7 +756,7 @@ TEST_CASE("a collaborator joining after the test started can join it", "[studio]
 	TeamSession session(1);
 	REQUIRE(session.PumpUntil([&] { return session.Connected(); }));
 	std::string trouble;
-	REQUIRE(session.Host().StartTeamTest(PlaceFile("late"), 0, session.Now, trouble));
+	REQUIRE(session.Host().StartTeamTest(PlaceFile("late"), 0, {}, session.Now, trouble));
 	REQUIRE(session.PumpUntil([&] {
 		return session.Host().TeamTest().State == studio::TeamTestState::Running;
 	}));
@@ -770,7 +776,7 @@ TEST_CASE("the host leaving the session ends its team test for everybody", "[stu
 	TeamSession session(2);
 	REQUIRE(session.PumpUntil([&] { return session.Connected(); }));
 	std::string trouble;
-	REQUIRE(session.Host().StartTeamTest(PlaceFile("leave"), 0, session.Now, trouble));
+	REQUIRE(session.Host().StartTeamTest(PlaceFile("leave"), 0, {}, session.Now, trouble));
 	REQUIRE(session.PumpUntil([&] {
 		return session.Guest(1).TeamTest().State == studio::TeamTestState::Running &&
 			   session.Guest(2).TeamTest().State == studio::TeamTestState::Running;
@@ -789,7 +795,7 @@ TEST_CASE("a guest leaving the session stops its own client", "[studio][teamcrea
 	TeamSession session(1);
 	REQUIRE(session.PumpUntil([&] { return session.Connected(); }));
 	std::string trouble;
-	REQUIRE(session.Host().StartTeamTest(PlaceFile("guestleave"), 0, session.Now, trouble));
+	REQUIRE(session.Host().StartTeamTest(PlaceFile("guestleave"), 0, {}, session.Now, trouble));
 	REQUIRE(session.PumpUntil([&] {
 		return session.Guest(1).TeamTest().State == studio::TeamTestState::Running;
 	}));
@@ -807,7 +813,7 @@ TEST_CASE("only the host starts a team test, and a guest can ask for one", "[stu
 
 	const std::filesystem::path place = PlaceFile("guest");
 	std::string trouble;
-	CHECK_FALSE(session.Guest(1).StartTeamTest(place, 0, session.Now, trouble));
+	CHECK_FALSE(session.Guest(1).StartTeamTest(place, 0, {}, session.Now, trouble));
 	CHECK_FALSE(trouble.empty());
 	CHECK(session.Programs[1].All.empty());
 	// The place handed over is cleaned up even when refused.
@@ -820,7 +826,7 @@ TEST_CASE("only the host starts a team test, and a guest can ask for one", "[stu
 	CHECK_FALSE(session.Host().RequestTeamTest("host", session.Now));
 
 	// Starting answers the requests.
-	REQUIRE(session.Host().StartTeamTest(PlaceFile("answered"), 0, session.Now, trouble));
+	REQUIRE(session.Host().StartTeamTest(PlaceFile("answered"), 0, {}, session.Now, trouble));
 	CHECK(session.Host().Edits()->TeamTestRequests().empty());
 }
 
@@ -830,7 +836,7 @@ TEST_CASE("a team test port in use is refused with a reason", "[studio][teamcrea
 	REQUIRE(taken != nullptr);
 	const std::filesystem::path place = PlaceFile("taken");
 	std::string trouble;
-	CHECK_FALSE(session.Host().StartTeamTest(place, taken->Local().Port, session.Now, trouble));
+	CHECK_FALSE(session.Host().StartTeamTest(place, taken->Local().Port, {}, session.Now, trouble));
 	CHECK(trouble.find("in use") != std::string::npos);
 	CHECK_FALSE(session.Host().ServingTeamTest());
 	CHECK(session.Programs[0].All.empty());
@@ -841,7 +847,7 @@ TEST_CASE("a team test server that dies ends the test for everybody", "[studio][
 	TeamSession session(1);
 	REQUIRE(session.PumpUntil([&] { return session.Connected(); }));
 	std::string trouble;
-	REQUIRE(session.Host().StartTeamTest(PlaceFile("dies"), 0, session.Now, trouble));
+	REQUIRE(session.Host().StartTeamTest(PlaceFile("dies"), 0, {}, session.Now, trouble));
 	REQUIRE(session.PumpUntil([&] {
 		return session.Guest(1).TeamTest().State == studio::TeamTestState::Running;
 	}));
@@ -859,9 +865,75 @@ TEST_CASE("a team test server that never listens is given up on", "[studio][team
 	TeamSession session(0);
 	session.Programs[0].ServersBind = false;
 	std::string trouble;
-	REQUIRE(session.Host().StartTeamTest(PlaceFile("silent"), 0, session.Now, trouble));
+	REQUIRE(session.Host().StartTeamTest(PlaceFile("silent"), 0, {}, session.Now, trouble));
 	session.Pump(60 * 31);
 	CHECK_FALSE(session.Host().ServingTeamTest());
 	CHECK(session.Programs[0].All.at(0)->StopAsked);
 	CHECK(session.Host().TeamTestProblem().find("did not start") != std::string::npos);
+}
+
+TEST_CASE(
+	"the team test server relays the host's content and follows the host", "[studio][teamcreate][teamtest]"
+) {
+	studio::TeamTestOffer offer;
+	offer.State = studio::TeamTestState::Running;
+	offer.Port = 47000;
+	offer.Generation = 1;
+	offer.Secret[0] = std::byte{1};
+
+	studio::TeamTestContent content;
+	content.PublisherKey = std::string(64, 'a');
+	engine::delivery::Source store;
+	store.Name = "local store";
+	store.Kind = engine::delivery::SourceKind::Directory;
+	store.Location = "relative/store";
+	content.Sources.push_back(store);
+	engine::delivery::Source origin;
+	origin.Name = "origin";
+	origin.Kind = engine::delivery::SourceKind::Http;
+	origin.Location = "10.0.0.2:9080";
+	content.Sources.push_back(origin);
+	engine::delivery::Source off = origin;
+	off.Location = "10.0.0.3:9080";
+	off.Enabled = false;
+	content.Sources.push_back(off);
+	engine::delivery::Source upload = origin;
+	upload.Location = "10.0.0.4:9080";
+	upload.Role = engine::delivery::SourceRole::Write;
+	content.Sources.push_back(upload);
+
+	const std::vector<std::string> server = studio::TeamTestServerArguments("place.agame", offer, content);
+	std::vector<std::string> flags;
+	for (size_t index = 0; index + 1 < server.size(); ++index)
+		if (server[index] == "--flag") flags.push_back(server[index + 1]);
+	// Disabled and write-only sources are not where anything is read from.
+	REQUIRE(flags.size() == 3);
+	// A directory is absolute, because the server does not share this cwd.
+	const std::string expectedStore =
+		"server.content-sources=dir:" + std::filesystem::absolute("relative/store").string();
+	CHECK(flags[0] == expectedStore);
+	CHECK(flags[1] == "server.content-sources=10.0.0.2:9080");
+	CHECK(flags[2] == "server.content-publisher-key=" + content.PublisherKey);
+
+	// Both programs name this editor as the process they must not outlive.
+	const std::string self = std::to_string(engine::parallel::CurrentProcessId());
+	const auto after = [](const std::vector<std::string> &arguments, std::string_view flag) {
+		const auto found = std::find(arguments.begin(), arguments.end(), flag);
+		return found == arguments.end() || found + 1 == arguments.end() ? std::string() : *(found + 1);
+	};
+	CHECK(after(server, "--parent-pid") == self);
+	const auto client =
+		studio::TeamTestClientArguments(engine::net::Endpoint::LoopbackIPv4(offer.Port), offer);
+	CHECK(after(client, "--parent-pid") == self);
+	// No publisher in the offer, so the client pins none.
+	CHECK(std::find(client.begin(), client.end(), "--publisher-key") == client.end());
+
+	// The client pins the publisher the host's editor trusts.
+	offer.Publisher.fill(std::byte{0xab});
+	const auto pinned =
+		studio::TeamTestClientArguments(engine::net::Endpoint::LoopbackIPv4(offer.Port), offer);
+	std::string expected;
+	for (size_t index = 0; index < offer.Publisher.size(); ++index)
+		expected += "ab";
+	CHECK(after(pinned, "--publisher-key") == expected);
 }

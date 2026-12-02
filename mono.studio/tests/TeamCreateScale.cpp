@@ -279,6 +279,8 @@ TEST_CASE("sixteen editors join, edit and idle within budget", "[studio][teamcre
 	resetCost();
 	for (size_t index = 0; index < EDITORS; ++index)
 		before[index] = Traffic(*editors[index]);
+	const uint64_t guestDatagramsBefore =
+		editors[1]->Wire->SentDatagrams + editors[1]->Wire->ReceivedDatagrams;
 	for (int tick = 0; tick < IDLE_TICKS; ++tick) {
 		if (tick % 6 == 0) {
 			for (size_t index = 0; index < EDITORS; ++index) {
@@ -296,6 +298,11 @@ TEST_CASE("sixteen editors join, edit and idle within budget", "[studio][teamcre
 	for (size_t index = 1; index < EDITORS; ++index)
 		guestStillRate += static_cast<double>(Traffic(*editors[index]) - before[index]) / idleSeconds;
 	guestStillRate /= static_cast<double>(EDITORS - 1);
+	const double guestStillDatagrams =
+		static_cast<double>(
+			editors[1]->Wire->SentDatagrams + editors[1]->Wire->ReceivedDatagrams - guestDatagramsBefore
+		) /
+		idleSeconds;
 
 	// Chat: every editor says one line, and the clock runs until all sixteen
 	// lines are with everybody.
@@ -336,13 +343,14 @@ TEST_CASE("sixteen editors join, edit and idle within budget", "[studio][teamcre
 
 	std::printf(
 		"team create x%zu: chat to all %d ticks; team test start heard in %d ticks, stop in %d ticks; "
-		"idle still host %.1f KB/s, guest %.1f KB/s\n",
+		"idle still host %.1f KB/s, guest %.1f KB/s (%.0f datagrams/s)\n",
 		EDITORS,
 		chatTicks,
 		offerTicks,
 		stopTicks,
 		hostStillRate / 1024.0,
-		guestStillRate / 1024.0
+		guestStillRate / 1024.0,
+		guestStillDatagrams
 	);
 
 	std::printf(
@@ -369,8 +377,8 @@ TEST_CASE("sixteen editors join, edit and idle within budget", "[studio][teamcre
 	CHECK(chatTicks <= 30);
 	CHECK(offerTicks <= 30);
 	CHECK(stopTicks <= 30);
-	// Measured at about 130 and 73 KB/s on the host. The still figure is the
-	// link's own floor of about 5 KB/s per guest; views add nothing to it.
-	CHECK(hostIdleRate < 180.0 * 1024.0);
-	CHECK(hostStillRate < 100.0 * 1024.0);
+	// Measured at about 70 and 3 KB/s on the host. A still session costs
+	// only the once-a-second acknowledgement that keeps each link alive.
+	CHECK(hostIdleRate < 120.0 * 1024.0);
+	CHECK(hostStillRate < 16.0 * 1024.0);
 }

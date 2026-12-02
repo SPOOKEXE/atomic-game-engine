@@ -23,6 +23,7 @@
 //
 // @tier client
 
+#include <engine/delivery/Source.hpp>
 #include <engine/net/Transport.hpp>
 
 #include <cstdint>
@@ -109,11 +110,22 @@ namespace studio {
 	// `<stage>/client/client`, the layout every build and release uses.
 	TeamTestPrograms StagedTeamTestPrograms();
 
+	// What the host's team test server hands its clients: the host editor's
+	// own content sources and the publisher they are signed by. The server
+	// relays it over each client's game link, so a guest needs no route to the
+	// host's store or origins.
+	struct TeamTestContent {
+		std::vector<engine::delivery::Source> Sources;
+		std::string PublisherKey;
+	};
+
 	// The command lines a team test runs, apart from the launching so a test
-	// can read them.
+	// can read them. Both name this process as the parent, so neither program
+	// outlives an editor that crashes.
 	//@{
-	std::vector<std::string>
-	TeamTestServerArguments(const std::filesystem::path &place, const TeamTestOffer &offer);
+	std::vector<std::string> TeamTestServerArguments(
+		const std::filesystem::path &place, const TeamTestOffer &offer, const TeamTestContent &content
+	);
 	std::vector<std::string>
 	TeamTestClientArguments(const engine::net::Endpoint &server, const TeamTestOffer &offer);
 	//@}
@@ -319,12 +331,17 @@ namespace studio {
 		// @param place      A saved copy of the place to serve. Owned from
 		//        here: it is deleted when the test stops.
 		// @param port       The UDP port to serve on, or zero for any free one.
+		// @param content    Where the place's assets come from.
 		// @param nowSeconds The current time.
 		// @param[out] error Filled when this returns false.
 		// @return `false` when this editor is not hosting a session, the port
 		//         is taken, or the server would not start.
 		bool StartTeamTest(
-			const std::filesystem::path &place, uint16_t port, double nowSeconds, std::string &error
+			const std::filesystem::path &place,
+			uint16_t port,
+			const TeamTestContent &content,
+			double nowSeconds,
+			std::string &error
 		);
 
 		// Stops the host's test: tells the session, then stops the server.

@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <ctime>
 #include <imgui.h>
 #include <optional>
@@ -183,14 +184,15 @@ namespace studio {
 		};
 	}
 
-	std::vector<std::string>
-	TeamTestServerArguments(const std::filesystem::path &place, const TeamTestOffer &offer) {
+	std::vector<std::string> TeamTestServerArguments(
+		const std::filesystem::path &place, const TeamTestOffer &offer, const TeamTestContent &content
+	) {
 		const std::optional<TestIdentities> identities = IdentitiesOf(offer);
 		if (!identities) return {};
 		// Never idle-closed, because the world has to be there when the
 		// first collaborator arrives. Mock DataStores, because a test must not
 		// write somebody's live data.
-		return {
+		std::vector<std::string> arguments{
 			"--game",
 			place.string(),
 			"--listen",
@@ -203,7 +205,31 @@ namespace studio {
 			"never",
 			"--datastore-environment",
 			"mock",
+			"--parent-pid",
+			std::to_string(engine::parallel::CurrentProcessId()),
 		};
+		// **Relayed, the server's default content mode**, so assets reach a
+		// guest over the link it already has. Directories are made absolute
+		// because the server does not share this editor's working directory.
+		for (const engine::delivery::Source &source : content.Sources) {
+			if (!source.Enabled || !source.Readable()) continue;
+			std::string entry;
+			if (source.Kind == engine::delivery::SourceKind::Directory) {
+				std::error_code ignored;
+				entry = "dir:" + std::filesystem::absolute(source.Location, ignored).string();
+			} else if (source.Kind == engine::delivery::SourceKind::Http) {
+				entry = source.Location;
+			} else {
+				continue;
+			}
+			arguments.push_back("--flag");
+			arguments.push_back("server.content-sources=" + entry);
+		}
+		if (!content.PublisherKey.empty()) {
+			arguments.push_back("--flag");
+			arguments.push_back("server.content-publisher-key=" + content.PublisherKey);
+		}
+		return arguments;
 	}
 
 	std::vector<std::string>
@@ -212,7 +238,7 @@ namespace studio {
 		if (!identities) return {};
 		// No redial: when the test ends the client is stopped, and one that
 		// redialled a server that has gone would look like a hang.
-		return {
+		std::vector<std::string> arguments{
 			"--connect",
 			server.Text(),
 			"--server-key",
@@ -221,7 +247,18 @@ namespace studio {
 			Hex(identities->ClientSeed),
 			"--reconnect-attempts",
 			"0",
+			"--parent-pid",
+			std::to_string(engine::parallel::CurrentProcessId()),
 		};
+		// **Pinned rather than taken from the server**, so the client trusts the
+		// same publisher the host's editor does and nothing a relay could name.
+		if (std::any_of(offer.Publisher.begin(), offer.Publisher.end(), [](std::byte value) {
+				return value != std::byte{0};
+			})) {
+			arguments.push_back("--publisher-key");
+			arguments.push_back(Hex(offer.Publisher));
+		}
+		return arguments;
 	}
 
 	TeamCreate::TeamCreate(CommandLog &log, engine::world::Universe &universe)
@@ -472,7 +509,11 @@ namespace studio {
 	}
 
 	bool TeamCreate::StartTeamTest(
-		const std::filesystem::path &place, uint16_t port, double nowSeconds, std::string &error
+		const std::filesystem::path &place,
+		uint16_t port,
+		const TeamTestContent &content,
+		double nowSeconds,
+		std::string &error
 	) {
 		std::error_code ignored;
 		const auto refuse = [&](std::string why) {
@@ -499,8 +540,12 @@ namespace studio {
 		offer.Port = port;
 		offer.Generation = ++Generations;
 		offer.Secret = drawn->Tag(Domain("atomic.studio.teamtest.secret.v1"));
+		if (const std::optional<engine::assets::PublicKey> publisher =
+				engine::assets::PublicKey::FromHex(content.PublisherKey)) {
+			std::memcpy(offer.Publisher.data(), publisher->Value.data(), offer.Publisher.size());
+		}
 
-		const std::vector<std::string> arguments = TeamTestServerArguments(place, offer);
+		const std::vector<std::string> arguments = TeamTestServerArguments(place, offer, content);
 		if (arguments.empty()) return refuse("could not derive the team test identities");
 		std::unique_ptr<TeamTestChild> server = Launch(Programs.Server, arguments);
 		if (server == nullptr)
@@ -769,7 +814,13 @@ namespace studio {
 			return;
 		}
 		const uint16_t port = static_cast<uint16_t>(std::clamp(TeamTestPortField, 0, 65535));
-		if (!Team->StartTeamTest(place, port, engine::core::Clock::Seconds(), trouble)) {
+		// The server relays what this editor itself reads from, under the
+		// publisher this editor trusts.
+		const engine::delivery::DeliverySettings delivery = Content.ToSettings();
+		TeamTestContent content;
+		content.Sources = delivery.Sources;
+		if (!delivery.Publisher.IsZero()) content.PublisherKey = delivery.Publisher.ToHex();
+		if (!Team->StartTeamTest(place, port, content, engine::core::Clock::Seconds(), trouble)) {
 			TeamStatus = trouble;
 			Say("team test: " + trouble, engine::core::LogLevel::Error);
 			return;

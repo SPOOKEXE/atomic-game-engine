@@ -281,6 +281,10 @@ namespace studio {
 		// session can join and a guest can pin the server it reaches.
 		std::array<std::byte, 32> Secret{};
 
+		// The publisher the server's content is signed by, all zero for none.
+		// Handed to each client as its root of trust for the relayed content.
+		std::array<std::byte, 32> Publisher{};
+
 		bool operator==(const TeamTestOffer &) const = default;
 	};
 

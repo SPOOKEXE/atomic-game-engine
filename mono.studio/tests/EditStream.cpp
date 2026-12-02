@@ -1657,6 +1657,7 @@ TEST_CASE("the new frames survive their own encoding", "[studio][editstream][cha
 	test.Test.Port = 47000;
 	test.Test.Generation = 3;
 	test.Test.Secret[5] = std::byte{9};
+	test.Test.Publisher[3] = std::byte{2};
 	const auto offer = DecodeMessage(EncodeMessage(test));
 	REQUIRE(offer);
 	CHECK(offer->Test == test.Test);

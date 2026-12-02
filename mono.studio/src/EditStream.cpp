@@ -480,6 +480,7 @@ namespace studio {
 			writer.WriteUInt16(message.Test.Port);
 			writer.WriteUInt32(message.Test.Generation);
 			writer.WriteRaw(message.Test.Secret.data(), message.Test.Secret.size());
+			writer.WriteRaw(message.Test.Publisher.data(), message.Test.Publisher.size());
 			break;
 
 		case EditFrame::TeamTestRequest:
@@ -639,8 +640,9 @@ namespace studio {
 			const uint8_t state = reader.ReadUInt8();
 			message.Test.Port = reader.ReadUInt16();
 			message.Test.Generation = reader.ReadUInt32();
-			if (!reader.ReadRaw(message.Test.Secret.data(), message.Test.Secret.size()) || reader.Failed() ||
-				state > static_cast<uint8_t>(TeamTestState::Running))
+			if (!reader.ReadRaw(message.Test.Secret.data(), message.Test.Secret.size()) ||
+				!reader.ReadRaw(message.Test.Publisher.data(), message.Test.Publisher.size()) ||
+				reader.Failed() || state > static_cast<uint8_t>(TeamTestState::Running))
 				return std::nullopt;
 			message.Test.State = static_cast<TeamTestState>(state);
 			if (message.Test.State != TeamTestState::Stopped && message.Test.Port == 0) return std::nullopt;
