@@ -36,11 +36,6 @@ namespace engine::physics {
 		constexpr float PERSISTENT_NORMAL_DOT = 0.999999f;
 		constexpr float PERSISTENT_TANGENT_DISTANCE = CONTACT_TOLERANCE * 0.1f;
 
-		core::Vector3 VelocityAt(const PlacedCollider &collider, const core::Vector3 &point) {
-			return collider.LinearVelocity +
-				   collider.AngularVelocity.Cross(point - collider.Shape.Frame.Position);
-		}
-
 		bool Before(const ContactManifold &left, const ContactManifold &right) {
 			return left.A.Id < right.A.Id || (left.A.Id == right.A.Id && left.B.Id < right.B.Id);
 		}
@@ -492,19 +487,22 @@ namespace engine::physics {
 
 							stats.SpeculativeTested++;
 							const SeparatedContact separated =
-								SeparatedBetween(first.Shape, second.Shape, SPECULATIVE_DISTANCE);
+								SeparatedBetween(first.Shape, second.Shape, SPECULATIVE_DISTANCE, true);
 							if (!separated.Found) {
 								continue;
 							}
 							stats.SpeculativeWithinSkin++;
 
-							const float separatingSpeed = (VelocityAt(second, separated.OnSecond) -
-														   VelocityAt(first, separated.OnFirst))
-															  .Dot(separated.Normal);
-							const float reachable = -separatingSpeed * deltaSeconds + SPECULATIVE_DISTANCE;
-							if (!(separatingSpeed < 0.0f) || separated.Distance > reachable) {
-								continue;
-							}
+							// **Every pair inside the skin gets a row, closing or not.**
+							// The row only caps closing speed at what reaches the
+							// surface, so a still or separating pair feels nothing. What
+							// it buys is the pair the solve itself starts closing: in a
+							// stack authored face to face every box falls together, the
+							// floor stops the bottom one, and the box above it has to
+							// be caught in the same solve. Gated on the integrated
+							// velocities instead, each layer landed one tick after the
+							// one below and the top of a sixteen-box column hit at
+							// 2.5 m/s.
 
 							ContactManifold speculative;
 							speculative.A = pair.A;
