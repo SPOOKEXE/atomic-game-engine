@@ -2980,15 +2980,32 @@ namespace studio {
 			else
 				std::snprintf(simulation, sizeof(simulation), "sim measuring");
 		}
-		ImGui::Text(
-			"%s  |  render %u fps  |  %s  |  %u draw calls, %llu triangles, %u culled",
-			state.c_str(),
-			StatusBar.FramesPerSecond,
-			simulation,
-			StatusBar.DrawCalls,
-			static_cast<unsigned long long>(StatusBar.Triangles),
-			StatusBar.Culled
-		);
+		// Decoupled, the loop runs faster than frames are presented, so the
+		// line shows the same three rates as Settings > Decoupled Display:
+		// presented frames, loop iterations and world ticks.
+		if (DecoupledDisplay && !Settings.Headless)
+			ImGui::Text(
+				"%s  |  render %.0f fps | decoupled %.0f fps | sim %.0f Hz  |  %u draw calls, %llu "
+				"triangles, "
+				"%u culled",
+				state.c_str(),
+				Rates.PresentHz,
+				Rates.LoopHz,
+				Rates.SimulationHz,
+				StatusBar.DrawCalls,
+				static_cast<unsigned long long>(StatusBar.Triangles),
+				StatusBar.Culled
+			);
+		else
+			ImGui::Text(
+				"%s  |  render %u fps  |  %s  |  %u draw calls, %llu triangles, %u culled",
+				state.c_str(),
+				StatusBar.FramesPerSecond,
+				simulation,
+				StatusBar.DrawCalls,
+				static_cast<unsigned long long>(StatusBar.Triangles),
+				StatusBar.Culled
+			);
 
 		// **What is selected, which the explorer cannot say while you are
 		// looking at the viewport.** It is the one fact about the current state

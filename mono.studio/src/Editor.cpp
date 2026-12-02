@@ -1046,7 +1046,10 @@ namespace studio {
 		// scene would leave the others silent in a check that means to exercise
 		// all of them. A person picks a scene; a flag takes the lot.
 		PlayClients = std::clamp(Settings.PlayClients, 1, MAXIMUM_COMMAND_LINE_PLAY_CLIENTS);
-		if (Settings.DecoupledDisplay && !Settings.Headless)
+		// The saved preference as well as `--decoupled-display`: the
+		// preference already set `DecoupledDisplay`, and the renderer has to be
+		// told or the setting reads on while frames still wait for the display.
+		if ((Settings.DecoupledDisplay || DecoupledDisplay) && !Settings.Headless)
 			DecoupledDisplay = Renderer.SetDecoupledDisplay(true);
 		if (Settings.StartIn != RunMode::Edit) {
 			for (const WorldId id : Universe->Worlds()) {
