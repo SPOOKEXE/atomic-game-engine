@@ -187,6 +187,10 @@ scene.Service | On each service instance: who may see its children, and whether 
 scene.ShaderSource | The fragment-stage GLSL a `ShaderScript` holds, verbatim and not interned, with a revision bumped on every write so a compiler knows when to rebuild.
 scene.ShaderLens | A placed spherical HDR image-warp region. It only bends what is behind it and adds no colour. Its lens shader name and numeric controls are authored world data; the renderer resolves a bounded value snapshot before presentation.
 scene.LightEmitter | A glow placed by its parent part or attachment: colour, brightness, reach and whether it peaks at the centre or on the inscribed sphere. Resolved into the lens snapshot and drawn additively after every lens, so a glow needs no lens and a lens never glows.
+scene.ClothGroup | One cloth simulation: the gravity, wind, damping, thickness, friction, substeps and collision settings every ClothLattice under it steps with.
+scene.ClothLattice | One authored cloth grid: where it is built, its size, particle columns and rows, mass, elasticity, rigidity and tear stretch. Its particles live in the deform runtime, not in this row.
+scene.ClothSeam | Joins an edge of one ClothLattice to an edge of another, pulling them together or keeping their gap, with its own elasticity.
+scene.ClothAnchor | Holds a point, edge, corner or the whole of its parent ClothLattice to a target instance, or to where it was built, with a strength from a pull to a pin.
 scene.Simulated | Tag meaning physics owns this body's motion. `Anchored = false` adds it and `Anchored = true` removes it; every dynamic query filters on its presence.
 scene.SkyboxCompute | Procedural sky controls on a `SkyboxCompute` instance: zenith, horizon and ground colours, deterministic stars and sun size, generated into one resident environment texture.
 scene.SkyboxTextures | Six CDN texture names on a `SkyboxTextures` instance, one per cube face. Only the first such instance below `Lighting` is selected and demanded.

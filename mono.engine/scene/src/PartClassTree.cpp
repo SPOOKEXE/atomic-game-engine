@@ -905,6 +905,9 @@ namespace engine::scene {
 			);
 			RegisterLightEmitterProperties(lightEmitter);
 
+			// Cloth groups, lattices, seams and anchors. Appended to keep existing class ids.
+			RegisterClothClasses(instance);
+
 			return part;
 		}
 	}

@@ -1881,6 +1881,90 @@
 			]
 		},
 		{
+			"name": "ClothGroup",
+			"parent": "Instance",
+			"constructible": true,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.ClothGroup"],
+			"properties": [
+				{"name": "CollideWithParts", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.ClothGroup"], "writes": ["scene.ClothGroup"]},
+				{"name": "Damping", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.ClothGroup"], "writes": ["scene.ClothGroup"]},
+				{"name": "Enabled", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.ClothGroup"], "writes": ["scene.ClothGroup"]},
+				{"name": "Friction", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.ClothGroup"], "writes": ["scene.ClothGroup"]},
+				{"name": "Gravity", "type": "Vector3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.ClothGroup"], "writes": ["scene.ClothGroup"]},
+				{"name": "Iterations", "type": "opaque", "kind": "field", "bytes": 2, "writable": true, "nullable": false, "reads": ["scene.ClothGroup"], "writes": ["scene.ClothGroup"]},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "SelfCollision", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.ClothGroup"], "writes": ["scene.ClothGroup"]},
+				{"name": "Substeps", "type": "opaque", "kind": "field", "bytes": 2, "writable": true, "nullable": false, "reads": ["scene.ClothGroup"], "writes": ["scene.ClothGroup"]},
+				{"name": "Thickness", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.ClothGroup"], "writes": ["scene.ClothGroup"]},
+				{"name": "Wind", "type": "Vector3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.ClothGroup"], "writes": ["scene.ClothGroup"]},
+				{"name": "WindDrag", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.ClothGroup"], "writes": ["scene.ClothGroup"]}
+			]
+		},
+		{
+			"name": "ClothLattice",
+			"parent": "Instance",
+			"constructible": true,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Bounds", "scene.ClothLattice", "scene.EditableMesh", "scene.LocalTransparency", "scene.PreviousTransform", "scene.SurfaceAppearance", "scene.Tags", "scene.Transform", "scene.Visual"],
+			"properties": [
+				{"name": "CFrame", "type": "CFrame", "kind": "field", "bytes": 28, "writable": true, "nullable": false, "reads": ["scene.ClothLattice"], "writes": ["scene.ClothLattice"]},
+				{"name": "Color", "type": "Color3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.Visual"], "writes": ["scene.Visual"]},
+				{"name": "Columns", "type": "opaque", "kind": "field", "bytes": 2, "writable": true, "nullable": false, "reads": ["scene.ClothLattice"], "writes": ["scene.ClothLattice"]},
+				{"name": "Elasticity", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.ClothLattice"], "writes": ["scene.ClothLattice"]},
+				{"name": "Height", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.ClothLattice"], "writes": ["scene.ClothLattice"]},
+				{"name": "Mass", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.ClothLattice"], "writes": ["scene.ClothLattice"]},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "Rigidity", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.ClothLattice"], "writes": ["scene.ClothLattice"]},
+				{"name": "Rows", "type": "opaque", "kind": "field", "bytes": 2, "writable": true, "nullable": false, "reads": ["scene.ClothLattice"], "writes": ["scene.ClothLattice"]},
+				{"name": "TearStretch", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.ClothLattice"], "writes": ["scene.ClothLattice"]},
+				{"name": "Transparency", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Visual"], "writes": ["scene.Visual"]},
+				{"name": "Width", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.ClothLattice"], "writes": ["scene.ClothLattice"]}
+			]
+		},
+		{
+			"name": "ClothSeam",
+			"parent": "Instance",
+			"constructible": true,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.ClothSeam"],
+			"properties": [
+				{"name": "CloseGap", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.ClothSeam"], "writes": ["scene.ClothSeam"]},
+				{"name": "EdgeA", "type": "enum", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "enum": "ClothEdge", "reads": ["scene.ClothSeam"], "writes": ["scene.ClothSeam"]},
+				{"name": "EdgeB", "type": "enum", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "enum": "ClothEdge", "reads": ["scene.ClothSeam"], "writes": ["scene.ClothSeam"]},
+				{"name": "Elasticity", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.ClothSeam"], "writes": ["scene.ClothSeam"]},
+				{"name": "LatticeA", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.ClothSeam"], "writes": ["scene.ClothSeam"]},
+				{"name": "LatticeB", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.ClothSeam"], "writes": ["scene.ClothSeam"]},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "Reversed", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.ClothSeam"], "writes": ["scene.ClothSeam"]}
+			]
+		},
+		{
+			"name": "ClothAnchor",
+			"parent": "Instance",
+			"constructible": true,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.ClothAnchor"],
+			"properties": [
+				{"name": "Column", "type": "opaque", "kind": "field", "bytes": 2, "writable": true, "nullable": false, "reads": ["scene.ClothAnchor"], "writes": ["scene.ClothAnchor"]},
+				{"name": "Edge", "type": "enum", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "enum": "ClothEdge", "reads": ["scene.ClothAnchor"], "writes": ["scene.ClothAnchor"]},
+				{"name": "Enabled", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.ClothAnchor"], "writes": ["scene.ClothAnchor"]},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "Region", "type": "enum", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "enum": "ClothAnchorRegion", "reads": ["scene.ClothAnchor"], "writes": ["scene.ClothAnchor"]},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "Row", "type": "opaque", "kind": "field", "bytes": 2, "writable": true, "nullable": false, "reads": ["scene.ClothAnchor"], "writes": ["scene.ClothAnchor"]},
+				{"name": "Strength", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.ClothAnchor"], "writes": ["scene.ClothAnchor"]},
+				{"name": "Target", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.ClothAnchor"], "writes": ["scene.ClothAnchor"]}
+			]
+		},
+		{
 			"name": "ShaderScript",
 			"parent": "Instance",
 			"constructible": true,
@@ -4310,6 +4394,8 @@
 		{"name": "Axis", "members": ["X", "Y", "Z"]},
 		{"name": "BorderMode", "members": ["Outline", "Middle", "Inset"]},
 		{"name": "CameraType", "members": ["Classic", "LockFirstPerson", "ShiftLock", "Scriptable", "Custom"]},
+		{"name": "ClothAnchorRegion", "members": ["Point", "Edge", "Corner", "All"]},
+		{"name": "ClothEdge", "members": ["Bottom", "Top", "Left", "Right"]},
 		{"name": "CloudComputeShader", "members": ["Cumulus", "Stratus", "Storm", "Voxel"]},
 		{"name": "CollectorScaleMode", "members": ["Stretch", "Fit", "Fill", "Integer", "None"]},
 		{"name": "ConstraintMotion", "members": ["Locked", "Limited", "Free"]},

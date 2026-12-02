@@ -57,6 +57,7 @@
 #include <engine/scene/environment/WeatherCompute.hpp>
 #include <engine/scene/portals/CameraPortalView.hpp>
 #include <engine/scene/portals/PortalCrossing.hpp>
+#include <engine/scene/deform/Cloth.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -2593,6 +2594,8 @@ namespace engine::scene {
 		ecs::Components::Register<LightEmitter>("scene.LightEmitter");
 		// Appended for the same reason. One float, so the object representation is the format.
 		ecs::Components::Register<LODHider>("scene.LODHider");
+		// Appended for the same reason: the four authored cloth rows.
+		RegisterClothComponents();
 	}
 
 	void RegisterSceneClasses() {

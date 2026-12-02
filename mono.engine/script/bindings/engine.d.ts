@@ -515,6 +515,8 @@ declare namespace Enum {
 	interface Axis extends EnumItem { readonly __enum: "Axis"; }
 	interface BorderMode extends EnumItem { readonly __enum: "BorderMode"; }
 	interface CameraType extends EnumItem { readonly __enum: "CameraType"; }
+	interface ClothAnchorRegion extends EnumItem { readonly __enum: "ClothAnchorRegion"; }
+	interface ClothEdge extends EnumItem { readonly __enum: "ClothEdge"; }
 	interface CloudComputeShader extends EnumItem { readonly __enum: "CloudComputeShader"; }
 	interface CollectorScaleMode extends EnumItem { readonly __enum: "CollectorScaleMode"; }
 	interface ConstraintMotion extends EnumItem { readonly __enum: "ConstraintMotion"; }
@@ -654,6 +656,18 @@ declare namespace Enum {
 		readonly ShiftLock: CameraType;
 		readonly Scriptable: CameraType;
 		readonly Custom: CameraType;
+	};
+	const ClothAnchorRegion: {
+		readonly Point: ClothAnchorRegion;
+		readonly Edge: ClothAnchorRegion;
+		readonly Corner: ClothAnchorRegion;
+		readonly All: ClothAnchorRegion;
+	};
+	const ClothEdge: {
+		readonly Bottom: ClothEdge;
+		readonly Top: ClothEdge;
+		readonly Left: ClothEdge;
+		readonly Right: ClothEdge;
 	};
 	const CloudComputeShader: {
 		readonly Cumulus: CloudComputeShader;
@@ -2341,6 +2355,54 @@ declare interface LightEmitter extends Instance {
 	Enabled: boolean;
 	Range: number;
 	ShapeStyle: Enum.LightEmitterShapeStyle;
+}
+
+declare interface ClothGroup extends Instance {
+	CollideWithParts: boolean;
+	Damping: number;
+	Enabled: boolean;
+	Friction: number;
+	Gravity: Vector3;
+	Iterations: unknown;
+	SelfCollision: boolean;
+	Substeps: unknown;
+	Thickness: number;
+	Wind: Vector3;
+	WindDrag: number;
+}
+
+declare interface ClothLattice extends Instance {
+	CFrame: CFrame;
+	Color: Color3;
+	Columns: unknown;
+	Elasticity: number;
+	Height: number;
+	Mass: number;
+	Rigidity: number;
+	Rows: unknown;
+	TearStretch: number;
+	Transparency: number;
+	Width: number;
+}
+
+declare interface ClothSeam extends Instance {
+	CloseGap: boolean;
+	EdgeA: Enum.ClothEdge;
+	EdgeB: Enum.ClothEdge;
+	Elasticity: number;
+	LatticeA: Instance;
+	LatticeB: Instance;
+	Reversed: boolean;
+}
+
+declare interface ClothAnchor extends Instance {
+	Column: unknown;
+	Edge: Enum.ClothEdge;
+	Enabled: boolean;
+	Region: Enum.ClothAnchorRegion;
+	Row: unknown;
+	Strength: number;
+	Target: Instance;
 }
 
 declare interface ShaderScript extends Instance {
@@ -4359,6 +4421,10 @@ declare const Instance: {
 		(className: "WeatherCompute", parent?: Instance): WeatherCompute;
 		(className: "StarsEffect", parent?: Instance): StarsEffect;
 		(className: "LightEmitter", parent?: Instance): LightEmitter;
+		(className: "ClothGroup", parent?: Instance): ClothGroup;
+		(className: "ClothLattice", parent?: Instance): ClothLattice;
+		(className: "ClothSeam", parent?: Instance): ClothSeam;
+		(className: "ClothAnchor", parent?: Instance): ClothAnchor;
 		(className: "ShaderScript", parent?: Instance): ShaderScript;
 		(className: "ShaderModule", parent?: Instance): ShaderModule;
 		(className: "MaterialLayer", parent?: Instance): MaterialLayer;

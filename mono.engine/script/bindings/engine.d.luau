@@ -602,6 +602,12 @@ end
 declare extern type Enum_CameraType extends EnumItem with
 end
 
+declare extern type Enum_ClothAnchorRegion extends EnumItem with
+end
+
+declare extern type Enum_ClothEdge extends EnumItem with
+end
+
 declare extern type Enum_CloudComputeShader extends EnumItem with
 end
 
@@ -889,6 +895,18 @@ declare Enum: {
 		ShiftLock: Enum_CameraType,
 		Scriptable: Enum_CameraType,
 		Custom: Enum_CameraType,
+	},
+	ClothAnchorRegion: {
+		Point: Enum_ClothAnchorRegion,
+		Edge: Enum_ClothAnchorRegion,
+		Corner: Enum_ClothAnchorRegion,
+		All: Enum_ClothAnchorRegion,
+	},
+	ClothEdge: {
+		Bottom: Enum_ClothEdge,
+		Top: Enum_ClothEdge,
+		Left: Enum_ClothEdge,
+		Right: Enum_ClothEdge,
 	},
 	CloudComputeShader: {
 		Cumulus: Enum_CloudComputeShader,
@@ -2590,6 +2608,54 @@ declare extern type LightEmitter extends Instance with
 	Enabled: boolean
 	Range: number
 	ShapeStyle: Enum_LightEmitterShapeStyle
+end
+
+declare extern type ClothGroup extends Instance with
+	CollideWithParts: boolean
+	Damping: number
+	Enabled: boolean
+	Friction: number
+	Gravity: Vector3
+	Iterations: unknown
+	SelfCollision: boolean
+	Substeps: unknown
+	Thickness: number
+	Wind: Vector3
+	WindDrag: number
+end
+
+declare extern type ClothLattice extends Instance with
+	CFrame: CFrame
+	Color: Color3
+	Columns: unknown
+	Elasticity: number
+	Height: number
+	Mass: number
+	Rigidity: number
+	Rows: unknown
+	TearStretch: number
+	Transparency: number
+	Width: number
+end
+
+declare extern type ClothSeam extends Instance with
+	CloseGap: boolean
+	EdgeA: Enum_ClothEdge
+	EdgeB: Enum_ClothEdge
+	Elasticity: number
+	LatticeA: Instance
+	LatticeB: Instance
+	Reversed: boolean
+end
+
+declare extern type ClothAnchor extends Instance with
+	Column: unknown
+	Edge: Enum_ClothEdge
+	Enabled: boolean
+	Region: Enum_ClothAnchorRegion
+	Row: unknown
+	Strength: number
+	Target: Instance
 end
 
 declare extern type ShaderScript extends Instance with
@@ -4825,6 +4891,10 @@ type CreatableInstances = {
 	WeatherCompute: WeatherCompute,
 	StarsEffect: StarsEffect,
 	LightEmitter: LightEmitter,
+	ClothGroup: ClothGroup,
+	ClothLattice: ClothLattice,
+	ClothSeam: ClothSeam,
+	ClothAnchor: ClothAnchor,
 	ShaderScript: ShaderScript,
 	ShaderModule: ShaderModule,
 	MaterialLayer: MaterialLayer,
