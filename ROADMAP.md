@@ -65,6 +65,11 @@ CURRENT:
 
 - [_] Make light emitters also apply over volumes, clouds and particles, and make them cast shadows.
 
+CODE REVIEW:
+- [_] Review `InstanceIndex` and find a better way to map the values. This is a huge branching network in a hot path.
+- [_] Review `DateTimeMember` as the `case` statements are constants with no meaning. Enumerate the values here.
+- [_] Take the previous two statements and scan over the codebase by making tooling under mono.tools that can find similar issues, and then scan the identified areas for code quality improvements. Also expand the `docs/CODE_QUALITY.md` and `docs/CODE_BAD_PRACTICES.md` with these items too.
+
 STUDIO:
 - [_] Build out the script editor and polish the workflow around it
 - [_] Add preference options for external editors for the game - temporary two way sync in filesystem?
