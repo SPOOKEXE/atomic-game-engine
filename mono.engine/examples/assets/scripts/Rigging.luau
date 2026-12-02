@@ -37,14 +37,17 @@ local function Marker(name: string, size: number, color: Color3): MeshPart
 end
 
 -- The arm: a rig part and four bones up +Y, two units apart.
-local rig = Instance.new("Part")
+-- A SkinnedMeshPart, because bones resolve in the frame of the Skeleton above
+-- them, and a plain Part has none.
+local rig = Instance.new("SkinnedMeshPart")
 rig.Name = "ArmRig"
 rig.Anchored = true
 rig.CanCollide = false
 rig.Transparency = 1
 rig.Position = Vector3.new(-20, 0.5, 0)
 rig.Parent = workspace
-local bones, knuckles = {}, {}
+local bones: { Bone } = {}
+local knuckles = {}
 local parent: Instance = rig
 for i = 1, 4 do
 	local bone = Instance.new("Bone")

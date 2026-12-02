@@ -56,7 +56,10 @@ end
 local function Anchor(lattice: Instance, edge: Enum.ClothEdge, target: Instance?)
 	local anchor = Instance.new("ClothAnchor")
 	anchor.Edge = edge
-	anchor.Target = target
+	-- No target holds the edge where it was built.
+	if target then
+		anchor.Target = target
+	end
 	anchor.Parent = lattice
 end
 
