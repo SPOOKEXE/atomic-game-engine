@@ -46,6 +46,7 @@ Each version remains active until its outstanding validation and optimization ga
 ### v0.26.2
 
 STUDIO:
+- [_] Solve all the bugs I found separately (Atomic-Game-Engine/bugs in my personal files).
 - [_] Separate blackhole lens effect from the light emission behavior. That way we can use the lens effect anywhere without the effect. Maybe a LightEmitter (has near-same components as particleemitter but emits a light field)?
 - [_] Add AutoLOD to Models and Folders so it auto-applies to items underneath (maybe make the component generalised for any).
 - [_] Add a "AutoLODHider" component with three-level thresholds to "hide" objects as well instead of rendering them.
