@@ -2,6 +2,7 @@
 #include <engine/assets/Manifest.hpp>
 #include <engine/assets/Signature.hpp>
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Log.hpp>
 #include <engine/delivery/Cache.hpp>
 #include <engine/delivery/Client.hpp>
 #include <engine/delivery/GroupCodec.hpp>
@@ -10,11 +11,15 @@
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <spdlog/sinks/callback_sink.h>
+#include <spdlog/spdlog.h>
 
+#include <atomic>
 #include <cstddef>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -609,6 +614,61 @@ TEST_CASE("corrupt later bundle member publishes no earlier members", "[delivery
 		CHECK(client->StateOf(firstRequest) == RequestState::Failed);
 		CHECK(client->StateOf(secondRequest) == RequestState::Failed);
 	}
+}
+
+namespace {
+	// Counts error-level log lines while it is attached.
+	struct ErrorWatch {
+		std::atomic<int> Errors{0};
+		spdlog::sink_ptr Sink;
+		ErrorWatch() {
+			Sink = std::make_shared<spdlog::sinks::callback_sink_mt>(
+				[this](const spdlog::details::log_msg &entry) {
+					if (entry.level >= spdlog::level::err) Errors++;
+				}
+			);
+			engine::core::Log::Logger().sinks().push_back(Sink);
+		}
+		~ErrorWatch() {
+			std::erase(engine::core::Log::Logger().sinks(), Sink);
+		}
+		ErrorWatch(const ErrorWatch &) = delete;
+		ErrorWatch &operator=(const ErrorWatch &) = delete;
+	};
+}
+
+TEST_CASE("an empty local store fails requests without logging an error", "[delivery][direct]") {
+	const Published signer("empty-store-signer");
+	DeliverySettings settings;
+	settings.Publisher = signer.Publisher;
+
+	std::error_code failed;
+	const fs::path empty = fs::temp_directory_path() / "atomic-relay-empty-store";
+	fs::remove_all(empty, failed);
+	REQUIRE(ChunkStore::Open(empty, true).has_value());
+
+	bool expectError = false;
+	SECTION("a store with nothing published is only empty") {
+		settings.Sources.push_back(
+			Source{
+				.Name = "empty", .Kind = SourceKind::Directory, .Location = empty.string(), .Enabled = true
+			}
+		);
+	}
+	SECTION("a manifest that does not verify is still an error") {
+		settings.Sources.push_back(signer.Directory());
+		settings.Publisher = Published("empty-store-other", "7c").Publisher;
+		expectError = true;
+	}
+
+	ErrorWatch watch;
+	auto client = MakeAssetClient(settings);
+	REQUIRE(client != nullptr);
+	const auto request = client->Request(signer.AssetName);
+	client->Pump();
+	CHECK(client->StateOf(request) == RequestState::Failed);
+	CHECK((watch.Errors.load() > 0) == expectError);
+	fs::remove_all(empty, failed);
 }
 
 TEST_CASE("request diagnostics separate settled records from active delivery", "[delivery][direct][relay]") {

@@ -13,6 +13,8 @@
 
 #include <algorithm>
 #include <cstring>
+#include <filesystem>
+#include <system_error>
 #include <utility>
 
 // The fetch path, and the order of its checks.
@@ -420,7 +422,13 @@ namespace engine::delivery {
 
 				if (CatalogueCursor >= Sources.size() && !CatalogueFetch.IsValid()) {
 					CatalogueExhausted = true;
-					ENGINE_ERROR("delivery: no source produced a manifest that verified");
+					// Every source being an empty local store is a fresh
+					// install with nothing published yet, which is not a failure.
+					if (CatalogueFault) {
+						ENGINE_ERROR("delivery: no source produced a manifest that verified");
+					} else {
+						ENGINE_INFO("delivery: nothing published yet - every source is an empty local store");
+					}
 					return;
 				}
 				if (!CatalogueFetch.IsValid()) {
@@ -544,8 +552,21 @@ namespace engine::delivery {
 				return assets::VerifyManifestRoot(manifest.Root(), signature, Config.Publisher);
 			}
 
+			// Records a source that produced no usable manifest. A local store
+			// with no manifest file is only empty; a manifest that did not parse
+			// or verify, or a remote source that did not answer with one, is a
+			// fault.
 			void Passed(const Resolved &source, bool parsed) {
 				++Tally.SourceFailures;
+				std::error_code missing;
+				const bool emptyStore =
+					!parsed && source.Store &&
+					!std::filesystem::exists(
+						source.Store->Directory() / assets::ChunkStore::MANIFEST_FILE, missing
+					);
+				if (!emptyStore) {
+					CatalogueFault = true;
+				}
 				if (parsed) {
 					// Parsed and did not verify. Counted apart from a source
 					// that is simply down: one is an operational event and the
@@ -999,6 +1020,9 @@ namespace engine::delivery {
 			size_t CatalogueSource = 0;
 			net::http::FetchId CatalogueFetch;
 			bool CatalogueExhausted = false;
+			// Whether any source failed for a reason other than being an empty
+			// local store. Decides how loudly an exhausted catalogue is reported.
+			bool CatalogueFault = false;
 
 			net::http::FetchId CodebookFetch;
 
