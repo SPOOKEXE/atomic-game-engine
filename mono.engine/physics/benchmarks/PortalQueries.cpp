@@ -11,6 +11,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/Broadphase.hpp>
 #include <engine/physics/Pipeline.hpp>
+#include <engine/physics/Portals.hpp>
 #include <engine/physics/Query.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
@@ -318,4 +319,69 @@ BENCH("Portal ray · near wall wins · 64 rays per batch", BATCHES) {
 }
 BENCH("Portal ray · reach stops before aperture · 64 rays per batch", BATCHES) {
 	Run(4);
+}
+
+namespace {
+	// Thirty-two linked pane pairs with 16,000 moving bodies, eight of them
+	// standing in a near pane on a floor the far pane looks onto.
+	struct GhostFixture {
+		std::unique_ptr<ecs::Store> Store;
+		size_t Straddling = 0;
+	};
+
+	GhostFixture &Ghosts() {
+		static GhostFixture fixture = [] {
+			GhostFixture made;
+			made.Store = std::make_unique<ecs::Store>("benchmark.portal.ghosts");
+			auto &store = *made.Store;
+			physics::PreparePhysicsWorld(store, 4);
+			scene::RegisterSceneClasses();
+			const auto part = [&](const core::CFrame &frame, core::Vector3 extent, bool moving) {
+				const auto entity = store.CreateInstance(ecs::Classes::Find(core::Name("Part")), "GhostPart");
+				store.Set(entity, scene::Transform{frame});
+				store.Set(entity, scene::Bounds{extent});
+				scene::Collider collider;
+				collider.Extent = extent;
+				store.Set(entity, collider);
+				if (moving) store.Set(entity, scene::Motion{});
+				return entity;
+			};
+			for (size_t pair = 0; pair < 32; ++pair) {
+				const float x = float(pair) * 32;
+				const auto nearPane = part(core::CFrame({x, 0, 0}), {8, 4.5f, .2f}, false);
+				const auto farPane = part(core::CFrame({4096 + x, 0, 0}), {8, 4.5f, .2f}, false);
+				part(core::CFrame({4096 + x, -4.2f, 0}), {8, .5f, 8}, false);
+				const auto link = [&](ecs::Entity from, ecs::Entity to) {
+					const auto camera =
+						store.CreateInstance(ecs::Classes::Find(core::Name("SurfaceCamera")), "Hole");
+					store.Set(camera, scene::SurfaceCamera{});
+					store.Set(camera, scene::Portal{to});
+					store.SetParent(camera, from);
+				};
+				link(nearPane, farPane);
+				link(farPane, nearPane);
+				if (pair < 8) {
+					part(core::CFrame({x, -3, 0}), {.5f, 1, .5f}, true);
+					made.Straddling++;
+				}
+			}
+			for (size_t index = 0; index < 16000; ++index)
+				part(
+					core::CFrame({float(index % 128) * 3, 200, float(index / 128) * 3}), {.5f, .5f, .5f}, true
+				);
+			scene::OpenPortals(store);
+			physics::SyncBroadphase(store);
+			return made;
+		}();
+		return fixture;
+	}
+}
+
+BENCH("Portal ghosts · 16,000 moving bodies, 32 pane pairs, 8 in a seam", 1) {
+	auto &fixture = Ghosts();
+	const size_t placed = physics::GhostPortalBodies(*fixture.Store);
+	if (placed < fixture.Straddling)
+		throw std::runtime_error("portal ghost benchmark placed fewer floors than bodies in a seam");
+	physics::RetirePortalProxies(*fixture.Store);
+	engine::testing::Consume(placed);
 }
