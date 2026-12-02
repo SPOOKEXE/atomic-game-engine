@@ -51,14 +51,15 @@ namespace {
 
 	// An authority furnished the way `Editor::BuildWorld` furnishes one, with a
 	// floor, and one play client admitted to it. With a `ledge` the client
-	// spawns on a 20 stud square platform that high, over the floor.
+	// spawns on a 20 stud square platform that high, over the floor. With a
+	// `gravity` the authority's `Workspace.Gravity` is set before the join.
 	struct Session {
 		Universe Worlds;
 		WorldId Authority;
 		studio::PlayLink Link;
 		Entity Root;
 
-		explicit Session(float ledge = 0.0f) {
+		explicit Session(float ledge = 0.0f, std::optional<float> gravity = std::nullopt) {
 			engine::parallel::Jobs::Start(1);
 			engine::scene::RegisterSceneComponents();
 			engine::scene::RegisterSceneClasses();
@@ -94,6 +95,10 @@ namespace {
 				store.SetInstanceName(spawn, "SpawnLocation");
 			});
 
+			if (gravity.has_value()) {
+				SetGravity(Authority, *gravity);
+			}
+
 			std::string error;
 			REQUIRE(Link.Start(Worlds, Authority, TICK_RATE, error));
 			Worlds.Enter(Authority, [&](Store &store) {
@@ -118,6 +123,26 @@ namespace {
 			Link.Step(Worlds);
 			Worlds.Tick(FRAME_SECONDS);
 			Worlds.Present(Link.ReplicaWorld(), FRAME_SECONDS, 1.0f);
+		}
+
+		// Sets `Workspace.Gravity` in a world, as a script would.
+		void SetGravity(WorldId world, float down) {
+			Worlds.Enter(world, [down](Store &store) {
+				REQUIRE(
+					store.SetProperty(engine::scene::WorkspaceOf(store), Name("Gravity"), &down, sizeof(down))
+				);
+			});
+		}
+
+		// `Workspace.Gravity` as a world reads it.
+		float GravityIn(WorldId world) {
+			float down = 0.0f;
+			Worlds.Enter(world, [&down](Store &store) {
+				REQUIRE(
+					store.GetProperty(engine::scene::WorkspaceOf(store), Name("Gravity"), &down, sizeof(down))
+				);
+			});
+			return down;
 		}
 
 		// Presses the space bar for one frame, as `Editor::DrivePlayer` does.
@@ -315,4 +340,40 @@ TEST_CASE(
 	INFO("drawn strayed " << worst << " from the authority during the jump");
 	CHECK(worst <= tick);
 	CHECK((*session.DrawnLimb() - drawnJumpStart - (session.AuthorityRoot() - jumpStart)).Magnitude() < 0.1f);
+}
+
+TEST_CASE(
+	"workspace gravity reaches a play client before and after it joins, and its fall follows",
+	"[studio][playlink][prediction]"
+) {
+	// Set before the join: the snapshot carries it.
+	Session session(4.0f, 20.0f);
+	for (int frame = 0; frame < 45; frame++) {
+		session.Frame();
+	}
+	CHECK(session.GravityIn(session.Link.ReplicaWorld()) == 20.0f);
+
+	// The fall off the ledge under it stays within a tick of the authority.
+	const float tick = Vector3{16.0f, std::sqrt(2.0f * 20.0f * 4.0f), 0.0f}.Magnitude() * FRAME_SECONDS;
+	const Vector3 authorityStart = session.AuthorityRoot();
+	const Vector3 drawnStart = *session.DrawnLimb();
+	session.Hold(true);
+	float worst = 0.0f;
+	for (int frame = 0; frame < 90; frame++) {
+		session.Frame();
+		const Vector3 authority = session.AuthorityRoot() - authorityStart;
+		worst = std::max(worst, (*session.DrawnLimb() - drawnStart - authority).Magnitude());
+	}
+	session.Hold(false);
+	REQUIRE(session.AuthorityRoot().Y < authorityStart.Y - 3.9f);
+	INFO("drawn strayed " << worst << ", a tick is " << tick);
+	CHECK(worst <= tick);
+
+	// Turned mid-game: only the change crosses, and the client follows.
+	for (int frame = 0; frame < 10; frame++) {
+		session.Frame();
+	}
+	session.SetGravity(session.Authority, 5.0f);
+	session.Frame();
+	CHECK(session.GravityIn(session.Link.ReplicaWorld()) == 5.0f);
 }

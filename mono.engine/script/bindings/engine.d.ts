@@ -3056,6 +3056,7 @@ declare interface Lighting extends Service {
 }
 
 declare interface ReplicatedFirst extends Service {
+	Gravity: number;
 }
 
 declare interface ReplicatedStorage extends Service {

@@ -664,11 +664,17 @@ namespace engine::physics {
 					// `StepCharacters` writes the jump speed on the tick the
 					// feet are still touching and `lift` is zero there.
 					//
-					// Rising while the surface is *above* the feet is the
-					// solver ejecting a body from geometry it is buried in, and
-					// putting the feet on top is the answer to that rather than
-					// something to stand out of the way of.
-					const bool jumping = linear.Y > 0.0f && lift < 1e-3f;
+					// **"At" means within the ground tolerance, not within a
+					// millimetre.** A body resting on a floor sits a little way
+					// into it, and how far grows with gravity: at 20 m/s2 it is
+					// a millimetre and a half, and a millimetre threshold read
+					// every jump from there as a burial and snapped it flat.
+					//
+					// Rising while the surface is further above the feet than
+					// that is the solver ejecting a body from geometry it is
+					// buried in, and putting the feet on top is the answer to
+					// that rather than something to stand out of the way of.
+					const bool jumping = linear.Y > 0.0f && lift < tolerance;
 
 					if (face.Y > MINIMUM_WALKABLE_NORMAL && !jumping) {
 						// **The feet are put on the face.** Position and not

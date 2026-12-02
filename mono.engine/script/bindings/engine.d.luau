@@ -3357,6 +3357,7 @@ declare extern type Workspace extends WorldRoot with
 end
 
 declare extern type Lighting extends Service with
+	Gravity: number
 	Ambient: Color3
 	AmbientOcclusionQuality: Enum_AmbientOcclusionQuality
 	Brightness: number

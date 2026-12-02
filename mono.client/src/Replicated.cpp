@@ -673,8 +673,8 @@ namespace client {
 		// the walls the authority sent. The broadphase is derived presentation
 		// state here: it indexes received colliders and never moves a body.
 		engine::physics::PreparePhysicsWorld(store);
-		// The fall the local prediction applies. Nothing replicates the
-		// authority's `scene::Gravity`, so a host that knows it copies it in.
+		// The fall the local prediction applies until the authority's
+		// replicated `scene::Gravity` arrives.
 		engine::scene::PrepareGravity(store);
 		engine::weather::RegisterWeatherClockSystem(scheduler);
 		engine::game::RegisterWeatherGroundSystem(scheduler);

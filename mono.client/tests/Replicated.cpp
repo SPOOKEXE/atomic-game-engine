@@ -1753,11 +1753,15 @@ TEST_CASE(
 	// physics runs on.
 	Replica replica;
 
-	// The authority: the full character pipeline, ticked one move at a time.
+	// The authority: the full character pipeline, ticked one move at a time,
+	// under the default gravity and under one a game set.
+	const float down = GENERATE(9.81f, 20.0f);
+	CAPTURE(down);
+	const engine::scene::Gravity gravity{Vector3{0.0f, -down, 0.0f}};
 	Store authority{"client.prediction.authority"};
 	Scheduler systems;
 	engine::physics::PreparePhysicsWorld(authority);
-	engine::scene::PrepareGravity(authority);
+	authority.SetResource(gravity);
 	engine::scene::RegisterGravitySystem(systems);
 	engine::physics::RegisterPhysicsSystems(systems);
 	engine::physics::RegisterCharacterSystems(systems);
@@ -1801,6 +1805,8 @@ TEST_CASE(
 		sample(tick);
 	}
 	REQUIRE(states[JUMP_TICK - 1].Frame.Position.Y < states[0].Frame.Position.Y - 3.9f);
+	// And the jump left the floor, whatever the gravity.
+	REQUIRE(states[JUMP_TICK + 5].Frame.Position.Y > states[JUMP_TICK - 1].Frame.Position.Y + 0.3f);
 
 	// The client: each snapshot is `LATENCY` ticks behind the moves it has
 	// sent, and the prediction replays them over it. Its answer for the newest
@@ -1811,6 +1817,8 @@ TEST_CASE(
 	replica.World.Set(player, engine::scene::PlayerCharacter{model});
 	replica.World.SetResource(engine::scene::LocalPlayer{player});
 	replica.World.SetFrame(STEP, 0.0f);
+	// What replication delivers: the authority's gravity resource.
+	replica.World.SetResource(gravity);
 
 	constexpr int LATENCY = 12;
 	float worst = 0.0f;

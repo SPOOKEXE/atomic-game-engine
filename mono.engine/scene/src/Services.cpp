@@ -19,10 +19,12 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -655,6 +657,41 @@ namespace engine::scene {
 			return property;
 		}
 
+		// `Workspace.Gravity`: the downward acceleration of every dynamic body,
+		// in metres per second squared, over the `Gravity` resource.
+		//
+		// **Down only, as Roblox's is**, so the property is one number and a
+		// sideways world stays a thing only C++ can author. Negative is up.
+		// The resource replicates, so a script turning it mid-game reaches
+		// every client and the fall each one predicts.
+		PropertyDescriptor GravityProperty() {
+			PropertyDescriptor property;
+			property.Name = core::Name("Gravity");
+			property.Type = PropertyType::Float;
+			property.Size = sizeof(float);
+			property.Kind = PropertyKind::Resource;
+
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Gravity>()});
+			property.Writes = property.Reads;
+
+			property.Get = [](const ecs::Store &store, ecs::Entity, void *out) -> bool {
+				const Gravity *held = store.Resource<Gravity>();
+				*static_cast<float *>(out) = -(held != nullptr ? *held : Gravity{}).Acceleration.Y;
+				return true;
+			};
+
+			property.Set = [](ecs::Store &store, ecs::Entity, const void *value) -> bool {
+				const float down = *static_cast<const float *>(value);
+				if (!std::isfinite(down)) {
+					return false;
+				}
+				store.SetResource(Gravity{core::Vector3{0.0f, -down, 0.0f}});
+				return true;
+			};
+
+			return property;
+		}
+
 		// `Workspace.Terrain` resolves the one generated Terrain child. Keeping
 		// the reference as a tree lookup avoids storing an entity handle beside
 		// the hierarchy that already owns the relationship.
@@ -929,6 +966,7 @@ namespace engine::scene {
 			Classes::Computed(workspace, CurrentCameraProperty());
 			Classes::Computed(workspace, SurfaceBouncesProperty());
 			Classes::Computed(workspace, MaxSurfacesProperty());
+			Classes::Computed(workspace, GravityProperty());
 
 			Classes::Computed(workspace, WorkspaceTerrainProperty());
 

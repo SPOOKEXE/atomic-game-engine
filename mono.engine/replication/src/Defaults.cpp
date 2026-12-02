@@ -512,9 +512,11 @@ namespace engine::replication {
 				// Attributes are selected by visible owner. Workspace surface budgets
 				// have no owning entity, so their two values cross as world resources.
 				// `world.ServerClock` is the authority's Unix time, which a replica's
-				// `os.time()` and `Workspace:GetServerTimeNow()` read.
+				// `os.time()` and `Workspace:GetServerTimeNow()` read. `scene.Gravity`
+				// is what a client predicts its own character's fall with.
 				const bool resource = name == "ecs.AttributeTable" || name == "scene.SurfaceBounces" ||
-									  name == "scene.SurfaceLimit" || name == "world.ServerClock";
+									  name == "scene.SurfaceLimit" || name == "world.ServerClock" ||
+									  name == "scene.Gravity";
 				const bool shared = resource || UnderASharedPrefix(name) || PartOfAnInstance(name) ||
 									PartOfAScript(name) || PartOfWeather(name);
 				if (!shared || LocalToTheClient(name)) {

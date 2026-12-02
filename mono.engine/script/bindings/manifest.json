@@ -4023,6 +4023,7 @@
 		{"name": "NodePortEdge", "members": ["Top", "Bottom", "Corner"]},
 		{"name": "NormalId", "members": ["Right", "Top", "Back", "Left", "Bottom", "Front"]},
 		{"name": "ParticleChannel", "members": ["Rain", "Snow", "Hail", "All"]},
+				{"name": "Gravity", "type": "float", "kind": "resource", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Gravity"], "writes": ["scene.Gravity"]},
 		{"name": "ParticleEmitterShape", "members": ["Box", "Sphere", "Cylinder", "Disc"]},
 		{"name": "ParticleEmitterShapeInOut", "members": ["Outward", "Inward", "InAndOut"]},
 		{"name": "ParticleEmitterShapeStyle", "members": ["Volume", "Surface"]},

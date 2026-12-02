@@ -2253,6 +2253,7 @@
 			]
 		},
 		{
+				{"kind":"property","name":"Gravity","type":"number","writable":true,"valueType":"float","storage":"resource"},
 			"name": "ReplicatedFirst",
 			"superclass": "Service",
 			"tags": ["NotCreatable","Service"],
