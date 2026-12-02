@@ -2714,16 +2714,17 @@ TEST_CASE("the terrain scene builds a coloured heightfield mesh", "[examples][sc
 		CHECK(mesh.UVs.size() == mesh.Positions.size());
 	});
 
-	// Each chunk is painted into its own 65 by 65 sRGB texture, one texel per
-	// vertex, named by the part's `TextureID`. The image count equals the part
-	// count for the same leak reason as the meshes. The materials are blended
-	// from height, slope and moisture, so a ring of chunks holds many colours.
+	// Each chunk is painted into its own sRGB texture, named by the part's
+	// `TextureID`: 65 by 65 (one texel per vertex), or 260 by 260 once the
+	// chunk is near enough for detail. The image count equals the part count
+	// for the same leak reason as the meshes. The materials are blended from
+	// height, slope and moisture, so a ring of chunks holds many colours.
 	size_t images = 0;
 	std::vector<uint32_t> colours;
 	store.Each<const engine::scene::EditableImage>([&](Entity, const engine::scene::EditableImage &image) {
 		images++;
-		CHECK(image.Width == 65);
-		CHECK(image.Height == 65);
+		CHECK((image.Width == 65 || image.Width == 260));
+		CHECK(image.Height == image.Width);
 		CHECK(image.Space == engine::scene::EditableImageSpace::SRGB);
 		for (size_t texel = 0; texel + 3 < image.Pixels.size(); texel += 4) {
 			colours.push_back(
@@ -2779,7 +2780,8 @@ TEST_CASE("terrain chunks agree along their seams", "[examples][scene]") {
 
 	// Two neighbours compute their shared column from the same pure function,
 	// so its world height and its texel must match exactly on both sides. A
-	// crack or a colour step at a chunk edge fails here.
+	// crack or a colour step at a chunk edge fails here. Detail is painted only
+	// once the ring is built, so every texture here is still a base texture.
 	const TerrainChunk origin = FindTerrainChunk(store, 0, 0);
 	const TerrainChunk east = FindTerrainChunk(store, 1, 0);
 	const TerrainChunk south = FindTerrainChunk(store, 0, 1);
@@ -2787,32 +2789,79 @@ TEST_CASE("terrain chunks agree along their seams", "[examples][scene]") {
 		REQUIRE(chunk->Mesh != nullptr);
 		REQUIRE(chunk->Image != nullptr);
 		REQUIRE(chunk->Mesh->Positions.size() == 65 * 65);
-		REQUIRE(chunk->Image->Pixels.size() == 65 * 65 * 4);
+		REQUIRE(chunk->Image->Width == 65);
 	}
 
 	const auto worldY = [](const TerrainChunk &chunk, size_t vertex) {
 		return chunk.Centre.Y + chunk.Mesh->Positions[vertex].Y;
 	};
-	const auto texel = [](const TerrainChunk &chunk, size_t vertex) {
-		const auto &pixels = chunk.Image->Pixels;
+	const auto texel = [](const engine::scene::EditableImage &image, size_t column, size_t row) {
+		const size_t at = (row * image.Width + column) * 4;
 		return std::array<uint8_t, 4>{
-			pixels[vertex * 4], pixels[vertex * 4 + 1], pixels[vertex * 4 + 2], pixels[vertex * 4 + 3]
+			image.Pixels[at], image.Pixels[at + 1], image.Pixels[at + 2], image.Pixels[at + 3]
 		};
 	};
 
 	for (size_t along = 0; along <= 64; along++) {
 		// The east edge of the origin is the west edge of its neighbour.
-		const size_t originEast = along * 65 + 64;
-		const size_t eastWest = along * 65;
-		CHECK(worldY(origin, originEast) == Approx(worldY(east, eastWest)).margin(1e-3));
-		CHECK(texel(origin, originEast) == texel(east, eastWest));
+		CHECK(worldY(origin, along * 65 + 64) == Approx(worldY(east, along * 65)).margin(1e-3));
+		CHECK(texel(*origin.Image, 64, along) == texel(*east.Image, 0, along));
 
 		// The south edge of the origin is the north edge of its neighbour.
-		const size_t originSouth = 64 * 65 + along;
-		const size_t southNorth = along;
-		CHECK(worldY(origin, originSouth) == Approx(worldY(south, southNorth)).margin(1e-3));
-		CHECK(texel(origin, originSouth) == texel(south, southNorth));
+		CHECK(worldY(origin, 64 * 65 + along) == Approx(worldY(south, along)).margin(1e-3));
+		CHECK(texel(*origin.Image, along, 64) == texel(*south.Image, along, 0));
 	}
+
+	// The chunks near the subject are repainted at four texels a stud. Their
+	// texels sit on one world lattice of quarter studs, so a detailed chunk's
+	// last four columns are the same world points as its detailed neighbour's
+	// first four, and must hold the same colours.
+	const auto detailed = [&](int cx, int cz) {
+		const TerrainChunk chunk = FindTerrainChunk(store, cx, cz);
+		return chunk.Image != nullptr && chunk.Image->Width == 260 ? chunk.Image : nullptr;
+	};
+	const std::vector<uint8_t> originBase = origin.Image->Pixels;
+	bool eastPair = false;
+	bool southPair = false;
+	for (int tick = 0; tick < 600 && !(eastPair && southPair); tick++) {
+		systems.Tick(store, 1.0f / 60.0f);
+		for (int cz = -4; cz <= 4; cz++) {
+			for (int cx = -4; cx <= 8; cx++) {
+				const engine::scene::EditableImage *here = detailed(cx, cz);
+				if (here == nullptr) continue;
+				if (const engine::scene::EditableImage *right = detailed(cx + 1, cz);
+					right != nullptr && !eastPair) {
+					eastPair = true;
+					for (size_t row = 0; row < 260; row++)
+						for (size_t k = 0; k < 4; k++)
+							CHECK(texel(*here, 256 + k, row) == texel(*right, k, row));
+				}
+				if (const engine::scene::EditableImage *below = detailed(cx, cz + 1);
+					below != nullptr && !southPair) {
+					southPair = true;
+					for (size_t column = 0; column < 260; column++)
+						for (size_t k = 0; k < 4; k++)
+							CHECK(texel(*here, column, 256 + k) == texel(*below, column, k));
+				}
+			}
+		}
+	}
+	CHECK(eastPair);
+	CHECK(southPair);
+
+	// Once the subject has flown on, a chunk's detail is dropped and it shows
+	// its base texture again, unchanged.
+	bool restored = false;
+	bool wasDetailed = false;
+	for (int tick = 0; tick < 1500 && !restored; tick++) {
+		systems.Tick(store, 1.0f / 60.0f);
+		const TerrainChunk now = FindTerrainChunk(store, 0, 0);
+		if (now.Image == nullptr) break;
+		wasDetailed = wasDetailed || now.Image->Width == 260;
+		restored = wasDetailed && now.Image->Width == 65;
+		if (restored) CHECK(now.Image->Pixels == originBase);
+	}
+	CHECK(restored);
 }
 
 TEST_CASE("the terrain stream follows the camera that is actually active", "[examples][scene]") {

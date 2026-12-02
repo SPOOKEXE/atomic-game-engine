@@ -296,10 +296,12 @@ local SAMPLE_ROWS_PER_TICK = 24
 local VIEW = 3
 local KEEP = VIEW + 1
 
--- A chunk samples its own `CHUNK + 1` columns plus a one-stud skirt, so the
--- slope and curvature at its edge can read the sample outside it. The skirt
--- agrees with the next chunk because `Sample` is pure.
-local SKIRT = 1
+-- A chunk samples its own `CHUNK + 1` columns plus a three-stud skirt: the
+-- painted slope and curvature are needed one stud outside the chunk (the detail
+-- texture reaches that far), the slope is smoothed over its neighbours, and
+-- each raw slope reads one stud further. The skirt agrees with the next chunk
+-- because `Sample` is pure.
+local SKIRT = 3
 local SPAN = CHUNK + 1 + SKIRT * 2
 
 -- Everything one chunk keeps per sample: the height, mountain weight and
@@ -402,14 +404,17 @@ end
 -- The colour of one sample, from its height, mountain weight, slope,
 -- curvature and the two material fields. Height picks the band, slope
 -- overrides it (nothing grows or settles on a cliff), and curvature darkens
--- hollows and lifts crests as a cheap stand-in for occlusion.
+-- hollows and lifts crests as a cheap stand-in for occlusion. `fine` is the
+-- detail texture's sub-stud noise (zero in a base texture): it breaks every
+-- material edge into an irregular line and grains the surface.
 local function Paint(
 	height: number,
 	mountain: number,
 	slope: number,
 	curvature: number,
 	moisture: number,
-	speckle: number
+	speckle: number,
+	fine: number
 ): (number, number, number)
 	local r, g, b
 
@@ -421,39 +426,46 @@ local function Paint(
 	else
 		local above = height - SEA_LEVEL
 
-		local lush = SmoothStep(-0.5, 0.5, moisture)
+		local lush = SmoothStep(-0.5, 0.5, moisture + fine * 0.15)
 		r = GRASS_DRY[1] + (GRASS_LUSH[1] - GRASS_DRY[1]) * lush
 		g = GRASS_DRY[2] + (GRASS_LUSH[2] - GRASS_DRY[2]) * lush
 		b = GRASS_DRY[3] + (GRASS_LUSH[3] - GRASS_DRY[3]) * lush
 
-		local forest = SmoothStep(0.15, 0.55, moisture + speckle * 0.08) * (1 - SmoothStep(FOREST_TOP - 6, FOREST_TOP, above))
+		local forest = SmoothStep(0.15, 0.55, moisture + speckle * 0.08 + fine * 0.06)
+			* (1 - SmoothStep(FOREST_TOP - 6, FOREST_TOP, above))
 		r, g, b = Mix(r, g, b, FOREST, forest)
-		r, g, b = Mix(r, g, b, ALPINE, SmoothStep(ALPINE_LINE - 8, ALPINE_LINE + 6, above + speckle * 5))
+		r, g, b = Mix(r, g, b, ALPINE, SmoothStep(ALPINE_LINE - 8, ALPINE_LINE + 6, above + speckle * 5 + fine * 1.5))
 		-- Beaches gather on dry, gentle shores; wet ground grows to the water.
-		local beach = (1 - SmoothStep(BEACH_TOP - 1, BEACH_TOP, above + speckle * 0.6))
+		local beach = (1 - SmoothStep(BEACH_TOP - 1, BEACH_TOP, above + speckle * 0.6 + fine * 0.4))
 			* (1 - SmoothStep(0.3, 0.6, slope))
 			* (1 - SmoothStep(-0.1, 0.4, moisture - speckle * 0.3))
 		r, g, b = Mix(r, g, b, SAND, beach)
 		-- Turf holds on lowland hillsides; scree shows on slopes in the
 		-- mountains, and only on the steepest banks below them.
-		local bare = slope + speckle * 0.06 - 0.25 * (1 - mountain)
+		local bare = slope + speckle * 0.06 + fine * 0.08 - 0.25 * (1 - mountain)
 		r, g, b = Mix(r, g, b, SCREE, SmoothStep(TURF_SLOPE, SCREE_SLOPE, bare))
 
 		-- Strata: rock alternates light and dark with height, bent by the
-		-- moisture field so the layers are not perfect contour lines.
-		local layer = 0.5 + 0.5 * math.sin(above * 0.45 + moisture * 4 + speckle * 0.6)
-		local rock = SmoothStep(SCREE_SLOPE, ROCK_SLOPE, slope + speckle * 0.08)
+		-- moisture field so the layers are not perfect contour lines. They fade
+		-- on the steepest faces, where a band would be narrower than a texel.
+		local strata = 1 - SmoothStep(1.8, 3.2, slope)
+		local layer = 0.5 + 0.5 * strata * math.sin(above * 0.45 + moisture * 4 + speckle * 0.6)
+		local rock = SmoothStep(SCREE_SLOPE, ROCK_SLOPE, slope + speckle * 0.08 + fine * 0.1)
 		if rock > 0 then
 			r += (ROCK_DARK[1] + (ROCK_LIGHT[1] - ROCK_DARK[1]) * layer - r) * rock
 			g += (ROCK_DARK[2] + (ROCK_LIGHT[2] - ROCK_DARK[2]) * layer - g) * rock
 			b += (ROCK_DARK[3] + (ROCK_LIGHT[3] - ROCK_DARK[3]) * layer - b) * rock
 		end
 
-		local snowLine = SNOW_LINE + speckle * 4 - moisture * 6
-		r, g, b = Mix(r, g, b, SNOW, SmoothStep(snowLine - 4, snowLine + 4, above) * (1 - SmoothStep(0.75, 1.15, slope)))
+		-- Snow lies below a line jittered at every scale and slides off steep
+		-- ground over a wide slope range, so its edge is ragged rather than a
+		-- contour or a slope threshold traced along the sample grid.
+		local snowLine = SNOW_LINE + speckle * 4 + fine * 1.5 - moisture * 6
+		local settles = 1 - SmoothStep(0.6, 1.35, slope + speckle * 0.1 + fine * 0.12)
+		r, g, b = Mix(r, g, b, SNOW, SmoothStep(snowLine - 5, snowLine + 5, above) * settles)
 	end
 
-	local shade = clamp(1 - curvature * 0.06, 0.75, 1.1) * (1 + speckle * 0.05)
+	local shade = clamp(1 - curvature * 0.06, 0.75, 1.1) * (1 + speckle * 0.05 + fine * 0.05)
 	return r * shade, g * shade, b * shade
 end
 
@@ -467,7 +479,9 @@ local triangles = 0
 -- `Destroy` rather than a walk of `Workspace`. The mesh and the image have no
 -- parent (a `MeshPart` names them by content id), so they are held here and
 -- destroyed with the part; otherwise every chunk ever built would leak both.
-type Chunk = { Part: Instance, Mesh: Instance, Image: Instance }
+-- `Base` keeps the base texture's pixels, so dropping a detail texture is a
+-- copy rather than a repaint; `Detailed` says which one the image holds.
+type Chunk = { Part: Instance, Mesh: Instance, Image: EditableImage, Base: buffer, Detailed: boolean }
 
 local chunks: { [string]: Chunk } = {}
 
@@ -504,6 +518,193 @@ end
 -- and the edge texels match the chunk next door.
 local TEXELS = CHUNK + 1
 
+-- Detail textures: the chunks within `NEAR` of the subject are repainted at
+-- `DETAIL_DENSITY` texels a stud, with a fine noise breaking every material
+-- edge. A detail texture is `DETAIL_DENSITY` times as wide as the base one and
+-- is read through the same UVs, so its texel `k` sits at stud
+-- `k / DETAIL_DENSITY - (DETAIL_DENSITY - 1) / (2 * DETAIL_DENSITY)`: one
+-- world lattice of quarter studs shared by every chunk, which is what lets two
+-- detailed neighbours agree texel for texel along their seam. A chunk keeps its
+-- detail until it is further than `NEAR_KEEP`, so a subject crossing a chunk
+-- boundary back and forth does not repaint the same chunk.
+local DETAIL_DENSITY = 4
+local DETAIL_TEXELS = TEXELS * DETAIL_DENSITY
+local DETAIL_OFFSET = (DETAIL_DENSITY - 1) / (2 * DETAIL_DENSITY)
+local NEAR = 1
+local NEAR_KEEP = NEAR + 1
+
+-- Detail texel rows painted per tick: fixed work, like `SAMPLE_ROWS_PER_TICK`.
+local DETAIL_ROWS_PER_TICK = 10
+
+-- The fine noise behind the detail texture, and how far into a chunk it fades
+-- in from the chunk grid lines, in studs. The fade is a function of the world
+-- position, so both sides of a seam fade alike, and a detailed chunk's edge
+-- matches a neighbour that has only its base texture.
+local FINE = LayerOf(10)
+local FINE_SCALE = 1 / 1.3
+local FINE_FADE = 1.5
+
+-- Slope and curvature at every stud from `-1` to `CHUNK + 1`, in rows of
+-- `SURFACE_SPAN`. `SurfaceIndex(gx, gz)` is where stud `(gx, gz)` sits.
+local SURFACE_SPAN = CHUNK + 3
+
+local function SurfaceIndex(gx: number, gz: number): number
+	return (gz + 1) * SURFACE_SPAN + gx + 2
+end
+
+type Surface = { Slope: { number }, Curvature: { number } }
+
+-- Slope (rise per stud) and curvature (the 4-neighbour Laplacian) from a
+-- block's heights. The slope is the mean over the stud and its eight
+-- neighbours: a material edge that follows slope then spreads over a few
+-- texels instead of stepping between two, which on a steep face (where one
+-- texel covers several studs of height) reads as a row of teeth.
+local function SurfaceOf(block: Block): Surface
+	local heights = block.Height
+	local size = SURFACE_SPAN * SURFACE_SPAN
+	local slopes = table.create(size, 0)
+	local curvatures = table.create(size, 0)
+
+	-- Raw slope from `-2` to `CHUNK + 2`, in rows of `rawSpan`.
+	local rawSpan = CHUNK + 5
+	local raw = table.create(rawSpan * rawSpan, 0)
+	for gz = -2, CHUNK + 2 do
+		for gx = -2, CHUNK + 2 do
+			local index = IndexOf(gx, gz)
+			local dx = heights[index + 1] - heights[index - 1]
+			local dz = heights[index + SPAN] - heights[index - SPAN]
+			raw[(gz + 2) * rawSpan + gx + 3] = math.sqrt(dx * dx + dz * dz) * 0.5
+		end
+	end
+
+	for gz = -1, CHUNK + 1 do
+		for gx = -1, CHUNK + 1 do
+			local centre = (gz + 2) * rawSpan + gx + 3
+			local sum = 0
+			for offset = -rawSpan, rawSpan, rawSpan do
+				sum += raw[centre + offset - 1] + raw[centre + offset] + raw[centre + offset + 1]
+			end
+			local index = IndexOf(gx, gz)
+			local at = SurfaceIndex(gx, gz)
+			slopes[at] = sum / 9
+			curvatures[at] = heights[index + 1] + heights[index - 1] + heights[index + SPAN] + heights[index - SPAN]
+				- 4 * heights[index]
+		end
+	end
+	return { Slope = slopes, Curvature = curvatures }
+end
+
+local function WriteTexel(pixels: buffer, texel: number, r: number, g: number, b: number)
+	buffer.writeu8(pixels, texel, clamp(r, 0, 255) // 1)
+	buffer.writeu8(pixels, texel + 1, clamp(g, 0, 255) // 1)
+	buffer.writeu8(pixels, texel + 2, clamp(b, 0, 255) // 1)
+	buffer.writeu8(pixels, texel + 3, 255)
+end
+
+-- The base texture: one texel per vertex, painted from the vertex's own data.
+local function PaintBase(block: Block, surface: Surface): buffer
+	local pixels = buffer.create(TEXELS * TEXELS * 4)
+	for gz = 0, CHUNK do
+		for gx = 0, CHUNK do
+			local index = IndexOf(gx, gz)
+			local at = SurfaceIndex(gx, gz)
+			local r, g, b = Paint(
+				block.Height[index],
+				block.Mountain[index],
+				surface.Slope[at],
+				surface.Curvature[at],
+				block.Moisture[index],
+				block.Speckle[index],
+				0
+			)
+			WriteTexel(pixels, (gz * TEXELS + gx) * 4, r, g, b)
+		end
+	end
+	return pixels
+end
+
+-- How strongly the fine noise applies at a world coordinate: zero on the chunk
+-- grid lines, full `FINE_FADE` studs away from them.
+local function FineWeight(x: number, z: number): number
+	local fx = x % CHUNK
+	local fz = z % CHUNK
+	local edge = math.min(fx, CHUNK - fx, fz, CHUNK - fz)
+	return clamp(edge / FINE_FADE, 0, 1)
+end
+
+-- A field blended between the four studs whose first is `index`, `width` apart
+-- in rows.
+local function Bilinear(
+	field: { number },
+	index: number,
+	width: number,
+	w00: number,
+	w10: number,
+	w01: number,
+	w11: number
+): number
+	return field[index] * w00 + field[index + 1] * w10 + field[index + width] * w01 + field[index + width + 1] * w11
+end
+
+-- Paints detail texel rows `[first, past)` of a chunk whose first corner is at
+-- `(baseX, baseZ)`. Every input is interpolated bilinearly between the studs
+-- around the texel, then the fine noise jitters the material edges, so the
+-- colour is a pure function of the texel's world position.
+local function PaintDetailRows(
+	block: Block,
+	surface: Surface,
+	pixels: buffer,
+	baseX: number,
+	baseZ: number,
+	first: number,
+	past: number
+)
+	local heights = block.Height
+	local mountains = block.Mountain
+	local moistures = block.Moisture
+	local speckles = block.Speckle
+	local slopes = surface.Slope
+	local curvatures = surface.Curvature
+	local step = 1 / DETAIL_DENSITY
+	for row = first, past - 1 do
+		local sz = row * step - DETAIL_OFFSET
+		local iz = math.floor(sz)
+		local tz = sz - iz
+		local z = baseZ + sz
+		for column = 0, DETAIL_TEXELS - 1 do
+			local sx = column * step - DETAIL_OFFSET
+			local ix = math.floor(sx)
+			local tx = sx - ix
+			local x = baseX + sx
+
+			local index = IndexOf(ix, iz)
+			local at = SurfaceIndex(ix, iz)
+			local w00 = (1 - tx) * (1 - tz)
+			local w10 = tx * (1 - tz)
+			local w01 = (1 - tx) * tz
+			local w11 = tx * tz
+
+			local fine = (
+				noise(x * FINE_SCALE + FINE.X, FINE.Y, z * FINE_SCALE + FINE.Z)
+				+ 0.5 * noise(x * FINE_SCALE * 2.3 + FINE.Z, FINE.Y + 3.7, z * FINE_SCALE * 2.3 + FINE.X)
+			)
+				* NOISE_GAIN
+				* FineWeight(x, z)
+
+			local r, g, b = Paint(
+				Bilinear(heights, index, SPAN, w00, w10, w01, w11),
+				Bilinear(mountains, index, SPAN, w00, w10, w01, w11),
+				Bilinear(slopes, at, SURFACE_SPAN, w00, w10, w01, w11),
+				Bilinear(curvatures, at, SURFACE_SPAN, w00, w10, w01, w11),
+				Bilinear(moistures, index, SPAN, w00, w10, w01, w11),
+				Bilinear(speckles, index, SPAN, w00, w10, w01, w11),
+				fine
+			)
+			WriteTexel(pixels, (row * DETAIL_TEXELS + column) * 4, r, g, b)
+		end
+	end
+end
+
 -- One chunk: `CHUNK + 1` samples a side, sharing its first and last columns
 -- with its neighbours so the surface is continuous.
 --
@@ -531,34 +732,17 @@ local function BuildSampledChunk(cx: number, cz: number, block: Block)
 	local centreY = (lowest + highest) / 2
 	local centreZ = baseZ + CHUNK / 2
 
-	-- Positions, normals and UVs in one `SetGeometry` transaction; texels in
-	-- one buffer. The vertex id of `(gx, gz)` is `gz * span + gx`, and its texel
-	-- is row `gz`, column `gx`.
-	local pixels = buffer.create(TEXELS * TEXELS * 4)
+	-- Positions, normals and UVs in one `SetGeometry` transaction. The vertex
+	-- id of `(gx, gz)` is `gz * span + gx`, and its base texel is row `gz`,
+	-- column `gx`.
 	local vertices = {}
 	for gz = 0, CHUNK do
 		for gx = 0, CHUNK do
 			local index = IndexOf(gx, gz)
-			local height = heights[index]
-			local east = heights[index + 1]
-			local west = heights[index - 1]
-			local south = heights[index + SPAN]
-			local north = heights[index - SPAN]
-			local dx = east - west
-			local dz = south - north
-			local slope = math.sqrt(dx * dx + dz * dz) * 0.5
-			local curvature = east + west + south + north - 4 * height
-
-			local r, g, b =
-				Paint(height, block.Mountain[index], slope, curvature, block.Moisture[index], block.Speckle[index])
-			local texel = (gz * TEXELS + gx) * 4
-			buffer.writeu8(pixels, texel, clamp(r, 0, 255) // 1)
-			buffer.writeu8(pixels, texel + 1, clamp(g, 0, 255) // 1)
-			buffer.writeu8(pixels, texel + 2, clamp(b, 0, 255) // 1)
-			buffer.writeu8(pixels, texel + 3, 255)
-
+			local dx = heights[index + 1] - heights[index - 1]
+			local dz = heights[index + SPAN] - heights[index - SPAN]
 			table.insert(vertices, {
-				Position = Vector3.new(baseX + gx - centreX, height - centreY, baseZ + gz - centreZ),
+				Position = Vector3.new(baseX + gx - centreX, heights[index] - centreY, baseZ + gz - centreZ),
 				Normal = Vector3.new(-dx, 2, -dz).Unit,
 				UV = Vector2.new((gx + 0.5) / TEXELS, (gz + 0.5) / TEXELS),
 			})
@@ -566,7 +750,9 @@ local function BuildSampledChunk(cx: number, cz: number, block: Block)
 	end
 
 	-- Two triangles a cell, wound counter-clockwise seen from above so the
-	-- surface faces the sky.
+	-- surface faces the sky. Each cell is split along the diagonal whose ends
+	-- are closer in height, so a ridge or a cliff running across the grid
+	-- follows the surface instead of zig-zagging one stud at a time.
 	local indices: { number } = {}
 	for gz = 0, CHUNK - 1 do
 		for gx = 0, CHUNK - 1 do
@@ -574,23 +760,36 @@ local function BuildSampledChunk(cx: number, cz: number, block: Block)
 			local b = a + 1
 			local c = a + span
 			local d = c + 1
+			local index = IndexOf(gx, gz)
+			local across = math.abs(heights[index + 1] - heights[index + SPAN])
+			local along = math.abs(heights[index] - heights[index + SPAN + 1])
 
-			table.insert(indices, a)
-			table.insert(indices, c)
-			table.insert(indices, b)
-			table.insert(indices, b)
-			table.insert(indices, c)
-			table.insert(indices, d)
+			if across <= along then
+				table.insert(indices, a)
+				table.insert(indices, c)
+				table.insert(indices, b)
+				table.insert(indices, b)
+				table.insert(indices, c)
+				table.insert(indices, d)
+			else
+				table.insert(indices, a)
+				table.insert(indices, c)
+				table.insert(indices, d)
+				table.insert(indices, a)
+				table.insert(indices, d)
+				table.insert(indices, b)
+			end
 		end
 	end
 	triangles += CHUNK * CHUNK * 2
 
+	local base = PaintBase(block, SurfaceOf(block))
 	local image = Instance.new("EditableImage")
 	image.Name = `TerrainTexture_{cx}_{cz}`
 	assert(image:Resize(TEXELS, TEXELS), "terrain texture size was refused")
 	-- The palette is authored as sRGB bytes; read as linear it washes out.
 	image.ColorSpace = "srgb"
-	assert(image:FromBuffer(pixels), "terrain texture buffer was refused")
+	assert(image:FromBuffer(base), "terrain texture buffer was refused")
 
 	local mesh = Instance.new("EditableMesh")
 	assert(mesh:SetGeometry(vertices, indices), "terrain mesh transaction was cancelled")
@@ -617,7 +816,7 @@ local function BuildSampledChunk(cx: number, cz: number, block: Block)
 	part.CanCollide = false
 	table.insert(settling, { Part = part, Geometry = mesh.ContentId })
 
-	chunks[KeyOf(cx, cz)] = { Part = part, Mesh = mesh, Image = image }
+	chunks[KeyOf(cx, cz)] = { Part = part, Mesh = mesh, Image = image, Base = base, Detailed = false }
 	built += 1
 end
 
@@ -639,7 +838,7 @@ water.CanCollide = false
 water.Size = Vector3.new(WATER_REACH, 0.4, WATER_REACH)
 water.Position = Vector3.new(0, SEA_LEVEL, 0)
 water.Color = Color3.fromRGB(38, 92, 118)
-water.Transparency = 0.2
+water.Transparency = 0.35
 water.Parent = workspace
 
 -- --- the light -------------------------------------------------------------
@@ -911,6 +1110,120 @@ local function AdvanceSampling(cx: number, cz: number): boolean
 	return true
 end
 
+-- One chunk being repainted at detail resolution: its block is sampled again,
+-- then its texels painted, both across ticks, and the image swaps in one
+-- commit. Re-sampling costs a few ticks and saves holding every chunk's
+-- samples for the moment it comes near.
+type DetailJob = {
+	Cx: number,
+	Cz: number,
+	BaseX: number,
+	BaseZ: number,
+	Block: Block,
+	NextRow: number,
+	Surface: Surface?,
+	Pixels: buffer,
+	NextTexelRow: number,
+}
+
+local detailing: DetailJob? = nil
+local detailed = 0
+
+local function AdvanceDetail(cx: number, cz: number): boolean
+	local job = detailing
+	if job == nil then
+		return false
+	end
+
+	local chunk = chunks[KeyOf(job.Cx, job.Cz)]
+	if chunk == nil or math.abs(job.Cx - cx) > NEAR_KEEP or math.abs(job.Cz - cz) > NEAR_KEEP then
+		detailing = nil
+		return false
+	end
+
+	if job.NextRow < SPAN then
+		local past = math.min(job.NextRow + SAMPLE_ROWS_PER_TICK, SPAN)
+		SampleRows(job.Block, job.BaseX, job.BaseZ, job.NextRow, past)
+		job.NextRow = past
+		return true
+	end
+
+	local surface = job.Surface
+	if surface == nil then
+		job.Surface = SurfaceOf(job.Block)
+		return true
+	end
+
+	local past = math.min(job.NextTexelRow + DETAIL_ROWS_PER_TICK, DETAIL_TEXELS)
+	PaintDetailRows(job.Block, surface, job.Pixels, job.BaseX, job.BaseZ, job.NextTexelRow, past)
+	job.NextTexelRow = past
+	if past < DETAIL_TEXELS then
+		return true
+	end
+
+	-- `Resize` starts a fresh image, so the colour space is set again after it.
+	assert(chunk.Image:Resize(DETAIL_TEXELS, DETAIL_TEXELS), "terrain detail size was refused")
+	chunk.Image.ColorSpace = "srgb"
+	assert(chunk.Image:FromBuffer(job.Pixels), "terrain detail buffer was refused")
+	chunk.Detailed = true
+	detailing = nil
+	detailed += 1
+	return true
+end
+
+-- Starts the nearest chunk within `NEAR` that has only its base texture.
+local function StartDetail(cx: number, cz: number): boolean
+	local best = math.huge
+	local jobX = 0
+	local jobZ = 0
+	for dz = -NEAR, NEAR do
+		for dx = -NEAR, NEAR do
+			local chunk = chunks[KeyOf(cx + dx, cz + dz)]
+			local distance = dx * dx + dz * dz
+			if chunk ~= nil and not chunk.Detailed and distance < best then
+				best = distance
+				jobX = cx + dx
+				jobZ = cz + dz
+			end
+		end
+	end
+	if best == math.huge then
+		return false
+	end
+
+	detailing = {
+		Cx = jobX,
+		Cz = jobZ,
+		BaseX = jobX * CHUNK,
+		BaseZ = jobZ * CHUNK,
+		Block = NewBlock(jobX * CHUNK, jobZ * CHUNK),
+		NextRow = 0,
+		Surface = nil,
+		Pixels = buffer.create(DETAIL_TEXELS * DETAIL_TEXELS * 4),
+		NextTexelRow = 0,
+	}
+	return AdvanceDetail(cx, cz)
+end
+
+-- Puts one chunk that has left `NEAR_KEEP` back on its base texture.
+local function DropDetail(cx: number, cz: number): boolean
+	for key, chunk in chunks do
+		if chunk.Detailed then
+			local comma = string.find(key, ",", 1, true)
+			local kx = tonumber(string.sub(key, 1, (comma :: number) - 1)) :: number
+			local kz = tonumber(string.sub(key, (comma :: number) + 1)) :: number
+			if math.abs(kx - cx) > NEAR_KEEP or math.abs(kz - cz) > NEAR_KEEP then
+				assert(chunk.Image:Resize(TEXELS, TEXELS), "terrain texture size was refused")
+				chunk.Image.ColorSpace = "srgb"
+				assert(chunk.Image:FromBuffer(chunk.Base), "terrain texture buffer was refused")
+				chunk.Detailed = false
+				return true
+			end
+		end
+	end
+	return false
+end
+
 local function Stream()
 	local at = SubjectPosition()
 	local cx = ChunkOf(at.X)
@@ -963,7 +1276,13 @@ local function Stream()
 		return
 	end
 
-	-- Nothing left to build, so drop whatever has fallen out of `KEEP`.
+	-- Nothing left to build, so the near ring gets its detail, one chunk and
+	-- one step at a time, and detail that has fallen behind is dropped.
+	if AdvanceDetail(cx, cz) or StartDetail(cx, cz) or DropDetail(cx, cz) then
+		return
+	end
+
+	-- Nothing left to paint, so drop whatever has fallen out of `KEEP`.
 	for key, chunk in chunks do
 		local comma = string.find(key, ",", 1, true)
 		local kx = tonumber(string.sub(key, 1, (comma :: number) - 1)) :: number
