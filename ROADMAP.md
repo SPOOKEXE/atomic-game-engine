@@ -46,20 +46,22 @@ Each version remains active until its outstanding validation and optimization ga
 ### v0.26.2
 
 CURRENT:
-- [_] Separate blackhole lens effect from the light emission behavior. That way we can use the lens effect anywhere without the effect. Maybe a LightEmitter (has near-same components as particleemitter but emits a light field)?
-- [_] Add AutoLOD to Models and Folders so it auto-applies to items underneath (maybe make the component generalised for any).
-- [_] Add a "ReplicateDescendants" property to Replicate components too so that you can disable replicating children under an entity. Handle cases when they've already replicated and its disabled (i.e. remove from clients view).
-- [_] Add a "AutoLODHider" component with three-level thresholds to "hide" objects as well instead of rendering them.
-- [_] I noticed in PbrMaterialBallDemo that in properties the LOD options are available, but in the components widget they are not.
-- [_] Add team test (run server on team create host machine, everyone can join team test, when host stops server all disconnect / cancel connecting).
-- [_] Add a team create chat if not already done
-- [_] Test 16 person team test and improve where needed
-- [_] BUG: portal does not render lights that travel through (same and maybe other) portals. The portal light demo has it.
-- [_] Solve all the bugs I found separately (/run/media/declan/SECONDARY/Everything/Atomic-Game-Engine/bugs/).
+- [x] Separate blackhole lens effect from the light emission behavior. That way we can use the lens effect anywhere without the effect. Maybe a LightEmitter (has near-same components as particleemitter but emits a light field)?
+- [x] Add AutoLOD to Models and Folders so it auto-applies to items underneath (maybe make the component generalised for any).
+- [x] Add a "ReplicateDescendants" property to Replicate components too so that you can disable replicating children under an entity. Handle cases when they've already replicated and its disabled (i.e. remove from clients view).
+- [x] Add a "AutoLODHider" component to "hide" objects as well instead of rendering them (one `LODHideDistance` instead of three thresholds, by request).
+- [x] I noticed in PbrMaterialBallDemo that in properties the LOD options are available, but in the components widget they are not.
+- [x] Add team test (run server on team create host machine, everyone can join team test, when host stops server all disconnect / cancel connecting).
+- [x] Add a team create chat if not already done
+- [x] Test 16 person team test and improve where needed
+- [x] BUG: portal does not render lights that travel through (same and maybe other) portals. The portal light demo has it.
+- [x] Solve all the bugs I found separately (/run/media/declan/SECONDARY/Everything/Atomic-Game-Engine/bugs/).
+
+- [_] Start a server `Script` added at runtime. Only the client role runs new scripts (`Runtime::RunNewScripts`), so a server script cloned or parented in while the game runs never starts; `StressScripts.luau` uses closures for this reason. Maybe just don't replicate server scripts altogether.
+- [_] Completely fix NodeGraph UI element and functionality in full (Nodes + Ports + Connecting ports + Dragging around + Insertion + Viewing + Supported Node Visualisations (progress bars, state text, coloring the outline), etc). Really polish and ensure its functioning properly with all interactions.
+- [_] Consider merging the avbd physics improvements or revisit it first and consider any improvements. Reconcile code since its from an outdated commit pre-refactor-changes.
 
 STUDIO:
-- [_] Consider merging the avbd physics improvements or revisit it first and consider any improvements. Reconcile code since its from an outdated commit pre-refactor-changes.
-- [_] Start a server `Script` added at runtime. Only the client role runs new scripts (`Runtime::RunNewScripts`), so a server script cloned or parented in while the game runs never starts; `StressScripts.luau` uses closures for this reason. Maybe just don't replicate server scripts altogether.
 - [_] Build out the script editor and polish the workflow around it
 - [_] Add preference options for external editors for the game - temporary two way sync in filesystem?
 - [_] Remake all the demos, prune non-required ones, make each demo meaningful and display many features at once for automated tests.
@@ -76,7 +78,6 @@ STUDIO:
 - [_] Native PNG for scripting and engine (buffer in for pixels, png bytes out) or (png bytes in, buffer out for pixels), To and From PNG/Buffer/Array(2D)/flat array with width/height params
 - [_] Native Gltf for scripting and engine, same behavior above but whatever gltf needs
 - [_] Build geometry nodes into the engine as well from the plugin. Basically points along the mesh that track where it is when it deforms, and can be used to help animate and whatnot by cloth simulation / soft-body manipulation via scripting or engine.
-- [_] Completely fix NodeGraph UI element and functionality in full (Nodes + Ports + Connecting ports + Dragging around + Insertion + Viewing + Supported Node Visualisations (progress bars, state text, coloring the outline), etc). Really polish and ensure its functioning properly with all interactions.
 
 IMAGECOMPOSER:
 - [_] PBR textures support subgraphs
