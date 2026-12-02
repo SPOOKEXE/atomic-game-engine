@@ -1998,8 +1998,26 @@ namespace server {
 
 				// `Publishing` is non-null here because `PositionOf` answered,
 				// and that is the only way it does.
+				//
+				// **The viewer's own body is passed through.** The viewpoint is
+				// the centre of the character's root part, so a ray from it
+				// starts inside that collider and its nearest hit is the root
+				// at distance zero - which read as "blocked" for every entity
+				// in the world. Triggers are volumes, not walls, and do not hide
+				// anything either.
+				std::array<engine::ecs::Entity, 2> viewer{};
+				if (const auto found = Players.find(client.Index);
+					found != Players.end() && found->second.Generation == client.Generation) {
+					const engine::ecs::Entity model =
+						engine::scene::CharacterOf(*Publishing, found->second.Instance);
+					const auto *rig = Publishing->Get<engine::scene::Character>(model);
+					viewer = {model, rig != nullptr ? rig->Root : engine::ecs::NULL_ENTITY};
+				}
+				engine::physics::RaycastFilter filter;
+				filter.Ignore = viewer;
+				filter.IncludeTriggers = false;
 				const engine::core::Ray ray(eye, gap.Unit());
-				const auto hit = engine::physics::Raycast(*Publishing, ray, distance);
+				const auto hit = engine::physics::Raycast(*Publishing, ray, distance, filter);
 
 				// **A margin, because the entity is hit by its own ray.** Ten
 				// centimetres is well inside anything a wall could be and well
