@@ -3379,11 +3379,14 @@ namespace engine::render {
 		bool EnsureDeferredLightingDirectional();
 		bool EnsureDeferredLocalLight();
 		bool EnsureDeferredLocalLightAccumulation();
+		// The additive fog pass for one shadow-casting local light.
+		bool EnsureVolumeLocalShadow();
 		SDL_GPUGraphicsPipeline *AmbientResponsePipeline = nullptr;
 		SDL_GPUGraphicsPipeline *DeferredLightingBaselinePipeline = nullptr;
 		SDL_GPUGraphicsPipeline *DeferredLightingDirectionalPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *DeferredLocalLightPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *DeferredLocalLightAccumulationPipeline = nullptr;
+		SDL_GPUGraphicsPipeline *VolumeLocalShadowPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *AmbientMergePipeline = nullptr;
 		SDL_GPUGraphicsPipeline *AmbientCorrectPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *DirectionalCorrectPipeline = nullptr;

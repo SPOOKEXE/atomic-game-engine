@@ -1151,6 +1151,7 @@ namespace engine::render {
 			  State->DeferredLightingBaselinePipeline,
 			  State->DeferredLightingDirectionalPipeline,
 			  State->DeferredLocalLightAccumulationPipeline,
+			  State->VolumeLocalShadowPipeline,
 			  State->AmbientMergePipeline,
 			  State->AmbientCorrectPipeline,
 			  State->DirectionalCorrectPipeline,

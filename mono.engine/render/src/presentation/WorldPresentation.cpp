@@ -31,6 +31,8 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/content/ShaderLens.hpp>
+#include <engine/scene/environment/LightEmitter.hpp>
 #include <engine/scene/environment/LocalLight.hpp>
 #include <engine/weather/Clock.hpp>
 
@@ -1701,6 +1703,24 @@ namespace engine::render {
 			light.ConeCosine = source.ConeCosine;
 			light.Shadows = bulb.Shadows;
 
+			lights.push_back(light);
+		});
+
+		// A light field is also a real point light at its centre, so it lights
+		// fog, clouds, particles and surfaces and casts shadows. Its shadow map
+		// starts past the parent part, which would otherwise hide it entirely.
+		store.Each<const scene::LightEmitter>([&](ecs::Entity entity, const scene::LightEmitter &emitter) {
+			scene::ShaderLensState field;
+			if (!scene::ResolveLightEmitter(store, entity, emitter, field)) return;
+			SceneLight light;
+			light.Position = field.Frame.Position;
+			light.Range = field.Radius;
+			light.Colour = core::Color3{
+				field.Colour.R * field.Strength, field.Colour.G * field.Strength, field.Colour.B * field.Strength
+			};
+			light.Shadows = true;
+			if (const auto *bounds = store.Get<scene::Bounds>(store.ParentOf(entity)))
+				light.ShadowNear = bounds->HalfExtent.Magnitude() + 0.05f;
 			lights.push_back(light);
 		});
 

@@ -1631,9 +1631,11 @@ namespace engine::render {
 		lightUniforms = ToGpu(lights);
 		SceneLightIds.fill({});
 		SceneLightShadows.fill(false);
+		SceneLightShadowNear.fill(0.05f);
 		for (size_t index = 0; index < std::min(lights.size(), MAX_SCENE_LIGHTS); ++index) {
 			SceneLightIds[index] = lights[index].DataFactoryId;
 			SceneLightShadows[index] = lights[index].Shadows;
+			SceneLightShadowNear[index] = lights[index].ShadowNear;
 		}
 
 		// Begin the device timeline before particle preparation because its copy,

@@ -10,9 +10,11 @@
 // warped the scene. A lens therefore bends what is behind it and never glows,
 // and a glow can sit on anything without a lens.
 //
-// It is not a set of real lights. The scene light budget is 16 for the whole
-// view, so a field made of moving point lights would starve every other light
-// in the world. A `PointLight` beside it is still how a glow lights a surface.
+// The renderer also collects each field as one shadow-casting point light at
+// its centre (`render::CollectLights`), so a glow lights surfaces, fog volumes,
+// clouds and particles and casts shadows. It is one light, not a set of them:
+// the scene light budget is 16 for the whole view, and a field competes for it
+// by distance like any `PointLight`.
 //
 // @tier L7 · shared
 

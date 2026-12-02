@@ -9,6 +9,7 @@
 #include "../EnvironmentModes.hpp"
 #include "../SeamLightSelection.hpp"
 #include "../SsaoSettings.hpp"
+#include "capture/LocalShadowFaces.hpp"
 #include "capture/ViewRecording.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 #include "weather/WeatherFallback.hpp"
@@ -1096,22 +1097,6 @@ namespace engine::render {
 				0, 0, float(pbrDimensions.LitWidth), float(pbrDimensions.LitHeight), 0, 1
 			};
 			const SDL_Rect scissor{0, 0, int(pbrDimensions.LitWidth), int(pbrDimensions.LitHeight)};
-			const std::array<glm::vec3, 6> directions{{
-				{1, 0, 0},
-				{-1, 0, 0},
-				{0, 1, 0},
-				{0, -1, 0},
-				{0, 0, 1},
-				{0, 0, -1},
-			}};
-			const std::array<glm::vec3, 6> ups{{
-				{0, -1, 0},
-				{0, -1, 0},
-				{0, 0, 1},
-				{0, 0, -1},
-				{0, -1, 0},
-				{0, -1, 0},
-			}};
 			for (uint32_t lightRow = 0; lightRow < static_cast<uint32_t>(lightUniforms.Count.x); ++lightRow) {
 				if (!recording.SceneLightShadows[lightRow]) continue;
 				LightUniforms selected{};
@@ -1120,26 +1105,13 @@ namespace engine::render {
 				selected.Direction[0] = lightUniforms.Direction[lightRow];
 				selected.Count.x = 1.0f;
 				const bool point = selected.Direction[0].w <= -1.0f;
-				const uint32_t faceCount = point ? 6u : 1u;
-				const glm::vec3 position = glm::vec3(selected.Position[0]);
+				const uint32_t faceCount = LocalShadowFaceCount(selected, 0);
 				for (uint32_t face = 0; face < faceCount; ++face) {
-					glm::mat4 projection;
-					glm::mat4 view;
-					if (point) {
-						projection =
-							glm::perspectiveRH_ZO(glm::radians(90.0f), 1.0f, 0.05f, selected.Position[0].w);
-						view = glm::lookAtRH(position, position + directions[face], ups[face]);
-					} else {
-						const float angle = 2.0f * acos(glm::clamp(selected.Direction[0].w, -0.999f, 0.999f));
-						projection = glm::perspectiveRH_ZO(angle, 1.0f, 0.05f, selected.Position[0].w);
-						const glm::vec3 direction = glm::normalize(glm::vec3(selected.Direction[0]));
-						const glm::vec3 up =
-							std::abs(direction.y) > 0.99f ? glm::vec3{0, 0, 1} : glm::vec3{0, 1, 0};
-						view = glm::lookAtRH(position, position + direction, up);
-					}
-					if (!recording.RecordLocalLightShadow(projection * view)) return false;
+					const glm::mat4 faceViewProjection =
+						LocalShadowFace(selected, 0, face, recording.SceneLightShadowNear[lightRow]);
+					if (!recording.RecordLocalLightShadow(faceViewProjection)) return false;
 					PbrUniforms localUniforms = uniforms;
-					localUniforms.LightViewProjection = projection * view;
+					localUniforms.LightViewProjection = faceViewProjection;
 					localUniforms.Shadow =
 						glm::vec4{1.0f, 1.0f / float(SHADOW_RESOLUTION), point ? float(face) : -1.0f, 0.0f};
 					spillBindings[6] =
@@ -1372,46 +1344,15 @@ namespace engine::render {
 				const bool shadows = recording.SceneLightShadows[lightRow];
 				const bool point = selected.Direction[0].w <= -1.0f;
 				const uint32_t faceCount = shadows && point ? 6u : 1u;
-				const glm::vec3 position = glm::vec3(selected.Position[0]);
-				const std::array<glm::vec3, 6> directions{{
-					{1, 0, 0},
-					{-1, 0, 0},
-					{0, 1, 0},
-					{0, -1, 0},
-					{0, 0, 1},
-					{0, 0, -1},
-				}};
-				const std::array<glm::vec3, 6> ups{{
-					{0, -1, 0},
-					{0, -1, 0},
-					{0, 0, 1},
-					{0, 0, -1},
-					{0, -1, 0},
-					{0, -1, 0},
-				}};
 				for (uint32_t face = 0; face < faceCount; ++face) {
 					PbrUniforms localUniforms = uniforms;
 					localUniforms.Shadow = glm::vec4{0.0f, 0.0f, -1.0f, 0.0f};
 					if (shadows) {
-						glm::mat4 projection;
-						glm::mat4 view;
-						if (point) {
-							projection = glm::perspectiveRH_ZO(
-								glm::radians(90.0f), 1.0f, 0.05f, selected.Position[0].w
-							);
-							view = glm::lookAtRH(position, position + directions[face], ups[face]);
-							localUniforms.Shadow.z = static_cast<float>(face);
-						} else {
-							const float angle =
-								2.0f * acos(glm::clamp(selected.Direction[0].w, -0.999f, 0.999f));
-							projection = glm::perspectiveRH_ZO(angle, 1.0f, 0.05f, selected.Position[0].w);
-							const glm::vec3 direction = glm::normalize(glm::vec3(selected.Direction[0]));
-							const glm::vec3 up =
-								std::abs(direction.y) > 0.99f ? glm::vec3{0, 0, 1} : glm::vec3{0, 1, 0};
-							view = glm::lookAtRH(position, position + direction, up);
-						}
-						if (!recording.RecordLocalLightShadow(projection * view)) return false;
-						localUniforms.LightViewProjection = projection * view;
+						const glm::mat4 faceViewProjection =
+							LocalShadowFace(selected, 0, face, recording.SceneLightShadowNear[lightRow]);
+						if (point) localUniforms.Shadow.z = static_cast<float>(face);
+						if (!recording.RecordLocalLightShadow(faceViewProjection)) return false;
+						localUniforms.LightViewProjection = faceViewProjection;
 						localUniforms.Shadow.x = 1.0f;
 						localUniforms.Shadow.y = 1.0f / float(SHADOW_RESOLUTION);
 						spillBindings[6] =
@@ -2337,6 +2278,19 @@ namespace engine::render {
 			SDL_GPUTextureSamplerBinding{source.Texture, Sampler},
 			SDL_GPUTextureSamplerBinding{DepthTarget.texture, Sampler},
 		};
+		// Shadow-casting lights are flagged out of the main march and added
+		// below, one depth map at a time, so walls shadow them in the fog.
+		LightUniforms fogLights = SceneLights;
+		bool anyShadow = false;
+		for (uint32_t row = 0; row < static_cast<uint32_t>(SceneLights.Count.x); ++row) {
+			if (!SceneLightShadows[row]) continue;
+			fogLights.Colour[row].w = 1.0f;
+			anyShadow = true;
+		}
+		const bool shadowPass = anyShadow && State->EnsureVolumeLocalShadow() && State->EnsureShadow() &&
+								State->ShadowTexture != nullptr;
+		if (!shadowPass)
+			for (uint32_t row = 0; row < MAX_SCENE_LIGHTS; ++row) fogLights.Colour[row].w = 0.0f;
 		Fullscreen(
 			context.Name,
 			State->VolumePipeline,
@@ -2345,14 +2299,62 @@ namespace engine::render {
 			target.Height,
 			bindings,
 			&Uniforms,
-			&SceneLights,
+			&fogLights,
 			SDL_FColor{},
 			nullptr,
 			0,
 			nullptr,
 			State->CloudDensityBuffer
 		);
+		if (shadowPass && !RecordFogLocalShadows(target.Texture, target.Width, target.Height, source.Texture))
+			return false;
 		StageHistoryWrites(context, Command);
+		return true;
+	}
+
+	bool ViewRecording::RecordFogLocalShadows(
+		SDL_GPUTexture *target, uint32_t width, uint32_t height, SDL_GPUTexture *source
+	) {
+		const std::array bindings{
+			SDL_GPUTextureSamplerBinding{source, Sampler},
+			SDL_GPUTextureSamplerBinding{DepthTarget.texture, Sampler},
+			SDL_GPUTextureSamplerBinding{State->ShadowTexture, State->ShadowSampler},
+		};
+		const SDL_GPUViewport viewport{0, 0, float(width), float(height), 0, 1};
+		const SDL_Rect scissor{0, 0, int(width), int(height)};
+		for (uint32_t row = 0; row < static_cast<uint32_t>(SceneLights.Count.x); ++row) {
+			if (!SceneLightShadows[row]) continue;
+			LightUniforms selected{};
+			selected.Position[0] = SceneLights.Position[row];
+			selected.Colour[0] = SceneLights.Colour[row];
+			selected.Direction[0] = SceneLights.Direction[row];
+			selected.Count.x = 1.0f;
+			const bool point = selected.Direction[0].w <= -1.0f;
+			for (uint32_t face = 0; face < LocalShadowFaceCount(selected, 0); ++face) {
+				const glm::mat4 faceViewProjection = LocalShadowFace(selected, 0, face, SceneLightShadowNear[row]);
+				if (!RecordLocalLightShadow(faceViewProjection)) return false;
+				PbrUniforms local = Uniforms;
+				local.LightViewProjection = faceViewProjection;
+				local.Shadow = glm::vec4{1.0f, 1.0f / float(SHADOW_RESOLUTION), point ? float(face) : -1.0f, 0.0f};
+				SDL_GPUColorTargetInfo colour{};
+				colour.texture = target;
+				colour.load_op = SDL_GPU_LOADOP_LOAD;
+				colour.store_op = SDL_GPU_STOREOP_STORE;
+				auto *pass = SDL_BeginGPURenderPass(Command, &colour, 1, nullptr);
+				if (!pass) return false;
+				SDL_BindGPUGraphicsPipeline(pass, State->VolumeLocalShadowPipeline);
+				SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));
+				SDL_GPUBuffer *cloud = State->CloudDensityBuffer;
+				SDL_BindGPUFragmentStorageBuffers(pass, 0, &cloud, 1);
+				SDL_PushGPUFragmentUniformData(Command, 0, &local, sizeof(local));
+				SDL_PushGPUFragmentUniformData(Command, 1, &selected, sizeof(selected));
+				SDL_SetGPUViewport(pass, &viewport);
+				SDL_SetGPUScissor(pass, &scissor);
+				SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+				SDL_EndGPURenderPass(pass);
+				++Result.DrawCalls;
+			}
+		}
 		return true;
 	}
 

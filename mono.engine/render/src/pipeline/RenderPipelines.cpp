@@ -1610,6 +1610,36 @@ namespace engine::render {
 		return DeferredLocalLightAccumulationPipeline != nullptr;
 	}
 
+	bool Renderer::Impl::EnsureVolumeLocalShadow() {
+		if (VolumeLocalShadowPipeline) return true;
+		auto *vertex = LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
+		auto *fragment = LoadShader("volume-local-shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 2, 1);
+		if (vertex && fragment) {
+			// Added over the fog pass's output: scattered light only, alpha kept.
+			SDL_GPUColorTargetDescription target{};
+			target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+			target.blend_state.enable_blend = true;
+			target.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+			target.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+			target.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+			target.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+			target.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+			target.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+			SDL_GPUGraphicsPipelineCreateInfo info{};
+			info.vertex_shader = vertex;
+			info.fragment_shader = fragment;
+			info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+			info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+			info.target_info.color_target_descriptions = &target;
+			info.target_info.num_color_targets = 1;
+			VolumeLocalShadowPipeline = SDL_CreateGPUGraphicsPipeline(Device, &info);
+		}
+		if (vertex) SDL_ReleaseGPUShader(Device, vertex);
+		if (fragment) SDL_ReleaseGPUShader(Device, fragment);
+		return VolumeLocalShadowPipeline != nullptr;
+	}
+
 	bool Renderer::Impl::EnsureLightingEffectPipeline(
 		SDL_GPUGraphicsPipeline *&pipeline, std::string_view shader, uint32_t samplers
 	) {

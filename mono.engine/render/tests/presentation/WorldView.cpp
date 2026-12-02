@@ -15,6 +15,7 @@
 #include <engine/scene/Volume.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/Visibility.hpp>
+#include <engine/scene/environment/LightEmitter.hpp>
 #include <engine/scene/environment/LightingEffects.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/testing/Suite.hpp>
@@ -1126,4 +1127,31 @@ TEST_CASE(
 	render::CollectWorldView(store, owner, frame);
 	CHECK_FALSE(frame.WeatherSimulationLayer.IsValid());
 	CHECK(frame.WeatherTerrainRevision == 0);
+}
+
+TEST_CASE("a light field is collected as a shadow-casting light past its own part", "[render][world-view]") {
+	RegisterViewClasses();
+	ecs::Store store("light-field-collection");
+	const auto workspace = scene::InstallServices(store);
+	const auto anchor = PartAt(store, {3.0f, 1.0f, -2.0f});
+	REQUIRE(store.SetParent(anchor, workspace));
+	const auto field = store.CreateInstance(ecs::Classes::Find(core::Name("LightEmitter")), "glow");
+	REQUIRE(store.SetParent(field, anchor));
+	auto emitter = *store.Get<scene::LightEmitter>(field);
+	emitter.Colour = {1.0f, 0.5f, 0.25f};
+	emitter.Brightness = 4.0f;
+	emitter.Range = 9.0f;
+	store.Set(field, emitter);
+
+	std::vector<render::SceneLight> lights;
+	REQUIRE(render::CollectLights(store, {}, lights) == 1);
+	CHECK(lights[0].Position == core::Vector3{3.0f, 1.0f, -2.0f});
+	CHECK(lights[0].Range == 9.0f);
+	CHECK(lights[0].Colour.G == 2.0f);
+	CHECK(lights[0].Shadows);
+	CHECK(lights[0].ShadowNear > store.Get<scene::Bounds>(anchor)->HalfExtent.Magnitude());
+
+	emitter.Enabled = false;
+	store.Set(field, emitter);
+	CHECK(render::CollectLights(store, {}, lights) == 0);
 }

@@ -302,6 +302,7 @@ namespace engine::render {
 		LightUniforms SceneLights;
 		std::array<core::Name, MAX_SCENE_LIGHTS> SceneLightIds{};
 		std::array<bool, MAX_SCENE_LIGHTS> SceneLightShadows{};
+		std::array<float, MAX_SCENE_LIGHTS> SceneLightShadowNear{};
 		std::array<core::Name, 4> LocalLightCaptureIds{};
 		std::array<bool, 4> LocalLightCaptureMatched{};
 		std::array<bool, 4> LocalLightShadowCaptureAvailable{};
@@ -730,6 +731,10 @@ namespace engine::render {
 		// `shadow`, which is the sun's map and the portal beam atlas beside it.
 		static void RegisterShadowNodes(ContextNodeTable<ViewRecording> &nodes);
 		bool RecordLocalLightShadow(const glm::mat4 &viewProjection);
+		// Adds every shadow-casting local light's scattering in the fog volumes
+		// and clouds over `target`, rendering each light's depth map first.
+		// `source` is the image the fog pass read, bound only to fill its slot.
+		bool RecordFogLocalShadows(SDL_GPUTexture *target, uint32_t width, uint32_t height, SDL_GPUTexture *source);
 		// Clears `target` and draws every shadow caster into it with
 		// `viewProjection`, confined to `region` when one is given.
 		bool RecordCasterDepth(
