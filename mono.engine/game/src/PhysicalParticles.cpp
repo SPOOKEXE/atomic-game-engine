@@ -22,8 +22,19 @@ namespace engine::game {
 		using Q3 = std::array<int64_t, 3>;
 
 		constexpr int64_t ONE = 65536;
-		// Below this speed after a bounce, in Q16 metres per second, a particle rests.
+		// Below this speed away from a surface after a bounce, in Q16 metres per
+		// second, a particle stops hopping: it rolls on a surface gravity holds
+		// it to, and rests on any other.
 		constexpr int64_t REST_SPEED = ONE / 2;
+		// Share of gravity along the surface a rolling solid sphere takes, 5/7.
+		constexpr int64_t ROLLING_SHARE = ONE * 5 / 7;
+		// Rolling resistance: speed lost per second along the surface, as a
+		// fraction of the gravity pressing the particle onto it. Ground flatter
+		// than about 16 degrees cannot keep a particle rolling.
+		constexpr int64_t ROLLING_RESISTANCE = ONE / 5;
+		// How far below a rolling particle, in radii, the ground may drop in one
+		// step before it leaves the surface and falls.
+		constexpr int64_t CONTACT_SKIN = ONE / 2;
 		// Most particles one step may spawn; the low 12 bits of an id.
 		constexpr uint32_t MAX_SPAWNS_PER_STEP = 4095;
 
@@ -180,6 +191,69 @@ namespace engine::game {
 			return (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / ONE;
 		}
 
+		// Q16 length. A correctly rounded double square root gives every
+		// machine the same answer.
+		int64_t Length(const Q3 &value) {
+			const double sum = static_cast<double>(value[0]) * static_cast<double>(value[0]) +
+							   static_cast<double>(value[1]) * static_cast<double>(value[1]) +
+							   static_cast<double>(value[2]) * static_cast<double>(value[2]);
+			return std::llround(std::sqrt(sum));
+		}
+
+		// Gravity a particle on a surface of unit normal `normal` presses into
+		// it with, in Q16 metres per second squared. Zero or less: gravity does
+		// not hold it there.
+		int64_t Pressing(const Q3 &acceleration, const Q3 &normal) {
+			return -Dot(acceleration, normal);
+		}
+
+		// One step of rolling on the surface of `normal`: gravity along the
+		// surface at the rolling share, any motion off the plane removed, then
+		// rolling resistance taken from the speed.
+		void Roll(Q3 &velocity, const Q3 &acceleration, const Q3 &normal, int64_t rate) {
+			const int64_t pressing = Pressing(acceleration, normal);
+			for (int axis = 0; axis < 3; ++axis) {
+				const int64_t along = acceleration[axis] + normal[axis] * pressing / ONE;
+				velocity[axis] += along * ROLLING_SHARE / ONE / rate;
+			}
+			const int64_t off = Dot(velocity, normal);
+			for (int axis = 0; axis < 3; ++axis)
+				velocity[axis] -= normal[axis] * off / ONE;
+			const int64_t speed = Length(velocity);
+			const int64_t loss = pressing * ROLLING_RESISTANCE / ONE / rate;
+			if (speed <= loss) {
+				velocity = {};
+				return;
+			}
+			for (int axis = 0; axis < 3; ++axis)
+				velocity[axis] = velocity[axis] * (speed - loss) / speed;
+		}
+
+		// Where the segment a particle tests this step ends: past `next` by
+		// one radius toward the ground it last hit, so its sphere rather than
+		// its centre stops on ground like that. Without such ground it reaches
+		// along gravity, and without gravity along its motion. A rolling
+		// particle already sits one radius off its ground, so it reaches one
+		// radius ahead and meets only what rises in its way.
+		Q3 Reach(const PhysicalParticle &particle, const Q3 &next, const Q3 &acceleration, int64_t radius) {
+			Q3 toward{};
+			if (particle.Rolling || acceleration == Q3{}) {
+				for (int axis = 0; axis < 3; ++axis)
+					toward[axis] = next[axis] - particle.Position[axis];
+			} else if (Pressing(acceleration, particle.Contact) > 0) {
+				for (int axis = 0; axis < 3; ++axis)
+					toward[axis] = -particle.Contact[axis];
+			} else {
+				toward = acceleration;
+			}
+			const int64_t length = Length(toward);
+			Q3 end = next;
+			if (length == 0) return end;
+			for (int axis = 0; axis < 3; ++axis)
+				end[axis] += toward[axis] * radius / length;
+			return end;
+		}
+
 		void Step(ecs::Store &store, PhysicalParticleRecord &record, uint64_t tick, bool report) {
 			const PhysicalParticleField &field = record.Settings;
 			const int64_t rate = record.TickRate;
@@ -193,14 +267,41 @@ namespace engine::game {
 				particle.Previous = particle.Position;
 				++particle.Age;
 				if (particle.Resting) continue;
-				for (int axis = 0; axis < 3; ++axis)
-					particle.Velocity[axis] += acceleration[axis] / rate;
+				if (particle.Rolling && Pressing(acceleration, particle.Contact) <= 0)
+					particle.Rolling = false;
+				if (particle.Rolling) {
+					Roll(particle.Velocity, acceleration, particle.Contact, rate);
+				} else {
+					for (int axis = 0; axis < 3; ++axis)
+						particle.Velocity[axis] += acceleration[axis] / rate;
+				}
 				Q3 next;
 				for (int axis = 0; axis < 3; ++axis)
 					next[axis] = particle.Position[axis] + particle.Velocity[axis] / rate;
 
-				const auto hit = StaticHit(store, FromQ(particle.Position), FromQ(next));
+				const Q3 reach = Reach(particle, next, acceleration, radius);
+				const auto hit = StaticHit(store, FromQ(particle.Position), FromQ(reach));
 				if (!hit) {
+					if (particle.Rolling) {
+						// Follow the surface: find it under the new position and
+						// sit one radius off it, or fall when it has dropped away.
+						const Q3 &normal = particle.Contact;
+						const int64_t depth = radius + radius * CONTACT_SKIN / ONE;
+						Q3 below;
+						for (int axis = 0; axis < 3; ++axis)
+							below[axis] = next[axis] - normal[axis] * depth / ONE;
+						const auto ground = StaticHit(store, FromQ(next), FromQ(below));
+						const Q3 surface = ground ? ToQ(ground->Normal) : Q3{};
+						if (ground && Pressing(acceleration, surface) > 0) {
+							const Q3 at = ToQ(ground->Position);
+							for (int axis = 0; axis < 3; ++axis)
+								next[axis] = at[axis] + surface[axis] * radius / ONE;
+							particle.Contact = surface;
+							particle.Resting = particle.Velocity == Q3{};
+						} else {
+							particle.Rolling = false;
+						}
+					}
 					particle.Position = next;
 					continue;
 				}
@@ -226,6 +327,8 @@ namespace engine::game {
 				// Rest one radius off the surface so the next step starts outside it.
 				for (int axis = 0; axis < 3; ++axis)
 					particle.Position[axis] = at[axis] + normal[axis] * radius / ONE;
+				particle.Contact = normal;
+				particle.Rolling = false;
 				switch (field.Response) {
 				case scene::ParticleResponse::Die:
 					particle.Age = lifetime;
@@ -241,8 +344,14 @@ namespace engine::game {
 						for (int axis = 0; axis < 3; ++axis)
 							particle.Velocity[axis] -= normal[axis] * kept / ONE;
 					}
-					const int64_t speed = Dot(particle.Velocity, particle.Velocity);
-					if (speed < REST_SPEED * REST_SPEED / ONE) {
+					const int64_t away = Dot(particle.Velocity, normal);
+					if (away >= REST_SPEED) break;
+					if (Pressing(acceleration, normal) > 0) {
+						// Too slow to hop: drop the motion off the surface and roll.
+						for (int axis = 0; axis < 3; ++axis)
+							particle.Velocity[axis] -= normal[axis] * away / ONE;
+						particle.Rolling = true;
+					} else if (Length(particle.Velocity) < REST_SPEED) {
 						particle.Velocity = {};
 						particle.Resting = true;
 					}
