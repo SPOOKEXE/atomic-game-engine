@@ -1208,7 +1208,10 @@ namespace engine::scene {
 			const std::array<ClassId, 11> &allowed
 		) {
 			const ClassId klass = store.ClassOf(instance);
-			if (store.Has<ecs::ClientLocal>(instance) || Classes::Describe(klass).RuntimeLocal) return false;
+			const ecs::ClassInfo &described = Classes::Describe(klass);
+			if (store.Has<ecs::ClientLocal>(instance) || described.RuntimeLocal) return false;
+			// A server `Script` and what it holds stay with the authority.
+			if (described.AuthorityOnly) return false;
 			if (store.Get<ServiceComponent>(instance) != nullptr)
 				return ServiceVisibleToClients(store, instance, allowed);
 			// Replicas own their cameras, so the authority's camera stays here.

@@ -393,6 +393,16 @@ namespace engine::ecs {
 		publishedRevision.fetch_add(1, std::memory_order_release);
 	}
 
+	void Classes::SetAuthorityOnly(ClassId id, bool authorityOnly) {
+		auto &table = Get();
+		std::lock_guard lock(table.Guard);
+		if (!id.IsValid() || id.Index >= table.Entries.size()) {
+			return;
+		}
+		table.Entries[id.Index].Info.AuthorityOnly = authorityOnly;
+		publishedRevision.fetch_add(1, std::memory_order_release);
+	}
+
 	uint64_t Classes::Revision() {
 		return publishedRevision.load(std::memory_order_acquire);
 	}

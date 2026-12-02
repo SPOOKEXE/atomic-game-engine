@@ -855,12 +855,50 @@ to:
   and logged "refusing CreateInstance" at error level on every join, which reads
   as a fault and is the ordinary state of a world that owns nothing.
 
-`Runtime::RunNewScripts` is the other half. `RunWorldScripts` is a host saying
-"start this game" and starts everything it finds, every time it is called; a
-replica fills from the wire, so what it has to ask each tick is what arrived.
+## Scripts start and stop on the tick, in every role
+
+`RunWorldScripts` is a host saying "start this game" and starts everything it
+finds, every time it is called. After that, **`Runtime::UpdateScripts` is the
+one per-tick pass**, and every host's `script-heartbeat` calls it right before
+`Heartbeat`: a dedicated server, a single-player host, Studio Play's authority,
+the examples host and a replica the wire is filling. There is no second
+discovery path for either role.
+
+- **One selection for start-up and for every tick.** `ScriptsIn` by role in a
+  world this host owns, `ClientScriptsIn` in a replica (`Store::AdoptOnly`). A
+  `Script` cloned into `Workspace` on a server starts on the next tick exactly as
+  a `LocalScript` arriving in a replica does, once.
+- **Leaving the selection stops a script.** Disabled, moved where its class does
+  not run (a template container, a plugin root), or destroyed: `StopScript`
+  releases its connections, tasks and waits by their source instance, the same
+  reaping a destroyed instance already got. Enabling it or moving it back starts it again from its top. A script whose
+  top level failed is `Disabled`, so it stops the same way.
+- **Gated, not scanned.** The walk runs only when the layout, a parent, a class,
+  a name, a projection, the local player or the replica's join state moved since
+  the last call; a steady tick of value writes costs a few compares. A changed
+  source path does not restart a running script.
+
 The record of what has already started is the runtime's own - two VMs over one
 world would each answer it separately - which is why it is a member rather than
 a tag on the row.
+
+## A server `Script` never reaches a client
+
+`Script` is `ecs::Classes::SetAuthorityOnly`, so `scene::SyncReplicate` places a
+`Script` and its whole subtree like an instance outside every client-visible
+service: a client that held one is told to forget it, and a late joiner is never
+shown it. Two layers, and neither depends on the other:
+
+- **The text is never a component.** `MirrorSourcePrograms` writes no `Program`
+  row for a `Script`, so its program cannot cross however interest is set, in a
+  scoped world or not.
+- **The instance stays home in any world with services.** Its source path and
+  any `ModuleScript` under it are server code too. A `LocalScript` or a
+  `ModuleScript` a client requires lives in `ReplicatedStorage`,
+  `ReplicatedFirst`, `StarterPlayerScripts` or similar, never under a `Script`.
+  A world with no services declares no visibility restrictions at all (see
+  `scene::CollectClientVisibilityExceptions`), so there only the first layer
+  holds.
 
 ## Portal input follows the client's clock through a transfer
 

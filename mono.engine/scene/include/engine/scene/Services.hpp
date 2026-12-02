@@ -532,10 +532,11 @@ namespace engine::scene {
 	//
 	// The location rule, applied once per instance from the top down: a
 	// client-local instance (marked, or of a runtime-local class) is never
-	// shown; a service is shown when it is exactly Workspace, Lighting,
-	// ReplicatedFirst, ReplicatedStorage, StarterGui, StarterPack, Players,
-	// Teams, StarterPlayerScripts or StarterCharacterScripts and its scope is
-	// not Server; the root GuiService is shown and its children are not; the
+	// shown; an instance of an authority-only class (a server `Script`) is
+	// never shown, and neither is anything under it; a service is shown when
+	// it is exactly Workspace, Lighting, ReplicatedFirst, ReplicatedStorage,
+	// StarterGui, StarterPack, Players, Teams, StarterPlayerScripts or
+	// StarterCharacterScripts and its scope is not Server; the root GuiService is shown and its children are not; the
 	// world camera stays with its authority; anything else follows its parent,
 	// and an orphan is not shown. Everything under an instance carrying
 	// `ecs::WithholdDescendants` is not shown, whatever its own rows say. A row

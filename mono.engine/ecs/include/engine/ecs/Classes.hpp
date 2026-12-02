@@ -381,6 +381,12 @@ namespace engine::ecs {
 		// Derived classes choose separately so authored surface cameras stay content.
 		bool RuntimeLocal = false;
 
+		// This exact class stays with the authority, and so does everything
+		// under an instance of it: `scene::SyncReplicate` places it like an
+		// instance outside every client-visible service. The server still sees,
+		// saves and runs it; only clients never receive it.
+		bool AuthorityOnly = false;
+
 		// Whether Studio may offer this class for insertion. A class can remain
 		// part of `IsA` while being absent from authoring surfaces.
 		bool StudioVisible = true;
@@ -558,10 +564,15 @@ namespace engine::ecs {
 		// Declares viewer ownership for this exact class, without inheriting it.
 		static void SetRuntimeLocal(ClassId id, bool local);
 
+		// Declares that this exact class and its instances' subtrees never
+		// replicate to clients, without inheriting it.
+		static void SetAuthorityOnly(ClassId id, bool authorityOnly);
+
 		// Advances whenever a declaration changes what `Describe` answers for
-		// an existing class: a property list or a viewer-only flag. A cached
-		// property lookup or locality answer is valid while this repeats, and
-		// descriptor pointers stay put while it does.
+		// an existing class: a property list, a viewer-only flag or an
+		// authority-only flag. A cached property lookup or locality answer is
+		// valid while this repeats, and descriptor pointers stay put while it
+		// does.
 		//
 		// @return A counter that only increases.
 		static uint64_t Revision();

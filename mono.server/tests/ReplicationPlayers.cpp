@@ -472,3 +472,64 @@ TEST_CASE("a client holds its own containers and none of anybody else's", "[serv
 	std::error_code ignored;
 	std::filesystem::remove(scene, ignored);
 }
+
+TEST_CASE("a Script cloned in at runtime runs on the server and reaches no client", "[server][replication]") {
+	// The scene clones itself under a Part. The copy is a server `Script` added
+	// while the game runs, so its write on the Part proves the authority started
+	// it; the replicas prove it never crossed, to the first client or a late one.
+	if (!ServerAvailable()) {
+		SKIP("the server program is not built into this preset");
+	}
+
+	const std::filesystem::path scene =
+		std::filesystem::temp_directory_path() / "server_replication_runtime_script.luau";
+	{
+		std::ofstream file(scene, std::ios::trunc);
+		REQUIRE(file);
+		file << "local parent = script.Parent\n"
+			 << "if parent ~= nil and parent.Name == \"RuntimeScriptHost\" then\n"
+			 << "  parent:SetAttribute(\"Starts\", (parent:GetAttribute(\"Starts\") or 0) + 1)\n"
+			 << "  return\n"
+			 << "end\n"
+			 << "local host = Instance.new(\"Part\")\n"
+			 << "host.Name = \"RuntimeScriptHost\"\n"
+			 << "host.Anchored = true\n"
+			 << "host.Parent = workspace\n"
+			 << "local copy = script:Clone()\n"
+			 << "copy.Name = \"ServerOnlyRuntimeScript\"\n"
+			 << "copy.Parent = host\n";
+	}
+
+	Remote first;
+	REQUIRE(first.Start(0, scene.string()));
+	REQUIRE(first.Join(400));
+	Settle(first);
+
+	Remote late;
+	REQUIRE(late.Connect(first.Port));
+	REQUIRE(late.Join(400));
+	Settle(late);
+	Settle(first);
+
+	const engine::ecs::ClassId scriptClass = engine::ecs::Classes::Find(Name("Script"));
+	REQUIRE(scriptClass.IsValid());
+	for (Remote *remote : {&first, &late}) {
+		Store &world = remote->World;
+		const Entity host = world.FindFirstChild(world.FindFirstRoot("Workspace"), "RuntimeScriptHost");
+		REQUIRE(host != engine::ecs::NULL_ENTITY);
+		engine::ecs::AttributeValue starts;
+		REQUIRE(engine::ecs::GetAttribute(world, host, Name("Starts"), starts));
+		CHECK(starts.Double == 1.0);
+
+		bool anyScript = false;
+		world.EachEntity([&](Entity entity) {
+			if (world.InstanceNameOf(entity) == Name("ServerOnlyRuntimeScript") ||
+				world.ClassOf(entity) == scriptClass)
+				anyScript = true;
+		});
+		CHECK_FALSE(anyScript);
+	}
+
+	std::error_code ignored;
+	std::filesystem::remove(scene, ignored);
+}

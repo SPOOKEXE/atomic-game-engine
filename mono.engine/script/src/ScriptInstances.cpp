@@ -237,6 +237,14 @@ namespace engine::script {
 			const ecs::ClassId script = ecs::Classes::Register("Script", container, {});
 			ecs::Classes::Register("LocalScript", container, {});
 
+			// **A server `Script` never reaches a client, and nor does anything
+			// under it.** No client runs one, its text is never mirrored into a
+			// `Program` row, and the instance alone would still name its source
+			// path and carry any `ModuleScript` children it requires - server
+			// code on every client for nothing. `scene::SyncReplicate` places
+			// the whole subtree like one outside every service.
+			ecs::Classes::SetAuthorityOnly(script, true);
+
 			// **A sibling of `Script`, not a kind of one, and that is what makes
 			// it inert.** `ScriptsIn` collects `IsA(Script)` and
 			// `IsA(LocalScript)`; a `ModuleScript` is neither, so the run loop
