@@ -12,6 +12,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/PlayerGui.hpp>
@@ -23,6 +24,7 @@
 
 #include <algorithm>
 #include <client/Replicated.hpp>
+#include <optional>
 #include <string>
 #include <studio/PlayLink.hpp>
 #include <studio/Viewports.hpp>
@@ -295,6 +297,16 @@ namespace studio {
 			universe.Enter(replica, [this](Store &store) {
 				store.SetResource(engine::scene::LocalPlayer{Player_});
 			});
+		}
+
+		// The fall the client predicts its character with. A resource does
+		// not replicate, and this process holds the authority's.
+		std::optional<engine::scene::Gravity> gravity;
+		universe.Enter(authority, [&gravity](Store &store) {
+			if (const auto *held = store.Resource<engine::scene::Gravity>()) gravity = *held;
+		});
+		if (gravity.has_value()) {
+			universe.Enter(replica, [&gravity](Store &store) { store.SetResource(*gravity); });
 		}
 
 		Authority_ = authority;

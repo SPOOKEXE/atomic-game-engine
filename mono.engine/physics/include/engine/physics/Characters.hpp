@@ -21,6 +21,7 @@
 #include <engine/ecs/Entity.hpp>
 
 #include <cstddef>
+#include <optional>
 
 namespace engine::ecs {
 	class Scheduler;
@@ -29,6 +30,8 @@ namespace engine::ecs {
 
 namespace engine::scene {
 	struct Collider;
+	struct Humanoid;
+	struct Motion;
 }
 
 namespace engine::physics {
@@ -157,32 +160,33 @@ namespace engine::physics {
 	// @return How many characters had a direction removed.
 	size_t ClipCharacterVelocity(ecs::Store &store);
 
-	// Clips one walking body's velocity for a tick against the static
-	// geometry of `store`, exactly as `ClipCharacterVelocity` clips every
-	// humanoid's: the feet put on the ground or on a kerb up to a step high,
-	// the walk turned along that ground, and slid along any wall ahead.
+	// One tick of one character's own motion, for a pose that is not a row's:
+	// gravity, the ground test, `scene::DriveHumanoid`'s walk, jump and turn,
+	// the ground, kerb and wall clipping `ClipCharacterVelocity` applies, and
+	// the integration. The same pieces in the same order as the authority's
+	// `scene.gravity`, `character.control` and `IntegrateMotion` give a
+	// simulated body, so a client predicting its own character falls, lands,
+	// jumps and stops at walls the way the authority will.
 	//
-	// For a pose that is not the row's own, which is a client predicting its
-	// own character against the walls its replica indexes: the same answer as
-	// the authority's is what leaves the authority only small corrections.
-	// Does nothing for a world with no prepared index.
+	// What it cannot reproduce is the contact solver; a body is put on the
+	// ground by the snap instead, a tick later than the solver would.
 	//
-	// @param store     The world whose static index is asked.
-	// @param body      The body, never its own obstacle.
-	// @param collider  The body's collider.
-	// @param height    The character's height; the centre is half of it over the feet.
-	// @param tolerance The humanoid's ground tolerance.
-	// @param delta     The tick length the walk covers.
-	// @param frame     The body's pose, moved onto the ground it stands on.
-	// @param linear    The walk velocity, clipped in place.
-	void ClipCharacterWalk(
+	// @param store    The world whose static index and `scene::Gravity` are asked.
+	// @param body     The body, never its own obstacle.
+	// @param collider The body's collider.
+	// @param humanoid The humanoid driving it; `Grounded` is written and the jump consumed.
+	// @param facing   What `scene::ShiftLockFacing` answered for this body.
+	// @param delta    The tick's length, in seconds.
+	// @param frame    The body's pose, advanced.
+	// @param motion   The body's velocity, advanced.
+	void StepCharacterAlone(
 		ecs::Store &store,
 		ecs::Entity body,
 		const scene::Collider &collider,
-		float height,
-		float tolerance,
+		scene::Humanoid &humanoid,
+		const std::optional<core::Vector3> &facing,
 		float delta,
 		core::CFrame &frame,
-		core::Vector3 &linear
+		scene::Motion &motion
 	);
 }

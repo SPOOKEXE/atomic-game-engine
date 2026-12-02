@@ -32,6 +32,7 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/content/Materials.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
@@ -107,30 +108,18 @@ namespace client {
 				histories[index] = {};
 		}
 
-		// Turns a predicted walk against the solid geometry the replica indexes
-		// for its camera, through the same `physics::ClipCharacterWalk` the
-		// authority's character controller runs: onto a kerb it would climb and
-		// along a wall it would stop at. Without it the local character walks
-		// into a wall for every unacknowledged tick and each snapshot pulls it
-		// back out.
-		void ClipPredictedWalk(Store &store, LocalPlayerPrediction &prediction, float delta) {
-			const auto *collider = store.Get<engine::scene::Collider>(prediction.Root);
-			if (collider == nullptr) return;
-			engine::physics::ClipCharacterWalk(
-				store,
-				prediction.Root,
-				*collider,
-				prediction.Humanoid.Height,
-				prediction.Humanoid.GroundTolerance,
-				delta,
-				prediction.Frame,
-				prediction.Linear
-			);
-		}
-
-		// Advances the local prediction by one move. With a store the walk is
-		// clipped against the replica's geometry first; the portal replays pass
-		// none, because their poses are in another world's coordinates.
+		// Advances the local prediction by one move.
+		//
+		// **With a store, through `physics::StepCharacterAlone`**, which is the
+		// authority's own tick for one body: gravity, the ground test, the
+		// walk, jump and turn, the ground, kerb and wall clipping, and the
+		// integration, against the geometry the replica indexes for its camera.
+		// So the drawn character falls off a ledge, lands, jumps and stops at a
+		// wall on the tick the authority does, and the authority's snapshots
+		// only correct what the replica could not know.
+		//
+		// Without one - the portal replays, whose poses are in another world's
+		// coordinates - only the walk and the jump are applied.
 		void AdvanceLocalPlayerPrediction(
 			LocalPlayerPrediction &prediction,
 			const engine::game::MoveInput &move,
@@ -138,6 +127,31 @@ namespace client {
 			Store *store = nullptr
 		) {
 			prediction.Humanoid.MoveDirection = move.Direction;
+			const auto *collider =
+				store != nullptr ? store->Get<engine::scene::Collider>(prediction.Root) : nullptr;
+			if (collider != nullptr) {
+				const auto *camera = store->Resource<engine::scene::CameraController>();
+				const auto *active = store->Resource<engine::scene::ActiveCamera>();
+				const Entity followed = active != nullptr
+											? engine::scene::CameraSubjectRoot(*store, active->Entity)
+											: engine::ecs::NULL_ENTITY;
+				prediction.Humanoid.JumpRequested = move.Jump;
+				engine::scene::Motion motion{prediction.Linear, prediction.Angular};
+				engine::physics::StepCharacterAlone(
+					*store,
+					prediction.Root,
+					*collider,
+					prediction.Humanoid,
+					engine::scene::ShiftLockFacing(camera, followed, prediction.Root),
+					delta,
+					prediction.Frame,
+					motion
+				);
+				prediction.Linear = motion.Linear;
+				prediction.Angular = motion.Angular;
+				return;
+			}
+
 			prediction.Linear.X = move.Direction.X * prediction.Humanoid.WalkSpeed;
 			prediction.Linear.Z = move.Direction.Z * prediction.Humanoid.WalkSpeed;
 
@@ -145,8 +159,6 @@ namespace client {
 				prediction.Linear.Y = prediction.Humanoid.JumpSpeed;
 				prediction.Humanoid.Grounded = false;
 			}
-
-			if (store != nullptr) ClipPredictedWalk(*store, prediction, delta);
 
 			prediction.Frame =
 				engine::physics::Advanced(prediction.Frame, prediction.Linear, prediction.Angular, delta);
@@ -661,6 +673,9 @@ namespace client {
 		// the walls the authority sent. The broadphase is derived presentation
 		// state here: it indexes received colliders and never moves a body.
 		engine::physics::PreparePhysicsWorld(store);
+		// The fall the local prediction applies. Nothing replicates the
+		// authority's `scene::Gravity`, so a host that knows it copies it in.
+		engine::scene::PrepareGravity(store);
 		engine::weather::RegisterWeatherClockSystem(scheduler);
 		engine::game::RegisterWeatherGroundSystem(scheduler);
 		engine::game::RegisterPhysicalParticleSystem(scheduler);

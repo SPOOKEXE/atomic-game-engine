@@ -24,12 +24,14 @@
 #include <engine/ecs/Instance.hpp>
 
 #include <cstdint>
+#include <optional>
 
 namespace engine::ecs {
 	class Store;
 }
 
 namespace engine::scene {
+	struct Motion;
 
 	// How the live camera is driven.
 	//
@@ -528,6 +530,36 @@ namespace engine::scene {
 	// @param delta The tick's own delta, in seconds.
 	// @return How many humanoids moved.
 	size_t StepCharacters(ecs::Store &store, float delta);
+
+	// The direction a body faces instead of its walk: the camera's heading for
+	// the body a shift-locked camera follows, nothing for any other.
+	//
+	// @param camera     The world's camera controller, if any.
+	// @param cameraRoot The root the active camera follows.
+	// @param body       The body being driven.
+	// @return The heading to face, or nothing to face the walk.
+	std::optional<core::Vector3>
+	ShiftLockFacing(const CameraController *camera, ecs::Entity cameraRoot, ecs::Entity body);
+
+	// Drives one humanoid's body for a tick: the walk replaces the horizontal
+	// velocity, a jump requested on the ground sets the vertical, and the body
+	// turns toward `facing`, or its walk, at the character turn rate.
+	//
+	// `StepCharacters` runs it for every humanoid. A client runs it for the
+	// character it predicts, so the two drive a body the same way.
+	//
+	// @param humanoid The humanoid; its jump request is consumed.
+	// @param motion   The body's velocity, written.
+	// @param frame    The body's pose, for the facing turn.
+	// @param facing   What `ShiftLockFacing` answered.
+	// @param delta    The tick's length, in seconds.
+	void DriveHumanoid(
+		Humanoid &humanoid,
+		Motion &motion,
+		const core::CFrame &frame,
+		const std::optional<core::Vector3> &facing,
+		float delta
+	);
 
 	// The `Humanoid` class id, registering the scene tree on first call.
 	//

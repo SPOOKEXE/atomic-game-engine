@@ -7,6 +7,9 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/parallel/Jobs.hpp>
+#include <engine/physics/Broadphase.hpp>
+#include <engine/physics/Characters.hpp>
+#include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Query.hpp>
 #include <engine/replication/Protocol.hpp>
 #include <engine/replication/SnapshotBuffer.hpp>
@@ -25,6 +28,7 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/content/Materials.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -1714,4 +1718,134 @@ TEST_CASE(
 		REQUIRE(replica.Instances().size() == 1);
 		CHECK(replica.Drawn() == Approx(x));
 	}
+}
+
+namespace {
+	// A floor, a four stud platform over it whose -Z edge is ten studs from
+	// the origin, and a character at the origin on top of it. Built the same
+	// way in the authority and in the replica, which indexes it for its camera.
+	Entity BuildLedge(Store &store) {
+		engine::scene::RegisterSceneClasses();
+		engine::scene::InstallServices(store);
+		const auto place = [&](Vector3 size, Vector3 centre) {
+			engine::scene::PartDesc part;
+			part.Size = size;
+			part.Frame = CFrame(centre);
+			part.Simulated = false;
+			store.SetParent(engine::scene::MakePart(store, part), engine::scene::WorkspaceOf(store));
+		};
+		place({200, 4, 200}, {0, -2, 0});
+		place({20, 4, 20}, {0, 2, 0});
+		engine::scene::CharacterDesc desc;
+		desc.Frame = CFrame(Vector3{0, 4, 0});
+		const Entity model = engine::scene::MakeCharacter(store, desc);
+		engine::physics::SyncBroadphase(store);
+		engine::physics::BroadPhase(store);
+		return model;
+	}
+}
+
+TEST_CASE(
+	"a predicted character walks off a ledge, falls and lands with the authority a round trip ahead",
+	"[client][replication][prediction]"
+) {
+	// The replica first, because it starts the job system the authority's
+	// physics runs on.
+	Replica replica;
+
+	// The authority: the full character pipeline, ticked one move at a time.
+	Store authority{"client.prediction.authority"};
+	Scheduler systems;
+	engine::physics::PreparePhysicsWorld(authority);
+	engine::scene::PrepareGravity(authority);
+	engine::scene::RegisterGravitySystem(systems);
+	engine::physics::RegisterPhysicsSystems(systems);
+	engine::physics::RegisterCharacterSystems(systems);
+	const auto authorityRig = *authority.Get<engine::scene::Character>(BuildLedge(authority));
+
+	// What each tick left: the pose, the velocity and the humanoid a snapshot
+	// of that tick would carry. A walk off the edge, a fall, a landing, and a
+	// jump from the floor.
+	constexpr float STEP = 1.0f / static_cast<float>(TICK_RATE);
+	constexpr int TICKS = 200;
+	constexpr int JUMP_TICK = 140;
+	struct Sample {
+		CFrame Frame;
+		engine::scene::Motion Motion;
+		engine::scene::Humanoid Humanoid;
+	};
+	std::vector<engine::game::MoveInput> moves(TICKS + 1);
+	std::vector<Sample> states(TICKS + 1);
+	const auto sample = [&](int tick) {
+		// A body at rest has its `Motion` taken away; it is standing still.
+		const auto *motion = authority.Get<engine::scene::Motion>(authorityRig.Root);
+		states[static_cast<size_t>(tick)] = {
+			authority.Get<Transform>(authorityRig.Root)->Frame,
+			motion != nullptr ? *motion : engine::scene::Motion{},
+			*authority.Get<engine::scene::Humanoid>(authorityRig.Humanoid),
+		};
+	};
+	for (int settle = 0; settle < 30; ++settle) {
+		systems.Tick(authority, STEP);
+	}
+	sample(0);
+	for (int tick = 1; tick <= TICKS; ++tick) {
+		auto &move = moves[static_cast<size_t>(tick)];
+		move.Direction = tick < 60 ? Vector3{0, 0, -1} : Vector3{};
+		move.Jump = tick == JUMP_TICK;
+		move.StepSeconds = STEP;
+		auto *humanoid = authority.GetMutable<engine::scene::Humanoid>(authorityRig.Humanoid);
+		humanoid->MoveDirection = move.Direction;
+		humanoid->JumpRequested = move.Jump;
+		systems.Tick(authority, STEP);
+		sample(tick);
+	}
+	REQUIRE(states[JUMP_TICK - 1].Frame.Position.Y < states[0].Frame.Position.Y - 3.9f);
+
+	// The client: each snapshot is `LATENCY` ticks behind the moves it has
+	// sent, and the prediction replays them over it. Its answer for the newest
+	// move has to be where the authority will put the body on that tick.
+	const Entity model = BuildLedge(replica.World);
+	const auto rig = *replica.World.Get<engine::scene::Character>(model);
+	const Entity player = replica.World.Create();
+	replica.World.Set(player, engine::scene::PlayerCharacter{model});
+	replica.World.SetResource(engine::scene::LocalPlayer{player});
+	replica.World.SetFrame(STEP, 0.0f);
+
+	constexpr int LATENCY = 12;
+	float worst = 0.0f;
+	int worstTick = 0;
+	for (int snapshot = 0; snapshot + LATENCY <= TICKS; ++snapshot) {
+		const Sample &received = states[static_cast<size_t>(snapshot)];
+		replica.World.Set(rig.Root, Transform{received.Frame});
+		replica.World.Set(rig.Root, received.Motion);
+		engine::scene::Humanoid humanoid = received.Humanoid;
+		humanoid.RootPart = rig.Root;
+		replica.World.Set(rig.Humanoid, humanoid);
+
+		std::vector<engine::replication::Input> pending;
+		for (int tick = snapshot + 1; tick <= snapshot + LATENCY; ++tick) {
+			pending.push_back(
+				{static_cast<uint64_t>(tick), engine::game::EncodeMoveInput(moves[static_cast<size_t>(tick)])}
+			);
+		}
+		client::ReconcileLocalPlayerPrediction(replica.World, static_cast<uint64_t>(snapshot + 1), pending);
+		const auto *prediction = replica.World.Resource<client::LocalPlayerPrediction>();
+		REQUIRE(prediction != nullptr);
+		REQUIRE(prediction->Active);
+		const float error =
+			(prediction->Frame.Position - states[static_cast<size_t>(snapshot + LATENCY)].Frame.Position)
+				.Magnitude();
+		if (error > worst) {
+			worst = error;
+			worstTick = snapshot + LATENCY;
+		}
+	}
+
+	// The two run the same tick, so what separates them is the contact
+	// solver, which the prediction does without: a tenth of a stud at the
+	// landing. Leaving gravity out of the prediction alone puts a fall a
+	// fifth of a stud behind by its twelfth tick.
+	INFO("worst prediction error " << worst << " on tick " << worstTick);
+	CHECK(worst < 0.1f);
 }

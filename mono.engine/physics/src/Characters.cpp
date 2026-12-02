@@ -12,6 +12,7 @@
 #include <engine/physics/Broadphase.hpp>
 #include <engine/physics/Characters.hpp>
 #include <engine/physics/Clock.hpp>
+#include <engine/physics/Integrate.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Portals.hpp>
 #include <engine/physics/Query.hpp>
@@ -24,6 +25,7 @@
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/spatial/LayerMask.hpp>
 
 #include <cmath>
@@ -123,44 +125,15 @@ namespace engine::physics {
 		}
 	}
 
-	size_t GroundCharacters(ecs::Store &store) {
-		// **Silent in a world with no solver, exactly as
-		// `ClipCharacterVelocity` below is and for the same reason.** This is
-		// registered by `RegisterCharacterSystems`, which a client installs on
-		// every world it presents - including its own, which is presented and
-		// never simulated and therefore never given a `PhysicsWorld`. The
-		// grounding ray then went through `physics::Raycast`, which asks the
-		// loud accessor, and put `physics has no PhysicsWorld resource` in the
-		// log once per character per tick.
-		//
-		// A character with nothing to stand on is ungrounded, which is the
-		// honest answer for a world with no floors in it as far as this module
-		// is concerned. See `WorldResource.cpp` for why the accessor is loud
-		// where a solver step really is expected.
-		if (!PhysicsWorldRegistered() || store.Resource<PhysicsWorld>() == nullptr) {
-			return 0;
-		}
-
-		size_t tested = 0;
-
-		store.Each<scene::Humanoid>([&](ecs::Entity row, scene::Humanoid &humanoid) {
-			if (!humanoid.Enabled) {
-				return;
-			}
-
-			// The body is not always the row - `scene::Humanoid::RootPart`
-			// carries the argument, and `scene::StepCharacters` resolves it the
-			// same way. Casting from the humanoid instance instead would be
-			// casting from a row with no place in the world.
-			const ecs::Entity body = humanoid.RootPart == ecs::NULL_ENTITY ? row : humanoid.RootPart;
-
-			const scene::Transform *placement = store.Get<scene::Transform>(body);
-			if (placement == nullptr) {
-				return;
-			}
-
-			const core::Vector3 feet =
-				placement->Frame.Position - core::Vector3{0.0f, humanoid.Height * 0.5f, 0.0f};
+	namespace {
+		// Whether a humanoid's feet at `frame` stand on something solid: a
+		// downward ray from just inside the feet to `GroundTolerance` under
+		// them. `GroundCharacters` asks it for every humanoid and
+		// `StepCharacterAlone` for a predicted one.
+		bool GroundedAt(
+			ecs::Store &store, ecs::Entity body, const core::CFrame &frame, const scene::Humanoid &humanoid
+		) {
+			const core::Vector3 feet = frame.Position - core::Vector3{0.0f, humanoid.Height * 0.5f, 0.0f};
 
 			const core::Ray ray{feet + core::Vector3{0.0f, 0.1f, 0.0f}, core::Vector3{0.0f, -1.0f, 0.0f}};
 
@@ -202,7 +175,47 @@ namespace engine::physics {
 			const scene::Collider *stoodOn =
 				hit.has_value() ? store.Get<scene::Collider>(hit->Owner) : nullptr;
 
-			humanoid.Grounded = hit.has_value() && (stoodOn == nullptr || !stoodOn->Trigger);
+			return hit.has_value() && (stoodOn == nullptr || !stoodOn->Trigger);
+		}
+	}
+
+	size_t GroundCharacters(ecs::Store &store) {
+		// **Silent in a world with no solver, exactly as
+		// `ClipCharacterVelocity` below is and for the same reason.** This is
+		// registered by `RegisterCharacterSystems`, which a client installs on
+		// every world it presents - including its own, which is presented and
+		// never simulated and therefore never given a `PhysicsWorld`. The
+		// grounding ray then went through `physics::Raycast`, which asks the
+		// loud accessor, and put `physics has no PhysicsWorld resource` in the
+		// log once per character per tick.
+		//
+		// A character with nothing to stand on is ungrounded, which is the
+		// honest answer for a world with no floors in it as far as this module
+		// is concerned. See `WorldResource.cpp` for why the accessor is loud
+		// where a solver step really is expected.
+		if (!PhysicsWorldRegistered() || store.Resource<PhysicsWorld>() == nullptr) {
+			return 0;
+		}
+
+		size_t tested = 0;
+
+		store.Each<scene::Humanoid>([&](ecs::Entity row, scene::Humanoid &humanoid) {
+			if (!humanoid.Enabled) {
+				return;
+			}
+
+			// The body is not always the row - `scene::Humanoid::RootPart`
+			// carries the argument, and `scene::StepCharacters` resolves it the
+			// same way. Casting from the humanoid instance instead would be
+			// casting from a row with no place in the world.
+			const ecs::Entity body = humanoid.RootPart == ecs::NULL_ENTITY ? row : humanoid.RootPart;
+
+			const scene::Transform *placement = store.Get<scene::Transform>(body);
+			if (placement == nullptr) {
+				return;
+			}
+
+			humanoid.Grounded = GroundedAt(store, body, placement->Frame, humanoid);
 
 			tested++;
 		});
@@ -952,22 +965,47 @@ namespace engine::physics {
 		}
 	}
 
-	void ClipCharacterWalk(
+	void StepCharacterAlone(
 		ecs::Store &store,
 		ecs::Entity body,
 		const scene::Collider &collider,
-		float height,
-		float tolerance,
+		scene::Humanoid &humanoid,
+		const std::optional<core::Vector3> &facing,
 		float delta,
 		core::CFrame &frame,
-		core::Vector3 &linear
+		scene::Motion &motion
 	) {
-		if (collider.Trigger || !(delta > 0.0f)) {
+		if (!(delta > 0.0f)) {
 			return;
 		}
-		if (const std::optional<WalkIndex> geometry = IndexForWalk(store)) {
-			(void)ClipWalk(store, *geometry, body, collider, height, tolerance, delta, frame, linear);
+
+		// `scene.gravity`, which runs before `character.control`.
+		if (const scene::Gravity *gravity = store.Resource<scene::Gravity>()) {
+			motion.Linear = motion.Linear + gravity->Acceleration * delta;
 		}
+
+		// `character.control`: ground, drive, clip. With no index there is no
+		// ground to stand on and nothing to clip against, as for a world with
+		// no solver.
+		const std::optional<WalkIndex> geometry = IndexForWalk(store);
+		humanoid.Grounded = geometry.has_value() && GroundedAt(store, body, frame, humanoid);
+		scene::DriveHumanoid(humanoid, motion, frame, facing, delta);
+		if (geometry.has_value() && !collider.Trigger) {
+			(void)ClipWalk(
+				store,
+				*geometry,
+				body,
+				collider,
+				humanoid.Height,
+				humanoid.GroundTolerance,
+				delta,
+				frame,
+				motion.Linear
+			);
+		}
+
+		// `IntegrateMotion`.
+		frame = Advanced(frame, motion.Linear, motion.Angular, delta);
 	}
 
 	// Removes the part of a character's commanded velocity that points into

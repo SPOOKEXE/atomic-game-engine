@@ -566,6 +566,91 @@ namespace engine::scene {
 		return driven;
 	}
 
+	std::optional<Vector3>
+	ShiftLockFacing(const CameraController *camera, ecs::Entity cameraRoot, ecs::Entity body) {
+		if (camera != nullptr && camera->Mode == CameraMode::ShiftLock && cameraRoot == body) {
+			return CameraHeading(*camera);
+		}
+		return std::nullopt;
+	}
+
+	void DriveHumanoid(
+		Humanoid &humanoid,
+		Motion &motion,
+		const core::CFrame &frame,
+		const std::optional<Vector3> &facing,
+		float delta
+	) {
+		const Vector3 wanted = humanoid.MoveDirection * humanoid.WalkSpeed;
+
+		// **The horizontal velocity is replaced and the vertical is kept**,
+		// which is what makes a character controller a controller rather than
+		// a body. Adding a force would leave momentum from the last frame and
+		// make stopping take a second; replacing Y as well would cancel
+		// gravity and the fall.
+		motion.Linear.X = wanted.X;
+		motion.Linear.Z = wanted.Z;
+
+		if (humanoid.JumpRequested && humanoid.Grounded) {
+			motion.Linear.Y = humanoid.JumpSpeed;
+			humanoid.Grounded = false;
+		}
+
+		// **Upright on two axes always, for the reason this line always
+		// gave.** Nothing here runs a balance controller, so a body free to
+		// spin about X or Z tips over the first time a corner catches it.
+		// Y is the exception: that is the turn a facing character makes,
+		// and it is computed below rather than zeroed here.
+		motion.Angular.X = 0.0f;
+		motion.Angular.Z = 0.0f;
+		motion.Angular.Y = 0.0f;
+
+		// **Which way this body should be facing, and it is not always the
+		// direction it is walking.** A shift-locked *viewer*'s own body
+		// faces the camera - the mode `CameraController::Mode` names for
+		// exactly this - so that a strafe reads as a strafe rather than as
+		// the character spinning to keep facing forward. Every other
+		// humanoid, including a shift-locked viewer's before the camera
+		// exists, faces where it was told to walk.
+		bool haveTarget = false;
+		float targetYaw = 0.0f;
+		if (facing.has_value()) {
+			targetYaw = YawOf(*facing);
+			haveTarget = true;
+		} else if (humanoid.MoveDirection.Magnitude() > 0.0f) {
+			targetYaw = YawOf(humanoid.MoveDirection);
+			haveTarget = true;
+		}
+
+		// **A body with nothing to face keeps whatever it last faced.**
+		// Roblox does the same: letting go of every key does not spin a
+		// character back to face `-Z`, and a shift-locked viewer with no
+		// camera yet - the first tick after `LoadCharacter` - has nothing
+		// to turn towards either.
+		if (humanoid.AutoRotate && haveTarget) {
+			if (delta > 0.0f) {
+				const float current = YawOf(frame.LookVector());
+				const float turn = ShortestTurn(current, targetYaw);
+
+				// **The rate that exactly lands on the target this tick,
+				// capped rather than replaced.** `turn / delta` is the
+				// speed that closes the whole gap in one step; clamping it
+				// rather than swapping to a fixed rate when it is small is
+				// what stops a character overshooting and turning the
+				// other way next tick - the character would otherwise
+				// oscillate a few degrees either side of the direction it
+				// is walking, which reads as a jitter rather than as a
+				// turn settling.
+				motion.Angular.Y = std::clamp(turn / delta, -CHARACTER_TURN_SPEED, CHARACTER_TURN_SPEED);
+			}
+		}
+
+		// **Cleared whether or not it was used.** A request that survived
+		// being on the ground would fire the moment the character landed,
+		// which reads as an input that took a second to arrive.
+		humanoid.JumpRequested = false;
+	}
+
 	size_t StepCharacters(ecs::Store &store, float delta) {
 		// **Read once, outside the per-row walk.** Which body a shift-locked
 		// camera is following is one fact for the whole tick, not one lookup
@@ -601,77 +686,15 @@ namespace engine::scene {
 			if (found == nullptr) {
 				return;
 			}
-			Motion &motion = *found;
-
-			const Vector3 wanted = humanoid.MoveDirection * humanoid.WalkSpeed;
-
-			// **The horizontal velocity is replaced and the vertical is kept**,
-			// which is what makes a character controller a controller rather than
-			// a body. Adding a force would leave momentum from the last frame and
-			// make stopping take a second; replacing Y as well would cancel
-			// gravity and the fall.
-			motion.Linear.X = wanted.X;
-			motion.Linear.Z = wanted.Z;
-
-			if (humanoid.JumpRequested && humanoid.Grounded) {
-				motion.Linear.Y = humanoid.JumpSpeed;
-				humanoid.Grounded = false;
-			}
-
-			// **Upright on two axes always, for the reason this line always
-			// gave.** Nothing here runs a balance controller, so a body free to
-			// spin about X or Z tips over the first time a corner catches it.
-			// Y is the exception: that is the turn a facing character makes,
-			// and it is computed below rather than zeroed here.
-			motion.Angular.X = 0.0f;
-			motion.Angular.Z = 0.0f;
-			motion.Angular.Y = 0.0f;
-
-			// **Which way this body should be facing, and it is not always the
-			// direction it is walking.** A shift-locked *viewer*'s own body
-			// faces the camera - the mode `CameraController::Mode` names for
-			// exactly this - so that a strafe reads as a strafe rather than as
-			// the character spinning to keep facing forward. Every other
-			// humanoid, including a shift-locked viewer's before the camera
-			// exists, faces where it was told to walk.
-			bool haveTarget = false;
-			float targetYaw = 0.0f;
-			if (camera != nullptr && camera->Mode == CameraMode::ShiftLock && cameraRoot == body) {
-				targetYaw = YawOf(CameraHeading(*camera));
-				haveTarget = true;
-			} else if (humanoid.MoveDirection.Magnitude() > 0.0f) {
-				targetYaw = YawOf(humanoid.MoveDirection);
-				haveTarget = true;
-			}
-
-			// **A body with nothing to face keeps whatever it last faced.**
-			// Roblox does the same: letting go of every key does not spin a
-			// character back to face `-Z`, and a shift-locked viewer with no
-			// camera yet - the first tick after `LoadCharacter` - has nothing
-			// to turn towards either.
-			if (humanoid.AutoRotate && haveTarget) {
-				const Transform *facing = store.Get<Transform>(body);
-				if (facing != nullptr && delta > 0.0f) {
-					const float current = YawOf(facing->Frame.LookVector());
-					const float turn = ShortestTurn(current, targetYaw);
-
-					// **The rate that exactly lands on the target this tick,
-					// capped rather than replaced.** `turn / delta` is the
-					// speed that closes the whole gap in one step; clamping it
-					// rather than swapping to a fixed rate when it is small is
-					// what stops a character overshooting and turning the
-					// other way next tick - the character would otherwise
-					// oscillate a few degrees either side of the direction it
-					// is walking, which reads as a jitter rather than as a
-					// turn settling.
-					motion.Angular.Y = std::clamp(turn / delta, -CHARACTER_TURN_SPEED, CHARACTER_TURN_SPEED);
-				}
-			}
-
-			// **Cleared whether or not it was used.** A request that survived
-			// being on the ground would fire the moment the character landed,
-			// which reads as an input that took a second to arrive.
-			humanoid.JumpRequested = false;
+			const Transform *placed = store.Get<Transform>(body);
+			DriveHumanoid(
+				humanoid,
+				*found,
+				placed != nullptr ? placed->Frame : core::CFrame{},
+				ShiftLockFacing(camera, cameraRoot, body),
+				// A body with no pose has no facing to turn from.
+				placed != nullptr ? delta : 0.0f
+			);
 			moved++;
 		});
 
