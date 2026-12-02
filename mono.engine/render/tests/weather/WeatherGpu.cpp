@@ -7,6 +7,7 @@
 #include <engine/core/Metrics.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/msl/Translate.hpp>
+#include <engine/render/capture/SceneTextures.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/resources/Shaders.hpp>
 #include <engine/testing/Suite.hpp>
@@ -915,7 +916,8 @@ TEST_CASE(
 		fixture.Render, core::Name("tonemapped"), view.Slot, EXTENT, EXTENT, test::ImageFormat::Rgba8Unorm
 	);
 	if (captureDiagnostics) {
-		const auto halfExtent = fixture.Render.ResourceTextureExtent(core::Name("weather-clouds"), view.Slot);
+		const auto halfExtent =
+			render::ResourceTextureExtent(fixture.Render, core::Name("weather-clouds"), view.Slot);
 		const auto rawClouds = CaptureHalfResource(
 			fixture.Render,
 			core::Name("weather-clouds"),

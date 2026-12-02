@@ -6,6 +6,7 @@
 #include <engine/bake/ImageGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/imagegraph/Reference.hpp>
+#include <engine/render/compute/ImageGraph.hpp>
 #include <engine/render/compute/ImageGraphMeshes.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 
@@ -196,13 +197,18 @@ namespace studio {
 						{source->Path, held->Texture, state.PreviewOwner, source->Interpretation}
 					);
 				}
-				if (!Renderer.SetImageGraph(
-						state.PreviewOwner, state.PreviewNames[0], document, bindings, diagnostic
+				if (!engine::render::SetImageGraph(
+						Renderer, state.PreviewOwner, state.PreviewNames[0], document, bindings, diagnostic
 					))
 					return false;
 				const auto evaluate = [&] {
-					return Renderer.EvaluateImageGraph(
-						state.PreviewOwner, state.PreviewNames[0], output, state.PreviewNames[1], diagnostic
+					return engine::render::EvaluateImageGraph(
+						Renderer,
+						state.PreviewOwner,
+						state.PreviewNames[0],
+						output,
+						state.PreviewNames[1],
+						diagnostic
 					);
 				};
 				auto evaluation = evaluate();

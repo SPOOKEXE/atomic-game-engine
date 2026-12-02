@@ -7,6 +7,7 @@
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/graph/RenderGraph.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/render/capture/SceneTextures.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -1059,7 +1060,7 @@ TEST_CASE(
 	CHECK(CounterValue("render.identity_blit.commands") - before == 1);
 	CHECK_FALSE(fixture.Render.ViewPassActivity(view.Slot).ShaderLenses);
 	CHECK(fixture.Render.ResourceTexture(core::Name("effect-scratch"), view.Slot) == nullptr);
-	const auto extent = fixture.Render.ResourceTextureExtent(core::Name("effect-result"), view.Slot);
+	const auto extent = render::ResourceTextureExtent(fixture.Render, core::Name("effect-result"), view.Slot);
 	CHECK(extent.DrawnWidth == 20);
 	CHECK(extent.DrawnHeight == 15);
 	const auto output = Capture16(fixture.Render, core::Name("effect-result"), view.Slot, 20, 15);

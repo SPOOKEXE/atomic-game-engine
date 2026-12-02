@@ -2,6 +2,9 @@
 // capture groups, token cancellation and ambient occlusion capture.
 #include "ResourceImageFixture.hpp"
 
+#include <engine/render/portal/PortalImageQueue.hpp>
+#include <engine/render/resources/ResourceImageQueue.hpp>
+
 TEST_SUITE_ID("engine.render.resourceimage")
 
 TEST_CASE(
@@ -56,11 +59,11 @@ TEST_CASE(
 
 TEST_CASE("resource image requests require a live device", "[render][resourceimage]") {
 	engine::render::Renderer renderer;
-	CHECK_FALSE(renderer.RequestResourceImage({.Token = 1, .Node = engine::core::Name("capture")}));
-	CHECK(renderer.TakeResourceImages().empty());
-	CHECK_FALSE(renderer.CancelResourceImage(1));
-	CHECK_FALSE(renderer.TakeResourceImage(1));
-	CHECK(renderer.QueueResourceImage({}, engine::core::Name("capture")) == 0);
+	CHECK_FALSE(render::RequestResourceImage(renderer, {.Token = 1, .Node = engine::core::Name("capture")}));
+	CHECK(render::TakeResourceImages(renderer).empty());
+	CHECK_FALSE(render::CancelResourceImage(renderer, 1));
+	CHECK_FALSE(render::TakeResourceImage(renderer, 1));
+	CHECK(render::QueueResourceImage(renderer, {}, engine::core::Name("capture")) == 0);
 }
 
 TEST_CASE(
@@ -76,7 +79,8 @@ TEST_CASE(
 	const bool rotatedCamera = GENERATE(false, true);
 	CAPTURE(planeSet, rotatedCamera);
 	InstallImageCapture(renderer, "lit", pairedDepth, retainedAmbient, retainedDirectional);
-	const auto token = renderer.QueueResourceImage(
+	const auto token = render::QueueResourceImage(
+		renderer,
 		core::Name("image-export-pipeline"),
 		core::Name("image-export"),
 		0,
@@ -89,8 +93,8 @@ TEST_CASE(
 	binding.Portal = core::Name("Door");
 	binding.Expected.RequestId = 1;
 	binding.Expected.PortalKey = "Door";
-	CHECK(renderer.AdoptResourceImage(token, binding) == 0);
-	CHECK_FALSE(renderer.CanPublishResourceImage(token, 65, 37));
+	CHECK(render::AdoptResourceImage(renderer, token, binding) == 0);
+	CHECK_FALSE(render::CanPublishResourceImage(renderer, token, 65, 37));
 	render::SceneTarget target{65, 37};
 	render::View view;
 	view.Pipeline = core::Name("image-export-pipeline");
@@ -127,34 +131,34 @@ TEST_CASE(
 	view.Lighting.OutdoorAmbient = {1, 1, 1};
 	view.Lighting.Direct = {};
 	const auto copiedToken =
-		renderer.QueueResourceImage(core::Name("image-export-pipeline"), core::Name("image-export"));
+		render::QueueResourceImage(renderer, core::Name("image-export-pipeline"), core::Name("image-export"));
 	REQUIRE(copiedToken != 0);
 	binding.Sampling = scene::ResolveCamera(view.CameraFrame, view.Camera, 65.0f / 37.0f).ViewProjection;
 	render::OverlayImage overlay;
 	REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("image-export")));
-	CHECK_FALSE(renderer.TakeResourceImage(token));
-	CHECK_FALSE(renderer.TakeResourceImages(std::array{copiedToken, token}));
-	CHECK(renderer.CanPublishResourceImage(token, 65, 37));
-	CHECK_FALSE(renderer.CanPublishResourceImage(token, 37, 65));
-	CHECK_FALSE(renderer.CanPublishResourceImage(copiedToken, 65, 37));
+	CHECK_FALSE(render::TakeResourceImage(renderer, token));
+	CHECK_FALSE(render::TakeResourceImages(renderer, std::array{copiedToken, token}));
+	CHECK(render::CanPublishResourceImage(renderer, token, 65, 37));
+	CHECK_FALSE(render::CanPublishResourceImage(renderer, token, 37, 65));
+	CHECK_FALSE(render::CanPublishResourceImage(renderer, copiedToken, 65, 37));
 	auto invalid = binding;
 	invalid.Expected.PortalKey = "Other";
-	CHECK(renderer.AdoptResourceImage(token, invalid) == 0);
-	const auto handle = renderer.AdoptResourceImage(token, binding);
+	CHECK(render::AdoptResourceImage(renderer, token, invalid) == 0);
+	const auto handle = render::AdoptResourceImage(renderer, token, binding);
 	REQUIRE(handle != 0);
-	CHECK_FALSE(renderer.CanPublishResourceImage(token, 65, 37));
-	CHECK(renderer.AdoptResourceImage(token, binding) == 0);
-	CHECK(renderer.PortalImageUsage().Images == 1);
+	CHECK_FALSE(render::CanPublishResourceImage(renderer, token, 65, 37));
+	CHECK(render::AdoptResourceImage(renderer, token, binding) == 0);
+	CHECK(render::PortalImageUsage(renderer).Images == 1);
 	CHECK(
-		renderer.PortalImageUsage().TextureBytes == 65 * 37 *
-														(retainedDirectional ? 64
-														 : retainedAmbient	 ? 48
-														 : pairedDepth		 ? 12
-																			 : 8)
+		render::PortalImageUsage(renderer).TextureBytes == 65 * 37 *
+															   (retainedDirectional ? 64
+																: retainedAmbient	? 48
+																: pairedDepth		? 12
+																					: 8)
 	);
-	CHECK(renderer.PortalImageUsage().UploadedBytes == 0);
-	CHECK(renderer.PortalImageUsage().PendingCpuBytes == 0);
-	CHECK(renderer.PortalImageUsage().StagingBytes == 0);
+	CHECK(render::PortalImageUsage(renderer).UploadedBytes == 0);
+	CHECK(render::PortalImageUsage(renderer).PendingCpuBytes == 0);
+	CHECK(render::PortalImageUsage(renderer).StagingBytes == 0);
 	const auto copied = AwaitImage(renderer, copiedToken);
 	if (retainedDirectional) {
 		CHECK(copied.DirectionalResponseResource == core::Name("directional-response"));
@@ -291,14 +295,14 @@ TEST_CASE(
 		reply.Depth = copied.Depth;
 		reply.DepthHash = assets::Hasher::Of(reply.Depth);
 	}
-	portal.ImportedImage = renderer.QueuePortalImage(binding, std::move(reply));
+	portal.ImportedImage = render::QueuePortalImage(renderer, binding, std::move(reply));
 	REQUIRE(portal.ImportedImage != 0);
 	CHECK(
-		renderer.PortalImageUsage().TextureBytes == 65 * 37 *
-														(retainedDirectional ? 64
-														 : retainedAmbient	 ? 48
-														 : pairedDepth		 ? 12
-																			 : 8)
+		render::PortalImageUsage(renderer).TextureBytes == 65 * 37 *
+															   (retainedDirectional ? 64
+																: retainedAmbient	? 48
+																: pairedDepth		? 12
+																					: 8)
 	);
 	REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("image-export")));
 	const auto copiedPixels =
@@ -323,16 +327,16 @@ TEST_CASE(
 		colorOnly.Pixels = copied.Pixels;
 		colorOnly.PixelHash = assets::Hasher::Of(colorOnly.Pixels);
 		auto repeatedColor = colorOnly;
-		portal.ImportedImage = renderer.QueuePortalImage(binding, std::move(colorOnly));
+		portal.ImportedImage = render::QueuePortalImage(renderer, binding, std::move(colorOnly));
 		REQUIRE(portal.ImportedImage != 0);
-		CHECK(renderer.QueuePortalImage(binding, std::move(repeatedColor)) == portal.ImportedImage);
+		CHECK(render::QueuePortalImage(renderer, binding, std::move(repeatedColor)) == portal.ImportedImage);
 		renderer.Render(std::span(&view, 1), overlay, nullptr, false);
-		CHECK(renderer.PortalImageUsage().TextureBytes == 65 * 37 * 8);
+		CHECK(render::PortalImageUsage(renderer).TextureBytes == 65 * 37 * 8);
 	}
-	REQUIRE(renderer.DropPortalImage(portal.ImportedImage));
-	CHECK(renderer.PortalImageUsage().Images == 0);
-	CHECK(renderer.PortalImageUsage().TextureBytes == 0);
-	CHECK_FALSE(renderer.DropPortalImage(handle));
+	REQUIRE(render::DropPortalImage(renderer, portal.ImportedImage));
+	CHECK(render::PortalImageUsage(renderer).Images == 0);
+	CHECK(render::PortalImageUsage(renderer).TextureBytes == 0);
+	CHECK_FALSE(render::DropPortalImage(renderer, handle));
 }
 
 TEST_CASE("failed graphs cannot hand out resident portal images", "[render][gpu][resourceimage][.]") {
@@ -340,7 +344,8 @@ TEST_CASE("failed graphs cannot hand out resident portal images", "[render][gpu]
 	fixture.Initialise();
 	auto &renderer = fixture.Render;
 	InstallFailedImageCapture(renderer);
-	const auto token = renderer.QueueResourceImage(
+	const auto token = render::QueueResourceImage(
+		renderer,
 		core::Name("image-export-pipeline"),
 		core::Name("image-export"),
 		0,
@@ -357,7 +362,7 @@ TEST_CASE("failed graphs cannot hand out resident portal images", "[render][gpu]
 	binding.WorldName = core::Name("resident-source");
 	binding.Portal = core::Name("Door");
 	binding.Expected = {1, "Door", 1, 1};
-	CHECK(renderer.AdoptResourceImage(token, binding) == 0);
+	CHECK(render::AdoptResourceImage(renderer, token, binding) == 0);
 	render::PortalResidentImages images(renderer);
 	const world::PresentationAddress source{"resident-source", "replies", 1, 1};
 	const world::PresentationAddress producer{"destination", "requests", 1, 2};
@@ -370,13 +375,14 @@ TEST_CASE("failed graphs cannot hand out resident portal images", "[render][gpu]
 	const render::PortalResidentReceipt receipt{request.Key, request.Scope, 0, 0, 0, 16, 16};
 	CHECK_FALSE(images.Publish(source, producer, receipt, token, now));
 	images.Clear();
-	CHECK(renderer.PortalImageUsage().Images == 0);
-	REQUIRE(renderer.CancelResourceImage(token));
+	CHECK(render::PortalImageUsage(renderer).Images == 0);
+	REQUIRE(render::CancelResourceImage(renderer, token));
 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 	bool reused = false;
 	while (!reused && std::chrono::steady_clock::now() < deadline) {
-		(void)renderer.TakeResourceImages();
-		reused = renderer.RequestResourceImage(
+		(void)render::TakeResourceImages(renderer);
+		reused = render::RequestResourceImage(
+			renderer,
 			{token,
 			 core::Name("image-export-pipeline"),
 			 core::Name("image-export"),
@@ -388,7 +394,7 @@ TEST_CASE("failed graphs cannot hand out resident portal images", "[render][gpu]
 		}
 	}
 	REQUIRE(reused);
-	CHECK(renderer.CancelResourceImage(token));
+	CHECK(render::CancelResourceImage(renderer, token));
 }
 
 TEST_CASE(
@@ -405,65 +411,77 @@ TEST_CASE(
 			token, core::Name("image-export-pipeline"), core::Name("image-export"), 0
 		};
 	};
-	CHECK_FALSE(renderer.RequestResourceImage(request(0)));
+	CHECK_FALSE(render::RequestResourceImage(renderer, request(0)));
 	// Generated groups skip explicit tokens and leave outputs untouched on refusal.
-	REQUIRE(renderer.RequestResourceImage(request(1)));
-	REQUIRE(renderer.RequestResourceImage(request(3)));
+	REQUIRE(render::RequestResourceImage(renderer, request(1)));
+	REQUIRE(render::RequestResourceImage(renderer, request(3)));
 	const std::array groupNodes{core::Name("image-export"), core::Name("image-export")};
 	std::array<uint64_t, 2> generatedGroup{777, 888};
-	REQUIRE(renderer.QueueResourceImages(
-		core::Name("image-export-pipeline"),
-		groupNodes,
-		0,
-		render::ResourceImageDelivery::CopiedPixels,
-		generatedGroup
-	));
+	REQUIRE(
+		render::QueueResourceImages(
+			renderer,
+			core::Name("image-export-pipeline"),
+			groupNodes,
+			0,
+			render::ResourceImageDelivery::CopiedPixels,
+			generatedGroup
+		)
+	);
 	CHECK(generatedGroup == std::array<uint64_t, 2>{2, 4});
-	REQUIRE(renderer.RequestResourceImage(request(99)));
+	REQUIRE(render::RequestResourceImage(renderer, request(99)));
 	for (uint64_t token = 200; token < 207; ++token)
-		REQUIRE(renderer.RequestResourceImage(request(token)));
+		REQUIRE(render::RequestResourceImage(renderer, request(token)));
 	std::array<uint64_t, 2> refusedGroup{777, 888};
-	CHECK_FALSE(renderer.QueueResourceImages(
-		core::Name("image-export-pipeline"),
-		groupNodes,
-		0,
-		render::ResourceImageDelivery::CopiedPixels,
-		refusedGroup
-	));
+	CHECK_FALSE(
+		render::QueueResourceImages(
+			renderer,
+			core::Name("image-export-pipeline"),
+			groupNodes,
+			0,
+			render::ResourceImageDelivery::CopiedPixels,
+			refusedGroup
+		)
+	);
 	CHECK(refusedGroup == std::array<uint64_t, 2>{777, 888});
 	for (uint64_t token = 1; token <= 4; ++token)
-		REQUIRE(renderer.CancelResourceImage(token));
-	REQUIRE(renderer.CancelResourceImage(99));
+		REQUIRE(render::CancelResourceImage(renderer, token));
+	REQUIRE(render::CancelResourceImage(renderer, 99));
 	for (uint64_t token = 200; token < 207; ++token)
-		REQUIRE(renderer.CancelResourceImage(token));
+		REQUIRE(render::CancelResourceImage(renderer, token));
 	const std::array invalidNodes{core::Name("image-export"), core::Name("missing-capture")};
-	CHECK_FALSE(renderer.QueueResourceImages(
-		core::Name("image-export-pipeline"),
-		invalidNodes,
-		0,
-		render::ResourceImageDelivery::CopiedPixels,
-		refusedGroup
-	));
+	CHECK_FALSE(
+		render::QueueResourceImages(
+			renderer,
+			core::Name("image-export-pipeline"),
+			invalidNodes,
+			0,
+			render::ResourceImageDelivery::CopiedPixels,
+			refusedGroup
+		)
+	);
 	CHECK(refusedGroup == std::array<uint64_t, 2>{777, 888});
 	const auto validGroup = std::array{request(100), request(101)};
-	CHECK_FALSE(renderer.RequestResourceImages({}));
-	CHECK_FALSE(renderer.RequestResourceImages(
-		std::array{
-			request(100),
-			request(101),
-			request(102),
-			request(103),
-			request(104),
-			request(105),
-			request(106),
-			request(107),
-			request(108),
-			request(109),
-			request(110),
-			request(111),
-			request(112)
-		}
-	));
+	CHECK_FALSE(render::RequestResourceImages(renderer, {}));
+	CHECK_FALSE(
+		render::RequestResourceImages(
+			renderer,
+			std::array{
+				request(100),
+				request(101),
+				request(102),
+				request(103),
+				request(104),
+				request(105),
+				request(106),
+				request(107),
+				request(108),
+				request(109),
+				request(110),
+				request(111),
+				request(112)
+			}
+		)
+	);
 	for (const int invalid : {0, 1, 2, 3, 4, 5}) {
 		auto group = validGroup;
 		switch (invalid) {
@@ -486,34 +504,34 @@ TEST_CASE(
 			group[1].Token = 0;
 			break;
 		}
-		CHECK_FALSE(renderer.RequestResourceImages(group));
-		CHECK_FALSE(renderer.CancelResourceImage(100));
-		CHECK_FALSE(renderer.CancelResourceImage(101));
+		CHECK_FALSE(render::RequestResourceImages(renderer, group));
+		CHECK_FALSE(render::CancelResourceImage(renderer, 100));
+		CHECK_FALSE(render::CancelResourceImage(renderer, 101));
 	}
 
 	auto absent = request(1);
 	absent.Node = core::Name("absent");
-	CHECK_FALSE(renderer.RequestResourceImage(absent));
+	CHECK_FALSE(render::RequestResourceImage(renderer, absent));
 	absent = request(1);
 	absent.ViewSlot = 3;
-	REQUIRE(renderer.RequestResourceImage(absent));
-	REQUIRE(renderer.CancelResourceImage(absent.Token));
-	REQUIRE(renderer.RequestResourceImage(request(99)));
-	REQUIRE(renderer.RequestResourceImage(request(98)));
+	REQUIRE(render::RequestResourceImage(renderer, absent));
+	REQUIRE(render::CancelResourceImage(renderer, absent.Token));
+	REQUIRE(render::RequestResourceImage(renderer, request(99)));
+	REQUIRE(render::RequestResourceImage(renderer, request(98)));
 	for (uint64_t token = 1; token <= 10; token++) {
-		REQUIRE(renderer.RequestResourceImage(request(token)));
+		REQUIRE(render::RequestResourceImage(renderer, request(token)));
 	}
-	CHECK_FALSE(renderer.RequestResourceImage(request(1)));
-	CHECK_FALSE(renderer.RequestResourceImage(request(11)));
-	REQUIRE(renderer.CancelResourceImage(4));
-	CHECK_FALSE(renderer.RequestResourceImages(validGroup));
-	CHECK_FALSE(renderer.CancelResourceImage(100));
-	CHECK_FALSE(renderer.CancelResourceImage(101));
-	CHECK_FALSE(renderer.RequestResourceImages(std::array{request(100), request(1)}));
-	CHECK_FALSE(renderer.CancelResourceImage(100));
+	CHECK_FALSE(render::RequestResourceImage(renderer, request(1)));
+	CHECK_FALSE(render::RequestResourceImage(renderer, request(11)));
+	REQUIRE(render::CancelResourceImage(renderer, 4));
+	CHECK_FALSE(render::RequestResourceImages(renderer, validGroup));
+	CHECK_FALSE(render::CancelResourceImage(renderer, 100));
+	CHECK_FALSE(render::CancelResourceImage(renderer, 101));
+	CHECK_FALSE(render::RequestResourceImages(renderer, std::array{request(100), request(1)}));
+	CHECK_FALSE(render::CancelResourceImage(renderer, 100));
 
-	REQUIRE(renderer.RequestResourceImage(request(11)));
-	CHECK(renderer.TakeResourceImages().empty());
+	REQUIRE(render::RequestResourceImage(renderer, request(11)));
+	CHECK(render::TakeResourceImages(renderer).empty());
 
 	assets::MeshData plane;
 	plane.Vertices = {
@@ -552,25 +570,25 @@ TEST_CASE(
 	render::OverlayImage overlay;
 	REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("image-export")));
 	// Pending cancellation suppresses bytes while retaining staging ownership until completion.
-	REQUIRE(renderer.CancelResourceImage(11));
-	REQUIRE(renderer.CancelResourceImage(99));
-	REQUIRE(renderer.CancelResourceImage(98));
+	REQUIRE(render::CancelResourceImage(renderer, 11));
+	REQUIRE(render::CancelResourceImage(renderer, 99));
+	REQUIRE(render::CancelResourceImage(renderer, 98));
 	for (uint64_t token = 5; token <= 10; ++token)
-		REQUIRE(renderer.CancelResourceImage(token));
+		REQUIRE(render::CancelResourceImage(renderer, token));
 	auto firstImage = AwaitImage(renderer, 1);
-	CHECK_FALSE(renderer.TakeResourceImage(1));
+	CHECK_FALSE(render::TakeResourceImage(renderer, 1));
 	// A completed member must survive a group with an unfinished or invalid member.
-	REQUIRE(renderer.RequestResourceImage(request(6)));
-	CHECK_FALSE(renderer.TakeResourceImages(std::array<uint64_t, 2>{3, 6}));
-	CHECK_FALSE(renderer.TakeResourceImages(std::array<uint64_t, 2>{3, 999999}));
-	CHECK_FALSE(renderer.TakeResourceImages(std::array<uint64_t, 2>{3, 3}));
-	CHECK_FALSE(renderer.TakeResourceImages(std::span<const uint64_t>{}));
-	CHECK_FALSE(renderer.TakeResourceImages(std::array<uint64_t, 5>{3, 2, 1, 5, 6}));
-	REQUIRE(renderer.CancelResourceImage(6));
+	REQUIRE(render::RequestResourceImage(renderer, request(6)));
+	CHECK_FALSE(render::TakeResourceImages(renderer, std::array<uint64_t, 2>{3, 6}));
+	CHECK_FALSE(render::TakeResourceImages(renderer, std::array<uint64_t, 2>{3, 999999}));
+	CHECK_FALSE(render::TakeResourceImages(renderer, std::array<uint64_t, 2>{3, 3}));
+	CHECK_FALSE(render::TakeResourceImages(renderer, std::span<const uint64_t>{}));
+	CHECK_FALSE(render::TakeResourceImages(renderer, std::array<uint64_t, 5>{3, 2, 1, 5, 6}));
+	REQUIRE(render::CancelResourceImage(renderer, 6));
 	auto images = AwaitImageGroup(renderer, std::array<uint64_t, 2>{3, 2});
 	CHECK(images[0].Request.Token == 3);
 	CHECK(images[1].Request.Token == 2);
-	CHECK_FALSE(renderer.TakeResourceImages(std::array<uint64_t, 2>{3, 2}));
+	CHECK_FALSE(render::TakeResourceImages(renderer, std::array<uint64_t, 2>{3, 2}));
 	images.push_back(std::move(firstImage));
 	const std::array<std::byte, 8> red{
 		std::byte{0},
@@ -593,9 +611,9 @@ TEST_CASE(
 			REQUIRE(std::equal(red.begin(), red.end(), image.Pixels.begin() + pixel * 8));
 		}
 	}
-	CHECK(renderer.TakeResourceImages().empty());
+	CHECK(render::TakeResourceImages(renderer).empty());
 	const auto firstPixels = images.front().Pixels;
-	REQUIRE(renderer.RequestResourceImage(request(6)));
+	REQUIRE(render::RequestResourceImage(renderer, request(6)));
 	instance.Tint = {0, 1, 0};
 	REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("image-export")));
 	auto green = AwaitImages(renderer, 1);
@@ -604,40 +622,40 @@ TEST_CASE(
 	CHECK(images.front().Pixels == firstPixels);
 	// The renderer's ordinary upload ring warms independently of the export pool.
 	for (uint64_t token = 10; token < 14; token++) {
-		REQUIRE(renderer.RequestResourceImage(request(token)));
+		REQUIRE(render::RequestResourceImage(renderer, request(token)));
 		REQUIRE(
 			renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("image-export"))
 		);
 		(void)AwaitImages(renderer, 1);
 	}
 	const auto residency = renderer.MemoryStatistics();
-	REQUIRE(renderer.RequestResourceImage(request(14)));
+	REQUIRE(render::RequestResourceImage(renderer, request(14)));
 	REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("image-export")));
 	(void)AwaitImages(renderer, 1);
 	CHECK(renderer.MemoryStatistics().TransferBuffers == residency.TransferBuffers);
 	CHECK(renderer.MemoryStatistics().TransferBufferBytes == residency.TransferBufferBytes);
 	const uint64_t generated =
-		renderer.QueueResourceImage(core::Name("image-export-pipeline"), core::Name("image-export"));
+		render::QueueResourceImage(renderer, core::Name("image-export-pipeline"), core::Name("image-export"));
 	REQUIRE(generated != 0);
 	const uint64_t other =
-		renderer.QueueResourceImage(core::Name("image-export-pipeline"), core::Name("image-export"));
+		render::QueueResourceImage(renderer, core::Name("image-export-pipeline"), core::Name("image-export"));
 	REQUIRE(other != 0);
 	REQUIRE(other != generated);
 	REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("image-export")));
-	CHECK_FALSE(renderer.TakeResourceImage(999999));
+	CHECK_FALSE(render::TakeResourceImage(renderer, 999999));
 	CHECK(AwaitImage(renderer, generated).Request.Token == generated);
 	CHECK(AwaitImage(renderer, other).Request.Token == other);
 
 	// A valid graph can expose a display target; the HDR export refuses that format explicitly.
 	InstallImageCapture(renderer, "composed-image");
-	REQUIRE(renderer.RequestResourceImage(request(7)));
+	REQUIRE(render::RequestResourceImage(renderer, request(7)));
 	REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("image-export")));
 	auto refused = AwaitImages(renderer, 1);
 	CHECK(refused.front().Status == render::ResourceImageStatus::Unsupported);
 	CHECK(refused.front().Pixels.empty());
 
 	InstallFailedImageCapture(renderer);
-	REQUIRE(renderer.RequestResourceImages(std::array{request(20), request(22)}));
+	REQUIRE(render::RequestResourceImages(renderer, std::array{request(20), request(22)}));
 	const auto failed = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
 	REQUIRE(failed.Ran(core::Name("image-export")));
 	auto failedImages = AwaitImageGroup(renderer, std::array<uint64_t, 2>{20, 22});
@@ -647,7 +665,7 @@ TEST_CASE(
 	CHECK(failedImages.front().Width == 0);
 	// A failed frame must release queue capacity after its actual submission completes.
 	InstallImageCapture(renderer);
-	REQUIRE(renderer.RequestResourceImage(request(21)));
+	REQUIRE(render::RequestResourceImage(renderer, request(21)));
 	REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("image-export")));
 	CHECK(AwaitImages(renderer, 1).front().Status == render::ResourceImageStatus::Ok);
 }
@@ -692,8 +710,8 @@ TEST_CASE(
 		.ViewSlot = views[1].Slot,
 		.ExpectedSnapshotId = views[1].SnapshotId,
 	};
-	REQUIRE(renderer.RequestResourceImage(first));
-	REQUIRE(renderer.RequestResourceImage(second));
+	REQUIRE(render::RequestResourceImage(renderer, first));
+	REQUIRE(render::RequestResourceImage(renderer, second));
 
 	render::OverlayImage overlay;
 	const render::FrameResult frame = renderer.Render(views, overlay, nullptr, false);
@@ -766,27 +784,29 @@ TEST_CASE(
 	for (uint64_t frame = 0; frame < 12; ++frame) {
 		body.Frame.Position = {0, 0, frame % 2 ? -5.f : -3.f};
 		body.EmissiveTint = frame % 2 ? core::Color3{0, 1, 0} : core::Color3{1, 0, 0};
-		const auto token = renderer.QueueResourceImage(
-			view.Pipeline, core::Name("image-export"), 0, render::ResourceImageDelivery::Resident
+		const auto token = render::QueueResourceImage(
+			renderer, view.Pipeline, core::Name("image-export"), 0, render::ResourceImageDelivery::Resident
 		);
 		REQUIRE(token != 0);
 		// The copy shares the resident capture's fence. AwaitImage has a ten-second
 		// deadline, so the next reuse sample starts after this submission completes.
-		const auto completion = renderer.QueueResourceImage(view.Pipeline, core::Name("image-export"));
+		const auto completion =
+			render::QueueResourceImage(renderer, view.Pipeline, core::Name("image-export"));
 		REQUIRE(completion != 0);
 		render::OverlayImage overlay;
 		REQUIRE(
 			renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("image-export"))
 		);
 		binding.Expected.RequestId = frame + 1;
-		imported = renderer.AdoptResourceImage(token, binding);
+		imported = render::AdoptResourceImage(renderer, token, binding);
 		REQUIRE(imported != 0);
 		REQUIRE(AwaitImage(renderer, completion).Status == render::ResourceImageStatus::Ok);
-		CHECK(renderer.PortalImageUsage().Images == 1);
-		CHECK(renderer.PortalImageUsage().Uploads == 0);
-		CHECK(renderer.PortalImageUsage().PendingCpuBytes == 0);
+		CHECK(render::PortalImageUsage(renderer).Images == 1);
+		CHECK(render::PortalImageUsage(renderer).Uploads == 0);
+		CHECK(render::PortalImageUsage(renderer).PendingCpuBytes == 0);
 		const auto allocations = renderer.MemoryStatistics().TextureAllocations;
-		if (frame > 0) CHECK(renderer.PortalImageUsage().CachedTextureBytes == size_t(65) * 37 * pixelBytes);
+		if (frame > 0)
+			CHECK(render::PortalImageUsage(renderer).CachedTextureBytes == size_t(65) * 37 * pixelBytes);
 		if (frame == 3) warmAllocations = allocations;
 		if (frame > 3) CHECK(allocations == warmAllocations);
 	}
@@ -795,25 +815,26 @@ TEST_CASE(
 	body.EmissiveTint = {0, 0, 1};
 	for (const uint32_t width : {33u, 17u, 9u, 5u, 65u}) {
 		target.Width = width;
-		const auto token = renderer.QueueResourceImage(
-			view.Pipeline, core::Name("image-export"), 0, render::ResourceImageDelivery::Resident
+		const auto token = render::QueueResourceImage(
+			renderer, view.Pipeline, core::Name("image-export"), 0, render::ResourceImageDelivery::Resident
 		);
 		REQUIRE(token != 0);
 		// The copy shares the resident capture's fence. AwaitImage has a ten-second
 		// deadline, so the next reuse sample starts after this submission completes.
-		const auto completion = renderer.QueueResourceImage(view.Pipeline, core::Name("image-export"));
+		const auto completion =
+			render::QueueResourceImage(renderer, view.Pipeline, core::Name("image-export"));
 		REQUIRE(completion != 0);
 		render::OverlayImage overlay;
 		REQUIRE(
 			renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("image-export"))
 		);
 		binding.Expected.RequestId++;
-		imported = renderer.AdoptResourceImage(token, binding);
+		imported = render::AdoptResourceImage(renderer, token, binding);
 		REQUIRE(imported != 0);
 		REQUIRE(AwaitImage(renderer, completion).Status == render::ResourceImageStatus::Ok);
-		CHECK(renderer.PortalImageUsage().CachedTextureBytes <= size_t(4) * 65 * 37 * pixelBytes);
-		CHECK(renderer.PortalImageUsage().Images == 1);
-		CHECK(renderer.PortalImageUsage().Uploads == 0);
+		CHECK(render::PortalImageUsage(renderer).CachedTextureBytes <= size_t(4) * 65 * 37 * pixelBytes);
+		CHECK(render::PortalImageUsage(renderer).Images == 1);
+		CHECK(render::PortalImageUsage(renderer).Uploads == 0);
 	}
 	graph::RenderGraph graph;
 	core::Name offender;
@@ -825,7 +846,7 @@ TEST_CASE(
 	view.Instances = {};
 	view.EyeImage = imported;
 	view.EyeImageKey = binding.Portal;
-	const auto read = renderer.QueueResourceImage(view.Pipeline, core::Name("export"));
+	const auto read = render::QueueResourceImage(renderer, view.Pipeline, core::Name("export"));
 	REQUIRE(read != 0);
 	render::OverlayImage overlay;
 	REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("export")));
@@ -839,9 +860,9 @@ TEST_CASE(
 	CHECK(ba.x > .5f);
 	core::ByteReader depth(std::span(image.Depth).subspan(centre * 4, 4));
 	CHECK(std::abs(depth.ReadFloat() - 6.5f) < .001f);
-	REQUIRE(renderer.DropPortalImage(imported));
-	CHECK(renderer.PortalImageUsage().TextureBytes == 0);
-	CHECK(renderer.PortalImageUsage().CachedTextureBytes == 0);
+	REQUIRE(render::DropPortalImage(renderer, imported));
+	CHECK(render::PortalImageUsage(renderer).TextureBytes == 0);
+	CHECK(render::PortalImageUsage(renderer).CachedTextureBytes == 0);
 }
 
 TEST_CASE(
@@ -867,14 +888,14 @@ TEST_CASE(
 		return binding;
 	};
 	auto adopt = [&](std::string_view name) {
-		const auto token = renderer.QueueResourceImage(
-			view.Pipeline, core::Name("image-export"), 0, render::ResourceImageDelivery::Resident
+		const auto token = render::QueueResourceImage(
+			renderer, view.Pipeline, core::Name("image-export"), 0, render::ResourceImageDelivery::Resident
 		);
 		REQUIRE(token != 0);
 		REQUIRE(
 			renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("image-export"))
 		);
-		const auto handle = renderer.AdoptResourceImage(token, bindingFor(name));
+		const auto handle = render::AdoptResourceImage(renderer, token, bindingFor(name));
 		REQUIRE(handle != 0);
 		return handle;
 	};
@@ -890,46 +911,46 @@ TEST_CASE(
 		reply.Depth.resize(mib);
 		reply.PixelHash = assets::Hasher::Of(reply.Pixels);
 		reply.DepthHash = assets::Hasher::Of(reply.Depth);
-		const auto handle = renderer.QueuePortalImage(binding, std::move(reply));
+		const auto handle = render::QueuePortalImage(renderer, binding, std::move(reply));
 		REQUIRE(handle != 0);
 		return handle;
 	};
 	uint64_t resident = adopt("resident");
 	resident = adopt("resident");
-	REQUIRE(renderer.PortalImageUsage().CachedTextureBytes == 3 * mib);
+	REQUIRE(render::PortalImageUsage(renderer).CachedTextureBytes == 3 * mib);
 	std::array<uint64_t, 9> copied{};
 	for (size_t index = 0; index < copied.size(); ++index)
 		copied[index] = queueCopied("copied-" + std::to_string(index));
-	REQUIRE(renderer.PortalImageUsage().PendingCpuBytes == 27 * mib);
+	REQUIRE(render::PortalImageUsage(renderer).PendingCpuBytes == 27 * mib);
 	renderer.Render(std::span(&view, 1), overlay, nullptr, false);
-	CHECK(renderer.PortalImageUsage().Uploads == 18);
-	CHECK(renderer.PortalImageUsage().TextureBytes == 30 * mib);
-	CHECK(renderer.PortalImageUsage().CachedTextureBytes == 0);
-	CHECK(renderer.PortalImageUsage().PendingCpuBytes == 0);
+	CHECK(render::PortalImageUsage(renderer).Uploads == 18);
+	CHECK(render::PortalImageUsage(renderer).TextureBytes == 30 * mib);
+	CHECK(render::PortalImageUsage(renderer).CachedTextureBytes == 0);
+	CHECK(render::PortalImageUsage(renderer).PendingCpuBytes == 0);
 
 	// A paired cache entry cannot satisfy a colour-only export. Adoption must
 	// evict that optional pair when the incoming live image needs its space.
-	REQUIRE(renderer.DropPortalImage(copied.back()));
+	REQUIRE(render::DropPortalImage(renderer, copied.back()));
 	InstallImageCapture(renderer, "lit", false);
 	resident = adopt("resident");
-	REQUIRE(renderer.PortalImageUsage().TextureBytes == 26 * mib);
-	REQUIRE(renderer.PortalImageUsage().CachedTextureBytes == 3 * mib);
+	REQUIRE(render::PortalImageUsage(renderer).TextureBytes == 26 * mib);
+	REQUIRE(render::PortalImageUsage(renderer).CachedTextureBytes == 3 * mib);
 	copied.back() = queueCopied("copied-8");
 	renderer.Render(std::span(&view, 1), overlay, nullptr, false);
-	REQUIRE(renderer.PortalImageUsage().TextureBytes == 29 * mib);
-	REQUIRE(renderer.PortalImageUsage().CachedTextureBytes == 3 * mib);
+	REQUIRE(render::PortalImageUsage(renderer).TextureBytes == 29 * mib);
+	REQUIRE(render::PortalImageUsage(renderer).CachedTextureBytes == 3 * mib);
 	const auto other = adopt("other-resident");
-	CHECK(renderer.PortalImageUsage().Images == 11);
-	CHECK(renderer.PortalImageUsage().TextureBytes == 31 * mib);
-	CHECK(renderer.PortalImageUsage().CachedTextureBytes == 0);
+	CHECK(render::PortalImageUsage(renderer).Images == 11);
+	CHECK(render::PortalImageUsage(renderer).TextureBytes == 31 * mib);
+	CHECK(render::PortalImageUsage(renderer).CachedTextureBytes == 0);
 	for (const auto handle : copied)
-		REQUIRE(renderer.DropPortalImage(handle));
-	REQUIRE(renderer.DropPortalImage(resident));
-	REQUIRE(renderer.DropPortalImage(other));
-	CHECK(renderer.PortalImageUsage().Images == 0);
-	CHECK(renderer.PortalImageUsage().TextureBytes == 0);
-	CHECK(renderer.PortalImageUsage().CachedTextureBytes == 0);
-	CHECK(renderer.PortalImageUsage().PendingCpuBytes == 0);
+		REQUIRE(render::DropPortalImage(renderer, handle));
+	REQUIRE(render::DropPortalImage(renderer, resident));
+	REQUIRE(render::DropPortalImage(renderer, other));
+	CHECK(render::PortalImageUsage(renderer).Images == 0);
+	CHECK(render::PortalImageUsage(renderer).TextureBytes == 0);
+	CHECK(render::PortalImageUsage(renderer).CachedTextureBytes == 0);
+	CHECK(render::PortalImageUsage(renderer).PendingCpuBytes == 0);
 }
 
 TEST_CASE(
@@ -961,9 +982,9 @@ TEST_CASE(
 				 render::ResourceImageDelivery::Resident}
 			);
 		}
-		REQUIRE(renderer.RequestResourceImages(requests));
+		REQUIRE(render::RequestResourceImages(renderer, requests));
 		const auto fenceProbe =
-			count < 5 ? renderer.QueueResourceImage(pipeline, core::Name("image-export")) : 0;
+			count < 5 ? render::QueueResourceImage(renderer, pipeline, core::Name("image-export")) : 0;
 		if (count < 5) REQUIRE(fenceProbe != 0);
 		REQUIRE(
 			renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("image-export"))
@@ -987,21 +1008,23 @@ TEST_CASE(
 	for (size_t batch = 0; batch < 3; ++batch) {
 		const auto tokens = capture(3);
 		const std::array bindings{binding(batch * 3), binding(batch * 3 + 1), binding(batch * 3 + 2)};
-		REQUIRE(renderer.AdoptResourceImages(tokens, bindings, std::span(previous).subspan(batch * 3, 3)));
+		REQUIRE(
+			render::AdoptResourceImages(renderer, tokens, bindings, std::span(previous).subspan(batch * 3, 3))
+		);
 	}
 	const auto tokens = capture(2);
 	std::array bindings{binding(0), binding(1)};
-	CHECK_FALSE(renderer.AdoptResourceImages({}, {}, {}));
+	CHECK_FALSE(render::AdoptResourceImages(renderer, {}, {}, {}));
 	std::array<uint64_t, 2> handles{777, 888};
-	const auto retained = renderer.PortalImageUsage();
+	const auto retained = render::PortalImageUsage(renderer);
 	CHECK(retained.TextureBytes == 27 * 1024 * 1024);
-	CHECK_FALSE(renderer.AdoptResourceImages(tokens, bindings, handles));
+	CHECK_FALSE(render::AdoptResourceImages(renderer, tokens, bindings, handles));
 	CHECK(handles == std::array<uint64_t, 2>{777, 888});
-	CHECK(renderer.PortalImageUsage().TextureBytes == retained.TextureBytes);
-	CHECK(renderer.PortalImageUsage().CachedTextureBytes == retained.CachedTextureBytes);
+	CHECK(render::PortalImageUsage(renderer).TextureBytes == retained.TextureBytes);
+	CHECK(render::PortalImageUsage(renderer).CachedTextureBytes == retained.CachedTextureBytes);
 	for (const auto token : tokens)
-		CHECK(renderer.CanPublishResourceImage(token, 512, 512));
-	REQUIRE(renderer.DropPortalImage(previous.back()));
+		CHECK(render::CanPublishResourceImage(renderer, token, 512, 512));
+	REQUIRE(render::DropPortalImage(renderer, previous.back()));
 	for (const int invalid : {0, 1, 2, 3}) {
 		auto changed = bindings;
 		auto changedTokens = tokens;
@@ -1009,33 +1032,33 @@ TEST_CASE(
 		if (invalid == 1) changed[1] = changed[0];
 		if (invalid == 2) changedTokens[1] = changedTokens[0];
 		if (invalid == 3) changed[1].Sampling = glm::mat4(0);
-		CHECK_FALSE(renderer.AdoptResourceImages(changedTokens, changed, handles));
+		CHECK_FALSE(render::AdoptResourceImages(renderer, changedTokens, changed, handles));
 		CHECK(handles == std::array<uint64_t, 2>{777, 888});
 		for (const auto token : tokens)
-			CHECK(renderer.CanPublishResourceImage(token, 512, 512));
+			CHECK(render::CanPublishResourceImage(renderer, token, 512, 512));
 	}
-	REQUIRE(renderer.AdoptResourceImages(tokens, bindings, handles));
-	CHECK_FALSE(renderer.DropPortalImage(previous[0]));
-	CHECK_FALSE(renderer.DropPortalImage(previous[1]));
-	CHECK(renderer.PortalImageUsage().TextureBytes == 24 * 1024 * 1024);
-	CHECK(renderer.PortalImageUsage().CachedTextureBytes == 6 * 1024 * 1024);
+	REQUIRE(render::AdoptResourceImages(renderer, tokens, bindings, handles));
+	CHECK_FALSE(render::DropPortalImage(renderer, previous[0]));
+	CHECK_FALSE(render::DropPortalImage(renderer, previous[1]));
+	CHECK(render::PortalImageUsage(renderer).TextureBytes == 24 * 1024 * 1024);
+	CHECK(render::PortalImageUsage(renderer).CachedTextureBytes == 6 * 1024 * 1024);
 	for (const auto token : tokens)
-		CHECK_FALSE(renderer.CanPublishResourceImage(token, 512, 512));
+		CHECK_FALSE(render::CanPublishResourceImage(renderer, token, 512, 512));
 	for (const auto handle : handles)
-		CHECK(renderer.DropPortalImage(handle));
+		CHECK(render::DropPortalImage(renderer, handle));
 	for (size_t index = 2; index < 8; ++index)
-		CHECK(renderer.DropPortalImage(previous[index]));
-	CHECK(renderer.PortalImageUsage().TextureBytes == 0);
-	CHECK(renderer.PortalImageUsage().CachedTextureBytes == 0);
+		CHECK(render::DropPortalImage(renderer, previous[index]));
+	CHECK(render::PortalImageUsage(renderer).TextureBytes == 0);
+	CHECK(render::PortalImageUsage(renderer).CachedTextureBytes == 0);
 
 	const auto firstFrame = capture(1);
 	const auto secondFrame = capture(1);
 	const std::array mixedFrames{firstFrame.front(), secondFrame.front()};
-	CHECK_FALSE(renderer.AdoptResourceImages(mixedFrames, bindings, handles));
-	CHECK(renderer.PortalImageUsage().Images == 0);
+	CHECK_FALSE(render::AdoptResourceImages(renderer, mixedFrames, bindings, handles));
+	CHECK(render::PortalImageUsage(renderer).Images == 0);
 	for (const auto token : mixedFrames) {
-		CHECK(renderer.CanPublishResourceImage(token, 512, 512));
-		CHECK(renderer.CancelResourceImage(token));
+		CHECK(render::CanPublishResourceImage(renderer, token, 512, 512));
+		CHECK(render::CancelResourceImage(renderer, token));
 	}
 
 	// Slot pressure is independent of the byte budget. A group cannot reserve
@@ -1044,11 +1067,11 @@ TEST_CASE(
 	const auto fullCapture = capture(5);
 	const std::array fullOwners{binding(0), binding(1), binding(2), binding(3), binding(4)};
 	std::array<uint64_t, 5> fullHandles{};
-	REQUIRE(renderer.AdoptResourceImages(fullCapture, fullOwners, fullHandles));
-	CHECK(renderer.PortalImageUsage().Images == 5);
+	REQUIRE(render::AdoptResourceImages(renderer, fullCapture, fullOwners, fullHandles));
+	CHECK(render::PortalImageUsage(renderer).Images == 5);
 	for (const auto handle : fullHandles)
-		CHECK(renderer.DropPortalImage(handle));
-	CHECK(renderer.PortalImageUsage().Images == 0);
+		CHECK(render::DropPortalImage(renderer, handle));
+	CHECK(render::PortalImageUsage(renderer).Images == 0);
 	std::array<uint64_t, render::MAX_IMPORTED_PORTAL_IMAGES - 1> occupied{};
 	for (size_t first = 0; first < occupied.size(); first += 5) {
 		const size_t count = std::min(size_t{5}, occupied.size() - first);
@@ -1056,29 +1079,31 @@ TEST_CASE(
 		std::vector<render::PortalImageBinding> owners;
 		for (size_t index = 0; index < count; ++index)
 			owners.push_back(binding(first + index));
-		REQUIRE(renderer.AdoptResourceImages(small, owners, std::span(occupied).subspan(first, count)));
+		REQUIRE(
+			render::AdoptResourceImages(renderer, small, owners, std::span(occupied).subspan(first, count))
+		);
 	}
 	const auto small = capture(2);
 	bindings = {binding(occupied.size()), binding(occupied.size() + 1)};
 	const auto beforeSlotRefusal = handles;
-	CHECK_FALSE(renderer.AdoptResourceImages(small, bindings, handles));
+	CHECK_FALSE(render::AdoptResourceImages(renderer, small, bindings, handles));
 	CHECK(handles == beforeSlotRefusal);
-	CHECK(renderer.PortalImageUsage().Images == occupied.size());
+	CHECK(render::PortalImageUsage(renderer).Images == occupied.size());
 	for (const auto token : small)
-		CHECK(renderer.CanPublishResourceImage(token, 16, 16));
-	CHECK_FALSE(renderer.AdoptResourceImages(small, std::span(bindings).first(1), handles));
-	CHECK_FALSE(renderer.AdoptResourceImages(small, bindings, std::span(handles).first(1)));
-	REQUIRE(renderer.DropPortalImage(occupied.back()));
-	REQUIRE(renderer.AdoptResourceImages(small, bindings, handles));
+		CHECK(render::CanPublishResourceImage(renderer, token, 16, 16));
+	CHECK_FALSE(render::AdoptResourceImages(renderer, small, std::span(bindings).first(1), handles));
+	CHECK_FALSE(render::AdoptResourceImages(renderer, small, bindings, std::span(handles).first(1)));
+	REQUIRE(render::DropPortalImage(renderer, occupied.back()));
+	REQUIRE(render::AdoptResourceImages(renderer, small, bindings, handles));
 	CHECK(handles[0] != handles[1]);
-	CHECK(renderer.PortalImageUsage().Images == render::MAX_IMPORTED_PORTAL_IMAGES);
+	CHECK(render::PortalImageUsage(renderer).Images == render::MAX_IMPORTED_PORTAL_IMAGES);
 	for (size_t index = 0; index + 1 < occupied.size(); ++index)
-		CHECK(renderer.DropPortalImage(occupied[index]));
+		CHECK(render::DropPortalImage(renderer, occupied[index]));
 	for (const auto handle : handles)
-		CHECK(renderer.DropPortalImage(handle));
-	CHECK(renderer.PortalImageUsage().Images == 0);
-	CHECK(renderer.PortalImageUsage().TextureBytes == 0);
-	CHECK(renderer.PortalImageUsage().CachedTextureBytes == 0);
+		CHECK(render::DropPortalImage(renderer, handle));
+	CHECK(render::PortalImageUsage(renderer).Images == 0);
+	CHECK(render::PortalImageUsage(renderer).TextureBytes == 0);
+	CHECK(render::PortalImageUsage(renderer).CachedTextureBytes == 0);
 }
 
 TEST_CASE(
@@ -1094,10 +1119,12 @@ TEST_CASE(
 	const core::Name output("image-export");
 	std::array<uint64_t, 4> tokens{};
 	for (auto &token : tokens) {
-		token = renderer.QueueResourceImage(pipeline, output, 0, render::ResourceImageDelivery::Resident);
+		token = render::QueueResourceImage(
+			renderer, pipeline, output, 0, render::ResourceImageDelivery::Resident
+		);
 		REQUIRE(token != 0);
 	}
-	const uint64_t probe = renderer.QueueResourceImage(pipeline, output);
+	const uint64_t probe = render::QueueResourceImage(renderer, pipeline, output);
 	REQUIRE(probe != 0);
 	render::SceneTarget target{65, 37};
 	render::View view;
@@ -1107,7 +1134,7 @@ TEST_CASE(
 	REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(output));
 	REQUIRE(AwaitImage(renderer, probe).Status == render::ResourceImageStatus::Ok);
 	for (const uint64_t token : tokens)
-		REQUIRE(renderer.CanPublishResourceImage(token, 65, 37));
+		REQUIRE(render::CanPublishResourceImage(renderer, token, 65, 37));
 
 	const render::PortalResidentImages::Time now{};
 	const world::PresentationAddress source{"resident-source", "replies", 1, 1};
@@ -1202,7 +1229,7 @@ TEST_CASE(
 		const render::ResourceImageRequest request{
 			++token, pipelineName, core::Name("data-capture-ambient-occlusion"), 0
 		};
-		REQUIRE(renderer.RequestResourceImage(request));
+		REQUIRE(render::RequestResourceImage(renderer, request));
 		REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(request.Node));
 		return AwaitImage(renderer, request.Token);
 	};

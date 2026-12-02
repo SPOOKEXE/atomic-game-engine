@@ -1,10 +1,15 @@
+#include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "portal/PortalCaptureTreeImport.hpp"
 
 #include <engine/core/Metrics.hpp>
 #include <engine/graph/Shadow.hpp>
+#include <engine/render/portal/PortalCaptureTreeComposition.hpp>
+#include <engine/render/portal/PortalCaptureTreeQueue.hpp>
 #include <engine/render/portal/PortalGeometryDraw.hpp>
+#include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/render/portal/PortalImageRuntime.hpp>
+#include <engine/render/portal/PortalShadowImageQueue.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -343,15 +348,16 @@ namespace engine::render {
 		return true;
 	}
 
-	uint64_t Renderer::ComposePortalCaptureTree(uint64_t token, const View &rootBody) {
-		RequireOwningThread("ComposePortalCaptureTree");
+	uint64_t ComposePortalCaptureTree(Renderer &renderer, uint64_t token, const View &rootBody) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "ComposePortalCaptureTree");
 		ENGINE_PROFILE("compose current portal capture tree");
-		const auto *tree = FindPortalCaptureTree(token);
+		const auto *tree = FindPortalCaptureTree(renderer, token);
 		std::array<PortalTreeNodeWork, MAX_PORTAL_CAPTURE_TREE_NODES> work;
 		if (!PrepareTree(tree, rootBody, work)) return 0;
 		const auto rollback = [&] {
 			for (auto &node : work)
-				if (node.Image != 0) DropPortalImage(node.Image);
+				if (node.Image != 0) DropPortalImage(renderer, node.Image);
 		};
 		for (size_t index = tree->Nodes.size(); index-- > 0;) {
 			const auto &node = tree->Nodes[index];
@@ -369,7 +375,8 @@ namespace engine::render {
 			}
 			view.Surfaces = {};
 			view.Portals = {};
-			prepared.Image = ComposePortalBodyImageInternal(
+			prepared.Image = RendererAccess::ComposePortalBodyImageInternal(
+				renderer,
 				capture,
 				view,
 				prepared.Output,
@@ -384,21 +391,23 @@ namespace engine::render {
 			}
 			for (const auto &edge : tree->Edges) {
 				if (edge.Parent != index) continue;
-				DropPortalImage(work[edge.Child].Image);
+				DropPortalImage(renderer, work[edge.Child].Image);
 				work[edge.Child].Image = 0;
 			}
 		}
 		return work[0].Image;
 	}
-	PortalTreeCompositionStatus
-	Renderer::BeginPortalCaptureTreeComposition(uint64_t token, const View &body, uint64_t &jobToken) {
-		RequireOwningThread("BeginPortalCaptureTreeComposition");
+	PortalTreeCompositionStatus BeginPortalCaptureTreeComposition(
+		Renderer &renderer, uint64_t token, const View &body, uint64_t &jobToken
+	) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "BeginPortalCaptureTreeComposition");
 		ENGINE_PROFILE("prepare retained tree composition");
 		jobToken = 0;
 		auto &job = State->PortalTreeJob;
-		if (job.Token && job.Cancelled) PollPortalCaptureTreeComposition(job.Token);
+		if (job.Token && job.Cancelled) PollPortalCaptureTreeComposition(renderer, job.Token);
 		if (job.Token) return PortalTreeCompositionStatus::BudgetExceeded;
-		const auto *tree = FindPortalCaptureTree(token);
+		const auto *tree = FindPortalCaptureTree(renderer, token);
 		if (!State->Device || !tree || !State->NextPortalTreeJob || !body.Surfaces.empty() ||
 			!body.Portals.empty() || !body.Foreign.empty() || !body.ForeignJointFrames.empty() ||
 			!body.Particles.empty() || !body.ParticleSeams.empty() || !body.RibbonVertices.empty() ||
@@ -425,8 +434,9 @@ namespace engine::render {
 		return PortalTreeCompositionStatus::Pending;
 	}
 
-	PortalTreeCompositionProgress Renderer::PollPortalCaptureTreeComposition(uint64_t token) {
-		RequireOwningThread("PollPortalCaptureTreeComposition");
+	PortalTreeCompositionProgress PollPortalCaptureTreeComposition(Renderer &renderer, uint64_t token) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "PollPortalCaptureTreeComposition");
 		auto &job = State->PortalTreeJob;
 		if (!token || job.Token != token) return {};
 		if (job.ResourceEpoch != State->ResourceEpoch) job.Cancelled = true;
@@ -441,7 +451,7 @@ namespace engine::render {
 			SDL_ReleaseGPUFence(State->Device, job.Fence);
 			job.Fence = nullptr;
 			job.Submitted = false;
-			DropPortalShadowImage(job.Shadow);
+			DropPortalShadowImage(renderer, job.Shadow);
 			job.Shadow = 0;
 		}
 		if (job.Cancelled || job.AfterFence != PortalTreeCompositionStatus::Pending) {
@@ -449,22 +459,22 @@ namespace engine::render {
 									? PortalTreeCompositionStatus::Invalid
 									: job.AfterFence;
 			for (auto &node : job.Work)
-				if (node.Image) DropPortalImage(node.Image);
+				if (node.Image) DropPortalImage(renderer, node.Image);
 			State->ReleasePortalTreeShadowAssembly();
 			job = {};
-			State->ReapPortalPreparedTrees(*this);
+			State->ReapPortalPreparedTrees(renderer);
 			return {.Status = status};
 		}
-		const auto *tree = FindPortalCaptureTree(job.Tree);
+		const auto *tree = FindPortalCaptureTree(renderer, job.Tree);
 		if (!tree) {
-			CancelPortalCaptureTreeComposition(token);
+			CancelPortalCaptureTreeComposition(renderer, token);
 			return {};
 		}
 		// Children remain owned until the parent's submitted reads have finished.
 		for (const auto &edge : tree->Edges) {
 			if (edge.Parent != job.NextNode) continue;
 			auto &child = job.Work[edge.Child];
-			if (child.Image) DropPortalImage(child.Image);
+			if (child.Image) DropPortalImage(renderer, child.Image);
 			child.Image = 0;
 		}
 		if (job.NextNode == 0) {
@@ -472,9 +482,9 @@ namespace engine::render {
 			job.Work[0].Image = 0;
 			if (job.Prepared)
 				for (auto &node : job.Work)
-					if (node.Image) DropPortalImage(node.Image);
+					if (node.Image) DropPortalImage(renderer, node.Image);
 			job = {};
-			State->ReapPortalPreparedTrees(*this);
+			State->ReapPortalPreparedTrees(renderer);
 			return {.Status = PortalTreeCompositionStatus::Complete, .Image = result};
 		}
 		const auto &node = tree->Nodes[job.NextNode - 1];
@@ -485,7 +495,7 @@ namespace engine::render {
 		);
 		if (found == State->ImportedPortals.end() || !found->Ready || !found->CaptureTick ||
 			!found->DirectionalResponseTexture || found->PixelHash.IsZero()) {
-			CancelPortalCaptureTreeComposition(token);
+			CancelPortalCaptureTreeComposition(renderer, token);
 			return {};
 		}
 		const size_t outputBytes = size_t(node.Width) * node.Height * 12;
@@ -510,13 +520,14 @@ namespace engine::render {
 	}
 
 	PortalTreeCompositionStatus
-	Renderer::AcceptPortalCaptureTreeShadow(uint64_t token, PortalShadowImage &&image) {
-		RequireOwningThread("AcceptPortalCaptureTreeShadow");
+	AcceptPortalCaptureTreeShadow(Renderer &renderer, uint64_t token, PortalShadowImage &&image) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "AcceptPortalCaptureTreeShadow");
 		ENGINE_PROFILE("compose retained tree shadow");
 		if (!token || State->PortalTreeJob.Token != token) return PortalTreeCompositionStatus::Invalid;
 		if (State->PortalTreeJob.Submitted || State->PortalTreeJob.NextNode == 0)
 			return PortalTreeCompositionStatus::Pending;
-		const auto progress = PollPortalCaptureTreeComposition(token);
+		const auto progress = PollPortalCaptureTreeComposition(renderer, token);
 		if (progress.Status != PortalTreeCompositionStatus::Pending) return progress.Status;
 		if (!progress.Request) return PortalTreeCompositionStatus::Pending;
 		auto &job = State->PortalTreeJob;
@@ -531,14 +542,14 @@ namespace engine::render {
 		const auto &snapshot = image.Snapshot;
 		if (!MatchesPortalTreeShadowRequest(expected, snapshot) || !ValidPortalShadowImage(image))
 			return PortalTreeCompositionStatus::Invalid;
-		const auto *tree = FindPortalCaptureTree(job.Tree);
+		const auto *tree = FindPortalCaptureTree(renderer, job.Tree);
 		if (!tree) return PortalTreeCompositionStatus::Invalid;
 		const auto &node = tree->Nodes[expected.Node];
 		PortalShadowImageBinding binding{node.Binding.World, node.Binding.WorldName, snapshot};
 		const auto domain = Box(snapshot.DomainBounds);
 		// Transfer the existing charge on the owning thread, with no callback or yield between owners.
 		State->PortalImportUsage.PendingCpuBytes -= ownBytes;
-		job.Shadow = QueuePortalShadowImage(binding, std::move(image));
+		job.Shadow = QueuePortalShadowImage(renderer, binding, std::move(image));
 		if (!job.Shadow) {
 			State->PortalImportUsage.PendingCpuBytes += ownBytes;
 			return PortalTreeCompositionStatus::BudgetExceeded;
@@ -568,8 +579,8 @@ namespace engine::render {
 		view.Target = &target;
 		view.DirectionalShadowBounds = domain;
 		view.ImportedDirectionalShadow = job.Shadow;
-		work.Image = ComposePortalBodyImageInternal(
-			capture, view, work.Output, work.ApertureRows, work.ApertureJoints, work.Apertures, true
+		work.Image = RendererAccess::ComposePortalBodyImageInternal(
+			renderer, capture, view, work.Output, work.ApertureRows, work.ApertureJoints, work.Apertures, true
 		);
 		// Even failed composition can have submitted an upload. A queue fence owns retirement.
 		job.Submitted = true;
@@ -592,14 +603,16 @@ namespace engine::render {
 		ReportPortalImportUsage();
 	}
 
-	PortalTreeCompositionStatus
-	Renderer::BeginPortalCaptureTreeShadowAssembly(uint64_t token, const PortalShadowSnapshot &manifest) {
-		RequireOwningThread("BeginPortalCaptureTreeShadowAssembly");
+	PortalTreeCompositionStatus BeginPortalCaptureTreeShadowAssembly(
+		Renderer &renderer, uint64_t token, const PortalShadowSnapshot &manifest
+	) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "BeginPortalCaptureTreeShadowAssembly");
 		ENGINE_PROFILE("portal tree shadow assembly begin");
 		auto &job = State->PortalTreeJob;
 		if (!token || job.Token != token) return PortalTreeCompositionStatus::Invalid;
 		if (job.Submitted || job.NextNode == 0) return PortalTreeCompositionStatus::Pending;
-		const auto progress = PollPortalCaptureTreeComposition(token);
+		const auto progress = PollPortalCaptureTreeComposition(renderer, token);
 		if (progress.Status != PortalTreeCompositionStatus::Pending) return progress.Status;
 		if (!progress.Request) return PortalTreeCompositionStatus::Pending;
 		if (!MatchesPortalTreeShadowRequest(*progress.Request, manifest))
@@ -623,17 +636,18 @@ namespace engine::render {
 		return PortalTreeCompositionStatus::Pending;
 	}
 
-	PortalTreeCompositionStatus Renderer::AcceptPortalCaptureTreeShadowTile(
-		uint64_t token, uint32_t node, std::span<const std::byte> packet
+	PortalTreeCompositionStatus AcceptPortalCaptureTreeShadowTile(
+		Renderer &renderer, uint64_t token, uint32_t node, std::span<const std::byte> packet
 	) {
-		RequireOwningThread("AcceptPortalCaptureTreeShadowTile");
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "AcceptPortalCaptureTreeShadowTile");
 		auto &job = State->PortalTreeJob;
 		if (!token || job.Token != token || !job.ShadowAssembly || job.ShadowAssemblyNode != node ||
 			job.NextNode != size_t(node) + 1)
 			return PortalTreeCompositionStatus::Invalid;
 		if (job.Submitted) return PortalTreeCompositionStatus::Pending;
 		if (job.ResourceEpoch != State->ResourceEpoch || job.Cancelled) {
-			CancelPortalCaptureTreeComposition(token);
+			CancelPortalCaptureTreeComposition(renderer, token);
 			return PortalTreeCompositionStatus::Invalid;
 		}
 		if (job.AssembledShadow) return PortalTreeCompositionStatus::Invalid;
@@ -646,37 +660,39 @@ namespace engine::render {
 		job.AssembledShadow = job.ShadowAssembly->Take();
 		core::Metrics::Count("render.portal_shadow.assembly_received_bytes", packet.size());
 		if (!job.AssembledShadow) return PortalTreeCompositionStatus::Pending;
-		return CommitPortalCaptureTreeShadowAssembly(token, node);
+		return CommitPortalCaptureTreeShadowAssembly(renderer, token, node);
 	}
 
 	PortalTreeCompositionStatus
-	Renderer::CommitPortalCaptureTreeShadowAssembly(uint64_t token, uint32_t node) {
-		RequireOwningThread("CommitPortalCaptureTreeShadowAssembly");
+	CommitPortalCaptureTreeShadowAssembly(Renderer &renderer, uint64_t token, uint32_t node) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "CommitPortalCaptureTreeShadowAssembly");
 		auto &job = State->PortalTreeJob;
 		if (!token || job.Token != token) return PortalTreeCompositionStatus::Invalid;
 		if (job.Submitted || job.NextNode == 0) return PortalTreeCompositionStatus::Pending;
 		if (!job.ShadowManifest || job.ShadowAssemblyNode != node || job.NextNode != size_t(node) + 1)
 			return PortalTreeCompositionStatus::Invalid;
 		if (job.ResourceEpoch != State->ResourceEpoch || job.Cancelled) {
-			CancelPortalCaptureTreeComposition(token);
+			CancelPortalCaptureTreeComposition(renderer, token);
 			return PortalTreeCompositionStatus::Invalid;
 		}
 		if (!job.AssembledShadow) return PortalTreeCompositionStatus::Pending;
-		return AcceptPortalCaptureTreeShadow(token, std::move(*job.AssembledShadow));
+		return AcceptPortalCaptureTreeShadow(renderer, token, std::move(*job.AssembledShadow));
 	}
 
-	void Renderer::CancelPortalCaptureTreeComposition(uint64_t token) {
-		RequireOwningThread("CancelPortalCaptureTreeComposition");
+	void CancelPortalCaptureTreeComposition(Renderer &renderer, uint64_t token) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "CancelPortalCaptureTreeComposition");
 		auto &job = State->PortalTreeJob;
 		if (!token || job.Token != token) return;
 		job.Cancelled = true;
 		State->ReleasePortalTreeShadowAssembly();
 		if (job.Submitted) return;
-		if (job.Shadow) DropPortalShadowImage(job.Shadow);
+		if (job.Shadow) DropPortalShadowImage(renderer, job.Shadow);
 		for (auto &node : job.Work)
-			if (node.Image) DropPortalImage(node.Image);
+			if (node.Image) DropPortalImage(renderer, node.Image);
 		job = {};
-		State->ReapPortalPreparedTrees(*this);
+		State->ReapPortalPreparedTrees(renderer);
 	}
 
 	PortalPreparedTree *Renderer::Impl::FindPortalPreparedTree(uint64_t token) {
@@ -698,8 +714,8 @@ namespace engine::render {
 			ReleasePortalPreparedShadowAssembly(prepared);
 			prepared = {};
 			for (const auto shadow : shadows)
-				if (shadow) renderer.DropPortalShadowImage(shadow);
-			renderer.ReleasePortalCaptureTreeLease(lease);
+				if (shadow) render::DropPortalShadowImage(renderer, shadow);
+			render::ReleasePortalCaptureTreeLease(renderer, lease);
 		}
 	}
 	void Renderer::Impl::ReleasePortalPreparedShadowAssembly(PortalPreparedTree &prepared) {
@@ -716,7 +732,7 @@ namespace engine::render {
 			if (!prepared.Token || (tree && prepared.Tree != tree)) continue;
 			prepared.Cancelled = true;
 			if (PortalTreeJob.Prepared == prepared.Token)
-				renderer.CancelPortalCaptureTreeComposition(PortalTreeJob.Token);
+				render::CancelPortalCaptureTreeComposition(renderer, PortalTreeJob.Token);
 		}
 		ReapPortalPreparedTrees(renderer);
 	}
@@ -748,13 +764,14 @@ namespace engine::render {
 		prepared.Command = nullptr;
 		return PortalTreeCompositionStatus::Pending;
 	}
-	PortalTreeCompositionStatus Renderer::BeginPortalCaptureTreePreparation(
-		uint64_t treeToken, const View &referenceBody, uint64_t &token
+	PortalTreeCompositionStatus BeginPortalCaptureTreePreparation(
+		Renderer &renderer, uint64_t treeToken, const View &referenceBody, uint64_t &token
 	) {
-		RequireOwningThread("BeginPortalCaptureTreePreparation");
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "BeginPortalCaptureTreePreparation");
 		token = 0;
-		State->ReapPortalPreparedTrees(*this);
-		const auto *tree = FindPortalCaptureTree(treeToken);
+		State->ReapPortalPreparedTrees(renderer);
+		const auto *tree = FindPortalCaptureTree(renderer, treeToken);
 		if (!State->Device || !tree || tree->Nodes.empty() || !State->NextPortalPreparation)
 			return PortalTreeCompositionStatus::Invalid;
 		const auto free = std::find_if(
@@ -770,7 +787,7 @@ namespace engine::render {
 			if (!ShadowRequestOf(*tree, State->ImportedPortals, State->NextPortalPreparation, index, request))
 				return PortalTreeCompositionStatus::Invalid;
 		}
-		const auto lease = AcquirePortalCaptureTreeLease(treeToken);
+		const auto lease = AcquirePortalCaptureTreeLease(renderer, treeToken);
 		if (!lease) return PortalTreeCompositionStatus::BudgetExceeded;
 		free->Token = State->NextPortalPreparation++;
 		free->Tree = treeToken;
@@ -781,20 +798,21 @@ namespace engine::render {
 		token = free->Token;
 		return PortalTreeCompositionStatus::Pending;
 	}
-	PortalTreeCompositionProgress Renderer::PollPortalCaptureTreePreparation(uint64_t token) {
-		RequireOwningThread("PollPortalCaptureTreePreparation");
-		State->ReapPortalPreparedTrees(*this);
+	PortalTreeCompositionProgress PollPortalCaptureTreePreparation(Renderer &renderer, uint64_t token) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "PollPortalCaptureTreePreparation");
+		State->ReapPortalPreparedTrees(renderer);
 		auto *prepared = State->FindPortalPreparedTree(token);
 		if (!prepared || prepared->Cancelled) return {};
-		const auto *tree = FindPortalCaptureTree(prepared->Tree);
+		const auto *tree = FindPortalCaptureTree(renderer, prepared->Tree);
 		if (!tree) {
-			CancelPortalCaptureTreePreparation(token);
+			CancelPortalCaptureTreePreparation(renderer, token);
 			return {};
 		}
 		if (prepared->PendingUpload) {
 			const auto status = State->UploadPortalPreparedShadow(*prepared);
 			if (status == PortalTreeCompositionStatus::Invalid) {
-				CancelPortalCaptureTreePreparation(token);
+				CancelPortalCaptureTreePreparation(renderer, token);
 				return {};
 			}
 			if (status == PortalTreeCompositionStatus::BudgetExceeded || prepared->PendingUpload)
@@ -805,17 +823,18 @@ namespace engine::render {
 			return {.Status = PortalTreeCompositionStatus::Pending};
 		PortalTreeShadowRequest request;
 		if (!ShadowRequestOf(*tree, State->ImportedPortals, token, prepared->NextNode - 1, request)) {
-			CancelPortalCaptureTreePreparation(token);
+			CancelPortalCaptureTreePreparation(renderer, token);
 			return {};
 		}
 		request.BodyBounds = prepared->BodyBounds[request.Node];
 		return {.Status = PortalTreeCompositionStatus::Pending, .Request = std::move(request)};
 	}
 	PortalTreeCompositionStatus
-	Renderer::AcceptPortalPreparedShadow(uint64_t token, PortalShadowImage &&image) {
-		RequireOwningThread("AcceptPortalPreparedShadow");
+	AcceptPortalPreparedShadow(Renderer &renderer, uint64_t token, PortalShadowImage &&image) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "AcceptPortalPreparedShadow");
 		ENGINE_PROFILE("prepare tree shadow");
-		const auto progress = PollPortalCaptureTreePreparation(token);
+		const auto progress = PollPortalCaptureTreePreparation(renderer, token);
 		if (progress.Status != PortalTreeCompositionStatus::Pending || !progress.Request)
 			return progress.Status;
 		auto *prepared = State->FindPortalPreparedTree(token);
@@ -830,12 +849,12 @@ namespace engine::render {
 		const auto &expected = *progress.Request;
 		if (!MatchesPortalTreeShadowRequest(expected, image.Snapshot))
 			return PortalTreeCompositionStatus::Invalid;
-		const auto *tree = FindPortalCaptureTree(prepared->Tree);
+		const auto *tree = FindPortalCaptureTree(renderer, prepared->Tree);
 		if (!tree) return PortalTreeCompositionStatus::Invalid;
 		const auto &node = tree->Nodes[expected.Node];
 		const PortalShadowImageBinding binding{node.Binding.World, node.Binding.WorldName, image.Snapshot};
 		State->PortalImportUsage.PendingCpuBytes -= ownBytes;
-		const auto shadow = QueuePackedPortalShadowImage(binding, std::move(image));
+		const auto shadow = QueuePackedPortalShadowImage(renderer, binding, std::move(image));
 		if (!shadow) {
 			State->PortalImportUsage.PendingCpuBytes += ownBytes;
 			return PortalTreeCompositionStatus::BudgetExceeded;
@@ -849,12 +868,13 @@ namespace engine::render {
 		prepared->PendingUpload = true;
 		return State->UploadPortalPreparedShadow(*prepared);
 	}
-	PortalTreeCompositionStatus Renderer::BeginPortalCaptureTreePreparationShadowAssembly(
-		uint64_t token, const PortalShadowSnapshot &manifest
+	PortalTreeCompositionStatus BeginPortalCaptureTreePreparationShadowAssembly(
+		Renderer &renderer, uint64_t token, const PortalShadowSnapshot &manifest
 	) {
-		RequireOwningThread("BeginPortalCaptureTreePreparationShadowAssembly");
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "BeginPortalCaptureTreePreparationShadowAssembly");
 		ENGINE_PROFILE("prepared portal shadow assembly begin");
-		const auto progress = PollPortalCaptureTreePreparation(token);
+		const auto progress = PollPortalCaptureTreePreparation(renderer, token);
 		if (progress.Status != PortalTreeCompositionStatus::Pending) return progress.Status;
 		if (!progress.Request || !MatchesPortalTreeShadowRequest(*progress.Request, manifest))
 			return PortalTreeCompositionStatus::Invalid;
@@ -879,10 +899,11 @@ namespace engine::render {
 		State->ReportPortalImportUsage();
 		return PortalTreeCompositionStatus::Pending;
 	}
-	PortalTreeCompositionStatus Renderer::AcceptPortalPreparedShadowTile(
-		uint64_t token, uint32_t node, std::span<const std::byte> packet
+	PortalTreeCompositionStatus AcceptPortalPreparedShadowTile(
+		Renderer &renderer, uint64_t token, uint32_t node, std::span<const std::byte> packet
 	) {
-		RequireOwningThread("AcceptPortalPreparedShadowTile");
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "AcceptPortalPreparedShadowTile");
 		auto *prepared = State->FindPortalPreparedTree(token);
 		if (!prepared || prepared->Cancelled || !prepared->ShadowAssembly ||
 			prepared->ShadowAssemblyNode != node || prepared->NextNode != size_t(node) + 1)
@@ -897,41 +918,45 @@ namespace engine::render {
 		prepared->AssembledShadow = prepared->ShadowAssembly->Take();
 		core::Metrics::Count("render.portal_shadow.assembly_received_bytes", packet.size());
 		if (!prepared->AssembledShadow) return PortalTreeCompositionStatus::Pending;
-		return CommitPortalPreparedShadowAssembly(token, node);
+		return CommitPortalPreparedShadowAssembly(renderer, token, node);
 	}
-	PortalTreeCompositionStatus Renderer::CommitPortalPreparedShadowAssembly(uint64_t token, uint32_t node) {
-		RequireOwningThread("CommitPortalPreparedShadowAssembly");
+	PortalTreeCompositionStatus
+	CommitPortalPreparedShadowAssembly(Renderer &renderer, uint64_t token, uint32_t node) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "CommitPortalPreparedShadowAssembly");
 		auto *prepared = State->FindPortalPreparedTree(token);
 		if (!prepared || prepared->Cancelled || prepared->PendingUpload || prepared->Submitted ||
 			!prepared->ShadowManifest || prepared->ShadowAssemblyNode != node ||
 			prepared->NextNode != size_t(node) + 1)
 			return PortalTreeCompositionStatus::Invalid;
 		if (!prepared->AssembledShadow) return PortalTreeCompositionStatus::Pending;
-		return AcceptPortalPreparedShadow(token, std::move(*prepared->AssembledShadow));
+		return AcceptPortalPreparedShadow(renderer, token, std::move(*prepared->AssembledShadow));
 	}
-	void Renderer::CancelPortalCaptureTreePreparation(uint64_t token) {
-		RequireOwningThread("CancelPortalCaptureTreePreparation");
+	void CancelPortalCaptureTreePreparation(Renderer &renderer, uint64_t token) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "CancelPortalCaptureTreePreparation");
 		auto *prepared = State->FindPortalPreparedTree(token);
 		if (!prepared) return;
 		prepared->Cancelled = true;
 		if (State->PortalTreeJob.Prepared == token)
-			CancelPortalCaptureTreeComposition(State->PortalTreeJob.Token);
-		State->ReapPortalPreparedTrees(*this);
+			CancelPortalCaptureTreeComposition(renderer, State->PortalTreeJob.Token);
+		State->ReapPortalPreparedTrees(renderer);
 	}
-	PortalTreeCompositionStatus Renderer::BeginPreparedPortalCaptureTreeComposition(
-		uint64_t token, const View &body, uint64_t &jobToken
+	PortalTreeCompositionStatus BeginPreparedPortalCaptureTreeComposition(
+		Renderer &renderer, uint64_t token, const View &body, uint64_t &jobToken
 	) {
-		RequireOwningThread("BeginPreparedPortalCaptureTreeComposition");
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "BeginPreparedPortalCaptureTreeComposition");
 		ENGINE_PROFILE("compose prepared tree pose");
 		jobToken = 0;
-		const auto readiness = PollPortalCaptureTreePreparation(token);
+		const auto readiness = PollPortalCaptureTreePreparation(renderer, token);
 		if (readiness.Status != PortalTreeCompositionStatus::Complete) return readiness.Status;
 		auto *prepared = State->FindPortalPreparedTree(token);
-		const auto status = BeginPortalCaptureTreeComposition(prepared->Tree, body, jobToken);
+		const auto status = BeginPortalCaptureTreeComposition(renderer, prepared->Tree, body, jobToken);
 		if (status != PortalTreeCompositionStatus::Pending) return status;
 		auto &job = State->PortalTreeJob;
 		job.Prepared = token;
-		const auto *tree = FindPortalCaptureTree(prepared->Tree);
+		const auto *tree = FindPortalCaptureTree(renderer, prepared->Tree);
 		size_t outputBytes = 0;
 		for (size_t index = 0; index < tree->Nodes.size(); ++index) {
 			const auto &node = tree->Nodes[index];
@@ -939,13 +964,13 @@ namespace engine::render {
 			PortalTreeShadowRequest request;
 			if (!shadow || !shadow->Ready ||
 				!ShadowRequestOf(*tree, State->ImportedPortals, jobToken, index, request)) {
-				CancelPortalCaptureTreeComposition(jobToken);
+				CancelPortalCaptureTreeComposition(renderer, jobToken);
 				jobToken = 0;
 				return PortalTreeCompositionStatus::Invalid;
 			}
 			request.BodyBounds = BodyBounds(job.Work[index]);
 			if (!MatchesPortalTreeShadowRequest(request, shadow->Binding.ExpectedSnapshot)) {
-				CancelPortalCaptureTreeComposition(jobToken);
+				CancelPortalCaptureTreeComposition(renderer, jobToken);
 				jobToken = 0;
 				return PortalTreeCompositionStatus::Invalid;
 			}
@@ -958,11 +983,11 @@ namespace engine::render {
 		);
 		if (outputBytes > MAX_IMPORTED_PORTAL_TEXTURE_BYTES - State->PortalImportUsage.TextureBytes ||
 			static_cast<size_t>(freeImages) < tree->Nodes.size()) {
-			CancelPortalCaptureTreeComposition(jobToken);
+			CancelPortalCaptureTreeComposition(renderer, jobToken);
 			jobToken = 0;
 			return PortalTreeCompositionStatus::BudgetExceeded;
 		}
-		// Every node records from this one owned pose. Source buffers are immutable and uploaded;
+		// Every node records from &renderer one owned pose. Source buffers are immutable and uploaded;
 		// child outputs and the prepared lease remain charged until the final queue fence.
 		for (size_t index = tree->Nodes.size(); index-- > 0;) {
 			const auto &node = tree->Nodes[index];
@@ -990,7 +1015,8 @@ namespace engine::render {
 			view.Target = &target;
 			view.DirectionalShadowBounds = Box(shadow->Binding.ExpectedSnapshot.DomainBounds);
 			view.ImportedDirectionalShadow = shadow->Handle;
-			work.Image = ComposePortalBodyImageInternal(
+			work.Image = RendererAccess::ComposePortalBodyImageInternal(
+				renderer,
 				CaptureOf(node),
 				view,
 				work.Output,
@@ -1010,5 +1036,4 @@ namespace engine::render {
 		if (command) job.Fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
 		return PortalTreeCompositionStatus::Pending;
 	}
-
 }

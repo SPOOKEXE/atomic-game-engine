@@ -2,7 +2,10 @@
 #include "portal/PortalCaptureTreeImport.hpp"
 
 #include <engine/assets/Mesh.hpp>
+#include <engine/render/portal/PortalCaptureTreeComposition.hpp>
+#include <engine/render/portal/PortalCaptureTreeQueue.hpp>
 #include <engine/render/portal/PortalGeometry.hpp>
+#include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -88,20 +91,20 @@ TEST_CASE(
 	view.WorldName = binding.WorldName;
 	view.Target = &target;
 	const auto queue = [&](PortalCaptureTree tree) {
-		const auto token = renderer.QueuePortalCaptureTree(binding, std::move(tree));
+		const auto token = render::QueuePortalCaptureTree(renderer, binding, std::move(tree));
 		REQUIRE(token != 0);
 		OverlayImage overlay;
 		renderer.Render(std::span(&view, 1), overlay, nullptr, false);
-		REQUIRE(renderer.PortalCaptureTreeReady(token));
+		REQUIRE(render::PortalCaptureTreeReady(renderer, token));
 		return token;
 	};
 	for (const float extent : {1.f, 1e30f}) {
 		CAPTURE(extent);
 		const auto valid = queue(EntranceTree(extent, false));
-		const auto control = renderer.ComposePortalCaptureTree(valid, view);
+		const auto control = render::ComposePortalCaptureTree(renderer, valid, view);
 		REQUIRE(control != 0);
-		REQUIRE(renderer.DropPortalImage(control));
-		renderer.DropPortalCaptureTree(valid);
+		REQUIRE(render::DropPortalImage(renderer, control));
+		render::DropPortalCaptureTree(renderer, valid);
 	}
 
 	for (const float extent : {1.f, 1e30f}) {
@@ -109,15 +112,15 @@ TEST_CASE(
 		// The wire validates this finite cross product in double. Composition
 		// must not let float overflow turn a mismatched clip comparison into NaN.
 		const auto token = queue(EntranceTree(extent, true));
-		const auto before = renderer.PortalImageUsage();
+		const auto before = render::PortalImageUsage(renderer);
 		auto *device = static_cast<SDL_GPUDevice *>(renderer.Backend().Device);
 		const auto memory = gpu::MemoryStatistics(device);
-		const auto composed = renderer.ComposePortalCaptureTree(token, view);
+		const auto composed = render::ComposePortalCaptureTree(renderer, token, view);
 		CHECK(composed == 0);
-		CHECK(renderer.PortalImageUsage().Images == before.Images);
+		CHECK(render::PortalImageUsage(renderer).Images == before.Images);
 		CHECK(gpu::MemoryStatistics(device).TextureAllocations == memory.TextureAllocations);
-		if (composed != 0) renderer.DropPortalImage(composed);
-		renderer.DropPortalCaptureTree(token);
+		if (composed != 0) render::DropPortalImage(renderer, composed);
+		render::DropPortalCaptureTree(renderer, token);
 	}
 
 	// The accepted child camera is finite, but its focal scale multiplied by
@@ -140,13 +143,13 @@ TEST_CASE(
 	opaque.DepthHash = assets::Hasher::Of(opaque.Depth);
 	REQUIRE(ValidPortalCaptureTree(overflow));
 	const auto token = queue(std::move(overflow));
-	const auto before = renderer.PortalImageUsage();
+	const auto before = render::PortalImageUsage(renderer);
 	auto *device = static_cast<SDL_GPUDevice *>(renderer.Backend().Device);
 	const auto memory = gpu::MemoryStatistics(device);
-	const auto composed = renderer.ComposePortalCaptureTree(token, view);
+	const auto composed = render::ComposePortalCaptureTree(renderer, token, view);
 	CHECK(composed == 0);
-	CHECK(renderer.PortalImageUsage().Images == before.Images);
+	CHECK(render::PortalImageUsage(renderer).Images == before.Images);
 	CHECK(gpu::MemoryStatistics(device).TextureAllocations == memory.TextureAllocations);
-	if (composed != 0) renderer.DropPortalImage(composed);
-	renderer.DropPortalCaptureTree(token);
+	if (composed != 0) render::DropPortalImage(renderer, composed);
+	render::DropPortalCaptureTree(renderer, token);
 }

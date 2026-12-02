@@ -1,5 +1,6 @@
 #include "DisplayColour.hpp"
 #include "RenderTypes.hpp"
+#include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "SurfaceScale.hpp"
 #include "capture/ViewRecording.hpp"
@@ -24,6 +25,9 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/render/capture/DataFactoryHookBind.hpp>
 #include <engine/render/pipeline/GraphRunner.hpp>
+#include <engine/render/pipeline/PipelineObserver.hpp>
+#include <engine/render/portal/PortalCaptureTreeComposition.hpp>
+#include <engine/render/portal/PortalCaptureTreeQueue.hpp>
 #include <engine/render/portal/PortalExchange.hpp>
 #include <engine/render/resources/MeshTable.hpp>
 #include <engine/render/resources/MissingTexture.hpp>
@@ -403,8 +407,9 @@ namespace engine::render {
 		return State == nullptr ? core::Name{} : State->Inspected;
 	}
 
-	void Renderer::ObservePipeline(core::Name pipeline) {
-		RequireOwningThread("ObservePipeline");
+	void ObservePipeline(Renderer &renderer, core::Name pipeline) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "ObservePipeline");
 		if (State == nullptr || State->ObservedPipeline == pipeline) return;
 		State->ObservedPipeline = pipeline;
 		State->ObservedScratch = {};
@@ -417,7 +422,7 @@ namespace engine::render {
 			)
 				.count();
 		};
-		Impl *state = State.get();
+		auto *state = State.get();
 		state->Observer.Hooks.PreNode = [state, now](const ang::NodeInfo &) {
 			state->ObservedNodeStart = now();
 		};
@@ -438,7 +443,8 @@ namespace engine::render {
 		};
 	}
 
-	const Renderer::PipelineRun &Renderer::ObservedRun() const {
+	const PipelineRun &ObservedRun(const Renderer &renderer) {
+		const auto &State = RendererAccess::State(renderer);
 		static const PipelineRun NONE;
 		return State != nullptr ? State->ObservedRun : NONE;
 	}
@@ -989,7 +995,7 @@ namespace engine::render {
 			State->PortalTreeJob.Fence = nullptr;
 		}
 		State->PortalTreeJob.Submitted = false;
-		CancelPortalCaptureTreeComposition(State->PortalTreeJob.Token);
+		CancelPortalCaptureTreeComposition(*this, State->PortalTreeJob.Token);
 
 		for (Impl::PendingSceneSubmission &submission : State->GraphResources.PendingSceneSubmissions) {
 			if (submission.Fence != nullptr) {
@@ -999,7 +1005,7 @@ namespace engine::render {
 		State->GraphResources.PendingSceneSubmissions.clear();
 		State->DropStagedSceneFrames();
 		for (auto &tree : State->ImportedPortalTrees)
-			DropPortalCaptureTree(tree.Token);
+			DropPortalCaptureTree(*this, tree.Token);
 		for (Impl::ResourceImageSlot &slot : State->GraphResources.Images) {
 			State->ReleaseResidentImage(slot);
 			gpu::ReleaseTransferBuffer(device, slot.Transfer);
@@ -1393,7 +1399,7 @@ namespace engine::render {
 		for (auto &tree : State->ImportedPortalTrees)
 			if (!tree.Nodes.empty() && tree.Nodes.front().Binding.World == world &&
 				tree.Nodes.front().Binding.WorldName == name)
-				DropPortalCaptureTree(tree.Token);
+				DropPortalCaptureTree(*this, tree.Token);
 		for (auto &image : State->ImportedPortals) {
 			if (image.Binding.World == world && image.Binding.WorldName == name) {
 #if ENGINE_ASSERTS_ENABLED

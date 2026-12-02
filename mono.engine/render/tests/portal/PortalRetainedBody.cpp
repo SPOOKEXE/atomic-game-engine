@@ -13,6 +13,7 @@
 #include <engine/render/portal/PortalImageRuntime.hpp>
 #include <engine/render/portal/PortalShadowImage.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
+#include <engine/render/resources/ResourceImageQueue.hpp>
 #include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
@@ -436,7 +437,7 @@ TEST_CASE(
 	const auto takeShadow = [&](uint64_t token) -> std::optional<ResourceImage> {
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 		while (std::chrono::steady_clock::now() < deadline) {
-			if (auto image = fixture.Render.TakeResourceImage(token)) return image;
+			if (auto image = render::TakeResourceImage(fixture.Render, token)) return image;
 			SDL_Delay(1);
 		}
 		return {};
@@ -484,10 +485,11 @@ TEST_CASE(
 		// Graph resources may alias after their final read. Capture the shadow at
 		// its node rather than reading the transient resource after submission.
 		const uint64_t eyeShadowToken =
-			mode == 1 ? fixture.Render.QueueResourceImage(
-							core::Name("portal-image-layers"), core::Name("portal-shadow-export")
-						)
-					  : 0;
+			mode == 1
+				? render::QueueResourceImage(
+					  fixture.Render, core::Name("portal-image-layers"), core::Name("portal-shadow-export")
+				  )
+				: 0;
 		if (mode == 1) REQUIRE(eyeShadowToken != 0);
 		const auto submitted = producer.Pump(0, 1, now);
 		REQUIRE(submitted.Rendered == 1);
@@ -642,7 +644,7 @@ TEST_CASE(
 	OverlayImage overlay;
 	view.Instances = fullRows;
 	view.DirectionalShadowBounds = fullBounds;
-	const uint64_t fullToken = fixture.Render.QueueResourceImage(referencePipeline, shadowExport);
+	const uint64_t fullToken = render::QueueResourceImage(fixture.Render, referencePipeline, shadowExport);
 	REQUIRE(fullToken != 0);
 	fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
 	auto fullReference = takeShadow(fullToken);
@@ -654,7 +656,7 @@ TEST_CASE(
 	view.Instances = roomRows;
 	for (const bool sharedDomain : {true, false}) {
 		view.DirectionalShadowBounds = sharedDomain ? std::optional(fullBounds) : std::nullopt;
-		const uint64_t token = fixture.Render.QueueResourceImage(referencePipeline, shadowExport);
+		const uint64_t token = render::QueueResourceImage(fixture.Render, referencePipeline, shadowExport);
 		REQUIRE(token != 0);
 		fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
 		auto reference = takeShadow(token);

@@ -2,6 +2,10 @@
 // resize and body composition against retained walls.
 #include "ResourceImageFixture.hpp"
 
+#include <engine/render/capture/FrameCapture.hpp>
+#include <engine/render/portal/PortalImageQueue.hpp>
+#include <engine/render/resources/ResourceImageQueue.hpp>
+
 TEST_SUITE_ID("engine.render.resourceimageeyeimages")
 
 TEST_CASE(
@@ -85,7 +89,7 @@ TEST_CASE(
 	render::OverlayImage overlay;
 	const auto capture = [&](render::ResourceImageDelivery delivery) {
 		const auto token =
-			renderer.QueueResourceImage(source.Pipeline, core::Name("image-export"), 0, delivery);
+			render::QueueResourceImage(renderer, source.Pipeline, core::Name("image-export"), 0, delivery);
 		REQUIRE(token != 0);
 		REQUIRE(
 			renderer.Render(std::span(&source, 1), overlay, nullptr, false).Ran(core::Name("image-export"))
@@ -109,7 +113,7 @@ TEST_CASE(
 		binding.Sampling =
 			scene::ResolveCamera(source.CameraFrame, source.Camera, 65.f / 37.f).ViewProjection;
 		const auto handle =
-			renderer.AdoptResourceImage(capture(render::ResourceImageDelivery::Resident), binding);
+			render::AdoptResourceImage(renderer, capture(render::ResourceImageDelivery::Resident), binding);
 		REQUIRE(handle != 0);
 		render::View eye;
 		eye.World = binding.World;
@@ -123,11 +127,12 @@ TEST_CASE(
 		for (int frame = 0; frame < 2; ++frame) {
 			CAPTURE(slot, frame);
 			const core::Name exportNode("eye-export-" + std::to_string(slot));
-			const auto token = captureHdr ? renderer.QueueResourceImage(eyePipeline, exportNode, slot) : 0;
+			const auto token =
+				captureHdr ? render::QueueResourceImage(renderer, eyePipeline, exportNode, slot) : 0;
 			if (captureHdr) REQUIRE(token != 0);
 			if (present) {
 				REQUIRE(renderer.WaitForFrame());
-				renderer.RequestSceneCapture(displayPath, slot);
+				render::RequestSceneCapture(renderer, displayPath, slot);
 			}
 			const auto rendered = renderer.Render(std::span(&eye, 1), overlay, nullptr, present);
 			REQUIRE(rendered.Ran(core::Name("eye-image")));
@@ -156,9 +161,9 @@ TEST_CASE(
 		if (slot == 3 && nextSlot != 3)
 			fallback = handle;
 		else
-			CHECK(renderer.DropPortalImage(handle));
+			CHECK(render::DropPortalImage(renderer, handle));
 	}
-	if (fallback != 0) CHECK(renderer.DropPortalImage(fallback));
+	if (fallback != 0) CHECK(render::DropPortalImage(renderer, fallback));
 }
 
 TEST_CASE(
@@ -220,7 +225,7 @@ TEST_CASE(
 	const auto capture = [&](core::Name selected, std::span<const scene::DrawInstance> rows) {
 		view.Pipeline = selected;
 		view.Instances = rows;
-		const auto token = renderer.QueueResourceImage(selected, core::Name("image-export"));
+		const auto token = render::QueueResourceImage(renderer, selected, core::Name("image-export"));
 		REQUIRE(token != 0);
 		render::OverlayImage overlay;
 		REQUIRE(
@@ -267,7 +272,7 @@ TEST_CASE(
 	reply.DepthHash = assets::Hasher::Of(reply.Depth);
 	REQUIRE(reply.Depth.size() == size_t(accepted.Width) * accepted.Height * 4);
 	reply.PixelHash = assets::Hasher::Of(reply.Pixels);
-	view.EyeImage = renderer.QueuePortalImage(binding, std::move(reply));
+	view.EyeImage = render::QueuePortalImage(renderer, binding, std::move(reply));
 	view.EyeImageKey = binding.Portal;
 	REQUIRE(view.EyeImage != 0);
 	const auto retainedImage = view.EyeImage;
@@ -344,7 +349,7 @@ TEST_CASE(
 		asImage(actual, actualSamples),
 		{.Absolute = .002, .Region = {}}
 	);
-	CHECK(renderer.DropPortalImage(retainedImage));
+	CHECK(render::DropPortalImage(renderer, retainedImage));
 }
 
 TEST_CASE(
@@ -461,15 +466,15 @@ TEST_CASE(
 		*hashes[plane] = assets::Hasher::Of(*planes[plane]);
 	}
 	const auto expected = reply;
-	view.EyeImage = renderer.QueuePortalImage(binding, std::move(reply));
+	view.EyeImage = render::QueuePortalImage(renderer, binding, std::move(reply));
 	REQUIRE(view.EyeImage != 0);
-	const auto resident = renderer.QueueResourceImage(
-		pipelineName, core::Name("export"), 0, render::ResourceImageDelivery::Resident
+	const auto resident = render::QueueResourceImage(
+		renderer, pipelineName, core::Name("export"), 0, render::ResourceImageDelivery::Resident
 	);
 	REQUIRE(resident != 0);
 	for (int delivery = 0; delivery < 2; ++delivery) {
 		CAPTURE(delivery);
-		const auto copied = renderer.QueueResourceImage(pipelineName, core::Name("export"));
+		const auto copied = render::QueueResourceImage(renderer, pipelineName, core::Name("export"));
 		REQUIRE(copied != 0);
 		render::OverlayImage overlay;
 		REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("export")));
@@ -483,17 +488,17 @@ TEST_CASE(
 		CHECK(actual.DirectionalResponseResource == core::Name("directional-response"));
 		CHECK(actual.DirectionalResponse == expected.DirectionalResponse);
 		CHECK(assets::Hasher::Of(actual.DirectionalResponse) == expected.DirectionalResponseHash);
-		CHECK(renderer.PortalImageUsage().Uploads == 6);
-		CHECK(renderer.PortalImageUsage().PendingCpuBytes == 0);
+		CHECK(render::PortalImageUsage(renderer).Uploads == 6);
+		CHECK(render::PortalImageUsage(renderer).PendingCpuBytes == 0);
 		if (delivery == 0) {
 			binding.Expected.RequestId++;
-			view.EyeImage = renderer.AdoptResourceImage(resident, binding);
+			view.EyeImage = render::AdoptResourceImage(renderer, resident, binding);
 			REQUIRE(view.EyeImage != 0);
 		}
 	}
-	CHECK(renderer.DropPortalImage(view.EyeImage));
-	CHECK(renderer.PortalImageUsage().TextureBytes == 0);
-	CHECK(renderer.PortalImageUsage().CachedTextureBytes == 0);
+	CHECK(render::DropPortalImage(renderer, view.EyeImage));
+	CHECK(render::PortalImageUsage(renderer).TextureBytes == 0);
+	CHECK(render::PortalImageUsage(renderer).CachedTextureBytes == 0);
 }
 
 TEST_CASE(
@@ -575,25 +580,25 @@ TEST_CASE(
 	reply.Depth.assign(depthBytes.Bytes().begin(), depthBytes.Bytes().end());
 	reply.PixelHash = assets::Hasher::Of(reply.Pixels);
 	reply.DepthHash = assets::Hasher::Of(reply.Depth);
-	view.EyeImage = renderer.QueuePortalImage(binding, std::move(reply));
+	view.EyeImage = render::QueuePortalImage(renderer, binding, std::move(reply));
 	REQUIRE(view.EyeImage != 0);
 	render::OverlayImage overlay;
 	if (resident) {
 		render::SceneTarget residentTarget{8, 8};
 		view.Target = &residentTarget;
-		const auto residentToken = renderer.QueueResourceImage(
-			view.Pipeline, core::Name("export"), 0, render::ResourceImageDelivery::Resident
+		const auto residentToken = render::QueueResourceImage(
+			renderer, view.Pipeline, core::Name("export"), 0, render::ResourceImageDelivery::Resident
 		);
 		REQUIRE(residentToken != 0);
 		REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("export")));
-		const auto image = renderer.AdoptResourceImage(residentToken, binding);
+		const auto image = render::AdoptResourceImage(renderer, residentToken, binding);
 		REQUIRE(image != 0);
 		CHECK(image != view.EyeImage);
-		CHECK(renderer.PortalImageUsage().Images == 1);
+		CHECK(render::PortalImageUsage(renderer).Images == 1);
 		view.EyeImage = image;
 		view.Target = &target;
 	}
-	const auto token = renderer.QueueResourceImage(view.Pipeline, core::Name("export"));
+	const auto token = render::QueueResourceImage(renderer, view.Pipeline, core::Name("export"));
 	REQUIRE(token != 0);
 	REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("export")));
 	const auto resized = AwaitImage(renderer, token);
@@ -626,7 +631,7 @@ TEST_CASE(
 	CHECK(color.AtEnd());
 	for (const auto count : selected)
 		CHECK(count > 0);
-	REQUIRE(renderer.DropPortalImage(view.EyeImage));
+	REQUIRE(render::DropPortalImage(renderer, view.EyeImage));
 }
 
 TEST_CASE(
@@ -723,7 +728,7 @@ TEST_CASE(
 	const auto capture = [&](core::Name pipeline, std::span<const scene::DrawInstance> rows) {
 		view.Pipeline = pipeline;
 		view.Instances = rows;
-		const auto token = renderer.QueueResourceImage(pipeline, core::Name("export"));
+		const auto token = render::QueueResourceImage(renderer, pipeline, core::Name("export"));
 		REQUIRE(token != 0);
 		render::OverlayImage overlay;
 		const auto frame = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
@@ -745,11 +750,14 @@ TEST_CASE(
 	} else
 		wall.EmissiveStrength = 1.0f;
 	const bool resident = GENERATE(false, true);
-	const auto residentToken =
-		resident ? renderer.QueueResourceImage(
-					   referencePipeline, core::Name("export"), 0, render::ResourceImageDelivery::Resident
-				   )
-				 : 0;
+	const auto residentToken = resident ? render::QueueResourceImage(
+											  renderer,
+											  referencePipeline,
+											  core::Name("export"),
+											  0,
+											  render::ResourceImageDelivery::Resident
+										  )
+										: 0;
 	if (resident) REQUIRE(residentToken != 0);
 	const auto room = capture(referencePipeline, std::span(&wall, 1));
 	render::PortalImageBinding binding;
@@ -771,8 +779,8 @@ TEST_CASE(
 	reply.Depth = room.Depth;
 	reply.PixelHash = assets::Hasher::Of(reply.Pixels);
 	reply.DepthHash = assets::Hasher::Of(reply.Depth);
-	view.EyeImage = resident ? renderer.AdoptResourceImage(residentToken, binding)
-							 : renderer.QueuePortalImage(binding, std::move(reply));
+	view.EyeImage = resident ? render::AdoptResourceImage(renderer, residentToken, binding)
+							 : render::QueuePortalImage(renderer, binding, std::move(reply));
 	view.EyeImageKey = binding.Portal;
 	REQUIRE(view.EyeImage != 0);
 	view.Pipeline = core::Name("body-seam-compose");
@@ -882,7 +890,7 @@ TEST_CASE(
 		if (pose == 3) CHECK(poseHash == *firstPoseHash);
 		const auto expectedColour = unpack(reference), actualColour = unpack(composed);
 		if (shaded && pose == 0) {
-			const auto uploads = renderer.PortalImageUsage().Uploads;
+			const auto uploads = render::PortalImageUsage(renderer).Uploads;
 			const auto sunlight = view.Lighting.Direct;
 			view.Lighting.Direct = {};
 			const auto unlit = capture(compositionPipeline, bodyRows);
@@ -902,7 +910,7 @@ TEST_CASE(
 			CHECK(darkenedBody > 0);
 			CHECK(retainedWall > 0);
 			CHECK(unlit.Depth == composed.Depth);
-			CHECK(renderer.PortalImageUsage().Uploads == uploads);
+			CHECK(render::PortalImageUsage(renderer).Uploads == uploads);
 			CHECK(capture(compositionPipeline, bodyRows).Pixels == composed.Pixels);
 		}
 		const render::test::ImageView expectedView{
@@ -969,7 +977,7 @@ TEST_CASE(
 		view.EyeRig = 0;
 		view.EyePlayer.reset();
 	}
-	CHECK(renderer.PortalImageUsage().Uploads == (resident ? 0 : 2));
+	CHECK(render::PortalImageUsage(renderer).Uploads == (resident ? 0 : 2));
 	if (!apertureRows.empty()) {
 		for (const float scale : {.25f, 1.f, 4.f}) {
 			CheckBodyAperture(renderer, view, apertureRows, rotated, scale, resident);
@@ -980,8 +988,8 @@ TEST_CASE(
 			view.EyePlayer.reset();
 		}
 	}
-	REQUIRE(renderer.DropPortalImage(view.EyeImage));
-	CHECK(renderer.PortalImageUsage().TextureBytes == 0);
+	REQUIRE(render::DropPortalImage(renderer, view.EyeImage));
+	CHECK(render::PortalImageUsage(renderer).TextureBytes == 0);
 	for (const bool colourOnly : {false, true}) {
 		view.EyeImage = 0;
 		if (colourOnly) {
@@ -994,7 +1002,7 @@ TEST_CASE(
 			unpaired.RowStride = room.RowStride;
 			unpaired.Pixels = room.Pixels;
 			unpaired.PixelHash = assets::Hasher::Of(unpaired.Pixels);
-			view.EyeImage = renderer.QueuePortalImage(binding, std::move(unpaired));
+			view.EyeImage = render::QueuePortalImage(renderer, binding, std::move(unpaired));
 			REQUIRE(view.EyeImage != 0);
 		}
 		view.Pipeline = compositionPipeline;
@@ -1003,6 +1011,6 @@ TEST_CASE(
 		CHECK_FALSE(
 			renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("body-compose"))
 		);
-		if (colourOnly) REQUIRE(renderer.DropPortalImage(view.EyeImage));
+		if (colourOnly) REQUIRE(render::DropPortalImage(renderer, view.EyeImage));
 	}
 }

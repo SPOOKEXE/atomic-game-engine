@@ -4,8 +4,10 @@
 #include <engine/core/Float16.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/imagegraph/Document.hpp>
+#include <engine/render/compute/ImageGraph.hpp>
 #include <engine/render/compute/ImageGraphMeshes.hpp>
 #include <engine/render/resources/EditableImages.hpp>
+#include <engine/render/resources/TextureBand.hpp>
 #include <engine/render/resources/TextureTable.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
@@ -202,9 +204,9 @@ TEST_CASE(
 	}
 	imagegraph::Diagnostic diagnostic;
 	INFO(diagnostic.Message);
-	REQUIRE(fixture.Render.SetImageGraph(owner, graph, Unary(operation), bindings, diagnostic));
+	REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, Unary(operation), bindings, diagnostic));
 	REQUIRE(
-		fixture.Render.EvaluateImageGraph(owner, graph, "main", output, diagnostic) ==
+		render::EvaluateImageGraph(fixture.Render, owner, graph, "main", output, diagnostic) ==
 		render::ImageGraphEvaluation::Updated
 	);
 	Same(fixture.Render, output, owner, expected);
@@ -246,9 +248,9 @@ TEST_CASE(
 	}
 	imagegraph::Diagnostic diagnostic;
 	INFO(diagnostic.Message);
-	REQUIRE(fixture.Render.SetImageGraph(owner, graph, document, bindings, diagnostic));
+	REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, document, bindings, diagnostic));
 	REQUIRE(
-		fixture.Render.EvaluateImageGraph(owner, graph, "main", output, diagnostic) ==
+		render::EvaluateImageGraph(fixture.Render, owner, graph, "main", output, diagnostic) ==
 		render::ImageGraphEvaluation::Updated
 	);
 	Same(fixture.Render, output, owner, expected);
@@ -272,13 +274,13 @@ TEST_CASE("GPU colour output publishes ordinary sRGB texture bytes", "[render][g
 	};
 	const std::array bindings{render::ImageGraphSourceBinding{"colour.png", source, owner}};
 	imagegraph::Diagnostic diagnostic;
-	REQUIRE(fixture.Render.SetImageGraph(owner, graph, document, bindings, diagnostic));
+	REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, document, bindings, diagnostic));
 	REQUIRE(
-		fixture.Render.EvaluateImageGraph(owner, graph, "main", output, diagnostic) ==
+		render::EvaluateImageGraph(fixture.Render, owner, graph, "main", output, diagnostic) ==
 		render::ImageGraphEvaluation::Updated
 	);
 	Same(fixture.Render, output, owner, pixels, 1.0 / 255);
-	const auto profile = fixture.Render.ImageGraphProfile();
+	const auto profile = render::ImageGraphProfile(fixture.Render);
 	CHECK(profile.HasGpuTimings);
 	CHECK(profile.GpuTimingSequence > 0);
 	CHECK(profile.GpuMicroseconds > 0);
@@ -342,13 +344,13 @@ TEST_CASE(
 		.Bindings = {}
 	};
 	imagegraph::Diagnostic diagnostic;
-	REQUIRE(fixture.Render.SetImageGraph(owner, graph, document, bindings, diagnostic));
+	REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, document, bindings, diagnostic));
 	REQUIRE(
-		fixture.Render.EvaluateImageGraph(owner, graph, "colour", colourOutput, diagnostic) ==
+		render::EvaluateImageGraph(fixture.Render, owner, graph, "colour", colourOutput, diagnostic) ==
 		render::ImageGraphEvaluation::Updated
 	);
 	REQUIRE(
-		fixture.Render.EvaluateImageGraph(owner, graph, "data", dataOutput, diagnostic) ==
+		render::EvaluateImageGraph(fixture.Render, owner, graph, "data", dataOutput, diagnostic) ==
 		render::ImageGraphEvaluation::Updated
 	);
 	Same(
@@ -400,35 +402,35 @@ TEST_CASE(
 		.Bindings = {}
 	};
 	imagegraph::Diagnostic diagnostic;
-	REQUIRE(fixture.Render.SetImageGraph(owner, graph, document, bindings, diagnostic));
+	REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, document, bindings, diagnostic));
 	REQUIRE(
-		fixture.Render.EvaluateImageGraph(owner, graph, "colour", colourOutput, diagnostic) ==
+		render::EvaluateImageGraph(fixture.Render, owner, graph, "colour", colourOutput, diagnostic) ==
 		render::ImageGraphEvaluation::Updated
 	);
 	REQUIRE(
-		fixture.Render.EvaluateImageGraph(owner, graph, "data", dataOutput, diagnostic) ==
+		render::EvaluateImageGraph(fixture.Render, owner, graph, "data", dataOutput, diagnostic) ==
 		render::ImageGraphEvaluation::Updated
 	);
 	Same(fixture.Render, colourOutput, owner, Pixels(1, 1, {{188, 188, 188, 73}}), 1.0 / 255);
 	Same(fixture.Render, dataOutput, owner, grey);
 	const auto colourHandle = fixture.Render.TextureHandle(colourOutput, owner);
 	const auto dataHandle = fixture.Render.TextureHandle(dataOutput, owner);
-	const auto cached = fixture.Render.ImageGraphProfile();
+	const auto cached = render::ImageGraphProfile(fixture.Render);
 	REQUIRE(
-		fixture.Render.EvaluateImageGraph(owner, graph, "data", dataOutput, diagnostic) ==
+		render::EvaluateImageGraph(fixture.Render, owner, graph, "data", dataOutput, diagnostic) ==
 		render::ImageGraphEvaluation::Reused
 	);
-	Unchanged(cached, fixture.Render.ImageGraphProfile());
+	Unchanged(cached, render::ImageGraphProfile(fixture.Render));
 	// Identical bytes imported from a codec carry encoded intent, which changes only colour interpretation.
 	REQUIRE(scene::SetEditableImagePixels(store, entity, 1, 1, grey.Pixels, scene::EditableImageSpace::SRGB));
 	REQUIRE(uploader.Refresh(store, fixture.Render, owner) == 1);
 	CHECK(fixture.Render.TextureSamplesSRGB(source, owner));
 	REQUIRE(
-		fixture.Render.EvaluateImageGraph(owner, graph, "colour", colourOutput, diagnostic) ==
+		render::EvaluateImageGraph(fixture.Render, owner, graph, "colour", colourOutput, diagnostic) ==
 		render::ImageGraphEvaluation::Updated
 	);
 	REQUIRE(
-		fixture.Render.EvaluateImageGraph(owner, graph, "data", dataOutput, diagnostic) ==
+		render::EvaluateImageGraph(fixture.Render, owner, graph, "data", dataOutput, diagnostic) ==
 		render::ImageGraphEvaluation::Updated
 	);
 	Same(fixture.Render, colourOutput, owner, grey, 1.0 / 255);
@@ -441,7 +443,7 @@ TEST_CASE(
 	);
 	REQUIRE(uploader.Refresh(store, fixture.Render, owner) == 1);
 	REQUIRE(
-		fixture.Render.EvaluateImageGraph(owner, graph, "data", dataOutput, diagnostic) ==
+		render::EvaluateImageGraph(fixture.Render, owner, graph, "data", dataOutput, diagnostic) ==
 		render::ImageGraphEvaluation::Updated
 	);
 	Same(fixture.Render, dataOutput, owner, red);
@@ -449,7 +451,7 @@ TEST_CASE(
 	REQUIRE(fixture.Render.DropTexture(source, owner));
 	REQUIRE(fixture.Render.TextureHandle(source) != nullptr);
 	CHECK(
-		fixture.Render.EvaluateImageGraph(owner, graph, "data", dataOutput, diagnostic) ==
+		render::EvaluateImageGraph(fixture.Render, owner, graph, "data", dataOutput, diagnostic) ==
 		render::ImageGraphEvaluation::Refused
 	);
 	CHECK_FALSE(diagnostic.Message.empty());
@@ -471,9 +473,9 @@ TEST_CASE(
 	};
 	const auto accepted = Unary(imagegraph::Transform{2, 2});
 	imagegraph::Diagnostic diagnostic;
-	REQUIRE(fixture.Render.SetImageGraph(owner, graph, accepted, bindings, diagnostic));
+	REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, accepted, bindings, diagnostic));
 	REQUIRE(
-		fixture.Render.EvaluateImageGraph(owner, graph, "main", output, diagnostic) ==
+		render::EvaluateImageGraph(fixture.Render, owner, graph, "main", output, diagnostic) ==
 		render::ImageGraphEvaluation::Updated
 	);
 	Same(fixture.Render, output, owner, Asymmetric());
@@ -486,21 +488,22 @@ TEST_CASE(
 	SECTION("tiny finite scale has an unrepresentable inverse") {
 		transform.ScaleX = 1e-300;
 	}
-	REQUIRE(fixture.Render.SetImageGraph(owner, graph, refused, bindings, diagnostic));
-	const auto before = fixture.Render.ImageGraphProfile();
+	REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, refused, bindings, diagnostic));
+	const auto before = render::ImageGraphProfile(fixture.Render);
 	const auto memory = fixture.Render.MemoryStatistics();
 	CHECK(
-		fixture.Render.EvaluateImageGraph(owner, graph, "main", output, diagnostic) ==
+		render::EvaluateImageGraph(fixture.Render, owner, graph, "main", output, diagnostic) ==
 		render::ImageGraphEvaluation::Refused
 	);
 	CHECK(diagnostic.Node == "result");
 	CHECK_FALSE(diagnostic.Message.empty());
-	Unchanged(before, fixture.Render.ImageGraphProfile());
+	Unchanged(before, render::ImageGraphProfile(fixture.Render));
 	CHECK(fixture.Render.MemoryStatistics().AllocatedBytes == memory.AllocatedBytes);
 	CHECK(fixture.Render.TextureHandle(output, owner) == handle);
 	Same(fixture.Render, output, owner, Asymmetric());
-	REQUIRE(fixture.Render.SetImageGraph(owner, graph, accepted, bindings, diagnostic));
-	const auto restored = fixture.Render.EvaluateImageGraph(owner, graph, "main", output, diagnostic);
+	REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, accepted, bindings, diagnostic));
+	const auto restored =
+		render::EvaluateImageGraph(fixture.Render, owner, graph, "main", output, diagnostic);
 	REQUIRE((
 		restored == render::ImageGraphEvaluation::Reused || restored == render::ImageGraphEvaluation::Updated
 	));
@@ -522,18 +525,18 @@ TEST_CASE(
 		.Bindings = {}
 	};
 	imagegraph::Diagnostic diagnostic;
-	REQUIRE(fixture.Render.SetImageGraph(owner, graph, document, {}, diagnostic));
+	REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, document, {}, diagnostic));
 	REQUIRE(
-		fixture.Render.EvaluateImageGraph(owner, graph, "main", output, diagnostic) ==
+		render::EvaluateImageGraph(fixture.Render, owner, graph, "main", output, diagnostic) ==
 		render::ImageGraphEvaluation::Updated
 	);
 	Same(
 		fixture.Render, output, owner, Pixels(3, 1, {{17, 91, 43, 128}, {17, 91, 43, 128}, {17, 91, 43, 128}})
 	);
 	std::get<imagegraph::Solid>(document.Nodes[0].Value).Width = 1;
-	REQUIRE(fixture.Render.SetImageGraph(owner, graph, document, {}, diagnostic));
+	REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, document, {}, diagnostic));
 	REQUIRE(
-		fixture.Render.EvaluateImageGraph(owner, graph, "main", output, diagnostic) ==
+		render::EvaluateImageGraph(fixture.Render, owner, graph, "main", output, diagnostic) ==
 		render::ImageGraphEvaluation::Updated
 	);
 	Same(fixture.Render, output, owner, Pixels(1, 1, {{17, 91, 43, 128}}));
@@ -542,7 +545,7 @@ TEST_CASE(
 	CHECK(fixture.Render.TextureHandle(output, owner) == nullptr);
 	CHECK(fixture.Render.MemoryStatistics().LiveBytes < resident);
 	CHECK(
-		fixture.Render.EvaluateImageGraph(owner, graph, "main", output, diagnostic) ==
+		render::EvaluateImageGraph(fixture.Render, owner, graph, "main", output, diagnostic) ==
 		render::ImageGraphEvaluation::Refused
 	);
 }
@@ -572,49 +575,49 @@ TEST_CASE(
 		.Bindings = {}
 	};
 	imagegraph::Diagnostic diagnostic;
-	REQUIRE(fixture.Render.SetImageGraph(owner, graph, document, bindings, diagnostic));
+	REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, document, bindings, diagnostic));
 	REQUIRE(
-		fixture.Render.EvaluateImageGraph(owner, graph, "left", left, diagnostic) ==
+		render::EvaluateImageGraph(fixture.Render, owner, graph, "left", left, diagnostic) ==
 		render::ImageGraphEvaluation::Updated
 	);
-	const auto first = fixture.Render.ImageGraphProfile();
+	const auto first = render::ImageGraphProfile(fixture.Render);
 	REQUIRE(
-		fixture.Render.EvaluateImageGraph(owner, graph, "right", right, diagnostic) ==
+		render::EvaluateImageGraph(fixture.Render, owner, graph, "right", right, diagnostic) ==
 		render::ImageGraphEvaluation::Updated
 	);
-	const auto second = fixture.Render.ImageGraphProfile();
+	const auto second = render::ImageGraphProfile(fixture.Render);
 	CHECK(second.ComputeDispatches - first.ComputeDispatches == 1);
 	Same(fixture.Render, left, owner, Pixels(2, 2, {GREEN, RED, WHITE, BLUE}));
 	Same(fixture.Render, right, owner, Pixels(2, 2, {BLUE, WHITE, RED, GREEN}));
-	const auto before = fixture.Render.ImageGraphProfile();
+	const auto before = render::ImageGraphProfile(fixture.Render);
 	const auto memory = fixture.Render.MemoryStatistics();
 	for (size_t iteration = 0; iteration < 32; iteration++)
 		REQUIRE(
-			fixture.Render.EvaluateImageGraph(owner, graph, "left", left, diagnostic) ==
+			render::EvaluateImageGraph(fixture.Render, owner, graph, "left", left, diagnostic) ==
 			render::ImageGraphEvaluation::Reused
 		);
-	const auto after = fixture.Render.ImageGraphProfile();
+	const auto after = render::ImageGraphProfile(fixture.Render);
 	Unchanged(before, after);
 	CHECK(after.CacheHits - before.CacheHits == 32);
 	CHECK(fixture.Render.MemoryStatistics().AllocatedBytes == memory.AllocatedBytes);
 	CHECK(fixture.Render.MemoryStatistics().LiveBytes == memory.LiveBytes);
 	const auto *leftHandle = fixture.Render.TextureHandle(left, owner);
 	document.Nodes[1].Value = imagegraph::Flip{true, true};
-	REQUIRE(fixture.Render.SetImageGraph(owner, graph, document, bindings, diagnostic));
-	const auto edit = fixture.Render.ImageGraphProfile();
+	REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, document, bindings, diagnostic));
+	const auto edit = render::ImageGraphProfile(fixture.Render);
 	REQUIRE(
-		fixture.Render.EvaluateImageGraph(owner, graph, "right", right, diagnostic) ==
+		render::EvaluateImageGraph(fixture.Render, owner, graph, "right", right, diagnostic) ==
 		render::ImageGraphEvaluation::Reused
 	);
-	Unchanged(edit, fixture.Render.ImageGraphProfile());
+	Unchanged(edit, render::ImageGraphProfile(fixture.Render));
 	REQUIRE(
-		fixture.Render.EvaluateImageGraph(owner, graph, "left", left, diagnostic) ==
+		render::EvaluateImageGraph(fixture.Render, owner, graph, "left", left, diagnostic) ==
 		render::ImageGraphEvaluation::Updated
 	);
-	CHECK(fixture.Render.ImageGraphProfile().ComputeDispatches - edit.ComputeDispatches == 1);
+	CHECK(render::ImageGraphProfile(fixture.Render).ComputeDispatches - edit.ComputeDispatches == 1);
 	CHECK(fixture.Render.TextureHandle(left, owner) == leftHandle);
 	Same(fixture.Render, left, owner, Pixels(2, 2, {WHITE, BLUE, GREEN, RED}));
-	REQUIRE(fixture.Render.DropImageGraph(owner, graph));
+	REQUIRE(render::DropImageGraph(fixture.Render, owner, graph));
 	CHECK(fixture.Render.TextureHandle(left, owner) == nullptr);
 	CHECK(fixture.Render.TextureHandle(right, owner) == nullptr);
 	CHECK(fixture.Render.TextureHandle(source, owner) != nullptr);
@@ -636,16 +639,16 @@ TEST_CASE(
 	};
 	const auto document = Unary(imagegraph::Flip{true, false});
 	imagegraph::Diagnostic diagnostic;
-	REQUIRE(fixture.Render.SetImageGraph(owner, graph, document, bindings, diagnostic));
+	REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, document, bindings, diagnostic));
 	REQUIRE(
-		fixture.Render.EvaluateImageGraph(owner, graph, "main", output, diagnostic) ==
+		render::EvaluateImageGraph(fixture.Render, owner, graph, "main", output, diagnostic) ==
 		render::ImageGraphEvaluation::Updated
 	);
 	Same(fixture.Render, output, owner, Pixels(2, 2, {GREEN, RED, WHITE, BLUE}));
 	const auto *handle = fixture.Render.TextureHandle(output, owner);
 	REQUIRE(fixture.Render.AddTexture(source, Pixels(2, 2, {GREEN, BLUE, WHITE, RED}), owner));
 	REQUIRE(
-		fixture.Render.EvaluateImageGraph(owner, graph, "main", output, diagnostic) ==
+		render::EvaluateImageGraph(fixture.Render, owner, graph, "main", output, diagnostic) ==
 		render::ImageGraphEvaluation::Updated
 	);
 	CHECK(fixture.Render.TextureHandle(output, owner) == handle);
@@ -653,15 +656,15 @@ TEST_CASE(
 	Same(fixture.Render, output, owner, replaced);
 	auto invalid = document;
 	invalid.Nodes[1].Inputs = {"result"};
-	CHECK_FALSE(fixture.Render.SetImageGraph(owner, graph, invalid, bindings, diagnostic));
+	CHECK_FALSE(render::SetImageGraph(fixture.Render, owner, graph, invalid, bindings, diagnostic));
 	CHECK_FALSE(diagnostic.Message.empty());
 	REQUIRE(
-		fixture.Render.EvaluateImageGraph(owner, graph, "main", output, diagnostic) ==
+		render::EvaluateImageGraph(fixture.Render, owner, graph, "main", output, diagnostic) ==
 		render::ImageGraphEvaluation::Reused
 	);
 	REQUIRE(fixture.Render.DropTexture(source, owner));
 	CHECK(
-		fixture.Render.EvaluateImageGraph(owner, graph, "main", output, diagnostic) ==
+		render::EvaluateImageGraph(fixture.Render, owner, graph, "main", output, diagnostic) ==
 		render::ImageGraphEvaluation::Refused
 	);
 	CHECK_FALSE(diagnostic.Message.empty());
@@ -818,9 +821,9 @@ TEST_CASE("GPU procedural colour and filter nodes match the CPU evaluator", "[re
 	const auto expected = Reference(document);
 	Diagnostic diagnostic;
 	INFO(diagnostic.Message);
-	REQUIRE(fixture.Render.SetImageGraph(owner, graph, document, {}, diagnostic));
+	REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, document, {}, diagnostic));
 	REQUIRE(
-		fixture.Render.EvaluateImageGraph(owner, graph, "main", output, diagnostic) ==
+		render::EvaluateImageGraph(fixture.Render, owner, graph, "main", output, diagnostic) ==
 		render::ImageGraphEvaluation::Updated
 	);
 	const auto actual = CaptureTexture(fixture.Render, output, owner);
@@ -854,9 +857,9 @@ TEST_CASE(
 		.Storage = Precision::Wide
 	};
 	Diagnostic diagnostic;
-	REQUIRE(fixture.Render.SetImageGraph(owner, graph, document, {}, diagnostic));
+	REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, document, {}, diagnostic));
 	REQUIRE(
-		fixture.Render.EvaluateImageGraph(owner, graph, "main", output, diagnostic) ==
+		render::EvaluateImageGraph(fixture.Render, owner, graph, "main", output, diagnostic) ==
 		render::ImageGraphEvaluation::Updated
 	);
 	const auto actual = CaptureTexture(fixture.Render, output, owner, 2);
@@ -871,7 +874,7 @@ TEST_CASE(
 
 	document.Nodes = {{"mesh", MeshAttribute{8, 8, "editable-mesh://3"}, {}, {}}};
 	document.Outputs[0].Node = "mesh";
-	CHECK_FALSE(fixture.Render.SetImageGraph(owner, graph, document, {}, diagnostic));
+	CHECK_FALSE(render::SetImageGraph(fixture.Render, owner, graph, document, {}, diagnostic));
 	CHECK(diagnostic.Message.find("lowered") != std::string::npos);
 }
 
@@ -931,17 +934,17 @@ TEST_CASE(
 		REQUIRE(meshes.Lower(store, owner, lowered, bindings, diagnostic));
 		REQUIRE(bindings.size() == 1);
 		REQUIRE(std::holds_alternative<Source>(lowered.Nodes[0].Value));
-		REQUIRE(fixture.Render.SetImageGraph(owner, graph, lowered, bindings, diagnostic));
+		REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, lowered, bindings, diagnostic));
 		// The evaluation asks for its tile, which is provided before it is read.
 		REQUIRE(
-			fixture.Render.EvaluateImageGraph(owner, graph, "albedo", output, diagnostic) ==
+			render::EvaluateImageGraph(fixture.Render, owner, graph, "albedo", output, diagnostic) ==
 			render::ImageGraphEvaluation::Pending
 		);
-		const core::Name needed = fixture.Render.ImageGraphNeededSource(owner, graph);
+		const core::Name needed = render::ImageGraphNeededSource(fixture.Render, owner, graph);
 		REQUIRE(needed.IsValid());
 		REQUIRE(meshes.Provide(store, fixture.Render, owner, needed, diagnostic));
 		REQUIRE(
-			fixture.Render.EvaluateImageGraph(owner, graph, "albedo", output, diagnostic) ==
+			render::EvaluateImageGraph(fixture.Render, owner, graph, "albedo", output, diagnostic) ==
 			render::ImageGraphEvaluation::Updated
 		);
 		return CaptureTexture(fixture.Render, output, owner);
@@ -949,7 +952,7 @@ TEST_CASE(
 	const auto settle = [&] {
 		auto result = render::ImageGraphEvaluation::Pending;
 		for (size_t frame = 0; frame < 4; ++frame)
-			result = fixture.Render.EvaluateImageGraph(owner, graph, "albedo", output, diagnostic);
+			result = render::EvaluateImageGraph(fixture.Render, owner, graph, "albedo", output, diagnostic);
 		return result;
 	};
 	const auto gpu = cook();
@@ -974,7 +977,7 @@ TEST_CASE(
 		allowed
 	);
 	// A fresh cook of the same seed reproduces the GPU bytes exactly.
-	REQUIRE(fixture.Render.DropImageGraph(owner, graph));
+	REQUIRE(render::DropImageGraph(fixture.Render, owner, graph));
 	CHECK(cook().Bytes == gpu.Bytes);
 	meshes.Forget(fixture.Render, owner);
 }
@@ -992,7 +995,8 @@ namespace {
 	) {
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
 		for (calls = 1;; ++calls) {
-			const auto result = renderer.EvaluateImageGraph(owner, graph, output, published, diagnostic);
+			const auto result =
+				render::EvaluateImageGraph(renderer, owner, graph, output, published, diagnostic);
 			if (result != render::ImageGraphEvaluation::Pending ||
 				std::chrono::steady_clock::now() > deadline)
 				return result;
@@ -1039,8 +1043,8 @@ TEST_CASE(
 	// Forty-three nodes of 32 MiB each would keep 1.4 GiB resident.
 	const auto document = DetailGraph(2048, 13);
 	const core::Name graph("sliced");
-	REQUIRE(fixture.Render.SetImageGraph(owner, graph, document, {}, diagnostic));
-	const auto before = fixture.Render.ImageGraphProfile();
+	REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, document, {}, diagnostic));
+	const auto before = render::ImageGraphProfile(fixture.Render);
 	REQUIRE(
 		Settle(fixture.Render, owner, graph, "height", height, diagnostic, calls) ==
 		render::ImageGraphEvaluation::Updated
@@ -1053,10 +1057,11 @@ TEST_CASE(
 	);
 	// Only the two outputs stay resident.
 	CHECK(
-		fixture.Render.ImageGraphProfile().ResidentBytes - before.ResidentBytes == size_t(2048) * 2048 * 4 * 2
+		render::ImageGraphProfile(fixture.Render).ResidentBytes - before.ResidentBytes ==
+		size_t(2048) * 2048 * 4 * 2
 	);
 	CHECK(
-		fixture.Render.EvaluateImageGraph(owner, graph, "normal", normal, diagnostic) ==
+		render::EvaluateImageGraph(fixture.Render, owner, graph, "normal", normal, diagnostic) ==
 		render::ImageGraphEvaluation::Reused
 	);
 	imagegraph::Plan plan;
@@ -1081,7 +1086,7 @@ TEST_CASE("GPU graphs publish 4096 and 8192 tiles", "[render][gpu][imagegraph][s
 	for (const uint32_t size : {4096u, 8192u}) {
 		const core::Name graph("tier" + std::to_string(size)), output("tier" + std::to_string(size) + ".png");
 		imagegraph::Diagnostic diagnostic;
-		REQUIRE(fixture.Render.SetImageGraph(owner, graph, DetailGraph(size, 24), {}, diagnostic));
+		REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, DetailGraph(size, 24), {}, diagnostic));
 		size_t calls = 0;
 		const auto result = Settle(fixture.Render, owner, graph, "normal", output, diagnostic, calls);
 		INFO(size << " after " << calls << " calls: " << diagnostic.Message);
@@ -1138,7 +1143,7 @@ TEST_CASE(
 			render::ImageGraphSourceBinding{path, core::Name(path), owner, SourceInterpretation::Data}
 		};
 		Diagnostic diagnostic;
-		REQUIRE(fixture.Render.SetImageGraph(owner, graph, document, bindings, diagnostic));
+		REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, document, bindings, diagnostic));
 		size_t calls = 0;
 		const auto check = [&] {
 			INFO(size << " " << diagnostic.Message);
@@ -1184,10 +1189,18 @@ TEST_CASE("a banded upload publishes only with its last rows", "[render][gpu][im
 	for (size_t byte = 0; byte < size_t(16) * 5 * 4; ++byte)
 		image.Pixels.push_back(std::byte(byte));
 	// Two rows a call.
-	REQUIRE(fixture.Render.AddTextureBand(name, image, 128, owner) == render::TextureBandStatus::Partial);
+	REQUIRE(
+		render::AddTextureBand(fixture.Render, name, image, 128, owner) == render::TextureBandStatus::Partial
+	);
 	CHECK(fixture.Render.TextureHandle(name, owner) == nullptr);
-	REQUIRE(fixture.Render.AddTextureBand(name, image, 128, owner) == render::TextureBandStatus::Partial);
-	REQUIRE(fixture.Render.AddTextureBand(name, image, 128, owner) == render::TextureBandStatus::Added);
+	REQUIRE(
+		render::AddTextureBand(fixture.Render, name, image, 128, owner) == render::TextureBandStatus::Partial
+	);
+	REQUIRE(
+		render::AddTextureBand(fixture.Render, name, image, 128, owner) == render::TextureBandStatus::Added
+	);
 	Same(fixture.Render, name, owner, image);
-	CHECK(fixture.Render.AddTextureBand(name, image, 128, owner) == render::TextureBandStatus::Refused);
+	CHECK(
+		render::AddTextureBand(fixture.Render, name, image, 128, owner) == render::TextureBandStatus::Refused
+	);
 }

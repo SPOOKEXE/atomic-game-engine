@@ -3,7 +3,10 @@
 #include "../RenderFixture.hpp"
 #include "PortalRendererTerminalTrace.hpp"
 
+#include <engine/render/portal/PortalCaptureTreeComposition.hpp>
+#include <engine/render/portal/PortalCaptureTreeQueue.hpp>
 #include <engine/render/portal/PortalGeometry.hpp>
+#include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -122,12 +125,12 @@ TEST_CASE(
 	binding.Expected = original.Nodes.front().Layers.Opaque.Key;
 	binding.ExpectedScope = PortalImageScope::OpaqueLighting;
 	binding.ExpectedProjection = PortalImageProjection::Eye;
-	const auto token = fixture.Render.QueuePortalCaptureTree(binding, std::move(original));
+	const auto token = render::QueuePortalCaptureTree(fixture.Render, binding, std::move(original));
 	REQUIRE(token != 0);
-	CHECK_FALSE(fixture.Render.PortalCaptureTreeReady(token));
-	CHECK(fixture.Render.FindPortalCaptureTree(token) == nullptr);
-	CHECK(fixture.Render.PortalImageUsage().Images == 7);
-	CHECK(fixture.Render.PortalImageUsage().PendingCpuBytes > 0);
+	CHECK_FALSE(render::PortalCaptureTreeReady(fixture.Render, token));
+	CHECK(render::FindPortalCaptureTree(fixture.Render, token) == nullptr);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 7);
+	CHECK(render::PortalImageUsage(fixture.Render).PendingCpuBytes > 0);
 	SceneTarget target{17, 17};
 	View view;
 	view.World = binding.World;
@@ -135,8 +138,8 @@ TEST_CASE(
 	view.Target = &target;
 	OverlayImage overlay;
 	fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-	REQUIRE(fixture.Render.PortalCaptureTreeReady(token));
-	const auto *imported = fixture.Render.FindPortalCaptureTree(token);
+	REQUIRE(render::PortalCaptureTreeReady(fixture.Render, token));
+	const auto *imported = render::FindPortalCaptureTree(fixture.Render, token);
 	REQUIRE(imported);
 	REQUIRE(imported->Nodes.size() == 2);
 	CHECK(imported->Edges.front().Scale == .25f);
@@ -152,7 +155,7 @@ TEST_CASE(
 	const auto programToken = imported->Nodes[0].LensPrograms;
 	REQUIRE(programToken != 0);
 	CHECK(imported->Nodes[1].LensPrograms == programToken);
-	const auto usage = fixture.Render.PortalImageUsage();
+	const auto usage = render::PortalImageUsage(fixture.Render);
 	CHECK(usage.PendingCpuBytes == 0);
 	for (size_t physical : {size_t(0), size_t(1)}) {
 		CAPTURE(physical);
@@ -171,20 +174,20 @@ TEST_CASE(
 		layers.SpatialOverlay->LightingBaselineHash = {};
 		layers.SpatialOverlay->DirectionalResponseHash = {};
 		REQUIRE(ValidPortalCaptureTree(sparse));
-		const auto sparseToken = fixture.Render.QueuePortalCaptureTree(binding, std::move(sparse));
+		const auto sparseToken = render::QueuePortalCaptureTree(fixture.Render, binding, std::move(sparse));
 		REQUIRE(sparseToken != 0);
 		fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-		const auto *sparseImport = fixture.Render.FindPortalCaptureTree(sparseToken);
+		const auto *sparseImport = render::FindPortalCaptureTree(fixture.Render, sparseToken);
 		REQUIRE(sparseImport);
 		const auto &images = sparseImport->Nodes[0].Images;
 		CHECK(images[0] != 0);
 		CHECK((images[1] != 0) == (physical == 1));
 		CHECK(images[2] == 0);
 		CHECK(images[3] != 0);
-		CHECK(fixture.Render.DropPortalImage(images[3]));
-		CHECK_FALSE(fixture.Render.PortalCaptureTreeReady(sparseToken));
-		CHECK(fixture.Render.PortalImageUsage().Images == usage.Images);
-		CHECK(fixture.Render.PortalCaptureTreeReady(token));
+		CHECK(render::DropPortalImage(fixture.Render, images[3]));
+		CHECK_FALSE(render::PortalCaptureTreeReady(fixture.Render, sparseToken));
+		CHECK(render::PortalImageUsage(fixture.Render).Images == usage.Images);
+		CHECK(render::PortalCaptureTreeReady(fixture.Render, token));
 	}
 
 	// The parent group was queued before this child's malformed program is refused.
@@ -198,7 +201,7 @@ TEST_CASE(
 #if ENGINE_ASSERTS_ENABLED
 	const size_t rollbackStart = terminals.Calls.size();
 #endif
-	CHECK(fixture.Render.QueuePortalCaptureTree(binding, std::move(malformed)) == 0);
+	CHECK(render::QueuePortalCaptureTree(fixture.Render, binding, std::move(malformed)) == 0);
 #if ENGINE_ASSERTS_ENABLED
 	const auto rollbackCalls = std::span(terminals.Calls).subspan(rollbackStart);
 	std::vector<uint64_t> dropped, released;
@@ -222,63 +225,63 @@ TEST_CASE(
 						 call.Token == handle && call.Applied;
 			  }) == 1);
 #endif
-	CHECK(fixture.Render.PortalImageUsage().Images == usage.Images);
-	CHECK(fixture.Render.PortalImageUsage().TextureBytes == usage.TextureBytes);
-	CHECK(fixture.Render.PortalImageUsage().PendingCpuBytes == usage.PendingCpuBytes);
-	CHECK(fixture.Render.FindPortalCaptureTree(token) == imported);
-	CHECK(fixture.Render.RetainPortalLensPrograms(lenses) == programToken);
-	fixture.Render.ReleasePortalLensPrograms(programToken);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == usage.Images);
+	CHECK(render::PortalImageUsage(fixture.Render).TextureBytes == usage.TextureBytes);
+	CHECK(render::PortalImageUsage(fixture.Render).PendingCpuBytes == usage.PendingCpuBytes);
+	CHECK(render::FindPortalCaptureTree(fixture.Render, token) == imported);
+	CHECK(render::RetainPortalLensPrograms(fixture.Render, lenses) == programToken);
+	render::ReleasePortalLensPrograms(fixture.Render, programToken);
 
 	std::vector<uint64_t> fillers;
-	while (fixture.Render.PortalImageUsage().Images + usage.Images <= MAX_IMPORTED_PORTAL_IMAGES) {
+	while (render::PortalImageUsage(fixture.Render).Images + usage.Images <= MAX_IMPORTED_PORTAL_IMAGES) {
 		auto filler = ImportTree(program, 1).Nodes.front().Layers.Opaque;
 		auto owner = binding;
 		owner.Portal = core::Name("capacity-filler-" + std::to_string(fillers.size()));
 		filler.Key.PortalKey = owner.Portal.Text();
 		owner.Expected = filler.Key;
-		const auto handle = fixture.Render.QueuePortalImage(owner, std::move(filler));
+		const auto handle = render::QueuePortalImage(fixture.Render, owner, std::move(filler));
 		REQUIRE(handle != 0);
 		fillers.push_back(handle);
 	}
-	const auto saturated = fixture.Render.PortalImageUsage();
-	CHECK(fixture.Render.QueuePortalCaptureTree(binding, ImportTree(program)) == 0);
-	CHECK(fixture.Render.PortalImageUsage().Images == saturated.Images);
-	CHECK(fixture.Render.PortalCaptureTreeReady(token));
+	const auto saturated = render::PortalImageUsage(fixture.Render);
+	CHECK(render::QueuePortalCaptureTree(fixture.Render, binding, ImportTree(program)) == 0);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == saturated.Images);
+	CHECK(render::PortalCaptureTreeReady(fixture.Render, token));
 	for (const auto handle : fillers)
-		CHECK(fixture.Render.DropPortalImage(handle));
-	CHECK(fixture.Render.PortalImageUsage().Images == usage.Images);
+		CHECK(render::DropPortalImage(fixture.Render, handle));
+	CHECK(render::PortalImageUsage(fixture.Render).Images == usage.Images);
 	auto wrongBinding = binding;
 	wrongBinding.Expected.CameraRevision++;
-	CHECK(fixture.Render.QueuePortalCaptureTree(wrongBinding, ImportTree(program)) == 0);
-	CHECK(fixture.Render.PortalCaptureTreeReady(token));
+	CHECK(render::QueuePortalCaptureTree(fixture.Render, wrongBinding, ImportTree(program)) == 0);
+	CHECK(render::PortalCaptureTreeReady(fixture.Render, token));
 
-	const auto replacement = fixture.Render.QueuePortalCaptureTree(binding, ImportTree(program));
+	const auto replacement = render::QueuePortalCaptureTree(fixture.Render, binding, ImportTree(program));
 	REQUIRE(replacement != 0);
 	CHECK(replacement != token);
-	CHECK(fixture.Render.PortalCaptureTreeReady(token));
-	CHECK_FALSE(fixture.Render.PortalCaptureTreeReady(replacement));
+	CHECK(render::PortalCaptureTreeReady(fixture.Render, token));
+	CHECK_FALSE(render::PortalCaptureTreeReady(fixture.Render, replacement));
 	// Retiring any child layer invalidates its whole tree without touching a newer tree.
-	CHECK(fixture.Render.DropPortalImage(imported->Nodes[1].Images[1]));
-	CHECK_FALSE(fixture.Render.PortalCaptureTreeReady(token));
-	CHECK(fixture.Render.FindPortalCaptureTree(token) == nullptr);
-	CHECK(fixture.Render.PortalImageUsage().Images == 7);
+	CHECK(render::DropPortalImage(fixture.Render, imported->Nodes[1].Images[1]));
+	CHECK_FALSE(render::PortalCaptureTreeReady(fixture.Render, token));
+	CHECK(render::FindPortalCaptureTree(fixture.Render, token) == nullptr);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 7);
 	fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-	REQUIRE(fixture.Render.PortalCaptureTreeReady(replacement));
+	REQUIRE(render::PortalCaptureTreeReady(fixture.Render, replacement));
 	fixture.Render.ForgetWorld(binding.World, core::Name("other-consumer"));
-	CHECK(fixture.Render.PortalCaptureTreeReady(replacement));
+	CHECK(render::PortalCaptureTreeReady(fixture.Render, replacement));
 	fixture.Render.ForgetWorld(binding.World, binding.WorldName);
-	CHECK_FALSE(fixture.Render.PortalCaptureTreeReady(replacement));
-	CHECK(fixture.Render.PortalImageUsage().Images == 0);
-	CHECK(fixture.Render.PortalImageUsage().PendingCpuBytes == 0);
-	const auto freshProgram = fixture.Render.RetainPortalLensPrograms(lenses);
+	CHECK_FALSE(render::PortalCaptureTreeReady(fixture.Render, replacement));
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
+	CHECK(render::PortalImageUsage(fixture.Render).PendingCpuBytes == 0);
+	const auto freshProgram = render::RetainPortalLensPrograms(fixture.Render, lenses);
 	REQUIRE(freshProgram != 0);
 	CHECK(freshProgram != programToken);
-	fixture.Render.ReleasePortalLensPrograms(freshProgram);
-	const auto pending = fixture.Render.QueuePortalCaptureTree(binding, ImportTree(program));
+	render::ReleasePortalLensPrograms(fixture.Render, freshProgram);
+	const auto pending = render::QueuePortalCaptureTree(fixture.Render, binding, ImportTree(program));
 	REQUIRE(pending != 0);
 	fixture.Render.Shutdown();
-	CHECK_FALSE(fixture.Render.PortalCaptureTreeReady(pending));
-	CHECK(fixture.Render.PortalImageUsage().Images == 0);
+	CHECK_FALSE(render::PortalCaptureTreeReady(fixture.Render, pending));
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
 }
 
 TEST_CASE(
@@ -336,7 +339,7 @@ TEST_CASE(
 	binding.Expected = original.Nodes.front().Layers.Opaque.Key;
 	binding.ExpectedScope = PortalImageScope::OpaqueLighting;
 	binding.ExpectedProjection = PortalImageProjection::Eye;
-	const auto oldToken = fixture.Render.QueuePortalCaptureTree(binding, std::move(original));
+	const auto oldToken = render::QueuePortalCaptureTree(fixture.Render, binding, std::move(original));
 	REQUIRE(oldToken != 0);
 	SceneTarget target{17, 17};
 	View view;
@@ -345,26 +348,26 @@ TEST_CASE(
 	view.Target = &target;
 	OverlayImage overlay;
 	fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-	REQUIRE(fixture.Render.PortalCaptureTreeReady(oldToken));
-	const auto oldUsage = fixture.Render.PortalImageUsage();
+	REQUIRE(render::PortalCaptureTreeReady(fixture.Render, oldToken));
+	const auto oldUsage = render::PortalImageUsage(fixture.Render);
 	REQUIRE(oldUsage.Images == images);
 	REQUIRE(oldUsage.PendingCpuBytes == 0);
 	REQUIRE(oldUsage.TextureBytes * 2 < MAX_IMPORTED_PORTAL_TEXTURE_BYTES);
-	const auto *oldTree = fixture.Render.FindPortalCaptureTree(oldToken);
+	const auto *oldTree = render::FindPortalCaptureTree(fixture.Render, oldToken);
 	REQUIRE(oldTree);
 	const auto oldRoot = oldTree->Nodes.front().Images[0];
 	binding.Expected = replacement.Nodes.front().Layers.Opaque.Key;
-	const auto newToken = fixture.Render.QueuePortalCaptureTree(binding, std::move(replacement));
+	const auto newToken = render::QueuePortalCaptureTree(fixture.Render, binding, std::move(replacement));
 	REQUIRE(newToken != 0);
 	CHECK(newToken != oldToken);
-	CHECK(fixture.Render.PortalCaptureTreeReady(oldToken));
-	CHECK_FALSE(fixture.Render.PortalCaptureTreeReady(newToken));
-	CHECK(fixture.Render.PortalImageUsage().Images == images * 2);
-	CHECK(fixture.Render.PortalImageUsage().TextureBytes == oldUsage.TextureBytes * 2);
+	CHECK(render::PortalCaptureTreeReady(fixture.Render, oldToken));
+	CHECK_FALSE(render::PortalCaptureTreeReady(fixture.Render, newToken));
+	CHECK(render::PortalImageUsage(fixture.Render).Images == images * 2);
+	CHECK(render::PortalImageUsage(fixture.Render).TextureBytes == oldUsage.TextureBytes * 2);
 	fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-	REQUIRE(fixture.Render.PortalCaptureTreeReady(newToken));
-	REQUIRE(fixture.Render.PortalCaptureTreeReady(oldToken));
-	const auto *newTree = fixture.Render.FindPortalCaptureTree(newToken);
+	REQUIRE(render::PortalCaptureTreeReady(fixture.Render, newToken));
+	REQUIRE(render::PortalCaptureTreeReady(fixture.Render, oldToken));
+	const auto *newTree = render::FindPortalCaptureTree(fixture.Render, newToken);
 	REQUIRE(newTree);
 	CHECK(newTree->Nodes.front().Images[0] != oldRoot);
 	CHECK(newTree->Nodes.front().Binding.Expected == binding.Expected);
@@ -377,28 +380,28 @@ TEST_CASE(
 			owner.Portal = core::Name("tree-composition-scratch-" + std::to_string(index));
 			reply.Key.PortalKey = owner.Portal.Text();
 			owner.Expected = reply.Key;
-			const auto handle = fixture.Render.QueuePortalImage(owner, std::move(reply));
+			const auto handle = render::QueuePortalImage(fixture.Render, owner, std::move(reply));
 			REQUIRE(handle != 0);
 			scratch.push_back(handle);
 		}
-		CHECK(fixture.Render.PortalImageUsage().Images == MAX_IMPORTED_PORTAL_IMAGES);
+		CHECK(render::PortalImageUsage(fixture.Render).Images == MAX_IMPORTED_PORTAL_IMAGES);
 		auto overflow = ImportTree(program);
 		auto overflowBinding = binding;
 		overflowBinding.Expected = overflow.Nodes.front().Layers.Opaque.Key;
-		CHECK(fixture.Render.QueuePortalCaptureTree(overflowBinding, std::move(overflow)) == 0);
-		CHECK(fixture.Render.PortalCaptureTreeReady(oldToken));
-		CHECK(fixture.Render.PortalCaptureTreeReady(newToken));
+		CHECK(render::QueuePortalCaptureTree(fixture.Render, overflowBinding, std::move(overflow)) == 0);
+		CHECK(render::PortalCaptureTreeReady(fixture.Render, oldToken));
+		CHECK(render::PortalCaptureTreeReady(fixture.Render, newToken));
 		for (const auto handle : scratch)
-			CHECK(fixture.Render.DropPortalImage(handle));
+			CHECK(render::DropPortalImage(fixture.Render, handle));
 	}
-	fixture.Render.DropPortalCaptureTree(oldToken);
-	CHECK_FALSE(fixture.Render.PortalCaptureTreeReady(oldToken));
-	CHECK(fixture.Render.PortalCaptureTreeReady(newToken));
-	CHECK(fixture.Render.PortalImageUsage().Images == oldUsage.Images);
-	CHECK(fixture.Render.PortalImageUsage().TextureBytes == oldUsage.TextureBytes);
-	fixture.Render.DropPortalCaptureTree(newToken);
-	CHECK(fixture.Render.PortalImageUsage().Images == 0);
-	CHECK(fixture.Render.PortalImageUsage().TextureBytes == 0);
+	render::DropPortalCaptureTree(fixture.Render, oldToken);
+	CHECK_FALSE(render::PortalCaptureTreeReady(fixture.Render, oldToken));
+	CHECK(render::PortalCaptureTreeReady(fixture.Render, newToken));
+	CHECK(render::PortalImageUsage(fixture.Render).Images == oldUsage.Images);
+	CHECK(render::PortalImageUsage(fixture.Render).TextureBytes == oldUsage.TextureBytes);
+	render::DropPortalCaptureTree(fixture.Render, newToken);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
+	CHECK(render::PortalImageUsage(fixture.Render).TextureBytes == 0);
 }
 
 TEST_CASE(
@@ -435,9 +438,9 @@ TEST_CASE(
 		binding.Expected = tree.Nodes.front().Layers.Opaque.Key;
 		binding.ExpectedScope = PortalImageScope::OpaqueLighting;
 		binding.ExpectedProjection = PortalImageProjection::Eye;
-		const auto token = renderer.QueuePortalCaptureTree(binding, std::move(tree));
+		const auto token = render::QueuePortalCaptureTree(renderer, binding, std::move(tree));
 		REQUIRE(token != 0);
-		CHECK(renderer.AcquirePortalCaptureTreeLease(token) == 0);
+		CHECK(render::AcquirePortalCaptureTreeLease(renderer, token) == 0);
 		SceneTarget target{17, 17};
 		View view;
 		view.World = binding.World;
@@ -445,72 +448,78 @@ TEST_CASE(
 		view.Target = &target;
 		OverlayImage overlay;
 		renderer.Render(std::span(&view, 1), overlay, nullptr, false);
-		REQUIRE(renderer.PortalCaptureTreeReady(token));
+		REQUIRE(render::PortalCaptureTreeReady(renderer, token));
 		return token;
 	};
 	const auto oldTree = queue(1);
-	const auto oldImage = renderer.FindPortalCaptureTree(oldTree)->Nodes.front().Images[0];
-	const auto oldPreviewLease = renderer.AcquirePortalCaptureTreeLease(oldTree);
+	const auto oldImage = render::FindPortalCaptureTree(renderer, oldTree)->Nodes.front().Images[0];
+	const auto oldPreviewLease = render::AcquirePortalCaptureTreeLease(renderer, oldTree);
 	REQUIRE(oldPreviewLease != 0);
 	SceneTarget target{17, 17};
 	View referenceBody;
-	const auto &referenceBinding = renderer.FindPortalCaptureTree(oldTree)->Nodes.front().Binding;
+	const auto &referenceBinding = render::FindPortalCaptureTree(renderer, oldTree)->Nodes.front().Binding;
 	referenceBody.World = referenceBinding.World;
 	referenceBody.WorldName = referenceBinding.WorldName;
 	referenceBody.Slot = referenceBinding.ViewSlot;
 	referenceBody.Target = &target;
 	uint64_t oldPreparation = 0;
 	REQUIRE(
-		renderer.BeginPortalCaptureTreePreparation(oldTree, referenceBody, oldPreparation) ==
+		render::BeginPortalCaptureTreePreparation(renderer, oldTree, referenceBody, oldPreparation) ==
 		PortalTreeCompositionStatus::Pending
 	);
 	REQUIRE(oldPreparation != 0);
-	const auto usage = renderer.PortalImageUsage();
-	renderer.ReleasePortalCaptureTree(oldTree);
-	renderer.ReleasePortalCaptureTree(oldTree);
-	REQUIRE(renderer.PortalCaptureTreeReady(oldTree));
+	const auto usage = render::PortalImageUsage(renderer);
+	render::ReleasePortalCaptureTree(renderer, oldTree);
+	render::ReleasePortalCaptureTree(renderer, oldTree);
+	REQUIRE(render::PortalCaptureTreeReady(renderer, oldTree));
 	// A released preview cannot gain a new owner, but its admitted preparation remains live.
-	CHECK(renderer.AcquirePortalCaptureTreeLease(oldTree) == 0);
-	CHECK(renderer.PortalImageUsage().Images == usage.Images);
-	CHECK(renderer.PortalImageUsage().TextureBytes == usage.TextureBytes);
+	CHECK(render::AcquirePortalCaptureTreeLease(renderer, oldTree) == 0);
+	CHECK(render::PortalImageUsage(renderer).Images == usage.Images);
+	CHECK(render::PortalImageUsage(renderer).TextureBytes == usage.TextureBytes);
 	const auto replacement = queue(2);
-	const auto replacementPreviewLease = renderer.AcquirePortalCaptureTreeLease(replacement);
+	const auto replacementPreviewLease = render::AcquirePortalCaptureTreeLease(renderer, replacement);
 	REQUIRE(replacementPreviewLease != 0);
 	uint64_t replacementPreparation = 0;
 	REQUIRE(
-		renderer.BeginPortalCaptureTreePreparation(replacement, referenceBody, replacementPreparation) ==
-		PortalTreeCompositionStatus::Pending
+		render::BeginPortalCaptureTreePreparation(
+			renderer, replacement, referenceBody, replacementPreparation
+		) == PortalTreeCompositionStatus::Pending
 	);
 	REQUIRE(replacementPreparation != 0);
 	// Two resident trees own a preview and preparation lease each. A fifth owner is refused.
-	CHECK(renderer.AcquirePortalCaptureTreeLease(replacement) == 0);
-	CHECK(renderer.AcquirePortalCaptureTreeLease(oldTree) == 0);
-	CHECK(renderer.FindPortalCaptureTree(oldTree)->Nodes.front().Binding.Expected.CameraRevision == 1);
-	CHECK(renderer.FindPortalCaptureTree(replacement)->Nodes.front().Binding.Expected.CameraRevision == 2);
+	CHECK(render::AcquirePortalCaptureTreeLease(renderer, replacement) == 0);
+	CHECK(render::AcquirePortalCaptureTreeLease(renderer, oldTree) == 0);
+	CHECK(
+		render::FindPortalCaptureTree(renderer, oldTree)->Nodes.front().Binding.Expected.CameraRevision == 1
+	);
+	CHECK(
+		render::FindPortalCaptureTree(renderer, replacement)->Nodes.front().Binding.Expected.CameraRevision ==
+		2
+	);
 	if (retirement == 0) {
-		renderer.ReleasePortalCaptureTreeLease(oldPreviewLease);
-		renderer.CancelPortalCaptureTreePreparation(oldPreparation);
+		render::ReleasePortalCaptureTreeLease(renderer, oldPreviewLease);
+		render::CancelPortalCaptureTreePreparation(renderer, oldPreparation);
 	} else if (retirement == 1)
-		renderer.DropPortalCaptureTree(oldTree);
+		render::DropPortalCaptureTree(renderer, oldTree);
 	else
-		CHECK(renderer.DropPortalImage(oldImage));
-	CHECK_FALSE(renderer.PortalCaptureTreeReady(oldTree));
-	REQUIRE(renderer.PortalCaptureTreeReady(replacement));
-	const auto third = renderer.AcquirePortalCaptureTreeLease(replacement);
+		CHECK(render::DropPortalImage(renderer, oldImage));
+	CHECK_FALSE(render::PortalCaptureTreeReady(renderer, oldTree));
+	REQUIRE(render::PortalCaptureTreeReady(renderer, replacement));
+	const auto third = render::AcquirePortalCaptureTreeLease(renderer, replacement);
 	REQUIRE(third != 0);
 	CHECK(third != oldPreviewLease);
-	renderer.ReleasePortalCaptureTreeLease(third);
-	renderer.ReleasePortalCaptureTreeLease(replacementPreviewLease);
-	renderer.CancelPortalCaptureTreePreparation(replacementPreparation);
-	CHECK(renderer.PortalCaptureTreeReady(replacement));
-	const auto worldLease = renderer.AcquirePortalCaptureTreeLease(replacement);
+	render::ReleasePortalCaptureTreeLease(renderer, third);
+	render::ReleasePortalCaptureTreeLease(renderer, replacementPreviewLease);
+	render::CancelPortalCaptureTreePreparation(renderer, replacementPreparation);
+	CHECK(render::PortalCaptureTreeReady(renderer, replacement));
+	const auto worldLease = render::AcquirePortalCaptureTreeLease(renderer, replacement);
 	REQUIRE(worldLease != 0);
-	renderer.ReleasePortalCaptureTree(replacement);
+	render::ReleasePortalCaptureTree(renderer, replacement);
 	renderer.ForgetWorld(7, core::Name("consumer"));
-	CHECK_FALSE(renderer.PortalCaptureTreeReady(replacement));
-	renderer.ReleasePortalCaptureTreeLease(worldLease);
-	CHECK(renderer.PortalImageUsage().Images == 0);
-	CHECK(renderer.PortalImageUsage().PendingCpuBytes == 0);
+	CHECK_FALSE(render::PortalCaptureTreeReady(renderer, replacement));
+	render::ReleasePortalCaptureTreeLease(renderer, worldLease);
+	CHECK(render::PortalImageUsage(renderer).Images == 0);
+	CHECK(render::PortalImageUsage(renderer).PendingCpuBytes == 0);
 #if ENGINE_ASSERTS_ENABLED
 	CHECK(terminals.AppliedCount(test_support::PortalRendererTerminalKind::DropCaptureTree, oldTree) == 1);
 	CHECK(

@@ -23,11 +23,13 @@
 #include <engine/render/interface/InterfacePass.hpp>
 #include <engine/render/portal/PortalGeometryDraw.hpp>
 #include <engine/render/portal/PortalImageImport.hpp>
+#include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/render/portal/PortalImageRuntime.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/render/resources/EditableMeshes.hpp>
 #include <engine/render/resources/ResourceImage.hpp>
+#include <engine/render/resources/ResourceImageQueue.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Part.hpp>
@@ -225,7 +227,7 @@ namespace resource_image_test {
 		std::vector<render::ResourceImage> images;
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 		while (images.size() < wanted && std::chrono::steady_clock::now() < deadline) {
-			for (auto &image : renderer.TakeResourceImages()) {
+			for (auto &image : render::TakeResourceImages(renderer)) {
 				images.push_back(std::move(image));
 			}
 			if (images.size() < wanted) {
@@ -240,7 +242,7 @@ namespace resource_image_test {
 	AwaitImageGroup(render::Renderer &renderer, std::span<const uint64_t> tokens) {
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 		while (std::chrono::steady_clock::now() < deadline) {
-			if (auto images = renderer.TakeResourceImages(tokens)) return std::move(*images);
+			if (auto images = render::TakeResourceImages(renderer, tokens)) return std::move(*images);
 			SDL_Delay(1);
 		}
 		FAIL("resource image group did not complete");
@@ -250,7 +252,7 @@ namespace resource_image_test {
 	inline render::ResourceImage AwaitImage(render::Renderer &renderer, uint64_t token) {
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 		while (std::chrono::steady_clock::now() < deadline) {
-			if (auto image = renderer.TakeResourceImage(token)) {
+			if (auto image = render::TakeResourceImage(renderer, token)) {
 				return std::move(*image);
 			}
 			SDL_Delay(1);
@@ -337,13 +339,16 @@ namespace resource_image_test {
 		view.Pipeline = core::Name("body-reference");
 		view.Instances = std::span(&wall, 1);
 		view.EyeImage = 0;
-		const auto residentToken =
-			resident ? renderer.QueueResourceImage(
-						   view.Pipeline, core::Name("export"), 0, render::ResourceImageDelivery::Resident
-					   )
-					 : 0;
+		const auto residentToken = resident ? render::QueueResourceImage(
+												  renderer,
+												  view.Pipeline,
+												  core::Name("export"),
+												  0,
+												  render::ResourceImageDelivery::Resident
+											  )
+											: 0;
 		if (resident) REQUIRE(residentToken != 0);
-		const auto roomToken = renderer.QueueResourceImage(view.Pipeline, core::Name("export"));
+		const auto roomToken = render::QueueResourceImage(renderer, view.Pipeline, core::Name("export"));
 		REQUIRE(roomToken != 0);
 		render::OverlayImage bodyOverlay;
 		REQUIRE(renderer.Render(std::span(&view, 1), bodyOverlay, nullptr, false).Ran(core::Name("export")));
@@ -365,9 +370,10 @@ namespace resource_image_test {
 		roomReply.Depth = room.Depth;
 		roomReply.PixelHash = assets::Hasher::Of(roomReply.Pixels);
 		roomReply.DepthHash = assets::Hasher::Of(roomReply.Depth);
-		const auto uploads = renderer.PortalImageUsage().Uploads;
-		const auto roomImage = resident ? renderer.AdoptResourceImage(residentToken, roomBinding)
-										: renderer.QueuePortalImage(roomBinding, std::move(roomReply));
+		const auto uploads = render::PortalImageUsage(renderer).Uploads;
+		const auto roomImage = resident
+								   ? render::AdoptResourceImage(renderer, residentToken, roomBinding)
+								   : render::QueuePortalImage(renderer, roomBinding, std::move(roomReply));
 		REQUIRE(roomImage != 0);
 		view.EyeImage = roomImage;
 		view.EyeImageKey = roomBinding.Portal;
@@ -377,15 +383,18 @@ namespace resource_image_test {
 		CHECK_FALSE(
 			renderer.Render(std::span(&view, 1), bodyOverlay, nullptr, false).Ran(core::Name("body-compose"))
 		);
-		CHECK(renderer.PortalImageUsage().Uploads == uploads + (resident ? 0 : 2));
+		CHECK(render::PortalImageUsage(renderer).Uploads == uploads + (resident ? 0 : 2));
 		view.Pipeline = core::Name("body-seam-compose");
-		const auto composedResident =
-			resident ? renderer.QueueResourceImage(
-						   view.Pipeline, core::Name("export"), 0, render::ResourceImageDelivery::Resident
-					   )
-					 : 0;
+		const auto composedResident = resident ? render::QueueResourceImage(
+													 renderer,
+													 view.Pipeline,
+													 core::Name("export"),
+													 0,
+													 render::ResourceImageDelivery::Resident
+												 )
+											   : 0;
 		if (resident) REQUIRE(composedResident != 0);
-		const auto composedToken = renderer.QueueResourceImage(view.Pipeline, core::Name("export"));
+		const auto composedToken = render::QueueResourceImage(renderer, view.Pipeline, core::Name("export"));
 		REQUIRE(composedToken != 0);
 		REQUIRE(renderer.Render(std::span(&view, 1), bodyOverlay, nullptr, false).Ran(core::Name("export")));
 		const auto composed = AwaitImage(renderer, composedToken);
@@ -419,7 +428,8 @@ namespace resource_image_test {
 		}
 		const auto capture = [&](std::span<const scene::DrawInstance> rows) {
 			view.Instances = rows;
-			const auto token = renderer.QueueResourceImage(view.Pipeline, core::Name("aperture-export"));
+			const auto token =
+				render::QueueResourceImage(renderer, view.Pipeline, core::Name("aperture-export"));
 			REQUIRE(token != 0);
 			render::OverlayImage overlay;
 			REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false)
@@ -446,9 +456,9 @@ namespace resource_image_test {
 		render::PortalView portal;
 		portal.ExternalImage = true;
 		portal.ImagePortal = binding.Portal;
-		const auto composedUploads = renderer.PortalImageUsage().Uploads;
-		portal.ImportedImage = resident ? renderer.AdoptResourceImage(composedResident, binding)
-										: renderer.QueuePortalImage(binding, std::move(reply));
+		const auto composedUploads = render::PortalImageUsage(renderer).Uploads;
+		portal.ImportedImage = resident ? render::AdoptResourceImage(renderer, composedResident, binding)
+										: render::QueuePortalImage(renderer, binding, std::move(reply));
 		REQUIRE(portal.ImportedImage != 0);
 		portal.Centre = mouth.Position;
 		portal.Normal = mouth.VectorToWorldSpace({0, 0, 1});
@@ -459,7 +469,7 @@ namespace resource_image_test {
 		frame.insert(frame.end(), split.Near.begin(), split.Near.end());
 		view.Portals = std::span(&portal, 1);
 		const auto actual = capture(frame);
-		CHECK(renderer.PortalImageUsage().Uploads == composedUploads + (resident ? 0 : 1));
+		CHECK(render::PortalImageUsage(renderer).Uploads == composedUploads + (resident ? 0 : 1));
 		const auto unpack = [](const render::ResourceImage &image) {
 			std::vector<glm::vec4> pixels;
 			core::ByteReader reader(image.Pixels);
@@ -534,8 +544,8 @@ namespace resource_image_test {
 			render::test::WriteImagePreview(directory / (stem + "-direct.ppm"), expectedView);
 			render::test::WriteImagePreview(directory / (stem + "-composed.ppm"), actualView);
 		}
-		REQUIRE(renderer.DropPortalImage(portal.ImportedImage));
-		REQUIRE(renderer.DropPortalImage(roomImage));
+		REQUIRE(render::DropPortalImage(renderer, portal.ImportedImage));
+		REQUIRE(render::DropPortalImage(renderer, roomImage));
 	}
 }
 

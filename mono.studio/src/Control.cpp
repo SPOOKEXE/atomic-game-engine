@@ -22,6 +22,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/render/capture/FrameCapture.hpp>
 
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_events.h>
@@ -555,7 +556,7 @@ namespace studio {
 				},
 				[editor](const json &arguments, std::string &failure) -> json {
 					if (!editor->ControlScreenshots.empty() || editor->ControlScreenshotIssued ||
-						editor->Renderer.CapturePending()) {
+						engine::render::CapturePending(editor->Renderer)) {
 						failure = "a screenshot batch is already in progress";
 						return nullptr;
 					}
@@ -731,22 +732,23 @@ namespace studio {
 	}
 
 	void Editor::PrepareControlScreenshot() {
-		if (ControlScreenshotIssued || ControlScreenshots.empty() || Renderer.CapturePending()) {
+		if (ControlScreenshotIssued || ControlScreenshots.empty() ||
+			engine::render::CapturePending(Renderer)) {
 			return;
 		}
 
 		const ControlScreenshot &screenshot = ControlScreenshots.front();
 		if (screenshot.Studio) {
-			Renderer.RequestWindowCapture(screenshot.Path);
+			engine::render::RequestWindowCapture(Renderer, screenshot.Path);
 		} else {
-			Renderer.RequestSceneCapture(screenshot.Path, screenshot.Slot);
+			engine::render::RequestSceneCapture(Renderer, screenshot.Path, screenshot.Slot);
 		}
 		ControlScreenshotIssued = true;
 	}
 
 	void Editor::FinishControlAutomationFrame() {
 		const uint32_t window = Window == nullptr ? 0 : SDL_GetWindowID(Window);
-		if (ControlScreenshotIssued && !Renderer.CapturePending()) {
+		if (ControlScreenshotIssued && !engine::render::CapturePending(Renderer)) {
 			ControlScreenshots.pop_front();
 			ControlScreenshotIssued = false;
 		}

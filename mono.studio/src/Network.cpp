@@ -45,6 +45,7 @@
 #include <engine/game/CollisionContent.hpp>
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/imagegraph/Reference.hpp>
+#include <engine/render/compute/ImageGraph.hpp>
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/scene/content/Materials.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
@@ -1130,7 +1131,9 @@ namespace studio {
 							 source->Interpretation}
 						);
 					}
-					if (!Renderer.SetImageGraph(demand.Owner, demand.Name, resolved, bindings, diagnostic)) {
+					if (!engine::render::SetImageGraph(
+							Renderer, demand.Owner, demand.Name, resolved, bindings, diagnostic
+						)) {
 						report();
 						continue;
 					}
@@ -1144,15 +1147,16 @@ namespace studio {
 			for (const auto output : demand.Outputs) {
 				imagegraph::Reference reference;
 				if (!imagegraph::ParseReference(output.Text(), reference)) continue;
-				const auto evaluation = Renderer.EvaluateImageGraph(
-					demand.Owner, demand.Name, reference.Output, output, diagnostic
+				const auto evaluation = engine::render::EvaluateImageGraph(
+					Renderer, demand.Owner, demand.Name, reference.Output, output, diagnostic
 				);
 				if (evaluation == render::ImageGraphEvaluation::Updated) changed = true;
 				if (evaluation == render::ImageGraphEvaluation::Refused) {
 					report();
 					continue;
 				}
-				const core::Name needed = Renderer.ImageGraphNeededSource(demand.Owner, demand.Name);
+				const core::Name needed =
+					engine::render::ImageGraphNeededSource(Renderer, demand.Owner, demand.Name);
 				if (!needed.IsValid()) continue;
 				bool provided = true;
 				Universe->Enter(demand.World, [&](ecs::Store &store) {
@@ -1166,7 +1170,7 @@ namespace studio {
 			const auto &applied = entry.second;
 			if (applied.Seen) return false;
 			retired.push_back(applied.Owner);
-			changed = Renderer.DropImageGraph(applied.Owner, applied.Name) || changed;
+			changed = engine::render::DropImageGraph(Renderer, applied.Owner, applied.Name) || changed;
 			return true;
 		});
 		// Tiles are shared by content, so they go when their world's last graph does.

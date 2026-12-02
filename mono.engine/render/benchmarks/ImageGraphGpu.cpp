@@ -8,6 +8,7 @@
 #include <engine/core/HeapProfile.hpp>
 #include <engine/imagegraph/Document.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/render/compute/ImageGraph.hpp>
 #include <engine/testing/Bench.hpp>
 
 #include <SDL3/SDL.h>
@@ -216,9 +217,9 @@ namespace {
 			if (extent == 1) Document.Outputs = {{"main", "solid", imagegraph::OutputSpace::SRGB}};
 			Check(Renderer.AddTexture(Source, Pixels, Owner), "source fixture upload");
 			imagegraph::Diagnostic diagnostic;
-			if (!Renderer.SetImageGraph(Owner, Graph, Document, Sources, diagnostic))
+			if (!render::SetImageGraph(Renderer, Owner, Graph, Document, Sources, diagnostic))
 				throw std::runtime_error(diagnostic.Message);
-			if (Renderer.EvaluateImageGraph(Owner, Graph, "main", Output, diagnostic) !=
+			if (render::EvaluateImageGraph(Renderer, Owner, Graph, "main", Output, diagnostic) !=
 				render::ImageGraphEvaluation::Updated)
 				throw std::runtime_error(diagnostic.Message);
 			Complete();
@@ -373,20 +374,23 @@ namespace {
 		gpuTimes.reserve(trials);
 		fixture.Budget.Begin();
 		fixture.Complete();
-		(void)fixture.Renderer.ImageGraphProfile();
+		(void)render::ImageGraphProfile(fixture.Renderer);
 		fixture.SettleBudget();
 		for (size_t trial = 0; trial < trials + warmups; ++trial) {
 			fixture.Budget.Begin();
 			if (!empty && change == Edit::Cold)
-				Check(fixture.Renderer.DropImageGraph(fixture.Owner, fixture.Graph), "cold graph retirement");
-			const auto before = fixture.Renderer.ImageGraphProfile();
+				Check(
+					render::DropImageGraph(fixture.Renderer, fixture.Owner, fixture.Graph),
+					"cold graph retirement"
+				);
+			const auto before = render::ImageGraphProfile(fixture.Renderer);
 			const auto memoryBefore = fixture.Renderer.MemoryStatistics();
 			const auto *priorOutput = fixture.Renderer.TextureHandle(fixture.Output, fixture.Owner);
 			imagegraph::Diagnostic diagnostic;
 			const auto started = std::chrono::steady_clock::now();
 			if (empty) {
-				if (fixture.Renderer.SetImageGraph(
-						fixture.Owner, fixture.Graph, imagegraph::Document{}, {}, diagnostic
+				if (render::SetImageGraph(
+						fixture.Renderer, fixture.Owner, fixture.Graph, imagegraph::Document{}, {}, diagnostic
 					) ||
 					diagnostic.Message.empty())
 					throw std::runtime_error("B0 GPU empty document did not refuse");
@@ -403,12 +407,17 @@ namespace {
 					transform.Degrees = transform.Degrees == 17 ? 19 : 17;
 				}
 				if (change == Edit::Cold || change == Edit::Transform)
-					if (!fixture.Renderer.SetImageGraph(
-							fixture.Owner, fixture.Graph, fixture.Document, fixture.Sources, diagnostic
+					if (!render::SetImageGraph(
+							fixture.Renderer,
+							fixture.Owner,
+							fixture.Graph,
+							fixture.Document,
+							fixture.Sources,
+							diagnostic
 						))
 						throw std::runtime_error(diagnostic.Message);
-				const auto result = fixture.Renderer.EvaluateImageGraph(
-					fixture.Owner, fixture.Graph, "main", fixture.Output, diagnostic
+				const auto result = render::EvaluateImageGraph(
+					fixture.Renderer, fixture.Owner, fixture.Graph, "main", fixture.Output, diagnostic
 				);
 				if (result != (change == Edit::Unchanged ? render::ImageGraphEvaluation::Reused
 														 : render::ImageGraphEvaluation::Updated))
@@ -418,13 +427,13 @@ namespace {
 			const bool updated = !empty && change != Edit::Unchanged;
 			if (updated) fixture.Complete();
 			const auto completed = std::chrono::steady_clock::now();
-			auto after = fixture.Renderer.ImageGraphProfile();
+			auto after = render::ImageGraphProfile(fixture.Renderer);
 			if (updated) {
 				const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 				while (after.GpuTimingSequence < before.GpuTimingSequence + 1 &&
 					   std::chrono::steady_clock::now() < deadline) {
 					SDL_Delay(1);
-					after = fixture.Renderer.ImageGraphProfile();
+					after = render::ImageGraphProfile(fixture.Renderer);
 				}
 				if (!after.HasGpuTimings || after.GpuTimingSequence != before.GpuTimingSequence + 1 ||
 					!std::isfinite(after.GpuMicroseconds) || after.GpuMicroseconds <= 0 ||
@@ -506,12 +515,15 @@ namespace {
 		fixture.Budget.Begin();
 		imagegraph::Diagnostic diagnostic;
 		if (change == Edit::Cold)
-			Check(fixture.Renderer.DropImageGraph(fixture.Owner, fixture.Graph), "cold graph retirement");
+			Check(
+				render::DropImageGraph(fixture.Renderer, fixture.Owner, fixture.Graph),
+				"cold graph retirement"
+			);
 		Report report;
 		report.Extent = extent;
 		report.Change = change;
 		report.Calls = calls;
-		report.Before = fixture.Renderer.ImageGraphProfile();
+		report.Before = render::ImageGraphProfile(fixture.Renderer);
 		report.MemoryBefore = fixture.Renderer.MemoryStatistics();
 		report.HeapCaptured = memory;
 		if (memory) report.HeapBefore = core::HeapProfile::Totals();
@@ -529,12 +541,17 @@ namespace {
 				transform.Degrees = transform.Degrees == 17 ? 19 : 17;
 			}
 			if (change == Edit::Cold || change == Edit::Transform)
-				if (!fixture.Renderer.SetImageGraph(
-						fixture.Owner, fixture.Graph, fixture.Document, fixture.Sources, diagnostic
+				if (!render::SetImageGraph(
+						fixture.Renderer,
+						fixture.Owner,
+						fixture.Graph,
+						fixture.Document,
+						fixture.Sources,
+						diagnostic
 					))
 					throw std::runtime_error(diagnostic.Message);
-			const auto result = fixture.Renderer.EvaluateImageGraph(
-				fixture.Owner, fixture.Graph, "main", fixture.Output, diagnostic
+			const auto result = render::EvaluateImageGraph(
+				fixture.Renderer, fixture.Owner, fixture.Graph, "main", fixture.Output, diagnostic
 			);
 			const auto expected = change == Edit::Unchanged ? render::ImageGraphEvaluation::Reused
 															: render::ImageGraphEvaluation::Updated;
@@ -548,7 +565,7 @@ namespace {
 		report.CompletedNanoseconds = static_cast<uint64_t>(
 			std::chrono::duration_cast<std::chrono::nanoseconds>(completed - started).count()
 		);
-		report.After = fixture.Renderer.ImageGraphProfile();
+		report.After = render::ImageGraphProfile(fixture.Renderer);
 		report.MemoryAfter = fixture.Renderer.MemoryStatistics();
 		if (change == Edit::Unchanged &&
 			(report.After.ComputeDispatches != report.Before.ComputeDispatches ||
@@ -689,21 +706,21 @@ namespace {
 			++Seed;
 			for (auto &node : Document.Nodes)
 				(void)imagegraph::SetProperty(node.Value, "seed", double(Seed));
-			const auto before = Renderer.ImageGraphProfile();
+			const auto before = render::ImageGraphProfile(Renderer);
 			imagegraph::Diagnostic diagnostic;
-			if (!Renderer.SetImageGraph(Owner, Graph, Document, Sources, diagnostic) ||
-				Renderer.EvaluateImageGraph(Owner, Graph, "main", Output, diagnostic) !=
+			if (!render::SetImageGraph(Renderer, Owner, Graph, Document, Sources, diagnostic) ||
+				render::EvaluateImageGraph(Renderer, Owner, Graph, "main", Output, diagnostic) !=
 					render::ImageGraphEvaluation::Updated)
 				throw std::runtime_error("anatomy cook refused: " + diagnostic.Message);
 			Check(
 				SDL_WaitForGPUIdle(static_cast<SDL_GPUDevice *>(Renderer.Backend().Device)), "cook completion"
 			);
-			auto after = Renderer.ImageGraphProfile();
+			auto after = render::ImageGraphProfile(Renderer);
 			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 			while (after.GpuTimingSequence <= before.GpuTimingSequence &&
 				   std::chrono::steady_clock::now() < deadline) {
 				SDL_Delay(1);
-				after = Renderer.ImageGraphProfile();
+				after = render::ImageGraphProfile(Renderer);
 			}
 			if (after.GpuTimingSequence <= before.GpuTimingSequence)
 				throw std::runtime_error("anatomy cook GPU timing unavailable");

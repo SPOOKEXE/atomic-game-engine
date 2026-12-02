@@ -3,7 +3,7 @@
 // From `scene::EditableMesh` attributes to resident imagegraph data sources.
 //
 // The GPU evaluator samples textures, so a host names each `image.mesh_attribute`
-// node as a data `image.source` before `Renderer::SetImageGraph` and provides the
+// node as a data `image.source` before `SetImageGraph` and provides the
 // tile when an evaluation needs it. The name hashes the node's properties, the mesh
 // entity and its revision, so it identifies the pixels: an unchanged mesh is not
 // rasterized while its outputs stand, and a tile may be dropped once it has been read.
@@ -59,7 +59,7 @@ namespace engine::render {
 			std::vector<ImageGraphSourceBinding> &bindings,
 			imagegraph::Diagnostic &
 		);
-		// Inside the owning world. Works toward the tile `Renderer::ImageGraphNeededSource`
+		// Inside the owning world. Works toward the tile `ImageGraphNeededSource`
 		// named for this graph; call again each frame until the evaluation stops asking.
 		// One tile is made at a time. False with a diagnostic when it cannot be made.
 		bool

@@ -1,5 +1,6 @@
 #include "../RenderFixture.hpp"
 
+#include <engine/render/pipeline/PipelineObserver.hpp>
 #include <engine/testing/Suite.hpp>
 
 TEST_SUITE_ID("engine.render.observepipeline")
@@ -20,17 +21,17 @@ TEST_CASE("an observed pipeline reports every node of its last finished frame", 
 	const auto frame = [&] { renderer.Render(std::span(&view, 1), overlay, nullptr, false); };
 
 	frame();
-	CHECK(renderer.ObservedRun().Nodes.empty());
+	CHECK(render::ObservedRun(renderer).Nodes.empty());
 	const auto identity = renderer.ResolvePipelineIdentity(view.Pipeline);
 	REQUIRE(identity.has_value());
 	const core::Name pipeline = identity->Name;
 	REQUIRE(pipeline.IsValid());
-	renderer.ObservePipeline(pipeline);
+	render::ObservePipeline(renderer, pipeline);
 	frame();
 	// A frame publishes when the next one starts.
-	CHECK(renderer.ObservedRun().Nodes.empty());
+	CHECK(render::ObservedRun(renderer).Nodes.empty());
 	frame();
-	const auto &run = renderer.ObservedRun();
+	const auto &run = render::ObservedRun(renderer);
 	CHECK(run.Pipeline == pipeline);
 	REQUIRE_FALSE(run.Nodes.empty());
 	for (const auto &node : run.Nodes) {
@@ -39,7 +40,7 @@ TEST_CASE("an observed pipeline reports every node of its last finished frame", 
 		CHECK(node.BeginMilliseconds >= 0.0);
 		CHECK(node.BeginMilliseconds + node.Milliseconds <= run.Milliseconds);
 	}
-	renderer.ObservePipeline({});
+	render::ObservePipeline(renderer, {});
 	frame();
-	CHECK(renderer.ObservedRun().Nodes.empty());
+	CHECK(render::ObservedRun(renderer).Nodes.empty());
 }

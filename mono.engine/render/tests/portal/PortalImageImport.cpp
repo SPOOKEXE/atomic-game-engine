@@ -7,6 +7,7 @@
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/portal/PortalImageImport.hpp>
+#include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/generators/catch_generators.hpp>
@@ -59,7 +60,7 @@ TEST_CASE("whole-eye images fill the viewport and reject a different owner", "[r
 	view.World = binding.World;
 	view.WorldName = binding.WorldName;
 	view.EyeImageKey = binding.Portal;
-	view.EyeImage = fixture.Render.QueuePortalImage(binding, std::move(reply));
+	view.EyeImage = render::QueuePortalImage(fixture.Render, binding, std::move(reply));
 	REQUIRE(view.EyeImage != 0);
 	view.Pipeline = core::Name("eye-test");
 	render::SceneTarget target{17, 11};
@@ -332,16 +333,16 @@ TEST_CASE(
 	binding.Expected = {1, "import.entrance", 1, 1};
 	binding.Sampling = glm::ortho(-2.f, 2.f, -2.f, 2.f, -1.f, 1.f);
 	auto reply = makeImage(binding.Expected);
-	portal.ImportedImage = fixture.Render.QueuePortalImage(binding, std::move(reply));
+	portal.ImportedImage = render::QueuePortalImage(fixture.Render, binding, std::move(reply));
 	REQUIRE(portal.ImportedImage != 0);
-	CHECK(fixture.Render.PortalImageUsage().Uploads == 0);
-	CHECK(fixture.Render.PortalImageUsage().TextureBytes == 0);
+	CHECK(render::PortalImageUsage(fixture.Render).Uploads == 0);
+	CHECK(render::PortalImageUsage(fixture.Render).TextureBytes == 0);
 	CHECK(
-		fixture.Render.PortalImageUsage().PendingCpuBytes == IMAGE_SIZE * IMAGE_SIZE *
-																 (retainedDirectional ? 64
-																  : retainedAmbient	  ? 48
-																  : pairedDepth		  ? 12
-																					  : 8)
+		render::PortalImageUsage(fixture.Render).PendingCpuBytes == IMAGE_SIZE * IMAGE_SIZE *
+																		(retainedDirectional ? 64
+																		 : retainedAmbient	 ? 48
+																		 : pairedDepth		 ? 12
+																							 : 8)
 	);
 	bool failedGraph = false;
 	SECTION("successful graph") {}
@@ -358,25 +359,25 @@ TEST_CASE(
 	CHECK(frame.PortalPasses == 0);
 	REQUIRE(frame.SurfaceInstances > 0);
 	CHECK(
-		fixture.Render.PortalImageUsage().Uploads == (retainedDirectional ? 6
-													  : retainedAmbient	  ? 5
-													  : pairedDepth		  ? 2
-																		  : 1)
+		render::PortalImageUsage(fixture.Render).Uploads == (retainedDirectional ? 6
+															 : retainedAmbient	 ? 5
+															 : pairedDepth		 ? 2
+																				 : 1)
 	);
 	CHECK(
-		fixture.Render.PortalImageUsage().UploadedBytes == IMAGE_SIZE * IMAGE_SIZE *
-															   (retainedDirectional ? 64
-																: retainedAmbient	? 48
-																: pairedDepth		? 12
-																					: 8)
+		render::PortalImageUsage(fixture.Render).UploadedBytes == IMAGE_SIZE * IMAGE_SIZE *
+																	  (retainedDirectional ? 64
+																	   : retainedAmbient   ? 48
+																	   : pairedDepth	   ? 12
+																						   : 8)
 	);
-	CHECK(fixture.Render.PortalImageUsage().PendingCpuBytes == 0);
+	CHECK(render::PortalImageUsage(fixture.Render).PendingCpuBytes == 0);
 	CHECK(
-		fixture.Render.PortalImageUsage().TextureBytes == IMAGE_SIZE * IMAGE_SIZE *
-															  (retainedDirectional ? 64
-															   : retainedAmbient   ? 48
-															   : pairedDepth	   ? 12
-																				   : 8)
+		render::PortalImageUsage(fixture.Render).TextureBytes == IMAGE_SIZE * IMAGE_SIZE *
+																	 (retainedDirectional ? 64
+																	  : retainedAmbient	  ? 48
+																	  : pairedDepth		  ? 12
+																						  : 8)
 	);
 
 	if (failedGraph) {
@@ -386,10 +387,10 @@ TEST_CASE(
 		CHECK_FALSE(fixture.Render.ViewPassActivity(view.Slot).Valid);
 		REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
 		CHECK(
-			fixture.Render.PortalImageUsage().Uploads == (retainedDirectional ? 6
-														  : retainedAmbient	  ? 5
-														  : pairedDepth		  ? 2
-																			  : 1)
+			render::PortalImageUsage(fixture.Render).Uploads == (retainedDirectional ? 6
+																 : retainedAmbient	 ? 5
+																 : pairedDepth		 ? 2
+																					 : 1)
 		);
 	}
 	const auto actual =
@@ -397,41 +398,41 @@ TEST_CASE(
 	CHECK_FALSE(CompareImages(before.View(), actual.View()).Passed());
 	CheckImported(fixture.Render, document, actual, before);
 	reply = makeImage(binding.Expected);
-	CHECK(fixture.Render.QueuePortalImage(binding, std::move(reply)) == portal.ImportedImage);
+	CHECK(render::QueuePortalImage(fixture.Render, binding, std::move(reply)) == portal.ImportedImage);
 	fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
 	CHECK(
-		fixture.Render.PortalImageUsage().Uploads == (retainedDirectional ? 6
-													  : retainedAmbient	  ? 5
-													  : pairedDepth		  ? 2
-																		  : 1)
+		render::PortalImageUsage(fixture.Render).Uploads == (retainedDirectional ? 6
+															 : retainedAmbient	 ? 5
+															 : pairedDepth		 ? 2
+																				 : 1)
 	);
-	CHECK(fixture.Render.PortalImageUsage().Reuses == 1);
+	CHECK(render::PortalImageUsage(fixture.Render).Reuses == 1);
 	if (pairedDepth) {
 		auto invalidDepth = makeImage(binding.Expected);
 		invalidDepth.Depth.pop_back();
-		CHECK(fixture.Render.QueuePortalImage(binding, std::move(invalidDepth)) == 0);
-		CHECK(fixture.Render.PortalImageUsage().PendingCpuBytes == 0);
+		CHECK(render::QueuePortalImage(fixture.Render, binding, std::move(invalidDepth)) == 0);
+		CHECK(render::PortalImageUsage(fixture.Render).PendingCpuBytes == 0);
 		auto changed = makeImage(binding.Expected);
 		changed.Depth[3] = std::byte{0x41};
 		changed.DepthHash = assets::Hasher::Of(changed.Depth);
 		const auto previous = portal.ImportedImage;
-		portal.ImportedImage = fixture.Render.QueuePortalImage(binding, std::move(changed));
+		portal.ImportedImage = render::QueuePortalImage(fixture.Render, binding, std::move(changed));
 		REQUIRE(portal.ImportedImage != 0);
 		CHECK(portal.ImportedImage != previous);
 		fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
 		CHECK(
-			fixture.Render.PortalImageUsage().Uploads == (retainedDirectional ? 12
-														  : retainedAmbient	  ? 10
-																			  : 4)
+			render::PortalImageUsage(fixture.Render).Uploads == (retainedDirectional ? 12
+																 : retainedAmbient	 ? 10
+																					 : 4)
 		);
-		CHECK(fixture.Render.PortalImageUsage().PendingCpuBytes == 0);
+		CHECK(render::PortalImageUsage(fixture.Render).PendingCpuBytes == 0);
 	}
 	if (retainedAmbient) {
 		if (retainedDirectional) {
 			auto transparentBinding = binding;
 			transparentBinding.Layer = 1;
 			auto invalid = makeImage(binding.Expected);
-			CHECK(fixture.Render.QueuePortalImage(transparentBinding, std::move(invalid)) == 0);
+			CHECK(render::QueuePortalImage(fixture.Render, transparentBinding, std::move(invalid)) == 0);
 		}
 		for (int malformed = 0; malformed < (retainedDirectional ? 13 : 8); ++malformed) {
 			CAPTURE(malformed);
@@ -461,8 +462,8 @@ TEST_CASE(
 				invalid.DirectionalResponse[15] = std::byte{0x40};
 				invalid.DirectionalResponseHash = assets::Hasher::Of(invalid.DirectionalResponse);
 			}
-			CHECK(fixture.Render.QueuePortalImage(binding, std::move(invalid)) == 0);
-			CHECK(fixture.Render.PortalImageUsage().PendingCpuBytes == 0);
+			CHECK(render::QueuePortalImage(fixture.Render, binding, std::move(invalid)) == 0);
+			CHECK(render::PortalImageUsage(fixture.Render).PendingCpuBytes == 0);
 		}
 		auto previousReply = makeImage(binding.Expected);
 		previousReply.Depth[3] = std::byte{0x41};
@@ -486,15 +487,19 @@ TEST_CASE(
 			}
 			previousReply = changed;
 			const auto previous = portal.ImportedImage;
-			const auto uploads = fixture.Render.PortalImageUsage().Uploads;
-			portal.ImportedImage = fixture.Render.QueuePortalImage(binding, std::move(changed));
+			const auto uploads = render::PortalImageUsage(fixture.Render).Uploads;
+			portal.ImportedImage = render::QueuePortalImage(fixture.Render, binding, std::move(changed));
 			REQUIRE(portal.ImportedImage != 0);
 			CHECK(portal.ImportedImage != previous);
 			fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-			CHECK(fixture.Render.PortalImageUsage().Uploads == uploads + (retainedDirectional ? 6 : 5));
-			CHECK(fixture.Render.PortalImageUsage().PendingCpuBytes == 0);
+			CHECK(
+				render::PortalImageUsage(fixture.Render).Uploads == uploads + (retainedDirectional ? 6 : 5)
+			);
+			CHECK(render::PortalImageUsage(fixture.Render).PendingCpuBytes == 0);
 			auto repeated = previousReply;
-			CHECK(fixture.Render.QueuePortalImage(binding, std::move(repeated)) == portal.ImportedImage);
+			CHECK(
+				render::QueuePortalImage(fixture.Render, binding, std::move(repeated)) == portal.ImportedImage
+			);
 		}
 	}
 	for (const int mismatch : {0, 1, 2, 3}) {
@@ -519,17 +524,17 @@ TEST_CASE(
 	}
 	reply = makeImage(binding.Expected);
 	reply.Key.CameraRevision++;
-	CHECK(fixture.Render.QueuePortalImage(binding, std::move(reply)) == 0);
+	CHECK(render::QueuePortalImage(fixture.Render, binding, std::move(reply)) == 0);
 	const auto oldHandle = portal.ImportedImage;
 	binding.Expected.CameraRevision++;
 	reply = makeImage(binding.Expected);
-	portal.ImportedImage = fixture.Render.QueuePortalImage(binding, std::move(reply));
+	portal.ImportedImage = render::QueuePortalImage(fixture.Render, binding, std::move(reply));
 	REQUIRE(portal.ImportedImage != oldHandle);
-	CHECK_FALSE(fixture.Render.DropPortalImage(oldHandle));
+	CHECK_FALSE(render::DropPortalImage(fixture.Render, oldHandle));
 	fixture.Render.ForgetWorld(view.World, view.WorldName);
-	CHECK(fixture.Render.PortalImageUsage().Images == 0);
-	CHECK(fixture.Render.PortalImageUsage().TextureBytes == 0);
-	CHECK(fixture.Render.PortalImageUsage().StagingBytes == 0);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
+	CHECK(render::PortalImageUsage(fixture.Render).TextureBytes == 0);
+	CHECK(render::PortalImageUsage(fixture.Render).StagingBytes == 0);
 	const auto unloaded = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
 	CHECK(unloaded.SurfaceInstances == 0);
 	CHECK(unloaded.PortalPasses == 0);
@@ -570,19 +575,19 @@ TEST_CASE(
 		if (malformed == 5) {
 			reply.Pixels.reserve(render::MAX_IMPORTED_PORTAL_STAGING_BYTES + 1);
 		}
-		CHECK(fixture.Render.QueuePortalImage(binding, std::move(reply)) == 0);
+		CHECK(render::QueuePortalImage(fixture.Render, binding, std::move(reply)) == 0);
 	}
-	CHECK(fixture.Render.PortalImageUsage().Images == 0);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
 	std::vector<uint64_t> handles;
 	for (size_t index = 0; index < render::MAX_IMPORTED_PORTAL_IMAGES; index++) {
 		binding.Portal = core::Name("import.admission." + std::to_string(index));
 		binding.Expected.PortalKey = binding.Portal.Text();
 		auto reply = Image(binding.Expected);
-		const uint64_t handle = fixture.Render.QueuePortalImage(binding, std::move(reply));
+		const uint64_t handle = render::QueuePortalImage(fixture.Render, binding, std::move(reply));
 		REQUIRE(handle != 0);
 		handles.push_back(handle);
 	}
-	const auto full = fixture.Render.PortalImageUsage();
+	const auto full = render::PortalImageUsage(fixture.Render);
 	CHECK(full.Images == render::MAX_IMPORTED_PORTAL_IMAGES);
 	CHECK(full.PendingCpuBytes == render::MAX_IMPORTED_PORTAL_IMAGES * IMAGE_SIZE * IMAGE_SIZE * 8);
 	CHECK(full.TextureBytes == 0);
@@ -591,10 +596,10 @@ TEST_CASE(
 	binding.Portal = core::Name("import.admission.over-limit");
 	binding.Expected.PortalKey = binding.Portal.Text();
 	auto reply = Image(binding.Expected);
-	CHECK(fixture.Render.QueuePortalImage(binding, std::move(reply)) == 0);
+	CHECK(render::QueuePortalImage(fixture.Render, binding, std::move(reply)) == 0);
 	fixture.Render.ForgetWorld(binding.World, binding.WorldName);
-	CHECK(fixture.Render.PortalImageUsage().Images == 0);
-	CHECK(fixture.Render.PortalImageUsage().PendingCpuBytes == 0);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
+	CHECK(render::PortalImageUsage(fixture.Render).PendingCpuBytes == 0);
 #if ENGINE_ASSERTS_ENABLED
 	for (const uint64_t handle : handles)
 		CHECK(
@@ -616,10 +621,10 @@ TEST_CASE("portal image shutdown retires the remaining import once", "[render][g
 	binding.WorldName = core::Name("import.shutdown");
 	binding.Portal = core::Name("Door");
 	binding.Expected = {1, "Door", 1, 1};
-	const uint64_t handle = fixture.Render.QueuePortalImage(binding, Image(binding.Expected));
+	const uint64_t handle = render::QueuePortalImage(fixture.Render, binding, Image(binding.Expected));
 	REQUIRE(handle != 0);
 	fixture.Render.Shutdown();
-	CHECK(fixture.Render.PortalImageUsage().Images == 0);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
 #if ENGINE_ASSERTS_ENABLED
 	CHECK(
 		terminals.AppliedCount(

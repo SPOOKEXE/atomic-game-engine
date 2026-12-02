@@ -27,6 +27,7 @@
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/WorkBudget.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/portal/PortalImageHost.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/replication/Defaults.hpp>
@@ -3077,14 +3078,14 @@ namespace {
 			ImportedFrames += imported;
 			const auto path = Directory / (std::to_string(Frame++) + ".bmp");
 			std::filesystem::remove(path);
-			Render.RequestSceneCapture(path, 0);
+			render::RequestSceneCapture(Render, path, 0);
 			render::OverlayImage overlay;
 			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 			do {
 				(void)Render.Render(std::span(&view, 1), overlay, nullptr, true);
-				if (Render.CapturePending()) SDL_Delay(1);
-			} while (Render.CapturePending() && std::chrono::steady_clock::now() < deadline);
-			REQUIRE_FALSE(Render.CapturePending());
+				if (render::CapturePending(Render)) SDL_Delay(1);
+			} while (render::CapturePending(Render) && std::chrono::steady_clock::now() < deadline);
+			REQUIRE_FALSE(render::CapturePending(Render));
 			INFO(path.string());
 			std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> bitmap(
 				SDL_LoadBMP(path.string().c_str()), SDL_DestroySurface

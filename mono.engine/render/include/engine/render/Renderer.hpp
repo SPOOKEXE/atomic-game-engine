@@ -85,19 +85,10 @@ namespace engine::render {
 	struct PackedMeshData;
 	struct MeshVertexPatch;
 	enum class MeshCopyStatus : uint8_t;
-	enum class TextureBandStatus : uint8_t;
 	enum class TextureCopyStatus : uint8_t;
 	class ShaderLibrary;
 	struct PortalImageBinding;
-	struct PortalShadowImageBinding;
-	struct PortalShadowImage;
-	struct PortalImageReply;
-	struct PortalImageLayerSet;
 	struct PortalImageCapture;
-	struct PortalCaptureTree;
-	struct ImportedPortalCaptureTree;
-	struct PortalCaptureLenses;
-	struct PortalImageImportUsage;
 
 	// Owns the client GPU device, window claim, pipelines, and per-frame upload resources.
 	//
@@ -203,118 +194,6 @@ namespace engine::render {
 		// Calling this on an uninitialised renderer has no effect.
 		void Shutdown();
 
-		// Queues owned, authenticated linear RGBA16F pixels for the portal-capture
-		// node. Returns zero on refusal. Changed pixels or fitted-view revisions
-		// invalidate the previous handle; identical radiance avoids another upload.
-		uint64_t QueuePortalImage(const PortalImageBinding &binding, PortalImageReply &&reply);
-		// Immutable copied D32 source map. Zero means refused; readiness follows submission.
-		uint64_t QueuePortalShadowImage(const PortalShadowImageBinding &binding, PortalShadowImage &&image);
-		// Lossless source depth retained in a storage buffer, decoded by the native shadow node.
-		// Subnormal samples use raw D32 storage because fragment output can flush them.
-		// Shares import CPU/GPU budgets; refusal preserves the input.
-		uint64_t
-		QueuePackedPortalShadowImage(const PortalShadowImageBinding &binding, PortalShadowImage &&image);
-		// Reports whether an accepted shadow image has finished device upload.
-		bool IsPortalShadowImageReady(uint64_t handle) const;
-		// Retires a shadow-image handle and its resident resources.
-		bool DropPortalShadowImage(uint64_t handle);
-
-		// Queue a complete copied set into new slots, retaining previous imports.
-		// Handles are base first, then ordered transparent layers. Refusal preserves
-		// input and handles; optional resident cache entries may be evicted for allocation.
-		bool QueuePortalImageLayerSet(
-			const PortalImageBinding &binding, PortalImageLayerSet &&layers, std::span<uint64_t> handles
-		);
-		// True only after every member of this exact base handle's set was submitted.
-		// Dropping any member with DropPortalImage retires the entire set.
-		bool PortalImageLayerSetReady(uint64_t base) const;
-
-		// Imports an authenticated tree into independent groups. Zero means refusal;
-		// older trees survive, but the supplied pixel storage may have been consumed.
-		uint64_t QueuePortalCaptureTree(const PortalImageBinding &root, PortalCaptureTree &&tree);
-		// Queue-safe readiness: every node's uploads were successfully submitted.
-		// This does not claim GPU fence completion or nested body composition parity.
-		bool PortalCaptureTreeReady(uint64_t token) const;
-		// Borrowed until tree retirement or renderer shutdown; null before readiness.
-		const ImportedPortalCaptureTree *FindPortalCaptureTree(uint64_t token) const;
-		// Independent display/candidate ownership, bounded to two live leases per renderer.
-		// Leases keep the original charged images, without extending transport deadlines.
-		// The lease owner must hard Drop on endpoint or authorization retirement.
-		uint64_t AcquirePortalCaptureTreeLease(uint64_t token);
-		// Releases one independently owned tree lease.
-		void ReleasePortalCaptureTreeLease(uint64_t lease);
-		// Release the original import owner. Hard Drop revokes every lease as well.
-		void ReleasePortalCaptureTree(uint64_t token);
-		// Revokes the import owner and all leases for a captured tree.
-		void DropPortalCaptureTree(uint64_t token);
-
-		// Compose destination-space opaque body rows against an accepted room group.
-		// The view supplies only body geometry, its palettes and a caller-owned target;
-		// camera and lighting come from the capture. World and slot must match its owner.
-		// Returns an owned resident image for aperture sampling, or zero on refusal.
-		// Reuses the preceding composed image for this binding; DropPortalImage retires it.
-		uint64_t ComposePortalBodyImage(const PortalImageCapture &capture, const View &body);
-		// Composes current body through an admitted tree, returning an owned root image.
-		// Child cameras must clip their mapped entrance. Failure preserves existing images.
-		uint64_t ComposePortalCaptureTree(uint64_t token, const View &rootBody);
-		// Copies body geometry, palettes and content-owner mappings; captured lighting replaces
-		// caller lights. One job owns at most the tree metadata byte limit in copied work.
-		// Unsupported borrowed inputs are refused. Tree retirement cancels its job.
-		// Pending with no request waits for submitted GPU work. BudgetExceeded can be retried.
-		// Invalid responses preserve the pending request; only Poll transfers a completed image.
-		PortalTreeCompositionStatus
-		BeginPortalCaptureTreeComposition(uint64_t tree, const View &rootBody, uint64_t &job);
-		// Transfers completed composition progress and its image once.
-		PortalTreeCompositionProgress PollPortalCaptureTreeComposition(uint64_t job);
-		// Supplies an owned source shadow image to a waiting tree job.
-		PortalTreeCompositionStatus AcceptPortalCaptureTreeShadow(uint64_t job, PortalShadowImage &&image);
-		// The host authenticates the manifest envelope. Assembly bytes share all portal import
-		// CPU admission; mismatched metadata is refused before allocation. One node assembles at a time.
-		PortalTreeCompositionStatus
-		BeginPortalCaptureTreeShadowAssembly(uint64_t job, const PortalShadowSnapshot &manifest);
-		// The final tile attempts composition. BudgetExceeded retains the complete map; Commit
-		// retries without replaying tiles. Only Poll transfers a completed composition image.
-		PortalTreeCompositionStatus
-		AcceptPortalCaptureTreeShadowTile(uint64_t job, uint32_t node, std::span<const std::byte> packet);
-		// Retries composition from a complete assembled shadow map.
-		PortalTreeCompositionStatus CommitPortalCaptureTreeShadowAssembly(uint64_t job, uint32_t node);
-		// Cancels pending requests and owned work for a composition job.
-		void CancelPortalCaptureTreeComposition(uint64_t job);
-
-		// Two independently leased preparations admit every source shadow before a pose is copied.
-		// Poll Complete means every map upload has finished; no image is transferred.
-		// Requests carry accepted eye identity. The source's declared native shadow domain is
-		// checked during preparation; exact all-node body/domain agreement is checked at pose Begin.
-		PortalTreeCompositionStatus
-		BeginPortalCaptureTreePreparation(uint64_t tree, const View &referenceBody, uint64_t &preparation);
-		// Reports upload completion and next missing shadow request.
-		PortalTreeCompositionProgress PollPortalCaptureTreePreparation(uint64_t preparation);
-		// Supplies a complete source shadow image to a preparation.
-		PortalTreeCompositionStatus
-		AcceptPortalPreparedShadow(uint64_t preparation, PortalShadowImage &&image);
-		// The preparation equivalents assemble one authenticated source map before its
-		// ordered GPU upload. They use the reference body's exact per-node fit.
-		PortalTreeCompositionStatus BeginPortalCaptureTreePreparationShadowAssembly(
-			uint64_t preparation, const PortalShadowSnapshot &manifest
-		);
-		// Adds an authenticated tile to the preparation's current source map.
-		PortalTreeCompositionStatus AcceptPortalPreparedShadowTile(
-			uint64_t preparation, uint32_t node, std::span<const std::byte> packet
-		);
-		// Admits a fully assembled source map without replaying its tiles.
-		PortalTreeCompositionStatus CommitPortalPreparedShadowAssembly(uint64_t preparation, uint32_t node);
-		// Cancels one shadow-preparation lease and its pending uploads.
-		void CancelPortalCaptureTreePreparation(uint64_t preparation);
-		// Reuses prepared GPU maps with one latest-pose snapshot and one final queue fence.
-		// Existing composition Poll/Cancel APIs own completion; source maps remain reusable.
-		PortalTreeCompositionStatus
-		BeginPreparedPortalCaptureTreeComposition(uint64_t preparation, const View &rootBody, uint64_t &job);
-
-		// Invalidates one owned image at an owning-thread frame boundary.
-		bool DropPortalImage(uint64_t handle);
-		// Reports current CPU and GPU budgets used by imported portal images.
-		PortalImageImportUsage PortalImageUsage() const;
-
 		// Releases GPU residency owned by one world while keeping shared content
 		// such as meshes and images available to the remaining worlds.
 		//
@@ -395,47 +274,6 @@ namespace engine::render {
 		// @return `false` for an invalid image, a full table or a failed
 		//         upload.
 		bool AddTexture(const core::Name &name, const assets::TextureData &image, core::Name owner = {});
-
-		// `AddTexture` spread over calls; see `TextureTable::AddBand`.
-		TextureBandStatus AddTextureBand(
-			const core::Name &name, const assets::TextureData &image, size_t bandBytes, core::Name owner = {}
-		);
-
-		// Installs a bounded authored graph and exact resident source bindings. A refused
-		// installation preserves the previous graph and every published output. Mesh
-		// attribute nodes must already be lowered to data sources (`ImageGraphMeshes.hpp`);
-		// wide precision and blur need rgba16 storage images.
-		bool SetImageGraph(
-			core::Name owner,
-			core::Name name,
-			const imagegraph::Document &document,
-			std::span<const ImageGraphSourceBinding> sources,
-			imagegraph::Diagnostic &diagnostic
-		);
-
-		// Evaluates only the selected dirty dependency cone before consumers record.
-		// Publishes an ordinary texture in `owner`; unchanged calls submit no work.
-		// Same-size updates preserve TextureHandle. Refusal retains accepted pixels.
-		// A graph too large to keep resident runs as one job at a time, a slice of pixel
-		// work per call, freeing each intermediate after its last reader; those calls
-		// return Pending.
-		ImageGraphEvaluation EvaluateImageGraph(
-			core::Name owner,
-			core::Name name,
-			std::string_view output,
-			core::Name publishedTexture,
-			imagegraph::Diagnostic &diagnostic
-		);
-
-		// The content-addressed source the last Pending evaluation of this graph waits for,
-		// or an invalid name when it waits for nothing.
-		core::Name ImageGraphNeededSource(core::Name owner, core::Name name) const;
-
-		// Releases this graph's intermediates and outputs without touching its sources.
-		bool DropImageGraph(core::Name owner, core::Name name);
-
-		// Polls completed timestamp queries without waiting and returns traffic totals.
-		ImageGraphStatistics ImageGraphProfile();
 
 		// Says that content is on its way under this name, and that it is not.
 		//
@@ -550,32 +388,6 @@ namespace engine::render {
 		//         `Name` when nothing is being downloaded.
 		core::Name Inspecting() const;
 
-		// What one observed frame did with one render node.
-		struct PipelineNodeRun {
-			// Authored node name.
-			core::Name Node;
-			// Ran, or Failed when its handler refused.
-			ang::NodeStatus Status = ang::NodeStatus::Idle;
-			// CPU recording time, from the start of the observed frame.
-			double BeginMilliseconds = 0.0;
-			double Milliseconds = 0.0;
-		};
-
-		// One frame of an observed pipeline, in execution order. A node that runs
-		// per view or per world appears once for each.
-		struct PipelineRun {
-			core::Name Pipeline;
-			std::vector<PipelineNodeRun> Nodes;
-			double Milliseconds = 0.0;
-		};
-
-		// Records every execution of one installed pipeline through the engine
-		// executor's hooks. An invalid name stops, and costs nothing per node.
-		void ObservePipeline(core::Name pipeline);
-
-		// The last frame that finished for the observed pipeline.
-		const PipelineRun &ObservedRun() const;
-
 		// One completed preview download.
 		struct ReadbackImage {
 			// The authored resource and renderer target this image came from.
@@ -614,82 +426,6 @@ namespace engine::render {
 
 		// Returns the last completed preview without waiting for the GPU.
 		ReadbackImage Readback() const;
-
-		// Queue one image from an enabled capture node, without waiting for the
-		// device. Six requests/results may be held. Resident colour captures are
-		// bounded to 512x512; copied pixels use the shared 64 MiB staging bound.
-		// Directional shadow captures use PORTAL_SHADOW_EXTENT. A full queue refuses
-		// before recording.
-		// The node must run before a result exists. File captures remain independent.
-		bool RequestResourceImage(const ResourceImageRequest &request);
-
-		// Admit one to six captures together, or leave the queue unchanged. All
-		// requests must use one pipeline, view and delivery mode, with distinct tokens.
-		// This reserves queue slots only; publication must still validate every result.
-		bool RequestResourceImages(std::span<const ResourceImageRequest> requests);
-
-		// Assign a renderer-local token and queue atomically. Zero means refusal.
-		uint64_t QueueResourceImage(
-			core::Name pipeline,
-			core::Name node,
-			size_t viewSlot = 0,
-			ResourceImageDelivery delivery = ResourceImageDelivery::CopiedPixels,
-			std::string expectedSnapshotId = {}
-		);
-
-		// Generate tokens and admit the whole capture group. Refusal preserves outputs.
-		bool QueueResourceImages(
-			core::Name pipeline,
-			std::span<const core::Name> nodes,
-			size_t viewSlot,
-			ResourceImageDelivery delivery,
-			std::span<uint64_t> tokens
-		);
-
-		// Check successful resident submission and exact extent before publishing a
-		// receipt. This neither waits for the GPU nor transfers capture ownership.
-		bool CanPublishResourceImage(uint64_t token, uint32_t width, uint32_t height) const;
-
-		// Move a submitted resident capture into this renderer's portal ownership.
-		// Ordered GPU submissions make it usable without a CPU readback or wait.
-		// Zero refuses without consuming the capture. No device handle crosses hosts.
-		uint64_t AdoptResourceImage(uint64_t token, const PortalImageBinding &binding);
-
-		// Adopt one capture frame as a group, preserving captures, previous imports
-		// and output handles on refusal. Tokens and destination owners must be
-		// distinct; all captures must share pipeline, view, frame and extent.
-		bool AdoptResourceImages(
-			std::span<const uint64_t> tokens,
-			std::span<const PortalImageBinding> bindings,
-			std::span<uint64_t> handles
-		);
-
-		// Take only this caller's completed request when several producers share a renderer.
-		std::optional<ResourceImage> TakeResourceImage(uint64_t token);
-
-		// Take a bounded copied group in token order only when every result is ready.
-		// Missing, duplicate, resident or pending tokens consume nothing. Failed
-		// captures are returned too, so callers can retire a refused layer set.
-		std::optional<std::vector<ResourceImage>> TakeResourceImages(std::span<const uint64_t> tokens);
-
-		// Poll completed scene fences and move out owned image bytes exactly once.
-		std::vector<ResourceImage> TakeResourceImages();
-
-		// Suppress delivery. A submitted copy keeps its slot until its fence signals.
-		bool CancelResourceImage(uint64_t token);
-
-		// Queues every requested render-graph capture atomically. The named node
-		// must be an enabled `capture` node; unsupported channels stay explicit in
-		// the later poll rather than being filled with invented labels.
-		bool QueueDataCapture(const DataCaptureRequest &request, DataCaptureTicket &ticket);
-
-		// Returns Pending until every underlying GPU fence has completed. Ready
-		// planes own tightly packed bytes and BLAKE3-256 hashes, so they remain
-		// immutable after the renderer reuses its transfer buffers.
-		DataCapturePoll PollDataCapture(DataCaptureTicket &ticket);
-
-		// Cancels all outstanding resource transfers named by a ticket.
-		void CancelDataCapture(DataCaptureTicket &ticket);
 
 		// Render-owned hook state. Script and world adapters use it through their
 		// implementation files; no hook type crosses those public boundaries.
@@ -1145,32 +881,6 @@ namespace engine::render {
 			std::span<const std::vector<uint32_t>> vertex = {}
 		);
 
-		// View-driven mip residency (R06): see `TextureTable::SetStreaming`. Each
-		// frame every view asks for the detail its drawn textures need from their
-		// projected size, from the camera, mirror surfaces and portals.
-		void SetTextureStreaming(size_t budget, size_t uploadPerFrame, uint32_t baseSide = 256);
-		// Holds a texture at `level` for `frames` frames, ahead of a teleport.
-		void PrewarmTexture(const core::Name &name, uint32_t level, uint32_t frames, core::Name owner = {});
-		// A streamed texture's requested and resident levels.
-		TextureTable::StreamState TextureStreaming(const core::Name &name, core::Name owner = {}) const;
-		// Device bytes of every content texture.
-		size_t TextureBytes() const;
-
-		// Reference path tracing (R08): traces `samples` more paths per pixel of
-		// `view` through the scene's real geometry (mirrors, the sun, its lights
-		// and every surface's colour and emission) and returns the running
-		// average as RGBA floats, rows top first. A different camera or set of
-		// instances starts the average again. Up to `MESH_BUILD_BUDGET` new mesh
-		// trees are built per call; instances whose mesh waits are left out.
-		bool
-		TraceReference(const View &view, uint32_t samples, std::vector<float> &rgba, uint32_t bounces = 3);
-		// Paths per pixel in the running average.
-		uint32_t ReferenceSamples() const;
-
-		// Builds the UV-space draw of a `bake/` surface from its
-		// `ShaderAssembly::Bake` words, for the `SurfaceBake`s a view carries.
-		bool AddBakeShader(const core::Name &name, std::span<const uint32_t> spirv, core::Name owner = {});
-
 		// Forgets a registered shader and frees its pipelines.
 		//
 		// Instances still naming it fall back to the engine's own shader rather
@@ -1236,12 +946,6 @@ namespace engine::render {
 
 		// Exact accepted device program; zero means no installed lens for this owner.
 		assets::ContentHash LensShaderHash(const core::Name &name, core::Name owner = {}) const;
-
-		// Retain immutable captured lens programs independently of world replica residency.
-		// Zero means empty input or refusal. Matching live name/hash sets share a token.
-		uint64_t RetainPortalLensPrograms(const PortalCaptureLenses &lenses);
-		// Drops one reference to a retained captured lens-program group.
-		void ReleasePortalLensPrograms(uint64_t token);
 
 		// Keys authored shaders (materials, the post-process grade, lenses) by
 		// each view's world name, and a copied row's by its source world,
@@ -1449,163 +1153,15 @@ namespace engine::render {
 		// with the draw counts of a newer frame still running on the device.
 		FrameResult SceneFrameResult(size_t slot = 0) const;
 
-		// Checks whether a recorded frame's spatial depth is ready for a query.
-		SpatialDepthFrameStatus SpatialDepthStatus(SpatialDepthFrameKey frame);
-		// Returns projection and extent only while this frame remains retained.
-		std::optional<SpatialDepthFrameInfo> SpatialDepthInfo(SpatialDepthFrameKey frame);
-		// Queues one pixel of the matching retained frame, or returns zero on refusal.
-		uint64_t QueueSpatialDepth(SpatialDepthFrameKey frame, uint32_t x, uint32_t y);
-		// Takes a completed query; pending queries remain owned by the renderer.
-		SpatialDepthReadbackResult TakeSpatialDepth(SpatialDepthFrameKey frame, uint64_t token);
-		// Cancels one query. Its resources retire when its fence completes.
-		bool CancelSpatialDepth(SpatialDepthFrameKey frame, uint64_t token);
-
 		// A graph resource's current device image. Supports the default PBR
 		// resources and `colour`; returns null when the selected slot has not run
 		// that graph yet.
 		void *ResourceTexture(core::Name resource, size_t slot = 0) const;
 
-		// Requests a coarse retained copy of a graph image. The renderer refreshes
-		// it after the graph has produced every stage, so an editor may display it
-		// at a lower rate without the live target changing underneath the panel.
-		// Spectrum reversal changes only this copy and maps each displayed colour
-		// channel from n to 255 - n.
-		//
-		// @param pipeline        The installed graph that owns the image.
-		// @param resource        The graph image to retain.
-		// @param slot            The viewport that produced it.
-		// @param reverseSpectrum Whether to reverse its displayed RGB spectrum.
-		void RefreshResourcePreview(
-			core::Name pipeline, core::Name resource, size_t slot = 0, bool reverseSpectrum = false
-		);
-
 		// The most recently refreshed retained copy, or null before its first frame.
 		void *ResourcePreviewTexture(core::Name pipeline, core::Name resource, size_t slot = 0) const;
 
-		// How wide that copy is against its height.
-		//
-		// **A preview keeps the resource's own shape**, capped at 256 on its
-		// long side, so a full-screen target's preview is as wide as the screen
-		// - and a caller that drew it into a square slot squashed it. The
-		// render pipeline canvas is such a caller; it hands this to
-		// `angview::View::NodeImages` as the picture's aspect.
-		//
-		// @param pipeline The installed graph that owns the image.
-		// @param resource The graph image.
-		// @param slot     The viewport that produced it.
-		// @return Width over height, or 0 when there is no such preview.
-		float ResourcePreviewAspect(core::Name pipeline, core::Name resource, size_t slot = 0) const;
-
-		// Keeps a copy of what a scene slot currently holds, under a name.
-		//
-		// **A slot is scratch and this is how a picture outlives it.** There are
-		// a handful of slots and they are drawn into on rotation, so whatever is
-		// in one is gone within a few frames - which is why the studio's mesh
-		// preview could only ever show the row under the cursor. A captured copy
-		// is an ordinary entry in the texture table: `TextureHandle` returns it,
-		// `DropTexture` releases it, and a list can draw a hundred of them.
-		//
-		// **The drawn rectangle, not the allocation.** A target is rounded up to
-		// a block, so the copy is `SceneTextureExtent`'s rectangle and samples
-		// whole - a consumer needs the handle and nothing else, which is the
-		// coupling this exists to end.
-		//
-		// **Costs device memory that nothing reclaims on its own.** Each capture
-		// is four bytes a texel against `TextureTable::MAXIMUM_BYTES`, so a
-		// caller building them per row owes an eviction policy; the studio's
-		// thumbnail cache is one.
-		//
-		// @param slot The slot to copy. Must have been drawn into.
-		// @param name The name to publish the copy under. Replaces one already
-		//             there, releasing it.
-		// @return `false` for a slot never drawn into, an invalid name, or a
-		//         texture table with no room.
-		// @since v0.10
-		bool CaptureSceneTexture(size_t slot, const core::Name &name);
-
-		// Which corner of that slot's texture the world is in.
-		//
-		// **It describes the texture `SceneTexture` returns right now**, which
-		// is the one an interface recording a bind right now will sample - so
-		// the two are read together and stay a matched pair through a resize.
-		// On the frame a target is reallocated the interface binds the outgoing
-		// texture, and this reports the outgoing texture's rectangle with it.
-		//
-		// While a panel is merely being dragged the allocation does not change,
-		// so this trails the rectangle the frame is about to draw by one frame's
-		// worth of drag - under a pixel of scale, against a whole stale frame
-		// stretched to the wrong shape before targets were allocated in blocks.
-		// See `SceneExtent`.
-		//
-		// @param slot Which offscreen target to ask about.
-		// @return The drawn fraction, or the whole texture when that slot has
-		//         never been drawn into.
-		SceneExtent SceneTextureExtent(size_t slot = 0) const;
-
-		// The drawn fraction of `ResourceTexture`, including half-resolution
-		// resources such as ambient occlusion.
-		SceneExtent ResourceTextureExtent(core::Name resource, size_t slot = 0) const;
-
-		// Writes the next offscreen frame's world to a file, once.
-		//
-		// **What makes an editor checkable without a screen.** Driving a window
-		// and photographing a display is a test that depends on nobody else
-		// using the machine and on the compositor cooperating; this reads the
-		// texture the frame was actually drawn into. It costs a fence wait, so
-		// it happens on the frames a caller asks for and no others.
-		//
-		// Only the world, and deliberately: the chrome is drawn onto the window
-		// and the window is the swapchain, which SDL does not promise is
-		// readable. What this answers is "did the scene render", which is the
-		// question a renderer is asked.
-		//
-		// **Which viewport, because a host with two draws them in turn.** The
-		// request is made after one panel's `Render` returns and consumed by the
-		// *next* one, so a caller that asked while panel A was showing got
-		// panel B's picture - and with a scene per panel that is a photograph of
-		// a world nobody named. Naming the slot makes the request wait for that
-		// panel's turn instead of taking whichever came next.
-		//
-		// @param path Where to write a BMP. Empty cancels a pending request.
-		// @param slot Which viewport's scene to photograph, or `ANY_VIEWPORT`
-		//             for whichever draws next - which is the old behaviour and
-		//             is right for a host with one panel.
-		void RequestSceneCapture(std::filesystem::path path, size_t slot = ANY_VIEWPORT);
-
-		// Owning-thread API. Zero refuses a request without a device, a zero byte
-		// budget, while recording a batch, or when all four slots are occupied. Pixels across all
-		// slots are bounded to 64 MiB of pixel payload. Copied world and snapshot
-		// identities are each capped at 4096 bytes. Tokens are process unique and never reused.
-		// Requests complete during the next Render batch. Take transfers ownership
-		// and releases its slot; Cancel releases pending or completed work. A transfer
-		// already recording cannot be cancelled during a frame hook. Shutdown
-		// invalidates every ticket and releases all retained storage.
-		uint64_t RequestSceneCapture(const SceneCaptureRequest &request);
-		// Takes a completed result on the owner thread and consumes its ticket.
-		// Returns empty for pending, unknown or zero tokens.
-		std::optional<SceneCaptureResult> TakeSceneCapture(uint64_t token);
-		// Releases pending or completed capture storage on the owner thread.
-		// Returns false for zero, unknown or already-recording transfer tickets.
-		bool CancelSceneCapture(uint64_t token);
-
-		// Writes the next complete host overlay to a file, once.
-		//
-		// The swapchain is write-only, so a requested frame records the host
-		// overlay into a readable target and blits that target to the window. The
-		// extra image and blit exist only on a requested frame.
-		//
-		// This is asynchronous with respect to the caller: `Render` consumes the
-		// request and performs the GPU wait needed to write the BMP.
-		//
-		// @param path Where to write a BMP. Empty cancels a pending request.
-		void RequestWindowCapture(std::filesystem::path path);
-
-		// Whether either kind of file capture is waiting for a frame.
-		//
-		// @return `true` until the renderer has completed the requested readback.
-		bool CapturePending() const;
-
-		// Any viewport will do. See `RequestSceneCapture`.
+		// Any viewport will do. See `render::RequestSceneCapture`.
 		//
 		// @since v0.15
 		static constexpr size_t ANY_VIEWPORT = static_cast<size_t>(-1);
@@ -1697,6 +1253,10 @@ namespace engine::render {
 		friend class ViewRecording;
 		friend class DataFactoryHookBind;
 		friend class FrameBatch;
+		// Every feature's free functions reach `State` through this one class,
+		// so a new feature adds a header beside this one instead of members
+		// here. See `src/RendererAccess.hpp`.
+		friend class RendererAccess;
 
 		// The thread that called `Initialise`, and the only one that may record.
 		//

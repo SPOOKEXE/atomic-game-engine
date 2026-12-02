@@ -1,6 +1,8 @@
 // Portal producer depth, retirement, primary body selection, lighting profile and layer capture tests.
 #include "PortalImageRuntimeFixtures.hpp"
 
+#include <engine/render/portal/PortalImageQueue.hpp>
+
 TEST_SUITE_ID("engine.render.portalimageruntimeproducer")
 TEST_DEPENDS("engine.render.portalimageruntime")
 
@@ -863,7 +865,7 @@ TEST_CASE(
 	const auto upload = [&] {
 		REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false)
 					.Ran(core::Name("surface-capture")));
-		CHECK(fixture.Render.PortalImageUsage().PendingCpuBytes == 0);
+		CHECK(render::PortalImageUsage(fixture.Render).PendingCpuBytes == 0);
 	};
 	const auto first = issue(0);
 	REQUIRE(first.Status == PortalInboxStatus::Issued);
@@ -907,7 +909,7 @@ TEST_CASE(
 		original->SpatialOverlayImage
 	};
 	CHECK(source.CurrentImage("Door") == original->Image);
-	CHECK(fixture.Render.PortalImageUsage().Images == size_t{3} + overlayFirst);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == size_t{3} + overlayFirst);
 	const auto second = issue(3);
 	REQUIRE(second.Status == PortalInboxStatus::Issued);
 	deliver(second.RequestId, 2);
@@ -918,7 +920,7 @@ TEST_CASE(
 	CHECK(source.Capture("Door")->Camera.Position == original->Camera.Position);
 	CHECK(source.Capture("Door")->SpatialOverlayImage == original->SpatialOverlayImage);
 	CHECK(source.Capture("Door")->Lenses == original->Lenses);
-	CHECK(fixture.Render.PortalImageUsage().Images == 7);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 7);
 	upload();
 	CHECK(source.Image("Door") == original->Image);
 	const auto replaced = source.Poll(START);
@@ -939,8 +941,8 @@ TEST_CASE(
 		current->TransparentImages[1],
 		current->SpatialOverlayImage
 	};
-	CHECK(fixture.Render.PortalImageUsage().Images == size_t{3} + !overlayFirst);
-	CHECK_FALSE(fixture.Render.DropPortalImage(original->Image));
+	CHECK(render::PortalImageUsage(fixture.Render).Images == size_t{3} + !overlayFirst);
+	CHECK_FALSE(render::DropPortalImage(fixture.Render, original->Image));
 #if ENGINE_ASSERTS_ENABLED
 	for (const uint64_t handle : originalHandles)
 		if (handle != 0)
@@ -969,8 +971,8 @@ TEST_CASE(
 		CHECK(source.Capture("Door")->Camera.Position == current->Camera.Position);
 		CHECK(source.Capture("Door")->SpatialOverlayImage == current->SpatialOverlayImage);
 		CHECK(source.Capture("Door")->Lenses == current->Lenses);
-		CHECK(fixture.Render.PortalImageUsage().Images == size_t{3} + !overlayFirst);
-		CHECK(fixture.Render.PortalImageUsage().PendingCpuBytes == 0);
+		CHECK(render::PortalImageUsage(fixture.Render).Images == size_t{3} + !overlayFirst);
+		CHECK(render::PortalImageUsage(fixture.Render).PendingCpuBytes == 0);
 	}
 	const auto flattened = issue(6, false);
 	REQUIRE(flattened.Status == PortalInboxStatus::Issued);
@@ -981,8 +983,8 @@ TEST_CASE(
 	CHECK(source.Capture("Door")->TransparentImages == std::array<uint64_t, 2>{});
 	CHECK(source.Capture("Door")->SpatialOverlayImage == 0);
 	CHECK(source.Capture("Door")->Lenses == PortalCaptureLenses{});
-	CHECK(fixture.Render.PortalImageUsage().Images == 1);
-	CHECK_FALSE(fixture.Render.DropPortalImage(current->Image));
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 1);
+	CHECK_FALSE(render::DropPortalImage(fixture.Render, current->Image));
 #if ENGINE_ASSERTS_ENABLED
 	for (const uint64_t handle : currentHandles)
 		if (handle != 0)
@@ -1008,9 +1010,9 @@ TEST_CASE(
 	CHECK(source.Poll(START).empty());
 	CHECK_FALSE(source.HasPendingUploads());
 	CHECK_FALSE(source.Capture("Door"));
-	CHECK(fixture.Render.PortalImageUsage().Images == 0);
-	CHECK(fixture.Render.PortalImageUsage().PendingCpuBytes == 0);
-	CHECK(fixture.Render.PortalImageUsage().CachedTextureBytes == 0);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
+	CHECK(render::PortalImageUsage(fixture.Render).PendingCpuBytes == 0);
+	CHECK(render::PortalImageUsage(fixture.Render).CachedTextureBytes == 0);
 #if ENGINE_ASSERTS_ENABLED
 	CHECK(
 		rendererTerminals.AppliedCount(

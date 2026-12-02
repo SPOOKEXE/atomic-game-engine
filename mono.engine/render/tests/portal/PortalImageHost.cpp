@@ -763,10 +763,10 @@ TEST_CASE(
 	CHECK(acceptedCapture->Binding.Expected.RequestId != 0);
 	CHECK(acceptedCapture->Binding.Expected.RequestId != captured->Binding.Expected.RequestId);
 	CHECK(captured->Camera.Position[0] == 0);
-	CHECK(fixture.Render.PortalImageUsage().Images == 2);
-	CHECK(fixture.Render.PortalImageUsage().UploadedBytes == 0);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 2);
+	CHECK(render::PortalImageUsage(fixture.Render).UploadedBytes == 0);
 	host.RemoveViewport(0);
-	CHECK(fixture.Render.PortalImageUsage().Images == 1);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 1);
 	CHECK_FALSE(host.Capture(0, core::Name("Door")));
 	REQUIRE(host.Capture(2, core::Name("Door")));
 	CHECK(host.Image(2, core::Name("Door")) == secondImage);
@@ -776,7 +776,7 @@ TEST_CASE(
 	CHECK(host.Image(2, core::Name("Door")) == 0);
 	CHECK_FALSE(host.Capture(2, core::Name("Door")));
 	(void)host.Submit(worlds.Source, 2, {}, {}, expired);
-	CHECK(fixture.Render.PortalImageUsage().Images == 0);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
 	View eye;
 	SceneTarget target{65, 65};
 	eye.Target = &target;
@@ -791,7 +791,7 @@ TEST_CASE(
 	CHECK(eye.EyeImageKey.IsValid());
 	CHECK(eye.EyeImage == 0);
 	CHECK(host.Image(eye.Slot, eye.EyeImageKey) == 0);
-	CHECK(fixture.Render.PortalImageUsage().Images == 0);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
 	OverlayImage overlay;
 	(void)fixture.Render.Render(std::span(&eye, 1), overlay, nullptr, false);
 	const auto missing = render::test::CaptureResource(
@@ -879,13 +879,13 @@ TEST_CASE(
 		const auto red = std::to_integer<uint8_t>(image.Bytes[centre + (bgra ? 2 : 0)]);
 		const auto blue = std::to_integer<uint8_t>(image.Bytes[centre + (bgra ? 0 : 2)]);
 		CHECK((generation % 2 ? blue > red : red > blue));
-		CHECK(fixture.Render.PortalImageUsage().Images == 1);
-		CHECK(fixture.Render.PortalImageUsage().UploadedBytes == 0);
+		CHECK(render::PortalImageUsage(fixture.Render).Images == 1);
+		CHECK(render::PortalImageUsage(fixture.Render).UploadedBytes == 0);
 		host.RemoveWorld(retireSourceFirst ? worlds.Source : worlds.Destination);
 		CHECK(host.Image(eye.Slot, eye.EyeImageKey) == 0);
-		CHECK(fixture.Render.PortalImageUsage().Images == 0);
-		CHECK(fixture.Render.PortalImageUsage().TextureBytes == 0);
-		CHECK_FALSE(fixture.Render.DropPortalImage(previousImage));
+		CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
+		CHECK(render::PortalImageUsage(fixture.Render).TextureBytes == 0);
+		CHECK_FALSE(render::DropPortalImage(fixture.Render, previousImage));
 		if (retireSourceFirst) {
 			host.RemoveWorld(worlds.Destination);
 			REQUIRE(worlds.Universe.Destroy(worlds.Source) == world::WorldStatus::Ok);
@@ -1031,6 +1031,7 @@ TEST_CASE(
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/parallel/Process.hpp>
 #include <engine/parallel/ProcessChannel.hpp>
+#include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/world/HostLink.hpp>
 
@@ -1335,7 +1336,7 @@ TEST_CASE(
 				CHECK(std::to_integer<uint8_t>(displayed.Bytes[pixel + blue]) <= 2);
 			}
 		}
-		CHECK(fixture.Render.PortalImageUsage().Uploads == (iteration == 2 ? 4 : 2));
+		CHECK(render::PortalImageUsage(fixture.Render).Uploads == (iteration == 2 ? 4 : 2));
 	}
 	world::HostFrame stop;
 	stop.Signal = world::HostSignal::Stop;
@@ -1367,7 +1368,7 @@ TEST_CASE(
 	CHECK(ended.Reason == parallel::ExitReason::Exited);
 	CHECK(ended.Code == 0);
 	host.Clear();
-	CHECK(fixture.Render.PortalImageUsage().Images == 0);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
 }
 
 TEST_CASE("standalone portal producer releases and reopens its endpoint", "[render][portal-host]") {
@@ -1512,8 +1513,8 @@ TEST_CASE("remote eyes exclude only their selected player body", "[render][gpu][
 		CAPTURE(centre, other);
 		CHECK((selected == 91 ? centre[0] > centre[2] : centre[2] > centre[0]));
 		CHECK((selected == 92 ? other[0] > other[1] : other[1] > other[0]));
-		CHECK(fixture.Render.PortalImageUsage().Images == 1);
-		CHECK(fixture.Render.PortalImageUsage().UploadedBytes == 0);
+		CHECK(render::PortalImageUsage(fixture.Render).Images == 1);
+		CHECK(render::PortalImageUsage(fixture.Render).UploadedBytes == 0);
 	}
 }
 
@@ -1708,8 +1709,8 @@ TEST_CASE(
 		const int blue = std::to_integer<int>(pixel[0]), red = std::to_integer<int>(pixel[2]);
 		CAPTURE(red, blue);
 		CHECK((phase == 1 || phase == 3 ? blue > red : red > blue));
-		CHECK(fixture.Render.PortalImageUsage().Images == 1);
-		CHECK(fixture.Render.PortalImageUsage().UploadedBytes == 0);
+		CHECK(render::PortalImageUsage(fixture.Render).Images == 1);
+		CHECK(render::PortalImageUsage(fixture.Render).UploadedBytes == 0);
 		render::test::WriteImagePreview(
 			core::Paths::Base() / ("eye-crossing-" + std::to_string(phase) + ".ppm"), image.View()
 		);
@@ -1744,17 +1745,17 @@ TEST_CASE(
 	REQUIRE(host.HasPendingUploads());
 	CHECK_FALSE(host.Capture(2, core::Name("Door")));
 	if (cancelDuringUpload) {
-		REQUIRE(fixture.Render.PortalImageUsage().Images > 0);
+		REQUIRE(render::PortalImageUsage(fixture.Render).Images > 0);
 		host.RemoveViewport(2);
 		CHECK_FALSE(host.HasPendingUploads());
 		CHECK(host.Image(2, core::Name("Door")) == 0);
 		CHECK_FALSE(host.Capture(2, core::Name("Door")));
-		CHECK(fixture.Render.PortalImageUsage().Images == 0);
+		CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
 		host.RemoveViewport(2);
 		host.Clear();
 		host.Clear();
 		CHECK_FALSE(host.HasPendingUploads());
-		CHECK(fixture.Render.PortalImageUsage().Images == 0);
+		CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
 		return;
 	}
 	SceneTarget target{8, 8};
@@ -1766,7 +1767,7 @@ TEST_CASE(
 	REQUIRE(
 		fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("surface-capture"))
 	);
-	CHECK(fixture.Render.PortalImageUsage().PendingCpuBytes == 0);
+	CHECK(render::PortalImageUsage(fixture.Render).PendingCpuBytes == 0);
 	(void)host.Pump(0, 0, START);
 	CHECK_FALSE(host.HasPendingUploads());
 	const auto capture = host.Capture(2, core::Name("Door"));
@@ -1780,10 +1781,10 @@ TEST_CASE(
 	const auto composed = host.ComposeBodyImage(core::Name("Door"), view);
 	REQUIRE(composed != 0);
 	CHECK(host.Image(2, core::Name("Door")) == capture->Image);
-	CHECK(fixture.Render.PortalImageUsage().Images == 4);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 4);
 	const auto replaced = host.ComposeBodyImage(core::Name("Door"), view);
 	REQUIRE(replaced != 0);
-	CHECK_FALSE(fixture.Render.DropPortalImage(composed));
+	CHECK_FALSE(render::DropPortalImage(fixture.Render, composed));
 #if ENGINE_ASSERTS_ENABLED
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, composed) == 1);
 	CHECK_FALSE(terminals.Released(composed));
@@ -1802,12 +1803,12 @@ TEST_CASE(
 		0
 	);
 #endif
-	CHECK(fixture.Render.PortalImageUsage().Images == 4);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 4);
 	// Repeated demand refreshes the eye while the accepted body image stays owned.
 	REQUIRE(host.Submit(worlds.Source, 2, std::span(&demand, 1), std::span(&route, 1), START) == 1);
 	CHECK(host.Submit(worlds.Source, 2, std::span(&demand, 1), std::span(&route, 1), START) == 0);
 	CHECK(host.Image(2, core::Name("Door")) == capture->Image);
-	CHECK(fixture.Render.PortalImageUsage().Images == 4);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 4);
 #if ENGINE_ASSERTS_ENABLED
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, replaced) == 0);
 	CHECK(
@@ -1817,7 +1818,7 @@ TEST_CASE(
 #endif
 	view.WorldName = core::Name("wrong-body-owner");
 	CHECK(host.ComposeBodyImage(core::Name("Door"), view) == replaced);
-	CHECK(fixture.Render.PortalImageUsage().Images == 4);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 4);
 	const int retirement = GENERATE(0, 1, 2, 3, 4, 5);
 	CAPTURE(retirement);
 	switch (retirement) {
@@ -1841,10 +1842,10 @@ TEST_CASE(
 		(void)host.Pump(0, 0, START);
 		break;
 	}
-	CHECK_FALSE(fixture.Render.DropPortalImage(replaced));
+	CHECK_FALSE(render::DropPortalImage(fixture.Render, replaced));
 	CHECK_FALSE(host.Capture(2, core::Name("Door")));
 	CHECK_FALSE(host.HasPendingUploads());
-	CHECK(fixture.Render.PortalImageUsage().Images == 0);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
 #if ENGINE_ASSERTS_ENABLED
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, replaced) == 1);
 	CHECK(terminals.Released(replaced));
@@ -2154,14 +2155,14 @@ TEST_CASE(
 	fixture.Demand.Request.Position[0] = 2;
 	REQUIRE(fixture.Submit() == 1);
 	CHECK(fixture.Host->Image(2, core::Name("Door")) == initial.Image);
-	CHECK(fixture.Device.Render.PortalImageUsage().Images == 4);
+	CHECK(render::PortalImageUsage(fixture.Device.Render).Images == 4);
 #if ENGINE_ASSERTS_ENABLED
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, composed) == 0);
 #endif
 	const auto accepted = fixture.Complete();
 	CHECK(accepted.Camera.Position[0] == 2);
 	CHECK(fixture.Host->Image(2, core::Name("Door")) == accepted.Image);
-	CHECK(fixture.Device.Render.PortalImageUsage().Images == 4);
+	CHECK(render::PortalImageUsage(fixture.Device.Render).Images == 4);
 #if ENGINE_ASSERTS_ENABLED
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, composed) == 0);
 	CHECK(
@@ -2170,7 +2171,7 @@ TEST_CASE(
 	);
 #endif
 	fixture.Host->RemoveViewport(2);
-	CHECK(fixture.Device.Render.PortalImageUsage().Images == 0);
+	CHECK(render::PortalImageUsage(fixture.Device.Render).Images == 0);
 #if ENGINE_ASSERTS_ENABLED
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, composed) == 1);
 	CHECK(
@@ -2211,7 +2212,7 @@ TEST_CASE(
 	}
 	fixture.Host->RemoveViewport(2);
 	CHECK(fixture.Host->Image(2, core::Name("Door")) == 0);
-	CHECK(fixture.Device.Render.PortalImageUsage().Images == 0);
+	CHECK(render::PortalImageUsage(fixture.Device.Render).Images == 0);
 }
 
 TEST_CASE(
@@ -2233,7 +2234,7 @@ TEST_CASE(
 	for (unsigned attempt = 0; attempt < 1000 && !fixture.Host->HasPendingUploads(); ++attempt)
 		(void)fixture.Host->Pump(0, 0, START);
 	REQUIRE(fixture.Host->HasPendingUploads());
-	CHECK(fixture.Device.Render.PortalImageUsage().Images == 7);
+	CHECK(render::PortalImageUsage(fixture.Device.Render).Images == 7);
 #if ENGINE_ASSERTS_ENABLED
 	const size_t before = rendererTerminals.Calls.size();
 #endif
@@ -2243,7 +2244,7 @@ TEST_CASE(
 	REQUIRE(fixture.Submit() == 1);
 	CHECK_FALSE(fixture.Host->HasPendingUploads());
 	CHECK(fixture.Host->Image(2, core::Name("Door")) == initial.Image);
-	CHECK(fixture.Device.Render.PortalImageUsage().Images == 4);
+	CHECK(render::PortalImageUsage(fixture.Device.Render).Images == 4);
 #if ENGINE_ASSERTS_ENABLED
 	std::vector<uint64_t> staged;
 	for (const auto &call : std::span(rendererTerminals.Calls).subspan(before))
@@ -2260,9 +2261,9 @@ TEST_CASE(
 #endif
 	const auto accepted = fixture.Complete();
 	CHECK(accepted.Camera.Position[0] == 2);
-	CHECK(fixture.Device.Render.PortalImageUsage().Images == 4);
+	CHECK(render::PortalImageUsage(fixture.Device.Render).Images == 4);
 	fixture.Host->RemoveViewport(2);
-	CHECK(fixture.Device.Render.PortalImageUsage().Images == 0);
+	CHECK(render::PortalImageUsage(fixture.Device.Render).Images == 0);
 #if ENGINE_ASSERTS_ENABLED
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, composed) == 1);
 	CHECK(
@@ -2302,7 +2303,7 @@ TEST_CASE(
 	REQUIRE(fixture.Submit() == 1);
 	CHECK(fixture.Host->Image(2, core::Name("Door")) == 0);
 	CHECK_FALSE(fixture.Host->Capture(2, core::Name("Door")));
-	CHECK(fixture.Device.Render.PortalImageUsage().Images == 0);
+	CHECK(render::PortalImageUsage(fixture.Device.Render).Images == 0);
 #if ENGINE_ASSERTS_ENABLED
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, initial.Image) == 1);
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, composed) == 1);
@@ -2316,7 +2317,7 @@ TEST_CASE(
 	CHECK(accepted.Camera.Position[0] == 2);
 	CHECK(fixture.Host->Image(2, core::Name("Door")) == accepted.Image);
 	fixture.Host->RemoveViewport(2);
-	CHECK(fixture.Device.Render.PortalImageUsage().Images == 0);
+	CHECK(render::PortalImageUsage(fixture.Device.Render).Images == 0);
 #if ENGINE_ASSERTS_ENABLED
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, initial.Image) == 1);
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, composed) == 1);
@@ -2347,7 +2348,7 @@ TEST_CASE(
 	CHECK_FALSE(fixture.Host->HasPendingUploads());
 	CHECK(fixture.Host->InboxUsage().PendingCount == 0);
 	CHECK(fixture.Host->Image(2, core::Name("Door")) == initial.Image);
-	CHECK(fixture.Device.Render.PortalImageUsage().Images == 4);
+	CHECK(render::PortalImageUsage(fixture.Device.Render).Images == 4);
 #if ENGINE_ASSERTS_ENABLED
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, composed) == 0);
 	CHECK(
@@ -2356,7 +2357,7 @@ TEST_CASE(
 	);
 #endif
 	fixture.Host->RemoveViewport(2);
-	CHECK(fixture.Device.Render.PortalImageUsage().Images == 0);
+	CHECK(render::PortalImageUsage(fixture.Device.Render).Images == 0);
 #if ENGINE_ASSERTS_ENABLED
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, composed) == 1);
 	CHECK(
@@ -2416,7 +2417,7 @@ TEST_CASE(
 	body.Target = &target;
 	const uint64_t composed = host.ComposeBodyImage(core::Name("Door"), body);
 	REQUIRE(composed != 0);
-	CHECK(fixture.Render.PortalImageUsage().Images == 4);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 4);
 
 	demand.Request.Key.CameraRevision = 2;
 	demand.Request.Position[0] = 1;
@@ -2430,7 +2431,7 @@ TEST_CASE(
 		CHECK(host.Submit(worlds.Source, 2, std::span(&demand, 1), std::span(&route, 1), START) == 0);
 	}
 	CHECK(host.Image(2, core::Name("Door")) == initial.Image);
-	CHECK(fixture.Render.PortalImageUsage().Images == 4);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 4);
 #if ENGINE_ASSERTS_ENABLED
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, composed) == 0);
 	CHECK(
@@ -2442,7 +2443,7 @@ TEST_CASE(
 	CHECK(acceptedA.Camera.Position[0] == 1);
 	CHECK_FALSE(host.HasPendingUploads());
 	CHECK(host.Image(2, core::Name("Door")) == acceptedA.Image);
-	CHECK(fixture.Render.PortalImageUsage().Images == 4);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 4);
 	if (!revert) {
 		const auto acceptedB = complete();
 		CHECK(acceptedB.Camera.Position[0] == 2);
@@ -2450,7 +2451,7 @@ TEST_CASE(
 	} else {
 		CHECK(worlds.Universe.PresentationQueueUsage().Messages == 0);
 	}
-	CHECK(fixture.Render.PortalImageUsage().Images == 4);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 4);
 #if ENGINE_ASSERTS_ENABLED
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, composed) == 0);
 	CHECK(
@@ -2459,7 +2460,7 @@ TEST_CASE(
 	);
 #endif
 	host.RemoveViewport(2);
-	CHECK(fixture.Render.PortalImageUsage().Images == 0);
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
 #if ENGINE_ASSERTS_ENABLED
 	CHECK(terminals.Count(test_support::PortalTerminalKind::ReleaseImage, composed) == 1);
 	CHECK(

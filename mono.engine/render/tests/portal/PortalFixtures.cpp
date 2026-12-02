@@ -12,9 +12,11 @@
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/ReferenceRaster.hpp>
 #include <engine/gui/Registration.hpp>
+#include <engine/render/capture/SceneTextures.hpp>
 #include <engine/render/interface/InterfacePass.hpp>
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/render/resources/ResourceImage.hpp>
+#include <engine/render/resources/ResourceImageQueue.hpp>
 #include <engine/render/resources/ShaderAssembly.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/render/resources/ShaderLibrary.hpp>
@@ -508,7 +510,7 @@ TEST_CASE(
 					for (const auto resource : {"tonemapped", "portaled"}) {
 						for (const size_t slot : {size_t{0}, size_t{1}}) {
 							const auto extent =
-								fixture.Render.ResourceTextureExtent(core::Name(resource), slot);
+								render::ResourceTextureExtent(fixture.Render, core::Name(resource), slot);
 							CHECK(extent.U == 1);
 							CHECK(extent.V == 1);
 							CHECK(extent.DrawnWidth == WIDTH);
@@ -1275,7 +1277,7 @@ void main(){vec3 value=texture(sceneColour,uv).rgb;
 				fixture.Render.ResourceTexture(core::Name("linear-depth"), 0) !=
 				fixture.Render.ResourceTexture(core::Name("lens-zero-depth"), 0)
 			);
-			const auto extent = fixture.Render.ResourceTextureExtent(core::Name("lens-b"), 0);
+			const auto extent = render::ResourceTextureExtent(fixture.Render, core::Name("lens-b"), 0);
 			CHECK(extent.DrawnWidth == WIDTH / divisor);
 			CHECK(extent.DrawnHeight == HEIGHT / divisor);
 		}
@@ -1340,7 +1342,7 @@ void main(){float blue=gl_FragCoord.x/64.0;colour=vec4(0,0,blue,1);}
 	view.Instances = std::span(&plane, 1);
 	render::OverlayImage overlay;
 	const auto capture = [&] {
-		const uint64_t token = fixture.Render.QueueResourceImage(pipeline, captureNode, 0);
+		const uint64_t token = render::QueueResourceImage(fixture.Render, pipeline, captureNode, 0);
 		REQUIRE(token != 0);
 		const render::FrameResult rendered =
 			fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
@@ -1348,7 +1350,7 @@ void main(){float blue=gl_FragCoord.x/64.0;colour=vec4(0,0,blue,1);}
 		if (view.Lighting.ShaderLensCount != 0) REQUIRE(rendered.Ran(core::Name("shader-lenses")));
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 		while (std::chrono::steady_clock::now() < deadline) {
-			if (auto image = fixture.Render.TakeResourceImage(token)) return std::move(*image);
+			if (auto image = render::TakeResourceImage(fixture.Render, token)) return std::move(*image);
 			SDL_Delay(1);
 		}
 		FAIL("lens HDR capture did not complete");

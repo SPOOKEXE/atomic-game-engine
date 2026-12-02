@@ -1,9 +1,11 @@
+#include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "compute/ImageGraphGpu.hpp"
 
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/render/compute/ImageGraph.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -506,14 +508,16 @@ namespace engine::render {
 		return ImageGraphs.Publish[slot] != nullptr;
 	}
 
-	bool Renderer::SetImageGraph(
+	bool SetImageGraph(
+		Renderer &renderer,
 		core::Name owner,
 		core::Name name,
 		const imagegraph::Document &document,
 		std::span<const ImageGraphSourceBinding> sources,
 		imagegraph::Diagnostic &diagnostic
 	) {
-		RequireOwningThread("SetImageGraph");
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "SetImageGraph");
 		using namespace imagegraph_gpu_detail;
 		if (!State || !State->Device || !name.IsValid())
 			return Refuse(diagnostic, {}, "renderer or graph name unavailable");
@@ -875,20 +879,23 @@ namespace engine::render {
 		return ImageGraphEvaluation::Updated;
 	}
 
-	core::Name Renderer::ImageGraphNeededSource(core::Name owner, core::Name name) const {
+	core::Name ImageGraphNeededSource(const Renderer &renderer, core::Name owner, core::Name name) {
+		const auto &State = RendererAccess::State(renderer);
 		if (!State) return {};
 		const auto found = State->ImageGraphs.Documents.find(imagegraph_gpu_detail::Key(owner, name));
 		return found == State->ImageGraphs.Documents.end() ? core::Name{} : found->second.NeededSource;
 	}
 
-	ImageGraphEvaluation Renderer::EvaluateImageGraph(
+	ImageGraphEvaluation EvaluateImageGraph(
+		Renderer &renderer,
 		core::Name owner,
 		core::Name name,
 		std::string_view output,
 		core::Name publishedTexture,
 		imagegraph::Diagnostic &diagnostic
 	) {
-		RequireOwningThread("EvaluateImageGraph");
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "EvaluateImageGraph");
 		ENGINE_PROFILE_CAT("imagegraph evaluation", core::ProfileCategory::Render);
 		using namespace imagegraph_gpu_detail;
 		const auto refuse = [&](std::string_view node, std::string_view message) {
@@ -1326,8 +1333,9 @@ namespace engine::render {
 		}
 	}
 
-	bool Renderer::DropImageGraph(core::Name owner, core::Name name) {
-		RequireOwningThread("DropImageGraph");
+	bool DropImageGraph(Renderer &renderer, core::Name owner, core::Name name) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "DropImageGraph");
 		if (!State || !State->Device) return false;
 		const auto found = State->ImageGraphs.Documents.find(imagegraph_gpu_detail::Key(owner, name));
 		if (found == State->ImageGraphs.Documents.end()) return false;
@@ -1337,8 +1345,9 @@ namespace engine::render {
 		++State->ResourceEpoch;
 		return true;
 	}
-	ImageGraphStatistics Renderer::ImageGraphProfile() {
-		RequireOwningThread("ImageGraphProfile");
+	ImageGraphStatistics ImageGraphProfile(Renderer &renderer) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "ImageGraphProfile");
 		if (!State || !State->Device) return {};
 		State->ImageGraphs.Collect(State->Device);
 		return State->ImageGraphs.Profile;

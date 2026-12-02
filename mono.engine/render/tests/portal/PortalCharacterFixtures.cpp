@@ -16,8 +16,10 @@
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/render/portal/PortalImageImport.hpp>
+#include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/render/resources/ResourceImage.hpp>
+#include <engine/render/resources/ResourceImageQueue.hpp>
 #include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
@@ -645,12 +647,12 @@ TEST_CASE(
 	std::vector<float> directReference;
 	render::OverlayImage overlay;
 	for (size_t index = 0; index < views.size(); index++) {
-		REQUIRE(renderer.RequestResourceImage({index + 1, pipelineName, captureName, 0}));
+		REQUIRE(render::RequestResourceImage(renderer, {index + 1, pipelineName, captureName, 0}));
 		renderer.Render(std::span(&views[index], 1), overlay, nullptr, false);
 		std::optional<render::ResourceImage> captured;
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 		while (!captured && std::chrono::steady_clock::now() < deadline) {
-			captured = renderer.TakeResourceImage(index + 1);
+			captured = render::TakeResourceImage(renderer, index + 1);
 			if (!captured) SDL_Delay(1);
 		}
 		REQUIRE(captured.has_value());
@@ -747,17 +749,17 @@ TEST_CASE(
 			colour[7] = std::byte{0x3c};
 		}
 		reply.PixelHash = assets::Hasher::Of(reply.Pixels);
-		portal.ImportedLightImage = renderer.QueuePortalImage(binding, std::move(reply));
+		portal.ImportedLightImage = render::QueuePortalImage(renderer, binding, std::move(reply));
 		REQUIRE(portal.ImportedLightImage != 0);
 		views[1].Instances = std::span(rows).first(2);
 		views[1].Lights = {};
 		constexpr uint64_t IMPORTED_CAPTURE = 4;
-		REQUIRE(renderer.RequestResourceImage({IMPORTED_CAPTURE, pipelineName, captureName, 0}));
+		REQUIRE(render::RequestResourceImage(renderer, {IMPORTED_CAPTURE, pipelineName, captureName, 0}));
 		renderer.Render(std::span(&views[1], 1), overlay, nullptr, false);
 		std::optional<render::ResourceImage> imported;
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 		while (!imported && std::chrono::steady_clock::now() < deadline) {
-			imported = renderer.TakeResourceImage(IMPORTED_CAPTURE);
+			imported = render::TakeResourceImage(renderer, IMPORTED_CAPTURE);
 			if (!imported) SDL_Delay(1);
 		}
 		REQUIRE(imported.has_value());
@@ -771,7 +773,7 @@ TEST_CASE(
 		const float red = exponent == 0 ? std::ldexp(static_cast<float>(half & 1023), -24)
 										: std::ldexp(1.0f + (half & 1023) / 1024.0f, exponent - 15);
 		CHECK(red > .3f);
-		CHECK(renderer.PortalImageUsage().TextureBytes >= 128u * 128 * 8);
+		CHECK(render::PortalImageUsage(renderer).TextureBytes >= 128u * 128 * 8);
 	}
 	if (destinationSource == 2) {
 		// The next frame has no portal. Every side target must be cleared before
@@ -780,12 +782,12 @@ TEST_CASE(
 		views[1].Portals = {};
 		views[1].Lights = {};
 		constexpr uint64_t STALE_CAPTURE = 3;
-		REQUIRE(renderer.RequestResourceImage({STALE_CAPTURE, pipelineName, captureName, 0}));
+		REQUIRE(render::RequestResourceImage(renderer, {STALE_CAPTURE, pipelineName, captureName, 0}));
 		renderer.Render(std::span(&views[1], 1), overlay, nullptr, false);
 		std::optional<render::ResourceImage> stale;
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 		while (!stale && std::chrono::steady_clock::now() < deadline) {
-			stale = renderer.TakeResourceImage(STALE_CAPTURE);
+			stale = render::TakeResourceImage(renderer, STALE_CAPTURE);
 			if (!stale) SDL_Delay(1);
 		}
 		REQUIRE(stale.has_value());

@@ -8,6 +8,7 @@
 #include <engine/gui/Registration.hpp>
 #include <engine/render/interface/InterfacePass.hpp>
 #include <engine/render/resources/ResourceImage.hpp>
+#include <engine/render/resources/ResourceImageQueue.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/testing/Suite.hpp>
@@ -336,14 +337,16 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 		for (uint64_t token = 1; token <= 3; ++token) {
 			view.EyeRig = token == 2 && !imported ? 7 : 0;
 			view.EyeHiddenRows = token == 2 && imported ? std::span(hiddenRows) : std::span<const uint32_t>{};
-			REQUIRE(renderer.RequestResourceImage({token, pipelineName, core::Name("mirror-export"), 0}));
+			REQUIRE(
+				render::RequestResourceImage(renderer, {token, pipelineName, core::Name("mirror-export"), 0})
+			);
 			render::OverlayImage overlay;
 			const auto frame = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
 			CHECK((token == 1 ? frame.SurfacePasses > 0 : frame.SurfacePasses == 0));
 			std::optional<render::ResourceImage> captured;
 			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 			while (!captured && std::chrono::steady_clock::now() < deadline) {
-				captured = renderer.TakeResourceImage(token);
+				captured = render::TakeResourceImage(renderer, token);
 				if (!captured) SDL_Delay(1);
 			}
 			REQUIRE(captured.has_value());
@@ -473,13 +476,15 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 				green.Pixels[0] = green.Pixels[2] = std::byte{0};
 				REQUIRE(renderer.AddTexture(core::Name("mirror.white"), green));
 			}
-			REQUIRE(renderer.RequestResourceImage({token, pipelineName, core::Name("mirror-export"), 0}));
+			REQUIRE(
+				render::RequestResourceImage(renderer, {token, pipelineName, core::Name("mirror-export"), 0})
+			);
 			render::OverlayImage overlay;
 			CHECK(renderer.Render(std::span(&view, 1), overlay, nullptr, false).SurfacePasses > 0);
 			std::optional<render::ResourceImage> image;
 			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 			while (!image && std::chrono::steady_clock::now() < deadline) {
-				image = renderer.TakeResourceImage(token);
+				image = render::TakeResourceImage(renderer, token);
 				if (!image) SDL_Delay(1);
 			}
 			REQUIRE(image.has_value());
@@ -526,13 +531,15 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 				surface.Frame = moved.Frame;
 				surface.Projection = scene::SurfaceProjection(moved.Lens, moved.Frame);
 			}
-			REQUIRE(renderer.RequestResourceImage({token, pipelineName, core::Name("mirror-export"), 0}));
+			REQUIRE(
+				render::RequestResourceImage(renderer, {token, pipelineName, core::Name("mirror-export"), 0})
+			);
 			render::OverlayImage overlay;
 			CHECK(renderer.Render(std::span(&view, 1), overlay, &interface, false).SurfacePasses > 0);
 			std::optional<render::ResourceImage> image;
 			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 			while (!image && std::chrono::steady_clock::now() < deadline) {
-				image = renderer.TakeResourceImage(token);
+				image = render::TakeResourceImage(renderer, token);
 				if (!image) SDL_Delay(1);
 			}
 			REQUIRE(image.has_value());
@@ -599,14 +606,16 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 			++token;
 			view.Lighting.Ambient = {ambient, ambient, ambient};
 			view.Lighting.OutdoorAmbient = view.Lighting.Ambient;
-			REQUIRE(renderer.RequestResourceImage({token, pipelineName, core::Name("mirror-export"), 0}));
+			REQUIRE(
+				render::RequestResourceImage(renderer, {token, pipelineName, core::Name("mirror-export"), 0})
+			);
 			render::OverlayImage overlay;
 			const auto result = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
 			CHECK(result.SurfacePasses > 0);
 			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 			std::optional<render::ResourceImage> image;
 			while (!image && std::chrono::steady_clock::now() < deadline) {
-				image = renderer.TakeResourceImage(token);
+				image = render::TakeResourceImage(renderer, token);
 				if (!image) SDL_Delay(1);
 			}
 			REQUIRE(image.has_value());

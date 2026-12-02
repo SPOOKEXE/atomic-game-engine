@@ -6,6 +6,7 @@
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/graph/Shadow.hpp>
 #include <engine/render/resources/ResourceImage.hpp>
+#include <engine/render/resources/ResourceImageQueue.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <array>
@@ -61,7 +62,7 @@ namespace {
 	ResourceImage Take(Renderer &renderer, uint64_t token) {
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 		while (std::chrono::steady_clock::now() < deadline) {
-			if (auto image = renderer.TakeResourceImage(token)) return std::move(*image);
+			if (auto image = render::TakeResourceImage(renderer, token)) return std::move(*image);
 			SDL_Delay(1);
 		}
 		FAIL("shadow image capture timed out");
@@ -120,7 +121,9 @@ TEST_CASE(
 	view.DirectionalShadowBounds = core::AABB{{-3, -3, -8}, {4, 5, 2}};
 	const std::array nodes{SHADOW_CAPTURE, COLOUR_CAPTURE};
 	std::array<uint64_t, 2> tokens{};
-	REQUIRE(renderer.QueueResourceImages(PIPELINE, nodes, 0, ResourceImageDelivery::CopiedPixels, tokens));
+	REQUIRE(
+		render::QueueResourceImages(renderer, PIPELINE, nodes, 0, ResourceImageDelivery::CopiedPixels, tokens)
+	);
 	OverlayImage overlay;
 	REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("shadow")));
 	const auto captured = Take(renderer, tokens[0]);
@@ -153,20 +156,23 @@ TEST_CASE(
 	}
 	CHECK(invalid == 0);
 	CHECK(written > 1000);
-	CHECK(renderer.QueueResourceImage(PIPELINE, SHADOW_CAPTURE, 0, ResourceImageDelivery::Resident) == 0);
-	const auto cancelled = renderer.QueueResourceImage(PIPELINE, SHADOW_CAPTURE);
+	CHECK(
+		render::QueueResourceImage(renderer, PIPELINE, SHADOW_CAPTURE, 0, ResourceImageDelivery::Resident) ==
+		0
+	);
+	const auto cancelled = render::QueueResourceImage(renderer, PIPELINE, SHADOW_CAPTURE);
 	REQUIRE(cancelled != 0);
-	CHECK(renderer.CancelResourceImage(cancelled));
-	CHECK_FALSE(renderer.TakeResourceImage(cancelled).has_value());
-	const auto submitted = renderer.QueueResourceImage(PIPELINE, SHADOW_CAPTURE);
+	CHECK(render::CancelResourceImage(renderer, cancelled));
+	CHECK_FALSE(render::TakeResourceImage(renderer, cancelled).has_value());
+	const auto submitted = render::QueueResourceImage(renderer, PIPELINE, SHADOW_CAPTURE);
 	REQUIRE(submitted != 0);
 	renderer.Render(std::span(&view, 1), overlay, nullptr, false);
-	CHECK(renderer.CancelResourceImage(submitted));
-	const auto following = renderer.QueueResourceImage(PIPELINE, SHADOW_CAPTURE);
+	CHECK(render::CancelResourceImage(renderer, submitted));
+	const auto following = render::QueueResourceImage(renderer, PIPELINE, SHADOW_CAPTURE);
 	REQUIRE(following != 0);
 	renderer.Render(std::span(&view, 1), overlay, nullptr, false);
 	CheckMap(Take(renderer, following));
-	CHECK_FALSE(renderer.TakeResourceImage(submitted).has_value());
+	CHECK_FALSE(render::TakeResourceImage(renderer, submitted).has_value());
 	CHECK(captured.Depth == expected.Bytes);
 }
 
@@ -181,7 +187,7 @@ TEST_CASE("empty source shadow capture clears depth only when requested", "[rend
 	const auto before = ShadowClears();
 	renderer.Render(std::span(&view, 1), overlay, nullptr, false);
 	CHECK(ShadowClears() == before);
-	const auto token = renderer.QueueResourceImage(PIPELINE, SHADOW_CAPTURE);
+	const auto token = render::QueueResourceImage(renderer, PIPELINE, SHADOW_CAPTURE);
 	REQUIRE(token != 0);
 	REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("shadow")));
 	const auto captured = Take(renderer, token);
@@ -208,7 +214,9 @@ TEST_CASE(
 	auto view = MakeView(target, {});
 	const std::array nodes{SHADOW_CAPTURE, SHADOW_CAPTURE, SHADOW_CAPTURE, SHADOW_CAPTURE, SHADOW_CAPTURE};
 	std::array<uint64_t, 5> tokens{};
-	REQUIRE(renderer.QueueResourceImages(PIPELINE, nodes, 0, ResourceImageDelivery::CopiedPixels, tokens));
+	REQUIRE(
+		render::QueueResourceImages(renderer, PIPELINE, nodes, 0, ResourceImageDelivery::CopiedPixels, tokens)
+	);
 	OverlayImage overlay;
 	renderer.Render(std::span(&view, 1), overlay, nullptr, false);
 	size_t accepted = 0, refused = 0;
@@ -225,7 +233,7 @@ TEST_CASE(
 	}
 	CHECK(accepted == 4);
 	CHECK(refused == 1);
-	const auto retry = renderer.QueueResourceImage(PIPELINE, SHADOW_CAPTURE);
+	const auto retry = render::QueueResourceImage(renderer, PIPELINE, SHADOW_CAPTURE);
 	REQUIRE(retry != 0);
 	renderer.Render(std::span(&view, 1), overlay, nullptr, false);
 	CheckMap(Take(renderer, retry));
@@ -252,7 +260,7 @@ TEST_CASE(
 	OverlayImage overlay;
 	std::array<std::vector<std::byte>, 2> expected;
 	for (size_t index = 0; index < views.size(); ++index) {
-		const auto token = renderer.QueueResourceImage(PIPELINE, SHADOW_CAPTURE, index);
+		const auto token = render::QueueResourceImage(renderer, PIPELINE, SHADOW_CAPTURE, index);
 		REQUIRE(token != 0);
 		renderer.Render(std::span(&views[index], 1), overlay, nullptr, false);
 		expected[index] = Take(renderer, token).Depth;
@@ -260,7 +268,7 @@ TEST_CASE(
 	REQUIRE(expected[0] != expected[1]);
 	std::array<uint64_t, 2> tokens;
 	for (size_t index = 0; index < views.size(); ++index) {
-		tokens[index] = renderer.QueueResourceImage(PIPELINE, SHADOW_CAPTURE, index);
+		tokens[index] = render::QueueResourceImage(renderer, PIPELINE, SHADOW_CAPTURE, index);
 		REQUIRE(tokens[index] != 0);
 	}
 	renderer.Render(views, overlay, nullptr, false);
@@ -293,7 +301,7 @@ TEST_CASE(
 	const auto expected = test::CaptureResource(
 		renderer, core::Name("shadow"), 1, SHADOW_RESOLUTION, SHADOW_RESOLUTION, test::ImageFormat::R32Float
 	);
-	const auto token = renderer.QueueResourceImage(PIPELINE, SHADOW_CAPTURE);
+	const auto token = render::QueueResourceImage(renderer, PIPELINE, SHADOW_CAPTURE);
 	REQUIRE(token != 0);
 	const auto clears = ShadowClears();
 	renderer.Render(views, overlay, nullptr, false);

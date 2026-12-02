@@ -8,8 +8,13 @@
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/graph/Shadow.hpp>
 #include <engine/render/portal/PortalCaptureTreeCompose.hpp>
+#include <engine/render/portal/PortalCaptureTreeComposition.hpp>
+#include <engine/render/portal/PortalCaptureTreeQueue.hpp>
 #include <engine/render/portal/PortalGeometry.hpp>
+#include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/render/portal/PortalImageRuntime.hpp>
+#include <engine/render/portal/PortalShadowImageQueue.hpp>
+#include <engine/render/resources/ResourceImageQueue.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -282,18 +287,21 @@ namespace {
 		const std::array nodes{node, core::Name("glass-export")};
 		std::array<uint64_t, 2> tokens{};
 		const size_t count = glass ? 2 : 1;
-		REQUIRE(renderer.QueueResourceImages(
-			view.Pipeline,
-			std::span(nodes).first(count),
-			view.Slot,
-			ResourceImageDelivery::CopiedPixels,
-			std::span(tokens).first(count)
-		));
+		REQUIRE(
+			render::QueueResourceImages(
+				renderer,
+				view.Pipeline,
+				std::span(nodes).first(count),
+				view.Slot,
+				ResourceImageDelivery::CopiedPixels,
+				std::span(tokens).first(count)
+			)
+		);
 		OverlayImage overlay;
 		REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(node));
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 		while (std::chrono::steady_clock::now() < deadline) {
-			if (auto result = renderer.TakeResourceImages(std::span(tokens).first(count))) {
+			if (auto result = render::TakeResourceImages(renderer, std::span(tokens).first(count))) {
 				for (const auto &image : *result) {
 					REQUIRE(image.Status == ResourceImageStatus::Ok);
 					REQUIRE(image.CaptureFrame == result->front().CaptureFrame);
@@ -318,13 +326,13 @@ namespace {
 		view.Instances = rows;
 		view.DirectionalShadowBounds = domain;
 		const core::Name node("source-shadow-export");
-		const auto token = renderer.QueueResourceImage(view.Pipeline, node, view.Slot);
+		const auto token = render::QueueResourceImage(renderer, view.Pipeline, node, view.Slot);
 		REQUIRE(token != 0);
 		OverlayImage overlay;
 		REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(node));
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 		while (std::chrono::steady_clock::now() < deadline) {
-			if (auto captured = renderer.TakeResourceImage(token)) {
+			if (auto captured = render::TakeResourceImage(renderer, token)) {
 				REQUIRE(captured->Status == ResourceImageStatus::Ok);
 				REQUIRE(captured->Shadow);
 				const auto bounds = [](const core::AABB &box) {
@@ -637,13 +645,13 @@ TEST_CASE(
 	const auto prepare = [&](uint64_t token, const View &referenceBody) {
 		uint64_t handle = 0;
 		REQUIRE(
-			renderer.BeginPortalCaptureTreePreparation(token, referenceBody, handle) ==
+			render::BeginPortalCaptureTreePreparation(renderer, token, referenceBody, handle) ==
 			PortalTreeCompositionStatus::Pending
 		);
 		REQUIRE(handle != 0);
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
 		while (std::chrono::steady_clock::now() < deadline) {
-			const auto progress = renderer.PollPortalCaptureTreePreparation(handle);
+			const auto progress = render::PollPortalCaptureTreePreparation(renderer, handle);
 			if (progress.Status == PortalTreeCompositionStatus::Complete) {
 				const auto slot =
 					std::find_if(preparations.begin(), preparations.end(), [](const auto &entry) {
@@ -682,22 +690,22 @@ TEST_CASE(
 			identity.ExcludedPlayer = request.ExcludedPlayer;
 			auto image = SourceShadow(renderer, sourceView, rooms[index], domain, std::move(identity));
 			REQUIRE(
-				renderer.AcceptPortalPreparedShadow(handle, std::move(image)) ==
+				render::AcceptPortalPreparedShadow(renderer, handle, std::move(image)) ==
 				PortalTreeCompositionStatus::Pending
 			);
 		}
-		renderer.CancelPortalCaptureTreePreparation(handle);
+		render::CancelPortalCaptureTreePreparation(renderer, handle);
 		FAIL("retained shadow preparation did not complete");
 	};
 	const auto cancelPreparation = [&](uint64_t token) {
 		for (auto &entry : preparations) {
 			if (entry.first != token) continue;
-			renderer.CancelPortalCaptureTreePreparation(entry.second);
+			render::CancelPortalCaptureTreePreparation(renderer, entry.second);
 			entry = {};
 		}
 	};
 	const auto compose = [&](uint64_t token, const View &body) -> uint64_t {
-		if (!shadows) return renderer.ComposePortalCaptureTree(token, body);
+		if (!shadows) return render::ComposePortalCaptureTree(renderer, token, body);
 		uint64_t job = 0;
 		auto temporaryRows = std::vector(body.Instances.begin(), body.Instances.end());
 		auto temporaryJoints = std::vector(body.JointFrames.begin(), body.JointFrames.end());
@@ -718,20 +726,20 @@ TEST_CASE(
 				invalid.EyeHiddenRows = hidden;
 				uint64_t rejected = 0;
 				CHECK(
-					renderer.BeginPortalCaptureTreeComposition(token, invalid, rejected) ==
+					render::BeginPortalCaptureTreeComposition(renderer, token, invalid, rejected) ==
 					PortalTreeCompositionStatus::Invalid
 				);
 				CHECK(rejected == 0);
 			}
 			uint64_t cancelled = 0;
 			REQUIRE(
-				renderer.BeginPortalCaptureTreeComposition(token, temporaryView, cancelled) ==
+				render::BeginPortalCaptureTreeComposition(renderer, token, temporaryView, cancelled) ==
 				PortalTreeCompositionStatus::Pending
 			);
-			REQUIRE(renderer.PollPortalCaptureTreeComposition(cancelled).Request);
-			renderer.CancelPortalCaptureTreeComposition(cancelled);
+			REQUIRE(render::PollPortalCaptureTreeComposition(renderer, cancelled).Request);
+			render::CancelPortalCaptureTreeComposition(renderer, cancelled);
 			CHECK(
-				renderer.PollPortalCaptureTreeComposition(cancelled).Status ==
+				render::PollPortalCaptureTreeComposition(renderer, cancelled).Status ==
 				PortalTreeCompositionStatus::Invalid
 			);
 			checkedJobCancellation = true;
@@ -746,25 +754,27 @@ TEST_CASE(
 				outsideRows.back().Frame.Position.X += 10000;
 				auto outside = temporaryView;
 				outside.Instances = outsideRows;
-				const auto before = renderer.PortalImageUsage();
+				const auto before = render::PortalImageUsage(renderer);
 				uint64_t rejected = 0;
 				CHECK(
-					renderer.BeginPreparedPortalCaptureTreeComposition(entry->second, outside, rejected) ==
-					PortalTreeCompositionStatus::Invalid
+					render::BeginPreparedPortalCaptureTreeComposition(
+						renderer, entry->second, outside, rejected
+					) == PortalTreeCompositionStatus::Invalid
 				);
 				CHECK(rejected == 0);
-				CHECK(renderer.PortalImageUsage().Uploads == before.Uploads);
-				CHECK(renderer.PortalImageUsage().TextureBytes == before.TextureBytes);
-				CHECK(renderer.PortalImageUsage().PendingCpuBytes == before.PendingCpuBytes);
+				CHECK(render::PortalImageUsage(renderer).Uploads == before.Uploads);
+				CHECK(render::PortalImageUsage(renderer).TextureBytes == before.TextureBytes);
+				CHECK(render::PortalImageUsage(renderer).PendingCpuBytes == before.PendingCpuBytes);
 				checkedJobCancellation = true;
 			}
 			REQUIRE(
-				renderer.BeginPreparedPortalCaptureTreeComposition(entry->second, temporaryView, job) ==
-				PortalTreeCompositionStatus::Pending
+				render::BeginPreparedPortalCaptureTreeComposition(
+					renderer, entry->second, temporaryView, job
+				) == PortalTreeCompositionStatus::Pending
 			);
 		} else {
 			REQUIRE(
-				renderer.BeginPortalCaptureTreeComposition(token, temporaryView, job) ==
+				render::BeginPortalCaptureTreeComposition(renderer, token, temporaryView, job) ==
 				PortalTreeCompositionStatus::Pending
 			);
 		}
@@ -776,7 +786,7 @@ TEST_CASE(
 		REQUIRE(job != 0);
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
 		while (std::chrono::steady_clock::now() < deadline) {
-			auto progress = renderer.PollPortalCaptureTreeComposition(job);
+			auto progress = render::PollPortalCaptureTreeComposition(renderer, job);
 			if (progress.Status == PortalTreeCompositionStatus::Complete) {
 				REQUIRE(progress.Image != 0);
 				return progress.Image;
@@ -816,24 +826,25 @@ TEST_CASE(
 			auto image = SourceShadow(renderer, sourceView, rooms[index], domain, std::move(identity));
 			if (!checkedJobBudget) {
 				PortalShadowImageBinding occupied{body.World, body.WorldName, image.Snapshot};
-				const auto blocker = renderer.QueuePortalShadowImage(occupied, PortalShadowImage(image));
+				const auto blocker =
+					render::QueuePortalShadowImage(renderer, occupied, PortalShadowImage(image));
 				REQUIRE(blocker != 0);
 				CHECK(
-					renderer.PollPortalCaptureTreeComposition(job).Status ==
+					render::PollPortalCaptureTreeComposition(renderer, job).Status ==
 					PortalTreeCompositionStatus::BudgetExceeded
 				);
 				CHECK(
-					renderer.AcceptPortalCaptureTreeShadow(job, std::move(image)) ==
+					render::AcceptPortalCaptureTreeShadow(renderer, job, std::move(image)) ==
 					PortalTreeCompositionStatus::BudgetExceeded
 				);
 				CHECK(image.Depth.size() == PORTAL_SHADOW_BYTES);
-				REQUIRE(renderer.DropPortalShadowImage(blocker));
-				REQUIRE(renderer.PollPortalCaptureTreeComposition(job).Request);
+				REQUIRE(render::DropPortalShadowImage(renderer, blocker));
+				REQUIRE(render::PollPortalCaptureTreeComposition(renderer, job).Request);
 				checkedJobBudget = true;
 			}
 			++image.Snapshot.CaptureTick;
 			CHECK(
-				renderer.AcceptPortalCaptureTreeShadow(job, std::move(image)) ==
+				render::AcceptPortalCaptureTreeShadow(renderer, job, std::move(image)) ==
 				PortalTreeCompositionStatus::Invalid
 			);
 			CHECK(image.Depth.size() == PORTAL_SHADOW_BYTES);
@@ -841,104 +852,106 @@ TEST_CASE(
 			std::optional<PortalShadowImage> lateResponse;
 			if (request.Node == 0) lateResponse = image;
 			if (!checkedJobAssembly) {
-				const size_t before = renderer.PortalImageUsage().PendingCpuBytes;
+				const size_t before = render::PortalImageUsage(renderer).PendingCpuBytes;
 				auto wrong = image.Snapshot;
 				++wrong.CaptureTick;
 				CHECK(
-					renderer.BeginPortalCaptureTreeShadowAssembly(job, wrong) ==
+					render::BeginPortalCaptureTreeShadowAssembly(renderer, job, wrong) ==
 					PortalTreeCompositionStatus::Invalid
 				);
-				CHECK(renderer.PortalImageUsage().PendingCpuBytes == before);
+				CHECK(render::PortalImageUsage(renderer).PendingCpuBytes == before);
 				REQUIRE(
-					renderer.BeginPortalCaptureTreeShadowAssembly(job, image.Snapshot) ==
+					render::BeginPortalCaptureTreeShadowAssembly(renderer, job, image.Snapshot) ==
 					PortalTreeCompositionStatus::Pending
 				);
-				CHECK(renderer.PortalImageUsage().PendingCpuBytes == before + PORTAL_SHADOW_BYTES);
+				CHECK(render::PortalImageUsage(renderer).PendingCpuBytes == before + PORTAL_SHADOW_BYTES);
 				CHECK(
-					renderer.BeginPortalCaptureTreeShadowAssembly(job, image.Snapshot) ==
+					render::BeginPortalCaptureTreeShadowAssembly(renderer, job, image.Snapshot) ==
 					PortalTreeCompositionStatus::Pending
 				);
-				CHECK(renderer.PortalImageUsage().PendingCpuBytes == before + PORTAL_SHADOW_BYTES);
+				CHECK(render::PortalImageUsage(renderer).PendingCpuBytes == before + PORTAL_SHADOW_BYTES);
 				CHECK(
-					renderer.AcceptPortalCaptureTreeShadow(job, std::move(image)) ==
+					render::AcceptPortalCaptureTreeShadow(renderer, job, std::move(image)) ==
 					PortalTreeCompositionStatus::Invalid
 				);
 				CHECK(image.Depth.size() == PORTAL_SHADOW_BYTES);
 				const uint64_t cancelledAssembly = job;
-				renderer.CancelPortalCaptureTreeComposition(job);
-				CHECK(renderer.PortalImageUsage().PendingCpuBytes == before);
+				render::CancelPortalCaptureTreeComposition(renderer, job);
+				CHECK(render::PortalImageUsage(renderer).PendingCpuBytes == before);
 				REQUIRE(
-					renderer.BeginPortalCaptureTreeComposition(token, body, job) ==
+					render::BeginPortalCaptureTreeComposition(renderer, token, body, job) ==
 					PortalTreeCompositionStatus::Pending
 				);
 				REQUIRE(
-					renderer.BeginPortalCaptureTreeShadowAssembly(job, image.Snapshot) ==
+					render::BeginPortalCaptureTreeShadowAssembly(renderer, job, image.Snapshot) ==
 					PortalTreeCompositionStatus::Pending
 				);
 				PortalShadowImageBinding binding{body.World, body.WorldName, image.Snapshot};
 				{
 					auto tooLarge = image;
 					tooLarge.Depth.reserve(PORTAL_SHADOW_BYTES + 1);
-					CHECK(renderer.QueuePortalShadowImage(binding, std::move(tooLarge)) == 0);
+					CHECK(render::QueuePortalShadowImage(renderer, binding, std::move(tooLarge)) == 0);
 					CHECK(tooLarge.Depth.size() == PORTAL_SHADOW_BYTES);
 				}
-				const auto blocker = renderer.QueuePortalShadowImage(binding, PortalShadowImage(image));
+				const auto blocker =
+					render::QueuePortalShadowImage(renderer, binding, PortalShadowImage(image));
 				REQUIRE(blocker != 0);
-				CHECK(renderer.PortalImageUsage().PendingCpuBytes == before + 2 * PORTAL_SHADOW_BYTES);
+				CHECK(render::PortalImageUsage(renderer).PendingCpuBytes == before + 2 * PORTAL_SHADOW_BYTES);
 				std::vector<std::byte> packet;
 				std::string error;
 				for (uint8_t tile = 0; tile < PORTAL_SHADOW_TILE_COUNT; ++tile) {
 					REQUIRE(EncodePortalShadowTile(image, tile, packet, error));
 					if (tile == 0) {
 						CHECK(
-							renderer.AcceptPortalCaptureTreeShadowTile(
-								cancelledAssembly, request.Node, packet
+							render::AcceptPortalCaptureTreeShadowTile(
+								renderer, cancelledAssembly, request.Node, packet
 							) == PortalTreeCompositionStatus::Invalid
 						);
 						CHECK(
-							renderer.AcceptPortalCaptureTreeShadowTile(job, request.Node + 1, packet) ==
-							PortalTreeCompositionStatus::Invalid
+							render::AcceptPortalCaptureTreeShadowTile(
+								renderer, job, request.Node + 1, packet
+							) == PortalTreeCompositionStatus::Invalid
 						);
 						auto damaged = packet;
 						damaged.back() ^= std::byte{1};
 						CHECK(
-							renderer.AcceptPortalCaptureTreeShadowTile(job, request.Node, damaged) ==
+							render::AcceptPortalCaptureTreeShadowTile(renderer, job, request.Node, damaged) ==
 							PortalTreeCompositionStatus::Invalid
 						);
 					}
 					CHECK(
-						renderer.AcceptPortalCaptureTreeShadowTile(job, request.Node, packet) ==
+						render::AcceptPortalCaptureTreeShadowTile(renderer, job, request.Node, packet) ==
 						(tile + 1 == PORTAL_SHADOW_TILE_COUNT ? PortalTreeCompositionStatus::BudgetExceeded
 															  : PortalTreeCompositionStatus::Pending)
 					);
 				}
-				CHECK(renderer.PortalImageUsage().PendingCpuBytes == before + 2 * PORTAL_SHADOW_BYTES);
+				CHECK(render::PortalImageUsage(renderer).PendingCpuBytes == before + 2 * PORTAL_SHADOW_BYTES);
 				CHECK(
-					renderer.CommitPortalCaptureTreeShadowAssembly(job, request.Node) ==
+					render::CommitPortalCaptureTreeShadowAssembly(renderer, job, request.Node) ==
 					PortalTreeCompositionStatus::BudgetExceeded
 				);
-				REQUIRE(renderer.DropPortalShadowImage(blocker));
-				CHECK(renderer.PortalImageUsage().PendingCpuBytes == before + PORTAL_SHADOW_BYTES);
+				REQUIRE(render::DropPortalShadowImage(renderer, blocker));
+				CHECK(render::PortalImageUsage(renderer).PendingCpuBytes == before + PORTAL_SHADOW_BYTES);
 				REQUIRE(
-					renderer.CommitPortalCaptureTreeShadowAssembly(job, request.Node) ==
+					render::CommitPortalCaptureTreeShadowAssembly(renderer, job, request.Node) ==
 					PortalTreeCompositionStatus::Pending
 				);
 				checkedJobAssembly = true;
 			} else {
 				REQUIRE(
-					renderer.AcceptPortalCaptureTreeShadow(job, std::move(image)) ==
+					render::AcceptPortalCaptureTreeShadow(renderer, job, std::move(image)) ==
 					PortalTreeCompositionStatus::Pending
 				);
 			}
 			if (lateResponse) {
 				// A late reply must never consume the completed output instead of Poll.
 				SDL_Delay(1);
-				renderer.AcceptPortalCaptureTreeShadow(job, std::move(*lateResponse));
+				render::AcceptPortalCaptureTreeShadow(renderer, job, std::move(*lateResponse));
 			}
-			CHECK(renderer.PortalImageUsage().TextureBytes <= MAX_IMPORTED_PORTAL_TEXTURE_BYTES);
-			CHECK(renderer.PortalImageUsage().PendingCpuBytes <= MAX_IMPORTED_PORTAL_CPU_BYTES);
+			CHECK(render::PortalImageUsage(renderer).TextureBytes <= MAX_IMPORTED_PORTAL_TEXTURE_BYTES);
+			CHECK(render::PortalImageUsage(renderer).PendingCpuBytes <= MAX_IMPORTED_PORTAL_CPU_BYTES);
 		}
-		renderer.CancelPortalCaptureTreeComposition(job);
+		render::CancelPortalCaptureTreeComposition(renderer, job);
 		FAIL("retained shadow composition did not complete");
 		return 0;
 	};
@@ -1144,7 +1157,7 @@ TEST_CASE(
 					const size_t centre = (EXTENT / 2 * EXTENT + EXTENT / 2) * 4;
 					CHECK(expected[pose][index][centre] > 4.f);
 				}
-				if (nativeChild) REQUIRE(renderer.DropPortalImage(nativeChild));
+				if (nativeChild) REQUIRE(render::DropPortalImage(renderer, nativeChild));
 				nativeChild = 0;
 				if (index > 0) {
 					const auto &edge = tree.Edges[index - 1];
@@ -1160,7 +1173,7 @@ TEST_CASE(
 					for (size_t axis = 0; axis < 3; ++axis)
 						warp[axis] *= edge.Scale;
 					binding.Sampling *= warp;
-					nativeChild = renderer.QueuePortalImage(binding, std::move(reply));
+					nativeChild = render::QueuePortalImage(renderer, binding, std::move(reply));
 					REQUIRE(nativeChild != 0);
 				}
 			}
@@ -1177,15 +1190,16 @@ TEST_CASE(
 				edge.Child -= root;
 				subtree.Edges.push_back(std::move(edge));
 			}
-			const auto token =
-				renderer.QueuePortalCaptureTree(bindingFor(tree.Nodes[root], root), std::move(subtree));
+			const auto token = render::QueuePortalCaptureTree(
+				renderer, bindingFor(tree.Nodes[root], root), std::move(subtree)
+			);
 			REQUIRE(token != 0);
 			OverlayImage overlay;
 			renderer.Render(std::span(&views[root], 1), overlay, nullptr, false);
-			REQUIRE(renderer.PortalCaptureTreeReady(token));
+			REQUIRE(render::PortalCaptureTreeReady(renderer, token));
 			if (revision == 1 && root == 0) {
-				REQUIRE(renderer.PortalCaptureTreeReady(retainedTree));
-				CHECK(renderer.PortalImageUsage().Images == (glass ? 8 : prepared ? 9 : 6));
+				REQUIRE(render::PortalCaptureTreeReady(renderer, retainedTree));
+				CHECK(render::PortalImageUsage(renderer).Images == (glass ? 8 : prepared ? 9 : 6));
 			}
 			if (prepared) {
 				auto referenceBody = views[root];
@@ -1201,14 +1215,14 @@ TEST_CASE(
 				bodyView.Lighting.Ambient = {4, 0, 4};
 				bodyView.Lighting.Direct = {0, 4, 0};
 				bodyView.Lights = {};
-				const auto before = renderer.PortalImageUsage();
+				const auto before = render::PortalImageUsage(renderer);
 				const auto composed = compose(token, bodyView);
 				CHECK(
-					renderer.PortalImageUsage().Uploads ==
+					render::PortalImageUsage(renderer).Uploads ==
 					before.Uploads + (shadows && !prepared ? 3 - root : 0)
 				);
 				CHECK(
-					renderer.PortalImageUsage().UploadedBytes ==
+					render::PortalImageUsage(renderer).UploadedBytes ==
 					before.UploadedBytes + (shadows && !prepared ? (3 - root) * PORTAL_SHADOW_BYTES : 0)
 				);
 				REQUIRE(composed != 0);
@@ -1230,33 +1244,36 @@ TEST_CASE(
 					CHECK(actual[ownBodyPixel + root] > actual[ownBodyPixel + (root + 1) % 3] + .01f);
 				if (revision == 1)
 					CHECK(expected[pose][root][centre] > oldExpected[pose][root][centre] + .01f);
-				REQUIRE(renderer.DropPortalImage(composed));
+				REQUIRE(render::DropPortalImage(renderer, composed));
 			}
 			if (root == 0 && revision == 0) {
 				retainedTree = token;
 				if (prepared) {
-					renderer.ReleasePortalCaptureTree(token);
-					REQUIRE(renderer.PortalCaptureTreeReady(token));
+					render::ReleasePortalCaptureTree(renderer, token);
+					REQUIRE(render::PortalCaptureTreeReady(renderer, token));
 				}
 			} else {
 				if (prepared) cancelPreparation(token);
-				renderer.DropPortalCaptureTree(token);
+				render::DropPortalCaptureTree(renderer, token);
 			}
 		}
 		if (revision == 0)
 			oldExpected = expected;
 		else {
-			REQUIRE(renderer.PortalCaptureTreeReady(retainedTree));
+			REQUIRE(render::PortalCaptureTreeReady(renderer, retainedTree));
 			for (size_t pose = 0; pose < bodies.size(); ++pose) {
 				auto oldBody = views[0];
 				oldBody.Instances = bodies[pose][0];
 				selectPrimary(oldBody);
-				const auto before = renderer.PortalImageUsage();
+				const auto before = render::PortalImageUsage(renderer);
 				const auto composed = compose(retainedTree, oldBody);
 				REQUIRE(composed != 0);
-				CHECK(renderer.PortalImageUsage().Uploads == before.Uploads + (shadows && !prepared ? 3 : 0));
 				CHECK(
-					renderer.PortalImageUsage().UploadedBytes ==
+					render::PortalImageUsage(renderer).Uploads ==
+					before.Uploads + (shadows && !prepared ? 3 : 0)
+				);
+				CHECK(
+					render::PortalImageUsage(renderer).UploadedBytes ==
 					before.UploadedBytes + (shadows && !prepared ? 3 * PORTAL_SHADOW_BYTES : 0)
 				);
 				compare(
@@ -1264,7 +1281,7 @@ TEST_CASE(
 					Colour(ReadComposed(renderer, "composed-colour", 8)),
 					"retained-old-lighting-pose-" + std::to_string(pose)
 				);
-				REQUIRE(renderer.DropPortalImage(composed));
+				REQUIRE(render::DropPortalImage(renderer, composed));
 			}
 		}
 	}
@@ -1273,24 +1290,24 @@ TEST_CASE(
 		auto body = views[0];
 		body.Instances = bodies[0][0];
 		REQUIRE(
-			renderer.BeginPortalCaptureTreeComposition(retainedTree, body, retiredJob) ==
+			render::BeginPortalCaptureTreeComposition(renderer, retainedTree, body, retiredJob) ==
 			PortalTreeCompositionStatus::Pending
 		);
-		REQUIRE(renderer.PollPortalCaptureTreeComposition(retiredJob).Request);
+		REQUIRE(render::PollPortalCaptureTreeComposition(renderer, retiredJob).Request);
 	}
-	renderer.DropPortalCaptureTree(retainedTree);
+	render::DropPortalCaptureTree(renderer, retainedTree);
 	if (prepared) {
 		for (const auto &entry : preparations)
 			if (entry.second)
 				CHECK(
-					renderer.PollPortalCaptureTreePreparation(entry.second).Status ==
+					render::PollPortalCaptureTreePreparation(renderer, entry.second).Status ==
 					PortalTreeCompositionStatus::Invalid
 				);
 	}
 	if (retiredJob)
 		CHECK(
-			renderer.PollPortalCaptureTreeComposition(retiredJob).Status ==
+			render::PollPortalCaptureTreeComposition(renderer, retiredJob).Status ==
 			PortalTreeCompositionStatus::Invalid
 		);
-	CHECK(renderer.PortalImageUsage().Images == 0);
+	CHECK(render::PortalImageUsage(renderer).Images == 0);
 }

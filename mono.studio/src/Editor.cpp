@@ -30,6 +30,7 @@
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/interface/SpatialCanvas.hpp>
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/render/presentation/WorldView.hpp>
@@ -3644,10 +3645,10 @@ namespace studio {
 					}
 				}
 
-				Renderer.RequestSceneCapture(Settings.Capture, slot);
+				engine::render::RequestSceneCapture(Renderer, Settings.Capture, slot);
 				PendingSceneCaptureViewport = slot;
 			}
-			if (PendingSceneCaptureViewport.has_value() && !Renderer.CapturePending()) {
+			if (PendingSceneCaptureViewport.has_value() && !engine::render::CapturePending(Renderer)) {
 				PendingSceneCaptureViewport.reset();
 			}
 		}
@@ -4367,7 +4368,7 @@ namespace studio {
 								return false;
 							}
 							RetireWorldGuiInput(world);
-							if (Renderer.CapturePending() || !ControlScreenshots.empty()) {
+							if (engine::render::CapturePending(Renderer) || !ControlScreenshots.empty()) {
 								failure = "Studio must drain pending captures before "
 										  "factory retirement";
 								return false;

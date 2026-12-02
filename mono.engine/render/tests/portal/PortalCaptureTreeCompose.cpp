@@ -5,8 +5,12 @@
 #include <engine/assets/Texture.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/render/portal/PortalCaptureTreeComposition.hpp>
+#include <engine/render/portal/PortalCaptureTreeQueue.hpp>
 #include <engine/render/portal/PortalGeometry.hpp>
+#include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/render/portal/PortalImageRuntime.hpp>
+#include <engine/render/resources/ResourceImageQueue.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -203,13 +207,13 @@ namespace {
 		view.Pipeline = NATIVE_PIPELINE;
 		view.Instances = rows;
 		const core::Name node(room ? "room-export" : "native-export");
-		const auto token = renderer.QueueResourceImage(NATIVE_PIPELINE, node);
+		const auto token = render::QueueResourceImage(renderer, NATIVE_PIPELINE, node);
 		REQUIRE(token != 0);
 		OverlayImage overlay;
 		REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(node));
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 		while (std::chrono::steady_clock::now() < deadline) {
-			if (auto result = renderer.TakeResourceImage(token)) {
+			if (auto result = render::TakeResourceImage(renderer, token)) {
 				REQUIRE(result->Status == ResourceImageStatus::Ok);
 				return {std::move(*result), ReadComposed(renderer, "depth", 4)};
 			}
@@ -445,12 +449,12 @@ TEST_CASE(
 		binding.ExpectedProjection = tree.Nodes[0].Camera.Projection;
 		binding.Sampling =
 			scene::ResolveSurfaceCamera(views[root].CameraFrame, *views[root].Projection).ViewProjection;
-		const auto token = renderer.QueuePortalCaptureTree(binding, std::move(tree));
+		const auto token = render::QueuePortalCaptureTree(renderer, binding, std::move(tree));
 		REQUIRE(token != 0);
 		OverlayImage overlay;
 		renderer.Render(std::span(&views[root], 1), overlay, nullptr, false);
-		REQUIRE(renderer.PortalCaptureTreeReady(token));
-		const auto uploadBytes = renderer.PortalImageUsage().UploadedBytes;
+		REQUIRE(render::PortalCaptureTreeReady(renderer, token));
+		const auto uploadBytes = render::PortalImageUsage(renderer).UploadedBytes;
 		std::vector<float> previous;
 		for (int pose = 0; pose < 2; ++pose) {
 			CAPTURE(pose);
@@ -509,7 +513,7 @@ TEST_CASE(
 			auto bodyView = views[root];
 			bodyView.Instances = std::span(&body, 1);
 			if (skinned) bodyView.JointFrames = palettes[pose];
-			const auto composed = renderer.ComposePortalCaptureTree(token, bodyView);
+			const auto composed = render::ComposePortalCaptureTree(renderer, token, bodyView);
 			REQUIRE(composed != 0);
 			const auto actual = Colour(ReadComposed(renderer, "composed-colour", 8));
 			const auto depth = Depth(ReadComposed(renderer, "composed-depth", 4));
@@ -557,42 +561,42 @@ TEST_CASE(
 			}
 			if (pose != 0) CHECK(actual != previous);
 			previous = actual;
-			CHECK(renderer.PortalImageUsage().UploadedBytes == uploadBytes);
+			CHECK(render::PortalImageUsage(renderer).UploadedBytes == uploadBytes);
 			if (!skinned && !transformed && root == 0 && pose == 1) {
-				const auto retainedUsage = renderer.PortalImageUsage();
-				const auto replacement = renderer.ComposePortalCaptureTree(token, bodyView);
+				const auto retainedUsage = render::PortalImageUsage(renderer);
+				const auto replacement = render::ComposePortalCaptureTree(renderer, token, bodyView);
 				REQUIRE(replacement != 0);
 				CHECK(replacement != composed);
-				CHECK(renderer.PortalImageUsage().Images == retainedUsage.Images + 1);
-				CHECK(renderer.DropPortalImage(replacement));
+				CHECK(render::PortalImageUsage(renderer).Images == retainedUsage.Images + 1);
+				CHECK(render::DropPortalImage(renderer, replacement));
 
 				// One free slot admits the leaf, then the next parent must refuse.
 				// The previous root and all preexisting imports must survive rollback.
 				std::vector<uint64_t> fillers;
-				while (renderer.PortalImageUsage().Images + 1 < MAX_IMPORTED_PORTAL_IMAGES) {
+				while (render::PortalImageUsage(renderer).Images + 1 < MAX_IMPORTED_PORTAL_IMAGES) {
 					auto reply = original.Nodes.back().Layers.Opaque;
 					auto fillerBinding = binding;
 					fillerBinding.Portal = core::Name("tree-capacity-" + std::to_string(fillers.size()));
 					reply.Key.PortalKey = fillerBinding.Portal.Text();
 					fillerBinding.Expected = reply.Key;
-					const auto filler = renderer.QueuePortalImage(fillerBinding, std::move(reply));
+					const auto filler = render::QueuePortalImage(renderer, fillerBinding, std::move(reply));
 					REQUIRE(filler != 0);
 					fillers.push_back(filler);
 				}
 				// Ordinary imports allocate their textures when uploads are submitted.
 				renderer.Render(std::span(&views[root], 1), overlay, nullptr, false);
-				REQUIRE(renderer.PortalImageUsage().PendingCpuBytes == 0);
-				const auto fullUsage = renderer.PortalImageUsage();
+				REQUIRE(render::PortalImageUsage(renderer).PendingCpuBytes == 0);
+				const auto fullUsage = render::PortalImageUsage(renderer);
 				REQUIRE(fullUsage.Images == MAX_IMPORTED_PORTAL_IMAGES - 1);
-				CHECK(renderer.ComposePortalCaptureTree(token, bodyView) == 0);
-				CHECK(renderer.PortalImageUsage().Images == fullUsage.Images);
-				CHECK(renderer.PortalImageUsage().TextureBytes == fullUsage.TextureBytes);
-				CHECK(renderer.PortalCaptureTreeReady(token));
+				CHECK(render::ComposePortalCaptureTree(renderer, token, bodyView) == 0);
+				CHECK(render::PortalImageUsage(renderer).Images == fullUsage.Images);
+				CHECK(render::PortalImageUsage(renderer).TextureBytes == fullUsage.TextureBytes);
+				CHECK(render::PortalCaptureTreeReady(renderer, token));
 				for (const auto filler : fillers)
-					CHECK(renderer.DropPortalImage(filler));
+					CHECK(render::DropPortalImage(renderer, filler));
 			}
-			CHECK(renderer.DropPortalImage(composed));
+			CHECK(render::DropPortalImage(renderer, composed));
 		}
-		renderer.DropPortalCaptureTree(token);
+		render::DropPortalCaptureTree(renderer, token);
 	}
 }

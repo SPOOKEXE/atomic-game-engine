@@ -1,5 +1,6 @@
 #include "FrameObservation.hpp"
 
+#include <engine/render/capture/FrameCapture.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 
@@ -109,7 +110,7 @@ namespace client {
 										   state->Delivered != state->Configuration.CaptureFrames.size())))
 				Fail(state, "required client frame observations were not completed");
 			if (state->PendingRenderer) {
-				(void)state->PendingRenderer->CancelSceneCapture(state->PendingToken);
+				(void)engine::render::CancelSceneCapture(*state->PendingRenderer, state->PendingToken);
 				Fail(state, "frame observation cancelled before completion");
 				DropPending(state);
 			}
@@ -363,7 +364,8 @@ namespace client {
 			}
 			observation->Metadata = std::move(metadata);
 			observation->Objects = std::move(objects);
-			const uint64_t token = renderer.RequestSceneCapture(
+			const uint64_t token = engine::render::RequestSceneCapture(
+				renderer,
 				engine::render::SceneCaptureRequest{
 					view.Slot, available - bytes, std::string(view.SnapshotId)
 				}
@@ -386,7 +388,7 @@ namespace client {
 		const auto state = Subscription(client);
 		if (!state || !OnOwner(state) || !state->Pending) return;
 		try {
-			auto capture = renderer.TakeSceneCapture(state->PendingToken);
+			auto capture = engine::render::TakeSceneCapture(renderer, state->PendingToken);
 			if (!submitted || state->Closed || !capture ||
 				capture->Status != engine::render::SceneCaptureStatus::Ready ||
 				capture->Token != state->PendingToken ||
@@ -403,7 +405,7 @@ namespace client {
 				capture->Height != state->Pending->Image.Height ||
 				capture->Pipeline != state->Pending->Image.Pipeline ||
 				capture->PipelineRevision != state->Pending->Image.PipelineRevision) {
-				(void)renderer.CancelSceneCapture(state->PendingToken);
+				(void)engine::render::CancelSceneCapture(renderer, state->PendingToken);
 				Fail(
 					state,
 					!submitted ? "observed frame was not submitted" : "owned frame capture did not complete"
@@ -445,12 +447,12 @@ namespace client {
 				Fail(state, "frame observation callback threw a non-standard exception");
 			}
 		} catch (const std::exception &error) {
-			if (state->PendingToken) (void)renderer.CancelSceneCapture(state->PendingToken);
+			if (state->PendingToken) (void)engine::render::CancelSceneCapture(renderer, state->PendingToken);
 			Fail(state, std::string("completed frame copy failed: ") + error.what());
 			DropPending(state);
 		} catch (...) {
 			// Owned transfer failures must reach the calling test rather than the frame loop.
-			if (state->PendingToken) (void)renderer.CancelSceneCapture(state->PendingToken);
+			if (state->PendingToken) (void)engine::render::CancelSceneCapture(renderer, state->PendingToken);
 			Fail(state, "completed frame copy threw a non-standard exception");
 			DropPending(state);
 		}

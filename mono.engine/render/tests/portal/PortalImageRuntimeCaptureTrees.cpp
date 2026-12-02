@@ -1,6 +1,9 @@
 // Payload capture trees, recursive tree publication, endpoint bindings and retained body authorization.
 #include "PortalImageRuntimeFixtures.hpp"
 
+#include <engine/render/portal/PortalCaptureTreeQueue.hpp>
+#include <engine/render/portal/PortalImageQueue.hpp>
+
 TEST_SUITE_ID("engine.render.portalimageruntimetrees")
 TEST_DEPENDS("engine.render.portalimageruntime")
 
@@ -95,7 +98,7 @@ TEST_CASE(
 		REQUIRE(EncodePortalCaptureTree(expected, wire, error));
 	else
 		REQUIRE(EncodePortalImageLayerSet(expected.Nodes.front().Layers, wire, error));
-	const auto before = renderer.PortalImageUsage();
+	const auto before = render::PortalImageUsage(renderer);
 	REQUIRE(
 		worlds.Universe.SendPresentation(
 			worlds.Destination, worlds.Requests, worlds.Replies, issued.RequestId, wire
@@ -108,8 +111,8 @@ TEST_CASE(
 	CHECK(completions.front().Image == 0);
 	CHECK_FALSE(source.HasPendingUploads());
 	CHECK(source.Image("Door") == 0);
-	CHECK(renderer.PortalImageUsage().Images == before.Images);
-	CHECK(renderer.PortalImageUsage().PendingCpuBytes == before.PendingCpuBytes);
+	CHECK(render::PortalImageUsage(renderer).Images == before.Images);
+	CHECK(render::PortalImageUsage(renderer).PendingCpuBytes == before.PendingCpuBytes);
 	CHECK_FALSE(source.RenameIdleForUnrelatedRoute(worlds.Replies.World));
 	CHECK_FALSE(source.RenameIdleForUnrelatedRoute(worlds.Requests.World));
 	if (nested) CHECK_FALSE(source.RenameIdleForUnrelatedRoute("payload-child"));
@@ -141,8 +144,8 @@ TEST_CASE(
 		REQUIRE(worlds.Universe.ClosePresentation(worlds.Replies) == world::PresentationStatus::Ok);
 		CHECK_FALSE(source.TakeTree("Door", START));
 	}
-	CHECK(renderer.PortalImageUsage().Images == before.Images);
-	CHECK(renderer.PortalImageUsage().PendingCpuBytes == before.PendingCpuBytes);
+	CHECK(render::PortalImageUsage(renderer).Images == before.Images);
+	CHECK(render::PortalImageUsage(renderer).PendingCpuBytes == before.PendingCpuBytes);
 }
 
 TEST_CASE(
@@ -278,7 +281,7 @@ TEST_CASE(
 	CHECK(source.RenameIdleForUnrelatedRoute("import-renamed"));
 	if (retained) {
 		REQUIRE(captured->Tree != 0);
-		const auto *tree = fixture.Render.FindPortalCaptureTree(captured->Tree);
+		const auto *tree = render::FindPortalCaptureTree(fixture.Render, captured->Tree);
 		REQUIRE(tree);
 		REQUIRE(tree->Nodes.size() == 1);
 		CHECK(tree->Edges.empty());
@@ -330,14 +333,14 @@ TEST_CASE(
 			const auto replacementCompletion = source.Poll(START);
 			REQUIRE(replacementCompletion.size() == 1);
 			REQUIRE(replacementCompletion.front().Status == PortalImageStatus::Ok);
-			REQUIRE(fixture.Render.FindPortalCaptureTree(captured->Tree) != nullptr);
+			REQUIRE(render::FindPortalCaptureTree(fixture.Render, captured->Tree) != nullptr);
 			CHECK(source.ReferencesWorld("import-entrance"));
 			CHECK(source.ReferencesWorld(worlds.Requests.World));
 			CHECK(source.RenameIdleForUnrelatedRoute("import-renamed"));
 			bindings.Exports.clear();
 			CHECK(source.ReferencesWorld(worlds.Requests.World));
 			source.InvalidateEndpoint(worlds.Requests);
-			CHECK(fixture.Render.FindPortalCaptureTree(captured->Tree) == nullptr);
+			CHECK(render::FindPortalCaptureTree(fixture.Render, captured->Tree) == nullptr);
 			CHECK_FALSE(source.ReferencesWorld("import-entrance"));
 			const auto current = source.Capture("Door");
 			REQUIRE(current);
@@ -349,8 +352,8 @@ TEST_CASE(
 		CHECK(source.Image("Door") == 0);
 		source.Clear();
 		CHECK_FALSE(source.Capture("Door"));
-		CHECK(fixture.Render.PortalImageUsage().Images == 0);
-		if (retained) CHECK(fixture.Render.FindPortalCaptureTree(captured->Tree) == nullptr);
+		CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
+		if (retained) CHECK(render::FindPortalCaptureTree(fixture.Render, captured->Tree) == nullptr);
 	}
 }
 
@@ -429,7 +432,7 @@ TEST_CASE(
 	CHECK(captured->TransparentImages[0] != 0);
 	CHECK(captured->TransparentImages[1] != 0);
 	CHECK(captured->SpatialOverlayImage != 0);
-	const auto *imported = fixture.Render.FindPortalCaptureTree(captured->Tree);
+	const auto *imported = render::FindPortalCaptureTree(fixture.Render, captured->Tree);
 	REQUIRE(imported);
 	REQUIRE(imported->Nodes.size() == 2);
 	CHECK(imported->Nodes[1].Camera == tree.Nodes[1].Camera);
@@ -488,7 +491,7 @@ TEST_CASE(
 	captured = source.Capture("Door");
 	REQUIRE(captured);
 	CHECK(captured->Tree != firstTree);
-	CHECK_FALSE(fixture.Render.FindPortalCaptureTree(firstTree));
+	CHECK_FALSE(render::FindPortalCaptureTree(fixture.Render, firstTree));
 	request.Key.CameraRevision++;
 	issued = source.Issue(worlds.Requests, request, Binding(), START);
 	REQUIRE(issued.Status == PortalInboxStatus::Issued);
@@ -516,9 +519,9 @@ TEST_CASE(
 	source.Poll(START);
 	CHECK_FALSE(source.Capture("Door"));
 	CHECK(source.Image("Door") == 0);
-	CHECK_FALSE(fixture.Render.FindPortalCaptureTree(captured->Tree));
-	CHECK(fixture.Render.PortalImageUsage().Images == 0);
-	CHECK(fixture.Render.PortalImageUsage().PendingCpuBytes == 0);
+	CHECK_FALSE(render::FindPortalCaptureTree(fixture.Render, captured->Tree));
+	CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
+	CHECK(render::PortalImageUsage(fixture.Render).PendingCpuBytes == 0);
 }
 
 TEST_CASE(
@@ -627,8 +630,8 @@ TEST_CASE(
 	}
 	REQUIRE(completions.size() == 1);
 	CHECK(completions[0].Image == 0);
-	CHECK(renderer.PortalImageUsage().Images == 0);
-	CHECK(renderer.PortalImageUsage().PendingCpuBytes == 0);
+	CHECK(render::PortalImageUsage(renderer).Images == 0);
+	CHECK(render::PortalImageUsage(renderer).PendingCpuBytes == 0);
 	if (nested) {
 		CHECK(source.ReferencesWorld(childLocal.World));
 		CHECK_FALSE(source.RenameIdleForUnrelatedRoute(childLocal.World));

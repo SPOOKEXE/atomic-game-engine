@@ -15,6 +15,7 @@
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/graph/PipelineProfile.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/render/pipeline/PipelineObserver.hpp>
 
 #include <optional>
 #include <string>
@@ -63,7 +64,7 @@ namespace studio {
 		const engine::ang::Graph &graph,
 		const engine::graph::RenderGraph &built,
 		const engine::graph::PipelineProfile &profile,
-		const engine::render::Renderer::PipelineRun &run,
+		const engine::render::PipelineRun &run,
 		engine::ang::Plan &plan,
 		engine::ang::RunReport &report,
 		engine::ang::RunTimeline &timeline

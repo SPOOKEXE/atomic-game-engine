@@ -22,6 +22,9 @@
 #include <engine/gui/Input.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/render/capture/FrameCapture.hpp>
+#include <engine/render/capture/SceneTextures.hpp>
+#include <engine/render/capture/SpatialDepth.hpp>
 #include <engine/render/interface/InterfacePass.hpp>
 #include <engine/render/interface/SpatialCanvas.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
@@ -64,16 +67,18 @@ TEST_CASE("a capture with no device is refused rather than attempted", "[render]
 	// **Refused, not crashed.** This is reachable in a real editor: the studio
 	// asks for a capture from inside its draw, and a headless run has no device
 	// at all.
-	CHECK_FALSE(renderer.CaptureSceneTexture(0, engine::core::Name("studio.thumbnail/fox.amesh")));
+	CHECK_FALSE(
+		engine::render::CaptureSceneTexture(renderer, 0, engine::core::Name("studio.thumbnail/fox.amesh"))
+	);
 }
 
 TEST_CASE("owned captures refuse an unavailable device and unknown tickets", "[render]") {
 	engine::render::Renderer renderer;
-	CHECK(renderer.RequestSceneCapture(engine::render::SceneCaptureRequest{}) == 0);
-	CHECK_FALSE(renderer.TakeSceneCapture(0));
-	CHECK_FALSE(renderer.TakeSceneCapture(1));
-	CHECK_FALSE(renderer.CancelSceneCapture(0));
-	CHECK_FALSE(renderer.CancelSceneCapture(1));
+	CHECK(engine::render::RequestSceneCapture(renderer, engine::render::SceneCaptureRequest{}) == 0);
+	CHECK_FALSE(engine::render::TakeSceneCapture(renderer, 0));
+	CHECK_FALSE(engine::render::TakeSceneCapture(renderer, 1));
+	CHECK_FALSE(engine::render::CancelSceneCapture(renderer, 0));
+	CHECK_FALSE(engine::render::CancelSceneCapture(renderer, 1));
 }
 
 TEST_CASE("a capture under an invalid name is refused", "[render]") {
@@ -82,7 +87,7 @@ TEST_CASE("a capture under an invalid name is refused", "[render]") {
 	// A default `Name` is the "nothing" value, and publishing a texture under it
 	// would put an entry in the table that no lookup could ever name again -
 	// device memory with no way to reach it and no way to drop it.
-	CHECK_FALSE(renderer.CaptureSceneTexture(0, engine::core::Name()));
+	CHECK_FALSE(engine::render::CaptureSceneTexture(renderer, 0, engine::core::Name()));
 }
 
 TEST_CASE("a capture from a slot that was never drawn into is refused", "[render]") {
@@ -93,22 +98,24 @@ TEST_CASE("a capture from a slot that was never drawn into is refused", "[render
 	// never used is what a caller does when a preview has not had its turn in
 	// the rotation yet - and the honest answer is "nothing to copy" rather than
 	// a blank texture, which would cache an empty picture for ever.
-	CHECK_FALSE(renderer.CaptureSceneTexture(64, engine::core::Name("studio.thumbnail/late.amesh")));
+	CHECK_FALSE(
+		engine::render::CaptureSceneTexture(renderer, 64, engine::core::Name("studio.thumbnail/late.amesh"))
+	);
 }
 
 TEST_CASE("file capture requests expose and clear their pending state without a device", "[render]") {
 	engine::render::Renderer renderer;
-	CHECK_FALSE(renderer.CapturePending());
+	CHECK_FALSE(engine::render::CapturePending(renderer));
 
-	renderer.RequestSceneCapture("scene.bmp", 3);
-	CHECK(renderer.CapturePending());
-	renderer.RequestSceneCapture(std::filesystem::path{});
-	CHECK_FALSE(renderer.CapturePending());
+	engine::render::RequestSceneCapture(renderer, "scene.bmp", 3);
+	CHECK(engine::render::CapturePending(renderer));
+	engine::render::RequestSceneCapture(renderer, std::filesystem::path{});
+	CHECK_FALSE(engine::render::CapturePending(renderer));
 
-	renderer.RequestWindowCapture("studio.bmp");
-	CHECK(renderer.CapturePending());
-	renderer.RequestWindowCapture({});
-	CHECK_FALSE(renderer.CapturePending());
+	engine::render::RequestWindowCapture(renderer, "studio.bmp");
+	CHECK(engine::render::CapturePending(renderer));
+	engine::render::RequestWindowCapture(renderer, {});
+	CHECK_FALSE(engine::render::CapturePending(renderer));
 }
 
 TEST_CASE("headless Vulkan runs resource, particle, capture, and readback paths", "[render][gpu][.]") {
@@ -225,7 +232,7 @@ TEST_CASE("headless Vulkan runs resource, particle, capture, and readback paths"
 
 	const core::Name captureName("headless-gpu-capture");
 	const uint64_t texturesBeforeCapture = renderer.MemoryStatistics().Textures;
-	REQUIRE(renderer.CaptureSceneTexture(0, captureName));
+	REQUIRE(engine::render::CaptureSceneTexture(renderer, 0, captureName));
 	CHECK(renderer.TextureHandle(captureName) != nullptr);
 	CHECK_FALSE(renderer.TextureSamplesSRGB(captureName));
 	CHECK(renderer.MemoryStatistics().Textures == texturesBeforeCapture + 1);
@@ -250,9 +257,10 @@ TEST_CASE("headless Vulkan runs resource, particle, capture, and readback paths"
 	CHECK(renderer.MemoryStatistics().Textures + 1 == texturesBeforeDrop);
 
 	// File and owned consumers share one native scene download and preserve its bytes.
-	const auto captureToken = renderer.RequestSceneCapture(render::SceneCaptureRequest{.ViewSlot = 0});
+	const auto captureToken =
+		engine::render::RequestSceneCapture(renderer, render::SceneCaptureRequest{.ViewSlot = 0});
 	REQUIRE(captureToken != 0);
-	CHECK_FALSE(renderer.TakeSceneCapture(captureToken));
+	CHECK_FALSE(engine::render::TakeSceneCapture(renderer, captureToken));
 	const auto capturePath = std::filesystem::temp_directory_path() /
 							 ("atomic-scene-capture-" + std::to_string(captureToken) + ".bmp");
 	struct RemoveCapture {
@@ -262,7 +270,7 @@ TEST_CASE("headless Vulkan runs resource, particle, capture, and readback paths"
 			std::filesystem::remove(Path, ignored);
 		}
 	} removeCapture{capturePath};
-	renderer.RequestSceneCapture(capturePath, 0);
+	engine::render::RequestSceneCapture(renderer, capturePath, 0);
 	const auto counter = [](std::string_view name) {
 		const auto value = core::Metrics::Get(name);
 		return value ? static_cast<uint64_t>(value->Value) : 0;
@@ -273,7 +281,7 @@ TEST_CASE("headless Vulkan runs resource, particle, capture, and readback paths"
 	REQUIRE(capturedFrame.Submitted);
 	CHECK(counter("render.scene_capture.downloads") - downloadsBefore == 1);
 	CHECK(counter("render.scene_capture.download_bytes") - downloadBytesBefore == 64 * 32 * 4);
-	auto owned = renderer.TakeSceneCapture(captureToken);
+	auto owned = engine::render::TakeSceneCapture(renderer, captureToken);
 	REQUIRE(owned);
 	REQUIRE(owned->Status == render::SceneCaptureStatus::Ready);
 	CHECK(owned->Format == render::ResourceImageFormat::RGBA8_UNorm);
@@ -290,8 +298,8 @@ TEST_CASE("headless Vulkan runs resource, particle, capture, and readback paths"
 	CHECK(owned->PipelineRevision > 0);
 	CHECK(owned->SnapshotId.empty());
 	CHECK(owned->CameraFrame.FuzzyEq(view.CameraFrame, 0));
-	CHECK_FALSE(renderer.TakeSceneCapture(captureToken));
-	CHECK_FALSE(renderer.CancelSceneCapture(captureToken));
+	CHECK_FALSE(engine::render::TakeSceneCapture(renderer, captureToken));
+	CHECK_FALSE(engine::render::CancelSceneCapture(renderer, captureToken));
 	SDL_Surface *bmp = SDL_LoadBMP(capturePath.string().c_str());
 	REQUIRE(bmp != nullptr);
 	SDL_Surface *rgba = SDL_ConvertSurface(bmp, SDL_PIXELFORMAT_RGBA32);
@@ -309,39 +317,41 @@ TEST_CASE("headless Vulkan runs resource, particle, capture, and readback paths"
 	SDL_DestroySurface(rgba);
 	CHECK(samePixels);
 
-	CHECK(renderer.RequestSceneCapture(render::SceneCaptureRequest{.MaxBytes = 0}) == 0);
+	CHECK(engine::render::RequestSceneCapture(renderer, render::SceneCaptureRequest{.MaxBytes = 0}) == 0);
 	std::array<uint64_t, 4> tickets{};
 	for (auto &ticket : tickets) {
-		ticket = renderer.RequestSceneCapture(render::SceneCaptureRequest{.ViewSlot = 0});
+		ticket = engine::render::RequestSceneCapture(renderer, render::SceneCaptureRequest{.ViewSlot = 0});
 		REQUIRE(ticket != 0);
 		CHECK(ticket > captureToken);
 	}
-	CHECK(renderer.RequestSceneCapture(render::SceneCaptureRequest{}) == 0);
+	CHECK(engine::render::RequestSceneCapture(renderer, render::SceneCaptureRequest{}) == 0);
 	for (const auto ticket : tickets)
-		CHECK(renderer.CancelSceneCapture(ticket));
+		CHECK(engine::render::CancelSceneCapture(renderer, ticket));
 	for (const auto ticket : tickets)
-		CHECK_FALSE(renderer.TakeSceneCapture(ticket));
-	const auto oversized =
-		renderer.RequestSceneCapture(render::SceneCaptureRequest{.ViewSlot = 0, .MaxBytes = 1});
-	const auto absent = renderer.RequestSceneCapture(render::SceneCaptureRequest{.ViewSlot = 73});
+		CHECK_FALSE(engine::render::TakeSceneCapture(renderer, ticket));
+	const auto oversized = engine::render::RequestSceneCapture(
+		renderer, render::SceneCaptureRequest{.ViewSlot = 0, .MaxBytes = 1}
+	);
+	const auto absent =
+		engine::render::RequestSceneCapture(renderer, render::SceneCaptureRequest{.ViewSlot = 73});
 	renderer.Render(pollingViews, overlay, nullptr, false);
-	const auto refused = renderer.TakeSceneCapture(oversized);
+	const auto refused = engine::render::TakeSceneCapture(renderer, oversized);
 	REQUIRE(refused);
 	CHECK(refused->Status == render::SceneCaptureStatus::OverBudget);
 	CHECK(refused->Pixels.empty());
-	const auto missingView = renderer.TakeSceneCapture(absent);
+	const auto missingView = engine::render::TakeSceneCapture(renderer, absent);
 	REQUIRE(missingView);
 	CHECK(missingView->Status == render::SceneCaptureStatus::Failed);
-	const auto staleTicket = renderer.RequestSceneCapture(
-		render::SceneCaptureRequest{.ViewSlot = 0, .ExpectedSnapshotId = "stale-snapshot"}
+	const auto staleTicket = engine::render::RequestSceneCapture(
+		renderer, render::SceneCaptureRequest{.ViewSlot = 0, .ExpectedSnapshotId = "stale-snapshot"}
 	);
-	const auto exactEmptyTicket = renderer.RequestSceneCapture(
-		render::SceneCaptureRequest{.ViewSlot = 0, .ExpectedSnapshotId = std::string{}}
+	const auto exactEmptyTicket = engine::render::RequestSceneCapture(
+		renderer, render::SceneCaptureRequest{.ViewSlot = 0, .ExpectedSnapshotId = std::string{}}
 	);
 	const auto downloadsBeforeStale = counter("render.scene_capture.downloads");
 	REQUIRE(renderer.Render(pollingViews, overlay, nullptr, false).Submitted);
-	const auto staleImage = renderer.TakeSceneCapture(staleTicket);
-	const auto exactEmptyImage = renderer.TakeSceneCapture(exactEmptyTicket);
+	const auto staleImage = engine::render::TakeSceneCapture(renderer, staleTicket);
+	const auto exactEmptyImage = engine::render::TakeSceneCapture(renderer, exactEmptyTicket);
 	REQUIRE(staleImage);
 	REQUIRE(exactEmptyImage);
 	CHECK(staleImage->Status == render::SceneCaptureStatus::Failed);
@@ -350,8 +360,8 @@ TEST_CASE("headless Vulkan runs resource, particle, capture, and readback paths"
 	CHECK(exactEmptyImage->SnapshotId.empty());
 	CHECK(counter("render.scene_capture.downloads") - downloadsBeforeStale == 1);
 	CHECK(
-		renderer.RequestSceneCapture(
-			render::SceneCaptureRequest{.ExpectedSnapshotId = std::string(4097, 'x')}
+		engine::render::RequestSceneCapture(
+			renderer, render::SceneCaptureRequest{.ExpectedSnapshotId = std::string(4097, 'x')}
 		) == 0
 	);
 
@@ -366,9 +376,10 @@ TEST_CASE("headless Vulkan runs resource, particle, capture, and readback paths"
 	auto rasterView = view;
 	rasterView.Camera.NearPlane = .5f;
 	rasterView.Portals = closePortals;
-	const auto clippedTicket = renderer.RequestSceneCapture(render::SceneCaptureRequest{.ViewSlot = 0});
+	const auto clippedTicket =
+		engine::render::RequestSceneCapture(renderer, render::SceneCaptureRequest{.ViewSlot = 0});
 	REQUIRE(renderer.Render(std::span(&rasterView, 1), overlay, nullptr, false).Submitted);
-	const auto clippedImage = renderer.TakeSceneCapture(clippedTicket);
+	const auto clippedImage = engine::render::TakeSceneCapture(renderer, clippedTicket);
 	REQUIRE(clippedImage);
 	REQUIRE(clippedImage->Status == render::SceneCaptureStatus::Ready);
 	const float clippedNear = scene::PortalNearPlane(.5f, .02f);
@@ -377,9 +388,10 @@ TEST_CASE("headless Vulkan runs resource, particle, capture, and readback paths"
 	CHECK(clippedImage->Projection == clippedMatrices.Projection);
 	// A fitted projection deliberately bypasses the portal near-plane adjustment.
 	rasterView.Projection = scene::ResolveCamera(rasterView.CameraFrame, rasterView.Camera, 2.0f).Projection;
-	const auto fittedTicket = renderer.RequestSceneCapture(render::SceneCaptureRequest{.ViewSlot = 0});
+	const auto fittedTicket =
+		engine::render::RequestSceneCapture(renderer, render::SceneCaptureRequest{.ViewSlot = 0});
 	REQUIRE(renderer.Render(std::span(&rasterView, 1), overlay, nullptr, false).Submitted);
-	const auto fittedImage = renderer.TakeSceneCapture(fittedTicket);
+	const auto fittedImage = engine::render::TakeSceneCapture(renderer, fittedTicket);
 	REQUIRE(fittedImage);
 	REQUIRE(fittedImage->Status == render::SceneCaptureStatus::Ready);
 	CHECK(fittedImage->Camera.NearPlane == rasterView.Camera.NearPlane);
@@ -392,13 +404,14 @@ TEST_CASE("headless Vulkan runs resource, particle, capture, and readback paths"
 	secondView.WorldName = core::Name("headless-second-world");
 	secondView.SnapshotId = "second-world-snapshot";
 	const std::array pairedViews{view, secondView};
-	const auto firstTicket = renderer.RequestSceneCapture(render::SceneCaptureRequest{.ViewSlot = 0});
-	const auto secondTicket = renderer.RequestSceneCapture(
-		render::SceneCaptureRequest{.ViewSlot = 1, .ExpectedSnapshotId = secondView.SnapshotId}
+	const auto firstTicket =
+		engine::render::RequestSceneCapture(renderer, render::SceneCaptureRequest{.ViewSlot = 0});
+	const auto secondTicket = engine::render::RequestSceneCapture(
+		renderer, render::SceneCaptureRequest{.ViewSlot = 1, .ExpectedSnapshotId = secondView.SnapshotId}
 	);
 	REQUIRE(renderer.Render(pairedViews, overlay, nullptr, false).Submitted);
-	const auto firstImage = renderer.TakeSceneCapture(firstTicket);
-	const auto secondImage = renderer.TakeSceneCapture(secondTicket);
+	const auto firstImage = engine::render::TakeSceneCapture(renderer, firstTicket);
+	const auto secondImage = engine::render::TakeSceneCapture(renderer, secondTicket);
 	REQUIRE(firstImage);
 	REQUIRE(secondImage);
 	CHECK(firstImage->Status == render::SceneCaptureStatus::Ready);
@@ -411,25 +424,27 @@ TEST_CASE("headless Vulkan runs resource, particle, capture, and readback paths"
 	CHECK(secondImage->SnapshotId == secondView.SnapshotId);
 
 #if ENGINE_ASSERTS_ENABLED
-	const auto failedSubmit = renderer.RequestSceneCapture(render::SceneCaptureRequest{.ViewSlot = 0});
+	const auto failedSubmit =
+		engine::render::RequestSceneCapture(renderer, render::SceneCaptureRequest{.ViewSlot = 0});
 	render::test_support::SetFrameBatchSubmissionFailureForTests(true);
 	CHECK_FALSE(renderer.Render(pollingViews, overlay, nullptr, false).Submitted);
-	const auto submitFailure = renderer.TakeSceneCapture(failedSubmit);
+	const auto submitFailure = engine::render::TakeSceneCapture(renderer, failedSubmit);
 	REQUIRE(submitFailure);
 	CHECK(submitFailure->Status == render::SceneCaptureStatus::Failed);
 	CHECK(submitFailure->Pixels.empty());
 
 #endif
 
-	const auto skipped = renderer.RequestSceneCapture(render::SceneCaptureRequest{});
+	const auto skipped = engine::render::RequestSceneCapture(renderer, render::SceneCaptureRequest{});
 	renderer.Render({}, overlay, nullptr, false);
-	const auto skippedResult = renderer.TakeSceneCapture(skipped);
+	const auto skippedResult = engine::render::TakeSceneCapture(renderer, skipped);
 	REQUIRE(skippedResult);
 	CHECK(skippedResult->Status == render::SceneCaptureStatus::Failed);
-	const auto retained = renderer.RequestSceneCapture(render::SceneCaptureRequest{.ViewSlot = 0});
+	const auto retained =
+		engine::render::RequestSceneCapture(renderer, render::SceneCaptureRequest{.ViewSlot = 0});
 	renderer.Render(pollingViews, overlay, nullptr, false);
-	CHECK(renderer.CancelSceneCapture(retained));
-	CHECK_FALSE(renderer.TakeSceneCapture(retained));
+	CHECK(engine::render::CancelSceneCapture(renderer, retained));
+	CHECK_FALSE(engine::render::TakeSceneCapture(renderer, retained));
 
 	renderer.ForgetWorld(secondView.World, secondView.WorldName);
 	const core::Name skyHistory("environment-sky");
@@ -445,10 +460,10 @@ TEST_CASE("headless Vulkan runs resource, particle, capture, and readback paths"
 	CHECK(worldReleased.Textures < texturesBeforeWorldDrop);
 	CHECK(renderer.ResourceTexture(skyHistory, view.Slot) == nullptr);
 
-	const auto teardownTicket = renderer.RequestSceneCapture(render::SceneCaptureRequest{});
+	const auto teardownTicket = engine::render::RequestSceneCapture(renderer, render::SceneCaptureRequest{});
 	renderer.Shutdown();
 	CHECK(renderer.MemoryStatistics().LiveBytes == 0);
-	CHECK_FALSE(renderer.TakeSceneCapture(teardownTicket));
+	CHECK_FALSE(engine::render::TakeSceneCapture(renderer, teardownTicket));
 	CHECK(owned->Pixels.size() == 64 * 32 * 4);
 }
 
@@ -519,9 +534,9 @@ TEST_CASE(
 	view.ParticleDelta = 1.0f / 60;
 	render::OverlayImage overlay;
 	const auto colourTicket =
-		renderer.RequestSceneCapture(render::SceneCaptureRequest{.ViewSlot = view.Slot});
+		engine::render::RequestSceneCapture(renderer, render::SceneCaptureRequest{.ViewSlot = view.Slot});
 	const auto frame = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
-	const auto colourCapture = renderer.TakeSceneCapture(colourTicket);
+	const auto colourCapture = engine::render::TakeSceneCapture(renderer, colourTicket);
 	REQUIRE(colourCapture);
 	REQUIRE(colourCapture->Status == render::SceneCaptureStatus::Ready);
 	CHECK(colourCapture->Format == render::ResourceImageFormat::RGBA8_UNorm);
@@ -1184,8 +1199,8 @@ TEST_CASE("retained spatial depth tracks the scene image", "[render][gpu][spatia
 	REQUIRE(key.Frame != 0);
 	CHECK(key.World == world.Identity());
 	CHECK(displayed.SpatialSnapshotSequence == 42);
-	REQUIRE(fixture.Render.SpatialDepthStatus(key) == render::SpatialDepthFrameStatus::Ready);
-	const auto info = fixture.Render.SpatialDepthInfo(key);
+	REQUIRE(render::SpatialDepthStatus(fixture.Render, key) == render::SpatialDepthFrameStatus::Ready);
+	const auto info = render::SpatialDepthInfo(fixture.Render, key);
 	REQUIRE(info.has_value());
 	REQUIRE(displayed.SpatialDepthProjection.has_value());
 	CHECK(displayed.SpatialDepthProjection->Key == info->Key);
@@ -1201,15 +1216,15 @@ TEST_CASE("retained spatial depth tracks the scene image", "[render][gpu][spatia
 	CHECK(info->SnapshotSequence == 42);
 	CHECK(info->Width == 64);
 	CHECK(info->Height == 64);
-	CHECK(fixture.Render.QueueSpatialDepth(key, 64, 0) == 0);
-	const auto token = fixture.Render.QueueSpatialDepth(key, 32, 32);
+	CHECK(render::QueueSpatialDepth(fixture.Render, key, 64, 0) == 0);
+	const auto token = render::QueueSpatialDepth(fixture.Render, key, 32, 32);
 	REQUIRE(token != 0);
-	auto sample = fixture.Render.TakeSpatialDepth(key, token);
+	auto sample = render::TakeSpatialDepth(fixture.Render, key, token);
 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 	while (sample.Status == render::SpatialDepthReadbackStatus::Pending &&
 		   std::chrono::steady_clock::now() < deadline) {
 		SDL_Delay(1);
-		sample = fixture.Render.TakeSpatialDepth(key, token);
+		sample = render::TakeSpatialDepth(fixture.Render, key, token);
 	}
 	REQUIRE(sample.Status == render::SpatialDepthReadbackStatus::Ready);
 	CHECK(sample.Frame == key);

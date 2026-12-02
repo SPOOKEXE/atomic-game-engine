@@ -1,8 +1,12 @@
 #include "portal/PortalCaptureTreeImport.hpp"
 
+#include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "portal/PortalRendererTerminalObserver.hpp"
 
+#include <engine/render/portal/PortalCaptureTreeComposition.hpp>
+#include <engine/render/portal/PortalCaptureTreeQueue.hpp>
+#include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/render/portal/PortalImageRuntime.hpp>
 
 #include <atomic>
@@ -35,8 +39,10 @@ namespace engine::render {
 		}
 	}
 
-	uint64_t Renderer::QueuePortalCaptureTree(const PortalImageBinding &root, PortalCaptureTree &&tree) {
-		RequireOwningThread("QueuePortalCaptureTree");
+	uint64_t
+	QueuePortalCaptureTree(Renderer &renderer, const PortalImageBinding &root, PortalCaptureTree &&tree) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "QueuePortalCaptureTree");
 		ENGINE_PROFILE("portal capture tree import");
 		if (!State->Device || !ValidPortalCaptureTree(tree) || root.Layer != 0 ||
 			root.Expected != tree.Nodes.front().Layers.Opaque.Key ||
@@ -108,15 +114,15 @@ namespace engine::render {
 		if (prepared.MetadataBytes > MAX_IMPORTED_PORTAL_TREE_METADATA_BYTES - heldBytes) return 0;
 		const auto rollback = [&] {
 			for (const auto &node : prepared.Nodes) {
-				DropPortalImage(node.Images[0]);
-				ReleasePortalLensPrograms(node.LensPrograms);
+				DropPortalImage(renderer, node.Images[0]);
+				ReleasePortalLensPrograms(renderer, node.LensPrograms);
 			}
 		};
 		for (size_t index = 0; index < tree.Nodes.size(); ++index) {
 			auto &layers = tree.Nodes[index].Layers;
 			auto &node = prepared.Nodes[index];
 			if (!layers.Lenses.Entries.empty()) {
-				node.LensPrograms = RetainPortalLensPrograms(layers.Lenses);
+				node.LensPrograms = RetainPortalLensPrograms(renderer, layers.Lenses);
 				if (node.LensPrograms == 0) {
 					rollback();
 					return 0;
@@ -126,7 +132,9 @@ namespace engine::render {
 			const size_t physical = layers.Transparent.size();
 			const bool top = layers.SpatialOverlay.has_value();
 			std::array<uint64_t, MAX_PORTAL_TRANSPARENT_LAYERS + 2> handles{};
-			if (!QueuePortalImageLayerSet(node.Binding, std::move(layers), std::span(handles).first(count))) {
+			if (!QueuePortalImageLayerSet(
+					renderer, node.Binding, std::move(layers), std::span(handles).first(count)
+				)) {
 				rollback();
 				return 0;
 			}
@@ -142,28 +150,31 @@ namespace engine::render {
 		return free->Token;
 	}
 
-	bool Renderer::PortalCaptureTreeReady(uint64_t token) const {
-		RequireOwningThread("PortalCaptureTreeReady");
+	bool PortalCaptureTreeReady(const Renderer &renderer, uint64_t token) {
+		const auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "PortalCaptureTreeReady");
 		if (token == 0) return false;
 		for (const auto &tree : State->ImportedPortalTrees) {
 			if (tree.Token != token || tree.Revoked) continue;
 			for (const auto &node : tree.Nodes)
-				if (!PortalImageLayerSetReady(node.Images[0])) return false;
+				if (!PortalImageLayerSetReady(renderer, node.Images[0])) return false;
 			return !tree.Nodes.empty();
 		}
 		return false;
 	}
 
-	const ImportedPortalCaptureTree *Renderer::FindPortalCaptureTree(uint64_t token) const {
-		if (!PortalCaptureTreeReady(token)) return nullptr;
+	const ImportedPortalCaptureTree *FindPortalCaptureTree(const Renderer &renderer, uint64_t token) {
+		const auto &State = RendererAccess::State(renderer);
+		if (!PortalCaptureTreeReady(renderer, token)) return nullptr;
 		for (const auto &tree : State->ImportedPortalTrees)
 			if (tree.Token == token) return &tree;
 		return nullptr;
 	}
 
-	uint64_t Renderer::AcquirePortalCaptureTreeLease(uint64_t token) {
-		RequireOwningThread("AcquirePortalCaptureTreeLease");
-		if (!PortalCaptureTreeReady(token)) return 0;
+	uint64_t AcquirePortalCaptureTreeLease(Renderer &renderer, uint64_t token) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "AcquirePortalCaptureTreeLease");
+		if (!PortalCaptureTreeReady(renderer, token)) return 0;
 		size_t held = 0;
 		for (const auto &tree : State->ImportedPortalTrees)
 			for (const auto lease : tree.Leases)
@@ -180,12 +191,13 @@ namespace engine::render {
 		return 0;
 	}
 
-	void Renderer::ReleasePortalCaptureTreeLease(uint64_t lease) {
-		RequireOwningThread("ReleasePortalCaptureTreeLease");
+	void ReleasePortalCaptureTreeLease(Renderer &renderer, uint64_t lease) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "ReleasePortalCaptureTreeLease");
 		if (lease == 0) {
 #if ENGINE_ASSERTS_ENABLED
 			test_support::ObservePortalRendererTerminal(
-				{this, test_support::PortalRendererTerminalKind::ReleaseCaptureTreeLease, lease, false}
+				{&renderer, test_support::PortalRendererTerminalKind::ReleaseCaptureTreeLease, lease, false}
 			);
 #endif
 			return;
@@ -197,10 +209,13 @@ namespace engine::render {
 				if (!tree.Owner && std::none_of(tree.Leases.begin(), tree.Leases.end(), [](auto value) {
 						return value != 0;
 					}))
-					DropPortalCaptureTree(tree.Token);
+					DropPortalCaptureTree(renderer, tree.Token);
 #if ENGINE_ASSERTS_ENABLED
 				test_support::ObservePortalRendererTerminal(
-					{this, test_support::PortalRendererTerminalKind::ReleaseCaptureTreeLease, lease, true}
+					{&renderer,
+					 test_support::PortalRendererTerminalKind::ReleaseCaptureTreeLease,
+					 lease,
+					 true}
 				);
 #endif
 				return;
@@ -208,29 +223,31 @@ namespace engine::render {
 		}
 #if ENGINE_ASSERTS_ENABLED
 		test_support::ObservePortalRendererTerminal(
-			{this, test_support::PortalRendererTerminalKind::ReleaseCaptureTreeLease, lease, false}
+			{&renderer, test_support::PortalRendererTerminalKind::ReleaseCaptureTreeLease, lease, false}
 		);
 #endif
 	}
 
-	void Renderer::ReleasePortalCaptureTree(uint64_t token) {
-		RequireOwningThread("ReleasePortalCaptureTree");
+	void ReleasePortalCaptureTree(Renderer &renderer, uint64_t token) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "ReleasePortalCaptureTree");
 		if (token == 0) return;
 		for (auto &tree : State->ImportedPortalTrees) {
 			if (tree.Token != token) continue;
 			tree.Owner = false;
 			if (std::none_of(tree.Leases.begin(), tree.Leases.end(), [](auto lease) { return lease != 0; }))
-				DropPortalCaptureTree(token);
+				DropPortalCaptureTree(renderer, token);
 			return;
 		}
 	}
 
-	void Renderer::DropPortalCaptureTree(uint64_t token) {
-		RequireOwningThread("DropPortalCaptureTree");
+	void DropPortalCaptureTree(Renderer &renderer, uint64_t token) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "DropPortalCaptureTree");
 		if (token == 0) {
 #if ENGINE_ASSERTS_ENABLED
 			test_support::ObservePortalRendererTerminal(
-				{this, test_support::PortalRendererTerminalKind::DropCaptureTree, token, false}
+				{&renderer, test_support::PortalRendererTerminalKind::DropCaptureTree, token, false}
 			);
 #endif
 			return;
@@ -248,8 +265,8 @@ namespace engine::render {
 			break;
 		}
 		if (State->PortalTreeJob.Tree == token)
-			CancelPortalCaptureTreeComposition(State->PortalTreeJob.Token);
-		State->CancelPortalPreparedTrees(*this, token);
+			CancelPortalCaptureTreeComposition(renderer, State->PortalTreeJob.Token);
+		State->CancelPortalPreparedTrees(renderer, token);
 		for (auto &tree : State->ImportedPortalTrees) {
 			if (tree.Token != token) continue;
 			const bool leased =
@@ -257,7 +274,10 @@ namespace engine::render {
 			if (State->PortalTreeJob.Tree == token || leased) {
 #if ENGINE_ASSERTS_ENABLED
 				test_support::ObservePortalRendererTerminal(
-					{this, test_support::PortalRendererTerminalKind::DropCaptureTree, token, firstRevocation}
+					{&renderer,
+					 test_support::PortalRendererTerminalKind::DropCaptureTree,
+					 token,
+					 firstRevocation}
 				);
 #endif
 				return;
@@ -266,19 +286,19 @@ namespace engine::render {
 			auto retired = std::move(tree);
 			tree = {};
 			for (const auto &node : retired.Nodes) {
-				DropPortalImage(node.Images[0]);
-				ReleasePortalLensPrograms(node.LensPrograms);
+				DropPortalImage(renderer, node.Images[0]);
+				ReleasePortalLensPrograms(renderer, node.LensPrograms);
 			}
 #if ENGINE_ASSERTS_ENABLED
 			test_support::ObservePortalRendererTerminal(
-				{this, test_support::PortalRendererTerminalKind::DropCaptureTree, token, firstRevocation}
+				{&renderer, test_support::PortalRendererTerminalKind::DropCaptureTree, token, firstRevocation}
 			);
 #endif
 			return;
 		}
 #if ENGINE_ASSERTS_ENABLED
 		test_support::ObservePortalRendererTerminal(
-			{this, test_support::PortalRendererTerminalKind::DropCaptureTree, token, false}
+			{&renderer, test_support::PortalRendererTerminalKind::DropCaptureTree, token, false}
 		);
 #endif
 	}

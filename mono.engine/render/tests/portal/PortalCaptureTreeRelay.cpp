@@ -5,7 +5,9 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Channel.hpp>
+#include <engine/render/portal/PortalCaptureTreeQueue.hpp>
 #include <engine/render/portal/PortalImageHost.hpp>
+#include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -192,7 +194,7 @@ TEST_CASE(
 		REQUIRE(capture->Tree != 0);
 		CHECK(capture->Tree != previousTree);
 		CHECK(capture->Producer == published);
-		const auto *tree = device.Render.FindPortalCaptureTree(capture->Tree);
+		const auto *tree = render::FindPortalCaptureTree(device.Render, capture->Tree);
 		REQUIRE(tree);
 		REQUIRE(tree->Nodes.size() == (nested ? 2 : 1));
 		CHECK(tree->Edges.size() == (nested ? 1 : 0));
@@ -222,7 +224,7 @@ TEST_CASE(
 			REQUIRE(parent.ClosePresentation(deepEndpoint) == world::PresentationStatus::Ok);
 			source.Poll(now());
 			CHECK_FALSE(source.Capture("Door"));
-			CHECK_FALSE(device.Render.PortalCaptureTreeReady(previousTree));
+			CHECK_FALSE(render::PortalCaptureTreeReady(device.Render, previousTree));
 			CHECK(parent.LookupPresentation(far, PORTAL_REQUEST_CHANNEL) == published);
 		}
 		childHost.RemoveWorld(replica);
@@ -230,8 +232,8 @@ TEST_CASE(
 		CHECK(parent.LookupPresentation(far, PORTAL_REQUEST_CHANNEL).Generation == 0);
 		source.Poll(now());
 		CHECK_FALSE(source.Capture("Door"));
-		CHECK_FALSE(device.Render.PortalCaptureTreeReady(previousTree));
-		CHECK(device.Render.PortalImageUsage().Images == 0);
+		CHECK_FALSE(render::PortalCaptureTreeReady(device.Render, previousTree));
+		CHECK(render::PortalImageUsage(device.Render).Images == 0);
 		if (generation == 1) {
 			localProducer = childHost.Serve(replica);
 			REQUIRE(localProducer.Generation != 0);

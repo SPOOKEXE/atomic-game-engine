@@ -10,6 +10,7 @@
 #include <engine/game/Game.hpp>
 #include <engine/gui/SemanticSnapshotCodec.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
+#include <engine/render/capture/SceneTextures.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/ui/Fonts.hpp>
@@ -1216,7 +1217,7 @@ namespace studio {
 		// **Sampled to its extent rather than whole.** The texture is rounded up
 		// to a block and the world fills the corner, so drawing all of it would
 		// show the unwritten border down two edges.
-		const engine::render::SceneExtent extent = Renderer.SceneTextureExtent(index);
+		const engine::render::SceneExtent extent = engine::render::SceneTextureExtent(Renderer, index);
 		void *texture = Renderer.SceneTexture(index);
 		if (ViewportResults.size() <= index) {
 			ViewportResults.resize(index + 1);

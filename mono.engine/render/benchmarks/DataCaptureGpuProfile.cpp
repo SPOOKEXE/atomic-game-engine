@@ -5,6 +5,7 @@
 #include <engine/core/HeapProfile.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/render/capture/DataCaptureQueue.hpp>
 #include <engine/testing/Bench.hpp>
 
 #include <SDL3/SDL.h>
@@ -98,7 +99,8 @@ namespace {
 		const core::HeapTotals cpuBefore =
 			profile != nullptr ? core::HeapProfile::Totals() : core::HeapTotals{};
 		const auto started = Clock::now();
-		if (!renderer.QueueDataCapture(
+		if (!render::QueueDataCapture(
+				renderer,
 				{.SnapshotId = snapshot,
 				 .Pipeline = pipeline,
 				 .CaptureNode = core::Name("data-capture"),
@@ -115,7 +117,7 @@ namespace {
 		}
 		const render::FrameResult frame = renderer.Render(views, overlay, nullptr, false);
 		if (!frame.Submitted) {
-			renderer.CancelDataCapture(ticket);
+			render::CancelDataCapture(renderer, ticket);
 			if (profile != nullptr) ++profile->Drops;
 			return;
 		}
@@ -124,7 +126,7 @@ namespace {
 		uint32_t polls = 0;
 		const auto deadline = Clock::now() + std::chrono::seconds(5);
 		do {
-			poll = renderer.PollDataCapture(ticket);
+			poll = render::PollDataCapture(renderer, ticket);
 			++polls;
 			if (poll.Status == render::DataCaptureStatus::Pending) SDL_Delay(1);
 		} while (poll.Status == render::DataCaptureStatus::Pending && Clock::now() < deadline);
@@ -133,7 +135,7 @@ namespace {
 			profile != nullptr ? core::HeapProfile::Totals() : core::HeapTotals{};
 		if (poll.Status != render::DataCaptureStatus::Ready &&
 			poll.Status != render::DataCaptureStatus::Partial) {
-			renderer.CancelDataCapture(ticket);
+			render::CancelDataCapture(renderer, ticket);
 			if (profile != nullptr) ++profile->Drops;
 			return;
 		}

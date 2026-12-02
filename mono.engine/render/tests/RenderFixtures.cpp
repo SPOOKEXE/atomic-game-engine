@@ -9,8 +9,13 @@
 #include <engine/assets/Texture.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/render/capture/SceneTextures.hpp>
+#include <engine/render/raytrace/PathTracer.hpp>
+#include <engine/render/resources/BakeShader.hpp>
+#include <engine/render/resources/ResourceImageQueue.hpp>
 #include <engine/render/resources/ShaderAssembly.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
+#include <engine/render/resources/TextureStreaming.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/content/MaterialGraphs.hpp>
@@ -385,7 +390,7 @@ TEST_CASE(
 	REQUIRE(frame.Submitted);
 	REQUIRE(frame.Ran(core::Name("fixture-scaled-depth-export")));
 	// G-buffer attachments share the allocation; albedo reports its active fraction before publication.
-	const auto extent = fixture.Render.ResourceTextureExtent(core::Name("albedo"));
+	const auto extent = render::ResourceTextureExtent(fixture.Render, core::Name("albedo"));
 	CHECK(extent.U < 1.0f);
 	CHECK(extent.V < 1.0f);
 	const auto source = ProjectPlanes(planes, target.Width, target.Height, view.Camera, {});
@@ -462,10 +467,12 @@ TEST_CASE(
 	view.Lighting.OutdoorAmbient = {};
 	view.Lighting.Direct = {};
 	render::OverlayImage overlay;
-	const uint64_t litToken =
-		fixture.Render.QueueResourceImage(view.Pipeline, core::Name("fixture-lit-capture"), view.Slot);
-	const uint64_t godRaysToken =
-		fixture.Render.QueueResourceImage(view.Pipeline, core::Name("fixture-god-rays-capture"), view.Slot);
+	const uint64_t litToken = render::QueueResourceImage(
+		fixture.Render, view.Pipeline, core::Name("fixture-lit-capture"), view.Slot
+	);
+	const uint64_t godRaysToken = render::QueueResourceImage(
+		fixture.Render, view.Pipeline, core::Name("fixture-god-rays-capture"), view.Slot
+	);
 	REQUIRE(litToken != 0);
 	REQUIRE(godRaysToken != 0);
 	const auto frame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
@@ -494,7 +501,7 @@ TEST_CASE(
 	const auto await = [&fixture](uint64_t token) {
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 		while (std::chrono::steady_clock::now() < deadline) {
-			if (auto image = fixture.Render.TakeResourceImage(token)) return std::move(*image);
+			if (auto image = render::TakeResourceImage(fixture.Render, token)) return std::move(*image);
 			SDL_Delay(1);
 		}
 		FAIL("HDR fixture image did not complete");
@@ -2221,7 +2228,7 @@ TEST_CASE("a baked layer prefix draws as the live stack does", "[render][gpu][ma
 		if (!bake) return;
 		const auto baked = compiler.Compile(assembled.Bake, render::ShaderStage::Fragment, name);
 		INFO(baked.Error);
-		REQUIRE(plane.Fixture.Render.AddBakeShader(core::Name(name), baked.SpirV));
+		REQUIRE(render::AddBakeShader(plane.Fixture.Render, core::Name(name), baked.SpirV));
 	};
 	// Opacities written in, as the bake and this reference both have them.
 	install("stack.whole", scene::ComposeLayers("", stack, {}, true).Source, false);
@@ -2336,22 +2343,22 @@ TEST_CASE("streamed textures hold the detail views ask for inside a budget", "[r
 	auto &renderer = fixture.Render;
 	const size_t full = 1024 * 1024 * 4 * 4 / 3 + 64;
 	// Room for one texture at full detail and the other near its base.
-	renderer.SetTextureStreaming(full + 300 * 1024, 64 * 1024 * 1024, 64);
+	render::SetTextureStreaming(renderer, full + 300 * 1024, 64 * 1024 * 1024, 64);
 	REQUIRE(renderer.AddTexture(core::Name("stream.a"), Chained(1024, 200)));
 	REQUIRE(renderer.AddTexture(core::Name("stream.b"), Chained(1024, 100)));
-	auto a = renderer.TextureStreaming(core::Name("stream.a"));
+	auto a = render::TextureStreaming(renderer, core::Name("stream.a"));
 	REQUIRE(a.Streamed);
 	CHECK(a.Base == 4);
 	CHECK(a.Resident == 4);
 	for (int step = 0; step < 8; ++step) {
-		renderer.PrewarmTexture(core::Name("stream.a"), 0, 2);
-		renderer.PrewarmTexture(core::Name("stream.b"), 0, 2);
+		render::PrewarmTexture(renderer, core::Name("stream.a"), 0, 2);
+		render::PrewarmTexture(renderer, core::Name("stream.b"), 0, 2);
 		render::OverlayImage overlay;
 		(void)renderer.Render(std::span<const render::View>{}, overlay, nullptr, false);
-		CHECK(renderer.TextureBytes() <= full + 300 * 1024);
+		CHECK(render::TextureBytes(renderer) <= full + 300 * 1024);
 	}
-	a = renderer.TextureStreaming(core::Name("stream.a"));
-	const auto b = renderer.TextureStreaming(core::Name("stream.b"));
+	a = render::TextureStreaming(renderer, core::Name("stream.a"));
+	const auto b = render::TextureStreaming(renderer, core::Name("stream.b"));
 	INFO("a " << a.Resident << " b " << b.Resident);
 	// Asked for equally: the budget holds both short of full, evenly.
 	CHECK(a.Resident == b.Resident);
@@ -2362,8 +2369,8 @@ TEST_CASE("streamed textures hold the detail views ask for inside a budget", "[r
 		render::OverlayImage overlay;
 		(void)renderer.Render(std::span<const render::View>{}, overlay, nullptr, false);
 	}
-	CHECK(renderer.TextureStreaming(core::Name("stream.a")).Resident == 4);
-	CHECK(renderer.TextureStreaming(core::Name("stream.b")).Resident == 4);
+	CHECK(render::TextureStreaming(renderer, core::Name("stream.a")).Resident == 4);
+	CHECK(render::TextureStreaming(renderer, core::Name("stream.b")).Resident == 4);
 }
 
 TEST_CASE(
@@ -2373,7 +2380,7 @@ TEST_CASE(
 	PlaneScene plane(core::Name("fixture.white"));
 	plane.Target = render::SceneTarget{1024, 512};
 	const size_t budget = 6 * 1024 * 1024;
-	plane.Fixture.Render.SetTextureStreaming(budget, 2 * 1024 * 1024, 32);
+	render::SetTextureStreaming(plane.Fixture.Render, budget, 2 * 1024 * 1024, 32);
 	// A row of planes down the view, each with its own 512 texture.
 	std::vector<scene::DrawInstance> row;
 	for (int index = 0; index < 8; ++index) {
@@ -2394,12 +2401,12 @@ TEST_CASE(
 		plane.View.CameraFrame.Position = {0, 0, z};
 		for (int frame = 0; frame < frames; ++frame) {
 			(void)plane.Capture();
-			peak = std::max(peak, plane.Fixture.Render.TextureBytes());
+			peak = std::max(peak, render::TextureBytes(plane.Fixture.Render));
 		}
 	};
 	travel(0, 12);
-	const auto near = plane.Fixture.Render.TextureStreaming(core::Name("street.0"));
-	const auto far = plane.Fixture.Render.TextureStreaming(core::Name("street.7"));
+	const auto near = render::TextureStreaming(plane.Fixture.Render, core::Name("street.0"));
+	const auto far = render::TextureStreaming(plane.Fixture.Render, core::Name("street.7"));
 	INFO(
 		"near " << near.Resident << "/" << near.Requested << " far " << far.Resident << "/" << far.Requested
 	);
@@ -2409,16 +2416,16 @@ TEST_CASE(
 	for (float z = 0; z > -42; z -= 6)
 		travel(z, 4);
 	travel(-42, 12);
-	CHECK(plane.Fixture.Render.TextureStreaming(core::Name("street.7")).Resident <= 1);
+	CHECK(render::TextureStreaming(plane.Fixture.Render, core::Name("street.7")).Resident <= 1);
 	CHECK(
-		plane.Fixture.Render.TextureStreaming(core::Name("street.0")).Resident >
-		plane.Fixture.Render.TextureStreaming(core::Name("street.7")).Resident
+		render::TextureStreaming(plane.Fixture.Render, core::Name("street.0")).Resident >
+		render::TextureStreaming(plane.Fixture.Render, core::Name("street.7")).Resident
 	);
 	// A teleport back, prewarmed: detail is there on arrival.
-	plane.Fixture.Render.PrewarmTexture(core::Name("street.0"), 0, 30);
+	render::PrewarmTexture(plane.Fixture.Render, core::Name("street.0"), 0, 30);
 	for (int frame = 0; frame < 10; ++frame)
 		travel(-42, 1);
-	CHECK(plane.Fixture.Render.TextureStreaming(core::Name("street.0")).Resident == 0);
+	CHECK(render::TextureStreaming(plane.Fixture.Render, core::Name("street.0")).Resident == 0);
 	CHECK(peak <= budget);
 }
 
@@ -2456,7 +2463,7 @@ namespace {
 		plane.View.Instances = plane.Drawn;
 		Traced out;
 		out.Width = plane.Target.Width;
-		REQUIRE(plane.Fixture.Render.TraceReference(plane.View, samples, out.Pixels));
+		REQUIRE(engine::render::TraceReference(plane.Fixture.Render, plane.View, samples, out.Pixels));
 		return out;
 	}
 }
@@ -2516,7 +2523,7 @@ TEST_CASE("path tracing carries a red wall's colour onto a white floor", "[rende
 	const glm::vec3 early = bled;
 	const auto later = Trace(plane, {floor, wall}, 64).Around(x, y, 1);
 	const auto latest = Trace(plane, {floor, wall}, 128).Around(x, y, 1);
-	CHECK(plane.Fixture.Render.ReferenceSamples() == 64 + 64 + 128);
+	CHECK(engine::render::ReferenceSamples(plane.Fixture.Render) == 64 + 64 + 128);
 	CHECK(glm::length(latest - later) <= glm::length(later - early) + 1e-3f);
 }
 

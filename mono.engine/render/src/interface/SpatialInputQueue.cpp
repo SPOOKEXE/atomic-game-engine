@@ -1,3 +1,4 @@
+#include <engine/render/capture/SpatialDepth.hpp>
 #include <engine/render/interface/SpatialCanvas.hpp>
 #include <engine/render/interface/SpatialInputQueue.hpp>
 
@@ -43,19 +44,19 @@ namespace engine::render {
 		  public:
 			explicit RendererDepth(Renderer &renderer) : Device(renderer) {}
 			SpatialDepthFrameStatus Status(SpatialDepthFrameKey key) override {
-				return Device.SpatialDepthStatus(key);
+				return render::SpatialDepthStatus(Device, key);
 			}
 			std::optional<SpatialDepthFrameInfo> Info(SpatialDepthFrameKey key) override {
-				return Device.SpatialDepthInfo(key);
+				return render::SpatialDepthInfo(Device, key);
 			}
 			uint64_t Queue(SpatialDepthFrameKey key, uint32_t x, uint32_t y) override {
-				return Device.QueueSpatialDepth(key, x, y);
+				return render::QueueSpatialDepth(Device, key, x, y);
 			}
 			SpatialDepthReadbackResult Take(SpatialDepthFrameKey key, uint64_t token) override {
-				return Device.TakeSpatialDepth(key, token);
+				return render::TakeSpatialDepth(Device, key, token);
 			}
 			bool Cancel(SpatialDepthFrameKey key, uint64_t token) override {
-				return Device.CancelSpatialDepth(key, token);
+				return render::CancelSpatialDepth(Device, key, token);
 			}
 
 		  private:

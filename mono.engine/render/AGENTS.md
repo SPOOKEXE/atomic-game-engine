@@ -52,6 +52,28 @@ which was true of `Renderer.hpp` and false of the module. If a third header
 grows an SDL type, the question to answer here is why it is not a fourth
 mistake.
 
+## A feature is a header of free functions, not members of `Renderer`
+
+`Renderer.hpp` is included by about 300 build outputs, so every line added to
+it rebuilds most of the tree. `Renderer` keeps the core: lifetime, frames,
+meshes, textures, shaders, pipelines and settings. A feature (path tracing,
+texture streaming, image graphs, data capture, scene and resource capture,
+portal images, spatial depth, pipeline observation) is declared as free
+functions in `engine::render`, first parameter `Renderer &`, in its own header
+under `include/engine/render/<area>/`:
+
+    render::TraceReference(renderer, view, 64, rgba);   // raytrace/PathTracer.hpp
+
+The definition stays in `src/` and reaches the private state through the one
+friend that exists for this, `src/RendererAccess.hpp`:
+
+    auto &State = RendererAccess::State(renderer);
+
+A new feature therefore adds a header and a definition and leaves
+`Renderer.hpp` alone. Add a member only when the core itself changes. A
+widely included header that only passes a `Renderer &` along declares
+`class Renderer;` instead of including `Renderer.hpp`.
+
 ## What crosses into this module is `scene`, and the conversion happens here
 
 `Renderer::Render` takes `scene::DrawInstance` and `scene::Camera`. It used to

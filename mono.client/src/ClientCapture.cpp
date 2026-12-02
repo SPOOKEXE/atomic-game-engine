@@ -5,7 +5,9 @@
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/portal/PortalImageImport.hpp>
+#include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
@@ -146,7 +148,7 @@ namespace client {
 			// CaptureFrame runs before this frame's render. These are completed work
 			// and residency observed at that boundary, with no guessed upload sizes.
 			frame["previous_render_uploaded_bytes"] = LastFrame.UploadedBytes;
-			const auto import = Renderer.PortalImageUsage();
+			const auto import = render::PortalImageUsage(Renderer);
 			frame["portal_import"] = {
 				{"images", import.Images},
 				{"pending_cpu_bytes", import.PendingCpuBytes},
@@ -607,7 +609,7 @@ namespace client {
 				std::ofstream metadata(stem.string() + ".json");
 				metadata << frame.dump() << '\n';
 				if (!metadata) ENGINE_ERROR("cannot write frame metadata at '{}'", stem.string());
-				Renderer.RequestSceneCapture(stem.string() + ".bmp", view.Slot);
+				render::RequestSceneCapture(Renderer, stem.string() + ".bmp", view.Slot);
 			}
 			if (ShouldObserveClientFrame(*this, FramesDrawn)) {
 				auto objects = CopyFrameObjects(view);

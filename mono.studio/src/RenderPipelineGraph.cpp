@@ -1181,7 +1181,7 @@ namespace studio {
 		const ang::Graph &graph,
 		const RenderGraph &built,
 		const PipelineProfile &profile,
-		const engine::render::Renderer::PipelineRun &run,
+		const engine::render::PipelineRun &run,
 		ang::Plan &plan,
 		ang::RunReport &report,
 		ang::RunTimeline &timeline

@@ -1,6 +1,7 @@
 #include "portal/PortalResidentImages.hpp"
 
 #include <engine/render/Renderer.hpp>
+#include <engine/render/resources/ResourceImageQueue.hpp>
 
 #include <algorithm>
 
@@ -33,7 +34,7 @@ namespace engine::render {
 				return false;
 			}
 			if (entry.Token != 0) {
-				Render.CancelResourceImage(entry.Token);
+				render::CancelResourceImage(Render, entry.Token);
 			}
 			return true;
 		});
@@ -84,7 +85,7 @@ namespace engine::render {
 		uint64_t token,
 		Time now
 	) {
-		if (!Expire(now) || !Render.CanPublishResourceImage(token, receipt.Width, receipt.Height) ||
+		if (!Expire(now) || !render::CanPublishResourceImage(Render, token, receipt.Width, receipt.Height) ||
 			std::any_of(Entries.begin(), Entries.end(), [token](const Entry &entry) {
 				return entry.Token == token;
 			})) {
@@ -116,7 +117,7 @@ namespace engine::render {
 				*entry->Receipt != receipt) {
 				continue;
 			}
-			const auto handle = Render.AdoptResourceImage(entry->Token, entry->Binding);
+			const auto handle = render::AdoptResourceImage(Render, entry->Token, entry->Binding);
 			if (handle != 0) {
 				Entries.erase(entry);
 			}
@@ -130,7 +131,7 @@ namespace engine::render {
 				return false;
 			}
 			if (entry.Token != 0) {
-				Render.CancelResourceImage(entry.Token);
+				render::CancelResourceImage(Render, entry.Token);
 			}
 			return true;
 		});
@@ -141,7 +142,7 @@ namespace engine::render {
 				return false;
 			}
 			if (entry.Token != 0) {
-				Render.CancelResourceImage(entry.Token);
+				render::CancelResourceImage(Render, entry.Token);
 			}
 			return true;
 		});
@@ -149,7 +150,7 @@ namespace engine::render {
 	void PortalResidentImages::Clear() {
 		for (auto &entry : Entries) {
 			if (entry.Token != 0) {
-				Render.CancelResourceImage(entry.Token);
+				render::CancelResourceImage(Render, entry.Token);
 			}
 		}
 		Entries.clear();

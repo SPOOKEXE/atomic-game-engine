@@ -1,3 +1,4 @@
+#include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "SecondSurfaceDepth.hpp"
 #include "capture/AmbientOcclusionCapture.hpp"
@@ -6,6 +7,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/render/resources/ResourceImageQueue.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -15,35 +17,39 @@
 #include <utility>
 
 namespace engine::render {
-	bool Renderer::CanPublishResourceImage(uint64_t token, uint32_t width, uint32_t height) const {
-		RequireOwningThread("CanPublishResourceImage");
-		return token != 0 && std::any_of(
-								 State->GraphResources.Images.begin(),
-								 State->GraphResources.Images.end(),
-								 [&](const Impl::ResourceImageSlot &slot) {
-									 return slot.Image.Request.Token == token && !slot.Cancelled &&
-											slot.Resident != nullptr &&
-											slot.Image.Request.Delivery == ResourceImageDelivery::Resident &&
-											slot.Image.Status == ResourceImageStatus::Ok &&
-											slot.Image.Width == width && slot.Image.Height == height &&
-											(slot.Phase == Impl::ResourceImagePhase::Submitted ||
-											 slot.Phase == Impl::ResourceImagePhase::Ready);
-								 }
-							 );
+	bool CanPublishResourceImage(const Renderer &renderer, uint64_t token, uint32_t width, uint32_t height) {
+		const auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "CanPublishResourceImage");
+		return token != 0 &&
+			   std::any_of(
+				   State->GraphResources.Images.begin(),
+				   State->GraphResources.Images.end(),
+				   [&](const RendererAccess::Impl::ResourceImageSlot &slot) {
+					   return slot.Image.Request.Token == token && !slot.Cancelled &&
+							  slot.Resident != nullptr &&
+							  slot.Image.Request.Delivery == ResourceImageDelivery::Resident &&
+							  slot.Image.Status == ResourceImageStatus::Ok && slot.Image.Width == width &&
+							  slot.Image.Height == height &&
+							  (slot.Phase == RendererAccess::Impl::ResourceImagePhase::Submitted ||
+							   slot.Phase == RendererAccess::Impl::ResourceImagePhase::Ready);
+				   }
+			   );
 	}
 
-	uint64_t Renderer::QueueResourceImage(
+	uint64_t QueueResourceImage(
+		Renderer &renderer,
 		core::Name pipeline,
 		core::Name node,
 		size_t viewSlot,
 		ResourceImageDelivery delivery,
 		std::string expectedSnapshotId
 	) {
-		RequireOwningThread("QueueResourceImage");
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "QueueResourceImage");
 		if (expectedSnapshotId.empty()) {
 			uint64_t token = 0;
 			return QueueResourceImages(
-					   pipeline, std::span(&node, 1), viewSlot, delivery, std::span(&token, 1)
+					   renderer, pipeline, std::span(&node, 1), viewSlot, delivery, std::span(&token, 1)
 				   )
 					   ? token
 					   : 0;
@@ -57,18 +63,20 @@ namespace engine::render {
 			.Delivery = delivery,
 			.ExpectedSnapshotId = std::move(expectedSnapshotId),
 		};
-		if (!RequestResourceImage(request)) return 0;
+		if (!RequestResourceImage(renderer, request)) return 0;
 		return State->GraphResources.NextResourceImageToken++;
 	}
 
-	bool Renderer::QueueResourceImages(
+	bool QueueResourceImages(
+		Renderer &renderer,
 		core::Name pipeline,
 		std::span<const core::Name> nodes,
 		size_t viewSlot,
 		ResourceImageDelivery delivery,
 		std::span<uint64_t> tokens
 	) {
-		RequireOwningThread("QueueResourceImages");
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "QueueResourceImages");
 		if (nodes.empty() || nodes.size() > State->GraphResources.Images.size() ||
 			tokens.size() != nodes.size())
 			return false;
@@ -82,14 +90,15 @@ namespace engine::render {
 			const bool occupied = std::any_of(
 				State->GraphResources.Images.begin(),
 				State->GraphResources.Images.end(),
-				[token](const Impl::ResourceImageSlot &slot) {
-					return slot.Phase != Impl::ResourceImagePhase::Free && slot.Image.Request.Token == token;
+				[token](const RendererAccess::Impl::ResourceImageSlot &slot) {
+					return slot.Phase != RendererAccess::Impl::ResourceImagePhase::Free &&
+						   slot.Image.Request.Token == token;
 				}
 			);
 			if (occupied) continue;
 			requests[next] = {token, pipeline, nodes[next], viewSlot, delivery};
 			if (++next != nodes.size()) continue;
-			if (!RequestResourceImages(std::span(requests).first(next))) return false;
+			if (!RequestResourceImages(renderer, std::span(requests).first(next))) return false;
 			for (size_t index = 0; index < next; ++index)
 				tokens[index] = requests[index].Token;
 			return true;
@@ -97,34 +106,38 @@ namespace engine::render {
 		return false;
 	}
 
-	std::optional<ResourceImage> Renderer::TakeResourceImage(uint64_t token) {
-		RequireOwningThread("TakeResourceImage");
+	std::optional<ResourceImage> TakeResourceImage(Renderer &renderer, uint64_t token) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "TakeResourceImage");
 		if (State->Device != nullptr) {
 			State->PollSceneFrames();
 		}
-		for (Impl::ResourceImageSlot &slot : State->GraphResources.Images) {
-			if (slot.Phase == Impl::ResourceImagePhase::Ready && slot.Image.Request.Token == token &&
+		for (RendererAccess::Impl::ResourceImageSlot &slot : State->GraphResources.Images) {
+			if (slot.Phase == RendererAccess::Impl::ResourceImagePhase::Ready &&
+				slot.Image.Request.Token == token &&
 				slot.Image.Request.Delivery == ResourceImageDelivery::CopiedPixels) {
 				ResourceImage image = std::move(slot.Image);
 				slot.Image = {};
-				slot.Phase = Impl::ResourceImagePhase::Free;
+				slot.Phase = RendererAccess::Impl::ResourceImagePhase::Free;
 				return image;
 			}
 		}
 		return {};
 	}
 
-	bool Renderer::RequestResourceImage(const ResourceImageRequest &request) {
-		return RequestResourceImages(std::span(&request, 1));
+	bool RequestResourceImage(Renderer &renderer, const ResourceImageRequest &request) {
+		auto &State = RendererAccess::State(renderer);
+		return RequestResourceImages(renderer, std::span(&request, 1));
 	}
 
-	bool Renderer::RequestResourceImages(std::span<const ResourceImageRequest> requests) {
-		RequireOwningThread("RequestResourceImages");
+	bool RequestResourceImages(Renderer &renderer, std::span<const ResourceImageRequest> requests) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "RequestResourceImages");
 		if (State->Device == nullptr || requests.empty() ||
 			requests.size() > State->GraphResources.Images.size())
 			return false;
 		const auto &first = requests.front();
-		const Impl::InstalledPipeline *pipeline = State->PipelineFor(first.Pipeline);
+		const RendererAccess::Impl::InstalledPipeline *pipeline = State->PipelineFor(first.Pipeline);
 		if (pipeline == nullptr || (first.Pipeline.IsValid() && first.Pipeline != pipeline->Name))
 			return false;
 		for (size_t index = 0; index < requests.size(); ++index) {
@@ -208,7 +221,7 @@ namespace engine::render {
 		State->PollSceneFrames();
 		size_t available = 0;
 		for (const auto &slot : State->GraphResources.Images) {
-			if (slot.Phase == Impl::ResourceImagePhase::Free) {
+			if (slot.Phase == RendererAccess::Impl::ResourceImagePhase::Free) {
 				++available;
 				continue;
 			}
@@ -222,22 +235,26 @@ namespace engine::render {
 		// Validation and capacity checks finish before any slot changes ownership.
 		size_t next = 0;
 		for (auto &slot : State->GraphResources.Images) {
-			if (slot.Phase != Impl::ResourceImagePhase::Free) continue;
+			if (slot.Phase != RendererAccess::Impl::ResourceImagePhase::Free) continue;
 			slot.Image = {};
 			slot.Image.Request = requests[next++];
 			slot.Image.Request.Pipeline = pipeline->Name;
 			slot.Cancelled = false;
-			slot.Phase = Impl::ResourceImagePhase::Queued;
+			slot.Phase = RendererAccess::Impl::ResourceImagePhase::Queued;
 			if (next == requests.size()) break;
 		}
 		return true;
 	}
 
-	std::optional<std::vector<ResourceImage>> Renderer::TakeResourceImages(std::span<const uint64_t> tokens) {
-		RequireOwningThread("TakeResourceImages");
+	std::optional<std::vector<ResourceImage>>
+	TakeResourceImages(Renderer &renderer, std::span<const uint64_t> tokens) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "TakeResourceImages");
 		if (tokens.empty() || tokens.size() > State->GraphResources.Images.size()) return {};
 		if (State->Device != nullptr) State->PollSceneFrames();
-		std::array<Impl::ResourceImageSlot *, std::tuple_size_v<decltype(State->GraphResources.Images)>>
+		std::array<
+			RendererAccess::Impl::ResourceImageSlot *,
+			std::tuple_size_v<decltype(State->GraphResources.Images)>>
 			selected{};
 		for (size_t index = 0; index < tokens.size(); ++index) {
 			if (tokens[index] == 0) return {};
@@ -245,7 +262,7 @@ namespace engine::render {
 				if (tokens[previous] == tokens[index]) return {};
 			for (auto &slot : State->GraphResources.Images) {
 				if (slot.Image.Request.Token == tokens[index] &&
-					slot.Phase == Impl::ResourceImagePhase::Ready &&
+					slot.Phase == RendererAccess::Impl::ResourceImagePhase::Ready &&
 					slot.Image.Request.Delivery == ResourceImageDelivery::CopiedPixels) {
 					selected[index] = &slot;
 					break;
@@ -259,30 +276,32 @@ namespace engine::render {
 			auto &slot = *selected[index];
 			images.push_back(std::move(slot.Image));
 			slot.Image = {};
-			slot.Phase = Impl::ResourceImagePhase::Free;
+			slot.Phase = RendererAccess::Impl::ResourceImagePhase::Free;
 		}
 		return images;
 	}
 
-	bool Renderer::CancelResourceImage(uint64_t token) {
-		RequireOwningThread("CancelResourceImage");
-		for (Impl::ResourceImageSlot &slot : State->GraphResources.Images) {
-			if (slot.Phase == Impl::ResourceImagePhase::Free || slot.Image.Request.Token != token) {
+	bool CancelResourceImage(Renderer &renderer, uint64_t token) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "CancelResourceImage");
+		for (RendererAccess::Impl::ResourceImageSlot &slot : State->GraphResources.Images) {
+			if (slot.Phase == RendererAccess::Impl::ResourceImagePhase::Free ||
+				slot.Image.Request.Token != token) {
 				continue;
 			}
 #if ENGINE_ASSERTS_ENABLED
 			const bool firstCancellation = !slot.Cancelled;
 #endif
 			slot.Cancelled = true;
-			if (slot.Phase == Impl::ResourceImagePhase::Queued ||
-				slot.Phase == Impl::ResourceImagePhase::Ready) {
+			if (slot.Phase == RendererAccess::Impl::ResourceImagePhase::Queued ||
+				slot.Phase == RendererAccess::Impl::ResourceImagePhase::Ready) {
 				State->ReleaseResidentImage(slot);
 				slot.Image = {};
-				slot.Phase = Impl::ResourceImagePhase::Free;
+				slot.Phase = RendererAccess::Impl::ResourceImagePhase::Free;
 			}
 #if ENGINE_ASSERTS_ENABLED
 			test_support::ObservePortalRendererTerminal(
-				{this,
+				{&renderer,
 				 test_support::PortalRendererTerminalKind::CancelResourceImage,
 				 token,
 				 firstCancellation}
@@ -292,26 +311,27 @@ namespace engine::render {
 		}
 #if ENGINE_ASSERTS_ENABLED
 		test_support::ObservePortalRendererTerminal(
-			{this, test_support::PortalRendererTerminalKind::CancelResourceImage, token, false}
+			{&renderer, test_support::PortalRendererTerminalKind::CancelResourceImage, token, false}
 		);
 #endif
 		return false;
 	}
 
-	std::vector<ResourceImage> Renderer::TakeResourceImages() {
-		RequireOwningThread("TakeResourceImages");
+	std::vector<ResourceImage> TakeResourceImages(Renderer &renderer) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "TakeResourceImages");
 		if (State->Device != nullptr) {
 			State->PollSceneFrames();
 		}
 		std::vector<ResourceImage> images;
-		for (Impl::ResourceImageSlot &slot : State->GraphResources.Images) {
-			if (slot.Phase != Impl::ResourceImagePhase::Ready ||
+		for (RendererAccess::Impl::ResourceImageSlot &slot : State->GraphResources.Images) {
+			if (slot.Phase != RendererAccess::Impl::ResourceImagePhase::Ready ||
 				slot.Image.Request.Delivery != ResourceImageDelivery::CopiedPixels) {
 				continue;
 			}
 			images.push_back(std::move(slot.Image));
 			slot.Image = {};
-			slot.Phase = Impl::ResourceImagePhase::Free;
+			slot.Phase = RendererAccess::Impl::ResourceImagePhase::Free;
 		}
 		return images;
 	}

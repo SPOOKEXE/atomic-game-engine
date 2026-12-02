@@ -10,6 +10,7 @@
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/render/capture/SceneTextures.hpp>
 #include <engine/testing/Bench.hpp>
 
 #include <SDL3/SDL.h>
@@ -450,7 +451,7 @@ namespace {
 		uint32_t height
 	) {
 		budget.Begin();
-		const auto extent = renderer.ResourceTextureExtent(resource);
+		const auto extent = render::ResourceTextureExtent(renderer, resource);
 		if (extent.DrawnWidth != width || extent.DrawnHeight != height || width != 1920 || height != 1080)
 			throw std::runtime_error("grid oracle source extent mismatch");
 		auto *device = static_cast<SDL_GPUDevice *>(renderer.Backend().Device);

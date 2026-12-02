@@ -5,6 +5,7 @@
 #include <engine/imagegraph/Reference.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/compute/ImageGraphMeshes.hpp>
+#include <engine/render/resources/TextureBand.hpp>
 #include <engine/render/resources/TextureTable.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 
@@ -178,7 +179,7 @@ namespace engine::render {
 			renderer.DropTexture(Uploads.front().Texture, Uploads.front().Owner);
 			Uploads.erase(Uploads.begin());
 		}
-		const auto status = renderer.AddTextureBand(job.Texture, job.Result.Texture, BAND_BYTES, job.Owner);
+		const auto status = AddTextureBand(renderer, job.Texture, job.Result.Texture, BAND_BYTES, job.Owner);
 		if (status == TextureBandStatus::Partial) return true;
 		const bool added = status == TextureBandStatus::Added;
 		if (added)

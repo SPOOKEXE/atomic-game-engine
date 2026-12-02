@@ -17,6 +17,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/render/capture/SceneTextures.hpp>
 #include <engine/render/resources/ShaderAssembly.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
@@ -226,7 +227,7 @@ namespace studio {
 			MaterialPreviewTextures[next] =
 				core::Name(std::string("studio.material-preview/image") + std::to_string(next));
 		}
-		if (Renderer.CaptureSceneTexture(PreviewSlot(), MaterialPreviewTextures[next])) {
+		if (render::CaptureSceneTexture(Renderer, PreviewSlot(), MaterialPreviewTextures[next])) {
 			if (void *handle = Renderer.TextureHandle(MaterialPreviewTextures[next]); handle != nullptr) {
 				MaterialPreviewHandle = handle;
 				MaterialPreviewShown = next;

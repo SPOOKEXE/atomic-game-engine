@@ -23,7 +23,7 @@ namespace engine::render {
 		imagegraph::SourceInterpretation Interpretation = imagegraph::SourceInterpretation::Colour;
 		// The texture's name identifies its pixels, so it need only be resident while an
 		// evaluation reads it. Width, Height and Format describe it while it is not;
-		// `Renderer::ImageGraphNeededSource` says when to provide it.
+		// `ImageGraphNeededSource` says when to provide it.
 		bool ContentAddressed = false;
 		// Declared extent of a content-addressed texture.
 		uint32_t Width = 0, Height = 0;

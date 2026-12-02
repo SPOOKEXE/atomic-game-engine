@@ -3,6 +3,7 @@
 #include <engine/assets/Mesh.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/render/resources/ResourceImageQueue.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <glm/gtc/quaternion.hpp>
@@ -84,13 +85,13 @@ namespace {
 
 	test::CapturedImage Capture(Renderer &renderer, View view) {
 		const auto node = EXPORTS.at(view.Slot);
-		const auto token = renderer.QueueResourceImage(PIPELINE, node, view.Slot);
+		const auto token = render::QueueResourceImage(renderer, PIPELINE, node, view.Slot);
 		REQUIRE(token != 0);
 		OverlayImage overlay;
 		REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(node));
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 		while (std::chrono::steady_clock::now() < deadline) {
-			if (const auto captured = renderer.TakeResourceImage(token)) {
+			if (const auto captured = render::TakeResourceImage(renderer, token)) {
 				REQUIRE(captured->Status == ResourceImageStatus::Ok);
 				REQUIRE(captured->Width == EXTENT);
 				REQUIRE(captured->Height == EXTENT);

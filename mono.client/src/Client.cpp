@@ -45,9 +45,11 @@
 #include <engine/parallel/ProcessChannel.hpp>
 #include <engine/parallel/Settings.hpp>
 #include <engine/physics/Clock.hpp>
+#include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/interface/DebugText.hpp>
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/render/resources/MeshTable.hpp>
+#include <engine/render/resources/TextureStreaming.hpp>
 #include <engine/render/resources/TextureTable.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
@@ -480,8 +482,11 @@ namespace client {
 				Settings.TextureBudgetBytes != 0
 					? std::min(Settings.TextureStreamingBytes, Settings.TextureBudgetBytes / 4 * 3)
 					: Settings.TextureStreamingBytes;
-			Renderer.SetTextureStreaming(
-				streaming, Settings.TextureStreamingUploadBytes, client::Options::TEXTURE_STREAMING_BASE_SIDE
+			engine::render::SetTextureStreaming(
+				Renderer,
+				streaming,
+				Settings.TextureStreamingUploadBytes,
+				client::Options::TEXTURE_STREAMING_BASE_SIDE
 			);
 			ENGINE_INFO(
 				"texture streaming: {} MiB, {} MiB a frame",
@@ -5513,7 +5518,7 @@ namespace client {
 		// still ends when it was told to.
 		if (!Settings.Capture.empty() && Settings.MaximumFrames > 1 &&
 			FramesDrawn == Settings.MaximumFrames - 2) {
-			Renderer.RequestSceneCapture(Settings.Capture);
+			engine::render::RequestSceneCapture(Renderer, Settings.Capture);
 		}
 
 		{

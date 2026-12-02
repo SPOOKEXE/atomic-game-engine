@@ -4,6 +4,7 @@
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/render/capture/DataCaptureQueue.hpp>
 #include <engine/render/capture/DataFactoryHookBind.hpp>
 
 #include <glm/gtc/matrix_inverse.hpp>
@@ -226,7 +227,7 @@ namespace engine::render {
 				   status != ViewMutationStatus::AppliedAwaitingRestore;
 		}
 		void Release(BatchSlot &batch) {
-			if (batch.Submitted) RendererRef.CancelDataCapture(batch.Ticket);
+			if (batch.Submitted) CancelDataCapture(RendererRef, batch.Ticket);
 			ReadyBytes -= batch.AccountedBytes;
 			if (batch.AccountedBytes != 0)
 				core::Metrics::Count("render.data_capture_hook.released_bytes", batch.AccountedBytes);
@@ -243,7 +244,7 @@ namespace engine::render {
 			core::Metrics::Observe("render.data_capture_hook.readback_polls", batch.PollAttempts);
 		}
 		void Fail(BatchSlot &batch, DataCaptureStatus status) {
-			if (batch.Submitted) RendererRef.CancelDataCapture(batch.Ticket);
+			if (batch.Submitted) CancelDataCapture(RendererRef, batch.Ticket);
 			if (status != DataCaptureStatus::Cancelled) RecordReadback(batch);
 			if (status != DataCaptureStatus::Cancelled)
 				core::Metrics::Count("render.data_capture_hook.drops", 1);
@@ -530,7 +531,7 @@ namespace engine::render {
 			context.PipelineRevision != request.PipelineRevision)
 			return {.Status = HookBindStatus::Invalid, .Batch = {}};
 		core::Metrics::Count("render.data_capture_hook.dispatches", 1);
-		if (!State->RendererRef.QueueDataCapture(pending.Request, pending.Ticket)) {
+		if (!QueueDataCapture(State->RendererRef, pending.Request, pending.Ticket)) {
 			core::Metrics::Count("render.data_capture_hook.backpressure", 1);
 			return {.Status = HookBindStatus::Backpressured, .Batch = {}};
 		}
@@ -666,7 +667,7 @@ namespace engine::render {
 			if (!batch.Used || !batch.Submitted || batch.Ready) continue;
 			++batch.PollAttempts;
 			core::Metrics::Count("render.data_capture_hook.readback_poll_calls", 1);
-			DataCapturePoll poll = State->RendererRef.PollDataCapture(batch.Ticket);
+			DataCapturePoll poll = PollDataCapture(State->RendererRef, batch.Ticket);
 			if (poll.Status == DataCaptureStatus::Pending) {
 				if (batch.PollAttempts >= MAX_DATA_FACTORY_PENDING_PUMPS)
 					State->Fail(batch, DataCaptureStatus::Failed);

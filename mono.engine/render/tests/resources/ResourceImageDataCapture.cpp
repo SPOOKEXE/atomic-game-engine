@@ -2,6 +2,9 @@
 // snapshot binding and mesh UV interpolation.
 #include "ResourceImageFixture.hpp"
 
+#include <engine/render/capture/DataCaptureQueue.hpp>
+#include <engine/render/resources/ResourceImageQueue.hpp>
+
 TEST_SUITE_ID("engine.render.resourceimagedatacapture")
 
 TEST_CASE("captured RGB Gaussian noise is deterministic and preserves alpha", "[render][data-capture]") {
@@ -217,7 +220,7 @@ TEST_CASE("default data capture records source depth and normal planes", "[rende
 		.ViewSlot = 0,
 		.ExpectedSnapshotId = view.SnapshotId,
 	};
-	REQUIRE(renderer.RequestResourceImage(request));
+	REQUIRE(render::RequestResourceImage(renderer, request));
 	render::OverlayImage overlay;
 	const render::ResourceImageRequest baselineRequest{
 		9, pipelineName, core::Name("background-lighting-baseline"), 0
@@ -225,8 +228,8 @@ TEST_CASE("default data capture records source depth and normal planes", "[rende
 	const render::ResourceImageRequest directionalRequest{
 		10, pipelineName, core::Name("background-directional-response"), 0
 	};
-	REQUIRE(renderer.RequestResourceImage(baselineRequest));
-	REQUIRE(renderer.RequestResourceImage(directionalRequest));
+	REQUIRE(render::RequestResourceImage(renderer, baselineRequest));
+	REQUIRE(render::RequestResourceImage(renderer, directionalRequest));
 	const auto depthClearsBefore = counter("render.empty_depth.clears");
 	const auto lightingClearsBefore = counter("render.empty_lighting.clears");
 	const auto emptyFrame = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
@@ -297,7 +300,7 @@ TEST_CASE("default data capture records source depth and normal planes", "[rende
 	const render::ResourceImageRequest ambient{
 		2, pipelineName, core::Name("data-capture-ambient-occlusion"), 0
 	};
-	REQUIRE(renderer.RequestResourceImage(ambient));
+	REQUIRE(render::RequestResourceImage(renderer, ambient));
 	REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(ambient.Node));
 	const auto occlusion = AwaitImage(renderer, ambient.Token);
 	CHECK(occlusion.Status == render::ResourceImageStatus::Ok);
@@ -330,7 +333,7 @@ TEST_CASE("default data capture records source depth and normal planes", "[rende
 	const render::ResourceImageRequest cached{
 		6, pipelineName, core::Name("data-capture-ambient-occlusion"), 0
 	};
-	REQUIRE(renderer.RequestResourceImage(cached));
+	REQUIRE(render::RequestResourceImage(renderer, cached));
 	const render::FrameResult cachedFrame = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
 	REQUIRE(cachedFrame.Ran(cached.Node));
 	CHECK_FALSE(cachedFrame.Ran(core::Name("ssao")));
@@ -350,9 +353,9 @@ TEST_CASE("default data capture records source depth and normal planes", "[rende
 	const render::ResourceImageRequest geometryAmbient{
 		8, pipelineName, core::Name("data-capture-ambient-occlusion"), 0
 	};
-	REQUIRE(renderer.RequestResourceImage(geometryAmbient));
+	REQUIRE(render::RequestResourceImage(renderer, geometryAmbient));
 	const render::ResourceImageRequest geometryDepth{11, pipelineName, captureNode, 0};
-	REQUIRE(renderer.RequestResourceImage(geometryDepth));
+	REQUIRE(render::RequestResourceImage(renderer, geometryDepth));
 	const auto depthClears = counter("render.empty_depth.clears");
 	const auto lightingClears = counter("render.empty_lighting.clears");
 	const auto geometryFrame = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
@@ -382,7 +385,7 @@ TEST_CASE("default data capture records source depth and normal planes", "[rende
 	const render::ResourceImageRequest disabled{
 		4, pipelineName, core::Name("data-capture-ambient-occlusion"), 0
 	};
-	REQUIRE(renderer.RequestResourceImage(disabled));
+	REQUIRE(render::RequestResourceImage(renderer, disabled));
 	REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(disabled.Node));
 	const auto cleared = AwaitImage(renderer, disabled.Token);
 	REQUIRE(cleared.AmbientOcclusion);
@@ -402,7 +405,7 @@ TEST_CASE("default data capture records source depth and normal planes", "[rende
 	view.Lighting.RenderFeatures.Disable &= ~scene::FeatureBit(scene::RenderFeature::AmbientOcclusion);
 	view.Camera.RenderFeatures.Disable &= ~scene::FeatureBit(scene::RenderFeature::AmbientOcclusion);
 	const render::ResourceImageRequest noPass{5, noPassName, core::Name("data-capture-ambient-occlusion"), 0};
-	REQUIRE(renderer.RequestResourceImage(noPass));
+	REQUIRE(render::RequestResourceImage(renderer, noPass));
 	REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(noPass.Node));
 	const auto noPassOcclusion = AwaitImage(renderer, noPass.Token);
 	REQUIRE(noPassOcclusion.AmbientOcclusion);
@@ -420,7 +423,7 @@ TEST_CASE("default data capture records source depth and normal planes", "[rende
 	const render::ResourceImageRequest noPassDisabled{
 		7, noPassName, core::Name("data-capture-ambient-occlusion"), 0
 	};
-	REQUIRE(renderer.RequestResourceImage(noPassDisabled));
+	REQUIRE(render::RequestResourceImage(renderer, noPassDisabled));
 	REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(noPassDisabled.Node));
 	const auto noPassDisabledOcclusion = AwaitImage(renderer, noPassDisabled.Token);
 	REQUIRE(noPassDisabledOcclusion.AmbientOcclusion);
@@ -451,8 +454,8 @@ TEST_CASE("default data capture records source depth and normal planes", "[rende
 	const render::ResourceImageRequest zeroBaseline{
 		13, zeroName, core::Name("background-lighting-baseline"), 0
 	};
-	REQUIRE(renderer.RequestResourceImage(zeroRequest));
-	REQUIRE(renderer.RequestResourceImage(zeroBaseline));
+	REQUIRE(render::RequestResourceImage(renderer, zeroRequest));
+	REQUIRE(render::RequestResourceImage(renderer, zeroBaseline));
 	const auto zeroDepthBefore = counter("render.empty_depth.clears");
 	const auto zeroLightingBefore = counter("render.empty_lighting.clears");
 	const auto zeroFrame = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
@@ -481,8 +484,10 @@ TEST_CASE("default data capture records source depth and normal planes", "[rende
 		0,
 		render::ResourceImageDelivery::Resident
 	};
-	CHECK_FALSE(renderer.RequestResourceImage(residentAmbient));
-	CHECK_FALSE(renderer.CanPublishResourceImage(residentAmbient.Token, occlusion.Width, occlusion.Height));
+	CHECK_FALSE(render::RequestResourceImage(renderer, residentAmbient));
+	CHECK_FALSE(
+		render::CanPublishResourceImage(renderer, residentAmbient.Token, occlusion.Width, occlusion.Height)
+	);
 
 	graph::PipelineDocument malformed = graph::DefaultPbrDataCaptureDocument();
 	malformed.Record(
@@ -505,7 +510,9 @@ TEST_CASE("default data capture records source depth and normal planes", "[rende
 	REQUIRE(graph::Build(malformed, malformedPipeline, offender) == graph::PipelineDocumentStatus::Ok);
 	const core::Name malformedName("unpaired-ambient-capture-pipeline");
 	REQUIRE(renderer.SetPipeline(malformedName, malformedPipeline));
-	CHECK_FALSE(renderer.RequestResourceImage({2, malformedName, core::Name("unpaired-ambient-capture"), 0}));
+	CHECK_FALSE(
+		render::RequestResourceImage(renderer, {2, malformedName, core::Name("unpaired-ambient-capture"), 0})
+	);
 }
 
 TEST_CASE(
@@ -637,7 +644,7 @@ TEST_CASE(
 		.LocalLightIds = {},
 	};
 	render::DataCaptureTicket ticket;
-	REQUIRE(renderer.QueueDataCapture(request, ticket));
+	REQUIRE(render::QueueDataCapture(renderer, request, ticket));
 	CHECK(ticket.ResourceTokens.size() == 3);
 	CHECK(ticket.ChannelResourceIndices == std::vector<uint8_t>{0, 0, 0, 1, 2});
 	render::OverlayImage overlay;
@@ -646,7 +653,7 @@ TEST_CASE(
 	render::DataCapturePoll captured;
 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 	do {
-		captured = renderer.PollDataCapture(ticket);
+		captured = render::PollDataCapture(renderer, ticket);
 		if (captured.Status == render::DataCaptureStatus::Pending) SDL_Delay(1);
 	} while (captured.Status == render::DataCaptureStatus::Pending &&
 			 std::chrono::steady_clock::now() < deadline);
@@ -717,13 +724,13 @@ TEST_CASE(
 	request.SemanticLabels = {{1, "fixture/box"}};
 	request.PartLabels = {{1, "fixture/alpha"}, {2, "fixture/packed"}};
 	render::DataCaptureTicket partial;
-	REQUIRE(renderer.QueueDataCapture(request, partial));
+	REQUIRE(render::QueueDataCapture(renderer, request, partial));
 	CHECK(partial.ResourceTokens.size() == 11);
 	CHECK(partial.ChannelResourceIndices.size() == request.Channels.size());
 	CHECK(partial.ChannelResourceIndices[10] == partial.ChannelResourceIndices[11]);
 	REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(captureNode));
 	do {
-		captured = renderer.PollDataCapture(partial);
+		captured = render::PollDataCapture(renderer, partial);
 		if (captured.Status == render::DataCaptureStatus::Pending) SDL_Delay(1);
 	} while (captured.Status == render::DataCaptureStatus::Pending &&
 			 std::chrono::steady_clock::now() < deadline);
@@ -880,18 +887,18 @@ TEST_CASE(
 	CHECK(transparentDepthPixels == 0);
 
 	render::DataCaptureTicket cancelled;
-	REQUIRE(renderer.QueueDataCapture(request, cancelled));
-	renderer.CancelDataCapture(cancelled);
+	REQUIRE(render::QueueDataCapture(renderer, request, cancelled));
+	render::CancelDataCapture(renderer, cancelled);
 	CHECK(cancelled.ResourceTokens.empty());
 	CHECK(cancelled.ChannelResourceIndices.empty());
-	CHECK(renderer.PollDataCapture(cancelled).Status == render::DataCaptureStatus::Cancelled);
+	CHECK(render::PollDataCapture(renderer, cancelled).Status == render::DataCaptureStatus::Cancelled);
 
 	request.SnapshotId = "snapshot-render-2";
 	request.Channels = {render::DataCaptureChannel::RgbLinearHdr};
-	REQUIRE(renderer.QueueDataCapture(request, ticket));
+	REQUIRE(render::QueueDataCapture(renderer, request, ticket));
 	REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(captureNode));
 	do {
-		captured = renderer.PollDataCapture(ticket);
+		captured = render::PollDataCapture(renderer, ticket);
 		if (captured.Status == render::DataCaptureStatus::Pending) SDL_Delay(1);
 	} while (captured.Status == render::DataCaptureStatus::Pending &&
 			 std::chrono::steady_clock::now() < deadline);
@@ -987,13 +994,13 @@ TEST_CASE(
 				.LocalLightIds = {},
 			};
 			render::DataCaptureTicket ticket;
-			REQUIRE(renderer.QueueDataCapture(request, ticket));
+			REQUIRE(render::QueueDataCapture(renderer, request, ticket));
 			render::OverlayImage overlay;
 			REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(captureNode));
 			render::DataCapturePoll poll;
 			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 			do {
-				poll = renderer.PollDataCapture(ticket);
+				poll = render::PollDataCapture(renderer, ticket);
 				if (poll.Status == render::DataCaptureStatus::Pending) SDL_Delay(1);
 			} while (poll.Status == render::DataCaptureStatus::Pending &&
 					 std::chrono::steady_clock::now() < deadline);

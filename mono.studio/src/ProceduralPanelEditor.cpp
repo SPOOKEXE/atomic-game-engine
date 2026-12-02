@@ -4,6 +4,7 @@
 #include <engine/assets/LocalStore.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/render/capture/SceneTextures.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/script/ProceduralScene.hpp>
@@ -313,7 +314,7 @@ namespace studio {
 			ProceduralPreviewHandle == nullptr
 				? ProceduralPreviewTexture
 				: (ProceduralPreviewTexture == primaryTexture ? alternateTexture : primaryTexture);
-		if (Renderer.CaptureSceneTexture(PreviewSlot(), candidateTexture)) {
+		if (render::CaptureSceneTexture(Renderer, PreviewSlot(), candidateTexture)) {
 			void *candidateHandle = Renderer.TextureHandle(candidateTexture);
 			if (candidateHandle != nullptr && (ProceduralPreviewHandle == nullptr ||
 											   RetireProceduralPreviewTexture(ProceduralPreviewTexture))) {

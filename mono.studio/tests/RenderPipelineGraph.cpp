@@ -947,7 +947,7 @@ TEST_CASE("profile numbers become per-pass canvas feedback", "[studio][pipeline]
 	ang::Plan plan;
 	ang::RunReport report;
 	ang::RunTimeline timeline;
-	engine::render::Renderer::PipelineRun run;
+	engine::render::PipelineRun run;
 	run.Milliseconds = 2.0;
 	// The frame ran bloom twice, once per view, and refused tonemap.
 	run.Nodes = {

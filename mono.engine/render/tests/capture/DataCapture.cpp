@@ -10,6 +10,7 @@
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/capture/DataCapture.hpp>
+#include <engine/render/capture/DataCaptureQueue.hpp>
 #include <engine/render/capture/DataFactoryHookBind.hpp>
 #include <engine/render/capture/ScriptDataCaptureBridge.hpp>
 #include <engine/scene/Components.hpp>
@@ -352,14 +353,14 @@ TEST_CASE(
 		.LocalLightIds = {},
 	};
 	render::DataCaptureTicket ticket;
-	REQUIRE(renderer.QueueDataCapture(request, ticket));
+	REQUIRE(QueueDataCapture(renderer, request, ticket));
 	render::OverlayImage overlay;
 	REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
 
 	render::DataCapturePoll poll;
 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 	do {
-		poll = renderer.PollDataCapture(ticket);
+		poll = PollDataCapture(renderer, ticket);
 		if (poll.Status == render::DataCaptureStatus::Pending) SDL_Delay(1);
 	} while (poll.Status == render::DataCaptureStatus::Pending &&
 			 std::chrono::steady_clock::now() < deadline);
@@ -580,7 +581,8 @@ TEST_CASE(
 	render::OverlayImage overlay;
 
 	render::DataCaptureTicket ticket;
-	REQUIRE(renderer.QueueDataCapture(
+	REQUIRE(QueueDataCapture(
+		renderer,
 		{.SnapshotId = capture.SnapshotId,
 		 .Pipeline = pipeline,
 		 .CaptureNode = core::Name("data-capture"),
@@ -598,7 +600,7 @@ TEST_CASE(
 	render::DataCapturePoll poll;
 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 	do {
-		poll = renderer.PollDataCapture(ticket);
+		poll = PollDataCapture(renderer, ticket);
 		if (poll.Status == render::DataCaptureStatus::Pending) SDL_Delay(1);
 	} while (poll.Status == render::DataCaptureStatus::Pending &&
 			 std::chrono::steady_clock::now() < deadline);
@@ -662,21 +664,21 @@ TEST_CASE("data capture refuses a non-rendering history policy before queueing",
 		.TemporalHistory = DataCaptureTemporalHistory::Reset,
 	};
 	DataCaptureTicket ticket;
-	CHECK_FALSE(renderer.QueueDataCapture(request, ticket));
+	CHECK_FALSE(QueueDataCapture(renderer, request, ticket));
 	CHECK(ticket.ResourceTokens.empty());
 
 	request.TemporalHistory = DataCaptureTemporalHistory::Preserve;
 	request.SnapshotId.clear();
-	CHECK_FALSE(renderer.QueueDataCapture(request, ticket));
+	CHECK_FALSE(QueueDataCapture(renderer, request, ticket));
 	request.SnapshotId = "snapshot-1";
 	request.Channels = {DataCaptureChannel::SecondSurfaceDepth};
-	CHECK_FALSE(renderer.QueueDataCapture(request, ticket));
+	CHECK_FALSE(QueueDataCapture(renderer, request, ticket));
 	CHECK(ticket.ChannelResourceIndices.empty());
 
 	request.Channels = {DataCaptureChannel::LocalLightContribution};
-	CHECK_FALSE(renderer.QueueDataCapture(request, ticket));
+	CHECK_FALSE(QueueDataCapture(renderer, request, ticket));
 	request.LocalLightIds = {"light/key", "light/key"};
-	CHECK_FALSE(renderer.QueueDataCapture(request, ticket));
+	CHECK_FALSE(QueueDataCapture(renderer, request, ticket));
 }
 
 TEST_CASE(
@@ -707,7 +709,7 @@ TEST_CASE(
 		.LocalLightIds = {"light/key", "light/fill"},
 	};
 	DataCaptureTicket ticket;
-	REQUIRE(renderer.QueueDataCapture(request, ticket));
+	REQUIRE(QueueDataCapture(renderer, request, ticket));
 	CHECK(
 		ticket.Channels == std::vector<DataCaptureChannel>{
 							   DataCaptureChannel::LocalLightContribution,
@@ -720,7 +722,7 @@ TEST_CASE(
 	CHECK(ticket.LocalLightMatched == std::vector<uint8_t>{0, 0, 0, 0});
 	CHECK(ticket.ChannelResourceIndices.size() == 4);
 	CHECK(ticket.ResourceTokens.size() == 4);
-	renderer.CancelDataCapture(ticket);
+	CancelDataCapture(renderer, ticket);
 }
 
 TEST_CASE(
@@ -749,10 +751,10 @@ TEST_CASE(
 		.LocalLightIds = {"light/key", "light/fill", "light/rim"},
 	};
 	DataCaptureTicket ticket;
-	REQUIRE(renderer.QueueDataCapture(request, ticket));
+	REQUIRE(QueueDataCapture(renderer, request, ticket));
 	ticket.LocalLightMatched = {1, 1, 1};
 	ticket.LocalLightShadowAvailable = {0, 0, 0};
-	const DataCapturePoll poll = renderer.PollDataCapture(ticket);
+	const DataCapturePoll poll = PollDataCapture(renderer, ticket);
 	REQUIRE(poll.Status == DataCaptureStatus::Unsupported);
 	REQUIRE(poll.Planes.size() == 3);
 	capture_record_validation::State validation;

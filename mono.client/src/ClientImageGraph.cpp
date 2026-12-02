@@ -3,6 +3,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/imagegraph/Content.hpp>
 #include <engine/imagegraph/Reference.hpp>
+#include <engine/render/compute/ImageGraph.hpp>
 #include <engine/render/compute/ImageGraphMeshes.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 
@@ -202,7 +203,9 @@ namespace client {
 							{source->Path, core::Name(source->Path), demand.Owner, source->Interpretation}
 						);
 					}
-					if (!Renderer.SetImageGraph(demand.Owner, demand.Name, resolved, bindings, diagnostic)) {
+					if (!engine::render::SetImageGraph(
+							Renderer, demand.Owner, demand.Name, resolved, bindings, diagnostic
+						)) {
 						report();
 						continue;
 					}
@@ -216,15 +219,16 @@ namespace client {
 			for (const auto output : demand.Outputs) {
 				imagegraph::Reference reference;
 				if (!imagegraph::ParseReference(output.Text(), reference)) continue;
-				const auto evaluation = Renderer.EvaluateImageGraph(
-					demand.Owner, demand.Name, reference.Output, output, diagnostic
+				const auto evaluation = engine::render::EvaluateImageGraph(
+					Renderer, demand.Owner, demand.Name, reference.Output, output, diagnostic
 				);
 				if (evaluation == render::ImageGraphEvaluation::Updated) VisualResourcesChanged = true;
 				if (evaluation == render::ImageGraphEvaluation::Refused) {
 					report();
 					continue;
 				}
-				const core::Name needed = Renderer.ImageGraphNeededSource(demand.Owner, demand.Name);
+				const core::Name needed =
+					engine::render::ImageGraphNeededSource(Renderer, demand.Owner, demand.Name);
 				if (!needed.IsValid()) continue;
 				bool provided = true;
 				Universe_->Enter(demand.World, [&](ecs::Store &store) {
@@ -238,8 +242,8 @@ namespace client {
 			const auto &applied = entry.second;
 			if (applied.Seen) return false;
 			retired.push_back(applied.Owner);
-			VisualResourcesChanged =
-				Renderer.DropImageGraph(applied.Owner, applied.Name) || VisualResourcesChanged;
+			VisualResourcesChanged = engine::render::DropImageGraph(Renderer, applied.Owner, applied.Name) ||
+									 VisualResourcesChanged;
 			return true;
 		});
 		// Tiles are shared by content, so they go when their world's last graph does.

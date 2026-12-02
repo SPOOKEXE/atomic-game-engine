@@ -50,6 +50,7 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/render/capture/DataFactoryHookBind.hpp>
 #include <engine/render/capture/VisibilityObservation.hpp>
+#include <engine/render/pipeline/PipelineObserver.hpp>
 #include <engine/render/portal/PortalImageImport.hpp>
 #include <engine/render/raytrace/Bvh.hpp>
 #include <engine/render/resources/MeshTable.hpp>
@@ -386,8 +387,8 @@ namespace engine::render {
 		// last one published.
 		core::Name ObservedPipeline;
 		graph::EngineObserver Observer;
-		Renderer::PipelineRun ObservedScratch;
-		Renderer::PipelineRun ObservedRun;
+		PipelineRun ObservedScratch;
+		PipelineRun ObservedRun;
 		uint64_t ObservedFrame = 0;
 		int64_t ObservedStart = 0;
 		int64_t ObservedNodeStart = 0;
@@ -2881,7 +2882,7 @@ namespace engine::render {
 		}
 
 		// Where the next capture goes, or empty for none. See
-		// `Renderer::RequestSceneCapture`.
+		// `render::RequestSceneCapture`.
 		std::filesystem::path CapturePath;
 
 		// Where the next complete host overlay goes, or empty for none.
@@ -2890,7 +2891,7 @@ namespace engine::render {
 		// Which viewport's scene the pending capture wants, or `ANY_VIEWPORT`.
 		//
 		// **A panel per scene means the next `Render` is usually the wrong
-		// one.** See `Renderer::RequestSceneCapture`: the request outlives the
+		// one.** See `render::RequestSceneCapture`: the request outlives the
 		// call that made it, and honouring it in whichever call comes next
 		// photographs whatever that panel happens to be showing.
 		size_t CaptureSlot = Renderer::ANY_VIEWPORT;

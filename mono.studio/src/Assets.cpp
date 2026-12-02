@@ -38,6 +38,7 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/game/CollisionContent.hpp>
+#include <engine/render/capture/SceneTextures.hpp>
 #include <engine/ui/Metrics.hpp>
 #include <engine/ui/Prompts.hpp>
 #include <engine/ui/Theme.hpp>
@@ -327,7 +328,8 @@ namespace studio {
 		// pointed at, which is the row somebody wants to see.
 		if (PreviewIsRendered(kind) && !name.empty() && name == PreviewShowing) {
 			if (void *const slot = Renderer.SceneTexture(PreviewSlot()); slot != nullptr) {
-				const engine::render::SceneExtent extent = Renderer.SceneTextureExtent(PreviewSlot());
+				const engine::render::SceneExtent extent =
+					engine::render::SceneTextureExtent(Renderer, PreviewSlot());
 
 				// **Sampled to its extent rather than whole.** The target is
 				// rounded up to a block and the render fills the corner, so

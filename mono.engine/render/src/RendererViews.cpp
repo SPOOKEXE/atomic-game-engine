@@ -3,6 +3,7 @@
 
 #include "DisplayColour.hpp"
 #include "RenderTypes.hpp"
+#include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "SurfaceScale.hpp"
 #include "capture/ViewRecording.hpp"
@@ -26,7 +27,11 @@
 #include <engine/graph/Shadow.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/capture/DataFactoryHookBind.hpp>
+#include <engine/render/capture/FrameCapture.hpp>
+#include <engine/render/capture/SceneTextures.hpp>
+#include <engine/render/capture/SpatialDepth.hpp>
 #include <engine/render/pipeline/GraphRunner.hpp>
+#include <engine/render/portal/PortalCaptureTreeComposition.hpp>
 #include <engine/render/portal/PortalExchange.hpp>
 #include <engine/render/resources/MeshTable.hpp>
 #include <engine/render/resources/MissingTexture.hpp>
@@ -170,8 +175,9 @@ namespace engine::render {
 		}
 	}
 
-	uint64_t Renderer::RequestSceneCapture(const SceneCaptureRequest &request) {
-		RequireOwningThread("RequestSceneCapture");
+	uint64_t RequestSceneCapture(Renderer &renderer, const SceneCaptureRequest &request) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "RequestSceneCapture");
 		if (!State->Device || State->BatchActive || request.MaxBytes == 0 ||
 			(request.ExpectedSnapshotId && request.ExpectedSnapshotId->size() > 4096))
 			return 0;
@@ -191,8 +197,9 @@ namespace engine::render {
 		return 0;
 	}
 
-	std::optional<SceneCaptureResult> Renderer::TakeSceneCapture(uint64_t token) {
-		RequireOwningThread("TakeSceneCapture");
+	std::optional<SceneCaptureResult> TakeSceneCapture(Renderer &renderer, uint64_t token) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "TakeSceneCapture");
 		for (auto &capture : State->SceneCaptures) {
 			if (token == 0 || capture.Result.Token != token || !capture.Complete) continue;
 			SceneCaptureResult result = std::move(capture.Result);
@@ -202,8 +209,9 @@ namespace engine::render {
 		return std::nullopt;
 	}
 
-	bool Renderer::CancelSceneCapture(uint64_t token) {
-		RequireOwningThread("CancelSceneCapture");
+	bool CancelSceneCapture(Renderer &renderer, uint64_t token) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "CancelSceneCapture");
 		for (auto &capture : State->SceneCaptures) {
 			if (token == 0 || capture.Result.Token != token || capture.Transfer != nullptr) continue;
 			capture = {};
@@ -212,16 +220,19 @@ namespace engine::render {
 		return false;
 	}
 
-	void Renderer::RequestSceneCapture(std::filesystem::path path, size_t slot) {
+	void RequestSceneCapture(Renderer &renderer, std::filesystem::path path, size_t slot) {
+		auto &State = RendererAccess::State(renderer);
 		State->CapturePath = std::move(path);
 		State->CaptureSlot = slot;
 	}
 
-	void Renderer::RequestWindowCapture(std::filesystem::path path) {
+	void RequestWindowCapture(Renderer &renderer, std::filesystem::path path) {
+		auto &State = RendererAccess::State(renderer);
 		State->WindowCapturePath = std::move(path);
 	}
 
-	bool Renderer::CapturePending() const {
+	bool CapturePending(const Renderer &renderer) {
+		const auto &State = RendererAccess::State(renderer);
 		return State != nullptr && (!State->CapturePath.empty() || !State->WindowCapturePath.empty());
 	}
 
@@ -263,8 +274,9 @@ namespace engine::render {
 		return scene.Retained[scene.PublishedFrame].Result;
 	}
 
-	SpatialDepthFrameStatus Renderer::SpatialDepthStatus(SpatialDepthFrameKey frame) {
-		RequireOwningThread("SpatialDepthStatus");
+	SpatialDepthFrameStatus SpatialDepthStatus(Renderer &renderer, SpatialDepthFrameKey frame) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "SpatialDepthStatus");
 		if (!State || !State->Device || !frame.Frame || frame.Renderer != State->SpatialRendererIdentity ||
 			frame.Viewport >= State->SceneSlots.size())
 			return SpatialDepthFrameStatus::Unknown;
@@ -275,20 +287,24 @@ namespace engine::render {
 		return owner->Status(frame);
 	}
 
-	std::optional<SpatialDepthFrameInfo> Renderer::SpatialDepthInfo(SpatialDepthFrameKey frame) {
-		if (SpatialDepthStatus(frame) != SpatialDepthFrameStatus::Ready) return {};
+	std::optional<SpatialDepthFrameInfo> SpatialDepthInfo(Renderer &renderer, SpatialDepthFrameKey frame) {
+		auto &State = RendererAccess::State(renderer);
+		if (SpatialDepthStatus(renderer, frame) != SpatialDepthFrameStatus::Ready) return {};
 		auto &owner = State->SceneSlots[frame.Viewport].SpatialDepth;
 		return owner ? owner->Info(frame) : std::optional<SpatialDepthFrameInfo>{};
 	}
 
-	uint64_t Renderer::QueueSpatialDepth(SpatialDepthFrameKey frame, uint32_t x, uint32_t y) {
-		if (SpatialDepthStatus(frame) != SpatialDepthFrameStatus::Ready) return 0;
+	uint64_t QueueSpatialDepth(Renderer &renderer, SpatialDepthFrameKey frame, uint32_t x, uint32_t y) {
+		auto &State = RendererAccess::State(renderer);
+		if (SpatialDepthStatus(renderer, frame) != SpatialDepthFrameStatus::Ready) return 0;
 		auto &owner = State->SceneSlots[frame.Viewport].SpatialDepth;
 		return owner ? owner->Queue(State->Device, frame, x, y) : 0;
 	}
 
-	SpatialDepthReadbackResult Renderer::TakeSpatialDepth(SpatialDepthFrameKey frame, uint64_t token) {
-		RequireOwningThread("TakeSpatialDepth");
+	SpatialDepthReadbackResult
+	TakeSpatialDepth(Renderer &renderer, SpatialDepthFrameKey frame, uint64_t token) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "TakeSpatialDepth");
 		if (!State || !State->Device || !frame.Frame || frame.Renderer != State->SpatialRendererIdentity ||
 			frame.Viewport >= State->SceneSlots.size())
 			return {};
@@ -296,8 +312,9 @@ namespace engine::render {
 		return owner ? owner->Take(State->Device, frame, token) : SpatialDepthReadbackResult{};
 	}
 
-	bool Renderer::CancelSpatialDepth(SpatialDepthFrameKey frame, uint64_t token) {
-		RequireOwningThread("CancelSpatialDepth");
+	bool CancelSpatialDepth(Renderer &renderer, SpatialDepthFrameKey frame, uint64_t token) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "CancelSpatialDepth");
 		if (!State || !State->Device || !frame.Frame || frame.Renderer != State->SpatialRendererIdentity ||
 			frame.Viewport >= State->SceneSlots.size())
 			return false;
@@ -433,21 +450,22 @@ namespace engine::render {
 		return nullptr;
 	}
 
-	void Renderer::RefreshResourcePreview(
-		core::Name pipeline, core::Name resource, size_t slot, bool reverseSpectrum
+	void RefreshResourcePreview(
+		Renderer &renderer, core::Name pipeline, core::Name resource, size_t slot, bool reverseSpectrum
 	) {
+		auto &State = RendererAccess::State(renderer);
 		if (State == nullptr || !pipeline.IsValid() || !resource.IsValid()) {
 			return;
 		}
 		const ResourcePreviewRoute route{pipeline, resource, slot};
-		for (Impl::ResourcePreviewTarget &preview : State->GraphResources.Previews) {
+		for (RendererAccess::Impl::ResourcePreviewTarget &preview : State->GraphResources.Previews) {
 			if (preview.Route == route) {
 				preview.ReverseSpectrum = reverseSpectrum;
 				preview.Refresh = true;
 				return;
 			}
 		}
-		Impl::ResourcePreviewTarget preview;
+		RendererAccess::Impl::ResourcePreviewTarget preview;
 		preview.Route = route;
 		preview.ReverseSpectrum = reverseSpectrum;
 		State->GraphResources.Previews.push_back(std::move(preview));
@@ -466,12 +484,14 @@ namespace engine::render {
 		return nullptr;
 	}
 
-	float Renderer::ResourcePreviewAspect(core::Name pipeline, core::Name resource, size_t slot) const {
+	float
+	ResourcePreviewAspect(const Renderer &renderer, core::Name pipeline, core::Name resource, size_t slot) {
+		const auto &State = RendererAccess::State(renderer);
 		if (State == nullptr || !pipeline.IsValid() || !resource.IsValid()) {
 			return 0.0f;
 		}
 		const ResourcePreviewRoute route{pipeline, resource, slot};
-		for (const Impl::ResourcePreviewTarget &preview : State->GraphResources.Previews) {
+		for (const RendererAccess::Impl::ResourcePreviewTarget &preview : State->GraphResources.Previews) {
 			if (preview.Route == route) {
 				if (preview.Height == 0) {
 					return 0.0f;
@@ -482,7 +502,8 @@ namespace engine::render {
 		return 0.0f;
 	}
 
-	bool Renderer::CaptureSceneTexture(size_t slot, const core::Name &name) {
+	bool CaptureSceneTexture(Renderer &renderer, size_t slot, const core::Name &name) {
+		auto &State = RendererAccess::State(renderer);
 		if (State == nullptr || State->Device == nullptr || !name.IsValid()) {
 			return false;
 		}
@@ -490,7 +511,7 @@ namespace engine::render {
 			return false;
 		}
 
-		const Impl::SceneSlot &source = State->SceneSlots[slot];
+		const RendererAccess::Impl::SceneSlot &source = State->SceneSlots[slot];
 		if (source.Texture == nullptr || source.DrawnWidth == 0 || source.DrawnHeight == 0) {
 			return false;
 		}
@@ -570,16 +591,17 @@ namespace engine::render {
 		return true;
 	}
 
-	SceneExtent Renderer::SceneTextureExtent(size_t slot) const {
+	SceneExtent SceneTextureExtent(const Renderer &renderer, size_t slot) {
+		const auto &State = RendererAccess::State(renderer);
 		if (slot >= State->SceneSlots.size()) {
 			return {};
 		}
 
-		const Impl::SceneSlot &target = State->SceneSlots[slot];
-		if (target.PublishedFrame == Impl::SceneSlot::NO_RETAINED_FRAME) {
+		const RendererAccess::Impl::SceneSlot &target = State->SceneSlots[slot];
+		if (target.PublishedFrame == RendererAccess::Impl::SceneSlot::NO_RETAINED_FRAME) {
 			return {};
 		}
-		const Impl::SceneSlot::RetainedFrame &frame = target.Retained[target.PublishedFrame];
+		const RendererAccess::Impl::SceneSlot::RetainedFrame &frame = target.Retained[target.PublishedFrame];
 
 		// **The whole texture when nothing has been drawn yet**, which is the
 		// honest answer rather than a safe one: a caller sampling a texture no
@@ -597,11 +619,12 @@ namespace engine::render {
 		};
 	}
 
-	SceneExtent Renderer::ResourceTextureExtent(core::Name resource, size_t slot) const {
+	SceneExtent ResourceTextureExtent(const Renderer &renderer, core::Name resource, size_t slot) {
+		const auto &State = RendererAccess::State(renderer);
 		if (State == nullptr) {
 			return {};
 		}
-		const Impl::InstalledPipeline *pipeline = State->PipelineFor(State->ActiveGraph);
+		const RendererAccess::Impl::InstalledPipeline *pipeline = State->PipelineFor(State->ActiveGraph);
 		if (pipeline != nullptr) {
 			if (slot < State->SceneSlots.size()) {
 				const auto &scene = State->SceneSlots[slot];
@@ -612,7 +635,7 @@ namespace engine::render {
 			const auto forwarded = State->ForwardedTexture(*pipeline, resource, slot);
 			if (forwarded.IsValid()) return SceneExtent{1.0f, 1.0f, forwarded.Width, forwarded.Height};
 			const core::Name physical = State->GraphTargetName(*pipeline, resource);
-			for (const Impl::GraphTarget &target : State->GraphResources.Targets) {
+			for (const RendererAccess::Impl::GraphTarget &target : State->GraphResources.Targets) {
 				if (target.Pipeline != pipeline->Name || target.Resource != physical ||
 					target.Texture == nullptr ||
 					(target.Scope == graph::NodeScope::View && target.Owner != slot)) {
@@ -621,28 +644,33 @@ namespace engine::render {
 				return SceneExtent{1.0f, 1.0f, target.Width, target.Height};
 			}
 		}
-		const Impl::ResourceRole role = State->RoleFor(resource);
-		if (role == Impl::ResourceRole::PreviousFrame || role == Impl::ResourceRole::Shadow ||
-			role == Impl::ResourceRole::Surface || role == Impl::ResourceRole::PortalImage ||
-			role == Impl::ResourceRole::PortalDisplay) {
+		const RendererAccess::Impl::ResourceRole role = State->RoleFor(resource);
+		if (role == RendererAccess::Impl::ResourceRole::PreviousFrame ||
+			role == RendererAccess::Impl::ResourceRole::Shadow ||
+			role == RendererAccess::Impl::ResourceRole::Surface ||
+			role == RendererAccess::Impl::ResourceRole::PortalImage ||
+			role == RendererAccess::Impl::ResourceRole::PortalDisplay) {
 			return SceneExtent{1.0f, 1.0f};
 		}
-		if (role == Impl::ResourceRole::Scene || role == Impl::ResourceRole::Depth) {
-			return SceneTextureExtent(slot);
+		if (role == RendererAccess::Impl::ResourceRole::Scene ||
+			role == RendererAccess::Impl::ResourceRole::Depth) {
+			return SceneTextureExtent(renderer, slot);
 		}
 		if (slot >= State->PbrSlots.size()) {
 			return {};
 		}
 
-		const Impl::PbrSlot &pbr = State->PbrSlots[slot];
-		const Impl::PbrDimensions &dimensions = pbr.Dimensions;
+		const RendererAccess::Impl::PbrSlot &pbr = State->PbrSlots[slot];
+		const RendererAccess::Impl::PbrDimensions &dimensions = pbr.Dimensions;
 		if (dimensions.TargetWidth == 0 || dimensions.TargetHeight == 0 || dimensions.ViewWidth == 0 ||
 			dimensions.ViewHeight == 0) {
 			return {};
 		}
 
-		if (role == Impl::ResourceRole::Albedo || role == Impl::ResourceRole::Normal ||
-			role == Impl::ResourceRole::Material || role == Impl::ResourceRole::Emissive) {
+		if (role == RendererAccess::Impl::ResourceRole::Albedo ||
+			role == RendererAccess::Impl::ResourceRole::Normal ||
+			role == RendererAccess::Impl::ResourceRole::Material ||
+			role == RendererAccess::Impl::ResourceRole::Emissive) {
 			return SceneExtent{
 				static_cast<float>(dimensions.ViewWidth) / static_cast<float>(dimensions.TargetWidth),
 				static_cast<float>(dimensions.ViewHeight) / static_cast<float>(dimensions.TargetHeight),
@@ -670,7 +698,7 @@ namespace engine::render {
 		ENGINE_PROFILE_CAT("Renderer::Render views", core::ProfileCategory::Render);
 		RequireOwningThread("Render views");
 		if (State && State->PortalTreeJob.Cancelled)
-			PollPortalCaptureTreeComposition(State->PortalTreeJob.Token);
+			PollPortalCaptureTreeComposition(*this, State->PortalTreeJob.Token);
 		struct CompleteCapturesOnExit {
 			Impl &State;
 			~CompleteCapturesOnExit() {

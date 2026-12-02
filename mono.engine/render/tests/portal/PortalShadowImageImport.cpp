@@ -6,7 +6,10 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/graph/Shadow.hpp>
+#include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/render/portal/PortalImageRuntime.hpp>
+#include <engine/render/portal/PortalShadowImageQueue.hpp>
+#include <engine/render/resources/ResourceImageQueue.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/generators/catch_generators.hpp>
@@ -96,7 +99,7 @@ namespace {
 	ResourceImage Take(Renderer &renderer, uint64_t token) {
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 		while (std::chrono::steady_clock::now() < deadline) {
-			if (auto result = renderer.TakeResourceImage(token)) {
+			if (auto result = render::TakeResourceImage(renderer, token)) {
 				REQUIRE(result->Status == ResourceImageStatus::Ok);
 				return std::move(*result);
 			}
@@ -213,8 +216,8 @@ TEST_CASE(
 	fixture.Initialise();
 	auto &renderer = fixture.Render;
 	const auto queue = [&](const PortalShadowImageBinding &binding, PortalShadowImage &&image) {
-		return packed ? renderer.QueuePackedPortalShadowImage(binding, std::move(image))
-					  : renderer.QueuePortalShadowImage(binding, std::move(image));
+		return packed ? render::QueuePackedPortalShadowImage(renderer, binding, std::move(image))
+					  : render::QueuePortalShadowImage(renderer, binding, std::move(image));
 	};
 	Install(renderer);
 	const core::Name planeName("shadow-import-receiver");
@@ -258,7 +261,7 @@ TEST_CASE(
 	std::array<SceneLight, MAX_PORTAL_CAPTURE_LIGHTS> localLights;
 	REQUIRE(ResolvePortalCaptureLighting(lighting, view, localLights));
 	OverlayImage overlay;
-	const auto nativeToken = renderer.QueueResourceImage(PIPELINE, COLOUR_CAPTURE);
+	const auto nativeToken = render::QueueResourceImage(renderer, PIPELINE, COLOUR_CAPTURE);
 	REQUIRE(nativeToken != 0);
 	renderer.Render(std::span(&view, 1), overlay, nullptr, false);
 	const auto native = Take(renderer, nativeToken);
@@ -273,7 +276,7 @@ TEST_CASE(
 	// Both casters must change visible lighting, or native parity could pass with no shadows.
 	for (const size_t caster : {size_t(1), size_t(2)}) {
 		rows[caster].CastShadow = false;
-		const auto unshadowedToken = renderer.QueueResourceImage(PIPELINE, COLOUR_CAPTURE);
+		const auto unshadowedToken = render::QueueResourceImage(renderer, PIPELINE, COLOUR_CAPTURE);
 		REQUIRE(unshadowedToken != 0);
 		renderer.Render(std::span(&view, 1), overlay, nullptr, false);
 		const auto unshadowed = Take(renderer, unshadowedToken);
@@ -285,7 +288,9 @@ TEST_CASE(
 	view.Instances = std::span(rows).first(2);
 	const std::array nodes{SHADOW, COLOUR_CAPTURE};
 	std::array<uint64_t, 2> tokens{};
-	REQUIRE(renderer.QueueResourceImages(PIPELINE, nodes, 0, ResourceImageDelivery::CopiedPixels, tokens));
+	REQUIRE(
+		render::QueueResourceImages(renderer, PIPELINE, nodes, 0, ResourceImageDelivery::CopiedPixels, tokens)
+	);
 	renderer.Render(std::span(&view, 1), overlay, nullptr, false);
 	auto shadowCapture = Take(renderer, tokens[0]);
 	auto room = Take(renderer, tokens[1]);
@@ -295,8 +300,8 @@ TEST_CASE(
 	PortalShadowImageBinding shadowBinding{view.World, view.WorldName, shadow.Snapshot};
 	const auto handle = queue(shadowBinding, Delivered(shadow));
 	REQUIRE(handle != 0);
-	CHECK_FALSE(renderer.IsPortalShadowImageReady(handle));
-	const auto initialUsage = renderer.PortalImageUsage();
+	CHECK_FALSE(render::IsPortalShadowImageReady(renderer, handle));
+	const auto initialUsage = render::PortalImageUsage(renderer);
 	if (packed) {
 		CHECK(initialUsage.TextureBytes < PORTAL_SHADOW_BYTES);
 		CHECK(initialUsage.PendingCpuBytes == initialUsage.TextureBytes);
@@ -305,12 +310,16 @@ TEST_CASE(
 		CHECK(initialUsage.PendingCpuBytes == PORTAL_SHADOW_BYTES);
 	}
 	// Shadow maps share admission with ordinary eye imports and leave rejected input owned by callers.
-	const auto secondHandle = renderer.QueuePortalShadowImage(shadowBinding, PortalShadowImage(shadow));
+	const auto secondHandle =
+		render::QueuePortalShadowImage(renderer, shadowBinding, PortalShadowImage(shadow));
 	REQUIRE(secondHandle != 0);
-	CHECK(renderer.PortalImageUsage().TextureBytes == initialUsage.TextureBytes + PORTAL_SHADOW_BYTES);
-	CHECK(renderer.PortalImageUsage().PendingCpuBytes == initialUsage.PendingCpuBytes + PORTAL_SHADOW_BYTES);
+	CHECK(render::PortalImageUsage(renderer).TextureBytes == initialUsage.TextureBytes + PORTAL_SHADOW_BYTES);
+	CHECK(
+		render::PortalImageUsage(renderer).PendingCpuBytes ==
+		initialUsage.PendingCpuBytes + PORTAL_SHADOW_BYTES
+	);
 	auto refusedShadow = shadow;
-	CHECK(renderer.QueuePortalShadowImage(shadowBinding, std::move(refusedShadow)) == 0);
+	CHECK(render::QueuePortalShadowImage(renderer, shadowBinding, std::move(refusedShadow)) == 0);
 	CHECK(refusedShadow.Depth == shadow.Depth);
 	PortalImageBinding refusedEye;
 	refusedEye.World = view.World;
@@ -320,15 +329,15 @@ TEST_CASE(
 	refusedEye.ExpectedScope = PortalImageScope::OpaqueLighting;
 	refusedEye.ExpectedProjection = PortalImageProjection::Eye;
 	auto refusedReply = reply;
-	if (!packed) CHECK(renderer.QueuePortalImage(refusedEye, std::move(refusedReply)) == 0);
-	REQUIRE(renderer.DropPortalShadowImage(secondHandle));
-	CHECK_FALSE(renderer.DropPortalShadowImage(secondHandle));
-	CHECK(renderer.PortalImageUsage().TextureBytes == initialUsage.TextureBytes);
-	CHECK(renderer.PortalImageUsage().PendingCpuBytes == initialUsage.PendingCpuBytes);
+	if (!packed) CHECK(render::QueuePortalImage(renderer, refusedEye, std::move(refusedReply)) == 0);
+	REQUIRE(render::DropPortalShadowImage(renderer, secondHandle));
+	CHECK_FALSE(render::DropPortalShadowImage(renderer, secondHandle));
+	CHECK(render::PortalImageUsage(renderer).TextureBytes == initialUsage.TextureBytes);
+	CHECK(render::PortalImageUsage(renderer).PendingCpuBytes == initialUsage.PendingCpuBytes);
 	view.Instances = std::span(rows).last(1);
 	view.ImportedDirectionalShadow = handle;
 	renderer.Render(std::span(&view, 1), overlay, nullptr, false);
-	CHECK(renderer.IsPortalShadowImageReady(handle));
+	CHECK(render::IsPortalShadowImageReady(renderer, handle));
 	const auto mergedDepth = test::CaptureResource(
 		renderer,
 		core::Name("shadow"),
@@ -338,11 +347,11 @@ TEST_CASE(
 		test::ImageFormat::R32Float
 	);
 	CHECK(mergedDepth.Bytes == nativeDepth.Bytes);
-	const auto uploaded = renderer.PortalImageUsage();
+	const auto uploaded = render::PortalImageUsage(renderer);
 	CHECK(uploaded.PendingCpuBytes == 0);
 	CHECK(uploaded.UploadedBytes == initialUsage.TextureBytes);
 	renderer.Render(std::span(&view, 1), overlay, nullptr, false);
-	CHECK(renderer.PortalImageUsage().Uploads == uploaded.Uploads);
+	CHECK(render::PortalImageUsage(renderer).Uploads == uploaded.Uploads);
 	if (packed) {
 		const auto originalPosition = rows[2].Frame.Position;
 		for (const float offset : {-.15f, .15f}) {
@@ -369,8 +378,8 @@ TEST_CASE(
 				test::ImageFormat::R32Float
 			);
 			CHECK(actual.Bytes == expected.Bytes);
-			CHECK(renderer.PortalImageUsage().Uploads == uploaded.Uploads);
-			CHECK(renderer.PortalImageUsage().UploadedBytes == uploaded.UploadedBytes);
+			CHECK(render::PortalImageUsage(renderer).Uploads == uploaded.Uploads);
+			CHECK(render::PortalImageUsage(renderer).UploadedBytes == uploaded.UploadedBytes);
 		}
 		rows[2].Frame.Position = originalPosition;
 	}
@@ -388,46 +397,48 @@ TEST_CASE(
 	PortalImageLayerSet layers;
 	layers.Opaque = reply;
 	REQUIRE(
-		renderer.QueuePortalImageLayerSet(capture.Binding, std::move(layers), std::span(&capture.Image, 1))
+		render::QueuePortalImageLayerSet(
+			renderer, capture.Binding, std::move(layers), std::span(&capture.Image, 1)
+		)
 	);
 	REQUIRE(capture.Image != 0);
 	// Upload the room group before requesting the production body compositor.
 	renderer.Render(std::span(&view, 1), overlay, nullptr, false);
-	REQUIRE(renderer.PortalImageLayerSetReady(capture.Image));
+	REQUIRE(render::PortalImageLayerSetReady(renderer, capture.Image));
 	// A valid map from another tick cannot inherit this retained eye image's identity.
 	auto staleShadow = shadow;
 	++staleShadow.Snapshot.CaptureTick;
 	auto staleBinding = shadowBinding;
 	staleBinding.ExpectedSnapshot = staleShadow.Snapshot;
 	// Free the matching map temporarily so refusal is checked independently of the byte limit.
-	REQUIRE(renderer.DropPortalShadowImage(handle));
+	REQUIRE(render::DropPortalShadowImage(renderer, handle));
 	const auto staleHandle = queue(staleBinding, std::move(staleShadow));
 	REQUIRE(staleHandle != 0);
 	view.ImportedDirectionalShadow = staleHandle;
-	CHECK(renderer.ComposePortalBodyImage(capture, view) == 0);
-	REQUIRE(renderer.DropPortalShadowImage(staleHandle));
+	CHECK(render::ComposePortalBodyImage(renderer, capture, view) == 0);
+	REQUIRE(render::DropPortalShadowImage(renderer, staleHandle));
 	const auto matchingHandle = queue(shadowBinding, PortalShadowImage(shadow));
 	REQUIRE(matchingHandle != 0);
 	view.ImportedDirectionalShadow = matchingHandle;
-	const auto composed = renderer.ComposePortalBodyImage(capture, view);
+	const auto composed = render::ComposePortalBodyImage(renderer, capture, view);
 	REQUIRE(composed != 0);
-	const auto copied = renderer.QueueResourceImage(
-		core::Name("portal-body-eye-image/ambient/shadow/layers-0/0"), core::Name("export")
+	const auto copied = render::QueueResourceImage(
+		renderer, core::Name("portal-body-eye-image/ambient/shadow/layers-0/0"), core::Name("export")
 	);
 	REQUIRE(copied != 0);
-	const auto repeated = renderer.ComposePortalBodyImage(capture, view);
+	const auto repeated = render::ComposePortalBodyImage(renderer, capture, view);
 	REQUIRE(repeated != 0);
 	const auto actual = Take(renderer, copied);
 	const float error = ColourError(native.Pixels, actual.Pixels);
 	CAPTURE(error);
 	CHECK(error < .002f);
-	renderer.DropPortalImage(composed);
-	if (repeated != composed) renderer.DropPortalImage(repeated);
-	renderer.DropPortalImage(capture.Image);
-	renderer.DropPortalShadowImage(matchingHandle);
-	CHECK_FALSE(renderer.IsPortalShadowImageReady(matchingHandle));
-	CHECK(renderer.PortalImageUsage().TextureBytes == 0);
-	CHECK(renderer.PortalImageUsage().PendingCpuBytes == 0);
+	render::DropPortalImage(renderer, composed);
+	if (repeated != composed) render::DropPortalImage(renderer, repeated);
+	render::DropPortalImage(renderer, capture.Image);
+	render::DropPortalShadowImage(renderer, matchingHandle);
+	CHECK_FALSE(render::IsPortalShadowImageReady(renderer, matchingHandle));
+	CHECK(render::PortalImageUsage(renderer).TextureBytes == 0);
+	CHECK(render::PortalImageUsage(renderer).PendingCpuBytes == 0);
 	if (packed) {
 		auto subnormal = shadow;
 		constexpr std::array<uint32_t, 5> boundaries{0, 1, 0x007fffffu, 0x00800000u, 0x3f800000u};
@@ -441,9 +452,9 @@ TEST_CASE(
 		auto binding = shadowBinding;
 		binding.ExpectedSnapshot = subnormal.Snapshot;
 		const auto expected = subnormal.Depth;
-		const auto fallback = renderer.QueuePackedPortalShadowImage(binding, std::move(subnormal));
+		const auto fallback = render::QueuePackedPortalShadowImage(renderer, binding, std::move(subnormal));
 		REQUIRE(fallback != 0);
-		CHECK(renderer.PortalImageUsage().TextureBytes == PORTAL_SHADOW_BYTES);
+		CHECK(render::PortalImageUsage(renderer).TextureBytes == PORTAL_SHADOW_BYTES);
 		view.Instances = {};
 		view.ImportedDirectionalShadow = fallback;
 		renderer.Render(std::span(&view, 1), overlay, nullptr, false);
@@ -456,9 +467,9 @@ TEST_CASE(
 			test::ImageFormat::R32Float
 		);
 		CHECK(std::ranges::equal(actual.Bytes, expected));
-		REQUIRE(renderer.DropPortalShadowImage(fallback));
-		CHECK(renderer.PortalImageUsage().TextureBytes == 0);
-		CHECK(renderer.PortalImageUsage().PendingCpuBytes == 0);
+		REQUIRE(render::DropPortalShadowImage(renderer, fallback));
+		CHECK(render::PortalImageUsage(renderer).TextureBytes == 0);
+		CHECK(render::PortalImageUsage(renderer).PendingCpuBytes == 0);
 	}
 }
 
@@ -491,14 +502,16 @@ TEST_CASE(
 		COLOUR_CAPTURE,
 	};
 	std::array<uint64_t, 12> tokens{};
-	REQUIRE(renderer.QueueResourceImages(PIPELINE, nodes, 0, ResourceImageDelivery::CopiedPixels, tokens));
-	CHECK(renderer.QueueResourceImage(PIPELINE, COLOUR_CAPTURE, 0) == 0);
+	REQUIRE(
+		render::QueueResourceImages(renderer, PIPELINE, nodes, 0, ResourceImageDelivery::CopiedPixels, tokens)
+	);
+	CHECK(render::QueueResourceImage(renderer, PIPELINE, COLOUR_CAPTURE, 0) == 0);
 	OverlayImage overlay;
 	REQUIRE(renderer.Render(std::span(&source, 1), overlay, nullptr, false).Ran(SHADOW));
 	std::optional<std::vector<ResourceImage>> images;
 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 	while (!images && std::chrono::steady_clock::now() < deadline) {
-		images = renderer.TakeResourceImages(tokens);
+		images = render::TakeResourceImages(renderer, tokens);
 		if (!images) SDL_Delay(1);
 	}
 	REQUIRE(images);
@@ -528,7 +541,7 @@ TEST_CASE(
 	auto shadow = ShadowImage(std::move(captured), eye);
 	REQUIRE(ValidPortalShadowImage(shadow));
 	PortalShadowImageBinding binding{source.World, source.WorldName, shadow.Snapshot};
-	const auto imported = renderer.QueuePortalShadowImage(binding, std::move(shadow));
+	const auto imported = render::QueuePortalShadowImage(renderer, binding, std::move(shadow));
 	REQUIRE(imported != 0);
-	CHECK(renderer.DropPortalShadowImage(imported));
+	CHECK(render::DropPortalShadowImage(renderer, imported));
 }

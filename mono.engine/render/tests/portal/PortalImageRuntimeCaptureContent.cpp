@@ -1,6 +1,8 @@
 // Portal capture content: binding ownership, body motion, flipbook revisions and eye body selection.
 #include "PortalImageRuntimeFixtures.hpp"
 
+#include <engine/render/compute/ImageGraph.hpp>
+#include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
 
 TEST_SUITE_ID("engine.render.portalimageruntimecontent")
@@ -483,9 +485,9 @@ TEST_CASE("portal content revision follows resident flipbook cells", "[render][g
 			.Bindings = {}
 		};
 		imagegraph::Diagnostic diagnostic;
-		REQUIRE(fixture.Render.SetImageGraph(owner, graphName, graph, {}, diagnostic));
+		REQUIRE(render::SetImageGraph(fixture.Render, owner, graphName, graph, {}, diagnostic));
 		REQUIRE(
-			fixture.Render.EvaluateImageGraph(owner, graphName, "image", imageName, diagnostic) ==
+			render::EvaluateImageGraph(fixture.Render, owner, graphName, "image", imageName, diagnostic) ==
 			ImageGraphEvaluation::Updated
 		);
 		assets::TextureData wrongNamespace;
@@ -629,11 +631,11 @@ TEST_CASE(
 		REQUIRE(completed[0].Status == PortalImageStatus::Ok);
 		eye.EyeImage = source.CurrentImage("Door");
 		REQUIRE(eye.EyeImage != 0);
-		const auto uploadedBefore = sourceDevice.Render.PortalImageUsage().UploadedBytes;
+		const auto uploadedBefore = render::PortalImageUsage(sourceDevice.Render).UploadedBytes;
 		OverlayImage overlay;
 		sourceDevice.Render.Render(std::span(&eye, 1), overlay, nullptr, false);
-		CHECK(sourceDevice.Render.PortalImageUsage().UploadedBytes > uploadedBefore);
-		CHECK(sourceDevice.Render.PortalImageUsage().PendingCpuBytes == 0);
+		CHECK(render::PortalImageUsage(sourceDevice.Render).UploadedBytes > uploadedBefore);
+		CHECK(render::PortalImageUsage(sourceDevice.Render).PendingCpuBytes == 0);
 		const auto image = render::test::CaptureResource(
 			sourceDevice.Render,
 			core::Name("composed-image"),

@@ -1,6 +1,8 @@
 // Second surface eligibility and script capture byte retention.
 #include "ResourceImageFixture.hpp"
 
+#include <engine/render/capture/DataCaptureQueue.hpp>
+
 TEST_SUITE_ID("engine.render.resourceimagescriptcapture")
 
 TEST_CASE("second surface eligibility rejects non-built-in fragments", "[render][gpu][data-capture][.]") {
@@ -66,7 +68,7 @@ TEST_CASE("second surface eligibility rejects non-built-in fragments", "[render]
 			.LocalLightIds = {},
 		};
 		render::DataCaptureTicket ticket;
-		REQUIRE(renderer.QueueDataCapture(request, ticket));
+		REQUIRE(render::QueueDataCapture(renderer, request, ticket));
 		REQUIRE(ticket.ResourceTokens.size() == 1);
 		CHECK(ticket.ChannelResourceIndices == std::vector<uint8_t>{0, 0});
 		render::OverlayImage overlay;
@@ -75,7 +77,7 @@ TEST_CASE("second surface eligibility rejects non-built-in fragments", "[render]
 		render::DataCapturePoll captured;
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 		do {
-			captured = renderer.PollDataCapture(ticket);
+			captured = render::PollDataCapture(renderer, ticket);
 			if (captured.Status == render::DataCaptureStatus::Pending) SDL_Delay(1);
 		} while (captured.Status == render::DataCaptureStatus::Pending &&
 				 std::chrono::steady_clock::now() < deadline);

@@ -8,7 +8,9 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/parallel/Channel.hpp>
+#include <engine/render/portal/PortalCaptureTreeQueue.hpp>
 #include <engine/render/portal/PortalImageHost.hpp>
+#include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
@@ -213,11 +215,11 @@ TEST_CASE(
 	auto capture = host.Capture(0, portal);
 	REQUIRE(capture);
 	REQUIRE(capture->Tree != 0);
-	const auto *tree = renderer.FindPortalCaptureTree(capture->Tree);
+	const auto *tree = render::FindPortalCaptureTree(renderer, capture->Tree);
 	REQUIRE(tree);
 	const size_t nodes = nested ? 3 : 1;
 	REQUIRE(tree->Nodes.size() == nodes);
-	const auto before = renderer.PortalImageUsage();
+	const auto before = render::PortalImageUsage(renderer);
 	const auto sentBefore = worlds.PresentationTrafficCounts().EnqueuedBytes;
 	const auto refresh = [&] {
 		demand.Request.Key.CameraRevision = 2;
@@ -451,7 +453,7 @@ TEST_CASE(
 		REQUIRE(replacement->Tree != oldTree);
 		CHECK(replacement->Camera.Position == demand.Request.Position);
 		CHECK(host.PollBodyComposition(job, now).Status == PortalTreeCompositionStatus::Invalid);
-		CHECK_FALSE(renderer.FindPortalCaptureTree(oldTree));
+		CHECK_FALSE(render::FindPortalCaptureTree(renderer, oldTree));
 #if ENGINE_ASSERTS_ENABLED
 		const auto terminalCalls = std::span(terminals.Calls).subspan(terminalStart);
 		const auto rendererCalls = std::span(rendererTerminals.Calls).subspan(rendererTerminalStart);
@@ -533,17 +535,17 @@ TEST_CASE(
 	if (mode == 8) refresh();
 	if (mode == 5) {
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-		while (renderer.PortalImageUsage().PendingCpuBytes < PORTAL_SHADOW_BYTES &&
+		while (render::PortalImageUsage(renderer).PendingCpuBytes < PORTAL_SHADOW_BYTES &&
 			   std::chrono::steady_clock::now() < deadline) {
 			host.Pump(0, 1, now);
 			REQUIRE(host.PollBodyComposition(job, now).Status == PortalTreeCompositionStatus::Pending);
 			now += std::chrono::milliseconds(1);
 			SDL_Delay(1);
 		}
-		REQUIRE(renderer.PortalImageUsage().PendingCpuBytes == PORTAL_SHADOW_BYTES);
+		REQUIRE(render::PortalImageUsage(renderer).PendingCpuBytes == PORTAL_SHADOW_BYTES);
 		host.CancelBodyComposition(job);
 		CHECK(host.PollBodyComposition(job, now).Status == PortalTreeCompositionStatus::Invalid);
-		CHECK(renderer.PortalImageUsage().PendingCpuBytes == 0);
+		CHECK(render::PortalImageUsage(renderer).PendingCpuBytes == 0);
 		host.CancelBodyComposition(job);
 		host.RemoveViewport(0);
 #if ENGINE_ASSERTS_ENABLED
@@ -551,7 +553,7 @@ TEST_CASE(
 #endif
 		now += std::chrono::seconds(11);
 		host.Pump(0, 1, now);
-		CHECK(renderer.PortalImageUsage().PendingCpuBytes == 0);
+		CHECK(render::PortalImageUsage(renderer).PendingCpuBytes == 0);
 		return;
 	}
 	const auto finish = [&](uint64_t active) {
@@ -564,8 +566,8 @@ TEST_CASE(
 			if (result.Status == PortalTreeCompositionStatus::Complete ||
 				result.Status == PortalTreeCompositionStatus::Invalid)
 				break;
-			CHECK(renderer.PortalImageUsage().PendingCpuBytes <= MAX_IMPORTED_PORTAL_CPU_BYTES);
-			CHECK(renderer.PortalImageUsage().TextureBytes <= MAX_IMPORTED_PORTAL_TEXTURE_BYTES);
+			CHECK(render::PortalImageUsage(renderer).PendingCpuBytes <= MAX_IMPORTED_PORTAL_CPU_BYTES);
+			CHECK(render::PortalImageUsage(renderer).TextureBytes <= MAX_IMPORTED_PORTAL_TEXTURE_BYTES);
 			now += std::chrono::milliseconds(mode == 2 ? 100 : 1);
 			SDL_Delay(1);
 		}
@@ -586,21 +588,21 @@ TEST_CASE(
 					   });
 			}
 		);
-		const auto beforeWithdrawal = renderer.PortalImageUsage();
+		const auto beforeWithdrawal = render::PortalImageUsage(renderer);
 		CAPTURE(activeTreeLeases, captureImages, beforeWithdrawal.Images);
 		REQUIRE(activeTreeLeases == 2);
 		REQUIRE(captureImages == 3);
 		REQUIRE(beforeWithdrawal.Images == 5);
 		REQUIRE(host.SetRetainedBodyAuthorization(rooms[0], {}));
 		CHECK_FALSE(host.Capture(0, portal));
-		CHECK_FALSE(renderer.FindPortalCaptureTree(capture->Tree));
-		CHECK_FALSE(renderer.DropPortalImage(result.Image));
-		CHECK(renderer.PortalImageUsage().Images == 0);
+		CHECK_FALSE(render::FindPortalCaptureTree(renderer, capture->Tree));
+		CHECK_FALSE(render::DropPortalImage(renderer, result.Image));
+		CHECK(render::PortalImageUsage(renderer).Images == 0);
 		return;
 	}
 	size_t releasedDisplayImages = 0;
 	if (prepared) {
-		const auto preparedUsage = renderer.PortalImageUsage();
+		const auto preparedUsage = render::PortalImageUsage(renderer);
 		const auto preparedTraffic = worlds.PresentationTrafficCounts().EnqueuedBytes;
 		bodyRows[0].Frame.Position.X = -.2f;
 		currentBody.Instances = bodyRows;
@@ -611,10 +613,10 @@ TEST_CASE(
 		result = finish(job);
 		REQUIRE(result.Status == PortalTreeCompositionStatus::Complete);
 		REQUIRE(result.Image != 0);
-		CHECK(renderer.PortalImageUsage().Uploads == preparedUsage.Uploads);
-		CHECK(renderer.PortalImageUsage().UploadedBytes == preparedUsage.UploadedBytes);
+		CHECK(render::PortalImageUsage(renderer).Uploads == preparedUsage.Uploads);
+		CHECK(render::PortalImageUsage(renderer).UploadedBytes == preparedUsage.UploadedBytes);
 		CHECK(worlds.PresentationTrafficCounts().EnqueuedBytes == preparedTraffic);
-		releasedDisplayImages = renderer.PortalImageUsage().Images;
+		releasedDisplayImages = render::PortalImageUsage(renderer).Images;
 		host.ReleaseBodyPreparation(preparation);
 		uint64_t firstTicket = 0, secondTicket = 0, thirdTicket = 0;
 		REQUIRE(
@@ -678,14 +680,15 @@ TEST_CASE(
 			now += std::chrono::seconds(11);
 			host.Pump(0, 1, now);
 		}
-		CHECK(renderer.PortalImageUsage().Images < releasedDisplayImages);
+		CHECK(render::PortalImageUsage(renderer).Images < releasedDisplayImages);
 	}
 	if (prepared) {
-		CHECK(renderer.PortalImageUsage().UploadedBytes > before.UploadedBytes);
+		CHECK(render::PortalImageUsage(renderer).UploadedBytes > before.UploadedBytes);
 		CHECK(worlds.PresentationTrafficCounts().EnqueuedBytes > sentBefore);
 	} else {
 		CHECK(
-			renderer.PortalImageUsage().UploadedBytes == before.UploadedBytes + nodes * PORTAL_SHADOW_BYTES
+			render::PortalImageUsage(renderer).UploadedBytes ==
+			before.UploadedBytes + nodes * PORTAL_SHADOW_BYTES
 		);
 		CHECK(worlds.PresentationTrafficCounts().EnqueuedBytes >= sentBefore + nodes * PORTAL_SHADOW_BYTES);
 	}
@@ -701,13 +704,13 @@ TEST_CASE(
 		result = finish(job);
 		REQUIRE(result.Status == PortalTreeCompositionStatus::Complete);
 		REQUIRE(result.Image != 0);
-		if (result.Image != firstImage) CHECK_FALSE(renderer.DropPortalImage(firstImage));
+		if (result.Image != firstImage) CHECK_FALSE(render::DropPortalImage(renderer, firstImage));
 		now = PortalImageHost::Time{} + std::chrono::seconds(10);
 		host.Pump(0, 1, now);
 		CHECK_FALSE(host.Capture(0, portal));
-		CHECK_FALSE(renderer.DropPortalImage(result.Image));
+		CHECK_FALSE(render::DropPortalImage(renderer, result.Image));
 	}
 	host.RemoveViewport(0);
-	CHECK_FALSE(renderer.DropPortalImage(result.Image));
-	CHECK(renderer.PortalImageUsage().PendingCpuBytes == 0);
+	CHECK_FALSE(render::DropPortalImage(renderer, result.Image));
+	CHECK(render::PortalImageUsage(renderer).PendingCpuBytes == 0);
 }

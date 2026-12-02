@@ -1,6 +1,8 @@
 // Two-renderer destination radiance exchange through owned world presentation traffic.
 #include "PortalImageRuntimeFixtures.hpp"
 
+#include <engine/render/portal/PortalCaptureTreeQueue.hpp>
+#include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
 
 TEST_SUITE_ID("engine.render.portalimageruntimeradiance")
@@ -902,7 +904,7 @@ TEST_CASE(
 		CHECK(captured->TransparentImages[1] != 0);
 		CHECK(captured->CaptureLighting.has_value());
 		REQUIRE(captured->Tree != 0);
-		const auto *tree = sourceRenderer.FindPortalCaptureTree(captured->Tree);
+		const auto *tree = render::FindPortalCaptureTree(sourceRenderer, captured->Tree);
 		REQUIRE(tree);
 		REQUIRE(tree->Nodes.size() == 2);
 		REQUIRE(tree->Edges.size() == 1);
@@ -1009,8 +1011,8 @@ TEST_CASE(
 			);
 			CHECK(edge.Scale == through.Scale);
 		});
-		CHECK(destinationRenderer.PortalImageUsage().Images == 0);
-		CHECK(destinationRenderer.PortalImageUsage().PendingCpuBytes == 0);
+		CHECK(render::PortalImageUsage(destinationRenderer).Images == 0);
+		CHECK(render::PortalImageUsage(destinationRenderer).PendingCpuBytes == 0);
 		auto limited = request;
 		limited.Key.CameraRevision++;
 		limited.PixelBudget = 4 * captureExtent * captureExtent;
@@ -1042,7 +1044,7 @@ TEST_CASE(
 		source.Poll(std::chrono::steady_clock::now());
 		CHECK_FALSE(source.Capture("Door"));
 		CHECK(source.Image("Door") == 0);
-		CHECK_FALSE(sourceRenderer.FindPortalCaptureTree(captured->Tree));
+		CHECK_FALSE(render::FindPortalCaptureTree(sourceRenderer, captured->Tree));
 		return;
 	}
 	if (nestedWorld) CHECK(preparedViews() == preparedBefore);
@@ -1054,7 +1056,7 @@ TEST_CASE(
 		REQUIRE(replies.size() == 1);
 		CHECK(replies.front().Status == PortalImageStatus::BudgetExceeded);
 		CHECK(source.Image("Door") == 0);
-		CHECK(sourceRenderer.PortalImageUsage().PendingCpuBytes == 0);
+		CHECK(render::PortalImageUsage(sourceRenderer).PendingCpuBytes == 0);
 		CHECK(destinationRenderer.ResourceTexture(core::Name("mirror-views"), 0) == nullptr);
 		CHECK(destinationRenderer.ResourceTexture(core::Name("portal-image"), 0) == nullptr);
 		return;
@@ -1069,7 +1071,7 @@ TEST_CASE(
 		REQUIRE(reply.Generation != 0);
 		producer.Clear();
 		CHECK(worlds.Universe.LookupPresentation(worlds.Destination, reply.Channel).Generation == 0);
-		CHECK(destinationRenderer.PortalImageUsage().Images == 0);
+		CHECK(render::PortalImageUsage(destinationRenderer).Images == 0);
 		CHECK(producer.Pump(0, 0, started).Rendered == 0);
 		return;
 	}
@@ -1126,8 +1128,8 @@ TEST_CASE(
 		REQUIRE(failed.size() == 1);
 		CHECK(failed.front().Status == PortalImageStatus::Unavailable);
 		CHECK(source.Image("Door") == 0);
-		CHECK(destinationRenderer.PortalImageUsage().Images == 0);
-		CHECK(sourceRenderer.PortalImageUsage().PendingCpuBytes == 0);
+		CHECK(render::PortalImageUsage(destinationRenderer).Images == 0);
+		CHECK(render::PortalImageUsage(sourceRenderer).PendingCpuBytes == 0);
 		const auto retryAt = interruptedAt + std::chrono::milliseconds(1);
 		if (appearNested) request.PixelBudget = 3 * captureExtent * captureExtent;
 		REQUIRE(source.Issue(worlds.Requests, request, binding, retryAt).Status == PortalInboxStatus::Issued);
@@ -1208,7 +1210,7 @@ TEST_CASE(
 		);
 	});
 	CHECK(
-		sourceRenderer.PortalImageUsage().PendingCpuBytes ==
+		render::PortalImageUsage(sourceRenderer).PendingCpuBytes ==
 		(resident ? 0 : captureExtent * captureExtent * 12)
 	);
 	if (resident) {
@@ -1411,16 +1413,16 @@ TEST_CASE(
 		CHECK(std::to_integer<uint8_t>(updated.Bytes[at + 2]) <= 2);
 		producer.Clear();
 		source.Clear();
-		CHECK(sourceRenderer.PortalImageUsage().Images == 0);
-		CHECK(destinationRenderer.PortalImageUsage().Images == 0);
+		CHECK(render::PortalImageUsage(sourceRenderer).Images == 0);
+		CHECK(render::PortalImageUsage(destinationRenderer).Images == 0);
 		return;
 	}
-	CHECK(sourceRenderer.PortalImageUsage().Uploads == (resident ? 0 : 2));
+	CHECK(render::PortalImageUsage(sourceRenderer).Uploads == (resident ? 0 : 2));
 	if (resident) {
-		CHECK(sourceRenderer.PortalImageUsage().TextureBytes == captureExtent * captureExtent * 12);
-		CHECK(sourceRenderer.PortalImageUsage().StagingBytes == 0);
+		CHECK(render::PortalImageUsage(sourceRenderer).TextureBytes == captureExtent * captureExtent * 12);
+		CHECK(render::PortalImageUsage(sourceRenderer).StagingBytes == 0);
 		source.Clear();
-		CHECK(sourceRenderer.PortalImageUsage().Images == 0);
+		CHECK(render::PortalImageUsage(sourceRenderer).Images == 0);
 		return;
 	}
 	if (mixedSurface) {
@@ -1509,7 +1511,7 @@ TEST_CASE(
 	}
 	if (renewal) {
 		const auto originalHandle = source.Image("Door");
-		const auto originalUploads = sourceRenderer.PortalImageUsage().Uploads;
+		const auto originalUploads = render::PortalImageUsage(sourceRenderer).Uploads;
 		const auto renewedAt = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
 		REQUIRE(
 			source.Issue(worlds.Requests, request, binding, renewedAt).Status == PortalInboxStatus::Issued
@@ -1583,7 +1585,7 @@ TEST_CASE(
 		CHECK(renewedCapture->Binding.Expected == offered.Key);
 		CHECK(renewedCapture->Camera.Position == request.Position);
 		CHECK(source.Image("Door") == originalHandle);
-		CHECK(sourceRenderer.PortalImageUsage().Uploads == originalUploads);
+		CHECK(render::PortalImageUsage(sourceRenderer).Uploads == originalUploads);
 		source.Poll(renewedAt + std::chrono::milliseconds(600));
 		CHECK(source.Image("Door") == originalHandle);
 		const auto delayedAt = renewedAt + std::chrono::milliseconds(600);
@@ -1617,7 +1619,7 @@ TEST_CASE(
 		REQUIRE(source.Image("Door") != 0);
 		portal.ImportedImage = source.Image("Door");
 		REQUIRE(sourceRenderer.Render(std::span(&view, 1), overlay, nullptr, false).SurfaceInstances > 0);
-		CHECK(sourceRenderer.PortalImageUsage().Uploads == originalUploads + (resident ? 0 : 2));
+		CHECK(render::PortalImageUsage(sourceRenderer).Uploads == originalUploads + (resident ? 0 : 2));
 
 		worlds.Universe.Enter(worlds.Destination, [&](ecs::Store &store) {
 			auto moved = *store.Get<scene::Transform>(wallEntity);
@@ -1647,7 +1649,7 @@ TEST_CASE(
 		const auto changedImage = captureDisplay(sourceRenderer, 65);
 		const auto changedPixel = size_t(32) * changedImage.RowStrideBytes + 32 * 4;
 		CHECK(std::to_integer<uint8_t>(changedImage.Bytes[changedPixel]) <= 2);
-		CHECK(sourceRenderer.PortalImageUsage().Uploads == originalUploads + (resident ? 0 : 4));
+		CHECK(render::PortalImageUsage(sourceRenderer).Uploads == originalUploads + (resident ? 0 : 4));
 	}
 
 	if (cadence) {
@@ -1678,7 +1680,7 @@ TEST_CASE(
 		CHECK(std::to_integer<uint8_t>(moving.Bytes[pixel]) <= 2);
 		CHECK(std::abs(int(std::to_integer<uint8_t>(moving.Bytes[pixel + 1])) - display(.5)) <= 2);
 		CHECK(std::to_integer<uint8_t>(moving.Bytes[pixel + 2]) <= 2);
-		CHECK(sourceRenderer.PortalImageUsage().Uploads == 4);
+		CHECK(render::PortalImageUsage(sourceRenderer).Uploads == 4);
 	}
 
 	if (cameraMotion) {
@@ -1794,7 +1796,7 @@ TEST_CASE(
 		source.Poll(std::chrono::steady_clock::now());
 		CHECK(source.CurrentImage("Door") == 0);
 		CHECK(source.Image("Door") == 0);
-		CHECK(sourceRenderer.PortalImageUsage().Images == 0);
+		CHECK(render::PortalImageUsage(sourceRenderer).Images == 0);
 		if (replaceProducer) {
 			PortalImageProducer restarted(
 				worlds.Universe,
@@ -1834,6 +1836,6 @@ TEST_CASE(
 	}
 
 	CHECK(source.Image("Door") == 0);
-	CHECK(sourceRenderer.PortalImageUsage().Images == 0);
+	CHECK(render::PortalImageUsage(sourceRenderer).Images == 0);
 	CHECK_FALSE(source.Capture("Door"));
 }

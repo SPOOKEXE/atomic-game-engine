@@ -3,6 +3,8 @@
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineProfile.hpp>
 #include <engine/graph/Schedule.hpp>
+#include <engine/render/capture/SceneTextures.hpp>
+#include <engine/render/pipeline/PipelineObserver.hpp>
 #include <engine/ui/Metrics.hpp>
 #include <engine/ui/NodeGraphPainter.hpp>
 #include <engine/ui/Theme.hpp>
@@ -71,7 +73,7 @@ namespace studio {
 
 	void Editor::DrawRenderPipeline() {
 		if (!ShowRenderPipeline) {
-			Renderer.ObservePipeline({});
+			engine::render::ObservePipeline(Renderer, {});
 			return;
 		}
 		// A hidden dock tab makes Begin return false. Keep every preview evaluation,
@@ -82,7 +84,7 @@ namespace studio {
 		}
 
 		PrepareRenderPipelineCanvas();
-		Renderer.ObservePipeline(RenderPipelineInstalledName);
+		engine::render::ObservePipeline(Renderer, RenderPipelineInstalledName);
 		if (RenderPipelineNeedsLoad(RenderPipelineTriedWorld, Active.Index)) {
 			LoadRenderPipeline(Active, {});
 		}
@@ -241,7 +243,8 @@ namespace studio {
 					if (resource != nullptr && refreshPreviews && previewSourceReady) {
 						const engine::ang::Value reverse =
 							RenderPipelineParam(canvasNode, "preview.reverse-spectrum");
-						Renderer.RefreshResourcePreview(
+						engine::render::RefreshResourcePreview(
+							Renderer,
 							RenderPipelineInstalledName,
 							resource->Name,
 							previewSlot,
@@ -258,8 +261,8 @@ namespace studio {
 						const uint64_t handle = index + 1;
 						handles[canvasNode.Id] = handle;
 						textures[handle] = texture;
-						aspects[handle] = Renderer.ResourcePreviewAspect(
-							RenderPipelineInstalledName, resource->Name, previewSlot
+						aspects[handle] = engine::render::ResourcePreviewAspect(
+							Renderer, RenderPipelineInstalledName, resource->Name, previewSlot
 						);
 					}
 				}
@@ -282,7 +285,7 @@ namespace studio {
 							RenderPipelineGraph,
 							previewGraph,
 							profile,
-							Renderer.ObservedRun(),
+							engine::render::ObservedRun(Renderer),
 							plan,
 							report,
 							timeline

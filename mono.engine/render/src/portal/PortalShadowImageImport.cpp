@@ -1,9 +1,11 @@
+#include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "portal/PortalShadowPacked.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/render/portal/PortalShadowImageQueue.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -26,9 +28,11 @@ namespace engine::render {
 		}
 	}
 
-	uint64_t
-	Renderer::QueuePortalShadowImage(const PortalShadowImageBinding &binding, PortalShadowImage &&image) {
-		RequireOwningThread("QueuePortalShadowImage");
+	uint64_t QueuePortalShadowImage(
+		Renderer &renderer, const PortalShadowImageBinding &binding, PortalShadowImage &&image
+	) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "QueuePortalShadowImage");
 		if (!State->Device || State->DepthFormat != SDL_GPU_TEXTUREFORMAT_D32_FLOAT ||
 			!binding.WorldName.IsValid() || image.Depth.size() != PORTAL_SHADOW_BYTES ||
 			image.Depth.capacity() >
@@ -73,10 +77,11 @@ namespace engine::render {
 		return handle;
 	}
 
-	uint64_t Renderer::QueuePackedPortalShadowImage(
-		const PortalShadowImageBinding &binding, PortalShadowImage &&image
+	uint64_t QueuePackedPortalShadowImage(
+		Renderer &renderer, const PortalShadowImageBinding &binding, PortalShadowImage &&image
 	) {
-		RequireOwningThread("QueuePackedPortalShadowImage");
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "QueuePackedPortalShadowImage");
 		ENGINE_PROFILE("pack retained shadow");
 		const size_t cpuAvailable = MAX_IMPORTED_PORTAL_CPU_BYTES - State->PortalImportUsage.PendingCpuBytes;
 		if (!State->Device || State->DepthFormat != SDL_GPU_TEXTUREFORMAT_D32_FLOAT ||
@@ -88,7 +93,8 @@ namespace engine::render {
 			uint32_t bits = 0;
 			for (size_t byte = 0; byte < sizeof(uint32_t); ++byte)
 				bits |= std::to_integer<uint32_t>(image.Depth[offset + byte]) << (8 * byte);
-			if (bits != 0 && bits < 0x00800000u) return QueuePortalShadowImage(binding, std::move(image));
+			if (bits != 0 && bits < 0x00800000u)
+				return QueuePortalShadowImage(renderer, binding, std::move(image));
 		}
 		const auto free = std::find_if(
 			State->ImportedPortalShadows.begin(), State->ImportedPortalShadows.end(), [](const auto &held) {
@@ -166,13 +172,15 @@ namespace engine::render {
 		return nullptr;
 	}
 
-	bool Renderer::IsPortalShadowImageReady(uint64_t handle) const {
-		RequireOwningThread("IsPortalShadowImageReady");
+	bool IsPortalShadowImageReady(const Renderer &renderer, uint64_t handle) {
+		const auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "IsPortalShadowImageReady");
 		const auto *image = State->FindPortalShadow(handle);
 		return image && image->Ready;
 	}
-	bool Renderer::DropPortalShadowImage(uint64_t handle) {
-		RequireOwningThread("DropPortalShadowImage");
+	bool DropPortalShadowImage(Renderer &renderer, uint64_t handle) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "DropPortalShadowImage");
 		auto *image = State->FindPortalShadow(handle);
 		if (!image) return false;
 		State->ReleasePortalShadow(*image);

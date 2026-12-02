@@ -4,6 +4,7 @@
 #include <engine/assets/Texture.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/render/portal/PortalImageRuntime.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -273,7 +274,7 @@ namespace {
 		binding.ExpectedScope = reply.Scope;
 		binding.ExpectedProjection = PortalImageProjection::Eye;
 		view.EyeImageKey = binding.Portal;
-		view.EyeImage = renderer.QueuePortalImage(binding, std::move(reply));
+		view.EyeImage = render::QueuePortalImage(renderer, binding, std::move(reply));
 		REQUIRE(view.EyeImage != 0);
 		view.Pipeline = core::Name("directional-correction");
 		OverlayImage overlay;
@@ -289,7 +290,7 @@ namespace {
 		}
 		CAPTURE(maxError);
 		CHECK(maxError < .002f);
-		renderer.DropPortalImage(view.EyeImage);
+		render::DropPortalImage(renderer, view.EyeImage);
 		view.EyeImage = 0;
 		view.Pipeline = core::Name("directional-oracle");
 	}

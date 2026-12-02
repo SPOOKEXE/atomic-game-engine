@@ -22,6 +22,7 @@
 // is the same rule the reference states and the reason a preview stays readable
 // in the corner of a docked window.
 
+#include <engine/render/capture/SceneTextures.hpp>
 #include <engine/ui/Metrics.hpp>
 #include <engine/ui/Theme.hpp>
 
@@ -152,7 +153,8 @@ namespace studio {
 
 			if (state == PreviewState::Ready && DrawPreviewViewport(HoverShowing, picture)) {
 				if (void *texture = Renderer.SceneTexture(PreviewSlot()); texture != nullptr) {
-					const engine::render::SceneExtent extent = Renderer.SceneTextureExtent(PreviewSlot());
+					const engine::render::SceneExtent extent =
+						engine::render::SceneTextureExtent(Renderer, PreviewSlot());
 
 					// **Sampled to its extent rather than whole**, for the
 					// viewport panel's reason: the texture is rounded up to a

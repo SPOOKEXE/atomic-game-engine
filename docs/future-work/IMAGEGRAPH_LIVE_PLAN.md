@@ -52,7 +52,7 @@ Studio exposes parameter values and bindings, previews the selected output on GP
 - `Prepare` is pure. It selects one output cone, checks source extents and budgets, then returns an execution plan without evaluating pixels or touching a device.
 - `scene::SetImageGraphInput`, `scene::ResetImageGraphInput` and `scene::GetImageGraphInput` manage typed overrides. A changed value advances revision; reset restores the graph default.
 - `Content::Admit` accepts host-verified graph bytes, validates portable references and runtime `.atex` sources, then retains the bounded document.
-- `Renderer::SetImageGraph`, `Renderer::EvaluateImageGraph` and `Renderer::DropImageGraph` own resident inputs, dirty-cone GPU execution and cleanup. Refusal keeps the prior published output.
+- `render::SetImageGraph`, `render::EvaluateImageGraph` and `render::DropImageGraph` own resident inputs, dirty-cone GPU execution and cleanup. Refusal keeps the prior published output.
 - `PublishLiveImageComposer` cooks and signs through the existing asset path; `ApplyImageComposerSelection` assigns the stable instance reference to ordinary image slots.
 
 ## implementation sequence

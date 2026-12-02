@@ -23,6 +23,7 @@
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/parallel/Jobs.hpp>
+#include <engine/render/compute/ImageGraph.hpp>
 #include <engine/ui/Fonts.hpp>
 #include <engine/ui/Metrics.hpp>
 #include <engine/ui/Theme.hpp>
@@ -1252,7 +1253,7 @@ namespace studio {
 
 			const double now = ImGui::GetTime();
 			if (now >= view.NextImageGraphProfile || view.NextImageGraphProfile - now > 0.25) {
-				view.ImageGraphProfile = Renderer.ImageGraphProfile();
+				view.ImageGraphProfile = engine::render::ImageGraphProfile(Renderer);
 				view.NextImageGraphProfile = now + 0.25;
 			}
 			ImGui::Separator();

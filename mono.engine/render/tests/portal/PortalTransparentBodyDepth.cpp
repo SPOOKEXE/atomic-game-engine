@@ -3,7 +3,9 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/portal/PortalImageImport.hpp>
+#include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/render/resources/ResourceImage.hpp>
+#include <engine/render/resources/ResourceImageQueue.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -82,7 +84,7 @@ namespace {
 	render::ResourceImage Capture(render::Renderer &renderer, render::View &view, const char *node) {
 		INFO("capture pipeline=" << view.Pipeline.Text() << " node=" << node);
 		view.Damage = {.Scene = true, .Objects = true, .Environment = true, .Portals = true};
-		const auto token = renderer.QueueResourceImage(view.Pipeline, Name(node));
+		const auto token = render::QueueResourceImage(renderer, view.Pipeline, Name(node));
 		REQUIRE(token != 0);
 		render::OverlayImage overlay;
 		// No surface host can keep opaque depth alive as a side effect of an
@@ -95,7 +97,7 @@ namespace {
 		CHECK(frame.PortalPasses == 0);
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 		while (std::chrono::steady_clock::now() < deadline) {
-			if (auto image = renderer.TakeResourceImage(token)) {
+			if (auto image = render::TakeResourceImage(renderer, token)) {
 				REQUIRE(image->Status == render::ResourceImageStatus::Ok);
 				return std::move(*image);
 			}
@@ -195,7 +197,7 @@ TEST_CASE(
 	reply.Depth = retained.Depth;
 	reply.PixelHash = assets::Hasher::Of(reply.Pixels);
 	reply.DepthHash = assets::Hasher::Of(reply.Depth);
-	const auto handle = renderer.QueuePortalImage(binding, std::move(reply));
+	const auto handle = render::QueuePortalImage(renderer, binding, std::move(reply));
 	REQUIRE(handle != 0);
 	auto body = pane;
 	body.Source = 2;
@@ -233,5 +235,5 @@ TEST_CASE(
 		{65, 65, render::test::ImageFormat::Rgba32Float, std::as_bytes(std::span(actual)), 0},
 		tolerance
 	);
-	REQUIRE(renderer.DropPortalImage(handle));
+	REQUIRE(render::DropPortalImage(renderer, handle));
 }

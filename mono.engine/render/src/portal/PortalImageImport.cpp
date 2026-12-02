@@ -1,3 +1,4 @@
+#include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "portal/PortalImageSamples.hpp"
 #include "portal/PortalRendererTerminalObserver.hpp"
@@ -7,8 +8,12 @@
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/render/portal/PortalCaptureTreeComposition.hpp>
+#include <engine/render/portal/PortalCaptureTreeQueue.hpp>
 #include <engine/render/portal/PortalGeometry.hpp>
+#include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/render/portal/PortalImageRuntime.hpp>
+#include <engine/render/resources/ResourceImageQueue.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -97,13 +102,15 @@ namespace engine::render {
 		}
 	}
 
-	uint64_t Renderer::QueuePortalImage(const PortalImageBinding &binding, PortalImageReply &&reply) {
-		RequireOwningThread("QueuePortalImage");
+	uint64_t
+	QueuePortalImage(Renderer &renderer, const PortalImageBinding &binding, PortalImageReply &&reply) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "QueuePortalImage");
 		if (State->Device == nullptr || binding.Layer == SPATIAL_OVERLAY_LAYER ||
 			!ValidImage(binding, reply)) {
 			return 0;
 		}
-		Impl::ImportedPortalImage *selected = nullptr;
+		RendererAccess::Impl::ImportedPortalImage *selected = nullptr;
 		for (auto &image : State->ImportedPortals) {
 			if (image.LayerSet != 0) continue;
 			if (image.Handle != 0 && SameOwner(image.Binding, binding)) {
@@ -205,18 +212,23 @@ namespace engine::render {
 		return image.Handle;
 	}
 
-	bool Renderer::QueuePortalImageLayerSet(
-		const PortalImageBinding &binding, PortalImageLayerSet &&layers, std::span<uint64_t> handles
+	bool QueuePortalImageLayerSet(
+		Renderer &renderer,
+		const PortalImageBinding &binding,
+		PortalImageLayerSet &&layers,
+		std::span<uint64_t> handles
 	) {
-		RequireOwningThread("QueuePortalImageLayerSet");
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "QueuePortalImageLayerSet");
 		ENGINE_PROFILE("portal layer import prepare");
 		const size_t pairedCount = layers.Transparent.size() + 1;
 		const size_t count = pairedCount + layers.SpatialOverlay.has_value();
 		if (!State->Device || binding.Layer != 0 || handles.size() != count ||
 			!ValidPortalImageLayerSet(layers))
 			return false;
-		std::array<Impl::ImportedPortalImage, MAX_PORTAL_TRANSPARENT_LAYERS + 2> prepared{};
-		std::array<Impl::ImportedPortalImage *, MAX_PORTAL_TRANSPARENT_LAYERS + 2> destinations{};
+		std::array<RendererAccess::Impl::ImportedPortalImage, MAX_PORTAL_TRANSPARENT_LAYERS + 2> prepared{};
+		std::array<RendererAccess::Impl::ImportedPortalImage *, MAX_PORTAL_TRANSPARENT_LAYERS + 2>
+			destinations{};
 		const auto member = [&](size_t index) -> PortalImageReply & {
 			if (index == 0) return layers.Opaque;
 			if (index < pairedCount) return layers.Transparent[index - 1];
@@ -276,7 +288,7 @@ namespace engine::render {
 			const bool paired = index < pairedCount;
 			const bool ambient = !member(index).Normal.empty();
 			const bool directional = !member(index).DirectionalResponse.empty();
-			Impl::ResourceImageSlot cached;
+			RendererAccess::Impl::ResourceImageSlot cached;
 			if (State->ReuseResidentImage(
 					cached, image.Width, image.Height, paired, ambient, ambient, directional
 				)) {
@@ -339,8 +351,9 @@ namespace engine::render {
 		return true;
 	}
 
-	bool Renderer::PortalImageLayerSetReady(uint64_t base) const {
-		RequireOwningThread("PortalImageLayerSetReady");
+	bool PortalImageLayerSetReady(const Renderer &renderer, uint64_t base) {
+		const auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "PortalImageLayerSetReady");
 		if (base == 0) return false;
 		size_t expected = 0, ready = 0;
 		for (const auto &image : State->ImportedPortals) {
@@ -352,18 +365,19 @@ namespace engine::render {
 		return expected != 0 && ready == expected;
 	}
 
-	uint64_t Renderer::AdoptResourceImage(uint64_t token, const PortalImageBinding &binding) {
+	uint64_t AdoptResourceImage(Renderer &renderer, uint64_t token, const PortalImageBinding &binding) {
 		uint64_t handle = 0;
-		AdoptResourceImages(std::span(&token, 1), std::span(&binding, 1), std::span(&handle, 1));
+		AdoptResourceImages(renderer, std::span(&token, 1), std::span(&binding, 1), std::span(&handle, 1));
 		return handle;
 	}
 
-	bool Renderer::AdoptResourceImages(
+	bool AdoptResourceImages(
+		Renderer &renderer,
 		std::span<const uint64_t> tokens,
 		std::span<const PortalImageBinding> bindings,
 		std::span<uint64_t> handles
 	) {
-		return AdoptResourceImagesInternal(tokens, bindings, handles, true);
+		return RendererAccess::AdoptResourceImagesInternal(renderer, tokens, bindings, handles, true);
 	}
 
 	bool Renderer::AdoptResourceImagesInternal(
@@ -486,7 +500,7 @@ namespace engine::render {
 			State->PortalImportUsage.Images++;
 			State->PortalImportUsage.TextureBytes += adoption.Bytes;
 			adoption.Handle = image.Handle;
-			CancelResourceImage(adoption.Token);
+			CancelResourceImage(*this, adoption.Token);
 		}
 		State->ReportPortalImportUsage();
 		for (size_t index = 0; index < tokens.size(); ++index)
@@ -494,21 +508,23 @@ namespace engine::render {
 		return true;
 	}
 
-	PortalImageImportUsage Renderer::PortalImageUsage() const {
+	PortalImageImportUsage PortalImageUsage(const Renderer &renderer) {
+		const auto &State = RendererAccess::State(renderer);
 		return State->PortalImportUsage;
 	}
 
-	bool Renderer::DropPortalImage(uint64_t handle) {
-		RequireOwningThread("DropPortalImage");
+	bool DropPortalImage(Renderer &renderer, uint64_t handle) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "DropPortalImage");
 		if (handle != 0)
 			for (const auto &tree : State->ImportedPortalTrees)
 				if (tree.Token != 0)
 					for (const auto &node : tree.Nodes)
 						if (std::find(node.Images.begin(), node.Images.end(), handle) != node.Images.end()) {
-							DropPortalCaptureTree(tree.Token);
+							DropPortalCaptureTree(renderer, tree.Token);
 #if ENGINE_ASSERTS_ENABLED
 							test_support::ObservePortalRendererTerminal(
-								{this,
+								{&renderer,
 								 test_support::PortalRendererTerminalKind::DropPortalImage,
 								 handle,
 								 false}
@@ -523,7 +539,10 @@ namespace engine::render {
 					State->ReleasePortalImport(image);
 #if ENGINE_ASSERTS_ENABLED
 					test_support::ObservePortalRendererTerminal(
-						{this, test_support::PortalRendererTerminalKind::ReleasePortalImport, handle, true}
+						{&renderer,
+						 test_support::PortalRendererTerminalKind::ReleasePortalImport,
+						 handle,
+						 true}
 					);
 #endif
 				} else
@@ -537,7 +556,7 @@ namespace engine::render {
 #if ENGINE_ASSERTS_ENABLED
 							if (released != 0)
 								test_support::ObservePortalRendererTerminal(
-									{this,
+									{&renderer,
 									 test_support::PortalRendererTerminalKind::ReleasePortalImport,
 									 released,
 									 true}
@@ -546,7 +565,7 @@ namespace engine::render {
 						}
 #if ENGINE_ASSERTS_ENABLED
 				test_support::ObservePortalRendererTerminal(
-					{this, test_support::PortalRendererTerminalKind::DropPortalImage, handle, true}
+					{&renderer, test_support::PortalRendererTerminalKind::DropPortalImage, handle, true}
 				);
 #endif
 				return true;
@@ -554,7 +573,7 @@ namespace engine::render {
 		}
 #if ENGINE_ASSERTS_ENABLED
 		test_support::ObservePortalRendererTerminal(
-			{this, test_support::PortalRendererTerminalKind::DropPortalImage, handle, false}
+			{&renderer, test_support::PortalRendererTerminalKind::DropPortalImage, handle, false}
 		);
 #endif
 		return false;
@@ -809,14 +828,15 @@ namespace engine::render {
 		ReportPortalImportUsage();
 	}
 
-	uint64_t Renderer::ComposePortalBodyImage(const PortalImageCapture &capture, const View &body) {
-		if (capture.Tree != 0) return ComposePortalCaptureTree(capture.Tree, body);
+	uint64_t ComposePortalBodyImage(Renderer &renderer, const PortalImageCapture &capture, const View &body) {
+		auto &State = RendererAccess::State(renderer);
+		if (capture.Tree != 0) return ComposePortalCaptureTree(renderer, capture.Tree, body);
 		// A composed eye is a finished picture and is drawn by the eye output,
 		// which takes only complete-world images. A pane samples it either way.
 		auto output = capture.Binding;
 		if (output.ExpectedProjection == PortalImageProjection::Eye)
 			output.ExpectedScope = PortalImageScope::CompleteWorld;
-		return ComposePortalBodyImageInternal(capture, body, output);
+		return RendererAccess::ComposePortalBodyImageInternal(renderer, capture, body, output);
 	}
 
 	uint64_t Renderer::ComposePortalBodyImageInternal(
@@ -833,7 +853,7 @@ namespace engine::render {
 		if (!State->Device || !body.Target || !capture.CaptureLighting || capture.Tree != 0 ||
 			capture.Binding.ExpectedScope != PortalImageScope::OpaqueLighting || capture.Binding.Layer != 0 ||
 			body.World != capture.Binding.World || body.WorldName != capture.Binding.WorldName ||
-			body.Slot != capture.Binding.ViewSlot || !PortalImageLayerSetReady(capture.Image))
+			body.Slot != capture.Binding.ViewSlot || !PortalImageLayerSetReady(*this, capture.Image))
 			return 0;
 		if (body.Instances.size() > MAX_PORTAL_GEOMETRY_ROWS ||
 			body.JointFrames.size() > MAX_PORTAL_GEOMETRY_JOINTS ||
@@ -1012,7 +1032,7 @@ namespace engine::render {
 		view.EyeTransparentImages = capture.TransparentImages;
 		view.EyeSpatialOverlayImage = capture.SpatialOverlayImage;
 		const auto token = QueueResourceImage(
-			pipelineName, core::Name("export"), body.Slot, ResourceImageDelivery::Resident
+			*this, pipelineName, core::Name("export"), body.Slot, ResourceImageDelivery::Resident
 		);
 		if (token == 0) return 0;
 		OverlayImage overlay;
@@ -1022,7 +1042,7 @@ namespace engine::render {
 			AdoptResourceImagesInternal(
 				std::span(&token, 1), std::span(&output, 1), std::span(&image, 1), !freshOutput
 			);
-		CancelResourceImage(token);
+		CancelResourceImage(*this, token);
 		// This subset replaced the slot's source rows, even when the parent world is unchanged.
 		if (body.Slot < State->SceneSlots.size()) State->SceneSlots[body.Slot].InstanceSourcesReady = false;
 		return image;

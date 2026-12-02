@@ -5,6 +5,7 @@
 #include <engine/gui/Components.hpp>
 #include <engine/gui/DrawList.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/render/capture/SceneTextures.hpp>
 #include <engine/render/interface/ViewportFrames.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/Components.hpp>
@@ -271,7 +272,7 @@ namespace engine::render {
 			// A failed submit may leave another frame's image in this slot.
 			// Present only the last successfully committed owner's pixels.
 			if (owner == Targets.end() || !owner->Owner.Owns(Entries[index].Instance.Id)) continue;
-			const SceneExtent extent = renderer.SceneTextureExtent(slot);
+			const SceneExtent extent = render::SceneTextureExtent(renderer, slot);
 			Entries[index].Texture = renderer.SceneTexture(slot);
 			Entries[index].UVMax = core::Vector2{extent.U, extent.V};
 		}

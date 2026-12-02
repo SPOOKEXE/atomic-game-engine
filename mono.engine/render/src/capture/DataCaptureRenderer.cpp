@@ -1,3 +1,4 @@
+#include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "capture/CaptureRecordValidation.hpp"
 
@@ -5,7 +6,9 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/capture/DataCapture.hpp>
+#include <engine/render/capture/DataCaptureQueue.hpp>
 #include <engine/render/capture/DataFactoryHookBind.hpp>
+#include <engine/render/resources/ResourceImageQueue.hpp>
 
 #include <glm/gtc/packing.hpp>
 
@@ -432,9 +435,10 @@ namespace engine::render {
 
 	}
 
-	bool Renderer::QueueDataCapture(const DataCaptureRequest &request, DataCaptureTicket &ticket) {
+	bool QueueDataCapture(Renderer &renderer, const DataCaptureRequest &request, DataCaptureTicket &ticket) {
+		auto &State = RendererAccess::State(renderer);
 		ENGINE_PROFILE_CAT("data capture queue", core::ProfileCategory::Render);
-		RequireOwningThread("QueueDataCapture");
+		RendererAccess::RequireOwningThread(renderer, "QueueDataCapture");
 		const bool wantsObjectIds =
 			std::ranges::find(request.Channels, DataCaptureChannel::ObjectIds) != request.Channels.end();
 		const bool wantsSemantic =
@@ -502,7 +506,7 @@ namespace engine::render {
 		};
 		if (State->NextCaptureTimingId == 0) return false;
 		queued.GpuTimingId = State->NextCaptureTimingId++;
-		State->CaptureTimings.emplace(queued.GpuTimingId, Impl::CaptureTiming{});
+		State->CaptureTimings.emplace(queued.GpuTimingId, RendererAccess::Impl::CaptureTiming{});
 		std::vector<core::Name> resourceNodes;
 		for (size_t channelIndex = 0; channelIndex < queued.Channels.size(); ++channelIndex) {
 			const DataCaptureChannel channel = queued.Channels[channelIndex];
@@ -519,10 +523,11 @@ namespace engine::render {
 				continue;
 			}
 			if (queued.ResourceTokens.size() >= MAX_DATA_FACTORY_READBACK_NODES) {
-				CancelDataCapture(queued);
+				CancelDataCapture(renderer, queued);
 				return false;
 			}
 			const uint64_t token = QueueResourceImage(
+				renderer,
 				request.Pipeline,
 				node,
 				request.ViewSlot,
@@ -530,11 +535,12 @@ namespace engine::render {
 				request.SnapshotId
 			);
 			if (token == 0) {
-				CancelDataCapture(queued);
+				CancelDataCapture(renderer, queued);
 				return false;
 			}
 			for (auto &slot : State->GraphResources.Images)
-				if (slot.Phase != Impl::ResourceImagePhase::Free && slot.Image.Request.Token == token) {
+				if (slot.Phase != RendererAccess::Impl::ResourceImagePhase::Free &&
+					slot.Image.Request.Token == token) {
 					slot.Image.DataCaptureTimingId = queued.GpuTimingId;
 					break;
 				}
@@ -547,9 +553,10 @@ namespace engine::render {
 		return true;
 	}
 
-	DataCapturePoll Renderer::PollDataCapture(DataCaptureTicket &ticket) {
+	DataCapturePoll PollDataCapture(Renderer &renderer, DataCaptureTicket &ticket) {
+		auto &State = RendererAccess::State(renderer);
 		ENGINE_PROFILE_CAT("data capture poll", core::ProfileCategory::Render);
-		RequireOwningThread("PollDataCapture");
+		RendererAccess::RequireOwningThread(renderer, "PollDataCapture");
 		DataCapturePoll poll;
 		poll.SnapshotId = ticket.SnapshotId;
 		poll.Camera = DataCaptureCameraConventions();
@@ -588,7 +595,9 @@ namespace engine::render {
 					(ticket.LocalLightMatched[index] && ticket.LocalLightShadowAvailable[index]) ||
 					ticket.ChannelResourceIndices[index] == NO_DATA_CAPTURE_RESOURCE)
 					continue;
-				(void)CancelResourceImage(ticket.ResourceTokens[ticket.ChannelResourceIndices[index]]);
+				(void)CancelResourceImage(
+					renderer, ticket.ResourceTokens[ticket.ChannelResourceIndices[index]]
+				);
 				ticket.ChannelResourceIndices[index] = NO_DATA_CAPTURE_RESOURCE;
 			}
 			std::vector<uint8_t> remapped(ticket.ResourceTokens.size(), NO_DATA_CAPTURE_RESOURCE);
@@ -604,7 +613,7 @@ namespace engine::render {
 			ticket.ResourceTokens = std::move(retainedTokens);
 			auto completed = ticket.ResourceTokens.empty()
 								 ? std::optional<std::vector<ResourceImage>>(std::in_place)
-								 : TakeResourceImages(ticket.ResourceTokens);
+								 : TakeResourceImages(renderer, ticket.ResourceTokens);
 			if (!completed) {
 				poll.Status = DataCaptureStatus::Pending;
 				return poll;
@@ -637,14 +646,14 @@ namespace engine::render {
 		State->CollectTimings();
 		if (const auto timing = State->CaptureTimings.find(ticket.GpuTimingId);
 			timing != State->CaptureTimings.end()) {
-			if (timing->second.State == Impl::CaptureTimingState::Pending) {
+			if (timing->second.State == RendererAccess::Impl::CaptureTimingState::Pending) {
 				poll.Status = DataCaptureStatus::Pending;
 				return poll;
 			}
-			if (timing->second.State == Impl::CaptureTimingState::Ready) {
+			if (timing->second.State == RendererAccess::Impl::CaptureTimingState::Ready) {
 				poll.GpuNanoseconds = timing->second.Nanoseconds;
 				poll.GpuTimingReason.clear();
-			} else if (timing->second.State == Impl::CaptureTimingState::Unavailable) {
+			} else if (timing->second.State == RendererAccess::Impl::CaptureTimingState::Unavailable) {
 				poll.GpuTimingReason = timing->second.Reason;
 			} else {
 				poll.GpuTimingReason = "unavailable/no_capture_gpu_commands";
@@ -797,10 +806,11 @@ namespace engine::render {
 		return poll;
 	}
 
-	void Renderer::CancelDataCapture(DataCaptureTicket &ticket) {
-		RequireOwningThread("CancelDataCapture");
+	void CancelDataCapture(Renderer &renderer, DataCaptureTicket &ticket) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "CancelDataCapture");
 		for (const uint64_t token : ticket.ResourceTokens)
-			(void)CancelResourceImage(token);
+			(void)CancelResourceImage(renderer, token);
 		ticket.ResourceTokens.clear();
 		ticket.ChannelResourceIndices.clear();
 		ticket.CompletedImages.clear();

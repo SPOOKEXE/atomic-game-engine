@@ -3,6 +3,7 @@
 
 #include "DisplayColour.hpp"
 #include "RenderTypes.hpp"
+#include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "SurfaceScale.hpp"
 #include "capture/ViewRecording.hpp"
@@ -28,10 +29,13 @@
 #include <engine/render/capture/DataFactoryHookBind.hpp>
 #include <engine/render/pipeline/GraphRunner.hpp>
 #include <engine/render/portal/PortalExchange.hpp>
+#include <engine/render/resources/BakeShader.hpp>
 #include <engine/render/resources/MeshTable.hpp>
 #include <engine/render/resources/MissingTexture.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/render/resources/ShaderLibrary.hpp>
+#include <engine/render/resources/TextureBand.hpp>
+#include <engine/render/resources/TextureStreaming.hpp>
 #include <engine/render/resources/TextureTable.hpp>
 #include <engine/resources/Shaders.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
@@ -43,6 +47,7 @@
 // `scene::ReflectCamera` and `scene::SurfacePane`: where a mirror's camera goes
 // for a viewer that is not the eye, which is what makes the levels below the
 // first a recursion rather than a repeat.
+#include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 
@@ -228,9 +233,14 @@ namespace engine::render {
 		return true;
 	}
 
-	TextureBandStatus Renderer::AddTextureBand(
-		const core::Name &name, const assets::TextureData &image, size_t bandBytes, core::Name owner
+	TextureBandStatus AddTextureBand(
+		Renderer &renderer,
+		const core::Name &name,
+		const assets::TextureData &image,
+		size_t bandBytes,
+		core::Name owner
 	) {
+		auto &State = RendererAccess::State(renderer);
 		if (State == nullptr || State->Device == nullptr) return TextureBandStatus::Refused;
 		const TextureBandStatus status = State->Textures.AddBand(name, image, bandBytes, owner);
 		if (status == TextureBandStatus::Added) ++State->ResourceEpoch;
@@ -587,23 +597,33 @@ namespace engine::render {
 		return AddShader(name, spirv, owner, gbuffer, vertex);
 	}
 
-	void Renderer::SetTextureStreaming(size_t budget, size_t uploadPerFrame, uint32_t baseSide) {
+	void SetTextureStreaming(Renderer &renderer, size_t budget, size_t uploadPerFrame, uint32_t baseSide) {
+		auto &State = RendererAccess::State(renderer);
 		if (State != nullptr) State->Textures.SetStreaming(budget, uploadPerFrame, baseSide);
 	}
 
-	void Renderer::PrewarmTexture(const core::Name &name, uint32_t level, uint32_t frames, core::Name owner) {
+	void PrewarmTexture(
+		Renderer &renderer, const core::Name &name, uint32_t level, uint32_t frames, core::Name owner
+	) {
+		auto &State = RendererAccess::State(renderer);
 		if (State != nullptr) State->Textures.Prewarm(name, owner, level, frames);
 	}
 
-	TextureTable::StreamState Renderer::TextureStreaming(const core::Name &name, core::Name owner) const {
+	TextureTable::StreamState
+	TextureStreaming(const Renderer &renderer, const core::Name &name, core::Name owner) {
+		const auto &State = RendererAccess::State(renderer);
 		return State == nullptr ? TextureTable::StreamState{} : State->Textures.StreamingState(name, owner);
 	}
 
-	size_t Renderer::TextureBytes() const {
+	size_t TextureBytes(const Renderer &renderer) {
+		const auto &State = RendererAccess::State(renderer);
 		return State == nullptr ? 0 : State->Textures.ResidentBytes();
 	}
 
-	bool Renderer::AddBakeShader(const core::Name &name, std::span<const uint32_t> spirv, core::Name owner) {
+	bool AddBakeShader(
+		Renderer &renderer, const core::Name &name, std::span<const uint32_t> spirv, core::Name owner
+	) {
+		auto &State = RendererAccess::State(renderer);
 		return State != nullptr && State->Device != nullptr && State->AddBakeVariant(name, owner, spirv);
 	}
 
@@ -733,12 +753,13 @@ namespace engine::render {
 		}
 	}
 
-	uint64_t Renderer::RetainPortalLensPrograms(const PortalCaptureLenses &lenses) {
+	uint64_t RetainPortalLensPrograms(Renderer &renderer, const PortalCaptureLenses &lenses) {
+		auto &State = RendererAccess::State(renderer);
 		ENGINE_PROFILE_CAT("captured lens programs retain", core::ProfileCategory::Render);
-		RequireOwningThread("RetainPortalLensPrograms");
+		RendererAccess::RequireOwningThread(renderer, "RetainPortalLensPrograms");
 		if (!State || !State->Device || lenses.Programs.empty() || !ValidPortalCaptureLenses(lenses))
 			return 0;
-		std::vector<Impl::PortalLensProgramBinding> bindings;
+		std::vector<RendererAccess::Impl::PortalLensProgramBinding> bindings;
 		for (const auto &lens : lenses.Entries) {
 			const core::Name name(lens.Shader);
 			const auto held = std::find_if(bindings.begin(), bindings.end(), [&](const auto &binding) {
@@ -795,13 +816,14 @@ namespace engine::render {
 		return free->Token;
 	}
 
-	void Renderer::ReleasePortalLensPrograms(uint64_t token) {
-		RequireOwningThread("ReleasePortalLensPrograms");
+	void ReleasePortalLensPrograms(Renderer &renderer, uint64_t token) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "ReleasePortalLensPrograms");
 		if (!State || token == 0) return;
 		for (auto &group : State->PortalLensPrograms) {
 			if (group.Token != token) continue;
 			if (--group.References != 0) return;
-			(void)WaitForFrame();
+			(void)renderer.WaitForFrame();
 			for (const auto &binding : group.Bindings)
 				SDL_ReleaseGPUGraphicsPipeline(State->Device, binding.Pipeline);
 			group = {};
@@ -994,7 +1016,7 @@ namespace engine::render {
 													 : SetPostProcessShader(name, module->SpirV, owner);
 				// A generated layer prefix also gets its UV-space draw.
 				if (installed && family == 0 && !module->BakeSpirV.empty())
-					(void)AddBakeShader(name, module->BakeSpirV, owner);
+					(void)AddBakeShader(*this, name, module->BakeSpirV, owner);
 				if (installed)
 					refusals.erase(key);
 				else

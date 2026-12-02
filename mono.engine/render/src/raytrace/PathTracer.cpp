@@ -1,10 +1,12 @@
 #include "RenderTypes.hpp"
+#include "RendererAccess.hpp"
 #include "RendererState.hpp"
 
 #include <engine/assets/Mesh.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/render/raytrace/Bvh.hpp>
+#include <engine/render/raytrace/PathTracer.hpp>
 
 #include <SDL3/SDL_gpu.h>
 #include <glm/gtc/quaternion.hpp>
@@ -109,12 +111,15 @@ namespace engine::render {
 		}
 	}
 
-	uint32_t Renderer::ReferenceSamples() const {
+	uint32_t ReferenceSamples(const Renderer &renderer) {
+		const auto &State = RendererAccess::State(renderer);
 		return State == nullptr ? 0 : State->Reference.Samples;
 	}
 
-	bool
-	Renderer::TraceReference(const View &view, uint32_t samples, std::vector<float> &rgba, uint32_t bounces) {
+	bool TraceReference(
+		Renderer &renderer, const View &view, uint32_t samples, std::vector<float> &rgba, uint32_t bounces
+	) {
+		auto &State = RendererAccess::State(renderer);
 		if (State == nullptr || State->Device == nullptr || view.Target == nullptr ||
 			view.Target->Width == 0 || view.Target->Height == 0)
 			return false;
