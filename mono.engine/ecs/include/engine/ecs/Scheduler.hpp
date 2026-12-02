@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -302,7 +303,42 @@ namespace engine::ecs {
 		static void ClearStateTimings(State *state);
 		static void
 		RunStatePhases(const std::shared_ptr<State> &state, Store &store, Phase first, Phase last);
-		mutable std::atomic<std::shared_ptr<State>> State_;
+		// The scheduler's state, swapped whole on copy and move and created on
+		// first use from any thread. A lock rather than
+		// `std::atomic<std::shared_ptr>`, which Apple's standard library does
+		// not provide. Each operation holds it for one pointer copy.
+		class StateSlot {
+		  public:
+			std::shared_ptr<State> load() const {
+				const std::lock_guard lock(Lock);
+				return Value;
+			}
+			void store(std::shared_ptr<State> value) {
+				const std::lock_guard lock(Lock);
+				Value = std::move(value);
+			}
+			std::shared_ptr<State> exchange(std::shared_ptr<State> value) {
+				const std::lock_guard lock(Lock);
+				Value.swap(value);
+				return value;
+			}
+			// Stores `desired` only when the slot still holds `expected`;
+			// otherwise writes the current value to `expected`.
+			bool compare_exchange_strong(std::shared_ptr<State> &expected, std::shared_ptr<State> desired) {
+				const std::lock_guard lock(Lock);
+				if (Value != expected) {
+					expected = Value;
+					return false;
+				}
+				Value = std::move(desired);
+				return true;
+			}
+
+		  private:
+			mutable std::mutex Lock;
+			std::shared_ptr<State> Value;
+		};
+		mutable StateSlot State_;
 		std::atomic<uint64_t> RegistrationRevision_{0};
 	};
 } // namespace engine::ecs
