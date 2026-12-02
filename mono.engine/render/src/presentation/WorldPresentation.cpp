@@ -20,6 +20,7 @@
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Interpolation.hpp>
+#include <engine/scene/MakeDrawInstance.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
