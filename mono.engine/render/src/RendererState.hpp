@@ -1986,6 +1986,7 @@ namespace engine::render {
 			const core::CFrame &eye,
 			uint64_t &triangles,
 			uint32_t &particlesDrawn,
+			const LightUniforms &lights,
 			WorldColourTarget target
 		);
 		uint32_t DrawGpuParticleField(
@@ -1995,6 +1996,7 @@ namespace engine::render {
 			const core::CFrame &eye,
 			uint64_t &triangles,
 			uint32_t &particlesDrawn,
+			const LightUniforms &lights,
 			WorldColourTarget target
 		);
 		void ReleaseGpuParticleField();
@@ -2350,6 +2352,7 @@ namespace engine::render {
 			uint64_t &triangles,
 			uint32_t &particlesDrawn,
 			uint32_t &culled,
+			const LightUniforms &lights,
 			WorldColourTarget target = WorldColourTarget::Display,
 			TransparentLayerPhase layer = TransparentLayerPhase::None
 		);

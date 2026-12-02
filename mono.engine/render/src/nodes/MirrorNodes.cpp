@@ -137,6 +137,7 @@ namespace engine::render {
 						result.Triangles,
 						result.ParticlesDrawn,
 						result.Culled,
+						recording.SceneLights,
 						captureTarget
 					);
 				}

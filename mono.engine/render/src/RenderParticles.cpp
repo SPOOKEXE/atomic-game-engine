@@ -1681,6 +1681,7 @@ namespace engine::render {
 		uint64_t &triangles,
 		uint32_t &particlesDrawn,
 		uint32_t &culled,
+		const LightUniforms &lights,
 		WorldColourTarget target,
 		TransparentLayerPhase layer
 	) {
@@ -1697,7 +1698,7 @@ namespace engine::render {
 			ActiveParticleWorld->PreparedGroups.empty()) {
 			return layer == TransparentLayerPhase::None
 					   ? DrawGpuParticleField(
-							 command, pass, viewProjection, eye, triangles, particlesDrawn, target
+							 command, pass, viewProjection, eye, triangles, particlesDrawn, lights, target
 						 )
 					   : 0;
 		}
@@ -1884,6 +1885,10 @@ namespace engine::render {
 			material.Fog = glm::vec4{FogStart, FogEnd, 0.0f, 0.0f};
 			material.Eye = glm::vec4{eye.Position.X, eye.Position.Y, eye.Position.Z, 0.0f};
 			SDL_PushGPUFragmentUniformData(command, 0, &material, sizeof(material));
+			// Local lights sit after the transparent layer's capture block when one is bound.
+			SDL_PushGPUFragmentUniformData(
+				command, layer == TransparentLayerPhase::None ? 1 : 2, &lights, sizeof(lights)
+			);
 
 			// **The fallback is bound rather than the sampler left unbound**,
 			// which is the rule `DrawSlots` follows: a shader declares a sampler
@@ -1916,7 +1921,7 @@ namespace engine::render {
 
 		if (layer == TransparentLayerPhase::None) {
 			draws +=
-				DrawGpuParticleField(command, pass, viewProjection, eye, triangles, particlesDrawn, target);
+				DrawGpuParticleField(command, pass, viewProjection, eye, triangles, particlesDrawn, lights, target);
 		}
 		return draws;
 	}
@@ -2194,13 +2199,14 @@ namespace engine::render {
 		const core::CFrame &eye,
 		uint64_t &triangles,
 		uint32_t &particlesDrawn,
+		const LightUniforms &lights,
 		WorldColourTarget target
 	) {
 		uint32_t draws = 0;
 		for (const size_t index : ActiveGpuParticleFieldIndices) {
 			ActiveGpuParticleFieldWorld = &GpuParticleFieldWorlds[index];
 			draws += DrawOneGpuParticleField(
-				command, pass, viewProjection, eye, triangles, particlesDrawn, target
+				command, pass, viewProjection, eye, triangles, particlesDrawn, lights, target
 			);
 		}
 		return draws;
@@ -2213,6 +2219,7 @@ namespace engine::render {
 		const core::CFrame &eye,
 		uint64_t &triangles,
 		uint32_t &particlesDrawn,
+		const LightUniforms &lights,
 		WorldColourTarget target
 	) {
 		if (ActiveGpuParticleFieldWorld == nullptr || ActiveGpuParticleFieldWorld->States == nullptr ||
@@ -2269,6 +2276,7 @@ namespace engine::render {
 			vector(eye.Position, 0)
 		};
 		SDL_PushGPUFragmentUniformData(command, 0, &material, sizeof(material));
+		SDL_PushGPUFragmentUniformData(command, 1, &lights, sizeof(lights));
 		const SDL_GPUTextureSamplerBinding binding{FallbackTexture, Textures.Sampler()};
 		SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
 		const uint32_t drawBudget =

@@ -595,6 +595,7 @@ namespace engine::render {
 					Result.Triangles,
 					Result.ParticlesDrawn,
 					Result.Culled,
+					SceneLights,
 					WorldColourTarget::Hdr
 				);
 			}

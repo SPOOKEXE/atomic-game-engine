@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 #ifndef MAX_VOLUMES
 #define MAX_VOLUMES 8
@@ -59,6 +60,9 @@ layout(set = 3, binding = 0) uniform Pass {
 	vec4 CloudSizeDepth;
 	vec4 CloudCentreEnabled;
 } pass;
+
+#define MEDIUM_LIGHTS_BINDING 1
+#include "medium-lighting.glsl"
 
 float Hash(vec3 point) {
 	return fract(sin(dot(point, vec3(127.1, 311.7, 74.7))) * 43758.5453123);
@@ -228,6 +232,52 @@ float LightTransmittance(Volume volume, vec3 point) {
 	return exp(-volume.ExtinctionNoise.x * opticalDepth);
 }
 
+// The fraction of light that crosses every medium between `point` and a local
+// light at `lightPosition`. This is how a local light casts the shadow of a
+// volume or a cloud onto the medium behind it. Four samples per light keep the
+// cost bounded at sixteen lights and sixty-four view steps.
+float LocalLightTransmittance(vec3 point, vec3 lightPosition) {
+	const uint SHADOW_STEPS = 4u;
+	vec3 offset = lightPosition - point;
+	float span = length(offset);
+	if (span < 1e-3) return 1.0;
+	vec3 toLight = offset / span;
+	float delta = span / float(SHADOW_STEPS);
+	float opticalDepth = 0.0;
+	for (uint volumeIndex = 0u; volumeIndex < MAX_VOLUMES; volumeIndex++) {
+		if (volumeIndex >= uint(pass.VolumeCount.x)) break;
+		Volume volume = pass.Volumes[volumeIndex];
+		float enter;
+		float exit;
+		if (!Interval(volume, point, toLight, span, enter, exit)) continue;
+		float volumeDelta = (exit - enter) / float(SHADOW_STEPS);
+		float depth = 0.0;
+		for (uint index = 0u; index < SHADOW_STEPS; index++)
+			depth += DensityAt(volume, point + toLight * (enter + (float(index) + 0.5) * volumeDelta));
+		opticalDepth += volume.ExtinctionNoise.x * depth * volumeDelta;
+	}
+	if (pass.CloudCentreEnabled.w > 0.5) {
+		float depth = 0.0;
+		for (uint index = 0u; index < SHADOW_STEPS; index++)
+			depth += CloudDensityAt(point + toLight * ((float(index) + 0.5) * delta));
+		opticalDepth += depth * 0.012 * delta;
+	}
+	return exp(-opticalDepth);
+}
+
+// The local light scattered at `point`, each light dimmed by the media between.
+vec3 LocalInScatter(vec3 point) {
+	vec3 total = vec3(0.0);
+	for (int index = 0; index < MAX_LIGHTS; index++) {
+		if (index >= int(mediumLights.Count.x)) break;
+		float falloff = MediumLightFalloff(index, point);
+		if (falloff <= 0.0) continue;
+		total += mediumLights.Colour[index].rgb * falloff *
+			LocalLightTransmittance(point, mediumLights.Position[index].xyz);
+	}
+	return total;
+}
+
 void main() {
 	vec4 base = texture(litImage, inUv);
 	if (pass.VolumeCount.x < 0.5 && pass.CloudCentreEnabled.w < 0.5) {
@@ -276,6 +326,9 @@ void main() {
 		vec3 point = pass.Eye.xyz + ray * distanceAlongRay;
 		float extinction = 0.0;
 		vec3 source = vec3(0.0);
+		// Local lights are summed once per step, shared by every medium here.
+		bool localSampled = false;
+		vec3 local = vec3(0.0);
 		for (uint volumeIndex = 0u; volumeIndex < MAX_VOLUMES; volumeIndex++) {
 			if (volumeIndex >= uint(pass.VolumeCount.x)) break;
 			Volume volume = pass.Volumes[volumeIndex];
@@ -286,11 +339,19 @@ void main() {
 			float density = DensityAt(volume, point);
 			float light = hasDirectLight ? LightTransmittance(volume, point) : 1.0;
 			extinction += volume.ExtinctionNoise.x * density;
-			source += volume.ColourDensity.rgb * (pass.Ambient.rgb + pass.Direct.rgb * light) * density;
+			if (!localSampled && density > 0.0) {
+				local = LocalInScatter(point);
+				localSampled = true;
+			}
+			source += volume.ColourDensity.rgb * (pass.Ambient.rgb + pass.Direct.rgb * light + local) * density;
 		}
 		float cloudDensity = CloudDensityAt(point);
 		extinction += cloudDensity * 0.012;
-		source += mix(pass.FogColour.rgb, vec3(0.85), 0.35) * pass.Ambient.rgb * cloudDensity * 0.22;
+		if (cloudDensity > 0.0 && !localSampled) {
+			local = LocalInScatter(point);
+			localSampled = true;
+		}
+		source += mix(pass.FogColour.rgb, vec3(0.85), 0.35) * (pass.Ambient.rgb + local) * cloudDensity * 0.22;
 		scattering += transmittance * source * delta;
 		transmittance *= exp(-extinction * delta);
 	}

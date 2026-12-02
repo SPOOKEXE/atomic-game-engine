@@ -5,8 +5,8 @@
 // One particle's fragment: the texture, tinted.
 //
 // A particle has no normal, so environmental light is sampled as one
-// orientation-free value per emitter. This keeps `LightInfluence` meaningful
-// without paying the opaque shader's per-fragment light loop on every quad.
+// orientation-free value per emitter, and local lights add an orientation-free
+// term at each fragment from `medium-lighting.glsl`. `LightInfluence` scales both.
 
 layout(location = 0) in vec2 inTexCoord;
 layout(location = 1) in vec4 inColour;
@@ -26,6 +26,9 @@ layout(set = 3, binding = 0) uniform Material {
 	vec4 Eye;
 } material;
 
+#define MEDIUM_LIGHTS_BINDING 2
+#include "medium-lighting.glsl"
+
 layout(location = 0) out vec4 outColour;
 
 void main() {
@@ -36,7 +39,7 @@ void main() {
 		float radius = length(inTexCoord - vec2(0.5)) * 2.0;
 		result.a *= 1.0 - smoothstep(0.42, 1.0, radius);
 	}
-	result.rgb *= mix(vec3(1.0), material.Illumination.rgb, material.Flags.z);
+	result.rgb *= mix(vec3(1.0), material.Illumination.rgb + MediumLocalLight(inWorldPosition), material.Flags.z);
 
 	float fogInterval = max(material.Fog.y - material.Fog.x, 0.0001);
 	float fog = clamp((distance(inWorldPosition, material.Eye.xyz) - material.Fog.x) / fogInterval, 0.0, 1.0);

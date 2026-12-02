@@ -353,7 +353,7 @@ namespace engine::render {
 		SDL_GPUShader *skyFragment = LoadShader("sky.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
 		SDL_GPUShader *weatherFallbackFragment =
 			LoadShader("weather-fallback.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 9, 2);
-		SDL_GPUShader *volumeFragment = LoadShader("volume.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1, 1);
+		SDL_GPUShader *volumeFragment = LoadShader("volume.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 2, 1);
 		SDL_GPUShader *bloomFragment = LoadShader("bloom.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
 		SDL_GPUShader *depthOfFieldFragment = LoadShader("dof.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
 		SDL_GPUShader *godRaysFragment = LoadShader("god-rays.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
@@ -938,7 +938,7 @@ namespace engine::render {
 		// name one buffer where the opaque pipeline names two.
 
 		SDL_GPUShader *particleVertex = LoadShader("particle.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-		SDL_GPUShader *particleFragment = LoadShader("particle.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
+		SDL_GPUShader *particleFragment = LoadShader("particle.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 2);
 
 		if (particleVertex != nullptr && particleFragment != nullptr) {
 			const SDL_GPUVertexBufferDescription particleBuffers[] = {
@@ -1033,7 +1033,7 @@ namespace engine::render {
 		// deliberately has a separate vertex program: allocating the ordinary
 		// particle instance stream as well would double the 50M preset's memory.
 		auto *fieldVertex = LoadShader("gpu-particle-field.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-		auto *fieldFragment = LoadShader("gpu-particle-field.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
+		auto *fieldFragment = LoadShader("gpu-particle-field.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 2);
 		if (fieldVertex != nullptr && fieldFragment != nullptr) {
 			const SDL_GPUVertexBufferDescription buffers[] = {
 				{0, sizeof(glm::vec4) * 2, SDL_GPU_VERTEXINPUTRATE_INSTANCE, 0},
@@ -1293,7 +1293,7 @@ namespace engine::render {
 			return true;
 		auto *fragment = LoadShader("transparent-layer.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 16, 4);
 		auto *particleVertex = LoadShader("particle.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-		auto *particleFragment = LoadShader("particle-layer.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 2);
+		auto *particleFragment = LoadShader("particle-layer.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 3);
 		auto *ribbonVertex = LoadShader("ribbon.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
 		auto *ribbonFragment = LoadShader("ribbon-layer.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 2);
 		if (!fragment || !particleVertex || !particleFragment || !ribbonVertex || !ribbonFragment) {

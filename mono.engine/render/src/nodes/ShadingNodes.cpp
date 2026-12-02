@@ -2345,7 +2345,7 @@ namespace engine::render {
 			target.Height,
 			bindings,
 			&Uniforms,
-			nullptr,
+			&SceneLights,
 			SDL_FColor{},
 			nullptr,
 			0,

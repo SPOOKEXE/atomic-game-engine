@@ -1119,6 +1119,7 @@ namespace engine::render {
 						Result.Triangles,
 						Result.ParticlesDrawn,
 						Result.Culled,
+						SceneLights,
 						WorldColourTarget::Hdr,
 						layer
 					);
@@ -1605,6 +1606,7 @@ namespace engine::render {
 					result.Triangles,
 					result.ParticlesDrawn,
 					result.Culled,
+					recording.SceneLights,
 					worldTarget
 				);
 			}
