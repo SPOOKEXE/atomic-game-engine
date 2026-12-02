@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace engine::render {
 
@@ -103,11 +104,13 @@ namespace engine::render {
 		static thread_local std::vector<uint8_t> worldMask;
 		const bool cullWorld = worldBounds.Build(State->SceneInstances, State->SceneOrder, SceneReflected);
 		// The panes likewise: each one's rectangle bounded once, so a capture
-		// tests blocks of panes instead of every pane in the world. Slots with
-		// instances but no pane description are drawn by every capture.
+		// tests blocks of panes instead of every pane in the world. A slot with
+		// instances but no pane description this frame (a one-sided mirror
+		// seen from behind, say) is bounded by its instances' boxes and drawn
+		// as plain geometry.
 		static thread_local CaptureSlotBounds paneBounds;
 		static thread_local std::vector<uint16_t> paneSlots;
-		static thread_local std::vector<uint16_t> plainSlots;
+		static thread_local std::vector<uint8_t> panePlain;
 		// Each pane's drawn vertices in world space, where its meshes keep a CPU
 		// copy. A capture skips a pane whose every vertex lies outside one of its
 		// frustum planes: nothing of it can reach a pixel, which the pane's
@@ -118,7 +121,7 @@ namespace engine::render {
 		constexpr uint32_t MAX_HULL_VERTICES = 64;
 		paneBounds.Clear();
 		paneSlots.clear();
-		plainSlots.clear();
+		panePlain.clear();
 		paneHull.clear();
 		paneHullRange.clear();
 		const auto hullOf = [&](const scene::SurfaceRun &run) -> std::pair<uint32_t, uint32_t> {
@@ -161,7 +164,26 @@ namespace engine::render {
 			const PortalView *portal = PortalOf[slot];
 			const SurfaceView *surface = portal == nullptr ? surfaceOf[slot] : nullptr;
 			if (portal == nullptr && surface == nullptr) {
-				plainSlots.push_back(uint16_t(slot));
+				const auto &run = Plan.Runs[slot];
+				core::AABB box;
+				bool bounded = true;
+				for (uint32_t at = run.OpaqueFirst; at < run.OpaqueFirst + run.OpaqueCount; ++at) {
+					if (at >= State->SceneOrder.size() || State->SceneOrder[at] >= State->SceneInstances.size()) {
+						bounded = false;
+						break;
+					}
+					const core::AABB part = graph::BoundsOf(State->SceneInstances[State->SceneOrder[at]]);
+					box = at == run.OpaqueFirst ? part : box.Union(part);
+				}
+				if (!bounded) {
+					// Unbounded: an infinite box that every frustum keeps.
+					const float far = std::numeric_limits<float>::max();
+					box = core::AABB({-far, -far, -far}, {far, far, far});
+				}
+				paneBounds.Add(box);
+				paneSlots.push_back(uint16_t(slot));
+				panePlain.push_back(1u);
+				paneHullRange.push_back(bounded ? hullOf(run) : std::pair{0u, UNBOUNDED_HULL});
 				continue;
 			}
 			const auto centre = portal ? portal->Centre : surface->PaneCentre;
@@ -174,6 +196,7 @@ namespace engine::render {
 			};
 			paneBounds.Add(core::AABB(centre - reach, centre + reach));
 			paneSlots.push_back(uint16_t(slot));
+			panePlain.push_back(0u);
 			paneHullRange.push_back(hullOf(Plan.Runs[slot]));
 		}
 		// Whether every hull vertex of the pane at `at` lies outside one plane.
@@ -314,13 +337,16 @@ namespace engine::render {
 			DrawWorldInto(pass, lighting, filter);
 			State->SecondarySlotMask = {};
 			const auto shadow = ShadowBindings();
-			// Terminal mirror panes share every uniform but their effect, so the
-			// opaque compose collects them and draws each effect's set in one
-			// masked call rather than one call per pane.
+			// Terminal mirror panes share every uniform but their effect, and plain
+			// geometry in pane slots shares the capture's own, so the opaque
+			// compose collects both and draws each set in one masked call rather
+			// than one call per pane.
 			struct TerminalPane {
 				uint32_t First = 0;
 				uint32_t Count = 0;
 				float Effect = 0;
+				// Plain geometry in a pane slot, drawn with the capture's lighting.
+				bool Plain = false;
 			};
 			static thread_local std::vector<TerminalPane> terminalPanes;
 			static thread_local std::vector<uint8_t> paneMask;
@@ -428,9 +454,6 @@ namespace engine::render {
 			};
 			{
 				ENGINE_PROFILE_CAT("compose capture opaque panes", core::ProfileCategory::Render);
-				for (const uint16_t slot : plainSlots) {
-					drawPane(slot, Plan.Runs[slot].OpaqueFirst, Plan.Runs[slot].OpaqueCount, true);
-				}
 				for (size_t block = 0; block < paneBounds.Blocks.size(); ++block) {
 					if (!frustum.Intersects(paneBounds.Blocks[block])) {
 						continue;
@@ -440,17 +463,26 @@ namespace engine::render {
 					for (size_t at = begin; at < end; ++at) {
 						if (frustum.Intersects(paneBounds.Slots[at]) && !hullOutside(at, frustum)) {
 							const uint16_t slot = paneSlots[at];
-							drawPane(slot, Plan.Runs[slot].OpaqueFirst, Plan.Runs[slot].OpaqueCount, true);
+							const auto &run = Plan.Runs[slot];
+							if (panePlain[at] != 0u) {
+								if (int16_t(slot) != entry.Arrival) {
+									terminalPanes.push_back({run.OpaqueFirst, run.OpaqueCount, 0.0f, true});
+								}
+							} else {
+								drawPane(slot, run.OpaqueFirst, run.OpaqueCount, true);
+							}
 						}
 					}
 				}
 				std::sort(terminalPanes.begin(), terminalPanes.end(), [](const auto &left, const auto &right) {
+					if (left.Plain != right.Plain) return left.Plain;
 					return left.Effect != right.Effect ? left.Effect < right.Effect : left.First < right.First;
 				});
 				for (size_t begin = 0; begin < terminalPanes.size();) {
 					size_t end = begin;
 					uint32_t last = 0;
-					while (end < terminalPanes.size() && terminalPanes[end].Effect == terminalPanes[begin].Effect) {
+					while (end < terminalPanes.size() && terminalPanes[end].Plain == terminalPanes[begin].Plain &&
+						   terminalPanes[end].Effect == terminalPanes[begin].Effect) {
 						last = std::max(last, terminalPanes[end].First + terminalPanes[end].Count);
 						++end;
 					}
@@ -461,9 +493,11 @@ namespace engine::render {
 						std::fill_n(paneMask.begin() + terminalPanes[at].First, terminalPanes[at].Count, uint8_t{1});
 					}
 					auto paneLighting = lighting;
-					paneLighting.Flags.z = 3;
-					paneLighting.Mirror.x = terminalPanes[begin].Effect;
-					paneLighting.Mirror.z = 0;
+					if (!terminalPanes[begin].Plain) {
+						paneLighting.Flags.z = 3;
+						paneLighting.Mirror.x = terminalPanes[begin].Effect;
+						paneLighting.Mirror.z = 0;
+					}
 					SDL_PushGPUVertexUniformData(Command, 0, &frame, sizeof(frame));
 					State->SecondarySlotMask = paneMask;
 					const uint32_t first = terminalPanes[begin].First;
