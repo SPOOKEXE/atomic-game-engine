@@ -1,5 +1,6 @@
 #include "WorldSystems.hpp"
 
+#include <engine/deform/ClothSystem.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/PhysicalParticles.hpp>
@@ -25,6 +26,8 @@ namespace client {
 		engine::physics::RegisterPhysicsSystems(systems);
 		engine::scene::PrepareGravity(store);
 		engine::scene::RegisterGravitySystem(systems);
+		// Presenting: lattices write their meshes for drawing.
+		engine::deform::RegisterClothSystem(systems, true);
 		engine::scene::RegisterOwnershipSystem(systems);
 		engine::weather::RegisterWeatherClockSystem(systems);
 		engine::game::RegisterWeatherGroundSystem(systems);

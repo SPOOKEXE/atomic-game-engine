@@ -1,0 +1,461 @@
+// See `engine/deform/ClothSystem.hpp`.
+
+#include <engine/deform/ClothSystem.hpp>
+
+#include <engine/ecs/Scheduler.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/Enums.hpp>
+#include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/deform/Cloth.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <optional>
+
+namespace engine::deform {
+
+	namespace {
+		struct LatticeSlot {
+			ecs::Entity Entity;
+			deform::Lattice Grid;
+			// Grid triangles whose three links are whole, rebuilt after a tear.
+			std::vector<uint32_t> Drawn;
+			// Per triangle, the links along its three edges.
+			std::vector<std::array<uint32_t, 3>> TriangleLinks;
+			size_t TornSeen = 0;
+			bool MeshBuilt = false;
+		};
+
+		struct AnchorSlot {
+			ecs::Entity Target;
+			float Strength = 1.0f;
+			std::vector<uint32_t> Particles;
+			// Each particle's place in the target's frame (or in the world when
+			// the target is nil), captured at build.
+			std::vector<Vector3> Offsets;
+		};
+
+		struct GroupState {
+			uint64_t Signature = 0;
+			ParticleSystem System;
+			std::vector<LatticeSlot> Lattices;
+			std::vector<AnchorSlot> Anchors;
+			size_t Torn = 0;
+			// The last step's substep length, which turns a velocity into the
+			// position-minus-previous the solver integrates.
+			float Substep = 1.0f / 240.0f;
+		};
+
+		struct WorldState {
+			std::map<uint64_t, GroupState> Groups;
+		};
+
+		// Worlds by `Store::Identity`. A step only touches its own world's
+		// entry, and the lock covers the map, not the solve.
+		std::mutex &WorldsLock() {
+			static std::mutex lock;
+			return lock;
+		}
+
+		std::map<uint64_t, WorldState> &Worlds() {
+			static std::map<uint64_t, WorldState> worlds;
+			return worlds;
+		}
+
+		WorldState *WorldOf(const ecs::Store &store, bool create) {
+			std::lock_guard guard(WorldsLock());
+			auto &worlds = Worlds();
+			const auto found = worlds.find(store.Identity());
+			if (found != worlds.end()) return &found->second;
+			if (!create) return nullptr;
+			return &worlds[store.Identity()];
+		}
+
+		uint64_t Mix(uint64_t hash, const void *data, size_t size) {
+			const auto *bytes = static_cast<const unsigned char *>(data);
+			for (size_t i = 0; i < size; ++i)
+				hash = (hash ^ bytes[i]) * 1099511628211ull;
+			return hash;
+		}
+
+		LatticeEdge EdgeOf(scene::ClothEdge edge) {
+			return LatticeEdge(uint8_t(edge));
+		}
+
+		// The frame an anchor follows, or nullopt when the target is gone.
+		std::optional<CFrame> TargetFrame(const ecs::Store &store, ecs::Entity target) {
+			if (!store.Alive(target)) return std::nullopt;
+			if (const auto *bone = store.Get<scene::Bone>(target)) {
+				(void)bone;
+				return scene::ResolveBone(store, target);
+			}
+			if (const auto *attachment = store.Get<scene::Attachment>(target)) return attachment->WorldFrame;
+			if (const auto *transform = store.Get<scene::Transform>(target)) return transform->Frame;
+			return std::nullopt;
+		}
+
+		uint64_t SignatureOf(const ecs::Store &store, ecs::Entity group, const std::vector<ecs::Entity> &lattices,
+							 const std::vector<ecs::Entity> &seams, const std::vector<ecs::Entity> &anchors) {
+			uint64_t hash = 1469598103934665603ull;
+			hash = Mix(hash, &group.Id, sizeof(group.Id));
+			for (const ecs::Entity e : lattices) {
+				hash = Mix(hash, &e.Id, sizeof(e.Id));
+				hash = Mix(hash, store.Get<scene::ClothLattice>(e), sizeof(scene::ClothLattice));
+			}
+			for (const ecs::Entity e : seams) {
+				hash = Mix(hash, &e.Id, sizeof(e.Id));
+				hash = Mix(hash, store.Get<scene::ClothSeam>(e), sizeof(scene::ClothSeam));
+			}
+			for (const ecs::Entity e : anchors) {
+				hash = Mix(hash, &e.Id, sizeof(e.Id));
+				hash = Mix(hash, store.Get<scene::ClothAnchor>(e), sizeof(scene::ClothAnchor));
+				const ecs::Entity parent = store.ParentOf(e);
+				hash = Mix(hash, &parent.Id, sizeof(parent.Id));
+			}
+			return hash;
+		}
+
+		void Build(const ecs::Store &store, GroupState &state, const std::vector<ecs::Entity> &lattices,
+				   const std::vector<ecs::Entity> &seams, const std::vector<ecs::Entity> &anchors) {
+			state.System = ParticleSystem();
+			state.Lattices.clear();
+			state.Anchors.clear();
+			state.Torn = 0;
+			for (const ecs::Entity e : lattices) {
+				const scene::ClothLattice &authored = *store.Get<scene::ClothLattice>(e);
+				LatticeShape shape;
+				shape.Columns = authored.Columns;
+				shape.Rows = authored.Rows;
+				shape.Width = authored.Width;
+				shape.Height = authored.Height;
+				shape.Frame = authored.Origin;
+				shape.Mass = authored.Mass;
+				shape.Elasticity = authored.Elasticity;
+				shape.Rigidity = authored.Rigidity;
+				const size_t firstLink = state.System.Links.size();
+				LatticeSlot slot{e, BuildLattice(state.System, shape)};
+				// Which link joins each pair, so a torn edge can drop its triangles.
+				std::map<std::pair<uint32_t, uint32_t>, uint32_t> byPair;
+				for (size_t l = firstLink; l < state.System.Links.size(); ++l) {
+					const Link &link = state.System.Links[l];
+					byPair[{std::min(link.A, link.B), std::max(link.A, link.B)}] = uint32_t(l);
+				}
+				const auto &t = slot.Grid.Triangles;
+				for (size_t i = 0; i < t.size(); i += 3) {
+					std::array<uint32_t, 3> links{};
+					for (int k = 0; k < 3; ++k) {
+						const uint32_t a = t[i + size_t(k)], b = t[i + size_t((k + 1) % 3)];
+						const auto found = byPair.find({std::min(a, b), std::max(a, b)});
+						links[size_t(k)] = found == byPair.end() ? UINT32_MAX : found->second;
+					}
+					slot.TriangleLinks.push_back(links);
+				}
+				slot.Drawn = slot.Grid.Triangles;
+				state.Lattices.push_back(std::move(slot));
+			}
+			auto slotOf = [&](ecs::Entity e) -> const LatticeSlot * {
+				for (const LatticeSlot &slot : state.Lattices)
+					if (slot.Entity == e) return &slot;
+				return nullptr;
+			};
+			for (const ecs::Entity e : seams) {
+				const scene::ClothSeam &seam = *store.Get<scene::ClothSeam>(e);
+				const LatticeSlot *a = slotOf(seam.LatticeA), *b = slotOf(seam.LatticeB);
+				if (a == nullptr || b == nullptr) continue;
+				Seam(state.System, a->Grid.Edge(EdgeOf(seam.EdgeA)), b->Grid.Edge(EdgeOf(seam.EdgeB)), seam.Reversed,
+					 StretchCompliance(seam.Elasticity), seam.CloseGap);
+			}
+			for (const ecs::Entity e : anchors) {
+				const scene::ClothAnchor &authored = *store.Get<scene::ClothAnchor>(e);
+				const LatticeSlot *slot = slotOf(store.ParentOf(e));
+				if (slot == nullptr || !authored.Enabled) continue;
+				AnchorSlot anchor;
+				anchor.Target = authored.Target;
+				anchor.Strength = authored.Strength;
+				const deform::Lattice &grid = slot->Grid;
+				switch (authored.Region) {
+				case scene::ClothAnchorRegion::Point:
+					anchor.Particles.push_back(grid.Particle(std::min<uint32_t>(authored.Column, grid.Columns - 1),
+															 std::min<uint32_t>(authored.Row, grid.Rows - 1)));
+					break;
+				case scene::ClothAnchorRegion::Edge:
+					anchor.Particles = grid.Edge(EdgeOf(authored.Edge));
+					break;
+				case scene::ClothAnchorRegion::Corner:
+					anchor.Particles.push_back(grid.Edge(EdgeOf(authored.Edge)).front());
+					break;
+				case scene::ClothAnchorRegion::All:
+					for (uint32_t p = grid.First; p < grid.First + grid.Columns * grid.Rows; ++p)
+						anchor.Particles.push_back(p);
+					break;
+				}
+				const std::optional<CFrame> frame = TargetFrame(store, anchor.Target);
+				for (const uint32_t p : anchor.Particles) {
+					const Vector3 rest = state.System.Positions[p];
+					anchor.Offsets.push_back(frame ? frame->PointToObjectSpace(rest) : rest);
+				}
+				state.Anchors.push_back(std::move(anchor));
+			}
+		}
+
+		void Collect(ecs::Store &store, const GroupState &state, float margin, std::vector<Collider> &out) {
+			out.clear();
+			if (state.System.Positions.empty()) return;
+			Vector3 low = state.System.Positions[0], high = low;
+			for (const Vector3 &p : state.System.Positions) {
+				low = Vector3(std::min(low.X, p.X), std::min(low.Y, p.Y), std::min(low.Z, p.Z));
+				high = Vector3(std::max(high.X, p.X), std::max(high.Y, p.Y), std::max(high.Z, p.Z));
+			}
+			low = low - Vector3(margin, margin, margin);
+			high = high + Vector3(margin, margin, margin);
+			store.Query<const scene::Transform, const scene::Collider, const scene::Bounds>().Each(
+				[&](ecs::Entity, const scene::Transform &transform, const scene::Collider &collider, const scene::Bounds &bounds) {
+					if (collider.Trigger) return;
+					const Vector3 &c = transform.Frame.Position;
+					const float r = std::sqrt(bounds.HalfExtent.MagnitudeSquared());
+					if (c.X + r < low.X || c.X - r > high.X || c.Y + r < low.Y || c.Y - r > high.Y || c.Z + r < low.Z ||
+						c.Z - r > high.Z)
+						return;
+					Collider shape;
+					shape.Frame = transform.Frame;
+					switch (collider.Shape) {
+					case scene::ShapeKind::Sphere:
+						shape.Shape = ColliderShape::Sphere;
+						shape.Size = Vector3(collider.Extent.X, 0, 0);
+						break;
+					case scene::ShapeKind::Cylinder:
+						// A capsule as wide as the cylinder, its caps inside the ends.
+						shape.Shape = ColliderShape::Capsule;
+						shape.Size = Vector3(collider.Extent.X, std::max(0.0f, collider.Extent.Y - collider.Extent.X), 0);
+						break;
+					default:
+						shape.Shape = ColliderShape::Box;
+						shape.Size = collider.Extent;
+						break;
+					}
+					out.push_back(shape);
+				}
+			);
+		}
+
+		void Publish(ecs::Store &store, GroupState &state) {
+			for (LatticeSlot &slot : state.Lattices) {
+				if (!store.Alive(slot.Entity)) continue;
+				const deform::Lattice &grid = slot.Grid;
+				const uint32_t count = grid.Columns * grid.Rows;
+				const Vector3 *positions = state.System.Positions.data() + grid.First;
+
+				// Drop triangles that lost an edge to a tear.
+				bool indicesChanged = !slot.MeshBuilt;
+				if (state.Torn != slot.TornSeen) {
+					slot.TornSeen = state.Torn;
+					slot.Drawn.clear();
+					for (size_t t = 0; t < slot.TriangleLinks.size(); ++t) {
+						bool whole = true;
+						for (const uint32_t l : slot.TriangleLinks[t])
+							if (l != UINT32_MAX && state.System.Links[l].Torn) whole = false;
+						if (whole)
+							slot.Drawn.insert(slot.Drawn.end(), grid.Triangles.begin() + long(t * 3), grid.Triangles.begin() + long(t * 3 + 3));
+					}
+					indicesChanged = true;
+				}
+
+				// Two sheets of vertices, front and back, so both faces draw.
+				std::vector<Vector3> doubled(size_t(count) * 2);
+				for (uint32_t i = 0; i < count; ++i)
+					doubled[i] = doubled[i + count] = positions[i];
+				if (indicesChanged) {
+					scene::EditableMeshGeometry geometry;
+					geometry.Positions = doubled;
+					for (int side = 0; side < 2; ++side)
+						for (uint32_t r = 0; r < grid.Rows; ++r)
+							for (uint32_t c = 0; c < grid.Columns; ++c)
+								geometry.UVs.emplace_back(float(c) / float(grid.Columns - 1), 1.0f - float(r) / float(grid.Rows - 1));
+					geometry.Normals.assign(doubled.size(), Vector3(0, 0, 1));
+					// White and opaque: the lattice's Color and Transparency tint it.
+					geometry.Colours.assign(doubled.size(), core::Color3(1, 1, 1));
+					geometry.Alphas.assign(doubled.size(), 1.0f);
+					for (size_t i = 0; i < slot.Drawn.size(); i += 3) {
+						const uint32_t a = slot.Drawn[i] - grid.First, b = slot.Drawn[i + 1] - grid.First, c = slot.Drawn[i + 2] - grid.First;
+						geometry.Indices.insert(geometry.Indices.end(), {a, b, c});
+						geometry.Indices.insert(geometry.Indices.end(), {a + count, c + count, b + count});
+					}
+					(void)scene::ReplaceEditableMesh(store, slot.Entity, std::move(geometry));
+					slot.MeshBuilt = true;
+				} else {
+					(void)scene::SetEditableVertexStream(
+						store, slot.Entity, scene::EditableVertexStream::Position,
+						std::as_bytes(std::span(doubled.data(), doubled.size()))
+					);
+				}
+				(void)scene::RecalculateEditableMeshNormals(store, slot.Entity);
+
+				// The drawable sits at the particles' centre with the particles'
+				// own extent, so the renderer's fit-to-bounds is the identity.
+				Vector3 low = positions[0], high = low;
+				for (uint32_t i = 0; i < count; ++i) {
+					const Vector3 &p = positions[i];
+					low = Vector3(std::min(low.X, p.X), std::min(low.Y, p.Y), std::min(low.Z, p.Z));
+					high = Vector3(std::max(high.X, p.X), std::max(high.Y, p.Y), std::max(high.Z, p.Z));
+				}
+				const Vector3 half = (high - low) * 0.5f;
+				if (auto *transform = store.GetMutable<scene::Transform>(slot.Entity)) {
+					if (auto *previous = store.GetMutable<scene::PreviousTransform>(slot.Entity)) previous->Frame = transform->Frame;
+					transform->Frame = CFrame((low + high) * 0.5f);
+				}
+				if (auto *bounds = store.GetMutable<scene::Bounds>(slot.Entity))
+					bounds->HalfExtent = Vector3(std::max(half.X, 1e-3f), std::max(half.Y, 1e-3f), std::max(half.Z, 1e-3f));
+				if (auto *visual = store.GetMutable<scene::Visual>(slot.Entity)) {
+					const core::Name name = scene::EditableMeshContentName(store, slot.Entity);
+					if (visual->Mesh != name) visual->Mesh = name;
+				}
+			}
+		}
+
+		const LatticeSlot *FindSlot(const WorldState &world, ecs::Entity lattice, const GroupState *&group) {
+			for (const auto &[id, state] : world.Groups) {
+				for (const LatticeSlot &slot : state.Lattices) {
+					if (slot.Entity == lattice) {
+						group = &state;
+						return &slot;
+					}
+				}
+			}
+			return nullptr;
+		}
+	}
+
+	size_t StepCloth(ecs::Store &store, float dt, bool present) {
+		WorldState &world = *WorldOf(store, true);
+		std::vector<ecs::Entity> groups;
+		store.Query<const scene::ClothGroup>().Each([&](ecs::Entity e, const scene::ClothGroup &) { groups.push_back(e); });
+		std::sort(groups.begin(), groups.end(), [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; });
+
+		// Forget groups that are gone.
+		for (auto it = world.Groups.begin(); it != world.Groups.end();) {
+			const bool alive = std::any_of(groups.begin(), groups.end(), [&](ecs::Entity g) { return g.Id == it->first; });
+			it = alive ? std::next(it) : world.Groups.erase(it);
+		}
+
+		size_t stepped = 0;
+		std::vector<Collider> colliders;
+		for (const ecs::Entity group : groups) {
+			const scene::ClothGroup settingsRow = *store.Get<scene::ClothGroup>(group);
+			std::vector<ecs::Entity> lattices, seams, anchors;
+			store.EachDescendant(group, [&](ecs::Entity e) {
+				if (store.Get<scene::ClothLattice>(e)) lattices.push_back(e);
+				if (store.Get<scene::ClothSeam>(e)) seams.push_back(e);
+				if (store.Get<scene::ClothAnchor>(e)) anchors.push_back(e);
+			});
+			auto byId = [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; };
+			std::sort(lattices.begin(), lattices.end(), byId);
+			std::sort(seams.begin(), seams.end(), byId);
+			std::sort(anchors.begin(), anchors.end(), byId);
+
+			GroupState &state = world.Groups[group.Id];
+			const uint64_t signature = SignatureOf(store, group, lattices, seams, anchors);
+			if (signature != state.Signature) {
+				Build(store, state, lattices, seams, anchors);
+				state.Signature = signature;
+			}
+			if (!settingsRow.Enabled || state.System.Positions.empty()) continue;
+
+			// Anchors follow their targets.
+			state.System.Anchors.clear();
+			for (const AnchorSlot &anchor : state.Anchors) {
+				const std::optional<CFrame> frame = TargetFrame(store, anchor.Target);
+				if (anchor.Target != ecs::NULL_ENTITY && !frame) continue;
+				for (size_t k = 0; k < anchor.Particles.size(); ++k) {
+					const Vector3 target = frame ? frame->PointToWorldSpace(anchor.Offsets[k]) : anchor.Offsets[k];
+					state.System.Anchors.push_back({anchor.Particles[k], target, anchor.Strength});
+				}
+			}
+
+			Settings settings;
+			settings.Gravity = settingsRow.Gravity;
+			settings.Wind = settingsRow.Wind;
+			settings.WindDrag = settingsRow.WindDrag;
+			settings.Damping = settingsRow.Damping;
+			settings.Thickness = settingsRow.Thickness;
+			settings.Friction = settingsRow.Friction;
+			settings.Substeps = std::max<int>(1, settingsRow.Substeps);
+			settings.Iterations = std::max<int>(1, settingsRow.Iterations);
+			settings.SelfCollision = settingsRow.SelfCollision;
+			float tear = 0.0f;
+			for (const LatticeSlot &slot : state.Lattices)
+				if (const auto *row = store.Get<scene::ClothLattice>(slot.Entity); row && row->TearStretch > 1.0f)
+					tear = tear == 0.0f ? row->TearStretch : std::min(tear, row->TearStretch);
+			settings.TearStretch = tear;
+
+			if (settingsRow.CollideWithParts)
+				Collect(store, state, 2.0f + settingsRow.Thickness, colliders);
+			else
+				colliders.clear();
+			state.Substep = dt / float(settings.Substeps);
+			state.Torn += state.System.Step(dt, settings, colliders);
+			++stepped;
+			if (present) Publish(store, state);
+		}
+		return stepped;
+	}
+
+	void RegisterClothSystem(ecs::Scheduler &scheduler, bool present) {
+		if (scheduler.HasSystem("deform.cloth", ecs::Phase::Simulation)) return;
+		scheduler.Add("deform.cloth", ecs::Phase::Simulation, [present](ecs::Store &store) {
+			(void)StepCloth(store, store.Time().Delta, present);
+		});
+	}
+
+	std::optional<LatticeParticles> ParticlesOf(const ecs::Store &store, ecs::Entity lattice) {
+		const WorldState *world = WorldOf(store, false);
+		if (world == nullptr) return std::nullopt;
+		const GroupState *group = nullptr;
+		const LatticeSlot *slot = FindSlot(*world, lattice, group);
+		if (slot == nullptr) return std::nullopt;
+		const auto &positions = group->System.Positions;
+		return LatticeParticles{
+			std::span(positions.data() + slot->Grid.First, size_t(slot->Grid.Columns) * slot->Grid.Rows),
+			slot->Grid.Columns,
+			slot->Grid.Rows,
+		};
+	}
+
+	namespace {
+		// The particle at column, row of `lattice`, in its group's system.
+		GroupState *Particle(ecs::Store &store, ecs::Entity lattice, uint32_t column, uint32_t row, uint32_t &index) {
+			WorldState *world = WorldOf(store, false);
+			if (world == nullptr) return nullptr;
+			const GroupState *group = nullptr;
+			const LatticeSlot *slot = FindSlot(*world, lattice, group);
+			if (slot == nullptr || column >= slot->Grid.Columns || row >= slot->Grid.Rows) return nullptr;
+			index = slot->Grid.Particle(column, row);
+			return const_cast<GroupState *>(group);
+		}
+	}
+
+	bool Push(ecs::Store &store, ecs::Entity lattice, uint32_t column, uint32_t row, const Vector3 &velocity) {
+		uint32_t index = 0;
+		GroupState *group = Particle(store, lattice, column, row, index);
+		if (group == nullptr || group->System.InverseMasses[index] == 0.0f) return false;
+		group->System.Previous[index] = group->System.Previous[index] - velocity * group->Substep;
+		return true;
+	}
+
+	bool Place(ecs::Store &store, ecs::Entity lattice, uint32_t column, uint32_t row, const Vector3 &position) {
+		uint32_t index = 0;
+		GroupState *group = Particle(store, lattice, column, row, index);
+		if (group == nullptr) return false;
+		group->System.Positions[index] = group->System.Previous[index] = position;
+		return true;
+	}
+
+	void ForgetCloth(const ecs::Store &store) {
+		std::lock_guard guard(WorldsLock());
+		Worlds().erase(store.Identity());
+	}
+}

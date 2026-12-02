@@ -47,6 +47,7 @@ mono_add_library(studio
 		# makes, so `Editor.cpp` includes `physics/Pipeline.hpp` directly and a
 		# dependency a file includes is one its build file should say out loud.
 		Engine::physics
+		Engine::deform
 
 		# L6, `shared`. Roblox place imports declare collision-group names
 		# before writing them onto parts, and viewport picking uses the spatial

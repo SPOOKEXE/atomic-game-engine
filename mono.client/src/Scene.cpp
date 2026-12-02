@@ -5,6 +5,7 @@
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/Random.hpp>
+#include <engine/deform/ClothSystem.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Instance.hpp>
@@ -1100,6 +1101,7 @@ namespace client {
 		engine::physics::RegisterPhysicsSystems(scheduler);
 		engine::scene::PrepareGravity(store);
 		engine::scene::RegisterGravitySystem(scheduler);
+		engine::deform::RegisterClothSystem(scheduler, true);
 		engine::scene::RegisterOwnershipSystem(scheduler);
 		engine::weather::RegisterWeatherClockSystem(scheduler);
 		engine::game::RegisterWeatherGroundSystem(scheduler);

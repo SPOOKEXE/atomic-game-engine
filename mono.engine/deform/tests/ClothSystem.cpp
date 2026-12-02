@@ -1,0 +1,91 @@
+// The cloth system over a real world: a group with an anchored lattice hangs
+// from its anchor, follows a moving target part, draws as its own mesh when
+// presenting and writes nothing when not, and rebuilds when an authored row
+// changes.
+
+#include <engine/deform/ClothSystem.hpp>
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/Part.hpp>
+#include <engine/scene/Registration.hpp>
+#include <engine/scene/deform/Cloth.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/testing/Suite.hpp>
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+TEST_SUITE_ID("engine.deform.clothsystem")
+TEST_DEPENDS("engine.deform.lattice")
+
+using namespace engine;
+using Catch::Approx;
+
+namespace {
+	struct Scene {
+		ecs::Store Store{"cloth"};
+		ecs::Entity Group, Lattice, Anchor, Pole;
+
+		Scene() {
+			scene::EnsureClassTree();
+			Group = Store.CreateInstance(scene::ClothGroupClass());
+			Lattice = Store.CreateInstance(scene::ClothLatticeClass());
+			Store.SetParent(Lattice, Group);
+			auto *lattice = Store.GetMutable<scene::ClothLattice>(Lattice);
+			lattice->Columns = lattice->Rows = 6;
+			lattice->Width = lattice->Height = 2;
+			lattice->Origin = core::CFrame(core::Vector3(0, 10, 0));
+			Store.GetMutable<scene::ClothGroup>(Group)->CollideWithParts = false;
+			Pole = Store.CreateInstance(scene::PartClass());
+			Store.GetMutable<scene::Transform>(Pole)->Frame = core::CFrame(core::Vector3(0, 11, 0));
+			Anchor = Store.CreateInstance(scene::ClothAnchorClass());
+			Store.SetParent(Anchor, Lattice);
+			Store.GetMutable<scene::ClothAnchor>(Anchor)->Target = Pole;
+		}
+
+		void Run(int ticks, bool present) {
+			for (int i = 0; i < ticks; ++i)
+				deform::StepCloth(Store, 1.0f / 60.0f, present);
+		}
+	};
+}
+
+TEST_CASE("an anchored lattice hangs from its top edge and follows its target", "[deform]") {
+	Scene world;
+	world.Run(120, false);
+	auto particles = deform::ParticlesOf(world.Store, world.Lattice);
+	REQUIRE(particles);
+	CHECK(particles->Columns == 6);
+	// The top row stays on its anchor; the bottom row hangs below it.
+	CHECK(particles->Positions[5 * 6 + 2].Y == Approx(11).margin(1e-3));
+	CHECK(particles->Positions[2].Y < 9.5f);
+
+	world.Store.GetMutable<scene::Transform>(world.Pole)->Frame = core::CFrame(core::Vector3(5, 11, 0));
+	world.Run(1, false);
+	particles = deform::ParticlesOf(world.Store, world.Lattice);
+	CHECK(particles->Positions[5 * 6].X == Approx(4).margin(1e-3));
+}
+
+TEST_CASE("only a presenting step writes the lattice's mesh and bounds", "[deform]") {
+	Scene world;
+	world.Run(2, false);
+	CHECK(world.Store.Get<scene::EditableMesh>(world.Lattice)->Positions.empty());
+	world.Run(2, true);
+	const auto *mesh = world.Store.Get<scene::EditableMesh>(world.Lattice);
+	CHECK(mesh->Positions.size() == 72);
+	CHECK(mesh->Indices.size() == 5 * 5 * 2 * 3 * 2);
+	CHECK(world.Store.Get<scene::Visual>(world.Lattice)->Mesh == scene::EditableMeshContentName(world.Store, world.Lattice));
+	CHECK(world.Store.Get<scene::Transform>(world.Lattice)->Frame.Position.Y < 11.0f);
+}
+
+TEST_CASE("changing an authored row rebuilds the lattice", "[deform]") {
+	Scene world;
+	world.Run(1, false);
+	world.Store.GetMutable<scene::ClothLattice>(world.Lattice)->Columns = 9;
+	world.Run(1, false);
+	CHECK(deform::ParticlesOf(world.Store, world.Lattice)->Columns == 9);
+	CHECK(deform::Place(world.Store, world.Lattice, 0, 0, core::Vector3(1, 2, 3)));
+	CHECK(deform::ParticlesOf(world.Store, world.Lattice)->Positions[0].Z == 3.0f);
+	CHECK_FALSE(deform::Place(world.Store, world.Lattice, 99, 0, core::Vector3()));
+}

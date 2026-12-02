@@ -1,4 +1,5 @@
 #include <engine/core/Metrics.hpp>
+#include <engine/deform/ClothSystem.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/Registration.hpp>
@@ -71,6 +72,9 @@ namespace server {
 		// Earth's.
 		engine::scene::PrepareGravity(store);
 		engine::scene::RegisterGravitySystem(scheduler);
+		// Not presenting: cloth is simulated for server queries and never
+		// written into replicated rows.
+		engine::deform::RegisterClothSystem(scheduler, false);
 
 		// **This process is the authority, so this process reclaims.** A body
 		// handed to a player who then leaves is owned by a dead entity, and
