@@ -1682,6 +1682,19 @@ declare Triangle: {
 	NearestInTree: (tree: buffer, point: Vector3, limit: number?) -> TriangleHit?,
 }
 
+-- PNG bytes to and from 8-bit straight alpha RGBA, top row first, as a buffer
+-- of width * height * 4 bytes, a flat array of those numbers, or rows
+-- rows[y][x] = {r, g, b, a?}. level is the deflate level, 0 to 9 (default 6).
+-- Bytes the codec refuses return nil and the reason.
+declare Png: {
+	Encode: (pixels: buffer, width: number, height: number, level: number?) -> (buffer?, string?),
+	Decode: (png: buffer) -> (buffer?, number | string, number?),
+	FromArray: (values: { number }, width: number, height: number, level: number?) -> (buffer?, string?),
+	ToArray: (png: buffer) -> ({ number }?, number | string, number?),
+	FromArray2D: (rows: { { { number } } }, level: number?) -> (buffer?, string?),
+	ToArray2D: (png: buffer) -> ({ { { number } } }?, string?),
+}
+
 -- --- the class tree -------------------------------------------------------
 
 declare extern type Instance with

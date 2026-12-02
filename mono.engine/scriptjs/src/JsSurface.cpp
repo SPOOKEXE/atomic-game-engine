@@ -1840,3 +1840,4 @@ namespace engine::script {
 		JS_FreeValue(context, global);
 	}
 }
+		InstallJsPng(context, global);

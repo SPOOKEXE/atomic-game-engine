@@ -584,3 +584,26 @@ TEST_CASE("JPEG restart intervals require the next ordered marker without scanni
 		CHECK(out.Pixels == original.Pixels);
 	}
 }
+
+TEST_CASE("an encoded PNG decodes back to the same pixels", "[imagecodec][png]") {
+	using namespace engine::imagecodec;
+	const uint32_t width = 37, height = 23;
+	std::vector<std::byte> pixels(size_t(width) * height * 4);
+	for (size_t i = 0; i < pixels.size(); ++i)
+		pixels[i] = std::byte((i * 7 + (i / 148) * 13) & 0xFF);
+	for (const int level : {0, 6, 9}) {
+		std::vector<std::byte> encoded;
+		std::string failure;
+		REQUIRE(EncodePng(width, height, pixels, encoded, failure, level));
+		Image image;
+		REQUIRE(Decode(encoded, Format::Png, image, failure));
+		CHECK(image.Width == width);
+		CHECK(image.Height == height);
+		CHECK(image.Pixels == pixels);
+	}
+	std::vector<std::byte> untouched{std::byte{1}};
+	std::string failure;
+	CHECK_FALSE(EncodePng(width, height, std::span(pixels).first(10), untouched, failure));
+	CHECK(untouched.size() == 1);
+	CHECK_FALSE(EncodePng(0, height, pixels, untouched, failure));
+}

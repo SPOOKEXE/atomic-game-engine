@@ -1260,8 +1260,12 @@ namespace engine::script {
 	//
 	// @param state The VM.
 	void OpenGeometry(lua_State *state);
+
+	// Installs the read-only `Png` table: PNG bytes to and from RGBA8 pixels
+	// as a buffer, a flat array or rows (`imagecodec`).
+	//
 	// @param state The VM.
-	void OpenMeshKernels(lua_State *state);
+	void OpenPng(lua_State *state);
 }
 
 // Every C closure installed by this adapter passes through the binding profiler.

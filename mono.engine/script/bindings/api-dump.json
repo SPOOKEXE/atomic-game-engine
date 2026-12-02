@@ -4661,6 +4661,19 @@
 			"type": "PhysicsService"
 		},
 		{
+			"name": "Png",
+			"kind": "library",
+			"functions": [
+				{"name":"Decode","parameters":[{"name":"png","type":"buffer"}],"returns":"(buffer?, number | string, number?)"},
+				{"name":"Encode","parameters":[{"name":"pixels","type":"buffer"},{"name":"width","type":"number"},{"name":"height","type":"number"},{"name":"level","type":"number?"}],"returns":"(buffer?, string?)"},
+				{"name":"FromArray","parameters":[{"name":"values","type":"{number}"},{"name":"width","type":"number"},{"name":"height","type":"number"},{"name":"level","type":"number?"}],"returns":"(buffer?, string?)"},
+				{"name":"FromArray2D","parameters":[{"name":"rows","type":"{{{number}}}"},{"name":"level","type":"number?"}],"returns":"(buffer?, string?)"},
+				{"name":"ToArray","parameters":[{"name":"png","type":"buffer"}],"returns":"({number}?, number | string, number?)"},
+				{"name":"ToArray2D","parameters":[{"name":"png","type":"buffer"}],"returns":"({{{number}}}?, string?)"}
+			],
+			"values": []
+		},
+		{
 			"name": "ProceduralService",
 			"kind": "value",
 			"type": "ProceduralService"

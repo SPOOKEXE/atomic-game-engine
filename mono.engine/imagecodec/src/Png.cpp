@@ -6,6 +6,7 @@
 #include <cryptopp/filters.h>
 #include <cryptopp/zlib.h>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <vector>
@@ -468,4 +469,105 @@ namespace engine::imagecodec {
 		failure.clear();
 		return true;
 	}
+
+	namespace {
+		void PutBigEndian32(std::vector<std::byte> &out, uint32_t value) {
+			for (int shift = 24; shift >= 0; shift -= 8)
+				out.push_back(static_cast<std::byte>((value >> shift) & 0xFFu));
+		}
+
+		// grug length, type, payload, then CRC over type and payload.
+		void PutChunk(std::vector<std::byte> &out, const char (&type)[5], std::span<const std::byte> payload) {
+			PutBigEndian32(out, static_cast<uint32_t>(payload.size()));
+			const size_t typeAt = out.size();
+			for (int i = 0; i < 4; ++i)
+				out.push_back(static_cast<std::byte>(type[i]));
+			out.insert(out.end(), payload.begin(), payload.end());
+			CryptoPP::CRC32 crc;
+			crc.Update(reinterpret_cast<const CryptoPP::byte *>(out.data() + typeAt), 4 + payload.size());
+			CryptoPP::byte digest[4];
+			crc.Final(digest);
+			// grug CryptoPP CRC32 digest is little-endian; PNG wants big-endian.
+			PutBigEndian32(
+				out, uint32_t(digest[0]) | (uint32_t(digest[1]) << 8) | (uint32_t(digest[2]) << 16) | (uint32_t(digest[3]) << 24)
+			);
+		}
+	}
+
+	bool EncodePng(
+		uint32_t width,
+		uint32_t height,
+		std::span<const std::byte> pixels,
+		std::vector<std::byte> &out,
+		std::string &failure,
+		int level,
+		const Limits &limits
+	) {
+		if (!ValidateExtent(width, height, limits, failure)) return false;
+		const size_t stride = size_t(width) * 4;
+		if (pixels.size() != stride * height) {
+			failure = "png: pixel bytes are not width * height * 4";
+			return false;
+		}
+		level = std::clamp(level, 0, 9);
+
+		// grug pick per row the filter with smallest sum of signed residuals,
+		// the usual cheap guess for what deflate likes best.
+		std::vector<std::byte> filtered((stride + 1) * height);
+		std::vector<uint8_t> candidate(stride);
+		const auto *bytes = reinterpret_cast<const uint8_t *>(pixels.data());
+		for (uint32_t y = 0; y < height; ++y) {
+			const uint8_t *row = bytes + y * stride;
+			const uint8_t *above = y > 0 ? row - stride : nullptr;
+			uint64_t bestScore = std::numeric_limits<uint64_t>::max();
+			std::byte *target = filtered.data() + y * (stride + 1);
+			for (uint8_t filter = 0; filter < 5; ++filter) {
+				uint64_t score = 0;
+				for (size_t i = 0; i < stride; ++i) {
+					const int a = i >= 4 ? row[i - 4] : 0, b = above ? above[i] : 0;
+					const int c = (i >= 4 && above) ? above[i - 4] : 0;
+					const int predicted = filter == 0 ? 0
+										: filter == 1 ? a
+										: filter == 2 ? b
+										: filter == 3 ? (a + b) / 2
+													  : Paeth(a, b, c);
+					candidate[i] = uint8_t(row[i] - predicted);
+					score += uint64_t(std::abs(int(int8_t(candidate[i]))));
+				}
+				if (score < bestScore) {
+					bestScore = score;
+					target[0] = std::byte(filter);
+					std::memcpy(target + 1, candidate.data(), stride);
+				}
+			}
+		}
+
+		std::string compressed;
+		try {
+			CryptoPP::ZlibCompressor compressor(new CryptoPP::StringSink(compressed), unsigned(level));
+			compressor.Put(reinterpret_cast<const CryptoPP::byte *>(filtered.data()), filtered.size());
+			compressor.MessageEnd();
+		} catch (const CryptoPP::Exception &error) {
+			failure = std::string("png: deflate failed: ") + error.what();
+			return false;
+		}
+
+		std::vector<std::byte> encoded;
+		encoded.reserve(compressed.size() + 64);
+		for (uint8_t value : SIGNATURE)
+			encoded.push_back(std::byte(value));
+		std::vector<std::byte> header;
+		PutBigEndian32(header, width);
+		PutBigEndian32(header, height);
+		// grug 8-bit depth, RGBA, deflate, adaptive filtering, no interlace.
+		for (uint8_t value : {uint8_t(8), uint8_t(RGBA), uint8_t(0), uint8_t(0), uint8_t(0)})
+			header.push_back(std::byte(value));
+		PutChunk(encoded, "IHDR", header);
+		PutChunk(encoded, "IDAT", std::as_bytes(std::span(compressed.data(), compressed.size())));
+		PutChunk(encoded, "IEND", {});
+		out = std::move(encoded);
+		failure.clear();
+		return true;
+	}
 }
+

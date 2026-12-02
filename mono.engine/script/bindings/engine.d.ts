@@ -1491,6 +1491,18 @@ declare const Triangle: {
 	readonly NearestInTree: (tree: MeshStream, point: Vector3, limit?: number) => TriangleHit | null;
 };
 
+// PNG bytes to and from 8-bit straight alpha RGBA, top row first, as bytes, a
+// flat array of numbers, or rows rows[y][x] = [r, g, b, a?]. level is the
+// deflate level, 0 to 9 (default 6). Bytes the codec refuses throw.
+declare const Png: {
+	readonly Encode: (pixels: MeshStream, width: number, height: number, level?: number) => ArrayBuffer;
+	readonly Decode: (png: MeshStream) => { Pixels: ArrayBuffer; Width: number; Height: number };
+	readonly FromArray: (values: number[], width: number, height: number, level?: number) => ArrayBuffer;
+	readonly ToArray: (png: MeshStream) => { Pixels: number[]; Width: number; Height: number };
+	readonly FromArray2D: (rows: number[][][], level?: number) => ArrayBuffer;
+	readonly ToArray2D: (png: MeshStream) => number[][][];
+};
+
 // --- the class tree -------------------------------------------------------
 
 declare interface Instance {

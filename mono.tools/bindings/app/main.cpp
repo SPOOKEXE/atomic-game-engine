@@ -1493,6 +1493,19 @@ declare Triangle: {
 	NearestInTree: (tree: buffer, point: Vector3, limit: number?) -> TriangleHit?,
 }
 
+-- PNG bytes to and from 8-bit straight alpha RGBA, top row first, as a buffer
+-- of width * height * 4 bytes, a flat array of those numbers, or rows
+-- rows[y][x] = {r, g, b, a?}. level is the deflate level, 0 to 9 (default 6).
+-- Bytes the codec refuses return nil and the reason.
+declare Png: {
+	Encode: (pixels: buffer, width: number, height: number, level: number?) -> (buffer?, string?),
+	Decode: (png: buffer) -> (buffer?, number | string, number?),
+	FromArray: (values: { number }, width: number, height: number, level: number?) -> (buffer?, string?),
+	ToArray: (png: buffer) -> ({ number }?, number | string, number?),
+	FromArray2D: (rows: { { { number } } }, level: number?) -> (buffer?, string?),
+	ToArray2D: (png: buffer) -> ({ { { number } } }?, string?),
+}
+
 )LUAU";
 
 	// The `BusStatus` string union, in each language's spelling.
@@ -4419,6 +4432,18 @@ declare const Triangle: {
 	readonly CastTreeAll: (tree: MeshStream, origin: Vector3, direction: Vector3, limit?: number, twoSided?: boolean) => TriangleHit[];
 	// The closest surface point within limit; Distance is straight-line.
 	readonly NearestInTree: (tree: MeshStream, point: Vector3, limit?: number) => TriangleHit | null;
+};
+
+// PNG bytes to and from 8-bit straight alpha RGBA, top row first, as bytes, a
+// flat array of numbers, or rows rows[y][x] = [r, g, b, a?]. level is the
+// deflate level, 0 to 9 (default 6). Bytes the codec refuses throw.
+declare const Png: {
+	readonly Encode: (pixels: MeshStream, width: number, height: number, level?: number) => ArrayBuffer;
+	readonly Decode: (png: MeshStream) => { Pixels: ArrayBuffer; Width: number; Height: number };
+	readonly FromArray: (values: number[], width: number, height: number, level?: number) => ArrayBuffer;
+	readonly ToArray: (png: MeshStream) => { Pixels: number[]; Width: number; Height: number };
+	readonly FromArray2D: (rows: number[][][], level?: number) => ArrayBuffer;
+	readonly ToArray2D: (png: MeshStream) => number[][][];
 };
 
 )TS";
