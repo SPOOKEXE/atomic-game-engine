@@ -2957,6 +2957,13 @@ namespace engine::render {
 		// beam in the uniform and one viewport per beam in the pass.
 		SDL_GPUTexture *BeamTexture = nullptr;
 
+		// The bank's seam light atlas while a capture pass records, bound at
+		// the surface slot of every draw that names no surface image of its
+		// own, and null otherwise. Set and cleared around the capture passes
+		// like the beams, for the same reason: it belongs to the pass, not the
+		// draw.
+		SDL_GPUTexture *SeamSpillTexture = nullptr;
+
 		// What every pass pushes, whether or not anything crossed. A count of
 		// zero is the ordinary case and the shader's loop ends immediately.
 		BeamUniforms Beams;
@@ -3256,6 +3263,11 @@ namespace engine::render {
 			glm::vec4 Outward{};
 			glm::vec4 First{};
 			glm::vec4 Second{};
+
+			// Where this frame's copy sits in the bank's `SeamAtlas`, as
+			// `LightUniforms::SeamAtlas` reads it. Zero extent when it was not
+			// packed, which keeps it out of every capture pass.
+			glm::vec4 Atlas{};
 		};
 
 		// Every surface a viewport owns.
@@ -3291,6 +3303,17 @@ namespace engine::render {
 			// receiving half-space captures its far room once per frame however
 			// deep the picture recursion goes.
 			SeamLightTarget SeamLights[MAX_SEAM_LIGHT_TARGETS];
+
+			// This frame's captured fields side by side, two by two cells of
+			// `SEAM_LIGHT_RESOLUTION`, for the forward capture passes. Those draw
+			// with every sampler slot already taken, so a non-pane draw reads the
+			// atlas through the surface slot it leaves unused. See
+			// `ViewRecording::PackSeamLightAtlas`.
+			SDL_GPUTexture *SeamAtlas = nullptr;
+
+			// The view-projections of this frame's capture passes, collected
+			// before the fields so a room only a picture shows still gets one.
+			std::vector<glm::mat4> SeamPictureViews;
 
 			// What the last frame drawn into this bank reached, which is what an
 			// automatic depth reads.
@@ -3418,6 +3441,11 @@ namespace engine::render {
 		SeamLightTarget *EnsureSeamLight(
 			size_t viewport, size_t index, SDL_GPUTextureFormat format = SDL_GPU_TEXTUREFORMAT_INVALID
 		);
+		// The viewport's seam light atlas, made on first use and kept.
+		//
+		// @return `null` when the texture could not be made, which loses the
+		//         spill in portal pictures for the frame rather than the frame.
+		SDL_GPUTexture *EnsureSeamAtlas(size_t viewport);
 		// Binds an imported radiance plane for this frame without transferring its ownership.
 		SeamLightTarget *BorrowSeamLight(
 			size_t viewport, size_t index, SDL_GPUTexture *texture, uint32_t width, uint32_t height

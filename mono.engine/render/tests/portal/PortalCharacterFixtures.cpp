@@ -918,6 +918,136 @@ TEST_CASE(
 }
 
 TEST_CASE(
+	"light crosses two portal pairs in a row to reach a wall",
+	"[render][gpu][portal-radiance][.]"
+) {
+	// A red emitter lights A1's front room. A2's back room holds a wall lit
+	// through A2's field, and B1 looks at that wall. The eye stands in B2's
+	// back room looking at a wall there, so the only red that can reach it has
+	// crossed A and then B: every room is 100 from the next.
+	constexpr float EMISSION = 128.0f / 255.0f;
+	FixtureDevice fixture;
+	fixture.Initialise();
+	auto &renderer = fixture.Render;
+	(void)Install(renderer);
+	auto document = graph::DefaultWorldHdrDocument();
+	const core::Name pipelineName("portal.chained-radiance"), captureName("chained-radiance-export");
+	document.Record(
+		{.Kind = graph::EditKind::AddNode,
+		 .Name = captureName,
+		 .NodeKind = core::Name("capture"),
+		 .Scope = graph::NodeScope::Frame}
+	);
+	document.Record(
+		{.Kind = graph::EditKind::Reads, .Target = core::Name("lens-b"), .Key = core::Name("source")}
+	);
+	graph::RenderGraph graph;
+	core::Name offender;
+	REQUIRE(graph::Build(document, graph, offender) == graph::PipelineDocumentStatus::Ok);
+	REQUIRE(renderer.SetPipeline(pipelineName, graph));
+	// Mouths A1, A2, B1, B2, then the emitter and the two walls.
+	const std::array<Vector3, 4> mouths{{{0, 0, 0}, {100, 0, 0}, {100, 0, -4}, {200, 0, 0}}};
+	const std::array<Vector3, 4> normals{{{0, 0, 1}, {0, 0, 1}, {0, 0, -1}, {0, 0, -1}}};
+	std::array<scene::DrawInstance, 7> rows;
+	for (size_t index = 0; index < rows.size(); index++) {
+		rows[index].Source = index + 1;
+		rows[index].Mesh = CUBE;
+		rows[index].Texture = WHITE;
+		rows[index].Tint = {1, 1, 1};
+		rows[index].CastShadow = false;
+		rows[index].HalfExtent = {10, 10, .01f};
+	}
+	std::array<render::PortalView, 4> portals;
+	for (size_t index = 0; index < portals.size(); index++) {
+		rows[index].Frame.Position = mouths[index];
+		rows[index].HalfExtent = {4, 4, .01f};
+		rows[index].Surface = static_cast<int16_t>(index);
+		auto &portal = portals[index];
+		const size_t partner = index ^ 1;
+		portal.Index = static_cast<int16_t>(index);
+		portal.Partner = static_cast<int16_t>(partner);
+		portal.Centre = mouths[index];
+		portal.Normal = normals[index];
+		portal.First = {4, 0, 0};
+		portal.Second = {0, 4, 0};
+		portal.Warp.Frame.Position = mouths[partner] - mouths[index];
+	}
+	rows[4].Frame.Position = {0, 0, 7};
+	rows[4].EmissiveMap = WHITE;
+	rows[4].EmissiveTint = {1, 0, 0};
+	rows[4].EmissiveStrength = EMISSION;
+	rows[5].Frame.Position = {100, 0, -8};
+	rows[6].Frame.Position = {200, 0, 6};
+	const render::SceneTarget target{65, 37};
+	render::View view;
+	view.World = 1660;
+	view.WorldName = core::Name("radiance.chained");
+	view.Pipeline = pipelineName;
+	view.Target = &target;
+	view.Instances = rows;
+	view.Portals = portals;
+	view.CameraFrame = CFrame::LookAt({200, 0, 1}, {200, 0, 6});
+	view.Camera.NearPlane = .1f;
+	view.Camera.FarPlane = 32;
+	view.OverrideLighting = true;
+	view.Lighting.Ambient = {.25f, .25f, .25f};
+	view.Lighting.Direct = {};
+	render::OverlayImage overlay;
+	uint64_t request = 0;
+	const auto frame = [&]() -> render::ResourceImage {
+		REQUIRE(render::RequestResourceImage(renderer, {++request, pipelineName, captureName, 0}));
+		renderer.Render(std::span(&view, 1), overlay, nullptr, false);
+		std::optional<render::ResourceImage> captured;
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		while (!captured && std::chrono::steady_clock::now() < deadline) {
+			captured = render::TakeResourceImage(renderer, request);
+			if (!captured) SDL_Delay(1);
+		}
+		REQUIRE(captured.has_value());
+		REQUIRE(captured->Status == render::ResourceImageStatus::Ok);
+		return std::move(*captured);
+	};
+	const auto channel = [](const render::ResourceImage &image, uint32_t x, uint32_t y, size_t index) {
+		const size_t byte = y * image.RowStride + x * 8 + index * 2;
+		const uint16_t half = std::to_integer<uint16_t>(image.Pixels[byte]) |
+							  (std::to_integer<uint16_t>(image.Pixels[byte + 1]) << 8);
+		REQUIRE((half & 0x8000) == 0);
+		const int exponent = (half >> 10) & 31;
+		REQUIRE(exponent < 31);
+		return exponent == 0 ? std::ldexp(static_cast<float>(half & 1023), -24)
+							 : std::ldexp(1.0f + (half & 1023) / 1024.0f, exponent - 15);
+	};
+	// One hop per frame: the first frame captures A2's field, the next carries
+	// it through B.
+	render::ResourceImage image;
+	for (int index = 0; index < 4; index++) {
+		image = frame();
+	}
+	std::cout << "portal chained radiance red=" << channel(image, 32, 18, 0) << '\n';
+	for (uint32_t y = 16; y <= 20; y++)
+		for (uint32_t x = 30; x <= 34; x++) {
+			// Two windows and an emitter at half strength leave about a fifth;
+			// the bound is well clear of both that and the bare ambient.
+			CHECK(channel(image, x, y, 0) > .32f);
+			CHECK(std::abs(channel(image, x, y, 1) - .25f) < 1.0f / 4096);
+			CHECK(std::abs(channel(image, x, y, 2) - .25f) < 1.0f / 4096);
+		}
+	// The emitter is white as well as glowing, so A1's field lights it with
+	// the red it sent through A, and the loop feeds back a frame at a time.
+	// Each lap loses energy, so the wall settles rather than climbing.
+	const float first = channel(image, 32, 18, 0);
+	for (int index = 0; index < 24; index++) {
+		image = frame();
+	}
+	const float settled = channel(image, 32, 18, 0);
+	const float last = channel(frame(), 32, 18, 0);
+	std::cout << "portal chained radiance settled=" << settled << " last=" << last << '\n';
+	CHECK(settled >= first - 1.0f / 1024);
+	CHECK(settled < 1.0f);
+	CHECK(std::abs(last - settled) < 1.0f / 1024);
+}
+
+TEST_CASE(
 	"first-person body exclusion preserves the character through a local portal",
 	"[render][gpu][portal-character][eye-body][.]"
 ) {

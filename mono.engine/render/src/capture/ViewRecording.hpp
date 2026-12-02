@@ -734,15 +734,17 @@ namespace engine::render {
 		static void RegisterPortalNodes(ContextNodeTable<ViewRecording> &nodes);
 		static void RegisterSurfaceNodes(ContextNodeTable<ViewRecording> &nodes);
 		// Captures this frame's seam light fields: up to `MAX_SEAM_LIGHTS` whose
-		// spill reaches the eye, and up to as many again whose spill reaches only
-		// one of `pictureViews`, the capture passes still to be recorded. Then
-		// packs every captured field into the bank's atlas for those passes.
+		// spill reaches the eye, then fields whose spill reaches one of
+		// `pictureViews` (the capture passes still to be recorded), then fields
+		// another chosen field's capture sees, up to `MAX_SEAM_LIGHT_CAPTURES`.
+		// Each capture projects last frame's atlas, so light crosses one more
+		// pair of mouths per frame. Then packs every field into the atlas.
 		bool CaptureSeamLights(WorldColourTarget colour, std::span<const glm::mat4> pictureViews = {});
 
 		// Copies this frame's captured fields into the bank's `SeamAtlas` and
 		// binds it for the capture passes that follow, or unbinds it when there
 		// is nothing to project.
-		void PackSeamLightAtlas(bool pictures);
+		void PackSeamLightAtlas();
 
 		// The scene's lights plus the packed fields whose spill reaches a capture
 		// pass with this view-projection, best covered first.
