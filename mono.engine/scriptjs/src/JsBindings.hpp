@@ -451,6 +451,9 @@ namespace engine::script {
 	// Installs the frozen `DeformKernels` object (`script/DeformKernels.hpp`).
 	void InstallJsDeformKernels(JSContext *context, JSValueConst global);
 
+	// Installs the frozen `GeometryKernels` object (`script/GeometryKernels.hpp`).
+	void InstallJsGeometryKernels(JSContext *context, JSValueConst global);
+
 	// Every service this language binds, from the catalogue.
 	//
 	// **The list is `ServiceCatalogue.cpp`'s and not this file's**, which is what

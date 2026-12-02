@@ -1736,6 +1736,22 @@ declare DeformKernels: {
 	DualQuaternionSkin: (out: buffer, rest: buffer, bones: buffer, boneCount: number, offsets: buffer, influences: buffer, vertices: number, girth: number) -> boolean,
 }
 
+-- Geometry-node kernels over f64 x, y, z position and u32 index buffers, in
+-- the same arithmetic as plain Luau loops over the same numbers. False and
+-- nothing written when a buffer is too short. `script/GeometryKernels.hpp`
+-- gives every size.
+declare GeometryKernels: {
+	Bands: (indices: buffer, rings: number, sides: number, closed: boolean) -> boolean,
+	Tube: (positions: buffer, points: buffer, count: number, radius: number, taper: number, sides: number, closed: boolean) -> boolean,
+	Lathe: (positions: buffer, profile: buffer, rows: number, sides: number, ox: number, oy: number, oz: number) -> boolean,
+	Cap: (positions: buffer, indices: buffer, points: buffer, count: number, height: number, rings: number, flip: boolean) -> boolean,
+	Stitch: (positions: buffer, a: buffer, aCount: number, b: buffer, bCount: number, count: number) -> boolean,
+	Mirror: (positions: buffer, indices: buffer, source: buffer, vertices: number, sourceIndices: buffer, indexCount: number) -> boolean,
+	Merge: (positions: buffer, indices: buffer, a: buffer, aVertices: number, aIndices: buffer, aIndexCount: number, b: buffer, bVertices: number, bIndices: buffer, bIndexCount: number) -> boolean,
+	-- One level; the vertex count written, or false.
+	Subdivide: (positions: buffer, indices: buffer, source: buffer, vertices: number, sourceIndices: buffer, indexCount: number) -> number | false,
+}
+
 -- A hit on a triangle tree. Triangle counts from 0, like the index stream;
 -- A, B and C are the barycentric weights of the hit point.
 export type TriangleHit = { Triangle: number, Distance: number, Position: Vector3, A: number, B: number, C: number }

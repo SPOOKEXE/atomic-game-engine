@@ -1277,6 +1277,11 @@ namespace engine::script {
 	//
 	// @param state The VM.
 	void OpenDeformKernels(lua_State *state);
+
+	// Installs the read-only `GeometryKernels` table (`script/GeometryKernels.hpp`).
+	//
+	// @param state The VM.
+	void OpenGeometryKernels(lua_State *state);
 }
 
 // Every C closure installed by this adapter passes through the binding profiler.

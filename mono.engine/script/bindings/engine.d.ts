@@ -1523,6 +1523,29 @@ declare const DeformKernels: {
 	) => boolean;
 };
 
+// Geometry-node kernels, as the Luau declaration describes.
+declare const GeometryKernels: {
+	readonly Bands: (indices: MeshStream, rings: number, sides: number, closed: boolean) => boolean;
+	readonly Tube: (positions: MeshStream, points: MeshStream, count: number, radius: number, taper: number, sides: number, closed: boolean) => boolean;
+	readonly Lathe: (positions: MeshStream, profile: MeshStream, rows: number, sides: number, ox: number, oy: number, oz: number) => boolean;
+	readonly Cap: (positions: MeshStream, indices: MeshStream, points: MeshStream, count: number, height: number, rings: number, flip: boolean) => boolean;
+	readonly Stitch: (positions: MeshStream, a: MeshStream, aCount: number, b: MeshStream, bCount: number, count: number) => boolean;
+	readonly Mirror: (positions: MeshStream, indices: MeshStream, source: MeshStream, vertices: number, sourceIndices: MeshStream, indexCount: number) => boolean;
+	readonly Merge: (
+		positions: MeshStream,
+		indices: MeshStream,
+		a: MeshStream,
+		aVertices: number,
+		aIndices: MeshStream,
+		aIndexCount: number,
+		b: MeshStream,
+		bVertices: number,
+		bIndices: MeshStream,
+		bIndexCount: number,
+	) => boolean;
+	readonly Subdivide: (positions: MeshStream, indices: MeshStream, source: MeshStream, vertices: number, sourceIndices: MeshStream, indexCount: number) => number | false;
+};
+
 // A hit on a triangle tree. Triangle counts from 0, like the index stream;
 // A, B and C are the barycentric weights of the hit point.
 interface TriangleHit {

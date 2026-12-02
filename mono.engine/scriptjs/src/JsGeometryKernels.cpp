@@ -1,0 +1,180 @@
+// The `GeometryKernels` global, in JavaScript. Half of a pair with
+// `scriptluau/src/LuauGeometryKernels.cpp`. A stream is an `ArrayBuffer` or a
+// typed-array view.
+//
+// @tier L10 · shared
+
+#include "JsBindings.hpp"
+
+#include <engine/script/GeometryKernels.hpp>
+
+#include <cmath>
+#include <iterator>
+#include <optional>
+
+namespace engine::script {
+
+	namespace {
+		namespace gk = geometry_kernels;
+
+		// Reads arguments in order; the first bad one leaves an exception pending.
+		struct Reader {
+			JSContext *Context;
+			int Argc;
+			JSValueConst *Argv;
+			int At = 0;
+			bool Failed = false;
+
+			JSValueConst Next() { return At < Argc ? Argv[At++] : (At++, JS_UNDEFINED); }
+
+			gk::Bytes Bytes() {
+				if (Failed) return {};
+				const JSValueConst value = Next();
+				size_t length = 0;
+				if (JS_IsArrayBuffer(value)) {
+					uint8_t *data = JS_GetArrayBuffer(Context, &length, value);
+					return {reinterpret_cast<std::byte *>(data), length};
+				}
+				size_t offset = 0, element = 0;
+				JSValue backing = JS_GetTypedArrayBuffer(Context, value, &offset, &length, &element);
+				if (JS_IsException(backing)) {
+					JS_FreeValue(Context, JS_GetException(Context));
+					JS_ThrowTypeError(Context, "expected an ArrayBuffer or a typed array");
+					Failed = true;
+					return {};
+				}
+				size_t backingLength = 0;
+				uint8_t *base = JS_GetArrayBuffer(Context, &backingLength, backing);
+				JS_FreeValue(Context, backing);
+				if (base == nullptr || offset + length > backingLength) {
+					JS_ThrowTypeError(Context, "expected an ArrayBuffer or a typed array");
+					Failed = true;
+					return {};
+				}
+				return {reinterpret_cast<std::byte *>(base + offset), length};
+			}
+
+			double Number() {
+				if (Failed) return 0;
+				double value = 0;
+				const JSValueConst arg = Next();
+				if (!JS_IsNumber(arg) || JS_ToFloat64(Context, &value, arg) != 0) {
+					JS_ThrowTypeError(Context, "expected a number");
+					Failed = true;
+				}
+				return value;
+			}
+
+			uint32_t Count() {
+				const double value = Number();
+				if (!Failed && (!(value >= 0.0) || value > 4294967295.0 || std::floor(value) != value)) {
+					JS_ThrowTypeError(Context, "expected a whole number from 0 to 2^32 - 1");
+					Failed = true;
+				}
+				return Failed ? 0 : uint32_t(value);
+			}
+
+			bool Flag() {
+				const JSValueConst arg = Next();
+				return JS_IsBool(arg) && JS_VALUE_GET_BOOL(arg);
+			}
+
+			JSValue Answer(bool ok) const { return Failed ? JS_EXCEPTION : JS_NewBool(Context, ok); }
+		};
+
+		JSValue Bands(JSContext *c, JSValueConst, int n, JSValueConst *v) {
+			Reader r{c, n, v};
+			auto out = r.Bytes();
+			auto rings = r.Count(), sides = r.Count();
+			auto closed = r.Flag();
+			return r.Failed ? JS_EXCEPTION : r.Answer(gk::Bands(out, rings, sides, closed));
+		}
+		JSValue Tube(JSContext *c, JSValueConst, int n, JSValueConst *v) {
+			Reader r{c, n, v};
+			auto out = r.Bytes();
+			auto points = r.Bytes();
+			auto count = r.Count();
+			auto radius = r.Number(), taper = r.Number();
+			auto sides = r.Count();
+			auto closed = r.Flag();
+			return r.Failed ? JS_EXCEPTION : r.Answer(gk::Tube(out, points, count, radius, taper, sides, closed));
+		}
+		JSValue Lathe(JSContext *c, JSValueConst, int n, JSValueConst *v) {
+			Reader r{c, n, v};
+			auto out = r.Bytes();
+			auto profile = r.Bytes();
+			auto rows = r.Count(), sides = r.Count();
+			auto ox = r.Number(), oy = r.Number(), oz = r.Number();
+			return r.Failed ? JS_EXCEPTION : r.Answer(gk::Lathe(out, profile, rows, sides, ox, oy, oz));
+		}
+		JSValue Cap(JSContext *c, JSValueConst, int n, JSValueConst *v) {
+			Reader r{c, n, v};
+			auto out = r.Bytes();
+			auto indices = r.Bytes();
+			auto points = r.Bytes();
+			auto count = r.Count();
+			auto height = r.Number();
+			auto rings = r.Count();
+			auto flip = r.Flag();
+			return r.Failed ? JS_EXCEPTION : r.Answer(gk::Cap(out, indices, points, count, height, rings, flip));
+		}
+		JSValue Stitch(JSContext *c, JSValueConst, int n, JSValueConst *v) {
+			Reader r{c, n, v};
+			auto out = r.Bytes();
+			auto a = r.Bytes();
+			auto an = r.Count();
+			auto b = r.Bytes();
+			auto bn = r.Count(), count = r.Count();
+			return r.Failed ? JS_EXCEPTION : r.Answer(gk::Stitch(out, a, an, b, bn, count));
+		}
+		JSValue Mirror(JSContext *c, JSValueConst, int n, JSValueConst *v) {
+			Reader r{c, n, v};
+			auto out = r.Bytes();
+			auto indices = r.Bytes();
+			auto source = r.Bytes();
+			auto vertices = r.Count();
+			auto sourceIndices = r.Bytes();
+			auto count = r.Count();
+			return r.Failed ? JS_EXCEPTION : r.Answer(gk::Mirror(out, indices, source, vertices, sourceIndices, count));
+		}
+		JSValue Subdivide(JSContext *c, JSValueConst, int n, JSValueConst *v) {
+			Reader r{c, n, v};
+			auto out = r.Bytes();
+			auto indices = r.Bytes();
+			auto source = r.Bytes();
+			auto vertices = r.Count();
+			auto sourceIndices = r.Bytes();
+			auto count = r.Count();
+			if (r.Failed) return JS_EXCEPTION;
+			const int64_t written = gk::Subdivide(out, indices, source, vertices, sourceIndices, count);
+			return written < 0 ? JS_FALSE : JS_NewFloat64(c, double(written));
+		}
+		JSValue Merge(JSContext *c, JSValueConst, int n, JSValueConst *v) {
+			Reader r{c, n, v};
+			auto out = r.Bytes();
+			auto indices = r.Bytes();
+			auto a = r.Bytes();
+			auto av = r.Count();
+			auto ai = r.Bytes();
+			auto at = r.Count();
+			auto b = r.Bytes();
+			auto bv = r.Count();
+			auto bi = r.Bytes();
+			auto bt = r.Count();
+			return r.Failed ? JS_EXCEPTION : r.Answer(gk::Merge(out, indices, a, av, ai, at, b, bv, bi, bt));
+		}
+
+		const JSCFunctionListEntry KERNELS[] = {
+			JS_CFUNC_DEF("Bands", 4, Bands),   JS_CFUNC_DEF("Tube", 7, Tube),	  JS_CFUNC_DEF("Lathe", 7, Lathe),
+			JS_CFUNC_DEF("Cap", 7, Cap),	   JS_CFUNC_DEF("Stitch", 6, Stitch), JS_CFUNC_DEF("Mirror", 6, Mirror),
+			JS_CFUNC_DEF("Merge", 10, Merge),	JS_CFUNC_DEF("Subdivide", 6, Subdivide),
+		};
+	}
+
+	void InstallJsGeometryKernels(JSContext *context, JSValueConst global) {
+		JSValue table = JS_NewObject(context);
+		JS_SetPropertyFunctionList(context, table, KERNELS, int(std::size(KERNELS)));
+		JS_FreezeObject(context, table);
+		JS_SetPropertyStr(context, global, "GeometryKernels", table);
+	}
+}
