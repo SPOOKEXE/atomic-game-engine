@@ -194,6 +194,23 @@ if(MONO_BUILD_CLIENT)
 	mono_prepare_sdl_queues("${CMAKE_SOURCE_DIR}" mono_sdl_source mono_sdl_revision)
 	set(SDL_REVISION "${mono_sdl_revision}" CACHE STRING "Pinned SDL source and project patches" FORCE)
 	add_subdirectory("${mono_sdl_source}" "${CMAKE_BINARY_DIR}/mono.vendor/sdl" EXCLUDE_FROM_ALL)
+
+	# SDL drops its Wayland backend without an error when one pkg-config module
+	# is missing (`egl` comes from libegl-dev, which nothing else pulls in). The
+	# result runs through XWayland, where the compositor can show stale or partial
+	# viewport images. Fail the configure instead of shipping that.
+	if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+		option(MONO_REQUIRE_WAYLAND "Fail the configure when SDL cannot build its Wayland backend" ON)
+		get_directory_property(mono_sdl_wayland DIRECTORY "${mono_sdl_source}" DEFINITION HAVE_WAYLAND)
+		if(MONO_REQUIRE_WAYLAND AND NOT mono_sdl_wayland)
+			message(FATAL_ERROR
+				"SDL found no Wayland backend. Install the development packages for "
+				"wayland-client, wayland-egl, wayland-cursor, egl and xkbcommon plus "
+				"wayland-scanner (Debian/Ubuntu: libwayland-dev libegl-dev libxkbcommon-dev), "
+				"or configure with -DMONO_REQUIRE_WAYLAND=OFF for an X11-only build.")
+		endif()
+	endif()
+
 	if(MONO_SDL_VULKAN_QUEUES)
 		target_compile_definitions(SDL3-shared PRIVATE ATOMIC_GPU_QUEUE_EXTENSION)
 		target_include_directories(SDL3-shared PRIVATE
