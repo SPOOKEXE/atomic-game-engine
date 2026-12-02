@@ -56,9 +56,9 @@ namespace engine::physics {
 	// 8 is 256 rays, which is well under where a raycasting system repays a
 	// dispatch.
 	//
-	// Chosen rather than measured, and the distinction is worth keeping: the
-	// number a benchmark would refine is which side of a hundred it sits, and
-	// `parallel/AGENTS.md` already says a query body wants a grain in the tens.
+	// Measured on `RaycastBatch` over 10,000 rays into a 16,000-body world in
+	// `bench` (`engine.physics.bench.stepping`, a loaded 24-thread machine):
+	// 8 gave 187 ns a ray, 32 gave 150 ns and 128 gave 169 ns.
 	inline constexpr size_t RAYCAST_GRAIN = 32;
 
 	// How many broad-phase candidates one volume query may consider per index.

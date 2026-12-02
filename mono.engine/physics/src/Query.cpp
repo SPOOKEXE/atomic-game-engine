@@ -123,6 +123,7 @@ namespace engine::physics {
 			ShapeInstance Shape;
 			bool Present = false;
 			bool BakedGeometry = false;
+			bool Trigger = false;
 		};
 
 		QueryCandidate ResolveCandidate(
@@ -176,6 +177,7 @@ namespace engine::physics {
 				ShapeInstance{transform->Frame, collider->Extent, collider->Shape, hull, mesh},
 				true,
 				collider->Shape == scene::ShapeKind::Hull || collider->Shape == scene::ShapeKind::Mesh,
+				collider->Trigger,
 			};
 		}
 
@@ -433,14 +435,18 @@ namespace engine::physics {
 			// a wall found among the movers prunes the static walk too.
 			QueryCastRay(
 				index, ray, reach, filter.Mask, [&](const spatial::Proxy &proxy, float entry, float limit) {
-					const QueryCandidate candidate = ResolveCandidate(store, index, proxy.Id);
-					if (!candidate.Present) return limit;
-					if (!filter.IncludeTriggers && store.Get<scene::Collider>(candidate.Owner)->Trigger)
-						return limit;
-					if (std::find(filter.Ignore.begin(), filter.Ignore.end(), candidate.Owner) !=
-						filter.Ignore.end()) {
+					// The ignore list needs only the record's owner, so it runs
+					// before the candidate's components are resolved.
+					const std::vector<ColliderRecord> &records = *index.Records;
+					const auto at = static_cast<size_t>(proxy.Id);
+					if (at < records.size() &&
+						std::find(filter.Ignore.begin(), filter.Ignore.end(), records[at].Owner) !=
+							filter.Ignore.end()) {
 						return limit;
 					}
+					const QueryCandidate candidate = ResolveCandidate(store, index, proxy.Id);
+					if (!candidate.Present) return limit;
+					if (!filter.IncludeTriggers && candidate.Trigger) return limit;
 					if (filter.Accept != nullptr && !filter.Accept(store, candidate.Owner)) return limit;
 
 					const RebasedRay local = RebaseRay(ray, entry);
