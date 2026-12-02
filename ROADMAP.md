@@ -68,12 +68,9 @@ CURRENT:
 CODE REVIEW:
 - [_] Review `InstanceIndex` and find a better way to map the values. This is a huge branching network in a hot path.
 - [_] Review `DateTimeMember` as the `case` statements are constants with no meaning. Enumerate the values here.
-- [_] Take the previous two statements and scan over the codebase by making tooling under mono.tools that can find similar issues, and then scan the identified areas for code quality improvements. Also expand the `docs/CODE_QUALITY.md` and `docs/CODE_BAD_PRACTICES.md` with these items too.
+- [_] Take the previous two statements and scan over the codebase by making tooling under mono.tools that can find similar issues, and then scan the identified areas for code quality improvements. Apply those code quality improvements. Also expand the `docs/CODE_QUALITY.md` and `docs/CODE_BAD_PRACTICES.md` with these items too.
 
-STUDIO:
-- [_] Build out the script editor and polish the workflow around it
-- [_] Add preference options for external editors for the game - temporary two way sync in filesystem?
-- [_] Remake all the demos, prune non-required ones, make each demo meaningful and display many features at once for automated tests.
+PLUGIN-TO-STUDIO-NATIVE:
 - [_] Bring native cloth simulation to the engine from private plugin. Create lattices and a interface surrounding groups of lattices, adding ways to combine the edge of a lattice to another, edit properties like rigidity, elasticity, anchor points for cloth (i.e. they dont move from this location/attachment, they're stuck there), and a way to attach it to a mesh edge/vertex/etc so it follows it, etc, far easier.
 - [_] Bring native soft-bodies to the engine from private plugin. Create meshes that act as soft bodies, creasing layers, soft layers that give way to objects, deforms the mesh, has physics colliders, maybe a "true position" and "deform position" preview modes where it shows a adornee of the mesh in its true location without soft-body deforming and then adornee of its soft-body deformed location.
 - [_] Make new demos and move current for cloth simulation and the native soft-bodies from plugin.
@@ -87,6 +84,12 @@ STUDIO:
 - [_] Native PNG for scripting and engine (buffer in for pixels, png bytes out) or (png bytes in, buffer out for pixels), To and From PNG/Buffer/Array(2D)/flat array with width/height params
 - [_] Native Gltf for scripting and engine, same behavior above but whatever gltf needs
 - [_] Build geometry nodes into the engine as well from the plugin. Basically points along the mesh that track where it is when it deforms, and can be used to help animate and whatnot by cloth simulation / soft-body manipulation via scripting or engine.
+`atomic-character-creator-plugin`. Convert each part of the plugin at a time as you implement. Commit in both repositories as you make the changes.
+
+STUDIO:
+- [_] Build out the script editor and polish the workflow around it
+- [_] Add preference options for external editors for the game - temporary two way sync in filesystem?
+- [_] Remake all the demos, prune non-required ones, make each demo meaningful and display many features at once for automated tests.
 
 IMAGECOMPOSER:
 - [_] PBR textures support subgraphs
