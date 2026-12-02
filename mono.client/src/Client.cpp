@@ -358,6 +358,10 @@ namespace client {
 		if (!BeginClientFrameObservation(*this)) return false;
 		BundledFontsAttempted = false;
 		Settings = options;
+		if (Settings.ParentProcess != 0 && !engine::parallel::WatchParent(Settings.ParentProcess)) {
+			ENGINE_ERROR("the process this client was told to follow has already ended");
+			return false;
+		}
 		Input.EnablePresentationInput();
 		SubmittedMoveTick = 0;
 		InputLocalEpoch = InputSequenceEpoch = 0;
@@ -5628,6 +5632,10 @@ namespace client {
 		uint64_t benchmarkDrawCalls = 0, benchmarkUploadedBytes = 0, benchmarkSubmittedFrames = 0;
 
 		while (Running) {
+			if (Settings.ParentProcess != 0 && engine::parallel::ParentGone()) {
+				ENGINE_INFO("client: the process that started this one has ended; stopping");
+				break;
+			}
 			if (!PumpPresentationHost()) break;
 			if (benchmarking) LastFrame = {};
 			Step();

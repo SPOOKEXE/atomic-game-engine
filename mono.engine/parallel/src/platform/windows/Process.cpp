@@ -572,4 +572,28 @@ namespace engine::parallel {
 		if (!K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters))) return 0;
 		return counters.PeakWorkingSetSize;
 	}
+
+	namespace {
+		// A handle to the parent `WatchParent` was given, or null.
+		HANDLE WatchedParent = nullptr;
+		bool Watching = false;
+	}
+
+	uint64_t CurrentProcessId() {
+		return static_cast<uint64_t>(GetCurrentProcessId());
+	}
+
+	bool WatchParent(uint64_t parent) {
+		// A handle rather than the id: an id is reused once its process ends,
+		// and a handle keeps naming the process it was opened on.
+		if (WatchedParent != nullptr) CloseHandle(WatchedParent);
+		WatchedParent = OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(parent));
+		Watching = true;
+		return !ParentGone();
+	}
+
+	bool ParentGone() {
+		if (!Watching) return false;
+		return WatchedParent == nullptr || WaitForSingleObject(WatchedParent, 0) == WAIT_OBJECT_0;
+	}
 }

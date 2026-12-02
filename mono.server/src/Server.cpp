@@ -776,6 +776,10 @@ namespace server {
 		// Stop is process-global because signal handlers cannot borrow a host. A
 		// fresh host must clear a prior host's stop before any early return.
 		StopRequested.store(false);
+		if (Settings.ParentProcess != 0 && !engine::parallel::WatchParent(Settings.ParentProcess)) {
+			ENGINE_ERROR("the process this server was told to follow has already ended");
+			return false;
+		}
 		if (Settings.BenchmarkWaitForClient && (Settings.BenchmarkReport.empty() || !Settings.Listening)) {
 			ENGINE_ERROR("--benchmark-wait-for-client requires --benchmark-report and --listen");
 			return false;
@@ -4428,6 +4432,10 @@ namespace server {
 		}
 
 		while (Running && !StopRequested.load()) {
+			if (Settings.ParentProcess != 0 && engine::parallel::ParentGone()) {
+				ENGINE_INFO("server: the process that started this one has ended; stopping");
+				break;
+			}
 			if (!benchmark && Settings.BenchmarkWaitForClient) {
 				if (Replication && Replication->Carrying() > 0) {
 					benchmark.emplace(engine::core::HeapProfile::Totals());

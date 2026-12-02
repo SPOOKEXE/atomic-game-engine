@@ -170,6 +170,9 @@ int main(int argc, char **argv) {
 	arguments.Value(
 		"reconnect-attempts", "N", "How many times to redial a server after the session is lost (default 5)"
 	);
+	arguments.Value(
+		"parent-pid", "PID", "Stop when this process ends. Set by a program that launched this one"
+	);
 	arguments.Value("session-name", "NAME", "Join the session with this name rather than the first found");
 	arguments.Value("session-id", "HEX", "Join the session with this id - 32 hex characters");
 	arguments.Value(
@@ -468,6 +471,7 @@ int main(int argc, char **argv) {
 	options.BrowseSeconds = arguments.GetNumber("browse-seconds", options.BrowseSeconds);
 	options.ReconnectAttempts =
 		static_cast<int>(arguments.GetNumber("reconnect-attempts", options.ReconnectAttempts));
+	options.ParentProcess = static_cast<uint64_t>(arguments.GetInteger("parent-pid", 0));
 	if (auto name = arguments.Get("session-name")) {
 		options.SessionName = std::string(*name);
 	}

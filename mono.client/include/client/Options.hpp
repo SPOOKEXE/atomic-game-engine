@@ -344,6 +344,11 @@ namespace client {
 		// never retried.
 		int ReconnectAttempts = 5;
 
+		// The process this client must not outlive, or zero. Set by a program
+		// that launched it, such as the studio for a team test, so a launcher
+		// that crashes does not leave the client running.
+		uint64_t ParentProcess = 0;
+
 		// Join the session with this name, rather than the first one found.
 		//
 		// @since v0.13

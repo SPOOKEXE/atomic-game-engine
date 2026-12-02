@@ -554,6 +554,11 @@ namespace server {
 		// Client public keys admitted to this server. Empty leaves admission open.
 		// The corresponding seeds stay with the platform and clients.
 		std::vector<std::string> AdmittedKeys;
+
+		// The process this server must not outlive, or zero. Set by a program
+		// that launched it, such as the studio for a team test, so a launcher
+		// that crashes does not leave the server running.
+		uint64_t ParentProcess = 0;
 	};
 
 	// Balanced placement for duplicated headless worlds.

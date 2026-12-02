@@ -184,6 +184,9 @@ int main(int argc, char **argv) {
 	arguments.Value(
 		"admit-key", "HEX", "Admit a client Ed25519 public key. Repeatable; clients prove the matching secret"
 	);
+	arguments.Value(
+		"parent-pid", "PID", "Stop when this process ends. Set by a program that launched this one"
+	);
 
 	const auto parsed = arguments.Parse(argc, argv);
 	if (!parsed.Ok) {
@@ -310,6 +313,7 @@ int main(int argc, char **argv) {
 	for (const std::string_view key : arguments.GetAll("admit-key")) {
 		options.AdmittedKeys.emplace_back(key);
 	}
+	options.ParentProcess = static_cast<uint64_t>(arguments.GetInteger("parent-pid", 0));
 	if (auto transport = arguments.Get("transport")) {
 		if (const std::optional<engine::net::WireMode> mode = engine::net::ParseWireMode(*transport)) {
 			options.Transport = *mode;

@@ -7,6 +7,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
+#include <csignal>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <thread>
@@ -267,6 +269,82 @@ TEST_CASE("asking a child to stop is not the same as killing it", "[process]") {
 	// Either it handled the request and exited, or it took the default action
 	// for the signal. Both are "stopped"; what matters is that it stopped.
 	REQUIRE_FALSE(status.Alive());
+}
+
+// --- following a parent -----------------------------------------------------
+
+namespace process_test {
+	volatile std::sig_atomic_t Terminated = 0;
+
+	extern "C" void OnTerminate(int) {
+		Terminated = 1;
+	}
+
+	bool Exists(const std::filesystem::path &path) {
+		std::error_code ignored;
+		return std::filesystem::exists(path, ignored);
+	}
+
+	void Touch(const std::filesystem::path &path, const std::string &text = {}) {
+		std::ofstream(path) << text;
+	}
+}
+
+TEST_CASE("parent watch middle", "[.parent-watch-middle]") {
+	// Suite filters also select hidden cases; only the prepared directory acts.
+	if (!Exists("parent-watch-request")) return;
+	Touch("parent-watch-middle-pid", std::to_string(engine::parallel::CurrentProcessId()));
+	Process child;
+	REQUIRE(child.Start(Self(), {"[.parent-watch-child]"}));
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	while (!Exists("parent-watch-child-ready") && std::chrono::steady_clock::now() < deadline)
+		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+	// A crash: no destructor runs, so the handle never stops its child.
+	std::_Exit(0);
+}
+
+TEST_CASE("parent watch child", "[.parent-watch-child]") {
+	if (!Exists("parent-watch-middle-pid")) return;
+	std::ifstream read("parent-watch-middle-pid");
+	uint64_t parent = 0;
+	read >> parent;
+	std::signal(SIGTERM, OnTerminate);
+	REQUIRE(engine::parallel::WatchParent(parent));
+	REQUIRE_FALSE(engine::parallel::ParentGone());
+	Touch("parent-watch-child-ready");
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+	while (std::chrono::steady_clock::now() < deadline) {
+		if (Terminated != 0 || engine::parallel::ParentGone()) {
+			Touch("parent-watch-child-noticed");
+			return;
+		}
+		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+	}
+}
+
+TEST_CASE("a child told to follow its parent notices the parent crash", "[process]") {
+	// Three generations: this test, a middle process that crashes, and the
+	// grandchild it started. Nothing reaps the grandchild, so only its own
+	// watch can tell it to stop.
+	TemporaryDirectory directory;
+	Touch(directory.Path / "parent-watch-request");
+	Process middle;
+	REQUIRE(middle.Start(Self(), {"[.parent-watch-middle]"}, directory.Path));
+	REQUIRE_FALSE(Settle(middle, std::chrono::seconds(15)).Alive());
+	REQUIRE(Exists(directory.Path / "parent-watch-child-ready"));
+
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	while (!Exists(directory.Path / "parent-watch-child-noticed") &&
+		   std::chrono::steady_clock::now() < deadline)
+		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+	CHECK(Exists(directory.Path / "parent-watch-child-noticed"));
+	// Let the grandchild finish before its directory goes.
+	std::this_thread::sleep_for(std::chrono::milliseconds(50));
+}
+
+TEST_CASE("a process that watches nothing has no parent gone", "[process]") {
+	CHECK(engine::parallel::CurrentProcessId() != 0);
+	CHECK_FALSE(engine::parallel::ParentGone());
 }
 
 // --- pool sizing ----------------------------------------------------------

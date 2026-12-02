@@ -11,6 +11,9 @@
 #include <cstring>
 #include <fcntl.h>
 #include <spawn.h>
+#if defined(__linux__)
+#include <sys/prctl.h>
+#endif
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -265,6 +268,33 @@ namespace engine::parallel {
 			return false;
 		}
 		return ::kill(static_cast<pid_t>(Identifier), SIGKILL) == 0;
+	}
+
+	namespace {
+		// The parent `WatchParent` was given, or zero.
+		pid_t WatchedParent = 0;
+	}
+
+	uint64_t CurrentProcessId() {
+		return static_cast<uint64_t>(::getpid());
+	}
+
+	bool WatchParent(uint64_t parent) {
+		WatchedParent = static_cast<pid_t>(parent);
+#if defined(__linux__)
+		// Sent when the thread that spawned this process ends, which for the
+		// callers here is the parent's main thread, so its exit or crash.
+		(void)::prctl(PR_SET_PDEATHSIG, SIGTERM);
+#endif
+		// Checked after asking, because a parent that died before the request
+		// was made sends nothing.
+		return !ParentGone();
+	}
+
+	bool ParentGone() {
+		// An orphan is adopted by init or a subreaper, so its parent id
+		// changes the moment the original one ends.
+		return WatchedParent != 0 && ::getppid() != WatchedParent;
 	}
 
 	uint64_t PeakResidentBytes() {
