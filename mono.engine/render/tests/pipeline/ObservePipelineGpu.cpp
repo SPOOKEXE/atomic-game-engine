@@ -38,7 +38,9 @@ TEST_CASE("an observed pipeline reports every node of its last finished frame", 
 		CHECK(node.Status == ang::NodeStatus::Ran);
 		CHECK_FALSE(node.Node.Text().starts_with("render."));
 		CHECK(node.BeginMilliseconds >= 0.0);
-		CHECK(node.BeginMilliseconds + node.Milliseconds <= run.Milliseconds);
+		// Each value is a tick count converted to milliseconds separately, so
+		// a node ending with the run can sum one rounding step past it.
+		CHECK(node.BeginMilliseconds + node.Milliseconds <= run.Milliseconds + 1.0e-9);
 	}
 	render::ObservePipeline(renderer, {});
 	frame();
