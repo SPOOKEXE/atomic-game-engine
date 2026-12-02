@@ -842,7 +842,9 @@ namespace engine::scene {
 		// The aim, the fit, the clip and the map, which are the four steps a hole
 		// takes as well - `Placement` is the whole of the difference between the
 		// two, and `AimAt` is what keeps that true.
-		return AimAt(placement, pane.NearPlane, pane.FarPlane);
+		MirrorEye aimed = AimAt(placement, pane.NearPlane, pane.FarPlane);
+		aimed.Lens.ClipDistance += MIRROR_CLIP_BIAS;
+		return aimed;
 	}
 
 	size_t GatherSurfacePanes(Store &store, std::vector<SurfacePane> &panes) {

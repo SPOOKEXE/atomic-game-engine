@@ -450,6 +450,12 @@ namespace engine::scene {
 		const SurfacePane &pane, const core::CFrame &viewer, std::span<const core::Vector3> viewerCorners
 	);
 
+	// How far beyond a mirror's plane its capture clips, in studs. Geometry
+	// lying on the plane itself, such as a coplanar mirror cell beside this one,
+	// would otherwise rasterise or not by rounding and draw slivers along the
+	// shared edges of the picture.
+	inline constexpr float MIRROR_CLIP_BIAS = 0.002f;
+
 	// Every mirror pane in the world: a `SurfaceCamera` parented to a `BasePart`
 	// whose `Portal` does not name a live destination.
 	//

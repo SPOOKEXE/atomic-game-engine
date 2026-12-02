@@ -120,7 +120,9 @@ TEST_CASE("the clip plane is the pane itself, not a near plane pushed out to it"
 	CHECK_THAT(fitted->ClipNormal.X, Catch::Matchers::WithinAbs(0.0f, TOLERANCE));
 	CHECK_THAT(fitted->ClipNormal.Y, Catch::Matchers::WithinAbs(0.0f, TOLERANCE));
 	CHECK_THAT(fitted->ClipNormal.Z, Catch::Matchers::WithinAbs(1.0f, TOLERANCE));
-	CHECK_THAT(fitted->ClipDistance, Catch::Matchers::WithinAbs(-0.2f, TOLERANCE));
+	CHECK_THAT(
+		fitted->ClipDistance, Catch::Matchers::WithinAbs(-0.2f + engine::scene::MIRROR_CLIP_BIAS, TOLERANCE)
+	);
 
 	// **Left alone**, which is the change. The engine used to overwrite this
 	// every frame and a script that set it had it taken back.
