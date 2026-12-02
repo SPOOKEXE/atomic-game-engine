@@ -47,6 +47,7 @@
 #include <SDL3/SDL_gpu.h>
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_iostream.h>
+#include <SDL3/SDL_timer.h>
 #include <SDL3/SDL_video.h>
 #include <glm/mat4x4.hpp>
 #include <glm/vec4.hpp>
@@ -748,27 +749,47 @@ namespace engine::render {
 #if defined(__APPLE__)
 		SDL_SetHint(SDL_HINT_VULKAN_LIBRARY, "@executable_path/libMoltenVK.dylib");
 #endif
-		if (GpuQueueBatch::Requested()) {
-			const auto properties = SDL_CreateProperties();
-			SDL_SetStringProperty(properties, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "vulkan");
-			SDL_SetBooleanProperty(
-				properties,
-				SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN,
-				(SUPPORTED_SHADER_FORMATS & SDL_GPU_SHADERFORMAT_SPIRV) != 0
+		// **Retried, because creating a logical device can fail for a moment and
+		// then succeed.** Several processes opening Vulkan devices at once, as
+		// the test runner's workers do, occasionally get "Failed to create
+		// logical device" from a driver that has the capacity a few
+		// milliseconds later. Four attempts over about a third of a second
+		// cost nothing when the first one works.
+		const auto createDevice = [&] {
+			if (GpuQueueBatch::Requested()) {
+				const auto properties = SDL_CreateProperties();
+				SDL_SetStringProperty(properties, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "vulkan");
+				SDL_SetBooleanProperty(
+					properties,
+					SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN,
+					(SUPPORTED_SHADER_FORMATS & SDL_GPU_SHADERFORMAT_SPIRV) != 0
+				);
+				SDL_SetBooleanProperty(
+					properties,
+					SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN,
+					(SUPPORTED_SHADER_FORMATS & SDL_GPU_SHADERFORMAT_MSL) != 0
+				);
+				SDL_SetBooleanProperty(properties, ATOMIC_GPU_QUEUES_CREATE_PROPERTY, true);
+				State->Device = SDL_CreateGPUDeviceWithProperties(properties);
+				SDL_DestroyProperties(properties);
+			} else
+				State->Device = SDL_CreateGPUDevice(SUPPORTED_SHADER_FORMATS, false, "vulkan");
+		};
+		constexpr int DEVICE_ATTEMPTS = 4;
+		for (int attempt = 1; attempt <= DEVICE_ATTEMPTS; attempt++) {
+			createDevice();
+			if (State->Device != nullptr) break;
+			if (attempt == DEVICE_ATTEMPTS) {
+				ENGINE_ERROR("SDL_CreateGPUDevice: {}", SDL_GetError());
+				return false;
+			}
+			ENGINE_WARN(
+				"SDL_CreateGPUDevice: {} (attempt {} of {}, retrying)",
+				SDL_GetError(),
+				attempt,
+				DEVICE_ATTEMPTS
 			);
-			SDL_SetBooleanProperty(
-				properties,
-				SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN,
-				(SUPPORTED_SHADER_FORMATS & SDL_GPU_SHADERFORMAT_MSL) != 0
-			);
-			SDL_SetBooleanProperty(properties, ATOMIC_GPU_QUEUES_CREATE_PROPERTY, true);
-			State->Device = SDL_CreateGPUDeviceWithProperties(properties);
-			SDL_DestroyProperties(properties);
-		} else
-			State->Device = SDL_CreateGPUDevice(SUPPORTED_SHADER_FORMATS, false, "vulkan");
-		if (!State->Device) {
-			ENGINE_ERROR("SDL_CreateGPUDevice: {}", SDL_GetError());
-			return false;
+			SDL_Delay(25u << attempt);
 		}
 
 		// Asked once, here, rather than assumed at each of the three places a
