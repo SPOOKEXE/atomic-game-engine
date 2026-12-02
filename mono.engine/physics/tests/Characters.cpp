@@ -10,6 +10,7 @@
 // this module, so the query and the wake both live here.
 
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/Broadphase.hpp>
 #include <engine/physics/Characters.hpp>
@@ -24,6 +25,7 @@
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -471,4 +473,46 @@ TEST_CASE(
 	CHECK(world.Controller().OccludedDistance == Catch::Approx(4.75f));
 	CHECK(LocalTransparencyOf(world.World, trigger) == 0);
 	CHECK(LocalTransparencyOf(world.World, wall) == Catch::Approx(.6f));
+}
+
+namespace {
+	// Walks the `Standing` character along +Z at a ledge whose riser is two
+	// studs ahead of its centre, under the full character and physics systems,
+	// and returns where the root ended up.
+	Vector3 WalkAtLedge(float rise) {
+		Standing world;
+		engine::ecs::Scheduler systems;
+		engine::scene::RegisterGravitySystem(systems);
+		engine::physics::RegisterPhysicsSystems(systems);
+		engine::physics::RegisterCharacterSystems(systems);
+		world.World.SetResource(engine::scene::Gravity{});
+
+		PartDesc ledge;
+		ledge.Size = Vector3{20.0f, rise, 60.0f};
+		ledge.Frame = CFrame(Vector3{0.0f, rise * 0.5f, 32.0f});
+		ledge.Simulated = false;
+		world.World.SetParent(MakePart(world.World, ledge), engine::scene::WorkspaceOf(world.World));
+
+		for (int tick = 0; tick < 90; tick++) {
+			world.World.GetMutable<Humanoid>(world.Steering)->MoveDirection = Vector3{0.0f, 0.0f, 1.0f};
+			systems.Tick(world.World, 1.0f / 60.0f);
+		}
+		return world.World.Get<Transform>(world.Root)->Frame.Position;
+	}
+}
+
+TEST_CASE(
+	"a character steps onto a ledge up to its step height and no higher", "[physics][characters][step]"
+) {
+	const float feet = engine::scene::CHARACTER_HEIGHT * 0.5f;
+	for (const float rise : {0.16f, 0.5f, 1.0f}) {
+		CAPTURE(rise);
+		const Vector3 landed = WalkAtLedge(rise);
+		CHECK(landed.Z > 4.0f);
+		CHECK(landed.Y == Catch::Approx(rise + feet).margin(0.05f));
+	}
+
+	const Vector3 blocked = WalkAtLedge(1.3f);
+	CHECK(blocked.Z < 2.0f);
+	CHECK(blocked.Y == Catch::Approx(feet).margin(0.05f));
 }

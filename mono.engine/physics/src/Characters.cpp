@@ -96,6 +96,17 @@ namespace engine::physics {
 		// it visibly should not.
 		constexpr float CHARACTER_STEP_HEIGHT = 1.0f;
 
+		// How far above a full step the riser probe starts, so a ledge exactly
+		// `CHARACTER_STEP_HEIGHT` tall is met from above rather than from its
+		// own top face, where a ray is a coin flip.
+		constexpr float STEP_PROBE_CLEARANCE = 0.05f;
+
+		// How far above the feet the wall sweep starts on a tick that stepped
+		// up. The step leaves the box flush on the kerb's top and touching its
+		// riser, and a sweep starting on that corner may answer with the
+		// riser's normal and stop the walk on the step it just climbed.
+		constexpr float STEP_SWEEP_CLEARANCE = 0.01f;
+
 		// Keep the two relations distinguishable in the frame graph. Walking the
 		// cached plans is cheaper than counting them first when a populated world
 		// would otherwise traverse each relation twice.
@@ -505,6 +516,7 @@ namespace engine::physics {
 		});
 
 		for (const auto &[body, height, tolerance] : bodies) {
+			bool stepped = false;
 			const scene::Transform *placement = reader.Get<scene::Transform>(body);
 			const scene::Collider *collider = reader.Get<scene::Collider>(body);
 			scene::Motion *motion = store.GetMutable<scene::Motion>(body);
@@ -562,7 +574,7 @@ namespace engine::physics {
 				// **From a step above the feet, which is what makes it a step
 				// rather than a ground test.** `GroundCharacters` asks whether
 				// the feet are *on* something and casts from just above them;
-				// this asks what the feet should be on, and ground half a stud
+				// this asks what the feet should be on, and ground up to a step
 				// higher than they are is a kerb to walk up rather than a wall.
 				//
 				// The downward reach is the step plus this tick's travel,
@@ -576,7 +588,7 @@ namespace engine::physics {
 				const core::Ray under{
 					feet + core::Vector3{0.0f, CHARACTER_STEP_HEIGHT, 0.0f}, core::Vector3{0.0f, -1.0f, 0.0f}
 				};
-				const auto ground = RaycastThroughPortals(
+				std::optional<ColliderHit> ground = RaycastThroughPortals(
 					store, under, CHARACTER_STEP_HEIGHT + below, spatial::LayerMask::All(), body
 				);
 
@@ -587,10 +599,66 @@ namespace engine::physics {
 				// everything else fell past. The case that found it is water: a
 				// sea slab is a trigger by construction, and a walker ended up
 				// standing on the surface of it.
-				const scene::Collider *floorCollider =
-					ground.has_value() ? reader.Get<scene::Collider>(ground->Owner) : nullptr;
-				const bool solidFloor =
-					ground.has_value() && (floorCollider == nullptr || !floorCollider->Trigger);
+				const auto solid = [&](const std::optional<ColliderHit> &hit) {
+					const scene::Collider *floorCollider =
+						hit.has_value() ? reader.Get<scene::Collider>(hit->Owner) : nullptr;
+					return hit.has_value() && (floorCollider == nullptr || !floorCollider->Trigger);
+				};
+				bool solidFloor = solid(ground);
+				float surface = solidFloor ? feet.Y + CHARACTER_STEP_HEIGHT - ground->Distance : 0.0f;
+
+				// **The riser in front, found from the far side of the leading
+				// face.** The probe above stands under the centre, and the
+				// root's box reaches its full height down to the feet, so the
+				// sweep below stops the box at a kerb's face while the centre
+				// is still over the lower floor. This probe lands
+				// just past the leading face, at this tick's travel, from a
+				// little over a step above the feet, and a walkable top found
+				// there that is higher than the centre's floor and no more
+				// than a step above the feet becomes the ground the body is
+				// put on. A face taller than a step starts the ray inside the
+				// part, which reports distance zero and is refused.
+				const core::Vector3 pace{motion->Linear.X, 0.0f, motion->Linear.Z};
+				const float paceSpeed = pace.Magnitude();
+				if (paceSpeed > 1e-4f && !(motion->Linear.Y > 0.0f)) {
+					const core::Vector3 heading = pace * (1.0f / paceSpeed);
+					const core::Vector3 local = placement->Frame.VectorToObjectSpace(heading);
+					const float reach = collider->Shape == scene::ShapeKind::Box
+											? std::abs(local.X) * collider->Extent.X +
+												  std::abs(local.Y) * collider->Extent.Y +
+												  std::abs(local.Z) * collider->Extent.Z
+											: collider->Extent.X;
+					const float rise = CHARACTER_STEP_HEIGHT + STEP_PROBE_CLEARANCE;
+					const core::Vector3 lead = feet + heading * (reach + paceSpeed * delta);
+					const core::Ray down{
+						lead + core::Vector3{0.0f, rise, 0.0f}, core::Vector3{0.0f, -1.0f, 0.0f}
+					};
+					const std::optional<ColliderHit> kerb =
+						RaycastThroughPortals(store, down, rise, spatial::LayerMask::All(), body);
+					if (solid(kerb) && kerb->Distance > 1e-3f && kerb->Normal.Y > MINIMUM_WALKABLE_NORMAL) {
+						const float top = down.Origin.Y - kerb->Distance;
+						const float step = top - feet.Y;
+						const bool higher = !solidFloor || top > surface + 1e-3f;
+
+						// Headroom: the head may not be lifted into a ceiling.
+						bool clear = true;
+						if (higher && step > 1e-3f) {
+							const core::Ray up{
+								placement->Frame.Position + core::Vector3{0.0f, height * 0.5f, 0.0f},
+								core::Vector3{0.0f, 1.0f, 0.0f}
+							};
+							clear = !solid(
+								RaycastThroughPortals(store, up, step, spatial::LayerMask::All(), body)
+							);
+						}
+						if (higher && step > 1e-3f && step <= CHARACTER_STEP_HEIGHT + 1e-3f && clear) {
+							ground = kerb;
+							surface = top;
+							solidFloor = true;
+							stepped = true;
+						}
+					}
+				}
 
 				if (solidFloor) {
 					const core::Vector3 walk{motion->Linear.X, 0.0f, motion->Linear.Z};
@@ -602,7 +670,6 @@ namespace engine::physics {
 					// ground rather than against a wall.
 					const core::Vector3 along = walk - face * walk.Dot(face);
 
-					const float surface = feet.Y + CHARACTER_STEP_HEIGHT - ground->Distance;
 					const float lift = surface - feet.Y;
 
 					// **A jump is the one case that is left alone**, and it is
@@ -776,11 +843,15 @@ namespace engine::physics {
 					break;
 				}
 
-				core::CFrame ahead = placement->Frame;
-				ahead.Position = placement->Frame.Position + travel;
+				core::CFrame from = placement->Frame;
+				if (stepped) {
+					from.Position.Y += STEP_SWEEP_CLEARANCE;
+				}
+				core::CFrame ahead = from;
+				ahead.Position = from.Position + travel;
 
 				const core::AABB envelope =
-					ShapeWorldBounds(*collider, placement->Frame).Union(ShapeWorldBounds(*collider, ahead));
+					ShapeWorldBounds(*collider, from).Union(ShapeWorldBounds(*collider, ahead));
 
 				const spatial::QueryResult found =
 					spatial::OverlapBox(index, envelope, collider->Mask, candidates);
@@ -788,7 +859,7 @@ namespace engine::physics {
 					break;
 				}
 
-				const ShapeInstance moving{placement->Frame, collider->Extent, collider->Shape};
+				const ShapeInstance moving{from, collider->Extent, collider->Shape};
 
 				// The earliest hit, tie-broken by entity id for the reason
 				// `SweepFastBodies` gives: the grid walk's order is a property
