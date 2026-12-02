@@ -644,6 +644,9 @@ end
 declare extern type Enum_HorizontalAlignment extends EnumItem with
 end
 
+declare extern type Enum_IKSolver extends EnumItem with
+end
+
 declare extern type Enum_InitialDockState extends EnumItem with
 end
 
@@ -979,6 +982,11 @@ declare Enum: {
 		Left: Enum_HorizontalAlignment,
 		Center: Enum_HorizontalAlignment,
 		Right: Enum_HorizontalAlignment,
+	},
+	IKSolver: {
+		TwoBone: Enum_IKSolver,
+		Fabrik: Enum_IKSolver,
+		Ccd: Enum_IKSolver,
 	},
 	InitialDockState: {
 		Top: Enum_InitialDockState,
@@ -1854,6 +1862,12 @@ declare extern type Instance with
 	function GetParticle(self, column: number, row: number): Vector3?
 	function PushParticle(self, column: number, row: number, velocity: Vector3): boolean
 	function PlaceParticle(self, column: number, row: number, position: Vector3): boolean
+	function Solve(self): boolean
+	function GetChain(self): { Instance }
+	function SetChain(self, bones: { Instance }): boolean
+	function AddBone(self, bone: Instance): boolean
+	function ClearChain(self): ()
+	function GetBoneInterpolations(self, alpha: number?): { { Index: number, Previous: CFrame, Current: CFrame, Interpolated: CFrame? } }
 	function GetDeformedVertices(self): { Vector3 }
 	function GetDisplacements(self): { number }
 	function Poke(self, point: Vector3, radius: number, velocity: Vector3): number
@@ -2738,6 +2752,30 @@ declare extern type SoftBodyLayer extends Instance with
 	Crease: number
 	Radius: number
 	Softness: number
+end
+
+declare extern type IKHierarchyBoneController extends Instance with
+	AutoTick: boolean
+	ChainLength: number
+	Enabled: boolean
+	Iterations: number
+	Pole: Instance
+	RootBone: Instance
+	Solver: Enum_IKSolver
+	Target: Instance
+	Tolerance: number
+	Weight: number
+end
+
+declare extern type IKCustomBoneController extends Instance with
+	AutoTick: boolean
+	Enabled: boolean
+	Iterations: number
+	Pole: Instance
+	Solver: Enum_IKSolver
+	Target: Instance
+	Tolerance: number
+	Weight: number
 end
 
 declare extern type ShaderScript extends Instance with
@@ -4982,6 +5020,8 @@ type CreatableInstances = {
 	TrackedTriangle: TrackedTriangle,
 	SoftBody: SoftBody,
 	SoftBodyLayer: SoftBodyLayer,
+	IKHierarchyBoneController: IKHierarchyBoneController,
+	IKCustomBoneController: IKCustomBoneController,
 	ShaderScript: ShaderScript,
 	ShaderModule: ShaderModule,
 	MaterialLayer: MaterialLayer,

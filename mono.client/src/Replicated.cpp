@@ -32,6 +32,7 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/content/Materials.hpp>
+#include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/script/Instances.hpp>
@@ -720,6 +721,7 @@ namespace client {
 			(void)engine::scene::ResolveMaterials(world);
 		});
 		engine::render::RegisterAnimationPresentationSystems(scheduler);
+		engine::scene::RegisterBoneControllerSystem(scheduler);
 		scheduler.Add(
 			"collect-replicated",
 			Phase::PreRender,

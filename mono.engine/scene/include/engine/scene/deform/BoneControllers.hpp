@@ -1,0 +1,117 @@
+#pragma once
+
+// IK bone controllers: a chain of `Bone`s that reaches for a target, on top
+// of whatever animation posed it.
+//
+//   IKHierarchyBoneController  the chain is RootBone and then each bone's
+//                              first Bone child, ChainLength bones long (0:
+//                              until a bone has none)
+//   IKCustomBoneController     the chain is whatever SetChain / AddBone made
+//                              it, in that order
+//
+// Both carry the same `IKBoneController` settings and are solved by one
+// function, `SolveBoneController`: the chain's world joint positions are
+// solved toward Target (Solver: TwoBone for exactly three joints, Fabrik or
+// Ccd for any), the bones are turned onto them, and each bone's
+// `Bone::Transform` is blended toward the result by Weight - so an animated
+// pose is the starting point, never thrown away.
+//
+// AutoTick controllers are solved every presented frame between
+// `evaluate-animations` and `resolve-bones`. Others are solved when a script
+// calls `Solve`. Each solve keeps every chain bone's transform before and
+// after it, which `BoneInterpolations` hands back for a caller that wants to
+// blend between ticks itself.
+//
+// @tier L7 · shared
+
+#include <engine/core/types/CFrame.hpp>
+#include <engine/ecs/ClassId.hpp>
+#include <engine/ecs/Entity.hpp>
+#include <engine/ecs/StoreFwd.hpp>
+
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <vector>
+
+namespace engine::ecs {
+	class Scheduler;
+}
+
+namespace engine::scene {
+
+	enum class IKSolver : uint8_t {
+		TwoBone,
+		Fabrik,
+		Ccd,
+	};
+
+	struct IKBoneController {
+		// What the chain's tip reaches for: a part, attachment, bone or tracked
+		// mesh point.
+		ecs::Entity Target = ecs::NULL_ENTITY;
+		// What the chain's middle bends toward, as Target is read.
+		ecs::Entity Pole = ecs::NULL_ENTITY;
+		// 0 leaves the animated pose, 1 is the full solve.
+		float Weight = 1.0f;
+		float Tolerance = 1e-3f;
+		int32_t Iterations = 16;
+		IKSolver Solver = IKSolver::Fabrik;
+		bool AutoTick = true;
+		bool Enabled = true;
+		uint8_t Reserved[1] = {};
+	};
+
+	struct IKHierarchyChain {
+		ecs::Entity RootBone = ecs::NULL_ENTITY;
+		int32_t ChainLength = 0;
+		uint8_t Reserved[4] = {};
+	};
+
+	inline constexpr size_t IK_CUSTOM_CAPACITY = 32;
+
+	struct IKCustomChain {
+		uint32_t Count = 0;
+		uint8_t Reserved[4] = {};
+		ecs::Entity Bones[IK_CUSTOM_CAPACITY] = {};
+	};
+
+	const core::Name &IKSolverEnum();
+
+	ecs::ClassId IKHierarchyBoneControllerClass();
+	ecs::ClassId IKCustomBoneControllerClass();
+
+	// A frame anything can be aimed at or pinned to: a part's transform, an
+	// attachment's world frame, a bone's resolved frame, or a tracked mesh
+	// point. Nullopt when the target is gone or is none of these.
+	std::optional<core::CFrame> TargetFrameOf(const ecs::Store &store, ecs::Entity target);
+
+	// The controller's chain, root first, skipping bones that are gone.
+	std::vector<ecs::Entity> BoneChainOf(const ecs::Store &store, ecs::Entity controller);
+
+	// Sets a custom controller's chain. False for a non-custom controller or
+	// more than `IK_CUSTOM_CAPACITY` bones or anything that is not a Bone.
+	bool SetBoneChain(ecs::Store &store, ecs::Entity controller, std::span<const ecs::Entity> bones);
+
+	// Solves one controller now. False when it has no usable chain or target.
+	bool SolveBoneController(ecs::Store &store, ecs::Entity controller);
+
+	// Solves every enabled AutoTick controller.
+	size_t SolveBoneControllers(ecs::Store &store);
+
+	// Adds `scene.ik` to PreRender after `evaluate-animations` and before
+	// `resolve-bones` where those are present.
+	void RegisterBoneControllerSystem(ecs::Scheduler &scheduler);
+
+	struct BoneInterpolation {
+		ecs::Entity Bone;
+		core::CFrame Previous;
+		core::CFrame Current;
+	};
+
+	// Each chain bone's `Bone::Transform` before and after the last solve.
+	std::vector<BoneInterpolation> BoneInterpolations(const ecs::Store &store, ecs::Entity controller);
+
+	void RegisterBoneControllerComponents();
+	void RegisterBoneControllerClasses(ecs::ClassId instance);
+}

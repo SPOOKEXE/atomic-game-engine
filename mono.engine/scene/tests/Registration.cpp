@@ -275,6 +275,8 @@ TEST_CASE("built-in scene properties have inspector groups", "[scene][registrati
 		"TrackedTriangle",
 		"SoftBody",
 		"SoftBodyLayer",
+		"IKHierarchyBoneController",
+		"IKCustomBoneController",
 		"Players",
 		"Player",
 		"Team",

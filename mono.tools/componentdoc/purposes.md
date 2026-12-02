@@ -196,6 +196,9 @@ scene.TrackedVertex | One vertex index of its parent MeshTracker's mesh. Its wor
 scene.TrackedTriangle | A surface point on its parent MeshTracker's mesh: a triangle, barycentric weights and an offset along the normal, the same spot in every pose. Computed when read.
 scene.SoftBody | Makes its Mesh soft: the stiffness, volume pressure, shape retention, damping, mass, collision and substeps the deform runtime steps it with, and which of the deformed and rest shapes a presenting side draws.
 scene.SoftBodyLayer | A sphere in its parent SoftBody's mesh frame whose vertices give way more or crease more than the rest of the body.
+scene.IKBoneController | The settings every IK bone controller solves with: its target and pole instances, solver, iterations, tolerance, blend weight, and whether it solves itself each presented frame.
+scene.IKHierarchyChain | An IK chain read off the bone tree: a root bone and how many first-child bones below it to follow.
+scene.IKCustomChain | An IK chain listed bone by bone, up to 32, in the order a script set it.
 scene.Simulated | Tag meaning physics owns this body's motion. `Anchored = false` adds it and `Anchored = true` removes it; every dynamic query filters on its presence.
 scene.SkyboxCompute | Procedural sky controls on a `SkyboxCompute` instance: zenith, horizon and ground colours, deterministic stars and sun size, generated into one resident environment texture.
 scene.SkyboxTextures | Six CDN texture names on a `SkyboxTextures` instance, one per cube face. Only the first such instance below `Lighting` is selected and demanded.

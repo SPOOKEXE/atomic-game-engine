@@ -51,6 +51,7 @@
 //
 // @tier L9 · shared
 
+#include "BoneControllerMethods.hpp"
 #include "ClothMethods.hpp"
 #include "ImageGraphReadback.hpp"
 #include "MeshTrackerMethods.hpp"
@@ -2265,7 +2266,13 @@ namespace engine::script {
 		// catalogue: a method table is a map from a name to a callable and no
 		// entry can be reached before another. Grouped by what they do, so a
 		// reader can see that the four attribute calls arrived together.
-		constexpr std::array<InstanceMethod, 105> SCRIPT_METHODS{{
+		constexpr std::array<InstanceMethod, 111> SCRIPT_METHODS{{
+			{"Solve", BoneControllerSolve},
+			{"GetChain", BoneControllerGetChain},
+			{"SetChain", BoneControllerSetChain},
+			{"AddBone", BoneControllerAddBone},
+			{"ClearChain", BoneControllerClearChain},
+			{"GetBoneInterpolations", BoneControllerGetBoneInterpolations},
 			{"GetDeformedVertices", SoftBodyGetDeformedVertices},
 			{"GetDisplacements", SoftBodyGetDisplacements},
 			{"Poke", SoftBodyPoke},

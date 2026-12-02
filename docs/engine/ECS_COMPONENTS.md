@@ -228,6 +228,9 @@ state until v0.19.
 | `scene.GpuParticleSource` | 16 | 8 | yes | . | . | . | On a `GpuParticleField`: the `WeatherCompute` whose precipitation it draws. The weather supplies where and how fast rain, snow and hail fall; the field supplies their look, a population cap and a rate scale. |
 | `scene.Gravity` | 12 | 4 | yes | yes | . | . | Per-world gravity acceleration applied to dynamic simulated bodies before physics integrates them; omitting the resource disables gravity, while `PrepareGravity` supplies Earth's default. |
 | `scene.Humanoid` | 48 | 8 | yes | yes | . | . | The character controller's state: move direction, walk and jump speed, capsule size, health, and the grounded, jump-requested and enabled latches the movement pass reads every tick. |
+| `scene.IKBoneController` | 32 | 8 | yes | yes | . | . | The settings every IK bone controller solves with: its target and pole instances, solver, iterations, tolerance, blend weight, and whether it solves itself each presented frame. |
+| `scene.IKCustomChain` | 264 | 8 | yes | yes | . | . | An IK chain listed bone by bone, up to 32, in the order a script set it. |
+| `scene.IKHierarchyChain` | 16 | 8 | yes | yes | . | . | An IK chain read off the bone tree: a root bone and how many first-child bones below it to follow. |
 | `scene.ImageGraph` | 80 | 8 | yes | . | . | . | On an `ImageGraph` instance: the signed graph asset, world-unique key, selected output, typed input overrides and local revision the client watches to resolve ordinary image outputs. |
 | `scene.InputState` | 56 | 8 | yes | yes | . | . | Resource: this host's keyboard, mouse and focus state for the current frame, with last-frame copies and sticky press edges. It is a machine's own input, never another's. |
 | `scene.IntValue` | 8 | 8 | yes | yes | . | . | The signed 64-bit integer stored by an `IntValue` instance. |

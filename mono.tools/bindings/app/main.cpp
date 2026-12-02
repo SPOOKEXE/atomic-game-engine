@@ -3225,6 +3225,15 @@ declare task: {
 				out << "\tfunction GetParticle(self, column: number, row: number): Vector3?\n";
 				out << "\tfunction PushParticle(self, column: number, row: number, velocity: Vector3): boolean\n";
 				out << "\tfunction PlaceParticle(self, column: number, row: number, position: Vector3): boolean\n";
+				// IK bone controllers. SetChain, AddBone and ClearChain are for the
+				// custom kind; interpolation rows name a bone by its GetChain index.
+				out << "\tfunction Solve(self): boolean\n";
+				out << "\tfunction GetChain(self): { Instance }\n";
+				out << "\tfunction SetChain(self, bones: { Instance }): boolean\n";
+				out << "\tfunction AddBone(self, bone: Instance): boolean\n";
+				out << "\tfunction ClearChain(self): ()\n";
+				out << "\tfunction GetBoneInterpolations(self, alpha: number?): { { Index: number, Previous: CFrame, "
+					   "Current: CFrame, Interpolated: CFrame? } }\n";
 				// SoftBody: one entry per Mesh vertex, in the Mesh's order.
 				out << "\tfunction GetDeformedVertices(self): { Vector3 }\n";
 				out << "\tfunction GetDisplacements(self): { number }\n";
@@ -5781,6 +5790,14 @@ declare const task: {
 				out << "\tGetParticle(column: number, row: number): Vector3 | undefined;\n";
 				out << "\tPushParticle(column: number, row: number, velocity: Vector3): boolean;\n";
 				out << "\tPlaceParticle(column: number, row: number, position: Vector3): boolean;\n";
+				// IK bone controllers, matching the Luau half.
+				out << "\tSolve(): boolean;\n";
+				out << "\tGetChain(): Instance[];\n";
+				out << "\tSetChain(bones: Instance[]): boolean;\n";
+				out << "\tAddBone(bone: Instance): boolean;\n";
+				out << "\tClearChain(): void;\n";
+				out << "\tGetBoneInterpolations(alpha?: number): { Index: number; Previous: CFrame; Current: CFrame; "
+					   "Interpolated?: CFrame }[];\n";
 				// SoftBody, matching the Luau half.
 				out << "\tGetDeformedVertices(): Vector3[];\n";
 				out << "\tGetDisplacements(): number[];\n";

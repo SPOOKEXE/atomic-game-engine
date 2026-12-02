@@ -911,6 +911,8 @@ namespace engine::scene {
 			RegisterMeshTrackerClasses(instance);
 			// Soft bodies and their layers. Appended to keep existing class ids.
 			RegisterSoftBodyClasses(instance);
+			// IK bone controllers. Appended to keep existing class ids.
+			RegisterBoneControllerClasses(instance);
 
 			return part;
 		}

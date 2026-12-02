@@ -7,6 +7,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Enums.hpp>
 #include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
@@ -90,21 +91,7 @@ namespace engine::deform {
 
 		// The frame an anchor follows, or nullopt when the target is gone.
 		std::optional<CFrame> TargetFrame(const ecs::Store &store, ecs::Entity target) {
-			if (!store.Alive(target)) return std::nullopt;
-			// A tracked mesh point: cloth follows a vertex or surface point of a
-			// moving, posed mesh.
-			if (store.Get<scene::TrackedVertex>(target) || store.Get<scene::TrackedTriangle>(target)) {
-				const std::optional<scene::MeshPoint> point = scene::EvaluateTracked(store, target);
-				if (!point) return std::nullopt;
-				return point->Frame();
-			}
-			if (const auto *bone = store.Get<scene::Bone>(target)) {
-				(void)bone;
-				return scene::ResolveBone(store, target);
-			}
-			if (const auto *attachment = store.Get<scene::Attachment>(target)) return attachment->WorldFrame;
-			if (const auto *transform = store.Get<scene::Transform>(target)) return transform->Frame;
-			return std::nullopt;
+			return scene::TargetFrameOf(store, target);
 		}
 
 		uint64_t SignatureOf(const ecs::Store &store, ecs::Entity group, const std::vector<ecs::Entity> &lattices,

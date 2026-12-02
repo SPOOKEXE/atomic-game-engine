@@ -2073,6 +2073,48 @@
 			]
 		},
 		{
+			"name": "IKHierarchyBoneController",
+			"parent": "Instance",
+			"constructible": true,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.IKBoneController", "scene.IKHierarchyChain"],
+			"properties": [
+				{"name": "AutoTick", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.IKBoneController"], "writes": ["scene.IKBoneController"]},
+				{"name": "ChainLength", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.IKHierarchyChain"], "writes": ["scene.IKHierarchyChain"]},
+				{"name": "Enabled", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.IKBoneController"], "writes": ["scene.IKBoneController"]},
+				{"name": "Iterations", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.IKBoneController"], "writes": ["scene.IKBoneController"]},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "Pole", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.IKBoneController"], "writes": ["scene.IKBoneController"]},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "RootBone", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.IKHierarchyChain"], "writes": ["scene.IKHierarchyChain"]},
+				{"name": "Solver", "type": "enum", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "enum": "IKSolver", "reads": ["scene.IKBoneController"], "writes": ["scene.IKBoneController"]},
+				{"name": "Target", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.IKBoneController"], "writes": ["scene.IKBoneController"]},
+				{"name": "Tolerance", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.IKBoneController"], "writes": ["scene.IKBoneController"]},
+				{"name": "Weight", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.IKBoneController"], "writes": ["scene.IKBoneController"]}
+			]
+		},
+		{
+			"name": "IKCustomBoneController",
+			"parent": "Instance",
+			"constructible": true,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.IKBoneController", "scene.IKCustomChain"],
+			"properties": [
+				{"name": "AutoTick", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.IKBoneController"], "writes": ["scene.IKBoneController"]},
+				{"name": "Enabled", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.IKBoneController"], "writes": ["scene.IKBoneController"]},
+				{"name": "Iterations", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.IKBoneController"], "writes": ["scene.IKBoneController"]},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "Pole", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.IKBoneController"], "writes": ["scene.IKBoneController"]},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "Solver", "type": "enum", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "enum": "IKSolver", "reads": ["scene.IKBoneController"], "writes": ["scene.IKBoneController"]},
+				{"name": "Target", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.IKBoneController"], "writes": ["scene.IKBoneController"]},
+				{"name": "Tolerance", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.IKBoneController"], "writes": ["scene.IKBoneController"]},
+				{"name": "Weight", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.IKBoneController"], "writes": ["scene.IKBoneController"]}
+			]
+		},
+		{
 			"name": "ShaderScript",
 			"parent": "Instance",
 			"constructible": true,
@@ -4516,6 +4558,7 @@
 		{"name": "FinishRecordingOperation", "members": ["Commit", "Cancel", "Append"]},
 		{"name": "Font", "members": ["Regular", "Bold", "Italic", "Code"]},
 		{"name": "HorizontalAlignment", "members": ["Left", "Center", "Right"]},
+		{"name": "IKSolver", "members": ["TwoBone", "Fabrik", "Ccd"]},
 		{"name": "InitialDockState", "members": ["Top", "Bottom", "Left", "Right", "Float"]},
 		{"name": "InputPortLayout", "members": ["Manual", "Separate", "Squash"]},
 		{"name": "ItemLineAlignment", "members": ["Automatic", "Start", "Center", "End", "Stretch"]},

@@ -49,6 +49,7 @@
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/content/Materials.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
+#include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/portals/CameraPortalView.hpp>
@@ -1177,6 +1178,7 @@ namespace client {
 		InstallControls(store, scheduler);
 		engine::scene::RegisterAnimationClockSystem(scheduler);
 		engine::render::RegisterAnimationPresentationSystems(scheduler);
+		engine::scene::RegisterBoneControllerSystem(scheduler);
 
 		scheduler.Add(
 			"collect-instances",
@@ -1456,6 +1458,7 @@ namespace client {
 		InstallControls(store, scheduler);
 		engine::scene::RegisterAnimationClockSystem(scheduler);
 		engine::render::RegisterAnimationPresentationSystems(scheduler);
+		engine::scene::RegisterBoneControllerSystem(scheduler);
 
 		scheduler.Add(
 			"collect-instances",

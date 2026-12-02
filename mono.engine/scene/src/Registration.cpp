@@ -57,6 +57,7 @@
 #include <engine/scene/environment/WeatherCompute.hpp>
 #include <engine/scene/portals/CameraPortalView.hpp>
 #include <engine/scene/portals/PortalCrossing.hpp>
+#include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
@@ -2602,6 +2603,8 @@ namespace engine::scene {
 		RegisterMeshTrackerComponents();
 		// Appended for the same reason: soft bodies and their layers.
 		RegisterSoftBodyComponents();
+		// Appended for the same reason: IK bone controllers.
+		RegisterBoneControllerComponents();
 	}
 
 	void RegisterSceneClasses() {

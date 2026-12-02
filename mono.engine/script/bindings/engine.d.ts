@@ -529,6 +529,7 @@ declare namespace Enum {
 	interface FinishRecordingOperation extends EnumItem { readonly __enum: "FinishRecordingOperation"; }
 	interface Font extends EnumItem { readonly __enum: "Font"; }
 	interface HorizontalAlignment extends EnumItem { readonly __enum: "HorizontalAlignment"; }
+	interface IKSolver extends EnumItem { readonly __enum: "IKSolver"; }
 	interface InitialDockState extends EnumItem { readonly __enum: "InitialDockState"; }
 	interface InputPortLayout extends EnumItem { readonly __enum: "InputPortLayout"; }
 	interface ItemLineAlignment extends EnumItem { readonly __enum: "ItemLineAlignment"; }
@@ -738,6 +739,11 @@ declare namespace Enum {
 		readonly Left: HorizontalAlignment;
 		readonly Center: HorizontalAlignment;
 		readonly Right: HorizontalAlignment;
+	};
+	const IKSolver: {
+		readonly TwoBone: IKSolver;
+		readonly Fabrik: IKSolver;
+		readonly Ccd: IKSolver;
 	};
 	const InitialDockState: {
 		readonly Top: InitialDockState;
@@ -1648,6 +1654,12 @@ declare interface Instance {
 	GetParticle(column: number, row: number): Vector3 | undefined;
 	PushParticle(column: number, row: number, velocity: Vector3): boolean;
 	PlaceParticle(column: number, row: number, position: Vector3): boolean;
+	Solve(): boolean;
+	GetChain(): Instance[];
+	SetChain(bones: Instance[]): boolean;
+	AddBone(bone: Instance): boolean;
+	ClearChain(): void;
+	GetBoneInterpolations(alpha?: number): { Index: number; Previous: CFrame; Current: CFrame; Interpolated?: CFrame }[];
 	GetDeformedVertices(): Vector3[];
 	GetDisplacements(): number[];
 	Poke(point: Vector3, radius: number, velocity: Vector3): number;
@@ -2483,6 +2495,30 @@ declare interface SoftBodyLayer extends Instance {
 	Crease: number;
 	Radius: number;
 	Softness: number;
+}
+
+declare interface IKHierarchyBoneController extends Instance {
+	AutoTick: boolean;
+	ChainLength: number;
+	Enabled: boolean;
+	Iterations: number;
+	Pole: Instance;
+	RootBone: Instance;
+	Solver: Enum.IKSolver;
+	Target: Instance;
+	Tolerance: number;
+	Weight: number;
+}
+
+declare interface IKCustomBoneController extends Instance {
+	AutoTick: boolean;
+	Enabled: boolean;
+	Iterations: number;
+	Pole: Instance;
+	Solver: Enum.IKSolver;
+	Target: Instance;
+	Tolerance: number;
+	Weight: number;
 }
 
 declare interface ShaderScript extends Instance {
@@ -4510,6 +4546,8 @@ declare const Instance: {
 		(className: "TrackedTriangle", parent?: Instance): TrackedTriangle;
 		(className: "SoftBody", parent?: Instance): SoftBody;
 		(className: "SoftBodyLayer", parent?: Instance): SoftBodyLayer;
+		(className: "IKHierarchyBoneController", parent?: Instance): IKHierarchyBoneController;
+		(className: "IKCustomBoneController", parent?: Instance): IKCustomBoneController;
 		(className: "ShaderScript", parent?: Instance): ShaderScript;
 		(className: "ShaderModule", parent?: Instance): ShaderModule;
 		(className: "MaterialLayer", parent?: Instance): MaterialLayer;

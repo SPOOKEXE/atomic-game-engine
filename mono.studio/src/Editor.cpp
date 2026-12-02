@@ -51,6 +51,7 @@
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
+#include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
@@ -3871,6 +3872,7 @@ namespace studio {
 		// The studio both simulates and draws, so it presents.
 		engine::deform::RegisterClothSystem(systems, true);
 		engine::deform::RegisterSoftBodySystem(systems, true);
+		engine::scene::RegisterBoneControllerSystem(systems);
 
 		// **The studio is an authority too**, which is what makes this the right
 		// place rather than a server-only concern: a world here is played, not
