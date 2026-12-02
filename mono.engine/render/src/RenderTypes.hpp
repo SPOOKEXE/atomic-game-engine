@@ -48,13 +48,29 @@ namespace engine::render {
 		glm::mat4 SurfaceViewProjection;
 	};
 
+	// How many portal mouths may project their light field into one view.
+	//
+	// **Two receiver fields, not one pair, and it is the prototype's budget.**
+	// Each is a sampler binding and four vec4s in `PbrUniforms`, both spelled out
+	// in `deferred-lighting.glsl`, and five vec4s in `LightUniforms`, spelled out
+	// in `surface-shading.glsl` - the counts move together. Candidates rank by
+	// receiver influence first, then projected coverage, so nearest mouths do not
+	// automatically win.
+	constexpr size_t MAX_SEAM_LIGHTS = 2;
+
+	// How many fields one frame captures: the eye's own `MAX_SEAM_LIGHTS`, and as
+	// many again for rooms only a portal or mirror picture shows. A lamp shining
+	// into a hole lights the far room in the picture of it as well as when the
+	// eye stands there, at the cost of at most two more small captures.
+	constexpr size_t MAX_SEAM_LIGHT_CAPTURES = 2 * MAX_SEAM_LIGHTS;
+
 	// The local light set, pushed once per pass rather than per draw.
 	//
 	// **Separate from `LightingUniforms` because the two change at different
 	// rates.** That one carries the submesh's base colour and the surface
 	// flags, so it is re-pushed on every draw call; this does not change
-	// within a frame. Folding them would re-upload 784 bytes of light data on
-	// every draw of a scene to say the same thing.
+	// within a pass. Folding them would re-upload nearly a kilobyte of light
+	// data on every draw of a scene to say the same thing.
 	struct LightUniforms {
 		// xyz: position. w: range.
 		glm::vec4 Position[MAX_SCENE_LIGHTS]{};
@@ -67,6 +83,17 @@ namespace engine::render {
 
 		// x: how many are in use.
 		glm::vec4 Count{0.0f, 0.0f, 0.0f, 0.0f};
+
+		// The seam light fields a capture pass projects, laid out as
+		// `PbrUniforms` carries them, plus each field's cell in the atlas the
+		// pass binds at the surface slot: xy the first texel centre, zw the
+		// extent, in atlas UV. Zero outside capture passes, which leaves every
+		// other pass unlit by them.
+		glm::vec4 SeamCentre[MAX_SEAM_LIGHTS]{};
+		glm::vec4 SeamOutward[MAX_SEAM_LIGHTS]{};
+		glm::vec4 SeamFirst[MAX_SEAM_LIGHTS]{};
+		glm::vec4 SeamSecond[MAX_SEAM_LIGHTS]{};
+		glm::vec4 SeamAtlas[MAX_SEAM_LIGHTS]{};
 	};
 
 	// Packs a caller's lights into the buffer the shader reads.
@@ -199,15 +226,6 @@ namespace engine::render {
 		// xyz the flipbook cell, w the UDIM tile as in `LightingUniforms`.
 		glm::vec4 Flipbook{1.0f, 0.0f, 0.0f, 0.0f};
 	};
-
-	// How many portal mouths may project their light field in one frame.
-	//
-	// **Two receiver fields, not one pair, and it is the prototype's budget.**
-	// Each is a sampler binding and four vec4s in `PbrUniforms`, both spelled out
-	// in `deferred-lighting.frag` - the three counts move together. Candidates
-	// rank by receiver influence first, then projected coverage, so nearest mouths
-	// do not automatically win.
-	constexpr size_t MAX_SEAM_LIGHTS = 2;
 
 	// Each mouth needs a capture for both receiver half-spaces. The final pass
 	// still binds only `MAX_SEAM_LIGHTS` fields, after choosing the side that can
@@ -370,6 +388,7 @@ namespace engine::render {
 			glm::vec4 AxisXInner{};
 			glm::vec4 AxisYFalloff{};
 			glm::vec4 AxisZStrength{};
+			// x: spin, y: priority, z: `PackLensColour` tint, w: unused.
 			glm::vec4 SpinPriority{};
 		};
 		LensUniform Lenses[scene::MAX_SCENE_SHADER_LENSES]{};
@@ -377,6 +396,15 @@ namespace engine::render {
 		// their six-member prefix and their lens-array offset.
 		glm::vec4 CameraDepth{};
 	};
+
+	// A lens tint as the exact integer 0xRRGGBB held in one float. 24 bits fit a
+	// float's mantissa, so the shader's `LensColour` recovers every channel.
+	inline float PackLensColour(const core::Color3 &colour) {
+		const auto channel = [](float value) {
+			return static_cast<uint32_t>(std::clamp(value, 0.0f, 1.0f) * 255.0f + 0.5f);
+		};
+		return static_cast<float>(channel(colour.R) << 16 | channel(colour.G) << 8 | channel(colour.B));
+	}
 
 	// Slot zero for an authored raster shader or an authored compute node whose
 	// `uniforms` parameter is `view`. Target is width, height and reciprocals.
@@ -388,7 +416,6 @@ namespace engine::render {
 		glm::vec4 Target{};
 		glm::vec4 View{};
 		glm::vec4 Eye{};
-			// x: spin, y: priority, z: `PackLensColour` tint, w: unused.
 		glm::vec4 CameraDepth{};
 
 		// x: device-supported bits. y: defaults after world policy.
@@ -397,15 +424,6 @@ namespace engine::render {
 		glm::uvec4 RenderFeatures{};
 
 		// Built-in compositor settings. Custom authored shaders may use these as
-	// A lens tint as the exact integer 0xRRGGBB held in one float. 24 bits fit a
-	// float's mantissa, so the shader's `LensColour` recovers every channel.
-	inline float PackLensColour(const core::Color3 &colour) {
-		const auto channel = [](float value) {
-			return static_cast<uint32_t>(std::clamp(value, 0.0f, 1.0f) * 255.0f + 0.5f);
-		};
-		return static_cast<float>(channel(colour.R) << 16 | channel(colour.G) << 8 | channel(colour.B));
-	}
-
 		// three generic vec4 values after the stable view prefix.
 		glm::vec4 Parameters[3]{};
 	};
