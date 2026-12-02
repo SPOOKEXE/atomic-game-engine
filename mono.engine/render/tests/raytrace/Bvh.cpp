@@ -132,3 +132,51 @@ TEST_CASE("a scene BVH traces each instance through its frame and scale", "[rend
 	}
 	CHECK(hits > 50);
 }
+
+TEST_CASE("a skewed mesh stays within the traversal depth and still finds every hit", "[render][raytrace]") {
+	// Centres spaced thirteen times further apart each step, so every one of
+	// the twelve SAH bins but the last holds the rest and each split peels off
+	// one triangle: the deepest tree a finite scene within this tracer's ray
+	// range can produce, and the shape `BVH_MAX_DEPTH` guards.
+	Soup soup;
+	constexpr uint32_t COUNT = 17;
+	float x = 0.0f;
+	for (uint32_t t = 0; t < COUNT; ++t) {
+		x = x * 13.0f + 1.0f;
+		soup.Positions.insert(soup.Positions.end(), {x, -0.5f, -0.5f, x, 0.5f, -0.5f, x, 0.0f, 0.5f});
+		for (uint32_t k = 0; k < 3; ++k)
+			soup.Indices.push_back(t * 3 + k);
+	}
+	MeshBvh bvh;
+	bvh.Build(soup.Positions, soup.Indices);
+
+	uint32_t deepest = 0;
+	std::vector<std::pair<uint32_t, uint32_t>> pending{{0u, 0u}};
+	while (!pending.empty()) {
+		const auto [node, depth] = pending.back();
+		pending.pop_back();
+		deepest = std::max(deepest, depth);
+		if (bvh.Nodes()[node].Count == 0) {
+			pending.push_back({bvh.Nodes()[node].First, depth + 1});
+			pending.push_back({bvh.Nodes()[node].First + 1, depth + 1});
+		}
+	}
+	INFO("deepest " << deepest);
+	CHECK(deepest >= COUNT - BVH_LEAF_SIZE);
+	CHECK(deepest <= BVH_MAX_DEPTH);
+
+	// Rays down the x axis from each end, and one starting just short of the
+	// furthest triangle, which sits at the bottom of the deepest branch.
+	for (const Ray &ray : {
+			 Ray{{-1.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}},
+			 Ray{{x * 1.01f, 0.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}},
+			 Ray{{x * 0.99f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}},
+		 }) {
+		const RayHit expected = Brute(soup, ray);
+		const RayHit found = bvh.Closest(ray);
+		REQUIRE(expected.Found);
+		REQUIRE(found.Found);
+		CHECK(found.Triangle == expected.Triangle);
+		CHECK(bvh.Any(ray));
+	}
+}

@@ -56,6 +56,15 @@ namespace engine::render {
 	// Most triangles or instances a leaf holds.
 	inline constexpr uint32_t BVH_LEAF_SIZE = 4;
 
+	// The deepest any node sits below the root; a node there is a leaf whatever
+	// it holds. Traversal keeps at most one pending sibling per level, so this
+	// bounds the stack: `path-trace.comp` holds 48 entries and refuses a push
+	// past 46, and a tree no deeper than this never reaches that guard, so no
+	// subtree is ever dropped. Binned SAH over a skewed input (centres spaced
+	// geometrically) peels one item a level and would otherwise go as deep as
+	// the item count.
+	inline constexpr uint32_t BVH_MAX_DEPTH = 45;
+
 	// A mesh's triangles, in object space.
 	class MeshBvh {
 	  public:
