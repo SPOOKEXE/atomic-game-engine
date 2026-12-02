@@ -61,7 +61,8 @@ namespace engine::physics {
 	// `parallel/AGENTS.md` already says a query body wants a grain in the tens.
 	inline constexpr size_t RAYCAST_GRAIN = 32;
 
-	// How many broad-phase candidates one query may consider per index.
+	// How many broad-phase candidates one volume query may consider per index.
+	// Rays have no such limit: they test each candidate inside the index walk.
 	//
 	// The grid walk writes into a stack buffer this size, which is what keeps
 	// these queries allocation-free and safe to run from several threads. A
@@ -186,47 +187,90 @@ namespace engine::physics {
 		core::Vector3 Normal;
 	};
 
+	// Which colliders a ray may stop on. Applied during the index walk, so a
+	// collider the filter passes over never shortens the ray and whatever is
+	// behind it is still found in the same cast.
+	//
+	// @since v0.26
+	struct RaycastFilter {
+		// Which layers to consider. A collider is a candidate when it shares
+		// any layer with this.
+		spatial::LayerMask Mask = spatial::LayerMask::All();
+
+		// Colliders the ray goes straight through. **Usually the caster**: a
+		// character asking what is under its feet starts the ray inside its own
+		// capsule, and a ray that begins exactly on a face is a coin flip about
+		// whether it hits it, so its own body is always the nearest hit unless
+		// it is skipped here. Comparing the *result* against the caster cannot
+		// fix that: the answer has already been thrown away. Searched linearly,
+		// so keep it to a handful.
+		std::span<const ecs::Entity> Ignore{};
+
+		// False for solid obstruction queries such as camera arms and ground probes.
+		bool IncludeTriggers = true;
+
+		// Optional per-collider test, called before the exact shape test. False
+		// passes the ray through that collider. For rules a mask cannot say,
+		// such as "not a simulated body" or "not tagged camera-transparent".
+		bool (*Accept)(const ecs::Store &store, ecs::Entity collider) = nullptr;
+	};
+
 	// Finds the nearest collider a ray meets.
 	//
-	// Candidates come from both indexes and are then tested against the exact
-	// shape: a rotated box through its own inverse transform, a sphere and a
-	// cylinder analytically. **That inverse is the thing this function exists
-	// for** - every axis-aligned test in the engine passes whether or not it is
-	// right, so the rotated-box raycast is the case worth testing.
+	// Candidates come from both indexes through `spatial::CastRay`, nearest
+	// first, and each is tested against its exact shape inside the walk: a
+	// rotated box through its own inverse transform, a sphere, cylinder and
+	// capsule analytically, a hull by its faces and a mesh through its triangle
+	// hierarchy. A hit shortens the walk, so nothing behind it is tested, and
+	// there is no candidate limit. **That inverse is the thing this function
+	// exists for** - every axis-aligned test in the engine passes whether or
+	// not it is right, so the rotated-box raycast is the case worth testing.
+	//
+	// Each exact test starts from the ray's entry into the candidate's bounds,
+	// not from the ray's origin, so a ray thousands of kilometres long keeps
+	// the precision of a short one at the surface it reports.
+	//
+	// Equal distances resolve to the smaller entity id.
 	//
 	// @param store       The world to ask. Must hold a `PhysicsWorld`.
 	// @param ray         Origin and **unit** direction. A ray with no direction
 	//                    finds nothing.
 	// @param maxDistance How far to travel, in metres. Zero or less finds
 	//                    nothing.
-	// @param mask        Which layers to consider. A collider is a candidate
-	//                    when it shares any layer with this.
-	// @param ignore      One collider to look straight through, or a null
-	//                    entity. **The caster itself, which is the only thing
-	//                    this is for and is why it is one entity rather than a
-	//                    list.** A character asking what is under its feet has
-	//                    to start the ray inside its own capsule - a ray that
-	//                    begins exactly on a face is a coin flip about whether
-	//                    it hits it, and the coin lands differently on two
-	//                    machines - so the nearest hit is always itself and the
-	//                    floor is never reached. Comparing the *result* against
-	//                    the caster cannot fix that: the answer has already
-	//                    been thrown away.
-	//
-	//                    A general ignore list is deliberately not offered.
-	//                    Every caller that has wanted one has wanted exactly
-	//                    this, and a span would put an allocation and a loop on
-	//                    the inner test for a case nobody has.
+	// @param filter      Which colliders may stop the ray.
 	// @return The nearest hit, or nothing. There is no "invalid hit".
-	// @param includeTriggers False for solid obstruction queries such as camera arms.
 	// @threadsafe
 	std::optional<ColliderHit> Raycast(
+		const ecs::Store &store, const core::Ray &ray, float maxDistance, const RaycastFilter &filter = {}
+	);
+
+	// One ray of a batch: where it starts, which way, and how far.
+	struct RaycastRequest {
+		// Origin and unit direction.
+		core::Ray Ray;
+		// How far to travel, in metres.
+		float MaxDistance = 0.0f;
+	};
+
+	// Casts many rays against one world, one answer per ray.
+	//
+	// `hits[i]` answers `rays[i]` exactly as `Raycast` would, so the result is
+	// a function of the input whatever thread ran each ray. Past
+	// `RAYCAST_GRAIN * Jobs::MINIMUM_GRAINS` rays the batch is split across
+	// the job pool and blocks until every ray is answered, which keeps it
+	// inside the tick that asked (rule 5).
+	//
+	// @param store  The world to ask.
+	// @param rays   The rays.
+	// @param filter Which colliders may stop any of them.
+	// @param hits   One slot per ray, owned by the caller. Only the first
+	//               `min(rays.size(), hits.size())` rays are cast.
+	// @threadsafe
+	void RaycastBatch(
 		const ecs::Store &store,
-		const core::Ray &ray,
-		float maxDistance,
-		spatial::LayerMask mask = spatial::LayerMask::All(),
-		ecs::Entity ignore = ecs::Entity{},
-		bool includeTriggers = true
+		std::span<const RaycastRequest> rays,
+		const RaycastFilter &filter,
+		std::span<std::optional<ColliderHit>> hits
 	);
 
 	// The same, carrying on out of the far side of any portal in the way.
@@ -263,20 +307,15 @@ namespace engine::physics {
 	// @param ray         Origin and unit direction.
 	// @param maxDistance How far to travel in total, near side and far side
 	//                    together.
-	// @param mask        Which layers to consider, on both sides.
-	// @param ignore      The caster, skipped on the near side only. Whatever it
-	//                    is, it is not on the far side of the hole.
+	// @param filter      Which colliders may stop the ray. The mask, triggers
+	//                    and `Accept` apply on both sides; `Ignore` is the
+	//                    caster and applies on the near side only, because
+	//                    whatever it is, it is not on the far side of the hole.
 	// @return The nearest hit either side, or nothing.
-	// @param includeTriggers Whether trigger colliders can obstruct either ray segment.
 	// @threadsafe
 	// @since v0.15
 	std::optional<ColliderHit> RaycastThroughPortals(
-		ecs::Store &store,
-		const core::Ray &ray,
-		float maxDistance,
-		spatial::LayerMask mask = spatial::LayerMask::All(),
-		ecs::Entity ignore = ecs::Entity{},
-		bool includeTriggers = true
+		ecs::Store &store, const core::Ray &ray, float maxDistance, const RaycastFilter &filter = {}
 	);
 
 	// Finds every collider whose exact shape overlaps an axis-aligned box.

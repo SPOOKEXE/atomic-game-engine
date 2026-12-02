@@ -77,11 +77,10 @@ namespace engine::physics {
 	// different one or none at all, so nothing stays translucent after the
 	// camera has moved past it.
 	//
-	// **A part tagged `IgnorePoppercam` is looked straight through**, up to
-	// a handful of times, so an author can mark a canopy or a low ceiling
-	// nobody wants the camera fighting. `Raycast` itself refuses a general
-	// ignore list - see its own header - so this is a loop over single-hit
-	// casts rather than a filtered one.
+	// **A part tagged `IgnorePoppercam` is looked straight through**, so an
+	// author can mark a canopy or a low ceiling nobody wants the camera
+	// fighting. The tag is a `RaycastFilter::Accept` rule, so the arm is one
+	// cast however many tagged parts are in the way.
 	//
 	// A no-op wherever there is nothing to place a camera *for*: no
 	// `CameraController`, no `ActiveCamera`, no subject, `Scriptable`, or

@@ -246,7 +246,8 @@ namespace engine::script {
 				return 1;
 			}
 
-			const auto hit = physics::Raycast(*context.World, ray, distance, FilterAt(state, 4).Mask);
+			const auto hit =
+				physics::Raycast(*context.World, ray, distance, {.Mask = FilterAt(state, 4).Mask});
 			if (!hit.has_value()) {
 				// **Nil, not a result with a flag.** `core::RayHit` carries no
 				// validity field for the same reason: a flag makes reading the
@@ -283,8 +284,9 @@ namespace engine::script {
 			// portal walk resolves the far pane through the scene, which is a
 			// non-const path, and that is a real difference between the two
 			// rather than an oversight in one of them.
-			const auto hit =
-				physics::RaycastThroughPortals(*context.World, ray, distance, FilterAt(state, 4).Mask);
+			const auto hit = physics::RaycastThroughPortals(
+				*context.World, ray, distance, {.Mask = FilterAt(state, 4).Mask}
+			);
 			if (!hit.has_value()) {
 				lua_pushnil(state);
 				return 1;

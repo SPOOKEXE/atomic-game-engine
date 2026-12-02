@@ -17,6 +17,7 @@
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/physics/Integrate.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Query.hpp>
@@ -60,15 +61,18 @@ namespace engine::physics {
 									: spatial::OverlapBox(*index.Grid, box, mask, candidates);
 		}
 
-		spatial::QueryResult QueryRaycastAll(
+		void QueryCastRay(
 			const Index &index,
 			const core::Ray &ray,
 			float maxDistance,
 			spatial::LayerMask mask,
-			std::span<core::RayHit> candidates
+			spatial::RayVisitor visit
 		) {
-			return index.TreeActive ? spatial::RaycastAll(*index.Tree, ray, maxDistance, mask, candidates)
-									: spatial::RaycastAll(*index.Grid, ray, maxDistance, mask, candidates);
+			if (index.TreeActive) {
+				spatial::CastRay(*index.Tree, ray, maxDistance, mask, visit);
+			} else {
+				spatial::CastRay(*index.Grid, ray, maxDistance, mask, visit);
+			}
 		}
 
 		spatial::QueryResult QueryShapeCast(
@@ -80,6 +84,37 @@ namespace engine::physics {
 		) {
 			return index.TreeActive ? spatial::ShapeCast(*index.Tree, box, motion, mask, candidates)
 									: spatial::ShapeCast(*index.Grid, box, motion, mask, candidates);
+		}
+
+		// A ray moved along itself to just short of a candidate's bounds.
+		struct RebasedRay {
+			core::Ray Ray;
+			// How far along the original ray the new origin is, in metres.
+			float Shift = 0.0f;
+		};
+
+		// Rebases a ray to just before its entry into a candidate's bounds.
+		//
+		// **Precision, not speed.** An exact shape test run from a far origin
+		// does its slab and quadratic arithmetic at the scale of the whole ray,
+		// so a 1,000 km weather ray reports a surface centimetres off. Run from
+		// beside the shape, the same arithmetic is at the scale of the shape.
+		// The new origin is computed in double so the move itself adds no
+		// sideways error, and it stops short of the entry by a margin larger
+		// than the entry's own rounding, so it is never already inside the
+		// surface it is about to report. An origin inside the bounds is not
+		// moved, so a ray starting inside a shape still reports zero.
+		RebasedRay RebaseRay(const core::Ray &ray, float entry) {
+			constexpr float ENTRY_ROUNDING_MARGIN = 1.0f / 65536.0f;
+			const float shift = entry - entry * ENTRY_ROUNDING_MARGIN;
+			if (!(shift > 0.0f)) return RebasedRay{ray, 0.0f};
+			const double along = shift;
+			const core::Vector3 origin{
+				static_cast<float>(ray.Origin.X + static_cast<double>(ray.Direction.X) * along),
+				static_cast<float>(ray.Origin.Y + static_cast<double>(ray.Direction.Y) * along),
+				static_cast<float>(ray.Origin.Z + static_cast<double>(ray.Direction.Z) * along),
+			};
+			return RebasedRay{core::Ray{origin, ray.Direction}, shift};
 		}
 
 		// One collider, resolved from a candidate id.
@@ -384,74 +419,69 @@ namespace engine::physics {
 		}
 	}
 
-	std::optional<ColliderHit> Raycast(
-		const ecs::Store &store,
-		const core::Ray &ray,
-		float maxDistance,
-		spatial::LayerMask mask,
-		ecs::Entity ignore,
-		bool includeTriggers
-	) {
+	std::optional<ColliderHit>
+	Raycast(const ecs::Store &store, const core::Ray &ray, float maxDistance, const RaycastFilter &filter) {
 		const Indexes indexes = IndexesOf(store);
 		if (!indexes.Valid) {
 			return std::nullopt;
 		}
 
 		std::optional<ColliderHit> nearest;
-		core::RayHit candidates[QUERY_CANDIDATE_LIMIT];
-
+		float reach = maxDistance;
 		for (const Index &index : indexes.Entry) {
-			// Nearest first, which is what makes the early exit below sound: a
-			// candidate's exact hit can never be nearer than the entry to its
-			// own bounding box, so once an exact hit is in hand every box
-			// starting beyond it is settled without being tested.
-			const spatial::QueryResult found =
-				QueryRaycastAll(index, ray, maxDistance, mask, std::span<core::RayHit>{candidates});
+			// The second index starts with the first's answer as its reach, so
+			// a wall found among the movers prunes the static walk too.
+			QueryCastRay(
+				index, ray, reach, filter.Mask, [&](const spatial::Proxy &proxy, float entry, float limit) {
+					const QueryCandidate candidate = ResolveCandidate(store, index, proxy.Id);
+					if (!candidate.Present) return limit;
+					if (!filter.IncludeTriggers && store.Get<scene::Collider>(candidate.Owner)->Trigger)
+						return limit;
+					if (std::find(filter.Ignore.begin(), filter.Ignore.end(), candidate.Owner) !=
+						filter.Ignore.end()) {
+						return limit;
+					}
+					if (filter.Accept != nullptr && !filter.Accept(store, candidate.Owner)) return limit;
 
-			for (size_t at = 0; at < found.Written; at++) {
-				if (nearest && candidates[at].Distance >= nearest->Distance) {
-					break;
+					const RebasedRay local = RebaseRay(ray, entry);
+					const ShapeHit hit = IntersectRayShape(candidate.Shape, local.Ray, limit - local.Shift);
+					if (!hit.Touched) return limit;
+					const float distance = local.Shift + hit.Distance;
+					if (nearest &&
+						(distance > nearest->Distance ||
+						 (distance == nearest->Distance && candidate.Owner.Id >= nearest->Owner.Id))) {
+						return limit;
+					}
+					nearest =
+						ColliderHit{candidate.Owner, distance, local.Ray.PointAt(hit.Distance), hit.Normal};
+					return distance;
 				}
-
-				const QueryCandidate candidate = ResolveCandidate(store, index, candidates[at].Id);
-				if (!candidate.Present) {
-					continue;
-				}
-				if (!includeTriggers && store.Get<scene::Collider>(candidate.Owner)->Trigger) continue;
-
-				// **Skipped rather than nearest-then-compared**, which is the
-				// whole reason this parameter exists: a caster standing inside
-				// its own collider is always its own nearest hit, so a caller
-				// testing the result has already lost the answer it wanted.
-				// Costs one integer compare per candidate and nothing at all
-				// when nobody passes one.
-				if (ignore != ecs::Entity{} && candidate.Owner == ignore) {
-					continue;
-				}
-
-				const ShapeHit hit = IntersectRayShape(candidate.Shape, ray, maxDistance);
-				if (!hit.Touched) {
-					continue;
-				}
-				if (nearest && nearest->Distance <= hit.Distance) {
-					continue;
-				}
-				nearest = ColliderHit{candidate.Owner, hit.Distance, ray.PointAt(hit.Distance), hit.Normal};
-			}
+			);
+			if (nearest) reach = nearest->Distance;
 		}
-
 		return nearest;
 	}
 
-	std::optional<ColliderHit> RaycastThroughPortals(
-		ecs::Store &store,
-		const core::Ray &ray,
-		float maxDistance,
-		spatial::LayerMask mask,
-		ecs::Entity ignore,
-		bool includeTriggers
+	void RaycastBatch(
+		const ecs::Store &store,
+		std::span<const RaycastRequest> rays,
+		const RaycastFilter &filter,
+		std::span<std::optional<ColliderHit>> hits
 	) {
-		std::optional<ColliderHit> blocking = Raycast(store, ray, maxDistance, mask, ignore, includeTriggers);
+		const size_t count = std::min(rays.size(), hits.size());
+		// Each slot is written by the one range that owns it, so the answers are
+		// the same bytes whether the pool split the batch or the caller ran it.
+		parallel::Jobs::For(count, RAYCAST_GRAIN, [&](size_t begin, size_t end) {
+			for (size_t at = begin; at < end; at++) {
+				hits[at] = Raycast(store, rays[at].Ray, rays[at].MaxDistance, filter);
+			}
+		});
+	}
+
+	std::optional<ColliderHit> RaycastThroughPortals(
+		ecs::Store &store, const core::Ray &ray, float maxDistance, const RaycastFilter &filter
+	) {
+		std::optional<ColliderHit> blocking = Raycast(store, ray, maxDistance, filter);
 
 		if (maxDistance <= 0.0f) {
 			return blocking;
@@ -516,7 +546,7 @@ namespace engine::physics {
 		// a floor it is standing on.
 		const float beyondDistance = hop.Through.Length(remaining);
 
-		// **The far pane is ignored and the caster is not.** `ignore` is the
+		// **The far pane is ignored and the caster is not.** `Ignore` is the
 		// caster, and the caster is on this side of the glass by construction -
 		// carrying it across would name whatever entity happens to share that
 		// index over there, which is nothing in particular. What does have to go
@@ -524,8 +554,9 @@ namespace engine::physics {
 		// onto the far one's, so the continuation starts at zero distance from it
 		// and every portal ray would report the destination's own glass as the
 		// first thing beyond the hole.
-		std::optional<ColliderHit> far =
-			Raycast(store, beyond, beyondDistance, mask, hop.Far, includeTriggers);
+		RaycastFilter farFilter = filter;
+		farFilter.Ignore = std::span<const ecs::Entity>{&hop.Far, 1};
+		std::optional<ColliderHit> far = Raycast(store, beyond, beyondDistance, farFilter);
 		if (!far) {
 			return blocking;
 		}

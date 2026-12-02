@@ -35,15 +35,21 @@
 namespace engine::physics {
 
 	namespace {
-		// A blocker wearing this tag is walked straight through, up to
-		// `POPPERCAM_IGNORE_LIMIT` of them in one cast. `UpdatePoppercam`'s
-		// own header carries the reason a tag rather than a query argument.
+		// A blocker wearing this tag is walked straight through.
+		// `UpdatePoppercam`'s own header carries the reason a tag rather than a
+		// query argument.
 		const core::Name &PoppercamIgnoreTag() {
 			static const core::Name tag("IgnorePoppercam");
 			return tag;
 		}
 
-		constexpr int POPPERCAM_IGNORE_LIMIT = 8;
+		// A ray filter that passes through the caster's own body. The span
+		// names `body` itself, so the filter must not outlive it.
+		RaycastFilter CasterFilter(const ecs::Entity &body) {
+			RaycastFilter filter;
+			filter.Ignore = std::span<const ecs::Entity>{&body, 1};
+			return filter;
+		}
 
 		// How far short of the blocker the eye stops, in metres.
 		//
@@ -164,9 +170,8 @@ namespace engine::physics {
 			// one less than halfway keeps the near room's. That is the same
 			// threshold `CrossPortals` moves the body on, and the two agreeing is
 			// what makes the crossing tick look like every other one.
-			const auto hit = RaycastThroughPortals(
-				store, ray, 0.1f + humanoid.GroundTolerance, spatial::LayerMask::All(), body
-			);
+			const auto hit =
+				RaycastThroughPortals(store, ray, 0.1f + humanoid.GroundTolerance, CasterFilter(body));
 
 			// **A trigger is not a floor**, for `ClipCharacterVelocity`'s
 			// reason: `CanCollide = false` means a body falls through, and a
@@ -280,34 +285,17 @@ namespace engine::physics {
 			return clear();
 		}
 		const core::Vector3 direction = toEye / wanted;
-		// **A loop of single-hit casts rather than a filtered query**, because
-		// `Raycast` refuses a general ignore list by design - see its own
-		// header. Each pass starts just past the last hit, which is the same
-		// "inside rather than on the surface" trick `GroundCharacters` uses
-		// above, for the identical reason: a ray beginning exactly on a face
-		// is a coin flip about whether it hits it again.
-		float travelled = 0.0f;
-		std::optional<ColliderHit> blocking;
-		for (int pass = 0; pass < POPPERCAM_IGNORE_LIMIT && travelled < wanted; pass++) {
-			const core::Ray ray{head + direction * travelled, direction};
-			// Open portal panes and non-colliding stand-ins cannot shorten the camera arm.
-			// Filter in the query so a solid wall behind those volumes remains visible.
-			const auto hit = RaycastThroughPortals(
-				store, ray, wanted - travelled, spatial::LayerMask::All(), subjectRoot, false
-			);
-			if (!hit.has_value()) {
-				break;
-			}
-
-			if (scene::HasTag(store, hit->Owner, PoppercamIgnoreTag())) {
-				travelled += hit->Distance + 0.01f;
-				continue;
-			}
-
-			blocking = hit;
-			blocking->Distance += travelled;
-			break;
-		}
+		// Open portal panes, non-colliding stand-ins and parts tagged to be
+		// ignored cannot shorten the camera arm. All three are filtered inside
+		// the query, so a solid wall behind them is still found in one cast.
+		RaycastFilter filter;
+		filter.Ignore = std::span<const ecs::Entity>{&subjectRoot, 1};
+		filter.IncludeTriggers = false;
+		filter.Accept = [](const ecs::Store &reader, ecs::Entity collider) {
+			return !scene::HasTag(reader, collider, PoppercamIgnoreTag());
+		};
+		const std::optional<ColliderHit> blocking =
+			RaycastThroughPortals(store, core::Ray{head, direction}, wanted, filter);
 
 		if (!blocking.has_value()) {
 			return clear();
@@ -466,7 +454,7 @@ namespace engine::physics {
 			const core::Vector3 lead = feet + heading * (reach + speed * delta);
 			const core::Ray down{lead + core::Vector3{0.0f, rise, 0.0f}, core::Vector3{0.0f, -1.0f, 0.0f}};
 			const std::optional<ColliderHit> kerb =
-				RaycastThroughPortals(store, down, rise, spatial::LayerMask::All(), body);
+				RaycastThroughPortals(store, down, rise, CasterFilter(body));
 			if (!solid(kerb) || !(kerb->Distance > 1e-3f) || !(kerb->Normal.Y > MINIMUM_WALKABLE_NORMAL)) {
 				return std::nullopt;
 			}
@@ -481,7 +469,7 @@ namespace engine::physics {
 			const core::Ray up{
 				frame.Position + core::Vector3{0.0f, height * 0.5f, 0.0f}, core::Vector3{0.0f, 1.0f, 0.0f}
 			};
-			if (solid(RaycastThroughPortals(store, up, step, spatial::LayerMask::All(), body))) {
+			if (solid(RaycastThroughPortals(store, up, step, CasterFilter(body)))) {
 				return std::nullopt;
 			}
 			return StepUp{kerb->Owner, kerb->Normal, top};
@@ -611,9 +599,8 @@ namespace engine::physics {
 				const core::Ray under{
 					feet + core::Vector3{0.0f, CHARACTER_STEP_HEIGHT, 0.0f}, core::Vector3{0.0f, -1.0f, 0.0f}
 				};
-				std::optional<ColliderHit> ground = RaycastThroughPortals(
-					store, under, CHARACTER_STEP_HEIGHT + below, spatial::LayerMask::All(), body
-				);
+				std::optional<ColliderHit> ground =
+					RaycastThroughPortals(store, under, CHARACTER_STEP_HEIGHT + below, CasterFilter(body));
 
 				// **A trigger is not a floor.** `CanCollide = false` is
 				// `Collider::Trigger`, which means "report the contact and
@@ -787,8 +774,7 @@ namespace engine::physics {
 						store,
 						core::Ray{knee, heading},
 						walking * delta + collider.Extent.X,
-						spatial::LayerMask::All(),
-						body
+						CasterFilter(body)
 					);
 
 					const scene::Collider *wall =

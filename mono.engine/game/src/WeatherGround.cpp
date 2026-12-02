@@ -24,14 +24,9 @@ namespace engine::game {
 		std::optional<float>
 		GroundHeight(const ecs::Store &store, core::Vector3 origin, float maximumDistance) {
 			core::Metrics::Count("weather.ground.height_queries", 1);
-			const auto hit = physics::Raycast(
-				store,
-				{origin, {0, -1, 0}},
-				maximumDistance,
-				spatial::LayerMask::All(),
-				ecs::NULL_ENTITY,
-				false
-			);
+			physics::RaycastFilter filter;
+			filter.IncludeTriggers = false;
+			const auto hit = physics::Raycast(store, {origin, {0, -1, 0}}, maximumDistance, filter);
 			return hit ? std::optional(hit->Position.Y) : std::nullopt;
 		}
 

@@ -792,8 +792,9 @@ namespace engine::script {
 			}
 
 			JsContext &bound = JsOf(context);
-			const auto hit =
-				physics::Raycast(*bound.World, ray, distance, FilterAt(context, argc, argv, 2).Mask);
+			const auto hit = physics::Raycast(
+				*bound.World, ray, distance, {.Mask = FilterAt(context, argc, argv, 2).Mask}
+			);
 
 			// **Null, not a result carrying a flag.** A flag makes reading the
 			// position out of a miss compile and produce a plausible number.
@@ -823,7 +824,7 @@ namespace engine::script {
 
 			JsContext &bound = JsOf(context);
 			const auto hit = physics::RaycastThroughPortals(
-				*bound.World, ray, distance, FilterAt(context, argc, argv, 2).Mask
+				*bound.World, ray, distance, {.Mask = FilterAt(context, argc, argv, 2).Mask}
 			);
 			if (!hit.has_value()) {
 				return JS_NULL;

@@ -169,22 +169,20 @@ namespace engine::game {
 		}
 
 		// The nearest anchored part along a segment. A moving body can be in a
-		// different place on another machine at the same tick, so it is
-		// skipped, once; a second moving body in the way hides the hit.
+		// different place on another machine at the same tick, so every
+		// simulated body is passed through inside the query and the ray finds
+		// whatever still part is behind them.
 		std::optional<physics::ColliderHit>
 		StaticHit(const ecs::Store &store, core::Vector3 from, core::Vector3 to) {
 			const core::Vector3 segment = to - from;
 			const float length = segment.Magnitude();
 			if (!(length > 0.0f)) return std::nullopt;
-			const core::Ray ray{from, segment / length};
-			ecs::Entity ignore = ecs::NULL_ENTITY;
-			for (int attempt = 0; attempt < 2; ++attempt) {
-				auto hit = physics::Raycast(store, ray, length, spatial::LayerMask::All(), ignore, false);
-				if (!hit) return std::nullopt;
-				if (!store.Has<scene::Simulated>(hit->Owner)) return hit;
-				ignore = hit->Owner;
-			}
-			return std::nullopt;
+			physics::RaycastFilter filter;
+			filter.IncludeTriggers = false;
+			filter.Accept = [](const ecs::Store &reader, ecs::Entity collider) {
+				return !reader.Has<scene::Simulated>(collider);
+			};
+			return physics::Raycast(store, core::Ray{from, segment / length}, length, filter);
 		}
 
 		int64_t Dot(const Q3 &a, const Q3 &b) {

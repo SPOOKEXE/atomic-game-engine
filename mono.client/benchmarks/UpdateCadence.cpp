@@ -215,8 +215,7 @@ namespace cadence_native_bench {
 								Storage,
 								core::Ray{origin, direction},
 								distance + 1,
-								spatial::LayerMask::All(),
-								actor.Root
+								{.Ignore = {&actor.Root, 1}}
 							);
 							++counts.Rays;
 							if (hit) ++counts.RayHits;

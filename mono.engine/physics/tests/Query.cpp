@@ -767,7 +767,7 @@ TEST_CASE("a raycast respects the layer mask", "[physics][query]") {
 	Index(store);
 
 	const std::optional<ColliderHit> hit =
-		Raycast(store, Ray{Vector3::Zero, Vector3::XAxis}, 20.0f, LayerMask::Only(2));
+		Raycast(store, Ray{Vector3::Zero, Vector3::XAxis}, 20.0f, {.Mask = LayerMask::Only(2)});
 	REQUIRE(hit.has_value());
 	CHECK(hit->Owner == wanted);
 }
@@ -1385,17 +1385,17 @@ TEST_CASE("a raycast can look straight through the thing casting it", "[physics]
 	REQUIRE(itself.has_value());
 	CHECK(itself->Owner == caster);
 
-	const std::optional<ColliderHit> ground = Raycast(store, under, 0.25f, LayerMask::All(), caster);
+	const std::optional<ColliderHit> ground = Raycast(store, under, 0.25f, {.Ignore = {&caster, 1}});
 	REQUIRE(ground.has_value());
 	CHECK(ground->Owner == floor);
 
-	// **Ignoring something that is not in the way changes nothing**, and a null
-	// entity ignores nobody - which is what makes the parameter safe to default.
-	const std::optional<ColliderHit> unaffected = Raycast(store, under, 0.25f, LayerMask::All(), floor);
+	// **Ignoring something that is not in the way changes nothing**, and an
+	// empty list ignores nobody - which is what makes the filter safe to default.
+	const std::optional<ColliderHit> unaffected = Raycast(store, under, 0.25f, {.Ignore = {&floor, 1}});
 	REQUIRE(unaffected.has_value());
 	CHECK(unaffected->Owner == caster);
 
-	CHECK(Raycast(store, under, 0.25f, LayerMask::All(), Entity{})->Owner == caster);
+	CHECK(Raycast(store, under, 0.25f, {})->Owner == caster);
 }
 
 TEST_CASE(
