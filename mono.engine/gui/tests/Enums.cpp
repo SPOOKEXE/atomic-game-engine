@@ -90,6 +90,7 @@ TEST_CASE("the collector sets keep Roblox's order", "[gui][enums]") {
 	Expect<NodePortEdge, 3>({"Top", "Bottom", "Corner"});
 	Expect<InputPortLayout, 3>({"Manual", "Separate", "Squash"});
 	Expect<NodeGroupLayout, 3>({"Manual", "AroundEdge", "SmallestSpace"});
+	Expect<NodeState, 6>({"Idle", "Running", "Succeeded", "Warning", "Failed", "Bypassed"});
 }
 
 TEST_CASE("gui::Face agrees with scene::NormalId", "[gui][enums]") {

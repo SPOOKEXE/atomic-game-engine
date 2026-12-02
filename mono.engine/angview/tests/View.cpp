@@ -450,18 +450,18 @@ TEST_CASE("a host can supply geometry and make empty drags pan", "[angview][view
 	View &view = *scene.Canvas;
 	view.EmptyDragPans = true;
 	// Host shapes: "one" is a 40x40 square at the origin with its output on the right edge.
-	view.GeometrySource = [](Layout &layout) {
-		layout.Add(
-			{.Id = "one",
-			 .Bounds = {{0.0f, 0.0f}, {40.0f, 40.0f}},
-			 .Outputs = {{"value", "number", engine::ang::Direction::Output, {40.0f, 20.0f}}}}
-		);
-		layout.Add(
-			{.Id = "add",
-			 .Bounds = {{100.0f, 0.0f}, {140.0f, 40.0f}},
-			 .Inputs = {{"a", "number", engine::ang::Direction::Input, {100.0f, 20.0f}}}}
-		);
-	};
+	Layout shapes;
+	shapes.Add(
+		{.Id = "one",
+		 .Bounds = {{0.0f, 0.0f}, {40.0f, 40.0f}},
+		 .Outputs = {{"value", "number", engine::ang::Direction::Output, {40.0f, 20.0f}}}}
+	);
+	shapes.Add(
+		{.Id = "add",
+		 .Bounds = {{100.0f, 0.0f}, {140.0f, 40.0f}},
+		 .Inputs = {{"a", "number", engine::ang::Direction::Input, {100.0f, 20.0f}}}}
+	);
+	view.SetGeometry(std::move(shapes));
 	tests::Drag(view, {40.0f, 20.0f}, {100.0f, 20.0f});
 	REQUIRE(scene.Document.Links().size() == 1);
 	tests::Drag(view, {20.0f, 10.0f}, {30.0f, 10.0f});

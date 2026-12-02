@@ -282,6 +282,24 @@ namespace engine::gui {
 		return "Manual";
 	}
 
+	const char *Describe(NodeState value) {
+		switch (value) {
+		case NodeState::Idle:
+			return "Idle";
+		case NodeState::Running:
+			return "Running";
+		case NodeState::Succeeded:
+			return "Succeeded";
+		case NodeState::Warning:
+			return "Warning";
+		case NodeState::Failed:
+			return "Failed";
+		case NodeState::Bypassed:
+			return "Bypassed";
+		}
+		return "Idle";
+	}
+
 	const char *Describe(ViewportUpdateMode value) {
 		switch (value) {
 		case ViewportUpdateMode::OnChange:

@@ -669,6 +669,26 @@ namespace engine::gui {
 			}
 		}
 
+		void WriteNodeCanvasNodeStatuses(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *statuses = static_cast<const NodeCanvasNodeStatus *>(source);
+			for (size_t index = 0; index < count; index++) {
+				const NodeCanvasNodeStatus &status = statuses[index];
+				writer.WriteInt8(static_cast<int8_t>(status.State));
+				writer.WriteFloat(status.Progress);
+				writer.WriteString(status.Text);
+			}
+		}
+
+		void ReadNodeCanvasNodeStatuses(core::ByteReader &reader, void *destination, size_t count) {
+			auto *statuses = static_cast<NodeCanvasNodeStatus *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				NodeCanvasNodeStatus &status = statuses[index];
+				status.State = static_cast<NodeState>(reader.ReadInt8());
+				status.Progress = reader.ReadFloat();
+				status.Text = std::string(reader.ReadString());
+			}
+		}
+
 		void WriteNodeCanvasGroups(core::ByteWriter &writer, const void *source, size_t count) {
 			const auto *groups = static_cast<const NodeCanvasGroup *>(source);
 			for (size_t index = 0; index < count; index++) {
@@ -957,5 +977,12 @@ namespace engine::gui {
 		// and serialisable, while its resolved operation is compile output.
 		ecs::Components::Register<Mask>("gui.Mask");
 		RegisterPlayerGuiComponents();
+
+		// Appended for the same reason. A node's run state is authored by
+		// whoever runs the graph and crosses to every viewer; its text is
+		// written as text.
+		ecs::Components::Register<NodeCanvasNodeStatus>(
+			"gui.NodeCanvasNodeStatus", WriteNodeCanvasNodeStatuses, ReadNodeCanvasNodeStatuses
+		);
 	}
 }

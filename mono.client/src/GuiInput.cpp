@@ -17,6 +17,44 @@ namespace client {
 		return all;
 	}
 
+	std::optional<engine::gui::NodeCanvasAction>
+	NodeCanvasActionFor(engine::scene::KeyCode key, bool shift, bool control) {
+		using engine::gui::NodeCanvasAction;
+		using engine::scene::KeyCode;
+		if (control) {
+			switch (key) {
+			case KeyCode::D:
+				return NodeCanvasAction::Duplicate;
+			case KeyCode::A:
+				return NodeCanvasAction::SelectAll;
+			case KeyCode::Z:
+				return shift ? NodeCanvasAction::Redo : NodeCanvasAction::Undo;
+			case KeyCode::Y:
+				return NodeCanvasAction::Redo;
+			case KeyCode::C:
+				return NodeCanvasAction::Copy;
+			case KeyCode::X:
+				return NodeCanvasAction::Cut;
+			case KeyCode::V:
+				return NodeCanvasAction::Paste;
+			default:
+				return std::nullopt;
+			}
+		}
+		switch (key) {
+		case KeyCode::Backspace:
+			return NodeCanvasAction::Delete;
+		case KeyCode::F:
+			return NodeCanvasAction::Frame;
+		case KeyCode::Escape:
+			return NodeCanvasAction::Cancel;
+		case KeyCode::Tab:
+			return NodeCanvasAction::Insert;
+		default:
+			return std::nullopt;
+		}
+	}
+
 	void RouteGuiKeyboard(
 		engine::ecs::Store &store,
 		const engine::gui::DrawList &list,
@@ -35,7 +73,14 @@ namespace client {
 			}
 		};
 		const engine::scene::ControllerState noControllers;
+		const bool typing = engine::gui::FocusedTextBox(store) != engine::ecs::NULL_ENTITY;
 		for (const engine::scene::KeyCode key : input.KeyPresses) {
+			// A NodeCanvas the person last pressed in takes its editing keys
+			// first, unless a text box has the keyboard.
+			if (const auto action = NodeCanvasActionFor(key, input.Pointer.Shift, input.Pointer.Control);
+				action && !typing && router.UpdateNodeCanvas(store, *action, out.Semantic)) {
+				continue;
+			}
 			engine::scene::InputState oneKey;
 			oneKey.Down.Set(key, true);
 			routeActions(oneKey, noControllers);

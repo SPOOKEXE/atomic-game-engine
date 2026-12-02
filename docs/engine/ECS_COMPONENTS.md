@@ -104,6 +104,7 @@ state until v0.19.
 | `gui.NodeCanvasGroup` | 56 | 8 | yes | . | . | . | A named visual grouping of direct graph-node children, with optional edge-fitting or tight-fitting layout and ordinary Frame background colour. |
 | `gui.NodeCanvasLink` | 44 | 4 | yes | . | . | . | A persistent, colourable wire between named node ports in one graph, stored with endpoint names rather than entity handles. |
 | `gui.NodeCanvasNode` | 64 | 8 | yes | . | . | . | The stable id, node kind, bypass state, title, resize policy and input-port layout of one graph node; links refer to its id rather than its local entity handle. |
+| `gui.NodeCanvasNodeStatus` | 40 | 8 | yes | . | . | . | What a graph node's work is doing, drawn over the node by its canvas: the state outline colour, a progress bar and one status line. |
 | `gui.NodeCanvasPort` | 16 | 4 | yes | . | yes | . | A stable typed input or output terminal beneath a graph node, with a connection limit, checked before a wire is made and positioned on a requested graph-node edge. |
 | `gui.Padding` | 32 | 4 | yes | yes | . | . | `UIPadding`: space held back inside the parent element on each of its four edges before its children are placed. |
 | `gui.PageLayout` | 32 | 8 | yes | yes | . | . | `UIPageLayout`: shows one of the parent's children at a time and slides the rest aside, with a tween time, easing curve and circular wrap. |
@@ -384,4 +385,4 @@ state until v0.19.
 
 ---
 
-297 components registered by the engine, 0 without a purpose line.
+298 components registered by the engine, 0 without a purpose line.

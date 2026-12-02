@@ -92,6 +92,7 @@ namespace engine::gui {
 		GUI_ENUM_NAME(NodePortEdge, "NodePortEdge")
 		GUI_ENUM_NAME(InputPortLayout, "InputPortLayout")
 		GUI_ENUM_NAME(NodeGroupLayout, "NodeGroupLayout")
+		GUI_ENUM_NAME(NodeState, "NodeState")
 		GUI_ENUM_NAME(StrokeMode, "ApplyStrokeMode")
 		GUI_ENUM_NAME(LineJoin, "LineJoinMode")
 		GUI_ENUM_NAME(StrokeSizing, "StrokeSizingMode")
@@ -161,6 +162,7 @@ namespace engine::gui {
 		GUI_ENUM_COUNT(NodePortEdge, 3)
 		GUI_ENUM_COUNT(InputPortLayout, 3)
 		GUI_ENUM_COUNT(NodeGroupLayout, 3)
+		GUI_ENUM_COUNT(NodeState, 6)
 		GUI_ENUM_COUNT(StrokeMode, 2)
 		GUI_ENUM_COUNT(LineJoin, 3)
 		GUI_ENUM_COUNT(StrokeSizing, 2)
@@ -682,6 +684,7 @@ namespace engine::gui {
 			RegisterEnum<NodePortEdge>();
 			RegisterEnum<InputPortLayout>();
 			RegisterEnum<NodeGroupLayout>();
+			RegisterEnum<NodeState>();
 			RegisterEnum<StrokeMode>();
 			RegisterEnum<LineJoin>();
 			RegisterEnum<StrokeSizing>();
@@ -835,7 +838,7 @@ namespace engine::gui {
 
 			const std::array nodeCanvas{Components::Of<NodeCanvas>()};
 			const ClassId nodeCanvasClass = Classes::Register("NodeCanvas", frame, nodeCanvas);
-			const std::array node{Components::Of<NodeCanvasNode>()};
+			const std::array node{Components::Of<NodeCanvasNode>(), Components::Of<NodeCanvasNodeStatus>()};
 			const ClassId nodeCanvasNode = Classes::Register("NodeCanvasNode", frame, node);
 			const std::array nodeGroup{Components::Of<NodeCanvasGroup>()};
 			const ClassId nodeCanvasGroup = Classes::Register("NodeCanvasGroup", frame, nodeGroup);
@@ -1164,6 +1167,7 @@ namespace engine::gui {
 			Classes::Property<&NodeCanvas::MaximumZoom>(nodeCanvasClass, "MaximumZoom");
 			Classes::Property<&NodeCanvas::GridSize>(nodeCanvasClass, "GridSize");
 			Classes::Property<&NodeCanvas::GridVisible>(nodeCanvasClass, "GridVisible");
+			Classes::Property<&NodeCanvas::SnapToGrid>(nodeCanvasClass, "SnapToGrid");
 
 			Classes::Property<&NodeCanvasNode::Id>(nodeCanvasNode, "NodeId");
 			Classes::Property<&NodeCanvasNode::Type>(nodeCanvasNode, "NodeType");
@@ -1175,6 +1179,9 @@ namespace engine::gui {
 			Classes::Property<&NodeCanvasNode::MinimumSize>(nodeCanvasNode, "MinimumSize");
 			Classes::Property<&NodeCanvasNode::Resizable>(nodeCanvasNode, "Resizable");
 			Classes::Computed(nodeCanvasNode, EnumField<&NodeCanvasNode::InputLayout>("InputPortLayout"));
+			Classes::Computed(nodeCanvasNode, EnumField<&NodeCanvasNodeStatus::State>("State"));
+			Classes::Property<&NodeCanvasNodeStatus::Progress>(nodeCanvasNode, "Progress");
+			Classes::Property<&NodeCanvasNodeStatus::Text>(nodeCanvasNode, "StatusText");
 
 			Classes::Property<&NodeCanvasGroup::Id>(nodeCanvasGroup, "GroupId");
 			Classes::Property<&NodeCanvasGroup::Title>(nodeCanvasGroup, "Title");

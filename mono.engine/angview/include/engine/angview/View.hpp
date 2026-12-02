@@ -232,10 +232,12 @@ namespace engine::angview {
 		// to tint headers by category.
 		std::function<std::optional<Rgba>(const ang::NodeInstance &)> NodeHeader{};
 
-		// Host geometry. When set, the view never lays nodes out from the theme:
-		// the source fills the layout, in graph space, every time the view needs
-		// it, and the view only offsets the nodes it is dragging.
-		std::function<void(Layout &)> GeometrySource{};
+		// Host geometry, in graph space. From this call on the view never lays
+		// nodes out from the theme and hit-tests these shapes as given; a node
+		// drag does not offset them, so a host that draws its own nodes follows
+		// `DraggedNodes` and `DragDelta`. Set once per change rather than asked
+		// for, so a large host graph is not copied on every pointer move.
+		void SetGeometry(Layout shapes);
 
 		// A left drag on empty space pans instead of box-selecting. Touch-first
 		// game canvases want this; editors keep box select.
@@ -264,6 +266,7 @@ namespace engine::angview {
 		Layout Shapes{};
 		uint64_t LayoutRevision = ~uint64_t{0};
 		bool LayoutStale = true;
+		bool HostGeometry = false;
 
 		core::Vector2 ViewportSize{800.0f, 600.0f};
 		core::Vector2 PanOffset{};

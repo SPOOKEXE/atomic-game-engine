@@ -2806,6 +2806,11 @@ namespace studio {
 		// panel docked over the viewport takes the pointer from the game's UI.
 		// `IsWindowHovered` is also false while any item is active, and the
 		// item active through a click here is this panel's own `##surface`, so
+		request.Drag = GuiRouters[index].NodeDrag();
+		{
+			const auto selection = GuiRouters[index].NodeSelection();
+			request.NodeSelection.assign(selection.begin(), selection.end());
+		}
 		// this panel's drag (`driving`) is the one blocked item seen through.
 		const bool driving = viewport != nullptr ? viewport->Active : ViewportActive;
 		const bool previewControlsCapture =
@@ -2827,6 +2832,10 @@ namespace studio {
 			}
 			if (const auto *local = store.Resource<engine::scene::LocalPlayer>(); local != nullptr) {
 				request.Viewer = local->Instance;
+		pointer.SecondaryDown = selected && ImGui::IsMouseDown(ImGuiMouseButton_Right);
+		pointer.Shift = ImGui::GetIO().KeyShift;
+		pointer.Control = ImGui::GetIO().KeyCtrl;
+		pointer.Alt = ImGui::GetIO().KeyAlt;
 			}
 
 			// **Per panel, because a panel is a canvas with its own camera.**

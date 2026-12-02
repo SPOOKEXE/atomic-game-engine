@@ -4606,6 +4606,11 @@ namespace client {
 			request.Hovered = InterfaceRouter.Hovered();
 			request.Pressed = InterfaceRouter.Pressed();
 			request.Wire = InterfaceRouter.NodeWire();
+			request.Drag = InterfaceRouter.NodeDrag();
+			{
+				const auto selection = InterfaceRouter.NodeSelection();
+				request.NodeSelection.assign(selection.begin(), selection.end());
+			}
 
 			Universe_->Enter(interfaceWorld, [&](engine::ecs::Store &store) {
 				if (!BundledFontsAttempted && store.CountMatching<engine::gui::Label>() > 0)
@@ -4767,6 +4772,16 @@ namespace client {
 				engine::gui::Pointer pointer;
 				pointer.Position = windowPointer;
 				pointer.Down = Input.PrimaryDownForPresentation();
+				// What a NodeCanvas reads besides the primary button: the
+				// secondary button pans it and asks for its insert menu, and the
+				// modifiers widen a selection.
+				pointer.SecondaryDown = Input.State().IsButtonDown(engine::scene::MouseButton::Right);
+				pointer.Shift = Input.State().IsKeyDown(engine::scene::KeyCode::LeftShift) ||
+								Input.State().IsKeyDown(engine::scene::KeyCode::RightShift);
+				pointer.Control = Input.State().IsKeyDown(engine::scene::KeyCode::LeftControl) ||
+								  Input.State().IsKeyDown(engine::scene::KeyCode::RightControl);
+				pointer.Alt = Input.State().IsKeyDown(engine::scene::KeyCode::LeftAlt) ||
+							  Input.State().IsKeyDown(engine::scene::KeyCode::RightAlt);
 
 				// **Focus and not a rectangle test.** The position is already in
 				// window pixels, and a pointer that has left the window stops

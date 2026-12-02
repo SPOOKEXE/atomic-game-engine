@@ -1,4 +1,5 @@
 #include "LayoutScratch.hpp"
+#include "TextShapeCache.hpp"
 #include "Utf8.hpp"
 
 #include <engine/core/HeapProfile.hpp>
@@ -667,6 +668,16 @@ namespace engine::gui {
 			return size;
 		}
 
+		// How far a collector that clips nothing lets its subtree reach.
+		//
+		// **A number rather than an infinity**, because the clip is intersected
+		// on the way down and a `Rect` holding infinities produces a NaN the
+		// first time one is subtracted from another. A canvas is measured in
+		// pixels and no interface is a million of them across in either
+		// direction, so this cuts nothing an author meant to draw and stays
+		// arithmetic every reader can do.
+		constexpr float UNCLIPPED_REACH = 1.0e6f;
+
 		// The text a label actually draws.
 		//
 		// **After the markup is stripped and after the visible limit**, because
@@ -689,9 +700,9 @@ namespace engine::gui {
 
 		float ShapedAdvance(const FontPackage *fonts, const Label &label, std::string_view text, float size) {
 			if (fonts != nullptr) {
-				const ShapedText shaped =
-					ShapeText(*fonts, TextShapeRequest{text, label.Font, TextDirection::Automatic, size});
-				return shaped.Status == TextShapeStatus::Ok ? shaped.Advance : 0.0f;
+				return detail::ShapedAdvanceCached(
+					*fonts, TextShapeRequest{text, label.Font, TextDirection::Automatic, size}
+				);
 			}
 			return static_cast<float>(Characters(text)) * AVERAGE_ADVANCE * size;
 		}
@@ -2078,7 +2089,16 @@ namespace engine::gui {
 			// **The clip is intersected here and inherited downwards**, so a
 			// node clipped by three ancestors costs three intersections in
 			// total rather than three per descendant.
-			const Rect inner = element->ClipsDescendants ? clip.Intersection(rect) : clip;
+			// A NodeCanvas's content lives in its own panned and zoomed space,
+			// where the canvas rectangle and anything clipping it are not where
+			// they look: its children are laid out unclipped, and the compile
+			// clips what it draws to the canvas on screen after the transform.
+			const Vector2 middle = rect.Center();
+			const Rect inner =
+				store.Get<NodeCanvas>(instance) != nullptr
+					? Rect{middle - Vector2{UNCLIPPED_REACH, UNCLIPPED_REACH}, middle + Vector2{UNCLIPPED_REACH, UNCLIPPED_REACH}}
+				: element->ClipsDescendants ? clip.Intersection(rect)
+											: clip;
 
 			// **Marked before the children are measured and released after they
 			// are placed.** Measuring each child appends that child's own
@@ -2214,16 +2234,6 @@ namespace engine::gui {
 			logical.InterfaceScale = 1.0f;
 			return logical;
 		}
-
-		// How far a collector that clips nothing lets its subtree reach.
-		//
-		// **A number rather than an infinity**, because the clip is intersected
-		// on the way down and a `Rect` holding infinities produces a NaN the
-		// first time one is subtracted from another. A canvas is measured in
-		// pixels and no interface is a million of them across in either
-		// direction, so this cuts nothing an author meant to draw and stays
-		// arithmetic every reader can do.
-		constexpr float UNCLIPPED_REACH = 1.0e6f;
 
 		// The rectangle one collector's roots lay out inside.
 		//

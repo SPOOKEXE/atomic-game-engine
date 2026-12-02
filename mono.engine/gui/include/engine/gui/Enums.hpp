@@ -275,6 +275,19 @@ namespace engine::gui {
 		SmallestSpace = 2,
 	};
 
+	// What a node's work last did, drawn by its canvas as the outline colour.
+	// `Idle` draws no state outline, so an author's own border shows.
+	//
+	// @since v0.26
+	enum class NodeState : uint8_t {
+		Idle = 0,
+		Running = 1,
+		Succeeded = 2,
+		Warning = 3,
+		Failed = 4,
+		Bypassed = 5,
+	};
+
 	// Whether a scrolling frame lets a drag pull the canvas past its end.
 	//
 	// All three members are consumed by the input router and spring motion.
@@ -538,6 +551,7 @@ namespace engine::gui {
 	const char *Describe(NodePortEdge value);
 	const char *Describe(InputPortLayout value);
 	const char *Describe(NodeGroupLayout value);
+	const char *Describe(NodeState value);
 	const char *Describe(StrokeMode value);
 
 	// **No nested `//@{` here, and that is not a style choice.** Doxygen's member

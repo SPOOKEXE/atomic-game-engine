@@ -101,6 +101,15 @@ namespace engine::gui {
 		// The wire the router is pulling across a NodeCanvas, if any.
 		NodeCanvasWire Wire;
 
+		// The nodes or group being dragged across a NodeCanvas, from
+		// `Router::NodeDrag`, drawn at their offset until the drag ends.
+		NodeCanvasDrag Drag;
+
+		// The NodeCanvas nodes the viewer has selected, from
+		// `Router::NodeSelection`. Viewer state like the hover: drawn as an
+		// outline and painted above unselected siblings, never stored.
+		std::vector<ecs::Entity> NodeSelection;
+
 		// The `Player` this list is being compiled for, or null.
 		//
 		// **Only `BillboardGui.PlayerToHideFrom` reads it, and that is enough to

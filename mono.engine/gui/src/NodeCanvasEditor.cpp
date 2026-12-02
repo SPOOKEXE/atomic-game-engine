@@ -1,0 +1,804 @@
+#include "NodeCanvasEditor.hpp"
+
+#include <engine/core/Name.hpp>
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Instance.hpp>
+#include <engine/gui/NodeCanvas.hpp>
+#include <engine/gui/Registration.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <string>
+#include <unordered_set>
+
+namespace engine::gui::detail {
+
+	namespace {
+		using core::Name;
+		using core::Vector2;
+		using ecs::Entity;
+
+		// How many edits a canvas can undo.
+		constexpr size_t HISTORY = 100;
+		// How far Duplicate and a blind Paste shift the copies, in node coordinates.
+		constexpr float COPY_OFFSET = 24.0f;
+		// Room left around the nodes Frame fits, in screen pixels.
+		constexpr float FRAME_MARGIN = 40.0f;
+
+		bool SameLink(const NodeCanvasLink &left, const NodeCanvasLink &right) {
+			return left.FromNode == right.FromNode && left.FromPort == right.FromPort &&
+				   left.FromDirection == right.FromDirection && left.ToNode == right.ToNode &&
+				   left.ToPort == right.ToPort && left.ToDirection == right.ToDirection;
+		}
+
+		bool Local(const ecs::Store &store, Entity canvas) {
+			return ecs::IsClientLocalInstance(store, canvas);
+		}
+
+		// A detached copy nothing replicates, which an undo or a paste clones from.
+		Entity Backup(ecs::Store &store, Entity node) {
+			const Entity copy = store.ClonePredictedInstance(node);
+			if (copy != ecs::NULL_ENTITY) {
+				store.Set(copy, ecs::ClientLocal{});
+			}
+			return copy;
+		}
+
+		// A copy of `source` for `canvas`, local exactly when the canvas is.
+		Entity CloneFor(ecs::Store &store, Entity source, Entity canvas) {
+			const bool local = Local(store, canvas);
+			const Entity copy = local ? store.ClonePredictedInstance(source) : store.CloneInstance(source);
+			if (copy == ecs::NULL_ENTITY) {
+				return copy;
+			}
+			if (local) {
+				store.Set(copy, ecs::ClientLocal{});
+			} else if (store.Get<ecs::ClientLocal>(copy) != nullptr) {
+				store.Remove<ecs::ClientLocal>(copy);
+			}
+			return copy;
+		}
+
+		// A link instance under `canvas` carrying `wire`, made the way
+		// `ConnectNodePorts` makes one.
+		Entity MakeLink(ecs::Store &store, Entity canvas, const NodeCanvasLink &wire) {
+			RegisterGuiClasses();
+			const bool local = Local(store, canvas);
+			const Entity link = local ? store.CreatePredictedInstance(GuiClass("NodeCanvasLink"), "Link")
+									  : store.CreateInstance(GuiClass("NodeCanvasLink"), "Link");
+			if (link == ecs::NULL_ENTITY) {
+				return link;
+			}
+			if (local) {
+				store.Set(link, ecs::ClientLocal{});
+			}
+			store.Set(link, wire);
+			if (!store.SetParent(link, canvas)) {
+				store.DestroyInstance(link);
+				return ecs::NULL_ENTITY;
+			}
+			return link;
+		}
+
+		// `base` with any `_N` suffix a previous copy gave it, so copies of copies
+		// count up rather than growing `_2_2`.
+		std::string Stem(std::string_view id) {
+			const size_t underscore = id.rfind('_');
+			if (underscore == std::string_view::npos || underscore + 1 == id.size()) {
+				return std::string(id);
+			}
+			const std::string_view digits = id.substr(underscore + 1);
+			const bool numeric = std::all_of(digits.begin(), digits.end(), [](char c) { return c >= '0' && c <= '9'; });
+			return std::string(numeric ? id.substr(0, underscore) : id);
+		}
+
+		Name UniqueId(std::unordered_set<Name> &taken, std::string_view id) {
+			const std::string stem = Stem(id);
+			for (int suffix = 2;; suffix++) {
+				const Name candidate(stem + "_" + std::to_string(suffix));
+				if (taken.insert(candidate).second) {
+					return candidate;
+				}
+			}
+		}
+
+		core::Rect BoundsOf(const Resolved &resolved) {
+			return core::Rect{resolved.AbsolutePosition, resolved.AbsolutePosition + resolved.AbsoluteSize};
+		}
+
+		angview::Modifiers KeysOf(const Pointer &pointer) {
+			return {.Shift = pointer.Shift, .Control = pointer.Control, .Alt = pointer.Alt};
+		}
+	}
+
+	// --- sessions ------------------------------------------------------------------------------
+
+	NodeCanvasEditor::Session *NodeCanvasEditor::Find(Entity canvas) {
+		for (Session &session : Sessions) {
+			if (session.Canvas == canvas) {
+				return &session;
+			}
+		}
+		return nullptr;
+	}
+
+	NodeCanvasEditor::Session &NodeCanvasEditor::SessionOf(Entity canvas) {
+		if (Session *found = Find(canvas)) {
+			return *found;
+		}
+		Session session;
+		session.Canvas = canvas;
+		Sessions.push_back(std::move(session));
+		return Sessions.back();
+	}
+
+	void NodeCanvasEditor::Flatten() {
+		Flat.clear();
+		for (const Session &session : Sessions) {
+			Flat.insert(Flat.end(), session.Selected.begin(), session.Selected.end());
+		}
+	}
+
+	void NodeCanvasEditor::Select(const ecs::Store &store, Entity canvas, std::vector<Entity> nodes) {
+		std::erase_if(nodes, [&](Entity node) {
+			return store.Get<NodeCanvasNode>(node) == nullptr || !store.IsDescendantOf(node, canvas);
+		});
+		SessionOf(canvas).Selected = std::move(nodes);
+		Flatten();
+	}
+
+	void NodeCanvasEditor::Prune(const ecs::Store &store) {
+		bool changed = false;
+		for (Session &session : Sessions) {
+			const size_t before = session.Selected.size();
+			const bool alive = store.Alive(session.Canvas);
+			std::erase_if(session.Selected, [&](Entity node) {
+				return !alive || !store.Alive(node) || !store.IsDescendantOf(node, session.Canvas);
+			});
+			changed = changed || before != session.Selected.size();
+		}
+		if (Keyboard != ecs::NULL_ENTITY && !store.Alive(Keyboard)) {
+			Keyboard = ecs::NULL_ENTITY;
+		}
+		if (changed) {
+			Flatten();
+		}
+	}
+
+	// --- snapshots and history -----------------------------------------------------------------
+
+	NodeCanvasEditor::Snapshot NodeCanvasEditor::Capture(const ecs::Store &store, Entity canvas) const {
+		Snapshot snapshot;
+		std::vector<Entity> pending{canvas};
+		while (!pending.empty()) {
+			const Entity current = pending.back();
+			pending.pop_back();
+			store.EachChild(current, [&](Entity child) {
+				const Element *element = store.Get<Element>(child);
+				const Shape shape{
+					current,
+					element != nullptr ? element->Position : core::UDim2{},
+					element != nullptr ? element->Size : core::UDim2{},
+				};
+				if (const NodeCanvasNode *node = store.Get<NodeCanvasNode>(child)) {
+					if (node->Id.IsValid()) {
+						snapshot.Nodes.try_emplace(node->Id, child, shape);
+					}
+					return;
+				}
+				if (const NodeCanvasLink *link = store.Get<NodeCanvasLink>(child)) {
+					if (current == canvas) {
+						snapshot.Links.push_back(*link);
+					}
+					return;
+				}
+				if (const NodeCanvasGroup *group = store.Get<NodeCanvasGroup>(child); group != nullptr && group->Id.IsValid()) {
+					snapshot.Groups.try_emplace(group->Id, child, shape);
+				}
+				pending.push_back(child);
+			});
+		}
+		return snapshot;
+	}
+
+	std::vector<Name> NodeCanvasEditor::SelectedIds(const ecs::Store &store, const Session &session) const {
+		std::vector<Name> ids;
+		for (const Entity node : session.Selected) {
+			if (const NodeCanvasNode *state = store.Get<NodeCanvasNode>(node); state != nullptr && state->Id.IsValid()) {
+				ids.push_back(state->Id);
+			}
+		}
+		return ids;
+	}
+
+	void NodeCanvasEditor::Commit(
+		ecs::Store &store,
+		Session &session,
+		const Snapshot &before,
+		std::vector<Name> selectedBefore,
+		std::unordered_map<Name, Entity> removedBackups
+	) {
+		const Snapshot after = Capture(store, session.Canvas);
+		Record record;
+		for (const auto &[id, was] : before.Nodes) {
+			const auto now = after.Nodes.find(id);
+			if (now == after.Nodes.end()) {
+				const auto backup = removedBackups.find(id);
+				Change change;
+				change.Id = id;
+				change.Before = was.second;
+				change.Backup = backup != removedBackups.end() ? backup->second : Entity{};
+				record.Nodes.push_back(std::move(change));
+				if (backup != removedBackups.end()) {
+					removedBackups.erase(backup);
+				}
+			} else if (!(now->second.second == was.second)) {
+				Change change;
+				change.Id = id;
+				change.Before = was.second;
+				change.After = now->second.second;
+				record.Nodes.push_back(std::move(change));
+			}
+		}
+		for (const auto &[id, now] : after.Nodes) {
+			if (!before.Nodes.contains(id)) {
+				Change change;
+				change.Id = id;
+				change.After = now.second;
+				change.Backup = Backup(store, now.first);
+				record.Nodes.push_back(std::move(change));
+			}
+		}
+		for (const auto &[id, was] : before.Groups) {
+			const auto now = after.Groups.find(id);
+			if (now != after.Groups.end() && !(now->second.second == was.second)) {
+				Change change;
+				change.Id = id;
+				change.Group = true;
+				change.Before = was.second;
+				change.After = now->second.second;
+				record.Nodes.push_back(std::move(change));
+			}
+		}
+		// Wires by value, as a multiset difference both ways.
+		std::vector<NodeCanvasLink> remaining = after.Links;
+		for (const NodeCanvasLink &wire : before.Links) {
+			const auto match = std::find_if(remaining.begin(), remaining.end(), [&](const NodeCanvasLink &other) {
+				return SameLink(wire, other);
+			});
+			if (match != remaining.end()) {
+				remaining.erase(match);
+			} else {
+				record.Removed.push_back(wire);
+			}
+		}
+		record.Added = std::move(remaining);
+		// Backups the edit took for nodes that turned out not to go.
+		for (const auto &[id, backup] : removedBackups) {
+			store.DestroyInstance(backup);
+		}
+		if (record.Nodes.empty() && record.Removed.empty() && record.Added.empty()) {
+			return;
+		}
+		record.SelectedBefore = std::move(selectedBefore);
+		record.SelectedAfter = SelectedIds(store, session);
+		for (Record &dropped : session.Redo) {
+			Forget(store, dropped, session);
+		}
+		session.Redo.clear();
+		session.Undo.push_back(std::move(record));
+		while (session.Undo.size() > HISTORY) {
+			Forget(store, session.Undo.front(), session);
+			session.Undo.pop_front();
+		}
+	}
+
+	void NodeCanvasEditor::Forget(ecs::Store &store, Record &record, const Session &) {
+		for (Change &change : record.Nodes) {
+			if (change.Backup != ecs::NULL_ENTITY && store.Alive(change.Backup)) {
+				store.DestroyInstance(change.Backup);
+			}
+			change.Backup = ecs::NULL_ENTITY;
+		}
+	}
+
+	void NodeCanvasEditor::Restore(ecs::Store &store, Session &session, const Record &record, bool forward) {
+		const Snapshot now = Capture(store, session.Canvas);
+		const auto place = [&](Entity entity, const Shape &shape) {
+			if (store.ParentOf(entity) != shape.Parent && store.Alive(shape.Parent)) {
+				store.SetParent(entity, shape.Parent);
+			}
+			if (Element *element = store.GetMutable<Element>(entity)) {
+				element->Position = shape.Position;
+				element->Size = shape.Size;
+			}
+		};
+		for (const Change &change : record.Nodes) {
+			const std::optional<Shape> &want = forward ? change.After : change.Before;
+			const auto &existing = change.Group ? now.Groups : now.Nodes;
+			const auto found = existing.find(change.Id);
+			if (!want) {
+				if (found != existing.end()) {
+					store.DestroyInstance(found->second.first);
+				}
+			} else if (found != existing.end()) {
+				place(found->second.first, *want);
+			} else if (change.Backup != ecs::NULL_ENTITY && store.Alive(change.Backup) && store.Alive(want->Parent)) {
+				const Entity revived = CloneFor(store, change.Backup, session.Canvas);
+				if (revived != ecs::NULL_ENTITY) {
+					store.SetParent(revived, want->Parent);
+					place(revived, *want);
+				}
+			}
+		}
+		// Wires last, so the nodes they name are back.
+		const auto &gone = forward ? record.Removed : record.Added;
+		const auto &back = forward ? record.Added : record.Removed;
+		for (const NodeCanvasLink &wire : gone) {
+			Entity match = ecs::NULL_ENTITY;
+			store.EachChild(session.Canvas, [&](Entity child) {
+				const NodeCanvasLink *link = store.Get<NodeCanvasLink>(child);
+				if (match == ecs::NULL_ENTITY && link != nullptr && SameLink(*link, wire)) {
+					match = child;
+				}
+			});
+			if (match != ecs::NULL_ENTITY) {
+				store.DestroyInstance(match);
+			}
+		}
+		for (const NodeCanvasLink &wire : back) {
+			MakeLink(store, session.Canvas, wire);
+		}
+		const Snapshot restored = Capture(store, session.Canvas);
+		session.Selected.clear();
+		for (const Name id : forward ? record.SelectedAfter : record.SelectedBefore) {
+			if (const auto found = restored.Nodes.find(id); found != restored.Nodes.end()) {
+				session.Selected.push_back(found->second.first);
+			}
+		}
+		Flatten();
+	}
+
+	// --- pointer -------------------------------------------------------------------------------
+
+	void NodeCanvasEditor::Press(
+		ecs::Store &store, Entity canvas, Vector2 point, const Pointer &pointer, bool secondary
+	) {
+		Session &session = SessionOf(canvas);
+		Keyboard = canvas;
+		PressKeys = KeysOf(pointer);
+		std::vector<std::string> selection;
+		for (const Entity node : session.Selected) {
+			if (const NodeCanvasNode *state = store.Get<NodeCanvasNode>(node); state != nullptr && state->Id.IsValid()) {
+				selection.emplace_back(state->Id.Text());
+			}
+		}
+		PressSnapshot = Capture(store, canvas);
+		PressSelection = SelectedIds(store, session);
+		Gesture = std::make_unique<NodeCanvasGesture>(store, canvas, point, PressKeys, secondary, selection);
+	}
+
+	void NodeCanvasEditor::PressedElsewhere() {
+		Keyboard = ecs::NULL_ENTITY;
+	}
+
+	void NodeCanvasEditor::CutLink(ecs::Store &store, Entity canvas, Entity link) {
+		Session &session = SessionOf(canvas);
+		Keyboard = canvas;
+		const Snapshot before = Capture(store, canvas);
+		store.DestroyInstance(link);
+		Commit(store, session, before, SelectedIds(store, session));
+	}
+
+	bool NodeCanvasEditor::Move(ecs::Store &store, Vector2 point) {
+		if (Gesture == nullptr) {
+			return false;
+		}
+		if (!store.Alive(Gesture->Canvas())) {
+			Drop();
+			return false;
+		}
+		return Gesture->Move(store, point);
+	}
+
+	void NodeCanvasEditor::Release(ecs::Store &store, Vector2 point, Vector2 screen, std::vector<GuiEvent> &events) {
+		if (Gesture == nullptr) {
+			return;
+		}
+		std::unique_ptr<NodeCanvasGesture> gesture = std::move(Gesture);
+		const Entity canvas = gesture->Canvas();
+		if (!store.Alive(canvas)) {
+			PressSnapshot.reset();
+			return;
+		}
+		Session &session = SessionOf(canvas);
+		const auto request = [&](Vector2 at, Entity port) {
+			GuiEvent event;
+			event.Kind = EventKind::NodeInsertRequested;
+			event.Instance = canvas;
+			event.Position = screen;
+			event.Local = at;
+			event.Port = port;
+			events.push_back(std::move(event));
+		};
+
+		if (gesture->Active()) {
+			const std::optional<NodeInsertRequest> insert = gesture->Release(store, point);
+			if (!gesture->Secondary()) {
+				// A box select or a press on an unselected node changed the selection.
+				std::vector<Entity> chosen;
+				for (const std::string &id : gesture->Selection()) {
+					if (const Entity node = gesture->NodeEntity(id); node != ecs::NULL_ENTITY && store.Alive(node)) {
+						chosen.push_back(node);
+					}
+				}
+				session.Selected = std::move(chosen);
+				Flatten();
+			}
+			if (PressSnapshot) {
+				Commit(store, session, *PressSnapshot, PressSelection);
+			}
+			if (insert) {
+				request(insert->Position, insert->Port);
+			}
+			PressSnapshot.reset();
+			return;
+		}
+
+		// A press released in place is a click.
+		const angview::Hit hit = gesture->ClickHit();
+		const NodeCanvas *view = store.Get<NodeCanvas>(canvas);
+		const Resolved *frame = store.Get<Resolved>(canvas);
+		if (gesture->Secondary()) {
+			if (hit.Kind == angview::HitKind::None && view != nullptr && frame != nullptr && view->Zoom > 0.0f) {
+				request((point - frame->AbsolutePosition) / view->Zoom + view->Pan, ecs::NULL_ENTITY);
+			}
+			PressSnapshot.reset();
+			return;
+		}
+		const bool toggles = PressKeys.Shift || PressKeys.Control;
+		switch (hit.Kind) {
+		case angview::HitKind::Node: {
+			const Entity node = gesture->NodeEntity(hit.Node);
+			if (node == ecs::NULL_ENTITY) {
+				break;
+			}
+			const auto found = std::find(session.Selected.begin(), session.Selected.end(), node);
+			if (!toggles) {
+				session.Selected = {node};
+			} else if (found != session.Selected.end()) {
+				session.Selected.erase(found);
+			} else {
+				session.Selected.push_back(node);
+			}
+			break;
+		}
+		case angview::HitKind::None:
+		case angview::HitKind::Link:
+		case angview::HitKind::Group:
+			if (!toggles) {
+				session.Selected.clear();
+			}
+			break;
+		case angview::HitKind::Port:
+			break;
+		}
+		Flatten();
+		PressSnapshot.reset();
+	}
+
+	void NodeCanvasEditor::Cancel(ecs::Store &store) {
+		if (Gesture != nullptr && store.Alive(Gesture->Canvas())) {
+			Gesture->Cancel(store);
+		}
+		Drop();
+	}
+
+	void NodeCanvasEditor::Drop() {
+		Gesture.reset();
+		PressSnapshot.reset();
+	}
+
+	void NodeCanvasEditor::Track(const ecs::Store &store, Entity canvas, Vector2 point, Vector2) {
+		const NodeCanvas *view = store.Get<NodeCanvas>(canvas);
+		const Resolved *frame = store.Get<Resolved>(canvas);
+		if (view == nullptr || frame == nullptr || !(view->Zoom > 0.0f)) {
+			return;
+		}
+		Session &session = SessionOf(canvas);
+		session.Pointer = (point - frame->AbsolutePosition) / view->Zoom + view->Pan;
+		session.PointerKnown = true;
+	}
+
+	// --- commands ------------------------------------------------------------------------------
+
+	void NodeCanvasEditor::Delete(ecs::Store &store, Session &session) {
+		if (session.Selected.empty()) {
+			return;
+		}
+		const Snapshot before = Capture(store, session.Canvas);
+		const std::vector<Name> selectedBefore = SelectedIds(store, session);
+		std::unordered_map<Name, Entity> backups;
+		std::unordered_set<Name> doomed;
+		for (const Entity node : session.Selected) {
+			const NodeCanvasNode *state = store.Get<NodeCanvasNode>(node);
+			if (state == nullptr || !state->Id.IsValid()) {
+				continue;
+			}
+			doomed.insert(state->Id);
+			backups.emplace(state->Id, Backup(store, node));
+		}
+		std::vector<Entity> wires;
+		store.EachChild(session.Canvas, [&](Entity child) {
+			const NodeCanvasLink *link = store.Get<NodeCanvasLink>(child);
+			if (link != nullptr && (doomed.contains(link->FromNode) || doomed.contains(link->ToNode))) {
+				wires.push_back(child);
+			}
+		});
+		for (const Entity wire : wires) {
+			store.DestroyInstance(wire);
+		}
+		for (const Entity node : session.Selected) {
+			if (store.Alive(node)) {
+				store.DestroyInstance(node);
+			}
+		}
+		session.Selected.clear();
+		Flatten();
+		Commit(store, session, before, selectedBefore, std::move(backups));
+	}
+
+	void NodeCanvasEditor::Place(
+		ecs::Store &store, Session &session, std::span<const Entity> nodes, Vector2 offset
+	) {
+		if (nodes.empty()) {
+			return;
+		}
+		const Snapshot before = Capture(store, session.Canvas);
+		const std::vector<Name> selectedBefore = SelectedIds(store, session);
+		std::unordered_set<Name> taken;
+		for (const auto &[id, node] : before.Nodes) {
+			taken.insert(id);
+		}
+		std::unordered_map<Name, Name> renamed;
+		std::vector<Entity> copies;
+		for (const Entity source : nodes) {
+			const NodeCanvasNode *state = store.Get<NodeCanvasNode>(source);
+			if (state == nullptr || !state->Id.IsValid()) {
+				continue;
+			}
+			const Name oldId = state->Id;
+			const Entity copy = CloneFor(store, source, session.Canvas);
+			if (copy == ecs::NULL_ENTITY) {
+				continue;
+			}
+			const Name newId = UniqueId(taken, oldId.Text());
+			renamed.emplace(oldId, newId);
+			NodeCanvasNode copied = *store.Get<NodeCanvasNode>(copy);
+			copied.Id = newId;
+			store.Set(copy, copied);
+			// A node named after its id, as a NodeGraph view names them, keeps that up.
+			if (store.InstanceNameOf(copy) == oldId) {
+				store.Set(copy, ecs::InstanceName{newId});
+			}
+			if (Element *element = store.GetMutable<Element>(copy)) {
+				element->Position.X.Offset += offset.X;
+				element->Position.Y.Offset += offset.Y;
+			}
+			// A copy of a live node joins its source's group; a pasted one joins the canvas.
+			const Entity parent = store.ParentOf(source);
+			const bool sameCanvas = parent != ecs::NULL_ENTITY &&
+									(parent == session.Canvas || store.IsDescendantOf(parent, session.Canvas));
+			store.SetParent(copy, sameCanvas ? parent : session.Canvas);
+			copies.push_back(copy);
+		}
+		const auto rewire = [&](const NodeCanvasLink &wire) {
+			const auto from = renamed.find(wire.FromNode);
+			const auto to = renamed.find(wire.ToNode);
+			if (from == renamed.end() || to == renamed.end()) {
+				return;
+			}
+			NodeCanvasLink copied = wire;
+			copied.FromNode = from->second;
+			copied.ToNode = to->second;
+			MakeLink(store, session.Canvas, copied);
+		};
+		const bool pasting = !nodes.empty() && !store.IsDescendantOf(nodes.front(), session.Canvas);
+		if (pasting) {
+			for (const NodeCanvasLink &wire : ClipboardLinks) {
+				rewire(wire);
+			}
+		} else {
+			for (const NodeCanvasLink &wire : before.Links) {
+				rewire(wire);
+			}
+		}
+		session.Selected = std::move(copies);
+		Flatten();
+		Commit(store, session, before, selectedBefore);
+	}
+
+	void NodeCanvasEditor::CopySelection(ecs::Store &store, Session &session) {
+		for (const Entity held : Clipboard) {
+			if (store.Alive(held)) {
+				store.DestroyInstance(held);
+			}
+		}
+		Clipboard.clear();
+		ClipboardLinks.clear();
+		std::unordered_set<Name> copied;
+		for (const Entity node : session.Selected) {
+			const NodeCanvasNode *state = store.Get<NodeCanvasNode>(node);
+			if (state == nullptr || !state->Id.IsValid()) {
+				continue;
+			}
+			if (const Entity copy = Backup(store, node); copy != ecs::NULL_ENTITY) {
+				Clipboard.push_back(copy);
+				copied.insert(state->Id);
+			}
+		}
+		store.EachChild(session.Canvas, [&](Entity child) {
+			const NodeCanvasLink *link = store.Get<NodeCanvasLink>(child);
+			if (link != nullptr && copied.contains(link->FromNode) && copied.contains(link->ToNode)) {
+				ClipboardLinks.push_back(*link);
+			}
+		});
+		ClipboardStore = store.Identity();
+		PasteCount = 0;
+	}
+
+	void NodeCanvasEditor::Frame(ecs::Store &store, Session &session) {
+		NodeCanvas *view = store.GetMutable<NodeCanvas>(session.Canvas);
+		const Resolved *frame = store.Get<Resolved>(session.Canvas);
+		if (view == nullptr || frame == nullptr) {
+			return;
+		}
+		std::vector<Entity> nodes = session.Selected;
+		if (nodes.empty()) {
+			for (const auto &[id, node] : Capture(store, session.Canvas).Nodes) {
+				nodes.push_back(node.first);
+			}
+		}
+		bool any = false;
+		core::Rect bounds;
+		for (const Entity node : nodes) {
+			const Resolved *placed = store.Get<Resolved>(node);
+			if (placed == nullptr) {
+				continue;
+			}
+			const core::Rect box = BoundsOf(*placed);
+			bounds = any ? core::Rect{
+							   Vector2{std::min(bounds.Min.X, box.Min.X), std::min(bounds.Min.Y, box.Min.Y)},
+							   Vector2{std::max(bounds.Max.X, box.Max.X), std::max(bounds.Max.Y, box.Max.Y)},
+						   }
+						 : box;
+			any = true;
+		}
+		if (!any) {
+			return;
+		}
+		const Vector2 room = frame->AbsoluteSize - Vector2{FRAME_MARGIN * 2.0f, FRAME_MARGIN * 2.0f};
+		const float low = std::min(view->MinimumZoom, view->MaximumZoom);
+		const float high = std::min(std::max(view->MinimumZoom, view->MaximumZoom), 1.0f);
+		float zoom = high;
+		if (bounds.Width() > 0.0f && room.X > 0.0f) {
+			zoom = std::min(zoom, room.X / bounds.Width());
+		}
+		if (bounds.Height() > 0.0f && room.Y > 0.0f) {
+			zoom = std::min(zoom, room.Y / bounds.Height());
+		}
+		zoom = std::max(zoom, low);
+		if (!(zoom > 0.0f) || !std::isfinite(zoom)) {
+			return;
+		}
+		const Vector2 centre = (bounds.Min + bounds.Max) * 0.5f;
+		view->Zoom = zoom;
+		view->Pan = centre - frame->AbsolutePosition - frame->AbsoluteSize / (2.0f * zoom);
+	}
+
+	bool NodeCanvasEditor::Apply(ecs::Store &store, NodeCanvasAction action, std::vector<GuiEvent> &events) {
+		if (Keyboard == ecs::NULL_ENTITY || !store.Alive(Keyboard) || store.Get<NodeCanvas>(Keyboard) == nullptr) {
+			Keyboard = ecs::NULL_ENTITY;
+			return false;
+		}
+		Prune(store);
+		Session &session = SessionOf(Keyboard);
+		// A held gesture owns the canvas: only Escape reaches it.
+		if (Gesture != nullptr && Gesture->Active() && action != NodeCanvasAction::Cancel) {
+			return true;
+		}
+		switch (action) {
+		case NodeCanvasAction::Delete:
+			Delete(store, session);
+			return true;
+		case NodeCanvasAction::Duplicate: {
+			const std::vector<Entity> sources = session.Selected;
+			Place(store, session, sources, Vector2{COPY_OFFSET, COPY_OFFSET});
+			return true;
+		}
+		case NodeCanvasAction::SelectAll: {
+			std::vector<Entity> all;
+			for (const auto &[id, node] : Capture(store, session.Canvas).Nodes) {
+				all.push_back(node.first);
+			}
+			std::sort(all.begin(), all.end(), [](Entity left, Entity right) { return left.Id < right.Id; });
+			session.Selected = std::move(all);
+			Flatten();
+			return true;
+		}
+		case NodeCanvasAction::Frame:
+			Frame(store, session);
+			return true;
+		case NodeCanvasAction::Undo:
+			if (!session.Undo.empty()) {
+				Record record = std::move(session.Undo.back());
+				session.Undo.pop_back();
+				Restore(store, session, record, false);
+				session.Redo.push_back(std::move(record));
+			}
+			return true;
+		case NodeCanvasAction::Redo:
+			if (!session.Redo.empty()) {
+				Record record = std::move(session.Redo.back());
+				session.Redo.pop_back();
+				Restore(store, session, record, true);
+				session.Undo.push_back(std::move(record));
+			}
+			return true;
+		case NodeCanvasAction::Copy:
+			CopySelection(store, session);
+			return true;
+		case NodeCanvasAction::Cut:
+			CopySelection(store, session);
+			Delete(store, session);
+			return true;
+		case NodeCanvasAction::Paste: {
+			if (Clipboard.empty() || ClipboardStore != store.Identity()) {
+				return true;
+			}
+			// At the pointer when it is over the canvas, else a step from the originals.
+			Vector2 offset{COPY_OFFSET * static_cast<float>(PasteCount + 1), COPY_OFFSET * static_cast<float>(PasteCount + 1)};
+			if (session.PointerKnown) {
+				Vector2 corner{std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
+				for (const Entity held : Clipboard) {
+					if (const Element *element = store.Get<Element>(held)) {
+						corner.X = std::min(corner.X, element->Position.X.Offset);
+						corner.Y = std::min(corner.Y, element->Position.Y.Offset);
+					}
+				}
+				offset = session.Pointer - corner;
+			}
+			PasteCount++;
+			const std::vector<Entity> sources = Clipboard;
+			Place(store, session, sources, offset);
+			return true;
+		}
+		case NodeCanvasAction::Cancel:
+			if (Gesture != nullptr) {
+				Cancel(store);
+			} else {
+				session.Selected.clear();
+				Flatten();
+			}
+			return true;
+		case NodeCanvasAction::Insert: {
+			const NodeCanvas *view = store.Get<NodeCanvas>(session.Canvas);
+			const Resolved *frame = store.Get<Resolved>(session.Canvas);
+			if (view == nullptr || frame == nullptr || !(view->Zoom > 0.0f)) {
+				return true;
+			}
+			const Vector2 at = session.PointerKnown ? session.Pointer
+													: view->Pan + frame->AbsoluteSize / (2.0f * view->Zoom);
+			GuiEvent event;
+			event.Kind = EventKind::NodeInsertRequested;
+			event.Instance = session.Canvas;
+			event.Position = frame->AbsolutePosition + (at - view->Pan) * view->Zoom;
+			event.Local = at;
+			events.push_back(std::move(event));
+			return true;
+		}
+		}
+		return false;
+	}
+}

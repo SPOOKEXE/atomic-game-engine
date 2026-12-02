@@ -112,17 +112,18 @@ namespace engine::angview {
 		Dirty();
 	}
 
+	void View::SetGeometry(Layout shapes) {
+		Shapes = std::move(shapes);
+		HostGeometry = true;
+		Dirty();
+	}
+
 	void View::EnsureLayout() {
-		// Host geometry can change without a graph edit, so it is always asked.
-		if (!GeometrySource && !LayoutStale && LayoutRevision == Document.Revision()) {
+		// Host geometry stays as the host gave it.
+		if (HostGeometry || (!LayoutStale && LayoutRevision == Document.Revision())) {
 			return;
 		}
-		if (GeometrySource) {
-			Shapes.Clear();
-			GeometrySource(Shapes);
-		} else {
-			Shapes.Build(Document, Types, Style, {.Title = NodeTitle, .Image = NodeImages});
-		}
+		Shapes.Build(Document, Types, Style, {.Title = NodeTitle, .Image = NodeImages});
 		if (Drag == DragKind::Nodes || Drag == DragKind::Group) {
 			Shapes.Offset(DragNodes, DragOffset);
 		}
@@ -448,12 +449,14 @@ namespace engine::angview {
 											   : ang::Link{hit.Node, hit.Port, wire.Node, wire.Port};
 		// Judge against the graph as it will be: the picked-up wire gone, and a
 		// one-wire input's old wire replaced, as dropping a cable on a socket does.
-		ang::Graph probe = Document;
+		// The graph is copied only when one of those changes it, so a pull over
+		// a large graph does not copy it on every pointer move.
+		std::vector<ang::Link> gone;
 		if (PickedUp) {
-			probe.Apply(ang::edit::RemoveLink{*PickedUp});
+			gone.push_back(*PickedUp);
 		}
-		const ang::NodeInstance *target = probe.FindNode(candidate.ToNode);
-		const auto ports = target != nullptr ? PortsOf(probe, Types, *target, ang::Direction::Input)
+		const ang::NodeInstance *target = Document.FindNode(candidate.ToNode);
+		const auto ports = target != nullptr ? PortsOf(Document, Types, *target, ang::Direction::Input)
 											 : std::vector<ang::PortDef>{};
 		const auto port = std::find_if(ports.begin(), ports.end(), [&](const ang::PortDef &entry) {
 			return entry.Name == candidate.ToPort;
@@ -462,11 +465,20 @@ namespace engine::angview {
 			for (const ang::Link &existing : Document.Links()) {
 				if (existing.ToNode == candidate.ToNode && existing.ToPort == candidate.ToPort &&
 					existing != candidate) {
-					probe.Apply(ang::edit::RemoveLink{existing});
+					gone.push_back(existing);
 				}
 			}
 		}
-		const ang::LinkVerdict verdict = ang::CheckNewLink(probe, Types, candidate);
+		ang::LinkVerdict verdict;
+		if (gone.empty()) {
+			verdict = ang::CheckNewLink(Document, Types, candidate);
+		} else {
+			ang::Graph probe = Document;
+			for (const ang::Link &wire : gone) {
+				probe.Apply(ang::edit::RemoveLink{wire});
+			}
+			verdict = ang::CheckNewLink(probe, Types, candidate);
+		}
 		wire.Target = hit;
 		wire.TargetAccepts = verdict.Ok;
 		wire.Reason = verdict.Reason;

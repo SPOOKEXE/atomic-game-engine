@@ -267,6 +267,7 @@ gui.ListLayout | `UIListLayout`: stacks the parent's children along one axis, wi
 gui.ModalScope | `UIModalScope`: marks the parent subtree as the active input scope while enabled.
 gui.NodeCanvas | The view state of a typed graph editor: its pan, zoom and background grid policy, while graph nodes and links remain ordinary instances beneath it.
 gui.NodeCanvasNode | The stable id, node kind, bypass state, title, resize policy and input-port layout of one graph node; links refer to its id rather than its local entity handle.
+gui.NodeCanvasNodeStatus | What a graph node's work is doing, drawn over the node by its canvas: the state outline colour, a progress bar and one status line.
 gui.NodeCanvasGroup | A named visual grouping of direct graph-node children, with optional edge-fitting or tight-fitting layout and ordinary Frame background colour.
 gui.NodeCanvasPort | A stable typed input or output terminal beneath a graph node, with a connection limit, checked before a wire is made and positioned on a requested graph-node edge.
 gui.NodeCanvasLink | A persistent, colourable wire between named node ports in one graph, stored with endpoint names rather than entity handles.

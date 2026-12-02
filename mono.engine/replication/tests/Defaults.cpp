@@ -338,6 +338,7 @@ TEST_CASE("a serialiser is not enough to cross, and the two that say so", "[repl
 	CHECK(engine::replication::CannotBeSigned("scene.ImageGraph"));
 	CHECK(engine::replication::CannotBeSigned("scene.GpuParticleField"));
 	CHECK(engine::replication::CannotBeSigned("gui.NodeCanvasNode"));
+	CHECK(engine::replication::CannotBeSigned("gui.NodeCanvasNodeStatus"));
 	CHECK(engine::replication::CannotBeSigned("gui.NodeCanvasGroup"));
 	CHECK(engine::replication::CannotBeSigned("gui.VirtualCollection"));
 
@@ -606,7 +607,8 @@ TEST_CASE("only what a system writes or a hash cannot cover is observed", "[repl
 			 component.Name == "weather.StatefulCheckpoint" || component.Name == "scene.SurfaceBounces" ||
 			 component.Name == "scene.SurfaceLimit" || component.Name == "scene.Gravity" ||
 			 component.Name == "world.ServerClock" || component.Name == "gui.Label" || component.Name == "gui.Entry" ||
-			 component.Name == "gui.NodeCanvasNode" || component.Name == "gui.NodeCanvasGroup" ||
+			 component.Name == "gui.NodeCanvasNode" || component.Name == "gui.NodeCanvasNodeStatus" ||
+			 component.Name == "gui.NodeCanvasGroup" ||
 			 component.Name == "script.Program" || component.Name == "ecs.AttributeTable")
 		);
 	}

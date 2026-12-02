@@ -2031,6 +2031,31 @@ namespace studio {
 	}
 
 	namespace {
+		// The ImGui keys a plugin widget's NodeCanvas edits with, under the
+		// modifiers held this frame. `client::NodeCanvasActionFor` is the same
+		// table for the game's keyboard.
+		std::vector<std::pair<ImGuiKey, engine::gui::NodeCanvasAction>> PluginNodeCanvasKeys(const ImGuiIO &io) {
+			using engine::gui::NodeCanvasAction;
+			if (io.KeyCtrl) {
+				return {
+					{ImGuiKey_D, NodeCanvasAction::Duplicate},
+					{ImGuiKey_A, NodeCanvasAction::SelectAll},
+					{ImGuiKey_Z, io.KeyShift ? NodeCanvasAction::Redo : NodeCanvasAction::Undo},
+					{ImGuiKey_Y, NodeCanvasAction::Redo},
+					{ImGuiKey_C, NodeCanvasAction::Copy},
+					{ImGuiKey_X, NodeCanvasAction::Cut},
+					{ImGuiKey_V, NodeCanvasAction::Paste},
+				};
+			}
+			return {
+				{ImGuiKey_Delete, NodeCanvasAction::Delete},
+				{ImGuiKey_Backspace, NodeCanvasAction::Delete},
+				{ImGuiKey_F, NodeCanvasAction::Frame},
+				{ImGuiKey_Escape, NodeCanvasAction::Cancel},
+				{ImGuiKey_Tab, NodeCanvasAction::Insert},
+			};
+		}
+
 		const PluginMenuRecord *MenuOf(const LoadedPlugin &plugin, Entity instance) {
 			for (const PluginMenuRecord &menu : plugin.Menus)
 				if (menu.Instance == instance) return &menu;
@@ -2337,6 +2362,11 @@ namespace studio {
 							request.Hovered = current.GuiRouter.Hovered();
 							request.Pressed = current.GuiRouter.Pressed();
 							request.Wire = current.GuiRouter.NodeWire();
+							request.Drag = current.GuiRouter.NodeDrag();
+							{
+								const auto selection = current.GuiRouter.NodeSelection();
+								request.NodeSelection.assign(selection.begin(), selection.end());
+							}
 							request.Seconds = engine::core::Clock::Seconds();
 							request.Fonts = &engine::ui::GuiFontPackage();
 							current.GuiList.RebuildCollector(store, current.Gui, request);
@@ -2474,6 +2504,10 @@ namespace studio {
 							pointer.Position =
 								engine::core::Vector2{io.MousePos.x - origin.x, io.MousePos.y - origin.y};
 							pointer.Down = ImGui::IsMouseDown(ImGuiMouseButton_Left);
+							pointer.SecondaryDown = ImGui::IsMouseDown(ImGuiMouseButton_Right);
+							pointer.Shift = io.KeyShift;
+							pointer.Control = io.KeyCtrl;
+							pointer.Alt = io.KeyAlt;
 							pointer.Inside = hovered;
 							pointer.Collector = current.Gui;
 							pointer.Wheel = hovered ? io.MouseWheel : 0.0f;
@@ -2482,6 +2516,16 @@ namespace studio {
 							std::vector<engine::gui::GuiEvent> events(routed.begin(), routed.end());
 
 							const Entity focused = engine::gui::FocusedTextBox(store);
+							// A node graph in the widget takes its editing keys while the
+							// widget has focus and no text box is being typed into.
+							if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !io.WantTextInput &&
+								focused == engine::ecs::NULL_ENTITY) {
+								for (const auto &[key, action] : PluginNodeCanvasKeys(io)) {
+									if (ImGui::IsKeyPressed(key, false)) {
+										current.GuiRouter.UpdateNodeCanvas(store, action, events);
+									}
+								}
+							}
 							const bool textBoxVisible = focused != engine::ecs::NULL_ENTITY &&
 														std::any_of(
 															current.GuiList.Commands().Commands.begin(),

@@ -547,8 +547,11 @@ namespace engine::gui {
 		float GridSize = 32.0f;
 		// Whether the node canvas draws its optional background grid.
 		bool GridVisible = true;
+		// Whether dragged and resized nodes land on the grid. Takes a byte the
+		// padding below used to hold, so saved canvases read it as false.
+		bool SnapToGrid = false;
 		// Explicit padding retained in the serialized node-canvas view state.
-		uint8_t Reserved[3] = {};
+		uint8_t Reserved[2] = {};
 	};
 
 	// The stable identity and presentation data of one graph node.
@@ -660,6 +663,27 @@ namespace engine::gui {
 		float LineTransparency = 0.0f;
 		// Link width in display pixels.
 		float LineThickness = 2.0f;
+	};
+
+	// What a node's work is doing, drawn over the node by its canvas: the
+	// outline colour, a progress bar along the bottom edge and one line of
+	// status text under the node.
+	//
+	// A component of its own rather than more `NodeCanvasNode` fields, so a
+	// world saved before it existed still reads. A runner writes it when the
+	// state changes; the compile only redraws on a change, so nothing here
+	// animates or repaints by itself.
+	//
+	// @since v0.26
+	struct NodeCanvasNodeStatus {
+		// Outline colour. `Idle` draws none.
+		NodeState State = NodeState::Idle;
+		// Explicit padding before `Progress`.
+		uint8_t Reserved[3] = {};
+		// 0 to 1 fills the bar; a negative value hides it.
+		float Progress = -1.0f;
+		// One line under the node, coloured by `State`. Empty draws nothing.
+		std::string Text;
 	};
 
 	// What the layout worked out about a scrolling frame.

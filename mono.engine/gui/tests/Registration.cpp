@@ -905,6 +905,20 @@ TEST_CASE("node canvas execution settings and port limits survive a save", "[gui
 	CHECK(readNode.Resizable == writtenNode.Resizable);
 	CHECK(readNode.InputLayout == writtenNode.InputLayout);
 
+	NodeCanvasNodeStatus writtenStatus;
+	writtenStatus.State = NodeState::Failed;
+	writtenStatus.Progress = 0.25f;
+	writtenStatus.Text = "divide by zero";
+	const TypeDescriptor &statusType = Components::Describe(Components::Of<NodeCanvasNodeStatus>());
+	ByteWriter statusWriter;
+	statusType.Write(statusWriter, &writtenStatus, 1);
+	NodeCanvasNodeStatus readStatus;
+	ByteReader statusReader(statusWriter.Bytes());
+	statusType.Read(statusReader, &readStatus, 1);
+	CHECK(readStatus.State == writtenStatus.State);
+	CHECK(readStatus.Progress == writtenStatus.Progress);
+	CHECK(readStatus.Text == writtenStatus.Text);
+
 	NodeCanvasPort writtenPort;
 	writtenPort.Id = Name("values");
 	writtenPort.ValueType = Name("any");

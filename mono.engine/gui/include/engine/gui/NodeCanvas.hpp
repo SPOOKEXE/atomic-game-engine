@@ -8,11 +8,13 @@
 //
 // @tier L7 · shared
 
+#include <engine/core/types/Rect.hpp>
 #include <engine/core/types/Vector2.hpp>
 #include <engine/ecs/Entity.hpp>
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace engine::ecs {
@@ -36,14 +38,48 @@ namespace engine::gui {
 	struct NodeCanvasWire {
 		// The canvas being wired, or null when no wire is pulled.
 		ecs::Entity Canvas;
-		// Where the wire starts and where the pointer has it now.
+		// The output end and the input end. One is a port and the other is
+		// the pointer; the curve leaves `From` to the right and enters `To`
+		// from the left, as a finished wire does.
 		core::Vector2 From;
 		core::Vector2 To;
+		// Whether the wire was pulled from an output, so the pointer is `To`.
+		bool PulledFromOutput = true;
 		// Whether the pointer is over a port, and whether that port takes the wire.
 		bool OverPort = false;
 		bool Accepts = false;
+		// The port under the pointer, and why it refuses the wire when it does.
+		ecs::Entity Target;
+		std::string Reason;
+		// Ports whose direction and value type could take this wire, decided once
+		// when the wire is picked up. The compile rings them as a hint; the
+		// cycle and limit checks still run against the port under the pointer.
+		std::vector<ecs::Entity> Compatible;
 
 		friend bool operator==(const NodeCanvasWire &, const NodeCanvasWire &) = default;
+	};
+
+	// Nodes or a group being dragged across a NodeCanvas, drawn where the
+	// pointer has them but not yet moved.
+	//
+	// Router state like the wire: the elements keep their positions until the
+	// drag is let go, so a drag costs a redraw rather than a layout of the whole
+	// interface, and nothing about a drag in progress is saved or replicated.
+	//
+	// @since v0.26
+	struct NodeCanvasDrag {
+		// The canvas, or null when nothing is being dragged.
+		ecs::Entity Canvas;
+		// The nodes, or the one group, under the pointer.
+		std::vector<ecs::Entity> Moving;
+		// How far they have come, in the canvas's node coordinates.
+		core::Vector2 Offset;
+		// The box a selection drag has swept, in canvas layout space, when one
+		// is being swept.
+		bool Boxing = false;
+		core::Rect Box;
+
+		friend bool operator==(const NodeCanvasDrag &, const NodeCanvasDrag &) = default;
 	};
 
 	// Why a request to make a wire was refused.

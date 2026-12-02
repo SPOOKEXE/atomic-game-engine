@@ -249,9 +249,11 @@ namespace engine::replication {
 		// They are the same shape as `script.Program` one row up: an author
 		// writes the text and then leaves it alone for the life of the world, so
 		// the dirty bit is set on the tick somebody wrote and never again.
+		// `gui.NodeCanvasNodeStatus` carries a node's status line and is written
+		// when a graph run changes it, so its dirty bit is set per change too.
 		return component == "gui.Label" || component == "gui.LabelLocalizationArguments" ||
 			   component == "gui.Entry" || component == "gui.Binding" || component == "gui.NodeCanvasNode" ||
-			   component == "gui.NodeCanvasGroup" || component == "gui.VirtualCollection" ||
+			   component == "gui.NodeCanvasNodeStatus" || component == "gui.NodeCanvasGroup" || component == "gui.VirtualCollection" ||
 			   component == "script.Program" || component == "scene.EditableMesh" ||
 			   component == "scene.EditableImage" || component == "scene.TextContent" ||
 			   component == "scene.ShaderSource" || component == "scene.ImageGraph" ||

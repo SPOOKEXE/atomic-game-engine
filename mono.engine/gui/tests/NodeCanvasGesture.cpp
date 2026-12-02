@@ -10,9 +10,12 @@
 #include <engine/gui/Services.hpp>
 #include <engine/testing/Suite.hpp>
 
+#include "NodeCanvasScene.hpp"
+
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <vector>
 
 TEST_SUITE_ID("engine.gui.nodecanvasgesture")
@@ -20,122 +23,9 @@ TEST_DEPENDS("engine.gui.nodecanvas")
 TEST_DEPENDS("engine.angview.view")
 
 using Catch::Approx;
-using engine::core::Name;
-using engine::core::UDim2;
-using engine::core::Vector2;
-using engine::ecs::Entity;
 using engine::ecs::NULL_ENTITY;
-using engine::ecs::Store;
+using engine::gui::testing::Scene;
 using namespace engine::gui;
-
-namespace {
-	// A 600x400 canvas at the origin with two nodes:
-	//   source at (50, 50), 100x60, output "value" centred at (145, 75)
-	//   sink at (300, 50), 100x60, input "value" centred at (305, 75)
-	struct Scene {
-		Store Data{"gui.node_canvas_gesture"};
-		CompileRequest Request;
-		Compiled List;
-		Router Route;
-		Entity Canvas;
-		Entity Source;
-		Entity Sink;
-		Entity Output;
-		Entity Input;
-
-		explicit Scene(const char *inputType = "number", float zoom = 1.0f) {
-			RegisterGuiClasses();
-			InstallGuiServices(Data);
-			const Entity container =
-				Data.CreateInstance(engine::ecs::Classes::Find(Name("Instance")), "StarterGui");
-			Request.Display.Width = 800.0f;
-			Request.Display.Height = 600.0f;
-			const Entity screen = Make("ScreenGui", container);
-			Canvas = Make("NodeCanvas", screen);
-			Box(Canvas, 0.0f, 0.0f, 600.0f, 400.0f);
-			NodeCanvas view;
-			view.Zoom = zoom;
-			Data.Set(Canvas, view);
-			Source = Node("source", 50.0f);
-			Sink = Node("sink", 300.0f);
-			Output = Port(Source, NodePortDirection::Output, "number", 90.0f);
-			Input = Port(Sink, NodePortDirection::Input, inputType, 0.0f);
-		}
-
-		Entity Make(std::string_view klass, Entity parent) {
-			const Entity made = Data.CreateInstance(GuiClass(klass), klass);
-			Data.SetParent(made, parent);
-			return made;
-		}
-
-		void Box(Entity instance, float x, float y, float width, float height, bool active = false) {
-			Element element;
-			element.Position = UDim2{0.0f, x, 0.0f, y};
-			element.Size = UDim2{0.0f, width, 0.0f, height};
-			element.Active = active;
-			Data.Set(instance, element);
-		}
-
-		Entity Node(const char *id, float x) {
-			const Entity node = Make("NodeCanvasNode", Canvas);
-			Box(node, x, 50.0f, 100.0f, 60.0f);
-			NodeCanvasNode state;
-			state.Id = Name(id);
-			Data.Set(node, state);
-			return node;
-		}
-
-		Entity Port(Entity node, NodePortDirection direction, const char *type, float x) {
-			const Entity port = Make("NodeCanvasPort", node);
-			Box(port, x, 20.0f, 10.0f, 10.0f, true);
-			Data.Set(port, NodeCanvasPort{Name("value"), Name(type), direction});
-			return port;
-		}
-
-		std::vector<GuiEvent> Send(float x, float y, bool down) {
-			Request.Hovered = Route.Hovered();
-			Request.Pressed = Route.Pressed();
-			Request.Wire = Route.NodeWire();
-			List.Rebuild(Data, Request);
-			Pointer pointer;
-			pointer.Position = Vector2{x, y};
-			pointer.Down = down;
-			const auto events = Route.Update(Data, List.Commands(), pointer);
-			return {events.begin(), events.end()};
-		}
-
-		// Press, travel in two steps, release; returns every event seen.
-		std::vector<GuiEvent> Drag(Vector2 from, Vector2 to) {
-			std::vector<GuiEvent> all;
-			for (const auto &step :
-				 {Send(from.X, from.Y, false),
-				  Send(from.X, from.Y, true),
-				  Send((from.X + to.X) * 0.5f, (from.Y + to.Y) * 0.5f, true),
-				  Send(to.X, to.Y, true),
-				  Send(to.X, to.Y, false)}) {
-				all.insert(all.end(), step.begin(), step.end());
-			}
-			return all;
-		}
-
-		size_t Links() {
-			size_t count = 0;
-			Data.EachChild(Canvas, [&](Entity child) {
-				count += Data.Get<NodeCanvasLink>(child) != nullptr ? 1 : 0;
-			});
-			return count;
-		}
-
-		static bool Has(const std::vector<GuiEvent> &events, EventKind kind, Entity instance) {
-			for (const GuiEvent &event : events) {
-				if (event.Kind == kind && event.Instance == instance) {
-					return true;
-				}
-			}
-			return false;
-		}
-	};
-}
 
 TEST_CASE("dragging a node moves its element by the pointer travel over zoom", "[gui][nodecanvas][gesture]") {
 	Scene scene("number", 2.0f);
@@ -187,12 +77,18 @@ TEST_CASE("the pending wire is drawn while it is pulled", "[gui][nodecanvas][ges
 	scene.Send(220.0f, 75.0f, true);
 	scene.Request.Wire = scene.Route.NodeWire();
 	scene.List.Rebuild(scene.Data, scene.Request);
-	bool drawn = false;
+	// White curve pieces sourced from the canvas, ending at the pointer.
+	size_t pieces = 0;
+	float reach = 0.0f;
 	for (const DrawCommand &command : scene.List.Commands().Commands) {
-		drawn = drawn || (command.Source == scene.Canvas && command.Kind == DrawKind::Rectangle &&
-						  command.Bounds.Max.X - command.Bounds.Min.X == Approx(75.0f));
+		if (command.Source == scene.Canvas && command.Kind == DrawKind::Rectangle &&
+			command.Tint == engine::core::Color3{1.0f, 1.0f, 1.0f} && command.Bounds.Height() < 4.0f) {
+			pieces++;
+			reach = std::max(reach, command.Bounds.Max.X);
+		}
 	}
-	CHECK(drawn);
+	CHECK(pieces >= 1);
+	CHECK(reach == Approx(220.0f).margin(3.0f));
 	scene.Send(220.0f, 75.0f, false);
 }
 

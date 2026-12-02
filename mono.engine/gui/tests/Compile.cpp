@@ -1453,10 +1453,13 @@ TEST_CASE("rounded mask nesting stops at the declared boundary", "[gui][compile]
 	CHECK(world.List.Commands().Operations.size() == 16);
 }
 
-TEST_CASE("a node link compiles as a coloured segment behind its nodes", "[gui][compile][nodecanvas]") {
+TEST_CASE("a node link compiles as a coloured curve behind its nodes", "[gui][compile][nodecanvas]") {
 	World world("gui_compile.node_canvas");
 	const Entity screen = world.Make("ScreenGui");
 	const Entity canvas = world.Make("NodeCanvas", screen);
+	Element canvasElement = *world.Data.Get<Element>(canvas);
+	canvasElement.Size = {0.0f, 400.0f, 0.0f, 300.0f};
+	world.Data.Set(canvas, canvasElement);
 	const Entity source = world.Make("NodeCanvasNode", canvas);
 	const Entity destination = world.Make("NodeCanvasNode", canvas);
 	const Entity output = world.Make("NodeCanvasPort", source);
@@ -1518,7 +1521,14 @@ TEST_CASE("a node link compiles as a coloured segment behind its nodes", "[gui][
 	CHECK(segment->Kind == DrawKind::Rectangle);
 	CHECK(segment->Tint == linkState.LineColor);
 	CHECK(segment->Bounds.Height() == Approx(4.0f));
-	CHECK(segment->Rotation == Approx(30.4655f));
+	// The curve leaves the output to the right, so its first piece is level.
+	CHECK(std::abs(segment->Rotation) < 15.0f);
+	const auto pieces = std::count_if(
+		world.List.Commands().Commands.begin(),
+		world.List.Commands().Commands.end(),
+		[&](const DrawCommand &command) { return command.Source == link; }
+	);
+	CHECK(pieces > 4);
 
 	const auto sourceFill = std::find_if(
 		world.List.Commands().Commands.begin(),

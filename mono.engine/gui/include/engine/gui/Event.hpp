@@ -90,6 +90,15 @@ namespace engine::gui {
 
 		// The pointer was released and the drag ended.
 		DragEnded,
+
+		// A NodeCanvas asks its scripts for the insert menu: a wire was dropped
+		// on empty canvas, the secondary button was clicked there, or the
+		// `Insert` command was given. `Instance` is the canvas, `Position` the
+		// pointer, `Local` where a new node goes in the canvas's node
+		// coordinates, and `Port` the port a dropped wire came from, if any.
+		//
+		// @since v0.26
+		NodeInsertRequested,
 	};
 
 	// One thing that happened to one element.
@@ -129,6 +138,11 @@ namespace engine::gui {
 		std::string Key;
 		uint32_t Index = UINT32_MAX;
 		//@}
+
+		// The port a `NodeInsertRequested` wire came from, or null.
+		//
+		// @since v0.26
+		ecs::Entity Port = ecs::NULL_ENTITY;
 	};
 
 }
