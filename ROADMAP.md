@@ -245,6 +245,7 @@ EXTERNAL-TOOLS:
 - [_] RL agent environments (character controlling + camera view) - setup MCP bindings
 
 ENGINE+TOOLS:
+- [_] ability to change the "worlds gravity" for an entity. i.e. roblox gravity controller module but native and rotates character and whatnot.
 - [_] full ui feature buildout + custom
 - [_] consider adding C# as another scripting langauge?
 - [_] constraints system
