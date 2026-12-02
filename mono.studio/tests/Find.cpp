@@ -2202,7 +2202,8 @@ TEST_CASE(
 	query.Value = "search-hit-new";
 	REQUIRE(studio::ToolsProbe::SearchRun(editor, query).size() == 1);
 	query.Exact = false;
-	query.Property = "na";
+	// A partial label that only `Name` carries on Folder (`AutoLodEnabled` holds "na").
+	query.Property = "nam";
 	REQUIRE(studio::ToolsProbe::SearchRun(editor, query).size() == 1);
 	CHECK(studio::ToolsProbe::SearchCached(editor));
 	universe.Enter(world, [&](Store &store) { store.Remove<engine::ecs::InstanceName>(named); });
