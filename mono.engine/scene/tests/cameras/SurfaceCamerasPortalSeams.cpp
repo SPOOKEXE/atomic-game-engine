@@ -236,6 +236,50 @@ TEST_CASE("portal crossing preserves full seam paths after scene edits", "[scene
 	CHECK(seams[0].FarPath == "RenamedFar");
 }
 
+TEST_CASE("a repeated crossing query sees every edit to the seams it reuses", "[scene][surfacecameras]") {
+	// `PortalCrossing` reuses its gathered seams between calls. Each input the
+	// seams are built from is edited in turn, and the next call must answer
+	// from the edited world rather than the remembered one.
+	Mirror mirror;
+	auto &world = mirror.World;
+	const Entity far = world.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Part")), "Far");
+	world.Set<Transform>(far, Transform{CFrame(Vector3{100.0f, 0.0f, 0.0f})});
+	world.Set<Bounds>(far, Bounds{Vector3{16.0f, 9.0f, 0.2f}});
+	world.Set<engine::scene::Portal>(mirror.Reflection, engine::scene::Portal{far});
+
+	const Vector3 from{0.0f, 0.0f, 1.0f};
+	const Vector3 to{0.0f, 0.0f, -1.0f};
+	engine::scene::PortalHop hop;
+	REQUIRE(engine::scene::PortalCrossing(world, from, to, hop));
+	CHECK(hop.Through.Point(to).X == Catch::Approx(100.0f).margin(1.0f));
+	REQUIRE(engine::scene::PortalCrossing(world, from, to, hop));
+
+	// The far pane moves: the remembered destination is stale.
+	world.Set<Transform>(far, Transform{CFrame(Vector3{-50.0f, 0.0f, 0.0f})});
+	REQUIRE(engine::scene::PortalCrossing(world, from, to, hop));
+	CHECK(hop.Through.Point(to).X == Catch::Approx(-50.0f).margin(1.0f));
+
+	// The near pane moves out of the segment's way.
+	world.Set<Transform>(mirror.Pane, Transform{CFrame(Vector3{0.0f, 40.0f, 0.0f})});
+	CHECK_FALSE(engine::scene::PortalCrossing(world, from, to, hop));
+	world.Set<Transform>(mirror.Pane, Transform{CFrame{}});
+	REQUIRE(engine::scene::PortalCrossing(world, from, to, hop));
+
+	// The pane shrinks below the point the segment passes through.
+	world.Set<Bounds>(mirror.Pane, Bounds{Vector3{0.0f, 0.0f, 0.2f}});
+	CHECK_FALSE(engine::scene::PortalCrossing(world, from, to, hop));
+	world.Set<Bounds>(mirror.Pane, Bounds{Vector3{16.0f, 9.0f, 0.2f}});
+	REQUIRE(engine::scene::PortalCrossing(world, from, to, hop));
+
+	// The link is removed, then the destination is destroyed.
+	world.Remove<engine::scene::Portal>(mirror.Reflection);
+	CHECK_FALSE(engine::scene::PortalCrossing(world, from, to, hop));
+	world.Set<engine::scene::Portal>(mirror.Reflection, engine::scene::Portal{far});
+	REQUIRE(engine::scene::PortalCrossing(world, from, to, hop));
+	world.DestroyInstance(far);
+	CHECK_FALSE(engine::scene::PortalCrossing(world, from, to, hop));
+}
+
 TEST_CASE("a matched pair of panes changes nothing about what crosses", "[scene][surfacecameras]") {
 	// **The regression guard for every world already built.** The scale is
 	// derived from two measurements rather than authored, so the ordinary pair
