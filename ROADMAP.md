@@ -45,20 +45,24 @@ Each version remains active until its outstanding validation and optimization ga
 
 ### v0.26.2
 
-STUDIO:
-- [_] Consider merging the avbd physics improvements or revisit it first and consider any improvements. Reconcile code since its from an outdated commit pre-refactor-changes.
-- [_] Solve all the bugs I found separately (Atomic-Game-Engine/bugs in my personal files).
+CURRENT:
 - [_] Separate blackhole lens effect from the light emission behavior. That way we can use the lens effect anywhere without the effect. Maybe a LightEmitter (has near-same components as particleemitter but emits a light field)?
 - [_] Add AutoLOD to Models and Folders so it auto-applies to items underneath (maybe make the component generalised for any).
+- [_] Add a "ReplicateDescendants" property to Replicate components too so that you can disable replicating children under an entity. Handle cases when they've already replicated and its disabled (i.e. remove from clients view).
 - [_] Add a "AutoLODHider" component with three-level thresholds to "hide" objects as well instead of rendering them.
-- [_] Start a server `Script` added at runtime. Only the client role runs new scripts (`Runtime::RunNewScripts`), so a server script cloned or parented in while the game runs never starts; `StressScripts.luau` uses closures for this reason. Maybe just don't replicate server scripts altogether.
+- [_] I noticed in PbrMaterialBallDemo that in properties the LOD options are available, but in the components widget they are not.
 - [_] Add team test (run server on team create host machine, everyone can join team test, when host stops server all disconnect / cancel connecting).
 - [_] Add a team create chat if not already done
 - [_] Test 16 person team test and improve where needed
+- [_] BUG: portal does not render lights that travel through (same and maybe other) portals. The portal light demo has it.
+- [_] Solve all the bugs I found separately (/run/media/declan/SECONDARY/Everything/Atomic-Game-Engine/bugs/).
+
+STUDIO:
+- [_] Consider merging the avbd physics improvements or revisit it first and consider any improvements. Reconcile code since its from an outdated commit pre-refactor-changes.
+- [_] Start a server `Script` added at runtime. Only the client role runs new scripts (`Runtime::RunNewScripts`), so a server script cloned or parented in while the game runs never starts; `StressScripts.luau` uses closures for this reason. Maybe just don't replicate server scripts altogether.
 - [_] Build out the script editor and polish the workflow around it
 - [_] Add preference options for external editors for the game - temporary two way sync in filesystem?
 - [_] Remake all the demos, prune non-required ones, make each demo meaningful and display many features at once for automated tests.
-- [_] BUG: portal does not render lights that travel through (same and maybe other) portals. The portal light demo has it.
 - [_] Bring native cloth simulation to the engine from private plugin. Create lattices and a interface surrounding groups of lattices, adding ways to combine the edge of a lattice to another, edit properties like rigidity, elasticity, anchor points for cloth (i.e. they dont move from this location/attachment, they're stuck there), and a way to attach it to a mesh edge/vertex/etc so it follows it, etc, far easier.
 - [_] Bring native soft-bodies to the engine from private plugin. Create meshes that act as soft bodies, creasing layers, soft layers that give way to objects, deforms the mesh, has physics colliders, maybe a "true position" and "deform position" preview modes where it shows a adornee of the mesh in its true location without soft-body deforming and then adornee of its soft-body deformed location.
 - [_] Make new demos and move current for cloth simulation and the native soft-bodies from plugin.
