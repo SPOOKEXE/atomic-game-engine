@@ -1874,6 +1874,7 @@ declare extern type Instance with
 	function TrackVertex(self, vertex: number): Instance
 	function TrackTriangle(self, triangle: number, weights: Vector3?, normalOffset: number?): Instance
 	function TrackClosest(self, point: Vector3): Instance?
+	function TrackSurface(self, count: number, seed: number?): { Instance }
 	function RaycastMesh(self, origin: Vector3, direction: Vector3, limit: number?): { Triangle: number, A: number, B: number, C: number, Distance: number, Position: Vector3, Normal: Vector3, U: number, V: number, Color: Color3 }?
 	function Resize(self, width: number, height: number): boolean
 	function DrawRectangle(self, position: Vector2, size: Vector2, colour: Color3, transparency: number?): boolean
@@ -4413,6 +4414,29 @@ end
 -- locals[1] the root bone in base. Deterministic. `script/Kinematics.hpp`.
 -- options = { Iterations?, Tolerance?, Pole?: Vector3, MaxBend?: { number } }
 -- (MaxBend in radians per joint; a negative entry is unlimited).
+-- Geometry nodes over mesh tables: { Positions: { Vector3 }, Indices: { number } }
+-- with 0-based, counter-clockwise triangles. `core/MeshOps.hpp` has each rule.
+export type GeometryMesh = { Positions: { Vector3 }, Indices: { number } }
+declare extern type GeometryService with
+	-- A circle of radius swept along path (sides default 16).
+	function Tube(self, path: { Vector3 }, radius: number, sides: number?, closed: boolean?): GeometryMesh
+	-- A profile (X radius, Y height) turned about +Y.
+	function Lathe(self, profile: { Vector3 }, sides: number?): GeometryMesh
+	-- A loop closed by a fan, its centre raised dome along the loop's normal.
+	function Cap(self, loop: { Vector3 }, dome: number?): GeometryMesh
+	-- A band between two loops, resampled to one count.
+	function Stitch(self, a: { Vector3 }, b: { Vector3 }): GeometryMesh
+	function Merge(self, a: GeometryMesh, b: GeometryMesh): GeometryMesh
+	function Subdivide(self, mesh: GeometryMesh): GeometryMesh
+	-- Reflected across the plane through the origin normal to axis, and joined.
+	function Mirror(self, mesh: GeometryMesh, axis: ("X" | "Y" | "Z")?): GeometryMesh
+	function Weld(self, mesh: GeometryMesh, tolerance: number?): GeometryMesh
+	-- Points spread over the surface by area, the same for the same seed.
+	function Scatter(self, mesh: GeometryMesh, count: number, seed: number?): { { Triangle: number, A: number, B: number, C: number, Position: Vector3 } }
+	-- Replaces an EditableMesh's geometry with this one, normals recomputed.
+	function ApplyTo(self, mesh: GeometryMesh, editableMesh: Instance): boolean
+end
+
 declare extern type KinematicsService with
 	function Forward(self, base: CFrame, locals: { CFrame }): { CFrame }
 	function ToLocal(self, base: CFrame, worlds: { CFrame }): { CFrame }
@@ -4678,6 +4702,7 @@ declare CollectionService: CollectionService
 declare HttpService: HttpService
 declare GltfService: GltfService
 declare KinematicsService: KinematicsService
+declare GeometryService: GeometryService
 declare SoundService: SoundService
 declare PhysicsService: PhysicsService
 declare TweenService: TweenService
@@ -4930,6 +4955,7 @@ type Services = {
 	HttpService: HttpService,
 	GltfService: GltfService,
 	KinematicsService: KinematicsService,
+	GeometryService: GeometryService,
 	CrossWorldService: CrossWorldService,
 	ContextActionService: ContextActionServiceType,
 	SettingsService: SettingsServiceType,

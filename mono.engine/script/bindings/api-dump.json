@@ -158,6 +158,7 @@
 				{"kind":"method","name":"ToBase64","parameters":[],"returns":"string"},
 				{"kind":"method","name":"ToBuffer","parameters":[],"returns":"buffer"},
 				{"kind":"method","name":"TrackClosest","parameters":[{"name":"point","type":"Vector3"}],"returns":"Instance?"},
+				{"kind":"method","name":"TrackSurface","parameters":[{"name":"count","type":"number"},{"name":"seed","type":"number?"}],"returns":"{Instance}"},
 				{"kind":"method","name":"TrackTriangle","parameters":[{"name":"triangle","type":"number"},{"name":"weights","type":"Vector3?"},{"name":"normalOffset","type":"number?"}],"returns":"Instance"},
 				{"kind":"method","name":"TrackVertex","parameters":[{"name":"vertex","type":"number"}],"returns":"Instance"},
 				{"kind":"method","name":"TweenPosition","parameters":[{"name":"endPosition","type":"UDim2 | Vector3"},{"name":"easingDirection","type":"Enum.EasingDirection?"},{"name":"easingStyle","type":"Enum.EasingStyle?"},{"name":"time","type":"number?"},{"name":"override","type":"boolean?"},{"name":"callback","type":"(() -> ())?"}],"returns":"boolean"},
@@ -2931,6 +2932,22 @@
 			]
 		},
 		{
+			"name": "GeometryService",
+			"members": [
+				{"kind":"method","name":"ApplyTo","parameters":[{"name":"mesh","type":"GeometryMesh"},{"name":"editableMesh","type":"Instance"}],"returns":"boolean"},
+				{"kind":"method","name":"Cap","parameters":[{"name":"loop","type":"{Vector3}"},{"name":"dome","type":"number?"}],"returns":"GeometryMesh"},
+				{"kind":"method","name":"Lathe","parameters":[{"name":"profile","type":"{Vector3}"},{"name":"sides","type":"number?"}],"returns":"GeometryMesh"},
+				{"kind":"method","name":"Merge","parameters":[{"name":"a","type":"GeometryMesh"},{"name":"b","type":"GeometryMesh"}],"returns":"GeometryMesh"},
+				{"kind":"method","name":"Mirror","parameters":[{"name":"mesh","type":"GeometryMesh"},{"name":"axis","type":"(\"X\" | \"Y\" | \"Z\")?"}],"returns":"GeometryMesh"},
+				{"kind":"method","name":"Scatter","parameters":[{"name":"mesh","type":"GeometryMesh"},{"name":"count","type":"number"},{"name":"seed","type":"number?"}],"returns":"{{ A: number, B: number, C: number, Position: Vector3, Triangle: number }}"},
+				{"kind":"method","name":"Stitch","parameters":[{"name":"a","type":"{Vector3}"},{"name":"b","type":"{Vector3}"}],"returns":"GeometryMesh"},
+				{"kind":"method","name":"Subdivide","parameters":[{"name":"mesh","type":"GeometryMesh"}],"returns":"GeometryMesh"},
+				{"kind":"method","name":"Tube","parameters":[{"name":"path","type":"{Vector3}"},{"name":"radius","type":"number"},{"name":"sides","type":"number?"},{"name":"closed","type":"boolean?"}],"returns":"GeometryMesh"},
+				{"kind":"method","name":"Weld","parameters":[{"name":"mesh","type":"GeometryMesh"},{"name":"tolerance","type":"number?"}],"returns":"GeometryMesh"}
+			],
+			"tags": ["Service"]
+		},
+		{
 			"name": "GltfService",
 			"members": [
 				{"kind":"method","name":"Decode","parameters":[{"name":"glb","type":"buffer"},{"name":"scale","type":"number?"}],"returns":"{ [string]: any }"},
@@ -4580,6 +4597,13 @@
 			"languages": ["luau","javascript"]
 		},
 		{
+			"name": "GeometryService",
+			"type": "GeometryService",
+			"capabilities": ["world"],
+			"availability": "always",
+			"languages": ["luau","javascript"]
+		},
+		{
 			"name": "GltfService",
 			"type": "GltfService",
 			"capabilities": ["world"],
@@ -4881,6 +4905,11 @@
 		{
 			"name": "Enum",
 			"kind": "enums"
+		},
+		{
+			"name": "GeometryService",
+			"kind": "value",
+			"type": "GeometryService"
 		},
 		{
 			"name": "GltfService",
@@ -5476,7 +5505,7 @@
 		{
 			"name": "DataModel",
 			"fields": [
-				{"name":"GetService","type":"<T>(self: DataModel, service: (\"ChangeHistoryService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"GltfService\" | \"HttpService\" | \"KinematicsService\" | \"Lighting\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"Workspace\") & T) -> index<Services, T>"},
+				{"name":"GetService","type":"<T>(self: DataModel, service: (\"ChangeHistoryService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"GeometryService\" | \"GltfService\" | \"HttpService\" | \"KinematicsService\" | \"Lighting\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"Workspace\") & T) -> index<Services, T>"},
 				{"name":"JobId","type":"string"},
 				{"name":"Workspace","type":"Workspace"}
 			]
@@ -5560,6 +5589,13 @@
 				{"name":"Regions","type":"{ProceduralRegion}"},
 				{"name":"Seed","type":"string"},
 				{"name":"Sources","type":"{ProceduralSource}"}
+			]
+		},
+		{
+			"name": "GeometryMesh",
+			"fields": [
+				{"name":"Indices","type":"{number}"},
+				{"name":"Positions","type":"{Vector3}"}
 			]
 		},
 		{
@@ -5895,6 +5931,7 @@
 				{"name":"DataSceneService","type":"DataSceneService"},
 				{"name":"DataStoreService","type":"DataStoreService"},
 				{"name":"Debris","type":"Debris"},
+				{"name":"GeometryService","type":"GeometryService"},
 				{"name":"GltfService","type":"GltfService"},
 				{"name":"HttpService","type":"HttpService"},
 				{"name":"KinematicsService","type":"KinematicsService"},

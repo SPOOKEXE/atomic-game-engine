@@ -54,7 +54,8 @@ TEST_CASE("both languages track points on a mesh", "[scripting][meshtracker]") {
 		local vertex = tracker:TrackVertex(1)
 		local closest = tracker:TrackClosest(Vector3.new(9.5, -0.5, 4))
 		local hit = tracker:RaycastMesh(Vector3.new(9.5, -0.5, 5), Vector3.new(0, 0, -1))
-		workspace.Name = `{tracker.MeshAlive} {tracker.VertexCount} {vertex.Position.X} {vertex.Valid} {closest.Triangle} {closest.Position.Z} {hit.Distance}`
+		local surface = tracker:TrackSurface(4, 9)
+		workspace.Name = `{tracker.MeshAlive} {tracker.VertexCount} {vertex.Position.X} {vertex.Valid} {closest.Triangle} {closest.Position.Z} {hit.Distance} {#surface} {surface[1].Valid}`
 	)");
-	CHECK(luau == "true 3 11 true 0 0 5");
+	CHECK(luau == "true 3 11 true 0 0 5 4 true");
 }

@@ -1666,6 +1666,7 @@ declare interface Instance {
 	TrackVertex(vertex: number): Instance;
 	TrackTriangle(triangle: number, weights?: Vector3, normalOffset?: number): Instance;
 	TrackClosest(point: Vector3): Instance | undefined;
+	TrackSurface(count: number, seed?: number): Instance[];
 	RaycastMesh(origin: Vector3, direction: Vector3, limit?: number): { Triangle: number; A: number; B: number; C: number; Distance: number; Position: Vector3; Normal: Vector3; U: number; V: number; Color: Color3 } | undefined;
 	Resize(width: number, height: number): boolean;
 	DrawRectangle(position: Vector2, size: Vector2, colour: Color3, transparency?: number): boolean;
@@ -4020,6 +4021,25 @@ declare interface CollectionService {
 // throws.
 // Forward and inverse kinematics over bone chains, as the Luau declaration
 // describes. Arrays here are zero-based like every JavaScript array.
+// Geometry nodes over mesh objects, as the Luau declaration describes.
+interface GeometryMesh {
+	Positions: Vector3[];
+	Indices: number[];
+}
+
+declare interface GeometryService {
+	Tube(path: Vector3[], radius: number, sides?: number, closed?: boolean): GeometryMesh;
+	Lathe(profile: Vector3[], sides?: number): GeometryMesh;
+	Cap(loop: Vector3[], dome?: number): GeometryMesh;
+	Stitch(a: Vector3[], b: Vector3[]): GeometryMesh;
+	Merge(a: GeometryMesh, b: GeometryMesh): GeometryMesh;
+	Subdivide(mesh: GeometryMesh): GeometryMesh;
+	Mirror(mesh: GeometryMesh, axis?: "X" | "Y" | "Z"): GeometryMesh;
+	Weld(mesh: GeometryMesh, tolerance?: number): GeometryMesh;
+	Scatter(mesh: GeometryMesh, count: number, seed?: number): { Triangle: number; A: number; B: number; C: number; Position: Vector3 }[];
+	ApplyTo(mesh: GeometryMesh, editableMesh: Instance): boolean;
+}
+
 declare interface KinematicsService {
 	Forward(base: CFrame, locals: CFrame[]): CFrame[];
 	ToLocal(base: CFrame, worlds: CFrame[]): CFrame[];
@@ -4221,6 +4241,7 @@ declare const CollectionService: CollectionService;
 declare const HttpService: HttpService;
 declare const GltfService: GltfService;
 declare const KinematicsService: KinematicsService;
+declare const GeometryService: GeometryService;
 declare const ContextActionService: ContextActionService;
 declare const SettingsService: SettingsService;
 declare const UserInputService: UserInputService;
@@ -4460,6 +4481,7 @@ declare const game: {
 		(service: "HttpService"): HttpService;
 		(service: "GltfService"): GltfService;
 		(service: "KinematicsService"): KinematicsService;
+		(service: "GeometryService"): GeometryService;
 		(service: "ContextActionService"): ContextActionService;
 		(service: "UserInputService"): UserInputService;
 		(service: "SoundService"): SoundService;

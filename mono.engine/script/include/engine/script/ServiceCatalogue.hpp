@@ -293,6 +293,10 @@ namespace engine::script {
 	// (`Kinematics.hpp`). Pure math: no world state.
 	const ServiceSurface &KinematicsServiceSurface();
 
+	// `GeometryService`, geometry nodes over mesh tables (`core/MeshOps.hpp`).
+	// Pure data, except `ApplyTo`, which writes an EditableMesh.
+	const ServiceSurface &GeometryServiceSurface();
+
 	// `CrossWorldService`, the addressed route out of a world.
 	//
 	// **`MessagingService` is a fan-out and this is a channel**, which is the

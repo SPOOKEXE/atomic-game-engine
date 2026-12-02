@@ -2218,6 +2218,29 @@ end
 -- locals[1] the root bone in base. Deterministic. `script/Kinematics.hpp`.
 -- options = { Iterations?, Tolerance?, Pole?: Vector3, MaxBend?: { number } }
 -- (MaxBend in radians per joint; a negative entry is unlimited).
+-- Geometry nodes over mesh tables: { Positions: { Vector3 }, Indices: { number } }
+-- with 0-based, counter-clockwise triangles. `core/MeshOps.hpp` has each rule.
+export type GeometryMesh = { Positions: { Vector3 }, Indices: { number } }
+declare extern type GeometryService with
+	-- A circle of radius swept along path (sides default 16).
+	function Tube(self, path: { Vector3 }, radius: number, sides: number?, closed: boolean?): GeometryMesh
+	-- A profile (X radius, Y height) turned about +Y.
+	function Lathe(self, profile: { Vector3 }, sides: number?): GeometryMesh
+	-- A loop closed by a fan, its centre raised dome along the loop's normal.
+	function Cap(self, loop: { Vector3 }, dome: number?): GeometryMesh
+	-- A band between two loops, resampled to one count.
+	function Stitch(self, a: { Vector3 }, b: { Vector3 }): GeometryMesh
+	function Merge(self, a: GeometryMesh, b: GeometryMesh): GeometryMesh
+	function Subdivide(self, mesh: GeometryMesh): GeometryMesh
+	-- Reflected across the plane through the origin normal to axis, and joined.
+	function Mirror(self, mesh: GeometryMesh, axis: ("X" | "Y" | "Z")?): GeometryMesh
+	function Weld(self, mesh: GeometryMesh, tolerance: number?): GeometryMesh
+	-- Points spread over the surface by area, the same for the same seed.
+	function Scatter(self, mesh: GeometryMesh, count: number, seed: number?): { { Triangle: number, A: number, B: number, C: number, Position: Vector3 } }
+	-- Replaces an EditableMesh's geometry with this one, normals recomputed.
+	function ApplyTo(self, mesh: GeometryMesh, editableMesh: Instance): boolean
+end
+
 declare extern type KinematicsService with
 	function Forward(self, base: CFrame, locals: { CFrame }): { CFrame }
 	function ToLocal(self, base: CFrame, worlds: { CFrame }): { CFrame }
@@ -2485,6 +2508,7 @@ declare CollectionService: CollectionService
 declare HttpService: HttpService
 declare GltfService: GltfService
 declare KinematicsService: KinematicsService
+declare GeometryService: GeometryService
 declare SoundService: SoundService
 declare PhysicsService: PhysicsService
 declare TweenService: TweenService
@@ -3242,6 +3266,7 @@ declare task: {
 				out << "\tfunction TrackVertex(self, vertex: number): Instance\n";
 				out << "\tfunction TrackTriangle(self, triangle: number, weights: Vector3?, normalOffset: number?): Instance\n";
 				out << "\tfunction TrackClosest(self, point: Vector3): Instance?\n";
+				out << "\tfunction TrackSurface(self, count: number, seed: number?): { Instance }\n";
 				out << "\tfunction RaycastMesh(self, origin: Vector3, direction: Vector3, limit: number?): { Triangle: number, "
 					   "A: number, B: number, C: number, Distance: number, Position: Vector3, Normal: Vector3, U: number, "
 					   "V: number, Color: Color3 }?\n";
@@ -3592,6 +3617,7 @@ declare task: {
 		out << "\tHttpService: HttpService,\n";
 		out << "\tGltfService: GltfService,\n";
 		out << "\tKinematicsService: KinematicsService,\n";
+		out << "\tGeometryService: GeometryService,\n";
 		out << "\tCrossWorldService: CrossWorldService,\n";
 		out << "\tContextActionService: ContextActionServiceType,\n";
 		out << "\tSettingsService: SettingsServiceType,\n";
@@ -5128,6 +5154,25 @@ declare interface CollectionService {
 // throws.
 // Forward and inverse kinematics over bone chains, as the Luau declaration
 // describes. Arrays here are zero-based like every JavaScript array.
+// Geometry nodes over mesh objects, as the Luau declaration describes.
+interface GeometryMesh {
+	Positions: Vector3[];
+	Indices: number[];
+}
+
+declare interface GeometryService {
+	Tube(path: Vector3[], radius: number, sides?: number, closed?: boolean): GeometryMesh;
+	Lathe(profile: Vector3[], sides?: number): GeometryMesh;
+	Cap(loop: Vector3[], dome?: number): GeometryMesh;
+	Stitch(a: Vector3[], b: Vector3[]): GeometryMesh;
+	Merge(a: GeometryMesh, b: GeometryMesh): GeometryMesh;
+	Subdivide(mesh: GeometryMesh): GeometryMesh;
+	Mirror(mesh: GeometryMesh, axis?: "X" | "Y" | "Z"): GeometryMesh;
+	Weld(mesh: GeometryMesh, tolerance?: number): GeometryMesh;
+	Scatter(mesh: GeometryMesh, count: number, seed?: number): { Triangle: number; A: number; B: number; C: number; Position: Vector3 }[];
+	ApplyTo(mesh: GeometryMesh, editableMesh: Instance): boolean;
+}
+
 declare interface KinematicsService {
 	Forward(base: CFrame, locals: CFrame[]): CFrame[];
 	ToLocal(base: CFrame, worlds: CFrame[]): CFrame[];
@@ -5329,6 +5374,7 @@ declare const CollectionService: CollectionService;
 declare const HttpService: HttpService;
 declare const GltfService: GltfService;
 declare const KinematicsService: KinematicsService;
+declare const GeometryService: GeometryService;
 declare const ContextActionService: ContextActionService;
 declare const SettingsService: SettingsService;
 declare const UserInputService: UserInputService;
@@ -5806,6 +5852,7 @@ declare const task: {
 				out << "\tTrackVertex(vertex: number): Instance;\n";
 				out << "\tTrackTriangle(triangle: number, weights?: Vector3, normalOffset?: number): Instance;\n";
 				out << "\tTrackClosest(point: Vector3): Instance | undefined;\n";
+				out << "\tTrackSurface(count: number, seed?: number): Instance[];\n";
 				out << "\tRaycastMesh(origin: Vector3, direction: Vector3, limit?: number): { Triangle: number; A: number; "
 					   "B: number; C: number; Distance: number; Position: Vector3; Normal: Vector3; U: number; V: number; "
 					   "Color: Color3 } | undefined;\n";
@@ -6162,6 +6209,7 @@ declare const task: {
 		out << "\t\t(service: \"HttpService\"): HttpService;\n";
 		out << "\t\t(service: \"GltfService\"): GltfService;\n";
 		out << "\t\t(service: \"KinematicsService\"): KinematicsService;\n";
+		out << "\t\t(service: \"GeometryService\"): GeometryService;\n";
 		out << "\t\t(service: \"ContextActionService\"): ContextActionService;\n";
 		out << "\t\t(service: \"UserInputService\"): UserInputService;\n";
 		out << "\t\t(service: \"SoundService\"): SoundService;\n";

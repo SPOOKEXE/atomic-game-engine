@@ -16,6 +16,12 @@ namespace engine::script {
 	// the mesh as it stands nearest `point`
 	void TrackerTrackClosest(ScriptCall &call);
 
+	// `tracker:TrackSurface(count, seed?)` -> { TrackedTriangle }: points spread
+	// over the mesh by area, the same for the same mesh and seed. They ride
+	// the mesh as it moves, poses or deforms (a ClothLattice or SoftBody is a
+	// mesh too, where it is drawn).
+	void TrackerTrackSurface(ScriptCall &call);
+
 	// `tracker:RaycastMesh(origin, direction, limit?)` ->
 	// { Triangle, A, B, C, Distance, Position, Normal, U, V, Color }?
 	void TrackerRaycastMesh(ScriptCall &call);

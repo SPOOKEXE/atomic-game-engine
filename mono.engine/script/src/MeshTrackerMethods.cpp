@@ -2,6 +2,7 @@
 
 #include "MeshTrackerMethods.hpp"
 
+#include <engine/core/MeshOps.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/script/InstanceShim.hpp>
@@ -89,6 +90,26 @@ namespace engine::script {
 		row->Triangle = int32_t(hit->Triangle);
 		row->Weights = core::Vector3(hit->Weights.A, hit->Weights.B, hit->Weights.C);
 		call.ReturnInstance(tracked);
+	}
+
+	void TrackerTrackSurface(ScriptCall &call) {
+		const scene::MeshTracker &tracker = RequireTracker(call, "TrackSurface");
+		const double count = call.AsNumber(0);
+		if (!(count >= 0) || count > 10000 || std::floor(count) != count) call.Raise("TrackSurface's count is 0 to 10000");
+		const uint32_t seed = call.IsNil(1) ? 0u : uint32_t(call.AsNumber(1));
+		const ecs::Entity mesh = tracker.Mesh;
+		scene::MeshTopology topology;
+		if (!scene::TopologyOf(call.World(), mesh, topology)) call.Raise("TrackSurface: the mesh has no geometry here");
+		const core::mesh_ops::Mesh shape{topology.Positions, topology.Indices};
+		std::vector<ecs::Entity> made;
+		for (const core::mesh_ops::SurfacePoint &point : core::mesh_ops::Scatter(shape, uint32_t(count), seed)) {
+			const ecs::Entity tracked = Child(call, "TrackedTriangle");
+			auto *row = call.World().GetMutable<scene::TrackedTriangle>(tracked);
+			row->Triangle = int32_t(point.Triangle);
+			row->Weights = core::Vector3(point.Weights.A, point.Weights.B, point.Weights.C);
+			made.push_back(tracked);
+		}
+		call.ReturnInstances(made);
 	}
 
 	void TrackerRaycastMesh(ScriptCall &call) {
