@@ -175,6 +175,10 @@ namespace engine::script {
 
 	// Every script instance a host of this role should run, in a stable order.
 	//
+	// A `LocalScript` inside a player's own containers (`scene::PlayerOwning`)
+	// is selected only when that player is the world's `scene::LocalPlayer`,
+	// so an authority with the client role does not run its guests' scripts.
+	//
 	// **Ordered by entity id, which is creation order**, so a world loaded the
 	// same way twice runs its scripts in the same sequence. That matters more
 	// than it looks: one script may build what another expects to find, and an

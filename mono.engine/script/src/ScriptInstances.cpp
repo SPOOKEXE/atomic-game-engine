@@ -405,6 +405,11 @@ namespace engine::script {
 		const ecs::Entity starterPlayer = store.FindFirstRoot("StarterPlayer");
 		// Studio's plugin host runs these itself, in the plugin's own runtime.
 		const ecs::Entity plugins = store.FindFirstRoot("PluginGuiService");
+		// A LocalScript under a player's own containers is that player's, so a
+		// host runs it only when it is that player: an authority with the
+		// client role and no `LocalPlayer` (Studio Play) runs none of them.
+		const scene::LocalPlayer *viewer = store.Resource<scene::LocalPlayer>();
+		const ecs::Entity self = viewer != nullptr ? viewer->Instance : ecs::NULL_ENTITY;
 
 		std::vector<ecs::Entity> found;
 		// **The Luau container is what every script instance has**, whichever
@@ -430,10 +435,15 @@ namespace engine::script {
 			// case.
 			const bool serverProgram =
 				isServerScript && server && InstanceVisibleToScript(store, entity, false);
+			const auto ownedElsewhere = [&] {
+				const ecs::Entity owner = scene::PlayerOwning(store, entity);
+				return owner != ecs::NULL_ENTITY && owner != self;
+			};
 			const bool clientProgram =
 				isLocalScript && client && !gui::IsPlayerGuiSource(store, entity) &&
 				(starterGui == ecs::NULL_ENTITY || !store.IsDescendantOf(entity, starterGui)) &&
-				(starterPlayer == ecs::NULL_ENTITY || !store.IsDescendantOf(entity, starterPlayer));
+				(starterPlayer == ecs::NULL_ENTITY || !store.IsDescendantOf(entity, starterPlayer)) &&
+				!ownedElsewhere();
 			const bool plugin = plugins != ecs::NULL_ENTITY && store.IsDescendantOf(entity, plugins);
 			if ((serverProgram || clientProgram) && !plugin) found.push_back(entity);
 		});

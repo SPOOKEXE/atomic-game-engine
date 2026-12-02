@@ -536,3 +536,25 @@ TEST_CASE("a server Script and its subtree are withheld from clients", "[game][w
 	CHECK(scene::VisibleToClients(fixture.Store, client));
 	CHECK(scene::VisibleToClients(fixture.Store, shared));
 }
+
+TEST_CASE("an authority with the client role leaves a guest's LocalScripts alone", "[game][world-scripts]") {
+	// Studio Play's authority is a server and a client with no local player.
+	// A joining player's PlayerScripts are theirs, so the authority neither
+	// runs them nor, by failing them, replicates them as Disabled.
+	using namespace world_scripts_test;
+	Fixture fixture;
+	fixture.Limits.Role = script::HostRole::OfBoth();
+	fixture.Limits.EmptyLanguage = script::Language::Luau;
+	const auto runtime = fixture.Start();
+	REQUIRE(runtime != nullptr);
+
+	const auto guest = scene::AddPlayer(fixture.Store, "Guest", false, 7);
+	REQUIRE(guest != ecs::NULL_ENTITY);
+	const auto scripts = fixture.Store.FindFirstChild(guest, scene::PLAYER_SCRIPTS_NAME);
+	REQUIRE(scripts != ecs::NULL_ENTITY);
+	const auto hud = fixture.AddScript(script::Language::Luau, "GuestHud", "error('ran on the authority')", true);
+	REQUIRE(fixture.Store.SetParent(hud, scripts));
+	fixture.Tick(2);
+	CHECK(runtime->LastError().empty());
+	CHECK_FALSE(fixture.Store.Has<script::Disabled>(hud));
+}
