@@ -3195,6 +3195,15 @@ playergui-projection-bench samples="5":
 viewport-queries-bench trials="101" warmups="3" build_preset="bench" memory="0":
     #!/usr/bin/env bash
     set -euo pipefail
+# A 1,000-node, 2,000-wire NodeCanvas: idle, pan, hover, press, drag and wire
+# pull frames, with real fonts. No GPU. Output stays on the terminal.
+[group('bench-ui')]
+[doc("Measure a large NodeCanvas's idle, pan, drag and wire frames.")]
+node-canvas-bench samples="7":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_gui
+    ./.cache/build/bench/bench/bench_gui --suite engine.gui.bench.nodecanvas --samples {{samples}}
+
     case "{{memory}}" in
         0) caller_heap=OFF ;;
         1) caller_heap=ON ;;
