@@ -1,10 +1,10 @@
 --!strict
 -- A self-contained gravitational-lensing scene built from ordinary scene parts.
 --
--- The background stars live on a fixed plane behind the hole. Each beat moves
--- their apparent position away from the centre using a bounded inverse-square
--- bend, making the field visibly curve around the event horizon without a
--- screen-space effect or a custom renderer path.
+-- The background stars live on a fixed plane behind the hole. Two independent
+-- instances compose the effect: a GravitationalLens bends the finished scene
+-- round the event horizon, and a LightEmitter on the horizon adds the photon
+-- ring's glow. Either one works without the other.
 
 local RunService = game:GetService("RunService")
 local Lighting = game:GetService("Lighting")
@@ -102,6 +102,7 @@ blackHole.CFrame = CFrame.new(0, 0, 0)
 
 -- The physical scene remains ordinary geometry. GravitationalLens supplies
 -- the HDR, depth-aware bend for all background scene colour behind this point.
+-- It only bends light; the glow is a separate LightEmitter below.
 local lens = Instance.new("GravitationalLens")
 lens.Name = "Black Hole Lens"
 lens.CFrame = blackHole.CFrame
@@ -111,6 +112,17 @@ lens.Strength = 0.8
 lens.Spin = 0.25
 lens.Shader = "gravitational-lens"
 lens.Parent = workspace
+
+-- The photon ring. A Surface field is brightest on the sphere inscribed in its
+-- parent, so it hugs the horizon and fades out to the lens edge. It is drawn
+-- after the lens, so the warp never smears it.
+local photonGlow = Instance.new("LightEmitter")
+photonGlow.Name = "Photon Ring Glow"
+photonGlow.Color = Color3.fromRGB(255, 133, 31)
+photonGlow.Brightness = 1.44
+photonGlow.Range = DISK_OUTER_RADIUS + 4
+photonGlow.ShapeStyle = Enum.LightEmitterShapeStyle.Surface
+photonGlow.Parent = blackHole
 
 local corona = Instance.new("PointLight")
 corona.Name = "Accretion Glow"

@@ -49,6 +49,7 @@
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/environment/LightEmitter.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
@@ -511,11 +512,13 @@ TEST_CASE(
 		CHECK(lens->InnerRadius > 0.0f);
 		CHECK(lens->Enabled);
 
-		std::array<engine::scene::ShaderLensState, 1> resolved{};
-		REQUIRE(engine::scene::ResolveShaderLenses(store, resolved) == 1);
+		// Its photon-ring glow is a separate LightEmitter and crosses with it.
+		std::array<engine::scene::ShaderLensState, 2> resolved{};
+		REQUIRE(engine::scene::ResolveShaderLenses(store, resolved) == 2);
 		CHECK(resolved[0].Shader == Name("gravitational-lens"));
 		CHECK(resolved[0].Radius == lens->Radius);
 		CHECK(resolved[0].Strength == lens->Strength);
+		CHECK(resolved[1].Shader == engine::scene::LightFieldShader());
 	});
 }
 

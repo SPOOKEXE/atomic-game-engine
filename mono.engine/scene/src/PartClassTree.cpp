@@ -895,6 +895,16 @@ namespace engine::scene {
 			TagProperty(starsEffect, "Enabled", "Behavior");
 			TagProperty(starsEffect, "Color", "Lighting");
 
+			// A glow placed by its parent, like a light or a particle emitter, and
+			// drawn without any lens. Appended to keep existing class ids.
+			ecs::EnumTable::Register(
+				LightEmitterShapeStyleEnum().Text(), std::array<std::string_view, 2>{"Volume", "Surface"}
+			);
+			const ecs::ClassId lightEmitter = ecs::Classes::Register(
+				"LightEmitter", instance, std::array{ecs::Components::Of<LightEmitter>()}
+			);
+			RegisterLightEmitterProperties(lightEmitter);
+
 			return part;
 		}
 	}

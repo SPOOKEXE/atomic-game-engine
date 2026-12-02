@@ -267,6 +267,8 @@ namespace engine::render {
 		int32_t Priority = 0;
 		// Producer-selected lens footprint shape.
 		uint8_t Shape = 0;
+		// Linear 0..1 tint handed to the program; white for a plain lens.
+		std::array<float, 3> Colour{1, 1, 1};
 		// Compares the lens parameters and shader identity.
 		bool operator==(const PortalCaptureLens &) const = default;
 	};

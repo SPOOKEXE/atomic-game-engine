@@ -34,6 +34,7 @@
 #include <engine/scene/characters/Tools.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
+#include <engine/scene/environment/LightEmitter.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/LightingEffects.hpp>
@@ -135,6 +136,11 @@ namespace engine::scene::part_detail {
 
 	inline const core::Name &LensShapeEnum() {
 		static const core::Name name("LensShape");
+		return name;
+	}
+
+	inline const core::Name &LightEmitterShapeStyleEnum() {
+		static const core::Name name("LightEmitterShapeStyle");
 		return name;
 	}
 
@@ -288,6 +294,9 @@ namespace engine::scene::part_detail {
 
 	// The forward-declared classes' properties (PartForwardDeclaredProperties.cpp).
 	void RegisterForwardDeclaredProperties(const PartClasses &classes);
+
+	// The `LightEmitter` class's properties and tags (PartForwardDeclaredProperties.cpp).
+	void RegisterLightEmitterProperties(ecs::ClassId lightEmitterClass);
 
 	// Builds the class tree once; see PartClassTree.cpp.
 	ecs::ClassId RegisterTree();

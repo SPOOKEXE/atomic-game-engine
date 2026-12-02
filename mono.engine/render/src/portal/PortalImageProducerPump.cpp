@@ -1120,7 +1120,8 @@ namespace engine::render {
 							.Strength = lens.Strength,
 							.Spin = lens.Spin,
 							.Priority = lens.Priority,
-							.Shape = static_cast<uint8_t>(lens.Shape)
+							.Shape = static_cast<uint8_t>(lens.Shape),
+							.Colour = {lens.Colour.R, lens.Colour.G, lens.Colour.B}
 						}
 					);
 				}

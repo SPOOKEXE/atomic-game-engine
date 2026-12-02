@@ -155,6 +155,7 @@ namespace registration_test {
 		"scene.GodRaysEffect",
 		"scene.FogEffect",
 		"scene.StarsEffect",
+		"scene.LightEmitter",
 	};
 }
 
@@ -264,6 +265,7 @@ TEST_CASE("built-in scene properties have inspector groups", "[scene][registrati
 		"FogEffect",
 		"StarsEffect",
 		"Players",
+		"LightEmitter",
 		"Player",
 		"Team",
 		"Terrain",

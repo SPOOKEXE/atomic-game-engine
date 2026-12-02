@@ -728,6 +728,7 @@ TEST_CASE(
 		first.Shader = "EarlierName";
 		first.Orientation = {0, 1, 0, 0};
 		first.Strength = 0;
+		first.Colour = {1, 0.5f, 0};
 		layers.Lenses.Entries.push_back(first);
 	}
 	const auto skipLenses = [](engine::core::ByteReader &reader) {
@@ -742,7 +743,8 @@ TEST_CASE(
 		for (size_t index = 0; index < count; ++index) {
 			reader.ReadRawView(7 * 4);
 			reader.ReadString();
-			reader.ReadRawView(32 + 6 * 4 + 1);
+			// Hash, five floats and a priority, the shape byte, then the tint.
+			reader.ReadRawView(32 + 6 * 4 + 1 + 3 * 4);
 		}
 		REQUIRE_FALSE(reader.Failed());
 	};

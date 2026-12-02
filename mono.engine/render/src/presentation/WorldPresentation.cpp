@@ -478,7 +478,15 @@ namespace engine::render {
 			signature = FoldCFrame(signature, lens.Frame);
 			signature = FoldPresentation(signature, lens.Shader.Id());
 			signature = FoldPresentation(signature, lens.EntityId);
-			for (const float value : {lens.Radius, lens.InnerRadius, lens.Falloff, lens.Strength, lens.Spin})
+			for (const float value :
+				 {lens.Radius,
+				  lens.InnerRadius,
+				  lens.Falloff,
+				  lens.Strength,
+				  lens.Spin,
+				  lens.Colour.R,
+				  lens.Colour.G,
+				  lens.Colour.B})
 				signature = FoldPresentationObject(signature, value == 0 ? 0.0f : value);
 			signature = FoldPresentation(signature, static_cast<uint32_t>(lens.Priority));
 			return FoldPresentation(signature, static_cast<uint8_t>(lens.Shape));

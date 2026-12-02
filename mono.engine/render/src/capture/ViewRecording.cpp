@@ -2002,7 +2002,8 @@ namespace engine::render {
 			out.AxisXInner = glm::vec4{x.X, x.Y, x.Z, lens.InnerRadius};
 			out.AxisYFalloff = glm::vec4{y.X, y.Y, y.Z, lens.Falloff};
 			out.AxisZStrength = glm::vec4{z.X, z.Y, z.Z, lens.Strength};
-			out.SpinPriority = glm::vec4{lens.Spin, static_cast<float>(lens.Priority), 0.0f, 0.0f};
+			out.SpinPriority =
+				glm::vec4{lens.Spin, static_cast<float>(lens.Priority), PackLensColour(lens.Colour), 0.0f};
 		}
 		sceneViewport = SDL_GPUViewport{
 			0.0f,

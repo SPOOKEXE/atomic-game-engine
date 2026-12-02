@@ -1861,6 +1861,22 @@
 				{"name": "Disabled", "type": "bool", "kind": "structural", "bytes": 1, "writable": true, "nullable": false, "reads": ["script.Disabled"], "writes": ["script.Disabled"]},
 				{"name": "JavaScriptSource", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["script.JavaScriptSourceContainer"], "writes": ["script.JavaScriptSourceContainer"]},
 				{"name": "Language", "type": "enum", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "enum": "ScriptLanguage", "reads": ["script.CodeSourceContainerSelector"], "writes": ["script.CodeSourceContainerSelector"]},
+		{
+			"name": "LightEmitter",
+			"parent": "Instance",
+			"constructible": true,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.LightEmitter"],
+			"properties": [
+				{"name": "Brightness", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.LightEmitter"], "writes": ["scene.LightEmitter"]},
+				{"name": "Color", "type": "Color3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.LightEmitter"], "writes": ["scene.LightEmitter"]},
+				{"name": "Enabled", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.LightEmitter"], "writes": ["scene.LightEmitter"]},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "Range", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.LightEmitter"], "writes": ["scene.LightEmitter"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "ShapeStyle", "type": "enum", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "enum": "LightEmitterShapeStyle", "reads": ["scene.LightEmitter"], "writes": ["scene.LightEmitter"]}
+			]
+		},
 				{"name": "LuaSource", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["script.LuaSourceContainer"], "writes": ["script.LuaSourceContainer"]},
 				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
 				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
@@ -4052,3 +4068,4 @@
 		{"name": "ZIndexBehavior", "members": ["Global", "Sibling"]}
 	]
 }
+		{"name": "LightEmitterShapeStyle", "members": ["Volume", "Surface"]},

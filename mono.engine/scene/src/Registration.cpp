@@ -38,6 +38,7 @@
 #include <engine/scene/content/PublishedCatalogue.hpp>
 #include <engine/scene/content/RenderPasses.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
+#include <engine/scene/environment/LightEmitter.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/SurfaceTable.hpp>
 #include <engine/scene/content/Terrain.hpp>
@@ -2588,6 +2589,8 @@ namespace engine::scene {
 		ecs::Components::Register<AmbientOcclusionSettings>("scene.AmbientOcclusionSettings");
 		// Appended for the same reason; explicit padding keeps the generated form deterministic.
 		ecs::Components::Register<StarsEffect>("scene.StarsEffect");
+		// Appended for the same reason; explicit padding keeps the generated form deterministic.
+		ecs::Components::Register<LightEmitter>("scene.LightEmitter");
 	}
 
 	void RegisterSceneClasses() {

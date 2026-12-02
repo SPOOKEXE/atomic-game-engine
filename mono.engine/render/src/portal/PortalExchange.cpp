@@ -9,6 +9,7 @@
 #include <engine/render/portal/PortalExchange.hpp>
 #include <engine/render/portal/PortalGeometry.hpp>
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -18,7 +19,7 @@
 namespace engine::render {
 	namespace {
 		constexpr uint32_t MAGIC = 0x474d4950; // PIMG
-		constexpr uint16_t VERSION = 19;
+		constexpr uint16_t VERSION = 20;
 		constexpr size_t MAX_KEY = 256;
 		constexpr size_t MAX_DIAGNOSTIC = 1024;
 		static_assert(
@@ -311,7 +312,10 @@ namespace engine::render {
 				   std::isfinite(lens.Radius) && lens.Radius > 0 && std::isfinite(lens.InnerRadius) &&
 				   lens.InnerRadius >= 0 && lens.InnerRadius <= lens.Radius && std::isfinite(lens.Falloff) &&
 				   lens.Falloff >= 0 && lens.Falloff <= 1 && std::isfinite(lens.Strength) &&
-				   lens.Strength >= 0 && std::isfinite(lens.Spin);
+				   lens.Strength >= 0 && std::isfinite(lens.Spin) &&
+				   std::all_of(lens.Colour.begin(), lens.Colour.end(), [](float channel) {
+					   return std::isfinite(channel) && channel >= 0 && channel <= 1;
+				   });
 		}
 		bool ValidLensProgram(const assets::ContentHash &hash, std::span<const std::byte> code) {
 			if (code.size() < 5 * sizeof(uint32_t) || code.size() % sizeof(uint32_t) != 0 ||
@@ -342,6 +346,7 @@ namespace engine::render {
 				writer.WriteFloat(lens.Spin);
 				writer.WriteInt32(lens.Priority);
 				writer.WriteUInt8(lens.Shape);
+				Floats(writer, lens.Colour);
 			}
 		}
 		// A null destination validates borrowed text and code without allocating before inbox admission.
@@ -392,6 +397,7 @@ namespace engine::render {
 				lens.Spin = reader.ReadFloat();
 				lens.Priority = reader.ReadInt32();
 				lens.Shape = reader.ReadUInt8();
+				Floats(reader, lens.Colour);
 				if (reader.Failed() || !ValidCaptureLens(lens, shader)) return false;
 				if (programCount != 0) {
 					bool covered = false;

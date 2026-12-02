@@ -648,6 +648,9 @@ end
 declare extern type Enum_LensShape extends EnumItem with
 end
 
+declare extern type Enum_LightEmitterShapeStyle extends EnumItem with
+end
+
 declare extern type Enum_LineJoinMode extends EnumItem with
 end
 
@@ -1054,6 +1057,10 @@ declare Enum: {
 	},
 	LensShape: {
 		Sphere: Enum_LensShape,
+	},
+	LightEmitterShapeStyle: {
+		Volume: Enum_LightEmitterShapeStyle,
+		Surface: Enum_LightEmitterShapeStyle,
 	},
 	LineJoinMode: {
 		Round: Enum_LineJoinMode,
@@ -2477,6 +2484,14 @@ end
 
 declare extern type MaterialGraph extends Instance with
 	read CompileError: string
+declare extern type LightEmitter extends Instance with
+	Brightness: number
+	Color: Color3
+	Enabled: boolean
+	Range: number
+	ShapeStyle: Enum_LightEmitterShapeStyle
+end
+
 	read Revision: number
 	Source: string
 end
@@ -4661,6 +4676,7 @@ type CreatableInstances = {
 	BoxHandleAdornment: BoxHandleAdornment,
 	SphereHandleAdornment: SphereHandleAdornment,
 	CylinderHandleAdornment: CylinderHandleAdornment,
+	LightEmitter: LightEmitter,
 	LineHandleAdornment: LineHandleAdornment,
 	ConeHandleAdornment: ConeHandleAdornment,
 	Handles: Handles,

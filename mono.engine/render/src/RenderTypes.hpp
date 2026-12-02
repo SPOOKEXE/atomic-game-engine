@@ -388,6 +388,7 @@ namespace engine::render {
 		glm::vec4 Target{};
 		glm::vec4 View{};
 		glm::vec4 Eye{};
+			// x: spin, y: priority, z: `PackLensColour` tint, w: unused.
 		glm::vec4 CameraDepth{};
 
 		// x: device-supported bits. y: defaults after world policy.
@@ -396,6 +397,15 @@ namespace engine::render {
 		glm::uvec4 RenderFeatures{};
 
 		// Built-in compositor settings. Custom authored shaders may use these as
+	// A lens tint as the exact integer 0xRRGGBB held in one float. 24 bits fit a
+	// float's mantissa, so the shader's `LensColour` recovers every channel.
+	inline float PackLensColour(const core::Color3 &colour) {
+		const auto channel = [](float value) {
+			return static_cast<uint32_t>(std::clamp(value, 0.0f, 1.0f) * 255.0f + 0.5f);
+		};
+		return static_cast<float>(channel(colour.R) << 16 | channel(colour.G) << 8 | channel(colour.B));
+	}
+
 		// three generic vec4 values after the stable view prefix.
 		glm::vec4 Parameters[3]{};
 	};

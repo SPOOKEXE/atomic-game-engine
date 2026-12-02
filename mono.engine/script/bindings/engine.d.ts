@@ -526,6 +526,7 @@ declare namespace Enum {
 	interface KeyCode extends EnumItem { readonly __enum: "KeyCode"; }
 	interface LayerBlend extends EnumItem { readonly __enum: "LayerBlend"; }
 	interface LensShape extends EnumItem { readonly __enum: "LensShape"; }
+	interface LightEmitterShapeStyle extends EnumItem { readonly __enum: "LightEmitterShapeStyle"; }
 	interface LineJoinMode extends EnumItem { readonly __enum: "LineJoinMode"; }
 	interface ListenerType extends EnumItem { readonly __enum: "ListenerType"; }
 	interface LocalizedArgumentType extends EnumItem { readonly __enum: "LocalizedArgumentType"; }
@@ -826,6 +827,10 @@ declare namespace Enum {
 	};
 	const LensShape: {
 		readonly Sphere: LensShape;
+	};
+	const LightEmitterShapeStyle: {
+		readonly Volume: LightEmitterShapeStyle;
+		readonly Surface: LightEmitterShapeStyle;
 	};
 	const LineJoinMode: {
 		readonly Round: LineJoinMode;
@@ -2222,6 +2227,14 @@ declare interface MaterialGraph extends Instance {
 	readonly CompileError: string;
 	readonly Revision: number;
 	Source: string;
+declare interface LightEmitter extends Instance {
+	Brightness: number;
+	Color: Color3;
+	Enabled: boolean;
+	Range: number;
+	ShapeStyle: Enum.LightEmitterShapeStyle;
+}
+
 }
 
 declare interface RenderPass extends Instance {
@@ -4192,6 +4205,7 @@ declare const Instance: {
 		(className: "BoxHandleAdornment", parent?: Instance): BoxHandleAdornment;
 		(className: "SphereHandleAdornment", parent?: Instance): SphereHandleAdornment;
 		(className: "CylinderHandleAdornment", parent?: Instance): CylinderHandleAdornment;
+		(className: "LightEmitter", parent?: Instance): LightEmitter;
 		(className: "LineHandleAdornment", parent?: Instance): LineHandleAdornment;
 		(className: "ConeHandleAdornment", parent?: Instance): ConeHandleAdornment;
 		(className: "Handles", parent?: Instance): Handles;

@@ -980,6 +980,7 @@ namespace engine::render {
 				.Spin = lens.Spin,
 				.Priority = lens.Priority,
 				.Shape = static_cast<scene::LensShape>(lens.Shape),
+				.Colour = core::Color3(lens.Colour[0], lens.Colour[1], lens.Colour[2]),
 			};
 		}
 		view.LensTimeSeconds = capture.Lenses.TimeSeconds;

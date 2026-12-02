@@ -569,3 +569,20 @@ namespace engine::scene::part_detail {
 	}
 
 }
+	void RegisterLightEmitterProperties(ecs::ClassId lightEmitterClass) {
+		ecs::Classes::Property<&LightEmitter::Colour>(lightEmitterClass, "Color");
+		ecs::Classes::ClampedProperty<&LightEmitter::Brightness, 0.0f, 10000.0f>(
+			lightEmitterClass, "Brightness"
+		);
+		ecs::Classes::ClampedProperty<&LightEmitter::Range, 0.0f, 1000000.0f>(lightEmitterClass, "Range");
+		ecs::Classes::Computed(
+			lightEmitterClass,
+			EnumFieldProperty<LightEmitter, &LightEmitter::ShapeStyle, LightEmitterShapeStyleEnum>(
+				"ShapeStyle"
+			)
+		);
+		ecs::Classes::Property<&LightEmitter::Enabled>(lightEmitterClass, "Enabled");
+		TagDeclaredProperties(lightEmitterClass, core::Name("Lighting"));
+		TagProperty(lightEmitterClass, "ShapeStyle", "Geometry");
+		TagProperty(lightEmitterClass, "Enabled", "Behavior");
+	}
