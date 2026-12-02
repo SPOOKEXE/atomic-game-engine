@@ -1,6 +1,7 @@
 #include "FrameObservation.hpp"
 #include "ImageChecks.hpp"
 
+#include <engine/core/Chars.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/game/Game.hpp>
@@ -1331,7 +1332,7 @@ end)
 				const auto coordinate = message.substr(message.rfind('\t') + 1);
 				float lookX = 0;
 				const auto parsed =
-					std::from_chars(coordinate.data(), coordinate.data() + coordinate.size(), lookX);
+					engine::core::FromChars(coordinate.data(), coordinate.data() + coordinate.size(), lookX);
 				if (parsed.ec != std::errc{}) {
 					if (observed.CameraFailures.size() < 8) observed.CameraFailures.emplace_back(message);
 					return;

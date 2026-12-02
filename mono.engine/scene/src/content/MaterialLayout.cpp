@@ -1,3 +1,4 @@
+#include <engine/core/Chars.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/content/MaterialLayout.hpp>
 #include <engine/scene/content/TileSets.hpp>
@@ -30,7 +31,7 @@ namespace engine::scene {
 
 		bool Number(std::string_view text, float &value) {
 			text = Trim(text);
-			const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+			const auto parsed = core::FromChars(text.data(), text.data() + text.size(), value);
 			return parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size() &&
 				   std::isfinite(value);
 		}

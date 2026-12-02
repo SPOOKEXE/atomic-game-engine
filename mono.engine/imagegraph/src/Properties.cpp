@@ -1,6 +1,7 @@
 #include "Properties.hpp"
 
 #include <engine/ang/Value.hpp>
+#include <engine/core/Chars.hpp>
 #include <engine/imagegraph/Reference.hpp>
 #include <engine/imagegraph/Schema.hpp>
 
@@ -60,7 +61,7 @@ namespace engine::imagegraph {
 			return std::string(buffer.data(), result.ptr);
 		}
 		bool ParseNumber(std::string_view text, double &out) {
-			const auto result = std::from_chars(text.data(), text.data() + text.size(), out);
+			const auto result = core::FromChars(text.data(), text.data() + text.size(), out);
 			return result.ec == std::errc{} && result.ptr == text.data() + text.size() && std::isfinite(out);
 		}
 		std::vector<std::string_view> Words(std::string_view text) {

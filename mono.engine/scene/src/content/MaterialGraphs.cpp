@@ -1,3 +1,4 @@
+#include <engine/core/Chars.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
@@ -183,7 +184,7 @@ namespace engine::scene {
 					return value;
 				}
 				double number = 0;
-				const auto parsed = std::from_chars(token.data(), token.data() + token.size(), number);
+				const auto parsed = core::FromChars(token.data(), token.data() + token.size(), number);
 				if (parsed.ec == std::errc{} && parsed.ptr == token.data() + token.size()) {
 					std::string code = token;
 					if (code.find_first_of(".eE") == std::string::npos) code += ".0";

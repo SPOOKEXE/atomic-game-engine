@@ -1,4 +1,5 @@
 #include <engine/ang/Document.hpp>
+#include <engine/core/Chars.hpp>
 #include <engine/graphcore/Document.hpp>
 
 #include <array>
@@ -22,7 +23,14 @@ namespace engine::ang {
 
 		template <typename T> bool TakeNumber(std::string_view &line, T &out) {
 			const std::string_view word = text::TakeWord(line);
-			const auto read = std::from_chars(word.data(), word.data() + word.size(), out);
+			// `core::FromChars` for floating point: Apple's library has no
+			// floating-point `std::from_chars`.
+			const auto read = [&] {
+				if constexpr (std::is_floating_point_v<T>)
+					return core::FromChars(word.data(), word.data() + word.size(), out);
+				else
+					return std::from_chars(word.data(), word.data() + word.size(), out);
+			}();
 			if (word.empty() || read.ec != std::errc{} || read.ptr != word.data() + word.size()) {
 				return false;
 			}
