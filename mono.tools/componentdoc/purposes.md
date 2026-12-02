@@ -194,6 +194,8 @@ scene.ClothAnchor | Holds a point, edge, corner or the whole of its parent Cloth
 scene.MeshTracker | Names the mesh-bearing instance whose vertices and surface points its TrackedVertex and TrackedTriangle children report, and whether they compute normals and colours.
 scene.TrackedVertex | One vertex index of its parent MeshTracker's mesh. Its world position, normal, UV, colour and PBR values are computed when read.
 scene.TrackedTriangle | A surface point on its parent MeshTracker's mesh: a triangle, barycentric weights and an offset along the normal, the same spot in every pose. Computed when read.
+scene.SoftBody | Makes its Mesh soft: the stiffness, volume pressure, shape retention, damping, mass, collision and substeps the deform runtime steps it with, and which of the deformed and rest shapes a presenting side draws.
+scene.SoftBodyLayer | A sphere in its parent SoftBody's mesh frame whose vertices give way more or crease more than the rest of the body.
 scene.Simulated | Tag meaning physics owns this body's motion. `Anchored = false` adds it and `Anchored = true` removes it; every dynamic query filters on its presence.
 scene.SkyboxCompute | Procedural sky controls on a `SkyboxCompute` instance: zenith, horizon and ground colours, deterministic stars and sun size, generated into one resident environment texture.
 scene.SkyboxTextures | Six CDN texture names on a `SkyboxTextures` instance, one per cube face. Only the first such instance below `Lighting` is selected and demanded.

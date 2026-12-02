@@ -59,6 +59,7 @@
 #include <engine/scene/portals/PortalCrossing.hpp>
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
+#include <engine/scene/deform/SoftBody.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -2599,6 +2600,8 @@ namespace engine::scene {
 		RegisterClothComponents();
 		// Appended for the same reason: mesh trackers and their tracked points.
 		RegisterMeshTrackerComponents();
+		// Appended for the same reason: soft bodies and their layers.
+		RegisterSoftBodyComponents();
 	}
 
 	void RegisterSceneClasses() {

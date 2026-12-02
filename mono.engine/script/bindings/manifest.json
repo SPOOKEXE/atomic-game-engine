@@ -2029,6 +2029,50 @@
 			]
 		},
 		{
+			"name": "SoftBody",
+			"parent": "Instance",
+			"constructible": true,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Bounds", "scene.EditableMesh", "scene.LocalTransparency", "scene.PreviousTransform", "scene.SoftBody", "scene.SurfaceAppearance", "scene.Tags", "scene.Transform", "scene.Visual"],
+			"properties": [
+				{"name": "CollideWithParts", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.SoftBody"], "writes": ["scene.SoftBody"]},
+				{"name": "Color", "type": "Color3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.Visual"], "writes": ["scene.Visual"]},
+				{"name": "Damping", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftBody"], "writes": ["scene.SoftBody"]},
+				{"name": "Enabled", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.SoftBody"], "writes": ["scene.SoftBody"]},
+				{"name": "Friction", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftBody"], "writes": ["scene.SoftBody"]},
+				{"name": "Gravity", "type": "Vector3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.SoftBody"], "writes": ["scene.SoftBody"]},
+				{"name": "Iterations", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftBody"], "writes": ["scene.SoftBody"]},
+				{"name": "Mass", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftBody"], "writes": ["scene.SoftBody"]},
+				{"name": "Mesh", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.SoftBody"], "writes": ["scene.SoftBody"]},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "Pressure", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftBody"], "writes": ["scene.SoftBody"]},
+				{"name": "PreviewMode", "type": "enum", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "enum": "SoftBodyPreview", "reads": ["scene.SoftBody"], "writes": ["scene.SoftBody"]},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "ShapeRetention", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftBody"], "writes": ["scene.SoftBody"]},
+				{"name": "Stiffness", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftBody"], "writes": ["scene.SoftBody"]},
+				{"name": "Substeps", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftBody"], "writes": ["scene.SoftBody"]},
+				{"name": "Thickness", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftBody"], "writes": ["scene.SoftBody"]},
+				{"name": "Transparency", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Visual"], "writes": ["scene.Visual"]}
+			]
+		},
+		{
+			"name": "SoftBodyLayer",
+			"parent": "Instance",
+			"constructible": true,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.SoftBodyLayer"],
+			"properties": [
+				{"name": "Center", "type": "Vector3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.SoftBodyLayer"], "writes": ["scene.SoftBodyLayer"]},
+				{"name": "Crease", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftBodyLayer"], "writes": ["scene.SoftBodyLayer"]},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "Radius", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftBodyLayer"], "writes": ["scene.SoftBodyLayer"]},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "Softness", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftBodyLayer"], "writes": ["scene.SoftBodyLayer"]}
+			]
+		},
+		{
 			"name": "ShaderScript",
 			"parent": "Instance",
 			"constructible": true,
@@ -4508,6 +4552,7 @@
 		{"name": "ShapeKind", "members": ["Box", "Sphere", "Cylinder", "Hull", "Mesh", "Capsule"]},
 		{"name": "SizeConstraint", "members": ["RelativeXY", "RelativeXX", "RelativeYY"]},
 		{"name": "SkyboxComputeShader", "members": ["Gradient", "Sunset", "Night", "Nebula", "Voxel"]},
+		{"name": "SoftBodyPreview", "members": ["Deformed", "Rest", "Both"]},
 		{"name": "SortOrder", "members": ["Name", "Custom", "LayoutOrder"]},
 		{"name": "SplineKind", "members": ["Linear", "CatmullRom", "Bezier", "BSpline"]},
 		{"name": "StartCorner", "members": ["TopLeft", "TopRight", "BottomLeft", "BottomRight"]},

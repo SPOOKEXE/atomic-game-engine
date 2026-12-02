@@ -3225,6 +3225,10 @@ declare task: {
 				out << "\tfunction GetParticle(self, column: number, row: number): Vector3?\n";
 				out << "\tfunction PushParticle(self, column: number, row: number, velocity: Vector3): boolean\n";
 				out << "\tfunction PlaceParticle(self, column: number, row: number, position: Vector3): boolean\n";
+				// SoftBody: one entry per Mesh vertex, in the Mesh's order.
+				out << "\tfunction GetDeformedVertices(self): { Vector3 }\n";
+				out << "\tfunction GetDisplacements(self): { number }\n";
+				out << "\tfunction Poke(self, point: Vector3, radius: number, velocity: Vector3): number\n";
 				// MeshTracker: indices count from 0; Track* creates the child.
 				out << "\tfunction TrackVertex(self, vertex: number): Instance\n";
 				out << "\tfunction TrackTriangle(self, triangle: number, weights: Vector3?, normalOffset: number?): Instance\n";
@@ -5777,6 +5781,10 @@ declare const task: {
 				out << "\tGetParticle(column: number, row: number): Vector3 | undefined;\n";
 				out << "\tPushParticle(column: number, row: number, velocity: Vector3): boolean;\n";
 				out << "\tPlaceParticle(column: number, row: number, position: Vector3): boolean;\n";
+				// SoftBody, matching the Luau half.
+				out << "\tGetDeformedVertices(): Vector3[];\n";
+				out << "\tGetDisplacements(): number[];\n";
+				out << "\tPoke(point: Vector3, radius: number, velocity: Vector3): number;\n";
 				// MeshTracker, matching the Luau half.
 				out << "\tTrackVertex(vertex: number): Instance;\n";
 				out << "\tTrackTriangle(triangle: number, weights?: Vector3, normalOffset?: number): Instance;\n";

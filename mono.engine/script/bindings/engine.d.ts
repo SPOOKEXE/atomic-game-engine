@@ -565,6 +565,7 @@ declare namespace Enum {
 	interface ShapeKind extends EnumItem { readonly __enum: "ShapeKind"; }
 	interface SizeConstraint extends EnumItem { readonly __enum: "SizeConstraint"; }
 	interface SkyboxComputeShader extends EnumItem { readonly __enum: "SkyboxComputeShader"; }
+	interface SoftBodyPreview extends EnumItem { readonly __enum: "SoftBodyPreview"; }
 	interface SortOrder extends EnumItem { readonly __enum: "SortOrder"; }
 	interface SplineKind extends EnumItem { readonly __enum: "SplineKind"; }
 	interface StartCorner extends EnumItem { readonly __enum: "StartCorner"; }
@@ -1020,6 +1021,11 @@ declare namespace Enum {
 		readonly Night: SkyboxComputeShader;
 		readonly Nebula: SkyboxComputeShader;
 		readonly Voxel: SkyboxComputeShader;
+	};
+	const SoftBodyPreview: {
+		readonly Deformed: SoftBodyPreview;
+		readonly Rest: SoftBodyPreview;
+		readonly Both: SoftBodyPreview;
 	};
 	const SortOrder: {
 		readonly Name: SortOrder;
@@ -1642,6 +1648,9 @@ declare interface Instance {
 	GetParticle(column: number, row: number): Vector3 | undefined;
 	PushParticle(column: number, row: number, velocity: Vector3): boolean;
 	PlaceParticle(column: number, row: number, position: Vector3): boolean;
+	GetDeformedVertices(): Vector3[];
+	GetDisplacements(): number[];
+	Poke(point: Vector3, radius: number, velocity: Vector3): number;
 	TrackVertex(vertex: number): Instance;
 	TrackTriangle(triangle: number, weights?: Vector3, normalOffset?: number): Instance;
 	TrackClosest(point: Vector3): Instance | undefined;
@@ -2448,6 +2457,32 @@ declare interface TrackedTriangle extends Instance {
 	readonly UV: Vector2;
 	readonly Valid: boolean;
 	Weights: Vector3;
+}
+
+declare interface SoftBody extends Instance {
+	CollideWithParts: boolean;
+	Color: Color3;
+	Damping: number;
+	Enabled: boolean;
+	Friction: number;
+	Gravity: Vector3;
+	Iterations: number;
+	Mass: number;
+	Mesh: Instance;
+	Pressure: number;
+	PreviewMode: Enum.SoftBodyPreview;
+	ShapeRetention: number;
+	Stiffness: number;
+	Substeps: number;
+	Thickness: number;
+	Transparency: number;
+}
+
+declare interface SoftBodyLayer extends Instance {
+	Center: Vector3;
+	Crease: number;
+	Radius: number;
+	Softness: number;
 }
 
 declare interface ShaderScript extends Instance {
@@ -4473,6 +4508,8 @@ declare const Instance: {
 		(className: "MeshTracker", parent?: Instance): MeshTracker;
 		(className: "TrackedVertex", parent?: Instance): TrackedVertex;
 		(className: "TrackedTriangle", parent?: Instance): TrackedTriangle;
+		(className: "SoftBody", parent?: Instance): SoftBody;
+		(className: "SoftBodyLayer", parent?: Instance): SoftBodyLayer;
 		(className: "ShaderScript", parent?: Instance): ShaderScript;
 		(className: "ShaderModule", parent?: Instance): ShaderModule;
 		(className: "MaterialLayer", parent?: Instance): MaterialLayer;

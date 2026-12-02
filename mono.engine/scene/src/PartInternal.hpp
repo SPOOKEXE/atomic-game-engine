@@ -28,6 +28,7 @@
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
+#include <engine/scene/deform/SoftBody.hpp>
 #include <engine/scene/characters/Accessories.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Controls.hpp>

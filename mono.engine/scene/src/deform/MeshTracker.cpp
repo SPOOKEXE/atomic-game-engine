@@ -415,6 +415,29 @@ namespace engine::scene {
 		return best;
 	}
 
+	bool TopologyOf(const ecs::Store &store, ecs::Entity mesh, MeshTopology &out) {
+		const auto r = Resolve(store, mesh);
+		if (!r) return false;
+		const size_t n = r->Mesh.Vertices();
+		out.Positions.resize(n);
+		out.UVs.resize(n);
+		for (size_t v = 0; v < n; ++v) {
+			out.Positions[v] = r->Mesh.Position(v);
+			out.UVs[v] = r->Mesh.UV(v);
+		}
+		out.Indices.resize(r->Mesh.Indices());
+		for (size_t i = 0; i < out.Indices.size(); ++i)
+			out.Indices[i] = r->Mesh.Index(i);
+		return true;
+	}
+
+	bool PoseMesh(const ecs::Store &store, ecs::Entity mesh, std::vector<Vector3> &out) {
+		const auto r = Resolve(store, mesh);
+		if (!r) return false;
+		out = Posed(store, *r);
+		return true;
+	}
+
 	std::optional<MeshPoint> EvaluateTracked(const ecs::Store &store, ecs::Entity tracked) {
 		const MeshTracker *tracker = store.Get<MeshTracker>(store.ParentOf(tracked));
 		if (tracker == nullptr) return std::nullopt;

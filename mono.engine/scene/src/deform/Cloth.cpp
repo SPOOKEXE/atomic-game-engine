@@ -1,6 +1,7 @@
 // See `engine/scene/deform/Cloth.hpp`.
 
 #include "../PropertyTags.hpp"
+#include "EnumField.hpp"
 
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
@@ -17,37 +18,6 @@
 #include <type_traits>
 
 namespace engine::scene {
-
-	namespace {
-		// An enum-valued field, read and written as its member name.
-		template <class Component, auto Member, const core::Name &(*EnumName)()>
-		ecs::PropertyDescriptor EnumField(std::string_view name) {
-			ecs::PropertyDescriptor property;
-			property.Name = core::Name(name);
-			property.Type = ecs::PropertyType::Enum;
-			property.EnumName = EnumName();
-			property.Size = sizeof(core::Name);
-			property.Kind = ecs::PropertyKind::Field;
-			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Component>()});
-			property.Writes = property.Reads;
-			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
-				const Component *component = store.Get<Component>(instance);
-				if (component == nullptr) return false;
-				*static_cast<core::Name *>(out) = ecs::EnumTable::MemberAt(EnumName(), size_t(component->*Member));
-				return true;
-			};
-			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-				Component *component = store.GetMutable<Component>(instance);
-				if (component == nullptr) return false;
-				size_t ordinal = 0;
-				if (!ecs::EnumTable::OrdinalOf(EnumName(), *static_cast<const core::Name *>(value), ordinal)) return false;
-				using Field = std::remove_cvref_t<decltype(component->*Member)>;
-				component->*Member = static_cast<Field>(ordinal);
-				return true;
-			};
-			return property;
-		}
-	}
 
 	const core::Name &ClothEdgeEnum() {
 		static const core::Name name("ClothEdge");
@@ -136,8 +106,8 @@ namespace engine::scene {
 		const ecs::ClassId seam = ecs::Classes::Register("ClothSeam", instance, std::array{ecs::Components::Of<ClothSeam>()});
 		ecs::Classes::Property<&ClothSeam::LatticeA>(seam, "LatticeA");
 		ecs::Classes::Property<&ClothSeam::LatticeB>(seam, "LatticeB");
-		ecs::Classes::Computed(seam, EnumField<ClothSeam, &ClothSeam::EdgeA, ClothEdgeEnum>("EdgeA"));
-		ecs::Classes::Computed(seam, EnumField<ClothSeam, &ClothSeam::EdgeB, ClothEdgeEnum>("EdgeB"));
+		ecs::Classes::Computed(seam, deform_detail::EnumField<ClothSeam, &ClothSeam::EdgeA, ClothEdgeEnum>("EdgeA"));
+		ecs::Classes::Computed(seam, deform_detail::EnumField<ClothSeam, &ClothSeam::EdgeB, ClothEdgeEnum>("EdgeB"));
 		ecs::Classes::Property<&ClothSeam::Reversed>(seam, "Reversed");
 		ecs::Classes::Property<&ClothSeam::CloseGap>(seam, "CloseGap");
 		ecs::Classes::ClampedProperty<&ClothSeam::Elasticity, 0.0f, 1.0f>(seam, "Elasticity");
@@ -146,9 +116,9 @@ namespace engine::scene {
 		const ecs::ClassId anchor = ecs::Classes::Register("ClothAnchor", instance, std::array{ecs::Components::Of<ClothAnchor>()});
 		ecs::Classes::Property<&ClothAnchor::Target>(anchor, "Target");
 		ecs::Classes::Computed(
-			anchor, EnumField<ClothAnchor, &ClothAnchor::Region, ClothAnchorRegionEnum>("Region")
+			anchor, deform_detail::EnumField<ClothAnchor, &ClothAnchor::Region, ClothAnchorRegionEnum>("Region")
 		);
-		ecs::Classes::Computed(anchor, EnumField<ClothAnchor, &ClothAnchor::Edge, ClothEdgeEnum>("Edge"));
+		ecs::Classes::Computed(anchor, deform_detail::EnumField<ClothAnchor, &ClothAnchor::Edge, ClothEdgeEnum>("Edge"));
 		ecs::Classes::Property<&ClothAnchor::Column>(anchor, "Column");
 		ecs::Classes::Property<&ClothAnchor::Row>(anchor, "Row");
 		ecs::Classes::ClampedProperty<&ClothAnchor::Strength, 0.0f, 1.0f>(anchor, "Strength");

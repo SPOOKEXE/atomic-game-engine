@@ -1,0 +1,86 @@
+// See `engine/scene/deform/SoftBody.hpp`.
+
+#include "../PropertyTags.hpp"
+#include "EnumField.hpp"
+
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Components.hpp>
+#include <engine/ecs/EnumTable.hpp>
+#include <engine/ecs/Property.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/deform/SoftBody.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
+
+#include <array>
+#include <string_view>
+
+namespace engine::scene {
+
+	const core::Name &SoftBodyPreviewEnum() {
+		static const core::Name name("SoftBodyPreview");
+		return name;
+	}
+
+	ecs::ClassId SoftBodyClass() {
+		return ecs::Classes::Find(core::Name("SoftBody"));
+	}
+
+	ecs::ClassId SoftBodyLayerClass() {
+		return ecs::Classes::Find(core::Name("SoftBodyLayer"));
+	}
+
+	void RegisterSoftBodyComponents() {
+		ecs::Components::Register<SoftBody>("scene.SoftBody");
+		ecs::Components::Register<SoftBodyLayer>("scene.SoftBodyLayer");
+	}
+
+	void RegisterSoftBodyClasses(ecs::ClassId instance) {
+		ecs::EnumTable::Register(SoftBodyPreviewEnum().Text(), std::array<std::string_view, 3>{"Deformed", "Rest", "Both"});
+
+		// Drawn like a ClothLattice: the drawable rows and its own EditableMesh,
+		// never a RigidBody or Collider.
+		const std::array components{
+			ecs::Components::Of<SoftBody>(),
+			ecs::Components::Of<Transform>(),
+			ecs::Components::Of<PreviousTransform>(),
+			ecs::Components::Of<Bounds>(),
+			ecs::Components::Of<Visual>(),
+			ecs::Components::Of<SurfaceAppearance>(),
+			ecs::Components::Of<Tags>(),
+			ecs::Components::Of<LocalTransparency>(),
+			ecs::Components::Of<EditableMesh>(),
+		};
+		const ecs::ClassId body = ecs::Classes::Register("SoftBody", instance, components);
+		ecs::Classes::Property<&SoftBody::Mesh>(body, "Mesh");
+		ecs::Classes::Property<&SoftBody::Gravity>(body, "Gravity");
+		ecs::Classes::ClampedProperty<&SoftBody::Stiffness, 0.0f, 1.0f>(body, "Stiffness");
+		ecs::Classes::ClampedProperty<&SoftBody::Pressure, 0.0f, 1.0f>(body, "Pressure");
+		ecs::Classes::ClampedProperty<&SoftBody::ShapeRetention, 0.0f, 1.0f>(body, "ShapeRetention");
+		ecs::Classes::ClampedProperty<&SoftBody::Damping, 0.0f, 1.0f>(body, "Damping");
+		ecs::Classes::ClampedProperty<&SoftBody::Mass, 0.001f, 100000.0f>(body, "Mass");
+		ecs::Classes::ClampedProperty<&SoftBody::Thickness, 0.0f, 10.0f>(body, "Thickness");
+		ecs::Classes::ClampedProperty<&SoftBody::Friction, 0.0f, 1.0f>(body, "Friction");
+		ecs::Classes::Property<&SoftBody::Substeps>(body, "Substeps");
+		ecs::Classes::Property<&SoftBody::Iterations>(body, "Iterations");
+		ecs::Classes::Computed(
+			body, deform_detail::EnumField<SoftBody, &SoftBody::PreviewMode, SoftBodyPreviewEnum>("PreviewMode")
+		);
+		ecs::Classes::Property<&SoftBody::Enabled>(body, "Enabled");
+		ecs::Classes::Property<&SoftBody::CollideWithParts>(body, "CollideWithParts");
+		ecs::Classes::Property<&Visual::Tint>(body, "Color");
+		ecs::Classes::ClampedProperty<&Visual::Transparency, 0.0f, 1.0f>(body, "Transparency");
+		TagDeclaredProperties(body, core::Name("Physics"));
+		TagProperty(body, "Color", "Appearance");
+		TagProperty(body, "Transparency", "Appearance");
+		TagProperty(body, "PreviewMode", "Appearance");
+
+		const ecs::ClassId layer =
+			ecs::Classes::Register("SoftBodyLayer", instance, std::array{ecs::Components::Of<SoftBodyLayer>()});
+		ecs::Classes::Property<&SoftBodyLayer::Center>(layer, "Center");
+		ecs::Classes::ClampedProperty<&SoftBodyLayer::Radius, 0.0f, 100000.0f>(layer, "Radius");
+		ecs::Classes::ClampedProperty<&SoftBodyLayer::Softness, 0.0f, 1.0f>(layer, "Softness");
+		ecs::Classes::ClampedProperty<&SoftBodyLayer::Crease, 0.0f, 1.0f>(layer, "Crease");
+		TagDeclaredProperties(layer, core::Name("Physics"));
+	}
+}

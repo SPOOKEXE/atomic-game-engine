@@ -273,6 +273,8 @@ TEST_CASE("built-in scene properties have inspector groups", "[scene][registrati
 		"MeshTracker",
 		"TrackedVertex",
 		"TrackedTriangle",
+		"SoftBody",
+		"SoftBodyLayer",
 		"Players",
 		"Player",
 		"Team",

@@ -34,6 +34,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 namespace engine::scene {
 
@@ -103,6 +104,19 @@ namespace engine::scene {
 
 	// The surface point of the mesh as it stands nearest `point`.
 	std::optional<MeshHit> ClosestOnMesh(const ecs::Store &store, ecs::Entity mesh, const core::Vector3 &point);
+
+	// A mesh's shared shape: its local positions, UVs and triangle indices.
+	struct MeshTopology {
+		std::vector<core::Vector3> Positions;
+		std::vector<core::Vector2> UVs;
+		std::vector<uint32_t> Indices;
+	};
+
+	// False when the mesh is gone or has no geometry here.
+	bool TopologyOf(const ecs::Store &store, ecs::Entity mesh, MeshTopology &out);
+
+	// Every vertex of the mesh as it stands, in world space, in one pass.
+	bool PoseMesh(const ecs::Store &store, ecs::Entity mesh, std::vector<core::Vector3> &out);
 
 	// A TrackedVertex or TrackedTriangle's point, through its MeshTracker.
 	std::optional<MeshPoint> EvaluateTracked(const ecs::Store &store, ecs::Entity tracked);

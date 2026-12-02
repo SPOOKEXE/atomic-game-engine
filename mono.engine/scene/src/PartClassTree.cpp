@@ -909,6 +909,8 @@ namespace engine::scene {
 			RegisterClothClasses(instance);
 			// Mesh trackers and tracked points. Appended to keep existing class ids.
 			RegisterMeshTrackerClasses(instance);
+			// Soft bodies and their layers. Appended to keep existing class ids.
+			RegisterSoftBodyClasses(instance);
 
 			return part;
 		}

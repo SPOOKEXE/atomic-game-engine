@@ -3,8 +3,10 @@
 #include "ClothMethods.hpp"
 
 #include <engine/deform/ClothSystem.hpp>
+#include <engine/deform/SoftBodySystem.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/deform/Cloth.hpp>
+#include <engine/scene/deform/SoftBody.hpp>
 #include <engine/script/ScriptCall.hpp>
 
 #include <cmath>
@@ -75,5 +77,45 @@ namespace engine::script {
 		RequireLattice(call, "PlaceParticle");
 		const uint32_t column = Index(call, 0, "column"), row = Index(call, 1, "row");
 		call.ReturnBoolean(deform::Place(call.World(), call.Subject(), column, row, VectorArgument(call, 2)));
+	}
+
+	namespace {
+		void RequireBody(ScriptCall &call, const char *method) {
+			if (call.World().Get<scene::SoftBody>(call.Subject()) == nullptr)
+				call.Raise((std::string(method) + " needs a SoftBody").c_str());
+		}
+	}
+
+	void SoftBodyGetDeformedVertices(ScriptCall &call) {
+		RequireBody(call, "GetDeformedVertices");
+		ScriptValue out(ValueTag::Array);
+		if (const auto vertices = deform::DeformedVertices(call.World(), call.Subject())) {
+			for (const core::Vector3 &p : *vertices) {
+				ScriptValue item(ValueTag::Vector3);
+				item.Vector = p;
+				out.Items.push_back(std::move(item));
+			}
+		}
+		call.ReturnValue(out);
+	}
+
+	void SoftBodyGetDisplacements(ScriptCall &call) {
+		RequireBody(call, "GetDisplacements");
+		ScriptValue out(ValueTag::Array);
+		if (const auto give = deform::Displacements(call.World(), call.Subject())) {
+			for (const float d : *give) {
+				ScriptValue item(ValueTag::Number);
+				item.Number = d;
+				out.Items.push_back(std::move(item));
+			}
+		}
+		call.ReturnValue(out);
+	}
+
+	void SoftBodyPoke(ScriptCall &call) {
+		RequireBody(call, "Poke");
+		const core::Vector3 point = VectorArgument(call, 0);
+		const float radius = float(call.AsNumber(1));
+		call.ReturnNumber(double(deform::Poke(call.World(), call.Subject(), point, radius, VectorArgument(call, 2))));
 	}
 }

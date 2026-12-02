@@ -752,6 +752,9 @@ end
 declare extern type Enum_SkyboxComputeShader extends EnumItem with
 end
 
+declare extern type Enum_SoftBodyPreview extends EnumItem with
+end
+
 declare extern type Enum_SortOrder extends EnumItem with
 end
 
@@ -1259,6 +1262,11 @@ declare Enum: {
 		Night: Enum_SkyboxComputeShader,
 		Nebula: Enum_SkyboxComputeShader,
 		Voxel: Enum_SkyboxComputeShader,
+	},
+	SoftBodyPreview: {
+		Deformed: Enum_SoftBodyPreview,
+		Rest: Enum_SoftBodyPreview,
+		Both: Enum_SoftBodyPreview,
 	},
 	SortOrder: {
 		Name: Enum_SortOrder,
@@ -1846,6 +1854,9 @@ declare extern type Instance with
 	function GetParticle(self, column: number, row: number): Vector3?
 	function PushParticle(self, column: number, row: number, velocity: Vector3): boolean
 	function PlaceParticle(self, column: number, row: number, position: Vector3): boolean
+	function GetDeformedVertices(self): { Vector3 }
+	function GetDisplacements(self): { number }
+	function Poke(self, point: Vector3, radius: number, velocity: Vector3): number
 	function TrackVertex(self, vertex: number): Instance
 	function TrackTriangle(self, triangle: number, weights: Vector3?, normalOffset: number?): Instance
 	function TrackClosest(self, point: Vector3): Instance?
@@ -2701,6 +2712,32 @@ declare extern type TrackedTriangle extends Instance with
 	read UV: Vector2
 	read Valid: boolean
 	Weights: Vector3
+end
+
+declare extern type SoftBody extends Instance with
+	CollideWithParts: boolean
+	Color: Color3
+	Damping: number
+	Enabled: boolean
+	Friction: number
+	Gravity: Vector3
+	Iterations: number
+	Mass: number
+	Mesh: Instance
+	Pressure: number
+	PreviewMode: Enum_SoftBodyPreview
+	ShapeRetention: number
+	Stiffness: number
+	Substeps: number
+	Thickness: number
+	Transparency: number
+end
+
+declare extern type SoftBodyLayer extends Instance with
+	Center: Vector3
+	Crease: number
+	Radius: number
+	Softness: number
 end
 
 declare extern type ShaderScript extends Instance with
@@ -4943,6 +4980,8 @@ type CreatableInstances = {
 	MeshTracker: MeshTracker,
 	TrackedVertex: TrackedVertex,
 	TrackedTriangle: TrackedTriangle,
+	SoftBody: SoftBody,
+	SoftBodyLayer: SoftBodyLayer,
 	ShaderScript: ShaderScript,
 	ShaderModule: ShaderModule,
 	MaterialLayer: MaterialLayer,
