@@ -15,7 +15,7 @@
 
 ## Version
 
-Current Version: **v0.24.0**
+Current Version: **v0.26.1**
 
 Project Start Date: **1st August 2026**
 

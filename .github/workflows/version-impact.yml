@@ -5,7 +5,7 @@ on:
     inputs:
       baseline:
         description: Baseline branch or commit carrying the benchmark recorder
-        default: origin/v0.24.1
+        default: origin/v0.26.1
         required: true
   pull_request:
     paths:
@@ -73,7 +73,7 @@ jobs:
         run: python3 mono.vendor/shaderc/utils/git-sync-deps
       - name: Build, collect and compare three fifteen-second runs
         env:
-          BASELINE_REF: ${{ inputs.baseline || 'origin/v0.24.1' }}
+          BASELINE_REF: ${{ inputs.baseline || 'origin/v0.26.1' }}
         run: |
           rm -f docs/VERSION_IMPACT.md
           bash scripts/demos/compare-version-impact.sh "$BASELINE_REF" docs/VERSION_IMPACT.md
