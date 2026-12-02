@@ -3659,6 +3659,13 @@ namespace engine::render {
 		// @return How many draw calls were issued.
 		enum class VisibilityPass : uint8_t { Secondary, MainCamera };
 
+		// One byte per packed slot: zero skips the slot in `DrawSlots`, and a
+		// slot past its end is drawn. Empty draws every slot. A surface capture
+		// sets it around its world draw, to drop what its frustum cannot see,
+		// and around its batched terminal panes; indirect phases ignore it,
+		// because their argument buffers count every slot.
+		std::span<const uint8_t> SecondarySlotMask;
+
 		uint32_t DrawSlots(
 			SDL_GPUCommandBuffer *command,
 			SDL_GPURenderPass *pass,

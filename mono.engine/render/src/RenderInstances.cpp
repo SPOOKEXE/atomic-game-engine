@@ -778,7 +778,11 @@ namespace engine::render {
 		};
 
 		uint32_t slot = first;
+		const std::span<const uint8_t> mask = indirect == nullptr ? SecondarySlotMask : std::span<const uint8_t>{};
 		const auto selected = [&](uint32_t candidate) {
+			if (candidate < mask.size() && mask[candidate] == 0) {
+				return false;
+			}
 			return selection != SlotSelection::CharacterFree ||
 				   (candidate < SlotRig.size() && SeamLightCaptureIncludes(SlotRig[candidate]));
 		};

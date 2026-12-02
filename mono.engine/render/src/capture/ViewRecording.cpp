@@ -768,6 +768,12 @@ namespace engine::render {
 					lightPixels += uint64_t(SEAM_LIGHT_RESOLUTION) * SEAM_LIGHT_RESOLUTION;
 			}
 			const uint64_t capturePixels = lightPixels <= budget.Pixels ? budget.Pixels - lightPixels : 0;
+			// What each root slot holds now, so a mirror's screen-sized capture
+			// keeps its size inside the hysteresis band instead of reallocating.
+			std::array<uint32_t, scene::MAX_SURFACES> heldExtents;
+			for (size_t slot = 0; slot < heldExtents.size(); ++slot) {
+				heldExtents[slot] = std::max(bank.Surfaces[slot].Width, bank.Surfaces[slot].Height);
+			}
 			const SurfaceCaptureRequest keyedCaptureRequest{
 				.Mirrors = surfaces,
 				.Portals = portals,
@@ -779,7 +785,8 @@ namespace engine::render {
 				.Depth = budget.Depth,
 				// An explicit capture budget owns the whole path. Otherwise the
 				// authored mirror count must not inherit the portal depth default.
-				.MirrorDepth = source.SurfaceBudget || State->SurfaceBounces == 0 ? 32 : State->SurfaceBounces
+				.MirrorDepth = source.SurfaceBudget || State->SurfaceBounces == 0 ? 32 : State->SurfaceBounces,
+				.Held = heldExtents
 			};
 			const uint64_t captureSignature = SurfaceCaptureSignature(keyedCaptureRequest);
 			if (bank.CaptureCache.NeedsRefresh(captureSignature)) {

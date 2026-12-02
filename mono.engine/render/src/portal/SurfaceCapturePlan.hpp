@@ -1,5 +1,7 @@
 #pragma once
 
+#include <engine/core/types/AABB.hpp>
+#include <engine/graph/Frustum.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 
@@ -15,7 +17,7 @@ namespace engine::render {
 	enum class SurfaceCaptureKind : uint8_t { Mirror, Portal };
 	enum class SurfaceCaptureStatus : uint8_t { Ok, Invalid, BudgetExceeded };
 	inline constexpr uint16_t NO_SURFACE_CAPTURE = UINT16_MAX;
-	inline constexpr size_t MAX_SURFACE_CAPTURES = 512;
+	inline constexpr size_t MAX_SURFACE_CAPTURES = scene::MAX_SURFACES;
 
 	// The smallest side a mirror capture is shrunk to for its screen footprint.
 	inline constexpr uint32_t MIN_MIRROR_CAPTURE_EXTENT = 16;
@@ -99,6 +101,34 @@ namespace engine::render {
 		const core::Vector3 &second,
 		uint32_t width,
 		uint32_t height
+	);
+
+	// The world-space box of each packed slot a capture draws, built once a
+	// frame and shared by every capture. Consecutive slots are also grouped in
+	// blocks of BLOCK, each with the union of its slots' boxes, so a capture can
+	// reject a whole block with one test.
+	struct CaptureSlotBounds {
+		static constexpr uint32_t BLOCK = 16;
+		std::vector<core::AABB> Slots;
+		std::vector<core::AABB> Blocks;
+
+		// Bounds packed slots [0, count), where `packed[slot]` indexes `instances`.
+		// Returns false, leaving nothing built, when a slot names no instance.
+		bool Build(
+			std::span<const scene::DrawInstance> instances, std::span<const uint32_t> packed, uint32_t count
+		);
+
+		void Clear();
+
+		// Appends one box as the next slot.
+		void Add(const core::AABB &box);
+	};
+
+	// Sets `mask[slot]` to 1 for each bounded slot whose box `frustum` may see
+	// and 0 for the rest, and returns how many may be seen. Conservative: a slot
+	// that is visible is never cleared.
+	uint32_t CullCaptureSlots(
+		const CaptureSlotBounds &bounds, const graph::Frustum &frustum, std::vector<uint8_t> &mask
 	);
 
 	// Failure clears the partial plan before any target can be allocated. The

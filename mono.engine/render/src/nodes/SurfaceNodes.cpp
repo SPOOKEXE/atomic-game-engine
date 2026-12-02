@@ -5,8 +5,10 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/graph/Cull.hpp>
+#include <engine/graph/Frustum.hpp>
 
 #include <algorithm>
+#include <cmath>
 
 namespace engine::render {
 
@@ -94,6 +96,104 @@ namespace engine::render {
 		if (!CaptureSeamLights(WorldColourTarget::Hdr, pictureViews)) {
 			return false;
 		}
+		// Every capture draws the world through its own narrow frustum, so the
+		// world's slot boxes are bounded once here and each capture skips the
+		// slots it cannot see.
+		static thread_local CaptureSlotBounds worldBounds;
+		static thread_local std::vector<uint8_t> worldMask;
+		const bool cullWorld = worldBounds.Build(State->SceneInstances, State->SceneOrder, SceneReflected);
+		// The panes likewise: each one's rectangle bounded once, so a capture
+		// tests blocks of panes instead of every pane in the world. Slots with
+		// instances but no pane description are drawn by every capture.
+		static thread_local CaptureSlotBounds paneBounds;
+		static thread_local std::vector<uint16_t> paneSlots;
+		static thread_local std::vector<uint16_t> plainSlots;
+		// Each pane's drawn vertices in world space, where its meshes keep a CPU
+		// copy. A capture skips a pane whose every vertex lies outside one of its
+		// frustum planes: nothing of it can reach a pixel, which the pane's
+		// rectangle cannot show for a cell whose rectangle overhangs its shape.
+		static thread_local std::vector<core::Vector3> paneHull;
+		static thread_local std::vector<std::pair<uint32_t, uint32_t>> paneHullRange;
+		constexpr uint32_t UNBOUNDED_HULL = UINT32_MAX;
+		constexpr uint32_t MAX_HULL_VERTICES = 64;
+		paneBounds.Clear();
+		paneSlots.clear();
+		plainSlots.clear();
+		paneHull.clear();
+		paneHullRange.clear();
+		const auto hullOf = [&](const scene::SurfaceRun &run) -> std::pair<uint32_t, uint32_t> {
+			const auto first = uint32_t(paneHull.size());
+			for (uint32_t slot = run.OpaqueFirst; slot < run.OpaqueFirst + run.OpaqueCount; ++slot) {
+				if (slot >= State->SlotMesh.size() || slot >= State->SceneOrder.size() ||
+					State->SceneOrder[slot] >= State->SceneInstances.size() || State->SlotMesh[slot] == nullptr ||
+					(slot < State->SlotLod.size() && State->SlotLod[slot] != NO_LOD_DRAW)) {
+					return {first, UNBOUNDED_HULL};
+				}
+				const MeshEntry &mesh = *State->SlotMesh[slot];
+				const auto vertices = State->Meshes.HostVerticesOf(mesh);
+				const auto &instance = State->SceneInstances[State->SceneOrder[slot]];
+				if (vertices.empty() || paneHull.size() - first + vertices.size() > MAX_HULL_VERTICES ||
+					!(mesh.Extent.X > 1e-6f && mesh.Extent.Y > 1e-6f && mesh.Extent.Z > 1e-6f)) {
+					return {first, UNBOUNDED_HULL};
+				}
+				// The model `ToGpu` builds: the mesh's box scaled to the
+				// instance's box and centred on it.
+				const core::Vector3 scale{
+					instance.HalfExtent.X / mesh.Extent.X,
+					instance.HalfExtent.Y / mesh.Extent.Y,
+					instance.HalfExtent.Z / mesh.Extent.Z,
+				};
+				for (const auto &vertex : vertices) {
+					const core::Vector3 local{
+						(vertex.Position[0] - mesh.Centre.X) * scale.X,
+						(vertex.Position[1] - mesh.Centre.Y) * scale.Y,
+						(vertex.Position[2] - mesh.Centre.Z) * scale.Z,
+					};
+					paneHull.push_back(instance.Frame.PointToWorldSpace(local));
+				}
+			}
+			return {first, uint32_t(paneHull.size()) - first};
+		};
+		for (size_t slot = 0; slot < scene::MAX_SURFACES; ++slot) {
+			if (Plan.Runs[slot].OpaqueCount == 0) {
+				continue;
+			}
+			const PortalView *portal = PortalOf[slot];
+			const SurfaceView *surface = portal == nullptr ? surfaceOf[slot] : nullptr;
+			if (portal == nullptr && surface == nullptr) {
+				plainSlots.push_back(uint16_t(slot));
+				continue;
+			}
+			const auto centre = portal ? portal->Centre : surface->PaneCentre;
+			const auto first = portal ? portal->First : surface->PaneFirst;
+			const auto second = portal ? portal->Second : surface->PaneSecond;
+			const core::Vector3 reach{
+				std::abs(first.X) + std::abs(second.X),
+				std::abs(first.Y) + std::abs(second.Y),
+				std::abs(first.Z) + std::abs(second.Z),
+			};
+			paneBounds.Add(core::AABB(centre - reach, centre + reach));
+			paneSlots.push_back(uint16_t(slot));
+			paneHullRange.push_back(hullOf(Plan.Runs[slot]));
+		}
+		// Whether every hull vertex of the pane at `at` lies outside one plane.
+		const auto hullOutside = [&](size_t at, const graph::Frustum &frustum) {
+			const auto [first, count] = paneHullRange[at];
+			if (count == UNBOUNDED_HULL || count == 0) {
+				return false;
+			}
+			constexpr float MARGIN = 1.0e-4f;
+			for (const graph::Plane &plane : frustum.Planes) {
+				bool outside = true;
+				for (uint32_t vertex = first; vertex < first + count && outside; ++vertex) {
+					outside = plane.SignedDistance(paneHull[vertex]) < -MARGIN;
+				}
+				if (outside) {
+					return true;
+				}
+			}
+			return false;
+		};
 		// The atlas belongs to these passes only.
 		struct SeamSpillScope {
 			Impl *State;
@@ -206,9 +306,26 @@ namespace engine::render {
 			const FrameUniforms frame{entry.Matrices.ViewProjection, LightViewProjection, glm::mat4{1}};
 			SDL_PushGPUVertexUniformData(Command, 0, &frame, sizeof(frame));
 			const auto lighting = LightingAt(entry.Frame.Position, 0, 1);
+			const graph::Frustum frustum = graph::Frustum::FromViewProjection(entry.Matrices.ViewProjection);
+			if (cullWorld) {
+				CullCaptureSlots(worldBounds, frustum, worldMask);
+				State->SecondarySlotMask = worldMask;
+			}
 			DrawWorldInto(pass, lighting, filter);
+			State->SecondarySlotMask = {};
 			const auto shadow = ShadowBindings();
-			const auto drawPane = [&](size_t slot, uint32_t firstSlot, uint32_t count) {
+			// Terminal mirror panes share every uniform but their effect, so the
+			// opaque compose collects them and draws each effect's set in one
+			// masked call rather than one call per pane.
+			struct TerminalPane {
+				uint32_t First = 0;
+				uint32_t Count = 0;
+				float Effect = 0;
+			};
+			static thread_local std::vector<TerminalPane> terminalPanes;
+			static thread_local std::vector<uint8_t> paneMask;
+			terminalPanes.clear();
+			const auto drawPane = [&](size_t slot, uint32_t firstSlot, uint32_t count, bool batch) {
 				if (int16_t(slot) == entry.Arrival) {
 					return;
 				}
@@ -245,13 +362,21 @@ namespace engine::render {
 				const auto centre = portal ? portal->Centre : surface->PaneCentre;
 				const auto first = portal ? portal->First : surface->PaneFirst;
 				const auto second = portal ? portal->Second : surface->PaneSecond;
-				if (!graph::VisiblePane(entry.Matrices.ViewProjection, centre, first, second)) {
+				// A bounding-sphere test first, which rejects most panes for a
+				// fraction of the exact clip's cost.
+				const float radius = std::sqrt(first.Dot(first) + second.Dot(second));
+				if (!frustum.Intersects(centre, radius) ||
+					!graph::VisiblePane(entry.Matrices.ViewProjection, centre, first, second)) {
+					return;
+				}
+				const uint16_t childIndex = entry.Children[slot];
+				if (batch && portal == nullptr && childIndex == NO_SURFACE_CAPTURE) {
+					terminalPanes.push_back({firstSlot, count, float(surface->Effect)});
 					return;
 				}
 				auto paneLighting = lighting;
 				auto paneFrame = frame;
 				SDL_GPUTexture *texture = nullptr;
-				const uint16_t childIndex = entry.Children[slot];
 				// A terminal aperture fades to its world's ambient. No previous-frame
 				// image is substituted for an unrequested camera.
 				paneLighting.Flags.z = 3;
@@ -303,9 +428,67 @@ namespace engine::render {
 			};
 			{
 				ENGINE_PROFILE_CAT("compose capture opaque panes", core::ProfileCategory::Render);
-				for (size_t slot = 0; slot < scene::MAX_SURFACES; ++slot) {
-					const auto &run = Plan.Runs[slot];
-					drawPane(slot, run.OpaqueFirst, run.OpaqueCount);
+				for (const uint16_t slot : plainSlots) {
+					drawPane(slot, Plan.Runs[slot].OpaqueFirst, Plan.Runs[slot].OpaqueCount, true);
+				}
+				for (size_t block = 0; block < paneBounds.Blocks.size(); ++block) {
+					if (!frustum.Intersects(paneBounds.Blocks[block])) {
+						continue;
+					}
+					const size_t begin = block * CaptureSlotBounds::BLOCK;
+					const size_t end = std::min(begin + CaptureSlotBounds::BLOCK, paneSlots.size());
+					for (size_t at = begin; at < end; ++at) {
+						if (frustum.Intersects(paneBounds.Slots[at]) && !hullOutside(at, frustum)) {
+							const uint16_t slot = paneSlots[at];
+							drawPane(slot, Plan.Runs[slot].OpaqueFirst, Plan.Runs[slot].OpaqueCount, true);
+						}
+					}
+				}
+				std::sort(terminalPanes.begin(), terminalPanes.end(), [](const auto &left, const auto &right) {
+					return left.Effect != right.Effect ? left.Effect < right.Effect : left.First < right.First;
+				});
+				for (size_t begin = 0; begin < terminalPanes.size();) {
+					size_t end = begin;
+					uint32_t last = 0;
+					while (end < terminalPanes.size() && terminalPanes[end].Effect == terminalPanes[begin].Effect) {
+						last = std::max(last, terminalPanes[end].First + terminalPanes[end].Count);
+						++end;
+					}
+					if (paneMask.size() < last) {
+						paneMask.resize(last, 0u);
+					}
+					for (size_t at = begin; at < end; ++at) {
+						std::fill_n(paneMask.begin() + terminalPanes[at].First, terminalPanes[at].Count, uint8_t{1});
+					}
+					auto paneLighting = lighting;
+					paneLighting.Flags.z = 3;
+					paneLighting.Mirror.x = terminalPanes[begin].Effect;
+					paneLighting.Mirror.z = 0;
+					SDL_PushGPUVertexUniformData(Command, 0, &frame, sizeof(frame));
+					State->SecondarySlotMask = paneMask;
+					const uint32_t first = terminalPanes[begin].First;
+					Result.DrawCalls += State->DrawSlots(
+						Command,
+						pass,
+						first,
+						last - first,
+						&paneLighting,
+						shadow.Texture,
+						shadow.Sampler,
+						nullptr,
+						State->SurfaceSampler,
+						filter,
+						Result.Triangles,
+						nullptr,
+						Impl::SlotSelection::All,
+						Impl::VisibilityPass::Secondary,
+						Pipeline->Name
+					);
+					State->SecondarySlotMask = {};
+					for (size_t at = begin; at < end; ++at) {
+						std::fill_n(paneMask.begin() + terminalPanes[at].First, terminalPanes[at].Count, uint8_t{0});
+					}
+					begin = end;
 				}
 			}
 			// Each recursive capture owns its transformed eye and oblique aperture clip.
@@ -346,7 +529,7 @@ namespace engine::render {
 					++count;
 				}
 				if (surface >= 0 && size_t(surface) < scene::MAX_SURFACES) {
-					drawPane(surface, draw.Slot, count);
+					drawPane(surface, draw.Slot, count, false);
 				} else {
 					SDL_PushGPUVertexUniformData(Command, 0, &frame, sizeof(frame));
 					Result.DrawCalls += State->DrawSlots(

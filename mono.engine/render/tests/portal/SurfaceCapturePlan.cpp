@@ -511,3 +511,48 @@ TEST_CASE("a pane reaching behind the eye has an unbounded footprint", "[render]
 	CHECK(PaneScreenExtent(viewProjection, {0, 0, -3}, {2, 0, 0}, {0, 2, 0}, 32, 16) == 11);
 	CHECK(PaneScreenExtent(viewProjection, {0, 0, 0}, {0, 0, 2}, {0, 2, 0}, 32, 16) == UINT32_MAX);
 }
+
+TEST_CASE("a capture keeps only the world slots its frustum can see", "[render][surface-capture-plan]") {
+	// A row of unit cubes along X in front of a camera at the origin looking
+	// down -Z, packed in reverse so the packed order is not the source order.
+	constexpr uint32_t COUNT = 40;
+	std::vector<scene::DrawInstance> instances(COUNT);
+	std::vector<uint32_t> packed(COUNT);
+	for (uint32_t index = 0; index < COUNT; ++index) {
+		instances[index].Frame = core::CFrame(core::Vector3{float(index) * 4.0f - 80.0f, 0.0f, -10.0f});
+		packed[index] = COUNT - 1 - index;
+	}
+	scene::Camera camera;
+	camera.FieldOfViewRadians = 1.57079632679489661923f;
+	const auto matrices = scene::ResolveCamera({}, camera, 1);
+	const auto frustum = graph::Frustum::FromViewProjection(matrices.ViewProjection);
+
+	CaptureSlotBounds bounds;
+	REQUIRE(bounds.Build(instances, packed, COUNT));
+	CHECK(bounds.Slots.size() == COUNT);
+	CHECK(bounds.Blocks.size() == (COUNT + CaptureSlotBounds::BLOCK - 1) / CaptureSlotBounds::BLOCK);
+	std::vector<uint8_t> mask;
+	const uint32_t seen = CullCaptureSlots(bounds, frustum, mask);
+	REQUIRE(mask.size() == COUNT);
+	uint32_t marked = 0;
+	for (uint32_t slot = 0; slot < COUNT; ++slot) {
+		// A 90 degree lens at distance 10 sees x in [-10, 10], plus half a cube.
+		const float x = instances[packed[slot]].Frame.Position.X;
+		INFO("slot " << slot << " at x " << x);
+		if (std::abs(x) < 10.0f) {
+			CHECK(mask[slot] == 1);
+		}
+		if (std::abs(x) > 11.5f) {
+			CHECK(mask[slot] == 0);
+		}
+		marked += mask[slot];
+	}
+	CHECK(seen == marked);
+	CHECK(seen < COUNT / 2);
+
+	// A packed slot naming no instance builds nothing.
+	packed[3] = COUNT;
+	CHECK_FALSE(bounds.Build(instances, packed, COUNT));
+	CHECK(bounds.Slots.empty());
+	CHECK(bounds.Blocks.empty());
+}

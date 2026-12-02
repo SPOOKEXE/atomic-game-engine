@@ -1,4 +1,5 @@
 #include "RenderFixture.hpp"
+#include "portal/SurfaceCapturePlan.hpp"
 
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Metrics.hpp>
@@ -283,7 +284,10 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 				  << " dropped_spans=" << core::FrameGraph::Dropped() << '\n';
 		REQUIRE_FALSE(frame.SurfaceBudgetExceeded);
 		CHECK(frame.SurfacePasses == FACETS);
-		CHECK(lookupProbes() - probesBefore == FACETS * (FACETS - 1));
+		// The panes are coplanar, so each lies behind every other capture's clip
+		// plane, and the per-capture block and hull tests reject them before any
+		// pane lookup: the work no longer grows with the square of the panes.
+		CHECK(lookupProbes() - probesBefore < FACETS);
 		const auto image = render::test::CaptureResource(
 			renderer,
 			core::Name("scene-image"),
@@ -592,7 +596,14 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 		opposite.Second = {0, .5f, 0};
 		const auto secondEye = scene::ReflectCamera(opposite, {}, {});
 		REQUIRE(secondEye.Renders);
+		// At the smallest capture size, so screen-footprint sizing leaves each
+		// capture exactly 16 x 16 and the budgets below are exact.
+		constexpr uint32_t SIDE = render::MIN_MIRROR_CAPTURE_EXTENT;
 		std::array surfaces{surface, surface};
+		for (auto &each : surfaces) {
+			each.Width = SIDE;
+			each.Height = SIDE;
+		}
 		surfaces[1].Index = 1;
 		surfaces[1].Frame = secondEye.Frame;
 		surfaces[1].Projection = scene::SurfaceProjection(secondEye.Lens, secondEye.Frame);
@@ -603,7 +614,7 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 		view.Surfaces = surfaces;
 		view.Instances = corridor;
 		renderer.SetSurfaceBounces(2);
-		view.SurfaceBudget = render::View::SurfaceCaptureBudget{2, 4 * 65 * 37};
+		view.SurfaceBudget = render::View::SurfaceCaptureBudget{2, 4 * SIDE * SIDE};
 		render::OverlayImage overlay;
 		const auto complete = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
 		CHECK_FALSE(complete.SurfaceBudgetExceeded);
@@ -611,7 +622,7 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 		const uint32_t captures = 2;
 		CHECK(complete.SurfacePasses == captures);
 		view.Lighting.Ambient = {.25f, .25f, .25f};
-		view.SurfaceBudget->Pixels = (captures - 1) * 65 * 37;
+		view.SurfaceBudget->Pixels = (captures - 1) * SIDE * SIDE;
 		const auto bounded = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
 		CHECK(bounded.SurfaceBudgetExceeded);
 		CHECK(bounded.SurfacePasses < captures);

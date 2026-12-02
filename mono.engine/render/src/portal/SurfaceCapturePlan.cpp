@@ -97,6 +97,61 @@ namespace engine::render {
 		return uint32_t(extent);
 	}
 
+	bool CaptureSlotBounds::Build(
+		std::span<const scene::DrawInstance> instances, std::span<const uint32_t> packed, uint32_t count
+	) {
+		ENGINE_PROFILE_CAT("bound capture slots", core::ProfileCategory::Render);
+		Clear();
+		if (count > packed.size()) {
+			return false;
+		}
+		Slots.reserve(count);
+		for (uint32_t slot = 0; slot < count; ++slot) {
+			if (packed[slot] >= instances.size()) {
+				Clear();
+				return false;
+			}
+			Add(graph::BoundsOf(instances[packed[slot]]));
+		}
+		return true;
+	}
+
+	void CaptureSlotBounds::Clear() {
+		Slots.clear();
+		Blocks.clear();
+	}
+
+	void CaptureSlotBounds::Add(const core::AABB &box) {
+		if (Slots.size() % BLOCK == 0) {
+			Blocks.push_back(box);
+		} else {
+			Blocks.back() = Blocks.back().Union(box);
+		}
+		Slots.push_back(box);
+	}
+
+	uint32_t CullCaptureSlots(
+		const CaptureSlotBounds &bounds, const graph::Frustum &frustum, std::vector<uint8_t> &mask
+	) {
+		const size_t count = bounds.Slots.size();
+		mask.assign(count, 0u);
+		uint32_t seen = 0;
+		for (size_t block = 0; block < bounds.Blocks.size(); ++block) {
+			if (!frustum.Intersects(bounds.Blocks[block])) {
+				continue;
+			}
+			const size_t first = block * CaptureSlotBounds::BLOCK;
+			const size_t last = std::min(first + CaptureSlotBounds::BLOCK, count);
+			for (size_t slot = first; slot < last; ++slot) {
+				if (frustum.Intersects(bounds.Slots[slot])) {
+					mask[slot] = 1u;
+					++seen;
+				}
+			}
+		}
+		return seen;
+	}
+
 	uint64_t SurfaceCaptureSignature(const SurfaceCaptureRequest &request) {
 		ENGINE_PROFILE_CAT("surface capture signature", core::ProfileCategory::Render);
 		uint64_t signature = 0;

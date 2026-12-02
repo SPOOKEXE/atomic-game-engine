@@ -365,6 +365,16 @@ namespace engine::render {
 		size_t HostVertexCount() const {
 			return HostVertices.size();
 		}
+
+		// The CPU copy of one mesh's vertices, or empty for a packed mesh, whose
+		// vertices live only in their packed bytes.
+		std::span<const assets::MeshVertex> HostVerticesOf(const MeshEntry &mesh) const {
+			if (mesh.Packed || mesh.Whole.VertexOffset < 0 ||
+				size_t(mesh.Whole.VertexOffset) + mesh.VertexCount > HostVertices.size()) {
+				return {};
+			}
+			return std::span(HostVertices).subspan(size_t(mesh.Whole.VertexOffset), mesh.VertexCount);
+		}
 		size_t HostIndexCount() const {
 			return HostIndices.size();
 		}
