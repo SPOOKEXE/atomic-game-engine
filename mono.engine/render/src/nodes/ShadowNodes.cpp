@@ -10,6 +10,7 @@
 // whole-world far cascade into the beam atlas; `graph::DirectionalShadowDomain`
 // decides.
 
+#include "capture/LocalShadowFaces.hpp"
 #include "capture/ViewRecording.hpp"
 #include "portal/PortalBeamSelection.hpp"
 #include "resources/Primitives.hpp"
@@ -29,14 +30,46 @@ namespace engine::render {
 		return RecordCasterDepth(State->ShadowTexture, viewProjection);
 	}
 
+	bool ViewRecording::RecordParticleShadowAtlas() {
+		State->ParticleShadows = ParticleShadowUniforms{};
+		bool any = false;
+		for (uint32_t row = 0; row < static_cast<uint32_t>(SceneLights.Count.x); ++row)
+			any = any || SceneLightShadows[row];
+		if (!any || !State->EnsureParticleShadowAtlas()) return true;
+		bool first = true;
+		for (uint32_t row = 0; row < static_cast<uint32_t>(SceneLights.Count.x); ++row) {
+			if (!SceneLightShadows[row]) continue;
+			const float tile = static_cast<float>(PARTICLE_SHADOW_TILE);
+			for (uint32_t face = 0; face < LocalShadowFaceCount(SceneLights, row); ++face) {
+				const AtlasQuadrant region{float(face) * tile, float(row) * tile, tile, tile, {}};
+				if (!RecordCasterDepth(
+						State->ParticleShadowAtlas,
+						LocalShadowFace(SceneLights, row, face, SceneLightShadowNear[row]),
+						&region,
+						first
+					))
+					return false;
+				first = false;
+			}
+			State->ParticleShadows.Near[row] = glm::vec4{SceneLightShadowNear[row], 1.0f, 0.0f, 0.0f};
+		}
+		State->ParticleShadows.Atlas = glm::vec4{
+			1.0f,
+			1.0f / float(PARTICLE_SHADOW_TILE * 6),
+			1.0f / float(PARTICLE_SHADOW_TILE * MAX_SCENE_LIGHTS),
+			0.0f
+		};
+		return true;
+	}
+
 	bool ViewRecording::RecordCasterDepth(
-		SDL_GPUTexture *texture, const glm::mat4 &viewProjection, const AtlasQuadrant *region
+		SDL_GPUTexture *texture, const glm::mat4 &viewProjection, const AtlasQuadrant *region, bool clear
 	) {
 		SDL_GPUDepthStencilTargetInfo target{};
 		target.texture = texture;
 		target.clear_depth = 1.0f;
 		// A clear ignores the viewport, so a region clears the whole atlas too.
-		target.load_op = SDL_GPU_LOADOP_CLEAR;
+		target.load_op = clear ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD;
 		target.store_op = SDL_GPU_STOREOP_STORE;
 		target.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
 		target.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;

@@ -1690,6 +1690,14 @@ namespace engine::render {
 			result.RibbonVertices = ribbonCount;
 		}
 
+		// Shadow-casting local lights keep their depth maps for the frame when
+		// particles will be drawn, so walls shadow those lights on particles too.
+		State->ParticleShadows = ParticleShadowUniforms{};
+		if (particleCount > 0 && haveInstances && sceneCount > 0 && !RecordParticleShadowAtlas()) {
+			ENGINE_ERROR("particle shadow atlas could not be recorded");
+			State->ParticleShadows = ParticleShadowUniforms{};
+		}
+
 		// Only when something is actually waiting to go across. A panel redrawn
 		// ten times a second and presented a thousand times has nothing to
 		// upload on nine hundred and ninety of those frames.

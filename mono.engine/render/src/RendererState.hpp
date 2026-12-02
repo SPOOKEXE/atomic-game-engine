@@ -2958,6 +2958,14 @@ namespace engine::render {
 		SDL_GPUGraphicsPipeline *PackedMeshShadowPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *PackedShadowPipeline = nullptr;
 		SDL_GPUTexture *ShadowTexture = nullptr;
+
+		// Depth tiles for every shadow-casting local light, kept for the frame
+		// so particle draws can sample them. Created on first use.
+		SDL_GPUTexture *ParticleShadowAtlas = nullptr;
+		ParticleShadowUniforms ParticleShadows{};
+		bool EnsureParticleShadowAtlas();
+		// The atlas when this frame filled it, else the fallback texture.
+		SDL_GPUTextureSamplerBinding ParticleShadowAtlasBinding() const;
 		SDL_GPUSampler *ShadowSampler = nullptr;
 
 		// The beams: up to six holes' worth of shadow, in one 2x3 atlas.

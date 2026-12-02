@@ -1172,6 +1172,22 @@ namespace engine::render {
 		return true;
 	}
 
+	bool Renderer::Impl::EnsureParticleShadowAtlas() {
+		if (ParticleShadowAtlas != nullptr) return true;
+		SDL_GPUTextureCreateInfo info{};
+		info.type = SDL_GPU_TEXTURETYPE_2D;
+		info.format = DepthFormat;
+		info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+		info.width = PARTICLE_SHADOW_TILE * 6;
+		info.height = PARTICLE_SHADOW_TILE * static_cast<uint32_t>(MAX_SCENE_LIGHTS);
+		info.layer_count_or_depth = 1;
+		info.num_levels = 1;
+		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+		ParticleShadowAtlas = gpu::CreateTexture(Device, &info);
+		if (!ParticleShadowAtlas) ENGINE_ERROR("particle shadow atlas: {}", SDL_GetError());
+		return ParticleShadowAtlas != nullptr;
+	}
+
 	bool Renderer::Impl::EnsureShadow() {
 		if (ShadowTexture != nullptr) {
 			return true;

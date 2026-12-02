@@ -30,6 +30,7 @@
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/scene/Attachments.hpp>
+#include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/testing/Suite.hpp>
@@ -1243,4 +1244,85 @@ TEST_CASE("retained spatial depth tracks the scene image", "[render][gpu][spatia
 	CHECK_FALSE(render::ConsiderSpatialCandidate(selection, candidate, 1, sample.Depth));
 	candidate.AlwaysOnTop = true;
 	CHECK(render::ConsiderSpatialCandidate(selection, candidate, 1, sample.Depth));
+}
+
+TEST_CASE("walls shadow a shadow-casting local light on particles", "[render][gpu][particle-light]") {
+	using namespace engine;
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	auto &renderer = fixture.Render;
+	graph::RenderGraph pipeline;
+	core::Name offender;
+	REQUIRE(
+		graph::Build(graph::DefaultPbrDocument(), pipeline, offender) == graph::PipelineDocumentStatus::Ok
+	);
+	const core::Name pipelineName("particle-local-shadow-pipeline");
+	REQUIRE(renderer.SetPipeline(pipelineName, pipeline));
+
+	// One white, fully light-influenced particle in front of the camera.
+	effects::EmitterBlock block;
+	block.Frame.Position = {0, 0, -4};
+	block.Capacity = 1;
+	block.ParticleLimit = 1;
+	for (size_t index = 0; index < effects::CURVE_SAMPLES; index++) {
+		block.Curves.Size[index] = 2;
+		block.Curves.Alpha[index] = 1;
+		block.Curves.Colour[index] = 0x00FFFFFFu;
+	}
+	effects::EmitterSpawnState spawn;
+	spawn.Speed = core::NumberRange{0};
+	spawn.Lifetime = core::NumberRange{10};
+	effects::EmitterRuntime runtime;
+	runtime.Requested = 1;
+	render::ParticleBatch particle;
+	particle.Block = &block;
+	particle.Spawn = &spawn;
+	particle.Runtime = &runtime;
+	particle.LightEmission = 0;
+	particle.LightInfluence = 1;
+	const std::array particles{particle};
+
+	// The lamp sits above the particle with a slab between them.
+	scene::DrawInstance slab;
+	slab.Frame.Position = {0, 2, -4};
+	slab.HalfExtent = {3, 0.2f, 3};
+	slab.Source = 1;
+	const std::array instances{slab};
+	render::SceneLight lamp;
+	lamp.Position = {0, 4, -4};
+	lamp.Range = 12;
+	lamp.Colour = {60, 60, 60};
+
+	const render::SceneTarget target{64, 64};
+	render::View view;
+	view.Target = &target;
+	view.World = 798;
+	view.WorldName = core::Name("particle-local-shadow-world");
+	view.Pipeline = pipelineName;
+	view.Instances = instances;
+	view.Particles = particles;
+	view.ParticleBlocks = 1;
+	view.ParticlePool = 1;
+	view.ParticleRevision = view.ParticleLayoutRevision = view.ParticleResidentRevision = 1;
+	view.ParticleDelta = 1.0f / 60;
+	view.OverrideLighting = true;
+	view.Lighting.Ambient = {};
+	view.Lighting.OutdoorAmbient = {};
+	view.Lighting.Direct = {};
+	view.Lights = std::span(&lamp, 1);
+	render::OverlayImage overlay;
+	const auto centreRed = [&](bool shadows) {
+		lamp.Shadows = shadows;
+		const auto frame = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
+		REQUIRE(frame.ParticlesDrawn > 0);
+		const auto captured = render::test::CaptureResource(
+			renderer, core::Name("composed-image"), 0, 64, 64, render::test::ImageFormat::Bgra8Unorm
+		);
+		return std::to_integer<uint8_t>(captured.Bytes[32 * captured.RowStrideBytes + 32 * 4 + 2]);
+	};
+	const uint8_t lit = centreRed(false);
+	const uint8_t shadowed = centreRed(true);
+	INFO("unshadowed=" << unsigned(lit) << " shadowed=" << unsigned(shadowed));
+	CHECK(lit > 64);
+	CHECK(shadowed + 48 < lit);
 }

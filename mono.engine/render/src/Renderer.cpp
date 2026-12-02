@@ -1219,6 +1219,9 @@ namespace engine::render {
 		if (State->ShadowTexture) {
 			gpu::ReleaseTexture(device, State->ShadowTexture);
 		}
+		if (State->ParticleShadowAtlas) {
+			gpu::ReleaseTexture(device, State->ParticleShadowAtlas);
+		}
 		if (State->BeamTexture) {
 			gpu::ReleaseTexture(device, State->BeamTexture);
 		}

@@ -6,7 +6,8 @@
 //
 // A particle has no normal, so environmental light is sampled as one
 // orientation-free value per emitter, and local lights add an orientation-free
-// term at each fragment from `medium-lighting.glsl`. `LightInfluence` scales both.
+// term at each fragment from `medium-lighting.glsl`, shadowed by the frame's
+// particle shadow atlas. `LightInfluence` scales both.
 
 layout(location = 0) in vec2 inTexCoord;
 layout(location = 1) in vec4 inColour;
@@ -27,6 +28,8 @@ layout(set = 3, binding = 0) uniform Material {
 } material;
 
 #define MEDIUM_LIGHTS_BINDING 2
+#define MEDIUM_SHADOW_BINDING 3
+#define MEDIUM_SHADOW_SAMPLER 3
 #include "medium-lighting.glsl"
 
 layout(location = 0) out vec4 outColour;

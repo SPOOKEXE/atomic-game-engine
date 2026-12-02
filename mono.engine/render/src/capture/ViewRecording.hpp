@@ -737,9 +737,17 @@ namespace engine::render {
 		bool RecordFogLocalShadows(SDL_GPUTexture *target, uint32_t width, uint32_t height, SDL_GPUTexture *source);
 		// Clears `target` and draws every shadow caster into it with
 		// `viewProjection`, confined to `region` when one is given.
+		// @param clear Clears the whole target first; later tiles of one atlas load it.
 		bool RecordCasterDepth(
-			SDL_GPUTexture *target, const glm::mat4 &viewProjection, const AtlasQuadrant *region = nullptr
+			SDL_GPUTexture *target,
+			const glm::mat4 &viewProjection,
+			const AtlasQuadrant *region = nullptr,
+			bool clear = true
 		);
+
+		// Renders every shadow-casting local light's faces into the particle
+		// shadow atlas and fills `ParticleShadows`, or disables it.
+		bool RecordParticleShadowAtlas();
 
 		// `mirror-capture` and `mirror-overlay`: what a pane shows, and the
 		// panes composited back over the frame.

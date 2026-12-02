@@ -1673,6 +1673,14 @@ namespace engine::render {
 		return {written, dispatched.Count};
 	}
 
+	SDL_GPUTextureSamplerBinding Renderer::Impl::ParticleShadowAtlasBinding() const {
+		const bool live = ParticleShadows.Atlas.x > 0.5f && ParticleShadowAtlas != nullptr;
+		return SDL_GPUTextureSamplerBinding{
+			live ? ParticleShadowAtlas : FallbackTexture,
+			ShadowSampler != nullptr ? ShadowSampler : Textures.Sampler()
+		};
+	}
+
 	uint32_t Renderer::Impl::DrawParticles(
 		SDL_GPUCommandBuffer *command,
 		SDL_GPURenderPass *pass,
@@ -1885,10 +1893,11 @@ namespace engine::render {
 			material.Fog = glm::vec4{FogStart, FogEnd, 0.0f, 0.0f};
 			material.Eye = glm::vec4{eye.Position.X, eye.Position.Y, eye.Position.Z, 0.0f};
 			SDL_PushGPUFragmentUniformData(command, 0, &material, sizeof(material));
-			// Local lights sit after the transparent layer's capture block when one is bound.
-			SDL_PushGPUFragmentUniformData(
-				command, layer == TransparentLayerPhase::None ? 1 : 2, &lights, sizeof(lights)
-			);
+			// Local lights and their shadow atlas sit after the transparent
+			// layer's capture block and samplers when those are bound.
+			const uint32_t lightSlot = layer == TransparentLayerPhase::None ? 1 : 2;
+			SDL_PushGPUFragmentUniformData(command, lightSlot, &lights, sizeof(lights));
+			SDL_PushGPUFragmentUniformData(command, lightSlot + 1, &ParticleShadows, sizeof(ParticleShadows));
 
 			// **The fallback is bound rather than the sampler left unbound**,
 			// which is the rule `DrawSlots` follows: a shader declares a sampler
@@ -1899,6 +1908,8 @@ namespace engine::render {
 			binding.texture = sampled;
 			binding.sampler = Textures.Sampler();
 			SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+			const SDL_GPUTextureSamplerBinding shadowAtlas = ParticleShadowAtlasBinding();
+			SDL_BindGPUFragmentSamplers(pass, layer == TransparentLayerPhase::None ? 1 : 3, &shadowAtlas, 1);
 
 			// Four vertices a particle, as a strip. `first_instance` selects each
 			// surviving contiguous slice of the shared buffer.
@@ -2277,8 +2288,11 @@ namespace engine::render {
 		};
 		SDL_PushGPUFragmentUniformData(command, 0, &material, sizeof(material));
 		SDL_PushGPUFragmentUniformData(command, 1, &lights, sizeof(lights));
-		const SDL_GPUTextureSamplerBinding binding{FallbackTexture, Textures.Sampler()};
-		SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+		SDL_PushGPUFragmentUniformData(command, 2, &ParticleShadows, sizeof(ParticleShadows));
+		const std::array bindings{
+			SDL_GPUTextureSamplerBinding{FallbackTexture, Textures.Sampler()}, ParticleShadowAtlasBinding()
+		};
+		SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));
 		const uint32_t drawBudget =
 			std::min(GpuParticleFieldDrawBudget(state.ActiveCount) * 2, state.ActiveCount);
 		if (drawBudget == 0) return 0;

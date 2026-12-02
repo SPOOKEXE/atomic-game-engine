@@ -6,6 +6,8 @@ layout(location = 2) in vec3 inWorldPosition;
 layout(set = 2, binding = 0) uniform sampler2D particleTexture;
 layout(set = 3, binding = 0) uniform Material { vec4 Flags, Illumination, FogColour, Fog, Eye; } material;
 #define MEDIUM_LIGHTS_BINDING 1
+#define MEDIUM_SHADOW_BINDING 2
+#define MEDIUM_SHADOW_SAMPLER 1
 #include "medium-lighting.glsl"
 
 layout(location = 0) out vec4 outColour;
