@@ -3399,9 +3399,18 @@ namespace engine::render {
 		// of a pane wrapping to the far side of the picture.
 		bool EnsureSurfaceSampler();
 
+		// Sizes one surface slot's colour pair and depth. False when the slot
+		// has nothing to draw into this frame: the device refused a first
+		// build, or this frame already spent `MAX_SURFACE_ALLOCATIONS_PER_FRAME`
+		// and the slot waits, keeping whatever pair and picture it had.
 		bool EnsureSurface(
 			size_t viewport, size_t index, uint32_t width, uint32_t height, SDL_GPUTextureFormat format
 		);
+
+		// Surface slots built or resized during frame `FrameCounter`.
+		uint32_t SurfaceAllocationsThisFrame();
+		uint64_t SurfaceAllocationFrame = 0;
+		uint32_t SurfaceAllocations = 0;
 
 		// One portal level's colour and depth, at the size of the attachment the
 		// level above draws into.

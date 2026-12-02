@@ -372,6 +372,7 @@ namespace engine::render {
 		SurfaceInstances += view.SurfaceInstances;
 		SurfacePasses += view.SurfacePasses;
 		PortalPasses += view.PortalPasses;
+		SurfaceAllocations += view.SurfaceAllocations;
 		SurfaceBudgetExceeded = SurfaceBudgetExceeded || view.SurfaceBudgetExceeded;
 		RibbonVertices += view.RibbonVertices;
 		InstanceChunks += view.InstanceChunks;

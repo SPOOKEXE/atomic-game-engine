@@ -105,6 +105,11 @@ namespace engine::render {
 		// @since v0.15
 		uint32_t PortalPasses = 0;
 
+		// How many surface slots had their textures built or resized this
+		// frame. At most `MAX_SURFACE_ALLOCATIONS_PER_FRAME`; a view with more
+		// slots to size than that finishes over the following frames.
+		uint32_t SurfaceAllocations = 0;
+
 		// A requested visible subcapture could not fit its depth or pixel limit.
 		bool SurfaceBudgetExceeded = false;
 

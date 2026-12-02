@@ -20,6 +20,7 @@
 #include <cmath>
 #include <iostream>
 #include <span>
+#include <vector>
 
 TEST_SUITE_ID("engine.render.mirrorfixtures")
 
@@ -42,6 +43,21 @@ namespace {
 			}
 		}
 		return true;
+	}
+
+	// Renders `view` under a different ambient until every surface slot is
+	// built, which takes several frames for more slots than
+	// `MAX_SURFACE_ALLOCATIONS_PER_FRAME`. The view's own lighting then differs
+	// from what the slots hold, so the next frame captures every one of them.
+	void BuildSurfaces(engine::render::Renderer &renderer, engine::render::View &view) {
+		const auto ambient = view.Lighting.Ambient;
+		view.Lighting.Ambient = ambient * .5f;
+		engine::render::OverlayImage overlay;
+		bool built = false;
+		for (int frame = 0; frame < 64 && !built; ++frame)
+			built = renderer.Render(std::span(&view, 1), overlay, nullptr, false).SurfaceAllocations == 0;
+		view.Lighting.Ambient = ambient;
+		REQUIRE(built);
 	}
 }
 
@@ -185,6 +201,7 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 			surfaces[index].Height = 2;
 		}
 		view.Surfaces = surfaces;
+		BuildSurfaces(renderer, view);
 		render::OverlayImage overlay;
 		const auto frame = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
 		REQUIRE_FALSE(frame.SurfaceBudgetExceeded);
@@ -239,6 +256,7 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 		mirrorRows.push_back(redWall);
 		view.Instances = mirrorRows;
 		view.Surfaces = mirrorViews;
+		BuildSurfaces(renderer, view);
 		const auto lookupProbes = [] {
 			for (const auto &counter : core::Metrics::Snapshot().Counters)
 				if (counter.Name == core::Name("render.surface_lookup.probes")) return counter.Value;
@@ -628,4 +646,72 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 			CHECK(renderer.Render(std::span(&view, 1), overlay, nullptr, false).SurfacePasses == 0);
 		}
 	}
+}
+
+TEST_CASE(
+	"a view with many mirrors builds and resizes its surfaces a bounded number per frame",
+	"[render][gpu][mirror-fixture]"
+) {
+	// Every surface texture SDL creates is a submitted command buffer, so a
+	// view sizes its mirror slots over several frames, both when they are
+	// first built and when the view's target shrinks.
+	using namespace engine;
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	auto &renderer = fixture.Render;
+	graph::RenderGraph pipeline;
+	core::Name offender;
+	REQUIRE(
+		graph::Build(graph::DefaultWorldHdrDocument(), pipeline, offender) ==
+		graph::PipelineDocumentStatus::Ok
+	);
+	const core::Name pipelineName("mirror.many");
+	REQUIRE(renderer.SetPipeline(pipelineName, pipeline));
+
+	constexpr int SIDE = 8;
+	std::vector<render::SurfaceView> surfaces;
+	for (int row = 0; row < SIDE; ++row) {
+		for (int column = 0; column < SIDE; ++column) {
+			scene::SurfacePane pane;
+			pane.Centre = {(column - SIDE / 2 + .5f) * .5f, (row - SIDE / 2 + .5f) * .5f, -4};
+			pane.Normal = {0, 0, 1};
+			pane.First = {.2f, 0, 0};
+			pane.Second = {0, .2f, 0};
+			const auto eye = scene::ReflectCamera(pane, {}, {});
+			REQUIRE(eye.Renders);
+			render::SurfaceView &surface = surfaces.emplace_back();
+			surface.Index = static_cast<int16_t>(surfaces.size() - 1);
+			surface.Frame = eye.Frame;
+			surface.Projection = scene::SurfaceProjection(eye.Lens, eye.Frame);
+			surface.PaneCentre = pane.Centre;
+			surface.PaneNormal = pane.Normal;
+			surface.PaneFirst = pane.First;
+			surface.PaneSecond = pane.Second;
+			surface.Width = 64;
+			surface.Height = 64;
+		}
+	}
+	render::SceneTarget target{256, 256};
+	render::View view;
+	view.Pipeline = pipelineName;
+	view.Target = &target;
+	view.Surfaces = surfaces;
+	render::OverlayImage overlay;
+
+	// Each phase sizes every slot once, never more than the cap in a frame.
+	const auto settle = [&]() {
+		uint32_t total = 0;
+		uint32_t frames = 0;
+		for (int frame = 0; frame < 16; ++frame) {
+			const render::FrameResult result = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
+			REQUIRE(result.SurfaceAllocations <= render::MAX_SURFACE_ALLOCATIONS_PER_FRAME);
+			total += result.SurfaceAllocations;
+			frames += result.SurfaceAllocations > 0 ? 1 : 0;
+		}
+		CHECK(total == surfaces.size());
+		CHECK(frames == surfaces.size() / render::MAX_SURFACE_ALLOCATIONS_PER_FRAME);
+	};
+	settle();
+	target = {64, 64};
+	settle();
 }

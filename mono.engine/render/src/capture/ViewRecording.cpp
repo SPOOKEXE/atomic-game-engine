@@ -1280,7 +1280,13 @@ namespace engine::render {
 		// zero until a pane changes how much of the screen it covers, and as a
 		// spike on the frame it does - which is exactly the reading somebody
 		// chasing a hitch while walking towards a mirror needs.
+		//
+		// A slot `EnsureSurface` refuses sits this frame out, as one with no
+		// capture does: its pane keeps the picture it had. The per-frame
+		// allocation cap makes that the ordinary case on a resize of a view
+		// with many mirrors.
 		size_t liveCount = 0;
+		const uint32_t allocationsBefore = State->SurfaceAllocationsThisFrame();
 		{
 			ENGINE_PROFILE_CAT("ensure surfaces", core::ProfileCategory::Render);
 
@@ -1294,9 +1300,6 @@ namespace engine::render {
 								targetSlot, view.Index, capture.Width, capture.Height, MirrorFormat
 							)) {
 							accepted[liveCount++] = view;
-						} else {
-							EndIncompleteView();
-							return ViewStart::Abandoned;
 						}
 					}
 					continue;
@@ -1343,6 +1346,7 @@ namespace engine::render {
 			}
 		}
 		acceptedCount = liveCount;
+		result.SurfaceAllocations += State->SurfaceAllocationsThisFrame() - allocationsBefore;
 
 		// **Ordered from the first surface camera when there is one.** The
 		// blended sort is per view and there is only one scene range, so several

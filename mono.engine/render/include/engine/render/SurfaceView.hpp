@@ -399,4 +399,15 @@ namespace engine::render {
 	// @since v0.15
 	inline constexpr uint32_t MAX_SURFACE_DEPTH = 3;
 
+	// How many surface slots a renderer builds or resizes in one frame.
+	//
+	// SDL's Vulkan backend submits a command buffer for every texture it
+	// creates, and a slot is three textures. Those buffers queue behind the
+	// frames already on the GPU, so sizing every slot of a mirror-heavy view
+	// at once (a docked panel shrinking the viewport) puts hundreds of them in
+	// flight and exhausts the driver's host memory. The slots past this count
+	// wait for later frames and keep their last picture until then. See
+	// `FrameResult::SurfaceAllocations`.
+	inline constexpr uint32_t MAX_SURFACE_ALLOCATIONS_PER_FRAME = 16;
+
 }

@@ -1239,6 +1239,14 @@ namespace engine::render {
 		return true;
 	}
 
+	uint32_t Renderer::Impl::SurfaceAllocationsThisFrame() {
+		if (SurfaceAllocationFrame != FrameCounter) {
+			SurfaceAllocationFrame = FrameCounter;
+			SurfaceAllocations = 0;
+		}
+		return SurfaceAllocations;
+	}
+
 	bool Renderer::Impl::EnsureSurface(
 		size_t viewport, size_t index, uint32_t width, uint32_t height, SDL_GPUTextureFormat format
 	) {
@@ -1252,6 +1260,11 @@ namespace engine::render {
 			format == state.Format) {
 			return true;
 		}
+
+		if (SurfaceAllocationsThisFrame() >= MAX_SURFACE_ALLOCATIONS_PER_FRAME) {
+			return false;
+		}
+		++SurfaceAllocations;
 
 		if (!EnsureSurfaceSampler()) {
 			return false;
