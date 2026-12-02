@@ -81,6 +81,24 @@ namespace engine::render {
 			}
 			return bank.Mirrors[level].Targets[entry.Slot].Colour;
 		};
+		// The fields come first: a capture pass projects them, so a lamp shining
+		// into a hole lights the room a picture shows as it lights the eye's.
+		auto &pictureViews = bank.SeamPictureViews;
+		pictureViews.clear();
+		for (const uint16_t index : captures.Postorder) {
+			const auto &entry = captures.Entries[index];
+			if (refresh[entry.RootSlot]) {
+				pictureViews.push_back(entry.Matrices.ViewProjection);
+			}
+		}
+		if (!CaptureSeamLights(WorldColourTarget::Hdr, pictureViews)) {
+			return false;
+		}
+		// The atlas belongs to these passes only.
+		struct SeamSpillScope {
+			Impl *State;
+			~SeamSpillScope() { State->SeamSpillTexture = nullptr; }
+		} seamSpillScope{State};
 		for (const uint16_t index : captures.Postorder) {
 			const auto &entry = captures.Entries[index];
 			if (!refresh[entry.RootSlot]) {
@@ -173,7 +191,14 @@ namespace engine::render {
 			}
 			const SDL_GPUViewport viewport{0, 0, float(entry.Width), float(entry.Height), 0, 1};
 			auto *pass = OpenScenePass(
-				colour, depth, false, &viewport, SceneLights, nullptr, WorldColourTarget::Hdr, true
+				colour,
+				depth,
+				false,
+				&viewport,
+				SeamLightsFor(entry.Matrices.ViewProjection),
+				nullptr,
+				WorldColourTarget::Hdr,
+				true
 			);
 			if (pass == nullptr) {
 				return false;
@@ -407,6 +432,6 @@ namespace engine::render {
 		if (captureUploadedRibbons && !uploadRibbons(Request.RibbonVertices)) {
 			return false;
 		}
-		return CaptureSeamLights(WorldColourTarget::Hdr);
+		return true;
 	}
 }

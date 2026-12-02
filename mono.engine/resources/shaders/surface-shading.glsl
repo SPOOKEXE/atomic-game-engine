@@ -1,4 +1,5 @@
 #include "seam-mask.glsl"
+#include "seam-spill.glsl"
 #include "udim.glsl"
 
 layout(location = 0) in vec3 inNormal;
@@ -381,6 +382,17 @@ layout(set = 3, binding = 1) uniform Lights {
 	// x: how many of the arrays are in use. The rest is named so the struct's
 	// size is stated rather than implied.
 	vec4 Count;
+
+	// The seam light fields a portal or mirror capture pass projects, as
+	// `deferred-lighting.glsl` takes them, plus where each sits in the atlas
+	// bound at `surfaceMap` for draws that are not panes: xy the cell's first
+	// texel centre and zw its extent, in atlas UV. SeamCentre.w is zero for an
+	// empty slot and for every pass that is not a capture.
+	vec4 SeamCentre[2];
+	vec4 SeamOutward[2];
+	vec4 SeamFirst[2];
+	vec4 SeamSecond[2];
+	vec4 SeamAtlas[2];
 } lights;
 
 
@@ -434,6 +446,29 @@ vec3 LocalLight(vec3 normal) {
 		total += lights.Colour[index].rgb * (lambert * falloff);
 	}
 
+	return total;
+}
+
+// What the seam light fields add at this fragment: light from another room
+// arriving through a portal mouth, as deferred lighting projects it in the
+// eye's view. Only capture passes fill the projectors, and a pane draw binds
+// its own picture at `surfaceMap`, so panes take none.
+vec3 SeamSpillLight(vec3 normal, vec3 albedo) {
+	vec3 total = vec3(0.0);
+	if (lighting.Flags.z > 0.5) {
+		return total;
+	}
+	for (int seam = 0; seam < 2; seam++) {
+		vec2 uv;
+		float weight = SeamSpillWeight(
+			inWorldPosition, normal, lights.SeamCentre[seam], lights.SeamOutward[seam],
+			lights.SeamFirst[seam], lights.SeamSecond[seam], uv
+		);
+		if (weight > 0.0) {
+			vec2 cell = lights.SeamAtlas[seam].xy + uv * lights.SeamAtlas[seam].zw;
+			total += albedo * textureLod(surfaceMap, cell, 0.0).rgb * weight;
+		}
+	}
 	return total;
 }
 
@@ -621,7 +656,7 @@ void shadeSurface() {
 	vec3 ambientAlbedo = mix(albedo, baseReflectance, metalness);
 	vec3 ambient = ambientAlbedo * (lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * sky) * occlusion;
 	vec3 direct = (diffuse * lambert + specular) * lighting.Direct.rgb * shadow * WeatherShadowFactor(inWorldPosition);
-	vec3 lit = ambient + direct + diffuse * LocalLight(normal) + emissive;
+	vec3 lit = ambient + direct + diffuse * LocalLight(normal) + emissive + SeamSpillLight(normal, albedo);
 	lit = mix(lit, lighting.FogColour.rgb, FogFactor());
 
 	// **A portal pane reads the sub-render by screen position**, which is the

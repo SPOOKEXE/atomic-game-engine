@@ -2,6 +2,7 @@
 #include "projection.glsl"
 #include "ambient-lighting.glsl"
 #include "weather-shadow-lighting.glsl"
+#include "seam-spill.glsl"
 
 layout(location = 0) in vec2 inUv;
 
@@ -113,54 +114,18 @@ vec3 LocalLight(vec3 world, vec3 normal, vec3 albedo) {
 }
 
 // Light spilling out of one portal entrance: the matching capture, projected
-// from the mouth's rectangle onto nearby geometry.
-//
-// The seam is treated as a textured window: a receiver is projected back onto
-// the mouth's plane, the capture is sampled there, and the sample is attenuated
-// by distance from the plane, by incidence, and by how far outside the
-// rectangle the receiver sits. The cone widens with distance so the pool reads
-// as light through an opening rather than a hard-edged projector.
+// from the mouth's rectangle onto nearby geometry. See `seam-spill.glsl`.
 vec3 SeamSpill(int seam, vec3 world, vec3 normal, vec3 albedo) {
-	if (pass.SeamCentre[seam].w < 0.5) {
+	vec2 uv;
+	float weight = SeamSpillWeight(
+		world, normal, pass.SeamCentre[seam], pass.SeamOutward[seam], pass.SeamFirst[seam],
+		pass.SeamSecond[seam], uv
+	);
+	if (weight <= 0.0) {
 		return vec3(0.0);
 	}
-	vec3 outward = pass.SeamOutward[seam].xyz;
-	float range = pass.SeamOutward[seam].w;
-	vec3 offset = world - pass.SeamCentre[seam].xyz;
-	float depth = dot(offset, outward);
-	if (depth <= 0.0 || depth >= range) {
-		return vec3(0.0);
-	}
-
-	vec3 first = pass.SeamFirst[seam].xyz;
-	vec3 second = pass.SeamSecond[seam].xyz;
-	vec3 planar = offset - outward * depth;
-	float alongFirst = dot(planar, first) / max(dot(first, first), 1e-4);
-	float alongSecond = dot(planar, second) / max(dot(second, second), 1e-4);
-
-	// The 45-degree spread: a receiver one half-axis past the rim is still lit
-	// at one half-axis of depth. Sampling clamps to the rectangle, so the rim
-	// of the pool repeats the capture's edge rather than the void.
-	float spreadFirst = 1.0 + depth / max(length(first), 1e-3);
-	float spreadSecond = 1.0 + depth / max(length(second), 1e-3);
-	float outsideFirst = max(abs(alongFirst) - 1.0, 0.0) / max(spreadFirst - 1.0, 1e-3);
-	float outsideSecond = max(abs(alongSecond) - 1.0, 0.0) / max(spreadSecond - 1.0, 1e-3);
-	float fade = (1.0 - smoothstep(0.0, 1.0, outsideFirst)) * (1.0 - smoothstep(0.0, 1.0, outsideSecond));
-	if (fade <= 0.0) {
-		return vec3(0.0);
-	}
-
-	vec2 uv = vec2(clamp(alongFirst, -1.0, 1.0) * 0.5 + 0.5, 0.5 - clamp(alongSecond, -1.0, 1.0) * 0.5);
 	vec3 captured = seam == 0 ? texture(seamLightA, uv).rgb : texture(seamLightB, uv).rgb;
-
-	// Incidence is taken from the mouth's centre rather than the nearest rim
-	// point: light through a doorway arrives from the whole opening, and the
-	// rim direction is parallel to any floor the doorway meets - which would
-	// zero exactly the pool a lit door visibly throws.
-	float lambert = max(dot(normal, normalize(pass.SeamCentre[seam].xyz - world)), 0.0);
-	float ratio = depth / range;
-	float window = (1.0 - ratio * ratio) * (1.0 - ratio * ratio);
-	return albedo * captured * lambert * window * fade;
+	return albedo * captured * weight;
 }
 
 vec4 ShadeDeferred(out vec4 directionalResponse) {

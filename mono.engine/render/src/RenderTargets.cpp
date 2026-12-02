@@ -1644,6 +1644,27 @@ namespace engine::render {
 		return &target;
 	}
 
+	SDL_GPUTexture *Renderer::Impl::EnsureSeamAtlas(size_t viewport) {
+		SurfaceBank &bank = SurfacesAt(viewport);
+		if (bank.SeamAtlas != nullptr) {
+			return bank.SeamAtlas;
+		}
+		SDL_GPUTextureCreateInfo atlas{};
+		atlas.type = SDL_GPU_TEXTURETYPE_2D;
+		atlas.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+		atlas.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+		atlas.width = SEAM_LIGHT_RESOLUTION * 2;
+		atlas.height = SEAM_LIGHT_RESOLUTION * 2;
+		atlas.layer_count_or_depth = 1;
+		atlas.num_levels = 1;
+		atlas.sample_count = SDL_GPU_SAMPLECOUNT_1;
+		bank.SeamAtlas = gpu::CreateTexture(Device, &atlas);
+		if (bank.SeamAtlas == nullptr) {
+			ENGINE_ERROR("viewport {} seam light atlas: {}", viewport, SDL_GetError());
+		}
+		return bank.SeamAtlas;
+	}
+
 	bool Renderer::Impl::EnsureOverlay(int width, int height) {
 		if (OverlayTexture && width == OverlayWidth && height == OverlayHeight) {
 			return true;

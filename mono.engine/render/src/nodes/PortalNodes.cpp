@@ -25,7 +25,7 @@
 
 namespace engine::render {
 
-	bool ViewRecording::CaptureSeamLights(WorldColourTarget colour) {
+	bool ViewRecording::CaptureSeamLights(WorldColourTarget colour, std::span<const glm::mat4> pictureViews) {
 		ENGINE_PROFILE("capture seam light fields");
 		const auto &portalOf = PortalOf;
 		const size_t targetSlot = Request.TargetSlot;
@@ -50,10 +50,42 @@ namespace engine::render {
 			bool WasReady = false;
 			float ScreenCoverage = 0.0f;
 			float InfluenceDistance = 0.0f;
+			// Whether the spill reaches the eye's own frustum.
+			bool Eye = false;
+			// The largest share of any capture pass the spill covers, or below
+			// zero when it reaches none of them.
+			float PictureCoverage = -1.0f;
 		};
 		std::array<Candidate, MAX_SEAM_LIGHT_TARGETS> candidates;
 		size_t candidateCount = 0;
 		const graph::Frustum viewFrustum = graph::Frustum::FromViewProjection(Matrices.ViewProjection);
+		const auto pictureCoverage = [&](const SeamLightProjector &projector) {
+			float best = -1.0f;
+			for (const glm::mat4 &picture : pictureViews) {
+				if (SeamLightMayAffect(projector, graph::Frustum::FromViewProjection(picture))) {
+					best = std::max(best, SeamLightScreenCoverage(projector, picture));
+				}
+			}
+			return best;
+		};
+		const auto consider = [&](const PortalView &portal, const SeamLightProjector &projector) {
+			const bool eye = SeamLightMayAffect(projector, viewFrustum);
+			const float picture = pictureCoverage(projector);
+			if (!eye && picture < 0.0f) {
+				return;
+			}
+			candidates[candidateCount++] = {
+				.Portal = &portal,
+				.Projector = projector,
+				.WasReady = matchesProjector(bank.SeamLights[projector.Index], projector),
+				.ScreenCoverage = SeamLightScreenCoverage(projector, Matrices.ViewProjection),
+				.InfluenceDistance = SeamLightStaticInfluenceDistanceSquared(
+					projector, State->VisibleInstances, State->DrawOrder, Request.VisibilityCameraFrame.Position
+				),
+				.Eye = eye,
+				.PictureCoverage = picture,
+			};
+		};
 		// Supplemental local-light and emissive radiance arriving from the far room.
 		// Ambient, sky and the shared world sun already illuminate the receiver;
 		// including them here would add the same global illumination twice.
@@ -66,73 +98,54 @@ namespace engine::render {
 				continue;
 			}
 			const PortalView &portal = *portalOf[slot];
+			const float reach = 2.0f * std::max(portal.First.Magnitude() + portal.Second.Magnitude(), 1.0f);
 			if (portal.ExternalImage) {
 				const auto *imported =
 					State->FindPortalImport(*Request.Source, targetSlot, portal, command, true);
 				if (imported == nullptr || portal.LightOutward.Magnitude() < .999f ||
 					portal.LightOutward.Magnitude() > 1.001f)
 					continue;
-				const float reach =
-					2.0f * std::max(portal.First.Magnitude() + portal.Second.Magnitude(), 1.0f);
 				const size_t side = portal.LightOutward.Dot(portal.Normal) >= 0 ? 0 : 1;
-				const SeamLightProjector projector{
-					.Centre = portal.Centre,
-					.Outward = portal.LightOutward,
-					.First = portal.First,
-					.Second = portal.Second,
-					.Range = reach,
-					.Index = slot * SEAM_LIGHT_SIDES + side,
-				};
-				if (SeamLightMayAffect(projector, viewFrustum)) {
-					candidates[candidateCount++] = {
-						.Portal = &portal,
-						.Projector = projector,
-						.WasReady = matchesProjector(bank.SeamLights[projector.Index], projector),
-						.ScreenCoverage = SeamLightScreenCoverage(projector, Matrices.ViewProjection),
-						.InfluenceDistance = SeamLightStaticInfluenceDistanceSquared(
-							projector,
-							State->VisibleInstances,
-							State->DrawOrder,
-							Request.VisibilityCameraFrame.Position
-						),
-					};
-				}
+				consider(
+					portal,
+					{
+						.Centre = portal.Centre,
+						.Outward = portal.LightOutward,
+						.First = portal.First,
+						.Second = portal.Second,
+						.Range = reach,
+						.Index = slot * SEAM_LIGHT_SIDES + side,
+					}
+				);
 				continue;
 			}
 
 			for (size_t side = 0; side < SEAM_LIGHT_SIDES; side++) {
-				const core::Vector3 outward = portal.Normal * (side == 0 ? 1.0f : -1.0f);
-				const float reach =
-					2.0f * std::max(portal.First.Magnitude() + portal.Second.Magnitude(), 1.0f);
-				const SeamLightProjector projector{
-					.Centre = portal.Centre,
-					.Outward = outward,
-					.First = portal.First,
-					.Second = portal.Second,
-					.Range = reach,
-					.Index = slot * SEAM_LIGHT_SIDES + side,
-				};
-				if (!SeamLightMayAffect(projector, viewFrustum)) {
-					continue;
-				}
-				candidates[candidateCount++] = {
-					.Portal = &portal,
-					.Projector = projector,
-					.WasReady = matchesProjector(bank.SeamLights[projector.Index], projector),
-					.ScreenCoverage = SeamLightScreenCoverage(projector, Matrices.ViewProjection),
-					.InfluenceDistance = SeamLightStaticInfluenceDistanceSquared(
-						projector,
-						State->VisibleInstances,
-						State->DrawOrder,
-						Request.VisibilityCameraFrame.Position
-					),
-				};
+				consider(
+					portal,
+					{
+						.Centre = portal.Centre,
+						.Outward = portal.Normal * (side == 0 ? 1.0f : -1.0f),
+						.First = portal.First,
+						.Second = portal.Second,
+						.Range = reach,
+						.Index = slot * SEAM_LIGHT_SIDES + side,
+					}
+				);
 			}
 		}
+		// Fields the eye sees rank first, as deferred lighting ranks them. Fields
+		// only a picture sees follow, by how much of that picture they cover.
 		std::sort(
 			candidates.begin(),
 			candidates.begin() + static_cast<std::ptrdiff_t>(candidateCount),
 			[](const Candidate &left, const Candidate &right) {
+				if (left.Eye != right.Eye) return left.Eye;
+				if (!left.Eye) {
+					if (left.PictureCoverage != right.PictureCoverage)
+						return left.PictureCoverage > right.PictureCoverage;
+					return left.Projector.Index < right.Projector.Index;
+				}
 				return SeamLightCaptureBefore(
 					left.WasReady,
 					left.InfluenceDistance,
@@ -145,14 +158,28 @@ namespace engine::render {
 				);
 			}
 		);
+		// The eye keeps its own budget, so a picture never takes a field from it.
+		std::array<const Candidate *, MAX_SEAM_LIGHT_CAPTURES> chosen{};
+		size_t chosenCount = 0;
+		size_t eyeTaken = 0;
+		size_t pictureTaken = 0;
+		for (size_t index = 0; index < candidateCount; index++) {
+			const Candidate &candidate = candidates[index];
+			if (candidate.Eye && eyeTaken < MAX_SEAM_LIGHTS) {
+				eyeTaken++;
+				chosen[chosenCount++] = &candidate;
+			} else if (candidate.PictureCoverage >= 0.0f && pictureTaken < MAX_SEAM_LIGHTS) {
+				pictureTaken++;
+				chosen[chosenCount++] = &candidate;
+			}
+		}
 
 		// A field is captured only when its bounded spill can reach the main
-		// camera frustum. This is not a mouth-FOV test: an offscreen doorway stays
-		// when its light pool reaches visible ground.
+		// camera frustum or a capture pass. This is not a mouth-FOV test: an
+		// offscreen doorway stays when its light pool reaches visible ground.
 		std::array<bool, MAX_SEAM_LIGHT_TARGETS> selected{};
-		for (size_t candidateIndex = 0; candidateIndex < std::min(candidateCount, MAX_SEAM_LIGHTS);
-			 candidateIndex++) {
-			const Candidate &candidate = candidates[candidateIndex];
+		for (size_t chosenIndex = 0; chosenIndex < chosenCount; chosenIndex++) {
+			const Candidate &candidate = *chosen[chosenIndex];
 			const PortalView &portal = *candidate.Portal;
 			const SeamLightProjector &projector = candidate.Projector;
 			const core::Vector3 &outward = projector.Outward;
@@ -263,7 +290,101 @@ namespace engine::render {
 		for (size_t index = 0; index < MAX_SEAM_LIGHT_TARGETS; index++) {
 			if (!selected[index]) bank.SeamLights[index].Ready = false;
 		}
+		PackSeamLightAtlas(!pictureViews.empty());
 		return true;
+	}
+
+	void ViewRecording::PackSeamLightAtlas(bool pictures) {
+		static_assert(MAX_SEAM_LIGHT_CAPTURES <= 4, "the atlas holds two by two cells");
+		Impl::SurfaceBank &bank = *Bank;
+		State->SeamSpillTexture = nullptr;
+		size_t cell = 0;
+		for (Impl::SeamLightTarget &field : bank.SeamLights) {
+			field.Atlas = glm::vec4{};
+			if (!pictures || !field.Ready || field.Colour == nullptr || cell >= MAX_SEAM_LIGHT_CAPTURES) {
+				continue;
+			}
+			SDL_GPUTexture *const atlas = State->EnsureSeamAtlas(Request.TargetSlot);
+			if (atlas == nullptr) {
+				return;
+			}
+			const uint32_t x = static_cast<uint32_t>(cell % 2) * SEAM_LIGHT_RESOLUTION;
+			const uint32_t y = static_cast<uint32_t>(cell / 2) * SEAM_LIGHT_RESOLUTION;
+			SDL_GPUBlitInfo blit{};
+			blit.source.texture = field.Colour;
+			blit.source.w = field.Width;
+			blit.source.h = field.Height;
+			blit.destination.texture = atlas;
+			blit.destination.x = x;
+			blit.destination.y = y;
+			blit.destination.w = SEAM_LIGHT_RESOLUTION;
+			blit.destination.h = SEAM_LIGHT_RESOLUTION;
+			blit.load_op = SDL_GPU_LOADOP_DONT_CARE;
+			blit.filter = SDL_GPU_FILTER_LINEAR;
+			// Last frame's passes may still read the atlas; the first write
+			// of a frame takes a fresh one rather than waiting on them.
+			blit.cycle = cell == 0;
+			SDL_BlitGPUTexture(Command, &blit);
+			// Inset half a texel, so filtering at a cell's rim never reads
+			// its neighbour.
+			constexpr float SIZE = static_cast<float>(SEAM_LIGHT_RESOLUTION * 2);
+			field.Atlas = glm::vec4{
+				(static_cast<float>(x) + 0.5f) / SIZE,
+				(static_cast<float>(y) + 0.5f) / SIZE,
+				(static_cast<float>(SEAM_LIGHT_RESOLUTION) - 1.0f) / SIZE,
+				(static_cast<float>(SEAM_LIGHT_RESOLUTION) - 1.0f) / SIZE,
+			};
+			State->SeamSpillTexture = atlas;
+			cell++;
+		}
+	}
+
+	LightUniforms ViewRecording::SeamLightsFor(const glm::mat4 &viewProjection) const {
+		LightUniforms lights = SceneLights;
+		if (State->SeamSpillTexture == nullptr) {
+			return lights;
+		}
+		struct Packed {
+			const Impl::SeamLightTarget *Field = nullptr;
+			float Coverage = 0.0f;
+			size_t Index = 0;
+		};
+		std::array<Packed, MAX_SEAM_LIGHT_CAPTURES> packed{};
+		size_t packedCount = 0;
+		const graph::Frustum frustum = graph::Frustum::FromViewProjection(viewProjection);
+		for (size_t index = 0; index < MAX_SEAM_LIGHT_TARGETS && packedCount < packed.size(); index++) {
+			const Impl::SeamLightTarget &field = Bank->SeamLights[index];
+			if (!field.Ready || field.Atlas.z <= 0.0f) {
+				continue;
+			}
+			const SeamLightProjector projector{
+				.Centre = {field.Centre.x, field.Centre.y, field.Centre.z},
+				.Outward = {field.Outward.x, field.Outward.y, field.Outward.z},
+				.First = {field.First.x, field.First.y, field.First.z},
+				.Second = {field.Second.x, field.Second.y, field.Second.z},
+				.Range = field.Outward.w,
+				.Index = index,
+			};
+			if (SeamLightMayAffect(projector, frustum)) {
+				packed[packedCount++] = {&field, SeamLightScreenCoverage(projector, viewProjection), index};
+			}
+		}
+		std::sort(
+			packed.begin(),
+			packed.begin() + static_cast<std::ptrdiff_t>(packedCount),
+			[](const Packed &left, const Packed &right) {
+				return left.Coverage != right.Coverage ? left.Coverage > right.Coverage : left.Index < right.Index;
+			}
+		);
+		for (size_t slot = 0; slot < MAX_SEAM_LIGHTS && slot < packedCount; slot++) {
+			const Impl::SeamLightTarget &field = *packed[slot].Field;
+			lights.SeamCentre[slot] = glm::vec4{field.Centre.x, field.Centre.y, field.Centre.z, 1.0f};
+			lights.SeamOutward[slot] = field.Outward;
+			lights.SeamFirst[slot] = field.First;
+			lights.SeamSecond[slot] = field.Second;
+			lights.SeamAtlas[slot] = field.Atlas;
+		}
+		return lights;
 	}
 
 	void ViewRecording::RegisterPortalNodes(ContextNodeTable<ViewRecording> &frameNodes) {
@@ -294,7 +415,6 @@ namespace engine::render {
 		const glm::mat4 &lightViewProjection = recording.LightViewProjection;
 		const scene::ScenePlan &plan = recording.Plan;
 		const uint32_t sceneCount = recording.SceneCount;
-		const LightUniforms &lightUniforms = recording.SceneLights;
 		const auto enterNamedPass = [&recording](
 										core::Name name, SDL_GPUCommandBuffer *recordedCommand = nullptr
 									) { recording.EnterNamedPass(name, recordedCommand); };
@@ -430,14 +550,19 @@ namespace engine::render {
 			// The depth is bounded by `MAX_PORTAL_DEPTH`, so the recursion is four
 			// deep at worst and the indirection is paid once per hole per level
 			// beside a whole scene render.
-			std::function<void(const scene::CameraMatrices &, const core::CFrame &, uint32_t, int16_t)>
+			//
+			// With `gather` set it records nothing and only collects each
+			// sub-camera's view-projection, so the seam fields those pictures
+			// need can be captured before the pictures are.
+			std::function<void(const scene::CameraMatrices &, const core::CFrame &, uint32_t, int16_t, bool)>
 				fillLevel;
 			bool weatherCaptureFailed = false;
 
 			fillLevel = [&](const scene::CameraMatrices &from,
 							const core::CFrame &fromFrame,
 							uint32_t level,
-							int16_t skip) {
+							int16_t skip,
+							bool gather) {
 				for (size_t slot = 0; slot < scene::MAX_SURFACES; slot++) {
 					if (portalOf[slot] == nullptr) {
 						continue;
@@ -464,8 +589,12 @@ namespace engine::render {
 					const SubCamera sub = subCameraFor(portal, fromFrame);
 
 					if (level > 0) {
-						fillLevel(sub.Matrices, sub.Frame, level - 1, portal.Partner);
+						fillLevel(sub.Matrices, sub.Frame, level - 1, portal.Partner, gather);
 						if (weatherCaptureFailed) return;
+					}
+					if (gather) {
+						bank.SeamPictureViews.push_back(sub.Matrices.ViewProjection);
+						continue;
 					}
 
 					if (!recording.AdmitSurfaceCapture(sceneWidth, sceneHeight, portalLevels - level)) {
@@ -506,7 +635,7 @@ namespace engine::render {
 						target->Depth,
 						false,
 						&portalViewport,
-						lightUniforms,
+						recording.SeamLightsFor(sub.Matrices.ViewProjection),
 						nullptr,
 						WorldColourTarget::Hdr,
 						true
@@ -692,14 +821,22 @@ namespace engine::render {
 				}
 			};
 
+			bank.SeamPictureViews.clear();
 			fillLevel(
-				recording.BehaviourMatrices, recording.Request.VisibilityCameraFrame, portalLevels - 1, -1
+				recording.BehaviourMatrices, recording.Request.VisibilityCameraFrame, portalLevels - 1, -1, true
 			);
-			if (weatherCaptureFailed) return false;
-
-			if (!recording.CaptureSeamLights(WorldColourTarget::Display)) {
+			if (!recording.CaptureSeamLights(WorldColourTarget::Display, bank.SeamPictureViews)) {
 				return false;
 			}
+			// The atlas belongs to the picture passes only.
+			struct SeamSpillScope {
+				Impl *State;
+				~SeamSpillScope() { State->SeamSpillTexture = nullptr; }
+			} seamSpillScope{State};
+			fillLevel(
+				recording.BehaviourMatrices, recording.Request.VisibilityCameraFrame, portalLevels - 1, -1, false
+			);
+			if (weatherCaptureFailed) return false;
 		} else {
 			// No capture can name these fields this frame. Retire them together so
 			// a disabled portal cannot leave a previous room lighting the view.

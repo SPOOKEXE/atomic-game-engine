@@ -805,6 +805,119 @@ TEST_CASE(
 }
 
 TEST_CASE(
+	"a portal picture shows light carried into its room through another mouth",
+	"[render][gpu][portal-radiance][.]"
+) {
+	// Mouth A at the origin opens onto mouth B at x=100; light from A's front
+	// room reaches B's back room through B's seam field. The eye stands in A's
+	// front room looking into A, so the room it sees is B's back room, lit only
+	// by that field: the red emitter behind the eye is 100 away from it.
+	constexpr float EMISSION = 128.0f / 255.0f;
+	FixtureDevice fixture;
+	fixture.Initialise();
+	auto &renderer = fixture.Render;
+	(void)Install(renderer);
+	auto document = graph::DefaultWorldHdrDocument();
+	const core::Name pipelineName("portal.carried-radiance"), captureName("carried-radiance-export");
+	document.Record(
+		{.Kind = graph::EditKind::AddNode,
+		 .Name = captureName,
+		 .NodeKind = core::Name("capture"),
+		 .Scope = graph::NodeScope::Frame}
+	);
+	document.Record(
+		{.Kind = graph::EditKind::Reads, .Target = core::Name("lens-b"), .Key = core::Name("source")}
+	);
+	graph::RenderGraph graph;
+	core::Name offender;
+	REQUIRE(graph::Build(document, graph, offender) == graph::PipelineDocumentStatus::Ok);
+	REQUIRE(renderer.SetPipeline(pipelineName, graph));
+	std::array<scene::DrawInstance, 4> rows;
+	for (size_t index = 0; index < rows.size(); index++) {
+		rows[index].Source = index + 1;
+		rows[index].Mesh = CUBE;
+		rows[index].Texture = WHITE;
+		rows[index].Tint = {1, 1, 1};
+		rows[index].CastShadow = false;
+	}
+	// The two panes.
+	rows[0].HalfExtent = {4, 4, .01f};
+	rows[0].Surface = 0;
+	rows[1].Frame.Position = {100, 0, 0};
+	rows[1].HalfExtent = {4, 4, .01f};
+	rows[1].Surface = 1;
+	// The receiver in B's back room, square to the mouth.
+	rows[2].Frame.Position = {100, 0, -3};
+	rows[2].HalfExtent = {10, 10, .01f};
+	// The red emitter in A's front room, behind the eye.
+	rows[3].Frame.Position = {0, 0, 7};
+	rows[3].HalfExtent = {10, 10, .01f};
+	rows[3].Tint = {};
+	rows[3].EmissiveMap = WHITE;
+	rows[3].EmissiveTint = {1, 0, 0};
+	rows[3].EmissiveStrength = EMISSION;
+	std::array<render::PortalView, 2> portals;
+	for (size_t index = 0; index < portals.size(); index++) {
+		auto &portal = portals[index];
+		portal.Index = static_cast<int16_t>(index);
+		portal.Partner = static_cast<int16_t>(1 - index);
+		portal.Centre = rows[index].Frame.Position;
+		portal.Normal = {0, 0, 1};
+		portal.First = {4, 0, 0};
+		portal.Second = {0, 4, 0};
+		portal.Warp.Frame.Position = {index ? -100.0f : 100.0f, 0, 0};
+	}
+	const render::SceneTarget target{65, 37};
+	render::View view;
+	view.World = 1650;
+	view.WorldName = core::Name("radiance.carried");
+	view.Pipeline = pipelineName;
+	view.Target = &target;
+	view.Instances = rows;
+	view.Portals = portals;
+	view.CameraFrame = CFrame::LookAt({0, 0, 5}, {0, 0, 0});
+	view.Camera.NearPlane = .1f;
+	view.Camera.FarPlane = 32;
+	view.OverrideLighting = true;
+	view.Lighting.Ambient = {.25f, .25f, .25f};
+	view.Lighting.Direct = {};
+	REQUIRE(render::RequestResourceImage(renderer, {1, pipelineName, captureName, 0}));
+	render::OverlayImage overlay;
+	const auto frame = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
+	CHECK(frame.PortalPasses > 0);
+	std::optional<render::ResourceImage> captured;
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	while (!captured && std::chrono::steady_clock::now() < deadline) {
+		captured = render::TakeResourceImage(renderer, 1);
+		if (!captured) SDL_Delay(1);
+	}
+	REQUIRE(captured.has_value());
+	REQUIRE(captured->Status == render::ResourceImageStatus::Ok);
+	const auto channel = [&](uint32_t x, uint32_t y, size_t index) {
+		const size_t byte = y * captured->RowStride + x * 8 + index * 2;
+		const uint16_t half = std::to_integer<uint16_t>(captured->Pixels[byte]) |
+							  (std::to_integer<uint16_t>(captured->Pixels[byte + 1]) << 8);
+		REQUIRE((half & 0x8000) == 0);
+		const int exponent = (half >> 10) & 31;
+		REQUIRE(exponent < 31);
+		return exponent == 0 ? std::ldexp(static_cast<float>(half & 1023), -24)
+							 : std::ldexp(1.0f + (half & 1023) / 1024.0f, exponent - 15);
+	};
+	// At the optical centre the receiver faces the mouth from depth 2.99, and
+	// the mouth's half axes give a reach of 16, as in the eye-view case above.
+	const double falloff = 1 - std::pow(2.99 / 16, 2);
+	const double red = .25 + EMISSION * falloff * falloff;
+	std::cout << "portal carried radiance red=" << channel(32, 18, 0) << " expected=" << red << '\n';
+	for (uint32_t y = 16; y <= 20; y++)
+		for (uint32_t x = 30; x <= 34; x++) {
+			CHECK(channel(x, y, 0) > .5f);
+			CHECK(std::abs(channel(x, y, 1) - .25f) < 1.0f / 4096);
+			CHECK(std::abs(channel(x, y, 2) - .25f) < 1.0f / 4096);
+		}
+	CHECK(std::abs(channel(32, 18, 0) - red) < 4.0 / 1024);
+}
+
+TEST_CASE(
 	"first-person body exclusion preserves the character through a local portal",
 	"[render][gpu][portal-character][eye-body][.]"
 ) {

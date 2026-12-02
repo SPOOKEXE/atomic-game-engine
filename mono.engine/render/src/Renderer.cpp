@@ -1263,6 +1263,9 @@ namespace engine::render {
 					gpu::ReleaseTexture(device, target.Depth);
 				}
 			}
+			if (bank.SeamAtlas) {
+				gpu::ReleaseTexture(device, bank.SeamAtlas);
+			}
 		}
 		State->SurfaceBanks.clear();
 		if (State->SurfaceSampler) {

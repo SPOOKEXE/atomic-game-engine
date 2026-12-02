@@ -445,13 +445,19 @@ namespace engine::render {
 				// undefined behaviour on some backends and a validation error on
 				// others. Those two are genuinely absent features rather than
 				// defaulted ones, and their uniform flags still say so.
+				// A draw with no surface image of its own reads the seam light
+				// atlas there instead while a capture pass records; the shader
+				// only samples it for draws that are not panes.
 				// **A fourth sampler for the beams**, bound from the member
 				// rather than passed in: which holes transport a shadow is a
 				// property of the frame and not of one draw, and threading it
 				// through would put it in a signature five passes call.
 				const SDL_GPUTextureSamplerBinding samplers[] = {
 					{shadow != nullptr ? shadow : FallbackTexture, sampledShadowSampler},
-					{surface != nullptr ? surface : FallbackTexture, fallbackSampler},
+					{surface != nullptr			   ? surface
+					 : SeamSpillTexture != nullptr ? SeamSpillTexture
+												   : FallbackTexture,
+					 fallbackSampler},
 					{sampled != nullptr ? sampled : FallbackTexture, materialSampler},
 					{BeamTexture != nullptr ? BeamTexture : FallbackTexture, sampledBeamSampler},
 					{normal != nullptr ? normal : FallbackTexture, materialSampler},
