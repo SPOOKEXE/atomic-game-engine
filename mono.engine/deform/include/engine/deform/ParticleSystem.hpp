@@ -132,6 +132,8 @@ namespace engine::deform {
 	private:
 		void Substep(float h, const Settings &settings, std::span<const Collider> colliders);
 		void CollideSelf(float thickness);
+		// Inverse masses with pinned particles zeroed, for one substep.
+		std::vector<float> Weights;
 		std::vector<uint32_t> Neighbours;
 		std::vector<uint32_t> NeighbourStart;
 		size_t NeighbourLinks = SIZE_MAX;

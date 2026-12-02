@@ -73,7 +73,7 @@ CODE REVIEW:
 PLUGIN-TO-STUDIO-NATIVE:
 - [_] Bring native cloth simulation to the engine from private plugin. Create lattices and a interface surrounding groups of lattices, adding ways to combine the edge of a lattice to another, edit properties like rigidity, elasticity, anchor points for cloth (i.e. they dont move from this location/attachment, they're stuck there), and a way to attach it to a mesh edge/vertex/etc so it follows it, etc, far easier.
 - [_] Bring native soft-bodies to the engine from private plugin. Create meshes that act as soft bodies, creasing layers, soft layers that give way to objects, deforms the mesh, has physics colliders, maybe a "true position" and "deform position" preview modes where it shows a adornee of the mesh in its true location without soft-body deforming and then adornee of its soft-body deformed location.
-- [_] Make new demos and move current for cloth simulation and the native soft-bodies from plugin.
+- [x] Make new demos and move current for cloth simulation and the native soft-bodies from plugin.
 - [x] Add an engine-level way to get the location of a vertex in a mesh in real-time (only track selected ones when it exists). Need a way to check if the mesh is still alive as well. Maybe something like MeshTracker (with settings to disable options like surface normal direction + color) -> TrackedVertex/TrackedTriangle -> State + Position + Surfance Normal (direction) + Color, etc. Also accounts for pbr items.
 - [x] Build the raycast library up using what the plugin lacks (and what luau code ended up needing) as new luau library (functions). Both standalone math and other class items.
 - [x] Build up the SurfacePoint in the engine as well, could fall under MeshTracker or another service.

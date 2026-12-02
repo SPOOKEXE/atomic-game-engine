@@ -138,11 +138,21 @@ namespace engine::deform {
 			Positions[i] = Positions[i] + velocity + gravity;
 		}
 
+		// Pinned particles go on their targets first and weigh nothing to the
+		// constraints, so links pull the cloth toward a pin instead of the pin
+		// toward the cloth.
+		Weights.assign(InverseMasses.begin(), InverseMasses.end());
+		for (const Anchor &anchor : Anchors) {
+			if (anchor.Particle >= n || anchor.Strength < 1.0f) continue;
+			Positions[anchor.Particle] = anchor.Target;
+			Weights[anchor.Particle] = 0.0f;
+		}
+
 		const float h2 = h * h;
 		for (int iteration = 0; iteration < std::clamp(settings.Iterations, 1, 64); ++iteration) {
 			for (const Link &link : Links) {
 				if (link.Torn) continue;
-				const float wa = InverseMasses[link.A], wb = InverseMasses[link.B];
+				const float wa = Weights[link.A], wb = Weights[link.B];
 				const float w = wa + wb;
 				if (w == 0.0f) continue;
 				const Vector3 d = Positions[link.B] - Positions[link.A];
@@ -159,7 +169,7 @@ namespace engine::deform {
 				float w[4], wsum = 0.0f;
 				for (int k = 0; k < 4; ++k) {
 					p[k] = &Positions[volume.Particles[k]];
-					w[k] = InverseMasses[volume.Particles[k]];
+					w[k] = Weights[volume.Particles[k]];
 				}
 				// Gradients of six times the volume with respect to each corner.
 				const Vector3 g[4] = {
@@ -178,7 +188,8 @@ namespace engine::deform {
 			}
 		}
 
-		// Anchors after links, so a pinned particle ends the substep pinned.
+		// Anchors after links too: a partial pull acts on the solved position,
+		// and a pin ends the substep exactly on its target.
 		for (const Anchor &anchor : Anchors) {
 			if (anchor.Particle >= n) continue;
 			const float strength = std::clamp(anchor.Strength, 0.0f, 1.0f);
