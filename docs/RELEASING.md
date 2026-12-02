@@ -108,9 +108,10 @@ input also builds the `bench` preset and runs
    `gh release create --generate-notes` (or `gh release upload --clobber` if the
    release already exists).
 
-`.github/workflows/version-impact.yml` is separate: on pull requests touching
-engine or build paths it compares demo benchmarks against a baseline branch. It
-does not build release artifacts.
+Demo benchmarks are compared locally, not in CI: `just demo-impact` once per
+version, with `docs/VERSION_IMPACT.md` committed.
+`.github/workflows/version-impact-recorded.yml` only checks on pull requests
+that the document measures the version in `VERSION`.
 
 ---
 
