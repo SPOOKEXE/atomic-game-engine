@@ -18,6 +18,7 @@
 #include <engine/scene/environment/Sunlight.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -609,10 +610,44 @@ namespace engine::scene {
 	}
 
 	bool PortalCrossing(ecs::Store &store, const Vector3 &from, const Vector3 &to, PortalHop &hop) {
-		std::vector<PortalSeam> &seams = Seams();
-		// A crossing returns entities and geometry, never the presentation paths.
-		GatherSeams(store, seams, false);
-		return NearestCrossing(seams, from, to, hop) != nullptr;
+		// **Gathered once per world state, not once per ray.** A character casts
+		// several portal rays a tick and every one used to walk every portal and
+		// recompute its faces. The seams are a function of the portals, the
+		// cameras, the placements and sizes of their panes, and the hierarchy,
+		// so the list is reused while none of those has moved. A component whose
+		// mutable pointer has escaped cannot vouch for itself and is gathered
+		// fresh every time, which is the old behaviour.
+		struct SeamCache {
+			uint64_t Identity = 0;
+			uint64_t Layout = 0;
+			std::array<uint64_t, 4> Versions{};
+			bool Valid = false;
+			std::vector<PortalSeam> Seams;
+		};
+		static thread_local SeamCache cache;
+		const std::array<ecs::ComponentId, 4> inputs{
+			ecs::Components::Of<Portal>(),
+			ecs::Components::Of<SurfaceCamera>(),
+			ecs::Components::Of<Transform>(),
+			ecs::Components::Of<Bounds>(),
+		};
+		std::array<uint64_t, 4> versions{};
+		bool trusted = true;
+		for (size_t at = 0; at < inputs.size(); at++) {
+			trusted = trusted && !store.ComponentMutationEscaped(inputs[at]);
+			versions[at] = store.ComponentMutationVersion(inputs[at]);
+		}
+		const bool fresh = trusted && cache.Valid && cache.Identity == store.Identity() &&
+						   cache.Layout == store.LayoutRevision() && cache.Versions == versions;
+		if (!fresh) {
+			// A crossing returns entities and geometry, never the presentation paths.
+			GatherSeams(store, cache.Seams, false);
+			cache.Identity = store.Identity();
+			cache.Layout = store.LayoutRevision();
+			cache.Versions = versions;
+			cache.Valid = trusted;
+		}
+		return NearestCrossing(cache.Seams, from, to, hop) != nullptr;
 	}
 
 	bool PortalCrossing(ecs::Store &store, const Vector3 &from, const Vector3 &to, SeamTransform &through) {
