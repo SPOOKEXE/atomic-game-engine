@@ -37,7 +37,7 @@
 
 #include <engine/core/types/Vector2.hpp>
 #include <engine/gui/DrawList.hpp>
-#include <engine/render/Renderer.hpp>
+#include <engine/render/interface/FrameOverlayHook.hpp>
 
 #include <cstdint>
 #include <functional>
@@ -48,6 +48,10 @@ union SDL_Event;
 
 namespace engine::ecs {
 	class Store;
+}
+
+namespace engine::render {
+	class Renderer;
 }
 
 namespace engine::ui {

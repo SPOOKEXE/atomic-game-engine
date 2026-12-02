@@ -27,7 +27,7 @@
 #include <engine/core/Name.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/DrawList.hpp>
-#include <engine/render/Renderer.hpp>
+#include <engine/render/interface/FrameOverlayHook.hpp>
 #include <engine/render/interface/GlyphAtlas.hpp>
 #include <engine/render/interface/InterfaceMesh.hpp>
 #include <engine/render/interface/InterfaceTargetCache.hpp>

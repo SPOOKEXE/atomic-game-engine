@@ -1,6 +1,7 @@
 #pragma once
 
-#include <engine/render/Renderer.hpp>
+#include <engine/render/SurfaceView.hpp>
+#include <engine/render/View.hpp>
 #include <engine/render/portal/PortalImageImport.hpp>
 
 namespace engine::render {

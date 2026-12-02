@@ -2,6 +2,7 @@
 // pinned without a GPU: probes cross noncasting bounds, stop at opaque casting
 // bounds, and a frozen visibility camera can differ from the inspection camera.
 
+#include <engine/render/View.hpp>
 #include <engine/render/diagnostics/RuntimeDiagnostics.hpp>
 #include <engine/testing/Suite.hpp>
 

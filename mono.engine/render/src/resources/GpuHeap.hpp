@@ -1,6 +1,6 @@
 #pragma once
 
-#include <engine/render/Renderer.hpp>
+#include <engine/render/FrameResult.hpp>
 
 #include <SDL3/SDL_gpu.h>
 

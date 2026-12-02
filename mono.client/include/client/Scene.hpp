@@ -12,7 +12,8 @@
 #include <engine/ecs/StoreFwd.hpp>
 #include <engine/examples/Scene.hpp>
 #include <engine/graph/PipelineDocument.hpp>
-#include <engine/render/Renderer.hpp>
+#include <engine/render/View.hpp>
+#include <engine/render/portal/PortalImageDemand.hpp>
 #include <engine/render/portal/PortalImageHost.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/DrawInstance.hpp>
@@ -24,6 +25,10 @@
 #include <span>
 #include <string>
 #include <vector>
+
+namespace engine::render {
+	class Renderer;
+}
 
 namespace engine::script {
 	struct NodeGraphHost;

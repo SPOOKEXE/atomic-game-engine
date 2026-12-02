@@ -1,5 +1,6 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/render/Renderer.hpp>
 #include <engine/render/portal/PortalImageHost.hpp>
 #include <engine/render/portal/PortalTopologyHost.hpp>
 #include <engine/scene/Registration.hpp>

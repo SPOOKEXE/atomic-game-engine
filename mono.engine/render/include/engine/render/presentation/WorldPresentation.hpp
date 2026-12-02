@@ -12,11 +12,15 @@
 #include <engine/core/types/AABB.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/effects/ParticleSystem.hpp>
-#include <engine/render/Renderer.hpp>
+#include <engine/render/SceneLight.hpp>
+#include <engine/render/SurfaceView.hpp>
+#include <engine/render/View.hpp>
 #include <engine/render/capture/DataCapture.hpp>
+#include <engine/render/presentation/PresentationDamage.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/environment/Sunlight.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -36,6 +40,7 @@ namespace engine::scene {
 }
 
 namespace engine::render {
+	class Renderer;
 
 	// Selects the active first-person Humanoid body, including a held camera's
 	// original rig. Clears both selections for other camera modes or subjects.

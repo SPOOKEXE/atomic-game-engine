@@ -9,8 +9,11 @@
 //
 // @tier L12 · client
 
-#include <engine/render/Renderer.hpp>
+#include <engine/core/types/CFrame.hpp>
+#include <engine/render/SceneLight.hpp>
 #include <engine/render/interface/AdornmentGeometry.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/DrawInstance.hpp>
 
 #include <cstddef>
 #include <cstdint>

@@ -11,6 +11,7 @@
 #include <engine/effects/Registration.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/Registration.hpp>
+#include <engine/render/Renderer.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
