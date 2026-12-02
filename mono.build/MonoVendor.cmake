@@ -294,8 +294,9 @@ if(MONO_BUILD_CLIENT)
 	endif()
 	if(WIN32)
 		# Rust's --print=native-static-libs reports this order for the pinned crate.
+		# `synchronization` holds WaitOnAddress, which Rust's std locks call.
 		target_link_libraries(vendor_accesskit_c_static INTERFACE
-			kernel32 ntdll userenv ws2_32 dbghelp)
+			kernel32 ntdll userenv ws2_32 dbghelp synchronization)
 	endif()
 	add_library(Vendor::accesskit-c ALIAS vendor_accesskit_c_static)
 	mono_vendor_system(vendor_accesskit_c_static)
