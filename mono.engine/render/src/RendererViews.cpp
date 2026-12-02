@@ -56,6 +56,7 @@
 #include <glm/vec4.hpp>
 
 #include <algorithm>
+#include <memory>
 #include <array>
 #include <atomic>
 #include <bit>
@@ -779,7 +780,10 @@ namespace engine::render {
 		// **The recording is declared before the table and outlives it**, which
 		// the handlers depend on: each of them captures the recording and is
 		// called while the graph runs.
-		ViewRecording recording(*this, *State, result);
+		// On the heap: its per-surface tables run to hundreds of kilobytes,
+		// which would crowd a 1 MB main-thread stack.
+		const auto ownedRecording = std::make_unique<ViewRecording>(*this, *State, result);
+		ViewRecording &recording = *ownedRecording;
 		struct ReleaseViewBinding {
 			GpuQueueBatch &Queues;
 			SDL_GPUCommandBuffer **Command;

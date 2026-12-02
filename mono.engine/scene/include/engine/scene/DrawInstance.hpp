@@ -664,7 +664,7 @@ namespace engine::scene {
 	// input, and a world asking for a million mirrors must reach a bound rather
 	// than an allocator.
 	//
-	// The bound covers a 320-facet mirror ball while retaining finite per-view
+	// The bound covers a 1,280-facet mirror ball while retaining finite per-view
 	// descriptor arrays. The renderer binds one surface texture per draw, so this
 	// does not enlarge a shader descriptor array or uniform block. Colour and
 	// depth textures are allocated only for captures that actually render.
@@ -674,7 +674,7 @@ namespace engine::scene {
 	// nothing, which is the failure that reads as a broken mirror.
 	//
 	// @since v0.8
-	constexpr uint16_t MAX_SURFACES = 512;
+	constexpr uint16_t MAX_SURFACES = 2048;
 	static_assert(MAX_SURFACES <= INT16_MAX, "Surface slots must fit the signed scene index.");
 
 	// Where one surface's instances sit in an ordered draw list.
