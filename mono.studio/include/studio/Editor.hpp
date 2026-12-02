@@ -2570,6 +2570,24 @@ namespace studio {
 		void LeaveTeam();
 		//@}
 
+		// Team test, from the panel and the menu. The host saves a copy of the
+		// place and serves it; anybody in the session joins with a client; a
+		// guest asks the host to start one. See `TeamCreate`.
+		//@{
+		void StartTeamTest();
+		void StopTeamTest();
+		void JoinTeamTest();
+		void RequestTeamTest();
+		// The panel's team test rows, shared by host and guest.
+		void DrawTeamTest();
+		// Tells this editor's person, once, that a test has started or ended.
+		void NoticeTeamTest();
+		//@}
+
+		// The session's chat. Its own panel so it can sit docked beside the
+		// viewport while the rest of Team Create is closed.
+		void DrawTeamChat();
+
 		// Gives one world everything this editor expects every world to have.
 		//
 		// **Five call sites wrote three lines each and one of them wrote two**,
@@ -6558,6 +6576,9 @@ namespace studio {
 		// Team create's panel. See `DrawTeamCreate`.
 		bool ShowTeamCreate = false;
 
+		// Team chat's panel. See `DrawTeamChat`.
+		bool ShowTeamChat = false;
+
 		// Which panel the per-panel colour rows are editing.
 		//
 		// **Not saved.** It is where somebody's cursor was in a settings page,
@@ -6658,6 +6679,15 @@ namespace studio {
 		bool TeamJoinPrivateField = false;
 		bool TeamRevealKey = false;
 		std::string TeamStatus;
+		// Larger than `MAXIMUM_CHAT_BYTES`; sending cuts to that limit.
+		char TeamChatField[512] = {};
+		// How many chat lines the chat panel has shown, to count unread ones.
+		uint64_t TeamChatSeen = 0;
+		bool TeamChatRefocus = false;
+		int TeamTestPortField = 0;
+		// The team test state and generation last told to this editor's person.
+		uint8_t TeamTestNoticedState = 0;
+		uint32_t TeamTestNoticedGeneration = 0;
 		//@}
 
 		// The plugins panel. See `DrawPlugins`.

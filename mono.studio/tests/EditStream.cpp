@@ -1634,3 +1634,143 @@ TEST_CASE("everybody sees whose turn it is", "[studio][editstream]") {
 	CHECK(crowd.HostStream->Locks().Held().empty());
 	CHECK(crowd.HostStream->Locks().Queue().empty());
 }
+
+// --- chat, team test and batched views -----------------------------------------
+
+TEST_CASE("the new frames survive their own encoding", "[studio][editstream][chat][teamtest]") {
+	EditMessage chat;
+	chat.Kind = EditFrame::Chat;
+	chat.Chat.Author = 4;
+	chat.Chat.Name = "Ada";
+	chat.Chat.Text = "moving the spawn";
+	chat.Chat.SentAtUnixSeconds = 1'800'000'000;
+	const auto line = DecodeMessage(EncodeMessage(chat));
+	REQUIRE(line);
+	CHECK(line->Chat.Author == 4);
+	CHECK(line->Chat.Name == "Ada");
+	CHECK(line->Chat.Text == "moving the spawn");
+	CHECK(line->Chat.SentAtUnixSeconds == 1'800'000'000);
+
+	EditMessage test;
+	test.Kind = EditFrame::TeamTest;
+	test.Test.State = studio::TeamTestState::Running;
+	test.Test.Port = 47000;
+	test.Test.Generation = 3;
+	test.Test.Secret[5] = std::byte{9};
+	const auto offer = DecodeMessage(EncodeMessage(test));
+	REQUIRE(offer);
+	CHECK(offer->Test == test.Test);
+
+	EditMessage batch;
+	batch.Kind = EditFrame::PresenceBatch;
+	batch.Presences.resize(2);
+	batch.Presences[0].Editor = 1;
+	batch.Presences[0].DisplayName = "One";
+	batch.Presences[0].Selection = {"Workspace", "Part"};
+	batch.Presences[1].Editor = 2;
+	batch.Presences[1].DisplayName = "Two";
+	batch.Presences[1].Position = Vector3{1.0f, 2.0f, 3.0f};
+	batch.Presences[1].PositionOnly = true;
+	const auto views = DecodeMessage(EncodeMessage(batch));
+	REQUIRE(views);
+	REQUIRE(views->Presences.size() == 2);
+	CHECK(views->Presences[0].DisplayName == "One");
+	CHECK(views->Presences[0].Selection == batch.Presences[0].Selection);
+	CHECK_FALSE(views->Presences[0].PositionOnly);
+	// A position-only entry carries the position and nothing else.
+	CHECK(views->Presences[1].PositionOnly);
+	CHECK(views->Presences[1].Editor == 2);
+	CHECK(views->Presences[1].DisplayName.empty());
+	CHECK((views->Presences[1].Position == Vector3{1.0f, 2.0f, 3.0f}));
+
+	// Somebody else's bytes: a line longer than any build sends, a state that
+	// does not exist, a running test with nowhere to dial.
+	chat.Chat.Text.assign(studio::MAXIMUM_CHAT_BYTES + 1, 'x');
+	CHECK_FALSE(DecodeMessage(EncodeMessage(chat)));
+	chat.Chat.Text = "   ";
+	CHECK_FALSE(DecodeMessage(EncodeMessage(chat)));
+	test.Test.Port = 0;
+	CHECK_FALSE(DecodeMessage(EncodeMessage(test)));
+	test.Test.Port = 47000;
+	std::vector<std::byte> bytes = EncodeMessage(test);
+	// Magic, version and kind take seven bytes; the state is the eighth.
+	bytes[7] = std::byte{7};
+	CHECK_FALSE(DecodeMessage(bytes));
+}
+
+TEST_CASE("chat text is one clean line within its limit", "[studio][editstream][chat]") {
+	CHECK(studio::CleanChatText("  hello\nthere\t ") == "hello there");
+	CHECK(studio::CleanChatText("\x1b[2J") == "[2J");
+	CHECK(studio::CleanChatText(" \n ").empty());
+	// A cut never splits a character: "é" is two bytes.
+	CHECK(studio::CleanChatText("aé", 2) == "a");
+	CHECK(studio::CleanChatText(std::string(1000, 'x')).size() == studio::MAXIMUM_CHAT_BYTES);
+}
+
+TEST_CASE("chat reaches everybody under the sender's own number", "[studio][editstream][chat]") {
+	Fixture jobs;
+	Crowd crowd;
+	REQUIRE(crowd.Connect());
+
+	REQUIRE(crowd.FirstStream->SendChat("First", "hello", 100, crowd.Now));
+	REQUIRE(crowd.HostStream->SendChat("Host", "welcome", 101, crowd.Now));
+	crowd.Settle();
+
+	for (EditStream *stream : {crowd.HostStream.get(), crowd.FirstStream.get(), crowd.SecondStream.get()}) {
+		REQUIRE(stream->Chat().size() == 2);
+		CHECK(stream->ChatCount() == 2);
+	}
+	const auto lines = crowd.SecondStream->Chat();
+	const auto hello =
+		std::find_if(lines.begin(), lines.end(), [](const auto &line) { return line.Text == "hello"; });
+	REQUIRE(hello != lines.end());
+	CHECK(hello->Author == crowd.FirstStream->Self());
+	CHECK(hello->Name == "First");
+	CHECK(hello->SentAtUnixSeconds == 100);
+	CHECK_FALSE(crowd.FirstStream->SendChat("First", " \t ", 102, crowd.Now));
+}
+
+TEST_CASE("a guest cannot flood the chat", "[studio][editstream][chat]") {
+	Fixture jobs;
+	Crowd crowd;
+	REQUIRE(crowd.Connect());
+	for (int line = 0; line < 20; ++line)
+		REQUIRE(crowd.FirstStream->SendChat("First", "spam " + std::to_string(line), 0, crowd.Now));
+	crowd.Settle();
+	CHECK(crowd.FirstStream->Chat().size() == 20);
+	CHECK(crowd.SecondStream->Chat().size() == 5);
+	CHECK(crowd.HostStream->Chat().size() == 5);
+}
+
+TEST_CASE("chat history stays bounded", "[studio][editstream][chat]") {
+	Fixture jobs;
+	Session session;
+	REQUIRE(session.Connect());
+	for (size_t line = 0; line < studio::MAXIMUM_CHAT_HISTORY + 50; ++line)
+		REQUIRE(session.HostStream->SendChat("Host", "line " + std::to_string(line), 0, session.Now));
+	CHECK(session.HostStream->Chat().size() == studio::MAXIMUM_CHAT_HISTORY);
+	CHECK(session.HostStream->ChatCount() == studio::MAXIMUM_CHAT_HISTORY + 50);
+	CHECK(session.HostStream->Chat().front().Text == "line 50");
+}
+
+TEST_CASE("an unchanged view is not sent again", "[studio][editstream][presence]") {
+	Fixture jobs;
+	Crowd crowd;
+	REQUIRE(crowd.Connect());
+	studio::RemotePresence view;
+	view.DisplayName = "First";
+	view.World = "Scene";
+	crowd.FirstStream->PublishPresence(view, crowd.Now);
+	crowd.Settle();
+	REQUIRE(crowd.SecondStream->RemotePresences().size() == 1);
+	const double heard = crowd.SecondStream->RemotePresences().front().UpdatedAtSeconds;
+
+	crowd.FirstStream->PublishPresence(view, crowd.Now);
+	crowd.Settle();
+	CHECK(crowd.SecondStream->RemotePresences().front().UpdatedAtSeconds == heard);
+
+	view.Position = Vector3{1.0f, 0.0f, 0.0f};
+	crowd.FirstStream->PublishPresence(view, crowd.Now);
+	crowd.Settle();
+	CHECK(crowd.SecondStream->RemotePresences().front().UpdatedAtSeconds > heard);
+}

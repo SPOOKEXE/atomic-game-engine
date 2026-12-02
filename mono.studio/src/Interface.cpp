@@ -117,6 +117,7 @@ namespace studio {
 			{"Pipeline Profile", PluginDock::Bottom},
 			{"Network", PluginDock::Right},
 			{"Team Create", PluginDock::Right},
+			{"Team Chat", PluginDock::Right},
 			{"Control (MCP)", PluginDock::Bottom},
 			{"Plugins", PluginDock::Right},
 			{TOOLBAR_EDITOR, PluginDock::Bottom},
@@ -508,6 +509,7 @@ namespace studio {
 			Skinned("Asset Pipeline", [&] { DrawAssetPipeline(); });
 			Skinned("Network", [&] { DrawNetwork(); });
 			Skinned("Team Create", [&] { DrawTeamCreate(); });
+			Skinned("Team Chat", [&] { DrawTeamChat(); });
 			Skinned("Control (MCP)", [&] { DrawControl(); });
 			Skinned("Plugins", [&] { DrawPlugins(); });
 			Skinned(TOOLBAR_EDITOR, [&] { DrawToolbarEditor(); });
@@ -1489,6 +1491,7 @@ namespace studio {
 			{"network", &ShowNetwork},
 			{"control", &ShowControl},
 			{"teamCreate", &ShowTeamCreate},
+			{"teamChat", &ShowTeamChat},
 			{"commandBar", &ShowCommandBar},
 			{"plugins", &ShowPlugins},
 			{"toolbarEditor", &ShowToolbarEditor},
@@ -1655,6 +1658,7 @@ namespace studio {
 		ImGui::MenuItem("DataStore Editor", nullptr, &ShowDatasets);
 		ImGui::MenuItem("Network", nullptr, &ShowNetwork);
 		ImGui::MenuItem("Team Create", nullptr, &ShowTeamCreate);
+		ImGui::MenuItem("Team Chat", nullptr, &ShowTeamChat);
 		ImGui::MenuItem("Control (MCP)", nullptr, &ShowControl);
 		ImGui::MenuItem("Bus", nullptr, &ShowBus);
 		ImGui::MenuItem("Changes", nullptr, &ShowDiff);

@@ -16,13 +16,18 @@
 //
 // Discovery only hands over an endpoint. `EditStream` is the shared-document
 // half: committed waypoints cross that endpoint in order, remote changes stay
-// out of local undo, and model leases serialize edits that overlap.
+// out of local undo, and model leases serialize edits that overlap. The same
+// stream carries the session's chat and its team test: the host runs a real
+// game server from the shared place and every editor may join it with a real
+// client (see `StartTeamTest`).
 //
 // @tier client
 
 #include <engine/net/Transport.hpp>
 
 #include <cstdint>
+#include <filesystem>
+#include <functional>
 #include <memory>
 #include <network/Advert.hpp>
 #include <network/Directory.hpp>
@@ -32,6 +37,7 @@
 #include <string>
 #include <string_view>
 #include <studio/EditStream.hpp>
+#include <vector>
 
 namespace studio {
 
@@ -62,6 +68,60 @@ namespace studio {
 
 		// How many editors this session will take, or zero for no stated limit.
 		uint16_t PeerLimit = 8;
+	};
+
+	// A program a team test launched: the host's game server, or an editor's
+	// play client.
+	//
+	// The seam a test replaces, so a session's team test can be exercised
+	// without starting a renderer or a server. The real one is a
+	// `parallel::Process`.
+	class TeamTestChild {
+	  public:
+		virtual ~TeamTestChild() = default;
+
+		// Whether the program is still running. Also reaps it once it has
+		// ended, and kills it once a requested stop has waited too long.
+		virtual bool Running() = 0;
+
+		// Asks the program to stop. `Running` turns false once it has, and
+		// forces the issue after a short grace period.
+		virtual void Stop() = 0;
+	};
+
+	// Starts a program for a team test.
+	//
+	// @return The running child, or null when it could not be started.
+	using TeamTestLauncher = std::function<std::unique_ptr<TeamTestChild>(
+		const std::filesystem::path &program, const std::vector<std::string> &arguments
+	)>;
+
+	// Where the programs a team test runs are.
+	struct TeamTestPrograms {
+		// The game server the host runs.
+		std::filesystem::path Server;
+
+		// The play client every editor that joins runs.
+		std::filesystem::path Client;
+	};
+
+	// The programs staged beside this one: `<stage>/server/server` and
+	// `<stage>/client/client`, the layout every build and release uses.
+	TeamTestPrograms StagedTeamTestPrograms();
+
+	// The command lines a team test runs, apart from the launching so a test
+	// can read them.
+	//@{
+	std::vector<std::string>
+	TeamTestServerArguments(const std::filesystem::path &place, const TeamTestOffer &offer);
+	std::vector<std::string>
+	TeamTestClientArguments(const engine::net::Endpoint &server, const TeamTestOffer &offer);
+	//@}
+
+	// Bytes this editor's session socket has carried.
+	struct TeamTraffic {
+		uint64_t SentBytes = 0;
+		uint64_t ReceivedBytes = 0;
 	};
 
 	// This editor's presence among the others.
@@ -231,6 +291,82 @@ namespace studio {
 		// @return The fault, or `None`.
 		network::PresenceFault Fault() const;
 
+		// Bytes the session socket has carried since it opened.
+		TeamTraffic Traffic() const;
+
+		// --- team test ---------------------------------------------------------
+		//
+		// **The host runs a real game server from the shared place, and every
+		// editor in the session may join it with a real client.** Only the host
+		// starts one, because the server runs on the host's machine; a guest
+		// asks with `RequestTeamTest`. Stopping it, or the host leaving the
+		// session, stops every client: a guest's editor stops its own client
+		// the moment it hears the test has ended or loses the session, whether
+		// that client had connected or was still connecting.
+
+		// Replaces how programs are started. For tests.
+		void SetTeamTestLauncher(TeamTestLauncher launcher) {
+			Launch = std::move(launcher);
+		}
+
+		// Replaces where the programs are. For tests and unusual layouts.
+		void SetTeamTestPrograms(TeamTestPrograms programs) {
+			Programs = std::move(programs);
+		}
+
+		// Starts a game server on this machine and tells the session.
+		//
+		// @param place      A saved copy of the place to serve. Owned from
+		//        here: it is deleted when the test stops.
+		// @param port       The UDP port to serve on, or zero for any free one.
+		// @param nowSeconds The current time.
+		// @param[out] error Filled when this returns false.
+		// @return `false` when this editor is not hosting a session, the port
+		//         is taken, or the server would not start.
+		bool StartTeamTest(
+			const std::filesystem::path &place, uint16_t port, double nowSeconds, std::string &error
+		);
+
+		// Stops the host's test: tells the session, then stops the server.
+		// Does nothing when no test of this editor's is running.
+		void StopTeamTest(double nowSeconds);
+
+		// Launches a play client into the session's running team test.
+		//
+		// @param[out] error Filled when this returns false.
+		// @return `false` when no test is running or the client would not start.
+		bool JoinTeamTest(std::string &error);
+
+		// Stops this editor's play client, if it has one.
+		void LeaveTeamTest();
+
+		// Asks the host for a team test. Guest only.
+		//
+		// @param name What to call this editor in the host's panel.
+		// @return `false` on a host or when the link would not take it.
+		bool RequestTeamTest(std::string_view name, double nowSeconds);
+
+		// The session's team test as this editor knows it.
+		TeamTestOffer TeamTest() const {
+			return Stream != nullptr ? Stream->TeamTest() : TeamTestOffer{};
+		}
+
+		// Whether this editor's play client is running.
+		bool PlayingTeamTest() const {
+			return Player != nullptr;
+		}
+
+		// Whether this editor is serving a team test.
+		bool ServingTeamTest() const {
+			return Server != nullptr;
+		}
+
+		// Why the last team test on this editor ended early or never
+		// started, or empty.
+		const std::string &TeamTestProblem() const {
+			return TestProblem;
+		}
+
 	  private:
 		bool Open(
 			const TeamCreateSettings &settings,
@@ -239,6 +375,17 @@ namespace studio {
 			std::string &error,
 			std::optional<network::SessionKey> key = std::nullopt
 		);
+
+		// Moves a starting test to running once its server holds the port,
+		// and ends a test whose server has gone. Host only.
+		void PumpTeamTest(double nowSeconds);
+
+		// Stops a child and keeps it until it has gone, so nothing is left
+		// running and nothing waits on the frame.
+		void Retire(std::unique_ptr<TeamTestChild> child);
+
+		// Ends the host's test and records why. Host only.
+		void EndTeamTest(double nowSeconds, std::string problem);
 
 		std::unique_ptr<network::Presence> Presence_;
 
@@ -250,6 +397,32 @@ namespace studio {
 		// no reason to stop browsing.
 		std::unique_ptr<engine::net::Transport> Socket;
 		std::unique_ptr<EditStream> Stream;
+
+		// Where a guest dialled the host, which is also where it reaches the
+		// host's test server. Invalid on a host.
+		engine::net::Endpoint HostAt;
+
+		// The team test's programs and how they are started.
+		TeamTestLauncher Launch;
+		TeamTestPrograms Programs;
+
+		// The host's server, the place file it serves, and the offer the
+		// session was given. Server is null when this editor serves nothing.
+		std::unique_ptr<TeamTestChild> Server;
+		std::filesystem::path ServedPlace;
+		TeamTestOffer Serving;
+		double ServingSince = 0.0;
+		double ProbedAt = 0.0;
+		uint32_t Generations = 0;
+
+		// This editor's play client, and which test it joined.
+		std::unique_ptr<TeamTestChild> Player;
+		uint32_t PlayingGeneration = 0;
+
+		// Children asked to stop and not yet gone.
+		std::vector<std::unique_ptr<TeamTestChild>> Retiring;
+
+		std::string TestProblem;
 
 		CommandLog *Log = nullptr;
 		engine::world::Universe *Worlds = nullptr;

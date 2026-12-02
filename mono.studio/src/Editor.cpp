@@ -1374,6 +1374,7 @@ namespace studio {
 					ENGINE_PROFILE_CAT("team create", engine::core::ProfileCategory::Network);
 					const double now = engine::core::Clock::Seconds();
 					Team->Pump(now);
+					NoticeTeamTest();
 					if (EditStream *stream = Team->Edits(); stream != nullptr && now >= TeamPresenceAt) {
 						RemotePresence presence;
 						presence.DisplayName = TeamNameField[0] == '\0' ? "Studio" : TeamNameField;
