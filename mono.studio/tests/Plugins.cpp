@@ -21,6 +21,7 @@
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/parallel/Jobs.hpp>
+#include <engine/parallel/Process.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
@@ -160,16 +161,16 @@ using studio::ToolbarPreferences;
 using studio::ToolbarTabPreference;
 
 namespace {
-	// A plugins folder, written per case and removed after it.
+	// A plugins folder, written per case and removed after it. Named by process
+	// and case, so two test runs at once never delete each other's files.
 	struct Folder {
 		std::filesystem::path Root;
 
 		Folder() {
+			static uint64_t cases = 0;
 			Root = std::filesystem::temp_directory_path() /
-				   ("atomic-studio-plugins-" +
-					std::to_string(
-						std::filesystem::hash_value(std::filesystem::temp_directory_path() / "studio-plugins")
-					));
+				   ("atomic-studio-plugins-" + std::to_string(engine::parallel::CurrentProcessId()) + "-" +
+					std::to_string(++cases));
 			std::filesystem::remove_all(Root);
 			std::filesystem::create_directories(Root);
 			studio::SetConfigRoot(Root / "config");
