@@ -2655,6 +2655,16 @@ physics-pile-cell-bench samples="1":
     cmake --build --preset bench --target bench_physics
     ./.cache/build/bench/bench/bench_physics --suite engine.physics.bench.pile-cells --samples {{samples}}
 
+# Whole-tick time plus settled quality (drift, overlap, leftover speed and
+# energy, scatter, sleepers) for the xyz, stacks, mass-ratio and impact scenes.
+# `only` picks one layout; `large=1` adds 20,000 boxes. Output stays on stdout.
+[group('bench-physics')]
+[doc("Measure rigid solver time and stack quality.")]
+physics-rigid-quality only="" large="0" ticks="60" replay="240":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_physics
+    MONO_RIGID_QUALITY=1 MONO_RIGID_QUALITY_ONLY="{{only}}" MONO_RIGID_QUALITY_LARGE={{large}} MONO_RIGID_QUALITY_TICKS={{ticks}} MONO_RIGID_QUALITY_REPLAY={{replay}} ./.cache/build/bench/bench/bench_physics --suite engine.physics.bench.rigid-quality --samples 1 --warmup-samples 0
+
 # Separated closing pairs through speculative generation, with and without the
 # broad-phase sync and query. Output remains on the terminal.
 [group('bench-physics')]

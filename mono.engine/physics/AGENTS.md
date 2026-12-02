@@ -684,7 +684,18 @@ What is still absent:
   the impulse cache is written (`SolverRememberConfirmed`, one total per
   dispatched cache-emission range), not in a second pass over the rows. Refuse
   a change that lets a speculative row carry friction or report a touch: a
-  private row that pushes sideways is a contact wearing a hat.
+  private row that pushes sideways is a contact wearing a hat. Flush box pairs
+  (face to face, zero gap) also get a speculative row, so a stack placed flush
+  is held from its first tick instead of landing one layer per tick.
+- **Support pass, mass ratio cap and waking.** After the velocity sweeps, one
+  pass from the ground up holds each body still on the contacts under it,
+  skipping bodies at rest and supports moving faster than 1 m/s; each depth
+  level writes only its own bodies, so the pass is deterministic. A body
+  resting on one more than 4 times lighter is treated as 4 times heavier in that
+  contact (lower bodies feel less weight and friction than real). The wake test
+  reads the speed left after cached impulses, not raw gravity, so one tick of
+  gravity on a resting body does not wake its sleeping support.
+  `tests/SolverQuality.cpp` and `just physics-rigid-quality` guard all three.
 - **Joints and constraints of any other kind.** The solver's row is a contact:
   a normal, two friction directions and a correction. A distance joint or a
   motor is a different row type and a different setup pass, and half of one is
