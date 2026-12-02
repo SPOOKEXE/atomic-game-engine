@@ -704,6 +704,9 @@ namespace engine::render {
 		SDL_GPUComputePipeline *WeatherDetailCompute = nullptr;
 		// Fills the march's 3D binding where no world bake exists (captures).
 		WeatherBake WeatherFallbackBake;
+		// Linear and clamped; every weather texture read uses it. See
+		// `WeatherSamplerInfo`.
+		SDL_GPUSampler *WeatherSampler = nullptr;
 		SDL_GPUComputePipeline *WeatherTemporalCompute = nullptr;
 		SDL_GPUComputePipeline *WeatherReconstructCompute = nullptr;
 		struct WeatherTemporalTarget {

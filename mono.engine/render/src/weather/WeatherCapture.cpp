@@ -212,7 +212,7 @@ namespace engine::render {
 			else
 				++Result.ComputeDispatches;
 			Result.ComputeDispatches +=
-				RecordWeatherDetails(Command, State->WeatherDetailCompute, bake, State->OverlaySampler, rays);
+				RecordWeatherDetails(Command, State->WeatherDetailCompute, bake, State->WeatherSampler, rays);
 			if (!RecordWeatherRays(
 					Command,
 					State->WeatherRaysCompute,
@@ -223,7 +223,7 @@ namespace engine::render {
 					depth,
 					scratch.Clouds,
 					scratch.Depth,
-					State->OverlaySampler,
+					State->WeatherSampler,
 					marched.x,
 					marched.y,
 					rays,

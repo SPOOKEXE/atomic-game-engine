@@ -893,6 +893,8 @@ namespace engine::render {
 		sampler.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
 		sampler.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
 		State->OverlaySampler = SDL_CreateGPUSampler(State->Device, &sampler);
+		const auto weatherSampler = WeatherSamplerInfo();
+		State->WeatherSampler = SDL_CreateGPUSampler(State->Device, &weatherSampler);
 
 		bool pipelinesReady = false;
 		try {
@@ -1381,6 +1383,9 @@ namespace engine::render {
 		}
 		if (State->OverlaySampler) {
 			SDL_ReleaseGPUSampler(device, State->OverlaySampler);
+		}
+		if (State->WeatherSampler) {
+			SDL_ReleaseGPUSampler(device, State->WeatherSampler);
 		}
 
 		if (State->Window) {

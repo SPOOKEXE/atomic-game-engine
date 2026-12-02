@@ -34,11 +34,12 @@ namespace {
 
 	struct CloudDevice {
 		SDL_GPUDevice *Device;
-		std::array<SDL_GPUComputePipeline *, 3> Pipelines{};
+		std::array<SDL_GPUComputePipeline *, 4> Pipelines{};
 		std::array<SDL_GPUBuffer *, 4> Buffers{};
 		std::array<SDL_GPUTexture *, 3> Textures{};
 		SDL_GPUSampler *Sampler = nullptr;
-		// Fills the march's 3D binding; these cases read the field directly.
+		// The march's 3D binding. Only the smoothness case bakes into it; the
+		// others read the field directly.
 		WeatherBake Bake{};
 
 		~CloudDevice() {
@@ -87,6 +88,7 @@ namespace {
 			Pipelines[0] = Pipeline("weather-generate.comp", 0, 2, 0, 1, 64, 1);
 			Pipelines[1] = Pipeline("weather-summary.comp", 0, 3, 0, 1, 64, 1);
 			Pipelines[2] = Pipeline("weather-clouds.comp", 6, 5, 2, 0, 8, 8);
+			Pipelines[3] = Pipeline("weather-bake.comp", 0, 5, 1, 0, 8, 8);
 			REQUIRE(EnsureWeatherBake(Device, Bake));
 			for (auto *pipeline : Pipelines)
 				REQUIRE(pipeline);
@@ -111,7 +113,7 @@ namespace {
 				texture = gpu::CreateTexture(Device, &info);
 				REQUIRE(texture);
 			}
-			SDL_GPUSamplerCreateInfo sampler{};
+			const auto sampler = WeatherSamplerInfo();
 			Sampler = SDL_CreateGPUSampler(Device, &sampler);
 			REQUIRE(Sampler);
 		}
@@ -205,7 +207,8 @@ namespace {
 		std::span<const glm::ivec4> pages,
 		std::span<const glm::ivec4> previous = {},
 		float transition = 1,
-		bool denseReference = false
+		bool denseReference = false,
+		bool bake = false
 	) {
 		auto *command = SDL_AcquireGPUCommandBuffer(gpu.Device);
 		REQUIRE(command);
@@ -230,6 +233,21 @@ namespace {
 		REQUIRE(RecordWeatherSummary(
 			command, gpu.Pipelines[1], gpu.Buffers[0], gpu.Buffers[2], gpu.Buffers[1], rays.Field
 		));
+		if (bake) {
+			// The coarse bake alone: no clipmap level is recorded, so every
+			// sample reads the baked box through the march's sampler.
+			PlanWeatherBake(rays);
+			REQUIRE(RecordWeatherBake(
+				command,
+				gpu.Pipelines[3],
+				gpu.Buffers[0],
+				gpu.Buffers[1],
+				gpu.Buffers[2],
+				gpu.Buffers[3],
+				gpu.Bake.Texture,
+				rays
+			));
+		}
 		REQUIRE(RecordWeatherRays(
 			command,
 			gpu.Pipelines[2],
@@ -430,4 +448,90 @@ TEST_CASE(
 	INFO("mean transmittance=" << mean << " worst=" << worst);
 	CHECK(worst < .25f);
 	CHECK(mean < .03f);
+}
+
+namespace {
+	// Adjacent pixels in a row or a column: the largest colour step between them.
+	float LargestStep(const Image &image) {
+		float largest = 0;
+		for (uint32_t y = 0; y < EXTENT; ++y)
+			for (uint32_t x = 0; x < EXTENT; ++x) {
+				const auto &pixel = image[y * EXTENT + x];
+				if (x + 1 < EXTENT)
+					largest = std::max(largest, glm::length(image[y * EXTENT + x + 1] - pixel));
+				if (y + 1 < EXTENT)
+					largest = std::max(largest, glm::length(image[(y + 1) * EXTENT + x] - pixel));
+			}
+		return largest;
+	}
+}
+
+TEST_CASE(
+	"baked clouds stay smooth across voxel borders up close", "[render][gpu][weather][cloud-seams][.]"
+) {
+	test::FixtureDevice fixture;
+	fixture.Initialise();
+	CloudDevice gpu{static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device)};
+	gpu.Initialise();
+	scene::WeatherCompute controls;
+	controls.Seed = 38172;
+	controls.CellSizeMetres = 1;
+	controls.BaseHeightMetres = 0;
+	controls.ThicknessMetres = 16;
+	controls.ExtentMetres = {32, 16, 32};
+	controls.Coverage = 1;
+	controls.CondensateScale = .0003f;
+	controls.VapourMixingRatio = controls.VapourScale;
+	controls.BaseTemperatureCelsius = -50;
+	controls.TemperatureVariationCelsius = controls.PressureVariationHectopascals = 0;
+	controls.TurbulenceMetresPerSecond = controls.ShearMetresPerSecond = controls.LiftMetresPerSecond = 0;
+	controls.WindMetresPerSecond = {};
+	controls.FrontContrast = controls.GrowthRate = 0;
+	controls.FeatureCells = 4;
+	controls.LodError = .002f;
+	const auto compiled = weather::Compile(controls);
+	REQUIRE(compiled);
+	const auto time = weather::ResolveTime(weather::InitialAnchor(compiled->Definition), 251);
+	REQUIRE(time);
+	WeatherGpuGrid grid;
+	grid.Origin = {-16, 0, -16};
+	grid.Dimensions = {33, 17, 33};
+	grid.BrickDimensions = {5, 3, 5};
+	grid.CellCount = 33 * 17 * 33;
+	grid.BrickCount = 75;
+	// A narrow view, so each cell spans several pixels and a voxel border
+	// sits between neighbouring pixels the way it does on a distant cloud
+	// seen through a long lens.
+	scene::Camera camera;
+	camera.NearPlane = .1f;
+	camera.FarPlane = 100;
+	camera.FieldOfViewRadians = .05f;
+	const auto frame = core::CFrame::LookAt({.3f, 8.2f, 24}, {.3f, 8.2f, 0});
+	const auto matrices = scene::ResolveCamera(frame, camera, 1);
+	WeatherRayUniforms rays{};
+	rays.InverseViewProjection = glm::inverse(matrices.ViewProjection);
+	rays.Eye = {.3f, 8.2f, 24, 0};
+	rays.Minimum = {-16, 0, -16, 1};
+	rays.Maximum = {16, 16, 16, 100};
+	rays.ColourExtinction = {.75f, .5f, .25f, weather::ExtinctionPerMetre(controls.CondensateScale) * 4};
+	rays.Sun = {0, -1, 0, 0};
+	rays.SunColour = {0, 0, 0, 0};
+	rays.Ambient = {1, 1, 1, 0};
+	rays.Quality = {256, std::bit_cast<uint32_t>(controls.LodError), 0, std::bit_cast<uint32_t>(1.0f)};
+	rays.Field = WeatherUniformsOf(compiled->Definition, *time, grid);
+	const auto direct = RenderClouds(gpu, rays, Pages(0, false), {}, 1, true);
+	const auto baked = RenderClouds(gpu, rays, Pages(0, false), {}, 1, true, true);
+	float contrast = 0;
+	for (const auto &pixel : direct)
+		contrast = std::max(contrast, 1.0f - pixel.w);
+	REQUIRE(contrast > .05f);
+	// The direct read interpolates the field per sample, so its steps are the
+	// cloud's own gradient. A nearest-filtered bake turns each voxel into a
+	// flat block and puts the whole cell-to-cell change into one pixel step:
+	// three times the direct step here, against 1.3 times through a linear
+	// sampler.
+	const float directStep = LargestStep(direct);
+	const float bakedStep = LargestStep(baked);
+	INFO("direct largest step=" << directStep << " baked largest step=" << bakedStep);
+	CHECK(bakedStep <= directStep * 2);
 }

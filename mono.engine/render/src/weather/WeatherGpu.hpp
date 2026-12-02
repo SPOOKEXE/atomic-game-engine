@@ -232,6 +232,14 @@ namespace engine::render {
 		const WeatherGpuUniforms &uniforms,
 		SDL_GPUBuffer *clock = nullptr
 	);
+	// The sampler every weather texture read goes through: the baked density,
+	// its clipmap levels and the cloud shadow map. Linear, because the march's
+	// cubic B-spline is built from hardware trilinear fetches and the shadow
+	// atlas insets its cascades by half a texel for bilinear taps; a nearest
+	// sampler shows the voxels and shadow texels as blocks and stripes. Clamped,
+	// so no read wraps across the box or into the next cascade.
+	[[nodiscard]] SDL_GPUSamplerCreateInfo WeatherSamplerInfo();
+	// `sampler` must be made from `WeatherSamplerInfo`.
 	[[nodiscard]] bool RecordWeatherRays(
 		SDL_GPUCommandBuffer *command,
 		SDL_GPUComputePipeline *pipeline,
@@ -264,7 +272,8 @@ namespace engine::render {
 		SDL_GPUBuffer *clock = nullptr
 	);
 	// Writes clipmap `level` (`uniforms.DetailOrigin`/`DetailVoxels`) into
-	// `detail` from the coarse bake `baked`.
+	// `detail` from the coarse bake `baked`, read through `sampler`, which
+	// must be made from `WeatherSamplerInfo`.
 	[[nodiscard]] bool RecordWeatherDetail(
 		SDL_GPUCommandBuffer *command,
 		SDL_GPUComputePipeline *pipeline,

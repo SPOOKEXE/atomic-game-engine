@@ -1006,7 +1006,7 @@ namespace engine::render {
 			if (shadowLighting && shadowMap.IsValid() &&
 				shadowMap.Texture == cloudGeneration->Shadows.Texture) {
 				weatherShadowLighting = *shadowLighting;
-				spillBindings[10] = {shadowMap.Texture, State->OverlaySampler};
+				spillBindings[10] = {shadowMap.Texture, State->WeatherSampler};
 			}
 		}
 		const auto baselinePort =
@@ -1977,7 +1977,7 @@ namespace engine::render {
 		else
 			++Result.ComputeDispatches;
 		Result.ComputeDispatches += RecordWeatherDetails(
-			Command, State->WeatherDetailCompute, generation->Bake, State->OverlaySampler, uniforms
+			Command, State->WeatherDetailCompute, generation->Bake, State->WeatherSampler, uniforms
 		);
 		if (!RecordWeatherRays(
 				Command,
@@ -1989,7 +1989,7 @@ namespace engine::render {
 				depth.Texture,
 				target.Texture,
 				cloudDepth.Texture,
-				State->OverlaySampler,
+				State->WeatherSampler,
 				rays.x,
 				rays.y,
 				uniforms,

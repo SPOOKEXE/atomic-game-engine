@@ -452,6 +452,17 @@ namespace engine::render {
 		return true;
 	}
 
+	SDL_GPUSamplerCreateInfo WeatherSamplerInfo() {
+		SDL_GPUSamplerCreateInfo sampler{};
+		sampler.min_filter = SDL_GPU_FILTER_LINEAR;
+		sampler.mag_filter = SDL_GPU_FILTER_LINEAR;
+		sampler.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+		sampler.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+		sampler.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+		sampler.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+		return sampler;
+	}
+
 	void PlanWeatherBake(WeatherRayUniforms &uniforms) {
 		const float cell = uniforms.Minimum.w;
 		uniforms.BakeOrigin = {};

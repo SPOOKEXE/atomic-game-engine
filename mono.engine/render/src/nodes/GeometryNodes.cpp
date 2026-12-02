@@ -407,7 +407,7 @@ namespace engine::render {
 					cloudLighting && Lighting.CloudShadow.Receiver.w != 0 && cloudGeneration->Shadows.Texture
 						? cloudGeneration->Shadows.Texture
 						: State->FallbackTexture,
-					State->OverlaySampler
+					State->WeatherSampler
 				};
 				SDL_BindGPUFragmentSamplers(pass, 15, &cloudMap, 1);
 				const SDL_GPUTextureSamplerBinding reserved[2]{

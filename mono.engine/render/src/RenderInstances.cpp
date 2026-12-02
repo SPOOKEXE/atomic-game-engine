@@ -145,7 +145,7 @@ namespace engine::render {
 					cloudGeneration->Shadows.Texture
 				? cloudGeneration->Shadows.Texture
 				: FallbackTexture,
-			OverlaySampler
+			WeatherSampler
 		};
 		encoder.FragmentSamplers(15, &cloudMap, 1);
 		if (base != TransparentLayerPipeline && base != TransparentLayerColourPipeline &&
