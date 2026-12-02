@@ -1,13 +1,13 @@
 // See `engine/script/Kinematics.hpp`.
 
-#include <engine/script/Kinematics.hpp>
+#include <engine/core/Kinematics.hpp>
 
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
 #include <cmath>
 
-namespace engine::script::kinematics {
+namespace engine::core::kinematics {
 
 	namespace {
 		constexpr float EPSILON = 1e-6f;

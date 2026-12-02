@@ -15,7 +15,7 @@
 #include <string>
 
 TEST_SUITE_ID("engine.scripthost.kinematics")
-TEST_DEPENDS("engine.script.kinematics")
+TEST_DEPENDS("engine.core.kinematics")
 
 using engine::ecs::Store;
 using engine::script::Language;

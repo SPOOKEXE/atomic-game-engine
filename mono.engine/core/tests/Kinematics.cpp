@@ -2,7 +2,7 @@
 // target in reach, stretches toward one out of reach, and honours its pole or
 // bend limit.
 
-#include <engine/script/Kinematics.hpp>
+#include <engine/core/Kinematics.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -12,10 +12,10 @@
 
 #include <cmath>
 
-TEST_SUITE_ID("engine.script.kinematics")
+TEST_SUITE_ID("engine.core.kinematics")
 TEST_TIER("fast")
 
-namespace kin = engine::script::kinematics;
+namespace kin = engine::core::kinematics;
 using Catch::Approx;
 using engine::core::CFrame;
 using engine::core::Vector3;
