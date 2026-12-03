@@ -6,15 +6,18 @@
 #   scripts/demos/capture-wormholes.sh                    # every shot
 #   scripts/demos/capture-wormholes.sh doors-square lab   # shots whose name starts with these
 #   OUT=/tmp/shots scripts/demos/capture-wormholes.sh
-#   GOLDENS=dir scripts/demos/capture-wormholes.sh        # compare against dir/<shot>.bmp
+#   GOLDENS=dir scripts/demos/capture-wormholes.sh        # compare against dir/<shot>.png
+#   SEED=1 scripts/demos/capture-wormholes.sh             # write the captures as the goldens
 #
 # Each shot stages a copy of its scene beside a camera script that holds one
 # view (`client/DemoCameras/<scene>.client.luau`, which the client mounts
 # instead of the demo's own), runs the client headless at a capped frame rate
-# and writes `<shot>.bmp` near the end of the run. With GOLDENS set, each
-# capture is compared with the golden of the same name: the shot fails when
-# more than MAX_CHANGED of its pixels differ by more than 24 in any channel.
-# A missing golden is reported, not failed, so a new shot can seed one.
+# and writes `<shot>.bmp` near the end of the run. Each capture is compared
+# with the golden PNG of the same name in GOLDENS (default
+# scripts/demos/goldens/wormholes, captured at the default size): the shot
+# fails when more than MAX_CHANGED of its pixels differ by more than 24 in any
+# channel. A missing golden is reported, not failed. SEED=1 writes each
+# capture there as its golden instead of comparing.
 
 set -euo pipefail
 
@@ -29,7 +32,8 @@ height=${HEIGHT:-540}
 fps=${FPS:-30}
 capture_timeout=${CAPTURE_TIMEOUT:-120}
 skip_build=${SKIP_BUILD:-0}
-goldens=${GOLDENS:-}
+goldens=${GOLDENS:-$here/goldens/wormholes}
+seed=${SEED:-0}
 max_changed=${MAX_CHANGED:-0.02}
 
 for setting in width height fps capture_timeout; do
@@ -38,10 +42,12 @@ for setting in width height fps capture_timeout; do
 		exit 1
 	fi
 done
-if [ "$skip_build" != 0 ] && [ "$skip_build" != 1 ]; then
-	echo "SKIP_BUILD must be 0 or 1" >&2
-	exit 1
-fi
+for setting in skip_build seed; do
+	if [ "${!setting}" != 0 ] && [ "${!setting}" != 1 ]; then
+		echo "${setting^^} must be 0 or 1" >&2
+		exit 1
+	fi
+done
 
 if [ "$skip_build" = 0 ]; then
 	cmake -S "$root" --preset "$preset" > /dev/null
@@ -87,13 +93,12 @@ selected() {
 	return 1
 }
 
-# Pixels whose largest channel difference is over 24, as a fraction.
-compare() {
-	python3 -I - "$1" "$2" <<'PYTHON'
-import struct, sys
+# Reads 24 or 32 bit BMPs and 8 bit RGB or RGBA PNGs as rows of RGB bytes,
+# top row first.
+image_tool='
+import struct, sys, zlib
 
-def pixels(path):
-    data = open(path, "rb").read()
+def bmp(data):
     offset, = struct.unpack_from("<I", data, 10)
     width, height, _, bits = struct.unpack_from("<iiHH", data, 18)
     step = bits // 8
@@ -101,24 +106,74 @@ def pixels(path):
     rows = []
     for row in range(abs(height)):
         start = offset + row * stride
-        rows.append(data[start:start + width * step])
-    return width, abs(height), step, rows
+        line = data[start:start + width * step]
+        rows.append(bytes(b for x in range(width) for b in (line[x * step + 2], line[x * step + 1], line[x * step])))
+    if height > 0:
+        rows.reverse()
+    return width, abs(height), rows
 
-first = pixels(sys.argv[1])
-second = pixels(sys.argv[2])
+def png(data):
+    at, idat = 8, b""
+    while at < len(data):
+        length, kind = struct.unpack_from(">I4s", data, at)
+        body = data[at + 8:at + 8 + length]
+        if kind == b"IHDR":
+            width, height, depth, colour = struct.unpack_from(">IIBB", body)
+        elif kind == b"IDAT":
+            idat += body
+        at += 12 + length
+    step = {2: 3, 6: 4}[colour]
+    raw = zlib.decompress(idat)
+    stride = width * step
+    rows, previous = [], bytearray(stride)
+    for row in range(height):
+        kind = raw[row * (stride + 1)]
+        line = bytearray(raw[row * (stride + 1) + 1:(row + 1) * (stride + 1)])
+        for i in range(stride):
+            left = line[i - step] if i >= step else 0
+            up = previous[i]
+            corner = previous[i - step] if i >= step else 0
+            if kind == 1: line[i] = (line[i] + left) & 255
+            elif kind == 2: line[i] = (line[i] + up) & 255
+            elif kind == 3: line[i] = (line[i] + (left + up) // 2) & 255
+            elif kind == 4:
+                p = left + up - corner
+                pa, pb, pc = abs(p - left), abs(p - up), abs(p - corner)
+                line[i] = (line[i] + (left if pa <= pb and pa <= pc else up if pb <= pc else corner)) & 255
+        previous = line
+        rows.append(bytes(b for x in range(width) for b in line[x * step:x * step + 3]))
+    return width, height, rows
+
+def read(path):
+    data = open(path, "rb").read()
+    return png(data) if data[:8] == b"\x89PNG\r\n\x1a\n" else bmp(data)
+
+def write_png(path, image):
+    width, height, rows = image
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xffffffff)
+    raw = b"".join(b"\0" + row for row in rows)
+    open(path, "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+if sys.argv[1] == "png":
+    write_png(sys.argv[3], read(sys.argv[2]))
+    sys.exit(0)
+first, second = read(sys.argv[2]), read(sys.argv[3])
 if first[:2] != second[:2]:
     print("size")
     sys.exit(0)
 width, height = first[:2]
 changed = 0
-for a, b in zip(first[3], second[3]):
+for a, b in zip(first[2], second[2]):
     for x in range(width):
-        pa = a[x * first[2]:x * first[2] + 3]
-        pb = b[x * second[2]:x * second[2] + 3]
-        if max(abs(pa[c] - pb[c]) for c in range(3)) > 24:
+        if max(abs(a[x * 3 + c] - b[x * 3 + c]) for c in range(3)) > 24:
             changed += 1
 print(changed / float(width * height))
-PYTHON
+'
+
+# Pixels whose largest channel difference is over 24, as a fraction.
+compare() {
+	python3 -I -c "$image_tool" compare "$1" "$2"
 }
 
 mkdir -p "$out"
@@ -157,12 +212,16 @@ LUAU
 		failed=1
 		continue
 	fi
-	if [ -n "$goldens" ]; then
-		if [ ! -f "$goldens/$name.bmp" ]; then
+	if [ "$seed" = 1 ]; then
+		mkdir -p "$goldens"
+		python3 -I -c "$image_tool" png "$out/$name.bmp" "$goldens/$name.png"
+		echo "  seeded $goldens/$name.png"
+	else
+		if [ ! -f "$goldens/$name.png" ]; then
 			echo "  no golden for $name"
 			continue
 		fi
-		fraction=$(compare "$goldens/$name.bmp" "$out/$name.bmp")
+		fraction=$(compare "$goldens/$name.png" "$out/$name.bmp")
 		echo "  $name: $fraction of pixels changed"
 		if [ "$fraction" = size ] || python3 -c "import sys; sys.exit(0 if float('$fraction') > float('$max_changed') else 1)"; then
 			echo "  $name differs from its golden" >&2
