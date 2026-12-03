@@ -2598,3 +2598,18 @@ TEST_CASE(
 		CHECK_FALSE(store.HasComponent(subject, kept));
 	});
 }
+
+TEST_CASE("a loaded SoftBody starts hidden for its viewer", "[game][roundtrip][deform]") {
+	engine::game::RegisterGameClasses();
+	Store store("loaded soft body");
+	const std::string document = "<Instance format=\"3\"><Item class=\"SoftBody\" name=\"Blob\" id=\"1\">"
+								 "<Property name=\"Transparency\" type=\"float\">0</Property>"
+								 "</Item></Instance>";
+	std::string error;
+	const Entity body = engine::game::ReadInstanceDocument(store, document, NULL_ENTITY, error);
+	INFO(error);
+	REQUIRE(body != NULL_ENTITY);
+	// LocalTransparency is never saved, so a loaded body keeps the class
+	// default and draws no default cube before its first step.
+	CHECK(engine::scene::LocalTransparencyOf(store, body) == Catch::Approx(1.0f));
+}
