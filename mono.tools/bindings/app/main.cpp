@@ -3271,6 +3271,12 @@ declare task: {
 				// names where each field sits; joints are palette slots from zero.
 				out << "\tfunction SetGeometryFromBuffer(self, layout: EditableMeshBufferLayout, vertices: "
 					   "buffer, indices: buffer): boolean\n";
+				// The vertex buffer packed in C++ from fields read out of the
+				// trailing source buffers (sources counted from 1).
+				out << "\tfunction SetGeometryFromFields(self, layout: EditableMeshBufferLayout, fields: { { at: number, "
+					   "type: string, components: number, source: number, offset: number?, stride: number?, from: string, "
+					   "rows: number?, rowOffset: number?, multiply: number?, divide: number? } }, indices: buffer, "
+					   "...: buffer): boolean\n";
 				out << "\tfunction SetVertexSkin(self, vertex: number, joints: { number }, weights: { number "
 					   "}): boolean\n";
 				out << "\tfunction GetVertexSkin(self, vertex: number): { Joints: { number }, Weights: { "
@@ -5993,6 +5999,10 @@ declare const task: {
 					   "number[]): Promise<boolean>;\n";
 				out << "\tSetGeometryFromBuffer(layout: EditableMeshBufferLayout, vertices: ArrayBuffer | "
 					   "ArrayBufferView, indices: ArrayBuffer | ArrayBufferView): Promise<boolean>;\n";
+				out << "\tSetGeometryFromFields(layout: EditableMeshBufferLayout, fields: { at: number; type: string; "
+					   "components: number; source: number; offset?: number; stride?: number; from: string; rows?: number; "
+					   "rowOffset?: number; multiply?: number; divide?: number }[], indices: ArrayBuffer | ArrayBufferView, "
+					   "...sources: (ArrayBuffer | ArrayBufferView)[]): Promise<boolean>;\n";
 				out << "\tSetVertexSkin(vertex: number, joints: number[], weights: number[]): boolean;\n";
 				out << "\tGetVertexSkin(vertex: number): { Joints: number[]; Weights: number[] } | null;\n";
 				out << "\tSetVertexAttribute(vertex: number, channel: number, values: number[]): boolean;\n";

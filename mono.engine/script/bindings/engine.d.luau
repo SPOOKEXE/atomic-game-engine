@@ -1912,6 +1912,7 @@ declare extern type Instance with
 	function SetVertexColor(self, vertex: number, colour: Color3, alpha: number?): boolean
 	function SetGeometry(self, vertices: { { Position: Vector3, Normal: Vector3?, UV: Vector2?, Color: Color3?, Alpha: number?, Joints: { number }?, Weights: { number }? } }, indices: { number }): boolean
 	function SetGeometryFromBuffer(self, layout: EditableMeshBufferLayout, vertices: buffer, indices: buffer): boolean
+	function SetGeometryFromFields(self, layout: EditableMeshBufferLayout, fields: { { at: number, type: string, components: number, source: number, offset: number?, stride: number?, from: string, rows: number?, rowOffset: number?, multiply: number?, divide: number? } }, indices: buffer, ...: buffer): boolean
 	function SetVertexSkin(self, vertex: number, joints: { number }, weights: { number }): boolean
 	function GetVertexSkin(self, vertex: number): { Joints: { number }, Weights: { number } }?
 	function SetVertexAttribute(self, vertex: number, channel: number, values: { number }): boolean

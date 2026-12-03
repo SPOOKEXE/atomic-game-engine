@@ -1752,6 +1752,7 @@ declare interface Instance {
 	SetVertexColor(vertex: number, colour: Color3, alpha?: number): boolean;
 	SetGeometry(vertices: { Position: Vector3; Normal?: Vector3; UV?: Vector2; Color?: Color3; Alpha?: number; Joints?: number[]; Weights?: number[] }[], indices: number[]): Promise<boolean>;
 	SetGeometryFromBuffer(layout: EditableMeshBufferLayout, vertices: ArrayBuffer | ArrayBufferView, indices: ArrayBuffer | ArrayBufferView): Promise<boolean>;
+	SetGeometryFromFields(layout: EditableMeshBufferLayout, fields: { at: number; type: string; components: number; source: number; offset?: number; stride?: number; from: string; rows?: number; rowOffset?: number; multiply?: number; divide?: number }[], indices: ArrayBuffer | ArrayBufferView, ...sources: (ArrayBuffer | ArrayBufferView)[]): Promise<boolean>;
 	SetVertexSkin(vertex: number, joints: number[], weights: number[]): boolean;
 	GetVertexSkin(vertex: number): { Joints: number[]; Weights: number[] } | null;
 	SetVertexAttribute(vertex: number, channel: number, values: number[]): boolean;

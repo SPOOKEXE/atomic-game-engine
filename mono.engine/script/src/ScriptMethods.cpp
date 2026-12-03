@@ -68,6 +68,7 @@
 #include <engine/gui/Services.hpp>
 #include <engine/imagecodec/Image.hpp>
 #include <engine/script/GltfCodec.hpp>
+#include <engine/script/MeshKernels.hpp>
 #include <engine/imagegraph/Content.hpp>
 #include <engine/physics/BodyMotion.hpp>
 #include <engine/scene/Awake.hpp>
@@ -1890,6 +1891,99 @@ namespace engine::script {
 			call.AwaitEditableMesh(std::move(geometry));
 		}
 
+		// `editableMesh:SetGeometryFromFields(layout, fields, indices, ...sources)`
+		//
+		// `SetGeometryFromBuffer` with the vertex buffer packed here instead of
+		// by the script: the layout is the same record (the record size is the
+		// Position field's Stride, the count its VertexCount), and each field
+		// copies `components` values per vertex out of one of the trailing
+		// source buffers, converting type, so a script hands over its separate
+		// streams (or sections of one blob) in a single call.
+		//   fields  { { at, type, components, source, offset, stride, from,
+		//             rows?, rowOffset?, multiply?, divide? } }: written at byte
+		//             `at` of each record as `type`, read from source number
+		//             `source` (from 1) at `offset` + row * `stride` as `from`
+		//             ("u8", "u16", "u32" or "f32"); row r is the u32 at
+		//             `rowOffset` + r * 4 of source `rows` when given
+		void EditableMeshSetGeometryFromFields(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
+			if (call.World().Get<scene::EditableMesh>(call.Subject()) == nullptr)
+				call.Raise("SetGeometryFromFields needs an EditableMesh");
+			ScriptValue layoutValue, fieldsValue;
+			CodecStatus why = CodecStatus::Ok;
+			if (!call.ReadValue(0, layoutValue, why)) call.Raise("SetGeometryFromFields needs a layout record");
+			scene::EditableBufferLayout layout;
+			if (const std::string refused = ReadBufferLayout(layoutValue, layout); !refused.empty())
+				call.Raise(("SetGeometryFromFields: " + refused).c_str());
+			if (!call.ReadValue(1, fieldsValue, why) || fieldsValue.Tag != ValueTag::Array)
+				call.Raise("SetGeometryFromFields needs an array of fields");
+			const std::vector<std::byte> indices = call.AsBytes(2, MAXIMUM_INDEX_BUFFER_BYTES);
+			std::vector<std::vector<std::byte>> sources;
+			for (size_t a = 3; a < call.Arguments(); ++a)
+				sources.push_back(call.AsBytes(a, MAXIMUM_VERTEX_BUFFER_BYTES));
+
+			const uint64_t stride = layout.Position.Stride, count = layout.VertexCount;
+			if (stride == 0 || stride * count > MAXIMUM_VERTEX_BUFFER_BYTES)
+				call.Raise("SetGeometryFromFields: the Position Stride and VertexCount give no vertex buffer");
+			std::vector<std::byte> vertices(size_t(stride * count));
+			auto typeOf = [&](const ScriptValue &v, const char *what) {
+				const std::string_view t = v.Tag == ValueTag::String ? std::string_view(v.Text) : std::string_view();
+				if (t == "u8") return mesh_kernels::FieldType::U8;
+				if (t == "u16") return mesh_kernels::FieldType::U16;
+				if (t == "u32") return mesh_kernels::FieldType::U32;
+				if (t == "f32") return mesh_kernels::FieldType::F32;
+				call.Raise((std::string("SetGeometryFromFields: ") + what + " must be \"u8\", \"u16\", \"u32\" or \"f32\"").c_str());
+				return mesh_kernels::FieldType::F32;
+			};
+			for (const ScriptValue &field : fieldsValue.Items) {
+				if (field.Tag != ValueTag::Map) call.Raise("SetGeometryFromFields: each field must be a record");
+				const ScriptValue *at = nullptr, *type = nullptr, *components = nullptr, *source = nullptr, *offset = nullptr,
+								  *sourceStride = nullptr, *from = nullptr, *rows = nullptr, *rowOffset = nullptr,
+								  *multiply = nullptr, *divide = nullptr;
+				for (const auto &[key, value] : field.Entries) {
+					const std::pair<const char *, const ScriptValue **> names[] = {
+						{"at", &at}, {"type", &type}, {"components", &components}, {"source", &source},
+						{"offset", &offset}, {"stride", &sourceStride}, {"from", &from}, {"rows", &rows},
+						{"rowOffset", &rowOffset}, {"multiply", &multiply}, {"divide", &divide},
+					};
+					for (const auto &[name, slot] : names)
+						if (key == name) *slot = &value;
+				}
+				auto whole = [&](const ScriptValue *v, double fallback, const char *what) {
+					if (v == nullptr) return fallback;
+					if (v->Tag != ValueTag::Number || !(v->Number >= 0) || std::floor(v->Number) != v->Number)
+						call.Raise((std::string("SetGeometryFromFields: ") + what + " must be a whole number from 0").c_str());
+					return v->Number;
+				};
+				auto number = [&](const ScriptValue *v, double fallback) {
+					if (v == nullptr) return fallback;
+					if (v->Tag != ValueTag::Number) call.Raise("SetGeometryFromFields: multiply and divide must be numbers");
+					return v->Number;
+				};
+				if (at == nullptr || type == nullptr || components == nullptr || source == nullptr || from == nullptr)
+					call.Raise("SetGeometryFromFields: a field needs at, type, components, source and from");
+				const size_t which = size_t(whole(source, 0, "source"));
+				if (which < 1 || which > sources.size()) call.Raise("SetGeometryFromFields: source names no trailing buffer");
+				std::optional<mesh_kernels::ConstBytes> rowBytes;
+				if (rows != nullptr) {
+					const size_t r = size_t(whole(rows, 0, "rows"));
+					if (r < 1 || r > sources.size()) call.Raise("SetGeometryFromFields: rows names no trailing buffer");
+					rowBytes = mesh_kernels::ConstBytes(sources[r - 1]);
+				}
+				const mesh_kernels::Field to{uint64_t(whole(at, 0, "at")), stride, typeOf(*type, "type")};
+				const mesh_kernels::Field read{uint64_t(whole(offset, 0, "offset")), uint64_t(whole(sourceStride, 0, "stride")), typeOf(*from, "from")};
+				if (!mesh_kernels::Interleave(
+						vertices, to, sources[which - 1], read, uint32_t(whole(components, 0, "components")), uint32_t(count),
+						rowBytes, uint64_t(whole(rowOffset, 0, "rowOffset")), number(multiply, 1.0), number(divide, 1.0)
+					))
+					call.Raise("SetGeometryFromFields: a field reads or writes past its buffer");
+			}
+			scene::EditableMeshGeometry geometry;
+			if (const std::string refused = scene::DecodeEditableMeshBuffers(layout, vertices, indices, geometry); !refused.empty())
+				call.Raise(("SetGeometryFromFields: " + refused).c_str());
+			call.AwaitEditableMesh(std::move(geometry));
+		}
+
 		// The optional `first, count` pair at `index` of a stream call.
 		std::pair<uint32_t, std::optional<uint32_t>>
 		AsVertexRange(ScriptCall &call, size_t index, const char *message) {
@@ -2408,7 +2502,7 @@ namespace engine::script {
 		// catalogue: a method table is a map from a name to a callable and no
 		// entry can be reached before another. Grouped by what they do, so a
 		// reader can see that the four attribute calls arrived together.
-		constexpr std::array<InstanceMethod, 130> SCRIPT_METHODS{{
+		constexpr std::array<InstanceMethod, 131> SCRIPT_METHODS{{
 			{"TrackSurface", TrackerTrackSurface},
 			{"Solve", BoneControllerSolve},
 			{"GetChain", BoneControllerGetChain},
@@ -2479,6 +2573,7 @@ namespace engine::script {
 			{"SetVertexColor", EditableMeshSetVertexColor},
 			{"SetGeometry", EditableMeshSetGeometry},
 			{"SetGeometryFromBuffer", EditableMeshSetGeometryFromBuffer},
+			{"SetGeometryFromFields", EditableMeshSetGeometryFromFields},
 			{"SetVertexSkin", EditableMeshSetVertexSkin},
 			{"GetVertexSkin", EditableMeshGetVertexSkin},
 			{"SetVertexAttribute", EditableMeshSetVertexAttribute},

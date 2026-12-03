@@ -43,7 +43,7 @@ A `ClothLattice` is a grid. Garments are arbitrary meshes.
 
 ## 6. Display geometry
 
-- `EditableMesh:SetGeometryFromFields(layout, sources)`: a vertex layout described as fields (offset, type, source buffer, source offset and stride, conversion), packed by the engine, replacing per-field `MeshKernels.Interleave` calls.
+- `EditableMesh:SetGeometryFromFields(layout, fields, indices, ...sources)`: `SetGeometryFromBuffer`'s layout record, with the vertex buffer packed in C++ from fields read out of the trailing source buffers (typed, strided, row-indexed, scaled), so a script hands its separate streams or blob sections over in one call instead of interleaving them itself.
 
 ## 7. Mesh raycasts and surface points
 
@@ -65,7 +65,7 @@ A `ClothLattice` is a grid. Garments are arbitrary meshes.
 - [x] 3. Soft tissue: `SoftTissue` and `SoftTissueRegion`, `ParticleSystem` clusters
 - [x] 4. Soft bones: `SpringBoneController` (dual-quaternion region skinning still to do)
 - [ ] 5. Skin detail painting
-- [ ] 6. Display geometry
+- [x] 6. Display geometry: `EditableMesh:SetGeometryFromFields`
 - [ ] 7. Mesh raycasts and surface points
 - [ ] 8. Geometry nodes
 - [x] 9. Codecs: `EditableImage:ToEncodedBuffer`, `EditableMesh:ToGltf` and `FromGltf`
