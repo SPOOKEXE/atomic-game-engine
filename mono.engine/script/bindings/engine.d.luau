@@ -1971,6 +1971,9 @@ declare extern type Instance with
 	function FromEncodedBuffer(self, buffer: buffer, format: "png" | "jpeg"): boolean
 	-- Raw RGBA8 bytes in the current image space; empty string on export refusal.
 	function ToBase64(self): string
+	function ToEncodedBuffer(self, format: "png"?): buffer?
+	function ToGltf(self): buffer?
+	function FromGltf(self, bytes: buffer, mesh: number?): boolean
 	function GetAttribute(self, name: string): EngineAttribute?
 	function SetAttribute(self, name: string, value: EngineAttribute?): ()
 	-- ImageGraph overrides; nil restores the graph default.

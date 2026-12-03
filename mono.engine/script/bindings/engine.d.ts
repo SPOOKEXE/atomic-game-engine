@@ -1811,6 +1811,9 @@ declare interface Instance {
 	FromEncodedBuffer(buffer: ArrayBuffer, format: 'png' | 'jpeg'): boolean;
 	/** Raw RGBA8 bytes in current image space; empty string on export refusal. */
 	ToBase64(): string;
+	ToEncodedBuffer(format?: 'png'): ArrayBuffer | undefined;
+	ToGltf(): ArrayBuffer | undefined;
+	FromGltf(bytes: ArrayBuffer, mesh?: number): boolean;
 	GetAttribute(name: string): EngineAttribute | null;
 	SetAttribute(name: string, value: EngineAttribute | null): void;
 	/** ImageGraph overrides; null restores the graph default. */
