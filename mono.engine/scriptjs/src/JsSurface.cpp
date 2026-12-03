@@ -860,6 +860,7 @@ namespace engine::script {
 				{bound.TweenInfoClass, "TweenInfo"},
 				{bound.RayClass, "Ray"},
 				{bound.RandomClass, "Random"},
+				{bound.SplineClass, "Spline"},
 				{bound.SignalClass, "RBXScriptSignal"},
 				{bound.ConnectionClass, "RBXScriptConnection"},
 				{bound.EnumItemClass, "EnumItem"},
@@ -899,7 +900,6 @@ namespace engine::script {
 				}
 				if (const char *text = JS_ToCString(context, argv[index]); text != nullptr) {
 					line += text;
-				{bound.SplineClass, "Spline"},
 					JS_FreeCString(context, text);
 				}
 			}
@@ -1805,6 +1805,10 @@ namespace engine::script {
 		InstallJsDatatypes(context, global);
 		InstallJsMeshKernels(context, global);
 		InstallJsGeometry(context, global);
+		InstallJsPng(context, global);
+		InstallJsSpline(context, global);
+		InstallJsDeformKernels(context, global);
+		InstallJsGeometryKernels(context, global);
 
 		// **Before the services, because one of them produces it.** A bound
 		// action's handler is handed an `InputObject`, and a class registered
@@ -1841,13 +1845,3 @@ namespace engine::script {
 		JS_FreeValue(context, global);
 	}
 }
-		InstallJsPng(context, global);
-		InstallJsPng(context, global);
-		InstallJsSpline(context, global);
-		InstallJsPng(context, global);
-		InstallJsSpline(context, global);
-		InstallJsDeformKernels(context, global);
-		InstallJsGeometryKernels(context, global);
-		InstallJsPng(context, global);
-		InstallJsSpline(context, global);
-		InstallJsDeformKernels(context, global);
