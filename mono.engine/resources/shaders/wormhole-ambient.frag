@@ -3,9 +3,11 @@
 
 // The light the far world lets through one wormhole mouth onto the scene
 // around it, drawn before that mouth's lens draw and scissored to its ambient
-// sphere. Pixels the lens draw covers (a ray that meets the lens sphere with
-// no scene geometry in front of it) are left to it, so the two draws together
-// write what one draw did. Pixels a mouth drawn earlier lensed are left too.
+// sphere. Every scene pixel in reach is lit, inside the lens sphere too: the
+// lens draw then overwrites the pixels it bends and discards the ones its
+// ray left unbent, so the scene it shows there (a wall around a doorway)
+// keeps this light and no edge shows at the lens sphere. Pixels a mouth drawn
+// earlier lensed are left.
 // Kept apart from wormhole.frag so these cheap pixels do not pay for the
 // march's registers.
 //
@@ -21,20 +23,31 @@ layout(set = 2, binding = 0) uniform sampler2D sceneColour;
 layout(set = 2, binding = 1) uniform sampler2D linearDepth;
 layout(set = 2, binding = 2) uniform sampler2D otherCube;
 
-// The strip's colour at its lowest mips: one texel per face, then a pair.
-// This is the light a mouth lets through toward `direction`.
+// The light a mouth lets through toward `direction`: the three faces the
+// direction leans toward, each read at its centre at the strip's second
+// lowest mip and weighted by the squared direction component along its axis,
+// so the light turns smoothly from face to face instead of stepping at the
+// face edges.
 vec3 CubeStripAmbient(sampler2D strip, vec3 direction) {
 	int levels = textureQueryLevels(strip);
 	int level = max(levels - 2, 0);
 	float along;
 	vec2 size = vec2(textureSize(strip, level));
-	return textureLod(strip, CubeStripUv(direction, size, along), float(level)).rgb;
+	vec3 unit = normalize(direction);
+	vec3 weight = unit * unit;
+	vec3 light = vec3(0.0);
+	for (int axis = 0; axis < 3; ++axis) {
+		vec3 face = vec3(0.0);
+		face[axis] = unit[axis] < 0.0 ? -1.0 : 1.0;
+		light += weight[axis] * textureLod(strip, CubeStripUv(face, size, along), float(level)).rgb;
+	}
+	return light;
 }
 
 // Light the far world lets through a mouth onto scene geometry near it, from
 // the far cube's lowest mips toward the point (straight through the throat),
-// falling off as a sphere light of the mouth's bounding radius. Outside the
-// lens only; Ambient x is the gain, y the reach in lens radii.
+// falling off as a sphere light of the mouth's bounding radius, level within
+// that radius. Ambient x is the gain, y the reach in lens radii.
 vec4 MouthAmbient(vec3 eye, vec3 ray) {
 	float rayForward = dot(pass.CameraDepth.xyz, ray);
 	if (pass.Ambient.x <= 0.0 || !(rayForward > 1e-6)) {
@@ -46,7 +59,7 @@ vec4 MouthAmbient(vec3 eye, vec3 ray) {
 	vec3 local = (pass.WorldToMouth * vec4(point, 1.0)).xyz;
 	float distanceToMouth = length(local);
 	float lens = pass.Throat.z;
-	if (distanceToMouth <= lens || distanceToMouth > pass.Ambient.y * lens) {
+	if (!(distanceToMouth > 1e-4 * lens) || distanceToMouth > pass.Ambient.y * lens) {
 		return vec4(-1.0);
 	}
 	// Straight through: the far side's chart direction, in its cube's axes.
@@ -56,7 +69,8 @@ vec4 MouthAmbient(vec3 eye, vec3 ray) {
 	vec3 far = drawn < 0.0 ? vec3(-heading.xy * pass.Texel.z, heading.z) : -heading;
 	vec3 light = CubeStripAmbient(otherCube, far);
 	float radius = pass.Bounds.x;
-	float falloff = (radius * radius) / (distanceToMouth * distanceToMouth);
+	float spread = max(distanceToMouth, radius);
+	float falloff = (radius * radius) / (spread * spread);
 	falloff *= 1.0 - smoothstep(0.5 * pass.Ambient.y * lens, pass.Ambient.y * lens, distanceToMouth);
 	vec4 scene = texture(sceneColour, inUv);
 	return vec4(scene.rgb * (1.0 + pass.Ambient.x * light * falloff), scene.a);
@@ -68,14 +82,7 @@ void main() {
 	if (!RayAt(inUv, eye, ray)) {
 		discard;
 	}
-	vec3 origin = (pass.WorldToMouth * vec4(eye, 1.0)).xyz;
-	vec3 direction = normalize(mat3(pass.WorldToMouth) * ray);
-	float enter;
-	bool meets = MeetsLens(origin, direction, enter);
-	float sceneDistance = texture(linearDepth, inUv).r;
-	float eyeDepth = dot(pass.CameraDepth, vec4(eye, 1.0));
-	float rayForward = dot(pass.CameraDepth.xyz, ray);
-	if ((meets && sceneDistance > eyeDepth + rayForward * enter) || CoveredByLens(eye, ray, sceneDistance)) {
+	if (CoveredByLens(eye, ray, texture(linearDepth, inUv).r)) {
 		discard;
 	}
 	vec4 lit = MouthAmbient(eye, ray);

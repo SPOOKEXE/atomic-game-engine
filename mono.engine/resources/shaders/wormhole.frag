@@ -463,7 +463,7 @@ void main() {
 		float sceneDistance = texture(linearDepth, inUv).r;
 		float eyeDepth = dot(pass.CameraDepth, vec4(eye, 1.0));
 		float rayForward = dot(pass.CameraDepth.xyz, ray);
-		// wormhole-ambient.frag lights what the lens leaves.
+		// wormhole-ambient.frag has lit the scene this leaves.
 		if (!meets || sceneDistance <= eyeDepth + rayForward * enter ||
 			CoveredByLens(eye, ray, sceneDistance)) {
 			discard;
