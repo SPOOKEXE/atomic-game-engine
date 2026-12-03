@@ -1901,6 +1901,14 @@ render-hooks-check:
 schema-dump: (build "schemadump")
     ./{{build}}/tools/schemadump --schema docs/schema.toml --data docs/schema-data.toml
 
+# Advisory scan for the dispatch smells in docs/CODE_BAD_PRACTICES.md:
+# string-comparison chains, integer case labels and QuickJS magic numbers.
+# `just smellscan mono.engine/scriptjs --strict` exits 1 on any finding.
+[group('docs')]
+[doc("Scan C++ for string-comparison chains and unnamed integer dispatch.")]
+smellscan *args: (build "smellscan")
+    @./{{build}}/tools/smellscan {{args}}
+
 # How much of the repository is code, comment and blank, as markdown.
 #
 # `just linecount` walks everything except mono.vendor and the dot-directories;
