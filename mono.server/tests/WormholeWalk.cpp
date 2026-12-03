@@ -32,7 +32,9 @@ TEST_CASE(
 	"[server][wormhole-product-walk]"
 ) {
 	using namespace engine;
-	const double worldTickRate = GENERATE(30.0, 60.0);
+	const double worldTickRate = GENERATE(30.0, 60.0, 144.0, 240.0);
+	// Ticks covering ten seconds of walking, one world tick per pump.
+	const int walkTicks = int(10.0 * worldTickRate);
 	CAPTURE(worldTickRate);
 	const auto program = core::Paths::Base().parent_path() / "server" / core::Paths::Program("server");
 	if (!std::filesystem::exists(program)) SKIP("the server program was not built");
@@ -174,7 +176,7 @@ mouth.Parent = workspace
 	}));
 	game::PortalSessionMessage offer;
 	const auto walk = game::EncodeMoveInput({{0, 0, -1}, false});
-	for (int tick = 0; tick < 300 && offer.Kind != game::PortalSessionKind::Transfer; ++tick) {
+	for (int tick = 0; tick < walkTicks && offer.Kind != game::PortalSessionKind::Transfer; ++tick) {
 		(void)source.Link->Submit(source.Link->Applied(), walk, now);
 		pump();
 		for (const auto &reply : source.Replies)
@@ -258,7 +260,7 @@ mouth.Parent = workspace
 	CHECK(scene::PlayerCount(destination.Replica) == 1);
 	game::PortalSessionMessage returnOffer;
 	const auto returnWalk = game::EncodeMoveInput({{0, 0, 1}, false});
-	for (int tick = 0; tick < 300 && returnOffer.Kind != game::PortalSessionKind::Transfer; ++tick) {
+	for (int tick = 0; tick < walkTicks && returnOffer.Kind != game::PortalSessionKind::Transfer; ++tick) {
 		(void)destination.Link->Submit(destination.Link->Applied(), returnWalk, now);
 		pump();
 		for (const auto &reply : destination.Replies) {
