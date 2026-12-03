@@ -186,6 +186,8 @@ namespace engine::gui::detail {
 
 		// Detached client-local copies, their store and the canvas they came from.
 		std::vector<ecs::Entity> Clipboard;
+		// arch-waiver ecs-copy: the copied links are clipboard content, detached
+		// from every canvas until a paste writes them back as new rows.
 		std::vector<NodeCanvasLink> ClipboardLinks;
 		uint64_t ClipboardStore = 0;
 		int32_t PasteCount = 0;

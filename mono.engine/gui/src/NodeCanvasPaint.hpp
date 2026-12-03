@@ -55,11 +55,11 @@ namespace engine::gui::detail {
 			NodePortDirection Direction;
 			ecs::Entity Port;
 		};
-		struct Entry {
+		struct NodeEntry {
 			ecs::Entity Node;
 			std::vector<PortEntry> Ports;
 		};
-		std::unordered_map<core::Name, Entry> Nodes;
+		std::unordered_map<core::Name, NodeEntry> Nodes;
 	};
 
 	// Background grid lines, minor and every fourth one stronger, clipped to the canvas.

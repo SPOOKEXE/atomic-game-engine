@@ -235,7 +235,7 @@ namespace engine::gui::detail {
 			store.EachChild(current, [&](Entity child) {
 				if (const NodeCanvasNode *node = store.Get<NodeCanvasNode>(child)) {
 					if (node->Id.IsValid() && !Nodes.contains(node->Id)) {
-						Entry &entry = Nodes[node->Id];
+						NodeEntry &entry = Nodes[node->Id];
 						entry.Node = child;
 						store.EachChild(child, [&](Entity grandchild) {
 							if (const NodeCanvasPort *port = store.Get<NodeCanvasPort>(grandchild)) {

@@ -41,6 +41,7 @@ namespace engine::scene {
 		// One mesh's local geometry, from an EditableMesh or a loaded source.
 		struct Geometry {
 			std::shared_ptr<const MeshSource> Source;
+			// arch-waiver ecs-copy: a view of the store's mesh for one query, never kept past it.
 			const EditableMesh *Editable = nullptr;
 
 			size_t Vertices() const { return Editable ? Editable->Positions.size() : (Source ? Source->VertexCount : 0); }
