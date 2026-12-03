@@ -473,6 +473,50 @@ TEST_CASE("Fast balls aimed at a doorway's frame bounce off it at every speed", 
 	}
 }
 
+// The WormholeBalls pile-up: two frame shots settled in a line against a disc
+// doorway's frame, and a third at 20 or 40 studs a second into their back. At
+// a 30 Hz step the impact drives the second ball through the first and into
+// the frame. A frame only as deep as the capture slab then pushes it out of
+// its back face, past the doorway plane; the frame is deep enough that the
+// ball stays on the side it came from.
+TEST_CASE("Three balls in a line against a doorway's frame stay in front of the doorway", "[physics][wormhole]") {
+	const int rate = FrameRate();
+	CAPTURE(rate);
+	const Shaped disc{"disc", WormholeShape::Disc, {1.5f, 1.5f, 0.05f}};
+	engine::wormhole::WormholeShape library{
+		.Kind = engine::wormhole::ShapeKind::Disc, .Size = {1.5, 1.5, 0.05}, .Depth = 0.2, .Softness = 0.08
+	};
+	std::array<engine::wormhole::FramePiece, engine::wormhole::MAX_FRAME_PIECES> pieces;
+	REQUIRE(engine::wormhole::FramePieces(engine::wormhole::Sanitized(library), pieces) > 0);
+	const float face = -float(pieces[0].HalfExtent.Z);
+	constexpr float RADIUS = 0.15f;
+	constexpr float FRAME_X = 1.75f;
+	// The third ball's start moves through one tick of travel, so the impact
+	// lands at every phase of a tick.
+	const float speed = GENERATE(20.0f, 40.0f);
+	CAPTURE(speed);
+	for (int phase = 0; phase < 12; ++phase) {
+		CAPTURE(phase);
+		Throat throat(disc, rate, 0.2f, 0.08f);
+		throat.Tick();
+		const Entity first = throat.Ball({FRAME_X, 0.0f, face - RADIUS}, {}, RADIUS);
+		const Entity second = throat.Ball({FRAME_X, 0.0f, face - 3.0f * RADIUS}, {}, RADIUS);
+		// Long enough for the two at rest to settle, as the demo's do.
+		throat.Run(2.0);
+		const float start = -4.0f - speed * throat.Step * float(phase) / 12.0f;
+		const std::array balls{first, second, throat.Ball({FRAME_X, 0.0f, start}, {0.0f, 0.0f, speed}, RADIUS)};
+		for (int tick = 0; tick < throat.TicksIn(2.0); ++tick) {
+			throat.Tick();
+			for (const Entity ball : balls)
+				CHECK_FALSE(throat.World.Has<WormholeRider>(ball));
+		}
+		for (const Entity ball : balls) {
+			CAPTURE(throat.At(ball).Z, face);
+			CHECK(throat.At(ball).Z < 0.0f);
+		}
+	}
+}
+
 namespace {
 	// Moves `mouth` by `velocity` and turns it by `spin` (radians per second
 	// about Y) every tick, during the simulation, the way a script would.

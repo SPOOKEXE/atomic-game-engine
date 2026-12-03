@@ -93,7 +93,11 @@ namespace engine::wormhole {
 		const double clearance = FrameClearance(shape);
 		const double width = FrameWidth(shape);
 		const double half = 0.5 * width;
-		const double depth = SlabHalfDepth(shape);
+		// As deep along Z as the band is wide, so a body pressed into a face by
+		// a pile-up behind it is pushed back out of that face rather than past
+		// the middle and out of the far one. At least the capture slab, at
+		// most FRAME_MAXIMUM_HALF_DEPTH so the frame stays within a wall.
+		const double depth = std::max(SlabHalfDepth(shape), std::min(width, FRAME_MAXIMUM_HALF_DEPTH));
 		switch (shape.Kind) {
 		case ShapeKind::Box: {
 			const double x = Floor(shape.Size.X) + clearance;

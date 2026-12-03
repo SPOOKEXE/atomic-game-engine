@@ -60,6 +60,9 @@ namespace engine::wormhole {
 	// 0 when `from` is already inside, empty when it never does.
 	std::optional<double> FirstCapture(const WormholeShape &shape, Double3 from, Double3 to);
 
+	// The most a doorway frame box reaches along the mouth normal from the
+	// doorway plane, unless the capture slab is deeper.
+	inline constexpr double FRAME_MAXIMUM_HALF_DEPTH = 0.5;
 	// How far a doorway's frame reaches out from its inner faces.
 	double FrameWidth(const WormholeShape &shape);
 	// The gap between the opening outline and the frame's inner faces: 1 cm, or
