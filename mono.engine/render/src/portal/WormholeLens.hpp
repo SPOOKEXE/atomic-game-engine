@@ -165,7 +165,8 @@ namespace engine::render {
 		// World to the drawn mouth's local frame.
 		glm::mat4 WorldToMouth{1.0f};
 		// x shape kind, y start side (-1 A, +1 B), z mode (0 copy, 1 table,
-		// 2 march), w 1 to write the encoded exit instead of colour.
+		// 2 march), w 1 to write the encoded exit instead of colour, 2 the
+		// march step count.
 		glm::vec4 Mode{0.0f};
 		// xyz size (floored), w depth (floored).
 		glm::vec4 Size{1.0f};

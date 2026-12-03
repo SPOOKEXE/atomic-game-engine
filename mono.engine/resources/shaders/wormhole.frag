@@ -399,7 +399,7 @@ bool ShowsRider(vec3 eye, vec3 ray) {
 void main() {
 	int mode = int(pass.Mode.z + 0.5);
 	if (mode == 0) {
-		outColour = pass.Mode.w > 0.5 ? vec4(-16.0) : texture(sceneColour, inUv);
+		outColour = pass.Mode.w > 1.5 ? vec4(-1.0) : (pass.Mode.w > 0.5 ? vec4(-16.0) : texture(sceneColour, inUv));
 		return;
 	}
 	vec3 eye;
@@ -435,6 +435,10 @@ void main() {
 		discard;
 	}
 	MarchResult result = Trace(mode, eye, ray);
+	if (pass.Mode.w > 1.5) {
+		outColour = vec4(float(result.Steps));
+		return;
+	}
 	if (pass.Mode.w > 0.5) {
 		outColour = EncodeExit(result);
 		return;

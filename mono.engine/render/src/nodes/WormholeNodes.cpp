@@ -31,6 +31,9 @@
 // WORMHOLE_AMBIENT_REACH lens radii of the other mouth (each mouth's draw is
 // scissored to that sphere; where two overlap the nearer mouth's light wins).
 //
+// Cube captures are timed as their own pass, `wormholes.cubes`, so a profile
+// separates cube updates from the lens pass.
+//
 // When the camera is itself a rider (`WorldLighting::WormholeEye`), its pair
 // is drawn as one full-screen march from the eye's surface point instead of
 // per mouth, so an eye walking through a throat never switches route.
@@ -70,6 +73,9 @@ namespace engine::render {
 		std::atomic_bool WormholeExitOutputForTests = false;
 		std::atomic_bool WormholeSynchronousBakeForTests = false;
 		std::atomic_bool WormholeParallaxDisabledForTests = false;
+		std::atomic_bool WormholeStepOutputForTests = false;
+		// Cube captures are timed apart from the lens pass, under this name.
+		const core::Name CUBE_PASS("wormholes.cubes");
 
 		// The inputs a sphere's lens table depends on.
 		struct LensKey {
@@ -88,6 +94,10 @@ namespace engine::render {
 
 	void test_support::SetWormholeExitOutputForTests(bool enabled) {
 		WormholeExitOutputForTests.store(enabled, std::memory_order_relaxed);
+	}
+
+	void test_support::SetWormholeStepOutputForTests(bool enabled) {
+		WormholeStepOutputForTests.store(enabled, std::memory_order_relaxed);
 	}
 
 	void test_support::SetWormholeParallaxDisabledForTests(bool disabled) {
@@ -508,7 +518,7 @@ namespace engine::render {
 				std::erase_if(blendOrder, [&](const CaptureBlendSlot &slot) {
 					return slot.Slot < riderFree.size() && riderFree[slot.Slot] == 0;
 				});
-				EnterNamedPass(context.Name);
+				EnterNamedPass(CUBE_PASS);
 				const SDL_GPUViewport whole{0, 0, float(cube->Face * CUBE_FACES), float(cube->Face), 0, 1};
 				// Alpha 0 where nothing was drawn: the lens shows the sky there.
 				const SDL_FColor clear{State->FogColour.r, State->FogColour.g, State->FogColour.b, 0.0f};
@@ -590,7 +600,8 @@ namespace engine::render {
 		uniforms.InverseViewProjection = LensPassData.InverseViewProjection;
 		uniforms.Eye = LensPassData.Eye;
 		uniforms.CameraDepth = LensPassData.CameraDepth;
-		uniforms.Mode = glm::vec4(0.0f, 0.0f, 0.0f, exitOutput ? 1.0f : 0.0f);
+		const bool stepOutput = WormholeStepOutputForTests.load(std::memory_order_relaxed);
+		uniforms.Mode = glm::vec4(0.0f, 0.0f, 0.0f, exitOutput ? 1.0f : (stepOutput ? 2.0f : 0.0f));
 		uniforms.Texel = glm::vec4(1.0f / float(output.Width), 1.0f / float(output.Height), 0.0f, 0.0f);
 		static_assert(std::tuple_size_v<decltype(State->WormholeRiderSpheres)> == MAX_WORMHOLE_RIDER_SPHERES);
 		const size_t sphereCount = std::min(State->WormholeRiderSphereCount, MAX_WORMHOLE_RIDER_SPHERES);
