@@ -55,7 +55,8 @@ A `ClothLattice` is a grid. Garments are arbitrary meshes.
 
 ## 9. Codecs
 
-- `EditableImage:FromPng(bytes)` and `:ToPng()`, `EditableMesh:FromGltf(bytes, mesh?)` and `:ToGltf()`, beside `Png` and `GltfService`.
+- `EditableImage:ToEncodedBuffer("png")` writes its pixels as PNG; `FromEncodedBuffer(bytes, "png" | "jpeg")` already reads them.
+- `EditableMesh:ToGltf()` writes a one-mesh `.glb` (positions, normals, UVs, triangles); `FromGltf(bytes, mesh?)` reads one mesh of a `.glb` back in.
 
 ## Status
 
@@ -67,4 +68,4 @@ A `ClothLattice` is a grid. Garments are arbitrary meshes.
 - [ ] 6. Display geometry
 - [ ] 7. Mesh raycasts and surface points
 - [ ] 8. Geometry nodes
-- [ ] 9. Codecs
+- [x] 9. Codecs: `EditableImage:ToEncodedBuffer`, `EditableMesh:ToGltf` and `FromGltf`

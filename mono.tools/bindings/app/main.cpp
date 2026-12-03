@@ -3364,6 +3364,12 @@ declare task: {
 					   "boolean\n";
 				out << "\t-- Raw RGBA8 bytes in the current image space; empty string on export refusal.\n";
 				out << "\tfunction ToBase64(self): string\n";
+				// EditableImage: PNG bytes of the pixels, or nil when empty.
+				out << "\tfunction ToEncodedBuffer(self, format: \"png\"?): buffer?\n";
+				// EditableMesh: a one-mesh .glb, or nil with no triangles; and
+				// back from mesh `mesh` (from 0) of a .glb.
+				out << "\tfunction ToGltf(self): buffer?\n";
+				out << "\tfunction FromGltf(self, bytes: buffer, mesh: number?): boolean\n";
 
 				out << "\tfunction GetAttribute(self, name: string): EngineAttribute?\n";
 				out << "\tfunction SetAttribute(self, name: string, value: EngineAttribute?): ()\n";
@@ -6068,6 +6074,9 @@ declare const task: {
 				out << "\tFromEncodedBuffer(buffer: ArrayBuffer, format: 'png' | 'jpeg'): boolean;\n";
 				out << "\t/** Raw RGBA8 bytes in current image space; empty string on export refusal. */\n";
 				out << "\tToBase64(): string;\n";
+				out << "\tToEncodedBuffer(format?: 'png'): ArrayBuffer | undefined;\n";
+				out << "\tToGltf(): ArrayBuffer | undefined;\n";
+				out << "\tFromGltf(bytes: ArrayBuffer, mesh?: number): boolean;\n";
 
 				// Attributes, matching the Luau half. The union is the same
 				// closed set and for the same reason.

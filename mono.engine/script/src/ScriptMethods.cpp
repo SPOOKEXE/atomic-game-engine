@@ -67,6 +67,7 @@
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/imagecodec/Image.hpp>
+#include <engine/script/GltfCodec.hpp>
 #include <engine/imagegraph/Content.hpp>
 #include <engine/physics/BodyMotion.hpp>
 #include <engine/scene/Awake.hpp>
@@ -1555,6 +1556,129 @@ namespace engine::script {
 			call.AwaitEditableMesh(std::move(geometry));
 		}
 
+		ScriptValue NumberArray(std::span<const float> values) {
+			ScriptValue out(ValueTag::Array);
+			out.Items.reserve(values.size());
+			for (const float v : values) {
+				ScriptValue item(ValueTag::Number);
+				item.Number = v;
+				out.Items.push_back(std::move(item));
+			}
+			return out;
+		}
+
+		// `editableMesh:ToGltf()` -> buffer?: the mesh (positions, normals, UVs,
+		// indices, and its skin where it has one) as a one-mesh `.glb`, or nil
+		// when it has no triangles.
+		void EditableMeshToGltf(ScriptCall &call) {
+			const scene::EditableMesh *mesh = call.World().Get<scene::EditableMesh>(call.Subject());
+			if (mesh == nullptr) call.Raise("ToGltf needs an EditableMesh");
+			if (mesh->Positions.empty() || mesh->Indices.size() < 3) {
+				call.ReturnNil();
+				return;
+			}
+			std::vector<float> positions, normals, uvs, indices, joints, weights;
+			for (const core::Vector3 &p : mesh->Positions)
+				positions.insert(positions.end(), {p.X, p.Y, p.Z});
+			if (mesh->Normals.size() == mesh->Positions.size())
+				for (const core::Vector3 &n : mesh->Normals)
+					normals.insert(normals.end(), {n.X, n.Y, n.Z});
+			if (mesh->UVs.size() == mesh->Positions.size())
+				for (const core::Vector2 &uv : mesh->UVs)
+					uvs.insert(uvs.end(), {uv.X, uv.Y});
+			for (const uint32_t i : mesh->Indices)
+				indices.push_back(float(i));
+			ScriptValue entry(ValueTag::Map);
+			ScriptValue name(ValueTag::String);
+			name.Text = std::string(call.World().InstanceNameOf(call.Subject()).Text());
+			entry.Entries.emplace_back("Name", std::move(name));
+			entry.Entries.emplace_back("Positions", NumberArray(positions));
+			if (!normals.empty()) entry.Entries.emplace_back("Normals", NumberArray(normals));
+			if (!uvs.empty()) entry.Entries.emplace_back("Uvs", NumberArray(uvs));
+			entry.Entries.emplace_back("Indices", NumberArray(indices));
+			ScriptValue meshes(ValueTag::Array);
+			meshes.Items.push_back(std::move(entry));
+			ScriptValue scene(ValueTag::Map);
+			scene.Entries.emplace_back("Meshes", std::move(meshes));
+			std::vector<std::byte> out;
+			std::string failure;
+			if (!gltf::Encode(scene, out, failure)) {
+				call.ReturnNil();
+				return;
+			}
+			call.ReturnBytes(out);
+		}
+
+		// `editableMesh:FromGltf(bytes, mesh?)` -> boolean: replaces the geometry
+		// with mesh `mesh` (from 0, default 0; one entry per primitive) of a
+		// `.glb`: positions, normals, UVs and indices.
+		void EditableMeshFromGltf(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
+			if (call.World().Get<scene::EditableMesh>(call.Subject()) == nullptr) call.Raise("FromGltf needs an EditableMesh");
+			const auto bytes = call.AsBytes(0, size_t(256) << 20);
+			size_t which = 0;
+			if (call.Arguments() > 1 && !call.IsNil(1)) {
+				const double value = call.AsNumber(1);
+				if (!(value >= 0) || value > 1e6 || std::floor(value) != value) call.Raise("mesh must be a whole number from 0");
+				which = size_t(value);
+			}
+			gltf::Parts parts;
+			ScriptValue scene;
+			std::string failure;
+			if (!gltf::Split(bytes, parts, failure) || !gltf::DecodeScene(parts, 1.0, scene, failure)) {
+				call.ReturnBoolean(false);
+				return;
+			}
+			auto field = [](const ScriptValue &map, std::string_view name) -> const ScriptValue * {
+				for (const auto &[key, value] : map.Entries)
+					if (key == name) return &value;
+				return nullptr;
+			};
+			const ScriptValue *meshes = field(scene, "Meshes");
+			if (meshes == nullptr || which >= meshes->Items.size()) {
+				call.ReturnBoolean(false);
+				return;
+			}
+			const ScriptValue &entry = meshes->Items[which];
+			auto numbers = [&](std::string_view name) {
+				std::vector<double> out;
+				if (const ScriptValue *list = field(entry, name))
+					for (const ScriptValue &item : list->Items)
+						out.push_back(item.Number);
+				return out;
+			};
+			const std::vector<double> positions = numbers("Positions"), normals = numbers("Normals"), uvs = numbers("Uvs"),
+									  indices = numbers("Indices");
+			const size_t count = positions.size() / 3;
+			if (count == 0) {
+				call.ReturnBoolean(false);
+				return;
+			}
+			scene::EditableMeshGeometry geometry;
+			for (size_t v = 0; v < count; ++v) {
+				geometry.Positions.push_back(core::Vector3(float(positions[v * 3]), float(positions[v * 3 + 1]), float(positions[v * 3 + 2])));
+				geometry.Normals.push_back(
+					normals.size() == count * 3
+						? core::Vector3(float(normals[v * 3]), float(normals[v * 3 + 1]), float(normals[v * 3 + 2]))
+						: core::Vector3(0, 1, 0)
+				);
+				geometry.UVs.push_back(uvs.size() == count * 2 ? core::Vector2(float(uvs[v * 2]), float(uvs[v * 2 + 1])) : core::Vector2());
+			}
+			geometry.Colours.assign(count, core::Color3(1, 1, 1));
+			geometry.Alphas.assign(count, 1.0f);
+			if (indices.empty())
+				for (uint32_t i = 0; i < count; ++i)
+					geometry.Indices.push_back(i);
+			for (const double i : indices) {
+				if (!(i >= 0) || i >= double(count)) {
+					call.ReturnBoolean(false);
+					return;
+				}
+				geometry.Indices.push_back(uint32_t(i));
+			}
+			call.ReturnBoolean(scene::ReplaceEditableMesh(call.World(), call.Subject(), geometry) != scene::EditableMeshCommit::Invalid);
+		}
+
 		// A whole-number argument inside `[0, maximum]`, or a raise naming the method.
 		uint32_t AsIndex(ScriptCall &call, size_t index, double maximum, const char *message) {
 			const double value = call.AsNumber(index);
@@ -2083,6 +2207,24 @@ namespace engine::script {
 			const auto bytes = call.AsBytes(0, scene::MAXIMUM_EDITABLE_IMAGE_IMPORT_BYTES);
 			call.ReturnBoolean(ImportEncodedImage(call, bytes, format));
 		}
+		// `editableImage:ToEncodedBuffer(format?)` -> buffer?: the pixels as PNG
+		// bytes ("png", the default and the one format written), or nil when
+		// the image is empty or too large to encode.
+		void EditableImageToEncodedBuffer(ScriptCall &call) {
+			RequireEditableImage(call, "ToEncodedBuffer");
+			const std::string format = call.Arguments() > 0 && !call.IsNil(0) ? std::string(call.AsBoundedString(0, 16)) : "png";
+			if (format != "png") call.Raise("ToEncodedBuffer writes \"png\" only");
+			const auto *held = call.World().Get<scene::EditableImage>(call.Subject());
+			std::vector<std::byte> encoded;
+			std::string failure;
+			if (held->Width == 0 || held->Height == 0 ||
+				!imagecodec::EncodePng(held->Width, held->Height, scene::EditableImageToBuffer(call.World(), call.Subject()), encoded, failure)) {
+				call.ReturnNil();
+				return;
+			}
+			call.ReturnBytes(encoded);
+		}
+
 		void EditableImageToBase64(ScriptCall &call) {
 			RequireEditableImage(call, "ToBase64");
 			const auto *held = call.World().Get<scene::EditableImage>(call.Subject());
@@ -2266,7 +2408,7 @@ namespace engine::script {
 		// catalogue: a method table is a map from a name to a callable and no
 		// entry can be reached before another. Grouped by what they do, so a
 		// reader can see that the four attribute calls arrived together.
-		constexpr std::array<InstanceMethod, 127> SCRIPT_METHODS{{
+		constexpr std::array<InstanceMethod, 130> SCRIPT_METHODS{{
 			{"TrackSurface", TrackerTrackSurface},
 			{"Solve", BoneControllerSolve},
 			{"GetChain", BoneControllerGetChain},
@@ -2357,6 +2499,9 @@ namespace engine::script {
 			{"FromBase64", EditableImageFromBase64},
 			{"FromEncodedBuffer", EditableImageFromEncodedBuffer},
 			{"ToBase64", EditableImageToBase64},
+			{"ToEncodedBuffer", EditableImageToEncodedBuffer},
+			{"ToGltf", EditableMeshToGltf},
+			{"FromGltf", EditableMeshFromGltf},
 			{"DrawRectangle", EditableImageDrawRectangle},
 			{"DrawLine", EditableImageDrawLine},
 			{"DrawCircle", EditableImageDrawCircle},
