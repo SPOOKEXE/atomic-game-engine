@@ -31,8 +31,8 @@ local function Tissue(part: BasePart): SoftTissue
 	local tissue = Instance.new("SoftTissue")
 	tissue.Name = part.Name .. "Tissue"
 	tissue.Gravity = Vector3.new(0, -40, 0)
-	tissue.Recovery = 0.15
-	tissue.Stiffness = 0.2
+	tissue.Recovery = 0.03
+	tissue.Stiffness = 0.1
 	tissue.Damping = 0.95
 	tissue.Parent = part
 	return tissue

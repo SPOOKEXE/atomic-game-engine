@@ -285,13 +285,13 @@ TEST_CASE("the soft tissue demo's lumps lag a dash and settle after it", "[examp
 	const StagedAssets assets;
 	ecs::Store store("softtissue.demo");
 	ecs::Scheduler systems;
-	// Two thirds of a second in, the parts are mid dash.
-	Run(store, systems, "SoftTissues.luau", 40);
+	// Just after the dash stops, the regions are still swinging.
+	Run(store, systems, "SoftTissues.luau", 54);
 	CHECK(FiniteBodies<scene::SoftTissue>(store) == 3);
 	const float dashing = MostDisplaced<scene::SoftTissue>(store);
-	CHECK(dashing > 0.03f);
+	CHECK(dashing > 0.1f);
 	// Three seconds after the stop, still for the rest of the beat.
-	Tick(store, systems, 194);
+	Tick(store, systems, 180);
 	CHECK(FiniteBodies<scene::SoftTissue>(store) == 3);
 	CHECK(MostDisplaced<scene::SoftTissue>(store) < dashing / 4.0f);
 }
