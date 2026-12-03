@@ -1496,15 +1496,6 @@ declare const MeshKernels: {
 	readonly Gather: (out: MeshStream, input: MeshStream, indices: MeshStream, width: number) => boolean;
 	// out[indices[i]] = input[i]; a later entry wins a shared slot.
 	readonly Scatter: (out: MeshStream, input: MeshStream, indices: MeshStream, width: number) => boolean;
-};
-
-// The inner loops of a script's own cloth, soft tissue and soft bones, as the
-// Luau declaration describes.
-declare const DeformKernels: {
-	readonly SolveLinks: (positions: MeshStream, weights: MeshStream, links: MeshStream, count: number, iterations: number) => boolean;
-	readonly ShapeMatch: (
-		positions: MeshStream,
-		pinned: MeshStream,
 	// Strided, type-converting copy, as the Luau declaration describes.
 	readonly Interleave: (
 		out: MeshStream,
@@ -1549,6 +1540,15 @@ declare const RasterKernels: {
 		cell: number,
 		channels?: boolean,
 	) => boolean | null;
+};
+
+// The inner loops of a script's own cloth, soft tissue and soft bones, as the
+// Luau declaration describes.
+declare const DeformKernels: {
+	readonly SolveLinks: (positions: MeshStream, weights: MeshStream, links: MeshStream, count: number, iterations: number) => boolean;
+	readonly ShapeMatch: (
+		positions: MeshStream,
+		pinned: MeshStream,
 		offsets: MeshStream,
 		members: MeshStream,
 		rest: MeshStream,
@@ -2500,9 +2500,9 @@ declare interface ClothGroup extends Instance {
 	Enabled: boolean;
 	Friction: number;
 	Gravity: Vector3;
-	Iterations: unknown;
+	Iterations: number;
 	SelfCollision: boolean;
-	Substeps: unknown;
+	Substeps: number;
 	Thickness: number;
 	Wind: Vector3;
 	WindDrag: number;

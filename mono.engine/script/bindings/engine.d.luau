@@ -1721,17 +1721,6 @@ declare MeshKernels: {
 	Gather: (out: buffer, input: buffer, indices: buffer, width: number) -> boolean,
 	-- out[indices[i]] = input[i]; a later entry wins a shared slot.
 	Scatter: (out: buffer, input: buffer, indices: buffer, width: number) -> boolean,
-}
-
--- The inner loops of a script's own cloth, soft tissue and soft bones, over
--- little-endian f64 buffers; each matches a Luau loop over the same numbers
--- in doubles. False and nothing written when a buffer is too short or an
--- index is out of range. `script/DeformKernels.hpp` gives every layout.
-declare DeformKernels: {
-	-- XPBD links: per link u32 a, u32 b, f64 rest, compliance, squashCompliance.
-	SolveLinks: (positions: buffer, weights: buffer, links: buffer, count: number, iterations: number) -> boolean,
-	-- Translational shape matching over CSR clusters.
-	ShapeMatch: (positions: buffer, pinned: buffer, offsets: buffer, members: buffer, rest: buffer, clusters: number, share: number) -> boolean,
 	-- components values per row from input (row indices[indexOffset / 4 + r]
 	-- when given) to out row r, converted between "u8", "u16", "u32" and
 	-- "f32" as value * multiply / divide in doubles.
@@ -1750,6 +1739,17 @@ declare RasterKernels: {
 	-- tile of RGBA8 pixels; mesh streams are byte offsets into `mesh`. Whether
 	-- any texel was written (or raised, with channels).
 	Capsules: (pixels: buffer, width: number, height: number, tile: number, mesh: buffer, streams: { triangles: number, triangleCount: number, cornerVertex: number, cornerUV: number, positions: number }, values: buffer, capsules: buffer, count: number, kinds: buffer, cell: number, channels: boolean?) -> boolean?,
+}
+
+-- The inner loops of a script's own cloth, soft tissue and soft bones, over
+-- little-endian f64 buffers; each matches a Luau loop over the same numbers
+-- in doubles. False and nothing written when a buffer is too short or an
+-- index is out of range. `script/DeformKernels.hpp` gives every layout.
+declare DeformKernels: {
+	-- XPBD links: per link u32 a, u32 b, f64 rest, compliance, squashCompliance.
+	SolveLinks: (positions: buffer, weights: buffer, links: buffer, count: number, iterations: number) -> boolean,
+	-- Translational shape matching over CSR clusters.
+	ShapeMatch: (positions: buffer, pinned: buffer, offsets: buffer, members: buffer, rest: buffer, clusters: number, share: number) -> boolean,
 	-- Dual-quaternion skinning of a bone chain with stretch and girth.
 	DualQuaternionSkin: (out: buffer, rest: buffer, bones: buffer, boneCount: number, offsets: buffer, influences: buffer, vertices: number, girth: number) -> boolean,
 }
@@ -2712,9 +2712,9 @@ declare extern type ClothGroup extends Instance with
 	Enabled: boolean
 	Friction: number
 	Gravity: Vector3
-	Iterations: unknown
+	Iterations: number
 	SelfCollision: boolean
-	Substeps: unknown
+	Substeps: number
 	Thickness: number
 	Wind: Vector3
 	WindDrag: number

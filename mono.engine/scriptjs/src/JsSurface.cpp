@@ -1809,6 +1809,7 @@ namespace engine::script {
 		InstallJsSpline(context, global);
 		InstallJsDeformKernels(context, global);
 		InstallJsGeometryKernels(context, global);
+		InstallJsRasterKernels(context, global);
 
 		// **Before the services, because one of them produces it.** A bound
 		// action's handler is handed an `InputObject`, and a class registered
@@ -1845,4 +1846,3 @@ namespace engine::script {
 		JS_FreeValue(context, global);
 	}
 }
-		InstallJsRasterKernels(context, global);
