@@ -1,4 +1,3 @@
-#include "PortalContacts.hpp"
 #include "PortalObservation.hpp"
 
 #include <engine/assets/ContentHash.hpp>
@@ -754,8 +753,8 @@ namespace engine::script {
 		};
 
 		// Moves a collider through this world with a bounded sequence of sliding
-		// contacts, as local motion does in `CopiedContacts`. A walking body grazes
-		// the floor that holds it up; stopping at that contact would strand it.
+		// contacts. A walking body grazes the floor that holds it up; stopping at
+		// that contact would strand it.
 		// Each blocking contact keeps the continuous step's bite so the solver
 		// still reports it.
 		SlideResult SlideCollider(
@@ -2039,9 +2038,8 @@ namespace engine::script {
 	}
 
 	void RegisterPortalTransferComponents() {
-		// Snapshot restoration needs the contact codec and channel callbacks
-		// before a configured world's state is read.
-		(void)RegisterPortalContacts();
+		// Snapshot restoration needs the codecs before a configured world's
+		// state is read.
 		portal_observation::Register();
 		ecs::Components::Register<TransferState>("script.PortalTransfers", WriteStates, ReadStates);
 		ecs::Components::Register<PlayerInputClock>(
@@ -2166,8 +2164,7 @@ namespace engine::script {
 		if (const auto *previous = State(store); previous != nullptr)
 			return previous->Incarnation == incarnation &&
 				   previous->RequirePlayerAdmission == requirePlayerAdmission &&
-				   previous->Durability == durability && ConfigurePortalContacts(store, incarnation);
-		if (!ConfigurePortalContacts(store, incarnation)) return false;
+				   previous->Durability == durability;
 		TransferState state;
 		state.Incarnation = incarnation;
 		state.RequirePlayerAdmission = requirePlayerAdmission;

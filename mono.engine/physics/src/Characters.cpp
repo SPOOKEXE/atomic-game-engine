@@ -15,7 +15,6 @@
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/Integrate.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
-#include <engine/physics/Portals.hpp>
 #include <engine/physics/Query.hpp>
 #include <engine/physics/Shapes.hpp>
 #include <engine/scene/CollisionShapes.hpp>
@@ -329,10 +328,9 @@ namespace engine::physics {
 	}
 
 	size_t WakeMovingCharacters(ecs::Store &store) {
-		// Silent like `GhostPortalBodies`, and guarded the same way: hosts
-		// without a solver run this system, and the typed lookup would register
-		// the resource under the compiler's spelling to say it found nothing -
-		// see `WorldResource.hpp`.
+		// Silent and guarded: hosts without a solver run this system, and the
+		// typed lookup would register the resource under the compiler's spelling
+		// to say it found nothing - see `WorldResource.hpp`.
 		if (!PhysicsWorldRegistered()) {
 			return 0;
 		}
@@ -1238,32 +1236,10 @@ namespace engine::physics {
 			(void)scene::OpenPortals(store);
 		});
 
-		// **The far room's floor, under anything standing in a hole.** Beside
-		// `portal.open` because it is the other half of what lets a body be in a
-		// pane: that one stops the pane solving contacts, and this one gives the
-		// half that has gone through something to solve against. Before the
-		// broadphase, which is in `Simulation`, so a proxy is indexed on the tick
-		// it exists for.
-		scheduler.Add("portal.ghost", ecs::Phase::PreSimulation, [](ecs::Store &store) {
-			if (IsPhysicsPaused(store)) return;
-			(void)GhostPortalBodies(store);
-		});
-
 		scheduler.Add("character.portal", ecs::Phase::PostSimulation, [](ecs::Store &store) {
 			if (IsPhysicsPaused(store)) return;
 			(void)scene::CrossPortals(store);
 		});
-
-		// **After the crossing**, so a body that walked through this tick is
-		// already on the far side when its proxies go - and unconditionally, or a
-		// proxy outlives the seam that explains it and becomes a wall nobody can
-		// see.
-		scheduler.Add(
-			"portal.retire",
-			ecs::Phase::PostSimulation,
-			[](ecs::Store &store) { (void)RetirePortalProxies(store); },
-			ecs::SystemOrder{{}, {"character.portal"}}
-		);
 
 		// Wormhole riders, doorway frames and the eye through a throat.
 		RegisterWormholeSystems(scheduler);

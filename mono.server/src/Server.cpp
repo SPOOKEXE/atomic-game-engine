@@ -29,7 +29,6 @@
 #include <engine/game/Content.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/game/Play.hpp>
-#include <engine/game/PortalSeamCoordinator.hpp>
 #include <engine/game/PortalSession.hpp>
 #include <engine/game/Project.hpp>
 #include <engine/gui/Registration.hpp>
@@ -1005,7 +1004,6 @@ namespace server {
 				state == engine::world::WorldState::Suspended || state == engine::world::WorldState::Faulted
 			);
 		});
-		Driver_->SetFixedStepBarrier(engine::game::MakePortalIslandCoordinator().Callbacks());
 		if (Settings.DataFactory) {
 			const auto prepareFactoryWorld = [this](
 												 engine::ecs::Store &store, engine::ecs::Scheduler &systems
@@ -4050,7 +4048,6 @@ namespace server {
 		engine::world::HostFrame ready;
 		if (Settings.HostTickExchange) {
 			HostExchange = std::make_unique<engine::world::TickExchangeHost>(Worlds());
-			HostExchange->SetFixedStepBarrier(engine::game::MakePortalIslandCoordinator().Callbacks());
 			PublishedHostFrame = 0;
 		}
 		ready.Signal = engine::world::HostSignal::Ready;

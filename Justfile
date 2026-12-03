@@ -2520,14 +2520,6 @@ portal-ambient-profile samples="5":
     cmake --build --preset bench --target bench_render
     MONO_PORTAL_CODEC_PROFILE=1 ./.cache/build/bench/bench/bench_render --suite engine.render.bench.portal-ambient --samples {{samples}}
 
-# Complete CPU ray queries through retained portal colliders.
-[group('bench-portal')]
-[doc("Complete CPU ray queries through retained portal colliders.")]
-portal-query-bench samples="101" build_preset="bench":
-    cmake --preset {{build_preset}} -DMONO_BUILD_BENCH=ON > /dev/null
-    cmake --build --preset {{build_preset}} --target bench_physics
-    MONO_BENCH_LATENCY=1 ./.cache/build/{{build_preset}}/bench/bench_physics --suite engine.physics.bench.portal-queries --samples {{samples}}
-
 # Weather benchmarks.
 
 # Seeded samples, packing, clocks, assemblies, residency, events and solver costs.

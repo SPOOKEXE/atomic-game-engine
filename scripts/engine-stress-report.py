@@ -133,7 +133,6 @@ CATALOG: list[Entry] = [
     Entry("engine.physics.bench.cell-sizes", "physics", "Broad phase cell size on 4000-body scenes against floor-only baselines."),
     Entry("engine.physics.bench.cell-size-counterbalance", "physics", "Paired stress and floor ticks in both orders."),
     Entry("engine.physics.bench.characterqueries", "physics", "Camera obstruction and character grounding queries, writes included."),
-    Entry("engine.physics.bench.portal-queries", "physics", "Collider queries through linked portal panes."),
     Entry("engine.physics.bench.raycast", "physics", "Public collider ray queries."),
     Entry("engine.scene.bench.skinning", "scene", "Headless skinned pose resolution."),
     Entry("engine.replication.bench.attributes", "replication", "Attribute export and apply over the moving-world population."),

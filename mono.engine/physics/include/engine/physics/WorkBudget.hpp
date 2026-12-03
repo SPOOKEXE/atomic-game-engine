@@ -65,7 +65,6 @@ namespace engine::physics {
 		Narrowphase,
 		Solver,
 		Welds,
-		CopiedContacts,
 	};
 
 	// Persistent limits and last-tick status. Blocked is a sticky failure latch.

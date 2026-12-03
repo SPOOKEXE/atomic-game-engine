@@ -51,8 +51,6 @@ namespace engine::physics {
 				return "solver";
 			case PhysicsWorkStage::Welds:
 				return "welds";
-			case PhysicsWorkStage::CopiedContacts:
-				return "copied contacts";
 			}
 			return "unknown";
 		}
@@ -130,7 +128,7 @@ namespace engine::physics {
 				budget.Blocked = blocked != 0;
 				budget.InProgress = inProgress != 0;
 				const auto stage = reader.ReadUInt8();
-				if (reader.Failed() || stage > static_cast<uint8_t>(PhysicsWorkStage::CopiedContacts) ||
+				if (reader.Failed() || stage > static_cast<uint8_t>(PhysicsWorkStage::Welds) ||
 					(!budget.Blocked && stage != 0)) {
 					reader.Fail();
 					return;
