@@ -2,7 +2,7 @@
 
 // Texture-space rasterisers: paint a UV-mapped mesh's texels from shapes
 // placed on its surface in 3D. The `RasterKernels` script global and the
-// `mesh.capsules` ImageGraph node both call these.
+// `image.mesh_capsules` ImageGraph node both call these.
 //
 // Every kernel follows the operation order a straightforward Luau loop over
 // the same numbers would, in doubles, so a script that keeps a Luau fallback

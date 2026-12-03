@@ -39,7 +39,7 @@ A `ClothLattice` is a grid. Garments are arbitrary meshes.
 
 ## 5. Skin detail painting
 
-- An ImageGraph node `mesh.capsules`: rasterises capsules (a, b, radius, strength, kind) placed on a mesh's surface into one UDIM tile, the `RasterKernels.Capsules` loop, so a skin bake graph paints veins and wrinkles without a script.
+- The ImageGraph node `image.mesh_capsules` rasterises capsules (a, b, radius, strength, kind) placed on an editable mesh's surface into one UDIM tile with the same bytes as `RasterKernels.Capsules` (the algorithm now lives in `core::raster`, shared by both), so a skin bake graph paints veins and wrinkles without a script. Properties: `width`, `height`, `mesh`, `tile`, `value_attribute` (-1 for none), `capsules`, `kinds`, `cell`, `channels`.
 
 ## 6. Display geometry
 
@@ -65,7 +65,7 @@ A `ClothLattice` is a grid. Garments are arbitrary meshes.
 - [x] 2. Mesh cloth: `MeshCloth` and `ClothPin` (contact with a skinned body's surface still to do)
 - [x] 3. Soft tissue: `SoftTissue` and `SoftTissueRegion`, `ParticleSystem` clusters
 - [x] 4. Soft bones: `SpringBoneController` (dual-quaternion region skinning still to do)
-- [ ] 5. Skin detail painting
+- [x] 5. Skin detail painting: the `image.mesh_capsules` ImageGraph node
 - [x] 6. Display geometry: `EditableMesh:SetGeometryFromFields`
 - [x] 7. Mesh raycasts and surface points: `MeshTracker`'s posed-surface tree
 - [x] 8. Geometry nodes: `Registry:AddGeometryNodes()`, read-only service methods

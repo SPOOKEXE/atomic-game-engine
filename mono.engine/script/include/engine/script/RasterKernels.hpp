@@ -5,9 +5,9 @@
 // for a script that bakes its own maps.
 //
 // The algorithm lives in `core/Raster.hpp`, shared with ImageGraph's
-// `mesh.capsules` node. Every kernel follows the operation order a straightforward Luau loop over
-// the same numbers would, in doubles, so a script that keeps a Luau fallback
-// gets the same bytes from either. Each returns nullopt and writes nothing
+// `image.mesh_capsules` node. Every kernel follows the operation order a
+// straightforward Luau loop over the same numbers would, in doubles, so a
+// script that keeps a Luau fallback gets the same bytes from either. Each returns nullopt and writes nothing
 // when a buffer is too short for its counts or an index is out of range.
 //
 // @tier L9 · shared
