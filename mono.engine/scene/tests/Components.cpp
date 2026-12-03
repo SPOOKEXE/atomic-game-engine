@@ -5,7 +5,7 @@
 #include <engine/scene/Enums.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/cameras/Visibility.hpp>
-#include <engine/scene/portals/PortalCrossing.hpp>
+#include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/spatial/LayerMask.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -40,9 +40,6 @@ using engine::scene::Motion;
 using engine::scene::NormalId;
 using engine::scene::NumberValue;
 using engine::scene::ObjectValue;
-using engine::scene::Portal;
-using engine::scene::PortalCrossingState;
-using engine::scene::PortalSeamPin;
 using engine::scene::PreviousTransform;
 using engine::scene::Rendered;
 using engine::scene::RenderFeaturePolicy;
@@ -73,11 +70,8 @@ TEST_CASE("every component is trivially copyable", "[scene][components]") {
 	CHECK(std::is_trivially_copyable_v<Surface>);
 	CHECK(std::is_trivially_copyable_v<Visual>);
 	CHECK(std::is_trivially_copyable_v<Camera>);
-	CHECK(std::is_trivially_copyable_v<Portal>);
 	CHECK(std::is_trivially_copyable_v<BodyIdentity>);
 	CHECK(std::is_trivially_copyable_v<BodyIdentityAuthority>);
-	CHECK(std::is_trivially_copyable_v<PortalCrossingState>);
-	CHECK(std::is_trivially_copyable_v<PortalSeamPin>);
 	CHECK(std::is_trivially_copyable_v<SurfaceLens>);
 	CHECK(std::is_trivially_copyable_v<BoolValue>);
 	CHECK(std::is_trivially_copyable_v<CFrameValue>);
@@ -103,16 +97,6 @@ TEST_CASE("no component carries unnamed padding", "[scene][components]") {
 	CHECK(sizeof(Motion) == 2 * sizeof(Vector3));
 	CHECK(sizeof(BodyIdentity) == 3 * sizeof(uint64_t));
 	CHECK(sizeof(BodyIdentityAuthority) == 2 * sizeof(uint64_t));
-	CHECK(
-		sizeof(PortalSeamPin) == 2 * sizeof(engine::ecs::Entity) + 2 * sizeof(CFrame) + 3 * sizeof(Vector3) +
-									 sizeof(Name) + sizeof(float) + sizeof(uint32_t) + sizeof(int16_t) +
-									 2 * sizeof(bool) + sizeof(PortalSeamPin::Reserved)
-	);
-	CHECK(
-		sizeof(PortalCrossingState) ==
-		sizeof(PortalSeamPin) + 3 * sizeof(engine::ecs::Entity) + 3 * sizeof(uint64_t) + 2 * sizeof(int8_t) +
-			sizeof(engine::scene::PortalCrossingPhase) + sizeof(PortalCrossingState::Reserved)
-	);
 	CHECK(sizeof(Surface) == sizeof(Name));
 	CHECK(sizeof(Camera) == 7 * sizeof(float) + sizeof(RenderFeaturePolicy));
 	// **`ImageTransparency` widened this one and the two bytes it needed came
@@ -148,22 +132,9 @@ TEST_CASE("no component carries unnamed padding", "[scene][components]") {
 									 3 * sizeof(uint8_t)
 	);
 
-	// **A portal is a handle, a world, two flags, a rim width and a reserve.** Which
-	// part the hole leads to decides where the camera stands; which world decides
-	// what it draws; and the activation byte decides whether either path runs.
-	// An `Entity` is eight bytes and a `Name` is four. The rim starts at the next
-	// four-byte boundary, and its trailing flags and reserve fill the final word.
-	CHECK(
-		sizeof(Portal) == sizeof(engine::ecs::Entity) + sizeof(Name) + sizeof(float) + 2 * sizeof(bool) + 6
-	);
-	CHECK(offsetof(Portal, Reserved) + sizeof(Portal::Reserved) == sizeof(Portal));
-	CHECK(Portal{}.Enabled);
-
 	// **Fourteen floats and a `CFrame`, and not one byte more.** A fitted
 	// frustum is four extents, two distances and a plane, and the map the pane
-	// was taken through rides with it - a portal's frustum is fitted to the
-	// *mapped* source pane, so the transform that mapped it is part of the
-	// answer rather than something to look up again. That map is a similarity
+	// was taken through rides with it. That map is a similarity
 	// rather than a rigid motion, so it is a `CFrame`, the centre its scale is
 	// taken about, and the scale: four floats past the ten the frustum needs.
 	// All of them are four-byte aligned and so is a `CFrame`, so nothing here

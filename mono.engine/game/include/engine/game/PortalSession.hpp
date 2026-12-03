@@ -64,7 +64,7 @@ namespace engine::game {
 		// Portal resume claim that owns this history.
 		PortalResume Claim;
 		// Portal seam transform used to carry prediction state.
-		scene::SeamTransform Through;
+		scene::PortalTransform Through;
 		// Peer identity that signed the session message.
 		assets::PublicKey Identity;
 		// Network port carried by the session message.

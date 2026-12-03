@@ -4,7 +4,7 @@
 #include <engine/core/types/CFrame.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
-#include <engine/scene/portals/PortalCrossing.hpp>
+#include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/PortalTransfer.hpp>
 
 #include <cstddef>
@@ -117,7 +117,7 @@ namespace engine::script {
 		// Current lifecycle stage of the transfer receipt.
 		PortalTransferStage Stage = PortalTransferStage::Preparing;
 		// Seam transform that maps source state into the destination world.
-		scene::SeamTransform Through;
+		scene::PortalTransform Through;
 		// Human-readable refusal or lifecycle diagnostic.
 		std::string Diagnostic;
 		// Record kind discriminator.
@@ -181,7 +181,7 @@ namespace engine::script {
 		ecs::Store &store,
 		ecs::Entity player,
 		std::string_view destination,
-		const scene::SeamTransform &through,
+		const scene::PortalTransform &through,
 		PortalTransferId &out,
 		std::string &failure,
 		std::optional<scene::PortalBodySweep> sweep = std::nullopt
@@ -191,7 +191,7 @@ namespace engine::script {
 		ecs::Store &store,
 		ecs::Entity object,
 		std::string_view destination,
-		const scene::SeamTransform &through,
+		const scene::PortalTransform &through,
 		PortalTransferId &out,
 		std::string &failure,
 		std::optional<scene::PortalBodySweep> sweep = std::nullopt

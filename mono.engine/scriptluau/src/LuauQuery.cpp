@@ -265,14 +265,9 @@ namespace engine::script {
 
 		// `workspace:RaycastThroughPortals(origin, direction, params)`
 		//
-		// **The one query with no Roblox name**, because Roblox has no seams. It
-		// carries whatever the ray has left out of the far side of a pane, which
-		// is what a character standing in a doorway needs to find the floor it is
-		// visibly on. `physics::RaycastThroughPortals` carries the whole of why.
-		//
-		// The distance comes back measured from the *original* origin, so a
-		// script comparing against its own reach needs to know nothing about the
-		// hole it went through.
+		// Kept for scripts written against planar portals, which the engine no
+		// longer has. It is the same straight cast as `Raycast` with the mask
+		// only: a ray is not carried through a wormhole.
 		int WorkspaceRaycastThroughPortals(lua_State *state) {
 			LuauContext &context = UpvalueContext(state);
 
@@ -283,13 +278,8 @@ namespace engine::script {
 				return 1;
 			}
 
-			// **The mutable store, where `Raycast` above takes it const.** The
-			// portal walk resolves the far pane through the scene, which is a
-			// non-const path, and that is a real difference between the two
-			// rather than an oversight in one of them.
-			const auto hit = physics::RaycastThroughPortals(
-				*context.World, ray, distance, {.Mask = FilterAt(state, 4).Mask}
-			);
+			const auto hit =
+				physics::Raycast(*context.World, ray, distance, {.Mask = FilterAt(state, 4).Mask});
 			if (!hit.has_value()) {
 				lua_pushnil(state);
 				return 1;

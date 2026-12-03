@@ -81,23 +81,8 @@ namespace engine::scene::surface_camera_detail {
 	// Defined in SurfaceCameras.cpp, where each is documented.
 	float ReachOf(const Bounds &bounds, NormalId face);
 	Vector3 UpFor(const Vector3 &forward);
-	CFrame FaceFrame(const CFrame &part, const Vector3 &centre, const Vector3 &localNormal);
-	float ScaleBetween(
-		const Vector3 &first, const Vector3 &second, const Vector3 &farFirst, const Vector3 &farSecond
-	);
 	void FaceAxes(
 		const CFrame &placement, const Vector3 &local, const Vector3 &half, Vector3 &first, Vector3 &second
 	);
 	bool FaceOf(Store &store, Entity camera, NormalId face, Face &out);
-	const Portal *LinkedPortalOf(Store &store, Entity camera);
-
-	// Defined in SurfaceCameraSeams.cpp, where each is documented.
-	std::vector<PortalSeam> &Seams();
-	void GatherSeams(Store &store, std::vector<PortalSeam> &seams, bool includePaths = true);
-	bool CrossingOf(
-		const PortalSeam &hole, const Vector3 &was, const Vector3 &now, SeamTransform &through, float &share
-	);
-	const PortalSeam *NearestCrossing(
-		const std::vector<PortalSeam> &holes, const Vector3 &from, const Vector3 &to, PortalHop &hop
-	);
 }

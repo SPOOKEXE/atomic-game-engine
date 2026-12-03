@@ -19,7 +19,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/environment/Gravity.hpp>
-#include <engine/scene/portals/PortalCrossing.hpp>
+#include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/PortalTransfer.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>

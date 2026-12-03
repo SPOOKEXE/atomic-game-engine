@@ -3,15 +3,14 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/scene/characters/Characters.hpp>
-#include <engine/scene/portals/PortalCrossing.hpp>
+#include <engine/scene/portals/BodyIdentity.hpp>
 
 #include <array>
 
 namespace engine::script {
 
 	namespace {
-		constexpr std::array<std::string_view, 4> HOOKS = {
-			PORTAL_CROSSING_OBSERVATION,
+		constexpr std::array<std::string_view, 3> HOOKS = {
 			PORTAL_ARRIVAL_OBSERVATION,
 			PORTAL_INPUT_OBSERVATION,
 			PORTAL_HANDOFF_OBSERVATION,
@@ -89,12 +88,11 @@ namespace engine::script {
 		if (!ecs::Components::Assigned<PortalObservationLog>().IsValid()) return copy;
 		const auto *log = store.Resource<PortalObservationLog>();
 		if (log == nullptr) return copy;
-		copy.Crossings = log->Crossings.Copy();
 		copy.Arrivals = log->Arrivals.Copy();
 		copy.Inputs = log->Inputs.Copy();
 		copy.Handoffs = log->Handoffs.Copy();
-		copy.Overwritten = log->Crossings.Overwritten() + log->Arrivals.Overwritten() +
-						   log->Inputs.Overwritten() + log->Handoffs.Overwritten();
+		copy.Overwritten =
+			log->Arrivals.Overwritten() + log->Inputs.Overwritten() + log->Handoffs.Overwritten();
 		return copy;
 	}
 

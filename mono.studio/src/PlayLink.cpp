@@ -161,7 +161,7 @@ namespace studio {
 				// apart from what it mirrors.** This world is
 				// `"<authority> (client 1)"` so the registry can tell the copies
 				// apart, and every string a scene authored still says
-				// `"<authority>"` - a `Portal.DestinationWorld`, a teleport
+				// `"<authority>"` - a `Wormhole.DestinationWorld`, a teleport
 				// place. `client::SurveyWorlds` reads these two, so a hole drawn
 				// from inside this copy leads to this viewer's copy of the world
 				// it names rather than to nothing.

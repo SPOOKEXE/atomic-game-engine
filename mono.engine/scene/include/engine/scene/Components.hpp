@@ -1167,7 +1167,7 @@ namespace engine::scene {
 		// add a second mirror would be a stage list that encoded the count.
 		//
 		// Negative is the scene pass's explicit "do not render": a camera that
-		// has not been aimed yet, a disabled portal, an edge-on mirror, or a pane
+		// has not been aimed yet, an edge-on mirror, or a pane
 		// the per-world limit did not have room for this frame all carry no slot.
 		// A fresh camera cannot claim zero because several can arrive from the
 		// authority before this viewer's aim pass assigns their local slots.
@@ -1211,124 +1211,12 @@ namespace engine::scene {
 		// back. False makes the face the only reflective side, so no capture is
 		// rendered for a viewer behind its plane and the part draws plainly from
 		// there. A closed shell of mirrors, whose facets can never be seen from
-		// behind, sets it false and halves its captures. Portals ignore it.
+		// behind, sets it false and halves its captures.
 		//
 		// @since v0.26
 		bool DoubleSided = true;
 
 		// Pads the row to a whole word, so a raw writer has no hole to leak.
-		uint8_t Reserved[3] = {};
-	};
-
-	// Where a surface camera sends the other end of its hole.
-	//
-	// **A portal is a `SurfaceCamera` with a different rule for where it
-	// stands, and this component is that rule.** Everything downstream is
-	// unchanged: the camera is still placed by `AimSurfaceCameras`, still
-	// rendered by the surface pass, still projected onto the pane by
-	// `opaque.frag`, still filtered by `TagFilter`. What changes is one matrix -
-	// a mirror reflects the eye through its own plane, and a portal maps it
-	// through `destination · source⁻¹`.
-	//
-	// **The non-Euclidean part is that nothing constrains the pair of frames to
-	// describe one space.** A destination rotated, moved or scaled anywhere at
-	// all gives a room bigger on the inside, or a corridor that turns through
-	// more than four right angles - with no separate feature, no exotic maths
-	// and no second renderer. `docs/retired/NON-EUCLIDEAN.md` is the investigation that
-	// settled this, and it is the whole insight of the demo it was filed
-	// against.
-	//
-	// @since v0.14
-	struct Portal {
-		// The part this one leads to.
-		//
-		// **An entity rather than a name, because both ends are in one world.**
-		// Rule 3 forbids a handle that crosses a world boundary and this never
-		// does: a portal pairs two parts of one store, which is exactly the case
-		// `PropertyType::Reference` exists for.
-		//
-		// `NULL_ENTITY`, or a destination that has been deleted, **falls back to
-		// a mirror** rather than to a blank pane. A surface that stopped
-		// reflecting reads as something to go and fix; a pane that vanished
-		// reads as a rendering bug.
-		ecs::Entity Destination;
-
-		// Which world's contents the pane shows, or an invalid `Name` for this
-		// one.
-		//
-		// **A name and not a handle, which is the only shape rule 3 allows.** An
-		// `ecs::Entity` names a row in one store and means something else in
-		// every other; a world's name is what already crosses - `Postbox::
-		// Teleport` addresses by it for the same reason - so this is the same
-		// arrangement a teleport uses, applied to what a camera draws instead of
-		// to where a player goes.
-		//
-		// **`Destination` is still read, and still has to be a part in *this*
-		// world.** It is what the camera is placed against: `AimSurfaceCameras`
-		// maps the eye through `destination · source⁻¹` and that arithmetic
-		// needs a `Transform` and `Bounds` it can reach. So a cross-world portal
-		// is authored as a local stand-in placed where the far world's pane is,
-		// and this field then says whose *instances* are drawn through it.
-		//
-		// That is exact when the two worlds share a coordinate frame - which is
-		// the arrangement anybody builds a portal pair in, and the one the
-		// `immersive-portals-demo` scenes use. A far world laid out somewhere
-		// else entirely wants its offset baked into the stand-in's placement,
-		// which is the same lie a same-world portal already tells and is
-		// `docs/retired/NON-EUCLIDEAN.md`'s whole subject.
-		//
-		// **The host resolves it, not `AimSurfaceCameras`.** A store cannot
-		// reach another store; `client::AttachForeignSurfaces` is what looks the
-		// world up, copies its draw list and points the surface at it. A name
-		// that matches no world leaves the pane showing this world, which is the
-		// same fallback an unlinked portal gets and fails the same visible way.
-		//
-		// **Defaulted rather than left to the aggregate.** Every construction
-		// site names the members before this one and stops, and
-		// `-Wmissing-field-initializers` is fatal under the `ci` preset - so
-		// this said "not set" in thirty-five warnings rather than in one `= {}`.
-		// A default-constructed `Name` is the invalid one, which is already what
-		// "no destination" means here.
-		//
-		// @since v0.14
-		core::Name DestinationWorld = {};
-
-		// Whether this mouth participates in the portal system.
-		//
-		// False removes the mouth from the per-view void capture, seam cuts,
-		// crossings and portal lighting. The destination stays authored, so
-		// switching this back on restores the same link without rebuilding it.
-		//
-		// @since v0.16
-		bool Enabled = true;
-
-		// Width of the authored physical and visual frame around this mouth, in
-		// metres. Zero makes the aperture the whole pane face.
-		float RimThickness = 0.0f;
-
-		// Whether this mouth may be entered from behind as well as from in
-		// front.
-		//
-		// **True is what a portal has always been and is what a pair wants.**
-		// The map carries this pane's front hemisphere to the far pane's back
-		// one and its back to the far pane's front, so a two-way mouth is one
-		// rigid map that is its own inverse - walk through and walk back and you
-		// are where you started.
-		//
-		// False is the one-way door: an entrance you can walk into but not out
-		// of, or an exit that drops you into a room whose own pane you must not
-		// be pulled back through. The pane still draws from both sides - what is
-		// refused is the crossing, and only the crossing, because a mouth that
-		// vanished when you walked round it would read as a rendering fault
-		// rather than as a rule.
-		//
-		// In front means on the side the face's normal points at, which is the
-		// side `SeamCarries` calls "not yet through".
-		//
-		// @since v0.19
-		bool Bidirectional = true;
-
-		// Explicit in-memory padding. The wire codec omits it and restores zeroes.
 		uint8_t Reserved[3] = {};
 	};
 
@@ -1376,17 +1264,9 @@ namespace engine::scene {
 
 		// The plane everything behind is clipped against, in world space.
 		//
-		// **A real oblique clip, and on a portal it is not optional.** The
-		// destination is set into a wall, so the wall itself, its back face and
-		// whatever stands behind it are all inside the frustum and would draw
-		// over the view - the hole would show the back of the wall it leads
-		// through. Skewing the projection's near plane onto this one is
-		// Lengyel's method and is what removes them.
-		//
-		// A mirror wants the same thing for a smaller reason: the pane's own
-		// plane, so the frame and the back of the glass do not occlude the
-		// reflection. That used to be approximated by pushing `NearPlane` out
-		// parallel to the face, which over-clips at grazing angles.
+		// A mirror clips at the pane's own plane, so the frame and the back of
+		// the glass do not occlude the reflection. Skewing the projection's near
+		// plane onto this one is Lengyel's method.
 		//
 		// **A zero normal means no oblique clip**, and the ordinary near plane
 		// is used unmodified. That is what an unparented surface camera gets.
@@ -1398,32 +1278,10 @@ namespace engine::scene {
 
 		// What moved the pane into the space this camera was fitted to.
 		//
-		// **The other half of the portal, and without it a hole shows nothing.**
-		// A pane reads its image by projecting *its own world position* through
-		// the camera's matrix - `opaque.vert` does exactly that. For a mirror
-		// the camera was fitted to the pane where it stands, so the raw position
-		// lands on the image. For a portal the camera was fitted to the pane
-		// **mapped to the destination**, three hundred units away in the demo,
-		// and the raw position projects to somewhere outside the frustum
-		// entirely: every fragment fails the `0..1` test and the pane falls back
-		// to its own colour. That is a portal that places a camera, fits a
-		// frustum, renders a texture and shows none of it.
-		//
-		// So the sampling matrix is `ViewProjection · Mapping` while the surface
-		// is *rendered* with `ViewProjection` alone. The two are one code path
-		// again, because this is the same transform the placement used.
-		//
-		// **Identity for a mirror rather than the reflection**, and the two
-		// agree wherever it matters: a reflection fixes every point of the plane
-		// it reflects through, so on the pane's own face they are the same map.
-		// They differ off it - the sides and back of the pane's box - and
-		// identity is what a mirror has always sampled with there.
-		//
-		// **The rigid half only.** A hole between two panes of different sizes
-		// maps by a similarity, and the scale it carries lives in the two fields
-		// below because a `CFrame` is a position and a rotation and nothing else.
-		// `scene::SeamTransform` is the whole map and is what both halves are
-		// taken from.
+		// A pane reads its image by projecting its own world position through
+		// `ViewProjection * Mapping`. Identity for a mirror: a reflection fixes
+		// every point of the plane it reflects through, so on the pane's face the
+		// two agree. The rigid half only; the scale is in the two fields below.
 		core::CFrame Mapping;
 
 		// The point `MappingScale` is taken about, which is the source pane's
@@ -1438,11 +1296,8 @@ namespace engine::scene {
 		// @since v0.15
 		core::Vector3 MappingOrigin;
 
-		// How much bigger the far pane is, from `scene::PortalSeam::Scale`.
-		//
-		// One for a mirror, one for a matched pair, and one for anything a host
-		// fills in by hand - so a consumer that has never heard of a scaled
-		// portal composes the same matrix it always did.
+		// Uniform scale of the map. One for a mirror and for anything a host
+		// fills in by hand.
 		//
 		// @since v0.15
 		float MappingScale = 1.0f;

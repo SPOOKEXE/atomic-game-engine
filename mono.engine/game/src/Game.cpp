@@ -848,6 +848,19 @@ namespace engine::game {
 			}
 		}
 
+		// Planar portals were removed from the engine. A saved `Portal` item is
+		// skipped with its children, and the log names it, so an old file still
+		// opens with the rest of its world. Returns whether `element` was one.
+		bool SkipRetiredPortal(const XmlElement &element) {
+			if (element.Attribute("class") != "Portal") return false;
+			ENGINE_WARN(
+				"game file: Portal '{}' was not loaded: planar portals were replaced by Wormhole; author a "
+				"Wormhole doorway instead",
+				element.Attribute("name")
+			);
+			return true;
+		}
+
 		bool ReadInstance(
 			const XmlDocument &document,
 			const XmlElement &element,
@@ -858,6 +871,7 @@ namespace engine::game {
 			std::string &error,
 			const std::vector<core::Name> &refusedComponents
 		) {
+			if (SkipRetiredPortal(element)) return true;
 			const std::string_view className = element.Attribute("class");
 			const ClassId id = Classes::Find(core::Name(className));
 			if (!id.IsValid()) {
@@ -2855,6 +2869,7 @@ namespace engine::game {
 		while (!pending.empty()) {
 			const XmlElement *element = pending.back();
 			pending.pop_back();
+			if (element->Attribute("class") == "Portal") continue;
 			const ClassId klass = Classes::Find(core::Name(element->Attribute("class")));
 			if (!klass.IsValid()) {
 				error = "no class named '" + std::string(element->Attribute("class")) + "'";

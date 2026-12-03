@@ -198,11 +198,9 @@ TEST_CASE("the client chooses its own eye, and lenses still cross", "[replicatio
 	// mirror, never the aim.
 	CHECK(LocalToTheClient("scene.SurfaceLens"));
 
-	// Which part a portal leads to is a fact about the scene rather than about
-	// the viewer, so it crosses like any other authored thing. A client that had
-	// to work it out for itself could not: there is nothing local to derive it
-	// from.
-	CHECK_FALSE(LocalToTheClient("scene.Portal"));
+	// A wormhole's pairing is a fact about the scene rather than about the
+	// viewer, so it crosses like any other authored thing.
+	CHECK_FALSE(LocalToTheClient("scene.Wormhole"));
 }
 
 TEST_CASE("what a machine works out for itself is not sent", "[replication][defaults]") {

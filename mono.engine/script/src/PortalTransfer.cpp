@@ -20,7 +20,7 @@
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
-#include <engine/scene/portals/PortalCrossing.hpp>
+#include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/PortalTransfer.hpp>
 #include <engine/script/PortalTransfer.hpp>
 #include <engine/world/Postbox.hpp>
@@ -97,7 +97,7 @@ namespace engine::script {
 			PortalTransferId Id;
 			uint64_t DestinationIncarnation = 0;
 			MessageKind Kind = MessageKind::Offer;
-			scene::SeamTransform Through;
+			scene::PortalTransform Through;
 			std::vector<std::byte> Body;
 			std::string Diagnostic;
 			PortalTransferFence Fence;
@@ -148,7 +148,7 @@ namespace engine::script {
 			scene::PortalBodyKind Kind = scene::PortalBodyKind::Player;
 			PortalTransferId Id;
 			std::vector<std::byte> Body;
-			scene::SeamTransform Through;
+			scene::PortalTransform Through;
 			Entity Subject;
 			// The arrival consumes its source sweep. Keep its landed pose out of
 			// velocity reconstruction until this world actually moves the body.
@@ -264,7 +264,7 @@ namespace engine::script {
 			reader.ReadRaw(bytes.data(), size);
 			return bytes;
 		}
-		bool Similarity(const scene::SeamTransform &through) {
+		bool Similarity(const scene::PortalTransform &through) {
 			const auto finite = [](const core::Vector3 &v) {
 				return std::isfinite(v.X) && std::isfinite(v.Y) && std::isfinite(v.Z);
 			};
@@ -280,13 +280,13 @@ namespace engine::script {
 			return std::isfinite(frame.Position.X) && std::isfinite(frame.Position.Y) &&
 				   std::isfinite(frame.Position.Z) && std::isfinite(norm) && std::abs(norm - 1) < .001f;
 		}
-		void WriteThrough(ByteWriter &writer, const scene::SeamTransform &through) {
+		void WriteThrough(ByteWriter &writer, const scene::PortalTransform &through) {
 			writer.WriteRaw(&through.Frame, sizeof(through.Frame));
 			writer.WriteRaw(&through.Origin, sizeof(through.Origin));
 			writer.WriteFloat(through.Scale);
 		}
-		scene::SeamTransform ReadThrough(ByteReader &reader) {
-			scene::SeamTransform through;
+		scene::PortalTransform ReadThrough(ByteReader &reader) {
+			scene::PortalTransform through;
 			reader.ReadRaw(&through.Frame, sizeof(through.Frame));
 			reader.ReadRaw(&through.Origin, sizeof(through.Origin));
 			through.Scale = reader.ReadFloat();
@@ -644,7 +644,6 @@ namespace engine::script {
 				if (held.Track) store.Set(held.Owner, *held.Track);
 			}
 			record.Animation.clear();
-			(void)scene::CancelPortalCrossing(store, record.Root);
 			record.Receipt.Stage = PortalTransferStage::Refused;
 			portal_observation::Handoff(
 				store,
@@ -693,7 +692,6 @@ namespace engine::script {
 			record.Receipt.Stage = PortalTransferStage::Committing;
 			record.Ticket = ticket;
 			record.RetryAt = store.Time().Tick + RETRY_TICKS;
-			(void)scene::CommitPortalCrossing(store, record.Root, record.Receipt.Fence.AuthorityEpoch);
 			portal_observation::Handoff(
 				store,
 				record.Subject,
@@ -1507,15 +1505,6 @@ namespace engine::script {
 				}
 				if (body.RootSleeping && !body.Wormhole && !store.HasResource<physics::PhysicsWorld>())
 					store.Remove<scene::Motion>(arrival.Root);
-				if (!body.Wormhole && !store.Has<scene::PortalCrossingState>(arrival.Root)) {
-					store.Set(arrival.Root, scene::PortalCrossingState{});
-					std::vector<scene::PortalSeam> localSeams;
-					scene::GatherPortalSeams(store, localSeams);
-					if (!scene::AdvancePortalCrossing(
-							store, arrival.Root, localSeams, scene::PortalBodyReach(store, arrival.Root)
-						))
-						store.Remove<scene::PortalCrossingState>(arrival.Root);
-				}
 				found->Subject = body.Kind == scene::PortalBodyKind::Player ? arrival.Player : arrival.Root;
 				found->ArrivalFrame = store.Get<scene::Transform>(arrival.Root)->Frame;
 				found->BaselineInputTick = body.AppliedInputTick;
@@ -2221,7 +2210,7 @@ namespace engine::script {
 			Entity subject,
 			scene::PortalBodyKind kind,
 			std::string_view destination,
-			const scene::SeamTransform &through,
+			const scene::PortalTransform &through,
 			PortalTransferId &out,
 			std::string &failure,
 			std::optional<scene::PortalBodySweep> sweep,
@@ -2385,14 +2374,13 @@ namespace engine::script {
 			// CommitSealed retires it after the destination has acknowledged that baseline.
 			return true;
 		}
-
 	}
 
 	bool BeginPortalTransfer(
 		ecs::Store &store,
 		Entity subject,
 		std::string_view destination,
-		const scene::SeamTransform &through,
+		const scene::PortalTransform &through,
 		PortalTransferId &out,
 		std::string &failure,
 		std::optional<scene::PortalBodySweep> sweep
@@ -2406,7 +2394,7 @@ namespace engine::script {
 		ecs::Store &store,
 		Entity subject,
 		std::string_view destination,
-		const scene::SeamTransform &through,
+		const scene::PortalTransform &through,
 		PortalTransferId &out,
 		std::string &failure,
 		std::optional<scene::PortalBodySweep> sweep
@@ -2461,8 +2449,17 @@ namespace engine::script {
 		// Identity: the stand-in is where the far mouth is, and the rider's own
 		// state is mouth-local, so nothing is moved on the way.
 		return BeginTransfer(
-			store, subject->first, subject->second, destination->first, scene::SeamTransform{}, out, failure,
-			std::nullopt, std::nullopt, std::nullopt, std::move(carry)
+			store,
+			subject->first,
+			subject->second,
+			destination->first,
+			scene::PortalTransform{},
+			out,
+			failure,
+			std::nullopt,
+			std::nullopt,
+			std::nullopt,
+			std::move(carry)
 		);
 	}
 
@@ -2756,231 +2753,6 @@ namespace engine::script {
 					core::Metrics::Count("world.portal.motion.samples", 1);
 				}
 			});
-		if (!scheduler.HasSystem("portal.transfer.cross", ecs::Phase::PostSimulation))
-			scheduler.Add(
-				"portal.transfer.cross",
-				ecs::Phase::PostSimulation,
-				[](ecs::Store &store) {
-					auto *state = State(store);
-					if (state == nullptr || !state->Open || store.AdoptOnly() ||
-						world::Postbox(store).IsReplica())
-						return;
-					std::vector<scene::PortalSeam> seams;
-					scene::GatherPortalSeams(store, seams);
-					if (seams.empty()) return;
-					struct Crossing {
-						Entity Subject;
-						scene::PortalBodyKind Kind;
-						std::string Destination;
-						scene::SeamTransform Through;
-						scene::PortalBodySweep Sweep;
-						physics::PortalMouthMotion SourceMouth;
-						physics::PortalMouthMotion DestinationMouth;
-						bool Direct = false;
-						float PriorOffset = 0;
-						float CurrentOffset = 0;
-						core::Vector3 Prior;
-						core::Vector3 Current;
-					};
-					std::vector<Crossing> crossings;
-					const auto gather = [&](Entity subject, Entity root, scene::PortalBodyKind kind) {
-						const auto *before = store.Get<scene::PreviousTransform>(root);
-						const auto *now = store.Get<scene::Transform>(root);
-						const auto *motion = store.Get<scene::Motion>(root);
-						if (subject == NULL_ENTITY || before == nullptr || now == nullptr ||
-							motion == nullptr)
-							return;
-						const auto previousFrame = before->Frame;
-						const auto currentFrame = now->Frame;
-						const auto linearVelocity = motion->Linear;
-						const auto angularVelocity = motion->Angular;
-						scene::BodyIdentity identity;
-						if (!scene::EnsureBodyIdentity(store, root, identity)) return;
-						scene::PortalHop hop;
-						size_t index = 0;
-						const auto crosses = [&](const core::Vector3 &from) {
-							return scene::NearestPortalCrossing(
-								seams, from, currentFrame.Position, true, hop, index
-							);
-						};
-						const bool direct = crosses(previousFrame.Position);
-						if (!direct) {
-							const bool awaitingArrivalMovement =
-								std::any_of(state->In.begin(), state->In.end(), [&](const Incoming &record) {
-									return record.Committed && record.Subject == subject &&
-										   record.ArrivalFrame &&
-										   record.ArrivalFrame->Position == currentFrame.Position &&
-										   record.ArrivalFrame->QuaternionX == currentFrame.QuaternionX &&
-										   record.ArrivalFrame->QuaternionY == currentFrame.QuaternionY &&
-										   record.ArrivalFrame->QuaternionZ == currentFrame.QuaternionZ &&
-										   record.ArrivalFrame->QuaternionW == currentFrame.QuaternionW;
-								});
-							if (awaitingArrivalMovement) return;
-							// PreviousTransform may already be synchronized by a host that runs its
-							// transform pass before this service. Reconstruct one bounded physics
-							// step from velocity so a full-aperture sweep still has endpoints.
-							if (!crosses(currentFrame.Position - linearVelocity * store.Time().Delta)) return;
-						}
-						const auto &seam = seams[index];
-						if (!seam.Crosses) return;
-						if (!store.Has<scene::PortalCrossingState>(root))
-							store.Set(root, scene::PortalCrossingState{});
-						auto *crossing = store.GetMutable<scene::PortalCrossingState>(root);
-						if (crossing == nullptr) return;
-						// A sweep may traverse the full aperture without an overlap sample. Pin
-						// that seam before the next topology observation changes it.
-						const float prior = (previousFrame.Position - seam.Centre).Dot(seam.Normal);
-						const float current = (currentFrame.Position - seam.Centre).Dot(seam.Normal);
-						if (kind == scene::PortalBodyKind::Player) {
-							if (const char *diagnostic = std::getenv("PORTAL_RETURN_DIAGNOSTIC");
-								diagnostic && *diagnostic == '1') {
-								static std::atomic<uint32_t> emitted{0};
-								if (emitted.fetch_add(1, std::memory_order_relaxed) < 12)
-									ENGINE_INFO(
-										"portal crossing candidate: world={} tick={} subject={} pane={} "
-										"destination={} prior={} current={} velocity={},{},{} epoch={} "
-										"bidirectional={}",
-										store.Name(),
-										store.Time().Tick,
-										subject.Id,
-										seam.Pane.Id,
-										seam.DestinationWorld.Text(),
-										prior,
-										current,
-										linearVelocity.X,
-										linearVelocity.Y,
-										linearVelocity.Z,
-										crossing->AuthorityEpoch,
-										seam.Bidirectional
-									);
-							}
-						}
-						crossing->Pin = {
-							seam.Pane,
-							seam.Far,
-							core::CFrame(seam.Centre),
-							seam.Destination,
-							seam.Normal,
-							seam.First,
-							seam.Second,
-							seam.DestinationWorld,
-							seam.Scale,
-							seam.TagFilter,
-							seam.Surface,
-							seam.Crosses,
-							seam.Bidirectional
-						};
-						crossing->Pane = seam.Pane;
-						crossing->Far = seam.Far;
-						crossing->Reference = root;
-						crossing->TopologyRevision = std::max<uint64_t>(1, crossing->TopologyRevision);
-						crossing->StableSide = prior < 0 ? -1 : 1;
-						crossing->ReferenceSide = current < 0 ? -1 : 1;
-						crossing->Phase = scene::PortalCrossingPhase::Prepared;
-						crossing->PresentationRevision++;
-						const auto mouth = [&](Entity pane, const core::Vector3 &centre) {
-							physics::PortalMouthMotion sample;
-							sample.Centre = centre;
-							const auto *panePose = store.Get<scene::Transform>(pane);
-							const auto *paneMotion = store.Get<scene::Motion>(pane);
-							if (paneMotion != nullptr) {
-								sample.Angular = paneMotion->Angular;
-								sample.Linear =
-									paneMotion->Linear +
-									(panePose ? paneMotion->Angular.Cross(centre - panePose->Frame.Position)
-											  : core::Vector3{});
-							}
-							return sample;
-						};
-						const float remaining = store.Time().Delta * (1 - hop.Share);
-						auto start = physics::Advanced(currentFrame, {}, -angularVelocity, remaining);
-						start.Position = previousFrame.Position +
-										 (currentFrame.Position - previousFrame.Position) * hop.Share;
-						crossings.push_back(
-							{subject,
-							 kind,
-							 std::string(seam.DestinationWorld.Text()),
-							 hop.Through,
-							 {start, currentFrame.Position - start.Position, angularVelocity * remaining},
-							 mouth(seam.Pane, seam.Centre),
-							 mouth(seam.Far, seam.Destination.Position),
-							 direct,
-							 prior,
-							 current,
-							 previousFrame.Position,
-							 currentFrame.Position}
-						);
-					};
-					struct Candidate {
-						Entity Subject;
-						Entity Root;
-						scene::PortalBodyKind Kind;
-					};
-					std::vector<Candidate> candidates;
-					std::vector<Entity> characterRoots;
-					store.Each<const scene::Character>([&](Entity, const scene::Character &rig) {
-						characterRoots.push_back(rig.Root);
-						candidates.push_back({rig.Owner, rig.Root, scene::PortalBodyKind::Player});
-					});
-					std::sort(characterRoots.begin(), characterRoots.end(), [](Entity left, Entity right) {
-						return left.Id < right.Id;
-					});
-					store.Each<const scene::Motion>([&](Entity object, const scene::Motion &) {
-						if (std::binary_search(
-								characterRoots.begin(),
-								characterRoots.end(),
-								object,
-								[](Entity left, Entity right) { return left.Id < right.Id; }
-							) ||
-							store.Has<scene::CharacterLimb>(object) || store.Has<scene::Humanoid>(object))
-							return;
-						candidates.push_back({object, object, scene::PortalBodyKind::Object});
-					});
-					for (const auto &candidate : candidates)
-						gather(candidate.Subject, candidate.Root, candidate.Kind);
-					for (const auto &crossing : crossings) {
-						PortalTransferId id;
-						std::string failure;
-						const bool begun = BeginTransfer(
-							store,
-							crossing.Subject,
-							crossing.Kind,
-							crossing.Destination,
-							crossing.Through,
-							id,
-							failure,
-							crossing.Sweep,
-							crossing.SourceMouth,
-							crossing.DestinationMouth
-						);
-						// A subject already crossing is refused every tick it stays past the
-						// plane. That is expected, so only a first refusal is worth a row.
-						const bool duplicate =
-							!begun && std::any_of(state->Out.begin(), state->Out.end(), [&](const auto &r) {
-								return r.Subject == crossing.Subject && Active(r);
-							});
-						if (!duplicate) {
-							PortalCrossingRecord record;
-							if (auto *log = portal_observation::Begin(
-									store, crossing.Subject, crossing.Subject, record.Stamp
-								)) {
-								record.Begun = begun;
-								record.Direct = crossing.Direct;
-								record.Transfer = begun ? id.Sequence : 0;
-								record.PriorOffset = crossing.PriorOffset;
-								record.CurrentOffset = crossing.CurrentOffset;
-								record.Prior = crossing.Prior;
-								record.Current = crossing.Current;
-								record.Destination.Assign(crossing.Destination);
-								record.Reason.Assign(failure);
-								log->Crossings.Append(record);
-							}
-						}
-						if (!begun && !duplicate) ENGINE_WARN("portal crossing refused: {}", failure);
-					}
-				},
-				ecs::SystemOrder{{}, {}, {"wormhole.ride"}, {"physics.contacts"}}
-			);
 	}
 	std::vector<PortalTransferReceipt> PortalTransferReceipts(const ecs::Store &store) {
 		std::vector<PortalTransferReceipt> receipts;

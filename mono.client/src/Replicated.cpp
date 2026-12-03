@@ -1051,7 +1051,7 @@ namespace client {
 	bool BeginPortalInputHistory(
 		Store &store,
 		const engine::game::PortalResume &claim,
-		const engine::scene::SeamTransform &through,
+		const engine::scene::PortalTransform &through,
 		uint64_t submittedTick
 	) {
 		const auto finite = [](const engine::core::Vector3 &v) {
@@ -1389,7 +1389,7 @@ namespace client {
 		// A slow client can remain behind authority indefinitely. Rebase the
 		// uncovered time onto this completed pose after preserving pending controls.
 		clock->InputLeadSeconds += skip;
-		const engine::scene::SeamTransform reverse{
+		const engine::scene::PortalTransform reverse{
 			history->Through.Frame.Inverse(),
 			history->Through.Point(history->Through.Origin),
 			1 / history->Through.Scale

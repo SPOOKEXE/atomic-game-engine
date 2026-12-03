@@ -1847,10 +1847,7 @@ namespace engine::render {
 		}
 	}
 	void ApplySurfaceSlots(
-		std::span<scene::DrawInstance> instances,
-		std::span<const scene::SurfaceSlot> slots,
-		core::Name world,
-		std::span<const scene::PortalSeam> portals
+		std::span<scene::DrawInstance> instances, std::span<const scene::SurfaceSlot> slots, core::Name world
 	) {
 		static thread_local std::vector<scene::SurfaceSlot> parts;
 		parts.assign(slots.begin(), slots.end());
@@ -1871,76 +1868,8 @@ namespace engine::render {
 			);
 			if (found != parts.begin() && (found - 1)->Part.Id == instance.Source) {
 				instance.Surface = (found - 1)->Index;
-				instance.SurfaceIsPortal =
-					std::any_of(portals.begin(), portals.end(), [&](const auto &portal) {
-						return portal.Surface == instance.Surface;
-					});
 			}
 		}
-	}
-
-	size_t CollectPortalViews(
-		ecs::Store &store,
-		std::vector<PortalView> &portals,
-		std::span<const scene::SurfaceSlot> slots,
-		float alpha
-	) {
-		(void)alpha;
-		portals.clear();
-
-		// **`GatherPortalSeams`, and never a second measurement of the same
-		// hole.** Every reader of a pane takes its rectangle and map from there.
-		static thread_local std::vector<scene::PortalSeam> seams;
-		if (scene::GatherPortalSeams(store, seams) == 0) {
-			return 0;
-		}
-
-		for (auto &seam : seams) {
-			for (const auto &slot : slots) {
-				if (slot.Camera == seam.Camera) {
-					seam.Surface = slot.Index;
-					break;
-				}
-			}
-		}
-
-		for (const scene::PortalSeam &seam : seams) {
-			// **A cross-world pane stays on the surface path**, because a warp
-			// into another world's coordinate space is a stated frame rather than
-			// a derived one - `Portal::DestinationWorld` and
-			// `AttachForeignSurfaces` are the whole of that arrangement, and it
-			// does not recurse.
-			if (seam.Crosses || seam.Surface < 0) {
-				continue;
-			}
-
-			PortalView portal;
-			portal.Index = seam.Surface;
-			portal.Centre = seam.Centre;
-			portal.Normal = seam.Normal;
-			portal.First = seam.First;
-			portal.Second = seam.Second;
-
-			// **The same one map a body is carried by.** `SeamMapping` states it
-			// once for the pane rather than once per side, so what the hole shows
-			// and where walking into it puts you are the same arithmetic.
-			portal.Warp = scene::SeamMapping(seam);
-			portal.TagFilter = seam.TagFilter;
-
-			// The hole at the far end, so the level this one opens can skip it.
-			// A pair is two seams whose `Far` and `Pane` cross over, which is the
-			// only place that pairing is written down.
-			for (const scene::PortalSeam &other : seams) {
-				if (other.Pane == seam.Far && !other.Crosses) {
-					portal.Partner = other.Surface;
-					break;
-				}
-			}
-
-			portals.push_back(portal);
-		}
-
-		return portals.size();
 	}
 
 	size_t CollectSurfaceViews(
@@ -1982,11 +1911,6 @@ namespace engine::render {
 				const scene::Camera &lens,
 				const scene::Transform &placement
 			) {
-				if (const scene::Portal *portal = store.template Get<scene::Portal>(entity);
-					portal != nullptr && !portal->Enabled) {
-					return;
-				}
-
 				// **A slot the recursive pass owns gets no surface camera.** Both
 				// would draw the same pane - one from a camera derived from this
 				// level and one from a camera placed off the eye - and the second

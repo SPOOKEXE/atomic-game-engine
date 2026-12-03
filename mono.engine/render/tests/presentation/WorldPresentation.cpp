@@ -691,15 +691,12 @@ TEST_CASE("empty attribute tables clear and restore cached capture labels", "[re
 	paneDesc.Size = {16.0f, 9.0f, .4f};
 	const ecs::Entity pane = scene::MakePart(store, paneDesc);
 	REQUIRE(store.SetParent(pane, workspace));
-	paneDesc.Frame.Position.Z = -20.0f;
-	const ecs::Entity destination = scene::MakePart(store, paneDesc);
 	const ecs::Entity surface = store.CreateInstance(ecs::Classes::Find(Name("SurfaceCamera")), "Mouth");
 	REQUIRE(store.SetParent(surface, pane));
 	scene::SurfaceCamera camera;
 	camera.Face = scene::NormalId::Front;
 	camera.Surface = 0;
 	store.Set(surface, camera);
-	store.Set(surface, scene::Portal{destination});
 	scene::PartDesc bodyDesc;
 	bodyDesc.Frame.Position.Z = -.2f;
 	bodyDesc.Simulated = true;
@@ -1621,10 +1618,7 @@ TEST_CASE(
 	scene::PartDesc part;
 	part.Frame.Position = {0, 0, -4};
 	const auto pane = scene::MakePart(store, part);
-	part.Frame.Position = {0, 0, -12};
-	const auto destination = scene::MakePart(store, part);
 	REQUIRE(store.SetParent(pane, workspace));
-	REQUIRE(store.SetParent(destination, workspace));
 	const auto cameraClass = ecs::Classes::Find(core::Name("SurfaceCamera"));
 	const auto first = store.CreateInstance(cameraClass, "First");
 	const auto second = store.CreateInstance(cameraClass, "Second");
@@ -1634,19 +1628,14 @@ TEST_CASE(
 		auto surface = *store.Get<scene::SurfaceCamera>(camera);
 		surface.Surface = -1;
 		store.Set(camera, surface);
-		scene::Portal portal;
-		portal.Destination = destination;
-		store.Set(camera, portal);
 	}
 	std::vector<scene::SurfaceSlot> slots;
 	REQUIRE(scene::GatherSurfaceSlots(store, slots) == 2);
 	REQUIRE(slots[0].Camera == first);
 	REQUIRE(slots[1].Camera == second);
-	std::vector<render::PortalView> portals;
-	REQUIRE(render::CollectPortalViews(store, portals, slots) == 2);
-	CHECK(portals[0].Index != portals[1].Index);
-	CHECK(portals[0].Index >= 0);
-	CHECK(portals[1].Index >= 0);
+	CHECK(slots[0].Index != slots[1].Index);
+	CHECK(slots[0].Index >= 0);
+	CHECK(slots[1].Index >= 0);
 	std::array<scene::DrawInstance, 3> instances{};
 	for (auto &instance : instances) {
 		instance.Source = pane.Id;
@@ -1654,18 +1643,10 @@ TEST_CASE(
 	}
 	instances[1].SourceWorld = core::Name("foreign-owner");
 	instances[2].SourceWorld = core::Name("request-slot-map");
-	std::vector<scene::PortalSeam> seams;
-	REQUIRE(scene::GatherPortalSeams(store, seams) == 2);
-	for (auto &seam : seams) {
-		for (const auto &slot : slots)
-			if (slot.Camera == seam.Camera) seam.Surface = slot.Index;
-	}
-	render::ApplySurfaceSlots(instances, slots, core::Name("request-slot-map"), seams);
+	render::ApplySurfaceSlots(instances, slots, core::Name("request-slot-map"));
 	CHECK(instances[0].Surface == 1);
-	CHECK(instances[0].SurfaceIsPortal);
 	CHECK(instances[1].Surface == -1);
 	CHECK(instances[2].Surface == 1);
-	CHECK(instances[2].SurfaceIsPortal);
 	CHECK(store.Get<scene::SurfaceCamera>(first)->Surface == -1);
 	CHECK(store.Get<scene::SurfaceCamera>(second)->Surface == -1);
 }

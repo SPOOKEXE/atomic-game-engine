@@ -6,6 +6,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/portals/PortalTransform.hpp>
 
 #include <glm/mat4x4.hpp>
 
@@ -308,9 +309,8 @@ namespace engine::render {
 		// name it than to draw it and throw it away.
 		int16_t Partner = -1;
 
-		// The pane's plane and rectangle in world space, exactly as
-		// `scene::PortalSeam` states them: `Centre ± First ± Second` is the four
-		// corners and `Normal` is the face's own normal.
+		// The pane's plane and rectangle in world space: `Centre ± First ±
+		// Second` is the four corners and `Normal` is the face's own normal.
 		//
 		// **The rectangle and not the pane's box**, because what has to be culled
 		// per level is the hole rather than the slab it is cut into, and because
@@ -328,11 +328,10 @@ namespace engine::render {
 		// **One map and not one per side, which is the point.** It carries this
 		// pane's front hemisphere to the far pane's back one and its back to the
 		// far pane's front, so it is right at the top level and right at every
-		// level below where the sub-camera has stepped through - and it is the
-		// exact map `scene::SeamMapping` gives every other reader of the seam.
+		// level below where the sub-camera has stepped through.
 		// CodeParade's
 		// `Portal::Warp::delta`, which is likewise one matrix for both sides.
-		scene::SeamTransform Warp;
+		scene::PortalTransform Warp;
 
 		// Which tags an instance must carry to be drawn through this hole, or
 		// zero for all of them. `SurfaceView::TagFilter`'s argument, unchanged.

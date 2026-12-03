@@ -23,6 +23,8 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
+#include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/PresentationStream.hpp>
 
@@ -38,6 +40,27 @@
 TEST_SUITE_ID("client.portalsession")
 TEST_DEPENDS("engine.game.portalsession")
 TEST_DEPENDS("client.frame-observation-channel")
+
+namespace {
+	// A cross-world wormhole mouth at `at` whose stand-in for the far mouth in
+	// `world` is at `standIn`.
+	void WormholeTo(
+		engine::ecs::Store &store, engine::core::Vector3 at, engine::core::Vector3 standIn, const char *world
+	) {
+		using namespace engine;
+		const auto mouth = [&](core::Vector3 position, const char *name) {
+			const auto made = store.CreateInstance(ecs::Classes::Find(core::Name("Wormhole")), name);
+			store.Set(made, scene::Transform{core::CFrame{position}});
+			REQUIRE(store.SetParent(made, scene::WorkspaceOf(store)));
+			return made;
+		};
+		const auto real = mouth(at, "Window");
+		const auto far = mouth(standIn, "Exit");
+		REQUIRE(store.SetProperty(real, core::Name("Destination"), &far, sizeof(far)));
+		REQUIRE(store.SetProperty(far, core::Name("Destination"), &real, sizeof(real)));
+		store.GetMutable<scene::Wormhole>(real)->DestinationWorld = core::Name(world);
+	}
+}
 
 static void RunPortalSuccessor(int outcome) {
 	using namespace engine;
@@ -62,23 +85,7 @@ static void RunPortalSuccessor(int outcome) {
 	scene::InstallServices(destination);
 	const auto original = scene::AddPlayer(source, "traveller", false, 71);
 	REQUIRE(scene::LoadCharacter(source, original) != ecs::NULL_ENTITY);
-	if (outcome == 0) {
-		scene::PartDesc part;
-		part.Frame = core::CFrame({0, 3, -5});
-		part.Size = {40, 40, .4f};
-		const auto pane = scene::MakePart(source, part);
-		part.Frame = core::CFrame({0, 3, -30});
-		const auto exit = scene::MakePart(source, part);
-		REQUIRE(source.SetInstanceName(pane, "Pane"));
-		REQUIRE(source.SetInstanceName(exit, "Exit"));
-		REQUIRE(source.SetParent(pane, scene::WorkspaceOf(source)));
-		REQUIRE(source.SetParent(exit, scene::WorkspaceOf(source)));
-		const auto portal = source.CreateInstance(ecs::Classes::Find(core::Name("Portal")), "Window");
-		REQUIRE(source.SetParent(portal, pane));
-		source.Set(portal, scene::Portal{exit, core::Name("other-side")});
-	}
-	const auto root = source.Get<scene::Character>(scene::CharacterOf(source, original))->Root;
-	const auto startingRoot = source.Get<scene::Transform>(root)->Frame;
+	if (outcome == 0) WormholeTo(source, {0, 3, -5}, {0, 3, -30}, "other-side");
 	ecs::Entity arrived;
 	auto sourceSocket = net::MakeUdpTransport(0);
 	auto destinationSocket = net::MakeUdpTransport(0);
@@ -130,9 +137,10 @@ static void RunPortalSuccessor(int outcome) {
 	handoffFence.BaselineHash.Digest[0] = 1;
 	handoffFence.H = {"destination", 1, 1};
 	if (outcome == 0) {
-		std::vector<scene::PortalSeam> seams;
-		REQUIRE(scene::GatherPortalSeams(source, seams) == 1);
-		offer.Through = scene::SeamMapping(seams.front());
+		std::vector<scene::WormholeRoute> routes;
+		scene::GatherWormholeRoutes(source, routes);
+		REQUIRE(routes.size() == 1);
+		offer.Through.Frame = routes.front().StandInFrame * routes.front().MouthFrame.Inverse();
 	}
 	std::optional<replication::ClientId> sourcePeer;
 	std::optional<assets::PublicKey> sourceIdentity;
@@ -162,7 +170,6 @@ static void RunPortalSuccessor(int outcome) {
 	world::PresentationDirectory sourceConsumers, destinationConsumers;
 	bool requestedImage = false, requestedEye = false, publishedRoutes = false;
 	uint64_t replySequence = 0;
-	float walked = 0;
 	struct ContentPublication {
 		std::string Name;
 		std::string BundleRoute;
@@ -247,54 +254,12 @@ static void RunPortalSuccessor(int outcome) {
 			store.GetMutable<scene::SurfaceAppearance>(part)->ColourMap = core::Name(published.Name);
 	};
 	if (renderContent) contentWall(destination, destinationContent);
-	if (outcome == 0) {
-		// The arrival eye may look back through the far endpoint. Keep that route
-		// paired with the source seam instead of advertising an empty destination.
-		scene::PartDesc part;
-		part.Frame = core::CFrame({0, 3, -30});
-		part.Size = {40, 40, .4f};
-		const auto pane = scene::MakePart(destination, part);
-		part.Frame = core::CFrame({0, 3, -5});
-		const auto exit = scene::MakePart(destination, part);
-		REQUIRE(destination.SetInstanceName(pane, "Exit"));
-		REQUIRE(destination.SetInstanceName(exit, "Pane"));
-		REQUIRE(destination.SetParent(pane, scene::WorkspaceOf(destination)));
-		REQUIRE(destination.SetParent(exit, scene::WorkspaceOf(destination)));
-		const auto portal = destination.CreateInstance(ecs::Classes::Find(core::Name("Portal")), "Window");
-		REQUIRE(destination.SetParent(portal, pane));
-		destination.Set(portal, scene::Portal{exit, core::Name("source")});
-		std::vector<scene::PortalSeam> sourceSeams, destinationSeams;
-		REQUIRE(scene::GatherPortalSeams(source, sourceSeams) == 1);
-		REQUIRE(scene::GatherPortalSeams(destination, destinationSeams) == 1);
-		const auto sourceToDestination = scene::SeamMapping(sourceSeams.front());
-		const auto destinationToSource = scene::SeamMapping(destinationSeams.front());
-		const core::Vector3 samplePoint{2, 5, -8};
-		const core::Vector3 sampleDirection{.3f, .5f, -.8f};
-		CHECK(
-			(destinationToSource.Point(sourceToDestination.Point(samplePoint)) - samplePoint).Magnitude() <
-			0.01f
-		);
-		CHECK(
-			(destinationToSource.Rotate(sourceToDestination.Rotate(sampleDirection)) - sampleDirection)
-				.Magnitude() < 0.001f
-		);
-	}
-	if (returnSeam) {
-		// The source observation remains live only while the successor has a
-		// linked return seam. Keep it outside the camera's prewarm radius so this
-		// content test retains the source without adding another eye request.
-		scene::PartDesc paneDesc;
-		paneDesc.Frame = core::CFrame({1000, 3, -5});
-		paneDesc.Size = {40, 40, .4f};
-		const auto pane = scene::MakePart(destination, paneDesc);
-		paneDesc.Frame = core::CFrame({1100, 3, -5});
-		const auto exit = scene::MakePart(destination, paneDesc);
-		REQUIRE(destination.SetParent(pane, scene::WorkspaceOf(destination)));
-		REQUIRE(destination.SetParent(exit, scene::WorkspaceOf(destination)));
-		const auto portal = destination.CreateInstance(ecs::Classes::Find(core::Name("Portal")), "Return");
-		REQUIRE(destination.SetParent(portal, pane));
-		destination.Set(portal, scene::Portal{exit, core::Name("source")});
-	}
+	// The arrival eye may look back through the far mouth.
+	if (outcome == 0) WormholeTo(destination, {0, 3, -30}, {0, 3, -5}, "source");
+	// The source observation remains live only while the successor has a
+	// mouth back to it. Keep it outside the camera's request reach so this
+	// content test retains the source without adding another eye request.
+	if (returnSeam) WormholeTo(destination, {1000, 3, -5}, {1100, 3, -5}, "source");
 	bool destinationContentRequestedBeforeAdoption = false;
 	const auto contentRequest =
 		[&](ContentPublication &published, replication::ClientId peer, std::span<const std::byte> bytes) {
@@ -766,12 +731,6 @@ end)
 			(outcome != 0 || requestedEye || tick > 1000))
 			offered = from.SendTo(*sourcePeer, game::EncodePortalSession(offer), now);
 		if (offered && !offerSentAt) offerSentAt = now;
-		if (outcome == 0 && requestedImage && !requestedEye && !proceeded) {
-			walked = std::min(walked + .1f, 40.f);
-			auto frame = startingRoot;
-			frame.Position.Z -= walked;
-			source.Set(root, scene::Transform{frame});
-		}
 		from.Publish(source, ++tick, now);
 		// Keep authentication and presentation discovery live while withholding
 		// the first successor snapshot. The replacement attempt may then join.
@@ -900,7 +859,7 @@ end)
 	CHECK(destinationConsumers.Revision != 0);
 	CHECK(destinationConsumers.Endpoints.empty() == !portalConsumersExpected);
 	CHECK(destinationConsumers.Session == sourceConsumers.Session);
-	CHECK(requestedImage == (outcome == 0));
+	CHECK_FALSE(requestedImage);
 	CHECK(requestedEye == (outcome == 0));
 	CHECK(refusalSeen == retryRefusal);
 	CHECK(destinationRefusalSeen == (outcome == 2 || outcome == 3));

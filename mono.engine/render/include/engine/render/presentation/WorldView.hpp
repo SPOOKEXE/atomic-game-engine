@@ -155,8 +155,8 @@ namespace engine::render {
 		std::vector<core::CFrame> Joints;
 		// Surface slots requested by the world.
 		std::vector<scene::SurfaceSlot> Slots;
-		// Portal seams visible in this presentation packet.
-		std::vector<scene::PortalSeam> Seams;
+		// Whether the world has a wormhole mouth that leads to another world.
+		bool CrossWorld = false;
 		// Portal views collected from the world.
 		std::vector<PortalView> Portals;
 		// Long layer stacks' prefixes to bake into their parts' UVs.

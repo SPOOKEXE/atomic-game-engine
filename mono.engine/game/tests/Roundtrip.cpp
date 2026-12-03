@@ -7,6 +7,7 @@
 // values, the references, the script text, the world settings.
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Log.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
@@ -37,6 +38,8 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <spdlog/sinks/callback_sink.h>
+#include <spdlog/spdlog.h>
 
 #include <algorithm>
 #include <array>
@@ -192,6 +195,51 @@ TEST_CASE("instance reader preflights before changing the world", "[game][roundt
 	const auto *source = after->Find(Name("keep.luau"));
 	REQUIRE(source);
 	CHECK(*source == "original");
+}
+
+TEST_CASE("a saved planar Portal is refused by name and the rest of the world loads", "[game][roundtrip]") {
+	engine::game::RegisterGameClasses();
+	std::vector<std::string> warnings;
+	const auto sink =
+		std::make_shared<spdlog::sinks::callback_sink_mt>([&](const spdlog::details::log_msg &entry) {
+			warnings.emplace_back(entry.payload.data(), entry.payload.size());
+		});
+	engine::core::Log::Logger().sinks().push_back(sink);
+	Universe worlds;
+	std::string error;
+	const std::string document = "<World format=\"3\" name=\"OldPortals\">"
+								 "<Item class=\"Part\" name=\"Pane\" id=\"1\">"
+								 "<Item class=\"Portal\" name=\"Door\" id=\"2\">"
+								 "<Property name=\"Destination\" type=\"ref\">3</Property>"
+								 "<Item class=\"Part\" name=\"Inside\" id=\"4\"/></Item></Item>"
+								 "<Item class=\"Part\" name=\"Exit\" id=\"3\"/>"
+								 "</World>";
+	CHECK(
+		engine::game::ValidateInstanceDocument(
+			"<Instance format=\"3\"><Item class=\"Part\" name=\"Pane\" id=\"1\">"
+			"<Item class=\"Portal\" name=\"Door\" id=\"2\"/></Item></Instance>",
+			error
+		)
+	);
+	const WorldId loaded = engine::game::ReadWorldDocument(worlds, document, {}, error);
+	std::erase(engine::core::Log::Logger().sinks(), sink);
+	REQUIRE(loaded.IsValid());
+	worlds.Enter(loaded, [&](Store &store) {
+		size_t roots = 0;
+		Entity pane = NULL_ENTITY;
+		store.EachRoot([&](Entity root) {
+			++roots;
+			if (store.GetFullName(root) == "Pane") pane = root;
+		});
+		CHECK(roots == 2);
+		REQUIRE(pane != NULL_ENTITY);
+		CHECK(store.FindFirstChild(pane, "Door", true) == NULL_ENTITY);
+		CHECK(store.FindFirstChild(pane, "Inside", true) == NULL_ENTITY);
+	});
+	CHECK(std::count_if(warnings.begin(), warnings.end(), [](const std::string &line) {
+			  return line.find("Portal 'Door' was not loaded: planar portals were replaced by Wormhole") !=
+					 std::string::npos;
+		  }) == 1);
 }
 
 TEST_CASE("retired cloud class names load as CloudCompute", "[game][roundtrip][clouds]") {

@@ -7,7 +7,7 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/ComponentId.hpp>
 #include <engine/ecs/Entity.hpp>
-#include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/portals/PortalTransform.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 
 #include <cstddef>
@@ -125,7 +125,7 @@ namespace engine::scene {
 	// Decodes one bounded portal body without partial output on failure.
 	bool ReadPortalBody(core::ByteReader &reader, PortalBodyCopy &out);
 	// Transforms copied poses and motion through a portal seam.
-	bool MapPortalBody(PortalBodyCopy &body, const SeamTransform &through, std::string &failure);
+	bool MapPortalBody(PortalBodyCopy &body, const PortalTransform &through, std::string &failure);
 	// Creates a destination subtree and returns its local entity handles.
 	bool AdmitPortalBody(
 		ecs::Store &store, const PortalBodyCopy &body, PortalBodyArrival &out, std::string &failure

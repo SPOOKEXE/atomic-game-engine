@@ -273,41 +273,6 @@ namespace engine::physics {
 		std::span<std::optional<ColliderHit>> hits
 	);
 
-	// The same, carrying on out of the far side of any portal in the way.
-	//
-	// What the ray has left when it reaches a linked pane is cast again from
-	// the far pane, through the map the pane's picture is drawn with. The hit
-	// comes back with its distance measured from the *original* origin, so a
-	// caller comparing against its own reach needs to know nothing about the hole.
-	//
-	// **`Position` and `Normal` are on the far side, in the far side's space**,
-	// which is the honest answer and the useful one: a floor's normal is what a
-	// character stands on, and mapping it back would describe a surface that is
-	// not there.
-	//
-	// **One hop, for `scene::PortalCrossing`'s reason.** A second pane close
-	// enough behind the first to be reached by the remainder is a pane the
-	// caster is already inside.
-	//
-	// **Cross-world panes are not followed.** Their far side is another store,
-	// which this query may not reach - rule 3 - so a ray meeting one stops as it
-	// always did.
-	//
-	// @param store       The world to ask.
-	// @param ray         Origin and unit direction.
-	// @param maxDistance How far to travel in total, near side and far side
-	//                    together.
-	// @param filter      Which colliders may stop the ray. The mask, triggers
-	//                    and `Accept` apply on both sides; `Ignore` is the
-	//                    caster and applies on the near side only, because
-	//                    whatever it is, it is not on the far side of the hole.
-	// @return The nearest hit either side, or nothing.
-	// @threadsafe
-	// @since v0.15
-	std::optional<ColliderHit> RaycastThroughPortals(
-		ecs::Store &store, const core::Ray &ray, float maxDistance, const RaycastFilter &filter = {}
-	);
-
 	// Finds every collider whose exact shape overlaps an axis-aligned box.
 	//
 	// @param store The world to ask.

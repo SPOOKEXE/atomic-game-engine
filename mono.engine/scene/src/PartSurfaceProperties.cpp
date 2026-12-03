@@ -1,4 +1,4 @@
-// Property descriptors for particles, surfaces, portals, decals, tag filters,
+// Property descriptors for particles, surfaces, decals, tag filters,
 // attachments, collision shape, lights, humanoid health and triangle counts.
 
 #include "PartInternal.hpp"
@@ -73,110 +73,6 @@ namespace engine::scene::part_detail {
 			}
 
 			surface->Effect = static_cast<SurfaceEffect>(ordinal);
-			return true;
-		};
-
-		return property;
-	}
-
-	// Destination: the part on the far side of a portal.
-	//
-	// **A reference, because both ends are in one world.** Rule 3 forbids a
-	// handle that crosses a world boundary and this never does - a portal
-	// pairs two parts of one store, which is the case `PropertyType::Reference`
-	// exists for. `CurrentCameraProperty` in `Services.cpp` is the same shape.
-	//
-	// **Refused for anything that is not a part in space**, because that is
-	// the whole of what the aim needs: a `Transform` to build the far face
-	// frame from, and `Bounds` to find where that face is. Pointing a portal
-	// at a `Folder` would be a portal that silently stayed a mirror, and a
-	// mistake refused where it was made beats one discovered by looking at
-	// the wall.
-	//
-	// **Clearing is allowed** - `portal.Destination = nil` turns it back
-	// into a mirror, which is also what a deleted destination does.
-	PropertyDescriptor DestinationProperty() {
-		PropertyDescriptor property;
-		property.Name = core::Name("Destination");
-		property.Type = PropertyType::Reference;
-		property.Size = sizeof(ecs::Entity);
-		property.Kind = PropertyKind::Field;
-		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Portal>()});
-		property.Writes = property.Reads;
-		property.PrepareStoredReference =
-			[](ecs::Store &store, ecs::Entity instance, ecs::Entity target) -> ecs::Entity * {
-			if (target != ecs::NULL_ENTITY && (!store.Has<Transform>(target) || !store.Has<Bounds>(target)))
-				return nullptr;
-			Portal *portal = store.GetMutable<Portal>(instance);
-			return portal == nullptr ? nullptr : &portal->Destination;
-		};
-
-		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
-			const Portal *portal = store.Get<Portal>(instance);
-			if (portal == nullptr) {
-				return false;
-			}
-			*static_cast<ecs::Entity *>(out) = portal->Destination;
-			return true;
-		};
-		property.GetStoredReference = property.Get;
-
-		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			Portal *portal = store.GetMutable<Portal>(instance);
-			if (portal == nullptr) {
-				return false;
-			}
-
-			const auto destination = *static_cast<const ecs::Entity *>(value);
-			if (destination != ecs::NULL_ENTITY &&
-				(store.Get<Transform>(destination) == nullptr || store.Get<Bounds>(destination) == nullptr)) {
-				return false;
-			}
-
-			portal->Destination = destination;
-			return true;
-		};
-
-		return property;
-	}
-
-	// DestinationWorld: whose contents the pane shows.
-	//
-	// **A `PropertyType::Name` and not a `String`**, for the reason
-	// `TagFilterProperty` records the hard way: `String` marshals a
-	// `std::string` and this getter moves a `core::Name`, and declaring the
-	// wrong one type-checks and fails at the first script that assigns to it.
-	//
-	// Unvalidated on purpose, unlike `Destination` above. A world is looked
-	// up by name at draw time by whoever is drawing, and the destination
-	// world may legitimately not exist yet - a script naming one that a
-	// later `AddWorld` creates is ordinary, and refusing the assignment here
-	// would make authoring order significant for no gain. A name matching
-	// nothing shows this world, which is visible.
-	PropertyDescriptor DestinationWorldProperty() {
-		PropertyDescriptor property;
-		property.Name = core::Name("DestinationWorld");
-		property.Type = PropertyType::Name;
-		property.Size = sizeof(core::Name);
-		property.Kind = PropertyKind::Field;
-		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Portal>()});
-		property.Writes = property.Reads;
-
-		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
-			const Portal *portal = store.Get<Portal>(instance);
-			if (portal == nullptr) {
-				return false;
-			}
-			*static_cast<core::Name *>(out) = portal->DestinationWorld;
-			return true;
-		};
-
-		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			Portal *portal = store.GetMutable<Portal>(instance);
-			if (portal == nullptr) {
-				return false;
-			}
-			portal->DestinationWorld = *static_cast<const core::Name *>(value);
 			return true;
 		};
 

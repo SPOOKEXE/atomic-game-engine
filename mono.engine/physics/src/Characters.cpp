@@ -162,10 +162,7 @@ namespace engine::physics {
 			//
 			// It cost a studio test to find and the symptom was a character
 			// resting perfectly still on a plate it could not jump off.
-			// Through any linked pane in the way, so the ground under a pane's
-			// rectangle is the far room's.
-			const auto hit =
-				RaycastThroughPortals(store, ray, 0.1f + humanoid.GroundTolerance, CasterFilter(body));
+			const auto hit = Raycast(store, ray, 0.1f + humanoid.GroundTolerance, CasterFilter(body));
 
 			// **A trigger is not a floor**, for `ClipCharacterVelocity`'s
 			// reason: `CanCollide = false` means a body falls through, and a
@@ -266,7 +263,7 @@ namespace engine::physics {
 			return clear();
 		}
 
-		// Share the unoccluded orbit with placement, including portal-carried roll.
+		// Share the unoccluded orbit with placement, including wormhole-carried roll.
 		const core::Vector3 head =
 			subject->Frame.Position + controller->Basis.UpVector() * controller->HeadHeight;
 		const core::Vector3 desired =
@@ -279,9 +276,9 @@ namespace engine::physics {
 			return clear();
 		}
 		const core::Vector3 direction = toEye / wanted;
-		// Open portal panes, non-colliding stand-ins and parts tagged to be
-		// ignored cannot shorten the camera arm. All three are filtered inside
-		// the query, so a solid wall behind them is still found in one cast.
+		// Non-colliding stand-ins and parts tagged to be ignored cannot shorten
+		// the camera arm. Both are filtered inside the query, so a solid wall
+		// behind them is still found in one cast.
 		RaycastFilter filter;
 		filter.Ignore = std::span<const ecs::Entity>{&subjectRoot, 1};
 		filter.IncludeTriggers = false;
@@ -289,7 +286,7 @@ namespace engine::physics {
 			return !scene::HasTag(reader, collider, PoppercamIgnoreTag());
 		};
 		const std::optional<ColliderHit> blocking =
-			RaycastThroughPortals(store, core::Ray{head, direction}, wanted, filter);
+			Raycast(store, core::Ray{head, direction}, wanted, filter);
 
 		if (!blocking.has_value()) {
 			return clear();
@@ -446,8 +443,7 @@ namespace engine::physics {
 			const float rise = CHARACTER_STEP_HEIGHT + STEP_PROBE_CLEARANCE;
 			const core::Vector3 lead = feet + heading * (reach + speed * delta);
 			const core::Ray down{lead + core::Vector3{0.0f, rise, 0.0f}, core::Vector3{0.0f, -1.0f, 0.0f}};
-			const std::optional<ColliderHit> kerb =
-				RaycastThroughPortals(store, down, rise, CasterFilter(body));
+			const std::optional<ColliderHit> kerb = Raycast(store, down, rise, CasterFilter(body));
 			if (!solid(kerb) || !(kerb->Distance > 1e-3f) || !(kerb->Normal.Y > MINIMUM_WALKABLE_NORMAL)) {
 				return std::nullopt;
 			}
@@ -462,7 +458,7 @@ namespace engine::physics {
 			const core::Ray up{
 				frame.Position + core::Vector3{0.0f, height * 0.5f, 0.0f}, core::Vector3{0.0f, 1.0f, 0.0f}
 			};
-			if (solid(RaycastThroughPortals(store, up, step, CasterFilter(body)))) {
+			if (solid(Raycast(store, up, step, CasterFilter(body)))) {
 				return std::nullopt;
 			}
 			return StepUp{kerb->Owner, kerb->Normal, top};
@@ -593,7 +589,7 @@ namespace engine::physics {
 					feet + core::Vector3{0.0f, CHARACTER_STEP_HEIGHT, 0.0f}, core::Vector3{0.0f, -1.0f, 0.0f}
 				};
 				std::optional<ColliderHit> ground =
-					RaycastThroughPortals(store, under, CHARACTER_STEP_HEIGHT + below, CasterFilter(body));
+					Raycast(store, under, CHARACTER_STEP_HEIGHT + below, CasterFilter(body));
 
 				// **A trigger is not a floor.** `CanCollide = false` is
 				// `Collider::Trigger`, which means "report the contact and
@@ -763,7 +759,7 @@ namespace engine::physics {
 						frame.Position -
 						core::Vector3{0.0f, height * 0.5f - CHARACTER_STEP_HEIGHT * 1.5f, 0.0f};
 
-					const auto ahead = RaycastThroughPortals(
+					const auto ahead = Raycast(
 						store,
 						core::Ray{knee, heading},
 						walking * delta + collider.Extent.X,

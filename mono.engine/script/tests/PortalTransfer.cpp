@@ -301,7 +301,7 @@ TEST_CASE(
 		const auto rig = *store.Get<scene::Character>(scene::CharacterOf(store, destinationPlayer));
 		destinationPosition = store.Get<scene::Transform>(rig.Root)->Frame.Position;
 	});
-	const scene::SeamTransform returnThrough{core::CFrame({-20, 4, 7}), {}, 2};
+	const scene::PortalTransform returnThrough{core::CFrame({-20, 4, 7}), {}, 2};
 	PortalTransferId returnId;
 	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
 		std::string failure;
@@ -384,62 +384,6 @@ TEST_CASE(
 	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
 		REQUIRE(scene::PlayerCount(store) == 1);
 		REQUIRE(PortalTransferPlayer(store, id) != ecs::NULL_ENTITY);
-	});
-}
-
-TEST_CASE(
-	"installed nearest foreign sweep transfers a moving rig and resolves the destination suffix wall",
-	"[script][portal-transfer]"
-) {
-	Pair pair;
-	pair.Worlds.Enter(pair.Destination, [](ecs::Store &store) {
-		physics::PreparePhysicsWorld(store);
-		const auto wall = store.CreateInstance(ecs::Classes::Find(core::Name("Part")), "wall");
-		store.Set(wall, scene::Transform{core::CFrame({100, 2.5f, -5})});
-		scene::Collider collider;
-		collider.Extent = {5, 5, .1f};
-		collider.CanQuery = false;
-		store.Set(wall, collider);
-	});
-	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
-		const auto pane = store.CreateInstance(ecs::Classes::Find(core::Name("Part")), "pane");
-		store.Set(pane, scene::Transform{core::CFrame({0, 2.5f, 0})});
-		store.Set(pane, scene::Bounds{{5, 5, .1f}});
-		const auto beyond = store.CreateInstance(ecs::Classes::Find(core::Name("Part")), "beyond");
-		store.Set(beyond, scene::Transform{core::CFrame::LookAt({100, 2.5f, 0}, {100, 2.5f, 1})});
-		store.Set(beyond, scene::Bounds{{5, 5, .1f}});
-		const auto surface = store.CreateInstance(ecs::Classes::Find(core::Name("SurfaceCamera")), "portal");
-		scene::SurfaceCamera camera;
-		camera.Face = scene::NormalId::Back;
-		camera.Surface = 0;
-		store.Set(surface, camera);
-		scene::Portal portal{beyond};
-		portal.DestinationWorld = core::Name("destination");
-		store.Set(surface, portal);
-		store.SetParent(surface, pane);
-		store.Set(pair.Root, scene::PreviousTransform{core::CFrame({0, 2.5f, 10})});
-		store.Set(pair.Root, scene::Transform{core::CFrame({0, 2.5f, -10})});
-		store.Set(pair.Root, scene::Motion{{0, 0, -1200}, {}});
-	});
-	pair.Tick();
-	PortalTransferId id;
-	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
-		const auto receipt = PortalTransferOfPlayer(store, pair.Player);
-		REQUIRE(receipt.has_value());
-		id = receipt->Id;
-		REQUIRE(store.Has<scene::NetworkOwner>(pair.Root));
-	});
-	pair.Tick(8);
-	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
-		const auto player = PortalTransferPlayer(store, id);
-		REQUIRE(player != ecs::NULL_ENTITY);
-		const auto rig = *store.Get<scene::Character>(scene::CharacterOf(store, player));
-		const auto position = store.Get<scene::Transform>(rig.Root)->Frame.Position;
-		INFO(position.X << ", " << position.Y << ", " << position.Z);
-		CHECK(position.X == Catch::Approx(100));
-		CHECK(position.Z > -5);
-		CHECK(position.Z < 0);
-		CHECK(store.Get<scene::Motion>(rig.Root)->Linear.Z == Catch::Approx(-1200));
 	});
 }
 
@@ -589,7 +533,7 @@ TEST_CASE(
 	Pair pair;
 	ecs::Entity object;
 	PortalTransferId outward, inward;
-	const scene::SeamTransform through{core::CFrame::LookAt({40, 20, 10}, {41, 20, 10}), {}, 2};
+	const scene::PortalTransform through{core::CFrame::LookAt({40, 20, 10}, {41, 20, 10}), {}, 2};
 	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
 		object = store.CreateInstance(ecs::Classes::Find(core::Name("Part")), "shared label");
 		store.SetParent(object, scene::WorkspaceOf(store));
@@ -622,7 +566,7 @@ TEST_CASE(
 		REQUIRE(store.Get<scene::Collider>(arrived)->Extent.X == Catch::Approx(4));
 		REQUIRE((store.Get<scene::Motion>(arrived)->Linear - through.Carry({3, 4, 5})).Magnitude() < 1e-5f);
 		REQUIRE((store.Get<scene::Motion>(arrived)->Angular - through.Rotate({1, 2, 3})).Magnitude() < 1e-5f);
-		const scene::SeamTransform reverse{through.Frame.Inverse(), through.Point(through.Origin), .5f};
+		const scene::PortalTransform reverse{through.Frame.Inverse(), through.Point(through.Origin), .5f};
 		std::string failure;
 		REQUIRE(BeginPortalObjectTransfer(store, arrived, "source", reverse, inward, failure));
 	});
@@ -686,85 +630,6 @@ TEST_CASE(
 			REQUIRE(scene::PlayerCount(store) == 0);
 		});
 	}
-}
-
-TEST_CASE(
-	"installed nearest foreign sweep transfers a moving object and resolves the destination suffix wall",
-	"[script][portal-transfer][portal-object]"
-) {
-	Pair pair;
-	ecs::Entity object;
-	pair.Worlds.Enter(pair.Destination, [](ecs::Store &store) {
-		physics::PreparePhysicsWorld(store);
-		const auto pane = store.CreateInstance(ecs::Classes::Find(core::Name("Part")), "reciprocal pane");
-		store.Set(pane, scene::Transform{core::CFrame({100, 2.5f, 0})});
-		store.Set(pane, scene::Bounds{{5, 5, .1f}});
-		const auto beyond = store.CreateInstance(ecs::Classes::Find(core::Name("Part")), "source stand-in");
-		store.Set(beyond, scene::Transform{core::CFrame::LookAt({0, 2.5f, 0}, {0, 2.5f, 1})});
-		store.Set(beyond, scene::Bounds{{5, 5, .1f}});
-		const auto surface =
-			store.CreateInstance(ecs::Classes::Find(core::Name("SurfaceCamera")), "reciprocal");
-		scene::SurfaceCamera camera;
-		camera.Face = scene::NormalId::Back;
-		camera.Surface = 0;
-		store.Set(surface, camera);
-		scene::Portal portal{beyond};
-		portal.DestinationWorld = core::Name("source");
-		store.Set(surface, portal);
-		store.SetParent(surface, pane);
-		store.Remove<scene::Collider>(pane);
-		store.Remove<scene::Collider>(beyond);
-
-		const auto wall = store.CreateInstance(ecs::Classes::Find(core::Name("Part")), "wall");
-		store.Set(wall, scene::Transform{core::CFrame({100, 2.5f, -5})});
-		scene::Collider collider;
-		collider.Extent = {5, 5, .1f};
-		collider.CanQuery = false;
-		store.Set(wall, collider);
-	});
-	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
-		const auto pane = store.CreateInstance(ecs::Classes::Find(core::Name("Part")), "pane");
-		store.Set(pane, scene::Transform{core::CFrame({0, 2.5f, 0})});
-		store.Set(pane, scene::Bounds{{5, 5, .1f}});
-		const auto beyond = store.CreateInstance(ecs::Classes::Find(core::Name("Part")), "beyond");
-		store.Set(beyond, scene::Transform{core::CFrame::LookAt({100, 2.5f, 0}, {100, 2.5f, 1})});
-		store.Set(beyond, scene::Bounds{{5, 5, .1f}});
-		const auto surface = store.CreateInstance(ecs::Classes::Find(core::Name("SurfaceCamera")), "portal");
-		scene::SurfaceCamera camera;
-		camera.Face = scene::NormalId::Back;
-		camera.Surface = 0;
-		store.Set(surface, camera);
-		scene::Portal portal{beyond};
-		portal.DestinationWorld = core::Name("destination");
-		store.Set(surface, portal);
-		store.SetParent(surface, pane);
-		object = store.CreateInstance(ecs::Classes::Find(core::Name("Part")), "cargo");
-		store.SetParent(object, scene::WorkspaceOf(store));
-		store.Set(object, scene::Simulated{});
-		store.Set(object, scene::PreviousTransform{core::CFrame({0, 2.5f, 10})});
-		store.Set(object, scene::Transform{core::CFrame({0, 2.5f, -10})});
-		store.Set(object, scene::Motion{{0, 0, -1200}, {}});
-	});
-	pair.Tick();
-	PortalTransferId id;
-	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
-		const auto receipt = PortalTransferOfObject(store, object);
-		REQUIRE(receipt.has_value());
-		id = receipt->Id;
-		REQUIRE(store.Has<scene::Motion>(object));
-	});
-	pair.Tick(8);
-	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
-		const auto arrived = PortalTransferObject(store, id);
-		REQUIRE(arrived != ecs::NULL_ENTITY);
-		const auto position = store.Get<scene::Transform>(arrived)->Frame.Position;
-		INFO(position.X << ", " << position.Y << ", " << position.Z);
-		CHECK(position.X == Catch::Approx(100));
-		CHECK(position.Z > -5);
-		CHECK(position.Z < 0);
-		REQUIRE(store.Get<scene::Motion>(arrived) != nullptr);
-		CHECK(store.Get<scene::Motion>(arrived)->Linear.Z == Catch::Approx(-1200));
-	});
 }
 
 TEST_CASE(
@@ -1065,7 +930,7 @@ TEST_CASE(
 	"portal movement survives retirement and yields to native input", "[script][portal-transfer][portal-move]"
 ) {
 	Pair pair;
-	const scene::SeamTransform through{core::CFrame::LookAt({40, 20, 10}, {41, 20, 10}), {}, 2};
+	const scene::PortalTransform through{core::CFrame::LookAt({40, 20, 10}, {41, 20, 10}), {}, 2};
 	PortalTransferId id;
 	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
 		REQUIRE_FALSE(ForwardPortalPlayerMove(store, pair.Player, {1, 0, 0}, false));
@@ -1567,7 +1432,7 @@ TEST_CASE(
 ) {
 	CHECK(
 		std::vector<std::string_view>(PortalObservationHooks().begin(), PortalObservationHooks().end()) ==
-		std::vector<std::string_view>{"portal.crossing", "portal.arrival", "portal.input", "portal.handoff"}
+		std::vector<std::string_view>{"portal.arrival", "portal.input", "portal.handoff"}
 	);
 	Pair pair;
 	constexpr uint64_t TRACE = 0xabc;

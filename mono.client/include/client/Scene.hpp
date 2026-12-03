@@ -38,7 +38,6 @@ namespace engine::script {
 namespace client {
 	// --- resources: one of each, for the whole world -----------------------
 
-	using engine::render::CollectPortalViews;
 	using engine::render::CollectSurfaceViews;
 
 	// One world, as the things that address worlds by name see it.
@@ -112,11 +111,8 @@ namespace client {
 		std::span<const WorldIdentity> worlds, engine::world::WorldId viewer, const engine::core::Name &wanted
 	);
 
-	// Resolves authored destinations through this product's replica policy. Refresh caller spans after this
-	// appends portal claims and removes legacy surfaces; restore animation time
-	// before rendering the source view. Only explicitly named worlds were presented.
-	// True once every demanded portal has a retained image for this viewport.
-	// An explicitly admitted, snapshot-ready replica may replace its remote
+	// Which far worlds a viewport's wormhole faces are captured from. An
+	// explicitly admitted, snapshot-ready replica may replace its remote
 	// producer. Merely discovering or staging a replica does not select it.
 	struct PortalImageWorldSelection {
 		// Destination admitted for presentation after its snapshot is ready.
@@ -124,17 +120,16 @@ namespace client {
 		// Destination actually selected for this viewport.
 		engine::world::WorldId PresentedDestination;
 	};
-	// Updates retained portal images and wormhole cube faces, and appends their
-	// view claims for one viewport.
-	// Caller spans must be refreshed after this function changes the portal lists.
-	bool UpdatePortalImages(
+	// Requests the cube faces of the drawn world's cross-world wormhole mouths
+	// from their far worlds and fills `wormholeFaces` with the retained images.
+	// A viewport with no faces to fill, or no cross-world mouth, is removed
+	// from the image host.
+	void UpdatePortalImages(
 		engine::world::Universe &universe,
 		engine::render::PortalImageHost &images,
 		engine::world::WorldId world,
 		const engine::render::View &viewer,
 		const engine::render::PortalImageDemandSettings &settings,
-		std::vector<engine::render::PortalView> &portals,
-		std::vector<engine::render::SurfaceView> &surfaces,
 		float alpha,
 		engine::render::PortalImageHost::Time now,
 		PortalImageWorldSelection worlds = {},

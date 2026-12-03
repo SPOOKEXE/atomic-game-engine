@@ -1213,7 +1213,9 @@ TEST_CASE(
 	claim.DestinationIncarnation = 2;
 	claim.SourceSession = 3;
 	claim.Capability.fill(std::byte{42});
-	const scene::SeamTransform through{CFrame(Vector3{10, 20, 30}) * CFrame::Angles(0, .7f, 0), {2, 3, 4}, 2};
+	const scene::PortalTransform through{
+		CFrame(Vector3{10, 20, 30}) * CFrame::Angles(0, .7f, 0), {2, 3, 4}, 2
+	};
 	REQUIRE(client::BeginPortalInputHistory(store, claim, through, 100));
 	REQUIRE(client::RecordPortalPredictionInput(store, 101, {{1, 0, 0}, true}, .01f));
 	REQUIRE(client::RecordPortalPredictionInput(store, 102, {{0, 0, -1}, false}, .03f));

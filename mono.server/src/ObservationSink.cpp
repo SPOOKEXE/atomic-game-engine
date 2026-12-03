@@ -72,20 +72,6 @@ namespace server {
 				};
 				// Each hook is its own ring; merging by sequence restores one ordered trail.
 				std::vector<std::pair<uint64_t, json>> rows;
-				for (const auto &record : portal.Crossings) {
-					if (!fresh(record.Stamp)) continue;
-					json row = Row(Process, world, PORTAL_CROSSING_OBSERVATION, record.Stamp);
-					row["begun"] = record.Begun;
-					row["direct"] = record.Direct;
-					row["transfer"] = record.Transfer;
-					row["prior_offset"] = record.PriorOffset;
-					row["current_offset"] = record.CurrentOffset;
-					row["prior"] = Vector(record.Prior);
-					row["current"] = Vector(record.Current);
-					row["destination"] = record.Destination.View();
-					row["reason"] = record.Reason.View();
-					rows.emplace_back(record.Stamp.Sequence, std::move(row));
-				}
 				for (const auto &record : portal.Arrivals) {
 					if (!fresh(record.Stamp)) continue;
 					json row = Row(Process, world, PORTAL_ARRIVAL_OBSERVATION, record.Stamp);

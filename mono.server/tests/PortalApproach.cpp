@@ -1,6 +1,6 @@
 // The crossing a server approaches early for a player: a wormhole mouth's
 // interest is a sphere around it, reached from every side, and the nearest
-// crossing within reach wins over a portal pane.
+// mouth within reach wins.
 
 #include <engine/testing/Suite.hpp>
 
@@ -35,35 +35,34 @@ TEST_CASE("a wormhole mouth is approached from any side within a sphere around i
 	for (const Vector3 direction : {Vector3{1, 0, 0}, Vector3{-1, 0, 0}, Vector3{0, 1, 0}, Vector3{0, 0, -1}}) {
 		INFO(direction.X << "," << direction.Y << "," << direction.Z);
 		const auto inside = server::NearestApproach(
-			Vector3{10.0f, 0.0f, 0.0f} + direction * (edge - 0.5f), "approach.near", {}, mouths
+			Vector3{10.0f, 0.0f, 0.0f} + direction * (edge - 0.5f), "approach.near", mouths
 		);
 		REQUIRE(inside);
 		CHECK(inside->Route == "approach.near/wormhole:Workspace.Mouth|Workspace.StandIn");
 		CHECK(inside->Destination == "approach.far");
 		CHECK((inside->Through.Frame.Position - Vector3{0.0f, 0.0f, 500.0f}).Magnitude() < 1e-4f);
-		CHECK_FALSE(server::NearestApproach(
-			Vector3{10.0f, 0.0f, 0.0f} + direction * (edge + 0.5f), "approach.near", {}, mouths
-		));
+		CHECK_FALSE(
+			server::NearestApproach(
+				Vector3{10.0f, 0.0f, 0.0f} + direction * (edge + 0.5f), "approach.near", mouths
+			)
+		);
 	}
 }
 
-TEST_CASE("the nearest crossing wins, measured from a mouth's lens edge", "[server][wormhole]") {
-	engine::scene::PortalSeam seam;
-	seam.Crosses = true;
-	seam.DestinationWorld = Name("approach.portal");
-	seam.PanePath = "Workspace.Pane";
-	seam.FarPath = "Workspace.Far";
-	seam.Centre = {0.0f, 0.0f, 0.0f};
-	const std::vector<engine::scene::PortalSeam> seams{seam};
-	// A large mouth whose centre is farther than the pane but whose lens edge is nearer.
-	const std::vector<server::ApproachMouth> mouths{Mouth({12.0f, 0.0f, 0.0f}, 9.0f)};
-	const auto chosen = server::NearestApproach({5.0f, 0.0f, 0.0f}, "approach.near", seams, mouths);
+TEST_CASE("the nearest mouth wins, measured from its lens edge", "[server][wormhole]") {
+	// The farther mouth has the larger lens, so its edge is nearer.
+	std::vector<server::ApproachMouth> mouths{
+		Mouth({20.0f, 0.0f, 0.0f}, 1.0f), Mouth({12.0f, 0.0f, 0.0f}, 9.0f)
+	};
+	mouths[0].Route.DestinationWorld = Name("approach.small");
+	mouths[0].MouthPath = "Workspace.Small";
+	mouths[1].Route.MouthFrame = CFrame{Vector3{-12.0f, 0.0f, 0.0f}};
+	const auto chosen = server::NearestApproach({5.0f, 0.0f, 0.0f}, "approach.near", mouths);
 	REQUIRE(chosen);
 	CHECK(chosen->Destination == "approach.far");
 	// A mouth with no stand-in path is never approached.
-	std::vector<server::ApproachMouth> unnamed = mouths;
-	unnamed[0].StandInPath.clear();
-	const auto portal = server::NearestApproach({5.0f, 0.0f, 0.0f}, "approach.near", seams, unnamed);
-	REQUIRE(portal);
-	CHECK(portal->Route == "approach.near/Workspace.Pane|Workspace.Far");
+	mouths[1].StandInPath.clear();
+	const auto other = server::NearestApproach({5.0f, 0.0f, 0.0f}, "approach.near", mouths);
+	REQUIRE(other);
+	CHECK(other->Route == "approach.near/wormhole:Workspace.Small|Workspace.StandIn");
 }

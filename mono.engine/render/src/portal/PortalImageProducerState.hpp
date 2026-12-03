@@ -38,8 +38,6 @@ namespace engine::render {
 		std::array<bool, 4> PipelineReady{};
 		WorldViewFrame WorldFrame;
 		struct PresentationFrame {
-			std::vector<scene::DrawInstance> EntranceRows;
-			std::optional<int16_t> Entrance;
 			// Each capture owns one clock. Imported body packets replace this
 			// destination clock so their materials and temporal passes agree.
 			double PresentationSeconds = 0;

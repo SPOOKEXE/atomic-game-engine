@@ -8,7 +8,7 @@ TEST_SUITE_ID("engine.physics.portalmotion")
 
 TEST_CASE("moving portal mouths map body velocity relative to each mouth", "[physics][portal]") {
 	using namespace engine;
-	scene::SeamTransform through;
+	scene::PortalTransform through;
 	through.Frame = core::CFrame({10, 0, 0});
 	through.Origin = {0, 0, 0};
 	through.Scale = 2;

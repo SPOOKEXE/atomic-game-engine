@@ -209,7 +209,7 @@ TEST_CASE(
 	};
 	const core::Vector3 mesh{.25f, .5f, -.75f};
 	const auto original = vertex(source, root, mesh);
-	const scene::SeamTransform through{core::CFrame::LookAt({40, 20, 10}, {41, 20, 10}), {}, 2};
+	const scene::PortalTransform through{core::CFrame::LookAt({40, 20, 10}, {41, 20, 10}), {}, 2};
 	scene::PortalBodyCopy body;
 	std::string failure;
 	REQUIRE(scene::CapturePortalBody(source, player, body, failure));
@@ -222,7 +222,7 @@ TEST_CASE(
 	const auto mapped = vertex(destination, arrived.Root, mesh);
 	CHECK((mapped - through.Point(original)).Magnitude() < 1e-4f);
 	REQUIRE(scene::CapturePortalBody(destination, arrived.Player, body, failure));
-	const scene::SeamTransform reverse{through.Frame.Inverse(), through.Point(through.Origin), .5f};
+	const scene::PortalTransform reverse{through.Frame.Inverse(), through.Point(through.Origin), .5f};
 	REQUIRE(scene::MapPortalBody(body, reverse, failure));
 	scene::PortalBodyArrival back;
 	REQUIRE(scene::AdmitPortalBody(returned, body, back, failure));

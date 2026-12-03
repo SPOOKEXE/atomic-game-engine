@@ -253,34 +253,6 @@ TEST_CASE("light probe reflections remain within the source range", "[render][ru
 }
 
 TEST_CASE(
-	"light probes pass through linked portal surfaces without reflecting", "[render][runtime-diagnostics]"
-) {
-	SceneLight light;
-	light.Range = 10.0f;
-	DrawInstance portal;
-	portal.Frame = CFrame(Vector3{0.0f, 0.0f, -3.0f});
-	portal.HalfExtent = Vector3{1.0f, 1.0f, 0.1f};
-	portal.Surface = 0;
-	portal.SurfaceIsPortal = true;
-	DrawInstance wall;
-	wall.Frame = CFrame(Vector3{0.0f, 0.0f, -6.0f});
-	wall.HalfExtent = Vector3{1.0f, 1.0f, 0.1f};
-	const std::array<DrawInstance, 2> instances{portal, wall};
-
-	LightPathGeometry paths;
-	paths.Build(std::span(&light, 1), instances);
-
-	const auto *passThrough =
-		Find(paths.Segments(), LightProbeEvent::PassThrough, Vector3{0.0f, 0.0f, -1.0f});
-	REQUIRE(passThrough != nullptr);
-	CHECK(passThrough->Line.From.Z == Catch::Approx(-2.9f));
-	CHECK(passThrough->Line.To.Z == Catch::Approx(-3.1f));
-	CHECK(std::none_of(paths.Segments().begin(), paths.Segments().end(), [](const auto &segment) {
-		return segment.Event == LightProbeEvent::Reflection;
-	}));
-}
-
-TEST_CASE(
 	"a frozen culling camera can select a different draw set than the inspection camera",
 	"[render][runtime-diagnostics]"
 ) {

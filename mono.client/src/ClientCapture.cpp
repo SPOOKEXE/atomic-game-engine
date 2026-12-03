@@ -13,6 +13,7 @@
 #include <engine/scene/cameras/CameraContinuation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/portals/WormholeRider.hpp>
 
 #include <chrono>
 #include <client/Client.hpp>
@@ -178,23 +179,24 @@ namespace client {
 									   (PortalNext ? pending(PortalNext->Content) : 0);
 			if (PortalPrevious)
 				frame["retained_world"] = std::string(Universe_->NameOf(PortalPrevious->World).Text());
-			// Whether every room behind a pane of the input world has been seen as a
-			// ready local copy. Before that the client has no state of its own for
-			// the room, so what a pane or eye shows there is whatever arrived first.
+			// Whether every world behind a wormhole mouth of the input world has been
+			// seen as a ready local copy. Before that the client has no state of its
+			// own for the room, so what a mouth or eye shows there is whatever arrived
+			// first.
 			{
 				std::vector<WorldIdentity> worlds;
 				SurveyWorlds(*Universe_, worlds);
 				for (const auto &known : worlds)
 					if (known.IsReplica && known.Ready && known.Authored.IsValid())
 						CapturedReadyDestinations.insert(std::string(known.Authored.Text()));
-				std::vector<scene::PortalSeam> seams;
+				std::vector<scene::WormholeRoute> routes;
 				Universe_->Enter(inputWorld, [&](ecs::Store &store) {
-					scene::GatherPortalSeams(store, seams);
+					scene::GatherWormholeRoutes(store, routes);
 				});
 				bool seen = true;
-				for (const auto &seam : seams)
-					if (seam.Crosses && seam.DestinationWorld.IsValid() &&
-						!CapturedReadyDestinations.contains(std::string(seam.DestinationWorld.Text())))
+				for (const auto &route : routes)
+					if (route.DestinationWorld.IsValid() &&
+						!CapturedReadyDestinations.contains(std::string(route.DestinationWorld.Text())))
 						seen = false;
 				frame["portal_destinations_seen"] = seen;
 			}

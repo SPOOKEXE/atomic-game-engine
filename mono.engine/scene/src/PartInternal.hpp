@@ -196,8 +196,6 @@ namespace engine::scene::part_detail {
 	PropertyDescriptor FieldOfViewProperty();
 	PropertyDescriptor GpuParticleLayersProperty();
 	PropertyDescriptor SurfaceEffectProperty();
-	PropertyDescriptor DestinationProperty();
-	PropertyDescriptor DestinationWorldProperty();
 	PropertyDescriptor FaceProperty();
 	PropertyDescriptor AlphaModeProperty();
 	PropertyDescriptor ResampleModeProperty();
@@ -246,7 +244,6 @@ namespace engine::scene::part_detail {
 		ecs::ClassId cameraClass;
 		ecs::ClassId worldCamera;
 		ecs::ClassId surfaceCameraClass;
-		ecs::ClassId portalClass;
 		ecs::ClassId soundClass;
 		ecs::ClassId attachmentClass;
 		ecs::ClassId materialClass;

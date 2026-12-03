@@ -661,26 +661,11 @@ TEST_CASE(
 	Session session;
 	Store &store = session.World;
 	const auto workspace = engine::scene::WorkspaceOf(store);
-	engine::scene::PartDesc portalPart;
-	portalPart.Frame.Position = {0, 0, -8};
-	portalPart.Size = {2, 2, .1f};
-	const auto portalPane = engine::scene::MakePart(store, portalPart);
-	portalPart.Frame.Position = {8, 0, -8};
-	const auto portalDestination = engine::scene::MakePart(store, portalPart);
-	portalPart.Frame.Position = {-8, 0, -8};
-	const auto mirrorPane = engine::scene::MakePart(store, portalPart);
-	REQUIRE(store.SetParent(portalPane, workspace));
-	REQUIRE(store.SetParent(portalDestination, workspace));
+	engine::scene::PartDesc mirrorPart;
+	mirrorPart.Frame.Position = {-8, 0, -8};
+	mirrorPart.Size = {2, 2, .1f};
+	const auto mirrorPane = engine::scene::MakePart(store, mirrorPart);
 	REQUIRE(store.SetParent(mirrorPane, workspace));
-	const auto portalCamera =
-		store.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("SurfaceCamera")), "PortalCamera");
-	REQUIRE(store.SetParent(portalCamera, portalPane));
-	auto portalSurface = *store.Get<engine::scene::SurfaceCamera>(portalCamera);
-	portalSurface.Surface = -1;
-	store.Set(portalCamera, portalSurface);
-	engine::scene::Portal portal;
-	portal.Destination = portalDestination;
-	store.Set(portalCamera, portal);
 	const auto mirrorCamera =
 		store.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("SurfaceCamera")), "MirrorCamera");
 	REQUIRE(store.SetParent(mirrorCamera, mirrorPane));
@@ -738,13 +723,9 @@ TEST_CASE(
 	);
 	CHECK(capture.CameraFrame.Position.X == Approx(8));
 	CHECK(capture.Camera.FieldOfViewRadians == Approx(0.8f));
-	REQUIRE(capture.Portals.size() == 1);
-	CHECK(capture.Portals.data() == frame.Portals.data());
-	CHECK(capture.Portals[0].Index == 0);
-	CHECK(capture.Portals[0].Centre.X == Approx(0));
 	REQUIRE(capture.Surfaces.size() == 1);
 	CHECK(capture.Surfaces.data() == cameraFrame.Surfaces.data());
-	CHECK(capture.Surfaces[0].Index == 1);
+	CHECK(capture.Surfaces[0].Index == 0);
 	CHECK(capture.Surfaces[0].PaneCentre.X == Approx(-8));
 	REQUIRE_FALSE(cameraFrame.SpatialCommands.Commands.empty());
 	CHECK(cameraFrame.SpatialCommands.Commands[0].Collector == billboard);

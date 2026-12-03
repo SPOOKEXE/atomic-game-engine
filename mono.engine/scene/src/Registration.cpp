@@ -59,7 +59,7 @@
 #include <engine/scene/environment/VectorField.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
-#include <engine/scene/portals/PortalCrossing.hpp>
+#include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 
 #include <algorithm>
@@ -156,29 +156,6 @@ namespace engine::scene {
 				fields[index] = std::move(candidate[index]);
 		}
 
-		void WritePortals(core::ByteWriter &writer, const void *source, size_t count) {
-			const auto *portals = static_cast<const Portal *>(source);
-			for (size_t index = 0; index < count; ++index) {
-				writer.WriteUInt64(portals[index].Destination.Id);
-				writer.WriteName(portals[index].DestinationWorld);
-				writer.WriteBool(portals[index].Enabled);
-				writer.WriteBool(portals[index].Bidirectional);
-				writer.WriteFloat(portals[index].RimThickness);
-			}
-		}
-		void ReadPortals(core::ByteReader &reader, void *destination, size_t count) {
-			auto *portals = static_cast<Portal *>(destination);
-			for (size_t index = 0; index < count; ++index) {
-				Portal portal;
-				portal.Destination = ecs::Entity{reader.ReadUInt64()};
-				portal.DestinationWorld = reader.ReadName();
-				portal.Enabled = reader.ReadBool();
-				portal.Bidirectional = reader.ReadBool();
-				portal.RimThickness = reader.ReadFloat();
-				if (!std::isfinite(portal.RimThickness) || portal.RimThickness < 0) reader.Fail();
-				portals[index] = portal;
-			}
-		}
 		// `Surface`, `Visual` and `SurfaceTable` all hold a `core::Name`, and a
 		// name's id is a counter this process assigned in first-seen order. The
 		// raw object representation would write that counter, and a reading
@@ -2195,14 +2172,6 @@ namespace engine::scene {
 		// order and it decides column order in a snapshot.
 		ecs::Components::Register<AwakeWorld>("scene.AwakeWorld");
 
-		// **Authored data, so it crosses.** Which part a portal leads to is a
-		// fact about the scene rather than about whoever is looking at it -
-		// the same side of the line `scene.SurfaceCamera` is already on, and
-		// `replication::LocalToTheClient` names both.
-		//
-		// The destination part is a restored entity; its world crosses as text.
-		ecs::Components::Register<Portal>("scene.Portal", WritePortals, ReadPortals);
-
 		// **Derived data, so it does not.** A surface camera's frustum is fitted
 		// to its pane *as seen from the local eye*, so the authority's answer is
 		// wrong for every client watching - `client/Replicated.hpp` gives that
@@ -2269,7 +2238,6 @@ namespace engine::scene {
 					traces[index].Id = reader.ReadUInt64();
 			}
 		);
-		ecs::Components::Register<PortalCrossingState>("scene.PortalCrossing");
 
 		// **The three the player pipeline added, appended for this list's
 		// standing reason.** Component ids are a dense counter and an archetype

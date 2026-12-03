@@ -4,7 +4,6 @@
 
 #include "PortalRenderOperations.hpp"
 #include "TransparentLayerWork.hpp"
-#include "portal/PortalCaptureEntrance.hpp"
 #include "portal/PortalCaptureTreeImport.hpp"
 #include "portal/PortalImageBudget.hpp"
 #include "portal/PortalPresentationClock.hpp"

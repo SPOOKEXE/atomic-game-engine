@@ -348,21 +348,11 @@ namespace engine::render {
 			lighting = state.WorldFrame.Lighting;
 			tick = state.WorldFrame.Tick;
 			identity = state.WorldFrame.Identity;
-			const auto &seams = state.WorldFrame.Seams;
 
 			for (size_t index = 0; index < jobs.size(); ++index) {
 				auto &frame = state.Frames[index];
 				auto &view = jobs[index]->Viewpoint;
 				frame.PresentationSeconds = PortalPresentationSeconds(state.WorldFrame.Seconds, std::nullopt);
-				frame.Entrance = jobs[index]->Request.Entrance
-									 ? ResolvePortalEntrance(*jobs[index]->Request.Entrance, seams)
-									 : std::nullopt;
-				frame.EntranceRows.clear();
-				if (frame.Entrance) {
-					for (const auto &row : instances) {
-						if (row.Surface != *frame.Entrance) frame.EntranceRows.push_back(row);
-					}
-				}
 				auto &job = *jobs[index];
 				job.ViewPrepared = false;
 				view.World = state.World.Index;
@@ -379,90 +369,19 @@ namespace engine::render {
 				ResolveEyeBody(store, view);
 				view.Instances = instances;
 				view.JointFrames = joints;
-				const bool revalidateChildren = job.Collected;
 				if (!job.Collected) {
 					job.Collected = true;
 					job.Portals = state.WorldFrame.Portals;
 					job.LocalPixels = job.Request.PixelBudget - uint64_t(job.Request.Width) *
 																	job.Request.Height *
 																	(job.Request.OrderedLayers ? 4 : 1);
-					if ((job.Request.Scope == PortalImageScope::CompleteWorld || job.Request.OrderedLayers) &&
-						job.Request.RecursionDepth != 0) {
-						SceneTarget target{job.Request.Width, job.Request.Height};
-						view.Target = &target;
-						PortalImageDemandSettings settings;
-						settings.Width = job.Request.Width;
-						settings.Height = job.Request.Height;
-						settings.RecursionDepth = job.Request.RecursionDepth - 1;
-						settings.PixelBudget = job.Request.PixelBudget;
-						std::vector<PortalImageDemand> demands;
-						const auto counts = CollectPortalImageDemands(
-							store, view, settings, demands, job.Portals, state.WorldFrame.Slots
-						);
-						view.Target = nullptr;
-						std::erase_if(demands, [&](const auto &demand) {
-							return frame.Entrance && demand.Portal.Index == *frame.Entrance;
-						});
-						std::erase_if(job.Portals, [&](const auto &portal) {
-							return frame.Entrance && portal.Index == *frame.Entrance;
-						});
-						if (counts.Invalid || counts.Unsupported)
-							job.Failure = "nested portal demand is invalid or unsupported";
-						for (auto &demand : demands) {
-							if (job.Request.OrderedLayers) {
-								demand.Request.OrderedLayers = true;
-								demand.Request.Scope = PortalImageScope::OpaqueLighting;
-								demand.Request.EyePlayer = job.Request.EyePlayer;
-								demand.Binding.ExpectedScope = PortalImageScope::OpaqueLighting;
-							}
-							Impl::Child child;
-							child.Edge.PortalKey = demand.Request.Key.PortalKey;
-							child.Demand = std::move(demand);
-							job.Children.push_back(std::move(child));
-						}
-					}
-				}
-				if (revalidateChildren &&
-					(job.Request.Scope == PortalImageScope::CompleteWorld || job.Request.OrderedLayers) &&
-					job.Request.RecursionDepth != 0) {
-					// Check the visible set as well as existing children. New openings must
-					// not inherit a parent capture that never requested their destination.
-					PortalImageDemandSettings settings;
-					settings.Width = job.Request.Width;
-					settings.Height = job.Request.Height;
-					settings.RecursionDepth = job.Request.RecursionDepth - 1;
-					settings.PixelBudget = job.Request.PixelBudget;
-					size_t matched = 0;
-					for (const auto &seam : seams) {
-						if (!seam.Crosses || (frame.Entrance && seam.Surface == *frame.Entrance)) continue;
-						const auto child = std::find_if(
-							job.Children.begin(), job.Children.end(), [&](const auto &candidate) {
-								return candidate.Demand.Portal.Index == seam.Surface;
-							}
-						);
-						const auto key = child == job.Children.end() ? core::Name("nested-validation")
-																	 : child->Demand.Binding.Portal;
-						PortalImageDemand current;
-						const auto status =
-							BuildPortalImageDemand(seam, key, view, view.Slot, settings, current);
-						if (status == PortalDemandStatus::Hidden) continue;
-						if (status != PortalDemandStatus::Ready || child == job.Children.end() ||
-							current.Request.Key.SeamRevision != child->Demand.Request.Key.SeamRevision) {
-							job.Failure = "nested portal mapping changed while capture waited";
-							break;
-						}
-						++matched;
-					}
-					if (matched != job.Children.size())
-						job.Failure = "nested portal mapping changed while capture waited";
 				}
 
 				CollectSurfaceViews(store, frame.Surfaces, job.Portals, &view, state.WorldFrame.Slots);
 				std::erase_if(frame.Surfaces, [&](const auto &surface) {
-					return (frame.Entrance && surface.Index == *frame.Entrance) ||
-						   std::any_of(job.Portals.begin(), job.Portals.end(), [&](const auto &portal) {
-							   return portal.ExternalImage && portal.Index == surface.Index;
-						   });
+					return std::any_of(job.Portals.begin(), job.Portals.end(), [&](const auto &portal) {
+						return portal.ExternalImage && portal.Index == surface.Index;
+					});
 				});
 				if (job.Request.OrderedLayers && job.Request.RecursionDepth != 0 && !frame.Surfaces.empty()) {
 					job.Failure = "ordered capture tree cannot represent local reflected surfaces";
@@ -512,8 +431,7 @@ namespace engine::render {
 			instances.size() * sizeof(scene::DrawInstance) + joints.size() * sizeof(core::CFrame);
 		for (size_t index = 0; index < jobs.size(); ++index) {
 			const auto &frame = state.Frames[index];
-			copiedBytes += frame.EntranceRows.size() * sizeof(scene::DrawInstance) +
-						   frame.Surfaces.size() * sizeof(SurfaceView);
+			copiedBytes += frame.Surfaces.size() * sizeof(SurfaceView);
 			if (jobs[index]->ViewPrepared)
 				copiedBytes += frame.Camera.Lights.size() * sizeof(SceneLight) +
 							   frame.Camera.Ribbons.Vertices.size() * sizeof(effects::RibbonVertex) +
@@ -620,8 +538,6 @@ namespace engine::render {
 					job.Failure = "nested portal pixel budget exceeded";
 					job.FailureStatus = PortalImageStatus::BudgetExceeded;
 				}
-				auto &view = job.Viewpoint;
-				const auto &seams = state.WorldFrame.Seams;
 				for (size_t childIndex = 0; childIndex < job.Children.size(); ++childIndex) {
 					auto &child = job.Children[childIndex];
 					if (!job.Failure.empty()) break;
@@ -630,41 +546,6 @@ namespace engine::render {
 					const auto producer =
 						state.Universe.LookupPresentation(destination, PORTAL_REQUEST_CHANNEL);
 					if (child.RequestId == 0) {
-						auto original = std::move(demand);
-						auto &originalRequest = original.Request;
-						const auto seam =
-							std::find_if(seams.begin(), seams.end(), [&](const auto &candidate) {
-								return candidate.Surface == original.Portal.Index;
-							});
-						PortalImageDemand fitted;
-						PortalImageDemandSettings settings;
-						settings.Width = originalRequest.Width;
-						settings.Height = originalRequest.Height;
-						settings.MaximumExtent = childFits[childIndex].MaximumExtent;
-						settings.RecursionDepth = originalRequest.RecursionDepth;
-						settings.PixelBudget = childBudget;
-						if (seam == seams.end() ||
-							BuildPortalImageDemand(
-								*seam, original.Binding.Portal, view, view.Slot, settings, fitted
-							) != PortalDemandStatus::Ready) {
-							job.Failure = "nested portal demand could not fit its pixel budget";
-							job.FailureStatus = PortalImageStatus::BudgetExceeded;
-							break;
-						}
-						fitted.Portal = original.Portal;
-						fitted.Request.Geometry = std::move(originalRequest.Geometry);
-						fitted.Request.KnownImage = originalRequest.KnownImage;
-						fitted.Request.Scope = originalRequest.Scope;
-						fitted.Request.EyePlayer = std::move(originalRequest.EyePlayer);
-						fitted.Request.OrderedLayers = originalRequest.OrderedLayers;
-						fitted.Request.TransferEye = originalRequest.TransferEye;
-						if (originalRequest.Entrance && fitted.Request.Entrance)
-							fitted.Request.Entrance->SourceWorld = originalRequest.Entrance->SourceWorld;
-						fitted.Binding.ExpectedScope = original.Binding.ExpectedScope;
-						fitted.Binding.ExpectedProjection = original.Binding.ExpectedProjection;
-						fitted.Binding.Layer = original.Binding.Layer;
-						demand = std::move(fitted);
-
 						if (uint64_t(demand.Request.Width) * demand.Request.Height *
 								(job.Request.OrderedLayers ? 4 : 1) >
 							childBudget) {
@@ -735,7 +616,6 @@ namespace engine::render {
 			view.ForeignContentOwners = state.ForeignContentOwners;
 			view.Pipeline = CapturePipeline(job.Request.Scope, job.Request.OrderedLayers);
 			view.Instances = instances;
-			if (state.Frames[index].Entrance) view.Instances = state.Frames[index].EntranceRows;
 			view.JointFrames = joints;
 			std::vector<scene::DrawInstance> joinedInstances;
 			std::vector<core::CFrame> joinedJoints;

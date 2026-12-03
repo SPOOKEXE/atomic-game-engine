@@ -59,72 +59,6 @@
 // its orientation decides which texels the pane lands on and never which part of
 // the world it shows. The position is what makes it a reflection.
 //
-// ## A *cross-world* portal is step 1 with a different map
-//
-// Everything above generalises, and `Portal` is what uses it. Replace "mirror
-// the eye through the pane's plane" with "map it through `destination · source⁻¹`,
-// with a half-turn so the camera looks out of the far side", and the other four
-// steps are unchanged: the same aim along the mapped normal, the same oblique
-// clip at the mapped plane, the same off-axis fit to the mapped corners, the
-// same slot handed to the same pane.
-//
-// **A same-world portal stopped being one of these at v0.15, and the reason is
-// worth stating here because this file argued the opposite at length.** Every
-// camera placed by this pass is a function of *the eye*. That is exactly right
-// for a reflection and it is what a hole cannot survive: when one surface pass
-// draws another surface's pane it projects that pane's image with the second
-// camera's own matrix, which was placed from the eye rather than from the camera
-// the pass is rendering from. A portal seen through a portal is therefore drawn
-// from the wrong **viewpoint**, not merely from a frame-old texture, and no
-// number of bounces touches it.
-//
-// So a hole in *this* space is `render::PortalView` and a recursive render pass,
-// whose sub-camera is derived from whichever camera the recursion is currently
-// at - the warp applied to that camera's own frame, that camera's own projection
-// skewed onto the mapped pane. Warps then compose down the recursion by
-// construction. `docs/retired/NON-EUCLIDEAN.md`'s Part III is the whole argument and
-// `temp/NonEuclidean`'s `Portal.cpp` is the model.
-//
-// **What is left on this path is the cross-world pane**, and deliberately: a
-// `Portal::DestinationWorld` is a *window onto a second simulation* rather than a
-// hole in one space, so a warp into it is a stated frame and not a derived one.
-// It keeps its camera, its fit and its slot, and it does not recurse.
-//
-// This pass still places a camera for a same-world portal and still hands it a
-// slot, because the slot is how a pane is named and `client::CollectPortalViews`
-// reads `PortalSeam::Surface` to find the pane's draw run. What it no longer does
-// is reach a screen: `client::CollectSurfaceViews` drops any camera whose slot a
-// portal claimed.
-//
-// **The rectangle that is fitted and clipped against is the mapped *source*
-// pane, never the destination part.** `opaque.frag` shades a fragment of the
-// source pane by projecting it through this camera's matrix, and that only lines
-// up because the camera and the rectangle moved together. Fitting to the
-// destination would be right exactly when the two panes are the same size, and
-// silently wrong - an image sliding across the hole - whenever they are not.
-//
-// A mirror is the same code with the map's fixed points doing the work: a
-// reflection fixes every point of the plane it reflects through, so the mapped
-// rectangle *is* the pane and the mapped plane *is* its plane.
-//
-// **Nothing constrains the two frames to describe one space.** That is not a
-// loophole, it is the feature: a destination turned, moved or scaled anywhere
-// gives a room bigger on the inside or a corridor that turns through more than
-// four right angles, with no second mechanism and no maths past a matrix
-// multiply. `docs/retired/NON-EUCLIDEAN.md` is the investigation.
-//
-// **"Scaled" is `SeamTransform`, and it was the one word that document oversold
-// for a version.** The map used to be a `CFrame` - a position and a rotation -
-// so a pair of panes of different sizes drew a source-sized window onto a
-// full-sized room and a body walked out of it the size it went in. The map
-// carries the ratio of the two panes now, and the camera, the pane's sampling
-// matrix, a crossing body, a clone, a ghost, the camera arm and a
-// portal-crossing ray all go through it.
-//
-// `D00112` closed at v0.15 on the bounce loop, and the seam it left behind - a
-// hole seen through a hole, drawn from the eye rather than from the camera the
-// pass is rendering from - is the recursive portal pass'. See the section above.
-//
 // **Step 5 is what makes this an instance rather than a configuration.** Setting
 // `Visual::Surface` by hand as well as parenting the camera is one fact recorded
 // twice, and the failure mode is a mirror that renders perfectly into a texture
@@ -139,29 +73,18 @@
 // **Two approximations that used to be here are gone, and what replaced them is
 // worth naming because the old text described them as permanent.** The clip was
 // a near plane pushed out *parallel* to the face, which over-clipped at a
-// grazing angle; it is a real skew onto the plane now, which a portal cannot do
-// without - its destination is set into a wall, and the wall would draw across
-// the hole. And the fit was **symmetric about the face normal**, so a viewer off
-// to one side paid for the far edge of the pane on both sides and the mirror was
-// drawn at half the resolution it could be; it is off-axis now. Correctness was
-// never what the second one traded - the coverage was exact either way - only
-// texels.
+// grazing angle; it is a real skew onto the plane now. And the fit was **symmetric about the face normal**,
+// so a viewer off to one side paid for the far edge of the pane on both sides and the mirror was drawn at
+// half the resolution it could be; it is off-axis now. Correctness was never what the second one traded - the
+// coverage was exact either way - only texels.
 //
 // **What no frustum escapes** is the geometry rather than the parameterisation.
 // A pane subtends half a turn from a point on its own surface, so walking into
 // the glass asks for something no projection covers. For a mirror
 // `EDGE_ON_MARGIN` is what turns that into a surface that stops drawing rather
-// than a matrix full of infinities; for a portal, which is walked through on
-// purpose, the three floors that keep the matrix finite - `MINIMUM_DEPTH`,
-// `FIT_MINIMUM_SPAN` and `SurfaceProjection`'s refusal to skew against a plane
-// the camera is on - are what carry it across. An off-axis frustum has exactly
-// the same limit either way; it simply no longer has to clamp on the way there,
-// which is what used to make the fit a step function and read as the mirror
-// flashing.
-//
-// **A cross-world pane is still a frame behind, and now it is the only thing
-// that is.** Its texture is written by the surface pass and read on the next
-// one; a same-world hole resolves inside the frame, deepest first.
+// than a matrix full of infinities. An off-axis frustum has exactly the same
+// limit; it simply no longer has to clamp on the way there, which is what used
+// to make the fit a step function and read as the mirror flashing.
 //
 // **A camera with no `BasePart` parent is left exactly where it was put.** That
 // is the script-authored arrangement `Mirrors-1-world.luau` used and it still
@@ -221,12 +144,6 @@ namespace engine::scene {
 	// show; its camera is left where it was and its pane is taken off its slot.
 	// `EDGE_ON_MARGIN` in the source carries the width and its limits.
 	//
-	// **A linked portal is exempt, and the exemption is not a tolerance.** The
-	// flip cancels for a hole: the frame the viewer's side changes is the frame
-	// the viewer is carried through the pane, so `through · eye` is continuous
-	// and there is no discontinuity to blank. Blanking it anyway put a dark
-	// frame exactly in the doorway, on the one move a portal is for.
-	//
 	// @param store The world.
 	// @return How many surface cameras produced a reflection. Zero is the
 	//         ordinary case in a scene with no mirror in it, and is not a
@@ -237,16 +154,8 @@ namespace engine::scene {
 
 	// One mirror pane, as a rectangle in the world.
 	//
-	// **`PortalSeam`'s twin, and the two are deliberately not one type.** A seam
-	// describes a hole and carries what only a hole has - where the far end is,
-	// how much bigger it is, whether it crosses worlds - and a reflection has
-	// none of that, because its map has no far end at all. What the two share is
-	// the rectangle, and sharing exactly that is what stops a mirror acquiring a
-	// destination field that is always null.
-	//
-	// **Gathered rather than read off a component**, for the reason a seam is: a
-	// pane is a `SurfaceCamera`, plus the part it is parented to, plus the face
-	// named on it - so a pass that wanted one would otherwise walk the tree and
+	// **Gathered rather than read off a component**: a pane is a `SurfaceCamera`, plus the part it is
+	// parented to, plus the face named on it - so a pass that wanted one would otherwise walk the tree and
 	// re-derive `ReachOf` and the face's two axes for itself. This file already
 	// paid for that mistake one level down, where a marker drawn on a face the
 	// camera was not projecting off is a debugging aid that lies.
@@ -257,9 +166,8 @@ namespace engine::scene {
 		// normal.
 		//
 		// **The face's normal, not "the one pointing at the viewer".** Which
-		// side is outward is a question about the viewer, exactly as it is about
-		// the crosser in `PortalSeam` - a pane can be looked at from either side
-		// and both answers are right. `ReflectCamera` takes the side from the
+		// side is outward is a question about the viewer - a pane can be looked
+		// at from either side and both answers are right. `ReflectCamera` takes the side from the
 		// viewer it is handed, which is what lets one pane answer differently at
 		// two levels of a recursion.
 		//@{
@@ -294,7 +202,7 @@ namespace engine::scene {
 		// Which tags an instance must carry to appear in this pane, or zero for
 		// all of them, from `SurfaceCamera::TagFilter`.
 		//
-		// **Carried for `PortalSeam::TagFilter`'s reason.** A recursive pass has
+		// **Carried on the pane** because a recursive pass has
 		// no surface camera in its hand at the levels below the first - it has
 		// the pane it is descending into - so a filter authored on the camera
 		// would be silently dropped for exactly the mirrors the recursion is
@@ -416,10 +324,8 @@ namespace engine::scene {
 	// panes as flat tint": the coordinate leaves 0..1 and `opaque.frag` falls
 	// back to the plain lit pane.
 	//
-	// **One statement of what a mirror does to a camera**, for the reason
-	// `SeamMapping` is one statement of what a hole does to what goes through
-	// it. `AimSurfaceCameras` calls this for its own mirrors, so a second
-	// derivation cannot drift from it by a sign.
+	// **One statement of what a mirror does to a camera.** `AimSurfaceCameras` calls this for its own
+	// mirrors, so a second derivation cannot drift from it by a sign.
 	//
 	// The four steps are the ones this file's header describes: the viewer is
 	// mirrored through the pane's plane, the camera looks back along the face
@@ -455,16 +361,7 @@ namespace engine::scene {
 	// shared edges of the picture.
 	inline constexpr float MIRROR_CLIP_BIAS = 0.002f;
 
-	// Every mirror pane in the world: a `SurfaceCamera` parented to a `BasePart`
-	// whose `Portal` does not name a live destination.
-	//
-	// **A linked portal is not one of these.** Its camera is a warp rather than
-	// a reflection - `SeamMapping` maps the viewer through the pair instead of
-	// mirroring it through one plane - and gathering it here would hand a
-	// recursion two descriptions of the same pane that disagree about where the
-	// camera goes. `GatherPortalSeams` is its half, and an *unlinked* portal is
-	// a mirror by the same rule `AimSurfaceCameras` applies: a hole leading
-	// nowhere is a wall.
+	// Every mirror pane in the world: a `SurfaceCamera` parented to a `BasePart`.
 	//
 	// **Walk order, which is archetype order, and deliberately not sorted.**
 	// `SurfacePane::Surface` is what names a pane, and it is stable across a
@@ -679,233 +576,11 @@ namespace engine::scene {
 	// @since v0.15
 	uint32_t NextSurfaceBounces(const SurfaceBounceProbe &measured, uint32_t ceiling);
 
-	// One portal, as the rectangle a crossing is tested against.
+	// How far a point is from a rectangle `centre ± first ± second`, as a solid
+	// rather than as a plane: the closest point is found by clamping the
+	// projection onto each half-axis into `-1..1`.
 	//
-	// @since v0.15
-	struct PortalSeam {
-		// The pane's plane: a point on it and its face's unit normal.
-		//
-		// **The face's normal, not "the outward one".** Which side is outward is
-		// a question about the *crosser*, exactly as it is a question about the
-		// viewer in `AimSurfaceCameras` - a pane can be walked into from either
-		// side. The mapping uses the authored face frame on either side.
-		//@{
-		core::Vector3 Centre;
-		core::Vector3 Normal;
-		//@}
-
-		// The pane's half-axes in the world, so `Centre ± First ± Second` is the
-		// rectangle. Vectors rather than extents because that is what the inside
-		// test wants.
-		//@{
-		core::Vector3 First;
-		core::Vector3 Second;
-		//@}
-
-		// Authored face-up direction transported with the part's rotation.
-		// Zero retains the world-up convention for manually constructed seams.
-		core::Vector3 Up;
-		// Authored inset removed from each aperture edge. The remaining First and
-		// Second axes describe the exact render and traversal aperture.
-		float RimThickness = 0.0f;
-
-		// The far pane's face frame, looking out of itself. The half of the
-		// mapping that does not depend on who is crossing.
-		core::CFrame Destination;
-
-		// The pane this seam is the face of, and the part the far end is on.
-		//
-		// **Kept so a clone pass can skip them both.** A pane straddles its own
-		// plane by definition, so cloning it through itself is a portal inside a
-		// portal - which recurses in the picture and, worse, gives the solver a
-		// second copy of the very surface it is deciding a crossing against.
-		//@{
-		ecs::Entity Pane = ecs::NULL_ENTITY;
-		ecs::Entity Far = ecs::NULL_ENTITY;
-		// Local camera identity lets copied presentation inputs share slot ordering.
-		ecs::Entity Camera = ecs::NULL_ENTITY;
-		//@}
-
-		// Stable full instance paths preserve a same-world route after local entity
-		// handles have been dropped for a continuation or topology copy.
-		//@{
-		std::string PanePath;
-		std::string FarPath;
-		//@}
-
-		// How much bigger the far pane is than this one.
-		//
-		// **A hole between two panes of different sizes is a change of scale,
-		// and treating it as a rigid map is what makes a room bigger on the
-		// inside a painting.** The map that puts the camera at the far end also
-		// says how large the far end is; if it carries only a rotation and a
-		// translation then a doorway twice the size shows the same room at the
-		// same size through a bigger frame, and a body that walks through comes
-		// out the size it went in. That is a picture of an impossible space
-		// rather than one, and it is the difference `docs/retired/NON-EUCLIDEAN.md`
-		// claimed and the implementation did not have.
-		//
-		// **The square root of the area ratio, which is the one definition that
-		// does not have to pick an axis.** Two rectangles of the same shape give
-		// exactly the ratio of their sides, which is what anybody would expect.
-		// Two of *different* shapes are an ill-posed pair - there is no single
-		// number that maps a tall rectangle onto a wide one - and this answers
-		// with the one that is symmetric in the two axes rather than with
-		// whichever the face's first axis happened to be. A pair like that
-		// renders and traverses; it simply does not line up at the edges, and no
-		// scalar could make it.
-		//
-		// One, exactly, for the ordinary pair of matching panes and for every
-		// mirror. `SeamTransform` is where it is applied.
-		//
-		// @since v0.15
-		float Scale = 1.0f;
-
-		// Which tags an instance must carry to be drawn through this hole, or
-		// zero for all of them, from `SurfaceCamera::TagFilter`.
-		//
-		// **Carried on the seam because the recursive portal pass has no camera
-		// to read it off.** A same-world hole is drawn by `render::PortalView`
-		// rather than by a surface camera, and the seam is the only description
-		// of it that reaches the host - so a filter authored on the pane would
-		// otherwise be silently dropped for exactly the portals that stopped
-		// being surfaces.
-		//
-		// @since v0.15
-		uint32_t TagFilter = 0;
-
-		// Which surface slot the pane samples, from `SurfaceCamera::Surface`.
-		// What lets a host name one portal out of several.
-		int16_t Surface = 0;
-
-		// Whether this portal names another world.
-		//
-		// **A cross-world portal's `Destination` is a camera stand-in and not a
-		// place**, which is exactly the distinction `Portal::DestinationWorld`
-		// documents. Cloning or moving a body through it would put them at the
-		// stand-in - in *this* world, a metre behind the pane they were walking
-		// into - instead of handing them to whoever owns the crossing.
-		bool Crosses = false;
-
-		// Whether a body may enter this mouth from behind, from
-		// `Portal::Bidirectional`.
-		//
-		// **The crossing only.** The pane draws from both sides whatever this
-		// says, because a mouth that vanished when you walked round it would
-		// read as a rendering fault rather than as a rule.
-		//
-		// @since v0.19
-		bool Bidirectional = true;
-
-		// Local routing data. Encoders write the text when a crossing leaves this store.
-		core::Name DestinationWorld;
-	};
-
-	// The map from one side of a seam to the far side.
-	//
-	// **A similarity and not a rigid motion, which is the one thing that had to
-	// change for a hole to be able to lie about size.** The rotation and the
-	// translation are `destination · half-turn · source⁻¹`, exactly as before;
-	// the scale is `PortalSeam::Scale` and it is taken about the *source* pane's
-	// centre, which is the point the rigid map already sends to the destination's
-	// centre. Scaling there rather than at the far end means the two halves
-	// compose in either order and neither needs the other's centre.
-	//
-	// **Four ways to apply it, because four things go through a hole and they
-	// are not the same kind of thing.** A position moves and scales; a velocity
-	// or an offset rotates and scales; a unit direction only rotates, and
-	// scaling it would quietly stop it being unit; a placement is a position and
-	// a rotation. Every caller that got one of these wrong produced the same
-	// symptom - a portal that works and leads somewhere slightly wrong - so they
-	// are named rather than left to a multiply.
-	//
-	// @since v0.15
-	struct SeamTransform {
-		// The rigid half: `destination · half-turn · source⁻¹`. The half-turn is
-		// what makes it a hole rather than a window onto a copy.
-		core::CFrame Frame;
-
-		// The point the scale is about, which is the source pane's centre.
-		core::Vector3 Origin;
-
-		// `PortalSeam::Scale`, or 1 for a mirror and for any matched pair.
-		float Scale = 1.0f;
-
-		// Where a point in this space lands in the far one.
-		core::Vector3 Point(const core::Vector3 &at) const {
-			return Frame.PointToWorldSpace(Origin + (at - Origin) * Scale);
-		}
-
-		// Where a direction points in the far space, keeping its length.
-		//
-		// **For anything that must stay unit** - a ray's direction, a normal.
-		core::Vector3 Rotate(const core::Vector3 &of) const {
-			return Frame.VectorToWorldSpace(of);
-		}
-
-		// The same, taking the scale with it.
-		//
-		// **For anything that is a length** - a velocity, an offset, a
-		// half-extent. A body that comes out of a hole half the size it went in
-		// and keeps its old speed is a body that crosses the far room in half
-		// the time, which reads as the portal firing you out of it.
-		core::Vector3 Carry(const core::Vector3 &of) const {
-			return Frame.VectorToWorldSpace(of * Scale);
-		}
-
-		// Where a placement ends up: its position mapped, its rotation turned.
-		core::CFrame Place(const core::CFrame &frame) const {
-			return core::CFrame{Point(frame.Position), Frame.Rotation() * frame.Rotation()};
-		}
-
-		// How long a distance measured in this space is in the far one.
-		float Length(float of) const {
-			return of * Scale;
-		}
-	};
-
-	// Builds the map through one seam.
-	//
-	// **One map for both sides, which is what makes it a hole.** It carries this
-	// pane's front hemisphere to the far pane's back one and its back to the far
-	// pane's front, and the far pane's own map is its exact inverse - so a round
-	// trip is the identity whichever side it started from. Picking the map by
-	// the crosser's side, which this used to do, gives two maps that both land
-	// on the same side of the far pane and are therefore not inverses.
-	//
-	// @param seam The portal.
-	// @return The map to put a placement, a velocity or a direction through.
-	// @since v0.15
-	SeamTransform SeamMapping(const PortalSeam &seam);
-
-	// How far the seam's plane is from a point, signed along `Normal`.
-	//
-	// @param seam The portal.
-	// @param at   The point.
-	// @return Positive in front of the pane, negative behind it.
-	// @since v0.15
-	float SeamOffset(const PortalSeam &seam, const core::Vector3 &at);
-
-	// How far a point is from a rectangle, as a solid rather than as a plane.
-	//
-	// **The rectangle and not its plane, which is the whole point.** A pane
-	// stretched across a doorway is a metre from somebody standing beside the
-	// doorway and a hair from somebody standing in it, and the plane cannot tell
-	// those apart - it says zero for both. Everything downstream of this number
-	// (`PortalNearPlane`, `PortalClipBias`) is trading precision away as the eye
-	// closes on a hole, so answering "zero" for an eye that is nowhere near one
-	// spends that precision on nothing.
-	//
-	// The closest point of the rectangle, found by clamping the projection onto
-	// each half-axis into `-1..1` and measuring to what is left. CodeParade's
-	// `Portal::DistTo`.
-	//
-	// @param centre The middle of the rectangle.
-	// @param first  One half-axis, as a vector, so `centre ± first` is an edge.
-	// @param second The other.
-	// @param at     The point.
 	// @return The distance, never negative.
-	// @since v0.15
 	float RectangleDistance(
 		const core::Vector3 &centre,
 		const core::Vector3 &first,
@@ -913,175 +588,18 @@ namespace engine::scene {
 		const core::Vector3 &at
 	);
 
-	// The same, for a gathered seam.
-	//
-	// @param seam The portal.
-	// @param at   The point.
-	// @return The distance from the hole itself, never negative.
-	// @since v0.15
-	float SeamDistance(const PortalSeam &seam, const core::Vector3 &at);
-
-	// How far the nearest hole in the world is from a point.
-	//
-	// **Nothing in the engine calls this today, and it ships anyway.** Its one
-	// production caller was `ResolveActiveCamera`, deleted at v0.19 for a reason
-	// that has nothing to do with this function: one cached matrix set cannot
-	// serve three consumers that each project against a different target.
-	// `docs/CODE_ARCH.md` decision 16 is the shape - a surface may ship complete
-	// and frozen with its implementation deliberately unwired - and these are the
-	// three reasons it is that rather than a leftover.
-	//
-	// **It is the store half of a pair whose other half is live.**
-	// `PortalNearPlane` is called by `render::ViewRecording` every frame and it
-	// takes a distance; there are exactly two ways to produce one, and the
-	// renderer's is not this one *on purpose*. A renderer measures the panes the
-	// frame handed it, because that is the same set the pass draws through and it
-	// has no store to ask. A host that has a store asks this. Delete it and the
-	// pair has one half, `PortalNearPlane`'s own `@param` points at nothing, and
-	// the next caller with a world composes `GatherPortalSeams` and a min loop by
-	// hand - which is the second way to do one job this repository refuses.
-	//
-	// **The family is deliberately complete.** `RectangleDistance` asks a
-	// rectangle, `SeamDistance` asks a gathered seam, and this asks a world.
-	// Removing the third rung leaves a ladder that stops one short of the only
-	// question a caller outside this file actually has.
-	//
-	// **What wires it** is the first host that clamps a projection it builds from
-	// a world rather than from a frame's pane list. `ROADMAP.md` v0.22 is the
-	// portal work and the near plane is one of the five seams it names.
-	//
-	// @param store The world.
-	// @param at    The point, normally the eye.
-	// @return The distance, or infinity in a world with no portals in it.
-	// @since v0.15
-	float NearestSeamDistance(ecs::Store &store, const core::Vector3 &at);
-
-	// Nominal near plane for viewpoint clearance and a coplanar-eye fallback.
-	// Positive approach distances can use a smaller plane to keep the mouth visible.
+	// Nominal near plane for a coplanar-eye fallback.
 	constexpr float PORTAL_NEAR_MIN = 0.003f;
 
-	// The near plane to actually draw with, given how close a hole is.
-	//
-	// **Half the distance, so the pane is never within the near plane and the
-	// depth range is never cut further than it has to be.** CodeParade's
-	// `GH_CLAMP(NearestPortalDist() * 0.5f, GH_NEAR_MIN, GH_NEAR_MAX)`, with the
-	// authored value standing in for `GH_NEAR_MAX` - a camera the scene wanted
-	// far-sighted keeps that until a hole is close enough to need otherwise, and
-	// gets it straight back on the way out.
-	//
-	// **Derived rather than stored, and that is deliberate.** Writing this back
-	// into `Camera::NearPlane` would destroy the authored value on the first
-	// frame near a portal and there would be nothing left to return to. Every
-	// caller passes the authored number in and gets the drawing number out, so
-	// the component keeps meaning what the scene said.
-	//
-	// @param authored    `Camera::NearPlane`, the value with no hole nearby.
-	// @param nearestSeam What `NearestSeamDistance` said, or infinity.
-	// @return The near plane to build the projection with.
-	// @since v0.15
-	float PortalNearPlane(float authored, float nearestSeam);
+	// The near plane to draw with when a pane the renderer recurses through is
+	// `nearestPane` away: half that distance, never more than `authored`.
+	// Infinity, or a non-positive `authored`, returns `authored` unchanged.
+	float PortalNearPlane(float authored, float nearestPane);
 
-	// How far a hole's oblique clip plane is moved back towards its camera.
-	//
-	// **Towards, so the plane keeps a little more and not a little less.** The
-	// oblique substitution makes that plane the near plane, and the far room's
-	// own geometry meets the mapped pane exactly - a floor that runs up to the
-	// doorway, the wall the pane is set into - so after two matrix products some
-	// of it lands a float on the wrong side and is thrown away. What that looks
-	// like is a hairline of background around the inside of every hole with
-	// parts poking through it. Keeping a sliver too much costs nothing anybody
-	// can see; keeping a sliver too little is the artefact.
-	//
-	// **Pushing the plane the other way is what cuts a body in half.** Anything
-	// standing in the seam is within a hair of the plane on both sides, so a
-	// slab taken off the far room takes the far half of whoever is walking
-	// through with it.
-	//
-	// Shrinks with the distance for the reason the near plane does: standing
-	// with your nose against the pane, a fixed slab would be most of what the
-	// hole shows. CodeParade's `extra_clip`.
-	//
-	// @param nearestSeam What `NearestSeamDistance` said, or infinity.
-	// @return The pull-back, in studs.
-	// @since v0.15
-	float PortalClipBias(float nearestSeam);
-
-	// Whether a box centred on `at` reaches across the seam inside its rectangle.
-	//
-	// **The straddle test, which is not the crossing test.** A crossing asks
-	// whether a *segment* changed sides between two ticks; this asks whether a
-	// body is in the pane *right now*, which is the state a clone exists for. A
-	// body can be in the seam for a hundred ticks without ever crossing.
-	//
-	// @param seam  The portal.
-	// @param at    The body's centre.
-	// @param reach How far the body extends from `at`. A radius, so it is
-	//              conservative for a box - a clone drawn a little early is
-	//              invisible and one drawn a little late is a body cut in half.
-	// @return Whether the body occupies the pane.
-	// @since v0.15
-	bool SeamStraddled(const PortalSeam &seam, const core::Vector3 &at, float reach);
-
-	// Every linked portal in the world.
-	//
-	// @param store The world to walk.
-	// @param seams Cleared, then filled.
-	// @return How many there are.
-	// @since v0.15
-	size_t GatherPortalSeams(ecs::Store &store, std::vector<PortalSeam> &seams);
-
-	// One segment's meeting with one pane, in full.
-	//
-	// **What a ray needs and a body does not.** A body is teleported whole and
-	// wants only the map; a ray has a length it must not exceed, has to know how
-	// much of it was spent reaching the glass, and has to know *which* pane so
-	// it can decline to stop on it - see `physics::RaycastThroughPortals`.
-	//
-	// @since v0.15
-	struct PortalHop {
-		// The map from this side to the far side.
-		SeamTransform Through;
-
-		// Where along `from`→`to` the plane was met, as a fraction.
-		float Share = 1.0f;
-
-		// The pane that was met.
-		//
-		// **Because a portal's own pane is the one thing a ray through it must
-		// look past.** The pane's collider still answers `Raycast`, so the
-		// nearest thing in front of every hole is the hole.
-		ecs::Entity Pane = ecs::NULL_ENTITY;
-
-		// The pane at the far end, which the same rule applies to.
-		//
-		// **A ray comes out of a hole standing on the far pane's glass**, at
-		// exactly zero distance from it, because the map takes the near pane's
-		// plane onto the far one's. Continuing without ignoring it reports the
-		// destination pane as the first thing beyond the hole, every time, which
-		// reads as a portal you cannot see or shoot through at all.
-		ecs::Entity Far = ecs::NULL_ENTITY;
-	};
-
-	// Finds the first plane crossed, including foreign seams when requested.
-	// The caller receives the selected seam's index; a miss leaves both outputs unchanged.
-	bool NearestPortalCrossing(
-		std::span<const PortalSeam> seams,
-		const core::Vector3 &from,
-		const core::Vector3 &to,
-		bool includeForeign,
-		PortalHop &hop,
-		size_t &seamIndex
-	);
-
-	// The nearest same-world pane a segment goes through, from a seam list
-	// cached per world state. `physics::RaycastThroughPortals` asks it per ray.
-	//
-	// @param store The world holding the panes.
-	// @param from  Where the segment starts, in world space.
-	// @param to    Where it ends.
-	// @param hop   Filled when the answer is true, untouched otherwise.
-	bool
-	PortalCrossing(ecs::Store &store, const core::Vector3 &from, const core::Vector3 &to, PortalHop &hop);
+	// How far a pane's oblique clip plane is moved back towards its camera, so
+	// geometry meeting the pane is not lost to rounding. Half the distance,
+	// capped by the edge-on margin; zero at infinity.
+	float PortalClipBias(float nearestPane);
 
 	// Appends a thin translucent bar lying on each face a surface camera
 	// projects off.

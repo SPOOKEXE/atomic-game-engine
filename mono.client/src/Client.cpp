@@ -61,6 +61,7 @@
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
+#include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/script/DataSceneService.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/Runtime.hpp>
@@ -3971,25 +3972,14 @@ namespace client {
 					// view per surface index since v0.8, so a room of
 					// mirrored walls gets a working mirror per wall rather
 					// than one wall's image projected across all four.
-					// **The holes first, because they claim slots the
-					// surfaces then leave alone.** A same-world portal is
-					// drawn by the recursive pass from a camera derived from
-					// this one; a surface camera aimed at the same pane
-					// would be a second answer taken from the eye.
-					(void)CollectPortalViews(store, Portals, {}, PresentationAlpha(id));
 					(void)CollectSurfaceViews(store, Surfaces, Portals);
 
-					// **Whether any pane here names another world**, asked
-					// while the world is open because that is the only place
-					// it is cheap. What it gates is a whole copy of the draw
-					// list, and a scene with no window in it must not pay
-					// for one.
-					Windowed = false;
-					store.Each<const engine::scene::Portal>(
-						[this](engine::ecs::Entity, const engine::scene::Portal &portal) {
-							Windowed = Windowed || portal.DestinationWorld.IsValid();
-						}
-					);
+					// **Whether a wormhole mouth here leads to another world**,
+					// asked while the world is open because that is the only
+					// place it is cheap. It gates the far worlds' cube faces.
+					std::vector<engine::scene::WormholeRoute> routes;
+					engine::scene::GatherWormholeRoutes(store, routes);
+					Windowed = !routes.empty();
 
 					PipelineSelected = installWorldPipeline(id);
 
@@ -4031,9 +4021,7 @@ namespace client {
 						drawnPartLabelsValid = scene.Frame->PartLabelsValid;
 						Portals.assign(scene.View.Portals.begin(), scene.View.Portals.end());
 						Surfaces.assign(scene.View.Surfaces.begin(), scene.View.Surfaces.end());
-						Windowed = std::ranges::any_of(scene.Frame->Seams, [](const auto &seam) {
-							return seam.Crosses;
-						});
+						Windowed = scene.Frame->CrossWorld;
 						RibbonVertices = scene.View.RibbonVertices;
 						RibbonRuns = scene.View.RibbonRuns;
 						Lights.assign(scene.View.Lights.begin(), scene.View.Lights.end());
@@ -5015,13 +5003,6 @@ namespace client {
 		uint64_t drawnRevision = Views.InstanceRevision();
 		std::vector<engine::core::CFrame> drawnJoints(Views.JointFrames().begin(), Views.JointFrames().end());
 
-		if (Windowed) {
-			// The copy `Drawn`'s comment argues for: the published list is
-			// `const` and the return leg has to go somewhere.
-			Drawn.assign(drawn.begin(), drawn.end());
-			drawn = Drawn;
-		}
-
 		// **The world's lighting, pushed before the frame that shades with it.** It
 		// is a knob rather than an argument for `SetPortalDepth`'s reason, so this
 		// is where the Lighting service reaches the renderer every frame. A
@@ -5209,8 +5190,6 @@ namespace client {
 					presentationWorld,
 					sourceView,
 					{.Width = targetWidth, .Height = targetHeight},
-					Portals,
-					Surfaces,
 					PresentationAlpha(presentationWorld),
 					std::chrono::steady_clock::now(),
 					{.AdmittedDestination = admittedPortalDestination,

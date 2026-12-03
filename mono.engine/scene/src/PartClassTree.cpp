@@ -327,21 +327,6 @@ namespace engine::scene {
 			const ecs::ClassId surfaceCameraClass =
 				ecs::Classes::Register("SurfaceCamera", cameraClass, surface);
 
-			// **A `Portal` is a `SurfaceCamera` that has been told where the
-			// other end is, and deriving says exactly that.** Everything a
-			// mirror has it keeps - the face, the surface size, the image
-			// transparency, the effect, the tag filter - because a portal
-			// renders through the same pass, projects onto its pane the same
-			// way, and differs only in where its camera stands.
-			//
-			// **A class rather than a property on `SurfaceCamera`**, so a scene
-			// says which of the two it means. Instantiating one is the whole
-			// declaration: `Instance.new("Portal")` reads as a hole, where a
-			// mirror with a nil destination would read as a mirror somebody had
-			// not finished configuring.
-			const std::array portal{ecs::Components::Of<Portal>()};
-			const ecs::ClassId portalClass = ecs::Classes::Register("Portal", surfaceCameraClass, portal);
-
 			// **A sound is an `Instance`, not a `PVInstance`, and the omission
 			// is the design.** It has no place of its own: under `Workspace` it
 			// is heard everywhere at one level, and inside a part it is heard
@@ -771,7 +756,6 @@ namespace engine::scene {
 				cameraClass,
 				worldCamera,
 				surfaceCameraClass,
-				portalClass,
 				soundClass,
 				attachmentClass,
 				materialClass,

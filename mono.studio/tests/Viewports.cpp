@@ -3599,7 +3599,7 @@ TEST_CASE(
 	);
 	diagnostics.LockFrustum(locked);
 
-	scene::SeamTransform route;
+	scene::PortalTransform route;
 	route.Frame = core::CFrame(core::Vector3{40.0f, 5.0f, -7.0f}) * core::CFrame::Angles(.1f, .8f, .2f);
 	const core::CFrame behaviour = diagnostics.ResolveBehaviourFrame(inspection, [&](core::CFrame &frame) {
 		frame = route.Place(frame);

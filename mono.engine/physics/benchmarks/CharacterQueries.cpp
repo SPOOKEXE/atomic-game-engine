@@ -59,7 +59,7 @@ namespace {
 		);
 		return number;
 	}
-	enum class Kind { Clear, Wall, Trigger, Tagged, Rolled, Portal, Ground, GroundMiss, GroundTrigger };
+	enum class Kind { Clear, Wall, Trigger, Tagged, Rolled, Ground, GroundMiss, GroundTrigger };
 	const char *NameOf(Kind kind) {
 		switch (kind) {
 		case Kind::Clear:
@@ -72,8 +72,6 @@ namespace {
 			return "camera_tagged_sheet_then_wall";
 		case Kind::Rolled:
 			return "camera_rolled_wall";
-		case Kind::Portal:
-			return "camera_open_portal_clear";
 		case Kind::Ground:
 			return "character_floor";
 		case Kind::GroundMiss:
@@ -129,19 +127,6 @@ namespace {
 				Require(
 					scene::AddTag(Store, Ignored, core::Name("IgnorePoppercam")), "camera ignore tag refused"
 				);
-			}
-			if (kind == Kind::Portal) {
-				const auto near = Wall(5, .2f);
-				const auto far = Box(core::CFrame({100, 0, 0}), {4, 4, .2f});
-				const auto link = [&](ecs::Entity from, ecs::Entity to) {
-					const auto hole =
-						Store.CreateInstance(ecs::Classes::Find(core::Name("SurfaceCamera")), "Hole");
-					Store.Set(hole, scene::SurfaceCamera{});
-					Store.Set(hole, scene::Portal{to});
-					Store.SetParent(hole, from);
-				};
-				link(near, far);
-				link(far, near);
 			}
 			if (IsGround(kind)) {
 				Humanoid = Store.CreateInstance(scene::HumanoidClass(), "Steering");
@@ -365,7 +350,7 @@ namespace {
 		}();
 		(void)registered;
 		Latest.clear();
-		Latest.reserve(23);
+		Latest.reserve(22);
 		for (size_t count : {0u, 8u, 1024u, 8192u}) {
 			Measure(count, Kind::Clear, trials, warmups, memory);
 			Measure(count, count ? Kind::Ground : Kind::GroundMiss, trials, warmups, memory);
@@ -373,7 +358,7 @@ namespace {
 				for (const auto kind : {Kind::Wall, Kind::Trigger, Kind::Tagged, Kind::Rolled})
 					Measure(count, kind, trials, warmups, memory);
 			if (count == 8192)
-				for (const auto kind : {Kind::Portal, Kind::GroundMiss, Kind::GroundTrigger})
+				for (const auto kind : {Kind::GroundMiss, Kind::GroundTrigger})
 					Measure(count, kind, trials, warmups, memory);
 		}
 	}

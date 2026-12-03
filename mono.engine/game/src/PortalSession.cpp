@@ -36,7 +36,7 @@ namespace engine::game {
 				   left.SourceSession == right.SourceSession;
 		}
 
-		bool ThroughValid(const scene::SeamTransform &through) {
+		bool ThroughValid(const scene::PortalTransform &through) {
 			const auto rotation = through.Frame.Rotation();
 			const float values[] = {
 				through.Origin.X,
@@ -152,7 +152,7 @@ namespace engine::game {
 			return !reader.Failed() && FenceValid(fence);
 		}
 
-		void WriteThrough(core::ByteWriter &writer, const scene::SeamTransform &through) {
+		void WriteThrough(core::ByteWriter &writer, const scene::PortalTransform &through) {
 			const auto rotation = through.Frame.Rotation();
 			const float values[] = {
 				through.Origin.X,
@@ -171,7 +171,7 @@ namespace engine::game {
 				writer.WriteFloat(value);
 		}
 
-		void ReadThrough(core::ByteReader &reader, scene::SeamTransform &through) {
+		void ReadThrough(core::ByteReader &reader, scene::PortalTransform &through) {
 			float values[11];
 			for (float &value : values)
 				value = reader.ReadFloat();

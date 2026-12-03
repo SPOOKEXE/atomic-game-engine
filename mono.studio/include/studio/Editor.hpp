@@ -4173,10 +4173,8 @@ namespace studio {
 		// world is also what makes a deleted mirror stop being drawn.
 		std::vector<engine::render::SurfaceView> Surfaces;
 
-		// The same-world holes, which are drawn by the recursive portal pass
-		// rather than by a surface camera. Gathered before `Surfaces`, because a
-		// slot a portal owns is one no surface camera may claim. See
-		// `client::CollectPortalViews`.
+		// Recursive portal views for the drawn world. Nothing in a world
+		// produces one; kept empty until the pane pass is removed.
 		std::vector<engine::render::PortalView> Portals;
 
 		// Effects and lights collected from the presented world for this viewport.

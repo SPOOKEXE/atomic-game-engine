@@ -19,6 +19,7 @@
 #include <engine/scene/content/ShaderLens.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/weather/Runtime.hpp>
 #include <engine/weather/StatefulRuntime.hpp>
 
@@ -459,12 +460,7 @@ namespace engine::render {
 			frame.Joints = draw->JointFrames;
 		}
 		scene::GatherSurfaceSlots(store, frame.Slots);
-		scene::GatherPortalSeams(store, frame.Seams);
-		for (auto &seam : frame.Seams) {
-			for (const auto &slot : frame.Slots)
-				if (slot.Camera == seam.Camera) seam.Surface = slot.Index;
-		}
-		ApplySurfaceSlots(frame.Instances, frame.Slots, owner, frame.Seams);
+		ApplySurfaceSlots(frame.Instances, frame.Slots, owner);
 		// The copy's rows are the source rows plus this slot assignment, so the
 		// inputs it read join the revision.
 		if (frame.InstanceRevision != 0) {
@@ -474,11 +470,13 @@ namespace engine::render {
 				revision = scene::MixSignature(revision, slot.Camera.Id);
 				revision = scene::MixSignature(revision, static_cast<uint16_t>(slot.Index));
 			}
-			for (const auto &seam : frame.Seams)
-				revision = scene::MixSignature(revision, static_cast<uint16_t>(seam.Surface));
 			frame.InstanceRevision = revision | 1;
 		}
-		CollectPortalViews(store, frame.Portals, frame.Slots);
+		{
+			std::vector<scene::WormholeRoute> routes;
+			scene::GatherWormholeRoutes(store, routes);
+			frame.CrossWorld = !routes.empty();
+		}
 		CollectSurfaceBakes(store, frame.Bakes);
 		CollectParticleBatches(store, frame.Particles);
 		frame.Particles.Detach();

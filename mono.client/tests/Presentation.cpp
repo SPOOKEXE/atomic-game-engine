@@ -314,21 +314,17 @@ TEST_CASE(
 	viewer.Enter(near, [](Store &store) {
 		const auto workspace = scene::InstallServices(store);
 		store.SetResource(world::Replica{true, Name("Near"), Name("viewer")});
-		scene::PartDesc part;
-		part.Frame.Position = {0, 0, -4};
-		part.Size = {4, 4, .1f};
-		const auto entrance = scene::MakePart(store, part);
-		REQUIRE(store.SetParent(entrance, workspace));
-		part.Frame.Position.X = 20;
-		const auto exit = scene::MakePart(store, part);
-		REQUIRE(store.SetParent(exit, workspace));
-		const auto camera = store.CreateInstance(ecs::Classes::Find(Name("Portal")), "Door");
-		REQUIRE(store.SetParent(camera, entrance));
-		store.Set(camera, scene::Portal{.Destination = exit, .DestinationWorld = Name("Far")});
-		std::vector<scene::SurfaceSlot> slots;
-		scene::GatherSurfaceSlots(store, slots);
-		REQUIRE(slots.size() == 1);
-		store.GetMutable<scene::SurfaceCamera>(camera)->Surface = slots[0].Index;
+		const auto mouth = [&](core::Vector3 at, const char *name) {
+			const auto made = store.CreateInstance(ecs::Classes::Find(Name("Wormhole")), name);
+			store.Set(made, scene::Transform{core::CFrame{at}});
+			REQUIRE(store.SetParent(made, workspace));
+			return made;
+		};
+		const auto entrance = mouth({0, 0, -4}, "Door");
+		const auto exit = mouth({20, 0, -4}, "Exit");
+		REQUIRE(store.SetProperty(entrance, Name("Destination"), &exit, sizeof(exit)));
+		REQUIRE(store.SetProperty(exit, Name("Destination"), &entrance, sizeof(entrance)));
+		store.GetMutable<scene::Wormhole>(entrance)->DestinationWorld = Name("Far");
 	});
 	viewer.Enter(joining, [](Store &store) {
 		store.SetResource(world::Replica{true, Name("Far"), Name("viewer")});
@@ -346,67 +342,58 @@ TEST_CASE(
 	render::View view;
 	view.World = near.Index;
 	view.WorldName = viewer.NameOf(near);
-	std::vector<render::PortalView> portals;
-	std::vector<render::SurfaceView> surfaces;
+	std::vector<render::WormholeImportedFace> faces;
 	constexpr render::PortalImageHost::Time now{};
-	CHECK_FALSE(
-		client::UpdatePortalImages(
-			viewer,
-			images,
-			near,
-			view,
-			{.Width = 32, .Height = 32},
-			portals,
-			surfaces,
-			0,
-			now,
-			{.AdmittedDestination = joining, .PresentedDestination = {}}
-		)
+	client::UpdatePortalImages(
+		viewer,
+		images,
+		near,
+		view,
+		{.Width = 32, .Height = 32},
+		0,
+		now,
+		{.AdmittedDestination = joining, .PresentedDestination = {}},
+		&faces
 	);
-	REQUIRE(portals.size() == 1);
+	REQUIRE(faces.size() == render::CUBE_FACE_COUNT);
 	REQUIRE_FALSE(viewer.TakePresentationOutbound().empty());
 	REQUIRE(viewer.LookupPresentation(remote, render::PORTAL_REQUEST_CHANNEL) == endpoint);
 	viewer.Enter(joining, [](Store &store) { client::RecordReplicatedTick(store, 7); });
-	portals.clear();
-	CHECK_FALSE(
+	client::UpdatePortalImages(
+		viewer,
+		images,
+		near,
+		view,
+		{.Width = 32, .Height = 32},
+		0,
+		now + std::chrono::milliseconds(1),
+		{},
+		&faces
+	);
+	CHECK(viewer.LookupPresentation(joining, render::PORTAL_REQUEST_CHANNEL).Generation == 0);
+	SECTION("an explicitly admitted replica serves locally while the remote endpoint remains") {
 		client::UpdatePortalImages(
 			viewer,
 			images,
 			near,
 			view,
 			{.Width = 32, .Height = 32},
-			portals,
-			surfaces,
-			0,
-			now + std::chrono::milliseconds(1)
-		)
-	);
-	CHECK(viewer.LookupPresentation(joining, render::PORTAL_REQUEST_CHANNEL).Generation == 0);
-	SECTION("an explicitly admitted replica serves locally while the remote endpoint remains") {
-		(void)client::UpdatePortalImages(
-			viewer,
-			images,
-			near,
-			view,
-			{.Width = 32, .Height = 32},
-			portals,
-			surfaces,
 			0,
 			now + std::chrono::milliseconds(2),
-			{.AdmittedDestination = near, .PresentedDestination = {}}
+			{.AdmittedDestination = near, .PresentedDestination = {}},
+			&faces
 		);
 		CHECK(viewer.LookupPresentation(joining, render::PORTAL_REQUEST_CHANNEL).Generation == 0);
-		(void)client::UpdatePortalImages(
+		client::UpdatePortalImages(
 			viewer,
 			images,
 			near,
 			view,
 			{.Width = 32, .Height = 32},
-			portals,
-			surfaces,
 			0,
 			now + std::chrono::milliseconds(3),
-			{.AdmittedDestination = joining, .PresentedDestination = {}}
+			{.AdmittedDestination = joining, .PresentedDestination = {}},
+			&faces
 		);
 		CHECK(viewer.LookupPresentation(joining, render::PORTAL_REQUEST_CHANNEL).Generation != 0);
 		CHECK(viewer.LookupPresentation(remote, render::PORTAL_REQUEST_CHANNEL) == endpoint);
@@ -417,17 +404,16 @@ TEST_CASE(
 			viewer.ApplyPresentationDirectory(Name("producer"), producer.LocalPresentationDirectory()) ==
 			world::PresentationStatus::Ok
 		);
-		portals.clear();
-		(void)client::UpdatePortalImages(
+		client::UpdatePortalImages(
 			viewer,
 			images,
 			near,
 			view,
 			{.Width = 32, .Height = 32},
-			portals,
-			surfaces,
 			0,
-			now + std::chrono::milliseconds(2)
+			now + std::chrono::milliseconds(2),
+			{},
+			&faces
 		);
 		CHECK(viewer.LookupPresentation(joining, render::PORTAL_REQUEST_CHANNEL).Generation != 0);
 	}
@@ -1221,318 +1207,4 @@ TEST_CASE("a light on an attachment is placed without a tick", "[client][present
 	CHECK(lights[0].Position.X == Catch::Approx(stood.X + raised.X));
 	CHECK(lights[0].Position.Y == Catch::Approx(stood.Y + raised.Y));
 	CHECK(lights[0].Position.Z == Catch::Approx(stood.Z + raised.Z));
-}
-
-namespace {
-	// A pair of panes facing each other across a hundred units, each a portal
-	// into the other. The arrangement every portal example builds.
-	//
-	// @param store  The world.
-	// @param apart  How far the second pane is down +X from the first.
-	// @param second      Whether to make the far pane a portal back, which is what
-	//                    gives the first one a partner.
-	// @param assignSlots Whether the fixture stands in for the local aim pass.
-	void MakePortalPair(Store &store, float apart, bool second, bool assignSlots = true) {
-		const Entity services = engine::scene::InstallServices(store);
-
-		const auto pane = [&](std::string_view name, const Vector3 &at) {
-			const Entity part = store.CreateInstance(engine::scene::PartClass(), name);
-			store.SetParent(part, services);
-			store.Set(part, engine::scene::Transform{engine::core::CFrame{at}});
-			store.Set(part, engine::scene::Bounds{Vector3{2.0f, 3.0f, 0.25f}});
-			return part;
-		};
-
-		const Entity near = pane("Near", Vector3::Zero);
-		const Entity far = pane("Far", Vector3{apart, 0.0f, 0.0f});
-
-		const auto hole = [&](std::string_view name, Entity on, Entity to, int8_t slot) {
-			const Entity camera =
-				store.CreateInstance(engine::ecs::Classes::Find(Name("SurfaceCamera")), name);
-			engine::scene::SurfaceCamera target;
-			if (assignSlots) {
-				target.Surface = slot;
-			}
-			store.Set(camera, target);
-
-			engine::scene::Portal portal;
-			portal.Destination = to;
-			store.Set(camera, portal);
-
-			store.SetParent(camera, on);
-		};
-
-		hole("NearHole", near, far, 0);
-		if (second) {
-			hole("FarHole", far, near, 1);
-		}
-	}
-
-	// **Two panes that face each other across a gap, in one world.** `MakePortalPair`
-	// lays its pair along X with both faces the same way, which is a window; this
-	// is the arrangement a short tunnel has, where a walker passes through one
-	// mouth and the corridor's far mouth is a second hole in the same space.
-	// `subjectZ` is how far past the second pane's face the body stands, and the
-	// return is the world, the body root and the camera.
-	struct FacingPair {
-		WorldId World;
-		Entity Root;
-		Entity Camera;
-
-		FacingPair(Universe &universe, float subjectZ) {
-			World = AddWorld(universe, "facing");
-			universe.Enter(World, [&](Store &store) {
-				const Entity services = engine::scene::InstallServices(store);
-				// A pane's face is its part centre plus the normal times the
-				// half-extent, so these two faces are 0.125 out from 0 and 11.75.
-				const auto pane = [&](std::string_view name, const Vector3 &at, float yaw) {
-					const Entity part = store.CreateInstance(engine::scene::PartClass(), name);
-					store.SetParent(part, services);
-					store.Set(
-						part,
-						engine::scene::Transform{
-							engine::core::CFrame{at} * engine::core::CFrame::Angles(0.0f, yaw, 0.0f)
-						}
-					);
-					store.Set(part, engine::scene::Bounds{Vector3{3.0f, 4.0f, 0.125f}});
-					return part;
-				};
-				// The near mouth faces north out of the plain, the corridor's own
-				// mouth faces south down the corridor: each is the far side of the
-				// other, which is what makes the pair a hole rather than a mirror.
-				const Entity mouth = pane("Mouth", Vector3{0.0f, 4.0f, 0.0f}, 3.14159265f);
-				const Entity corridor = pane("Corridor", Vector3{34.0f, 4.0f, 11.75f}, 0.0f);
-				const auto hole = [&](std::string_view name, Entity on, Entity to) {
-					const Entity camera =
-						store.CreateInstance(engine::ecs::Classes::Find(Name("SurfaceCamera")), name);
-					engine::scene::SurfaceCamera target;
-					target.Surface = 0;
-					store.Set(camera, target);
-					engine::scene::Portal portal;
-					portal.Destination = to;
-					store.Set(camera, portal);
-					store.SetParent(camera, on);
-				};
-				hole("MouthHole", mouth, corridor);
-				hole("CorridorHole", corridor, mouth);
-
-				Root = store.Create();
-				// A hundredth past the corridor mouth's face, so the follow arm
-				// behind the body leaves the corridor through it.
-				store.Set(
-					Root, engine::scene::Transform{engine::core::CFrame{Vector3{34.0f, 3.0f, subjectZ}}}
-				);
-				const Entity humanoid =
-					store.CreateInstance(engine::ecs::Classes::Find(Name("Humanoid")), "Subject");
-				engine::scene::Humanoid rig;
-				rig.RootPart = Root;
-				store.Set(humanoid, rig);
-
-				Camera = store.CreateInstance(engine::scene::CameraClass(), "Eye");
-				store.Set(Camera, engine::scene::CameraSubject{humanoid, false});
-				store.SetResource(engine::scene::ActiveCamera{Camera});
-				engine::scene::CameraController controller;
-				controller.Mode = engine::scene::CameraMode::Classic;
-				controller.Distance = 12.0f;
-				controller.HeadHeight = 1.5f;
-				store.SetResource(controller);
-				(void)engine::scene::AimSurfaceCameras(store);
-			});
-		}
-	};
-}
-
-TEST_CASE("new portals claim no render slot before the local aim pass", "[client][presentation]") {
-	Universe universe;
-	const WorldId here = AddWorld(universe, "here");
-
-	universe.Enter(here, [](Store &store) { MakePortalPair(store, 100.0f, true, false); });
-
-	// A server snapshot can deliver several authored portals before this
-	// client's viewer exists. Their slots are derived from that local viewer,
-	// so none may masquerade as slot zero while the aim pass has no answer.
-	std::vector<engine::render::PortalView> portals;
-	universe.Enter(here, [&portals](Store &store) {
-		CHECK(client::CollectPortalViews(store, portals) == 0);
-	});
-	CHECK(portals.empty());
-}
-
-TEST_CASE("a same-world hole leaves the surface path for the recursive one", "[client][presentation]") {
-	// **The pivot, stated as a test.** A `SurfaceCamera` is placed from the eye,
-	// so when one surface pass draws another pane it projects that pane's image
-	// with a matrix taken from the eye rather than from the camera the pass is
-	// rendering from - the wrong viewpoint, not a stale one. A same-world portal
-	// is therefore drawn by `render::PortalView` and must *not* also arrive as a
-	// `SurfaceView`, or the pane is drawn twice and the second answer is wrong.
-	Universe universe;
-	const WorldId here = AddWorld(universe, "here");
-
-	universe.Enter(here, [](Store &store) { MakePortalPair(store, 100.0f, true); });
-
-	universe.Tick(1.0f / 60.0f);
-	universe.Present(here, 1.0f / 60.0f, 0.0f);
-
-	std::vector<engine::render::PortalView> portals;
-	std::vector<engine::render::SurfaceView> views;
-
-	universe.Enter(here, [&portals, &views](Store &store) {
-		CHECK(client::CollectPortalViews(store, portals) == 2);
-		(void)client::CollectSurfaceViews(store, views, portals);
-	});
-
-	REQUIRE(portals.size() == 2);
-	CHECK(views.empty());
-
-	// Each hole names the other, so the level one opens can skip the pane it is
-	// standing at - CodeParade's `skipPortal`.
-	CHECK(portals[0].Partner == portals[1].Index);
-	CHECK(portals[1].Partner == portals[0].Index);
-
-	// **The rectangle is the seam's, so it is the pane's *face* and not its
-	// box.** A quarter of a unit off the part's centre is the half-extent along
-	// the face normal, which is what `FaceOf` measures and what the sub-camera's
-	// clip plane is put on.
-	const engine::render::PortalView &first = portals[0];
-	const engine::render::PortalView &second = portals[1];
-	CHECK(first.Centre.X == Catch::Approx(0.0f).margin(0.01f));
-	CHECK(std::abs(first.Centre.Z) == Catch::Approx(0.25f));
-	CHECK(std::abs(first.Normal.Z) == Catch::Approx(1.0f));
-
-	// **The defining property of the map**: the source pane's centre lands on
-	// the destination's. Everything the pass does - where the sub-camera stands,
-	// where its near plane is skewed to - follows from it.
-	const Vector3 landed = first.Warp.Point(first.Centre);
-	CHECK(landed.X == Catch::Approx(second.Centre.X).margin(0.01f));
-	CHECK(landed.Y == Catch::Approx(second.Centre.Y).margin(0.01f));
-	CHECK(landed.Z == Catch::Approx(second.Centre.Z).margin(0.01f));
-
-	// Two panes of one size, so the hole tells no lie about it.
-	CHECK(first.Warp.Scale == Catch::Approx(1.0f));
-
-	// **A lap through and back returns you, from either side**, which is what
-	// makes it a hole rather than a one-way door. One map per pane is what buys
-	// that: a pane's map and its partner's are exact inverses, so the lap closes
-	// no matter which face was entered. The pair of side-picked maps this used to
-	// carry both landed on the same side of the far pane and were therefore not
-	// inverses - a lap that started from behind came back displaced and turned by
-	// whatever angle the pair turns through.
-	const Vector3 eye{0.0f, 1.0f, 5.0f};
-	const Vector3 there = first.Warp.Point(eye);
-
-	// A hundred units along X, because that is where the far room is. **Measured
-	// on the axis the pair is laid out on rather than as a distance**, so the
-	// case says "the other room" and not "and this far into it" - how far into it
-	// is the round trip's business, checked below.
-	CHECK(std::abs(there.X - eye.X) == Catch::Approx(100.0f).margin(0.5f));
-
-	const Vector3 home = second.Warp.Point(there);
-	CHECK(home.X == Catch::Approx(eye.X).margin(0.01f));
-	CHECK(home.Y == Catch::Approx(eye.Y).margin(0.01f));
-	CHECK(home.Z == Catch::Approx(eye.Z).margin(0.01f));
-
-	// And the same lap from the pane's other face, which is the case the old
-	// arrangement got wrong.
-	const Vector3 behind{0.0f, 1.0f, -5.0f};
-	const Vector3 across = first.Warp.Point(behind);
-	const Vector3 back = second.Warp.Point(across);
-	CHECK(back.X == Catch::Approx(behind.X).margin(0.01f));
-	CHECK(back.Y == Catch::Approx(behind.Y).margin(0.01f));
-	CHECK(back.Z == Catch::Approx(behind.Z).margin(0.01f));
-}
-
-TEST_CASE("a hole with no partner still recurses, and a lone pane has none", "[client][presentation]") {
-	// A one-way hole is a real arrangement - a pane leading into a room with no
-	// pane back - and it must still be drawn recursively. What it has no answer
-	// for is which slot the level below should skip, and -1 is that answer
-	// rather than a slot number that happens to be zero.
-	Universe universe;
-	const WorldId here = AddWorld(universe, "here");
-
-	universe.Enter(here, [](Store &store) { MakePortalPair(store, 60.0f, false); });
-
-	universe.Tick(1.0f / 60.0f);
-	universe.Present(here, 1.0f / 60.0f, 0.0f);
-
-	std::vector<engine::render::PortalView> portals;
-	universe.Enter(here, [&portals](Store &store) {
-		CHECK(client::CollectPortalViews(store, portals) == 1);
-	});
-
-	REQUIRE(portals.size() == 1);
-	CHECK(portals[0].Partner == -1);
-}
-
-TEST_CASE("a disabled portal mouth leaves no capture or mirror behind", "[client][presentation]") {
-	Universe universe;
-	const WorldId here = AddWorld(universe, "here");
-
-	universe.Enter(here, [](Store &store) {
-		MakePortalPair(store, 60.0f, true);
-
-		bool disabled = false;
-		store.Each<engine::scene::Portal>([&](Entity, engine::scene::Portal &portal) {
-			if (!disabled) {
-				portal.Enabled = false;
-				disabled = true;
-			}
-		});
-		REQUIRE(disabled);
-	});
-
-	universe.Tick(1.0f / 60.0f);
-	universe.Present(here, 1.0f / 60.0f, 0.0f);
-
-	std::vector<engine::render::PortalView> portals;
-	std::vector<engine::render::SurfaceView> mirrors;
-	universe.Enter(here, [&portals, &mirrors](Store &store) {
-		CHECK(client::CollectPortalViews(store, portals) == 1);
-		CHECK(client::CollectSurfaceViews(store, mirrors, portals) == 0);
-	});
-
-	REQUIRE(portals.size() == 1);
-	CHECK(portals[0].Partner == -1);
-	CHECK(mirrors.empty());
-}
-
-TEST_CASE("a cross-world pane keeps its surface camera", "[client][presentation]") {
-	// The authored surface camera remains available to the cross-world image adapter.
-	Universe universe;
-	const WorldId here = AddWorld(universe, "here");
-	(void)AddWorld(universe, "there");
-
-	universe.Enter(here, [](Store &store) {
-		const Entity services = engine::scene::InstallServices(store);
-
-		const Entity pane = store.CreateInstance(engine::scene::PartClass(), "Pane");
-		store.SetParent(pane, services);
-
-		const Entity stand = store.CreateInstance(engine::scene::PartClass(), "StandIn");
-		store.SetParent(stand, services);
-
-		const Entity camera = store.CreateInstance(engine::ecs::Classes::Find(Name("SurfaceCamera")), "Hole");
-		engine::scene::SurfaceCamera surface;
-		surface.Surface = 0;
-		store.Set(camera, surface);
-
-		engine::scene::Portal portal;
-		portal.Destination = stand;
-		portal.DestinationWorld = Name("there");
-		store.Set(camera, portal);
-
-		store.SetParent(camera, pane);
-	});
-
-	universe.Tick(1.0f / 60.0f);
-	universe.Present(here, 1.0f / 60.0f, 0.0f);
-
-	std::vector<engine::render::PortalView> portals;
-	std::vector<engine::render::SurfaceView> views;
-	universe.Enter(here, [&portals, &views](Store &store) {
-		CHECK(client::CollectPortalViews(store, portals) == 0);
-		(void)client::CollectSurfaceViews(store, views, portals);
-	});
-
-	CHECK(portals.empty());
-	CHECK_FALSE(views.empty());
 }

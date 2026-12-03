@@ -3639,9 +3639,9 @@ declare task: {
 				// The authority's Unix seconds, which a client reads from replication.
 				out << "\tfunction GetServerTimeNow(self): number\n";
 
-				// The portal cast has the same result shape as `Raycast`, and
-				// the two are written out separately because Luau has no way to
-				// name an anonymous table type once.
+				// Kept for scripts written against planar portals: the same
+				// straight cast and result shape as `Raycast`, written out
+				// separately because Luau cannot name an anonymous table type once.
 				out << "\tfunction RaycastThroughPortals(self, origin: Vector3, direction: Vector3, "
 					   "params: RaycastParams?): {\n";
 				out << "\t\tInstance: Instance,\n";

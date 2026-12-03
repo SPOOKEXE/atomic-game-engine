@@ -855,7 +855,7 @@ TEST_CASE(
 			render::CollectInstances(store);
 			bodyRows = store.Resource<render::DrawList>()->Instances;
 			REQUIRE(bodyRows.size() == 6);
-			scene::SeamTransform through;
+			scene::PortalTransform through;
 			through.Frame = view.CameraFrame * core::CFrame(core::Vector3{.7f, 0, -distance});
 			through.Scale = .5f;
 			for (auto &row : bodyRows) {

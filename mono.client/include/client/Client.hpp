@@ -1270,19 +1270,8 @@ namespace client {
 		// the far worlds by `UpdatePortalImages` beside `Portals`.
 		std::vector<engine::render::WormholeImportedFace> WormholeFaces;
 
-		// This world's rows with the far side of anybody standing in one of its
-		// cross-world panes appended.
-		//
-		// **A copy, and only taken when there is a cross-world pane in the
-		// world.** `Views` owns the published list and hands out a `const` span
-		// - rightly, since it is the buffer the renderer reads - so the return
-		// leg has nowhere to be appended without one. That copy is a memcpy of
-		// the whole draw list, which is worth paying for a world with a window
-		// in it and not worth paying for every other world, so `Windowed` below
-		// decides.
-		std::vector<engine::scene::DrawInstance> Drawn;
-
-		// Whether the drawn world holds a pane that names another world.
+		// Whether the drawn world holds a wormhole mouth that leads to another
+		// world, so its far cube faces are requested.
 		//
 		// Set while the world is open, because that is the only place the
 		// question can be asked cheaply, and read after every `Enter` has closed

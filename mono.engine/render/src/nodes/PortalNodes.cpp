@@ -133,7 +133,7 @@ namespace engine::render {
 
 			const auto subCameraFor = [&](const PortalView &portal, const core::CFrame &from) {
 				const float side = (from.Position - portal.Centre).Dot(portal.Normal);
-				const scene::SeamTransform &warp = portal.Warp;
+				const scene::PortalTransform &warp = portal.Warp;
 
 				const core::CFrame placed = warp.Place(from);
 

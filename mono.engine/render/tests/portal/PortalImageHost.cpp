@@ -430,6 +430,8 @@ TEST_CASE("portal host keeps a producer through world store replacement", "[rend
 #include <engine/scene/cameras/Visibility.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
+#include <engine/scene/portals/WormholeRider.hpp>
 
 TEST_CASE(
 	"portal host delivers distinct resident images and retires hidden viewports",
@@ -1256,35 +1258,33 @@ TEST_CASE(
 	core::Vector3 backdropPosition;
 	worlds.Universe.Enter(bodyWorld, [&](ecs::Store &store) {
 		const auto workspace = scene::InstallServices(store);
-		scene::PartDesc pane;
-		pane.Frame.Position = {20, 0, -6};
-		pane.Size = {8, 8, .1f};
-		const auto entrance = scene::MakePart(store, pane);
-		REQUIRE(store.SetParent(entrance, workspace));
-		pane.Frame.Position = {0, 0, -10};
-		const auto exit = scene::MakePart(store, pane);
-		REQUIRE(store.SetParent(exit, workspace));
-		const auto portal = store.CreateInstance(ecs::Classes::Find(core::Name("Portal")), "Door");
-		REQUIRE(store.SetParent(portal, entrance));
-		auto link = *store.Get<scene::Portal>(portal);
-		link.Destination = exit;
-		link.DestinationWorld = core::Name("far");
-		store.Set(portal, link);
-		std::vector<scene::PortalSeam> seams;
-		scene::GatherPortalSeams(store, seams);
-		REQUIRE(seams.size() == 1);
+		const auto mouth = [&](core::Vector3 at, const char *name) {
+			const auto made = store.CreateInstance(ecs::Classes::Find(core::Name("Wormhole")), name);
+			store.Set(made, scene::Transform{core::CFrame{at}});
+			REQUIRE(store.SetParent(made, workspace));
+			return made;
+		};
+		const auto entrance = mouth({20, 0, -6}, "Door");
+		const auto exit = mouth({0, 0, -10}, "Exit");
+		REQUIRE(store.SetProperty(entrance, core::Name("Destination"), &exit, sizeof(exit)));
+		REQUIRE(store.SetProperty(exit, core::Name("Destination"), &entrance, sizeof(entrance)));
+		store.GetMutable<scene::Wormhole>(entrance)->DestinationWorld = core::Name("far");
+		std::vector<scene::WormholeRoute> routes;
+		scene::GatherWormholeRoutes(store, routes);
+		REQUIRE(routes.size() == 1);
 		const auto player = scene::AddPlayer(store, "viewer", false, 91);
 		const auto model = scene::LoadCharacter(store, player);
 		const auto *rig = store.Get<scene::Character>(model);
 		REQUIRE(rig != nullptr);
 		body[0].Source = body[0].Rig = rig->Root.Id;
-		body[0].Frame.Position = seams[0].Centre;
+		body[0].Frame.Position = routes[0].MouthFrame.Position;
 		body[0].HalfExtent = {1, 1, 1};
 		body[0].Tint = {0, 0, 1};
 		store.GetMutable<scene::Transform>(rig->Root)->Frame = body[0].Frame;
-		const auto through = scene::SeamMapping(seams[0]);
+		scene::PortalTransform through;
+		through.Frame = routes[0].StandInFrame * routes[0].MouthFrame.Inverse();
 		const auto centre = through.Point(body[0].Frame.Position);
-		const auto farNormal = through.Rotate(seams[0].Normal) * -1.f;
+		const auto farNormal = through.Rotate({0, 0, 1});
 		destinationEye = core::CFrame::LookAt(centre + farNormal * 10, centre);
 		backdropPosition = centre - farNormal * 6;
 	});

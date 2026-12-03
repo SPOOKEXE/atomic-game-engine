@@ -86,7 +86,7 @@ TEST_CASE(
 				REQUIRE(scene::PlaceCamera(source.World));
 			const CFrame before = source.World.Get<scene::Transform>(source.Eye)->Frame;
 			const Vector3 sourceRoot = source.World.Get<scene::Transform>(source.Root)->Frame.Position;
-			scene::SeamTransform seam{
+			scene::PortalTransform seam{
 				CFrame(Vector3{43, -11, 29}) * CFrame::Angles(1.1f, -0.8f, 1.3f), {4, -2, 7}, scale
 			};
 			auto captured = scene::CaptureCameraContinuation(source.World);
@@ -174,7 +174,7 @@ TEST_CASE(
 	source.World.Set(source.Eye, scene::CameraSubject{.Target = ecs::NULL_ENTITY, .Automatic = false});
 	auto captured = scene::CaptureCameraContinuation(source.World);
 	REQUIRE(captured);
-	const scene::SeamTransform seam{CFrame(Vector3{20, 10, 5}) * CFrame::Angles(.3f, -.4f, .2f), {}, 2};
+	const scene::PortalTransform seam{CFrame(Vector3{20, 10, 5}) * CFrame::Angles(.3f, -.4f, .2f), {}, 2};
 	REQUIRE(scene::MapCameraContinuation(*captured, seam));
 	REQUIRE(
 		scene::ApplyCameraContinuation(destination.World, destination.Eye, destination.Humanoid, *captured)
@@ -223,7 +223,7 @@ TEST_CASE(
 	REQUIRE(captured);
 	for (float scale : {0.0f, -1.0f, std::numeric_limits<float>::infinity()}) {
 		auto value = *captured;
-		scene::SeamTransform seam;
+		scene::PortalTransform seam;
 		seam.Scale = scale;
 		CHECK_FALSE(scene::MapCameraContinuation(value, seam));
 		CheckPose(value.Frame, captured->Frame);
@@ -249,10 +249,10 @@ TEST_CASE(
 	CHECK_FALSE(scene::FollowPortalTransit(viewer.World));
 	const CFrame startEye = viewer.World.Get<scene::Transform>(viewer.Eye)->Frame;
 	const CFrame startRoot = viewer.World.Get<scene::Transform>(viewer.Root)->Frame;
-	scene::SeamTransform first{
+	scene::PortalTransform first{
 		CFrame(Vector3{7, 13, -21}) * CFrame::Angles(0.8f, 0.4f, -0.6f), {3, 5, -2}, 0.5f
 	};
-	scene::SeamTransform second{
+	scene::PortalTransform second{
 		CFrame(Vector3{-4, 23, 9}) * CFrame::Angles(-0.7f, 1.2f, 0.9f), {-1, 2, 4}, 3.0f
 	};
 	scene::PortalTransit transit;
@@ -289,7 +289,7 @@ TEST_CASE(
 	viewer.World.SetResource(restoredControl);
 	// A later crossing is relative to the nonidentity consumed baseline, not
 	// relative to the world where this character was originally created.
-	const scene::SeamTransform third{
+	const scene::PortalTransform third{
 		CFrame(Vector3{19, -5, 8}) * CFrame::Angles(0.4f, -0.9f, 0.6f), {2, 1, -3}, 2.0f
 	};
 	transit.Frame = third.Place(transit.Frame).Orthonormalize();
@@ -323,7 +323,7 @@ TEST_CASE(
 	REQUIRE(scene::PlaceCamera(source.World));
 	auto camera = scene::CaptureCameraContinuation(source.World);
 	REQUIRE(camera);
-	const scene::SeamTransform seam{CFrame{}, {}, 0.25f};
+	const scene::PortalTransform seam{CFrame{}, {}, 0.25f};
 	REQUIRE(scene::MapCameraContinuation(*camera, seam));
 	destination.World.Set(
 		destination.Root, scene::Transform{seam.Place(source.World.Get<scene::Transform>(source.Root)->Frame)}

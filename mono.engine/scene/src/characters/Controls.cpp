@@ -10,6 +10,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/portals/PortalTransform.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -154,7 +155,7 @@ namespace engine::scene {
 		// Cumulative maps retain every crossing since this viewer last presented.
 		// Resolve their relative affine map before replacing the consumer baseline.
 		if (!(controller->TransitScale > 0.0f)) return false;
-		SeamTransform through;
+		PortalTransform through;
 		through.Scale = went->Scale / controller->TransitScale;
 		through.Frame = CFrame(
 			Vector3::Zero,

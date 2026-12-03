@@ -3063,10 +3063,8 @@ namespace server {
 		using namespace engine;
 		if (PortalSessionEndpoint.Generation == 0 || !Identity) return;
 
-		std::vector<scene::PortalSeam> seams;
 		std::vector<ApproachMouth> mouths;
 		Worlds().Enter(PrimaryWorld, [&](ecs::Store &store) {
-			scene::GatherPortalSeams(store, seams);
 			std::vector<scene::WormholeRoute> routes;
 			scene::GatherWormholeRoutes(store, routes);
 			for (const auto &route : routes)
@@ -3077,14 +3075,14 @@ namespace server {
 			const replication::ClientId client{index, player.Generation};
 			core::Vector3 eye;
 			if (!ViewpointOf(client, eye)) continue;
-			const std::optional<ApproachCrossing> crossing = NearestApproach(eye, source, seams, mouths);
+			const std::optional<ApproachCrossing> crossing = NearestApproach(eye, source, mouths);
 			if (!crossing) {
 				PortalApproaches.erase(index);
 				continue;
 			}
 			const std::string &route = crossing->Route;
 			const std::string &destinationWorld = crossing->Destination;
-			const scene::SeamTransform &through = crossing->Through;
+			const scene::PortalTransform &through = crossing->Through;
 			auto current = PortalApproaches.find(index);
 			if (current != PortalApproaches.end() &&
 				(current->second.Client != client || current->second.Request.Seam != route ||

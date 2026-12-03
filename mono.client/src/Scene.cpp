@@ -451,58 +451,37 @@ namespace client {
 		}
 	}
 
-	bool UpdatePortalImages(
+	void UpdatePortalImages(
 		engine::world::Universe &universe,
 		engine::render::PortalImageHost &images,
 		engine::world::WorldId world,
 		const engine::render::View &viewer,
 		const engine::render::PortalImageDemandSettings &settings,
-		std::vector<engine::render::PortalView> &portals,
-		std::vector<engine::render::SurfaceView> &surfaces,
 		float alpha,
 		engine::render::PortalImageHost::Time now,
 		PortalImageWorldSelection selection,
 		std::vector<engine::render::WormholeImportedFace> *wormholeFaces
 	) {
 		ENGINE_PROFILE("product.portal images");
-		bool requested = false;
 		std::vector<engine::scene::WormholeRoute> wormholes;
-		universe.Enter(world, [&](engine::ecs::Store &store) {
-			store.Each<const engine::scene::Portal>([&](engine::ecs::Entity, const auto &portal) {
-				requested = requested || (portal.Enabled && portal.DestinationWorld.IsValid());
+		if (wormholeFaces != nullptr) {
+			universe.Enter(world, [&](engine::ecs::Store &store) {
+				engine::scene::GatherWormholeRoutes(store, wormholes);
 			});
-			if (wormholeFaces != nullptr) engine::scene::GatherWormholeRoutes(store, wormholes);
-		});
-		if (wormholeFaces != nullptr) wormholeFaces->clear();
-		requested = requested || !wormholes.empty();
-		if (!requested) {
+			wormholeFaces->clear();
+		}
+		if (wormholes.empty()) {
 			images.RemoveViewport(viewer.Slot);
-			return true;
+			return;
 		}
 		std::vector<engine::render::PortalImageDemand> demands;
-		std::vector<engine::scene::DrawInstance> sourceRows;
-		for (const auto &row : viewer.Instances) {
-			if (!row.SourceWorld.IsValid() || row.SourceWorld == viewer.WorldName) {
-				sourceRows.push_back(row);
-			}
-		}
-		auto sourceView = viewer;
-		sourceView.Instances = sourceRows;
 		std::vector<WorldIdentity> worlds;
 		SurveyWorlds(universe, worlds);
 		const auto admitted = std::find_if(worlds.begin(), worlds.end(), [&](const auto &candidate) {
 			return candidate.Id == selection.AdmittedDestination && candidate.Id != world &&
 				   candidate.IsReplica && candidate.Ready && candidate.Authored.IsValid();
 		});
-		auto captureSettings = settings;
-		captureSettings.ResidentDestinations = {};
-		if (admitted != worlds.end()) captureSettings.ResidentDestinations = {&admitted->Authored, 1};
-		universe.Enter(world, [&](engine::ecs::Store &store) {
-			engine::render::CollectPortalImageDemands(store, sourceView, captureSettings, demands, portals);
-		});
-		const size_t paneDemands = demands.size();
-		if (wormholeFaces != nullptr)
-			AppendWormholeFaceDemands(universe, world, viewer, settings, wormholes, demands, *wormholeFaces);
+		AppendWormholeFaceDemands(universe, world, viewer, settings, wormholes, demands, *wormholeFaces);
 		std::vector<engine::render::PortalImageDestination> routes;
 		for (const auto &demand : demands) {
 			if (std::any_of(routes.begin(), routes.end(), [&](const auto &route) {
@@ -523,29 +502,12 @@ namespace client {
 		}
 		const auto issued = images.Submit(world, viewer.Slot, demands, routes, now);
 		const auto progress = images.Pump(0, alpha, now, world, selection.PresentedDestination);
-		if (wormholeFaces != nullptr)
-			for (auto &face : *wormholeFaces)
-				face.Image = images.Image(viewer.Slot, face.Key);
+		for (auto &face : *wormholeFaces)
+			face.Image = images.Image(viewer.Slot, face.Key);
 		engine::core::Metrics::Count("product.portal.requests", issued);
 		engine::core::Metrics::Count("product.portal.captures", progress.Rendered);
 		engine::core::Metrics::Count("product.portal.replies", progress.Sent);
-		engine::core::Metrics::Count(
-			"product.portal.source-copy-bytes", sourceRows.size() * sizeof(engine::scene::DrawInstance)
-		);
-		for (auto &portal : portals)
-			if (portal.ExternalImage) portal.ImportedImage = images.Image(viewer.Slot, portal.ImagePortal);
-		std::erase_if(surfaces, [&](const engine::render::SurfaceView &surface) {
-			return std::any_of(portals.begin(), portals.end(), [&](const auto &portal) {
-				return portal.ExternalImage && portal.Index == surface.Index;
-			});
-		});
-		// Wormhole faces are not panes: a missing one leaves its cube's last import.
-		return std::all_of(demands.begin(), demands.begin() + paneDemands, [&](const auto &demand) {
-			return std::any_of(portals.begin(), portals.end(), [&](const auto &portal) {
-				return portal.ExternalImage && portal.ImagePortal == demand.Binding.Portal &&
-					   portal.ImportedImage != 0;
-			});
-		});
+		// A missing face leaves its cube's last import.
 	}
 
 	namespace {

@@ -81,7 +81,6 @@ namespace engine::scene::part_detail {
 		const ecs::ClassId skinnedMeshPart = classes.skinnedMeshPart;
 		const ecs::ClassId cameraClass = classes.cameraClass;
 		const ecs::ClassId surfaceCameraClass = classes.surfaceCameraClass;
-		const ecs::ClassId portalClass = classes.portalClass;
 		const ecs::ClassId soundClass = classes.soundClass;
 		const ecs::ClassId attachmentClass = classes.attachmentClass;
 		const ecs::ClassId materialClass = classes.materialClass;
@@ -371,7 +370,6 @@ namespace engine::scene::part_detail {
 		TagDeclaredProperties(skinnedMeshPart, core::Name("Animation"));
 		TagDeclaredProperties(cameraClass, core::Name("Camera"));
 		TagDeclaredProperties(surfaceCameraClass, core::Name("Rendering"));
-		TagDeclaredProperties(portalClass, core::Name("Geometry"));
 		TagDeclaredProperties(soundClass, core::Name("Audio"));
 		TagDeclaredProperties(attachmentClass, core::Name("Transform"));
 		TagDeclaredProperties(materialClass, core::Name("PBR"));
@@ -542,10 +540,6 @@ namespace engine::scene::part_detail {
 		for (const std::string_view property : {"Face", "Effect"})
 			TagProperty(surfaceCameraClass, property, "Rendering");
 		TagProperty(surfaceCameraClass, "TagFilter", "Behavior");
-		for (const std::string_view property : {"Destination", "DestinationWorld"})
-			TagProperty(portalClass, property, "Identity");
-		for (const std::string_view property : {"Enabled", "Bidirectional"})
-			TagProperty(portalClass, property, "Behavior");
 		TagProperty(materialClass, "MaterialId", "Identity");
 		TagProperty(materialClass, "Shader", "Rendering");
 		for (const std::string_view property : {"Enabled", "Shadows"})

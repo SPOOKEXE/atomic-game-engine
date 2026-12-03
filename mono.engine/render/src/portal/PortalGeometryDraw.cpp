@@ -6,7 +6,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
-#include <engine/scene/portals/PortalCrossing.hpp>
+#include <engine/scene/portals/BodyIdentity.hpp>
 
 #include <algorithm>
 #include <cmath>

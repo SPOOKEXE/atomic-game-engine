@@ -17,9 +17,6 @@ namespace engine::render {
 		uint32_t RecursionDepth = 2;
 		// Pixel ceiling shared by the root and recursive captures.
 		uint32_t PixelBudget = MAX_PORTAL_IMAGE_PIXELS;
-		// These admitted destinations render on this device at the requested camera,
-		// so their captures leave out the viewer's own body.
-		std::span<const core::Name> ResidentDestinations{};
 	};
 
 	// One destination capture and its binding to a visible portal.
@@ -61,45 +58,5 @@ namespace engine::render {
 		std::span<const core::CFrame> joints,
 		std::vector<std::byte> &out,
 		std::string &error
-	);
-
-	// Counts of portal candidates by planning outcome.
-	struct PortalImageDemandCounts {
-		// Candidates admitted as capture requests.
-		size_t Ready = 0;
-		// Candidates not visible to this view.
-		size_t Hidden = 0;
-		// Candidates rejected for invalid input or geometry.
-		size_t Invalid = 0;
-		// Candidates using a profile the producer cannot capture.
-		size_t Unsupported = 0;
-	};
-
-	// Gather authored mouths without aiming or changing cameras. Appends cross-world
-	// claims to portals so CollectSurfaceViews cannot substitute a local reflection.
-	// Replaces demands. Explicit slots must match those applied to the view's rows.
-	// Duplicate full paths are refused because a wire name cannot distinguish them.
-	// Viewer rows must belong to store.
-	PortalImageDemandCounts CollectPortalImageDemands(
-		ecs::Store &store,
-		const View &viewer,
-		const PortalImageDemandSettings &settings,
-		std::vector<PortalImageDemand> &demands,
-		std::vector<PortalView> &portals,
-		std::span<const scene::SurfaceSlot> slots = {}
-	);
-
-	// Converts one gathered cross-world seam for this exact viewer. No store or
-	// camera is changed. The destination receives values; local entity IDs stay here.
-	// Output is unchanged unless Ready. Unsupported profiles must remain visible
-	// as missing images, never fall back to rendering the source world in the mouth.
-	PortalDemandStatus BuildPortalImageDemand(
-		const scene::PortalSeam &seam,
-		core::Name portalKey,
-		const View &viewer,
-		size_t viewSlot,
-		const PortalImageDemandSettings &settings,
-		PortalImageDemand &demand,
-		PortalDemandHiddenReason *hiddenReason = nullptr
 	);
 }

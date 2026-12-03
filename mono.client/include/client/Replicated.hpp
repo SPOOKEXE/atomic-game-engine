@@ -151,7 +151,7 @@ namespace client {
 		// Portal resume claim that owns this history.
 		engine::game::PortalResume Claim;
 		// Portal seam transform used to carry prediction state.
-		engine::scene::SeamTransform Through;
+		engine::scene::PortalTransform Through;
 		// Inputs retained for reconciliation.
 		std::array<PortalPredictionInput, CAPACITY> Inputs{};
 		// Ring-buffer index of the first retained entry.
@@ -176,7 +176,7 @@ namespace client {
 	bool BeginPortalInputHistory(
 		engine::ecs::Store &store,
 		const engine::game::PortalResume &claim,
-		const engine::scene::SeamTransform &through,
+		const engine::scene::PortalTransform &through,
 		uint64_t submittedTick
 	);
 	// Appends one locally submitted move input to the active portal prediction history.

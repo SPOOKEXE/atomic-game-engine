@@ -376,21 +376,10 @@ namespace engine::render {
 	//
 	// Idempotent. Call before any store first asks for DrawList's component id.
 	void RegisterPresentationComponents();
-	// Copies shared seam geometry and traversal mappings for local portal captures.
-	size_t CollectPortalViews(
-		ecs::Store &store,
-		std::vector<PortalView> &portals,
-		std::span<const scene::SurfaceSlot> slots = {},
-		float alpha = 1.0f
-	);
-
 	// Applies request-local slots to copied rows from this world only. Rows from
 	// foreign presentation messages retain their independently owned indices.
 	void ApplySurfaceSlots(
-		std::span<scene::DrawInstance> instances,
-		std::span<const scene::SurfaceSlot> slots,
-		core::Name world,
-		std::span<const scene::PortalSeam> portals = {}
+		std::span<scene::DrawInstance> instances, std::span<const scene::SurfaceSlot> slots, core::Name world
 	);
 
 	// Copies surface views in entity order. An explicit viewer derives mirror

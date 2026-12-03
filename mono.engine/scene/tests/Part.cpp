@@ -40,7 +40,6 @@ using engine::scene::MakePart;
 using engine::scene::Motion;
 using engine::scene::PartClass;
 using engine::scene::PartDesc;
-using engine::scene::Portal;
 using engine::scene::RegisterSceneClasses;
 using engine::scene::RigidBody;
 using engine::scene::SetLocalTransparency;
@@ -275,18 +274,6 @@ namespace {
 	template <class T> bool Write(Store &store, Entity instance, const char *property, const T &value) {
 		return store.SetProperty(instance, Name(property), &value, sizeof(T));
 	}
-}
-
-TEST_CASE("Portal Enabled is an authored property", "[scene][part]") {
-	Store store("portal_property_test");
-	RegisterSceneClasses();
-	const Entity portal = store.CreateInstance(engine::ecs::Classes::Find(Name("Portal")), "Portal");
-	REQUIRE(portal != NULL_ENTITY);
-
-	CHECK(Read<bool>(store, portal, "Enabled"));
-	REQUIRE(Write(store, portal, "Enabled", false));
-	CHECK_FALSE(Read<bool>(store, portal, "Enabled"));
-	CHECK_FALSE(store.Get<Portal>(portal)->Enabled);
 }
 
 TEST_CASE("Position writes the translation and keeps the rotation", "[scene][part]") {

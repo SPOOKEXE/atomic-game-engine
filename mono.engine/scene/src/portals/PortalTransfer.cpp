@@ -18,7 +18,7 @@
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/characters/Tools.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
-#include <engine/scene/portals/PortalCrossing.hpp>
+#include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/PortalTransfer.hpp>
 
 #include <algorithm>
@@ -290,7 +290,6 @@ namespace engine::scene {
 				   id == ecs::Components::Assigned<WorldMembershipMemo>() ||
 				   id == ecs::Components::Assigned<LocalTransparency>() ||
 				   id == ecs::Components::Assigned<PortalTransitSeen>() ||
-				   id == ecs::Components::Assigned<PortalCrossingState>() ||
 				   // Throat state crosses as `PortalBodyCopy::Wormhole`, never as rows.
 				   id == ecs::Components::Assigned<WormholeRider>() ||
 				   id == ecs::Components::Assigned<WormholeRiding>() ||
@@ -902,7 +901,7 @@ namespace engine::scene {
 		return true;
 	}
 
-	bool MapPortalBody(PortalBodyCopy &body, const SeamTransform &through, std::string &failure) {
+	bool MapPortalBody(PortalBodyCopy &body, const PortalTransform &through, std::string &failure) {
 		if (!Finite(through.Frame) || !Finite(through.Origin) || !Finite(through.Scale) ||
 			through.Scale <= 0 || !ValidatePortalBody(body, failure)) {
 			failure = "invalid portal similarity or body";

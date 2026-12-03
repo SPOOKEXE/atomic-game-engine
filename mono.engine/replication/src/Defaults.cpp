@@ -404,11 +404,9 @@ namespace engine::replication {
 		// receiver then overwrites - wrong *and* wasteful, and wrong in a way
 		// that would only show on a second machine.
 		//
-		// `scene.Portal` is deliberately not here: which part a portal leads to
-		// is a fact about the scene, not about the viewer. `scene.Wormhole` is
-		// not here for the same reason: its pairing, shape and throat are
-		// authored, and an observer's lens and cubes are rebuilt from them on
-		// every client rather than sent.
+		// `scene.Wormhole` is deliberately not here: its pairing, shape and
+		// throat are authored, and an observer's lens and cubes are rebuilt
+		// from them on every client rather than sent.
 		if (component == "scene.SurfaceLens") {
 			return true;
 		}

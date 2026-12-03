@@ -846,9 +846,9 @@ namespace engine::script {
 
 		// `workspace.RaycastThroughPortals(origin, direction, params)`
 		//
-		// The JavaScript twin of the Luau method, and the one query with no
-		// Roblox name because Roblox has no seams. `physics::
-		// RaycastThroughPortals` carries the whole of why it exists.
+		// The JavaScript twin of the Luau method: kept for scripts written
+		// against planar portals, and the same straight cast as `Raycast` with
+		// the mask only.
 		JSValue WorkspacePortalRaycast(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
 			core::Ray ray;
 			float distance = 0.0f;
@@ -862,7 +862,7 @@ namespace engine::script {
 			}
 
 			JsContext &bound = JsOf(context);
-			const auto hit = physics::RaycastThroughPortals(
+			const auto hit = physics::Raycast(
 				*bound.World, ray, distance, {.Mask = FilterAt(context, argc, argv, 2).Mask}
 			);
 			if (!hit.has_value()) {

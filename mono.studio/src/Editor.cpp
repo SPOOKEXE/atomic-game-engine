@@ -2345,7 +2345,7 @@ namespace studio {
 		// every cross-world step in this file keeps: `Universe::Enter` is not
 		// re-entrant and presenting a world enters it.
 		//
-		// **By name, because that is what a portal or a wormhole mouth carries.** A destination
+		// **By name, because that is what a wormhole mouth carries.** A destination
 		// world is named rather than handled for the reason `TeleportService`
 		// names one: a handle out of another world is the thing rule 3 exists to
 		// refuse, and a name is resolved against the universe by whoever holds
@@ -2357,9 +2357,6 @@ namespace studio {
 				wanted.push_back(world);
 		};
 		Universe->Enter(shown, [&want](Store &store) {
-			store.Each<const engine::scene::Portal>([&want](engine::ecs::Entity, const engine::scene::Portal &portal) {
-				want(portal.DestinationWorld);
-			});
 			// A cross-world wormhole mouth's far cube comes from the world it names.
 			store.Each<const engine::scene::Wormhole>(
 				[&want](engine::ecs::Entity, const engine::scene::Wormhole &mouth) { want(mouth.DestinationWorld); }
@@ -2403,7 +2400,7 @@ namespace studio {
 			);
 		}
 
-		// Portal destinations are independent worlds. Preparing them as one
+		// Wormhole destinations are independent worlds. Preparing them as one
 		// joined batch keeps each on its own lane while the GPU owner consumes
 		// their copied draw lists later in PresentWorld.
 		std::vector<WorldId> destinations;
@@ -2973,13 +2970,8 @@ namespace studio {
 				// makes; a second way of finding a scene's surface cameras would
 				// be a second thing to keep in step with what `SurfaceSize` and
 				// `Surface` mean.
-				// **The holes first, because they claim slots the surfaces then
-				// leave alone.** Same-world portals are drawn by the recursive
-				// pass; only cross-world ones stay surfaces. See
-				// `render::PortalView`.
 				{
 					ENGINE_PROFILE_CAT("collect surfaces", engine::core::ProfileCategory::Render);
-					(void)client::CollectPortalViews(store, Portals);
 					(void)client::CollectSurfaceViews(store, Surfaces, Portals);
 				}
 
@@ -3501,8 +3493,6 @@ namespace studio {
 				sourceView,
 				{.Width = static_cast<uint32_t>(target.Width),
 				 .Height = static_cast<uint32_t>(target.Height)},
-				Portals,
-				Surfaces,
 				PresentationAlpha(Advancing, Universe->StateOf(visual), Universe->AlphaOf(visual)),
 				std::chrono::steady_clock::now()
 			);

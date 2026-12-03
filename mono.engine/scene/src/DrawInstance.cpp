@@ -124,13 +124,7 @@ namespace engine::scene {
 
 			// Preserve every slot bit, including the negative no-surface sentinel.
 			// Truncating to a byte aliases distinct captures in the retained image key.
-			a = MixSignature(
-				a,
-				Pair(
-					static_cast<uint16_t>(instance.Surface),
-					(instance.CastShadow ? 1u : 0u) | (instance.SurfaceIsPortal ? 2u : 0u)
-				)
-			);
+			a = MixSignature(a, Pair(static_cast<uint16_t>(instance.Surface), instance.CastShadow ? 1u : 0u));
 
 			// The three fields v0.9 added. Folded in for the reason every other
 			// field is: this signature answers "would drawing this again produce

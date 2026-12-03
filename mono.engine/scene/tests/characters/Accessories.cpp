@@ -165,7 +165,7 @@ TEST_CASE(
 			}
 		REQUIRE_FALSE(ValidatePortalBody(invalid, failure));
 	}
-	const SeamTransform through{CFrame({10, 20, 30}) * CFrame::Angles(.3f, .4f, .2f), {}, 2};
+	const PortalTransform through{CFrame({10, 20, 30}) * CFrame::Angles(.3f, .4f, .2f), {}, 2};
 	REQUIRE(MapPortalBody(body, through, failure));
 	ecs::Store destination("accessory-destination");
 	InstallServices(destination);
@@ -183,7 +183,7 @@ TEST_CASE(
 	REQUIRE(destination.Get<CharacterLimb>(handle)->Root == arrival.Root);
 	PortalBodyCopy back;
 	REQUIRE(CapturePortalBody(destination, arrival.Player, back, failure));
-	const SeamTransform reverse{
+	const PortalTransform reverse{
 		CFrame(through.Frame.Inverse().Position * .5f, through.Frame.Inverse().Rotation()), {}, .5f
 	};
 	REQUIRE(MapPortalBody(back, reverse, failure));

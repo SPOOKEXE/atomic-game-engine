@@ -578,7 +578,6 @@ namespace engine::scene::part_detail {
 		const ecs::ClassId meshPart = classes.meshPart;
 		const ecs::ClassId cameraClass = classes.cameraClass;
 		const ecs::ClassId surfaceCameraClass = classes.surfaceCameraClass;
-		const ecs::ClassId portalClass = classes.portalClass;
 		const ecs::ClassId soundClass = classes.soundClass;
 		const ecs::ClassId attachmentClass = classes.attachmentClass;
 		const ecs::ClassId materialClass = classes.materialClass;
@@ -1046,12 +1045,6 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Computed(surfaceCameraClass, FaceProperty());
 		ecs::Classes::Computed(surfaceCameraClass, SurfaceEffectProperty());
 		ecs::Classes::Computed(surfaceCameraClass, TagFilterProperty());
-
-		// The portal's authored link and activation state.
-		ecs::Classes::Computed(portalClass, DestinationProperty());
-		ecs::Classes::Computed(portalClass, DestinationWorldProperty());
-		ecs::Classes::Property<&Portal::Enabled>(portalClass, "Enabled");
-		ecs::Classes::Property<&Portal::Bidirectional>(portalClass, "Bidirectional");
 
 		// The sound's seven. All plain fields, which is unusual enough here
 		// to be worth saying: nothing about a sound is a doubled

@@ -1117,7 +1117,7 @@ TEST_CASE(
 		original = CaptureCameraContinuation(store);
 		REQUIRE(original.has_value());
 	});
-	const SeamTransform through{CFrame(Vector3{10, 4, -8}) * CFrame::Angles(0.35f, 1.1f, 0.4f), {}, 0.7f};
+	const PortalTransform through{CFrame(Vector3{10, 4, -8}) * CFrame::Angles(0.35f, 1.1f, 0.4f), {}, 0.7f};
 	engine::script::PortalTransferId receipt;
 	fixture.Worlds.Enter(fixture.Authority, [&](Store &store) {
 		const auto *rig = store.Get<Character>(CharacterOf(store, departing.Player()));
@@ -1255,7 +1255,7 @@ TEST_CASE(
 		returningCamera = CaptureCameraContinuation(store);
 		REQUIRE(returningCamera.has_value());
 	});
-	const SeamTransform back{through.Frame.Inverse(), through.Point(through.Origin), 1.0f / through.Scale};
+	const PortalTransform back{through.Frame.Inverse(), through.Point(through.Origin), 1.0f / through.Scale};
 	REQUIRE(MapCameraContinuation(*returningCamera, back));
 	engine::script::PortalTransferId returnReceipt;
 	fixture.Worlds.Enter(destination, [&](Store &store) {
@@ -2739,11 +2739,10 @@ namespace {
 			});
 			view.Instances = drawn.Instances;
 			view.JointFrames = drawn.JointFrames;
-			std::vector<render::PortalView> portals;
 			std::vector<render::SurfaceView> surfaces;
+			std::vector<render::WormholeImportedFace> faces;
 			worlds.Enter(visual, [&](Store &store) {
-				(void)client::CollectPortalViews(store, portals);
-				(void)client::CollectSurfaceViews(store, surfaces, portals, &view);
+				(void)client::CollectSurfaceViews(store, surfaces, {}, &view);
 			});
 			client::UpdatePortalImages(
 				worlds,
@@ -2751,16 +2750,16 @@ namespace {
 				visual,
 				view,
 				{.Width = 65, .Height = 65, .MaximumExtent = 64},
-				portals,
-				surfaces,
 				1,
-				std::chrono::steady_clock::now()
+				std::chrono::steady_clock::now(),
+				{},
+				&faces
 			);
-			view.Portals = portals;
 			view.Surfaces = surfaces;
+			view.WormholeFaces = faces;
 			bool imported = false;
-			for (const auto &portal : portals)
-				imported = imported || portal.ImportedImage != 0;
+			for (const auto &face : faces)
+				imported = imported || face.Image != 0;
 			ImportedFrames += imported;
 			const auto path = Directory / (std::to_string(Frame++) + ".bmp");
 			std::filesystem::remove(path);

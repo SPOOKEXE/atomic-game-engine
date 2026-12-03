@@ -71,7 +71,7 @@ namespace engine::scene {
 		return Valid(value) ? std::optional{value} : std::nullopt;
 	}
 
-	bool MapCameraContinuation(CameraContinuation &camera, const SeamTransform &through) {
+	bool MapCameraContinuation(CameraContinuation &camera, const PortalTransform &through) {
 		if (!Valid(camera) || !FiniteFrame(through.Frame) || !std::isfinite(through.Scale) ||
 			through.Scale <= 0 || !std::isfinite(through.Origin.X) || !std::isfinite(through.Origin.Y) ||
 			!std::isfinite(through.Origin.Z))
