@@ -13,6 +13,15 @@
 #include <engine/assets/Mesh.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/render/View.hpp>
+#include <engine/render/portal/PortalImageDemand.hpp>
+#include <engine/render/portal/PortalImageRuntime.hpp>
+#include <engine/render/presentation/WorldPresentation.hpp>
+#include <engine/scene/Interpolation.hpp>
+#include <engine/scene/Part.hpp>
+#include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/cameras/Visibility.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
@@ -20,12 +29,15 @@
 #include <engine/wormhole/LensTable.hpp>
 #include <engine/wormhole/March.hpp>
 #include <engine/wormhole/Traverse.hpp>
+#include <engine/world/Universe.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <glm/gtc/packing.hpp>
 
 #include <algorithm>
 #include <array>
+#include <chrono>
+#include <string>
 #include <cmath>
 #include <cstring>
 #include <iostream>
@@ -847,4 +859,180 @@ TEST_CASE("an eye flown through each shape has no frame-to-frame pop", "[render]
 		std::cout << "wormhole flight " << shapeCase.Name << ": worst change over its neighbours=" << worst << '\n';
 		CHECK(worst <= FLIGHT_POP_RATIO);
 	}
+}
+
+TEST_CASE("a far world's cube faces land the same way up as a local cube", "[render][gpu][wormhole][.]") {
+	// Two worlds: the far one holds a room of six coloured walls around its
+	// mouth. The near view looks into mouth A once with a stand-in B whose
+	// six faces come from the far world's renderer, and once with a local B
+	// in a copy of that room. Each lensed pixel's wall colour must agree.
+	scene::RegisterSceneClasses();
+	world::Universe universe;
+	const world::WorldId near = universe.Create({.Name = core::Name("wormhole.far-cube.near")});
+	const world::WorldId far = universe.Create({.Name = core::Name("wormhole.far-cube.far")});
+	world::PresentationLimits limits;
+	limits.MessagesPerEndpoint = 16;
+	REQUIRE(universe.ConfigurePresentation(710, limits));
+	const auto replies = universe.OpenPresentation(near, core::Name(PORTAL_REPLY_CHANNEL)).Address;
+	const auto requests = universe.OpenPresentation(far, core::Name(PORTAL_REQUEST_CHANNEL)).Address;
+
+	// The far mouth, turned so a face order or axis mistake cannot cancel out.
+	const core::CFrame mouthB(
+		core::Vector3{3.0f, 1.0f, -2.0f}, glm::angleAxis(0.6f, glm::normalize(glm::vec3(1.0f, 2.0f, 0.5f)))
+	);
+	const std::array<core::Color3, 6> colours{{
+		{1.0f, 0.1f, 0.1f}, {0.1f, 1.0f, 0.1f}, {0.1f, 0.1f, 1.0f},
+		{1.0f, 1.0f, 0.1f}, {0.1f, 1.0f, 1.0f}, {1.0f, 0.1f, 1.0f},
+	}};
+	std::vector<scene::DrawInstance> room;
+	universe.Enter(far, [&](ecs::Store &store) {
+		const auto workspace = scene::InstallServices(store);
+		const std::array<core::Vector3, 6> normals{{
+			{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1},
+		}};
+		for (size_t index = 0; index < 6; ++index) {
+			scene::PartDesc wall;
+			const core::Vector3 normal = normals[index];
+			wall.Frame.Position = mouthB.Position + normal * 12.0f;
+			wall.Size = core::Vector3{
+				normal.X != 0.0f ? 0.2f : 24.0f, normal.Y != 0.0f ? 0.2f : 24.0f, normal.Z != 0.0f ? 0.2f : 24.0f
+			};
+			const auto part = scene::MakePart(store, wall);
+			REQUIRE(store.SetParent(part, workspace));
+			store.GetMutable<scene::Visual>(part)->Tint = colours[index];
+		}
+		// A white marker up and to the side, so a mirrored face is not symmetric.
+		scene::PartDesc marker;
+		marker.Frame.Position = mouthB.Position + core::Vector3{4.0f, 6.0f, 11.5f};
+		marker.Size = {3.0f, 3.0f, 0.5f};
+		const auto part = scene::MakePart(store, marker);
+		REQUIRE(store.SetParent(part, workspace));
+		store.GetMutable<scene::Visual>(part)->Tint = {1.0f, 1.0f, 1.0f};
+		scene::CapturePreviousTransforms(store);
+		store.SetResource(scene::Sun{{0.3f, 0.8f, 0.5f}, {0.6f, 0.6f, 0.6f}});
+		RegisterPresentationComponents();
+		store.SetResource(DrawList{});
+		scene::SyncRendered(store);
+		CollectInstances(store);
+		const auto *draws = store.Resource<DrawList>();
+		REQUIRE(draws != nullptr);
+		room.assign(draws->Instances.begin(), draws->Instances.end());
+	});
+	REQUIRE(room.size() == 7);
+
+	FixtureDevice nearDevice;
+	FixtureDevice farDevice;
+	nearDevice.Initialise();
+	farDevice.Initialise();
+	const core::Name pipeline("wormhole.gpu.far-cube");
+	InstallPipeline(nearDevice.Render, pipeline);
+	PortalImageSource source(universe, nearDevice.Render, near, replies);
+	PortalImageProducer producer(universe, farDevice.Render, far, requests);
+	constexpr uint32_t SIDE = 64;
+	SceneTarget target{SIDE, SIDE};
+	View view;
+	view.World = near.Index;
+	view.WorldName = universe.NameOf(near);
+	view.Pipeline = pipeline;
+	view.Target = &target;
+	view.Camera.FieldOfViewRadians = 1.0f;
+	view.Camera.NearPlane = 0.05f;
+	view.Camera.FarPlane = 200.0f;
+	view.OverrideLighting = true;
+	scene::WormholeState pair;
+	pair.FrameA = core::CFrame{core::Vector3{100.0f, 0.0f, 0.0f}};
+	pair.FrameB = mouthB;
+	pair.EntityA = 1;
+	pair.EntityB = 2;
+	pair.Size = {1.0f, 1.0f, 1.0f};
+	pair.Depth = 0.25f;
+	pair.Softness = 0.1f;
+	view.Lighting.Wormholes[0] = pair;
+	view.Lighting.WormholeCount = 1;
+	view.CameraFrame = core::CFrame::LookAt({100.3f, 0.4f, 3.2f}, {100.0f, 0.0f, 0.0f});
+
+	// The far faces, asked for the way the client asks.
+	const auto started = std::chrono::steady_clock::now();
+	const auto now = [&] { return PortalImageInbox::Time{} + (std::chrono::steady_clock::now() - started); };
+	constexpr uint32_t FACE = 64;
+	std::vector<WormholeImportedFace> faces;
+	for (uint8_t face = 0; face < CUBE_FACE_COUNT; ++face) {
+		View camera;
+		camera.CameraFrame = WormholeCubeFaceFrame(mouthB, face);
+		camera.Camera.FieldOfViewRadians = std::numbers::pi_v<float> * 0.5f;
+		camera.Camera.NearPlane = 0.05f;
+		camera.Camera.FarPlane = 200.0f;
+		const core::Name key("wormhole-2-" + std::to_string(face));
+		PortalImageDemand demand;
+		REQUIRE(
+			BuildPortalEyeDemand(
+				key, camera, {.Width = FACE, .Height = FACE, .MaximumExtent = FACE, .RecursionDepth = 0, .PixelBudget = FACE * FACE},
+				demand
+			) == PortalDemandStatus::Ready
+		);
+		demand.Binding.World = near.Index;
+		demand.Binding.WorldName = view.WorldName;
+		demand.Binding.ViewSlot = 0;
+		demand.Binding.Portal = key;
+		REQUIRE(source.Issue(requests, demand.Request, demand.Binding, now()).Status == PortalInboxStatus::Issued);
+		faces.push_back({pair.EntityB, face, 0, key});
+	}
+	size_t landed = 0;
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	while (landed < CUBE_FACE_COUNT && std::chrono::steady_clock::now() < deadline) {
+		producer.Pump(0, 1, now());
+		for (const PortalRuntimeCompletion &done : source.Poll(now())) {
+			INFO(done.Diagnostic);
+			REQUIRE(done.Status == PortalImageStatus::Ok);
+			++landed;
+		}
+		if (landed < CUBE_FACE_COUNT) SDL_Delay(1);
+	}
+	REQUIRE(landed == CUBE_FACE_COUNT);
+	for (WormholeImportedFace &face : faces) {
+		face.Image = source.CurrentImage(face.Key.Text());
+		REQUIRE(face.Image != 0);
+	}
+
+	// The wall a lensed colour shows, by its largest channels; -1 for none.
+	const auto wallOf = [&](const glm::vec4 &pixel) {
+		const glm::vec3 colour = glm::vec3(pixel) / std::max(1e-4f, std::max({pixel.r, pixel.g, pixel.b}));
+		int best = -1;
+		float bestDistance = 0.35f;
+		for (size_t index = 0; index < colours.size(); ++index) {
+			const glm::vec3 wall{colours[index].R, colours[index].G, colours[index].B};
+			const float distance = glm::length(colour - wall);
+			if (distance < bestDistance) {
+				bestDistance = distance;
+				best = int(index);
+			}
+		}
+		return best;
+	};
+	const auto render = [&](bool remote) {
+		view.Lighting.Wormholes[0].RemoteSide = remote ? 1 : scene::WORMHOLE_LOCAL_PAIR;
+		view.Lighting.Wormholes[0].RemoteWorld = remote ? universe.NameOf(far) : core::Name{};
+		view.Instances = remote ? std::span<const scene::DrawInstance>{} : std::span<const scene::DrawInstance>(room);
+		view.WormholeFaces = remote ? std::span<const WormholeImportedFace>(faces) : std::span<const WormholeImportedFace>{};
+		view.Damage.Scene = true;
+		OverlayImage overlay;
+		for (int frame = 0; frame < 3; ++frame)
+			(void)nearDevice.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+		return CaptureHalf(nearDevice.Render, OUTPUT, SIDE, SIDE);
+	};
+	const auto local = render(false);
+	const auto remote = render(true);
+	size_t compared = 0;
+	size_t agreed = 0;
+	for (size_t index = 0; index < local.size(); ++index) {
+		const int expected = wallOf(local[index]);
+		if (expected < 0) continue;
+		++compared;
+		agreed += wallOf(remote[index]) == expected ? 1 : 0;
+	}
+	std::cout << "wormhole far cube: compared=" << compared << " agreed=" << agreed << '\n';
+	CHECK(compared > SIDE * SIDE / 4);
+	// Face edges and filtering differ by a texel; a flipped or swapped face
+	// disagrees on whole regions.
+	CHECK(agreed * 100 >= compared * 95);
 }
