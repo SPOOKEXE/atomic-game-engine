@@ -11,8 +11,11 @@ namespace engine::wormhole {
 			return std::hypot(x, y);
 		}
 
+		// Raises a length to MINIMUM_LENGTH and caps it at MAXIMUM_LENGTH. NaN,
+		// zero and negative lengths read as the floor, infinity as the cap.
 		double Floor(double length) {
-			return std::max(length, MINIMUM_LENGTH);
+			if (!(length >= MINIMUM_LENGTH)) return MINIMUM_LENGTH;
+			return std::min(length, MAXIMUM_LENGTH);
 		}
 
 		// Polynomial smooth minimum. Its gradient is the blend weight times each
@@ -94,10 +97,12 @@ namespace engine::wormhole {
 	}
 
 	double EffectiveSoftness(const WormholeShape &shape) {
-		return std::clamp(shape.Softness, 0.0, EffectiveDepth(shape));
+		if (!(shape.Softness > 0.0)) return 0.0;
+		return std::min(shape.Softness, EffectiveDepth(shape));
 	}
 
 	double EffectiveSquash(const WormholeShape &shape) {
+		if (std::isnan(shape.Squash)) return 1.0;
 		return std::clamp(shape.Squash, 0.05, 20.0);
 	}
 
@@ -177,6 +182,12 @@ namespace engine::wormhole {
 
 	double DefaultLensRadius(const WormholeShape &shape) {
 		return 3.0 * BoundingRadius(shape);
+	}
+
+	double LensBound(const WormholeShape &shape, double authored) {
+		const double bound = BoundingRadius(shape);
+		if (!std::isfinite(authored) || !(authored > 0.0)) return 3.0 * bound;
+		return std::clamp(authored, 1.25 * bound, 64.0 * bound);
 	}
 
 	MouthSide SideOf(Double4 point) {

@@ -69,8 +69,8 @@ namespace engine::render {
 
 	// The snapshot's shape in the reference library's terms, lengths floored.
 	wormhole::WormholeShape LibraryShape(const scene::WormholeState &pair);
-	// The authored lens radius, or three bounding radii when it is zero. Never
-	// less than 1.25 bounding radii, so the march always ends on a flat sheet.
+	// The authored lens radius through `wormhole::LensBound`: three bounding
+	// radii when zero or non-finite, otherwise within [1.25, 64] bounding radii.
 	double EffectiveLensRadius(const scene::WormholeState &pair, const wormhole::WormholeShape &shape);
 
 	// A screen rectangle in pixels, top-left origin.

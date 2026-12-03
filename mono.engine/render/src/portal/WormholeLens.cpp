@@ -43,8 +43,11 @@ namespace engine::render {
 			return wormhole::ShapeKind::Sphere;
 		}
 
+		// The library's floor and cap: NaN reads as the floor, infinity as the cap.
 		double Floored(float length) {
-			return std::max(static_cast<double>(length), wormhole::MINIMUM_LENGTH);
+			const double value = static_cast<double>(length);
+			if (!(value >= wormhole::MINIMUM_LENGTH)) return wormhole::MINIMUM_LENGTH;
+			return std::min(value, wormhole::MAXIMUM_LENGTH);
 		}
 	}
 
@@ -89,14 +92,12 @@ namespace engine::render {
 			.Size = {Floored(pair.Size.X), Floored(pair.Size.Y), Floored(pair.Size.Z)},
 			.Depth = Floored(pair.Depth),
 			.Squash = static_cast<double>(pair.Squash),
-			.Softness = std::max(static_cast<double>(pair.Softness), 0.0),
+			.Softness = static_cast<double>(pair.Softness),
 		};
 	}
 
 	double EffectiveLensRadius(const scene::WormholeState &pair, const wormhole::WormholeShape &shape) {
-		const double bound = wormhole::BoundingRadius(shape);
-		if (!(pair.LensRadius > 0.0f)) return wormhole::DefaultLensRadius(shape);
-		return std::max(static_cast<double>(pair.LensRadius), 1.25 * bound);
+		return wormhole::LensBound(shape, static_cast<double>(pair.LensRadius));
 	}
 
 	MouthFootprint FootprintOf(

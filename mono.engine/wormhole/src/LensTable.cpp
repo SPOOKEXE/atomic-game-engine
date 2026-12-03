@@ -75,11 +75,19 @@ namespace engine::wormhole {
 
 	}
 
-	std::optional<LensProfile> BakeLensProfile(const WormholeShape &shape, double lensRadius) {
+	std::optional<LensProfile> BakeLensProfile(const WormholeShape &shape, double authoredLens) {
+		const double lensRadius = LensBound(shape, authoredLens);
 		if (shape.Kind != ShapeKind::Sphere) {
 			return std::nullopt;
 		}
 		const double spacing = FeatureLength(shape) / PROFILE_SAMPLES_PER_FEATURE;
+		// The radial trace runs lens to lens at this spacing. A mouth whose lens is
+		// that many features wide (a thin throat in a huge lens) would spend
+		// seconds hitting the step cap, so it is refused up front and draws by
+		// the march instead.
+		if (2.0 * (lensRadius + EffectiveDepth(shape)) / spacing > 0.5 * TRACE_STEP_LIMIT) {
+			return std::nullopt;
+		}
 		MarchSettings settings = FixedStepSettings(spacing, TRACE_STEP_LIMIT);
 		settings.RecordTrace = true;
 		const std::optional<SurfaceState> start =
@@ -120,6 +128,11 @@ namespace engine::wormhole {
 							(lensRadius - before.Radius) / (trace[outer].Radius - before.Radius)) *
 						   spacing;
 		const double halfLength = std::min(centre, end - centre);
+		// A degenerate trace (NaN, or a centre at the start) would size the
+		// profile from a non-finite count.
+		if (!std::isfinite(halfLength) || !(halfLength >= spacing)) {
+			return std::nullopt;
+		}
 
 		LensProfile profile;
 		const long half = static_cast<long>(std::ceil(halfLength / spacing));
@@ -290,7 +303,7 @@ namespace engine::wormhole {
 			const double beyond = std::abs(state.L) - profile.FlatLength;
 			const double radius = ProfilePoint(profile, state.L).X;
 			const double length =
-				beyond > 0.0 ? std::clamp(0.25 * beyond, curvedStep, 0.05 * radius) : curvedStep;
+				beyond > 0.0 ? std::max(std::min(0.25 * beyond, 0.05 * radius), curvedStep) : curvedStep;
 			const ReducedState k1 = Derivative(profile, state, impact);
 			const ReducedState k2 = Derivative(profile, Add(state, k1, 0.5 * length), impact);
 			const ReducedState k3 = Derivative(profile, Add(state, k2, 0.5 * length), impact);
@@ -305,7 +318,8 @@ namespace engine::wormhole {
 	}
 
 	std::optional<LensTable>
-	BakeLensTable(const WormholeShape &shape, double lensRadius, int lengthSamples, int angleSamples) {
+	BakeLensTable(const WormholeShape &shape, double authoredLens, int lengthSamples, int angleSamples) {
+		const double lensRadius = LensBound(shape, authoredLens);
 		if (lengthSamples < 2 || angleSamples < 2) {
 			return std::nullopt;
 		}

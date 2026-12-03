@@ -106,6 +106,27 @@ TEST_CASE("wormhole properties refuse what the march cannot walk", "[scene][worm
 	CHECK(store.Get<Wormhole>(a)->Squash == 20.0f);
 }
 
+TEST_CASE("wormhole properties refuse NaN and clamp infinity at the boundary", "[scene][wormhole]") {
+	engine::scene::RegisterSceneClasses();
+	Store store("wormhole.extremes");
+	const Entity a = Mouth(store, {0, 0, 0});
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	const float infinite = std::numeric_limits<float>::infinity();
+	for (const char *name : {"Depth", "Squash", "Softness", "LensRadius"}) {
+		CHECK_FALSE(store.SetProperty(a, Name(name), &nan, sizeof(nan)));
+		CHECK(store.SetProperty(a, Name(name), &infinite, sizeof(infinite)));
+	}
+	const Wormhole &mouth = *store.Get<Wormhole>(a);
+	CHECK(mouth.Depth == 100000.0f);
+	CHECK(mouth.Squash == 20.0f);
+	CHECK(mouth.LensRadius == 1000000.0f);
+	for (const Vector3 size : {Vector3{nan, 1, 1}, Vector3{1, infinite, 1}, Vector3{1, 1, 1e9f}, Vector3{-1, 1, 1}})
+		CHECK_FALSE(store.SetProperty(a, Name("Size"), &size, sizeof(size)));
+	const float negative = -5.0f;
+	CHECK(store.SetProperty(a, Name("Depth"), &negative, sizeof(negative)));
+	CHECK(store.Get<Wormhole>(a)->Depth == 0.0f);
+}
+
 TEST_CASE("wormhole rows round trip and invalid rows are refused", "[scene][wormhole]") {
 	engine::scene::RegisterSceneClasses();
 	const auto &type = Components::Describe(Components::Of<Wormhole>());

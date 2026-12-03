@@ -50,6 +50,13 @@ namespace engine::wormhole {
 			return -along + std::sqrt(std::max(along * along - inside, 0.0));
 		}
 
+		// A step clamped to the settings' bounds. The minimum wins when the bounds
+		// cross (a mouth smaller than its own feature floor), so a march always
+		// progresses; std::clamp asserts on crossed bounds.
+		double Bounded(double step, const MarchSettings &settings) {
+			return std::max(std::min(step, settings.MaximumStep), settings.MinimumStep);
+		}
+
 		bool OnFlatSheet(const WormholeShape &shape, const SurfaceState &state) {
 			return ThroatDistance(shape, state.Position) >
 				   EffectiveSoftness(shape) + 1e-9 * FeatureLength(shape);
@@ -130,9 +137,7 @@ namespace engine::wormhole {
 		// the path to it is straight, so that whole distance is one exact step
 		// (sphere tracing, unscaled).
 		if (toShape > softness) {
-			return std::clamp(
-				toShape - softness + settings.MinimumStep, settings.MinimumStep, settings.MaximumStep
-			);
+			return Bounded(toShape - softness + settings.MinimumStep, settings);
 		}
 		// In the blend or on the throat wall: the way to the nearer rim, capped at
 		// the feature length because the wall itself bends on that scale (a thin
@@ -140,7 +145,7 @@ namespace engine::wormhole {
 		const double toRim = std::max(depth - std::abs(state.Position.W), 0.0);
 		const double feature =
 			std::max(std::max(toShape, 0.0) + std::min(toRim, FeatureLength(shape)), softness);
-		return std::clamp(settings.StepScale * feature, settings.MinimumStep, settings.MaximumStep);
+		return Bounded(settings.StepScale * feature, settings);
 	}
 
 	std::optional<SurfaceState> Step(const WormholeShape &shape, const SurfaceState &state, double length) {
@@ -202,10 +207,11 @@ namespace engine::wormhole {
 
 	MarchExit MarchFrom(
 		const WormholeShape &shape,
-		double lensRadius,
+		double authoredLens,
 		const SurfaceState &start,
 		const MarchSettings &settings
 	) {
+		const double lensRadius = LensBound(shape, authoredLens);
 		const double bound = BoundingRadius(shape);
 		SurfaceState state = start;
 		double path = 0.0;
@@ -253,8 +259,9 @@ namespace engine::wormhole {
 	}
 
 	MarchExit March(
-		const WormholeShape &shape, double lensRadius, const WormholeRay &ray, const MarchSettings &settings
+		const WormholeShape &shape, double authoredLens, const WormholeRay &ray, const MarchSettings &settings
 	) {
+		const double lensRadius = LensBound(shape, authoredLens);
 		const Double3 direction = ray.Direction.Unit();
 		MarchExit unchanged;
 		unchanged.Side = ray.Side;

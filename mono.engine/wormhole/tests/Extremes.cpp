@@ -1,0 +1,102 @@
+#include <engine/testing/Suite.hpp>
+#include <engine/wormhole/LensTable.hpp>
+#include <engine/wormhole/Rider.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <chrono>
+#include <cmath>
+#include <limits>
+
+TEST_SUITE_ID("engine.wormhole.extremes")
+TEST_DEPENDS("engine.wormhole.rider")
+
+using namespace engine::wormhole;
+
+namespace {
+	constexpr double NOT_A_NUMBER = std::numeric_limits<double>::quiet_NaN();
+	constexpr double INFINITE = std::numeric_limits<double>::infinity();
+
+	bool Finite(Double3 value) {
+		return std::isfinite(value.X) && std::isfinite(value.Y) && std::isfinite(value.Z);
+	}
+
+	// Runs every library entry point once on a shape: a march, a rider through
+	// a live depth change, and (for spheres) a small table bake. Anything that
+	// claims success must hand back finite numbers.
+	void Exercise(const WormholeShape &shape, double lens) {
+		CHECK(std::isfinite(BoundingRadius(shape)));
+		CHECK(FeatureLength(shape) >= MINIMUM_LENGTH);
+		CHECK(std::isfinite(LensBound(shape, lens)));
+		const WormholeRay ray{MouthSide::A, {0.1, 0.05, -5.0}, {0.0, 0.0, 1.0}};
+		const MarchExit exit = March(shape, lens, ray, RenderSettings(shape));
+		if (!exit.Lost) CHECK((Finite(exit.Position) && Finite(exit.Direction)));
+		std::optional<WormholeRider> rider =
+			EnterRider(shape, MouthSide::A, {0.05, 0.0, -0.2}, {0.0, 0.0, 3.0});
+		if (rider) {
+			const RiderStep step = AdvanceRider(shape, lens, *rider, 0.5, RiderSettings(shape));
+			if (step.Left) CHECK((Finite(step.Position) && Finite(step.Velocity)));
+			WormholeShape deeper = shape;
+			deeper.Depth = shape.Depth * 3.0;
+			(void)RescaleRider(*rider, shape, deeper);
+		}
+		if (shape.Kind == ShapeKind::Sphere) (void)BakeLensTable(shape, lens, 8, 8);
+	}
+}
+
+TEST_CASE("Every combination of extreme parameters runs to an answer") {
+	// Zero, negative, sub-floor, normal, huge, NaN and infinity on every length,
+	// over every shape. Deterministic: a fixed LCG picks 600 combinations.
+	const double values[] = {0.0, -1.0, 1e-9, 1e-3, 1.0, 1e6, NOT_A_NUMBER, INFINITE};
+	uint64_t seed = 7;
+	const auto pick = [&] {
+		seed = seed * 6364136223846793005ull + 1442695040888963407ull;
+		return values[(seed >> 33) % 8];
+	};
+	for (int index = 0; index < 600; ++index) {
+		WormholeShape shape;
+		shape.Kind = ShapeKind(index % 6);
+		shape.Size = {pick(), pick(), pick()};
+		shape.Depth = pick();
+		shape.Squash = pick();
+		shape.Softness = pick();
+		Exercise(shape, pick());
+	}
+}
+
+TEST_CASE("A mouth smaller than its own step floor still marches") {
+	// Found by the sweep: a 1 mm sphere whose softness reads as its depth made
+	// the step's minimum exceed its maximum, and std::clamp aborted.
+	const WormholeShape shape{
+		.Kind = ShapeKind::Sphere, .Size = {NOT_A_NUMBER, -1.0, -1.0}, .Depth = 0.0, .Squash = -1.0,
+		.Softness = INFINITE
+	};
+	Exercise(shape, 0.0);
+	CHECK(EffectiveSoftness(shape) == EffectiveDepth(shape));
+}
+
+TEST_CASE("Non-finite authored numbers read as the floor, the cap or the neutral value") {
+	const WormholeShape shape{
+		.Kind = ShapeKind::Box, .Size = {NOT_A_NUMBER, INFINITE, -2.0}, .Depth = NOT_A_NUMBER,
+		.Squash = NOT_A_NUMBER, .Softness = NOT_A_NUMBER
+	};
+	CHECK(EffectiveDepth(shape) == MINIMUM_LENGTH);
+	CHECK(EffectiveSquash(shape) == 1.0);
+	CHECK(EffectiveSoftness(shape) == 0.0);
+	CHECK(BoundingRadius(shape) < 2.0 * MAXIMUM_LENGTH);
+	CHECK(LensBound(shape, NOT_A_NUMBER) == 3.0 * BoundingRadius(shape));
+	CHECK(LensBound(shape, INFINITE) == 3.0 * BoundingRadius(shape));
+	CHECK(LensBound(shape, 1e-9) == 1.25 * BoundingRadius(shape));
+	CHECK(LensBound(shape, 1e30) == 64.0 * BoundingRadius(shape));
+}
+
+TEST_CASE("A sphere table whose trace would hit the step cap is refused quickly") {
+	// Found by the sweep: a 1 mm feature under a lens tens of thousands of
+	// features wide spent up to 12 s per bake running into the cap.
+	const WormholeShape shape{
+		.Kind = ShapeKind::Sphere, .Size = {1.0, 1.0, 1.0}, .Depth = 1e6, .Squash = 1.0, .Softness = 1e6
+	};
+	const auto started = std::chrono::steady_clock::now();
+	CHECK_FALSE(BakeLensTable(shape, 0.0, 8, 8));
+	CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(1));
+}

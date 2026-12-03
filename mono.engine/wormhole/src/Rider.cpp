@@ -23,11 +23,12 @@ namespace engine::wormhole {
 
 	RiderStep AdvanceRider(
 		const WormholeShape &shape,
-		double lensRadius,
+		double authoredLens,
 		WormholeRider &rider,
 		double seconds,
 		const MarchSettings &settings
 	) {
+		const double lensRadius = LensBound(shape, authoredLens);
 		RiderStep result;
 		result.W = rider.State.Position.W;
 		if (!(rider.Speed > 0.0) || !(seconds > 0.0)) {

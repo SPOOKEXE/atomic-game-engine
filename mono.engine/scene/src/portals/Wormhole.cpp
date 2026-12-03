@@ -26,6 +26,10 @@ namespace engine::scene {
 			return name;
 		}
 
+		// The largest authored length, matching Depth's bound. The library caps
+		// lengths at 10 km anyway; refusing here tells the script.
+		constexpr float MAXIMUM_SIZE = 100000.0f;
+
 		constexpr std::array<std::string_view, 6> SHAPE_NAMES{
 			"Sphere", "Disc", "Box", "Prism", "Torus", "Cylinder"
 		};
@@ -164,8 +168,8 @@ namespace engine::scene {
 			return property;
 		}
 
-		// Size: every component positive and finite, so a script cannot author a
-		// shape the march cannot walk.
+		// Size: every component positive, finite and at most MAXIMUM_SIZE, so a
+		// script cannot author a shape the march cannot walk.
 		ecs::PropertyDescriptor SizeProperty() {
 			ecs::PropertyDescriptor property;
 			property.Name = core::Name("Size");
@@ -183,7 +187,7 @@ namespace engine::scene {
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
 				const auto size = *static_cast<const core::Vector3 *>(value);
 				for (const float component : {size.X, size.Y, size.Z})
-					if (!std::isfinite(component) || component <= 0.0f) return false;
+					if (!std::isfinite(component) || component <= 0.0f || component > MAXIMUM_SIZE) return false;
 				Wormhole *mouth = store.GetMutable<Wormhole>(instance);
 				if (mouth == nullptr) return false;
 				mouth->Size = size;

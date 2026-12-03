@@ -100,6 +100,8 @@ namespace engine::wormhole {
 
 	// Every length below this is raised to it, so no feature is thinner than 1 mm.
 	inline constexpr double MINIMUM_LENGTH = 1e-3;
+	// Every length above this is lowered to it (10 km). Infinity reads as this.
+	inline constexpr double MAXIMUM_LENGTH = 1e4;
 
 	// Authored mouth and throat parameters.
 	struct WormholeShape {
@@ -115,6 +117,10 @@ namespace engine::wormhole {
 		// leaves a crease at w = 0.
 		double Softness = 0.1;
 	};
+
+	// Every length input is read through the floor and cap: NaN, zero and
+	// negative read as MINIMUM_LENGTH. Squash NaN reads as 1, Softness NaN or
+	// negative as 0, so no authored value reaches the march as a non-finite.
 
 	// Depth after the 1 mm floor.
 	double EffectiveDepth(const WormholeShape &shape);
@@ -142,6 +148,10 @@ namespace engine::wormhole {
 	double BoundingRadius(const WormholeShape &shape);
 	// A lens radius with flat space comfortably outside it: 3x the bounding radius.
 	double DefaultLensRadius(const WormholeShape &shape);
+	// The lens radius a march uses for an authored one: three bounding radii for
+	// zero, negative or non-finite, otherwise clamped to [1.25, 64] bounding
+	// radii, so the march always ends on a flat sheet and never runs unbounded.
+	double LensBound(const WormholeShape &shape, double authored);
 	// The side a surface point belongs to: A for w < 0, B otherwise.
 	MouthSide SideOf(Double4 point);
 
