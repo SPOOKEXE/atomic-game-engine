@@ -32,7 +32,7 @@ The L7 scene ECS carries only plain data in `ImageGraph`: `Graph`, `InstanceKey`
 
 The world owner is keyed by world plus `InstanceKey`. A direct authored asset output uses `imagegraph://asset.aimagegraph#output`. A world instance uses `imagegraph-instance://key#output`; world scope comes from the caller. Script methods are `SetInput`, `GetInput` and `GetImage`. `GetImage` returns the stable image reference, not CPU pixels.
 
-`.aimagegraph` is a signed opaque asset. Host admission verifies its signature and content hash before parsing. Cooking keeps the live graph as `.aimagegraph`, resolves and hashes exact source dependencies, and writes those dependencies as ordinary `.atex`. Static export still writes the selected output as `.atex`. The CLI flags are `--live-imagegraphs`, `--input`, `--output` and `--only SOURCE`; `--only` selects one source and its live graph texture closure. No recursive graph sources. No ECS number crosses a save or world boundary as identity.
+`.aimagegraph` is a signed opaque asset. Host admission verifies its signature and content hash before parsing. Cooking keeps the live graph as `.aimagegraph`, resolves and hashes exact source dependencies, and writes those dependencies as ordinary `.atex`. Static export still writes the selected output as `.atex`. The CLI flags are `--live-imagegraphs`, `--input`, `--output` and `--only SOURCE`; `--only` selects one source and its live graph texture closure. A source can call a saved `.imagegraph#output`; cooking bakes the called result into an ordinary `.atex` dependency, so a called graph is static inside a live one. Cyclic calls are refused. No ECS number crosses a save or world boundary as identity.
 
 ## live GPU path
 

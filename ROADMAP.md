@@ -102,11 +102,11 @@ FRAME GRAPH:
 - [_] For the `heap` breakdowns, the precise timing can be what requires the dev build instead of release build, and then the coarser one can just be numerical recordings of the size of buffers and whatnot instead of precise memory stuff.
 
 IMAGECOMPOSER:
-- [_] PBR textures support subgraphs
-- [_] Add small graph icon in textbox area on far right in SurfaceAppearance/Textures/Decals
-- [_] Support rendering the static AND dynamic images
-- [_] Support loading textures into the graph
-- [_] Support calling other (saved) graphs into this graph (check for recursive)
+- [x] PBR textures support subgraphs
+- [x] Add small graph icon in textbox area on far right in SurfaceAppearance/Textures/Decals
+- [x] Support rendering the static AND dynamic images
+- [x] Support loading textures into the graph
+- [x] Support calling other (saved) graphs into this graph (check for recursive)
 
 PLUGIN ENGINE INSTANCES (built-in, per-item engine features for what the character creator plugin computes through native kernels; plan each first):
 - [x] Mesh cloth: a cloth instance over any EditableMesh or MeshPart (garments), not only grid lattices: per-vertex pin weights, anchoring to a skinned mesh's surface, body contact, tearing that drops faces, grabs.

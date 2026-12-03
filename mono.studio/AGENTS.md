@@ -473,6 +473,12 @@ own `ang::Registry`, so a palette only offers its own nodes:
 durable document ids, params hold values with `ParamDef::Widget` hints, and
 the inspectors draw params from those hints (`src/GraphParams.cpp`).
 
+The Image Composer applies a result to image slots in two ways: a baked
+`.atex` written straight into the slot (static) or a live graph output behind
+an ImageGraph controller (dynamic). Outputs named after a slot (`NormalMap`)
+apply as one PBR set; numeric PBR slots refuse an sRGB output. The graph button
+on a texture field in Properties opens the composer on that slot.
+
 Editor undo stores the `ang::EditRecord`s the graph returns
 (`studio/GraphHistory.hpp`): a canvas gesture is one record from
 `View::TakeEdits`, an inspector field edit is one record, and a typing run in
