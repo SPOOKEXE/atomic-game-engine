@@ -505,3 +505,28 @@ TEST_CASE("a MeshCloth with a Body drapes over that body's surface instead of fa
 	// The corners hang down past it.
 	CHECK((*draped)[0].Y < 8.0f);
 }
+
+TEST_CASE("an in-place body takes a mesh rewritten elsewhere as its new rest, and leaves it on removal", "[deform]") {
+	World world;
+	world.Store.GetMutable<scene::SoftBody>(world.Body)->DeformInPlace = true;
+	ecs::Entity editable = ecs::NULL_ENTITY;
+	world.Store.Query<const scene::EditableMesh>().Each([&](ecs::Entity e, const scene::EditableMesh &) {
+		if (e != world.Body) editable = e;
+	});
+	world.Run(3, true);
+	// A new shape written by someone else: twice as wide along X.
+	std::vector<Vector3> wide = world.Store.Get<scene::EditableMesh>(editable)->Positions;
+	for (Vector3 &p : wide)
+		p.X *= 2.0f;
+	REQUIRE(scene::SetEditableVertexStream(world.Store, editable, scene::EditableVertexStream::Position, std::as_bytes(std::span(wide))));
+	world.Run(30, true);
+	// The body settles on the new shape rather than writing the old one back.
+	CHECK(world.Store.Get<scene::EditableMesh>(editable)->Positions[0].X == Approx(2.0f).margin(0.05f));
+	// And removing it leaves a mesh someone else just rewrote alone.
+	for (Vector3 &p : wide)
+		p.Y += 0.5f;
+	REQUIRE(scene::SetEditableVertexStream(world.Store, editable, scene::EditableVertexStream::Position, std::as_bytes(std::span(wide))));
+	world.Store.Destroy(world.Body);
+	world.Run(1, true);
+	CHECK(world.Store.Get<scene::EditableMesh>(editable)->Positions == wide);
+}

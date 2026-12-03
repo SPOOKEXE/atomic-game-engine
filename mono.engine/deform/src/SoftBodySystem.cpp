@@ -54,6 +54,9 @@ namespace engine::deform {
 			std::vector<scene::VertexLinear> Linear;
 			bool Written = false;
 			bool AddedFit = false;
+			// The Mesh's revision right after this body last wrote it: a
+			// different one means something else has written it since.
+			uint32_t WrittenRevision = 0;
 			float Substep = 1.0f / 240.0f;
 			bool MeshBuilt = false;
 			// Bend stiffness, or below 0 to bend as stiff as the edges.
@@ -352,9 +355,18 @@ namespace engine::deform {
 
 		// Puts the captured shape back into the Mesh and lifts the fit box
 		// this body added.
+		// Whether something other than this body has written its Mesh since
+		// this body last did.
+		bool EditedElsewhere(const ecs::Store &store, const BodyState &state) {
+			const scene::EditableMesh *mesh =
+				store.Alive(state.Captured.Editable) ? store.Get<scene::EditableMesh>(state.Captured.Editable) : nullptr;
+			return state.Written && mesh != nullptr && mesh->Revision != state.WrittenRevision;
+		}
+
 		void Restore(ecs::Store &store, BodyState &state) {
 			const ecs::Entity editable = state.Captured.Editable;
-			if (state.Written && store.Alive(editable) && store.Get<scene::EditableMesh>(editable) &&
+			// A mesh someone else has rewritten keeps what they wrote.
+			if (state.Written && !EditedElsewhere(store, state) && store.Alive(editable) && store.Get<scene::EditableMesh>(editable) &&
 				store.Get<scene::EditableMesh>(editable)->Positions.size() == state.Captured.Local.size()) {
 				(void)scene::SetEditableVertexStream(
 					store, editable, scene::EditableVertexStream::Position, std::as_bytes(std::span(state.Captured.Local))
@@ -407,6 +419,7 @@ namespace engine::deform {
 			}
 			(void)scene::SetEditableVertexStream(store, editable, scene::EditableVertexStream::Position, std::as_bytes(std::span(local)));
 			state.Written = true;
+			state.WrittenRevision = store.Get<scene::EditableMesh>(editable)->Revision;
 			// The Mesh is what is seen; the body draws nothing of its own.
 			(void)scene::SetLocalTransparency(store, state.Mesh, 0.0f);
 			(void)scene::SetLocalTransparency(store, body, 1.0f);
@@ -644,6 +657,12 @@ namespace engine::deform {
 			if (row.DeformInPlace) {
 				// Posed from the shape captured before any write, so writing
 				// the Mesh never feeds back into where it is pulled to.
+				// Rewritten by someone else (a new shape): that is the rest now.
+				if (EditedElsewhere(store, state)) {
+					if (state.AddedFit) store.Remove<scene::EditableMeshFit>(state.Captured.Editable);
+					state.Captured = scene::RestPose{};
+					state.Written = state.AddedFit = false;
+				}
 				if (state.Captured.Local.empty() || state.Mesh != row.Mesh ||
 					!scene::PoseRest(store, row.Mesh, state.Captured, rest, &state.Linear)) {
 					if (state.Written && present) Restore(store, state);
