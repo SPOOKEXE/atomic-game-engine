@@ -514,6 +514,7 @@ namespace engine::render {
 			);
 		}
 		State->DroppedProfileMarks += frameRunner.DroppedProfileMarks();
+		core::GpuFrameGraph::ReportDropped(frameRunner.DroppedProfileMarks());
 		if (!dispatched) {
 			const core::Name failed =
 				frameRunner.Rejected().IsValid() ? frameRunner.Rejected() : frameRunner.Unhandled();
@@ -817,6 +818,17 @@ namespace engine::render {
 		// view submits it, then hands the terminal result back for shared cleanup.
 		if (State->BatchActive && !State->BatchFinal) {
 			return;
+		}
+
+		// The coarse GPU frame graph's one range for the whole frame.
+		if (timingSlot < VulkanTimestamps::SLOTS && State->FrameOpenedMark < VulkanTimestamps::MARKS) {
+			const uint32_t closed = State->Timestamps.Mark(command);
+			if (closed < VulkanTimestamps::MARKS) {
+				State->PendingMarks[timingSlot].push_back(
+					{core::Name("frame"), State->FrameOpenedMark, closed}
+				);
+			}
+			State->FrameOpenedMark = VulkanTimestamps::MARKS;
 		}
 
 		// Before the submit rather than after it, so a frame that fails to

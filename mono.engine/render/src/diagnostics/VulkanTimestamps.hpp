@@ -16,8 +16,14 @@ namespace engine::render {
 
 	class VulkanTimestamps {
 	  public:
-		// The eight-view recording benchmark needs 202 marks; larger frames still report overflow.
-		static constexpr uint32_t MARKS = 256;
+		// Marks a slot's pool holds when first made. The eight-view recording
+		// benchmark needs 202.
+		static constexpr uint32_t INITIAL_MARKS = 256;
+		// The most marks a pool grows to, and the "no mark" value `Mark` returns
+		// when a write was dropped. A slot that overflowed doubles its pool the
+		// next time `Begin` hands it out, so a dropped frame is followed by a
+		// complete one instead of every later frame dropping the same marks.
+		static constexpr uint32_t MARKS = 1024;
 		static constexpr uint32_t SLOTS = 4;
 		static constexpr uint32_t NO_SLOT = SLOTS;
 
@@ -56,6 +62,11 @@ namespace engine::render {
 		// in GPU flight, either because none was submitted or the device was drained.
 		void Abandon(uint32_t slot);
 
+		// Marks the slot's pool holds now. Grows after an overflow, up to MARKS.
+		uint32_t Capacity(uint32_t slot) const {
+			return slot < SLOTS ? Capacities[slot] : 0;
+		}
+
 		bool Pending(uint32_t slot) const {
 			return slot < SLOTS && InFlight[slot];
 		}
@@ -63,10 +74,15 @@ namespace engine::render {
 		static double Between(const double *times, uint32_t from, uint32_t to);
 
 	  private:
+		bool Remake(uint32_t slot, uint32_t capacity);
+
 		void *Device = nullptr;
 		void *Pools[SLOTS]{};
 		bool InFlight[SLOTS]{};
 		uint32_t Counts[SLOTS]{};
+		uint32_t Capacities[SLOTS]{};
+		// Capacity the slot's pool is remade at on its next `Begin`.
+		uint32_t Wanted[SLOTS]{};
 		double Period = 0.0;
 		uint64_t TimestampMask = ~uint64_t{0};
 		uint32_t Queue = 0;
@@ -74,6 +90,7 @@ namespace engine::render {
 		uint32_t Active = NO_SLOT;
 		uint32_t Used = 0;
 
+		void *CreateQueryPool = nullptr;
 		void *DestroyQueryPool = nullptr;
 		void *CmdResetQueryPool = nullptr;
 		void *CmdWriteTimestamp = nullptr;

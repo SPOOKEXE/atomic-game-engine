@@ -3,6 +3,7 @@
 #include "compute/ImageGraphGpu.hpp"
 
 #include <engine/core/FrameGraph.hpp>
+#include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/render/compute/ImageGraph.hpp>
@@ -385,9 +386,7 @@ namespace engine::render {
 			if (!Timestamps.Collect(slot, times.data(), count)) continue;
 			if (count >= 2) {
 				const double microseconds = VulkanTimestamps::Between(times.data(), 0, 1) / 1000.0;
-				core::FrameGraph::Report(
-					"gpu imagegraph", core::ProfileCategory::Gpu, static_cast<float>(microseconds / 1000.0)
-				);
+				core::GpuFrameGraph::Report("gpu imagegraph", static_cast<float>(microseconds / 1000.0));
 				if (TimingSequences[slot] >= Profile.GpuTimingSequence) {
 					Profile.GpuTimingSequence = TimingSequences[slot];
 					Profile.GpuMicroseconds = microseconds;

@@ -1,0 +1,107 @@
+#include <engine/core/GpuFrameGraph.hpp>
+
+#include <algorithm>
+#include <atomic>
+#include <mutex>
+#include <set>
+#include <string>
+
+namespace engine::core {
+	namespace {
+		struct State {
+			std::mutex Lock;
+			std::vector<FrameSpan> Pending;
+			// Interned names. A set node never moves, so a view into one lives
+			// for the process.
+			std::set<std::string, std::less<>> Names;
+			uint32_t Frames = 0;
+			size_t Dropped = 0;
+			// End of the last placed span in the open device frame.
+			float Cursor = 0.0f;
+		};
+
+		State &Shared() {
+			static State state;
+			return state;
+		}
+
+		std::atomic<bool> Enabled{false};
+		std::atomic<bool> Precise{false};
+
+		std::string_view Intern(State &state, std::string_view name) {
+			auto found = state.Names.find(name);
+			if (found == state.Names.end()) found = state.Names.emplace(name).first;
+			return *found;
+		}
+	}
+
+	void GpuFrameGraph::SetEnabled(bool enabled) {
+		if (Enabled.exchange(enabled) == enabled || enabled) return;
+		State &state = Shared();
+		std::lock_guard lock(state.Lock);
+		state.Pending.clear();
+		state.Frames = 0;
+		state.Dropped = 0;
+		state.Cursor = 0.0f;
+	}
+
+	bool GpuFrameGraph::IsEnabled() {
+		return Enabled.load(std::memory_order_relaxed);
+	}
+
+	void GpuFrameGraph::SetPrecise(bool precise) {
+		Precise.store(precise, std::memory_order_relaxed);
+	}
+
+	bool GpuFrameGraph::IsPrecise() {
+		return Precise.load(std::memory_order_relaxed);
+	}
+
+	void GpuFrameGraph::Report(std::string_view name, float milliseconds, float startMilliseconds) {
+		if (!IsEnabled()) return;
+		State &state = Shared();
+		std::lock_guard lock(state.Lock);
+		FrameSpan span;
+		span.Name = Intern(state, name);
+		span.StartMilliseconds = startMilliseconds >= 0.0f ? startMilliseconds : state.Cursor;
+		span.Milliseconds = milliseconds;
+		span.SelfMilliseconds = milliseconds;
+		span.Category = ProfileCategory::Gpu;
+		span.Reported = true;
+		state.Cursor = std::max(state.Cursor, span.StartMilliseconds + milliseconds);
+		state.Pending.push_back(span);
+	}
+
+	void GpuFrameGraph::EndDeviceFrame() {
+		if (!IsEnabled()) return;
+		State &state = Shared();
+		std::lock_guard lock(state.Lock);
+		state.Frames++;
+		state.Cursor = 0.0f;
+	}
+
+	void GpuFrameGraph::ReportDropped(size_t count) {
+		if (!IsEnabled() || count == 0) return;
+		State &state = Shared();
+		std::lock_guard lock(state.Lock);
+		state.Dropped += count;
+	}
+
+	void GpuFrameGraph::Drain(GpuFrameSample &into) {
+		into.Spans.clear();
+		State &state = Shared();
+		{
+			std::lock_guard lock(state.Lock);
+			into.Spans.swap(state.Pending);
+			into.Frames = state.Frames;
+			into.Dropped = state.Dropped;
+			state.Frames = 0;
+			state.Dropped = 0;
+		}
+		// A producer that never closes a frame still delivered one.
+		if (into.Frames == 0 && !into.Spans.empty()) into.Frames = 1;
+		float total = 0.0f;
+		for (const FrameSpan &span : into.Spans) total += span.Milliseconds;
+		into.Milliseconds = into.Frames > 0 ? total / static_cast<float>(into.Frames) : 0.0f;
+	}
+}

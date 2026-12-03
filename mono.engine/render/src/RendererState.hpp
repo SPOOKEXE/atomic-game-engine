@@ -37,6 +37,7 @@
 #include "weather/WeatherGpu.hpp"
 #include "weather/WeatherTemporal.hpp"
 
+#include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/types/AABB.hpp>
@@ -526,6 +527,18 @@ namespace engine::render {
 		std::unordered_map<uint32_t, double> WallTimings;
 		ProfilingTier ProfileTier = ProfilingTier::Full;
 		uint32_t ProfileSampleRate = 4;
+
+		// Whether passes get their own timestamp range. Off while the GPU frame
+		// graph is open without its precise breakdown: the frame then carries one
+		// range, `gpu frame`, from `FrameOpenedMark` to its submit.
+		bool PassMarksWanted() const {
+			return ProfileTier == ProfilingTier::Full &&
+				   (!core::GpuFrameGraph::IsEnabled() || core::GpuFrameGraph::IsPrecise());
+		}
+		bool FrameMarkWanted() const {
+			return ProfileTier == ProfilingTier::Full && !PassMarksWanted();
+		}
+		uint32_t FrameOpenedMark = VulkanTimestamps::MARKS;
 		size_t DroppedProfileMarks = 0;
 
 		// The frame-graph span name for each pass's *device* time, keyed by the

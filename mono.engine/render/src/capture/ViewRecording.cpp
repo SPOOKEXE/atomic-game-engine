@@ -1526,6 +1526,8 @@ namespace engine::render {
 		if ((State->BatchFirst || !State->BatchActive) && timingSlot < VulkanTimestamps::SLOTS) {
 			State->PendingMarks[timingSlot].clear();
 			State->PendingCaptureTimings[timingSlot].clear();
+			State->FrameOpenedMark =
+				State->FrameMarkWanted() ? State->Timestamps.Mark(command) : VulkanTimestamps::MARKS;
 		}
 		openedMark = VulkanTimestamps::MARKS;
 		timedCommand = command;

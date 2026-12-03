@@ -5,6 +5,7 @@
 #include "presentation/GpuDrawPackets.hpp"
 
 #include <engine/core/FrameGraph.hpp>
+#include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 
@@ -112,6 +113,11 @@ namespace engine::render {
 		Statistics Last;
 		DeviceStatistics CompletedDevice;
 		std::array<std::array<QueryBank, ATOMIC_GPU_QUEUE_COUNT>, 3> QueryBanks;
+		// Resolved times per recorder and queue, reused by `Collect`. Too large
+		// for the stack once pools can grow to `VulkanTimestamps::MARKS`.
+		std::vector<std::array<std::array<std::array<double, VulkanTimestamps::MARKS>, ATOMIC_GPU_QUEUE_COUNT>, 3>>
+			CollectTimes = std::vector<
+				std::array<std::array<std::array<double, VulkanTimestamps::MARKS>, ATOMIC_GPU_QUEUE_COUNT>, 3>>(1);
 		std::array<std::array<uint32_t, ATOMIC_GPU_QUEUE_COUNT>, 3> FailedQuerySlots{};
 		PFN_vkCreateSemaphore CreateSemaphore = nullptr;
 		PFN_vkDestroySemaphore DestroySemaphore = nullptr;
@@ -253,8 +259,7 @@ namespace engine::render {
 				if (!SDL_WaitForGPUFences(Device, true, &flight.Fence, 1)) return false;
 				SDL_ReleaseGPUFence(Device, flight.Fence);
 				CompletedDevice = {.Sequence = flight.Sequence};
-				std::array<std::array<std::array<double, VulkanTimestamps::MARKS>, ATOMIC_GPU_QUEUE_COUNT>, 3>
-					times{};
+				auto &times = CollectTimes.front();
 				std::array<std::array<uint32_t, ATOMIC_GPU_QUEUE_COUNT>, 3> counts{};
 				for (const auto &timing : flight.Timings) {
 					auto &count = counts[timing.Recorder][timing.Queue];
@@ -271,10 +276,9 @@ namespace engine::render {
 						VulkanTimestamps::Between(values.data(), timing.From, timing.To) / 1000.0;
 					CompletedDevice.Microseconds[timing.Queue] += microseconds;
 					++CompletedDevice.Samples[timing.Queue];
-					core::FrameGraph::Report(
-						timing.Label, core::ProfileCategory::Gpu, static_cast<float>(microseconds / 1000.0)
-					);
+					core::GpuFrameGraph::Report(timing.Label, static_cast<float>(microseconds / 1000.0));
 				}
+				if (!flight.Timings.empty()) core::GpuFrameGraph::EndDeviceFrame();
 				for (auto semaphore : flight.Semaphores)
 					DestroySemaphore(Api->Device, semaphore, nullptr);
 				return true;

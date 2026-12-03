@@ -873,7 +873,8 @@ namespace engine::render {
 		ENGINE_PROFILE_CAT("particles.step", core::ProfileCategory::Render);
 		static const core::Name PARTICLE_STEP_NAME("particle-step");
 		const uint32_t openedMark =
-			timingSlot < VulkanTimestamps::SLOTS ? Timestamps.Mark(command) : VulkanTimestamps::MARKS;
+			timingSlot < VulkanTimestamps::SLOTS && PassMarksWanted() ? Timestamps.Mark(command)
+																	   : VulkanTimestamps::MARKS;
 		uint32_t dispatches = 0;
 
 		const uint32_t word = static_cast<uint32_t>(sizeof(uint32_t));
@@ -1070,7 +1071,7 @@ namespace engine::render {
 			dispatches++;
 		}
 
-		if (timingSlot < VulkanTimestamps::SLOTS) {
+		if (timingSlot < VulkanTimestamps::SLOTS && PassMarksWanted()) {
 			const uint32_t closedMark = Timestamps.Mark(command);
 			if (openedMark < VulkanTimestamps::MARKS && closedMark < VulkanTimestamps::MARKS) {
 				PendingMarks[timingSlot].push_back({PARTICLE_STEP_NAME, openedMark, closedMark});
@@ -2118,7 +2119,8 @@ namespace engine::render {
 		output.buffer = state.States;
 		static const core::Name name("gpu-particle-field");
 		const uint32_t opened =
-			timingSlot < VulkanTimestamps::SLOTS ? Timestamps.Mark(command) : VulkanTimestamps::MARKS;
+			timingSlot < VulkanTimestamps::SLOTS && PassMarksWanted() ? Timestamps.Mark(command)
+																	   : VulkanTimestamps::MARKS;
 		auto *pass = SDL_BeginGPUComputePass(command, nullptr, 0, &output, 1);
 		if (pass == nullptr) return {};
 		SDL_BindGPUComputePipeline(pass, GpuParticleFieldStep);
@@ -2126,7 +2128,7 @@ namespace engine::render {
 		SDL_PushGPUComputeUniformData(command, 0, &uniforms, sizeof(uniforms));
 		SDL_DispatchGPUCompute(pass, (state.ActiveCount + 255u) / 256u, 1, 1);
 		SDL_EndGPUComputePass(pass);
-		if (timingSlot < VulkanTimestamps::SLOTS) {
+		if (timingSlot < VulkanTimestamps::SLOTS && PassMarksWanted()) {
 			const uint32_t closed = Timestamps.Mark(command);
 			if (opened < VulkanTimestamps::MARKS && closed < VulkanTimestamps::MARKS)
 				PendingMarks[timingSlot].push_back({name, opened, closed});

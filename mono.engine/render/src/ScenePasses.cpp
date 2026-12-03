@@ -177,7 +177,7 @@ namespace engine::render {
 		const auto now = std::chrono::steady_clock::now();
 		State->WallTimings[timedName.Id()] +=
 			std::chrono::duration<double, std::micro>(now - openedWall).count();
-		if (State->ProfileTier == ProfilingTier::Full && timingSlot < VulkanTimestamps::SLOTS) {
+		if (State->PassMarksWanted() && timingSlot < VulkanTimestamps::SLOTS) {
 			const uint32_t closedMark = State->Timestamps.Mark(timedCommand);
 			if (openedMark < VulkanTimestamps::MARKS && closedMark < VulkanTimestamps::MARKS) {
 				State->PendingMarks[timingSlot].push_back({timedName, openedMark, closedMark});
@@ -232,10 +232,10 @@ namespace engine::render {
 		timedName = name;
 		timedCommand = recordedCommand != nullptr ? recordedCommand : command;
 		openedWall = std::chrono::steady_clock::now();
-		openedMark = State->ProfileTier == ProfilingTier::Full && timingSlot < VulkanTimestamps::SLOTS
+		openedMark = State->PassMarksWanted() && timingSlot < VulkanTimestamps::SLOTS
 						 ? State->Timestamps.Mark(timedCommand)
 						 : VulkanTimestamps::MARKS;
-		if (State->ProfileTier == ProfilingTier::Full && timingSlot < VulkanTimestamps::SLOTS &&
+		if (State->PassMarksWanted() && timingSlot < VulkanTimestamps::SLOTS &&
 			openedMark >= VulkanTimestamps::MARKS) {
 			DroppedNodeMarks++;
 		}

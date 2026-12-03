@@ -3,6 +3,7 @@
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/FrameGraph.hpp>
+#include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/weather/Simulation.hpp>
@@ -163,9 +164,7 @@ namespace engine::render {
 				if (!state.Timings->Collect(slot, times, count) || count < 2) continue;
 				const float milliseconds =
 					static_cast<float>(VulkanTimestamps::Between(times, 0, 1) / 1000000.0);
-				core::FrameGraph::Report(
-					"gpu weather stateful transaction", core::ProfileCategory::Gpu, milliseconds
-				);
+				core::GpuFrameGraph::Report("gpu weather stateful transaction", milliseconds);
 				core::Metrics::SetGauge("render.weather.stateful.gpu_milliseconds", milliseconds);
 			}
 		}
