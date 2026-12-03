@@ -84,15 +84,20 @@ namespace engine::wormhole {
 		return std::max(0.25 * OpeningInradius(shape), rim);
 	}
 
+	double FrameClearance(const WormholeShape &shape) {
+		return std::min(0.01, 0.1 * OpeningInradius(shape));
+	}
+
 	size_t FramePieces(const WormholeShape &shape, std::span<FramePiece, MAX_FRAME_PIECES> out) {
 		if (!IsThinShape(shape)) return 0;
+		const double clearance = FrameClearance(shape);
 		const double width = FrameWidth(shape);
 		const double half = 0.5 * width;
 		const double depth = SlabHalfDepth(shape);
 		switch (shape.Kind) {
 		case ShapeKind::Box: {
-			const double x = Floor(shape.Size.X);
-			const double y = Floor(shape.Size.Y);
+			const double x = Floor(shape.Size.X) + clearance;
+			const double y = Floor(shape.Size.Y) + clearance;
 			out[0] = {{0.0, y + half, 0.0}, {x + width, half, depth}, 0.0};
 			out[1] = {{0.0, -(y + half), 0.0}, {x + width, half, depth}, 0.0};
 			out[2] = {{x + half, 0.0, 0.0}, {half, y, depth}, 0.0};
@@ -102,8 +107,8 @@ namespace engine::wormhole {
 		case ShapeKind::Prism: {
 			// Edge normals point down, up-right and up-left; each box's local X is
 			// its normal, and it runs past both corners to close the wedge there.
-			const double inradius = OpeningInradius(shape);
-			const double along = Floor(shape.Size.X) + width * std::sqrt(3.0);
+			const double inradius = OpeningInradius(shape) + clearance;
+			const double along = Floor(shape.Size.X) + (width + clearance) * std::sqrt(3.0);
 			for (size_t edge = 0; edge < 3; ++edge) {
 				const double angle = -0.5 * std::numbers::pi + double(edge) * 2.0 * std::numbers::pi / 3.0;
 				const double reach = inradius + half;
@@ -113,9 +118,9 @@ namespace engine::wormhole {
 		}
 		default: {
 			// Flat boxes around a circle: their inner faces sit on the chords of
-			// the outline, so the opening is the inscribed polygon and no gap
-			// opens between two boxes at the outline.
-			const double radius = Floor(shape.Size.X);
+			// the outline grown by the clearance, so the opening is the inscribed
+			// polygon and no gap opens between two boxes at the outline.
+			const double radius = Floor(shape.Size.X) + clearance;
 			const double inner = radius * std::cos(std::numbers::pi / double(FRAME_DISC_PIECES));
 			const double band = width + radius - inner;
 			const double along = (inner + band) * std::tan(std::numbers::pi / double(FRAME_DISC_PIECES));

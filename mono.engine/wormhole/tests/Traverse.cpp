@@ -24,7 +24,7 @@ namespace {
 	}
 }
 
-TEST_CASE("A doorway captures only through its opening, and its frame covers every bent point around it") {
+TEST_CASE("A doorway captures only through its opening, and its frame covers every bent point past its clearance") {
 	const std::array<WormholeShape, 3> doors{
 		WormholeShape{.Kind = ShapeKind::Disc, .Size = {0.6, 0.6, 0.03}, .Depth = 0.15, .Softness = 0.05},
 		WormholeShape{.Kind = ShapeKind::Box, .Size = {0.6, 0.4, 0.03}, .Depth = 0.15, .Softness = 0.05},
@@ -40,8 +40,10 @@ TEST_CASE("A doorway captures only through its opening, and its frame covers eve
 		const std::optional<double> through = FirstCapture(door, {0.0, 0.0, -1.0}, {0.0, 0.0, 1.0});
 		REQUIRE(through);
 		CHECK(std::abs(-1.0 + 2.0 * *through + (0.03 + EffectiveSoftness(door))) < 1e-3);
-		// Every point near the outline that is not flat on the sheet and not
-		// in the capture region lies inside a frame box.
+		// Every point near the outline, past the frame's clearance, that is not
+		// flat on the sheet and not in the capture region lies inside a frame box.
+		const double clearance = FrameClearance(door);
+		CHECK(clearance > 0.0);
 		for (int index = 0; index < 720; ++index) {
 			const double angle = index * 2.0 * std::numbers::pi / 720.0;
 			for (double out = 0.0; out < 0.2; out += 0.01) {
@@ -50,6 +52,7 @@ TEST_CASE("A doorway captures only through its opening, and its frame covers eve
 				double reach = 0.0;
 				while (OpeningDistance(door, point.X * reach, point.Y * reach) < 0.0) reach += 1e-3;
 				point = point * (reach + out);
+				if (out < clearance + 2e-3) continue;
 				const bool bent = ShapeDistance(door, point) <= EffectiveSoftness(door);
 				if (!bent || CaptureDistance(door, point) <= 0.0) continue;
 				bool covered = false;

@@ -12,9 +12,13 @@
 // |z| <= Z + Softness. Everything else near a doorway is its frame.
 //
 // Frame. A doorway's frame is a band of solid boxes around the opening outline,
-// from the outline outward by FrameWidth, as thick as the capture slab. It is
-// wide enough to cover the rim blend, so no body can reach bent space except
-// through the opening. Disc frames are FRAME_DISC_PIECES boxes on the
+// from FrameClearance outside the outline outward by FrameWidth, as thick as
+// the capture slab. It covers the rim blend except that clearance, so no body
+// can reach bent space except through the opening or by skimming the outline.
+// The clearance keeps the frame's inner faces off a floor, wall or ceiling
+// flush with the opening's edge: a body resting on such a floor sits a
+// millimetre or so into it, and a frame face flush with the floor would stop
+// it at the doorway. Disc frames are FRAME_DISC_PIECES boxes on the
 // outline's chords (the opening is the inscribed polygon), Box frames four,
 // Prism frames three. The caller places them in each world through its mouth.
 //
@@ -56,8 +60,11 @@ namespace engine::wormhole {
 	// 0 when `from` is already inside, empty when it never does.
 	std::optional<double> FirstCapture(const WormholeShape &shape, Double3 from, Double3 to);
 
-	// How far a doorway's frame reaches out from the opening outline.
+	// How far a doorway's frame reaches out from its inner faces.
 	double FrameWidth(const WormholeShape &shape);
+	// The gap between the opening outline and the frame's inner faces: 1 cm, or
+	// a tenth of the opening's inradius for a smaller opening.
+	double FrameClearance(const WormholeShape &shape);
 	// One frame box in mouth-local coordinates, turned by TurnZ radians about Z.
 	struct FramePiece {
 		Double3 Centre;

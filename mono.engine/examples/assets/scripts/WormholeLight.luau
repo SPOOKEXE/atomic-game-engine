@@ -36,10 +36,10 @@ local function block(name: string, size: Vector3, at: Vector3, colour: Color3): 
 	return part
 end
 
--- A closed room on a floor whose top is 1 cm above y = 0, where the doorway
--- opening starts.
+-- A closed room on a floor whose top is at y = 0, where the doorway opening
+-- starts.
 local function room(name: string, origin: Vector3)
-	block(name .. "Floor", Vector3.new(ROOM, 1, ROOM), origin + Vector3.new(0, -0.49, 0), GREY)
+	block(name .. "Floor", Vector3.new(ROOM, 1, ROOM), origin + Vector3.new(0, -0.5, 0), GREY)
 	block(name .. "Ceiling", Vector3.new(ROOM, 1, ROOM), origin + Vector3.new(0, HEIGHT + 0.5, 0), GREY)
 	for _, side in {-1, 1} do
 		block(name .. "Side", Vector3.new(1, HEIGHT, ROOM), origin + Vector3.new(side * (ROOM / 2 + 0.5), HEIGHT / 2, 0), GREY)

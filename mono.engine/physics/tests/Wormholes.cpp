@@ -10,14 +10,18 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/physics/Characters.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Wormholes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/testing/Suite.hpp>
@@ -67,15 +71,20 @@ namespace {
 		{"cylinder", WormholeShape::Cylinder, {0.5f, 0.5f, 0.4f}},
 	};
 
-	// A world with a mouth pair, physics, the wormhole systems and no gravity.
+	// A world with a mouth pair, physics, the wormhole systems and no gravity,
+	// or with gravity and walking characters when `walkers` is set.
 	struct Throat {
 		Store World{"physics.wormholes"};
 		Scheduler Ticks;
 		Entity A;
 		Entity B;
 
-		explicit Throat(const Shaped &shape, float depth = 0.15f, float softness = 0.05f) {
+		explicit Throat(const Shaped &shape, float depth = 0.15f, float softness = 0.05f, bool walkers = false) {
 			engine::scene::RegisterSceneClasses();
+			if (walkers) {
+				engine::scene::InstallServices(World);
+				World.SetResource(engine::scene::Gravity{});
+			}
 			engine::physics::PreparePhysicsWorld(World);
 			A = Mouth({0, 0, 0});
 			B = Mouth(MOUTH_B);
@@ -86,8 +95,13 @@ namespace {
 			mouth.Depth = depth;
 			mouth.Softness = softness;
 			Ticks.Add("test.previous", Phase::PreSimulation, engine::scene::CapturePreviousTransforms);
+			if (walkers) engine::scene::RegisterGravitySystem(Ticks);
 			engine::physics::RegisterPhysicsSystems(Ticks);
-			engine::physics::RegisterWormholeSystems(Ticks);
+			// The character systems register the wormhole systems too.
+			if (walkers)
+				engine::physics::RegisterCharacterSystems(Ticks);
+			else
+				engine::physics::RegisterWormholeSystems(Ticks);
 		}
 
 		Entity Mouth(Vector3 position) {
@@ -486,4 +500,38 @@ TEST_CASE("A rider follows its moving mouth, and a spinning exit adds its spin",
 	REQUIRE(motion != nullptr);
 	// wB = omegaB + R (wA - omegaA): the ball did not spin, mouth A did not turn.
 	CHECK(std::abs(motion->Angular.Y - spin) < 0.05f);
+}
+
+TEST_CASE("A character walks through a square doorway whose opening starts at its floor", "[physics][wormhole]") {
+	// A 5 by 7 doorway with a 1 mm throat, its opening's bottom edge level with
+	// the floor's top on both sides, as a doorway in a wall stands.
+	Throat throat({"doorway", WormholeShape::Box, {2.5f, 3.5f, 0.05f}}, 0.001f, 0.0f, true);
+	for (const Entity mouth : {throat.A, throat.B}) {
+		const Vector3 at = throat.At(mouth) + Vector3{0.0f, 3.5f, 0.0f};
+		throat.World.Set(mouth, engine::scene::Transform{CFrame{at}});
+		engine::scene::PartDesc floor;
+		floor.Size = Vector3{30.0f, 2.0f, 30.0f};
+		floor.Frame = CFrame{Vector3{at.X, -1.0f, 0.0f}};
+		throat.World.SetParent(engine::scene::MakePart(throat.World, floor), engine::scene::WorkspaceOf(throat.World));
+	}
+	const Entity model =
+		engine::scene::MakeCharacter(throat.World, engine::scene::CharacterDesc{.Frame = CFrame{Vector3{0.0f, 0.0f, -4.0f}}});
+	const auto *rig = throat.World.Get<engine::scene::Character>(model);
+	REQUIRE(rig != nullptr);
+	const Entity root = rig->Root;
+	const Entity steering = rig->Humanoid;
+	float furthest = -10.0f;
+	for (int tick = 0; tick < 240 && throat.At(root).X < 50.0f; ++tick) {
+		throat.World.GetMutable<engine::scene::Humanoid>(steering)->MoveDirection = {0.0f, 0.0f, 1.0f};
+		throat.Tick();
+		furthest = std::max(furthest, throat.At(root).Z);
+	}
+	CAPTURE(furthest);
+	CHECK(throat.At(root).X > 50.0f);
+	CHECK(throat.Count(WormholeCrossingKind::Commit) == 1);
+	// It keeps walking on the floor beyond mouth B.
+	throat.World.GetMutable<engine::scene::Humanoid>(steering)->MoveDirection = {0.0f, 0.0f, 1.0f};
+	throat.Tick(30);
+	CHECK(throat.At(root).Z > 1.0f);
+	CHECK(std::abs(throat.At(root).Y - 0.5f * engine::scene::CHARACTER_HEIGHT) < 0.1f);
 }
