@@ -290,7 +290,11 @@ namespace engine::scene {
 				   id == ecs::Components::Assigned<WorldMembershipMemo>() ||
 				   id == ecs::Components::Assigned<LocalTransparency>() ||
 				   id == ecs::Components::Assigned<PortalTransitSeen>() ||
-				   id == ecs::Components::Assigned<PortalCrossingState>();
+				   id == ecs::Components::Assigned<PortalCrossingState>() ||
+				   // Throat state crosses as `PortalBodyCopy::Wormhole`, never as rows.
+				   id == ecs::Components::Assigned<WormholeRider>() ||
+				   id == ecs::Components::Assigned<WormholeRiding>() ||
+				   id == ecs::Components::Assigned<WormholeTraveller>();
 		}
 
 		const PortalNodeCopy *Find(const PortalBodyCopy &body, std::string_view key) {
@@ -512,6 +516,12 @@ namespace engine::scene {
 						writer.WriteString(reference);
 				}
 			}
+			// Appended last and only when present, so a body without one is
+			// byte-identical to the form journals already hold.
+			if (body.Wormhole) {
+				writer.WriteBool(true);
+				WriteWormholeCarry(writer, *body.Wormhole);
+			}
 		}
 	}
 
@@ -645,6 +655,17 @@ namespace engine::scene {
 							copy.Type;
 						return false;
 					}
+					body.Nodes[index].Components.push_back(std::move(copy));
+				}
+				// A throat rider's collider is parked on its rider; the copy
+				// carries it as an ordinary row so the class stays whole.
+				if (const auto *rider = store.Get<WormholeRider>(entity);
+					rider && rider->HadCollider && !store.Has<Collider>(entity)) {
+					PortalComponentCopy copy;
+					copy.Type = "scene.Collider";
+					ByteWriter writer;
+					ecs::Components::Describe(ecs::Components::Of<Collider>()).Write(writer, &rider->Parked, 1);
+					copy.Bytes.assign(writer.Bytes().begin(), writer.Bytes().end());
 					body.Nodes[index].Components.push_back(std::move(copy));
 				}
 				auto &components = body.Nodes[index].Components;
@@ -863,6 +884,14 @@ namespace engine::scene {
 				node.Components.push_back(std::move(component));
 			}
 			body.Nodes.push_back(std::move(node));
+		}
+		if (!input.Failed() && !input.AtEnd()) {
+			WormholeCarry carry;
+			if (!input.ReadBool() || !ReadWormholeCarry(input, carry)) {
+				reader.Fail();
+				return false;
+			}
+			body.Wormhole = std::move(carry);
 		}
 		std::string failure;
 		if (input.Failed() || !input.AtEnd() || !ValidatePortalBody(body, failure)) {

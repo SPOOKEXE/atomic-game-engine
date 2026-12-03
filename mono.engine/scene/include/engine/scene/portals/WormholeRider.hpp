@@ -8,6 +8,8 @@
 //
 // @tier L7 · shared
 
+#include <engine/core/Bytes.hpp>
+#include <engine/core/Name.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
@@ -47,7 +49,8 @@ namespace engine::scene {
 	// A parked body keeps its `Transform` at the projection of the state (side
 	// by the sign of w, through that mouth) with its entry rotation, and loses
 	// `Simulated`, `Motion` and `Collider` until it leaves; the removed values
-	// are held here. No wire form: same-world riders are local to the authority.
+	// are held here. No wire form: observers read `WormholeRiding`, and a
+	// cross-world handoff carries `WormholeCarry`.
 	//
 	// @since v0.26
 	struct WormholeRider {
@@ -80,7 +83,98 @@ namespace engine::scene {
 		bool HadCollider = false;
 		bool WasSimulated = false;
 		bool HadMotion = false;
+		// A cross-world handoff sealed this state: the rider is not stepped
+		// until the transfer commits (the body leaves) or is cancelled.
+		bool Sealed = false;
 	};
+
+	// The replicated view of a body rider, written by the authority every tick
+	// a `WormholeRider` exists and removed with it. A remote observer draws the
+	// body at its lens-apparent place from it, and a client predicting that
+	// body adopts it as its own rider, so prediction continues through the
+	// throat instead of starting over. Mouths are entity ids, which a replica
+	// shares with its authority.
+	//
+	// @since v0.26
+	struct WormholeRiding {
+		ecs::Entity MouthA;
+		ecs::Entity MouthB;
+		double Position[4] = {};
+		double Direction[4] = {};
+		double Axes[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+		double Speed = 0.0;
+		WormholeRiderKind Kind = WormholeRiderKind::Body;
+		uint8_t EntrySide = 0;
+		uint8_t AuthoritySide = 0;
+		bool Offered = false;
+	};
+
+	// Copies a rider into its replicated view.
+	WormholeRiding RidingOf(const WormholeRider &rider);
+
+	// A rider's state carried by a cross-world handoff, relative to the
+	// source's real mouth: side 0 is the mouth the source world owns, side 1
+	// its stand-in. The destination's own pair has these the other way round,
+	// so `AdmitWormholeCarry` maps side 0 onto its stand-in. Everything is
+	// mouth-local, so the two worlds need not share coordinates for traversal.
+	//
+	// @since v0.26
+	struct WormholeCarry {
+		double Position[4] = {};
+		double Direction[4] = {};
+		double Axes[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+		double Speed = 0.0;
+		core::CFrame Entry;
+		core::Vector3 Size{1.0f, 1.0f, 1.0f};
+		float Depth = 0.5f;
+		float Squash = 1.0f;
+		float Softness = 0.1f;
+		core::Vector3 Angular;
+		// The parked collider in its registered codec, empty when none.
+		std::vector<std::byte> Collider;
+		// The source's real mouth frame, to pick between several pairs to one world.
+		core::CFrame SourceMouth;
+		WormholeShape Shape = WormholeShape::Sphere;
+		WormholeRiderKind Kind = WormholeRiderKind::Body;
+		uint8_t EntrySide = 0;
+		uint8_t AuthoritySide = 0;
+		bool Offered = false;
+		bool WasSimulated = false;
+		bool HadMotion = false;
+	};
+
+	// Writes a carry into a bounded wire form, and reads it back. A read
+	// refuses non-finite values, unknown enums and oversized collider bytes.
+	void WriteWormholeCarry(core::ByteWriter &writer, const WormholeCarry &carry);
+	bool ReadWormholeCarry(core::ByteReader &reader, WormholeCarry &out);
+
+	// Captures the body rider on `entity` of a cross-world pair. False when
+	// there is none or its pair is not cross-world.
+	bool CaptureWormholeCarry(const ecs::Store &store, ecs::Entity entity, WormholeCarry &out);
+
+	// Makes an admitted body a rider of this world's pair to `sourceWorld`: it
+	// is parked, and its `Transform` is put at the rider's projection. With
+	// several pairs to that world, the one whose stand-in is nearest the
+	// carry's source mouth. False, with the body untouched, when there is none.
+	bool AdmitWormholeCarry(
+		ecs::Store &store, ecs::Entity entity, const WormholeCarry &carry, core::Name sourceWorld
+	);
+
+	// One cross-world mouth this world owns, for interest and image demand.
+	struct WormholeRoute {
+		// This world's real mouth and the stand-in for the far one.
+		ecs::Entity Mouth;
+		ecs::Entity StandIn;
+		core::CFrame MouthFrame;
+		core::CFrame StandInFrame;
+		// Radius of the sphere around each mouth inside which a body or eye
+		// can reach the throat or see through it: the lens bound.
+		float Reach = 0.0f;
+		core::Name DestinationWorld;
+	};
+
+	// Appends every resolved cross-world pair in this store.
+	void GatherWormholeRoutes(const ecs::Store &store, std::vector<WormholeRoute> &out);
 
 	// Bookkeeping for things moved by an owner rather than by physics: a
 	// camera's controller, a script or a tween. A relative owner (a fly
@@ -142,6 +236,6 @@ namespace engine::scene {
 		uint32_t Index = 0;
 	};
 
-	// Registers the rider, traveller and frame piece types.
+	// Registers the rider, riding, traveller and frame piece types.
 	void RegisterWormholeRiderComponents();
 }

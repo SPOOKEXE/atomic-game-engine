@@ -263,17 +263,25 @@ namespace engine::physics {
 			return found;
 		}
 
-		// The earliest capture of a world segment over every mouth.
+		// The earliest capture of a world segment.
 		struct Capture {
 			const Pair *Into = nullptr;
 			MouthSide Side = MouthSide::A;
 			double Fraction = 2.0;
 		};
 
+		// Whether a side's mouth is a stand-in for another world's mouth.
+		bool Remote(const Pair &pair, MouthSide side) {
+			return pair.State.RemoteSide == IndexOf(side);
+		}
+
+		// The earliest capture over every mouth this world owns. A stand-in's
+		// surroundings are another world's, so nothing here enters through it.
 		Capture FirstCaptureOf(const std::vector<Pair> &pairs, const Vector3 &from, const Vector3 &to) {
 			Capture best;
 			for (const Pair &pair : pairs) {
 				for (const MouthSide side : {MouthSide::A, MouthSide::B}) {
+					if (Remote(pair, side)) continue;
 					const std::optional<double> fraction = wormhole::FirstCapture(
 						pair.Shape, PointToChart(pair, side, from), PointToChart(pair, side, to)
 					);
@@ -533,6 +541,62 @@ namespace engine::physics {
 		}
 	}
 
+	namespace {
+		// The authority's riders, published for observers: one riding per body
+		// rider, none without one. A replica only reads them.
+		void SyncRidings(ecs::Store &store) {
+			if (store.AdoptOnly()) return;
+			std::vector<std::pair<ecs::Entity, scene::WormholeRiding>> riding;
+			store.Each<const scene::WormholeRider>([&](ecs::Entity entity, const scene::WormholeRider &rider) {
+				if (rider.Kind == scene::WormholeRiderKind::Body || rider.Kind == scene::WormholeRiderKind::Character)
+					riding.emplace_back(entity, scene::RidingOf(rider));
+			});
+			std::vector<ecs::Entity> stale;
+			store.Each<const scene::WormholeRiding>([&](ecs::Entity entity, const scene::WormholeRiding &) {
+				const auto *rider = store.Get<scene::WormholeRider>(entity);
+				if (rider == nullptr ||
+					(rider->Kind != scene::WormholeRiderKind::Body && rider->Kind != scene::WormholeRiderKind::Character))
+					stale.push_back(entity);
+			});
+			for (const ecs::Entity entity : stale)
+				store.Remove<scene::WormholeRiding>(entity);
+			for (const auto &[entity, value] : riding)
+				store.Set(entity, value);
+		}
+
+		// A body this replica simulates (its own predicted character) that the
+		// authority says is riding, and that is not riding here yet: it takes
+		// the authority's state and is parked, so prediction carries on through
+		// the throat, including after arriving from another world mid-throat.
+		void AdoptRidings(ecs::Store &store, const std::vector<Pair> &pairs) {
+			std::vector<std::pair<ecs::Entity, scene::WormholeRiding>> adopt;
+			store.Each<const scene::WormholeRiding>([&](ecs::Entity entity, const scene::WormholeRiding &riding) {
+				if (!store.Has<scene::WormholeRider>(entity) && store.Has<scene::Simulated>(entity))
+					adopt.emplace_back(entity, riding);
+			});
+			for (const auto &[entity, riding] : adopt) {
+				const Pair *pair = FindPair(pairs, riding.MouthA, riding.MouthB);
+				if (pair == nullptr) continue;
+				scene::WormholeRider stored;
+				stored.MouthA = riding.MouthA;
+				stored.MouthB = riding.MouthB;
+				std::copy(std::begin(riding.Position), std::end(riding.Position), stored.Position);
+				std::copy(std::begin(riding.Direction), std::end(riding.Direction), stored.Direction);
+				std::copy(std::begin(riding.Axes), std::end(riding.Axes), stored.Axes);
+				stored.Speed = riding.Speed;
+				stored.Kind = riding.Kind;
+				stored.EntrySide = riding.EntrySide;
+				stored.AuthoritySide = riding.AuthoritySide;
+				stored.Offered = riding.Offered;
+				if (const scene::Transform *placed = store.Get<scene::Transform>(entity))
+					stored.Entry = placed->Frame;
+				StoreShape(stored, *pair);
+				Park(store, entity, stored);
+				store.Set(entity, stored);
+			}
+		}
+	}
+
 	size_t PlaceWormholeFrames(ecs::Store &store) {
 		const std::vector<Pair> pairs = ResolvePairs(store);
 		struct Wanted {
@@ -546,6 +610,8 @@ namespace engine::physics {
 		for (const Pair &pair : pairs) {
 			const size_t count = wormhole::FramePieces(pair.Shape, pieces);
 			for (const MouthSide side : {MouthSide::A, MouthSide::B}) {
+				// The stand-in's frame is the far world's to build.
+				if (Remote(pair, side)) continue;
 				const ecs::Entity mouth = side == MouthSide::A ? pair.A : pair.B;
 				for (size_t index = 0; index < count; ++index) {
 					const wormhole::FramePiece &piece = pieces[index];
@@ -596,6 +662,7 @@ namespace engine::physics {
 	size_t StepWormholeRiders(ecs::Store &store) {
 		const std::vector<Pair> pairs = ResolvePairs(store);
 		const double seconds = PhysicsStepSeconds(store);
+		if (store.AdoptOnly()) AdoptRidings(store, pairs);
 
 		// Existing body riders: one tick along the surface.
 		std::vector<ecs::Entity> bodies;
@@ -606,6 +673,8 @@ namespace engine::physics {
 		});
 		for (const ecs::Entity entity : bodies) {
 			scene::WormholeRider stored = *store.Get<scene::WormholeRider>(entity);
+			// A sealed cross-world handoff owns this state until it resolves.
+			if (stored.Sealed) continue;
 			const Pair *pair = FindPair(pairs, stored.MouthA, stored.MouthB);
 			if (pair == nullptr || !FollowEdits(stored, *pair)) {
 				Eject(store, entity, stored);
@@ -613,6 +682,8 @@ namespace engine::physics {
 			}
 			wormhole::WormholeRider rider = LoadRider(stored);
 			wormhole::RiderAxes axes = LoadAxes(stored);
+			const wormhole::WormholeRider before = rider;
+			const wormhole::RiderAxes axesBefore = axes;
 			const MouthSide entry = SideFromIndex(stored.EntrySide);
 			if (stored.Kind == scene::WormholeRiderKind::Character) {
 				// Forward along the throat: the move input, read in the entry
@@ -631,13 +702,19 @@ namespace engine::physics {
 			const wormhole::RiderStep step = wormhole::AdvanceOrientedRider(
 				pair->Shape, rider, axes, seconds, wormhole::RiderSettings(pair->Shape)
 			);
+			// Leaving through a stand-in is the far world's to finish: the
+			// rider waits at the edge of the throat for its handoff to seal.
+			if (step.Left && Remote(*pair, step.LeftSide)) {
+				rider = before;
+				axes = axesBefore;
+			}
 			StoreRider(stored, rider, axes);
 			UpdateAuthority(store, entity, stored, *pair);
 			if (step.Lost) {
 				Eject(store, entity, stored);
 				continue;
 			}
-			if (step.Left) {
+			if (step.Left && !Remote(*pair, step.LeftSide)) {
 				ReleaseBody(store, entity, stored, *pair, step, axes);
 				continue;
 			}
@@ -658,7 +735,10 @@ namespace engine::physics {
 		// Parts an owner moves are watched once they are near a mouth: from then
 		// on each tick compares the owner's write with the last one, which
 		// does not depend on when in the tick a script ran.
-		if (pairs.empty()) return bodies.size() + owned.size();
+		if (pairs.empty()) {
+			SyncRidings(store);
+			return bodies.size() + owned.size();
+		}
 		std::vector<ecs::Entity> watch;
 		store.Each<const scene::Transform>([&](ecs::Entity entity, const scene::Transform &placed) {
 			if (store.Has<scene::Simulated>(entity) || store.Has<scene::WormholeTraveller>(entity) ||
@@ -730,13 +810,14 @@ namespace engine::physics {
 			StoreRider(stored, rider, axes);
 			UpdateAuthority(store, entity, stored, *capture.Into);
 			++captured;
-			if (step.Left) {
+			if (step.Left && !Remote(*capture.Into, step.LeftSide)) {
 				ReleaseBody(store, entity, stored, *capture.Into, step, axes);
 				continue;
 			}
 			store.Set(entity, stored);
 			store.Set(entity, scene::Transform{CFrame(Projection(*capture.Into, rider), candidate.To.Rotation())});
 		}
+		SyncRidings(store);
 		return bodies.size() + owned.size() + captured;
 	}
 

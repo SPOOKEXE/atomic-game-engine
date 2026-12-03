@@ -17,6 +17,15 @@
 // `scene::WormholeCrossingLog` as Offer, Commit past a band of a quarter of the
 // depth, or Cancel when the rider returns first.
 //
+// Cross-world pairs (`scene::Wormhole::DestinationWorld`): nothing is captured
+// through the stand-in mouth and no frame is built around it, and a rider that
+// reaches the stand-in's flat sheet is held at the edge of the throat rather
+// than released here; `script`'s wormhole transfer seals it (`Sealed`, no
+// longer stepped) and the far world's server continues it from that state.
+//
+// Observers: the authority publishes each body rider as `scene::WormholeRiding`;
+// a replica adopts one for a body it simulates itself and has no rider for.
+//
 // @tier L8 · shared
 
 #include <engine/ecs/Scheduler.hpp>
@@ -33,8 +42,9 @@ namespace engine::physics {
 	size_t PlaceWormholeFrames(ecs::Store &store);
 
 	// Advances every body and kinematic rider by one tick, then captures
-	// bodies and parts whose tick segment entered a mouth. PostSimulation,
-	// after the solver, so the segment is where the tick really went.
+	// bodies and parts whose tick segment entered a mouth, then publishes the
+	// ridings. PostSimulation, after the solver, so the segment is where the
+	// tick really went.
 	//
 	// @return Riders alive after the call.
 	size_t StepWormholeRiders(ecs::Store &store);

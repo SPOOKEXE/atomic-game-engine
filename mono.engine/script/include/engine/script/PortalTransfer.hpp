@@ -196,6 +196,21 @@ namespace engine::script {
 		std::string &failure,
 		std::optional<scene::PortalBodySweep> sweep = std::nullopt
 	);
+	// Starts a transfer of a throat rider on a cross-world wormhole pair to
+	// that pair's world. The offered body carries the rider's mouth-local
+	// state; the source keeps simulating until the rider passes the authority
+	// band, then seals that state, and the destination continues it as a rider
+	// of its own pair. The map is identity: the stand-in mouth is placed where
+	// the far mouth is.
+	bool BeginWormholeTransfer(
+		ecs::Store &store, ecs::Entity rider, PortalTransferId &out, std::string &failure
+	);
+	// Drives wormhole handoffs from each rider's authority state, which is
+	// what `scene::WormholeCrossingLog` records: Offer (w past 0 toward a
+	// stand-in) begins a transfer, Commit (past the band) lets it seal, and
+	// Cancel (back across 0 first) cancels it. A refused offer is retried while
+	// the rider still wants to cross. Installed as `wormhole.transfer`.
+	void PumpWormholeTransfers(ecs::Store &store);
 	// Advances pending transfer stages at the world's tick boundary.
 	void PumpPortalTransfers(ecs::Store &store);
 	// Registers portal transfer systems.

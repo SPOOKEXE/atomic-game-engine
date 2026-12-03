@@ -9,6 +9,14 @@
 // file only holds what an author sets and resolves it into copies, so a
 // headless world means the same thing and no world pointer reaches a renderer.
 //
+// Cross-world mouths use a local stand-in, the way `Portal::DestinationWorld`
+// does: a mouth with a valid `DestinationWorld` is this world's real mouth,
+// and the mouth it names is a stand-in placed where the far world's mouth is.
+// The pair is resolved and drawn as usual; the stand-in's side is marked
+// remote, its cube comes from the far world's renderer, nothing is captured
+// or released through it here, and a rider that commits to it continues on
+// the far world's server. Each world authors its own half the same way.
+//
 // Planar `Portal` is a separate path and is untouched by this one.
 //
 // @tier L7 · shared
@@ -45,8 +53,14 @@ namespace engine::scene {
 		// store; the far world is `DestinationWorld`.
 		ecs::Entity Destination;
 
-		// Which world side B shows, or an invalid name for this one. Read by
-		// nothing yet: cross-world wormholes are a later phase.
+		// The world the other mouth is really in, or an invalid name for this
+		// one. When valid, `Destination` is a local stand-in for that world's
+		// mouth: it is placed where the far mouth is, its side shows the far
+		// world, and this mouth's throat parameters define the pair. Same
+		// contract as `Portal::DestinationWorld`; exact when both worlds share
+		// a coordinate frame, otherwise the far frame is baked into the
+		// stand-in's placement. Traversal does not depend on it, because a
+		// rider's state is mouth-local.
 		core::Name DestinationWorld = {};
 
 		// Shape dimensions in studs, per `WormholeShape`. Each in (0, 100000];
@@ -80,6 +94,9 @@ namespace engine::scene {
 		uint8_t Reserved[2] = {};
 	};
 
+	// `WormholeState::RemoteSide` of a pair whose mouths are both in this world.
+	inline constexpr uint8_t WORMHOLE_LOCAL_PAIR = 2;
+
 	// One resolved mouth pair, copied across the presentation boundary. Its
 	// throat fields are the effective values (`wormhole::Sanitized`), and
 	// LensRadius is the effective radius, never zero.
@@ -98,6 +115,11 @@ namespace engine::scene {
 		// The authored lens radius; zero still means derived.
 		float LensRadius = 0.0f;
 		WormholeShape Shape = WormholeShape::Sphere;
+		// The side (0 A, 1 B) whose mouth is a stand-in for a mouth in
+		// RemoteWorld, or WORMHOLE_LOCAL_PAIR.
+		uint8_t RemoteSide = WORMHOLE_LOCAL_PAIR;
+		// The far world of a cross-world pair; invalid otherwise. Process-local.
+		core::Name RemoteWorld;
 	};
 
 	// Pairs per presentation snapshot. Each pair costs two environment cubes
@@ -126,7 +148,8 @@ namespace engine::scene {
 	};
 
 	// Copies parked riders and the active camera's throat state for the pairs
-	// already resolved into `pairs`. Riders of pairs not in `pairs` are skipped.
+	// already resolved into `pairs`, then an observer's published ridings for
+	// bodies with no local rider. Riders of pairs not in `pairs` are skipped.
 	//
 	// @return How many leading entries of `riders` were written.
 	size_t ResolveWormholeRiders(
@@ -139,7 +162,8 @@ namespace engine::scene {
 	// Resolves enabled, linked mouth pairs in ascending entity order of mouth A.
 	// A pair named from both ends is reported once, from the lower id. A mouth
 	// already in an earlier pair is skipped. Non-finite or degenerate frames
-	// are refused.
+	// are refused, and so is a pair whose two mouths both name a world. A
+	// cross-world pair takes its throat from the mouth that names the world.
 	//
 	// @return How many leading entries of `out` were written.
 	size_t ResolveWormholes(const ecs::Store &store, std::span<WormholeState> out);

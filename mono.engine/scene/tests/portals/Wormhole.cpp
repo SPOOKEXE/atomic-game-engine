@@ -7,12 +7,15 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
+#include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <cmath>
 #include <limits>
+#include <vector>
 
 TEST_SUITE_ID("engine.scene.wormhole")
 
@@ -207,4 +210,114 @@ TEST_CASE("wormhole rows round trip and invalid rows are refused", "[scene][worm
 		type.Read(badReader, &ignored, 1);
 		CHECK(badReader.Failed());
 	}
+}
+
+TEST_CASE("a cross-world pair marks its stand-in remote and takes its throat from the real mouth", "[scene][wormhole]") {
+	engine::scene::RegisterSceneClasses();
+	Store store("wormhole.remote");
+	const Entity standIn = Mouth(store, {50, 0, 0});
+	const Entity real = Mouth(store, {0, 0, 0});
+	REQUIRE(SetDestination(store, real, standIn));
+	REQUIRE(SetDestination(store, standIn, real));
+	store.GetMutable<Wormhole>(real)->DestinationWorld = Name("far");
+	store.GetMutable<Wormhole>(real)->Depth = 0.2f;
+	store.GetMutable<Wormhole>(standIn)->Depth = 0.4f;
+
+	std::array<WormholeState, engine::scene::MAX_SCENE_WORMHOLES> resolved;
+	REQUIRE(engine::scene::ResolveWormholes(store, resolved) == 1);
+	// The stand-in has the lower id, so it is side A, and A is the remote side.
+	CHECK(resolved[0].EntityA == standIn.Id);
+	CHECK(resolved[0].RemoteSide == 0);
+	CHECK(resolved[0].RemoteWorld == Name("far"));
+	CHECK(resolved[0].Depth == 0.2f);
+
+	std::vector<engine::scene::WormholeRoute> routes;
+	engine::scene::GatherWormholeRoutes(store, routes);
+	REQUIRE(routes.size() == 1);
+	CHECK(routes[0].Mouth == real);
+	CHECK(routes[0].StandIn == standIn);
+	CHECK(routes[0].Reach == resolved[0].LensRadius);
+
+	// Two real mouths naming worlds is not a pair.
+	store.GetMutable<Wormhole>(standIn)->DestinationWorld = Name("other");
+	CHECK(engine::scene::ResolveWormholes(store, resolved) == 0);
+}
+
+TEST_CASE("a carried rider continues on the far pair at the same place, either side order", "[scene][wormhole]") {
+	using engine::scene::WormholeCarry;
+	using engine::scene::WormholeRider;
+	engine::scene::RegisterSceneClasses();
+	// Near: real mouth A at the origin, stand-in B where far's mouth is.
+	Store near("wormhole.near");
+	const Entity nearReal = Mouth(near, {0, 0, 0});
+	const Entity nearStandIn = Mouth(near, {100, 0, 0});
+	REQUIRE(SetDestination(near, nearReal, nearStandIn));
+	near.GetMutable<Wormhole>(nearReal)->DestinationWorld = Name("far");
+	near.GetMutable<Wormhole>(nearReal)->Shape = WormholeShape::Disc;
+	near.GetMutable<Wormhole>(nearReal)->Size = {0.6f, 0.6f, 0.03f};
+
+	const Entity body = near.Create();
+	near.Set(body, Transform{.Frame = CFrame{Vector3{0, 0, 0}}});
+	WormholeRider rider;
+	rider.MouthA = nearReal;
+	rider.MouthB = nearStandIn;
+	const double position[4] = {0.1, 0.05, 0.02, 0.04};
+	const double direction[4] = {0.0, 0.6, 0.0, 0.8};
+	std::copy(std::begin(position), std::end(position), rider.Position);
+	std::copy(std::begin(direction), std::end(direction), rider.Direction);
+	rider.Speed = 3.0;
+	rider.Shape = WormholeShape::Disc;
+	rider.Size = {0.6f, 0.6f, 0.03f};
+	rider.AuthoritySide = 1;
+	near.Set(body, rider);
+
+	WormholeCarry carry;
+	REQUIRE(engine::scene::CaptureWormholeCarry(near, body, carry));
+	ByteWriter writer;
+	engine::scene::WriteWormholeCarry(writer, carry);
+	ByteReader reader(writer.Bytes());
+	WormholeCarry decoded;
+	REQUIRE(engine::scene::ReadWormholeCarry(reader, decoded));
+	CHECK(reader.AtEnd());
+	CHECK(decoded.Position[3] == carry.Position[3]);
+
+	for (const bool standInFirst : {false, true}) {
+		INFO("stand-in first " << standInFirst);
+		Store far("wormhole.far");
+		const Entity first = Mouth(far, standInFirst ? Vector3{0, 0, 0} : Vector3{100, 0, 0});
+		const Entity second = Mouth(far, standInFirst ? Vector3{100, 0, 0} : Vector3{0, 0, 0});
+		const Entity farReal = standInFirst ? second : first;
+		const Entity farStandIn = standInFirst ? first : second;
+		REQUIRE(SetDestination(far, farReal, farStandIn));
+		if (standInFirst) REQUIRE(SetDestination(far, farStandIn, farReal));
+		far.GetMutable<Wormhole>(farReal)->DestinationWorld = Name("near");
+		far.GetMutable<Wormhole>(farReal)->Shape = WormholeShape::Disc;
+		far.GetMutable<Wormhole>(farReal)->Size = {0.6f, 0.6f, 0.03f};
+		const Entity arrived = far.Create();
+		far.Set(arrived, Transform{});
+		REQUIRE(engine::scene::AdmitWormholeCarry(far, arrived, decoded, Name("near")));
+		const auto *landed = far.Get<WormholeRider>(arrived);
+		REQUIRE(landed != nullptr);
+		// The same point of the same surface: equal |w|, and authority on far's real side.
+		CHECK(std::abs(landed->Position[3]) == std::abs(position[3]));
+		const uint8_t farRealSide = landed->MouthA == farReal ? 0 : 1;
+		CHECK(landed->AuthoritySide == farRealSide);
+		CHECK(far.Has<engine::scene::WormholeRiding>(arrived));
+		// Shared frame: the body is drawn where near drew it through the stand-in.
+		CHECK((far.Get<Transform>(arrived)->Frame.Position - Vector3{100.1f, 0.05f, -0.02f}).Magnitude() < 1e-4f);
+
+		// Carried back, side 0 is far's real mouth: the disc's side swap
+		// (z and w negated) of what near sent, whichever order far used.
+		WormholeCarry again;
+		REQUIRE(engine::scene::CaptureWormholeCarry(far, arrived, again));
+		const double swapped[4] = {decoded.Position[0], decoded.Position[1], -decoded.Position[2], -decoded.Position[3]};
+		for (size_t index = 0; index < 4; ++index)
+			CHECK(again.Position[index] == swapped[index]);
+	}
+
+	// No pair to the source world: refused, body untouched.
+	Store lonely("wormhole.lonely");
+	const Entity nobody = lonely.Create();
+	CHECK_FALSE(engine::scene::AdmitWormholeCarry(lonely, nobody, decoded, Name("near")));
+	CHECK_FALSE(lonely.Has<WormholeRider>(nobody));
 }

@@ -183,10 +183,11 @@ scene.Portal | On a portal pane: the part it leads to, which world's contents it
 scene.PortalProxy | A piece of the far room, made and unmade inside a single tick, so a body standing in a portal has the other side's floor under it. Never replicated.
 scene.PortalTransit | How many times a body has been through a portal seam and what yaw the last crossing turned it by. `CrossPortals` writes it and it travels with the body.
 scene.PortalTransitSeen | Which `PortalTransit::Serial` this viewer has already snapped its interpolation for, so one crossing is corrected once and never twice.
-scene.Wormhole | One wormhole mouth: the other mouth it pairs with (this one is side A), the far world's name, the mouth shape and size, and the throat's depth, squash, rim softness and lens radius. Resolved into a bounded pair snapshot the renderer lenses and captures from.
+scene.Wormhole | One wormhole mouth: the other mouth it pairs with (this one is side A), the far world's name (which makes the other mouth a stand-in for that world's), the mouth shape and size, and the throat's depth, squash, rim softness and lens radius. Resolved into a bounded pair snapshot the renderer lenses and captures from.
 scene.WormholeCrossingLog | The authority protocol steps (Offer, Commit, Cancel) recorded at throat centres since the last read, capped so an unread log stays bounded.
 scene.WormholeFramePiece | One static box of a doorway mouth's frame, made and moved by physics from its mouth so the opening is the only way into bent space.
 scene.WormholeRider | A body or camera inside a throat: its point, direction, speed and carried axes on the 4D surface, and the collider and motion parked while it rides.
+scene.WormholeRiding | The replicated view of a body rider, so observers draw it lensed and a predicting client continues it through the throat.
 scene.WormholeTraveller | What an owner-moved thing (a camera's controller, a script, a tween) wrote last and what this system wrote back, so its moves carry through a mouth smoothly.
 scene.PostProcessing | Resource: the fragment shader that replaces the engine's own tonemap for this world. An invalid name leaves the default pass in place.
 scene.PreviousTransform | Where `Transform::Frame` stood when the current tick began. The presentation pass blends between the two so drawing stays smooth between ticks.
