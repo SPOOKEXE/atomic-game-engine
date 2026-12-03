@@ -27,9 +27,12 @@
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <array>
+#include <cmath>
 #include <client/Replicated.hpp>
+#include <cmath>
 #include <memory>
 #include <span>
 #include <vector>
@@ -50,11 +53,12 @@ using engine::scene::WormholeRider;
 using engine::scene::WormholeRiding;
 
 namespace {
-	constexpr float FRAME_SECONDS = 1.0f / 60.0f;
-
 	// An authority world with a sphere mouth pair 100 studs apart and a ball
-	// rolling into mouth A, and its replica over a loopback connection.
+	// rolling into mouth A, and its replica over a loopback connection, both
+	// ticked at `rate` frames a second.
 	struct Link {
+		int Rate;
+		float FrameSeconds;
 		std::vector<std::unique_ptr<engine::net::Transport>> Transports;
 		Store World{"wormhole.authority"};
 		Scheduler WorldSystems;
@@ -67,7 +71,7 @@ namespace {
 		Entity Ball = NULL_ENTITY;
 		Entity Ada = NULL_ENTITY;
 
-		Link() {
+		explicit Link(int rate) : Rate(rate), FrameSeconds(1.0f / float(rate)) {
 			engine::parallel::Jobs::Start(1);
 			engine::scene::EnsureClassTree();
 			engine::scene::RegisterSceneComponents();
@@ -130,33 +134,38 @@ namespace {
 			engine::parallel::Jobs::Stop();
 		}
 
+		// Frames covering `seconds`.
+		int FramesIn(double seconds) const {
+			return int(std::lround(seconds * Rate));
+		}
+
 		Link(const Link &) = delete;
 		Link &operator=(const Link &) = delete;
 
 		void Tick() {
-			Now += FRAME_SECONDS;
+			Now += FrameSeconds;
 			++Beat;
 			World.ClearChanges();
-			World.SetFrame(FRAME_SECONDS, 0.0f);
-			WorldSystems.Tick(World, FRAME_SECONDS);
+			World.SetFrame(FrameSeconds, 0.0f);
+			WorldSystems.Tick(World, FrameSeconds);
 			Server->Poll(Now);
 			Server->Publish(World, Beat, Now);
 			Server->Advance(Now);
 			Client->Poll(Replica, Now);
 			client::ForgetReplicatedRows(Replica, Client->Forgotten());
 			Client->ClearForgotten();
-			Replica.SetFrame(FRAME_SECONDS, 0.0f);
-			ReplicaSystems.Tick(Replica, FRAME_SECONDS);
+			Replica.SetFrame(FrameSeconds, 0.0f);
+			ReplicaSystems.Tick(Replica, FrameSeconds);
 			Replica.FlushSignals();
 			Client->Advance(Now);
 		}
 
 		// Joins, then names the viewer the way a client's join notice does.
 		void Join() {
-			for (int tick = 0; tick < 300 && !Client->Joined(); ++tick)
+			for (int tick = 0; tick < FramesIn(5.0) && !Client->Joined(); ++tick)
 				Tick();
 			REQUIRE(Client->Joined());
-			for (int tick = 0; tick < 10; ++tick)
+			for (int tick = 0; tick < FramesIn(1.0 / 6.0); ++tick)
 				Tick();
 			const Entity players = engine::scene::ServiceOf(Replica, engine::ecs::Classes::Find(Name("Players")));
 			REQUIRE(players != NULL_ENTITY);
@@ -184,13 +193,15 @@ namespace {
 }
 
 TEST_CASE("an observer draws a remote throat rider once, from its riding", "[client][replication][wormhole]") {
-	Link link;
+	const int rate = GENERATE(30, 60, 144, 240);
+	CAPTURE(rate);
+	Link link(rate);
 	link.Join();
 	// The authority's ball enters the throat; its riding crosses the wire.
 	bool rode = false;
 	bool drawnOnce = false;
 	bool observed = false;
-	for (int tick = 0; tick < 240; ++tick) {
+	for (int tick = 0; tick < link.FramesIn(4.0); ++tick) {
 		link.Tick();
 		rode = rode || link.World.Has<WormholeRider>(link.Ball);
 		const Entity ball = link.ReplicaBall();
@@ -214,12 +225,14 @@ TEST_CASE("an observer draws a remote throat rider once, from its riding", "[cli
 }
 
 TEST_CASE("a replica predicting a body adopts its riding and carries it out of mouth B", "[client][replication][wormhole]") {
-	Link link;
+	const int rate = GENERATE(30, 60, 144, 240);
+	CAPTURE(rate);
+	Link link(rate);
 	link.Join();
 	// This client predicts the ball: the authority hands it to Ada.
 	REQUIRE(engine::scene::SetNetworkOwner(link.World, link.Ball, link.Ada));
 	bool adopted = false;
-	for (int tick = 0; tick < 240 && !adopted; ++tick) {
+	for (int tick = 0; tick < link.FramesIn(4.0) && !adopted; ++tick) {
 		link.Tick();
 		const Entity ball = link.ReplicaBall();
 		adopted = ball != NULL_ENTITY && link.Replica.Has<WormholeRider>(ball);
@@ -233,7 +246,7 @@ TEST_CASE("a replica predicting a body adopts its riding and carries it out of m
 	// Drawn once even while the replica holds both a rider and a riding.
 	engine::scene::WormholeRiderState first;
 	CHECK(link.Drawn(first) == 1);
-	for (int tick = 0; tick < 240 && link.Replica.Has<WormholeRider>(ball); ++tick)
+	for (int tick = 0; tick < link.FramesIn(4.0) && link.Replica.Has<WormholeRider>(ball); ++tick)
 		link.Tick();
 	CHECK_FALSE(link.Replica.Has<WormholeRider>(ball));
 	CHECK(link.Replica.Get<engine::scene::Transform>(ball)->Frame.Position.X > 50.0f);

@@ -14,6 +14,7 @@
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <array>
 #include <filesystem>
@@ -47,6 +48,8 @@ namespace {
 
 TEST_CASE("wormhole doors lead to their gardens, the hall and the hallway's far half", "[examples][wormhole]") {
 	using namespace engine;
+	const int rate = GENERATE(30, 60, 144, 240);
+	CAPTURE(rate);
 	const StagedAssets assets;
 	ecs::Store store("wormhole.doors");
 	ecs::Scheduler systems;
@@ -83,8 +86,8 @@ TEST_CASE("wormhole doors lead to their gardens, the hall and the hallway's far 
 	INFO(runtime->LastError());
 	REQUIRE(runtime->Run(spawn));
 	// Long enough to cross about fifteen studs at twenty studs per second.
-	for (int tick = 0; tick < 60 * 2; ++tick)
-		systems.Tick(store, 1.0f / 60.0f);
+	for (int tick = 0; tick < rate * 2; ++tick)
+		systems.Tick(store, 1.0f / float(rate));
 	for (const Shot &shot : shots) {
 		const ecs::Entity ball = store.FindFirstChild(scene::WorkspaceOf(store), shot.Name);
 		REQUIRE(ball != ecs::NULL_ENTITY);

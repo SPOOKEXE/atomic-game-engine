@@ -16,6 +16,7 @@
 #include <engine/world/Universe.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <array>
 #include <filesystem>
@@ -50,11 +51,13 @@ namespace {
 		core::Vector3 High;
 	};
 
-	// A demo loaded with physics and wormhole traversal, gravity off.
+	// A demo loaded with physics and wormhole traversal, gravity off, ticked at
+	// 30, 60, 144 or 240 frames a second, one per Catch2 generator run.
 	struct Demo {
 		ecs::Store Store{"wormhole.demo"};
 		ecs::Scheduler Systems;
 		std::shared_ptr<script::Runtime> Runtime;
+		int Rate = GENERATE(30, 60, 144, 240);
 
 		explicit Demo(const char *scene) {
 			physics::PreparePhysicsWorld(Store);
@@ -87,14 +90,15 @@ namespace {
 				number(roll.Velocity.Y) + "," + number(roll.Velocity.Z) + "))";
 			INFO(Runtime->LastError());
 			REQUIRE(Runtime->Run(spawn));
-			for (int tick = 0; tick < int(roll.Seconds * 60.0f); ++tick)
-				Systems.Tick(Store, 1.0f / 60.0f);
+			for (int tick = 0; tick < int(roll.Seconds * float(Rate)); ++tick)
+				Systems.Tick(Store, 1.0f / float(Rate));
 			const ecs::Entity ball = Store.FindFirstChild(scene::WorkspaceOf(Store), "DemoBall");
 			REQUIRE(ball != ecs::NULL_ENTITY);
 			return Store.Get<scene::Transform>(ball)->Frame.Position;
 		}
 
 		void Check(const Roll &roll) {
+			INFO("at " << Rate << " frames a second");
 			const core::Vector3 at = Rolled(roll);
 			std::cout << "wormhole demo ball: " << at.X << ", " << at.Y << ", " << at.Z << '\n';
 			CHECK(at.X >= roll.Low.X);

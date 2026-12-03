@@ -385,8 +385,12 @@ TEST_CASE(
 }
 
 TEST_CASE("turning back before the band cancels the handoff, after it is a new crossing back", "[script][wormhole]") {
+	const int framesPerSecond = GENERATE(30, 60, 144, 240);
 	const bool impaired = GENERATE(false, true);
-	Worlds worlds(60, impaired ? Impairment{150, 30, 5, true, true} : Impairment{}, false);
+	CAPTURE(framesPerSecond, impaired);
+	// Frames covering `seconds` at this rate.
+	const auto frames = [&](int seconds) { return seconds * framesPerSecond; };
+	Worlds worlds(framesPerSecond, impaired ? Impairment{150, 30, 5, true, true} : Impairment{}, false);
 	const ecs::Entity ball = worlds.Ball({0.0f, 0.0f, -2.0f}, {0.0f, 0.0f, 1.0f});
 	const scene::BodyIdentity identity = worlds.IdentityOf(ball);
 	const auto turn = [&](const Worlds::Copy &copy) {
@@ -401,7 +405,7 @@ TEST_CASE("turning back before the band cancels the handoff, after it is a new c
 
 	// Before the band: offered, then turned back across w = 0.
 	bool turned = false;
-	for (int tick = 0; tick < 240 && !turned; ++tick) {
+	for (int tick = 0; tick < frames(4) && !turned; ++tick) {
 		worlds.Tick();
 		const auto copies = worlds.Copies(identity);
 		REQUIRE(copies.size() == 1);
@@ -413,7 +417,7 @@ TEST_CASE("turning back before the band cancels the handoff, after it is a new c
 		}
 	}
 	REQUIRE(turned);
-	for (int tick = 0; tick < 240; ++tick) {
+	for (int tick = 0; tick < frames(4); ++tick) {
 		worlds.Tick();
 		REQUIRE(worlds.Copies(identity).size() == 1);
 	}
@@ -438,7 +442,7 @@ TEST_CASE("turning back before the band cancels the handoff, after it is a new c
 	});
 	// Out of far's mouth, sent straight back into it: a new crossing, far to near.
 	bool turnedInFar = false;
-	for (int tick = 0; tick < 600 && !turnedInFar; ++tick) {
+	for (int tick = 0; tick < frames(10) && !turnedInFar; ++tick) {
 		worlds.Tick();
 		copies = worlds.Copies(identity);
 		REQUIRE(copies.size() <= 1);
@@ -452,7 +456,7 @@ TEST_CASE("turning back before the band cancels the handoff, after it is a new c
 	}
 	REQUIRE(turnedInFar);
 	bool home = false;
-	for (int tick = 0; tick < 600 && !home; ++tick) {
+	for (int tick = 0; tick < frames(10) && !home; ++tick) {
 		worlds.Tick();
 		copies = worlds.Copies(identity);
 		REQUIRE(copies.size() <= 1);
