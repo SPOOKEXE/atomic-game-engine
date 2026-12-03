@@ -375,6 +375,18 @@ vec3 ExitColour(MarchResult result, vec3 momentum) {
 			float high = sqrt(discriminant);
 			float lowGap = CubeGap(own, start);
 			float highGap = CubeGap(own, start + line * high);
+			// Through a doorway the estimate can land short of the hit (a
+			// floor seen from above, farther along the line than the cube saw
+			// straight down it), and the bracket then moves out once. Texel.z
+			// is +1 for every shape but the sphere, whose estimate in front of
+			// what the cube saw is a silhouette edge, where the estimate itself
+			// is the better answer.
+			if (lowGap > 0.0 && highGap >= 0.0 && pass.Texel.z > 0.0) {
+				low = high;
+				lowGap = highGap;
+				high = 2.0 * high + lens;
+				highGap = CubeGap(own, start + line * high);
+			}
 			// Illinois: an end kept twice in a row has its gap halved, so a
 			// grazing wall (one end barely moves under plain regula falsi)
 			// still converges in a few reads.

@@ -1808,3 +1808,87 @@ TEST_CASE("a side wall running out from a wide doorway's edge keeps straight str
 	REQUIRE(wall > 2000);
 	CHECK(same * 100 >= wall * 95);
 }
+
+// Parallax through a doorway seen from above: the WormholeDoors hub's view of
+// its triangle door, onto a garden floor 60 m across. Every ray through the
+// opening falls to that floor, farther along its line than the cube saw
+// straight down it, so the first
+// estimate lands short of the hit. A search that stops there reads the sky
+// above the floor and draws black rows across the opening.
+TEST_CASE("a doorway seen from above shows the far floor in every row", "[render][gpu][wormhole][.]") {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	const core::Name pipeline("wormhole.gpu.above");
+	InstallPipeline(fixture.Render, pipeline);
+	const core::Name block = AddBox(fixture, "wormhole.gpu.above.box");
+	constexpr float HALF_SIDE = 2.2f;
+	const float inradius = HALF_SIDE / std::sqrt(3.0f);
+	const core::Vector3 mouthA{0.0f, inradius, 0.0f};
+	const core::Vector3 mouthB{1000.0f, inradius, 0.0f};
+	scene::DrawInstance floor;
+	floor.Source = 50;
+	floor.Mesh = block;
+	floor.Frame = core::CFrame(core::Vector3{1000.0f, -0.5f, -20.0f});
+	floor.HalfExtent = {30.0f, 0.5f, 30.0f};
+	floor.Tint = {0.5f, 0.25f, 0.8f};
+	floor.EmissiveTint = {0.5f, 0.25f, 0.8f};
+	floor.EmissiveStrength = 1.0f;
+	floor.CastShadow = false;
+
+	constexpr uint32_t SIDE = 256;
+	SceneTarget target{SIDE, SIDE};
+	View view;
+	view.World = 443;
+	view.WorldName = core::Name("wormhole.gpu.above.world");
+	view.Pipeline = pipeline;
+	view.Target = &target;
+	view.Camera.FieldOfViewRadians = 0.3f;
+	view.Camera.NearPlane = 0.05f;
+	view.Camera.FarPlane = 1000.0f;
+	view.Instances = std::span(&floor, 1);
+	view.OverrideLighting = true;
+	const glm::dvec3 eye{-8.0, 4.0, 16.0};
+	view.CameraFrame = core::CFrame::LookAt({-8.0f, 4.0f, 16.0f}, mouthA);
+	scene::WormholeState pair;
+	pair.FrameA = core::CFrame{mouthA};
+	pair.FrameB = core::CFrame{mouthB};
+	pair.EntityA = 1;
+	pair.EntityB = 2;
+	pair.Shape = scene::WormholeShape::Prism;
+	pair.Size = {HALF_SIDE, HALF_SIDE, 0.05f};
+	pair.Depth = 0.001f;
+	pair.Softness = 0.02f;
+	view.Lighting.Wormholes[0] = pair;
+	view.Lighting.WormholeCount = 1;
+	OverlayImage overlay;
+	for (int frame = 0; frame < 4; ++frame)
+		(void)fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+	const auto image = CaptureHalf(fixture.Render, OUTPUT, SIDE, SIDE);
+
+	const glm::mat4 inverse =
+		glm::inverse(scene::ResolveCamera(view.CameraFrame, view.Camera, 1.0f).ViewProjection);
+	size_t opening = 0;
+	size_t floorSeen = 0;
+	for (uint32_t y = 0; y < SIDE; ++y) {
+		for (uint32_t x = 0; x < SIDE; ++x) {
+			const glm::vec2 uv{(float(x) + 0.5f) / SIDE, (float(y) + 0.5f) / SIDE};
+			const glm::vec4 clip = inverse * glm::vec4(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f, 0.5f, 1.0f);
+			const glm::dvec3 ray = glm::normalize(glm::dvec3(clip) / double(clip.w) - eye);
+			if (!(ray.z < -1e-6)) continue;
+			// Where the ray crosses the doorway, in the mouth's frame, well
+			// inside the triangle (apex up, centred on the incentre).
+			const glm::dvec3 at = eye + ray * (-eye.z / ray.z) - glm::dvec3(mouthA.X, mouthA.Y, mouthA.Z);
+			const double margin = 0.25;
+			if (at.y < -inradius + margin || at.y > 2.0 * inradius - 2.0 * margin) continue;
+			const double halfWidth = HALF_SIDE * (2.0 * inradius - at.y) / (3.0 * inradius);
+			if (std::abs(at.x) > halfWidth - 2.0 * margin) continue;
+			++opening;
+			const glm::vec4 &pixel = image[y * SIDE + x];
+			floorSeen += pixel.b > 0.1f && pixel.b > pixel.g * 1.5f ? 1 : 0;
+		}
+	}
+	std::cout << "wormhole doorway from above: opening pixels=" << opening << " showing the floor=" << floorSeen
+			  << '\n';
+	REQUIRE(opening > 4000);
+	CHECK(floorSeen * 1000 >= opening * 998);
+}
