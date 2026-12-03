@@ -84,6 +84,10 @@ Platform values, parallel work, storage and world ticking.
 
   `mono.engine/parallel/`
 
+- @subpage md_mono_8engine_2wormhole_2AGENTS "wormhole"
+
+  `mono.engine/wormhole/`
+
 - @subpage md_mono_8engine_2ang_2AGENTS "ang"
 
   `mono.engine/ang/`
@@ -187,6 +191,10 @@ Content processing, scripting and transport services.
 - @subpage md_mono_8engine_2bakegraph_2AGENTS "bakegraph"
 
   `mono.engine/bakegraph/`
+
+- @subpage md_mono_8engine_2deform_2AGENTS "deform"
+
+  `mono.engine/deform/`
 
 - @subpage md_mono_8engine_2graph_2AGENTS "graph"
 
