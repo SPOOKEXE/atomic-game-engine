@@ -28,6 +28,7 @@
 #include <array>
 #include <cmath>
 #include <span>
+#include <string>
 
 TEST_SUITE_ID("engine.physics.wormholes")
 TEST_DEPENDS("engine.wormhole.rider")
@@ -402,4 +403,85 @@ TEST_CASE("Fast balls aimed at a doorway's frame bounce off it at every speed", 
 			CHECK(throat.At(ball).Z < 0.0f);
 		}
 	}
+}
+
+namespace {
+	// Moves `mouth` by `velocity` and turns it by `spin` (radians per second
+	// about Y) every tick, during the simulation, the way a script would.
+	void Drive(Throat &throat, Entity mouth, Vector3 velocity, float spin = 0.0f) {
+		throat.Ticks.Add("test.drive." + std::to_string(mouth.Id), Phase::Simulation, [mouth, velocity, spin](Store &world) {
+			const CFrame frame = world.Get<engine::scene::Transform>(mouth)->Frame;
+			const glm::quat turn = glm::angleAxis(spin * TICK, glm::vec3(0.0f, 1.0f, 0.0f));
+			world.Set(mouth, engine::scene::Transform{CFrame(frame.Position + velocity * TICK, glm::normalize(turn * frame.Rotation()))});
+		});
+	}
+}
+
+TEST_CASE("A moving exit mouth adds its velocity to a body leaving it", "[physics][wormhole]") {
+	Throat throat(SHAPES[1]);
+	const Vector3 carried{0.0f, 2.0f, 0.0f};
+	Drive(throat, throat.B, carried);
+	const Entity ball = throat.Ball({0.0f, 0.0f, -2.0f}, {0.0f, 0.0f, 4.0f});
+	bool rode = false;
+	for (int tick = 0; tick < 90; ++tick) {
+		throat.Tick();
+		rode = rode || throat.World.Has<WormholeRider>(ball);
+	}
+	REQUIRE(rode);
+	REQUIRE_FALSE(throat.World.Has<WormholeRider>(ball));
+	CHECK(throat.At(ball).X > 50.0f);
+	const auto *motion = throat.World.Get<engine::scene::Motion>(ball);
+	REQUIRE(motion != nullptr);
+	// vB = uB + R (vA - uA): a straight doorway pass, mouth A still.
+	CHECK((motion->Linear - Vector3{0.0f, 2.0f, 4.0f}).Magnitude() < 0.05f);
+}
+
+TEST_CASE("A mouth moving onto a body at rest sweeps it up and it leaves with the relative speed", "[physics][wormhole]") {
+	Throat throat(SHAPES[1]);
+	throat.Tick();
+	Drive(throat, throat.A, {0.0f, 0.0f, -3.0f});
+	const Entity ball = throat.Ball({0.0f, 0.0f, -2.0f}, {0.0f, 0.0f, 0.0f});
+	bool rode = false;
+	for (int tick = 0; tick < 120 && !(rode && !throat.World.Has<WormholeRider>(ball)); ++tick) {
+		throat.Tick();
+		rode = rode || throat.World.Has<WormholeRider>(ball);
+	}
+	REQUIRE(rode);
+	REQUIRE_FALSE(throat.World.Has<WormholeRider>(ball));
+	CHECK(throat.At(ball).X > 50.0f);
+	const auto *motion = throat.World.Get<engine::scene::Motion>(ball);
+	REQUIRE(motion != nullptr);
+	// Relative to mouth A the ball came in at +3 along Z; mouth B is still.
+	CHECK((motion->Linear - Vector3{0.0f, 0.0f, 3.0f}).Magnitude() < 0.05f);
+}
+
+TEST_CASE("A rider follows its moving mouth, and a spinning exit adds its spin", "[physics][wormhole]") {
+	Throat throat(SHAPES[0], 0.6f, 0.1f);
+	const float spin = 1.5f;
+	Drive(throat, throat.B, {0.0f, 0.0f, 0.0f}, spin);
+	Drive(throat, throat.A, {0.3f, 0.0f, 0.0f});
+	const Entity ball = throat.Ball({0.0f, 0.0f, -2.0f}, {0.0f, 0.0f, 1.5f});
+	bool rode = false;
+	for (int tick = 0; tick < 240 && !rode; ++tick) {
+		throat.Tick();
+		rode = throat.World.Has<WormholeRider>(ball);
+	}
+	REQUIRE(rode);
+	// While it rides on side A, it is drawn where its surface point is
+	// through mouth A's frame of this tick: it moves along with the mouth.
+	for (int tick = 0; tick < 10 && throat.World.Has<WormholeRider>(ball); ++tick) {
+		const auto &rider = *throat.World.Get<WormholeRider>(ball);
+		if (rider.Position[3] >= 0.0) break;
+		const Vector3 local = throat.At(ball) - throat.At(throat.A);
+		CHECK(std::abs(local.X - float(rider.Position[0])) < 1e-3f);
+		CHECK(std::abs(local.Z - float(rider.Position[2])) < 1e-3f);
+		throat.Tick();
+	}
+	for (int tick = 0; tick < 240 && throat.World.Has<WormholeRider>(ball); ++tick)
+		throat.Tick();
+	REQUIRE_FALSE(throat.World.Has<WormholeRider>(ball));
+	const auto *motion = throat.World.Get<engine::scene::Motion>(ball);
+	REQUIRE(motion != nullptr);
+	// wB = omegaB + R (wA - omegaA): the ball did not spin, mouth A did not turn.
+	CHECK(std::abs(motion->Angular.Y - spin) < 0.05f);
 }

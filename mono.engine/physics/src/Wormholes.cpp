@@ -38,12 +38,22 @@ namespace engine::physics {
 		// The authority band around w = 0, as a fraction of the throat depth.
 		constexpr double AUTHORITY_BAND = 0.25;
 
+		// How a mouth moved over the tick: its frame at the tick's start and its
+		// linear and angular velocity, from its `PreviousTransform`. Zero for a
+		// mouth that has none yet (it gets one at the end of its first tick).
+		struct MouthMotion {
+			CFrame Previous;
+			Vector3 Linear;
+			Vector3 Angular;
+		};
+
 		// One resolved pair in library terms.
 		struct Pair {
 			scene::WormholeState State;
 			wormhole::WormholeShape Shape;
 			ecs::Entity A;
 			ecs::Entity B;
+			std::array<MouthMotion, 2> Motion;
 		};
 
 		wormhole::WormholeShape LibraryShape(const scene::WormholeState &state) {
@@ -66,9 +76,52 @@ namespace engine::physics {
 			for (size_t index = 0; index < count; ++index)
 				pairs.push_back(
 					{states[index], LibraryShape(states[index]), ecs::Entity{states[index].EntityA},
-					 ecs::Entity{states[index].EntityB}}
+					 ecs::Entity{states[index].EntityB},
+					 {MouthMotion{states[index].FrameA, {}, {}}, MouthMotion{states[index].FrameB, {}, {}}}}
 				);
 			return pairs;
+		}
+
+		// Fills each mouth's motion over a tick of `seconds`.
+		void ResolveMotion(const ecs::Store &store, std::vector<Pair> &pairs, double seconds) {
+			for (Pair &pair : pairs) {
+				for (size_t side = 0; side < 2; ++side) {
+					const CFrame &now = side == 0 ? pair.State.FrameA : pair.State.FrameB;
+					MouthMotion &motion = pair.Motion[side];
+					motion = {now, Vector3::Zero, Vector3::Zero};
+					const auto *previous = store.Get<scene::PreviousTransform>(side == 0 ? pair.A : pair.B);
+					if (previous == nullptr || !(seconds > 0.0)) continue;
+					motion.Previous = previous->Frame;
+					motion.Linear = (now.Position - previous->Frame.Position) * float(1.0 / seconds);
+					// The rotation over the tick as an axis and angle, over the tick.
+					glm::quat turn = now.Rotation() * glm::conjugate(previous->Frame.Rotation());
+					if (turn.w < 0.0f) turn = -turn;
+					const float angle = 2.0f * std::acos(std::clamp(turn.w, -1.0f, 1.0f));
+					const glm::vec3 axis(turn.x, turn.y, turn.z);
+					const float length = glm::length(axis);
+					if (length > 1e-7f) {
+						const glm::vec3 spin = axis / length * (angle / float(seconds));
+						motion.Angular = {spin.x, spin.y, spin.z};
+					}
+				}
+			}
+		}
+
+		// Gives every mouth a `PreviousTransform`, so the next tick can tell how it moved.
+		void TrackMouths(ecs::Store &store, const std::vector<Pair> &pairs) {
+			for (const Pair &pair : pairs)
+				for (const ecs::Entity mouth : {pair.A, pair.B})
+					if (!store.Has<scene::PreviousTransform>(mouth))
+						if (const auto *placed = store.Get<scene::Transform>(mouth))
+							store.Set(mouth, scene::PreviousTransform{placed->Frame});
+		}
+
+		// The velocity of the point `at` carried by a moving mouth.
+		Vector3 CarriedVelocity(const MouthMotion &motion, const CFrame &mouth, const Vector3 &at) {
+			const glm::vec3 spin(motion.Angular.X, motion.Angular.Y, motion.Angular.Z);
+			const glm::vec3 arm(at.X - mouth.Position.X, at.Y - mouth.Position.Y, at.Z - mouth.Position.Z);
+			const glm::vec3 swept = glm::cross(spin, arm);
+			return motion.Linear + Vector3{swept.x, swept.y, swept.z};
 		}
 
 		const Pair *FindPair(const std::vector<Pair> &pairs, ecs::Entity a, ecs::Entity b) {
@@ -271,6 +324,9 @@ namespace engine::physics {
 			const Pair *Into = nullptr;
 			MouthSide Side = MouthSide::A;
 			double Fraction = 2.0;
+			// Where the segment entered, in world terms through the mouth's
+			// current frame.
+			Vector3 At;
 		};
 
 		// Whether a side's mouth is a stand-in for another world's mouth.
@@ -280,15 +336,20 @@ namespace engine::physics {
 
 		// The earliest capture over every mouth this world owns. A stand-in's
 		// surroundings are another world's, so nothing here enters through it.
+		// The segment's start is taken against the mouth where it was at the
+		// tick's start, so a moving mouth sweeps up what it passes over.
 		Capture FirstCaptureOf(const std::vector<Pair> &pairs, const Vector3 &from, const Vector3 &to) {
 			Capture best;
 			for (const Pair &pair : pairs) {
 				for (const MouthSide side : {MouthSide::A, MouthSide::B}) {
 					if (Remote(pair, side)) continue;
-					const std::optional<double> fraction = wormhole::FirstCapture(
-						pair.Shape, PointToChart(pair, side, from), PointToChart(pair, side, to)
-					);
-					if (fraction && *fraction < best.Fraction) best = {&pair, side, *fraction};
+					const CFrame &previous = pair.Motion[IndexOf(side)].Previous;
+					const Double3 start =
+						Scaled(ToDouble(previous.PointToObjectSpace(from)), ChartSign(pair, side));
+					const Double3 end = PointToChart(pair, side, to);
+					const std::optional<double> fraction = wormhole::FirstCapture(pair.Shape, start, end);
+					if (fraction && *fraction < best.Fraction)
+						best = {&pair, side, *fraction, PointFromChart(pair, side, start + (end - start) * *fraction)};
 				}
 			}
 			return best;
@@ -362,8 +423,12 @@ namespace engine::physics {
 		) {
 			const MouthSide entry = SideFromIndex(stored.EntrySide);
 			const glm::quat turn = TripRotation(pair, entry, step.LeftSide, axes);
-			const Vector3 velocity = VectorFromChart(pair, step.LeftSide, step.Velocity);
+			// The chart velocity is relative to the exit mouth; a moving mouth
+			// adds its own: vB = uB + R (vA - uA), with uA taken off at entry.
+			const MouthMotion &exit = pair.Motion[IndexOf(step.LeftSide)];
 			Vector3 position = PointFromChart(pair, step.LeftSide, step.Position);
+			const Vector3 velocity = VectorFromChart(pair, step.LeftSide, step.Velocity) +
+									 CarriedVelocity(exit, FrameOf(pair, step.LeftSide), position);
 			position = position + velocity * float(step.RemainingSeconds);
 			const scene::Transform *now = store.Get<scene::Transform>(entity);
 			const glm::quat rotation = now == nullptr ? glm::quat{1, 0, 0, 0} : now->Frame.Rotation();
@@ -371,7 +436,8 @@ namespace engine::physics {
 			store.Remove<scene::WormholeRider>(entity);
 			store.Set(entity, scene::Transform{placed});
 			store.Set(entity, scene::PreviousTransform{placed});
-			Unpark(store, entity, stored, velocity, Rotate(turn, stored.Angular));
+			// wB = omegaB + R (wA - omegaA), with omegaA taken off at entry.
+			Unpark(store, entity, stored, velocity, Rotate(turn, stored.Angular) + exit.Angular);
 			MarkTransit(store, entity, turn, stored.Entry.Position, placed.Position);
 		}
 
@@ -681,8 +747,14 @@ namespace engine::physics {
 	}
 
 	size_t StepWormholeRiders(ecs::Store &store) {
-		const std::vector<Pair> pairs = ResolvePairs(store);
+		std::vector<Pair> pairs = ResolvePairs(store);
 		const double seconds = PhysicsStepSeconds(store);
+		ResolveMotion(store, pairs, seconds);
+		TrackMouths(store, pairs);
+		const bool mouthsMoved = std::any_of(pairs.begin(), pairs.end(), [](const Pair &pair) {
+			return !SameFrame(pair.Motion[0].Previous, pair.State.FrameA) ||
+				   !SameFrame(pair.Motion[1].Previous, pair.State.FrameB);
+		});
 		if (store.AdoptOnly()) AdoptRidings(store, pairs);
 
 		// Existing body riders: one tick along the surface.
@@ -790,7 +862,8 @@ namespace engine::physics {
 		std::vector<Candidate> moved;
 		store.Each<const scene::Transform, const scene::PreviousTransform>(
 			[&](ecs::Entity entity, const scene::Transform &now, const scene::PreviousTransform &before) {
-				if (SameFrame(now.Frame, before.Frame)) return;
+				// A body at rest can still be swept up by a moving mouth.
+				if (!mouthsMoved && SameFrame(now.Frame, before.Frame)) return;
 				moved.push_back({entity, before.Frame, now.Frame});
 			}
 		);
@@ -806,9 +879,13 @@ namespace engine::physics {
 			if (capture.Into == nullptr) continue;
 			if (!store.Has<scene::Simulated>(entity) || !store.Has<scene::Motion>(entity)) continue;
 			const scene::Motion &motion = *store.Get<scene::Motion>(entity);
-			const double speed = motion.Linear.Magnitude();
-			const Vector3 heading = speed > 0.0 ? motion.Linear : candidate.To.Position - candidate.From.Position;
-			const Vector3 entryPoint = Along(candidate.From.Position, candidate.To.Position, capture.Fraction);
+			// Relative to the entry mouth, which may itself be moving.
+			const MouthMotion &entry = capture.Into->Motion[IndexOf(capture.Side)];
+			const Vector3 entryPoint = capture.At;
+			const Vector3 relative =
+				motion.Linear - CarriedVelocity(entry, FrameOf(*capture.Into, capture.Side), entryPoint);
+			const double speed = relative.Magnitude();
+			const Vector3 heading = speed > 0.0 ? relative : candidate.To.Position - candidate.From.Position;
 			auto started = StartRider(capture, entryPoint, heading, speed);
 			if (!started) continue;
 			scene::WormholeRider stored;
@@ -821,7 +898,9 @@ namespace engine::physics {
 			stored.Entry = CFrame(entryPoint, candidate.To.Rotation());
 			StoreShape(stored, *capture.Into);
 			Park(store, entity, stored);
-			// The angular velocity is kept in world terms; the trip rotation maps it.
+			// The angular velocity is kept in world terms relative to the entry
+			// mouth's spin; the trip rotation maps it.
+			stored.Angular = stored.Angular - entry.Angular;
 			wormhole::WormholeRider rider = started->first;
 			wormhole::RiderAxes axes = started->second;
 			const wormhole::RiderStep step = wormhole::AdvanceOrientedRider(
