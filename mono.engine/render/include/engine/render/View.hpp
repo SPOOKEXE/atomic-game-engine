@@ -212,19 +212,21 @@ namespace engine::render {
 		uint64_t Revision = 0;
 	};
 
-	// One face of a cross-world wormhole mouth's environment cube, produced by
-	// the far world's renderer through the portal image runtime and imported
-	// here. `Image` is a renderer-local import handle, zero while none has
-	// landed; `Key` names the request, like a portal's image key.
 	// Faces in a wormhole mouth's cube.
 	inline constexpr uint8_t CUBE_FACE_COUNT = 6;
 
+	// One face of a cross-world wormhole mouth's environment cube, produced by
+	// the far world's renderer through the portal image runtime and imported
+	// here. The wormholes node copies each landed face into the stand-in
+	// mouth's cube strip.
 	struct WormholeImportedFace {
 		// Store-local id of the stand-in mouth whose cube this face fills.
 		uint64_t Mouth = 0;
 		// `render::CubeFace` order: +X, -X, +Y, -Y, +Z, -Z in the mouth's axes.
 		uint8_t Face = 0;
+		// Renderer-local import handle, zero while none has landed.
 		uint64_t Image = 0;
+		// Names the request, like a portal's image key.
 		core::Name Key;
 	};
 

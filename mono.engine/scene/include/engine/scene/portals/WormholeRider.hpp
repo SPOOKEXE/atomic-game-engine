@@ -211,7 +211,10 @@ namespace engine::scene {
 		Cancel,
 	};
 
+	// One entry of `WormholeCrossingLog`: which rider took which protocol
+	// step, toward which side.
 	struct WormholeCrossing {
+		// The riding body.
 		ecs::Entity Rider;
 		WormholeCrossingKind Kind = WormholeCrossingKind::Offer;
 		// The side authority moves to (Offer, Commit) or stays on (Cancel): 0 A, 1 B.
