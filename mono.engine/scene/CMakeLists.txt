@@ -25,6 +25,8 @@
 # `server`-tier host that merely wants to *fill* it at L8 too. It buys nothing
 # else - no file reading, no hull building at load time - and must not start to.
 #
+# `wormhole` (L2) is here for its parameter sanitiser and nothing else.
+#
 # Deliberately does not depend on: physics, render or world. AGENTS.md in this
 # directory gives the reason for each, and each of them is a convention the tier
 # check cannot catch because they are all `shared` too.
@@ -36,4 +38,7 @@ mono_add_library(scene
 		Engine::ecs
 		Engine::parallel
 		Engine::spatial
+		# L2, for `wormhole::Sanitized`: the one place a mouth's valid ranges
+		# live, so the snapshot every reader takes is already clamped.
+		Engine::wormhole
 )

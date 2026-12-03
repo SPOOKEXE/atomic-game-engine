@@ -658,7 +658,8 @@
         "core",
         "ecs",
         "parallel",
-        "spatial"
+        "spatial",
+        "wormhole"
       ]
     },
     "script": {

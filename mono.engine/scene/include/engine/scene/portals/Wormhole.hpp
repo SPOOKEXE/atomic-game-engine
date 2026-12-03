@@ -49,20 +49,26 @@ namespace engine::scene {
 		// nothing yet: cross-world wormholes are a later phase.
 		core::Name DestinationWorld = {};
 
-		// Shape dimensions in studs, per `WormholeShape`.
+		// Shape dimensions in studs, per `WormholeShape`. Each in (0, 100000];
+		// read with a 1 mm floor.
 		core::Vector3 Size{1.0f, 1.0f, 1.0f};
 
-		// Half-length of the throat along w. Floored at 1 mm where it is read.
+		// Half-length of the throat along w. Read as [1 mm, a quarter of the
+		// shape's bounding size]: a longer throat needs more march steps than
+		// the lens pass has.
 		float Depth = 0.5f;
 
-		// Throat cross-section scale at its middle. Below 1 pinches, above 1 bulges.
+		// Throat cross-section scale at its middle, [0.25, 3]. Below 1 pinches,
+		// above 1 bulges.
 		float Squash = 1.0f;
 
-		// Smooth-union radius at both rims. Capped at Depth where it is read.
+		// Smooth-union radius at both rims. Read as [a fifth of the throat's
+		// feature length, Depth]: zero is the hardest edge allowed, never a crease.
 		float Softness = 0.1f;
 
-		// Radius beyond which space is flat. Zero derives three times the shape's
-		// bounding radius.
+		// Radius of the lens sphere. Zero or below is automatic, 1.5 times the
+		// shape's bounding radius; an explicit value is read within [1.1, 8]
+		// bounding radii.
 		float LensRadius = 0.0f;
 
 		WormholeShape Shape = WormholeShape::Sphere;
@@ -74,7 +80,9 @@ namespace engine::scene {
 		uint8_t Reserved[2] = {};
 	};
 
-	// One resolved mouth pair, copied across the presentation boundary.
+	// One resolved mouth pair, copied across the presentation boundary. Its
+	// throat fields are the effective values (`wormhole::Sanitized`), and
+	// LensRadius is the effective radius, never zero.
 	struct WormholeState {
 		// World frames of mouth A and mouth B.
 		core::CFrame FrameA;

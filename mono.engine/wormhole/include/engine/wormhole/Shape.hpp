@@ -118,15 +118,41 @@ namespace engine::wormhole {
 		double Softness = 0.1;
 	};
 
-	// Every length input is read through the floor and cap: NaN, zero and
-	// negative read as MINIMUM_LENGTH. Squash NaN reads as 1, Softness NaN or
-	// negative as 0, so no authored value reaches the march as a non-finite.
+	// The valid ranges. Every reader goes through the Effective functions or
+	// `Sanitized`, so these are the one place the rules live; the `Wormhole`
+	// component resolves through them and documents them on each property.
+	//
+	// Depth: [MINIMUM_LENGTH, MAXIMUM_DEPTH_RATIO x the shape's bounding size].
+	// A longer throat than that needs more march steps than the render cap
+	// (96) and loses rays the reference keeps.
+	inline constexpr double MAXIMUM_DEPTH_RATIO = 0.25;
+	// Squash: [MINIMUM_SQUASH, MAXIMUM_SQUASH]. Above 3 the bulge makes the
+	// bounding radius, and so the lens, over 3x the mouth and the render march starts losing rays the reference keeps; below 0.25 the waist
+	// is the feature length, and every step and tolerance shrinks with it.
+	inline constexpr double MINIMUM_SQUASH = 0.25;
+	inline constexpr double MAXIMUM_SQUASH = 3.0;
+	// Softness: [MINIMUM_SOFTNESS_RATIO x FeatureLength, Depth]. Zero means the
+	// hardest edge allowed; a true crease has no normal at the rim, and the
+	// float march loses every ray that touches it.
+	inline constexpr double MINIMUM_SOFTNESS_RATIO = 0.2;
+	// LensRadius: zero or below (or non-finite) is AUTO_LENS_RATIO x the
+	// bounding radius; an explicit value is clamped to [MINIMUM_LENS_RATIO,
+	// MAXIMUM_LENS_RATIO] x the bounding radius, so the lens always contains
+	// the bent region and never dwarfs it.
+	inline constexpr double AUTO_LENS_RATIO = 1.5;
+	inline constexpr double MINIMUM_LENS_RATIO = 1.1;
+	inline constexpr double MAXIMUM_LENS_RATIO = 8.0;
+	// NaN, zero and negative lengths read as MINIMUM_LENGTH, infinity as
+	// MAXIMUM_LENGTH, Squash NaN as 1 and Softness NaN as its floor, so no
+	// authored value reaches the march as a non-finite.
 
-	// Depth after the 1 mm floor.
+	// The shape with every field replaced by its effective value.
+	WormholeShape Sanitized(const WormholeShape &shape);
+	// Depth after the floor and the size-relative cap.
 	double EffectiveDepth(const WormholeShape &shape);
-	// Softness after clamping to [0, EffectiveDepth].
+	// Softness after clamping to [MINIMUM_SOFTNESS_RATIO x FeatureLength, EffectiveDepth].
 	double EffectiveSoftness(const WormholeShape &shape);
-	// Squash after clamping to [0.05, 20].
+	// Squash after clamping to [MINIMUM_SQUASH, MAXIMUM_SQUASH].
 	double EffectiveSquash(const WormholeShape &shape);
 	// Cross-section scale at w: Squash at w = 0, 1 at and beyond |w| = h.
 	double SquashScale(const WormholeShape &shape, double w);
@@ -146,11 +172,11 @@ namespace engine::wormhole {
 	double FeatureLength(const WormholeShape &shape);
 	// Radius around the mouth centre containing the shape, throat bulge and rim blend.
 	double BoundingRadius(const WormholeShape &shape);
-	// A lens radius with flat space comfortably outside it: 3x the bounding radius.
+	// The automatic lens radius: AUTO_LENS_RATIO x the bounding radius.
 	double DefaultLensRadius(const WormholeShape &shape);
-	// The lens radius a march uses for an authored one: three bounding radii for
-	// zero, negative or non-finite, otherwise clamped to [1.25, 64] bounding
-	// radii, so the march always ends on a flat sheet and never runs unbounded.
+	// The lens radius a march uses for an authored one: the automatic radius for
+	// zero, negative or non-finite, otherwise clamped to [MINIMUM_LENS_RATIO,
+	// MAXIMUM_LENS_RATIO] bounding radii.
 	double LensBound(const WormholeShape &shape, double authored);
 	// The side a surface point belongs to: A for w < 0, B otherwise.
 	MouthSide SideOf(Double4 point);

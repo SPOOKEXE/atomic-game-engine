@@ -93,17 +93,28 @@ namespace engine::wormhole {
 	}
 
 	double EffectiveDepth(const WormholeShape &shape) {
-		return Floor(shape.Depth);
+		return std::min(Floor(shape.Depth), std::max(MAXIMUM_DEPTH_RATIO * ShapeBound(shape), MINIMUM_LENGTH));
 	}
 
 	double EffectiveSoftness(const WormholeShape &shape) {
-		if (!(shape.Softness > 0.0)) return 0.0;
-		return std::min(shape.Softness, EffectiveDepth(shape));
+		const double floor = MINIMUM_SOFTNESS_RATIO * FeatureLength(shape);
+		const double softness = std::isnan(shape.Softness) ? floor : shape.Softness;
+		return std::clamp(softness, floor, EffectiveDepth(shape));
 	}
 
 	double EffectiveSquash(const WormholeShape &shape) {
 		if (std::isnan(shape.Squash)) return 1.0;
-		return std::clamp(shape.Squash, 0.05, 20.0);
+		return std::clamp(shape.Squash, MINIMUM_SQUASH, MAXIMUM_SQUASH);
+	}
+
+	WormholeShape Sanitized(const WormholeShape &shape) {
+		WormholeShape out = shape;
+		if (static_cast<uint8_t>(out.Kind) > static_cast<uint8_t>(ShapeKind::Cylinder)) out.Kind = ShapeKind::Sphere;
+		out.Size = {Floor(shape.Size.X), Floor(shape.Size.Y), Floor(shape.Size.Z)};
+		out.Depth = EffectiveDepth(shape);
+		out.Squash = EffectiveSquash(shape);
+		out.Softness = EffectiveSoftness(shape);
+		return out;
 	}
 
 	double SquashScale(const WormholeShape &shape, double w) {
@@ -181,13 +192,13 @@ namespace engine::wormhole {
 	}
 
 	double DefaultLensRadius(const WormholeShape &shape) {
-		return 3.0 * BoundingRadius(shape);
+		return AUTO_LENS_RATIO * BoundingRadius(shape);
 	}
 
 	double LensBound(const WormholeShape &shape, double authored) {
 		const double bound = BoundingRadius(shape);
-		if (!std::isfinite(authored) || !(authored > 0.0)) return 3.0 * bound;
-		return std::clamp(authored, 1.25 * bound, 64.0 * bound);
+		if (!std::isfinite(authored) || !(authored > 0.0)) return AUTO_LENS_RATIO * bound;
+		return std::clamp(authored, MINIMUM_LENS_RATIO * bound, MAXIMUM_LENS_RATIO * bound);
 	}
 
 	MouthSide SideOf(Double4 point) {

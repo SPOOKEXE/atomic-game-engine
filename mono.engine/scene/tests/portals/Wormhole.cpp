@@ -51,7 +51,7 @@ TEST_CASE("wormhole pairs resolve once, from the mouth that names the other", "[
 	REQUIRE(SetDestination(store, a, b));
 	REQUIRE(SetDestination(store, b, a));
 	store.GetMutable<Wormhole>(a)->Shape = WormholeShape::Torus;
-	store.GetMutable<Wormhole>(a)->Depth = 2.0f;
+	store.GetMutable<Wormhole>(a)->Depth = 0.3f;
 
 	std::array<WormholeState, engine::scene::MAX_SCENE_WORMHOLES> resolved;
 	REQUIRE(engine::scene::ResolveWormholes(store, resolved) == 1);
@@ -61,7 +61,7 @@ TEST_CASE("wormhole pairs resolve once, from the mouth that names the other", "[
 	CHECK(resolved[0].FrameB.Position == (aFirst ? Vector3{50, 0, 0} : Vector3{0, 0, 0}));
 	if (aFirst) {
 		CHECK(resolved[0].Shape == WormholeShape::Torus);
-		CHECK(resolved[0].Depth == 2.0f);
+		CHECK(resolved[0].Depth == 0.3f);
 	}
 
 	// A mouth already in a pair cannot be claimed again, and a disabled end
@@ -103,7 +103,40 @@ TEST_CASE("wormhole properties refuse what the march cannot walk", "[scene][worm
 
 	const float squash = 100.0f;
 	CHECK(store.SetProperty(a, Name("Squash"), &squash, sizeof(squash)));
-	CHECK(store.Get<Wormhole>(a)->Squash == 20.0f);
+	CHECK(store.Get<Wormhole>(a)->Squash == 3.0f);
+}
+
+TEST_CASE("resolved wormholes carry the effective values, never the broken ones", "[scene][wormhole]") {
+	engine::scene::RegisterSceneClasses();
+	Store store("wormhole.effective");
+	const Entity a = Mouth(store, {0, 8, 0});
+	const Entity b = Mouth(store, {400, 8, 0});
+	REQUIRE(SetDestination(store, a, b));
+	// The Studio numbers that showed a lens smaller than its distortion: a disc
+	// with a lens radius under its own size and softness near its depth.
+	Wormhole &mouth = *store.GetMutable<Wormhole>(a);
+	mouth.Shape = WormholeShape::Disc;
+	mouth.Size = {1, 1, 1};
+	mouth.Depth = 1.03f;
+	mouth.Squash = 0.63f;
+	mouth.Softness = 0.905f;
+	mouth.LensRadius = 0.785f;
+	std::array<WormholeState, engine::scene::MAX_SCENE_WORMHOLES> resolved;
+	REQUIRE(engine::scene::ResolveWormholes(store, resolved) == 1);
+	const WormholeState &pair = resolved[0];
+	// Disc bound 2, so depth caps at 0.5, softness at the depth, and the lens
+	// at least 1.1 bounding radii (bound 2 + 0.5 = 2.5).
+	CHECK(pair.Depth == 0.5f);
+	CHECK(pair.Softness == 0.5f);
+	CHECK(pair.LensRadius >= 1.1f * 2.5f - 1e-4f);
+
+	// Zero softness is the hardest allowed edge, not a crease; zero lens is automatic.
+	mouth.Softness = 0.0f;
+	mouth.LensRadius = 0.0f;
+	REQUIRE(engine::scene::ResolveWormholes(store, resolved) == 1);
+	CHECK(resolved[0].Softness > 0.0f);
+	CHECK(resolved[0].LensRadius > 0.0f);
+	CHECK(resolved[0].LensRadius < 2.0f * (2.0f + resolved[0].Softness));
 }
 
 TEST_CASE("wormhole properties refuse NaN and clamp infinity at the boundary", "[scene][wormhole]") {
@@ -118,7 +151,7 @@ TEST_CASE("wormhole properties refuse NaN and clamp infinity at the boundary", "
 	}
 	const Wormhole &mouth = *store.Get<Wormhole>(a);
 	CHECK(mouth.Depth == 100000.0f);
-	CHECK(mouth.Squash == 20.0f);
+	CHECK(mouth.Squash == 3.0f);
 	CHECK(mouth.LensRadius == 1000000.0f);
 	for (const Vector3 size : {Vector3{nan, 1, 1}, Vector3{1, infinite, 1}, Vector3{1, 1, 1e9f}, Vector3{-1, 1, 1}})
 		CHECK_FALSE(store.SetProperty(a, Name("Size"), &size, sizeof(size)));

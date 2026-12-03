@@ -11,6 +11,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
+#include <engine/wormhole/Shape.hpp>
 
 #include <algorithm>
 #include <array>
@@ -236,17 +237,13 @@ namespace engine::scene {
 			if (taken(entity.Id) || taken(other.Id)) continue;
 			used.push_back(entity.Id);
 			used.push_back(other.Id);
-			out[count++] = WormholeState{
-				.FrameA = nearTransform->Frame,
-				.FrameB = farTransform->Frame,
-				.EntityA = entity.Id,
-				.EntityB = other.Id,
-				.Size = mouth->Size,
+			// The one place authored numbers become the ones every reader uses.
+			const wormhole::WormholeShape authored{
+				.Kind = static_cast<wormhole::ShapeKind>(mouth->Shape),
+				.Size = {mouth->Size.X, mouth->Size.Y, mouth->Size.Z},
 				.Depth = mouth->Depth,
 				.Squash = mouth->Squash,
 				.Softness = mouth->Softness,
-				.LensRadius = mouth->LensRadius,
-				.Shape = mouth->Shape,
 			};
 		}
 		return count;
@@ -269,7 +266,7 @@ namespace engine::scene {
 		);
 		ecs::Classes::Computed(wormhole, SizeProperty());
 		ecs::Classes::ClampedProperty<&Wormhole::Depth, 0.0f, 100000.0f>(wormhole, "Depth");
-		ecs::Classes::ClampedProperty<&Wormhole::Squash, 0.05f, 20.0f>(wormhole, "Squash");
+		ecs::Classes::ClampedProperty<&Wormhole::Squash, 0.25f, 3.0f>(wormhole, "Squash");
 		ecs::Classes::ClampedProperty<&Wormhole::Softness, 0.0f, 100000.0f>(wormhole, "Softness");
 		ecs::Classes::ClampedProperty<&Wormhole::LensRadius, 0.0f, 1000000.0f>(wormhole, "LensRadius");
 		ecs::Classes::Property<&Wormhole::Enabled>(wormhole, "Enabled");

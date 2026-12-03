@@ -82,21 +82,51 @@ TEST_CASE("Non-finite authored numbers read as the floor, the cap or the neutral
 	};
 	CHECK(EffectiveDepth(shape) == MINIMUM_LENGTH);
 	CHECK(EffectiveSquash(shape) == 1.0);
-	CHECK(EffectiveSoftness(shape) == 0.0);
+	CHECK(EffectiveSoftness(shape) == MINIMUM_SOFTNESS_RATIO * FeatureLength(shape));
 	CHECK(BoundingRadius(shape) < 2.0 * MAXIMUM_LENGTH);
-	CHECK(LensBound(shape, NOT_A_NUMBER) == 3.0 * BoundingRadius(shape));
-	CHECK(LensBound(shape, INFINITE) == 3.0 * BoundingRadius(shape));
-	CHECK(LensBound(shape, 1e-9) == 1.25 * BoundingRadius(shape));
-	CHECK(LensBound(shape, 1e30) == 64.0 * BoundingRadius(shape));
+	CHECK(LensBound(shape, NOT_A_NUMBER) == AUTO_LENS_RATIO * BoundingRadius(shape));
+	CHECK(LensBound(shape, INFINITE) == AUTO_LENS_RATIO * BoundingRadius(shape));
+	CHECK(LensBound(shape, 0.0) == AUTO_LENS_RATIO * BoundingRadius(shape));
+	CHECK(LensBound(shape, 1e-9) == MINIMUM_LENS_RATIO * BoundingRadius(shape));
+	CHECK(LensBound(shape, 1e30) == MAXIMUM_LENS_RATIO * BoundingRadius(shape));
 }
 
 TEST_CASE("A sphere table whose trace would hit the step cap is refused quickly") {
-	// Found by the sweep: a 1 mm feature under a lens tens of thousands of
-	// features wide spent up to 12 s per bake running into the cap.
+	// Found by the sweep: a 1 mm feature under a lens millions of features wide
+	// spent up to 12 s per bake running into the cap.
 	const WormholeShape shape{
-		.Kind = ShapeKind::Sphere, .Size = {1.0, 1.0, 1.0}, .Depth = 1e6, .Squash = 1.0, .Softness = 1e6
+		.Kind = ShapeKind::Sphere, .Size = {1e4, 1.0, 1.0}, .Depth = 1e-3, .Squash = 1.0, .Softness = 0.0
 	};
 	const auto started = std::chrono::steady_clock::now();
-	CHECK_FALSE(BakeLensTable(shape, 0.0, 8, 8));
+	CHECK_FALSE(BakeLensTable(shape, 1e30, 8, 8));
 	CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(1));
+}
+
+TEST_CASE("At the ends of every valid range the render march loses no more than the reference") {
+	// What the ranges in Shape.hpp are for: past MAXIMUM_DEPTH_RATIO the 96 step
+	// render cap lost up to 12 % of rays the reference kept, and a zero softness
+	// creased the rim. At the clamped ends the two marches agree to 4 % (the
+	// worst measured is 3.6 %, a box at the softness floor).
+	const auto lostShare = [](const WormholeShape &shape, const MarchSettings &settings) {
+		const double lens = LensBound(shape, 0.0);
+		int lost = 0;
+		for (int i = 0; i < 15; ++i)
+			for (int j = 0; j < 15; ++j) {
+				const Double3 origin{0.0, 0.0, -lens * 1.5};
+				const Double3 target{(i - 7) / 7.0 * lens, (j - 7) / 7.0 * lens, 0.0};
+				lost += March(shape, lens, {MouthSide::A, origin, (target - origin).Unit()}, settings).Lost;
+			}
+		return lost / 225.0;
+	};
+	for (int kind = 0; kind < 6; ++kind) {
+		WormholeShape base{.Kind = ShapeKind(kind), .Size = {1.0, 1.0, 1.0}, .Depth = 0.5, .Squash = 1.0, .Softness = 0.1};
+		if (kind == 1) base.Size = {1.0, 0.3, 0.05};
+		if (kind == 4) base.Size = {1.0, 0.3, 0.3};
+		for (const WormholeShape &shape :
+			 {WormholeShape{base.Kind, base.Size, 1e9, 1.0, 0.1}, WormholeShape{base.Kind, base.Size, 0.5, 0.0, 0.1},
+			  WormholeShape{base.Kind, base.Size, 0.5, 1e9, 0.1}, WormholeShape{base.Kind, base.Size, 0.5, 1.0, 0.0}}) {
+			CAPTURE(kind, EffectiveDepth(shape), EffectiveSquash(shape), EffectiveSoftness(shape));
+			CHECK(lostShare(shape, RenderSettings(shape)) <= lostShare(shape, ReferenceSettings(shape)) + 0.04);
+		}
+	}
 }
