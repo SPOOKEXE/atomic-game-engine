@@ -164,7 +164,7 @@ namespace engine::scene {
 		}
 
 		// Past this many changed rows a full walk is the cheaper answer.
-		constexpr size_t LOCAL_SYNC_LIMIT = 4096;
+		constexpr size_t VISIBILITY_SYNC_LIMIT = 4096;
 
 		// Reconciles only what the changed `Hierarchy` rows can reach.
 		//
@@ -189,7 +189,7 @@ namespace engine::scene {
 				else
 					touched.push_back(entity);
 			});
-			if (moved.size() + touched.size() > LOCAL_SYNC_LIMIT) return false;
+			if (moved.size() + touched.size() > VISIBILITY_SYNC_LIMIT) return false;
 
 			// Workspace is the lowest-id root of its class. The remembered one
 			// still answers while it is such a root and no changed row became
@@ -211,7 +211,7 @@ namespace engine::scene {
 					return false;
 			}
 			// Spawned and destroyed rows leave entries behind.
-			if (memo.Parents.size() > memo.ParentsKept * 2 + LOCAL_SYNC_LIMIT) {
+			if (memo.Parents.size() > memo.ParentsKept * 2 + VISIBILITY_SYNC_LIMIT) {
 				std::erase_if(memo.Parents, [&store](const auto &entry) {
 					return !store.Alive(Entity(entry.first));
 				});
