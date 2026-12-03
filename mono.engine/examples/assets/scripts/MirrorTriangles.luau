@@ -96,7 +96,7 @@ else
 		-- Turned about the centroid so the outward normal faces +Z: the outer
 		-- triangle's plane, which passes through the centroid, lands on z = 0.
 		local turn = CFrame.fromRotationBetweenVectors(facet.Outward, Vector3.zAxis)
-		local offset = facet.Local.Position - facet.Centroid
+		local offset: Vector3 = facet.Local.Position - facet.Centroid
 		facet.Part.CFrame = CFrame.new(at) * turn * CFrame.new(offset) * facet.Local.Rotation
 	end
 end

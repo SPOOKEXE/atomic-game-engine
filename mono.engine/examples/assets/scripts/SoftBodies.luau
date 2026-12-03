@@ -130,7 +130,7 @@ local ball = Primitive("SoftBall", Vector3.new(-8, 1.5, -10), Vector3.new(3, 3, 
 local ballSoft = Instance.new("MeshSoftBody")
 ballSoft.Recovery = 0.2
 ballSoft.Parent = ball
-local presses = {}
+local presses: { Part } = {}
 for i, x in { -16, -8 } do
 	local press = Instance.new("Part")
 	press.Name = `Press{i}`
