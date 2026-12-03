@@ -219,6 +219,15 @@ TEST_CASE("client-made GUI under a server source moves into the drawn copy", "[g
 	CHECK(world.Replica.ParentOf(button) == copy);
 	CHECK(world.Replica.ParentOf(nested) == gui::FindPlayerGuiCopy(world.Replica, sourceLabel));
 	CHECK_FALSE(gui::IsPlayerGuiSource(world.Replica, button));
+	// Studio's Duplicate on a client clones a source row, marker and all.
+	const auto duplicate = world.Replica.ClonePredictedInstance(sourceLabel);
+	REQUIRE(duplicate != ecs::NULL_ENTITY);
+	world.Replica.Set(duplicate, ecs::ClientLocal{});
+	REQUIRE(world.Replica.SetParent(duplicate, source));
+	CHECK(gui::IsPlayerGuiSource(world.Replica, duplicate));
+	(void)gui::RefreshPlayerGuiProjection(world.Replica, world.Player, world.Character);
+	CHECK(world.Replica.ParentOf(duplicate) == copy);
+	CHECK_FALSE(gui::IsPlayerGuiSource(world.Replica, duplicate));
 	auto element = *world.Replica.Get<gui::Element>(button);
 	element.Size = core::UDim2{0.0f, 40.0f, 0.0f, 40.0f};
 	world.Replica.Set(button, element);
@@ -230,6 +239,9 @@ TEST_CASE("client-made GUI under a server source moves into the drawn copy", "[g
 	REQUIRE(compiled.Rebuild(world.Replica, request));
 	CHECK(std::ranges::any_of(compiled.Commands().Commands, [&](const gui::DrawCommand &command) {
 		return command.Source == button;
+	}));
+	CHECK(std::ranges::any_of(compiled.Commands().Commands, [&](const gui::DrawCommand &command) {
+		return command.Source == duplicate;
 	}));
 	world.Adopt();
 	CHECK(world.Replica.Alive(button));

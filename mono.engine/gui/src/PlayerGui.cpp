@@ -403,7 +403,15 @@ namespace engine::gui {
 			for (const auto &stray : collector.Strays) {
 				if (!store.Alive(stray.Child) || store.ParentOf(stray.Child) != stray.SourceParent) continue;
 				const Entity copy = FindPlayerGuiCopy(store, stray.SourceParent);
-				if (copy != ecs::NULL_ENTITY) store.SetParent(stray.Child, copy);
+				if (copy == ecs::NULL_ENTITY) continue;
+				store.SetParent(stray.Child, copy);
+				// A duplicate of a source row carries its source marker, which
+				// would keep the compile hiding it under the copy.
+				const auto unmark = [&](Entity row) {
+					if (store.Has<PlayerGuiSource>(row)) store.Remove<PlayerGuiSource>(row);
+				};
+				unmark(stray.Child);
+				store.EachDescendant(stray.Child, unmark);
 			}
 		}
 
