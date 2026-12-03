@@ -23,7 +23,7 @@
 namespace engine::render {
 	struct PortalImageHost::Impl {
 		Impl(world::Universe &universe, Renderer &renderer, ShaderLibrary *shaders, bool postProcessing)
-			: Universe(universe), Render(renderer), Resident(renderer), Topology(universe), Shaders(shaders) {
+			: Universe(universe), Render(renderer), Resident(renderer), Shaders(shaders) {
 			PostProcessing = postProcessing;
 		}
 		world::Universe &Universe;
@@ -32,7 +32,6 @@ namespace engine::render {
 		size_t EyeDiagnosticCount = 0;
 		PortalRenderOperations Render;
 		PortalResidentImages Resident;
-		PortalTopologyHost Topology;
 		std::unique_ptr<ShaderLibrary> OwnedShaders;
 		ShaderLibrary *Shaders = nullptr;
 		bool PostProcessing = true;
@@ -855,18 +854,7 @@ namespace engine::render {
 		if (State->Universe.IsRemote(world) || !State->Universe.NameOf(world).IsValid()) {
 			return {};
 		}
-		const auto address = State->Destination({State->Universe.NameOf(world), world});
-		if (address.Generation != 0) (void)State->Topology.Serve(world);
-		return address;
-	}
-	bool PortalImageHost::RequestTopology(world::WorldId source, world::WorldId destination, Time now) {
-		// Route selection follows this call. Consume already-delivered topology before
-		// that selection, without running image captures or waiting for the network.
-		State->Topology.Pump(now);
-		return State->Topology.Request(source, destination, now);
-	}
-	const PortalTopologySnapshot *PortalImageHost::Topology(world::WorldId destination, Time now) const {
-		return State->Topology.Snapshot(destination, now);
+		return State->Destination({State->Universe.NameOf(world), world});
 	}
 	size_t PortalImageHost::Submit(
 		world::WorldId source,
@@ -1062,7 +1050,6 @@ namespace engine::render {
 			state.InboxUse.HeldByteCapacity += usage.HeldByteCapacity;
 		}
 		state.AdvanceBody(now);
-		state.Topology.Pump(now);
 		return total;
 	}
 	PortalInboxUsage PortalImageHost::InboxUsage() const {
@@ -1462,7 +1449,6 @@ namespace engine::render {
 				}
 			source.Runtime->RestartRequests();
 		}
-		State->Topology.RestartRequests();
 	}
 
 	void PortalImageHost::RemoveViewport(size_t viewSlot) {
@@ -1573,7 +1559,6 @@ namespace engine::render {
 			if (entry.World == world) entry.Runtime->AppendWorldReceipts(receipts);
 		for (const auto &entry : State->Sources)
 			append(entry);
-		State->Topology.AppendWorldReceipts(world, receipts);
 		return true;
 	}
 	void PortalImageHost::RemoveWorld(world::WorldId world, core::Name previousName) {
@@ -1627,7 +1612,6 @@ namespace engine::render {
 		std::erase_if(State->RetainedBodyPolicies, [world](const auto &policy) {
 			return policy.World == world;
 		});
-		State->Topology.RemoveWorld(world, previousName);
 		for (auto &source : State->Sources) {
 			std::erase_if(source.Portals, [&](const Impl::DemandedPortal &portal) {
 				if (portal.Destination != world) {
@@ -1680,7 +1664,6 @@ namespace engine::render {
 		State->ContentBindings.clear();
 		State->RetainedBodyPolicies.clear();
 		State->Resident.Clear();
-		State->Topology.Clear();
 		for (const auto remote : State->DriverRouteWorlds)
 			(void)State->Universe.Destroy(remote);
 		State->DriverRouteWorlds.clear();

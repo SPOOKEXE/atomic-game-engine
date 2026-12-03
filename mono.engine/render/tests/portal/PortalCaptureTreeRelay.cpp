@@ -107,9 +107,7 @@ TEST_CASE(
 	PortalImageHost childHost(child, device.Render);
 	auto channel = parallel::MakeLocalChannel({1024 * 1024, 1024 * 1024});
 	world::HostLink driverLink(std::move(channel.first)), childLink(std::move(channel.second));
-	std::vector<std::string> channels{
-		std::string(PORTAL_REQUEST_CHANNEL), std::string(PORTAL_TOPOLOGY_REQUESTS)
-	};
+	std::vector<std::string> channels{std::string(PORTAL_REQUEST_CHANNEL)};
 	// Match ServerPresentation's bounded producer delegation, including child reply slots.
 	for (size_t slot = 0; slot < 16; ++slot)
 		channels.push_back("portal-image-replies/nested/" + std::to_string(slot));

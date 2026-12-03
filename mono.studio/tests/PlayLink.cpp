@@ -53,7 +53,6 @@
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
-#include <engine/scene/portals/CameraPortalView.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/PortalTransfer.hpp>
 #include <engine/script/Runtime.hpp>
@@ -2983,61 +2982,19 @@ TEST_CASE(
 }
 
 namespace {
-	WorldId ResolvePortalWalkEye(
-		Universe &worlds,
-		const PlayLink &link,
-		WorldId visual,
-		CFrame &eye,
-		engine::scene::Camera &lens,
-		bool check
-	) {
-		std::string before;
-		worlds.Enter(link.ReplicaWorld(), [&](Store &store) {
-			const auto *active = store.Resource<engine::scene::ActiveCamera>();
-			REQUIRE(active != nullptr);
-			if (const auto *control = store.Resource<engine::scene::CameraController>())
-				before = "mode=" + std::to_string(static_cast<int>(control->Mode)) + " ";
-			if (const auto *history = store.Get<engine::scene::CameraPortalView>(active->Entity)) {
-				before += "route depth=" + std::to_string(history->Route.size()) +
-						  " history world=" + history->World +
-						  " map x=" + std::to_string(history->FromInput.Frame.Position.X) +
-						  " z=" + std::to_string(history->FromInput.Frame.Position.Z);
-			}
-		});
-		const CFrame storedEye = eye;
-		const WorldId resolved =
-			client::ResolveCameraPortalWorld(worlds, link.ReplicaWorld(), visual, eye, lens);
-		if (check) {
-			INFO(before);
-			INFO(
-				"stored eye " << storedEye.Position.X << "," << storedEye.Position.Y << ","
-							  << storedEye.Position.Z
-			);
-			INFO("resolved eye " << eye.Position.X << "," << eye.Position.Y << "," << eye.Position.Z);
-			CHECK(resolved == link.AuthorityWorld());
-			CHECK((eye.Position - storedEye.Position).Magnitude() <= WIRE_POSITION_TOLERANCE_METRES);
-			CHECK(eye.LookVector().Dot(storedEye.LookVector()) > .9999f);
-			CHECK(eye.UpVector().Dot(storedEye.UpVector()) > .9999f);
-		}
-		return resolved;
-	}
-
 	struct PortalWalkImages {
 		engine::render::Renderer Render;
 		engine::render::PortalImageHost Images;
 		std::filesystem::path Directory;
 		bool AuthorityVisual = false;
-		bool AssertResolvedEye = false;
 		WorldId ViewerWorld;
 		Entity ViewerCamera;
 		size_t Frame = 0;
 		size_t ImportedFrames = 0;
 		size_t GreenFrames = 0;
 		size_t DestinationFrames = 0;
-		explicit PortalWalkImages(
-			Universe &worlds, bool firstPerson, bool authorityVisual, bool assertResolvedEye = false
-		)
-			: Images(worlds, Render), AuthorityVisual(authorityVisual), AssertResolvedEye(assertResolvedEye) {
+		explicit PortalWalkImages(Universe &worlds, bool firstPerson, bool authorityVisual)
+			: Images(worlds, Render), AuthorityVisual(authorityVisual) {
 			REQUIRE(SDL_Init(SDL_INIT_VIDEO));
 			REQUIRE(Render.Initialise(nullptr));
 			REQUIRE(worlds.ConfigurePresentation(700));
@@ -3109,15 +3066,6 @@ namespace {
 				worlds.Present(world, 0, 1);
 			}
 			INFO("image frame " << Frame);
-			visual = ResolvePortalWalkEye(
-				worlds,
-				link,
-				visual,
-				view.CameraFrame,
-				view.Camera,
-				AssertResolvedEye && Frame >= 27 && Frame <= 80
-			);
-			REQUIRE(visual.IsValid());
 			view.World = visual.Index;
 			view.WorldName = worlds.NameOf(visual);
 			if (AuthorityVisual || visual != link.ReplicaWorld()) {
@@ -3229,204 +3177,6 @@ namespace {
 	};
 }
 
-static void WalkPortalReplicas(bool gpu) {
-	using namespace engine::scene;
-	const auto cameraMode = GENERATE(CameraMode::LockFirstPerson, CameraMode::Classic);
-	const bool authorityVisual = gpu ? GENERATE(false, true) : false;
-	Fixture fixture;
-	std::unique_ptr<PortalWalkImages> images;
-	if (gpu)
-		images = std::make_unique<PortalWalkImages>(
-			fixture.Worlds, cameraMode == CameraMode::LockFirstPerson, authorityVisual
-		);
-	const auto destination = fixture.Worlds.Create({.Name = Name("OtherRoom"), .TickRate = TICK_RATE});
-	for (const auto world : {fixture.Authority, destination}) {
-		fixture.Worlds.Enter(world, [&](Store &store, engine::ecs::Scheduler &systems) {
-			RegisterSceneClasses();
-			client::InstallPresentation(store, systems, 256);
-			InstallServices(store);
-			engine::physics::PreparePhysicsWorld(store);
-			engine::physics::RegisterPhysicsSystems(systems);
-			PrepareGravity(store);
-			RegisterGravitySystem(systems);
-			RegisterOwnershipSystem(systems);
-			REQUIRE(engine::script::ConfigurePortalTransfers(store, world == destination ? 902 : 901));
-			PartDesc floor;
-			floor.Size = {200, 4, 200};
-			floor.Frame = CFrame({0, -2, 0});
-			const auto ground = MakePart(store, floor);
-			store.SetInstanceName(ground, "SpawnLocation");
-			store.SetParent(ground, WorkspaceOf(store));
-			PartDesc pane;
-			pane.Size = {16, 9, .4f};
-			pane.Frame = CFrame({0, 4.5f, -6});
-			const auto near = MakePart(store, pane);
-			store.SetInstanceName(near, "NearMouth");
-			store.SetParent(near, WorkspaceOf(store));
-			pane.Frame = CFrame({0, 4.5f, -5.6f}) * CFrame::Angles(0, std::numbers::pi_v<float>, 0);
-			const auto far = MakePart(store, pane);
-			store.SetInstanceName(far, "FarMouth");
-			store.SetParent(far, WorkspaceOf(store));
-			// Each receiving mouth carries the exact inverse of the source seam.
-			const auto mouth = world == destination ? far : near;
-			const auto proxy = world == destination ? near : far;
-			store.GetMutable<Collider>(proxy)->Trigger = true;
-			store.GetMutable<Visual>(proxy)->Transparency = 1;
-			const auto hole = store.CreateInstance(engine::ecs::Classes::Find(Name("Portal")), "Door");
-			SurfaceCamera surface;
-			surface.Face = NormalId::Back;
-			store.Set(hole, surface);
-			Portal portal;
-			portal.Destination = proxy;
-			portal.DestinationWorld = Name(world == destination ? "Scene" : "OtherRoom");
-			store.Set(hole, portal);
-			store.SetParent(hole, mouth);
-			if (gpu) {
-				PartDesc marker;
-				marker.Mesh = Name("walk-marker");
-				marker.Frame = CFrame({0, 4, -14});
-				// Leave visible marker area beside the foreground avatar at the
-				// farthest reverse-walk camera position.
-				marker.Size = {12, 8, .01f};
-				const auto panel = MakePart(store, marker);
-				store.SetParent(panel, WorkspaceOf(store));
-				store.GetMutable<Collider>(panel)->Trigger = true;
-				store.GetMutable<Visual>(panel)->Tint =
-					world == destination ? engine::core::Color3{0, 1, 0} : engine::core::Color3{1, 0, 0};
-				store.GetMutable<SurfaceAppearance>(panel)->ColourMap = Name("walk-white");
-				store.SetResource(Sun{{0, 0, 1}, {.5f, .5f, .5f}});
-			}
-		});
-	}
-	std::string error;
-	auto link = std::make_unique<PlayLink>();
-	REQUIRE(link->Start(fixture.Worlds, fixture.Authority, TICK_RATE, error));
-	fixture.Step(*link, 30);
-	fixture.Worlds.Enter(link->ReplicaWorld(), [&](Store &store) {
-		REQUIRE(client::AimReplicaViewer(store, {}, Camera{}) != engine::ecs::NULL_ENTITY);
-		REQUIRE(FollowOwnCharacter(store));
-		auto *control = store.ResourceMutable<CameraController>();
-		REQUIRE(control != nullptr);
-		control->Angles = {0, 0};
-		control->Mode = cameraMode;
-		control->Distance = cameraMode == CameraMode::LockFirstPerson ? 0 : 5;
-		REQUIRE(PlaceCamera(store));
-	});
-	Entity foreignWall;
-	fixture.Worlds.Enter(destination, [&](Store &store) {
-		PartDesc wall;
-		wall.Frame = CFrame({0, 4, -6.25f});
-		wall.Size = {16, 8, .2f};
-		foreignWall = MakePart(store, wall);
-		store.SetParent(foreignWall, WorkspaceOf(store));
-	});
-	for (int frame = 0; frame < 90; ++frame) {
-		fixture.Worlds.Enter(link->ReplicaWorld(), [](Store &store) {
-			auto *input = store.ResourceMutable<InputState>();
-			input->Focused = true;
-			input->Down.Set(KeyCode::W, true);
-		});
-		fixture.Step(*link);
-		fixture.Worlds.Present(link->ReplicaWorld(), FRAME_SECONDS, 1);
-		link->ObservePortalTransfer(fixture.Worlds);
-		if (images) images->Draw(fixture.Worlds, *link);
-		CHECK_FALSE(link->FindPortalArrival(fixture.Worlds).has_value());
-	}
-	fixture.Worlds.Enter(fixture.Authority, [&](Store &store) {
-		const auto *rig = store.Get<Character>(CharacterOf(store, link->Player()));
-		REQUIRE(rig != nullptr);
-		const float z = store.Get<Transform>(rig->Root)->Frame.Position.Z;
-		CHECK(z < -5);
-		CHECK(z >= -5.66f);
-	});
-	fixture.Worlds.Enter(destination, [&](Store &store) { store.Destroy(foreignWall); });
-	std::optional<Vector3> previousEye;
-	for (int leg = 0; leg < 2; ++leg) {
-		const auto wanted = leg == 0 ? destination : fixture.Authority;
-		bool crossed = false;
-		int afterCrossing = 0;
-		float lastZ = 0;
-		for (int frame = 0; frame < 240 && afterCrossing < 24; ++frame) {
-			fixture.Worlds.Enter(link->ReplicaWorld(), [&](Store &store) {
-				auto *input = store.ResourceMutable<InputState>();
-				REQUIRE(input != nullptr);
-				input->Focused = true;
-				input->Down.Set(KeyCode::W, leg == 0);
-				input->Down.Set(KeyCode::S, leg == 1);
-			});
-			fixture.Step(*link);
-			fixture.Worlds.Present(link->ReplicaWorld(), FRAME_SECONDS, 1);
-			link->ObservePortalTransfer(fixture.Worlds);
-			auto next = link->AdvancePortalArrival(fixture.Worlds, TICK_RATE, error);
-			REQUIRE(error.empty());
-			if (next) {
-				link->Stop(fixture.Worlds);
-				link = std::move(next);
-				CHECK(link->AuthorityWorld() == wanted);
-				crossed = true;
-			}
-			fixture.Worlds.Enter(link->ReplicaWorld(), [&](Store &store) {
-				const auto *active = store.Resource<ActiveCamera>();
-				REQUIRE(active != nullptr);
-				const auto eye = store.Get<Transform>(active->Entity)->Frame.Position;
-				INFO("leg " << leg << " frame " << frame);
-				INFO(
-					"replica " << fixture.Worlds.NameOf(link->ReplicaWorld()).Text() << " camera "
-							   << active->Entity.Id << " subject "
-							   << CameraSubjectRoot(store, active->Entity).Id << " stage "
-							   << (link->PortalTransfer() ? int(link->PortalTransfer()->Stage) : -1)
-				);
-				const auto *control = store.Resource<CameraController>();
-				INFO(
-					"eye z " << eye.Z << " previous " << (previousEye ? previousEye->Z : 0) << " occluded "
-							 << control->OccludedDistance << " zoom " << control->Distance
-				);
-				if (previousEye) CHECK((eye - *previousEye).Magnitude() < 1.0f);
-				previousEye = eye;
-			});
-			// Both legs keep looking toward the green room. Walking backward
-			// must preserve that view as the eye returns through the opening.
-			if (images) images->Draw(fixture.Worlds, *link, true, leg == 1);
-			if (!crossed) continue;
-			++afterCrossing;
-			fixture.Worlds.Enter(link->ReplicaWorld(), [&](Store &store) {
-				const auto *active = store.Resource<ActiveCamera>();
-				REQUIRE(active != nullptr);
-				const auto *rig = store.Get<Character>(CharacterOf(store, link->Player()));
-				REQUIRE(rig != nullptr);
-				REQUIRE(store.Get<CameraSubject>(active->Entity) != nullptr);
-				CHECK(store.Get<CameraSubject>(active->Entity)->Target == rig->Humanoid);
-				CHECK(store.Get<Transform>(active->Entity)->Frame.LookVector().Dot({0, 0, -1}) > .999f);
-			});
-			fixture.Worlds.Enter(wanted, [&](Store &store) {
-				const auto *rig = store.Get<Character>(CharacterOf(store, link->Player()));
-				REQUIRE(rig != nullptr);
-				lastZ = store.Get<Transform>(rig->Root)->Frame.Position.Z;
-				CHECK(PlayerCount(store) == 1);
-			});
-		}
-		Vector3 stoppedAt;
-		fixture.Worlds.Enter(link->AuthorityWorld(), [&](Store &store) {
-			if (const auto *rig = store.Get<Character>(CharacterOf(store, link->Player())))
-				stoppedAt = store.Get<Transform>(rig->Root)->Frame.Position;
-		});
-		INFO("stopped at " << stoppedAt.X << "," << stoppedAt.Y << "," << stoppedAt.Z);
-		REQUIRE(crossed);
-		CHECK(afterCrossing == 24);
-		INFO(lastZ);
-		CHECK((leg == 0 ? -5.8f - lastZ : lastZ + 5.8f) > 1);
-	}
-	if (images) {
-		CHECK(images->ImportedFrames > 20);
-		CHECK(images->GreenFrames > 10);
-	}
-	link->Stop(fixture.Worlds);
-}
-
-TEST_CASE("player input walks across world replicas and back", "[studio][playlink][portal-walk]") {
-	WalkPortalReplicas(false);
-}
-
 static void
 WalkTunnelsPortal(bool gpu, bool authorityVisual = false, bool diagonal = true, bool shortTunnel = true) {
 	// Load the shipped scene rather than rebuilding its panes. Both tunnel pairs
@@ -3443,7 +3193,7 @@ WalkTunnelsPortal(bool gpu, bool authorityVisual = false, bool diagonal = true, 
 	engine::core::Paths::SetAssetsOverride(engine::core::Paths::Base());
 	Fixture fixture;
 	std::unique_ptr<PortalWalkImages> images;
-	if (gpu) images = std::make_unique<PortalWalkImages>(fixture.Worlds, false, authorityVisual, true);
+	if (gpu) images = std::make_unique<PortalWalkImages>(fixture.Worlds, false, authorityVisual);
 	engine::core::Paths::SetAssetsOverride(engine::core::Paths::Base().parent_path() / "assets");
 	fixture.Worlds.Enter(fixture.Authority, [](Store &store, engine::ecs::Scheduler &systems) {
 		// This is Editor::PrepareWorld's order. `LoadScene` is deliberately not
@@ -3535,19 +3285,6 @@ WalkTunnelsPortal(bool gpu, bool authorityVisual = false, bool diagonal = true, 
 		input->Focused = true;
 		input->Down.Set(engine::scene::KeyCode::W, true);
 	});
-	const auto resolveCpuEye = [&](bool check) {
-		CFrame eye;
-		engine::scene::Camera lens;
-		fixture.Worlds.Enter(link.ReplicaWorld(), [&](Store &store) {
-			const auto *active = store.Resource<engine::scene::ActiveCamera>();
-			REQUIRE(active != nullptr);
-			eye = store.Get<Transform>(active->Entity)->Frame;
-			lens = *store.Get<engine::scene::Camera>(active->Entity);
-		});
-		for (const auto world : fixture.Worlds.Worlds())
-			if (!fixture.Worlds.IsRemote(world)) fixture.Worlds.Present(world, 0, 1);
-		(void)ResolvePortalWalkEye(fixture.Worlds, link, link.AuthorityWorld(), eye, lens, check);
-	};
 	{
 		fixture.Worlds.Enter(link.ReplicaWorld(), [](Store &store) {
 			auto *control = store.ResourceMutable<engine::scene::CameraController>();
@@ -3558,10 +3295,7 @@ WalkTunnelsPortal(bool gpu, bool authorityVisual = false, bool diagonal = true, 
 			REQUIRE(engine::scene::PlaceCamera(store));
 		});
 		fixture.Worlds.Present(link.ReplicaWorld(), FRAME_SECONDS, 1.0f);
-		if (images)
-			images->Draw(fixture.Worlds, link, false, false, true);
-		else
-			resolveCpuEye(false);
+		if (images) images->Draw(fixture.Worlds, link, false, false, true);
 		fixture.Worlds.Enter(link.ReplicaWorld(), [diagonal, shortTunnel](Store &store) {
 			auto *control = store.ResourceMutable<engine::scene::CameraController>();
 			REQUIRE(control != nullptr);
@@ -3580,10 +3314,7 @@ WalkTunnelsPortal(bool gpu, bool authorityVisual = false, bool diagonal = true, 
 		INFO("walk tick " << tick);
 		fixture.Step(link);
 		fixture.Worlds.Present(link.ReplicaWorld(), FRAME_SECONDS, 1.0f);
-		if (images)
-			images->Draw(fixture.Worlds, link, false, false, !crossed);
-		else
-			resolveCpuEye(tick + 1 >= 27 && tick + 1 <= 80);
+		if (images) images->Draw(fixture.Worlds, link, false, false, !crossed);
 		fixture.Worlds.Enter(fixture.Authority, [&](Store &store) {
 			const auto *placement = store.Get<Transform>(root);
 			REQUIRE(placement != nullptr);
@@ -3656,13 +3387,6 @@ TEST_CASE(
 ) {
 	WalkTunnelsPortal(true, true, false, false);
 }
-TEST_CASE(
-	"portal images follow the walking player through replica handoff",
-	"[slow][studio][gpu][portal-walk-images][.]"
-) {
-	WalkPortalReplicas(true);
-}
-
 TEST_CASE(
 	"paused Play links finish joins and freeze weather without advancing simulation",
 	"[studio][playlink][weather]"

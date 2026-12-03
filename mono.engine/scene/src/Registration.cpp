@@ -38,30 +38,29 @@
 #include <engine/scene/content/PublishedCatalogue.hpp>
 #include <engine/scene/content/RenderPasses.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
-#include <engine/scene/portals/Wormhole.hpp>
-#include <engine/scene/environment/LightEmitter.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/SurfaceTable.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
+#include <engine/scene/deform/BoneControllers.hpp>
+#include <engine/scene/deform/Cloth.hpp>
+#include <engine/scene/deform/MeshTracker.hpp>
+#include <engine/scene/deform/SoftBody.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/environment/LightEmitter.hpp>
 #include <engine/scene/environment/LightingEffects.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/VectorField.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
-#include <engine/scene/portals/CameraPortalView.hpp>
 #include <engine/scene/portals/PortalCrossing.hpp>
-#include <engine/scene/deform/BoneControllers.hpp>
-#include <engine/scene/deform/Cloth.hpp>
-#include <engine/scene/deform/MeshTracker.hpp>
-#include <engine/scene/deform/SoftBody.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -1937,15 +1936,6 @@ namespace engine::scene {
 		ecs::Components::Register<TextContent>("scene.TextContent", WriteTexts, ReadTexts);
 		ecs::Components::Register<Camera>("scene.Camera");
 		ecs::Components::Register<CameraSubject>("scene.CameraSubject");
-		ecs::Components::Register<CameraPortalView>(
-			"scene.CameraPortalView",
-			[](core::ByteWriter &, const void *, size_t) {},
-			[](core::ByteReader &, void *destination, size_t count) {
-				auto *views = static_cast<CameraPortalView *>(destination);
-				for (size_t index = 0; index < count; ++index)
-					views[index] = {};
-			}
-		);
 
 		// A name again, so a hand-written pair again. See `WriteSounds`.
 		ecs::Components::Register<Sound>("scene.Sound", WriteSounds, ReadSounds);

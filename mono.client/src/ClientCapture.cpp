@@ -13,7 +13,6 @@
 #include <engine/scene/cameras/CameraContinuation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
-#include <engine/scene/portals/CameraPortalView.hpp>
 
 #include <chrono>
 #include <client/Client.hpp>
@@ -373,20 +372,6 @@ namespace client {
 						frame["subject_automatic"] = subject->Automatic;
 						frame["subject_is_humanoid"] = store.Has<scene::Humanoid>(subject->Target);
 					}
-					if (const auto *history = store.Get<scene::CameraPortalView>(active->Entity);
-						history && history->Started) {
-						frame["eye_world"] = history->World;
-						frame["eye_from_input"] = pose(history->FromInput.Frame);
-						frame["eye_origin"] = vector(history->FromInput.Origin);
-						frame["eye_scale"] = history->FromInput.Scale;
-						frame["eye_route_hops"] = history->Route.size();
-						if (!history->ArrivedFrom.empty()) {
-							frame["arrival_from"] = history->ArrivedFrom;
-							frame["arrival_point"] = vector(history->ArrivalPoint);
-							frame["arrival_normal"] = vector(history->ArrivalNormal);
-							frame["arrival_tolerance"] = history->ArrivalTolerance;
-						}
-					}
 				}
 				if (const auto *history = store.Resource<PortalInputHistory>()) {
 					frame["portal_input_history"] = {
@@ -447,17 +432,7 @@ namespace client {
 					frame["predicted_move_direction"] = vector(prediction->Humanoid.MoveDirection);
 				}
 			});
-			std::string presentedEyeWorld = frame.value("eye_world", std::string(view.WorldName.Text()));
-			// A held or trailing redraw shows the old route, so name the world it ends in.
-			if (PortalPrevious && PortalDrawing == &PortalPrevious->View && !PortalPrevious->DrawnAsEye) {
-				Universe_->Enter(PortalPrevious->World, [&](ecs::Store &store) {
-					const auto *active = store.Resource<scene::ActiveCamera>();
-					const auto *history =
-						active ? store.Get<scene::CameraPortalView>(active->Entity) : nullptr;
-					if (history && history->Started) presentedEyeWorld = history->World;
-				});
-			}
-			frame["presented_eye_world"] = presentedEyeWorld;
+			frame["presented_eye_world"] = std::string(view.WorldName.Text());
 			if (PortalNext) {
 				const auto &next = *PortalNext;
 				json handoff{

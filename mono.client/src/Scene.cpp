@@ -52,7 +52,6 @@
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
-#include <engine/scene/portals/CameraPortalView.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/script/NodeGraphService.hpp>
 #include <engine/script/PlayerGui.hpp>
@@ -395,189 +394,6 @@ namespace client {
 		return best;
 	}
 
-	engine::world::WorldId ResolveCameraPortalWorld(
-		engine::world::Universe &universe,
-		engine::world::WorldId inputWorld,
-		engine::world::WorldId visualWorld,
-		engine::core::CFrame &eye,
-		engine::scene::Camera &lens,
-		engine::render::PortalImageHost *images,
-		engine::render::PortalImageHost::Time now,
-		engine::world::WorldId topologyOwner
-	) {
-		using namespace engine;
-		scene::CameraPortalView history;
-		ecs::Entity camera = ecs::NULL_ENTITY;
-		std::optional<core::CFrame> armInput;
-		std::optional<core::CFrame> followingHead;
-		bool subjectFollowing = false;
-		universe.Enter(inputWorld, [&](Store &store) {
-			if (const auto *active = store.Resource<scene::ActiveCamera>()) {
-				camera = active->Entity;
-				if (const auto *found = store.Get<scene::CameraPortalView>(camera)) history = *found;
-				const auto *controller = store.Resource<scene::CameraController>();
-				const ecs::Entity subject = scene::CameraSubjectRoot(store, camera);
-				const auto *placement = store.Get<scene::Transform>(subject);
-				if (controller == nullptr || placement == nullptr ||
-					controller->Mode == scene::CameraMode::Scriptable)
-					return;
-				subjectFollowing = true;
-				const core::Vector3 head =
-					placement->Frame.Position + controller->Basis.UpVector() * controller->HeadHeight;
-				followingHead = core::CFrame(head);
-				const core::CFrame orbit = scene::CameraOrbit(
-					*controller,
-					placement->Frame.Position,
-					controller->OccludedDistance >= 0.0f ? controller->OccludedDistance : controller->Distance
-				);
-				scene::SeamTransform pane;
-				if (scene::PortalCrossing(store, head, orbit.Position, pane)) {
-					core::CFrame placed = pane.Place(orbit);
-					(void)scene::ClearOfPanes(store, placed.Position);
-					if ((placed.Position - eye.Position).Magnitude() < .001f &&
-						placed.LookVector().Dot(eye.LookVector()) > .9999f &&
-						placed.UpVector().Dot(eye.UpVector()) > .9999f) {
-						// **The mapped arm, and the reason is the guard above.** The
-						// comparison only passes when `PlaceCamera` already produced
-						// exactly this pose, so the authored input for the route has to
-						// be the pose that carries, not the raw orbit behind it. The raw
-						// orbit is the *pre-crossing* position: handing it to a route
-						// whose own map is still identity returns it unchanged, and the
-						// caller then holds an eye in the room the subject left while its
-						// camera row says otherwise. Culling reads that eye and keeps the
-						// wrong half of the world - the whole picture went black the
-						// moment a same-world seam mapped the arm.
-						armInput = placed;
-					}
-				}
-			}
-		});
-		if (camera == ecs::NULL_ENTITY) return visualWorld;
-		std::vector<WorldIdentity> worlds;
-		SurveyWorlds(universe, worlds);
-		core::Name authored;
-		for (const auto &entry : worlds)
-			if (entry.Id == inputWorld) authored = entry.Authored;
-		if (!authored.IsValid()) return {};
-		const auto sameMap = [](const scene::SeamTransform &left, const scene::SeamTransform &right) {
-			const core::CFrame origin;
-			const core::CFrame leftAtOrigin = left.Place(origin);
-			const core::CFrame rightAtOrigin = right.Place(origin);
-			return std::abs(left.Scale - right.Scale) < .0001f &&
-				   (leftAtOrigin.Position - rightAtOrigin.Position).Magnitude() < .001f &&
-				   std::abs(glm::dot(leftAtOrigin.Rotation(), rightAtOrigin.Rotation())) > .9999f;
-		};
-		// Following placement has already resolved its arm. After body continuation,
-		// an empty local route must drop its old map instead of carrying that eye twice.
-		if (subjectFollowing && history.Route.empty() && history.Started &&
-			history.World == authored.Text() && !sameMap(history.FromInput, {}))
-			history = {};
-		// A route can start before a replica learns its authored name, and then
-		// records the local one. Map a local name to the authored name it now
-		// carries; without that the route would stop resolving for good once the
-		// identity lands.
-		auto resolve = [&](core::Name name) {
-			for (const auto &entry : worlds)
-				if (entry.Authored.IsValid() && universe.NameOf(entry.Id) == name) {
-					name = entry.Authored;
-					break;
-				}
-			if (name == authored) return visualWorld;
-			return ResolveDestinationWorld(worlds, visualWorld, name);
-		};
-		// Resuming follow can place the eye across a foreign pane immediately.
-		// Start in the subject's chart, then let the finite seam loop trace the
-		// arm. A locally mapped arm already carries its pose and must not be retraced.
-		if (!history.Started && followingHead && !armInput &&
-			scene::StepCameraPortalView(history, authored.Text(), *followingHead, {}) ==
-				scene::CameraPortalStep::Invalid)
-			return {};
-		std::vector<scene::PortalSeam> seams;
-		const core::CFrame authoredInput = armInput.value_or(eye);
-		for (size_t hop = 0; hop < scene::MAX_CAMERA_PORTAL_ROUTE_HOPS; ++hop) {
-			const auto selected = history.Started ? resolve(core::Name(history.World)) : visualWorld;
-			if (!selected.IsValid()) {
-				ENGINE_LOG(
-					core::LogLevel::Trace,
-					"client",
-					"camera route missing world {} from {}",
-					history.World,
-					authored.Text()
-				);
-				return {};
-			}
-			if (universe.IsRemote(selected)) {
-				if (images == nullptr) return {};
-				(void)images->RequestTopology(
-					topologyOwner.IsValid() ? topologyOwner : inputWorld, selected, now
-				);
-				const auto *topology = images->Topology(selected, now);
-				if (topology == nullptr) {
-					ENGINE_LOG(
-						core::LogLevel::Trace,
-						"client",
-						"camera route waiting for topology {} from {}",
-						history.World,
-						authored.Text()
-					);
-					return {};
-				}
-				seams = topology->Seams;
-			} else {
-				universe.Enter(selected, [&](Store &store) { scene::GatherPortalSeams(store, seams); });
-			}
-			const size_t routeDepth = history.Route.size();
-			const auto step = scene::StepCameraPortalView(history, authored.Text(), authoredInput, seams);
-			if (step == scene::CameraPortalStep::Invalid) {
-				ENGINE_LOG(
-					core::LogLevel::Trace,
-					"client",
-					"camera route invalid step in {} from {} at {},{},{}",
-					history.World,
-					authored.Text(),
-					authoredInput.Position.X,
-					authoredInput.Position.Y,
-					authoredInput.Position.Z
-				);
-				return {};
-			}
-			if (step == scene::CameraPortalStep::Crossed) {
-				// A return consumes its exact top-of-stack seam. Reusing the same
-				// authored sample in another hop would immediately feed the returned
-				// eye into a neighbouring same-world mouth.
-				if (history.Route.size() < routeDepth) {
-					const auto returned = resolve(core::Name(history.World));
-					if (!returned.IsValid()) return {};
-					// The mapped crossing plane can differ from the receiving face.
-					// Consume the endpoint so the next frame cannot cross that gap again.
-					history.Previous = history.FromInput.Place(authoredInput);
-					universe.Enter(inputWorld, [&](Store &store) { store.Set(camera, history); });
-					lens.NearPlane *= history.FromInput.Scale;
-					lens.FarPlane *= history.FromInput.Scale;
-					eye = history.FromInput.Place(authoredInput);
-					return returned;
-				}
-				continue;
-			}
-			universe.Enter(inputWorld, [&](Store &store) { store.Set(camera, history); });
-			// `PlaceCamera` may already have mapped a following arm. The route is
-			// evaluated from that immutable authored arm, so its map produces the
-			// same eye instead of applying a second crossing to the rendered pose.
-			lens.NearPlane *= history.FromInput.Scale;
-			lens.FarPlane *= history.FromInput.Scale;
-			eye = history.FromInput.Place(authoredInput);
-			return selected;
-		}
-		ENGINE_LOG(
-			core::LogLevel::Trace,
-			"client",
-			"camera route hop limit in {} from {}",
-			history.World,
-			authored.Text()
-		);
-		return {};
-	}
-
 	namespace {
 		// Six face demands per cross-world mouth in view range, each a square
 		// 90 degree camera at the stand-in, which is where the far mouth is.
@@ -703,14 +519,7 @@ namespace client {
 				destination = authority;
 			if (admitted != worlds.end() && admitted->Authored == demand.DestinationWorld)
 				destination = admitted->Id;
-			if (destination.IsValid()) {
-				routes.push_back({demand.DestinationWorld, destination});
-				// Fetch return seams while the entrance image is already demanded.
-				if (universe.IsRemote(destination))
-					(void)images.RequestTopology(
-						selection.TopologyOwner.IsValid() ? selection.TopologyOwner : world, destination, now
-					);
-			}
+			if (destination.IsValid()) routes.push_back({demand.DestinationWorld, destination});
 		}
 		const auto issued = images.Submit(world, viewer.Slot, demands, routes, now);
 		const auto progress = images.Pump(0, alpha, now, world, selection.PresentedDestination);

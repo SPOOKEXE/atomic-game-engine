@@ -23,7 +23,6 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/characters/Characters.hpp>
-#include <engine/scene/portals/CameraPortalTopology.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/PresentationStream.hpp>
 
@@ -158,13 +157,11 @@ static void RunPortalSuccessor(int outcome) {
 		900,
 		1,
 		{{"source", "portal-image-requests", 900, 1},
-		 {"source", "portal-topology-requests", 900, 2},
-		 {offer.Claim.Destination, "portal-image-requests", 900, 3},
-		 {offer.Claim.Destination, "portal-topology-requests", 900, 4}}
+		 {offer.Claim.Destination, "portal-image-requests", 900, 3}}
 	};
 	world::PresentationDirectory sourceConsumers, destinationConsumers;
 	bool requestedImage = false, requestedEye = false, publishedRoutes = false;
-	uint64_t topologySequence = 0;
+	uint64_t replySequence = 0;
 	float walked = 0;
 	struct ContentPublication {
 		std::string Name;
@@ -363,43 +360,6 @@ static void RunPortalSuccessor(int outcome) {
 		REQUIRE(stream.Receive(bytes) == world::PresentationStreamReceive::Accepted);
 		for (auto &frame : stream.Take()) {
 			if (frame.Kind == world::PresentationStreamKind::Message) {
-				if (frame.Message.To.Channel == "portal-topology-requests") {
-					world::PresentationStreamFrame reply;
-					reply.Message.From = frame.Message.To;
-					reply.Message.To = frame.Message.From;
-					reply.Message.Sequence = ++topologySequence;
-					reply.Message.Correlation = frame.Message.Correlation;
-					std::string failure;
-					scene::CameraPortalTopology topology{frame.Message.To.World, topologySequence, {}};
-					ecs::Store *owner = nullptr;
-					if (frame.Message.To.World == "source") {
-						owner = &source;
-					} else if (frame.Message.To.World == offer.Claim.Destination) {
-						owner = &destination;
-					}
-					if (owner != nullptr) {
-						std::vector<scene::PortalSeam> seams;
-						scene::GatherPortalSeams(*owner, seams);
-						for (const auto &seam : seams) {
-							if (!seam.Crosses) continue;
-							scene::CameraPortalMouth mouth;
-							REQUIRE(
-								scene::CopyCameraPortalMouth(
-									owner->GetFullName(seam.Camera), seam, mouth, failure
-								)
-							);
-							topology.Mouths.push_back(std::move(mouth));
-						}
-					}
-					std::sort(
-						topology.Mouths.begin(),
-						topology.Mouths.end(),
-						[](const auto &left, const auto &right) { return left.Name < right.Name; }
-					);
-					REQUIRE(scene::EncodeCameraPortalTopology(topology, reply.Message.Payload, failure));
-					REQUIRE(stream.Queue(reply) == world::PresentationStatus::Ok);
-					continue;
-				}
 				REQUIRE(
 					std::find(
 						producerRoutes.Endpoints.begin(), producerRoutes.Endpoints.end(), frame.Message.To
@@ -442,7 +402,7 @@ static void RunPortalSuccessor(int outcome) {
 				world::PresentationStreamFrame reply;
 				reply.Message.From = frame.Message.To;
 				reply.Message.To = frame.Message.From;
-				reply.Message.Sequence = ++topologySequence;
+				reply.Message.Sequence = ++replySequence;
 				reply.Message.Correlation = frame.Message.Correlation;
 				REQUIRE(render::EncodePortalImageReply(image, reply.Message.Payload, failure));
 				REQUIRE(stream.Queue(reply) == world::PresentationStatus::Ok);
@@ -456,7 +416,6 @@ static void RunPortalSuccessor(int outcome) {
 				CHECK(endpoint.Generation != 0);
 				CHECK(
 					(endpoint.Channel == "portal-image-replies" ||
-					 endpoint.Channel == "portal-topology-replies" ||
 					 endpoint.Channel.starts_with("portal-image-replies/"))
 				);
 			}

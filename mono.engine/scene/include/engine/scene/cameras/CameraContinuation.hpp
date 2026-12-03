@@ -7,7 +7,6 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/characters/Controls.hpp>
-#include <engine/scene/portals/CameraPortalView.hpp>
 
 #include <optional>
 #include <vector>
@@ -25,8 +24,6 @@ namespace engine::scene {
 		CameraController Control;
 		// Whether the destination camera resumes automatic subject following.
 		bool Automatic = true;
-		// Portal-view state retained across the world transition.
-		CameraPortalView PortalView;
 		// Explicit null differs from automatic follow awaiting a subject.
 		bool SubjectCleared = false;
 	};

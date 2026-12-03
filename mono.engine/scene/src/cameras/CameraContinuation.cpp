@@ -36,11 +36,11 @@ namespace engine::scene {
 			for (const float length : lengths) {
 				if (!std::isfinite(length) || length < 0.0f) return false;
 			}
-			return (!value.SubjectCleared || !value.Automatic) && ValidCameraPortalView(value.PortalView) &&
-				   FiniteFrame(value.Frame) && FiniteFrame(c.Basis) &&
-				   c.Basis.Position == core::Vector3::Zero && std::isfinite(c.Angles.X) &&
-				   std::isfinite(c.Angles.Y) && std::isfinite(c.Sensitivity) && c.Sensitivity >= 0.0f &&
-				   std::isfinite(c.OccludedDistance) && c.MinimumDistance <= c.MaximumDistance &&
+			return (!value.SubjectCleared || !value.Automatic) && FiniteFrame(value.Frame) &&
+				   FiniteFrame(c.Basis) && c.Basis.Position == core::Vector3::Zero &&
+				   std::isfinite(c.Angles.X) && std::isfinite(c.Angles.Y) && std::isfinite(c.Sensitivity) &&
+				   c.Sensitivity >= 0.0f && std::isfinite(c.OccludedDistance) &&
+				   c.MinimumDistance <= c.MaximumDistance &&
 				   static_cast<unsigned>(c.Mode) <= static_cast<unsigned>(CameraMode::Scriptable) &&
 				   std::isfinite(value.Lens.FieldOfViewRadians) && value.Lens.FieldOfViewRadians > 0 &&
 				   value.Lens.FieldOfViewRadians < std::numbers::pi_v<float> &&
@@ -67,7 +67,6 @@ namespace engine::scene {
 		if (frame == nullptr || lens == nullptr || subject == nullptr) return std::nullopt;
 		CameraContinuation value{*lens, frame->Frame, *control, subject->Automatic, {}};
 		value.SubjectCleared = !subject->Automatic && subject->Target == ecs::NULL_ENTITY;
-		if (const auto *view = store.Get<CameraPortalView>(active->Entity)) value.PortalView = *view;
 		ClearTransit(value.Control);
 		return Valid(value) ? std::optional{value} : std::nullopt;
 	}
@@ -78,7 +77,6 @@ namespace engine::scene {
 			!std::isfinite(through.Origin.Z))
 			return false;
 		CameraContinuation mapped = camera;
-		if (!RebaseCameraPortalView(mapped.PortalView, through)) return false;
 		mapped.Frame = through.Place(camera.Frame).Orthonormalize();
 		auto &c = mapped.Control;
 		c.Basis =
@@ -122,7 +120,6 @@ namespace engine::scene {
 		store.Set(camera, continuation.Lens);
 		store.Set(camera, Transform{continuation.Frame});
 		store.Set(camera, CameraSubject{.Target = subject, .Automatic = continuation.Automatic});
-		store.Set(camera, continuation.PortalView);
 		store.SetResource(control);
 		store.SetResource(ActiveCamera{camera});
 		return true;

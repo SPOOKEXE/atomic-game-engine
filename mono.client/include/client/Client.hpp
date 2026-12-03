@@ -423,16 +423,6 @@ namespace client {
 		// The world that answers an eye request into `destination`: the admitted
 		// local replica of it when there is one, else its remote endpoint.
 		engine::world::WorldId PortalEyeProducer(engine::core::Name destination, double nowSeconds);
-		// Whether the eye can be drawn in `selected`: a local copy, or a remote
-		// endpoint that has already answered with an image.
-		bool PortalEyeDrawable(engine::world::WorldId selected, engine::core::Name eyeWorld) const;
-		// Moves an eye that crossed into an undrawable room back to the source
-		// side of the pane it went through. False when that pane is unknown.
-		bool HoldEyeAtDoorway(
-			engine::render::View &view,
-			engine::world::WorldId inputWorld,
-			const std::optional<engine::core::CFrame> &sourceVisibility
-		);
 		struct PortalWorldView;
 		bool PreparePortalWorldView(
 			PortalWorldView &packet,
@@ -889,7 +879,6 @@ namespace client {
 		};
 		struct PortalSuccessor {
 			PortalWorldView View;
-			std::unique_ptr<PortalWorldView> LocalTrailingEye;
 			engine::game::PortalSessionMessage Offer;
 			std::optional<engine::game::PortalSessionMessage> Following;
 			engine::net::Endpoint Endpoint;
@@ -1017,12 +1006,6 @@ namespace client {
 		bool PortalEyeComposed = false;
 		// Authored worlds a capture has seen as ready local copies.
 		std::unordered_set<std::string> CapturedReadyDestinations;
-		// Where the eye last stood on the input world's own side of every pane.
-		struct PortalSourceEyePose {
-			engine::world::WorldId World;
-			engine::core::Vector3 Position;
-		};
-		std::optional<PortalSourceEyePose> PortalSourceEye;
 		// Initial entry waits once; body-world adoption preserves this viewport lifetime.
 		bool InitialPortalViewsReady = false;
 

@@ -231,7 +231,7 @@ namespace server {
 			return false;
 		}
 		ImageLink = std::make_unique<engine::world::HostLink>(std::move(channel.Local));
-		std::vector<std::string> channels{"portal-image-requests", "portal-topology-requests"};
+		std::vector<std::string> channels{"portal-image-requests"};
 		// The producer has sixteen bounded pending captures. Each can request
 		// child images without sharing its parent's reply correlation channel.
 		for (size_t slot = 0; slot < 16; ++slot)

@@ -36,22 +36,6 @@ namespace engine::script {
 }
 
 namespace client {
-	// Resolve the presentation world from the input camera's crossing history.
-	// An unavailable world leaves the camera state and supplied pose unchanged.
-	// Remote worlds require an image host with authenticated topology endpoints.
-	// A persistent topologyOwner keeps reply endpoints alive across body admission.
-	// An empty owner uses inputWorld for hosts whose world lifetime is their viewport's.
-	engine::world::WorldId ResolveCameraPortalWorld(
-		engine::world::Universe &universe,
-		engine::world::WorldId inputWorld,
-		engine::world::WorldId visualWorld,
-		engine::core::CFrame &eye,
-		engine::scene::Camera &lens,
-		engine::render::PortalImageHost *images = nullptr,
-		engine::render::PortalImageHost::Time now = std::chrono::steady_clock::now(),
-		engine::world::WorldId topologyOwner = {}
-	);
-
 	// --- resources: one of each, for the whole world -----------------------
 
 	using engine::render::CollectPortalViews;
@@ -131,13 +115,10 @@ namespace client {
 	// Resolves authored destinations through this product's replica policy. Refresh caller spans after this
 	// appends portal claims and removes legacy surfaces; restore animation time
 	// before rendering the source view. Only explicitly named worlds were presented.
-	// TopologyOwner follows the same lifetime policy as ResolveCameraPortalWorld.
 	// True once every demanded portal has a retained image for this viewport.
 	// An explicitly admitted, snapshot-ready replica may replace its remote
 	// producer. Merely discovering or staging a replica does not select it.
 	struct PortalImageWorldSelection {
-		// World used to resolve portal topology and authored destinations.
-		engine::world::WorldId TopologyOwner;
 		// Destination admitted for presentation after its snapshot is ready.
 		engine::world::WorldId AdmittedDestination;
 		// Destination actually selected for this viewport.

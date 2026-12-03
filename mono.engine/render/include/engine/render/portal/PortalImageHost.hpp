@@ -3,7 +3,6 @@
 #include <engine/render/portal/PortalCaptureTreeCompose.hpp>
 #include <engine/render/portal/PortalImageDemand.hpp>
 #include <engine/render/portal/PortalImageRuntime.hpp>
-#include <engine/render/portal/PortalTopologyHost.hpp>
 
 namespace engine::world {
 	class HostLink;
@@ -66,10 +65,6 @@ namespace engine::render {
 		void SetContentOwner(
 			world::WorldId world, core::Name owner, std::span<const WorldContentOwner> foreign = {}
 		);
-		// Requests a destination's latest seam topology through the shared host.
-		bool RequestTopology(world::WorldId source, world::WorldId destination, Time now);
-		// Borrows unexpired topology for a destination, if available.
-		const PortalTopologySnapshot *Topology(world::WorldId destination, Time now) const;
 		// Service an inherited, trusted driver link outside world ticks. False means
 		// stop or disconnect; the caller ends its product loop before another tick.
 		bool PumpDriverLink(world::HostLink &link);

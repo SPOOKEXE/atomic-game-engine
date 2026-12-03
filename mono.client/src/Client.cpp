@@ -5213,8 +5213,7 @@ namespace client {
 					Surfaces,
 					PresentationAlpha(presentationWorld),
 					std::chrono::steady_clock::now(),
-					{.TopologyOwner = Rendered,
-					 .AdmittedDestination = admittedPortalDestination,
+					{.AdmittedDestination = admittedPortalDestination,
 					 .PresentedDestination = ReportedJoin ? Rendered : engine::world::WorldId{}},
 					&WormholeFaces
 				);

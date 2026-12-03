@@ -2715,14 +2715,7 @@ namespace studio {
 				});
 			}
 
-			behaviourEye = diagnostics.ResolveBehaviourFrame(eye, [&](engine::core::CFrame &frame) {
-				ENGINE_PROFILE_CAT("viewport resolve portals", engine::core::ProfileCategory::ECS);
-				if (shown.IsValid() && IsReplicaWorld(shown)) {
-					visual = client::ResolveCameraPortalWorld(
-						*Universe, shown, visual, frame, lens, PortalImages.get()
-					);
-				}
-			});
+			behaviourEye = diagnostics.ResolveBehaviourFrame(eye, [](engine::core::CFrame &) {});
 			if (visual.IsValid() && Universe->IsRemote(visual)) {
 				ReleaseViewerCamera(viewport);
 			} else if (visual.IsValid()) {

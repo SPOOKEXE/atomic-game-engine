@@ -1396,14 +1396,13 @@ namespace server {
 				engine::world::WorldId world,
 				engine::replication::ClientId client
 			)
-				: Client(client), Grant(
-									  universe,
-									  world,
-									  (client.Index + 1) * 64,
-									  {{"portal-image-replies", "portal-topology-replies"},
-									   {"portal-image-replies/"},
-									   {"portal-image-requests", "portal-topology-requests"}}
-								  ) {}
+				: Client(client),
+				  Grant(
+					  universe,
+					  world,
+					  (client.Index + 1) * 64,
+					  {{"portal-image-replies"}, {"portal-image-replies/"}, {"portal-image-requests"}}
+				  ) {}
 		};
 		std::vector<std::unique_ptr<PlayerPresentation>> PlayerPresentations;
 		std::unique_ptr<RetainedBodyGrants> RetainedBodyGrantState;
