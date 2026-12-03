@@ -80,6 +80,7 @@ outside `mono.engine/`; `mono.cdn` is a program-band entry the `server` links.
 | `mcpbridge` | the stdio end of the control protocol: a byte pump to the control socket | no |
 | `linecount` | line counts | yes |
 | `deadcode` | functions no program reaches, from object-file relocations | yes, links nothing |
+| `smellscan` | string-comparison chains and integer dispatch, for `just smellscan` | yes, links nothing |
 | `emdash` | fixtures for `just em-dash-check` | no target |
 
 "No" in the last column means the tool is a target outside the checked graph;

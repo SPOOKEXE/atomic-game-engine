@@ -25,3 +25,11 @@
 **Avoid NULL or 0 for null pointers:** Always use `nullptr`. It is strongly typed and prevents accidental function overload mismatches where an integer is expected instead of a pointer.
 
 **Avoid std::vector<bool> if you need standard element references:** This container is heavily optimized as a bit-field. Because individual bits cannot be directly pointed to via standard references, it behaves differently than every other standard vector and can break templates.
+
+## 4. Dispatch Without Names
+
+**Avoid branch chains for lookups:** A run of `if (name == "A") ... if (name == "B") ...` is a table written as code. Each miss pays one comparison per branch, which hurts in a hot path such as a script `__index`, and nothing can enumerate the names. Use a sorted `constexpr` array with `std::ranges::lower_bound`, a hash map built once, or a `switch` on an enum. Then other code can read the same table, so a second list cannot go stale.
+
+**Avoid integer selectors:** `case 0:`, `case 1:` and `magic == 2` say nothing about what the value means, and a reordered table breaks them without a compiler error. Use an `enum class` for the values. Switch on the enum with every enumerator listed and no `default:`, so `-Wswitch` finds a missing case. Where an API wants an `int` (QuickJS `magic`, a C callback), pass `static_cast<int>(Enum::Name)`. Wire formats, file formats and hardware codes keep their numbers, but each number gets a named constant.
+
+**Finding them:** `just smellscan` (`mono.tools/smellscan`) reports string-comparison chains (`compare-chain`), integer `case` labels (`magic-switch`) and integer QuickJS magic rows (`magic-def`). It reads text, so treat each finding as a place to look. Parsers of external formats and tests are often correct as they are.
