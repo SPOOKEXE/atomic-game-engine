@@ -2535,6 +2535,7 @@ declare interface SoftBody extends Instance {
 	ShapeRetention: number;
 	Stiffness: number;
 	Substeps: number;
+	TearStretch: number;
 	Thickness: number;
 	Transparency: number;
 }

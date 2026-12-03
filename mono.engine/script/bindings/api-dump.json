@@ -1149,11 +1149,11 @@
 			"superclass": "Instance",
 			"tags": [],
 			"members": [
-				{"kind":"property","name":"Column","type":"unknown","writable":true,"valueType":"opaque","storage":"field"},
+				{"kind":"property","name":"Column","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"Edge","type":"Enum.ClothEdge","writable":true,"valueType":"Enum.ClothEdge","storage":"field"},
 				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Region","type":"Enum.ClothAnchorRegion","writable":true,"valueType":"Enum.ClothAnchorRegion","storage":"field"},
-				{"kind":"property","name":"Row","type":"unknown","writable":true,"valueType":"opaque","storage":"field"},
+				{"kind":"property","name":"Row","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"Strength","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Target","type":"Instance","writable":true,"valueType":"Instance","storage":"field"}
 			]
@@ -1226,6 +1226,7 @@
 				{"kind":"property","name":"ShapeRetention","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Stiffness","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Substeps","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"TearStretch","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Thickness","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Transparency","type":"number","writable":true,"valueType":"float","storage":"field"}
 			]

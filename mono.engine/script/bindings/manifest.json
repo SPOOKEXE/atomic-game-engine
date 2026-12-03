@@ -2052,6 +2052,7 @@
 				{"name": "ShapeRetention", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftBody"], "writes": ["scene.SoftBody"]},
 				{"name": "Stiffness", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftBody"], "writes": ["scene.SoftBody"]},
 				{"name": "Substeps", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftBody"], "writes": ["scene.SoftBody"]},
+				{"name": "TearStretch", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftBody"], "writes": ["scene.SoftBody"]},
 				{"name": "Thickness", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftBody"], "writes": ["scene.SoftBody"]},
 				{"name": "Transparency", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Visual"], "writes": ["scene.Visual"]}
 			]

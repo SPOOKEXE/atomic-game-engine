@@ -2773,6 +2773,7 @@ declare extern type SoftBody extends Instance with
 	ShapeRetention: number
 	Stiffness: number
 	Substeps: number
+	TearStretch: number
 	Thickness: number
 	Transparency: number
 end

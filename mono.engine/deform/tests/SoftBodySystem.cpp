@@ -1,7 +1,7 @@
 // Soft bodies over a real world: a soft copy of a mesh settles near its Mesh
 // and holds its volume, a part pressed into it dents it, a softer layer gives
-// way more, poking moves it, and only a presenting step draws it and applies
-// PreviewMode.
+// way more, poking moves it, a hard enough poke tears it open, and only a
+// presenting step draws it and applies PreviewMode.
 
 #include <engine/deform/SoftBodySystem.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -120,4 +120,22 @@ TEST_CASE("only a presenting step draws the body and hides its rest mesh", "[def
 	world.Store.GetMutable<scene::SoftBody>(world.Body)->PreviewMode = scene::SoftBodyPreview::Both;
 	world.Run(1, true);
 	CHECK(world.Store.Get<scene::LocalTransparency>(world.Part)->Value == Approx(0.75f));
+}
+
+TEST_CASE("a poke past TearStretch tears edges and stops drawing their triangles", "[deform]") {
+	auto drawn = [](float tear) {
+		World world;
+		auto *body = world.Store.GetMutable<scene::SoftBody>(world.Body);
+		body->TearStretch = tear;
+		// Jelly, so the edges give before they pull the tip back.
+		body->Stiffness = 0.0f;
+		body->Pressure = 0.0f;
+		world.Run(1, true);
+		// Fling one tip straight out, far faster than the edges can follow.
+		deform::Poke(world.Store, world.Body, Vector3(1, 5, 0), 0.5f, Vector3(4000, 0, 0));
+		world.Run(20, true);
+		return world.Store.Get<scene::EditableMesh>(world.Body)->Indices.size() / 3;
+	};
+	CHECK(drawn(0.0f) == 8);
+	CHECK(drawn(1.3f) < 8);
 }

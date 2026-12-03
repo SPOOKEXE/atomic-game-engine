@@ -43,12 +43,16 @@ namespace engine::scene {
 		float Mass = 1.0f;
 		float Thickness = 0.02f;
 		float Friction = 0.4f;
+		// Stretch past which a surface edge tears (1.5 is half again its rest
+		// length); 0 never tears. A torn edge stops being pulled back to the
+		// Mesh, and the triangles on it are no longer drawn.
+		float TearStretch = 0.0f;
 		int32_t Substeps = 4;
 		int32_t Iterations = 2;
 		SoftBodyPreview PreviewMode = SoftBodyPreview::Deformed;
 		bool Enabled = true;
 		bool CollideWithParts = true;
-		uint8_t Reserved[5] = {};
+		uint8_t Reserved[1] = {};
 	};
 
 	struct SoftBodyLayer {

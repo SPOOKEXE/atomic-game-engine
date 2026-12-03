@@ -32,6 +32,11 @@ namespace engine::deform {
 			uint32_t Centre = 0;
 			scene::MeshTopology Topology;
 			std::vector<Vector3> Rest;
+			// Each Topology triangle's three edge links, or UINT32_MAX for a
+			// triangle that welded flat.
+			std::vector<uint32_t> TriangleLinks;
+			// Torn links counted when the mesh was last drawn.
+			size_t DrawnTorn = 0;
 			float Substep = 1.0f / 240.0f;
 			bool MeshBuilt = false;
 		};
@@ -126,6 +131,8 @@ namespace engine::deform {
 			const float stretch = StretchCompliance(1.0f - std::clamp(row.Stiffness, 0.0f, 1.0f));
 			std::map<std::pair<uint32_t, uint32_t>, std::vector<uint32_t>> edges;
 			const auto &indices = state.Topology.Indices;
+			state.TriangleLinks.assign(indices.size() / 3 * 3, UINT32_MAX);
+			state.DrawnTorn = 0;
 			for (size_t t = 0; t + 2 < indices.size(); t += 3) {
 				const uint32_t c[3] = {state.Weld[indices[t]], state.Weld[indices[t + 1]], state.Weld[indices[t + 2]]};
 				if (c[0] == c[1] || c[1] == c[2] || c[0] == c[2]) continue;
@@ -142,14 +149,43 @@ namespace engine::deform {
 				const float give = 1.0f - std::clamp(row.Pressure, 0.0f, 1.0f);
 				system.Volumes.push_back({{c[0], c[1], c[2], state.Centre}, rest, give * give * 1e-1f});
 			}
+			std::map<std::pair<uint32_t, uint32_t>, uint32_t> edgeLinks;
 			for (const auto &[pair, opposites] : edges) {
 				const float soft = std::max(softness[pair.first], softness[pair.second]);
+				edgeLinks[pair] = uint32_t(system.Links.size());
 				system.Connect(pair.first, pair.second, stretch + soft * soft * 1e-2f, LinkKind::Stretch);
 				if (opposites.size() == 2) {
 					const float fold = std::max(crease[opposites[0]], crease[opposites[1]]);
 					system.Connect(opposites[0], opposites[1], BendCompliance(row.Stiffness * (1.0f - fold)), LinkKind::Bend);
 				}
 			}
+			for (size_t t = 0; t + 2 < indices.size(); t += 3) {
+				const uint32_t c[3] = {state.Weld[indices[t]], state.Weld[indices[t + 1]], state.Weld[indices[t + 2]]};
+				if (c[0] == c[1] || c[1] == c[2] || c[0] == c[2]) continue;
+				for (int k = 0; k < 3; ++k)
+					state.TriangleLinks[t + k] = edgeLinks[{std::min(c[k], c[(k + 1) % 3]), std::max(c[k], c[(k + 1) % 3])}];
+			}
+		}
+
+		// Triangles whose edges all hold. Returns the number of torn edges.
+		size_t Untorn(BodyState &state, std::vector<uint32_t> &indices) {
+			const auto &links = state.System.Links;
+			size_t torn = 0;
+			for (const Link &link : links) {
+				if (!link.Torn) continue;
+				++torn;
+			}
+			const auto &all = state.Topology.Indices;
+			indices.clear();
+			for (size_t t = 0; t + 2 < all.size(); t += 3) {
+				bool holds = true;
+				for (int k = 0; k < 3; ++k) {
+					const uint32_t l = state.TriangleLinks[t + k];
+					holds = holds && (l == UINT32_MAX || !links[l].Torn);
+				}
+				if (holds) indices.insert(indices.end(), {all[t], all[t + 1], all[t + 2]});
+			}
+			return torn;
 		}
 
 		std::vector<Collider> Colliders(ecs::Store &store, const ParticleSystem &system, float margin) {
@@ -191,14 +227,17 @@ namespace engine::deform {
 			std::vector<Vector3> positions(topology.Positions.size());
 			for (size_t v = 0; v < positions.size(); ++v)
 				positions[v] = state.System.Positions[state.Weld[v]];
-			if (!state.MeshBuilt) {
+			std::vector<uint32_t> indices;
+			const size_t torn = Untorn(state, indices);
+			if (!state.MeshBuilt || torn != state.DrawnTorn) {
+				state.DrawnTorn = torn;
 				scene::EditableMeshGeometry geometry;
 				geometry.Positions = positions;
 				geometry.Normals.assign(positions.size(), Vector3(0, 1, 0));
 				geometry.UVs = topology.UVs;
 				geometry.Colours.assign(positions.size(), core::Color3(1, 1, 1));
 				geometry.Alphas.assign(positions.size(), 1.0f);
-				geometry.Indices = topology.Indices;
+				geometry.Indices = std::move(indices);
 				state.MeshBuilt = scene::ReplaceEditableMesh(store, body, std::move(geometry)) != scene::EditableMeshCommit::Invalid;
 			} else {
 				(void)scene::SetEditableVertexStream(
@@ -274,7 +313,7 @@ namespace engine::deform {
 			// What the solver keeps across steps does not change these.
 			scene::SoftBody structural = row;
 			structural.Gravity = Vector3();
-			structural.Damping = structural.Friction = structural.Thickness = 0.0f;
+			structural.Damping = structural.Friction = structural.Thickness = structural.TearStretch = 0.0f;
 			structural.Substeps = structural.Iterations = 0;
 			structural.PreviewMode = scene::SoftBodyPreview::Deformed;
 			structural.Enabled = structural.CollideWithParts = false;
@@ -310,6 +349,7 @@ namespace engine::deform {
 			settings.Damping = row.Damping;
 			settings.Thickness = row.Thickness;
 			settings.Friction = row.Friction;
+			settings.TearStretch = row.TearStretch;
 			settings.Substeps = std::clamp(row.Substeps, 1, 64);
 			settings.Iterations = std::clamp(row.Iterations, 1, 64);
 			std::vector<Collider> colliders;
@@ -328,7 +368,12 @@ namespace engine::deform {
 				}
 			}
 			state.Substep = dt / float(settings.Substeps);
-			system.Step(dt, settings, colliders);
+			if (system.Step(dt, settings, colliders) > 0) {
+				// Let go of a torn edge's ends so the tear gapes instead of
+				// being pulled shut.
+				for (const Link &link : system.Links)
+					if (link.Torn) state.Retention[link.A] = state.Retention[link.B] = 0.0f;
+			}
 			++stepped;
 			if (present) Publish(store, body, state, row.PreviewMode);
 		}

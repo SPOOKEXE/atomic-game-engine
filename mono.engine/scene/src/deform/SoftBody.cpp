@@ -61,6 +61,7 @@ namespace engine::scene {
 		ecs::Classes::ClampedProperty<&SoftBody::Mass, 0.001f, 100000.0f>(body, "Mass");
 		ecs::Classes::ClampedProperty<&SoftBody::Thickness, 0.0f, 10.0f>(body, "Thickness");
 		ecs::Classes::ClampedProperty<&SoftBody::Friction, 0.0f, 1.0f>(body, "Friction");
+		ecs::Classes::ClampedProperty<&SoftBody::TearStretch, 0.0f, 100.0f>(body, "TearStretch");
 		ecs::Classes::Property<&SoftBody::Substeps>(body, "Substeps");
 		ecs::Classes::Property<&SoftBody::Iterations>(body, "Iterations");
 		ecs::Classes::Computed(
