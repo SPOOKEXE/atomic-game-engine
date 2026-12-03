@@ -554,6 +554,7 @@ namespace engine::graph {
 				 "deferred-lighting",
 				 "sky",
 				 "fog",
+				 "wormholes",
 				 "shader-lenses",
 				 "bloom",
 				 "dof",
@@ -636,7 +637,8 @@ namespace engine::graph {
 				 "select-lod",
 				 "gbuffer",
 				 "depth-peel",
-				 "transparent"}
+				 "transparent",
+				 "wormholes"}
 			);
 			if (spec.Kind == core::Name("gbuffer")) {
 				spec.Needs.ColourTargets = 8;
@@ -1313,6 +1315,16 @@ namespace engine::graph {
 			 {{"colour", K::Colour, RGBA16, true, "The frame with fog in it."}},
 			 "Froxel fog, composited over the frame. Use blue noise, not an "
 			 "interleaved gradient, or the pattern shows."},
+
+			{"wormholes",
+			 "Wormholes",
+			 C::Composite,
+			 S::View,
+			 {{"colour", K::Texture, RGBA16, true, "The HDR scene around every mouth."},
+			  {"depth", K::Texture, R32, true, "Linear depth, so geometry in front of a mouth occludes it."}},
+			 {{"colour", K::Colour, RGBA16, true, "The scene with each mouth's lensed far side."}},
+			 "Captures an environment cube at each live mouth, then lenses each mouth's screen bounds "
+			 "through the 4D throat. Scene depth is kept."},
 
 			{"shader-lenses",
 			 "Shader lenses",

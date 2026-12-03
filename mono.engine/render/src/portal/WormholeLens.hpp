@@ -1,0 +1,186 @@
+#pragma once
+
+// Device-free planning for the wormhole pass: the snapshot-to-library shape
+// conversion, the environment cube's face convention, the per-view capture
+// budget and the per-mouth constants the lens shader reads.
+//
+// The cube face convention here and `CubeStripSample` in `wormhole.frag` are
+// one contract; `tests/portal/WormholeLens.cpp` pins this half. Nothing here
+// names a device type, so the budget is testable without a GPU.
+
+#include <engine/core/types/CFrame.hpp>
+#include <engine/core/types/Vector3.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
+#include <engine/wormhole/LensTable.hpp>
+#include <engine/wormhole/Shape.hpp>
+
+#include <glm/glm.hpp>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
+namespace engine::render {
+
+	// Pairs that may hold live cubes in one view. Each costs two cubes and a
+	// per-pixel march over its lens, so farther pairs past this are not drawn.
+	inline constexpr size_t MAX_LIVE_WORMHOLE_PAIRS = 4;
+	// Face side bounds. 256 keeps a full-screen mouth at 1080p sharp enough
+	// that the cube's texels are not the dominant error.
+	inline constexpr uint32_t MIN_WORMHOLE_FACE = 16;
+	inline constexpr uint32_t MAX_WORMHOLE_FACE = 256;
+	// Cube texels live in one view across every pair: two pairs at the full
+	// face, 1.57 Mpx, under one 1080p frame. Past it the farthest pairs halve.
+	inline constexpr uint64_t WORMHOLE_PIXEL_BUDGET = 2ull * 2 * 6 * MAX_WORMHOLE_FACE * MAX_WORMHOLE_FACE;
+	// Lens table resolution per axis. The library measures a 0.024 degree mean
+	// exit error at 256 against the reference march (0.15 at 128).
+	inline constexpr int WORMHOLE_LENS_SAMPLES = 256;
+
+	// The six faces of a mouth's environment cube, in strip order. A cube is
+	// one 2D texture six faces wide, so it renders in one pass with a viewport
+	// per face and needs no cube-array support.
+	enum class CubeFace : uint8_t { PositiveX, NegativeX, PositiveY, NegativeY, PositiveZ, NegativeZ };
+	inline constexpr size_t CUBE_FACES = 6;
+
+	// A face camera's axes in the mouth's local frame: it looks along Forward
+	// with Right and Up spanning the face, and Right x Up = -Forward, so the
+	// camera is a proper rotation and winding is unchanged.
+	struct CubeFaceBasis {
+		glm::vec3 Forward;
+		glm::vec3 Right;
+		glm::vec3 Up;
+	};
+	CubeFaceBasis FaceBasis(CubeFace face);
+
+	// Where a mouth-local direction lands in a strip: the face, and its texel
+	// coordinate in that face in [0, 1] with v = 0 the top row. The shader
+	// computes the same thing.
+	struct CubeStripCoordinate {
+		CubeFace Face = CubeFace::PositiveX;
+		glm::vec2 Uv{0.5f};
+	};
+	CubeStripCoordinate StripCoordinate(glm::vec3 direction);
+
+	// The world view-projection of one face of a cube at `mouth`, 90 degrees
+	// square, in the engine's clip convention.
+	glm::mat4
+	CubeFaceViewProjection(const core::CFrame &mouth, CubeFace face, float nearPlane, float farPlane);
+
+	// The snapshot's shape in the reference library's terms, lengths floored.
+	wormhole::WormholeShape LibraryShape(const scene::WormholeState &pair);
+	// The authored lens radius, or three bounding radii when it is zero. Never
+	// less than 1.25 bounding radii, so the march always ends on a flat sheet.
+	double EffectiveLensRadius(const scene::WormholeState &pair, const wormhole::WormholeShape &shape);
+
+	// A screen rectangle in pixels, top-left origin.
+	struct PixelRect {
+		int32_t X = 0;
+		int32_t Y = 0;
+		int32_t Width = 0;
+		int32_t Height = 0;
+	};
+
+	// One mouth's sphere seen from the view.
+	struct MouthFootprint {
+		// The rectangle its lens sphere covers, the whole image when the eye is
+		// inside it or the sphere crosses the eye plane.
+		PixelRect Rect;
+		// The larger side of Rect in pixels.
+		uint32_t Extent = 0;
+		bool Visible = false;
+		bool EyeInside = false;
+		// Eye to mouth centre over the lens radius.
+		float Distance = 0.0f;
+	};
+	MouthFootprint FootprintOf(
+		const core::CFrame &mouth,
+		float lensRadius,
+		const glm::mat4 &viewProjection,
+		const core::Vector3 &eye,
+		uint32_t width,
+		uint32_t height
+	);
+
+	// One pair the view draws this frame.
+	struct WormholePairPlan {
+		// Index into the snapshot.
+		size_t Pair = 0;
+		// A and B, in that order.
+		std::array<MouthFootprint, 2> Mouths;
+		// Face side of both cubes.
+		uint32_t Face = MIN_WORMHOLE_FACE;
+		// Frames between cube refreshes: 1 near, 2 at middle distance, 4 far.
+		uint32_t RefreshInterval = 1;
+	};
+
+	struct WormholePlanRequest {
+		std::span<const scene::WormholeState> Pairs;
+		glm::mat4 ViewProjection{1.0f};
+		core::Vector3 Eye;
+		uint32_t Width = 0;
+		uint32_t Height = 0;
+		// The face each pair held last frame, by snapshot index; zero for none.
+		std::span<const uint32_t> Held;
+	};
+
+	// Picks the pairs this view draws and sizes their cubes. A pair is drawn
+	// when either mouth's lens is on screen; the nearest MAX_LIVE_WORMHOLE_PAIRS
+	// win. Faces follow the larger mouth's screen extent (half of it, in powers
+	// of two, with `MirrorCaptureExtent`'s hysteresis), then the farthest pairs
+	// halve until the refreshed texels fit WORMHOLE_PIXEL_BUDGET.
+	//
+	// @return How many leading entries of `out` were written, nearest first.
+	size_t PlanWormholes(const WormholePlanRequest &request, std::span<WormholePairPlan> out);
+
+	// Frames between refreshes for a pair whose nearer mouth is `distance`
+	// lens radii from the eye.
+	uint32_t RefreshIntervalFor(float distance);
+
+	// The eye on the sphere lens profile, for an eye inside the flat radius.
+	// The shader starts every pixel's table lookup from here instead of from
+	// the flat edge.
+	struct EyeOnProfile {
+		bool Inside = false;
+		float L = 0.0f;
+		float Radius = 0.0f;
+		// The radial component of the unit profile tangent at L.
+		float Along = 0.0f;
+	};
+	EyeOnProfile EyeProfile(
+		const wormhole::LensProfile &profile,
+		const wormhole::WormholeShape &shape,
+		wormhole::MouthSide side,
+		glm::dvec3 localEye
+	);
+
+	// The fragment block `wormhole.frag` reads. std140; every member is a vec4
+	// or mat4, so the C++ layout is the GLSL one.
+	struct WormholeUniforms {
+		glm::mat4 InverseViewProjection{1.0f};
+		glm::vec4 Eye{0.0f};
+		glm::vec4 CameraDepth{0.0f};
+		// World to the drawn mouth's local frame.
+		glm::mat4 WorldToMouth{1.0f};
+		// x shape kind, y start side (-1 A, +1 B), z mode (0 copy, 1 table,
+		// 2 march), w 1 to write the encoded exit instead of colour.
+		glm::vec4 Mode{0.0f};
+		// xyz size (floored), w depth (floored).
+		glm::vec4 Size{1.0f};
+		// x squash, y softness, z lens radius, w feature length.
+		glm::vec4 Throat{0.0f};
+		// x minimum step, y maximum step, z step scale, w step cap.
+		glm::vec4 Steps{0.0f};
+		// x bounding radius, y flat radius, z flat length, w waist radius.
+		glm::vec4 Bounds{0.0f};
+		// x eye l, y eye rho, z eye along, w 1 when the eye is inside the flat radius.
+		glm::vec4 EyeLens{0.0f};
+		// x length samples, y angle samples.
+		glm::vec4 Table{0.0f};
+	};
+
+	// Fills the shape and march members of `uniforms` for one mouth.
+	void FillShapeUniforms(
+		WormholeUniforms &uniforms, const wormhole::WormholeShape &shape, double lensRadius, bool sideB
+	);
+}

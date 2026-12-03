@@ -24,5 +24,12 @@ namespace engine::render::test_support {
 
 	// Cancels the next batch command at the submission boundary.
 	void SetFrameBatchSubmissionFailureForTests(bool enabled);
+
+	// The wormhole pass writes each pixel's encoded exit (side and direction)
+	// instead of colour, for the shader-against-library parity check.
+	void SetWormholeExitOutputForTests(bool enabled);
+	// Sphere lens tables bake on the recording thread instead of a worker, so
+	// the first frame already uses the table.
+	void SetWormholeSynchronousBakeForTests(bool enabled);
 	bool ConsumeFrameBatchSubmissionFailureForTests();
 }

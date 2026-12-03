@@ -1,0 +1,111 @@
+// The wormhole pass's device-free half: the cube face convention the capture
+// renders with and the shader samples with, and the per-view budget.
+
+#include "portal/WormholeLens.hpp"
+
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/testing/Suite.hpp>
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <array>
+
+TEST_SUITE_ID("engine.render.wormholelens")
+
+using namespace engine;
+using namespace engine::render;
+
+TEST_CASE("a cube face renders a direction where the strip samples it", "[render][wormhole]") {
+	const core::CFrame mouth(
+		core::Vector3{3.0f, -2.0f, 5.0f}, glm::angleAxis(0.7f, glm::normalize(glm::vec3(1, 2, 3)))
+	);
+	const glm::mat3 rotation = glm::mat3_cast(mouth.Rotation());
+	for (size_t index = 0; index < CUBE_FACES; ++index) {
+		const CubeFace face = CubeFace(index);
+		const CubeFaceBasis basis = FaceBasis(face);
+		INFO("face " << index);
+		CHECK(glm::length(glm::cross(basis.Right, basis.Up) + basis.Forward) < 1e-6f);
+		const glm::vec3 local = glm::normalize(basis.Forward + 0.5f * basis.Right + 0.25f * basis.Up);
+		const CubeStripCoordinate strip = StripCoordinate(local);
+		CHECK(strip.Face == face);
+		CHECK(strip.Uv.x == Catch::Approx(0.75f).margin(1e-5f));
+		CHECK(strip.Uv.y == Catch::Approx(0.375f).margin(1e-5f));
+		// The face camera puts that world direction at the same place: row 0
+		// is the top, which is clip +y.
+		const glm::vec3 world =
+			glm::vec3(mouth.Position.X, mouth.Position.Y, mouth.Position.Z) + rotation * local;
+		const glm::vec4 clip = CubeFaceViewProjection(mouth, face, 0.05f, 100.0f) * glm::vec4(world, 1.0f);
+		REQUIRE(clip.w > 0.0f);
+		CHECK(clip.x / clip.w == Catch::Approx(strip.Uv.x * 2.0f - 1.0f).margin(1e-4f));
+		CHECK(clip.y / clip.w == Catch::Approx(1.0f - strip.Uv.y * 2.0f).margin(1e-4f));
+	}
+}
+
+TEST_CASE("the wormhole budget keeps the nearest pairs and fits their cubes", "[render][wormhole]") {
+	scene::Camera camera;
+	camera.FieldOfViewRadians = 1.2f;
+	camera.NearPlane = 0.1f;
+	camera.FarPlane = 1000.0f;
+	const core::CFrame eyeFrame = core::CFrame::LookAt({0, 0, 0}, {0, 0, -1});
+	const glm::mat4 viewProjection = scene::ResolveCamera(eyeFrame, camera, 16.0f / 9.0f).ViewProjection;
+
+	std::array<scene::WormholeState, 6> pairs{};
+	const std::array<float, 6> distances{60.0f, 8.0f, 20.0f, 30.0f, 45.0f, -40.0f};
+	for (size_t index = 0; index < pairs.size(); ++index) {
+		pairs[index].FrameA = core::CFrame{core::Vector3{0.0f, 0.0f, -distances[index]}};
+		// Mouth B far behind the eye, so only mouth A is on screen.
+		pairs[index].FrameB = core::CFrame{core::Vector3{0.0f, 0.0f, 500.0f + float(index)}};
+		pairs[index].EntityA = 2 * index + 1;
+		pairs[index].EntityB = 2 * index + 2;
+	}
+	std::array<WormholePairPlan, MAX_LIVE_WORMHOLE_PAIRS> plans{};
+	const size_t live = PlanWormholes(
+		{.Pairs = pairs,
+		 .ViewProjection = viewProjection,
+		 .Eye = {0, 0, 0},
+		 .Width = 1920,
+		 .Height = 1080,
+		 .Held = {}},
+		plans
+	);
+	REQUIRE(live == MAX_LIVE_WORMHOLE_PAIRS);
+	CHECK(plans[0].Pair == 1);
+	CHECK(plans[1].Pair == 2);
+	CHECK(plans[2].Pair == 3);
+	CHECK(plans[3].Pair == 4);
+	uint64_t texels = 0;
+	for (size_t index = 0; index < live; ++index) {
+		texels += 12ull * plans[index].Face * plans[index].Face;
+		CHECK(plans[index].Face >= MIN_WORMHOLE_FACE);
+		CHECK(plans[index].Face <= MAX_WORMHOLE_FACE);
+		CHECK(plans[index].Mouths[0].Visible);
+		CHECK_FALSE(plans[index].Mouths[1].Visible);
+		if (index > 0) CHECK(plans[index].Face <= plans[index - 1].Face);
+	}
+	CHECK(texels <= WORMHOLE_PIXEL_BUDGET);
+
+	// Inside a lens, the mouth covers the whole image and takes the largest face.
+	const std::array inside{pairs[1]};
+	const size_t near = PlanWormholes(
+		{.Pairs = inside,
+		 .ViewProjection = viewProjection,
+		 .Eye = {0.0f, 0.0f, -7.0f},
+		 .Width = 1920,
+		 .Height = 1080,
+		 .Held = {}},
+		plans
+	);
+	REQUIRE(near == 1);
+	CHECK(plans[0].Mouths[0].EyeInside);
+	CHECK(plans[0].Mouths[0].Rect.Width == 1920);
+	CHECK(plans[0].Mouths[0].Rect.Height == 1080);
+	CHECK(plans[0].Face == MAX_WORMHOLE_FACE);
+	CHECK(plans[0].RefreshInterval == 1);
+}
+
+TEST_CASE("wormhole cubes refresh less often with distance", "[render][wormhole]") {
+	CHECK(RefreshIntervalFor(0.5f) == 1);
+	CHECK(RefreshIntervalFor(6.0f) == 2);
+	CHECK(RefreshIntervalFor(40.0f) == 4);
+}

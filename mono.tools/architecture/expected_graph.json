@@ -211,7 +211,8 @@
         "spatial",
         "ui",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ],
       "requires": "MONO_BUILD_CLIENT"
     },
@@ -482,7 +483,8 @@
         "spatial",
         "ui",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ],
       "requires": "MONO_BUILD_CLIENT"
     },
@@ -616,7 +618,8 @@
         "script",
         "spatial",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ],
       "requires": "MONO_BUILD_CLIENT"
     },
@@ -883,7 +886,8 @@
         "spatial",
         "ui",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ],
       "requires": "MONO_BUILD_CLIENT"
     },
@@ -924,7 +928,8 @@
         "script",
         "spatial",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ],
       "requires": "MONO_BUILD_CLIENT"
     },
@@ -975,7 +980,8 @@
         "spatial",
         "ui",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ],
       "requires": "MONO_BUILD_CLIENT"
     },
@@ -1108,7 +1114,8 @@
         "spatial",
         "ui",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ],
       "requires": "MONO_BUILD_CLIENT"
     },
@@ -1141,7 +1148,8 @@
         "spatial",
         "ui",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ],
       "requires": "MONO_BUILD_CLIENT"
     },
@@ -1236,7 +1244,8 @@
         "spatial",
         "ui",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ],
       "requires": "MONO_BUILD_CLIENT"
     },
@@ -1287,7 +1296,8 @@
         "spatial",
         "ui",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ],
       "requires": "MONO_BUILD_CLIENT"
     }

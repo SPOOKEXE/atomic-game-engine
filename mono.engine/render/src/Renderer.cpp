@@ -1165,6 +1165,7 @@ namespace engine::render {
 			  State->SkyPipeline,
 			  State->WeatherFallbackPipeline,
 			  State->VolumePipeline,
+			  State->WormholePipeline,
 			  State->BloomPipeline,
 			  State->DepthOfFieldPipeline,
 			  State->GodRaysPipeline,
@@ -1278,6 +1279,9 @@ namespace engine::render {
 			}
 		}
 		State->SurfaceBanks.clear();
+		// Its destructor releases the cubes, lens tables and sampler, so it goes
+		// while the device is still alive.
+		State->WormholeCache.reset();
 		if (State->SurfaceSampler) {
 			SDL_ReleaseGPUSampler(device, State->SurfaceSampler);
 		}

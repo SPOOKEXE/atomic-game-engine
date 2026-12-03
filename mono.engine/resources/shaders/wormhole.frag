@@ -1,0 +1,268 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// One wormhole mouth over the lit HDR frame.
+//
+// Drawn once per mouth as a fullscreen triangle scissored to the mouth's lens
+// bounds (the whole image when the eye is inside them), after a copy draw in
+// mode 0. A pixel whose ray misses the lens sphere, or meets scene geometry
+// before the sphere, is discarded so the copy shows through: objects in front
+// of the mouth occlude it, and scene depth is never written. Every other pixel
+// takes its exit direction from the sphere lens table (mode 1) or the 4D
+// march (mode 2), then samples the environment cube of the side it left on.
+// Both cubes are in their own mouth's local axes, so a local exit direction
+// samples either one directly. Lost rays are black.
+//
+// Sampler 0 scene colour, 1 linear depth, 2 the drawn mouth's cube strip,
+// 3 the other mouth's strip, 4 the lens table (RG32F: side, exit angle).
+
+#include "projection.glsl"
+#include "wormhole-surface.glsl"
+
+layout(location = 0) in vec2 inUv;
+layout(location = 0) out vec4 outColour;
+
+layout(set = 2, binding = 0) uniform sampler2D sceneColour;
+layout(set = 2, binding = 1) uniform sampler2D linearDepth;
+layout(set = 2, binding = 2) uniform sampler2D ownCube;
+layout(set = 2, binding = 3) uniform sampler2D otherCube;
+layout(set = 2, binding = 4) uniform sampler2D lensTable;
+
+// `WormholeUniforms` in render/src/portal/WormholeLens.hpp.
+layout(set = 3, binding = 0) uniform WormholePass {
+	mat4 InverseViewProjection;
+	vec4 Eye;
+	vec4 CameraDepth;
+	mat4 WorldToMouth;
+	vec4 Mode;
+	vec4 Size;
+	vec4 Throat;
+	vec4 Steps;
+	vec4 Bounds;
+	vec4 EyeLens;
+	vec4 Table;
+} pass;
+
+const float PI = 3.141592653589793;
+
+bool RayAt(vec2 uv, out vec3 origin, out vec3 ray) {
+	vec4 nearPoint = pass.InverseViewProjection * vec4(ClipCoordinates(uv), 0.0, 1.0);
+	if (!(abs(nearPoint.w) > 1e-6)) {
+		return false;
+	}
+	bool orthographic = abs(pass.InverseViewProjection[2].w) < 1e-6;
+	origin = orthographic ? nearPoint.xyz / nearPoint.w : pass.Eye.xyz;
+	float originDepth = dot(pass.CameraDepth, vec4(origin, 1.0));
+	vec3 target = WorldAtLinearDepth(pass.InverseViewProjection, pass.CameraDepth, uv, originDepth + 1.0);
+	vec3 direction = target - origin;
+	float size = length(direction);
+	if (!(size > 1e-6) || isnan(size) || isinf(size)) {
+		return false;
+	}
+	ray = direction / size;
+	return true;
+}
+
+// The face convention of `StripCoordinate` in WormholeLens.cpp.
+vec3 CubeStripSample(sampler2D strip, vec3 direction) {
+	vec3 magnitude = abs(direction);
+	int face;
+	vec3 forward;
+	vec3 right;
+	vec3 up;
+	if (magnitude.x >= magnitude.y && magnitude.x >= magnitude.z) {
+		face = direction.x >= 0.0 ? 0 : 1;
+		forward = vec3(direction.x >= 0.0 ? 1.0 : -1.0, 0.0, 0.0);
+		right = vec3(0.0, 0.0, forward.x);
+		up = vec3(0.0, 1.0, 0.0);
+	} else if (magnitude.y >= magnitude.z) {
+		face = direction.y >= 0.0 ? 2 : 3;
+		forward = vec3(0.0, direction.y >= 0.0 ? 1.0 : -1.0, 0.0);
+		right = vec3(1.0, 0.0, 0.0);
+		up = vec3(0.0, 0.0, forward.y);
+	} else {
+		face = direction.z >= 0.0 ? 4 : 5;
+		forward = vec3(0.0, 0.0, direction.z >= 0.0 ? 1.0 : -1.0);
+		right = vec3(-forward.z, 0.0, 0.0);
+		up = vec3(0.0, 1.0, 0.0);
+	}
+	float along = dot(direction, forward);
+	vec2 uv = vec2(0.5 + 0.5 * dot(direction, right) / along, 0.5 - 0.5 * dot(direction, up) / along);
+	vec2 size = vec2(textureSize(strip, 0));
+	float faceSize = size.y;
+	// Half a texel in from the face edge, so bilinear filtering never reads the
+	// neighbouring face in the strip.
+	vec2 texel = clamp(uv * faceSize, vec2(0.5), vec2(faceSize - 0.5));
+	return texture(strip, vec2((float(face) * faceSize + texel.x) / size.x, texel.y / size.y)).rgb;
+}
+
+// `CoordinateFromAngle` in LensTable.cpp, with the critical angle from rho.
+float CoordinateFromAngle(float radius, float theta) {
+	float critical = asin(clamp(pass.Bounds.w / radius, 0.0, 1.0));
+	theta = clamp(theta, 0.0, PI);
+	if (theta <= critical) {
+		float t = sqrt(max(1.0 - theta / critical, 0.0));
+		return (1.0 - t) / 3.0;
+	}
+	if (theta < PI - critical) {
+		float t = acos(clamp(1.0 - 2.0 * (theta - critical) / (PI - 2.0 * critical), -1.0, 1.0)) / PI;
+		return (1.0 + t) / 3.0;
+	}
+	float t = sqrt(max((theta - (PI - critical)) / critical, 0.0));
+	return (2.0 + t) / 3.0;
+}
+
+vec3 Perpendicular(vec3 axis) {
+	vec3 helper = abs(axis.x) < 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+	return normalize(helper - axis * dot(helper, axis));
+}
+
+// `LookupLens` in LensTable.cpp for a mouth-local ray from `side`.
+MarchResult LookupLens(float side, vec3 origin, vec3 direction) {
+	MarchResult result;
+	result.Side = side;
+	result.Direction = direction;
+	result.Steps = 0;
+	float lens = pass.Throat.z;
+	float along = dot(origin, direction);
+	float outsideLens = dot(origin, origin) - lens * lens;
+	if (outsideLens > 0.0 && (along >= 0.0 || along * along - outsideLens <= 0.0)) {
+		return result;
+	}
+	float flatRadius = pass.Bounds.y;
+	float flatLength = pass.Bounds.z;
+	float outsideFlat = dot(origin, origin) - flatRadius * flatRadius;
+	vec3 point = origin;
+	float l;
+	float radius;
+	float alongRadial;
+	if (outsideFlat > 0.0) {
+		float discriminant = along * along - outsideFlat;
+		if (along >= 0.0 || discriminant <= 0.0) {
+			return result;
+		}
+		point = origin + direction * (-along - sqrt(discriminant));
+		l = side * flatLength;
+		radius = flatRadius;
+		alongRadial = side;
+	} else {
+		l = pass.EyeLens.x;
+		radius = pass.EyeLens.y;
+		alongRadial = pass.EyeLens.z;
+	}
+	float pointLength = length(point);
+	vec3 radial = pointLength > 0.0 ? point / pointLength : vec3(1.0, 0.0, 0.0);
+	vec3 sideways = direction - radial * dot(direction, radial);
+	float sine = length(sideways);
+	vec3 across = sine > 1e-7 ? sideways / sine : Perpendicular(radial);
+	float theta = atan(sine, dot(direction, radial) * alongRadial);
+
+	ivec2 samples = ivec2(pass.Table.xy);
+	float u = clamp((l + flatLength) / (2.0 * flatLength), 0.0, 1.0) * float(samples.x - 1);
+	float v = CoordinateFromAngle(radius, theta) * float(samples.y - 1);
+	int i0 = min(int(u), samples.x - 2);
+	int j0 = min(int(v), samples.y - 2);
+	float fu = u - float(i0);
+	float fv = v - float(j0);
+	vec2 corners[4] = vec2[4](
+		texelFetch(lensTable, ivec2(i0, j0), 0).rg,
+		texelFetch(lensTable, ivec2(i0 + 1, j0), 0).rg,
+		texelFetch(lensTable, ivec2(i0, j0 + 1), 0).rg,
+		texelFetch(lensTable, ivec2(i0 + 1, j0 + 1), 0).rg
+	);
+	float weights[4] = float[4]((1.0 - fu) * (1.0 - fv), fu * (1.0 - fv), (1.0 - fu) * fv, fu * fv);
+	// The side with the most weight wins, and only its corners blend.
+	vec3 votes = vec3(0.0);
+	for (int corner = 0; corner < 4; ++corner) {
+		int index = int(corners[corner].x + 1.5);
+		votes[index] += weights[corner];
+	}
+	int winner = 0;
+	if (votes.y > votes[winner]) winner = 1;
+	if (votes.z > votes[winner]) winner = 2;
+	float angle = 0.0;
+	for (int corner = 0; corner < 4; ++corner) {
+		if (int(corners[corner].x + 1.5) == winner) {
+			angle += corners[corner].y * weights[corner] / votes[winner];
+		}
+	}
+	result.Side = float(winner) - 1.0;
+	result.Direction = radial * cos(angle) + across * sin(angle);
+	return result;
+}
+
+// Packs an exit for the parity test: octahedral direction split into a
+// coarse part (exact in half precision) and a fine remainder, with the side
+// code added in steps of 4 to the first coarse value.
+vec4 EncodeExit(MarchResult exit) {
+	vec2 octahedral = vec2(0.0);
+	float code = exit.Side < -0.5 ? 0.0 : (exit.Side > 0.5 ? 1.0 : 2.0);
+	if (code < 2.0) {
+		vec3 d = exit.Direction / (abs(exit.Direction.x) + abs(exit.Direction.y) + abs(exit.Direction.z));
+		octahedral = d.z >= 0.0 ? d.xy : (1.0 - abs(d.yx)) * vec2(d.x >= 0.0 ? 1.0 : -1.0, d.y >= 0.0 ? 1.0 : -1.0);
+	}
+	vec2 coarse = round(octahedral * 128.0) / 128.0;
+	vec2 fine = octahedral - coarse;
+	return vec4(coarse.x + 4.0 * code, fine.x, coarse.y, fine.y);
+}
+
+void main() {
+	int mode = int(pass.Mode.z + 0.5);
+	if (mode == 0) {
+		outColour = pass.Mode.w > 0.5 ? vec4(-16.0) : texture(sceneColour, inUv);
+		return;
+	}
+	vec3 eye;
+	vec3 ray;
+	if (!RayAt(inUv, eye, ray)) {
+		discard;
+	}
+	vec3 origin = (pass.WorldToMouth * vec4(eye, 1.0)).xyz;
+	vec3 direction = normalize(mat3(pass.WorldToMouth) * ray);
+	float lens = pass.Throat.z;
+	float along = dot(origin, direction);
+	float discriminant = along * along - dot(origin, origin) + lens * lens;
+	if (discriminant < 0.0) {
+		discard;
+	}
+	float exit = -along + sqrt(discriminant);
+	if (exit < 0.0) {
+		discard;
+	}
+	float enter = max(-along - sqrt(discriminant), 0.0);
+	// Geometry nearer than the lens sphere stays in front of the mouth.
+	float sceneDistance = texture(linearDepth, inUv).r;
+	float eyeDepth = dot(pass.CameraDepth, vec4(eye, 1.0));
+	float rayForward = dot(pass.CameraDepth.xyz, ray);
+	if (sceneDistance <= eyeDepth + rayForward * enter) {
+		discard;
+	}
+
+	float side = pass.Mode.y;
+	MarchResult result;
+	if (mode == 1) {
+		result = LookupLens(side, origin, direction);
+	} else {
+		WormholeSurface surface;
+		surface.Kind = int(pass.Mode.x + 0.5);
+		surface.Size = pass.Size.xyz;
+		surface.Depth = pass.Size.w;
+		surface.Squash = pass.Throat.x;
+		surface.Softness = pass.Throat.y;
+		surface.LensRadius = pass.Throat.z;
+		surface.Feature = pass.Throat.w;
+		surface.Bound = pass.Bounds.x;
+		result = March(surface, side, origin, direction, pass.Steps);
+	}
+	if (pass.Mode.w > 0.5) {
+		outColour = EncodeExit(result);
+		return;
+	}
+	if (abs(result.Side) < 0.5) {
+		outColour = vec4(0.0, 0.0, 0.0, 1.0);
+		return;
+	}
+	vec3 colour = (result.Side * side > 0.0) ? CubeStripSample(ownCube, result.Direction)
+											 : CubeStripSample(otherCube, result.Direction);
+	outColour = vec4(colour, 1.0);
+}

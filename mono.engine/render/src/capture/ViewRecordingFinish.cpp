@@ -47,6 +47,7 @@ namespace engine::render {
 			RegisterGeometryNodes(table);
 			table.SelectFamily(RetainedShading);
 			RegisterShadingNodes(table);
+			RegisterWormholeNodes(table);
 			table.SelectFamily(0);
 			RegisterOutputNodes(table);
 			return table;
@@ -144,6 +145,7 @@ namespace engine::render {
 			Activity.Fog = GraphEnabled(core::Name("fog")) &&
 						   (Uniforms.VolumeCount.x >= 0.5f || Uniforms.CloudCentreEnabled.w >= 0.5f);
 			Activity.ShaderLenses = GraphEnabled(core::Name("shader-lenses")) && LensGroupCount != 0;
+			Activity.Wormholes = GraphEnabled(core::Name("wormholes")) && CurrentLighting.WormholeCount != 0;
 			Activity.DepthOfField = GraphEnabled(core::Name("dof")) && State->DepthOfFieldIntensity > 0.0f &&
 									State->DepthOfFieldRadius > 0.0f;
 			Activity.Bloom = GraphEnabled(core::Name("bloom")) && State->BloomIntensity > 0.0f &&
@@ -360,6 +362,8 @@ namespace engine::render {
 								output = first;
 							else if (kind == core::Name("shader-lenses") && !Activity.ShaderLenses)
 								output = first;
+							else if (kind == core::Name("wormholes") && !Activity.Wormholes)
+								output = first;
 							else if (kind == core::Name("dof") && !Activity.DepthOfField)
 								output = first;
 							else if (kind == core::Name("god-rays") && !Activity.GodRays)
@@ -378,7 +382,8 @@ namespace engine::render {
 							}
 							SDL_GPUTexture *written = SnapshotNodeOutput;
 							if (!written && (kind == core::Name("shader-lenses") ||
-											 kind == core::Name("dof") || kind == core::Name("god-rays"))) {
+											 kind == core::Name("wormholes") || kind == core::Name("dof") ||
+											 kind == core::Name("god-rays"))) {
 								for (size_t w = 0; w < context.Writes.size(); ++w) {
 									if (kind == core::Name("shader-lenses") &&
 										(!node || w >= node->WritePorts.size() ||

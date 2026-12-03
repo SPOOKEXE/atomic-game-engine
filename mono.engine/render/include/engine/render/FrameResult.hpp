@@ -22,6 +22,8 @@ namespace engine::render {
 		bool Fog = false;
 		// Whether shader lens inputs were active for the recorded view.
 		bool ShaderLenses = false;
+		// Whether wormhole mouths were drawn in the recorded view.
+		bool Wormholes = false;
 		// Whether depth of field inputs were active for the recorded view.
 		bool DepthOfField = false;
 		// Whether god ray inputs were active for the recorded view.

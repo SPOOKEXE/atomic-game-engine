@@ -580,6 +580,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"portaled",
 		"mirrored",
 		"display",
+		"wormholed",
 		"scene-image",
 		"interface-image",
 		"composed-image",
@@ -617,6 +618,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"portal-overlay",
 		"mirror-overlay",
 		"transparent",
+		"wormholes",
 		"shader-lenses",
 		"dof",
 		"god-rays",
@@ -674,6 +676,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"portal-overlay",
 		"mirror-overlay",
 		"transparent",
+		"wormholes",
 		"shader-lenses",
 		"dof",
 		"god-rays",
@@ -716,6 +719,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"portal-overlay",
 		"mirror-overlay",
 		"transparent",
+		"wormholes",
 		"shader-lenses",
 		"dof",
 		"god-rays",
@@ -736,7 +740,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		CHECK(pass.Name == Name(expectedPasses[index]));
 		CHECK(pass.Name == node->Name);
 		CHECK(pass.Kind == node->Kind);
-		CHECK(pass.Where == (index < 9 ? Band::Shared : (index < 34 ? Band::PerView : Band::Final)));
+		CHECK(pass.Where == (index < 9 ? Band::Shared : (index < 35 ? Band::PerView : Band::Final)));
 		CHECK(pass.Elapsed == 0.0);
 		CHECK(pass.Wall == 0.0);
 	}
@@ -760,13 +764,13 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 	// At 640x480 the sky/weather bypass pins two 2,457,600-byte RGBA16F images.
 	// One extra physical target permits inactive forwarding with only the final
 	// composition copy. These are plan bounds; inactive outputs allocate no target.
-	CHECK(profile.PeakBytes == 51'661'824);
-	CHECK(profile.TotalBytes == 75'623'424);
-	CHECK(profile.AllocatedBytes == 42'393'600);
+	CHECK(profile.PeakBytes == 54'119'424);
+	CHECK(profile.TotalBytes == 78'081'024);
+	CHECK(profile.AllocatedBytes == 44'851'200);
 	CHECK(profile.AliasedResources == 3);
 
 	CHECK(installed->Aliases.Allocations.size() == installed->Graph.ResourceCount());
-	CHECK(installed->Aliases.PhysicalTargets == 25);
+	CHECK(installed->Aliases.PhysicalTargets == 26);
 	CHECK(installed->Aliases.AliasedResources == 3);
 	const std::vector<std::string> expectedAliases{
 		"-",
@@ -821,6 +825,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"portaled",
 		"mirrored",
 		"display",
+		"wormholed",
 		"scene-image",
 		"-",
 		"composed-image",
@@ -846,6 +851,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"serial:portal-overlay@graphics",
 		"serial:mirror-overlay@graphics",
 		"serial:transparent@graphics",
+		"serial:wormholes@graphics",
 		"serial:shader-lenses@graphics",
 		"serial:dof@graphics",
 		"serial:god-rays@graphics",
@@ -866,9 +872,9 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"compute:7-7:select-lod",
 		"graphics:8-12:surface-capture:gbuffer:depth-linearise:ssao:deferred-lighting:sky",
 		"compute:13-14:weather-integrate:weather-reconstruct",
-		"graphics:15-25:fog:portal-overlay:mirror-overlay:transparent:shader-lenses:dof:god-rays:bloom:"
+		"graphics:15-26:fog:portal-overlay:mirror-overlay:transparent:wormholes:shader-lenses:dof:god-rays:bloom:"
 		"tonemap:present:interface:overlay",
-		"transfer:26-26:output-image",
+		"transfer:27-27:output-image",
 	};
 	const std::vector<PlannedCommandBuffer> replannedBuffers = PlanCommandBuffers(package.Schedule);
 	REQUIRE_FALSE(package.Buffers.empty());

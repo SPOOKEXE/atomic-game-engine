@@ -474,6 +474,7 @@ namespace engine::render {
 				std::string_view("weather-reconstruct"),
 				std::string_view("sky"),
 				std::string_view("fog"),
+				std::string_view("wormholes"),
 				std::string_view("shader-lenses"),
 				std::string_view("bloom"),
 				std::string_view("dof"),

@@ -86,6 +86,7 @@
 
 namespace engine::render {
 	class StartupCompilation;
+	struct WormholeResources;
 	// Which half of the two-pass transparent-layer capture a draw records.
 	enum class TransparentLayerPhase : uint8_t { None, Nearest, Colour };
 
@@ -689,6 +690,9 @@ namespace engine::render {
 		SDL_GPUGraphicsPipeline *SkyPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *WeatherFallbackPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *VolumePipeline = nullptr;
+		// wormhole.frag into RGBA16F: one copy draw, then one scissored draw per
+		// mouth. Built with the PBR fullscreen set.
+		SDL_GPUGraphicsPipeline *WormholePipeline = nullptr;
 		SDL_GPUGraphicsPipeline *BloomPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *DepthOfFieldPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *GodRaysPipeline = nullptr;
@@ -1561,6 +1565,12 @@ namespace engine::render {
 		std::vector<scene::CloudDensityGpuNode> CloudDensityUploadedNodes;
 		std::array<scene::ShaderLensState, scene::MAX_SCENE_SHADER_LENSES> ShaderLenses{};
 		size_t ShaderLensCount = 0;
+		std::array<scene::WormholeState, scene::MAX_SCENE_WORMHOLES> Wormholes{};
+		size_t WormholeCount = 0;
+		// Per-mouth environment cubes and sphere lens tables, owned by
+		// `nodes/WormholeNodes.cpp`. Shared rather than unique so the complete
+		// type stays in that file; nothing else holds a reference.
+		std::shared_ptr<WormholeResources> WormholeCache;
 		// The world feature layer and occlusion quality from the last
 		// `SetLighting`, kept so `CurrentLighting` hands every pass what the
 		// world authored rather than defaults.

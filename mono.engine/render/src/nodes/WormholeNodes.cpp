@@ -1,0 +1,520 @@
+// The `wormholes` node: per-mouth environment cubes and the lens pass.
+//
+// One node does both halves, because the cubes are renderer-owned storage
+// that only this pass reads, like the surface slots the mirror pass reads.
+// Per frame it plans which pairs this view draws (`PlanWormholes`), uploads
+// any sphere lens table whose background bake finished, refreshes the cubes
+// that are due, then composes: a copy draw of the lit frame and one draw per
+// mouth, scissored to the mouth's lens bounds, nearest mouth last.
+//
+// A cube is six 90 degree faces of the world in the mouth's local axes, in
+// one 2D strip texture, drawn with the surface-capture machinery (one scene
+// pass, a viewport per face, `CullCaptureSlots` per face). It holds the opaque
+// world only: no sky, no transparency and no other wormhole, since none of
+// those passes run inside a capture.
+
+#include "../RendererTestHooks.hpp"
+#include "capture/ViewRecording.hpp"
+#include "portal/SurfaceCapturePlan.hpp"
+#include "portal/WormholeLens.hpp"
+#include "presentation/IdentityForwarding.hpp"
+#include "resources/GpuHeap.hpp"
+
+#include <engine/core/Log.hpp>
+#include <engine/core/Metrics.hpp>
+#include <engine/core/Profiling.hpp>
+#include <engine/graph/Frustum.hpp>
+#include <engine/wormhole/LensTable.hpp>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstring>
+#include <future>
+#include <optional>
+#include <vector>
+
+namespace engine::render {
+
+	namespace {
+		// A cube or table not used for this many frames is released.
+		constexpr uint64_t IDLE_FRAMES = 120;
+		// Cube near plane, in studs. Nothing is drawn inside the mouth itself.
+		constexpr float CUBE_NEAR = 0.05f;
+
+		std::atomic_bool WormholeExitOutputForTests = false;
+		std::atomic_bool WormholeSynchronousBakeForTests = false;
+
+		// The inputs a sphere's lens table depends on.
+		struct LensKey {
+			double Radius = 0.0;
+			double Depth = 0.0;
+			double Squash = 0.0;
+			double Softness = 0.0;
+			double Lens = 0.0;
+			bool operator==(const LensKey &) const = default;
+		};
+
+		LensKey KeyOf(const wormhole::WormholeShape &shape, double lens) {
+			return {shape.Size.X, shape.Depth, shape.Squash, shape.Softness, lens};
+		}
+	}
+
+	void test_support::SetWormholeExitOutputForTests(bool enabled) {
+		WormholeExitOutputForTests.store(enabled, std::memory_order_relaxed);
+	}
+
+	void test_support::SetWormholeSynchronousBakeForTests(bool enabled) {
+		WormholeSynchronousBakeForTests.store(enabled, std::memory_order_relaxed);
+	}
+
+	// One mouth's cube strip for one viewport.
+	struct WormholeCube {
+		size_t Viewport = 0;
+		uint64_t Entity = 0;
+		uint32_t Face = 0;
+		SDL_GPUTexture *Colour = nullptr;
+		SDL_GPUTexture *Depth = nullptr;
+		core::CFrame Frame;
+		uint64_t UsedFrame = 0;
+		bool Captured = false;
+	};
+
+	// One sphere lens table: baked on a worker, uploaded once, then sampled.
+	struct WormholeTable {
+		LensKey Key;
+		std::future<std::optional<wormhole::LensTable>> Bake;
+		std::optional<wormhole::LensTable> Table;
+		SDL_GPUTexture *Texture = nullptr;
+		uint64_t UsedFrame = 0;
+		bool Failed = false;
+	};
+
+	struct WormholeResources {
+		SDL_GPUDevice *Device = nullptr;
+		SDL_GPUSampler *Nearest = nullptr;
+		std::vector<WormholeCube> Cubes;
+		std::vector<WormholeTable> Tables;
+
+		~WormholeResources() {
+			for (WormholeCube &cube : Cubes)
+				Release(cube);
+			for (WormholeTable &table : Tables) {
+				if (table.Bake.valid()) table.Bake.wait();
+				if (table.Texture) gpu::ReleaseTexture(Device, table.Texture);
+			}
+			if (Nearest) SDL_ReleaseGPUSampler(Device, Nearest);
+		}
+
+		void Release(WormholeCube &cube) const {
+			if (cube.Colour) gpu::ReleaseTexture(Device, cube.Colour);
+			if (cube.Depth) gpu::ReleaseTexture(Device, cube.Depth);
+			cube.Colour = nullptr;
+			cube.Depth = nullptr;
+		}
+
+		WormholeCube *Find(size_t viewport, uint64_t entity) {
+			for (WormholeCube &cube : Cubes)
+				if (cube.Viewport == viewport && cube.Entity == entity) return &cube;
+			return nullptr;
+		}
+
+		// Releases what went unused for IDLE_FRAMES. A table still baking is
+		// kept until its worker returns.
+		void Evict(uint64_t frame) {
+			std::erase_if(Cubes, [&](WormholeCube &cube) {
+				if (cube.UsedFrame + IDLE_FRAMES >= frame) return false;
+				Release(cube);
+				return true;
+			});
+			std::erase_if(Tables, [&](WormholeTable &table) {
+				if (table.UsedFrame + IDLE_FRAMES >= frame) return false;
+				if (table.Bake.valid() &&
+					table.Bake.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+					return false;
+				if (table.Texture) gpu::ReleaseTexture(Device, table.Texture);
+				return true;
+			});
+		}
+	};
+
+	namespace {
+		bool EnsureCube(
+			WormholeResources &resources, WormholeCube &cube, uint32_t face, SDL_GPUTextureFormat depthFormat
+		) {
+			if (cube.Colour && cube.Face == face) return true;
+			resources.Release(cube);
+			cube.Captured = false;
+			cube.Face = 0;
+			SDL_GPUTextureCreateInfo colour{};
+			colour.type = SDL_GPU_TEXTURETYPE_2D;
+			colour.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+			colour.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+			colour.width = face * uint32_t(CUBE_FACES);
+			colour.height = face;
+			colour.layer_count_or_depth = 1;
+			colour.num_levels = 1;
+			colour.sample_count = SDL_GPU_SAMPLECOUNT_1;
+			cube.Colour = gpu::CreateTexture(resources.Device, &colour);
+			SDL_GPUTextureCreateInfo depth = colour;
+			depth.format = depthFormat;
+			depth.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+			cube.Depth = gpu::CreateTexture(resources.Device, &depth);
+			if (!cube.Colour || !cube.Depth) {
+				ENGINE_ERROR("wormhole cube {}x{}: {}", colour.width, colour.height, SDL_GetError());
+				resources.Release(cube);
+				return false;
+			}
+			cube.Face = face;
+			return true;
+		}
+
+		// Starts or finishes the bake for a sphere shape; the table once ready.
+		WormholeTable *TableFor(
+			WormholeResources &resources, const wormhole::WormholeShape &shape, double lens, uint64_t frame
+		) {
+			const LensKey key = KeyOf(shape, lens);
+			auto found =
+				std::find_if(resources.Tables.begin(), resources.Tables.end(), [&](const auto &table) {
+					return table.Key == key;
+				});
+			if (found == resources.Tables.end()) {
+				WormholeTable table;
+				table.Key = key;
+				const auto bake = [shape, lens] {
+					return wormhole::BakeLensTable(shape, lens, WORMHOLE_LENS_SAMPLES, WORMHOLE_LENS_SAMPLES);
+				};
+				if (WormholeSynchronousBakeForTests.load(std::memory_order_relaxed)) {
+					table.Table = bake();
+					table.Failed = !table.Table;
+				} else {
+					// A bake is a few hundred milliseconds in release; the march
+					// draws the mouth until it lands.
+					table.Bake = std::async(std::launch::async, bake);
+				}
+				resources.Tables.push_back(std::move(table));
+				found = std::prev(resources.Tables.end());
+			}
+			found->UsedFrame = frame;
+			if (found->Bake.valid() &&
+				found->Bake.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+				found->Table = found->Bake.get();
+				found->Failed = !found->Table;
+			}
+			return found->Table && !found->Failed ? &*found : nullptr;
+		}
+
+		// Uploads a finished table as RG32F: side and exit angle. 32-bit,
+		// because the stored angles are unwrapped and reach four turns (25
+		// radians), where a half's spacing is 0.016 radians, about 0.9 degrees.
+		bool UploadTable(WormholeResources &resources, WormholeTable &table, SDL_GPUCommandBuffer *command) {
+			const wormhole::LensTable &lens = *table.Table;
+			SDL_GPUTextureCreateInfo info{};
+			info.type = SDL_GPU_TEXTURETYPE_2D;
+			info.format = SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT;
+			info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+			info.width = uint32_t(lens.LengthSamples);
+			info.height = uint32_t(lens.AngleSamples);
+			info.layer_count_or_depth = 1;
+			info.num_levels = 1;
+			info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+			table.Texture = gpu::CreateTexture(resources.Device, &info);
+			if (!table.Texture) {
+				table.Failed = true;
+				return false;
+			}
+			const uint32_t bytes = info.width * info.height * 2 * sizeof(float);
+			SDL_GPUTransferBufferCreateInfo transferInfo{};
+			transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+			transferInfo.size = bytes;
+			SDL_GPUTransferBuffer *transfer = gpu::CreateTransferBuffer(resources.Device, &transferInfo);
+			if (!transfer) {
+				table.Failed = true;
+				return false;
+			}
+			auto *mapped = static_cast<float *>(SDL_MapGPUTransferBuffer(resources.Device, transfer, false));
+			if (!mapped) {
+				gpu::ReleaseTransferBuffer(resources.Device, transfer);
+				table.Failed = true;
+				return false;
+			}
+			for (size_t index = 0; index < lens.Samples.size(); ++index) {
+				mapped[2 * index] = float(lens.Samples[index].Side);
+				mapped[2 * index + 1] = float(lens.Samples[index].DirectionAngle);
+			}
+			SDL_UnmapGPUTransferBuffer(resources.Device, transfer);
+			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
+			SDL_GPUTextureTransferInfo source{};
+			source.transfer_buffer = transfer;
+			source.pixels_per_row = info.width;
+			source.rows_per_layer = info.height;
+			SDL_GPUTextureRegion destination{};
+			destination.texture = table.Texture;
+			destination.w = info.width;
+			destination.h = info.height;
+			destination.d = 1;
+			SDL_UploadToGPUTexture(copy, &source, &destination, false);
+			SDL_EndGPUCopyPass(copy);
+			// Released after the submission that reads it, which SDL defers.
+			gpu::ReleaseTransferBuffer(resources.Device, transfer);
+			core::Metrics::Count("render.wormhole.table_upload_bytes", bytes);
+			return true;
+		}
+
+		// A mouth drawn this frame, in compose order.
+		struct MouthDraw {
+			const WormholePairPlan *Plan = nullptr;
+			size_t Mouth = 0;
+			float Distance = 0.0f;
+		};
+	}
+
+	void ViewRecording::RegisterWormholeNodes(ContextNodeTable<ViewRecording> &frameNodes) {
+		frameNodes.Set(core::Name("wormholes"), &ViewRecording::RecordNodeWormholes);
+	}
+
+	bool ViewRecording::RecordNodeWormholes(const graph::RunContext &context) {
+		Impl *const State = this->State;
+		const auto *node = Pipeline->Graph.Find(context.Node);
+		if (!node || context.Reads.size() != 2 || context.Writes.size() != 1) return false;
+		const auto port = [&](core::Name name) {
+			const auto found = std::find(node->ReadPorts.begin(), node->ReadPorts.end(), name);
+			const size_t index = size_t(found - node->ReadPorts.begin());
+			return found == node->ReadPorts.end() ? Impl::NamedTexture{}
+												  : GraphTexture(context.Reads[index], context, false);
+		};
+		const auto input = port(core::Name("colour"));
+		const auto depth = port(core::Name("depth"));
+		const auto sourceId = detail::IdentityPort(*node, false);
+		const auto targetId = detail::IdentityPort(*node, true);
+
+		const size_t pairCount = std::min(CurrentLighting.WormholeCount, CurrentLighting.Wormholes.size());
+		const std::span<const scene::WormholeState> pairs(CurrentLighting.Wormholes.data(), pairCount);
+		if (pairCount == 0 || State->WormholePipeline == nullptr) {
+			Activity.Wormholes = false;
+			return PublishIdentity(context, sourceId, targetId);
+		}
+		const auto output = GraphTexture(context.Writes.front(), context, true);
+		if (!input.IsValid() || !depth.IsValid() || !output.IsValid() ||
+			input.Format != SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT ||
+			depth.Format != SDL_GPU_TEXTUREFORMAT_R32_FLOAT || output.Format != input.Format ||
+			input.Texture == output.Texture)
+			return false;
+
+		ENGINE_PROFILE_CAT("wormholes", core::ProfileCategory::Render);
+		if (!State->WormholeCache) {
+			State->WormholeCache = std::make_shared<WormholeResources>();
+			State->WormholeCache->Device = State->Device;
+			SDL_GPUSamplerCreateInfo nearest{};
+			nearest.min_filter = SDL_GPU_FILTER_NEAREST;
+			nearest.mag_filter = SDL_GPU_FILTER_NEAREST;
+			nearest.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+			nearest.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+			nearest.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+			nearest.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+			State->WormholeCache->Nearest = SDL_CreateGPUSampler(State->Device, &nearest);
+		}
+		WormholeResources &resources = *State->WormholeCache;
+		if (!resources.Nearest || !State->EnsureSurfaceSampler()) return false;
+		const uint64_t frame = State->FrameCounter;
+		const size_t viewport = Request.TargetSlot;
+
+		std::array<uint32_t, scene::MAX_SCENE_WORMHOLES> held{};
+		for (size_t index = 0; index < pairCount; ++index) {
+			if (const WormholeCube *cube = resources.Find(viewport, pairs[index].EntityA))
+				held[index] = cube->Face;
+		}
+		const core::Vector3 eye{LensPassData.Eye.x, LensPassData.Eye.y, LensPassData.Eye.z};
+		std::array<WormholePairPlan, MAX_LIVE_WORMHOLE_PAIRS> plans{};
+		const size_t live = PlanWormholes(
+			{.Pairs = pairs,
+			 .ViewProjection = Matrices.ViewProjection,
+			 .Eye = eye,
+			 .Width = output.Width,
+			 .Height = output.Height,
+			 .Held = std::span<const uint32_t>(held.data(), pairCount)},
+			plans
+		);
+		resources.Evict(frame);
+		Activity.Wormholes = live != 0;
+		if (live == 0) return PublishIdentity(context, sourceId, targetId);
+
+		// Sphere tables first: the upload is a copy pass, so it has to land
+		// before any render pass opens.
+		std::array<WormholeTable *, MAX_LIVE_WORMHOLE_PAIRS> tables{};
+		for (size_t index = 0; index < live; ++index) {
+			const scene::WormholeState &pair = pairs[plans[index].Pair];
+			if (pair.Shape != scene::WormholeShape::Sphere) continue;
+			const wormhole::WormholeShape shape = LibraryShape(pair);
+			WormholeTable *table = TableFor(resources, shape, EffectiveLensRadius(pair, shape), frame);
+			if (table && !table->Texture && !UploadTable(resources, *table, Command)) table = nullptr;
+			tables[index] = table && table->Texture ? table : nullptr;
+		}
+
+		// Cubes: one scene pass per stale cube, a viewport per face.
+		static thread_local CaptureSlotBounds worldBounds;
+		static thread_local std::vector<uint8_t> worldMask;
+		const bool cullWorld = worldBounds.Build(State->SceneInstances, State->SceneOrder, SceneReflected);
+		const float farPlane = std::max(DrawCamera.FarPlane, 1.0f);
+		uint64_t capturedTexels = 0;
+		std::array<std::array<WormholeCube *, 2>, MAX_LIVE_WORMHOLE_PAIRS> cubes{};
+		// Reserved, so the pointers kept in `cubes` survive the appends below.
+		resources.Cubes.reserve(resources.Cubes.size() + 2 * live);
+		for (size_t index = 0; index < live; ++index) {
+			const WormholePairPlan &plan = plans[index];
+			const scene::WormholeState &pair = pairs[plan.Pair];
+			for (size_t mouth = 0; mouth < 2; ++mouth) {
+				const uint64_t entity = mouth == 0 ? pair.EntityA : pair.EntityB;
+				const core::CFrame &mouthFrame = mouth == 0 ? pair.FrameA : pair.FrameB;
+				WormholeCube *cube = resources.Find(viewport, entity);
+				if (!cube) {
+					WormholeCube fresh;
+					fresh.Viewport = viewport;
+					fresh.Entity = entity;
+					resources.Cubes.push_back(fresh);
+					cube = &resources.Cubes.back();
+				}
+				cube->UsedFrame = frame;
+				if (!EnsureCube(resources, *cube, plan.Face, State->DepthFormat)) return false;
+				const bool moved = std::memcmp(&cube->Frame, &mouthFrame, sizeof(core::CFrame)) != 0;
+				const bool due = (frame + index) % plan.RefreshInterval == 0;
+				if (cube->Captured && !moved && !due) continue;
+				cube->Frame = mouthFrame;
+				EnterNamedPass(context.Name);
+				const SDL_GPUViewport whole{0, 0, float(cube->Face * CUBE_FACES), float(cube->Face), 0, 1};
+				SDL_GPURenderPass *pass = OpenScenePass(
+					cube->Colour, cube->Depth, false, &whole, SceneLights, nullptr, WorldColourTarget::Hdr
+				);
+				if (!pass) return false;
+				const LightingUniforms lighting = LightingAt(mouthFrame.Position, 0, 1);
+				for (size_t face = 0; face < CUBE_FACES; ++face) {
+					const glm::mat4 viewProjection =
+						CubeFaceViewProjection(mouthFrame, CubeFace(face), CUBE_NEAR, farPlane);
+					const SDL_GPUViewport viewportRect{
+						float(face * cube->Face), 0, float(cube->Face), float(cube->Face), 0, 1
+					};
+					const SDL_Rect scissor{int(face * cube->Face), 0, int(cube->Face), int(cube->Face)};
+					SDL_SetGPUViewport(pass, &viewportRect);
+					SDL_SetGPUScissor(pass, &scissor);
+					const FrameUniforms faceFrame{viewProjection, LightViewProjection, glm::mat4{1}};
+					SDL_PushGPUVertexUniformData(Command, 0, &faceFrame, sizeof(faceFrame));
+					if (cullWorld) {
+						CullCaptureSlots(
+							worldBounds, graph::Frustum::FromViewProjection(viewProjection), worldMask
+						);
+						State->SecondarySlotMask = worldMask;
+					}
+					DrawWorldInto(pass, lighting, 0);
+					State->SecondarySlotMask = {};
+				}
+				SDL_EndGPURenderPass(pass);
+				State->ActivePipeline = nullptr;
+				cube->Captured = true;
+				capturedTexels += uint64_t(cube->Face) * cube->Face * CUBE_FACES;
+			}
+			cubes[index] = {resources.Find(viewport, pair.EntityA), resources.Find(viewport, pair.EntityB)};
+		}
+		core::Metrics::Count("render.wormhole.cube_texels", capturedTexels);
+
+		// Farthest mouth first, so a nearer mouth's draw lands on top.
+		std::array<MouthDraw, MAX_LIVE_WORMHOLE_PAIRS * 2> draws{};
+		size_t drawCount = 0;
+		for (size_t index = 0; index < live; ++index) {
+			for (size_t mouth = 0; mouth < 2; ++mouth) {
+				const MouthFootprint &footprint = plans[index].Mouths[mouth];
+				if (footprint.Visible) draws[drawCount++] = {&plans[index], mouth, footprint.Distance};
+			}
+		}
+		std::sort(
+			draws.begin(), draws.begin() + drawCount, [](const MouthDraw &left, const MouthDraw &right) {
+				return left.Distance > right.Distance;
+			}
+		);
+
+		const bool exitOutput = WormholeExitOutputForTests.load(std::memory_order_relaxed);
+		WormholeUniforms uniforms;
+		uniforms.InverseViewProjection = LensPassData.InverseViewProjection;
+		uniforms.Eye = LensPassData.Eye;
+		uniforms.CameraDepth = LensPassData.CameraDepth;
+		uniforms.Mode = glm::vec4(0.0f, 0.0f, 0.0f, exitOutput ? 1.0f : 0.0f);
+
+		EnterNamedPass(context.Name);
+		SDL_GPUColorTargetInfo colour{};
+		colour.texture = output.Texture;
+		colour.load_op = SDL_GPU_LOADOP_DONT_CARE;
+		colour.store_op = SDL_GPU_STOREOP_STORE;
+		colour.cycle = true;
+		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Command, &colour, 1, nullptr);
+		if (!pass) return false;
+		SDL_BindGPUGraphicsPipeline(pass, State->WormholePipeline);
+		const SDL_GPUViewport viewportRect{0, 0, float(output.Width), float(output.Height), 0, 1};
+		SDL_SetGPUViewport(pass, &viewportRect);
+		const SDL_Rect whole{0, 0, int(output.Width), int(output.Height)};
+		SDL_SetGPUScissor(pass, &whole);
+		SDL_GPUTexture *fallback = State->FallbackTexture;
+		std::array bindings{
+			SDL_GPUTextureSamplerBinding{input.Texture, State->SurfaceSampler},
+			SDL_GPUTextureSamplerBinding{depth.Texture, resources.Nearest},
+			SDL_GPUTextureSamplerBinding{fallback, State->SurfaceSampler},
+			SDL_GPUTextureSamplerBinding{fallback, State->SurfaceSampler},
+			SDL_GPUTextureSamplerBinding{fallback, resources.Nearest},
+		};
+		SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), uint32_t(bindings.size()));
+		SDL_PushGPUFragmentUniformData(Command, 0, &uniforms, sizeof(uniforms));
+		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+		uint64_t lensPixels = 0;
+		for (size_t index = 0; index < drawCount; ++index) {
+			const MouthDraw &draw = draws[index];
+			const size_t planIndex = size_t(draw.Plan - plans.data());
+			const scene::WormholeState &pair = pairs[draw.Plan->Pair];
+			const wormhole::WormholeShape shape = LibraryShape(pair);
+			const double lens = EffectiveLensRadius(pair, shape);
+			const bool sideB = draw.Mouth == 1;
+			const core::CFrame &mouthFrame = sideB ? pair.FrameB : pair.FrameA;
+			FillShapeUniforms(uniforms, shape, lens, sideB);
+			uniforms.WorldToMouth = glm::inverse(mouthFrame.ToMatrix());
+			uniforms.Mode.z = 2.0f;
+			uniforms.Bounds = glm::vec4(uniforms.Bounds.x, 0.0f, 0.0f, 0.0f);
+			uniforms.EyeLens = glm::vec4(0.0f);
+			uniforms.Table = glm::vec4(0.0f);
+			const WormholeTable *table = tables[planIndex];
+			if (table) {
+				const wormhole::LensProfile &profile = table->Table->Profile;
+				const glm::vec4 local = uniforms.WorldToMouth * glm::vec4(eye.X, eye.Y, eye.Z, 1.0f);
+				const EyeOnProfile eyeProfile = EyeProfile(
+					profile, shape, sideB ? wormhole::MouthSide::B : wormhole::MouthSide::A, glm::dvec3(local)
+				);
+				uniforms.Mode.z = 1.0f;
+				uniforms.Bounds.y = float(wormhole::ProfilePoint(profile, profile.FlatLength).X);
+				uniforms.Bounds.z = float(profile.FlatLength);
+				uniforms.Bounds.w = float(profile.WaistRadius);
+				uniforms.EyeLens = glm::vec4(
+					eyeProfile.L, eyeProfile.Radius, eyeProfile.Along, eyeProfile.Inside ? 1.0f : 0.0f
+				);
+				uniforms.Table =
+					glm::vec4(float(table->Table->LengthSamples), float(table->Table->AngleSamples), 0, 0);
+			}
+			const WormholeCube *own = cubes[planIndex][draw.Mouth];
+			const WormholeCube *other = cubes[planIndex][1 - draw.Mouth];
+			bindings[2].texture = own ? own->Colour : fallback;
+			bindings[3].texture = other ? other->Colour : fallback;
+			bindings[4].texture = table ? table->Texture : fallback;
+			const MouthFootprint &footprint = draw.Plan->Mouths[draw.Mouth];
+			const SDL_Rect scissor{
+				footprint.Rect.X, footprint.Rect.Y, footprint.Rect.Width, footprint.Rect.Height
+			};
+			SDL_SetGPUScissor(pass, &scissor);
+			SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), uint32_t(bindings.size()));
+			SDL_PushGPUFragmentUniformData(Command, 0, &uniforms, sizeof(uniforms));
+			SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+			lensPixels += uint64_t(footprint.Rect.Width) * uint64_t(footprint.Rect.Height);
+		}
+		SDL_EndGPURenderPass(pass);
+		Result.DrawCalls += 1 + drawCount;
+		core::Metrics::Count("render.wormhole.mouths", drawCount);
+		core::Metrics::Count("render.wormhole.lens_pixels", lensPixels);
+		StageHistoryWrites(context, Command);
+		return true;
+	}
+}

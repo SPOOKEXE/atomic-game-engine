@@ -101,7 +101,8 @@ namespace engine::render::detail {
 			if (!node || node->Scope != graph::NodeScope::View) continue;
 			const auto kind = node->Kind;
 			if (kind != core::Name("sky") && kind != core::Name("fog") &&
-				kind != core::Name("shader-lenses") && kind != core::Name("dof") &&
+				kind != core::Name("shader-lenses") && kind != core::Name("wormholes") &&
+				kind != core::Name("dof") &&
 				kind != core::Name("god-rays") && kind != core::Name("portal-overlay") &&
 				kind != core::Name("mirror-overlay") && kind != core::Name("transparent") &&
 				kind != core::Name("weather-reconstruct"))

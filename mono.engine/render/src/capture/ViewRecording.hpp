@@ -783,6 +783,8 @@ namespace engine::render {
 		// `last-frame`, `depth-linearise`, `hzb`, `ssao`, `deferred-lighting`,
 		// `sky`, `dof`, `god-rays`, `bloom` and `tonemap`: the screen-space chain over the material head.
 		static void RegisterShadingNodes(ContextNodeTable<ViewRecording> &nodes);
+		// The `wormholes` node, in `nodes/WormholeNodes.cpp`.
+		static void RegisterWormholeNodes(ContextNodeTable<ViewRecording> &nodes);
 
 		// `raster` and `dispatch`: the two nodes a pipeline document can author
 		// a shader into.
@@ -858,6 +860,7 @@ namespace engine::render {
 		bool RecordNodeSky(const graph::RunContext &context);
 		bool RecordNodeFog(const graph::RunContext &context);
 		bool RecordNodeShaderLenses(const graph::RunContext &context);
+		bool RecordNodeWormholes(const graph::RunContext &context);
 		bool RecordNodeBloom(const graph::RunContext &context);
 		bool RecordNodeDof(const graph::RunContext &context);
 		bool RecordNodeGodRays(const graph::RunContext &context);

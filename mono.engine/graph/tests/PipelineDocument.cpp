@@ -1247,6 +1247,7 @@ TEST_CASE(
 		Name("portal-overlay"),
 		Name("mirror-overlay"),
 		Name("transparent"),
+		Name("wormholes"),
 		Name("shader-lenses"),
 		Name("dof"),
 		Name("god-rays"),
@@ -1259,7 +1260,7 @@ TEST_CASE(
 		const auto *resource = graph.FindResourceDesc(engine::graph::ResourceId{value});
 		if (resource->Name == Name("mirror-views") || resource->Name == Name("portaled") ||
 			resource->Name == Name("mirrored") || resource->Name == Name("display") ||
-			resource->Name == Name("lens-b")) {
+			resource->Name == Name("wormholed") || resource->Name == Name("lens-b")) {
 			CHECK(resource->Format == engine::graph::ResourceFormat::RGBA16F);
 		}
 	}
@@ -1273,7 +1274,7 @@ TEST_CASE(
 		REQUIRE(node->Writes.size() == 2);
 		CHECK(node->ReadPorts == std::vector<Name>{Name("colour"), Name("depth")});
 		CHECK(node->WritePorts == std::vector<Name>{Name("colour"), Name("scratch")});
-		CHECK(graph.FindResourceDesc(node->Reads[0])->Name == Name("display"));
+		CHECK(graph.FindResourceDesc(node->Reads[0])->Name == Name("wormholed"));
 		CHECK(graph.FindResourceDesc(node->Reads[1])->Format == engine::graph::ResourceFormat::R32F);
 		CHECK(node->Writes[0] != node->Writes[1]);
 		CHECK(graph.FindResourceDesc(node->Writes[1])->Format == engine::graph::ResourceFormat::RGBA16F);

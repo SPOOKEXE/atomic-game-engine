@@ -494,6 +494,17 @@ namespace engine::render {
 			return FoldPresentation(signature, static_cast<uint8_t>(lens.Shape));
 		}
 
+		uint64_t FoldWormholeState(uint64_t signature, const scene::WormholeState &pair) {
+			signature = FoldCFrame(signature, pair.FrameA);
+			signature = FoldCFrame(signature, pair.FrameB);
+			signature = FoldPresentation(signature, pair.EntityA);
+			signature = FoldPresentation(signature, pair.EntityB);
+			for (const float value :
+				 {pair.Size.X, pair.Size.Y, pair.Size.Z, pair.Depth, pair.Squash, pair.Softness, pair.LensRadius})
+				signature = FoldPresentationObject(signature, value == 0 ? 0.0f : value);
+			return FoldPresentation(signature, static_cast<uint8_t>(pair.Shape));
+		}
+
 		uint64_t FoldWorldLighting(uint64_t signature, const scene::WorldLighting &lighting) {
 			for (const float value :
 				 {lighting.Direction.X,
@@ -767,9 +778,10 @@ namespace engine::render {
 		const uint64_t contentOwners = ContentOwnerSignature(view);
 		const auto &lighting = view.OverrideLighting ? view.Lighting : state.Lighting;
 		const size_t lensCount = std::min<size_t>(lighting.ShaderLensCount, std::size(lighting.ShaderLenses));
+		const size_t wormholeCount = std::min<size_t>(lighting.WormholeCount, std::size(lighting.Wormholes));
 		uint64_t &objects = signatures.Objects;
-		const bool objectLayer =
-			!view.Instances.empty() || view.Grid.Enabled || state.PostProcess.IsValid() || lensCount != 0;
+		const bool objectLayer = !view.Instances.empty() || view.Grid.Enabled || state.PostProcess.IsValid() ||
+								 lensCount != 0 || wormholeCount != 0;
 		if (objectLayer) {
 			objects = InstanceRowsSignature(view);
 			objects = FoldPresentationSpan(objects, view.JointFrames);
@@ -795,6 +807,8 @@ namespace engine::render {
 				objects = FoldSceneLight(objects, light);
 			objects = FoldWorldLighting(objects, lighting);
 			objects = FoldPresentation(objects, view.OverrideLighting ? 1u : 0u);
+			for (const auto &pair : std::span(lighting.Wormholes).first(wormholeCount))
+				objects = FoldWormholeState(objects, pair);
 			if (lensCount != 0) {
 				for (const auto &lens : std::span(lighting.ShaderLenses).first(lensCount))
 					objects = FoldShaderLensState(objects, lens);

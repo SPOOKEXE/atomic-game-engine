@@ -358,6 +358,8 @@ namespace engine::render {
 		SDL_GPUShader *depthOfFieldFragment = LoadShader("dof.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
 		SDL_GPUShader *godRaysFragment = LoadShader("god-rays.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
 		SDL_GPUShader *tonemapFragment = LoadShader("tonemap.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
+		// Scene colour, linear depth, both mouths' cube strips and the lens table.
+		SDL_GPUShader *wormholeFragment = LoadShader("wormhole.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 5, 1);
 		for (auto *shader :
 			 {opaqueVertex,
 			  packedOpaqueVertex,
@@ -646,6 +648,12 @@ namespace engine::render {
 			GodRaysPipeline =
 				fullscreen("GodRaysPipeline", godRaysFragment, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
 			TonemapPipeline = fullscreen("TonemapPipeline", tonemapFragment, swapchainFormat);
+			if (wormholeFragment) {
+				WormholePipeline = fullscreen(
+					"WormholePipeline", wormholeFragment, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+				);
+			}
+			if (WormholePipeline == nullptr) ENGINE_ERROR("wormhole pipeline: {}", SDL_GetError());
 			if (DepthLinearPipeline == nullptr || DepthValidityPipeline == nullptr ||
 				CameraMotionPipeline == nullptr || SsaoPipeline == nullptr ||
 				SsaoUpsamplePipeline == nullptr || DeferredLightingPipeline == nullptr ||
@@ -1220,6 +1228,7 @@ namespace engine::render {
 		releaseShader(Device, depthOfFieldFragment);
 		releaseShader(Device, godRaysFragment);
 		releaseShader(Device, tonemapFragment);
+		if (wormholeFragment) releaseShader(Device, wormholeFragment);
 		releaseShader(Device, overlayVertex);
 		releaseShader(Device, imageFragment);
 		releaseShader(Device, overlayFragment);

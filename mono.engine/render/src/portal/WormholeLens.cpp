@@ -1,0 +1,287 @@
+#include "portal/WormholeLens.hpp"
+
+#include "portal/SurfaceCapturePlan.hpp"
+
+#include <engine/graph/Frustum.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/wormhole/March.hpp>
+
+#include <glm/gtc/quaternion.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <numbers>
+
+namespace engine::render {
+
+	namespace {
+		constexpr std::array<CubeFaceBasis, CUBE_FACES> BASES{
+			CubeFaceBasis{{1, 0, 0}, {0, 0, 1}, {0, 1, 0}},
+			CubeFaceBasis{{-1, 0, 0}, {0, 0, -1}, {0, 1, 0}},
+			CubeFaceBasis{{0, 1, 0}, {1, 0, 0}, {0, 0, 1}},
+			CubeFaceBasis{{0, -1, 0}, {1, 0, 0}, {0, 0, -1}},
+			CubeFaceBasis{{0, 0, 1}, {-1, 0, 0}, {0, 1, 0}},
+			CubeFaceBasis{{0, 0, -1}, {1, 0, 0}, {0, 1, 0}},
+		};
+
+		wormhole::ShapeKind KindOf(scene::WormholeShape shape) {
+			switch (shape) {
+			case scene::WormholeShape::Sphere:
+				return wormhole::ShapeKind::Sphere;
+			case scene::WormholeShape::Disc:
+				return wormhole::ShapeKind::Disc;
+			case scene::WormholeShape::Box:
+				return wormhole::ShapeKind::Box;
+			case scene::WormholeShape::Prism:
+				return wormhole::ShapeKind::Prism;
+			case scene::WormholeShape::Torus:
+				return wormhole::ShapeKind::Torus;
+			case scene::WormholeShape::Cylinder:
+				return wormhole::ShapeKind::Cylinder;
+			}
+			return wormhole::ShapeKind::Sphere;
+		}
+
+		double Floored(float length) {
+			return std::max(static_cast<double>(length), wormhole::MINIMUM_LENGTH);
+		}
+	}
+
+	CubeFaceBasis FaceBasis(CubeFace face) {
+		return BASES[static_cast<size_t>(face)];
+	}
+
+	CubeStripCoordinate StripCoordinate(glm::vec3 direction) {
+		const glm::vec3 magnitude = glm::abs(direction);
+		CubeFace face;
+		if (magnitude.x >= magnitude.y && magnitude.x >= magnitude.z) {
+			face = direction.x >= 0.0f ? CubeFace::PositiveX : CubeFace::NegativeX;
+		} else if (magnitude.y >= magnitude.z) {
+			face = direction.y >= 0.0f ? CubeFace::PositiveY : CubeFace::NegativeY;
+		} else {
+			face = direction.z >= 0.0f ? CubeFace::PositiveZ : CubeFace::NegativeZ;
+		}
+		const CubeFaceBasis basis = FaceBasis(face);
+		const float forward = glm::dot(direction, basis.Forward);
+		if (!(forward > 0.0f)) return {face, glm::vec2(0.5f)};
+		const float across = glm::dot(direction, basis.Right) / forward;
+		const float up = glm::dot(direction, basis.Up) / forward;
+		return {face, glm::vec2(0.5f + 0.5f * across, 0.5f - 0.5f * up)};
+	}
+
+	glm::mat4
+	CubeFaceViewProjection(const core::CFrame &mouth, CubeFace face, float nearPlane, float farPlane) {
+		const CubeFaceBasis basis = FaceBasis(face);
+		// Columns are the camera's right, up and back axes, so it looks down -Z.
+		const glm::mat3 local(basis.Right, basis.Up, -basis.Forward);
+		const glm::quat rotation = glm::normalize(mouth.Rotation() * glm::quat_cast(local));
+		scene::Camera camera;
+		camera.FieldOfViewRadians = std::numbers::pi_v<float> * 0.5f;
+		camera.NearPlane = nearPlane;
+		camera.FarPlane = farPlane;
+		return scene::ResolveCamera(core::CFrame(mouth.Position, rotation), camera, 1.0f).ViewProjection;
+	}
+
+	wormhole::WormholeShape LibraryShape(const scene::WormholeState &pair) {
+		return wormhole::WormholeShape{
+			.Kind = KindOf(pair.Shape),
+			.Size = {Floored(pair.Size.X), Floored(pair.Size.Y), Floored(pair.Size.Z)},
+			.Depth = Floored(pair.Depth),
+			.Squash = static_cast<double>(pair.Squash),
+			.Softness = std::max(static_cast<double>(pair.Softness), 0.0),
+		};
+	}
+
+	double EffectiveLensRadius(const scene::WormholeState &pair, const wormhole::WormholeShape &shape) {
+		const double bound = wormhole::BoundingRadius(shape);
+		if (!(pair.LensRadius > 0.0f)) return wormhole::DefaultLensRadius(shape);
+		return std::max(static_cast<double>(pair.LensRadius), 1.25 * bound);
+	}
+
+	MouthFootprint FootprintOf(
+		const core::CFrame &mouth,
+		float lensRadius,
+		const glm::mat4 &viewProjection,
+		const core::Vector3 &eye,
+		uint32_t width,
+		uint32_t height
+	) {
+		MouthFootprint footprint;
+		const core::Vector3 offset = eye - mouth.Position;
+		const float distance = std::sqrt(offset.Dot(offset));
+		footprint.Distance = lensRadius > 0.0f ? distance / lensRadius : std::numeric_limits<float>::max();
+		footprint.EyeInside = distance < lensRadius;
+		const PixelRect whole{0, 0, int32_t(width), int32_t(height)};
+		const graph::Frustum frustum = graph::Frustum::FromViewProjection(viewProjection);
+		footprint.Visible = footprint.EyeInside || frustum.Intersects(mouth.Position, lensRadius);
+		if (!footprint.Visible) return footprint;
+
+		// The box around the sphere bounds its projection; a corner at or
+		// behind the eye plane leaves the projection unbounded.
+		glm::vec2 least(std::numeric_limits<float>::max());
+		glm::vec2 most(-std::numeric_limits<float>::max());
+		bool bounded = !footprint.EyeInside;
+		for (int corner = 0; corner < 8 && bounded; ++corner) {
+			const glm::vec3 point{
+				mouth.Position.X + ((corner & 1) ? lensRadius : -lensRadius),
+				mouth.Position.Y + ((corner & 2) ? lensRadius : -lensRadius),
+				mouth.Position.Z + ((corner & 4) ? lensRadius : -lensRadius),
+			};
+			const glm::vec4 clip = viewProjection * glm::vec4(point, 1.0f);
+			if (!(clip.w > 1e-4f)) {
+				bounded = false;
+				break;
+			}
+			const glm::vec2 pixel{
+				(clip.x / clip.w * 0.5f + 0.5f) * float(width),
+				(0.5f - clip.y / clip.w * 0.5f) * float(height)
+			};
+			least = glm::min(least, pixel);
+			most = glm::max(most, pixel);
+		}
+		if (!bounded) {
+			footprint.Rect = whole;
+		} else {
+			const int32_t left = std::clamp(int32_t(std::floor(least.x)), 0, int32_t(width));
+			const int32_t top = std::clamp(int32_t(std::floor(least.y)), 0, int32_t(height));
+			const int32_t right = std::clamp(int32_t(std::ceil(most.x)), 0, int32_t(width));
+			const int32_t bottom = std::clamp(int32_t(std::ceil(most.y)), 0, int32_t(height));
+			footprint.Rect = {left, top, right - left, bottom - top};
+			footprint.Visible = footprint.Rect.Width > 0 && footprint.Rect.Height > 0;
+		}
+		footprint.Extent = uint32_t(std::max(footprint.Rect.Width, footprint.Rect.Height));
+		return footprint;
+	}
+
+	uint32_t RefreshIntervalFor(float distance) {
+		if (distance < 4.0f) return 1;
+		if (distance < 12.0f) return 2;
+		return 4;
+	}
+
+	size_t PlanWormholes(const WormholePlanRequest &request, std::span<WormholePairPlan> out) {
+		if (out.empty() || request.Width == 0 || request.Height == 0) return 0;
+		std::array<WormholePairPlan, scene::MAX_SCENE_WORMHOLES> candidates{};
+		std::array<float, scene::MAX_SCENE_WORMHOLES> nearest{};
+		size_t count = 0;
+		for (size_t index = 0; index < request.Pairs.size() && count < candidates.size(); ++index) {
+			const scene::WormholeState &pair = request.Pairs[index];
+			const wormhole::WormholeShape shape = LibraryShape(pair);
+			const float lens = float(EffectiveLensRadius(pair, shape));
+			WormholePairPlan plan;
+			plan.Pair = index;
+			plan.Mouths[0] = FootprintOf(
+				pair.FrameA, lens, request.ViewProjection, request.Eye, request.Width, request.Height
+			);
+			plan.Mouths[1] = FootprintOf(
+				pair.FrameB, lens, request.ViewProjection, request.Eye, request.Width, request.Height
+			);
+			if (!plan.Mouths[0].Visible && !plan.Mouths[1].Visible) continue;
+			nearest[count] = std::min(plan.Mouths[0].Distance, plan.Mouths[1].Distance);
+			uint32_t extent = 0;
+			for (const MouthFootprint &mouth : plan.Mouths) {
+				if (!mouth.Visible) continue;
+				extent = std::max(extent, mouth.EyeInside ? 2 * MAX_WORMHOLE_FACE : mouth.Extent);
+			}
+			const uint32_t held = index < request.Held.size() ? request.Held[index] : 0;
+			plan.Face = std::clamp(
+				MirrorCaptureExtent(MAX_WORMHOLE_FACE, extent / 2, held), MIN_WORMHOLE_FACE, MAX_WORMHOLE_FACE
+			);
+			plan.RefreshInterval = RefreshIntervalFor(nearest[count]);
+			candidates[count++] = plan;
+		}
+
+		std::array<size_t, scene::MAX_SCENE_WORMHOLES> order{};
+		for (size_t index = 0; index < count; ++index)
+			order[index] = index;
+		std::sort(order.begin(), order.begin() + count, [&](size_t left, size_t right) {
+			return nearest[left] != nearest[right] ? nearest[left] < nearest[right]
+												   : candidates[left].Pair < candidates[right].Pair;
+		});
+		size_t live = std::min({count, out.size(), MAX_LIVE_WORMHOLE_PAIRS});
+		for (size_t index = 0; index < live; ++index)
+			out[index] = candidates[order[index]];
+
+		// Two cubes of six faces each per pair. The farthest pair gives up
+		// resolution first, and a pair already at the floor is dropped.
+		const auto texels = [&] {
+			uint64_t total = 0;
+			for (size_t index = 0; index < live; ++index)
+				total += 12ull * out[index].Face * out[index].Face;
+			return total;
+		};
+		while (live != 0 && texels() > WORMHOLE_PIXEL_BUDGET) {
+			size_t shrink = live;
+			for (size_t index = live; index-- > 0;) {
+				if (out[index].Face > MIN_WORMHOLE_FACE) {
+					shrink = index;
+					break;
+				}
+			}
+			if (shrink == live) {
+				--live;
+			} else {
+				out[shrink].Face /= 2;
+			}
+		}
+		return live;
+	}
+
+	EyeOnProfile EyeProfile(
+		const wormhole::LensProfile &profile,
+		const wormhole::WormholeShape &shape,
+		wormhole::MouthSide side,
+		glm::dvec3 localEye
+	) {
+		EyeOnProfile eye;
+		const double flatRadius = wormhole::ProfilePoint(profile, profile.FlatLength).X;
+		if (glm::dot(localEye, localEye) > flatRadius * flatRadius) return eye;
+		// Any direction across the radial one is tangent there; Settle only
+		// projects it, and the settled point does not depend on it.
+		const glm::dvec3 radial =
+			glm::length(localEye) > 0.0 ? glm::normalize(localEye) : glm::dvec3(1, 0, 0);
+		const glm::dvec3 helper = std::abs(radial.x) < 0.9 ? glm::dvec3(1, 0, 0) : glm::dvec3(0, 1, 0);
+		const glm::dvec3 across = glm::normalize(helper - radial * glm::dot(helper, radial));
+		const auto placed = wormhole::PlaceOnSide(
+			shape, side, {localEye.x, localEye.y, localEye.z}, {across.x, across.y, across.z}
+		);
+		if (!placed) return eye;
+		const double l = wormhole::ProfileCoordinate(profile, placed->Position);
+		const wormhole::Double4 slope = wormhole::ProfileTangent(profile, l);
+		const double norm = std::hypot(slope.X, slope.W);
+		if (!(norm > 0.0)) return eye;
+		eye.Inside = true;
+		eye.L = float(l);
+		eye.Radius = float(wormhole::ProfilePoint(profile, l).X);
+		eye.Along = float(slope.X / norm);
+		return eye;
+	}
+
+	void FillShapeUniforms(
+		WormholeUniforms &uniforms, const wormhole::WormholeShape &shape, double lensRadius, bool sideB
+	) {
+		const wormhole::MarchSettings settings = wormhole::RenderSettings(shape);
+		uniforms.Mode.x = float(static_cast<uint8_t>(shape.Kind));
+		uniforms.Mode.y = sideB ? 1.0f : -1.0f;
+		uniforms.Size = glm::vec4(
+			float(shape.Size.X),
+			float(shape.Size.Y),
+			float(shape.Size.Z),
+			float(wormhole::EffectiveDepth(shape))
+		);
+		uniforms.Throat = glm::vec4(
+			float(wormhole::EffectiveSquash(shape)),
+			float(wormhole::EffectiveSoftness(shape)),
+			float(lensRadius),
+			float(wormhole::FeatureLength(shape))
+		);
+		uniforms.Steps = glm::vec4(
+			float(settings.MinimumStep),
+			float(settings.MaximumStep),
+			float(settings.StepScale),
+			float(settings.MaximumSteps)
+		);
+		uniforms.Bounds.x = float(wormhole::BoundingRadius(shape));
+	}
+}

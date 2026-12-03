@@ -802,6 +802,7 @@ namespace engine::graph {
 		resource("portaled", ResourceKind::Colour, ResourceFormat::RGBA16F);
 		resource("mirrored", ResourceKind::Colour, ResourceFormat::RGBA16F);
 		resource("display", ResourceKind::Colour, ResourceFormat::RGBA16F);
+		resource("wormholed", ResourceKind::Colour, ResourceFormat::RGBA16F);
 		resource("scene-image", ResourceKind::Colour, ResourceFormat::RGBA8_SRGB);
 		resource("interface-image", ResourceKind::Colour, ResourceFormat::RGBA8_SRGB, 1, true);
 		resource("composed-image", ResourceKind::Colour, ResourceFormat::RGBA8_SRGB);
@@ -1012,8 +1013,13 @@ namespace engine::graph {
 		touches(EditKind::Reads, "lod-instances", "instances");
 		touches(EditKind::Writes, "display", "colour");
 
-		node("shader-lenses", NodeScope::View);
+		node("wormholes", NodeScope::View);
 		touches(EditKind::Reads, "display", "colour");
+		touches(EditKind::Reads, "linear-depth", "depth");
+		touches(EditKind::Writes, "wormholed", "colour");
+
+		node("shader-lenses", NodeScope::View);
+		touches(EditKind::Reads, "wormholed", "colour");
 		touches(EditKind::Reads, "linear-depth", "depth");
 		touches(EditKind::Writes, "lens-b", "colour");
 		touches(EditKind::Writes, "lens-scratch", "scratch");

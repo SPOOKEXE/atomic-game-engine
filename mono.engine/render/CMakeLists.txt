@@ -73,6 +73,11 @@ mono_add_library(render
 		# somebody else's map and on Linux is nothing at all.
 		Engine::msl
 
+		# The CPU wormhole reference: the lens table the sphere mouth uploads and
+		# the shape constants the lens shader's march must agree with. L2, so the
+		# edge goes downward.
+		Engine::wormhole
+
 	# Keep GPU and shader compiler types private to implementation files.
 	VENDOR ${render_vendor}
 

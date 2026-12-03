@@ -1530,6 +1530,7 @@ namespace engine::render {
 		static const core::Name WEATHER_RECONSTRUCT("weather-reconstruct");
 		static const core::Name FOG("fog");
 		static const core::Name SHADER_LENSES("shader-lenses");
+		static const core::Name WORMHOLES("wormholes");
 		static const core::Name DOF("dof");
 		static const core::Name GOD_RAYS("god-rays");
 		static const core::Name PORTAL_OVERLAY("portal-overlay");
@@ -1540,6 +1541,7 @@ namespace engine::render {
 		if (kind == WEATHER_RECONSTRUCT) return !VisibleWeatherMedium(CurrentLighting.EnvironmentState);
 		if (kind == FOG) return !Activity.Fog;
 		if (kind == SHADER_LENSES) return LensGroupCount == 0;
+		if (kind == WORMHOLES) return CurrentLighting.WormholeCount == 0;
 		if (kind == DOF) return !Activity.DepthOfField;
 		if (kind == GOD_RAYS) return !Activity.GodRays;
 		if (kind == PORTAL_OVERLAY) return !Activity.PortalOverlay;
