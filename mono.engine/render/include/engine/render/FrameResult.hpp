@@ -93,8 +93,6 @@ namespace engine::render {
 		// @since v0.8
 		uint32_t SurfacePasses = 0;
 
-		// How many portal sub-renders this frame ran.
-		//
 		// How many surface slots had their textures built or resized this
 		// frame. At most `MAX_SURFACE_ALLOCATIONS_PER_FRAME`; a view with more
 		// slots to size than that finishes over the following frames.

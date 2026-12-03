@@ -21,7 +21,7 @@ smooth union of two 3D planes and an extruded sphere, rays follow geodesics).
   centre and the only authority boundary.
 - Orientation: mouth B carries the rotation and uniform scale that mouth A's
   directions map through. Same `destination * source^-1` convention as
-  `SeamTransform`, applied to directions and to positions at `|l| = R`.
+  `scene::PortalTransform`, applied to directions and to positions at `|l| = R`.
 
 ## Light (the lens table)
 

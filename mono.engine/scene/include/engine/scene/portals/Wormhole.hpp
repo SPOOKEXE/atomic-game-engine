@@ -32,8 +32,8 @@
 
 namespace engine::scene {
 
-	// The mouth's 3D shape. Mirrors `wormhole::ShapeKind` by ordinal; the
-	// renderer converts, because this module does not link `wormhole`.
+	// The mouth's 3D shape. Mirrors `wormhole::ShapeKind` by ordinal, and is
+	// cast to it where scene and the renderer call the `wormhole` library.
 	//
 	// Size per shape: Sphere X = radius. Disc X = radius, Z = rim rounding.
 	// Box XYZ = half extents. Prism X = half side of an equilateral triangle in
