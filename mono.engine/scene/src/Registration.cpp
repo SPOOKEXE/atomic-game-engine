@@ -1060,6 +1060,15 @@ namespace engine::scene {
 		// reader resets every row to the default rather than reading any bytes
 		// at all, so a fresh load always starts from "nothing is faded" and
 		// the very next camera pass decides the truth from there.
+		// A fit box is the writing machine's own; a save holds none.
+		void WriteEditableMeshFits(core::ByteWriter &, const void *, size_t) {}
+
+		void ReadEditableMeshFits(core::ByteReader &, void *destination, size_t count) {
+			auto *values = static_cast<EditableMeshFit *>(destination);
+			for (size_t index = 0; index < count; index++)
+				values[index] = EditableMeshFit{};
+		}
+
 		void WriteLocalTransparencies(core::ByteWriter &, const void *, size_t) {}
 
 		void ReadLocalTransparencies(core::ByteReader &, void *destination, size_t count) {
@@ -2010,6 +2019,7 @@ namespace engine::scene {
 		ecs::Components::Register<EditableMesh>(
 			"scene.EditableMesh", WriteEditableMeshes, ReadEditableMeshes, 0, EditableMeshContentRevision
 		);
+		ecs::Components::Register<EditableMeshFit>("scene.EditableMeshFit", WriteEditableMeshFits, ReadEditableMeshFits);
 
 		// **What an `EditableImage` instance holds, beside its mesh
 		// counterpart for the identical reason.** A written pair because it

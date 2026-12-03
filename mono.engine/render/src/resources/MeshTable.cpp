@@ -586,6 +586,10 @@ namespace engine::render {
 					std::max(maximum.Z, vertex.Position[2])
 				};
 			}
+			if (patch.Fit) {
+				minimum = patch.Fit->first;
+				maximum = patch.Fit->second;
+			}
 			entry.Centre = (minimum + maximum) * 0.5f;
 			entry.Extent = (maximum - minimum) * 0.5f;
 			for (MeshCluster &cluster : entry.Clusters) {

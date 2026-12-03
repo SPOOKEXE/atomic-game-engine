@@ -19,8 +19,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <span>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 struct SDL_GPUBuffer;
@@ -130,6 +132,9 @@ namespace engine::render {
 		std::span<const float> Normals;
 		std::span<const float> TexCoords;
 		std::array<std::span<const float>, 4> Attributes;
+		// A box to fit the mesh with instead of the one its positions span
+		// (`scene::EditableMeshFit`).
+		std::optional<std::pair<core::Vector3, core::Vector3>> Fit;
 	};
 
 	// Outcome of copying resident mesh data to CPU-owned storage.

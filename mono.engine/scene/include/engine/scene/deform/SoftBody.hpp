@@ -52,7 +52,19 @@ namespace engine::scene {
 		SoftBodyPreview PreviewMode = SoftBodyPreview::Deformed;
 		bool Enabled = true;
 		bool CollideWithParts = true;
-		uint8_t Reserved[1] = {};
+		// Write the deformed shape into the Mesh's own EditableMesh (as
+		// rest-space offsets under skinning) instead of drawing a copy, so
+		// the Mesh keeps its materials, vertex streams and tile textures.
+		// The Mesh must draw an EditableMesh. Its collision, if it collides
+		// by its mesh, follows the deformed shape. PreviewMode Rest writes the
+		// rest shape; Both shows the deformed one. Turning this off, disabling
+		// the body or removing it writes the rest shape back.
+		bool DeformInPlace = false;
+		// Hold the volume with tetrahedra to a centre point (Pressure). Off
+		// for an open mesh (a garment) or a whole body, where one centre is
+		// wrong.
+		bool KeepVolume = true;
+		uint8_t Reserved[7] = {};
 	};
 
 	struct SoftBodyLayer {

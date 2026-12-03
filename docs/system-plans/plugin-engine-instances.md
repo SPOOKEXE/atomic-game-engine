@@ -1,0 +1,71 @@
+# Plugin engine instances
+
+Built-in engine instances for what the character creator plugin computes through native kernels, so a game gets the same behaviour from properties instead of a script loop. ROADMAP v0.26.3, "PLUGIN ENGINE INSTANCES". Each item below is planned here before it is built, and marked done here as it lands.
+
+The kernels stay. An instance is the per-item engine feature; the kernels are what a script uses when it owns the loop (the plugin's own character build does, and keeps a Luau path for Lune).
+
+## 1. In-place soft bodies
+
+A `SoftBody` today draws its own copy of its Mesh and hides the Mesh. That loses everything the Mesh draws with beyond positions, normals, UVs and colour: custom materials, extra vertex streams, UDIM tile textures. A character body needs all of those.
+
+- `SoftBody.DeformInPlace` (bool). The body writes into its Mesh's own EditableMesh instead of drawing a copy, and never hides the Mesh. PreviewMode `Rest` writes the rest shape back; `Deformed` and `Both` write the deformed shape.
+- The Mesh's rest shape (local positions, centre, scale) is captured when the body builds. Every step poses that captured shape with the Mesh's current transform and bones, so writing the Mesh never feeds back into the targets.
+- On a skinned Mesh the write is a rest-space offset: each vertex's world displacement is taken back through the inverse of its blended skin matrix (linear blend skinning's own matrix), so GPU skinning still poses it.
+- `SoftBody.KeepVolume` (bool, default true). False drops the centre tetrahedra: an open mesh (a garment) or a whole body, where one centre is wrong.
+- Removing the body, disabling it or turning DeformInPlace off writes the captured rest shape back.
+- Only a presenting side writes, as now.
+
+Tests: a skinned mesh in place keeps its EditableMesh streams and tiles; a pressed part dents it in its own mesh; a bone moving carries the deformed shape; removing the body restores the rest positions byte for byte.
+
+## 2. Mesh cloth
+
+A `ClothLattice` is a grid. Garments are arbitrary meshes.
+
+- `ClothMesh` under a `ClothGroup`: cloth from a MeshPart's EditableMesh, welded by position like a soft body, links along edges (stretch), across triangle pairs (bend) and, optionally, shear across quads.
+- Pins: a per-vertex weight stream (`ClothPin` attribute, 0 to 1) or `ClothAnchor` children with Region `Vertices` naming a vertex list; a pin follows the cloth's own Mesh as it poses (the garment's skinned rest shape) or an anchor Target.
+- Drawn in place like an in-place soft body, so a garment keeps its fabric material.
+- Tearing drops faces (as lattices and soft bodies do), grabs through the existing PinParticle and PlaceParticle shapes (vertex-indexed variants).
+- Body contact: the group collides with parts as now, and with a `SoftBody` or skinned MeshPart named in `ClothGroup.Bodies` through a triangle tree of its posed surface.
+
+## 3. Soft tissue
+
+- `SoftTissue` instance on a skinned MeshPart: shape-matched clusters (the `DeformKernels.ShapeMatch` loop) over vertex regions given as `SoftTissueRegion` children (a sphere, or a vertex group by attribute), each with Softness, Damping, Gravity scale.
+- Driven by its bones: cluster rest centres ride the posed rest shape, the clusters lag and jiggle.
+- Writes in place as above.
+
+## 4. Soft bones
+
+- `SpringBoneController` beside the IK controllers: a bone chain (hierarchy or custom, as the IK controllers take them) whose bones swing under gravity with stiffness, damping and angle limits.
+- Optional dual-quaternion skinning of a mesh region along the chain (`DeformKernels.DualQuaternionSkin`), for a part that must keep its volume when folded.
+
+## 5. Skin detail painting
+
+- An ImageGraph node `mesh.capsules`: rasterises capsules (a, b, radius, strength, kind) placed on a mesh's surface into one UDIM tile, the `RasterKernels.Capsules` loop, so a skin bake graph paints veins and wrinkles without a script.
+
+## 6. Display geometry
+
+- `EditableMesh:SetGeometryFromFields(layout, sources)`: a vertex layout described as fields (offset, type, source buffer, source offset and stride, conversion), packed by the engine, replacing per-field `MeshKernels.Interleave` calls.
+
+## 7. Mesh raycasts and surface points
+
+- `MeshTracker` owns a triangle tree of its mesh's posed surface, rebuilt when the mesh's revision or pose changes, and serves `RaycastMesh`, `TrackClosest` and nearest-point queries from it, so scripts stop building `Triangle` trees.
+
+## 8. Geometry nodes
+
+- NodeGraph nodes `geometry.tube`, `geometry.lathe`, `geometry.cap`, `geometry.stitch`, `geometry.mirror`, `geometry.merge` and `geometry.subdivide` over `GeometryService`, so the plugin's geometry graphs run as built-in graphs.
+
+## 9. Codecs
+
+- `EditableImage:FromPng(bytes)` and `:ToPng()`, `EditableMesh:FromGltf(bytes, mesh?)` and `:ToGltf()`, beside `Png` and `GltfService`.
+
+## Status
+
+- [x] 1. In-place soft bodies: `SoftBody.DeformInPlace` and `KeepVolume`, `scene::EditableMeshFit`, `MeshTracker` rest poses
+- [ ] 2. Mesh cloth
+- [ ] 3. Soft tissue
+- [ ] 4. Soft bones
+- [ ] 5. Skin detail painting
+- [ ] 6. Display geometry
+- [ ] 7. Mesh raycasts and surface points
+- [ ] 8. Geometry nodes
+- [ ] 9. Codecs

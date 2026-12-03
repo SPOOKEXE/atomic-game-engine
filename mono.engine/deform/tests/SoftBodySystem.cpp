@@ -10,6 +10,8 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/testing/Suite.hpp>
@@ -169,4 +171,115 @@ TEST_CASE("a torn soft body mends, a pinned vertex is dragged, and a reset rebui
 	world.Run(1, true);
 	CHECK(world.MaxGive() < 1e-3f);
 	CHECK(world.Store.Get<scene::EditableMesh>(world.Body)->Indices.size() == 24);
+}
+
+TEST_CASE("in place, a soft body dents its Mesh's own EditableMesh and gives the shape back", "[deform]") {
+	World world;
+	auto *body = world.Store.GetMutable<scene::SoftBody>(world.Body);
+	body->DeformInPlace = true;
+	body->KeepVolume = false;
+	// The EditableMesh the part draws.
+	ecs::Entity editable = ecs::NULL_ENTITY;
+	world.Store.Query<const scene::EditableMesh>().Each([&](ecs::Entity e, const scene::EditableMesh &) {
+		if (e != world.Body) editable = e;
+	});
+	REQUIRE(editable != ecs::NULL_ENTITY);
+	const std::vector<Vector3> original = world.Store.Get<scene::EditableMesh>(editable)->Positions;
+	world.Run(2, true);
+	CHECK(world.Store.Get<scene::EditableMeshFit>(editable) != nullptr);
+
+	const ecs::Entity press = world.Store.CreateInstance(scene::PartClass());
+	world.Store.GetMutable<scene::Transform>(press)->Frame = core::CFrame(Vector3(1.2f, 5, 0));
+	world.Store.GetMutable<scene::Bounds>(press)->HalfExtent = Vector3(0.5f, 0.5f, 0.5f);
+	world.Store.GetMutable<scene::Collider>(press)->Extent = Vector3(0.5f, 0.5f, 0.5f);
+	world.Run(30, true);
+	const auto &dented = world.Store.Get<scene::EditableMesh>(editable)->Positions;
+	// The +X tip is pushed in, in the mesh's own positions.
+	CHECK(dented[0].X < original[0].X - 0.1f);
+	// Nothing drawn by the body itself.
+	CHECK(world.Store.Get<scene::EditableMesh>(world.Body)->Positions.empty());
+
+	world.Store.Destroy(world.Body);
+	world.Run(1, true);
+	CHECK(world.Store.Get<scene::EditableMesh>(editable)->Positions == original);
+	CHECK(world.Store.Get<scene::EditableMeshFit>(editable) == nullptr);
+}
+
+TEST_CASE("turning DeformInPlace off writes the rest shape back", "[deform]") {
+	World world;
+	world.Store.GetMutable<scene::SoftBody>(world.Body)->DeformInPlace = true;
+	ecs::Entity editable = ecs::NULL_ENTITY;
+	world.Store.Query<const scene::EditableMesh>().Each([&](ecs::Entity e, const scene::EditableMesh &) {
+		if (e != world.Body) editable = e;
+	});
+	const std::vector<Vector3> original = world.Store.Get<scene::EditableMesh>(editable)->Positions;
+	world.Run(1, true);
+	deform::Poke(world.Store, world.Body, Vector3(1, 5, 0), 0.5f, Vector3(-30, 0, 0));
+	world.Run(3, true);
+	CHECK(world.Store.Get<scene::EditableMesh>(editable)->Positions != original);
+	world.Store.GetMutable<scene::SoftBody>(world.Body)->DeformInPlace = false;
+	world.Run(1, true);
+	CHECK(world.Store.Get<scene::EditableMesh>(editable)->Positions == original);
+}
+
+TEST_CASE("in place on a skinned mesh, a turned bone leaves the rest positions alone", "[deform]") {
+	ecs::Store store("soft.skinned");
+	scene::EnsureClassTree();
+	scene::RegisterSceneClasses();
+	const ecs::Entity mesh = store.CreateInstance(ecs::Classes::Find(core::Name("EditableMesh")));
+	scene::EditableMeshGeometry geometry;
+	geometry.Positions = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+	geometry.Normals = geometry.Positions;
+	geometry.UVs.assign(6, core::Vector2());
+	geometry.Colours.assign(6, core::Color3(1, 1, 1));
+	geometry.Alphas.assign(6, 1.0f);
+	geometry.Indices = {0, 2, 4, 2, 1, 4, 1, 3, 4, 3, 0, 4, 2, 0, 5, 1, 2, 5, 3, 1, 5, 0, 3, 5};
+	geometry.Joints.assign(6, scene::EditableJoints{0, 0, 0, 0});
+	geometry.Weights.assign(6, scene::EditableWeights{1, 0, 0, 0});
+	REQUIRE(scene::ReplaceEditableMesh(store, mesh, geometry) == scene::EditableMeshCommit::Applied);
+	const ecs::Entity part = store.CreateInstance(ecs::Classes::Find(core::Name("MeshPart")));
+	store.GetMutable<scene::Visual>(part)->Mesh = scene::EditableMeshContentName(store, mesh);
+	store.GetMutable<scene::Transform>(part)->Frame = core::CFrame(Vector3(0, 5, 0));
+	store.GetMutable<scene::Bounds>(part)->HalfExtent = Vector3(2, 2, 2);
+	store.GetMutable<scene::Collider>(part)->Trigger = true;
+	store.Set<scene::Skeleton>(part, scene::Skeleton{core::Name("rig"), 1});
+	const ecs::Entity bone = store.CreateInstance(scene::BoneClass());
+	store.SetParent(bone, part);
+	const ecs::Entity soft = store.CreateInstance(scene::SoftBodyClass());
+	auto *row = store.GetMutable<scene::SoftBody>(soft);
+	row->Mesh = part;
+	row->Gravity = Vector3();
+	row->ShapeRetention = 1.0f;
+	row->DeformInPlace = true;
+	row->KeepVolume = false;
+	auto run = [&](int ticks) {
+		for (int i = 0; i < ticks; ++i)
+			deform::StepSoftBodies(store, 1.0f / 60.0f, true);
+	};
+	run(2);
+	// A quarter turn and a lift: every vertex is pinned to its posed rest
+	// place, so the written local positions must come back to the rest ones.
+	store.GetMutable<scene::Bone>(bone)->Transform = core::CFrame(Vector3(0, 1, 0)) * core::CFrame::Angles(0, 0, 1.5707963f);
+	run(3);
+	const auto &written = store.Get<scene::EditableMesh>(mesh)->Positions;
+	for (size_t v = 0; v < written.size(); ++v) {
+		CHECK(written[v].X == Approx(geometry.Positions[v].X).margin(1e-3));
+		CHECK(written[v].Y == Approx(geometry.Positions[v].Y).margin(1e-3));
+		CHECK(written[v].Z == Approx(geometry.Positions[v].Z).margin(1e-3));
+	}
+	// And a vertex pulled out along world +X lands, once posed, where it was pulled.
+	row = store.GetMutable<scene::SoftBody>(soft);
+	row->ShapeRetention = 0.0f;
+	run(1);
+	const auto deformedBefore = deform::DeformedVertices(store, soft);
+	REQUIRE(deformedBefore);
+	REQUIRE(deform::PinVertex(store, soft, 4, true));
+	const Vector3 target = (*deformedBefore)[4] + Vector3(0.5f, 0, 0);
+	REQUIRE(deform::PlaceVertex(store, soft, 4, target));
+	run(1);
+	std::vector<Vector3> posed;
+	REQUIRE(scene::PoseMesh(store, part, posed));
+	CHECK(posed[4].X == Approx(target.X).margin(1e-3));
+	CHECK(posed[4].Y == Approx(target.Y).margin(1e-3));
+	CHECK(posed[4].Z == Approx(target.Z).margin(1e-3));
 }

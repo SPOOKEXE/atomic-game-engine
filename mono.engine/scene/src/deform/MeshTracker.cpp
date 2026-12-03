@@ -184,7 +184,14 @@ namespace engine::scene {
 
 			const Transform *transform = store.Get<Transform>(mesh);
 			out.Frame = transform ? transform->Frame : CFrame();
-			const Extent extent = ExtentOf(out.Mesh, key, revision);
+			Extent extent = ExtentOf(out.Mesh, key, revision);
+			// A fixed fit box (an in-place soft body sets one) wins, as it
+			// does for the renderer.
+			if (out.Mesh.Editable && editableOwner != ecs::NULL_ENTITY)
+				if (const EditableMeshFit *fit = store.Get<EditableMeshFit>(editableOwner)) {
+					extent.Centre = (fit->Minimum + fit->Maximum) * 0.5f;
+					extent.Half = (fit->Maximum - fit->Minimum) * 0.5f;
+				}
 			out.Centre = extent.Centre;
 			if (const Bounds *bounds = store.Get<Bounds>(mesh)) {
 				auto axis = [](float half, float ext) { return ext > 1e-6f ? half / ext : half * 2.0f; };
@@ -435,6 +442,73 @@ namespace engine::scene {
 		const auto r = Resolve(store, mesh);
 		if (!r) return false;
 		out = Posed(store, *r);
+		return true;
+	}
+
+	bool CaptureRestPose(const ecs::Store &store, ecs::Entity mesh, RestPose &out) {
+		const auto r = Resolve(store, mesh);
+		if (!r) return false;
+		out.Local.resize(r->Mesh.Vertices());
+		for (size_t v = 0; v < out.Local.size(); ++v)
+			out.Local[v] = r->Mesh.Position(v);
+		out.Centre = r->Centre;
+		out.Scale = r->Scale;
+		out.Editable = ecs::NULL_ENTITY;
+		if (r->Mesh.Editable) {
+			if (store.Get<EditableMesh>(mesh) == r->Mesh.Editable) {
+				out.Editable = mesh;
+			} else if (const Visual *visual = store.Get<Visual>(mesh)) {
+				ecs::Entity owner = ecs::NULL_ENTITY;
+				if (EditableNamed(store, visual->Mesh, owner)) out.Editable = owner;
+			}
+		}
+		return true;
+	}
+
+	bool PoseRest(
+		const ecs::Store &store, ecs::Entity mesh, const RestPose &rest, std::vector<Vector3> &world,
+		std::vector<VertexLinear> *linear
+	) {
+		const auto r = Resolve(store, mesh);
+		if (!r || r->Mesh.Vertices() != rest.Local.size()) return false;
+		const size_t n = rest.Local.size();
+		world.resize(n);
+		if (linear) linear->resize(n);
+		const Vector3 axes[3] = {Vector3(1, 0, 0), Vector3(0, 1, 0), Vector3(0, 0, 1)};
+		for (size_t v = 0; v < n; ++v) {
+			Vector3 local = rest.Local[v];
+			// The blended skin map's columns, identity when unskinned.
+			Vector3 columns[3] = {axes[0], axes[1], axes[2]};
+			std::array<uint16_t, 4> joints{};
+			std::array<float, 4> weights{};
+			if (!r->Bones.empty() && r->Mesh.Skin(v, joints, weights)) {
+				Vector3 blended, blendedColumns[3];
+				float total = 0.0f;
+				for (int k = 0; k < 4; ++k) {
+					const float w = weights[size_t(k)];
+					if (w <= 0.0f) continue;
+					const std::optional<CFrame> &palette = r->PaletteAt(store, joints[size_t(k)]);
+					if (!palette) continue;
+					blended = blended + palette->PointToWorldSpace(local) * w;
+					for (int c = 0; c < 3; ++c)
+						blendedColumns[c] = blendedColumns[c] + palette->VectorToWorldSpace(axes[c]) * w;
+					total += w;
+				}
+				if (total > 0.0f) {
+					local = blended / total;
+					for (int c = 0; c < 3; ++c)
+						columns[c] = blendedColumns[c] / total;
+				}
+			}
+			const Vector3 scaled = (local - rest.Centre) * rest.Scale;
+			world[v] = r->Frame.Position + r->Frame.VectorToWorldSpace(scaled);
+			if (linear) {
+				VertexLinear &m = (*linear)[v];
+				m.X = r->Frame.VectorToWorldSpace(columns[0] * rest.Scale);
+				m.Y = r->Frame.VectorToWorldSpace(columns[1] * rest.Scale);
+				m.Z = r->Frame.VectorToWorldSpace(columns[2] * rest.Scale);
+			}
+		}
 		return true;
 	}
 

@@ -118,6 +118,36 @@ namespace engine::scene {
 	// Every vertex of the mesh as it stands, in world space, in one pass.
 	bool PoseMesh(const ecs::Store &store, ecs::Entity mesh, std::vector<core::Vector3> &out);
 
+	// A mesh's shape captured once, so it can be posed later even after the
+	// mesh's own positions have been written (an in-place soft body does).
+	struct RestPose {
+		// Local (unposed) positions, in vertex order.
+		std::vector<core::Vector3> Local;
+		// The placement the part fitted those positions with when captured.
+		core::Vector3 Centre;
+		core::Vector3 Scale{1, 1, 1};
+		// The EditableMesh entity the positions came from, or null when the
+		// mesh is a loaded asset (which nothing can write).
+		ecs::Entity Editable = ecs::NULL_ENTITY;
+	};
+
+	// Captures `mesh`'s shape as it stands now. False when it has none here.
+	bool CaptureRestPose(const ecs::Store &store, ecs::Entity mesh, RestPose &out);
+
+	// A vertex's local-to-world linear map (columns), with skinning, the
+	// part's scale and its rotation, so a world offset can be taken back to
+	// a local one through its inverse.
+	struct VertexLinear {
+		core::Vector3 X, Y, Z;
+	};
+
+	// `rest`'s positions posed with the mesh's current transform and bones,
+	// in world space, and (when `linear` is given) each vertex's linear map.
+	bool PoseRest(
+		const ecs::Store &store, ecs::Entity mesh, const RestPose &rest, std::vector<core::Vector3> &world,
+		std::vector<VertexLinear> *linear
+	);
+
 	// A TrackedVertex or TrackedTriangle's point, through its MeshTracker.
 	std::optional<MeshPoint> EvaluateTracked(const ecs::Store &store, ecs::Entity tracked);
 

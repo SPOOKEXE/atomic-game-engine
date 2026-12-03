@@ -41,6 +41,14 @@ namespace engine::deform {
 			std::vector<uint32_t> TriangleLinks;
 			// Torn links counted when the mesh was last drawn.
 			size_t DrawnTorn = 0;
+			// In place: the Mesh's shape as captured before anything was
+			// written, each vertex's local-to-world map this step, whether
+			// the Mesh now holds written positions, and whether this body
+			// put the Mesh's fit box there.
+			scene::RestPose Captured;
+			std::vector<scene::VertexLinear> Linear;
+			bool Written = false;
+			bool AddedFit = false;
 			float Substep = 1.0f / 240.0f;
 			bool MeshBuilt = false;
 		};
@@ -153,7 +161,8 @@ namespace engine::deform {
 						.Dot(system.Positions[state.Centre] - system.Positions[c[0]]) /
 					6.0f;
 				const float give = 1.0f - std::clamp(row.Pressure, 0.0f, 1.0f);
-				system.Volumes.push_back({{c[0], c[1], c[2], state.Centre}, rest, give * give * 1e-1f});
+				if (row.KeepVolume)
+					system.Volumes.push_back({{c[0], c[1], c[2], state.Centre}, rest, give * give * 1e-1f});
 			}
 			std::map<std::pair<uint32_t, uint32_t>, uint32_t> edgeLinks;
 			for (const auto &[pair, opposites] : edges) {
@@ -228,6 +237,68 @@ namespace engine::deform {
 			return out;
 		}
 
+		// Puts the captured shape back into the Mesh and lifts the fit box
+		// this body added.
+		void Restore(ecs::Store &store, BodyState &state) {
+			const ecs::Entity editable = state.Captured.Editable;
+			if (state.Written && store.Alive(editable) && store.Get<scene::EditableMesh>(editable) &&
+				store.Get<scene::EditableMesh>(editable)->Positions.size() == state.Captured.Local.size()) {
+				(void)scene::SetEditableVertexStream(
+					store, editable, scene::EditableVertexStream::Position, std::as_bytes(std::span(state.Captured.Local))
+				);
+				if (state.AddedFit) store.Remove<scene::EditableMeshFit>(editable);
+			}
+			state.Written = state.AddedFit = false;
+		}
+
+		// `m` inverted, or nullopt when it is (nearly) singular.
+		std::optional<scene::VertexLinear> Inverse(const scene::VertexLinear &m) {
+			const Vector3 &a = m.X, &b = m.Y, &c = m.Z;
+			const Vector3 r0 = b.Cross(c), r1 = c.Cross(a), r2 = a.Cross(b);
+			const float det = a.Dot(r0);
+			if (!(std::abs(det) > 1e-12f)) return std::nullopt;
+			const float inv = 1.0f / det;
+			// Rows of the inverse are r0, r1, r2 over det; return its columns.
+			return scene::VertexLinear{
+				Vector3(r0.X, r1.X, r2.X) * inv, Vector3(r0.Y, r1.Y, r2.Y) * inv, Vector3(r0.Z, r1.Z, r2.Z) * inv
+			};
+		}
+
+		// Writes the deformed shape (or, previewing Rest, the captured one)
+		// into the Mesh: each vertex's world offset from its posed rest place,
+		// taken back through its own local-to-world map.
+		void PublishInPlace(ecs::Store &store, ecs::Entity body, BodyState &state, scene::SoftBodyPreview preview) {
+			const ecs::Entity editable = state.Captured.Editable;
+			const scene::EditableMesh *mesh = store.Alive(editable) ? store.Get<scene::EditableMesh>(editable) : nullptr;
+			const size_t n = state.Captured.Local.size();
+			if (mesh == nullptr || mesh->Positions.size() != n || state.Linear.size() != n || state.Rest.size() != n) return;
+			if (!state.Written && store.Get<scene::EditableMeshFit>(editable) == nullptr) {
+				// Fit by the rest box from now on, so moving vertices do not
+				// move the whole mesh.
+				Vector3 low = n ? state.Captured.Local[0] : Vector3(), high = low;
+				for (const Vector3 &p : state.Captured.Local) {
+					low = Vector3(std::min(low.X, p.X), std::min(low.Y, p.Y), std::min(low.Z, p.Z));
+					high = Vector3(std::max(high.X, p.X), std::max(high.Y, p.Y), std::max(high.Z, p.Z));
+				}
+				store.Set(editable, scene::EditableMeshFit{low, high});
+				state.AddedFit = true;
+			}
+			std::vector<Vector3> local(state.Captured.Local);
+			if (preview != scene::SoftBodyPreview::Rest) {
+				for (size_t v = 0; v < n; ++v) {
+					const Vector3 offset = state.System.Positions[state.Weld[v]] - state.Rest[v];
+					const std::optional<scene::VertexLinear> inverse = Inverse(state.Linear[v]);
+					if (!inverse) continue;
+					local[v] = local[v] + inverse->X * offset.X + inverse->Y * offset.Y + inverse->Z * offset.Z;
+				}
+			}
+			(void)scene::SetEditableVertexStream(store, editable, scene::EditableVertexStream::Position, std::as_bytes(std::span(local)));
+			state.Written = true;
+			// The Mesh is what is seen; the body draws nothing of its own.
+			(void)scene::SetLocalTransparency(store, state.Mesh, 0.0f);
+			(void)scene::SetLocalTransparency(store, body, 1.0f);
+		}
+
 		void Publish(ecs::Store &store, ecs::Entity body, BodyState &state, scene::SoftBodyPreview preview) {
 			const auto &topology = state.Topology;
 			std::vector<Vector3> positions(topology.Positions.size());
@@ -293,7 +364,10 @@ namespace engine::deform {
 		// A body that is gone gives its Mesh back to the viewer.
 		for (auto it = world.Bodies.begin(); it != world.Bodies.end();) {
 			const bool alive = std::any_of(bodies.begin(), bodies.end(), [&](ecs::Entity b) { return b.Id == it->first; });
-			if (!alive && present && store.Alive(it->second.Mesh)) (void)scene::SetLocalTransparency(store, it->second.Mesh, 0.0f);
+			if (!alive && present && store.Alive(it->second.Mesh)) {
+				(void)scene::SetLocalTransparency(store, it->second.Mesh, 0.0f);
+				Restore(store, it->second);
+			}
 			it = alive ? std::next(it) : world.Bodies.erase(it);
 		}
 
@@ -301,8 +375,27 @@ namespace engine::deform {
 		for (const ecs::Entity body : bodies) {
 			const scene::SoftBody row = *store.Get<scene::SoftBody>(body);
 			BodyState &state = world.Bodies[body.Id];
+			// Leaving in place, or switched off: the Mesh gets its shape back.
+			if (state.Written && (!row.DeformInPlace || !row.Enabled || state.Captured.Editable == ecs::NULL_ENTITY ||
+								  row.Mesh != state.Mesh)) {
+				if (present) Restore(store, state);
+				state.Written = false;
+			}
 			std::vector<Vector3> rest;
-			if (!scene::PoseMesh(store, row.Mesh, rest)) continue;
+			if (row.DeformInPlace) {
+				// Posed from the shape captured before any write, so writing
+				// the Mesh never feeds back into where it is pulled to.
+				if (state.Captured.Local.empty() || state.Mesh != row.Mesh ||
+					!scene::PoseRest(store, row.Mesh, state.Captured, rest, &state.Linear)) {
+					if (state.Written && present) Restore(store, state);
+					if (!scene::CaptureRestPose(store, row.Mesh, state.Captured)) continue;
+					if (!scene::PoseRest(store, row.Mesh, state.Captured, rest, &state.Linear)) continue;
+				}
+			} else {
+				state.Captured = scene::RestPose{};
+				state.Linear.clear();
+				if (!scene::PoseMesh(store, row.Mesh, rest)) continue;
+			}
 
 			std::vector<std::pair<scene::SoftBodyLayer, CFrame>> layers;
 			const scene::Transform *meshTransform = store.Get<scene::Transform>(row.Mesh);
@@ -382,7 +475,12 @@ namespace engine::deform {
 					if (link.Torn) state.Retention[link.A] = state.Retention[link.B] = 0.0f;
 			}
 			++stepped;
-			if (present) Publish(store, body, state, row.PreviewMode);
+			if (present) {
+				if (row.DeformInPlace)
+					PublishInPlace(store, body, state, row.PreviewMode);
+				else
+					Publish(store, body, state, row.PreviewMode);
+			}
 		}
 		return stepped;
 	}

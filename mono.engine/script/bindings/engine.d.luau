@@ -2814,10 +2814,12 @@ declare extern type SoftBody extends Instance with
 	CollideWithParts: boolean
 	Color: Color3
 	Damping: number
+	DeformInPlace: boolean
 	Enabled: boolean
 	Friction: number
 	Gravity: Vector3
 	Iterations: number
+	KeepVolume: boolean
 	Mass: number
 	Mesh: Instance
 	Pressure: number

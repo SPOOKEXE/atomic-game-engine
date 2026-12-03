@@ -134,6 +134,18 @@ namespace engine::scene {
 		}
 	};
 
+	// A fixed box for fitting an `EditableMesh` into its part, used instead of
+	// the box its positions span. Something that moves the mesh's own
+	// vertices every frame (an in-place `SoftBody`) sets it to the rest box,
+	// so the drawn mesh does not shift or rescale as its extent changes.
+	// Local to the machine that writes it: never saved, never replicated.
+	//
+	// @since v0.26
+	struct EditableMeshFit {
+		core::Vector3 Minimum;
+		core::Vector3 Maximum;
+	};
+
 	// One vertex's own attributes, parallel across every array below by
 	// index - vertex `i` is `Positions[i]`, `Normals[i]`, `UVs[i]` and
 	// `Colours[i]`.

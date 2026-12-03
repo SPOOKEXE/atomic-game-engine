@@ -69,6 +69,8 @@ namespace engine::scene {
 		);
 		ecs::Classes::Property<&SoftBody::Enabled>(body, "Enabled");
 		ecs::Classes::Property<&SoftBody::CollideWithParts>(body, "CollideWithParts");
+		ecs::Classes::Property<&SoftBody::DeformInPlace>(body, "DeformInPlace");
+		ecs::Classes::Property<&SoftBody::KeepVolume>(body, "KeepVolume");
 		ecs::Classes::Property<&Visual::Tint>(body, "Color");
 		ecs::Classes::ClampedProperty<&Visual::Transparency, 0.0f, 1.0f>(body, "Transparency");
 		TagDeclaredProperties(body, core::Name("Physics"));

@@ -353,7 +353,8 @@ namespace engine::render {
 		// Sends the streams `mesh.StreamChanges` names, over its vertex range,
 		// to the resident copy.
 		bool PatchResident(
-			Renderer &renderer, core::Name name, const engine::scene::EditableMesh &mesh, core::Name owner
+			Renderer &renderer, core::Name name, const engine::scene::EditableMesh &mesh, core::Name owner,
+			const engine::scene::EditableMeshFit *fit
 		) {
 			using engine::scene::EditableStreamBit;
 			using engine::scene::EditableVertexStream;
@@ -377,6 +378,7 @@ namespace engine::render {
 			MeshVertexPatch patch;
 			patch.First = static_cast<uint32_t>(first);
 			patch.Count = static_cast<uint32_t>(count);
+			if (fit) patch.Fit = std::pair(fit->Minimum, fit->Maximum);
 			if (changes.Streams & EditableStreamBit(EditableVertexStream::Position)) {
 				vector3(mesh.Positions, positions);
 				patch.Positions = positions;
@@ -436,10 +438,11 @@ namespace engine::render {
 			}
 
 			const engine::core::Name name = engine::scene::EditableMeshContentName(store, entity);
+			const engine::scene::EditableMeshFit *fit = store.Get<engine::scene::EditableMeshFit>(entity);
 			if (found != uploadedRevisions.end() && found->second.Patchable &&
 				found->second.Packing == mesh.Packing.Revision && !mesh.Packing.Enabled() &&
 				mesh.StreamChanges.Covers(found->second.Mesh, mesh.Revision) &&
-				PatchResident(renderer, name, mesh, owner)) {
+				PatchResident(renderer, name, mesh, owner, fit)) {
 				size_t levels = 0;
 				if (Lods.FollowSource(store, renderer, name, mesh, owner, levels)) {
 					found->second.Mesh = mesh.Revision;
@@ -453,7 +456,11 @@ namespace engine::render {
 				return;
 			}
 
-			const engine::assets::MeshData built = BuildMeshData(mesh);
+			engine::assets::MeshData built = BuildMeshData(mesh);
+			if (fit) {
+				built.Minimum = fit->Minimum;
+				built.Maximum = fit->Maximum;
+			}
 			if (!built.IsValid()) {
 				// An author mid-edit - vertices added, no triangle yet -
 				// is the ordinary state right after `Instance.
@@ -472,9 +479,16 @@ namespace engine::render {
 				std::any_of(built.Attributes.begin(), built.Attributes.end(), [](const auto &channel) {
 					return !channel.empty();
 				});
-			const bool accepted = mesh.Packing.Enabled() && !extras
-									  ? renderer.AddPackedMesh(name, BuildPackedMeshData(mesh), owner)
-									  : renderer.AddMesh(name, built, owner);
+			PackedMeshData packed;
+			if (mesh.Packing.Enabled() && !extras) {
+				packed = BuildPackedMeshData(mesh);
+				if (fit) {
+					packed.Minimum = fit->Minimum;
+					packed.Maximum = fit->Maximum;
+				}
+			}
+			const bool accepted = mesh.Packing.Enabled() && !extras ? renderer.AddPackedMesh(name, packed, owner)
+																	: renderer.AddMesh(name, built, owner);
 			if (accepted) {
 				UploadScope::Revision stored = revision;
 				stored.Patchable = !mesh.Packing.Enabled();
