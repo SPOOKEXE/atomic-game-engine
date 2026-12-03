@@ -32,6 +32,7 @@
 #include <engine/world/Universe.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <glm/gtc/packing.hpp>
 #include <glm/gtx/quaternion.hpp>
 
@@ -524,6 +525,8 @@ TEST_CASE("a throat rider is never drawn into a mouth's cube", "[render][gpu][wo
 }
 
 TEST_CASE("an observer sees one copy of a throat rider, shrinking as it sinks", "[render][gpu][wormhole][.]") {
+	const int rate = GENERATE(30, 60, 144, 240);
+	CAPTURE(rate);
 	FixtureDevice fixture;
 	fixture.Initialise();
 	const core::Name pipeline("wormhole.gpu.apparent");
@@ -621,17 +624,24 @@ TEST_CASE("an observer sees one copy of a throat rider, shrinking as it sinks", 
 		}
 		return std::pair{count, blobs};
 	};
+	// The rider sinks from w = -0.25 to -0.04 in half a second, one render a
+	// frame: never two blobs, never larger than the frame before.
+	const int frames = rate / 2;
+	size_t first = 0;
 	size_t previous = std::numeric_limits<size_t>::max();
-	for (int step = 0; step < 6; ++step) {
-		const float w = -0.25f * (1.0f - float(step) / 6.0f);
+	for (int frame = 0; frame <= frames; ++frame) {
+		const float w = -0.25f * (1.0f - (5.0f / 6.0f) * float(frame) / float(frames));
 		const auto [count, blobs] = look(w);
-		std::cout << "wormhole apparent rider: w=" << w << " green=" << count << " blobs=" << blobs << '\n';
 		INFO("w " << w);
 		CHECK(count > 0);
 		CHECK(blobs == 1);
-		CHECK(count < previous);
+		CHECK(count <= previous);
+		if (frame == 0) first = count;
 		previous = count;
 	}
+	std::cout << "wormhole apparent rider at " << rate << " FPS: green " << first << " to " << previous << " over "
+			  << frames << " frames\n";
+	CHECK(previous * 2 < first);
 }
 
 namespace {
@@ -640,8 +650,8 @@ namespace {
 	// frame and not the next: an exit that skipped the sphere's half-turn
 	// roll measured 11x, smooth flights through every shape stay under 1.2.
 	constexpr double FLIGHT_POP_RATIO = 4.0;
-	// Added to the neighbours, so frames that barely change (a far wall
-	// sliding a few texels) are not divisors that turn noise into a pop.
+	// Added to the neighbours at 60 FPS, so frames that barely change (a far
+	// wall sliding a few texels) are not divisors that turn noise into a pop.
 	constexpr double FLIGHT_POP_FLOOR = 0.005;
 	// Past the ambient light's reach, in lens radii, with a margin for the floor
 	// point a pixel centre stands for.
@@ -811,6 +821,11 @@ TEST_CASE("an eye flown through each shape has no frame-to-frame pop", "[render]
 	view.Instances = std::span(instances);
 	view.OverrideLighting = true;
 
+	// Two seconds of flight at each frame rate. A frame's change scales with
+	// its length, so the noise floor does too.
+	const int rate = GENERATE(30, 60, 144, 240);
+	CAPTURE(rate);
+	const double floor = FLIGHT_POP_FLOOR * 60.0 / rate;
 	for (const ShapeCase &shapeCase : CASES) {
 		if (std::string_view(shapeCase.Name) == "studio-disc") continue;
 		INFO(shapeCase.Name);
@@ -838,8 +853,8 @@ TEST_CASE("an eye flown through each shape has no frame-to-frame pop", "[render]
 		std::vector<glm::vec4> previous;
 		std::vector<double> changes;
 		bool rode = false;
-		for (int frame = 0; frame < 120; ++frame) {
-			REQUIRE(flight.Step(1.0 / 60.0));
+		for (int frame = 0; frame < 2 * rate; ++frame) {
+			REQUIRE(flight.Step(1.0 / rate));
 			rode = rode || flight.Rider.has_value();
 			flight.Fill(view);
 			view.Damage.Scene = true;
@@ -863,9 +878,9 @@ TEST_CASE("an eye flown through each shape has no frame-to-frame pop", "[render]
 		double worst = 0.0;
 		for (size_t index = 1; index + 1 < changes.size(); ++index) {
 			const double around = std::max(changes[index - 1], changes[index + 1]);
-			worst = std::max(worst, changes[index] / (around + FLIGHT_POP_FLOOR));
+			worst = std::max(worst, changes[index] / (around + floor));
 		}
-		std::cout << "wormhole flight " << shapeCase.Name << ": worst change over its neighbours=" << worst << '\n';
+		std::cout << "wormhole flight at " << rate << " FPS " << shapeCase.Name << ": worst change over its neighbours=" << worst << '\n';
 		CHECK(worst <= FLIGHT_POP_RATIO);
 	}
 }
@@ -1548,6 +1563,10 @@ namespace {
 // at the doorway) or a duplicate row (one drawn on both sides) shifts every
 // band transition past it.
 TEST_CASE("a square doorway with a 1 mm throat shows the far floor with no gap or duplicate row", "[render][gpu][wormhole][.]") {
+	const int rate = GENERATE(30, 60, 144, 240);
+	const auto [WIDTH, HEIGHT] =
+		GENERATE(std::pair<uint32_t, uint32_t>{512, 512}, std::pair<uint32_t, uint32_t>{1920, 1080});
+	CAPTURE(rate, WIDTH, HEIGHT);
 	FixtureDevice fixture;
 	fixture.Initialise();
 	const core::Name pipeline("wormhole.gpu.noseam");
@@ -1592,8 +1611,7 @@ TEST_CASE("a square doorway with a 1 mm throat shows the far floor with no gap o
 	floor(doorway, far, -STRIPES / 2, 4);
 	wall(doorway, far);
 
-	constexpr uint32_t SIDE = 512;
-	SceneTarget target{SIDE, SIDE};
+	SceneTarget target{WIDTH, HEIGHT};
 	View view;
 	view.World = 439;
 	view.WorldName = core::Name("wormhole.gpu.noseam.world");
@@ -1619,14 +1637,23 @@ TEST_CASE("a square doorway with a 1 mm throat shows the far floor with no gap o
 	pair.Softness = 0.0f;
 	view.Lighting.Wormholes[0] = pair;
 
+	// The eye walks the last half second to the gate view at 1.5 studs a
+	// second, one render a frame at `rate`, so the image measured is the one
+	// a walking player sees on arrival, with cubes refreshed per frame.
+	const core::CFrame gate = view.CameraFrame;
+	const core::Vector3 back = gate.LookVector() * -0.75f;
 	const auto render = [&](std::vector<scene::DrawInstance> &instances, size_t mouths) {
 		view.Instances = std::span(instances);
 		view.Lighting.WormholeCount = mouths;
-		view.Damage.Scene = true;
 		OverlayImage overlay;
-		for (int frame = 0; frame < 4; ++frame)
+		const int frames = rate / 2;
+		for (int frame = 0; frame <= frames; ++frame) {
+			const float left = 1.0f - float(frame) / float(frames);
+			view.CameraFrame = core::CFrame(gate.Position + back * left, gate.Rotation());
+			view.Damage.Scene = true;
 			(void)fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-		return CaptureHalf(fixture.Render, OUTPUT, SIDE, SIDE);
+		}
+		return CaptureHalf(fixture.Render, OUTPUT, WIDTH, HEIGHT);
 	};
 	const auto flat = render(reference, 0);
 	const auto through = render(doorway, 1);
@@ -1648,15 +1675,15 @@ TEST_CASE("a square doorway with a 1 mm throat shows the far floor with no gap o
 	// side of the plane. Points within a twentieth of a band of a band edge
 	// are left out: which side a pixel centre falls is rasterisation, not seam.
 	const glm::mat4 inverse =
-		glm::inverse(scene::ResolveCamera(view.CameraFrame, view.Camera, 1.0f).ViewProjection);
+		glm::inverse(scene::ResolveCamera(view.CameraFrame, view.Camera, float(WIDTH) / float(HEIGHT)).ViewProjection);
 	size_t seam = 0;
 	size_t gaps = 0;
 	size_t duplicates = 0;
 	size_t opening = 0;
 	size_t openingSame = 0;
-	for (uint32_t y = 0; y < SIDE; ++y) {
-		for (uint32_t x = 0; x < SIDE; ++x) {
-			const glm::vec2 uv{(float(x) + 0.5f) / SIDE, (float(y) + 0.5f) / SIDE};
+	for (uint32_t y = 0; y < HEIGHT; ++y) {
+		for (uint32_t x = 0; x < WIDTH; ++x) {
+			const glm::vec2 uv{(float(x) + 0.5f) / WIDTH, (float(y) + 0.5f) / HEIGHT};
 			const glm::vec4 clip = inverse * glm::vec4(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f, 0.5f, 1.0f);
 			const glm::dvec3 ray = glm::normalize(glm::dvec3(clip) / double(clip.w) - eye);
 			if (!(ray.y < -1e-6) || !(ray.z < -1e-6)) continue;
@@ -1664,8 +1691,8 @@ TEST_CASE("a square doorway with a 1 mm throat shows the far floor with no gap o
 			const glm::dvec3 planeAt = eye + ray * (-eye.z / ray.z);
 			// Through the opening, clear of its frame.
 			if (!(std::abs(planeAt.x) < 0.8 * HALF_WIDTH && planeAt.y > -1e-3 && planeAt.y < 1.8 * HALF_HEIGHT)) continue;
-			const SeamClass expected = ClassOf(flat[y * SIDE + x], threshold, darkest);
-			const SeamClass seen = ClassOf(through[y * SIDE + x], threshold, darkest);
+			const SeamClass expected = ClassOf(flat[y * WIDTH + x], threshold, darkest);
+			const SeamClass seen = ClassOf(through[y * WIDTH + x], threshold, darkest);
 			++opening;
 			openingSame += expected == seen ? 1 : 0;
 			if (std::abs(floorAt.z) > STRIPE || std::abs(floorAt.x) > 0.8 * HALF_WIDTH) continue;
@@ -1676,7 +1703,7 @@ TEST_CASE("a square doorway with a 1 mm throat shows the far floor with no gap o
 			duplicates += seen != SeamClass::Other && seen != expected ? 1 : 0;
 		}
 	}
-	std::cout << "wormhole no seam: seam pixels=" << seam << " gap=" << gaps << " duplicate=" << duplicates
+	std::cout << "wormhole no seam at " << rate << " FPS " << WIDTH << "x" << HEIGHT << ": seam pixels=" << seam << " gap=" << gaps << " duplicate=" << duplicates
 			  << " opening pixels=" << opening << " matching the reference=" << openingSame << '\n';
 	REQUIRE(seam > 20);
 	CHECK(gaps == 0);
