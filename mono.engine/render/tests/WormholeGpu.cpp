@@ -1499,3 +1499,186 @@ TEST_CASE("a nearer mouth's ambient light leaves a farther mouth's lens alone", 
 	REQUIRE(checked > 10);
 	CHECK(same == checked);
 }
+
+namespace {
+	// A box mesh from -1 to 1 on each axis, faces outward.
+	core::Name AddBox(FixtureDevice &fixture, const char *name) {
+		const core::Name box(name);
+		assets::MeshData mesh;
+		for (int axis = 0; axis < 3; ++axis) {
+			for (const float sign : {-1.0f, 1.0f}) {
+				glm::vec3 normal(0.0f);
+				normal[axis] = sign;
+				const glm::vec3 u = glm::vec3(normal[1] != 0.0f ? 1.0f : 0.0f, normal[1] != 0.0f ? 0.0f : 1.0f, 0.0f);
+				const glm::vec3 v = glm::cross(normal, u);
+				const uint32_t base = uint32_t(mesh.Vertices.size());
+				for (const glm::vec2 corner : {glm::vec2(-1, -1), glm::vec2(1, -1), glm::vec2(1, 1), glm::vec2(-1, 1)}) {
+					const glm::vec3 at = normal + u * corner.x + v * corner.y;
+					mesh.Vertices.push_back({{at.x, at.y, at.z}, {normal.x, normal.y, normal.z}, {corner.x * 0.5f + 0.5f, corner.y * 0.5f + 0.5f}});
+				}
+				// Counter-clockwise seen from outside: u x v = normal.
+				mesh.Indices.insert(mesh.Indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+			}
+		}
+		mesh.ComputeBounds();
+		REQUIRE(fixture.Render.AddMesh(box, mesh));
+		return box;
+	}
+
+	// What a pixel of the no-seam scenes shows.
+	enum class SeamClass : uint8_t { Other, Light, Dark, Wall };
+
+	// `darkest` is the dark band's luminance: half of it is not floor.
+	SeamClass ClassOf(const glm::vec4 &pixel, float threshold, float darkest) {
+		if (pixel.r > 2.0f * pixel.g && pixel.r > 2.0f * pixel.b) return SeamClass::Wall;
+		const float spread = std::max({pixel.r, pixel.g, pixel.b}) - std::min({pixel.r, pixel.g, pixel.b});
+		const float luminance = (pixel.r + pixel.g + pixel.b) / 3.0f;
+		if (spread > 0.25f * luminance + 1e-3f || luminance < 0.5f * darkest) return SeamClass::Other;
+		return luminance > threshold ? SeamClass::Light : SeamClass::Dark;
+	}
+}
+
+// The no-seam gate (docs/system-plans/wormholes.md, Acceptance): a square
+// doorway with a 1 mm throat against one continuous room. A striped floor
+// runs up to mouth A on side A and on from mouth B on side B; the reference
+// is the same floor unbroken. Seen through the opening, every row of the
+// floor must be where the reference has it: a gap row (a floor band missing
+// at the doorway) or a duplicate row (one drawn on both sides) shifts every
+// band transition past it.
+TEST_CASE("a square doorway with a 1 mm throat shows the far floor with no gap or duplicate row", "[render][gpu][wormhole][.]") {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	const core::Name pipeline("wormhole.gpu.noseam");
+	InstallPipeline(fixture.Render, pipeline);
+	const core::Name card = AddCard(fixture, "wormhole.gpu.noseam.card");
+	const core::Name block = AddBox(fixture, "wormhole.gpu.noseam.box");
+	constexpr float STRIPE = 0.25f;
+	constexpr int STRIPES = 48;
+	const core::Vector3 far{200.0f, 0.0f, 0.0f};
+	// Floor stripes from z = `from` toward -Z (sign -1) or +Z (sign +1), with
+	// the colour of the stripe's global index so both halves keep one phase.
+	const auto floor = [&](std::vector<scene::DrawInstance> &out, core::Vector3 offset, int first, int last) {
+		for (int index = first; index < last; ++index) {
+			scene::DrawInstance stripe;
+			stripe.Source = 100 + out.size();
+			stripe.Mesh = block;
+			stripe.Frame = core::CFrame(offset + core::Vector3{0.0f, -0.05f, (float(index) + 0.5f) * STRIPE});
+			stripe.HalfExtent = {4.0f, 0.05f, STRIPE / 2};
+			const float shade = (index & 1) ? 0.85f : 0.2f;
+			stripe.Tint = {shade, shade, shade};
+			stripe.EmissiveTint = {shade, shade, shade};
+			stripe.EmissiveStrength = 1.0f;
+			stripe.CastShadow = false;
+			out.push_back(stripe);
+		}
+	};
+	const auto wall = [&](std::vector<scene::DrawInstance> &out, core::Vector3 offset) {
+		scene::DrawInstance back;
+		back.Source = 90;
+		back.Mesh = card;
+		back.Frame = core::CFrame(offset + core::Vector3{0.0f, 4.0f, -STRIPE * STRIPES / 2});
+		back.HalfExtent = {8.0f, 8.0f, 0.01f};
+		back.Tint = {0.9f, 0.1f, 0.1f};
+		back.CastShadow = false;
+		out.push_back(back);
+	};
+	std::vector<scene::DrawInstance> reference;
+	floor(reference, {}, -STRIPES / 2, STRIPES / 2);
+	wall(reference, {});
+	std::vector<scene::DrawInstance> doorway;
+	floor(doorway, {}, -4, STRIPES / 2);
+	floor(doorway, far, -STRIPES / 2, 4);
+	wall(doorway, far);
+
+	constexpr uint32_t SIDE = 512;
+	SceneTarget target{SIDE, SIDE};
+	View view;
+	view.World = 439;
+	view.WorldName = core::Name("wormhole.gpu.noseam.world");
+	view.Pipeline = pipeline;
+	view.Target = &target;
+	view.Camera.FieldOfViewRadians = 0.9f;
+	view.Camera.NearPlane = 0.05f;
+	view.Camera.FarPlane = 400.0f;
+	view.OverrideLighting = true;
+	const glm::dvec3 eye{0.3, 2.2, 5.0};
+	view.CameraFrame = core::CFrame::LookAt({0.3f, 2.2f, 5.0f}, {0.0f, 0.6f, -2.0f});
+	// A square doorway two studs wide and three high, standing on the floor.
+	constexpr float HALF_WIDTH = 1.0f;
+	constexpr float HALF_HEIGHT = 1.5f;
+	scene::WormholeState pair;
+	pair.FrameA = core::CFrame{core::Vector3{0.0f, HALF_HEIGHT, 0.0f}};
+	pair.FrameB = core::CFrame{far + core::Vector3{0.0f, HALF_HEIGHT, 0.0f}};
+	pair.EntityA = 1;
+	pair.EntityB = 2;
+	pair.Shape = scene::WormholeShape::Box;
+	pair.Size = {HALF_WIDTH, HALF_HEIGHT, 0.05f};
+	pair.Depth = 0.001f;
+	pair.Softness = 0.0f;
+	view.Lighting.Wormholes[0] = pair;
+
+	const auto render = [&](std::vector<scene::DrawInstance> &instances, size_t mouths) {
+		view.Instances = std::span(instances);
+		view.Lighting.WormholeCount = mouths;
+		view.Damage.Scene = true;
+		OverlayImage overlay;
+		for (int frame = 0; frame < 4; ++frame)
+			(void)fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+		return CaptureHalf(fixture.Render, OUTPUT, SIDE, SIDE);
+	};
+	const auto flat = render(reference, 0);
+	const auto through = render(doorway, 1);
+
+	// The floor bands' brightness split, from the reference.
+	float darkest = 1e9f;
+	float brightest = 0.0f;
+	for (const glm::vec4 &pixel : flat) {
+		if (pixel.r > 2.0f * pixel.g) continue;
+		const float luminance = (pixel.r + pixel.g + pixel.b) / 3.0f;
+		darkest = std::min(darkest, luminance);
+		brightest = std::max(brightest, luminance);
+	}
+	const float threshold = 0.5f * (darkest + brightest);
+	// The seam: floor pixels seen through the opening whose floor point is
+	// within one band of the doorway plane. In front of it the main pass
+	// draws side A's floor, behind it the lens draws side B's. A gap row
+	// shows neither (sky, Other); a duplicate row shows the band on the wrong
+	// side of the plane. Points within a twentieth of a band of a band edge
+	// are left out: which side a pixel centre falls is rasterisation, not seam.
+	const glm::mat4 inverse =
+		glm::inverse(scene::ResolveCamera(view.CameraFrame, view.Camera, 1.0f).ViewProjection);
+	size_t seam = 0;
+	size_t gaps = 0;
+	size_t duplicates = 0;
+	size_t opening = 0;
+	size_t openingSame = 0;
+	for (uint32_t y = 0; y < SIDE; ++y) {
+		for (uint32_t x = 0; x < SIDE; ++x) {
+			const glm::vec2 uv{(float(x) + 0.5f) / SIDE, (float(y) + 0.5f) / SIDE};
+			const glm::vec4 clip = inverse * glm::vec4(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f, 0.5f, 1.0f);
+			const glm::dvec3 ray = glm::normalize(glm::dvec3(clip) / double(clip.w) - eye);
+			if (!(ray.y < -1e-6) || !(ray.z < -1e-6)) continue;
+			const glm::dvec3 floorAt = eye + ray * (-eye.y / ray.y);
+			const glm::dvec3 planeAt = eye + ray * (-eye.z / ray.z);
+			// Through the opening, clear of its frame.
+			if (!(std::abs(planeAt.x) < 0.8 * HALF_WIDTH && planeAt.y > -1e-3 && planeAt.y < 1.8 * HALF_HEIGHT)) continue;
+			const SeamClass expected = ClassOf(flat[y * SIDE + x], threshold, darkest);
+			const SeamClass seen = ClassOf(through[y * SIDE + x], threshold, darkest);
+			++opening;
+			openingSame += expected == seen ? 1 : 0;
+			if (std::abs(floorAt.z) > STRIPE || std::abs(floorAt.x) > 0.8 * HALF_WIDTH) continue;
+			const double band = floorAt.z / STRIPE - std::floor(floorAt.z / STRIPE);
+			if (band < 0.05 || band > 0.95) continue;
+			++seam;
+			gaps += seen == SeamClass::Other ? 1 : 0;
+			duplicates += seen != SeamClass::Other && seen != expected ? 1 : 0;
+		}
+	}
+	std::cout << "wormhole no seam: seam pixels=" << seam << " gap=" << gaps << " duplicate=" << duplicates
+			  << " opening pixels=" << opening << " matching the reference=" << openingSame << '\n';
+	REQUIRE(seam > 20);
+	CHECK(gaps == 0);
+	CHECK(duplicates == 0);
+	// Away from the seam the far side is a cube image, so only most of it matches.
+	CHECK(openingSame * 10 >= opening * 7);
+}

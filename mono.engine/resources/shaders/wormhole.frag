@@ -17,7 +17,8 @@
 // shows the side it was heading into.
 //
 // A pixel a later (nearer) mouth's lens draw will cover is discarded before
-// it marches. A pixel whose scene point lies in a throat rider's apparent
+// it marches. A marched pixel whose ray left unbent on the drawn side is
+// discarded after it marches, so the scene shows there rather than the cube. A pixel whose scene point lies in a throat rider's apparent
 // sphere is discarded too: the main pass drew the rider there, shrunk toward the mouth.
 //
 // Mode 3 is the eye in a throat: one full-screen draw marching every pixel
@@ -57,6 +58,11 @@ layout(set = 2, binding = 7) uniform sampler2D otherDepth;
 // Cosine of the largest angle a half-resolution exit may lie from the mean
 // of the four around a pixel for the pixel to blend them: 0.25 degrees.
 const float EXIT_AGREEMENT = 0.99999048;
+// Parallax refinements per exit (cube depth reads after the first two).
+const int PARALLAX_STEPS = 4;
+// Cosine of the largest turn a marched ray may take and still count as
+// unbent: about 0.08 degrees, a little over the march's float error.
+const float UNBENT = 0.999999;
 // What a pixel whose ray misses the lens writes in the exit and step outputs.
 const vec4 NOT_LENSED = vec4(-16.0);
 
@@ -78,6 +84,14 @@ float CubeStripDistance(sampler2D depthStrip, vec3 direction) {
 	}
 	float viewDistance = nearPlane * farPlane / (farPlane - raw * (farPlane - nearPlane));
 	return viewDistance / max(along, 1e-3);
+}
+
+// How much farther the cube saw toward `point` (cube axes) than the point
+// is: positive in front of what it saw, negative behind.
+float CubeGap(bool own, vec3 point) {
+	float distanceToPoint = length(point);
+	vec3 toward = point / max(distanceToPoint, 1e-6);
+	return (own ? CubeStripDistance(ownDepth, toward) : CubeStripDistance(otherDepth, toward)) - distanceToPoint;
 }
 
 // `CoordinateFromAngle` in LensTable.cpp, with the critical angle from rho.
@@ -332,24 +346,46 @@ vec3 ExitColour(MarchResult result, vec3 momentum) {
 	float drawn = pass.Mode.y;
 	vec3 local = side > 0.0 ? vec3(direction.xy * pass.Texel.z, -direction.z) : direction;
 	bool own = side * drawn > 0.0;
-	// One-step parallax: the cube is exact only for what is far from the
-	// mouth. The ray leaves the lens sphere where its exit line, which keeps
-	// the entry ray's angular momentum about the centre, crosses it; the cube's
-	// distance toward `local` says how far along that line the ray hits, and
-	// the cube is read toward that hit instead. Faded out by Parallax reach.
+	// Parallax: a cube is exact only for what is far from the mouth. The exit
+	// line keeps the entry ray's angular momentum about the centre (`axial`
+	// in the exit cube's axes: the drawn mouth's chart, put back through
+	// mouth B's reflection when B is drawn). The cube's distance toward
+	// `local` says where along that line, past its point nearest the centre,
+	// the ray hits, and the cube is read toward that hit instead. One read
+	// lands short or long of a floor seen steeply from the centre, so the hit
+	// is refined between the nearest point and that estimate. Starting at the nearest point rather than where
+	// the line leaves the lens sphere keeps a floor that runs through a
+	// doorway, hit inside the sphere, where it is. Faded out by Parallax reach.
 	if ((own ? pass.Parallax.x : pass.Parallax.y) > 0.5 && abs(result.Side) > 0.5) {
 		float lens = pass.Throat.z;
-		vec3 closest = cross(direction, momentum);
-		vec3 leaving = closest + direction * sqrt(max(lens * lens - dot(closest, closest), 0.0));
-		vec3 start = side > 0.0 ? vec3(leaving.xy * pass.Texel.z, -leaving.z) : leaving;
-		float seen = own ? CubeStripDistance(ownDepth, local) : CubeStripDistance(otherDepth, local);
+		vec3 axial = drawn > 0.0 ? vec3(-momentum.xy * pass.Texel.z, momentum.z) : momentum;
+		vec3 line = local;
+		vec3 start = cross(line, axial);
+		float seen = own ? CubeStripDistance(ownDepth, line) : CubeStripDistance(otherDepth, line);
 		float reach = pass.Ambient.w * lens;
 		float weight = 1.0 - smoothstep(0.5 * reach, reach, seen);
-		float along = dot(start, local);
-		float discriminant = along * along - dot(start, start) + seen * seen;
+		float discriminant = seen * seen - dot(start, start);
 		if (weight > 0.0 && discriminant > 0.0) {
-			vec3 hit = start + local * (-along + sqrt(discriminant));
-			local = normalize(mix(local, normalize(hit), weight));
+			// Where the line meets what the cube saw: between its nearest
+			// point (in front of the hit) and the one-step estimate, by
+			// regula falsi on the cube's distance less the point's.
+			float low = 0.0;
+			float high = sqrt(discriminant);
+			float lowGap = CubeGap(own, start);
+			float highGap = CubeGap(own, start + line * high);
+			for (int step = 0; step < PARALLAX_STEPS && lowGap > 0.0 && highGap < 0.0; ++step) {
+				float middle = low + (high - low) * lowGap / (lowGap - highGap);
+				float gap = CubeGap(own, start + line * middle);
+				if (gap > 0.0) {
+					low = middle;
+					lowGap = gap;
+				} else {
+					high = middle;
+					highGap = gap;
+				}
+			}
+			float along = lowGap > 0.0 && highGap < 0.0 ? low + (high - low) * lowGap / (lowGap - highGap) : high;
+			local = normalize(mix(line, normalize(start + line * along), weight));
 		}
 	}
 	vec4 texel = own ? CubeStripSample(ownCube, local) : CubeStripSample(otherCube, local);
@@ -416,9 +452,10 @@ void main() {
 		discard;
 	}
 	vec3 momentum = vec3(0.0);
+	vec3 direction = vec3(0.0);
 	if (mode != 3) {
 		vec3 origin = (pass.WorldToMouth * vec4(eye, 1.0)).xyz;
-		vec3 direction = normalize(mat3(pass.WorldToMouth) * ray);
+		direction = normalize(mat3(pass.WorldToMouth) * ray);
 		momentum = cross(origin, direction);
 		float enter;
 		bool meets = MeetsLens(origin, direction, enter);
@@ -463,6 +500,14 @@ void main() {
 	if (pass.Mode.w > 0.5) {
 		outColour = EncodeExit(result);
 		return;
+	}
+	// A marched ray the throat did not bend (it crossed only the flat sheet
+	// around the shape) leaves on the drawn side the way it came. The scene
+	// under the pixel is exact there and the cube is not, so it shows through:
+	// a doorway in a wall keeps the real wall and floor around its opening.
+	if (mode == 2 && taken != EXITS_SCATTERED && abs(result.Side) > 0.5 && result.Side * pass.Mode.y > 0.0 &&
+		dot(result.Direction, direction) > UNBENT) {
+		discard;
 	}
 	// Where neighbouring rays scatter one ray per pixel is noise, so the four
 	// exits around the pixel are shaded and blended: a filter only where the

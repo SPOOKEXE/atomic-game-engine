@@ -22,8 +22,8 @@
 local Lighting = game:GetService("Lighting")
 
 -- The hallway and the hall are closed, so the sun does not reach them.
-Lighting.Ambient = Color3.new(0.7, 0.7, 0.7)
-Lighting.OutdoorAmbient = Color3.new(0.7, 0.7, 0.7)
+Lighting.Ambient = Color3.new(0.35, 0.35, 0.35)
+Lighting.OutdoorAmbient = Color3.new(0.35, 0.35, 0.35)
 
 local WALL_THICKNESS = 0.4
 local WALL_HEIGHT = 6
