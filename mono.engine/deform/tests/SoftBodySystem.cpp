@@ -346,3 +346,89 @@ TEST_CASE("a MeshSoftBody under an EditableMesh part deforms it in place and spr
 	run(240);
 	CHECK(world.Store.Get<scene::EditableMesh>(editable)->Positions[0].X == Approx(original[0].X).margin(0.02f));
 }
+
+namespace {
+	// A flat 9 x 9 sheet in its part's XZ plane, 4 across, on an EditableMesh
+	// part at (0, 10, 0), with a MeshCloth under the part and a small pin on
+	// each vertex of the row at z = 2.
+	struct Sheet {
+		ecs::Store Store{"meshcloth"};
+		ecs::Entity Mesh, Part, Cloth;
+
+		Sheet() {
+			scene::EnsureClassTree();
+			scene::RegisterSceneClasses();
+			Mesh = Store.CreateInstance(ecs::Classes::Find(core::Name("EditableMesh")));
+			scene::EditableMeshGeometry geometry;
+			for (int y = 0; y < 9; ++y)
+				for (int x = 0; x < 9; ++x)
+					geometry.Positions.push_back(Vector3(-2 + x * 0.5f, 0, -2 + y * 0.5f));
+			for (int y = 0; y < 8; ++y)
+				for (int x = 0; x < 8; ++x) {
+					const uint32_t a = uint32_t(y * 9 + x);
+					geometry.Indices.insert(geometry.Indices.end(), {a, a + 1, a + 9, a + 1, a + 10, a + 9});
+				}
+			geometry.Normals.assign(81, Vector3(0, 1, 0));
+			geometry.UVs.assign(81, core::Vector2());
+			geometry.Colours.assign(81, core::Color3(1, 1, 1));
+			geometry.Alphas.assign(81, 1.0f);
+			REQUIRE(scene::ReplaceEditableMesh(Store, Mesh, geometry) == scene::EditableMeshCommit::Applied);
+			Part = Store.CreateInstance(ecs::Classes::Find(core::Name("MeshPart")));
+			Store.GetMutable<scene::Visual>(Part)->Mesh = scene::EditableMeshContentName(Store, Mesh);
+			Store.GetMutable<scene::Transform>(Part)->Frame = core::CFrame(Vector3(0, 10, 0));
+			Store.GetMutable<scene::Bounds>(Part)->HalfExtent = Vector3(2, 0.01f, 2);
+			Store.GetMutable<scene::Collider>(Part)->Trigger = true;
+			Cloth = Store.CreateInstance(scene::MeshClothClass());
+			Store.SetParent(Cloth, Part);
+			for (int x = 0; x < 9; ++x) {
+				const ecs::Entity pin = Store.CreateInstance(scene::ClothPinClass());
+				Store.SetParent(pin, Cloth);
+				auto *row = Store.GetMutable<scene::ClothPin>(pin);
+				row->Center = Vector3(-2 + x * 0.5f, 0, 2);
+				row->Radius = 0.1f;
+			}
+		}
+
+		void Run(int ticks) {
+			for (int i = 0; i < ticks; ++i)
+				deform::StepSoftBodies(Store, 1.0f / 60.0f, true);
+		}
+	};
+}
+
+TEST_CASE("a MeshCloth hangs from its pins and they follow the part", "[deform]") {
+	Sheet sheet;
+	const std::vector<Vector3> rest = sheet.Store.Get<scene::EditableMesh>(sheet.Mesh)->Positions;
+	sheet.Run(90);
+	const auto hung = deform::DeformedVertices(sheet.Store, sheet.Cloth);
+	REQUIRE(hung);
+	// The pinned row stays at y = 10; the far edge swings down below it.
+	CHECK((*hung)[8 * 9 + 4].Y == Approx(10).margin(1e-3));
+	CHECK((*hung)[4].Y < 8.0f);
+	// And it is written into the mesh's own positions.
+	CHECK(sheet.Store.Get<scene::EditableMesh>(sheet.Mesh)->Positions[4].Y < rest[4].Y - 1.0f);
+
+	sheet.Store.GetMutable<scene::Transform>(sheet.Part)->Frame = core::CFrame(Vector3(3, 10, 0));
+	sheet.Run(1);
+	CHECK((*deform::DeformedVertices(sheet.Store, sheet.Cloth))[8 * 9 + 4].X == Approx(3).margin(1e-3));
+}
+
+TEST_CASE("a MeshCloth with no pins falls, and on a primitive draws a split copy", "[deform]") {
+	ecs::Store store("meshcloth.part");
+	scene::EnsureClassTree();
+	scene::RegisterSceneClasses();
+	const ecs::Entity part = store.CreateInstance(scene::PartClass());
+	store.GetMutable<scene::Transform>(part)->Frame = core::CFrame(Vector3(0, 5, 0));
+	store.GetMutable<scene::Bounds>(part)->HalfExtent = Vector3(1, 1, 1);
+	store.GetMutable<scene::Collider>(part)->Trigger = true;
+	const ecs::Entity cloth = store.CreateInstance(scene::MeshClothClass());
+	store.SetParent(cloth, part);
+	store.GetMutable<scene::MeshCloth>(cloth)->Resolution = 1;
+	for (int i = 0; i < 30; ++i)
+		deform::StepSoftBodies(store, 1.0f / 60.0f, true);
+	CHECK(store.Get<scene::EditableMesh>(cloth)->Indices.size() == 12 * 4 * 3);
+	float highest = -100.0f;
+	for (const Vector3 &p : *deform::DeformedVertices(store, cloth))
+		highest = std::max(highest, p.Y);
+	CHECK(highest < 5.5f);
+}

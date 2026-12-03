@@ -17,6 +17,7 @@
 #include <engine/scene/editable/EditableMesh.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 #include <mutex>
@@ -60,6 +61,10 @@ namespace engine::deform {
 			// A split copy: the two vertices each added vertex sits between,
 			// in the order they were added after the Mesh's own.
 			std::vector<std::array<uint32_t, 2>> Split;
+			// A MeshCloth: free except where its pins (world centre, radius,
+			// strength at build) hold it.
+			bool Cloth = false;
+			std::vector<std::array<float, 5>> Pins;
 		};
 
 		// One body to step: a SoftBody as authored, or a MeshSoftBody read as
@@ -71,6 +76,12 @@ namespace engine::deform {
 			int32_t Resolution = 0;
 			// The part whose look a drawn copy takes, or null.
 			ecs::Entity Look;
+			// A MeshCloth's air and pins.
+			bool Cloth = false;
+			Vector3 Wind;
+			float WindDrag = 0.0f;
+			bool SelfCollision = false;
+			std::vector<scene::ClothPin> Pins;
 		};
 
 		// Each triangle split in four `levels` times, midpoints shared along
@@ -219,6 +230,19 @@ namespace engine::deform {
 			state.Retention.assign(system.Count(), 0.0f);
 			for (uint32_t p = 0; p < system.Count(); ++p)
 				state.Retention[p] = std::clamp(row.ShapeRetention, 0.0f, 1.0f) * (1.0f - softness[p]);
+			if (state.Cloth) {
+				// Cloth hangs free except inside its pins; the centre point,
+				// which no link holds, rides the part.
+				for (uint32_t p = 0; p < system.Count(); ++p) {
+					float held = 0.0f;
+					for (const auto &pin : state.Pins) {
+						const Vector3 centre(pin[0], pin[1], pin[2]);
+						if (Length(system.Positions[p] - centre) <= pin[3]) held = std::max(held, pin[4]);
+					}
+					state.Retention[p] = held;
+				}
+				state.Retention[state.Centre] = 1.0f;
+			}
 			state.BuiltRetention = state.Retention;
 			state.Pinned.clear();
 
@@ -485,6 +509,44 @@ namespace engine::deform {
 			job.Look = row.DeformInPlace ? ecs::NULL_ENTITY : parent;
 			jobs.push_back(job);
 		});
+		store.Query<const scene::MeshCloth>().Each([&](ecs::Entity e, const scene::MeshCloth &cloth) {
+			const ecs::Entity parent = store.ParentOf(e);
+			if (parent == ecs::NULL_ENTITY || store.Get<scene::Visual>(parent) == nullptr) return;
+			EnsureBuiltin(store, parent);
+			Job job{e, scene::SoftBody{}};
+			scene::SoftBody &row = job.Row;
+			row.Mesh = parent;
+			row.Gravity = cloth.Gravity;
+			row.Stiffness = 1.0f - std::clamp(cloth.Elasticity, 0.0f, 1.0f);
+			row.Pressure = 0.0f;
+			row.ShapeRetention = 0.0f;
+			row.Damping = cloth.Damping;
+			row.Mass = cloth.Mass;
+			row.Thickness = cloth.Thickness;
+			row.Friction = cloth.Friction;
+			row.TearStretch = cloth.TearStretch;
+			row.Substeps = cloth.Substeps;
+			row.Iterations = cloth.Iterations;
+			row.Enabled = cloth.Enabled;
+			row.CollideWithParts = cloth.CollideWithParts;
+			row.KeepVolume = false;
+			row.DeformInPlace = scene::MeshIsEditable(store, parent);
+			job.Rigidity = cloth.Rigidity;
+			job.Resolution = row.DeformInPlace ? 0 : std::clamp(cloth.Resolution, 0, 4);
+			job.Look = row.DeformInPlace ? ecs::NULL_ENTITY : parent;
+			job.Cloth = true;
+			job.Wind = cloth.Wind;
+			job.WindDrag = cloth.WindDrag;
+			job.SelfCollision = cloth.SelfCollision;
+			std::vector<ecs::Entity> pins;
+			store.EachChild(e, [&](ecs::Entity c) {
+				if (store.Get<scene::ClothPin>(c)) pins.push_back(c);
+			});
+			std::sort(pins.begin(), pins.end(), [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; });
+			for (const ecs::Entity pin : pins)
+				job.Pins.push_back(*store.Get<scene::ClothPin>(pin));
+			jobs.push_back(std::move(job));
+		});
 		std::sort(jobs.begin(), jobs.end(), [](const Job &a, const Job &b) { return a.Body.Id < b.Body.Id; });
 		std::vector<ecs::Entity> bodies;
 		for (const Job &job : jobs)
@@ -551,6 +613,9 @@ namespace engine::deform {
 			uint64_t signature = Mix(Mix(1469598103934665603ull, &structural, sizeof(structural)), &count, sizeof(count));
 			signature = Mix(signature, &job.Rigidity, sizeof(job.Rigidity));
 			signature = Mix(signature, &job.Resolution, sizeof(job.Resolution));
+			signature = Mix(signature, &job.Cloth, sizeof(job.Cloth));
+			for (const scene::ClothPin &pin : job.Pins)
+				signature = Mix(signature, &pin, sizeof(pin));
 			for (const auto &[layer, frame] : layers)
 				signature = Mix(signature, &layer, sizeof(layer));
 
@@ -560,6 +625,12 @@ namespace engine::deform {
 				ExtendRest(rest, state.Split);
 				state.Rest = rest;
 				state.Mesh = row.Mesh;
+				state.Cloth = job.Cloth;
+				state.Pins.clear();
+				for (const scene::ClothPin &pin : job.Pins) {
+					const Vector3 centre = meshFrame.PointToWorldSpace(pin.Center);
+					state.Pins.push_back({centre.X, centre.Y, centre.Z, pin.Radius, std::clamp(pin.Strength, 0.0f, 1.0f)});
+				}
 				Build(state, row, layers);
 				state.Signature = signature;
 				state.MeshBuilt = false;
@@ -589,6 +660,9 @@ namespace engine::deform {
 			settings.Thickness = row.Thickness;
 			settings.Friction = row.Friction;
 			settings.TearStretch = row.TearStretch;
+			settings.Wind = job.Wind;
+			settings.WindDrag = job.WindDrag;
+			settings.SelfCollision = job.SelfCollision;
 			settings.Substeps = std::clamp(row.Substeps, 1, 64);
 			settings.Iterations = std::clamp(row.Iterations, 1, 64);
 			std::vector<Collider> colliders;

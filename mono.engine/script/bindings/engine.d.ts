@@ -2643,6 +2643,31 @@ declare interface MeshSoftBody extends Instance {
 	Thickness: number;
 }
 
+declare interface MeshCloth extends Instance {
+	CollideWithParts: boolean;
+	Damping: number;
+	Elasticity: number;
+	Enabled: boolean;
+	Friction: number;
+	Gravity: Vector3;
+	Iterations: number;
+	Mass: number;
+	Resolution: number;
+	Rigidity: number;
+	SelfCollision: boolean;
+	Substeps: number;
+	TearStretch: number;
+	Thickness: number;
+	Wind: Vector3;
+	WindDrag: number;
+}
+
+declare interface ClothPin extends Instance {
+	Center: Vector3;
+	Radius: number;
+	Strength: number;
+}
+
 declare interface SoftBodyLayer extends Instance {
 	Center: Vector3;
 	Crease: number;
@@ -4732,6 +4757,8 @@ declare const Instance: {
 		(className: "TrackedTriangle", parent?: Instance): TrackedTriangle;
 		(className: "SoftBody", parent?: Instance): SoftBody;
 		(className: "MeshSoftBody", parent?: Instance): MeshSoftBody;
+		(className: "MeshCloth", parent?: Instance): MeshCloth;
+		(className: "ClothPin", parent?: Instance): ClothPin;
 		(className: "SoftBodyLayer", parent?: Instance): SoftBodyLayer;
 		(className: "IKHierarchyBoneController", parent?: Instance): IKHierarchyBoneController;
 		(className: "IKCustomBoneController", parent?: Instance): IKCustomBoneController;

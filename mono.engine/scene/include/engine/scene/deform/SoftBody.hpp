@@ -103,6 +103,49 @@ namespace engine::scene {
 		bool KeepVolume = true;
 	};
 
+	// Makes its parent part's mesh cloth: a garment, a flag, a sheet of any
+	// shape, not only a lattice's grid. Its vertices hang free under gravity
+	// and wind except where a ClothPin child holds them to the part, which
+	// carries them as the part moves, poses or is skinned. Drawn like a
+	// MeshSoftBody: in place on an EditableMesh, otherwise as a split copy.
+	struct MeshCloth {
+		core::Vector3 Gravity{0.0f, -196.2f, 0.0f};
+		core::Vector3 Wind;
+		// How far a vertex settles toward still air per second, by drag.
+		float WindDrag = 0.0f;
+		// 0 barely stretches, 1 stretches like elastic.
+		float Elasticity = 0.1f;
+		// 0 folds like silk, 1 barely folds.
+		float Rigidity = 0.2f;
+		// Velocity kept per second.
+		float Damping = 0.98f;
+		float Mass = 1.0f;
+		float Thickness = 0.05f;
+		float Friction = 0.3f;
+		// Stretch past which an edge tears; 0 never tears.
+		float TearStretch = 0.0f;
+		int32_t Substeps = 4;
+		int32_t Iterations = 2;
+		// Times each triangle is split in four for a copied mesh, 0 to 4.
+		int32_t Resolution = 0;
+		bool Enabled = true;
+		bool CollideWithParts = true;
+		// Keep the cloth from passing through itself.
+		bool SelfCollision = false;
+		uint8_t Reserved[1] = {};
+	};
+
+	// Holds the vertices of its MeshCloth's mesh inside a sphere to the part,
+	// so they follow it. A pin under a MeshCloth.
+	struct ClothPin {
+		// In the part's frame.
+		core::Vector3 Center;
+		float Radius = 1.0f;
+		// 1 holds them exactly; less pulls them that fraction of the way each
+		// substep, a looser attachment.
+		float Strength = 1.0f;
+	};
+
 	struct SoftBodyLayer {
 		// In the Mesh's frame.
 		core::Vector3 Center;
@@ -117,6 +160,8 @@ namespace engine::scene {
 
 	ecs::ClassId SoftBodyClass();
 	ecs::ClassId MeshSoftBodyClass();
+	ecs::ClassId MeshClothClass();
+	ecs::ClassId ClothPinClass();
 	ecs::ClassId SoftBodyLayerClass();
 
 	void RegisterSoftBodyComponents();

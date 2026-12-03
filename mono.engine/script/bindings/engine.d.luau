@@ -2852,6 +2852,31 @@ declare extern type MeshSoftBody extends Instance with
 	Thickness: number
 end
 
+declare extern type MeshCloth extends Instance with
+	CollideWithParts: boolean
+	Damping: number
+	Elasticity: number
+	Enabled: boolean
+	Friction: number
+	Gravity: Vector3
+	Iterations: number
+	Mass: number
+	Resolution: number
+	Rigidity: number
+	SelfCollision: boolean
+	Substeps: number
+	TearStretch: number
+	Thickness: number
+	Wind: Vector3
+	WindDrag: number
+end
+
+declare extern type ClothPin extends Instance with
+	Center: Vector3
+	Radius: number
+	Strength: number
+end
+
 declare extern type SoftBodyLayer extends Instance with
 	Center: Vector3
 	Crease: number
@@ -5163,6 +5188,8 @@ type CreatableInstances = {
 	TrackedTriangle: TrackedTriangle,
 	SoftBody: SoftBody,
 	MeshSoftBody: MeshSoftBody,
+	MeshCloth: MeshCloth,
+	ClothPin: ClothPin,
 	SoftBodyLayer: SoftBodyLayer,
 	IKHierarchyBoneController: IKHierarchyBoneController,
 	IKCustomBoneController: IKCustomBoneController,

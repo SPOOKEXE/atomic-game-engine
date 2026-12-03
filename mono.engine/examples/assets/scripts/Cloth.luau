@@ -7,6 +7,9 @@
 --   a drape   a free sheet dropped onto a ball and a block, held by nothing
 --   a banner  pinned to a part that swings back and forth, so the cloth is
 --             carried by its anchor's target every tick
+--   a cape    any mesh as cloth: a MeshCloth under a plain plane part, split
+--             into a fine sheet and held along one edge by ClothPins, so it
+--             follows its part as the part turns
 --
 -- Run with `client --script examples/scripts/Cloth.luau`. Each lattice draws as
 -- its own mesh on this side; the server would simulate the same rows for its
@@ -110,10 +113,34 @@ local banners = Group("Banner")
 local banner = Lattice(banners, "Banner", CFrame.new(28, 6, 0), 4, 4, Color3.fromRGB(80, 160, 90))
 Anchor(banner, Enum.ClothEdge.Top, swing)
 
+-- The cape: the built-in plane (two triangles) split four times.
+local cape = Instance.new("MeshPart")
+cape.Name = "Cape"
+cape.MeshId = "engine.Plane"
+cape.Anchored = true
+cape.CanCollide = false
+cape.Size = Vector3.new(4, 0.1, 5)
+cape.CFrame = CFrame.new(0, 9, 12)
+cape.Color = Color3.fromRGB(150, 30, 60)
+cape.Parent = workspace
+local capeCloth = Instance.new("MeshCloth")
+capeCloth.Resolution = 4
+capeCloth.Rigidity = 0.1
+capeCloth.Wind = Vector3.new(0, 0, 10)
+capeCloth.Parent = cape
+-- Pins along the plane's -Z edge (the plane spans -0.5 to 0.5 before Size).
+for k = 0, 8 do
+	local pin = Instance.new("ClothPin")
+	pin.Center = Vector3.new(-0.5 + k / 8, 0, -0.5)
+	pin.Radius = 0.04
+	pin.Parent = capeCloth
+end
+
 local elapsed = 0
 RunService.Heartbeat:Connect(function(dt: number)
 	elapsed += dt
 	swing.CFrame = CFrame.new(28 + math.sin(elapsed * 1.5) * 4, 8, 0) * CFrame.Angles(0, elapsed * 0.6, 0)
+	cape.CFrame = CFrame.new(0, 9, 12) * CFrame.Angles(0, math.sin(elapsed * 0.7) * 0.8, 0)
 	-- Gusts: the wind swells and drops every few seconds.
 	flags.Wind = Vector3.new(20 + 15 * math.sin(elapsed * 0.8), 0, 6 * math.sin(elapsed * 1.7))
 end)

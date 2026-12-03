@@ -30,6 +30,14 @@ namespace engine::scene {
 		return ecs::Classes::Find(core::Name("MeshSoftBody"));
 	}
 
+	ecs::ClassId MeshClothClass() {
+		return ecs::Classes::Find(core::Name("MeshCloth"));
+	}
+
+	ecs::ClassId ClothPinClass() {
+		return ecs::Classes::Find(core::Name("ClothPin"));
+	}
+
 	ecs::ClassId SoftBodyLayerClass() {
 		return ecs::Classes::Find(core::Name("SoftBodyLayer"));
 	}
@@ -38,6 +46,8 @@ namespace engine::scene {
 		ecs::Components::Register<SoftBody>("scene.SoftBody");
 		ecs::Components::Register<SoftBodyLayer>("scene.SoftBodyLayer");
 		ecs::Components::Register<MeshSoftBody>("scene.MeshSoftBody");
+		ecs::Components::Register<MeshCloth>("scene.MeshCloth");
+		ecs::Components::Register<ClothPin>("scene.ClothPin");
 	}
 
 	void RegisterSoftBodyClasses(ecs::ClassId instance) {
@@ -117,6 +127,42 @@ namespace engine::scene {
 		ecs::Classes::Property<&MeshSoftBody::KeepVolume>(mesh, "KeepVolume");
 		TagDeclaredProperties(mesh, core::Name("Physics"));
 		TagProperty(mesh, "PreviewMode", "Appearance");
+
+		const std::array clothComponents{
+			ecs::Components::Of<MeshCloth>(),
+			ecs::Components::Of<Transform>(),
+			ecs::Components::Of<PreviousTransform>(),
+			ecs::Components::Of<Bounds>(),
+			ecs::Components::Of<Visual>(),
+			ecs::Components::Of<SurfaceAppearance>(),
+			ecs::Components::Of<Tags>(),
+			ecs::Components::Of<LocalTransparency>(),
+			ecs::Components::Of<EditableMesh>(),
+		};
+		const ecs::ClassId cloth = ecs::Classes::Register("MeshCloth", instance, clothComponents);
+		ecs::Classes::Property<&MeshCloth::Gravity>(cloth, "Gravity");
+		ecs::Classes::Property<&MeshCloth::Wind>(cloth, "Wind");
+		ecs::Classes::ClampedProperty<&MeshCloth::WindDrag, 0.0f, 100.0f>(cloth, "WindDrag");
+		ecs::Classes::ClampedProperty<&MeshCloth::Elasticity, 0.0f, 1.0f>(cloth, "Elasticity");
+		ecs::Classes::ClampedProperty<&MeshCloth::Rigidity, 0.0f, 1.0f>(cloth, "Rigidity");
+		ecs::Classes::ClampedProperty<&MeshCloth::Damping, 0.0f, 1.0f>(cloth, "Damping");
+		ecs::Classes::ClampedProperty<&MeshCloth::Mass, 0.001f, 100000.0f>(cloth, "Mass");
+		ecs::Classes::ClampedProperty<&MeshCloth::Thickness, 0.0f, 10.0f>(cloth, "Thickness");
+		ecs::Classes::ClampedProperty<&MeshCloth::Friction, 0.0f, 1.0f>(cloth, "Friction");
+		ecs::Classes::ClampedProperty<&MeshCloth::TearStretch, 0.0f, 100.0f>(cloth, "TearStretch");
+		ecs::Classes::Property<&MeshCloth::Substeps>(cloth, "Substeps");
+		ecs::Classes::Property<&MeshCloth::Iterations>(cloth, "Iterations");
+		ecs::Classes::Property<&MeshCloth::Resolution>(cloth, "Resolution");
+		ecs::Classes::Property<&MeshCloth::Enabled>(cloth, "Enabled");
+		ecs::Classes::Property<&MeshCloth::CollideWithParts>(cloth, "CollideWithParts");
+		ecs::Classes::Property<&MeshCloth::SelfCollision>(cloth, "SelfCollision");
+		TagDeclaredProperties(cloth, core::Name("Physics"));
+
+		const ecs::ClassId pin = ecs::Classes::Register("ClothPin", instance, std::array{ecs::Components::Of<ClothPin>()});
+		ecs::Classes::Property<&ClothPin::Center>(pin, "Center");
+		ecs::Classes::ClampedProperty<&ClothPin::Radius, 0.0f, 100000.0f>(pin, "Radius");
+		ecs::Classes::ClampedProperty<&ClothPin::Strength, 0.0f, 1.0f>(pin, "Strength");
+		TagDeclaredProperties(pin, core::Name("Physics"));
 
 		const ecs::ClassId layer =
 			ecs::Classes::Register("SoftBodyLayer", instance, std::array{ecs::Components::Of<SoftBodyLayer>()});

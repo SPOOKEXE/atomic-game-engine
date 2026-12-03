@@ -22,11 +22,10 @@ Tests: a skinned mesh in place keeps its EditableMesh streams and tiles; a press
 
 A `ClothLattice` is a grid. Garments are arbitrary meshes.
 
-- `ClothMesh` under a `ClothGroup`: cloth from a MeshPart's EditableMesh, welded by position like a soft body, links along edges (stretch), across triangle pairs (bend) and, optionally, shear across quads.
-- Pins: a per-vertex weight stream (`ClothPin` attribute, 0 to 1) or `ClothAnchor` children with Region `Vertices` naming a vertex list; a pin follows the cloth's own Mesh as it poses (the garment's skinned rest shape) or an anchor Target.
-- Drawn in place like an in-place soft body, so a garment keeps its fabric material.
-- Tearing drops faces (as lattices and soft bodies do), grabs through the existing PinParticle and PlaceParticle shapes (vertex-indexed variants).
-- Body contact: the group collides with parts as now, and with a `SoftBody` or skinned MeshPart named in `ClothGroup.Bodies` through a triangle tree of its posed surface.
+- `MeshCloth`, parented under any part: that part's mesh as cloth, welded by position like a soft body, links along edges (Elasticity) and across triangle pairs (Rigidity), no volume, Gravity, Wind and WindDrag, self collision, tearing that drops faces.
+- `ClothPin` children: spheres in the part's frame; the vertices inside follow the part (its transform, pose and skinning) at the pin's Strength. Runtime grabs through `PinVertex` and `PlaceVertex`.
+- Drawn in place on an EditableMesh (a garment keeps its fabric material), otherwise as a split copy in the part's look, like `MeshSoftBody`.
+- Still to do: contact with a SoftBody or skinned MeshPart surface (a body under a garment) through a triangle tree of its posed surface; today the cloth collides with parts' collision shapes.
 
 ## 3. Soft tissue
 
@@ -62,7 +61,7 @@ A `ClothLattice` is a grid. Garments are arbitrary meshes.
 ## Status
 
 - [x] 1. In-place soft bodies: `SoftBody.DeformInPlace` and `KeepVolume`, `scene::EditableMeshFit`, `MeshTracker` rest poses, and `MeshSoftBody` for any part
-- [ ] 2. Mesh cloth
+- [x] 2. Mesh cloth: `MeshCloth` and `ClothPin` (contact with a skinned body's surface still to do)
 - [ ] 3. Soft tissue
 - [ ] 4. Soft bones
 - [ ] 5. Skin detail painting

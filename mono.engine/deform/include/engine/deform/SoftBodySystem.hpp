@@ -1,6 +1,9 @@
 #pragma once
 
-// Steps every `SoftBody` and `MeshSoftBody` in a world. A MeshSoftBody is
+// Steps every `SoftBody`, `MeshSoftBody` and `MeshCloth` in a world. A
+// MeshCloth is stepped the same way with no volume, its ClothPin children as
+// the only pull back to the part, and the cloth's wind and self collision. A
+// MeshSoftBody is
 // stepped as a SoftBody whose Mesh is its parent, whose ShapeRetention is its
 // Recovery, which bends by its Rigidity, deforms its parent in place when the
 // parent draws an EditableMesh, and otherwise draws a copy split Resolution

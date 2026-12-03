@@ -2089,6 +2089,49 @@
 			]
 		},
 		{
+			"name": "MeshCloth",
+			"parent": "Instance",
+			"constructible": true,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Bounds", "scene.EditableMesh", "scene.LocalTransparency", "scene.MeshCloth", "scene.PreviousTransform", "scene.SurfaceAppearance", "scene.Tags", "scene.Transform", "scene.Visual"],
+			"properties": [
+				{"name": "CollideWithParts", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.MeshCloth"], "writes": ["scene.MeshCloth"]},
+				{"name": "Damping", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.MeshCloth"], "writes": ["scene.MeshCloth"]},
+				{"name": "Elasticity", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.MeshCloth"], "writes": ["scene.MeshCloth"]},
+				{"name": "Enabled", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.MeshCloth"], "writes": ["scene.MeshCloth"]},
+				{"name": "Friction", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.MeshCloth"], "writes": ["scene.MeshCloth"]},
+				{"name": "Gravity", "type": "Vector3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.MeshCloth"], "writes": ["scene.MeshCloth"]},
+				{"name": "Iterations", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.MeshCloth"], "writes": ["scene.MeshCloth"]},
+				{"name": "Mass", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.MeshCloth"], "writes": ["scene.MeshCloth"]},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "Resolution", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.MeshCloth"], "writes": ["scene.MeshCloth"]},
+				{"name": "Rigidity", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.MeshCloth"], "writes": ["scene.MeshCloth"]},
+				{"name": "SelfCollision", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.MeshCloth"], "writes": ["scene.MeshCloth"]},
+				{"name": "Substeps", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.MeshCloth"], "writes": ["scene.MeshCloth"]},
+				{"name": "TearStretch", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.MeshCloth"], "writes": ["scene.MeshCloth"]},
+				{"name": "Thickness", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.MeshCloth"], "writes": ["scene.MeshCloth"]},
+				{"name": "Wind", "type": "Vector3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.MeshCloth"], "writes": ["scene.MeshCloth"]},
+				{"name": "WindDrag", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.MeshCloth"], "writes": ["scene.MeshCloth"]}
+			]
+		},
+		{
+			"name": "ClothPin",
+			"parent": "Instance",
+			"constructible": true,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.ClothPin"],
+			"properties": [
+				{"name": "Center", "type": "Vector3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.ClothPin"], "writes": ["scene.ClothPin"]},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "Radius", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.ClothPin"], "writes": ["scene.ClothPin"]},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "Strength", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.ClothPin"], "writes": ["scene.ClothPin"]}
+			]
+		},
+		{
 			"name": "SoftBodyLayer",
 			"parent": "Instance",
 			"constructible": true,

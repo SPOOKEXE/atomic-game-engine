@@ -72,6 +72,14 @@ TEST_CASE("the cloth demo's lattices simulate and draw", "[examples][deform]") {
 		CHECK_FALSE(store.Get<scene::EditableMesh>(e)->Positions.empty());
 	});
 	CHECK(lattices == 5);
+	// The cape: a MeshCloth drawing a split copy of the plane.
+	size_t capes = 0;
+	store.EachDescendant(scene::WorkspaceOf(store), [&](ecs::Entity e) {
+		if (store.Get<scene::MeshCloth>(e) == nullptr) return;
+		++capes;
+		CHECK(store.Get<scene::EditableMesh>(e)->Indices.size() == 2 * 256 * 3);
+	});
+	CHECK(capes == 1);
 }
 
 TEST_CASE("the cloth lab's five sheets hold together under their stresses", "[examples][deform]") {

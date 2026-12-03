@@ -1,7 +1,8 @@
 #pragma once
 
-// The `ClothLattice`, `ClothGroup`, `SoftBody` and `MeshSoftBody` instance
-// methods (a `body:` method takes either soft body). Columns,
+// The `ClothLattice`, `ClothGroup`, `SoftBody`, `MeshSoftBody` and
+// `MeshCloth` instance methods (a `body:` method takes any of the last three).
+// Columns,
 // rows and vertices count from 0, like the `Column` and `Row` properties of a
 // `ClothAnchor`. Pushing, placing, pinning, mending and resetting change only
 // this side's simulation: cloth and soft bodies are simulated on each side
