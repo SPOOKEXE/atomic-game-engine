@@ -1001,9 +1001,6 @@ namespace client {
 		std::unique_ptr<PortalSuccessor> PortalNext;
 		uint64_t NextPortalReplica = 1;
 		engine::core::Name PortalEyeDestinations[2];
-		// Whether the last prepared eye is the body composed over an eye capture
-		// rather than the capture itself.
-		bool PortalEyeComposed = false;
 		// Authored worlds a capture has seen as ready local copies.
 		std::unordered_set<std::string> CapturedReadyDestinations;
 		// Initial entry waits once; body-world adoption preserves this viewport lifetime.

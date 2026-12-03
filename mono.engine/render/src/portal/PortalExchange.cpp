@@ -63,10 +63,7 @@ namespace engine::render {
 				 request.RecursionDepth > MAX_PORTAL_CAPTURE_TREE_DEPTH || request.KnownImage))
 				return false;
 			const bool eye = request.Projection == PortalImageProjection::Eye;
-			if (!ValidPortalPlayerIdentity(request.EyePlayer) ||
-				!ValidPortalPlayerIdentity(request.RetainedBodyPlayer) ||
-				(!request.RetainedBodyPlayer.empty() && !request.OrderedLayers))
-				return false;
+			if (!ValidPortalPlayerIdentity(request.EyePlayer)) return false;
 			if (eye && (request.Entrance || request.ClipPlane != std::array<float, 4>{})) return false;
 			if (request.Entrance) {
 				const auto &entrance = *request.Entrance;
@@ -646,7 +643,6 @@ namespace engine::render {
 		writer.WriteUInt8(request.OrderedLayers);
 		writer.WriteUInt8(request.TransferEye);
 		writer.WriteString(request.EyePlayer);
-		writer.WriteString(request.RetainedBodyPlayer);
 		Floats(writer, request.Position);
 		Floats(writer, request.Orientation);
 		Floats(writer, request.Frustum);
@@ -695,10 +691,6 @@ namespace engine::render {
 		const auto eyePlayer = reader.ReadString();
 		if (reader.Failed() || eyePlayer.size() > 20) return Refuse(error, "invalid eye player identity");
 		request.EyePlayer = eyePlayer;
-		const auto retainedBodyPlayer = reader.ReadString();
-		if (reader.Failed() || retainedBodyPlayer.size() > 20)
-			return Refuse(error, "invalid retained body identity");
-		request.RetainedBodyPlayer = retainedBodyPlayer;
 		Floats(reader, request.Position);
 		Floats(reader, request.Orientation);
 		Floats(reader, request.Frustum);

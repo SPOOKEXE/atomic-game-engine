@@ -28,7 +28,7 @@ namespace engine::render {
 	// Queue one image from an enabled capture node, without waiting for the
 	// device. Six requests/results may be held. Resident colour captures are
 	// bounded to 512x512; copied pixels use the shared 64 MiB staging bound.
-	// Directional shadow captures use PORTAL_SHADOW_EXTENT. A full queue refuses
+	// Directional shadow captures use the shadow map resolution. A full queue refuses
 	// before recording.
 	// The node must run before a result exists. File captures remain independent.
 	bool RequestResourceImage(Renderer &renderer, const ResourceImageRequest &request);

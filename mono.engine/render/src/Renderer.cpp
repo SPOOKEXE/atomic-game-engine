@@ -26,7 +26,6 @@
 #include <engine/render/capture/DataFactoryHookBind.hpp>
 #include <engine/render/pipeline/GraphRunner.hpp>
 #include <engine/render/pipeline/PipelineObserver.hpp>
-#include <engine/render/portal/PortalCaptureTreeComposition.hpp>
 #include <engine/render/portal/PortalCaptureTreeQueue.hpp>
 #include <engine/render/portal/PortalExchange.hpp>
 #include <engine/render/resources/MeshTable.hpp>
@@ -1017,12 +1016,6 @@ namespace engine::render {
 
 		State->GpuQueues.Shutdown();
 		State->ImageGraphs.Shutdown(device, State->Textures);
-		if (State->PortalTreeJob.Fence) {
-			SDL_ReleaseGPUFence(device, State->PortalTreeJob.Fence);
-			State->PortalTreeJob.Fence = nullptr;
-		}
-		State->PortalTreeJob.Submitted = false;
-		CancelPortalCaptureTreeComposition(*this, State->PortalTreeJob.Token);
 
 		for (Impl::PendingSceneSubmission &submission : State->GraphResources.PendingSceneSubmissions) {
 			if (submission.Fence != nullptr) {
@@ -1049,9 +1042,6 @@ namespace engine::render {
 					{this, test_support::PortalRendererTerminalKind::ReleasePortalImport, released, true}
 				);
 #endif
-		}
-		for (auto &image : State->ImportedPortalShadows) {
-			State->ReleasePortalShadow(image);
 		}
 		State->ReleaseResidentImageCache();
 		gpu::ReleaseTransferBuffer(device, State->PortalImportStaging);
@@ -1213,9 +1203,6 @@ namespace engine::render {
 		}
 		if (State->ShadowPipeline) {
 			SDL_ReleaseGPUGraphicsPipeline(device, State->ShadowPipeline);
-		}
-		if (State->PackedShadowPipeline) {
-			SDL_ReleaseGPUGraphicsPipeline(device, State->PackedShadowPipeline);
 		}
 		if (State->ShadowTexture) {
 			gpu::ReleaseTexture(device, State->ShadowTexture);
@@ -1442,11 +1429,6 @@ namespace engine::render {
 						{this, test_support::PortalRendererTerminalKind::ReleasePortalImport, released, true}
 					);
 #endif
-			}
-		}
-		for (auto &image : State->ImportedPortalShadows) {
-			if (image.Binding.World == world && image.Binding.WorldName == name) {
-				State->ReleasePortalShadow(image);
 			}
 		}
 		// World-scoped graph resources use the world id as their owner. Retire

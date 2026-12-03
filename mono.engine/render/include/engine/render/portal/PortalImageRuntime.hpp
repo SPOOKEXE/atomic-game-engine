@@ -2,7 +2,6 @@
 
 #include <engine/render/portal/PortalImageImport.hpp>
 #include <engine/render/portal/PortalImageInbox.hpp>
-#include <engine/render/portal/PortalShadowImage.hpp>
 #include <engine/world/PresentationBus.hpp>
 #include <engine/world/World.hpp>
 
@@ -24,19 +23,6 @@ namespace engine::render {
 	struct View;
 	struct WorldContentOwner;
 	struct SceneLight;
-
-	// A bounded live request allowed to receive a shadow protocol reply.
-	// Pull holds the encoded request and must remain valid until PollExpected returns.
-	struct PortalShadowReplyExpectation {
-		// Endpoint expected to send the reply.
-		world::PresentationAddress Producer;
-		// Endpoint expected to receive the reply.
-		world::PresentationAddress Requester;
-		// Correlation assigned to the outstanding request.
-		uint64_t Correlation = 0;
-		// Encoded pull identifying the requested shadow data.
-		std::span<const std::byte> Pull;
-	};
 
 	// Host setup opens separate endpoints for replies and requests. A source never
 	// drains the producer endpoint, even when both roles belong to the same world.
@@ -67,8 +53,7 @@ namespace engine::render {
 		// Normalized world-space clipping plane.
 		std::array<float, 4> ClipPlane{};
 	};
-	// Applies only the pose, lens and explicit projection. Both producers and retained
-	// body views use this reconstruction. Invalid camera data leaves the view unchanged.
+	// Applies only the pose, lens and explicit projection. Invalid camera data leaves the view unchanged.
 	bool ResolvePortalCaptureCamera(
 		const PortalCaptureCamera &camera, PortalImageProjection projection, View &view
 	);
@@ -106,8 +91,6 @@ namespace engine::render {
 		uint64_t LensPrograms = 0;
 		// Nonzero when the capture owns a complete nested tree on this renderer.
 		uint64_t Tree = 0;
-		// Authorized body retained in this non-primary capture.
-		std::string RetainedBodyPlayer{};
 		// Local steady-clock admission time for measuring retained image age.
 		PortalImageInbox::Time AcceptedAt{};
 		// Source world's capture tick, meaningful only with that world's tick rate.
@@ -138,42 +121,6 @@ namespace engine::render {
 		size_t Sent = 0;
 		// Requests refused by validation or resource limits.
 		size_t Refused = 0;
-	};
-	// Reservation cap for the two retained shadow maps.
-	inline constexpr size_t MAX_PORTAL_PRODUCER_SHADOW_BYTES = 2 * PORTAL_SHADOW_BYTES;
-	// Maximum routed shadow pulls retained by a producer.
-	inline constexpr size_t MAX_PORTAL_PRODUCER_SHADOW_ROUTES = 4;
-	// Shadow-map memory and transfer totals held by a producer.
-	struct PortalProducerShadowUsage {
-		// Retained shadow maps.
-		size_t Images = 0;
-		// Shadow maps with completed readback.
-		size_t Ready = 0;
-		// Device bytes reserved for retained shadow maps.
-		size_t ReservedBytes = 0;
-		// CPU bytes held for shadow maps.
-		size_t CpuBytes = 0;
-		// Retained requester-to-producer routes.
-		size_t Routes = 0;
-		// Routes whose shadow map is ready.
-		size_t ReadyRoutes = 0;
-		// CPU bytes used by route metadata.
-		size_t RouteMetadataBytes = 0;
-		// Shadow-map transfers in flight or completed this frame.
-		size_t Transfers = 0;
-		// Bytes carried by shadow-map transfer packets.
-		size_t TransferPacketBytes = 0;
-	};
-	// Exact requester-to-producer route for a retained shadow pull.
-	struct PortalShadowRoute {
-		// Endpoint that requested the shadow map.
-		world::PresentationAddress Requester;
-		// Endpoint that produced the shadow map.
-		world::PresentationAddress Producer;
-		// Parent eye request that authorized this route.
-		PortalExchangeKey ParentEye;
-		// Compares exact shadow routes.
-		bool operator==(const PortalShadowRoute &) const = default;
 	};
 	// How a source hands completed portal captures to its parent.
 	enum class PortalImageSourceDelivery { ImportedImages, CapturePayloads };
@@ -213,9 +160,6 @@ namespace engine::render {
 		);
 		// Advances requests, expiry, and completed reply processing.
 		std::vector<PortalRuntimeCompletion> Poll(Time now);
-		// Admit shadow replies only for these live requests; other replies are discarded.
-		std::vector<PortalRuntimeCompletion>
-		PollExpected(Time now, std::span<const PortalShadowReplyExpectation> expected);
 		// Current inbox use and cumulative successful decode bytes.
 		PortalInboxUsage InboxUsage() const;
 		// Whether endpoint retirement leaves no in-flight or pinned work.
@@ -224,9 +168,6 @@ namespace engine::render {
 		bool RenameIdleForUnrelatedRoute(std::string_view world) const;
 		// Whether cached or pending source state refers to a world by name.
 		bool ReferencesWorld(std::string_view world) const;
-		// One bounded protocol reply, separated from ordinary eye-image completions.
-		// The caller matches its authenticated envelope and exact outstanding pull.
-		std::optional<world::PresentationMessage> TakeShadowReply();
 		// Trusted driver mappings outlive this source. Invalidate changed endpoint tuples
 		// before replacing the snapshot. Changing the snapshot object clears retained work.
 		void SetEndpointBindings(const world::PresentationBindings *bindings);
@@ -266,8 +207,6 @@ namespace engine::render {
 		void Clear();
 
 	  private:
-		std::vector<PortalRuntimeCompletion>
-		PollInternal(Time now, const std::span<const PortalShadowReplyExpectation> *expected);
 		struct Impl;
 		std::unique_ptr<Impl> State;
 	};
@@ -290,29 +229,6 @@ namespace engine::render {
 	  public:
 		// Steady-clock timestamp used for capture and retry deadlines.
 		using Time = PortalImageInbox::Time;
-		// Trusted host check for an authorized retained body.
-		using RetainedBodyAuthorization =
-			std::function<bool(const world::PresentationAddress &, std::string_view)>;
-		// Trusted host policy, never inferred from request payloads. Replacing the
-		// policy cancels pending work; mutable policies are rechecked before use/send.
-		void SetRetainedBodyAuthorization(RetainedBodyAuthorization authorize);
-		// Transfers the original paired map after its eye reply was delivered. Exact
-		// requester incarnation and eye identity are required; policy is checked again.
-		// The host authenticates and routes its manifest and tiles. No later world state is sampled.
-		// Two maps share a 32 MiB reservation cap, expiring one second after eye delivery.
-		std::optional<PortalShadowImage>
-		TakeShadow(const world::PresentationAddress &requester, const PortalExchangeKey &eye, Time now);
-		// Resolves only targets in the delivered parent's accepted tree. Descendants
-		// retain their original immediate-parent request identity, even after TakeShadow.
-		std::optional<PortalShadowRoute> ResolveShadowRoute(
-			const world::PresentationAddress &parentRequester,
-			const PortalExchangeKey &parentEye,
-			const PortalCaptureTreeEndpoint &targetProducer,
-			const PortalExchangeKey &targetEye,
-			Time now
-		);
-		// Returns current shadow-map memory, route, and transfer totals.
-		PortalProducerShadowUsage ShadowUsage() const;
 		// A supplied library outlives the producer. Otherwise one is created on demand.
 		// Residency defaults to the local world's name, matching direct world views.
 		PortalImageProducer(
@@ -336,8 +252,6 @@ namespace engine::render {
 		// preserving the alpha and frame delta already chosen by its host.
 		PortalProducerProgress
 		Pump(float frameSeconds, float alpha, Time now, bool destinationPresented = false);
-		// A retained exact-domain shadow fit has queued a renderer readback.
-		bool HasPendingShadowFits() const;
 		// Whether this producer has no in-flight or pinned portal work.
 		bool RenameIdle() const;
 		// Allows unrelated retained failure replies and route-less refusals.

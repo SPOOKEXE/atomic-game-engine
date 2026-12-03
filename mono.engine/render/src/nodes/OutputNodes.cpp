@@ -487,13 +487,6 @@ namespace engine::render {
 		ResourceShadowCapture metadata;
 		metadata.SourceEmpty = Instances.empty();
 		metadata.SourceBounds = metadata.SourceEmpty ? core::AABB{} : SceneBounds;
-		if (const auto *seed = State->FindPortalShadow(Request.Source->ImportedDirectionalShadow);
-			seed && !seed->Binding.ExpectedSnapshot.SourceEmpty) {
-			const auto &bounds = seed->Binding.ExpectedSnapshot.SourceBounds;
-			const core::AABB source{{bounds[0], bounds[1], bounds[2]}, {bounds[3], bounds[4], bounds[5]}};
-			metadata.SourceBounds = metadata.SourceEmpty ? source : metadata.SourceBounds.Union(source);
-			metadata.SourceEmpty = false;
-		}
 		metadata.DomainBounds = DirectionalShadowBounds;
 		for (size_t column = 0; column < 4; ++column)
 			for (size_t row = 0; row < 4; ++row)

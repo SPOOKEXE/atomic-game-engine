@@ -9,7 +9,6 @@
 #include "portal/PortalImageBudget.hpp"
 #include "portal/PortalPresentationClock.hpp"
 #include "portal/PortalResidentImages.hpp"
-#include "portal/PortalShadowTransport.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
@@ -183,9 +182,6 @@ namespace engine::render {
 		inline core::Name CaptureNode() {
 			return core::Name("portal-image-export");
 		}
-		inline core::Name ShadowCaptureNode() {
-			return core::Name("portal-shadow-export");
-		}
 		inline core::Name LayerCaptureNode(size_t layer) {
 			return core::Name("portal-layer-" + std::to_string(layer) + "-export");
 		}
@@ -346,13 +342,6 @@ namespace engine::render {
 				}
 				document.Record(
 					{.Kind = graph::EditKind::AddNode,
-					 .Name = ShadowCaptureNode(),
-					 .NodeKind = core::Name("shadow-capture"),
-					 .Scope = graph::NodeScope::View}
-				);
-				edge(graph::EditKind::Reads, "shadow", "shadow");
-				document.Record(
-					{.Kind = graph::EditKind::AddNode,
 					 .Name = core::Name("portal-overlay-export"),
 					 .NodeKind = core::Name("capture"),
 					 .Scope = graph::NodeScope::Frame}
@@ -472,9 +461,6 @@ namespace engine::render {
 		std::optional<size_t> ViewSlot = ReplySlot(Replies.Channel);
 		bool EyeDiagnostic = std::getenv("PORTAL_EYE_SOURCE_DIAGNOSTIC") != nullptr;
 		size_t EyeDiagnosticCount = 0;
-		std::optional<world::PresentationMessage> ShadowReply;
-		PortalCaptureTreeEndpoint ShadowReplyTarget;
-		bool ShadowReplyTargetWasCurrent = false;
 		std::optional<Time> LastTime;
 		bool EndpointCurrent(PortalEndpointView endpoint) const {
 			return CurrentPublishedEndpoint(Universe, EndpointBindings, endpoint);
@@ -508,7 +494,6 @@ namespace engine::render {
 			std::string CapturedEyePlayer{};
 			std::string CapturedEntranceWorld{};
 			bool CapturedWorldProvenanceKnown = true;
-			std::string RetainedBodyPlayer{}, CapturedRetainedBodyPlayer{};
 			bool OrderedLayers = false;
 			bool PayloadReady = false;
 			world::PresentationAddress ExpectedProducer;
@@ -537,7 +522,6 @@ namespace engine::render {
 				else
 					CapturedEntranceWorld.clear();
 				CapturedWorldProvenanceKnown = PendingRequest.RecursionDepth == 0 || Tree != 0;
-				CapturedRetainedBodyPlayer = RetainedBodyPlayer;
 			}
 		};
 		static bool SameRequestDemand(const PortalImageRequest &left, const PortalImageRequest &right) {

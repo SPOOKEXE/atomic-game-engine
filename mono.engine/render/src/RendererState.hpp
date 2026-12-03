@@ -2,7 +2,6 @@
 #include "capture/SpatialDepthFrames.hpp"
 #include "compute/ScriptComputeBridge.hpp"
 #include "pipeline/GraphHistory.hpp"
-#include "portal/PortalCaptureTreeWork.hpp"
 #include "presentation/FramePreparation.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 #include "weather/WeatherCapture.hpp"
@@ -18,13 +17,12 @@
 // public header is what confines it to `src/`.
 
 #include "RenderTypes.hpp"
+#include "capture/SurfaceOcclusion.hpp"
 #include "compute/ImageGraphGpu.hpp"
 #include "diagnostics/RenderStageProbe.hpp"
-#include "capture/SurfaceOcclusion.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "pipeline/PipelineCompiler.hpp"
 #include "portal/PortalCaptureTreeImport.hpp"
-#include "portal/PortalShadowImageImport.hpp"
 #include "portal/SurfaceCaptureCache.hpp"
 #include "portal/SurfaceCapturePlan.hpp"
 #include "presentation/GpuQueueBatch.hpp"
@@ -2937,7 +2935,6 @@ namespace engine::render {
 		// more draw over data that is already on the device.
 		SDL_GPUGraphicsPipeline *ShadowPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *PackedMeshShadowPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedShadowPipeline = nullptr;
 		SDL_GPUTexture *ShadowTexture = nullptr;
 
 		// Depth tiles for every shadow-casting local light, kept for the frame
@@ -3072,39 +3069,7 @@ namespace engine::render {
 			bool Ready = false;
 		};
 		std::array<ImportedPortalImage, MAX_IMPORTED_PORTAL_IMAGES> ImportedPortals;
-		struct ImportedPortalShadow {
-			uint64_t Handle = 0;
-			PortalShadowImageBinding Binding;
-			std::vector<std::byte> Pending;
-			SDL_GPUTexture *Texture = nullptr;
-			std::vector<uint32_t> PackedPending;
-			SDL_GPUBuffer *Packed = nullptr;
-			SDL_GPUTransferBuffer *Staging = nullptr;
-			bool DedicatedStaging = false;
-			size_t GpuBytes = 0;
-			SDL_GPUCommandBuffer *Recorded = nullptr;
-			bool Ready = false;
-		};
-		std::array<ImportedPortalShadow, MAX_PORTAL_CAPTURE_TREE_NODES * 2> ImportedPortalShadows;
-		ImportedPortalShadow *FindPortalShadow(uint64_t handle);
-		const ImportedPortalShadow *FindPortalShadow(uint64_t handle) const;
-		bool ValidPortalShadowView(const View &view, const glm::mat4 &lightProjection) const;
-		bool RecordPortalShadowImport(SDL_GPUCommandBuffer *command, ImportedPortalShadow &image);
-		void FinishPortalShadowImports(SDL_GPUCommandBuffer *command, bool submitted);
-		void ReleasePortalShadow(ImportedPortalShadow &image);
 		std::array<ImportedPortalCaptureTree, MAX_IMPORTED_PORTAL_CAPTURE_TREES> ImportedPortalTrees;
-		PortalTreeCompositionJob PortalTreeJob;
-		std::array<PortalPreparedTree, 2> PortalPreparedTrees;
-		uint64_t NextPortalPreparation = 1;
-		PortalPreparedTree *FindPortalPreparedTree(uint64_t token);
-		void ReapPortalPreparedTrees(Renderer &renderer);
-		void CancelPortalPreparedTrees(Renderer &renderer, uint64_t tree);
-		PortalTreeCompositionStatus UploadPortalPreparedShadow(PortalPreparedTree &prepared);
-		void ReleasePortalPreparedShadowAssembly(PortalPreparedTree &prepared);
-
-		void ReleasePortalTreeShadowAssembly();
-		uint64_t NextPortalTreeJob = 1;
-
 		SDL_GPUTransferBuffer *PortalImportStaging = nullptr;
 		// This buffer shares the aggregate staging budget with per-shadow buffers,
 		// but its capacity is independent of their combined charge.

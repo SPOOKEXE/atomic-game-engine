@@ -197,9 +197,7 @@ namespace engine::render {
 			State->SlotAt(targetSlot).InstanceSourcesReady = false;
 		}
 
-		if (State->HasShadowCaptureRequest(Request.Pipeline, Request.TargetSlot) ||
-			Request.Source->ImportedDirectionalShadow != 0)
-			Request.Damage.Scene = true;
+		if (State->HasShadowCaptureRequest(Request.Pipeline, Request.TargetSlot)) Request.Damage.Scene = true;
 
 		const std::span<const effects::RibbonVertex> ribbonVertices = Request.RibbonVertices;
 		const std::span<const SceneLight> lights = Request.Lights;
@@ -988,10 +986,9 @@ namespace engine::render {
 		static_assert(SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION == SHADOW_RESOLUTION);
 
 		// A view that owns its shadow fit focuses it on the eye in a large world.
-		// Views sharing or exporting a raster keep the whole-world fit that the
-		// portal shadow snapshots validate against.
-		const bool ownsShadowFit = !source.DirectionalShadowBounds && source.ImportedDirectionalShadow == 0 &&
-								   !graphEnabled(core::Name("shadow-capture"));
+		// Views sharing or exporting a raster keep the whole-world fit.
+		const bool ownsShadowFit =
+			!source.DirectionalShadowBounds && !graphEnabled(core::Name("shadow-capture"));
 		if (ownsShadowFit) {
 			const core::AABB focus =
 				graph::DirectionalShadowDomain(DirectionalShadowBounds, cameraFrame.Position);
@@ -1012,14 +1009,6 @@ namespace engine::render {
 					}
 		}
 		transparentCount = static_cast<uint32_t>(visibleCount - opaqueCount);
-		if (source.ImportedDirectionalShadow &&
-			(!graphEnabled(core::Name("shadow")) ||
-			 !State->ValidPortalShadowView(source, lightViewProjection))) {
-			ENGINE_WARN("view {} has a mismatched imported directional shadow", request.TargetSlot);
-			endIncompleteView();
-			return ViewStart::Abandoned;
-		}
-
 		// **Surface instances moved to the back of the opaque head**, so the
 		// camera range is three contiguous runs - plain opaque, then mirrors,
 		// then transparent - and each is one draw with one `first_instance`.
@@ -1715,7 +1704,7 @@ namespace engine::render {
 		// clears the empty map, so stale casters cannot enter its returned depth.
 		const bool captureShadow = State->HasShadowCaptureRequest(pipeline, request.TargetSlot);
 		haveShadow = graphEnabled(core::Name("shadow")) &&
-					 (captureShadow || source.ImportedDirectionalShadow != 0 ||
+					 (captureShadow ||
 					  (haveInstances && sceneCount > 0 && (reflectedCasters > 0 || surfaceCasters > 0))) &&
 					 State->EnsureShadow();
 

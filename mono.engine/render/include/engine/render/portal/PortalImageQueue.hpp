@@ -47,13 +47,6 @@ namespace engine::render {
 	// Dropping any member with DropPortalImage retires the entire set.
 	bool PortalImageLayerSetReady(const Renderer &renderer, uint64_t base);
 
-	// Compose destination-space opaque body rows against an accepted room group.
-	// The view supplies only body geometry, its palettes and a caller-owned target;
-	// camera and lighting come from the capture. World and slot must match its owner.
-	// Returns an owned resident image for aperture sampling, or zero on refusal.
-	// Reuses the preceding composed image for this binding; DropPortalImage retires it.
-	uint64_t ComposePortalBodyImage(Renderer &renderer, const PortalImageCapture &capture, const View &body);
-
 	// Invalidates one owned image at an owning-thread frame boundary.
 	bool DropPortalImage(Renderer &renderer, uint64_t handle);
 	// Reports current CPU and GPU budgets used by imported portal images.

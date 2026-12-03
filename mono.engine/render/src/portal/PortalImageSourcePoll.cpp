@@ -3,14 +3,6 @@
 
 namespace engine::render {
 	std::vector<PortalRuntimeCompletion> PortalImageSource::Poll(Time now) {
-		return PollInternal(now, nullptr);
-	}
-	std::vector<PortalRuntimeCompletion>
-	PortalImageSource::PollExpected(Time now, std::span<const PortalShadowReplyExpectation> expected) {
-		return PollInternal(now, &expected);
-	}
-	std::vector<PortalRuntimeCompletion>
-	PortalImageSource::PollInternal(Time now, const std::span<const PortalShadowReplyExpectation> *expected) {
 		auto &state = *State;
 		std::vector<PortalRuntimeCompletion> completions;
 		if (!Clock(state.LastTime, now, state.Limits.Timeout)) {
@@ -21,28 +13,6 @@ namespace engine::render {
 			return completions;
 		}
 		state.Expire(now);
-		const auto expectedReply = [&](const world::PresentationMessage &message,
-									   const PortalShadowPull &pull) {
-			if (!expected) return true;
-			return std::any_of(expected->begin(), expected->end(), [&](const auto &entry) {
-				if (entry.Producer != message.From || entry.Requester != message.To ||
-					entry.Correlation != message.Correlation)
-					return false;
-				PortalShadowPull requested;
-				std::string error;
-				return DecodePortalShadowPull(entry.Pull, requested, error) && requested == pull;
-			});
-		};
-		if (expected && state.ShadowReply) {
-			PortalShadowPacket held;
-			std::string error;
-			if (!DecodePortalShadowPacket(state.ShadowReply->Payload, held, error) ||
-				!expectedReply(*state.ShadowReply, held.Pull)) {
-				state.ShadowReply.reset();
-				state.ShadowReplyTarget = {};
-				state.ShadowReplyTargetWasCurrent = false;
-			}
-		}
 		for (auto &preview : state.Previews) {
 			if (preview.UploadTree != 0) {
 				const auto *tree = state.Render.FindPortalCaptureTree(preview.UploadTree);
@@ -135,30 +105,6 @@ namespace engine::render {
 					message.From.Session,
 					message.Payload.size()
 				);
-			if (IsPortalShadowPacket(message.Payload)) {
-				PortalShadowPacket packet;
-				std::string error;
-				if (!state.ShadowReply && message.Payload.size() <= MAX_PORTAL_EXCHANGE_BYTES &&
-					message.Payload.capacity() <= MAX_PORTAL_EXCHANGE_BYTES && message.To == state.Replies &&
-					CurrentEndpoint(state.Universe, Borrow(message.From)) &&
-					DecodePortalShadowPacket(message.Payload, packet, error)) {
-					if (!expectedReply(message, packet.Pull)) continue;
-					const auto &target = packet.Pull.TargetProducer;
-					const PortalEndpointView endpoint{
-						target.World, target.Channel, target.Session, target.Generation
-					};
-					const bool successful = packet.Status == PortalImageStatus::Ok &&
-											packet.Pull.Part != PORTAL_SHADOW_CANCEL_PART;
-					const bool known =
-						successful &&
-						KnownPublishedEndpoint(state.Universe, state.EndpointBindings, endpoint);
-					if (known && !state.EndpointCurrent(endpoint)) continue;
-					state.ShadowReplyTargetWasCurrent = known;
-					state.ShadowReplyTarget = std::move(packet.Pull.TargetProducer);
-					state.ShadowReply = std::move(message);
-				}
-				continue;
-			}
 			PortalResidentReceipt renewed;
 			std::string renewalError;
 			if (DecodePortalImageRenewal(message.Payload, renewed, renewalError)) {
@@ -334,23 +280,6 @@ namespace engine::render {
 					layers = state.Inbox.TakeLayers(
 						Borrow(state.Replies), Borrow(message.From), preview->Binding.Expected.PortalKey, now
 					);
-					if (layers && !preview->RetainedBodyPlayer.empty()) {
-						// A leaf eye needs the same owned node identity as recursive body composition.
-						tree.emplace();
-						tree->Nodes.push_back(
-							{{preview->ExpectedProducer.World,
-							  preview->ExpectedProducer.Channel,
-							  preview->ExpectedProducer.Session,
-							  preview->ExpectedProducer.Generation},
-							 {preview->PendingCamera.Position,
-							  preview->PendingCamera.Orientation,
-							  preview->PendingCamera.Frustum,
-							  preview->PendingCamera.ClipPlane,
-							  preview->Binding.ExpectedProjection},
-							 std::move(*layers),
-							 preview->RetainedBodyPlayer}
-						);
-					}
 				}
 				if (tree) {
 					const auto &opaque = tree->Nodes.front().Layers.Opaque;

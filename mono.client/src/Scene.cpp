@@ -532,43 +532,8 @@ namespace client {
 		engine::core::Metrics::Count(
 			"product.portal.source-copy-bytes", sourceRows.size() * sizeof(engine::scene::DrawInstance)
 		);
-		for (auto &portal : portals) {
-			if (portal.ExternalImage) {
-				portal.ImportedImage = images.Image(viewer.Slot, portal.ImagePortal);
-				const auto captured = images.Capture(viewer.Slot, portal.ImagePortal);
-				if (!captured || captured->TransparentImages[0] == 0) continue;
-				const auto demand = std::find_if(demands.begin(), demands.end(), [&](const auto &entry) {
-					return entry.Binding.Portal == portal.ImagePortal;
-				});
-				if (demand == demands.end() || captured->EyePlayer.empty() ||
-					captured->EyePlayer != demand->Request.EyePlayer)
-					continue;
-				std::vector<engine::scene::DrawInstance> copied, bodyRows;
-				std::vector<engine::core::CFrame> joints;
-				engine::render::PortalDrawSelection selected{captured->EyePlayer, {}};
-				std::string error;
-				if (!demand->Request.Geometry.empty() &&
-					!engine::render::AppendPortalDraws(
-						demand->Request.Geometry, viewer.WorldName, copied, joints, error, &selected
-					))
-					continue;
-				const bool firstPerson =
-					viewer.EyePlayer && std::to_string(*viewer.EyePlayer) == captured->EyePlayer;
-				if (!firstPerson)
-					for (const auto index : selected.Hidden)
-						bodyRows.push_back(copied[index]);
-				engine::render::SceneTarget target{settings.Width, settings.Height};
-				engine::render::View body;
-				body.World = viewer.World;
-				body.WorldName = viewer.WorldName;
-				body.Slot = viewer.Slot;
-				body.Target = &target;
-				body.Instances = bodyRows;
-				body.JointFrames = joints;
-				const auto composed = images.ComposeBodyImage(portal.ImagePortal, body);
-				if (composed != 0) portal.ImportedImage = composed;
-			}
-		}
+		for (auto &portal : portals)
+			if (portal.ExternalImage) portal.ImportedImage = images.Image(viewer.Slot, portal.ImagePortal);
 		std::erase_if(surfaces, [&](const engine::render::SurfaceView &surface) {
 			return std::any_of(portals.begin(), portals.end(), [&](const auto &portal) {
 				return portal.ExternalImage && portal.Index == surface.Index;

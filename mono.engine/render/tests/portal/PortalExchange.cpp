@@ -1542,38 +1542,3 @@ TEST_CASE("directional compressed payload preserves sample and wire limits", "[r
 	CHECK_FALSE(DecodePortalImageReply(corrupt, decoded, error));
 	CHECK(decoded == unchanged);
 }
-
-TEST_CASE(
-	"retained body exclusion is a distinct canonical ordered capture request",
-	"[render][portal-exchange][retained-body]"
-) {
-	auto request = Request();
-	request.Scope = PortalImageScope::OpaqueLighting;
-	request.OrderedLayers = true;
-	request.PixelBudget = request.Width * request.Height * 4;
-	request.EyePlayer = "17";
-	std::vector<std::byte> wire;
-	std::string error;
-	for (const std::string account : {"", "0", "91", "-9223372036854775808", "9223372036854775807"}) {
-		request.RetainedBodyPlayer = account;
-		REQUIRE(EncodePortalImageRequest(request, wire, error));
-		PortalImageRequest decoded;
-		REQUIRE(DecodePortalImageRequest(wire, decoded, error));
-		CHECK(decoded == request);
-		CHECK(decoded.EyePlayer == "17");
-	}
-	request.RetainedBodyPlayer = "91";
-	REQUIRE(EncodePortalImageRequest(request, wire, error));
-	for (size_t length = 0; length < wire.size(); ++length) {
-		PortalImageRequest decoded = request;
-		CHECK_FALSE(DecodePortalImageRequest(std::span(wire).first(length), decoded, error));
-		CHECK(decoded == request);
-	}
-	for (const std::string account : {"01", "+1", "-0", "92x", "9223372036854775808"}) {
-		request.RetainedBodyPlayer = account;
-		CHECK_FALSE(EncodePortalImageRequest(request, wire, error));
-	}
-	request.RetainedBodyPlayer = "91";
-	request.OrderedLayers = false;
-	CHECK_FALSE(EncodePortalImageRequest(request, wire, error));
-}

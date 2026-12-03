@@ -218,7 +218,7 @@ namespace client {
 			*PortalImages,
 			world,
 			view,
-			{.Width = width, .Height = height, .ComposePlayerBody = true},
+			{.Width = width, .Height = height},
 			frame.Portals,
 			packet.Surfaces,
 			Universe_->AlphaOf(world),
@@ -251,7 +251,6 @@ namespace client {
 	) {
 		using namespace engine;
 		ENGINE_PROFILE("client portal eye");
-		if (prepareNative) PortalEyeComposed = false;
 		bool retainedCharacter = false;
 		Universe_->Enter(inputWorld, [&](ecs::Store &store) {
 			render::SelectFirstPersonBody(store, view);
@@ -317,7 +316,7 @@ namespace client {
 				*PortalImages,
 				inputWorld,
 				sourceView,
-				{.Width = width, .Height = height, .ComposePlayerBody = true},
+				{.Width = width, .Height = height},
 				Portals,
 				Surfaces,
 				Universe_->AlphaOf(inputWorld),
@@ -363,7 +362,7 @@ namespace client {
 					eye,
 					{.Width = width, .Height = height},
 					now,
-					{inputWorld, view.Instances, view.JointFrames, !view.EyePlayer},
+					{inputWorld, view.Instances, view.JointFrames},
 					transferEye
 				);
 				if (ObservationEnabled(*this, Settings.CaptureSequence) && transferEye) {
@@ -416,14 +415,6 @@ namespace client {
 			PreparePortalWorldView(PortalNext->View, PortalNext->World, view, width, height))
 			return true;
 		remote.EyeImage = inputWorld.IsValid() ? PortalImages->Image(remote.Slot, remote.EyeImageKey) : 0;
-		// A third-person body is drawn here at its current pose; the image is older.
-		if (remote.EyeImage != 0 && !view.EyePlayer)
-			if (const auto composed = PortalImages->ComposeEyeBody(
-					Rendered, remote.Slot, eyeWorld, {inputWorld, view.Instances, view.JointFrames, true}
-				)) {
-				remote.EyeImage = composed;
-				PortalEyeComposed = prepareNative;
-			}
 		if (ObservationEnabled(*this, Settings.CaptureSequence) && PortalNext &&
 			inputWorld == PortalNext->World) {
 			PortalSuccessor::EyeProbe probe =

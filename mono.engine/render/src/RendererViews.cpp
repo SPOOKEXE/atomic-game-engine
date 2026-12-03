@@ -31,7 +31,6 @@
 #include <engine/render/capture/SceneTextures.hpp>
 #include <engine/render/capture/SpatialDepth.hpp>
 #include <engine/render/pipeline/GraphRunner.hpp>
-#include <engine/render/portal/PortalCaptureTreeComposition.hpp>
 #include <engine/render/portal/PortalExchange.hpp>
 #include <engine/render/resources/MeshTable.hpp>
 #include <engine/render/resources/MissingTexture.hpp>
@@ -690,8 +689,6 @@ namespace engine::render {
 	) {
 		ENGINE_PROFILE_CAT("Renderer::Render views", core::ProfileCategory::Render);
 		RequireOwningThread("Render views");
-		if (State && State->PortalTreeJob.Cancelled)
-			PollPortalCaptureTreeComposition(*this, State->PortalTreeJob.Token);
 		struct CompleteCapturesOnExit {
 			Impl &State;
 			~CompleteCapturesOnExit() {

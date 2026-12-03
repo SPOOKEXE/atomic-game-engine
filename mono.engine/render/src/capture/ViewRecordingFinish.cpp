@@ -486,8 +486,7 @@ namespace engine::render {
 		if (State->BatchActive) {
 			const bool frameSetup =
 				Request.Damage.Scene && State->PreparedScopes.NeedsFrame(selectedPipeline);
-			const bool isolatedShadow = Request.Source->ImportedDirectionalShadow != 0 ||
-										Request.Source->DirectionalShadowBounds.has_value() ||
+			const bool isolatedShadow = Request.Source->DirectionalShadowBounds.has_value() ||
 										State->HasShadowCaptureRequest(Request.Pipeline, Request.TargetSlot);
 			const bool worldSetup =
 				Request.Damage.Scene

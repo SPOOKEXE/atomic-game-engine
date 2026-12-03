@@ -6,7 +6,6 @@
 #include "RendererTestHooks.hpp"
 #include "portal/PortalCaptureTreeImport.hpp"
 #include "portal/PortalResidentImages.hpp"
-#include "portal/PortalShadowTransport.hpp"
 
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Metrics.hpp>

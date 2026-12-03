@@ -250,7 +250,6 @@ namespace client {
 			if (view.EyeImage != 0) {
 				frame["eye_image_handle"] = view.EyeImage;
 				frame["eye_capture"] = captureOf(view.EyeImageKey);
-				frame["eye_composed"] = PortalEyeComposed;
 			}
 			if (view.EyePlayer) frame["eye_player"] = *view.EyePlayer;
 			if (Connection) {

@@ -1,5 +1,4 @@
 #include "PresentationReplyQueue.hpp"
-#include "RetainedBodyGrant.hpp"
 
 #include <engine/assets/Signature.hpp>
 #include <engine/core/Clock.hpp>
@@ -37,7 +36,6 @@ namespace server {
 		if (peer.Stream.Receive(bytes) == PresentationStreamReceive::Refused) {
 			peer.Grant.Close();
 			RetireClosedPresentationReplies(peer.PendingReplies, peer.Stream);
-			if (RetainedBodyGrantState) RetainedBodyGrantState->Drop(client);
 			return true;
 		}
 		for (const auto &frame : peer.Stream.Take()) {
@@ -55,49 +53,13 @@ namespace server {
 			peer.Stream.Close();
 			peer.Grant.Close();
 			RetireClosedPresentationReplies(peer.PendingReplies, peer.Stream);
-			if (RetainedBodyGrantState) RetainedBodyGrantState->Drop(client);
 			break;
 		}
 		return true;
 	}
-	bool Server::RetainedBodyAuthorized(
-		const engine::world::PresentationAddress &requester, std::string_view player
-	) {
-		if (!RetainedBodyGrantState || !Replication) return false;
-		PruneRetainedBodyGrants();
-		for (const auto &entry : PlayerPresentations) {
-			const auto &presentation = *entry;
-			if (!presentation.Grant.OwnsReceipt(requester)) continue;
-			return RetainedBodyGrantState->Authorizes(
-				presentation.Client,
-				presentation.Grant,
-				requester,
-				player,
-				[this](const RetainedBodyGrants::Grant &grant) {
-					const auto found = Players.find(grant.Client.Index);
-					if (found == Players.end() || found->second.Generation != grant.Client.Generation)
-						return false;
-					bool current = false;
-					Worlds().Enter(PrimaryWorld, [&](engine::ecs::Store &store) {
-						if (engine::script::PortalTransferIncarnation(store) != grant.DestinationIncarnation)
-							return;
-						const auto committed = engine::script::PortalTransferPlayer(store, grant.Transfer);
-						const auto *identity = store.Get<engine::scene::PlayerIdentity>(committed);
-						current = committed != engine::ecs::NULL_ENTITY &&
-								  committed == found->second.Instance && identity &&
-								  identity->UserId == grant.UserId;
-					});
-					return current;
-				}
-			);
-		}
-		return false;
-	}
-
 	void Server::PumpPlayerPresentation(double now) {
 		using namespace engine::world;
 		if (!Replication) return;
-		PruneRetainedBodyGrants();
 		size_t queuedPackets = 0;
 		const bool diagnoseQueue = std::getenv("PORTAL_PRESENTATION_QUEUE_DIAGNOSTIC") != nullptr;
 		for (const auto &entry : PlayerPresentations) {

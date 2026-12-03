@@ -443,16 +443,6 @@ the pane shows through. `SlotTwoSided` marks rows with a surface index, and
 `DrawSlots` swaps in the no-cull twin that `TwoSidedFor` finds for the pipeline
 it would otherwise bind. An authored shader variant has no twin and stays culled.
 
-## A remote eye composes the body on the viewer
-
-A remote eye reply is a round trip old, and a body baked into it is that old
-too. When `PortalEyeGeometrySource::ComposeBody` is set, `SubmitEye` asks a
-remote producer for opaque-lighting layers without the viewer's body, at half
-the display's longest side so four layers stay small and inside the pixel
-budget. `ComposeEyeBody` then draws the body's current rows over the latest
-layers every frame. The composed image is bound as complete-world, because the
-eye output takes only finished pictures.
-
 **Geometry that can be asserted without a GPU should live where a test can reach
 it.** `AdornmentGeometry.hpp` is the module's public example: it is a public
 header precisely so `tests/AdornmentGeometry.cpp` can check every triangle it

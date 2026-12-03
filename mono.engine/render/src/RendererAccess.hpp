@@ -51,10 +51,5 @@ namespace engine::render {
 		) {
 			return renderer.AdoptResourceImagesInternal(tokens, bindings, handles, replaceExisting);
 		}
-		// Composes one body image into `output`; see `Renderer::ComposePortalBodyImageInternal`.
-		template <typename... Args>
-		static uint64_t ComposePortalBodyImageInternal(Renderer &renderer, Args &&...args) {
-			return renderer.ComposePortalBodyImageInternal(std::forward<Args>(args)...);
-		}
 	};
 }

@@ -40,8 +40,7 @@ namespace engine::render {
 		return World.size() + Channel.size();
 	}
 	size_t PortalImageInbox::Pending::Bytes() const {
-		return Local.Bytes() + Remote.Bytes() + Key.PortalKey.size() + RetainedBodyPlayer.size() +
-			   EntranceWorld.size();
+		return Local.Bytes() + Remote.Bytes() + Key.PortalKey.size() + EntranceWorld.size();
 	}
 	size_t PortalImageInbox::Held::Bytes() const {
 		if (Tree)
@@ -129,8 +128,7 @@ namespace engine::render {
 				   pending.Key.PortalKey == request.Key.PortalKey;
 		});
 		if (previous != Requests.end() && previous->Key.CameraRevision == request.Key.CameraRevision &&
-			previous->Key.SeamRevision == request.Key.SeamRevision &&
-			previous->RetainedBodyPlayer == request.RetainedBodyPlayer) {
+			previous->Key.SeamRevision == request.Key.SeamRevision) {
 			result.Status = PortalInboxStatus::Busy;
 			return result;
 		}
@@ -142,7 +140,6 @@ namespace engine::render {
 		}
 		const size_t bytes = local.World.size() + local.Channel.size() + remote.World.size() +
 							 remote.Channel.size() + request.Key.PortalKey.size() +
-							 request.RetainedBodyPlayer.size() +
 							 (request.Entrance ? request.Entrance->SourceWorld.size() : 0);
 		if ((previous == Requests.end() && Requests.size() >= Limits.PendingCount) ||
 			!Fits(usage.PendingBytes - oldBytes, bytes, Limits.PendingBytes)) {
@@ -165,7 +162,6 @@ namespace engine::render {
 			request.RecursionDepth,
 			request.PixelBudget,
 			{request.Position, request.Orientation, request.Frustum, request.ClipPlane, request.Projection},
-			request.RetainedBodyPlayer,
 			request.Entrance ? request.Entrance->SourceWorld : std::string{}
 		};
 		if (previous == Requests.end()) {
@@ -223,8 +219,7 @@ namespace engine::render {
 				pending->Camera,
 				publishedProducer,
 				pending->RecursionDepth,
-				pending->PixelBudget,
-				pending->RetainedBodyPlayer
+				pending->PixelBudget
 			};
 			if (MatchPortalCaptureTree(payload, admission, allowChild, measured, result.Error)) {
 				const auto held = std::find_if(Images.begin(), Images.end(), [&](const Held &image) {

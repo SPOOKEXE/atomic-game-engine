@@ -35,7 +35,6 @@
 #include <engine/render/pipeline/Capabilities.hpp>
 #include <engine/render/pipeline/GraphRunner.hpp>
 #include <engine/render/pipeline/PipelineAdmission.hpp>
-#include <engine/render/portal/PortalCaptureTreeCompose.hpp>
 #include <engine/render/presentation/PresentationDamage.hpp>
 #include <engine/render/resources/Flipbook.hpp>
 #include <engine/render/resources/ResourceImage.hpp>
@@ -1197,15 +1196,6 @@ namespace engine::render {
 			std::span<const PortalImageBinding> bindings,
 			std::span<uint64_t> handles,
 			bool replaceExisting
-		);
-		uint64_t ComposePortalBodyImageInternal(
-			const PortalImageCapture &capture,
-			const View &body,
-			const PortalImageBinding &output,
-			std::span<const scene::DrawInstance> apertureRows = {},
-			std::span<const core::CFrame> apertureJoints = {},
-			std::span<const PortalView> apertures = {},
-			bool freshOutput = false
 		);
 		// Records one prepared view for the graph batch. Kept private so a host
 		// cannot bypass graph-owned world grouping and frame dispatch.

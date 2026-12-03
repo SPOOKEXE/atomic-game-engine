@@ -1,7 +1,6 @@
 #include "PortalRenderOperations.hpp"
 #include "portal/PortalCaptureTreeImport.hpp"
 #include "portal/PortalResidentImages.hpp"
-#include "portal/PortalShadowTransport.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
@@ -39,66 +38,13 @@ namespace engine::render {
 			core::Name Name;
 			world::WorldId Destination;
 		};
-		struct ShadowRoute {
-			uint64_t Tree = 0;
-			world::WorldId World;
-			world::PresentationAddress Address, Producer;
-			PortalExchangeKey Eye;
-			Time Deadline{};
-			PortalCaptureTreeEndpoint PublishedProducer;
-		};
-		struct Composition {
-			core::Name Portal;
-			uint64_t Image = 0;
-			world::PresentationAddress Producer;
-			std::optional<ShadowRoute> Route;
-			uint64_t Preparation = 0;
-			Time Deadline{};
-			world::PresentationAddress Address;
-		};
 		struct Source {
 			world::WorldId World;
 			size_t Slot;
 			world::PresentationAddress Address;
 			std::unique_ptr<PortalImageSource> Runtime;
 			std::vector<DemandedPortal> Portals;
-			std::vector<Composition> Compositions;
 		};
-		void RetireCompositions(
-			Source &source, bool all = false, const std::vector<core::Name> *revokedPortals = nullptr
-		) {
-			if (BodyJob && BodyJob->Slot == source.Slot && (all || !BodySource()))
-				AbortBody(LastTime.value_or(Time{}));
-			std::erase_if(source.Compositions, [&](const Composition &image) {
-				const bool revoked =
-					revokedPortals != nullptr &&
-					std::find(revokedPortals->begin(), revokedPortals->end(), image.Portal) !=
-						revokedPortals->end();
-				if (!all && !revoked) {
-					const auto prepared =
-						std::find_if(PreparedBodies.begin(), PreparedBodies.end(), [&](const auto &entry) {
-							return entry.PreparationToken == image.Preparation &&
-								   LastTime.value_or(Time{}) < entry.Deadline &&
-								   CurrentEndpoint(entry.Address) && CurrentEndpoint(entry.Producer);
-						});
-					if (prepared != PreparedBodies.end()) return false;
-					if (image.Preparation && LastTime.value_or(Time{}) < image.Deadline &&
-						CurrentEndpoint(image.Address) && CurrentEndpoint(image.Producer))
-						return false;
-					const auto capture = source.Runtime->Capture(image.Portal.Text());
-					if (capture && (capture->Tree != 0 || capture->TransparentImages[0] != 0) &&
-						capture->Producer == image.Producer &&
-						(!image.Route || (capture->Tree == image.Route->Tree &&
-										  capture->Binding.Expected == image.Route->Eye &&
-										  LastTime.value_or(Time{}) < image.Route->Deadline)))
-						return false;
-				}
-				if (image.Route) ReleaseShadowRoute(*image.Route, LastTime.value_or(Time{}));
-				if (image.Preparation) Render.CancelPreparation(image.Preparation);
-				Render.ReleaseImage(image.Image);
-				return true;
-			});
-		}
 		struct Producer {
 			world::WorldId World;
 			world::PresentationAddress Address;
@@ -113,21 +59,6 @@ namespace engine::render {
 			std::vector<WorldContentOwner> Foreign;
 		};
 		std::vector<ContentBinding> ContentBindings;
-		struct RetainedBodyPolicy {
-			world::WorldId World;
-			uint64_t StoreIdentity = 0;
-			PortalImageProducer::RetainedBodyAuthorization Authorize;
-		};
-		std::vector<RetainedBodyPolicy> RetainedBodyPolicies;
-		uint64_t LocalStoreIdentity(world::WorldId world) {
-			if (!Universe.NameOf(world).IsValid() || Universe.IsRemote(world)) return 0;
-			uint64_t identity = 0;
-			if (Universe.Enter(world, [&](ecs::Store &store) { identity = store.Identity(); }) !=
-				world::WorldStatus::Ok)
-				return 0;
-			return identity;
-		}
-
 		void PruneRetiredProducers() {
 			std::erase_if(Producers, [&](const Producer &producer) {
 				// The presentation endpoint belongs to the world incarnation. Store
@@ -140,9 +71,6 @@ namespace engine::render {
 				(void)Universe.ClosePresentation(producer.Address);
 				return true;
 			});
-			std::erase_if(RetainedBodyPolicies, [&](const RetainedBodyPolicy &policy) {
-				return LocalStoreIdentity(policy.World) != policy.StoreIdentity;
-			});
 		}
 
 		std::vector<world::PresentationOutbound> DriverOutbound;
@@ -150,342 +78,9 @@ namespace engine::render {
 		world::PresentationBindings DriverBindings;
 		bool DriverBindingsEnabled = false;
 		std::optional<Time> LastTime;
-		enum class BodyStage { Pull, AdmitManifest, Commit, Submitted, Complete };
-		struct BodyComposition {
-			uint64_t Token = 0, PreparationToken = 0, Tree = 0, Correlation = 0;
-			size_t Slot = 0;
-			world::WorldId World;
-			world::PresentationAddress Address, Producer;
-			core::Name Portal;
-			PortalExchangeKey Eye;
-			Time Deadline{}, Retry{};
-			BodyStage Stage = BodyStage::Submitted;
-			PortalTreeCompositionStatus Status = PortalTreeCompositionStatus::Pending;
-			std::optional<PortalTreeShadowRequest> Request;
-			std::optional<PortalShadowSnapshot> Manifest;
-			std::optional<ShadowRoute> Route;
-			PortalShadowPull Pull;
-			std::vector<std::byte> Wire;
-			std::vector<core::Name> BodyWorlds;
-			uint64_t Image = 0;
-			bool Preparation = false;
-		};
-		std::optional<BodyComposition> BodyJob;
-		static void AddBodyWorlds(std::vector<core::Name> &worlds, const View &body) {
-			const auto add = [&](core::Name world) {
-				if (world.IsValid() && std::find(worlds.begin(), worlds.end(), world) == worlds.end())
-					worlds.push_back(world);
-			};
-			add(body.WorldName);
-			add(body.ContentOwner);
-			add(body.ImageGraphWorldName);
-			add(body.ParticleWorldName);
-			if (body.LensContentOwner) add(*body.LensContentOwner);
-			for (const auto &owner : body.ForeignContentOwners) {
-				add(owner.World);
-				add(owner.Owner);
-			}
-		}
-		struct PreparationTicket {
-			uint64_t Token = 0, Tree = 0;
-			size_t Slot = 0;
-			core::Name Portal;
-			PortalExchangeKey Eye;
-			bool Visible = true;
-		};
-		std::vector<PreparationTicket> PreparationTickets;
-		uint64_t NextPreparationTicket = 1;
-		// A completed immutable source set owns its capture pin until explicit
-		// retirement or replacement. At most the renderer's two prepared trees fit.
-		std::vector<BodyComposition> PreparedBodies;
-		struct ShadowCancellation {
-			world::WorldId World;
-			world::PresentationAddress From, To;
-			uint64_t Correlation = 0;
-			Time Deadline{}, Retry{};
-			PortalShadowPull Pull;
-			std::vector<std::byte> Wire;
-		};
-		std::vector<ShadowCancellation> PendingShadowCancellations;
-		uint64_t NextShadowCorrelation = 0;
-		uint64_t ShadowCorrelation() {
-			if (++NextShadowCorrelation == 0) ++NextShadowCorrelation;
-			return NextShadowCorrelation;
-		}
 		bool CurrentEndpoint(const world::PresentationAddress &address) {
 			const auto world = Universe.Find(core::Name(address.World));
 			return world.IsValid() && Universe.LookupPresentation(world, address.Channel) == address;
-		}
-		Source *BodySource() {
-			if (!BodyJob) return nullptr;
-			for (auto &source : Sources) {
-				if (source.Slot != BodyJob->Slot || source.Address != BodyJob->Address) continue;
-				const auto capture = source.Runtime->Capture(BodyJob->Portal.Text());
-				if (capture && capture->Tree == BodyJob->Tree && capture->Producer == BodyJob->Producer &&
-					capture->Binding.Expected == BodyJob->Eye)
-					return &source;
-			}
-			return nullptr;
-		}
-		void SendShadowCancellation(Time now) {
-			std::erase_if(PendingShadowCancellations, [&](ShadowCancellation &cancel) {
-				if (now >= cancel.Deadline || !CurrentEndpoint(cancel.From) || !CurrentEndpoint(cancel.To))
-					return true;
-				if (now < cancel.Retry) return false;
-				const std::array<std::string_view, 1> worlds{cancel.Pull.TargetProducer.World};
-				const auto sent = Universe.SendPresentation(
-					cancel.World,
-					cancel.From,
-					cancel.To,
-					cancel.Correlation,
-					cancel.Wire,
-					world::PresentationPriority::Routine,
-					worlds
-				);
-				if (sent != world::PresentationStatus::Ok && sent != world::PresentationStatus::Full)
-					return true;
-				cancel.Retry = now + std::chrono::milliseconds(100);
-				return false;
-			});
-		}
-		void ReleaseShadowRoute(const ShadowRoute &route, Time now) {
-			for (auto &source : Sources)
-				if (source.Address == route.Address) source.Runtime->UnpinCapture(route.Tree);
-			SendShadowCancellation(now);
-			if (PendingShadowCancellations.size() >= MAX_IMPORTED_PORTAL_IMAGES) return;
-			PortalShadowPull pull{
-				route.Eye, route.PublishedProducer, route.Eye, {}, PORTAL_SHADOW_CANCEL_PART
-			};
-			ShadowCancellation cancel{
-				route.World,
-				route.Address,
-				route.Producer,
-				ShadowCorrelation(),
-				now + std::chrono::seconds(1),
-				now,
-				{},
-				{}
-			};
-			cancel.Pull = pull;
-			std::string error;
-			if (EncodePortalShadowPull(pull, cancel.Wire, error))
-				PendingShadowCancellations.push_back(std::move(cancel));
-			SendShadowCancellation(now);
-		}
-		void AbortBody(Time now) {
-			if (!BodyJob) return;
-			if (BodyJob->Preparation)
-				Render.CancelPreparation(BodyJob->Token);
-			else
-				Render.CancelComposition(BodyJob->Token);
-			// A queued preparation stores its one renderer token in both fields.
-			if (BodyJob->PreparationToken &&
-				(!BodyJob->Preparation || BodyJob->PreparationToken != BodyJob->Token))
-				Render.CancelPreparation(BodyJob->PreparationToken);
-			if (BodyJob->Route) ReleaseShadowRoute(*BodyJob->Route, now);
-			if (BodyJob->Stage == BodyStage::Complete) {
-				for (auto &source : Sources)
-					for (auto &composition : source.Compositions)
-						if (composition.Image == BodyJob->Image && composition.Route) {
-							ReleaseShadowRoute(*composition.Route, now);
-							composition.Route.reset();
-						}
-			}
-			BodyJob.reset();
-		}
-		bool PrepareShadowPull(uint8_t part, Time now) {
-			auto &job = *BodyJob;
-			job.Pull = {job.Eye, job.Request->Producer, job.Request->Eye, job.Request->BodyBounds, part};
-			job.Correlation = ShadowCorrelation();
-			job.Retry = now;
-			job.Stage = BodyStage::Pull;
-			std::string error;
-			return EncodePortalShadowPull(job.Pull, job.Wire, error);
-		}
-		void AcceptShadowReply(const world::PresentationMessage &message, Time now) {
-			for (auto cancel = PendingShadowCancellations.begin(); cancel != PendingShadowCancellations.end();
-				 ++cancel) {
-				if (message.From != cancel->To || message.To != cancel->From ||
-					message.Correlation != cancel->Correlation)
-					continue;
-				PortalShadowPacket packet;
-				std::string error;
-				if (!DecodePortalShadowPacket(message.Payload, packet, error) || packet.Pull != cancel->Pull)
-					return;
-				if (packet.Status == PortalImageStatus::BudgetExceeded)
-					cancel->Retry = now + std::chrono::milliseconds(100);
-				else
-					PendingShadowCancellations.erase(cancel);
-				return;
-			}
-			if (!BodyJob || BodyJob->Stage != BodyStage::Pull) return;
-			if (!BodySource() || !CurrentEndpoint(BodyJob->Address) || !CurrentEndpoint(BodyJob->Producer) ||
-				now >= BodyJob->Deadline) {
-				AbortBody(now);
-				return;
-			}
-			auto &job = *BodyJob;
-			if (message.From != job.Producer || message.To != job.Address ||
-				message.Correlation != job.Correlation)
-				return;
-			PortalShadowPacket packet;
-			std::string error;
-			if (!DecodePortalShadowPacket(message.Payload, packet, error) || packet.Pull != job.Pull) return;
-			if (packet.Status == PortalImageStatus::BudgetExceeded) {
-				job.Status = PortalTreeCompositionStatus::BudgetExceeded;
-				job.Retry = now + std::chrono::milliseconds(100);
-				return;
-			}
-			if (packet.Status != PortalImageStatus::Ok) {
-				AbortBody(now);
-				return;
-			}
-			job.Status = PortalTreeCompositionStatus::Pending;
-			if (packet.Pull.Part == PORTAL_SHADOW_MANIFEST_PART) {
-				PortalShadowSnapshot manifest;
-				if (!DecodePortalShadowManifest(packet.Payload, manifest, error) ||
-					!MatchesPortalTreeShadowRequest(*job.Request, manifest)) {
-					AbortBody(now);
-					return;
-				}
-				job.Manifest = std::move(manifest);
-				job.Stage = BodyStage::AdmitManifest;
-				job.Wire.clear();
-				return;
-			}
-			job.Status =
-				Render.UploadShadowTile(job.Token, job.Request->Node, packet.Payload, job.Preparation);
-			if (job.Status == PortalTreeCompositionStatus::Invalid) {
-				AbortBody(now);
-				return;
-			}
-			if (packet.Pull.Part == PORTAL_SHADOW_TILE_COUNT) {
-				job.Stage = job.Status == PortalTreeCompositionStatus::BudgetExceeded ? BodyStage::Commit
-																					  : BodyStage::Submitted;
-				job.Wire.clear();
-			} else if (!PrepareShadowPull(packet.Pull.Part + 1, now))
-				AbortBody(now);
-		}
-		void AdvanceBody(Time now) {
-			SendShadowCancellation(now);
-			std::erase_if(PreparedBodies, [&](BodyComposition &prepared) {
-				if (now < prepared.Deadline && CurrentEndpoint(prepared.Address) &&
-					CurrentEndpoint(prepared.Producer))
-					return false;
-				Render.CancelPreparation(prepared.PreparationToken);
-				if (prepared.Route) ReleaseShadowRoute(*prepared.Route, now);
-				return true;
-			});
-			if (!BodyJob) return;
-			if (!BodySource() || !CurrentEndpoint(BodyJob->Address) || !CurrentEndpoint(BodyJob->Producer) ||
-				(BodyJob->Stage != BodyStage::Complete && now >= BodyJob->Deadline)) {
-				AbortBody(now);
-				return;
-			}
-			auto &job = *BodyJob;
-			if (job.Stage == BodyStage::Complete) return;
-			if (job.Stage == BodyStage::AdmitManifest) {
-				job.Status = Render.BeginShadowAssembly(job.Token, *job.Manifest, job.Preparation);
-				if (job.Status == PortalTreeCompositionStatus::Invalid) {
-					AbortBody(now);
-					return;
-				}
-				if (job.Status == PortalTreeCompositionStatus::BudgetExceeded) return;
-				job.Manifest.reset();
-				if (!PrepareShadowPull(1, now)) {
-					AbortBody(now);
-					return;
-				}
-			}
-			if (job.Stage == BodyStage::Commit) {
-				job.Status = Render.CommitShadowAssembly(job.Token, job.Request->Node, job.Preparation);
-				if (job.Status == PortalTreeCompositionStatus::Invalid) {
-					AbortBody(now);
-					return;
-				}
-				if (job.Status == PortalTreeCompositionStatus::BudgetExceeded) return;
-				job.Stage = BodyStage::Submitted;
-			}
-			if (job.Stage == BodyStage::Submitted) {
-				auto progress = Render.Poll(job.Token, job.Preparation);
-				job.Status = progress.Status;
-				if (progress.Status == PortalTreeCompositionStatus::Invalid) {
-					AbortBody(now);
-					return;
-				}
-				if (progress.Status == PortalTreeCompositionStatus::Complete) {
-					if (job.Preparation) {
-						PreparedBodies.push_back(std::move(job));
-						BodyJob.reset();
-						return;
-					}
-					auto *source = BodySource();
-					const uint64_t preparation = job.PreparationToken;
-					if (preparation) {
-						BodyComposition retained = job;
-						retained.Token = preparation;
-						retained.Preparation = true;
-						retained.Stage = BodyStage::Complete;
-						retained.Image = 0;
-						PreparedBodies.push_back(std::move(retained));
-						job.Route.reset();
-					}
-					const auto previous = std::find_if(
-						source->Compositions.begin(),
-						source->Compositions.end(),
-						[&](const Composition &entry) { return entry.Portal == job.Portal; }
-					);
-					if (previous == source->Compositions.end())
-						source->Compositions.push_back(
-							{job.Portal,
-							 progress.Image,
-							 job.Producer,
-							 {},
-							 job.PreparationToken,
-							 job.Deadline,
-							 job.Address}
-						);
-					else {
-						if (previous->Image != progress.Image) Render.ReleaseImage(previous->Image);
-						if (previous->Route) ReleaseShadowRoute(*previous->Route, now);
-						*previous = {
-							job.Portal,
-							progress.Image,
-							job.Producer,
-							{},
-							job.PreparationToken,
-							job.Deadline,
-							job.Address
-						};
-					}
-					job.Image = progress.Image;
-					job.Stage = BodyStage::Complete;
-					job.Route.reset();
-					return;
-				}
-				if (!progress.Request) return;
-				job.Request = std::move(progress.Request);
-				if (!PrepareShadowPull(PORTAL_SHADOW_MANIFEST_PART, now)) {
-					AbortBody(now);
-					return;
-				}
-			}
-			if (job.Stage != BodyStage::Pull || now < job.Retry) return;
-			const std::array<std::string_view, 1> worlds{job.Pull.TargetProducer.World};
-			const auto sent = Universe.SendPresentation(
-				job.World,
-				job.Address,
-				job.Producer,
-				job.Correlation,
-				job.Wire,
-				world::PresentationPriority::Routine,
-				worlds
-			);
-			if (sent != world::PresentationStatus::Ok && sent != world::PresentationStatus::Full) {
-				AbortBody(now);
-				return;
-			}
-			job.Retry = now + std::chrono::milliseconds(100);
 		}
 
 		bool Clock(Time now) {
@@ -520,10 +115,6 @@ namespace engine::render {
 				Universe, destination.World, opened.Address, &Resident, Shaders, PostProcessing
 			);
 			if (DriverBindingsEnabled) runtime->SetEndpointBindings(&DriverBindings);
-			const auto storeIdentity = LocalStoreIdentity(destination.World);
-			for (const auto &policy : RetainedBodyPolicies)
-				if (policy.World == destination.World && policy.StoreIdentity == storeIdentity)
-					runtime->SetRetainedBodyAuthorization(policy.Authorize);
 
 			for (const auto &binding : ContentBindings) {
 				if (binding.World == destination.World)
@@ -580,10 +171,8 @@ namespace engine::render {
 		auto &state = *State;
 		if (!state.DriverBindingsEnabled) {
 			state.DriverBindingsEnabled = true;
-			for (auto &source : state.Sources) {
-				state.RetireCompositions(source, true);
+			for (auto &source : state.Sources)
 				source.Runtime->SetEndpointBindings(&state.DriverBindings);
-			}
 			for (auto &producer : state.Producers)
 				producer.Runtime->SetEndpointBindings(&state.DriverBindings);
 		}
@@ -610,7 +199,6 @@ namespace engine::render {
 					for (auto &source : state.Sources) {
 						source.Runtime->InvalidateEndpoint(binding.Local);
 						source.Runtime->InvalidateEndpoint(binding.Published);
-						state.RetireCompositions(source);
 					}
 					for (auto &producer : state.Producers)
 						if (producer.Address == binding.Local) producer.Runtime->Clear();
@@ -686,35 +274,11 @@ namespace engine::render {
 			traceEye("source-invalid-or-remote");
 			return 0;
 		}
-		// A remote reply lands a round trip after its request, so its body would
-		// be that old. Ask for layers without the body and compose it here instead.
-		// Layers are several times a plain image's bytes, and on a slow link a late
-		// full-size image is worse than a timely half-size one, so ask at half the
-		// longest side. That also keeps four layers inside the pixel budget.
-		std::string composedBody;
-		if (geometry.ComposeBody && destination.World.IsValid() &&
-			state.Universe.IsRemote(destination.World) && geometry.World.IsValid() &&
-			!state.Universe.IsRemote(geometry.World))
-			state.Universe.Enter(geometry.World, [&](ecs::Store &store) {
-				composedBody = PortalBodyPlayer(store);
-			});
-		auto fitted = settings;
-		if (!composedBody.empty()) {
-			const uint32_t half = std::max(settings.Width, settings.Height) / 2;
-			fitted.MaximumExtent = std::min({fitted.MaximumExtent, 256u, std::max(half, 64u)});
-			fitted.RecursionDepth = 0;
-		}
 		PortalImageDemand demand;
 		const core::Name key("viewport-eye");
-		if (BuildPortalEyeDemand(key, view, fitted, demand) != PortalDemandStatus::Ready) {
+		if (BuildPortalEyeDemand(key, view, settings, demand) != PortalDemandStatus::Ready) {
 			traceEye("demand-refused");
 			return 0;
-		}
-		if (!composedBody.empty()) {
-			demand.Request.OrderedLayers = true;
-			demand.Request.Scope = PortalImageScope::OpaqueLighting;
-			demand.Request.EyePlayer = composedBody;
-			demand.Binding.ExpectedScope = PortalImageScope::OpaqueLighting;
 		}
 		demand.Request.TransferEye = transferEye;
 		if (transferEye) core::Metrics::Count("render.portal.transfer-eye.submitted", 1);
@@ -804,52 +368,6 @@ namespace engine::render {
 		}
 	}
 
-	bool PortalImageHost::SetRetainedBodyAuthorization(
-		world::WorldId world, PortalImageProducer::RetainedBodyAuthorization authorize
-	) {
-		State->PruneRetiredProducers();
-		const auto identity = State->LocalStoreIdentity(world);
-		if (!identity) return false;
-		auto found = std::find_if(
-			State->RetainedBodyPolicies.begin(),
-			State->RetainedBodyPolicies.end(),
-			[world](const auto &policy) { return policy.World == world; }
-		);
-		if (authorize) {
-			if (found == State->RetainedBodyPolicies.end()) {
-				if (State->RetainedBodyPolicies.size() >= MAX_IMPORTED_PORTAL_IMAGES) return false;
-				State->RetainedBodyPolicies.push_back({world, identity, authorize});
-			} else
-				*found = {world, identity, authorize};
-		} else if (found != State->RetainedBodyPolicies.end()) {
-			State->RetainedBodyPolicies.erase(found);
-		}
-		for (auto &producer : State->Producers)
-			if (producer.World == world) producer.Runtime->SetRetainedBodyAuthorization(authorize);
-		if (!authorize) {
-			State->AbortBody(State->LastTime.value_or(Time{}));
-			for (auto prepared = State->PreparedBodies.begin(); prepared != State->PreparedBodies.end();) {
-				State->Render.CancelPreparation(prepared->PreparationToken);
-				if (prepared->Route)
-					State->ReleaseShadowRoute(*prepared->Route, State->LastTime.value_or(Time{}));
-				prepared = State->PreparedBodies.erase(prepared);
-			}
-			// A retained body is authorization-bound even after its capture reached the
-			// source. Drop each routed preview before a later frame can reuse its tree.
-			for (auto &source : State->Sources) {
-				std::vector<core::Name> revokedPortals;
-				std::erase_if(source.Portals, [&](const Impl::DemandedPortal &portal) {
-					if (portal.Destination != world) return false;
-					revokedPortals.push_back(portal.Name);
-					source.Runtime->InvalidatePortal(portal.Name.Text());
-					return true;
-				});
-				State->RetireCompositions(source, false, &revokedPortals);
-			}
-		}
-		return true;
-	}
-
 	world::PresentationAddress PortalImageHost::Serve(world::WorldId world) {
 		if (State->Universe.IsRemote(world) || !State->Universe.NameOf(world).IsValid()) {
 			return {};
@@ -932,7 +450,7 @@ namespace engine::render {
 			auto runtime =
 				state.Render.CreateSource(state.Universe, source, opened.Address, limits, &state.Resident);
 			if (state.DriverBindingsEnabled) runtime->SetEndpointBindings(&state.DriverBindings);
-			state.Sources.push_back({source, viewSlot, opened.Address, std::move(runtime), {}, {}});
+			state.Sources.push_back({source, viewSlot, opened.Address, std::move(runtime), {}});
 			found = std::prev(state.Sources.end());
 		}
 		const auto previousPortals = found->Portals;
@@ -985,7 +503,6 @@ namespace engine::render {
 				);
 			issued += result.Status == PortalInboxStatus::Issued ? 1 : 0;
 		}
-		state.RetireCompositions(*found);
 		return issued;
 	}
 	PortalProducerProgress PortalImageHost::Pump(
@@ -1017,26 +534,7 @@ namespace engine::render {
 		}
 		state.InboxUse = {};
 		for (auto &source : state.Sources) {
-			std::array<PortalShadowReplyExpectation, MAX_IMPORTED_PORTAL_IMAGES + 1> expected;
-			size_t count = 0;
-			for (const auto &cancel : state.PendingShadowCancellations)
-				if (cancel.From == source.Address && now < cancel.Deadline &&
-					state.CurrentEndpoint(cancel.From) && state.CurrentEndpoint(cancel.To))
-					expected[count++] = {cancel.To, cancel.From, cancel.Correlation, cancel.Wire};
-			if (state.BodyJob && state.BodyJob->Stage == Impl::BodyStage::Pull &&
-				state.BodyJob->Address == source.Address && now < state.BodyJob->Deadline &&
-				state.CurrentEndpoint(state.BodyJob->Address) &&
-				state.CurrentEndpoint(state.BodyJob->Producer) && state.BodySource())
-				expected[count++] = {
-					state.BodyJob->Producer,
-					state.BodyJob->Address,
-					state.BodyJob->Correlation,
-					state.BodyJob->Wire
-				};
-			(void)source.Runtime->PollExpected(now, std::span(expected).first(count));
-			state.RetireCompositions(source);
-			while (auto reply = source.Runtime->TakeShadowReply())
-				state.AcceptShadowReply(*reply, now);
+			(void)source.Runtime->Poll(now);
 			const auto usage = source.Runtime->InboxUsage();
 			state.InboxUse.PendingCount += usage.PendingCount;
 			state.InboxUse.PendingBytes += usage.PendingBytes;
@@ -1049,7 +547,6 @@ namespace engine::render {
 			state.InboxUse.PendingByteCapacity += usage.PendingByteCapacity;
 			state.InboxUse.HeldByteCapacity += usage.HeldByteCapacity;
 		}
-		state.AdvanceBody(now);
 		return total;
 	}
 	PortalInboxUsage PortalImageHost::InboxUsage() const {
@@ -1058,8 +555,6 @@ namespace engine::render {
 	bool PortalImageHost::HasPendingUploads() const {
 		for (const auto &source : State->Sources)
 			if (source.Runtime->HasPendingUploads()) return true;
-		for (const auto &producer : State->Producers)
-			if (producer.Runtime->HasPendingShadowFits()) return true;
 		return false;
 	}
 	uint64_t PortalImageHost::Image(size_t viewSlot, core::Name portal) const {
@@ -1069,365 +564,6 @@ namespace engine::render {
 			}
 		}
 		return 0;
-	}
-	uint64_t PortalImageHost::ComposeEyeBody(
-		world::WorldId source,
-		size_t viewSlot,
-		core::Name destination,
-		const PortalEyeGeometrySource &geometry
-	) {
-		auto &state = *State;
-		const core::Name key("viewport-eye");
-		const auto capture = Capture(viewSlot, key);
-		if (!capture || capture->EyePlayer.empty() ||
-			capture->Binding.ExpectedScope != PortalImageScope::OpaqueLighting || !geometry.World.IsValid() ||
-			state.Universe.IsRemote(geometry.World))
-			return 0;
-		std::vector<std::byte> bytes;
-		std::string error;
-		bool collected = false;
-		state.Universe.Enter(geometry.World, [&](ecs::Store &store) {
-			collected = CollectPortalEyeGeometry(
-				store, destination, geometry.Instances, geometry.JointFrames, bytes, error
-			);
-		});
-		if (!collected) return 0;
-		const auto sourceName = state.Universe.NameOf(source);
-		std::vector<scene::DrawInstance> copied, bodyRows;
-		std::vector<core::CFrame> joints;
-		PortalDrawSelection selected{capture->EyePlayer, {}};
-		if (!bytes.empty() && !AppendPortalDraws(bytes, sourceName, copied, joints, error, &selected))
-			return 0;
-		// No rows is a body that has not crossed yet: the layers alone are right.
-		for (const auto index : selected.Hidden)
-			bodyRows.push_back(copied[index]);
-		// At the capture's own size: its layers are sampled one to one, and the
-		// eye output scales the finished picture to the display.
-		SceneTarget target{capture->Width, capture->Height};
-		View body;
-		body.World = source.Index;
-		body.WorldName = sourceName;
-		body.Slot = viewSlot;
-		body.Target = &target;
-		body.Instances = bodyRows;
-		body.JointFrames = joints;
-		return ComposeBodyImage(key, body);
-	}
-	uint64_t PortalImageHost::ComposeBodyImage(core::Name portal, const View &body) {
-		auto &state = *State;
-		const auto source =
-			std::find_if(state.Sources.begin(), state.Sources.end(), [&](const Impl::Source &entry) {
-				return entry.Slot == body.Slot;
-			});
-		if (source == state.Sources.end()) return 0;
-		const auto capture = source->Runtime->Capture(portal.Text());
-		if (!capture) return 0;
-		const auto previous = std::find_if(
-			source->Compositions.begin(), source->Compositions.end(), [&](const Impl::Composition &entry) {
-				return entry.Portal == portal;
-			}
-		);
-		const auto retained = [&]() {
-			return previous != source->Compositions.end() && previous->Producer == capture->Producer
-					   ? previous->Image
-					   : uint64_t{};
-		};
-		if (state.BodyJob) return retained();
-		const auto composed = state.Render.ComposeBodyImage(*capture, body);
-		if (composed == 0) return retained();
-		if (previous == source->Compositions.end())
-			source->Compositions.push_back(
-				{.Portal = portal,
-				 .Image = composed,
-				 .Producer = capture->Producer,
-				 .Route = std::nullopt,
-				 .Preparation = 0,
-				 .Deadline = {},
-				 .Address = {}}
-			);
-		else {
-			if (previous->Route) {
-				state.ReleaseShadowRoute(*previous->Route, state.LastTime.value_or(Time{}));
-				previous->Route.reset();
-			}
-			if (previous->Image != composed) state.Render.ReleaseImage(previous->Image);
-			previous->Image = composed;
-			previous->Producer = capture->Producer;
-		}
-		return composed;
-	}
-	PortalTreeCompositionStatus
-	PortalImageHost::BeginBodyComposition(core::Name portal, const View &body, Time now, uint64_t &token) {
-		token = 0;
-		auto &state = *State;
-		if (now > Time::max() - std::chrono::seconds(10) || !state.Clock(now))
-			return PortalTreeCompositionStatus::Invalid;
-		state.AdvanceBody(now);
-		if (state.BodyJob || !state.PendingShadowCancellations.empty())
-			return PortalTreeCompositionStatus::BudgetExceeded;
-		const auto source =
-			std::find_if(state.Sources.begin(), state.Sources.end(), [&](const Impl::Source &entry) {
-				return entry.Slot == body.Slot;
-			});
-		if (source == state.Sources.end()) return PortalTreeCompositionStatus::Invalid;
-		const auto capture = source->Runtime->Capture(portal.Text());
-		if (!capture || !capture->Tree || !state.CurrentEndpoint(source->Address) ||
-			!state.CurrentEndpoint(capture->Producer))
-			return PortalTreeCompositionStatus::Invalid;
-		const auto *tree = state.Render.FindCaptureTree(capture->Tree);
-		if (!tree || tree->Nodes.empty()) return PortalTreeCompositionStatus::Invalid;
-		std::vector<core::Name> bodyWorlds;
-		Impl::AddBodyWorlds(bodyWorlds, body);
-		const auto publishedProducer = tree->Nodes.front().Producer;
-		const auto status = state.Render.BeginComposition(capture->Tree, body, token);
-		if (status != PortalTreeCompositionStatus::Pending) return status;
-		const auto deadline = source->Runtime->PinCapture(
-			portal.Text(), capture->Tree, capture->Binding.Expected, now, now + std::chrono::seconds(10)
-		);
-		if (!deadline) {
-			state.Render.CancelComposition(token);
-			token = 0;
-			return PortalTreeCompositionStatus::Invalid;
-		}
-		for (auto &composition : source->Compositions)
-			if (composition.Route && composition.Route->Tree == capture->Tree) composition.Route.reset();
-		Impl::BodyComposition job;
-		job.Token = token;
-		job.Tree = capture->Tree;
-		job.Slot = source->Slot;
-		job.World = source->World;
-		job.Address = source->Address;
-		job.Producer = capture->Producer;
-		job.Portal = portal;
-		job.Eye = capture->Binding.Expected;
-		job.BodyWorlds = std::move(bodyWorlds);
-		job.Deadline = *deadline;
-		job.Route = Impl::ShadowRoute{
-			capture->Tree,
-			source->World,
-			source->Address,
-			capture->Producer,
-			capture->Binding.Expected,
-			*deadline,
-			publishedProducer
-		};
-		state.BodyJob = std::move(job);
-		state.AdvanceBody(now);
-		return state.BodyJob ? state.BodyJob->Status : PortalTreeCompositionStatus::Invalid;
-	}
-	PortalTreeCompositionProgress PortalImageHost::PollBodyComposition(uint64_t token, Time now) {
-		auto &state = *State;
-		if (!token || !state.Clock(now)) return {};
-		state.AdvanceBody(now);
-		if (!state.BodyJob || state.BodyJob->Token != token) return {};
-		// The host owns retries while its capture lease is valid, so callers only need
-		// to distinguish a completed image from a refused composition.
-		PortalTreeCompositionProgress progress{
-			.Status = state.BodyJob->Status == PortalTreeCompositionStatus::BudgetExceeded
-						  ? PortalTreeCompositionStatus::Pending
-						  : state.BodyJob->Status
-		};
-		if (state.BodyJob->Stage == Impl::BodyStage::Complete) {
-			progress.Status = PortalTreeCompositionStatus::Complete;
-			progress.Image = state.BodyJob->Image;
-			state.BodyJob.reset();
-		}
-		return progress;
-	}
-	void PortalImageHost::CancelBodyComposition(uint64_t token) {
-		if (State->BodyJob && State->BodyJob->Token == token)
-			State->AbortBody(State->LastTime.value_or(Time{}));
-	}
-	PortalTreeCompositionStatus PortalImageHost::BeginBodyPreparation(
-		core::Name portal, const View &referenceBody, Time now, uint64_t &token
-	) {
-		token = 0;
-		auto &state = *State;
-		if (now > Time::max() - std::chrono::seconds(10) || !state.Clock(now))
-			return PortalTreeCompositionStatus::Invalid;
-		state.AdvanceBody(now);
-		if (state.BodyJob || state.PreparedBodies.size() >= 2 || !state.PendingShadowCancellations.empty())
-			return PortalTreeCompositionStatus::BudgetExceeded;
-		const auto source = std::find_if(state.Sources.begin(), state.Sources.end(), [&](const auto &entry) {
-			return entry.Slot == referenceBody.Slot;
-		});
-		if (source == state.Sources.end()) return PortalTreeCompositionStatus::Invalid;
-		const auto capture = source->Runtime->Capture(portal.Text());
-		if (!capture || !capture->Tree || !state.CurrentEndpoint(source->Address) ||
-			!state.CurrentEndpoint(capture->Producer))
-			return PortalTreeCompositionStatus::Invalid;
-		const auto *tree = state.Render.FindCaptureTree(capture->Tree);
-		if (!tree || tree->Nodes.empty()) return PortalTreeCompositionStatus::Invalid;
-		std::vector<core::Name> bodyWorlds;
-		Impl::AddBodyWorlds(bodyWorlds, referenceBody);
-		const auto status = state.Render.BeginPreparation(capture->Tree, referenceBody, token);
-		if (status != PortalTreeCompositionStatus::Pending) return status;
-		const auto deadline = source->Runtime->PinCapture(
-			portal.Text(), capture->Tree, capture->Binding.Expected, now, now + std::chrono::seconds(10)
-		);
-		if (!deadline) {
-			state.Render.CancelPreparation(token);
-			token = 0;
-			return PortalTreeCompositionStatus::Invalid;
-		}
-		Impl::BodyComposition job;
-		job.Token = token;
-		job.PreparationToken = token;
-		job.Tree = capture->Tree;
-		job.Slot = source->Slot;
-		job.World = source->World;
-		job.Address = source->Address;
-		job.Producer = capture->Producer;
-		job.Portal = portal;
-		job.Eye = capture->Binding.Expected;
-		job.BodyWorlds = std::move(bodyWorlds);
-		job.Deadline = *deadline;
-		job.Preparation = true;
-		job.Route = Impl::ShadowRoute{
-			capture->Tree,
-			source->World,
-			source->Address,
-			capture->Producer,
-			capture->Binding.Expected,
-			*deadline,
-			tree->Nodes.front().Producer
-		};
-		state.BodyJob = std::move(job);
-		state.AdvanceBody(now);
-		return state.BodyJob ? state.BodyJob->Status : PortalTreeCompositionStatus::Pending;
-	}
-	PortalTreeCompositionProgress PortalImageHost::PollBodyPreparation(uint64_t token, Time now) {
-		auto &state = *State;
-		if (!token || !state.Clock(now)) return {};
-		state.AdvanceBody(now);
-		const auto found = std::find_if(
-			state.PreparedBodies.begin(), state.PreparedBodies.end(), [token](const auto &entry) {
-				return entry.Token == token;
-			}
-		);
-		if (found != state.PreparedBodies.end()) return {.Status = PortalTreeCompositionStatus::Complete};
-		if (state.BodyJob && (state.BodyJob->Token == token || state.BodyJob->PreparationToken == token))
-			return {
-				.Status = state.BodyJob->Status == PortalTreeCompositionStatus::BudgetExceeded
-							  ? PortalTreeCompositionStatus::Pending
-							  : state.BodyJob->Status
-			};
-		return {};
-	}
-	void PortalImageHost::CancelBodyPreparation(uint64_t token) {
-		auto &state = *State;
-		if (state.BodyJob && (state.BodyJob->Token == token || state.BodyJob->PreparationToken == token)) {
-			state.AbortBody(state.LastTime.value_or(Time{}));
-			return;
-		}
-		const auto found = std::find_if(
-			state.PreparedBodies.begin(), state.PreparedBodies.end(), [token](const auto &entry) {
-				return entry.Token == token;
-			}
-		);
-		if (found == state.PreparedBodies.end()) return;
-		state.Render.CancelPreparation(token);
-		if (found->Route) state.ReleaseShadowRoute(*found->Route, state.LastTime.value_or(Time{}));
-		state.PreparedBodies.erase(found);
-	}
-	PortalTreeCompositionStatus PortalImageHost::BeginPreparedBodyComposition(
-		uint64_t preparation, const View &body, Time now, uint64_t &jobToken
-	) {
-		jobToken = 0;
-		auto &state = *State;
-		if (!state.Clock(now) || state.BodyJob) return PortalTreeCompositionStatus::BudgetExceeded;
-		const auto found = std::find_if(
-			state.PreparedBodies.begin(), state.PreparedBodies.end(), [preparation](const auto &entry) {
-				return entry.Token == preparation;
-			}
-		);
-		if (found == state.PreparedBodies.end() || now >= found->Deadline ||
-			!state.CurrentEndpoint(found->Address) || !state.CurrentEndpoint(found->Producer))
-			return PortalTreeCompositionStatus::Invalid;
-		auto bodyWorlds = found->BodyWorlds;
-		Impl::AddBodyWorlds(bodyWorlds, body);
-		const auto status = state.Render.BeginPreparedComposition(preparation, body, jobToken);
-		if (status != PortalTreeCompositionStatus::Pending) return status;
-		found->BodyWorlds = std::move(bodyWorlds);
-		found->Preparation = false;
-		found->Token = jobToken;
-		found->Stage = Impl::BodyStage::Submitted;
-		found->Status = PortalTreeCompositionStatus::Pending;
-		found->Image = 0;
-		state.BodyJob = std::move(*found);
-		state.PreparedBodies.erase(found);
-		return PortalTreeCompositionStatus::Pending;
-	}
-	PortalTreeCompositionStatus
-	PortalImageHost::QueueBodyPreparation(core::Name portal, size_t slot, Time now, uint64_t &ticket) {
-		ticket = 0;
-		auto &state = *State;
-		if (!state.Clock(now) || state.PreparationTickets.size() >= MAX_IMPORTED_PORTAL_IMAGES)
-			return PortalTreeCompositionStatus::BudgetExceeded;
-		auto source = std::find_if(state.Sources.begin(), state.Sources.end(), [slot](const auto &entry) {
-			return entry.Slot == slot;
-		});
-		if (source == state.Sources.end()) return PortalTreeCompositionStatus::Invalid;
-		const auto capture = source->Runtime->Capture(portal.Text());
-		if (!capture || !capture->Tree || !state.NextPreparationTicket)
-			return PortalTreeCompositionStatus::Invalid;
-		ticket = state.NextPreparationTicket++;
-		state.PreparationTickets.push_back({ticket, capture->Tree, slot, portal, capture->Binding.Expected});
-		return PortalTreeCompositionStatus::Pending;
-	}
-	PortalTreeCompositionProgress PortalImageHost::PollBodyPreparationTicket(uint64_t ticket, Time now) {
-		auto &state = *State;
-		if (!ticket || !state.Clock(now)) return {};
-		const auto found = std::find_if(
-			state.PreparationTickets.begin(), state.PreparationTickets.end(), [ticket](const auto &entry) {
-				return entry.Token == ticket;
-			}
-		);
-		if (found == state.PreparationTickets.end()) return {};
-		return {
-			.Status = (&*found == &state.PreparationTickets.front() && !state.BodyJob &&
-					   state.PreparedBodies.size() < 2)
-						  ? PortalTreeCompositionStatus::Complete
-						  : PortalTreeCompositionStatus::Pending
-		};
-	}
-	PortalTreeCompositionStatus PortalImageHost::BeginQueuedBodyPreparation(
-		uint64_t ticket, const View &body, Time now, uint64_t &preparation
-	) {
-		auto &state = *State;
-		preparation = 0;
-		if (!state.Clock(now) || state.PreparationTickets.empty() ||
-			state.PreparationTickets.front().Token != ticket)
-			return PortalTreeCompositionStatus::Invalid;
-		const auto entry = state.PreparationTickets.front();
-		if (body.Slot != entry.Slot) return PortalTreeCompositionStatus::Invalid;
-		const auto source =
-			std::find_if(state.Sources.begin(), state.Sources.end(), [&](const auto &candidate) {
-				return candidate.Slot == entry.Slot;
-			});
-		const auto capture = source == state.Sources.end() ? std::optional<PortalImageCapture>{}
-														   : source->Runtime->Capture(entry.Portal.Text());
-		if (!capture || capture->Tree != entry.Tree || capture->Binding.Expected != entry.Eye)
-			return PortalTreeCompositionStatus::Invalid;
-		state.PreparationTickets.erase(state.PreparationTickets.begin());
-		return BeginBodyPreparation(entry.Portal, body, now, preparation);
-	}
-	void PortalImageHost::CancelBodyPreparationTicket(uint64_t ticket) {
-		std::erase_if(State->PreparationTickets, [ticket](const auto &entry) {
-			return entry.Token == ticket;
-		});
-	}
-	void PortalImageHost::ReleaseBodyPreparation(uint64_t preparation) {
-		auto &state = *State;
-		const auto found = std::find_if(
-			state.PreparedBodies.begin(), state.PreparedBodies.end(), [preparation](const auto &entry) {
-				return entry.PreparationToken == preparation;
-			}
-		);
-		if (found == state.PreparedBodies.end()) return;
-		state.Render.CancelPreparation(preparation);
-		if (found->Route) state.ReleaseShadowRoute(*found->Route, state.LastTime.value_or(Time{}));
-		state.PreparedBodies.erase(found);
 	}
 	uint64_t PortalImageHost::CurrentImage(size_t viewSlot, core::Name portal) const {
 		for (const auto &source : State->Sources)
@@ -1440,33 +576,15 @@ namespace engine::render {
 		return {};
 	}
 	void PortalImageHost::RestartRequests() {
-		State->AbortBody(State->LastTime.value_or(Time{}));
-		for (auto &source : State->Sources) {
-			for (auto &composition : source.Compositions)
-				if (composition.Route) {
-					State->ReleaseShadowRoute(*composition.Route, State->LastTime.value_or(Time{}));
-					composition.Route.reset();
-				}
+		for (auto &source : State->Sources)
 			source.Runtime->RestartRequests();
-		}
 	}
 
 	void PortalImageHost::RemoveViewport(size_t viewSlot) {
-		for (auto prepared = State->PreparedBodies.begin(); prepared != State->PreparedBodies.end();) {
-			if (prepared->Slot != viewSlot) {
-				++prepared;
-				continue;
-			}
-			State->Render.CancelPreparation(prepared->PreparationToken);
-			if (prepared->Route)
-				State->ReleaseShadowRoute(*prepared->Route, State->LastTime.value_or(Time{}));
-			prepared = State->PreparedBodies.erase(prepared);
-		}
 		std::erase_if(State->Sources, [&](Impl::Source &source) {
 			if (source.Slot != viewSlot) {
 				return false;
 			}
-			State->RetireCompositions(source, true);
 			source.Runtime.reset();
 			(void)State->Universe.ClosePresentation(source.Address);
 			return true;
@@ -1485,63 +603,13 @@ namespace engine::render {
 				}))
 				return false;
 		}
-		const auto bodyReferences = [&](const Impl::BodyComposition &body) {
-			return body.World == world || body.Address.World == name || body.Producer.World == name ||
-				   (body.Route &&
-					(body.Route->World == world || body.Route->Address.World == name ||
-					 body.Route->Producer.World == name || body.Route->PublishedProducer.World == name)) ||
-				   std::any_of(body.BodyWorlds.begin(), body.BodyWorlds.end(), [&](core::Name entry) {
-					   return entry.Text() == name;
-				   });
-		};
-		if ((State->BodyJob && bodyReferences(*State->BodyJob)) ||
-			std::any_of(State->PreparedBodies.begin(), State->PreparedBodies.end(), bodyReferences))
-			return false;
-		for (const auto &cancel : State->PendingShadowCancellations)
-			if (cancel.World == world || cancel.From.World == name || cancel.To.World == name ||
-				cancel.Pull.TargetProducer.World == name)
-				return false;
 		for (const auto &source : State->Sources) {
-			for (const auto &composition : source.Compositions) {
-				if (composition.Address.World == name || composition.Producer.World == name ||
-					(composition.Route &&
-					 (composition.Route->World == world || composition.Route->Address.World == name ||
-					  composition.Route->Producer.World == name ||
-					  composition.Route->PublishedProducer.World == name)))
-					return false;
-			}
 			const bool referenced = source.World == world || source.Runtime->ReferencesWorld(name);
 			const bool routed =
 				std::any_of(source.Portals.begin(), source.Portals.end(), [world](const auto &portal) {
 					return portal.Destination == world;
 				});
 			if (!referenced && !routed) continue;
-			const auto affectedPortal = [&](core::Name portal) {
-				return referenced ||
-					   std::any_of(source.Portals.begin(), source.Portals.end(), [&](const auto &entry) {
-						   return entry.Name == portal && entry.Destination == world;
-					   });
-			};
-			if ((State->BodyJob && State->BodyJob->Slot == source.Slot &&
-				 affectedPortal(State->BodyJob->Portal)) ||
-				std::any_of(
-					State->PreparedBodies.begin(),
-					State->PreparedBodies.end(),
-					[&](const auto &body) { return body.Slot == source.Slot && affectedPortal(body.Portal); }
-				) ||
-				std::any_of(
-					State->PreparationTickets.begin(),
-					State->PreparationTickets.end(),
-					[&](const auto &ticket) {
-						return ticket.Slot == source.Slot && affectedPortal(ticket.Portal);
-					}
-				) ||
-				std::any_of(
-					source.Compositions.begin(), source.Compositions.end(), [&](const auto &composition) {
-						return affectedPortal(composition.Portal);
-					}
-				))
-				return false;
 			if (referenced ? !source.Runtime->RenameIdle()
 						   : !source.Runtime->RenameIdleForUnrelatedRoute(name))
 				return false;
@@ -1562,44 +630,6 @@ namespace engine::render {
 		return true;
 	}
 	void PortalImageHost::RemoveWorld(world::WorldId world, core::Name previousName) {
-		const core::Name removedName = previousName.IsValid() ? previousName : State->Universe.NameOf(world);
-		const auto sourceAffected = [&](size_t slot, core::Name portal) {
-			const auto source =
-				std::find_if(State->Sources.begin(), State->Sources.end(), [slot](const auto &entry) {
-					return entry.Slot == slot;
-				});
-			if (source == State->Sources.end() || !removedName.IsValid()) return true;
-			return source->World == world || source->Runtime->ReferencesWorld(removedName.Text()) ||
-				   std::any_of(source->Portals.begin(), source->Portals.end(), [&](const auto &entry) {
-					   return entry.Name == portal && entry.Destination == world;
-				   });
-		};
-		const auto bodyAffected = [&](const Impl::BodyComposition &body) {
-			return !removedName.IsValid() || body.World == world ||
-				   body.Address.World == removedName.Text() || body.Producer.World == removedName.Text() ||
-				   sourceAffected(body.Slot, body.Portal) ||
-				   (body.Route &&
-					(body.Route->World == world || body.Route->Address.World == removedName.Text() ||
-					 body.Route->Producer.World == removedName.Text() ||
-					 body.Route->PublishedProducer.World == removedName.Text())) ||
-				   std::find(body.BodyWorlds.begin(), body.BodyWorlds.end(), removedName) !=
-					   body.BodyWorlds.end();
-		};
-		if (State->BodyJob && bodyAffected(*State->BodyJob))
-			State->AbortBody(State->LastTime.value_or(Time{}));
-		std::erase_if(State->PreparationTickets, [&](const auto &ticket) {
-			return sourceAffected(ticket.Slot, ticket.Portal);
-		});
-		for (auto prepared = State->PreparedBodies.begin(); prepared != State->PreparedBodies.end();) {
-			if (!bodyAffected(*prepared)) {
-				++prepared;
-				continue;
-			}
-			State->Render.CancelPreparation(prepared->PreparationToken);
-			if (prepared->Route)
-				State->ReleaseShadowRoute(*prepared->Route, State->LastTime.value_or(Time{}));
-			prepared = State->PreparedBodies.erase(prepared);
-		}
 		if (State->OwnedShaders) {
 			auto owner = previousName.IsValid() ? previousName : State->Universe.NameOf(world);
 			for (const auto &binding : State->ContentBindings)
@@ -1608,9 +638,6 @@ namespace engine::render {
 		}
 		std::erase_if(State->ContentBindings, [world](const Impl::ContentBinding &binding) {
 			return binding.World == world;
-		});
-		std::erase_if(State->RetainedBodyPolicies, [world](const auto &policy) {
-			return policy.World == world;
 		});
 		for (auto &source : State->Sources) {
 			std::erase_if(source.Portals, [&](const Impl::DemandedPortal &portal) {
@@ -1632,15 +659,10 @@ namespace engine::render {
 			(void)State->Universe.ClosePresentation(producer.Address);
 			return true;
 		});
-		// A checked rename leaves unrelated compositions intact.
-		if (!previousName.IsValid())
-			for (auto &source : State->Sources)
-				State->RetireCompositions(source);
 		std::erase_if(State->Sources, [&](Impl::Source &source) {
 			if (source.World != world) {
 				return false;
 			}
-			State->RetireCompositions(source, true);
 			source.Runtime.reset();
 			(void)State->Universe.ClosePresentation(source.Address);
 			return true;
@@ -1648,12 +670,6 @@ namespace engine::render {
 	}
 	void PortalImageHost::Clear() {
 		State->InboxUse = {};
-		State->AbortBody(State->LastTime.value_or(Time{}));
-		for (auto &prepared : State->PreparedBodies) {
-			State->Render.CancelPreparation(prepared.PreparationToken);
-			if (prepared.Route) State->ReleaseShadowRoute(*prepared.Route, State->LastTime.value_or(Time{}));
-		}
-		State->PreparedBodies.clear();
 		State->DriverOutbound.clear();
 		while (!State->Sources.empty()) {
 			RemoveViewport(State->Sources.back().Slot);
@@ -1662,12 +678,10 @@ namespace engine::render {
 			RemoveWorld(State->Producers.back().World);
 		}
 		State->ContentBindings.clear();
-		State->RetainedBodyPolicies.clear();
 		State->Resident.Clear();
 		for (const auto remote : State->DriverRouteWorlds)
 			(void)State->Universe.Destroy(remote);
 		State->DriverRouteWorlds.clear();
 		State->DriverBindings = {};
-		State->PendingShadowCancellations.clear();
 	}
 }

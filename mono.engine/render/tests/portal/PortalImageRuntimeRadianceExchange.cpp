@@ -16,12 +16,11 @@ TEST_CASE(
 	bool pressure = false, expiry = false, complete = false, glass = false, spatialOnly = false,
 		 cadence = false, beamOnly = false, particleOnly = false, billboardOnly = false, mirrorOnly = false,
 		 mixedSurface = false, shortSurfaceBudget = false, childGlass = false, resident = false,
-		 carriedBody = false, publishedReplica = false,
-		 alreadyPresented = false, renewal = false, cameraMotion = false, nestedWorld = false,
-		 cancelNested = false, replaceNested = false, timeoutNested = false, moveNested = false,
-		 appearNested = false, foregroundFloor = false, floorDefaultMaterial = false,
-		 floorDefaultLighting = false, productEye = false, retireProducer = false,
-		 replaceProducer = false, retirePending = false, nestedOrdered = false, shadowRoutes = false;
+		 carriedBody = false, publishedReplica = false, alreadyPresented = false, renewal = false,
+		 cameraMotion = false, nestedWorld = false, cancelNested = false, replaceNested = false,
+		 timeoutNested = false, moveNested = false, appearNested = false, foregroundFloor = false,
+		 floorDefaultMaterial = false, floorDefaultLighting = false, productEye = false,
+		 retireProducer = false, replaceProducer = false, retirePending = false, nestedOrdered = false;
 	int seamChange = 0;
 	double expectedRed = .5;
 	double expectedBlue = 0;
@@ -42,9 +41,6 @@ TEST_CASE(
 	}
 	SECTION("ordered body capture retains a cross-world child depth domain") {
 		nestedWorld = nestedOrdered = true;
-	}
-	SECTION("retained shadows follow the delivered tree's original requester chain") {
-		nestedWorld = nestedOrdered = shadowRoutes = true;
 	}
 
 	SECTION("resident parent waits for a cross-world child image") {
@@ -491,12 +487,6 @@ TEST_CASE(
 	auto request = Request();
 	request.Scope = complete ? PortalImageScope::CompleteWorld : PortalImageScope::OpaqueLighting;
 	request.OrderedLayers = nestedOrdered;
-	if (shadowRoutes) {
-		request.RetainedBodyPlayer = "91";
-		producer.SetRetainedBodyAuthorization([&](const auto &requester, std::string_view player) {
-			return requester == worlds.Replies && player == "91";
-		});
-	}
 	if (eyeView) {
 		request.Projection = PortalImageProjection::Eye;
 		request.ClipPlane = {};
@@ -646,15 +636,6 @@ TEST_CASE(
 			resident ? &residentImages : nullptr
 		);
 	}
-	std::optional<world::PresentationAddress> nestedShadowRequester;
-	if (shadowRoutes) {
-		REQUIRE(childProducer);
-		childProducer->SetRetainedBodyAuthorization([&](const auto &requester, std::string_view player) {
-			if (requester.World != worlds.Requests.World || player != "91") return false;
-			nestedShadowRequester = requester;
-			return true;
-		});
-	}
 	if (productEye) {
 		request.Position = {-1.22769022f, 4.00007629f, 2.79496264f};
 		request.Orientation = {0, -.10828726f, 0, .99411976f};
@@ -764,50 +745,6 @@ TEST_CASE(
 		CHECK(child.Images[0] != 0);
 		CHECK(child.Images[1] != 0);
 		CHECK(child.Images[2] != 0);
-		if (shadowRoutes) {
-			const auto now = std::chrono::steady_clock::now();
-			const auto &rootEye = root.Binding.Expected;
-			const auto &childEye = child.Binding.Expected;
-			const auto local =
-				producer.ResolveShadowRoute(worlds.Replies, rootEye, root.Producer, rootEye, now);
-			REQUIRE(local);
-			CHECK(local->Requester == worlds.Replies);
-			CHECK(local->Producer == worlds.Requests);
-			CHECK(local->ParentEye == rootEye);
-			REQUIRE(producer.TakeShadow(worlds.Replies, rootEye, now));
-			const auto route =
-				producer.ResolveShadowRoute(worlds.Replies, rootEye, child.Producer, childEye, now);
-			REQUIRE(route);
-			REQUIRE(nestedShadowRequester);
-			CHECK(route->Requester == *nestedShadowRequester);
-			CHECK(route->Requester != worlds.Replies);
-			CHECK(route->Producer == childEndpoint);
-			CHECK(route->ParentEye == childEye);
-			auto wrongRequester = worlds.Replies;
-			++wrongRequester.Generation;
-			CHECK_FALSE(producer.ResolveShadowRoute(wrongRequester, rootEye, child.Producer, childEye, now));
-			auto wrongEye = childEye;
-			++wrongEye.CameraRevision;
-			CHECK_FALSE(producer.ResolveShadowRoute(worlds.Replies, rootEye, child.Producer, wrongEye, now));
-			CHECK_FALSE(producer.ResolveShadowRoute(worlds.Replies, wrongEye, child.Producer, childEye, now));
-			auto wrongProducer = child.Producer;
-			++wrongProducer.Generation;
-			CHECK_FALSE(producer.ResolveShadowRoute(worlds.Replies, rootEye, wrongProducer, childEye, now));
-			CHECK_FALSE(childProducer->TakeShadow(worlds.Replies, childEye, now));
-			const auto leaf = childProducer->ResolveShadowRoute(
-				route->Requester, route->ParentEye, child.Producer, childEye, now
-			);
-			REQUIRE(leaf);
-			CHECK(leaf->Requester == route->Requester);
-			CHECK(leaf->Producer == childEndpoint);
-			const auto childShadow = childProducer->TakeShadow(leaf->Requester, childEye, now);
-			REQUIRE(childShadow);
-			CHECK(childShadow->Snapshot.Eye == childEye);
-			CHECK(childShadow->Snapshot.Producer == child.Producer);
-			CHECK(childShadow->Snapshot.ExcludedPlayer == "91");
-			CHECK(producer.ResolveShadowRoute(worlds.Replies, rootEye, child.Producer, childEye, now)
-					  .has_value());
-		}
 		const auto &edge = tree->Edges.front();
 		CHECK(edge.Parent == 0);
 		CHECK(edge.Child == 1);
@@ -861,14 +798,6 @@ TEST_CASE(
 		REQUIRE(source.Capture("Door"));
 		CHECK(source.Capture("Door")->Tree == captured->Tree);
 		REQUIRE(worlds.Universe.ClosePresentation(childEndpoint) == world::PresentationStatus::Ok);
-		if (shadowRoutes)
-			CHECK_FALSE(producer.ResolveShadowRoute(
-				worlds.Replies,
-				root.Binding.Expected,
-				child.Producer,
-				child.Binding.Expected,
-				std::chrono::steady_clock::now()
-			));
 		source.Poll(std::chrono::steady_clock::now());
 		CHECK_FALSE(source.Capture("Door"));
 		CHECK(source.Image("Door") == 0);

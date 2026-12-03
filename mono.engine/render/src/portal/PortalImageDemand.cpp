@@ -59,14 +59,6 @@ namespace engine::render {
 		}
 	}
 
-	std::string PortalBodyPlayer(const ecs::Store &store) {
-		const auto *local = store.Resource<scene::LocalPlayer>();
-		const auto *held = store.Resource<scene::CameraCharacterHold>();
-		const auto player = held && held->Active ? held->Player : local ? local->Instance : ecs::NULL_ENTITY;
-		const auto *identity = store.Get<scene::PlayerIdentity>(player);
-		return identity ? std::to_string(identity->UserId) : std::string{};
-	}
-
 	PortalDemandStatus BuildPortalEyeDemand(
 		core::Name cameraKey,
 		const View &eye,
@@ -209,7 +201,6 @@ namespace engine::render {
 		std::span<const scene::SurfaceSlot> slots
 	) {
 		demands.clear();
-		const std::string bodyPlayer = settings.ComposePlayerBody ? PortalBodyPlayer(store) : std::string{};
 		PortalImageDemandCounts counts;
 		std::vector<scene::PortalSeam> seams;
 		scene::GatherPortalSeams(store, seams);
@@ -256,17 +247,10 @@ namespace engine::render {
 				settings.ResidentDestinations.end(),
 				seam.DestinationWorld
 			);
-			const bool composeBody = !bodyPlayer.empty() && resident == settings.ResidentDestinations.end();
-			auto fitted = settings;
-			if (composeBody) {
-				fitted.MaximumExtent = std::min(fitted.MaximumExtent, 256u);
-				fitted.RecursionDepth = 0;
-				fitted.PixelBudget /= 5;
-			}
 			PortalImageDemand demand;
 			PortalDemandHiddenReason hiddenReason;
 			const PortalDemandStatus demandStatus = BuildPortalImageDemand(
-				seam, claim.ImagePortal, viewer, viewer.Slot, fitted, demand, &hiddenReason
+				seam, claim.ImagePortal, viewer, viewer.Slot, settings, demand, &hiddenReason
 			);
 			claim.ImageDemandStatus = demandStatus;
 			claim.ImageHiddenReason = hiddenReason;
@@ -275,13 +259,7 @@ namespace engine::render {
 			claim.ImageDemandCamera = viewer.VisibilityCameraFrame();
 			switch (demandStatus) {
 			case PortalDemandStatus::Ready: {
-				if (composeBody) {
-					demand.Request.OrderedLayers = true;
-					demand.Request.Scope = PortalImageScope::OpaqueLighting;
-					demand.Request.PixelBudget = settings.PixelBudget;
-					demand.Request.EyePlayer = bodyPlayer;
-					demand.Binding.ExpectedScope = PortalImageScope::OpaqueLighting;
-				} else if (resident != settings.ResidentDestinations.end() && viewer.EyePlayer) {
+				if (resident != settings.ResidentDestinations.end() && viewer.EyePlayer) {
 					demand.Request.EyePlayer = std::to_string(*viewer.EyePlayer);
 				}
 				if (const auto *replica = ReplicaOf(store);

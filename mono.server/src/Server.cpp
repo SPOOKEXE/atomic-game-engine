@@ -1,5 +1,4 @@
 #include "ObservationSink.hpp"
-#include "RetainedBodyGrant.hpp"
 
 #include <engine/assets/ChunkStore.hpp>
 #include <engine/assets/Grant.hpp>
@@ -389,7 +388,6 @@ namespace server {
 	Server::~Server() {
 		HostExchange.reset();
 		PlayerPresentations.clear();
-		RetainedBodyGrantState.reset();
 		StopPresentationProducer();
 		ContentShapes.reset();
 		ContentLink.reset();
@@ -2358,7 +2356,6 @@ namespace server {
 				PortalApproaches.erase(approach);
 			}
 			PortalLeases.Drop((uint64_t(client.Generation) << 32) | (uint64_t(client.Index) + 1));
-			if (RetainedBodyGrantState) RetainedBodyGrantState->Drop(client);
 			const auto reply = AdmissionReplies.find(client.Index);
 			if (reply != AdmissionReplies.end() && reply->second.Client == client) {
 				AdmissionReplies.erase(reply);
@@ -3006,40 +3003,12 @@ namespace server {
 				} else {
 					if (!PortalLeases.Commit(request.Claim, peer, PollNow)) return;
 					Players.insert_or_assign(client.Index, Occupant{player, client.Generation});
-					const auto *playerIdentity = store.Get<scene::PlayerIdentity>(player);
-					if (playerIdentity && playerIdentity->UserId > 0) {
-						if (!RetainedBodyGrantState)
-							RetainedBodyGrantState = std::make_unique<RetainedBodyGrants>();
-						(void)RetainedBodyGrantState->Issue(
-							{client,
-							 request.Claim.Transfer,
-							 request.Claim.DestinationIncarnation,
-							 playerIdentity->UserId}
-						);
-					}
 					response.Kind = game::PortalSessionKind::Committed;
 				}
 				response.Player = player;
 			});
 		}
 		ReplyToAdmission(client, game::EncodePortalSession(response));
-	}
-
-	void Server::PruneRetainedBodyGrants() {
-		if (!RetainedBodyGrantState) return;
-		RetainedBodyGrantState->Prune([this](const RetainedBodyGrants::Grant &grant) {
-			const auto player = Players.find(grant.Client.Index);
-			if (player == Players.end() || player->second.Generation != grant.Client.Generation) return false;
-			bool current = false;
-			Worlds().Enter(PrimaryWorld, [&](engine::ecs::Store &store) {
-				if (engine::script::PortalTransferIncarnation(store) != grant.DestinationIncarnation) return;
-				const auto committed = engine::script::PortalTransferPlayer(store, grant.Transfer);
-				const auto *identity = store.Get<engine::scene::PlayerIdentity>(committed);
-				current = committed != engine::ecs::NULL_ENTITY && committed == player->second.Instance &&
-						  identity && identity->UserId == grant.UserId;
-			});
-			return current;
-		});
 	}
 
 	void Server::ProceedThroughPortal(
@@ -4268,7 +4237,6 @@ namespace server {
 	void Server::Shutdown() {
 		if (HostExchange) HostExchange->Disconnect();
 		PlayerPresentations.clear();
-		RetainedBodyGrantState.reset();
 		StopPresentationProducer();
 		if (Driver_ != nullptr && !Replayer_ && !IsHost() && !FlushDataStore()) {
 			ENGINE_ERROR("could not flush the configured DataStore during shutdown");

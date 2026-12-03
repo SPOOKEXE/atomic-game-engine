@@ -923,26 +923,3 @@ TEST_CASE(
 			.Status == PortalInboxStatus::Stale
 	);
 }
-
-TEST_CASE(
-	"retained body identity participates in inbox pending ownership", "[render][portal-inbox][retained-body]"
-) {
-	auto request = Request();
-	request.Scope = PortalImageScope::OpaqueLighting;
-	request.OrderedLayers = true;
-	request.PixelBudget *= 4;
-	PortalImageInbox inbox;
-	const auto ordinary = inbox.Issue(LOCAL, REMOTE, request, START);
-	REQUIRE(ordinary.Status == PortalInboxStatus::Issued);
-	const auto ordinaryBytes = inbox.Usage().PendingBytes;
-	request.RetainedBodyPlayer = "91";
-	const auto retained = inbox.Issue(LOCAL, REMOTE, request, START);
-	REQUIRE(retained.Status == PortalInboxStatus::Issued);
-	CHECK(retained.Request.Key.RequestId != ordinary.Request.Key.RequestId);
-	CHECK(inbox.Usage().PendingBytes == ordinaryBytes + request.RetainedBodyPlayer.size());
-	CHECK(inbox.Issue(LOCAL, REMOTE, request, START).Status == PortalInboxStatus::Busy);
-	request.RetainedBodyPlayer = "92";
-	const auto changed = inbox.Issue(LOCAL, REMOTE, request, START);
-	CHECK(changed.Status == PortalInboxStatus::Issued);
-	CHECK(changed.Request.Key.RequestId != retained.Request.Key.RequestId);
-}

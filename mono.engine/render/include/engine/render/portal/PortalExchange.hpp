@@ -74,10 +74,6 @@ namespace engine::render {
 		// Applies to eye and seam captures; shadows and child views retain the body.
 		// Empty selects no player. ECS handles never cross this boundary.
 		std::string EyePlayer;
-		// Explicit retained-body profile. The producer must authorize this account
-		// for the exact requesting endpoint before removing its colour and shadow rows.
-		// Empty preserves ordinary primary-eye visibility and shadow behavior.
-		std::string RetainedBodyPlayer{};
 		// Matches this request to its eventual reply and source revisions.
 		PortalExchangeKey Key;
 		// Scene layers the producer must include in the image.

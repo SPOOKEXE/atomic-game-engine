@@ -17,8 +17,6 @@ namespace engine::render {
 			Clear();
 			return progress;
 		}
-		state.ExpireShadows(now);
-		state.AdvanceShadowTransfers(now, progress);
 		std::erase_if(state.FailureReplies, [&](Impl::Capture &capture) {
 			if (now >= capture.Deadline) {
 				++progress.Refused;
@@ -27,15 +25,6 @@ namespace engine::render {
 			return state.Send(capture, progress) != world::PresentationStatus::Full;
 		});
 		std::erase_if(state.Captures, [&](Impl::Capture &capture) {
-			if (!state.Authorized(capture.ReplyTo, capture.RetainedBodyPlayer)) {
-				if (now >= capture.Deadline) {
-					state.Cancel(capture);
-					++progress.Refused;
-					return true;
-				}
-				state.DenyRetainedBody(capture);
-				return state.Send(capture, progress) != world::PresentationStatus::Full;
-			}
 			if (capture.Token == 0 && now >= capture.Deadline) {
 				state.Cancel(capture);
 				++progress.Refused;
@@ -74,32 +63,9 @@ namespace engine::render {
 		using Job = Impl::Job;
 		std::vector<Job *> jobs;
 		for (size_t slot = 0; slot < state.Pending.size(); ++slot) {
-			std::array<std::vector<std::byte>, MAX_PORTAL_CAPTURE_TREE_DEPTH + 1> shadowPulls;
-			std::array<PortalShadowReplyExpectation, MAX_PORTAL_CAPTURE_TREE_DEPTH + 1> shadowExpected;
-			size_t shadowCount = 0;
-			for (const auto &transfer : state.Transfers) {
-				if (!state.Pending[slot].Source || !transfer ||
-					transfer->Hop.Requester != state.Pending[slot].Replies ||
-					transfer->Phase != Impl::ShadowTransferPhase::WaitChild || now >= transfer->Deadline ||
-					!state.TransferCurrent(*transfer, false))
-					continue;
-				std::string error;
-				if (!EncodePortalShadowPull(transfer->Forwarded, shadowPulls[shadowCount], error)) continue;
-				shadowExpected[shadowCount] = {
-					transfer->Hop.Producer,
-					transfer->Hop.Requester,
-					transfer->ChildCorrelation,
-					shadowPulls[shadowCount]
-				};
-				++shadowCount;
-			}
-			const auto expectedShadow = std::span(shadowExpected).first(shadowCount);
 			auto &pending = state.Pending[slot];
 			if (!pending.Work) {
-				if (pending.Source) {
-					(void)pending.Source->PollExpected(now, expectedShadow);
-					state.CollectShadowReply(*pending.Source);
-				}
+				if (pending.Source) (void)pending.Source->Poll(now);
 				continue;
 			}
 			auto &job = *pending.Work;
@@ -132,7 +98,7 @@ namespace engine::render {
 			}
 			job.Waiting = false;
 			if (pending.Source) {
-				for (const auto &completion : pending.Source->PollExpected(now, expectedShadow)) {
+				for (const auto &completion : pending.Source->Poll(now)) {
 					for (auto &child : job.Children) {
 						if (child.RequestId != completion.RequestId) continue;
 						child.Version = completion.Version;
@@ -159,18 +125,11 @@ namespace engine::render {
 						}
 					}
 				}
-				state.CollectShadowReply(*pending.Source);
 			}
 			jobs.push_back(&job);
 		}
 		for (auto &message : state.Universe.TakePresentation(state.Requests)) {
 			++progress.Requests;
-			PortalShadowPull pull;
-			std::string pullError;
-			if (DecodePortalShadowPull(message.Payload, pull, pullError)) {
-				state.StartShadowPull(message, std::move(pull), now, progress);
-				continue;
-			}
 			PortalImageRequest request;
 			std::string error;
 			if (!ReplySlot(message.From.Channel) ||
@@ -190,13 +149,11 @@ namespace engine::render {
 			if (state.EyeDiagnostic && request.Key.PortalKey == "viewport-eye" &&
 				state.EyeDiagnosticCount++ < 64)
 				ENGINE_WARN(
-					"portal eye producer received world={} request={} from={} eye_player={} "
-					"retained_player={}",
+					"portal eye producer received world={} request={} from={} eye_player={}",
 					state.Requests.World,
 					request.Key.RequestId,
 					message.From.Channel,
-					request.EyePlayer,
-					request.RetainedBodyPlayer
+					request.EyePlayer
 				);
 			Impl::Capture capture;
 			capture.ReplyTo = std::move(message.From);
@@ -208,13 +165,7 @@ namespace engine::render {
 			capture.Reply.Scope = request.Scope;
 			capture.TransferEye = request.TransferEye;
 			if (request.TransferEye) core::Metrics::Count("render.portal.transfer-eye.received", 1);
-			capture.RetainedBodyPlayer = request.RetainedBodyPlayer;
 			capture.Deadline = now + CAPTURE_TIMEOUT;
-			if (!state.Authorized(capture.ReplyTo, request.RetainedBodyPlayer)) {
-				state.DenyRetainedBody(capture);
-				state.SendFailure(capture, progress);
-				continue;
-			}
 			ENGINE_TRACE(
 				"portal image producer received: {} {} request {}",
 				capture.ReplyTo.Channel,
@@ -229,9 +180,7 @@ namespace engine::render {
 				published.Session,
 				published.Generation
 			};
-			if (request.OrderedLayers &&
-				(request.RecursionDepth != 0 || !request.RetainedBodyPlayer.empty()) &&
-				state.EndpointBindings &&
+			if (request.OrderedLayers && request.RecursionDepth != 0 && state.EndpointBindings &&
 				std::none_of(
 					state.EndpointBindings->Exports.begin(),
 					state.EndpointBindings->Exports.end(),
@@ -284,22 +233,16 @@ namespace engine::render {
 					  job.Request.Frustum,
 					  job.Request.ClipPlane,
 					  job.Request.Projection},
-					 {},
-					 job.Request.RetainedBodyPlayer}
+					 {}}
 				);
 			}
 			jobs.push_back(&job);
 		}
-		state.AdvanceShadowTransfers(now, progress);
 		if (jobs.empty()) {
 			return progress;
 		}
 		for (auto *entry : jobs) {
 			auto &job = *entry;
-			if (!state.Authorized(job.Output.ReplyTo, job.Request.RetainedBodyPlayer)) {
-				job.Failure = "retained body authorization was withdrawn";
-				continue;
-			}
 			const auto profile = CaptureProfile(job.Request);
 			if (!state.PipelineReady[profile]) {
 				state.PipelineReady[profile] =
@@ -470,7 +413,6 @@ namespace engine::render {
 								demand.Request.OrderedLayers = true;
 								demand.Request.Scope = PortalImageScope::OpaqueLighting;
 								demand.Request.EyePlayer = job.Request.EyePlayer;
-								demand.Request.RetainedBodyPlayer = job.Request.RetainedBodyPlayer;
 								demand.Binding.ExpectedScope = PortalImageScope::OpaqueLighting;
 							}
 							Impl::Child child;
@@ -714,7 +656,6 @@ namespace engine::render {
 						fitted.Request.KnownImage = originalRequest.KnownImage;
 						fitted.Request.Scope = originalRequest.Scope;
 						fitted.Request.EyePlayer = std::move(originalRequest.EyePlayer);
-						fitted.Request.RetainedBodyPlayer = std::move(originalRequest.RetainedBodyPlayer);
 						fitted.Request.OrderedLayers = originalRequest.OrderedLayers;
 						fitted.Request.TransferEye = originalRequest.TransferEye;
 						if (originalRequest.Entrance && fitted.Request.Entrance)
@@ -799,7 +740,6 @@ namespace engine::render {
 			std::vector<scene::DrawInstance> joinedInstances;
 			std::vector<core::CFrame> joinedJoints;
 			PortalDrawSelection bodySelection{job.Request.EyePlayer, {}};
-			bodySelection.RetainedBodyPlayer = job.Request.RetainedBodyPlayer;
 			view.DirectionalShadowBounds.reset();
 			view.EyeHiddenRows = {};
 			if (!job.Request.Geometry.empty()) {
@@ -842,43 +782,6 @@ namespace engine::render {
 				core::Metrics::Count("render.portal_geometry.bytes", job.Request.Geometry.size());
 				core::Metrics::Count("render.portal_geometry.rows", bodySelection.Appended);
 				core::Metrics::Count("render.portal_geometry.replaced", bodySelection.Replaced);
-			}
-			if (!job.Request.RetainedBodyPlayer.empty()) {
-				if (!state.Authorized(job.Output.ReplyTo, job.Request.RetainedBodyPlayer)) {
-					state.DenyRetainedBody(job.Output);
-					state.SendFailure(job.Output, progress);
-					continue;
-				}
-				if (job.Request.Geometry.empty())
-					joinedInstances.assign(view.Instances.begin(), view.Instances.end());
-				std::vector<scene::DrawInstance> drawable;
-				for (const auto &row : joinedInstances) {
-					core::Vector3 meshExtent;
-					if (!row.Mesh.IsValid() ||
-						state.Render.MeshExtentOf(row.Mesh, meshExtent, view.ContentOwnerOf(row.SourceWorld)))
-						drawable.push_back(row);
-				}
-				view.DirectionalShadowBounds = graph::BoundsOfAll(drawable);
-				std::string error;
-				bool removed = false;
-				const auto entered = state.Universe.Enter(state.World, [&](ecs::Store &store) {
-					removed = RemoveRetainedPortalBody(
-						store,
-						job.Request.RetainedBodyPlayer,
-						joinedInstances,
-						bodySelection.RetainedBodyRows,
-						bodySelection.Hidden,
-						error
-					);
-				});
-				if (entered != world::WorldStatus::Ok || !removed) {
-					job.Output.Reply.Status = PortalImageStatus::Unavailable;
-					job.Output.Reply.Diagnostic = error.empty() ? "retained body source unavailable" : error;
-					state.SendFailure(job.Output, progress);
-					continue;
-				}
-				view.Instances = joinedInstances;
-				view.EyeHiddenRows = bodySelection.Hidden;
 			}
 			view.Lights = state.Frames[index].Camera.Lights;
 			view.LensTimeSeconds = static_cast<float>(state.Frames[index].PresentationSeconds);
@@ -961,9 +864,6 @@ namespace engine::render {
 				view.CameraFrame.Position.Z
 			);
 			job.Output.Reply.ContentRevision = ScenePresentationSignature(view, signatureState);
-			for (unsigned char byte : job.Request.RetainedBodyPlayer)
-				job.Output.Reply.ContentRevision =
-					scene::MixSignature(job.Output.Reply.ContentRevision, byte);
 			if (view.DirectionalShadowBounds) {
 				const auto &bounds = *view.DirectionalShadowBounds;
 				for (float component :
@@ -1126,26 +1026,17 @@ namespace engine::render {
 					LayerCaptureNode(0),
 					LayerCaptureNode(1),
 					LayerCaptureNode(2),
-					core::Name("portal-overlay-export"),
-					ShadowCaptureNode()
+					core::Name("portal-overlay-export")
 				};
 				const bool overlay = interface && interface->HasWorldOverlay();
-				const bool shadow = !job.Request.RetainedBodyPlayer.empty();
 				const size_t colourCount = overlay ? 5 : 4;
-				const size_t count = colourCount + shadow;
-				if (!overlay) nodes[4] = ShadowCaptureNode();
+				const size_t count = colourCount;
 				uint64_t chargedPixels = uint64_t(job.Request.Width) * job.Request.Height * colourCount;
 				for (const auto &child : job.Children)
 					chargedPixels += child.Demand.Request.PixelBudget;
 				if (chargedPixels > job.Request.PixelBudget) {
 					job.Output.Reply.Status = PortalImageStatus::BudgetExceeded;
 					job.Output.Reply.Diagnostic = "destination spatial overlay exceeds capture pixel budget";
-					state.SendFailure(job.Output, progress);
-					continue;
-				}
-				if (shadow && !state.ReserveRoutes(job.Output)) {
-					job.Output.Reply.Status = PortalImageStatus::BudgetExceeded;
-					job.Output.Reply.Diagnostic = "source shadow route budget or identity refused capture";
 					state.SendFailure(job.Output, progress);
 					continue;
 				}
@@ -1170,11 +1061,6 @@ namespace engine::render {
 							}
 						}
 						if (!job.Failure.empty()) break;
-						if (shadow &&
-							!state.AppendRoutes(job.Output, child, state.Pending[job.Slot].Replies)) {
-							job.Failure = "nested source shadow route identity refused capture";
-							break;
-						}
 						const auto offset = static_cast<uint8_t>(tree.Nodes.size());
 						child.Edge.Parent = 0;
 						child.Edge.Child = offset;
@@ -1194,14 +1080,7 @@ namespace engine::render {
 						continue;
 					}
 				}
-				if (shadow && !state.ReserveShadow(job.Output, view)) {
-					job.Output.Reply.Status = PortalImageStatus::BudgetExceeded;
-					job.Output.Reply.Diagnostic =
-						"source shadow retention budget or identity refused capture";
-					state.SendFailure(job.Output, progress);
-					continue;
-				}
-				std::array<uint64_t, 6> tokens{};
+				std::array<uint64_t, 5> tokens{};
 				if (state.Render.QueueResourceImages(
 						view.Pipeline,
 						std::span(nodes).first(count),
@@ -1214,7 +1093,6 @@ namespace engine::render {
 						tokens.begin() + 1, job.Output.LayerTokens.size(), job.Output.LayerTokens.begin()
 					);
 					job.Output.OverlayToken = overlay ? tokens[4] : 0;
-					job.Output.ShadowToken = shadow ? tokens[colourCount] : 0;
 				}
 			} else {
 				job.Output.Token = state.Render.QueueResourceImage(

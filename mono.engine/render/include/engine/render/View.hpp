@@ -493,13 +493,9 @@ namespace engine::render {
 		// Whether to replace the renderer's current lighting for this view.
 		bool OverrideLighting = false;
 
-		// Complete shadow domain in this world's coordinates. Source and body passes
-		// share this bound to reproduce the native combined scene's raster grid.
+		// Complete shadow domain in this world's coordinates.
 		// Must be finite, ordered and contain every drawable row in this view.
 		std::optional<core::AABB> DirectionalShadowBounds;
-		// Renderer-local imported source depth, combined with this view's body casters.
-		// Requires the exact imported domain in DirectionalShadowBounds.
-		uint64_t ImportedDirectionalShadow = 0;
 
 		// The editor's ground grid, drawn in this view or not drawn at all.
 		//

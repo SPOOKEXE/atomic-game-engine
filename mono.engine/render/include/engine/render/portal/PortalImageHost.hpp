@@ -1,6 +1,5 @@
 #pragma once
 
-#include <engine/render/portal/PortalCaptureTreeCompose.hpp>
 #include <engine/render/portal/PortalImageDemand.hpp>
 #include <engine/render/portal/PortalImageRuntime.hpp>
 
@@ -26,10 +25,6 @@ namespace engine::render {
 		std::span<const scene::DrawInstance> Instances;
 		// Joint poses referenced by the copied body rows.
 		std::span<const core::CFrame> JointFrames;
-		// A remote producer's image is a round trip old when it lands. When set,
-		// the request asks for layers without the body and `ComposeEyeBody` draws
-		// the body's current rows over them, so it keeps up with the viewer.
-		bool ComposeBody = false;
 	};
 
 	// One render-owner adapter shared by all viewports. The universe's presentation
@@ -52,14 +47,6 @@ namespace engine::render {
 		// Advertise this local world's producer without requiring a local viewport.
 		// Host control traffic authenticates and distributes the returned endpoint.
 		world::PresentationAddress Serve(world::WorldId world);
-		// Trusted local-world policy for retained body exclusion, defaulting to denial.
-		// Copies the policy for current and future producers of this store incarnation.
-		// Replacing it cancels producer work; RemoveWorld and Clear discard it.
-		// Returns false for nonlocal worlds or a full MAX_IMPORTED_PORTAL_IMAGES policy budget.
-		bool SetRetainedBodyAuthorization(
-			world::WorldId world, PortalImageProducer::RetainedBodyAuthorization authorize
-		);
-
 		// Applies to existing and subsequently opened local producers for this world.
 		// Bindings are copied and retire with RemoveWorld or Clear.
 		void SetContentOwner(
@@ -108,59 +95,6 @@ namespace engine::render {
 		bool HasPendingUploads() const;
 		// Borrows the latest accepted image for a viewport portal, or zero.
 		uint64_t Image(size_t viewSlot, core::Name portal) const;
-		// Render current destination-space body rows against this portal's accepted layers.
-		// The host owns the result until replacement, expiry or viewport/world removal.
-		// A refusal returns a compatible preceding result, or zero before the first success.
-		uint64_t ComposeBodyImage(core::Name portal, const View &body);
-		// Draws the current body rows of `geometry` into the latest eye image of
-		// `viewSlot`, when that image is layers its producer rendered without the
-		// body (see `PortalEyeGeometrySource::ComposeBody`). Zero otherwise, and
-		// the caller shows the image as it arrived.
-		uint64_t ComposeEyeBody(
-			world::WorldId source,
-			size_t viewSlot,
-			core::Name destination,
-			const PortalEyeGeometrySource &geometry
-		);
-		// Copies body geometry immediately, then pulls the accepted tree's source shadows.
-		// One job may be active. Pump advances it; the accepted capture has a fixed
-		// ten-second lease shared by subsequent poses, never renewed by another job.
-		PortalTreeCompositionStatus
-		BeginBodyComposition(core::Name portal, const View &body, Time now, uint64_t &job);
-		// Complete is delivered once. Its image is borrowed from the host, which owns
-		// it until composition replacement or viewport/world retirement.
-		PortalTreeCompositionProgress PollBodyComposition(uint64_t job, Time now);
-		// Cancels a queued or active body-composition job.
-		void CancelBodyComposition(uint64_t job);
-
-		// Pull and retain immutable source shadows using this admitted reference
-		// body only for directional fitting. It does not retain a display pose.
-		PortalTreeCompositionStatus
-		BeginBodyPreparation(core::Name portal, const View &referenceBody, Time now, uint64_t &preparation);
-		// Polls shadow preparation until completion or refusal.
-		PortalTreeCompositionProgress PollBodyPreparation(uint64_t preparation, Time now);
-		// Cancels an active shadow-preparation job.
-		void CancelBodyPreparation(uint64_t preparation);
-		// Copies the newest body only after preparation completes. The renderer
-		// rechecks every fitted shadow domain before recording this pose.
-		PortalTreeCompositionStatus
-		BeginPreparedBodyComposition(uint64_t preparation, const View &body, Time now, uint64_t &job);
-		// Queue only the accepted portal identity. The caller keeps the borrowed
-		// pose until this FIFO ticket is ready, then supplies current data below.
-		PortalTreeCompositionStatus
-		QueueBodyPreparation(core::Name portal, size_t viewSlot, Time now, uint64_t &ticket);
-		// Polls the FIFO preparation ticket without borrowing the body pose.
-		PortalTreeCompositionProgress PollBodyPreparationTicket(uint64_t ticket, Time now);
-		// Starts preparation once the FIFO ticket has been admitted.
-		PortalTreeCompositionStatus BeginQueuedBodyPreparation(
-			uint64_t ticket, const View &referenceBody, Time now, uint64_t &preparation
-		);
-		// Withdraws a queued preparation ticket.
-		void CancelBodyPreparationTicket(uint64_t ticket);
-		// Releases reusable source maps so another FIFO ticket may prepare. A composed
-		// image remains displayed until its normal portal retirement.
-		void ReleaseBodyPreparation(uint64_t preparation);
-
 		// Requires a completed current request. Pump first to retire expired receipts.
 		uint64_t CurrentImage(size_t viewSlot, core::Name portal) const;
 		// Accepted image and camera for this viewport, including retained replies

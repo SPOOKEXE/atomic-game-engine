@@ -238,36 +238,3 @@ TEST_CASE("capture tree preflight charges expanded ambient planes", "[render][po
 	CHECK_FALSE(DecodePortalCaptureTree(wire, decoded, error));
 	CHECK(decoded == tree);
 }
-
-TEST_CASE(
-	"capture trees bind retained body exclusion across every node", "[render][portal-tree][retained-body]"
-) {
-	auto tree = Tree();
-	for (auto &node : tree.Nodes)
-		node.RetainedBodyPlayer = "91";
-	std::vector<std::byte> wire;
-	std::string error;
-	REQUIRE(EncodePortalCaptureTree(tree, wire, error));
-	PortalCaptureTree decoded;
-	REQUIRE(DecodePortalCaptureTree(wire, decoded, error));
-	CHECK(decoded == tree);
-	const auto &root = tree.Nodes.front();
-	PortalCaptureTreeAdmission admission{
-		root.Layers.Opaque.Key,
-		1,
-		1,
-		root.Camera,
-		{root.Producer.World, root.Producer.Channel, root.Producer.Session, root.Producer.Generation},
-		4,
-		MAX_PORTAL_IMAGE_PIXELS,
-		"91"
-	};
-	PortalCaptureTreeMeasure measured;
-	REQUIRE(MatchPortalCaptureTree(wire, admission, [](auto) { return true; }, measured, error));
-	admission.RetainedBodyPlayer = "92";
-	CHECK_FALSE(MatchPortalCaptureTree(wire, admission, [](auto) { return true; }, measured, error));
-	tree.Nodes.back().RetainedBodyPlayer = "92";
-	CHECK_FALSE(EncodePortalCaptureTree(tree, wire, error));
-	tree.Nodes.back().RetainedBodyPlayer = "091";
-	CHECK_FALSE(ValidPortalCaptureTree(tree));
-}

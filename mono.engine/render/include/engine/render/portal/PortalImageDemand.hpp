@@ -17,10 +17,8 @@ namespace engine::render {
 		uint32_t RecursionDepth = 2;
 		// Pixel ceiling shared by the root and recursive captures.
 		uint32_t PixelBudget = MAX_PORTAL_IMAGE_PIXELS;
-		// Whether to combine the player's retained body with the capture.
-		bool ComposePlayerBody = false;
-		// These admitted destinations render on this device at the requested camera.
-		// Capture their complete world and body together instead of delayed body layers.
+		// These admitted destinations render on this device at the requested camera,
+		// so their captures leave out the viewer's own body.
 		std::span<const core::Name> ResidentDestinations{};
 	};
 
@@ -52,10 +50,6 @@ namespace engine::render {
 	// in source coordinates so its producer can forward that pose into child views.
 	// Foreign rows and local synthetic copies are omitted. Output is transactional;
 	// no crossing geometry produces an empty payload, not an encoded empty picture.
-	// The player whose body portal captures leave out for the viewer to compose:
-	// the held subject while a camera hold lasts, else the local player. Empty
-	// when neither carries an identity.
-	std::string PortalBodyPlayer(const ecs::Store &store);
 
 	// Encodes the retained body's draw rows for an eye whose destination is the
 	// store's own world; any other destination gets no rows. Refusal leaves `out`
