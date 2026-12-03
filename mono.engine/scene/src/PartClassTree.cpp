@@ -2,6 +2,7 @@
 // effect classes appended after the properties, and the class id accessors.
 
 #include "PartInternal.hpp"
+#include <engine/scene/portals/Wormhole.hpp>
 
 #include <engine/scene/SurfaceAppearance.hpp>
 
@@ -913,6 +914,8 @@ namespace engine::scene {
 			RegisterSoftBodyClasses(instance);
 			// IK bone controllers. Appended to keep existing class ids.
 			RegisterBoneControllerClasses(instance);
+			// Wormhole mouths. Appended to keep existing class ids.
+			RegisterWormholeClasses(pvInstance);
 
 			return part;
 		}

@@ -833,6 +833,9 @@ end
 declare extern type Enum_WeatherTopBoundary extends EnumItem with
 end
 
+declare extern type Enum_WormholeShape extends EnumItem with
+end
+
 declare extern type Enum_ZIndexBehavior extends EnumItem with
 end
 
@@ -1416,6 +1419,14 @@ declare Enum: {
 	WeatherTopBoundary: {
 		Closed: Enum_WeatherTopBoundary,
 		Escape: Enum_WeatherTopBoundary,
+	},
+	WormholeShape: {
+		Sphere: Enum_WormholeShape,
+		Disc: Enum_WormholeShape,
+		Box: Enum_WormholeShape,
+		Prism: Enum_WormholeShape,
+		Torus: Enum_WormholeShape,
+		Cylinder: Enum_WormholeShape,
 	},
 	ZIndexBehavior: {
 		Global: Enum_ZIndexBehavior,
@@ -2848,6 +2859,19 @@ declare extern type IKCustomBoneController extends Instance with
 	Target: Instance
 	Tolerance: number
 	Weight: number
+end
+
+declare extern type Wormhole extends PVInstance with
+	Depth: number
+	Destination: Instance
+	read DestinationWorld: string
+	write DestinationWorld: string?
+	Enabled: boolean
+	LensRadius: number
+	Shape: Enum_WormholeShape
+	Size: Vector3
+	Softness: number
+	Squash: number
 end
 
 declare extern type ShaderScript extends Instance with
@@ -5119,6 +5143,7 @@ type CreatableInstances = {
 	SoftBodyLayer: SoftBodyLayer,
 	IKHierarchyBoneController: IKHierarchyBoneController,
 	IKCustomBoneController: IKCustomBoneController,
+	Wormhole: Wormhole,
 	ShaderScript: ShaderScript,
 	ShaderModule: ShaderModule,
 	MaterialLayer: MaterialLayer,

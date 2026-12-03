@@ -26,6 +26,7 @@
 #include <engine/scene/content/ShaderLens.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/environment/LightingEffects.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
 
 #include <array>
 
@@ -156,6 +157,12 @@ namespace engine::scene {
 		std::array<ShaderLensState, MAX_SCENE_SHADER_LENSES> ShaderLenses{};
 		// Number of leading entries in ShaderLenses selected for this presentation frame.
 		size_t ShaderLensCount = 0;
+
+		// Wormhole mouth pairs, resolved like the lenses so a renderer never
+		// reads the instance tree. Same-world only for now.
+		std::array<WormholeState, MAX_SCENE_WORMHOLES> Wormholes{};
+		// Number of leading entries in Wormholes selected for this presentation frame.
+		size_t WormholeCount = 0;
 	};
 
 	// Resolves the `Lighting` service into the values a renderer consumes.

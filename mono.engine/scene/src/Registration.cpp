@@ -38,6 +38,7 @@
 #include <engine/scene/content/PublishedCatalogue.hpp>
 #include <engine/scene/content/RenderPasses.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/environment/LightEmitter.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/SurfaceTable.hpp>
@@ -2605,6 +2606,8 @@ namespace engine::scene {
 		RegisterSoftBodyComponents();
 		// Appended for the same reason: IK bone controllers.
 		RegisterBoneControllerComponents();
+		// Appended for the same reason: wormhole mouths.
+		RegisterWormholeComponents();
 	}
 
 	void RegisterSceneClasses() {

@@ -337,6 +337,7 @@ state until v0.19.
 | `scene.WeldConstraint` | 24 | 8 | yes | yes | . | . | A direct rigid link between two parts whose initial relative frame is captured by the physics world. |
 | `scene.WorldBounds` | 4 | 4 | yes | yes | . | . | Resource: how far the world reaches from the origin on each axis. Camera framing, the bounce loop and wire quantisation all read it. |
 | `scene.WorldMembershipMemo` | 112 | 8 | yes | . | . | . | Resource: what `SyncWorldMembership` last compared the tree against. Saves nothing and loads empty, so the first sync after a load walks the tree. |
+| `scene.Wormhole` | 48 | 8 | yes | . | yes | . | One wormhole mouth: the other mouth it pairs with (this one is side A), the far world's name, the mouth shape and size, and the throat's depth, squash, rim softness and lens radius. Resolved into a bounded pair snapshot the renderer lenses and captures from. |
 
 ## `script`
 

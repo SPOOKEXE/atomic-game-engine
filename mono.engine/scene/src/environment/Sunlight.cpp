@@ -163,6 +163,7 @@ namespace engine::scene {
 		lighting.EnvironmentState = EnvironmentOf(store);
 		lighting.VolumeCount = ResolveVolumes(store, lighting.Volumes);
 		lighting.ShaderLensCount = ResolveShaderLenses(store, lighting.ShaderLenses);
+		lighting.WormholeCount = ResolveWormholes(store, lighting.Wormholes);
 
 		if (const Sun *override = store.Resource<Sun>()) {
 			lighting.Direction = Normalised(override->Direction);

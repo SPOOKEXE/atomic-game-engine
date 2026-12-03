@@ -1,0 +1,156 @@
+#include <engine/core/Bytes.hpp>
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Components.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/Part.hpp>
+#include <engine/scene/Registration.hpp>
+#include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
+#include <engine/testing/Suite.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <array>
+#include <limits>
+
+TEST_SUITE_ID("engine.scene.wormhole")
+
+namespace {
+	using engine::core::ByteReader;
+	using engine::core::ByteWriter;
+	using engine::core::CFrame;
+	using engine::core::Name;
+	using engine::core::Vector3;
+	using engine::ecs::Classes;
+	using engine::ecs::Components;
+	using engine::ecs::Entity;
+	using engine::ecs::Store;
+	using engine::scene::Transform;
+	using engine::scene::Wormhole;
+	using engine::scene::WormholeShape;
+	using engine::scene::WormholeState;
+
+	Entity Mouth(Store &store, Vector3 position) {
+		const Entity mouth = store.CreateInstance(Classes::Find(Name("Wormhole")), "Mouth");
+		store.Set(mouth, Transform{.Frame = CFrame{position}});
+		return mouth;
+	}
+
+	bool SetDestination(Store &store, Entity mouth, Entity target) {
+		return store.SetProperty(mouth, Name("Destination"), &target, sizeof(target));
+	}
+}
+
+TEST_CASE("wormhole pairs resolve once, from the mouth that names the other", "[scene][wormhole]") {
+	engine::scene::RegisterSceneClasses();
+	Store store("wormhole.resolve");
+	const Entity a = Mouth(store, {0, 0, 0});
+	const Entity b = Mouth(store, {50, 0, 0});
+	const Entity lonely = Mouth(store, {-50, 0, 0});
+	REQUIRE(SetDestination(store, a, b));
+	REQUIRE(SetDestination(store, b, a));
+	store.GetMutable<Wormhole>(a)->Shape = WormholeShape::Torus;
+	store.GetMutable<Wormhole>(a)->Depth = 2.0f;
+
+	std::array<WormholeState, engine::scene::MAX_SCENE_WORMHOLES> resolved;
+	REQUIRE(engine::scene::ResolveWormholes(store, resolved) == 1);
+	const bool aFirst = a.Id < b.Id;
+	CHECK(resolved[0].EntityA == (aFirst ? a.Id : b.Id));
+	CHECK(resolved[0].EntityB == (aFirst ? b.Id : a.Id));
+	CHECK(resolved[0].FrameB.Position == (aFirst ? Vector3{50, 0, 0} : Vector3{0, 0, 0}));
+	if (aFirst) {
+		CHECK(resolved[0].Shape == WormholeShape::Torus);
+		CHECK(resolved[0].Depth == 2.0f);
+	}
+
+	// A mouth already in a pair cannot be claimed again, and a disabled end
+	// takes the whole pair out.
+	REQUIRE(SetDestination(store, lonely, a));
+	CHECK(engine::scene::ResolveWormholes(store, resolved) == 1);
+	store.GetMutable<Wormhole>(b)->Enabled = false;
+	REQUIRE(engine::scene::ResolveWormholes(store, resolved) == 1);
+	CHECK(resolved[0].EntityA == lonely.Id);
+	CHECK(resolved[0].EntityB == a.Id);
+
+	// The lighting snapshot carries the same pairs.
+	CHECK(engine::scene::LightingOf(store).WormholeCount == 1);
+}
+
+TEST_CASE("wormhole properties refuse what the march cannot walk", "[scene][wormhole]") {
+	engine::scene::RegisterSceneClasses();
+	Store store("wormhole.properties");
+	const Entity a = Mouth(store, {0, 0, 0});
+	const Entity b = Mouth(store, {10, 0, 0});
+	const Entity part = store.CreateInstance(engine::scene::PartClass(), "Part");
+
+	CHECK_FALSE(SetDestination(store, a, a));
+	CHECK_FALSE(SetDestination(store, a, part));
+	CHECK(SetDestination(store, a, b));
+	CHECK(SetDestination(store, a, engine::ecs::NULL_ENTITY));
+
+	const Vector3 flat{1, 0, 1};
+	CHECK_FALSE(store.SetProperty(a, Name("Size"), &flat, sizeof(flat)));
+	const Vector3 box{2, 1, 0.05f};
+	CHECK(store.SetProperty(a, Name("Size"), &box, sizeof(box)));
+	CHECK(store.Get<Wormhole>(a)->Size == box);
+
+	const Name prism("Prism");
+	CHECK(store.SetProperty(a, Name("Shape"), &prism, sizeof(prism)));
+	CHECK(store.Get<Wormhole>(a)->Shape == WormholeShape::Prism);
+	const Name hexagon("Hexagon");
+	CHECK_FALSE(store.SetProperty(a, Name("Shape"), &hexagon, sizeof(hexagon)));
+
+	const float squash = 100.0f;
+	CHECK(store.SetProperty(a, Name("Squash"), &squash, sizeof(squash)));
+	CHECK(store.Get<Wormhole>(a)->Squash == 20.0f);
+}
+
+TEST_CASE("wormhole rows round trip and invalid rows are refused", "[scene][wormhole]") {
+	engine::scene::RegisterSceneClasses();
+	const auto &type = Components::Describe(Components::Of<Wormhole>());
+	REQUIRE(type.Write != nullptr);
+	REQUIRE(type.Read != nullptr);
+
+	Wormhole mouth{
+		.Destination = Entity{42},
+		.DestinationWorld = Name("far"),
+		.Size = {1.5f, 2.0f, 0.1f},
+		.Depth = 0.25f,
+		.Squash = 0.6f,
+		.Softness = 0.05f,
+		.LensRadius = 9.0f,
+		.Shape = WormholeShape::Box,
+		.Enabled = false,
+	};
+	ByteWriter writer;
+	type.Write(writer, &mouth, 1);
+	Wormhole decoded;
+	ByteReader reader(writer.Bytes());
+	type.Read(reader, &decoded, 1);
+	REQUIRE_FALSE(reader.Failed());
+	CHECK(decoded.Destination == Entity{42});
+	CHECK(decoded.DestinationWorld == Name("far"));
+	CHECK(decoded.Size == mouth.Size);
+	CHECK(decoded.Depth == mouth.Depth);
+	CHECK(decoded.Squash == mouth.Squash);
+	CHECK(decoded.Softness == mouth.Softness);
+	CHECK(decoded.LensRadius == mouth.LensRadius);
+	CHECK(decoded.Shape == WormholeShape::Box);
+	CHECK_FALSE(decoded.Enabled);
+
+	for (const auto corrupt :
+		 {+[](Wormhole &row) { row.Depth = std::numeric_limits<float>::quiet_NaN(); },
+		  +[](Wormhole &row) { row.Squash = 0.0f; },
+		  +[](Wormhole &row) { row.Size.Y = -1.0f; },
+		  +[](Wormhole &row) { row.Shape = static_cast<WormholeShape>(9); }}) {
+		Wormhole bad = mouth;
+		corrupt(bad);
+		ByteWriter badWriter;
+		type.Write(badWriter, &bad, 1);
+		ByteReader badReader(badWriter.Bytes());
+		Wormhole ignored;
+		type.Read(badReader, &ignored, 1);
+		CHECK(badReader.Failed());
+	}
+}

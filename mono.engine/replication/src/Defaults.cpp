@@ -270,6 +270,8 @@ namespace engine::replication {
 			component == "weather.StatefulInitializationFailure" || component == "weather.EpochHistory")
 			return true;
 		if (component == "ecs.ClientLocal" || component == "ecs.InstanceProjection") return true;
+		// A fit box belongs to the machine moving the mesh's vertices.
+		if (component == "scene.EditableMeshFit") return true;
 		// **The client makes its own main camera, and the component that says
 		// *which* camera that is, is the one to keep local.** `ActiveCamera`
 		// names the live one and `client::AimReplicaViewer` mints a predicted
@@ -416,7 +418,10 @@ namespace engine::replication {
 		// that would only show on a second machine.
 		//
 		// `scene.Portal` is deliberately not here: which part a portal leads to
-		// is a fact about the scene, not about the viewer.
+		// is a fact about the scene, not about the viewer. `scene.Wormhole` is
+		// not here for the same reason: its pairing, shape and throat are
+		// authored, and an observer's lens and cubes are rebuilt from them on
+		// every client rather than sent.
 		if (component == "scene.SurfaceLens") {
 			return true;
 		}

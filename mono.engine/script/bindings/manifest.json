@@ -2116,6 +2116,31 @@
 			]
 		},
 		{
+			"name": "Wormhole",
+			"parent": "PVInstance",
+			"constructible": true,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Pivot", "scene.Transform", "scene.Wormhole"],
+			"properties": [
+				{"name": "CFrame", "type": "CFrame", "kind": "computed", "bytes": 28, "writable": true, "nullable": false, "reads": ["scene.Transform"], "writes": ["scene.Transform"]},
+				{"name": "Depth", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Wormhole"], "writes": ["scene.Wormhole"]},
+				{"name": "Destination", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.Wormhole"], "writes": ["scene.Wormhole"]},
+				{"name": "DestinationWorld", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Wormhole"], "writes": ["scene.Wormhole"]},
+				{"name": "Enabled", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.Wormhole"], "writes": ["scene.Wormhole"]},
+				{"name": "LensRadius", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Wormhole"], "writes": ["scene.Wormhole"]},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Orientation", "type": "Vector3", "kind": "computed", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.Transform"], "writes": ["scene.Transform"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "PivotOffset", "type": "CFrame", "kind": "field", "bytes": 28, "writable": true, "nullable": false, "reads": ["scene.Pivot"], "writes": ["scene.Pivot"]},
+				{"name": "Position", "type": "Vector3", "kind": "computed", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.Transform"], "writes": ["scene.Transform"]},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "Shape", "type": "enum", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "enum": "WormholeShape", "reads": ["scene.Wormhole"], "writes": ["scene.Wormhole"]},
+				{"name": "Size", "type": "Vector3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.Wormhole"], "writes": ["scene.Wormhole"]},
+				{"name": "Softness", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Wormhole"], "writes": ["scene.Wormhole"]},
+				{"name": "Squash", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Wormhole"], "writes": ["scene.Wormhole"]}
+			]
+		},
+		{
 			"name": "ShaderScript",
 			"parent": "Instance",
 			"constructible": true,
@@ -4622,6 +4647,7 @@
 		{"name": "WeatherDomain", "members": ["Bounded", "Horizon"]},
 		{"name": "WeatherMode", "members": ["Procedural", "Stateful"]},
 		{"name": "WeatherTopBoundary", "members": ["Closed", "Escape"]},
+		{"name": "WormholeShape", "members": ["Sphere", "Disc", "Box", "Prism", "Torus", "Cylinder"]},
 		{"name": "ZIndexBehavior", "members": ["Global", "Sibling"]}
 	]
 }

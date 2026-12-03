@@ -592,6 +592,7 @@ declare namespace Enum {
 	interface WeatherDomain extends EnumItem { readonly __enum: "WeatherDomain"; }
 	interface WeatherMode extends EnumItem { readonly __enum: "WeatherMode"; }
 	interface WeatherTopBoundary extends EnumItem { readonly __enum: "WeatherTopBoundary"; }
+	interface WormholeShape extends EnumItem { readonly __enum: "WormholeShape"; }
 	interface ZIndexBehavior extends EnumItem { readonly __enum: "ZIndexBehavior"; }
 
 	const AlphaMode: {
@@ -1173,6 +1174,14 @@ declare namespace Enum {
 	const WeatherTopBoundary: {
 		readonly Closed: WeatherTopBoundary;
 		readonly Escape: WeatherTopBoundary;
+	};
+	const WormholeShape: {
+		readonly Sphere: WormholeShape;
+		readonly Disc: WormholeShape;
+		readonly Box: WormholeShape;
+		readonly Prism: WormholeShape;
+		readonly Torus: WormholeShape;
+		readonly Cylinder: WormholeShape;
 	};
 	const ZIndexBehavior: {
 		readonly Global: ZIndexBehavior;
@@ -2641,6 +2650,18 @@ declare interface IKCustomBoneController extends Instance {
 	Target: Instance;
 	Tolerance: number;
 	Weight: number;
+}
+
+declare interface Wormhole extends PVInstance {
+	Depth: number;
+	Destination: Instance;
+	DestinationWorld: string;
+	Enabled: boolean;
+	LensRadius: number;
+	Shape: Enum.WormholeShape;
+	Size: Vector3;
+	Softness: number;
+	Squash: number;
 }
 
 declare interface ShaderScript extends Instance {
@@ -4691,6 +4712,7 @@ declare const Instance: {
 		(className: "SoftBodyLayer", parent?: Instance): SoftBodyLayer;
 		(className: "IKHierarchyBoneController", parent?: Instance): IKHierarchyBoneController;
 		(className: "IKCustomBoneController", parent?: Instance): IKCustomBoneController;
+		(className: "Wormhole", parent?: Instance): Wormhole;
 		(className: "ShaderScript", parent?: Instance): ShaderScript;
 		(className: "ShaderModule", parent?: Instance): ShaderModule;
 		(className: "MaterialLayer", parent?: Instance): MaterialLayer;
