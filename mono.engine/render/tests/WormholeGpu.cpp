@@ -1684,3 +1684,127 @@ TEST_CASE("a square doorway with a 1 mm throat shows the far floor with no gap o
 	// Away from the seam the far side is a cube image, so only most of it matches.
 	CHECK(openingSame * 10 >= opening * 7);
 }
+
+// Parallax at a grazing wall: a doorway as wide as the room behind it, seen
+// from well back, so the far room's side wall runs out from the doorway's
+// edge. Its cube sees that wall edge-on from the mouth centre, and only the
+// parallax search puts the stripes where the eye would see them. A search
+// that stops short bends the stripes into arcs (Portals-1-world's garden).
+TEST_CASE("a side wall running out from a wide doorway's edge keeps straight stripes", "[render][gpu][wormhole][.]") {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	const core::Name pipeline("wormhole.gpu.grazing");
+	InstallPipeline(fixture.Render, pipeline);
+	const core::Name block = AddBox(fixture, "wormhole.gpu.grazing.box");
+	constexpr float HALF_WIDTH = 4.0f;
+	constexpr float HALF_HEIGHT = 3.0f;
+	constexpr float STRIPE = 0.5f;
+	constexpr int STRIPES = 24;
+	const core::Vector3 far{200.0f, 0.0f, 0.0f};
+	// Vertical stripes on the plane x = HALF_WIDTH, from the doorway to -Z.
+	const auto sideWall = [&](std::vector<scene::DrawInstance> &out, core::Vector3 offset) {
+		for (int index = 0; index < STRIPES; ++index) {
+			scene::DrawInstance stripe;
+			stripe.Source = 100 + out.size();
+			stripe.Mesh = block;
+			stripe.Frame = core::CFrame(
+				offset + core::Vector3{HALF_WIDTH + 0.05f, HALF_HEIGHT, -(float(index) + 0.5f) * STRIPE}
+			);
+			stripe.HalfExtent = {0.05f, HALF_HEIGHT, STRIPE / 2};
+			const float shade = (index & 1) ? 0.85f : 0.2f;
+			stripe.Tint = {shade, shade, shade};
+			stripe.EmissiveTint = {shade, shade, shade};
+			stripe.EmissiveStrength = 1.0f;
+			stripe.CastShadow = false;
+			out.push_back(stripe);
+		}
+		// The room's end, so the cube sees something near along every ray.
+		scene::DrawInstance back;
+		back.Source = 90;
+		back.Mesh = block;
+		back.Frame = core::CFrame(offset + core::Vector3{0.0f, HALF_HEIGHT, -STRIPE * STRIPES - 0.05f});
+		back.HalfExtent = {HALF_WIDTH, HALF_HEIGHT, 0.05f};
+		back.Tint = {0.9f, 0.1f, 0.1f};
+		back.EmissiveTint = {0.9f, 0.1f, 0.1f};
+		back.EmissiveStrength = 1.0f;
+		back.CastShadow = false;
+		out.push_back(back);
+	};
+	std::vector<scene::DrawInstance> reference;
+	sideWall(reference, {});
+	std::vector<scene::DrawInstance> doorway;
+	sideWall(doorway, far);
+
+	constexpr uint32_t SIDE = 512;
+	SceneTarget target{SIDE, SIDE};
+	View view;
+	view.World = 441;
+	view.WorldName = core::Name("wormhole.gpu.grazing.world");
+	view.Pipeline = pipeline;
+	view.Target = &target;
+	view.Camera.FieldOfViewRadians = 0.9f;
+	view.Camera.NearPlane = 0.05f;
+	view.Camera.FarPlane = 400.0f;
+	view.OverrideLighting = true;
+	const glm::dvec3 eye{0.0, HALF_HEIGHT, 12.0};
+	view.CameraFrame = core::CFrame::LookAt({0.0f, HALF_HEIGHT, 12.0f}, {0.0f, HALF_HEIGHT, 0.0f});
+	scene::WormholeState pair;
+	pair.FrameA = core::CFrame{core::Vector3{0.0f, HALF_HEIGHT, 0.0f}};
+	pair.FrameB = core::CFrame{far + core::Vector3{0.0f, HALF_HEIGHT, 0.0f}};
+	pair.EntityA = 1;
+	pair.EntityB = 2;
+	pair.Shape = scene::WormholeShape::Box;
+	pair.Size = {HALF_WIDTH, HALF_HEIGHT, 0.05f};
+	pair.Depth = 0.001f;
+	pair.Softness = 0.0f;
+	view.Lighting.Wormholes[0] = pair;
+
+	const auto render = [&](std::vector<scene::DrawInstance> &instances, size_t mouths) {
+		view.Instances = std::span(instances);
+		view.Lighting.WormholeCount = mouths;
+		view.Damage.Scene = true;
+		OverlayImage overlay;
+		for (int frame = 0; frame < 4; ++frame)
+			(void)fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+		return CaptureHalf(fixture.Render, OUTPUT, SIDE, SIDE);
+	};
+	const auto flat = render(reference, 0);
+	const auto through = render(doorway, 1);
+
+	float darkest = 1e9f;
+	float brightest = 0.0f;
+	for (const glm::vec4 &pixel : flat) {
+		const float luminance = (pixel.r + pixel.g + pixel.b) / 3.0f;
+		if (luminance < 0.05f || pixel.r > 2.0f * pixel.g) continue;
+		darkest = std::min(darkest, luminance);
+		brightest = std::max(brightest, luminance);
+	}
+	const float threshold = 0.5f * (darkest + brightest);
+	const glm::mat4 inverse =
+		glm::inverse(scene::ResolveCamera(view.CameraFrame, view.Camera, 1.0f).ViewProjection);
+	size_t wall = 0;
+	size_t same = 0;
+	for (uint32_t y = 0; y < SIDE; ++y) {
+		for (uint32_t x = 0; x < SIDE; ++x) {
+			const glm::vec2 uv{(float(x) + 0.5f) / SIDE, (float(y) + 0.5f) / SIDE};
+			const glm::vec4 clip = inverse * glm::vec4(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f, 0.5f, 1.0f);
+			const glm::dvec3 ray = glm::normalize(glm::dvec3(clip) / double(clip.w) - eye);
+			if (!(ray.x > 1e-6) || !(ray.z < -1e-6)) continue;
+			const glm::dvec3 planeAt = eye + ray * (-eye.z / ray.z);
+			const glm::dvec3 wallAt = eye + ray * ((HALF_WIDTH - eye.x) / ray.x);
+			// Through the opening, onto the wall, clear of stripe edges.
+			if (!(std::abs(planeAt.x) < 0.95 * HALF_WIDTH && planeAt.y > 0.1 && planeAt.y < 1.9 * HALF_HEIGHT)) continue;
+			if (!(wallAt.z < -0.1 && wallAt.z > -STRIPE * STRIPES + 0.1 && wallAt.y > 0.1 &&
+				  wallAt.y < 1.9 * HALF_HEIGHT))
+				continue;
+			const double band = -wallAt.z / STRIPE - std::floor(-wallAt.z / STRIPE);
+			if (band < 0.1 || band > 0.9) continue;
+			const auto lit = [&](const glm::vec4 &pixel) { return (pixel.r + pixel.g + pixel.b) / 3.0f > threshold; };
+			++wall;
+			same += lit(flat[y * SIDE + x]) == lit(through[y * SIDE + x]) ? 1 : 0;
+		}
+	}
+	std::cout << "wormhole grazing wall: pixels=" << wall << " matching the reference=" << same << '\n';
+	REQUIRE(wall > 2000);
+	CHECK(same * 100 >= wall * 95);
+}

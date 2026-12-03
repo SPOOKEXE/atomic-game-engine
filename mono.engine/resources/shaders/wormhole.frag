@@ -58,8 +58,9 @@ layout(set = 2, binding = 7) uniform sampler2D otherDepth;
 // Cosine of the largest angle a half-resolution exit may lie from the mean
 // of the four around a pixel for the pixel to blend them: 0.25 degrees.
 const float EXIT_AGREEMENT = 0.99999048;
-// Parallax refinements per exit (cube depth reads after the first two).
-const int PARALLAX_STEPS = 4;
+// Parallax refinements per exit (cube depth reads after the first two). A
+// wall seen edge-on from the mouth centre takes about ten.
+const int PARALLAX_STEPS = 10;
 // Cosine of the largest turn a marched ray may take and still count as
 // unbent: about 0.08 degrees, a little over the march's float error.
 const float UNBENT = 0.999999;
@@ -353,9 +354,10 @@ vec3 ExitColour(MarchResult result, vec3 momentum) {
 	// `local` says where along that line, past its point nearest the centre,
 	// the ray hits, and the cube is read toward that hit instead. One read
 	// lands short or long of a floor seen steeply from the centre, so the hit
-	// is refined between the nearest point and that estimate. Starting at the nearest point rather than where
-	// the line leaves the lens sphere keeps a floor that runs through a
-	// doorway, hit inside the sphere, where it is. Faded out by Parallax reach.
+	// is refined (Illinois regula falsi) between the nearest point and that
+	// estimate. Starting at the nearest point rather than where the line
+	// leaves the lens sphere keeps a floor that runs through a doorway, hit
+	// inside the sphere, where it is. Faded out by Parallax reach.
 	if ((own ? pass.Parallax.x : pass.Parallax.y) > 0.5 && abs(result.Side) > 0.5) {
 		float lens = pass.Throat.z;
 		vec3 axial = drawn > 0.0 ? vec3(-momentum.xy * pass.Texel.z, momentum.z) : momentum;
@@ -373,18 +375,34 @@ vec3 ExitColour(MarchResult result, vec3 momentum) {
 			float high = sqrt(discriminant);
 			float lowGap = CubeGap(own, start);
 			float highGap = CubeGap(own, start + line * high);
+			// Illinois: an end kept twice in a row has its gap halved, so a
+			// grazing wall (one end barely moves under plain regula falsi)
+			// still converges in a few reads.
+			int kept = 0;
 			for (int step = 0; step < PARALLAX_STEPS && lowGap > 0.0 && highGap < 0.0; ++step) {
 				float middle = low + (high - low) * lowGap / (lowGap - highGap);
-				float gap = CubeGap(own, start + line * middle);
+				vec3 point = start + line * middle;
+				float gap = CubeGap(own, point);
+				// Within a thousandth of the distance is converged.
+				if (abs(gap) < 1e-3 * length(point)) {
+					low = middle;
+					high = middle;
+					break;
+				}
 				if (gap > 0.0) {
 					low = middle;
 					lowGap = gap;
+					highGap *= kept < 0 ? 0.5 : 1.0;
+					kept = min(kept, 0) - 1;
 				} else {
 					high = middle;
 					highGap = gap;
+					lowGap *= kept > 0 ? 0.5 : 1.0;
+					kept = max(kept, 0) + 1;
 				}
 			}
-			float along = lowGap > 0.0 && highGap < 0.0 ? low + (high - low) * lowGap / (lowGap - highGap) : high;
+			float along = low == high ? low
+				: (lowGap > 0.0 && highGap < 0.0 ? low + (high - low) * lowGap / (lowGap - highGap) : high);
 			local = normalize(mix(line, normalize(start + line * along), weight));
 		}
 	}
