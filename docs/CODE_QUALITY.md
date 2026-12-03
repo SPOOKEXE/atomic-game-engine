@@ -172,7 +172,7 @@ cmake --preset ci && cmake --build .cache/build/ci -j
       acquire, submit or render must retry the same damage rather than turn it
       into a false hit.
 - [ ] **Are hits and writes profiled as counters rather than durations?** Use
-      the Frame Graph's `Cascaded Cache Hits` view. Use the timing graph for work
+      the CPU FrameGraph's `Cascaded Cache Hits` view. Use the timing graph for work
       that actually ran, and `FrameResult` plus GPU heap statistics for traffic
       and residency.
 - [ ] **Are absent optional layers excluded?** No selected environment, visible

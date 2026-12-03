@@ -254,6 +254,19 @@ frame pacing. One texture upload per frame, and only while a panel is open.
 
 Do not reimplement them over an immediate-mode UI library.
 
+## GPU time goes to `core::GpuFrameGraph`, never the CPU frame graph
+
+A resolved timestamp range is reported with `core::GpuFrameGraph::Report`, with
+its start offset when the producer has one, and a resolved slot ends with
+`EndDeviceFrame`. `FrameGraph::Report` with `ProfileCategory::Gpu` is CPU-tree
+API and no producer here uses it. Nothing waits for a query pool: slots are
+collected when they have resolved. A slot that overflows doubles its pool on its
+next `Begin`, up to `VulkanTimestamps::MARKS`. Per-pass marks are written only
+when `Impl::PassMarksWanted()`; while the GPU frame graph is open without its
+precise breakdown, a frame writes one `gpu frame` range instead. The renderer
+writes no timestamps below `ProfilingTier::Full`, and Studio and the client set
+that tier only while something reads device time.
+
 ## The pass list is gone. A pipeline is a graph, and this module runs its nodes
 
 **Until v0.15 `Renderer::Render` submitted six passes by name** - shadow,
@@ -723,7 +736,7 @@ infer a portal-history write from a changed portal descriptor alone.
 
 Cache profiling uses hit and write counters in
 `PresentationCacheProfile`. A hit has no duration, so it must not be represented
-as a fabricated timing span. The Frame Graph panel's `Cascaded Cache Hits` view
+as a fabricated timing span. The CPU FrameGraph panel's `Cascaded Cache Hits` view
 shows the dependency depth, last decision and cumulative hit rate per viewport.
 Any new retained layer must add one row there and tests for its upward cascade.
 An absent source is `n/a`, not a hit: no environment provider, portal, particle

@@ -393,7 +393,7 @@ world with no local viewer draws no screen interface. The source selection is
 signed, so entering or leaving Run forces the correct interface to replace the
 old one even when their contents happen to match.
 
-The Frame Graph window has a `Cascaded Cache Hits` view for this state. Keep it
+The CPU FrameGraph window has a `Cascaded Cache Hits` view for this state. Keep it
 as counters rather than timing bars: it reports whether resident sources,
 retained images and their compositions were reused or written, while the normal
 view reports how long actual work took. Portal-history writes come from

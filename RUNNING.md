@@ -249,11 +249,14 @@ benchmark runs or report is printed. For example:
 .cache/build/bench/bench/bench_client --suite client.bench.update-cadence.native --benchmark 'Native complex authored cadence, whole harness' --samples 1 --warmup-samples 0
 ```
 
-Frame Graph's `250 ms` setting is the aggregation window, not a frame duration.
-Structural averages can place CPU spans at overlapping mean positions; separate
-rows preserve those values without claiming parallel execution. GPU queries use
-a separate duration scale because their results can arrive several frames late
-and have no correlated CPU start. `submit.scene SDL handoff` identifies time in
+CPU FrameGraph's `250 ms` setting is the aggregation window, not a frame
+duration. Structural averages can place CPU spans at overlapping mean positions;
+separate rows preserve those values without claiming parallel execution. GPU time
+is in the GPU FrameGraph panel (Studio) and F9 tab (client), because query
+results arrive several frames late and have no correlated CPU start. Its device
+ranges keep their own start offsets. Off, its `precise breakdown` records one
+range per frame; on, one range per shader pass. Both frame graphs and both heap
+panels record only while they are drawn and enabled. `submit.scene SDL handoff` identifies time in
 the backend submission call separately from engine submission bookkeeping.
 
 | Recipe | Purpose |
@@ -284,7 +287,7 @@ the backend submission call separately from engine submission bookkeeping.
 | `imagecodec-bench [samples]` | Measure CPU image imports at 1080p and print results to stdout. Default: `5`. |
 | `ui-headless-bench [samples]` | Measure ImGui layout and frozen draw signatures without a GPU. Default: `5`. |
 | `node-canvas-bench [samples]` | Measure a 1,000-node, 2,000-wire NodeCanvas: idle, pan, hover, press, drag and wire-pull frames, with real fonts and no GPU. Default: `7`. |
-| `studio-interface-bench [samples] [build_preset]` | Measure toolbar, Preferences, retained 250 ms Frame Graph, and idle content scans without a window or GPU. Defaults: `5`, `bench`; use `bench-o0` for unoptimized engine costs. |
+| `studio-interface-bench [samples] [build_preset]` | Measure toolbar, Preferences, retained 250 ms CPU FrameGraph, and idle content scans without a window or GPU. Defaults: `5`, `bench`; use `bench-o0` for unoptimized engine costs. |
 | `studio-replication-stress-bench [samples] [build_preset]` | Measure the actual Studio link with 20,000 moving Parts, replica delivery, and acknowledgements. Defaults: `3`, `bench`. |
 | `client-frame-bench [samples] [build_preset]` | Measure idle content demand, visibility and actual PreRender systems. Defaults: `5`, `bench`; use `bench-o0` for unoptimized costs. |
 | `view-graph-lookup-bench [samples] [build_preset]` | Compare pipeline node scans and indexed lookup. Defaults: `5`, `bench`; use `bench-o0` for unoptimized costs. |

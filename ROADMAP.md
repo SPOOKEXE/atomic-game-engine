@@ -92,14 +92,14 @@ STUDIO:
 - [_] Scan over all components and check the properties actually apply to compute (i.e. fixed now but half of clouds properties did not actually do anything to the clouds).
 
 FRAME GRAPH:
-- [_] Rename "Frame Graph" to "CPU FrameGraph"
-- [_] Create a new "GPU FrameGraph" and move all GPU work there.
-- [_] In the "GPU FrameGraph", add toggles for `enabled` and `precise breakdown` timings for gpu compute showing each shader and how long they take in the overall pipeline.
-- [_] Ensure the "GPU FrameGraph" is asynchronous and does not yield, just hold a buffer, add the timings, expand when needed, then cpu sync can pull that information and display it.
-- [_] For GPU FrameGraph copy the timing system as well like what CPU has.
-- [_] Also check CPU FrameGraph and GPU FrameGraph are `disabled` when the widgets are not open (i.e. they do not record). Reduces un-required compute.
-- [_] Also, could we consider converting `Heap` to `CPU Heap` and `GPU Heap` as well? Save numbers and whatnot, but also let it run in live and have the `enabled` state control whether its recording or not, and `precise` for a more detailed breakdown instead of per-system if possible.
-- [_] For the `heap` breakdowns, the precise timing can be what requires the dev build instead of release build, and then the coarser one can just be numerical recordings of the size of buffers and whatnot instead of precise memory stuff.
+- [x] Rename "Frame Graph" to "CPU FrameGraph"
+- [x] Create a new "GPU FrameGraph" and move all GPU work there.
+- [x] In the "GPU FrameGraph", add toggles for `enabled` and `precise breakdown` timings for gpu compute showing each shader and how long they take in the overall pipeline.
+- [x] Ensure the "GPU FrameGraph" is asynchronous and does not yield, just hold a buffer, add the timings, expand when needed, then cpu sync can pull that information and display it.
+- [x] For GPU FrameGraph copy the timing system as well like what CPU has.
+- [x] Also check CPU FrameGraph and GPU FrameGraph are `disabled` when the widgets are not open (i.e. they do not record). Reduces un-required compute.
+- [x] Also, could we consider converting `Heap` to `CPU Heap` and `GPU Heap` as well? Save numbers and whatnot, but also let it run in live and have the `enabled` state control whether its recording or not, and `precise` for a more detailed breakdown instead of per-system if possible.
+- [x] For the `heap` breakdowns, the precise timing can be what requires the dev build instead of release build, and then the coarser one can just be numerical recordings of the size of buffers and whatnot instead of precise memory stuff.
 
 IMAGECOMPOSER:
 - [x] PBR textures support subgraphs
