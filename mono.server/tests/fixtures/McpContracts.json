@@ -2765,6 +2765,12 @@
         "name": "AGENTS.md (engine/datastore)",
         "uri": "atomic://agents/engine/datastore"
       },
+      "atomic://agents/engine/deform": {
+        "description": "The invariants specific to engine/deform. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/deform)",
+        "uri": "atomic://agents/engine/deform"
+      },
       "atomic://agents/engine/delivery": {
         "description": "The invariants specific to engine/delivery. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -2926,6 +2932,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (engine/world)",
         "uri": "atomic://agents/engine/world"
+      },
+      "atomic://agents/engine/wormhole": {
+        "description": "The invariants specific to engine/wormhole. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/wormhole)",
+        "uri": "atomic://agents/engine/wormhole"
       },
       "atomic://agents/launcher": {
         "description": "The invariants specific to launcher. AGENTS.md rule: read this before changing anything in it.",
@@ -6315,6 +6327,12 @@
         "name": "AGENTS.md (engine/datastore)",
         "uri": "atomic://agents/engine/datastore"
       },
+      "atomic://agents/engine/deform": {
+        "description": "The invariants specific to engine/deform. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/deform)",
+        "uri": "atomic://agents/engine/deform"
+      },
       "atomic://agents/engine/delivery": {
         "description": "The invariants specific to engine/delivery. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -6476,6 +6494,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (engine/world)",
         "uri": "atomic://agents/engine/world"
+      },
+      "atomic://agents/engine/wormhole": {
+        "description": "The invariants specific to engine/wormhole. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/wormhole)",
+        "uri": "atomic://agents/engine/wormhole"
       },
       "atomic://agents/launcher": {
         "description": "The invariants specific to launcher. AGENTS.md rule: read this before changing anything in it.",
