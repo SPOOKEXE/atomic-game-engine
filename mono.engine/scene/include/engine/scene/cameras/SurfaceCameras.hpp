@@ -576,31 +576,6 @@ namespace engine::scene {
 	// @since v0.15
 	uint32_t NextSurfaceBounces(const SurfaceBounceProbe &measured, uint32_t ceiling);
 
-	// How far a point is from a rectangle `centre ± first ± second`, as a solid
-	// rather than as a plane: the closest point is found by clamping the
-	// projection onto each half-axis into `-1..1`.
-	//
-	// @return The distance, never negative.
-	float RectangleDistance(
-		const core::Vector3 &centre,
-		const core::Vector3 &first,
-		const core::Vector3 &second,
-		const core::Vector3 &at
-	);
-
-	// Nominal near plane for a coplanar-eye fallback.
-	constexpr float PORTAL_NEAR_MIN = 0.003f;
-
-	// The near plane to draw with when a pane the renderer recurses through is
-	// `nearestPane` away: half that distance, never more than `authored`.
-	// Infinity, or a non-positive `authored`, returns `authored` unchanged.
-	float PortalNearPlane(float authored, float nearestPane);
-
-	// How far a pane's oblique clip plane is moved back towards its camera, so
-	// geometry meeting the pane is not lost to rounding. Half the distance,
-	// capped by the edge-on margin; zero at infinity.
-	float PortalClipBias(float nearestPane);
-
 	// Appends a thin translucent bar lying on each face a surface camera
 	// projects off.
 	//

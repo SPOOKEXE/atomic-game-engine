@@ -938,8 +938,8 @@ at L7: a lateral edge in this repository is one-directional and named in a
 `lateral` array, and this is mutual, which is a different thing.
 
 **Splitting out only the pure maths does not rescue it either.** Of 2,909 lines,
-about 370 take no `ecs::Store`: `SeamMapping`, `SeamOffset`, `RectangleDistance`,
-`SeamDistance`, `PortalNearPlane`, `PortalClipBias`, `SeamCarries`,
+about 370 take no `ecs::Store`: `SeamMapping`, `SeamOffset`,
+`SeamDistance`, `SeamCarries`,
 `SeamStraddled`, `CutOfSeam`, `NextSurfaceBounces`, both `FrustumCorners` and
 `ReflectCamera`. The other 87% walks a store full of this module's components.
 And the 370 lines are not a leaf: `SurfacePane`, `PortalSeam`, `MirrorEye` and
@@ -1066,23 +1066,6 @@ than merely fresh. What is open:
   it is a window onto a second simulation rather than a hole in one space.
 - Inside a deep reflection, blended geometry is sorted for the wrong eye, and a
   faded mirror shows as glass rather than as a reflection.
-
-### Clipping: the oblique clip is real, the bias is measured from the wrong hole
-
-The near plane is a true skew onto the mapped pane, at every level, re-derived
-each time from the unskewed screen projection. What is left:
-
-- **`PortalClipBias` is fed the distance from the viewer to the *nearest* pane in
-  the frame, and then used for every hole at every level.** A distant hole seen
-  while standing in a near one gets the near one's bias, and a level-one
-  sub-camera gets the eye's bias rather than its own. The residual artefact is
-  named in `render::PortalNodes`: a hairline of background around the inside of
-  every hole, with parts poking through it, and pushing the bias the other way
-  cuts a straddling body in two instead.
-- **Two bias conventions coexist**: the seam-light capture uses a fixed stand-off
-  rather than the viewer's distance.
-- **The body cut is a `discard` and not a clip plane**, so it defeats early-Z,
-  which is why what may be cut is bounded by what fits through the hole.
 
 ### Geometry: meshes cross, everything else does not
 

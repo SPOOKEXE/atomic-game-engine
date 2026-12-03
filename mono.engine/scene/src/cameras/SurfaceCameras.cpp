@@ -1061,30 +1061,6 @@ namespace engine::scene {
 		}));
 	}
 
-	float
-	RectangleDistance(const Vector3 &centre, const Vector3 &first, const Vector3 &second, const Vector3 &at) {
-		const Vector3 offset = at - centre;
-		const float firstSquared = first.Dot(first);
-		const float secondSquared = second.Dot(second);
-		const float alongFirst =
-			firstSquared > 0.0f ? std::clamp(offset.Dot(first) / firstSquared, -1.0f, 1.0f) : 0.0f;
-		const float alongSecond =
-			secondSquared > 0.0f ? std::clamp(offset.Dot(second) / secondSquared, -1.0f, 1.0f) : 0.0f;
-		const Vector3 closest = first * alongFirst + second * alongSecond;
-		return (offset - closest).Magnitude();
-	}
-
-	float PortalNearPlane(float authored, float nearestPane) {
-		if (!(authored > 0.0f) || !(nearestPane < std::numeric_limits<float>::infinity())) return authored;
-		const float halfDistance = nearestPane * 0.5f;
-		return std::min(authored, halfDistance > 0.0f ? halfDistance : PORTAL_NEAR_MIN);
-	}
-
-	float PortalClipBias(float nearestPane) {
-		if (!(nearestPane < std::numeric_limits<float>::infinity())) return 0.0f;
-		return std::min(nearestPane * 0.5f, EDGE_ON_MARGIN);
-	}
-
 	size_t AppendSurfaceFaceMarkers(Store &store, std::vector<DrawInstance> &out) {
 		ENGINE_PROFILE("mark surface faces");
 
