@@ -366,7 +366,6 @@ namespace engine::render {
 		view.RibbonVertices = camera.Ribbons.Vertices;
 		view.RibbonRuns = camera.Ribbons.Runs;
 		view.Particles = frame.Particles.Batches;
-		view.ParticleSeams = frame.Particles.Seams;
 		view.ParticleWorld = binding.World;
 		view.ParticleWorldName = frame.Name;
 		view.ParticleRevision = frame.Particles.Revision;

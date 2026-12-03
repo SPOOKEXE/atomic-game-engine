@@ -404,7 +404,7 @@ namespace engine::render {
 		const auto *tree = FindPortalCaptureTree(renderer, token);
 		if (!State->Device || !tree || !State->NextPortalTreeJob || !body.Surfaces.empty() ||
 			!body.Portals.empty() || !body.Foreign.empty() || !body.ForeignJointFrames.empty() ||
-			!body.Particles.empty() || !body.ParticleSeams.empty() || !body.RibbonVertices.empty() ||
+			!body.Particles.empty() || !body.RibbonVertices.empty() ||
 			!body.RibbonRuns.empty() || body.ImportedDirectionalShadow || body.DirectionalShadowBounds ||
 			body.ForeignContentOwners.size() > MAX_PORTAL_CAPTURE_TREE_NODES + 1)
 			return PortalTreeCompositionStatus::Invalid;

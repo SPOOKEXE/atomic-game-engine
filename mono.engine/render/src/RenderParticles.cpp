@@ -54,11 +54,10 @@ namespace engine::render {
 		const glm::mat4 &viewProjection,
 		uint64_t layoutRevision,
 		uint64_t residentRevision,
-		double simulatedSeconds,
-		bool cullingSafe
+		double simulatedSeconds
 	) const {
 		return Valid && LayoutRevision == layoutRevision && ResidentRevision == residentRevision &&
-			   CullingSafe == cullingSafe && simulatedSeconds < RebuildAfter &&
+			   simulatedSeconds < RebuildAfter &&
 			   std::memcmp(&ViewProjection, &viewProjection, sizeof(viewProjection)) == 0;
 	}
 
@@ -147,10 +146,8 @@ namespace engine::render {
 		}
 	}
 
-	bool ParticleDrawVisible(
-		const core::AABB &bounds, bool cullable, bool cullingSafe, const graph::Frustum &frustum
-	) {
-		return !cullingSafe || !cullable || frustum.Intersects(bounds);
+	bool ParticleDrawVisible(const core::AABB &bounds, bool cullable, const graph::Frustum &frustum) {
+		return !cullable || frustum.Intersects(bounds);
 	}
 
 	namespace {
@@ -166,7 +163,6 @@ namespace engine::render {
 		// build instead of failing to look right.
 		constexpr uint32_t PARTICLE_STATE_WORDS = 15;
 		constexpr uint32_t PARTICLE_EMITTER_WORDS = 5;
-		constexpr uint32_t PARTICLE_SEAM_WORDS = 20;
 
 		// The block's parameters, in a table indexed by block. Forces and spawn
 		// configuration live here without widening a particle row.
@@ -375,28 +371,6 @@ namespace engine::render {
 				PutFloat(words, PARTICLE_CURVE_OF_SQUASH + at, curves.Squash[at]);
 				words[PARTICLE_CURVE_OF_COLOUR + at] = curves.Colour[at];
 			}
-		}
-
-		// Fills one pane record. Laid out as floats throughout, so unlike a block
-		// it needs no word-by-word punning.
-		void WriteParticleSeam(float *words, const render::ParticleSeam &seam) {
-			const auto put = [words](uint32_t at, const core::Vector3 &value) {
-				words[at] = value.X;
-				words[at + 1] = value.Y;
-				words[at + 2] = value.Z;
-			};
-			put(0, seam.Centre);
-			put(3, seam.Normal);
-			put(6, seam.First);
-			put(9, seam.Second);
-
-			const glm::quat turn = seam.Mapping.Rotation();
-			words[12] = turn.x;
-			words[13] = turn.y;
-			words[14] = turn.z;
-			words[15] = turn.w;
-			put(16, seam.Mapping.Position);
-			words[19] = seam.Scale;
 		}
 	}
 
@@ -649,7 +623,7 @@ namespace engine::render {
 		return true;
 	}
 
-	bool Renderer::Impl::ReserveParticleStaging(uint32_t workItems, uint32_t emitters, uint32_t seams) {
+	bool Renderer::Impl::ReserveParticleStaging(uint32_t workItems, uint32_t emitters) {
 		ParticlePool &Particles = ActiveParticleWorld->Pool;
 		// One shape for each transient upload: a read-only storage buffer and the
 		// transfer beside it, grown in powers of two and never shrunk.
@@ -719,14 +693,6 @@ namespace engine::render {
 				std::max(emitters, 1u),
 				PARTICLE_WORK_WORDS * word,
 				"emission work list"
-			) ||
-			!grow(
-				Particles.Seams,
-				Particles.SeamStaging,
-				Particles.SeamCapacity,
-				std::max(seams, 1u),
-				PARTICLE_SEAM_WORDS * word,
-				"seams"
 			)) {
 			return false;
 		}
@@ -867,7 +833,6 @@ namespace engine::render {
 				  &Particles.EmitterRuntime,
 				  &Particles.ParamUpdateBuffer,
 				  &Particles.CurveUpdateBuffer,
-				  &Particles.Seams,
 				  &Particles.Timeline}) {
 				if (*buffer != nullptr) {
 					gpu::ReleaseBuffer(Device, *buffer);
@@ -880,7 +845,6 @@ namespace engine::render {
 				  &Particles.EmitWorkStaging,
 				  &Particles.ParamStaging,
 				  &Particles.CurveStaging,
-				  &Particles.SeamStaging,
 				  &Particles.EmitterRuntimeStaging}) {
 				if (*staging != nullptr) {
 					gpu::ReleaseTransferBuffer(Device, *staging);
@@ -914,7 +878,7 @@ namespace engine::render {
 
 		const uint32_t word = static_cast<uint32_t>(sizeof(uint32_t));
 		const bool upload = Particles.WorkUpdates > 0 || Particles.EmitWorkUpdates > 0 ||
-							Particles.SeamCount > 0 || Particles.ParamUpdates > 0 ||
+							Particles.ParamUpdates > 0 ||
 							Particles.CurveUpdates > 0;
 
 		// Changed uploads share one copy pass. All are cycled: this is each
@@ -961,14 +925,6 @@ namespace engine::render {
 				Particles.EmitWorkUpdates * PARTICLE_WORK_WORDS * word,
 				true,
 				"render.particles.emit_work_upload_bytes"
-			);
-			send(
-				Particles.SeamStaging,
-				Particles.Seams,
-				0,
-				Particles.SeamCount * PARTICLE_SEAM_WORDS * word,
-				true,
-				"render.particles.seam_upload_bytes"
 			);
 
 			// Each destination is touched once before its scatter pass, so cycling
@@ -1091,15 +1047,15 @@ namespace engine::render {
 			}
 
 			SDL_BindGPUComputePipeline(pass, ParticleStep);
-			SDL_GPUBuffer *const reads[5] = {
-				Particles.Work, Particles.Params, Particles.Curves, Particles.Seams, Particles.Timeline
+			SDL_GPUBuffer *const reads[4] = {
+				Particles.Work, Particles.Params, Particles.Curves, Particles.Timeline
 			};
-			SDL_BindGPUComputeStorageBuffers(pass, 0, reads, 5);
+			SDL_BindGPUComputeStorageBuffers(pass, 0, reads, 4);
 
 			const float step[4] = {
 				Particles.Delta,
 				static_cast<float>(Particles.WorkItems),
-				static_cast<float>(Particles.SeamCount),
+				0.0f,
 				0.0f,
 			};
 			SDL_PushGPUComputeUniformData(command, 0, step, sizeof(step));
@@ -1228,7 +1184,6 @@ namespace engine::render {
 			Particles.WorkUpdates = 0;
 			Particles.EmitWorkItems = 0;
 			Particles.EmitWorkUpdates = 0;
-			Particles.SeamCount = 0;
 			Particles.ParamUpdates = 0;
 			Particles.CurveUpdates = 0;
 			ActiveParticleWorld->PreparedFrame = FrameCounter;
@@ -1244,7 +1199,6 @@ namespace engine::render {
 			ActiveParticleWorld->PreparedGroups.clear();
 			ActiveParticleWorld->PreparedSpans.clear();
 			ActiveParticleWorld->PreparedOrder.clear();
-			ActiveParticleWorld->PreparedCullingSafe = true;
 			ActiveParticleWorld->DrawPlanStamp.Valid = false;
 			return {};
 		}
@@ -1292,7 +1246,6 @@ namespace engine::render {
 		if (!refresh) {
 			Particles.WorkUpdates = 0;
 			Particles.EmitWorkUpdates = 0;
-			Particles.SeamCount = 0;
 			Particles.ParamUpdates = 0;
 			Particles.CurveUpdates = 0;
 			Particles.Delta = 0.0f;
@@ -1312,7 +1265,6 @@ namespace engine::render {
 		}
 		Particles.WorkUpdates = 0;
 		Particles.EmitWorkUpdates = 0;
-		Particles.SeamCount = 0;
 		Particles.ParamUpdates = 0;
 		Particles.CurveUpdates = 0;
 
@@ -1397,9 +1349,7 @@ namespace engine::render {
 			!ReserveParticleTables(view.ParticleBlocks, command)) {
 			return {};
 		}
-		if (!ReserveParticleStaging(
-				total, static_cast<uint32_t>(batches.size()), static_cast<uint32_t>(view.ParticleSeams.size())
-			)) {
+		if (!ReserveParticleStaging(total, static_cast<uint32_t>(batches.size()))) {
 			return {};
 		}
 
@@ -1609,17 +1559,6 @@ namespace engine::render {
 		Particles.CurveUpdates = curves;
 		Particles.Delta = ParticleStepDelta(view.ParticleDelta, ActiveParticleWorld->CarriedDelta);
 
-		Particles.SeamCount = 0;
-		if (!view.ParticleSeams.empty()) {
-			auto *seams = static_cast<float *>(SDL_MapGPUTransferBuffer(Device, Particles.SeamStaging, true));
-			if (seams != nullptr) {
-				for (size_t at = 0; at < view.ParticleSeams.size(); at++) {
-					WriteParticleSeam(seams + at * PARTICLE_SEAM_WORDS, view.ParticleSeams[at]);
-				}
-				SDL_UnmapGPUTransferBuffer(Device, Particles.SeamStaging);
-				Particles.SeamCount = static_cast<uint32_t>(view.ParticleSeams.size());
-			}
-		}
 
 		// **Stepped in the frame command after staging**, because the destinations
 		// this walk decided are what the step writes to. Queue order makes the
@@ -1662,7 +1601,6 @@ namespace engine::render {
 				ParticleWorkBlockOf
 			);
 		}
-		ActiveParticleWorld->PreparedCullingSafe = view.ParticleSeams.empty();
 		if (rebuildLayout || refreshResident) {
 			// An incomplete resident refresh can change the prepared groups before
 			// its public resident revision advances. Invalidate directly so a partial
@@ -1748,8 +1686,7 @@ namespace engine::render {
 				viewProjection,
 				particleWorld.PreparedLayoutRevision,
 				particleWorld.PreparedResidentRevision,
-				particleWorld.Pool.SimulatedSeconds,
-				particleWorld.PreparedCullingSafe
+				particleWorld.Pool.SimulatedSeconds
 			)) {
 			ENGINE_PROFILE_CAT("particles.draw plan", core::ProfileCategory::Render);
 			const graph::Frustum frustum = graph::Frustum::FromViewProjection(viewProjection);
@@ -1769,7 +1706,6 @@ namespace engine::render {
 				if (group.HasBounds && !ParticleDrawVisible(
 										   group.Bounds,
 										   group.Cullable && simulatedSeconds >= group.CullableAfter,
-										   particleWorld.PreparedCullingSafe,
 										   frustum
 									   )) {
 					plan.Culled = group.Count;
@@ -1794,7 +1730,6 @@ namespace engine::render {
 					if (!ParticleDrawVisible(
 							span.Bounds,
 							span.Cullable && simulatedSeconds >= span.CullableAfter,
-							particleWorld.PreparedCullingSafe,
 							frustum
 						)) {
 						flushRun();
@@ -1821,7 +1756,6 @@ namespace engine::render {
 				.LayoutRevision = particleWorld.PreparedLayoutRevision,
 				.ResidentRevision = particleWorld.PreparedResidentRevision,
 				.RebuildAfter = rebuildAfter,
-				.CullingSafe = particleWorld.PreparedCullingSafe,
 				.Valid = true,
 			};
 		}

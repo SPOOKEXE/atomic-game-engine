@@ -264,37 +264,10 @@ namespace engine::render {
 					depth = mirror->Depth;
 				}
 			}
-			std::span<const effects::RibbonRun> ribbonRuns = Request.RibbonRuns;
-			if (RibbonCount > 0 && entry.Kind == SurfaceCaptureKind::Portal) {
-				const PortalView &portal = Request.Portals[entry.Source];
-				// Partner identifies a surface slot, while Portals is not slot-indexed.
-				const auto partner = std::find_if(
-					Request.Portals.begin(), Request.Portals.end(), [&](const PortalView &candidate) {
-						return candidate.Index == portal.Partner;
-					}
-				);
-				if (partner == Request.Portals.end()) return false;
-				if (!effects::ProjectRibbonsThroughPortal(
-						Request.RibbonVertices,
-						Request.RibbonRuns,
-						partner->Centre,
-						// The far aperture's capture-facing half-space is opposite its outward
-						// normal.
-						partner->Normal * -1.0f,
-						core::CFrame{},
-						1.0f,
-						bank.CaptureRibbonSource,
-						bank.CaptureRibbonRuns
-					)) {
-					return false;
-				}
-				ribbonRuns = bank.CaptureRibbonRuns;
-			}
 			if (RibbonCount > 0) {
 				if (!effects::FaceRibbonVertices(
-						entry.Kind == SurfaceCaptureKind::Portal ? std::span(bank.CaptureRibbonSource)
-																 : Request.RibbonVertices,
-						ribbonRuns,
+						Request.RibbonVertices,
+						Request.RibbonRuns,
 						entry.Frame.Position,
 						bank.CaptureRibbons
 					) ||
@@ -605,7 +578,7 @@ namespace engine::render {
 					pass,
 					entry.Matrices.ViewProjection,
 					entry.Frame,
-					ribbonRuns,
+					Request.RibbonRuns,
 					Result.Triangles,
 					WorldColourTarget::Hdr
 				);

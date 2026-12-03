@@ -500,11 +500,6 @@ namespace engine::effects {
 		// this side means nothing in the instance stream is ever read back, so
 		// the step can write it straight to wherever the draw wants it rather
 		// than to a pool that then has to be gathered.
-		//
-		// It is also what keeps a particle carried through a portal honest: the
-		// seam moves the *drawn* position and leaves this one alone, so the
-		// spark goes on integrating in the space it was born in and is carried
-		// afresh each frame, which is exactly what the host-side carry did.
 		core::Vector3 Position;
 
 		// Which tenancy of its block this particle belongs to.

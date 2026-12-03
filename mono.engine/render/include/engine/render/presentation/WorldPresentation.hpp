@@ -214,9 +214,6 @@ namespace engine::render {
 		// One batch per emitter with a live resident block.
 		std::vector<ParticleBatch> Batches;
 
-		// Same-world portal seams applied by the device particle step.
-		std::vector<ParticleSeam> Seams;
-
 		// Number of resident particle slots required for this world.
 		uint32_t Pool = 0;
 

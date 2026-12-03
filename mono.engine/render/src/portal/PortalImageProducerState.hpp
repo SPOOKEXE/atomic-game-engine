@@ -114,7 +114,6 @@ namespace engine::render {
 			std::vector<SurfaceView> Surfaces;
 			std::vector<WorldContentOwner> ContentOwners;
 			std::vector<ParticleBatch> Particles;
-			std::vector<ParticleSeam> ParticleSeams;
 			std::vector<effects::RibbonVertex> RibbonVertices;
 			std::vector<effects::RibbonRun> RibbonRuns;
 			std::vector<SceneLight> Lights;
@@ -897,7 +896,6 @@ namespace engine::render {
 				   shadow.Surfaces.capacity() * sizeof(SurfaceView) +
 				   shadow.ContentOwners.capacity() * sizeof(WorldContentOwner) +
 				   shadow.Particles.capacity() * sizeof(ParticleBatch) +
-				   shadow.ParticleSeams.capacity() * sizeof(ParticleSeam) +
 				   shadow.RibbonVertices.capacity() * sizeof(effects::RibbonVertex) +
 				   shadow.RibbonRuns.capacity() * sizeof(effects::RibbonRun) +
 				   shadow.Lights.capacity() * sizeof(SceneLight) +
@@ -912,7 +910,6 @@ namespace engine::render {
 			shadow.Snapshot.Surfaces = shadow.Surfaces;
 			shadow.Snapshot.ForeignContentOwners = shadow.ContentOwners;
 			shadow.Snapshot.Particles = shadow.Particles;
-			shadow.Snapshot.ParticleSeams = shadow.ParticleSeams;
 			shadow.Snapshot.RibbonVertices = shadow.RibbonVertices;
 			shadow.Snapshot.RibbonRuns = shadow.RibbonRuns;
 			shadow.Snapshot.Lights = shadow.Lights;
@@ -943,7 +940,6 @@ namespace engine::render {
 					view.ForeignContentOwners.begin(), view.ForeignContentOwners.end()
 				);
 				shadow.Particles.assign(view.Particles.begin(), view.Particles.end());
-				shadow.ParticleSeams.assign(view.ParticleSeams.begin(), view.ParticleSeams.end());
 				shadow.RibbonVertices.assign(view.RibbonVertices.begin(), view.RibbonVertices.end());
 				shadow.RibbonRuns.assign(view.RibbonRuns.begin(), view.RibbonRuns.end());
 				shadow.Lights.assign(view.Lights.begin(), view.Lights.end());

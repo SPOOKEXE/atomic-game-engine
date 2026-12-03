@@ -1513,7 +1513,6 @@ namespace engine::render {
 				  &pool.EmitterRuntime,
 				  &pool.ParamUpdateBuffer,
 				  &pool.CurveUpdateBuffer,
-				  &pool.Seams,
 				  &pool.Timeline}) {
 				if (*buffer != nullptr) {
 					gpu::ReleaseBuffer(State->Device, *buffer);
@@ -1526,7 +1525,6 @@ namespace engine::render {
 				  &pool.EmitWorkStaging,
 				  &pool.ParamStaging,
 				  &pool.CurveStaging,
-				  &pool.SeamStaging,
 				  &pool.EmitterRuntimeStaging}) {
 				if (*staging != nullptr) {
 					gpu::ReleaseTransferBuffer(State->Device, *staging);

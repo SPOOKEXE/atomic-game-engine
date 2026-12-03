@@ -3373,7 +3373,6 @@ namespace studio {
 			view.Surfaces = Surfaces;
 			if (DrawnParticles != nullptr) {
 				view.Particles = DrawnParticles->Batches;
-				view.ParticleSeams = DrawnParticles->Seams;
 				view.ParticleRevision = DrawnParticles->Revision;
 				view.ParticleLayoutRevision = DrawnParticles->LayoutRevision;
 				view.ParticleResidentRevision = DrawnParticles->ResidentRevision;

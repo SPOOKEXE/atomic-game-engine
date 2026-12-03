@@ -2187,13 +2187,6 @@ namespace engine::render {
 			std::vector<uint32_t> CurveRevision;
 			//@}
 
-			// The portal panes, if the scene has any.
-			//@{
-			SDL_GPUBuffer *Seams = nullptr;
-			SDL_GPUTransferBuffer *SeamStaging = nullptr;
-			uint32_t SeamCapacity = 0;
-			//@}
-
 			// One bounded table of distinct variable timelines for this world.
 			// Offset zero is the fixed-rate sentinel.
 			SDL_GPUBuffer *Timeline = nullptr;
@@ -2209,7 +2202,6 @@ namespace engine::render {
 			uint32_t WorkUpdates = 0;
 			uint32_t EmitWorkItems = 0;
 			uint32_t EmitWorkUpdates = 0;
-			uint32_t SeamCount = 0;
 			uint32_t ParamUpdates = 0;
 			uint32_t CurveUpdates = 0;
 			float Delta = 0.0f;
@@ -2243,7 +2235,6 @@ namespace engine::render {
 			std::vector<uint32_t> PreparedOrder;
 			std::vector<ParticleWorkBlock> PreparedWorkBlocks;
 			bool VariableTimeline = false;
-			bool PreparedCullingSafe = true;
 
 			// Emitter bounds and their folded runs are host facts. Keep the last
 			// camera's plan until one of those facts changes or an old-bound
@@ -2294,7 +2285,7 @@ namespace engine::render {
 		bool ReserveParticlePool(uint32_t slots, SDL_GPUCommandBuffer *command);
 		bool PrepareParticleTimeline(const View &view, SDL_GPUCommandBuffer *command);
 		bool ReserveParticleTables(uint32_t blocks, SDL_GPUCommandBuffer *command);
-		bool ReserveParticleStaging(uint32_t workItems, uint32_t emitters, uint32_t seams);
+		bool ReserveParticleStaging(uint32_t workItems, uint32_t emitters);
 		//@}
 
 		// Runs changed-state uploads, emission and integration in the frame's
@@ -3304,9 +3295,7 @@ namespace engine::render {
 			WeatherCaptureScratch WeatherCapture;
 			SurfaceCapturePlan CapturePlan;
 			SurfaceCaptureCache CaptureCache;
-			std::vector<effects::RibbonVertex> CaptureRibbonSource;
 			std::vector<effects::RibbonVertex> CaptureRibbons;
-			std::vector<effects::RibbonRun> CaptureRibbonRuns;
 			std::vector<CaptureBlendSlot> CaptureBlendOrder;
 			SurfaceSlotState Surfaces[scene::MAX_SURFACES];
 

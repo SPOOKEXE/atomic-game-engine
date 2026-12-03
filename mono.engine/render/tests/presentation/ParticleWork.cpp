@@ -55,16 +55,14 @@ TEST_CASE("particle draw plan survives device steps until its host bound expires
 		.LayoutRevision = 7,
 		.ResidentRevision = 11,
 		.RebuildAfter = 4.0,
-		.CullingSafe = true,
 		.Valid = true,
 	};
 
-	CHECK(stamp.Reusable(camera, 7, 11, 3.999, true));
-	CHECK_FALSE(stamp.Reusable(camera, 7, 11, 4.0, true));
-	CHECK_FALSE(stamp.Reusable(glm::mat4{2.0f}, 7, 11, 3.0, true));
-	CHECK_FALSE(stamp.Reusable(camera, 8, 11, 3.0, true));
-	CHECK_FALSE(stamp.Reusable(camera, 7, 12, 3.0, true));
-	CHECK_FALSE(stamp.Reusable(camera, 7, 11, 3.0, false));
+	CHECK(stamp.Reusable(camera, 7, 11, 3.999));
+	CHECK_FALSE(stamp.Reusable(camera, 7, 11, 4.0));
+	CHECK_FALSE(stamp.Reusable(glm::mat4{2.0f}, 7, 11, 3.0));
+	CHECK_FALSE(stamp.Reusable(camera, 8, 11, 3.0));
+	CHECK_FALSE(stamp.Reusable(camera, 7, 12, 3.0));
 }
 
 TEST_CASE("particle draw bounds include spawn motion and billboard reach", "[render][particles][culling]") {
@@ -119,10 +117,9 @@ TEST_CASE("particle group culling rejects only safe off-camera bounds", "[render
 	const engine::core::AABB ahead =
 		engine::core::AABB::FromCentre(Vector3{0.0f, 0.0f, -10.0f}, Vector3{1.0f, 1.0f, 1.0f});
 
-	CHECK_FALSE(ParticleDrawVisible(behind, true, true, frustum));
-	CHECK(ParticleDrawVisible(ahead, true, true, frustum));
-	CHECK(ParticleDrawVisible(behind, false, true, frustum));
-	CHECK(ParticleDrawVisible(behind, true, false, frustum));
+	CHECK_FALSE(ParticleDrawVisible(behind, true, frustum));
+	CHECK(ParticleDrawVisible(ahead, true, frustum));
+	CHECK(ParticleDrawVisible(behind, false, frustum));
 }
 
 TEST_CASE(
@@ -171,9 +168,9 @@ TEST_CASE(
 	// The coarse material run intersects because it crosses the eye. Production
 	// must continue to the emitter-sized bound, where the row behind the camera
 	// is rejected instead of drawing the whole material run.
-	CHECK(ParticleDrawVisible(material, true, true, frustum));
-	CHECK_FALSE(ParticleDrawVisible(behind, true, true, frustum));
-	CHECK(ParticleDrawVisible(ahead, true, true, frustum));
+	CHECK(ParticleDrawVisible(material, true, frustum));
+	CHECK_FALSE(ParticleDrawVisible(behind, true, frustum));
+	CHECK(ParticleDrawVisible(ahead, true, frustum));
 }
 
 TEST_CASE(

@@ -89,15 +89,13 @@ namespace engine::render {
 		uint64_t LayoutRevision = 0;
 		uint64_t ResidentRevision = 0;
 		double RebuildAfter = 0.0;
-		bool CullingSafe = true;
 		bool Valid = false;
 
 		bool Reusable(
 			const glm::mat4 &viewProjection,
 			uint64_t layoutRevision,
 			uint64_t residentRevision,
-			double simulatedSeconds,
-			bool cullingSafe
+			double simulatedSeconds
 		) const;
 	};
 
@@ -105,9 +103,7 @@ namespace engine::render {
 		const effects::EmitterBlock &block, const effects::EmitterSpawnState &spawn, float zOffset = 0.0f
 	);
 
-	bool ParticleDrawVisible(
-		const core::AABB &bounds, bool cullable, bool cullingSafe, const graph::Frustum &frustum
-	);
+	bool ParticleDrawVisible(const core::AABB &bounds, bool cullable, const graph::Frustum &frustum);
 
 	constexpr uint32_t ParticleWorkgroups(uint32_t workItems) {
 		return (workItems + 63u) / 64u;

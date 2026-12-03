@@ -622,7 +622,6 @@ TEST_CASE("headless Vulkan particle pools grow to the host ceiling and release",
 		const effects::ParticleStatistics statistics = effects::StepParticles(store, 1.0f / 60.0f);
 		render::CollectParticleBatches(store, particles);
 		view.Particles = particles.Batches;
-		view.ParticleSeams = particles.Seams;
 		view.ParticleRevision = particles.Revision;
 		view.ParticleLayoutRevision = particles.LayoutRevision;
 		view.ParticleResidentRevision = particles.ResidentRevision;

@@ -726,7 +726,6 @@ namespace engine::render {
 		signature = FoldPresentation(signature, view.ParticleLayoutRevision);
 		signature = FoldPresentation(signature, view.ParticleResidentRevision);
 		signature = FoldPresentation(signature, view.Particles.size());
-		signature = FoldPresentation(signature, view.ParticleSeams.empty() ? 0u : 1u);
 		// Device positions can enter the frustum without changing CPU residency.
 		signature = FoldPresentation(signature, view.GpuParticles.has_value());
 		if (view.GpuParticles) signature = FoldGpuParticleField(signature, *view.GpuParticles);
@@ -1518,7 +1517,6 @@ namespace engine::render {
 
 	void ParticleFrame::Clear() {
 		Batches.clear();
-		Seams.clear();
 		Blocks.clear();
 		SpawnStates.clear();
 		RuntimeStates.clear();
@@ -1565,8 +1563,6 @@ namespace engine::render {
 		if (rebuildLayout) {
 			frame.Clear();
 			frame.LayoutRevision++;
-		} else {
-			frame.Seams.clear();
 		}
 		frame.SourceWorld = sourceWorld;
 		frame.SourceRevision = sourceRevision;
@@ -1585,30 +1581,6 @@ namespace engine::render {
 		}
 		frame.Pool = system->Capacity;
 		frame.BlockCount = static_cast<uint32_t>(system->Blocks.size());
-
-		// Flatten portals once per frame. Particle positions live on the device,
-		// so the seam crosses this boundary and the per-particle decision does not.
-		{
-			ENGINE_PROFILE_CAT("collect effects.seams", core::ProfileCategory::Render);
-			static thread_local std::vector<scene::PortalSeam> seams;
-			if (scene::GatherPortalSeams(store, seams) > 0) {
-				for (const scene::PortalSeam &seam : seams) {
-					if (seam.Crosses) {
-						continue;
-					}
-
-					const scene::SeamTransform map = scene::SeamMapping(seam);
-					ParticleSeam flat;
-					flat.Centre = seam.Centre;
-					flat.Normal = seam.Normal;
-					flat.First = seam.First;
-					flat.Second = seam.Second;
-					flat.Mapping = map.Frame;
-					flat.Scale = map.Scale;
-					frame.Seams.push_back(flat);
-				}
-			}
-		}
 
 		if (!rebuildLayout && refreshResident) {
 			ENGINE_PROFILE_CAT("collect effects.resident", core::ProfileCategory::Render);

@@ -31,41 +31,6 @@
 #include <vector>
 
 namespace engine::render {
-	// One portal pane a particle can be drawn through.
-	//
-	// **Flattened out of `scene::PortalSeam` and `scene::SeamTransform` rather
-	// than carrying them**, because the step shader needs exactly seven things
-	// and those two types carry rather more - a pane's entities, the part its far
-	// end is on, whether the viewer crosses it. A seam is uploaded per frame per
-	// pane, so what it carries is what it costs.
-	//
-	// The rectangle test is `scene::SeamCarries` and the mapping is
-	// `scene::SeamTransform::Point`; `particle-step.comp` states both again in
-	// the form it applies them.
-	//
-	// @since v0.17
-	struct ParticleSeam {
-		// The pane's plane: a point on it and its face's unit normal.
-		//@{
-		core::Vector3 Centre;
-		core::Vector3 Normal;
-		//@}
-
-		// The pane's half-axes in the world, so `Centre ± First ± Second` is the
-		// rectangle.
-		//@{
-		core::Vector3 First;
-		core::Vector3 Second;
-		//@}
-
-		// Where a point on this side lands on the far one, and what it is scaled
-		// about - which is `Centre`.
-		core::CFrame Mapping;
-
-		// `scene::SeamTransform::Scale`: 1 for a mirror and for any matched pair.
-		float Scale = 1.0f;
-	};
-
 	// One emitter's worth of particles, and the state they share.
 	//
 	// **A batch rather than a per-particle description, and that is the whole of
@@ -449,12 +414,6 @@ namespace engine::render {
 		// Borrowed transparent and lighting work for this view.
 		//@{
 		std::span<const ParticleBatch> Particles;
-
-		// The panes a particle can be drawn through, already flattened.
-		//
-		// Empty in a scene with no portals, which is nearly all of them. See
-		// `ParticleSeam`.
-		std::span<const ParticleSeam> ParticleSeams;
 
 		// Optional source-store identity for particle and instance residency.
 		// A client can share authored image/program ownership with its authority

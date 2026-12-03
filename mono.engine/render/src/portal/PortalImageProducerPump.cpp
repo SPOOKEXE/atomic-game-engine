@@ -921,7 +921,6 @@ namespace engine::render {
 				view.Surfaces = state.Frames[index].Surfaces;
 				view.Portals = job.Portals;
 				view.Particles = state.WorldFrame.Particles.Batches;
-				view.ParticleSeams = state.WorldFrame.Particles.Seams;
 				view.ParticleRevision = state.WorldFrame.Particles.Revision;
 				view.ParticleLayoutRevision = state.WorldFrame.Particles.LayoutRevision;
 				view.ParticleResidentRevision = state.WorldFrame.Particles.ResidentRevision;

@@ -5106,7 +5106,6 @@ namespace client {
 			const auto &particles =
 				displayedActiveScene == nullptr ? Particles : displayedActiveScene->Frame->Particles;
 			view.Particles = particles.Batches;
-			view.ParticleSeams = particles.Seams;
 			view.ParticleRevision = particles.Revision;
 			view.ParticleLayoutRevision = particles.LayoutRevision;
 			view.ParticleResidentRevision = particles.ResidentRevision;
