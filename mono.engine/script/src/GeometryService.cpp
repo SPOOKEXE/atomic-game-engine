@@ -183,16 +183,17 @@ namespace engine::script {
 			call.ReturnBoolean(ok);
 		}
 
+		// Every method but ApplyTo computes from its arguments alone.
 		constexpr std::array<ServiceMethod, 10> GEOMETRY_METHODS{{
-			{"Tube", Tube},
-			{"Lathe", Lathe},
-			{"Cap", Cap},
-			{"Stitch", Stitch},
-			{"Merge", Merge},
-			{"Subdivide", Subdivide},
-			{"Mirror", Mirror},
-			{"Weld", Weld},
-			{"Scatter", Scatter},
+			{"Tube", Tube, true},
+			{"Lathe", Lathe, true},
+			{"Cap", Cap, true},
+			{"Stitch", Stitch, true},
+			{"Merge", Merge, true},
+			{"Subdivide", Subdivide, true},
+			{"Mirror", Mirror, true},
+			{"Weld", Weld, true},
+			{"Scatter", Scatter, true},
 			{"ApplyTo", ApplyTo},
 		}};
 	}

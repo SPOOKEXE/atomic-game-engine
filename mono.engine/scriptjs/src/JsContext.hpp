@@ -178,6 +178,8 @@ namespace engine::script {
 		// The script-visible name of each `ServiceMethods` row, at the same index,
 		// so a read-only pass can decide by name which calls it allows.
 		std::vector<const char *> ServiceMethodNames;
+		// Whether each row reads only (`ServiceMethod::ReadsOnly`), same index.
+		std::vector<bool> ServiceMethodReadsOnly;
 
 		// How many `World.ForEachParallel` bodies are running. Above zero, every
 		// binding that writes the world refuses through `JsWorldWritable`.

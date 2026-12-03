@@ -848,6 +848,12 @@ namespace engine::script {
 		// The body. Reads its arguments through `ScriptCall` and never
 		// `Subject()`: there is no instance behind a service call.
 		ScriptMethod Function;
+
+		// Reads nothing but its arguments and writes nothing, so a read-only
+		// pass (`World:ForEachParallel`, a pure NodeGraph node) may call it
+		// whatever its name says. Without it only a Get, Find, Has, Is, Count or
+		// Equals name is allowed there.
+		bool ReadsOnly = false;
 	};
 
 	// One live property on a service, written once.

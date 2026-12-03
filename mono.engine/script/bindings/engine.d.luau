@@ -4289,6 +4289,8 @@ export type NodeGraphSignal = { Connect: (self: NodeGraphSignal, handler: (info:
 export type NodeGraphRegistry = {
 	DefineType: (self: NodeGraphRegistry, id: string, spec: { Label: string?, Wire: Color3? }?) -> (),
 	DefineNode: (self: NodeGraphRegistry, spec: NodeGraphNodeSpec) -> (),
+	-- Defines the built-in geometry.* nodes over GeometryService.
+	AddGeometryNodes: (self: NodeGraphRegistry) -> (),
 	Destroy: (self: NodeGraphRegistry) -> (),
 }
 export type NodeGraphGraph = {

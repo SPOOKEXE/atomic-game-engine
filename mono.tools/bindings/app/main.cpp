@@ -1969,6 +1969,8 @@ export type NodeGraphSignal = { Connect: (self: NodeGraphSignal, handler: (info:
 export type NodeGraphRegistry = {
 	DefineType: (self: NodeGraphRegistry, id: string, spec: { Label: string?, Wire: Color3? }?) -> (),
 	DefineNode: (self: NodeGraphRegistry, spec: NodeGraphNodeSpec) -> (),
+	-- Defines the built-in geometry.* nodes over GeometryService.
+	AddGeometryNodes: (self: NodeGraphRegistry) -> (),
 	Destroy: (self: NodeGraphRegistry) -> (),
 }
 export type NodeGraphGraph = {
@@ -5077,6 +5079,8 @@ declare class NodeGraphRegistry {
 	DefineNode(spec: { Id: string; Version?: number; Category?: string; Label?: string; Inputs?: any[]; Outputs?: any[];
 		Params?: any[]; Pure?: boolean; Bypass?: { Input: string; Output: string }[];
 		Evaluate?: (ctx: { Node: string; Params: Record<string, any> }, inputs: Record<string, any>) => Record<string, any> | undefined }): void;
+	// Defines the built-in geometry.* nodes over GeometryService.
+	AddGeometryNodes(): void;
 	Destroy(): void;
 }
 declare class NodeGraphGraph {

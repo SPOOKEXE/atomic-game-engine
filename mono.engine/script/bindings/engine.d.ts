@@ -3984,6 +3984,8 @@ declare class NodeGraphRegistry {
 	DefineNode(spec: { Id: string; Version?: number; Category?: string; Label?: string; Inputs?: any[]; Outputs?: any[];
 		Params?: any[]; Pure?: boolean; Bypass?: { Input: string; Output: string }[];
 		Evaluate?: (ctx: { Node: string; Params: Record<string, any> }, inputs: Record<string, any>) => Record<string, any> | undefined }): void;
+	// Defines the built-in geometry.* nodes over GeometryService.
+	AddGeometryNodes(): void;
 	Destroy(): void;
 }
 declare class NodeGraphGraph {

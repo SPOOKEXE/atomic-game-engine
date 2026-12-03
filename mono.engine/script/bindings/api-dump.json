@@ -5922,6 +5922,7 @@
 		{
 			"name": "NodeGraphRegistry",
 			"fields": [
+				{"name":"AddGeometryNodes","type":"(self: NodeGraphRegistry) -> ()"},
 				{"name":"DefineNode","type":"(self: NodeGraphRegistry, spec: NodeGraphNodeSpec) -> ()"},
 				{"name":"DefineType","type":"(self: NodeGraphRegistry, id: string, spec: { Label: string?, Wire: Color3? }?) -> ()"},
 				{"name":"Destroy","type":"(self: NodeGraphRegistry) -> ()"}

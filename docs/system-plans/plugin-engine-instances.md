@@ -51,7 +51,8 @@ A `ClothLattice` is a grid. Garments are arbitrary meshes.
 
 ## 8. Geometry nodes
 
-- NodeGraph nodes `geometry.tube`, `geometry.lathe`, `geometry.cap`, `geometry.stitch`, `geometry.mirror`, `geometry.merge` and `geometry.subdivide` over `GeometryService`, so the plugin's geometry graphs run as built-in graphs.
+- `NodeGraph` registries gain `AddGeometryNodes()`: built-in `geometry.tube`, `lathe`, `cap`, `stitch`, `merge`, `subdivide`, `mirror` and `weld` nodes over `GeometryService`, so a geometry graph runs as a built-in graph in either language.
+- Service methods carry a `ReadsOnly` flag, set on every `GeometryService` method but `ApplyTo` and on all of `KinematicsService`, so pure nodes and `World:ForEachParallel` bodies may call them.
 
 ## 9. Codecs
 
@@ -67,5 +68,5 @@ A `ClothLattice` is a grid. Garments are arbitrary meshes.
 - [ ] 5. Skin detail painting
 - [x] 6. Display geometry: `EditableMesh:SetGeometryFromFields`
 - [x] 7. Mesh raycasts and surface points: `MeshTracker`'s posed-surface tree
-- [ ] 8. Geometry nodes
+- [x] 8. Geometry nodes: `Registry:AddGeometryNodes()`, read-only service methods
 - [x] 9. Codecs: `EditableImage:ToEncodedBuffer`, `EditableMesh:ToGltf` and `FromGltf`

@@ -172,13 +172,14 @@ namespace engine::script {
 			call.ReturnValue(OfFrames(kin::Aim(Frames(call, 0), Vectors(call, 1))));
 		}
 
+		// All computed from their arguments alone.
 		constexpr std::array<ServiceMethod, 6> KINEMATICS_METHODS{{
-			{"Forward", Forward},
-			{"ToLocal", ToLocal},
-			{"TwoBone", TwoBone},
-			{"Fabrik", Fabrik},
-			{"Ccd", Ccd},
-			{"Aim", Aim},
+			{"Forward", Forward, true},
+			{"ToLocal", ToLocal, true},
+			{"TwoBone", TwoBone, true},
+			{"Fabrik", Fabrik, true},
+			{"Ccd", Ccd, true},
+			{"Aim", Aim, true},
 		}};
 	}
 

@@ -521,3 +521,31 @@ assert(buffer.readu8(image:ReadImage("albedo"), 1) == 255)
 assert(not pcall(function() NodeGraph.Graph.fromProcedural() end))
 )");
 }
+
+TEST_CASE("the built-in geometry nodes build what GeometryService builds", "[scripthost][nodegraph]") {
+	Store store("nodegraph_geometry");
+	const auto runtime = Make(store, Language::Luau);
+	engine::scene::RegisterSceneClasses();
+	MustRun(*runtime, R"(
+local NG = NodeGraph
+local reg = NG.Registry.new()
+reg:AddGeometryNodes()
+local profile = {}
+for i = 0, 6 do table.insert(profile, Vector3.new(0.5 + 0.3 * math.sin(i), i * 0.4, 0)) end
+local g = NG.Graph.new(reg)
+local lathe = g:AddNode("geometry.lathe", { sides = 12 })
+local mirror = g:AddNode("geometry.mirror", { axis = "Y" })
+local weld = g:AddNode("geometry.weld")
+g:Link(lathe, "mesh", mirror, "mesh")
+g:Link(mirror, "mesh", weld, "mesh")
+local runner = NG.Runner.new(g, "Tick")
+runner:Run({ [lathe] = { profile = profile } })
+local built = Instance.new("EditableMesh")
+assert(GeometryService:ApplyTo(runner:Output(weld, "mesh"), built), "graph mesh applies")
+local direct = Instance.new("EditableMesh")
+GeometryService:ApplyTo(GeometryService:Weld(GeometryService:Mirror(GeometryService:Lathe(profile, 12), "Y"), 1e-4), direct)
+assert(built.VertexCount == direct.VertexCount and built.TriangleCount == direct.TriangleCount,
+	`graph {built.VertexCount}/{built.TriangleCount} direct {direct.VertexCount}/{direct.TriangleCount}`)
+assert(built.VertexCount > 0)
+)");
+}

@@ -1101,7 +1101,7 @@ namespace engine::script {
 			const auto *row =
 				static_cast<const ServiceMethod *>(lua_tolightuserdata(state, lua_upvalueindex(3)));
 
-			if (!ReadOnlyMethodName(row->Name)) RequireWorldWritable(state, row->Name);
+			if (!row->ReadsOnly && !ReadOnlyMethodName(row->Name)) RequireWorldWritable(state, row->Name);
 
 			LuauCall call(state, LuauCall::OnService{});
 			row->Function(call);

@@ -73,6 +73,41 @@ function Registry:Destroy()
 	Service:Destroy(self._handle)
 end
 
+-- The built-in geometry nodes, over GeometryService: `geometry.tube`, `lathe`,
+-- `cap`, `stitch`, `merge`, `subdivide`, `mirror` and `weld`. Points and
+-- meshes travel as tables (a point list is { Vector3 }, a mesh is what
+-- GeometryService returns), so a graph builds a mesh a node at a time and
+-- `GeometryService:ApplyTo` draws the result.
+function Registry:AddGeometryNodes()
+	local function mesh(name)
+		return { Name = name, Type = "table" }
+	end
+	local nodes = {
+		{ "tube", { mesh("path"), { Name = "radius", Type = "number", Default = 0.5 }, { Name = "sides", Type = "number", Default = 16 }, { Name = "closed", Type = "bool", Default = false } },
+			function(i) return GeometryService:Tube(i.path, i.radius, i.sides, i.closed) end },
+		{ "lathe", { mesh("profile"), { Name = "sides", Type = "number", Default = 16 } },
+			function(i) return GeometryService:Lathe(i.profile, i.sides) end },
+		{ "cap", { mesh("loop"), { Name = "dome", Type = "number", Default = 0 } },
+			function(i) return GeometryService:Cap(i.loop, i.dome) end },
+		{ "stitch", { mesh("a"), mesh("b") }, function(i) return GeometryService:Stitch(i.a, i.b) end },
+		{ "merge", { mesh("a"), mesh("b") }, function(i) return GeometryService:Merge(i.a, i.b) end },
+		{ "subdivide", { mesh("mesh") }, function(i) return GeometryService:Subdivide(i.mesh) end },
+		{ "mirror", { mesh("mesh"), { Name = "axis", Type = "string", Default = "X" } },
+			function(i) return GeometryService:Mirror(i.mesh, i.axis) end },
+		{ "weld", { mesh("mesh"), { Name = "tolerance", Type = "number", Default = 1e-4 } },
+			function(i) return GeometryService:Weld(i.mesh, i.tolerance) end },
+	}
+	for _, node in nodes do
+		local build = node[3]
+		self:DefineNode({
+			Id = "geometry." .. node[1],
+			Inputs = node[2],
+			Outputs = { mesh("mesh") },
+			Evaluate = function(_, inputs) return { mesh = build(inputs) } end,
+		})
+	end
+end
+
 local Graph = {}
 Graph.__index = Graph
 
@@ -558,6 +593,24 @@ return table.freeze({
 		}
 		Destroy() {
 			Service.Destroy(this._handle);
+		}
+		// The built-in geometry nodes, as the Luau prelude describes.
+		AddGeometryNodes() {
+			const mesh = (name) => ({ Name: name, Type: "table" });
+			const nodes = [
+				["tube", [mesh("path"), { Name: "radius", Type: "number", Default: 0.5 }, { Name: "sides", Type: "number", Default: 16 }, { Name: "closed", Type: "bool", Default: false }],
+					(i) => GeometryService.Tube(i.path, i.radius, i.sides, i.closed)],
+				["lathe", [mesh("profile"), { Name: "sides", Type: "number", Default: 16 }], (i) => GeometryService.Lathe(i.profile, i.sides)],
+				["cap", [mesh("loop"), { Name: "dome", Type: "number", Default: 0 }], (i) => GeometryService.Cap(i.loop, i.dome)],
+				["stitch", [mesh("a"), mesh("b")], (i) => GeometryService.Stitch(i.a, i.b)],
+				["merge", [mesh("a"), mesh("b")], (i) => GeometryService.Merge(i.a, i.b)],
+				["subdivide", [mesh("mesh")], (i) => GeometryService.Subdivide(i.mesh)],
+				["mirror", [mesh("mesh"), { Name: "axis", Type: "string", Default: "X" }], (i) => GeometryService.Mirror(i.mesh, i.axis)],
+				["weld", [mesh("mesh"), { Name: "tolerance", Type: "number", Default: 1e-4 }], (i) => GeometryService.Weld(i.mesh, i.tolerance)],
+			];
+			for (const [name, inputs, build] of nodes) {
+				this.DefineNode({ Id: "geometry." + name, Inputs: inputs, Outputs: [mesh("mesh")], Evaluate: (ctx, i) => ({ mesh: build(i) }) });
+			}
 		}
 	}
 
