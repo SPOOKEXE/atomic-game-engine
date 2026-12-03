@@ -56,21 +56,15 @@ CURRENT:
 - [x] Test 16 person team test and improve where needed
 - [x] BUG: portal does not render lights that travel through (same and maybe other) portals. The portal light demo has it.
 - [x] Solve all the bugs I found separately (/run/media/declan/SECONDARY/Everything/Atomic-Game-Engine/bugs/).
-
 - [x] Start a server `Script` added at runtime. Only the client role runs new scripts (`Runtime::RunNewScripts`), so a server script cloned or parented in while the game runs never starts; `StressScripts.luau` uses closures for this reason. Maybe just don't replicate server scripts altogether.
 - [x] Completely fix NodeGraph UI element and functionality in full (Nodes + Ports + Connecting ports + Dragging around + Insertion + Viewing + Supported Node Visualisations (progress bars, state text, coloring the outline), etc). Really polish and ensure its functioning properly with all interactions.
 - [x] Consider merging the avbd physics improvements or revisit it first and consider any improvements. Reconcile code since its from an outdated commit pre-refactor-changes. (Evaluated: AVBD 8x slower and weaker on mass ratio and impacts, not ported; current solver fixed instead.)
 - [x] Revisit and consolidate the spatial querying system. It may need some upgrades and consolidation. Do this before raycasting (but keeping it in mind, as well as bbox-based searching). Also consider ECS-based algorithms around it for performance (i.e. gpu? vectorised? contiguous memory.).
 - [x] Revisit and consolidate the raycasting system. It may need some upgrades and consolidation as its split and unperformant (needs better spatial querying algorithms). Also consider ECS-based algorithms around it for performance (i.e. gpu? vectorised? contiguous memory.).
-
 - [x] Make light emitters also apply over volumes, clouds and particles, and make them cast shadows.
-
-CODE REVIEW:
-- [_] Review `InstanceIndex` and find a better way to map the values. This is a huge branching network in a hot path.
-- [_] Review `DateTimeMember` as the `case` statements are constants with no meaning. Enumerate the values here.
-- [_] Take the previous two statements and scan over the codebase by making tooling under mono.tools that can find similar issues, and then scan the identified areas for code quality improvements. Apply those code quality improvements. Also expand the `docs/CODE_QUALITY.md` and `docs/CODE_BAD_PRACTICES.md` with these items too.
-
-PLUGIN-TO-STUDIO-NATIVE:
+- [x] Review `InstanceIndex` and find a better way to map the values. This is a huge branching network in a hot path.
+- [x] Review `DateTimeMember` as the `case` statements are constants with no meaning. Enumerate the values here.
+- [x] Take the previous two statements and scan over the codebase by making tooling under mono.tools that can find similar issues, and then scan the identified areas for code quality improvements. Apply those code quality improvements. Also expand the `docs/CODE_QUALITY.md` and `docs/CODE_BAD_PRACTICES.md` with these items too.
 - [x] Bring native cloth simulation to the engine from private plugin. Create lattices and a interface surrounding groups of lattices, adding ways to combine the edge of a lattice to another, edit properties like rigidity, elasticity, anchor points for cloth (i.e. they dont move from this location/attachment, they're stuck there), and a way to attach it to a mesh edge/vertex/etc so it follows it, etc, far easier.
 - [x] Bring native soft-bodies to the engine from private plugin. Create meshes that act as soft bodies, creasing layers, soft layers that give way to objects, deforms the mesh, has physics colliders, maybe a "true position" and "deform position" preview modes where it shows a adornee of the mesh in its true location without soft-body deforming and then adornee of its soft-body deformed location.
 - [x] Make new demos and move current for cloth simulation and the native soft-bodies from plugin.
@@ -84,7 +78,6 @@ PLUGIN-TO-STUDIO-NATIVE:
 - [x] Native PNG for scripting and engine (buffer in for pixels, png bytes out) or (png bytes in, buffer out for pixels), To and From PNG/Buffer/Array(2D)/flat array with width/height params
 - [x] Native Gltf for scripting and engine, same behavior above but whatever gltf needs
 - [x] Build geometry nodes into the engine as well from the plugin. Basically points along the mesh that track where it is when it deforms, and can be used to help animate and whatnot by cloth simulation / soft-body manipulation via scripting or engine.
-`atomic-character-creator-plugin`. Convert each part of the plugin at a time as you implement. Commit in both repositories as you make the changes.
 
 STUDIO:
 - [_] Build out the script editor and polish the workflow around it
