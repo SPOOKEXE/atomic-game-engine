@@ -314,10 +314,12 @@ namespace client {
 				{.Width = width, .Height = height},
 				Universe_->AlphaOf(inputWorld),
 				now,
-				{.AdmittedDestination = admitted, .PresentedDestination = presentedPrevious}
+				{.AdmittedDestination = admitted, .PresentedDestination = presentedPrevious},
+				&WormholeFaces
 			);
 			view.Portals = Portals;
 			view.Surfaces = Surfaces;
+			view.WormholeFaces = WormholeFaces;
 		}
 		const auto requestEye =
 			[&](core::Name destination, render::View &eye, core::Name retain, bool primary) {
