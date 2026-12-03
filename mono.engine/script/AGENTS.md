@@ -928,3 +928,20 @@ and each has a focused test.
 stages into a bounded ring per world. Read it with `CopyPortalObservations`
 before guessing at a race; enabling trace logs changes the timing it depends on.
 
+## A wormhole handoff moves authority at the band, not at w = 0
+
+`wormhole.transfer` (PostSimulation, after `wormhole.ride`) runs
+`PumpWormholeTransfers` from each rider's authority state: `Offer` begins a
+transfer to the stand-in's world, `Commit` lets it seal, and `Cancel` cancels
+it while nothing is sealed. The source keeps simulating the rider until the
+band, so two rules keep a fast destination from sealing early:
+
+- **A `Prepared` reply that arrives before the rider commits is held**
+  (`HeldPrepared`, saved with the transfer state) and processed when the rider
+  commits. The source does not resend `Prepare` while one is held; a resend
+  only races the seal. A cancel drops the held reply.
+- **A stale `Prepare` is ignored.** Once a sealed baseline has replaced the
+  offered body, a late duplicate `Prepare` still carries the offered body. The
+  destination drops it without a reply when its revision is not newer, rather
+  than refusing the transfer as a changed fence.
+

@@ -80,4 +80,4 @@ From the header, so these are always current.
 ## Planned cleanup
 
 - Split ViewRecording by lifetime. ViewInput (caller data), PreparedView (camera, scene plan, targets, capture decisions) and RecordingState (command identity, pass state, history, outcome). Delete each old field as it moves. One authoritative owner per persistent resource.
-- One surface frontier. SurfaceCapturePlan becomes the only mirror and portal expansion plan: a bounded depth-first stack (enter, child, record, leave) keeping child-before-parent recording. Route MirrorNodes and PortalNodes through it, then delete the recursive recorders once image fixtures and target-reuse traces pass.
+- One surface frontier. SurfaceCapturePlan becomes the only mirror expansion plan: a bounded depth-first stack (enter, child, record, leave) keeping child-before-parent recording. Route MirrorNodes through it, then delete the recursive recorders once image fixtures and target-reuse traces pass.

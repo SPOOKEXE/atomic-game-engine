@@ -35,7 +35,8 @@ height have to stay disjoint.
 
 ## The direction of every edge, and the one the build cannot check
 
-`core`, `parallel`, `ecs`, `spatial` and `scene`. All five are `shared`, so
+`core`, `parallel`, `ecs`, `collision`, `spatial`, `scene` and `wormhole`. All
+seven are `shared`, so
 `mono_check_all_tiers` catches none of them - by rule 6 of the root `AGENTS.md`
 that makes the heights a convention, and this is where it is written down.
 
@@ -662,6 +663,31 @@ world bound and intersects candidates against that box exactly, so it never
 misses and it can over-report for a shape whose bound is much larger than
 itself. A first-time-of-impact sweep needs a distance function between two
 convex shapes, which is in the list below.
+
+## Wormhole riders move on the surface light takes
+
+`Wormholes.hpp` installs three systems: `PlaceWormholeFrames`
+(PreSimulation), `StepWormholeRiders` (PostSimulation, after the solver, as
+`wormhole.ride`) and `TraverseWormholeCameras` (PreRender). A body steps on the
+`wormhole` library's surface, so it goes where the lens showed it. Keep these:
+
+- **A moving mouth's velocity comes from its `PreviousTransform`.** Every mouth
+  is given one, so the next tick can tell how it moved. A body's velocity is
+  taken relative to the entry mouth and given the exit mouth's on release, and
+  a segment is captured against where the mouth was at the tick's start, so a
+  moving mouth sweeps up what it passes.
+- **Adoption covers every body a replica predicts.** The authority publishes
+  each rider as `scene::WormholeRiding`. A replica adopts one as its own rider
+  for a body it simulates, owns through `NetworkOwner`, or drives as its local
+  character's root, so prediction continues through the throat instead of
+  starting over.
+- **Doorway frame boxes start 1 cm outside the opening edge**
+  (`wormhole::FrameClearance`, or a tenth of the opening's inradius for a
+  smaller one). A body resting on a floor flush with the opening sits a
+  millimetre or so into it, and a frame face flush with the floor would stop
+  it at the doorway.
+- **A cross-world rider is not released here.** At the stand-in's flat sheet
+  it is held at the throat's edge, and `script`'s `wormhole.transfer` seals it.
 
 ## Not here yet, so do not add half of one
 

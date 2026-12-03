@@ -11,11 +11,32 @@ checked against it, so a test failure points at one layer.
   rider stepping, all in mouth-local doubles.
 - No world, scene, ECS, physics or render type. Mouth transforms, authority
   transfer and drawing are the caller's. Side B maps into its world through
-  `destination * source^-1`, the `SeamTransform` convention, outside here.
+  `destination * source^-1`, the `scene::PortalTransform` convention, outside
+  here.
 - No float. The reference is doubles; the GPU's halves are checked against it,
   never the other way round.
 - No glm or `core::Vector3` in the interface. `Double3` and `Double4` are the
   value types, because `Vector3` is float.
+
+## Side B's chart is reflected, and a side swap flips both ways
+
+Side B's chart is mouth B's frame reflected by `ChartReflection`: through the
+centre for a sphere, across the mouth plane (Z) otherwise. That keeps a trip a
+proper rotation. Swapping a state's sides (a cross-world carry lands on the
+other world's opposite side) flips positions and directions in XYZ by the
+chart reflection and negates w. Each tangent axis is an image of the entry
+mouth's local axis, and the entry chart flips with the swap, so each axis is
+also scaled by its own reflection sign. Skip that and the trip rotation and
+steering map change across the swap. `scene`'s `SwapSides` is the one
+implementation.
+
+## Shared helpers live in `src/Common.hpp`, and the module is one unity source
+
+`src/Common.hpp` is private and holds what the march, riders and traversal
+share: `Floor`, `OnFlatSheet`, `Tangent`, `SETTLE_ITERATIONS` and
+`STEP_HALVINGS`. A helper or limit used by two sources goes there, never into
+an anonymous namespace in each. Release and bench builds concatenate the
+module into one unity source, where two copies of one name do not compile.
 
 ## The step is reversible; keep it that way
 
@@ -56,11 +77,15 @@ flat-sheet eye runs straight to it, and its angle axis packs samples toward the
 critical angle where the exit angle diverges. Changing either warp without the
 other side (the shader) using the same `AngleFromCoordinate` breaks parity.
 
+## The GPU halves exist, and are checked against this
+
+The shader integrator is `resources/shaders/wormhole-surface.glsl`, and
+`render`'s `wormholes` node uploads `LensTable` as RG32F (side, exit angle)
+once its background bake finishes. Integrated angles grow to several turns,
+and the upload keeps 32-bit floats for them.
+
 ## Not here yet
 
-- The shader integrator and the RGBA16F upload of `LensTable` (phase 2 and 3).
-  Integrated angles grow to several turns; check half precision before
-  uploading them raw.
 - Throat length `L` as a separate flat stretch: open in the plan. `Depth` is
   the only length along w.
 - Rider-rider contact: not supported by design.

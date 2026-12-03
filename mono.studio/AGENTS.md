@@ -396,9 +396,9 @@ old one even when their contents happen to match.
 The CPU FrameGraph window has a `Cascaded Cache Hits` view for this state. Keep it
 as counters rather than timing bars: it reports whether resident sources,
 retained images and their compositions were reused or written, while the normal
-view reports how long actual work took. Portal-history writes come from
-`FrameResult::PortalPasses`, not from guessing that a changed descriptor must
-have produced a visible pass. GPU heap statistics and transfer counters remain
+view reports how long actual work took. Surface capture plan writes come from
+`FrameResult::SurfaceCapturePlanWrite`, not from guessing that a changed
+descriptor must have produced one. GPU heap statistics and transfer counters remain
 the other half of the check.
 
 An inactive source is reported as `n/a`, never as a hit. A hidden panel may
