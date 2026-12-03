@@ -25,6 +25,8 @@ layout(set = 3, binding = 0) uniform WormholePass {
 	vec4 Parallax;
 	vec4 Ambient;
 	vec4 Texel;
+	vec4 Covers[8];
+	vec4 CoverCount;
 } pass;
 
 const float PI = 3.141592653589793;
@@ -91,4 +93,29 @@ bool MeetsLens(vec3 origin, vec3 direction, out float enter) {
 	float root = sqrt(max(discriminant, 0.0));
 	enter = max(-along - root, 0.0);
 	return discriminant >= 0.0 && -along + root >= 0.0;
+}
+
+// Whether a mouth drawn after this one lenses the pixel along `ray`: its lens
+// sphere is ahead of the eye with no scene geometry in front of it, so its
+// draw replaces whatever this one writes. `sceneDistance` is the pixel's
+// linear depth.
+bool CoveredByLater(vec3 eye, vec3 ray, float sceneDistance) {
+	int count = int(pass.CoverCount.x + 0.5);
+	float eyeDepth = dot(pass.CameraDepth, vec4(eye, 1.0));
+	float rayForward = dot(pass.CameraDepth.xyz, ray);
+	for (int index = 0; index < count; ++index) {
+		vec3 offset = eye - pass.Covers[index].xyz;
+		float radius = pass.Covers[index].w;
+		float along = dot(offset, ray);
+		float discriminant = along * along - dot(offset, offset) + radius * radius;
+		if (discriminant < 0.0) {
+			continue;
+		}
+		float root = sqrt(discriminant);
+		float enter = max(-along - root, 0.0);
+		if (-along + root >= 0.0 && sceneDistance > eyeDepth + rayForward * enter) {
+			return true;
+		}
+	}
+	return false;
 }

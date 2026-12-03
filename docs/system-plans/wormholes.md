@@ -101,6 +101,9 @@ cube A or cube B, the 4D velocity maps back to a 3D direction.
 - Step cap (about 96) per pixel. A ray that runs out returns black.
 - Same integrator in a CPU library (doubles) for tests and for riders.
 - Cost scales with mouth screen area. Budget the step cap with the mouth count.
+- Rays march at half resolution. A pixel blends its four exits where they
+  agree within 0.25 degrees, blends four shaded exits where any is scattered
+  (lost or past a third of the cap), and marches its own ray elsewhere.
 
 
 1. Capture an environment cube at each mouth centre, per side: cube A sees
@@ -224,6 +227,24 @@ Traversal and network:
 
 Cost: release build at 4K with 4 visible mouths of mixed shape, record march
 steps per pixel, lens pass time and cube update time. A gate, not a smoke test.
+`just wormhole-gpu-bench` (bench preset, RTX 4090, sphere, square doorway,
+torus and squashed cylinder, 4.9M of 8.3M pixels lensed). The gate is a lens
+pass under 4 ms.
+
+| Build | Steps per lensed pixel | Lens pass | Cube update |
+|---|---|---|---|
+| Full-resolution march, 3 corner rays where the throat speckles | 7.79 | 43.6 ms | 0.43 ms |
+| Half-resolution march with blended exits | 5.64 | 3.6 to 3.8 ms | 0.16 to 0.24 ms |
+
+Where the 43.6 ms went: the corner rays 35 ms, the march 8.6 ms, the ambient
+light under 0.5 ms (but its sphere-sized scissor ran the march shader over
+the whole screen per mouth). What took it down, in order: corner rays
+replaced by blending four shaded half-resolution exits, the half-resolution
+exit pass, analytic surface gradients (the normal and Newton slope from one
+evaluation instead of 8 and 2), `-O` on the lens shader, the ambient light in
+its own light shader, and skipping pixels a nearer mouth's lens covers.
+Steps per pixel count each 2x2 block's half-resolution ray once, plus every
+pixel that marched its own ray.
 
 ## Demos
 

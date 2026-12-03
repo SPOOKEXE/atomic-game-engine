@@ -734,6 +734,18 @@ namespace engine::render {
 			if (eyeRiding && draw.Plan->Pair == eyeState.Pair) continue;
 			const wormhole::WormholeShape shape = LibraryShape(pair);
 			const double lens = EffectiveLensRadius(pair, shape);
+			// The mouths drawn after this one replace what their lenses cover.
+			size_t covers = 0;
+			for (size_t later = index + 1; later < drawCount; ++later) {
+				const scene::WormholeState &laterPair = pairs[draws[later].Plan->Pair];
+				if (eyeRiding && draws[later].Plan->Pair == eyeState.Pair) continue;
+				const core::Vector3 &centre =
+					(draws[later].Mouth == 1 ? laterPair.FrameB : laterPair.FrameA).Position;
+				uniforms.Covers[covers++] = glm::vec4(
+					centre.X, centre.Y, centre.Z, float(EffectiveLensRadius(laterPair, LibraryShape(laterPair)))
+				);
+			}
+			uniforms.CoverCount = glm::vec4(float(covers), 0.0f, 0.0f, 0.0f);
 			const bool sideB = draw.Mouth == 1;
 			const core::CFrame &mouthFrame = sideB ? pair.FrameB : pair.FrameA;
 			FillShapeUniforms(uniforms, shape, lens, sideB);
@@ -807,6 +819,7 @@ namespace engine::render {
 				const wormhole::WormholeShape shape = LibraryShape(pair);
 				FillShapeUniforms(uniforms, shape, EffectiveLensRadius(pair, shape), false);
 				uniforms.Mode.z = 3.0f;
+				uniforms.CoverCount = glm::vec4(0.0f);
 				uniforms.Bounds = glm::vec4(uniforms.Bounds.x, 0.0f, 0.0f, 0.0f);
 				uniforms.EyeState = glm::vec4(
 					eyeState.Position[0], eyeState.Position[1], eyeState.Position[2], eyeState.Position[3]

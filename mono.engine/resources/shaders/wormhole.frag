@@ -16,8 +16,9 @@
 // samples its cube at the reflected direction. A ray the step cap ran out on
 // shows the side it was heading into.
 //
-// A pixel whose scene point lies in a throat rider's apparent sphere is
-// discarded too: the main pass drew the rider there, shrunk toward the mouth.
+// A pixel a later (nearer) mouth's lens draw will cover is discarded before
+// it marches. A pixel whose scene point lies in a throat rider's apparent
+// sphere is discarded too: the main pass drew the rider there, shrunk toward the mouth.
 //
 // Mode 3 is the eye in a throat: one full-screen draw marching every pixel
 // from the eye's own surface point, so walking through has no switch to pop.
@@ -403,7 +404,7 @@ void main() {
 			float enter;
 			bool lensed = mode == 3 ||
 				MeetsLens((pass.WorldToMouth * vec4(eye, 1.0)).xyz, normalize(mat3(pass.WorldToMouth) * ray), enter);
-			if (lensed) {
+			if (lensed && !CoveredByLater(eye, ray, texture(linearDepth, inUv).r)) {
 				encoded = EncodeTexel(Trace(mode, eye, ray));
 			}
 		}
@@ -426,7 +427,8 @@ void main() {
 		float eyeDepth = dot(pass.CameraDepth, vec4(eye, 1.0));
 		float rayForward = dot(pass.CameraDepth.xyz, ray);
 		// wormhole-ambient.frag lights what the lens leaves.
-		if (!meets || sceneDistance <= eyeDepth + rayForward * enter) {
+		if (!meets || sceneDistance <= eyeDepth + rayForward * enter ||
+			CoveredByLater(eye, ray, sceneDistance)) {
 			discard;
 		}
 	}
