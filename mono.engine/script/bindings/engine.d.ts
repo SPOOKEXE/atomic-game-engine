@@ -1714,6 +1714,7 @@ declare interface Instance {
 	AddBone(bone: Instance): boolean;
 	ClearChain(): void;
 	GetBoneInterpolations(alpha?: number): { Index: number; Previous: CFrame; Current: CFrame; Interpolated?: CFrame }[];
+	GetTargetError(): number | undefined;
 	GetDeformedVertices(): Vector3[];
 	GetDisplacements(): number[];
 	Poke(point: Vector3, radius: number, velocity: Vector3): number;
@@ -1727,6 +1728,9 @@ declare interface Instance {
 	TrackClosest(point: Vector3): Instance | undefined;
 	TrackSurface(count: number, seed?: number): Instance[];
 	RaycastMesh(origin: Vector3, direction: Vector3, limit?: number): { Triangle: number; A: number; B: number; C: number; Distance: number; Position: Vector3; Normal: Vector3; U: number; V: number; Color: Color3 } | undefined;
+	GetVertexPosition(vertex: number): Vector3 | undefined;
+	GetVertexPositions(): Vector3[];
+	GetTriangleVertices(triangle: number): number[] | undefined;
 	Resize(width: number, height: number): boolean;
 	DrawRectangle(position: Vector2, size: Vector2, colour: Color3, transparency?: number): boolean;
 	DrawLine(from: Vector2, to: Vector2, colour: Color3, transparency?: number): boolean;

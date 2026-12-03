@@ -112,6 +112,10 @@ namespace engine::scene {
 	// Each chain bone's `Bone::Transform` before and after the last solve.
 	std::vector<BoneInterpolation> BoneInterpolations(const ecs::Store &store, ecs::Entity controller);
 
+	// How far the chain's tip ended from Target after the last solve, with
+	// Weight applied. Nullopt before a solve.
+	std::optional<float> BoneControllerError(const ecs::Store &store, ecs::Entity controller);
+
 	void RegisterBoneControllerComponents();
 	void RegisterBoneControllerClasses(ecs::ClassId instance);
 }

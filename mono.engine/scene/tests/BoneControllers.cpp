@@ -73,6 +73,7 @@ TEST_CASE("every solver brings the tip to a target in reach", "[ik]") {
 		for (int i = 0; i < (solver == scene::IKSolver::Ccd ? 4 : 1); ++i)
 			REQUIRE(scene::SolveBoneController(arm.Store, controller));
 		CHECK(Distance(arm.Tip(), Vector3(1.2f, 1.2f, 0)) < 0.02f);
+		CHECK(scene::BoneControllerError(arm.Store, controller).value() == Approx(Distance(arm.Tip(), Vector3(1.2f, 1.2f, 0))).margin(1e-4));
 		// The bones keep their lengths.
 		CHECK(Distance(scene::ResolveBone(arm.Store, arm.Bones[1]).Position, scene::ResolveBone(arm.Store, arm.Bones[0]).Position) ==
 			  Approx(1).margin(1e-3));

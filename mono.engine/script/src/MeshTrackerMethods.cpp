@@ -137,4 +137,44 @@ namespace engine::script {
 		out.Entries.emplace_back("Color", std::move(color));
 		call.ReturnValue(out);
 	}
+
+	void TrackerGetVertexPosition(ScriptCall &call) {
+		const scene::MeshTracker &tracker = RequireTracker(call, "GetVertexPosition");
+		const int32_t vertex = Index(call, 0, "vertex");
+		std::vector<core::Vector3> posed;
+		if (!scene::PoseMesh(call.World(), tracker.Mesh, posed) || size_t(vertex) >= posed.size()) {
+			call.ReturnNil();
+			return;
+		}
+		call.ReturnVector3(posed[size_t(vertex)]);
+	}
+
+	void TrackerGetVertexPositions(ScriptCall &call) {
+		const scene::MeshTracker &tracker = RequireTracker(call, "GetVertexPositions");
+		std::vector<core::Vector3> posed;
+		ScriptValue out(ValueTag::Array);
+		if (scene::PoseMesh(call.World(), tracker.Mesh, posed)) {
+			out.Items.reserve(posed.size());
+			for (const core::Vector3 &p : posed) {
+				ScriptValue item(ValueTag::Vector3);
+				item.Vector = p;
+				out.Items.push_back(std::move(item));
+			}
+		}
+		call.ReturnValue(out);
+	}
+
+	void TrackerGetTriangleVertices(ScriptCall &call) {
+		const scene::MeshTracker &tracker = RequireTracker(call, "GetTriangleVertices");
+		const int32_t triangle = Index(call, 0, "triangle");
+		scene::MeshTopology topology;
+		if (!scene::TopologyOf(call.World(), tracker.Mesh, topology) || size_t(triangle) * 3 + 2 >= topology.Indices.size()) {
+			call.ReturnNil();
+			return;
+		}
+		ScriptValue out(ValueTag::Array);
+		for (size_t k = 0; k < 3; ++k)
+			out.Items.push_back(Number(topology.Indices[size_t(triangle) * 3 + k]));
+		call.ReturnValue(out);
+	}
 }

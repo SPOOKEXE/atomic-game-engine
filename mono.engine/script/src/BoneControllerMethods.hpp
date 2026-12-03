@@ -24,4 +24,9 @@ namespace engine::script {
 	// { { Index, Previous, Current, Interpolated? } } from the last solve, Index
 	// being the bone's place in `GetChain()`.
 	void BoneControllerGetBoneInterpolations(ScriptCall &call);
+
+	// `controller:GetTargetError()` -> number?: how far the chain's tip ended
+	// from Target after the last solve, nil before one. At or under
+	// Tolerance means the target was reached.
+	void BoneControllerGetTargetError(ScriptCall &call);
 }

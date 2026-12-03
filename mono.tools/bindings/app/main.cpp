@@ -3294,6 +3294,7 @@ declare task: {
 				out << "\tfunction ClearChain(self): ()\n";
 				out << "\tfunction GetBoneInterpolations(self, alpha: number?): { { Index: number, Previous: CFrame, "
 					   "Current: CFrame, Interpolated: CFrame? } }\n";
+				out << "\tfunction GetTargetError(self): number?\n";
 				// SoftBody: one entry per Mesh vertex, in the Mesh's order.
 				out << "\tfunction GetDeformedVertices(self): { Vector3 }\n";
 				out << "\tfunction GetDisplacements(self): { number }\n";
@@ -3311,6 +3312,9 @@ declare task: {
 				out << "\tfunction RaycastMesh(self, origin: Vector3, direction: Vector3, limit: number?): { Triangle: number, "
 					   "A: number, B: number, C: number, Distance: number, Position: Vector3, Normal: Vector3, U: number, "
 					   "V: number, Color: Color3 }?\n";
+				out << "\tfunction GetVertexPosition(self, vertex: number): Vector3?\n";
+				out << "\tfunction GetVertexPositions(self): { Vector3 }\n";
+				out << "\tfunction GetTriangleVertices(self, triangle: number): { number }?\n";
 
 				// The `EditableImage` core, declared the same way.
 				out << "\tfunction Resize(self, width: number, height: number): boolean\n";
@@ -5939,6 +5943,7 @@ declare const task: {
 				out << "\tClearChain(): void;\n";
 				out << "\tGetBoneInterpolations(alpha?: number): { Index: number; Previous: CFrame; Current: CFrame; "
 					   "Interpolated?: CFrame }[];\n";
+				out << "\tGetTargetError(): number | undefined;\n";
 				// SoftBody, matching the Luau half.
 				out << "\tGetDeformedVertices(): Vector3[];\n";
 				out << "\tGetDisplacements(): number[];\n";
@@ -5956,6 +5961,9 @@ declare const task: {
 				out << "\tRaycastMesh(origin: Vector3, direction: Vector3, limit?: number): { Triangle: number; A: number; "
 					   "B: number; C: number; Distance: number; Position: Vector3; Normal: Vector3; U: number; V: number; "
 					   "Color: Color3 } | undefined;\n";
+				out << "\tGetVertexPosition(vertex: number): Vector3 | undefined;\n";
+				out << "\tGetVertexPositions(): Vector3[];\n";
+				out << "\tGetTriangleVertices(triangle: number): number[] | undefined;\n";
 
 				// The `EditableImage` core, matching the Luau half.
 				out << "\tResize(width: number, height: number): boolean;\n";

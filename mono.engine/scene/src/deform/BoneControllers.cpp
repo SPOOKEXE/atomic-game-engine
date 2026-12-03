@@ -38,6 +38,13 @@ namespace engine::scene {
 			return lock;
 		}
 
+		// How far each controller's tip ended from its target, by (world,
+		// controller).
+		std::map<std::pair<uint64_t, uint64_t>, float> &Errors() {
+			static std::map<std::pair<uint64_t, uint64_t>, float> errors;
+			return errors;
+		}
+
 		// Last solve per (world, controller).
 		std::map<std::pair<uint64_t, uint64_t>, std::vector<BoneInterpolation>> &Solves() {
 			static std::map<std::pair<uint64_t, uint64_t>, std::vector<BoneInterpolation>> solves;
@@ -152,8 +159,10 @@ namespace engine::scene {
 			bone->Transform = Blend(before, wanted, settings->Weight);
 			record.push_back({chain[i], before, bone->Transform});
 		}
+		const float error = std::sqrt((ResolveBone(store, chain.back()).Position - target->Position).MagnitudeSquared());
 		std::lock_guard guard(Lock());
 		Solves()[{store.Identity(), controller.Id}] = std::move(record);
+		Errors()[{store.Identity(), controller.Id}] = error;
 		return true;
 	}
 
@@ -224,5 +233,12 @@ namespace engine::scene {
 		);
 		settings(custom);
 		TagDeclaredProperties(custom, core::Name("Animation"));
+	}
+
+	std::optional<float> BoneControllerError(const ecs::Store &store, ecs::Entity controller) {
+		std::lock_guard guard(Lock());
+		const auto found = Errors().find({store.Identity(), controller.Id});
+		if (found == Errors().end()) return std::nullopt;
+		return found->second;
 	}
 }

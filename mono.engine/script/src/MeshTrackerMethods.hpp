@@ -25,4 +25,16 @@ namespace engine::script {
 	// `tracker:RaycastMesh(origin, direction, limit?)` ->
 	// { Triangle, A, B, C, Distance, Position, Normal, U, V, Color }?
 	void TrackerRaycastMesh(ScriptCall &call);
+
+	// `tracker:GetVertexPosition(vertex)` -> Vector3?: one vertex where the
+	// mesh stands now, without making a TrackedVertex
+	void TrackerGetVertexPosition(ScriptCall &call);
+
+	// `tracker:GetVertexPositions()` -> { Vector3 }: every vertex where the
+	// mesh stands now, in index order, or empty when the mesh is gone
+	void TrackerGetVertexPositions(ScriptCall &call);
+
+	// `tracker:GetTriangleVertices(triangle)` -> { number }?: the triangle's
+	// three vertex indices
+	void TrackerGetTriangleVertices(ScriptCall &call);
 }

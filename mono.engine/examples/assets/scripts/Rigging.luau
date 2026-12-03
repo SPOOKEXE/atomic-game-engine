@@ -3,13 +3,15 @@
 --
 --   an arm     four bones under a rig part; an IKHierarchyBoneController reaches
 --              its tip for a ball that circles, bending toward a pole. Small
---              parts sit on each bone's resolved frame so the chain can be seen
+--              parts sit on each bone's resolved frame so the chain can be seen;
+--              the ball turns green while the tip reaches it (GetTargetError)
 --   a track    a closed Catmull-Rom Spline through eight posts, swept into a
 --              tube by GeometryService, with a cart riding it at a steady speed
 --              by arc length and turned along it by FrameAt
 --   a tracker  a turning torus (a lathed circle) with a MeshTracker and
 --              TrackSurface points scattered over it; a marker follows each,
---              riding the surface as the part turns
+--              riding the surface as the part turns, and a white marker reads
+--              vertex 0 straight from GetVertexPosition with no tracked child
 --
 -- Run with `client --script examples/scripts/Rigging.luau`.
 
@@ -126,12 +128,16 @@ for i in tracked do
 	table.insert(riders, Marker(`Rider{i}`, 0.35, Color3.fromRGB(255, 220, 80)))
 end
 
+local vertexMarker = Marker("VertexZero", 0.4, Color3.fromRGB(255, 255, 255))
+
 local elapsed = 0
 RunService.Heartbeat:Connect(function(dt: number)
 	elapsed += dt
 
 	target.Position = Vector3.new(-20 + 3.5 * math.cos(elapsed), 4 + 1.5 * math.sin(elapsed * 1.3), 3.5 * math.sin(elapsed))
 	arm:Solve()
+	local reached = (arm:GetTargetError() or math.huge) <= 0.1
+	target.Color = if reached then Color3.fromRGB(60, 220, 90) else Color3.fromRGB(230, 60, 60)
 	for i, bone in bones do
 		knuckles[i].Position = (bone :: any).TransformedWorldCFrame.Position
 	end
@@ -146,4 +152,5 @@ RunService.Heartbeat:Connect(function(dt: number)
 	for i, point in tracked do
 		riders[i].Position = (point :: any).Position + (point :: any).Normal * 0.2
 	end
+	vertexMarker.Position = tracker:GetVertexPosition(0) or vertexMarker.Position
 end)

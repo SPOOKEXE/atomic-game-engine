@@ -91,4 +91,12 @@ namespace engine::script {
 		}
 		call.ReturnValue(out);
 	}
+
+	void BoneControllerGetTargetError(ScriptCall &call) {
+		RequireController(call, "GetTargetError");
+		if (const auto error = scene::BoneControllerError(call.World(), call.Subject()))
+			call.ReturnNumber(*error);
+		else
+			call.ReturnNil();
+	}
 }

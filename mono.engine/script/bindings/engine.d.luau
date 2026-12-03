@@ -1903,6 +1903,7 @@ declare extern type Instance with
 	function AddBone(self, bone: Instance): boolean
 	function ClearChain(self): ()
 	function GetBoneInterpolations(self, alpha: number?): { { Index: number, Previous: CFrame, Current: CFrame, Interpolated: CFrame? } }
+	function GetTargetError(self): number?
 	function GetDeformedVertices(self): { Vector3 }
 	function GetDisplacements(self): { number }
 	function Poke(self, point: Vector3, radius: number, velocity: Vector3): number
@@ -1916,6 +1917,9 @@ declare extern type Instance with
 	function TrackClosest(self, point: Vector3): Instance?
 	function TrackSurface(self, count: number, seed: number?): { Instance }
 	function RaycastMesh(self, origin: Vector3, direction: Vector3, limit: number?): { Triangle: number, A: number, B: number, C: number, Distance: number, Position: Vector3, Normal: Vector3, U: number, V: number, Color: Color3 }?
+	function GetVertexPosition(self, vertex: number): Vector3?
+	function GetVertexPositions(self): { Vector3 }
+	function GetTriangleVertices(self, triangle: number): { number }?
 	function Resize(self, width: number, height: number): boolean
 	function DrawRectangle(self, position: Vector2, size: Vector2, colour: Color3, transparency: number?): boolean
 	function DrawLine(self, from: Vector2, to: Vector2, colour: Color3, transparency: number?): boolean
