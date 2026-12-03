@@ -296,6 +296,15 @@ namespace engine::deform {
 				for (int k = 0; k < 3; ++k)
 					state.TriangleLinks[t + k] = edgeLinks[{std::min(c[k], c[(k + 1) % 3]), std::max(c[k], c[(k + 1) % 3])}];
 			}
+			// A cloth vertex no edge holds (a bounds marker, a stray point)
+			// rides the part instead of falling on its own.
+			if (state.Cloth) {
+				std::vector<uint8_t> linked(system.Count(), 0);
+				for (const Link &link : system.Links)
+					linked[link.A] = linked[link.B] = 1;
+				for (uint32_t p = 0; p < uint32_t(state.Source.size()); ++p)
+					if (!linked[p]) state.Retention[p] = state.BuiltRetention[p] = 1.0f;
+			}
 		}
 
 		// Triangles whose edges all hold. Returns the number of torn edges.

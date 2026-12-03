@@ -530,3 +530,37 @@ TEST_CASE("an in-place body takes a mesh rewritten elsewhere as its new rest, an
 	world.Run(1, true);
 	CHECK(world.Store.Get<scene::EditableMesh>(editable)->Positions == wide);
 }
+
+TEST_CASE("a MeshCloth vertex no triangle uses stays with the part", "[deform]") {
+	ecs::Store store("meshcloth.stray");
+	scene::EnsureClassTree();
+	scene::RegisterSceneClasses();
+	const ecs::Entity mesh = store.CreateInstance(ecs::Classes::Find(core::Name("EditableMesh")));
+	scene::EditableMeshGeometry geometry;
+	// One triangle, and a fourth vertex far off that no triangle names.
+	geometry.Positions = {{0, 0, 0}, {1, 0, 0}, {0, 0, 1}, {5, 5, 5}};
+	geometry.Normals.assign(4, Vector3(0, 1, 0));
+	geometry.UVs.assign(4, core::Vector2());
+	geometry.Colours.assign(4, core::Color3(1, 1, 1));
+	geometry.Alphas.assign(4, 1.0f);
+	geometry.Indices = {0, 1, 2};
+	REQUIRE(scene::ReplaceEditableMesh(store, mesh, geometry) == scene::EditableMeshCommit::Applied);
+	const ecs::Entity part = store.CreateInstance(ecs::Classes::Find(core::Name("MeshPart")));
+	store.GetMutable<scene::Visual>(part)->Mesh = scene::EditableMeshContentName(store, mesh);
+	store.GetMutable<scene::Bounds>(part)->HalfExtent = Vector3(2.5f, 2.5f, 2.5f);
+	store.GetMutable<scene::Collider>(part)->Trigger = true;
+	const ecs::Entity cloth = store.CreateInstance(scene::MeshClothClass());
+	store.SetParent(cloth, part);
+	const auto before = [&] {
+		std::vector<Vector3> posed;
+		REQUIRE(scene::PoseMesh(store, part, posed));
+		return posed[3];
+	}();
+	for (int i = 0; i < 30; ++i)
+		deform::StepSoftBodies(store, 1.0f / 60.0f, false);
+	const auto vertices = deform::DeformedVertices(store, cloth);
+	REQUIRE(vertices);
+	// The triangle falls; the stray vertex holds.
+	CHECK((*vertices)[0].Y < before.Y - 6.0f);
+	CHECK(std::sqrt(((*vertices)[3] - before).MagnitudeSquared()) < 1e-4f);
+}
