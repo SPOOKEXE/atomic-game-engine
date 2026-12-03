@@ -2279,14 +2279,6 @@ declare extern type SurfaceCamera extends Camera with
 	write TagFilter: string?
 end
 
-declare extern type Portal extends SurfaceCamera with
-	Bidirectional: boolean
-	Destination: Instance
-	read DestinationWorld: string
-	write DestinationWorld: string?
-	Enabled: boolean
-end
-
 declare extern type Sound extends Instance with
 	Looped: boolean
 	Pan: number
@@ -5173,7 +5165,6 @@ type CreatableInstances = {
 	SkinnedMeshPart: SkinnedMeshPart,
 	Camera: Camera,
 	SurfaceCamera: SurfaceCamera,
-	Portal: Portal,
 	Sound: Sound,
 	SoundGroup: SoundGroup,
 	Attachment: Attachment,

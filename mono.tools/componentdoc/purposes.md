@@ -81,7 +81,6 @@ world.WallClock | Per-world anchor to real time: the Unix time and UTC offset re
 
 ## `scene`
 
-scene.CameraPortalView | Eye-world presentation history and seam mapping, independent of the camera subject world and rebased when the body crosses.
 scene.AuthoredAffordance | Opt-in bounded gameplay semantics on a BasePart, read by data-scene affordance queries without inferring meaning from geometry; ordinary parts do not allocate the row.
 scene.CameraCharacterHold | Local character and Humanoid camera hold while the source rig retires and the successor rig is pending.
 scene.CameraBodyPose | Local last-presented body rows, joint palette and root pose retained while a replica's source rows retire.
@@ -139,8 +138,6 @@ scene.EditableMeshFit | A fixed box the renderer and mesh tracking fit an `Edita
 scene.EditableMesh | Script-built geometry with presentation packing policy and a revision the client watches for upload changes; authored arrays remain canonical for editing and collision.
 scene.BodyIdentity | Globally unique persistent body key and lifetime generation, preserved by rename and reparent and refused when a live key collides.
 scene.BodyIdentityAuthority | Per-world authority holding the stable namespace and next sequence used to mint persistent body identities.
-scene.PortalCrossing | Portal-only state for one canonical body: its reference anchor, active seam, stable side, authority epoch and presentation revision. Pose and motion stay in their canonical components.
-scene.PortalRim | The four invisible static colliders preserving an open portal pane's physical perimeter while its aperture becomes a trigger.
 scene.EditableMeshCollision | Resource: which revision of each `EditableMesh` already has a collision shape baked for it, so a mesh a script is still editing is baked once per change and not once per tick.
 scene.Gravity | Per-world gravity acceleration applied to dynamic simulated bodies before physics integrates them; omitting the resource disables gravity, while `PrepareGravity` supplies Earth's default.
 scene.GpuParticleField | Authored configuration for a generic device-local particle field, including spawn samples, bounds, velocity response, visual layers and styles; live particle positions stay on the GPU.
@@ -175,9 +172,7 @@ scene.PlayerNetworkComponent | On a `Player`: extra artificial one-way latency i
 scene.PlayerRespawn | Present only between losing a character and gaining the next, and holds the tick `UpdateRespawns` will spawn the replacement on.
 scene.PlayerTeam | On a `Player`: which `Team` instance it belongs to. A player on no team simply has no row.
 scene.PlayersService | On the single `Players` service instance: the admission cap, the next auto-assigned user id, the default respawn delay, and whether characters load automatically.
-scene.Portal | On a portal pane: the part it leads to, which world's contents it shows, and whether it is on. A missing destination falls back to behaving as a mirror.
-scene.PortalProxy | A piece of the far room, made and unmade inside a single tick, so a body standing in a portal has the other side's floor under it. Never replicated.
-scene.PortalTransit | How many times a body has been through a portal seam and what yaw the last crossing turned it by. `CrossPortals` writes it and it travels with the body.
+scene.PortalTransit | How many times a body has been through a wormhole and the cumulative map the crossings applied. The wormhole ride writes it and it travels with the body.
 scene.PortalTransitSeen | Which `PortalTransit::Serial` this viewer has already snapped its interpolation for, so one crossing is corrected once and never twice.
 scene.Wormhole | One wormhole mouth: the other mouth it pairs with (this one is side A), the far world's name (which makes the other mouth a stand-in for that world's), the mouth shape and size, and the throat's depth, squash, rim softness and lens radius. Resolved into a bounded pair snapshot the renderer lenses and captures from.
 scene.WormholeCrossingLog | The authority protocol steps (Offer, Commit, Cancel) recorded at throat centres since the last read, capped so an unread log stays bounded.
@@ -218,8 +213,8 @@ scene.Surface | The physical material name a part feels like, resolved against t
 scene.Sun | Per-world singleton directional light: the direction it shines and the ambient standing in for sky on the faces it misses.
 scene.SurfaceAppearance | The seven texture maps, shader name, alpha mode and cutoff a drawable is rendered with. `ResolveMaterials` writes it and the PBR paths read it.
 scene.SurfaceBounces | Resource: how deep a mirror may show another mirror, or zero to let the engine decide. Set through the `workspace.SurfaceBounces` property.
-scene.SurfaceCamera | Authored camera subtype for a mirror or portal pane: render-texture size, redraw cap, tag filter, post-grade, projection face and surface slot; unlike a plain Camera, it is not a viewer-local runtime class.
-scene.SurfaceLens | The off-axis frustum, oblique clip plane and pane mapping `AimSurfaceCameras` fits to a mirror or portal every frame. Derived from where the local eye stands, never authored.
+scene.SurfaceCamera | Authored camera subtype for a mirror pane: render-texture size, redraw cap, tag filter, post-grade, projection face and surface slot; unlike a plain Camera, it is not a viewer-local runtime class.
+scene.SurfaceLens | The off-axis frustum, oblique clip plane and pane mapping `AimSurfaceCameras` fits to a mirror every frame. Derived from where the local eye stands, never authored.
 scene.SurfaceLimit | Resource: how many surface panes may be drawn at once, from zero upward. Set through the `workspace.MaxSurfaces` property.
 scene.SurfaceTable | Resource: the world's material table, mapping a `Surface::Material` name to the friction and restitution the narrow phase combines with.
 scene.TagTable | Resource: the registered tag names, at most thirty-two, whose index is the bit `Tags::Mask` sets. A mask means nothing without the table beside it.
@@ -242,7 +237,7 @@ scene.Transient | Marks a viewer-owned subtree omitted from authored game saves,
 scene.VectorField2D | A planar vector field over its local XZ plane: constant, radial and tangential flow, optionally bounded and faded, that descendants select as their nearest field ancestor.
 scene.VectorField3D | A three-dimensional vector field: constant, radial and axis-directed tangential flow, optionally bounded and faded, that descendants select as their nearest field ancestor.
 scene.Visual | What a drawable looks like: mesh, tint, transparency, visibility, shadow casting, editor lock, and which mirror surface it shows. The draw-list walk reads it every frame.
-scene.ObservationTrace | Optional caller-chosen id stamped on observation records about this body. It travels with the body through portals, so one id follows a player across worlds and processes.
+scene.ObservationTrace | Optional caller-chosen id stamped on observation records about this body. It travels with the body through wormholes, so one id follows a player across worlds and processes.
 scene.Volume | A placed participating medium: coloured, bounded density with extinction, falloff, noise and ray-march controls. `ResolveVolumes` copies enabled instances into a bounded value snapshot for the renderer.
 scene.VolumeFieldSample | The density factor a field-sourced `Volume` last sampled, written each tick by `weather.volumes` and multiplied in by `ResolveVolumes`. Derived on both sides, so never saved or replicated.
 scene.VolumeSource | On a `Volume`: the `WeatherCompute` whose sample at the volume's centre scales its density each tick, the channel read (fog, humidity, condensate or rain) and a scale.
@@ -327,7 +322,7 @@ gui.VirtualFocusState | Viewer-local stable key and index used to restore focus 
 playergui.Projection | Per-player runtime state mapping canonical GUI collectors to local copies and tracking character changes and locally destroyed copies until respawn.
 playergui.Source | Marks an authoritative GUI source and links it to its viewer-local copy; the mapping is cleared when snapshot data is restored.
 
-script.PortalObservationLog | Resource: bounded rings of portal crossing, arrival, input and handoff records, stamped with each subject's trace id. Hooks and the server observation sink read them; the oldest rows are overwritten and counted.
+script.PortalObservationLog | Resource: bounded rings of portal arrival, input and handoff records, stamped with each subject's trace id. Hooks and the server observation sink read them; the oldest rows are overwritten and counted.
 script.PortalPlayerInput | Per-player forwarded input clock and bounded native movement queue. Preserves control timing across route adoption and reports physics-applied input; character replacement invalidates the queue.
 script.PortalTransfers | Snapshot state for bounded portal handoffs: host incarnation, pending source fences, destination reservations, authenticated peer receipts and retry ticks. The installed transfer admission system consumes owned simulation messages.
 scene.WeatherCompute | Authored world-unit weather controls on a WeatherCompute cloud provider: versioned seed, thermodynamics, wind, progression, sparse quality and optional consumer responses.

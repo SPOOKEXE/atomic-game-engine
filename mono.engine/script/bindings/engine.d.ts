@@ -2088,13 +2088,6 @@ declare interface SurfaceCamera extends Camera {
 	TagFilter: string;
 }
 
-declare interface Portal extends SurfaceCamera {
-	Bidirectional: boolean;
-	Destination: Instance;
-	DestinationWorld: string;
-	Enabled: boolean;
-}
-
 declare interface Sound extends Instance {
 	Looped: boolean;
 	Pan: number;
@@ -4742,7 +4735,6 @@ declare const Instance: {
 		(className: "SkinnedMeshPart", parent?: Instance): SkinnedMeshPart;
 		(className: "Camera", parent?: Instance): Camera;
 		(className: "SurfaceCamera", parent?: Instance): SurfaceCamera;
-		(className: "Portal", parent?: Instance): Portal;
 		(className: "Sound", parent?: Instance): Sound;
 		(className: "SoundGroup", parent?: Instance): SoundGroup;
 		(className: "Attachment", parent?: Instance): Attachment;
