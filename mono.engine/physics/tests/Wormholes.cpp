@@ -25,7 +25,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <cmath>
+#include <span>
 
 TEST_SUITE_ID("engine.physics.wormholes")
 TEST_DEPENDS("engine.wormhole.rider")
@@ -328,3 +330,45 @@ TEST_CASE("A free camera that turns round at w = 0 returns to side A", "[physics
 	CHECK((flight.Frame().LookVector() - look).Magnitude() < 1e-3f);
 }
 
+
+TEST_CASE("An observer draws a rider once, from its riding, and a predicting replica adopts it", "[physics][wormhole]") {
+	Throat throat(SHAPES[0]);
+	const Entity ball = throat.Ball({0.0f, 0.0f, -2.0f}, {0.0f, 0.0f, 2.0f});
+	for (int tick = 0; tick < 120 && !throat.World.Has<WormholeRider>(ball); ++tick)
+		throat.Tick();
+	REQUIRE(throat.World.Has<WormholeRider>(ball));
+	REQUIRE(throat.World.Has<engine::scene::WormholeRiding>(ball));
+
+	std::array<engine::scene::WormholeState, engine::scene::MAX_SCENE_WORMHOLES> pairs;
+	const size_t count = engine::scene::ResolveWormholes(throat.World, pairs);
+	std::array<engine::scene::WormholeRiderState, engine::scene::MAX_SCENE_WORMHOLE_RIDERS> riders;
+	engine::scene::WormholeEyeState eye;
+	const auto drawn = [&] {
+		return engine::scene::ResolveWormholeRiders(throat.World, std::span(pairs.data(), count), riders, eye);
+	};
+	// The authority holds both a rider and its riding: still one drawn copy.
+	CHECK(drawn() == 1);
+	const float w = riders[0].Position[3];
+
+	// An observer has only the riding, and draws it at the same point.
+	const WormholeRider held = *throat.World.Get<WormholeRider>(ball);
+	throat.World.Remove<WormholeRider>(ball);
+	REQUIRE(drawn() == 1);
+	CHECK(riders[0].Entity == ball.Id);
+	CHECK(riders[0].Position[3] == w);
+
+	// A replica simulating the body itself takes the riding as its own rider.
+	throat.World.SetAdoptOnly(true);
+	REQUIRE(throat.World.Has<engine::scene::Simulated>(ball) == false);
+	throat.World.Set(ball, engine::scene::Simulated{});
+	CHECK(engine::physics::StepWormholeRiders(throat.World) >= 1);
+	const auto *adopted = throat.World.Get<WormholeRider>(ball);
+	REQUIRE(adopted != nullptr);
+	CHECK(adopted->MouthA == held.MouthA);
+	CHECK_FALSE(throat.World.Has<engine::scene::Simulated>(ball));
+	throat.World.SetAdoptOnly(false);
+	// Back on the authority, a riding without a rider is dropped with it.
+	throat.World.Remove<WormholeRider>(ball);
+	(void)engine::physics::StepWormholeRiders(throat.World);
+	CHECK_FALSE(throat.World.Has<engine::scene::WormholeRiding>(ball));
+}
