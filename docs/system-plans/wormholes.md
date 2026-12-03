@@ -294,6 +294,39 @@ compares them with the PNG goldens in `scripts/demos/goldens/wormholes`
 All tests above pass at 30, 60, 144 and 240 FPS. The square doorway with a 1 mm
 throat passes the no-seam check before planar portals are deleted.
 
+Each tick-rate dependent test takes its rate from a Catch2 generator and gives
+its durations in seconds. Results on 2026-12-04 (dev build, RTX 4090):
+
+| Row | Tests | 30 | 60 | 144 | 240 |
+|---|---|---|---|---|---|
+| Walk through each shape | `physics` straight pass, free camera, character demo doorways; `examples` WormholeDoors and doorway demo rolls; `server` WormholeWalk (Datagram and QUIC) | Pass | Pass | Pass | Pass |
+| Eye no pop (GPU, worst change over neighbours, bound 4) | `render` eye flight, per shape | 0.73 to 1.05 | 0.76 to 1.54 | 0.96 to 1.89 | 1.11 to 3.65 |
+| Stop at `w = 0`, turn around | `physics` character and free camera; `script` turn back, plain and impaired | Pass | Pass | Pass | Pass |
+| Fast body through a 1 mm throat | `physics` 100 m/s ball; `wormhole` rider ridden a frame at a time | Pass | Pass | Pass | Pass |
+| Hit the thin frame | `physics` frame hit and frame shots at 2 to 120 m/s | Pass | Pass | Pass | Pass |
+| Hit the thin frame, WormholeBalls demo | frame shots bounced per framed lane (needs 2); the test stays at 60 until 30 passes | Fail: 1 | 2 | 2 | 2 |
+| Observer watches a rider | `physics` and `client` replica, one drawn copy | Pass | Pass | Pass | Pass |
+| Rider shrink (GPU, green pixels, one blob) | `render` rider sinking over half a second | 144 to 4 | 144 to 4 | 144 to 4 | 144 to 4 |
+| Cross-world, 0 to 300 ms RTT, loss and reorder | `script` matrix | Pass | Pass | Pass | Pass |
+| No seam, 512 by 512 (seam, gap, duplicate, opening matching) | `render` gate after a half-second walk | 1339, 0, 0, 97.6% | same | same | same |
+| No seam, 1920 by 1080 | same | 5983, 0, 0, 98.1% | same | same | same |
+
+No frame rate: the Geometry table (CPU library, no time step), and Shader vs
+CPU, Golden views and Occlusion, which render fixed poses. The no-seam numbers
+are the same at every rate because cubes are captured from the mouth centre,
+not the eye.
+
+The eye no-pop ratio grows with the rate because a fixed-size image step sits
+among smaller per-frame changes: about 0.0046 mean per pixel for the sphere
+1.05 s into the flight on side B, and 0.0027 for the cylinder on the frame the
+eye leaves its throat. Both stay under the bound.
+
+WormholeBalls at 30 FPS: a frame shot hits two earlier frame shots resting in
+a line against the disc, box and prism frames, pushes the middle ball onto the
+first in one tick, and the overlapping pair squeezes it through to the back of
+the frame. It never rides and never leaks. This is rigid-body chain contact at
+a 33 ms step, not wormhole traversal, and is open.
+
 ## Open decisions
 
 - Thin-shape mouths replace flat doorways. Planar portals are deleted in phase
