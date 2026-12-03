@@ -2131,15 +2131,6 @@ namespace engine::scene {
 					poses[index] = {};
 			}
 		);
-		ecs::Components::Register<PortalBodyView>(
-			"scene.PortalBodyView",
-			[](core::ByteWriter &, const void *, size_t) {},
-			[](core::ByteReader &, void *destination, size_t count) {
-				auto *views = static_cast<PortalBodyView *>(destination);
-				for (size_t index = 0; index < count; ++index)
-					views[index] = {};
-			}
-		);
 
 		// **`InputState` crosses and `CameraController` crosses**, which is worth
 		// a sentence because one of them looks like it should not. Input is

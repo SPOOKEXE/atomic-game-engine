@@ -137,7 +137,6 @@ scene.SoftTissueRegion | A sphere of its SoftTissue's part that follows loosely 
 scene.SpringBoneChain | A SpringBoneController's swing: gravity, stiffness back to the animated pose, damping, an angle limit and a blend weight for the bone chain its IKHierarchyChain names, and the SkinMesh part it dual-quaternion skins onto that chain.
 scene.EditableMeshFit | A fixed box the renderer and mesh tracking fit an `EditableMesh` into its part with, instead of the box its positions span, so a mesh whose vertices move every frame (an in-place soft body) does not shift; local to the writing machine.
 scene.EditableMesh | Script-built geometry with presentation packing policy and a revision the client watches for upload changes; authored arrays remain canonical for editing and collision.
-scene.PortalBodyView | Local predicted-body presentation history that retains the crossed portal seam until the body returns or the mouth changes.
 scene.BodyIdentity | Globally unique persistent body key and lifetime generation, preserved by rename and reparent and refused when a live key collides.
 scene.BodyIdentityAuthority | Per-world authority holding the stable namespace and next sequence used to mint persistent body identities.
 scene.PortalCrossing | Portal-only state for one canonical body: its reference anchor, active seam, stable side, authority epoch and presentation revision. Pose and motion stay in their canonical components.

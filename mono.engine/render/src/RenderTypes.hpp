@@ -553,10 +553,8 @@ namespace engine::render {
 	// The one directional light this pipeline has.
 	//
 	// One directional light; shadow fitting and shading share its direction.
-	// **`scene::SUN_DIRECTION`, converted rather than repeated.** The number
-	// moved to `scene` when `CutAndCloneSeams` had to map it through a seam -
-	// the far half of a body in a hole is lit by `R · L` - and a second
-	// spelling here would be two suns that agree until somebody edits one.
+	// **`scene::SUN_DIRECTION`, converted rather than repeated**, so there is
+	// one spelling of the default sun.
 	//
 	// **The default, and no longer the answer.** `Renderer::SetSun` is what a
 	// host calls with the world's `scene::Sun`, and a host that never calls it

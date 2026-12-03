@@ -2370,8 +2370,7 @@ namespace studio {
 			return;
 		}
 
-		// **Resolved through the survey rather than by comparing names**, and it
-		// is the same correction `client::AppendForeignPortalClones` needs: a
+		// **Resolved through the survey rather than by comparing names**: a
 		// replica is registered as `"<world> (client 1)"` while the pane in it
 		// still names `"<world>"`, so a straight name comparison presented
 		// nothing and the attach that follows read a draw list nobody had built
@@ -3308,14 +3307,10 @@ namespace studio {
 			});
 		}
 
-		const size_t portalSourceRows = DrawnInstances.size();
 		if (visual.IsValid() && !remoteEye) {
-			// Foreground clones need destination presentation before they join this
-			// world's rows. The image host reuses those completed presentations.
-			ENGINE_PROFILE_CAT("viewport portal geometry", engine::core::ProfileCategory::Render);
+			// The image host reuses these completed destination presentations.
+			ENGINE_PROFILE_CAT("viewport portal destinations", engine::core::ProfileCategory::Render);
 			PresentPortalDestinations(visual, frameSeconds);
-			(void)client::AppendForeignPortalClones(*Universe, visual, DrawnInstances, &jointFrames);
-			if (DrawnInstances.size() != portalSourceRows) drawnRevision = 0;
 
 			instances = &DrawnInstances;
 		}
@@ -3506,7 +3501,7 @@ namespace studio {
 			Renderer.SetAnimationTime(AnimationSeconds);
 		} else if (PortalImages && drawingWorld && visual.IsValid() && target.IsValid()) {
 			auto sourceView = view;
-			sourceView.Instances = std::span(DrawnInstances).first(portalSourceRows);
+			sourceView.Instances = DrawnInstances;
 			client::UpdatePortalImages(
 				*Universe,
 				*PortalImages,

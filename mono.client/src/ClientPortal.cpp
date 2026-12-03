@@ -198,17 +198,7 @@ namespace client {
 				RefreshImageGraphs(*PortalNext->Content, std::span(&world, 1));
 		}
 		auto &frame = packet.Frame;
-		const size_t nativeRows = frame.Instances.size();
-		AppendForeignPortalClones(*Universe_, world, frame.Instances, &frame.Joints);
-		packet.HiddenBodyRows.clear();
-		if (view.EyeRig != 0) {
-			for (size_t index = nativeRows; index < frame.Instances.size(); ++index) {
-				const auto &row = frame.Instances[index];
-				if (row.Rig == view.EyeRig && row.SourceWorld == view.WorldName)
-					packet.HiddenBodyRows.push_back(uint32_t(index));
-			}
-		}
-		view.EyeHiddenRows = packet.HiddenBodyRows;
+		view.EyeHiddenRows = {};
 		view.EyeRig = nativeEyeRig;
 		if (!render::BindWorldView(
 				frame,

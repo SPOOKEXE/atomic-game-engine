@@ -7,46 +7,7 @@
 namespace engine::ecs {
 	class Store;
 }
-namespace engine::scene {
-	struct PortalSeam;
-	struct SeamTransform;
-}
 namespace engine::render {
-	// Body rows split across a portal mouth with a shared joint palette.
-	struct PortalBodyDraws {
-		// Rows remaining on the source side of the mouth.
-		std::vector<scene::DrawInstance> Near;
-		// Rows mapped through to the destination side.
-		std::vector<scene::DrawInstance> Far;
-		// Joint poses referenced by either row set.
-		std::vector<core::CFrame> Joints;
-	};
-	// Selected ordinary body rows only. The source half keeps dot(position, normal) >= offset;
-	// the mapped half keeps the complement. Shared skin ranges are compacted once for both halves.
-	// The caller chooses the owning body and mouth; position changes never flip the chosen side.
-	// Inputs must not alias output. Invalid input leaves output unchanged.
-	// Storage is reused on subsequent successful calls.
-	bool SplitPortalBodyDraws(
-		std::span<const scene::DrawInstance> body,
-		std::span<const core::CFrame> joints,
-		const scene::SeamTransform &through,
-		const core::Vector3 &normal,
-		float offset,
-		PortalBodyDraws &out
-	);
-	// As above, with the finite aperture axes and an explicit aperture centre.
-	bool SplitPortalBodyDraws(
-		std::span<const scene::DrawInstance> body,
-		std::span<const core::CFrame> joints,
-		const scene::SeamTransform &through,
-		const core::Vector3 &normal,
-		float offset,
-		const core::Vector3 &first,
-		const core::Vector3 &second,
-		const core::Vector3 &centre,
-		PortalBodyDraws &out
-	);
-
 	// Primary-eye row selection produced while importing portal geometry.
 	struct PortalDrawSelection {
 		// Player identity used to find copied body rows.
@@ -73,8 +34,8 @@ namespace engine::render {
 		std::vector<uint32_t> &eyeHidden,
 		std::string &error
 	);
-	// Source rows are already clipped/mapped by scene::AppendPortalClones. Convert
-	// available source identities to names and compact referenced skin ranges.
+	// Converts available source identities to names and compacts referenced
+	// skin ranges.
 	// Retired rows retain their picture; held roots can still identify their owner.
 	bool EncodePortalDraws(
 		ecs::Store &source,
@@ -97,13 +58,5 @@ namespace engine::render {
 		std::string &error,
 		PortalDrawSelection *selection = nullptr,
 		const ecs::Store *destination = nullptr
-	);
-	// Maps incoming copied geometry into a portal child without resolving foreign
-	// handles. Replaces older child copies of matching players; failure preserves child.
-	bool ForwardPortalDraws(
-		std::span<const std::byte> incoming,
-		const scene::PortalSeam &seam,
-		std::vector<std::byte> &child,
-		std::string &error
 	);
 }

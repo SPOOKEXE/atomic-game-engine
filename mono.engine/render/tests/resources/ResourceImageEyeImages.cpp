@@ -834,7 +834,6 @@ TEST_CASE(
 	}
 	std::optional<assets::ContentHash> firstPoseHash;
 	std::vector<scene::DrawInstance> bodyRows;
-	std::vector<scene::DrawInstance> apertureRows;
 	std::optional<uint64_t> warmTextures;
 	for (size_t pose = 0; pose < 4; ++pose) {
 		const float distance = pose == 1 ? 5.f : 3.f;
@@ -881,9 +880,6 @@ TEST_CASE(
 		together.push_back(wall);
 		const auto reference = capture(referencePipeline, together);
 		const auto composed = capture(compositionPipeline, bodyRows);
-		if (humanoid && !opaqueScope && !shaded && pose == 2) {
-			apertureRows = together;
-		}
 		const auto poseHash = assets::Hasher::Of(composed.Pixels);
 		if (pose == 0) firstPoseHash = poseHash;
 		if (pose == 2 && humanoid) CHECK(poseHash != *firstPoseHash);
@@ -978,16 +974,6 @@ TEST_CASE(
 		view.EyePlayer.reset();
 	}
 	CHECK(render::PortalImageUsage(renderer).Uploads == (resident ? 0 : 2));
-	if (!apertureRows.empty()) {
-		for (const float scale : {.25f, 1.f, 4.f}) {
-			CheckBodyAperture(renderer, view, apertureRows, rotated, scale, resident);
-			render::SelectFirstPersonBody(*characterWorld, view);
-			REQUIRE(view.EyeRig == characterRoot.Id);
-			CheckBodyAperture(renderer, view, apertureRows, rotated, scale, resident);
-			view.EyeRig = 0;
-			view.EyePlayer.reset();
-		}
-	}
 	REQUIRE(render::DropPortalImage(renderer, view.EyeImage));
 	CHECK(render::PortalImageUsage(renderer).TextureBytes == 0);
 	for (const bool colourOnly : {false, true}) {

@@ -5008,9 +5008,7 @@ namespace client {
 		Renderer.SetAnimationTime(AnimationSeconds);
 
 		const auto presentationWorld = InterfaceWorld();
-		// Destination-side straddlers join the local draw list after presentation.
-		// Background images arrive separately through the portal image host.
-		// Enter other worlds only after leaving the source store.
+		// Portal images arrive separately through the portal image host.
 		ENGINE_HEAP_SCOPE("client.draw list");
 
 		std::span<const engine::scene::DrawInstance> drawn = Views.Instances();
@@ -5021,16 +5019,7 @@ namespace client {
 			// The copy `Drawn`'s comment argues for: the published list is
 			// `const` and the return leg has to go somewhere.
 			Drawn.assign(drawn.begin(), drawn.end());
-			const size_t nativeRows = Drawn.size();
-			(void)AppendForeignPortalClones(*Universe_, presentationWorld, Drawn, &drawnJoints);
-			// The capture sidecar belongs to the native snapshot. Portal clones are
-			// derived from another world's rows, so retaining their local label would
-			// make the integer plane disagree with this snapshot's descriptor.
-			for (size_t index = nativeRows; index < Drawn.size(); ++index)
-				Drawn[index].ObjectLabel = 0;
 			drawn = Drawn;
-			// Foreign clones carry no revision of their own, so their rows are hashed.
-			if (Drawn.size() != nativeRows) drawnRevision = 0;
 		}
 
 		// **The world's lighting, pushed before the frame that shades with it.** It

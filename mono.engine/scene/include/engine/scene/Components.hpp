@@ -378,10 +378,7 @@ namespace engine::scene {
 	// **A body in a seam is in two rooms and the solver knows about one.** A
 	// character walking into a doorway is held up by the near room's floor and by
 	// nothing on the far side, so a far room whose floor is a stud higher lets it
-	// clip and one a stud lower lets it hang. `scene::CutAndCloneSeams` answers
-	// the same question for the picture; this is the contact half, and the two
-	// are deliberately different mechanisms - a picture and a contact have
-	// nothing to share but the seam.
+	// clip and one a stud lower lets it hang.
 	//
 	// **What is mapped is the far room's geometry, not the body.** The obvious
 	// arrangement is a kinematic twin of the body placed on the far side, and it

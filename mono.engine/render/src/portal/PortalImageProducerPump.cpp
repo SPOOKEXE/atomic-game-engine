@@ -473,20 +473,6 @@ namespace engine::render {
 								demand.Request.RetainedBodyPlayer = job.Request.RetainedBodyPlayer;
 								demand.Binding.ExpectedScope = PortalImageScope::OpaqueLighting;
 							}
-							if (!job.Request.Geometry.empty()) {
-								const auto seam =
-									std::find_if(seams.begin(), seams.end(), [&](const auto &candidate) {
-										return candidate.Surface == demand.Portal.Index;
-									});
-								if (seam == seams.end() ||
-									!ForwardPortalDraws(
-										job.Request.Geometry, *seam, demand.Request.Geometry, job.Failure
-									)) {
-									if (job.Failure.empty())
-										job.Failure = "nested portal geometry has no matching seam";
-									break;
-								}
-							}
 							Impl::Child child;
 							child.Edge.PortalKey = demand.Request.Key.PortalKey;
 							child.Demand = std::move(demand);

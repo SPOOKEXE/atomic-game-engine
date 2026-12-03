@@ -271,7 +271,6 @@ state until v0.19.
 | `scene.PlayerTeam` | 8 | 8 | yes | yes | . | . | On a `Player`: which `Team` instance it belongs to. A player on no team simply has no row. |
 | `scene.PlayersService` | 24 | 8 | yes | yes | . | . | On the single `Players` service instance: the admission cap, the next auto-assigned user id, the default respawn delay, and whether characters load automatically. |
 | `scene.Portal` | 24 | 8 | yes | . | yes | . | On a portal pane: the part it leads to, which world's contents it shows, and whether it is on. A missing destination falls back to behaving as a mirror. |
-| `scene.PortalBodyView` | 240 | 8 | yes | . | . | . | Local predicted-body presentation history that retains the crossed portal seam until the body returns or the mouth changes. |
 | `scene.PortalCrossing` | 184 | 8 | yes | yes | . | . | Portal-only state for one canonical body: its reference anchor, active seam, stable side, authority epoch and presentation revision. Pose and motion stay in their canonical components. |
 | `scene.PortalProxy` | 8 | 8 | yes | yes | . | . | A piece of the far room, made and unmade inside a single tick, so a body standing in a portal has the other side's floor under it. Never replicated. |
 | `scene.PortalRim` | 32 | 8 | yes | yes | . | . | The four invisible static colliders preserving an open portal pane's physical perimeter while its aperture becomes a trigger. |
@@ -407,4 +406,4 @@ state until v0.19.
 
 ---
 
-320 components registered by the engine, 0 without a purpose line.
+319 components registered by the engine, 0 without a purpose line.

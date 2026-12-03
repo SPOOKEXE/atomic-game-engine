@@ -39,9 +39,6 @@ namespace engine::scene {
 	// `replication::SnapshotBuffer`. Folding those in would need a flag argument
 	// per difference, and a builder with a mode is two builders again.
 	//
-	// The seam fields are left at their defaults, because they are written by
-	// `CutAndCloneSeams` after the list is built rather than read off a row.
-	//
 	// @param frame      Where to draw, already interpolated by the caller.
 	// @param bounds     The row's extent.
 	// @param visual     The row's visual component.

@@ -731,15 +731,14 @@ TEST_CASE("empty attribute tables clear and restore cached capture labels", "[re
 			CHECK(row.PartLabel == label);
 			bodyRows += row.Source == body.Id;
 		}
-		// The near row and its portal copy must carry the same authored labels.
-		CHECK(bodyRows == 2);
+		CHECK(bodyRows == 1);
 	};
 	authorLabels();
 	REQUIRE(scene::SyncRendered(store) == 2);
 	render::CollectInstances(store, render::DrawCollectionTime::CurrentTick);
 	checkLabels(true);
 	store.ClearChanges();
-	SECTION("removing the resource during a pose update clears both halves") {
+	SECTION("removing the resource during a pose update clears the labels") {
 		store.RemoveResource<ecs::AttributeTable>();
 		auto placement = *store.Get<scene::Transform>(body);
 		placement.Frame.Position.X = .2f;
@@ -909,89 +908,6 @@ TEST_CASE("presentation retains visible changes across unpresented ticks", "[ren
 		CHECK_FALSE(afterClear.Pose);
 		CHECK_FALSE(afterClear.Full);
 	}
-}
-
-TEST_CASE("cached presentation discards obsolete portal cuts", "[render][presentation][cache][portal]") {
-	using namespace engine;
-	scene::RegisterSceneClasses();
-	render::RegisterPresentationComponents();
-	ecs::Store store("cached-portal-cuts");
-	store.SetResource(render::DrawList{});
-	const ecs::Entity workspace = scene::InstallServices(store);
-	scene::PartDesc paneDesc;
-	paneDesc.Size = {16.0f, 9.0f, .4f};
-	const ecs::Entity pane = scene::MakePart(store, paneDesc);
-	REQUIRE(store.SetParent(pane, workspace));
-	paneDesc.Frame.Position.Z = -20.0f;
-	const ecs::Entity destination = scene::MakePart(store, paneDesc);
-	const ecs::Entity surface = store.CreateInstance(ecs::Classes::Find(Name("SurfaceCamera")), "Mouth");
-	REQUIRE(store.SetParent(surface, pane));
-	scene::SurfaceCamera camera;
-	camera.Face = scene::NormalId::Front;
-	camera.Surface = 0;
-	store.Set(surface, camera);
-	scene::Portal portal{destination};
-	portal.DestinationWorld = Name("other-room");
-	store.Set(surface, portal);
-	scene::PartDesc bodyDesc;
-	bodyDesc.Frame.Position.Z = -.2f;
-	bodyDesc.Simulated = true;
-	const ecs::Entity body = scene::MakePart(store, bodyDesc);
-	REQUIRE(store.SetParent(body, workspace));
-	REQUIRE(scene::SyncRendered(store) == 2);
-	render::CollectInstances(store, render::DrawCollectionTime::CurrentTick);
-	const auto bodyRow = [&]() -> const scene::DrawInstance & {
-		const auto *draw = store.Resource<render::DrawList>();
-		for (const auto &row : draw->Instances) {
-			if (row.Source == body.Id) return row;
-		}
-		FAIL("the presented body is missing");
-		return draw->Instances.front();
-	};
-	REQUIRE(bodyRow().SeamMask == 1);
-	REQUIRE(bodyRow().SeamNormal.Magnitude() > .9f);
-	store.ClearChanges();
-	const uint64_t cutRevision = store.Resource<render::DrawList>()->RowsRevision;
-	SECTION("the body leaves the aperture through a pose-only update") {
-		auto placement = *store.Get<scene::Transform>(body);
-		placement.Frame.Position.X = 30.0f;
-		store.Set(body, placement);
-	}
-	SECTION("the portal stops participating while geometry is unchanged") {
-		portal.Enabled = false;
-		store.Set(surface, portal);
-	}
-	SECTION("the aperture moves away while the body stays still") {
-		auto placement = *store.Get<scene::Transform>(pane);
-		placement.Frame.Position.X = 30.0f;
-		store.Set(pane, placement);
-	}
-	render::CollectInstances(store, render::DrawCollectionTime::CurrentTick);
-	// Every route that removes the cut, including the seam writer alone, moves the revision.
-	CHECK(store.Resource<render::DrawList>()->RowsRevision != cutRevision);
-	CHECK(bodyRow().SeamMask == 0);
-	CHECK(bodyRow().SeamNormal.Magnitude() == 0.0f);
-	CHECK(bodyRow().SeamOffset == 0.0f);
-	CHECK(bodyRow().SeamFirst.Magnitude() == 0.0f);
-	CHECK(bodyRow().SeamSecond.Magnitude() == 0.0f);
-	CHECK(bodyRow().SeamCentre.Magnitude() == 0.0f);
-
-	// Reusing a restored source must derive the original cut again.
-	auto placement = *store.Get<scene::Transform>(body);
-	placement.Frame = bodyDesc.Frame;
-	store.Set(body, placement);
-	placement = *store.Get<scene::Transform>(pane);
-	placement.Frame = {};
-	store.Set(pane, placement);
-	portal.Enabled = true;
-	store.Set(surface, portal);
-	render::CollectInstances(store, render::DrawCollectionTime::CurrentTick);
-	CHECK(bodyRow().SeamMask == 1);
-	CHECK(bodyRow().SeamNormal.Magnitude() > .9f);
-	store.ClearChanges();
-	render::CollectInstances(store, render::DrawCollectionTime::CurrentTick);
-	CHECK(bodyRow().SeamMask == 1);
-	CHECK(bodyRow().SeamNormal.Magnitude() > .9f);
 }
 
 TEST_CASE("pose-only presentation preserves static draw metadata", "[render][presentation][cache]") {

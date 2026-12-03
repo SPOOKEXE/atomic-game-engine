@@ -599,77 +599,37 @@ TEST_CASE("default portal lens keeps a two millimetre approach visible", "[rende
 #include <engine/scene/Part.hpp>
 
 TEST_CASE(
-	"crossed eye geometry keeps a verified whole body beyond the aperture",
-	"[render][portal-eye-demand][body-view]"
+	"whole-eye player changes invalidate the requested camera", "[render][portal-eye-demand][eye-body]"
 ) {
-	scene::RegisterSceneClasses();
-	ecs::Store store("near-room");
-	const auto workspace = scene::InstallServices(store);
-	scene::PartDesc pane;
-	pane.Frame.Position = {0, 0, -4};
-	pane.Size = {4, 4, .1f};
-	const auto entrance = scene::MakePart(store, pane);
-	REQUIRE(store.SetParent(entrance, workspace));
-	pane.Frame.Position = {20, 0, -4};
-	const auto exit = scene::MakePart(store, pane);
-	REQUIRE(store.SetParent(exit, workspace));
-	const auto portal = store.CreateInstance(ecs::Classes::Find(core::Name("Portal")), "Door");
-	REQUIRE(store.SetParent(portal, entrance));
-	auto link = *store.Get<scene::Portal>(portal);
-	link.Destination = exit;
-	link.DestinationWorld = core::Name("other-room");
-	store.Set(portal, link);
-	std::vector<scene::PortalSeam> seams;
-	REQUIRE(scene::GatherPortalSeams(store, seams) == 1);
-	const auto seam = seams.front();
-	const auto near = seam.Centre + seam.Normal * 2;
-	const auto far = seam.Centre - seam.Normal * 2;
-	scene::PartDesc part;
-	part.Frame.Position = near;
-	const auto root = scene::MakePart(store, part);
-	scene::DrawInstance body;
-	body.Source = body.Rig = root.Id;
-	body.Frame.Position = far;
-	body.HalfExtent = {.25f, .5f, .25f};
-	std::array rows{body};
-	scene::UpdatePortalBodyView(store, root, near, rows);
-	scene::UpdatePortalBodyView(store, root, far, rows);
-	REQUIRE(store.Resource<scene::PortalBodyView>()->Crossing.has_value());
-	std::vector<scene::SurfaceSlot> slots;
-	scene::GatherSurfaceSlots(store, slots);
-	auto viewer = Viewer();
-	std::vector<PortalImageDemand> demands;
-	std::vector<PortalView> portals;
-	std::vector<std::byte> bytes;
-	std::string error;
-	const auto checkGeometry = [&](const auto &geometry, uint8_t mask) {
-		PortalGeometry decoded;
-		REQUIRE(DecodePortalGeometry(geometry, decoded, error));
-		REQUIRE(decoded.Rows.size() == 1);
-		CHECK(decoded.Rows[0].SeamMask == mask);
-		const auto mapped = scene::SeamMapping(seam).Point(rows[0].Frame.Position);
-		CHECK(decoded.Rows[0].Pose[0] == Catch::Approx(mapped.X));
-		CHECK(decoded.Rows[0].Pose[1] == Catch::Approx(mapped.Y));
-		CHECK(decoded.Rows[0].Pose[2] == Catch::Approx(mapped.Z));
-	};
-	const auto checkPosition = [&](const core::Vector3 &position, uint8_t mask) {
-		rows[0].Frame.Position = position;
-		scene::UpdatePortalBodyView(store, root, position, rows);
-		REQUIRE(store.Resource<scene::PortalBodyView>()->Crossing.has_value());
-		REQUIRE(CollectPortalEyeGeometry(store, link.DestinationWorld, rows, {}, bytes, error));
-		checkGeometry(bytes, mask);
-		viewer.Instances = rows;
-		portals.clear();
-		REQUIRE(CollectPortalImageDemands(store, viewer, SETTINGS, demands, portals, slots).Ready == 1);
-		REQUIRE_FALSE(demands.empty());
-		checkGeometry(demands[0].Request.Geometry, mask);
-	};
-	checkPosition(far + seam.First * 2, 0);
-	checkPosition(seam.Centre - seam.Normal * .1f, 2);
-	store.RemoveResource<scene::PortalBodyView>();
-	rows[0].Frame.Position = far + seam.First * 2;
-	REQUIRE(CollectPortalEyeGeometry(store, link.DestinationWorld, rows, {}, bytes, error));
-	CHECK(bytes.empty());
+	auto eye = Viewer();
+	PortalImageDemand initial, selected;
+	REQUIRE(BuildPortalEyeDemand(core::Name("eye"), eye, SETTINGS, initial) == PortalDemandStatus::Ready);
+	eye.EyePlayer = 91;
+	REQUIRE(BuildPortalEyeDemand(core::Name("eye"), eye, SETTINGS, selected) == PortalDemandStatus::Ready);
+	CHECK(selected.Request.EyePlayer == "91");
+	CHECK(selected.Request.Key.CameraRevision != initial.Request.Key.CameraRevision);
+	eye.EyePlayer = 92;
+	PortalImageDemand changed;
+	REQUIRE(BuildPortalEyeDemand(core::Name("eye"), eye, SETTINGS, changed) == PortalDemandStatus::Ready);
+	CHECK(changed.Request.Key.CameraRevision != selected.Request.Key.CameraRevision);
+}
+
+TEST_CASE(
+	"a demanded portal without an accepted image reports that it awaits one", "[render][portal-demand]"
+) {
+	using engine::render::PortalDemandStatus;
+	using engine::render::PortalPresentation;
+	engine::render::PortalView local;
+	CHECK(engine::render::PresentationOf(local) == PortalPresentation::Current);
+
+	engine::render::PortalView external;
+	external.ExternalImage = true;
+	external.ImageDemandStatus = PortalDemandStatus::Hidden;
+	CHECK(engine::render::PresentationOf(external) == PortalPresentation::Unrequested);
+	external.ImageDemandStatus = PortalDemandStatus::Ready;
+	CHECK(engine::render::PresentationOf(external) == PortalPresentation::AwaitingImage);
+	external.ImportedImage = 7;
+	CHECK(engine::render::PresentationOf(external) == PortalPresentation::Current);
 }
 
 TEST_CASE("authored portal demand claims mouths without mutating world cameras", "[render][portal-demand]") {
@@ -727,217 +687,4 @@ TEST_CASE("authored portal demand claims mouths without mutating world cameras",
 	CHECK(store.Resource<scene::ActiveCamera>()->Entity == worldCamera);
 	std::vector<SurfaceView> surfaces;
 	CHECK(CollectSurfaceViews(store, surfaces, portals, &viewer, slots) == 0);
-
-	std::vector<scene::PortalSeam> seams;
-	scene::GatherPortalSeams(store, seams);
-	REQUIRE(seams.size() == 1);
-	scene::PartDesc bodyPart;
-	bodyPart.Frame.Position = seams[0].Centre;
-	const auto body = scene::MakePart(store, bodyPart);
-	scene::DrawInstance bodyRow;
-	bodyRow.Source = body.Id;
-	bodyRow.Frame = bodyPart.Frame;
-	bodyRow.Texture = core::Name("body/colour");
-	bodyRow.SkinFirst = 1;
-	bodyRow.SkinCount = 1;
-	std::vector<scene::DrawInstance> rows{bodyRow};
-	std::vector<core::CFrame> joints{core::CFrame{}, core::CFrame(core::Vector3{1, 2, 3})};
-	viewer.Instances = rows;
-	viewer.JointFrames = joints;
-	portals.clear();
-	REQUIRE(CollectPortalImageDemands(store, viewer, SETTINGS, demands, portals, slots).Ready == 1);
-	REQUIRE(demands.size() == 2);
-	std::vector<scene::DrawInstance> received;
-	std::vector<core::CFrame> receivedJoints;
-	std::string error;
-	REQUIRE(
-		AppendPortalDraws(demands[0].Request.Geometry, viewer.WorldName, received, receivedJoints, error)
-	);
-	REQUIRE(received.size() == 1);
-	CHECK(
-		received[0].Frame.Position.FuzzyEq(scene::SeamMapping(seams[0]).Point(bodyRow.Frame.Position), 1e-5f)
-	);
-	CHECK(received[0].SeamNormal.Magnitude() == Catch::Approx(1));
-	CHECK(received[0].Texture == bodyRow.Texture);
-	CHECK(received[0].Source == 0);
-	REQUIRE(receivedJoints.size() == 1);
-	CHECK(receivedJoints[0].Position == joints[1].Position);
-	CHECK(rows[0].Frame.Position == bodyRow.Frame.Position);
-	CHECK(rows[0].SeamNormal == core::Vector3{});
-	CHECK(store.Get<scene::SurfaceCamera>(camera)->Surface == before.Surface);
-
-	std::vector<std::byte> eyeGeometry;
-	REQUIRE(CollectPortalEyeGeometry(store, core::Name("other-room"), rows, joints, eyeGeometry, error));
-	CHECK(eyeGeometry == demands[0].Request.Geometry);
-	const auto baselineGeometry = eyeGeometry;
-	std::vector<scene::DrawInstance> rigRows{bodyRow};
-	rigRows.front().Rig = body.Id;
-	REQUIRE(CollectPortalEyeGeometry(store, core::Name("other-room"), rigRows, joints, eyeGeometry, error));
-	const auto rigGeometry = eyeGeometry;
-	REQUIRE_FALSE(rigGeometry.empty());
-	std::vector<scene::DrawInstance> cutRigRows = rigRows;
-	REQUIRE(scene::CutAndCloneSeams(store, cutRigRows) == 0);
-	REQUIRE(cutRigRows.front().Variant == 0);
-	REQUIRE(cutRigRows.front().SeamMask == 1);
-	REQUIRE(
-		CollectPortalEyeGeometry(store, core::Name("other-room"), cutRigRows, joints, eyeGeometry, error)
-	);
-	CHECK(eyeGeometry == rigGeometry);
-	cutRigRows.front().Rig = 0;
-	REQUIRE(
-		CollectPortalEyeGeometry(store, core::Name("other-room"), cutRigRows, joints, eyeGeometry, error)
-	);
-	CHECK(eyeGeometry.empty());
-	cutRigRows.front().Rig = body.Id;
-	cutRigRows.front().SeamMask = 2;
-	REQUIRE(
-		CollectPortalEyeGeometry(store, core::Name("other-room"), cutRigRows, joints, eyeGeometry, error)
-	);
-	CHECK(eyeGeometry.empty());
-	cutRigRows.front().SeamMask = 1;
-	cutRigRows.front().SourceWorld = core::Name("unrelated-world");
-	REQUIRE(
-		CollectPortalEyeGeometry(store, core::Name("other-room"), cutRigRows, joints, eyeGeometry, error)
-	);
-	CHECK(eyeGeometry.empty());
-	// A standalone scene may collect images before a universe is constructed.
-	world::RegisterMailboxTypes();
-	CHECK(ecs::Components::Describe(ecs::Components::Of<world::Replica>()).Name.Text() == "world.Replica");
-	std::vector<scene::DrawInstance> mixed = rows;
-	mixed.push_back(bodyRow);
-	mixed.back().SourceWorld = core::Name("unrelated-world");
-	mixed.push_back(bodyRow);
-	mixed.back().Variant = 99;
-	REQUIRE(CollectPortalEyeGeometry(store, core::Name("other-room"), mixed, joints, eyeGeometry, error));
-	CHECK(eyeGeometry == baselineGeometry);
-	std::rotate(mixed.begin(), mixed.begin() + 1, mixed.end());
-	REQUIRE(CollectPortalEyeGeometry(store, core::Name("other-room"), mixed, joints, eyeGeometry, error));
-	CHECK(eyeGeometry == baselineGeometry);
-	REQUIRE(CollectPortalEyeGeometry(store, core::Name("elsewhere"), rows, joints, eyeGeometry, error));
-	CHECK(eyeGeometry.empty());
-	REQUIRE(CollectPortalEyeGeometry(store, core::Name(store.Name()), rows, joints, eyeGeometry, error));
-	CHECK(eyeGeometry.empty());
-	CHECK_FALSE(CollectPortalEyeGeometry(store, {}, rows, joints, eyeGeometry, error));
-	CHECK(eyeGeometry.empty());
-	std::vector<scene::DrawInstance> crowded(MAX_PORTAL_GEOMETRY_ROWS + 1, bodyRow);
-	eyeGeometry = baselineGeometry;
-	CHECK_FALSE(
-		CollectPortalEyeGeometry(store, core::Name("other-room"), crowded, joints, eyeGeometry, error)
-	);
-	CHECK(eyeGeometry == baselineGeometry);
-
-	auto layeredSettings = SETTINGS;
-	layeredSettings.ComposePlayerBody = true;
-	const auto player = scene::AddPlayer(store, "viewer", false, 91);
-	store.SetResource(scene::LocalPlayer{player});
-	portals.clear();
-	REQUIRE(CollectPortalImageDemands(store, viewer, layeredSettings, demands, portals, slots).Ready == 1);
-	REQUIRE(demands.size() == 2);
-	CHECK(demands[0].Request.OrderedLayers);
-	CHECK(demands[0].Request.EyePlayer == "91");
-	CHECK(demands[0].Request.Scope == PortalImageScope::OpaqueLighting);
-	CHECK(demands[0].Request.RecursionDepth == 0);
-	CHECK(demands[0].Request.Width <= 256);
-	CHECK(demands[0].Request.Height <= 256);
-	CHECK(
-		uint64_t(demands[0].Request.Width) * demands[0].Request.Height * 4 <= demands[0].Request.PixelBudget
-	);
-	CHECK(demands[0].Request.Geometry == baselineGeometry);
-	const core::Name residentDestination("other-room");
-	layeredSettings.ResidentDestinations = {&residentDestination, 1};
-	for (const bool firstPerson : {false, true}) {
-		viewer.EyePlayer = firstPerson ? std::optional<uint64_t>(91) : std::nullopt;
-		portals.clear();
-		REQUIRE(
-			CollectPortalImageDemands(store, viewer, layeredSettings, demands, portals, slots).Ready == 1
-		);
-		REQUIRE(demands.size() == 2);
-		CHECK_FALSE(demands[0].Request.OrderedLayers);
-		CHECK(demands[0].Request.Scope == PortalImageScope::CompleteWorld);
-		CHECK(demands[0].Request.EyePlayer == (firstPerson ? "91" : ""));
-		CHECK(demands[0].Request.RecursionDepth == SETTINGS.RecursionDepth);
-		CHECK(demands[0].Request.PixelBudget == SETTINGS.PixelBudget);
-		CHECK(demands[0].Request.Geometry == baselineGeometry);
-	}
-	viewer.EyePlayer.reset();
-	const core::Name unrelatedDestination("unrelated");
-	layeredSettings.ResidentDestinations = {&unrelatedDestination, 1};
-	portals.clear();
-	REQUIRE(CollectPortalImageDemands(store, viewer, layeredSettings, demands, portals, slots).Ready == 1);
-	CHECK(demands[0].Request.OrderedLayers);
-	store.RemoveResource<scene::LocalPlayer>();
-	layeredSettings.ResidentDestinations = {&residentDestination, 1};
-	viewer.EyePlayer = 91;
-	portals.clear();
-	REQUIRE(CollectPortalImageDemands(store, viewer, layeredSettings, demands, portals, slots).Ready == 1);
-	CHECK(demands[0].Request.EyePlayer == "91");
-	CHECK_FALSE(demands[0].Request.OrderedLayers);
-	viewer.EyePlayer.reset();
-
-	rows[0].SkinCount = 2;
-	portals.clear();
-	CHECK(CollectPortalImageDemands(store, viewer, SETTINGS, demands, portals, slots).Invalid == 1);
-	CHECK(demands.empty());
-	CHECK_FALSE(CollectPortalEyeGeometry(store, core::Name("other-room"), rows, joints, eyeGeometry, error));
-	CHECK(eyeGeometry == baselineGeometry);
-	REQUIRE(portals.size() == 1);
-	CHECK(portals[0].ExternalImage);
-	rows[0].SkinCount = 1;
-
-	auto filtered = before;
-	filtered.TagFilter = 1;
-	store.Set(camera, filtered);
-	portals.clear();
-	CHECK(CollectPortalImageDemands(store, viewer, SETTINGS, demands, portals, slots).Unsupported == 1);
-	CHECK(demands.empty());
-	REQUIRE(portals.size() == 1);
-	CHECK(portals[0].ExternalImage);
-	CHECK(CollectSurfaceViews(store, surfaces, portals, &viewer, slots) == 0);
-
-	store.Set(camera, before);
-	const auto duplicate = store.CreateInstance(ecs::Classes::Find(core::Name("Portal")), "Door");
-	REQUIRE(store.SetParent(duplicate, entrance));
-	store.Set(duplicate, link);
-	scene::GatherSurfaceSlots(store, slots);
-	portals.clear();
-	CHECK(CollectPortalImageDemands(store, viewer, SETTINGS, demands, portals, slots).Invalid == 2);
-	CHECK(demands.empty());
-	CHECK(portals.size() == 2);
-	CHECK_FALSE(CollectPortalEyeGeometry(store, core::Name("other-room"), rows, joints, eyeGeometry, error));
-	CHECK(eyeGeometry == baselineGeometry);
-	CHECK(CollectSurfaceViews(store, surfaces, portals, &viewer, slots) == 0);
-}
-
-TEST_CASE(
-	"whole-eye player changes invalidate the requested camera", "[render][portal-eye-demand][eye-body]"
-) {
-	auto eye = Viewer();
-	PortalImageDemand initial, selected;
-	REQUIRE(BuildPortalEyeDemand(core::Name("eye"), eye, SETTINGS, initial) == PortalDemandStatus::Ready);
-	eye.EyePlayer = 91;
-	REQUIRE(BuildPortalEyeDemand(core::Name("eye"), eye, SETTINGS, selected) == PortalDemandStatus::Ready);
-	CHECK(selected.Request.EyePlayer == "91");
-	CHECK(selected.Request.Key.CameraRevision != initial.Request.Key.CameraRevision);
-	eye.EyePlayer = 92;
-	PortalImageDemand changed;
-	REQUIRE(BuildPortalEyeDemand(core::Name("eye"), eye, SETTINGS, changed) == PortalDemandStatus::Ready);
-	CHECK(changed.Request.Key.CameraRevision != selected.Request.Key.CameraRevision);
-}
-
-TEST_CASE(
-	"a demanded portal without an accepted image reports that it awaits one", "[render][portal-demand]"
-) {
-	using engine::render::PortalDemandStatus;
-	using engine::render::PortalPresentation;
-	engine::render::PortalView local;
-	CHECK(engine::render::PresentationOf(local) == PortalPresentation::Current);
-
-	engine::render::PortalView external;
-	external.ExternalImage = true;
-	external.ImageDemandStatus = PortalDemandStatus::Hidden;
-	CHECK(engine::render::PresentationOf(external) == PortalPresentation::Unrequested);
-	external.ImageDemandStatus = PortalDemandStatus::Ready;
-	CHECK(engine::render::PresentationOf(external) == PortalPresentation::AwaitingImage);
-	external.ImportedImage = 7;
-	CHECK(engine::render::PresentationOf(external) == PortalPresentation::Current);
 }

@@ -43,7 +43,6 @@ namespace engine::scene {
 		using surface_camera_detail::ReachOf;
 		using surface_camera_detail::ScaleBetween;
 		using surface_camera_detail::Seams;
-		using surface_camera_detail::SetCutPlanes;
 		using surface_camera_detail::UpFor;
 	}
 
@@ -243,14 +242,6 @@ namespace engine::scene {
 			return NearestPortalCrossing(holes, from, to, false, hop, index) ? &holes[index] : nullptr;
 		}
 
-		void SetCutPlanes(
-			SeamCut &cut, const PortalSeam &seam, const SeamTransform &through, const Vector3 &normal
-		) {
-			cut.NearNormal = normal;
-			cut.NearOffset = seam.Centre.Dot(normal);
-			cut.FarNormal = through.Rotate(normal) * -1.0f;
-			cut.FarOffset = through.Point(seam.Centre).Dot(cut.FarNormal);
-		}
 	}
 
 	bool NearestPortalCrossing(
@@ -436,86 +427,6 @@ namespace engine::scene {
 		const float alongSecond = std::abs(offset.Dot(seam.Second) / secondLength);
 
 		return alongFirst < firstLength + reach && alongSecond < secondLength + reach;
-	}
-	SeamCut CutOfSeam(
-		const PortalSeam &seam, const SeamTransform &through, const CFrame &frame, const Vector3 &halfExtent
-	) {
-		SeamCut cut;
-
-		// The original owns the hemisphere containing its body. Mapping its
-		// complement gives the clone's hemisphere for either entrance face.
-		const float side = (frame.Position - seam.Centre).Dot(seam.Normal) < 0 ? -1.0f : 1.0f;
-		SetCutPlanes(cut, seam, through, seam.Normal * side);
-
-		// How far the body reaches across the hole, on the pane's own axes.
-		const float firstLength = std::sqrt(seam.First.Dot(seam.First));
-		const float secondLength = std::sqrt(seam.Second.Dot(seam.Second));
-		if (firstLength <= 0.0f || secondLength <= 0.0f) {
-			return cut;
-		}
-
-		const Vector3 first = seam.First / firstLength;
-		const Vector3 second = seam.Second / secondLength;
-
-		// The support of an oriented box along a unit direction: the three
-		// half-extents, each weighted by how much of that axis points along it.
-		const Vector3 right = frame.RightVector();
-		const Vector3 up = frame.UpVector();
-		const Vector3 back = frame.LookVector() * -1.0f;
-
-		const auto span = [&](const Vector3 &along) {
-			return std::abs(halfExtent.X * along.Dot(right)) + std::abs(halfExtent.Y * along.Dot(up)) +
-				   std::abs(halfExtent.Z * along.Dot(back));
-		};
-
-		const Vector3 offset = frame.Position - seam.Centre;
-
-		// **The rim is part of the aperture.** A character standing in the
-		// opening puts its lowest limbs exactly on the bottom edge, and an inward
-		// margin rejects only those limbs while the rest of the rig crosses. The
-		// small outward tolerance absorbs transform round-off; a real overhang is
-		// still refused.
-		//
-		// A row filling both axes is the pane itself in a world whose camera has
-		// not assigned surface slots yet. It is the one equality that must not
-		// cross: its copy lands on the partner pane and z-fights it. Contact on
-		// only one rim is ordinary doorway geometry and remains valid.
-		constexpr float SNUG = 1.0e-3f;
-
-		// **And it has to have two halves to be cut into**, which is the same
-		// support measured along the normal instead of across it. A face marker
-		// is a bar three hundredths of a stud thick lying on the pane's own
-		// face: it straddles the plane by the loose sphere test, fits the
-		// rectangle easily, and has no far half at all - cutting it in two
-		// yields nothing and a copy of nothing. `SeamStraddled` asks the same
-		// question of a bounding sphere, which is the conservative form; this is
-		// the exact one, and it is free here because the support is already
-		// built.
-		const float firstReach = std::abs(offset.Dot(first)) + span(first);
-		const float secondReach = std::abs(offset.Dot(second)) + span(second);
-		const bool fillsPane =
-			std::abs(firstReach - firstLength) <= SNUG && std::abs(secondReach - secondLength) <= SNUG;
-
-		// **Of the whole body rather than of this row, when the two differ.**
-		// The caller passes a rig's box for a limb - see `FitBoxOf` - because
-		// this is decided per drawn row and a character is a dozen of them: a
-		// rig standing in an opening has its root and its head comfortably
-		// inside the rectangle and its feet sitting on the bottom edge, where
-		// the box overhangs by a few centimetres. Asked of each row, that
-		// answers yes for most of the rig and no for the parts on the rim - and
-		// a row that answers no is drawn *whole* rather than cut, so the body is
-		// clipped at the plane from the waist up and pushed through the wall
-		// from the ankles down. That is "character split in half", and it is a
-		// question about the body that the row cannot answer.
-		//
-		// The rule itself is unchanged and has to be. What it refuses is the
-		// room: a floor slab or a wall beside the pane straddles the plane by
-		// the sphere test and reaches metres past the rectangle, and a copy of
-		// one landing in the room next door is the artefact it exists for.
-		cut.Fits = span(seam.Normal) > std::abs(offset.Dot(seam.Normal)) + SNUG &&
-				   firstReach <= firstLength + SNUG && secondReach <= secondLength + SNUG && !fillsPane;
-
-		return cut;
 	}
 	size_t GatherPortalSeams(Store &store, std::vector<PortalSeam> &seams) {
 		GatherSeams(store, seams);

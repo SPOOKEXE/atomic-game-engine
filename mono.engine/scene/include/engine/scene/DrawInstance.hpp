@@ -284,17 +284,7 @@ namespace engine::scene {
 		core::Vector3 SeamLight{0.0f, 0.0f, 0.0f};
 
 		// Which rig this row is a limb of, or zero for a row that is one thing.
-		//
-		// **A seam has to be able to cut a body once rather than a dozen
-		// times.** Whether a row may be cut by a hole is "does it fit the
-		// aperture", and a character is a dozen drawn rows: standing in a
-		// doorway, its root and its head are comfortably inside the rectangle
-		// and its feet sit on the bottom edge, where the box overhangs. Asked
-		// per row, that answers yes for most of the rig and no for the parts on
-		// the rim - and a row that answers no is drawn *whole* rather than cut,
-		// so the body is clipped at the plane from the waist up and pushed
-		// through the wall from the ankles down. `CutAndCloneSeams` asks the
-		// question once per rig instead, of the box that holds all of it.
+		// Lets a consumer treat a character's dozen rows as one body.
 		//
 		// `ecs::Entity::Id` rather than the handle, so this header keeps its
 		// present dependencies. Nothing here dereferences it: it is an identity

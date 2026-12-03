@@ -42,45 +42,6 @@ namespace engine::render {
 			}
 			return true;
 		}
-		bool ApplyFinitePortalMask(
-			const scene::PortalSeam &seam,
-			const scene::DrawInstance &source,
-			std::span<const core::CFrame> joints,
-			scene::DrawInstance &mapped
-		) {
-			// `AppendPortalClones` already made a complementary finite half. A nested
-			// request may arrive with that half from an earlier mouth, where splitting
-			// it again would reject the other plane and erase otherwise valid geometry.
-			if (mapped.SeamMask != 0) return true;
-			// A verified rig that cleared the plane owns the whole far row. Its
-			// clone deliberately keeps the seam plane but releases the aperture mask.
-			if (seam.Crosses && mapped.Rig != 0 && mapped.SeamNormal.MagnitudeSquared() > 0.0f) return true;
-			const auto through = scene::SeamMapping(seam);
-			auto cut = scene::CutOfSeam(seam, through, source.Frame, source.HalfExtent);
-			const core::Vector3 normal =
-				source.SeamNormal.MagnitudeSquared() > 0.0f ? source.SeamNormal : cut.NearNormal;
-			const float offset =
-				source.SeamNormal.MagnitudeSquared() > 0.0f ? source.SeamOffset : cut.NearOffset;
-			PortalBodyDraws split;
-			if (!SplitPortalBodyDraws(
-					std::span(&source, 1),
-					joints,
-					through,
-					normal,
-					offset,
-					seam.First,
-					seam.Second,
-					seam.Centre,
-					split
-				))
-				return false;
-			const auto variant = mapped.Variant;
-			const auto sourceWorld = mapped.SourceWorld;
-			mapped = split.Far.front();
-			mapped.Variant = variant;
-			mapped.SourceWorld = sourceWorld;
-			return true;
-		}
 		void Sign(uint64_t &signature, float value) {
 			signature = scene::MixSignature(signature, std::bit_cast<uint32_t>(value == 0 ? 0.0f : value));
 		}
@@ -312,73 +273,9 @@ namespace engine::render {
 			error.clear();
 			return true;
 		}
-		std::vector<scene::PortalSeam> seams;
-		scene::GatherPortalSeams(store, seams);
-		std::erase_if(seams, [&](const auto &seam) {
-			return !seam.Crosses || seam.DestinationWorld != destination;
-		});
-		if (seams.empty()) {
-			out.clear();
-			error.clear();
-			return true;
-		}
-		const auto native = [&](const scene::DrawInstance &row) {
-			// A local rig's near half remains the source body after the scene cut.
-			// Synthetic forms and far-half masks cannot begin another crossing.
-			return row.Variant == 0 && (row.SeamMask == 0 || (row.SeamMask == 1 && row.Rig != 0)) &&
-				   (!row.SourceWorld.IsValid() || row.SourceWorld.Text() == store.Name());
-		};
-		std::vector<scene::DrawInstance> owned;
-		const auto firstForeign = std::find_if_not(instances.begin(), instances.end(), native);
-		// Composed views normally append foreign and synthetic rows after the
-		// native prefix. Borrow that prefix instead of copying the whole room.
-		if (std::find_if(firstForeign, instances.end(), native) == instances.end())
-			instances = instances.first(static_cast<size_t>(firstForeign - instances.begin()));
-		else {
-			for (const auto &row : instances)
-				if (native(row)) owned.push_back(row);
-			instances = owned;
-		}
-		std::vector<scene::DrawInstance> clones;
-		for (const auto &seam : seams) {
-			const size_t before = clones.size();
-			scene::AppendPortalClones(store, seam, instances, clones);
-			for (size_t index = before; index < clones.size(); ++index) {
-				// `AppendPortalClones` owns candidate admission. This producer owns the
-				// packet, so it records the finite destination region with the mapped
-				// half instead of reducing it back to a plane on the wire.
-				auto source = std::find_if(instances.begin(), instances.end(), [&](const auto &row) {
-					return row.Source == clones[index].Source && row.Rig == clones[index].Rig &&
-						   scene::PortalVariant(row.Variant, seam.Pane.Id) == clones[index].Variant;
-				});
-				if (source == instances.end() ||
-					!ApplyFinitePortalMask(seam, *source, joints, clones[index])) {
-					error = "crossing body has no finite portal mask";
-					return false;
-				}
-			}
-			if (clones.size() > MAX_PORTAL_GEOMETRY_ROWS) {
-				error = "whole-eye crossing geometry exceeds row budget";
-				return false;
-			}
-			for (size_t index = before; index < clones.size(); ++index) {
-				const auto &row = clones[index];
-				const uint64_t owner = row.Rig != 0 ? row.Rig : row.Source;
-				for (size_t previous = 0; owner != 0 && previous < before; ++previous) {
-					const auto &other = clones[previous];
-					if (owner == (other.Rig != 0 ? other.Rig : other.Source)) {
-						error = "whole-eye body crosses multiple destination mouths";
-						return false;
-					}
-				}
-			}
-		}
-		if (clones.empty()) {
-			out.clear();
-			error.clear();
-			return true;
-		}
-		return EncodePortalDraws(store, clones, joints, out, error);
+		out.clear();
+		error.clear();
+		return true;
 	}
 
 	PortalImageDemandCounts CollectPortalImageDemands(
@@ -475,28 +372,6 @@ namespace engine::render {
 				if (const auto *replica = ReplicaOf(store);
 					replica && replica->Active && replica->Of.IsValid()) {
 					demand.Request.Entrance->SourceWorld = replica->Of.Text();
-				}
-				std::vector<scene::DrawInstance> clones;
-				scene::AppendPortalClones(store, seam, viewer.Instances, clones);
-				for (auto &row : clones) {
-					auto source = std::find_if(
-						viewer.Instances.begin(), viewer.Instances.end(), [&](const auto &source) {
-							return source.Source == row.Source && source.Rig == row.Rig &&
-								   scene::PortalVariant(source.Variant, seam.Pane.Id) == row.Variant;
-						}
-					);
-					if (source == viewer.Instances.end() ||
-						!ApplyFinitePortalMask(seam, *source, viewer.JointFrames, row)) {
-						counts.Invalid++;
-						clones.clear();
-						break;
-					}
-				}
-				std::string error;
-				if (!clones.empty() &&
-					!EncodePortalDraws(store, clones, viewer.JointFrames, demand.Request.Geometry, error)) {
-					counts.Invalid++;
-					break;
 				}
 				std::optional<PortalImageDemand> radiance;
 				if (radianceCount < radianceCapacity) {

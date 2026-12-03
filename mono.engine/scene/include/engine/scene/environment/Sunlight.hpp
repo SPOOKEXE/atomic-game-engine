@@ -2,14 +2,8 @@
 
 // The world's resolved lighting, and where it comes from.
 //
-// **Here rather than in `render`, because something other than the renderer
-// needs it now.** The direction lived as a `constexpr` in `Renderer.cpp`, which
-// was right while the only thing that could ask was the pass that shades with
-// it. A hole changed that: the far half of a body standing in a portal is a
-// *copy* of the near half turned by the seam's rotation, and a copy turned by
-// `R` has to be lit by `R · L` or its two halves are shaded by two suns that
-// differ by exactly that turn. `scene::CutAndCloneSeams` is what maps it, and it
-// cannot reach a constant in the renderer's anonymous namespace.
+// Here rather than in `render` because simulation-side code (portal image
+// requests, presentation) asks for the sun too.
 //
 // `Lighting` is the authored source. `LightingOf` resolves its clock and
 // latitude into one directional light, then resolves effect children and ambient

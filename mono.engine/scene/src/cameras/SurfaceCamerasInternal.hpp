@@ -100,6 +100,4 @@ namespace engine::scene::surface_camera_detail {
 	const PortalSeam *NearestCrossing(
 		const std::vector<PortalSeam> &holes, const Vector3 &from, const Vector3 &to, PortalHop &hop
 	);
-	void
-	SetCutPlanes(SeamCut &cut, const PortalSeam &seam, const SeamTransform &through, const Vector3 &normal);
 }

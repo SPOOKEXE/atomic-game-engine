@@ -555,26 +555,10 @@ namespace client {
 				store, presented, drawList->Instances, drawList->JointFrames
 			);
 			if (!continuedBody) engine::core::Metrics::Count("replica.body-pose.refused", 1);
-			const auto *heldBody = store.Resource<engine::scene::CameraCharacterHold>();
-			Entity bodyRoot = engine::ecs::NULL_ENTITY;
-			if (continuedBody) {
-				if (heldBody && heldBody->Active)
-					bodyRoot = heldBody->SourceRoot;
-				else if (prediction && prediction->Active)
-					bodyRoot = prediction->Root;
-			}
-			engine::scene::UpdatePortalBodyView(store, bodyRoot, presented.Position, drawList->Instances);
 			engine::core::Metrics::Count(
 				"replica.instances", static_cast<double>(drawList->Instances.size())
 			);
 
-			// **A client sees itself in the hole too, and this is where.** The
-			// ghost is built from the list above, which holds interpolated
-			// frames - the ones this machine actually draws - so the far half of
-			// a body lines up with the near half rather than trailing it by
-			// however far the character walked since the last tick. After the
-			// metric for the reason `engine::render::CollectInstances` gives.
-			(void)engine::scene::CutAndCloneSeams(store, drawList->Instances);
 			engine::scene::AppendPhysicalParticleRows(store, drawList->Instances);
 
 			engine::core::Metrics::Count("replica.behind.ticks", buffer->Behind());

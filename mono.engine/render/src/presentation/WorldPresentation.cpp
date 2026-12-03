@@ -1124,8 +1124,8 @@ namespace engine::render {
 			drawList->Instances.resize(drawList->BaseInstanceCount);
 			engine::core::Metrics::Count("render.instances", static_cast<double>(drawList->Instances.size()));
 			{
-				ENGINE_PROFILE_CAT("reuse draw list.seams", engine::core::ProfileCategory::Simulation);
-				changed = AppendPresentationSeamRows(store, *drawList) || changed;
+				ENGINE_PROFILE_CAT("reuse draw list.derived", engine::core::ProfileCategory::Simulation);
+				changed = AppendPresentationDerivedRows(store, *drawList) || changed;
 			}
 			if (ClearAbsentCaptureLabels(store, *drawList, changed)) {
 				if (changed) drawList->RowsRevision = NextDrawRowsRevision();
@@ -1183,8 +1183,8 @@ namespace engine::render {
 					CollectSkinPalettes(store, *drawList);
 				}
 				{
-					ENGINE_PROFILE_CAT("update draw frames.seams", engine::core::ProfileCategory::Simulation);
-					AppendPresentationSeamRows(store, *drawList);
+					ENGINE_PROFILE_CAT("update draw frames.derived", engine::core::ProfileCategory::Simulation);
+					AppendPresentationDerivedRows(store, *drawList);
 				}
 				bool labelsChanged = false;
 				if (ClearAbsentCaptureLabels(store, *drawList, labelsChanged)) return;
@@ -1458,24 +1458,9 @@ namespace engine::render {
 		drawList->BaseInstanceCount = drawList->Instances.size();
 		drawList->RowsRevision = NextDrawRowsRevision();
 
-		// Seam clones belong to scene presentation; diagnostic face markers
-		// are appended only by callers explicitly requesting inspection geometry.
-		// **One far-side copy and not two, which is what this used to
-		// draw.** There were two passes producing it - one walked the world
-		// for things that can move, the other walked the draw list - and
-		// calling both put two copies of every straddling body on the far
-		// side, z-fighting each other. Worse, the list pass reads the list
-		// it appends to, so it also copied the entity pass's output: a copy
-		// sits across the *far* pane by construction, so it was mapped back
-		// again and a third landed on top of the original. What that looks
-		// like is a spare character standing near the hole.
-		//
-		// **`CutAndCloneSeams` is the one pass now**, and it is the list one
-		// because only a list walk holds the row the original is in - which
-		// is what lets it *cut* the body at the plane rather than leave two
-		// whole copies straddling two panes. The same call serves a replica,
-		// which has a draw list and no simulation behind it.
-		(void)AppendPresentationSeamRows(store, *drawList);
+		// Diagnostic face markers are appended only by callers explicitly
+		// requesting inspection geometry.
+		(void)AppendPresentationDerivedRows(store, *drawList);
 		bool labelsChanged = false;
 		if (ClearAbsentCaptureLabels(store, *drawList, labelsChanged)) return;
 		(void)AssignObjectLabels(store, *drawList);

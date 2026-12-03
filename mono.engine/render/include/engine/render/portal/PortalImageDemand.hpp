@@ -60,8 +60,9 @@ namespace engine::render {
 	// when neither carries an identity.
 	std::string PortalBodyPlayer(const ecs::Store &store);
 
-	// Encodes retained and crossing-body draw rows for a destination eye.
-	// Refusal leaves `out` unchanged and explains the reason in `error`.
+	// Encodes the retained body's draw rows for an eye whose destination is the
+	// store's own world; any other destination gets no rows. Refusal leaves `out`
+	// unchanged and explains the reason in `error`.
 	bool CollectPortalEyeGeometry(
 		ecs::Store &store,
 		core::Name destination,
@@ -87,9 +88,7 @@ namespace engine::render {
 	// claims to portals so CollectSurfaceViews cannot substitute a local reflection.
 	// Replaces demands. Explicit slots must match those applied to the view's rows.
 	// Duplicate full paths are refused because a wire name cannot distinguish them.
-	// Viewer rows must belong to store. Carries clipped crossing rows and their
-	// referenced skin palettes; foreign-world rows must be appended afterward.
-	// Invalid or over-budget geometry refuses the demand rather than omitting limbs.
+	// Viewer rows must belong to store.
 	PortalImageDemandCounts CollectPortalImageDemands(
 		ecs::Store &store,
 		const View &viewer,

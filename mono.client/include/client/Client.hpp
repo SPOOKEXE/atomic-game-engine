@@ -882,7 +882,6 @@ namespace client {
 			engine::render::WorldCameraFrame Camera;
 			engine::render::InterfacePass Interface;
 			std::vector<engine::render::SurfaceView> Surfaces;
-			std::vector<uint32_t> HiddenBodyRows;
 			engine::core::Name Pipeline;
 			uint32_t SurfaceBounces = 0;
 			uint32_t SurfaceLimit = 0;

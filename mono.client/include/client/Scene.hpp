@@ -128,18 +128,7 @@ namespace client {
 		std::span<const WorldIdentity> worlds, engine::world::WorldId viewer, const engine::core::Name &wanted
 	);
 
-	// Appends destination-side bodies protruding into this world. Destination
-	// presentations must already be complete. Names select this viewer's replicas;
-	// gathered seams keep foreground geometry independent of image surface slots.
-	size_t AppendForeignPortalClones(
-		engine::world::Universe &universe,
-		engine::world::WorldId world,
-		std::vector<engine::scene::DrawInstance> &drawn,
-		std::vector<engine::core::CFrame> *joints = nullptr
-	);
-
-	// Resolves authored destinations through this product's replica policy. Viewer
-	// rows precede foreground clone attachment. Refresh caller spans after this
+	// Resolves authored destinations through this product's replica policy. Refresh caller spans after this
 	// appends portal claims and removes legacy surfaces; restore animation time
 	// before rendering the source view. Only explicitly named worlds were presented.
 	// TopologyOwner follows the same lifetime policy as ResolveCameraPortalWorld.

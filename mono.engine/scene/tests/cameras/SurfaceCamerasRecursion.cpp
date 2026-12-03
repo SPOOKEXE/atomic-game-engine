@@ -894,35 +894,3 @@ TEST_CASE(
 		}
 	}
 }
-
-TEST_CASE(
-	"both portal faces cut a rig using its root ownership side", "[scene][surfacecameras][portal-cut]"
-) {
-	for (float side : {-1.0f, 1.0f}) {
-		INFO("owning side=" << side);
-		Mirror mirror;
-		const Entity far =
-			mirror.World.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Part")), "Far");
-		mirror.World.Set(far, Transform{CFrame(Vector3{100, 0, 0}) * CFrame::Angles(0, 3.14159265359f, 0)});
-		mirror.World.Set(far, Bounds{Vector3{16, 9, .4f}});
-		mirror.World.Set(mirror.Reflection, engine::scene::Portal{far});
-		const Entity root = mirror.World.Create();
-		mirror.World.Set(root, Transform{CFrame(Vector3{0, 0, -.2f + side * .15f})});
-		std::vector<engine::scene::DrawInstance> rows(2);
-		for (size_t index = 0; index < rows.size(); index++) {
-			rows[index].Frame.Position = {0, static_cast<float>(index), -.2f + (index ? -.3f : .3f)};
-			rows[index].HalfExtent = {.5f, .5f, .6f};
-			rows[index].Rig = root.Id;
-			rows[index].Source = index + 1;
-		}
-		REQUIRE(engine::scene::CutAndCloneSeams(mirror.World, rows) == 2);
-		REQUIRE(rows.size() == 4);
-		const Vector3 expectedNormal{0, 0, side};
-		for (size_t index = 0; index < 2; index++) {
-			CHECK((rows[index].SeamNormal - expectedNormal).Magnitude() < TOLERANCE);
-			CHECK_THAT(rows[index].SeamOffset, Catch::Matchers::WithinAbs(-.2f * side, TOLERANCE));
-			CHECK((rows[index + 2].SeamNormal + expectedNormal).Magnitude() < TOLERANCE);
-			CHECK(rows[index + 2].HalfExtent == rows[index].HalfExtent * 2);
-		}
-	}
-}
