@@ -9,6 +9,7 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
+#include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/script/PortalTransfer.hpp>
 #include <engine/world/Postbox.hpp>
 
@@ -16,6 +17,7 @@
 #include <client/ContentDemand.hpp>
 #include <client/Replicated.hpp>
 #include <client/Scene.hpp>
+#include <algorithm>
 #include <limits>
 
 namespace client {
@@ -268,14 +270,25 @@ namespace client {
 		}
 		const auto now = std::chrono::steady_clock::now();
 		core::Name eyeWorld = Universe_->NameOf(inputWorld);
+		// Whether the eye's world has a wormhole mouth back to the retained
+		// source. Unknown (a remote world) counts as yes.
+		bool returnsToSource = true;
 		if (inputWorld.IsValid() && !Universe_->IsRemote(inputWorld))
 			Universe_->Enter(inputWorld, [&](ecs::Store &store) {
 				if (const auto *replica = store.Resource<world::Replica>(); replica && replica->Of.IsValid())
 					eyeWorld = replica->Of;
+				if (!PortalPrevious) return;
+				std::vector<scene::WormholeRoute> routes;
+				scene::GatherWormholeRoutes(store, routes);
+				returnsToSource = std::any_of(routes.begin(), routes.end(), [&](const auto &route) {
+					return route.DestinationWorld == PortalPrevious->Authored;
+				});
 			});
-		// The retained source serves the eye only while the eye still draws that world.
+		// The retained source serves the eye while the eye still draws that
+		// world, and while the eye's world has a mouth back to it, which shows
+		// the source's content in its far cube.
 		if (prepareNative && PortalPrevious && eyeWorld.IsValid() && PortalPrevious->Authored.IsValid() &&
-			eyeWorld != PortalPrevious->Authored)
+			eyeWorld != PortalPrevious->Authored && !returnsToSource)
 			DropPortalObservation();
 		if (!prepareNative) {
 			if (!retainedCharacter) return false;

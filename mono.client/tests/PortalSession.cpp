@@ -253,7 +253,16 @@ static void RunPortalSuccessor(int outcome) {
 		else
 			store.GetMutable<scene::SurfaceAppearance>(part)->ColourMap = core::Name(published.Name);
 	};
-	if (renderContent) contentWall(destination, destinationContent);
+	if (renderContent) {
+		contentWall(destination, destinationContent);
+		// The arrived player's prediction falls without a floor under it, and
+		// the eye would fall away from the wall.
+		scene::PartDesc floor;
+		floor.Frame.Position = {20, -1, 0};
+		floor.Size = {200, 2, 200};
+		floor.Simulated = false;
+		REQUIRE(destination.SetParent(scene::MakePart(destination, floor), scene::WorkspaceOf(destination)));
+	}
 	// The arrival eye may look back through the far mouth.
 	if (outcome == 0) WormholeTo(destination, {0, 3, -30}, {0, 3, -5}, "source");
 	// The source observation remains live only while the successor has a
