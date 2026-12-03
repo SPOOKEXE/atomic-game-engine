@@ -79,9 +79,16 @@ CURRENT:
 - [x] Native Gltf for scripting and engine, same behavior above but whatever gltf needs
 - [x] Build geometry nodes into the engine as well from the plugin. Basically points along the mesh that track where it is when it deforms, and can be used to help animate and whatnot by cloth simulation / soft-body manipulation via scripting or engine.
 
+WORMHOLES TO CHECK (PORTALS AND REPLICATION BUT PORT FOR WORMHOLES):
+- [_] Replication performance (docs/system-plans/replication.md): pose lane with per-client slots and baseline deltas, per-subtree interest invalidation, per-client publish cost.
+- [_] Seamless portals (docs/system-plans/portals.md): fenced handoff, exactly-once input, and passing the product walk visual continuity and acceptance tests.
+- [_] Fix high-FPS portal-crossing failures in `mono.client/tests/PortalWalk.cpp` (one all-black frame at 144 FPS, `adoptedClearSamples` gate failures); next step is producer and consumer readbacks at the failing pose.
+- [_] Ribbons and billboards across a portal seam, using the path `CollectParticleBatches` uses for particles.
+
 STUDIO:
 - [_] Build out the script editor and polish the workflow around it
 - [_] Add preference options for external editors for the game - temporary two way sync in filesystem?
+- [_] Newly created ui instances on client-side do not show up in the user inteface (weather demo, appended a ImageButton under the frame / inner screengui and neither made it show up)
 
 IMAGECOMPOSER:
 - [_] PBR textures support subgraphs
@@ -89,6 +96,17 @@ IMAGECOMPOSER:
 - [_] Support rendering the static AND dynamic images
 - [_] Support loading textures into the graph
 - [_] Support calling other (saved) graphs into this graph (check for recursive)
+
+PLUGIN ENGINE INSTANCES (built-in, per-item engine features for what the character creator plugin computes through native kernels; plan each first):
+- [_] Mesh cloth: a cloth instance over any EditableMesh or MeshPart (garments), not only grid lattices: per-vertex pin weights, anchoring to a skinned mesh's surface, body contact, tearing that drops faces, grabs.
+- [_] In-place soft bodies: a SoftBody mode that deforms its Mesh's own EditableMesh (rest-space offsets under GPU skinning) instead of drawing a copy, so materials, vertex streams and tile textures stay; volume constraints optional for open meshes and whole bodies.
+- [_] Soft tissue: shape-matched cluster jiggle on a skinned mesh (regions by vertex set or sphere), driven by its bones, as an instance.
+- [_] Soft bones: swinging spring bone chains (stiffness, damping, gravity, limits) with dual-quaternion skinning, as a bone controller beside the IK controllers.
+- [_] Skin detail painting: an instance or ImageGraph node that rasterises surface capsules (veins, wrinkles, moles, creases) into UDIM tiles from a mesh, replacing the script's `RasterKernels.Capsules` call.
+- [_] Display geometry: a vertex-layout description (fields, sources, conversions) the engine packs into an EditableMesh itself, replacing per-field `MeshKernels.Interleave` calls.
+- [_] Mesh raycasts and surface points: triangle trees owned by a mesh (rebuilt on revision) behind `MeshTracker`, so scripts stop building and holding `Triangle` trees.
+- [_] Geometry nodes: the plugin's tube, lathe, cap, stitch, mirror, merge and subdivide graph nodes as built-in NodeGraph nodes over `GeometryService`.
+- [_] Codecs: PNG and glTF reachable from content (an EditableImage or EditableMesh from bytes, and back) as well as from `Png` and `GltfService`.
 
 DEMOS:
 - [_] Remake all the demos, prune non-required ones, make each demo meaningful and display many features at once for automated tests.
@@ -134,6 +152,7 @@ PHYSICS:
 - [_] R08 (real geometry ray queries and reference path tracing)
 - [_] Physics expansion (docs/system-plans/physics-expansion.md)
 - [_] World / scene management (docs/system-plans/world-streaming.md)
+- [_] Consider `Augmented Vertex Block Descent (AVBD) https://graphics.cs.utah.edu/research/projects/avbd/` as the physics runtime and then attach the other items on top or as part of it.
 
 WEATHER (docs/system-plans/weather-system.md):
 - [_] Native tornado field source (analytical vortex publishing wind, pressure and condensation) so TornadoSim combines `CloudCompute`, `Volume`, `GpuParticleField` and `PhysicalParticleField` instead of its scripted `StormField`.
@@ -142,12 +161,6 @@ WEATHER (docs/system-plans/weather-system.md):
 - [_] Storm dynamics: sounding, multi-layer wind profile, cloud deformation by shear and updrafts, storm cells, cold pools, fronts, rain evaporative cooling, hail growth and transport, water and energy accounting.
 - [_] Engine dims ambient light from cloud cover automatically (today only scripts do it).
 - [_] Run weather on Metal and run the NEON evaluation branch.
-
-PORTALS AND REPLICATION:
-- [_] Replication performance (docs/system-plans/replication.md): pose lane with per-client slots and baseline deltas, per-subtree interest invalidation, per-client publish cost.
-- [_] Seamless portals (docs/system-plans/portals.md): fenced handoff, exactly-once input, and passing the product walk visual continuity and acceptance tests.
-- [_] Fix high-FPS portal-crossing failures in `mono.client/tests/PortalWalk.cpp` (one all-black frame at 144 FPS, `adoptedClearSamples` gate failures); next step is producer and consumer readbacks at the failing pose.
-- [_] Ribbons and billboards across a portal seam, using the path `CollectParticleBatches` uses for particles.
 
 RENDER (docs/render-hooks.toml, planned cleanup):
 - [_] Split `ViewRecording` into `ViewInput`, `PreparedView` and `RecordingState`.
@@ -158,17 +171,6 @@ ENGINE:
 - [_] localization support
 - [_] Plan a consolidation of services and functions to better-named locations (i.e. resolve what mesh-related functions go where - MeshTracker, MeshPart entities/components, PBR, etc)
 - [_] Maybe move all the mathematical helper functions (i.e. standalone computations) under one math library like math.raycast.nearest, math.triangles.closestTo, etc. Also make/use particular data types for those functions as well in a expected format, like defining Triangle/Quad/Mesh, using  and expecting a certain layout with a optional validate function (IsBufferCompatible) etc.
-
-PLUGIN ENGINE INSTANCES (built-in, per-item engine features for what the character creator plugin computes through native kernels; plan each first):
-- [_] Mesh cloth: a cloth instance over any EditableMesh or MeshPart (garments), not only grid lattices: per-vertex pin weights, anchoring to a skinned mesh's surface, body contact, tearing that drops faces, grabs.
-- [_] In-place soft bodies: a SoftBody mode that deforms its Mesh's own EditableMesh (rest-space offsets under GPU skinning) instead of drawing a copy, so materials, vertex streams and tile textures stay; volume constraints optional for open meshes and whole bodies.
-- [_] Soft tissue: shape-matched cluster jiggle on a skinned mesh (regions by vertex set or sphere), driven by its bones, as an instance.
-- [_] Soft bones: swinging spring bone chains (stiffness, damping, gravity, limits) with dual-quaternion skinning, as a bone controller beside the IK controllers.
-- [_] Skin detail painting: an instance or ImageGraph node that rasterises surface capsules (veins, wrinkles, moles, creases) into UDIM tiles from a mesh, replacing the script's `RasterKernels.Capsules` call.
-- [_] Display geometry: a vertex-layout description (fields, sources, conversions) the engine packs into an EditableMesh itself, replacing per-field `MeshKernels.Interleave` calls.
-- [_] Mesh raycasts and surface points: triangle trees owned by a mesh (rebuilt on revision) behind `MeshTracker`, so scripts stop building and holding `Triangle` trees.
-- [_] Geometry nodes: the plugin's tube, lathe, cap, stitch, mirror, merge and subdivide graph nodes as built-in NodeGraph nodes over `GeometryService`.
-- [_] Codecs: PNG and glTF reachable from content (an EditableImage or EditableMesh from bytes, and back) as well as from `Png` and `GltfService`.
 
 ### v0.26.4
 
