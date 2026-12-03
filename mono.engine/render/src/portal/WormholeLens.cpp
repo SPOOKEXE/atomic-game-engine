@@ -170,6 +170,10 @@ namespace engine::render {
 
 	size_t PlanWormholes(const WormholePlanRequest &request, std::span<WormholePairPlan> out) {
 		if (out.empty() || request.Width == 0 || request.Height == 0) return 0;
+		// Pixels per radian at the view's centre: the projection's vertical
+		// scale is the length of the view-projection's second row.
+		const glm::vec3 vertical{request.ViewProjection[0][1], request.ViewProjection[1][1], request.ViewProjection[2][1]};
+		const uint32_t sharp = uint32_t(std::ceil(glm::length(vertical) * float(request.Height)));
 		std::array<WormholePairPlan, scene::MAX_SCENE_WORMHOLES> candidates{};
 		std::array<float, scene::MAX_SCENE_WORMHOLES> nearest{};
 		size_t count = 0;
@@ -194,7 +198,7 @@ namespace engine::render {
 			}
 			const uint32_t held = index < request.Held.size() ? request.Held[index] : 0;
 			plan.Face = std::clamp(
-				MirrorCaptureExtent(MAX_WORMHOLE_FACE, extent / 2, held), MIN_WORMHOLE_FACE, MAX_WORMHOLE_FACE
+				MirrorCaptureExtent(MAX_WORMHOLE_FACE, std::min(sharp, extent), held), MIN_WORMHOLE_FACE, MAX_WORMHOLE_FACE
 			);
 			plan.RefreshInterval = RefreshIntervalFor(nearest[count]);
 			candidates[count++] = plan;
@@ -211,8 +215,9 @@ namespace engine::render {
 		for (size_t index = 0; index < live; ++index)
 			out[index] = candidates[order[index]];
 
-		// Two cubes of six faces each per pair. The farthest pair gives up
-		// resolution first, and a pair already at the floor is dropped.
+		// Two cubes of six faces each per pair. The largest face gives up
+		// resolution first, the farthest of those, and when every pair is at
+		// the floor the farthest is dropped.
 		const auto texels = [&] {
 			uint64_t total = 0;
 			for (size_t index = 0; index < live; ++index)
@@ -222,10 +227,8 @@ namespace engine::render {
 		while (live != 0 && texels() > WORMHOLE_PIXEL_BUDGET) {
 			size_t shrink = live;
 			for (size_t index = live; index-- > 0;) {
-				if (out[index].Face > MIN_WORMHOLE_FACE) {
+				if (out[index].Face > MIN_WORMHOLE_FACE && (shrink == live || out[index].Face > out[shrink].Face))
 					shrink = index;
-					break;
-				}
 			}
 			if (shrink == live) {
 				--live;

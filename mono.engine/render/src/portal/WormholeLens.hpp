@@ -28,13 +28,16 @@ namespace engine::render {
 	// Pairs that may hold live cubes in one view. Each costs two cubes and a
 	// per-pixel march over its lens, so farther pairs past this are not drawn.
 	inline constexpr size_t MAX_LIVE_WORMHOLE_PAIRS = 4;
-	// Face side bounds. 256 keeps a full-screen mouth at 1080p sharp enough
-	// that the cube's texels are not the dominant error.
+	// Face side bounds. A doorway shows its cube at one screen pixel per
+	// screen-pixel angle, so a face matches the view at about twice the view's
+	// pixels per radian: 770 at 540p with a 70 degree field of view. 512 is
+	// the cap the cube update cost allows.
 	inline constexpr uint32_t MIN_WORMHOLE_FACE = 16;
-	inline constexpr uint32_t MAX_WORMHOLE_FACE = 256;
-	// Cube texels live in one view across every pair: two pairs at the full
-	// face, 1.57 Mpx, under one 1080p frame. Past it the farthest pairs halve.
-	inline constexpr uint64_t WORMHOLE_PIXEL_BUDGET = 2ull * 2 * 6 * MAX_WORMHOLE_FACE * MAX_WORMHOLE_FACE;
+	inline constexpr uint32_t MAX_WORMHOLE_FACE = 512;
+	// Cube texels live in one view across every pair: one pair at the full
+	// face, or four at half of it, 3.1 Mpx. Past it the largest faces halve,
+	// farthest first, so mouths at one distance share it evenly.
+	inline constexpr uint64_t WORMHOLE_PIXEL_BUDGET = 2ull * 6 * MAX_WORMHOLE_FACE * MAX_WORMHOLE_FACE;
 	// Lens table resolution per axis. The library measures a 0.024 degree mean
 	// exit error at 256 against the reference march (0.15 at 128).
 	inline constexpr int WORMHOLE_LENS_SAMPLES = 256;
@@ -128,9 +131,11 @@ namespace engine::render {
 
 	// Picks the pairs this view draws and sizes their cubes. A pair is drawn
 	// when either mouth's lens is on screen; the nearest MAX_LIVE_WORMHOLE_PAIRS
-	// win. Faces follow the larger mouth's screen extent (half of it, in powers
-	// of two, with `MirrorCaptureExtent`'s hysteresis), then the farthest pairs
-	// halve until the refreshed texels fit WORMHOLE_PIXEL_BUDGET.
+	// win. A face asks for twice the view's pixels per radian (what a doorway
+	// needs to look as sharp as the scene around it), at most the larger
+	// mouth's screen extent, in powers of two with `MirrorCaptureExtent`'s
+	// hysteresis. Then the largest faces halve, farthest pair first, until
+	// the texels fit WORMHOLE_PIXEL_BUDGET; a pair at the floor is dropped.
 	//
 	// @return How many leading entries of `out` were written, nearest first.
 	size_t PlanWormholes(const WormholePlanRequest &request, std::span<WormholePairPlan> out);

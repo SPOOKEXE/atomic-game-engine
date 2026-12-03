@@ -106,6 +106,45 @@ TEST_CASE("the wormhole budget keeps the nearest pairs and fits their cubes", "[
 	CHECK(plans[0].RefreshInterval == 1);
 }
 
+TEST_CASE("doorways side by side share the cube budget and stay as sharp as the view", "[render][wormhole]") {
+	// NonEuclidean's house: four 5 m doorways in a row, seen from 16 m.
+	scene::Camera camera;
+	camera.FieldOfViewRadians = glm::radians(70.0f);
+	camera.NearPlane = 0.1f;
+	camera.FarPlane = 1000.0f;
+	const core::CFrame eyeFrame = core::CFrame::LookAt({0, 5, 16}, {0, 4, 0});
+	const glm::mat4 viewProjection = scene::ResolveCamera(eyeFrame, camera, 16.0f / 9.0f).ViewProjection;
+	std::array<scene::WormholeState, 4> pairs{};
+	for (size_t index = 0; index < pairs.size(); ++index) {
+		scene::WormholeState &pair = pairs[index];
+		pair.Shape = scene::WormholeShape::Box;
+		pair.Size = {2.5f, 4.0f, 0.05f};
+		pair.Depth = 0.001f;
+		pair.Softness = 0.001f;
+		pair.FrameA = core::CFrame{core::Vector3{(float(index) - 1.5f) * 6.5f, 4.0f, 0.4f}};
+		pair.FrameB = core::CFrame{core::Vector3{(float(index) - 1.5f) * 30.0f, 4.0f, -500.0f}};
+		pair.EntityA = 2 * index + 1;
+		pair.EntityB = 2 * index + 2;
+	}
+	std::array<WormholePairPlan, MAX_LIVE_WORMHOLE_PAIRS> plans{};
+	const size_t live = PlanWormholes(
+		{.Pairs = pairs, .ViewProjection = viewProjection, .Eye = {0, 5, 16}, .Width = 960, .Height = 540, .Held = {}},
+		plans
+	);
+	REQUIRE(live == 4);
+	uint64_t texels = 0;
+	for (size_t index = 0; index < live; ++index) {
+		INFO("pair " << plans[index].Pair);
+		// Every doorway at one distance gets one face size; a 16 texel face
+		// (what the farthest got when the nearest kept theirs whole) smears
+		// a 160 pixel doorway into blocks.
+		CHECK(plans[index].Face == plans[0].Face);
+		CHECK(plans[index].Face >= 256);
+		texels += 12ull * plans[index].Face * plans[index].Face;
+	}
+	CHECK(texels <= WORMHOLE_PIXEL_BUDGET);
+}
+
 TEST_CASE("wormhole cubes refresh less often with distance", "[render][wormhole]") {
 	CHECK(RefreshIntervalFor(0.5f) == 1);
 	CHECK(RefreshIntervalFor(6.0f) == 2);
