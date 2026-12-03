@@ -1,7 +1,6 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
-#include "seam-mask.glsl"
 #include "udim.glsl"
 
 // The engine's flat shader: albedo, and nothing done to it.
@@ -60,10 +59,6 @@ layout(set = 3, binding = 0) uniform Lighting {
 	vec4 Flipbook;
 	vec4 Mirror;
 	vec4 PaneNormal;
-	vec4 SeamPlane;
-	vec4 SeamFirst;
-	vec4 SeamSecond;
-	vec4 SeamCentre;
 	vec4 OutdoorAmbient;
 	vec4 FogColour;
 	vec4 Fog;
@@ -84,12 +79,9 @@ void main() {
 
 	vec4 sampled = lighting.Surface.x > 0.5 ? texture(colourMap, cellUv) : vec4(1.0);
 
-	// **The cut-out and the seam are kept, and they are not decoration.** A
-	// shader that dropped them would draw hair cards as solid rectangles and
-	// would draw both halves of a body standing in a portal whole - so a scene
-	// would break by selecting a shader, which is the one thing selecting one
-	// must not do. Every default here keeps them, and a `ShaderScript` that
-	// wants to work in those scenes keeps them too.
+	// **The cut-out is kept, and it is not decoration.** A shader that dropped
+	// it would draw hair cards as solid rectangles, so a scene would break by
+	// selecting a shader, which is the one thing selecting one must not do.
 	uint alphaMode = inAppearance & 0xFFu;
 	float cutoff = float((inAppearance >> 8u) & 0xFFu) / 255.0;
 	float materialAlpha = sampled.a * lighting.BaseColour.a;
@@ -97,10 +89,6 @@ void main() {
 		discard;
 	}
 	float alpha = alphaMode == 1u ? inColour.a * materialAlpha : inColour.a;
-
-	if (!KeepSeamSample(inWorldPosition, lighting.SeamPlane, lighting.SeamFirst, lighting.SeamSecond, lighting.SeamCentre)) {
-		discard;
-	}
 
 	// The three colour sources multiply rather than one winning, which is
 	// `opaque.frag`'s rule and the reason an untextured import looks right: the

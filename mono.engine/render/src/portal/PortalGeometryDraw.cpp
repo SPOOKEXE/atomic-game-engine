@@ -109,12 +109,6 @@ namespace engine::render {
 			row.EmissiveStrength = draw.EmissiveStrength;
 			row.Transparency = draw.Transparency;
 			row.AlphaCutoff = draw.AlphaCutoff;
-			row.SeamPlane = {draw.SeamNormal.X, draw.SeamNormal.Y, draw.SeamNormal.Z, draw.SeamOffset};
-			row.SeamFirst = Vector(draw.SeamFirst);
-			row.SeamSecond = Vector(draw.SeamSecond);
-			row.SeamCentre = Vector(draw.SeamCentre);
-			row.SeamMask = draw.SeamMask;
-			row.SeamLight = Vector(draw.SeamLight);
 			row.Alpha = ALPHA[static_cast<size_t>(draw.Alpha)];
 			row.Resample = RESAMPLE[static_cast<size_t>(draw.Resample)];
 			row.CastShadow = draw.CastShadow;
@@ -276,13 +270,6 @@ namespace engine::render {
 			draw.EmissiveStrength = row.EmissiveStrength;
 			draw.Transparency = row.Transparency;
 			draw.AlphaCutoff = row.AlphaCutoff;
-			draw.SeamNormal = {row.SeamPlane[0], row.SeamPlane[1], row.SeamPlane[2]};
-			draw.SeamOffset = row.SeamPlane[3];
-			draw.SeamFirst = {row.SeamFirst[0], row.SeamFirst[1], row.SeamFirst[2]};
-			draw.SeamSecond = {row.SeamSecond[0], row.SeamSecond[1], row.SeamSecond[2]};
-			draw.SeamCentre = {row.SeamCentre[0], row.SeamCentre[1], row.SeamCentre[2]};
-			draw.SeamMask = row.SeamMask;
-			draw.SeamLight = {row.SeamLight[0], row.SeamLight[1], row.SeamLight[2]};
 			std::array fields{
 				&draw.Mesh,
 				&draw.Texture,

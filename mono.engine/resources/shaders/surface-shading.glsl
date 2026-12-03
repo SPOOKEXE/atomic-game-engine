@@ -1,4 +1,3 @@
-#include "seam-mask.glsl"
 #include "seam-spill.glsl"
 #include "udim.glsl"
 
@@ -114,19 +113,6 @@ layout(set = 3, binding = 0) uniform Lighting {
 	// parallax nothing else in the frame has. The rim falls through to the
 	// pane's own material instead, which is what a frame is.
 	vec4 PaneNormal;
-
-	// The half-space this draw keeps: xyz a unit world normal, w the offset
-	// along it. A zero normal keeps everything, which is every draw in a world
-	// with no portal in it.
-	//
-	// **A body standing in a hole is one body cut at the plane.** Its far half
-	// is drawn as a second instance in the room beyond, and without the cut both
-	// are drawn whole - the original hanging out of the back of the pane and the
-	// copy out of the far one. See `scene::DrawInstance::SeamNormal`.
-	vec4 SeamPlane;
-	vec4 SeamFirst;
-	vec4 SeamSecond;
-	vec4 SeamCentre;
 
 	// The sky term and eye-relative fog. Kept in this per-draw block because a
 	// mirror or portal pass has its own eye even when it shares the world.
@@ -617,19 +603,6 @@ void shadeSurface() {
 	}
 	float alpha = alphaMode == 1u ? inColour.a * materialAlpha : inColour.a;
 
-	// **The seam, before any shading is computed.** A fragment on the far side of
-	// the plane this instance was cut at belongs to the other half of the body,
-	// which is drawn as its own instance in the room through the hole.
-	//
-	// **A discard rather than a clip plane**, because this pipeline declares no
-	// clip-distance slot and the draws this applies to are a handful of
-	// instances a frame - the run breaks wherever the plane changes, so it is
-	// only ever the halves that pay for the branch. It does defeat early-Z on
-	// those draws, which is why what may be cut is bounded by what fits through
-	// the hole.
-	if (!KeepSeamSample(inWorldPosition, lighting.SeamPlane, lighting.SeamFirst, lighting.SeamSecond, lighting.SeamCentre)) {
-		discard;
-	}
 
 	vec3 mappedColour = sampled.rgb * lighting.BaseColour.rgb;
 	vec3 albedo = inColour.rgb * mappedColour * inSurfaceColour;

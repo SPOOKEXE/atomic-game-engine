@@ -1622,7 +1622,7 @@ namespace engine::render {
 		std::vector<core::Name> SlotMaterialTexture1;
 		std::vector<MaterialValues> SlotMaterialValues;
 		std::vector<scene::SurfaceResampleMode> SlotResample;
-		// Whether a shadow run needs per-material alpha or seam state.
+		// Whether a shadow run needs per-material alpha state.
 		std::vector<uint8_t> SlotShadowDetail;
 		// Whether the slot is a surface's part and draws both faces.
 		std::vector<uint8_t> SlotTwoSided;
@@ -1642,24 +1642,6 @@ namespace engine::render {
 		// a nearby player cannot become an accidental occluder for portal transport.
 		std::vector<uint64_t> SlotRig;
 
-		// The half-space each slot keeps, as a world plane: xyz the unit normal,
-		// w the offset, and a zero normal for "whole".
-		//
-		// **A per-slot plane rather than a run of its own in the plan.** A body
-		// standing in a portal is cut at the pane and its far half is drawn in the
-		// room beyond; the cut is per instance and every uniform here is per frame
-		// or per draw, so it is carried the way the tag mask is - the run breaks
-		// where the plane changes, exactly as it breaks where the mesh does. A
-		// world with no hole in it holds one value throughout and pays one compare
-		// per instance for it. See `scene::DrawInstance::SeamNormal`.
-		std::vector<glm::vec4> SlotSeam;
-		std::vector<glm::vec4> SlotSeamFirst;
-		std::vector<glm::vec4> SlotSeamSecond;
-		std::vector<glm::vec4> SlotSeamCentre;
-
-		// Which way the sun comes from for each slot, or a zero vector for the
-		// world's own. `scene::DrawInstance::SeamLight` carries the argument.
-		std::vector<glm::vec4> SlotSeamLight;
 		std::vector<InstanceKey> SlotInstanceKey;
 		std::vector<uint8_t> SlotInstanceCurrent;
 		std::vector<uint32_t> SlotLod;
@@ -1884,10 +1866,7 @@ namespace engine::render {
 				   SlotMaterialTexture1[next] == SlotMaterialTexture1[slot] &&
 				   SlotMaterialValues[next] == SlotMaterialValues[slot] &&
 				   SlotResample[next] == SlotResample[slot] && SlotShader[next] == SlotShader[slot] &&
-				   SlotSeam[next] == SlotSeam[slot] && SlotSeamFirst[next] == SlotSeamFirst[slot] &&
-				   SlotSeamSecond[next] == SlotSeamSecond[slot] &&
-				   SlotSeamCentre[next] == SlotSeamCentre[slot] &&
-				   SlotSeamLight[next] == SlotSeamLight[slot] && SlotTwoSided[next] == SlotTwoSided[slot];
+				   SlotTwoSided[next] == SlotTwoSided[slot];
 		}
 
 		// One phase of the occlusion-culled pass for `DrawSlots`: where its

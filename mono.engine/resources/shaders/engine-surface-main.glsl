@@ -75,8 +75,6 @@ vec3 ShadeAuthored(SurfaceOutput s) {
 
 void main() {
 	if (OutsideUdimTile(inTexCoord, lighting.Flipbook.w)) discard;
-	if (!KeepSeamSample(inWorldPosition, lighting.SeamPlane, lighting.SeamFirst, lighting.SeamSecond, lighting.SeamCentre))
-		discard;
 	SurfaceInput i;
 	i.MeshUV = inTexCoord;
 	i.UV = fract(inTexCoord) * lighting.Flipbook.x + lighting.Flipbook.yz;

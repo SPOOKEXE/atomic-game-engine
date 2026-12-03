@@ -190,18 +190,6 @@ namespace client::tests {
 			   std::abs(glm::dot(relative, second)) <= secondLength;
 	}
 
-	// The same sample predicate as seam-mask.glsl, evaluated in the copied row's chart.
-	inline bool KeepObjectSurface(glm::vec3 point, const FrameObjectObservation &object) {
-		const auto normal = ImageVector(object.SeamNormal);
-		if (glm::dot(normal, normal) == 0) return true;
-		const float distance = glm::dot(point, normal) - object.SeamOffset;
-		if (object.SeamMask == 0) return distance >= 0;
-		const bool inside = InsideAperture(
-			point, {object.SeamCentre, object.SeamNormal, object.SeamFirst, object.SeamSecond}
-		);
-		return object.SeamMask == 1 ? distance >= 0 || !inside : distance >= 0 && inside;
-	}
-
 	// Count positive appearance only on actual supported box entry surfaces. A colour
 	// sample still cannot prove absence of occlusion by another object of that colour.
 	template <typename Predicate>
@@ -217,7 +205,6 @@ namespace client::tests {
 			return {ObjectPixelStatus::Unsupported, {}, "only actual cube mesh surfaces are supported"};
 		if (!route && object.HiddenForEye)
 			return {ObjectPixelStatus::Hidden, {}, "row excluded from the direct eye"};
-		if (object.SeamMask > 2) return {ObjectPixelStatus::Unsupported, {}, "unknown seam sample mode"};
 		if (!unionMask.empty() && unionMask.size() != size_t(image.Width) * image.Height)
 			return {ObjectPixelStatus::Invalid, {}, "union mask size does not match image"};
 		const glm::mat4 cameraMatrix = image.CameraFrame.ToMatrix();
@@ -251,11 +238,6 @@ namespace client::tests {
 			std::abs(glm::determinant(eyeFromLocal)) < 1e-12f ||
 			std::abs(glm::determinant(image.Projection)) < 1e-12f)
 			return {ObjectPixelStatus::Invalid, {}, "nonfinite or singular object/camera projection"};
-		if (!std::isfinite(object.SeamOffset))
-			return {ObjectPixelStatus::Invalid, {}, "nonfinite seam offset"};
-		for (const auto &vector : {object.SeamNormal, object.SeamCentre, object.SeamFirst, object.SeamSecond})
-			if (!std::isfinite(vector.X) || !std::isfinite(vector.Y) || !std::isfinite(vector.Z))
-				return {ObjectPixelStatus::Invalid, {}, "nonfinite seam geometry"};
 		if (route && route->Aperture) {
 			const auto &aperture = *route->Aperture;
 			for (const auto &vector : {aperture.Centre, aperture.Normal, aperture.First, aperture.Second})
@@ -304,8 +286,6 @@ namespace client::tests {
 				}
 				if (!intersects || enter > leave || enter <= 0 || enter > 1) continue;
 				const auto localHit = origin + enter * direction;
-				const auto rowHit = glm::vec3(rowFromLocal * glm::vec4(localHit, 1));
-				if (!KeepObjectSurface(rowHit, object)) continue;
 				if (route && route->Aperture) {
 					const auto &aperture = *route->Aperture;
 					const auto eyeDirection = glm::vec3(farPoint - nearPoint);

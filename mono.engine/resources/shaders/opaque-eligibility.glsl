@@ -56,8 +56,5 @@ OpaqueSurfaceSample SampleEligibleOpaqueSurface() {
 		discard;
 	}
 	result.alpha = result.alphaMode == 1u ? inColour.a * result.materialAlpha : inColour.a;
-	if (!KeepSeamSample(inWorldPosition, lighting.SeamPlane, lighting.SeamFirst, lighting.SeamSecond, lighting.SeamCentre)) {
-		discard;
-	}
 	return result;
 }

@@ -55,8 +55,7 @@ namespace engine::render {
 		bool Ordinary(const scene::DrawInstance &row, size_t joints) {
 			return row.Transparency == 0 && row.Alpha != scene::AlphaMode::Transparency && row.Surface < 0 &&
 				   !row.Shader.IsValid() && FiniteVector(row.Frame.Position) &&
-				   FiniteVector(row.HalfExtent) && FiniteVector(row.SeamNormal) &&
-				   std::isfinite(row.SeamOffset) && row.SkinFirst <= joints &&
+				   FiniteVector(row.HalfExtent) && row.SkinFirst <= joints &&
 				   row.SkinCount <= joints - row.SkinFirst;
 		}
 
@@ -139,10 +138,6 @@ namespace engine::render {
 					for (auto &row : far.Body) {
 						row.Frame = through.Place(row.Frame);
 						row.HalfExtent = row.HalfExtent * through.Scale;
-						row.SeamNormal = through.Rotate(row.SeamNormal);
-						row.SeamOffset =
-							row.SeamOffset * through.Scale + row.SeamNormal.Dot(Vector(edge.Position));
-						row.SeamLight = through.Rotate(row.SeamLight);
 						row.TagMask = 0;
 						if (!Ordinary(row, rootBody.JointFrames.size())) return false;
 					}

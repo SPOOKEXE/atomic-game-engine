@@ -184,22 +184,6 @@ namespace engine::render {
 		// answers which.
 		glm::vec4 PaneNormal{0.0f, 0.0f, 0.0f, 0.0f};
 
-		// The half-space this draw keeps: xyz a unit world normal, w the offset
-		// along it. A zero normal keeps everything, which is every draw in a
-		// world with no portal in it.
-		//
-		// **Written by `DrawSlots` from the slot's own plane**, like the flipbook
-		// cell and unlike the fields the caller sets, because the run it belongs
-		// to is chosen by that plane - a caller passing one here would be
-		// overwritten by the slot's.
-		glm::vec4 SeamPlane{0.0f, 0.0f, 0.0f, 0.0f};
-		// Finite portal aperture axes and ownership mode. Mode zero preserves the
-		// legacy plane cut; one is the source complement and two is the mapped
-		// destination interior.
-		glm::vec4 SeamFirst{0.0f, 0.0f, 0.0f, 0.0f};
-		glm::vec4 SeamSecond{0.0f, 0.0f, 0.0f, 0.0f};
-		glm::vec4 SeamCentre{0.0f, 0.0f, 0.0f, 0.0f};
-
 		// The sky term, fog colour and eye-relative fog interval. Appended so
 		// built-in and user shaders that copy the established prefix keep every
 		// earlier field at the same offset.
@@ -232,10 +216,6 @@ namespace engine::render {
 	};
 
 	struct ShadowUniforms {
-		glm::vec4 Plane{0.0f, 0.0f, 0.0f, 0.0f};
-		glm::vec4 SeamFirst{0.0f, 0.0f, 0.0f, 0.0f};
-		glm::vec4 SeamSecond{0.0f, 0.0f, 0.0f, 0.0f};
-		glm::vec4 SeamCentre{0.0f, 0.0f, 0.0f, 0.0f};
 		glm::vec4 Material{1.0f, 0.0f, 0.0f, 0.0f};
 		// xyz the flipbook cell, w the UDIM tile as in `LightingUniforms`.
 		glm::vec4 Flipbook{1.0f, 0.0f, 0.0f, 0.0f};

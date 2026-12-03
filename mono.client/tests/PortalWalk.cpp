@@ -624,12 +624,6 @@ static void WritePortalWalkFailure(
 					 {"body_key_high", object.BodyKeyHigh},
 					 {"body_key_low", object.BodyKeyLow},
 					 {"body_generation", object.BodyGeneration},
-					 {"seam_normal", {object.SeamNormal.X, object.SeamNormal.Y, object.SeamNormal.Z}},
-					 {"seam_offset", object.SeamOffset},
-					 {"seam_first", {object.SeamFirst.X, object.SeamFirst.Y, object.SeamFirst.Z}},
-					 {"seam_second", {object.SeamSecond.X, object.SeamSecond.Y, object.SeamSecond.Z}},
-					 {"seam_centre", {object.SeamCentre.X, object.SeamCentre.Y, object.SeamCentre.Z}},
-					 {"seam_mask", object.SeamMask},
 					 {"draw_index", object.DrawIndex},
 					 {"hidden_for_eye", object.HiddenForEye}}
 				);

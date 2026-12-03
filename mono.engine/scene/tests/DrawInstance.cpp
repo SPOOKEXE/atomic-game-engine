@@ -596,35 +596,7 @@ TEST_CASE("a signature is stable for a list that has not changed", "[scene][draw
 	CHECK(engine::scene::SignatureOf(twin) == first);
 }
 
-TEST_CASE("the seam a row is cut at moves its signature", "[scene][drawinstance]") {
-	// **A signature answers "would drawing this again produce the same image",
-	// and where a body is cut is half of what a straddling body looks like.** A
-	// surface holding an image drawn against the old plane is holding a body cut
-	// somewhere it no longer is.
-	//
-	// This case has been three things. It began as the assertion that a
-	// signature must *not* move with the row's trailing padding, because
-	// depending on padding is depending on nothing. `Movable` then took that
-	// byte and it asserted the opposite. `Movable` is gone - what may be copied
-	// through a hole is what fits through it, which is arithmetic rather than a
-	// flag - and the seam plane is what occupies the question now.
-	DrawInstance instance;
-	instance.Frame = CFrame(Vector3(3.0f, 1.0f, -2.0f));
-	instance.Mesh = Name("drawinstance_test.Wall");
-	instance.Surface = 3;
-
-	const uint64_t before = engine::scene::SignatureOf(std::span(&instance, 1));
-
-	instance.SeamNormal = Vector3(0.0f, 0.0f, -1.0f);
-	instance.SeamOffset = 0.25f;
-	const uint64_t cut = engine::scene::SignatureOf(std::span(&instance, 1));
-	CHECK(cut != before);
-
-	// And so does the sun it is lit by, which is the other half of one body
-	// across a seam.
-	instance.SeamLight = Vector3(0.0f, -1.0f, 0.0f);
-	CHECK(engine::scene::SignatureOf(std::span(&instance, 1)) != cut);
-
+TEST_CASE("a draw row has no padding", "[scene][drawinstance]") {
 	// **The type is packed today, and that is why this is an assert rather than
 	// a claim in a comment.** `core::Name` is a four-byte id and `Color3` ends
 	// four-aligned, so there is no interior hole and a byte-wise hash would in
@@ -636,12 +608,6 @@ TEST_CASE("the seam a row is cut at moves its signature", "[scene][drawinstance]
 	// stops working. The signature is field-wise and cannot develop that; this
 	// assert is here so the next person to widen the type is told which
 	// assumption they just changed.
-	//
-	// **It survived the seam fields**, which is the case worth recording: the
-	// single-byte fields - `SurfaceIsPortal`, `CastShadow`, `Alpha` - sit inside one
-	// four-byte word, so a four-aligned `Vector3` lands immediately after them
-	// and opens nothing. A fourth byte-sized field would still fit; a fifth is
-	// what would widen the row.
 	//
 	// **It survived `Rig`, which is the first eight-aligned field on the type
 	// and therefore the first that could not.** The hole it opens is
@@ -698,10 +664,6 @@ TEST_CASE("every field a surface can see moves the signature", "[scene][drawinst
 			  i.LodStrategyMode = engine::scene::LodStrategy::Decimated;
 		  }) != unchanged);
 	CHECK(moved([](DrawInstance &i) { i.LodLevels = 2; }) != unchanged);
-	CHECK(moved([](DrawInstance &i) { i.SeamFirst = Vector3(1.0f, 0.0f, 0.0f); }) != unchanged);
-	CHECK(moved([](DrawInstance &i) { i.SeamSecond = Vector3(0.0f, 1.0f, 0.0f); }) != unchanged);
-	CHECK(moved([](DrawInstance &i) { i.SeamCentre = Vector3(0.0f, 0.0f, 1.0f); }) != unchanged);
-	CHECK(moved([](DrawInstance &i) { i.SeamMask = 1; }) != unchanged);
 
 	// A rotation with the same position, because the quaternion is four floats
 	// that a position-only hash would miss entirely - and a mirror on a

@@ -855,8 +855,6 @@ TEST_CASE(
 			render::CollectInstances(store);
 			bodyRows = store.Resource<render::DrawList>()->Instances;
 			REQUIRE(bodyRows.size() == 6);
-			const core::Vector3 normal = view.CameraFrame.VectorToWorldSpace({1, 0, 0});
-			const auto cut = view.CameraFrame.PointToWorldSpace({.7f, 0, -distance});
 			scene::SeamTransform through;
 			through.Frame = view.CameraFrame * core::CFrame(core::Vector3{.7f, 0, -distance});
 			through.Scale = .5f;
@@ -872,8 +870,6 @@ TEST_CASE(
 					row.Tint = {0, 0, 1};
 				} else
 					row.EmissiveStrength = 1.0f;
-				row.SeamNormal = normal;
-				row.SeamOffset = normal.Dot(cut);
 			}
 		}
 		auto together = bodyRows;
@@ -925,18 +921,6 @@ TEST_CASE(
 		}
 		CHECK(red > 0);
 		CHECK(blue > 0);
-		if (humanoid && pose == 0) {
-			auto uncut = together;
-			for (auto &row : uncut) {
-				row.SeamNormal = {};
-				row.SeamOffset = 0;
-			}
-			const auto fullBody = unpack(capture(referencePipeline, uncut));
-			size_t fullBlue = 0;
-			for (size_t pixel = 0; pixel < fullBody.size(); pixel += 4)
-				fullBlue += fullBody[pixel + 2] > .5f && fullBody[pixel] < .1f;
-			CHECK(fullBlue > blue);
-		}
 		if (const char *output = std::getenv("MONO_RENDER_PREVIEW_DIR")) {
 			const auto directory = std::filesystem::path(output);
 			std::filesystem::create_directories(directory);

@@ -75,9 +75,6 @@ namespace client {
 						{"variant", row.Variant},
 						{"position", vector(row.Frame.Position)},
 						{"tint", json::array({row.Tint.R, row.Tint.G, row.Tint.B})},
-						{"seam_normal", vector(row.SeamNormal)},
-						{"seam_offset", row.SeamOffset},
-						{"seam_mask", row.SeamMask},
 					});
 				frame["draw_rows"] = std::move(rows);
 			}

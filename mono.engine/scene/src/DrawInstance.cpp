@@ -193,23 +193,6 @@ namespace engine::scene {
 					BitsOf(instance.EmissiveTint.G) ^ BitsOf(instance.EmissiveTint.B)
 				)
 			);
-
-			// **And where it is cut, which is half of what a straddling body
-			// looks like.** A seam plane that moved changes which half of the
-			// body is drawn, so a surface holding the old image is holding a body
-			// cut somewhere it no longer is. Four more mixes on two lanes, paid
-			// only because the plane is on every row - a scene with no portal in
-			// it folds in four zeroes and gets the same answer every frame, which
-			// is what the skip wants.
-			d = MixSignature(d, Pair(BitsOf(instance.SeamNormal.X), BitsOf(instance.SeamNormal.Y)));
-			a = MixSignature(a, Pair(BitsOf(instance.SeamNormal.Z), BitsOf(instance.SeamOffset)));
-			b = MixSignature(b, Pair(BitsOf(instance.SeamFirst.X), BitsOf(instance.SeamFirst.Y)));
-			c = MixSignature(c, Pair(BitsOf(instance.SeamFirst.Z), BitsOf(instance.SeamSecond.X)));
-			d = MixSignature(d, Pair(BitsOf(instance.SeamSecond.Y), BitsOf(instance.SeamSecond.Z)));
-			a = MixSignature(a, Pair(BitsOf(instance.SeamCentre.X), BitsOf(instance.SeamCentre.Y)));
-			b = MixSignature(b, Pair(BitsOf(instance.SeamCentre.Z), instance.SeamMask));
-			b = MixSignature(b, Pair(BitsOf(instance.SeamLight.X), BitsOf(instance.SeamLight.Y)));
-			c = MixSignature(c, Pair(BitsOf(instance.SeamLight.Z), 0u));
 		}
 
 		// The four lanes as one value, in a fixed order.

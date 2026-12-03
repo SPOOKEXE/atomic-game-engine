@@ -5474,7 +5474,6 @@ namespace client {
 							{"rig", row.Rig},
 							{"body_key", {row.BodyKeyHigh, row.BodyKeyLow, row.BodyGeneration}},
 							{"variant", row.Variant},
-							{"seam_mask", row.SeamMask},
 							{"position", {row.Frame.Position.X, row.Frame.Position.Y, row.Frame.Position.Z}},
 							{"visibility",
 							 observed == visibility.Observations.end()

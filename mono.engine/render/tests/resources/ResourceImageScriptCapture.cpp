@@ -105,11 +105,6 @@ TEST_CASE("second surface eligibility rejects non-built-in fragments", "[render]
 	reversed.Source = 5;
 	reversed.Mesh = core::Name("second-surface-backface");
 	CHECK(validPixels(reversed, "backface") == 0);
-	scene::DrawInstance clipped = rear;
-	clipped.Source = 6;
-	clipped.SeamNormal = {0, 0, 1};
-	clipped.SeamOffset = 0;
-	CHECK(validPixels(clipped, "seam") == 0);
 	scene::DrawInstance displaced = rear;
 	displaced.Source = 7;
 	displaced.HeightMap = core::Name("second-surface-middle-height");

@@ -179,7 +179,7 @@ TEST_CASE(
 	rows[0].Frame.Position = {-0.7f, 0.0f, -4.0f};
 	rows[0].HalfExtent = {.45f, .6f, .3f};
 	rows[0].CastShadow = true;
-	rows[0].SeamNormal = {1.0f, 0.0f, 0.0f};
+	rows[0].Alpha = scene::AlphaMode::TintMask;
 	rows[1].Source = 2;
 	rows[1].Frame.Position = {0.9f, 0.0f, -4.0f};
 	rows[1].HalfExtent = {.4f, .55f, .3f};

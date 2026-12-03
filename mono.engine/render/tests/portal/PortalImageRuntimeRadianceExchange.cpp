@@ -16,27 +16,14 @@ TEST_CASE(
 	bool pressure = false, expiry = false, complete = false, glass = false, spatialOnly = false,
 		 cadence = false, beamOnly = false, particleOnly = false, billboardOnly = false, mirrorOnly = false,
 		 mixedSurface = false, shortSurfaceBudget = false, childGlass = false, resident = false,
-		 carriedBody = false, authoredBody = false, reciprocalMouth = false, publishedReplica = false,
+		 carriedBody = false, publishedReplica = false,
 		 alreadyPresented = false, renewal = false, cameraMotion = false, nestedWorld = false,
 		 cancelNested = false, replaceNested = false, timeoutNested = false, moveNested = false,
 		 appearNested = false, foregroundFloor = false, floorDefaultMaterial = false,
-		 floorDefaultLighting = false, productEye = false, forwardBody = false, retireProducer = false,
+		 floorDefaultLighting = false, productEye = false, retireProducer = false,
 		 replaceProducer = false, retirePending = false, nestedOrdered = false, shadowRoutes = false,
 		 radianceChild = false;
 	int seamChange = 0;
-	core::Vector3 authoredEye{0, 0, 4};
-	const std::array<core::Vector3, 10> authoredEyes{
-		{{0, 0, 4},
-		 {-1, .5f, 4},
-		 {1, -.5f, 4},
-		 {0, 0, -4},
-		 {-1, .5f, -4},
-		 {1, -.5f, -4},
-		 {0, 0, .0011f},
-		 {0, 0, -.0111f},
-		 {0, 0, -.003f},
-		 {0, 0, -.007f}}
-	};
 	double expectedRed = .5;
 	double expectedBlue = 0;
 	bool eyeView = false;
@@ -65,12 +52,7 @@ TEST_CASE(
 	SECTION("retained shadows follow the delivered tree's original requester chain") {
 		nestedWorld = nestedOrdered = shadowRoutes = true;
 	}
-	SECTION("incoming body is visible in the child after clearing the parent mouth") {
-		forwardBody = nestedWorld = complete = true;
-		resident = GENERATE(false, true);
-		expectedRed = .5;
-		expectedBlue = 0;
-	}
+
 	SECTION("resident parent waits for a cross-world child image") {
 		nestedWorld = resident = complete = true;
 		expectedRed = 0;
@@ -139,24 +121,10 @@ TEST_CASE(
 	SECTION("resident capture includes owned source body geometry") {
 		carriedBody = resident = complete = true;
 	}
-	SECTION("authored seam collects a crossing body into copied destination pixels") {
-		authoredBody = carriedBody = complete = true;
-	}
-	SECTION("authored seam collects a crossing body into resident destination pixels") {
-		authoredBody = carriedBody = resident = complete = true;
-	}
-	SECTION("reciprocal destination mouth preserves the copied crossing image") {
-		const auto sample = GENERATE(0, 1, 2, 3, 4, 5, 6, 7, 8, 9);
-		authoredEye = authoredEyes[sample];
-		CAPTURE(sample);
-		reciprocalMouth = authoredBody = carriedBody = complete = true;
-	}
-	SECTION("reciprocal destination mouth preserves the resident crossing image") {
-		const auto sample = GENERATE(0, 1, 2, 3, 4, 5, 6, 7, 8, 9);
-		authoredEye = authoredEyes[sample];
-		CAPTURE(sample);
-		reciprocalMouth = authoredBody = carriedBody = resident = complete = true;
-	}
+
+
+
+
 	SECTION("retired producer cannot retain drawable readiness") {
 		retireProducer = complete = true;
 		resident = GENERATE(false, true);
@@ -279,28 +247,6 @@ TEST_CASE(
 		REQUIRE(renderer->AddMesh(
 			core::Name("runtime-aperture"), apertureMesh, worlds.Universe.NameOf(worlds.Destination)
 		));
-		if (authoredBody) {
-			auto bodyMesh = apertureMesh;
-			for (auto &vertex : bodyMesh.Vertices) {
-				vertex.Position[2] = -.5f;
-			}
-			const auto back = bodyMesh.Vertices;
-			for (auto vertex : back) {
-				vertex.Position[2] = .5f;
-				bodyMesh.Vertices.push_back(vertex);
-			}
-			for (const auto index : apertureMesh.Indices) {
-				bodyMesh.Indices.push_back(index + 4);
-			}
-			bodyMesh.ComputeBounds();
-			REQUIRE(renderer->AddMesh(core::Name("runtime-body"), bodyMesh));
-			REQUIRE(
-				renderer->AddMesh(core::Name("runtime-body"), bodyMesh, worlds.Universe.NameOf(worlds.Source))
-			);
-			REQUIRE(renderer->AddMesh(
-				core::Name("runtime-body"), bodyMesh, worlds.Universe.NameOf(worlds.Destination)
-			));
-		}
 		REQUIRE(renderer->AddTexture(core::Name("runtime-white"), white));
 		REQUIRE(
 			renderer->AddTexture(core::Name("runtime-white"), white, worlds.Universe.NameOf(worlds.Source))
@@ -573,7 +519,7 @@ TEST_CASE(
 						  (mixedSurface ? 2 * 128 * 128 : 0);
 	if (radianceChild) request.PixelBudget += 2 * 128 * 128;
 	request.RecursionDepth = mixedSurface ? 2 : mirrorOnly ? 1 : 0;
-	if (carriedBody && !authoredBody) {
+	if (carriedBody) {
 		PortalGeometry geometry;
 		PortalGeometryRow row;
 		row.Name = "Source.Character.Body";
@@ -582,7 +528,6 @@ TEST_CASE(
 		row.Pose[2] = -4;
 		row.HalfExtent = {8, 8, .005f};
 		row.Tint = {1, 0, 0};
-		row.SeamPlane = {0, 0, -1, 3.9f};
 		geometry.Rows.push_back(row);
 		std::string error;
 		REQUIRE(EncodePortalGeometry(geometry, request.Geometry, error));
@@ -603,81 +548,6 @@ TEST_CASE(
 	core::CFrame through;
 	through.Position = {0, 0, -4};
 	binding.Sampling = scene::SurfaceProjection(lens, core::CFrame{}) * through.ToMatrix();
-	if (authoredBody) {
-		worlds.Universe.Enter(worlds.Source, [&](ecs::Store &store) {
-			const auto workspace = scene::InstallServices(store);
-			store.RemoveResource<scene::ActiveCamera>();
-			scene::PartDesc aperture;
-			aperture.Size = {8, 8, .01f};
-			const auto entrance = scene::MakePart(store, aperture);
-			REQUIRE(store.SetParent(entrance, workspace));
-			aperture.Frame =
-				core::CFrame(core::Vector3{0, 0, -4}) * core::CFrame::Angles(0, 3.14159265358979323846f, 0);
-			const auto exit = scene::MakePart(store, aperture);
-			const auto camera = store.CreateInstance(ecs::Classes::Find(core::Name("Portal")), "Door");
-			REQUIRE(store.SetParent(camera, entrance));
-			auto link = *store.Get<scene::Portal>(camera);
-			link.Destination = exit;
-			link.DestinationWorld = core::Name("portal-destination");
-			store.Set(camera, link);
-			scene::PartDesc body;
-			body.Size = {2, 2, .2f};
-			const auto entity = scene::MakePart(store, body);
-			scene::DrawInstance row;
-			row.Source = entity.Id;
-			row.Mesh = core::Name("runtime-body");
-			row.Texture = core::Name("runtime-white");
-			row.HalfExtent = {1, 1, .1f};
-			row.Tint = {1, 0, 0};
-			if (reciprocalMouth) {
-				row.Frame.Position.Z = authoredEye.Z > -.005f ? .02f : -.02f;
-			}
-			View viewer;
-			viewer.World = worlds.Source.Index;
-			viewer.WorldName = core::Name("portal-source");
-			viewer.CameraFrame = core::CFrame::LookAt(authoredEye, {0, 0, -.005f});
-			viewer.Instances = std::span(&row, 1);
-			std::vector<scene::SurfaceSlot> slots;
-			scene::GatherSurfaceSlots(store, slots);
-			std::vector<PortalImageDemand> demands;
-			std::vector<PortalView> portals;
-			PortalImageDemandSettings settings{
-				.Width = 32, .Height = 32, .RecursionDepth = 0, .PixelBudget = 1024
-			};
-			REQUIRE(CollectPortalImageDemands(store, viewer, settings, demands, portals, slots).Ready == 1);
-			REQUIRE(demands.size() == 2);
-			CHECK_FALSE(demands[0].SeamRadiance);
-			CHECK(demands[1].SeamRadiance);
-			request = demands[0].Request;
-			binding = demands[0].Binding;
-			request.Key.PortalKey = "Door";
-			binding.Portal = core::Name("Door");
-			REQUIRE_FALSE(request.Geometry.empty());
-			CHECK(row.SeamNormal == core::Vector3{});
-			CHECK(store.Resource<scene::ActiveCamera>() == nullptr);
-		});
-	}
-	if (reciprocalMouth) {
-		worlds.Universe.Enter(worlds.Destination, [&](ecs::Store &store) {
-			scene::PartDesc aperture;
-			aperture.Size = {8, 8, .01f};
-			aperture.Mesh = core::Name("runtime-aperture");
-			aperture.Frame =
-				core::CFrame(core::Vector3{0, 0, -4}) * core::CFrame::Angles(0, 3.14159265358979323846f, 0);
-			const auto entrance = scene::MakePart(store, aperture);
-			aperture.Frame = {};
-			const auto exit = scene::MakePart(store, aperture);
-			auto hidden = *store.Get<scene::Visual>(exit);
-			hidden.Transparency = 1;
-			store.Set(exit, hidden);
-			const auto camera = store.CreateInstance(ecs::Classes::Find(core::Name("Portal")), "Return");
-			REQUIRE(store.SetParent(camera, entrance));
-			auto link = *store.Get<scene::Portal>(camera);
-			link.Destination = exit;
-			link.DestinationWorld = core::Name("portal-source");
-			store.Set(camera, link);
-		});
-	}
 	std::unique_ptr<PortalImageProducer> childProducer;
 	ecs::Entity childColourEntity, nestedEntrance, nestedExit;
 	if (nestedWorld) {
@@ -808,32 +678,6 @@ TEST_CASE(
 		request.Frustum = {-extent, extent, -extent, extent, .1f, 500};
 	}
 
-	if (forwardBody) {
-		request.EyePlayer = "91";
-		worlds.Universe.Enter(worlds.Destination, [&](ecs::Store &store) {
-			std::vector<scene::PortalSeam> seams;
-			scene::GatherPortalSeams(store, seams);
-			REQUIRE(seams.size() == 1);
-			const auto &seam = seams.front();
-			PortalGeometry geometry;
-			PortalGeometryRow body;
-			body.Player = "91";
-			body.Assets[0] = "runtime-plane";
-			body.Assets[1] = "runtime-white";
-			const auto entryNormal =
-				seam.Normal * ((authoredEye - seam.Centre).Dot(seam.Normal) < 0 ? -1.f : 1.f);
-			const auto position = seam.Centre - entryNormal;
-			body.Pose[0] = position.X;
-			body.Pose[1] = position.Y;
-			body.Pose[2] = position.Z;
-			body.HalfExtent = {1, 1, .005f};
-			body.Tint = {1, 0, 0};
-			body.SeamPlane = {entryNormal.X, entryNormal.Y, entryNormal.Z, seam.Centre.Dot(entryNormal)};
-			geometry.Rows.push_back(body);
-			std::string error;
-			REQUIRE(EncodePortalGeometry(geometry, request.Geometry, error));
-		});
-	}
 	const auto started = std::chrono::steady_clock::now();
 	const auto issue = source.Issue(worlds.Requests, request, binding, started);
 	std::string issueEncodingError;
@@ -1280,12 +1124,7 @@ TEST_CASE(
 	view.Portals = std::span(&portal, 1);
 	view.CameraFrame.Position = {0, 0, 4};
 	view.Camera.FieldOfViewRadians = 1.0471975512f;
-	if (authoredBody) {
-		pane.Frame.Position.Z = -.005f;
-		portal.Centre = pane.Frame.Position;
-		view.CameraFrame = core::CFrame::LookAt(authoredEye, portal.Centre);
-	}
-	CAPTURE(authoredEye.X, authoredEye.Y, authoredEye.Z, resident);
+	CAPTURE(resident);
 
 	view.OverrideLighting = true;
 	view.Lighting.Ambient = {0, 0, 2};
@@ -1382,7 +1221,7 @@ TEST_CASE(
 	};
 	if (nestedWorld)
 		render::test::WriteImagePreview(
-			core::Paths::Base() / (forwardBody ? "portal-child-forwarded.ppm" : "portal-child-native.ppm"),
+			core::Paths::Base() / "portal-child-native.ppm",
 			image.View()
 		);
 	CHECK(std::abs(int(std::to_integer<uint8_t>(image.Bytes[at])) - display(expectedRed)) <= 2);
@@ -1404,10 +1243,10 @@ TEST_CASE(
 		REQUIRE(sourceRenderer.Render(std::span(&view, 1), overlay, nullptr, false).SurfaceInstances > 0);
 		const auto updated = captureDisplay(sourceRenderer, 65);
 		CHECK(
-			std::abs(int(std::to_integer<uint8_t>(updated.Bytes[at])) - display(forwardBody ? .5 : 0)) <= 2
+			std::abs(int(std::to_integer<uint8_t>(updated.Bytes[at])) - display(0)) <= 2
 		);
 		CHECK(
-			std::abs(int(std::to_integer<uint8_t>(updated.Bytes[at + 1])) - display(forwardBody ? 0 : .5)) <=
+			std::abs(int(std::to_integer<uint8_t>(updated.Bytes[at + 1])) - display(.5)) <=
 			2
 		);
 		CHECK(std::to_integer<uint8_t>(updated.Bytes[at + 2]) <= 2);

@@ -6,7 +6,6 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
-#include <engine/scene/environment/Sunlight.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <algorithm>
@@ -263,12 +262,7 @@ namespace engine::render {
 					}
 				}
 			}
-			if (!body.empty()) {
-				const auto light = scene::SunOf(store).Direction;
-				for (auto &row : body)
-					row.SeamLight = light;
-				return EncodePortalDraws(store, body, joints, out, error);
-			}
+			if (!body.empty()) return EncodePortalDraws(store, body, joints, out, error);
 			out.clear();
 			error.clear();
 			return true;

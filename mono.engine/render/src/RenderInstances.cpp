@@ -556,35 +556,11 @@ namespace engine::render {
 				// coarsens over an afternoon is a bug nobody would reproduce.
 				uniforms.Mirror.y = static_cast<float>(std::fmod(AnimationSeconds, 1000.0));
 
-				// **The slot's own plane, and the run above guarantees they agree.**
-				// A run is broken wherever the plane changes, so every instance in
-				// this draw is cut the same way - which is what makes a per-instance
-				// fact expressible in a per-draw uniform.
-				uniforms.SeamPlane = SlotSeam[slot];
-				uniforms.SeamFirst = SlotSeamFirst[slot];
-				uniforms.SeamSecond = SlotSeamSecond[slot];
-				uniforms.SeamCentre = SlotSeamCentre[slot];
-
-				// **The far half of a body in a hole is lit by the sun turned the way
-				// the body was.** Its normals are the near half's rotated by the
-				// seam, so the world's own direction would shade one body with two
-				// suns a quarter apart. Set per draw for the same reason the plane is,
-				// and only where the row asked for it - a zero vector is every
-				// instance that is not half of something.
-				const glm::vec3 mapped{SlotSeamLight[slot]};
-				if (glm::dot(mapped, mapped) > 0.0f) {
-					uniforms.Direction = glm::vec4{mapped, 0.0f};
-				}
-
 				encoder.FragmentUniform(0, &uniforms, sizeof(uniforms));
 			} else if (!simpleShadow) {
-				// **Depth only, and it still has to know where the body is cut.** A
-				// half drawn whole into the shadow map casts a whole body's shadow,
-				// so the near half of somebody in a doorway would darken the floor as
-				// if none of them had gone through. `shadow.frag` takes the plane and
-				// discards on the same test `opaque.frag` makes. It also binds the
-				// colour map so a clipped surface casts its authored silhouette, but
-				// still needs only the compact shadow block rather than all lighting.
+				// Depth only, with the colour map bound so a clipped surface casts
+				// its authored silhouette. Needs only the compact shadow block
+				// rather than all lighting.
 				SDL_GPUTexture *const found = Textures.Find(texture, textureOwner);
 				const TextureChoice choice = ChooseTexture(
 					found != nullptr, texture.IsValid(), AwaitingTexture(texture, textureOwner)
@@ -600,10 +576,6 @@ namespace engine::render {
 				encoder.FragmentSamplers(0, &sampler, 1);
 
 				ShadowUniforms uniforms;
-				uniforms.Plane = SlotSeam[slot];
-				uniforms.SeamFirst = SlotSeamFirst[slot];
-				uniforms.SeamSecond = SlotSeamSecond[slot];
-				uniforms.SeamCentre = SlotSeamCentre[slot];
 				uniforms.Material.x = colour[3];
 				const FlipbookCell cell = Textures.CellOf(texture, AnimationSeconds, textureOwner);
 				uniforms.Flipbook = glm::vec4{cell.Scale, cell.OffsetU, cell.OffsetV, udimTile};

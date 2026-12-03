@@ -25,8 +25,6 @@ namespace {
 		row.EmissiveStrength = 4;
 		row.Transparency = .25f;
 		row.AlphaCutoff = .4f;
-		row.SeamPlane = {0, 1, 0, 10};
-		row.SeamLight = {1, 0, 0};
 		row.Alpha = "transparency";
 		row.Resample = "pixelated";
 		row.CastShadow = false;
@@ -133,9 +131,6 @@ TEST_CASE(
 	}
 	SECTION("negative extent") {
 		geometry.Rows[0].HalfExtent[1] = -1;
-	}
-	SECTION("nonunit cut") {
-		geometry.Rows[0].SeamPlane[1] = 2;
 	}
 	SECTION("nonfinite joint") {
 		geometry.Joints[0][1] = std::numeric_limits<float>::quiet_NaN();

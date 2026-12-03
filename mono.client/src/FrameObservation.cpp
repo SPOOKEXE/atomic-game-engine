@@ -146,12 +146,6 @@ namespace client {
 			object.BodyKeyHigh = row.BodyKeyHigh;
 			object.BodyKeyLow = row.BodyKeyLow;
 			object.BodyGeneration = row.BodyGeneration;
-			object.SeamNormal = row.SeamNormal;
-			object.SeamOffset = row.SeamOffset;
-			object.SeamFirst = row.SeamFirst;
-			object.SeamSecond = row.SeamSecond;
-			object.SeamCentre = row.SeamCentre;
-			object.SeamMask = row.SeamMask;
 			object.DrawIndex = index;
 			// Keep the renderer's source-world and variant gates: rig handles collide between worlds.
 			object.HiddenForEye =

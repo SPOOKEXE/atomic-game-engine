@@ -475,12 +475,6 @@ TEST_CASE(
 			const float bodyScale = rootToNode[root] / rootToNode[2];
 			auto body = Placed(Scaled(childBody, bodyScale), roomFrames[root]);
 			auto nativeBody = Placed(Scaled(nativeChild, bodyScale), roomFrames[root]);
-			if (skinned) {
-				const auto normal = roomFrames[root].VectorToWorldSpace({1, 0, 0});
-				body.SeamNormal = nativeBody.SeamNormal = normal;
-				body.SeamOffset = nativeBody.SeamOffset =
-					normal.Dot(roomFrames[root].Position) - .15f * bodyScale;
-			}
 			std::vector<scene::DrawInstance> unfolded;
 			for (size_t room = root; room < rooms.size(); ++room)
 				for (const auto &row : rooms[room])

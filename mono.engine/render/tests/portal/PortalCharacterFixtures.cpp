@@ -226,9 +226,6 @@ namespace {
 				row.Frame = walk.ToNear(row.Frame);
 				row.HalfExtent = row.HalfExtent / walk.Scale;
 			}
-			row.SeamNormal = {};
-			row.SeamOffset = 0;
-			row.SeamLight = {};
 			unfolded.push_back(row);
 		}
 		for (auto *rows : {&actual, &unfolded})
@@ -347,8 +344,7 @@ namespace {
 			inputs << "\nrow source=" << row.Source << " rig=" << row.Rig
 				   << " position=" << row.Frame.Position.X << ',' << row.Frame.Position.Y << ','
 				   << row.Frame.Position.Z << " extent=" << row.HalfExtent.X << ',' << row.HalfExtent.Y << ','
-				   << row.HalfExtent.Z << " clip=" << row.SeamNormal.X << ',' << row.SeamNormal.Y << ','
-				   << row.SeamNormal.Z << ',' << row.SeamOffset << " surface=" << row.Surface;
+				   << row.HalfExtent.Z << " surface=" << row.Surface;
 		CheckImage(
 			fixture.Render,
 			"character-" + std::to_string(walk.FrontFace) + "-" + std::to_string(walk.FirstPerson) + "-" +
