@@ -18,6 +18,7 @@
 
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <string>
 
 namespace engine::script {
@@ -39,6 +40,9 @@ namespace engine::script {
 
 		[[noreturn]] void Wrong(ScriptCall &call, size_t index, const char *expected) {
 			call.Raise(("argument " + std::to_string(index + 1) + " must be " + expected).c_str());
+			// Raise does not return; this tells the compiler so through the
+			// string temporary above.
+			std::abort();
 		}
 
 		Vector3 VectorArgument(ScriptCall &call, size_t index) {

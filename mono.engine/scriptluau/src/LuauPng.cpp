@@ -128,7 +128,7 @@ namespace engine::script {
 			std::vector<std::byte> pixels(width * height * 4);
 			for (size_t y = 0; y < height; ++y) {
 				lua_rawgeti(state, 1, int(y + 1));
-				if (!lua_istable(state, -1) || lua_objlen(state, -1) != width)
+				if (!lua_istable(state, -1) || size_t(lua_objlen(state, -1)) != width)
 					luaL_argerrorL(state, 1, "expected every row as long as the first");
 				for (size_t x = 0; x < width; ++x) {
 					lua_rawgeti(state, -1, int(x + 1));

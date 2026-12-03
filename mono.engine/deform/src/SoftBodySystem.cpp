@@ -523,13 +523,17 @@ namespace engine::deform {
 		WorldState &world = *WorldOf(store, true);
 		std::vector<Job> jobs;
 		store.Query<const scene::SoftBody>().Each([&](ecs::Entity e, const scene::SoftBody &row) {
-			jobs.push_back({e, row});
+			Job job;
+			job.Body = e;
+			job.Row = row;
+			jobs.push_back(std::move(job));
 		});
 		store.Query<const scene::MeshSoftBody>().Each([&](ecs::Entity e, const scene::MeshSoftBody &mesh) {
 			const ecs::Entity parent = store.ParentOf(e);
 			if (parent == ecs::NULL_ENTITY || store.Get<scene::Visual>(parent) == nullptr) return;
 			EnsureBuiltin(store, parent);
-			Job job{e, scene::SoftBody{}};
+			Job job;
+			job.Body = e;
 			scene::SoftBody &row = job.Row;
 			row.Mesh = parent;
 			row.Gravity = mesh.Gravity;
@@ -559,7 +563,8 @@ namespace engine::deform {
 			const ecs::Entity parent = store.ParentOf(e);
 			if (parent == ecs::NULL_ENTITY || store.Get<scene::Visual>(parent) == nullptr) return;
 			EnsureBuiltin(store, parent);
-			Job job{e, scene::SoftBody{}};
+			Job job;
+			job.Body = e;
 			scene::SoftBody &row = job.Row;
 			row.Mesh = parent;
 			row.Gravity = cloth.Gravity;
@@ -599,7 +604,8 @@ namespace engine::deform {
 			const ecs::Entity parent = store.ParentOf(e);
 			if (parent == ecs::NULL_ENTITY || store.Get<scene::Visual>(parent) == nullptr) return;
 			EnsureBuiltin(store, parent);
-			Job job{e, scene::SoftBody{}};
+			Job job;
+			job.Body = e;
 			scene::SoftBody &row = job.Row;
 			row.Mesh = parent;
 			row.Gravity = tissue.Gravity;

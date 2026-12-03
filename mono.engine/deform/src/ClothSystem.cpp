@@ -140,7 +140,9 @@ namespace engine::deform {
 				shape.Elasticity = authored.Elasticity;
 				shape.Rigidity = authored.Rigidity;
 				const size_t firstLink = state.System.Links.size();
-				LatticeSlot slot{e, BuildLattice(state.System, shape)};
+				LatticeSlot slot;
+				slot.Entity = e;
+				slot.Grid = BuildLattice(state.System, shape);
 				// Which link joins each pair, so a torn edge can drop its triangles.
 				std::map<std::pair<uint32_t, uint32_t>, uint32_t> byPair;
 				for (size_t l = firstLink; l < state.System.Links.size(); ++l) {

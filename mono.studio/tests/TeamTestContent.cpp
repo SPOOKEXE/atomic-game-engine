@@ -84,7 +84,9 @@ namespace {
 			for (const uint32_t index : {0u, 1u, 2u, 0u, 2u, 3u})
 				mesh.Indices.push_back(base + index);
 		}
-		mesh.Submeshes.push_back({.FirstIndex = 0, .IndexCount = static_cast<uint32_t>(mesh.Indices.size())});
+		mesh.Submeshes.push_back(
+			{.FirstIndex = 0, .IndexCount = static_cast<uint32_t>(mesh.Indices.size()), .Material = {}, .Texture = {}}
+		);
 		mesh.ComputeBounds();
 		return mesh;
 	}
