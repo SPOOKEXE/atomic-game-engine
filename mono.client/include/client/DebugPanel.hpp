@@ -1,7 +1,8 @@
 #pragma once
 
 // The F9 debug panel: a small Dear ImGui window over the running client with
-// three tabs, Frame Graph, Network Diagnostics and Memory.
+// five tabs: CPU FrameGraph, GPU FrameGraph, Network Diagnostics, CPU Heap and
+// GPU Heap. A frame graph tab records only while it is the tab on show.
 //
 // It is the host overlay of `Renderer::Render`, so it is drawn by the pipeline it
 // reports on. The F3, F4 and F5 overlays stay as they are because they still
@@ -12,6 +13,7 @@
 // show replication traffic the same way.
 
 #include <engine/core/FrameGraph.hpp>
+#include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/diagnostics/DebugPanels.hpp>
@@ -52,7 +54,7 @@ namespace client {
 	// Bytes as B, KiB, MiB or GiB with one decimal.
 	std::string FormatBytes(uint64_t bytes);
 
-	// One world's row in the Memory tab.
+	// One world's row in the CPU Heap tab.
 	struct DebugWorldMemory {
 		std::string Name;
 		size_t Entities = 0;
@@ -79,10 +81,18 @@ namespace client {
 	// Everything the panel shows, gathered by the client once per frame while
 	// the panel is open.
 	struct DebugPanelSample {
-		// Frame Graph tab.
+		// CPU FrameGraph tab.
 		float FrameMilliseconds = 0.0f;
 		float UnmarkedMilliseconds = 0.0f;
 		std::vector<DebugSpan> Spans;
+
+		// GPU FrameGraph tab: the newest device frame, one row per range.
+		// `GpuFresh` false means nothing resolved this frame; the panel keeps
+		// what it showed.
+		bool GpuFresh = false;
+		float GpuMilliseconds = 0.0f;
+		size_t GpuDropped = 0;
+		std::vector<DebugSpan> GpuSpans;
 
 		// Network Diagnostics tab. `Connected` false shows a single line.
 		bool Connected = false;
@@ -90,11 +100,15 @@ namespace client {
 		engine::replication::TrafficBreakdown Received;
 		engine::replication::TrafficBreakdown Sent;
 
-		// Memory tab.
+		// CPU Heap tab. `ResidentBytes` needs no allocator hooks; `Heap` does.
+		uint64_t ResidentBytes = 0;
 		engine::core::HeapTotals Heap;
 		bool HeapCompiledIn = false;
-		engine::render::GpuMemoryStatistics Gpu;
 		std::vector<DebugWorldMemory> Worlds;
+
+		// GPU Heap tab, and with precise on, bytes per creating heap tag.
+		engine::render::GpuMemoryStatistics Gpu;
+		std::vector<engine::render::GpuMemoryTag> GpuTags;
 	};
 
 	// The panel and its ImGui context. The context is made on first open, so a
@@ -113,6 +127,23 @@ namespace client {
 
 		bool IsOpen() const {
 			return Open;
+		}
+
+		// Whether the GPU FrameGraph tab is on show, enabled and not paused:
+		// the only time the client asks the renderer for timestamps.
+		bool RecordsGpu() const {
+			return Open && GpuTabShown && GpuEnabled && !Paused;
+		}
+		bool GpuPrecise() const {
+			return GpuPreciseBreakdown;
+		}
+		// Whether the CPU FrameGraph tab is on show and not paused.
+		bool RecordsCpu() const {
+			return Open && CpuTabShown && !Paused;
+		}
+		// Whether the GPU Heap tab wants per-tag rows.
+		bool GpuHeapPrecise() const {
+			return Open && GpuHeapTabShown && GpuHeapPreciseRows;
 		}
 
 		// Hands an SDL event to ImGui while open.
@@ -141,7 +172,19 @@ namespace client {
 		DebugPanelSample Held;
 		uint64_t LastDrawNanoseconds = 0;
 
-		// Memory tab control.
+		// Which tab drew last frame. Recording follows these.
+		bool CpuTabShown = false;
+		bool GpuTabShown = false;
+		bool GpuHeapTabShown = false;
+
+		// GPU FrameGraph tab switches.
+		bool GpuEnabled = true;
+		bool GpuPreciseBreakdown = false;
+
+		// GPU Heap tab switch.
+		bool GpuHeapPreciseRows = false;
+
+		// CPU Heap tab control.
 		std::array<char, 64> ComponentFilter{};
 	};
 }

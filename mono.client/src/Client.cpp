@@ -20,6 +20,7 @@
 #include <engine/control/features/Universe.hpp>
 #include <engine/core/Assert.hpp>
 #include <engine/core/BenchmarkReport.hpp>
+#include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Paths.hpp>
@@ -1032,7 +1033,7 @@ namespace client {
 		// that it could not write the document.
 		if (Settings.ShowDebugPanel && Window != nullptr) (void)Debug.Toggle(Renderer, Window);
 		FrameGraph::SetEnabled(
-			Settings.ShowFrameGraph || Debug.IsOpen() || !Settings.ProfileSnapshot.empty() ||
+			Settings.ShowFrameGraph || Debug.RecordsCpu() || !Settings.ProfileSnapshot.empty() ||
 			!Settings.BenchmarkReport.empty()
 		);
 
@@ -2895,7 +2896,7 @@ namespace client {
 
 		const auto refreshFrameGraphCollection = [this]() {
 			FrameGraph::SetEnabled(
-				Settings.ShowFrameGraph || Debug.IsOpen() || !Settings.ProfileSnapshot.empty() ||
+				Settings.ShowFrameGraph || Debug.RecordsCpu() || !Settings.ProfileSnapshot.empty() ||
 				!Settings.BenchmarkReport.empty()
 			);
 			HeapProfile::SetSamplingEnabled(
@@ -4475,6 +4476,22 @@ namespace client {
 
 		if (Debug.IsOpen()) Debug.Draw(SampleDebugPanel());
 
+		// **Recording follows what F9 shows, frame by frame.** The CPU graph
+		// records while its tab (or F5, or a report) reads it; the GPU graph,
+		// and with it every renderer timestamp, only while its tab is on show
+		// and enabled. A frame-timings file still needs device totals.
+		FrameGraph::SetEnabled(
+			Settings.ShowFrameGraph || Debug.RecordsCpu() || !Settings.ProfileSnapshot.empty() ||
+			!Settings.BenchmarkReport.empty()
+		);
+		engine::core::GpuFrameGraph::SetEnabled(Debug.RecordsGpu());
+		engine::core::GpuFrameGraph::SetPrecise(Debug.GpuPrecise());
+		Renderer.SetProfiling(
+			Debug.RecordsGpu() || !Settings.FrameTimings.empty() ? engine::render::ProfilingTier::Full
+			: FrameGraph::IsEnabled()							  ? engine::render::ProfilingTier::Cpu
+																  : engine::render::ProfilingTier::Off
+		);
+
 		engine::render::FrameOverlayHook *hook = nullptr;
 		bool interfaceContinuous = false;
 
@@ -5878,12 +5895,26 @@ namespace client {
 
 	DebugPanelSample Client::SampleDebugPanel() {
 		DebugPanelSample sample;
-		sample.FrameMilliseconds = FrameGraph::FrameMilliseconds();
-		sample.UnmarkedMilliseconds = FrameGraph::UnmarkedMilliseconds();
-		for (const engine::core::FrameSpan &span : FrameGraph::Spans())
-			sample.Spans.push_back(
-				{std::string(span.Name), span.Depth, span.Milliseconds, span.SelfMilliseconds}
-			);
+		if (Debug.RecordsCpu()) {
+			sample.FrameMilliseconds = FrameGraph::FrameMilliseconds();
+			sample.UnmarkedMilliseconds = FrameGraph::UnmarkedMilliseconds();
+			for (const engine::core::FrameSpan &span : FrameGraph::Spans())
+				sample.Spans.push_back(
+					{std::string(span.Name), span.Depth, span.Milliseconds, span.SelfMilliseconds}
+				);
+		}
+		if (Debug.RecordsGpu()) {
+			engine::core::GpuFrameGraph::Drain(GpuSample);
+			sample.GpuFresh = GpuSample.Frames > 0;
+			sample.GpuDropped = GpuSample.Dropped;
+			const auto [first, last] = GpuSample.LastFrame;
+			for (size_t index = first; index < last; index++) {
+				const engine::core::FrameSpan &span = GpuSample.Spans[index];
+				sample.GpuSpans.push_back({std::string(span.Name), 0, span.Milliseconds, span.Milliseconds});
+				sample.GpuMilliseconds += span.Milliseconds;
+			}
+		}
+		sample.ResidentBytes = engine::parallel::ResidentBytes();
 		sample.Connected = Connection != nullptr;
 		if (Connection != nullptr) {
 			sample.Link = SampleNetwork();
@@ -5893,6 +5924,7 @@ namespace client {
 		sample.HeapCompiledIn = HeapProfile::IsCompiledIn();
 		sample.Heap = HeapProfile::Totals();
 		sample.Gpu = Renderer.MemoryStatistics();
+		if (Debug.GpuHeapPrecise()) sample.GpuTags = Renderer.MemoryByTag();
 		Universe_->EachWorld([&](engine::world::WorldId id) {
 			DebugWorldMemory world;
 			world.Name = std::string(Universe_->NameOf(id).Text());

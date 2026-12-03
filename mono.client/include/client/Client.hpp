@@ -547,6 +547,8 @@ namespace client {
 
 		// The F9 interactive debug panel and its ImGui context.
 		DebugPanel Debug;
+		// Reused buffer the GPU FrameGraph tab drains into.
+		engine::core::GpuFrameSample GpuSample;
 
 		// Gathers what the F9 panel shows this frame.
 		DebugPanelSample SampleDebugPanel();
