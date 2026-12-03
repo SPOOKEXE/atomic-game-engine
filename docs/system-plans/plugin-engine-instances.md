@@ -47,7 +47,7 @@ A `ClothLattice` is a grid. Garments are arbitrary meshes.
 
 ## 7. Mesh raycasts and surface points
 
-- `MeshTracker` owns a triangle tree of its mesh's posed surface, rebuilt when the mesh's revision or pose changes, and serves `RaycastMesh`, `TrackClosest` and nearest-point queries from it, so scripts stop building `Triangle` trees.
+- `MeshTracker` keeps a triangle tree of each mesh's posed surface, per world and mesh, and `RaycastMesh`, `TrackClosest` and every nearest-point query go through it. Each query still poses the mesh; the tree is rebuilt only when the posed positions or the triangles hash differently, so a still mesh (or several queries in one frame) shares one tree and scripts stop building and holding `Triangle` trees of their own.
 
 ## 8. Geometry nodes
 
@@ -66,6 +66,6 @@ A `ClothLattice` is a grid. Garments are arbitrary meshes.
 - [x] 4. Soft bones: `SpringBoneController` (dual-quaternion region skinning still to do)
 - [ ] 5. Skin detail painting
 - [x] 6. Display geometry: `EditableMesh:SetGeometryFromFields`
-- [ ] 7. Mesh raycasts and surface points
+- [x] 7. Mesh raycasts and surface points: `MeshTracker`'s posed-surface tree
 - [ ] 8. Geometry nodes
 - [x] 9. Codecs: `EditableImage:ToEncodedBuffer`, `EditableMesh:ToGltf` and `FromGltf`

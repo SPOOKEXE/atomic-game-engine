@@ -379,21 +379,71 @@ namespace engine::scene {
 		return AtTriangle(store, *r, triangle, weights, normalOffset, normals, colors);
 	}
 
+	namespace {
+		// A triangle tree of a mesh's posed surface, by (world, mesh), kept
+		// while the posed positions and triangles hash the same, so repeated
+		// casts and nearest-point queries against a still mesh share one.
+		struct PosedTree {
+			uint64_t Hash = 0;
+			std::vector<std::byte> Tree;
+		};
+
+		std::mutex &TreesLock() {
+			static std::mutex lock;
+			return lock;
+		}
+
+		std::map<std::pair<uint64_t, uint64_t>, PosedTree> &Trees() {
+			static std::map<std::pair<uint64_t, uint64_t>, PosedTree> trees;
+			return trees;
+		}
+
+		// The tree over `posed` and `r`'s triangles (bad triangles dropped),
+		// copied out of the cache, or empty when there are none.
+		std::vector<std::byte> TreeOf(const ecs::Store &store, ecs::Entity mesh, const Resolved &r, const std::vector<Vector3> &posed) {
+			std::vector<uint32_t> triangles;
+			triangles.reserve(r.Mesh.Indices());
+			for (size_t t = 0; t * 3 + 2 < r.Mesh.Indices(); ++t) {
+				const uint32_t a = r.Mesh.Index(t * 3), b = r.Mesh.Index(t * 3 + 1), c = r.Mesh.Index(t * 3 + 2);
+				// A bad corner keeps the triangle's slot as a point on vertex 0.
+				const bool good = a < posed.size() && b < posed.size() && c < posed.size();
+				triangles.insert(triangles.end(), {good ? a : 0, good ? b : 0, good ? c : 0});
+			}
+			if (posed.empty() || triangles.empty()) return {};
+			uint64_t hash = 1469598103934665603ull;
+			auto mix = [&](const void *data, size_t size) {
+				const auto *bytes = static_cast<const unsigned char *>(data);
+				for (size_t i = 0; i < size; ++i)
+					hash = (hash ^ bytes[i]) * 1099511628211ull;
+			};
+			mix(posed.data(), posed.size() * sizeof(Vector3));
+			mix(triangles.data(), triangles.size() * 4);
+			const std::pair<uint64_t, uint64_t> key{store.Identity(), mesh.Id};
+			{
+				std::lock_guard guard(TreesLock());
+				const auto found = Trees().find(key);
+				if (found != Trees().end() && found->second.Hash == hash) return found->second.Tree;
+			}
+			auto built = core::geometry::BuildTree(
+				std::as_bytes(std::span(posed)), std::as_bytes(std::span(triangles)), uint32_t(triangles.size() / 3)
+			);
+			if (!built) return {};
+			std::lock_guard guard(TreesLock());
+			if (Trees().size() > 1024) Trees().clear();
+			Trees()[key] = PosedTree{hash, *built};
+			return *built;
+		}
+	}
+
 	std::optional<MeshHit>
 	RaycastMesh(const ecs::Store &store, ecs::Entity mesh, const Vector3 &origin, const Vector3 &direction, float limit) {
 		const auto r = Resolve(store, mesh);
 		if (!r) return std::nullopt;
 		const std::vector<Vector3> posed = Posed(store, *r);
 		std::optional<MeshHit> best;
-		float bound = limit;
-		for (size_t t = 0; t * 3 + 2 < r->Mesh.Indices(); ++t) {
-			const uint32_t a = r->Mesh.Index(t * 3), b = r->Mesh.Index(t * 3 + 1), c = r->Mesh.Index(t * 3 + 2);
-			if (a >= posed.size() || b >= posed.size() || c >= posed.size()) continue;
-			const auto hit = core::geometry::Raycast(origin, direction, posed[a], posed[b], posed[c], bound, true);
-			if (!hit) continue;
-			bound = hit->Distance;
-			best = MeshHit{uint32_t(t), hit->Weights, hit->Distance, {}};
-		}
+		const std::vector<std::byte> tree = TreeOf(store, mesh, *r, posed);
+		if (const auto hit = core::geometry::CastTree(tree, origin, direction, limit, true))
+			best = MeshHit{hit->Triangle, hit->Weights, hit->Distance, {}};
 		if (best) {
 			const auto point = AtTriangle(
 				store, *r, best->Triangle, Vector3(best->Weights.A, best->Weights.B, best->Weights.C), 0.0f, true, true
@@ -408,17 +458,9 @@ namespace engine::scene {
 		if (!r) return std::nullopt;
 		const std::vector<Vector3> posed = Posed(store, *r);
 		std::optional<MeshHit> best;
-		float bestDistance = INFINITY;
-		for (size_t t = 0; t * 3 + 2 < r->Mesh.Indices(); ++t) {
-			const uint32_t a = r->Mesh.Index(t * 3), b = r->Mesh.Index(t * 3 + 1), c = r->Mesh.Index(t * 3 + 2);
-			if (a >= posed.size() || b >= posed.size() || c >= posed.size()) continue;
-			const auto w = core::geometry::ClosestBarycentric(point, posed[a], posed[b], posed[c]);
-			const float d = (core::geometry::Evaluate(posed[a], posed[b], posed[c], w) - point).MagnitudeSquared();
-			if (d < bestDistance) {
-				bestDistance = d;
-				best = MeshHit{uint32_t(t), w, std::sqrt(d), {}};
-			}
-		}
+		const std::vector<std::byte> tree = TreeOf(store, mesh, *r, posed);
+		if (const auto hit = core::geometry::NearestInTree(tree, point, INFINITY))
+			best = MeshHit{hit->Triangle, hit->Weights, hit->Distance, {}};
 		if (best) {
 			const auto at = AtTriangle(store, *r, best->Triangle, Vector3(best->Weights.A, best->Weights.B, best->Weights.C), 0.0f, true, true);
 			if (at) best->Point = *at;
