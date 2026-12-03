@@ -150,7 +150,7 @@ namespace client {
 		static constexpr size_t CAPACITY = 1024;
 		// Portal resume claim that owns this history.
 		engine::game::PortalResume Claim;
-		// Portal seam transform used to carry prediction state.
+		// Portal transform used to carry prediction state.
 		engine::scene::PortalTransform Through;
 		// Inputs retained for reconciliation.
 		std::array<PortalPredictionInput, CAPACITY> Inputs{};

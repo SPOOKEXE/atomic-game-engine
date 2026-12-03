@@ -21,7 +21,7 @@
 #include <engine/render/capture/DataFactoryHookBind.hpp>
 #include <engine/render/capture/ScriptDataCaptureBridge.hpp>
 #include <engine/render/interface/InterfacePass.hpp>
-#include <engine/render/portal/PortalGeometryDraw.hpp>
+#include <engine/render/portal/PortalDraws.hpp>
 #include <engine/render/portal/PortalImageImport.hpp>
 #include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/render/portal/PortalImageRuntime.hpp>

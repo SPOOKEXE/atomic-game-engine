@@ -150,7 +150,8 @@ namespace engine::scene {
 			return property;
 		}
 
-		// DestinationWorld: a `Name`, unvalidated, for `Portal::DestinationWorld`'s reason.
+		// DestinationWorld: a `Name`, unvalidated. A world is looked up by name
+		// when it is drawn or entered, and the destination may not exist yet.
 		ecs::PropertyDescriptor DestinationWorldProperty() {
 			ecs::PropertyDescriptor property;
 			property.Name = core::Name("DestinationWorld");

@@ -6,7 +6,7 @@
 #include <engine/core/Metrics.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/graph/PipelineDocument.hpp>
-#include <engine/render/portal/PortalGeometryDraw.hpp>
+#include <engine/render/portal/PortalDraws.hpp>
 #include <engine/render/portal/PortalImageHost.hpp>
 #include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/world/HostLink.hpp>

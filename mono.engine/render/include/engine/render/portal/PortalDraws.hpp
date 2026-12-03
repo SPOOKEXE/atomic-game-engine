@@ -1,4 +1,8 @@
 #pragma once
+
+// Draw rows carried between worlds: a transfer eye's retained body, encoded by
+// the source world and appended to the destination's draw list.
+
 #include <engine/render/portal/PortalGeometry.hpp>
 #include <engine/scene/DrawInstance.hpp>
 

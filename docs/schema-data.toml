@@ -1568,18 +1568,6 @@ padded = false
 wire_size = 0
 described = false
 
-["components"."scene.CameraPortalView"]
-name = "scene.CameraPortalView"
-kind = "Data"
-size = 232
-alignment = 8
-trivial = false
-serialisable = true
-raw_serialisation = false
-padded = false
-wire_size = 0
-described = false
-
 ["components"."scene.CameraSubject"]
 name = "scene.CameraSubject"
 kind = "Data"
@@ -2292,66 +2280,6 @@ described = false
 name = "scene.PlayersService"
 kind = "Data"
 size = 24
-alignment = 8
-trivial = true
-serialisable = true
-raw_serialisation = true
-padded = false
-wire_size = 0
-described = false
-
-["components"."scene.Portal"]
-name = "scene.Portal"
-kind = "Data"
-size = 24
-alignment = 8
-trivial = true
-serialisable = true
-raw_serialisation = false
-padded = true
-wire_size = 0
-described = false
-
-["components"."scene.PortalBodyView"]
-name = "scene.PortalBodyView"
-kind = "Data"
-size = 240
-alignment = 8
-trivial = false
-serialisable = true
-raw_serialisation = false
-padded = false
-wire_size = 0
-described = false
-
-["components"."scene.PortalCrossing"]
-name = "scene.PortalCrossing"
-kind = "Data"
-size = 184
-alignment = 8
-trivial = true
-serialisable = true
-raw_serialisation = true
-padded = false
-wire_size = 0
-described = false
-
-["components"."scene.PortalProxy"]
-name = "scene.PortalProxy"
-kind = "Data"
-size = 8
-alignment = 8
-trivial = true
-serialisable = true
-raw_serialisation = true
-padded = false
-wire_size = 0
-described = false
-
-["components"."scene.PortalRim"]
-name = "scene.PortalRim"
-kind = "Data"
-size = 32
 alignment = 8
 trivial = true
 serialisable = true
@@ -3197,18 +3125,6 @@ trivial = true
 serialisable = true
 raw_serialisation = false
 padded = true
-wire_size = 0
-described = false
-
-["components"."script.PortalContactRequests"]
-name = "script.PortalContactRequests"
-kind = "Data"
-size = 32
-alignment = 8
-trivial = false
-serialisable = true
-raw_serialisation = false
-padded = false
 wire_size = 0
 described = false
 

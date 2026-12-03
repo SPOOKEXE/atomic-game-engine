@@ -9,15 +9,13 @@
 // file only holds what an author sets and resolves it into copies, so a
 // headless world means the same thing and no world pointer reaches a renderer.
 //
-// Cross-world mouths use a local stand-in, the way `Portal::DestinationWorld`
-// does: a mouth with a valid `DestinationWorld` is this world's real mouth,
+// Cross-world mouths use a local stand-in: a mouth with a valid
+// `DestinationWorld` is this world's real mouth,
 // and the mouth it names is a stand-in placed where the far world's mouth is.
 // The pair is resolved and drawn as usual; the stand-in's side is marked
 // remote, its cube comes from the far world's renderer, nothing is captured
 // or released through it here, and a rider that commits to it continues on
 // the far world's server. Each world authors its own half the same way.
-//
-// Planar `Portal` is a separate path and is untouched by this one.
 //
 // @tier L7 · shared
 
@@ -49,15 +47,15 @@ namespace engine::scene {
 	struct Wormhole {
 		// The other mouth. A mouth naming another `Wormhole` is side A of that
 		// pair. `NULL_ENTITY`, a deleted mouth or a non-mouth draws nothing.
-		// An entity, like `Portal::Destination`, because both mouths are in one
-		// store; the far world is `DestinationWorld`.
+		// An entity because both mouths are in one store; the far world is
+		// `DestinationWorld`.
 		ecs::Entity Destination;
 
 		// The world the other mouth is really in, or an invalid name for this
 		// one. When valid, `Destination` is a local stand-in for that world's
 		// mouth: it is placed where the far mouth is, its side shows the far
-		// world, and this mouth's throat parameters define the pair. Same
-		// contract as `Portal::DestinationWorld`; exact when both worlds share
+		// world, and this mouth's throat parameters define the pair. Exact
+		// when both worlds share
 		// a coordinate frame, otherwise the far frame is baked into the
 		// stand-in's placement. Traversal does not depend on it, because a
 		// rider's state is mouth-local.

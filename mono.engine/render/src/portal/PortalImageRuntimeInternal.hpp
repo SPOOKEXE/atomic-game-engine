@@ -21,7 +21,7 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/render/interface/InterfacePass.hpp>
 #include <engine/render/interface/Overlay.hpp>
-#include <engine/render/portal/PortalGeometryDraw.hpp>
+#include <engine/render/portal/PortalDraws.hpp>
 #include <engine/render/portal/PortalImageDemand.hpp>
 #include <engine/render/portal/PortalImageRuntime.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>

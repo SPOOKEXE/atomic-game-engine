@@ -19,8 +19,8 @@
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/render/portal/PortalDraws.hpp>
 #include <engine/render/portal/PortalGeometry.hpp>
-#include <engine/render/portal/PortalGeometryDraw.hpp>
 #include <engine/render/portal/PortalImageDemand.hpp>
 #include <engine/render/portal/PortalImageHost.hpp>
 #include <engine/render/portal/PortalImageRuntime.hpp>

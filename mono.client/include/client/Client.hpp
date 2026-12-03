@@ -993,7 +993,7 @@ namespace client {
 			std::unique_ptr<engine::replication::Connector> Connection;
 			std::unique_ptr<ContentSession> Content;
 		};
-		// One former body world, retained while the eye world still has a seam into it.
+		// One former body world, retained while the eye world still has a mouth into it.
 		std::unique_ptr<PortalObservation> PortalPrevious;
 		// Borrows the selected packet for this draw; cleared when its session retires.
 		PortalWorldView *PortalDrawing = nullptr;

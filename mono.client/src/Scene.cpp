@@ -27,7 +27,7 @@
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Query.hpp>
-#include <engine/render/portal/PortalGeometryDraw.hpp>
+#include <engine/render/portal/PortalDraws.hpp>
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/replication/SnapshotBuffer.hpp>
 #include <engine/scene/Attachments.hpp>
