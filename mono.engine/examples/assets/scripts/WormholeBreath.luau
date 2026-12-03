@@ -80,3 +80,8 @@ RunService.Heartbeat:Connect(function(deltaTime: number)
 	near.Squash = 1.1 + 0.85 * math.sin(breathing * 1.7)
 	near.Softness = 0.3 * near.Depth
 end)
+
+-- A sky, so open ground meets something instead of black, and each mouth's
+-- cube shows it where it saw no geometry.
+local sky = Instance.new("SkyboxCompute")
+sky.Parent = game:GetService("Lighting")

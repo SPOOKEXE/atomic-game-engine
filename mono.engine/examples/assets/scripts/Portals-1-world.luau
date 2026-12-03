@@ -479,3 +479,8 @@ RunService.Heartbeat:Connect(function(deltaTime: number)
 end)
 
 print(`wormholes: one building, four quarters, three rooms - a lap of three right angles that closes`)
+
+-- A sky, so open ground meets something instead of black, and each mouth's
+-- cube shows it where it saw no geometry.
+local sky = Instance.new("SkyboxCompute")
+sky.Parent = game:GetService("Lighting")

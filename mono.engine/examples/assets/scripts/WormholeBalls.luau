@@ -135,3 +135,8 @@ RunService.Heartbeat:Connect(function(deltaTime: number)
 		end
 	end
 end)
+
+-- A sky, so open ground meets something instead of black, and each mouth's
+-- cube shows it where it saw no geometry.
+local sky = Instance.new("SkyboxCompute")
+sky.Parent = game:GetService("Lighting")

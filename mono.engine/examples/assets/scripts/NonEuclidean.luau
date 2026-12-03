@@ -465,3 +465,8 @@ demoCamera:SetAttribute("EntranceCount", #entrances)
 print(
 	`non-euclidean: 6 exhibits, {holes} holes - shorter inside, longer inside, a room that is not there, a pillar with no end, a hill climbed downwards, and four times the volume in one room`
 )
+
+-- A sky, so open ground meets something instead of black, and each mouth's
+-- cube shows it where it saw no geometry.
+local sky = Instance.new("SkyboxCompute")
+sky.Parent = game:GetService("Lighting")

@@ -618,3 +618,8 @@ print(
 	"tunnels: west is " .. LONG .. " studs of building and " .. (LONG - SKIP * 2) .. " of walk; "
 		.. "east is " .. SHORT .. " studs of building and " .. (SPLICE * 2 + (ENTRY * 2)) .. " of walk"
 )
+
+-- A sky, so open ground meets something instead of black, and each mouth's
+-- cube shows it where it saw no geometry.
+local sky = Instance.new("SkyboxCompute")
+sky.Parent = game:GetService("Lighting")

@@ -333,3 +333,8 @@ if character ~= nil then
 end
 
 print("hallway: long corridor at x=-20 is " .. LONG .. " studs, short at x=20 is " .. SHORT)
+
+-- A sky, so open ground meets something instead of black, and each mouth's
+-- cube shows it where it saw no geometry.
+local sky = Instance.new("SkyboxCompute")
+sky.Parent = game:GetService("Lighting")

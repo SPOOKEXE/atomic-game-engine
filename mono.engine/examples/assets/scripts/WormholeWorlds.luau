@@ -99,3 +99,8 @@ if not IS_FAR then
 end
 
 print(`wormhole worlds: this is '{THIS_WORLD}', the doorway leads to '{OTHER}'`)
+
+-- A sky, so open ground meets something instead of black, and each mouth's
+-- cube shows it where it saw no geometry.
+local sky = Instance.new("SkyboxCompute")
+sky.Parent = game:GetService("Lighting")
