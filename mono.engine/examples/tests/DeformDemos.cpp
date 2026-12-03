@@ -1,7 +1,7 @@
 // The deformable-body demos load, tick and simulate: Cloth.luau and
 // ClothLab.luau build lattices that step, SoftBodies.luau builds soft copies
-// that step, and Rigging.luau's arm, track and tracker work through a
-// heartbeat. Each scene is stepped by the deform runtime as the client would.
+// that step, Contact.luau twists, piles, tears and spins them, and
+// Rigging.luau's arm, track and tracker work through a heartbeat. Each scene is stepped by the deform runtime as the client would.
 
 #include <engine/core/Paths.hpp>
 #include <engine/deform/ClothSystem.hpp>
@@ -124,4 +124,38 @@ TEST_CASE("the rigging demo's arm, track and tracker run", "[examples][deform]")
 		if (store.Get<scene::TrackedTriangle>(e)) valid += scene::EvaluateTracked(store, e) ? 1 : 0;
 	});
 	CHECK(valid == 24);
+}
+
+TEST_CASE("the contact demo twists, piles and spins without blowing up, and its sheet tears", "[examples][deform]") {
+	const StagedAssets assets;
+	ecs::Store store("contact.demo");
+	ecs::Scheduler systems;
+	// Ten seconds: the tear's corners finish parting at eight.
+	Run(store, systems, "Contact.luau", 600);
+	size_t lattices = 0;
+	bool tornOpen = false;
+	store.EachDescendant(scene::WorkspaceOf(store), [&](ecs::Entity e) {
+		const scene::ClothLattice *lattice = store.Get<scene::ClothLattice>(e);
+		if (lattice == nullptr) return;
+		++lattices;
+		const auto particles = deform::ParticlesOf(store, e);
+		REQUIRE(particles);
+		for (const core::Vector3 &p : particles->Positions) {
+			REQUIRE(std::isfinite(p.X + p.Y + p.Z));
+			REQUIRE(std::abs(p.X) + std::abs(p.Y) + std::abs(p.Z) < 200.0f);
+		}
+		if (lattice->TearStretch > 0.0f) {
+			// Some row link has opened far past its rest spacing.
+			const float rest = lattice->Width / float(particles->Columns - 1);
+			for (uint32_t r = 0; r < particles->Rows; ++r)
+				for (uint32_t c = 0; c + 1 < particles->Columns; ++c) {
+					const core::Vector3 d = particles->Positions[r * particles->Columns + c + 1] - particles->Positions[r * particles->Columns + c];
+					tornOpen = tornOpen || std::sqrt(d.MagnitudeSquared()) > rest * 3.0f;
+				}
+		}
+	});
+	// The bow tie, the ribbon, six pile layers and the torn sheet.
+	CHECK(lattices == 9);
+	CHECK(tornOpen);
+	CHECK(Count(store, [&](ecs::Entity e) { return store.Get<scene::SoftBody>(e) != nullptr; }) == 2);
 }
