@@ -1,7 +1,11 @@
 // The deformable-body demos load, tick and simulate: Cloth.luau and
 // ClothLab.luau build lattices that step, SoftBodies.luau builds soft copies
 // that step, Contact.luau twists, piles, tears and spins them, and
-// Rigging.luau's arm, track and tracker work through a heartbeat. Each scene is stepped by the deform runtime as the client would.
+// Rigging.luau's arm, track and tracker work through a heartbeat.
+// MeshSoftBodies.luau dents its soft primitives, MeshCloths.luau holds its
+// pinned cloth in place, SoftTissues.luau's lumps lag a dash and settle, and
+// SpringBones.luau's chains swing and skin their tube. Each scene is stepped
+// by the deform runtime as the client would.
 
 #include <engine/core/Paths.hpp>
 #include <engine/deform/ClothSystem.hpp>
@@ -20,9 +24,12 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <string>
+#include <utility>
+#include <vector>
 
 TEST_SUITE_ID("engine.examples.deformdemos")
 TEST_DEPENDS("engine.examples.scene")
@@ -37,16 +44,50 @@ namespace {
 	};
 
 	// Loads `name`, then runs `ticks` heartbeats with cloth and soft bodies
-	// stepped and drawn as a client would.
-	void Run(ecs::Store &store, ecs::Scheduler &systems, const char *name, int ticks) {
+	// (and bone controllers, with `bones`) stepped and drawn as a client would.
+	void Run(ecs::Store &store, ecs::Scheduler &systems, const char *name, int ticks, bool bones = false) {
 		std::string error;
 		const bool loaded = examples::LoadScene(store, systems, examples::ExamplePath(name), error);
 		INFO(error);
 		REQUIRE(loaded);
 		deform::RegisterClothSystem(systems, true);
 		deform::RegisterSoftBodySystem(systems, true);
+		if (bones) scene::RegisterBoneControllerSystem(systems);
 		for (int i = 0; i < ticks; ++i)
 			systems.Tick(store, 1.0f / 60.0f);
+	}
+
+	void Tick(ecs::Store &store, ecs::Scheduler &systems, int ticks) {
+		for (int i = 0; i < ticks; ++i)
+			systems.Tick(store, 1.0f / 60.0f);
+	}
+
+	// Checks every `T` body has stepped to finite deformed vertices, and
+	// returns how many there are.
+	template <typename T> size_t FiniteBodies(ecs::Store &store) {
+		size_t count = 0;
+		store.EachDescendant(scene::WorkspaceOf(store), [&](ecs::Entity e) {
+			if (store.Get<T>(e) == nullptr) return;
+			++count;
+			const auto vertices = deform::DeformedVertices(store, e);
+			REQUIRE(vertices);
+			REQUIRE_FALSE(vertices->empty());
+			for (const core::Vector3 &v : *vertices)
+				REQUIRE(std::isfinite(v.X + v.Y + v.Z));
+		});
+		return count;
+	}
+
+	// The largest displacement of any `T` body's vertex.
+	template <typename T> float MostDisplaced(ecs::Store &store) {
+		float most = 0.0f;
+		store.EachDescendant(scene::WorkspaceOf(store), [&](ecs::Entity e) {
+			if (store.Get<T>(e) == nullptr) return;
+			if (const auto moved = deform::Displacements(store, e))
+				for (const float d : *moved)
+					most = std::max(most, d);
+		});
+		return most;
 	}
 
 	size_t Count(ecs::Store &store, auto &&has) {
@@ -184,4 +225,94 @@ TEST_CASE("the contact demo twists, piles and spins without blowing up, and its 
 	CHECK(lattices == 9);
 	CHECK(tornOpen);
 	CHECK(Count(store, [&](ecs::Entity e) { return store.Get<scene::SoftBody>(e) != nullptr; }) == 2);
+}
+
+TEST_CASE("the mesh soft body demo's primitives step and dent under their presses", "[examples][deform]") {
+	const StagedAssets assets;
+	ecs::Store store("meshsoftbody.demo");
+	ecs::Scheduler systems;
+	// A second and a half: the first press is down in its block.
+	Run(store, systems, "MeshSoftBodies.luau", 90);
+	// Block, sphere, cylinder, wedge, foam, vase and the tearing ball.
+	CHECK(FiniteBodies<scene::MeshSoftBody>(store) == 7);
+	CHECK(MostDisplaced<scene::MeshSoftBody>(store) > 0.1f);
+}
+
+TEST_CASE("the mesh cloth demo's cloth hangs and its pinned vertices stay put", "[examples][deform]") {
+	const StagedAssets assets;
+	ecs::Store store("meshcloth.demo");
+	ecs::Scheduler systems;
+	Run(store, systems, "MeshCloths.luau", 1);
+	// Each cloth's vertices inside one of its pins, and where they started.
+	std::vector<std::pair<ecs::Entity, std::vector<std::pair<size_t, core::Vector3>>>> held;
+	store.EachDescendant(scene::WorkspaceOf(store), [&](ecs::Entity e) {
+		if (store.Get<scene::MeshCloth>(e) == nullptr) return;
+		const auto vertices = deform::DeformedVertices(store, e);
+		REQUIRE(vertices);
+		const core::CFrame frame = store.Get<scene::Transform>(store.ParentOf(e))->Frame;
+		std::vector<std::pair<size_t, core::Vector3>> inside;
+		store.EachChild(e, [&](ecs::Entity c) {
+			const scene::ClothPin *pin = store.Get<scene::ClothPin>(c);
+			if (pin == nullptr) return;
+			const core::Vector3 centre = frame.PointToWorldSpace(pin->Center);
+			for (size_t v = 0; v < vertices->size(); ++v)
+				if (std::sqrt(((*vertices)[v] - centre).MagnitudeSquared()) <= pin->Radius) inside.push_back({v, (*vertices)[v]});
+		});
+		if (!inside.empty()) held.push_back({e, std::move(inside)});
+	});
+	// The flag and the sleeve are pinned; the sheet is grabbed by script.
+	CHECK(held.size() == 2);
+	Tick(store, systems, 179);
+	CHECK(FiniteBodies<scene::MeshCloth>(store) == 3);
+	// The free cloth has fallen and blown well away from where it started.
+	CHECK(MostDisplaced<scene::MeshCloth>(store) > 0.5f);
+	for (const auto &[cloth, inside] : held) {
+		const auto vertices = deform::DeformedVertices(store, cloth);
+		REQUIRE(vertices);
+		for (const auto &[v, start] : inside)
+			CHECK(std::sqrt(((*vertices)[v] - start).MagnitudeSquared()) < 0.05f);
+	}
+}
+
+TEST_CASE("the soft tissue demo's lumps lag a dash and settle after it", "[examples][deform]") {
+	const StagedAssets assets;
+	ecs::Store store("softtissue.demo");
+	ecs::Scheduler systems;
+	// Two thirds of a second in, the parts are mid dash.
+	Run(store, systems, "SoftTissues.luau", 40);
+	CHECK(FiniteBodies<scene::SoftTissue>(store) == 3);
+	const float dashing = MostDisplaced<scene::SoftTissue>(store);
+	CHECK(dashing > 0.03f);
+	// Three seconds after the stop, still for the rest of the beat.
+	Tick(store, systems, 194);
+	CHECK(FiniteBodies<scene::SoftTissue>(store) == 3);
+	CHECK(MostDisplaced<scene::SoftTissue>(store) < dashing / 4.0f);
+}
+
+TEST_CASE("the spring bone demo's chains swing and skin their tube off its rest", "[examples][deform]") {
+	const StagedAssets assets;
+	ecs::Store store("springbone.demo");
+	ecs::Scheduler systems;
+	Run(store, systems, "SpringBones.luau", 90, true);
+	CHECK(Count(store, [&](ecs::Entity e) { return store.Get<scene::SpringBoneChain>(e) != nullptr; }) == 3);
+	// The tail's tube: at rest every vertex is 0.35 from the chain's line, so
+	// a vertex well off that radius has been skinned onto a bent chain.
+	size_t skins = 0;
+	float bent = 0.0f;
+	store.EachDescendant(scene::WorkspaceOf(store), [&](ecs::Entity e) {
+		const scene::SpringBoneChain *spring = store.Get<scene::SpringBoneChain>(e);
+		if (spring == nullptr || spring->SkinMesh == ecs::NULL_ENTITY) return;
+		++skins;
+		store.EachChild(spring->SkinMesh, [&](ecs::Entity c) {
+			const scene::EditableMesh *mesh = store.Get<scene::EditableMesh>(c);
+			if (mesh == nullptr) return;
+			REQUIRE_FALSE(mesh->Positions.empty());
+			for (const core::Vector3 &p : mesh->Positions) {
+				REQUIRE(std::isfinite(p.X + p.Y + p.Z));
+				bent = std::max(bent, std::abs(std::sqrt(p.X * p.X + p.Z * p.Z) - 0.35f));
+			}
+		});
+	});
+	CHECK(skins == 1);
+	CHECK(bent > 0.1f);
 }
