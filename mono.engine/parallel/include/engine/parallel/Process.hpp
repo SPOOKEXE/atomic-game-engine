@@ -289,6 +289,12 @@ namespace engine::parallel {
 	// when the platform does not say.
 	uint64_t PeakResidentBytes();
 
+	// The memory this process has resident now, in bytes. Zero when the
+	// platform does not say. Needs no allocator hooks, so a release build can
+	// show it.
+	// @since v0.26
+	uint64_t ResidentBytes();
+
 	// This process's id, the number `Process::Id` reports for a child.
 	uint64_t CurrentProcessId();
 

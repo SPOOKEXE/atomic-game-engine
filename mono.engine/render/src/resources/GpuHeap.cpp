@@ -1,5 +1,7 @@
 #include "resources/GpuHeap.hpp"
 
+#include <engine/core/HeapProfile.hpp>
+
 #include <algorithm>
 #include <cstdint>
 #include <mutex>
@@ -29,12 +31,21 @@ namespace engine::render::gpu {
 		struct Allocation {
 			SDL_GPUDevice *Device = nullptr;
 			uint64_t Bytes = 0;
+			// The CPU heap tag open when the resource was made; the root when
+			// the allocator hooks are not compiled in.
+			uint32_t Tag = 0;
+		};
+
+		struct TagTotals {
+			uint64_t Bytes = 0;
+			uint64_t Resources = 0;
 		};
 
 		struct Registry {
 			std::mutex Mutex;
 			std::unordered_map<ResourceKey, Allocation, ResourceKeyHash> Allocations;
 			std::unordered_map<SDL_GPUDevice *, GpuMemoryStatistics> Devices;
+			std::unordered_map<SDL_GPUDevice *, std::unordered_map<uint32_t, TagTotals>> Tags;
 		};
 
 		Registry &Resources() {
@@ -79,13 +90,17 @@ namespace engine::render::gpu {
 				return;
 			}
 
+			const uint32_t tag = core::HeapProfile::Current();
 			Registry &resources = Resources();
 			std::lock_guard lock(resources.Mutex);
 			const bool inserted =
-				resources.Allocations.emplace(ResourceKey{handle, kind}, Allocation{device, bytes}).second;
+				resources.Allocations.emplace(ResourceKey{handle, kind}, Allocation{device, bytes, tag}).second;
 			if (!inserted) {
 				return;
 			}
+			TagTotals &tagged = resources.Tags[device][tag];
+			tagged.Bytes += bytes;
+			tagged.Resources++;
 			GpuMemoryStatistics &totals = resources.Devices[device];
 			totals.AllocatedBytes += bytes;
 			switch (kind) {
@@ -122,6 +137,13 @@ namespace engine::render::gpu {
 			}
 
 			const uint64_t bytes = allocation->second.Bytes;
+			if (const auto tags = resources.Tags.find(allocation->second.Device); tags != resources.Tags.end()) {
+				if (const auto tagged = tags->second.find(allocation->second.Tag); tagged != tags->second.end()) {
+					tagged->second.Bytes -= std::min(tagged->second.Bytes, bytes);
+					tagged->second.Resources -= std::min(tagged->second.Resources, uint64_t{1});
+					if (tagged->second.Resources == 0) tags->second.erase(tagged);
+				}
+			}
 			const auto foundDevice = resources.Devices.find(allocation->second.Device);
 			if (foundDevice != resources.Devices.end()) {
 				GpuMemoryStatistics &totals = foundDevice->second;
@@ -193,9 +215,24 @@ namespace engine::render::gpu {
 		return found != resources.Devices.end() ? found->second : GpuMemoryStatistics{};
 	}
 
+	std::vector<GpuMemoryTag> MemoryByTag(SDL_GPUDevice *device) {
+		Registry &resources = Resources();
+		std::lock_guard lock(resources.Mutex);
+		std::vector<GpuMemoryTag> rows;
+		const auto found = resources.Tags.find(device);
+		if (found == resources.Tags.end()) return rows;
+		rows.reserve(found->second.size());
+		for (const auto &[tag, totals] : found->second) rows.push_back({tag, totals.Bytes, totals.Resources});
+		std::sort(rows.begin(), rows.end(), [](const GpuMemoryTag &a, const GpuMemoryTag &b) {
+			return a.Bytes > b.Bytes;
+		});
+		return rows;
+	}
+
 	void ForgetDevice(SDL_GPUDevice *device) {
 		Registry &resources = Resources();
 		std::lock_guard lock(resources.Mutex);
+		resources.Tags.erase(device);
 		for (auto allocation = resources.Allocations.begin(); allocation != resources.Allocations.end();) {
 			if (allocation->second.Device == device) {
 				allocation = resources.Allocations.erase(allocation);

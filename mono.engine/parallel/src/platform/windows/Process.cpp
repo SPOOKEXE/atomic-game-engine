@@ -573,6 +573,13 @@ namespace engine::parallel {
 		return counters.PeakWorkingSetSize;
 	}
 
+	uint64_t ResidentBytes() {
+		PROCESS_MEMORY_COUNTERS counters{};
+		counters.cb = sizeof(counters);
+		if (!K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters))) return 0;
+		return counters.WorkingSetSize;
+	}
+
 	namespace {
 		// A handle to the parent `WatchParent` was given, or null.
 		HANDLE WatchedParent = nullptr;

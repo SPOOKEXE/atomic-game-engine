@@ -8,6 +8,7 @@
 #include <engine/parallel/Process.hpp>
 
 #include <csignal>
+#include <cstdio>
 #include <cstring>
 #include <fcntl.h>
 #include <spawn.h>
@@ -305,6 +306,22 @@ namespace engine::parallel {
 		return static_cast<uint64_t>(usage.ru_maxrss);
 #else
 		return static_cast<uint64_t>(usage.ru_maxrss) * 1024u;
+#endif
+	}
+
+	uint64_t ResidentBytes() {
+#if defined(__linux__)
+		// The second field of statm is resident pages.
+		std::FILE *file = std::fopen("/proc/self/statm", "r");
+		if (file == nullptr) return 0;
+		unsigned long long size = 0;
+		unsigned long long resident = 0;
+		const int read = std::fscanf(file, "%llu %llu", &size, &resident);
+		std::fclose(file);
+		if (read != 2) return 0;
+		return static_cast<uint64_t>(resident) * static_cast<uint64_t>(sysconf(_SC_PAGESIZE));
+#else
+		return 0;
 #endif
 	}
 }

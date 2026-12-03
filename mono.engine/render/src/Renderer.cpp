@@ -519,6 +519,10 @@ namespace engine::render {
 		return State != nullptr ? gpu::MemoryStatistics(State->Device) : GpuMemoryStatistics{};
 	}
 
+	std::vector<GpuMemoryTag> Renderer::MemoryByTag() const {
+		return State != nullptr ? gpu::MemoryByTag(State->Device) : std::vector<GpuMemoryTag>{};
+	}
+
 	std::vector<AssetResidencyStatistics> Renderer::AssetResidencies() const {
 		std::unordered_map<uint32_t, AssetResidencyStatistics> merged;
 		if (State == nullptr) {

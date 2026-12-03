@@ -280,6 +280,16 @@ namespace engine::render {
 		//@}
 	};
 
+	// Live GPU bytes made while one CPU heap tag was open. Every resource lands
+	// on the root tag (0) unless the allocator hooks are compiled in, which is
+	// what makes this the dev-build breakdown of `GpuMemoryStatistics`.
+	// @since v0.26
+	struct GpuMemoryTag {
+		uint32_t Tag = 0;
+		uint64_t Bytes = 0;
+		uint64_t Resources = 0;
+	};
+
 	// One content mesh's live instance rows and the latest staged GPU delta.
 	// A row is one `GpuInstance`, so `StagedBytes` is exact transfer payload.
 	// @client

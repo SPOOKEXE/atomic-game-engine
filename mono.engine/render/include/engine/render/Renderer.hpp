@@ -1057,6 +1057,12 @@ namespace engine::render {
 		// but it takes the tracker's lock and is not a per-draw counter.
 		GpuMemoryStatistics MemoryStatistics() const;
 
+		// The same bytes split by the CPU heap tag open when each resource was
+		// made, largest first. One root row unless the allocator hooks are
+		// compiled in. Takes the tracker's lock and copies; sample it slowly.
+		// @since v0.26
+		std::vector<GpuMemoryTag> MemoryByTag() const;
+
 		// Reports resident rows and the latest staged delta for each mesh the
 		// renderer has seen. The snapshot is for diagnostics, not a draw path.
 		std::vector<AssetResidencyStatistics> AssetResidencies() const;
