@@ -2,6 +2,7 @@
 #include <engine/wormhole/Rider.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <cmath>
 
@@ -36,8 +37,12 @@ TEST_CASE("A live depth or squash change keeps the rider's fraction of the way t
 }
 
 TEST_CASE("A fast rider through a 1 mm throat arrives on side B with its velocity mapped") {
-	// A coin-shaped doorway with a 1 mm throat. 100 m/s over 1/20 s is 5 m, so the
-	// whole crossing happens inside one call.
+	// A coin-shaped doorway with a 1 mm throat, ridden one frame at a time at
+	// 30, 60, 144 and 240 FPS. 100 m/s is 0.42 m or more a frame, so the face
+	// is crossed inside the first call; at 144 and 240 the rider leaves the
+	// lens a frame later.
+	const int rate = GENERATE(30, 60, 144, 240);
+	CAPTURE(rate);
 	const WormholeShape shape{
 		.Kind = ShapeKind::Disc, .Size = {0.5, 0.0, 0.002}, .Depth = 0.001, .Softness = 0.001
 	};
@@ -47,19 +52,23 @@ TEST_CASE("A fast rider through a 1 mm throat arrives on side B with its velocit
 	REQUIRE(rider);
 	CHECK(rider->Speed == velocity.Length());
 
-	const RiderStep step = AdvanceRider(shape, lens, *rider, 1.0 / 20.0, RiderSettings(shape));
-	CAPTURE(step.Substeps, step.RemainingSeconds, step.CrossingSeconds);
+	const RiderStep first = AdvanceRider(shape, lens, *rider, 1.0 / rate, RiderSettings(shape));
+	CAPTURE(first.Substeps, first.RemainingSeconds, first.CrossingSeconds);
+	REQUIRE_FALSE(first.Lost);
+	CHECK(first.CrossedCentre);
+	// The face is 0.302 m away along z at 100 m/s.
+	CHECK(std::abs(first.CrossingSeconds - 0.298 / 100.0) < 1e-4);
+	RiderStep step = first;
+	for (int frame = 0; frame < 4 && !step.Left && !step.Lost; ++frame)
+		step = AdvanceRider(shape, lens, *rider, 1.0 / rate, RiderSettings(shape));
 	REQUIRE_FALSE(step.Lost);
 	REQUIRE(step.Left);
 	CHECK(step.LeftSide == MouthSide::B);
-	CHECK(step.CrossedCentre);
 	// The coin face is flat, so the far side hands back the velocity mirrored in
 	// it. What is left is step error at the rim blends, which meet in a crease at
 	// w = 0 when Softness equals Depth: about 1e-5 at rider steps.
 	const Double3 expected{30.0, 0.0, 100.0};
 	CHECK((step.Velocity - expected).Length() < 1e-4 * expected.Length());
 	CHECK(std::abs(step.Velocity.Length() - velocity.Length()) < 1e-9);
-	// The face is 0.302 m away along z at 100 m/s.
-	CHECK(std::abs(step.CrossingSeconds - 0.298 / 100.0) < 1e-4);
 	CHECK(step.RemainingSeconds > 0.0);
 }
