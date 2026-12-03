@@ -6,7 +6,7 @@
 local UserInputService = game:GetService("UserInputService")
 
 local camera = workspace.CurrentCamera :: Camera?
-local side = CFrame.lookAt(Vector3.new(9, 5, -9), Vector3.new(0, 2.4, 0))
+local side = CFrame.lookAt(Vector3.new(9, 5, -9), Vector3.new(0, 3.5, 0))
 local fixed = false
 
 UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)

@@ -502,36 +502,58 @@ TEST_CASE("A rider follows its moving mouth, and a spinning exit adds its spin",
 	CHECK(std::abs(motion->Angular.Y - spin) < 0.05f);
 }
 
-TEST_CASE("A character walks through a square doorway whose opening starts at its floor", "[physics][wormhole]") {
-	// A 5 by 7 doorway with a 1 mm throat, its opening's bottom edge level with
-	// the floor's top on both sides, as a doorway in a wall stands.
-	Throat throat({"doorway", WormholeShape::Box, {2.5f, 3.5f, 0.05f}}, 0.001f, 0.0f, true);
-	for (const Entity mouth : {throat.A, throat.B}) {
-		const Vector3 at = throat.At(mouth) + Vector3{0.0f, 3.5f, 0.0f};
-		throat.World.Set(mouth, engine::scene::Transform{CFrame{at}});
-		engine::scene::PartDesc floor;
-		floor.Size = Vector3{30.0f, 2.0f, 30.0f};
-		floor.Frame = CFrame{Vector3{at.X, -1.0f, 0.0f}};
-		throat.World.SetParent(engine::scene::MakePart(throat.World, floor), engine::scene::WorkspaceOf(throat.World));
+// The demos' walkable doorways, each with its opening's centre above the
+// floor's top. A character is 4 wide at its arms and 5 tall, with a 2 by 5
+// collider; each doorway leaves it room on every side. The circle is sunk
+// half a stud into the floor: one that only touches the floor narrows to a
+// point there and its frame stops the collider's bottom corners.
+TEST_CASE("A character walks through each demo doorway on a flush floor", "[physics][wormhole]") {
+	struct Doorway {
+		Shaped Shape;
+		float Centre;
+	};
+	const std::array<Doorway, 6> doorways{{
+		{{"WormholeLight, WormholeWorlds and WormholeBreath", WormholeShape::Box, {2.5f, 3.5f, 0.05f}}, 3.5f},
+		{{"WormholeDoors square", WormholeShape::Box, {2.5f, 3.75f, 0.05f}}, 3.75f},
+		{{"WormholeDoors circle", WormholeShape::Disc, {3.75f, 3.75f, 0.05f}}, 3.25f},
+		{{"WormholeDoors triangle", WormholeShape::Prism, {5.5f, 5.5f, 0.05f}}, 5.5f / std::sqrt(3.0f)},
+		{{"NonEuclidean house", WormholeShape::Box, {2.5f, 4.0f, 0.05f}}, 4.0f},
+		{{"Tunnels and Hallway", WormholeShape::Box, {3.0f, 4.0f, 0.05f}}, 4.0f},
+	}};
+	for (const Doorway &doorway : doorways) {
+		DYNAMIC_SECTION(doorway.Shape.Name) {
+			Throat throat(doorway.Shape, 0.001f, 0.0f, true);
+			for (const Entity mouth : {throat.A, throat.B}) {
+				const Vector3 at = throat.At(mouth) + Vector3{0.0f, doorway.Centre, 0.0f};
+				throat.World.Set(mouth, engine::scene::Transform{CFrame{at}});
+				engine::scene::PartDesc floor;
+				floor.Size = Vector3{30.0f, 2.0f, 30.0f};
+				floor.Frame = CFrame{Vector3{at.X, -1.0f, 0.0f}};
+				throat.World.SetParent(
+					engine::scene::MakePart(throat.World, floor), engine::scene::WorkspaceOf(throat.World)
+				);
+			}
+			const Entity model = engine::scene::MakeCharacter(
+				throat.World, engine::scene::CharacterDesc{.Frame = CFrame{Vector3{0.0f, 0.0f, -4.0f}}}
+			);
+			const auto *rig = throat.World.Get<engine::scene::Character>(model);
+			REQUIRE(rig != nullptr);
+			const Entity root = rig->Root;
+			const Entity steering = rig->Humanoid;
+			float furthest = -10.0f;
+			for (int tick = 0; tick < 240 && throat.At(root).X < 50.0f; ++tick) {
+				throat.World.GetMutable<engine::scene::Humanoid>(steering)->MoveDirection = {0.0f, 0.0f, 1.0f};
+				throat.Tick();
+				furthest = std::max(furthest, throat.At(root).Z);
+			}
+			CAPTURE(furthest);
+			CHECK(throat.At(root).X > 50.0f);
+			CHECK(throat.Count(WormholeCrossingKind::Commit) == 1);
+			// It keeps walking on the floor beyond mouth B.
+			throat.World.GetMutable<engine::scene::Humanoid>(steering)->MoveDirection = {0.0f, 0.0f, 1.0f};
+			throat.Tick(30);
+			CHECK(throat.At(root).Z > 1.0f);
+			CHECK(std::abs(throat.At(root).Y - 0.5f * engine::scene::CHARACTER_HEIGHT) < 0.1f);
+		}
 	}
-	const Entity model =
-		engine::scene::MakeCharacter(throat.World, engine::scene::CharacterDesc{.Frame = CFrame{Vector3{0.0f, 0.0f, -4.0f}}});
-	const auto *rig = throat.World.Get<engine::scene::Character>(model);
-	REQUIRE(rig != nullptr);
-	const Entity root = rig->Root;
-	const Entity steering = rig->Humanoid;
-	float furthest = -10.0f;
-	for (int tick = 0; tick < 240 && throat.At(root).X < 50.0f; ++tick) {
-		throat.World.GetMutable<engine::scene::Humanoid>(steering)->MoveDirection = {0.0f, 0.0f, 1.0f};
-		throat.Tick();
-		furthest = std::max(furthest, throat.At(root).Z);
-	}
-	CAPTURE(furthest);
-	CHECK(throat.At(root).X > 50.0f);
-	CHECK(throat.Count(WormholeCrossingKind::Commit) == 1);
-	// It keeps walking on the floor beyond mouth B.
-	throat.World.GetMutable<engine::scene::Humanoid>(steering)->MoveDirection = {0.0f, 0.0f, 1.0f};
-	throat.Tick(30);
-	CHECK(throat.At(root).Z > 1.0f);
-	CHECK(std::abs(throat.At(root).Y - 0.5f * engine::scene::CHARACTER_HEIGHT) < 0.1f);
 }

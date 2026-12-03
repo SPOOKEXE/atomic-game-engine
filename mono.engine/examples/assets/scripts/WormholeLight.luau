@@ -51,8 +51,9 @@ room("Far", FAR)
 
 -- The doorway: mouth A in the middle of the near room facing +Z, mouth B in
 -- the far room the same way, so the near room's +Z half looks into the far
--- room's -Z half.
-local DOOR = Vector3.new(1.5, 2.5, 0.05)
+-- room's -Z half. Five wide and seven high, so a character (four wide at its
+-- arms, five tall) walks through without touching the frame.
+local DOOR = Vector3.new(2.5, 3.5, 0.05)
 local near = Instance.new("Wormhole")
 near.Name = "NearMouth"
 near.CFrame = CFrame.new(0, DOOR.Y, 0)

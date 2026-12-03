@@ -5,8 +5,8 @@
 
 local UserInputService = game:GetService("UserInputService")
 
-local NEAR_MOUTH = Vector3.new(-10, 1.6, 0)
-local FAR_MOUTH = Vector3.new(10, 1.6, 0)
+local NEAR_MOUTH = Vector3.new(-10, 3.51, 0)
+local FAR_MOUTH = Vector3.new(10, 3.51, 0)
 local VIEWS = {
 	CFrame.lookAt(NEAR_MOUTH + Vector3.new(-7, 3, -4), NEAR_MOUTH),
 	CFrame.lookAt(NEAR_MOUTH + Vector3.new(0, 0.6, -6), NEAR_MOUTH),

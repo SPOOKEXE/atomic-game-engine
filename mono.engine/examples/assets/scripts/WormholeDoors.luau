@@ -6,7 +6,7 @@
 -- a lensed rim, and walking through it lands in a garden of its own colour
 -- far along X. Beside the wall:
 --
--- - A shed four studs across whose door opens into a hall forty studs across
+-- - A shed ten studs across whose door opens into a hall a hundred studs across
 --   (the room bigger on the inside).
 -- - A hallway that turns right five times. Three turns are in the hub; the
 --   third leg would run into the first, so a door in it continues the hallway
@@ -25,9 +25,12 @@ local Lighting = game:GetService("Lighting")
 Lighting.Ambient = Color3.new(0.35, 0.35, 0.35)
 Lighting.OutdoorAmbient = Color3.new(0.35, 0.35, 0.35)
 
+-- Lengths below are laid out small and multiplied by SCALE at the end, so a
+-- character (four wide at its arms, five tall) walks through every door.
+local SCALE = 2.5
 local WALL_THICKNESS = 0.4
 local WALL_HEIGHT = 6
-local STRIP = 0.1
+local STRIP = 0.04
 local THROAT_DEPTH = 0.001
 local THROAT_SOFTNESS = 0.02
 local function box(parent: Instance, name: string, cframe: CFrame, size: Vector3, colour: Color3): Part
@@ -72,11 +75,13 @@ local function squareDoor(halfWidth: number, halfHeight: number): Door
 	}
 end
 
-local function circleDoor(radius: number): Door
+-- Sunk below the floor by `sunk`: a circle that only touches the floor
+-- narrows to a point there and catches a walker's feet.
+local function circleDoor(radius: number, sunk: number): Door
 	return {
 		Shape = Enum.WormholeShape.Disc,
 		Size = Vector3.new(radius, radius, 0.05),
-		Centre = radius,
+		Centre = radius - sunk,
 		HalfWidth = function(y: number): number?
 			return if math.abs(y) < radius then math.sqrt(radius * radius - y * y) else nil
 		end,
@@ -184,7 +189,7 @@ local DOORS: {{Name: string, Door: Door, X: number, Colour: Color3, Pillar: Colo
 	},
 	{
 		Name = "CircleDoor",
-		Door = circleDoor(1.5),
+		Door = circleDoor(1.5, 0.2),
 		X = 0,
 		Colour = Color3.fromRGB(220, 130, 40),
 		Pillar = Color3.fromRGB(80, 40, 20),
@@ -209,7 +214,7 @@ for index, row in DOORS do
 	)
 end
 
--- The shed: a closed box 4 studs across, its door on the +Z face.
+-- The shed: a closed box 4 across before SCALE, its door on the +Z face.
 local SHED = Vector3.new(-24, 0, 16)
 local SHED_HALF = 2
 local SHED_HEIGHT = 4
@@ -220,7 +225,7 @@ box(shed, "Back", CFrame.new(SHED + Vector3.new(0, SHED_HEIGHT / 2, -SHED_HALF))
 box(shed, "Left", CFrame.new(SHED + Vector3.new(-SHED_HALF, SHED_HEIGHT / 2, 0)), Vector3.new(0.4, SHED_HEIGHT, 4.4), shedColour)
 box(shed, "Right", CFrame.new(SHED + Vector3.new(SHED_HALF, SHED_HEIGHT / 2, 0)), Vector3.new(0.4, SHED_HEIGHT, 4.4), shedColour)
 
--- The hall: forty studs across, its door in the +Z wall, the inside at -Z.
+-- The hall: forty across before SCALE, its door in the +Z wall, the inside at -Z.
 local HALL = Vector3.new(2000, 0, 0)
 local HALL_HALF = 20
 local HALL_HEIGHT = 12
@@ -245,7 +250,7 @@ doorPair(
 	{Frame = CFrame.new(HALL), Width = 2 * HALL_HALF, Height = HALL_HEIGHT, Colour = hallColour}
 )
 
--- The hallway: three studs wide and four high, made of axis-aligned legs.
+-- The hallway: three wide and four high before SCALE, made of axis-aligned legs.
 local HALLWAY = Vector3.new(24, 0, 30)
 local HALLWAY_WIDTH = 3
 local HALLWAY_HEIGHT = 4
@@ -316,5 +321,19 @@ doorPair(
 	{Frame = CFrame.new(doorAt) * facingWest, Width = HALLWAY_WIDTH, Height = HALLWAY_HEIGHT, Colour = hallwayColour},
 	{Frame = CFrame.new(ELSEWHERE) * facingWest, Width = HALLWAY_WIDTH, Height = HALLWAY_HEIGHT, Colour = farColour}
 )
+
+-- Everything to its walkable size: positions and part sizes by SCALE, and
+-- each mouth's opening (not its thin depth or 1 mm throat).
+for _, item in workspace:GetDescendants() do
+	if item:IsA("BasePart") then
+		local part = item :: BasePart
+		part.Size *= SCALE
+		part.CFrame = part.CFrame.Rotation + part.Position * SCALE
+	elseif item:IsA("Wormhole") then
+		local mouth = item :: Wormhole
+		mouth.Size = Vector3.new(mouth.Size.X * SCALE, mouth.Size.Y * SCALE, mouth.Size.Z)
+		mouth.CFrame = mouth.CFrame.Rotation + mouth.CFrame.Position * SCALE
+	end
+end
 
 workspace:SetAttribute("WormholeDoorsReady", true)

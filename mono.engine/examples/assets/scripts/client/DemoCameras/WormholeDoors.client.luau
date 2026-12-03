@@ -6,13 +6,13 @@
 local UserInputService = game:GetService("UserInputService")
 
 local VIEWS = {
-	CFrame.lookAt(Vector3.new(0, 4, 16), Vector3.new(0, 1.5, 0)),
-	CFrame.lookAt(Vector3.new(-8, 1.7, 5), Vector3.new(-8, 1.5, 0)),
-	CFrame.lookAt(Vector3.new(0, 1.7, 5), Vector3.new(0, 1.5, 0)),
-	CFrame.lookAt(Vector3.new(8, 1.7, 5), Vector3.new(8, 1.3, 0)),
-	CFrame.lookAt(Vector3.new(-24, 2, 26), Vector3.new(-24, 1.5, 18)),
-	CFrame.lookAt(Vector3.new(2000, 6, -2), Vector3.new(2000, 3, -30)),
-	CFrame.lookAt(Vector3.new(35, 1.7, 24), Vector3.new(30, 1.5, 24)),
+	CFrame.lookAt(Vector3.new(0, 10, 40), Vector3.new(0, 3.75, 0)),
+	CFrame.lookAt(Vector3.new(-20, 4.25, 12.5), Vector3.new(-20, 3.75, 0)),
+	CFrame.lookAt(Vector3.new(0, 4.25, 12.5), Vector3.new(0, 3.75, 0)),
+	CFrame.lookAt(Vector3.new(20, 4.25, 12.5), Vector3.new(20, 3.25, 0)),
+	CFrame.lookAt(Vector3.new(-60, 5, 65), Vector3.new(-60, 3.75, 45)),
+	CFrame.lookAt(Vector3.new(5000, 15, -5), Vector3.new(5000, 7.5, -75)),
+	CFrame.lookAt(Vector3.new(87.5, 4.25, 60), Vector3.new(75, 3.75, 60)),
 }
 
 local view = Instance.new("Camera")

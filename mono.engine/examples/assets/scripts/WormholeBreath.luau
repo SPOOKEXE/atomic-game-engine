@@ -15,7 +15,8 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 
 local ROOM_B_OFFSET = Vector3.new(400, 0, 0)
-local DOOR = Vector3.new(1.6, 2.4, 0.05)
+-- Five wide and seven high: a character is four wide at its arms, five tall.
+local DOOR = Vector3.new(2.5, 3.5, 0.05)
 local DOOR_HEIGHT = DOOR.Y
 local OPEN_SECONDS = 3
 

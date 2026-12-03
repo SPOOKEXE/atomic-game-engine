@@ -27,16 +27,17 @@ local OTHER = if THIS_WORLD == "wormhole.near"
 	elseif IS_FAR then "client.world"
 	else "client.world.1"
 
-local NEAR_MOUTH = Vector3.new(-10, 1.6, 0)
-local FAR_MOUTH = Vector3.new(10, 1.6, 0)
+local NEAR_MOUTH = Vector3.new(-10, 3.51, 0)
+local FAR_MOUTH = Vector3.new(10, 3.51, 0)
 local HERE = if IS_FAR then FAR_MOUTH else NEAR_MOUTH
 local THERE = if IS_FAR then NEAR_MOUTH else FAR_MOUTH
 
 local TONE = if IS_FAR then Color3.fromRGB(60, 140, 255) else Color3.fromRGB(255, 140, 40)
 local FLOOR_TONE = if IS_FAR then Color3.fromRGB(24, 34, 58) else Color3.fromRGB(58, 40, 24)
 
--- A square doorway 2 wide and 3 tall, with a short throat and a soft rim.
-local DOOR = Vector3.new(1, 1.5, 0.05)
+-- A square doorway 5 wide and 7 tall, with a short throat and a soft rim: a
+-- character is four wide at its arms and five tall.
+local DOOR = Vector3.new(2.5, 3.5, 0.05)
 local BALL_SECONDS = 4
 
 local function block(name: string, size: Vector3, at: CFrame, colour: Color3): Part
@@ -55,8 +56,8 @@ block("Floor", Vector3.new(60, 1, 60), CFrame.new(0, -0.5 + 0.01, 0), FLOOR_TONE
 block("FrontMarker", Vector3.new(2, 2, 2), CFrame.new(HERE + Vector3.new(0, 3, 8)), TONE)
 block("BackMarker", Vector3.new(1, 1, 1), CFrame.new(HERE + Vector3.new(0, 0, -8)), TONE)
 -- The wall the doorway is cut through; the mouth's own frame closes the gap.
-block("WallLeft", Vector3.new(4, 5, 0.4), CFrame.new(HERE + Vector3.new(-3.2, 0.5, 0)), TONE)
-block("WallRight", Vector3.new(4, 5, 0.4), CFrame.new(HERE + Vector3.new(3.2, 0.5, 0)), TONE)
+block("WallLeft", Vector3.new(4, 8, 0.4), CFrame.new(HERE + Vector3.new(-4.7, 0.49, 0)), TONE)
+block("WallRight", Vector3.new(4, 8, 0.4), CFrame.new(HERE + Vector3.new(4.7, 0.49, 0)), TONE)
 
 -- This world's real mouth names the stand-in and the far world.
 local standIn = Instance.new("Wormhole")

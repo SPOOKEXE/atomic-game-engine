@@ -65,11 +65,11 @@ TEST_CASE("wormhole doors lead to their gardens, the hall and the hallway's far 
 
 	// Doors lead along -Z (hub, shed) or -X (hallway); each ball keeps going.
 	const std::array shots{
-		Shot{"SquareBall", {-8, 1.5f, 4}, {0, 0, -8}, {990, 0, -60}, {1010, 4, -1}},
-		Shot{"CircleBall", {0, 1.5f, 4}, {0, 0, -8}, {990, 0, 140}, {1010, 4, 199}},
-		Shot{"TriangleBall", {8, 1.2f, 4}, {0, 0, -8}, {990, 0, 340}, {1010, 4, 399}},
-		Shot{"ShedBall", {-24, 1.5f, 22}, {0, 0, -8}, {1990, 0, -40}, {2010, 4, -1}},
-		Shot{"HallwayBall", {35, 1.5f, 24}, {-8, 0, 0}, {2990, 0, -2}, {2999, 4, 2}},
+		Shot{"SquareBall", {-20, 3.75f, 10}, {0, 0, -20}, {2475, 0, -150}, {2525, 10, -2.5f}},
+		Shot{"CircleBall", {0, 3.75f, 10}, {0, 0, -20}, {2475, 0, 350}, {2525, 10, 497.5f}},
+		Shot{"TriangleBall", {20, 3.0f, 10}, {0, 0, -20}, {2475, 0, 850}, {2525, 10, 997.5f}},
+		Shot{"ShedBall", {-60, 3.75f, 55}, {0, 0, -20}, {4975, 0, -100}, {5025, 10, -2.5f}},
+		Shot{"HallwayBall", {87.5f, 3.75f, 60}, {-20, 0, 0}, {7475, 0, -5}, {7497.5f, 10, 5}},
 	};
 	std::string spawn = "workspace.Gravity = 0\n";
 	for (const Shot &shot : shots) {
@@ -82,7 +82,7 @@ TEST_CASE("wormhole doors lead to their gardens, the hall and the hallway's far 
 	}
 	INFO(runtime->LastError());
 	REQUIRE(runtime->Run(spawn));
-	// Long enough to cross about six studs at eight studs per second.
+	// Long enough to cross about fifteen studs at twenty studs per second.
 	for (int tick = 0; tick < 60 * 2; ++tick)
 		systems.Tick(store, 1.0f / 60.0f);
 	for (const Shot &shot : shots) {
