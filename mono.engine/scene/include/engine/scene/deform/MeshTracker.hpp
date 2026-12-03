@@ -34,6 +34,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace engine::scene {
@@ -104,6 +105,21 @@ namespace engine::scene {
 
 	// The surface point of the mesh as it stands nearest `point`.
 	std::optional<MeshHit> ClosestOnMesh(const ecs::Store &store, ecs::Entity mesh, const core::Vector3 &point);
+
+	// A surface point and the face normal there, turned outward by the
+	// mesh's own vertex normals.
+	struct SurfaceContact {
+		core::Vector3 Position;
+		core::Vector3 Normal;
+	};
+
+	// The nearest surface point of the mesh as it stands for each of
+	// `points`, no further than `limit`, posing the mesh and building its tree
+	// once for all of them. Empty when the mesh is gone; nullopt entries are
+	// points with nothing in reach.
+	std::vector<std::optional<SurfaceContact>> ClosestOnMeshMany(
+		const ecs::Store &store, ecs::Entity mesh, std::span<const core::Vector3> points, float limit
+	);
 
 	// A mesh's shared shape: its local positions, UVs and triangle indices.
 	struct MeshTopology {

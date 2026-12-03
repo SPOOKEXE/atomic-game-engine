@@ -2648,6 +2648,7 @@ declare interface MeshSoftBody extends Instance {
 }
 
 declare interface MeshCloth extends Instance {
+	Body: Instance;
 	CollideWithParts: boolean;
 	Damping: number;
 	Elasticity: number;

@@ -468,6 +468,32 @@ namespace engine::scene {
 		return best;
 	}
 
+	std::vector<std::optional<SurfaceContact>> ClosestOnMeshMany(
+		const ecs::Store &store, ecs::Entity mesh, std::span<const Vector3> points, float limit
+	) {
+		const auto r = Resolve(store, mesh);
+		if (!r) return {};
+		const std::vector<Vector3> posed = Posed(store, *r);
+		const std::vector<std::byte> tree = TreeOf(store, mesh, *r, posed);
+		std::vector<std::optional<SurfaceContact>> out(points.size());
+		if (tree.empty()) return out;
+		for (size_t i = 0; i < points.size(); ++i) {
+			const auto hit = core::geometry::NearestInTree(tree, points[i], limit);
+			if (!hit) continue;
+			const size_t t = size_t(hit->Triangle) * 3;
+			const uint32_t a = r->Mesh.Index(t), b = r->Mesh.Index(t + 1), c = r->Mesh.Index(t + 2);
+			if (a >= posed.size() || b >= posed.size() || c >= posed.size()) continue;
+			// The face normal, turned to agree with the mesh's own normal at a
+			// corner, so it points out whichever way the triangle is wound.
+			Vector3 normal = core::geometry::Normal(posed[a], posed[b], posed[c]);
+			Vector3 corner, cornerNormal;
+			Place(store, *r, a, true, corner, cornerNormal);
+			if (normal.Dot(cornerNormal) < 0.0f) normal = normal * -1.0f;
+			out[i] = SurfaceContact{hit->Position, normal};
+		}
+		return out;
+	}
+
 	bool TopologyOf(const ecs::Store &store, ecs::Entity mesh, MeshTopology &out) {
 		const auto r = Resolve(store, mesh);
 		if (!r) return false;

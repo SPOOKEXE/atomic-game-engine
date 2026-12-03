@@ -150,6 +150,7 @@ namespace engine::scene {
 			ecs::Components::Of<EditableMesh>(),
 		};
 		const ecs::ClassId cloth = ecs::Classes::Register("MeshCloth", instance, clothComponents);
+		ecs::Classes::Property<&MeshCloth::Body>(cloth, "Body");
 		ecs::Classes::Property<&MeshCloth::Gravity>(cloth, "Gravity");
 		ecs::Classes::Property<&MeshCloth::Wind>(cloth, "Wind");
 		ecs::Classes::ClampedProperty<&MeshCloth::WindDrag, 0.0f, 100.0f>(cloth, "WindDrag");

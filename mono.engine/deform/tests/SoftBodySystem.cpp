@@ -480,3 +480,28 @@ TEST_CASE("a SoftTissue region lags behind its bone and settles, the rest follow
 	run(300);
 	CHECK((*deform::Displacements(store, tissue))[0] < 0.05f);
 }
+
+TEST_CASE("a MeshCloth with a Body drapes over that body's surface instead of falling through", "[deform]") {
+	Sheet sheet;
+	// No pins: the sheet falls.
+	std::vector<ecs::Entity> pins;
+	sheet.Store.EachChild(sheet.Cloth, [&](ecs::Entity e) { pins.push_back(e); });
+	for (const ecs::Entity pin : pins)
+		sheet.Store.Destroy(pin);
+	// A ball of radius 1.5 under the sheet's middle, colliding by nothing but its surface.
+	const ecs::Entity ball = sheet.Store.CreateInstance(ecs::Classes::Find(core::Name("MeshPart")));
+	sheet.Store.GetMutable<scene::Visual>(ball)->Mesh = core::Name("engine.Sphere");
+	sheet.Store.GetMutable<scene::Transform>(ball)->Frame = core::CFrame(Vector3(0, 7, 0));
+	sheet.Store.GetMutable<scene::Bounds>(ball)->HalfExtent = Vector3(1.5f, 1.5f, 1.5f);
+	sheet.Store.GetMutable<scene::Collider>(ball)->Trigger = true;
+	sheet.Store.GetMutable<scene::MeshCloth>(sheet.Cloth)->Body = ball;
+	// Cloth on skin grips: full friction, so the centred sheet stays put.
+	sheet.Store.GetMutable<scene::MeshCloth>(sheet.Cloth)->Friction = 1.0f;
+	sheet.Run(120);
+	const auto draped = deform::DeformedVertices(sheet.Store, sheet.Cloth);
+	REQUIRE(draped);
+	// The middle vertex rests on the ball's top (8.5), not through it.
+	CHECK((*draped)[4 * 9 + 4].Y > 8.3f);
+	// The corners hang down past it.
+	CHECK((*draped)[0].Y < 8.0f);
+}

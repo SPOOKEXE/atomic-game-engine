@@ -25,7 +25,7 @@ A `ClothLattice` is a grid. Garments are arbitrary meshes.
 - `MeshCloth`, parented under any part: that part's mesh as cloth, welded by position like a soft body, links along edges (Elasticity) and across triangle pairs (Rigidity), no volume, Gravity, Wind and WindDrag, self collision, tearing that drops faces.
 - `ClothPin` children: spheres in the part's frame; the vertices inside follow the part (its transform, pose and skinning) at the pin's Strength. Runtime grabs through `PinVertex` and `PlaceVertex`.
 - Drawn in place on an EditableMesh (a garment keeps its fabric material), otherwise as a split copy in the part's look, like `MeshSoftBody`.
-- Still to do: contact with a SoftBody or skinned MeshPart surface (a body under a garment) through a triangle tree of its posed surface; today the cloth collides with parts' collision shapes.
+- `MeshCloth.Body`: a part whose posed, skinned mesh surface the cloth stays outside of by Thickness, with Friction, checked after every substep through `MeshTracker`'s posed-surface tree (`ClosestOnMeshMany`): the body under a garment.
 
 ## 3. Soft tissue
 
@@ -62,7 +62,7 @@ A `ClothLattice` is a grid. Garments are arbitrary meshes.
 ## Status
 
 - [x] 1. In-place soft bodies: `SoftBody.DeformInPlace` and `KeepVolume`, `scene::EditableMeshFit`, `MeshTracker` rest poses, and `MeshSoftBody` for any part
-- [x] 2. Mesh cloth: `MeshCloth` and `ClothPin` (contact with a skinned body's surface still to do)
+- [x] 2. Mesh cloth: `MeshCloth`, `ClothPin` and `MeshCloth.Body` surface contact
 - [x] 3. Soft tissue: `SoftTissue` and `SoftTissueRegion`, `ParticleSystem` clusters
 - [x] 4. Soft bones: `SpringBoneController` (dual-quaternion region skinning still to do)
 - [x] 5. Skin detail painting: the `image.mesh_capsules` ImageGraph node

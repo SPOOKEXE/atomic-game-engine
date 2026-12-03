@@ -2857,6 +2857,7 @@ declare extern type MeshSoftBody extends Instance with
 end
 
 declare extern type MeshCloth extends Instance with
+	Body: Instance
 	CollideWithParts: boolean
 	Damping: number
 	Elasticity: number

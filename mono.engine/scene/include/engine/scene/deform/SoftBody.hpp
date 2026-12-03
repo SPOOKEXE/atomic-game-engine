@@ -109,6 +109,10 @@ namespace engine::scene {
 	// carries them as the part moves, poses or is skinned. Drawn like a
 	// MeshSoftBody: in place on an EditableMesh, otherwise as a split copy.
 	struct MeshCloth {
+		// A part whose mesh surface, as it stands (posed, skinned), the cloth
+		// stays outside of by Thickness: the body under a garment. Null for
+		// none; parts' collision shapes still push it either way.
+		ecs::Entity Body = ecs::NULL_ENTITY;
 		core::Vector3 Gravity{0.0f, -196.2f, 0.0f};
 		core::Vector3 Wind;
 		// How far a vertex settles toward still air per second, by drag.
@@ -132,7 +136,7 @@ namespace engine::scene {
 		bool CollideWithParts = true;
 		// Keep the cloth from passing through itself.
 		bool SelfCollision = false;
-		uint8_t Reserved[1] = {};
+		uint8_t Reserved[5] = {};
 	};
 
 	// Holds the vertices of its MeshCloth's mesh inside a sphere to the part,

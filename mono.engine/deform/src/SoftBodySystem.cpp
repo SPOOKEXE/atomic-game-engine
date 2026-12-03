@@ -84,6 +84,8 @@ namespace engine::deform {
 			Vector3 Wind;
 			float WindDrag = 0.0f;
 			bool SelfCollision = false;
+			// The part whose posed surface the cloth stays outside of.
+			ecs::Entity Contact;
 			std::vector<scene::ClothPin> Pins;
 			// A SoftTissue's regions.
 			std::vector<scene::SoftTissueRegion> Regions;
@@ -470,6 +472,32 @@ namespace engine::deform {
 			(void)scene::SetLocalTransparency(store, state.Mesh, rest);
 		}
 
+		// Lifts each free particle within reach that is behind `body`'s surface
+		// (as it stands, posed and skinned), or nearer than `thickness`, out
+		// along the face normal; drops its inward motion and slows its sliding
+		// by `friction`.
+		void SurfaceContact(const ecs::Store &store, ecs::Entity body, ParticleSystem &system, float thickness, float friction) {
+			// Far enough to find a particle that crossed the surface this
+			// substep: its whole move, plus the thickness.
+			float moved = 0.0f;
+			for (size_t p = 0; p < system.Count(); ++p)
+				moved = std::max(moved, Length(system.Positions[p] - system.Previous[p]));
+			const float reach = thickness * 4.0f + moved + 0.1f;
+			const auto contacts = scene::ClosestOnMeshMany(store, body, system.Positions, reach);
+			for (size_t p = 0; p < contacts.size() && p < system.Count(); ++p) {
+				if (!contacts[p] || system.InverseMasses[p] == 0.0f) continue;
+				const Vector3 normal = contacts[p]->Normal;
+				const float depth = (system.Positions[p] - contacts[p]->Position).Dot(normal);
+				if (depth >= thickness) continue;
+				system.Positions[p] = system.Positions[p] + normal * (thickness - depth);
+				const Vector3 motion = system.Positions[p] - system.Previous[p];
+				const float inward = motion.Dot(normal);
+				if (inward < 0.0f) system.Previous[p] = system.Previous[p] + normal * inward;
+				const Vector3 tangential = motion - normal * inward;
+				system.Previous[p] = system.Previous[p] + tangential * std::clamp(friction, 0.0f, 1.0f);
+			}
+		}
+
 		BodyState *Find(const ecs::Store &store, ecs::Entity body) {
 			WorldState *world = WorldOf(store, false);
 			if (world == nullptr) return nullptr;
@@ -543,6 +571,8 @@ namespace engine::deform {
 			job.Wind = cloth.Wind;
 			job.WindDrag = cloth.WindDrag;
 			job.SelfCollision = cloth.SelfCollision;
+			job.Contact = cloth.Body;
+			if (cloth.Body != ecs::NULL_ENTITY && store.Alive(cloth.Body)) EnsureBuiltin(store, cloth.Body);
 			std::vector<ecs::Entity> pins;
 			store.EachChild(e, [&](ecs::Entity c) {
 				if (store.Get<scene::ClothPin>(c)) pins.push_back(c);
@@ -751,7 +781,20 @@ namespace engine::deform {
 				}
 			}
 			state.Substep = dt / float(settings.Substeps);
-			if (system.Step(dt, settings, colliders) > 0) {
+			size_t torn = 0;
+			if (job.Contact != ecs::NULL_ENTITY && store.Alive(job.Contact)) {
+				// Against a body's surface: one substep at a time, the surface
+				// contact after each, so friction holds against the links.
+				Settings one = settings;
+				one.Substeps = 1;
+				for (int k = 0; k < settings.Substeps; ++k) {
+					torn += system.Step(state.Substep, one, colliders);
+					SurfaceContact(store, job.Contact, system, row.Thickness, row.Friction);
+				}
+			} else {
+				torn = system.Step(dt, settings, colliders);
+			}
+			if (torn > 0) {
 				// Let go of a torn edge's ends so the tear gapes instead of
 				// being pulled shut.
 				for (const Link &link : system.Links)
