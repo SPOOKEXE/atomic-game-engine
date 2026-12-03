@@ -136,7 +136,7 @@ namespace engine::scene {
 		bool CollideWithParts = true;
 		// Keep the cloth from passing through itself.
 		bool SelfCollision = false;
-		uint8_t Reserved[5] = {};
+		uint8_t Reserved[9] = {};
 	};
 
 	// Holds the vertices of its MeshCloth's mesh inside a sphere to the part,
