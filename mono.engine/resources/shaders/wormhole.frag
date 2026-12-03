@@ -404,7 +404,7 @@ void main() {
 			float enter;
 			bool lensed = mode == 3 ||
 				MeetsLens((pass.WorldToMouth * vec4(eye, 1.0)).xyz, normalize(mat3(pass.WorldToMouth) * ray), enter);
-			if (lensed && !CoveredByLater(eye, ray, texture(linearDepth, inUv).r)) {
+			if (lensed && !CoveredByLens(eye, ray, texture(linearDepth, inUv).r)) {
 				encoded = EncodeTexel(Trace(mode, eye, ray));
 			}
 		}
@@ -428,7 +428,7 @@ void main() {
 		float rayForward = dot(pass.CameraDepth.xyz, ray);
 		// wormhole-ambient.frag lights what the lens leaves.
 		if (!meets || sceneDistance <= eyeDepth + rayForward * enter ||
-			CoveredByLater(eye, ray, sceneDistance)) {
+			CoveredByLens(eye, ray, sceneDistance)) {
 			discard;
 		}
 	}

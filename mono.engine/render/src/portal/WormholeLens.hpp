@@ -208,9 +208,9 @@ namespace engine::render {
 		// z the sign side B's chart reflection puts on X and Y (Z is always
 		// reflected): -1 for a sphere, +1 otherwise.
 		glm::vec4 Texel{0.0f};
-		// The lens spheres of the mouths drawn after this one (xyz world
-		// centre, w lens radius): a pixel one of them lenses is drawn over, so
-		// this mouth skips it.
+		// Other mouths' lens spheres (xyz world centre, w lens radius) whose
+		// pixels this draw skips: those drawn after it for the lens draw,
+		// those drawn before it for the ambient draw.
 		glm::vec4 Covers[MAX_LIVE_WORMHOLE_PAIRS * 2]{};
 		// x how many Covers are set.
 		glm::vec4 CoverCount{0.0f};

@@ -5,8 +5,9 @@
 // around it, drawn before that mouth's lens draw and scissored to its ambient
 // sphere. Pixels the lens draw covers (a ray that meets the lens sphere with
 // no scene geometry in front of it) are left to it, so the two draws together
-// write what one draw did. Kept apart from wormhole.frag so these cheap
-// pixels do not pay for the march's registers.
+// write what one draw did. Pixels a mouth drawn earlier lensed are left too.
+// Kept apart from wormhole.frag so these cheap pixels do not pay for the
+// march's registers.
 //
 // Sampler 0 scene colour, 1 linear depth, 2 the other mouth's cube strip.
 
@@ -74,7 +75,7 @@ void main() {
 	float sceneDistance = texture(linearDepth, inUv).r;
 	float eyeDepth = dot(pass.CameraDepth, vec4(eye, 1.0));
 	float rayForward = dot(pass.CameraDepth.xyz, ray);
-	if (meets && sceneDistance > eyeDepth + rayForward * enter) {
+	if ((meets && sceneDistance > eyeDepth + rayForward * enter) || CoveredByLens(eye, ray, sceneDistance)) {
 		discard;
 	}
 	vec4 lit = MouthAmbient(eye, ray);

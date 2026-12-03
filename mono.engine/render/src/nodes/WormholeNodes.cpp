@@ -727,25 +727,28 @@ namespace engine::render {
 			return true;
 		};
 		uint64_t lensPixels = 0;
+		// Lens spheres (xyz world centre, w lens radius) of draws [first, last)
+		// into Covers: a pixel one of them lenses is not this draw's to write.
+		const auto setCovers = [&](size_t first, size_t last) {
+			size_t covers = 0;
+			for (size_t other = first; other < last; ++other) {
+				const scene::WormholeState &otherPair = pairs[draws[other].Plan->Pair];
+				const core::Vector3 &centre = (draws[other].Mouth == 1 ? otherPair.FrameB : otherPair.FrameA).Position;
+				uniforms.Covers[covers++] = glm::vec4(
+					centre.X, centre.Y, centre.Z, float(EffectiveLensRadius(otherPair, LibraryShape(otherPair)))
+				);
+			}
+			uniforms.CoverCount = glm::vec4(float(covers), 0.0f, 0.0f, 0.0f);
+		};
+		// With the eye in a throat its full-screen draw covers every other
+		// mouth, so only that draw runs.
+		if (eyeRiding) drawCount = 0;
 		for (size_t index = 0; index < drawCount; ++index) {
 			const MouthDraw &draw = draws[index];
 			const size_t planIndex = size_t(draw.Plan - plans.data());
 			const scene::WormholeState &pair = pairs[draw.Plan->Pair];
-			if (eyeRiding && draw.Plan->Pair == eyeState.Pair) continue;
 			const wormhole::WormholeShape shape = LibraryShape(pair);
 			const double lens = EffectiveLensRadius(pair, shape);
-			// The mouths drawn after this one replace what their lenses cover.
-			size_t covers = 0;
-			for (size_t later = index + 1; later < drawCount; ++later) {
-				const scene::WormholeState &laterPair = pairs[draws[later].Plan->Pair];
-				if (eyeRiding && draws[later].Plan->Pair == eyeState.Pair) continue;
-				const core::Vector3 &centre =
-					(draws[later].Mouth == 1 ? laterPair.FrameB : laterPair.FrameA).Position;
-				uniforms.Covers[covers++] = glm::vec4(
-					centre.X, centre.Y, centre.Z, float(EffectiveLensRadius(laterPair, LibraryShape(laterPair)))
-				);
-			}
-			uniforms.CoverCount = glm::vec4(float(covers), 0.0f, 0.0f, 0.0f);
 			const bool sideB = draw.Mouth == 1;
 			const core::CFrame &mouthFrame = sideB ? pair.FrameB : pair.FrameA;
 			FillShapeUniforms(uniforms, shape, lens, sideB);
@@ -795,6 +798,9 @@ namespace engine::render {
 				);
 				const SDL_Rect scissor{reach.Rect.X, reach.Rect.Y, reach.Rect.Width, reach.Rect.Height};
 				const std::array ambientBindings{bindings[0], bindings[1], bindings[3]};
+				// The ambient draw reads the unlensed scene, so it leaves the
+				// pixels the mouths drawn before it lensed.
+				setCovers(0, index);
 				SDL_BindGPUGraphicsPipeline(pass, State->WormholeAmbientPipeline);
 				SDL_SetGPUScissor(pass, &scissor);
 				SDL_BindGPUFragmentSamplers(pass, 0, ambientBindings.data(), uint32_t(ambientBindings.size()));
@@ -802,6 +808,8 @@ namespace engine::render {
 				SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 				SDL_BindGPUGraphicsPipeline(pass, State->WormholePipeline);
 			}
+			// The mouths drawn after this one replace what their lenses cover.
+			setCovers(index + 1, drawCount);
 			if (table) {
 				SDL_SetGPUScissor(pass, &lensScissor);
 				SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), uint32_t(bindings.size()));

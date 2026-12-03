@@ -95,11 +95,11 @@ bool MeetsLens(vec3 origin, vec3 direction, out float enter) {
 	return discriminant >= 0.0 && -along + root >= 0.0;
 }
 
-// Whether a mouth drawn after this one lenses the pixel along `ray`: its lens
-// sphere is ahead of the eye with no scene geometry in front of it, so its
-// draw replaces whatever this one writes. `sceneDistance` is the pixel's
-// linear depth.
-bool CoveredByLater(vec3 eye, vec3 ray, float sceneDistance) {
+// Whether another mouth's lens (one of Covers) owns the pixel along `ray`:
+// its lens sphere is ahead of the eye with no scene geometry in front of it.
+// The lens draw gets the mouths drawn after it, the ambient draw those drawn
+// before it. `sceneDistance` is the pixel's linear depth.
+bool CoveredByLens(vec3 eye, vec3 ray, float sceneDistance) {
 	int count = int(pass.CoverCount.x + 0.5);
 	float eyeDepth = dot(pass.CameraDepth, vec4(eye, 1.0));
 	float rayForward = dot(pass.CameraDepth.xyz, ray);

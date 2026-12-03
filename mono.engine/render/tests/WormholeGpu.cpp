@@ -1388,3 +1388,114 @@ TEST_CASE("geometry near a mouth is lit by the far world's light", "[render][gpu
 	CHECK(nearRedder * 10 >= near * 9);
 	CHECK(farSame == far);
 }
+
+TEST_CASE("a nearer mouth's ambient light leaves a farther mouth's lens alone", "[render][gpu][wormhole][.]") {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	const core::Name pipeline("wormhole.gpu.overlap");
+	InstallPipeline(fixture.Render, pipeline);
+	const core::Name card = AddCard(fixture, "wormhole.gpu.overlap.card");
+	// A grey wall behind the far mouth, close enough for the near mouth's
+	// ambient sphere to reach it; a red room behind each far side.
+	std::vector<scene::DrawInstance> instances;
+	scene::DrawInstance wall;
+	wall.Source = 30;
+	wall.Mesh = card;
+	wall.Frame = core::CFrame(core::Vector3{0.0f, 0.0f, -3.5f});
+	wall.HalfExtent = {30.0f, 30.0f, 0.01f};
+	wall.Tint = {0.6f, 0.6f, 0.6f};
+	wall.CastShadow = false;
+	instances.push_back(wall);
+	const std::array<core::Vector3, 6> normals{{{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}};
+	for (const float room : {200.0f, -200.0f}) {
+		for (const core::Vector3 &normal : normals) {
+			scene::DrawInstance side;
+			side.Source = 40 + instances.size();
+			side.Mesh = card;
+			const glm::vec3 inward(-normal.X, -normal.Y, -normal.Z);
+			side.Frame = core::CFrame(
+				core::Vector3{room, 0.0f, 0.0f} + normal * 8.0f, glm::rotation(glm::vec3(0, 0, 1), inward)
+			);
+			side.HalfExtent = {8.0f, 8.0f, 0.01f};
+			side.Tint = {1.0f, 0.05f, 0.05f};
+			side.EmissiveTint = {1.0f, 0.05f, 0.05f};
+			side.EmissiveStrength = 2.0f;
+			side.CastShadow = false;
+			instances.push_back(side);
+		}
+	}
+	constexpr uint32_t SIDE = 64;
+	SceneTarget target{SIDE, SIDE};
+	View view;
+	view.World = 438;
+	view.WorldName = core::Name("wormhole.gpu.overlap.world");
+	view.Pipeline = pipeline;
+	view.Target = &target;
+	view.Camera.FieldOfViewRadians = 1.0f;
+	view.Camera.NearPlane = 0.05f;
+	view.Camera.FarPlane = 400.0f;
+	view.Instances = std::span(instances);
+	view.OverrideLighting = true;
+	const glm::dvec3 origin{0.0, 0.0, 10.0};
+	view.CameraFrame = core::CFrame::LookAt({0.0f, 0.0f, 10.0f}, {0.0f, 0.0f, 0.0f});
+	const glm::dvec3 farCentre{0.0, 0.0, -1.5};
+	const glm::dvec3 nearCentre{2.5, 0.0, 0.5};
+	const auto pairAt = [](const glm::dvec3 &centre, float room, uint64_t entity) {
+		scene::WormholeState pair;
+		pair.FrameA = core::CFrame{core::Vector3{float(centre.x), float(centre.y), float(centre.z)}};
+		pair.FrameB = core::CFrame{core::Vector3{room, 0.0f, 0.0f}};
+		pair.EntityA = entity;
+		pair.EntityB = entity + 1;
+		pair.Size = {1.0f, 1.0f, 1.0f};
+		pair.Depth = 0.25f;
+		pair.Softness = 0.1f;
+		return pair;
+	};
+	view.Lighting.Wormholes[0] = pairAt(farCentre, 200.0f, 1);
+	view.Lighting.Wormholes[1] = pairAt(nearCentre, -200.0f, 3);
+
+	const auto render = [&](size_t count) {
+		view.Lighting.WormholeCount = count;
+		view.Damage.Scene = true;
+		OverlayImage overlay;
+		for (int frame = 0; frame < 3; ++frame)
+			(void)fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+		return CaptureHalf(fixture.Render, OUTPUT, SIDE, SIDE);
+	};
+	const auto alone = render(1);
+	const auto both = render(2);
+	const wormhole::WormholeShape shape = wormhole::Sanitized(
+		{.Kind = wormhole::ShapeKind::Sphere, .Size = {1.0, 1.0, 1.0}, .Depth = 0.25, .Softness = 0.1}
+	);
+	const double lens = wormhole::DefaultLensRadius(shape);
+	const glm::mat4 inverse =
+		glm::inverse(scene::ResolveCamera(view.CameraFrame, view.Camera, 1.0f).ViewProjection);
+	const auto hits = [&](const glm::dvec3 &ray, const glm::dvec3 &centre, double radius) {
+		const double along = glm::dot(centre - origin, ray);
+		return along > 0.0 && glm::length(origin + ray * along - centre) < radius;
+	};
+	// The ambient reach in lens radii (WORMHOLE_AMBIENT_REACH).
+	constexpr double AMBIENT_REACH = 4.0;
+	// Far-lens pixels outside the near lens whose wall point is in the near
+	// mouth's ambient sphere: before the fix its ambient draw wrote the grey
+	// wall over them.
+	size_t checked = 0;
+	size_t same = 0;
+	for (uint32_t y = 0; y < SIDE; ++y) {
+		for (uint32_t x = 0; x < SIDE; ++x) {
+			const glm::vec2 uv{(float(x) + 0.5f) / SIDE, (float(y) + 0.5f) / SIDE};
+			const glm::vec4 clip = inverse * glm::vec4(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f, 0.5f, 1.0f);
+			const glm::dvec3 ray = glm::normalize(glm::dvec3(clip) / double(clip.w) - origin);
+			if (!hits(ray, farCentre, lens * 0.9) || hits(ray, nearCentre, lens * 1.3)) continue;
+			const glm::dvec3 point = origin + ray * ((-3.5 - origin.z) / ray.z);
+			if (glm::length(point - nearCentre) > AMBIENT_REACH * lens * 0.95) continue;
+			++checked;
+			const glm::vec3 before(alone[y * SIDE + x]);
+			const glm::vec3 after(both[y * SIDE + x]);
+			same += glm::length(after - before) <= 1e-3f + 0.02f * glm::length(before) ? 1 : 0;
+		}
+	}
+	std::cout << "wormhole overlap: checked=" << checked << " same=" << same << '\n';
+	REQUIRE(checked > 10);
+	CHECK(same == checked);
+}
