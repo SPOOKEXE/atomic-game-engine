@@ -119,6 +119,13 @@ TEST_CASE("the cloth demo's lattices simulate and draw", "[examples][deform]") {
 		if (store.Get<scene::MeshCloth>(e) == nullptr) return;
 		++capes;
 		CHECK(store.Get<scene::EditableMesh>(e)->Indices.size() == 2 * 256 * 3);
+		// Its pinned edge stays at the top: some vertex is still near y = 9.
+		const auto vertices = deform::DeformedVertices(store, e);
+		REQUIRE(vertices);
+		float highest = -1e9f;
+		for (const core::Vector3 &p : *vertices)
+			highest = std::max(highest, p.Y);
+		CHECK(highest > 8.9f);
 	});
 	CHECK(capes == 1);
 }

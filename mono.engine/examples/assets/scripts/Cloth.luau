@@ -128,11 +128,11 @@ capeCloth.Resolution = 4
 capeCloth.Rigidity = 0.1
 capeCloth.Wind = Vector3.new(0, 0, 10)
 capeCloth.Parent = cape
--- Pins along the plane's -Z edge (the plane spans -0.5 to 0.5 before Size).
+-- Pins along the plane's -Z edge, in studs in the part's frame (Size 4 by 5).
 for k = 0, 8 do
 	local pin = Instance.new("ClothPin")
-	pin.Center = Vector3.new(-0.5 + k / 8, 0, -0.5)
-	pin.Radius = 0.04
+	pin.Center = Vector3.new(-2 + k / 2, 0, -2.5)
+	pin.Radius = 0.15
 	pin.Parent = capeCloth
 end
 
