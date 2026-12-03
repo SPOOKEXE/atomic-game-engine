@@ -1343,8 +1343,10 @@ TEST_CASE("the panels render a real tick's data", "[demo]") {
 	// ground queries, event consumers, sourced volumes and physical particles
 	// run after physics, before collection. Visibility syncs once at the end
 	// of the tick and once before collection. World membership syncs before
-	// physics and again at the end of the tick.
-	REQUIRE(timings.size() == 41);
+	// physics and again at the end of the tick. Wormhole frames precede
+	// simulation, riders follow physics and the eye follows the camera; cloth
+	// and soft bodies step with simulation.
+	REQUIRE(timings.size() == 43);
 	const auto hasTiming = [&timings](const std::string_view name) {
 		return std::ranges::any_of(timings, [name](const auto &timing) { return timing.Name == name; });
 	};
@@ -1354,6 +1356,10 @@ TEST_CASE("the panels render a real tick's data", "[demo]") {
 	CHECK(hasTiming("sync-rendered-tick"));
 	CHECK(hasTiming("scene.world-membership"));
 	CHECK(hasTiming("scene.world-membership.late"));
+	for (const auto name : {"wormhole.frames", "wormhole.ride", "wormhole.camera", "deform.cloth", "deform.softbody"}) {
+		CAPTURE(name);
+		CHECK(hasTiming(name));
+	}
 	for (const auto name :
 		 {"weather.clock",
 		  "weather.terrain",
