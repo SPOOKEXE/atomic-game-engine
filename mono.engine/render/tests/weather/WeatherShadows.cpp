@@ -130,6 +130,28 @@ TEST_CASE("weather shadows cover offscreen casters and union receivers", "[rende
 	CHECK(demands.back().MaximumDistanceMetres >= plan.Casters.Size().Y * .5f);
 }
 
+TEST_CASE("weather shadows fall from the band a cloud's look draws", "[render][weather][shadows]") {
+	scene::WeatherCompute controls;
+	const auto inputs = Inputs(controls);
+	const std::array views{ViewAt({0, 5, 0})};
+	scene::Environment environment;
+	environment.CloudVolume.Height *= 2;
+	environment.CloudVolume.Thickness *= 3;
+	const WeatherLook look = WeatherLookOf(environment, controls);
+	const auto own = BuildWeatherShadowPlan(controls, inputs, {-.3f, -.9f, 0}, 1, 1, views);
+	const auto drawn = BuildWeatherShadowPlan(controls, inputs, {-.3f, -.9f, 0}, 1, 1, views, look);
+	REQUIRE(own.Enabled);
+	REQUIRE(drawn.Enabled);
+	// Receivers are shadowed from the drawn band.
+	CHECK(own.Lighting.Controls.y == Catch::Approx(controls.BaseHeightMetres));
+	CHECK(drawn.Lighting.Controls.y == Catch::Approx(look.Vertical.z));
+	CHECK(drawn.Lighting.Controls.z == Catch::Approx(look.Vertical.w));
+	CHECK(drawn.Signature != own.Signature);
+	// Casters ask for the canonical field, which is where the band reads it.
+	CHECK(drawn.Casters.Minimum.Y == own.Casters.Minimum.Y);
+	CHECK(drawn.Casters.Maximum.Y == own.Casters.Maximum.Y);
+}
+
 TEST_CASE(
 	"weather shadow updates obey cadence and immediate semantic changes", "[render][weather][shadows]"
 ) {

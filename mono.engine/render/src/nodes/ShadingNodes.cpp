@@ -1501,7 +1501,8 @@ namespace engine::render {
 				CurrentLighting.EnvironmentState.Clock.Epoch,
 				CurrentLighting.EnvironmentState.WeatherHistoryRevision
 			),
-			std::span(views.data(), viewCount)
+			std::span(views.data(), viewCount),
+			WeatherLookOf(CurrentLighting.EnvironmentState, CurrentLighting.EnvironmentState.Weather)
 		);
 		viewCount =
 			AppendWeatherShadowDemand(views, viewCount, shadowPlan, inputs->Compiled.Definition.LayerKey);

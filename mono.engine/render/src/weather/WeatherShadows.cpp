@@ -17,6 +17,12 @@ namespace engine::render {
 		constexpr float FULL_SUN_HEIGHT = .12f;
 		constexpr float MAXIMUM_FOOTPRINT_RATIO = 4.0f;
 
+		// The look's drawn band, or the weather's own when the look has none.
+		glm::vec4 DrawnVertical(const WeatherLook &look, const scene::WeatherCompute &controls) {
+			if (look.Vertical.w > look.Vertical.z) return look.Vertical;
+			return {1.0f, 0.0f, controls.BaseHeightMetres, controls.BaseHeightMetres + controls.ThicknessMetres};
+		}
+
 		uint64_t Mix(uint64_t signature, float value) {
 			return scene::MixSignature(signature, std::bit_cast<uint32_t>(value));
 		}
@@ -30,8 +36,10 @@ namespace engine::render {
 			WeatherGpuUniforms Field;
 			// `WeatherLook::Texture`.
 			glm::vec4 Texture;
+			// `WeatherLook::Vertical`: the drawn band and its map to canonical height.
+			glm::vec4 Vertical;
 		};
-		static_assert(sizeof(WeatherShadowMapUniforms) == 368);
+		static_assert(sizeof(WeatherShadowMapUniforms) == 384);
 	}
 
 	WeatherShadowPlan BuildWeatherShadowPlan(
@@ -45,6 +53,7 @@ namespace engine::render {
 	) {
 		WeatherShadowPlan plan;
 		plan.Look = look;
+		plan.Look.Vertical = DrawnVertical(look, controls);
 		if (!controls.Enabled || !controls.ShadowsEnabled || !(controls.ShadowStrength > 0) ||
 			!(controls.ShadowDistanceMetres > 0) || !(appearanceDensity > 0) || views.empty())
 			return plan;
@@ -71,8 +80,9 @@ namespace engine::render {
 		const float radius =
 			std::ceil((controls.ShadowDistanceMetres + viewSpread) / controls.CellSizeMetres) *
 			controls.CellSizeMetres;
-		const float cloudBottom = controls.BaseHeightMetres;
-		const float cloudTop = cloudBottom + controls.ThicknessMetres;
+		// The drawn layer, which the cloud's look may move and stretch.
+		const float cloudBottom = plan.Look.Vertical.z;
+		const float cloudTop = plan.Look.Vertical.w;
 		// Receiver elevation is projected along the same sunlight ray as the map.
 		// Limit the low-sun footprint and fade the whole contribution before it becomes unbounded.
 		const float casterShift = std::max(cloudTop - minimumHeight, 0.0f) *
@@ -112,14 +122,15 @@ namespace engine::render {
 			minimumHeight,
 			angleFade * footprintFade
 		};
-		const float heightTravel = controls.ThicknessMetres / toSun.Y;
+		const float heightTravel = (cloudTop - cloudBottom) / toSun.Y;
 		const float padding = controls.CellSizeMetres * 2.0f;
+		// Casters demand field residency, so their heights are canonical.
 		plan.Casters = {
 			{outer.x - outer.z + std::min(0.0f, toSun.X * heightTravel) - padding,
-			 cloudBottom - padding,
+			 controls.BaseHeightMetres - padding,
 			 outer.y - outer.z + std::min(0.0f, toSun.Z * heightTravel) - padding},
 			{outer.x + outer.z + std::max(0.0f, toSun.X * heightTravel) + padding,
-			 cloudTop + padding,
+			 controls.BaseHeightMetres + controls.ThicknessMetres + padding,
 			 outer.y + outer.z + std::max(0.0f, toSun.Z * heightTravel) + padding}
 		};
 		const uint64_t interval = std::max<uint64_t>(
@@ -141,6 +152,8 @@ namespace engine::render {
 		signature = scene::MixSignature(signature, look.SeedKey);
 		signature = Mix(signature, look.Texture.x);
 		signature = Mix(signature, look.Texture.y);
+		for (uint32_t lane = 0; lane < 4; ++lane)
+			signature = Mix(signature, plan.Look.Vertical[lane]);
 		signature = Mix(signature, controls.CondensateScale);
 		signature = Mix(signature, controls.LodError);
 		for (const auto &region : plan.Lighting.Regions)
@@ -190,23 +203,25 @@ namespace engine::render {
 		// A horizon layer casts around the receivers rather than around the extent.
 		const core::Vector3 casters = plan.Casters.Centre();
 		const glm::vec4 span = WeatherHorizontalSpan(controls, {casters.X, casters.Y, casters.Z});
+		const glm::vec4 vertical = DrawnVertical(plan.Look, controls);
 		WeatherShadowMapUniforms uniforms{
 			.Lighting = plan.Lighting,
-			.Minimum = {span.x, controls.BaseHeightMetres, span.y, controls.CellSizeMetres},
+			.Minimum = {span.x, vertical.z, span.y, controls.CellSizeMetres},
 			.Maximum =
 				{span.z,
-				 controls.BaseHeightMetres + controls.ThicknessMetres,
+				 vertical.w,
 				 span.w,
 				 weather::ExtinctionPerMetre(controls.CondensateScale) * appearanceDensity},
 			.Quality = {plan.Resolution, plan.Cascades, 64, inputs.Stateful ? 1u : 0u},
 			.OpticalError =
 				{controls.LodError,
 				 weather::ExtinctionPerMetre(controls.CondensateScale) * appearanceDensity *
-					 controls.ThicknessMetres / plan.Lighting.ToSun.y,
+					 (vertical.w - vertical.z) / plan.Lighting.ToSun.y,
 				 static_cast<float>(plan.Look.Profile),
 				 std::bit_cast<float>(plan.Look.SeedKey)},
 			.Field = inputs.Uniforms,
-			.Texture = plan.Look.Texture
+			.Texture = plan.Look.Texture,
+			.Vertical = vertical
 		};
 		if (clock && uniforms.Field.Phase.z != UINT32_MAX) {
 			uniforms.Field.Time = {};

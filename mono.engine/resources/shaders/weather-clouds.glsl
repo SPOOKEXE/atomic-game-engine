@@ -533,7 +533,8 @@ void main() {
 		float height = ProfileHeight(world, pass.Minimum.y, pass.Maximum.y);
 		float stepTransmittance = exp(-pass.ColourExtinction.w * density * stepLength);
 		float contribution = transmittance * (1.0 - stepTransmittance);
-		float sunShadow = WeatherShadowFactor(world);
+		// The shadow map covers the drawn band, so it is read at the drawn position.
+		float sunShadow = WeatherShadowFactor(pass.Eye.xyz + ray * distance);
 		vec3 light = ambientLight + sunLight * sunShadow + multipleLight * sqrt(sqrt(sunShadow));
 		scattered += contribution * light * ProfileLight(profile, height);
 		weightedDistance += contribution * distance;

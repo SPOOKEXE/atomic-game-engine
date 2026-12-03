@@ -81,7 +81,8 @@ namespace engine::render {
 	};
 
 	// appearanceDensity is the inherited density multiplied by clamped cosmetic cover.
-	// look is the drawing cloud's `WeatherLook`, so shadows follow the drawn body.
+	// look is the drawing cloud's `WeatherLook`, so shadows follow the drawn body;
+	// one with an empty drawn band (the default) draws the weather's own band.
 	[[nodiscard]] WeatherShadowPlan BuildWeatherShadowPlan(
 		const scene::WeatherCompute &controls,
 		const WeatherGpuInputs &inputs,

@@ -25,6 +25,9 @@ layout(set = 2, binding = 0) uniform Pass {
 	WeatherField Field;
 	// The drawing cloud's `WeatherLook::Texture`.
 	vec4 Texture;
+	// The drawing cloud's `WeatherLook::Vertical`: canonical y = drawn y * x + y.
+	// Minimum.y and Maximum.y are the drawn band.
+	vec4 Vertical;
 } pass;
 
 WeatherField effectiveField;
@@ -145,10 +148,12 @@ void main() {
 			uint band = min(uint((world.y - pass.Minimum.y) * 4.0 / (pass.Maximum.y - pass.Minimum.y)), 3u);
 			uint profile = uint(pass.OpticalError.z);
 			float height = ProfileHeight(world, pass.Minimum.y, pass.Maximum.y);
+			// The field and texture are read at canonical height, as the march reads them.
+			vec3 canonical = vec3(world.x, world.y * pass.Vertical.x + pass.Vertical.y, world.z);
 			float density = ProfileErode(
 				profile,
-				ProfileDensity(profile, DensityAt(ProfileSample(profile, world, pass.Minimum.w)), height),
-				world,
+				ProfileDensity(profile, DensityAt(ProfileSample(profile, canonical, pass.Minimum.w)), height),
+				canonical,
 				height,
 				pass.Minimum.w
 			);
