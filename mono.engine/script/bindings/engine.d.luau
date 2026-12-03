@@ -2929,6 +2929,17 @@ declare extern type IKCustomBoneController extends Instance with
 	Weight: number
 end
 
+declare extern type SpringBoneController extends Instance with
+	AngleLimit: number
+	ChainLength: number
+	Damping: number
+	Enabled: boolean
+	Gravity: Vector3
+	RootBone: Instance
+	Stiffness: number
+	Weight: number
+end
+
 declare extern type Wormhole extends PVInstance with
 	Depth: number
 	Destination: Instance
@@ -5216,6 +5227,7 @@ type CreatableInstances = {
 	SoftBodyLayer: SoftBodyLayer,
 	IKHierarchyBoneController: IKHierarchyBoneController,
 	IKCustomBoneController: IKCustomBoneController,
+	SpringBoneController: SpringBoneController,
 	Wormhole: Wormhole,
 	ShaderScript: ShaderScript,
 	ShaderModule: ShaderModule,

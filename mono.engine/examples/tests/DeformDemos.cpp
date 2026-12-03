@@ -142,7 +142,9 @@ TEST_CASE("the rigging demo's arm, track and tracker run", "[examples][deform]")
 	ecs::Store store("rigging.demo");
 	ecs::Scheduler systems;
 	Run(store, systems, "Rigging.luau", 30);
-	CHECK(Count(store, [&](ecs::Entity e) { return store.Get<scene::IKHierarchyChain>(e) != nullptr; }) == 1);
+	// The arm's IK chain and the tail's spring chain.
+	CHECK(Count(store, [&](ecs::Entity e) { return store.Get<scene::IKHierarchyChain>(e) != nullptr; }) == 2);
+	CHECK(Count(store, [&](ecs::Entity e) { return store.Get<scene::SpringBoneChain>(e) != nullptr; }) == 1);
 	size_t valid = 0;
 	store.EachDescendant(scene::WorkspaceOf(store), [&](ecs::Entity e) {
 		if (store.Get<scene::TrackedTriangle>(e)) valid += scene::EvaluateTracked(store, e) ? 1 : 0;

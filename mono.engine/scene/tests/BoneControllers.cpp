@@ -13,6 +13,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 
 TEST_SUITE_ID("engine.scene.bonecontrollers")
@@ -104,4 +105,42 @@ TEST_CASE("weight 0 leaves the pose and every solve records before and after", "
 	CHECK(record[0].Bone == arm.Bones[0]);
 	CHECK(record[0].Previous.Position == record[0].Current.Position);
 	CHECK(scene::SolveBoneControllers(arm.Store) == 1);
+}
+
+TEST_CASE("a spring chain trails its moving root, keeps its lengths and settles", "[ik]") {
+	Arm arm;
+	const ecs::Entity spring = arm.Store.CreateInstance(scene::SpringBoneControllerClass());
+	arm.Store.GetMutable<scene::IKHierarchyChain>(spring)->RootBone = arm.Bones[0];
+	auto *row = arm.Store.GetMutable<scene::SpringBoneChain>(spring);
+	row->Gravity = Vector3();
+	row->Stiffness = 0.1f;
+	scene::StepSpringBones(arm.Store, 1.0f / 60.0f);
+	CHECK(Distance(arm.Tip(), Vector3(0, 2, 0)) < 1e-4f);
+	// The rig jumps 1 along +X: the tip trails behind, the bones keep length.
+	arm.Store.GetMutable<scene::Transform>(arm.Rig)->Frame = CFrame(Vector3(1, 0, 0));
+	scene::StepSpringBones(arm.Store, 1.0f / 60.0f);
+	CHECK(arm.Tip().X < 0.95f);
+	CHECK(Distance(scene::ResolveBone(arm.Store, arm.Bones[2]).Position, scene::ResolveBone(arm.Store, arm.Bones[1]).Position) ==
+		  Approx(1).margin(1e-3));
+	for (int i = 0; i < 400; ++i)
+		scene::StepSpringBones(arm.Store, 1.0f / 60.0f);
+	CHECK(Distance(arm.Tip(), Vector3(1, 2, 0)) < 0.02f);
+}
+
+TEST_CASE("an angle limit holds a spring chain near its animated direction", "[ik]") {
+	Arm arm;
+	const ecs::Entity spring = arm.Store.CreateInstance(scene::SpringBoneControllerClass());
+	arm.Store.GetMutable<scene::IKHierarchyChain>(spring)->RootBone = arm.Bones[0];
+	auto *row = arm.Store.GetMutable<scene::SpringBoneChain>(spring);
+	row->Gravity = Vector3(-400, 0, 0);
+	row->Stiffness = 0.0f;
+	row->AngleLimit = 20.0f;
+	for (int i = 0; i < 120; ++i)
+		scene::StepSpringBones(arm.Store, 1.0f / 60.0f);
+	// Gravity pulls hard along -X, but each bone turns at most 20 degrees.
+	const Vector3 elbow = scene::ResolveBone(arm.Store, arm.Bones[1]).Position;
+	const Vector3 tip = arm.Tip();
+	const Vector3 d = (tip - elbow) / std::sqrt((tip - elbow).MagnitudeSquared());
+	CHECK(std::acos(std::clamp(d.Y, -1.0f, 1.0f)) * 180.0f / 3.14159265f <= 20.5f);
+	CHECK(tip.X < -0.2f);
 }

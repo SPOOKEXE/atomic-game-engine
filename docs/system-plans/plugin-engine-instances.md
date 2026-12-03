@@ -34,8 +34,8 @@ A `ClothLattice` is a grid. Garments are arbitrary meshes.
 
 ## 4. Soft bones
 
-- `SpringBoneController` beside the IK controllers: a bone chain (hierarchy or custom, as the IK controllers take them) whose bones swing under gravity with stiffness, damping and angle limits.
-- Optional dual-quaternion skinning of a mesh region along the chain (`DeformKernels.DualQuaternionSkin`), for a part that must keep its volume when folded.
+- `SpringBoneController` beside the IK controllers: the bone chain its RootBone and ChainLength name swings after its animated pose, with Gravity, Stiffness back to the pose, Damping, an AngleLimit per joint and a blend Weight. It remembers the animated pose it started from, so a bone nothing animates does not drift.
+- Still to do: dual-quaternion skinning of a mesh region along the chain (`DeformKernels.DualQuaternionSkin`), for a part that must keep its volume when folded; today the mesh follows the chain through ordinary skinning.
 
 ## 5. Skin detail painting
 
@@ -62,7 +62,7 @@ A `ClothLattice` is a grid. Garments are arbitrary meshes.
 - [x] 1. In-place soft bodies: `SoftBody.DeformInPlace` and `KeepVolume`, `scene::EditableMeshFit`, `MeshTracker` rest poses, and `MeshSoftBody` for any part
 - [x] 2. Mesh cloth: `MeshCloth` and `ClothPin` (contact with a skinned body's surface still to do)
 - [x] 3. Soft tissue: `SoftTissue` and `SoftTissueRegion`, `ParticleSystem` clusters
-- [ ] 4. Soft bones
+- [x] 4. Soft bones: `SpringBoneController` (dual-quaternion region skinning still to do)
 - [ ] 5. Skin detail painting
 - [ ] 6. Display geometry
 - [ ] 7. Mesh raycasts and surface points

@@ -2720,6 +2720,17 @@ declare interface IKCustomBoneController extends Instance {
 	Weight: number;
 }
 
+declare interface SpringBoneController extends Instance {
+	AngleLimit: number;
+	ChainLength: number;
+	Damping: number;
+	Enabled: boolean;
+	Gravity: Vector3;
+	RootBone: Instance;
+	Stiffness: number;
+	Weight: number;
+}
+
 declare interface Wormhole extends PVInstance {
 	Depth: number;
 	Destination: Instance;
@@ -4785,6 +4796,7 @@ declare const Instance: {
 		(className: "SoftBodyLayer", parent?: Instance): SoftBodyLayer;
 		(className: "IKHierarchyBoneController", parent?: Instance): IKHierarchyBoneController;
 		(className: "IKCustomBoneController", parent?: Instance): IKCustomBoneController;
+		(className: "SpringBoneController", parent?: Instance): SpringBoneController;
 		(className: "Wormhole", parent?: Instance): Wormhole;
 		(className: "ShaderScript", parent?: Instance): ShaderScript;
 		(className: "ShaderModule", parent?: Instance): ShaderModule;

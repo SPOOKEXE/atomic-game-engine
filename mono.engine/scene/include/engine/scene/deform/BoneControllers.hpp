@@ -76,6 +76,27 @@ namespace engine::scene {
 		ecs::Entity Bones[IK_CUSTOM_CAPACITY] = {};
 	};
 
+	// A bone chain that swings: each joint after the root trails its animated
+	// place with inertia, sags under Gravity, is pulled back by Stiffness and
+	// slowed by Damping, keeps its bone's length, and turns no further than
+	// AngleLimit from the animated direction. The chain comes from the
+	// controller's IKHierarchyChain (RootBone and ChainLength). A tail, a
+	// ponytail, an antenna, a soft part on a chain.
+	struct SpringBoneChain {
+		// Per second squared, in the world.
+		core::Vector3 Gravity{0.0f, -20.0f, 0.0f};
+		// How hard each joint is pulled to its animated place, 0 to 1.
+		float Stiffness = 0.2f;
+		// How much of a joint's velocity is lost each tick, 0 to 1.
+		float Damping = 0.15f;
+		// Degrees a bone may turn from its animated direction; 0 is no limit.
+		float AngleLimit = 0.0f;
+		// 0 leaves the animated pose, 1 is the full swing.
+		float Weight = 1.0f;
+		bool Enabled = true;
+		uint8_t Reserved[3] = {};
+	};
+
 	const core::Name &IKSolverEnum();
 
 	ecs::ClassId IKHierarchyBoneControllerClass();
@@ -99,8 +120,13 @@ namespace engine::scene {
 	// Solves every enabled AutoTick controller.
 	size_t SolveBoneControllers(ecs::Store &store);
 
-	// Adds `scene.ik` to PreRender after `evaluate-animations` and before
-	// `resolve-bones` where those are present.
+	// Steps every enabled spring bone chain by `dt` seconds. Returns how many.
+	size_t StepSpringBones(ecs::Store &store, float dt);
+
+	ecs::ClassId SpringBoneControllerClass();
+
+	// Adds `scene.ik` (IK controllers, then spring chains) to PreRender after
+	// `evaluate-animations` and before `resolve-bones` where those are present.
 	void RegisterBoneControllerSystem(ecs::Scheduler &scheduler);
 
 	struct BoneInterpolation {

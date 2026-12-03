@@ -8,6 +8,9 @@
 --   a track    a closed Catmull-Rom Spline through eight posts, swept into a
 --              tube by GeometryService, with a cart riding it at a steady speed
 --              by arc length and turned along it by FrameAt
+--   a tail     a SpringBoneController on a chain of five bones under a part
+--              that sways side to side: the chain swings after it, sags and
+--              settles, held within 35 degrees of straight at each joint
 --   a tracker  a turning torus (a lathed circle) with a MeshTracker and
 --              TrackSurface points scattered over it; a marker follows each,
 --              riding the surface as the part turns, and a white marker reads
@@ -72,6 +75,34 @@ arm.Solver = Enum.IKSolver.Fabrik
 -- Solved by hand below, so the knuckles read the frame just solved.
 arm.AutoTick = false
 arm.Parent = workspace
+
+-- The tail: five bones up +Y under a swaying rig, swung by a spring.
+local tailRig = Instance.new("SkinnedMeshPart")
+tailRig.Name = "TailRig"
+tailRig.Anchored = true
+tailRig.CanCollide = false
+tailRig.Transparency = 1
+tailRig.Position = Vector3.new(-10, 1, 8)
+tailRig.Parent = workspace
+local tailBones: { Bone } = {}
+local tailMarkers = {}
+local tailParent: Instance = tailRig
+for i = 1, 5 do
+	local bone = Instance.new("Bone")
+	bone.Name = `TailBone{i}`
+	bone.RestCFrame = CFrame.new(0, if i == 1 then 0 else 1.2, 0)
+	bone.Parent = tailParent
+	tailParent = bone
+	table.insert(tailBones, bone)
+	table.insert(tailMarkers, Marker(`TailBead{i}`, 0.45, Color3.fromRGB(120, 220, 160)))
+end
+local tail = Instance.new("SpringBoneController")
+tail.Name = "Tail"
+tail.RootBone = tailBones[1]
+tail.Stiffness = 0.06
+tail.Damping = 0.08
+tail.AngleLimit = 35
+tail.Parent = workspace
 
 -- The track: a closed spline through eight posts, swept into a tube.
 local points = {}
@@ -149,6 +180,10 @@ RunService.Heartbeat:Connect(function(dt: number)
 	cart.CFrame = frame * CFrame.new(0, 0.5, 0)
 
 	torus.CFrame = CFrame.new(20, 4, 0) * CFrame.Angles(elapsed * 0.4, elapsed * 0.7, 0)
+	tailRig.Position = Vector3.new(-10 + 3 * math.sin(elapsed * 1.7), 1, 8)
+	for i, bone in tailBones do
+		tailMarkers[i].Position = (bone :: any).TransformedWorldCFrame.Position
+	end
 	for i, point in tracked do
 		riders[i].Position = (point :: any).Position + (point :: any).Normal * 0.2
 	end

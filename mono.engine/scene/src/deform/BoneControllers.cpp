@@ -66,6 +66,10 @@ namespace engine::scene {
 		return ecs::Classes::Find(core::Name("IKHierarchyBoneController"));
 	}
 
+	ecs::ClassId SpringBoneControllerClass() {
+		return ecs::Classes::Find(core::Name("SpringBoneController"));
+	}
+
 	ecs::ClassId IKCustomBoneControllerClass() {
 		return ecs::Classes::Find(core::Name("IKCustomBoneController"));
 	}
@@ -166,6 +170,118 @@ namespace engine::scene {
 		return true;
 	}
 
+	namespace {
+		// A spring chain's simulated joints, and the animated pose it last
+		// started from and wrote, by (world, controller).
+		struct SpringState {
+			std::vector<Vector3> Position, Previous;
+			std::vector<CFrame> Base, Written;
+		};
+
+		std::map<std::pair<uint64_t, uint64_t>, SpringState> &Springs() {
+			static std::map<std::pair<uint64_t, uint64_t>, SpringState> springs;
+			return springs;
+		}
+
+		bool Same(const CFrame &a, const CFrame &b) {
+			return a.Position == b.Position && a.QuaternionW == b.QuaternionW && a.QuaternionX == b.QuaternionX &&
+				   a.QuaternionY == b.QuaternionY && a.QuaternionZ == b.QuaternionZ;
+		}
+
+		Vector3 Unit(const Vector3 &v) {
+			const float l = std::sqrt(v.MagnitudeSquared());
+			return l > 1e-9f ? v / l : Vector3(0, -1, 0);
+		}
+	}
+
+	size_t StepSpringBones(ecs::Store &store, float dt) {
+		std::vector<ecs::Entity> controllers;
+		store.Query<const SpringBoneChain>().Each([&](ecs::Entity e, const SpringBoneChain &row) {
+			if (row.Enabled) controllers.push_back(e);
+		});
+		std::sort(controllers.begin(), controllers.end(), [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; });
+		if (!(dt > 0.0f)) return 0;
+		size_t stepped = 0;
+		for (const ecs::Entity controller : controllers) {
+			const SpringBoneChain row = *store.Get<SpringBoneChain>(controller);
+			const std::vector<ecs::Entity> chain = BoneChainOf(store, controller);
+			if (chain.size() < 2) continue;
+			SpringState *state = nullptr;
+			{
+				std::lock_guard guard(Lock());
+				state = &Springs()[{store.Identity(), controller.Id}];
+			}
+			const size_t n = chain.size();
+			const bool fresh = state->Base.size() != n;
+			if (fresh) {
+				state->Base.assign(n, CFrame());
+				state->Written.assign(n, CFrame());
+			}
+			// The animated pose: what animation wrote this tick, or the base
+			// this chain started from when nothing rewrote the bone.
+			for (size_t i = 0; i < n; ++i) {
+				Bone *bone = store.GetMutable<Bone>(chain[i]);
+				if (fresh || !Same(bone->Transform, state->Written[i])) state->Base[i] = bone->Transform;
+				bone->Transform = state->Base[i];
+			}
+			std::vector<CFrame> worlds(n);
+			std::vector<Vector3> animated(n);
+			for (size_t i = 0; i < n; ++i) {
+				worlds[i] = ResolveBone(store, chain[i]);
+				animated[i] = worlds[i].Position;
+			}
+			if (fresh || state->Position.size() != n) {
+				state->Position = animated;
+				state->Previous = animated;
+			}
+
+			std::vector<Vector3> &p = state->Position, &prev = state->Previous;
+			p[0] = prev[0] = animated[0];
+			const float keep = 1.0f - std::clamp(row.Damping, 0.0f, 1.0f);
+			const float pull = std::clamp(row.Stiffness, 0.0f, 1.0f);
+			const float limit = row.AngleLimit > 0.0f ? row.AngleLimit * 3.14159265f / 180.0f : 0.0f;
+			for (size_t i = 1; i < n; ++i) {
+				const Vector3 velocity = (p[i] - prev[i]) * keep;
+				prev[i] = p[i];
+				Vector3 next = p[i] + velocity + row.Gravity * (dt * dt);
+				next = next + (animated[i] - next) * pull;
+				// Its bone's length from the joint before it, and its turn
+				// from the animated direction limited.
+				const float length = std::sqrt((animated[i] - animated[i - 1]).MagnitudeSquared());
+				Vector3 direction = Unit(next - p[i - 1]);
+				if (limit > 0.0f) {
+					const Vector3 rest = Unit(animated[i] - animated[i - 1]);
+					const float angle = std::acos(std::clamp(direction.Dot(rest), -1.0f, 1.0f));
+					if (angle > limit) {
+						// Back along the arc toward the animated direction.
+						const Vector3 axis = rest.Cross(direction);
+						const float axisLength = std::sqrt(axis.MagnitudeSquared());
+						if (axisLength > 1e-6f) {
+							const Vector3 a = axis / axisLength;
+							direction = rest * std::cos(limit) + a.Cross(rest) * std::sin(limit);
+						} else {
+							direction = rest;
+						}
+					}
+				}
+				p[i] = p[i - 1] + direction * length;
+			}
+
+			// The bones turned onto the simulated joints, blended by Weight.
+			const std::vector<CFrame> solved = kin::Aim(worlds, p);
+			for (size_t i = 0; i < n; ++i) {
+				Bone *bone = store.GetMutable<Bone>(chain[i]);
+				const CFrame local = bone->Rest * bone->Transform;
+				const CFrame parent = ResolveBone(store, chain[i]) * local.Inverse();
+				const CFrame wanted = bone->Rest.Inverse() * parent.Inverse() * solved[i];
+				bone->Transform = Blend(bone->Transform, wanted, row.Weight);
+				state->Written[i] = bone->Transform;
+			}
+			++stepped;
+		}
+		return stepped;
+	}
+
 	size_t SolveBoneControllers(ecs::Store &store) {
 		std::vector<ecs::Entity> controllers;
 		store.Query<const IKBoneController>().Each([&](ecs::Entity e, const IKBoneController &settings) {
@@ -183,7 +299,10 @@ namespace engine::scene {
 		scheduler.Add(
 			"scene.ik",
 			ecs::Phase::PreRender,
-			[](ecs::Store &store) { (void)SolveBoneControllers(store); },
+			[](ecs::Store &store) {
+				(void)SolveBoneControllers(store);
+				(void)StepSpringBones(store, store.Time().Delta);
+			},
 			ecs::SystemOrder{{}, {}, {"resolve-bones"}, {"evaluate-animations"}}
 		);
 	}
@@ -198,6 +317,7 @@ namespace engine::scene {
 		ecs::Components::Register<IKBoneController>("scene.IKBoneController");
 		ecs::Components::Register<IKHierarchyChain>("scene.IKHierarchyChain");
 		ecs::Components::Register<IKCustomChain>("scene.IKCustomChain");
+		ecs::Components::Register<SpringBoneChain>("scene.SpringBoneChain");
 	}
 
 	void RegisterBoneControllerClasses(ecs::ClassId instance) {
@@ -233,6 +353,21 @@ namespace engine::scene {
 		);
 		settings(custom);
 		TagDeclaredProperties(custom, core::Name("Animation"));
+
+		const ecs::ClassId spring = ecs::Classes::Register(
+			"SpringBoneController",
+			instance,
+			std::array{ecs::Components::Of<SpringBoneChain>(), ecs::Components::Of<IKHierarchyChain>()}
+		);
+		ecs::Classes::Property<&IKHierarchyChain::RootBone>(spring, "RootBone");
+		ecs::Classes::Property<&IKHierarchyChain::ChainLength>(spring, "ChainLength");
+		ecs::Classes::Property<&SpringBoneChain::Gravity>(spring, "Gravity");
+		ecs::Classes::ClampedProperty<&SpringBoneChain::Stiffness, 0.0f, 1.0f>(spring, "Stiffness");
+		ecs::Classes::ClampedProperty<&SpringBoneChain::Damping, 0.0f, 1.0f>(spring, "Damping");
+		ecs::Classes::ClampedProperty<&SpringBoneChain::AngleLimit, 0.0f, 180.0f>(spring, "AngleLimit");
+		ecs::Classes::ClampedProperty<&SpringBoneChain::Weight, 0.0f, 1.0f>(spring, "Weight");
+		ecs::Classes::Property<&SpringBoneChain::Enabled>(spring, "Enabled");
+		TagDeclaredProperties(spring, core::Name("Animation"));
 	}
 
 	std::optional<float> BoneControllerError(const ecs::Store &store, ecs::Entity controller) {
