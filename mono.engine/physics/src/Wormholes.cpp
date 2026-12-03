@@ -334,6 +334,41 @@ namespace engine::physics {
 			return pair.State.RemoteSide == IndexOf(side);
 		}
 
+		// Advances a rider by `seconds`. A rider that would leave through a
+		// stand-in is the far world's to finish, so it stops inside the throat
+		// instead: at the longest halving of `seconds` that keeps it in, which
+		// takes it at least half way to the far edge each tick and so across
+		// w = 0 however short the throat and however long the tick. It then
+		// waits there for its handoff to seal. The returned step never leaves
+		// through a stand-in.
+		wormhole::RiderStep AdvanceHeld(
+			const Pair &pair, wormhole::WormholeRider &rider, wormhole::RiderAxes &axes, double seconds
+		) {
+			const wormhole::WormholeRider before = rider;
+			const wormhole::RiderAxes axesBefore = axes;
+			const wormhole::MarchSettings settings = wormhole::RiderSettings(pair.Shape);
+			const wormhole::RiderStep step = wormhole::AdvanceOrientedRider(pair.Shape, rider, axes, seconds, settings);
+			if (!step.Left || !Remote(pair, step.LeftSide)) return step;
+			rider = before;
+			axes = axesBefore;
+			double part = seconds;
+			for (int halving = 0; halving < 30; ++halving) {
+				part *= 0.5;
+				wormhole::WormholeRider trial = before;
+				wormhole::RiderAxes trialAxes = axesBefore;
+				const wormhole::RiderStep held =
+					wormhole::AdvanceOrientedRider(pair.Shape, trial, trialAxes, part, settings);
+				if (held.Lost) break;
+				if (held.Left) continue;
+				rider = trial;
+				axes = trialAxes;
+				return held;
+			}
+			wormhole::RiderStep stay;
+			stay.W = rider.State.Position.W;
+			return stay;
+		}
+
 		// The earliest capture over every mouth this world owns. A stand-in's
 		// surroundings are another world's, so nothing here enters through it.
 		// The segment's start is taken against the mouth where it was at the
@@ -788,8 +823,6 @@ namespace engine::physics {
 			}
 			wormhole::WormholeRider rider = LoadRider(stored);
 			wormhole::RiderAxes axes = LoadAxes(stored);
-			const wormhole::WormholeRider before = rider;
-			const wormhole::RiderAxes axesBefore = axes;
 			const MouthSide entry = SideFromIndex(stored.EntrySide);
 			if (stored.Kind == scene::WormholeRiderKind::Character) {
 				// Forward along the throat: the move input, read in the entry
@@ -805,15 +838,7 @@ namespace engine::physics {
 						rider.Speed = 0.0;
 				}
 			}
-			const wormhole::RiderStep step = wormhole::AdvanceOrientedRider(
-				pair->Shape, rider, axes, seconds, wormhole::RiderSettings(pair->Shape)
-			);
-			// Leaving through a stand-in is the far world's to finish: the
-			// rider waits at the edge of the throat for its handoff to seal.
-			if (step.Left && Remote(*pair, step.LeftSide)) {
-				rider = before;
-				axes = axesBefore;
-			}
+			const wormhole::RiderStep step = AdvanceHeld(*pair, rider, axes, seconds);
 			StoreRider(stored, rider, axes);
 			UpdateAuthority(store, entity, stored, *pair);
 			if (step.Lost) {
@@ -915,10 +940,8 @@ namespace engine::physics {
 			stored.Angular = stored.Angular - entry.Angular;
 			wormhole::WormholeRider rider = started->first;
 			wormhole::RiderAxes axes = started->second;
-			const wormhole::RiderStep step = wormhole::AdvanceOrientedRider(
-				capture.Into->Shape, rider, axes, seconds * (1.0 - capture.Fraction),
-				wormhole::RiderSettings(capture.Into->Shape)
-			);
+			const wormhole::RiderStep step =
+				AdvanceHeld(*capture.Into, rider, axes, seconds * (1.0 - capture.Fraction));
 			StoreRider(stored, rider, axes);
 			UpdateAuthority(store, entity, stored, *capture.Into);
 			++captured;
