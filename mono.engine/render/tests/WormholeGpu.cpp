@@ -19,10 +19,12 @@
 #include <engine/testing/Suite.hpp>
 #include <engine/wormhole/LensTable.hpp>
 #include <engine/wormhole/March.hpp>
+#include <engine/wormhole/Traverse.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <glm/gtc/packing.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -31,6 +33,8 @@
 #include <numbers>
 #include <optional>
 #include <span>
+#include <string_view>
+#include <vector>
 
 TEST_SUITE_ID("engine.render.wormholegpu")
 TEST_DEPENDS("engine.graph.pipelinedocument")
@@ -614,5 +618,233 @@ TEST_CASE("an observer sees one copy of a throat rider, shrinking as it sinks", 
 		CHECK(blobs == 1);
 		CHECK(count < previous);
 		previous = count;
+	}
+}
+
+namespace {
+	// The most one frame-to-frame change may exceed the larger of its two
+	// neighbours by. A route switch that pops changes the picture in one
+	// frame and not the next: an exit that skipped the sphere's half-turn
+	// roll measured 11x, smooth flights through every shape stay under 1.2.
+	constexpr double FLIGHT_POP_RATIO = 4.0;
+	// Added to the neighbours, so frames that barely change (a far wall
+	// sliding a few texels) are not divisors that turn noise into a pop.
+	constexpr double FLIGHT_POP_FLOOR = 0.005;
+
+	// One eye flown along +Z through mouth A of a pair whose mouth B has the
+	// same orientation, stepped the way `physics::TraverseWormholeCameras`
+	// steps a camera: straight in world until its segment enters the capture
+	// region, then a rider on the surface, then straight again from where it
+	// leaves. Returns the per-frame eye for the renderer.
+	struct EyeFlight {
+		wormhole::WormholeShape Shape;
+		core::Vector3 MouthB;
+		glm::dvec3 Position;
+		glm::dvec3 Velocity;
+		bool OnSideB = false;
+		std::optional<wormhole::WormholeRider> Rider;
+		wormhole::RiderAxes Axes;
+		// The trip's turn, applied to the eye's look and up when it leaves,
+		// as `TraverseWormholeCameras` does: a sphere's straight pass rolls
+		// the view half a turn about the pass axis.
+		glm::dmat3 Turn{1.0};
+
+		glm::dvec3 Reflection() const {
+			const wormhole::Double3 r = wormhole::ChartReflection(Shape.Kind);
+			return {r.X, r.Y, r.Z};
+		}
+
+		// World of a chart point on `sideB`.
+		glm::dvec3 World(wormhole::Double3 chart, bool sideB) const {
+			const glm::dvec3 local{chart.X, chart.Y, chart.Z};
+			return sideB ? glm::dvec3(MouthB.X, MouthB.Y, MouthB.Z) + Reflection() * local : local;
+		}
+
+		// Advances one frame of `seconds`; false once lost.
+		bool Step(double seconds) {
+			const wormhole::MarchSettings settings = wormhole::RiderSettings(Shape);
+			if (!Rider && !OnSideB) {
+				const glm::dvec3 to = Position + Velocity * seconds;
+				const auto hit = wormhole::FirstCapture(
+					Shape, {Position.x, Position.y, Position.z}, {to.x, to.y, to.z}
+				);
+				if (!hit) {
+					Position = to;
+					return true;
+				}
+				const glm::dvec3 at = Position + (to - Position) * *hit;
+				Rider = wormhole::EnterRider(
+					Shape, wormhole::MouthSide::A, {at.x, at.y, at.z}, {Velocity.x, Velocity.y, Velocity.z}
+				);
+				if (!Rider) return false;
+				Axes = {};
+				wormhole::TransportAxes(Shape, Rider->State, Axes);
+				seconds *= 1.0 - *hit;
+			}
+			if (Rider) {
+				const wormhole::RiderStep step =
+					wormhole::AdvanceOrientedRider(Shape, *Rider, Axes, seconds, settings);
+				if (step.Lost) return false;
+				if (!step.Left) return true;
+				OnSideB = step.LeftSide == wormhole::MouthSide::B;
+				Position = World(step.Position, OnSideB);
+				const glm::dvec3 velocity{step.Velocity.X, step.Velocity.Y, step.Velocity.Z};
+				Velocity = OnSideB ? Reflection() * velocity : velocity;
+				const std::array<wormhole::Double3, 3> rotation = wormhole::AxesRotation(Axes);
+				glm::dmat3 carried{1.0};
+				for (int axis = 0; axis < 3; ++axis)
+					carried[axis] = glm::dvec3(rotation[axis].X, rotation[axis].Y, rotation[axis].Z);
+				glm::dmat3 reflect{1.0};
+				for (int axis = 0; axis < 3; ++axis)
+					reflect[axis][axis] = Reflection()[axis];
+				if (OnSideB) Turn = reflect * carried;
+				Rider.reset();
+				seconds = step.RemainingSeconds;
+			}
+			Position += Velocity * seconds;
+			return true;
+		}
+
+		// The camera frame and eye state the renderer is handed this frame.
+		void Fill(View &view) const {
+			view.Lighting.WormholeEye = {};
+			glm::dvec3 at = Position;
+			if (Rider) {
+				const wormhole::Double4 &p = Rider->State.Position;
+				at = World(p.Spatial(), p.W > 0.0);
+				scene::WormholeEyeState &eye = view.Lighting.WormholeEye;
+				eye.Inside = true;
+				eye.Pair = 0;
+				eye.EntrySide = 0;
+				const double position[4] = {p.X, p.Y, p.Z, p.W};
+				for (size_t index = 0; index < 4; ++index)
+					eye.Position[index] = float(position[index]);
+				for (size_t axis = 0; axis < 3; ++axis) {
+					const wormhole::Double4 &value = Axes.Axes[axis];
+					const double parts[4] = {value.X, value.Y, value.Z, value.W};
+					for (size_t index = 0; index < 4; ++index)
+						eye.Axes[4 * axis + index] = float(parts[index]);
+				}
+			}
+			const core::Vector3 eye{float(at.x), float(at.y), float(at.z)};
+			const glm::dvec3 look = Turn * glm::dvec3(0.0, 0.0, 1.0);
+			const glm::dvec3 up = Turn * glm::dvec3(0.0, 1.0, 0.0);
+			view.CameraFrame = core::CFrame::LookAt(
+				eye, eye + core::Vector3{float(look.x), float(look.y), float(look.z)},
+				core::Vector3{float(up.x), float(up.y), float(up.z)}
+			);
+		}
+	};
+}
+
+TEST_CASE("an eye flown through each shape has no frame-to-frame pop", "[render][gpu][wormhole][.]") {
+	test_support::SetWormholeSynchronousBakeForTests(true);
+	struct Reset {
+		~Reset() { test_support::SetWormholeSynchronousBakeForTests(false); }
+	} reset;
+	FixtureDevice fixture;
+	fixture.Initialise();
+	const core::Name pipeline("wormhole.gpu.flight");
+	InstallPipeline(fixture.Render, pipeline);
+	const core::Name card("wormhole.gpu.flight.card");
+	assets::MeshData mesh;
+	mesh.Vertices = {
+		{{-1.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 1.0f}},
+		{{1.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 1.0f}},
+		{{1.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f}},
+		{{-1.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f}},
+	};
+	mesh.Indices = {0, 1, 2, 0, 2, 3};
+	mesh.ComputeBounds();
+	REQUIRE(fixture.Render.AddMesh(card, mesh));
+
+	// A grid of coloured cards on a wall ahead of each mouth, facing it, so
+	// any jump in the picture shows as a large change in many pixels.
+	std::vector<scene::DrawInstance> instances;
+	for (int world = 0; world < 2; ++world) {
+		for (int row = -3; row <= 3; ++row) {
+			for (int column = -3; column <= 3; ++column) {
+				scene::DrawInstance tile;
+				tile.Source = 100 + instances.size();
+				tile.Mesh = card;
+				tile.Frame = core::CFrame(
+					core::Vector3{float(world * 200 + column * 3), float(row * 3), 12.0f},
+					glm::angleAxis(std::numbers::pi_v<float>, glm::vec3(0, 1, 0))
+				);
+				tile.HalfExtent = {1.5f, 1.5f, 0.01f};
+				const float hue = float((row + 3) * 7 + column + 3) / 49.0f;
+				tile.Tint = {0.2f + 0.8f * hue, 0.2f + 0.8f * (1.0f - hue), world == 0 ? 0.9f : 0.1f};
+				tile.CastShadow = false;
+				instances.push_back(tile);
+			}
+		}
+	}
+	constexpr uint32_t SIDE = 64;
+	SceneTarget target{SIDE, SIDE};
+	View view;
+	view.World = 434;
+	view.WorldName = core::Name("wormhole.gpu.flight.world");
+	view.Pipeline = pipeline;
+	view.Target = &target;
+	view.Camera.FieldOfViewRadians = 1.2f;
+	view.Camera.NearPlane = 0.02f;
+	view.Camera.FarPlane = 400.0f;
+	view.Instances = std::span(instances);
+	view.OverrideLighting = true;
+
+	for (const ShapeCase &shapeCase : CASES) {
+		if (std::string_view(shapeCase.Name) == "studio-disc") continue;
+		INFO(shapeCase.Name);
+		scene::WormholeState pair;
+		pair.FrameB = core::CFrame{core::Vector3{200.0f, 0.0f, 0.0f}};
+		pair.EntityA = 1;
+		pair.EntityB = 2;
+		pair.Size = shapeCase.Size;
+		pair.Depth = shapeCase.Depth;
+		pair.Squash = shapeCase.Squash;
+		pair.Softness = shapeCase.Softness;
+		pair.Shape = shapeCase.Shape;
+		view.Lighting.Wormholes[0] = pair;
+		view.Lighting.WormholeCount = 1;
+		const wormhole::WormholeShape shape = wormhole::Sanitized(LibraryShapeOf(shapeCase));
+		const bool torus = shape.Kind == wormhole::ShapeKind::Torus;
+		EyeFlight flight{
+			.Shape = shape,
+			.MouthB = pair.FrameB.Position,
+			.Position = {torus ? shape.Size.X : 0.0, 0.05, -3.0},
+			.Velocity = {0.0, 0.0, 3.0},
+		};
+		std::vector<glm::vec4> previous;
+		std::vector<double> changes;
+		bool rode = false;
+		for (int frame = 0; frame < 120; ++frame) {
+			REQUIRE(flight.Step(1.0 / 60.0));
+			rode = rode || flight.Rider.has_value();
+			flight.Fill(view);
+			view.Damage.Scene = true;
+			OverlayImage overlay;
+			(void)fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+			std::vector<glm::vec4> pixels = CaptureHalf(fixture.Render, OUTPUT, SIDE, SIDE);
+			if (!previous.empty()) {
+				double sum = 0.0;
+				for (size_t index = 0; index < pixels.size(); ++index) {
+					const glm::vec3 delta = glm::abs(glm::vec3(pixels[index]) - glm::vec3(previous[index]));
+					sum += double(delta.r + delta.g + delta.b) / 3.0;
+				}
+				changes.push_back(sum / double(pixels.size()));
+			}
+			previous = std::move(pixels);
+		}
+		REQUIRE(rode);
+		CHECK(flight.OnSideB);
+		// A pop is a change much larger than both of its neighbours: approaching
+		// the lens changes the picture fast, but smoothly.
+		double worst = 0.0;
+		for (size_t index = 1; index + 1 < changes.size(); ++index) {
+			const double around = std::max(changes[index - 1], changes[index + 1]);
+			worst = std::max(worst, changes[index] / (around + FLIGHT_POP_FLOOR));
+		}
+		std::cout << "wormhole flight " << shapeCase.Name << ": worst change over its neighbours=" << worst << '\n';
+		CHECK(worst <= FLIGHT_POP_RATIO);
 	}
 }
