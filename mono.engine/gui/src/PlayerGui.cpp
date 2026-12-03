@@ -52,6 +52,13 @@ namespace engine::gui {
 			std::string Parent;
 		};
 
+		// A client-made instance parented under a server source row. The client
+		// draws and scripts read only the copy, so it moves under its parent's copy.
+		struct StrayChild {
+			Entity Child;
+			Entity SourceParent;
+		};
+
 		struct CollectorCopy {
 			core::Name Origin{};
 			Entity Source{};
@@ -60,6 +67,7 @@ namespace engine::gui {
 			// The source walk and the store state it was taken from. It depends
 			// only on the tree, locality and names, so it is reused while those repeat.
 			std::vector<SourceNode> Sources{};
+			std::vector<StrayChild> Strays{};
 			Entity SourcesRoot{};
 			uint64_t SourcesIdentity = 0;
 			uint64_t SourcesLayout = 0;
@@ -221,16 +229,21 @@ namespace engine::gui {
 			Entity source,
 			std::string path,
 			std::string parent,
-			std::vector<SourceNode> &out
+			std::vector<SourceNode> &out,
+			std::vector<StrayChild> &strays
 		) {
 			out.push_back({source, path, std::move(parent)});
 			size_t index = 0;
 			store.EachChild(source, [&](Entity child) {
-				if (ecs::IsClientLocalInstance(store, child) || store.Has<ecs::NotArchivable>(child)) return;
+				if (ecs::IsClientLocalInstance(store, child) || ecs::Store::IsPredicted(child)) {
+					strays.push_back({child, source});
+					return;
+				}
+				if (store.Has<ecs::NotArchivable>(child)) return;
 				// Sibling position only disambiguates equal names inside this copy.
 				const auto childPath = path + "/" + std::string(store.InstanceNameOf(child).Text()) + ":" +
 									   std::to_string(index++);
-				SourceNodes(store, child, childPath, path, out);
+				SourceNodes(store, child, childPath, path, out, strays);
 			});
 		}
 
@@ -292,7 +305,8 @@ namespace engine::gui {
 				collector.SourcesIdentity != store.Identity() ||
 				collector.SourcesLayout != store.LayoutRevision() || collector.SourcesNames != nameVersion) {
 				collector.Sources.clear();
-				SourceNodes(store, collector.Source, "", "", collector.Sources);
+				collector.Strays.clear();
+				SourceNodes(store, collector.Source, "", "", collector.Sources, collector.Strays);
 				collector.SourcesRoot = collector.Source;
 				collector.SourcesIdentity = store.Identity();
 				collector.SourcesLayout = store.LayoutRevision();
@@ -382,6 +396,14 @@ namespace engine::gui {
 				}
 				SyncComponents(store, node, false);
 				SyncAttributes(store, node);
+			}
+			// After the loop so a source added this refresh already has its copy.
+			// The move bumps the layout revision, so the next refresh rewalks;
+			// a stray whose parent has no copy yet waits in the list until then.
+			for (const auto &stray : collector.Strays) {
+				if (!store.Alive(stray.Child) || store.ParentOf(stray.Child) != stray.SourceParent) continue;
+				const Entity copy = FindPlayerGuiCopy(store, stray.SourceParent);
+				if (copy != ecs::NULL_ENTITY) store.SetParent(stray.Child, copy);
 			}
 		}
 
