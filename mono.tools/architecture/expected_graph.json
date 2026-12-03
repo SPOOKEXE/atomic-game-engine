@@ -579,7 +579,8 @@
         "ecs",
         "parallel",
         "scene",
-        "spatial"
+        "spatial",
+        "wormhole"
       ]
     },
     "procedural": {

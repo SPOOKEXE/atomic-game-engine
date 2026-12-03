@@ -163,6 +163,11 @@ namespace engine::scene {
 		std::array<WormholeState, MAX_SCENE_WORMHOLES> Wormholes{};
 		// Number of leading entries in Wormholes selected for this presentation frame.
 		size_t WormholeCount = 0;
+		// Parked riders of those pairs, drawn through the lens rather than in place.
+		std::array<WormholeRiderState, MAX_SCENE_WORMHOLE_RIDERS> WormholeRiders{};
+		size_t WormholeRiderCount = 0;
+		// The active camera's throat state when it is itself a rider.
+		WormholeEyeState WormholeEye{};
 	};
 
 	// Resolves the `Lighting` service into the values a renderer consumes.

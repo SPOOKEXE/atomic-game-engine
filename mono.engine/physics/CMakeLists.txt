@@ -49,4 +49,8 @@ mono_add_library(physics
 		# the other direction, because a component that knew about a contact
 		# list would invert the stack.
 		Engine::scene
+
+		# L2. The wormhole surface and rider step. Throat riders move on the
+		# same surface light does, so a body goes where the lens showed it.
+		Engine::wormhole
 )

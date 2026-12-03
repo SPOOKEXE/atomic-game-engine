@@ -11,6 +11,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/Broadphase.hpp>
 #include <engine/physics/Characters.hpp>
+#include <engine/physics/Wormholes.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/Integrate.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
@@ -1263,6 +1264,9 @@ namespace engine::physics {
 			[](ecs::Store &store) { (void)RetirePortalProxies(store); },
 			ecs::SystemOrder{{}, {"character.portal"}}
 		);
+
+		// Wormhole riders, doorway frames and the eye through a throat.
+		RegisterWormholeSystems(scheduler);
 
 		scheduler.Add("character.pose", ecs::Phase::PreRender, [](ecs::Store &store) {
 			if (IsPhysicsPaused(store)) return;

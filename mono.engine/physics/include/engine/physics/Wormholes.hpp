@@ -1,0 +1,51 @@
+#pragma once
+
+// Same-world wormhole traversal: throat riders, doorway frames and cameras.
+//
+// `docs/system-plans/wormholes.md`, phase 4. Everything moving goes through
+// the same rule: a reference point whose tick or frame segment enters a
+// mouth's capture region (`wormhole::CaptureDistance`) becomes a rider. A
+// simulated body is parked out of physics and carries its speed; a character
+// root is parked and steered by its move input; a part moved by a script or
+// tween, and a free or scripted camera, move by what their owner writes; a
+// camera following a subject marches its arm from the subject. A rider leaves
+// once it is on a flat sheet outside the capture region, placed through the
+// mouth with mapped velocity and orientation.
+//
+// Charts: side A is mouth A's frame, side B is mouth B's frame reflected by
+// `wormhole::ChartReflection` (`scene::WormholeRider`). The w = 0 crossing is recorded in
+// `scene::WormholeCrossingLog` as Offer, Commit past a band of a quarter of the
+// depth, or Cancel when the rider returns first.
+//
+// @tier L8 · shared
+
+#include <engine/ecs/Scheduler.hpp>
+#include <engine/ecs/Store.hpp>
+
+#include <cstddef>
+
+namespace engine::physics {
+
+	// Keeps a frame of static boxes around every doorway mouth's opening, in
+	// both worlds, and removes frames whose mouth is gone. PreSimulation.
+	//
+	// @return Frame boxes alive after the call.
+	size_t PlaceWormholeFrames(ecs::Store &store);
+
+	// Advances every body and kinematic rider by one tick, then captures
+	// bodies and parts whose tick segment entered a mouth. PostSimulation,
+	// after the solver, so the segment is where the tick really went.
+	//
+	// @return Riders alive after the call.
+	size_t StepWormholeRiders(ecs::Store &store);
+
+	// Carries the active camera through any mouth its frame's motion or its
+	// follow arm enters, so an eye walking or flying through has no pop.
+	// PreRender, after the camera is placed.
+	//
+	// @return Whether the camera is inside a throat after the call.
+	bool TraverseWormholeCameras(ecs::Store &store);
+
+	// Installs the three systems above.
+	void RegisterWormholeSystems(ecs::Scheduler &scheduler);
+}

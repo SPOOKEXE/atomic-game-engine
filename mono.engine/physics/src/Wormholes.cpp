@@ -1,0 +1,858 @@
+// See `engine/physics/Wormholes.hpp`.
+
+#include <engine/physics/Wormholes.hpp>
+
+#include <engine/core/Log.hpp>
+#include <engine/physics/Clock.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
+#include <engine/scene/portals/WormholeRider.hpp>
+#include <engine/wormhole/Traverse.hpp>
+
+#include <glm/gtc/quaternion.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <optional>
+#include <vector>
+
+namespace engine::physics {
+
+	namespace {
+		using core::CFrame;
+		using core::Vector3;
+		using wormhole::Double3;
+		using wormhole::Double4;
+		using wormhole::MouthSide;
+
+		// A step either candidate of which is longer than this is a cut (a
+		// teleport, an editor focus): the traveller starts over where it is.
+		constexpr double CUT_DISTANCE = 50.0;
+		// The authority band around w = 0, as a fraction of the throat depth.
+		constexpr double AUTHORITY_BAND = 0.25;
+
+		// One resolved pair in library terms.
+		struct Pair {
+			scene::WormholeState State;
+			wormhole::WormholeShape Shape;
+			ecs::Entity A;
+			ecs::Entity B;
+		};
+
+		wormhole::WormholeShape LibraryShape(const scene::WormholeState &state) {
+			// `scene::WormholeShape` mirrors `wormhole::ShapeKind` by ordinal; the
+			// library floors and caps every length itself.
+			return {
+				.Kind = static_cast<wormhole::ShapeKind>(state.Shape),
+				.Size = {state.Size.X, state.Size.Y, state.Size.Z},
+				.Depth = state.Depth,
+				.Squash = state.Squash,
+				.Softness = state.Softness,
+			};
+		}
+
+		std::vector<Pair> ResolvePairs(const ecs::Store &store) {
+			std::array<scene::WormholeState, scene::MAX_SCENE_WORMHOLES> states;
+			const size_t count = scene::ResolveWormholes(store, states);
+			std::vector<Pair> pairs;
+			pairs.reserve(count);
+			for (size_t index = 0; index < count; ++index)
+				pairs.push_back(
+					{states[index], LibraryShape(states[index]), ecs::Entity{states[index].EntityA},
+					 ecs::Entity{states[index].EntityB}}
+				);
+			return pairs;
+		}
+
+		const Pair *FindPair(const std::vector<Pair> &pairs, ecs::Entity a, ecs::Entity b) {
+			for (const Pair &pair : pairs)
+				if (pair.A == a && pair.B == b) return &pair;
+			return nullptr;
+		}
+
+		const CFrame &FrameOf(const Pair &pair, MouthSide side) {
+			return side == MouthSide::A ? pair.State.FrameA : pair.State.FrameB;
+		}
+
+		// Side B's chart is mouth B's frame reflected (`wormhole::ChartReflection`).
+		Double3 ChartSign(const Pair &pair, MouthSide side) {
+			return side == MouthSide::A ? Double3{1.0, 1.0, 1.0} : wormhole::ChartReflection(pair.Shape.Kind);
+		}
+
+		Double3 Scaled(const Double3 &vector, const Double3 &signs) {
+			return {vector.X * signs.X, vector.Y * signs.Y, vector.Z * signs.Z};
+		}
+
+		Double3 ToDouble(const Vector3 &vector) {
+			return {vector.X, vector.Y, vector.Z};
+		}
+
+		Vector3 ToFloat(const Double3 &vector) {
+			return {float(vector.X), float(vector.Y), float(vector.Z)};
+		}
+
+		Double3 PointToChart(const Pair &pair, MouthSide side, const Vector3 &world) {
+			return Scaled(ToDouble(FrameOf(pair, side).PointToObjectSpace(world)), ChartSign(pair, side));
+		}
+
+		Double3 VectorToChart(const Pair &pair, MouthSide side, const Vector3 &world) {
+			return Scaled(ToDouble(FrameOf(pair, side).VectorToObjectSpace(world)), ChartSign(pair, side));
+		}
+
+		Vector3 PointFromChart(const Pair &pair, MouthSide side, const Double3 &local) {
+			return FrameOf(pair, side).PointToWorldSpace(ToFloat(Scaled(local, ChartSign(pair, side))));
+		}
+
+		Vector3 VectorFromChart(const Pair &pair, MouthSide side, const Double3 &local) {
+			return FrameOf(pair, side).VectorToWorldSpace(ToFloat(Scaled(local, ChartSign(pair, side))));
+		}
+
+		MouthSide SideFromIndex(uint8_t side) {
+			return side == 0 ? MouthSide::A : MouthSide::B;
+		}
+
+		uint8_t IndexOf(MouthSide side) {
+			return side == MouthSide::A ? 0 : 1;
+		}
+
+		// The world rotation a rider's trip applied: exit chart * axes rotation *
+		// entry chart inverse. Proper, because each chart reflection undoes the
+		// surface's parity at its sheet.
+		glm::quat TripRotation(const Pair &pair, MouthSide entry, MouthSide exit, const wormhole::RiderAxes &axes) {
+			const std::array<Double3, 3> columns = wormhole::AxesRotation(axes);
+			const Double3 into = ChartSign(pair, entry);
+			const Double3 out = ChartSign(pair, exit);
+			// S_exit * M * S_entry, with both reflections diagonal.
+			glm::mat3 local;
+			const double entrySigns[3] = {into.X, into.Y, into.Z};
+			for (int column = 0; column < 3; ++column) {
+				const Double3 turned = Scaled(columns[column], out) * entrySigns[column];
+				local[column] = glm::vec3(float(turned.X), float(turned.Y), float(turned.Z));
+			}
+			// The axes are re-orthonormalised each substep, so this is a rotation
+			// up to rounding; rebuilding Z keeps it exactly proper.
+			local[2] = glm::normalize(glm::cross(local[0], local[1]));
+			const glm::quat middle = glm::quat_cast(local);
+			return glm::normalize(
+				FrameOf(pair, exit).Rotation() * middle * glm::conjugate(FrameOf(pair, entry).Rotation())
+			);
+		}
+
+		Vector3 Rotate(const glm::quat &rotation, const Vector3 &vector) {
+			const glm::vec3 turned = rotation * glm::vec3(vector.X, vector.Y, vector.Z);
+			return {turned.x, turned.y, turned.z};
+		}
+
+		// The rider's state in library types, and back.
+		wormhole::WormholeRider LoadRider(const scene::WormholeRider &stored) {
+			wormhole::WormholeRider rider;
+			rider.State.Position = {stored.Position[0], stored.Position[1], stored.Position[2], stored.Position[3]};
+			rider.State.Direction = {
+				stored.Direction[0], stored.Direction[1], stored.Direction[2], stored.Direction[3]
+			};
+			rider.Speed = stored.Speed;
+			return rider;
+		}
+
+		wormhole::RiderAxes LoadAxes(const scene::WormholeRider &stored) {
+			wormhole::RiderAxes axes;
+			for (size_t axis = 0; axis < 3; ++axis)
+				axes.Axes[axis] = {
+					stored.Axes[4 * axis], stored.Axes[4 * axis + 1], stored.Axes[4 * axis + 2],
+					stored.Axes[4 * axis + 3]
+				};
+			return axes;
+		}
+
+		void StoreRider(
+			scene::WormholeRider &stored, const wormhole::WormholeRider &rider, const wormhole::RiderAxes &axes
+		) {
+			const Double4 &position = rider.State.Position;
+			const Double4 &direction = rider.State.Direction;
+			const double positions[4] = {position.X, position.Y, position.Z, position.W};
+			const double directions[4] = {direction.X, direction.Y, direction.Z, direction.W};
+			std::copy(positions, positions + 4, stored.Position);
+			std::copy(directions, directions + 4, stored.Direction);
+			for (size_t axis = 0; axis < 3; ++axis) {
+				const Double4 &value = axes.Axes[axis];
+				stored.Axes[4 * axis] = value.X;
+				stored.Axes[4 * axis + 1] = value.Y;
+				stored.Axes[4 * axis + 2] = value.Z;
+				stored.Axes[4 * axis + 3] = value.W;
+			}
+			stored.Speed = rider.Speed;
+		}
+
+		void StoreShape(scene::WormholeRider &stored, const Pair &pair) {
+			stored.Size = pair.State.Size;
+			stored.Depth = pair.State.Depth;
+			stored.Squash = pair.State.Squash;
+			stored.Softness = pair.State.Softness;
+			stored.Shape = pair.State.Shape;
+		}
+
+		bool ShapeChanged(const scene::WormholeRider &stored, const Pair &pair) {
+			return !(stored.Size == pair.State.Size) || stored.Depth != pair.State.Depth ||
+				   stored.Squash != pair.State.Squash || stored.Softness != pair.State.Softness ||
+				   stored.Shape != pair.State.Shape;
+		}
+
+		wormhole::WormholeShape StoredShape(const scene::WormholeRider &stored) {
+			scene::WormholeState state;
+			state.Size = stored.Size;
+			state.Depth = stored.Depth;
+			state.Squash = stored.Squash;
+			state.Softness = stored.Softness;
+			state.Shape = stored.Shape;
+			return LibraryShape(state);
+		}
+
+		// Where a rider is drawn and found while parked: its surface point's XYZ
+		// in the chart of the side its w is on.
+		Vector3 Projection(const Pair &pair, const wormhole::WormholeRider &rider) {
+			return PointFromChart(pair, wormhole::SideOf(rider.State.Position), rider.State.Position.Spatial());
+		}
+
+		void Record(ecs::Store &store, ecs::Entity rider, scene::WormholeCrossingKind kind, uint8_t side) {
+			auto *log = store.ResourceMutable<scene::WormholeCrossingLog>();
+			if (log == nullptr) {
+				store.SetResource(scene::WormholeCrossingLog{});
+				log = store.ResourceMutable<scene::WormholeCrossingLog>();
+			}
+			if (log->Events.size() >= scene::MAX_WORMHOLE_CROSSING_EVENTS)
+				log->Events.erase(log->Events.begin());
+			log->Events.push_back({rider, kind, side});
+			++log->Total;
+		}
+
+		// The authority protocol at w = 0. An Offer when w changes sign, a Commit
+		// once past the band on the offered side, a Cancel when it comes back
+		// across w = 0 first. The band scales with the depth, so a 1 mm throat
+		// commits within a fraction of a millimetre.
+		void UpdateAuthority(ecs::Store &store, ecs::Entity entity, scene::WormholeRider &stored, const Pair &pair) {
+			const double w = stored.Position[3];
+			const double band = AUTHORITY_BAND * wormhole::EffectiveDepth(pair.Shape);
+			const uint8_t onSide = w < 0.0 ? 0 : 1;
+			if (!stored.Offered) {
+				if (onSide != stored.AuthoritySide) {
+					stored.Offered = true;
+					Record(store, entity, scene::WormholeCrossingKind::Offer, onSide);
+				}
+			} else if (onSide == stored.AuthoritySide) {
+				stored.Offered = false;
+				Record(store, entity, scene::WormholeCrossingKind::Cancel, stored.AuthoritySide);
+			}
+			if (stored.Offered && std::abs(w) >= band && onSide != stored.AuthoritySide) {
+				stored.AuthoritySide = onSide;
+				stored.Offered = false;
+				Record(store, entity, scene::WormholeCrossingKind::Commit, onSide);
+			}
+		}
+
+		// The humanoid driving a root body, if any.
+		const scene::Humanoid *HumanoidOf(ecs::Store &store, ecs::Entity body) {
+			const scene::Humanoid *found = nullptr;
+			store.Each<const scene::Humanoid>([&](ecs::Entity entity, const scene::Humanoid &humanoid) {
+				const ecs::Entity root = humanoid.RootPart == ecs::NULL_ENTITY ? entity : humanoid.RootPart;
+				if (root == body) found = &humanoid;
+			});
+			return found;
+		}
+
+		// The earliest capture of a world segment over every mouth.
+		struct Capture {
+			const Pair *Into = nullptr;
+			MouthSide Side = MouthSide::A;
+			double Fraction = 2.0;
+		};
+
+		Capture FirstCaptureOf(const std::vector<Pair> &pairs, const Vector3 &from, const Vector3 &to) {
+			Capture best;
+			for (const Pair &pair : pairs) {
+				for (const MouthSide side : {MouthSide::A, MouthSide::B}) {
+					const std::optional<double> fraction = wormhole::FirstCapture(
+						pair.Shape, PointToChart(pair, side, from), PointToChart(pair, side, to)
+					);
+					if (fraction && *fraction < best.Fraction) best = {&pair, side, *fraction};
+				}
+			}
+			return best;
+		}
+
+		// Starts a rider at a captured world point, moving along a world heading.
+		std::optional<std::pair<wormhole::WormholeRider, wormhole::RiderAxes>>
+		StartRider(const Capture &capture, const Vector3 &at, const Vector3 &heading, double speed) {
+			Double3 local = VectorToChart(*capture.Into, capture.Side, heading);
+			if (!(local.Length() > 0.0)) local = {0.0, 0.0, 1.0};
+			std::optional<wormhole::WormholeRider> rider = wormhole::EnterRider(
+				capture.Into->Shape, capture.Side, PointToChart(*capture.Into, capture.Side, at),
+				local.Unit() * speed
+			);
+			if (!rider) return std::nullopt;
+			wormhole::RiderAxes axes;
+			wormhole::TransportAxes(capture.Into->Shape, rider->State, axes);
+			return std::pair{*rider, axes};
+		}
+
+		// A point along a segment.
+		Vector3 Along(const Vector3 &from, const Vector3 &to, double fraction) {
+			return from + (to - from) * float(fraction);
+		}
+
+		// Restores what parking removed and gives the body its mapped motion.
+		void Unpark(ecs::Store &store, ecs::Entity entity, const scene::WormholeRider &stored, const Vector3 &linear, const Vector3 &angular) {
+			if (stored.HadCollider) store.Set(entity, stored.Parked);
+			if (stored.WasSimulated) store.Set(entity, scene::Simulated{});
+			if (stored.HadMotion || stored.WasSimulated) store.Set(entity, scene::Motion{linear, angular});
+		}
+
+		void Park(ecs::Store &store, ecs::Entity entity, scene::WormholeRider &stored) {
+			if (const scene::Collider *collider = store.Get<scene::Collider>(entity)) {
+				stored.Parked = *collider;
+				stored.HadCollider = true;
+				store.Remove<scene::Collider>(entity);
+			}
+			if (const scene::Motion *motion = store.Get<scene::Motion>(entity)) {
+				stored.Angular = motion->Angular;
+				stored.HadMotion = true;
+				store.Remove<scene::Motion>(entity);
+			}
+			if (store.Has<scene::Simulated>(entity)) {
+				stored.WasSimulated = true;
+				store.Remove<scene::Simulated>(entity);
+			}
+		}
+
+		// Tells the presenting host the body went through, the way a planar
+		// crossing does, so a following camera turns with it and the drawn pose
+		// does not streak from the entry mouth.
+		void MarkTransit(ecs::Store &store, ecs::Entity entity, const glm::quat &rotation, const Vector3 &from, const Vector3 &to) {
+			scene::PortalTransit went;
+			if (const auto *previous = store.Get<scene::PortalTransit>(entity)) went = *previous;
+			const Vector3 offset = to - Rotate(rotation, from);
+			went.Frame = (CFrame(offset, rotation) * went.Frame).Orthonormalize();
+			++went.Serial;
+			store.Set(entity, went);
+			store.Set(entity, scene::PortalTransitSeen{went.Serial});
+		}
+
+		// Finishes a body rider that left: placed in world, unparked, mapped.
+		void ReleaseBody(
+			ecs::Store &store,
+			ecs::Entity entity,
+			scene::WormholeRider stored,
+			const Pair &pair,
+			const wormhole::RiderStep &step,
+			const wormhole::RiderAxes &axes
+		) {
+			const MouthSide entry = SideFromIndex(stored.EntrySide);
+			const glm::quat turn = TripRotation(pair, entry, step.LeftSide, axes);
+			const Vector3 velocity = VectorFromChart(pair, step.LeftSide, step.Velocity);
+			Vector3 position = PointFromChart(pair, step.LeftSide, step.Position);
+			position = position + velocity * float(step.RemainingSeconds);
+			const scene::Transform *now = store.Get<scene::Transform>(entity);
+			const glm::quat rotation = now == nullptr ? glm::quat{1, 0, 0, 0} : now->Frame.Rotation();
+			const CFrame placed(position, glm::normalize(turn * rotation));
+			store.Remove<scene::WormholeRider>(entity);
+			store.Set(entity, scene::Transform{placed});
+			store.Set(entity, scene::PreviousTransform{placed});
+			Unpark(store, entity, stored, velocity, Rotate(turn, stored.Angular));
+			MarkTransit(store, entity, turn, stored.Entry.Position, placed.Position);
+		}
+
+		// Gives up on a rider whose step failed or whose mouth went away: it is
+		// left where it is drawn, at rest.
+		void Eject(ecs::Store &store, ecs::Entity entity, const scene::WormholeRider &stored) {
+			ENGINE_LOG(core::LogLevel::Debug, "physics", "wormhole rider {} ejected", entity.Id);
+			const scene::WormholeRider copy = stored;
+			store.Remove<scene::WormholeRider>(entity);
+			if (copy.Kind == scene::WormholeRiderKind::Body || copy.Kind == scene::WormholeRiderKind::Character)
+				Unpark(store, entity, copy, Vector3::Zero, Vector3::Zero);
+			else if (copy.HadCollider)
+				store.Set(entity, copy.Parked);
+		}
+
+		// Re-seats a rider after a live edit of its pair. False when it cannot settle.
+		bool FollowEdits(scene::WormholeRider &stored, const Pair &pair) {
+			if (!ShapeChanged(stored, pair)) return true;
+			wormhole::WormholeRider rider = LoadRider(stored);
+			wormhole::RiderAxes axes = LoadAxes(stored);
+			if (!wormhole::RescaleRider(rider, StoredShape(stored), pair.Shape)) return false;
+			wormhole::TransportAxes(pair.Shape, rider.State, axes);
+			StoreRider(stored, rider, axes);
+			StoreShape(stored, pair);
+			return true;
+		}
+
+		// One owner-moved step, told apart as relative or absolute.
+		struct OwnerStep {
+			Vector3 Move;
+			glm::quat Turn{1, 0, 0, 0};
+			bool Cut = false;
+		};
+
+		OwnerStep StepOf(const scene::WormholeTraveller &traveller, const CFrame &intended) {
+			OwnerStep step;
+			if (traveller.Absolute) {
+				const glm::quat chart = traveller.Chart.Rotation();
+				step.Move = Rotate(chart, intended.Position - traveller.Intended.Position);
+				step.Turn = chart * intended.Rotation() * glm::conjugate(traveller.Intended.Rotation()) *
+							glm::conjugate(chart);
+			} else {
+				step.Move = intended.Position - traveller.Written.Position;
+				step.Turn = intended.Rotation() * glm::conjugate(traveller.Written.Rotation());
+			}
+			step.Cut = step.Move.Magnitude() > CUT_DISTANCE;
+			return step;
+		}
+
+		bool SameFrame(const CFrame &left, const CFrame &right) {
+			return std::memcmp(&left, &right, sizeof(CFrame)) == 0;
+		}
+
+		// Moves an owner-moved thing (a part or a free camera) by its owner's
+		// latest write, through any mouth it enters, and writes its Transform.
+		// The first call only records where it is.
+		//
+		// @return Whether it is riding afterwards.
+		bool MoveTraveller(
+			ecs::Store &store,
+			ecs::Entity entity,
+			const std::vector<Pair> &pairs,
+			scene::WormholeRiderKind kind,
+			bool absolute
+		) {
+			const scene::Transform *placed = store.Get<scene::Transform>(entity);
+			if (placed == nullptr) return false;
+			const CFrame intended = placed->Frame;
+			const auto *known = store.Get<scene::WormholeTraveller>(entity);
+			if (known == nullptr) {
+				store.Set(entity, scene::WormholeTraveller{intended, intended, CFrame{}, absolute});
+				return false;
+			}
+			scene::WormholeTraveller traveller = *known;
+			traveller.Absolute = absolute;
+			if (SameFrame(intended, traveller.Written)) return store.Has<scene::WormholeRider>(entity);
+			const OwnerStep step = StepOf(traveller, intended);
+			if (step.Cut) {
+				if (const auto *stored = store.Get<scene::WormholeRider>(entity)) Eject(store, entity, *stored);
+				store.Set(entity, scene::WormholeTraveller{intended, intended, CFrame{}, absolute});
+				return false;
+			}
+			glm::quat rotation = glm::normalize(step.Turn * traveller.Written.Rotation());
+			Vector3 position = traveller.Written.Position;
+			double distance = step.Move.Magnitude();
+
+			std::optional<scene::WormholeRider> stored;
+			const Pair *pair = nullptr;
+			wormhole::WormholeRider rider;
+			wormhole::RiderAxes axes;
+			if (const auto *found = store.Get<scene::WormholeRider>(entity)) {
+				stored = *found;
+				pair = FindPair(pairs, stored->MouthA, stored->MouthB);
+				if (pair == nullptr || !FollowEdits(*stored, *pair)) {
+					Eject(store, entity, *stored);
+					stored.reset();
+				} else {
+					rider = LoadRider(*stored);
+					axes = LoadAxes(*stored);
+					const MouthSide entry = SideFromIndex(stored->EntrySide);
+					const Double4 wanted = wormhole::AlongAxes(axes, VectorToChart(*pair, entry, step.Move));
+					if (!wormhole::SteerRider(pair->Shape, rider, wanted)) distance = 0.0;
+				}
+			} else if (distance > 0.0) {
+				const Vector3 to = position + step.Move;
+				const Capture capture = FirstCaptureOf(pairs, position, to);
+				const Vector3 at = capture.Into == nullptr ? to : Along(position, to, capture.Fraction);
+				if (capture.Into != nullptr) {
+					if (auto started = StartRider(capture, at, step.Move, 1.0)) {
+						pair = capture.Into;
+						stored = scene::WormholeRider{};
+						stored->MouthA = pair->A;
+						stored->MouthB = pair->B;
+						stored->Kind = kind;
+						stored->EntrySide = IndexOf(capture.Side);
+						stored->AuthoritySide = stored->EntrySide;
+						stored->Entry = CFrame(at, rotation);
+						StoreShape(*stored, *pair);
+						if (const scene::Collider *collider = store.Get<scene::Collider>(entity)) {
+							stored->Parked = *collider;
+							stored->HadCollider = true;
+							store.Remove<scene::Collider>(entity);
+						}
+						rider = started->first;
+						axes = started->second;
+						distance *= 1.0 - capture.Fraction;
+					}
+				}
+				position = at;
+				if (!stored) distance = 0.0;
+			}
+
+			bool riding = false;
+			if (stored) {
+				const MouthSide entry = SideFromIndex(stored->EntrySide);
+				wormhole::RiderStep advanced;
+				if (distance > 0.0) {
+					rider.Speed = distance;
+					advanced = wormhole::AdvanceOrientedRider(
+						pair->Shape, rider, axes, 1.0, wormhole::RiderSettings(pair->Shape)
+					);
+				}
+				StoreRider(*stored, rider, axes);
+				UpdateAuthority(store, entity, *stored, *pair);
+				if (advanced.Lost) {
+					position = Projection(*pair, rider);
+					Eject(store, entity, *stored);
+				} else if (advanced.Left) {
+					const glm::quat turn = TripRotation(*pair, entry, advanced.LeftSide, axes);
+					position = PointFromChart(*pair, advanced.LeftSide, advanced.Position) +
+							   VectorFromChart(*pair, advanced.LeftSide, advanced.Velocity) *
+								   float(advanced.RemainingSeconds);
+					rotation = glm::normalize(turn * rotation);
+					traveller.Chart = CFrame(Vector3::Zero, glm::normalize(turn * traveller.Chart.Rotation()));
+					store.Remove<scene::WormholeRider>(entity);
+					if (stored->HadCollider) store.Set(entity, stored->Parked);
+				} else {
+					store.Set(entity, *stored);
+					position = Projection(*pair, rider);
+					riding = true;
+				}
+			}
+			traveller.Written = CFrame(position, rotation);
+			traveller.Intended = intended;
+			store.Set(entity, traveller);
+			store.Set(entity, scene::Transform{traveller.Written});
+			if (kind == scene::WormholeRiderKind::Kinematic)
+				store.Set(entity, scene::PreviousTransform{traveller.Written});
+			return riding;
+		}
+	}
+
+	size_t PlaceWormholeFrames(ecs::Store &store) {
+		const std::vector<Pair> pairs = ResolvePairs(store);
+		struct Wanted {
+			ecs::Entity Mouth;
+			uint32_t Index;
+			CFrame Frame;
+			Vector3 Half;
+		};
+		std::vector<Wanted> wanted;
+		std::array<wormhole::FramePiece, wormhole::MAX_FRAME_PIECES> pieces;
+		for (const Pair &pair : pairs) {
+			const size_t count = wormhole::FramePieces(pair.Shape, pieces);
+			for (const MouthSide side : {MouthSide::A, MouthSide::B}) {
+				const ecs::Entity mouth = side == MouthSide::A ? pair.A : pair.B;
+				for (size_t index = 0; index < count; ++index) {
+					const wormhole::FramePiece &piece = pieces[index];
+					// Built in chart A terms; side B's chart reflection maps the
+					// symmetric frame onto itself, so the mouth frame alone places it.
+					const glm::quat turn = glm::angleAxis(float(piece.TurnZ), glm::vec3(0, 0, 1));
+					const CFrame local(ToFloat(piece.Centre), turn);
+					wanted.push_back({mouth, uint32_t(index), FrameOf(pair, side) * local, ToFloat(piece.HalfExtent)});
+				}
+			}
+		}
+		std::vector<ecs::Entity> stale;
+		store.Each<const scene::WormholeFramePiece>([&](ecs::Entity entity, const scene::WormholeFramePiece &piece) {
+			const auto match = std::find_if(wanted.begin(), wanted.end(), [&](const Wanted &want) {
+				return want.Mouth == piece.Mouth && want.Index == piece.Index;
+			});
+			if (match == wanted.end()) {
+				stale.push_back(entity);
+				return;
+			}
+			const scene::Transform *placed = store.Get<scene::Transform>(entity);
+			const scene::Collider *collider = store.Get<scene::Collider>(entity);
+			if (placed == nullptr || !SameFrame(placed->Frame, match->Frame) || collider == nullptr ||
+				!(collider->Extent == match->Half))
+				stale.push_back(entity);
+			else
+				match->Mouth = ecs::NULL_ENTITY;
+		});
+		for (const ecs::Entity entity : stale)
+			store.Destroy(entity);
+		size_t alive = 0;
+		for (const Wanted &want : wanted) {
+			++alive;
+			if (want.Mouth == ecs::NULL_ENTITY) continue;
+			const ecs::Entity piece = store.Create();
+			store.Set(piece, scene::Transform{want.Frame});
+			store.Set(piece, scene::Bounds{want.Half});
+			scene::Collider collider;
+			collider.Extent = want.Half;
+			collider.Shape = scene::ShapeKind::Box;
+			collider.CanQuery = false;
+			store.Set(piece, collider);
+			store.Set(piece, scene::WormholeFramePiece{want.Mouth, want.Index});
+		}
+		return alive;
+	}
+
+	size_t StepWormholeRiders(ecs::Store &store) {
+		const std::vector<Pair> pairs = ResolvePairs(store);
+		const double seconds = PhysicsStepSeconds(store);
+
+		// Existing body riders: one tick along the surface.
+		std::vector<ecs::Entity> bodies;
+		std::vector<ecs::Entity> owned;
+		store.Each<const scene::WormholeRider>([&](ecs::Entity entity, const scene::WormholeRider &rider) {
+			if (rider.Kind == scene::WormholeRiderKind::Body || rider.Kind == scene::WormholeRiderKind::Character)
+				bodies.push_back(entity);
+		});
+		for (const ecs::Entity entity : bodies) {
+			scene::WormholeRider stored = *store.Get<scene::WormholeRider>(entity);
+			const Pair *pair = FindPair(pairs, stored.MouthA, stored.MouthB);
+			if (pair == nullptr || !FollowEdits(stored, *pair)) {
+				Eject(store, entity, stored);
+				continue;
+			}
+			wormhole::WormholeRider rider = LoadRider(stored);
+			wormhole::RiderAxes axes = LoadAxes(stored);
+			const MouthSide entry = SideFromIndex(stored.EntrySide);
+			if (stored.Kind == scene::WormholeRiderKind::Character) {
+				// Forward along the throat: the move input, read in the entry
+				// chart the camera still uses, carried onto the surface. No input
+				// stands still; reversed input turns round.
+				if (const scene::Humanoid *humanoid = HumanoidOf(store, entity)) {
+					const Double4 wanted =
+						wormhole::AlongAxes(axes, VectorToChart(*pair, entry, humanoid->MoveDirection));
+					const double input = humanoid->MoveDirection.Magnitude();
+					if (input > 0.0 && wormhole::SteerRider(pair->Shape, rider, wanted))
+						rider.Speed = input * humanoid->WalkSpeed;
+					else
+						rider.Speed = 0.0;
+				}
+			}
+			const wormhole::RiderStep step = wormhole::AdvanceOrientedRider(
+				pair->Shape, rider, axes, seconds, wormhole::RiderSettings(pair->Shape)
+			);
+			StoreRider(stored, rider, axes);
+			UpdateAuthority(store, entity, stored, *pair);
+			if (step.Lost) {
+				Eject(store, entity, stored);
+				continue;
+			}
+			if (step.Left) {
+				ReleaseBody(store, entity, stored, *pair, step, axes);
+				continue;
+			}
+			store.Set(entity, stored);
+			if (const scene::Transform *placed = store.Get<scene::Transform>(entity)) {
+				const CFrame frame(Projection(*pair, rider), placed->Frame.Rotation());
+				store.Set(entity, scene::Transform{frame});
+			}
+		}
+
+		// Owner-moved parts already travelling: their script's latest write.
+		store.Each<const scene::WormholeTraveller>([&](ecs::Entity entity, const scene::WormholeTraveller &) {
+			if (!store.Has<scene::Camera>(entity)) owned.push_back(entity);
+		});
+		for (const ecs::Entity entity : owned)
+			(void)MoveTraveller(store, entity, pairs, scene::WormholeRiderKind::Kinematic, true);
+
+		// Parts an owner moves are watched once they are near a mouth: from then
+		// on each tick compares the owner's write with the last one, which
+		// does not depend on when in the tick a script ran.
+		if (pairs.empty()) return bodies.size() + owned.size();
+		std::vector<ecs::Entity> watch;
+		store.Each<const scene::Transform>([&](ecs::Entity entity, const scene::Transform &placed) {
+			if (store.Has<scene::Simulated>(entity) || store.Has<scene::WormholeTraveller>(entity) ||
+				store.Has<scene::Wormhole>(entity) || store.Has<scene::WormholeFramePiece>(entity) ||
+				store.Has<scene::PortalProxy>(entity) || store.Has<scene::Camera>(entity) ||
+				store.Has<scene::CharacterLimb>(entity) || store.Has<scene::WormholeRider>(entity))
+				return;
+			for (const Pair &pair : pairs) {
+				const double reach = 2.0 * wormhole::LensBound(pair.Shape, pair.State.LensRadius);
+				for (const MouthSide side : {MouthSide::A, MouthSide::B})
+					if (PointToChart(pair, side, placed.Frame.Position).Length() < reach) {
+						watch.push_back(entity);
+						return;
+					}
+			}
+		});
+		for (const ecs::Entity entity : watch) {
+			const CFrame frame = store.Get<scene::Transform>(entity)->Frame;
+			store.Set(entity, scene::WormholeTraveller{frame, frame, CFrame{}, true});
+		}
+
+		// New captures: every simulated body's tick segment that entered a mouth.
+		struct Candidate {
+			ecs::Entity Entity;
+			CFrame From;
+			CFrame To;
+		};
+		std::vector<Candidate> moved;
+		store.Each<const scene::Transform, const scene::PreviousTransform>(
+			[&](ecs::Entity entity, const scene::Transform &now, const scene::PreviousTransform &before) {
+				if (SameFrame(now.Frame, before.Frame)) return;
+				moved.push_back({entity, before.Frame, now.Frame});
+			}
+		);
+		size_t captured = 0;
+		for (const Candidate &candidate : moved) {
+			const ecs::Entity entity = candidate.Entity;
+			if (store.Has<scene::WormholeRider>(entity) || store.Has<scene::WormholeTraveller>(entity) ||
+				store.Has<scene::Wormhole>(entity) || store.Has<scene::WormholeFramePiece>(entity) ||
+				store.Has<scene::PortalProxy>(entity) || store.Has<scene::Camera>(entity) ||
+				store.Has<scene::CharacterLimb>(entity))
+				continue;
+			const Capture capture = FirstCaptureOf(pairs, candidate.From.Position, candidate.To.Position);
+			if (capture.Into == nullptr) continue;
+			if (!store.Has<scene::Simulated>(entity) || !store.Has<scene::Motion>(entity)) continue;
+			const scene::Motion &motion = *store.Get<scene::Motion>(entity);
+			const double speed = motion.Linear.Magnitude();
+			const Vector3 heading = speed > 0.0 ? motion.Linear : candidate.To.Position - candidate.From.Position;
+			const Vector3 entryPoint = Along(candidate.From.Position, candidate.To.Position, capture.Fraction);
+			auto started = StartRider(capture, entryPoint, heading, speed);
+			if (!started) continue;
+			scene::WormholeRider stored;
+			stored.MouthA = capture.Into->A;
+			stored.MouthB = capture.Into->B;
+			stored.Kind = HumanoidOf(store, entity) != nullptr ? scene::WormholeRiderKind::Character
+															   : scene::WormholeRiderKind::Body;
+			stored.EntrySide = IndexOf(capture.Side);
+			stored.AuthoritySide = stored.EntrySide;
+			stored.Entry = CFrame(entryPoint, candidate.To.Rotation());
+			StoreShape(stored, *capture.Into);
+			Park(store, entity, stored);
+			// The angular velocity is kept in world terms; the trip rotation maps it.
+			wormhole::WormholeRider rider = started->first;
+			wormhole::RiderAxes axes = started->second;
+			const wormhole::RiderStep step = wormhole::AdvanceOrientedRider(
+				capture.Into->Shape, rider, axes, seconds * (1.0 - capture.Fraction),
+				wormhole::RiderSettings(capture.Into->Shape)
+			);
+			StoreRider(stored, rider, axes);
+			UpdateAuthority(store, entity, stored, *capture.Into);
+			++captured;
+			if (step.Left) {
+				ReleaseBody(store, entity, stored, *capture.Into, step, axes);
+				continue;
+			}
+			store.Set(entity, stored);
+			store.Set(entity, scene::Transform{CFrame(Projection(*capture.Into, rider), candidate.To.Rotation())});
+		}
+		return bodies.size() + owned.size() + captured;
+	}
+
+	bool TraverseWormholeCameras(ecs::Store &store) {
+		const auto *active = store.Resource<scene::ActiveCamera>();
+		if (active == nullptr || !store.Alive(active->Entity)) return false;
+		const ecs::Entity camera = active->Entity;
+		const scene::Transform *placed = store.Get<scene::Transform>(camera);
+		if (placed == nullptr) return false;
+		const std::vector<Pair> pairs = ResolvePairs(store);
+		if (pairs.empty() && !store.Has<scene::WormholeRider>(camera)) {
+			store.Remove<scene::WormholeTraveller>(camera);
+			return false;
+		}
+
+		const auto *controller = store.Resource<scene::CameraController>();
+		const ecs::Entity subject = scene::CameraSubjectRoot(store, camera);
+		const scene::Transform *subjectPlaced = store.Get<scene::Transform>(subject);
+		const bool following = controller != nullptr && controller->Mode != scene::CameraMode::Scriptable &&
+							   subjectPlaced != nullptr;
+		if (!following)
+			return MoveTraveller(
+				store, camera, pairs, scene::WormholeRiderKind::Camera,
+				controller != nullptr && controller->Mode == scene::CameraMode::Scriptable
+			);
+
+		// A following eye: the arm from the subject to the placed eye, marched
+		// from wherever the subject is. Stateless, so it cannot drift from the body.
+		store.Remove<scene::WormholeTraveller>(camera);
+		const CFrame intended = placed->Frame;
+		const Vector3 root = subjectPlaced->Frame.Position;
+		const Vector3 arm = intended.Position - root;
+		const double length = arm.Magnitude();
+		std::optional<wormhole::WormholeRider> rider;
+		wormhole::RiderAxes axes;
+		const Pair *pair = nullptr;
+		MouthSide entry = MouthSide::A;
+		scene::WormholeRider stored;
+		if (const auto *carrier = store.Get<scene::WormholeRider>(subject)) {
+			pair = FindPair(pairs, carrier->MouthA, carrier->MouthB);
+			if (pair != nullptr) {
+				rider = LoadRider(*carrier);
+				axes = LoadAxes(*carrier);
+				entry = SideFromIndex(carrier->EntrySide);
+				stored = *carrier;
+				if (length > 0.0 &&
+					!wormhole::SteerRider(pair->Shape, *rider, wormhole::AlongAxes(axes, VectorToChart(*pair, entry, arm))))
+					rider.reset();
+			}
+		} else {
+			const Capture capture = FirstCaptureOf(pairs, root, intended.Position);
+			if (capture.Into != nullptr) {
+				auto started = StartRider(capture, Along(root, intended.Position, capture.Fraction), arm, 1.0);
+				if (started) {
+					pair = capture.Into;
+					entry = capture.Side;
+					rider = started->first;
+					axes = started->second;
+					stored.MouthA = pair->A;
+					stored.MouthB = pair->B;
+					stored.EntrySide = IndexOf(entry);
+					StoreShape(stored, *pair);
+				}
+				// Only the rest of the arm is inside.
+				if (rider) rider->Speed = length * (1.0 - capture.Fraction);
+			}
+		}
+		if (!rider || pair == nullptr) {
+			store.Remove<scene::WormholeRider>(camera);
+			return false;
+		}
+		if (store.Has<scene::WormholeRider>(subject)) rider->Speed = length;
+		wormhole::RiderStep step;
+		if (rider->Speed > 0.0)
+			step = wormhole::AdvanceOrientedRider(pair->Shape, *rider, axes, 1.0, wormhole::RiderSettings(pair->Shape));
+		if (step.Left) {
+			const glm::quat turn = TripRotation(*pair, entry, step.LeftSide, axes);
+			const Vector3 position = PointFromChart(*pair, step.LeftSide, step.Position) +
+									 VectorFromChart(*pair, step.LeftSide, step.Velocity).Unit() *
+										 float(step.RemainingSeconds * rider->Speed);
+			store.Remove<scene::WormholeRider>(camera);
+			store.Set(camera, scene::Transform{CFrame(position, glm::normalize(turn * intended.Rotation()))});
+			return false;
+		}
+		scene::WormholeRider eye;
+		eye.MouthA = stored.MouthA;
+		eye.MouthB = stored.MouthB;
+		eye.EntrySide = stored.EntrySide;
+		eye.Kind = scene::WormholeRiderKind::Camera;
+		StoreShape(eye, *pair);
+		StoreRider(eye, *rider, axes);
+		store.Set(camera, eye);
+		store.Set(camera, scene::Transform{CFrame(Projection(*pair, *rider), intended.Rotation())});
+		return true;
+	}
+
+	void RegisterWormholeSystems(ecs::Scheduler &scheduler) {
+		scheduler.Add("wormhole.frames", ecs::Phase::PreSimulation, [](ecs::Store &store) {
+			(void)PlaceWormholeFrames(store);
+		});
+		// After the solver and after the planar crossing, so the tick segment is
+		// final and a body is never in both.
+		scheduler.Add(
+			"wormhole.ride",
+			ecs::Phase::PostSimulation,
+			[](ecs::Store &store) {
+				if (IsPhysicsPaused(store)) return;
+				(void)StepWormholeRiders(store);
+			},
+			ecs::SystemOrder{{}, {}, {}, {"character.portal"}}
+		);
+		scheduler.Add(
+			"wormhole.camera",
+			ecs::Phase::PreRender,
+			[](ecs::Store &store) { (void)TraverseWormholeCameras(store); },
+			ecs::SystemOrder{{}, {}, {}, {"camera-control", "character.pose"}}
+		);
+	}
+}

@@ -10,12 +10,15 @@
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
+#include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/wormhole/Shape.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
 #include <vector>
 
 namespace engine::scene {
@@ -245,14 +248,78 @@ namespace engine::scene {
 				.Squash = mouth->Squash,
 				.Softness = mouth->Softness,
 			};
+			const wormhole::WormholeShape shape = wormhole::Sanitized(authored);
+			out[count++] = WormholeState{
+				.FrameA = nearTransform->Frame,
+				.FrameB = farTransform->Frame,
+				.EntityA = entity.Id,
+				.EntityB = other.Id,
+				.Size = {float(shape.Size.X), float(shape.Size.Y), float(shape.Size.Z)},
+				.Depth = float(shape.Depth),
+				.Squash = float(shape.Squash),
+				.Softness = float(shape.Softness),
+				.LensRadius = float(wormhole::LensBound(shape, mouth->LensRadius)),
+				.Shape = mouth->Shape,
+			};
 		}
 		return count;
+	}
+
+	size_t ResolveWormholeRiders(
+		const ecs::Store &store,
+		std::span<const WormholeState> pairs,
+		std::span<WormholeRiderState> riders,
+		WormholeEyeState &eye
+	) {
+		eye = {};
+		const auto pairOf = [&](const WormholeRider &rider) -> std::optional<uint32_t> {
+			for (size_t index = 0; index < pairs.size(); ++index)
+				if (pairs[index].EntityA == rider.MouthA.Id && pairs[index].EntityB == rider.MouthB.Id)
+					return static_cast<uint32_t>(index);
+			return std::nullopt;
+		};
+		const auto *active = store.Resource<ActiveCamera>();
+		const ecs::Entity camera = active == nullptr ? ecs::NULL_ENTITY : active->Entity;
+		size_t count = 0;
+		auto &mutableStore = const_cast<ecs::Store &>(store);
+		mutableStore.Each<const WormholeRider>([&](ecs::Entity entity, const WormholeRider &rider) {
+			const std::optional<uint32_t> pair = pairOf(rider);
+			if (!pair) return;
+			if (rider.Kind == WormholeRiderKind::Camera) {
+				if (entity != camera) return;
+				eye.Inside = true;
+				eye.EntrySide = rider.EntrySide;
+				eye.Pair = *pair;
+				for (size_t index = 0; index < 4; ++index)
+					eye.Position[index] = static_cast<float>(rider.Position[index]);
+				for (size_t index = 0; index < 12; ++index)
+					eye.Axes[index] = static_cast<float>(rider.Axes[index]);
+				return;
+			}
+			if (count == riders.size()) return;
+			WormholeRiderState &state = riders[count++];
+			state.Entity = entity.Id;
+			state.Pair = *pair;
+			for (size_t index = 0; index < 4; ++index)
+				state.Position[index] = static_cast<float>(rider.Position[index]);
+		});
+		return count;
+	}
+
+	void RegisterWormholeRiderComponents() {
+		// No wire form: same-world riders and travellers are the authority's
+		// own bookkeeping, and the log is a resource.
+		ecs::Components::Register<WormholeRider>("scene.WormholeRider");
+		ecs::Components::Register<WormholeTraveller>("scene.WormholeTraveller");
+		ecs::Components::Register<WormholeFramePiece>("scene.WormholeFramePiece");
 	}
 
 	void RegisterWormholeComponents() {
 		// Every field is written by name or value, so no process-local id or
 		// padding reaches a file.
 		ecs::Components::Register<Wormhole>("scene.Wormhole", WriteWormholes, ReadWormholes);
+		// Appended after the mouth, at the end of the scene list.
+		RegisterWormholeRiderComponents();
 	}
 
 	void RegisterWormholeClasses(ecs::ClassId pvInstance) {

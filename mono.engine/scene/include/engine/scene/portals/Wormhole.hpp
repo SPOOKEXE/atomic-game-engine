@@ -104,6 +104,38 @@ namespace engine::scene {
 	// and a per-pixel march, so the snapshot is bounded like the lens list.
 	inline constexpr size_t MAX_SCENE_WORMHOLES = 8;
 
+	// A parked rider, copied for drawing: the renderer draws its entities at
+	// their lens-apparent place and keeps them out of the mouth cubes.
+	struct WormholeRiderState {
+		uint64_t Entity = 0;
+		// Index into WorldLighting::Wormholes.
+		uint32_t Pair = 0;
+		float Position[4] = {};
+	};
+	inline constexpr size_t MAX_SCENE_WORMHOLE_RIDERS = 32;
+
+	// The active camera's own throat state, when it is a rider. The renderer
+	// then draws the whole frame as one march from this point.
+	struct WormholeEyeState {
+		bool Inside = false;
+		uint8_t EntrySide = 0;
+		uint32_t Pair = 0;
+		float Position[4] = {};
+		// The images of the entry mouth's local X, Y, Z axes on the surface.
+		float Axes[12] = {};
+	};
+
+	// Copies parked riders and the active camera's throat state for the pairs
+	// already resolved into `pairs`. Riders of pairs not in `pairs` are skipped.
+	//
+	// @return How many leading entries of `riders` were written.
+	size_t ResolveWormholeRiders(
+		const ecs::Store &store,
+		std::span<const WormholeState> pairs,
+		std::span<WormholeRiderState> riders,
+		WormholeEyeState &eye
+	);
+
 	// Resolves enabled, linked mouth pairs in ascending entity order of mouth A.
 	// A pair named from both ends is reported once, from the lower id. A mouth
 	// already in an earlier pair is skipped. Non-finite or degenerate frames

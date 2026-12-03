@@ -164,6 +164,12 @@ namespace engine::scene {
 		lighting.VolumeCount = ResolveVolumes(store, lighting.Volumes);
 		lighting.ShaderLensCount = ResolveShaderLenses(store, lighting.ShaderLenses);
 		lighting.WormholeCount = ResolveWormholes(store, lighting.Wormholes);
+		lighting.WormholeRiderCount = ResolveWormholeRiders(
+			store,
+			std::span<const WormholeState>(lighting.Wormholes.data(), lighting.WormholeCount),
+			lighting.WormholeRiders,
+			lighting.WormholeEye
+		);
 
 		if (const Sun *override = store.Resource<Sun>()) {
 			lighting.Direction = Normalised(override->Direction);
