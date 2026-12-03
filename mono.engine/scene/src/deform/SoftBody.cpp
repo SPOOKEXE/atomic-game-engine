@@ -115,7 +115,13 @@ namespace engine::scene {
 			ecs::Components::Of<LocalTransparency>(),
 			ecs::Components::Of<EditableMesh>(),
 		};
+		// What these three draw is their parent's look (a copy) or nothing (in
+		// place, or before they first step), never a shape of their own, so
+		// their drawable starts clear rather than the renderer's default cube.
+		Visual clear;
+		clear.Transparency = 1.0f;
 		const ecs::ClassId mesh = ecs::Classes::Register("MeshSoftBody", instance, meshComponents);
+		ecs::Classes::Default<Visual>(mesh, clear);
 		ecs::Classes::Property<&MeshSoftBody::Gravity>(mesh, "Gravity");
 		ecs::Classes::ClampedProperty<&MeshSoftBody::Stiffness, 0.0f, 1.0f>(mesh, "Stiffness");
 		ecs::Classes::ClampedProperty<&MeshSoftBody::Rigidity, 0.0f, 1.0f>(mesh, "Rigidity");
@@ -150,6 +156,7 @@ namespace engine::scene {
 			ecs::Components::Of<EditableMesh>(),
 		};
 		const ecs::ClassId cloth = ecs::Classes::Register("MeshCloth", instance, clothComponents);
+		ecs::Classes::Default<Visual>(cloth, clear);
 		ecs::Classes::Property<&MeshCloth::Body>(cloth, "Body");
 		ecs::Classes::Property<&MeshCloth::Gravity>(cloth, "Gravity");
 		ecs::Classes::Property<&MeshCloth::Wind>(cloth, "Wind");
@@ -181,6 +188,7 @@ namespace engine::scene {
 			ecs::Components::Of<EditableMesh>(),
 		};
 		const ecs::ClassId tissue = ecs::Classes::Register("SoftTissue", instance, tissueComponents);
+		ecs::Classes::Default<Visual>(tissue, clear);
 		ecs::Classes::Property<&SoftTissue::Gravity>(tissue, "Gravity");
 		ecs::Classes::ClampedProperty<&SoftTissue::Recovery, 0.0f, 1.0f>(tissue, "Recovery");
 		ecs::Classes::ClampedProperty<&SoftTissue::Stiffness, 0.0f, 1.0f>(tissue, "Stiffness");
