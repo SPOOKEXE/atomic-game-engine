@@ -9,6 +9,7 @@
 #include <engine/render/compute/ImageGraph.hpp>
 #include <engine/render/compute/ImageGraphMeshes.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
+#include <engine/scene/editable/ImageGraph.hpp>
 
 #include <algorithm>
 #include <assetc/ImageGraph.hpp>
@@ -33,12 +34,63 @@ namespace studio {
 		ImageComposer->Attempt.clear();
 		ReloadImageComposerSources(*ImageComposer);
 	}
+	void Editor::OpenImageComposerFor(std::string_view property, std::string_view value) {
+		ShowImageComposer = true;
+		ComposerOpen.emplace(std::string(property), std::string(value));
+		ImGui::SetWindowFocus("Image Composer");
+	}
+	void Editor::TakeImageComposerOpen() {
+		if (!ComposerOpen || ImageComposer == nullptr) return;
+		const auto [property, value] = std::move(*ComposerOpen);
+		ComposerOpen.reset();
+		auto &state = *ImageComposer;
+		InitialiseImageComposer(state);
+		state.TargetProperty = property;
+		engine::imagegraph::Reference reference;
+		if (!engine::imagegraph::ParseReference(value, reference)) {
+			// A texture (or nothing): bake back over the same asset name.
+			state.StaticApply = true;
+			if (!value.empty() && value.size() < state.AssetName.size())
+				std::snprintf(state.AssetName.data(), state.AssetName.size(), "%s", value.c_str());
+			state.Notice = "Applying to " + property;
+			return;
+		}
+		state.StaticApply = false;
+		std::string graph = reference.Name;
+		if (reference.Kind == engine::imagegraph::ReferenceKind::Instance && Universe &&
+			SelectionWorld.IsValid())
+			Universe->Enter(SelectionWorld, [&](engine::ecs::Store &store) {
+				store.Each<const engine::scene::ImageGraph>([&](engine::ecs::Entity,
+																const engine::scene::ImageGraph &item) {
+					if (item.InstanceKey.Text() == reference.Name) graph = std::string(item.Graph.Text());
+				});
+			});
+		if (!graph.ends_with(".aimagegraph")) {
+			state.Error = "no saved graph behind " + value;
+			return;
+		}
+		// Published `a/b.aimagegraph` was cooked from the raw project `a/b.imagegraph`.
+		const auto project =
+			state.SourceRoot /
+			(graph.substr(0, graph.size() - std::string_view(".aimagegraph").size()) + ".imagegraph");
+		std::error_code error;
+		if (!std::filesystem::is_regular_file(project, error)) {
+			state.Error = "no saved project " + project.filename().string() + " for " + graph;
+			return;
+		}
+		std::snprintf(state.ProjectPath.data(), state.ProjectPath.size(), "%s", project.string().c_str());
+		std::snprintf(state.LiveAssetName.data(), state.LiveAssetName.size(), "%s", graph.c_str());
+		if (!OpenImageComposerProject(state, project)) return;
+		state.SelectedOutput = reference.Output;
+		state.Notice = "Editing " + project.filename().string() + " for " + property;
+	}
 	void Editor::DrawImageComposer() {
 		if (!ShowImageComposer) return;
 		const auto paths = engine::assets::DefaultLocalPaths();
 		if (ImageComposer == nullptr) {
 			ImageComposer = std::make_unique<ImageComposerState>();
 			ImageComposer->SourceRoot = paths.Raw;
+			ImageComposer->StoreRoot = paths.Baked;
 			std::snprintf(
 				ImageComposer->ProjectPath.data(),
 				ImageComposer->ProjectPath.size(),
@@ -52,6 +104,7 @@ namespace studio {
 				engine::core::Name("studio.composer/graph"), engine::core::Name("studio.composer/output")
 			};
 		}
+		TakeImageComposerOpen();
 		const WorldId sourceWorld = SelectionWorld.IsValid() ? static_cast<WorldId>(SelectionWorld) : Active;
 		const auto sourceOwner =
 			Universe && sourceWorld.IsValid() ? Universe->NameOf(sourceWorld) : engine::core::Name{};
@@ -296,14 +349,8 @@ namespace studio {
 									engine::assets::AssetKind::Texture)
 								host.ImageSlots.emplace_back(row.Descriptor->Spelling);
 			});
-			host.Apply = [this](std::string_view graph, std::string_view output, std::string_view property) {
-				ComposerApply = {
-					SelectionWorld,
-					Selection,
-					engine::core::Name(property),
-					engine::core::Name(graph),
-					engine::core::Name(output)
-				};
+			host.Apply = [this](std::vector<ImageComposerAssignment> assignments) {
+				ComposerApply = {SelectionWorld, Selection, std::move(assignments)};
 			};
 		}
 		host.Publish = [this] {

@@ -249,14 +249,14 @@ namespace studio {
 		static void SeedComposerAndProcedural(Editor &editor, WorldId world, Entity graph) {
 			editor.ImageGraphInputEdits.push_back({world, graph, {"width", 2.0}, false});
 			editor.ComposerApply.World = world;
-			editor.ComposerApply.Graph = engine::core::Name("queued.aimagegraph");
+			editor.ComposerApply.Assignments.push_back({.Graph = engine::core::Name("queued.aimagegraph")});
 			editor.ProceduralWorld = world;
 			editor.ProceduralPanel = std::make_unique<ProceduralPanelState>();
 			REQUIRE(editor.ProceduralPanel->Queue({ProceduralActionKind::Initialize}));
 		}
 
 		static bool ComposerPending(const Editor &editor) {
-			return !editor.ImageGraphInputEdits.empty() || editor.ComposerApply.Graph.IsValid();
+			return !editor.ImageGraphInputEdits.empty() || !editor.ComposerApply.Assignments.empty();
 		}
 
 		static bool ComposerInputPendingFor(const Editor &editor, WorldId world) {
@@ -268,7 +268,7 @@ namespace studio {
 		}
 
 		static bool ComposerApplyPendingFor(const Editor &editor, WorldId world) {
-			return editor.ComposerApply.World == world && editor.ComposerApply.Graph.IsValid();
+			return editor.ComposerApply.World == world && !editor.ComposerApply.Assignments.empty();
 		}
 
 		static bool ProceduralPending(const Editor &editor) {

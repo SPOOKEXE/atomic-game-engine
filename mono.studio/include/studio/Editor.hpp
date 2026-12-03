@@ -107,6 +107,7 @@
 #include <studio/CodeMetrics.hpp>
 #include <studio/Commands.hpp>
 #include <studio/Complete.hpp>
+#include <studio/ImageComposerAssignment.hpp>
 #include <studio/Config.hpp>
 #include <studio/ContentResidency.hpp>
 #include <studio/ContentSources.hpp>
@@ -6865,6 +6866,13 @@ namespace studio {
 		void DrawImageComposer();
 		void ReleaseImageComposerPreview();
 		void ApplyImageComposerPending();
+		// Shows the composer aimed at one image slot of the selection. A slot
+		// holding a graph opens that graph's saved project; one holding a texture
+		// is set up to bake back into that texture.
+		void OpenImageComposerFor(std::string_view property, std::string_view value);
+		// The slot and value OpenImageComposerFor recorded, taken by the next DrawImageComposer.
+		std::optional<std::pair<std::string, std::string>> ComposerOpen;
+		void TakeImageComposerOpen();
 
 		// The Asset Pipeline panel (`AssetPipeline.cpp`): a node canvas over the
 		// selected world's bake pipelines. Save, Delete and Bake queue here and
@@ -6891,18 +6899,14 @@ namespace studio {
 			bool Reset = false;
 		};
 		std::vector<PendingImageGraphInput> ImageGraphInputEdits;
-		// Composer output assignment queued for the selected instances.
+		// Composer outputs queued for the selected instances; applied as one undo step.
 		struct PendingComposerApply {
 			// World containing the selected instances.
 			WorldId World;
-			// Instances receiving the composer output.
+			// Instances receiving the composer outputs.
 			std::vector<Entity> Instances;
-			// Property that will reference the output.
-			engine::core::Name Property;
-			// Image graph asset to apply.
-			engine::core::Name Graph;
-			// Named output within the graph.
-			engine::core::Name Output;
+			// One image property each, in order.
+			std::vector<ImageComposerAssignment> Assignments;
 		};
 		PendingComposerApply ComposerApply;
 		uint64_t ComposerInstanceSerial = 0;

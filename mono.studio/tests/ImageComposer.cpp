@@ -662,3 +662,45 @@ TEST_CASE("source and toggle controls preserve binding defaults across Save As",
 	CHECK(std::get<std::string>(document.Parameters[0].Default) == "nested/sub/input.png");
 	CHECK(std::get<bool>(document.Parameters[1].Default));
 }
+
+TEST_CASE("a PBR set bakes each output named after a slot into that slot", "[studio][imagecomposer]") {
+	Directory directory;
+	studio::ImageComposerState state;
+	studio::InitialiseImageComposer(state);
+	state.SourceRoot = directory.Path;
+	const auto solid = state.Graph.Nodes().front().Id;
+	Number(state.Graph, solid, "width", 2);
+	Number(state.Graph, solid, "height", 2);
+	REQUIRE(studio::SetImageComposerOutput(state, "TextureID", solid));
+	REQUIRE(studio::SetImageComposerOutput(state, "NormalMap", solid));
+	REQUIRE(studio::SetImageComposerOutput(state, "unrelated", solid));
+	studio::ImageComposerHost host;
+	host.BakedRoot = directory.Path / "baked";
+	std::vector<std::string> registered;
+	host.Register = [&](std::span<const std::byte>, const std::string &name) { registered.push_back(name); };
+	host.ImageSlots = {"TextureID", "NormalMap", "RoughnessMap"};
+	std::vector<studio::ImageComposerAssignment> applied;
+	host.Apply = [&](std::vector<studio::ImageComposerAssignment> assignments) {
+		applied = std::move(assignments);
+	};
+	state.StaticApply = true;
+	std::snprintf(state.AssetName.data(), state.AssetName.size(), "%s", "brick.atex");
+	// NormalMap holds data, so an sRGB output is refused before anything is baked.
+	CHECK_FALSE(studio::ApplyImageComposerSet(state, host));
+	CHECK(state.Error.find("Linear") != std::string::npos);
+	CHECK(applied.empty());
+	for (auto &output : state.Outputs)
+		if (output.Name == "NormalMap") output.Space = engine::imagegraph::OutputSpace::Linear;
+	const auto selected = state.SelectedOutput;
+	REQUIRE(studio::ApplyImageComposerSet(state, host));
+	CHECK(state.SelectedOutput == selected);
+	REQUIRE(applied.size() == 2);
+	CHECK(applied[0].Property == engine::core::Name("TextureID"));
+	CHECK(applied[0].Graph == engine::core::Name("brick_TextureID.atex"));
+	CHECK(applied[0].Static);
+	CHECK(applied[1].Graph == engine::core::Name("brick_NormalMap.atex"));
+	CHECK(registered == std::vector<std::string>{"brick_TextureID.atex", "brick_NormalMap.atex"});
+	// Dynamic mode needs a current live publication.
+	state.StaticApply = false;
+	CHECK_FALSE(studio::ApplyImageComposerSet(state, host));
+}

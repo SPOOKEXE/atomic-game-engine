@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <assetc/ImageGraph.hpp>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <imgui.h>
@@ -168,6 +169,86 @@ namespace studio {
 			return key;
 		}
 
+		// The store is offered only when it is set and separate from the source root.
+		bool StoreRootUsable(const ImageComposerState &state, const std::filesystem::path &root) {
+			std::error_code error;
+			return !state.StoreRoot.empty() && std::filesystem::is_directory(state.StoreRoot, error) &&
+				   std::filesystem::weakly_canonical(state.StoreRoot, error) != root;
+		}
+		// A combo of what a source node can read under the source root: texture
+		// files, and every output of each saved graph as `graph.imagegraph#output`.
+		// Content-store textures follow and are copied in when picked. The open
+		// project is left out, since a graph cannot call itself. The scan
+		// runs only while the combo is open and stops at a few hundred entries.
+		bool BrowseSources(const ImageComposerState &state, std::string_view current, std::string &chosen) {
+			namespace fs = std::filesystem;
+			if (!ImGui::BeginCombo("##browse", "Browse", ImGuiComboFlags_NoPreview)) return false;
+			bool picked = false;
+			std::error_code error;
+			const auto root = fs::weakly_canonical(state.SourceRoot, error);
+			const auto open = fs::weakly_canonical(fs::path(state.ProjectPath.data()), error);
+			size_t listed = 0;
+			const auto offer = [&](const std::string &reference, const char *label) {
+				if (ImGui::Selectable(label, reference == current)) {
+					chosen = reference;
+					picked = true;
+				}
+				++listed;
+			};
+			for (fs::recursive_directory_iterator
+					 walk(root, fs::directory_options::skip_permission_denied, error),
+				 end;
+				 !error && walk != end && listed < 512;
+				 walk.increment(error)) {
+				if (!walk->is_regular_file(error)) continue;
+				std::string extension = walk->path().extension().string();
+				std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) {
+					return static_cast<char>(std::tolower(c));
+				});
+				const auto relative = walk->path().lexically_relative(root).generic_string();
+				if (relative.starts_with(".")) continue;
+				if (extension == ".png" || extension == ".jpg" || extension == ".jpeg" ||
+					extension == ".bmp" || extension == ".gif" || extension == ".atex") {
+					offer(relative, relative.c_str());
+					continue;
+				}
+				if (extension != ".imagegraph" || walk->path() == open) continue;
+				Document called;
+				std::string failure;
+				if (!assetc::ReadImageGraphProject(root, walk->path(), called, failure)) continue;
+				for (const auto &output : called.Outputs) {
+					const auto reference = relative + "#" + output.Name;
+					offer(reference, ("graph  " + reference).c_str());
+				}
+			}
+			if (!StoreRootUsable(state, root)) {
+				ImGui::EndCombo();
+				return picked;
+			}
+			ImGui::Separator();
+			const auto store = fs::weakly_canonical(state.StoreRoot, error);
+			for (fs::recursive_directory_iterator
+					 walk(store, fs::directory_options::skip_permission_denied, error),
+				 end;
+				 !error && walk != end && listed < 1024;
+				 walk.increment(error)) {
+				if (!walk->is_regular_file(error) || walk->path().extension() != ".atex") continue;
+				const auto relative = walk->path().lexically_relative(store).generic_string();
+				if (relative.starts_with("__") || relative.starts_with(".")) continue;
+				++listed;
+				if (!ImGui::Selectable(("store  " + relative).c_str())) continue;
+				// Copied, not referenced: the cooker and the preview only read under the source root.
+				const auto copy = root / "store" / relative;
+				fs::create_directories(copy.parent_path(), error);
+				if (!error) fs::copy_file(walk->path(), copy, fs::copy_options::overwrite_existing, error);
+				if (!error) {
+					chosen = "store/" + relative;
+					picked = true;
+				}
+			}
+			ImGui::EndCombo();
+			return picked;
+		}
 		void Inspector(ImageComposerState &state) {
 			engine::angview::View &canvas = ImageComposerCanvas(state);
 			if (canvas.Selection().empty()) return;
@@ -241,6 +322,14 @@ namespace studio {
 					);
 					changed = ImGui::InputText(param.Label.c_str(), text.data(), text.size());
 					if (changed) value = engine::ang::Value(std::string(text.data()));
+					if (node->Def == "image.source" && param.Name == "path") {
+						finished = ImGui::IsItemDeactivatedAfterEdit() || finished;
+						std::string chosen;
+						if (BrowseSources(state, text.data(), chosen)) {
+							value = engine::ang::Value(std::move(chosen));
+							changed = immediate = true;
+						}
+					}
 				}
 				finished = ImGui::IsItemDeactivatedAfterEdit() || finished;
 				if (changed) {
@@ -683,9 +772,15 @@ namespace studio {
 		state.Notice = "Exported " + asset;
 		return true;
 	}
+	namespace {
+		// The last live publication still matches the current edits.
+		bool LivePublished(const ImageComposerState &state) {
+			return !state.PublishedGraph.empty() &&
+				   state.PublishedKey == RevisionKey(state) + std::to_string(state.SourceRevision);
+		}
+	}
 	bool CanApplyLiveImageComposer(const ImageComposerState &state) {
-		return !state.PublishedGraph.empty() && !state.TargetProperty.empty() &&
-			   state.PublishedKey == RevisionKey(state) + std::to_string(state.SourceRevision);
+		return !state.TargetProperty.empty() && LivePublished(state);
 	}
 	bool PublishLiveImageComposer(
 		ImageComposerState &state, const ImageComposerHost &host, std::string_view name
@@ -709,6 +804,100 @@ namespace studio {
 		state.PublishedKey = RevisionKey(state) + std::to_string(state.SourceRevision);
 		state.Error.clear();
 		state.Notice = "Published " + state.PublishedGraph;
+		return true;
+	}
+
+	namespace {
+		// Numeric PBR maps read raw channel values; an sRGB output would be decoded as colour.
+		bool CheckSlotSpace(ImageComposerState &state, const Output &output, std::string_view slot) {
+			if (!ImageComposerNumericSlot(slot) || output.Space == OutputSpace::Linear) return true;
+			state.Error = std::string(slot) + " reads data: set output " + output.Name + " to Linear data";
+			return false;
+		}
+		// Bakes one output to a texture asset and returns its static assignment.
+		bool StaticAssignment(
+			ImageComposerState &state,
+			const ImageComposerHost &host,
+			const Output &output,
+			std::string asset,
+			std::string_view slot,
+			std::vector<ImageComposerAssignment> &out
+		) {
+			if (!asset.ends_with(".atex")) asset += ".atex";
+			const auto selected = state.SelectedOutput;
+			state.SelectedOutput = output.Name;
+			const bool exported = ExportImageComposer(state, host, asset);
+			state.SelectedOutput = selected;
+			if (!exported) return false;
+			out.push_back({engine::core::Name(slot), engine::core::Name(asset), {}, true});
+			return true;
+		}
+	}
+	bool ApplyImageComposer(ImageComposerState &state, const ImageComposerHost &host, std::string_view slot) {
+		if (!host.Apply) return false;
+		const auto output = std::find_if(state.Outputs.begin(), state.Outputs.end(), [&](const auto &item) {
+			return item.Name == state.SelectedOutput;
+		});
+		if (output == state.Outputs.end()) {
+			state.Error = "select a graph output";
+			return false;
+		}
+		if (!CheckSlotSpace(state, *output, slot)) return false;
+		std::vector<ImageComposerAssignment> assignments;
+		if (state.StaticApply) {
+			if (!StaticAssignment(state, host, *output, state.AssetName.data(), slot, assignments))
+				return false;
+		} else {
+			if (!CanApplyLiveImageComposer(state)) {
+				state.Error = "publish the live graph first";
+				return false;
+			}
+			assignments.push_back(
+				{engine::core::Name(slot),
+				 engine::core::Name(state.PublishedGraph),
+				 engine::core::Name(output->Name),
+				 false}
+			);
+		}
+		host.Apply(std::move(assignments));
+		return true;
+	}
+	bool ApplyImageComposerSet(ImageComposerState &state, const ImageComposerHost &host) {
+		if (!host.Apply) return false;
+		if (!state.StaticApply && !LivePublished(state)) {
+			state.Error = "publish the live graph first";
+			return false;
+		}
+		std::string stem = state.AssetName.data();
+		if (stem.ends_with(".atex")) stem.resize(stem.size() - 5);
+		const auto matches = [&](const Output &output) {
+			return std::find(host.ImageSlots.begin(), host.ImageSlots.end(), output.Name) !=
+				   host.ImageSlots.end();
+		};
+		// Every slot is checked before any output is baked, so a refusal writes nothing.
+		for (const auto &output : state.Outputs)
+			if (matches(output) && !CheckSlotSpace(state, output, output.Name)) return false;
+		std::vector<ImageComposerAssignment> assignments;
+		for (const auto &output : state.Outputs) {
+			if (!matches(output)) continue;
+			if (state.StaticApply) {
+				if (!StaticAssignment(
+						state, host, output, stem + "_" + output.Name, output.Name, assignments
+					))
+					return false;
+			} else
+				assignments.push_back(
+					{engine::core::Name(output.Name),
+					 engine::core::Name(state.PublishedGraph),
+					 engine::core::Name(output.Name),
+					 false}
+				);
+		}
+		if (assignments.empty()) {
+			state.Error = "name outputs after the selection's image slots, such as NormalMap";
+			return false;
+		}
+		host.Apply(std::move(assignments));
 		return true;
 	}
 
@@ -823,22 +1012,33 @@ namespace studio {
 				ImGui::InputText("Live asset", state.LiveAssetName.data(), state.LiveAssetName.size());
 				if (ImGui::Button("Publish live graph"))
 					PublishLiveImageComposer(state, host, state.LiveAssetName.data());
-				if (host.Apply) {
-					if (ImGui::BeginCombo("Image slot", state.TargetProperty.c_str())) {
-						for (const auto &slot : host.ImageSlots)
-							if (ImGui::Selectable(slot.c_str(), state.TargetProperty == slot))
-								state.TargetProperty = slot;
-						ImGui::EndCombo();
-					}
-					ImGui::BeginDisabled(
-						!CanApplyLiveImageComposer(state) ||
-						std::find(host.ImageSlots.begin(), host.ImageSlots.end(), state.TargetProperty) ==
-							host.ImageSlots.end()
-					);
-					if (ImGui::Button("Apply to selection"))
-						host.Apply(state.PublishedGraph, state.SelectedOutput, state.TargetProperty);
-					ImGui::EndDisabled();
+			}
+			if (host.Apply) {
+				ImGui::SeparatorText("Apply");
+				if (ImGui::RadioButton("Static texture", state.StaticApply)) state.StaticApply = true;
+				ImGui::SameLine();
+				ImGui::BeginDisabled(!host.LivePublish);
+				if (ImGui::RadioButton("Dynamic graph", !state.StaticApply)) state.StaticApply = false;
+				ImGui::EndDisabled();
+				if (ImGui::BeginCombo("Image slot", state.TargetProperty.c_str())) {
+					for (const auto &slot : host.ImageSlots)
+						if (ImGui::Selectable(slot.c_str(), state.TargetProperty == slot))
+							state.TargetProperty = slot;
+					ImGui::EndCombo();
 				}
+				const bool slotAvailable =
+					std::find(host.ImageSlots.begin(), host.ImageSlots.end(), state.TargetProperty) !=
+					host.ImageSlots.end();
+				ImGui::BeginDisabled(
+					!slotAvailable || (!state.StaticApply && !CanApplyLiveImageComposer(state))
+				);
+				if (ImGui::Button("Apply to selection"))
+					ApplyImageComposer(state, host, state.TargetProperty);
+				ImGui::EndDisabled();
+				ImGui::SameLine();
+				if (ImGui::Button("Apply PBR set")) ApplyImageComposerSet(state, host);
+				if (ImGui::IsItemHovered())
+					ImGui::SetTooltip("each output named after a slot, such as NormalMap, goes to that slot");
 			}
 			if (host.Publish) {
 				ImGui::SameLine();

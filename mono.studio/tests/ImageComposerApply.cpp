@@ -204,3 +204,42 @@ TEST_CASE(
 	);
 	CHECK(store.Get<scene::ImageGraph>(instance)->Inputs.empty());
 }
+
+TEST_CASE(
+	"a static composer result writes its texture name into every selected slot", "[studio][imagecomposer]"
+) {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	gui::RegisterGuiClasses();
+	world::Universe universe;
+	world::WorldSettings settings;
+	settings.Name = core::Name("composer.static");
+	const auto world = universe.Create(settings);
+	universe.Enter(world, [&](ecs::Store &store) {
+		scene::InstallServices(store);
+		const std::array<ecs::Entity, 2> labels{
+			store.CreateInstance(ecs::Classes::Find(core::Name("ImageLabel")), "First"),
+			store.CreateInstance(ecs::Classes::Find(core::Name("ImageButton")), "Second")
+		};
+		std::vector<studio::ImageComposerWrite> writes;
+		std::string failure;
+		REQUIRE(
+			studio::ApplyImageComposerStatic(
+				store, labels, core::Name("Image"), core::Name("baked.atex"), true, writes, failure
+			)
+		);
+		REQUIRE(writes.size() == 2);
+		for (const auto label : labels)
+			CHECK(Image(store, label).Name == core::Name("baked.atex"));
+		// A slot the selection lacks writes nothing.
+		const auto before = Image(store, labels[0]);
+		CHECK_FALSE(
+			studio::ApplyImageComposerStatic(
+				store, labels, core::Name("NormalMap"), core::Name("other.atex"), true, writes, failure
+			)
+		);
+		CHECK(Image(store, labels[0]).Name == before.Name);
+	});
+	CHECK(studio::ImageComposerNumericSlot("NormalMap"));
+	CHECK_FALSE(studio::ImageComposerNumericSlot("TextureID"));
+}

@@ -32,6 +32,23 @@
 #include <vector>
 
 namespace studio {
+	namespace {
+		// A square button with a small node-graph glyph: two boxes and the link between them.
+		bool DrawGraphIconButton(float size) {
+			const bool pressed = ImGui::Button("##graph", ImVec2(size, size));
+			const ImVec2 min = ImGui::GetItemRectMin();
+			const ImVec2 max = ImGui::GetItemRectMax();
+			const float unit = (max.x - min.x) / 8.0f;
+			const ImU32 ink = ImGui::GetColorU32(ImGuiCol_Text);
+			ImDrawList *draw = ImGui::GetWindowDrawList();
+			const ImVec2 left(min.x + unit * 1.5f, min.y + unit * 2.0f);
+			const ImVec2 right(min.x + unit * 4.5f, min.y + unit * 4.0f);
+			draw->AddRect(left, ImVec2(left.x + unit * 2.0f, left.y + unit * 2.0f), ink);
+			draw->AddRect(right, ImVec2(right.x + unit * 2.0f, right.y + unit * 2.0f), ink);
+			draw->AddLine(ImVec2(left.x + unit * 2.0f, left.y + unit), ImVec2(right.x, right.y + unit), ink);
+			return pressed;
+		}
+	}
 
 	// The one asset picker in this panel, opened for whichever property
 	// asked. One id because one modal can be up at a time.
@@ -1469,7 +1486,12 @@ namespace studio {
 						// only settable through a modal would be one a script can
 						// write and a person cannot.
 						const float browse = engine::ui::Scaled(28.0f);
-						ImGui::SetNextItemWidth(-(browse + ImGui::GetStyle().ItemSpacing.x));
+						const bool image = content == engine::assets::AssetKind::Texture;
+						const float graphButton = image ? ImGui::GetFrameHeight() : 0.0f;
+						ImGui::SetNextItemWidth(
+							-(browse + ImGui::GetStyle().ItemSpacing.x +
+							  (image ? graphButton + ImGui::GetStyle().ItemSpacing.x : 0.0f))
+						);
 						if (TextField("##v", text)) {
 							changed.Name = text.empty() ? Name{} : Name(text);
 							wrote = true;
@@ -1495,6 +1517,12 @@ namespace studio {
 						}
 						if (ImGui::IsItemHovered()) {
 							ImGui::SetTooltip("choose from the content store");
+						}
+						if (image) {
+							ImGui::SameLine();
+							if (DrawGraphIconButton(graphButton) && !locked)
+								OpenImageComposerFor(descriptor->Spelling, text);
+							if (ImGui::IsItemHovered()) ImGui::SetTooltip("edit in Image Composer");
 						}
 						break;
 					}
