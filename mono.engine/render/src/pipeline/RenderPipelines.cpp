@@ -359,7 +359,7 @@ namespace engine::render {
 		SDL_GPUShader *godRaysFragment = LoadShader("god-rays.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
 		SDL_GPUShader *tonemapFragment = LoadShader("tonemap.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
 		// Scene colour, linear depth, both mouths' cube strips and the lens table.
-		SDL_GPUShader *wormholeFragment = LoadShader("wormhole.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 5, 1);
+		SDL_GPUShader *wormholeFragment = LoadShader("wormhole.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 6, 1);
 		for (auto *shader :
 			 {opaqueVertex,
 			  packedOpaqueVertex,

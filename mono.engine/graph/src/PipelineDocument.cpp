@@ -1016,6 +1016,7 @@ namespace engine::graph {
 		node("wormholes", NodeScope::View);
 		touches(EditKind::Reads, "display", "colour");
 		touches(EditKind::Reads, "linear-depth", "depth");
+		touches(EditKind::Reads, "environment-clouds", "environment");
 		touches(EditKind::Writes, "wormholed", "colour");
 
 		node("shader-lenses", NodeScope::View);

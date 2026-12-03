@@ -10,8 +10,9 @@
 // A cube is six 90 degree faces of the world in the mouth's local axes, in
 // one 2D strip texture, drawn with the surface-capture machinery (one scene
 // pass, a viewport per face, `CullCaptureSlots` per face). It holds the opaque
-// world only: no sky, no transparency and no other wormhole, since none of
-// those passes run inside a capture. Throat riders are left out of every cube:
+// and transparent world, cleared to alpha 0 so the lens shows the world's
+// environment (the sky pass's image) wherever a face saw nothing; no other
+// wormhole is drawn into it. Throat riders are left out of every cube:
 // the main pass draws a rider once, at its apparent place (`PlaceWormholeRiders`:
 // shrunk toward the centre of the mouth on its side), so no view shows it
 // twice, and the lens leaves pixels inside a rider's sphere to the main pass.
@@ -305,7 +306,8 @@ namespace engine::render {
 	bool ViewRecording::RecordNodeWormholes(const graph::RunContext &context) {
 		Impl *const State = this->State;
 		const auto *node = Pipeline->Graph.Find(context.Node);
-		if (!node || context.Reads.size() != 2 || context.Writes.size() != 1) return false;
+		if (!node || (context.Reads.size() != 2 && context.Reads.size() != 3) || context.Writes.size() != 1)
+			return false;
 		const auto port = [&](core::Name name) {
 			const auto found = std::find(node->ReadPorts.begin(), node->ReadPorts.end(), name);
 			const size_t index = size_t(found - node->ReadPorts.begin());
@@ -314,6 +316,7 @@ namespace engine::render {
 		};
 		const auto input = port(core::Name("colour"));
 		const auto depth = port(core::Name("depth"));
+		const auto environment = port(core::Name("environment"));
 		const auto sourceId = detail::IdentityPort(*node, false);
 		const auto targetId = detail::IdentityPort(*node, true);
 
@@ -416,6 +419,7 @@ namespace engine::render {
 					riderFree[slot] = 0;
 			}
 		}
+		static thread_local std::vector<CaptureBlendSlot> blendOrder;
 		const float farPlane = std::max(DrawCamera.FarPlane, 1.0f);
 		uint64_t capturedTexels = 0;
 		std::array<std::array<WormholeCube *, 2>, MAX_LIVE_WORMHOLE_PAIRS> cubes{};
@@ -475,13 +479,25 @@ namespace engine::render {
 				const bool due = (frame + index) % plan.RefreshInterval == 0;
 				if (cube->Captured && !moved && !due) continue;
 				cube->Frame = mouthFrame;
+				// Transparent rows, far to near from the mouth centre, riders left out.
+				if (!OrderCaptureTransparency(
+						State->SceneInstances, State->SceneOrder, uint32_t(SceneOpaque), SceneTransparent,
+						mouthFrame.Position, blendOrder
+					))
+					return false;
+				std::erase_if(blendOrder, [&](const CaptureBlendSlot &slot) {
+					return slot.Slot < riderFree.size() && riderFree[slot.Slot] == 0;
+				});
 				EnterNamedPass(context.Name);
 				const SDL_GPUViewport whole{0, 0, float(cube->Face * CUBE_FACES), float(cube->Face), 0, 1};
+				// Alpha 0 where nothing was drawn: the lens shows the sky there.
+				const SDL_FColor clear{State->FogColour.r, State->FogColour.g, State->FogColour.b, 0.0f};
 				SDL_GPURenderPass *pass = OpenScenePass(
-					cube->Colour, cube->Depth, false, &whole, SceneLights, nullptr, WorldColourTarget::Hdr
+					cube->Colour, cube->Depth, false, &whole, SceneLights, &clear, WorldColourTarget::Hdr
 				);
 				if (!pass) return false;
 				const LightingUniforms lighting = LightingAt(mouthFrame.Position, 0, 1);
+				const auto shadow = ShadowBindings();
 				for (size_t face = 0; face < CUBE_FACES; ++face) {
 					const glm::mat4 viewProjection =
 						CubeFaceViewProjection(mouthFrame, CubeFace(face), CUBE_NEAR, farPlane);
@@ -505,6 +521,23 @@ namespace engine::render {
 					}
 					DrawWorldInto(pass, lighting, 0);
 					State->SecondarySlotMask = {};
+					if (blendOrder.empty()) continue;
+					State->BindPipeline(pass, State->HdrTransparentPipeline, Impl::PipelineFamily::HdrTransparent);
+					for (size_t order = 0; order < blendOrder.size();) {
+						uint32_t count = 1;
+						while (order + count < blendOrder.size() &&
+							   blendOrder[order + count].Slot == blendOrder[order].Slot + count)
+							++count;
+						SDL_PushGPUVertexUniformData(Command, 0, &faceFrame, sizeof(faceFrame));
+						Result.DrawCalls += State->DrawSlots(
+							Command, pass, blendOrder[order].Slot, count, &lighting, shadow.Texture, shadow.Sampler,
+							nullptr, State->SurfaceSampler, 0, Result.Triangles, nullptr, Impl::SlotSelection::All,
+							Impl::VisibilityPass::Secondary, Pipeline->Name
+						);
+						order += count;
+					}
+					// The next face's opaque draws bind their own pipelines.
+					State->ActivePipeline = nullptr;
 				}
 				SDL_EndGPURenderPass(pass);
 				State->ActivePipeline = nullptr;
@@ -567,7 +600,9 @@ namespace engine::render {
 			SDL_GPUTextureSamplerBinding{fallback, State->SurfaceSampler},
 			SDL_GPUTextureSamplerBinding{fallback, State->SurfaceSampler},
 			SDL_GPUTextureSamplerBinding{fallback, resources.Nearest},
+			SDL_GPUTextureSamplerBinding{environment.IsValid() ? environment.Texture : fallback, State->SurfaceSampler},
 		};
+		uniforms.Sky = glm::vec4(environment.IsValid() ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
 		SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), uint32_t(bindings.size()));
 		SDL_PushGPUFragmentUniformData(Command, 0, &uniforms, sizeof(uniforms));
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
@@ -605,6 +640,8 @@ namespace engine::render {
 				uniforms.Table =
 					glm::vec4(float(table->Table->LengthSamples), float(table->Table->AngleSamples), 0, 0);
 			}
+			uniforms.OwnToWorld = glm::mat4_cast(mouthFrame.Rotation());
+			uniforms.OtherToWorld = glm::mat4_cast((sideB ? pair.FrameA : pair.FrameB).Rotation());
 			const WormholeCube *own = cubes[planIndex][draw.Mouth];
 			const WormholeCube *other = cubes[planIndex][1 - draw.Mouth];
 			bindings[2].texture = own ? own->Colour : fallback;
@@ -643,6 +680,8 @@ namespace engine::render {
 						eyeState.Axes[4 * axis + 3]
 					);
 				uniforms.RayToSurface = axes * toChart;
+				uniforms.OwnToWorld = glm::mat4_cast(pair.FrameA.Rotation());
+				uniforms.OtherToWorld = glm::mat4_cast(pair.FrameB.Rotation());
 				const WormholeCube *cubeA = cubes[planIndex][0];
 				const WormholeCube *cubeB = cubes[planIndex][1];
 				bindings[2].texture = cubeA ? cubeA->Colour : fallback;

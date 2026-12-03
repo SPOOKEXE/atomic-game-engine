@@ -190,6 +190,12 @@ namespace engine::render {
 		glm::vec4 Riders[8]{};
 		// x how many Riders are set.
 		glm::vec4 RiderCount{0.0f};
+		// The rotations from the drawn mouth's and the other mouth's cube axes
+		// to the world, for the environment where a cube saw only sky.
+		glm::mat4 OwnToWorld{1.0f};
+		glm::mat4 OtherToWorld{1.0f};
+		// x 1 when the environment image is bound.
+		glm::vec4 Sky{0.0f};
 		// xy one pixel in UV, for the corner rays where the throat speckles;
 		// z the sign side B's chart reflection puts on X and Y (Z is always
 		// reflected): -1 for a sphere, +1 otherwise.

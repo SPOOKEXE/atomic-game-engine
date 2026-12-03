@@ -21,7 +21,9 @@
 // from the eye's own surface point, so walking through has no switch to pop.
 //
 // Sampler 0 scene colour, 1 linear depth, 2 the drawn mouth's cube strip,
-// 3 the other mouth's strip, 4 the lens table (RG32F: side, exit angle).
+// 3 the other mouth's strip, 4 the lens table (RG32F: side, exit angle),
+// 5 the world environment (equirect, the sky pass's image). A cube texel with
+// alpha 0 saw nothing, so the environment shows there in its world direction.
 
 #include "projection.glsl"
 #include "wormhole-surface.glsl"
@@ -34,6 +36,7 @@ layout(set = 2, binding = 1) uniform sampler2D linearDepth;
 layout(set = 2, binding = 2) uniform sampler2D ownCube;
 layout(set = 2, binding = 3) uniform sampler2D otherCube;
 layout(set = 2, binding = 4) uniform sampler2D lensTable;
+layout(set = 2, binding = 5) uniform sampler2D environmentImage;
 
 // `WormholeUniforms` in render/src/portal/WormholeLens.hpp.
 layout(set = 3, binding = 0) uniform WormholePass {
@@ -52,6 +55,9 @@ layout(set = 3, binding = 0) uniform WormholePass {
 	mat4 RayToSurface;
 	vec4 Riders[8];
 	vec4 RiderCount;
+	mat4 OwnToWorld;
+	mat4 OtherToWorld;
+	vec4 Sky;
 	vec4 Texel;
 } pass;
 
@@ -76,7 +82,7 @@ bool RayAt(vec2 uv, out vec3 origin, out vec3 ray) {
 }
 
 // The face convention of `StripCoordinate` in WormholeLens.cpp.
-vec3 CubeStripSample(sampler2D strip, vec3 direction) {
+vec4 CubeStripSample(sampler2D strip, vec3 direction) {
 	vec3 magnitude = abs(direction);
 	int face;
 	vec3 forward;
@@ -105,7 +111,7 @@ vec3 CubeStripSample(sampler2D strip, vec3 direction) {
 	// Half a texel in from the face edge, so bilinear filtering never reads the
 	// neighbouring face in the strip.
 	vec2 texel = clamp(uv * faceSize, vec2(0.5), vec2(faceSize - 0.5));
-	return texture(strip, vec2((float(face) * faceSize + texel.x) / size.x, texel.y / size.y)).rgb;
+	return texture(strip, vec2((float(face) * faceSize + texel.x) / size.x, texel.y / size.y));
 }
 
 // `CoordinateFromAngle` in LensTable.cpp, with the critical angle from rho.
@@ -266,7 +272,16 @@ vec3 ExitColour(MarchResult result) {
 	vec3 direction = abs(result.Side) < 0.5 ? result.LastDirection : result.Direction;
 	float drawn = pass.Mode.y;
 	vec3 local = side > 0.0 ? vec3(direction.xy * pass.Texel.z, -direction.z) : direction;
-	return (side * drawn > 0.0) ? CubeStripSample(ownCube, local) : CubeStripSample(otherCube, local);
+	bool own = side * drawn > 0.0;
+	vec4 texel = own ? CubeStripSample(ownCube, local) : CubeStripSample(otherCube, local);
+	if (texel.a >= 0.5 || pass.Sky.x < 0.5) {
+		return texel.rgb;
+	}
+	// Partly covered texels blend toward the sky with their coverage.
+	vec3 world = normalize(mat3(own ? pass.OwnToWorld : pass.OtherToWorld) * local);
+	vec2 uv = vec2(atan(world.x, world.z) / (2.0 * PI) + 0.5, asin(clamp(world.y, -1.0, 1.0)) / -PI + 0.5);
+	vec3 sky = texture(environmentImage, uv).rgb;
+	return mix(sky, texel.rgb, clamp(texel.a * 2.0, 0.0, 1.0));
 }
 
 // Whether the scene point this pixel shows is a throat rider, which the main

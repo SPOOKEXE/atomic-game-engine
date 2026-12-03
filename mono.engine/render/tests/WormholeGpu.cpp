@@ -1036,3 +1036,84 @@ TEST_CASE("a far world's cube faces land the same way up as a local cube", "[ren
 	// disagrees on whole regions.
 	CHECK(agreed * 100 >= compared * 95);
 }
+
+TEST_CASE("a mouth's cube shows the sky and transparent parts beyond it", "[render][gpu][wormhole][.]") {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	const core::Name pipeline("wormhole.gpu.sky");
+	InstallPipeline(fixture.Render, pipeline);
+	const core::Name card("wormhole.gpu.sky.card");
+	assets::MeshData mesh;
+	mesh.Vertices = {
+		{{-1.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 1.0f}},
+		{{1.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 1.0f}},
+		{{1.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f}},
+		{{-1.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f}},
+	};
+	mesh.Indices = {0, 1, 2, 0, 2, 3};
+	mesh.ComputeBounds();
+	REQUIRE(fixture.Render.AddMesh(card, mesh));
+
+	// A half-transparent red card far beyond mouth B, on the axis a ray
+	// straight through mouth A's centre leaves B along; nothing else but sky.
+	scene::DrawInstance glass;
+	glass.Source = 50;
+	glass.Mesh = card;
+	glass.Frame = core::CFrame(core::Vector3{200.0f, 0.0f, -40.0f});
+	glass.HalfExtent = {6.0f, 6.0f, 0.01f};
+	glass.Tint = {1.0f, 0.05f, 0.05f};
+	glass.Transparency = 0.5f;
+	glass.CastShadow = false;
+
+	constexpr uint32_t SIDE = 48;
+	SceneTarget target{SIDE, SIDE};
+	View view;
+	view.World = 435;
+	view.WorldName = core::Name("wormhole.gpu.sky.world");
+	view.Pipeline = pipeline;
+	view.Target = &target;
+	view.Camera.FieldOfViewRadians = 0.6f;
+	view.Camera.NearPlane = 0.05f;
+	view.Camera.FarPlane = 400.0f;
+	view.OverrideLighting = true;
+	view.Lighting.EnvironmentState.Skybox = scene::SkyboxSource::Compute;
+	view.CameraFrame = core::CFrame::LookAt({0.0f, 0.0f, 6.0f}, {0.0f, 0.0f, 0.0f});
+	scene::WormholeState pair;
+	pair.FrameB = core::CFrame{core::Vector3{200.0f, 0.0f, 0.0f}};
+	pair.EntityA = 1;
+	pair.EntityB = 2;
+	pair.Size = {1.0f, 1.0f, 1.0f};
+	pair.Depth = 0.25f;
+	pair.Softness = 0.1f;
+
+	const auto centre = [&](bool mouth, bool withGlass) {
+		view.Lighting.Wormholes[0] = pair;
+		view.Lighting.WormholeCount = mouth ? 1 : 0;
+		view.Instances = withGlass ? std::span<const scene::DrawInstance>(&glass, 1)
+								   : std::span<const scene::DrawInstance>{};
+		view.Damage.Scene = true;
+		OverlayImage overlay;
+		for (int frame = 0; frame < 3; ++frame)
+			(void)fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+		const auto pixels = CaptureHalf(fixture.Render, OUTPUT, SIDE, SIDE);
+		glm::vec3 sum{0.0f};
+		for (uint32_t y = SIDE / 2 - 2; y < SIDE / 2 + 2; ++y)
+			for (uint32_t x = SIDE / 2 - 2; x < SIDE / 2 + 2; ++x)
+				sum += glm::vec3(pixels[y * SIDE + x]);
+		return sum / 16.0f;
+	};
+	const glm::vec3 open = centre(false, false);
+	const glm::vec3 through = centre(true, false);
+	const glm::vec3 tinted = centre(true, true);
+	std::cout << "wormhole cube sky: open=" << open.r << "," << open.g << "," << open.b << " through=" << through.r
+			  << "," << through.g << "," << through.b << " tinted=" << tinted.r << "," << tinted.g << ","
+			  << tinted.b << '\n';
+	// The lens magnifies a few degrees either side of the horizon into the
+	// centre, so the colour is not the open view's, but it is sky: blue, where
+	// an empty cube showed the grey fog clear colour.
+	CHECK(through.b - through.r > 0.5f * (open.b - open.r));
+	// The transparent card shows through and reddens the sky behind it; an
+	// opaque-only cube left it out entirely.
+	CHECK(glm::length(tinted - through) > 0.1f * glm::length(through));
+	CHECK(tinted.r / std::max(tinted.b, 1e-4f) > 1.15f * through.r / std::max(through.b, 1e-4f));
+}
