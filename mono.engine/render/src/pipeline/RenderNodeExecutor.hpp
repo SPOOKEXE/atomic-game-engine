@@ -29,7 +29,7 @@ namespace engine::render {
 	// The capability list is deliberately independent from NodeCatalogue. A
 	// catalogue entry remains authorable until this list gains its executor.
 	inline const auto &BuiltInBackendKinds() {
-		static constexpr std::array<std::string_view, 79> kinds{
+		static constexpr std::array<std::string_view, 75> kinds{
 			"world",
 			"shadow",
 			"camera",
@@ -44,8 +44,6 @@ namespace engine::render {
 			"last-frame",
 			"mirror-capture",
 			"surface-capture",
-			"portal-capture",
-			"portal-tonemap",
 			"forward",
 			"gbuffer",
 			"depth-peel",
@@ -85,7 +83,6 @@ namespace engine::render {
 			"god-rays",
 			"tonemap",
 			"eye-image",
-			"portal-overlay",
 			"mirror-overlay",
 			"transparent",
 			"exposure-grade",
@@ -100,7 +97,6 @@ namespace engine::render {
 			"present",
 			"viewer",
 			"capture",
-			"shadow-capture",
 			"overlay",
 			"interface",
 			"output-image",

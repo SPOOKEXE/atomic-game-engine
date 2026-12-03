@@ -318,18 +318,6 @@ namespace client {
 			}
 			observation->Image.Width = view.Target->Width;
 			observation->Image.Height = view.Target->Height;
-			if (!view.Projection) {
-				float nearestPane = std::numeric_limits<float>::infinity();
-				for (const auto &portal : view.Portals)
-					nearestPane = std::min(
-						nearestPane,
-						engine::scene::RectangleDistance(
-							portal.Centre, portal.First, portal.Second, view.CameraFrame.Position
-						)
-					);
-				observation->Image.Camera.NearPlane =
-					engine::scene::PortalNearPlane(view.Camera.NearPlane, nearestPane);
-			}
 			observation->Image.Projection =
 				view.Projection
 					? *view.Projection

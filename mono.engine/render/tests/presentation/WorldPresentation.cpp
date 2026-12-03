@@ -1252,9 +1252,9 @@ TEST_CASE(
 	}
 	SECTION("owner changes invalidate each resident world layer") {
 		const std::array particles{render::ParticleBatch{}};
-		const std::array portals{render::PortalView{}};
+		const std::array surfaces{render::SurfaceView{}};
 		view.Particles = particles;
-		view.Portals = portals;
+		view.Surfaces = surfaces;
 		state.Lighting.EnvironmentState.Skybox = scene::SkyboxSource::Textures;
 		state.Lighting.EnvironmentState.Textures.Front = Name("owner-sky");
 		const auto before = render::ScenePresentationSignaturesOf(view, state);
@@ -1500,8 +1500,8 @@ TEST_CASE("fitted projection changes invalidate every present image cause", "[re
 	engine::render::View view;
 	engine::scene::DrawInstance instance;
 	view.Instances = std::span(&instance, 1);
-	engine::render::PortalView portal;
-	view.Portals = std::span(&portal, 1);
+	engine::render::SurfaceView surface;
+	view.Surfaces = std::span(&surface, 1);
 	engine::effects::EmitterBlock block;
 	engine::render::ParticleBatch particle;
 	particle.Block = &block;
@@ -1539,32 +1539,6 @@ TEST_CASE("fitted projection changes invalidate every present image cause", "[re
 }
 
 TEST_CASE(
-	"imported portal generations and entrance bindings invalidate the retained portal image",
-	"[render][presentation][cache]"
-) {
-	engine::render::View view;
-	engine::render::PortalView portal;
-	view.Portals = std::span(&portal, 1);
-	const auto local = engine::render::ScenePresentationSignaturesOf(view, {});
-	portal.ExternalImage = true;
-	const auto unavailable = engine::render::ScenePresentationSignaturesOf(view, {});
-	CHECK(unavailable.Portals != local.Portals);
-	portal.ImportedImage = 123;
-	portal.ImagePortal = Name("import.entrance");
-	const auto accepted = engine::render::ScenePresentationSignaturesOf(view, {});
-	CHECK(accepted.Portals != unavailable.Portals);
-	CHECK(engine::render::ScenePresentationSignaturesOf(view, {}).Portals == accepted.Portals);
-	portal.ImportedImage++;
-	CHECK(engine::render::ScenePresentationSignaturesOf(view, {}).Portals != accepted.Portals);
-	portal.ImportedImage--;
-	portal.ImagePortal = Name("import.replaced-entrance");
-	CHECK(engine::render::ScenePresentationSignaturesOf(view, {}).Portals != accepted.Portals);
-	CHECK(accepted.Objects == 0);
-	CHECK(accepted.Environment == 0);
-	CHECK(accepted.Particles == 0);
-}
-
-TEST_CASE(
 	"request mirrors derive slots without an active camera or authored camera mutations",
 	"[render][presentation][surface-slots]"
 ) {
@@ -1590,14 +1564,14 @@ TEST_CASE(
 	viewer.CameraFrame.Position = {0, 0, 2};
 	viewer.VisibilityFrame = core::CFrame(core::Vector3{0, 0, 6});
 	std::vector<render::SurfaceView> surfaces;
-	REQUIRE(render::CollectSurfaceViews(store, surfaces, {}, &viewer) == 2);
+	REQUIRE(render::CollectSurfaceViews(store, surfaces, &viewer) == 2);
 	CHECK(surfaces[0].Index == 0);
 	CHECK(surfaces[1].Index == 1);
 	const std::array<core::CFrame, 2> lockedFrames{surfaces[0].Frame, surfaces[1].Frame};
 	CHECK(viewer.CameraFrame.Position == core::Vector3{0, 0, 2});
 
 	viewer.VisibilityFrame.reset();
-	REQUIRE(render::CollectSurfaceViews(store, surfaces, {}, &viewer) == 2);
+	REQUIRE(render::CollectSurfaceViews(store, surfaces, &viewer) == 2);
 	for (size_t index = 0; index < cameras.size(); ++index) {
 		CHECK(store.Get<scene::SurfaceCamera>(cameras[index])->Surface == -1);
 		CHECK(store.Get<scene::Transform>(cameras[index])->Frame.Position == core::Vector3{});

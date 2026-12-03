@@ -372,20 +372,6 @@ namespace engine::render {
 			const Impl::SurfaceSlotState &surface = State->SurfaceBanks[slot].Surfaces[0];
 			return surface.Ready ? surface.Texture[surface.Slot] : nullptr;
 		}
-		if ((role == Impl::ResourceRole::PortalImage || role == Impl::ResourceRole::PortalDisplay) &&
-			slot < State->SurfaceBanks.size()) {
-			const std::vector<Impl::PortalLevel> &levels = State->SurfaceBanks[slot].Portals;
-			for (auto level = levels.rbegin(); level != levels.rend(); ++level) {
-				for (const Impl::PortalTarget &portal : level->Targets) {
-					SDL_GPUTexture *texture =
-						role == Impl::ResourceRole::PortalImage ? portal.Colour : portal.Display;
-					if (texture != nullptr) {
-						return texture;
-					}
-				}
-			}
-			return nullptr;
-		}
 		if (slot >= State->PbrSlots.size()) {
 			return nullptr;
 		}
@@ -639,9 +625,7 @@ namespace engine::render {
 		const RendererAccess::Impl::ResourceRole role = State->RoleFor(resource);
 		if (role == RendererAccess::Impl::ResourceRole::PreviousFrame ||
 			role == RendererAccess::Impl::ResourceRole::Shadow ||
-			role == RendererAccess::Impl::ResourceRole::Surface ||
-			role == RendererAccess::Impl::ResourceRole::PortalImage ||
-			role == RendererAccess::Impl::ResourceRole::PortalDisplay) {
+			role == RendererAccess::Impl::ResourceRole::Surface) {
 			return SceneExtent{1.0f, 1.0f};
 		}
 		if (role == RendererAccess::Impl::ResourceRole::Scene ||
@@ -741,7 +725,6 @@ namespace engine::render {
 		std::span<const effects::RibbonRun> ribbonRuns,
 		std::span<const SceneLight> lights,
 		std::span<const scene::DrawInstance> foreign,
-		std::span<const PortalView> portals,
 		bool present,
 		core::Name pipeline,
 		uint64_t world
@@ -807,7 +790,6 @@ namespace engine::render {
 			.Lights = lights,
 			.Foreign = foreign,
 			.ForeignJointFrames = source.ForeignJointFrames,
-			.Portals = portals,
 			.Present = present,
 			.Pipeline = pipeline,
 			.World = world,

@@ -37,8 +37,6 @@ namespace engine::render {
 			RegisterShadowNodes(table);
 			table.SelectFamily(RetainedMirror);
 			RegisterMirrorNodes(table);
-			table.SelectFamily(RetainedPortal);
-			RegisterPortalNodes(table);
 			table.SelectFamily(RetainedSurface);
 			RegisterSurfaceNodes(table);
 			table.SelectFamily(RetainedAuthored);
@@ -153,9 +151,7 @@ namespace engine::render {
 			for (size_t index = 0; index < scene::MAX_SURFACES; ++index) {
 				const auto &run = CameraRuns[index];
 				if (!HaveInstances || (run.OpaqueCount == 0 && run.BlendedCount == 0)) continue;
-				if (PortalOf[index] != nullptr && HavePortals && GraphEnabled(core::Name("portal-overlay")))
-					Activity.PortalOverlay = true;
-				if (PortalOf[index] == nullptr && GraphEnabled(core::Name("mirror-overlay")))
+				if (GraphEnabled(core::Name("mirror-overlay")))
 					Activity.MirrorOverlay = true;
 			}
 			Activity.Grid = Request.Source->Grid.Enabled && Request.Source->Grid.Strength != 0.0f;
@@ -486,12 +482,9 @@ namespace engine::render {
 		if (State->BatchActive) {
 			const bool frameSetup =
 				Request.Damage.Scene && State->PreparedScopes.NeedsFrame(selectedPipeline);
-			const bool isolatedShadow = Request.Source->DirectionalShadowBounds.has_value() ||
-										State->HasShadowCaptureRequest(Request.Pipeline, Request.TargetSlot);
-			const bool worldSetup =
-				Request.Damage.Scene
-					? (isolatedShadow || State->PreparedScopes.NeedsWorld(selectedPipeline, world))
-					: State->BatchShared;
+			const bool worldSetup = Request.Damage.Scene
+										? State->PreparedScopes.NeedsWorld(selectedPipeline, world)
+										: State->BatchShared;
 			dispatched = graph::ExecuteRenderView(
 				selectedPipeline->Graph,
 				selectedPipeline->Projection,
@@ -503,8 +496,6 @@ namespace engine::render {
 				observer
 			);
 			State->PreparedScopes.Complete(selectedPipeline, world, dispatched && Request.Damage.Scene);
-			if (isolatedShadow && dispatched && Request.Damage.Scene)
-				State->PreparedScopes.InvalidateWorld(selectedPipeline, world);
 			if (dispatched && State->BatchFinal) {
 				if (State->BatchPresentationCommand != nullptr) {
 					closePass();

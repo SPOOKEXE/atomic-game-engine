@@ -952,7 +952,7 @@ namespace engine::render {
 				}
 			);
 		const bool portalLayer =
-			eyeLayer || !view.Portals.empty() || !view.Surfaces.empty() || !view.Foreign.empty();
+			eyeLayer || !view.Surfaces.empty() || !view.Foreign.empty();
 		if (portalLayer) {
 			portals = FoldPresentation(portals, contentOwners);
 			if (eyeLayer) {
@@ -970,21 +970,6 @@ namespace engine::render {
 			portals = FoldPresentation(portals, state.SurfaceLimit);
 			portals = FoldPresentation(portals, scene::SignatureOf(view.Foreign));
 			portals = FoldPresentationSpan(portals, view.ForeignJointFrames);
-
-			portals = FoldPresentation(portals, view.Portals.size());
-			for (const PortalView &portal : view.Portals) {
-				portals = FoldPresentationObject(portals, portal.Index);
-				portals = FoldPresentationObject(portals, portal.Partner);
-				portals = FoldPresentationObject(portals, portal.Centre);
-				portals = FoldPresentationObject(portals, portal.Normal);
-				portals = FoldPresentationObject(portals, portal.First);
-				portals = FoldPresentationObject(portals, portal.Second);
-				portals = FoldPresentationObject(portals, portal.Warp);
-				portals = FoldPresentationObject(portals, portal.TagFilter);
-				portals = FoldPresentationObject(portals, portal.ExternalImage);
-				portals = FoldPresentationObject(portals, portal.ImportedImage);
-				portals = FoldPresentation(portals, portal.ImagePortal.Id());
-			}
 
 			portals = FoldPresentation(portals, view.Surfaces.size());
 			for (const SurfaceView &surface : view.Surfaces) {
@@ -1875,7 +1860,6 @@ namespace engine::render {
 	size_t CollectSurfaceViews(
 		ecs::Store &store,
 		std::vector<SurfaceView> &views,
-		std::span<const PortalView> portals,
 		const View *viewer,
 		std::span<const scene::SurfaceSlot> slots
 	) {
@@ -1894,10 +1878,7 @@ namespace engine::render {
 		// `GatherSurfacePanes`' business and not this file's: `ReachOf` and the
 		// face's two axes were re-derived in three places once, and a marker drawn
 		// on a face the camera was not projecting off is a debugging aid that lies.
-		//
-		// **Only the mirrors are in here.** A linked portal is a warp rather than a
-		// reflection and the gatherer leaves it out, so a hole cannot pick up a
-		// rectangle that would tell the pass to reflect through it.
+
 		static thread_local std::vector<scene::SurfacePane> panes;
 		(void)scene::GatherSurfacePanes(store, panes);
 
@@ -1905,27 +1886,12 @@ namespace engine::render {
 			// `panes` needs no capture: it has static storage duration, for the
 			// reason every other scratch buffer in this file does - a per-frame
 			// allocation in a walk that runs once per world per frame.
-			[&store, portals, viewer, slots](
+			[&store, viewer, slots](
 				ecs::Entity entity,
 				const scene::SurfaceCamera &target,
 				const scene::Camera &lens,
 				const scene::Transform &placement
 			) {
-				// **A slot the recursive pass owns gets no surface camera.** Both
-				// would draw the same pane - one from a camera derived from this
-				// level and one from a camera placed off the eye - and the second
-				// is the viewpoint error the pass exists to remove. Skipped here
-				// rather than refused in the renderer so the cost of aiming it is
-				// the only thing wasted.
-				const auto claimed = [&](int16_t slot) {
-					for (const PortalView &portal : portals) {
-						if (portal.Index == slot) {
-							return true;
-						}
-					}
-					return false;
-				};
-
 				int16_t index = target.Surface;
 				if (viewer != nullptr) {
 					for (const auto &slot : slots) {
@@ -1935,7 +1901,7 @@ namespace engine::render {
 						}
 					}
 				}
-				if (index < 0 || claimed(index)) {
+				if (index < 0) {
 					return;
 				}
 

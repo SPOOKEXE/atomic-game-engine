@@ -280,7 +280,7 @@ namespace {
 			CHECK(behaviorData.contains("lod"));
 			CHECK(behaviorData.contains("lighting"));
 			CHECK(behaviorData.contains("particles"));
-			CHECK(behaviorData.contains("portal_demand"));
+			CHECK(behaviorData.contains("surface_budget_exceeded"));
 			CHECK(behaviorData.contains("wormholes"));
 		}
 		const json observed{

@@ -17,11 +17,12 @@ TEST_SUITE_ID("engine.render.surfacecaptureplan")
 namespace {
 	using namespace engine;
 	using namespace engine::render;
-	struct MixedCaptures {
-		std::array<SurfaceView, 1> Mirrors;
-		std::array<PortalView, 2> Portals;
+	// One mirror ahead of the eye at the origin and a second behind it facing
+	// the first, so the second shows only inside the first's picture.
+	struct MirrorCaptures {
+		std::array<SurfaceView, 2> Mirrors;
 		SurfaceCaptureRequest Request;
-		MixedCaptures() {
+		MirrorCaptures() {
 			auto &mirror = Mirrors[0];
 			mirror.Index = 0;
 			mirror.PaneCentre = {0, 0, -3};
@@ -30,29 +31,18 @@ namespace {
 			mirror.PaneSecond = {0, 2, 0};
 			mirror.Width = 16;
 			mirror.Height = 8;
-			auto &portal = Portals[0];
-			portal.Index = 1;
-			portal.Partner = 2;
-			portal.Centre = {0, 0, 1};
-			portal.Normal = {0, 0, -1};
-			portal.First = {2, 0, 0};
-			portal.Second = {0, 2, 0};
-			portal.Warp.Frame =
-				core::CFrame(core::Vector3(20, 0, -2)) * core::CFrame::Angles(0, 3.14159265358979323846f, 0);
-			Portals[1] = portal;
-			Portals[1].Index = 2;
-			Portals[1].Partner = 1;
-			Portals[1].Centre = {20, 0, -3};
-			Portals[1].Warp.Frame = portal.Warp.Frame.Inverse();
+			Mirrors[1] = mirror;
+			Mirrors[1].Index = 1;
+			Mirrors[1].PaneCentre = {0, 0, 1};
+			Mirrors[1].PaneNormal = {0, 0, -1};
 			Request.Mirrors = Mirrors;
-			Request.Portals = Portals;
 			scene::Camera camera;
 			camera.FieldOfViewRadians = 1.57079632679489661923f;
 			Request.Projection = scene::ResolveCamera({}, camera, 2).Projection;
 			Request.Width = 32;
 			Request.Height = 16;
 			Request.Depth = 2;
-			Request.PixelBudget = 256;
+			Request.PixelBudget = UINT64_MAX;
 		}
 	};
 
@@ -129,7 +119,7 @@ namespace {
 
 TEST_CASE("surface capture cache reuses only an unchanged retained scene", "[render][surface-capture-plan]") {
 	using namespace engine::render;
-	MixedCaptures scene;
+	MirrorCaptures scene;
 	SurfaceCaptureCache cache;
 	const uint64_t signature = SurfaceCaptureSignature(scene.Request);
 	CHECK(cache.NeedsRefresh(signature));
@@ -145,11 +135,11 @@ TEST_CASE("surface capture cache reuses only an unchanged retained scene", "[ren
 	scene.Request.Width++;
 	CHECK(cache.NeedsRefresh(SurfaceCaptureSignature(scene.Request)));
 	scene.Request.Width--;
-	scene.Portals[0].Centre.Z += 1.0f;
+	scene.Mirrors[1].PaneCentre.Z += 1.0f;
 	CHECK(cache.NeedsRefresh(SurfaceCaptureSignature(scene.Request)));
-	const uint64_t portalSignature = SurfaceCaptureSignature(scene.Request);
+	const uint64_t movedSignature = SurfaceCaptureSignature(scene.Request);
 	scene.Request.MirrorDepth = 1;
-	CHECK(SurfaceCaptureSignature(scene.Request) != portalSignature);
+	CHECK(SurfaceCaptureSignature(scene.Request) != movedSignature);
 
 	const uint64_t changedSignature = SurfaceCaptureSignature(scene.Request);
 	cache.Commit(changedSignature, 0, true);
@@ -157,25 +147,10 @@ TEST_CASE("surface capture cache reuses only an unchanged retained scene", "[ren
 	CHECK(cache.BudgetExceeded);
 }
 
-TEST_CASE(
-	"surface capture signatures retain wide portal partners", "[render][surface-capture-plan][surface-wide]"
-) {
-	MixedCaptures scene;
-	REQUIRE(sizeof(scene.Portals[0].Partner) >= sizeof(int16_t));
-	scene.Portals[0].Partner = 0;
-	const auto zero = SurfaceCaptureSignature(scene.Request);
-	scene.Portals[0].Partner = static_cast<decltype(scene.Portals[0].Partner)>(256);
-	CHECK(SurfaceCaptureSignature(scene.Request) != zero);
-	scene.Portals[0].Partner = static_cast<decltype(scene.Portals[0].Partner)>(255);
-	const auto positive = SurfaceCaptureSignature(scene.Request);
-	scene.Portals[0].Partner = -1;
-	CHECK(SurfaceCaptureSignature(scene.Request) != positive);
-}
-
 TEST_CASE("surface captures preserve all 320 root slots", "[render][surface-capture-plan][surface-wide]") {
 	constexpr size_t FACETS = 320;
 	REQUIRE(engine::scene::MAX_SURFACES >= FACETS);
-	MixedCaptures scene;
+	MirrorCaptures scene;
 	std::vector<SurfaceView> mirrors(FACETS, scene.Mirrors[0]);
 	for (size_t index = 0; index < mirrors.size(); ++index) {
 		mirrors[index].Index = static_cast<int16_t>(index);
@@ -183,7 +158,6 @@ TEST_CASE("surface captures preserve all 320 root slots", "[render][surface-capt
 		mirrors[index].Height = 2;
 	}
 	scene.Request.Mirrors = mirrors;
-	scene.Request.Portals = {};
 	scene.Request.Depth = 1;
 	scene.Request.PixelBudget = FACETS * 8;
 	SurfaceCapturePlan plan;
@@ -205,9 +179,8 @@ TEST_CASE(
 ) {
 	const auto mirrors = MirrorBallViews();
 	REQUIRE(mirrors.size() == 320);
-	MixedCaptures scene;
+	MirrorCaptures scene;
 	scene.Request.Mirrors = mirrors;
-	scene.Request.Portals = {};
 	scene.Request.Frame = core::CFrame::LookAt({0, 26, 46}, {0, 22, 0});
 	scene.Request.PixelBudget = UINT64_MAX;
 	SurfaceCapturePlan plan;
@@ -223,48 +196,40 @@ TEST_CASE(
 }
 
 TEST_CASE(
-	"mixed surface cameras execute in postorder with each parent's fitted lens",
+	"nested mirror captures execute in postorder with each parent's fitted lens",
 	"[render][surface-capture-plan]"
 ) {
-	MixedCaptures scene;
+	MirrorCaptures scene;
 	SurfaceCapturePlan plan;
 	REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
 	REQUIRE(plan.Entries.size() == 2);
 	REQUIRE(plan.Postorder.size() == 2);
 	CHECK(plan.Postorder[0] == 1);
 	CHECK(plan.Postorder[1] == 0);
-	CHECK(plan.Pixels == 256);
 	CHECK(plan.Roots[0] == 0);
 	CHECK(plan.Roots[1] == NO_SURFACE_CAPTURE);
-	CHECK(plan.Roots[2] == NO_SURFACE_CAPTURE);
-	const auto &mirror = plan.Entries[0];
-	const auto &portal = plan.Entries[1];
-	CHECK(mirror.Children[1] == 1);
-	CHECK(mirror.Arrival == 0);
-	CHECK(portal.Arrival == 2);
-	CHECK(portal.Children[2] == NO_SURFACE_CAPTURE);
-	CHECK(mirror.Frame.Position.Z == Catch::Approx(-6));
-	CHECK(portal.Frame.Position.X == Catch::Approx(20));
-	CHECK(portal.Frame.Position.Z == Catch::Approx(4));
-	CHECK(portal.Width == 16);
-	CHECK(portal.Height == 8);
-	CHECK(portal.Matrices.Projection[0][0] == Catch::Approx(mirror.Matrices.Projection[0][0]));
-	CHECK(portal.Matrices.Projection[1][1] == Catch::Approx(mirror.Matrices.Projection[1][1]));
-	const auto destinationPoint = portal.Matrices.ViewProjection * glm::vec4(20, 0, -6, 1);
-	CHECK(destinationPoint.w > 0);
-	CHECK(destinationPoint.z >= 0);
-	CHECK(destinationPoint.z <= destinationPoint.w);
+	const auto &outer = plan.Entries[0];
+	const auto &inner = plan.Entries[1];
+	CHECK(outer.Children[1] == 1);
+	CHECK(outer.Arrival == 0);
+	CHECK(inner.Arrival == 1);
+	CHECK(inner.Depth == 2);
+	CHECK(inner.Children[0] == NO_SURFACE_CAPTURE);
+	CHECK(outer.Frame.Position.Z == Catch::Approx(-6));
+	CHECK(inner.Frame.Position.Z == Catch::Approx(8));
+	CHECK(plan.Pixels == uint64_t(outer.Width) * outer.Height + uint64_t(inner.Width) * inner.Height);
 	const auto *allocation = plan.Entries.data();
 	REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
 	CHECK(plan.Entries.data() == allocation);
 }
-
 TEST_CASE(
 	"surface planning refuses exhausted budgets before leaving partial captures",
 	"[render][surface-capture-plan]"
 ) {
-	MixedCaptures scene;
+	MirrorCaptures scene;
 	SurfaceCapturePlan plan;
+	REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
+	scene.Request.PixelBudget = plan.Pixels;
 	SECTION("one pixel short") {
 		scene.Request.PixelBudget--;
 	}
@@ -278,52 +243,22 @@ TEST_CASE(
 	CHECK(plan.Roots[0] == NO_SURFACE_CAPTURE);
 }
 
-TEST_CASE("mirror depth counts mirrors along mixed capture paths", "[render][surface-capture-plan]") {
-	MixedCaptures scene;
+TEST_CASE("mirror depth bounds mirror-in-mirror recursion", "[render][surface-capture-plan]") {
+	MirrorCaptures scene;
 	scene.Request.MirrorDepth = 1;
 	SurfaceCapturePlan plan;
-	SECTION("a terminal mirror can still show a portal") {
-		REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
-		REQUIRE(plan.Entries.size() == 2);
-		CHECK(plan.Entries[0].Kind == SurfaceCaptureKind::Mirror);
-		CHECK(plan.Entries[1].Kind == SurfaceCaptureKind::Portal);
-		CHECK(plan.Entries[0].Children[1] == 1);
-	}
-	SECTION("a terminal portal can still show one mirror") {
-		scene.Mirrors[0].PaneCentre = {20, 0, -3};
-		scene.Portals[0].Centre = {0, 0, -1};
-		scene.Portals[0].Normal = {0, 0, 1};
-		scene.Portals[0].Warp.Frame = core::CFrame(core::Vector3(20, 0, 0));
-		scene.Request.Portals = std::span(scene.Portals).first(1);
-		scene.Request.PixelBudget = 32 * 16 + 16 * 8;
-		REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
-		REQUIRE(plan.Entries.size() == 2);
-		CHECK(plan.Pixels == scene.Request.PixelBudget);
-		CHECK(plan.Entries[0].Kind == SurfaceCaptureKind::Portal);
-		CHECK(plan.Entries[1].Kind == SurfaceCaptureKind::Mirror);
-		CHECK(plan.Entries[0].Children[0] == 1);
-	}
-	SECTION("one mirror cannot recurse into another mirror") {
-		std::array mirrors{scene.Mirrors[0], scene.Mirrors[0]};
-		mirrors[1].Index = 1;
-		mirrors[1].PaneCentre = {0, 0, 1};
-		mirrors[1].PaneNormal = {0, 0, -1};
-		scene.Request.Mirrors = mirrors;
-		scene.Request.Portals = {};
-		REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
-		REQUIRE(plan.Entries.size() == 1);
-		CHECK(plan.Entries[0].Children[1] == NO_SURFACE_CAPTURE);
-		scene.Request.MirrorDepth = 2;
-		REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
-		REQUIRE(plan.Entries.size() == 2);
-		CHECK(plan.Entries[0].Children[1] == 1);
-	}
+	REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
+	REQUIRE(plan.Entries.size() == 1);
+	CHECK(plan.Entries[0].Children[1] == NO_SURFACE_CAPTURE);
+	scene.Request.MirrorDepth = 2;
+	REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
+	REQUIRE(plan.Entries.size() == 2);
+	CHECK(plan.Entries[0].Children[1] == 1);
 }
-
 TEST_CASE(
 	"a requested recursion bound permits an explicit terminal surface", "[render][surface-capture-plan]"
 ) {
-	MixedCaptures scene;
+	MirrorCaptures scene;
 	scene.Request.Depth = 1;
 	scene.Request.PixelBudget = 128;
 	SurfaceCapturePlan plan;
@@ -336,9 +271,9 @@ TEST_CASE(
 TEST_CASE(
 	"surface plans reject ambiguous slots and nonfinite projection inputs", "[render][surface-capture-plan]"
 ) {
-	MixedCaptures scene;
-	SECTION("a mirror and portal cannot share an input slot") {
-		scene.Portals[0].Index = 0;
+	MirrorCaptures scene;
+	SECTION("two mirrors cannot share an input slot") {
+		scene.Mirrors[1].Index = 0;
 	}
 	SECTION("invalid projection") {
 		scene.Request.Projection[0][0] = std::numeric_limits<float>::infinity();
@@ -352,22 +287,21 @@ TEST_CASE(
 	"child mirror resolution fits the parent capture without changing its authored aspect",
 	"[render][surface-capture-plan]"
 ) {
-	MixedCaptures scene;
-	scene.Mirrors[0].Width = 512;
-	scene.Mirrors[0].Height = 512;
-	scene.Request.PixelBudget = 512;
+	MirrorCaptures scene;
+	for (auto &mirror : scene.Mirrors) {
+		mirror.Width = 512;
+		mirror.Height = 512;
+	}
 	SurfaceCapturePlan plan;
 	REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
 	REQUIRE(plan.Entries.size() == 2);
 	CHECK(plan.Entries[0].Width == 16);
 	CHECK(plan.Entries[0].Height == 16);
-	CHECK(plan.Entries[1].Width == 16);
-	CHECK(plan.Entries[1].Height == 16);
-	CHECK(plan.Pixels == 512);
+	CHECK(plan.Entries[1].Width == plan.Entries[1].Height);
+	CHECK(plan.Entries[1].Width <= 16);
 	CHECK(scene.Mirrors[0].Width == 512);
 	CHECK(scene.Mirrors[0].Height == 512);
 }
-
 TEST_CASE(
 	"child transparency orders existing packed slots from its own eye", "[render][surface-capture-plan]"
 ) {
@@ -395,51 +329,6 @@ TEST_CASE(
 	CHECK(order.empty());
 }
 
-TEST_CASE(
-	"small portal scales keep the destination clip in front of a near-plane eye",
-	"[render][surface-capture-plan]"
-) {
-	PortalView portal;
-	portal.Index = 0;
-	portal.Partner = 1;
-	portal.Centre = {};
-	portal.Normal = {0, 0, 1};
-	portal.First = {1, 0, 0};
-	portal.Second = {0, 1, 0};
-	portal.Warp.Frame = core::CFrame({20, 0, 0}) * core::CFrame::Angles(0, 3.14159265358979323846f, 0);
-	portal.Warp.Scale = .5f;
-	SurfaceCaptureRequest request;
-	request.Portals = std::span(&portal, 1);
-	request.Frame.Position = {0, 0, .002f};
-	SECTION("scaled destination bias") {}
-	SECTION("submillimetre destination separation") {
-		request.Frame.Position.Z = .0002f;
-	}
-	scene::Camera camera;
-	camera.NearPlane = .00001f;
-	request.Projection = scene::ResolveCamera(request.Frame, camera, 1).Projection;
-	request.Width = request.Height = 32;
-	request.Depth = 1;
-	request.PixelBudget = 1024;
-	SurfaceCapturePlan plan;
-	REQUIRE(PlanSurfaceCaptures(request, plan) == SurfaceCaptureStatus::Ok);
-	REQUIRE(plan.Entries.size() == 1);
-	const auto &child = plan.Entries.front();
-	const auto destination = portal.Warp.Point(portal.Centre);
-	const auto outward = portal.Warp.Rotate(portal.Normal) * -1;
-	const auto justBeyond = destination + outward * .00001f;
-	const auto clip = child.Matrices.ViewProjection * glm::vec4(justBeyond.X, justBeyond.Y, justBeyond.Z, 1);
-	CHECK(clip.w > 0);
-	CHECK(clip.z >= 0);
-	CHECK(clip.z <= clip.w);
-	const float mappedDistance = portal.Warp.Length(request.Frame.Position.Z);
-	const auto beforeClip = destination - outward * (mappedDistance * .75f);
-	const auto excluded =
-		child.Matrices.ViewProjection * glm::vec4(beforeClip.X, beforeClip.Y, beforeClip.Z, 1);
-	CHECK(excluded.w > 0);
-	CHECK(excluded.z < 0);
-}
-
 TEST_CASE("mirror captures shrink to their screen footprint in power-of-two steps", "[render][surface-capture-plan]") {
 	using engine::render::MirrorCaptureExtent;
 	using engine::render::MIN_MIRROR_CAPTURE_EXTENT;
@@ -461,10 +350,9 @@ TEST_CASE("mirror captures shrink to their screen footprint in power-of-two step
 }
 
 TEST_CASE("a root mirror capture follows the pane's projected size", "[render][surface-capture-plan]") {
-	MixedCaptures scene;
+	MirrorCaptures scene;
 	scene.Mirrors[0].Width = 512;
 	scene.Mirrors[0].Height = 256;
-	scene.Request.Portals = {};
 	scene.Request.Width = 1024;
 	scene.Request.Height = 512;
 	scene.Request.Depth = 1;
@@ -506,7 +394,7 @@ TEST_CASE("a root mirror capture follows the pane's projected size", "[render][s
 }
 
 TEST_CASE("a pane reaching behind the eye has an unbounded footprint", "[render][surface-capture-plan]") {
-	MixedCaptures scene;
+	MirrorCaptures scene;
 	const glm::mat4 viewProjection = scene.Request.Projection * glm::inverse(scene.Request.Frame.ToMatrix());
 	CHECK(PaneScreenExtent(viewProjection, {0, 0, -3}, {2, 0, 0}, {0, 2, 0}, 32, 16) == 11);
 	CHECK(PaneScreenExtent(viewProjection, {0, 0, 0}, {0, 0, 2}, {0, 2, 0}, 32, 16) == UINT32_MAX);
@@ -558,8 +446,7 @@ TEST_CASE("a capture keeps only the world slots its frustum can see", "[render][
 }
 
 TEST_CASE("a one-sided mirror seen from behind gets no capture", "[render][surface-capture-plan]") {
-	MixedCaptures scene;
-	scene.Request.Portals = {};
+	MirrorCaptures scene;
 	scene.Request.Depth = 1;
 	// The pane at z = -3 faces away from the eye at the origin.
 	scene.Mirrors[0].PaneNormal = {0, 0, -1};
@@ -577,8 +464,7 @@ TEST_CASE("a one-sided mirror seen from behind gets no capture", "[render][surfa
 }
 
 TEST_CASE("a mirror outside every shown frustum gets no capture", "[render][surface-capture-plan]") {
-	MixedCaptures scene;
-	scene.Request.Portals = {};
+	MirrorCaptures scene;
 	scene.Request.MirrorDepth = 2;
 	SurfaceCapturePlan plan;
 	SECTION("behind the eye") {
@@ -594,8 +480,7 @@ TEST_CASE("a mirror outside every shown frustum gets no capture", "[render][surf
 }
 
 TEST_CASE("a mirror seen only through another mirror is captured inside it", "[render][surface-capture-plan]") {
-	MixedCaptures scene;
-	scene.Request.Portals = {};
+	MirrorCaptures scene;
 	scene.Request.PixelBudget = UINT64_MAX;
 	scene.Request.MirrorDepth = 2;
 	// The second mirror is behind the eye, facing the first, so only the
@@ -613,20 +498,4 @@ TEST_CASE("a mirror seen only through another mirror is captured inside it", "[r
 	REQUIRE(child != NO_SURFACE_CAPTURE);
 	CHECK(plan.Entries[child].Depth == 2);
 	CHECK(plan.Entries[child].Slot == 1);
-}
-
-TEST_CASE("a mirror seen only through a portal is captured inside it", "[render][surface-capture-plan]") {
-	MixedCaptures scene;
-	// Moved to the portal's far side, where only the portal's picture shows it.
-	scene.Mirrors[0].PaneCentre = {20, 0, -3};
-	scene.Portals[0].Centre = {0, 0, -1};
-	scene.Portals[0].Normal = {0, 0, 1};
-	scene.Portals[0].Warp.Frame = core::CFrame(core::Vector3(20, 0, 0));
-	scene.Request.Portals = std::span(scene.Portals).first(1);
-	scene.Request.PixelBudget = UINT64_MAX;
-	SurfaceCapturePlan plan;
-	REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
-	CHECK(plan.Roots[0] == NO_SURFACE_CAPTURE);
-	REQUIRE(plan.Roots[1] != NO_SURFACE_CAPTURE);
-	CHECK(plan.Entries[plan.Roots[1]].Children[0] != NO_SURFACE_CAPTURE);
 }

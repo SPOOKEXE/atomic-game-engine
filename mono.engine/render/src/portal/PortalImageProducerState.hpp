@@ -98,14 +98,6 @@ namespace engine::render {
 		}
 		std::vector<Capture> Captures;
 		std::vector<Capture> FailureReplies;
-		struct Child {
-			PortalImageDemand Demand;
-			world::PresentationAddress Producer;
-			uint64_t RequestId = 0;
-			PortalImageVersion Version;
-			std::optional<PortalCaptureTree> Tree;
-			PortalCaptureTreeEdge Edge;
-		};
 		struct Job {
 			PortalImageRequest Request;
 			Capture Output;
@@ -114,24 +106,16 @@ namespace engine::render {
 			bool Collected = false;
 			bool ViewPrepared = false;
 			bool Waiting = false;
-			bool KeepChildren = false;
 			PortalImageStatus FailureStatus = PortalImageStatus::Unavailable;
-			std::vector<Child> Children;
-			std::vector<PortalView> Portals;
 			uint64_t LocalPixels = 0;
 			std::string Failure;
 		};
 		struct PendingSlot {
 			std::optional<Job> Work;
-			world::PresentationAddress Replies;
-			std::unique_ptr<PortalImageSource> Source;
-			bool PayloadSource = false;
 		};
 		std::array<PendingSlot, MAX_WAITING_CAPTURES> Pending;
-		void Finish(size_t slot, bool keepChildren = false) {
-			auto &pending = Pending[slot];
-			if (pending.Source && !keepChildren) pending.Source->Clear();
-			pending.Work.reset();
+		void Finish(size_t slot) {
+			Pending[slot].Work.reset();
 		}
 
 		void Cancel(Capture &capture) {

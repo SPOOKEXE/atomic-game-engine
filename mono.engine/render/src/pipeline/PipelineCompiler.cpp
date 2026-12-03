@@ -174,9 +174,8 @@ namespace engine::render {
 						node->Kind == core::Name("select-lod") ||
 						node->Kind == core::Name("surface-capture") ||
 						node->Kind == core::Name("mirror-capture") ||
-						node->Kind == core::Name("portal-capture") || node->Kind == core::Name("gbuffer") ||
-						node->Kind == core::Name("depth-peel") || node->Kind == core::Name("forward") ||
-						node->Kind == core::Name("portal-overlay") ||
+						node->Kind == core::Name("gbuffer") || node->Kind == core::Name("depth-peel") ||
+						node->Kind == core::Name("forward") ||
 						node->Kind == core::Name("mirror-overlay") ||
 						node->Kind == core::Name("transparent") ||
 						node->Kind == core::Name("transparent-layer");
@@ -426,11 +425,6 @@ namespace engine::render {
 			static constexpr std::array mirrorKinds{
 				std::string_view("mirror-capture"), std::string_view("mirror-overlay")
 			};
-			static constexpr std::array portalKinds{
-				std::string_view("portal-capture"),
-				std::string_view("portal-tonemap"),
-				std::string_view("portal-overlay")
-			};
 			static constexpr std::array surfaceKinds{std::string_view("surface-capture")};
 			static constexpr std::array authoredKinds{
 				std::string_view("raster"),
@@ -499,7 +493,6 @@ namespace engine::render {
 				if (KindIn(node->Kind, uploadKinds)) families |= RetainedUpload;
 				if (KindIn(node->Kind, shadowKinds)) families |= RetainedShadow;
 				if (KindIn(node->Kind, mirrorKinds)) families |= RetainedMirror;
-				if (KindIn(node->Kind, portalKinds)) families |= RetainedPortal;
 				if (KindIn(node->Kind, surfaceKinds)) families |= RetainedSurface;
 				if (KindIn(node->Kind, authoredKinds)) families |= RetainedAuthored;
 				if (KindIn(node->Kind, shadingKinds)) families |= RetainedShading;

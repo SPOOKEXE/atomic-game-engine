@@ -120,7 +120,6 @@ namespace engine::render {
 		constexpr size_t MAX_CAPTURES = 4;
 		static_assert(MAX_PORTAL_TRANSPARENT_LAYERS + 2 == MAX_CAPTURES);
 		constexpr size_t MAX_WAITING_CAPTURES = 16;
-		constexpr std::string_view NESTED_REPLY_CHANNEL = "portal-image-replies/nested/";
 		inline PortalEndpointView Borrow(const world::PresentationAddress &address) {
 			return {address.World, address.Channel, address.Session, address.Generation};
 		}
@@ -131,19 +130,6 @@ namespace engine::render {
 				   address.Generation != 0;
 		}
 		inline std::optional<size_t> ReplySlot(std::string_view channel) {
-			if (channel.starts_with(NESTED_REPLY_CHANNEL)) {
-				channel.remove_prefix(NESTED_REPLY_CHANNEL.size());
-				size_t slot = 0;
-				const auto [end, error] =
-					std::from_chars(channel.data(), channel.data() + channel.size(), slot);
-				if (channel.empty() || (channel.size() > 1 && channel.front() == '0') ||
-					error != std::errc{} || end != channel.data() + channel.size() ||
-					slot >= MAX_WAITING_CAPTURES)
-					return {};
-				// Captures run serially in renderer slot zero. The reply endpoint and
-				// the prefixed portal key isolate each parent's imported images.
-				return 0;
-			}
 			if (channel == PORTAL_REPLY_CHANNEL) {
 				return 0;
 			}

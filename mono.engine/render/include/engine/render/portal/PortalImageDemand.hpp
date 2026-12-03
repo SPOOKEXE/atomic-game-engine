@@ -19,12 +19,10 @@ namespace engine::render {
 		uint32_t PixelBudget = MAX_PORTAL_IMAGE_PIXELS;
 	};
 
-	// One destination capture and its binding to a visible portal.
+	// One destination capture and its renderer binding.
 	struct PortalImageDemand {
 		// Stable name of the receiving world.
 		core::Name DestinationWorld;
-		// Local portal view that will consume the result.
-		PortalView Portal;
 		// Copied request sent to the destination producer.
 		PortalImageRequest Request;
 		// Local renderer binding for the accepted image.

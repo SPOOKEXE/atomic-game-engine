@@ -213,25 +213,17 @@ TEST_CASE("client cache accounting omits the Studio composition", "[render][pres
 	CHECK_FALSE(activities[static_cast<size_t>(PresentationCacheLayer::StudioComposition)].Wrote());
 }
 
-TEST_CASE(
-	"portal inputs and portal history writes are reported separately", "[render][presentation][cache]"
-) {
+TEST_CASE("portal input writes cascade to the scene image", "[render][presentation][cache]") {
 	PresentationDamageTracker tracker;
 	tracker.Commit(Settled());
 
 	PresentationDamage damage = tracker.Inspect(Settled());
 	damage.Portals = true;
 	damage.Scene = true;
-	tracker.CacheProfile().Record(damage, true, false);
+	tracker.CacheProfile().Record(damage, true);
 
-	auto activities = tracker.CacheProfile().Activities();
+	const auto activities = tracker.CacheProfile().Activities();
 	CHECK(activities[static_cast<size_t>(PresentationCacheLayer::PortalInputs)].Wrote());
-	CHECK_FALSE(activities[static_cast<size_t>(PresentationCacheLayer::PortalHistory)].Wrote());
-
-	tracker.CacheProfile().Record(PresentationDamage{}, true, true);
-	activities = tracker.CacheProfile().Activities();
-	CHECK_FALSE(activities[static_cast<size_t>(PresentationCacheLayer::PortalInputs)].Wrote());
-	CHECK(activities[static_cast<size_t>(PresentationCacheLayer::PortalHistory)].Wrote());
 	CHECK(activities[static_cast<size_t>(PresentationCacheLayer::SceneImage)].Wrote());
 	CHECK(activities[static_cast<size_t>(PresentationCacheLayer::FinalImage)].Wrote());
 }
@@ -240,7 +232,7 @@ TEST_CASE("surface capture plan writes cascade through the presentation", "[rend
 	PresentationDamageTracker tracker;
 	tracker.Commit(Settled());
 
-	tracker.CacheProfile().Record(PresentationDamage{}, true, false, true);
+	tracker.CacheProfile().Record(PresentationDamage{}, true, true);
 	const auto activities = tracker.CacheProfile().Activities();
 	CHECK(activities[static_cast<size_t>(PresentationCacheLayer::SurfaceCapturePlan)].Wrote());
 	CHECK(activities[static_cast<size_t>(PresentationCacheLayer::SceneImage)].Wrote());
@@ -248,7 +240,7 @@ TEST_CASE("surface capture plan writes cascade through the presentation", "[rend
 	CHECK(activities[static_cast<size_t>(PresentationCacheLayer::StudioComposition)].Wrote());
 	CHECK(activities[static_cast<size_t>(PresentationCacheLayer::FinalImage)].Wrote());
 
-	tracker.CacheProfile().Record(PresentationDamage{}, true, false, false);
+	tracker.CacheProfile().Record(PresentationDamage{}, true, false);
 	CHECK(
 		activities[static_cast<size_t>(PresentationCacheLayer::SurfaceCapturePlan)].Last ==
 		engine::render::PresentationCacheActivity::Decision::Hit
@@ -260,11 +252,10 @@ TEST_CASE("absent portal layers are not reported as cache hits", "[render][prese
 	PresentationCacheApplicability applicable;
 	applicable.Portals = false;
 
-	tracker.CacheProfile().Record(PresentationDamage{}, true, false, false, applicable);
+	tracker.CacheProfile().Record(PresentationDamage{}, true, false, applicable);
 
 	const auto activities = tracker.CacheProfile().Activities();
-	for (const PresentationCacheLayer layer :
-		 {PresentationCacheLayer::PortalInputs, PresentationCacheLayer::PortalHistory}) {
+	for (const PresentationCacheLayer layer : {PresentationCacheLayer::PortalInputs}) {
 		const auto &activity = activities[static_cast<size_t>(layer)];
 		CHECK(activity.Hits == 0);
 		CHECK(activity.Writes == 0);
@@ -284,7 +275,7 @@ TEST_CASE("absent source layers never inflate hit rates", "[render][presentation
 	applicable.HostInterface = false;
 
 	for (size_t frame = 0; frame < 128; frame++) {
-		tracker.CacheProfile().Record(PresentationDamage{}, true, false, false, applicable);
+		tracker.CacheProfile().Record(PresentationDamage{}, true, false, applicable);
 	}
 
 	const auto activities = tracker.CacheProfile().Activities();
@@ -293,7 +284,6 @@ TEST_CASE("absent source layers never inflate hit rates", "[render][presentation
 			 PresentationCacheLayer::Particles,
 			 PresentationCacheLayer::Environment,
 			 PresentationCacheLayer::PortalInputs,
-			 PresentationCacheLayer::PortalHistory,
 			 PresentationCacheLayer::GameInterface,
 			 PresentationCacheLayer::HostInterface,
 		 }) {

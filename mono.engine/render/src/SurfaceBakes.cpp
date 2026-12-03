@@ -215,8 +215,6 @@ namespace engine::render {
 		std::vector<core::Vector3> eyes{view.CameraFrame.Position};
 		for (const SurfaceView &surface : view.Surfaces)
 			eyes.push_back(surface.Frame.Position);
-		for (const PortalView &portal : view.Portals)
-			eyes.push_back(portal.Warp.Frame.Position);
 		for (const scene::DrawInstance &instance : view.Instances) {
 			const core::Vector3 &half = instance.HalfExtent;
 			const float radius = std::sqrt(half.X * half.X + half.Y * half.Y + half.Z * half.Z);

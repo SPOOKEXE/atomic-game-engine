@@ -69,7 +69,6 @@ TEST_CASE("enabled node index preserves scan order and aliases", "[render][pipel
 	CHECK(index.First(graph, core::Name("transparent")) == graph.Find(disabledTransparent));
 	CHECK(index.Enabled(graph, core::Name("surface-capture")) == graph.Find(surfaceCapture));
 	CHECK(index.Enabled(graph, core::Name("mirror-capture")) == graph.Find(surfaceCapture));
-	CHECK(index.Enabled(graph, core::Name("portal-capture")) == graph.Find(surfaceCapture));
 	CHECK(index.Enabled(graph, core::Name("shadow")) == nullptr);
 	CHECK(index.Enabled(graph, core::Name("missing")) == nullptr);
 }
@@ -81,7 +80,6 @@ TEST_CASE("enabled node index matches default PBR graph lookups", "[render][pipe
 	const std::array kinds{
 		core::Name("surface-capture"),
 		core::Name("mirror-capture"),
-		core::Name("portal-capture"),
 		core::Name("overlay"),
 		core::Name("transparent"),
 		core::Name("transparent-layer"),

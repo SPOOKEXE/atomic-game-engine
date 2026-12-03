@@ -623,8 +623,6 @@ namespace engine::render {
 		};
 		for (const auto &entry : State->Producers)
 			append(entry);
-		for (const auto &entry : State->Producers)
-			if (entry.World == world) entry.Runtime->AppendWorldReceipts(receipts);
 		for (const auto &entry : State->Sources)
 			append(entry);
 		return true;

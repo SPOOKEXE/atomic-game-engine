@@ -64,10 +64,7 @@ namespace engine::render {
 		std::vector<Job *> jobs;
 		for (size_t slot = 0; slot < state.Pending.size(); ++slot) {
 			auto &pending = state.Pending[slot];
-			if (!pending.Work) {
-				if (pending.Source) (void)pending.Source->Poll(now);
-				continue;
-			}
+			if (!pending.Work) continue;
 			auto &job = *pending.Work;
 			const bool expired = now >= job.Output.Deadline;
 			const auto requester = state.Universe.LookupPresentation(
@@ -76,7 +73,7 @@ namespace engine::render {
 			if (expired || requester != job.Output.ReplyTo) {
 				job.Output.Reply.Status = PortalImageStatus::Unavailable;
 				job.Output.Reply.Diagnostic =
-					expired ? "nested destination capture expired" : "nested destination requester retired";
+					expired ? "destination capture expired" : "destination requester retired";
 				if (state.EyeDiagnostic && state.EyeDiagnosticCount++ < 64)
 					ENGINE_WARN(
 						"portal eye producer job ended world={} reason={} reply_to={}/{}/{}/{} "
@@ -97,35 +94,6 @@ namespace engine::render {
 				continue;
 			}
 			job.Waiting = false;
-			if (pending.Source) {
-				for (const auto &completion : pending.Source->Poll(now)) {
-					for (auto &child : job.Children) {
-						if (child.RequestId != completion.RequestId) continue;
-						child.Version = completion.Version;
-						if (job.Request.OrderedLayers && completion.Status == PortalImageStatus::Ok) {
-							child.Tree = pending.Source->TakeTree(child.Demand.Binding.Portal.Text(), now);
-							if (!child.Tree) {
-								job.Failure = "nested ordered payload unavailable";
-							} else {
-								const auto &opaque = child.Tree->Nodes.front().Layers.Opaque;
-								child.Version = {opaque.ContentRevision, opaque.LightingRevision};
-								size_t nodeCount = 1;
-								for (const auto &accepted : job.Children)
-									if (accepted.Tree) nodeCount += accepted.Tree->Nodes.size();
-								if (nodeCount > MAX_PORTAL_CAPTURE_TREE_NODES) {
-									child.Tree.reset();
-									job.Failure = "nested capture node budget exceeded";
-									job.FailureStatus = PortalImageStatus::BudgetExceeded;
-								}
-							}
-						}
-						if (completion.Status != PortalImageStatus::Ok) {
-							job.Failure = "nested destination capture failed: " + completion.Diagnostic;
-							job.FailureStatus = completion.Status;
-						}
-					}
-				}
-			}
 			jobs.push_back(&job);
 		}
 		for (auto &message : state.Universe.TakePresentation(state.Requests)) {
@@ -371,60 +339,23 @@ namespace engine::render {
 				view.JointFrames = joints;
 				if (!job.Collected) {
 					job.Collected = true;
-					job.Portals = state.WorldFrame.Portals;
 					job.LocalPixels = job.Request.PixelBudget - uint64_t(job.Request.Width) *
 																	job.Request.Height *
 																	(job.Request.OrderedLayers ? 4 : 1);
 				}
 
-				CollectSurfaceViews(store, frame.Surfaces, job.Portals, &view, state.WorldFrame.Slots);
-				std::erase_if(frame.Surfaces, [&](const auto &surface) {
-					return std::any_of(job.Portals.begin(), job.Portals.end(), [&](const auto &portal) {
-						return portal.ExternalImage && portal.Index == surface.Index;
-					});
-				});
+				CollectSurfaceViews(store, frame.Surfaces, &view, state.WorldFrame.Slots);
 				if (job.Request.OrderedLayers && job.Request.RecursionDepth != 0 && !frame.Surfaces.empty()) {
 					job.Failure = "ordered capture tree cannot represent local reflected surfaces";
 					job.FailureStatus = PortalImageStatus::Unsupported;
 				}
-				const auto &pending = state.Pending[job.Slot];
-				const bool waitingForChildren =
-					std::any_of(job.Children.begin(), job.Children.end(), [&](const auto &child) {
-						if (job.Request.OrderedLayers) return !child.Tree.has_value();
-						return child.RequestId == 0 || !pending.Source ||
-							   pending.Source->CurrentImage(child.Demand.Binding.Portal.Text()) == 0;
-					});
-				// Ordered jobs need current spatial collectors to reserve top-layer pixels
-				// before child requests. Complete-world jobs wait before camera preparation.
-				if ((waitingForChildren && !job.Request.OrderedLayers) || !job.Failure.empty()) continue;
+				if (!job.Failure.empty()) continue;
 				job.ViewPrepared = true;
 				core::Metrics::Count("render.portal_snapshot.prepared_views", 1);
 				const core::Vector2 extent{
 					float(jobs[index]->Request.Width), float(jobs[index]->Request.Height)
 				};
 				CollectWorldCamera(store, view, extent, frame.Camera);
-				if (job.Request.OrderedLayers && !waitingForChildren) {
-					for (auto &child : job.Children) {
-						const auto &portal = child.Demand.Portal;
-						auto &edge = child.Edge;
-						edge.Centre = {portal.Centre.X, portal.Centre.Y, portal.Centre.Z};
-						edge.First = {portal.First.X, portal.First.Y, portal.First.Z};
-						edge.Second = {portal.Second.X, portal.Second.Y, portal.Second.Z};
-						const auto position = portal.Warp.Point({});
-						const auto rotation = portal.Warp.Frame.Rotation();
-						edge.Position = {position.X, position.Y, position.Z};
-						edge.Orientation = {rotation.x, rotation.y, rotation.z, rotation.w};
-						edge.Scale = portal.Warp.Scale;
-						std::vector<scene::DrawInstance> aperture;
-						for (const auto &row : instances)
-							if (row.Surface == portal.Index) aperture.push_back(row);
-						if (aperture.empty() ||
-							!EncodePortalDraws(store, aperture, joints, edge.Geometry, job.Failure)) {
-							if (job.Failure.empty()) job.Failure = "nested aperture geometry unavailable";
-							break;
-						}
-					}
-				}
 			}
 		}) == world::WorldStatus::Ok;
 		size_t copiedBytes =
@@ -438,7 +369,6 @@ namespace engine::render {
 							   frame.Camera.Ribbons.Runs.size() * sizeof(effects::RibbonRun) +
 							   frame.Camera.SpatialCollectors.size() * sizeof(SpatialCollector);
 		}
-		copiedBytes += state.WorldFrame.Portals.size() * sizeof(PortalView);
 		copiedBytes += state.WorldFrame.Particles.Blocks.size() * sizeof(effects::EmitterBlock) +
 					   state.WorldFrame.Particles.SpawnStates.size() * sizeof(effects::EmitterSpawnState) +
 					   state.WorldFrame.Particles.RuntimeStates.size() * sizeof(effects::EmitterRuntime);
@@ -453,148 +383,6 @@ namespace engine::render {
 				job.Output.Reply.Diagnostic = "destination world presentation unavailable";
 				state.SendFailure(job.Output, progress);
 				continue;
-			}
-			auto &pending = state.Pending[job.Slot];
-			if (!job.Children.empty() && job.Failure.empty()) {
-				if (job.Request.OrderedLayers && job.Children.size() >= MAX_PORTAL_CAPTURE_TREE_NODES) {
-					job.Failure = "nested capture node budget exceeded";
-					job.FailureStatus = PortalImageStatus::BudgetExceeded;
-				}
-				if (pending.Source && pending.PayloadSource != job.Request.OrderedLayers) {
-					pending.Source.reset();
-					// A fresh inbox restarts correlations, so delayed replies need a new incarnation.
-					state.Universe.ClosePresentation(pending.Replies);
-					pending.Replies = {};
-				}
-				if (!pending.Source) {
-					if (pending.Replies.Generation == 0) {
-						pending.Replies =
-							state.Universe
-								.OpenPresentation(
-									state.World,
-									core::Name(std::string(NESTED_REPLY_CHANNEL) + std::to_string(job.Slot))
-								)
-								.Address;
-					}
-					if (pending.Replies.Generation != 0)
-						pending.Source = std::make_unique<PortalImageSource>(
-							state.Universe,
-							state.Render.RendererRef(),
-							state.World,
-							pending.Replies,
-							PortalInboxLimits{},
-							state.Resident,
-							job.Request.OrderedLayers ? PortalImageSourceDelivery::CapturePayloads
-													  : PortalImageSourceDelivery::ImportedImages
-						);
-					pending.PayloadSource = job.Request.OrderedLayers;
-					if (pending.Source) pending.Source->SetEndpointBindings(state.EndpointBindings);
-				}
-				if (!pending.Source) job.Failure = "nested reply endpoint unavailable";
-				const auto &collectors = state.Frames[index].Camera.SpatialCollectors;
-				const bool topOverlay =
-					std::any_of(collectors.begin(), collectors.end(), [](const auto &placed) {
-						return placed.Canvas.Visible && placed.Canvas.AlwaysOnTop;
-					});
-				const uint64_t ownPixels = uint64_t(job.Request.Width) * job.Request.Height *
-										   (job.Request.OrderedLayers ? 4 + topOverlay : 1);
-				if (ownPixels > job.Request.PixelBudget) {
-					job.Failure = "destination layers exceed capture pixel budget";
-					job.FailureStatus = PortalImageStatus::BudgetExceeded;
-				}
-				const uint64_t remaining =
-					ownPixels <= job.Request.PixelBudget ? job.Request.PixelBudget - ownPixels : 0;
-				const bool hasLocalShare =
-					!job.Request.OrderedLayers && !state.Frames[index].Surfaces.empty();
-				const uint32_t childPixelMultiplier = job.Request.OrderedLayers ? 4u : 1u;
-				const size_t mandatoryShares = job.Children.size() + (hasLocalShare ? 1u : 0u);
-				const uint64_t mandatoryBudget = mandatoryShares == 0 ? 0 : remaining / mandatoryShares;
-				// Fit visible children to their fair slice before the planner applies its refusal rule.
-				std::vector<PortalChildBudget> budgets;
-				budgets.reserve(job.Children.size());
-				std::vector<PortalChildExtentFit> childFits(job.Children.size());
-				bool fitPossible = true;
-				for (size_t childIndex = 0; childIndex < job.Children.size(); ++childIndex) {
-					const auto &child = job.Children[childIndex];
-					const auto &request = child.Demand.Request;
-					uint64_t pixels = uint64_t(request.Width) * request.Height * childPixelMultiplier;
-					if (child.RequestId == 0) {
-						const bool fitted = FitPortalChildExtent(
-							request.Width,
-							request.Height,
-							mandatoryBudget,
-							childPixelMultiplier,
-							childFits[childIndex]
-						);
-						fitPossible = fitPossible && fitted;
-						if (fitted) pixels = childFits[childIndex].Pixels;
-					}
-					budgets.push_back({pixels});
-				}
-				uint32_t childBudget = 0;
-				const bool budgetsPlanned =
-					PlanPortalChildBudgets(budgets, remaining, hasLocalShare, childBudget, job.LocalPixels);
-				if (!fitPossible || !budgetsPlanned) {
-					job.Failure = "nested portal pixel budget exceeded";
-					job.FailureStatus = PortalImageStatus::BudgetExceeded;
-				}
-				for (size_t childIndex = 0; childIndex < job.Children.size(); ++childIndex) {
-					auto &child = job.Children[childIndex];
-					if (!job.Failure.empty()) break;
-					auto &demand = child.Demand;
-					const auto destination = state.Universe.Find(demand.DestinationWorld);
-					const auto producer =
-						state.Universe.LookupPresentation(destination, PORTAL_REQUEST_CHANNEL);
-					if (child.RequestId == 0) {
-						if (uint64_t(demand.Request.Width) * demand.Request.Height *
-								(job.Request.OrderedLayers ? 4 : 1) >
-							childBudget) {
-							job.Failure = "nested portal pixel budget exceeded";
-							job.FailureStatus = PortalImageStatus::BudgetExceeded;
-							break;
-						}
-						if (producer.Generation == 0) {
-							job.Waiting = true;
-							continue;
-						}
-						const auto key = core::Name(
-							std::string(NESTED_REPLY_CHANNEL) + std::to_string(job.Slot) + "/" +
-							std::to_string(demand.Portal.Index)
-						);
-						demand.Request.Key.PortalKey = key.Text();
-						demand.Binding.Portal = key;
-						demand.Portal.ImagePortal = key;
-						for (auto &portal : job.Portals)
-							if (portal.Index == demand.Portal.Index) portal.ImagePortal = key;
-						const auto issued =
-							pending.Source->Issue(producer, demand.Request, demand.Binding, now);
-						if (issued.Status == PortalInboxStatus::Issued) {
-							child.RequestId = issued.RequestId;
-							child.Producer = producer;
-						} else if (issued.Status != PortalInboxStatus::Busy &&
-								   issued.Transport != world::PresentationStatus::Full) {
-							job.Failure = "nested image request refused";
-							job.FailureStatus = issued.Status == PortalInboxStatus::Full
-													? PortalImageStatus::BudgetExceeded
-													: PortalImageStatus::Unsupported;
-						}
-						// A full transport queue releases the unsent reservation; retry after it drains.
-						job.Waiting = true;
-						continue;
-					}
-					if (producer != child.Producer) {
-						job.Failure = "nested producer endpoint retired";
-						break;
-					}
-					if (job.Request.OrderedLayers) {
-						if (!child.Tree) job.Waiting = true;
-						continue;
-					}
-					const auto image = pending.Source->CurrentImage(demand.Binding.Portal.Text());
-					if (image == 0) job.Waiting = true;
-					for (auto &portal : job.Portals)
-						if (portal.Index == demand.Portal.Index) portal.ImportedImage = image;
-				}
 			}
 			if (!job.Failure.empty()) {
 				job.Waiting = false;
@@ -620,7 +408,6 @@ namespace engine::render {
 			std::vector<scene::DrawInstance> joinedInstances;
 			std::vector<core::CFrame> joinedJoints;
 			PortalDrawSelection bodySelection{job.Request.EyePlayer, {}};
-			view.DirectionalShadowBounds.reset();
 			view.EyeHiddenRows = {};
 			if (!job.Request.Geometry.empty()) {
 				PortalGeometry packet;
@@ -671,7 +458,6 @@ namespace engine::render {
 			FrameOverlayHook *interface = nullptr;
 			if (CaptureIncludesWorldEffects(job.Request.Scope, job.Request.OrderedLayers)) {
 				view.Surfaces = state.Frames[index].Surfaces;
-				view.Portals = job.Portals;
 				view.Particles = state.WorldFrame.Particles.Batches;
 				view.ParticleRevision = state.WorldFrame.Particles.Revision;
 				view.ParticleLayoutRevision = state.WorldFrame.Particles.LayoutRevision;
@@ -744,31 +530,12 @@ namespace engine::render {
 				view.CameraFrame.Position.Z
 			);
 			job.Output.Reply.ContentRevision = ScenePresentationSignature(view, signatureState);
-			if (view.DirectionalShadowBounds) {
-				const auto &bounds = *view.DirectionalShadowBounds;
-				for (float component :
-					 {bounds.Minimum.X,
-					  bounds.Minimum.Y,
-					  bounds.Minimum.Z,
-					  bounds.Maximum.X,
-					  bounds.Maximum.Y,
-					  bounds.Maximum.Z})
-					job.Output.Reply.ContentRevision = scene::MixSignature(
-						job.Output.Reply.ContentRevision, std::bit_cast<uint32_t>(component)
-					);
-			}
 			// A complete capture can contain only spatial UI. The scene signature
 			// excludes that layer, but its images still depend on residency and time.
 			job.Output.Reply.ContentRevision =
 				scene::MixSignature(job.Output.Reply.ContentRevision, signatureState.Resources);
 			job.Output.Reply.ContentRevision =
 				scene::MixSignature(job.Output.Reply.ContentRevision, signatureState.Animation);
-			for (const auto &child : job.Children) {
-				job.Output.Reply.ContentRevision =
-					scene::MixSignature(job.Output.Reply.ContentRevision, child.Version.ContentRevision);
-				job.Output.Reply.ContentRevision =
-					scene::MixSignature(job.Output.Reply.ContentRevision, child.Version.LightingRevision);
-			}
 			// These are process-local presentation signatures, not serialized ECS identities.
 			// The outer endpoint incarnation scopes them to this producer.
 			job.Output.Reply.LightingRevision =
@@ -859,20 +626,7 @@ namespace engine::render {
 				}
 			}
 			state.RetainContentWorlds(job.Output);
-			if (!job.Output.Tree) {
-				bool complete = true;
-				for (const auto &child : job.Children) {
-					if (child.Demand.Request.RecursionDepth != 0 && !child.Tree) complete = false;
-					Impl::RetainWorld(job.Output, child.Producer.World);
-					Impl::RetainWorld(job.Output, child.Demand.DestinationWorld.Text());
-					if (child.Demand.Request.Entrance)
-						Impl::RetainWorld(job.Output, child.Demand.Request.Entrance->SourceWorld);
-					if (child.Tree)
-						for (const auto &node : child.Tree->Nodes)
-							Impl::RetainWorld(job.Output, node.Producer.World);
-				}
-				job.Output.WorldProvenanceComplete = complete;
-			}
+			if (!job.Output.Tree) job.Output.WorldProvenanceComplete = true;
 			if (job.Request.KnownImage &&
 				job.Request.KnownImage->ContentRevision == job.Output.Reply.ContentRevision &&
 				job.Request.KnownImage->LightingRevision == job.Output.Reply.LightingRevision) {
@@ -889,7 +643,6 @@ namespace engine::render {
 				std::string error;
 				if (EncodePortalImageRenewal(receipt, job.Output.Wire, error)) {
 					++progress.Reused;
-					job.KeepChildren = true;
 					core::Metrics::Count("render.portal_images.renewed", 1);
 					const auto sent = state.Send(job.Output, progress);
 					if (sent == world::PresentationStatus::Full)
@@ -911,54 +664,12 @@ namespace engine::render {
 				const bool overlay = interface && interface->HasWorldOverlay();
 				const size_t colourCount = overlay ? 5 : 4;
 				const size_t count = colourCount;
-				uint64_t chargedPixels = uint64_t(job.Request.Width) * job.Request.Height * colourCount;
-				for (const auto &child : job.Children)
-					chargedPixels += child.Demand.Request.PixelBudget;
+				const uint64_t chargedPixels = uint64_t(job.Request.Width) * job.Request.Height * colourCount;
 				if (chargedPixels > job.Request.PixelBudget) {
 					job.Output.Reply.Status = PortalImageStatus::BudgetExceeded;
 					job.Output.Reply.Diagnostic = "destination spatial overlay exceeds capture pixel budget";
 					state.SendFailure(job.Output, progress);
 					continue;
-				}
-				if (job.Output.Tree) {
-					auto &tree = *job.Output.Tree;
-					for (auto &child : job.Children) {
-						if (!child.Tree ||
-							child.Tree->Nodes.size() > MAX_PORTAL_CAPTURE_TREE_NODES - tree.Nodes.size()) {
-							job.Failure = "nested capture node budget exceeded";
-							job.FailureStatus = PortalImageStatus::BudgetExceeded;
-							break;
-						}
-						for (const auto &node : child.Tree->Nodes) {
-							const auto &producer = node.Producer;
-							if (!CurrentPublishedEndpoint(
-									state.Universe,
-									state.EndpointBindings,
-									{producer.World, producer.Channel, producer.Session, producer.Generation}
-								)) {
-								job.Failure = "nested producer endpoint retired before capture";
-								break;
-							}
-						}
-						if (!job.Failure.empty()) break;
-						const auto offset = static_cast<uint8_t>(tree.Nodes.size());
-						child.Edge.Parent = 0;
-						child.Edge.Child = offset;
-						tree.Edges.push_back(std::move(child.Edge));
-						for (auto &node : child.Tree->Nodes)
-							tree.Nodes.push_back(std::move(node));
-						for (auto &edge : child.Tree->Edges) {
-							edge.Parent += offset;
-							edge.Child += offset;
-							tree.Edges.push_back(std::move(edge));
-						}
-					}
-					if (!job.Failure.empty()) {
-						job.Output.Reply.Status = job.FailureStatus;
-						job.Output.Reply.Diagnostic = job.Failure;
-						state.SendFailure(job.Output, progress);
-						continue;
-					}
 				}
 				std::array<uint64_t, 5> tokens{};
 				if (state.Render.QueueResourceImages(
@@ -1009,7 +720,6 @@ namespace engine::render {
 				continue;
 			}
 			++progress.Rendered;
-			job.KeepChildren = true;
 			if (resident) {
 				const PortalResidentReceipt receipt{
 					job.Request.Key,
@@ -1040,7 +750,7 @@ namespace engine::render {
 			state.Captures.push_back(std::move(job.Output));
 		}
 		for (const auto *job : jobs) {
-			if (!job->Waiting) state.Finish(job->Slot, job->KeepChildren);
+			if (!job->Waiting) state.Finish(job->Slot);
 		}
 		return progress;
 	}

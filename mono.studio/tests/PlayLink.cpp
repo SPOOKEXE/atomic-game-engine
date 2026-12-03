@@ -2742,7 +2742,7 @@ namespace {
 			std::vector<render::SurfaceView> surfaces;
 			std::vector<render::WormholeImportedFace> faces;
 			worlds.Enter(visual, [&](Store &store) {
-				(void)client::CollectSurfaceViews(store, surfaces, {}, &view);
+				(void)client::CollectSurfaceViews(store, surfaces, &view);
 			});
 			client::UpdatePortalImages(
 				worlds,

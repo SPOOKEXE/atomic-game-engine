@@ -14,7 +14,7 @@ namespace engine::render {
 
 	// Indices identify copied inputs inside one view only. No world identity or
 	// GPU handle enters the camera plan. Children execute before their parent.
-	enum class SurfaceCaptureKind : uint8_t { Mirror, Portal };
+	enum class SurfaceCaptureKind : uint8_t { Mirror };
 	enum class SurfaceCaptureStatus : uint8_t { Ok, Invalid, BudgetExceeded };
 	inline constexpr uint16_t NO_SURFACE_CAPTURE = UINT16_MAX;
 	inline constexpr size_t MAX_SURFACE_CAPTURES = scene::MAX_SURFACES;
@@ -46,7 +46,6 @@ namespace engine::render {
 
 	struct SurfaceCaptureRequest {
 		std::span<const SurfaceView> Mirrors;
-		std::span<const PortalView> Portals;
 		core::CFrame Frame;
 		glm::mat4 Projection{1};
 		uint64_t PixelBudget = 0;
@@ -132,7 +131,7 @@ namespace engine::render {
 	);
 
 	// Failure clears the partial plan before any target can be allocated. The
-	// entry ceiling also bounds work for tiny images with many visible apertures.
+	// entry ceiling also bounds work for tiny images with many visible panes.
 	SurfaceCaptureStatus PlanSurfaceCaptures(const SurfaceCaptureRequest &request, SurfaceCapturePlan &plan);
 
 	// The inputs PlanSurfaceCaptures reads, as a stable per-view cache key.

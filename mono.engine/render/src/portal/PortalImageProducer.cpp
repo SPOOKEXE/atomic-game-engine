@@ -38,7 +38,7 @@ namespace engine::render {
 	bool PortalImageProducer::RenameIdle() const {
 		if (!State->Captures.empty() || !State->FailureReplies.empty()) return false;
 		for (const auto &slot : State->Pending)
-			if (slot.Work || (slot.Source && !slot.Source->RenameIdle())) return false;
+			if (slot.Work) return false;
 		return true;
 	}
 	bool PortalImageProducer::RenameIdleFor(std::string_view world) const {
@@ -72,20 +72,7 @@ namespace engine::render {
 						[&](const auto &binding) { return named(binding.World) || named(binding.Owner); }
 					))
 					return false;
-				for (const auto &child : job.Children) {
-					if ((child.Demand.Request.RecursionDepth != 0 && !child.Tree) ||
-						child.Producer.World == world || child.Demand.DestinationWorld.Text() == world ||
-						(child.Demand.Request.Entrance &&
-						 child.Demand.Request.Entrance->SourceWorld == world) ||
-						(child.Tree && std::any_of(
-										   child.Tree->Nodes.begin(),
-										   child.Tree->Nodes.end(),
-										   [world](const auto &node) { return node.Producer.World == world; }
-									   )))
-						return false;
-				}
 			}
-			if (slot.Source && !slot.Source->RenameIdleForUnrelatedRoute(world)) return false;
 		}
 		for (const auto &reply : State->FailureReplies)
 			if (reply.ReplyTo.World == world || reply.Producer.World == world ||
@@ -96,13 +83,6 @@ namespace engine::render {
 				return false;
 		return true;
 	}
-	void PortalImageProducer::AppendWorldReceipts(std::vector<world::PresentationAddress> &receipts) const {
-		for (const auto &slot : State->Pending)
-			if (slot.Replies.Generation != 0 &&
-				State->Universe.LookupPresentation(State->World, slot.Replies.Channel) == slot.Replies)
-				receipts.push_back(slot.Replies);
-	}
-
 	void PortalImageProducer::Clear() {
 		if (State->Resident != nullptr) {
 			State->Resident->Invalidate(State->Requests);
@@ -113,11 +93,8 @@ namespace engine::render {
 		State->Captures.clear();
 		State->FailureReplies.clear();
 		for (auto &pending : State->Pending) {
-			pending.Source.reset();
 			if (pending.Work) State->Cancel(pending.Work->Output);
 			pending.Work.reset();
-			if (pending.Replies.Generation != 0) (void)State->Universe.ClosePresentation(pending.Replies);
-			pending.Replies = {};
 		}
 		State->Render.ForgetWorld(State->World.Index, State->OwnerName);
 		State->EditableImages.ForgetOwner(State->OwnerName);

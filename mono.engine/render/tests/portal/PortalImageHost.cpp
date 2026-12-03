@@ -3,6 +3,7 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/render/portal/PortalGeometry.hpp>
 #include <engine/render/portal/PortalImageHost.hpp>
+#include <engine/scene/portals/PortalTransform.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
@@ -962,12 +963,6 @@ TEST_CASE(
 	pane.Tint = {0, 0, 1};
 	pane.Surface = 0;
 	pane.CastShadow = false;
-	PortalView portal;
-	portal.ExternalImage = true;
-	portal.ImagePortal = core::Name("Door");
-	portal.Normal = {0, 0, 1};
-	portal.First = {1.5f, 0, 0};
-	portal.Second = {0, 1.2f, 0};
 	SceneTarget target{65, 65};
 	View view;
 	view.World = source.Index;
@@ -975,7 +970,6 @@ TEST_CASE(
 	view.Pipeline = core::Name("process-source");
 	view.Target = &target;
 	view.Instances = std::span(&pane, 1);
-	view.Portals = std::span(&portal, 1);
 	view.CameraFrame.Position = {0, 0, 4};
 	view.Camera.FieldOfViewRadians = 1.0471975512f;
 	view.OverrideLighting = true;
@@ -1035,14 +1029,13 @@ TEST_CASE(
 			originalImage = host.Image(0, imageKey);
 		else if (iteration == 1)
 			CHECK(host.Image(0, imageKey) == originalImage);
-		portal.ImportedImage = host.Image(0, imageKey);
-		if (wholeEye) view.EyeImage = host.Image(0, imageKey);
+		// A named image has no consumer in a view; only the whole eye is drawn.
+		if (!wholeEye) continue;
+		view.EyeImage = host.Image(0, imageKey);
 		OverlayImage overlay;
-		const auto rendered = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-		if (!wholeEye) REQUIRE(rendered.SurfaceInstances > 0);
-		const auto displayed = render::test::CapturePresentationResource(
-			fixture.Render, core::Name(wholeEye ? "composed-image" : "tonemapped"), 0, 65, 65
-		);
+		fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+		const auto displayed =
+			render::test::CapturePresentationResource(fixture.Render, core::Name("composed-image"), 0, 65, 65);
 		CAPTURE(iteration);
 		CAPTURE(wholeEye, view.Pipeline.Text(), view.EyeImage);
 		const double radiance = .5;
@@ -1050,7 +1043,7 @@ TEST_CASE(
 		const double gamma = std::pow(mapped, 1 / 2.2);
 		const int expected = render::test::PresentationColourCode(fixture.Render, gamma);
 		const size_t red = 0, blue = 2;
-		const auto samples = wholeEye ? std::array<size_t, 3>{0, 32, 64} : std::array<size_t, 3>{31, 32, 33};
+		const std::array<size_t, 3> samples{0, 32, 64};
 		for (const size_t y : samples) {
 			for (const size_t x : samples) {
 				const auto pixel = y * displayed.RowStrideBytes + x * 4;

@@ -723,7 +723,6 @@ namespace engine::graph {
 		resource("shadow", ResourceKind::Depth, ResourceFormat::D32F, 1, true);
 		resource("last-frame", ResourceKind::Colour, ResourceFormat::RGBA8_SRGB, 1, true);
 		resource("mirror-views", ResourceKind::Colour, ResourceFormat::RGBA16F, 1, true);
-		resource("portal-image", ResourceKind::Texture, ResourceFormat::RGBA16F, 1, true);
 		resource("world-entities", ResourceKind::Entities, ResourceFormat::R8);
 		resource("view-camera", ResourceKind::Camera, ResourceFormat::R8);
 		resource("view-entities", ResourceKind::Entities, ResourceFormat::R8);
@@ -798,7 +797,6 @@ namespace engine::graph {
 		resource("god-rays", ResourceKind::Colour, ResourceFormat::RGBA16F);
 		resource("bloom", ResourceKind::Colour, ResourceFormat::RGBA16F);
 		resource("tonemapped", ResourceKind::Colour, ResourceFormat::RGBA8_SRGB);
-		resource("portaled", ResourceKind::Colour, ResourceFormat::RGBA16F);
 		resource("mirrored", ResourceKind::Colour, ResourceFormat::RGBA16F);
 		resource("display", ResourceKind::Colour, ResourceFormat::RGBA16F);
 		resource("wormholed", ResourceKind::Colour, ResourceFormat::RGBA16F);
@@ -877,7 +875,6 @@ namespace engine::graph {
 		touches(EditKind::Reads, "ordered-entities", "entities");
 		touches(EditKind::Reads, "lod-instances", "instances");
 		touches(EditKind::Writes, "mirror-views", "surface");
-		touches(EditKind::Writes, "portal-image", "portal");
 
 		node("gbuffer", NodeScope::View);
 		touches(EditKind::Reads, "shadow", "shadow");
@@ -985,16 +982,8 @@ namespace engine::graph {
 		touches(EditKind::Reads, "depth", "depth");
 		touches(EditKind::Writes, "volume-lit", "colour");
 
-		node("portal-overlay", NodeScope::View);
-		touches(EditKind::Reads, "volume-lit", "colour");
-		touches(EditKind::Reads, "depth", "depth");
-		touches(EditKind::Reads, "portal-image", "portal");
-		touches(EditKind::Reads, "ordered-entities", "entities");
-		touches(EditKind::Reads, "lod-instances", "instances");
-		touches(EditKind::Writes, "portaled", "colour");
-
 		node("mirror-overlay", NodeScope::View);
-		touches(EditKind::Reads, "portaled", "colour");
+		touches(EditKind::Reads, "volume-lit", "colour");
 		touches(EditKind::Reads, "depth", "depth");
 		touches(EditKind::Reads, "mirror-views", "surface");
 		touches(EditKind::Reads, "ordered-entities", "entities");
@@ -1263,7 +1252,6 @@ namespace engine::graph {
 		bool orderedLayers,
 		bool spatialOverlay,
 		bool shaderLenses,
-		bool nestedApertures,
 		size_t transparentLayerCount,
 		bool retainedAmbient,
 		bool retainedDirectional
@@ -1318,21 +1306,9 @@ namespace engine::graph {
 			document.Record({.Kind = kind, .Target = core::Name(name), .Key = core::Name(port)});
 		};
 		const auto appendOpaque = [&] {
-			if (nestedApertures) {
-				resource("aperture-colour", ResourceFormat::RGBA16F);
-				node("portal-overlay", "portal-overlay");
-				edge(EditKind::Reads, "lit", "colour");
-				edge(EditKind::Reads, "depth", "depth");
-				edge(EditKind::Reads, "portal-image", "portal");
-				edge(EditKind::Reads, "ordered-entities", "entities");
-				edge(EditKind::Reads, "view-instances", "instances");
-				edge(EditKind::Writes, "aperture-colour", "colour");
-			}
 			resource("opaque-depth", ResourceFormat::R32F);
 			node("opaque-depth-export", "depth-linearise");
 			edge(EditKind::Reads, "depth", "depth");
-			// Portal overlay writes shared hardware depth as well as its colour target.
-			if (nestedApertures) edge(EditKind::Reads, "aperture-colour", "after-colour");
 			edge(EditKind::Writes, "opaque-depth", "linear");
 			document.Record({.Kind = EditKind::Set, .Key = core::Name("background"), .Value = "zero"});
 		};
@@ -1385,7 +1361,7 @@ namespace engine::graph {
 		if (retainedAmbient) appendOpaque();
 		node("body-compose", "depth-compose");
 		edge(EditKind::Reads, "room-depth", "background-depth");
-		edge(EditKind::Reads, nestedApertures ? "aperture-colour" : "lit", "foreground");
+		edge(EditKind::Reads, "lit", "foreground");
 		edge(EditKind::Reads, retainedAmbient ? "room-ambient-colour" : "room-colour", "background");
 		edge(EditKind::Reads, "opaque-depth", "foreground-depth");
 		edge(EditKind::Writes, "composed-depth", "depth");

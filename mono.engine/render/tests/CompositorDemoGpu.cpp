@@ -974,7 +974,7 @@ TEST_CASE("later fixed publication preserves an earlier identity image", "[rende
 			fog.push_back(std::move(edit));
 			continue;
 		}
-		if (edit.Kind == graph::EditKind::AddNode && edit.Name == core::Name("portal-overlay")) {
+		if (edit.Kind == graph::EditKind::AddNode && edit.Name == core::Name("mirror-overlay")) {
 			Raster(document, "future-lit-source", "future-lit-image", R"(#version 450
 layout(location=0) in vec2 inUv; layout(location=0) out vec4 outColour;
 layout(set=2,binding=0) uniform sampler2D previousImage;

@@ -86,7 +86,7 @@ TEST_CASE("the default PBR pipeline becomes a typed Blender-style node graph", "
 	CHECK(canvas.Nodes().size() == 39);
 
 	// Pin the default pipeline's node and link counts so stage changes update this checksum.
-	CHECK(canvas.Links().size() == 82);
+	CHECK(canvas.Links().size() == 79);
 	ang::Plan plan;
 	CHECK(ang::Compile(canvas, studio::RenderPipelineTypes(), {}, plan).Ok);
 	CHECK(plan.Nodes.size() == canvas.Nodes().size());
@@ -137,7 +137,7 @@ TEST_CASE("the default PBR pipeline becomes a typed Blender-style node graph", "
 	CHECK(studio::RenderPipelinePreviewPort("render.pass.shadow") == "shadow");
 	REQUIRE(shadow->Outputs.size() == 1);
 	CHECK(shadow->Outputs.front().Type == "render.image");
-	for (const char *kind : {"portal-capture", "portal-tonemap", "portal-overlay", "mirror-overlay"}) {
+	for (const char *kind : {"mirror-capture", "mirror-overlay"}) {
 		CHECK_FALSE(studio::RenderPipelinePreviewPort(std::string("render.pass.") + kind).empty());
 	}
 }

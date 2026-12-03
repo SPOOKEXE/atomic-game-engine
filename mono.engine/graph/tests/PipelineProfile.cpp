@@ -101,13 +101,7 @@ TEST_CASE("the default frame profiles into a full grid", "[graph][profile]") {
 	CHECK(profile.At(RowOf(profile, "shadow"), ColumnOf(profile, "shadow")) == Access::Write);
 	CHECK(profile.At(RowOf(profile, "shadow"), ColumnOf(profile, "deferred-lighting")) == Access::Read);
 
-	CHECK(profile.At(RowOf(profile, "volume-lit"), ColumnOf(profile, "portal-overlay")) == Access::Read);
-	CHECK(profile.At(RowOf(profile, "portal-image"), ColumnOf(profile, "portal-overlay")) == Access::Read);
-
-	CHECK(profile.At(RowOf(profile, "portal-image"), ColumnOf(profile, "surface-capture")) == Access::Write);
-	CHECK(profile.At(RowOf(profile, "portal-image"), ColumnOf(profile, "portal-overlay")) == Access::Read);
-	CHECK(profile.At(RowOf(profile, "portaled"), ColumnOf(profile, "portal-overlay")) == Access::Write);
-	CHECK(profile.At(RowOf(profile, "portaled"), ColumnOf(profile, "mirror-overlay")) == Access::Read);
+	CHECK(profile.At(RowOf(profile, "volume-lit"), ColumnOf(profile, "mirror-overlay")) == Access::Read);
 	CHECK(profile.At(RowOf(profile, "mirrored"), ColumnOf(profile, "mirror-overlay")) == Access::Write);
 	CHECK(profile.At(RowOf(profile, "mirrored"), ColumnOf(profile, "transparent")) == Access::Read);
 	CHECK(profile.At(RowOf(profile, "display"), ColumnOf(profile, "transparent")) == Access::Write);

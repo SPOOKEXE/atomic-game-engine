@@ -75,7 +75,6 @@ namespace engine::render {
 		std::span<const SceneLight> Lights;
 		std::span<const scene::DrawInstance> Foreign;
 		std::span<const core::CFrame> ForeignJointFrames;
-		std::span<const PortalView> Portals;
 		bool Present = false;
 		core::Name Pipeline;
 		uint64_t World = 0;
@@ -202,13 +201,10 @@ namespace engine::render {
 		uint32_t TargetWidth = 0;
 		uint32_t TargetHeight = 0;
 
-		// The camera every projection in this frame is built from, with the
-		// portal near plane already applied.
-		// arch-waiver ecs-copy: the camera this recording was built from, with the
-		// portal near plane already applied - so it is not the world's camera any
-		// more, and a projection built from the world's would be a different one.
+		// The camera every projection in this frame is built from.
+		// arch-waiver ecs-copy: the camera this recording was built from, held so
+		// every pass in the frame projects with the same copy.
 		scene::Camera DrawCamera;
-		float NearestPane = 0.0f;
 		scene::CameraMatrices Matrices;
 		scene::CameraMatrices BehaviourMatrices;
 		// The directional shadow fit. In a large world it is the near cascade,
@@ -276,10 +272,8 @@ namespace engine::render {
 		core::Vector3 SceneEye;
 		double FrameSeconds = 0.0;
 
-		// The holes, by slot, claimed before the surfaces are.
-		const PortalView *PortalOf[scene::MAX_SURFACES] = {};
-		bool HavePortals = false;
-		uint32_t PortalLevels = 0;
+		// How many levels the shared capture tree may descend this frame.
+		uint32_t CaptureLevels = 0;
 
 		// The panes, by slot, for the levels below the first.
 		scene::SurfacePane Panes[scene::MAX_SURFACES];
@@ -753,10 +747,7 @@ namespace engine::render {
 		// panes composited back over the frame.
 		static void RegisterMirrorNodes(ContextNodeTable<ViewRecording> &nodes);
 
-		// `portal-capture`, `portal-tonemap` and `portal-overlay`: the
-		// recursion through a hole, its display copy, and the mouths drawn over
-		// the frame.
-		static void RegisterPortalNodes(ContextNodeTable<ViewRecording> &nodes);
+		// `surface-capture`: the shared mirror capture tree.
 		static void RegisterSurfaceNodes(ContextNodeTable<ViewRecording> &nodes);
 
 		// `gbuffer` and `transparent`: the material head and the ordered tail.
@@ -813,12 +804,8 @@ namespace engine::render {
 		bool RecordNodeOverlay(const graph::RunContext &context);
 		bool RecordNodePresent(const graph::RunContext &context);
 		bool RecordNodeViewer(const graph::RunContext &context);
-		bool RecordNodeShadowCapture(const graph::RunContext &context);
 		bool RecordNodeCapture(const graph::RunContext &context);
 		bool RecordNodeOutputImage(const graph::RunContext &context);
-		bool RecordNodePortalCapture(const graph::RunContext &context);
-		bool RecordNodePortalTonemap(const graph::RunContext &context);
-		bool RecordNodePortalOverlay(const graph::RunContext &context);
 		bool RecordNodeAmbientComposition(const graph::RunContext &context);
 		bool RecordNodeColourCompose(const graph::RunContext &context);
 		bool RecordNodeDepthCompose(const graph::RunContext &context);

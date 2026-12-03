@@ -78,8 +78,8 @@ namespace {
 
 	// Recorded from the pre-migration reader and EngineGraph executor.
 	constexpr Golden GOLDENS[] = {
-		{"RenderFeatures.pipeline", 219, 0x9de0f27c07b2f063ull, 178, 0xe5d8e7a239d171a5ull},
-		{"CompositorDemo.pipeline", 253, 0x444661df73d2f7baull, 196, 0x515d8a240946f085ull},
+		{"RenderFeatures.pipeline", 206, 0x4c5fc7f4f8963a26ull, 172, 0x4cb17209923d9063ull},
+		{"CompositorDemo.pipeline", 240, 0xfe2dc78da8a3e359ull, 190, 0x451b2711604884b7ull},
 		{"RaytraceDemo.pipeline", 61, 0x1c4327df3a070163ull, 38, 0x54c3e80dfeb4c0f1ull},
 		{"PathtraceDemo.pipeline", 70, 0x8e209a4af2b75478ull, 44, 0x3e952f8e03315ea9ull},
 	};

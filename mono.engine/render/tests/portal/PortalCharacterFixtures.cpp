@@ -1,5 +1,5 @@
-// A real player walks through the authored pair. A separate, unfolded draw
-// list has neither portals nor seam clipping and supplies the image reference.
+// Character fixtures: surface face markers on a walked world, and first-person
+// body exclusion keeping its shadow.
 #include "../RenderFixture.hpp"
 #include "RenderTypes.hpp"
 
@@ -208,7 +208,6 @@ namespace {
 		white.Format = assets::TextureFormat::RGBA8;
 		white.Pixels.assign(4, std::byte{255});
 		REQUIRE(renderer.AddTexture(WHITE, white));
-		renderer.SetPortalDepth(1);
 		return document;
 	}
 }
@@ -234,85 +233,6 @@ TEST_CASE(
 	std::vector<scene::DrawInstance> inspection;
 	REQUIRE(scene::AppendSurfaceFaceMarkers(walk.World, inspection) == 2);
 	CHECK(inspection.size() == 2);
-}
-
-TEST_CASE(
-	"first-person body exclusion preserves the character through a local portal",
-	"[render][gpu][portal-character][eye-body][.]"
-) {
-	const bool blended = GENERATE(false, true);
-	const bool imported = GENERATE(false, true);
-	const std::array<uint32_t, 1> hiddenRows{0};
-	FixtureDevice fixture;
-	fixture.Initialise();
-	(void)Install(fixture.Render);
-	std::array<scene::DrawInstance, 3> rows{};
-	for (size_t index = 0; index < rows.size(); ++index) {
-		rows[index].Source = index + 1;
-		rows[index].Mesh = CUBE;
-		rows[index].Texture = WHITE;
-		rows[index].CastShadow = false;
-	}
-	rows[0].Rig = imported ? 0 : 7;
-	if (imported) rows[0].SourceWorld = core::Name("foreign.body");
-	rows[0].Frame.Position = {0, 0, -6};
-	rows[0].HalfExtent = {2, 2, .1f};
-	rows[0].Tint = {0, 0, 1};
-	rows[0].Transparency = blended ? .5f : 0.f;
-	rows[1].Frame.Position = {3, 0, -4};
-	rows[1].HalfExtent = {.75f, 1.5f, .01f};
-	rows[1].Surface = 0;
-	rows[1].Tint = {1, 1, 1};
-	rows[2].Frame.Position = {0, 0, -10};
-	rows[2].HalfExtent = {20, 20, .1f};
-	rows[2].Tint = {.2f, 0, 0};
-	render::PortalView portal;
-	portal.Centre = {3, 0, -4};
-	portal.Normal = {0, 0, 1};
-	portal.First = {.75f, 0, 0};
-	portal.Second = {0, 1.5f, 0};
-	portal.Warp.Frame.Position = {-3, 0, 0};
-	render::SceneTarget target{WIDTH, HEIGHT};
-	render::View view;
-	view.World = 1900;
-	view.WorldName = core::Name("eye-body.portal");
-	view.Pipeline = PIPELINE;
-	view.Target = &target;
-	view.Instances = rows;
-	view.Portals = std::span(&portal, 1);
-	view.OverrideLighting = true;
-	view.Lighting.Ambient = {.5f, .5f, .5f};
-	view.Lighting.Direct = {};
-	const auto format = fixture.Render.Backend().ColourFormat;
-	const bool bgra =
-		format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM || format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB;
-	std::array<int, 3> portalBefore{};
-	for (const bool hide : {false, true}) {
-		CAPTURE(blended, hide);
-		view.EyeRig = hide && !imported ? 7 : 0;
-		view.EyeHiddenRows = hide && imported ? std::span(hiddenRows) : std::span<const uint32_t>{};
-		render::OverlayImage overlay;
-		fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-		const auto capture = CaptureResource(
-			fixture.Render, core::Name("composed-image"), 0, WIDTH, HEIGHT, ImageFormat::Rgba8Unorm
-		);
-		const auto rgb = [&](uint32_t x) {
-			const auto *pixel = capture.Bytes.data() + 48 * capture.RowStrideBytes + x * 4;
-			return std::array{
-				std::to_integer<int>(pixel[bgra ? 2 : 0]),
-				std::to_integer<int>(pixel[1]),
-				std::to_integer<int>(pixel[bgra ? 0 : 2])
-			};
-		};
-		const auto centre = rgb(64), through = rgb(116);
-		CAPTURE(centre, through);
-		CHECK((hide ? centre[0] > centre[2] : centre[2] > centre[0]));
-		CHECK(through[2] > through[0]);
-		if (hide)
-			CHECK(through == portalBefore);
-		else
-			portalBefore = through;
-	}
 }
 
 TEST_CASE(

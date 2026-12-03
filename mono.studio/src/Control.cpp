@@ -294,12 +294,7 @@ namespace studio {
 							 {"layout_revision",
 							  editor->DrawnParticles ? editor->DrawnParticles->LayoutRevision : 0}
 						 }},
-						{"portal_demand",
-						 json{
-							 {"requested_portals", editor->Portals.size()},
-							 {"submitted_passes", frame.PortalPasses},
-							 {"surface_budget_exceeded", frame.SurfaceBudgetExceeded}
-						 }},
+						{"surface_budget_exceeded", frame.SurfaceBudgetExceeded},
 						{"wormholes", json{{"drawn", editor->Renderer.ViewPassActivity(viewport).Wormholes}}},
 					};
 				},

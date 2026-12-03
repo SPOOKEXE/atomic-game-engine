@@ -366,28 +366,8 @@ TEST_CASE("headless Vulkan runs resource, particle, capture, and readback paths"
 		) == 0
 	);
 
-	// Provenance describes the raster lens after portal clipping is resolved.
-	render::PortalView closePortal;
-	closePortal.ExternalImage = true;
-	closePortal.Centre = {0, 0, -.02f};
-	closePortal.Normal = {0, 0, 1};
-	closePortal.First = {1, 0, 0};
-	closePortal.Second = {0, 1, 0};
-	const std::array closePortals{closePortal};
+	// A fitted projection is reported as given.
 	auto rasterView = view;
-	rasterView.Camera.NearPlane = .5f;
-	rasterView.Portals = closePortals;
-	const auto clippedTicket =
-		engine::render::RequestSceneCapture(renderer, render::SceneCaptureRequest{.ViewSlot = 0});
-	REQUIRE(renderer.Render(std::span(&rasterView, 1), overlay, nullptr, false).Submitted);
-	const auto clippedImage = engine::render::TakeSceneCapture(renderer, clippedTicket);
-	REQUIRE(clippedImage);
-	REQUIRE(clippedImage->Status == render::SceneCaptureStatus::Ready);
-	const float clippedNear = scene::PortalNearPlane(.5f, .02f);
-	CHECK(clippedImage->Camera.NearPlane == clippedNear);
-	const auto clippedMatrices = scene::ResolveCamera(rasterView.CameraFrame, clippedImage->Camera, 2.0f);
-	CHECK(clippedImage->Projection == clippedMatrices.Projection);
-	// A fitted projection deliberately bypasses the portal near-plane adjustment.
 	rasterView.Projection = scene::ResolveCamera(rasterView.CameraFrame, rasterView.Camera, 2.0f).Projection;
 	const auto fittedTicket =
 		engine::render::RequestSceneCapture(renderer, render::SceneCaptureRequest{.ViewSlot = 0});

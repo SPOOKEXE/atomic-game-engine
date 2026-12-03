@@ -52,9 +52,7 @@ for tick_rate in (30, 60):
     ages = [
         capture["accepted_age_ms"]
         for sample in sidecars
-        for portal in sample.get("portal_views", [])
-        if portal.get("external")
-        for capture in [portal.get("capture")]
+        for capture in [sample.get("eye_capture")]
         if isinstance(capture, dict) and "accepted_age_ms" in capture
     ]
     if not max(import_uploads) or not max(decoded) or not ages:

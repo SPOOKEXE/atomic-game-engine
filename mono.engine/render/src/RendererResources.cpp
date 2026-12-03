@@ -378,17 +378,6 @@ namespace engine::render {
 		++State->ResourceEpoch;
 	}
 
-	void Renderer::SetPortalDepth(uint32_t depth) {
-		if (State != nullptr) {
-			// **Clamped rather than floored**, which is the opposite of the
-			// bounce knob above and is right for the opposite reason: zero here
-			// is a meaningful setting - every hole draws flat and nothing
-			// recurses - while the ceiling exists because the pool is full-screen
-			// targets per level per slot.
-			State->PortalDepth = std::min(depth, MAX_PORTAL_DEPTH);
-		}
-	}
-
 	void Renderer::SetSun(
 		const core::Vector3 &direction, const core::Color3 &ambient, const core::Color3 &direct
 	) {
@@ -506,10 +495,6 @@ namespace engine::render {
 
 	core::Color3 Renderer::SunColor() const {
 		return core::Color3{State->Direct.x, State->Direct.y, State->Direct.z};
-	}
-
-	uint32_t Renderer::PortalDepth() const {
-		return State == nullptr ? 0u : State->PortalDepth;
 	}
 
 	FlipbookCell Renderer::TextureCell(const core::Name &name, double seconds, core::Name owner) const {

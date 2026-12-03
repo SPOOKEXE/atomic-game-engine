@@ -45,6 +45,9 @@
 namespace engine::render {
 
 	namespace {
+		// Shared capture tree depth for a view without an explicit budget.
+		constexpr uint32_t DEFAULT_CAPTURE_DEPTH = 2;
+
 		bool NeedsMeshResidencyFilter(std::span<const scene::DrawInstance> rows) {
 			return std::any_of(rows.begin(), rows.end(), [](const scene::DrawInstance &row) {
 				return row.Mesh.IsValid();
@@ -109,19 +112,6 @@ namespace engine::render {
 		SurfacePixelsUsed = 0;
 		Instances = request.Instances;
 		Foreign = request.Foreign;
-		if (request.Source->DirectionalShadowBounds) {
-			const auto &bounds = *request.Source->DirectionalShadowBounds;
-			const auto finite = [](const core::Vector3 &point) {
-				return std::isfinite(point.X) && std::isfinite(point.Y) && std::isfinite(point.Z);
-			};
-			if (!finite(bounds.Minimum) || !finite(bounds.Maximum) || bounds.Minimum.X > bounds.Maximum.X ||
-				bounds.Minimum.Y > bounds.Maximum.Y || bounds.Minimum.Z > bounds.Maximum.Z ||
-				!finite(bounds.Size()) || !finite(bounds.Centre()) ||
-				!std::isfinite(bounds.Size().Magnitude())) {
-				ENGINE_WARN("view {} has invalid directional shadow bounds", request.TargetSlot);
-				return ViewStart::Abandoned;
-			}
-		}
 		if (request.Source->Projection) {
 			const glm::mat4 &projection = *request.Source->Projection;
 			bool finite = true;
@@ -166,18 +156,6 @@ namespace engine::render {
 		if (source.LensTimeSeconds)
 			ContentSignature =
 				scene::MixSignature(ContentSignature, std::bit_cast<uint32_t>(*source.LensTimeSeconds));
-		ContentSignature = scene::MixSignature(ContentSignature, source.DirectionalShadowBounds.has_value());
-		if (source.DirectionalShadowBounds) {
-			const auto &bounds = *source.DirectionalShadowBounds;
-			for (float component :
-				 {bounds.Minimum.X,
-				  bounds.Minimum.Y,
-				  bounds.Minimum.Z,
-				  bounds.Maximum.X,
-				  bounds.Maximum.Y,
-				  bounds.Maximum.Z})
-				ContentSignature = scene::MixSignature(ContentSignature, std::bit_cast<uint32_t>(component));
-		}
 		ContentSignature = scene::MixSignature(ContentSignature, source.World);
 		ContentSignature = scene::MixSignature(ContentSignature, source.WorldName.Id());
 		ContentSignature = scene::MixSignature(ContentSignature, source.ImageGraphWorldName.Id());
@@ -197,11 +175,8 @@ namespace engine::render {
 			State->SlotAt(targetSlot).InstanceSourcesReady = false;
 		}
 
-		if (State->HasShadowCaptureRequest(Request.Pipeline, Request.TargetSlot)) Request.Damage.Scene = true;
-
 		const std::span<const effects::RibbonVertex> ribbonVertices = Request.RibbonVertices;
 		const std::span<const SceneLight> lights = Request.Lights;
-		const std::span<const PortalView> portals = Request.Portals;
 		const bool present = Request.Present;
 		const core::Name pipeline = Request.Pipeline;
 
@@ -217,7 +192,6 @@ namespace engine::render {
 		auto &sceneHeight = SceneHeight;
 		auto &targetWidth = TargetWidth;
 		auto &targetHeight = TargetHeight;
-		auto &nearestPane = NearestPane;
 		auto &drawCamera = DrawCamera;
 		auto &matrices = Matrices;
 		auto &behaviourMatrices = BehaviourMatrices;
@@ -252,9 +226,7 @@ namespace engine::render {
 		auto &refreshCount = RefreshCount;
 		auto &sceneEye = SceneEye;
 		auto &frameSeconds = FrameSeconds;
-		auto &portalOf = PortalOf;
-		auto &havePortals = HavePortals;
-		auto &portalLevels = PortalLevels;
+		auto &captureLevels = CaptureLevels;
 		auto &panes = Panes;
 		auto &havePanes = HavePanes;
 		auto &anyPane = AnyPane;
@@ -325,42 +297,8 @@ namespace engine::render {
 			if (source.SnapshotLayersKnown && source.CaptureSpatialDepth) Request.Damage.Scene = true;
 		}
 
-		// How close the nearest hole is, and the near plane that follows from it.
-		//
-		// **The near plane a portal needs is not the one a scene authors.** Walk
-		// up to a doorway with a hole in it and the last hand's width of the
-		// approach is the whole illusion: an authored near plane slices the pane
-		// open there and the wall beside it disappears. `scene::PortalNearPlane`
-		// trades depth precision for that, and only while a hole is close enough
-		// to need it - CodeParade's `GH_CLAMP(NearestPortalDist() * 0.5f, ...)`,
-		// which the demo applies to its one and only camera.
-		//
-		// **Measured from the behavior eye**, because portal captures use that
-		// pose even while the visible raster remains a free inspection view.
-		nearestPane = std::numeric_limits<float>::infinity();
-		float visibleNearestPane = std::numeric_limits<float>::infinity();
-		for (const PortalView &portal : portals) {
-			nearestPane = std::min(
-				nearestPane,
-				scene::RectangleDistance(portal.Centre, portal.First, portal.Second, behaviourFrame.Position)
-			);
-			visibleNearestPane = std::min(
-				visibleNearestPane,
-				scene::RectangleDistance(portal.Centre, portal.First, portal.Second, cameraFrame.Position)
-			);
-		}
-
-		// The screen and behavior eye can be in different rooms. Adapt their near
-		// planes separately so the inspection raster and portal captures each fit
-		// the panes they actually use.
 		drawCamera = camera;
-		if (!source.Projection) {
-			drawCamera.NearPlane = scene::PortalNearPlane(camera.NearPlane, visibleNearestPane);
-		}
-		scene::Camera behaviourCamera = camera;
-		if (!source.Projection) {
-			behaviourCamera.NearPlane = scene::PortalNearPlane(camera.NearPlane, nearestPane);
-		}
+		const scene::Camera &behaviourCamera = camera;
 
 		// **Claimed here only if the caller did not claim it first.** `WaitForFrame`
 		// is what a latency-sensitive loop calls before it reads its input; a
@@ -614,44 +552,11 @@ namespace engine::render {
 		Bank = &State->SurfacesAt(targetSlot);
 		Impl::SurfaceBank &bank = *Bank;
 
-		// **The holes, claimed before the surfaces are**, so that a slot named by
-		// both goes to the recursive pass. That order is the answer rather than a
-		// tie-break: a same-world portal handed to the surface path draws from the
-		// wrong viewpoint the moment it is seen through another hole, which is the
-		// whole reason this pass exists - whereas a portal drawn recursively and
-		// *also* given a surface camera merely wastes a scene pass on a texture
-		// nothing samples.
-		havePortals = false;
-		for (const PortalView &portal : portals) {
-			if (portal.Index < 0 || static_cast<size_t>(portal.Index) >= scene::MAX_SURFACES) {
-				ENGINE_WARN(
-					"portal index {} is outside 0..{}, so it draws flat",
-					portal.Index,
-					scene::MAX_SURFACES - 1
-				);
-				continue;
-			}
-
-			const auto index = static_cast<size_t>(portal.Index);
-			if (portalOf[index] != nullptr) {
-				ENGINE_WARN("two portals claim index {}; the second is ignored", portal.Index);
-				continue;
-			}
-
-			portalOf[index] = &portal;
-			claimed[index] = true;
-			havePortals = true;
-		}
-
-		// **Read once here, so the pass that fills the pool and the pass that
-		// samples it cannot disagree about how many levels there are.** The top
-		// level is `portalLevels - 1`, which is the index the transparent surface
-		// composition reads.
-		portalLevels = std::min(
-			Request.Source != nullptr && Request.Source->SurfaceBudget ? Request.Source->SurfaceBudget->Depth
-																	   : State->PortalDepth,
-			MAX_PORTAL_DEPTH
-		);
+		// The default recursion depth of the shared capture tree; an explicit
+		// view budget replaces it.
+		captureLevels = Request.Source != nullptr && Request.Source->SurfaceBudget
+							? std::min(Request.Source->SurfaceBudget->Depth, MAX_PORTAL_DEPTH)
+							: DEFAULT_CAPTURE_DEPTH;
 
 		const bool sharedCaptures = graphEnabled(core::Name("surface-capture"));
 		for (const SurfaceView &view : surfaces) {
@@ -665,13 +570,6 @@ namespace engine::render {
 			}
 
 			const auto index = static_cast<size_t>(view.Index);
-			if (portalOf[index] != nullptr) {
-				ENGINE_WARN(
-					"surface camera {} names a slot a portal already draws; the recursive pass keeps it",
-					view.Index
-				);
-				continue;
-			}
 			if (claimed[index]) {
 				ENGINE_WARN("two surface cameras claim index {}; the second is ignored", view.Index);
 				continue;
@@ -758,10 +656,10 @@ namespace engine::render {
 		if (sharedCaptures) {
 			const auto budget = source.SurfaceBudget.value_or(
 				View::SurfaceCaptureBudget{
-					std::max(portalLevels, std::max(1u, State->SurfaceBounces)), UINT64_MAX
+					std::max(captureLevels, std::max(1u, State->SurfaceBounces)), UINT64_MAX
 				}
 			);
-			portalLevels = budget.Depth;
+			captureLevels = budget.Depth;
 			const uint64_t capturePixels = budget.Pixels;
 			// What each root slot holds now, so a mirror's screen-sized capture
 			// keeps its size inside the hysteresis band instead of reallocating.
@@ -771,7 +669,6 @@ namespace engine::render {
 			}
 			const SurfaceCaptureRequest keyedCaptureRequest{
 				.Mirrors = surfaces,
-				.Portals = portals,
 				.Frame = behaviourFrame,
 				.Projection = BehaviourMatrices.Projection,
 				.PixelBudget = capturePixels,
@@ -779,7 +676,7 @@ namespace engine::render {
 				.Height = sceneHeight,
 				.Depth = budget.Depth,
 				// An explicit capture budget owns the whole path. Otherwise the
-				// authored mirror count must not inherit the portal depth default.
+				// authored mirror count must not inherit the default capture depth.
 				.MirrorDepth = source.SurfaceBudget || State->SurfaceBounces == 0 ? 32 : State->SurfaceBounces,
 				.Held = heldExtents
 			};
@@ -942,8 +839,8 @@ namespace engine::render {
 		}
 		visibleCount = State->DrawOrder.size();
 
-		DirectionalShadowBounds = source.DirectionalShadowBounds.value_or(sceneBounds);
-		if (!source.DirectionalShadowBounds && (source.EyeRig != 0 || !source.EyeHiddenRows.empty())) {
+		DirectionalShadowBounds = sceneBounds;
+		if (source.EyeRig != 0 || !source.EyeHiddenRows.empty()) {
 			// The first-person body does not draw or cast in its own view. Keeping
 			// it in the fitted domain still moves the shadow raster with the eye,
 			// which is visible as fast crawling in an otherwise static world.
@@ -961,14 +858,6 @@ namespace engine::render {
 				haveCaster = true;
 			}
 		}
-		if (source.DirectionalShadowBounds && !instances.empty() &&
-			(!DirectionalShadowBounds.Contains(sceneBounds.Minimum) ||
-			 !DirectionalShadowBounds.Contains(sceneBounds.Maximum))) {
-			ENGINE_WARN("view {} has directional shadow bounds smaller than its scene", request.TargetSlot);
-			endIncompleteView();
-			return ViewStart::Abandoned;
-		}
-
 		// **Fitted to the whole draw list, not to what survived culling.** A
 		// caster outside the camera's frustum still shadows into it, so the
 		// light has to see everything - and fitting to the culled set is the
@@ -978,35 +867,18 @@ namespace engine::render {
 		//
 		// The graph cull only changes what the view draws. Shadows still fit the
 		// whole world so an off-screen caster cannot disappear from the map.
-		// Split source/body views supply the same enclosing domain for the same raster grid.
 		const core::Vector3 sun{State->Sun.x, State->Sun.y, State->Sun.z};
 		lightViewProjection = graph::FitDirectionalLight(DirectionalShadowBounds, sun, SHADOW_RESOLUTION);
 		FarLightViewProjection = lightViewProjection;
 		SunCascade = false;
 		static_assert(SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION == SHADOW_RESOLUTION);
 
-		// A view that owns its shadow fit focuses it on the eye in a large world.
-		// Views sharing or exporting a raster keep the whole-world fit.
-		const bool ownsShadowFit =
-			!source.DirectionalShadowBounds && !graphEnabled(core::Name("shadow-capture"));
-		if (ownsShadowFit) {
-			const core::AABB focus =
-				graph::DirectionalShadowDomain(DirectionalShadowBounds, cameraFrame.Position);
-			if (focus.Minimum != DirectionalShadowBounds.Minimum ||
-				focus.Maximum != DirectionalShadowBounds.Maximum) {
-				// Near cascade around the eye, the whole-world fit as the far one.
-				lightViewProjection = graph::FitDirectionalLight(focus, sun, SHADOW_RESOLUTION);
-				SunCascade = true;
-			}
-		}
-		if (source.DirectionalShadowBounds) {
-			for (size_t column = 0; column < 4; ++column)
-				for (size_t row = 0; row < 4; ++row)
-					if (!std::isfinite(lightViewProjection[column][row])) {
-						ENGINE_WARN("view {} has an invalid directional shadow fit", request.TargetSlot);
-						endIncompleteView();
-						return ViewStart::Abandoned;
-					}
+		// Focuses the fit on the eye in a large world: a near cascade around the
+		// eye, with the whole-world fit as the far one.
+		const core::AABB focus = graph::DirectionalShadowDomain(DirectionalShadowBounds, cameraFrame.Position);
+		if (focus.Minimum != DirectionalShadowBounds.Minimum || focus.Maximum != DirectionalShadowBounds.Maximum) {
+			lightViewProjection = graph::FitDirectionalLight(focus, sun, SHADOW_RESOLUTION);
+			SunCascade = true;
 		}
 		transparentCount = static_cast<uint32_t>(visibleCount - opaqueCount);
 		// **Surface instances moved to the back of the opaque head**, so the
@@ -1700,13 +1572,9 @@ namespace engine::render {
 		// A scene whose opaque geometry all opted out of casting skips the pass
 		// rather than clearing a depth target nothing writes to - and the
 		// colour pass then samples a shadow map that was never rendered, which
-		// is what `FrameResult::Ran` exists to make visible. An explicit capture still
-		// clears the empty map, so stale casters cannot enter its returned depth.
-		const bool captureShadow = State->HasShadowCaptureRequest(pipeline, request.TargetSlot);
-		haveShadow = graphEnabled(core::Name("shadow")) &&
-					 (captureShadow ||
-					  (haveInstances && sceneCount > 0 && (reflectedCasters > 0 || surfaceCasters > 0))) &&
-					 State->EnsureShadow();
+		// is what `FrameResult::Ran` exists to make visible.
+		haveShadow = graphEnabled(core::Name("shadow")) && haveInstances && sceneCount > 0 &&
+					 (reflectedCasters > 0 || surfaceCasters > 0) && State->EnsureShadow();
 
 		// Builds the per-draw block from world lighting and the camera used by
 		// this pass. Fog is eye-relative, so a reflected or portal sub-view must
@@ -1781,7 +1649,7 @@ namespace engine::render {
 		// bounce redrew the same eye-derived viewpoints with fresher contents, so
 		// the chain got newer and stayed wrong.
 		//
-		// So the levels below the first are a recursion, exactly as a hole's are:
+		// So the levels below the first are a recursion:
 		// each level's camera is `scene::ReflectCamera` applied to the camera of
 		// the level above, and reflections therefore compose by construction. The
 		// two passes now differ in what a level's camera *is* and in nothing else,
@@ -1790,7 +1658,7 @@ namespace engine::render {
 		//
 		// **Depth first, and every level's targets survive until the level above
 		// has drawn all of its panes** - `Impl::MirrorLevel` is indexed by level
-		// and slot for that reason, which is `Impl::PortalLevel`'s reason.
+		// and slot for that reason.
 		//
 		// **One fewer than the bounce count, because the surface pass is the top
 		// level.** `SetSurfaceBounces(2)` has always meant "two levels of

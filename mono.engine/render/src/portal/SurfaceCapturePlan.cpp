@@ -181,19 +181,6 @@ namespace engine::render {
 			signature = scene::MixSignature(signature, mirror.Height);
 			signature = scene::MixSignature(signature, mirror.DoubleSided);
 		}
-		signature = scene::MixSignature(signature, request.Portals.size());
-		for (const PortalView &portal : request.Portals) {
-			signature = scene::MixSignature(signature, static_cast<uint16_t>(portal.Index));
-			signature = scene::MixSignature(signature, portal.ExternalImage);
-			signature = scene::MixSignature(signature, static_cast<uint16_t>(portal.Partner));
-			signature = MixCaptureVector(signature, portal.Centre);
-			signature = MixCaptureVector(signature, portal.Normal);
-			signature = MixCaptureVector(signature, portal.First);
-			signature = MixCaptureVector(signature, portal.Second);
-			signature = MixCaptureFrame(signature, portal.Warp.Frame);
-			signature = MixCaptureVector(signature, portal.Warp.Origin);
-			signature = MixCaptureFloat(signature, portal.Warp.Scale);
-		}
 		return signature;
 	}
 
@@ -260,11 +247,6 @@ namespace engine::render {
 				return SurfaceCaptureStatus::Invalid;
 			}
 		}
-		for (size_t index = 0; index < request.Portals.size(); ++index) {
-			if (!put(request.Portals[index].Index, index, SurfaceCaptureKind::Portal)) {
-				return SurfaceCaptureStatus::Invalid;
-			}
-		}
 		SurfaceCaptureStatus status = SurfaceCaptureStatus::Ok;
 		const auto visit = [&](auto &&self,
 							   const core::CFrame &frame,
@@ -298,77 +280,58 @@ namespace engine::render {
 				entry.Depth = request.Depth - depth + 1;
 				entry.Width = width;
 				entry.Height = height;
-				if (source.Kind == SurfaceCaptureKind::Portal) {
-					const auto &portal = request.Portals[source.Index];
-					if (portal.ExternalImage ||
-						!graph::VisiblePane(viewProjection, portal.Centre, portal.First, portal.Second)) {
-						continue;
-					}
-					entry.Frame = portal.Warp.Place(frame);
-					const float side = (frame.Position - portal.Centre).Dot(portal.Normal);
-					const auto outward = portal.Normal * (side >= 0 ? 1.0f : -1.0f);
-					const auto normal = portal.Warp.Rotate(outward) * -1.0f;
-					const auto point = portal.Warp.Point(portal.Centre) -
-									   normal * scene::PortalClipBias(portal.Warp.Length(std::abs(side)));
-					entry.Matrices = scene::ResolveSurfaceCamera(
-						entry.Frame,
-						scene::ObliqueProjection(projection, entry.Frame, normal, normal.Dot(point))
-					);
-					entry.Arrival = portal.Partner;
-				} else {
-					const auto &mirror = request.Mirrors[source.Index];
-					if (!graph::VisiblePane(
-							viewProjection, mirror.PaneCentre, mirror.PaneFirst, mirror.PaneSecond
-						)) {
-						continue;
-					}
-					scene::SurfacePane pane;
-					pane.Centre = mirror.PaneCentre;
-					pane.Normal = mirror.PaneNormal;
-					pane.First = mirror.PaneFirst;
-					pane.Second = mirror.PaneSecond;
-					pane.NearPlane = mirror.PaneNear;
-					pane.FarPlane = mirror.PaneFar;
-					pane.DoubleSided = mirror.DoubleSided;
-					const auto reflected = scene::ReflectCamera(pane, frame, {});
-					if (!reflected.Renders) {
-						continue;
-					}
-					entry.Frame = reflected.Frame;
-					entry.Matrices = scene::ResolveSurfaceCamera(
-						entry.Frame, scene::SurfaceProjection(reflected.Lens, entry.Frame)
-					);
-					// Sized to the pane's footprint on the image it appears in,
-					// with the authored size as the ceiling.
-					const uint32_t authored = std::max(mirror.Width, mirror.Height);
-					const uint32_t held =
-						parent == NO_SURFACE_CAPTURE && slot < request.Held.size() ? request.Held[slot] : 0;
-					const uint32_t extent = MirrorCaptureExtent(
-						authored,
-						PaneScreenExtent(
-							viewProjection, mirror.PaneCentre, mirror.PaneFirst, mirror.PaneSecond, width, height
-						),
-						held
-					);
-					entry.Width = mirror.Width;
-					entry.Height = mirror.Height;
-					if (extent < authored) {
-						entry.Width = std::max(1u, uint32_t(uint64_t(mirror.Width) * extent / authored));
-						entry.Height = std::max(1u, uint32_t(uint64_t(mirror.Height) * extent / authored));
-					}
-					if (entry.Width > width || entry.Height > height) {
-						if (uint64_t(entry.Width) * height > uint64_t(entry.Height) * width) {
-							entry.Height =
-								std::max(1u, uint32_t(uint64_t(entry.Height) * width / entry.Width));
-							entry.Width = width;
-						} else {
-							entry.Width =
-								std::max(1u, uint32_t(uint64_t(entry.Width) * height / entry.Height));
-							entry.Height = height;
-						}
-					}
-					entry.Arrival = int16_t(slot);
+				const auto &mirror = request.Mirrors[source.Index];
+				if (!graph::VisiblePane(
+						viewProjection, mirror.PaneCentre, mirror.PaneFirst, mirror.PaneSecond
+					)) {
+					continue;
 				}
+				scene::SurfacePane pane;
+				pane.Centre = mirror.PaneCentre;
+				pane.Normal = mirror.PaneNormal;
+				pane.First = mirror.PaneFirst;
+				pane.Second = mirror.PaneSecond;
+				pane.NearPlane = mirror.PaneNear;
+				pane.FarPlane = mirror.PaneFar;
+				pane.DoubleSided = mirror.DoubleSided;
+				const auto reflected = scene::ReflectCamera(pane, frame, {});
+				if (!reflected.Renders) {
+					continue;
+				}
+				entry.Frame = reflected.Frame;
+				entry.Matrices = scene::ResolveSurfaceCamera(
+					entry.Frame, scene::SurfaceProjection(reflected.Lens, entry.Frame)
+				);
+				// Sized to the pane's footprint on the image it appears in,
+				// with the authored size as the ceiling.
+				const uint32_t authored = std::max(mirror.Width, mirror.Height);
+				const uint32_t held =
+					parent == NO_SURFACE_CAPTURE && slot < request.Held.size() ? request.Held[slot] : 0;
+				const uint32_t extent = MirrorCaptureExtent(
+					authored,
+					PaneScreenExtent(
+						viewProjection, mirror.PaneCentre, mirror.PaneFirst, mirror.PaneSecond, width, height
+					),
+					held
+				);
+				entry.Width = mirror.Width;
+				entry.Height = mirror.Height;
+				if (extent < authored) {
+					entry.Width = std::max(1u, uint32_t(uint64_t(mirror.Width) * extent / authored));
+					entry.Height = std::max(1u, uint32_t(uint64_t(mirror.Height) * extent / authored));
+				}
+				if (entry.Width > width || entry.Height > height) {
+					if (uint64_t(entry.Width) * height > uint64_t(entry.Height) * width) {
+						entry.Height =
+							std::max(1u, uint32_t(uint64_t(entry.Height) * width / entry.Width));
+						entry.Width = width;
+					} else {
+						entry.Width =
+							std::max(1u, uint32_t(uint64_t(entry.Width) * height / entry.Height));
+						entry.Height = height;
+					}
+				}
+				entry.Arrival = int16_t(slot);
 				if (depth == 0) {
 					if (parent == NO_SURFACE_CAPTURE) {
 						status = SurfaceCaptureStatus::BudgetExceeded;

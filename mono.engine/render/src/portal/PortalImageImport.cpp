@@ -825,24 +825,4 @@ namespace engine::render {
 		}
 		ReportPortalImportUsage();
 	}
-
-	Renderer::Impl::ImportedPortalImage *Renderer::Impl::FindPortalImport(
-		const View &view,
-		size_t viewSlot,
-		const PortalView &portal,
-		SDL_GPUCommandBuffer *command
-	) {
-		for (auto &image : ImportedPortals) {
-			const uint64_t handle = portal.ImportedImage;
-			const core::Name key = portal.ImagePortal;
-			if (portal.ExternalImage && handle != 0 && image.Handle == handle &&
-				image.Binding.World == view.World && image.Binding.WorldName == view.WorldName &&
-				image.Binding.ViewSlot == viewSlot && image.Binding.Index == portal.Index &&
-				image.Binding.Portal == key && image.Binding.Layer == 0 && image.Texture != nullptr &&
-				(image.Ready || image.Recorded == GpuCommandIdentity(command))) {
-				return &image;
-			}
-		}
-		return nullptr;
-	}
 }

@@ -145,7 +145,7 @@ namespace engine::render {
 		return (stage == "gbuffer" && (resource == "albedo" || resource == "depth")) ||
 			   (stage == "deferred-lighting" && resource == "lit") ||
 			   (stage == "fog" && resource == "volume-lit") ||
-			   (stage == "portal-overlay" && resource == "portaled") ||
+			   (stage == "mirror-overlay" && resource == "mirrored") ||
 			   (stage == "present" && resource == "scene-image");
 	}
 	bool RenderStageProbe::Enabled(uint64_t frame, uint64_t view) const {

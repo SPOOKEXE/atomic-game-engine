@@ -213,8 +213,7 @@ namespace engine::render {
 
 				// **Per pane per level, which is what stops the cost being
 				// `panes ^ depth`.** A mirror behind this level's camera costs
-				// nothing, and in a room most of them are. `graph::VisiblePane` is
-				// the portal pass's test unchanged - the question is the same one.
+				// nothing, and in a room most of them are.
 				if (!graph::VisiblePane(from, pane.Centre, pane.First, pane.Second)) {
 					continue;
 				}
@@ -277,9 +276,7 @@ namespace engine::render {
 				}
 
 				// **Not cycled, unlike a surface slot.** A level is written once
-				// and sampled once, by the pass above it, in that order - see
-				// `Impl::PortalTarget`, where cycling anyway made the device hang
-				// more often rather than less.
+				// and sampled once, by the pass above it, in that order.
 				SDL_GPURenderPass *const pass =
 					openScenePass(target->Colour, target->Depth, false, nullptr, lightUniforms);
 
@@ -300,7 +297,7 @@ namespace engine::render {
 				// without adding another same-frame scene draw. A pane with no
 				// history yet draws as its own lit material for the first frame.
 				//
-				// **The opaque runs only, exactly as the portal pass does it.** A
+				// **The opaque runs only.** A
 				// pane that went transparent left the opaque head, and
 				// `drawBlendedInto` excludes the panes in the tail - so a *faded*
 				// mirror inside a deep reflection shows as glass rather than as a
@@ -622,7 +619,7 @@ namespace engine::render {
 					// `SurfaceView::InstanceCount` says why this bypasses the plan:
 					// the plan partitions *this* world's draw list and knows nothing
 					// about the tail behind it, so a foreign surface is one plain run
-					// and no mirror runs at all. That is what lets a portal in one
+					// and no mirror runs at all. That is what lets a surface in one
 					// world show a live second world.
 					//
 					// **`ownCount` is what turns the host's index into a slot.** The
@@ -939,7 +936,6 @@ namespace engine::render {
 		const bool haveInstances = recording.HaveInstances;
 		const auto &claimed = recording.Claimed;
 		Impl::SurfaceBank &bank = *recording.Bank;
-		const auto &portalOf = recording.PortalOf;
 		const glm::mat4 &lightViewProjection = recording.LightViewProjection;
 		const uint32_t surfaceInCamera = recording.SurfaceInCamera;
 		const auto &cameraRuns = recording.CameraRuns;
@@ -1065,9 +1061,6 @@ namespace engine::render {
 
 			const auto drawMirrors = [&](bool blended) {
 				for (size_t index = 0; index < scene::MAX_SURFACES; index++) {
-					if (portalOf[index] != nullptr) {
-						continue;
-					}
 					const scene::SurfaceRun &run = cameraRuns[index];
 					const uint32_t count = blended ? run.BlendedCount : run.OpaqueCount;
 					const uint32_t first = blended ? run.BlendedFirst : run.OpaqueFirst;

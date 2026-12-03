@@ -656,41 +656,6 @@ namespace engine::render {
 		// @since v0.15
 		uint32_t SurfaceBounces() const;
 
-		// How deep the recursive portal pass goes.
-		//
-		// **Not `SurfaceBounces` under another name, and the two measure
-		// different things.** A bounce runs the whole surface pass again to let
-		// one frame's textures propagate between panes; a portal *level* is a
-		// scene rendered from a sub-camera derived from the level above it, with
-		// its own cull and its own target. Depth two is a hole seen through a
-		// hole, resolved inside the frame, from the right viewpoint at each
-		// level.
-		//
-		// **Costs one scene render per visible portal per level**, which is
-		// `portals ^ depth` in the worst case and is exactly why
-		// `graph::VisiblePane` is asked at every level rather than once for the
-		// eye. CodeParade's demo affords four because its portals are the whole
-		// scene; ours share a frame with mirrors, shadows and a world.
-		//
-		// **One by default, and that is a backend limit rather than a budget.**
-		// Above one, a level's target is rendered into once per hole at the level
-		// above - so within one command buffer the same texture is written,
-		// sampled, and written again, and SDL's Vulkan backend hangs the device on
-		// it. The default's comment in the source carries the measurement. Raising
-		// this draws correctly and is not currently safe to ship at.
-		//
-		// Zero draws every pane flat and runs no sub-render, which is the
-		// termination case made reachable rather than a separate switch.
-		//
-		// @param depth How many levels. Clamped to `MAX_PORTAL_DEPTH`.
-		// @since v0.15
-		void SetPortalDepth(uint32_t depth);
-
-		// What it is set to, or zero before the renderer has a device.
-		//
-		// @since v0.15
-		uint32_t PortalDepth() const;
-
 		// Sets every built-in lighting term for the world drawn next.
 		//
 		// The value is copied. A renderer holds no pointer into a world, and a
@@ -707,8 +672,7 @@ namespace engine::render {
 		// Which way the world's one directional light shines, and what reaches
 		// what it does not.
 		//
-		// **A knob rather than an argument to `Render`, for `SetPortalDepth`'s
-		// reason**: it is a property of the world being drawn rather than of one
+		// **A knob rather than an argument to `Render`**: it is a property of the world being drawn rather than of one
 		// frame, and threading it through would put it in a signature every host
 		// calls to repeat the same two values every frame.
 		//
@@ -1215,7 +1179,6 @@ namespace engine::render {
 			std::span<const effects::RibbonRun> ribbonRuns,
 			std::span<const SceneLight> lights,
 			std::span<const scene::DrawInstance> foreign,
-			std::span<const PortalView> portals,
 			bool present,
 			core::Name pipeline,
 			uint64_t world

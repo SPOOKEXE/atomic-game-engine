@@ -1236,10 +1236,9 @@ namespace studio {
 					view.CacheRecording.InstanceChunks
 				);
 				ImGui::Text(
-					"SurfaceCapturePlanWrite %s | surface passes %u | portal passes %u",
+					"SurfaceCapturePlanWrite %s | surface passes %u",
 					view.CacheRecording.SurfaceCapturePlanWrite ? "true" : "false",
-					view.CacheRecording.SurfacePasses,
-					view.CacheRecording.PortalPasses
+					view.CacheRecording.SurfacePasses
 				);
 				ImGui::Text(
 					"uploaded %" PRIu64 " B | scheduled writes %" PRIu64 " B | queue traffic %" PRIu64 " B",

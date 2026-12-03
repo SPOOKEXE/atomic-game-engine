@@ -293,7 +293,7 @@ namespace engine::graph {
 		}
 
 		ExecutionQueue QueueFor(const NodeKindSpec &spec) {
-			if (Named(spec.Kind, {"viewer", "capture", "shadow-capture", "output-image", "blit"})) {
+			if (Named(spec.Kind, {"viewer", "capture", "output-image", "blit"})) {
 				return ExecutionQueue::Transfer;
 			}
 			if (Named(
@@ -520,8 +520,6 @@ namespace engine::graph {
 				 "last-frame",
 				 "mirror-capture",
 				 "surface-capture",
-				 "portal-capture",
-				 "portal-tonemap",
 				 "forward",
 				 "gbuffer",
 				 "depth-peel",
@@ -561,7 +559,6 @@ namespace engine::graph {
 				 "god-rays",
 				 "tonemap",
 				 "eye-image",
-				 "portal-overlay",
 				 "mirror-overlay",
 				 "transparent",
 				 "exposure-grade",
@@ -576,7 +573,6 @@ namespace engine::graph {
 				 "present",
 				 "viewer",
 				 "capture",
-				 "shadow-capture",
 				 "overlay",
 				 "interface",
 				 "output-image",
@@ -615,8 +611,7 @@ namespace engine::graph {
 				 "raster",
 				 "dispatch",
 				 "viewer",
-				 "capture",
-				 "shadow-capture"}
+				 "capture"}
 			);
 			spec.FlexibleScope =
 				spec.Kind == core::Name("dispatch") || spec.Kind == core::Name("pack-channels");
@@ -633,7 +628,6 @@ namespace engine::graph {
 				{"shadow",
 				 "mirror-capture",
 				 "surface-capture",
-				 "portal-capture",
 				 "select-lod",
 				 "gbuffer",
 				 "depth-peel",
@@ -844,28 +838,8 @@ namespace engine::graph {
 			  {"shadow", K::Texture, D32, false, "The owning world's shadows."},
 			  {"entities", K::Entities, F::R8, false, "The ordered world draw ranges."},
 			  {"instances", K::Buffer, F::R8, false, "Uploaded instance attributes."}},
-			 {{"surface", K::Colour, HDR, true, "Root mirror radiance."},
-			  {"portal", K::Texture, HDR, true, "Root and child portal radiance."}},
-			 "Captures a bounded mixed mirror and portal tree in child-first order, before composition."},
-
-			{"portal-capture",
-			 "Portal Capture",
-			 C::Draw,
-			 S::View,
-			 {{"shadow", K::Texture, D32, false, "Shadows, if any."},
-			  {"entities", K::Entities, F::R8, false, "What each portal view draws."},
-			  {"instances", K::Buffer, F::R8, false, "The uploaded instance attributes."}},
-			 {{"portal", K::Texture, LDR, true, "One lit image per portal and recursion level."}},
-			 "Captures recursively warped portal views with the lighting of the world being shown."},
-
-			{"portal-tonemap",
-			 "Portal Tone Map",
-			 C::Composite,
-			 S::View,
-			 {{"portal", K::Texture, LDR, true, "The linear-lit portal captures."}},
-			 {{"portal", K::Texture, LDR, true, "Portal captures in the scene display transform."}},
-			 "Applies the scene tone curve to the top portal level before it is projected over the "
-			 "tone-mapped scene."},
+			 {{"surface", K::Colour, HDR, true, "Root mirror radiance."}},
+			 "Captures a bounded mirror tree in child-first order, before composition."},
 
 			{"gbuffer",
 			 "G-buffer",
@@ -1612,19 +1586,6 @@ namespace engine::graph {
 			 false,
 			 "tonemap.frag"},
 
-			{"portal-overlay",
-			 "Portal Overlay",
-			 C::Composite,
-			 S::View,
-			 {{"colour", K::Texture, RGBA16, true, "The HDR scene below the portals."},
-			  {"depth", K::Depth, D24, true, "The opaque scene depth."},
-			  {"portal", K::Texture, RGBA16, true, "The HDR portal captures."},
-			  {"entities", K::Entities, F::R8, false, "The ordered portal panes."},
-			  {"instances", K::Buffer, F::R8, false, "The uploaded instance attributes."}},
-			 {{"colour", K::Colour, RGBA16, true, "The scene with portal openings composed."}},
-			 "Projects portal captures onto their entrance geometry before lenses, tone mapping and "
-			 "transparent geometry."},
-
 			{"mirror-overlay",
 			 "Mirror Overlay",
 			 C::Composite,
@@ -2020,14 +1981,6 @@ namespace engine::graph {
 			 "Shows whatever is wired into it. Attach one to any wire to see what "
 			 "is on it - inspection as a node, which is Blender's idea and a good "
 			 "one."},
-
-			{"shadow-capture",
-			 "Capture directional shadow",
-			 C::Output,
-			 S::View,
-			 {{"shadow", K::Texture, D32, true, "Exact native directional shadow depth."}},
-			 {},
-			 "Copies native D32 depth and its producing light domain before another view overwrites it."},
 
 			{"capture",
 			 "Capture",

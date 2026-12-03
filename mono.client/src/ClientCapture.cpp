@@ -58,7 +58,6 @@ namespace client {
 				{"eye_image", view.EyeImage != 0},
 				{"eye_rig", view.EyeRig},
 				{"instances", view.Instances.size()},
-				{"portals", view.Portals.size()},
 			};
 			if (std::getenv("PORTAL_BODY_ROWS_DIAGNOSTIC") != nullptr) {
 				frame["eye_hidden_rows"] =
@@ -260,67 +259,6 @@ namespace client {
 				frame["prediction_covered_through"] = Connection->PredictionCoverage();
 				frame["input_local_epoch"] = InputLocalEpoch;
 				frame["input_sequence_epoch"] = InputSequenceEpoch;
-			}
-			frame["portal_views"] = json::array();
-			for (const auto &portal : view.Portals) {
-				const auto demandStatus = [&] {
-					switch (portal.ImageDemandStatus) {
-					case engine::render::PortalDemandStatus::Ready:
-						return "ready";
-					case engine::render::PortalDemandStatus::Hidden:
-						return "hidden";
-					case engine::render::PortalDemandStatus::Invalid:
-						return "invalid";
-					case engine::render::PortalDemandStatus::Unsupported:
-						return "unsupported";
-					}
-					return "invalid";
-				};
-				const auto hiddenReason = [&] {
-					switch (portal.ImageHiddenReason) {
-					case engine::render::PortalDemandHiddenReason::None:
-						return "none";
-					case engine::render::PortalDemandHiddenReason::Frustum:
-						return "frustum";
-					case engine::render::PortalDemandHiddenReason::ClipPlane:
-						return "clip_plane";
-					}
-					return "none";
-				};
-				const auto presentation = [&] {
-					switch (engine::render::PresentationOf(portal)) {
-					case engine::render::PortalPresentation::Current:
-						return "current";
-					case engine::render::PortalPresentation::Unrequested:
-						return "unrequested";
-					case engine::render::PortalPresentation::AwaitingImage:
-						return "awaiting-image";
-					}
-					return "unrequested";
-				};
-				frame["portal_views"].push_back({
-					{"index", portal.Index},
-					{"key", std::string(portal.ImagePortal.Text())},
-					{"external", portal.ExternalImage},
-					{"demand_status", demandStatus()},
-					{"hidden_reason", hiddenReason()},
-					{"frustum_visible", portal.ImageFrustumVisible},
-					{"demand_camera", pose(portal.ImageDemandCamera)},
-					{"demand_camera_revision", portal.ImageCameraRevision},
-					{"warp",
-					 json{
-						 {"frame", pose(portal.Warp.Frame)},
-						 {"origin", vector(portal.Warp.Origin)},
-						 {"scale", portal.Warp.Scale}
-					 }},
-					{"image", portal.ImportedImage},
-					{"presentation", presentation()},
-					{"capture", portal.ExternalImage ? captureOf(portal.ImagePortal) : json(nullptr)},
-					{"centre", vector(portal.Centre)},
-					{"normal", vector(portal.Normal)},
-					{"first", vector(portal.First)},
-					{"second", vector(portal.Second)},
-				});
 			}
 			Universe_->Enter(inputWorld, [&](ecs::Store &store) {
 				frame["tick"] = store.Time().Tick;

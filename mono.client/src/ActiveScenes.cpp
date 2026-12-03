@@ -99,7 +99,6 @@ namespace client {
 			engine::render::CollectWorldView(store, scene.Name, *scene.Frame);
 			scene.View.CameraFrame = placement->Frame;
 			scene.View.Camera = *lens;
-			scene.View.Portals = scene.Frame->Portals;
 			engine::render::CollectWorldCamera(store, scene.View, extent, *scene.CameraLayers, frozen);
 			if (!engine::render::BindWorldView(
 					*scene.Frame,

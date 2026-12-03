@@ -181,9 +181,7 @@ namespace client {
 			render::ResolveEyeBody(store, nativeEye);
 			nativeEyeRig = nativeEye.EyeRig;
 			render::CollectWorldCamera(store, view, extent, packet.Camera);
-			render::CollectSurfaceViews(
-				store, packet.Surfaces, packet.Frame.Portals, &view, packet.Frame.Slots
-			);
+			render::CollectSurfaceViews(store, packet.Surfaces, &view, packet.Frame.Slots);
 			packet.SurfaceBounces = Settings.SurfaceBounces > 0
 										? Settings.SurfaceBounces
 										: uint32_t(std::max(scene::SurfaceBouncesOf(store), 0));
@@ -224,7 +222,6 @@ namespace client {
 			{.AdmittedDestination = Replicated,
 			 .PresentedDestination = ReportedJoin ? Replicated : world::WorldId{}}
 		);
-		view.Portals = frame.Portals;
 		view.Surfaces = packet.Surfaces;
 		packet.Interface.SetContentOwner(Universe_->NameOf(world));
 		packet.Interface.Submit(packet.Camera, extent, extent);
@@ -317,7 +314,6 @@ namespace client {
 				{.AdmittedDestination = admitted, .PresentedDestination = presentedPrevious},
 				&WormholeFaces
 			);
-			view.Portals = Portals;
 			view.Surfaces = Surfaces;
 			view.WormholeFaces = WormholeFaces;
 		}

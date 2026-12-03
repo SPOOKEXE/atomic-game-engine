@@ -1099,39 +1099,6 @@ namespace engine::render {
 				surface.Format,
 			};
 		}
-		if (role == Impl::ResourceRole::PortalImage && slot < State->SurfaceBanks.size()) {
-			const std::vector<Impl::PortalLevel> &levels = State->SurfaceBanks[slot].Portals;
-			for (auto level = levels.rbegin(); level != levels.rend(); ++level) {
-				for (const Impl::PortalTarget &portal : level->Targets) {
-					SDL_GPUTexture *texture = portal.Colour;
-					if (texture == nullptr) {
-						continue;
-					}
-					return Impl::NamedTexture{
-						texture,
-						portal.Width,
-						portal.Height,
-						SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
-					};
-				}
-			}
-		}
-		if (role == Impl::ResourceRole::PortalDisplay && slot < State->SurfaceBanks.size()) {
-			const std::vector<Impl::PortalLevel> &levels = State->SurfaceBanks[slot].Portals;
-			for (auto level = levels.rbegin(); level != levels.rend(); ++level) {
-				for (const Impl::PortalTarget &portal : level->Targets) {
-					if (portal.Display == nullptr) {
-						continue;
-					}
-					return Impl::NamedTexture{
-						portal.Display,
-						portal.Width,
-						portal.Height,
-						State->ColourFormat(),
-					};
-				}
-			}
-		}
 		if (slot >= State->PbrSlots.size()) {
 			return texture;
 		}
@@ -1520,7 +1487,6 @@ namespace engine::render {
 		static const core::Name WORMHOLES("wormholes");
 		static const core::Name DOF("dof");
 		static const core::Name GOD_RAYS("god-rays");
-		static const core::Name PORTAL_OVERLAY("portal-overlay");
 		static const core::Name MIRROR_OVERLAY("mirror-overlay");
 		static const core::Name TRANSPARENT("transparent");
 		// A sky node can read an authored environment different from the first sky.
@@ -1531,7 +1497,6 @@ namespace engine::render {
 		if (kind == WORMHOLES) return CurrentLighting.WormholeCount == 0;
 		if (kind == DOF) return !Activity.DepthOfField;
 		if (kind == GOD_RAYS) return !Activity.GodRays;
-		if (kind == PORTAL_OVERLAY) return !Activity.PortalOverlay;
 		if (kind == MIRROR_OVERLAY) return !Activity.MirrorOverlay;
 		if (kind == TRANSPARENT) return !Activity.Transparent;
 		return false;

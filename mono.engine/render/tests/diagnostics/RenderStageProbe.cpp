@@ -27,7 +27,7 @@ TEST_CASE("stage probe arms once on the named display transition", "[render][sta
 	CHECK_FALSE(probe.Enabled(12, 0));
 	CHECK(probe.Wants("gbuffer", "albedo"));
 	CHECK(probe.Wants("gbuffer", "depth"));
-	CHECK(probe.Wants("portal-overlay", "portaled"));
+	CHECK(probe.Wants("mirror-overlay", "mirrored"));
 	CHECK_FALSE(probe.Wants("gbuffer", "normal"));
 	probe.ObserveDisplay("client.replica", 0);
 	probe.ObserveDisplay("client.portal.approach.1", 0);

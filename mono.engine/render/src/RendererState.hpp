@@ -210,8 +210,6 @@ namespace engine::render {
 			Depth,
 			Shadow,
 			Surface,
-			PortalImage,
-			PortalDisplay,
 			Albedo,
 			Normal,
 			Material,
@@ -242,17 +240,10 @@ namespace engine::render {
 				return ResourceRole::PreviousFrame;
 			}
 			if (node->Kind == core::Name("surface-capture")) {
-				constexpr std::array roles{ResourceRole::Surface, ResourceRole::PortalImage};
-				return output < roles.size() ? roles[output] : ResourceRole::Unknown;
+				return output == 0 ? ResourceRole::Surface : ResourceRole::Unknown;
 			}
 			if (node->Kind == core::Name("mirror-capture")) {
 				return ResourceRole::Surface;
-			}
-			if (node->Kind == core::Name("portal-capture")) {
-				return output == 0 ? ResourceRole::PortalImage : ResourceRole::Unknown;
-			}
-			if (node->Kind == core::Name("portal-tonemap")) {
-				return ResourceRole::PortalDisplay;
 			}
 			if (node->Kind == core::Name("gbuffer")) {
 				constexpr std::array roles{
@@ -1494,38 +1485,6 @@ namespace engine::render {
 		// the list.
 		uint32_t SurfaceLimit = static_cast<uint32_t>(scene::DEFAULT_SURFACE_LIMIT);
 
-		// How many levels the recursive portal pass goes to.
-		//
-		// **Two, which is a hole seen through a hole resolved inside the frame
-		// from the right viewpoint at each level.** That is what the recursive
-		// pass exists for; one level draws the nested pane flat.
-		//
-		// **This used to be one, and the comment that held it there described a
-		// device hang that no longer happens.** It reported twenty of twenty
-		// runs of `Portals-1-world.luau` hanging in `SDL_WaitForGPUIdle` at
-		// shutdown at depth two against none of thirteen at depth one, and
-		// blamed a write-after-read inside one command buffer: a level-zero
-		// target rendered into once per level-one hole, then sampled, then
-		// written again. It named the fix it was waiting for as a command
-		// buffer per top-level hole, so that each level-zero target would be
-		// written once and read once.
-		//
-		// **It got that property another way, and the comment was never
-		// revisited.** `PortalTarget` carries a `Display` texture beside its
-		// `Colour` one now: `portal-tonemap` copies the finished level into
-		// `Display` and `portal-overlay` samples `Display`, so the target a
-		// level writes is not the texture a pane reads and the chain the hang
-		// was pinned to is gone.
-		//
-		// Re-measured at v0.19 on the same scene at the same twenty frames,
-		// `release` preset: twenty of twenty headless runs and five of five
-		// windowed runs exit zero at depth two. The default is what the shipped
-		// engine draws with, because **nothing calls `SetPortalDepth`** - the
-		// knob is public and unclamped below `MAX_PORTAL_DEPTH`, and no host has
-		// ever turned it. Depths three and four are therefore unreachable and
-		// unmeasured; raising this past two wants its own run of the same test.
-		uint32_t PortalDepth = 2;
-
 		// The world's directional light, as the shader wants it.
 		//
 		// **Held rather than taken per frame, for `SetSurfaceBounces`' reason**:
@@ -2520,17 +2479,7 @@ namespace engine::render {
 		// has recorded it. Keep its observation facts beside that target rather
 		// than attributing every readback to the batch's final view.
 		std::vector<DataCaptureSource> DataCaptureSources;
-		bool HasShadowCaptureRequest(core::Name pipeline, size_t viewSlot) const;
 		bool EnsureResourceImageTransfer(ResourceImageSlot &slot, uint32_t bytes);
-		void RecordShadowResourceImages(
-			SDL_GPUCommandBuffer *command,
-			core::Name pipeline,
-			core::Name node,
-			size_t viewSlot,
-			core::Name resource,
-			const NamedTexture &source,
-			const ResourceShadowCapture &metadata
-		);
 		void RecordResourceImages(
 			SDL_GPUCommandBuffer *command,
 			const RenderObservationContext &observation,
@@ -3080,61 +3029,12 @@ namespace engine::render {
 		void ReleasePortalImport(ImportedPortalImage &image, bool keepResidentCache = false);
 		void RecordPortalImports(SDL_GPUCommandBuffer *command, const View &view, size_t viewSlot);
 		void FinishPortalImports(SDL_GPUCommandBuffer *command, bool submitted);
-		ImportedPortalImage *FindPortalImport(
-			const View &view,
-			size_t viewSlot,
-			const PortalView &portal,
-			SDL_GPUCommandBuffer *command
-		);
-
-		// One level of one portal's recursion: the picture seen through that hole
-		// from the camera the level above stands at.
-		//
-		// **No ping-pong pair, unlike a surface slot, and the difference is what
-		// makes the pass a recursion rather than an iteration.** A surface reads
-		// its neighbours' textures while they read its, so a pair is the only way
-		// to stop a pass sampling what another pass is writing in the same
-		// bounce. A portal level is written by the recursion and read exactly
-		// once, by the level above it, after that write has finished - depth-first
-		// order is the ordering, so there is nothing to alternate between.
-		//
-		// **No signature, no rate cap and no `Ready` either.** All three are ways
-		// of keeping a texture across frames, and a level's contents are only
-		// meaningful for the camera that produced them - which is this frame's.
-		struct PortalTarget {
-			SDL_GPUTexture *Colour = nullptr;
-			SDL_GPUTexture *Display = nullptr;
-			SDL_GPUTexture *Depth = nullptr;
-			uint32_t Width = 0;
-			uint32_t Height = 0;
-		};
-
-		// The pool, indexed by level and then by slot.
-		//
-		// **Per level per slot, and both indices are needed.** Per level alone
-		// would be enough if a level were consumed the instant it was written -
-		// which it is not: level `L` renders the scene and *then* draws every
-		// hole visible from it, so all of level `L-1` has to survive until the
-		// last of them is drawn. Per slot alone would have two levels of one hole
-		// writing the same texture.
-		//
-		// Allocated on the frame a level is first reached and kept after, for
-		// `SurfaceBank`'s reason: a viewer who walks away from a corridor of
-		// holes and back again should not pay two full-screen allocations for it.
-		struct PortalLevel {
-			PortalTarget Targets[scene::MAX_SURFACES];
-		};
 
 		// One level of one *mirror's* recursion: the pane's picture as seen from
 		// the camera the level above stands at.
 		//
-		// **A pane-shaped `PortalTarget`, and the two are separate for the reason
-		// their passes are.** A hole's sub-render is the screen's own frustum
-		// skewed, so its target is the screen's size and the pane reads the texel
-		// it is standing on. A mirror's is fitted to its pane, so its target is
-		// the pane's authored size and the pane reads it by projecting its own
-		// world position - which is why this carries a matrix and a portal level
-		// does not.
+		// Fitted to its pane, so its target is the pane's authored size and the
+		// pane reads it by projecting its own world position through `Sampling`.
 		//
 		// **`Sampling` is the whole point of the type.** It is the matrix that
 		// *rendered* this texture, and the level above binds it to project the
@@ -3145,7 +3045,7 @@ namespace engine::render {
 		// That flat slab in a mirror's reflection is the defect this exists to
 		// remove.
 		//
-		// **No ping-pong pair and no signature**, for `PortalTarget`'s reasons: a
+		// **No ping-pong pair and no signature**: a
 		// level is written by the recursion and read exactly once, by the level
 		// above it, after that write has finished. Depth-first order *is* the
 		// ordering, so there is nothing to alternate between and nothing worth
@@ -3208,12 +3108,8 @@ namespace engine::render {
 			std::vector<CaptureBlendSlot> CaptureBlendOrder;
 			SurfaceSlotState Surfaces[scene::MAX_SURFACES];
 
-			// **Grown to the depth actually reached**, so a world with no holes
-			// in it costs one empty vector per viewport and nothing else.
-			std::vector<PortalLevel> Portals;
-
-			// The same, for mirrors. Two pools rather than one, because the two
-			// passes size their targets differently - see `MirrorTarget`.
+			// **Grown to the depth actually reached**, so a world with no
+			// recursive mirrors costs one empty vector per viewport.
 			std::vector<MirrorLevel> Mirrors;
 
 			// What the last frame drawn into this bank reached, which is what an
@@ -3309,29 +3205,11 @@ namespace engine::render {
 		uint64_t SurfaceAllocationFrame = 0;
 		uint32_t SurfaceAllocations = 0;
 
-		// One portal level's colour and depth, at the size of the attachment the
-		// level above draws into.
-		//
-		// **The attachment's size and not the viewport's**, which is what makes
-		// `opaque.frag`'s screen-position lookup exact: the pane divides its own
-		// `gl_FragCoord` by `textureSize`, so the texel it reads is the pixel it
-		// is standing on only while the two rectangles are the same. A level
-		// rendered at anything else would need a scale factor pushed to the
-		// shader, which is a uniform that can be wrong.
-		//
-		// @return `false` when either texture could not be made, which drops that
-		//         hole to a flat pane for the frame rather than the frame.
-		PortalTarget *
-		EnsurePortal(size_t viewport, uint32_t level, size_t index, uint32_t width, uint32_t height);
-
 		// One mirror level's colour and depth, at the pane's own size.
 		//
-		// **The pane's size and not the viewport's**, which is the one line of
-		// difference from `EnsurePortal` and follows from how the two are read.
-		// A hole's picture is sampled by screen position, so it has to be the
-		// screen's shape; a mirror's is sampled by projecting the pane's world
-		// position through the matrix that drew it, so it can be any size at all
-		// and the authored one is what the scene asked for.
+		// **The pane's size and not the viewport's**: a mirror's picture is
+		// sampled by projecting the pane's world position through the matrix
+		// that drew it, so it can be any size and the authored one is used.
 		//
 		// @return `null` when either texture could not be made, which drops that
 		//         level to a flat pane for the frame rather than the frame.

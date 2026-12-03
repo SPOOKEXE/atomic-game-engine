@@ -1259,15 +1259,8 @@ namespace client {
 		// world cannot outlive what is in the world.
 		std::vector<engine::render::SurfaceView> Surfaces;
 
-		// **The same-world holes, which are not surfaces and have their own
-		// pass.** Rebuilt each frame for `Surfaces`' reason, and gathered
-		// *before* it: a slot a portal owns is one `CollectSurfaceViews` must
-		// leave alone, or the pane would be drawn twice from two different
-		// viewpoints. See `render::PortalView`.
-		std::vector<engine::render::PortalView> Portals;
-
 		// Cube faces of this world's cross-world wormhole mouths, imported from
-		// the far worlds by `UpdatePortalImages` beside `Portals`.
+		// the far worlds by `UpdatePortalImages`.
 		std::vector<engine::render::WormholeImportedFace> WormholeFaces;
 
 		// Whether the drawn world holds a wormhole mouth that leads to another

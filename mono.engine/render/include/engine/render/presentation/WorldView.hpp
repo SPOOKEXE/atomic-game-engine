@@ -157,8 +157,6 @@ namespace engine::render {
 		std::vector<scene::SurfaceSlot> Slots;
 		// Whether the world has a wormhole mouth that leads to another world.
 		bool CrossWorld = false;
-		// Portal views collected from the world.
-		std::vector<PortalView> Portals;
 		// Long layer stacks' prefixes to bake into their parts' UVs.
 		std::vector<SurfaceBake> Bakes;
 		// Detached particle data owned by this packet.

@@ -4173,10 +4173,6 @@ namespace studio {
 		// world is also what makes a deleted mirror stop being drawn.
 		std::vector<engine::render::SurfaceView> Surfaces;
 
-		// Recursive portal views for the drawn world. Nothing in a world
-		// produces one; kept empty until the pane pass is removed.
-		std::vector<engine::render::PortalView> Portals;
-
 		// Effects and lights collected from the presented world for this viewport.
 		//@{
 		// Boundary copies retained between frames. The stores own the source

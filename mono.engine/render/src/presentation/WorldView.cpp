@@ -381,7 +381,6 @@ namespace engine::render {
 				"render.gpu_particle_field.sample_bind_bytes",
 				view.GpuParticles->Field.SpawnSamples.size() * sizeof(scene::GpuParticleSpawnSample)
 			);
-		view.Portals = frame.Portals;
 		view.Bakes = frame.Bakes;
 		view.EyeImage = 0;
 		view.EyeTransparentImages = {};
@@ -507,7 +506,7 @@ namespace engine::render {
 		View visibilityView = view;
 		visibilityView.CameraFrame = visibilityFrame;
 		visibilityView.VisibilityFrame.reset();
-		CollectSurfaceViews(store, frame.Surfaces, view.Portals, &visibilityView);
+		CollectSurfaceViews(store, frame.Surfaces, &visibilityView);
 		effects::BuildRibbons(store, visibilityFrame.Position, float(store.Time().Elapsed), frame.Ribbons);
 		View weatherView = view;
 		weatherView.Lighting.Volumes = frame.Volumes;

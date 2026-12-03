@@ -256,8 +256,6 @@ namespace engine::render {
 		bool RenameIdle() const;
 		// Allows unrelated retained failure replies and route-less refusals.
 		bool RenameIdleFor(std::string_view world) const;
-		// Appends this producer's live nested reply endpoints.
-		void AppendWorldReceipts(std::vector<world::PresentationAddress> &receipts) const;
 		// Cancels pending captures and releases retained producer state.
 		void Clear();
 

@@ -387,7 +387,6 @@ namespace engine::render {
 	size_t CollectSurfaceViews(
 		ecs::Store &store,
 		std::vector<SurfaceView> &views,
-		std::span<const PortalView> portals = {},
 		const View *viewer = nullptr,
 		std::span<const scene::SurfaceSlot> slots = {}
 	);

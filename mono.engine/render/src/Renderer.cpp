@@ -370,7 +370,6 @@ namespace engine::render {
 		Triangles += view.Triangles;
 		SurfaceInstances += view.SurfaceInstances;
 		SurfacePasses += view.SurfacePasses;
-		PortalPasses += view.PortalPasses;
 		SurfaceAllocations += view.SurfaceAllocations;
 		SurfaceBudgetExceeded = SurfaceBudgetExceeded || view.SurfaceBudgetExceeded;
 		RibbonVertices += view.RibbonVertices;
@@ -1226,20 +1225,6 @@ namespace engine::render {
 				}
 				if (surface.Depth) {
 					gpu::ReleaseTexture(device, surface.Depth);
-				}
-			}
-
-			for (Impl::PortalLevel &level : bank.Portals) {
-				for (Impl::PortalTarget &target : level.Targets) {
-					if (target.Colour) {
-						gpu::ReleaseTexture(device, target.Colour);
-					}
-					if (target.Display) {
-						gpu::ReleaseTexture(device, target.Display);
-					}
-					if (target.Depth) {
-						gpu::ReleaseTexture(device, target.Depth);
-					}
 				}
 			}
 

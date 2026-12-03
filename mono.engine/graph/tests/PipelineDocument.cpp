@@ -469,7 +469,6 @@ TEST_CASE("the default PBR document carries material emission and ambient occlus
 		 Name("deferred-lighting"),
 		 Name("sky"),
 		 Name("fog"),
-		 Name("portal-overlay"),
 		 Name("mirror-overlay"),
 		 Name("transparent"),
 		 Name("shader-lenses"),
@@ -601,7 +600,7 @@ TEST_CASE("the fog stage can be removed by routing the next compositor to its in
 		}
 		if (skippingFog) continue;
 		Edit edit = source;
-		if (currentNode == Name("portal-overlay") && edit.Kind == EditKind::Reads &&
+		if (currentNode == Name("mirror-overlay") && edit.Kind == EditKind::Reads &&
 			edit.Target == Name("volume-lit")) {
 			edit.Target = Name("sky-lit");
 		}
@@ -1244,7 +1243,6 @@ TEST_CASE(
 		spatial.push_back(graph.Find(id)->Kind);
 	}
 	const std::vector<Name> expectedTail{
-		Name("portal-overlay"),
 		Name("mirror-overlay"),
 		Name("transparent"),
 		Name("wormholes"),
@@ -1258,15 +1256,14 @@ TEST_CASE(
 	CHECK(std::vector<Name>(spatial.end() - expectedTail.size(), spatial.end()) == expectedTail);
 	for (uint32_t value = 1; value <= graph.ResourceCount(); ++value) {
 		const auto *resource = graph.FindResourceDesc(engine::graph::ResourceId{value});
-		if (resource->Name == Name("mirror-views") || resource->Name == Name("portaled") ||
-			resource->Name == Name("mirrored") || resource->Name == Name("display") ||
-			resource->Name == Name("wormholed") || resource->Name == Name("lens-b")) {
+		if (resource->Name == Name("mirror-views") || resource->Name == Name("mirrored") ||
+			resource->Name == Name("display") || resource->Name == Name("wormholed") ||
+			resource->Name == Name("lens-b")) {
 			CHECK(resource->Format == engine::graph::ResourceFormat::RGBA16F);
 		}
 	}
 	CHECK(std::count(spatial.begin(), spatial.end(), Name("surface-capture")) == 1);
 	CHECK(std::count(spatial.begin(), spatial.end(), Name("mirror-capture")) == 0);
-	CHECK(std::count(spatial.begin(), spatial.end(), Name("portal-capture")) == 0);
 	for (const auto id : compiled.PerView) {
 		const auto *node = graph.Find(id);
 		if (node->Kind != Name("shader-lenses")) continue;
@@ -1287,113 +1284,94 @@ TEST_CASE(
 TEST_CASE(
 	"portal body graph exports an opaque pair in the selected capture projection", "[graph][portal-body]"
 ) {
-	for (const bool apertures : {false, true})
-		for (const bool lenses : {false, true})
-			for (const bool overlay : {false, true})
-				for (const size_t layerCount : {size_t{0}, size_t{1}, size_t{2}})
-					for (const bool seam : {false, true}) {
-						const auto document = engine::graph::DefaultPortalBodyDocument(
-							seam, layerCount != 0, overlay, lenses, apertures, layerCount
-						);
-						RenderGraph graph;
-						Name offender;
-						REQUIRE(Build(document, graph, offender) == PipelineDocumentStatus::Ok);
-						CompiledGraph compiled;
-						REQUIRE(graph.Compile(compiled, offender) == GraphStatus::Ok);
-						REQUIRE_FALSE(compiled.PerView.empty());
-						const auto position = [&](const char *name) {
-							for (size_t index = 0; index < compiled.PerView.size(); ++index)
-								if (graph.Find(compiled.PerView[index])->Name == Name(name)) return index;
-							return compiled.PerView.size();
-						};
-						if (apertures) {
-							const auto aperture = position("portal-overlay");
-							const auto depth = position("opaque-depth-export");
-							const auto body = position("body-compose");
-							REQUIRE(aperture < compiled.PerView.size());
-							REQUIRE(depth < compiled.PerView.size());
-							REQUIRE(body < compiled.PerView.size());
-							CHECK(aperture < depth);
-							CHECK(depth < body);
-							const auto *apertureNode = graph.Find(compiled.PerView[aperture]);
-							const auto *depthNode = graph.Find(compiled.PerView[depth]);
-							const auto *bodyNode = graph.Find(compiled.PerView[body]);
-							CHECK(apertureNode->Reads[1] == depthNode->Reads[0]);
-							REQUIRE(depthNode->Reads.size() == 2);
-							CHECK(depthNode->Reads[1] == apertureNode->Writes[0]);
-							CHECK(depthNode->ReadPorts[1] == Name("after-colour"));
-							CHECK(apertureNode->Writes[0] == bodyNode->Reads[1]);
-							CHECK(depthNode->Writes[0] == bodyNode->Reads[3]);
-							if (layerCount == 2) {
-								CHECK(body < position("transparent-1-compose"));
-								CHECK(position("transparent-1-compose") < position("transparent-0-compose"));
-							}
-							if (layerCount != 0) CHECK(body < position("transparent-0-compose"));
-							const auto physical = layerCount ? position("transparent-0-compose") : body;
-							if (overlay) CHECK(physical < position("spatial-overlay-compose"));
-							if (lenses)
-								CHECK(
-									(overlay ? position("spatial-overlay-compose") : physical) <
-									position("shader-lenses")
-								);
-						} else {
-							CHECK(position("portal-overlay") == compiled.PerView.size());
-						}
-
-						const auto finalKind = lenses	 ? "shader-lenses"
-											   : overlay ? "colour-compose"
-														 : "depth-compose";
-						CHECK(graph.Find(compiled.PerView.back())->Kind == Name(finalKind));
-						REQUIRE(compiled.Final.size() == 1);
-						const auto *exported = graph.Find(compiled.Final.front());
-						CHECK(exported->Kind == Name("capture"));
-						REQUIRE(exported->Reads.size() == 2);
-						CHECK(
-							graph.FindResourceDesc(exported->Reads[0])->Format ==
-							engine::graph::ResourceFormat::RGBA16F
-						);
-						CHECK(
-							graph.FindResourceDesc(exported->Reads[1])->Format ==
-							engine::graph::ResourceFormat::R32F
-						);
-						if (lenses) {
-							const auto *lens = graph.Find(compiled.PerView.back());
-							REQUIRE(lens->Reads.size() == 2);
-							CHECK(lens->Reads[1] == exported->Reads[1]);
-							REQUIRE(lens->Writes.size() == 2);
-							CHECK(lens->Writes[0] == exported->Reads[0]);
-							CHECK(lens->Writes[0] != lens->Writes[1]);
-						}
-						size_t pairedImages = 0;
-						for (const auto id : compiled.PerView) {
-							const auto *node = graph.Find(id);
-							if (node->Kind != Name("eye-image")) continue;
-							if (node->Parameter(Name("layer")) &&
-								*node->Parameter(Name("layer")) == "spatial-overlay") {
-								CHECK(node->Writes.size() == 1);
-								continue;
-							}
-							++pairedImages;
-							REQUIRE(node->Parameter(Name("scope")));
-							CHECK(*node->Parameter(Name("scope")) == "opaque-lighting");
-							REQUIRE(node->Parameter(Name("projection")));
-							CHECK(*node->Parameter(Name("projection")) == (seam ? "seam" : "eye"));
-							CHECK(node->Writes.size() == 2);
-						}
-						CHECK(pairedImages == 1 + layerCount);
-						PipelineDocument restored;
-						REQUIRE(Read(Write(document), restored, offender) == PipelineDocumentStatus::Ok);
-						CHECK(Write(restored) == Write(document));
+	for (const bool lenses : {false, true})
+		for (const bool overlay : {false, true})
+			for (const size_t layerCount : {size_t{0}, size_t{1}, size_t{2}})
+				for (const bool seam : {false, true}) {
+					const auto document = engine::graph::DefaultPortalBodyDocument(
+						seam, layerCount != 0, overlay, lenses, layerCount
+					);
+					RenderGraph graph;
+					Name offender;
+					REQUIRE(Build(document, graph, offender) == PipelineDocumentStatus::Ok);
+					CompiledGraph compiled;
+					REQUIRE(graph.Compile(compiled, offender) == GraphStatus::Ok);
+					REQUIRE_FALSE(compiled.PerView.empty());
+					const auto position = [&](const char *name) {
+						for (size_t index = 0; index < compiled.PerView.size(); ++index)
+							if (graph.Find(compiled.PerView[index])->Name == Name(name)) return index;
+						return compiled.PerView.size();
+					};
+					const auto depth = position("opaque-depth-export");
+					const auto body = position("body-compose");
+					REQUIRE(depth < compiled.PerView.size());
+					REQUIRE(body < compiled.PerView.size());
+					CHECK(depth < body);
+					if (layerCount == 2) {
+						CHECK(body < position("transparent-1-compose"));
+						CHECK(position("transparent-1-compose") < position("transparent-0-compose"));
 					}
+					if (layerCount != 0) CHECK(body < position("transparent-0-compose"));
+					const auto physical = layerCount ? position("transparent-0-compose") : body;
+					if (overlay) CHECK(physical < position("spatial-overlay-compose"));
+					if (lenses)
+						CHECK(
+							(overlay ? position("spatial-overlay-compose") : physical) <
+							position("shader-lenses")
+						);
+
+					const auto finalKind = lenses	 ? "shader-lenses"
+										   : overlay ? "colour-compose"
+													 : "depth-compose";
+					CHECK(graph.Find(compiled.PerView.back())->Kind == Name(finalKind));
+					REQUIRE(compiled.Final.size() == 1);
+					const auto *exported = graph.Find(compiled.Final.front());
+					CHECK(exported->Kind == Name("capture"));
+					REQUIRE(exported->Reads.size() == 2);
+					CHECK(
+						graph.FindResourceDesc(exported->Reads[0])->Format ==
+						engine::graph::ResourceFormat::RGBA16F
+					);
+					CHECK(
+						graph.FindResourceDesc(exported->Reads[1])->Format ==
+						engine::graph::ResourceFormat::R32F
+					);
+					if (lenses) {
+						const auto *lens = graph.Find(compiled.PerView.back());
+						REQUIRE(lens->Reads.size() == 2);
+						CHECK(lens->Reads[1] == exported->Reads[1]);
+						REQUIRE(lens->Writes.size() == 2);
+						CHECK(lens->Writes[0] == exported->Reads[0]);
+						CHECK(lens->Writes[0] != lens->Writes[1]);
+					}
+					size_t pairedImages = 0;
+					for (const auto id : compiled.PerView) {
+						const auto *node = graph.Find(id);
+						if (node->Kind != Name("eye-image")) continue;
+						if (node->Parameter(Name("layer")) &&
+							*node->Parameter(Name("layer")) == "spatial-overlay") {
+							CHECK(node->Writes.size() == 1);
+							continue;
+						}
+						++pairedImages;
+						REQUIRE(node->Parameter(Name("scope")));
+						CHECK(*node->Parameter(Name("scope")) == "opaque-lighting");
+						REQUIRE(node->Parameter(Name("projection")));
+						CHECK(*node->Parameter(Name("projection")) == (seam ? "seam" : "eye"));
+						CHECK(node->Writes.size() == 2);
+					}
+					CHECK(pairedImages == 1 + layerCount);
+					PipelineDocument restored;
+					REQUIRE(Read(Write(document), restored, offender) == PipelineDocumentStatus::Ok);
+					CHECK(Write(restored) == Write(document));
+				}
 }
 
 TEST_CASE(
-	"retained ambient graph merges room geometry before SSAO and apertures", "[graph][portal-body][ambient]"
+	"retained ambient graph merges room geometry before SSAO", "[graph][portal-body][ambient]"
 ) {
-	for (const bool seam : {false, true})
-		for (const bool nested : {false, true}) {
-			const auto document =
-				engine::graph::DefaultPortalBodyDocument(seam, true, true, true, nested, 2, true);
+	for (const bool seam : {false, true}) {
+			const auto document = engine::graph::DefaultPortalBodyDocument(seam, true, true, true, 2, true);
 			RenderGraph graph;
 			Name offender;
 			const auto status = Build(document, graph, offender);
@@ -1421,7 +1399,6 @@ TEST_CASE(
 			CHECK(position("ambient-correct") < position("body-compose"));
 			CHECK(position("body-compose") < position("transparent-1-compose"));
 			CHECK(position("spatial-overlay-compose") < position("shader-lenses"));
-			if (nested) CHECK(position("deferred-lighting") < position("portal-overlay"));
 			const auto *merged = find("ambient-merge");
 			const auto *ssao = find("ssao");
 			REQUIRE(merged->Writes.size() == 2);
@@ -1517,7 +1494,7 @@ TEST_CASE(
 		for (const bool ambientRequested : {false, true}) {
 			CAPTURE(seam, ambientRequested);
 			const auto document = engine::graph::DefaultPortalBodyDocument(
-				seam, true, true, true, true, 2, ambientRequested, true
+				seam, true, true, true, 2, ambientRequested, true
 			);
 			RenderGraph graph;
 			Name offender;

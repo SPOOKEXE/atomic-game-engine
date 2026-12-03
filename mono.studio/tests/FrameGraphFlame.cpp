@@ -245,9 +245,7 @@ namespace studio {
 			profile.Reset();
 			engine::render::PresentationCacheApplicability applicable;
 			applicable.Objects = false;
-			profile.Record(
-				{.Scene = true, .HostInterface = true, .Objects = true}, true, false, false, applicable
-			);
+			profile.Record({.Scene = true, .HostInterface = true, .Objects = true}, true, false, applicable);
 			profile.Record({.Particles = true}, true);
 			profile.Record({.Scene = true, .HostInterface = true}, true);
 			editor.FrameGraphState.NextCacheProfile = 0;
@@ -256,7 +254,7 @@ namespace studio {
 			engine::render::PresentationCacheApplicability applicable;
 			applicable.Environment = false;
 			for (size_t opportunity = 0; opportunity < 4; opportunity++)
-				editor.ViewportPresentations[0].CacheProfile().Record({}, true, false, false, applicable);
+				editor.ViewportPresentations[0].CacheProfile().Record({}, true, false, applicable);
 		}
 		static ImVec2 CacheHeaderPosition(bool host, int column) {
 			ImGuiWindow *window = ImGui::FindWindowByName("Frame Graph");
@@ -691,8 +689,8 @@ TEST_CASE(
 		studio::ToolsProbe::FlameDraw(editor, 1000, 700, 0);
 	const std::vector<size_t> cascade = studio::ToolsProbe::CacheOrder(editor, false);
 	const std::vector<size_t> hostCascade = studio::ToolsProbe::CacheOrder(editor, true);
-	REQUIRE(cascade == std::vector<size_t>{0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11});
-	REQUIRE(hostCascade == std::vector<size_t>{8, 12, 13});
+	REQUIRE(cascade == std::vector<size_t>{0, 1, 2, 3, 4, 5, 6, 8, 9, 10});
+	REQUIRE(hostCascade == std::vector<size_t>{7, 11, 12});
 	for (const bool host : {false, true}) {
 		for (int column = 0; column < 5; column++) {
 			studio::ToolsProbe::CacheClick(editor, host, column);
@@ -705,9 +703,7 @@ TEST_CASE(
 			engine::render::PresentationCacheProfile profile;
 			engine::render::PresentationCacheApplicability applicable;
 			applicable.Objects = false;
-			profile.Record(
-				{.Scene = true, .HostInterface = true, .Objects = true}, true, false, false, applicable
-			);
+			profile.Record({.Scene = true, .HostInterface = true, .Objects = true}, true, false, applicable);
 			profile.Record({.Particles = true}, true);
 			profile.Record({.Scene = true, .HostInterface = true}, true);
 			studio::frame_graph_detail::BuildCacheOrder(profile.Activities(), host, &descending, expected);
@@ -749,31 +745,31 @@ TEST_CASE(
 	using engine::render::PresentationCacheActivity;
 	using studio::frame_graph_detail::BuildCacheOrder;
 	using studio::frame_graph_detail::CacheSort;
-	std::array<PresentationCacheActivity, 14> rows{};
-	rows[8] = {.Hits = 9, .Writes = 1, .Last = PresentationCacheActivity::Decision::Write};
-	rows[12] = {.Hits = 2, .Writes = 8, .Last = PresentationCacheActivity::Decision::Hit};
+	std::array<PresentationCacheActivity, 13> rows{};
+	rows[7] = {.Hits = 9, .Writes = 1, .Last = PresentationCacheActivity::Decision::Write};
+	rows[11] = {.Hits = 2, .Writes = 8, .Last = PresentationCacheActivity::Decision::Hit};
 	std::vector<size_t> order;
 	const CacheSort hits{2, ImGuiSortDirection_Descending};
 	BuildCacheOrder(rows, true, &hits, order);
-	CHECK(order == std::vector<size_t>{8, 12, 13});
+	CHECK(order == std::vector<size_t>{7, 11, 12});
 	const CacheSort writes{3, ImGuiSortDirection_Descending};
 	BuildCacheOrder(rows, true, &writes, order);
-	CHECK(order == std::vector<size_t>{12, 8, 13});
+	CHECK(order == std::vector<size_t>{11, 7, 12});
 	const CacheSort rateAscending{4, ImGuiSortDirection_Ascending};
 	BuildCacheOrder(rows, true, &rateAscending, order);
-	CHECK(order == std::vector<size_t>{12, 8, 13});
+	CHECK(order == std::vector<size_t>{11, 7, 12});
 	const CacheSort rateDescending{4, ImGuiSortDirection_Descending};
 	BuildCacheOrder(rows, true, &rateDescending, order);
-	CHECK(order == std::vector<size_t>{8, 12, 13});
+	CHECK(order == std::vector<size_t>{7, 11, 12});
 	const CacheSort last{1, ImGuiSortDirection_Ascending};
 	BuildCacheOrder(rows, true, &last, order);
-	CHECK(order == std::vector<size_t>{12, 13, 8});
+	CHECK(order == std::vector<size_t>{11, 12, 7});
 	const CacheSort names{0, ImGuiSortDirection_Ascending};
 	BuildCacheOrder(rows, true, &names, order);
-	CHECK(order == std::vector<size_t>{12, 8, 13});
-	rows[12] = rows[8];
+	CHECK(order == std::vector<size_t>{11, 7, 12});
+	rows[11] = rows[7];
 	BuildCacheOrder(rows, true, &hits, order);
-	CHECK(order == std::vector<size_t>{8, 12, 13});
+	CHECK(order == std::vector<size_t>{7, 11, 12});
 	BuildCacheOrder(rows, true, nullptr, order);
-	CHECK(order == std::vector<size_t>{8, 12, 13});
+	CHECK(order == std::vector<size_t>{7, 11, 12});
 }

@@ -5,6 +5,7 @@
 #include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/render/resources/ResourceImageQueue.hpp>
+#include <engine/scene/portals/PortalTransform.hpp>
 
 TEST_SUITE_ID("engine.render.resourceimageeyeimages")
 

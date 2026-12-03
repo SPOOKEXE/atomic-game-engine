@@ -3889,7 +3889,6 @@ namespace client {
 			// previous frame's mirrors in the list, and the surface pass would
 			// go on rendering a camera that is no longer in the scene.
 			Surfaces.clear();
-			Portals.clear();
 			Windowed = false;
 
 			// Collection keys the snapshot by world and simulation revision. Keep
@@ -3972,7 +3971,7 @@ namespace client {
 					// view per surface index since v0.8, so a room of
 					// mirrored walls gets a working mirror per wall rather
 					// than one wall's image projected across all four.
-					(void)CollectSurfaceViews(store, Surfaces, Portals);
+					(void)CollectSurfaceViews(store, Surfaces);
 
 					// **Whether a wormhole mouth here leads to another world**,
 					// asked while the world is open because that is the only
@@ -4019,7 +4018,6 @@ namespace client {
 						drawnObjectLabelsValid = scene.Frame->ObjectLabelsValid;
 						drawnSemanticLabelsValid = scene.Frame->SemanticLabelsValid;
 						drawnPartLabelsValid = scene.Frame->PartLabelsValid;
-						Portals.assign(scene.View.Portals.begin(), scene.View.Portals.end());
 						Surfaces.assign(scene.View.Surfaces.begin(), scene.View.Surfaces.end());
 						Windowed = scene.Frame->CrossWorld;
 						RibbonVertices = scene.View.RibbonVertices;
@@ -5004,8 +5002,7 @@ namespace client {
 		std::vector<engine::core::CFrame> drawnJoints(Views.JointFrames().begin(), Views.JointFrames().end());
 
 		// **The world's lighting, pushed before the frame that shades with it.** It
-		// is a knob rather than an argument for `SetPortalDepth`'s reason, so this
-		// is where the Lighting service reaches the renderer every frame. A
+		// is a knob rather than an argument, so this is where the Lighting service reaches the renderer every frame. A
 		// property a script may write is one it may write at any time, and resolving
 		// this small value is cheaper than maintaining a second dirty-state system.
 		//
@@ -5108,7 +5105,6 @@ namespace client {
 		view.RibbonVertices = RibbonVertices;
 		view.RibbonRuns = RibbonRuns;
 		view.Lights = Lights;
-		view.Portals = Portals;
 		view.Pipeline = PipelineSelected;
 		view.World = presentationWorld.IsValid() ? presentationWorld.Index : 0;
 		view.WorldName =
@@ -5198,7 +5194,6 @@ namespace client {
 				);
 			}
 			Renderer.SetAnimationTime(AnimationSeconds);
-			view.Portals = Portals;
 			view.Surfaces = Surfaces;
 			view.WormholeFaces = WormholeFaces;
 		} else if (!namedCaptureBound && PortalImages) {
@@ -5275,7 +5270,7 @@ namespace client {
 			.Objects = !view.Instances.empty() || view.Grid.Enabled,
 			.Particles = !view.Particles.empty() || !view.RibbonRuns.empty(),
 			.Environment = engine::render::EnvironmentLayerPresent(visualLighting),
-			.Portals = !view.Portals.empty() || !view.Surfaces.empty(),
+			.Portals = !view.Surfaces.empty(),
 			.GameInterface = gameInterfacePresent,
 			.HostInterface = false,
 			.ViewportGeometry = true,
@@ -5286,7 +5281,7 @@ namespace client {
 			damage.Any() || PresentationInvalidated || capturePending || renderOnlyPending;
 		const bool particleDeviceStep = particleLayerPresent && particleDelta > 0.0f;
 		if (!visualChanged) {
-			PresentationDamage.CacheProfile().Record(damage, false, false, false, cacheApplicability);
+			PresentationDamage.CacheProfile().Record(damage, false, false, cacheApplicability);
 			UnchangedPresentationsSkipped++;
 		}
 		if (!visualChanged && !particleDeviceStep) {
@@ -5527,7 +5522,6 @@ namespace client {
 			PresentationDamage.CacheProfile().Record(
 				damage,
 				false,
-				LastFrame.PortalPasses > 0,
 				LastFrame.SurfaceCapturePlanWrite,
 				cacheApplicability
 			);
@@ -5729,14 +5723,13 @@ namespace client {
 				else
 					ENGINE_INFO(
 						"profiled for {:.1f}s over {} frames · {} draw call(s), {} culled, {} surfaced, "
-						"{} surface pass(es), {} portal pass(es)",
+						"{} surface pass(es)",
 						Clock.Now(),
 						FramesDrawn,
 						LastFrame.DrawCalls,
 						LastFrame.Culled,
 						LastFrame.SurfaceInstances,
-						LastFrame.SurfacePasses,
-						LastFrame.PortalPasses
+						LastFrame.SurfacePasses
 					);
 				break;
 			}

@@ -1375,127 +1375,6 @@ namespace engine::render {
 		return true;
 	}
 
-	Renderer::Impl::PortalTarget *Renderer::Impl::EnsurePortal(
-		size_t viewport, uint32_t level, size_t index, uint32_t width, uint32_t height
-	) {
-		if (index >= scene::MAX_SURFACES || level >= MAX_PORTAL_DEPTH || width == 0 || height == 0) {
-			return nullptr;
-		}
-
-		SurfaceBank &bank = SurfacesAt(viewport);
-		if (bank.Portals.size() <= level) {
-			bank.Portals.resize(level + 1);
-		}
-
-		PortalTarget &target = bank.Portals[level].Targets[index];
-		if (target.Colour != nullptr && target.Display != nullptr && target.Depth != nullptr &&
-			width == target.Width && height == target.Height) {
-			return &target;
-		}
-
-		if (target.Colour != nullptr) {
-			gpu::ReleaseTexture(Device, target.Colour);
-			target.Colour = nullptr;
-		}
-		if (target.Display != nullptr) {
-			gpu::ReleaseTexture(Device, target.Display);
-			target.Display = nullptr;
-		}
-		if (target.Depth != nullptr) {
-			gpu::ReleaseTexture(Device, target.Depth);
-			target.Depth = nullptr;
-		}
-		target.Width = 0;
-		target.Height = 0;
-
-		SDL_GPUTextureCreateInfo colour{};
-		colour.type = SDL_GPU_TEXTURETYPE_2D;
-		// Recursive levels exchange radiance. Quantizing before the one final
-		// tonemap loses dim light and clips values above one.
-		colour.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-		colour.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-		colour.width = width;
-		colour.height = height;
-		colour.layer_count_or_depth = 1;
-		colour.num_levels = 1;
-		colour.sample_count = SDL_GPU_SAMPLECOUNT_1;
-
-		target.Colour = gpu::CreateTexture(Device, &colour);
-		if (target.Colour == nullptr) {
-			ENGINE_ERROR(
-				"viewport {} portal level {} slot {} colour {}x{}: {}",
-				viewport,
-				level,
-				index,
-				width,
-				height,
-				SDL_GetError()
-			);
-			return nullptr;
-		}
-		colour.format = ColourFormat();
-		target.Display = gpu::CreateTexture(Device, &colour);
-		if (target.Display == nullptr) {
-			ENGINE_ERROR(
-				"viewport {} portal level {} slot {} display {}x{}: {}",
-				viewport,
-				level,
-				index,
-				width,
-				height,
-				SDL_GetError()
-			);
-			gpu::ReleaseTexture(Device, target.Colour);
-			target.Colour = nullptr;
-			target.Display = nullptr;
-			return nullptr;
-		}
-
-		SDL_GPUTextureCreateInfo depth{};
-		depth.type = SDL_GPU_TEXTURETYPE_2D;
-		depth.format = DepthFormat;
-		depth.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-		depth.width = width;
-		depth.height = height;
-		depth.layer_count_or_depth = 1;
-		depth.num_levels = 1;
-		depth.sample_count = SDL_GPU_SAMPLECOUNT_1;
-
-		target.Depth = gpu::CreateTexture(Device, &depth);
-		if (target.Depth == nullptr) {
-			ENGINE_ERROR(
-				"viewport {} portal level {} slot {} depth {}x{}: {}",
-				viewport,
-				level,
-				index,
-				width,
-				height,
-				SDL_GetError()
-			);
-			gpu::ReleaseTexture(Device, target.Colour);
-			gpu::ReleaseTexture(Device, target.Display);
-			target.Colour = nullptr;
-			target.Display = nullptr;
-			return nullptr;
-		}
-
-		// **Shared with the surface path rather than a second one.** A portal
-		// level is sampled exactly as a mirror's texture is.
-		if (!EnsureSurfaceSampler()) {
-			gpu::ReleaseTexture(Device, target.Colour);
-			gpu::ReleaseTexture(Device, target.Display);
-			gpu::ReleaseTexture(Device, target.Depth);
-			target.Colour = nullptr;
-			target.Display = nullptr;
-			target.Depth = nullptr;
-			return nullptr;
-		}
-
-		target.Width = width;
-		target.Height = height;
-		return &target;
-	}
-
 	Renderer::Impl::MirrorTarget *Renderer::Impl::EnsureMirror(
 		size_t viewport,
 		uint32_t level,
@@ -1580,9 +1459,8 @@ namespace engine::render {
 			return nullptr;
 		}
 
-		// The one sampler every projected image is read through, for
-		// `EnsurePortal`'s reason: a scene of nothing but mirror levels would
-		// otherwise take a null one into `SDL_BindGPUFragmentSamplers`.
+		// The one sampler every projected image is read through: a scene of
+		// nothing but mirror levels would otherwise take a null one into `SDL_BindGPUFragmentSamplers`.
 		if (!EnsureSurfaceSampler()) {
 			return nullptr;
 		}

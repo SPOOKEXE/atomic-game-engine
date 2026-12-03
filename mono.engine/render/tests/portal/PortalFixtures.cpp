@@ -1,5 +1,5 @@
-// A translated doorway must show the same rays as the destination unfolded
-// into this room. The reference has no PortalView or renderer warp calculation.
+// GPU fixtures for mirror captures, lenses, weather, interface and content
+// owner draws, sharing one installed PBR graph.
 
 #include "../RenderFixture.hpp"
 
@@ -56,7 +56,6 @@ namespace {
 	constexpr uint32_t HEIGHT = 97;
 	constexpr float HALF_WIDTH = 1.7f;
 	constexpr float HALF_HEIGHT = 1.4f;
-	constexpr float DESTINATION_X = 100;
 
 	assets::MeshData DoorwayPlane() {
 		assets::MeshData mesh;
@@ -101,49 +100,31 @@ namespace {
 			if (edit.Kind == graph::EditKind::AddNode) {
 				replacingCapture = separateCaptures && edit.NodeKind == core::Name("surface-capture");
 				if (replacingCapture) {
-					for (const char *kind : {"mirror-capture", "portal-capture"}) {
+					document.Record(
+						{.Kind = graph::EditKind::AddNode,
+						 .Name = core::Name("mirror-capture"),
+						 .NodeKind = core::Name("mirror-capture"),
+						 .Scope = graph::NodeScope::View}
+					);
+					for (const auto &input :
+						 {std::pair{"shadow", "shadow"},
+						  std::pair{"ordered-entities", "entities"},
+						  std::pair{"lod-instances", "instances"},
+						  std::pair{"world-entities", "world-state"}})
 						document.Record(
-							{.Kind = graph::EditKind::AddNode,
-							 .Name = core::Name(kind),
-							 .NodeKind = core::Name(kind),
-							 .Scope = graph::NodeScope::View}
+							{.Kind = graph::EditKind::Reads,
+							 .Target = core::Name(input.first),
+							 .Key = core::Name(input.second)}
 						);
-						for (const auto &input :
-							 {std::pair{"shadow", "shadow"},
-							  std::pair{"ordered-entities", "entities"},
-							  std::pair{"lod-instances", "instances"}})
-							document.Record(
-								{.Kind = graph::EditKind::Reads,
-								 .Target = core::Name(input.first),
-								 .Key = core::Name(input.second)}
-							);
-						if (core::Name(kind) == core::Name("mirror-capture")) {
-							if (flatMirrorFeedback)
-								document.Record(
-									{.Kind = graph::EditKind::Set,
-									 .Key = core::Name("feedback"),
-									 .Value = "flat"}
-								);
-							document.Record(
-								{.Kind = graph::EditKind::Reads,
-								 .Target = core::Name("world-entities"),
-								 .Key = core::Name("world-state")}
-							);
-							document.Record(
-								{.Kind = graph::EditKind::Writes,
-								 .Target = core::Name("mirror-views"),
-								 .Key = core::Name("surface")}
-							);
-						} else {
-							for (const auto &output :
-								 {std::pair{"portal-image", "portal"}})
-								document.Record(
-									{.Kind = graph::EditKind::Writes,
-									 .Target = core::Name(output.first),
-									 .Key = core::Name(output.second)}
-								);
-						}
-					}
+					if (flatMirrorFeedback)
+						document.Record(
+							{.Kind = graph::EditKind::Set, .Key = core::Name("feedback"), .Value = "flat"}
+						);
+					document.Record(
+						{.Kind = graph::EditKind::Writes,
+						 .Target = core::Name("mirror-views"),
+						 .Key = core::Name("surface")}
+					);
 				}
 			}
 			if (!replacingCapture) document.Record(edit);
@@ -154,7 +135,7 @@ namespace {
 		capture.Scope = graph::NodeScope::Frame;
 		capture.Queue = graph::ExecutionQueue::Cpu;
 		capture.Category = graph::NodeCategory::Output;
-		for (const auto resource : {"tonemapped", "portaled", "composed-image"}) {
+		for (const auto resource : {"tonemapped", "mirrored", "composed-image"}) {
 			capture.Inputs.push_back({.Name = core::Name(resource), .Kind = graph::ResourceKind::Texture});
 		}
 		REQUIRE(graph::RegisterNodeKind(std::move(capture)));
@@ -165,7 +146,7 @@ namespace {
 			 .NodeKind = captureKind,
 			 .Scope = graph::NodeScope::Frame}
 		);
-		for (const auto resource : {"tonemapped", "portaled", "composed-image"}) {
+		for (const auto resource : {"tonemapped", "mirrored", "composed-image"}) {
 			document.Record(
 				{.Kind = graph::EditKind::Reads, .Target = core::Name(resource), .Key = core::Name(resource)}
 			);
@@ -181,673 +162,9 @@ namespace {
 		white.Format = assets::TextureFormat::RGBA8;
 		white.Pixels.assign(4, std::byte{255});
 		REQUIRE(renderer.AddTexture(core::Name("portal.fixture.white"), white));
-		renderer.SetPortalDepth(1);
 		return document;
 	}
 
-	struct CameraSample {
-		std::string Name;
-		core::Vector3 Eye;
-		core::Vector3 Aim{};
-		float Roll = 0;
-		size_t MinimumInterior = 51;
-		size_t MinimumExterior = 101;
-	};
-
-	// Pixel-centre pinhole rays intersect the authored z=0 rectangle. The
-	// fixed geometric guard excludes raster edges and the destination's colour
-	// discontinuities, where filtering is implementation dependent. It never
-	// inspects the actual image to decide which pixels count.
-	void CheckOpening(
-		render::Renderer &renderer,
-		const CameraSample &sample,
-		float ambient,
-		const graph::PipelineDocument &document,
-		const render::View &view,
-		float destinationZ,
-		const CapturedImage &before,
-		const CapturedImage &unfolded,
-		const CapturedImage &actual,
-		std::span<const scene::DrawInstance> destination,
-		std::span<const scene::DrawInstance> referenceInstances,
-		size_t allowedMismatches = 0
-	) {
-		std::vector<uint32_t> expectedPixels(WIDTH * HEIGHT);
-		std::vector<uint32_t> actualPixels(WIDTH * HEIGHT);
-		size_t inside = 0;
-		size_t outside = 0;
-		size_t coloured = 0;
-		const double tangent = std::tan(view.Camera.FieldOfViewRadians / 2.0);
-		for (uint32_t y = 0; y < HEIGHT; y++) {
-			for (uint32_t x = 0; x < WIDTH; x++) {
-				const core::Vector3 local{
-					static_cast<float>((2 * (x + 0.5) / WIDTH - 1) * tangent * WIDTH / HEIGHT),
-					static_cast<float>((1 - 2 * (y + 0.5) / HEIGHT) * tangent),
-					-1,
-				};
-				const auto ray = view.CameraFrame.VectorToWorldSpace(local);
-				if (std::abs(ray.Z) < 1e-6f) {
-					continue;
-				}
-				const float distance = -sample.Eye.Z / ray.Z;
-				const auto aperture = sample.Eye + ray * distance;
-				const bool inOpening =
-					distance > 0 && std::abs(aperture.X) < HALF_WIDTH && std::abs(aperture.Y) < HALF_HEIGHT;
-				if (distance > 0 && (std::abs(std::abs(aperture.X) - HALF_WIDTH) < 0.08f ||
-									 std::abs(std::abs(aperture.Y) - HALF_HEIGHT) < 0.08f)) {
-					continue;
-				}
-				if (inOpening) {
-					const float farDistance = (destinationZ - sample.Eye.Z) / ray.Z;
-					const auto far = sample.Eye + ray * farDistance;
-					if (std::abs(far.X) < 0.15f || std::abs(far.X) > 19.0f || std::abs(far.Y) > 19.0f) {
-						continue;
-					}
-					inside++;
-				} else {
-					outside++;
-				}
-				const auto &reference = inOpening ? unfolded : before;
-				const auto *referencePixel = reference.Bytes.data() + y * reference.RowStrideBytes + x * 4;
-				if (inOpening &&
-					std::abs(
-						std::to_integer<int>(referencePixel[0]) - std::to_integer<int>(referencePixel[2])
-					) > 30) {
-					coloured++;
-				}
-				const size_t pixel = static_cast<size_t>(y) * WIDTH + x;
-				std::memcpy(
-					&expectedPixels[pixel], reference.Bytes.data() + y * reference.RowStrideBytes + x * 4, 4
-				);
-				std::memcpy(&actualPixels[pixel], actual.Bytes.data() + y * actual.RowStrideBytes + x * 4, 4);
-			}
-		}
-		INFO(sample.Name << " inside=" << inside << " outside=" << outside);
-		REQUIRE(inside >= sample.MinimumInterior);
-		REQUIRE(outside >= sample.MinimumExterior);
-		REQUIRE(coloured >= sample.MinimumInterior);
-		std::ostringstream inputs;
-		inputs << "camera=" << sample.Name << " eye=" << sample.Eye.X << ',' << sample.Eye.Y << ','
-			   << sample.Eye.Z << " ambient=" << ambient << " destination-x=" << DESTINATION_X
-			   << " destination-z=" << destinationZ << " aperture=" << HALF_WIDTH << ',' << HALF_HEIGHT
-			   << " inside=" << inside << " outside=" << outside << " seed=0 samples=1\n"
-			   << "fov=" << view.Camera.FieldOfViewRadians << " near=" << view.Camera.NearPlane
-			   << " far=" << view.Camera.FarPlane << " direct=0 outdoor-ambient=0\n"
-			   << "aperture-edge-guard=.08 colour-edge-guard=.15 far-bound=19\n"
-			   << "masked-out pixels are zero in both comparisons\n"
-			   << graph::Write(document);
-		for (const auto &[name, instances] :
-			 {std::pair{"destination", destination}, std::pair{"reference", referenceInstances}}) {
-			for (const auto &instance : instances) {
-				inputs << "\n"
-					   << name << " source=" << instance.Source << " position=" << instance.Frame.Position.X
-					   << ',' << instance.Frame.Position.Y << ',' << instance.Frame.Position.Z
-					   << " extent=" << instance.HalfExtent.X << ',' << instance.HalfExtent.Y
-					   << " tint=" << instance.Tint.R << ',' << instance.Tint.G << ',' << instance.Tint.B
-					   << " transparency=" << instance.Transparency << " shader=" << instance.Shader.Text();
-			}
-		}
-		for (const auto &light : view.Lights) {
-			inputs << "\nlight position=" << light.Position.X << ',' << light.Position.Y << ','
-				   << light.Position.Z << " range=" << light.Range << " colour=" << light.Colour.R << ','
-				   << light.Colour.G << ',' << light.Colour.B;
-		}
-		inputs << "\nUI variants replace left destination with a full-span rectangle, fullbright=ambient\n";
-		for (const char *name :
-			 {"opaque.frag.spv", "tonemap.frag.spv", "interface_spatial.vert.spv", "interface.frag.spv"}) {
-			const auto path = std::filesystem::path(SDL_GetBasePath()) / "shaders/resources" / name;
-			std::ifstream shader(path, std::ios::binary);
-			REQUIRE(shader.good());
-			const std::vector<char> bytes{
-				std::istreambuf_iterator<char>(shader), std::istreambuf_iterator<char>()
-			};
-			inputs << "\nshader=" << name << ' '
-				   << assets::Hasher::Of(std::as_bytes(std::span(bytes))).ToHex();
-		}
-		// Portal radiance must retain enough precision to stay within two
-		// display codes of the direct view. This catches UNORM8 radiance loss:
-		// the packed .1 tint under .25 ambient lands on a half-code boundary
-		// before tonemapping, where a round trip can exceed this budget.
-		ImageTolerance tolerance;
-		tolerance.Absolute = 2.0 / 255;
-		tolerance.AllowedMismatchedPixels = allowedMismatches;
-		const ImageView expected{
-			WIDTH, HEIGHT, ImageFormat::Rgba8Unorm, std::as_bytes(std::span(expectedPixels))
-		};
-		const ImageView observed{
-			WIDTH, HEIGHT, ImageFormat::Rgba8Unorm, std::as_bytes(std::span(actualPixels))
-		};
-		const auto comparison = CompareImages(expected, observed, tolerance);
-		std::cout << "portal " << sample.Name << " ambient=" << ambient << " inside=" << inside
-				  << " outside=" << outside << " mismatched=" << comparison.MismatchedPixels
-				  << " max=" << comparison.MaximumAbsoluteError << " rmse=" << comparison.RootMeanSquareError
-				  << '\n';
-		CheckImage(
-			renderer,
-			std::string("portal-") + sample.Name + "-" + std::to_string(ambient),
-			"tonemapped",
-			inputs.str(),
-			expected,
-			observed,
-			tolerance
-		);
-	}
-}
-
-TEST_CASE(
-	"portal pixels match an unfolded room through both faces and oblique views",
-	"[slow][render][gpu][fixture][portal][.]"
-) {
-	FixtureDevice fixture;
-	fixture.Initialise();
-	const auto document = InstallPortalFixture(fixture.Render);
-	const render::SceneTarget target{WIDTH, HEIGHT};
-	std::vector<CameraSample> samples{
-		CameraSample{"front", {0, 0, 4}},
-		CameraSample{"back", {0, 0, -4}},
-		CameraSample{"off-centre", {1.1f, 0.6f, 4}},
-		CameraSample{"grazing", {4, 0.3f, 0.8f}},
-	};
-	for (const float elevation : {-50.0f, 0.0f, 50.0f}) {
-		for (const float azimuth :
-			 {-165.0f,
-			  -135.0f,
-			  -105.0f,
-			  -75.0f,
-			  -45.0f,
-			  -15.0f,
-			  15.0f,
-			  45.0f,
-			  75.0f,
-			  105.0f,
-			  135.0f,
-			  165.0f}) {
-			constexpr float radians = 0.01745329252f;
-			const float horizontal = 4 * std::cos(elevation * radians);
-			samples.push_back(
-				{"azimuth-" + std::to_string(azimuth) + "-elevation-" + std::to_string(elevation),
-				 {horizontal * std::sin(azimuth * radians),
-				  4 * std::sin(elevation * radians),
-				  horizontal * std::cos(azimuth * radians)}}
-			);
-		}
-	}
-	samples.push_back({"rolled-off-centre", {1.1f, -0.6f, 4}, {0.3f, 0.2f, 0}, 0.7f});
-	samples.push_back({"near-plane-front", {0, 0, 0.05f}, {}, 0, 51, 0});
-	samples.push_back({"near-plane-back", {0, 0, -0.05f}, {}, 0, 51, 0});
-	samples.push_back({"look-away-front", {0, 0, 4}, {0, 0, 8}, 0, 0, 101});
-	samples.push_back({"look-away-back", {0, 0, -4}, {0, 0, -8}, 0, 0, 101});
-	for (const auto &sample : samples) {
-		for (const float ambient : {0.25f, 0.75f, 2.0f}) {
-			if (ambient > 1 && std::string_view(sample.Name) != "front") {
-				continue;
-			}
-			for (const std::string_view appearance :
-				 {"material", "custom", "depth-ui", "top-ui", "transparent"}) {
-				if (appearance != "material" && ambient != 2.0f) {
-					continue;
-				}
-				DYNAMIC_SECTION(sample.Name << " ambient=" << ambient << " appearance=" << appearance) {
-					const float destinationZ = sample.Eye.Z > 0 ? -4.0f : 4.0f;
-					std::array reference{
-						Plane(1, {-10, 0, destinationZ}, 10, 20, {0.8f, 0.2f, 0.1f}),
-						Plane(2, {10, 0, destinationZ}, 10, 20, {0.1f, 0.6f, 0.8f}),
-					};
-					std::vector<scene::DrawInstance> destination(reference.begin(), reference.end());
-					for (auto &instance : destination) {
-						instance.Frame.Position.X += DESTINATION_X;
-					}
-					ecs::Store interfaceWorld("portal.fixture.ui");
-					std::unique_ptr<render::InterfacePass> interface;
-					if (appearance == "custom") {
-						const auto path =
-							std::filesystem::path(SDL_GetBasePath()) / "shaders/resources/opaque.frag.spv";
-						std::ifstream shader(path, std::ios::binary | std::ios::ate);
-						REQUIRE(shader.good());
-						const std::streamsize bytes = shader.tellg();
-						REQUIRE(bytes > 0);
-						REQUIRE(bytes % sizeof(uint32_t) == 0);
-						std::vector<uint32_t> words(static_cast<size_t>(bytes) / sizeof(uint32_t));
-						shader.seekg(0);
-						REQUIRE(shader.read(reinterpret_cast<char *>(words.data()), bytes).good());
-						const core::Name name("portal.fixture.custom");
-						REQUIRE(fixture.Render.AddShader(name, words));
-						for (auto &instance : destination) {
-							instance.Shader = name;
-						}
-					} else if (appearance == "transparent") {
-						// One layer over an opaque black wall has radiance alpha*tint.
-						// The reference is an opaque wall of that analytically mixed tint.
-						// A single face avoids blending coincident front/back triangles.
-						auto mesh = DoorwayPlane();
-						mesh.Vertices.resize(4);
-						mesh.Indices.resize(6);
-						const core::Name meshName("portal.fixture.single-face");
-						REQUIRE(fixture.Render.AddMesh(meshName, mesh));
-						destination[0].Tint = {};
-						auto glass =
-							Plane(4, {DESTINATION_X - 10, 0, destinationZ + .1f}, 10, 20, {1, .4f, .2f});
-						glass.Mesh = meshName;
-						glass.Transparency = .5f;
-						destination.push_back(glass);
-						// Instance opacity is packed to eight bits before either draw.
-						constexpr float alpha = 128.0f / 255;
-						reference[0].Tint = {alpha, .4f * alpha, .2f * alpha};
-					} else if (appearance == "depth-ui" || appearance == "top-ui") {
-						// Replace the left destination wall with a real spatial UI quad.
-						// The independently unfolded reference remains a lit mesh.
-						destination.erase(destination.begin());
-						gui::RegisterGuiClasses();
-						const auto collector =
-							interfaceWorld.CreateInstance(gui::GuiClass("SurfaceGui"), "Sign");
-						gui::SpatialCanvas spatial;
-						spatial.Size = {100, 100};
-						spatial.Origin = {DESTINATION_X - 20, 20, destinationZ};
-						spatial.AxisX = {20, 0, 0};
-						spatial.AxisY = {0, -40, 0};
-						spatial.Normal = {0, 0, 1};
-						spatial.Brightness = ambient;
-						spatial.AlwaysOnTop = appearance == "top-ui";
-						interfaceWorld.Set(collector, spatial);
-						gui::DrawCommand rectangle;
-						rectangle.Collector = collector;
-						rectangle.Spatial = true;
-						rectangle.Bounds = {{0, 0}, {100, 100}};
-						rectangle.Clip = rectangle.Bounds;
-						rectangle.Tint = reference[0].Tint;
-						gui::DrawList list;
-						list.Commands.push_back(rectangle);
-						interface = std::make_unique<render::InterfacePass>();
-						const auto backend = fixture.Render.Backend();
-						REQUIRE(interface->Initialise(backend.Device, backend.ColourFormat));
-						interface->Submit(list, {WIDTH, HEIGHT}, {WIDTH, HEIGHT}, interfaceWorld);
-					}
-					auto pane = Plane(3, {}, HALF_WIDTH, HALF_HEIGHT, {0.3f, 0.3f, 0.3f});
-					pane.Surface = 0;
-					destination.push_back(pane);
-					render::PortalView portal;
-					portal.Normal = {0, 0, 1};
-					portal.First = {HALF_WIDTH, 0, 0};
-					portal.Second = {0, HALF_HEIGHT, 0};
-					portal.Warp.Frame.Position = {DESTINATION_X, 0, 0};
-					std::array<render::View, 2> views;
-					for (size_t index = 0; index < views.size(); index++) {
-						auto &view = views[index];
-						view.Slot = index;
-						view.World = 920 + index;
-						view.WorldName = core::Name(index == 0 ? "portal.room" : "portal.unfolded");
-						view.Pipeline = core::Name("portal.fixture.pbr");
-						view.Target = &target;
-						view.CameraFrame = core::CFrame::LookAt(sample.Eye, sample.Aim) *
-										   core::CFrame::Angles(0, 0, sample.Roll);
-						view.Camera.FieldOfViewRadians = 1.0471975512f;
-						view.Camera.NearPlane = 0.1f;
-						view.Camera.FarPlane = 64;
-						view.OverrideLighting = true;
-						view.Lighting.Ambient = {ambient, ambient, ambient};
-						view.Lighting.Direct = {};
-					}
-					views[0].Instances = destination;
-					views[0].Portals = std::span(&portal, 1);
-					views[1].Instances = reference;
-					render::OverlayImage overlay;
-					// The exterior oracle is a separate render with no portal.
-					auto baseline = views[0];
-					baseline.Portals = {};
-					baseline.Damage.Scene = true;
-					fixture.Render.Render(std::span(&baseline, 1), overlay, interface.get(), false);
-					const auto before = CaptureResource(
-						fixture.Render, core::Name("tonemapped"), 0, WIDTH, HEIGHT, ImageFormat::Rgba8Unorm
-					);
-					const auto frame = fixture.Render.Render(views, overlay, interface.get(), false);
-					REQUIRE(frame.Ran(core::Name("surface-capture")));
-					// Looking away leaves no portal rows to composite. Its identity
-					// image is forwarded while the exterior pixel oracle still runs.
-					CHECK(frame.Ran(core::Name("portal-overlay")) == (sample.MinimumInterior > 0));
-					if (sample.MinimumInterior > 0) {
-						REQUIRE(frame.PortalPasses > 0);
-					}
-					for (const auto resource : {"tonemapped", "portaled"}) {
-						for (const size_t slot : {size_t{0}, size_t{1}}) {
-							const auto extent =
-								render::ResourceTextureExtent(fixture.Render, core::Name(resource), slot);
-							CHECK(extent.U == 1);
-							CHECK(extent.V == 1);
-							CHECK(extent.DrawnWidth == WIDTH);
-							CHECK(extent.DrawnHeight == HEIGHT);
-						}
-					}
-
-					const auto unfolded = CaptureResource(
-						fixture.Render, core::Name("tonemapped"), 1, WIDTH, HEIGHT, ImageFormat::Rgba8Unorm
-					);
-					const auto actual = CaptureResource(
-						fixture.Render, core::Name("tonemapped"), 0, WIDTH, HEIGHT, ImageFormat::Rgba8Unorm
-					);
-					const std::string label = std::string(sample.Name) +
-											  (appearance == "material" ? "" : "-" + std::string(appearance));
-					auto labelledSample = sample;
-					labelledSample.Name = label;
-					CheckOpening(
-						fixture.Render,
-						labelledSample,
-						ambient,
-						document,
-						views[0],
-						destinationZ,
-						before,
-						unfolded,
-						actual,
-						destination,
-						reference
-					);
-				}
-			}
-		}
-	}
-}
-
-TEST_CASE(
-	"portal recursion follows the locked behavior eye while inspection moves",
-	"[render][gpu][fixture][portal][camera-lock][.]"
-) {
-	FixtureDevice fixture;
-	fixture.Initialise();
-	InstallPortalFixture(fixture.Render);
-
-	auto pane = Plane(3, {}, HALF_WIDTH, HALF_HEIGHT, {0.3f, 0.3f, 0.3f});
-	pane.Surface = 0;
-	render::PortalView portal;
-	portal.Normal = {0, 0, 1};
-	portal.First = {HALF_WIDTH, 0, 0};
-	portal.Second = {0, HALF_HEIGHT, 0};
-	portal.Warp.Frame.Position = {DESTINATION_X, 0, 0};
-	render::SceneTarget target{WIDTH, HEIGHT};
-	render::View view;
-	view.World = 939;
-	view.WorldName = core::Name("portal.camera-lock");
-	view.Pipeline = core::Name("portal.fixture.pbr");
-	view.Target = &target;
-	view.CameraFrame = core::CFrame::LookAt({0, 0, 4}, {});
-	view.VisibilityFrame = view.CameraFrame;
-	view.Camera.FieldOfViewRadians = 1.0471975512f;
-	view.Camera.NearPlane = 0.1f;
-	view.Camera.FarPlane = 64;
-	view.Instances = std::span(&pane, 1);
-	view.Portals = std::span(&portal, 1);
-	render::OverlayImage overlay;
-
-	const auto locked = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-	REQUIRE(locked.PortalPasses > 0);
-
-	view.CameraFrame = core::CFrame::LookAt({50, 0, 4}, {50, 0, 0});
-	view.Damage.Scene = true;
-	const auto inspected = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-	CHECK(inspected.PortalPasses == locked.PortalPasses);
-
-	view.VisibilityFrame.reset();
-	view.Damage.Scene = true;
-	const auto unlocked = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-	CHECK(unlocked.PortalPasses == 0);
-}
-
-TEST_CASE(
-	"portal pixels follow destination light edits with a fixed viewer",
-	"[render][gpu][fixture][portal-lighting][.]"
-) {
-	FixtureDevice fixture;
-	fixture.Initialise();
-	const auto document = InstallPortalFixture(fixture.Render);
-	const render::SceneTarget target{WIDTH, HEIGHT};
-	const CameraSample camera{"moving-light", {0.6f, -0.3f, 4}};
-	constexpr float ambient = 0.12f;
-	constexpr float destinationZ = -4;
-	const std::array reference{
-		Plane(1, {-10, 0, destinationZ}, 10, 20, {0.8f, 0.2f, 0.1f}),
-		Plane(2, {10, 0, destinationZ}, 10, 20, {0.1f, 0.6f, 0.8f}),
-	};
-	std::vector<scene::DrawInstance> destination(reference.begin(), reference.end());
-	for (auto &instance : destination) {
-		instance.Frame.Position.X += DESTINATION_X;
-	}
-	auto pane = Plane(3, {}, HALF_WIDTH, HALF_HEIGHT, {0.3f, 0.3f, 0.3f});
-	pane.Surface = 0;
-	destination.push_back(pane);
-	render::PortalView portal;
-	portal.Normal = {0, 0, 1};
-	portal.First = {HALF_WIDTH, 0, 0};
-	portal.Second = {0, HALF_HEIGHT, 0};
-	portal.Warp.Frame.Position = {DESTINATION_X, 0, 0};
-	std::array<render::View, 2> views;
-	std::array<render::SceneLight, 2> lights;
-	for (size_t slot = 0; slot < views.size(); ++slot) {
-		auto &view = views[slot];
-		view.Slot = slot;
-		view.World = 930 + slot;
-		view.WorldName = core::Name(slot == 0 ? "portal.lit" : "portal.lit-unfolded");
-		view.Pipeline = core::Name("portal.fixture.pbr");
-		view.Target = &target;
-		view.CameraFrame = core::CFrame::LookAt(camera.Eye, {});
-		view.Camera.FieldOfViewRadians = 1.0471975512f;
-		view.Camera.NearPlane = 0.1f;
-		view.Camera.FarPlane = 64;
-		view.OverrideLighting = true;
-		view.Lighting.Ambient = {ambient, ambient, ambient};
-		view.Lighting.Direct = {};
-		view.Lights = std::span(&lights[slot], 1);
-	}
-	views[0].Instances = destination;
-	views[0].Portals = std::span(&portal, 1);
-	views[1].Instances = reference;
-	const std::array<core::Vector3, 3> positions{{{-2, 1, -1}, {2, -1, -2}, {0, 3, -0.5f}}};
-	std::optional<assets::ContentHash> previous;
-	for (size_t step = 0; step < positions.size(); ++step) {
-		INFO("destination light step=" << step);
-		lights[1].Position = positions[step];
-		lights[1].Range = 12;
-		lights[1].Colour = {2, 2, 2};
-		lights[0] = lights[1];
-		lights[0].Position.X += DESTINATION_X;
-		render::OverlayImage overlay;
-		// The exterior oracle is a separate render with no portal.
-		auto baseline = views[0];
-		baseline.Portals = {};
-		baseline.Damage.Scene = true;
-		fixture.Render.Render(std::span(&baseline, 1), overlay, nullptr, false);
-		const auto before = CaptureResource(
-			fixture.Render, core::Name("tonemapped"), 0, WIDTH, HEIGHT, ImageFormat::Rgba8Unorm
-		);
-		const auto frame = fixture.Render.Render(views, overlay, nullptr, false);
-		REQUIRE(frame.Ran(core::Name("surface-capture")));
-		REQUIRE(frame.PortalPasses > 0);
-
-		const auto unfolded = CaptureResource(
-			fixture.Render, core::Name("tonemapped"), 1, WIDTH, HEIGHT, ImageFormat::Rgba8Unorm
-		);
-		const auto actual = CaptureResource(
-			fixture.Render, core::Name("tonemapped"), 0, WIDTH, HEIGHT, ImageFormat::Rgba8Unorm
-		);
-		const auto hash = assets::Hasher::Of(actual.Bytes);
-		if (previous) {
-			CHECK(hash != *previous);
-		}
-		previous = hash;
-		CameraSample sample = camera;
-		sample.Name += '-' + std::to_string(step);
-		CheckOpening(
-			fixture.Render,
-			sample,
-			ambient,
-			document,
-			views[0],
-			destinationZ,
-			before,
-			unfolded,
-			actual,
-			destination,
-			reference
-		);
-	}
-}
-
-TEST_CASE(
-	"portal material pipelines resolve each copied world's shader owner",
-	"[render][gpu][shader-owner-draw][.]"
-) {
-	bool transparent = false;
-	SECTION("opaque") {}
-	SECTION("transparent") {
-		transparent = true;
-	}
-	FixtureDevice fixture;
-	fixture.Initialise();
-	InstallPortalFixture(fixture.Render);
-	const core::Name first("shader:first"), second("shader:second"), foreign("shader:foreign");
-	const core::Name common("shader.common"), red("shader.reference.red"), green("shader.reference.green");
-	render::ShaderCompiler compiler;
-	const auto program = [&](const char *colour) {
-		const std::string source =
-			std::string("#version 450\nlayout(location=0) out vec4 colour;\nvoid main(){colour=") + colour +
-			";}\n";
-		auto compiled = compiler.Compile(source, render::ShaderStage::Fragment, "owner.frag");
-		INFO(compiled.Error);
-		REQUIRE_FALSE(compiled.Failed);
-		return compiled.SpirV;
-	};
-	const auto redWords = program("vec4(1,0,0,1)");
-	const auto greenWords = program("vec4(0,1,0,1)");
-	REQUIRE(fixture.Render.AddShader(red, redWords));
-	REQUIRE(fixture.Render.AddShader(green, greenWords));
-	REQUIRE(fixture.Render.AddShader(common, redWords));
-	REQUIRE(fixture.Render.AddShader(common, redWords, first));
-	const auto acceptedResources = fixture.Render.ResourceRevision();
-	REQUIRE(fixture.Render.AddShader(common, redWords, first));
-	CHECK(fixture.Render.ResourceRevision() == acceptedResources);
-	REQUIRE(fixture.Render.AddShader(common, greenWords, second));
-	CHECK(fixture.Render.HasShader(common, first));
-	CHECK_FALSE(fixture.Render.HasShader(common, core::Name("shader:absent")));
-	for (const auto owner : {first, second}) {
-		REQUIRE(fixture.Render.AddMesh(core::Name("portal.fixture.plane"), DoorwayPlane(), owner));
-		assets::TextureData white;
-		white.Width = white.Height = 1;
-		white.Pixels.assign(4, std::byte{255});
-		REQUIRE(fixture.Render.AddTexture(core::Name("portal.fixture.white"), white, owner));
-	}
-	std::array rows{
-		Plane(1, {DESTINATION_X - 10, 0, -4}, 10, 20, {1, 1, 1}),
-		Plane(2, {DESTINATION_X + 10, 0, -4}, 10, 20, {1, 1, 1}),
-		Plane(3, {}, HALF_WIDTH, HALF_HEIGHT, {.3f, .3f, .3f})
-	};
-	rows[0].Transparency = rows[1].Transparency = transparent ? .5f : 0;
-	rows[2].Surface = 0;
-	render::PortalView portal;
-	portal.Normal = {0, 0, 1};
-	portal.First = {HALF_WIDTH, 0, 0};
-	portal.Second = {0, HALF_HEIGHT, 0};
-	portal.Warp.Frame.Position = {DESTINATION_X, 0, 0};
-	render::SceneTarget target{WIDTH, HEIGHT};
-	render::View view;
-	view.World = 955;
-	view.WorldName = core::Name("shader:native");
-	view.Pipeline = core::Name("portal.fixture.pbr");
-	view.Target = &target;
-	view.CameraFrame = core::CFrame::LookAt({0, 0, 4}, {});
-	view.Camera.FieldOfViewRadians = 1.0471975512f;
-	view.Camera.NearPlane = .1f;
-	view.Camera.FarPlane = 64;
-	view.Instances = rows;
-	view.Portals = std::span(&portal, 1);
-	render::OverlayImage overlay;
-	const auto capture = [&] {
-		fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-		return CaptureResource(
-			fixture.Render, core::Name("tonemapped"), 0, WIDTH, HEIGHT, ImageFormat::Rgba8Unorm
-		);
-	};
-	rows[0].Shader = red;
-	rows[1].Shader = green;
-	const auto expected = capture();
-	rows[0].Shader = green;
-	rows[1].Shader = red;
-	const auto reversed = capture();
-	REQUIRE_FALSE(CompareImages(expected.View(), reversed.View()).Passed());
-	rows[0].Shader = rows[1].Shader = common;
-	rows[1].SourceWorld = foreign;
-	std::array bindings{render::WorldContentOwner{foreign, second}};
-	view.ContentOwner = first;
-	view.ForeignContentOwners = bindings;
-	CHECK(CompareImages(expected.View(), capture().View()).Passed());
-	view.ContentOwner = second;
-	bindings[0].Owner = first;
-	view.Damage = {};
-	CHECK(CompareImages(reversed.View(), capture().View()).Passed());
-	REQUIRE(fixture.Render.AddShader(common, greenWords, first));
-	const auto replaced = capture();
-	CHECK_FALSE(CompareImages(reversed.View(), replaced.View()).Passed());
-	REQUIRE(fixture.Render.AddShader(common, redWords, first));
-	CHECK(CompareImages(reversed.View(), capture().View()).Passed());
-	CHECK_FALSE(fixture.Render.AddShader(common, {}, first));
-	CHECK(CompareImages(reversed.View(), capture().View()).Passed());
-	REQUIRE(fixture.Render.DropShader(common, first));
-	CHECK_FALSE(fixture.Render.HasShader(common, first));
-	CHECK(fixture.Render.HasShader(common, second));
-	CHECK(fixture.Render.HasShader(common));
-	const auto missing = capture();
-	CHECK_FALSE(CompareImages(reversed.View(), missing.View()).Passed());
-	REQUIRE(fixture.Render.AddShader(common, redWords, first));
-	CHECK(CompareImages(reversed.View(), capture().View()).Passed());
-	gui::RegisterGuiClasses();
-	scene::RegisterSceneClasses();
-	ecs::Store prepared("prepared.material");
-	const auto source = prepared.CreateInstance(scene::ShaderScriptClass(), common.Text());
-	const auto material = prepared.CreateInstance(scene::MaterialClass(), "Material");
-	prepared.GetMutable<scene::MaterialRef>(material)->Shader = common;
-	const auto redSource =
-		"#version 450\nlayout(location=0) out vec4 colour;\nvoid main(){colour=vec4(1,0,0,1);}";
-	const auto greenSource =
-		"#version 450\nlayout(location=0) out vec4 colour;\nvoid main(){colour=vec4(0,1,0,1);}";
-	REQUIRE(scene::SetShaderSource(prepared, source, redSource));
-	render::ShaderLibrary library;
-	const auto prepare = [&] {
-		return render::PrepareWorldShaders(prepared, first, library, fixture.Render);
-	};
-	prepare();
-	CHECK_FALSE(prepare());
-	CHECK(CompareImages(reversed.View(), capture().View()).Passed());
-	REQUIRE(scene::SetShaderSource(prepared, source, greenSource));
-	library.Refresh(prepared, first);
-	library.Refresh(prepared, first);
-	CHECK(prepare());
-	CHECK(CompareImages(replaced.View(), capture().View()).Passed());
-	REQUIRE(scene::SetShaderSource(prepared, source, "not a shader"));
-	CHECK_FALSE(prepare());
-	CHECK(CompareImages(replaced.View(), capture().View()).Passed());
-	prepared.GetMutable<scene::MaterialRef>(material)->Shader = {};
-	CHECK(prepare());
-	CHECK(CompareImages(missing.View(), capture().View()).Passed());
-	prepared.GetMutable<scene::MaterialRef>(material)->Shader = common;
-	REQUIRE(scene::SetShaderSource(prepared, source, redSource));
-	CHECK(prepare());
-	CHECK(CompareImages(reversed.View(), capture().View()).Passed());
-	const std::array survivingRows{rows[0], rows[2]};
-	view.Instances = survivingRows;
-	view.Damage.Scene = true;
-	const auto surviving = capture();
-	view.Instances = rows;
-	view.Damage = {};
-	fixture.Render.DropContentOwner(first);
-	CHECK_FALSE(fixture.Render.HasShader(common, first));
-	CHECK(fixture.Render.HasShader(common, second));
-	CHECK(fixture.Render.HasShader(common));
-	const auto retired = capture();
-	CheckImage(
-		fixture.Render,
-		"shader-owner-retirement",
-		transparent ? "transparent" : "opaque",
-		"owner-scoped material pipeline retirement",
-		surviving.View(),
-		retired.View()
-	);
 }
 
 TEST_CASE(
@@ -1412,173 +729,6 @@ void main(){float blue=gl_FragCoord.x/64.0;colour=vec4(0,0,blue,1);}
 		CHECK(correctedBlue(lensed, 24) > leftBaseline + .01f);
 		CHECK(correctedBlue(lensed, 40) < rightBaseline - .01f);
 		CHECK(std::abs(correctedBlue(lensed, 32) - axisBaseline) < .01f);
-	}
-}
-
-TEST_CASE(
-	"weather volume reaches portal pixels at the destination canonical tick",
-	"[render][gpu][weather][portal][.]"
-) {
-	const bool separateCaptures = GENERATE(false, true);
-	const bool pendingStateful = GENERATE(false, true);
-	INFO("separate captures=" << separateCaptures << " pending stateful=" << pendingStateful);
-	FixtureDevice fixture;
-	fixture.Initialise();
-	const auto document = InstallPortalFixture(fixture.Render, false, separateCaptures);
-	const render::SceneTarget target{WIDTH, HEIGHT};
-	const core::Vector3 translation{DESTINATION_X, 32, 32};
-	const std::array destination{
-		Plane(1, translation + core::Vector3{-10, 0, -4}, 10, 20, {0.8f, 0.2f, 0.1f}),
-		Plane(2, translation + core::Vector3{10, 0, -4}, 10, 20, {0.1f, 0.6f, 0.8f})
-	};
-	auto pane = Plane(3, {}, HALF_WIDTH, HALF_HEIGHT, {0.3f, 0.3f, 0.3f});
-	pane.Surface = 0;
-	std::vector<scene::DrawInstance> instances(destination.begin(), destination.end());
-	instances.push_back(pane);
-	render::PortalView portal;
-	portal.Normal = {0, 0, 1};
-	portal.First = {HALF_WIDTH, 0, 0};
-	portal.Second = {0, HALF_HEIGHT, 0};
-	portal.Warp.Frame.Position = translation;
-	std::array<render::View, 2> views;
-	for (size_t index = 0; index < views.size(); ++index) {
-		auto &view = views[index];
-		view.Slot = index;
-		view.World = 19020 + index;
-		view.WorldName = core::Name(index == 0 ? "weather.portal" : "weather.portal.direct");
-		view.Pipeline = core::Name("portal.fixture.pbr");
-		view.Target = &target;
-		view.Camera.FieldOfViewRadians = 1.0471975512f;
-		view.Camera.NearPlane = .1f;
-		view.Camera.FarPlane = 64;
-		view.CameraCut = true;
-		view.OverrideLighting = true;
-		view.Lighting.Ambient = {.75f, .75f, .75f};
-		view.Lighting.OutdoorAmbient = {};
-		view.Lighting.Direct = {};
-		view.Lighting.FogStart = 1000;
-		view.Lighting.FogEnd = 1001;
-		auto &environment = view.Lighting.EnvironmentState;
-		environment.HasClouds = environment.HasWeatherCompute = environment.HasWeatherClock = true;
-		environment.Weather.Mode =
-			pendingStateful ? scene::WeatherMode::Stateful : scene::WeatherMode::Procedural;
-		environment.CloudLayer.Colour = {.8f, .1f, .05f};
-		environment.CloudLayer.Cover = environment.CloudLayer.Density = 1;
-		environment.Weather.CellSizeMetres = 2;
-		environment.Weather.ExtentMetres = {256, 32, 64};
-		environment.Weather.BaseHeightMetres = 24;
-		environment.Weather.ThicknessMetres = 16;
-		environment.Weather.Coverage = 1;
-		environment.Weather.VapourMixingRatio = .029f;
-		environment.Weather.BaseTemperatureCelsius = -50;
-		environment.Weather.FeatureCells = 8;
-		environment.Weather.WindMetresPerSecond = {};
-		environment.Weather.Seed = 17;
-		environment.Weather.LodError = .0001f;
-		environment.Weather.ShadowsEnabled = false;
-		environment.Clock.Tick = environment.Clock.AnchorTick = environment.Clock.PhaseTick = 123;
-		environment.Clock.WindQ20 = {};
-	}
-	views[0].Instances = instances;
-	views[0].Portals = std::span(&portal, 1);
-	views[1].Instances = destination;
-	render::OverlayImage overlay;
-	const auto capture = [&](size_t slot) {
-		return CaptureResource(
-			fixture.Render, core::Name("tonemapped"), slot, WIDTH, HEIGHT, ImageFormat::Rgba8Unorm
-		);
-	};
-	const auto scratchCreations = [] {
-		const auto count = core::Metrics::Get("render.weather.capture_scratch_image_creations");
-		return count ? count->Value : 0.0;
-	};
-	bool firstCapture = true;
-	for (const auto &sample :
-		 {CameraSample{"weather-front", {0, 0, 4}}, CameraSample{"weather-off-centre", {1.1f, .6f, 4}}}) {
-		views[0].CameraFrame = core::CFrame::LookAt(sample.Eye, sample.Aim);
-		views[1].CameraFrame = views[0].CameraFrame;
-		views[1].CameraFrame.Position = views[1].CameraFrame.Position + translation;
-		for (auto &view : views) {
-			view.Damage.Scene = true;
-			view.Lighting.EnvironmentState.Weather.Enabled = false;
-		}
-		REQUIRE(fixture.Render.Render(views, overlay, nullptr, false).Submitted);
-		const auto clearPortal = capture(0);
-		const auto clearDirect = capture(1);
-		for (auto &view : views)
-			view.Lighting.EnvironmentState.Weather.Enabled = true;
-		// The source aperture lies below the slab. Only a destination capture can
-		// put clouds in its opening; the direct oracle samples identical world coordinates.
-		auto baseline = views[0];
-		baseline.Portals = {};
-		REQUIRE(fixture.Render.Render(std::span(&baseline, 1), overlay, nullptr, false).Submitted);
-		const auto before = capture(0);
-		const double scratchBefore = scratchCreations();
-		const auto frame = fixture.Render.Render(views, overlay, nullptr, false);
-		REQUIRE(frame.Submitted);
-		REQUIRE(frame.PortalPasses > 0);
-		CHECK(
-			scratchCreations() - scratchBefore ==
-			(firstCapture ? (pendingStateful ? 1 : 4) + (separateCaptures ? 1 : 0) : 0)
-		);
-		firstCapture = false;
-		const auto unfolded = capture(1);
-		const auto actual = capture(0);
-		size_t changedDirect = 0, changedPortal = 0;
-		const double tangent = std::tan(views[0].Camera.FieldOfViewRadians / 2);
-		for (uint32_t y = 0; y < HEIGHT; ++y)
-			for (uint32_t x = 0; x < WIDTH; ++x) {
-				const core::Vector3 local{
-					static_cast<float>((2 * (x + .5) / WIDTH - 1) * tangent * WIDTH / HEIGHT),
-					static_cast<float>((1 - 2 * (y + .5) / HEIGHT) * tangent),
-					-1
-				};
-				const auto ray = views[0].CameraFrame.VectorToWorldSpace(local);
-				if (std::abs(ray.Z) < 1e-6f) continue;
-				const float distance = -sample.Eye.Z / ray.Z;
-				const auto aperture = sample.Eye + ray * distance;
-				if (distance <= 0 || std::abs(aperture.X) >= HALF_WIDTH - .08f ||
-					std::abs(aperture.Y) >= HALF_HEIGHT - .08f)
-					continue;
-				const auto changed = [&](const CapturedImage &clear, const CapturedImage &cloudy) {
-					for (size_t channel = 0; channel < 3; ++channel)
-						if (std::abs(
-								std::to_integer<int>(
-									clear.Bytes[y * clear.RowStrideBytes + x * 4 + channel]
-								) -
-								std::to_integer<int>(
-									cloudy.Bytes[y * cloudy.RowStrideBytes + x * 4 + channel]
-								)
-							) > 2)
-							return true;
-					return false;
-				};
-				changedDirect += changed(clearDirect, unfolded);
-				changedPortal += changed(clearPortal, actual);
-			}
-		INFO(
-			sample.Name << " changed aperture pixels direct=" << changedDirect << " portal=" << changedPortal
-		);
-		CHECK(changedDirect > 30);
-		CHECK(changedPortal > 30);
-		CheckOpening(
-			fixture.Render,
-			sample,
-			.75f,
-			document,
-			views[0],
-			-4,
-			before,
-			unfolded,
-			actual,
-			destination,
-			destination,
-			// The cloud march jitters its samples per pixel, and a capture's
-			// pixels are not the direct view's. The fine clipmap levels give
-			// clouds sharper edges, so a handful of edge pixels land just past
-			// two codes; the opening as a whole must still match.
-			16
-		);
 	}
 }
 
@@ -2179,28 +1329,27 @@ TEST_CASE(
 	);
 }
 
-TEST_CASE("device particles reach portal and mirror captures", "[render][gpu][surface-particles][.]") {
-	const bool mirror = GENERATE(false, true);
+TEST_CASE("device particles reach mirror captures", "[render][gpu][surface-particles][.]") {
 	const bool separateCaptures = GENERATE(false, true);
 	FixtureDevice fixture;
 	fixture.Initialise();
 	InstallPortalFixture(fixture.Render, true, separateCaptures);
 	const render::SceneTarget target{WIDTH, HEIGHT};
-	// Mirrors multiply the captured image by their pane tint; portals preserve its colour.
-	auto pane = Plane(1, {0, 1, 0}, HALF_WIDTH, HALF_HEIGHT, mirror ? core::Color3{1, 1, 1} : core::Color3{});
+	// Mirrors multiply the captured image by their pane tint.
+	auto pane = Plane(1, {0, 1, 0}, HALF_WIDTH, HALF_HEIGHT, core::Color3{1, 1, 1});
 	pane.Surface = 0;
 	const std::array instances{pane};
-	render::PortalView portal;
-	portal.Centre = pane.Frame.Position;
-	portal.Normal = {0, 0, 1};
-	portal.First = {HALF_WIDTH, 0, 0};
-	portal.Second = {0, HALF_HEIGHT, 0};
-	portal.Warp.Frame.Position = {DESTINATION_X, 0, 0};
+	const scene::SurfacePane geometry{
+		.Centre = pane.Frame.Position,
+		.Normal = {0, 0, 1},
+		.First = {HALF_WIDTH, 0, 0},
+		.Second = {0, HALF_HEIGHT, 0},
+	};
 	render::SurfaceView surface;
-	surface.PaneCentre = portal.Centre;
-	surface.PaneNormal = portal.Normal;
-	surface.PaneFirst = portal.First;
-	surface.PaneSecond = portal.Second;
+	surface.PaneCentre = geometry.Centre;
+	surface.PaneNormal = geometry.Normal;
+	surface.PaneFirst = geometry.First;
+	surface.PaneSecond = geometry.Second;
 	surface.Width = WIDTH;
 	surface.Height = HEIGHT;
 	render::View view;
@@ -2216,24 +1365,17 @@ TEST_CASE("device particles reach portal and mirror captures", "[render][gpu][su
 	view.Lighting.Ambient = {1, 1, 1};
 	view.Lighting.OutdoorAmbient = view.Lighting.Ambient;
 	view.Lighting.Direct = {};
-	if (mirror) {
-		const scene::SurfacePane geometry{
-			.Centre = portal.Centre, .Normal = portal.Normal, .First = portal.First, .Second = portal.Second
-		};
-		const auto reflected = scene::ReflectCamera(geometry, view.CameraFrame, {});
-		REQUIRE(reflected.Renders);
-		surface.Frame = reflected.Frame;
-		surface.Projection = scene::SurfaceProjection(reflected.Lens, reflected.Frame);
-		view.Surfaces = std::span(&surface, 1);
-		fixture.Render.SetSurfaceBounces(1);
-	} else {
-		view.Portals = std::span(&portal, 1);
-	}
+	const auto reflected = scene::ReflectCamera(geometry, view.CameraFrame, {});
+	REQUIRE(reflected.Renders);
+	surface.Frame = reflected.Frame;
+	surface.Projection = scene::SurfaceProjection(reflected.Lens, reflected.Frame);
+	view.Surfaces = std::span(&surface, 1);
+	fixture.Render.SetSurfaceBounces(1);
 	render::OverlayImage overlay;
 	const auto capture = [&] {
 		view.Damage.Scene = true;
 		const auto frame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-		CHECK((mirror ? frame.SurfacePasses > 0 : frame.PortalPasses > 0));
+		CHECK(frame.SurfacePasses > 0);
 		return CapturePresentationResource(fixture.Render, core::Name("tonemapped"), 0, WIDTH, HEIGHT);
 	};
 	const auto empty = capture();
@@ -2245,13 +1387,13 @@ TEST_CASE("device particles reach portal and mirror captures", "[render][gpu][su
 	field.Styles[0].Colour = {1, 0, 0};
 	field.Styles[0].Alpha = .8f;
 	field.Styles[0].Size = .25f;
-	// The source is behind the primary eye for a mirror and outside its
-	// frustum for a portal, so only a real capture can add aperture pixels.
+	// The source is behind the primary eye, so only a real capture can add
+	// pane pixels.
 	for (uint32_t sample = 0; sample < 64; ++sample) {
 		const core::Vector3 position{
-			(mirror ? 0 : DESTINATION_X) + static_cast<float>(sample % 8) * .16f - .56f,
+			static_cast<float>(sample % 8) * .16f - .56f,
 			.44f + static_cast<float>(sample / 8) * .16f,
-			mirror ? 6.0f : -2.0f
+			6.0f
 		};
 		field.SpawnSamples.push_back({position, 15, {}, 0});
 	}
@@ -2266,33 +1408,32 @@ TEST_CASE("device particles reach portal and mirror captures", "[render][gpu][su
 			if (red > green + 10 && red > before + 10) ++redPixels;
 		}
 	}
-	INFO("mirror=" << mirror << " separate=" << separateCaptures << " particle pixels=" << redPixels);
+	INFO("separate=" << separateCaptures << " particle pixels=" << redPixels);
 	CHECK(redPixels > 30);
 }
 
-TEST_CASE("editor ground grid reaches portal and mirror captures", "[render][gpu][surface-grid][.]") {
-	const bool mirror = GENERATE(false, true);
+TEST_CASE("editor ground grid reaches mirror captures", "[render][gpu][surface-grid][.]") {
 	const bool separateCaptures = GENERATE(false, true);
 	FixtureDevice fixture;
 	fixture.Initialise();
 	// Exact roundtrips cover current-frame recursion, without prior-frame feedback at the cutoff.
 	InstallPortalFixture(fixture.Render, true, separateCaptures, true);
 	const render::SceneTarget target{WIDTH, HEIGHT};
-	auto pane = Plane(1, {0, 1, 0}, HALF_WIDTH, HALF_HEIGHT, mirror ? core::Color3{1, 1, 1} : core::Color3{});
+	auto pane = Plane(1, {0, 1, 0}, HALF_WIDTH, HALF_HEIGHT, core::Color3{1, 1, 1});
 	pane.Surface = 0;
 	std::vector instances{pane};
 	std::vector<render::SurfaceView> mirrors;
-	render::PortalView portal;
-	portal.Centre = pane.Frame.Position;
-	portal.Normal = {0, 0, 1};
-	portal.First = {HALF_WIDTH, 0, 0};
-	portal.Second = {0, HALF_HEIGHT, 0};
-	portal.Warp.Frame.Position = {DESTINATION_X, 0, 0};
+	const scene::SurfacePane geometry{
+		.Centre = pane.Frame.Position,
+		.Normal = {0, 0, 1},
+		.First = {HALF_WIDTH, 0, 0},
+		.Second = {0, HALF_HEIGHT, 0},
+	};
 	render::SurfaceView surface;
-	surface.PaneCentre = portal.Centre;
-	surface.PaneNormal = portal.Normal;
-	surface.PaneFirst = portal.First;
-	surface.PaneSecond = portal.Second;
+	surface.PaneCentre = geometry.Centre;
+	surface.PaneNormal = geometry.Normal;
+	surface.PaneFirst = geometry.First;
+	surface.PaneSecond = geometry.Second;
 	surface.Width = WIDTH;
 	surface.Height = HEIGHT;
 	render::View view;
@@ -2307,48 +1448,41 @@ TEST_CASE("editor ground grid reaches portal and mirror captures", "[render][gpu
 	view.Lighting.OutdoorAmbient = view.Lighting.Ambient;
 	view.Lighting.Direct = {};
 	view.Instances = instances;
-	if (mirror) {
-		const scene::SurfacePane geometry{
-			.Centre = portal.Centre, .Normal = portal.Normal, .First = portal.First, .Second = portal.Second
-		};
-		const auto reflected = scene::ReflectCamera(geometry, view.CameraFrame, {});
-		REQUIRE(reflected.Renders);
-		surface.Frame = reflected.Frame;
-		surface.Projection = scene::SurfaceProjection(reflected.Lens, reflected.Frame);
-		mirrors.push_back(surface);
-		// Behind the primary eye, but visible from the first reflected eye.
-		auto opposite = geometry;
-		opposite.Centre.Z = 6;
-		opposite.Normal = {0, 0, -1};
-		opposite.First = {.45f, 0, 0};
-		opposite.Second = {0, .45f, 0};
-		const auto secondEye = scene::ReflectCamera(opposite, view.CameraFrame, {});
-		REQUIRE(secondEye.Renders);
-		auto secondView = surface;
-		secondView.Index = 1;
-		secondView.Frame = secondEye.Frame;
-		secondView.Projection = scene::SurfaceProjection(secondEye.Lens, secondEye.Frame);
-		secondView.PaneCentre = opposite.Centre;
-		secondView.PaneNormal = opposite.Normal;
-		secondView.PaneFirst = opposite.First;
-		secondView.PaneSecond = opposite.Second;
-		mirrors.push_back(secondView);
-		auto secondPane = Plane(2, opposite.Centre, .45f, .45f, {1, 1, 1});
-		secondPane.Surface = 1;
-		instances.push_back(secondPane);
-		view.Instances = instances;
-		view.Surfaces = mirrors;
-		fixture.Render.SetSurfaceBounces(2);
-	} else {
-		view.Portals = std::span(&portal, 1);
-	}
+	const auto reflected = scene::ReflectCamera(geometry, view.CameraFrame, {});
+	REQUIRE(reflected.Renders);
+	surface.Frame = reflected.Frame;
+	surface.Projection = scene::SurfaceProjection(reflected.Lens, reflected.Frame);
+	mirrors.push_back(surface);
+	// Behind the primary eye, but visible from the first reflected eye.
+	auto opposite = geometry;
+	opposite.Centre.Z = 6;
+	opposite.Normal = {0, 0, -1};
+	opposite.First = {.45f, 0, 0};
+	opposite.Second = {0, .45f, 0};
+	const auto secondEye = scene::ReflectCamera(opposite, view.CameraFrame, {});
+	REQUIRE(secondEye.Renders);
+	auto secondView = surface;
+	secondView.Index = 1;
+	secondView.Frame = secondEye.Frame;
+	secondView.Projection = scene::SurfaceProjection(secondEye.Lens, secondEye.Frame);
+	secondView.PaneCentre = opposite.Centre;
+	secondView.PaneNormal = opposite.Normal;
+	secondView.PaneFirst = opposite.First;
+	secondView.PaneSecond = opposite.Second;
+	mirrors.push_back(secondView);
+	auto secondPane = Plane(2, opposite.Centre, .45f, .45f, {1, 1, 1});
+	secondPane.Surface = 1;
+	instances.push_back(secondPane);
+	view.Instances = instances;
+	view.Surfaces = mirrors;
+	fixture.Render.SetSurfaceBounces(2);
 	view.Grid.Step = 1;
 	view.Grid.Major = 4;
 	view.Grid.Reach = 128;
 	view.Grid.Colour = {1, 0, 1};
 	view.Grid.Alpha = 1;
 	view.Grid.AxisAlpha = 0;
-	view.Grid.Offset = {mirror ? .3f : DESTINATION_X + .3f, 0, .4f};
+	view.Grid.Offset = {.3f, 0, .4f};
 	render::OverlayImage overlay;
 	uint32_t capturedDrawCalls = 0;
 	double capturedRasterPasses = 0;
@@ -2364,7 +1498,7 @@ TEST_CASE("editor ground grid reaches portal and mirror captures", "[render][gpu
 		const auto frame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
 		capturedDrawCalls = frame.DrawCalls;
 		capturedRasterPasses = rasterPasses() - rasterPassesBefore;
-		CHECK((mirror ? frame.SurfacePasses >= 2 : frame.PortalPasses > 0));
+		CHECK(frame.SurfacePasses >= 2);
 		return CaptureResource(
 			fixture.Render, core::Name("tonemapped"), 0, WIDTH, HEIGHT, ImageFormat::Rgba8Unorm
 		);
@@ -2384,7 +1518,7 @@ TEST_CASE("editor ground grid reaches portal and mirror captures", "[render][gpu
 			if (red > before + 10) ++gridPixels;
 		}
 	}
-	INFO("mirror=" << mirror << " separate=" << separateCaptures << " grid pixels=" << gridPixels);
+	INFO("separate=" << separateCaptures << " grid pixels=" << gridPixels);
 	CHECK(gridPixels > 30);
 	view.Grid.Enabled = false;
 	const auto restored = capture();
@@ -2403,34 +1537,6 @@ TEST_CASE("editor ground grid reaches portal and mirror captures", "[render][gpu
 	const auto reactivated = capture();
 	CHECK(capturedRasterPasses == 1);
 	CHECK(reactivated.Bytes == enabled.Bytes);
-	if (!mirror) {
-		instances.push_back(Plane(3, {DESTINATION_X, 1, -.4f}, 2, 2, {0, 1, 0}));
-		view.Instances = instances;
-		view.Grid.Enabled = false;
-		const auto blockedWithoutGrid = capture();
-		view.Grid.Enabled = true;
-		const auto blockedWithGrid = capture();
-		bool wallHidesGrid = true;
-		size_t wallPixels = 0;
-		for (uint32_t y = 50; y < 62; ++y) {
-			for (uint32_t x = 45; x < 84; ++x) {
-				const size_t at = y * blockedWithGrid.RowStrideBytes + x * 4;
-				for (size_t channel = 0; channel < 3; ++channel)
-					wallHidesGrid = wallHidesGrid && blockedWithGrid.Bytes[at + channel] ==
-														 blockedWithoutGrid.Bytes[at + channel];
-				if (std::to_integer<int>(blockedWithGrid.Bytes[at + 1]) >
-					std::to_integer<int>(blockedWithGrid.Bytes[at]) + 10)
-					++wallPixels;
-			}
-		}
-		CHECK(wallPixels > 30);
-		CHECK(wallHidesGrid);
-		// The same wall on the eye side of the mapped mouth must be clipped from the capture.
-		instances.back().Frame.Position.Z = .5f;
-		const auto clipped = capture();
-		const bool nearSideWallClipped = clipped.Bytes == enabled.Bytes;
-		CHECK(nearSideWallClipped);
-	}
 }
 
 TEST_CASE("interface pass matches the reference raster coverage", "[render][gpu][interface-reference][.]") {
@@ -2515,8 +1621,7 @@ TEST_CASE("interface pass matches the reference raster coverage", "[render][gpu]
 	CHECK(comparison.WithinChangedAreaCap);
 }
 
-TEST_CASE("authored surfaces reach portal and mirror captures", "[render][gpu][surface-authored][.]") {
-	const bool mirror = GENERATE(false, true);
+TEST_CASE("authored surfaces reach mirror captures", "[render][gpu][surface-authored][.]") {
 	const bool lightFunction = GENERATE(false, true);
 	FixtureDevice fixture;
 	fixture.Initialise();
@@ -2541,24 +1646,22 @@ TEST_CASE("authored surfaces reach portal and mirror captures", "[render][gpu][s
 	REQUIRE(fixture.Render.AddMaterialShader(shader, forward.SpirV, {}, gbuffer.SpirV));
 
 	const render::SceneTarget target{WIDTH, HEIGHT};
-	auto pane = Plane(1, {0, 1, 0}, HALF_WIDTH, HALF_HEIGHT, mirror ? core::Color3{1, 1, 1} : core::Color3{});
+	auto pane = Plane(1, {0, 1, 0}, HALF_WIDTH, HALF_HEIGHT, core::Color3{1, 1, 1});
 	pane.Surface = 0;
-	// Behind the eye for a mirror, at the far side for a portal: the primary
-	// view never draws it.
-	auto subject =
-		Plane(2, {mirror ? 0.0f : DESTINATION_X, 1, mirror ? 6.0f : -2.0f}, 1, 1, core::Color3{1, 1, 1});
+	// Behind the eye: the primary view never draws it.
+	auto subject = Plane(2, {0, 1, 6}, 1, 1, core::Color3{1, 1, 1});
 	std::array instances{pane, subject};
-	render::PortalView portal;
-	portal.Centre = pane.Frame.Position;
-	portal.Normal = {0, 0, 1};
-	portal.First = {HALF_WIDTH, 0, 0};
-	portal.Second = {0, HALF_HEIGHT, 0};
-	portal.Warp.Frame.Position = {DESTINATION_X, 0, 0};
+	const scene::SurfacePane geometry{
+		.Centre = pane.Frame.Position,
+		.Normal = {0, 0, 1},
+		.First = {HALF_WIDTH, 0, 0},
+		.Second = {0, HALF_HEIGHT, 0},
+	};
 	render::SurfaceView surface;
-	surface.PaneCentre = portal.Centre;
-	surface.PaneNormal = portal.Normal;
-	surface.PaneFirst = portal.First;
-	surface.PaneSecond = portal.Second;
+	surface.PaneCentre = geometry.Centre;
+	surface.PaneNormal = geometry.Normal;
+	surface.PaneFirst = geometry.First;
+	surface.PaneSecond = geometry.Second;
 	surface.Width = WIDTH;
 	surface.Height = HEIGHT;
 	render::View view;
@@ -2574,24 +1677,17 @@ TEST_CASE("authored surfaces reach portal and mirror captures", "[render][gpu][s
 	view.Lighting.Ambient = {1, 1, 1};
 	view.Lighting.OutdoorAmbient = view.Lighting.Ambient;
 	view.Lighting.Direct = {};
-	if (mirror) {
-		const scene::SurfacePane geometry{
-			.Centre = portal.Centre, .Normal = portal.Normal, .First = portal.First, .Second = portal.Second
-		};
-		const auto reflected = scene::ReflectCamera(geometry, view.CameraFrame, {});
-		REQUIRE(reflected.Renders);
-		surface.Frame = reflected.Frame;
-		surface.Projection = scene::SurfaceProjection(reflected.Lens, reflected.Frame);
-		view.Surfaces = std::span(&surface, 1);
-		fixture.Render.SetSurfaceBounces(1);
-	} else {
-		view.Portals = std::span(&portal, 1);
-	}
+	const auto reflected = scene::ReflectCamera(geometry, view.CameraFrame, {});
+	REQUIRE(reflected.Renders);
+	surface.Frame = reflected.Frame;
+	surface.Projection = scene::SurfaceProjection(reflected.Lens, reflected.Frame);
+	view.Surfaces = std::span(&surface, 1);
+	fixture.Render.SetSurfaceBounces(1);
 	render::OverlayImage overlay;
 	const auto capture = [&] {
 		view.Damage.Scene = true;
 		const auto frame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-		CHECK((mirror ? frame.SurfacePasses > 0 : frame.PortalPasses > 0));
+		CHECK(frame.SurfacePasses > 0);
 		return CapturePresentationResource(fixture.Render, core::Name("tonemapped"), 0, WIDTH, HEIGHT);
 	};
 	const auto plain = capture();
@@ -2609,6 +1705,6 @@ TEST_CASE("authored surfaces reach portal and mirror captures", "[render][gpu][s
 			// up while the other falls away from the plain white.
 			if (own > other + 30 && before > other + 30) ++pixels;
 		}
-	INFO("mirror=" << mirror << " light=" << lightFunction << " pixels=" << pixels);
+	INFO("light=" << lightFunction << " pixels=" << pixels);
 	CHECK(pixels > 30);
 }

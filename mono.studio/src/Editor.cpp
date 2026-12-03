@@ -2972,7 +2972,7 @@ namespace studio {
 				// `Surface` mean.
 				{
 					ENGINE_PROFILE_CAT("collect surfaces", engine::core::ProfileCategory::Render);
-					(void)client::CollectSurfaceViews(store, Surfaces, Portals);
+					(void)client::CollectSurfaceViews(store, Surfaces);
 				}
 
 				// **The other four spans a frame is made of, which this program
@@ -3372,7 +3372,6 @@ namespace studio {
 			view.RibbonRuns = RibbonRuns;
 			view.Target = drawingWorld && target.IsValid() ? &target : nullptr;
 			view.Slot = viewport;
-			view.Portals = Portals;
 			view.Pipeline = selectedPipeline;
 			view.World = visual.IsValid() ? visual.Index : 0;
 			view.WorldName = visual.IsValid() ? Universe->NameOf(visual) : engine::core::Name{};
@@ -3497,7 +3496,6 @@ namespace studio {
 				std::chrono::steady_clock::now()
 			);
 			Renderer.SetAnimationTime(AnimationSeconds);
-			view.Portals = Portals;
 			view.Surfaces = Surfaces;
 		} else if (PortalImages) {
 			PortalImages->RemoveViewport(viewport);
@@ -3559,7 +3557,7 @@ namespace studio {
 			.Objects = !view.Instances.empty() || view.Grid.Enabled,
 			.Particles = particleLayerPresent || ribbonLayerPresent,
 			.Environment = engine::render::EnvironmentLayerPresent(visualLighting),
-			.Portals = view.EyeImageKey.IsValid() || !view.Portals.empty() || !view.Surfaces.empty(),
+			.Portals = view.EyeImageKey.IsValid() || !view.Surfaces.empty(),
 			.GameInterface = gameInterfacePresent,
 			.HostInterface = true,
 			.ViewportGeometry = drawingWorld && target.IsValid(),
@@ -3594,9 +3592,7 @@ namespace studio {
 			// Reusing retained images is a cache decision even when it avoids a
 			// renderer call. Collection never depends on which diagnostic page is
 			// visible.
-			ViewportPresentations[viewport].CacheProfile().Record(
-				damage, true, false, false, cacheApplicability
-			);
+			ViewportPresentations[viewport].CacheProfile().Record(damage, true, false, cacheApplicability);
 			if (!particleDeviceStep) return;
 		}
 		{
@@ -3634,7 +3630,6 @@ namespace studio {
 			ViewportPresentations[viewport].CacheProfile().Record(
 				damage,
 				true,
-				LastFrame.PortalPasses > 0,
 				LastFrame.SurfaceCapturePlanWrite,
 				cacheApplicability
 			);

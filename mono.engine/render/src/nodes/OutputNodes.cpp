@@ -35,8 +35,6 @@ namespace engine::render {
 
 		frameNodes.Set(core::Name("viewer"), &ViewRecording::RecordNodeViewer);
 
-		frameNodes.Set(core::Name("shadow-capture"), &ViewRecording::RecordNodeShadowCapture);
-
 		frameNodes.Set(core::Name("capture"), &ViewRecording::RecordNodeCapture);
 
 		frameNodes.Set(core::Name("output-image"), &ViewRecording::RecordNodeOutputImage);
@@ -474,34 +472,6 @@ namespace engine::render {
 			);
 			break;
 		}
-		return true;
-	}
-
-	bool ViewRecording::RecordNodeShadowCapture(const graph::RunContext &context) {
-		const auto *node = Pipeline->Graph.Find(context.Node);
-		if (!node || context.Reads.size() != 1 || !context.Writes.empty() ||
-			node->Scope != graph::NodeScope::View)
-			return false;
-		const auto *desc = Pipeline->Graph.FindResourceDesc(context.Reads.front());
-		if (!desc) return false;
-		ResourceShadowCapture metadata;
-		metadata.SourceEmpty = Instances.empty();
-		metadata.SourceBounds = metadata.SourceEmpty ? core::AABB{} : SceneBounds;
-		metadata.DomainBounds = DirectionalShadowBounds;
-		for (size_t column = 0; column < 4; ++column)
-			for (size_t row = 0; row < 4; ++row)
-				metadata.LightViewProjection[column * 4 + row] = LightViewProjection[column][row];
-		EnterNamedPass(context.Name);
-		State->RecordShadowResourceImages(
-			Command,
-			Pipeline->Name,
-			node->Name,
-			Request.TargetSlot,
-			desc->Name,
-			HaveShadow && Request.Damage.Scene ? GraphTexture(context.Reads.front(), context, false)
-											   : Impl::NamedTexture{},
-			metadata
-		);
 		return true;
 	}
 

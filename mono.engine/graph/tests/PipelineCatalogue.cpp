@@ -175,8 +175,6 @@ TEST_CASE("the default PBR frame's kinds and material ports are registered", "[g
 		  "delta-upload",
 		  "select-lod",
 		  "mirror-capture",
-		  "portal-capture",
-		  "portal-tonemap",
 		  "gbuffer",
 		  "depth-linearise",
 		  "ssao",
@@ -184,7 +182,6 @@ TEST_CASE("the default PBR frame's kinds and material ports are registered", "[g
 		  "shader-lenses",
 		  "bloom",
 		  "tonemap",
-		  "portal-overlay",
 		  "mirror-overlay",
 		  "transparent",
 		  "present",
@@ -286,9 +283,7 @@ TEST_CASE("a kind's slot count matches what the default frame binds", "[graph][c
 	ports("delta-upload", 2, 1);
 	ports("select-lod", 2, 1);
 	ports("mirror-capture", 5, 1);
-	ports("surface-capture", 4, 2);
-	ports("portal-capture", 3, 1);
-	ports("portal-tonemap", 1, 1);
+	ports("surface-capture", 4, 1);
 	ports("gbuffer", 3, 8);
 	ports("depth-peel", 3, 3);
 	ports("depth-linearise", 1, 1);
@@ -297,7 +292,6 @@ TEST_CASE("a kind's slot count matches what the default frame binds", "[graph][c
 	ports("deferred-lighting", 8, 1);
 	ports("bloom", 1, 1);
 	ports("tonemap", 2, 1);
-	ports("portal-overlay", 5, 1);
 	ports("mirror-overlay", 5, 1);
 	ports("transparent", 4, 1);
 	ports("present", 1, 1);

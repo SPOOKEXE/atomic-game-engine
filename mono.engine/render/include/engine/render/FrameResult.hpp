@@ -30,8 +30,6 @@ namespace engine::render {
 		bool GodRays = false;
 		// Whether bloom inputs were active for the recorded view.
 		bool Bloom = false;
-		// Whether portal overlay inputs were active for the recorded view.
-		bool PortalOverlay = false;
 		// Whether mirror overlay inputs were active for the recorded view.
 		bool MirrorOverlay = false;
 		// Whether transparent inputs were active for the recorded view.
@@ -97,16 +95,6 @@ namespace engine::render {
 
 		// How many portal sub-renders this frame ran.
 		//
-		// **Reported separately from `SurfacePasses` because it is the number
-		// that goes up fastest.** A level is a whole scene rendered from a
-		// camera that did not exist a moment ago, and the count is holes times
-		// levels in the worst case - so this is where a corridor of portals
-		// shows up, and where `graph::VisiblePane` doing its job shows up as the
-		// same corridor costing two.
-		//
-		// @since v0.15
-		uint32_t PortalPasses = 0;
-
 		// How many surface slots had their textures built or resized this
 		// frame. At most `MAX_SURFACE_ALLOCATIONS_PER_FRAME`; a view with more
 		// slots to size than that finishes over the following frames.

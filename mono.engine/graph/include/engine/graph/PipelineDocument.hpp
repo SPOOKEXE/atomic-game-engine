@@ -410,7 +410,6 @@ namespace engine::graph {
 	// Ordered layers use up to two paired eye-image imports, nearest first.
 	// transparentLayerCount selects the present contiguous prefix. Optional lenses
 	// compose after all copied layers and preserve the physical depth export.
-	// Nested apertures draw child colour at parent depth before body composition.
 	// retainedAmbient merges captured room/body geometry before SSAO and corrects
 	// retained ambient radiance before composing the current body.
 	// retainedDirectional also corrects retained direct lighting using the combined
@@ -420,7 +419,6 @@ namespace engine::graph {
 		bool orderedLayers = false,
 		bool spatialOverlay = false,
 		bool shaderLenses = false,
-		bool nestedApertures = false,
 		size_t transparentLayerCount = 2,
 		bool retainedAmbient = false,
 		bool retainedDirectional = false

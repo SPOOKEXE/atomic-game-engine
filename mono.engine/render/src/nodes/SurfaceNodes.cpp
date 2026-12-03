@@ -1,5 +1,4 @@
 #include "capture/ViewRecording.hpp"
-#include "portal/PortalImageSampling.hpp"
 
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -18,7 +17,7 @@ namespace engine::render {
 	}
 
 	bool ViewRecording::RecordNodeSurfaceCapture(const graph::RunContext &context) {
-		ENGINE_PROFILE("capture mixed surfaces");
+		ENGINE_PROFILE("capture surfaces");
 		EnterNamedPass(context.Name);
 		auto &bank = *Bank;
 		if (Result.SurfaceBudgetExceeded) {
@@ -41,9 +40,6 @@ namespace engine::render {
 			}
 		}
 		std::array<bool, scene::MAX_SURFACES> refresh{};
-		for (const auto &portal : Request.Portals) {
-			refresh[portal.Index] = true;
-		}
 		for (size_t index = 0; index < AcceptedCount; ++index) {
 			refresh[Accepted[index].Index] = Accepted[index].Refresh;
 		}
@@ -71,10 +67,7 @@ namespace engine::render {
 			return true;
 		};
 		const auto textureOf = [&](const SurfaceCaptureEntry &entry) -> SDL_GPUTexture * {
-			const uint32_t level = PortalLevels - entry.Depth;
-			if (entry.Kind == SurfaceCaptureKind::Portal) {
-				return bank.Portals[level].Targets[entry.Slot].Colour;
-			}
+			const uint32_t level = CaptureLevels - entry.Depth;
 			if (entry.Depth == 1) {
 				const auto &surface = bank.Surfaces[entry.Slot];
 				return surface.Texture[surface.Slot];
@@ -145,9 +138,8 @@ namespace engine::render {
 			if (Plan.Runs[slot].OpaqueCount == 0) {
 				continue;
 			}
-			const PortalView *portal = PortalOf[slot];
-			const SurfaceView *surface = portal == nullptr ? surfaceOf[slot] : nullptr;
-			if (portal == nullptr && surface == nullptr) {
+			const SurfaceView *surface = surfaceOf[slot];
+			if (surface == nullptr) {
 				const auto &run = Plan.Runs[slot];
 				core::AABB box;
 				bool bounded = true;
@@ -170,9 +162,9 @@ namespace engine::render {
 				paneHullRange.push_back(bounded ? hullOf(run) : std::pair{0u, UNBOUNDED_HULL});
 				continue;
 			}
-			const auto centre = portal ? portal->Centre : surface->PaneCentre;
-			const auto first = portal ? portal->First : surface->PaneFirst;
-			const auto second = portal ? portal->Second : surface->PaneSecond;
+			const auto centre = surface->PaneCentre;
+			const auto first = surface->PaneFirst;
+			const auto second = surface->PaneSecond;
 			const core::Vector3 reach{
 				std::abs(first.X) + std::abs(second.X),
 				std::abs(first.Y) + std::abs(second.Y),
@@ -206,42 +198,30 @@ namespace engine::render {
 			if (!refresh[entry.RootSlot]) {
 				continue;
 			}
-			const uint32_t level = PortalLevels - entry.Depth;
+			const uint32_t level = CaptureLevels - entry.Depth;
 			SDL_GPUTexture *colour = nullptr;
 			SDL_GPUTexture *depth = nullptr;
 			Impl::SurfaceSlotState *root = nullptr;
 			Impl::MirrorTarget *mirror = nullptr;
-			uint32_t filter = 0;
-			if (entry.Kind == SurfaceCaptureKind::Portal) {
-				auto *target =
-					State->EnsurePortal(Request.TargetSlot, level, entry.Slot, entry.Width, entry.Height);
-				if (target == nullptr) {
+			const uint32_t filter = Request.Surfaces[entry.Source].TagFilter;
+			if (entry.Depth == 1) {
+				root = &bank.Surfaces[entry.Slot];
+				colour = root->Texture[1u - root->Slot];
+				depth = root->Depth;
+			} else {
+				mirror = State->EnsureMirror(
+					Request.TargetSlot,
+					level,
+					entry.Slot,
+					entry.Width,
+					entry.Height,
+					SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+				);
+				if (mirror == nullptr) {
 					return false;
 				}
-				colour = target->Colour;
-				depth = target->Depth;
-				filter = Request.Portals[entry.Source].TagFilter;
-			} else {
-				filter = Request.Surfaces[entry.Source].TagFilter;
-				if (entry.Depth == 1) {
-					root = &bank.Surfaces[entry.Slot];
-					colour = root->Texture[1u - root->Slot];
-					depth = root->Depth;
-				} else {
-					mirror = State->EnsureMirror(
-						Request.TargetSlot,
-						level,
-						entry.Slot,
-						entry.Width,
-						entry.Height,
-						SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
-					);
-					if (mirror == nullptr) {
-						return false;
-					}
-					colour = mirror->Colour;
-					depth = mirror->Depth;
-				}
+				colour = mirror->Colour;
+				depth = mirror->Depth;
 			}
 			if (RibbonCount > 0) {
 				if (!effects::FaceRibbonVertices(
@@ -310,13 +290,9 @@ namespace engine::render {
 				if (count == 0) {
 					return;
 				}
-				const PortalView *portal = PortalOf[slot];
-				const SurfaceView *surface = nullptr;
-				if (portal == nullptr) {
-					++surfaceLookupProbes;
-					surface = surfaceOf[slot];
-				}
-				if (portal == nullptr && surface == nullptr) {
+				++surfaceLookupProbes;
+				const SurfaceView *surface = surfaceOf[slot];
+				if (surface == nullptr) {
 					SDL_PushGPUVertexUniformData(Command, 0, &frame, sizeof(frame));
 					Result.DrawCalls += State->DrawSlots(
 						Command,
@@ -337,9 +313,9 @@ namespace engine::render {
 					);
 					return;
 				}
-				const auto centre = portal ? portal->Centre : surface->PaneCentre;
-				const auto first = portal ? portal->First : surface->PaneFirst;
-				const auto second = portal ? portal->Second : surface->PaneSecond;
+				const auto centre = surface->PaneCentre;
+				const auto first = surface->PaneFirst;
+				const auto second = surface->PaneSecond;
 				// A bounding-sphere test first, which rejects most panes for a
 				// fraction of the exact clip's cost.
 				const float radius = std::sqrt(first.Dot(first) + second.Dot(second));
@@ -348,7 +324,7 @@ namespace engine::render {
 					return;
 				}
 				const uint16_t childIndex = entry.Children[slot];
-				if (batch && portal == nullptr && childIndex == NO_SURFACE_CAPTURE) {
+				if (batch && childIndex == NO_SURFACE_CAPTURE) {
 					terminalPanes.push_back({firstSlot, count, float(surface->Effect)});
 					return;
 				}
@@ -361,29 +337,11 @@ namespace engine::render {
 				if (childIndex != NO_SURFACE_CAPTURE) {
 					const auto &child = captures.Entries[childIndex];
 					texture = textureOf(child);
-					paneLighting.Flags.z = portal ? 2 : 1;
-					paneLighting.Flags.w = surface ? surface->ImageOpacity : 1;
+					paneLighting.Flags.z = 1;
+					paneLighting.Flags.w = surface->ImageOpacity;
 					paneFrame.SurfaceViewProjection = child.Matrices.ViewProjection;
 				}
-				if (portal) {
-					paneLighting.PaneNormal = {portal->Normal.X, portal->Normal.Y, portal->Normal.Z, 0};
-					if (portal->ExternalImage) {
-						const auto *imported =
-							State->FindPortalImport(*Request.Source, Request.TargetSlot, *portal, Command);
-						if (imported) {
-							texture = imported->Texture;
-							paneLighting.Flags.z = 4;
-							paneFrame.SurfaceViewProjection = PortalImageSampling(
-								imported->Binding.Sampling,
-								entry.Frame.Position,
-								portal->Centre,
-								portal->Normal
-							);
-						}
-					}
-				} else {
-					paneLighting.Mirror.x = float(surface->Effect);
-				}
+				paneLighting.Mirror.x = float(surface->Effect);
 				paneLighting.Mirror.z = 0;
 				SDL_PushGPUVertexUniformData(Command, 0, &paneFrame, sizeof(paneFrame));
 				Result.DrawCalls += State->DrawSlots(
@@ -477,7 +435,7 @@ namespace engine::render {
 					begin = end;
 				}
 			}
-			// Each recursive capture owns its transformed eye and oblique aperture clip.
+			// Each recursive capture owns its reflected eye and oblique pane clip.
 			DrawGroundGrid(pass, entry.Matrices.ViewProjection, entry.Frame, WorldColourTarget::Hdr);
 			const auto drawInterface = [&](bool onTop) {
 				if (DrawInterface) {
@@ -589,12 +547,8 @@ namespace engine::render {
 				mirror->Sampling = entry.Matrices.ViewProjection;
 				mirror->Ready = true;
 			}
-			if (entry.Kind == SurfaceCaptureKind::Portal) {
-				++Result.PortalPasses;
-			} else {
-				++Result.SurfacePasses;
-				SurfaceDepth.Resolved = std::max(SurfaceDepth.Resolved, entry.Depth);
-			}
+			++Result.SurfacePasses;
+			SurfaceDepth.Resolved = std::max(SurfaceDepth.Resolved, entry.Depth);
 		}
 		// Count actual lookup reads: the slot index replaces per-candidate scan comparisons.
 		core::Metrics::Count("render.surface_lookup.probes", static_cast<double>(surfaceLookupProbes));

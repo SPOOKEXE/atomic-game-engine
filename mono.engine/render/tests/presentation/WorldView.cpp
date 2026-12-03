@@ -554,7 +554,6 @@ TEST_CASE("world view owns a published replica pose and particle inputs", "[rend
 	CHECK(frame.Particles.Batches.empty());
 	CHECK(frame.Slots.empty());
 	CHECK_FALSE(frame.CrossWorld);
-	CHECK(frame.Portals.empty());
 }
 
 TEST_CASE(
