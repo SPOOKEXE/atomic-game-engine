@@ -8,7 +8,7 @@
 
 namespace engine::core {
 	namespace {
-		struct State {
+		struct GpuState {
 			std::mutex Lock;
 			std::vector<FrameSpan> Pending;
 			// Interned names. A set node never moves, so a view into one lives
@@ -24,8 +24,8 @@ namespace engine::core {
 			float Cursor = 0.0f;
 		};
 
-		State &Shared() {
-			static State state;
+		GpuState &SharedGpu() {
+			static GpuState state;
 			return state;
 		}
 
@@ -34,7 +34,7 @@ namespace engine::core {
 		std::atomic<bool> Enabled{false};
 		std::atomic<bool> Precise{false};
 
-		std::string_view Intern(State &state, std::string_view name) {
+		std::string_view InternGpu(GpuState &state, std::string_view name) {
 			auto found = state.Names.find(name);
 			if (found == state.Names.end()) found = state.Names.emplace(name).first;
 			return *found;
@@ -43,7 +43,7 @@ namespace engine::core {
 
 	void GpuFrameGraph::SetEnabled(bool enabled) {
 		if (Enabled.exchange(enabled) == enabled || enabled) return;
-		State &state = Shared();
+		GpuState &state = SharedGpu();
 		std::lock_guard lock(state.Lock);
 		state.Pending.clear();
 		state.Frames = 0;
@@ -67,7 +67,7 @@ namespace engine::core {
 
 	void GpuFrameGraph::Report(std::string_view name, float milliseconds, float startMilliseconds) {
 		if (!IsEnabled()) return;
-		State &state = Shared();
+		GpuState &state = SharedGpu();
 		std::lock_guard lock(state.Lock);
 		// A reader that stopped draining must not let this grow without end.
 		if (state.Pending.size() >= MAXIMUM_PENDING) {
@@ -75,7 +75,7 @@ namespace engine::core {
 			return;
 		}
 		FrameSpan span;
-		span.Name = Intern(state, name);
+		span.Name = InternGpu(state, name);
 		span.StartMilliseconds = startMilliseconds >= 0.0f ? startMilliseconds : state.Cursor;
 		span.Milliseconds = milliseconds;
 		span.SelfMilliseconds = milliseconds;
@@ -87,7 +87,7 @@ namespace engine::core {
 
 	void GpuFrameGraph::EndDeviceFrame() {
 		if (!IsEnabled()) return;
-		State &state = Shared();
+		GpuState &state = SharedGpu();
 		std::lock_guard lock(state.Lock);
 		state.Frames++;
 		state.Cursor = 0.0f;
@@ -97,14 +97,14 @@ namespace engine::core {
 
 	void GpuFrameGraph::ReportDropped(size_t count) {
 		if (!IsEnabled() || count == 0) return;
-		State &state = Shared();
+		GpuState &state = SharedGpu();
 		std::lock_guard lock(state.Lock);
 		state.Dropped += count;
 	}
 
 	void GpuFrameGraph::Drain(GpuFrameSample &into) {
 		into.Spans.clear();
-		State &state = Shared();
+		GpuState &state = SharedGpu();
 		{
 			std::lock_guard lock(state.Lock);
 			into.Spans.swap(state.Pending);
