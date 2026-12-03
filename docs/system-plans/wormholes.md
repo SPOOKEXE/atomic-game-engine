@@ -118,10 +118,15 @@ cube A or cube B, the 4D velocity maps back to a 3D direction.
    identity, so the proxy edge blends to nothing.
 3. Depth: write the proxy depth only where the ray exits on the far side; the
    near side keeps scene depth so objects in front of the mouth still occlude.
-4. Parallax: a cube is exact only for things far from the mouth. Phase 2 adds a
-   depth cube and a one-step parallax correction for objects within a few `R`.
-5. Budget: cube face size by screen size of the mouth, update rate by distance,
-   a cap on live mouths. Reuse `PortalImageBudget`.
+4. Parallax: a cube is exact only for things far from the mouth. A depth cube
+   and a search along each exit line (Illinois regula falsi, up to ten depth
+   reads) find what the line meets within a few `R`. A wall seen edge-on from
+   the mouth centre needs about ten; four left it bent into arcs.
+5. Budget: cube face size from the view's angular resolution (a doorway shows
+   its cube at one screen pixel per pixel angle), capped at 512 and by the
+   mouth's screen extent; update rate by distance; a cap on live mouths. Past
+   the texel budget the largest faces halve first, so mouths at one distance
+   share it evenly.
 
 Shadows and lights do not cross. A mouth can emit an ambient term sampled from
 the far cube's low mip, which replaces the seam light and beam shadow work.
@@ -244,6 +249,7 @@ pass under 4 ms.
 | Full-resolution march, 3 corner rays where the throat speckles | 7.79 | 43.6 ms | 0.43 ms |
 | Half-resolution march with blended exits | 5.64 | 3.6 to 3.8 ms | 0.16 to 0.24 ms |
 | With parallax cube-depth reads and the smooth mouth light (2026-12-04) | 5.64 | 3.2 ms | 0.14 ms |
+| Ten-read parallax search, faces up to 512 (2026-12-04) | 5.64 | 3.2 ms | 0.18 ms |
 
 Where the 43.6 ms went: the corner rays 35 ms, the march 8.6 ms, the ambient
 light under 0.5 ms (but its sphere-sized scissor ran the march shader over
@@ -273,6 +279,11 @@ scene for the render tests.
   walks through while another watches.
 - `WormholeBreath.luau`: a mouth that opens from a point, a throat that
   stretches and pinches while a player stands inside.
+
+Every doorway a player can walk leaves room for a character (four wide at its
+arms, five tall); a circle door sinks below the floor so its frame does not
+narrow to a point at the feet.
+`physics/tests/Wormholes.cpp` walks a character through each demo's doorway.
 
 `scripts/demos/capture-wormholes.sh` captures fixed views from these scenes and
 compares them with the PNG goldens in `scripts/demos/goldens/wormholes`
