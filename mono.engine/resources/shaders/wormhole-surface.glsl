@@ -227,11 +227,16 @@ bool HasLeftLens(WormholeSurface surface, SurfaceState state) {
 		dot(position, state.Direction.xyz) >= 0.0 && OnFlatSheet(surface, state.Position);
 }
 
-// Where a ray left the lens: -1 side A, +1 side B, 0 lost.
+// Where a ray left the lens: -1 side A, +1 side B, 0 lost. A lost ray still
+// reports where it was heading (LastSide, LastDirection: the side its w is on
+// and its XYZ direction), so a pixel the step cap ran out on shows the world
+// it was nearly in rather than a black hole in the picture.
 struct MarchResult {
 	float Side;
 	vec3 Direction;
 	int Steps;
+	float LastSide;
+	vec3 LastDirection;
 };
 
 MarchResult MarchFrom(WormholeSurface surface, SurfaceState state, vec4 steps) {
@@ -239,6 +244,8 @@ MarchResult MarchFrom(WormholeSurface surface, SurfaceState state, vec4 steps) {
 	result.Side = 0.0;
 	result.Direction = vec3(0.0);
 	result.Steps = 0;
+	result.LastSide = state.Position.w < 0.0 ? -1.0 : 1.0;
+	result.LastDirection = normalize(state.Direction.xyz + vec3(1e-12));
 	int cap = int(steps.w);
 	for (int count = 0; count < cap; ++count) {
 		float stepLength = StepLength(surface, state, steps.x, steps.y, steps.z);
@@ -256,6 +263,8 @@ MarchResult MarchFrom(WormholeSurface surface, SurfaceState state, vec4 steps) {
 		result.Steps = count + 1;
 		vec3 position = state.Position.xyz;
 		vec3 direction = normalize(state.Direction.xyz);
+		result.LastSide = state.Position.w < 0.0 ? -1.0 : 1.0;
+		result.LastDirection = direction;
 		bool leaving = dot(position, direction) >= 0.0 && OnFlatSheet(surface, state.Position);
 		bool past = dot(position, position) >= surface.LensRadius * surface.LensRadius;
 		// Past the lens, or past the bounding radius on a flat sheet moving
@@ -275,8 +284,20 @@ MarchResult March(WormholeSurface surface, float side, vec3 origin, vec3 directi
 	unchanged.Side = side;
 	unchanged.Direction = direction;
 	unchanged.Steps = 0;
+	unchanged.LastSide = side;
+	unchanged.LastDirection = direction;
 	float lens = surface.LensRadius;
 	float along = dot(origin, direction);
+	// A line that never comes within the bounding radius only meets flat
+	// space, so it is unchanged exactly. This also keeps rays grazing the
+	// lens sphere, whose entry point settles badly, out of the march.
+	vec3 closest = origin - direction * min(along, 0.0);
+	if (along < 0.0 && dot(closest, closest) > surface.Bound * surface.Bound) {
+		return unchanged;
+	}
+	if (along >= 0.0 && dot(origin, origin) > surface.Bound * surface.Bound) {
+		return unchanged;
+	}
 	float outside = dot(origin, origin) - lens * lens;
 	if (outside > 0.0) {
 		float discriminant = along * along - outside;
@@ -287,7 +308,7 @@ MarchResult March(WormholeSurface surface, float side, vec3 origin, vec3 directi
 	}
 	SurfaceState start;
 	if (!Settle(surface, vec4(origin, side * surface.Depth), vec4(direction, 0.0), start)) {
-		unchanged.Side = 0.0;
+		// A start on the flat sheet that will not settle is a grazing ray: flat.
 		return unchanged;
 	}
 	return MarchFrom(surface, start, steps);

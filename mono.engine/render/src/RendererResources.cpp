@@ -442,6 +442,9 @@ namespace engine::render {
 		State->ShaderLensCount = std::min(lighting.ShaderLensCount, State->ShaderLenses.size());
 		State->Wormholes = lighting.Wormholes;
 		State->WormholeCount = std::min(lighting.WormholeCount, State->Wormholes.size());
+		State->WormholeRiders = lighting.WormholeRiders;
+		State->WormholeRiderCount = std::min(lighting.WormholeRiderCount, State->WormholeRiders.size());
+		State->WormholeEye = lighting.WormholeEye;
 		State->WorldRenderFeatures = lighting.RenderFeatures;
 		State->HalfResolutionAmbientOcclusion = lighting.HalfResolutionAmbientOcclusion;
 		State->Passes = lighting.Passes;
@@ -483,6 +486,9 @@ namespace engine::render {
 		lighting.ShaderLensCount = State->ShaderLensCount;
 		lighting.Wormholes = State->Wormholes;
 		lighting.WormholeCount = State->WormholeCount;
+		lighting.WormholeRiders = State->WormholeRiders;
+		lighting.WormholeRiderCount = State->WormholeRiderCount;
+		lighting.WormholeEye = State->WormholeEye;
 		lighting.RenderFeatures = State->WorldRenderFeatures;
 		lighting.HalfResolutionAmbientOcclusion = State->HalfResolutionAmbientOcclusion;
 		lighting.Passes = State->Passes;

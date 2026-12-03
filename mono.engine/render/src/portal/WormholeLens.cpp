@@ -6,6 +6,7 @@
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/wormhole/March.hpp>
 
+#include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
@@ -257,6 +258,14 @@ namespace engine::render {
 		eye.Radius = float(wormhole::ProfilePoint(profile, l).X);
 		eye.Along = float(slope.X / norm);
 		return eye;
+	}
+
+	glm::mat4 WorldToChart(const core::CFrame &mouth, bool sideB, wormhole::ShapeKind kind) {
+		const glm::mat4 inverse = glm::inverse(mouth.ToMatrix());
+		if (!sideB) return inverse;
+		const wormhole::Double3 reflection = wormhole::ChartReflection(kind);
+		return glm::scale(glm::mat4(1.0f), glm::vec3(float(reflection.X), float(reflection.Y), float(reflection.Z))) *
+			   inverse;
 	}
 
 	void FillShapeUniforms(

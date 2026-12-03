@@ -11,7 +11,14 @@
 // one 2D strip texture, drawn with the surface-capture machinery (one scene
 // pass, a viewport per face, `CullCaptureSlots` per face). It holds the opaque
 // world only: no sky, no transparency and no other wormhole, since none of
-// those passes run inside a capture.
+// those passes run inside a capture. Throat riders are left out of every cube:
+// the main pass draws a rider once, at its projection (the XYZ of its surface
+// point, through the mouth of the side it is on), so no view shows it twice.
+// Inside a lens footprint the composite covers it until it leaves.
+//
+// When the camera is itself a rider (`WorldLighting::WormholeEye`), its pair
+// is drawn as one full-screen march from the eye's surface point instead of
+// per mouth, so an eye walking through a throat never switches route.
 
 #include "../RendererTestHooks.hpp"
 #include "capture/ViewRecording.hpp"
@@ -356,6 +363,31 @@ namespace engine::render {
 		static thread_local CaptureSlotBounds worldBounds;
 		static thread_local std::vector<uint8_t> worldMask;
 		const bool cullWorld = worldBounds.Build(State->SceneInstances, State->SceneOrder, SceneReflected);
+		// Riders are drawn once, by the main pass: never into a mouth's cube,
+		// where a body parked at the mouth centre would fill the whole capture.
+		static thread_local std::vector<uint8_t> riderFree;
+		riderFree.clear();
+		const size_t riderCount = std::min(CurrentLighting.WormholeRiderCount, CurrentLighting.WormholeRiders.size());
+		if (riderCount != 0) {
+			const auto riding = [&](uint64_t id) {
+				for (size_t index = 0; index < riderCount; ++index)
+					if (id != 0 && CurrentLighting.WormholeRiders[index].Entity == id) return true;
+				return false;
+			};
+			// A character's limbs share its root's rig, so a rider's rig takes them too.
+			static thread_local std::vector<uint64_t> rigs;
+			rigs.clear();
+			for (const scene::DrawInstance &instance : State->SceneInstances)
+				if (riding(instance.Source) && instance.Rig != 0) rigs.push_back(instance.Rig);
+			riderFree.assign(SceneReflected, 1);
+			for (uint32_t slot = 0; slot < SceneReflected && slot < State->SceneOrder.size(); ++slot) {
+				const uint32_t row = State->SceneOrder[slot];
+				if (row >= State->SceneInstances.size()) continue;
+				const scene::DrawInstance &instance = State->SceneInstances[row];
+				if (riding(instance.Source) || std::find(rigs.begin(), rigs.end(), instance.Rig) != rigs.end())
+					riderFree[slot] = 0;
+			}
+		}
 		const float farPlane = std::max(DrawCamera.FarPlane, 1.0f);
 		uint64_t capturedTexels = 0;
 		std::array<std::array<WormholeCube *, 2>, MAX_LIVE_WORMHOLE_PAIRS> cubes{};
@@ -403,7 +435,11 @@ namespace engine::render {
 						CullCaptureSlots(
 							worldBounds, graph::Frustum::FromViewProjection(viewProjection), worldMask
 						);
+						for (size_t slot = 0; slot < riderFree.size() && slot < worldMask.size(); ++slot)
+							worldMask[slot] &= riderFree[slot];
 						State->SecondarySlotMask = worldMask;
+					} else if (!riderFree.empty()) {
+						State->SecondarySlotMask = riderFree;
 					}
 					DrawWorldInto(pass, lighting, 0);
 					State->SecondarySlotMask = {};
@@ -438,6 +474,11 @@ namespace engine::render {
 		uniforms.Eye = LensPassData.Eye;
 		uniforms.CameraDepth = LensPassData.CameraDepth;
 		uniforms.Mode = glm::vec4(0.0f, 0.0f, 0.0f, exitOutput ? 1.0f : 0.0f);
+		uniforms.Texel = glm::vec4(1.0f / float(output.Width), 1.0f / float(output.Height), 0.0f, 0.0f);
+		// The eye's own throat, when it is a rider: that pair draws once, full
+		// screen, marching from the eye's surface point.
+		const scene::WormholeEyeState &eyeState = CurrentLighting.WormholeEye;
+		const bool eyeRiding = eyeState.Inside && eyeState.Pair < pairCount;
 
 		EnterNamedPass(context.Name);
 		SDL_GPUColorTargetInfo colour{};
@@ -468,12 +509,14 @@ namespace engine::render {
 			const MouthDraw &draw = draws[index];
 			const size_t planIndex = size_t(draw.Plan - plans.data());
 			const scene::WormholeState &pair = pairs[draw.Plan->Pair];
+			if (eyeRiding && draw.Plan->Pair == eyeState.Pair) continue;
 			const wormhole::WormholeShape shape = LibraryShape(pair);
 			const double lens = EffectiveLensRadius(pair, shape);
 			const bool sideB = draw.Mouth == 1;
 			const core::CFrame &mouthFrame = sideB ? pair.FrameB : pair.FrameA;
 			FillShapeUniforms(uniforms, shape, lens, sideB);
-			uniforms.WorldToMouth = glm::inverse(mouthFrame.ToMatrix());
+			uniforms.WorldToMouth = WorldToChart(mouthFrame, sideB, shape.Kind);
+			uniforms.Texel.z = float(wormhole::ChartReflection(shape.Kind).X);
 			uniforms.Mode.z = 2.0f;
 			uniforms.Bounds = glm::vec4(uniforms.Bounds.x, 0.0f, 0.0f, 0.0f);
 			uniforms.EyeLens = glm::vec4(0.0f);
@@ -510,8 +553,45 @@ namespace engine::render {
 			SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 			lensPixels += uint64_t(footprint.Rect.Width) * uint64_t(footprint.Rect.Height);
 		}
+		if (eyeRiding) {
+			for (size_t planIndex = 0; planIndex < live; ++planIndex) {
+				if (plans[planIndex].Pair != eyeState.Pair) continue;
+				const scene::WormholeState &pair = pairs[eyeState.Pair];
+				const wormhole::WormholeShape shape = LibraryShape(pair);
+				FillShapeUniforms(uniforms, shape, EffectiveLensRadius(pair, shape), false);
+				uniforms.Mode.z = 3.0f;
+				uniforms.Bounds = glm::vec4(uniforms.Bounds.x, 0.0f, 0.0f, 0.0f);
+				uniforms.EyeState = glm::vec4(
+					eyeState.Position[0], eyeState.Position[1], eyeState.Position[2], eyeState.Position[3]
+				);
+				// World ray -> entry chart -> the rider axes on the surface.
+				const bool entryB = eyeState.EntrySide == 1;
+				glm::mat4 toChart(glm::mat3(WorldToChart(entryB ? pair.FrameB : pair.FrameA, entryB, shape.Kind)));
+				uniforms.Texel.z = float(wormhole::ChartReflection(shape.Kind).X);
+				toChart[3][3] = 0.0f;
+				glm::mat4 axes(0.0f);
+				for (int axis = 0; axis < 3; ++axis)
+					axes[axis] = glm::vec4(
+						eyeState.Axes[4 * axis], eyeState.Axes[4 * axis + 1], eyeState.Axes[4 * axis + 2],
+						eyeState.Axes[4 * axis + 3]
+					);
+				uniforms.RayToSurface = axes * toChart;
+				const WormholeCube *cubeA = cubes[planIndex][0];
+				const WormholeCube *cubeB = cubes[planIndex][1];
+				bindings[2].texture = cubeA ? cubeA->Colour : fallback;
+				bindings[3].texture = cubeB ? cubeB->Colour : fallback;
+				bindings[4].texture = fallback;
+				SDL_SetGPUScissor(pass, &whole);
+				SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), uint32_t(bindings.size()));
+				SDL_PushGPUFragmentUniformData(Command, 0, &uniforms, sizeof(uniforms));
+				SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+				++drawCount;
+				lensPixels += uint64_t(output.Width) * uint64_t(output.Height);
+			}
+		}
 		SDL_EndGPURenderPass(pass);
 		Result.DrawCalls += 1 + drawCount;
+
 		core::Metrics::Count("render.wormhole.mouths", drawCount);
 		core::Metrics::Count("render.wormhole.lens_pixels", lensPixels);
 		StageHistoryWrites(context, Command);

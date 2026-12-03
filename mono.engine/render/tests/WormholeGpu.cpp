@@ -61,6 +61,9 @@ namespace {
 		ShapeCase{"prism", scene::WormholeShape::Prism, {1.2f, 1.0f, 0.08f}, 0.3f, 1.0f, 0.1f},
 		ShapeCase{"torus", scene::WormholeShape::Torus, {1.0f, 0.35f, 1.0f}, 0.4f, 1.0f, 0.1f},
 		ShapeCase{"cylinder", scene::WormholeShape::Cylinder, {0.8f, 1.0f, 0.6f}, 0.4f, 0.7f, 0.15f},
+		// The Studio numbers that showed a black sliver, a dotted lens outline
+		// and throat speckle; they resolve to depth 0.5, softness 0.5.
+		ShapeCase{"studio-disc", scene::WormholeShape::Disc, {1.0f, 1.0f, 1.0f}, 1.03f, 0.63f, 0.905f},
 	};
 
 	void InstallPipeline(Renderer &renderer, core::Name pipeline) {
@@ -408,4 +411,96 @@ TEST_CASE("the wormhole shader matches the CPU library per pixel", "[render][gpu
 			CHECK(parity.SideMismatches <= parity.Lensed / 50 + 2);
 		}
 	}
+}
+
+TEST_CASE("a throat rider is never drawn into a mouth's cube", "[render][gpu][wormhole][.]") {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	const core::Name pipeline("wormhole.gpu.riders");
+	InstallPipeline(fixture.Render, pipeline);
+	const core::Name card("wormhole.gpu.card");
+	assets::MeshData mesh;
+	mesh.Vertices = {
+		{{-1.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 1.0f}},
+		{{1.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 1.0f}},
+		{{1.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f}},
+		{{-1.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f}},
+	};
+	mesh.Indices = {0, 1, 2, 0, 2, 3};
+	mesh.ComputeBounds();
+	REQUIRE(fixture.Render.AddMesh(card, mesh));
+
+	// Grey walls in both worlds, and a green rider card (both faces) inside
+	// mouth A's lens, which a view through mouth B looks straight at.
+	std::array<scene::DrawInstance, 5> instances{};
+	for (size_t index = 0; index < 2; ++index) {
+		scene::DrawInstance &wall = instances[index];
+		wall.Source = 10 + index;
+		wall.Mesh = card;
+		wall.Frame.Position = {index == 0 ? 0.0f : 200.0f, 0.0f, -30.0f};
+		wall.HalfExtent = {60.0f, 60.0f, 0.01f};
+		wall.Tint = {0.5f, 0.5f, 0.5f};
+		wall.CastShadow = false;
+	}
+	for (size_t face = 0; face < 2; ++face) {
+		scene::DrawInstance &rider = instances[2 + face];
+		rider.Source = 7;
+		rider.Mesh = card;
+		rider.Frame = core::CFrame(
+			core::Vector3{0.0f, 0.0f, -1.0f},
+			face == 0 ? glm::quat(1, 0, 0, 0) : glm::angleAxis(std::numbers::pi_v<float>, glm::vec3(0, 1, 0))
+		);
+		rider.HalfExtent = {0.25f, 0.25f, 0.01f};
+		rider.Tint = {0.05f, 1.0f, 0.05f};
+		rider.CastShadow = false;
+	}
+	// A grey wall behind the rider in mouth A's own world, seen through B.
+	instances[4] = instances[0];
+	instances[4].Source = 12;
+	instances[4].Frame.Position = {0.0f, 0.0f, 30.0f};
+	instances[4].Frame = core::CFrame(instances[4].Frame.Position, glm::angleAxis(std::numbers::pi_v<float>, glm::vec3(0, 1, 0)));
+
+	SceneTarget target{EXTENT, EXTENT};
+	View view;
+	view.World = 432;
+	view.WorldName = core::Name("wormhole.gpu.riders.world");
+	view.Pipeline = pipeline;
+	view.Target = &target;
+	view.Camera.FieldOfViewRadians = 1.0f;
+	view.Camera.NearPlane = 0.05f;
+	view.Camera.FarPlane = 400.0f;
+	view.Instances = std::span(instances);
+	view.OverrideLighting = true;
+	scene::WormholeState pair;
+	pair.FrameB = core::CFrame{core::Vector3{200.0f, 0.0f, 0.0f}};
+	pair.EntityA = 1;
+	pair.EntityB = 2;
+	pair.Size = {1.0f, 1.0f, 1.0f};
+	pair.Depth = 0.25f;
+	pair.Softness = 0.1f;
+	view.Lighting.Wormholes[0] = pair;
+	view.Lighting.WormholeCount = 1;
+
+	const auto green = [&](core::Vector3 eye, core::Vector3 at, bool listed) {
+		view.Lighting.WormholeRiders[0] = {.Entity = 7, .Pair = 0};
+		view.Lighting.WormholeRiderCount = listed ? 1 : 0;
+		view.CameraFrame = core::CFrame::LookAt(eye, at);
+		view.Damage.Scene = true;
+		OverlayImage overlay;
+		for (int frame = 0; frame < 2; ++frame)
+			(void)fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+		size_t count = 0;
+		const auto pixels = CaptureHalf(fixture.Render, OUTPUT, EXTENT, EXTENT);
+		for (const glm::vec4 &pixel : pixels)
+			count += pixel.g > 2.0f * pixel.r && pixel.g > 2.0f * pixel.b ? 1 : 0;
+		return count;
+	};
+	// Through mouth B into mouth A's world: its cube must not hold the rider.
+	const size_t throughUnlisted = green({200.0f, 0.3f, 6.0f}, {200.0f, 0.0f, 0.0f}, false);
+	const size_t throughListed = green({200.0f, 0.3f, 6.0f}, {200.0f, 0.0f, 0.0f}, true);
+	std::cout << "wormhole riders: through-unlisted=" << throughUnlisted << " through-listed=" << throughListed
+			  << '\n';
+	// The same card, unlisted, is in mouth A's cube; listed as a rider it is not.
+	CHECK(throughUnlisted > 0);
+	CHECK(throughListed == 0);
 }

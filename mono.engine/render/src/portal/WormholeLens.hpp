@@ -13,6 +13,7 @@
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/wormhole/LensTable.hpp>
 #include <engine/wormhole/Shape.hpp>
+#include <engine/wormhole/Traverse.hpp>
 
 #include <glm/glm.hpp>
 
@@ -177,7 +178,21 @@ namespace engine::render {
 		glm::vec4 EyeLens{0.0f};
 		// x length samples, y angle samples.
 		glm::vec4 Table{0.0f};
+		// Mode 3: the eye's surface point in the pair's library coordinates.
+		glm::vec4 EyeState{0.0f};
+		// Mode 3: world ray direction to a surface tangent at EyeState (the
+		// rider axes times the entry chart's world-to-local rotation).
+		glm::mat4 RayToSurface{1.0f};
+		// xy one pixel in UV, for the corner rays where the throat speckles;
+		// z the sign side B's chart reflection puts on X and Y (Z is always
+		// reflected): -1 for a sphere, +1 otherwise.
+		glm::vec4 Texel{0.0f};
 	};
+
+	// World to a mouth's library chart: mouth A's frame inverted, mouth B's
+	// inverted and reflected by `wormhole::ChartReflection` (see
+	// `scene::WormholeRider`).
+	glm::mat4 WorldToChart(const core::CFrame &mouth, bool sideB, wormhole::ShapeKind kind);
 
 	// Fills the shape and march members of `uniforms` for one mouth.
 	void FillShapeUniforms(

@@ -10,8 +10,12 @@
 // of the mouth occlude it, and scene depth is never written. Every other pixel
 // takes its exit direction from the sphere lens table (mode 1) or the 4D
 // march (mode 2), then samples the environment cube of the side it left on.
-// Both cubes are in their own mouth's local axes, so a local exit direction
-// samples either one directly. Lost rays are black.
+// Both cubes are in their own mouth's local axes; side B's chart is mouth B's
+// frame reflected (through the centre for a sphere, across Z otherwise), so a
+// side B exit samples its cube at the reflected direction. A ray the step cap ran out on shows the side it was heading into.
+//
+// Mode 3 is the eye in a throat: one full-screen draw marching every pixel
+// from the eye's own surface point, so walking through has no switch to pop.
 //
 // Sampler 0 scene colour, 1 linear depth, 2 the drawn mouth's cube strip,
 // 3 the other mouth's strip, 4 the lens table (RG32F: side, exit angle).
@@ -41,6 +45,9 @@ layout(set = 3, binding = 0) uniform WormholePass {
 	vec4 Bounds;
 	vec4 EyeLens;
 	vec4 Table;
+	vec4 EyeState;
+	mat4 RayToSurface;
+	vec4 Texel;
 } pass;
 
 const float PI = 3.141592653589793;
@@ -123,6 +130,8 @@ MarchResult LookupLens(float side, vec3 origin, vec3 direction) {
 	result.Side = side;
 	result.Direction = direction;
 	result.Steps = 0;
+	result.LastSide = side;
+	result.LastDirection = direction;
 	float lens = pass.Throat.z;
 	float along = dot(origin, direction);
 	float outsideLens = dot(origin, origin) - lens * lens;
@@ -206,6 +215,55 @@ vec4 EncodeExit(MarchResult exit) {
 	return vec4(coarse.x + 4.0 * code, fine.x, coarse.y, fine.y);
 }
 
+WormholeSurface SurfaceOf() {
+	WormholeSurface surface;
+	surface.Kind = int(pass.Mode.x + 0.5);
+	surface.Size = pass.Size.xyz;
+	surface.Depth = pass.Size.w;
+	surface.Squash = pass.Throat.x;
+	surface.Softness = pass.Throat.y;
+	surface.LensRadius = pass.Throat.z;
+	surface.Feature = pass.Throat.w;
+	surface.Bound = pass.Bounds.x;
+	return surface;
+}
+
+// One pixel ray's exit. Mode 1 reads the sphere table, mode 2 marches from
+// the drawn mouth's side, mode 3 marches from the eye's own point in the
+// throat, carrying the world ray onto the surface through RayToSurface.
+MarchResult Trace(int mode, vec3 eye, vec3 ray) {
+	if (mode == 3) {
+		SurfaceState start;
+		if (!Settle(SurfaceOf(), pass.EyeState, pass.RayToSurface * vec4(ray, 0.0), start)) {
+			MarchResult lost;
+			lost.Side = 0.0;
+			lost.Direction = ray;
+			lost.Steps = 0;
+			lost.LastSide = pass.EyeState.w < 0.0 ? -1.0 : 1.0;
+			lost.LastDirection = ray;
+			return lost;
+		}
+		return MarchFrom(SurfaceOf(), start, pass.Steps);
+	}
+	vec3 origin = (pass.WorldToMouth * vec4(eye, 1.0)).xyz;
+	vec3 direction = normalize(mat3(pass.WorldToMouth) * ray);
+	if (mode == 1) {
+		return LookupLens(pass.Mode.y, origin, direction);
+	}
+	return March(SurfaceOf(), pass.Mode.y, origin, direction, pass.Steps);
+}
+
+// The colour a library exit shows. Side A is mouth A's chart; side B's chart
+// is mouth B's frame reflected (Texel.z on X and Y, always on Z), so its cube
+// is read at the reflected direction. Lost rays show where they were heading.
+vec3 ExitColour(MarchResult result) {
+	float side = abs(result.Side) < 0.5 ? result.LastSide : result.Side;
+	vec3 direction = abs(result.Side) < 0.5 ? result.LastDirection : result.Direction;
+	float drawn = pass.Mode.y;
+	vec3 local = side > 0.0 ? vec3(direction.xy * pass.Texel.z, -direction.z) : direction;
+	return (side * drawn > 0.0) ? CubeStripSample(ownCube, local) : CubeStripSample(otherCube, local);
+}
+
 void main() {
 	int mode = int(pass.Mode.z + 0.5);
 	if (mode == 0) {
@@ -217,52 +275,51 @@ void main() {
 	if (!RayAt(inUv, eye, ray)) {
 		discard;
 	}
-	vec3 origin = (pass.WorldToMouth * vec4(eye, 1.0)).xyz;
-	vec3 direction = normalize(mat3(pass.WorldToMouth) * ray);
-	float lens = pass.Throat.z;
-	float along = dot(origin, direction);
-	float discriminant = along * along - dot(origin, origin) + lens * lens;
-	if (discriminant < 0.0) {
-		discard;
-	}
-	float exit = -along + sqrt(discriminant);
-	if (exit < 0.0) {
-		discard;
-	}
-	float enter = max(-along - sqrt(discriminant), 0.0);
-	// Geometry nearer than the lens sphere stays in front of the mouth.
-	float sceneDistance = texture(linearDepth, inUv).r;
-	float eyeDepth = dot(pass.CameraDepth, vec4(eye, 1.0));
-	float rayForward = dot(pass.CameraDepth.xyz, ray);
-	if (sceneDistance <= eyeDepth + rayForward * enter) {
-		discard;
+	if (mode != 3) {
+		vec3 origin = (pass.WorldToMouth * vec4(eye, 1.0)).xyz;
+		vec3 direction = normalize(mat3(pass.WorldToMouth) * ray);
+		float lens = pass.Throat.z;
+		float along = dot(origin, direction);
+		float discriminant = along * along - dot(origin, origin) + lens * lens;
+		if (discriminant < 0.0) {
+			discard;
+		}
+		float exit = -along + sqrt(discriminant);
+		if (exit < 0.0) {
+			discard;
+		}
+		float enter = max(-along - sqrt(discriminant), 0.0);
+		// Geometry nearer than the lens sphere stays in front of the mouth.
+		float sceneDistance = texture(linearDepth, inUv).r;
+		float eyeDepth = dot(pass.CameraDepth, vec4(eye, 1.0));
+		float rayForward = dot(pass.CameraDepth.xyz, ray);
+		if (sceneDistance <= eyeDepth + rayForward * enter) {
+			discard;
+		}
 	}
 
-	float side = pass.Mode.y;
-	MarchResult result;
-	if (mode == 1) {
-		result = LookupLens(side, origin, direction);
-	} else {
-		WormholeSurface surface;
-		surface.Kind = int(pass.Mode.x + 0.5);
-		surface.Size = pass.Size.xyz;
-		surface.Depth = pass.Size.w;
-		surface.Squash = pass.Throat.x;
-		surface.Softness = pass.Throat.y;
-		surface.LensRadius = pass.Throat.z;
-		surface.Feature = pass.Throat.w;
-		surface.Bound = pass.Bounds.x;
-		result = March(surface, side, origin, direction, pass.Steps);
-	}
+	MarchResult result = Trace(mode, eye, ray);
 	if (pass.Mode.w > 0.5) {
 		outColour = EncodeExit(result);
 		return;
 	}
-	if (abs(result.Side) < 0.5) {
-		outColour = vec4(0.0, 0.0, 0.0, 1.0);
-		return;
+	vec3 colour = ExitColour(result);
+	// Where neighbouring rays scatter (deep in a pinched throat) one ray per
+	// pixel is noise. A ray that took most of the step budget is in that
+	// region, so it is averaged with three more at the pixel's other corners:
+	// a box filter only where the picture would otherwise speckle.
+	if (result.Steps * 3 > int(pass.Steps.w) && pass.Texel.x > 0.0) {
+		vec2 offsets[3] = vec2[3](vec2(0.5, 0.0), vec2(0.0, 0.5), vec2(0.5, 0.5));
+		for (int corner = 0; corner < 3; ++corner) {
+			vec3 cornerEye;
+			vec3 cornerRay;
+			if (RayAt(inUv + offsets[corner] * pass.Texel.xy, cornerEye, cornerRay)) {
+				colour += ExitColour(Trace(mode, cornerEye, cornerRay));
+			} else {
+				colour += colour / float(corner + 1);
+			}
+		}
+		colour *= 0.25;
 	}
-	vec3 colour = (result.Side * side > 0.0) ? CubeStripSample(ownCube, result.Direction)
-											 : CubeStripSample(otherCube, result.Direction);
 	outColour = vec4(colour, 1.0);
 }
