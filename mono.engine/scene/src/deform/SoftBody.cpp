@@ -77,6 +77,10 @@ namespace engine::scene {
 			ecs::Components::Of<EditableMesh>(),
 		};
 		const ecs::ClassId body = ecs::Classes::Register("SoftBody", instance, components);
+		// Hidden for this viewer until it first draws its copy (Publish clears
+		// it), so an unstepped body (edit mode) shows no default cube; the
+		// user's own Transparency is left alone.
+		ecs::Classes::Default<LocalTransparency>(body, LocalTransparency{1.0f});
 		ecs::Classes::Property<&SoftBody::Mesh>(body, "Mesh");
 		ecs::Classes::Property<&SoftBody::Gravity>(body, "Gravity");
 		ecs::Classes::ClampedProperty<&SoftBody::Stiffness, 0.0f, 1.0f>(body, "Stiffness");
