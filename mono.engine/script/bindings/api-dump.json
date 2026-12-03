@@ -1119,12 +1119,12 @@
 			"members": [
 				{"kind":"property","name":"CFrame","type":"CFrame","writable":true,"valueType":"CFrame","storage":"field"},
 				{"kind":"property","name":"Color","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
-				{"kind":"property","name":"Columns","type":"unknown","writable":true,"valueType":"opaque","storage":"field"},
+				{"kind":"property","name":"Columns","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"Elasticity","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Height","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Mass","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Rigidity","type":"number","writable":true,"valueType":"float","storage":"field"},
-				{"kind":"property","name":"Rows","type":"unknown","writable":true,"valueType":"opaque","storage":"field"},
+				{"kind":"property","name":"Rows","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"TearStretch","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Transparency","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Width","type":"number","writable":true,"valueType":"float","storage":"field"}

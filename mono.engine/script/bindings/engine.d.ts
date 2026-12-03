@@ -2452,12 +2452,12 @@ declare interface ClothGroup extends Instance {
 declare interface ClothLattice extends Instance {
 	CFrame: CFrame;
 	Color: Color3;
-	Columns: unknown;
+	Columns: number;
 	Elasticity: number;
 	Height: number;
 	Mass: number;
 	Rigidity: number;
-	Rows: unknown;
+	Rows: number;
 	TearStretch: number;
 	Transparency: number;
 	Width: number;
@@ -2474,11 +2474,11 @@ declare interface ClothSeam extends Instance {
 }
 
 declare interface ClothAnchor extends Instance {
-	Column: unknown;
+	Column: number;
 	Edge: Enum.ClothEdge;
 	Enabled: boolean;
 	Region: Enum.ClothAnchorRegion;
-	Row: unknown;
+	Row: number;
 	Strength: number;
 	Target: Instance;
 }

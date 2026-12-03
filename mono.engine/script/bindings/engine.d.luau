@@ -2690,12 +2690,12 @@ end
 declare extern type ClothLattice extends Instance with
 	CFrame: CFrame
 	Color: Color3
-	Columns: unknown
+	Columns: number
 	Elasticity: number
 	Height: number
 	Mass: number
 	Rigidity: number
-	Rows: unknown
+	Rows: number
 	TearStretch: number
 	Transparency: number
 	Width: number
@@ -2712,11 +2712,11 @@ declare extern type ClothSeam extends Instance with
 end
 
 declare extern type ClothAnchor extends Instance with
-	Column: unknown
+	Column: number
 	Edge: Enum_ClothEdge
 	Enabled: boolean
 	Region: Enum_ClothAnchorRegion
-	Row: unknown
+	Row: number
 	Strength: number
 	Target: Instance
 end
