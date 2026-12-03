@@ -222,16 +222,15 @@ namespace engine::imagegraph {
 					detail::Put(output, x, y, pixel);
 				}
 		}
-		bool MeshInto(
-			const MeshAttribute &node, const MeshResolver &meshes, Buffer &output, Diagnostic &diagnostic
-		) {
+		bool
+		MeshInto(const Operation &node, const MeshResolver &meshes, Buffer &output, Diagnostic &diagnostic) {
 			if (!meshes) return EvaluationFailure(diagnostic, {}, "mesh resolver is unavailable");
 			MeshAttributeData data;
 			std::string failure;
-			if (!meshes(node, data, failure))
+			if (!meshes(MeshRequestFor(node), data, failure))
 				return EvaluationFailure(diagnostic, {}, failure.empty() ? "mesh is unavailable" : failure);
 			std::vector<float> rgba;
-			if (!RasteriseMeshAttribute(node, data, rgba, diagnostic)) return false;
+			if (!RasteriseMesh(node, data, rgba, diagnostic)) return false;
 			for (size_t index = 0; index < rgba.size(); ++index)
 				detail::Store(output, index, rgba[index] * 255.0);
 			return true;
@@ -589,8 +588,8 @@ namespace engine::imagegraph {
 						core::Metrics::Count("imagegraph.allocated_pixel_bytes", extent.Bytes);
 					}
 					const auto &value = document->Nodes[index].Value;
-					if (const auto *mesh = std::get_if<MeshAttribute>(&value)) {
-						if (!MeshInto(*mesh, resolvers.Meshes, *buffer, kernelFailure)) {
+					if (MeshReference(value) != nullptr) {
+						if (!MeshInto(value, resolvers.Meshes, *buffer, kernelFailure)) {
 							return ang::NodeResult::Failure(kernelFailure.Message);
 						}
 					} else {

@@ -3,7 +3,7 @@
 // From `scene::EditableMesh` attributes to resident imagegraph data sources.
 //
 // The GPU evaluator samples textures, so a host names each `image.mesh_attribute`
-// node as a data `image.source` before `SetImageGraph` and provides the
+// and `image.mesh_capsules` node as a data `image.source` before `SetImageGraph` and provides the
 // tile when an evaluation needs it. The name hashes the node's properties, the mesh
 // entity and its revision, so it identifies the pixels: an unchanged mesh is not
 // rasterized while its outputs stand, and a tile may be dropped once it has been read.
@@ -32,7 +32,8 @@ namespace engine::scene {
 namespace engine::render {
 	class Renderer;
 
-	// Copies one free attribute channel and its triangles; false when the channel is empty.
+	// Copies positions, UVs, triangles and one free attribute channel (empty when the mesh
+	// has none there); false only for a channel past the last.
 	bool CopyMeshAttribute(const scene::EditableMesh &, uint32_t channel, imagegraph::MeshAttributeData &out);
 
 	// Resolves `editable-mesh://` references in one world for CPU evaluation.
@@ -49,7 +50,7 @@ namespace engine::render {
 		// Largest tile rasterized inside Provide rather than on a worker.
 		static constexpr size_t INLINE_PIXELS = size_t(512) * 512;
 
-		// Inside the owning world. Rewrites every mesh attribute node of a resolved graph
+		// Inside the owning world. Rewrites every mesh-reading node of a resolved graph
 		// as a data source in owner's namespace and appends its content-addressed binding.
 		// Refusal leaves resolved partly rewritten.
 		bool Lower(
@@ -73,7 +74,8 @@ namespace engine::render {
 			imagegraph::Diagnostic Diagnostic;
 		};
 		struct Tile {
-			imagegraph::MeshAttribute Node;
+			// A mesh attribute or mesh capsules operation.
+			imagegraph::Operation Node;
 			bool Wide = false;
 		};
 		struct Upload {
@@ -103,6 +105,6 @@ namespace engine::render {
 		std::unordered_map<uint64_t, Tile> Named;
 	};
 
-	// Whether any node of a document is a mesh attribute.
+	// Whether any node of a document reads a host mesh (mesh attribute or mesh capsules).
 	bool HasMeshAttributes(const imagegraph::Document &);
 }

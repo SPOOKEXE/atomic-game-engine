@@ -109,14 +109,16 @@ namespace engine::script {
 					failure = "mesh attribute names no editable mesh in this world";
 					return false;
 				}
-				if (node.Attribute >= scene::EDITABLE_ATTRIBUTE_CHANNELS ||
-					mesh->Attributes[node.Attribute].empty()) {
-					failure = "editable mesh has no values in the selected attribute channel";
+				if (node.Attribute >= scene::EDITABLE_ATTRIBUTE_CHANNELS) {
+					failure = "mesh attribute channel is out of range";
 					return false;
 				}
 				out.UVs.clear();
 				for (const auto &uv : mesh->UVs)
 					out.UVs.push_back({uv.X, uv.Y});
+				out.Positions.clear();
+				for (const auto &position : mesh->Positions)
+					out.Positions.push_back({position.X, position.Y, position.Z});
 				out.Values.assign(
 					mesh->Attributes[node.Attribute].begin(), mesh->Attributes[node.Attribute].end()
 				);

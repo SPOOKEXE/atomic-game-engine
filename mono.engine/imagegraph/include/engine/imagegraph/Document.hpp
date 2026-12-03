@@ -55,6 +55,10 @@ namespace engine::imagegraph {
 		static constexpr double MaximumBlurRadius = 64;
 		// Largest mesh attribute dilation in pixels.
 		static constexpr uint32_t MaximumPadding = 16;
+		// Largest number of capsules in one mesh capsules node.
+		static constexpr size_t MaximumCapsules = 8192;
+		// Largest number of kind rows in one mesh capsules node.
+		static constexpr size_t MaximumCapsuleKinds = 256;
 		// Deepest nested JSON value accepted by the document reader.
 		static constexpr size_t MaximumJsonDepth = 16;
 	};
@@ -448,6 +452,32 @@ namespace engine::imagegraph {
 		// Dilation in pixels.
 		uint32_t Padding = 2;
 	};
+	// Rasterizes capsules (a segment and a radius) placed on a host mesh's surface into one
+	// UDIM tile, as `core::raster::Capsules` does, so the bytes match the `RasterKernels`
+	// script kernel. Plain mode starts from the neutral fill (128, 0, 128, 0) and writes
+	// height, pigment and tint from the kind table into red, green and blue, with the
+	// interpolated value channel in alpha. Channel mode starts from zero and raises the
+	// channel each capsule's kind names (0 to 3) to its reach. Pixels are bytes / 255.
+	struct MeshCapsules {
+		// Output pixel width.
+		uint32_t Width = 1024;
+		// Output pixel height.
+		uint32_t Height = 1024;
+		// Host mesh reference, such as `editable-mesh://42`.
+		std::string Mesh = "editable-mesh://1";
+		// UDIM tile column; triangles whose first corner's u lies in [Tile, Tile + 1).
+		int32_t Tile = 0;
+		// Attribute channel whose x interpolates into alpha in plain mode, or -1 for zero.
+		int32_t ValueAttribute = -1;
+		// Per capsule: a x, y, z, b x, y, z, radius, strength, kind. Read as f32.
+		std::vector<std::array<double, 9>> Capsules;
+		// Per kind id from 0: height, pigment, tint. Plain mode only.
+		std::vector<std::array<double, 3>> Kinds;
+		// Edge of the hash cubes capsules are found through, in mesh units.
+		double Cell = 2;
+		// Channel mode instead of plain mode.
+		bool Channels = false;
+	};
 	// Addressing for coordinates outside [0, 1] in image.lookup.
 	enum class LookupWrap : uint8_t {
 		// Hold the nearest edge pixel.
@@ -495,7 +525,8 @@ namespace engine::imagegraph {
 		NormalMap,
 		Warp,
 		MeshAttribute,
-		Lookup>;
+		Lookup,
+		MeshCapsules>;
 
 	// One authored operation and its links to upstream nodes.
 	struct Node {
@@ -621,17 +652,20 @@ namespace engine::imagegraph {
 
 	// Receives the interpretation needed to normalize colour versus numeric textures.
 	using TypedSourceResolver = std::function<bool(const Source &, Image &, std::string &)>;
-	// Triangles and one attribute channel copied from a host mesh for rasterization.
+	// Triangles, positions and one attribute channel copied from a host mesh for rasterization.
 	struct MeshAttributeData {
 		// Per-vertex texture coordinates.
 		std::vector<std::array<float, 2>> UVs;
-		// Per-vertex float4 values of the selected attribute channel.
+		// Per-vertex float4 values of the selected attribute channel; empty when it has none.
 		std::vector<std::array<float, 4>> Values;
-		// Triangle list; every index is below UVs.size() and Values.size().
+		// Per-vertex object-space positions.
+		std::vector<std::array<float, 3>> Positions;
+		// Triangle list; nodes refuse an index past the streams they read.
 		std::vector<uint32_t> Indices;
 	};
-	// Copies a mesh attribute node's triangle data. A missing mesh or channel returns
-	// false with a host diagnostic.
+	// Copies the mesh and attribute channel a request names. A missing mesh returns false
+	// with a host diagnostic; an empty channel leaves Values empty for the node to judge.
+	// Mesh capsules nodes ask through MeshRequest.
 	using MeshResolver = std::function<bool(const MeshAttribute &, MeshAttributeData &, std::string &)>;
 	// Host callbacks for evaluation. A graph without mesh attribute nodes needs no Meshes.
 	struct Resolvers {
@@ -646,6 +680,19 @@ namespace engine::imagegraph {
 	bool RasteriseMeshAttribute(
 		const MeshAttribute &, const MeshAttributeData &, std::vector<float> &out, Diagnostic &
 	);
+	// The resolver request for a capsules node: its mesh and value channel (0 when none).
+	MeshAttribute MeshRequest(const MeshCapsules &);
+	// Rasterizes capsules into RGBA float pixels, bytes / 255, Width * Height * 4 values.
+	// Refusal preserves out.
+	bool RasteriseMeshCapsules(
+		const MeshCapsules &, const MeshAttributeData &, std::vector<float> &out, Diagnostic &
+	);
+	// Host mesh reference of a node that reads one (mesh attribute or mesh capsules), else null.
+	const std::string *MeshReference(const Operation &);
+	// The resolver request a mesh-reading node makes; only valid when MeshReference is not null.
+	MeshAttribute MeshRequestFor(const Operation &);
+	// Rasterizes either mesh-reading node from its resolved data. Refusal preserves out.
+	bool RasteriseMesh(const Operation &, const MeshAttributeData &, std::vector<float> &out, Diagnostic &);
 	// How a host can edit or bind one authored property.
 	enum class PropertyKind : uint8_t {
 		// Integer pixel extent.
@@ -671,7 +718,9 @@ namespace engine::imagegraph {
 		// Channel set, as text such as `rgb`.
 		ChannelSet,
 		// Four channel picks, as text `0.r 0.g 0.b 0.a`.
-		Picks
+		Picks,
+		// Rows of numbers, as text `1 2 3; 4 5 6`.
+		Rows
 	};
 	// One authored property of a node kind.
 	struct PropertySpec {

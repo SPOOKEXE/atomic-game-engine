@@ -186,6 +186,37 @@ namespace engine::imagegraph {
 			return true;
 		}
 
+		template <size_t N> std::string FormatRows(const std::vector<std::array<double, N>> &rows) {
+			std::string text;
+			for (const auto &row : rows) {
+				if (!text.empty()) text += "; ";
+				for (size_t column = 0; column < N; ++column)
+					text += (column ? " " : "") + FormatNumber(row[column]);
+			}
+			return text;
+		}
+		// `1 2 3; 4 5 6`; an empty or blank text is no rows.
+		template <size_t N> bool ParseRows(std::string_view text, std::vector<std::array<double, N>> &out) {
+			std::vector<std::array<double, N>> rows;
+			size_t begin = 0;
+			while (begin <= text.size()) {
+				const size_t end = std::min(text.find(';', begin), text.size());
+				const auto words = Words(text.substr(begin, end - begin));
+				if (words.empty()) {
+					if (end < text.size() || !rows.empty()) return false;
+				} else {
+					if (words.size() != N) return false;
+					std::array<double, N> row{};
+					for (size_t column = 0; column < N; ++column)
+						if (!ParseNumber(words[column], row[column])) return false;
+					rows.push_back(row);
+				}
+				begin = end + 1;
+			}
+			out = std::move(rows);
+			return true;
+		}
+
 		bool PropertyDimensions(uint32_t width, uint32_t height) {
 			return width > 0 && height > 0 && width <= Limits::MaximumDimension &&
 				   height <= Limits::MaximumDimension &&
@@ -362,6 +393,36 @@ namespace engine::imagegraph {
 			v.Check(ComponentsValid(value.Components), "components must be one to three of xyzw");
 			v.Check(value.Minimum != value.Maximum, "attribute range must not be empty");
 		}
+		template <class V> void Describe(MeshCapsules &value, V &v) {
+			Extent(value.Width, value.Height, v);
+			v.Text("mesh", value.Mesh);
+			v.Offset("tile", value.Tile, 0, 1024);
+			v.Offset("value_attribute", value.ValueAttribute, -1, 3);
+			v.Rows("capsules", value.Capsules, Limits::MaximumCapsules);
+			v.Rows("kinds", value.Kinds, Limits::MaximumCapsuleKinds);
+			v.Number("cell", value.Cell, 1e-6, 1e6);
+			v.Flag("channels", value.Channels);
+			v.Check(!value.Mesh.empty() && PortableText(value.Mesh), "mesh reference is empty or invalid");
+			v.Check(value.Capsules.size() <= Limits::MaximumCapsules, "too many capsules");
+			v.Check(value.Kinds.size() <= Limits::MaximumCapsuleKinds, "too many capsule kinds");
+			bool kinds = true, finite = true;
+			for (const auto &capsule : value.Capsules) {
+				for (const double number : capsule)
+					finite = finite && std::isfinite(number) && std::abs(number) <= 1e30;
+				const double kind = capsule[8];
+				kinds = kinds && kind >= 0 && std::floor(kind) == kind &&
+						(value.Channels ? kind <= 3 : kind < double(value.Kinds.size()));
+			}
+			for (const auto &kind : value.Kinds)
+				for (const double number : kind)
+					finite = finite && std::isfinite(number);
+			v.Check(finite, "capsule and kind numbers must be finite");
+			v.Check(
+				kinds,
+				value.Channels ? "capsule kinds must be channels 0 to 3"
+							   : "every capsule kind needs a row in kinds"
+			);
+		}
 		template <class V> void Describe(Lookup &value, V &v) {
 			v.Choice("filter", value.Filter, FILTERS);
 			v.Choice("wrap", value.Wrap, LOOKUP_WRAPS);
@@ -422,6 +483,7 @@ namespace engine::imagegraph {
 				if (value == 0 || value > 15) Fail(std::string(key) + " must name at least one of rgba");
 			}
 			void Picks(std::string_view, std::array<ChannelPick, 4> &) {}
+			template <size_t N> void Rows(std::string_view, std::vector<std::array<double, N>> &, size_t) {}
 		};
 
 		int64_t JsonInteger(const json &value, int64_t minimum, int64_t maximum) {
@@ -537,6 +599,25 @@ namespace engine::imagegraph {
 					if (!ParsePick(picks[index].get<std::string>(), value[index]))
 						throw std::runtime_error("channel pick must be 0.r to 3.a, zero or one");
 			}
+			template <size_t N>
+			void Rows(std::string_view key, std::vector<std::array<double, N>> &value, size_t maximum) {
+				const json &rows = *Field(key);
+				if (!rows.is_array() || rows.size() > maximum)
+					throw std::runtime_error(
+						std::string(key) + " must be an array of at most " + std::to_string(maximum) + " rows"
+					);
+				value.clear();
+				for (const auto &row : rows) {
+					if (!row.is_array() || row.size() != N)
+						throw std::runtime_error(
+							std::string(key) + " rows need " + std::to_string(N) + " numbers"
+						);
+					std::array<double, N> numbers{};
+					for (size_t column = 0; column < N; ++column)
+						numbers[column] = JsonReal(row[column]);
+					value.push_back(numbers);
+				}
+			}
 		};
 
 		struct Encoder : Visitor {
@@ -587,6 +668,13 @@ namespace engine::imagegraph {
 					picks.push_back(FormatPick(pick));
 				Out[std::string(key)] = std::move(picks);
 			}
+			template <size_t N>
+			void Rows(std::string_view key, std::vector<std::array<double, N>> &value, size_t) {
+				json rows = json::array();
+				for (const auto &row : value)
+					rows.push_back(row);
+				Out[std::string(key)] = std::move(rows);
+			}
 		};
 
 		struct Specs : Visitor {
@@ -632,6 +720,10 @@ namespace engine::imagegraph {
 			}
 			void Picks(std::string_view key, std::array<ChannelPick, 4> &) {
 				Add(key, PropertyKind::Picks);
+			}
+			template <size_t N>
+			void Rows(std::string_view key, std::vector<std::array<double, N>> &, size_t) {
+				Add(key, PropertyKind::Rows);
 			}
 		};
 
@@ -768,6 +860,12 @@ namespace engine::imagegraph {
 					return ParsePicks(text, out);
 				});
 			}
+			template <size_t N>
+			void Rows(std::string_view key, std::vector<std::array<double, N>> &value, size_t) {
+				Spelled(key, value, FormatRows<N>, [](const std::string &text, auto &out) {
+					return ParseRows<N>(text, out);
+				});
+			}
 		};
 
 		uint64_t PropertyFold(uint64_t signature, uint64_t word) {
@@ -822,6 +920,13 @@ namespace engine::imagegraph {
 				for (const auto &pick : value)
 					Signature =
 						PropertyFold(PropertyFold(Signature, static_cast<uint8_t>(pick.Input)), pick.Channel);
+			}
+			template <size_t N>
+			void Rows(std::string_view, std::vector<std::array<double, N>> &value, size_t) {
+				Signature = PropertyFold(Signature, value.size());
+				for (const auto &row : value)
+					for (double number : row)
+						Signature = PropertyFold(Signature, std::bit_cast<uint64_t>(number));
 			}
 		};
 

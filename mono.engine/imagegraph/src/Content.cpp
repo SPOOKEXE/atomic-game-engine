@@ -42,8 +42,8 @@ namespace engine::imagegraph {
 		for (size_t index = 0; index < document.Nodes.size(); ++index) {
 			if (!needed[index]) continue;
 			const auto &node = document.Nodes[index];
-			if (const auto *mesh = std::get_if<MeshAttribute>(&node.Value)) {
-				if (!IsEditableMeshReference(mesh->Mesh)) {
+			if (const auto *mesh = MeshReference(node.Value)) {
+				if (!IsEditableMeshReference(*mesh)) {
 					diagnostic = {node.Id, "runtime mesh attribute must name a local editable mesh"};
 					return false;
 				}
@@ -98,7 +98,7 @@ namespace engine::imagegraph {
 			}
 		}
 		for (const auto &node : authored.Nodes) {
-			if (!std::holds_alternative<MeshAttribute>(node.Value)) continue;
+			if (MeshReference(node.Value) == nullptr) continue;
 			if (std::none_of(authored.Bindings.begin(), authored.Bindings.end(), [&](const Binding &binding) {
 					return binding.Node == node.Id && binding.Property == "mesh";
 				})) {

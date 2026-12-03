@@ -90,11 +90,13 @@ namespace engine::imagegraph {
 						return InputResolutionFailure(diagnostic, node.Id, "source path exceeds limits");
 					bytes += source->Path.size();
 				}
-				if (const auto *mesh = std::get_if<MeshAttribute>(&node.Value)) {
-					if (mesh->Mesh.size() > 4096)
+				if (const auto *mesh = MeshReference(node.Value)) {
+					if (mesh->size() > 4096)
 						return InputResolutionFailure(diagnostic, node.Id, "mesh reference exceeds limits");
-					bytes += mesh->Mesh.size();
+					bytes += mesh->size();
 				}
+				if (const auto *capsules = std::get_if<MeshCapsules>(&node.Value))
+					bytes += (capsules->Capsules.size() * 9 + capsules->Kinds.size() * 3) * sizeof(double);
 			}
 			for (const auto &output : document.Outputs) {
 				if (!NodeIdentityValid(output.Name) || !NodeIdentityValid(output.Node))

@@ -237,7 +237,8 @@ namespace engine::render {
 							static_cast<float>(value.OffsetY)
 						};
 					}
-					if constexpr (std::is_same_v<T, imagegraph::MeshAttribute>)
+					if constexpr (std::is_same_v<T, imagegraph::MeshAttribute> ||
+								  std::is_same_v<T, imagegraph::MeshCapsules>)
 						return Refuse(
 							diagnostic, node.Id, "mesh attributes must be lowered to data sources by the host"
 						);
@@ -562,7 +563,7 @@ namespace engine::render {
 			if (candidate.Document.Storage == imagegraph::Precision::Wide && !wideAvailable)
 				return Refuse(diagnostic, {}, "wide precision needs rgba16 storage images");
 			for (const auto &node : candidate.Document.Nodes) {
-				if (std::holds_alternative<imagegraph::MeshAttribute>(node.Value))
+				if (imagegraph::MeshReference(node.Value) != nullptr)
 					return Refuse(
 						diagnostic, node.Id, "mesh attributes must be lowered to data sources by the host"
 					);

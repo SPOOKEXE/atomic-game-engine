@@ -484,7 +484,7 @@ namespace studio {
 		for (auto &output : document.Outputs)
 			output.Format = OutputFormat::RGBA8;
 		const bool meshes = std::any_of(document.Nodes.begin(), document.Nodes.end(), [](const Node &node) {
-			return std::holds_alternative<MeshAttribute>(node.Value);
+			return MeshReference(node.Value) != nullptr;
 		});
 		if (host.Gpu && !meshes) {
 			// ImGui draws into an UNORM target. Preserve stored channels rather than applying sRGB sampling.
