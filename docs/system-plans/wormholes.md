@@ -303,8 +303,8 @@ its durations in seconds. Results on 2026-12-04 (dev build, RTX 4090):
 | Eye no pop (GPU, worst change over neighbours, bound 4) | `render` eye flight, per shape | 0.73 to 1.05 | 0.76 to 1.54 | 0.96 to 1.89 | 1.11 to 3.65 |
 | Stop at `w = 0`, turn around | `physics` character and free camera; `script` turn back, plain and impaired | Pass | Pass | Pass | Pass |
 | Fast body through a 1 mm throat | `physics` 100 m/s ball; `wormhole` rider ridden a frame at a time | Pass | Pass | Pass | Pass |
-| Hit the thin frame | `physics` frame hit and frame shots at 2 to 120 m/s | Pass | Pass | Pass | Pass |
-| Hit the thin frame, WormholeBalls demo | frame shots bounced per framed lane (needs 2); the test stays at 60 until 30 passes | Fail: 1 | 2 | 2 | 2 |
+| Hit the thin frame | `physics` frame hit, frame shots at 2 to 120 m/s, three balls in a line against the frame | Pass | Pass | Pass | Pass |
+| Hit the thin frame, WormholeBalls demo | frame shots bounced per framed lane (needs 2) | 2 | 2 | 2 | 2 |
 | Observer watches a rider | `physics` and `client` replica, one drawn copy | Pass | Pass | Pass | Pass |
 | Rider shrink (GPU, green pixels, one blob) | `render` rider sinking over half a second | 144 to 4 | 144 to 4 | 144 to 4 | 144 to 4 |
 | Cross-world, 0 to 300 ms RTT, loss and reorder | `script` matrix | Pass | Pass | Pass | Pass |
@@ -318,14 +318,17 @@ not the eye.
 
 The eye no-pop ratio grows with the rate because a fixed-size image step sits
 among smaller per-frame changes: about 0.0046 mean per pixel for the sphere
-1.05 s into the flight on side B, and 0.0027 for the cylinder on the frame the
-eye leaves its throat. Both stay under the bound.
+where the eye leaves the lens sphere on side B (1.8 from mouth B), and 0.0027
+for the cylinder on the frame the eye leaves its throat. Inside the lens
+sphere every pixel comes from the far cube through the lens table, outside it
+the scene is drawn directly, so the step is the cube image against the scene.
+Both stay under the bound. Removing it means sending near-identity sphere rays
+to the scene, as marched mouths already do, a lens shader change.
 
-WormholeBalls at 30 FPS: a frame shot hits two earlier frame shots resting in
-a line against the disc, box and prism frames, pushes the middle ball onto the
-first in one tick, and the overlapping pair squeezes it through to the back of
-the frame. It never rides and never leaks. This is rigid-body chain contact at
-a 33 ms step, not wormhole traversal, and is open.
+Doorway frame boxes reach along the mouth normal as far as the frame band is
+wide, at most half a stud. At a 30 Hz step a frame shot driven into two settled
+ones passes through the middle one and into the frame; a frame only as deep as
+the capture slab pushed it out of its back face, past the doorway plane.
 
 ## Open decisions
 
