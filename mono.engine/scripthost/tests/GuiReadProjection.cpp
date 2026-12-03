@@ -1,6 +1,7 @@
 // Both VMs read one physical GUI tree through the script's execution side.
 
 #include <engine/ecs/Store.hpp>
+#include <engine/gui/Compile.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Layout.hpp>
 #include <engine/gui/PlayerGui.hpp>
@@ -14,6 +15,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <algorithm>
 #include <string>
 
 TEST_SUITE_ID("engine.scripthost.gui-read-projection")
@@ -105,4 +107,72 @@ check(label.GetFullName().endsWith(name + '.Status'));
 	INFO(client);
 	INFO(runtime->LastError());
 	REQUIRE(accepted);
+}
+
+TEST_CASE("GUI a client script creates is drawn in both VMs", "[scripting][playergui][client]") {
+	using namespace engine;
+	const auto language = GENERATE(script::Language::Luau, script::Language::JavaScript);
+	scene::RegisterSceneClasses();
+	gui::RegisterGuiClasses();
+	ecs::Store store("gui-client-created");
+	scene::InstallServices(store);
+	const auto player = scene::AddPlayer(store, "Ada", true);
+	const auto container = store.FindFirstChild(player, "PlayerGui");
+	const auto source = store.CreateInstance(gui::GuiClass("ScreenGui"), "Hud");
+	REQUIRE(store.SetParent(source, container));
+	const auto panel = store.CreateInstance(gui::GuiClass("Frame"), "Panel");
+	REQUIRE(store.SetParent(panel, source));
+	REQUIRE(gui::RefreshPlayerGuiProjection(store, player, {}) == 1);
+	script::RuntimeLimits limits;
+	limits.Role = script::HostRole::OfClient();
+	const auto runtime = script::MakeRuntime(store, language, limits);
+	// A new ScreenGui of the script's own, and a button added to the copy of
+	// the server's panel, which is the one the script can see.
+	const std::string body = language == script::Language::Luau ? R"(
+local gui = game:GetService('Players').LocalPlayer:FindFirstChild('PlayerGui')
+local screen = Instance.new('ScreenGui')
+screen.Name = 'Mine'
+local fresh = Instance.new('ImageButton')
+fresh.Name = 'Fresh'
+fresh.Parent = screen
+screen.Parent = gui
+local added = Instance.new('ImageButton')
+added.Name = 'Added'
+added.Parent = gui:FindFirstChild('Hud'):FindFirstChild('Panel')
+)"
+																	: R"(
+const gui = game.GetService('Players').LocalPlayer.FindFirstChild('PlayerGui');
+const screen = Instance.new('ScreenGui');
+screen.Name = 'Mine';
+const fresh = Instance.new('ImageButton');
+fresh.Name = 'Fresh';
+fresh.Parent = screen;
+screen.Parent = gui;
+const added = Instance.new('ImageButton');
+added.Name = 'Added';
+added.Parent = gui.FindFirstChild('Hud').FindFirstChild('Panel');
+)";
+	INFO(runtime->LastError());
+	REQUIRE(runtime->Run(body, "client-gui"));
+	(void)gui::RefreshPlayerGuiProjection(store, player, {});
+	const auto mine = store.FindFirstChild(container, "Mine");
+	REQUIRE(mine != ecs::NULL_ENTITY);
+	const auto fresh = store.FindFirstChild(mine, "Fresh");
+	const auto added = store.FindFirstChild(gui::FindPlayerGuiCopy(store, panel), "Added");
+	REQUIRE(fresh != ecs::NULL_ENTITY);
+	REQUIRE(added != ecs::NULL_ENTITY);
+	CHECK(ecs::IsClientLocalInstance(store, mine));
+	CHECK(store.FindFirstChild(panel, "Added") == ecs::NULL_ENTITY);
+	gui::CompileRequest request;
+	request.Display.Width = 800.0f;
+	request.Display.Height = 600.0f;
+	gui::Compiled compiled;
+	REQUIRE(compiled.Rebuild(store, request));
+	const auto drawn = [&](ecs::Entity entity) {
+		return std::ranges::any_of(compiled.Commands().Commands, [&](const gui::DrawCommand &command) {
+			return command.Source == entity;
+		});
+	};
+	CHECK(drawn(fresh));
+	CHECK(drawn(added));
 }
