@@ -56,7 +56,7 @@ TEST_CASE("established editor shortcuts have built-in bindings", "[studio][keybi
 
 	// **The decision this suite exists to hold still.** Undo, redo and search
 	// own their editor conventions, and Studio Play owns the same Escape
-	// settings door as the shipped client. A build that adds another default
+	// settings door and F2 screenshot key as the shipped client. A build that adds another default
 	// without deciding to will fail here.
 	for (const Keybind &binding : Keybinds::All()) {
 		INFO(binding.Id);
@@ -70,6 +70,8 @@ TEST_CASE("established editor shortcuts have built-in bindings", "[studio][keybi
 			CHECK(binding.Keys == Chord{ImGuiKey_F, true, false, false});
 		} else if (binding.Bound == Action::ClientSettings) {
 			CHECK(binding.Keys == Chord{ImGuiKey_Escape, false, false, false});
+		} else if (binding.Bound == Action::TakeScreenshot) {
+			CHECK(binding.Keys == Chord{ImGuiKey_F2, false, false, false});
 		} else {
 			CHECK_FALSE(binding.Keys.IsBound());
 		}

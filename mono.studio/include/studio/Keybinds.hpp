@@ -95,6 +95,10 @@ namespace studio {
 		// Opens the script search bar while the script editor owns the keyboard.
 		SearchAllReplaceAll,
 
+		// Saves a 1920x1080 PNG of the focused viewport's camera to
+		// `~/Documents/atomic-game-engine/screenshots`. See `client/Screenshot.hpp`.
+		TakeScreenshot,
+
 		Count,
 	};
 

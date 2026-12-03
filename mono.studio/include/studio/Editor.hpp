@@ -5994,6 +5994,20 @@ namespace studio {
 		// even when the last frames of a bounded headless run fall on previews.
 		std::optional<size_t> PendingSceneCaptureViewport;
 
+		// F2 screenshot state. `ScreenshotViewport` is the panel asked for; its
+		// next render goes to a 1920x1080 target with a copy of its camera and
+		// `ScreenshotToken` holds the pending capture. The toast is drawn over
+		// `ScreenshotToastViewport` until `ScreenshotToastUntil` (imgui time) as
+		// panel chrome, so the scene capture never contains it.
+		std::optional<size_t> ScreenshotViewport;
+		uint64_t ScreenshotToken = 0;
+		size_t ScreenshotToastViewport = 0;
+		double ScreenshotToastUntil = -1.0;
+
+		// Takes the pending screenshot once the renderer has it and starts the
+		// PNG write. Called once a frame after the viewport render.
+		void CollectScreenshot();
+
 		// This frame's rotation, rebuilt at the top of `PresentWorld`.
 		//
 		// A member rather than a local so its storage survives the frame: the

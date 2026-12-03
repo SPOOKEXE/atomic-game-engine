@@ -81,6 +81,7 @@
 #include <client/Client.hpp>
 #include <client/GuiInput.hpp>
 #include <client/Replicated.hpp>
+#include <client/Screenshot.hpp>
 #include <cmath>
 #include <cstddef>
 #include <exception>
@@ -3177,6 +3178,13 @@ namespace client {
 			refreshFrameGraphCollection();
 		}
 
+		// One at a time: a second F2 while the first is still in flight is
+		// dropped rather than queued.
+		if (Actions.Fired(Action::TakeScreenshot) && ScreenshotToken == 0) {
+			ScreenshotRequested = true;
+			PresentationInvalidated = true;
+		}
+
 		if (Actions.Fired(Action::ToggleDebugPanel)) {
 			(void)Debug.Toggle(Renderer, Window);
 			refreshFrameGraphCollection();
@@ -4224,7 +4232,7 @@ namespace client {
 				PanelsShown != (Settings.ShowStatistics || Settings.ShowNetwork || Settings.ShowFrameGraph) ||
 				SettingsMenuDrawn != Menu.IsOpen() || PanelTab != Settings.Tab ||
 				PanelScroll != ProfilerScroll || PanelDepth != ProfilerDepth || PanelWidth != pixelWidth ||
-				PanelHeight != pixelHeight;
+				PanelHeight != pixelHeight || ScreenshotToastDrawn != (Clock.Now() < ScreenshotToastUntil);
 
 			const bool redraw =
 				Menu.IsOpen() || settingsChanged || Clock.Now() - PanelsDrawn >= PANEL_UPDATE_SECONDS;
@@ -4238,6 +4246,7 @@ namespace client {
 				PanelDepth = ProfilerDepth;
 				PanelWidth = pixelWidth;
 				PanelHeight = pixelHeight;
+				ScreenshotToastDrawn = Clock.Now() < ScreenshotToastUntil;
 			}
 
 			if (!redraw) {
@@ -4340,6 +4349,22 @@ namespace client {
 				Overlay.Resize(pixelWidth, pixelHeight);
 				Overlay.Fill(0, 0, pixelWidth, 16, 0, 0, 0, 255);
 				engine::render::DebugText::Draw(Overlay, 4, 4, "Loading portals", 255, 255, 255, 1);
+			}
+
+			// The toast is host overlay, drawn after the scene capture reads
+			// its target, so it never appears in a screenshot.
+			if (redraw && ScreenshotToastDrawn && pixelWidth > 0 && pixelHeight > 0) {
+				const int scale = pixelWidth >= 2400 ? 3 : 2;
+				const int pad = 4 * scale;
+				const int width = engine::render::DebugText::Measure(SCREENSHOT_TOAST_TEXT, scale) + pad * 2;
+				const int height = engine::render::DebugText::LineHeight(scale) + pad * 2;
+				const int x = pixelWidth - width - pad;
+				const int y = pixelHeight - height - pad;
+				Overlay.Resize(pixelWidth, pixelHeight);
+				Overlay.Fill(x, y, width, height, 0, 0, 0, 255);
+				engine::render::DebugText::Draw(
+					Overlay, x + pad, y + pad, SCREENSHOT_TOAST_TEXT, 255, 255, 255, scale
+				);
 			}
 
 			// The CPU overlay is already composited after the world image. Reuse it
@@ -5336,6 +5361,10 @@ namespace client {
 				}
 			}
 			CaptureFrame(view, presentationWorld);
+			if (ScreenshotRequested) {
+				ScreenshotRequested = false;
+				ActiveScenes.RequestScreenshotView(SCREENSHOT_WIDTH, SCREENSHOT_HEIGHT);
+			}
 			// Capture cameras are separate from the displayed camera. Each active
 			// world gets an offscreen target and the selected display view stays
 			// last, which is the only view allowed to present to the swapchain.
@@ -5385,6 +5414,12 @@ namespace client {
 				},
 				[&](std::span<engine::render::View> cameraBatch) {
 					StampCameraTemporalSamples(cameraBatch);
+					if (const size_t slot = ActiveScenes.ScreenshotSlot(); slot != 0) {
+						ScreenshotToken = engine::render::RequestSceneCapture(
+							Renderer, engine::render::SceneCaptureRequest{.ViewSlot = slot}
+						);
+						if (ScreenshotToken == 0) ENGINE_ERROR("screenshot refused: no capture slot free");
+					}
 					return Renderer.Render(cameraBatch, Overlay, hook, true, Debug.Hook());
 				}
 			);
@@ -5415,6 +5450,17 @@ namespace client {
 				}
 			}
 			CompleteClientFrameObservation(*this, Renderer, LastFrame.Submitted);
+			if (ScreenshotToken != 0) {
+				if (auto shot = engine::render::TakeSceneCapture(Renderer, ScreenshotToken)) {
+					ScreenshotToken = 0;
+					std::string failure;
+					if (SaveScreenshot(std::move(*shot), failure)) {
+						ScreenshotToastUntil = Clock.Now() + SCREENSHOT_TOAST_SECONDS;
+					} else {
+						ENGINE_ERROR("screenshot not saved: {}", failure);
+					}
+				}
+			}
 			if (!Settings.CaptureSequence.empty() && std::getenv("PORTAL_VISIBILITY_DIAGNOSTIC") &&
 				FramesDrawn < 600 && LastFrame.Submitted) {
 				const auto visibility = Renderer.Visibility();

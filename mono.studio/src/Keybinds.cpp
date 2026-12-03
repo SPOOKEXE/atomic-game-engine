@@ -153,6 +153,13 @@ namespace studio {
 			 "Open script search and replace across the active script",
 			 Scope::Script,
 			 {ImGuiKey_F, true, false, false}},
+			// F2 to match the shipped client, so the key is the same in Play.
+			{Action::TakeScreenshot,
+			 "view.screenshot",
+			 "Screenshot",
+			 "Save a 1920x1080 image of the selected viewport",
+			 Scope::Global,
+			 {ImGuiKey_F2, false, false, false}},
 		}};
 
 		// The live table. A copy of the defaults until something rebinds.

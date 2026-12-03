@@ -89,6 +89,7 @@
 #include <chrono>
 #include <client/Replicated.hpp>
 #include <client/Scene.hpp>
+#include <client/Screenshot.hpp>
 #include <cstring>
 #include <exception>
 #include <fstream>
@@ -2473,10 +2474,19 @@ namespace studio {
 			}
 		}
 
+		CollectScreenshot();
+		if (ScreenshotViewport.has_value() &&
+			std::find(Candidates.begin(), Candidates.end(), *ScreenshotViewport) == Candidates.end()) {
+			ScreenshotViewport.reset();
+			Say("screenshot skipped: that viewport is not drawing", LogLevel::Warning);
+		}
+
 		size_t viewport = 0;
-		if (PendingSceneCaptureViewport.has_value() &&
-			std::find(Candidates.begin(), Candidates.end(), *PendingSceneCaptureViewport) !=
-				Candidates.end()) {
+		if (ScreenshotViewport.has_value() && !PendingSceneCaptureViewport.has_value()) {
+			viewport = *ScreenshotViewport;
+		} else if (PendingSceneCaptureViewport.has_value() &&
+				   std::find(Candidates.begin(), Candidates.end(), *PendingSceneCaptureViewport) !=
+					   Candidates.end()) {
 			viewport = *PendingSceneCaptureViewport;
 		} else if (Candidates.empty()) {
 			viewport = 0;
@@ -2511,6 +2521,26 @@ namespace studio {
 		}
 
 		PresentViewport(viewport, frameSeconds);
+
+		// Still set means the panel returned before rendering. Dropped so it
+		// cannot hold the rotation on one panel forever.
+		if (ScreenshotViewport == viewport) {
+			ScreenshotViewport.reset();
+			Say("screenshot skipped: that viewport did not render", LogLevel::Warning);
+		}
+	}
+
+	void Editor::CollectScreenshot() {
+		if (ScreenshotToken == 0) return;
+		auto shot = engine::render::TakeSceneCapture(Renderer, ScreenshotToken);
+		if (!shot) return;
+		ScreenshotToken = 0;
+		std::string failure;
+		if (client::SaveScreenshot(std::move(*shot), failure)) {
+			ScreenshotToastUntil = ImGui::GetTime() + client::SCREENSHOT_TOAST_SECONDS;
+		} else {
+			Say("screenshot not saved: " + failure, LogLevel::Error);
+		}
 	}
 
 	void Editor::PresentViewport(size_t viewport, float frameSeconds) {
@@ -2626,6 +2656,18 @@ namespace studio {
 				eye = store.Get<engine::scene::Transform>(camera)->Frame;
 				lens = *store.Get<engine::scene::Camera>(camera);
 			});
+		}
+
+		// **A screenshot is this camera at 1920x1080.** The lens is already a
+		// per-frame copy, so overriding its image size here is the temporary
+		// camera: same pose, field of view and clip planes, its own extent. The
+		// panel sets its own size again next frame.
+		const bool screenshotFrame = ScreenshotViewport == viewport && ScreenshotToken == 0;
+		if (screenshotFrame) {
+			lens.ImageWidth = client::SCREENSHOT_WIDTH;
+			lens.ImageHeight = client::SCREENSHOT_HEIGHT;
+			lens.MaxImageWidth = client::SCREENSHOT_WIDTH;
+			lens.MaxImageHeight = client::SCREENSHOT_HEIGHT;
 		}
 
 		const ViewportTargetSize targetSize = ResolveViewportTargetSize(
@@ -3563,6 +3605,12 @@ namespace studio {
 			damage.GameInterface = true;
 			damage.HostInterface = true;
 		}
+		if (screenshotFrame) {
+			damage.Scene = true;
+			damage.GameInterface = true;
+			damage.HostInterface = true;
+			damage.Viewport = true;
+		}
 		view.Damage = damage;
 		const bool visualChanged = damage.Any();
 		const bool particleDeviceStep = particleLayerPresent && frameSeconds > 0.0f;
@@ -3577,6 +3625,16 @@ namespace studio {
 		}
 		{
 			ENGINE_PROFILE_CAT("render frame", engine::core::ProfileCategory::Render);
+			if (screenshotFrame) {
+				ScreenshotViewport.reset();
+				ScreenshotToken = engine::render::RequestSceneCapture(
+					Renderer, engine::render::SceneCaptureRequest{.ViewSlot = view.Slot}
+				);
+				if (ScreenshotToken == 0)
+					Say("screenshot refused: no capture slot free", LogLevel::Error);
+				else
+					ScreenshotToastViewport = viewport;
+			}
 			LastFrame = Renderer.Render(
 				std::span<const engine::render::View>(&view, 1),
 				Overlay,

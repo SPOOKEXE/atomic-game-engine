@@ -15,6 +15,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -111,6 +112,19 @@ namespace client {
 			);
 		}
 
+		// Adds one offscreen copy of the displayed view at `width` x `height`
+		// to the next `SubmitBatch`, just before the displayed view. Used for
+		// F2 screenshots: same camera, its own target size.
+		void RequestScreenshotView(uint32_t width, uint32_t height) {
+			ScreenshotTarget = engine::render::SceneTarget{width, height};
+		}
+
+		// The slot that screenshot view has in the batch `SubmitBatch` is
+		// submitting, or 0 when it has none. Read it inside `submit`.
+		size_t ScreenshotSlot() const {
+			return ScreenshotViewSlot;
+		}
+
 		// The owned packets in deterministic product order.
 		std::span<const ActiveScene> Scenes() const {
 			return Collected;
@@ -127,5 +141,7 @@ namespace client {
 		std::vector<engine::render::View> Submitted;
 		std::vector<engine::render::SceneTarget> BatchTargets;
 		std::vector<engine::render::View> BatchViews;
+		std::optional<engine::render::SceneTarget> ScreenshotTarget;
+		size_t ScreenshotViewSlot = 0;
 	};
 }

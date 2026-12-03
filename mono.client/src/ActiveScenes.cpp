@@ -145,8 +145,12 @@ namespace client {
 	) {
 		BatchTargets.clear();
 		BatchViews.clear();
-		BatchTargets.reserve(captureViews.size() + Collected.size() + (offscreenDisplayed ? 1 : 0));
-		BatchViews.reserve(captureViews.size() + Collected.size() + 1);
+		// Views hold pointers into BatchTargets, so it must never reallocate.
+		BatchTargets.reserve(
+			captureViews.size() + Collected.size() + (offscreenDisplayed ? 1 : 0) + (ScreenshotTarget ? 1 : 0)
+		);
+		BatchViews.reserve(captureViews.size() + Collected.size() + 2);
+		ScreenshotViewSlot = 0;
 		for (const engine::render::View &capture : captureViews) {
 			BatchTargets.push_back({std::max(width, 1u), std::max(height, 1u)});
 			engine::render::View view = capture;
@@ -163,6 +167,28 @@ namespace client {
 			view.Target = &BatchTargets.back();
 			view.Slot = BatchViews.size() + 1;
 			view.ForeignContentOwners = foreignContentOwners;
+			BatchViews.push_back(view);
+		}
+		if (ScreenshotTarget) {
+			BatchTargets.push_back(*ScreenshotTarget);
+			ScreenshotTarget.reset();
+			engine::render::View view = displayedView;
+			view.Target = &BatchTargets.back();
+			view.Slot = BatchViews.size() + 1;
+			view.ForeignContentOwners = foreignContentOwners;
+			// A fresh slot has nothing retained to reuse.
+			view.Damage = engine::render::PresentationDamage{
+				.Scene = true,
+				.GameInterface = true,
+				.HostInterface = true,
+				.Viewport = true,
+				.Overlay = true,
+				.Objects = true,
+				.Particles = true,
+				.Environment = true,
+				.Portals = true,
+			};
+			ScreenshotViewSlot = view.Slot;
 			BatchViews.push_back(view);
 		}
 		engine::render::View finalView = displayedView;

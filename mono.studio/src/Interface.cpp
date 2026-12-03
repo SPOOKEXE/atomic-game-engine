@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <array>
+#include <client/Screenshot.hpp>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -1252,6 +1253,20 @@ namespace studio {
 			ImGui::Dummy(size);
 		}
 
+		// Panel chrome over the image, never in the scene texture the
+		// screenshot reads, so a visible toast is not in the next screenshot.
+		if (index == ScreenshotToastViewport && ImGui::GetTime() < ScreenshotToastUntil) {
+			const char *text = client::SCREENSHOT_TOAST_TEXT.data();
+			const char *end = text + client::SCREENSHOT_TOAST_TEXT.size();
+			const ImVec2 textSize = ImGui::CalcTextSize(text, end);
+			const float pad = 6.0f;
+			const ImVec2 maximum{origin.x + size.x - pad, origin.y + size.y - pad};
+			const ImVec2 minimum{maximum.x - textSize.x - pad * 2.0f, maximum.y - textSize.y - pad * 2.0f};
+			ImDrawList *draw = ImGui::GetWindowDrawList();
+			draw->AddRectFilled(minimum, maximum, IM_COL32(0, 0, 0, 255));
+			draw->AddText(ImVec2(minimum.x + pad, minimum.y + pad), IM_COL32(255, 255, 255, 255), text, end);
+		}
+
 		{
 			ENGINE_PROFILE_CAT("viewport input", engine::core::ProfileCategory::Render);
 			// **The thing the camera is actually driven from, and its absence was
@@ -2170,6 +2185,7 @@ namespace studio {
 				 Action::ToolMove,		 Action::ToolRotate,	 Action::ToolScale,
 				 Action::ClientSettings, Action::StopAll,		 Action::ShowStatistics,
 				 Action::ShowFrameGraph, Action::ShowHeap,		 Action::ShowPreferences,
+				 Action::TakeScreenshot,
 			 }) {
 			if (Keybinds::Fired(id)) {
 				Operators.Run(id);

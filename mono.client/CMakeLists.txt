@@ -39,6 +39,9 @@ mono_add_library(client
 		Engine::graph
 		Engine::imagegraph
 
+		# F2 screenshots are written as PNG (`Screenshot.cpp`).
+		Engine::imagecodec
+
 		Engine::render
 
 		# L7, `shared`. The component set both programs share: the demo world is

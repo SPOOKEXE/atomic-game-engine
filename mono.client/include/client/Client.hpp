@@ -542,6 +542,16 @@ namespace client {
 
 		engine::render::OverlayImage Overlay;
 
+		// F2 screenshot state. `ScreenshotRequested` asks the next submitted
+		// frame for an extra 1920x1080 view of the shown camera; the token is
+		// that view's pending capture. `ScreenshotToastUntil` is the `Clock`
+		// time the "Screenshot Taken" toast hides, drawn on `Overlay` so it is
+		// never in the captured scene.
+		bool ScreenshotRequested = false;
+		uint64_t ScreenshotToken = 0;
+		double ScreenshotToastUntil = 0.0;
+		bool ScreenshotToastDrawn = false;
+
 		// Keeps a click released after closing a raster debug panel from reaching the game input state.
 		bool DebugPanelMouseCaptured = false;
 

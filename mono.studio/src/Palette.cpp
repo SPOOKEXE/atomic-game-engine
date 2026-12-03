@@ -255,6 +255,20 @@ namespace studio {
 					   }});
 
 		Operators.Add(
+			{Action::TakeScreenshot,
+			 "Screenshot",
+			 "Save a 1920x1080 image of the selected viewport",
+			 [this] {
+				 if (ScreenshotToken != 0 || ScreenshotViewport.has_value())
+					 return Availability::No("a screenshot is already being taken");
+				 const ViewportState *extra = ExtraAt(FocusedViewport);
+				 const bool open = extra != nullptr ? extra->Open : ShowViewport;
+				 return open ? Availability::Yes() : Availability::No("no viewport is open");
+			 },
+			 [this] { ScreenshotViewport = FocusedViewport; }}
+		);
+
+		Operators.Add(
 			{Action::SearchAllReplaceAll,
 			 "Search-All-Replace-All",
 			 "Open script search and replace across the active script",
