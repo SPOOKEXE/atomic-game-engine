@@ -139,69 +139,6 @@ TEST_CASE("camera drops pending pointer work when control is lost", "[scene][con
 	CHECK(world.Camera().Angles.Y == 0);
 }
 
-TEST_CASE(
-	"camera cuts retire old swept paths while movement crosses seams", "[scene][controls][camera-cut]"
-) {
-	World world;
-	auto &store = world.Store_;
-	const auto near = store.CreateInstance(engine::scene::PartClass(), "Near");
-	const auto far = store.CreateInstance(engine::scene::PartClass(), "Far");
-	store.Set(near, Transform{CFrame({0, 3, 0})});
-	store.Set(far, Transform{CFrame({20, 3, -20}) * CFrame::Angles(0, .7f, 0)});
-	store.Set(near, engine::scene::Bounds{{3, 4, .2f}});
-	store.Set(far, engine::scene::Bounds{{3, 4, .2f}});
-	const auto portal =
-		store.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Portal")), "Portal");
-	store.SetParent(portal, near);
-	store.Set(portal, engine::scene::Portal{.Destination = far});
-	store.GetMutable<engine::scene::SurfaceCamera>(portal)->Face = engine::scene::NormalId::Back;
-	const auto eye = store.CreateInstance(engine::scene::CameraClass(), "Eye");
-	const CFrame before({0, 3, 2});
-	const CFrame target = CFrame({0, 3, -2}) * CFrame::Angles(.2f, .4f, -.3f);
-	store.Set(eye, Transform{before});
-	store.Set(eye, engine::scene::PreviousTransform{before});
-	store.SetResource(ActiveCamera{eye});
-	world.Camera().Mode = CameraMode::Scriptable;
-
-	SECTION("ordinary pose writes retain continuous camera crossing") {
-		engine::scene::SeamTransform through;
-		REQUIRE(engine::scene::PortalCrossing(store, before.Position, target.Position, through));
-		store.Set(eye, Transform{target});
-		CHECK(engine::scene::CrossPortals(store) == 1);
-		CHECK(
-			(store.Get<Transform>(eye)->Frame.Position - through.Point(target.Position)).Magnitude() < .001f
-		);
-	}
-	SECTION("an explicit cut keeps the authored shot on its own side") {
-		REQUIRE(engine::scene::CutCamera(store, eye, target));
-		CHECK(engine::scene::CrossPortals(store) == 0);
-		CHECK(store.Get<Transform>(eye)->Frame.FuzzyEq(target, 1e-6f));
-		CHECK(store.Get<engine::scene::PreviousTransform>(eye)->Frame.FuzzyEq(target, 1e-6f));
-		CHECK(world.Camera().Mode == CameraMode::Scriptable);
-	}
-	SECTION("a cut preserves the humanoid subject and follow settings") {
-		const auto humanoid = store.CreateInstance(engine::scene::HumanoidClass(), "Humanoid");
-		REQUIRE(store.SetProperty(eye, engine::core::Name("CameraSubject"), &humanoid, sizeof(humanoid)));
-		world.Camera().Mode = CameraMode::ShiftLock;
-		world.Camera().Distance = 7;
-		REQUIRE(engine::scene::CutCamera(store, eye, target));
-		CHECK(store.Get<engine::scene::CameraSubject>(eye)->Target == humanoid);
-		CHECK_FALSE(store.Get<engine::scene::CameraSubject>(eye)->Automatic);
-		CHECK(world.Camera().Mode == CameraMode::ShiftLock);
-		CHECK(world.Camera().Distance == 7);
-	}
-	SECTION("invalid cuts leave both poses intact") {
-		auto invalid = target;
-		invalid.Position.X = std::numeric_limits<float>::infinity();
-		CHECK_FALSE(engine::scene::CutCamera(store, eye, invalid));
-		CHECK_FALSE(engine::scene::CutCamera(store, eye, CFrame({}, glm::quat{0, 0, 0, 0})));
-		CHECK_FALSE(engine::scene::CutCamera(store, near, target));
-		CHECK_FALSE(engine::scene::CutCamera(store, engine::ecs::NULL_ENTITY, target));
-		CHECK(store.Get<Transform>(eye)->Frame.FuzzyEq(before, 1e-6f));
-		CHECK(store.Get<engine::scene::PreviousTransform>(eye)->Frame.FuzzyEq(before, 1e-6f));
-	}
-}
-
 TEST_CASE("the mouse turns the camera only while the button is held", "[scene][controls]") {
 	World world;
 	world.Input().MouseDelta = {100.0f, 0.0f};

@@ -329,8 +329,8 @@ namespace engine::render {
 		// pane's front hemisphere to the far pane's back one and its back to the
 		// far pane's front, so it is right at the top level and right at every
 		// level below where the sub-camera has stepped through - and it is the
-		// exact map `scene::CrossPortals` moves a body by, so what the hole shows
-		// and where walking into it puts you cannot come apart. CodeParade's
+		// exact map `scene::SeamMapping` gives every other reader of the seam.
+		// CodeParade's
 		// `Portal::Warp::delta`, which is likewise one matrix for both sides.
 		scene::SeamTransform Warp;
 

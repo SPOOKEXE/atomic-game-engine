@@ -141,27 +141,6 @@ namespace studio {
 		return active->Entity;
 	}
 
-	bool CarryViewportCamera(engine::ecs::Store &store, const CFrame &previous, ViewportCameraPose &pose) {
-		if (previous.Position == pose.Frame.Position) {
-			return false;
-		}
-
-		engine::scene::SeamTransform through;
-		if (!engine::scene::PortalCrossing(store, previous.Position, pose.Frame.Position, through)) {
-			return false;
-		}
-
-		pose.Frame = through.Place(pose.Frame);
-		Vector3 position = pose.Frame.Position;
-		(void)engine::scene::ClearOfPanes(store, position);
-		pose.Frame.Position = position;
-
-		const Vector3 angles = pose.Frame.ToAngles();
-		pose.Pitch = angles.X;
-		pose.Yaw = angles.Y;
-		return true;
-	}
-
 	Vector3
 	CameraRelativeMovement(const CFrame &rotation, const float forward, const float right, const float up) {
 		return rotation.LookVector() * forward + rotation.RightVector() * right + rotation.UpVector() * up;

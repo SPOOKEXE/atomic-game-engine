@@ -1097,10 +1097,8 @@ namespace engine::scene {
 				// `facing` changing sign with nothing else changing - true of a
 				// mirror, whose map is the reflection through its own plane, and
 				// false of a hole. A portal's camera is `through · eye`, and the
-				// frame `facing` flips is the same frame `CrossPortals` - or
-				// `PortalCrossing`, for the arm a third-person eye rides on -
-				// carries the eye through the pane. The two flips cancel and the
-				// placement is continuous across the crossing.
+				// frame `facing` flips is the frame the seam map turns with, so
+				// the placement is continuous across the pane's plane.
 				//
 				// Which matters because the band sits exactly where somebody
 				// walking through a hole spends the crossing: 0.3 studs either

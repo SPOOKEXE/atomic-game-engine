@@ -101,10 +101,10 @@ namespace engine::scene {
 		core::CFrame Frame;
 	};
 
-	// That this body went through a portal, and how far the portal turned it.
+	// That this body went through a wormhole, and how far the crossing turned it.
 	//
 	// **A record rather than a movement, and the difference is which machine
-	// needs it.** `scene::CrossPortals` maps a crossing body's placement and its
+	// needs it.** The wormhole crossing maps a body's placement and its
 	// velocity, and that is the whole of the simulation - but a player's view
 	// direction is not in either. Its basis and angles live in `CameraController`, which
 	// is a *resource on whichever host is looking*: a client's own, never the
@@ -134,9 +134,9 @@ namespace engine::scene {
 	//
 	// **Render-side history with no wire form, exactly like
 	// `PreviousTransform`** - and it is here for the same problem that one has.
-	// `CrossPortals` maps a crossing body's `PreviousTransform` through the seam
-	// so the frames between the tick and the next one blend *inside* the
-	// destination room rather than across the hundred units between the panes.
+	// The crossing maps a body's `PreviousTransform` through the throat so the
+	// frames between the tick and the next one blend *inside* the destination
+	// room rather than across the distance between the mouths.
 	// That fix is local to whoever simulated the crossing, and a client did not:
 	// it receives a `Transform` that has jumped and holds a `PreviousTransform`
 	// from the room the body left, so it interpolates straight through the gap
@@ -373,35 +373,6 @@ namespace engine::scene {
 	// shape the narrow phase intersects. A sphere's AABB is not a sphere.
 	//
 	// @since v0.4
-	// Marks a collider that exists only because its owner is standing in a hole.
-	//
-	// **A body in a seam is in two rooms and the solver knows about one.** A
-	// character walking into a doorway is held up by the near room's floor and by
-	// nothing on the far side, so a far room whose floor is a stud higher lets it
-	// clip and one a stud lower lets it hang.
-	//
-	// **What is mapped is the far room's geometry, not the body.** The obvious
-	// arrangement is a kinematic twin of the body placed on the far side, and it
-	// needs every contact the twin resolves mapped back through the seam as an
-	// impulse on the original - a second solver path, in a module that has one.
-	// Mapping the other way needs none of that: the far room's colliders are
-	// copied *into the near room* through the inverse seam, where they are
-	// ordinary static geometry and the body is pushed by them in its own space.
-	// The same trick a shadow through a hole wants, for the same reason.
-	//
-	// **Not saved, not replicated, not drawn.** A proxy is created in
-	// `PreSimulation` and destroyed in `PostSimulation`, so it never survives the
-	// tick that made it; it is parented to nothing, so `SyncRendered` never marks
-	// it and the tree that serialises never reaches it; and
-	// `replication::LocalToTheClient` names it, so nothing puts it on the wire.
-	//
-	// @since v0.15
-	struct PortalProxy {
-		// The body this was made for, so a proxy never collides with the very
-		// thing it is holding up.
-		ecs::Entity Owner = ecs::NULL_ENTITY;
-	};
-
 	// What a part collides as, which is not what it draws as.
 	//
 	// **Separate from `Visual` deliberately.** A part's picture and its shape

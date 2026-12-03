@@ -849,8 +849,8 @@ namespace engine::physics {
 		store.Each<const scene::Transform>([&](ecs::Entity entity, const scene::Transform &placed) {
 			if (store.Has<scene::Simulated>(entity) || store.Has<scene::WormholeTraveller>(entity) ||
 				store.Has<scene::Wormhole>(entity) || store.Has<scene::WormholeFramePiece>(entity) ||
-				store.Has<scene::PortalProxy>(entity) || store.Has<scene::Camera>(entity) ||
-				store.Has<scene::CharacterLimb>(entity) || store.Has<scene::WormholeRider>(entity))
+				store.Has<scene::Camera>(entity) || store.Has<scene::CharacterLimb>(entity) ||
+				store.Has<scene::WormholeRider>(entity))
 				return;
 			for (const Pair &pair : pairs) {
 				const double reach = 2.0 * wormhole::LensBound(pair.Shape, pair.State.LensRadius);
@@ -885,8 +885,7 @@ namespace engine::physics {
 			const ecs::Entity entity = candidate.Entity;
 			if (store.Has<scene::WormholeRider>(entity) || store.Has<scene::WormholeTraveller>(entity) ||
 				store.Has<scene::Wormhole>(entity) || store.Has<scene::WormholeFramePiece>(entity) ||
-				store.Has<scene::PortalProxy>(entity) || store.Has<scene::Camera>(entity) ||
-				store.Has<scene::CharacterLimb>(entity))
+				store.Has<scene::Camera>(entity) || store.Has<scene::CharacterLimb>(entity))
 				continue;
 			const Capture capture = FirstCaptureOf(pairs, candidate.From.Position, candidate.To.Position);
 			if (capture.Into == nullptr) continue;
@@ -1031,8 +1030,7 @@ namespace engine::physics {
 		scheduler.Add("wormhole.frames", ecs::Phase::PreSimulation, [](ecs::Store &store) {
 			(void)PlaceWormholeFrames(store);
 		});
-		// After the solver and after the planar crossing, so the tick segment is
-		// final and a body is never in both.
+		// After the solver, so the tick segment is final.
 		scheduler.Add(
 			"wormhole.ride",
 			ecs::Phase::PostSimulation,
@@ -1040,7 +1038,7 @@ namespace engine::physics {
 				if (IsPhysicsPaused(store)) return;
 				(void)StepWormholeRiders(store);
 			},
-			ecs::SystemOrder{{}, {}, {}, {"character.portal"}}
+			ecs::SystemOrder{}
 		);
 		scheduler.Add(
 			"wormhole.camera",

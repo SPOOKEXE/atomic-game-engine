@@ -773,14 +773,8 @@ TEST_CASE("a raycast respects the layer mask", "[physics][query]") {
 }
 
 TEST_CASE("a raycast carries on out of the far side of a portal", "[physics][query]") {
-	// **The floor a body in the seam is standing on is in the other room.** A
-	// pane is a hole - `scene::OpenPortals` takes its collider out of the solver
-	// so a body can be inside one - so a character halfway through has the near
-	// room's floor under it only for as long as that floor reaches the doorway.
-	// A ray that stopped at the glass answered "nothing under you" for a
-	// character everybody can see standing on something, and
-	// `physics::GroundCharacters` reads that answer directly: what it looks like
-	// is falling out of the world in the one metre where you should not.
+	// A ray that reaches a linked pane continues from the far pane, through the
+	// same map the picture is drawn with.
 	//
 	// Pane A sits at the origin with its `Front` face at `z = -0.2`; pane B is a
 	// hundred units along X with its own face at `(100, 0, -0.2)`. Nothing is on
@@ -790,10 +784,7 @@ TEST_CASE("a raycast carries on out of the far side of a portal", "[physics][que
 	engine::scene::RegisterSceneClasses();
 
 	// **The panes keep their colliders**, because that is what a real one has:
-	// `scene::OpenPortals` turns a portal's pane into a *trigger* rather than
-	// removing it, so contacts are still reported and `Raycast` still answers
-	// with it. A test that deleted them would pass while every portal ray in the
-	// engine stopped on the glass.
+	// `Raycast` still answers with the glass, and the portal ray looks past it.
 	const auto part = [&](const char *name, const Vector3 &at, const Vector3 &half) {
 		const Entity entity = store.CreateInstance(engine::ecs::Classes::Find(Name("Part")), name);
 		store.Set<Transform>(entity, Transform{CFrame(at)});
@@ -813,10 +804,7 @@ TEST_CASE("a raycast carries on out of the far side of a portal", "[physics][que
 	store.Set<engine::scene::Portal>(camera, engine::scene::Portal{paneB});
 	store.SetParent(camera, paneA);
 
-	// **The return pane, because a hole is a pair.** Without it B is ordinary
-	// scenery and the ray that comes out of it hits its own glass - which is
-	// what `OpenPortals` exists to stop, and is only ever true of a pane nobody
-	// linked back.
+	// **The return pane, because a hole is a pair.**
 	const Entity mouth = store.CreateInstance(engine::ecs::Classes::Find(Name("SurfaceCamera")), "Mouth");
 	store.Set<engine::scene::SurfaceCamera>(mouth, engine::scene::SurfaceCamera{});
 	store.Set<engine::scene::Portal>(mouth, engine::scene::Portal{paneA});
@@ -831,9 +819,6 @@ TEST_CASE("a raycast carries on out of the far side of a portal", "[physics][que
 	Index(store);
 
 	const Ray down{Vector3{0.0f, 0.0f, 1.0f}, Vector3{0.0f, 0.0f, -1.0f}};
-
-	REQUIRE(engine::scene::OpenPortals(store) == 2);
-	Index(store);
 
 	// **The near room holds nothing but the pane**, so what an ordinary raycast
 	// finds is the glass - which is the whole obstacle this exists to look past,

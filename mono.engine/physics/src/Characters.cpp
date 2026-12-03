@@ -162,21 +162,8 @@ namespace engine::physics {
 			//
 			// It cost a studio test to find and the symptom was a character
 			// resting perfectly still on a plate it could not jump off.
-			// **Through any pane in the way, which is what keeps a body in the
-			// seam standing on something.** A pane is a hole and a character may
-			// be halfway through one, so the floor under its feet is the far
-			// room's for as long as the near room's stops at the doorway - and a
-			// ray that stopped at the glass reported "not grounded" for a
-			// character everybody can see standing on a floor. What that looks
-			// like is falling out of the world in the one metre where you should
-			// not.
-			//
-			// **Which side is answered by the sign, not by a blend.** The ray
-			// starts at the feet, so a body more than halfway through is a body
-			// whose feet are past the plane and whose ground is the far room's;
-			// one less than halfway keeps the near room's. That is the same
-			// threshold `CrossPortals` moves the body on, and the two agreeing is
-			// what makes the crossing tick look like every other one.
+			// Through any linked pane in the way, so the ground under a pane's
+			// rectangle is the far room's.
 			const auto hit =
 				RaycastThroughPortals(store, ray, 0.1f + humanoid.GroundTolerance, CasterFilter(body));
 
@@ -1208,42 +1195,15 @@ namespace engine::physics {
 			ecs::SystemOrder{{}, {"character.link"}, {"scene.gravity"}, {"character-control"}}
 		);
 
+		// Wormhole riders, doorway frames and the eye through a throat.
+		RegisterWormholeSystems(scheduler);
+
 		// **In `PreRender`, beside `ResolveAttachments`, and on whatever machine
 		// draws.** A limb's place is derived from a root the solver moved this
 		// tick on a server and that interpolation moved this *frame* on a
 		// client - posing in the simulation would leave a client's limbs a frame
 		// behind their own body, which reads as a character sliding out of its
 		// own arms.
-		// **After the solver, because what is tested is where the tick ended.**
-		// A crossing is the segment between where a body started the tick and
-		// where it finished it - `scene::CrossPortals` says why a position test
-		// alone misses at walking speed - so this has to run once the body has
-		// actually been moved.
-		// **Before the solver, because it decides what the solver does.** A
-		// portal's pane is an ordinary part and an ordinary part collides, so
-		// a character walked into the picture and stopped there - and
-		// `character.portal` below, which tests whether a body's step *crossed*
-		// the plane, could never fire for a body the solver had parked on it.
-		//
-		// **Its own entry rather than composed, and the phase is what makes
-		// that safe.** Nothing else in `PreSimulation` reads `Collider::Trigger`
-		// - physics reads it in `Simulation` and `PostSimulation` - so the
-		// ordering the scheduler does not give is ordering nothing here needs.
-		// The composition argument below applies to systems that read each
-		// other's writes within a phase, and this reads nobody's.
-		scheduler.Add("portal.open", ecs::Phase::PreSimulation, [](ecs::Store &store) {
-			if (IsPhysicsPaused(store)) return;
-			(void)scene::OpenPortals(store);
-		});
-
-		scheduler.Add("character.portal", ecs::Phase::PostSimulation, [](ecs::Store &store) {
-			if (IsPhysicsPaused(store)) return;
-			(void)scene::CrossPortals(store);
-		});
-
-		// Wormhole riders, doorway frames and the eye through a throat.
-		RegisterWormholeSystems(scheduler);
-
 		scheduler.Add("character.pose", ecs::Phase::PreRender, [](ecs::Store &store) {
 			if (IsPhysicsPaused(store)) return;
 			(void)scene::PoseCharacters(store);

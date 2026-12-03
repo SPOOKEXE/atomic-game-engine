@@ -1188,9 +1188,9 @@ namespace client {
 		// tick's `PreSimulation` has already run.
 		//
 		// **On every world this program presents, replica or not.** The
-		// authority takes its own counter inside `CrossPortals`, so this is an
-		// integer compare that finds nothing there - and a client, which never
-		// runs `CrossPortals` at all, is exactly the case that needs it.
+		// authority takes its own counter when it moves a body through a
+		// wormhole, so this is an integer compare that finds nothing there - and
+		// a client, which never moves the body itself, is the case that needs it.
 		scheduler.Add("snap-portal-transit", Phase::PreRender, [](Store &world) {
 			(void)engine::scene::SnapPortalTransit(world);
 		});

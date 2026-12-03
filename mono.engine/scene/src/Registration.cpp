@@ -1864,19 +1864,6 @@ namespace engine::scene {
 		// it was the only one left after the other four were named.
 		ecs::Components::Register<Sun>("scene.Sun");
 
-		// **`PortalProxy` had no name until v0.19, and that made a live rule
-		// dead.** `replication/src/Defaults.cpp` has tested for
-		// `"scene.PortalProxy"` in `LocalToTheClient` since portals landed, and
-		// the component was registering under the compiler's spelling of the
-		// type - so the string never matched and every proxy was replicated.
-		// The comment beside that test says what it costs: a proxy is made and
-		// unmade inside one tick, so replicating one is a create and a destroy
-		// per proxy per tick on the wire, describing geometry the client
-		// already has on the other side of the pane.
-		//
-		// Named here, so the rule that was always meant to apply now does.
-		ecs::Components::Register<PortalProxy>("scene.PortalProxy");
-
 		ecs::Components::Register<Transform>("scene.Transform", TransformWire());
 		ecs::Components::Register<PreviousTransform>("scene.PreviousTransform");
 		ecs::Components::Register<Bounds>("scene.Bounds");
@@ -2283,7 +2270,6 @@ namespace engine::scene {
 			}
 		);
 		ecs::Components::Register<PortalCrossingState>("scene.PortalCrossing");
-		ecs::Components::Register<PortalRim>("scene.PortalRim");
 
 		// **The three the player pipeline added, appended for this list's
 		// standing reason.** Component ids are a dense counter and an archetype
@@ -2373,7 +2359,7 @@ namespace engine::scene {
 		// after the seal aborts the process. A component declared and left to
 		// register itself is a component that works in a unit test and takes down
 		// every host the first time a game file carries one. That is the failure
-		// `scene.Sun`, `scene.PortalProxy` and `physics.PoppercamState` were all
+		// `scene.Sun` and `physics.PoppercamState` were both
 		// found in at v0.19.
 		//
 		// *Nothing reads them yet*, which is decision 16: a surface may ship

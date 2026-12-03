@@ -275,20 +275,10 @@ namespace engine::physics {
 
 	// The same, carrying on out of the far side of any portal in the way.
 	//
-	// **A body standing in a seam is standing on two floors, and one ray only
-	// ever found one of them.** A pane is a hole - `scene::OpenPortals` takes
-	// its collider out of the solver so a body can be inside it - so a character
-	// halfway through has its feet over the near room's floor for as long as its
-	// centre is on the near side, and over nothing at all the moment the near
-	// room's floor stops at the doorway. `GroundCharacters` then reports "not
-	// grounded" for a character visibly standing on something, which is a
-	// character that falls out of the world in the one metre where it should not.
-	//
-	// So the ray goes through: what it has left when it reaches the glass is
-	// cast again from the far pane, through the same map a crossing body and the
-	// camera go through. The hit comes back with its distance measured from the
-	// *original* origin, so a caller comparing against its own reach needs to
-	// know nothing about the hole.
+	// What the ray has left when it reaches a linked pane is cast again from
+	// the far pane, through the map the pane's picture is drawn with. The hit
+	// comes back with its distance measured from the *original* origin, so a
+	// caller comparing against its own reach needs to know nothing about the hole.
 	//
 	// **`Position` and `Normal` are on the far side, in the far side's space**,
 	// which is the honest answer and the useful one: a floor's normal is what a

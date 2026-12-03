@@ -916,8 +916,6 @@ namespace client {
 		// The rows now hold one complete received tick. Index them once here,
 		// rather than rebuilding moving colliders at the presentation frame rate,
 		// so the local poppercam queries the same geometry the replica draws.
-		// Portal openings derive from the received links before camera queries use them.
-		(void)engine::scene::OpenPortals(store);
 		engine::physics::SyncBroadphase(store);
 	}
 

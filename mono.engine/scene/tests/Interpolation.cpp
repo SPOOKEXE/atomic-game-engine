@@ -120,7 +120,7 @@ TEST_CASE("a viewer that has already seen the crossing does nothing", "[scene][i
 	Store store("interpolation.authority");
 
 	// **This is the authority's state, and it is the case the design turns
-	// on.** `CrossPortals` maps `PreviousTransform` through the seam - which
+	// on.** The crossing maps `PreviousTransform` through the throat - which
 	// keeps the whole tick's motion, expressed in the destination room - and
 	// then takes the counter itself. A snap here would throw that away and
 	// stand the body still for the rest of the tick, which is the behaviour

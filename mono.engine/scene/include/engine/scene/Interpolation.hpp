@@ -34,9 +34,9 @@ namespace engine::scene {
 	// through a hole since this host last drew it.
 	//
 	// **The other half of the crossing fix, and the half that crosses a
-	// machine.** `CrossPortals` maps a crossing body's `PreviousTransform`
-	// through the seam so the frames between one tick and the next blend inside
-	// the destination room. That is right and it is local: `PreviousTransform`
+	// machine.** The wormhole crossing maps a body's `PreviousTransform`
+	// through the throat so the frames between one tick and the next blend
+	// inside the destination room. That is right and it is local: `PreviousTransform`
 	// has no wire form, so a client receives a `Transform` that has jumped a
 	// hundred units while holding a previous one from the room the body left,
 	// and blends straight across the gap. At three frames to a tick the

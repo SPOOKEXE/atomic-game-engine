@@ -18,6 +18,7 @@
 #include <engine/scene/environment/Sunlight.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -39,6 +40,7 @@ namespace engine::scene {
 		using surface_camera_detail::FaceFrame;
 		using surface_camera_detail::FaceOf;
 		using surface_camera_detail::GatherSeams;
+		using surface_camera_detail::NearestCrossing;
 		using surface_camera_detail::PI;
 		using surface_camera_detail::ReachOf;
 		using surface_camera_detail::ScaleBetween;
@@ -217,16 +219,6 @@ namespace engine::scene {
 		// this frame, and it can differ between two frames in which nothing
 		// moved.
 		//
-		// **One function because two disagreeing is what a flipped camera is.**
-		// The body's crossing and the third-person camera arm's are the same
-		// question asked about two ends of the same rig, and they used to be two
-		// loops - this one picking the nearest and `CrossPortals` picking the
-		// first. On any frame the two chose differently, the body went through
-		// one hole and the eye through another: the view snapped somewhere the
-		// character was not, on some crossings and not others, with nothing
-		// about the crossing to distinguish them. Intermittent by construction,
-		// because the thing that decided it was archetype order.
-		//
 		// @param holes The gathered seams.
 		// @param from  Where the segment starts.
 		// @param to    Where it ends.
@@ -270,6 +262,47 @@ namespace engine::scene {
 			hop = PortalHop{through, share, seam.Pane, seam.Far};
 		}
 		return found;
+	}
+
+	bool PortalCrossing(ecs::Store &store, const Vector3 &from, const Vector3 &to, PortalHop &hop) {
+		// **Gathered once per world state, not once per ray.** A character casts
+		// several portal rays a tick and every one used to walk every portal and
+		// recompute its faces. The seams are a function of the portals, the
+		// cameras, the placements and sizes of their panes, and the hierarchy,
+		// so the list is reused while none of those has moved. A component whose
+		// mutable pointer has escaped cannot vouch for itself and is gathered
+		// fresh every time, which is the old behaviour.
+		struct SeamCache {
+			uint64_t Identity = 0;
+			uint64_t Layout = 0;
+			std::array<uint64_t, 4> Versions{};
+			bool Valid = false;
+			std::vector<PortalSeam> Seams;
+		};
+		static thread_local SeamCache cache;
+		const std::array<ecs::ComponentId, 4> inputs{
+			ecs::Components::Of<Portal>(),
+			ecs::Components::Of<SurfaceCamera>(),
+			ecs::Components::Of<Transform>(),
+			ecs::Components::Of<Bounds>(),
+		};
+		std::array<uint64_t, 4> versions{};
+		bool trusted = true;
+		for (size_t at = 0; at < inputs.size(); at++) {
+			trusted = trusted && !store.ComponentMutationEscaped(inputs[at]);
+			versions[at] = store.ComponentMutationVersion(inputs[at]);
+		}
+		const bool fresh = trusted && cache.Valid && cache.Identity == store.Identity() &&
+						   cache.Layout == store.LayoutRevision() && cache.Versions == versions;
+		if (!fresh) {
+			// A crossing returns entities and geometry, never the presentation paths.
+			GatherSeams(store, cache.Seams, false);
+			cache.Identity = store.Identity();
+			cache.Layout = store.LayoutRevision();
+			cache.Versions = versions;
+			cache.Valid = trusted;
+		}
+		return NearestCrossing(cache.Seams, from, to, hop) != nullptr;
 	}
 
 	SeamTransform SeamMapping(const PortalSeam &seam) {
@@ -370,23 +403,6 @@ namespace engine::scene {
 			return 0.0f;
 		}
 		return std::min(nearestSeam * 0.5f, EDGE_ON_MARGIN);
-	}
-
-	bool SeamCarries(const PortalSeam &seam, const Vector3 &at) {
-		if (SeamOffset(seam, at) >= 0.0f) {
-			return false;
-		}
-
-		const float firstLength = std::sqrt(seam.First.Dot(seam.First));
-		const float secondLength = std::sqrt(seam.Second.Dot(seam.Second));
-		if (firstLength <= 0.0f || secondLength <= 0.0f) {
-			return false;
-		}
-
-		const Vector3 offset = at - seam.Centre;
-
-		return std::abs(offset.Dot(seam.First) / firstLength) <= firstLength &&
-			   std::abs(offset.Dot(seam.Second) / secondLength) <= secondLength;
 	}
 
 	bool SeamStraddled(const PortalSeam &seam, const Vector3 &at, float reach) {

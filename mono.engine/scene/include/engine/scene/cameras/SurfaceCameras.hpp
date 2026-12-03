@@ -159,11 +159,6 @@
 // which is what used to make the fit a step function and read as the mirror
 // flashing.
 //
-// **A portal can be walked through.** Traversal is `CrossPortals`, the body's
-// half, with the eye carried by `PortalCrossing` and the yaw by `PortalTransit`
-// - and none of it knows what a `SurfaceCamera` is, which is why none of it
-// changed when the picture moved to a pass of its own.
-//
 // **A cross-world pane is still a frame behind, and now it is the only thing
 // that is.** Its texture is written by the surface pass and read on the next
 // one; a same-world hole resolves inside the frame, deepest first.
@@ -686,14 +681,6 @@ namespace engine::scene {
 
 	// One portal, as the rectangle a crossing is tested against.
 	//
-	// **One description of a hole, for the three passes that need one.** A body
-	// walking through (`CrossPortals`), a body *half* through and therefore
-	// drawn on both sides (`engine::render::CollectInstances`), and a body half through
-	// and therefore standing on both floors (`physics::GhostPortalBodies`) are
-	// the same rectangle asked three questions. They disagreed the moment there
-	// were three copies of it, and what that looks like is a character that
-	// falls through a floor it is visibly standing on.
-	//
 	// @since v0.15
 	struct PortalSeam {
 		// The pane's plane: a point on it and its face's unit normal.
@@ -812,14 +799,6 @@ namespace engine::scene {
 
 		// Local routing data. Encoders write the text when a crossing leaves this store.
 		core::Name DestinationWorld;
-	};
-
-	// The four invisible static colliders that keep an opened pane's finite edge
-	// physical. The pane itself becomes a trigger so the aperture can be crossed;
-	// these rows retain the narrow perimeter until the portal closes.
-	struct PortalRim {
-		// Static collider entities forming the aperture perimeter.
-		std::array<ecs::Entity, 4> Parts{};
 	};
 
 	// The map from one side of a seam to the far side.
@@ -1027,30 +1006,9 @@ namespace engine::scene {
 	// @since v0.15
 	float PortalClipBias(float nearestSeam);
 
-	// Whether a point has gone through the hole.
-	//
-	// **A point rather than a body, which is what makes it a different question
-	// from `SeamStraddled`.** A body has a size, straddles a plane and is cut by
-	// it; a point is on one side or the other and belongs wholly to whichever
-	// space that is. A particle is the case this exists for - a torch's flame
-	// carried into a doorway has some of its sparks on this side of the plane
-	// and some past it, and the ones past it are in the far room and are drawn
-	// there.
-	//
-	// **Behind the pane's face *and* inside its rectangle**, with no widening.
-	// The widening `SeamStraddled` applies is slack for a body's reach, and a
-	// point has none - a spark a stud to the side of a doorway has not gone
-	// through the doorway, it is beside it.
-	//
-	// @param seam The portal.
-	// @param at   The point.
-	// @return Whether it is on the far side of the hole.
-	// @since v0.15
-	bool SeamCarries(const PortalSeam &seam, const core::Vector3 &at);
-
 	// Whether a box centred on `at` reaches across the seam inside its rectangle.
 	//
-	// **The straddle test, which is not the crossing test.** `CrossPortals` asks
+	// **The straddle test, which is not the crossing test.** A crossing asks
 	// whether a *segment* changed sides between two ticks; this asks whether a
 	// body is in the pane *right now*, which is the state a clone exists for. A
 	// body can be in the seam for a hundred ticks without ever crossing.
@@ -1072,124 +1030,6 @@ namespace engine::scene {
 	// @since v0.15
 	size_t GatherPortalSeams(ecs::Store &store, std::vector<PortalSeam> &seams);
 
-	// Moves anything that walked into a portal out of the pane it leads to.
-	//
-	// **`D00112`, and the character controller is what it was waiting for.** A
-	// portal has drawn correctly since v0.14 and nothing could go through one,
-	// because nothing in this engine had a body to move - the deferral says so
-	// in as many words. This is the other half, and it is four lines of
-	// arithmetic because the hard part was already done: the transform that maps
-	// the source pane onto the destination is the *same* one `AimSurfaceCameras`
-	// puts the camera through, so a body crossing is multiplied by exactly what
-	// the picture was.
-	//
-	// **Derived here rather than read off `SurfaceLens::Mapping`.** That
-	// component is presentation - it is fitted to the local eye and
-	// `replication::LocalToTheClient` keeps it off the wire - so a dedicated
-	// server, which never aims a surface at all, has no lens to read. Traversal
-	// is simulation and must not depend on anything a headless host skips.
-	//
-	// **A crossing is a segment, not a position**, which is what makes it work
-	// at speed. A character walking at sixteen metres a second covers a quarter
-	// of a metre a tick, and a test that asked "is it inside the pane now" would
-	// miss the tick it was on either side of. `PreviousTransform` is where it
-	// was when the tick started, and the test is whether the line between the
-	// two changes sign through the pane's plane inside the pane's rectangle.
-	//
-	// **Velocity is mapped too, and forgetting it is the bug that looks like
-	// physics.** The body arrives at the far pane with the speed it had, aimed
-	// the way it was aimed - in the old frame. Without the rotation it walks out
-	// of the destination sideways, or backwards through the hole it just came
-	// out of, which reads as the portal spitting people back.
-	//
-	// **Both halves of `scene::Motion`, and the spin takes the rotation without
-	// the scale.** `Angular` went four versions unmapped because the case is
-	// invisible between two upright panes: the seam's destination is built from
-	// the far pane's normal with a canonical up and the half-turn is a yaw, so
-	// any two walls compose to a map that leaves `Y` alone. Put a hole in a floor
-	// and a tumbling crate comes out spinning about the wrong axis. Radians per
-	// second carry no length, so a hole that halves a body halves the radius and
-	// halves the speed of every point on it and the rate is unchanged - which
-	// makes this the one thing crossing a scaled seam that `PortalSeam::Scale`
-	// must not touch.
-	//
-	// **And the body is resized when the two panes are not the same size**,
-	// which is what makes a room bigger on the inside something the simulation
-	// agrees with rather than something the pane draws. A crosser's `Bounds`,
-	// its speed, and - for a character - its humanoid's height, radius, walk and
-	// jump speeds, ground tolerance and every limb's box and rest offset are all
-	// multiplied by `PortalSeam::Scale`. Go through the small end and you are
-	// small; come back the other way and the reciprocal puts you back, exactly,
-	// because the scale of a pair is the ratio of two measurements that have not
-	// changed.
-	//
-	// **Gravity is not scaled, and that is a decision rather than an
-	// oversight.** CodeParade's demo multiplies it by the crosser's accumulated
-	// scale so that shrinking is imperceptible, which is right for a gag about a
-	// tunnel and wrong here: there is one world, `scene::Gravity` is its
-	// property, and a small thing in it should fall the way a small thing falls.
-	// What that looks like is the correct thing - walk into the large end and
-	// the room becomes vast and your jumps become small, which is the whole
-	// point of having gone through.
-	//
-	// **So is the camera's yaw, when the body crossing is the one it follows**,
-	// and that is the same bug a third time. A player's view direction is
-	// `CameraController::Angles` rather than any transform this pass moves, so
-	// a pair of panes that turns a corner used to leave the eye pointing the way
-	// it came in while the body walked the other way - the view snapping to a
-	// wall on the frame you cross, and W walking you sideways afterwards,
-	// because `ReadMoveIntent` is relative to that same yaw. Only the yaw is
-	// turned, and only for the active camera's resolved subject; a headless host has no
-	// controller and does nothing.
-	//
-	// **Runs in `PostSimulation`, after the solver has moved the body**, so what
-	// is tested is where the tick actually ended rather than where it was
-	// heading. `physics::RegisterCharacterSystems` installs it.
-	//
-	// @param store The world.
-	// The active free or scriptable camera is included. Subject cameras use
-	// `PlaceCamera`'s portal-aware arm instead, so the two paths never move one
-	// eye twice.
-	//
-	// @return How many bodies and active cameras crossed. Zero in a scene with no portal.
-	// @since v0.14
-	size_t CrossPortals(ecs::Store &store);
-
-	// Where a straight line ends up when a portal is in the way of it.
-	//
-	// **The segment test `CrossPortals` runs on a body, offered to anything
-	// else that travels in a straight line.** The one caller today is
-	// `PlaceCamera`, and the bug it exists to close is worth naming because it
-	// makes a working portal look broken: a third-person camera sits several
-	// metres behind its subject, so the frame a character walks through a hole
-	// is the frame the *body* is on one side and the *eye* is still on the
-	// other. What that looks like is the character teleporting away from the
-	// camera and turning as it goes - a hole that spits people out sideways
-	// rather than one you walk through. Putting the arm through the same map
-	// carries the eye with it, and the view that results is the one a player
-	// expects for a different reason as well: standing at a hole in third
-	// person, you see yourself in it, from the far side.
-	//
-	// **One hop, and deliberately.** A camera arm that crossed two holes in one
-	// segment would need the map composed in order and the rectangle tested in
-	// the mapped frame; a hole close enough behind another to do that is a hole
-	// the arm is already inside. The first crossing found wins.
-	//
-	// @param store   The world.
-	// @param from    Where the line starts - for a camera, the head.
-	// @param to      Where it would end without a portal in the way.
-	// @param through The map from this side to the far side, written only when
-	//                the answer is true. Apply it to *both* the far end and the
-	//                direction, exactly as a body's placement and velocity are -
-	//                and mind which of `SeamTransform`'s four applications each
-	//                of those is, because a hole may change size as well as
-	//                place.
-	// @return Whether the segment went through a hole rather than past one.
-	// @since v0.15
-	bool PortalCrossing(
-		ecs::Store &store, const core::Vector3 &from, const core::Vector3 &to, SeamTransform &through
-	);
-
 	// One segment's meeting with one pane, in full.
 	//
 	// **What a ray needs and a body does not.** A body is teleported whole and
@@ -1199,7 +1039,7 @@ namespace engine::scene {
 	//
 	// @since v0.15
 	struct PortalHop {
-		// The map from this side to the far side. `CrossPortals`' `through`.
+		// The map from this side to the far side.
 		SeamTransform Through;
 
 		// Where along `from`→`to` the plane was met, as a fraction.
@@ -1208,9 +1048,8 @@ namespace engine::scene {
 		// The pane that was met.
 		//
 		// **Because a portal's own pane is the one thing a ray through it must
-		// look past.** `OpenPortals` leaves the collider in place as a trigger -
-		// contacts are still reported and `Raycast` still answers with it - so
-		// the nearest thing in front of every hole is the hole.
+		// look past.** The pane's collider still answers `Raycast`, so the
+		// nearest thing in front of every hole is the hole.
 		ecs::Entity Pane = ecs::NULL_ENTITY;
 
 		// The pane at the far end, which the same rule applies to.
@@ -1234,70 +1073,15 @@ namespace engine::scene {
 		size_t &seamIndex
 	);
 
-	// The same crossing, described rather than just mapped.
-	//
-	// **The nearest pane wins**, which the plainer form did not have to decide
-	// because nothing could tell its answers apart.
+	// The nearest same-world pane a segment goes through, from a seam list
+	// cached per world state. `physics::RaycastThroughPortals` asks it per ray.
 	//
 	// @param store The world holding the panes.
 	// @param from  Where the segment starts, in world space.
 	// @param to    Where it ends.
 	// @param hop   Filled when the answer is true, untouched otherwise.
-	// @since v0.15
 	bool
 	PortalCrossing(ecs::Store &store, const core::Vector3 &from, const core::Vector3 &to, PortalHop &hop);
-
-	// Pushes a point out of any portal pane it is standing in the plane of.
-	//
-	// Local and cross-world captures use the same small clearance around the
-	// oblique clipping plane. A point moves to its nearer side; exactly on the
-	// plane counts as behind. Only the first containing pane is resolved, so
-	// intersecting mouths cannot push the point in conflicting directions.
-	//
-	// @param store The world.
-	// @param at    The point, moved only when it is inside a pane.
-	// @return Whether it was moved.
-	// @since v0.15
-	bool ClearOfPanes(ecs::Store &store, core::Vector3 &at);
-
-	// Stops a portal's pane from solving contacts, so a body can be inside it.
-	//
-	// **A hole you cannot stand in is a picture of a hole.** The pane is an
-	// ordinary `Part` and an ordinary part collides, so the solver stopped a
-	// character dead on the surface of every portal in the engine. `CrossPortals`
-	// then never fired: it tests whether the segment between where a body started
-	// the tick and where it finished changes sign through the pane, and a body
-	// the solver parked *on* the plane never changes sign. Traversal was
-	// implemented, tested and unreachable - the wall in front of it was the pane
-	// itself.
-	//
-	// What that looks like is the thing to recognise: walking into a portal
-	// stops you at the picture, and the far room stays a painting on a wall. An
-	// immersive portal has to let the body straddle the plane - half in each
-	// space, which is the frame everybody screenshots.
-	//
-	// **`Collider::Trigger` rather than removing the collider**, which is
-	// `CanCollide = false` and exactly what it is for: contacts are still
-	// reported, so a script can know somebody is in the hole, and no impulse is
-	// solved, so nothing pushes them out of it. Removing the collider outright
-	// would also take the pane out of `Raycast`, and `physics::GroundCharacters`
-	// casts through the world - a portal that stopped answering queries is a
-	// portal you fall through the floor beside.
-	//
-	// A disabled portal closes its pane again when no other enabled portal camera
-	// shares that pane. This keeps the solid wall, the picture, seam cloning and
-	// traversal under the same `Portal::Enabled` decision.
-	//
-	// **A rule and not an authoring note.** It would be one line in each scene
-	// that builds a portal, and every scene would have to know it; a hole that
-	// collides is never what anybody meant. Idempotent, so a settled world pays
-	// one component read per portal per tick and writes nothing.
-	//
-	// @param store The world.
-	// @return How many panes were opened. Zero once every portal in the world
-	//         has been, which is every tick after the first.
-	// @since v0.14
-	size_t OpenPortals(ecs::Store &store);
 
 	// Appends a thin translucent bar lying on each face a surface camera
 	// projects off.

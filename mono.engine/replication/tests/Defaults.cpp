@@ -371,7 +371,7 @@ TEST_CASE("the viewer's own portal snap is not the authority's", "[replication][
 	CHECK(LocalToTheClient("scene.PortalTransitSeen"));
 
 	// What the crossing itself is stays shared: `scene.PortalTransit` is a fact
-	// about the body, written by `CrossPortals` on the authority, and it is what
+	// about the body, written by the crossing on the authority, and it is what
 	// tells a client a crossing happened at all.
 	CHECK_FALSE(LocalToTheClient("scene.PortalTransit"));
 

@@ -1027,7 +1027,6 @@ TEST_DEPENDS("studio.proceduralpaneladapter")
 using engine::world::WorldId;
 using studio::CameraRelativeMovement;
 using studio::CanvasForViewport;
-using studio::CarryViewportCamera;
 using studio::ChooseViewportFor;
 using studio::CreateRuntimeCamera;
 using studio::DefaultViewportCamera;
@@ -3993,52 +3992,6 @@ TEST_CASE("fly movement uses the camera's full basis", "[studio][viewports][came
 
 	const engine::core::Vector3 combined = CameraRelativeMovement(rotation, 1.0f, -1.0f, 1.0f);
 	CHECK(combined == rotation.LookVector() - rotation.RightVector() + rotation.UpVector());
-}
-
-TEST_CASE("a free viewport camera is carried through a portal", "[studio][viewports][camera][portal]") {
-	using engine::core::CFrame;
-	using engine::core::Name;
-	using engine::core::Vector3;
-	using engine::ecs::Entity;
-	using engine::ecs::Store;
-
-	engine::scene::RegisterSceneClasses();
-	Store store("viewport-portal");
-
-	engine::scene::PartDesc nearDesc;
-	nearDesc.Size = Vector3{8.0f, 8.0f, 0.4f};
-	nearDesc.Frame = CFrame(Vector3::Zero);
-	nearDesc.Simulated = false;
-	const Entity nearPane = engine::scene::MakePart(store, nearDesc);
-
-	engine::scene::PartDesc farDesc = nearDesc;
-	farDesc.Frame =
-		CFrame(Vector3{100.0f, 0.0f, 0.0f}) * CFrame::Angles(0.0f, std::numbers::pi_v<float> / 2.0f, 0.0f);
-	const Entity farPane = engine::scene::MakePart(store, farDesc);
-
-	const Entity hole = store.CreateInstance(engine::ecs::Classes::Find(Name("SurfaceCamera")), "Hole");
-	engine::scene::SurfaceCamera surface;
-	surface.Face = engine::scene::NormalId::Back;
-	surface.Surface = 0;
-	store.Set(hole, surface);
-	store.Set(hole, engine::scene::Portal{farPane});
-	REQUIRE(store.SetParent(hole, nearPane));
-
-	const CFrame previous = CFrame::LookAt(Vector3{0.0f, 0.0f, 1.0f}, Vector3{0.0f, 0.0f, 0.0f});
-	ViewportCameraPose pose;
-	pose.Frame = CFrame::LookAt(Vector3{0.0f, 0.0f, 0.1f}, Vector3{0.0f, 0.0f, -1.0f});
-
-	engine::scene::SeamTransform through;
-	REQUIRE(engine::scene::PortalCrossing(store, previous.Position, pose.Frame.Position, through));
-	const CFrame mapped = through.Place(pose.Frame);
-
-	REQUIRE(CarryViewportCamera(store, previous, pose));
-	CHECK((pose.Frame.Position - mapped.Position).Magnitude() < 0.05f);
-	CHECK(pose.Frame.LookVector().Dot(mapped.LookVector()) > 0.9999f);
-	CHECK(pose.Frame.Position.X > 90.0f);
-
-	const CFrame rebuilt = CFrame::Angles(pose.Pitch, pose.Yaw, 0.0f);
-	CHECK(rebuilt.LookVector().Dot(pose.Frame.LookVector()) > 0.9999f);
 }
 
 TEST_CASE("selecting the current direction gizmo axis flips the view", "[studio][viewports][camera]") {

@@ -2979,7 +2979,7 @@ namespace engine::script {
 						if (!begun && !duplicate) ENGINE_WARN("portal crossing refused: {}", failure);
 					}
 				},
-				ecs::SystemOrder{{}, {}, {"character.portal"}, {"physics.contacts"}}
+				ecs::SystemOrder{{}, {}, {"wormhole.ride"}, {"physics.contacts"}}
 			);
 	}
 	std::vector<PortalTransferReceipt> PortalTransferReceipts(const ecs::Store &store) {

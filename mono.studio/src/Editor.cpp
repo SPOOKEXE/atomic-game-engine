@@ -3958,7 +3958,7 @@ namespace studio {
 		// `client::InstallPresentation`, which installs the input system and
 		// then `physics::RegisterCharacterSystems` beside it; a second call here
 		// registered the whole chain twice, so `character.link`,
-		// `character.control`, `character.portal` and `character.pose` each ran
+		// `character.control` and `character.pose` each ran
 		// twice per tick against the same rows. It was not what stopped a
 		// character walking, but it doubled the ground query and the step for
 		// every character in the editor, and a live `profile_frame` listing the

@@ -1889,10 +1889,7 @@ namespace engine::render {
 		portals.clear();
 
 		// **`GatherPortalSeams`, and never a second measurement of the same
-		// hole.** The rectangle and the map are what `CrossPortals` moves a body
-		// through; a picture that derived them its own way would be a picture
-		// that disagrees with where somebody comes out, which is the exact class
-		// of bug that made the camera and the body pick different panes.
+		// hole.** Every reader of a pane takes its rectangle and map from there.
 		static thread_local std::vector<scene::PortalSeam> seams;
 		if (scene::GatherPortalSeams(store, seams) == 0) {
 			return 0;

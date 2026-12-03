@@ -327,7 +327,6 @@ namespace {
 
 			link(nearPane, farPane, "NearHole");
 			link(farPane, nearPane, "FarHole");
-			REQUIRE(engine::scene::OpenPortals(World) == 2);
 			Reindex();
 		}
 
@@ -378,10 +377,9 @@ TEST_CASE(
 }
 
 TEST_CASE("poppercam looks through a portal instead of pulling up to its pane", "[physics][characters]") {
-	// Portal panes keep trigger colliders so contacts still report crossings.
-	// A plain ray sees that glass first and turns a valid camera arm into an
-	// occlusion. The portal-aware query spends the rest of the arm in the far
-	// room and leaves the desired distance alone when nothing there blocks it.
+	// Portal panes keep their colliders. A plain ray sees that glass first and turns a valid camera arm into
+	// an occlusion. The portal-aware query spends the rest of the arm in the far room and leaves the desired
+	// distance alone when nothing there blocks it.
 	Occludable world;
 	world.Portal(5.0f);
 

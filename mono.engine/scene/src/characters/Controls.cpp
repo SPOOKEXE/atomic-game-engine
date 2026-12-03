@@ -347,31 +347,6 @@ namespace engine::scene {
 			controller->OccludedDistance >= 0.0f ? controller->OccludedDistance : controller->Distance;
 		CFrame pose = CameraOrbit(*controller, root, distance);
 
-		// The arm goes through a portal if one is in the way of it. A following
-		// eye must reach the same room the pane projects, rather than stopping in
-		// the room its subject just left. Put it through the same map as a body's
-		// placement and velocity, so it arrives behind the character on the far
-		// side of the portal.
-		// First person has no arm and therefore no crossing.
-		// Place carries the position with scale and rotates every camera axis,
-		// preserving roll when the arm passes through a tilted seam.
-		SeamTransform carried;
-		if (engine::scene::PortalCrossing(store, head, pose.Position, carried)) {
-			pose = carried.Place(pose);
-		}
-		// **And never left standing in the glass.** The crossing above answers
-		// which room the eye is in; it does not stop the eye landing *inside*
-		// the pane, which an arm swung into a doorway or a first-person walk up
-		// to one both do. A surface camera constructed from a viewpoint in its
-		// own plane has no half-space to clip and no bounded fit, and the pane
-		// fills the screen with a smear. `ClearOfPanes` is the same rule a body
-		// already gets from its landing clearance, applied to the eye.
-		//
-		// **After the crossing rather than before it**, because it is the eye's
-		// final resting place that has to be out of the seam - pushing it clear
-		// first and then mapping it through a hole would put it back in.
-		(void)engine::scene::ClearOfPanes(store, pose.Position);
-
 		store.Set(active->Entity, Transform{pose});
 		return true;
 	}

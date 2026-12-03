@@ -501,10 +501,8 @@ namespace engine::physics {
 		}
 
 		// **The pane is not a wall to a ray that goes through it**, and it is
-		// the nearest thing in front of every hole. `OpenPortals` leaves the
-		// collider in place as a trigger so contacts are still reported, so
-		// without this line every portal ray stops on the glass and the
-		// continuation below never runs once.
+		// the nearest thing in front of every hole. Without this line every
+		// portal ray stops on the glass and the continuation below never runs.
 		//
 		// **Only once a crossing is known**, so a ray that meets the pane
 		// outside its rectangle - the frame, the edge, the wall the hole is cut
@@ -532,8 +530,7 @@ namespace engine::physics {
 		// like the hole being crooked.** A pane pair that turns a corner sends
 		// the remainder off along the axis it came in on, so the ray leaves the
 		// far side aimed the way it entered the near one rather than the way the
-		// far pane faces - see `CrossPortals`, which is the same two lines about
-		// a body's placement and its velocity.
+		// far pane faces.
 		//
 		// **`Rotate` and not `Carry` for the direction**, because `core::Ray`
 		// keeps a unit one and every distance it reports is measured along it. A

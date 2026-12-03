@@ -142,7 +142,6 @@ namespace {
 				};
 				link(near, far);
 				link(far, near);
-				Require(scene::OpenPortals(Store) == 2, "camera benchmark portal pair did not open");
 			}
 			if (IsGround(kind)) {
 				Humanoid = Store.CreateInstance(scene::HumanoidClass(), "Steering");
