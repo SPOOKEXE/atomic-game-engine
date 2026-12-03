@@ -494,11 +494,14 @@ namespace engine::deform {
 			(void)scene::SetLocalTransparency(store, state.Mesh, rest);
 		}
 
-		// Lifts each free particle within reach that is behind `body`'s surface
-		// (as it stands, posed and skinned), or nearer than `thickness`, out
-		// along the face normal; drops its inward motion and slows its sliding
-		// by `friction`.
-		void SurfaceContact(const ecs::Store &store, ecs::Entity body, ParticleSystem &system, float thickness, float friction) {
+		// Lifts each free particle within reach that came through `body`'s
+		// surface (as it stands, posed and skinned) this substep, or is nearer
+		// than `thickness`, out along the face normal; drops its inward motion
+		// and slows its sliding by `friction`. Held particles are left alone.
+		void SurfaceContact(
+			const ecs::Store &store, ecs::Entity body, ParticleSystem &system, std::span<const float> retention, float thickness,
+			float friction
+		) {
 			// Far enough to find a particle that crossed the surface this
 			// substep: its whole move, plus the thickness.
 			float moved = 0.0f;
@@ -507,10 +510,16 @@ namespace engine::deform {
 			const float reach = thickness * 4.0f + moved + 0.1f;
 			const auto contacts = scene::ClosestOnMeshMany(store, body, system.Positions, reach);
 			for (size_t p = 0; p < contacts.size() && p < system.Count(); ++p) {
-				if (!contacts[p] || system.InverseMasses[p] == 0.0f) continue;
+				// Held particles go where their pins put them, inside or not.
+				if (!contacts[p] || system.InverseMasses[p] == 0.0f || (p < retention.size() && retention[p] >= 1.0f)) continue;
 				const Vector3 normal = contacts[p]->Normal;
 				const float depth = (system.Positions[p] - contacts[p]->Position).Dot(normal);
 				if (depth >= thickness) continue;
+				// Only a particle that came from outside (or from within the
+				// thickness) this substep is lifted; one that was already
+				// deeper (a garment sewn a little under the skin) is left.
+				const float before = (system.Previous[p] - contacts[p]->Position).Dot(normal);
+				if (before < -thickness) continue;
 				system.Positions[p] = system.Positions[p] + normal * (thickness - depth);
 				const Vector3 motion = system.Positions[p] - system.Previous[p];
 				const float inward = motion.Dot(normal);
@@ -823,7 +832,7 @@ namespace engine::deform {
 				one.Substeps = 1;
 				for (int k = 0; k < settings.Substeps; ++k) {
 					torn += system.Step(state.Substep, one, colliders);
-					SurfaceContact(store, job.Contact, system, row.Thickness, row.Friction);
+					SurfaceContact(store, job.Contact, system, state.Retention, row.Thickness, row.Friction);
 				}
 			} else {
 				torn = system.Step(dt, settings, colliders);
