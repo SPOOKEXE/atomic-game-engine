@@ -18,6 +18,7 @@
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
 
 #include <glm/gtc/quaternion.hpp>
 
@@ -176,6 +177,11 @@ namespace engine::scene {
 		struct SpringState {
 			std::vector<Vector3> Position, Previous;
 			std::vector<CFrame> Base, Written;
+			// The SkinMesh part, its shape captured before any write, and
+			// whether that shape has been written over and a fit box added.
+			ecs::Entity Skin = ecs::NULL_ENTITY;
+			RestPose Captured;
+			bool SkinWritten = false, AddedFit = false;
 		};
 
 		std::map<std::pair<uint64_t, uint64_t>, SpringState> &Springs() {
@@ -192,14 +198,164 @@ namespace engine::scene {
 			const float l = std::sqrt(v.MagnitudeSquared());
 			return l > 1e-9f ? v / l : Vector3(0, -1, 0);
 		}
+
+		// Writes the captured shape back over a skinned mesh and drops the
+		// fit box the skinning added, then forgets the mesh.
+		void RestoreSkin(ecs::Store &store, SpringState &state) {
+			const ecs::Entity editable = state.Captured.Editable;
+			if (state.SkinWritten && store.Alive(editable)) {
+				const EditableMesh *mesh = store.Get<EditableMesh>(editable);
+				if (mesh && mesh->Positions.size() == state.Captured.Local.size())
+					(void)SetEditableVertexStream(
+						store, editable, EditableVertexStream::Position, std::as_bytes(std::span(state.Captured.Local))
+					);
+				if (state.AddedFit) store.Remove<EditableMeshFit>(editable);
+			}
+			state.SkinWritten = state.AddedFit = false;
+			state.Skin = ecs::NULL_ENTITY;
+			state.Captured = RestPose{};
+		}
+
+		// A unit dual quaternion: rotation Real, translation folded into Dual.
+		struct DualQuat {
+			glm::quat Real{0, 0, 0, 0}, Dual{0, 0, 0, 0};
+		};
+
+		DualQuat ToDual(const CFrame &frame) {
+			const glm::quat q = glm::normalize(frame.Rotation());
+			const glm::quat t(0.0f, frame.Position.X, frame.Position.Y, frame.Position.Z);
+			return {q, (t * q) * 0.5f};
+		}
+
+		// Dual-quaternion skins the SkinMesh's captured shape onto the chain's
+		// current bones (Kavan et al. 2007). Each joint's skin transform is
+		// the palette entry the renderer would build: the part's frame
+		// inverted, times the bone's world frame and InverseBind, its
+		// position divided by the skeleton's PoseScale.
+		void SkinOnChain(ecs::Store &store, ecs::Entity skin, const std::vector<ecs::Entity> &chain, SpringState &state) {
+			if (state.Skin != skin) RestoreSkin(store, state);
+			const bool live = skin != ecs::NULL_ENTITY && store.Alive(skin) && MeshIsEditable(store, skin);
+			if (!live) {
+				RestoreSkin(store, state);
+				return;
+			}
+			const ecs::Entity known = state.Captured.Editable;
+			const EditableMesh *mesh = known != ecs::NULL_ENTITY && store.Alive(known) ? store.Get<EditableMesh>(known) : nullptr;
+			if (state.Skin != skin || mesh == nullptr || mesh->Positions.size() != state.Captured.Local.size()) {
+				// A new vertex count is a new shape: nothing to write back, but
+				// the fit box goes so the new rest box replaces it.
+				if (state.AddedFit && store.Alive(known)) store.Remove<EditableMeshFit>(known);
+				state.SkinWritten = state.AddedFit = false;
+				if (!CaptureRestPose(store, skin, state.Captured) || state.Captured.Editable == ecs::NULL_ENTITY) {
+					state.Captured = RestPose{};
+					return;
+				}
+				state.Skin = skin;
+				mesh = store.Get<EditableMesh>(state.Captured.Editable);
+			}
+			const ecs::Entity editable = state.Captured.Editable;
+			const size_t n = state.Captured.Local.size();
+			if (mesh == nullptr || mesh->Positions.size() != n) return;
+
+			float poseScale = 1.0f;
+			if (const Skeleton *own = store.Get<Skeleton>(skin)) {
+				poseScale = own->PoseScale;
+			} else {
+				for (ecs::Entity e = store.ParentOf(chain[0]); e != ecs::NULL_ENTITY; e = store.ParentOf(e))
+					if (const Skeleton *rig = store.Get<Skeleton>(e)) {
+						poseScale = rig->PoseScale;
+						break;
+					}
+			}
+			const Transform *transform = store.Get<Transform>(skin);
+			const CFrame partInverse = (transform ? transform->Frame : CFrame()).Inverse();
+			std::map<uint16_t, DualQuat> palette;
+			for (const ecs::Entity e : chain) {
+				const Bone *bone = store.Get<Bone>(e);
+				CFrame frame = partInverse * (ResolveBone(store, e) * bone->InverseBind);
+				frame.Position = frame.Position * (1.0f / std::max(poseScale, 1e-6f));
+				palette[bone->Joint] = ToDual(frame);
+			}
+
+			if (!state.SkinWritten && store.Get<EditableMeshFit>(editable) == nullptr) {
+				// Fit by the rest box while written, so moving vertices do not
+				// move the whole mesh.
+				Vector3 low = n ? state.Captured.Local[0] : Vector3(), high = low;
+				for (const Vector3 &p : state.Captured.Local) {
+					low = Vector3(std::min(low.X, p.X), std::min(low.Y, p.Y), std::min(low.Z, p.Z));
+					high = Vector3(std::max(high.X, p.X), std::max(high.Y, p.Y), std::max(high.Z, p.Z));
+				}
+				store.Set(editable, EditableMeshFit{low, high});
+				state.AddedFit = true;
+				// Adding a component can move the mesh's row.
+				mesh = store.Get<EditableMesh>(editable);
+			}
+			const bool skinned = mesh->Joints.size() == n && mesh->Weights.size() == n;
+			const DualQuat identity{glm::quat(1, 0, 0, 0), glm::quat(0, 0, 0, 0)};
+			std::vector<Vector3> posed(state.Captured.Local);
+			for (size_t v = 0; v < n && skinned; ++v) {
+				const EditableJoints &joints = mesh->Joints[v];
+				const EditableWeights &weights = mesh->Weights[v];
+				float total = 0.0f;
+				for (const float w : weights)
+					total += std::max(w, 0.0f);
+				if (!(total > 0.0f)) continue;
+				const float norm = total > 1.0f ? 1.0f / total : 1.0f;
+				DualQuat sum;
+				bool first = true;
+				glm::quat pivot;
+				auto add = [&](const DualQuat &dq, float w) {
+					if (first) {
+						pivot = dq.Real;
+						first = false;
+					}
+					// Same hemisphere as the first, so the blend takes the short way.
+					const float sign = glm::dot(pivot, dq.Real) < 0.0f ? -w : w;
+					sum.Real = sum.Real + dq.Real * sign;
+					sum.Dual = sum.Dual + dq.Dual * sign;
+				};
+				float used = 0.0f;
+				for (size_t k = 0; k < 4; ++k) {
+					const float w = std::max(weights[k], 0.0f) * norm;
+					if (w <= 0.0f) continue;
+					const auto found = palette.find(joints[k]);
+					add(found == palette.end() ? identity : found->second, w);
+					used += w;
+				}
+				if (used < 1.0f) add(identity, 1.0f - used);
+				const float length = glm::length(sum.Real);
+				if (!(length > 1e-9f)) continue;
+				const glm::quat real = sum.Real / length, dual = sum.Dual / length;
+				const glm::quat t = (dual * 2.0f) * glm::conjugate(real);
+				const Vector3 &p = state.Captured.Local[v];
+				const glm::vec3 turned = real * glm::vec3(p.X, p.Y, p.Z);
+				posed[v] = Vector3(turned.x + t.x, turned.y + t.y, turned.z + t.z);
+			}
+			(void)SetEditableVertexStream(store, editable, EditableVertexStream::Position, std::as_bytes(std::span(posed)));
+			state.SkinWritten = true;
+		}
 	}
 
 	size_t StepSpringBones(ecs::Store &store, float dt) {
 		std::vector<ecs::Entity> controllers;
+		std::map<uint64_t, bool> present;
 		store.Query<const SpringBoneChain>().Each([&](ecs::Entity e, const SpringBoneChain &row) {
+			present[e.Id] = row.Enabled && row.SkinMesh != ecs::NULL_ENTITY;
 			if (row.Enabled) controllers.push_back(e);
 		});
 		std::sort(controllers.begin(), controllers.end(), [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; });
+		{
+			// A destroyed controller's state goes, and a destroyed, disabled or
+			// unskinned one gives its SkinMesh back its shape.
+			std::lock_guard guard(Lock());
+			auto &springs = Springs();
+			for (auto it = springs.lower_bound({store.Identity(), 0});
+				 it != springs.end() && it->first.first == store.Identity();) {
+				const auto found = present.find(it->first.second);
+				if (found == present.end() || !found->second) RestoreSkin(store, it->second);
+				it = found == present.end() ? springs.erase(it) : std::next(it);
+			}
+		}
 		if (!(dt > 0.0f)) return 0;
 		size_t stepped = 0;
 		for (const ecs::Entity controller : controllers) {
@@ -277,6 +433,7 @@ namespace engine::scene {
 				bone->Transform = Blend(bone->Transform, wanted, row.Weight);
 				state->Written[i] = bone->Transform;
 			}
+			if (row.SkinMesh != ecs::NULL_ENTITY) SkinOnChain(store, row.SkinMesh, chain, *state);
 			++stepped;
 		}
 		return stepped;
@@ -367,6 +524,7 @@ namespace engine::scene {
 		ecs::Classes::ClampedProperty<&SpringBoneChain::AngleLimit, 0.0f, 180.0f>(spring, "AngleLimit");
 		ecs::Classes::ClampedProperty<&SpringBoneChain::Weight, 0.0f, 1.0f>(spring, "Weight");
 		ecs::Classes::Property<&SpringBoneChain::Enabled>(spring, "Enabled");
+		ecs::Classes::Property<&SpringBoneChain::SkinMesh>(spring, "SkinMesh");
 		TagDeclaredProperties(spring, core::Name("Animation"));
 	}
 

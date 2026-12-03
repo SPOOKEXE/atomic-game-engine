@@ -1393,6 +1393,7 @@
 				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Gravity","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"},
 				{"kind":"property","name":"RootBone","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
+				{"kind":"property","name":"SkinMesh","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
 				{"kind":"property","name":"Stiffness","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Weight","type":"number","writable":true,"valueType":"float","storage":"field"}
 			]

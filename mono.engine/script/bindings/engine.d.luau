@@ -2941,6 +2941,7 @@ declare extern type SpringBoneController extends Instance with
 	Enabled: boolean
 	Gravity: Vector3
 	RootBone: Instance
+	SkinMesh: Instance
 	Stiffness: number
 	Weight: number
 end

@@ -1,19 +1,24 @@
 // IK bone controllers over a three-bone arm: each solver brings the tip to a
 // target in reach, a custom chain solves the same way, Weight 0 leaves the
-// pose, and every solve records each bone before and after.
+// pose, and every solve records each bone before and after. A spring chain
+// trails, settles and dual-quaternion skins a SkinMesh onto its bones.
 
+#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/deform/BoneControllers.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
+#include <cstring>
 #include <cmath>
 
 TEST_SUITE_ID("engine.scene.bonecontrollers")
@@ -143,4 +148,85 @@ TEST_CASE("an angle limit holds a spring chain near its animated direction", "[i
 	const Vector3 d = (tip - elbow) / std::sqrt((tip - elbow).MagnitudeSquared());
 	CHECK(std::acos(std::clamp(d.Y, -1.0f, 1.0f)) * 180.0f / 3.14159265f <= 20.5f);
 	CHECK(tip.X < -0.2f);
+}
+
+namespace {
+	// A thin column skinned to the arm: x = +-0.1 at y 0 (joint 0), y 1 (half
+	// joint 0, half joint 1) and y 2 (joint 2), drawn by a MeshPart at the
+	// rig's frame, with each bone's InverseBind its rest world frame inverted.
+	struct SkinnedArm : Arm {
+		ecs::Entity Mesh, Part, Spring;
+		std::vector<Vector3> Rest{{-0.1f, 0, 0}, {0.1f, 0, 0}, {-0.1f, 1, 0}, {0.1f, 1, 0}, {-0.1f, 2, 0}, {0.1f, 2, 0}};
+
+		SkinnedArm() {
+			scene::RegisterSceneClasses();
+			for (const ecs::Entity bone : Bones)
+				Store.GetMutable<scene::Bone>(bone)->InverseBind = scene::ResolveBone(Store, bone).Inverse();
+			Mesh = Store.CreateInstance(ecs::Classes::Find(core::Name("EditableMesh")));
+			scene::EditableMeshGeometry geometry;
+			geometry.Positions = Rest;
+			geometry.Normals.assign(6, Vector3(0, 0, 1));
+			geometry.UVs.assign(6, core::Vector2());
+			geometry.Colours.assign(6, core::Color3(1, 1, 1));
+			geometry.Alphas.assign(6, 1.0f);
+			geometry.Indices = {0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4};
+			geometry.Joints = {{0, 0, 0, 0}, {0, 0, 0, 0}, {0, 1, 0, 0}, {0, 1, 0, 0}, {2, 0, 0, 0}, {2, 0, 0, 0}};
+			geometry.Weights = {{1, 0, 0, 0}, {1, 0, 0, 0}, {0.5f, 0.5f, 0, 0}, {0.5f, 0.5f, 0, 0}, {1, 0, 0, 0}, {1, 0, 0, 0}};
+			REQUIRE(scene::ReplaceEditableMesh(Store, Mesh, geometry) == scene::EditableMeshCommit::Applied);
+			Part = Store.CreateInstance(ecs::Classes::Find(core::Name("MeshPart")));
+			Store.GetMutable<scene::Visual>(Part)->Mesh = scene::EditableMeshContentName(Store, Mesh);
+			Store.GetMutable<scene::Bounds>(Part)->HalfExtent = Vector3(0.1f, 1, 0.5f);
+			Spring = Store.CreateInstance(scene::SpringBoneControllerClass());
+			Store.GetMutable<scene::IKHierarchyChain>(Spring)->RootBone = Bones[0];
+			auto *row = Store.GetMutable<scene::SpringBoneChain>(Spring);
+			row->Gravity = Vector3();
+			row->Stiffness = 1.0f;
+			row->SkinMesh = Part;
+		}
+
+		const std::vector<Vector3> &Positions() { return Store.Get<scene::EditableMesh>(Mesh)->Positions; }
+	};
+}
+
+TEST_CASE("a spring chain dual-quaternion skins its SkinMesh and keeps a bent joint's volume", "[ik]") {
+	SkinnedArm arm;
+	scene::StepSpringBones(arm.Store, 1.0f / 60.0f);
+	for (size_t v = 0; v < arm.Rest.size(); ++v)
+		CHECK(Distance(arm.Positions()[v], arm.Rest[v]) < 1e-4f);
+	const auto *fit = arm.Store.Get<scene::EditableMeshFit>(arm.Mesh);
+	REQUIRE(fit);
+	CHECK(Distance(fit->Minimum, Vector3(-0.1f, 0, 0)) < 1e-6f);
+	CHECK(Distance(fit->Maximum, Vector3(0.1f, 2, 0)) < 1e-6f);
+
+	// Bone 1 turns 90 degrees about Z; Stiffness 1 keeps the animated pose.
+	arm.Store.GetMutable<scene::Bone>(arm.Bones[1])->Transform =
+		CFrame(Vector3(), glm::angleAxis(3.14159265f / 2.0f, glm::vec3(0, 0, 1)));
+	scene::StepSpringBones(arm.Store, 1.0f / 60.0f);
+	const auto *tip = arm.Store.Get<scene::Bone>(arm.Bones[2]);
+	const Vector3 expected = (scene::ResolveBone(arm.Store, arm.Bones[2]) * tip->InverseBind).PointToWorldSpace(arm.Rest[5]);
+	CHECK(Distance(arm.Positions()[5], expected) < 1e-4f);
+	CHECK(Distance(arm.Positions()[5], Vector3(-1, 1.1f, 0)) < 1e-3f);
+	// Half on the turned bone: the blend keeps its distance from the joint,
+	// where a linear blend would pull it in to 0.1 * cos(45 degrees).
+	const Vector3 joint = scene::ResolveBone(arm.Store, arm.Bones[1]).Position;
+	for (size_t v : {size_t(2), size_t(3)})
+		CHECK(Distance(arm.Positions()[v], joint) == Approx(0.1f).margin(1e-3));
+}
+
+TEST_CASE("clearing SkinMesh or destroying the controller writes the rest shape back", "[ik]") {
+	for (const bool destroy : {false, true}) {
+		SkinnedArm arm;
+		arm.Store.GetMutable<scene::Bone>(arm.Bones[1])->Transform =
+			CFrame(Vector3(), glm::angleAxis(1.0f, glm::vec3(0, 0, 1)));
+		scene::StepSpringBones(arm.Store, 1.0f / 60.0f);
+		REQUIRE(Distance(arm.Positions()[5], arm.Rest[5]) > 0.1f);
+		if (destroy)
+			arm.Store.DestroyInstance(arm.Spring);
+		else
+			arm.Store.GetMutable<scene::SpringBoneChain>(arm.Spring)->SkinMesh = ecs::NULL_ENTITY;
+		scene::StepSpringBones(arm.Store, 1.0f / 60.0f);
+		REQUIRE(arm.Positions().size() == arm.Rest.size());
+		CHECK(std::memcmp(arm.Positions().data(), arm.Rest.data(), arm.Rest.size() * sizeof(Vector3)) == 0);
+		CHECK(arm.Store.Get<scene::EditableMeshFit>(arm.Mesh) == nullptr);
+	}
 }

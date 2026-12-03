@@ -82,7 +82,15 @@ namespace engine::scene {
 	// AngleLimit from the animated direction. The chain comes from the
 	// controller's IKHierarchyChain (RootBone and ChainLength). A tail, a
 	// ponytail, an antenna, a soft part on a chain.
+	//
+	// SkinMesh, when set, names a part (a MeshPart, so the GPU does not skin
+	// it again) drawing an EditableMesh whose Joints name the chain's
+	// `Bone::Joint` slots. Each step rewrites its positions by dual-quaternion
+	// skinning from the shape captured when it was first set, so a folded soft
+	// part keeps its volume; clearing it, disabling or destroying the
+	// controller writes that shape back.
 	struct SpringBoneChain {
+		ecs::Entity SkinMesh = ecs::NULL_ENTITY;
 		// Per second squared, in the world.
 		core::Vector3 Gravity{0.0f, -20.0f, 0.0f};
 		// How hard each joint is pulled to its animated place, 0 to 1.
@@ -94,7 +102,7 @@ namespace engine::scene {
 		// 0 leaves the animated pose, 1 is the full swing.
 		float Weight = 1.0f;
 		bool Enabled = true;
-		uint8_t Reserved[3] = {};
+		uint8_t Reserved[11] = {};
 	};
 
 	const core::Name &IKSolverEnum();

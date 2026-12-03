@@ -2732,6 +2732,7 @@ declare interface SpringBoneController extends Instance {
 	Enabled: boolean;
 	Gravity: Vector3;
 	RootBone: Instance;
+	SkinMesh: Instance;
 	Stiffness: number;
 	Weight: number;
 }

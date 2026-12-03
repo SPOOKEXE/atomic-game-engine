@@ -2245,6 +2245,7 @@
 				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
 				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
 				{"name": "RootBone", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.IKHierarchyChain"], "writes": ["scene.IKHierarchyChain"]},
+				{"name": "SkinMesh", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.SpringBoneChain"], "writes": ["scene.SpringBoneChain"]},
 				{"name": "Stiffness", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SpringBoneChain"], "writes": ["scene.SpringBoneChain"]},
 				{"name": "Weight", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SpringBoneChain"], "writes": ["scene.SpringBoneChain"]}
 			]
