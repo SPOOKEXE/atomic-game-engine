@@ -1052,12 +1052,11 @@ namespace engine::render {
 		const View &view,
 		size_t viewSlot,
 		const PortalView &portal,
-		SDL_GPUCommandBuffer *command,
-		bool seamRadiance
+		SDL_GPUCommandBuffer *command
 	) {
 		for (auto &image : ImportedPortals) {
-			const uint64_t handle = seamRadiance ? portal.ImportedLightImage : portal.ImportedImage;
-			const core::Name key = seamRadiance ? portal.LightImagePortal : portal.ImagePortal;
+			const uint64_t handle = portal.ImportedImage;
+			const core::Name key = portal.ImagePortal;
 			if (portal.ExternalImage && handle != 0 && image.Handle == handle &&
 				image.Binding.World == view.World && image.Binding.WorldName == view.WorldName &&
 				image.Binding.ViewSlot == viewSlot && image.Binding.Index == portal.Index &&

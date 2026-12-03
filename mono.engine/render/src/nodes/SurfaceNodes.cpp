@@ -21,9 +21,6 @@ namespace engine::render {
 		ENGINE_PROFILE("capture mixed surfaces");
 		EnterNamedPass(context.Name);
 		auto &bank = *Bank;
-		for (auto &light : bank.SeamLights) {
-			light.Ready = false;
-		}
 		if (Result.SurfaceBudgetExceeded) {
 			return true;
 		}
@@ -84,19 +81,6 @@ namespace engine::render {
 			}
 			return bank.Mirrors[level].Targets[entry.Slot].Colour;
 		};
-		// The fields come first: a capture pass projects them, so a lamp shining
-		// into a hole lights the room a picture shows as it lights the eye's.
-		auto &pictureViews = bank.SeamPictureViews;
-		pictureViews.clear();
-		for (const uint16_t index : captures.Postorder) {
-			const auto &entry = captures.Entries[index];
-			if (refresh[entry.RootSlot]) {
-				pictureViews.push_back(entry.Matrices.ViewProjection);
-			}
-		}
-		if (!CaptureSeamLights(WorldColourTarget::Hdr, pictureViews)) {
-			return false;
-		}
 		// Every capture draws the world through its own narrow frustum, so the
 		// world's slot boxes are bounded once here and each capture skips the
 		// slots it cannot see.
@@ -217,11 +201,6 @@ namespace engine::render {
 			}
 			return false;
 		};
-		// The atlas belongs to these passes only.
-		struct SeamSpillScope {
-			Impl *State;
-			~SeamSpillScope() { State->SeamSpillTexture = nullptr; }
-		} seamSpillScope{State};
 		for (const uint16_t index : captures.Postorder) {
 			const auto &entry = captures.Entries[index];
 			if (!refresh[entry.RootSlot]) {
@@ -291,7 +270,7 @@ namespace engine::render {
 				depth,
 				false,
 				&viewport,
-				SeamLightsFor(entry.Matrices.ViewProjection),
+				SceneLights,
 				nullptr,
 				WorldColourTarget::Hdr,
 				true

@@ -69,7 +69,6 @@ vec3 ShadeAuthored(SurfaceOutput s) {
 		l.IsSun = false;
 		lit += Light(s, l);
 	}
-	lit += SeamSpillLight(s.Normal, s.Albedo);
 	return mix(lit, lighting.FogColour.rgb, FogFactor());
 }
 

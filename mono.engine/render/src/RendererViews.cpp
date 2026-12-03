@@ -387,14 +387,6 @@ namespace engine::render {
 			}
 			return nullptr;
 		}
-		if (role == Impl::ResourceRole::PortalLight && slot < State->SurfaceBanks.size()) {
-			for (const Impl::SeamLightTarget &seamLight : State->SurfaceBanks[slot].SeamLights) {
-				if (seamLight.Ready && seamLight.Colour != nullptr) {
-					return seamLight.Colour;
-				}
-			}
-			return nullptr;
-		}
 		if (slot >= State->PbrSlots.size()) {
 			return nullptr;
 		}

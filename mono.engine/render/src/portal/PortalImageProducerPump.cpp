@@ -495,8 +495,7 @@ namespace engine::render {
 						if (!seam.Crosses || (frame.Entrance && seam.Surface == *frame.Entrance)) continue;
 						const auto child = std::find_if(
 							job.Children.begin(), job.Children.end(), [&](const auto &candidate) {
-								return !candidate.Demand.SeamRadiance &&
-									   candidate.Demand.Portal.Index == seam.Surface;
+								return candidate.Demand.Portal.Index == seam.Surface;
 							}
 						);
 						const auto key = child == job.Children.end() ? core::Name("nested-validation")
@@ -512,13 +511,7 @@ namespace engine::render {
 						}
 						++matched;
 					}
-					const size_t primaryChildren = static_cast<size_t>(
-						std::count_if(job.Children.begin(), job.Children.end(), [](const auto &child) {
-							return !child.Demand.SeamRadiance;
-						})
-					);
-					// A radiance child shares its seam with the primary image child.
-					if (matched != primaryChildren)
+					if (matched != job.Children.size())
 						job.Failure = "nested portal mapping changed while capture waited";
 				}
 
@@ -654,12 +647,7 @@ namespace engine::render {
 				const bool hasLocalShare =
 					!job.Request.OrderedLayers && !state.Frames[index].Surfaces.empty();
 				const uint32_t childPixelMultiplier = job.Request.OrderedLayers ? 4u : 1u;
-				const size_t mandatoryCount = static_cast<size_t>(
-					std::count_if(job.Children.begin(), job.Children.end(), [](const auto &child) {
-						return !child.Demand.SeamRadiance;
-					})
-				);
-				const size_t mandatoryShares = mandatoryCount + (hasLocalShare ? 1u : 0u);
+				const size_t mandatoryShares = job.Children.size() + (hasLocalShare ? 1u : 0u);
 				const uint64_t mandatoryBudget = mandatoryShares == 0 ? 0 : remaining / mandatoryShares;
 				// Fit visible children to their fair slice before the planner applies its refusal rule.
 				std::vector<PortalChildBudget> budgets;
@@ -670,7 +658,7 @@ namespace engine::render {
 					const auto &child = job.Children[childIndex];
 					const auto &request = child.Demand.Request;
 					uint64_t pixels = uint64_t(request.Width) * request.Height * childPixelMultiplier;
-					if (!child.Demand.SeamRadiance && child.RequestId == 0) {
+					if (child.RequestId == 0) {
 						const bool fitted = FitPortalChildExtent(
 							request.Width,
 							request.Height,
@@ -681,7 +669,7 @@ namespace engine::render {
 						fitPossible = fitPossible && fitted;
 						if (fitted) pixels = childFits[childIndex].Pixels;
 					}
-					budgets.push_back({pixels, child.Demand.SeamRadiance});
+					budgets.push_back({pixels});
 				}
 				uint32_t childBudget = 0;
 				const bool budgetsPlanned =
@@ -689,20 +677,6 @@ namespace engine::render {
 				if (!fitPossible || !budgetsPlanned) {
 					job.Failure = "nested portal pixel budget exceeded";
 					job.FailureStatus = PortalImageStatus::BudgetExceeded;
-				}
-				for (size_t childIndex = job.Children.size(); childIndex != 0; --childIndex) {
-					const size_t selected = childIndex - 1;
-					if (budgets[selected].Accepted) continue;
-					const auto &discarded = job.Children[selected].Demand;
-					for (auto &portal : job.Portals) {
-						if (portal.Index != discarded.Portal.Index) continue;
-						portal.LightImagePortal = {};
-						portal.ImportedLightImage = 0;
-						portal.LightOutward = {};
-					}
-					job.Children.erase(job.Children.begin() + selected);
-					childFits.erase(childFits.begin() + selected);
-					budgets.erase(budgets.begin() + selected);
 				}
 				auto &view = job.Viewpoint;
 				const auto &seams = state.WorldFrame.Seams;
@@ -714,46 +688,41 @@ namespace engine::render {
 					const auto producer =
 						state.Universe.LookupPresentation(destination, PORTAL_REQUEST_CHANNEL);
 					if (child.RequestId == 0) {
-						if (!budgets[childIndex].Accepted) continue;
-						if (!demand.SeamRadiance) {
-							auto original = std::move(demand);
-							auto &originalRequest = original.Request;
-							const auto seam =
-								std::find_if(seams.begin(), seams.end(), [&](const auto &candidate) {
-									return candidate.Surface == original.Portal.Index;
-								});
-							PortalImageDemand fitted;
-							PortalImageDemandSettings settings;
-							settings.Width = originalRequest.Width;
-							settings.Height = originalRequest.Height;
-							settings.MaximumExtent = childFits[childIndex].MaximumExtent;
-							settings.RecursionDepth = originalRequest.RecursionDepth;
-							settings.PixelBudget = childBudget;
-							if (seam == seams.end() ||
-								BuildPortalImageDemand(
-									*seam, original.Binding.Portal, view, view.Slot, settings, fitted
-								) != PortalDemandStatus::Ready) {
-								job.Failure = "nested portal demand could not fit its pixel budget";
-								job.FailureStatus = PortalImageStatus::BudgetExceeded;
-								break;
-							}
-							fitted.Portal = original.Portal;
-							fitted.Request.Geometry = std::move(originalRequest.Geometry);
-							fitted.Request.KnownImage = originalRequest.KnownImage;
-							fitted.Request.Scope = originalRequest.Scope;
-							fitted.Request.EyePlayer = std::move(originalRequest.EyePlayer);
-							fitted.Request.RetainedBodyPlayer = std::move(originalRequest.RetainedBodyPlayer);
-							fitted.Request.OrderedLayers = originalRequest.OrderedLayers;
-							fitted.Request.TransferEye = originalRequest.TransferEye;
-							if (originalRequest.Entrance && fitted.Request.Entrance)
-								fitted.Request.Entrance->SourceWorld = originalRequest.Entrance->SourceWorld;
-							fitted.Binding.ExpectedScope = original.Binding.ExpectedScope;
-							fitted.Binding.ExpectedProjection = original.Binding.ExpectedProjection;
-							fitted.Binding.Layer = original.Binding.Layer;
-							demand = std::move(fitted);
-						} else {
-							demand.Request.PixelBudget = childBudget;
+						auto original = std::move(demand);
+						auto &originalRequest = original.Request;
+						const auto seam =
+							std::find_if(seams.begin(), seams.end(), [&](const auto &candidate) {
+								return candidate.Surface == original.Portal.Index;
+							});
+						PortalImageDemand fitted;
+						PortalImageDemandSettings settings;
+						settings.Width = originalRequest.Width;
+						settings.Height = originalRequest.Height;
+						settings.MaximumExtent = childFits[childIndex].MaximumExtent;
+						settings.RecursionDepth = originalRequest.RecursionDepth;
+						settings.PixelBudget = childBudget;
+						if (seam == seams.end() ||
+							BuildPortalImageDemand(
+								*seam, original.Binding.Portal, view, view.Slot, settings, fitted
+							) != PortalDemandStatus::Ready) {
+							job.Failure = "nested portal demand could not fit its pixel budget";
+							job.FailureStatus = PortalImageStatus::BudgetExceeded;
+							break;
 						}
+						fitted.Portal = original.Portal;
+						fitted.Request.Geometry = std::move(originalRequest.Geometry);
+						fitted.Request.KnownImage = originalRequest.KnownImage;
+						fitted.Request.Scope = originalRequest.Scope;
+						fitted.Request.EyePlayer = std::move(originalRequest.EyePlayer);
+						fitted.Request.RetainedBodyPlayer = std::move(originalRequest.RetainedBodyPlayer);
+						fitted.Request.OrderedLayers = originalRequest.OrderedLayers;
+						fitted.Request.TransferEye = originalRequest.TransferEye;
+						if (originalRequest.Entrance && fitted.Request.Entrance)
+							fitted.Request.Entrance->SourceWorld = originalRequest.Entrance->SourceWorld;
+						fitted.Binding.ExpectedScope = original.Binding.ExpectedScope;
+						fitted.Binding.ExpectedProjection = original.Binding.ExpectedProjection;
+						fitted.Binding.Layer = original.Binding.Layer;
+						demand = std::move(fitted);
 
 						if (uint64_t(demand.Request.Width) * demand.Request.Height *
 								(job.Request.OrderedLayers ? 4 : 1) >
@@ -1052,14 +1021,6 @@ namespace engine::render {
 				job.Output.Reply.Diagnostic = "invalid destination capture lighting";
 				state.SendFailure(job.Output, progress);
 				continue;
-			}
-			if (job.Request.Scope == PortalImageScope::SeamRadiance) {
-				view.Lighting.Ambient = {};
-				view.Lighting.OutdoorAmbient = {};
-				view.Lighting.Direct = {};
-				view.Lighting.FogColor = {};
-				view.Lighting.FogStart = 1.0e6f;
-				view.Lighting.FogEnd = 1.0e6f + 1.0f;
 			}
 			if (job.Request.OrderedLayers && lighting.ShaderLensCount != 0) {
 				static_assert(MAX_PORTAL_CAPTURE_LENSES == scene::MAX_SCENE_SHADER_LENSES);

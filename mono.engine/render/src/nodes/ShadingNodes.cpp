@@ -7,7 +7,6 @@
 // graph resources without running a shader over every pixel.
 
 #include "../EnvironmentModes.hpp"
-#include "../SeamLightSelection.hpp"
 #include "../SsaoSettings.hpp"
 #include "capture/LocalShadowFaces.hpp"
 #include "capture/ViewRecording.hpp"
@@ -901,12 +900,6 @@ namespace engine::render {
 			clearOcclusion();
 		}
 
-		// The seam light projectors, chosen and bound here rather than with
-		// `lightingBindings`, because the capture textures are made inside
-		// the portal-capture node this same frame - the graph's
-		// portal-light edge is what guarantees that node has already run.
-		// Ready spill fields reaching visible receivers win the two slots, nearest
-		// receiver first. Empty slots stay zeroed in `uniforms` and bind the fallback texel.
 		// **The size comes from the type, not from `lightingBindings.size()`.**
 		// That call is `constexpr` and never reads the object, so GCC and
 		// Clang fold it - but the object itself cannot be `constexpr`, since
@@ -915,85 +908,18 @@ namespace engine::render {
 		// argument for 'std::array', expected compile-time constant
 		// expression`. `tuple_size_v` asks the type and never mentions the
 		// object at all.
-		constexpr size_t SPILL_BINDINGS =
-			std::tuple_size_v<std::remove_cvref_t<decltype(lightingBindings)>> + MAX_SEAM_LIGHTS + 2;
+		constexpr size_t SPILL_BINDINGS = std::tuple_size_v<std::remove_cvref_t<decltype(lightingBindings)>> + 2;
 		std::array<SDL_GPUTextureSamplerBinding, SPILL_BINDINGS> spillBindings{};
 		std::copy(lightingBindings.begin(), lightingBindings.end(), spillBindings.begin());
 
-		std::array<const Impl::SeamLightTarget *, MAX_SEAM_LIGHT_TARGETS> ready{};
-		size_t readyCount = 0;
-		const graph::Frustum receiverFrustum =
-			graph::Frustum::FromViewProjection(recording.Matrices.ViewProjection);
-		const auto projectorOf = [&](const Impl::SeamLightTarget *candidate) {
-			return SeamLightProjector{
-				.Centre = {candidate->Centre.x, candidate->Centre.y, candidate->Centre.z},
-				.Outward = {candidate->Outward.x, candidate->Outward.y, candidate->Outward.z},
-				.First = {candidate->First.x, candidate->First.y, candidate->First.z},
-				.Second = {candidate->Second.x, candidate->Second.y, candidate->Second.z},
-				.Range = candidate->Outward.w,
-				.Index = static_cast<size_t>(candidate - bank.SeamLights),
-			};
-		};
-		if (graphEnabled(core::Name("portal-capture"))) {
-			for (const Impl::SeamLightTarget &seamLight : bank.SeamLights) {
-				if (seamLight.Ready && SeamLightMayAffect(projectorOf(&seamLight), receiverFrustum)) {
-					ready[readyCount++] = &seamLight;
-				}
-			}
-		}
-		std::sort(
-			ready.begin(),
-			ready.begin() + static_cast<std::ptrdiff_t>(readyCount),
-			[&](const Impl::SeamLightTarget *left, const Impl::SeamLightTarget *right) {
-				const SeamLightProjector leftProjector = projectorOf(left);
-				const SeamLightProjector rightProjector = projectorOf(right);
-				const float leftDistance = SeamLightInfluenceDistanceSquared(
-					leftProjector, State->VisibleInstances, State->DrawOrder, behaviourEye
-				);
-				const float rightDistance = SeamLightInfluenceDistanceSquared(
-					rightProjector, State->VisibleInstances, State->DrawOrder, behaviourEye
-				);
-				if (leftDistance != rightDistance) {
-					return leftDistance < rightDistance;
-				}
-				const float leftCoverage =
-					SeamLightScreenCoverage(leftProjector, recording.Matrices.ViewProjection);
-				const float rightCoverage =
-					SeamLightScreenCoverage(rightProjector, recording.Matrices.ViewProjection);
-				return leftCoverage == rightCoverage ? leftProjector.Index < rightProjector.Index
-													 : leftCoverage > rightCoverage;
-			}
-		);
-
-		std::array<const Impl::SeamLightTarget *, MAX_SEAM_LIGHTS> chosen{};
-		for (size_t slot = 0; slot < chosen.size() && slot < readyCount; slot++) {
-			chosen[slot] = ready[slot];
-		}
-
-		for (size_t slot = 0; slot < chosen.size(); slot++) {
-			SDL_GPUTextureSamplerBinding &binding = spillBindings[7 + slot];
-			if (chosen[slot] != nullptr) {
-				uniforms.SeamCentre[slot] = chosen[slot]->Centre;
-				uniforms.SeamOutward[slot] = chosen[slot]->Outward;
-				uniforms.SeamFirst[slot] = chosen[slot]->First;
-				uniforms.SeamSecond[slot] = chosen[slot]->Second;
-				binding = SDL_GPUTextureSamplerBinding{chosen[slot]->Colour, sampler};
-			} else {
-				uniforms.SeamCentre[slot] = glm::vec4{};
-				uniforms.SeamOutward[slot] = glm::vec4{};
-				uniforms.SeamFirst[slot] = glm::vec4{};
-				uniforms.SeamSecond[slot] = glm::vec4{};
-				binding = SDL_GPUTextureSamplerBinding{State->FallbackTexture, sampler};
-			}
-		}
-		spillBindings[9] = SDL_GPUTextureSamplerBinding{
+		spillBindings[7] = SDL_GPUTextureSamplerBinding{
 			State->BeamTexture != nullptr ? State->BeamTexture : State->FallbackTexture,
 			State->ShadowSampler != nullptr ? State->ShadowSampler : sampler,
 		};
 
 		const auto *node = Pipeline->Graph.Find(context.Node);
 		if (!node) return false;
-		spillBindings[10] = {State->FallbackTexture, sampler};
+		spillBindings[8] = {State->FallbackTexture, sampler};
 		const auto cloudShadowPort =
 			std::find(node->ReadPorts.begin(), node->ReadPorts.end(), core::Name("weather-shadow"));
 		const auto cloudGeneration = State->WeatherFieldOf(Request.World, Pipeline->Name);
@@ -1007,7 +933,7 @@ namespace engine::render {
 			if (shadowLighting && shadowMap.IsValid() &&
 				shadowMap.Texture == cloudGeneration->Shadows.Texture) {
 				weatherShadowLighting = *shadowLighting;
-				spillBindings[10] = {shadowMap.Texture, State->WeatherSampler};
+				spillBindings[8] = {shadowMap.Texture, State->WeatherSampler};
 			}
 		}
 		const auto baselinePort =

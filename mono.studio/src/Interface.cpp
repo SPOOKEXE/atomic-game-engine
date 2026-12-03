@@ -1711,9 +1711,7 @@ namespace studio {
 			ImGui::SetTooltip(
 				"Blue traces open local-light influence, red marks a "
 				"stop, and orange marks "
-				"pass-through or one surface-camera reflection. Portal "
-				"seam-radiance spill "
-				"is a separate bounded field and is not sampled here."
+				"pass-through or one surface-camera reflection."
 			);
 		}
 		if (ImGui::MenuItem("Lock Virtual Camera", nullptr, diagnostics.FrustumLocked)) {

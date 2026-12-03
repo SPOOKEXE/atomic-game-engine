@@ -14,11 +14,6 @@ layout(set = 3, binding = MEDIUM_LIGHTS_BINDING) uniform MediumLights {
 	vec4 Colour[MAX_LIGHTS];
 	vec4 Direction[MAX_LIGHTS];
 	vec4 Count;
-	vec4 SeamCentre[2];
-	vec4 SeamOutward[2];
-	vec4 SeamFirst[2];
-	vec4 SeamSecond[2];
-	vec4 SeamAtlas[2];
 } mediumLights;
 
 // How much of light `index` reaches `world`, before any occlusion: the windowed

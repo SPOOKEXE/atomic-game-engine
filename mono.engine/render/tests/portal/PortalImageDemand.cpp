@@ -24,23 +24,15 @@ TEST_SUITE_ID("engine.render.portalimagedemand")
 TEST_DEPENDS("engine.scene.surfacecameras")
 TEST_DEPENDS("engine.render.portalexchange")
 
-TEST_CASE("nested portal budgets keep visible children ahead of seam radiance", "[render][portal-demand]") {
+TEST_CASE("nested portal budgets split the pixels evenly between children", "[render][portal-demand]") {
 	using namespace engine::render;
-	std::array children{
-		PortalChildBudget{.Pixels = 32 * 32}, PortalChildBudget{.Pixels = 128 * 128, .Optional = true}
-	};
+	std::array children{PortalChildBudget{.Pixels = 32 * 32}, PortalChildBudget{.Pixels = 64 * 64}};
 	uint32_t childBudget = 0;
 	uint64_t localPixels = 0;
-	REQUIRE(PlanPortalChildBudgets(children, 32 * 32, false, childBudget, localPixels));
-	CHECK(children[0].Accepted);
-	CHECK_FALSE(children[1].Accepted);
-	CHECK(childBudget == 32 * 32);
+	REQUIRE(PlanPortalChildBudgets(children, 2 * 64 * 64, false, childBudget, localPixels));
+	CHECK(childBudget == 64 * 64);
 	CHECK(localPixels == 0);
-
-	REQUIRE(PlanPortalChildBudgets(children, 2 * 128 * 128, false, childBudget, localPixels));
-	CHECK(children[0].Accepted);
-	CHECK(children[1].Accepted);
-	CHECK(childBudget == 128 * 128);
+	CHECK_FALSE(PlanPortalChildBudgets(children, 64 * 64, false, childBudget, localPixels));
 
 	std::array oversized{PortalChildBudget{.Pixels = 512 * 288}};
 	CHECK_FALSE(PlanPortalChildBudgets(oversized, 262144 - 512 * 288, false, childBudget, localPixels));
@@ -664,21 +656,11 @@ TEST_CASE("authored portal demand claims mouths without mutating world cameras",
 	std::vector<PortalView> portals;
 	const auto gathered = CollectPortalImageDemands(store, viewer, SETTINGS, demands, portals, slots);
 	REQUIRE(gathered.Ready == 1);
-	REQUIRE(demands.size() == 2);
+	REQUIRE(demands.size() == 1);
 	REQUIRE(portals.size() == 1);
 	CHECK(demands[0].Binding.ViewSlot == 2);
 	CHECK(demands[0].Request.Key.PortalKey == store.GetFullName(camera));
-	CHECK_FALSE(demands[0].SeamRadiance);
-	CHECK(demands[1].SeamRadiance);
-	CHECK(demands[1].Request.Scope == PortalImageScope::SeamRadiance);
-	CHECK(demands[1].Request.Projection == PortalImageProjection::Seam);
-	CHECK(demands[1].Request.Width == 128);
-	CHECK(demands[1].Request.Height == 128);
-	CHECK(demands[1].Request.PixelBudget == 128 * 128);
-	CHECK(demands[1].Request.RecursionDepth == 0);
-	CHECK(demands[1].Request.Geometry.empty());
-	CHECK(demands[1].Binding.ExpectedScope == PortalImageScope::SeamRadiance);
-	CHECK(portals[0].LightImagePortal == demands[1].Binding.Portal);
+	CHECK(demands[0].Request.Geometry.empty());
 	CHECK(portals[0].Index == slots[0].Index);
 	CHECK(portals[0].ExternalImage);
 	CHECK(store.Get<scene::SurfaceCamera>(camera)->Surface == before.Surface);

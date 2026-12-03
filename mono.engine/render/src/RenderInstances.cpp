@@ -10,7 +10,6 @@
 #include "DisplayColour.hpp"
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
-#include "SeamLightSelection.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "presentation/GpuDrawPackets.hpp"
 
@@ -445,19 +444,13 @@ namespace engine::render {
 				// undefined behaviour on some backends and a validation error on
 				// others. Those two are genuinely absent features rather than
 				// defaulted ones, and their uniform flags still say so.
-				// A draw with no surface image of its own reads the seam light
-				// atlas there instead while a capture pass records; the shader
-				// only samples it for draws that are not panes.
 				// **A fourth sampler for the beams**, bound from the member
 				// rather than passed in: which holes transport a shadow is a
 				// property of the frame and not of one draw, and threading it
 				// through would put it in a signature five passes call.
 				const SDL_GPUTextureSamplerBinding samplers[] = {
 					{shadow != nullptr ? shadow : FallbackTexture, sampledShadowSampler},
-					{surface != nullptr			   ? surface
-					 : SeamSpillTexture != nullptr ? SeamSpillTexture
-												   : FallbackTexture,
-					 fallbackSampler},
+					{surface != nullptr ? surface : FallbackTexture, fallbackSampler},
 					{sampled != nullptr ? sampled : FallbackTexture, materialSampler},
 					{BeamTexture != nullptr ? BeamTexture : FallbackTexture, sampledBeamSampler},
 					{normal != nullptr ? normal : FallbackTexture, materialSampler},
@@ -752,11 +745,7 @@ namespace engine::render {
 		uint32_t slot = first;
 		const std::span<const uint8_t> mask = indirect == nullptr ? SecondarySlotMask : std::span<const uint8_t>{};
 		const auto selected = [&](uint32_t candidate) {
-			if (candidate < mask.size() && mask[candidate] == 0) {
-				return false;
-			}
-			return selection != SlotSelection::CharacterFree ||
-				   (candidate < SlotRig.size() && SeamLightCaptureIncludes(SlotRig[candidate]));
+			return candidate >= mask.size() || mask[candidate] != 0;
 		};
 		while (slot < first + count) {
 			// **A filtered-out slot ends the run and is stepped over.** The draw

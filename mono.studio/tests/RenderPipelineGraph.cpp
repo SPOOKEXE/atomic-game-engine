@@ -102,12 +102,11 @@ TEST_CASE("the default PBR pipeline becomes a typed Blender-style node graph", "
 	CHECK_FALSE(FlagOf(*depthPeel, "enabled"));
 	CHECK(LinkInto(canvas, depthPeel->Id, "first-depth") != nullptr);
 	REQUIRE(ByDef(canvas, "render.pass.mesh-residency") != nullptr);
-	for (const auto &[def, ports] : std::array<std::pair<const char *, std::vector<const char *>>, 7>{{
+	for (const auto &[def, ports] : std::array<std::pair<const char *, std::vector<const char *>>, 6>{{
 			 {"render.pass.delta-upload", {"meshes"}},
 			 {"render.pass.shader-lenses", {"colour", "depth"}},
 			 {"render.pass.bloom", {"source"}},
 			 {"render.pass.surface-capture", {"world-state", "shadow", "entities", "instances"}},
-			 {"render.pass.deferred-lighting", {"portal-light"}},
 			 {"render.pass.sky", {"colour", "depth"}},
 			 {"render.pass.output-image", {"image"}},
 		 }}) {

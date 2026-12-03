@@ -48,22 +48,6 @@ namespace engine::render {
 		glm::mat4 SurfaceViewProjection;
 	};
 
-	// How many portal mouths may project their light field into one view.
-	//
-	// **Two receiver fields, not one pair, and it is the prototype's budget.**
-	// Each is a sampler binding and four vec4s in `PbrUniforms`, both spelled out
-	// in `deferred-lighting.glsl`, and five vec4s in `LightUniforms`, spelled out
-	// in `surface-shading.glsl` - the counts move together. Candidates rank by
-	// receiver influence first, then projected coverage, so nearest mouths do not
-	// automatically win.
-	constexpr size_t MAX_SEAM_LIGHTS = 2;
-
-	// How many fields one frame captures: the eye's own `MAX_SEAM_LIGHTS`, and as
-	// many again for rooms only a portal or mirror picture shows. A lamp shining
-	// into a hole lights the far room in the picture of it as well as when the
-	// eye stands there, at the cost of at most two more small captures.
-	constexpr size_t MAX_SEAM_LIGHT_CAPTURES = 2 * MAX_SEAM_LIGHTS;
-
 	// The local light set, pushed once per pass rather than per draw.
 	//
 	// **Separate from `LightingUniforms` because the two change at different
@@ -83,17 +67,6 @@ namespace engine::render {
 
 		// x: how many are in use.
 		glm::vec4 Count{0.0f, 0.0f, 0.0f, 0.0f};
-
-		// The seam light fields a capture pass projects, laid out as
-		// `PbrUniforms` carries them, plus each field's cell in the atlas the
-		// pass binds at the surface slot: xy the first texel centre, zw the
-		// extent, in atlas UV. Zero outside capture passes, which leaves every
-		// other pass unlit by them.
-		glm::vec4 SeamCentre[MAX_SEAM_LIGHTS]{};
-		glm::vec4 SeamOutward[MAX_SEAM_LIGHTS]{};
-		glm::vec4 SeamFirst[MAX_SEAM_LIGHTS]{};
-		glm::vec4 SeamSecond[MAX_SEAM_LIGHTS]{};
-		glm::vec4 SeamAtlas[MAX_SEAM_LIGHTS]{};
 	};
 
 	// The local shadow atlas: one 256-texel tile per cube face (columns)
@@ -221,20 +194,6 @@ namespace engine::render {
 		glm::vec4 Flipbook{1.0f, 0.0f, 0.0f, 0.0f};
 	};
 
-	// Each mouth needs a capture for both receiver half-spaces. The final pass
-	// still binds only `MAX_SEAM_LIGHTS` fields, after choosing the side that can
-	// reach the current view.
-	constexpr size_t SEAM_LIGHT_SIDES = 2;
-	constexpr size_t MAX_SEAM_LIGHT_TARGETS = scene::MAX_SURFACES * SEAM_LIGHT_SIDES;
-
-	// The side of one seam light-field capture, in texels.
-	//
-	// Small on purpose: the capture is read back as a pool of light on the
-	// floor, low-frequency by the time the spread and the falloff have been
-	// applied, and 128 keeps a pair of captures cheaper than one shadow
-	// cascade.
-	constexpr uint32_t SEAM_LIGHT_RESOLUTION = 128;
-
 	// Shared by the default graph's fullscreen passes. One block keeps the
 	// camera and authored Lighting state identical from depth reconstruction
 	// through ambient occlusion and deferred shading.
@@ -273,17 +232,6 @@ namespace engine::render {
 		glm::vec4 FogColour{};
 		glm::vec4 Fog{};
 		glm::vec4 Shadow{};
-
-		// The seam light projectors - see the matching `SeamCentre` block in
-		// `deferred-lighting.frag`. `Centre.w` is the live flag, `Outward.w`
-		// the spill range; zeroed slots project nothing, so a frame with no
-		// portals pays two dot products per pixel and no texture taps.
-		//@{
-		glm::vec4 SeamCentre[MAX_SEAM_LIGHTS]{};
-		glm::vec4 SeamOutward[MAX_SEAM_LIGHTS]{};
-		glm::vec4 SeamFirst[MAX_SEAM_LIGHTS]{};
-		glm::vec4 SeamSecond[MAX_SEAM_LIGHTS]{};
-		//@}
 
 		// The local participating media selected from the scene. Each entry is
 		// seven vec4 values so the CPU and GLSL layouts remain explicit and the
@@ -328,7 +276,7 @@ namespace engine::render {
 		// x: twinkle, y: horizon fade (sine of elevation), z: seconds, w: enabled.
 		glm::vec4 StarMotion{};
 	};
-	static_assert(offsetof(SkyUniforms, StarShape) == offsetof(PbrUniforms, SeamCentre));
+	static_assert(offsetof(SkyUniforms, StarShape) == offsetof(PbrUniforms, Volumes));
 	static_assert(offsetof(SkyUniforms, Shadow) == offsetof(PbrUniforms, Shadow));
 
 	// The sky pass uniforms for one view: `pass` supplies the shared prefix and

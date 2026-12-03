@@ -884,7 +884,7 @@ namespace engine::render {
 	}
 
 	void ViewRecording::DrawWorldInto(
-		SDL_GPURenderPass *pass, const LightingUniforms &plainLighting, uint32_t filter, bool omitCharacters
+		SDL_GPURenderPass *pass, const LightingUniforms &plainLighting, uint32_t filter
 	) {
 		Impl *const State = this->State;
 		FrameResult &result = Result;
@@ -906,7 +906,7 @@ namespace engine::render {
 				filter,
 				result.Triangles,
 				nullptr,
-				omitCharacters ? Impl::SlotSelection::CharacterFree : Impl::SlotSelection::All,
+				Impl::SlotSelection::All,
 				Impl::VisibilityPass::Secondary,
 				Pipeline->Name
 			);
@@ -919,8 +919,7 @@ namespace engine::render {
 		const LightingUniforms &plainLighting,
 		uint32_t filter,
 		bool panesFollow,
-		WorldColourTarget target,
-		bool omitCharacters
+		WorldColourTarget target
 	) {
 		Impl *const State = this->State;
 		FrameResult &result = Result;
@@ -959,7 +958,7 @@ namespace engine::render {
 			filter,
 			result.Triangles,
 			nullptr,
-			omitCharacters ? Impl::SlotSelection::CharacterFree : Impl::SlotSelection::All,
+			Impl::SlotSelection::All,
 			Impl::VisibilityPass::Secondary,
 			Pipeline->Name
 		);
@@ -1129,18 +1128,6 @@ namespace engine::render {
 						portal.Width,
 						portal.Height,
 						State->ColourFormat(),
-					};
-				}
-			}
-		}
-		if (role == Impl::ResourceRole::PortalLight && slot < State->SurfaceBanks.size()) {
-			for (const Impl::SeamLightTarget &seamLight : State->SurfaceBanks[slot].SeamLights) {
-				if (seamLight.Ready && seamLight.Colour != nullptr) {
-					return Impl::NamedTexture{
-						seamLight.Colour,
-						seamLight.Width,
-						seamLight.Height,
-						seamLight.Format,
 					};
 				}
 			}

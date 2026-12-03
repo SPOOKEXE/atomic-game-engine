@@ -136,7 +136,7 @@ namespace {
 							);
 						} else {
 							for (const auto &output :
-								 {std::pair{"portal-image", "portal"}, std::pair{"portal-light", "light"}})
+								 {std::pair{"portal-image", "portal"}})
 								document.Record(
 									{.Kind = graph::EditKind::Writes,
 									 .Target = core::Name(output.first),

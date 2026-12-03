@@ -178,9 +178,7 @@ namespace engine::render {
 		inline core::Name CapturePipeline(PortalImageScope scope, bool ordered = false) {
 			if (ordered) return core::Name("portal-image-layers");
 			if (scope == PortalImageScope::CompleteWorld) return core::Name("portal-image-world");
-			return core::Name(
-				scope == PortalImageScope::SeamRadiance ? "portal-image-seam-radiance" : "portal-image-opaque"
-			);
+			return core::Name("portal-image-opaque");
 		}
 		inline core::Name CaptureNode() {
 			return core::Name("portal-image-export");

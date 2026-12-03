@@ -297,11 +297,6 @@ namespace engine::render {
 		uint64_t ImportedImage = 0;
 		// Authored portal key used to resolve that imported image.
 		core::Name ImagePortal;
-		// Imported HDR radiance sampled only by deferred seam spill, or zero.
-		uint64_t ImportedLightImage = 0;
-		// Capture key and source-world side paired with ImportedLightImage.
-		core::Name LightImagePortal;
-		core::Vector3 LightOutward; // Source portal's outward light direction.
 
 		// The slot of the hole at the far end of this one, or -1 for none.
 		//

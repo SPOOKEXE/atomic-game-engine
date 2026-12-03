@@ -214,7 +214,6 @@ namespace engine::render {
 			Surface,
 			PortalImage,
 			PortalDisplay,
-			PortalLight,
 			Albedo,
 			Normal,
 			Material,
@@ -245,18 +244,14 @@ namespace engine::render {
 				return ResourceRole::PreviousFrame;
 			}
 			if (node->Kind == core::Name("surface-capture")) {
-				constexpr std::array roles{
-					ResourceRole::Surface, ResourceRole::PortalImage, ResourceRole::PortalLight
-				};
+				constexpr std::array roles{ResourceRole::Surface, ResourceRole::PortalImage};
 				return output < roles.size() ? roles[output] : ResourceRole::Unknown;
 			}
 			if (node->Kind == core::Name("mirror-capture")) {
 				return ResourceRole::Surface;
 			}
 			if (node->Kind == core::Name("portal-capture")) {
-				// Output 0 is the recursion pool, output 1 the seam
-				// light-field atlas - the default document's order.
-				return output == 0 ? ResourceRole::PortalImage : ResourceRole::PortalLight;
+				return output == 0 ? ResourceRole::PortalImage : ResourceRole::Unknown;
 			}
 			if (node->Kind == core::Name("portal-tonemap")) {
 				return ResourceRole::PortalDisplay;
@@ -1638,10 +1633,6 @@ namespace engine::render {
 		// Each slot's tag mask, for the surface passes that filter by one.
 		std::vector<uint32_t> SlotTags;
 
-		// A nonzero rig belongs to a character. Seam-light probes omit these rows so
-		// a nearby player cannot become an accidental occluder for portal transport.
-		std::vector<uint64_t> SlotRig;
-
 		std::vector<InstanceKey> SlotInstanceKey;
 		std::vector<uint8_t> SlotInstanceCurrent;
 		std::vector<uint32_t> SlotLod;
@@ -2968,13 +2959,6 @@ namespace engine::render {
 		// cascade lives in the same atlas, below the beams.
 		SDL_GPUTexture *BeamTexture = nullptr;
 
-		// The bank's seam light atlas while a capture pass records, bound at
-		// the surface slot of every draw that names no surface image of its
-		// own, and null otherwise. Set and cleared around the capture passes
-		// like the beams, for the same reason: it belongs to the pass, not the
-		// draw.
-		SDL_GPUTexture *SeamSpillTexture = nullptr;
-
 		// What every pass pushes, whether or not anything crossed. A count of
 		// zero is the ordinary case and the shader's loop ends immediately.
 		BeamUniforms Beams;
@@ -3146,8 +3130,7 @@ namespace engine::render {
 			const View &view,
 			size_t viewSlot,
 			const PortalView &portal,
-			SDL_GPUCommandBuffer *command,
-			bool seamRadiance = false
+			SDL_GPUCommandBuffer *command
 		);
 
 		// One level of one portal's recursion: the picture seen through that hole
@@ -3253,34 +3236,6 @@ namespace engine::render {
 		// a rectangle the capture was not taken at throws another room's light
 		// onto this one's floor, at an angle nothing authored.
 		//
-		// `Ready` is retired after each portal pass when its spill no longer
-		// reaches the camera or its mouth disappears. Live fields keep their
-		// slots through small camera moves, so the fixed capture budget cannot
-		// blink a whole light pool on a ranking tie.
-		struct SeamLightTarget {
-			SDL_GPUTexture *Colour = nullptr;
-			SDL_GPUTexture *Depth = nullptr;
-			// Imported cross-world probes are owned by ImportedPortalImage rather
-			// than this per-view cache.
-			bool Borrowed = false;
-			SDL_GPUTextureFormat Format = SDL_GPU_TEXTUREFORMAT_INVALID;
-			uint32_t Width = 0;
-			uint32_t Height = 0;
-			bool Ready = false;
-
-			// The projector, in world space: xyz centre / w unused, xyz unit
-			// normal toward the lit room / w spill range, and the two half axes.
-			glm::vec4 Centre{};
-			glm::vec4 Outward{};
-			glm::vec4 First{};
-			glm::vec4 Second{};
-
-			// Where this frame's copy sits in the bank's `SeamAtlas`, as
-			// `LightUniforms::SeamAtlas` reads it. Zero extent when it was not
-			// packed, which keeps it out of every capture pass.
-			glm::vec4 Atlas{};
-		};
-
 		// Every surface a viewport owns.
 		//
 		// **Indexed by surface number, and never released short of shutdown.**
@@ -3306,23 +3261,6 @@ namespace engine::render {
 			// The same, for mirrors. Two pools rather than one, because the two
 			// passes size their targets differently - see `MirrorTarget`.
 			std::vector<MirrorLevel> Mirrors;
-
-			// The seam light-field captures, one for each side of each mouth slot.
-			// Fixed at `SEAM_LIGHT_RESOLUTION` rather than pooled by level: each
-			// receiving half-space captures its far room once per frame however
-			// deep the picture recursion goes.
-			SeamLightTarget SeamLights[MAX_SEAM_LIGHT_TARGETS];
-
-			// This frame's captured fields side by side, two by two cells of
-			// `SEAM_LIGHT_RESOLUTION`, for the forward capture passes. Those draw
-			// with every sampler slot already taken, so a non-pane draw reads the
-			// atlas through the surface slot it leaves unused. See
-			// `ViewRecording::PackSeamLightAtlas`.
-			SDL_GPUTexture *SeamAtlas = nullptr;
-
-			// The view-projections of this frame's capture passes, collected
-			// before the fields so a room only a picture shows still gets one.
-			std::vector<glm::mat4> SeamPictureViews;
 
 			// What the last frame drawn into this bank reached, which is what an
 			// automatic depth reads.
@@ -3450,23 +3388,6 @@ namespace engine::render {
 			uint32_t width,
 			uint32_t height,
 			SDL_GPUTextureFormat format
-		);
-
-		// One mouth-side's light-field capture pair, at `SEAM_LIGHT_RESOLUTION`.
-		//
-		// @return `null` when either texture could not be made, which loses the
-		//         mouth's spill for the frame rather than the frame.
-		SeamLightTarget *EnsureSeamLight(
-			size_t viewport, size_t index, SDL_GPUTextureFormat format = SDL_GPU_TEXTUREFORMAT_INVALID
-		);
-		// The viewport's seam light atlas, made on first use and kept.
-		//
-		// @return `null` when the texture could not be made, which loses the
-		//         spill in portal pictures for the frame rather than the frame.
-		SDL_GPUTexture *EnsureSeamAtlas(size_t viewport);
-		// Binds an imported radiance plane for this frame without transferring its ownership.
-		SeamLightTarget *BorrowSeamLight(
-			size_t viewport, size_t index, SDL_GPUTexture *texture, uint32_t width, uint32_t height
 		);
 
 		// One opaque white texel, bound wherever a real texture is missing.
@@ -3632,7 +3553,6 @@ namespace engine::render {
 		enum class SlotSelection : uint8_t {
 			All,
 			LodOnly,
-			CharacterFree,
 		};
 
 		// Issues the draws for one contiguous run of instance-buffer slots.

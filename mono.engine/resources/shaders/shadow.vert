@@ -22,12 +22,7 @@ layout(set = 1, binding = 0) uniform Light {
 }
 light;
 
-// Where this vertex is in the world, for the seam cut in `shadow.frag`.
-//
-// **A depth-only pass that still has to know where a body was cut.** A half
-// drawn whole into the shadow map casts a whole body's shadow, so somebody
-// standing in a doorway would darken the near floor as if none of them had gone
-// through - and the far half would darken the far floor twice over.
+// Where this vertex is in the world.
 layout(location = 0) out vec3 outWorldPosition;
 layout(location = 1) out vec2 outTexCoord;
 layout(location = 2) flat out uint outAppearance;

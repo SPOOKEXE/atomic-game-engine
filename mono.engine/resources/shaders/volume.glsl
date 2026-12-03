@@ -50,10 +50,6 @@ layout(set = 3, binding = 0) uniform Pass {
 	vec4 FogColour;
 	vec4 Fog;
 	vec4 Shadow;
-	vec4 SeamCentre[2];
-	vec4 SeamOutward[2];
-	vec4 SeamFirst[2];
-	vec4 SeamSecond[2];
 	Volume Volumes[MAX_VOLUMES];
 	vec4 VolumeCount;
 	vec4 CloudMinimumNodeCount;

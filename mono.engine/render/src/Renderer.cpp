@@ -1266,18 +1266,6 @@ namespace engine::render {
 					}
 				}
 			}
-
-			for (Impl::SeamLightTarget &target : bank.SeamLights) {
-				if (target.Colour && !target.Borrowed) {
-					gpu::ReleaseTexture(device, target.Colour);
-				}
-				if (target.Depth) {
-					gpu::ReleaseTexture(device, target.Depth);
-				}
-			}
-			if (bank.SeamAtlas) {
-				gpu::ReleaseTexture(device, bank.SeamAtlas);
-			}
 		}
 		State->SurfaceBanks.clear();
 		// Its destructor releases the cubes, lens tables and sampler, so it goes

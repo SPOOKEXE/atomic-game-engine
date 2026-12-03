@@ -569,8 +569,7 @@ namespace engine::render {
 		void DrawWorldInto(
 			SDL_GPURenderPass *pass,
 			const LightingUniforms &plainLighting,
-			uint32_t filter,
-			bool omitCharacters = false
+			uint32_t filter
 		);
 
 		// The blended tail, minus the panes in it.
@@ -588,8 +587,7 @@ namespace engine::render {
 			const LightingUniforms &plainLighting,
 			uint32_t filter,
 			bool panesFollow,
-			WorldColourTarget target = WorldColourTarget::Display,
-			bool omitCharacters = false
+			WorldColourTarget target = WorldColourTarget::Display
 		);
 
 		// One fullscreen triangle into a colour target, named as a graph node.
@@ -760,22 +758,6 @@ namespace engine::render {
 		// the frame.
 		static void RegisterPortalNodes(ContextNodeTable<ViewRecording> &nodes);
 		static void RegisterSurfaceNodes(ContextNodeTable<ViewRecording> &nodes);
-		// Captures this frame's seam light fields: up to `MAX_SEAM_LIGHTS` whose
-		// spill reaches the eye, then fields whose spill reaches one of
-		// `pictureViews` (the capture passes still to be recorded), then fields
-		// another chosen field's capture sees, up to `MAX_SEAM_LIGHT_CAPTURES`.
-		// Each capture projects last frame's atlas, so light crosses one more
-		// pair of mouths per frame. Then packs every field into the atlas.
-		bool CaptureSeamLights(WorldColourTarget colour, std::span<const glm::mat4> pictureViews = {});
-
-		// Copies this frame's captured fields into the bank's `SeamAtlas` and
-		// binds it for the capture passes that follow, or unbinds it when there
-		// is nothing to project.
-		void PackSeamLightAtlas();
-
-		// The scene's lights plus the packed fields whose spill reaches a capture
-		// pass with this view-projection, best covered first.
-		LightUniforms SeamLightsFor(const glm::mat4 &viewProjection) const;
 
 		// `gbuffer` and `transparent`: the material head and the ordered tail.
 		static void RegisterGeometryNodes(ContextNodeTable<ViewRecording> &nodes);

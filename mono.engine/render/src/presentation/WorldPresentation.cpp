@@ -984,9 +984,6 @@ namespace engine::render {
 				portals = FoldPresentationObject(portals, portal.ExternalImage);
 				portals = FoldPresentationObject(portals, portal.ImportedImage);
 				portals = FoldPresentation(portals, portal.ImagePortal.Id());
-				portals = FoldPresentationObject(portals, portal.ImportedLightImage);
-				portals = FoldPresentation(portals, portal.LightImagePortal.Id());
-				portals = FoldPresentationObject(portals, portal.LightOutward);
 			}
 
 			portals = FoldPresentation(portals, view.Surfaces.size());

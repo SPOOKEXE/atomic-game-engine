@@ -532,7 +532,6 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"last-frame",
 		"mirror-views",
 		"portal-image",
-		"portal-light",
 		"world-entities",
 		"view-camera",
 		"view-entities",
@@ -750,22 +749,22 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		CHECK(resource.Name == Name(expectedResources[index]));
 		CHECK(resource.Allocation == installed->Aliases.AllocationOf(resource.Id));
 	}
-	CHECK(profile.At(25, 18) == Access::Write);
-	CHECK(profile.At(33, 18) == Access::Write);
-	CHECK(profile.At(33, 19) == Access::Read);
-	CHECK(profile.At(34, 20) == Access::Read);
-	CHECK(profile.At(53, 35) == Access::Write);
-	CHECK(profile.At(54, 37) == Access::Read);
-	CHECK(profile.Resources[11].Width == 1024);
-	CHECK(profile.Resources[11].Height == 512);
-	CHECK(profile.Resources[38].Width == 320);
-	CHECK(profile.Resources[38].Height == 240);
+	CHECK(profile.At(24, 18) == Access::Write);
+	CHECK(profile.At(32, 18) == Access::Write);
+	CHECK(profile.At(32, 19) == Access::Read);
+	CHECK(profile.At(33, 20) == Access::Read);
+	CHECK(profile.At(52, 35) == Access::Write);
+	CHECK(profile.At(53, 37) == Access::Read);
+	CHECK(profile.Resources[10].Width == 1024);
+	CHECK(profile.Resources[10].Height == 512);
+	CHECK(profile.Resources[37].Width == 320);
+	CHECK(profile.Resources[37].Height == 240);
 	// Potential identity inputs stay alive for named previews and captures.
 	// At 640x480 the sky/weather bypass pins two 2,457,600-byte RGBA16F images.
 	// One extra physical target permits inactive forwarding with only the final
 	// composition copy. These are plan bounds; inactive outputs allocate no target.
-	CHECK(profile.PeakBytes == 54'119'424);
-	CHECK(profile.TotalBytes == 78'081'024);
+	CHECK(profile.PeakBytes == 51'661'824);
+	CHECK(profile.TotalBytes == 75'623'424);
 	CHECK(profile.AllocatedBytes == 44'851'200);
 	CHECK(profile.AliasedResources == 3);
 
@@ -773,7 +772,6 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 	CHECK(installed->Aliases.PhysicalTargets == 26);
 	CHECK(installed->Aliases.AliasedResources == 3);
 	const std::vector<std::string> expectedAliases{
-		"-",
 		"-",
 		"-",
 		"-",

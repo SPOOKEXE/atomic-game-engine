@@ -724,7 +724,6 @@ namespace engine::graph {
 		resource("last-frame", ResourceKind::Colour, ResourceFormat::RGBA8_SRGB, 1, true);
 		resource("mirror-views", ResourceKind::Colour, ResourceFormat::RGBA16F, 1, true);
 		resource("portal-image", ResourceKind::Texture, ResourceFormat::RGBA16F, 1, true);
-		resource("portal-light", ResourceKind::Texture, ResourceFormat::RGBA16F, 1, true);
 		resource("world-entities", ResourceKind::Entities, ResourceFormat::R8);
 		resource("view-camera", ResourceKind::Camera, ResourceFormat::R8);
 		resource("view-entities", ResourceKind::Entities, ResourceFormat::R8);
@@ -879,7 +878,6 @@ namespace engine::graph {
 		touches(EditKind::Reads, "lod-instances", "instances");
 		touches(EditKind::Writes, "mirror-views", "surface");
 		touches(EditKind::Writes, "portal-image", "portal");
-		touches(EditKind::Writes, "portal-light", "light");
 
 		node("gbuffer", NodeScope::View);
 		touches(EditKind::Reads, "shadow", "shadow");
@@ -934,9 +932,6 @@ namespace engine::graph {
 		touches(EditKind::Reads, "occlusion", "occlusion");
 		touches(EditKind::Reads, "shadow", "shadow");
 		touches(EditKind::Reads, "weather-shadow", "weather-shadow");
-		// The seam light-field orders this pass after surface-capture, so
-		// the projection samples this frame's captures rather than last frame's.
-		touches(EditKind::Reads, "portal-light", "portal-light");
 		touches(EditKind::Writes, "lit", "colour");
 		if (captureObservations) {
 			touches(EditKind::Writes, "lighting-baseline", "lighting-baseline");

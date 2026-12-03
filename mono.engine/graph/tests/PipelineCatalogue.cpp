@@ -286,8 +286,8 @@ TEST_CASE("a kind's slot count matches what the default frame binds", "[graph][c
 	ports("delta-upload", 2, 1);
 	ports("select-lod", 2, 1);
 	ports("mirror-capture", 5, 1);
-	ports("surface-capture", 4, 3);
-	ports("portal-capture", 3, 2);
+	ports("surface-capture", 4, 2);
+	ports("portal-capture", 3, 1);
 	ports("portal-tonemap", 1, 1);
 	ports("gbuffer", 3, 8);
 	ports("depth-peel", 3, 3);

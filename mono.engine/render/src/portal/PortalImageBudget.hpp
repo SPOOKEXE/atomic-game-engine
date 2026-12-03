@@ -5,12 +5,9 @@
 #include <span>
 
 namespace engine::render {
-	// One nested image's requested allocation. Visible portal images are mandatory;
-	// supplemental work may use only the capacity left by a fair mandatory split.
+	// One nested image's requested allocation.
 	struct PortalChildBudget {
 		uint64_t Pixels = 0;
-		bool Optional = false;
-		bool Accepted = false;
 	};
 	struct PortalChildExtentFit {
 		uint32_t MaximumExtent = 0;
@@ -53,34 +50,20 @@ namespace engine::render {
 	}
 
 	// Plans one equal child allowance, matching the runtime's recursive limit.
-	// Optional children never reduce a visible child's minimum allocation.
+	// Refuses when the largest child does not fit its fair share.
 	inline bool PlanPortalChildBudgets(
-		std::span<PortalChildBudget> children,
+		std::span<const PortalChildBudget> children,
 		uint64_t availablePixels,
 		bool hasLocalSurface,
 		uint32_t &childBudget,
 		uint64_t &localPixels
 	) {
-		size_t admitted = 0;
-		uint64_t largestMandatory = 0;
-		for (auto &child : children) {
-			child.Accepted = !child.Optional;
-			if (!child.Accepted) continue;
-			++admitted;
-			largestMandatory = std::max(largestMandatory, child.Pixels);
-		}
+		const size_t admitted = children.size();
+		uint64_t largest = 0;
+		for (const auto &child : children)
+			largest = std::max(largest, child.Pixels);
 		const size_t localShares = hasLocalSurface ? 1 : 0;
-		if (admitted != 0) {
-			const uint64_t mandatoryBudget = availablePixels / (admitted + localShares);
-			if (largestMandatory > mandatoryBudget) return false;
-		}
-		for (auto &child : children) {
-			if (!child.Optional) continue;
-			const uint64_t candidateBudget = availablePixels / (admitted + 1 + localShares);
-			if (child.Pixels > candidateBudget || largestMandatory > candidateBudget) continue;
-			child.Accepted = true;
-			++admitted;
-		}
+		if (admitted != 0 && largest > availablePixels / (admitted + localShares)) return false;
 		childBudget = admitted == 0 ? 0 : uint32_t(availablePixels / (admitted + localShares));
 		localPixels = availablePixels - uint64_t(childBudget) * admitted;
 		return true;

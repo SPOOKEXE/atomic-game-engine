@@ -21,8 +21,7 @@ TEST_CASE(
 		 cancelNested = false, replaceNested = false, timeoutNested = false, moveNested = false,
 		 appearNested = false, foregroundFloor = false, floorDefaultMaterial = false,
 		 floorDefaultLighting = false, productEye = false, retireProducer = false,
-		 replaceProducer = false, retirePending = false, nestedOrdered = false, shadowRoutes = false,
-		 radianceChild = false;
+		 replaceProducer = false, retirePending = false, nestedOrdered = false, shadowRoutes = false;
 	int seamChange = 0;
 	double expectedRed = .5;
 	double expectedBlue = 0;
@@ -38,11 +37,6 @@ TEST_CASE(
 	}
 	SECTION("copied parent waits for a cross-world child image") {
 		nestedWorld = complete = true;
-		expectedRed = 0;
-		expectedBlue = .5;
-	}
-	SECTION("copied parent accepts one seam with image and radiance children") {
-		nestedWorld = complete = radianceChild = true;
 		expectedRed = 0;
 		expectedBlue = .5;
 	}
@@ -158,9 +152,6 @@ TEST_CASE(
 		const double alpha = 128.0 / 255.0;
 		expectedRed = .5 * alpha;
 		expectedBlue = .5 * alpha * (1 - alpha);
-	}
-	SECTION("a mixed capture refuses a budget missing its seam light fields") {
-		complete = mirrorOnly = mixedSurface = shortSurfaceBudget = true;
 	}
 	SECTION("a beam inside a portal inside a mirror faces the child camera") {
 		complete = mirrorOnly = mixedSurface = beamOnly = true;
@@ -511,13 +502,10 @@ TEST_CASE(
 		request.ClipPlane = {};
 	}
 	request.Width = request.Height = captureExtent;
-	// Two viewer-independent 128-square light fields are part of mixed capture work.
 	request.PixelBudget = captureExtent * captureExtent *
-							  (mixedSurface ? 3
-							   : mirrorOnly ? 2
-											: 1) +
-						  (mixedSurface ? 2 * 128 * 128 : 0);
-	if (radianceChild) request.PixelBudget += 2 * 128 * 128;
+						  (mixedSurface ? 3
+						   : mirrorOnly ? 2
+										: 1);
 	request.RecursionDepth = mixedSurface ? 2 : mirrorOnly ? 1 : 0;
 	if (carriedBody) {
 		PortalGeometry geometry;
@@ -531,9 +519,6 @@ TEST_CASE(
 		geometry.Rows.push_back(row);
 		std::string error;
 		REQUIRE(EncodePortalGeometry(geometry, request.Geometry, error));
-	}
-	if (shortSurfaceBudget) {
-		request.PixelBudget = 3 * captureExtent * captureExtent;
 	}
 	auto binding = Binding();
 	scene::SurfaceLens lens;
@@ -552,8 +537,7 @@ TEST_CASE(
 	ecs::Entity childColourEntity, nestedEntrance, nestedExit;
 	if (nestedWorld) {
 		request.RecursionDepth = 1;
-		request.PixelBudget = (shortSurfaceBudget ? 1 : 2) * captureExtent * captureExtent +
-							  (radianceChild ? 2 * 128 * 128 : 0);
+		request.PixelBudget = (shortSurfaceBudget ? 1 : 2) * captureExtent * captureExtent;
 		// Neither node authors top GUI: four ordered captures per node cover this tree.
 		if (nestedOrdered) request.PixelBudget = 2 * 4 * captureExtent * captureExtent;
 		worlds.Universe.Enter(worlds.Source, [&](ecs::Store &store) {
@@ -1066,10 +1050,6 @@ TEST_CASE(
 	} else {
 		// Copied images may compress below their expanded CPU allocation.
 		CHECK(worlds.Universe.PresentationTrafficCounts().EnqueuedBytes > requestBytes);
-	}
-	if (radianceChild) {
-		// The delayed parent must complete when one seam has image and radiance children.
-		return;
 	}
 	worlds.Universe.Enter(worlds.Destination, [&](ecs::Store &store) {
 		if (alreadyPresented) {

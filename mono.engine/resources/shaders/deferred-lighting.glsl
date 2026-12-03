@@ -1,8 +1,9 @@
 // Shared shading for native colour and optional unrounded capture responses.
 #include "projection.glsl"
 #include "ambient-lighting.glsl"
+// The deferred set's weather sampler follows the portal beam sampler.
+#define WEATHER_SHADOW_SAMPLER_BINDING 8
 #include "weather-shadow-lighting.glsl"
-#include "seam-spill.glsl"
 
 layout(location = 0) in vec2 inUv;
 
@@ -14,14 +15,7 @@ layout(set = 2, binding = 4) uniform sampler2D depthImage;
 layout(set = 2, binding = 5) uniform sampler2D occlusionImage;
 layout(set = 2, binding = 6) uniform sampler2D shadowImage;
 
-// The seam light-field captures: each portal mouth's far room rendered against
-// a lit void, projected back out of the entrance as spill. Two mouths is one
-// pair, which is the prototype's budget; the renderer binds its fallback
-// texture and zeroes the seam when fewer are live.
-layout(set = 2, binding = 7) uniform sampler2D seamLightA;
-layout(set = 2, binding = 8) uniform sampler2D seamLightB;
-
-#define PORTAL_BEAM_SAMPLER_BINDING 9
+#define PORTAL_BEAM_SAMPLER_BINDING 7
 #include "portal-shadow-beams.glsl"
 
 layout(set = 3, binding = 0) uniform Pass {
@@ -40,13 +34,6 @@ layout(set = 3, binding = 0) uniform Pass {
 	vec4 Fog;
 	// x: shadow map present. y: one shadow texel.
 	vec4 Shadow;
-	// Per seam light projector. Centre: xyz the mouth's centre, w whether the
-	// slot is live. Outward: xyz the unit normal toward the room being lit,
-	// w the spill range along it. First and Second: the mouth's half axes.
-	vec4 SeamCentre[2];
-	vec4 SeamOutward[2];
-	vec4 SeamFirst[2];
-	vec4 SeamSecond[2];
 }
 pass;
 
@@ -120,21 +107,6 @@ vec3 LocalLight(vec3 world, vec3 normal, vec3 albedo) {
 	return total;
 }
 
-// Light spilling out of one portal entrance: the matching capture, projected
-// from the mouth's rectangle onto nearby geometry. See `seam-spill.glsl`.
-vec3 SeamSpill(int seam, vec3 world, vec3 normal, vec3 albedo) {
-	vec2 uv;
-	float weight = SeamSpillWeight(
-		world, normal, pass.SeamCentre[seam], pass.SeamOutward[seam], pass.SeamFirst[seam],
-		pass.SeamSecond[seam], uv
-	);
-	if (weight <= 0.0) {
-		return vec3(0.0);
-	}
-	vec3 captured = seam == 0 ? texture(seamLightA, uv).rgb : texture(seamLightB, uv).rgb;
-	return albedo * captured * weight;
-}
-
 vec4 ShadeDeferred(out vec4 directionalResponse) {
 	directionalResponse = vec4(0.0, 0.0, 0.0, 1.0);
 	vec2 geometryUv = inUv * pass.Target.zw;
@@ -175,8 +147,7 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 	float shadowVisibility = min(ShadowFactor(world, normal, toLight), PortalBeamFactor(world));
 	vec3 transmittedDirect = unshadowedDirect * WeatherShadowFactor(world);
 	vec3 direct = transmittedDirect * shadowVisibility;
-	vec3 lit = ambient + direct + LocalLight(world, normal, diffuse) + emissive +
-			   SeamSpill(0, world, normal, albedo.rgb) + SeamSpill(1, world, normal, albedo.rgb);
+	vec3 lit = ambient + direct + LocalLight(world, normal, diffuse) + emissive;
 	float fogRange = max(pass.Fog.y - pass.Fog.x, 0.0001);
 	float fog = clamp((distance(world, pass.Eye.xyz) - pass.Fog.x) / fogRange, 0.0, 1.0);
 	// Fog attenuates the directional term; its own colour does not change with shadows.

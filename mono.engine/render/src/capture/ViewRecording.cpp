@@ -764,12 +764,7 @@ namespace engine::render {
 				}
 			);
 			portalLevels = budget.Depth;
-			uint64_t lightPixels = 0;
-			for (const auto &portal : portals) {
-				if (!portal.ExternalImage)
-					lightPixels += uint64_t(SEAM_LIGHT_RESOLUTION) * SEAM_LIGHT_RESOLUTION;
-			}
-			const uint64_t capturePixels = lightPixels <= budget.Pixels ? budget.Pixels - lightPixels : 0;
+			const uint64_t capturePixels = budget.Pixels;
 			// What each root slot holds now, so a mirror's screen-sized capture
 			// keeps its size inside the hysteresis band instead of reallocating.
 			std::array<uint32_t, scene::MAX_SURFACES> heldExtents;
@@ -802,9 +797,7 @@ namespace engine::render {
 					EndIncompleteView();
 					return ViewStart::Abandoned;
 				}
-				result.SurfaceBudgetExceeded = lightPixels > budget.Pixels ||
-											   (lightPixels > 0 && budget.Depth == 0) ||
-											   captureStatus == SurfaceCaptureStatus::BudgetExceeded;
+				result.SurfaceBudgetExceeded = captureStatus == SurfaceCaptureStatus::BudgetExceeded;
 				if (result.SurfaceBudgetExceeded) {
 					bank.CapturePlan.Entries.clear();
 					bank.CapturePlan.Postorder.clear();
@@ -812,7 +805,7 @@ namespace engine::render {
 				}
 				bank.CaptureCache.Commit(
 					captureSignature,
-					result.SurfaceBudgetExceeded ? 0 : bank.CapturePlan.Pixels + lightPixels,
+					result.SurfaceBudgetExceeded ? 0 : bank.CapturePlan.Pixels,
 					result.SurfaceBudgetExceeded
 				);
 			} else {
