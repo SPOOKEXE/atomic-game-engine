@@ -230,3 +230,14 @@ TEST_CASE("clearing SkinMesh or destroying the controller writes the rest shape 
 		CHECK(arm.Store.Get<scene::EditableMeshFit>(arm.Mesh) == nullptr);
 	}
 }
+
+TEST_CASE("a SkinMesh vertex weighted to a bone outside the chain follows that bone", "[ik]") {
+	SkinnedArm arm;
+	// The chain starts at bone 1; bone 0 is the body bone it hangs from.
+	arm.Store.GetMutable<scene::IKHierarchyChain>(arm.Spring)->RootBone = arm.Bones[1];
+	arm.Store.GetMutable<scene::Bone>(arm.Bones[0])->Transform = CFrame(Vector3(0.5f, 0, 0));
+	scene::StepSpringBones(arm.Store, 1.0f / 60.0f);
+	// The seam vertices (weighted to bone 0) move with bone 0.
+	CHECK(Distance(arm.Positions()[0], arm.Rest[0] + Vector3(0.5f, 0, 0)) < 1e-4f);
+	CHECK(Distance(arm.Positions()[1], arm.Rest[1] + Vector3(0.5f, 0, 0)) < 1e-4f);
+}

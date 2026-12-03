@@ -258,12 +258,14 @@ namespace engine::scene {
 			if (mesh == nullptr || mesh->Positions.size() != n) return;
 
 			float poseScale = 1.0f;
+			ecs::Entity skeleton = ecs::NULL_ENTITY;
 			if (const Skeleton *own = store.Get<Skeleton>(skin)) {
 				poseScale = own->PoseScale;
 			} else {
 				for (ecs::Entity e = store.ParentOf(chain[0]); e != ecs::NULL_ENTITY; e = store.ParentOf(e))
 					if (const Skeleton *rig = store.Get<Skeleton>(e)) {
 						poseScale = rig->PoseScale;
+						skeleton = e;
 						break;
 					}
 			}
@@ -276,6 +278,16 @@ namespace engine::scene {
 				frame.Position = frame.Position * (1.0f / std::max(poseScale, 1e-6f));
 				palette[bone->Joint] = ToDual(frame);
 			}
+			// The skeleton's other bones too, so a vertex weighted to the body
+			// bone the chain hangs from (its seam) follows the body.
+			if (skeleton != ecs::NULL_ENTITY)
+				store.EachDescendant(skeleton, [&](ecs::Entity e) {
+					const Bone *bone = store.Get<Bone>(e);
+					if (bone == nullptr || palette.contains(bone->Joint)) return;
+					CFrame frame = partInverse * (ResolveBone(store, e) * bone->InverseBind);
+					frame.Position = frame.Position * (1.0f / std::max(poseScale, 1e-6f));
+					palette[bone->Joint] = ToDual(frame);
+				});
 
 			if (!state.SkinWritten && store.Get<EditableMeshFit>(editable) == nullptr) {
 				// Fit by the rest box while written, so moving vertices do not
