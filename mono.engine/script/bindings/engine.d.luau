@@ -1854,6 +1854,8 @@ declare extern type Instance with
 	function WaitForChild(self, name: string, timeout: number): Instance?
 	function FindFirstChildOfClass(self, className: string): Instance?
 	function FindFirstChildWhichIsA(self, className: string, recursive: boolean?): Instance?
+	function FindFirstChildWhichHasComponent(self, component: string, recursive: boolean?): Instance?
+	function FindFirstChildWhichHasComponents(self, components: { string }, recursive: boolean?): Instance?
 	function FindFirstAncestor(self, name: string): Instance?
 	function FindFirstAncestorOfClass(self, className: string): Instance?
 	function FindFirstAncestorWhichIsA(self, className: string): Instance?
@@ -4961,6 +4963,9 @@ declare extern type EngineWorld with
 end
 
 declare World: EngineWorld
+
+-- Engine component names by short name: EngineComponents.Visual is "scene.Visual".
+declare EngineComponents: { [string]: string }
 
 -- The instance this chunk was loaded from, set on the thread after the sandbox.
 declare script: LuaSourceContainer

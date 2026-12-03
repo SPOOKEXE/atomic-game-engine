@@ -46,6 +46,8 @@
 				{"kind":"method","name":"FindFirstAncestorWhichIsA","parameters":[{"name":"className","type":"string"}],"returns":"Instance?"},
 				{"kind":"method","name":"FindFirstChild","parameters":[{"name":"name","type":"string"},{"name":"recursive","type":"boolean?"}],"returns":"Instance?"},
 				{"kind":"method","name":"FindFirstChildOfClass","parameters":[{"name":"className","type":"string"}],"returns":"Instance?"},
+				{"kind":"method","name":"FindFirstChildWhichHasComponent","parameters":[{"name":"component","type":"string"},{"name":"recursive","type":"boolean?"}],"returns":"Instance?"},
+				{"kind":"method","name":"FindFirstChildWhichHasComponents","parameters":[{"name":"components","type":"{string}"},{"name":"recursive","type":"boolean?"}],"returns":"Instance?"},
 				{"kind":"method","name":"FindFirstChildWhichIsA","parameters":[{"name":"className","type":"string"},{"name":"recursive","type":"boolean?"}],"returns":"Instance?"},
 				{"kind":"method","name":"FindNearestParticle","parameters":[{"name":"point","type":"Vector3"}],"returns":"{ Column: number, Distance: number, Row: number }?"},
 				{"kind":"method","name":"FindNearestVertex","parameters":[{"name":"point","type":"Vector3"}],"returns":"{ Distance: number, Vertex: number }?"},
@@ -5062,6 +5064,12 @@
 			"functions": [
 				{"name":"new","parameters":[{"name":"initialDockState","type":"(Enum.InitialDockState | string)?"},{"name":"initialEnabled","type":"boolean?"},{"name":"initialEnabledShouldOverrideRestore","type":"boolean?"},{"name":"floatingXSize","type":"number?"},{"name":"floatingYSize","type":"number?"},{"name":"minWidth","type":"number?"},{"name":"minHeight","type":"number?"}],"returns":"DockWidgetPluginGuiInfo"}
 			],
+			"values": []
+		},
+		{
+			"name": "EngineComponents",
+			"kind": "library",
+			"functions": [],
 			"values": []
 		},
 		{

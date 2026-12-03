@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace engine::ecs {
@@ -65,6 +66,12 @@ namespace engine::script {
 	//
 	// @return `false` when the entity is gone or the store refused the row.
 	bool AddDefaultComponent(ecs::Store &store, ecs::Entity entity, ecs::ComponentId component);
+
+	// The `EngineComponents` global's entries: (short name, full name) for each
+	// engine-declared component, e.g. ("Visual", "scene.Visual"). The short name
+	// is the full name's last dotted segment; a short name two components share
+	// is left out, so `EngineComponents.X` never picks one of two silently.
+	std::vector<std::pair<std::string_view, std::string_view>> EngineComponentNames();
 
 	// Whether a method or host call of this name may run inside a read-only
 	// pass such as `World:ForEachParallel`.

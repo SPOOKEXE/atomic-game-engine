@@ -2643,6 +2643,9 @@ end
 
 declare World: EngineWorld
 
+-- Engine component names by short name: EngineComponents.Visual is "scene.Visual".
+declare EngineComponents: { [string]: string }
+
 -- The instance this chunk was loaded from, set on the thread after the sandbox.
 declare script: LuaSourceContainer
 
@@ -3093,6 +3096,10 @@ declare task: {
 				out << "\tfunction FindFirstChildOfClass(self, className: string): Instance?\n";
 				out << "\tfunction FindFirstChildWhichIsA(self, className: string, recursive: boolean?): "
 					   "Instance?\n";
+				out << "\tfunction FindFirstChildWhichHasComponent(self, component: string, recursive: "
+					   "boolean?): Instance?\n";
+				out << "\tfunction FindFirstChildWhichHasComponents(self, components: { string }, recursive: "
+					   "boolean?): Instance?\n";
 				out << "\tfunction FindFirstAncestor(self, name: string): Instance?\n";
 				out << "\tfunction FindFirstAncestorOfClass(self, className: string): Instance?\n";
 				out << "\tfunction FindFirstAncestorWhichIsA(self, className: string): Instance?\n";
@@ -5635,6 +5642,9 @@ interface EngineWorld {
 
 declare const World: EngineWorld;
 
+// Engine component names by short name: EngineComponents.Visual is "scene.Visual".
+declare const EngineComponents: Readonly<Record<string, string>>;
+
 // A Studio plugin's own `Plugin` instance, matching the Luau half. The plugin
 // host installs it, with `Selection`, `ChangeHistoryService` and
 // `DockWidgetPluginGuiInfo` below, in a plugin VM and nowhere else.
@@ -5912,6 +5922,10 @@ declare const task: {
 					   "null;\n";
 				out << "\tFindFirstChildOfClass(className: string): Instance | null;\n";
 				out << "\tFindFirstChildWhichIsA(className: string, recursive?: boolean): Instance | null;\n";
+				out << "\tFindFirstChildWhichHasComponent(component: string, recursive?: boolean): "
+					   "Instance | null;\n";
+				out << "\tFindFirstChildWhichHasComponents(components: string[], recursive?: boolean): "
+					   "Instance | null;\n";
 				out << "\tFindFirstAncestor(name: string): Instance | null;\n";
 				out << "\tFindFirstAncestorOfClass(className: string): Instance | null;\n";
 				out << "\tFindFirstAncestorWhichIsA(className: string): Instance | null;\n";

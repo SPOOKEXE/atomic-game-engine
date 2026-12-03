@@ -1694,6 +1694,8 @@ declare interface Instance {
 	WaitForChild(name: string, timeout: number): Instance | Promise<Instance | null> | null;
 	FindFirstChildOfClass(className: string): Instance | null;
 	FindFirstChildWhichIsA(className: string, recursive?: boolean): Instance | null;
+	FindFirstChildWhichHasComponent(component: string, recursive?: boolean): Instance | null;
+	FindFirstChildWhichHasComponents(components: string[], recursive?: boolean): Instance | null;
 	FindFirstAncestor(name: string): Instance | null;
 	FindFirstAncestorOfClass(className: string): Instance | null;
 	FindFirstAncestorWhichIsA(className: string): Instance | null;
@@ -4538,6 +4540,9 @@ interface EngineWorld {
 }
 
 declare const World: EngineWorld;
+
+// Engine component names by short name: EngineComponents.Visual is "scene.Visual".
+declare const EngineComponents: Readonly<Record<string, string>>;
 
 // A Studio plugin's own `Plugin` instance, matching the Luau half. The plugin
 // host installs it, with `Selection`, `ChangeHistoryService` and

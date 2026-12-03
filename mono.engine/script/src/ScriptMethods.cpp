@@ -61,6 +61,7 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Components.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/ParticleSystem.hpp>
@@ -1242,6 +1243,62 @@ namespace engine::script {
 			call.ReturnInstance(
 				FindScriptChild(call, ClassArgument(call, 0), true, call.OptionalBoolean(1, false))
 			);
+		}
+
+		// The first child (or descendant, when `recursive`) carrying every component
+		// in `wanted`. Children are checked before descendants, as
+		// `FindScriptChild` does. A name nothing declared never matches, which is
+		// `HasComponent`'s rule: asking is not reaching.
+		Entity
+		FindChildWithComponents(ScriptCall &call, std::span<const std::string> wanted, bool recursive) {
+			std::vector<ecs::ComponentId> ids;
+			for (const std::string &name : wanted) {
+				const ecs::ComponentId id = ecs::Components::Find(core::Name(name));
+				if (!id.IsValid()) return ecs::NULL_ENTITY;
+				ids.push_back(id);
+			}
+			Entity found;
+			const auto match = [&](Entity child) {
+				if (found != ecs::NULL_ENTITY) return;
+				for (const ecs::ComponentId id : ids) {
+					if (!call.World().HasComponent(child, id)) return;
+				}
+				found = child;
+			};
+			EachInstanceChild(call.World(), call.Subject(), match, ClientExecution(call));
+			if (found == ecs::NULL_ENTITY && recursive)
+				EachInstanceDescendant(call.World(), call.Subject(), match, ClientExecution(call));
+			return found;
+		}
+
+		// `instance:FindFirstChildWhichHasComponent(component, recursive)`
+		//
+		// `component` is a name such as "scene.Visual", which is also what
+		// `EngineComponents.Visual` holds.
+		void FindFirstChildWhichHasComponent(ScriptCall &call) {
+			const std::string name = call.AsString(0);
+			call.ReturnInstance(
+				FindChildWithComponents(call, std::span(&name, 1), call.OptionalBoolean(1, false))
+			);
+		}
+
+		// `instance:FindFirstChildWhichHasComponents({ component... }, recursive)`
+		//
+		// Matches a child carrying all of the named components. An empty list
+		// matches the first child.
+		void FindFirstChildWhichHasComponents(ScriptCall &call) {
+			ScriptValue list;
+			CodecStatus why = CodecStatus::Ok;
+			if (!call.ReadValue(0, list, why)) call.Raise(Describe(why));
+			if (list.Tag != ValueTag::Array && !(list.Tag == ValueTag::Map && list.Entries.empty()))
+				call.Raise("FindFirstChildWhichHasComponents takes an array of component names");
+			std::vector<std::string> names;
+			for (const ScriptValue &item : list.Items) {
+				if (item.Tag != ValueTag::String)
+					call.Raise("FindFirstChildWhichHasComponents takes an array of component names");
+				names.push_back(item.Text);
+			}
+			call.ReturnInstance(FindChildWithComponents(call, names, call.OptionalBoolean(1, false)));
 		}
 
 		Entity FindScriptAncestor(ScriptCall &call, const std::function<bool(Entity)> &matches) {
@@ -2502,7 +2559,7 @@ namespace engine::script {
 		// catalogue: a method table is a map from a name to a callable and no
 		// entry can be reached before another. Grouped by what they do, so a
 		// reader can see that the four attribute calls arrived together.
-		constexpr std::array<InstanceMethod, 131> SCRIPT_METHODS{{
+		constexpr std::array<InstanceMethod, 133> SCRIPT_METHODS{{
 			{"TrackSurface", TrackerTrackSurface},
 			{"Solve", BoneControllerSolve},
 			{"GetChain", BoneControllerGetChain},
@@ -2630,6 +2687,8 @@ namespace engine::script {
 			{"WaitForChild", WaitForChild},
 			{"FindFirstChildOfClass", FindFirstChildOfClass},
 			{"FindFirstChildWhichIsA", FindFirstChildWhichIsA},
+			{"FindFirstChildWhichHasComponent", FindFirstChildWhichHasComponent},
+			{"FindFirstChildWhichHasComponents", FindFirstChildWhichHasComponents},
 			{"FindFirstAncestor", FindFirstAncestor},
 			{"FindFirstAncestorOfClass", FindFirstAncestorOfClass},
 			{"FindFirstAncestorWhichIsA", FindFirstAncestorWhichIsA},

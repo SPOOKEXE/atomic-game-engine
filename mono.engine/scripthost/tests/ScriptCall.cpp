@@ -2502,6 +2502,40 @@ TEST_CASE("the migrated tree methods answer the same in both languages", "[scrip
 		 },
 		 "true/false"},
 
+		// A Folder carries no `scene.Visual`, so only the recursive walk finds the
+		// Part under it, and a list naming an undeclared component matches nothing.
+		{"the component lookups find a child carrying every named component",
+		 [](Language language) {
+			 const auto list = [language](const std::string &items) {
+				 return language == Language::Luau ? "{" + items + "}" : "[" + items + "]";
+			 };
+			 const auto has = [language](const std::string &args) {
+				 return Call(language, "part", "FindFirstChildWhichHasComponent(" + args + ")");
+			 };
+			 const auto hasAll = [language, list](const std::string &items) {
+				 return Call(language, "part", "FindFirstChildWhichHasComponents(" + list(items) + ", true)");
+			 };
+			 return APart(language) + Let(language, "child", "Instance.new('Folder')") +
+					"child.Parent = part\n" + Let(language, "deep", "Instance.new('Part')") +
+					"deep.Name = 'Buried'\n"
+					"deep.Parent = child\n" +
+					Say(language,
+						Join(
+							language,
+							Join(
+								language,
+								IsNil(language, has("EngineComponents.Visual")),
+								has("'scene.Visual', true") + ".Name"
+							),
+							Join(
+								language,
+								hasAll("EngineComponents.Visual") + ".Name",
+								IsNil(language, hasAll("EngineComponents.Visual, 'nope.Missing'"))
+							)
+						));
+		 },
+		 "true/Buried/Buried/true"},
+
 		{"the ancestor lookups climb by name and by class",
 		 [](Language language) {
 			 return APart(language) +

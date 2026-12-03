@@ -4,9 +4,11 @@
 #include <engine/ecs/ComponentSet.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Instance.hpp>
+#include <engine/ecs/Schema.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/script/EcsInstanceMethods.hpp>
 
+#include <algorithm>
 #include <array>
 #include <new>
 
@@ -96,6 +98,25 @@ namespace engine::script {
 		type.Destruct(bytes, 1);
 		::operator delete(bytes, std::align_val_t(type.Alignment));
 		return store.HasComponent(entity, component);
+	}
+
+	std::vector<std::pair<std::string_view, std::string_view>> EngineComponentNames() {
+		std::vector<std::pair<std::string_view, std::string_view>> names;
+		for (size_t index = 0; index < ecs::Components::Count(); index++) {
+			const ecs::ComponentId id(static_cast<uint32_t>(index));
+			if (ecs::Schemas::Of(id) != nullptr) continue; // a script-declared component
+			const std::string_view full = ecs::Components::Describe(id).Name.Text();
+			const size_t dot = full.find_last_of('.');
+			names.emplace_back(dot == std::string_view::npos ? full : full.substr(dot + 1), full);
+		}
+		std::sort(names.begin(), names.end());
+		std::vector<std::pair<std::string_view, std::string_view>> unique;
+		for (size_t at = 0; at < names.size(); at++) {
+			const bool shared = (at > 0 && names[at - 1].first == names[at].first) ||
+								(at + 1 < names.size() && names[at + 1].first == names[at].first);
+			if (!shared) unique.push_back(names[at]);
+		}
+		return unique;
 	}
 
 	bool ReadOnlyMethodName(std::string_view name) {
