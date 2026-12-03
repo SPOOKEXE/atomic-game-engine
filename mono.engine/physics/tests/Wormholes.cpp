@@ -239,7 +239,9 @@ TEST_CASE("A part a script moves passes through and keeps moving smoothly", "[ph
 		const Vector3 now = throat.At(part);
 		const bool riding = throat.World.Has<WormholeRider>(part);
 		// Away from the throat the part moves exactly one script step a tick.
-		if (!riding && now.X > 50.0f == previous.X > 50.0f) CHECK((now - previous).Magnitude() < 0.0501f);
+		const bool nowPast = now.X > 50.0f;
+		const bool previousPast = previous.X > 50.0f;
+		if (!riding && nowPast == previousPast) CHECK((now - previous).Magnitude() < 0.0501f);
 		previous = now;
 	}
 	CHECK(throat.At(part).X > 50.0f);

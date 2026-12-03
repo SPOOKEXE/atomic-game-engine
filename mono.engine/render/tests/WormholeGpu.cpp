@@ -832,6 +832,8 @@ TEST_CASE("an eye flown through each shape has no frame-to-frame pop", "[render]
 			.MouthB = pair.FrameB.Position,
 			.Position = {torus ? shape.Size.X : 0.0, 0.05, -3.0},
 			.Velocity = {0.0, 0.0, 3.0},
+			.Rider = std::nullopt,
+			.Axes = {},
 		};
 		std::vector<glm::vec4> previous;
 		std::vector<double> changes;
