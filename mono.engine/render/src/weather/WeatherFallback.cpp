@@ -89,6 +89,8 @@ namespace engine::render {
 								   : WeatherHorizontalSpan(controls, glm::vec3{});
 		const auto modes = EnvironmentModesOf(environment);
 		const auto light = WeatherLightingOf(lighting);
+		const WeatherLook look = WeatherLookOf(environment, controls);
+		const float feature = controls.CellSizeMetres * controls.FeatureCells * look.Texture.x;
 		const auto colour = [](core::Color3 value, float alpha = 1) {
 			return glm::vec4{value.R, value.G, value.B, alpha};
 		};
@@ -102,6 +104,11 @@ namespace engine::render {
 				displacement.y = float(time->DisplacementQ8[2] % period) * controls.CellSizeMetres / 256;
 			}
 		}
+		// The cloud's own wind drifts the pattern too, wrapped at its 8-cell lattice.
+		if (feature > 0) {
+			displacement.x = std::fmod(displacement.x + look.Texture.z, 8 * feature);
+			displacement.y = std::fmod(displacement.y + look.Texture.w, 8 * feature);
+		}
 		const uint32_t flags = (environmentTexture ? 1u : 0u) | (drawSky ? 2u : 0u) | (drawClouds ? 4u : 0u) |
 							   (linearDepth ? 8u : 0u) | (modes.Skybox == 1 ? 16u : 0u) |
 							   (modes.Atmosphere != 0 ? 32u : 0u) | (modes.Skybox != 0 ? 64u : 0u);
@@ -112,15 +119,15 @@ namespace engine::render {
 			colour(air.Colour),
 			colour(air.Decay),
 			{air.Density, air.Offset, air.Glare, air.Haze},
-			{span.x, controls.BaseHeightMetres, span.y, 0},
-			{span.z, controls.BaseHeightMetres + controls.ThicknessMetres, span.w, 0},
+			{span.x, look.Vertical.z, span.y, look.Texture.y},
+			{span.z, look.Vertical.w, span.w, 0},
 			colour(
 				appearance.Colour,
 				weather::ExtinctionPerMetre(controls.CondensateScale) * std::max(0.0f, appearance.Density) *
 					std::clamp(appearance.Cover, 0.0f, 1.0f)
 			),
 			{controls.Coverage,
-			 controls.CellSizeMetres * controls.FeatureCells,
+			 feature,
 			 displacement.x,
 			 displacement.y},
 			light.Direction,
@@ -128,9 +135,9 @@ namespace engine::render {
 			light.Ambient,
 			{flags,
 			 faceMask,
-			 controls.Seed ^ weather::WeatherLayerKey(controls.LayerName.Text()),
+			 controls.Seed ^ weather::WeatherLayerKey(controls.LayerName.Text()) ^ look.SeedKey,
 			 static_cast<uint32_t>(sky.Shader) |
-				 (static_cast<uint32_t>(environment.CloudVolume.Shader) << 8) |
+				 (look.Profile << 8) |
 				 (static_cast<uint32_t>(environment.AirCompute.Shader) << 16)}
 		};
 	}

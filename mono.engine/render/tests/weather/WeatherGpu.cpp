@@ -23,8 +23,10 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <memory>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.weathergpu")
@@ -756,6 +758,91 @@ TEST_CASE("each cloud preset draws its own body profile", "[render][gpu][weather
 		fixture.Render, core::Name("tonemapped"), view.Slot, EXTENT, EXTENT, test::ImageFormat::Rgba8Unorm
 	);
 	CHECK(test::CompareImages(images[0].View(), unshadowed.View()).MismatchedPixels > EXTENT * EXTENT / 20);
+	environment.Weather.ShadowsEnabled = true;
+
+	// Every control of the drawing cloud reshapes the drawn weather body.
+	const scene::CloudCompute volume = environment.CloudVolume;
+	const scene::Clouds layer = environment.CloudLayer;
+	const std::pair<const char *, std::function<void()>> controls[]{
+		{"CellSize", [&] { environment.CloudVolume.CellSize = volume.CellSize * 3; }},
+		{"Detail", [&] { environment.CloudVolume.Detail = 0; }},
+		{"Height", [&] { environment.CloudVolume.Height = volume.Height * 2; }},
+		{"Thickness", [&] { environment.CloudVolume.Thickness = volume.Thickness * 2; }},
+		{"Seed", [&] { environment.CloudVolume.Seed = volume.Seed + 41; }},
+		{"Wind",
+		 [&] {
+			 environment.CloudLayer.WindSpeed = 3;
+			 environment.CloudTime = 1;
+		 }},
+	};
+	for (const auto &[name, apply] : controls) {
+		INFO("control " << name);
+		environment.CloudVolume = volume;
+		environment.CloudLayer = layer;
+		environment.CloudTime = 0;
+		apply();
+		// A preset round trip resets temporal history, so only this look draws.
+		environment.CloudVolume.Shader = scene::CloudComputeShader::Stratus;
+		REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
+		environment.CloudVolume.Shader = scene::CloudComputeShader::Cumulus;
+		REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
+		const auto changed = test::CaptureResource(
+			fixture.Render, core::Name("tonemapped"), view.Slot, EXTENT, EXTENT, test::ImageFormat::Rgba8Unorm
+		);
+		CHECK(test::CompareImages(images[0].View(), changed.View()).MismatchedPixels > EXTENT * EXTENT / 50);
+	}
+}
+
+TEST_CASE("a cloud's look over weather is relative to the default cloud", "[render][weather]") {
+	using namespace engine;
+	using namespace engine::render;
+	scene::Environment environment;
+	scene::WeatherCompute controls;
+	controls.CellSizeMetres = 50;
+	controls.BaseHeightMetres = 1000;
+	controls.ThicknessMetres = 2000;
+	environment.CloudLayer.WindSpeed = 0;
+
+	// The default cloud draws the field as it is.
+	const WeatherLook unchanged = WeatherLookOf(environment, controls);
+	CHECK(unchanged.Vertical.x == Catch::Approx(1));
+	CHECK(unchanged.Vertical.y == Catch::Approx(0).margin(.01));
+	CHECK(unchanged.Vertical.z == Catch::Approx(1000));
+	CHECK(unchanged.Vertical.w == Catch::Approx(3000));
+	CHECK(unchanged.Texture.x == Catch::Approx(1));
+	CHECK(unchanged.Texture.y == Catch::Approx(1));
+	CHECK(unchanged.Texture.z == 0);
+	CHECK(unchanged.Texture.w == 0);
+	CHECK(unchanged.SeedKey == 0);
+
+	// Twice the height and thickness draw the layer from 2000 to 6000 metres,
+	// which reads the canonical layer from 1000 to 3000.
+	environment.CloudVolume.Height *= 2;
+	environment.CloudVolume.Thickness *= 2;
+	environment.CloudVolume.CellSize *= 3;
+	environment.CloudVolume.Detail = 0;
+	environment.CloudVolume.Seed = 9;
+	environment.CloudVolume.Shader = scene::CloudComputeShader::Storm;
+	const WeatherLook look = WeatherLookOf(environment, controls);
+	CHECK(look.Vertical.z == Catch::Approx(2000));
+	CHECK(look.Vertical.w == Catch::Approx(6000));
+	CHECK(look.Canonical(2000) == Catch::Approx(1000));
+	CHECK(look.Canonical(6000) == Catch::Approx(3000));
+	CHECK(look.Texture.x == Catch::Approx(3));
+	CHECK(look.Texture.y == 0);
+	CHECK(look.SeedKey != 0);
+	CHECK(look.Profile == uint32_t(scene::CloudComputeShader::Storm));
+
+	// The cloud's wind drifts the texture, wrapped where the texture repeats.
+	environment.CloudLayer.WindSpeed = 10;
+	environment.CloudLayer.WindDirection = {0, 2};
+	environment.CloudTime = 5;
+	const WeatherLook drifting = WeatherLookOf(environment, controls);
+	CHECK(drifting.Texture.z == Catch::Approx(0));
+	CHECK(drifting.Texture.w == Catch::Approx(50));
+	const double wrap = 1024.0 * 840.0 * 0.05 * 50 * 3;
+	environment.CloudTime = 5 + wrap / 10;
+	CHECK(WeatherLookOf(environment, controls).Texture.w == Catch::Approx(50).margin(.01));
 }
 
 TEST_CASE(

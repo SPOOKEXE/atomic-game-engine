@@ -22,6 +22,7 @@ layout(set = 3, binding = 0) uniform Pass {
 layout(set = 3, binding = 1) uniform Fallback {
 	vec4 Zenith, Horizon, Ground;
 	vec4 AirColour, AirDecay, Air;
+	// The drawn layer's bounds; Minimum.w is the cloud's detail strength.
 	vec4 Minimum, Maximum;
 	vec4 CloudColourExtinction, CloudPattern;
 	vec4 Sun, Direct, Ambient;
@@ -157,7 +158,9 @@ void main() {
 			point /= max(fallback.CloudPattern.y, 1);
 			if (style == 1u) point.y *= .18;
 			else if (style == 3u) point = floor(point * 1.5) / 1.5;
-			float noise = (Noise(point) * .5 + Noise(point * 2) * .25 + Noise(point * 4) * .125) / .875;
+			float detail = max(fallback.Minimum.w, 0);
+			float noise = (Noise(point) * .5 + detail * (Noise(point * 2) * .25 + Noise(point * 4) * .125)) /
+				(.5 + detail * .375);
 			density += smoothstep(1 - fallback.CloudPattern.x, 1, noise);
 		}
 		float opacity = 1 - exp(-density * stepMetres * fallback.CloudColourExtinction.w);

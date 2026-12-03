@@ -48,7 +48,7 @@ namespace engine::render {
 			effectiveDensity,
 			scene::MixSignature(environment.Clock.Epoch, environment.WeatherHistoryRevision),
 			std::span(views).first(viewCount),
-			static_cast<uint32_t>(environment.CloudVolume.Shader)
+			WeatherLookOf(environment, controls)
 		);
 		if (!plan.Enabled) {
 			found->Shadows = {};

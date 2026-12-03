@@ -71,6 +71,11 @@ layout(set = 2, binding = 0) uniform Pass {
 	// x: the frame in the temporal jitter sequence, zero for none; see
 	// `WeatherRayUniforms::Frame`.
 	uvec4 Frame;
+	// The drawing cloud's `WeatherLook`: canonical y = presented y * x + y,
+	// then the texture's scale, strength and drift, and x of `LookKeys` its seed key.
+	vec4 Vertical;
+	vec4 Texture;
+	uvec4 LookKeys;
 } pass;
 
 // The cloud shadow map cached this frame, read as each sample's sun
@@ -442,6 +447,8 @@ void main() {
 	effectiveField = WeatherClockField(pass.Field);
 	// The `CloudComputeShader` preset; see weather-profile.glsl.
 	uint profile = pass.ImageExtent.z;
+	profileTexture = pass.Texture;
+	profileSeed = pass.LookKeys.x;
 	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
 	// The budgeted corner of the image this pass marches; see WeatherRayExtent.
 	ivec2 size = pass.ImageExtent.w != 0u
@@ -463,9 +470,14 @@ void main() {
 	if (effectiveField.Phase.z == 0xffffffffu) return;
 	if (!(rayLength > 0.0) || !(maximum > 0.0)) return;
 	vec3 ray = delta / rayLength;
+	// The field is read along the ray mapped to canonical height, so a cloud
+	// drawn higher or thicker than its weather layer reads the layer itself.
+	// Distances along `canonicalRay` stay in drawn metres.
+	vec3 canonicalEye = vec3(pass.Eye.x, pass.Eye.y * pass.Vertical.x + pass.Vertical.y, pass.Eye.z);
+	vec3 canonicalRay = ray * vec3(1.0, pass.Vertical.x, 1.0);
 	float enter;
 	float exit;
-	if (!Interval(pass.Eye.xyz, ray, maximum, enter, exit)) return;
+	if (!Interval(canonicalEye, canonicalRay, maximum, enter, exit)) return;
 	// An oblique capture starts at its arrival aperture, not its virtual eye.
 	// Ordinary views use their near plane through this same inverse projection.
 	enter = max(enter, max(0.0, dot(WorldAt(uv, 0.0) - pass.Eye.xyz, ray)));
@@ -505,7 +517,7 @@ void main() {
 		float segmentStart = enter + span * near * near;
 		float stepLength = span * (far * far - near * near);
 		float distance = segmentStart + jitter * stepLength;
-		vec3 world = pass.Eye.xyz + ray * distance;
+		vec3 world = canonicalEye + canonicalRay * distance;
 		// The finest level that holds the sample, blended into the next one
 		// out, and the coarse path past the last.
 		vec2 levels[3];

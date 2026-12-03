@@ -28,8 +28,10 @@ namespace engine::render {
 			glm::uvec4 Quality;
 			glm::vec4 OpticalError;
 			WeatherGpuUniforms Field;
+			// `WeatherLook::Texture`.
+			glm::vec4 Texture;
 		};
-		static_assert(sizeof(WeatherShadowMapUniforms) == 352);
+		static_assert(sizeof(WeatherShadowMapUniforms) == 368);
 	}
 
 	WeatherShadowPlan BuildWeatherShadowPlan(
@@ -39,10 +41,10 @@ namespace engine::render {
 		float appearanceDensity,
 		uint64_t timelineRevision,
 		std::span<const WeatherResidencyView> views,
-		uint32_t profile
+		const WeatherLook &look
 	) {
 		WeatherShadowPlan plan;
-		plan.Profile = profile;
+		plan.Look = look;
 		if (!controls.Enabled || !controls.ShadowsEnabled || !(controls.ShadowStrength > 0) ||
 			!(controls.ShadowDistanceMetres > 0) || !(appearanceDensity > 0) || views.empty())
 			return plan;
@@ -134,7 +136,11 @@ namespace engine::render {
 		signature = scene::MixSignature(signature, inputs.Time.PhaseTick / interval);
 		signature = scene::MixSignature(signature, plan.Resolution);
 		signature = Mix(signature, appearanceDensity);
-		signature = scene::MixSignature(signature, profile);
+		// The look's drift is motion, refreshed with the field's own.
+		signature = scene::MixSignature(signature, look.Profile);
+		signature = scene::MixSignature(signature, look.SeedKey);
+		signature = Mix(signature, look.Texture.x);
+		signature = Mix(signature, look.Texture.y);
 		signature = Mix(signature, controls.CondensateScale);
 		signature = Mix(signature, controls.LodError);
 		for (const auto &region : plan.Lighting.Regions)
@@ -197,9 +203,10 @@ namespace engine::render {
 				{controls.LodError,
 				 weather::ExtinctionPerMetre(controls.CondensateScale) * appearanceDensity *
 					 controls.ThicknessMetres / plan.Lighting.ToSun.y,
-				 static_cast<float>(plan.Profile),
-				 0},
-			.Field = inputs.Uniforms
+				 static_cast<float>(plan.Look.Profile),
+				 std::bit_cast<float>(plan.Look.SeedKey)},
+			.Field = inputs.Uniforms,
+			.Texture = plan.Look.Texture
 		};
 		if (clock && uniforms.Field.Phase.z != UINT32_MAX) {
 			uniforms.Field.Time = {};

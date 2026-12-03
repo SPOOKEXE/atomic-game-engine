@@ -6,6 +6,7 @@
 #include "pipeline/GraphHistory.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 #include "weather/WeatherGpuClock.hpp"
+#include "weather/WeatherLook.hpp"
 #include "weather/WeatherResidency.hpp"
 #include "weather/WeatherShadows.hpp"
 #include "weather/WeatherSimulationGpu.hpp"
@@ -100,8 +101,17 @@ namespace engine::render {
 		// offset every frame, so the temporal pass accumulates a filtered
 		// image instead of the same one aliased sample per pixel.
 		glm::uvec4 Frame{};
+		// The drawing cloud's `WeatherLook`. The march reads the field along
+		// the view ray mapped to canonical height by `Vertical`; `Texture` and
+		// `LookKeys.x` (the seed key) shape the sub-cell texture.
+		glm::vec4 Vertical{1.0f, 0.0f, 0.0f, 0.0f};
+		glm::vec4 Texture{1.0f, 1.0f, 0.0f, 0.0f};
+		glm::uvec4 LookKeys{};
 	};
-	static_assert(sizeof(WeatherRayUniforms) == 640);
+	static_assert(sizeof(WeatherRayUniforms) == 688);
+
+	// Writes `look` into the march uniforms, profile included.
+	void ApplyWeatherLook(WeatherRayUniforms &uniforms, const WeatherLook &look);
 
 	// Raw density baked from a world's field into a 3D texture covering the
 	// cloud band, one voxel per canonical cell. The march reads one filtered

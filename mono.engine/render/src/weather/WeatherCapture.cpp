@@ -184,6 +184,7 @@ namespace engine::render {
 				std::bit_cast<uint32_t>(resident ? found->TransitionAlpha : 1.0f)
 			};
 			rays.Field = inputs->Uniforms;
+			ApplyWeatherLook(rays, WeatherLookOf(environment, controls));
 			// The same cached sun transmittance the main view lights clouds with.
 			SDL_GPUTexture *sunShadow = nullptr;
 			if (resident && controls.ShadowsEnabled && found->Shadows.Texture != nullptr)

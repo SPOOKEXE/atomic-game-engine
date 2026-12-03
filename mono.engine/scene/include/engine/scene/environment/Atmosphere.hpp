@@ -252,8 +252,11 @@ namespace engine::scene {
 	// The weather field a `CloudCompute` draws.
 	//
 	// Set, the cloud draws the referenced `WeatherCompute`'s field with its own
-	// look (colour, cover, steps, shader), and that `WeatherCompute` stops
-	// drawing itself. Unset, a `WeatherCompute` draws its own field and any
+	// look, and that `WeatherCompute` stops drawing itself. The look is
+	// presentation only: colour, density, cover, steps and shader as usual;
+	// `CloudCompute` height and thickness scale the drawn layer's base and
+	// depth, cell size and detail scale the sub-cell texture, seed reseeds it
+	// and the cloud's wind drifts it, each relative to the default cloud. Unset, a `WeatherCompute` draws its own field and any
 	// other cloud draws its own procedural volume.
 	//
 	// @since v0.26

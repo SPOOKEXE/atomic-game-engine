@@ -20,8 +20,11 @@ layout(set = 2, binding = 0) uniform Pass {
 	vec4 Minimum;
 	vec4 Maximum;
 	uvec4 Quality;
+	// z is the profile, w the bits of the cloud's seed key.
 	vec4 OpticalError;
 	WeatherField Field;
+	// The drawing cloud's `WeatherLook::Texture`.
+	vec4 Texture;
 } pass;
 
 WeatherField effectiveField;
@@ -121,6 +124,8 @@ bool Interval(vec3 origin, out float enter, out float exit) {
 
 void main() {
 	effectiveField = WeatherClockField(pass.Field);
+	profileTexture = pass.Texture;
+	profileSeed = floatBitsToUint(pass.OpticalError.w);
 	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
 	if (any(greaterThanEqual(pixel, imageSize(opticalDepthImage)))) return;
 	uint cascade = uint(pixel.y) / pass.Quality.x;

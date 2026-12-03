@@ -5,6 +5,7 @@
 
 #include "pipeline/GraphHistory.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
+#include "weather/WeatherLook.hpp"
 #include "weather/WeatherResidency.hpp"
 
 #include <engine/core/types/AABB.hpp>
@@ -39,9 +40,9 @@ namespace engine::render {
 		uint32_t Resolution = 0;
 		uint32_t Cascades = 0;
 		uint64_t Signature = 0;
-		// The `CloudComputeShader` presentation profile the shadow march applies,
-		// so a cloud casts the body the integrator draws.
-		uint32_t Profile = 0;
+		// The drawing cloud's look the shadow march applies (profile, texture
+		// and seed), so a cloud casts the body the integrator draws.
+		WeatherLook Look;
 		bool Enabled = false;
 	};
 
@@ -80,7 +81,7 @@ namespace engine::render {
 	};
 
 	// appearanceDensity is the inherited density multiplied by clamped cosmetic cover.
-	// profile is the `CloudComputeShader` preset, so shadows follow the drawn body.
+	// look is the drawing cloud's `WeatherLook`, so shadows follow the drawn body.
 	[[nodiscard]] WeatherShadowPlan BuildWeatherShadowPlan(
 		const scene::WeatherCompute &controls,
 		const WeatherGpuInputs &inputs,
@@ -88,7 +89,7 @@ namespace engine::render {
 		float appearanceDensity,
 		uint64_t timelineRevision,
 		std::span<const WeatherResidencyView> views,
-		uint32_t profile = 0
+		const WeatherLook &look = {}
 	);
 	// Contributes offscreen casters to the same world page union used by visible rays.
 	[[nodiscard]] size_t AppendWeatherShadowDemand(

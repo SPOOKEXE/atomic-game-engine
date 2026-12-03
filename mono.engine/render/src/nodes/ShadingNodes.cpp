@@ -1891,6 +1891,7 @@ namespace engine::render {
 			std::bit_cast<uint32_t>(generation->TransitionAlpha)
 		};
 		uniforms.Field = inputs->Uniforms;
+		ApplyWeatherLook(uniforms, WeatherLookOf(environment, controls));
 		// A fresh ray position inside each pixel every frame the temporal
 		// pass accumulates; see `WeatherTemporalHistory::JitterFrame`.
 		uniforms.Frame.x =
