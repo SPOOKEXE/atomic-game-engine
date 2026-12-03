@@ -159,6 +159,10 @@ namespace engine::wormhole {
 
 	// Signed distance to the 3D mouth shape (negative inside), unsquashed.
 	double ShapeDistance(const WormholeShape &shape, Double3 point);
+	// Signed distance in the XY plane to the opening a doorway shape leaves:
+	// the disc's flat face, the box's rectangle, the prism's triangle. A
+	// lower bound of the Euclidean distance outside, so it can be sphere traced.
+	double OpeningDistance(const WormholeShape &shape, double x, double y);
 	// Distance to the mouth shape's cross-section at height w (squash applied).
 	double ThroatDistance(const WormholeShape &shape, Double4 point);
 	// The 4D field whose zero set is the surface. Positive off the solid side.

@@ -1,0 +1,100 @@
+#pragma once
+
+// What traversal needs beyond the rider step: where a moving point is
+// captured, the solid frame around a doorway's opening, and the orientation a
+// rider carries through the throat.
+//
+// Capture. A thick mouth (sphere, cylinder, torus, thick box or prism) captures
+// a point anywhere the surface stops being flat: within Softness of the shape.
+// A thin mouth (a doorway: Disc always, Box and Prism when their Z half depth
+// is at most a quarter of the opening's smaller half size) captures only
+// through its opening: inside the opening outline in XY and within the slab
+// |z| <= Z + Softness. Everything else near a doorway is its frame.
+//
+// Frame. A doorway's frame is a band of solid boxes around the opening outline,
+// from the outline outward by FrameWidth, as thick as the capture slab. It is
+// wide enough to cover the rim blend, so no body can reach bent space except
+// through the opening. Disc frames are FRAME_DISC_PIECES boxes on the
+// outline's chords (the opening is the inscribed polygon), Box frames four,
+// Prism frames three. The caller places them in each world through its mouth.
+//
+// Orientation. A rider carries three tangent axes, the images of the entry
+// mouth's local X, Y and Z. They are re-projected onto the tangent space and
+// re-orthonormalised after every substep (first-order parallel transport), so
+// on a flat sheet their XYZ parts are the rotation the throat applied.
+//
+// @tier L2 · shared
+
+#include <engine/wormhole/Rider.hpp>
+
+#include <array>
+#include <cstddef>
+#include <optional>
+#include <span>
+
+namespace engine::wormhole {
+
+	// The reflection side B's chart applies to mouth B's frame: world on side B
+	// is `FrameB * (ChartReflection * p)`. Crossing the surface reverses the
+	// tangent space's orientation, and this reflection undoes it, so a trip is
+	// a proper rotation. A sphere reflects through its centre, so every
+	// direction passes straight; every other shape reflects across its mouth
+	// plane (Z), so a doorway with two equal frames is a straight pass.
+	Double3 ChartReflection(ShapeKind kind);
+
+	// Boxes in a disc frame.
+	inline constexpr size_t FRAME_DISC_PIECES = 16;
+	// The most frame boxes any shape has.
+	inline constexpr size_t MAX_FRAME_PIECES = FRAME_DISC_PIECES;
+
+	// Whether the shape is a doorway with an opening and a frame.
+	bool IsThinShape(const WormholeShape &shape);
+	// Signed distance to the capture region (negative inside). A lower bound of
+	// the Euclidean distance, so it can be sphere traced.
+	double CaptureDistance(const WormholeShape &shape, Double3 point);
+	// The fraction along the segment where it first enters the capture region,
+	// 0 when `from` is already inside, empty when it never does.
+	std::optional<double> FirstCapture(const WormholeShape &shape, Double3 from, Double3 to);
+
+	// How far a doorway's frame reaches out from the opening outline.
+	double FrameWidth(const WormholeShape &shape);
+	// One frame box in mouth-local coordinates, turned by TurnZ radians about Z.
+	struct FramePiece {
+		Double3 Centre;
+		Double3 HalfExtent;
+		double TurnZ = 0.0;
+	};
+	// Writes a doorway's frame boxes. Zero for thick shapes.
+	size_t FramePieces(const WormholeShape &shape, std::span<FramePiece, MAX_FRAME_PIECES> out);
+
+	// Three tangent axes a rider carries: the images of its entry mouth's local axes.
+	struct RiderAxes {
+		std::array<Double4, 3> Axes{
+			Double4{1.0, 0.0, 0.0, 0.0}, Double4{0.0, 1.0, 0.0, 0.0}, Double4{0.0, 0.0, 1.0, 0.0}
+		};
+	};
+	// Projects the axes onto the tangent space at `state` and re-orthonormalises them.
+	void TransportAxes(const WormholeShape &shape, const SurfaceState &state, RiderAxes &axes);
+	// A mouth-local 3D vector carried onto the surface through the axes.
+	Double4 AlongAxes(const RiderAxes &axes, Double3 local);
+	// The 3x3 rotation (columns) the axes' XYZ parts describe once on a flat
+	// sheet: where the entry mouth's X, Y and Z ended up, orthonormalised. Its
+	// determinant is -1 after a trip to the other sheet (the surface's parity),
+	// which the caller's side B chart reflection cancels.
+	std::array<Double3, 3> AxesRotation(const RiderAxes &axes);
+
+	// Points the rider along `wanted` projected onto the tangent space. False,
+	// with the rider unchanged, when `wanted` is normal to the surface.
+	bool SteerRider(const WormholeShape &shape, WormholeRider &rider, Double4 wanted);
+	// AdvanceRider that also transports `axes` after every substep, and leaves as
+	// soon as the rider is on a flat sheet outside the capture region, rather
+	// than at the lens radius: from there physics carries it, and the segment
+	// test captures it again if it turns round.
+	RiderStep AdvanceOrientedRider(
+		const WormholeShape &shape,
+		WormholeRider &rider,
+		RiderAxes &axes,
+		double seconds,
+		const MarchSettings &settings
+	);
+}

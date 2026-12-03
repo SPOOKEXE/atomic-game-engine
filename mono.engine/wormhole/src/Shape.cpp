@@ -155,6 +155,20 @@ namespace engine::wormhole {
 		return point.Length() - Floor(size.X);
 	}
 
+	double OpeningDistance(const WormholeShape &shape, double x, double y) {
+		const Double3 &size = shape.Size;
+		switch (shape.Kind) {
+		case ShapeKind::Box:
+			return std::max(std::abs(x) - Floor(size.X), std::abs(y) - Floor(size.Y));
+		case ShapeKind::Prism:
+			return TriangleDistance(x, y, Floor(size.X));
+		case ShapeKind::Torus:
+			return Length2(x, y) - (Floor(size.X) - Floor(size.Y));
+		default:
+			return Length2(x, y) - Floor(size.X);
+		}
+	}
+
 	double ThroatDistance(const WormholeShape &shape, Double4 point) {
 		const double scale = SquashScale(shape, point.W);
 		return scale * ShapeDistance(shape, point.Spatial() * (1.0 / scale));
