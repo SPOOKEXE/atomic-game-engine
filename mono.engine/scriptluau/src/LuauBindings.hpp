@@ -1252,10 +1252,10 @@ namespace engine::script {
 	void OpenBaseExtras(lua_State *state);
 
 	// Installs the read-only `MeshKernels` table: bulk, deterministic kernels
-	// @param state The VM.
-	void OpenMeshKernels(lua_State *state);
 	// over packed `buffer` vertex streams (`script/MeshKernels.hpp`).
 	//
+	// @param state The VM.
+	void OpenMeshKernels(lua_State *state);
 
 	// Installs the read-only `Triangle` table: closest points, ray hits and
 	// buffer-packed triangle trees (`script/Geometry.hpp`).
@@ -1266,6 +1266,8 @@ namespace engine::script {
 	// Installs the read-only `Png` table: PNG bytes to and from RGBA8 pixels
 	// as a buffer, a flat array or rows (`imagecodec`).
 	//
+	// @param state The VM.
+	void OpenPng(lua_State *state);
 
 	// Installs the `Spline` datatype and its `new` constructor
 	// (`core/types/Spline.hpp`).
