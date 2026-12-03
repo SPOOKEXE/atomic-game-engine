@@ -99,21 +99,21 @@ IMAGECOMPOSER:
 - [_] Support calling other (saved) graphs into this graph (check for recursive)
 
 PLUGIN ENGINE INSTANCES (built-in, per-item engine features for what the character creator plugin computes through native kernels; plan each first):
-- [_] Mesh cloth: a cloth instance over any EditableMesh or MeshPart (garments), not only grid lattices: per-vertex pin weights, anchoring to a skinned mesh's surface, body contact, tearing that drops faces, grabs.
-- [_] In-place soft bodies: a SoftBody mode that deforms its Mesh's own EditableMesh (rest-space offsets under GPU skinning) instead of drawing a copy, so materials, vertex streams and tile textures stay; volume constraints optional for open meshes and whole bodies.
-- [_] Soft tissue: shape-matched cluster jiggle on a skinned mesh (regions by vertex set or sphere), driven by its bones, as an instance.
-- [_] Soft bones: swinging spring bone chains (stiffness, damping, gravity, limits) with dual-quaternion skinning, as a bone controller beside the IK controllers.
-- [_] Skin detail painting: an instance or ImageGraph node that rasterises surface capsules (veins, wrinkles, moles, creases) into UDIM tiles from a mesh, replacing the script's `RasterKernels.Capsules` call.
-- [_] Display geometry: a vertex-layout description (fields, sources, conversions) the engine packs into an EditableMesh itself, replacing per-field `MeshKernels.Interleave` calls.
-- [_] Mesh raycasts and surface points: triangle trees owned by a mesh (rebuilt on revision) behind `MeshTracker`, so scripts stop building and holding `Triangle` trees.
-- [_] Geometry nodes: the plugin's tube, lathe, cap, stitch, mirror, merge and subdivide graph nodes as built-in NodeGraph nodes over `GeometryService`.
-- [_] Codecs: PNG and glTF reachable from content (an EditableImage or EditableMesh from bytes, and back) as well as from `Png` and `GltfService`.
+- [x] Mesh cloth: a cloth instance over any EditableMesh or MeshPart (garments), not only grid lattices: per-vertex pin weights, anchoring to a skinned mesh's surface, body contact, tearing that drops faces, grabs.
+- [x] In-place soft bodies: a SoftBody mode that deforms its Mesh's own EditableMesh (rest-space offsets under GPU skinning) instead of drawing a copy, so materials, vertex streams and tile textures stay; volume constraints optional for open meshes and whole bodies.
+- [x] Soft tissue: shape-matched cluster jiggle on a skinned mesh (regions by vertex set or sphere), driven by its bones, as an instance.
+- [x] Soft bones: swinging spring bone chains (stiffness, damping, gravity, limits) with dual-quaternion skinning, as a bone controller beside the IK controllers.
+- [x] Skin detail painting: an instance or ImageGraph node that rasterises surface capsules (veins, wrinkles, moles, creases) into UDIM tiles from a mesh, replacing the script's `RasterKernels.Capsules` call.
+- [x] Display geometry: a vertex-layout description (fields, sources, conversions) the engine packs into an EditableMesh itself, replacing per-field `MeshKernels.Interleave` calls.
+- [x] Mesh raycasts and surface points: triangle trees owned by a mesh (rebuilt on revision) behind `MeshTracker`, so scripts stop building and holding `Triangle` trees.
+- [x] Geometry nodes: the plugin's tube, lathe, cap, stitch, mirror, merge and subdivide graph nodes as built-in NodeGraph nodes over `GeometryService`.
+- [x] Codecs: PNG and glTF reachable from content (an EditableImage or EditableMesh from bytes, and back) as well as from `Png` and `GltfService`.
 
 DEMOS:
-- [_] Remake all the demos, prune non-required ones, make each demo meaningful and display many features at once for automated tests.
+- [x] Remake all the demos, prune non-required ones, make each demo meaningful and display many features at once for automated tests.
 
 CHARACTER:
-- [_] ```const char *CameraModeName(scene::CameraMode mode) {
+- [x] ```const char *CameraModeName(scene::CameraMode mode) {
 	switch (mode) {
 	case scene::CameraMode::Classic:
 		return "classic";
