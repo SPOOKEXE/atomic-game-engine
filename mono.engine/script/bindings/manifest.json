@@ -2060,6 +2060,35 @@
 			]
 		},
 		{
+			"name": "MeshSoftBody",
+			"parent": "Instance",
+			"constructible": true,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Bounds", "scene.EditableMesh", "scene.LocalTransparency", "scene.MeshSoftBody", "scene.PreviousTransform", "scene.SurfaceAppearance", "scene.Tags", "scene.Transform", "scene.Visual"],
+			"properties": [
+				{"name": "CollideWithParts", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.MeshSoftBody"], "writes": ["scene.MeshSoftBody"]},
+				{"name": "Damping", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.MeshSoftBody"], "writes": ["scene.MeshSoftBody"]},
+				{"name": "Enabled", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.MeshSoftBody"], "writes": ["scene.MeshSoftBody"]},
+				{"name": "Friction", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.MeshSoftBody"], "writes": ["scene.MeshSoftBody"]},
+				{"name": "Gravity", "type": "Vector3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.MeshSoftBody"], "writes": ["scene.MeshSoftBody"]},
+				{"name": "Iterations", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.MeshSoftBody"], "writes": ["scene.MeshSoftBody"]},
+				{"name": "KeepVolume", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.MeshSoftBody"], "writes": ["scene.MeshSoftBody"]},
+				{"name": "Mass", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.MeshSoftBody"], "writes": ["scene.MeshSoftBody"]},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "Pressure", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.MeshSoftBody"], "writes": ["scene.MeshSoftBody"]},
+				{"name": "PreviewMode", "type": "enum", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "enum": "SoftBodyPreview", "reads": ["scene.MeshSoftBody"], "writes": ["scene.MeshSoftBody"]},
+				{"name": "Recovery", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.MeshSoftBody"], "writes": ["scene.MeshSoftBody"]},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "Resolution", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.MeshSoftBody"], "writes": ["scene.MeshSoftBody"]},
+				{"name": "Rigidity", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.MeshSoftBody"], "writes": ["scene.MeshSoftBody"]},
+				{"name": "Stiffness", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.MeshSoftBody"], "writes": ["scene.MeshSoftBody"]},
+				{"name": "Substeps", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.MeshSoftBody"], "writes": ["scene.MeshSoftBody"]},
+				{"name": "TearStretch", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.MeshSoftBody"], "writes": ["scene.MeshSoftBody"]},
+				{"name": "Thickness", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.MeshSoftBody"], "writes": ["scene.MeshSoftBody"]}
+			]
+		},
+		{
 			"name": "SoftBodyLayer",
 			"parent": "Instance",
 			"constructible": true,

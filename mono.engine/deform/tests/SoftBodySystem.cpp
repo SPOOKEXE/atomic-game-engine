@@ -283,3 +283,66 @@ TEST_CASE("in place on a skinned mesh, a turned bone leaves the rest positions a
 	CHECK(posed[4].Y == Approx(target.Y).margin(1e-3));
 	CHECK(posed[4].Z == Approx(target.Z).margin(1e-3));
 }
+
+TEST_CASE("a MeshSoftBody under a plain part draws a split copy of the cube and dents", "[deform]") {
+	ecs::Store store("meshsoft.part");
+	scene::EnsureClassTree();
+	scene::RegisterSceneClasses();
+	const ecs::Entity part = store.CreateInstance(scene::PartClass());
+	store.GetMutable<scene::Transform>(part)->Frame = core::CFrame(Vector3(0, 5, 0));
+	store.GetMutable<scene::Bounds>(part)->HalfExtent = Vector3(1, 1, 1);
+	store.GetMutable<scene::Visual>(part)->Tint = core::Color3(0.2f, 0.4f, 0.9f);
+	store.GetMutable<scene::Collider>(part)->Trigger = true;
+	const ecs::Entity soft = store.CreateInstance(scene::MeshSoftBodyClass());
+	store.SetParent(soft, part);
+	store.GetMutable<scene::MeshSoftBody>(soft)->Recovery = 0.05f;
+	auto run = [&](int ticks) {
+		for (int i = 0; i < ticks; ++i)
+			deform::StepSoftBodies(store, 1.0f / 60.0f, true);
+	};
+	run(2);
+	const auto *drawn = store.Get<scene::EditableMesh>(soft);
+	// Twelve triangles split in four twice.
+	CHECK(drawn->Indices.size() == 12 * 16 * 3);
+	CHECK(store.Get<scene::Visual>(soft)->Tint.B == Approx(0.9f));
+	const auto rest = deform::DeformedVertices(store, soft);
+	REQUIRE(rest);
+
+	const ecs::Entity press = store.CreateInstance(scene::PartClass());
+	store.GetMutable<scene::Transform>(press)->Frame = core::CFrame(Vector3(0, 6.3f, 0));
+	store.GetMutable<scene::Bounds>(press)->HalfExtent = Vector3(0.4f, 0.4f, 0.4f);
+	store.GetMutable<scene::Collider>(press)->Extent = Vector3(0.4f, 0.4f, 0.4f);
+	run(30);
+	float lowestTop = 100.0f;
+	for (const Vector3 &p : *deform::DeformedVertices(store, soft))
+		if (std::abs(p.X) < 0.2f && std::abs(p.Z) < 0.2f && p.Y > 5.0f) lowestTop = std::min(lowestTop, p.Y);
+	// The top face's middle is pushed below where it was (6).
+	CHECK(lowestTop < 5.95f);
+}
+
+TEST_CASE("a MeshSoftBody under an EditableMesh part deforms it in place and springs back", "[deform]") {
+	World world;
+	world.Store.Destroy(world.Body);
+	const ecs::Entity soft = world.Store.CreateInstance(scene::MeshSoftBodyClass());
+	world.Store.SetParent(soft, world.Part);
+	auto *mesh = world.Store.GetMutable<scene::MeshSoftBody>(soft);
+	mesh->Recovery = 0.3f;
+	mesh->KeepVolume = false;
+	ecs::Entity editable = ecs::NULL_ENTITY;
+	world.Store.Query<const scene::EditableMesh>().Each([&](ecs::Entity e, const scene::EditableMesh &) {
+		if (e != soft) editable = e;
+	});
+	const std::vector<Vector3> original = world.Store.Get<scene::EditableMesh>(editable)->Positions;
+	auto run = [&](int ticks) {
+		for (int i = 0; i < ticks; ++i)
+			deform::StepSoftBodies(world.Store, 1.0f / 60.0f, true);
+	};
+	run(2);
+	deform::Poke(world.Store, soft, Vector3(1, 5, 0), 0.5f, Vector3(-60, 0, 0));
+	run(1);
+	CHECK(world.Store.Get<scene::EditableMesh>(editable)->Positions[0].X < original[0].X - 0.02f);
+	// Nothing drawn by the soft body itself.
+	CHECK(world.Store.Get<scene::EditableMesh>(soft)->Positions.empty());
+	run(240);
+	CHECK(world.Store.Get<scene::EditableMesh>(editable)->Positions[0].X == Approx(original[0].X).margin(0.02f));
+}

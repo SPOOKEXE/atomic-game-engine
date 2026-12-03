@@ -26,6 +26,10 @@ namespace engine::scene {
 		return ecs::Classes::Find(core::Name("SoftBody"));
 	}
 
+	ecs::ClassId MeshSoftBodyClass() {
+		return ecs::Classes::Find(core::Name("MeshSoftBody"));
+	}
+
 	ecs::ClassId SoftBodyLayerClass() {
 		return ecs::Classes::Find(core::Name("SoftBodyLayer"));
 	}
@@ -33,6 +37,7 @@ namespace engine::scene {
 	void RegisterSoftBodyComponents() {
 		ecs::Components::Register<SoftBody>("scene.SoftBody");
 		ecs::Components::Register<SoftBodyLayer>("scene.SoftBodyLayer");
+		ecs::Components::Register<MeshSoftBody>("scene.MeshSoftBody");
 	}
 
 	void RegisterSoftBodyClasses(ecs::ClassId instance) {
@@ -77,6 +82,41 @@ namespace engine::scene {
 		TagProperty(body, "Color", "Appearance");
 		TagProperty(body, "Transparency", "Appearance");
 		TagProperty(body, "PreviewMode", "Appearance");
+
+		// Drawn like a SoftBody when it draws a copy of its parent.
+		const std::array meshComponents{
+			ecs::Components::Of<MeshSoftBody>(),
+			ecs::Components::Of<Transform>(),
+			ecs::Components::Of<PreviousTransform>(),
+			ecs::Components::Of<Bounds>(),
+			ecs::Components::Of<Visual>(),
+			ecs::Components::Of<SurfaceAppearance>(),
+			ecs::Components::Of<Tags>(),
+			ecs::Components::Of<LocalTransparency>(),
+			ecs::Components::Of<EditableMesh>(),
+		};
+		const ecs::ClassId mesh = ecs::Classes::Register("MeshSoftBody", instance, meshComponents);
+		ecs::Classes::Property<&MeshSoftBody::Gravity>(mesh, "Gravity");
+		ecs::Classes::ClampedProperty<&MeshSoftBody::Stiffness, 0.0f, 1.0f>(mesh, "Stiffness");
+		ecs::Classes::ClampedProperty<&MeshSoftBody::Rigidity, 0.0f, 1.0f>(mesh, "Rigidity");
+		ecs::Classes::ClampedProperty<&MeshSoftBody::Recovery, 0.0f, 1.0f>(mesh, "Recovery");
+		ecs::Classes::ClampedProperty<&MeshSoftBody::Pressure, 0.0f, 1.0f>(mesh, "Pressure");
+		ecs::Classes::ClampedProperty<&MeshSoftBody::Damping, 0.0f, 1.0f>(mesh, "Damping");
+		ecs::Classes::ClampedProperty<&MeshSoftBody::Mass, 0.001f, 100000.0f>(mesh, "Mass");
+		ecs::Classes::ClampedProperty<&MeshSoftBody::Thickness, 0.0f, 10.0f>(mesh, "Thickness");
+		ecs::Classes::ClampedProperty<&MeshSoftBody::Friction, 0.0f, 1.0f>(mesh, "Friction");
+		ecs::Classes::ClampedProperty<&MeshSoftBody::TearStretch, 0.0f, 100.0f>(mesh, "TearStretch");
+		ecs::Classes::Property<&MeshSoftBody::Substeps>(mesh, "Substeps");
+		ecs::Classes::Property<&MeshSoftBody::Iterations>(mesh, "Iterations");
+		ecs::Classes::Property<&MeshSoftBody::Resolution>(mesh, "Resolution");
+		ecs::Classes::Computed(
+			mesh, deform_detail::EnumField<MeshSoftBody, &MeshSoftBody::PreviewMode, SoftBodyPreviewEnum>("PreviewMode")
+		);
+		ecs::Classes::Property<&MeshSoftBody::Enabled>(mesh, "Enabled");
+		ecs::Classes::Property<&MeshSoftBody::CollideWithParts>(mesh, "CollideWithParts");
+		ecs::Classes::Property<&MeshSoftBody::KeepVolume>(mesh, "KeepVolume");
+		TagDeclaredProperties(mesh, core::Name("Physics"));
+		TagProperty(mesh, "PreviewMode", "Appearance");
 
 		const ecs::ClassId layer =
 			ecs::Classes::Register("SoftBodyLayer", instance, std::array{ecs::Components::Of<SoftBodyLayer>()});

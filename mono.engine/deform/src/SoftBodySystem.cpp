@@ -3,11 +3,15 @@
 #include <engine/deform/Lattice.hpp>
 #include <engine/deform/SoftBodySystem.hpp>
 
+#include <engine/assets/Builtin.hpp>
+
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Enums.hpp>
 #include <engine/scene/Part.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
@@ -51,7 +55,84 @@ namespace engine::deform {
 			bool AddedFit = false;
 			float Substep = 1.0f / 240.0f;
 			bool MeshBuilt = false;
+			// Bend stiffness, or below 0 to bend as stiff as the edges.
+			float Rigidity = -1.0f;
+			// A split copy: the two vertices each added vertex sits between,
+			// in the order they were added after the Mesh's own.
+			std::vector<std::array<uint32_t, 2>> Split;
 		};
+
+		// One body to step: a SoftBody as authored, or a MeshSoftBody read as
+		// one (its parent is the Mesh, Recovery the shape retention).
+		struct Job {
+			ecs::Entity Body;
+			scene::SoftBody Row;
+			float Rigidity = -1.0f;
+			int32_t Resolution = 0;
+			// The part whose look a drawn copy takes, or null.
+			ecs::Entity Look;
+		};
+
+		// Each triangle split in four `levels` times, midpoints shared along
+		// edges; `split` gets each added vertex's two ends.
+		void SplitTopology(scene::MeshTopology &topology, int32_t levels, std::vector<std::array<uint32_t, 2>> &split) {
+			split.clear();
+			for (int32_t level = 0; level < levels; ++level) {
+				std::map<std::pair<uint32_t, uint32_t>, uint32_t> middles;
+				std::vector<uint32_t> indices;
+				indices.reserve(topology.Indices.size() * 4);
+				auto middle = [&](uint32_t a, uint32_t b) {
+					const auto key = std::pair(std::min(a, b), std::max(a, b));
+					const auto found = middles.find(key);
+					if (found != middles.end()) return found->second;
+					const uint32_t made = uint32_t(topology.Positions.size());
+					topology.Positions.push_back((topology.Positions[a] + topology.Positions[b]) * 0.5f);
+					const core::Vector2 ua = a < topology.UVs.size() ? topology.UVs[a] : core::Vector2();
+					const core::Vector2 ub = b < topology.UVs.size() ? topology.UVs[b] : core::Vector2();
+					topology.UVs.push_back(core::Vector2((ua.X + ub.X) * 0.5f, (ua.Y + ub.Y) * 0.5f));
+					split.push_back({a, b});
+					middles.emplace(key, made);
+					return made;
+				};
+				for (size_t t = 0; t + 2 < topology.Indices.size(); t += 3) {
+					const uint32_t a = topology.Indices[t], b = topology.Indices[t + 1], c = topology.Indices[t + 2];
+					const uint32_t ab = middle(a, b), bc = middle(b, c), ca = middle(c, a);
+					indices.insert(indices.end(), {a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca});
+				}
+				topology.Indices = std::move(indices);
+			}
+		}
+
+		// `rest` grown by the split vertices, each the middle of its two ends.
+		void ExtendRest(std::vector<Vector3> &rest, const std::vector<std::array<uint32_t, 2>> &split) {
+			rest.reserve(rest.size() + split.size());
+			for (const auto &[a, b] : split)
+				rest.push_back((rest[a] + rest[b]) * 0.5f);
+		}
+
+		// A built-in mesh (`engine.Cube`, `engine.Sphere` and the rest, or no
+		// name, which draws the cube) recorded in the world's catalogue so it
+		// can be read like a loaded one.
+		void EnsureBuiltin(ecs::Store &store, ecs::Entity part) {
+			const scene::Visual *visual = store.Get<scene::Visual>(part);
+			if (visual == nullptr || store.Get<scene::EditableMesh>(part) != nullptr) return;
+			static const core::Name CUBE("engine.Cube");
+			const core::Name name = visual->Mesh.IsValid() ? visual->Mesh : CUBE;
+			if (scene::MeshSourceOf(store, name)) return;
+			assets::BuiltinMesh which;
+			if (!assets::BuiltinFromName(name.Text(), which)) return;
+			const assets::MeshData data = assets::MakeBuiltin(which);
+			auto source = std::make_shared<scene::MeshSource>();
+			source->VertexCount = uint32_t(data.Vertices.size());
+			for (const assets::MeshVertex &v : data.Vertices) {
+				source->Positions.insert(source->Positions.end(), {v.Position[0], v.Position[1], v.Position[2]});
+				source->Normals.insert(source->Normals.end(), {v.Normal[0], v.Normal[1], v.Normal[2]});
+				source->UVs.insert(source->UVs.end(), {v.TexCoord[0], v.TexCoord[1]});
+			}
+			source->Indices = data.Indices;
+			source->Submeshes.push_back({0, uint32_t(data.Indices.size())});
+			(void)scene::RecordMeshSource(store, name, std::move(source));
+		}
 
 		struct WorldState {
 			std::map<uint64_t, BodyState> Bodies;
@@ -171,7 +252,8 @@ namespace engine::deform {
 				system.Connect(pair.first, pair.second, stretch + soft * soft * 1e-2f, LinkKind::Stretch);
 				if (opposites.size() == 2) {
 					const float fold = std::max(crease[opposites[0]], crease[opposites[1]]);
-					system.Connect(opposites[0], opposites[1], BendCompliance(row.Stiffness * (1.0f - fold)), LinkKind::Bend);
+					const float rigidity = state.Rigidity >= 0.0f ? state.Rigidity : row.Stiffness;
+					system.Connect(opposites[0], opposites[1], BendCompliance(std::clamp(rigidity, 0.0f, 1.0f) * (1.0f - fold)), LinkKind::Bend);
 				}
 			}
 			for (size_t t = 0; t + 2 < indices.size(); t += 3) {
@@ -299,7 +381,19 @@ namespace engine::deform {
 			(void)scene::SetLocalTransparency(store, body, 1.0f);
 		}
 
-		void Publish(ecs::Store &store, ecs::Entity body, BodyState &state, scene::SoftBodyPreview preview) {
+		void Publish(ecs::Store &store, ecs::Entity body, BodyState &state, scene::SoftBodyPreview preview, ecs::Entity look) {
+			// A MeshSoftBody's copy wears its parent's look.
+			if (look != ecs::NULL_ENTITY && store.Alive(look)) {
+				if (const scene::Visual *from = store.Get<scene::Visual>(look))
+					if (scene::Visual *to = store.GetMutable<scene::Visual>(body)) {
+						const core::Name mesh = to->Mesh, fitted = to->Fitted;
+						*to = *from;
+						to->Mesh = mesh;
+						to->Fitted = fitted;
+					}
+				if (const scene::SurfaceAppearance *from = store.Get<scene::SurfaceAppearance>(look))
+					if (scene::SurfaceAppearance *to = store.GetMutable<scene::SurfaceAppearance>(body)) *to = *from;
+			}
 			const auto &topology = state.Topology;
 			std::vector<Vector3> positions(topology.Positions.size());
 			for (size_t v = 0; v < positions.size(); ++v)
@@ -357,9 +451,44 @@ namespace engine::deform {
 
 	size_t StepSoftBodies(ecs::Store &store, float dt, bool present) {
 		WorldState &world = *WorldOf(store, true);
+		std::vector<Job> jobs;
+		store.Query<const scene::SoftBody>().Each([&](ecs::Entity e, const scene::SoftBody &row) {
+			jobs.push_back({e, row});
+		});
+		store.Query<const scene::MeshSoftBody>().Each([&](ecs::Entity e, const scene::MeshSoftBody &mesh) {
+			const ecs::Entity parent = store.ParentOf(e);
+			if (parent == ecs::NULL_ENTITY || store.Get<scene::Visual>(parent) == nullptr) return;
+			EnsureBuiltin(store, parent);
+			Job job{e, scene::SoftBody{}};
+			scene::SoftBody &row = job.Row;
+			row.Mesh = parent;
+			row.Gravity = mesh.Gravity;
+			row.Stiffness = mesh.Stiffness;
+			row.Pressure = mesh.Pressure;
+			row.ShapeRetention = mesh.Recovery;
+			row.Damping = mesh.Damping;
+			row.Mass = mesh.Mass;
+			row.Thickness = mesh.Thickness;
+			row.Friction = mesh.Friction;
+			row.TearStretch = mesh.TearStretch;
+			row.Substeps = mesh.Substeps;
+			row.Iterations = mesh.Iterations;
+			row.PreviewMode = mesh.PreviewMode;
+			row.Enabled = mesh.Enabled;
+			row.CollideWithParts = mesh.CollideWithParts;
+			row.KeepVolume = mesh.KeepVolume;
+			// Its own EditableMesh is deformed where it is; anything else is
+			// drawn as a split copy in the parent's look.
+			row.DeformInPlace = scene::MeshIsEditable(store, parent);
+			job.Rigidity = mesh.Rigidity;
+			job.Resolution = row.DeformInPlace ? 0 : std::clamp(mesh.Resolution, 0, 4);
+			job.Look = row.DeformInPlace ? ecs::NULL_ENTITY : parent;
+			jobs.push_back(job);
+		});
+		std::sort(jobs.begin(), jobs.end(), [](const Job &a, const Job &b) { return a.Body.Id < b.Body.Id; });
 		std::vector<ecs::Entity> bodies;
-		store.Query<const scene::SoftBody>().Each([&](ecs::Entity e, const scene::SoftBody &) { bodies.push_back(e); });
-		std::sort(bodies.begin(), bodies.end(), [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; });
+		for (const Job &job : jobs)
+			bodies.push_back(job.Body);
 
 		// A body that is gone gives its Mesh back to the viewer.
 		for (auto it = world.Bodies.begin(); it != world.Bodies.end();) {
@@ -372,9 +501,11 @@ namespace engine::deform {
 		}
 
 		size_t stepped = 0;
-		for (const ecs::Entity body : bodies) {
-			const scene::SoftBody row = *store.Get<scene::SoftBody>(body);
+		for (const Job &job : jobs) {
+			const ecs::Entity body = job.Body;
+			const scene::SoftBody &row = job.Row;
 			BodyState &state = world.Bodies[body.Id];
+			state.Rigidity = job.Rigidity;
 			// Leaving in place, or switched off: the Mesh gets its shape back.
 			if (state.Written && (!row.DeformInPlace || !row.Enabled || state.Captured.Editable == ecs::NULL_ENTITY ||
 								  row.Mesh != state.Mesh)) {
@@ -397,10 +528,11 @@ namespace engine::deform {
 				if (!scene::PoseMesh(store, row.Mesh, rest)) continue;
 			}
 
+			const size_t count = rest.size();
+
 			std::vector<std::pair<scene::SoftBodyLayer, CFrame>> layers;
 			const scene::Transform *meshTransform = store.Get<scene::Transform>(row.Mesh);
 			const CFrame meshFrame = meshTransform ? meshTransform->Frame : CFrame();
-			const size_t count = rest.size();
 			std::vector<ecs::Entity> layerEntities;
 			store.EachChild(body, [&](ecs::Entity e) {
 				if (store.Get<scene::SoftBodyLayer>(e)) layerEntities.push_back(e);
@@ -417,16 +549,23 @@ namespace engine::deform {
 			structural.PreviewMode = scene::SoftBodyPreview::Deformed;
 			structural.Enabled = structural.CollideWithParts = false;
 			uint64_t signature = Mix(Mix(1469598103934665603ull, &structural, sizeof(structural)), &count, sizeof(count));
+			signature = Mix(signature, &job.Rigidity, sizeof(job.Rigidity));
+			signature = Mix(signature, &job.Resolution, sizeof(job.Resolution));
 			for (const auto &[layer, frame] : layers)
 				signature = Mix(signature, &layer, sizeof(layer));
 
 			if (signature != state.Signature || state.System.Positions.empty()) {
 				if (!scene::TopologyOf(store, row.Mesh, state.Topology)) continue;
+				SplitTopology(state.Topology, job.Resolution, state.Split);
+				ExtendRest(rest, state.Split);
 				state.Rest = rest;
 				state.Mesh = row.Mesh;
 				Build(state, row, layers);
 				state.Signature = signature;
 				state.MeshBuilt = false;
+			} else if (!state.Split.empty()) {
+				// A split copy's added vertices, posed as the middles of their ends.
+				ExtendRest(rest, state.Split);
 			}
 			if (!row.Enabled) continue;
 
@@ -479,7 +618,7 @@ namespace engine::deform {
 				if (row.DeformInPlace)
 					PublishInPlace(store, body, state, row.PreviewMode);
 				else
-					Publish(store, body, state, row.PreviewMode);
+					Publish(store, body, state, row.PreviewMode, job.Look);
 			}
 		}
 		return stepped;

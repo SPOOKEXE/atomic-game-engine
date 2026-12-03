@@ -6,6 +6,7 @@
 mono_add_library(deform
 	TIER shared
 	DEPS
+		Engine::assets
 		Engine::core
 		Engine::ecs
 		Engine::scene

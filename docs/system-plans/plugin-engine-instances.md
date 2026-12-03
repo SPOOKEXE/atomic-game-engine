@@ -14,6 +14,7 @@ A `SoftBody` today draws its own copy of its Mesh and hides the Mesh. That loses
 - `SoftBody.KeepVolume` (bool, default true). False drops the centre tetrahedra: an open mesh (a garment) or a whole body, where one centre is wrong.
 - Removing the body, disabling it or turning DeformInPlace off writes the captured rest shape back.
 - Only a presenting side writes, as now.
+- `MeshSoftBody`, parented under any part (MeshPart, SkinnedMeshPart, plain Part, studio primitives), makes that part soft with Stiffness, Rigidity (bending), Recovery (the memory foam pull back to shape), Pressure, Damping, collision and tearing. A parent drawing an EditableMesh is deformed in place; any other mesh, built-in primitives and the default cube included, is drawn as a copy split Resolution times in the parent's look, the parent hidden for this viewer only, so nothing authored changes.
 
 Tests: a skinned mesh in place keeps its EditableMesh streams and tiles; a pressed part dents it in its own mesh; a bone moving carries the deformed shape; removing the body restores the rest positions byte for byte.
 
@@ -60,7 +61,7 @@ A `ClothLattice` is a grid. Garments are arbitrary meshes.
 
 ## Status
 
-- [x] 1. In-place soft bodies: `SoftBody.DeformInPlace` and `KeepVolume`, `scene::EditableMeshFit`, `MeshTracker` rest poses
+- [x] 1. In-place soft bodies: `SoftBody.DeformInPlace` and `KeepVolume`, `scene::EditableMeshFit`, `MeshTracker` rest poses, and `MeshSoftBody` for any part
 - [ ] 2. Mesh cloth
 - [ ] 3. Soft tissue
 - [ ] 4. Soft bones

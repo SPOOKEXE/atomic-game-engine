@@ -9,6 +9,10 @@
 --              the "true position" and the deformed one can be seen together
 --   a blob     its Mesh part is carried round a circle, and the soft copy
 --              wobbles behind it; every few seconds it is poked from the side
+--   primitives a plain block and a ball made soft by a MeshSoftBody parented
+--              under each; a press dents them and Recovery brings them back
+--   a pillow   a block of memory foam: low Recovery and heavy Damping, so the
+--              dent a weight leaves fills back in slowly
 --
 -- Each body is the soft copy of a MeshPart drawing an EditableMesh, built here
 -- with GeometryService: half a circle lathed into a sphere, welded at its poles.
@@ -94,6 +98,67 @@ local carrier, blob = Blob("Blob", Vector3.new(16, 3, 0), Vector3.new(3, 3, 3), 
 blob.ShapeRetention = 0.05
 blob.Damping = 0.7
 
+-- Primitives: a MeshSoftBody under any part makes that part soft.
+local function Primitive(name: string, position: Vector3, size: Vector3, ball: boolean, color: Color3): BasePart
+	local part: BasePart
+	if ball then
+		local mesh = Instance.new("MeshPart")
+		mesh.MeshId = "engine.Sphere"
+		part = mesh
+	else
+		part = Instance.new("Part")
+	end
+	part.Name = name
+	part.Anchored = true
+	part.CanCollide = false
+	part.Size = size
+	part.Position = position
+	part.Color = color
+	part.Parent = workspace
+	return part
+end
+
+local block = Primitive("SoftBlock", Vector3.new(-16, 1.5, -10), Vector3.new(3, 3, 3), false, Color3.fromRGB(230, 140, 70))
+local blockSoft = Instance.new("MeshSoftBody")
+blockSoft.Stiffness = 0.5
+blockSoft.Rigidity = 0.3
+blockSoft.Recovery = 0.15
+blockSoft.Parent = block
+local ball = Primitive("SoftBall", Vector3.new(-8, 1.5, -10), Vector3.new(3, 3, 3), true, Color3.fromRGB(240, 220, 90))
+local ballSoft = Instance.new("MeshSoftBody")
+ballSoft.Recovery = 0.2
+ballSoft.Parent = ball
+local presses = {}
+for i, x in { -16, -8 } do
+	local press = Instance.new("Part")
+	press.Name = `Press{i}`
+	press.Anchored = true
+	press.Size = Vector3.new(1.2, 1.2, 1.2)
+	press.Position = Vector3.new(x, 5, -10)
+	press.Color = Color3.fromRGB(70, 70, 75)
+	press.Parent = workspace
+	table.insert(presses, press)
+end
+
+-- The memory foam pillow and the weight that rests on it now and then.
+local pillow = Primitive("Pillow", Vector3.new(4, 0.8, -10), Vector3.new(6, 1.6, 4), false, Color3.fromRGB(235, 235, 245))
+local foam = Instance.new("MeshSoftBody")
+foam.Stiffness = 0.3
+foam.Rigidity = 0.15
+foam.Recovery = 0.02
+foam.Damping = 0.3
+foam.Resolution = 3
+foam.Parent = pillow
+local hand = Instance.new("MeshPart")
+hand.Name = "Hand"
+hand.MeshId = "engine.Sphere"
+hand.CollisionShape = Enum.ShapeKind.Sphere
+hand.Anchored = true
+hand.Size = Vector3.new(1.8, 1.8, 1.8)
+hand.Position = Vector3.new(4, 4, -10)
+hand.Color = Color3.fromRGB(200, 150, 120)
+hand.Parent = workspace
+
 local elapsed, poked = 0, 0
 RunService.Heartbeat:Connect(function(dt: number)
 	elapsed += dt
@@ -102,6 +167,13 @@ RunService.Heartbeat:Connect(function(dt: number)
 	-- The weight settles onto the cushion's middle and lifts away.
 	weight.Position = Vector3.new(0, 3.1 + 0.9 * math.cos(elapsed * 0.9), 0)
 	carrier.Position = Vector3.new(16 + 4 * math.cos(elapsed), 3, 4 * math.sin(elapsed))
+	-- The presses dip into the block and the ball together.
+	for _, press in presses do
+		press.Position = Vector3.new(press.Position.X, 3.8 + 1.4 * math.cos(elapsed * 1.3), -10)
+	end
+	-- The hand rests on the pillow for two seconds out of every six, then lifts.
+	local phase = elapsed % 6
+	hand.Position = Vector3.new(4, if phase < 2 then 1.9 else 4, -10)
 	if elapsed - poked > 3 then
 		poked = elapsed
 		blob:Poke(carrier.Position + Vector3.new(1.5, 0, 0), 1.5, Vector3.new(-12, 4, 0))

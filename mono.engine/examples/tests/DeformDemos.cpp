@@ -111,6 +111,15 @@ TEST_CASE("the soft body demo's bodies simulate and hide their rest meshes", "[e
 		CHECK(vertices->size() > 100);
 	});
 	CHECK(bodies == 3);
+	// The block, the ball and the pillow, each drawn as a split copy.
+	size_t meshBodies = 0;
+	store.EachDescendant(scene::WorkspaceOf(store), [&](ecs::Entity e) {
+		if (store.Get<scene::MeshSoftBody>(e) == nullptr) return;
+		++meshBodies;
+		CHECK(deform::DeformedVertices(store, e));
+		CHECK_FALSE(store.Get<scene::EditableMesh>(e)->Indices.empty());
+	});
+	CHECK(meshBodies == 3);
 }
 
 TEST_CASE("the rigging demo's arm, track and tracker run", "[examples][deform]") {

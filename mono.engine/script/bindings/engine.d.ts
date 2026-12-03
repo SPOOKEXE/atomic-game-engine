@@ -2623,6 +2623,26 @@ declare interface SoftBody extends Instance {
 	Transparency: number;
 }
 
+declare interface MeshSoftBody extends Instance {
+	CollideWithParts: boolean;
+	Damping: number;
+	Enabled: boolean;
+	Friction: number;
+	Gravity: Vector3;
+	Iterations: number;
+	KeepVolume: boolean;
+	Mass: number;
+	Pressure: number;
+	PreviewMode: Enum.SoftBodyPreview;
+	Recovery: number;
+	Resolution: number;
+	Rigidity: number;
+	Stiffness: number;
+	Substeps: number;
+	TearStretch: number;
+	Thickness: number;
+}
+
 declare interface SoftBodyLayer extends Instance {
 	Center: Vector3;
 	Crease: number;
@@ -4711,6 +4731,7 @@ declare const Instance: {
 		(className: "TrackedVertex", parent?: Instance): TrackedVertex;
 		(className: "TrackedTriangle", parent?: Instance): TrackedTriangle;
 		(className: "SoftBody", parent?: Instance): SoftBody;
+		(className: "MeshSoftBody", parent?: Instance): MeshSoftBody;
 		(className: "SoftBodyLayer", parent?: Instance): SoftBodyLayer;
 		(className: "IKHierarchyBoneController", parent?: Instance): IKHierarchyBoneController;
 		(className: "IKCustomBoneController", parent?: Instance): IKCustomBoneController;

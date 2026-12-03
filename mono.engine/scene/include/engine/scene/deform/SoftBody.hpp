@@ -67,6 +67,42 @@ namespace engine::scene {
 		uint8_t Reserved[7] = {};
 	};
 
+	// Makes its parent soft: the part (a MeshPart, a SkinnedMeshPart, a plain
+	// Part or any studio primitive) it sits under. A parent drawing an
+	// EditableMesh is deformed in place, keeping its own materials; any other
+	// mesh (a loaded asset, a built-in primitive) is drawn by this instance
+	// as a copy split `Resolution` times, in the parent's look, with the
+	// parent hidden for this viewer. SoftBodyLayer children work as under a
+	// SoftBody.
+	struct MeshSoftBody {
+		core::Vector3 Gravity{0.0f, 0.0f, 0.0f};
+		// 0 lets edges stretch like jelly, 1 holds every edge's length.
+		float Stiffness = 0.6f;
+		// 0 folds freely, 1 resists every fold.
+		float Rigidity = 0.5f;
+		// How hard it springs back to its own shape, 0 to 1: the memory
+		// foam factor. Low with high Damping comes back slowly.
+		float Recovery = 0.2f;
+		// 0 lets it squash flat, 1 keeps its volume (with KeepVolume).
+		float Pressure = 0.8f;
+		// Velocity kept per second.
+		float Damping = 0.9f;
+		float Mass = 1.0f;
+		float Thickness = 0.02f;
+		float Friction = 0.4f;
+		// Stretch past which a surface edge tears; 0 never tears.
+		float TearStretch = 0.0f;
+		int32_t Substeps = 4;
+		int32_t Iterations = 2;
+		// Times each triangle is split in four for a copied mesh, 0 to 4, so a
+		// box of twelve triangles has surface to dent.
+		int32_t Resolution = 2;
+		SoftBodyPreview PreviewMode = SoftBodyPreview::Deformed;
+		bool Enabled = true;
+		bool CollideWithParts = true;
+		bool KeepVolume = true;
+	};
+
 	struct SoftBodyLayer {
 		// In the Mesh's frame.
 		core::Vector3 Center;
@@ -80,6 +116,7 @@ namespace engine::scene {
 	const core::Name &SoftBodyPreviewEnum();
 
 	ecs::ClassId SoftBodyClass();
+	ecs::ClassId MeshSoftBodyClass();
 	ecs::ClassId SoftBodyLayerClass();
 
 	void RegisterSoftBodyComponents();

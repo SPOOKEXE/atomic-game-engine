@@ -2832,6 +2832,26 @@ declare extern type SoftBody extends Instance with
 	Transparency: number
 end
 
+declare extern type MeshSoftBody extends Instance with
+	CollideWithParts: boolean
+	Damping: number
+	Enabled: boolean
+	Friction: number
+	Gravity: Vector3
+	Iterations: number
+	KeepVolume: boolean
+	Mass: number
+	Pressure: number
+	PreviewMode: Enum_SoftBodyPreview
+	Recovery: number
+	Resolution: number
+	Rigidity: number
+	Stiffness: number
+	Substeps: number
+	TearStretch: number
+	Thickness: number
+end
+
 declare extern type SoftBodyLayer extends Instance with
 	Center: Vector3
 	Crease: number
@@ -5142,6 +5162,7 @@ type CreatableInstances = {
 	TrackedVertex: TrackedVertex,
 	TrackedTriangle: TrackedTriangle,
 	SoftBody: SoftBody,
+	MeshSoftBody: MeshSoftBody,
 	SoftBodyLayer: SoftBodyLayer,
 	IKHierarchyBoneController: IKHierarchyBoneController,
 	IKCustomBoneController: IKCustomBoneController,

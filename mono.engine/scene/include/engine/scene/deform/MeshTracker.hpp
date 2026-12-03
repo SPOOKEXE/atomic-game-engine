@@ -131,6 +131,10 @@ namespace engine::scene {
 		ecs::Entity Editable = ecs::NULL_ENTITY;
 	};
 
+	// Whether `mesh` draws an EditableMesh (so its positions can be written),
+	// rather than a loaded or built-in one.
+	bool MeshIsEditable(const ecs::Store &store, ecs::Entity mesh);
+
 	// Captures `mesh`'s shape as it stands now. False when it has none here.
 	bool CaptureRestPose(const ecs::Store &store, ecs::Entity mesh, RestPose &out);
 

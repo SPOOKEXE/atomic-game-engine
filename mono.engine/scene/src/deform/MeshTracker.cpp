@@ -169,7 +169,9 @@ namespace engine::scene {
 				out.Mesh.Editable = own;
 				editableOwner = mesh;
 			} else if (const Visual *visual = store.Get<Visual>(mesh)) {
-				out.Mesh.Source = MeshSourceOf(store, visual->Mesh);
+				// No mesh named draws the default unit cube, as the renderer does.
+				static const core::Name CUBE("engine.Cube");
+				out.Mesh.Source = MeshSourceOf(store, visual->Mesh.IsValid() ? visual->Mesh : CUBE);
 				if (!out.Mesh.Source) out.Mesh.Editable = EditableNamed(store, visual->Mesh, editableOwner);
 			}
 			if (out.Mesh.Editable) {
@@ -443,6 +445,11 @@ namespace engine::scene {
 		if (!r) return false;
 		out = Posed(store, *r);
 		return true;
+	}
+
+	bool MeshIsEditable(const ecs::Store &store, ecs::Entity mesh) {
+		const auto r = Resolve(store, mesh);
+		return r && r->Mesh.Editable != nullptr;
 	}
 
 	bool CaptureRestPose(const ecs::Store &store, ecs::Entity mesh, RestPose &out) {

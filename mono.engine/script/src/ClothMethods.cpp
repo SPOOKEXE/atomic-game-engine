@@ -81,9 +81,13 @@ namespace engine::script {
 	}
 
 	namespace {
+		bool IsBody(const ecs::Store &world, ecs::Entity e) {
+			return world.Get<scene::SoftBody>(e) != nullptr || world.Get<scene::MeshSoftBody>(e) != nullptr;
+		}
+
 		void RequireBody(ScriptCall &call, const char *method) {
-			if (call.World().Get<scene::SoftBody>(call.Subject()) == nullptr)
-				call.Raise((std::string(method) + " needs a SoftBody").c_str());
+			if (!IsBody(call.World(), call.Subject()))
+				call.Raise((std::string(method) + " needs a SoftBody or MeshSoftBody").c_str());
 		}
 	}
 
@@ -210,29 +214,29 @@ namespace engine::script {
 		ecs::Store &world = call.World();
 		if (world.Get<scene::ClothLattice>(call.Subject()))
 			call.ReturnNumber(double(deform::TornLinks(world, call.Subject())));
-		else if (world.Get<scene::SoftBody>(call.Subject()))
+		else if (IsBody(world, call.Subject()))
 			call.ReturnNumber(double(deform::TornEdges(world, call.Subject())));
 		else
-			call.Raise("GetTornCount needs a ClothLattice or a SoftBody");
+			call.Raise("GetTornCount needs a ClothLattice, SoftBody or MeshSoftBody");
 	}
 
 	void DeformMend(ScriptCall &call) {
 		ecs::Store &world = call.World();
 		if (world.Get<scene::ClothLattice>(call.Subject()))
 			call.ReturnNumber(double(deform::Mend(world, call.Subject())));
-		else if (world.Get<scene::SoftBody>(call.Subject()))
+		else if (IsBody(world, call.Subject()))
 			call.ReturnNumber(double(deform::MendSoftBody(world, call.Subject())));
 		else
-			call.Raise("Mend needs a ClothLattice or a SoftBody");
+			call.Raise("Mend needs a ClothLattice, SoftBody or MeshSoftBody");
 	}
 
 	void DeformReset(ScriptCall &call) {
 		ecs::Store &world = call.World();
 		if (world.Get<scene::ClothLattice>(call.Subject()) || world.Get<scene::ClothGroup>(call.Subject()))
 			call.ReturnBoolean(deform::ResetCloth(world, call.Subject()));
-		else if (world.Get<scene::SoftBody>(call.Subject()))
+		else if (IsBody(world, call.Subject()))
 			call.ReturnBoolean(deform::ResetSoftBody(world, call.Subject()));
 		else
-			call.Raise("Reset needs a ClothGroup, ClothLattice or SoftBody");
+			call.Raise("Reset needs a ClothGroup, ClothLattice, SoftBody or MeshSoftBody");
 	}
 }

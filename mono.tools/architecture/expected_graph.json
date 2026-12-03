@@ -276,11 +276,15 @@
       "tier": "shared",
       "layer": 9,
       "links": [
+        "ang",
+        "assets",
         "collision",
         "core",
         "ecs",
+        "graphcore",
         "parallel",
         "physics",
+        "procedural",
         "scene",
         "spatial"
       ]

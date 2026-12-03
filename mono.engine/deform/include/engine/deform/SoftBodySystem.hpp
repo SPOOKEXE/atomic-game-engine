@@ -1,6 +1,10 @@
 #pragma once
 
-// Steps every `SoftBody` in a world.
+// Steps every `SoftBody` and `MeshSoftBody` in a world. A MeshSoftBody is
+// stepped as a SoftBody whose Mesh is its parent, whose ShapeRetention is its
+// Recovery, which bends by its Rigidity, deforms its parent in place when the
+// parent draws an EditableMesh, and otherwise draws a copy split Resolution
+// times in the parent's look (built-in meshes and the default cube included).
 //
 // A soft body is its Mesh's vertices welded by position into particles, linked
 // along every edge (Stiffness) and across every pair of triangles sharing an
