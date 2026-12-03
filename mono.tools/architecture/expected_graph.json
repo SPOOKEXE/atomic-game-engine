@@ -260,7 +260,8 @@
         "script",
         "spatial",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ]
     },
     "core": {
@@ -286,7 +287,8 @@
         "physics",
         "procedural",
         "scene",
-        "spatial"
+        "spatial",
+        "wormhole"
       ]
     },
     "delivery": {
@@ -346,7 +348,8 @@
         "ecs",
         "parallel",
         "scene",
-        "spatial"
+        "spatial",
+        "wormhole"
       ]
     },
     "examples": {
@@ -377,7 +380,8 @@
         "scriptluau",
         "spatial",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ]
     },
     "game": {
@@ -409,7 +413,8 @@
         "scriptluau",
         "spatial",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ]
     },
     "graph": {
@@ -423,7 +428,8 @@
         "graphcore",
         "parallel",
         "scene",
-        "spatial"
+        "spatial",
+        "wormhole"
       ]
     },
     "graphcore": {
@@ -454,7 +460,8 @@
         "ecs",
         "parallel",
         "scene",
-        "spatial"
+        "spatial",
+        "wormhole"
       ],
       "requires": "MONO_BUILD_CLIENT"
     },
@@ -529,7 +536,8 @@
         "scriptluau",
         "spatial",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ]
     },
     "msl": {
@@ -690,7 +698,8 @@
         "scene",
         "spatial",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ]
     },
     "scripthost": {
@@ -719,7 +728,8 @@
         "scriptluau",
         "spatial",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ]
     },
     "scriptjs": {
@@ -746,7 +756,8 @@
         "script",
         "spatial",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ]
     },
     "scriptcheck": {
@@ -779,7 +790,8 @@
         "script",
         "spatial",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ]
     },
     "server": {
@@ -820,7 +832,8 @@
         "scriptluau",
         "spatial",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ],
       "requires": "MONO_BUILD_SERVER"
     },
@@ -1000,7 +1013,8 @@
         "ecs",
         "parallel",
         "scene",
-        "spatial"
+        "spatial",
+        "wormhole"
       ]
     },
     "world": {
@@ -1073,7 +1087,8 @@
         "script",
         "spatial",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ],
       "requires": "MONO_BUILD_CDN"
     },
@@ -1197,7 +1212,8 @@
         "scriptluau",
         "spatial",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ],
       "requires": "MONO_BUILD_SERVER"
     },

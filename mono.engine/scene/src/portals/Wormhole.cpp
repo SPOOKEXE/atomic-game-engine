@@ -307,11 +307,14 @@ namespace engine::scene {
 	}
 
 	void RegisterWormholeRiderComponents() {
-		// No wire form: same-world riders and travellers are the authority's
-		// own bookkeeping, and the log is a resource.
-		ecs::Components::Register<WormholeRider>("scene.WormholeRider");
-		ecs::Components::Register<WormholeTraveller>("scene.WormholeTraveller");
-		ecs::Components::Register<WormholeFramePiece>("scene.WormholeFramePiece");
+		// Never saved: riders, travellers and frame boxes are the authority's
+		// own bookkeeping, rebuilt from the mouths and the bodies, and a rider
+		// holds a parked Collider whose Name is process-local.
+		ecs::Components::Register<WormholeRider>("scene.WormholeRider", nullptr, nullptr);
+		ecs::Components::Register<WormholeTraveller>("scene.WormholeTraveller", nullptr, nullptr);
+		ecs::Components::Register<WormholeFramePiece>("scene.WormholeFramePiece", nullptr, nullptr);
+		// A resource, registered before the seal like every other type.
+		ecs::Components::Register<WormholeCrossingLog>("scene.WormholeCrossingLog");
 	}
 
 	void RegisterWormholeComponents() {

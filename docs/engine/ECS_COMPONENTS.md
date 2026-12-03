@@ -345,6 +345,10 @@ state until v0.19.
 | `scene.WorldBounds` | 4 | 4 | yes | yes | . | . | Resource: how far the world reaches from the origin on each axis. Camera framing, the bounce loop and wire quantisation all read it. |
 | `scene.WorldMembershipMemo` | 112 | 8 | yes | . | . | . | Resource: what `SyncWorldMembership` last compared the tree against. Saves nothing and loads empty, so the first sync after a load walks the tree. |
 | `scene.Wormhole` | 48 | 8 | yes | . | yes | . | One wormhole mouth: the other mouth it pairs with (this one is side A), the far world's name, the mouth shape and size, and the throat's depth, squash, rim softness and lens radius. Resolved into a bounded pair snapshot the renderer lenses and captures from. |
+| `scene.WormholeCrossingLog` | 32 | 8 | . | . | . | . | The authority protocol steps (Offer, Commit, Cancel) recorded at throat centres since the last read, capped so an unread log stays bounded. |
+| `scene.WormholeFramePiece` | 16 | 8 | . | . | yes | . | One static box of a doorway mouth's frame, made and moved by physics from its mouth so the opening is the only way into bent space. |
+| `scene.WormholeRider` | 288 | 8 | . | . | yes | . | A body or camera inside a throat: its point, direction, speed and carried axes on the 4D surface, and the collider and motion parked while it rides. |
+| `scene.WormholeTraveller` | 88 | 4 | . | . | yes | . | What an owner-moved thing (a camera's controller, a script, a tween) wrote last and what this system wrote back, so its moves carry through a mouth smoothly. |
 
 ## `script`
 
@@ -405,4 +409,4 @@ state until v0.19.
 
 ---
 
-298 components registered by the engine, 0 without a purpose line.
+322 components registered by the engine, 0 without a purpose line.
