@@ -1571,6 +1571,10 @@ namespace engine::render {
 		std::array<scene::WormholeRiderState, scene::MAX_SCENE_WORMHOLE_RIDERS> WormholeRiders{};
 		size_t WormholeRiderCount = 0;
 		scene::WormholeEyeState WormholeEye{};
+		// This frame's riders at their apparent place, as bounding spheres
+		// (`PlaceWormholeRiders`); the lens pass leaves them in front.
+		std::array<glm::vec4, 8> WormholeRiderSpheres{};
+		size_t WormholeRiderSphereCount = 0;
 		// Per-mouth environment cubes and sphere lens tables, owned by
 		// `nodes/WormholeNodes.cpp`. Shared rather than unique so the complete
 		// type stays in that file; nothing else holds a reference.

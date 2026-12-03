@@ -300,4 +300,56 @@ namespace engine::render {
 		);
 		uniforms.Bounds.x = float(wormhole::BoundingRadius(shape));
 	}
+	size_t PlaceWormholeRiders(
+		std::span<scene::DrawInstance> instances,
+		std::span<const scene::WormholeState> pairs,
+		std::span<const scene::WormholeRiderState> riders,
+		std::span<glm::vec4> spheres
+	) {
+		if (riders.empty()) return 0;
+		struct Placement {
+			uint64_t Entity = 0;
+			uint64_t Rig = 0;
+			glm::vec3 Centre{0.0f};
+			float Scale = 1.0f;
+		};
+		std::array<Placement, scene::MAX_SCENE_WORMHOLE_RIDERS> placements{};
+		size_t placed = 0;
+		for (const scene::WormholeRiderState &rider : riders) {
+			if (rider.Entity == 0 || rider.Pair >= pairs.size() || placed == placements.size()) continue;
+			const scene::WormholeState &pair = pairs[rider.Pair];
+			const wormhole::Double4 point{
+				rider.Position[0], rider.Position[1], rider.Position[2], rider.Position[3]
+			};
+			const core::CFrame &mouth = wormhole::SideOf(point) == wormhole::MouthSide::A ? pair.FrameA : pair.FrameB;
+			placements[placed++] = {
+				.Entity = rider.Entity,
+				.Centre = {mouth.Position.X, mouth.Position.Y, mouth.Position.Z},
+				.Scale = float(wormhole::ApparentScale(LibraryShape(pair), point)),
+			};
+		}
+		// A character's limbs share its root's rig, and are moved with it.
+		for (const scene::DrawInstance &instance : instances)
+			for (size_t index = 0; index < placed; ++index)
+				if (instance.Source == placements[index].Entity && instance.Rig != 0)
+					placements[index].Rig = instance.Rig;
+		size_t written = 0;
+		for (scene::DrawInstance &instance : instances) {
+			const Placement *found = nullptr;
+			for (size_t index = 0; index < placed && !found; ++index) {
+				const Placement &placement = placements[index];
+				if (instance.Source == placement.Entity || (placement.Rig != 0 && instance.Rig == placement.Rig))
+					found = &placement;
+			}
+			if (!found) continue;
+			const glm::vec3 position{instance.Frame.Position.X, instance.Frame.Position.Y, instance.Frame.Position.Z};
+			const glm::vec3 apparent = found->Centre + (position - found->Centre) * found->Scale;
+			instance.Frame.Position = {apparent.x, apparent.y, apparent.z};
+			instance.HalfExtent = instance.HalfExtent * found->Scale;
+			if (written == spheres.size()) continue;
+			const glm::vec3 half{instance.HalfExtent.X, instance.HalfExtent.Y, instance.HalfExtent.Z};
+			spheres[written++] = glm::vec4(apparent, glm::length(half));
+		}
+		return written;
+	}
 }

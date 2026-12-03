@@ -10,6 +10,7 @@
 
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
+#include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/wormhole/LensTable.hpp>
 #include <engine/wormhole/Shape.hpp>
@@ -183,11 +184,34 @@ namespace engine::render {
 		// Mode 3: world ray direction to a surface tangent at EyeState (the
 		// rider axes times the entry chart's world-to-local rotation).
 		glm::mat4 RayToSurface{1.0f};
+		// Up to MAX_WORMHOLE_RIDER_SPHERES riders' apparent bounding spheres
+		// (xyz world centre, w radius); a scene pixel inside one is the rider
+		// drawn by the main pass, so the lens leaves it in front.
+		glm::vec4 Riders[8]{};
+		// x how many Riders are set.
+		glm::vec4 RiderCount{0.0f};
 		// xy one pixel in UV, for the corner rays where the throat speckles;
 		// z the sign side B's chart reflection puts on X and Y (Z is always
 		// reflected): -1 for a sphere, +1 otherwise.
 		glm::vec4 Texel{0.0f};
 	};
+
+	// Rider spheres the lens pass reads (`WormholeUniforms::Riders`).
+	inline constexpr size_t MAX_WORMHOLE_RIDER_SPHERES = 8;
+
+	// Moves each throat rider's rows (and the rows sharing its rig, a
+	// character's limbs) to their apparent place: scaled by
+	// `wormhole::ApparentScale` about the centre of the mouth on the rider's
+	// side, position and half extent both. Writes each moved row's bounding
+	// sphere to `spheres`, so the lens pass can leave the rider in front.
+	//
+	// @return How many leading entries of `spheres` were written.
+	size_t PlaceWormholeRiders(
+		std::span<scene::DrawInstance> instances,
+		std::span<const scene::WormholeState> pairs,
+		std::span<const scene::WormholeRiderState> riders,
+		std::span<glm::vec4> spheres
+	);
 
 	// World to a mouth's library chart: mouth A's frame inverted, mouth B's
 	// inverted and reflected by `wormhole::ChartReflection` (see

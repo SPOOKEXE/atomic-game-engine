@@ -85,3 +85,20 @@ TEST_CASE("Carried axes stay orthonormal and come out reflected on the far sheet
 	// which side B's chart reflection undoes.
 	CHECK(cross.Dot(columns[2]) < -0.999);
 }
+
+TEST_CASE("A rider looks smaller the deeper it is in the throat, and real size on a flat sheet") {
+	const WormholeShape shape{.Kind = ShapeKind::Sphere, .Size = {1.0, 1.0, 1.0}, .Depth = 0.25, .Softness = 0.1};
+	const double depth = EffectiveDepth(shape);
+	CHECK(ApparentScale(shape, {2.0, 0.0, 0.0, -depth}) == 1.0);
+	CHECK(ApparentScale(shape, {2.0, 0.0, 0.0, depth * 1.5}) == 1.0);
+	CHECK(ApparentScale(shape, {1.0, 0.0, 0.0, 0.0}) == MINIMUM_APPARENT_SCALE);
+	double previous = 2.0;
+	for (int step = 0; step <= 20; ++step) {
+		const double scale = ApparentScale(shape, {1.0, 0.0, 0.0, -depth * (1.0 - step / 20.0)});
+		CHECK(scale < previous);
+		previous = scale;
+	}
+	// Symmetric: the same depth on side B looks the same size.
+	CHECK(ApparentScale(shape, {1.0, 0.0, 0.0, 0.1}) == ApparentScale(shape, {1.0, 0.0, 0.0, -0.1}));
+	CHECK(ApparentScale(shape, {1.0, 0.0, 0.0, std::nan("")}) == MINIMUM_APPARENT_SCALE);
+}

@@ -83,6 +83,16 @@ namespace engine::wormhole {
 	// which the caller's side B chart reflection cancels.
 	std::array<Double3, 3> AxesRotation(const RiderAxes &axes);
 
+	// Smallest scale a rider is drawn at, so its draw never degenerates.
+	inline constexpr double MINIMUM_APPARENT_SCALE = 0.02;
+	// How big an observer outside the mouth sees a rider at `point`, against its
+	// real size: |w| over the effective depth, so 1 on and beyond a flat sheet,
+	// shrinking monotonically toward the throat centre, floored at
+	// MINIMUM_APPARENT_SCALE. The caller scales the rider's draw about the
+	// centre of the mouth on its side (`SideOf`) by this, so a body sinks into
+	// the throat as it shrinks and is drawn once, never at both mouths.
+	double ApparentScale(const WormholeShape &shape, Double4 point);
+
 	// Points the rider along `wanted` projected onto the tangent space. False,
 	// with the rider unchanged, when `wanted` is normal to the surface.
 	bool SteerRider(const WormholeShape &shape, WormholeRider &rider, Double4 wanted);

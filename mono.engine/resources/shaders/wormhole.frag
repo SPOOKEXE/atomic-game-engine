@@ -14,6 +14,9 @@
 // frame reflected (through the centre for a sphere, across Z otherwise), so a
 // side B exit samples its cube at the reflected direction. A ray the step cap ran out on shows the side it was heading into.
 //
+// A pixel whose scene point lies in a throat rider's apparent sphere is
+// discarded too: the main pass drew the rider there, shrunk toward the mouth.
+//
 // Mode 3 is the eye in a throat: one full-screen draw marching every pixel
 // from the eye's own surface point, so walking through has no switch to pop.
 //
@@ -47,6 +50,8 @@ layout(set = 3, binding = 0) uniform WormholePass {
 	vec4 Table;
 	vec4 EyeState;
 	mat4 RayToSurface;
+	vec4 Riders[8];
+	vec4 RiderCount;
 	vec4 Texel;
 } pass;
 
@@ -264,6 +269,29 @@ vec3 ExitColour(MarchResult result) {
 	return (side * drawn > 0.0) ? CubeStripSample(ownCube, local) : CubeStripSample(otherCube, local);
 }
 
+// Whether the scene point this pixel shows is a throat rider, which the main
+// pass drew at its apparent place: it stays in front of the lens image.
+bool ShowsRider(vec3 eye, vec3 ray) {
+	int count = int(pass.RiderCount.x + 0.5);
+	if (count == 0) {
+		return false;
+	}
+	float rayForward = dot(pass.CameraDepth.xyz, ray);
+	if (!(rayForward > 1e-6)) {
+		return false;
+	}
+	float sceneDistance = texture(linearDepth, inUv).r;
+	float eyeDepth = dot(pass.CameraDepth, vec4(eye, 1.0));
+	vec3 point = eye + ray * ((sceneDistance - eyeDepth) / rayForward);
+	for (int index = 0; index < count; ++index) {
+		vec4 sphere = pass.Riders[index];
+		if (distance(point, sphere.xyz) <= sphere.w) {
+			return true;
+		}
+	}
+	return false;
+}
+
 void main() {
 	int mode = int(pass.Mode.z + 0.5);
 	if (mode == 0) {
@@ -298,6 +326,9 @@ void main() {
 		}
 	}
 
+	if (ShowsRider(eye, ray)) {
+		discard;
+	}
 	MarchResult result = Trace(mode, eye, ray);
 	if (pass.Mode.w > 0.5) {
 		outColour = EncodeExit(result);

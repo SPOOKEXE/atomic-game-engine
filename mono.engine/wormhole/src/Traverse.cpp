@@ -238,4 +238,10 @@ namespace engine::wormhole {
 		return result;
 	}
 
+	double ApparentScale(const WormholeShape &shape, Double4 point) {
+		const double depth = EffectiveDepth(shape);
+		const double fraction = std::abs(point.W) / depth;
+		if (!(fraction == fraction)) return MINIMUM_APPARENT_SCALE;
+		return std::clamp(fraction, MINIMUM_APPARENT_SCALE, 1.0);
+	}
 }

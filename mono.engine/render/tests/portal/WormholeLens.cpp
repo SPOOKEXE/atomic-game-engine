@@ -139,3 +139,40 @@ TEST_CASE("a far world is asked for exactly the cube faces a local capture would
 		CHECK(demand.Request.Height == 128);
 	}
 }
+
+TEST_CASE("a throat rider is drawn shrunk toward the mouth on its side, limbs with it", "[render][wormhole]") {
+	scene::WormholeState pair;
+	pair.FrameA = core::CFrame{core::Vector3{10.0f, 0.0f, 0.0f}};
+	pair.FrameB = core::CFrame{core::Vector3{-50.0f, 0.0f, 0.0f}};
+	pair.Size = {1.0f, 1.0f, 1.0f};
+	pair.Depth = 0.25f;
+	std::array<scene::DrawInstance, 3> rows{};
+	rows[0].Source = 7;
+	rows[0].Rig = 70;
+	rows[0].Frame.Position = {10.5f, 0.0f, 0.0f};
+	rows[0].HalfExtent = {0.2f, 0.2f, 0.2f};
+	rows[1] = rows[0];
+	rows[1].Source = 8;
+	rows[2].Source = 9;
+	rows[2].Frame.Position = {12.0f, 0.0f, 0.0f};
+	std::array<scene::WormholeRiderState, 1> riders{};
+	riders[0].Entity = 7;
+	riders[0].Position[3] = -0.125f;
+	std::array<glm::vec4, MAX_WORMHOLE_RIDER_SPHERES> spheres{};
+	const auto placed = PlaceWormholeRiders(rows, std::span(&pair, 1), riders, spheres);
+	REQUIRE(placed == 2);
+	for (size_t index = 0; index < 2; ++index) {
+		CHECK(rows[index].Frame.Position.X == Catch::Approx(10.25f));
+		CHECK(rows[index].HalfExtent.X == Catch::Approx(0.1f));
+	}
+	CHECK(spheres[0].x == Catch::Approx(10.25f));
+	CHECK(spheres[0].w == Catch::Approx(0.1f * std::sqrt(3.0f)));
+	CHECK(rows[2].Frame.Position.X == 12.0f);
+
+	// On side B the same depth shrinks toward mouth B instead.
+	rows[0].Frame.Position = {-49.5f, 0.0f, 0.0f};
+	rows[0].HalfExtent = {0.2f, 0.2f, 0.2f};
+	riders[0].Position[3] = 0.125f;
+	(void)PlaceWormholeRiders(std::span(rows).first(1), std::span(&pair, 1), riders, spheres);
+	CHECK(rows[0].Frame.Position.X == Catch::Approx(-49.75f));
+}

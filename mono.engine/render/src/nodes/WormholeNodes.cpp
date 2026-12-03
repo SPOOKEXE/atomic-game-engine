@@ -12,9 +12,9 @@
 // pass, a viewport per face, `CullCaptureSlots` per face). It holds the opaque
 // world only: no sky, no transparency and no other wormhole, since none of
 // those passes run inside a capture. Throat riders are left out of every cube:
-// the main pass draws a rider once, at its projection (the XYZ of its surface
-// point, through the mouth of the side it is on), so no view shows it twice.
-// Inside a lens footprint the composite covers it until it leaves.
+// the main pass draws a rider once, at its apparent place (`PlaceWormholeRiders`:
+// shrunk toward the centre of the mouth on its side), so no view shows it
+// twice, and the lens leaves pixels inside a rider's sphere to the main pass.
 //
 // A cross-world pair's stand-in mouth is not captured here: its surroundings
 // are another world's. Its six faces are requested from that world's renderer
@@ -537,6 +537,11 @@ namespace engine::render {
 		uniforms.CameraDepth = LensPassData.CameraDepth;
 		uniforms.Mode = glm::vec4(0.0f, 0.0f, 0.0f, exitOutput ? 1.0f : 0.0f);
 		uniforms.Texel = glm::vec4(1.0f / float(output.Width), 1.0f / float(output.Height), 0.0f, 0.0f);
+		static_assert(std::tuple_size_v<decltype(State->WormholeRiderSpheres)> == MAX_WORMHOLE_RIDER_SPHERES);
+		const size_t sphereCount = std::min(State->WormholeRiderSphereCount, MAX_WORMHOLE_RIDER_SPHERES);
+		for (size_t index = 0; index < sphereCount; ++index)
+			uniforms.Riders[index] = State->WormholeRiderSpheres[index];
+		uniforms.RiderCount = glm::vec4(float(sphereCount), 0.0f, 0.0f, 0.0f);
 		// The eye's own throat, when it is a rider: that pair draws once, full
 		// screen, marching from the eye's surface point.
 		const scene::WormholeEyeState &eyeState = CurrentLighting.WormholeEye;

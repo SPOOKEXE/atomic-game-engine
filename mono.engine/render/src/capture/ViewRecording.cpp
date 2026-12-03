@@ -18,6 +18,7 @@
 
 #include "DisplayColour.hpp"
 #include "SurfaceScale.hpp"
+#include "portal/WormholeLens.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 
 #include <engine/assets/Builtin.hpp>
@@ -1504,6 +1505,14 @@ namespace engine::render {
 			ENGINE_PROFILE_CAT("copy scene instances", core::ProfileCategory::Render);
 			State->SceneInstances.assign(instances.begin(), instances.end());
 			State->SceneJointFrames.assign(Request.JointFrames.begin(), Request.JointFrames.end());
+			// Throat riders are drawn once, at their apparent place in the lens.
+			State->WormholeRiderSphereCount = PlaceWormholeRiders(
+				State->SceneInstances,
+				std::span(State->Wormholes).first(std::min(State->WormholeCount, State->Wormholes.size())),
+				std::span(State->WormholeRiders)
+					.first(std::min(State->WormholeRiderCount, State->WormholeRiders.size())),
+				State->WormholeRiderSpheres
+			);
 		}
 		ownCount = static_cast<uint32_t>(State->SceneInstances.size());
 		{

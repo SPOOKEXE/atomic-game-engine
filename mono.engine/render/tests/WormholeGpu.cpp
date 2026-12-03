@@ -27,6 +27,7 @@
 #include <cmath>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <numbers>
 #include <optional>
 #include <span>
@@ -503,4 +504,115 @@ TEST_CASE("a throat rider is never drawn into a mouth's cube", "[render][gpu][wo
 	// The same card, unlisted, is in mouth A's cube; listed as a rider it is not.
 	CHECK(throughUnlisted > 0);
 	CHECK(throughListed == 0);
+}
+
+TEST_CASE("an observer sees one copy of a throat rider, shrinking as it sinks", "[render][gpu][wormhole][.]") {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	const core::Name pipeline("wormhole.gpu.apparent");
+	InstallPipeline(fixture.Render, pipeline);
+	const core::Name card("wormhole.gpu.apparent.card");
+	assets::MeshData mesh;
+	mesh.Vertices = {
+		{{-1.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 1.0f}},
+		{{1.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 1.0f}},
+		{{1.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f}},
+		{{-1.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f}},
+	};
+	mesh.Indices = {0, 1, 2, 0, 2, 3};
+	mesh.ComputeBounds();
+	REQUIRE(fixture.Render.AddMesh(card, mesh));
+
+	// Grey walls behind both mouths and a green card riding mouth A's throat,
+	// facing an observer outside the lens.
+	std::array<scene::DrawInstance, 3> instances{};
+	for (size_t index = 0; index < 2; ++index) {
+		scene::DrawInstance &wall = instances[index];
+		wall.Source = 10 + index;
+		wall.Mesh = card;
+		wall.Frame.Position = {index == 0 ? 0.0f : 200.0f, 0.0f, -30.0f};
+		wall.HalfExtent = {60.0f, 60.0f, 0.01f};
+		wall.Tint = {0.5f, 0.5f, 0.5f};
+		wall.CastShadow = false;
+	}
+	SceneTarget target{EXTENT, EXTENT};
+	View view;
+	view.World = 433;
+	view.WorldName = core::Name("wormhole.gpu.apparent.world");
+	view.Pipeline = pipeline;
+	view.Target = &target;
+	view.Camera.FieldOfViewRadians = 1.0f;
+	view.Camera.NearPlane = 0.05f;
+	view.Camera.FarPlane = 400.0f;
+	view.Instances = std::span(instances);
+	view.OverrideLighting = true;
+	view.CameraFrame = core::CFrame::LookAt({0.0f, 0.3f, 6.0f}, {0.0f, 0.0f, 0.0f});
+	scene::WormholeState pair;
+	pair.FrameB = core::CFrame{core::Vector3{200.0f, 0.0f, 0.0f}};
+	pair.EntityA = 1;
+	pair.EntityB = 2;
+	pair.Size = {1.0f, 1.0f, 1.0f};
+	pair.Depth = 0.25f;
+	pair.Softness = 0.1f;
+	view.Lighting.Wormholes[0] = pair;
+	view.Lighting.WormholeCount = 1;
+
+	// Green pixels and how many separate blobs they form.
+	const auto look = [&](float w) {
+		scene::DrawInstance &rider = instances[2];
+		rider.Source = 7;
+		rider.Mesh = card;
+		rider.Frame = core::CFrame(core::Vector3{0.0f, 0.0f, 0.2f});
+		rider.HalfExtent = {0.4f, 0.4f, 0.01f};
+		rider.Tint = {0.05f, 1.0f, 0.05f};
+		rider.CastShadow = false;
+		view.Lighting.WormholeRiders[0] = {.Entity = 7, .Pair = 0, .Position = {0.0f, 0.0f, 0.2f, w}};
+		view.Lighting.WormholeRiderCount = 1;
+		view.Damage.Scene = true;
+		OverlayImage overlay;
+		for (int frame = 0; frame < 2; ++frame)
+			(void)fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+		const auto pixels = CaptureHalf(fixture.Render, OUTPUT, EXTENT, EXTENT);
+		std::vector<uint8_t> isGreen(pixels.size());
+		size_t count = 0;
+		for (size_t index = 0; index < pixels.size(); ++index) {
+			const glm::vec4 &pixel = pixels[index];
+			isGreen[index] = pixel.g > 2.0f * pixel.r && pixel.g > 2.0f * pixel.b ? 1 : 0;
+			count += isGreen[index];
+		}
+		size_t blobs = 0;
+		std::vector<size_t> stack;
+		for (size_t start = 0; start < isGreen.size(); ++start) {
+			if (isGreen[start] != 1) continue;
+			++blobs;
+			stack.push_back(start);
+			isGreen[start] = 2;
+			while (!stack.empty()) {
+				const size_t at = stack.back();
+				stack.pop_back();
+				const size_t x = at % EXTENT;
+				const size_t y = at / EXTENT;
+				const std::array<std::pair<size_t, bool>, 4> next{{
+					{at - 1, x > 0}, {at + 1, x + 1 < EXTENT}, {at - EXTENT, y > 0}, {at + EXTENT, y + 1 < EXTENT}
+				}};
+				for (const auto &[neighbour, valid] : next) {
+					if (!valid || isGreen[neighbour] != 1) continue;
+					isGreen[neighbour] = 2;
+					stack.push_back(neighbour);
+				}
+			}
+		}
+		return std::pair{count, blobs};
+	};
+	size_t previous = std::numeric_limits<size_t>::max();
+	for (int step = 0; step < 6; ++step) {
+		const float w = -0.25f * (1.0f - float(step) / 6.0f);
+		const auto [count, blobs] = look(w);
+		std::cout << "wormhole apparent rider: w=" << w << " green=" << count << " blobs=" << blobs << '\n';
+		INFO("w " << w);
+		CHECK(count > 0);
+		CHECK(blobs == 1);
+		CHECK(count < previous);
+		previous = count;
+	}
 }
