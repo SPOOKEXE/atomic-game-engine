@@ -10,7 +10,7 @@
 
 namespace engine::imagegraph {
 	namespace {
-		bool Refuse(Diagnostic &diagnostic, std::string_view message) {
+		bool RefuseCapsules(Diagnostic &diagnostic, std::string_view message) {
 			diagnostic = {{}, std::string(message)};
 			return false;
 		}
@@ -63,17 +63,17 @@ namespace engine::imagegraph {
 	) {
 		ENGINE_PROFILE("imagegraph mesh capsules rasterize");
 		const std::string failure = detail::Validate(node);
-		if (!failure.empty()) return Refuse(diagnostic, failure);
-		if (mesh.Indices.size() % 3 != 0) return Refuse(diagnostic, "mesh triangle list is incomplete");
+		if (!failure.empty()) return RefuseCapsules(diagnostic, failure);
+		if (mesh.Indices.size() % 3 != 0) return RefuseCapsules(diagnostic, "mesh triangle list is incomplete");
 		const bool valued = node.ValueAttribute >= 0;
 		if (valued && mesh.Values.empty())
-			return Refuse(diagnostic, "mesh has no values in the selected attribute channel");
+			return RefuseCapsules(diagnostic, "mesh has no values in the selected attribute channel");
 		size_t vertices = std::min(mesh.UVs.size(), mesh.Positions.size());
 		if (valued) vertices = std::min(vertices, mesh.Values.size());
 		if (std::any_of(mesh.Indices.begin(), mesh.Indices.end(), [&](uint32_t index) {
 				return index >= vertices;
 			}))
-			return Refuse(diagnostic, "mesh index exceeds its vertex streams");
+			return RefuseCapsules(diagnostic, "mesh index exceeds its vertex streams");
 
 		// The raster visits each in-tile triangle's texel bounds once per near capsule.
 		uint64_t work = 0;
@@ -94,7 +94,7 @@ namespace engine::imagegraph {
 			if (!(w >= 0 && h >= 0)) continue;
 			work += uint64_t((w + 2) * (h + 2));
 			if (work > Limits::MaximumRasterWork)
-				return Refuse(diagnostic, "mesh rasterization work budget exceeded");
+				return RefuseCapsules(diagnostic, "mesh rasterization work budget exceeded");
 		}
 
 		const auto count = uint32_t(vertices);
@@ -150,7 +150,7 @@ namespace engine::imagegraph {
 			node.Cell,
 			node.Channels
 		);
-		if (!drawn) return Refuse(diagnostic, "capsule rasterization refused its streams");
+		if (!drawn) return RefuseCapsules(diagnostic, "capsule rasterization refused its streams");
 		std::vector<float> result(rgba.size());
 		for (size_t index = 0; index < rgba.size(); ++index)
 			result[index] = float(uint8_t(rgba[index])) / 255.0f;

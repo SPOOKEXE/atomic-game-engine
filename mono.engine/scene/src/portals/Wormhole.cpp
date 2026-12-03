@@ -40,7 +40,7 @@ namespace engine::scene {
 			"Sphere", "Disc", "Box", "Prism", "Torus", "Cylinder"
 		};
 
-		bool Finite(const core::CFrame &frame) {
+		bool FiniteFrame(const core::CFrame &frame) {
 			for (const float value :
 				 {frame.Position.X,
 				  frame.Position.Y,
@@ -207,7 +207,7 @@ namespace engine::scene {
 			const Wormhole *mouth = store.Get<Wormhole>(entity);
 			transform = store.Get<Transform>(entity);
 			if (mouth == nullptr || transform == nullptr || !mouth->Enabled || !Valid(*mouth) ||
-				!Finite(transform->Frame))
+				!FiniteFrame(transform->Frame))
 				return nullptr;
 			return mouth;
 		}
@@ -524,7 +524,7 @@ namespace engine::scene {
 			kind > static_cast<uint8_t>(WormholeRiderKind::Character) || carry.EntrySide > 1 ||
 			carry.AuthoritySide > 1 || !FiniteAll(carry.Position) || !FiniteAll(carry.Direction) ||
 			!FiniteAll(carry.Axes) || !std::isfinite(carry.Speed) || carry.Speed < 0.0 ||
-			!Finite(carry.Entry) || !Finite(carry.SourceMouth) ||
+			!FiniteFrame(carry.Entry) || !FiniteFrame(carry.SourceMouth) ||
 			std::any_of(std::begin(lengths), std::end(lengths), [](float value) {
 				return !std::isfinite(value) || value < 0.0f;
 			}) ||

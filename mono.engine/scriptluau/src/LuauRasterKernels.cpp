@@ -17,7 +17,7 @@ namespace engine::script {
 	namespace {
 		namespace rk = raster_kernels;
 
-		rk::Bytes Stream(lua_State *state, int index) {
+		rk::Bytes RasterStream(lua_State *state, int index) {
 			size_t length = 0;
 			void *data = luaL_checkbuffer(state, index, &length);
 			return {static_cast<std::byte *>(data), length};
@@ -29,7 +29,7 @@ namespace engine::script {
 			return uint32_t(value);
 		}
 
-		uint32_t Count(lua_State *state, int index) {
+		uint32_t RasterCount(lua_State *state, int index) {
 			return Whole(state, luaL_checknumber(state, index), index);
 		}
 
@@ -51,13 +51,13 @@ namespace engine::script {
 		}
 
 		int Capsules(lua_State *state) {
-			const rk::Bytes pixels = Stream(state, 1);
-			const uint32_t width = Count(state, 2), height = Count(state, 3), tile = Count(state, 4);
-			const rk::Bytes mesh = Stream(state, 5);
+			const rk::Bytes pixels = RasterStream(state, 1);
+			const uint32_t width = RasterCount(state, 2), height = RasterCount(state, 3), tile = RasterCount(state, 4);
+			const rk::Bytes mesh = RasterStream(state, 5);
 			const rk::SurfaceStreams streams = Streams(state, 6);
-			const rk::Bytes values = Stream(state, 7), capsules = Stream(state, 8);
-			const uint32_t count = Count(state, 9);
-			const rk::Bytes kinds = Stream(state, 10);
+			const rk::Bytes values = RasterStream(state, 7), capsules = RasterStream(state, 8);
+			const uint32_t count = RasterCount(state, 9);
+			const rk::Bytes kinds = RasterStream(state, 10);
 			const double cell = luaL_checknumber(state, 11);
 			const bool channels = lua_toboolean(state, 12) != 0;
 			const std::optional<bool> touched =
