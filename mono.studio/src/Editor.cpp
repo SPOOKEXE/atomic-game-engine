@@ -37,6 +37,7 @@
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Ownership.hpp>
 #include <engine/scene/Part.hpp>
@@ -2344,23 +2345,24 @@ namespace studio {
 		// every cross-world step in this file keeps: `Universe::Enter` is not
 		// re-entrant and presenting a world enters it.
 		//
-		// **By name, because that is what a portal carries.** A destination
+		// **By name, because that is what a portal or a wormhole mouth carries.** A destination
 		// world is named rather than handled for the reason `TeleportService`
 		// names one: a handle out of another world is the thing rule 3 exists to
 		// refuse, and a name is resolved against the universe by whoever holds
 		// both - which is this class and nothing below it.
 		std::vector<Name> wanted;
 
-		Universe->Enter(shown, [&wanted](Store &store) {
-			store.Each<const engine::scene::Portal>(
-				[&wanted](engine::ecs::Entity, const engine::scene::Portal &portal) {
-					if (!portal.DestinationWorld.IsValid()) {
-						return;
-					}
-					if (std::find(wanted.begin(), wanted.end(), portal.DestinationWorld) == wanted.end()) {
-						wanted.push_back(portal.DestinationWorld);
-					}
-				}
+		const auto want = [&wanted](Name world) {
+			if (world.IsValid() && std::find(wanted.begin(), wanted.end(), world) == wanted.end())
+				wanted.push_back(world);
+		};
+		Universe->Enter(shown, [&want](Store &store) {
+			store.Each<const engine::scene::Portal>([&want](engine::ecs::Entity, const engine::scene::Portal &portal) {
+				want(portal.DestinationWorld);
+			});
+			// A cross-world wormhole mouth's far cube comes from the world it names.
+			store.Each<const engine::scene::Wormhole>(
+				[&want](engine::ecs::Entity, const engine::scene::Wormhole &mouth) { want(mouth.DestinationWorld); }
 			);
 		});
 

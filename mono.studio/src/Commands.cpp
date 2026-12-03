@@ -6,6 +6,7 @@
 #include <engine/game/Game.hpp>
 #include <engine/gui/Document.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
 #include <engine/script/ProceduralJobs.hpp>
 
 #include <algorithm>
@@ -244,8 +245,8 @@ namespace studio {
 		};
 		const auto remapCommand = [&](Command &command) {
 			remap(command.World, command.UnavailableWorld);
-			for (auto &portal : command.WorldRenamePortals)
-				remap(portal.World, portal.UnavailableWorld);
+			for (auto &mouth : command.WorldRenameMouths)
+				remap(mouth.World, mouth.UnavailableWorld);
 		};
 		for (Command &command : Done)
 			remapCommand(command);
@@ -299,8 +300,8 @@ namespace studio {
 			if (unavailable(child)) return true;
 		for (const auto &binding : command.DocumentBindings)
 			if (unavailable(binding.Instance)) return true;
-		for (const auto &portal : command.WorldRenamePortals)
-			if (portal.UnavailableWorld != 0 || unavailable(portal.Instance)) return true;
+		for (const auto &mouth : command.WorldRenameMouths)
+			if (mouth.UnavailableWorld != 0 || unavailable(mouth.Instance)) return true;
 		for (const auto id : command.Import.Roots)
 			if (unavailable(id)) return true;
 		for (const auto id : command.Import.Themes)
@@ -1210,24 +1211,24 @@ namespace studio {
 			command.WorldNameBefore = current;
 			command.WorldNameAfter = desired;
 			command.Description = "Rename world";
-			std::vector<Bound> portals;
+			std::vector<Bound> mouths;
 			for (const WorldId candidate : Universe->Worlds()) {
 				if (Universe->IsRemote(candidate)) return false;
 				Universe->Enter(candidate, [&](Store &store) {
-					store.Each<const engine::scene::Portal>([&](Entity entity,
-																const engine::scene::Portal &portal) {
-						if (portal.DestinationWorld == current) portals.push_back({candidate, entity});
+					store.Each<const engine::scene::Wormhole>([&](Entity entity,
+																const engine::scene::Wormhole &mouth) {
+						if (mouth.DestinationWorld == current) mouths.push_back({candidate, entity});
 					});
 				});
 			}
-			added.reserve(portals.size());
-			command.WorldRenamePortals.reserve(portals.size());
+			added.reserve(mouths.size());
+			command.WorldRenameMouths.reserve(mouths.size());
 			Done.reserve(Done.size() + 1);
-			for (const auto &portal : portals) {
-				const bool isNew = !Ids.contains(portal);
-				const auto id = Track(portal.World, portal.Instance);
-				if (isNew) added.push_back(portal);
-				command.WorldRenamePortals.push_back({portal.World, id});
+			for (const auto &mouth : mouths) {
+				const bool isNew = !Ids.contains(mouth);
+				const auto id = Track(mouth.World, mouth.Instance);
+				if (isNew) added.push_back(mouth);
+				command.WorldRenameMouths.push_back({mouth.World, id});
 			}
 			if (!ApplyWorldRename(command, true)) {
 				rollback();
@@ -1274,32 +1275,32 @@ namespace studio {
 			Write Body;
 		};
 		std::vector<PreparedWrite> writes;
-		writes.reserve(command.WorldRenamePortals.size());
+		writes.reserve(command.WorldRenameMouths.size());
 		for (const WorldId world : Universe->Worlds()) {
 			if (Universe->IsRemote(world)) return false;
 			size_t count = 0;
 			bool valid = true;
 			Universe->Enter(world, [&](Store &store, engine::ecs::Scheduler &) {
-				for (const auto &row : command.WorldRenamePortals) {
+				for (const auto &row : command.WorldRenameMouths) {
 					if (row.World != world) continue;
 					const Entity entity = ResolveInWorld(row.Instance, world);
-					const auto *portal = store.Get<engine::scene::Portal>(entity);
-					if (portal == nullptr || portal->DestinationWorld != from) {
+					const auto *mouth = store.Get<engine::scene::Wormhole>(entity);
+					if (mouth == nullptr || mouth->DestinationWorld != from) {
 						valid = false;
 						return;
 					}
 					++count;
 					writes.push_back({world, [entity, to](Store &target, engine::ecs::Scheduler &) {
-										  target.GetMutable<engine::scene::Portal>(entity)->DestinationWorld =
+										  target.GetMutable<engine::scene::Wormhole>(entity)->DestinationWorld =
 											  to;
 									  }});
 				}
 				if (count != 0)
-					store.ReserveChangedEntities(engine::ecs::Components::Of<engine::scene::Portal>(), count);
+					store.ReserveChangedEntities(engine::ecs::Components::Of<engine::scene::Wormhole>(), count);
 			});
 			if (!valid) return false;
 		}
-		if (writes.size() != command.WorldRenamePortals.size()) return false;
+		if (writes.size() != command.WorldRenameMouths.size()) return false;
 		if (!WorldRenameCoordinator(command.World, from, to)) return false;
 		for (const auto &write : writes)
 			Universe->Enter(write.World, write.Body);
@@ -1875,9 +1876,9 @@ namespace studio {
 			return command.World == world ||
 				   (command.Kind == CommandKind::RenameWorld &&
 					std::any_of(
-						command.WorldRenamePortals.begin(),
-						command.WorldRenamePortals.end(),
-						[world](const auto &portal) { return portal.World == world; }
+						command.WorldRenameMouths.begin(),
+						command.WorldRenameMouths.end(),
+						[world](const auto &mouth) { return mouth.World == world; }
 					));
 		};
 		size_t cutThrough = 0;

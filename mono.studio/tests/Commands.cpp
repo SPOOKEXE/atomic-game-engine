@@ -18,6 +18,7 @@
 #include <engine/game/Values.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -1248,16 +1249,16 @@ TEST_CASE("per-call replay callbacks precede listeners and do not persist", "[st
 }
 
 TEST_CASE(
-	"world rename moves portal names and refuses failed undo without moving history", "[studio][commands]"
+	"world rename moves wormhole destination worlds and refuses failed undo without moving history", "[studio][commands]"
 ) {
 	Fixture fixture;
 	const WorldId other = fixture.Worlds.Create({.Name = Name("Other")});
-	Entity portal;
+	Entity mouth;
 	fixture.Worlds.Enter(other, [&](Store &store) {
-		portal = store.Create();
-		engine::scene::Portal component;
+		mouth = store.Create();
+		engine::scene::Wormhole component;
 		component.DestinationWorld = Name("Scene");
-		store.Set(portal, component);
+		store.Set(mouth, component);
 	});
 	bool permitted = true;
 	fixture.Log.SetWorldRenameCoordinator([&](WorldId id, Name expected, Name desired) {
@@ -1267,7 +1268,7 @@ TEST_CASE(
 	const auto destination = [&] {
 		Name value;
 		fixture.Worlds.Enter(other, [&](Store &store) {
-			value = store.Get<engine::scene::Portal>(portal)->DestinationWorld;
+			value = store.Get<engine::scene::Wormhole>(mouth)->DestinationWorld;
 		});
 		return value;
 	};
@@ -1313,16 +1314,16 @@ TEST_CASE(
 TEST_CASE("world rename preserves unrelated existing destination", "[studio][commands]") {
 	Fixture fixture;
 	const WorldId other = fixture.Worlds.Create({.Name = Name("Other")});
-	Entity oldPortal;
-	Entity futurePortal;
+	Entity oldMouth;
+	Entity futureMouth;
 	fixture.Worlds.Enter(other, [&](Store &store) {
-		oldPortal = store.Create();
-		futurePortal = store.Create();
-		engine::scene::Portal portal;
-		portal.DestinationWorld = Name("Scene");
-		store.Set(oldPortal, portal);
-		portal.DestinationWorld = Name("NewScene");
-		store.Set(futurePortal, portal);
+		oldMouth = store.Create();
+		futureMouth = store.Create();
+		engine::scene::Wormhole mouth;
+		mouth.DestinationWorld = Name("Scene");
+		store.Set(oldMouth, mouth);
+		mouth.DestinationWorld = Name("NewScene");
+		store.Set(futureMouth, mouth);
 	});
 	fixture.Log.SetWorldRenameCoordinator([&](WorldId id, Name expected, Name desired) {
 		return fixture.Worlds.NameOf(id) == expected &&
@@ -1331,22 +1332,22 @@ TEST_CASE("world rename preserves unrelated existing destination", "[studio][com
 	REQUIRE(fixture.Log.RenameWorld(fixture.Scene, Name("NewScene")));
 	REQUIRE(fixture.Log.Undo());
 	fixture.Worlds.Enter(other, [&](Store &store) {
-		CHECK(store.Get<engine::scene::Portal>(oldPortal)->DestinationWorld == Name("Scene"));
-		CHECK(store.Get<engine::scene::Portal>(futurePortal)->DestinationWorld == Name("NewScene"));
+		CHECK(store.Get<engine::scene::Wormhole>(oldMouth)->DestinationWorld == Name("Scene"));
+		CHECK(store.Get<engine::scene::Wormhole>(futureMouth)->DestinationWorld == Name("NewScene"));
 	});
 	REQUIRE(fixture.Log.Redo());
 }
 
-TEST_CASE("world rename follows a restored descendant portal", "[studio][commands]") {
+TEST_CASE("world rename follows a restored descendant wormhole mouth", "[studio][commands]") {
 	Fixture fixture;
 	const WorldId destination = fixture.Worlds.Create({.Name = Name("Destination")});
 	const Entity parent = fixture.Insert(fixture.Workspace(), "Parent");
-	Entity portal = NULL_ENTITY;
+	Entity mouth = NULL_ENTITY;
 	fixture.Worlds.Enter(fixture.Scene, [&](Store &store) {
-		portal = store.CreateInstance(engine::ecs::Classes::Find(Name("Portal")), "NestedPortal");
-		REQUIRE(portal != NULL_ENTITY);
-		REQUIRE(store.SetParent(portal, parent));
-		store.GetMutable<engine::scene::Portal>(portal)->DestinationWorld = Name("Destination");
+		mouth = store.CreateInstance(engine::ecs::Classes::Find(Name("Wormhole")), "NestedMouth");
+		REQUIRE(mouth != NULL_ENTITY);
+		REQUIRE(store.SetParent(mouth, parent));
+		store.GetMutable<engine::scene::Wormhole>(mouth)->DestinationWorld = Name("Destination");
 	});
 	fixture.Log.SetWorldRenameCoordinator([&](WorldId id, Name expected, Name desired) {
 		return fixture.Worlds.NameOf(id) == expected &&
@@ -1357,15 +1358,15 @@ TEST_CASE("world rename follows a restored descendant portal", "[studio][command
 	REQUIRE(fixture.Log.Undo());
 	const Entity restoredParent = fixture.FindChild(fixture.Workspace(), "Parent");
 	REQUIRE(restoredParent != NULL_ENTITY);
-	const Entity restoredPortal = fixture.FindChild(restoredParent, "NestedPortal");
-	REQUIRE(restoredPortal != NULL_ENTITY);
+	const Entity restoredMouth = fixture.FindChild(restoredParent, "NestedMouth");
+	REQUIRE(restoredMouth != NULL_ENTITY);
 	REQUIRE(fixture.Log.Undo());
 	fixture.Worlds.Enter(fixture.Scene, [&](Store &store) {
-		CHECK(store.Get<engine::scene::Portal>(restoredPortal)->DestinationWorld == Name("Destination"));
+		CHECK(store.Get<engine::scene::Wormhole>(restoredMouth)->DestinationWorld == Name("Destination"));
 	});
 	REQUIRE(fixture.Log.Redo());
 	fixture.Worlds.Enter(fixture.Scene, [&](Store &store) {
-		CHECK(store.Get<engine::scene::Portal>(restoredPortal)->DestinationWorld == Name("Renamed"));
+		CHECK(store.Get<engine::scene::Wormhole>(restoredMouth)->DestinationWorld == Name("Renamed"));
 	});
 	REQUIRE(fixture.Log.Redo());
 	REQUIRE(fixture.Log.Undo());
@@ -1377,10 +1378,10 @@ TEST_CASE("forgetting a world cuts a dependent rename and earlier history", "[st
 	fixture.Insert(fixture.Workspace(), "Before");
 	const WorldId other = fixture.Worlds.Create({.Name = Name("Other")});
 	fixture.Worlds.Enter(other, [&](Store &store) {
-		const Entity portal = store.Create();
-		engine::scene::Portal component;
+		const Entity mouth = store.Create();
+		engine::scene::Wormhole component;
 		component.DestinationWorld = Name("Scene");
-		store.Set(portal, component);
+		store.Set(mouth, component);
 	});
 	fixture.Log.SetWorldRenameCoordinator([&](WorldId id, Name expected, Name desired) {
 		return fixture.Worlds.NameOf(id) == expected &&

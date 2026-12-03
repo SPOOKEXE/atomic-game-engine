@@ -24,6 +24,7 @@
 #include <engine/gui/Registration.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -2477,7 +2478,7 @@ TEST_CASE("removing a world refuses to discard an unsaved script", "[studio][too
 	CHECK_FALSE(studio::ToolsProbe::HasUnsavedScript(editor));
 }
 
-TEST_CASE("renaming a world updates portal links and remains undoable", "[studio][tools][world_rebuild]") {
+TEST_CASE("renaming a world updates wormhole destination worlds and remains undoable", "[studio][tools][world_rebuild]") {
 	Context context;
 	TemporaryConfig config;
 	engine::scene::RegisterSceneClasses();
@@ -2489,15 +2490,15 @@ TEST_CASE("renaming a world updates portal links and remains undoable", "[studio
 	studio::ToolsProbe::RecordWorldPart(editor, target, "Before rename");
 	Entity part = NULL_ENTITY;
 	editor.Universe->Enter(other, [&](Store &store) {
-		part = store.CreateInstance(engine::scene::PartClass(), "Portal");
-		engine::scene::Portal portal;
-		portal.DestinationWorld = Name("unsaved-scene");
-		store.Set(part, portal);
+		part = store.CreateInstance(engine::ecs::Classes::Find(Name("Wormhole")), "Mouth");
+		engine::scene::Wormhole mouth;
+		mouth.DestinationWorld = Name("unsaved-scene");
+		store.Set(part, mouth);
 	});
 	const auto destination = [&]() {
 		Name result;
 		editor.Universe->Enter(other, [&](Store &store) {
-			result = store.Get<engine::scene::Portal>(part)->DestinationWorld;
+			result = store.Get<engine::scene::Wormhole>(part)->DestinationWorld;
 		});
 		return result;
 	};
@@ -3335,21 +3336,21 @@ TEST_CASE(
 		CHECK_FALSE(studio::ToolsProbe::Undo(editor));
 		CHECK(studio::ToolsProbe::CanUndo(editor));
 	}
-	SECTION("a failed rename retains already tracked portal history") {
-		Entity portal = NULL_ENTITY;
+	SECTION("a failed rename retains already tracked wormhole history") {
+		Entity mouth = NULL_ENTITY;
 		editor.Universe->Enter(original, [&](Store &store) {
-			portal = store.CreateInstance(engine::scene::PartClass(), "tracked portal");
-			engine::scene::Portal value;
+			mouth = store.CreateInstance(engine::ecs::Classes::Find(Name("Wormhole")), "tracked mouth");
+			engine::scene::Wormhole value;
 			value.DestinationWorld = Name("history-groups-original");
-			store.Set(portal, value);
+			store.Set(mouth, value);
 		});
-		studio::ToolsProbe::RecordCreate(editor, original, portal, NULL_ENTITY);
+		studio::ToolsProbe::RecordCreate(editor, original, mouth, NULL_ENTITY);
 		REQUIRE(session.ResetWorld(reset).Status == engine::world::DataFactoryStatus::Ok);
 		const auto restored = editor.Universe->Find(Name("history-groups-original"));
 		studio::ToolsProbe::RejectWorldRename(editor);
 		CHECK_FALSE(studio::ToolsProbe::RenameTrackedWorld(editor, restored, Name("rename-refused")));
 		REQUIRE(studio::ToolsProbe::Undo(editor));
-		editor.Universe->Enter(restored, [&](const Store &store) { CHECK_FALSE(store.Alive(portal)); });
+		editor.Universe->Enter(restored, [&](const Store &store) { CHECK_FALSE(store.Alive(mouth)); });
 	}
 }
 

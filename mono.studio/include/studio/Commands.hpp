@@ -300,11 +300,11 @@ namespace studio {
 		// Canonical authored authority bytes after the command. Empty means absent.
 		std::vector<std::byte> AuthorityAfter;
 
-		// A portal whose destination follows the world name.
-		struct WorldRenamePortal {
-			// The world containing the portal.
+		// A wormhole mouth whose destination world follows the world name.
+		struct WorldRenameMouth {
+			// The world containing the mouth.
 			engine::world::WorldId World;
-			// The portal's stable edit identity.
+			// The mouth's stable edit identity.
 			EditId Instance;
 			// Store incarnation whose world is no longer available.
 			uint64_t UnavailableWorld = 0;
@@ -319,8 +319,8 @@ namespace studio {
 		engine::core::Name WorldNameBefore;
 		// The world name after the rename.
 		engine::core::Name WorldNameAfter;
-		// Portals changed together with the world name.
-		std::vector<WorldRenamePortal> WorldRenamePortals;
+		// Wormhole mouths changed together with the world name.
+		std::vector<WorldRenameMouth> WorldRenameMouths;
 
 		// What to call this in the Edit menu - "Delete Part", not "Destroy".
 		std::string Description;
