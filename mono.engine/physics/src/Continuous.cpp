@@ -59,6 +59,15 @@ namespace engine::physics {
 			const core::Vector3 half = ShapeHalfExtent(collider.Shape, collider.Extent);
 			return std::min({half.X, half.Y, half.Z});
 		}
+
+		// How much of the rest of the step a body keeps after `hit`: the bite
+		// into a surface it reaches, or the depth allowed into one it already
+		// touches, as a fraction of the closing motion.
+		float BiteFraction(const ConvexSweep &hit, float delta) {
+			if (hit.ConservativeFallback) return 0.0f;
+			const float allowed = hit.StartedOverlapping ? CONTINUOUS_TOUCHING_DEPTH : CONTINUOUS_BITE;
+			return allowed / std::max(hit.ClosingSpeed * delta, allowed);
+		}
 	}
 
 	void SweepFastBodies(ecs::Store &store) {
@@ -221,7 +230,8 @@ namespace engine::physics {
 			narrowestThreshold = std::min(narrowestThreshold, thresholds[body]);
 			staticSweep = staticSweep || reaches[body] > thresholds[body];
 		}
-		const bool dynamicSweep = bodyCount > 1 && widestReach + nextReach > narrowestThreshold;
+		const bool dynamicSweep =
+			bodyCount > 1 && widestReach + nextReach > std::min(narrowestThreshold, CONTINUOUS_PAIR_REACH);
 		const std::vector<ColliderRecord> &staticRecords = PipelineInternals::StaticRecords(*world);
 		const std::vector<PlacedCollider> &staticShapes = PipelineInternals::StaticShapes(*world);
 		staticSweep = staticSweep && !staticRecords.empty() && staticShapes.size() == staticRecords.size();
@@ -256,9 +266,7 @@ namespace engine::physics {
 			if (!hit.Hit) {
 				return;
 			}
-			const float bite = hit.ConservativeFallback
-								   ? 0.0f
-								   : CONTINUOUS_BITE / std::max(hit.ClosingSpeed * delta, CONTINUOUS_BITE);
+			const float bite = BiteFraction(hit, delta);
 			ChargePhysicsWork(store, PhysicsWorkStage::Continuous, 1);
 			events.push_back(
 				ContinuousImpactEvent{
@@ -353,10 +361,7 @@ namespace engine::physics {
 					out.Fallbacks += hit.ConservativeFallback ? 1 : 0;
 					if (!hit.Hit) return true;
 					if (!charge(1)) return false;
-					const float bite =
-						hit.ConservativeFallback
-							? 0.0f
-							: CONTINUOUS_BITE / std::max(hit.ClosingSpeed * delta, CONTINUOUS_BITE);
+					const float bite = BiteFraction(hit, delta);
 					events.push_back(
 						ContinuousImpactEvent{
 							hit.Fraction,
@@ -439,7 +444,9 @@ namespace engine::physics {
 							((moving.LinearVelocity - other.LinearVelocity).Magnitude() +
 							 angularLinearSpeeds[first] + angularLinearSpeeds[second]) *
 							delta;
-						if (relativeReach <= std::min(thresholds[first], thresholds[second])) continue;
+						if (relativeReach <=
+							std::min({thresholds[first], thresholds[second], CONTINUOUS_PAIR_REACH}))
+							continue;
 						if (!charge(PhysicsPairWork(shapes[low].Shape, shapes[high].Shape))) return;
 						const ConvexSweep hit = SweepConvexMotion(
 							shapes[low].Shape,

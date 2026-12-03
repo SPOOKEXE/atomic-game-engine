@@ -13,6 +13,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -542,4 +543,60 @@ TEST_CASE("a custom elasticity makes a part bounce", "[physics][behaviour]") {
 	// The one with no override took the material's restitution, which is zero:
 	// it stops dead.
 	CHECK(HeightOf(store, dead) == Approx(0.5f).margin(0.05f));
+}
+
+// A fast ball driven into a line of balls at rest, with no floor and no
+// gravity, at 30, 60, 144 and 240 ticks a second. At 40 studs a second a ball
+// covers more than four of its diameters in one 30 Hz tick, so an impact that
+// is resolved late lets one ball end inside or past another. The start moves
+// through one tick of travel, so the impact lands at every phase of a tick.
+TEST_CASE("a fast ball never ends inside or past a ball at rest", "[physics][behaviour]") {
+	const int rate = GENERATE(30, 60, 144, 240);
+	const float speed = GENERATE(20.0f, 40.0f);
+	const int resting = GENERATE(1, 2);
+	CAPTURE(rate, speed, resting);
+	constexpr float RADIUS = 0.15f;
+	// Contacts settle within a few millimetres of touching.
+	constexpr float OVERLAP_SLACK = 0.01f;
+	const float step = 1.0f / float(rate);
+	for (int phase = 0; phase < 12; ++phase) {
+		CAPTURE(phase);
+		Store store("physics_test.ball-line");
+		Scheduler scheduler;
+		RegisterPhysicsSystems(scheduler);
+		PreparePhysicsWorld(store);
+		std::vector<Entity> line;
+		for (int index = 0; index < resting; ++index) {
+			const float x = 2.0f * RADIUS * float(index);
+			line.push_back(Place(
+				store,
+				Part{
+					.Position = Vector3{x, 0.0f, 0.0f},
+					.Extent = Vector3{RADIUS, RADIUS, RADIUS},
+					.Shape = ShapeKind::Sphere
+				}
+			));
+		}
+		const float start = -4.0f - speed * step * float(phase) / 12.0f;
+		const Entity fast = Place(
+			store,
+			Part{
+				.Position = Vector3{start, 0.0f, 0.0f},
+				.Extent = Vector3{RADIUS, RADIUS, RADIUS},
+				.Shape = ShapeKind::Sphere
+			}
+		);
+		store.GetMutable<Motion>(fast)->Linear = Vector3{speed, 0.0f, 0.0f};
+		line.insert(line.begin(), fast);
+		const int ticks = int(std::lround(1.0 * rate));
+		for (int tick = 0; tick < ticks; ++tick) {
+			scheduler.Tick(store, step);
+			for (size_t index = 0; index + 1 < line.size(); ++index) {
+				const float behind = PositionOf(store, line[index]).X;
+				const float ahead = PositionOf(store, line[index + 1]).X;
+				CAPTURE(tick, index, behind, ahead);
+				REQUIRE(ahead - behind > 2.0f * RADIUS - OVERLAP_SLACK);
+			}
+		}
+	}
 }

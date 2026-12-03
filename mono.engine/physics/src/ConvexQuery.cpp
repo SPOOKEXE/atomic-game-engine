@@ -1022,16 +1022,38 @@ namespace engine::physics {
 					}
 				}
 				if (gap.Overlapping) {
-					if (permitSeparatingContact && elapsed == 0) {
-						const auto contact = PenetrationBetween(placedFirst, placedSecond);
+					if (elapsed == 0) {
+						// The exact pair first: GJK and EPA find no normal for a pair
+						// that only just touches, such as a ball resting on a face.
+						const ContactSolution exact = ContactBetween(placedFirst, placedSecond);
+						ConvexPenetration contact;
+						if (exact.Touching) {
+							contact.Normal = exact.Normal;
+							contact.Overlapping = true;
+						} else {
+							contact = PenetrationBetween(placedFirst, placedSecond);
+						}
 						const float normalTurn =
 							firstAngular.Cross(contact.Normal).Magnitude() * firstRadius +
 							secondAngular.Cross(contact.Normal).Magnitude() * secondRadius;
+						const bool normalKnown =
+							contact.Overlapping && contact.Normal.MagnitudeSquared() > CONVEX_EPSILON;
+						const float closing = relativeLinear.Dot(contact.Normal) + normalTurn;
 						// Placement may continue along an existing supporting plane. Test
 						// this per convex pair so a mesh floor cannot hide a later wall.
-						if (contact.Overlapping && contact.Normal.MagnitudeSquared() > CONVEX_EPSILON &&
-							relativeLinear.Dot(contact.Normal) + normalTurn <= CONVEX_EPSILON)
+						if (permitSeparatingContact && normalKnown && closing <= CONVEX_EPSILON)
 							return answer;
+						if (normalKnown) {
+							answer.Hit = true;
+							answer.Fraction = 0.0f;
+							answer.Position = gap.OnSecond;
+							answer.Normal = contact.Normal * -1.0f;
+							// Linear only: the turn term above bounds every point of
+							// both shapes, far above what the touching points do.
+							answer.ClosingSpeed = std::max(relativeLinear.Dot(contact.Normal), 0.0f);
+							answer.StartedOverlapping = true;
+							return answer;
+						}
 					}
 					answer.Hit = true;
 					answer.Fraction = std::clamp(elapsed / seconds, 0.0f, 1.0f);

@@ -49,6 +49,19 @@ namespace engine::physics {
 	// settling crates sweeps nothing at all.
 	inline constexpr float CONTINUOUS_MOTION_RATIO = 1.0f;
 
+	// How far two dynamic bodies may close on each other in one step, in
+	// metres, before the pair is swept, when that is less than
+	// `CONTINUOUS_MOTION_RATIO` of either's thinnest half-extent.
+	//
+	// A pair closing by less than its threshold is left to the narrow phase,
+	// so it can end the step that far into each other. Against a wall that is
+	// one tick of overlap the solver unwinds. Against another body it is a ball
+	// driven into a resting ball ending up to half its radius inside it, and a
+	// second impact on the same tick pushing one through the other. A
+	// centimetre keeps every pair within a centimetre of touching. Pairs that
+	// close this slowly are a settling pile, which this still leaves alone.
+	inline constexpr float CONTINUOUS_PAIR_REACH = 0.01f;
+
 	// How far *into* the surface a swept body is left, in metres.
 	//
 	// **Into, and the first version of this was `in front of`, which hangs the
@@ -73,6 +86,17 @@ namespace engine::physics {
 	// that stopped bodies dead would be a second physics with no material
 	// behind it.
 	inline constexpr float CONTINUOUS_BITE = 0.001f;
+
+	// How much deeper a body may go this step into one it already touches, in
+	// metres.
+	//
+	// A pair already in contact at the start of the step (a ball resting
+	// against another, a crate on the floor) is not a time of impact. Gravity
+	// alone presses a resting body about a centimetre deeper per 30 Hz tick,
+	// which the solver unwinds, so a pair closing by less than this is left
+	// alone. A ball driven at ten metres a second into the ball it touches is
+	// stopped this far in instead of moving its whole step through it.
+	inline constexpr float CONTINUOUS_TOUCHING_DEPTH = 0.02f;
 
 	// Clamps every body that moved far enough to have passed through something.
 	//

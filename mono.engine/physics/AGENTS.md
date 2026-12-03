@@ -739,7 +739,19 @@ What is still absent:
   the stale initial event is dropped (`Reswept`), never reswept. Refuse a
   change that sweeps one body against the other's start pose and calls it
   conservative: relative motion is not a straight line in either frame, so
-  that sweep misses exactly the cases it was added for.
+  that sweep misses exactly the cases it was added for. A dynamic pair is
+  swept once it closes by more than `CONTINUOUS_PAIR_REACH` (1 cm) in a step,
+  not only past half its thinnest extent as a body against a wall is, so a ball
+  driven into a resting ball never ends more than a centimetre inside it.
+  A pair that already touches at the start of the step is stopped
+  `CONTINUOUS_TOUCHING_DEPTH` (2 cm) further in along its contact normal
+  (the exact pair's, since GJK and EPA find none for a pair that only just
+  touches), measured by linear closing speed only; a touching pair that is separating
+  or closing slower, a resting body under gravity, is left to the solver.
+  Before this a touching start had no closing speed, its bite was the whole
+  step, and a ball pushed into the ball it rested against went through it.
+  `tests/Behaviour.cpp` drives a fast ball into resting balls at 30, 60, 144
+  and 240 Hz.
 - **Island-based sleeping.** Waking propagates one contact layer per tick
   rather than flooding an island at once. That is bounded and deterministic;
   what it is not is instant, and a tall stack takes as many ticks to wake as it
