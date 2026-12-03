@@ -181,9 +181,12 @@ namespace engine::scene {
 	// camera) adds to what was written last, so its step is its write minus
 	// that. An absolute owner (a script or tween setting CFrame, a scriptable
 	// camera) writes poses in its own chart, so its step is its write minus its
-	// previous write, turned by Chart. Either keeps moving smoothly after its
-	// pose was mapped through a mouth. A throat wall does not move in XYZ while
-	// w changes, so the two cannot be told apart from the poses alone.
+	// previous write, turned by Chart; one that reads its mapped pose back and
+	// writes relative to it is taken as relative from then on (its write lands
+	// nearer the pose written for it than its chart puts it). Either keeps
+	// moving smoothly after its pose was mapped through a mouth. A throat wall
+	// does not move in XYZ while w changes, so the two cannot be told apart
+	// from the poses alone.
 	//
 	// @since v0.26
 	struct WormholeTraveller {

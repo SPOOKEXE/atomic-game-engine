@@ -727,16 +727,23 @@ namespace engine::render {
 			return true;
 		};
 		uint64_t lensPixels = 0;
-		// Lens spheres (xyz world centre, w lens radius) of draws [first, last)
-		// into Covers: a pixel one of them lenses is not this draw's to write.
-		const auto setCovers = [&](size_t first, size_t last) {
+		// Spheres (xyz world centre, w radius) of draws [first, last) into
+		// Covers, around the pixels each of them writes. A sphere mouth writes
+		// its whole lens. A marched mouth leaves unbent rays to the scene, so
+		// only rays near its shape (BoundingRadius) may be written, and never
+		// all of them: a lens draw (`lensed` false) skips only sphere mouths'
+		// pixels, an ambient draw (`lensed` true) skips both kinds.
+		const auto setCovers = [&](size_t first, size_t last, bool lensed) {
 			size_t covers = 0;
 			for (size_t other = first; other < last; ++other) {
 				const scene::WormholeState &otherPair = pairs[draws[other].Plan->Pair];
+				const wormhole::WormholeShape otherShape = LibraryShape(otherPair);
+				const bool sphere = otherPair.Shape == scene::WormholeShape::Sphere;
+				if (!sphere && !lensed) continue;
+				const double radius =
+					sphere ? EffectiveLensRadius(otherPair, otherShape) : wormhole::BoundingRadius(otherShape);
 				const core::Vector3 &centre = (draws[other].Mouth == 1 ? otherPair.FrameB : otherPair.FrameA).Position;
-				uniforms.Covers[covers++] = glm::vec4(
-					centre.X, centre.Y, centre.Z, float(EffectiveLensRadius(otherPair, LibraryShape(otherPair)))
-				);
+				uniforms.Covers[covers++] = glm::vec4(centre.X, centre.Y, centre.Z, float(radius));
 			}
 			uniforms.CoverCount = glm::vec4(float(covers), 0.0f, 0.0f, 0.0f);
 		};
@@ -799,8 +806,8 @@ namespace engine::render {
 				const SDL_Rect scissor{reach.Rect.X, reach.Rect.Y, reach.Rect.Width, reach.Rect.Height};
 				const std::array ambientBindings{bindings[0], bindings[1], bindings[3]};
 				// The ambient draw reads the unlensed scene, so it leaves the
-				// pixels the mouths drawn before it lensed.
-				setCovers(0, index);
+				// pixels the mouths drawn before it may have lensed.
+				setCovers(0, index, true);
 				SDL_BindGPUGraphicsPipeline(pass, State->WormholeAmbientPipeline);
 				SDL_SetGPUScissor(pass, &scissor);
 				SDL_BindGPUFragmentSamplers(pass, 0, ambientBindings.data(), uint32_t(ambientBindings.size()));
@@ -808,8 +815,8 @@ namespace engine::render {
 				SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 				SDL_BindGPUGraphicsPipeline(pass, State->WormholePipeline);
 			}
-			// The mouths drawn after this one replace what their lenses cover.
-			setCovers(index + 1, drawCount);
+			// The sphere mouths drawn after this one replace what their lenses cover.
+			setCovers(index + 1, drawCount, false);
 			if (table) {
 				SDL_SetGPUScissor(pass, &lensScissor);
 				SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), uint32_t(bindings.size()));

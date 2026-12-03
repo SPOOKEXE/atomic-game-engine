@@ -470,17 +470,29 @@ namespace engine::physics {
 			Vector3 Move;
 			glm::quat Turn{1, 0, 0, 0};
 			bool Cut = false;
+			bool Rebased = false;
 		};
 
+		// An absolute owner's step is read in its own chart, unless its write
+		// lands nearer the pose this system wrote than its own chart puts it:
+		// then the owner read the mapped pose back and wrote relative to it
+		// (`view.CFrame = view.CFrame + step`), so the step is taken from
+		// Written and its chart is the world's again (`Rebased`).
 		OwnerStep StepOf(const scene::WormholeTraveller &traveller, const CFrame &intended) {
 			OwnerStep step;
+			const Vector3 relative = intended.Position - traveller.Written.Position;
 			if (traveller.Absolute) {
 				const glm::quat chart = traveller.Chart.Rotation();
 				step.Move = Rotate(chart, intended.Position - traveller.Intended.Position);
 				step.Turn = chart * intended.Rotation() * glm::conjugate(traveller.Intended.Rotation()) *
 							glm::conjugate(chart);
+				if (relative.Magnitude() < step.Move.Magnitude()) {
+					step.Move = relative;
+					step.Turn = intended.Rotation() * glm::conjugate(traveller.Written.Rotation());
+					step.Rebased = true;
+				}
 			} else {
-				step.Move = intended.Position - traveller.Written.Position;
+				step.Move = relative;
 				step.Turn = intended.Rotation() * glm::conjugate(traveller.Written.Rotation());
 			}
 			step.Cut = step.Move.Magnitude() > CUT_DISTANCE;
@@ -520,6 +532,7 @@ namespace engine::physics {
 				store.Set(entity, scene::WormholeTraveller{intended, intended, CFrame{}, absolute});
 				return false;
 			}
+			if (step.Rebased) traveller.Chart = CFrame{};
 			glm::quat rotation = glm::normalize(step.Turn * traveller.Written.Rotation());
 			Vector3 position = traveller.Written.Position;
 			double distance = step.Move.Magnitude();

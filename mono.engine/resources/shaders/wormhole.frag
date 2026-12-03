@@ -16,8 +16,8 @@
 // samples its cube at the reflected direction. A ray the step cap ran out on
 // shows the side it was heading into.
 //
-// A pixel a later (nearer) mouth's lens draw will cover is discarded before
-// it marches. A marched pixel whose ray left unbent on the drawn side is
+// A pixel a later (nearer) sphere mouth's lens draw will cover is discarded
+// before it marches. A marched pixel whose ray left unbent on the drawn side is
 // discarded after it marches, so the scene shows there rather than the cube. A pixel whose scene point lies in a throat rider's apparent
 // sphere is discarded too: the main pass drew the rider there, shrunk toward the mouth.
 //

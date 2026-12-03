@@ -122,9 +122,10 @@ namespace engine::scene {
 		core::Name RemoteWorld;
 	};
 
-	// Pairs per presentation snapshot. Each pair costs two environment cubes
-	// and a per-pixel march, so the snapshot is bounded like the lens list.
-	inline constexpr size_t MAX_SCENE_WORMHOLES = 8;
+	// Pairs per presentation snapshot. The renderer draws only the nearest
+	// few (each costs two environment cubes and a per-pixel march), so this
+	// bounds the copy and the traversal list, not the GPU cost.
+	inline constexpr size_t MAX_SCENE_WORMHOLES = 16;
 
 	// A parked rider, copied for drawing: the renderer draws its entities at
 	// their lens-apparent place and keeps them out of the mouth cubes.
