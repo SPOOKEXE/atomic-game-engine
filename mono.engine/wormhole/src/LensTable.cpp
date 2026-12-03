@@ -1,0 +1,437 @@
+#include <engine/wormhole/LensTable.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <numbers>
+
+namespace engine::wormhole {
+
+	namespace {
+
+		// Profile samples per feature length. The radial march takes steps this
+		// long. RK4 inside the curved part takes CURVED_STEP_SAMPLES of them per
+		// step (0.04 of the feature): 2 and 64 give the same exit angles to 0.001
+		// degree against the march, 16 leaves margin for softer bends.
+		constexpr double PROFILE_SAMPLES_PER_FEATURE = 400.0;
+		constexpr double CURVED_STEP_SAMPLES = 16.0;
+		// A ray still inside after this many turns around the throat is an orbit.
+		constexpr double TURN_LIMIT = 4.0;
+		constexpr int TRACE_STEP_LIMIT = 2'000'000;
+
+		struct ProfileValue {
+			double Radius = 0.0;
+			double W = 0.0;
+		};
+
+		// Sample `index`, continuing straight (flat space) past either end.
+		ProfileValue At(const LensProfile &profile, long index) {
+			const long last = static_cast<long>(profile.Radius.size()) - 1;
+			if (index < 0) {
+				return {
+					profile.Radius.front() - static_cast<double>(index) * profile.Spacing, profile.W.front()
+				};
+			}
+			if (index > last) {
+				return {
+					profile.Radius.back() + static_cast<double>(index - last) * profile.Spacing,
+					profile.W.back()
+				};
+			}
+			return {profile.Radius[static_cast<size_t>(index)], profile.W[static_cast<size_t>(index)]};
+		}
+
+		struct ReducedState {
+			double L = 0.0;
+			double Momentum = 0.0;
+			double Angle = 0.0;
+		};
+
+		// The geodesic equations of dl^2 + rho(l)^2 dphi^2 with impact b.
+		ReducedState Derivative(const LensProfile &profile, const ReducedState &state, double impact) {
+			const double radius = ProfilePoint(profile, state.L).X;
+			const double slope = ProfileTangent(profile, state.L).X;
+			const double inverse = 1.0 / radius;
+			return {
+				state.Momentum,
+				impact * impact * slope * inverse * inverse * inverse,
+				impact * inverse * inverse,
+			};
+		}
+
+		ReducedState Add(const ReducedState &state, const ReducedState &rate, double step) {
+			return {
+				state.L + rate.L * step,
+				state.Momentum + rate.Momentum * step,
+				state.Angle + rate.Angle * step
+			};
+		}
+
+		// Any unit vector perpendicular to `axis`.
+		Double3 Perpendicular(Double3 axis) {
+			const Double3 helper = std::abs(axis.X) < 0.9 ? Double3{1.0, 0.0, 0.0} : Double3{0.0, 1.0, 0.0};
+			return (helper - axis * helper.Dot(axis)).Unit();
+		}
+
+	}
+
+	std::optional<LensProfile> BakeLensProfile(const WormholeShape &shape, double lensRadius) {
+		if (shape.Kind != ShapeKind::Sphere) {
+			return std::nullopt;
+		}
+		const double spacing = FeatureLength(shape) / PROFILE_SAMPLES_PER_FEATURE;
+		MarchSettings settings = FixedStepSettings(spacing, TRACE_STEP_LIMIT);
+		settings.RecordTrace = true;
+		const std::optional<SurfaceState> start =
+			PlaceOnSide(shape, MouthSide::A, {lensRadius, 0.0, 0.0}, {-1.0, 0.0, 0.0});
+		if (!start) {
+			return std::nullopt;
+		}
+		const MarchExit radial = MarchFrom(shape, lensRadius, *start, settings);
+		if (radial.Lost || radial.Side != MouthSide::B) {
+			return std::nullopt;
+		}
+		std::vector<ProfileValue> trace;
+		trace.reserve(radial.Trace.size() + 1);
+		trace.push_back({start->Position.Spatial().Length(), start->Position.W});
+		for (const SurfaceState &state : radial.Trace) {
+			trace.push_back({state.Position.Spatial().Length(), state.Position.W});
+		}
+		// Arc length is index * spacing: every chord is exactly one step long.
+		size_t middle = 0;
+		while (middle + 1 < trace.size() && !(trace[middle].W < 0.0 && trace[middle + 1].W >= 0.0)) {
+			++middle;
+		}
+		if (middle + 1 >= trace.size()) {
+			return std::nullopt;
+		}
+		const double centre =
+			(static_cast<double>(middle) + -trace[middle].W / (trace[middle + 1].W - trace[middle].W)) *
+			spacing;
+		size_t outer = middle + 1;
+		while (outer < trace.size() && trace[outer].Radius < lensRadius) {
+			++outer;
+		}
+		if (outer >= trace.size()) {
+			return std::nullopt;
+		}
+		const ProfileValue &before = trace[outer - 1];
+		const double end = (static_cast<double>(outer - 1) +
+							(lensRadius - before.Radius) / (trace[outer].Radius - before.Radius)) *
+						   spacing;
+		const double halfLength = std::min(centre, end - centre);
+
+		LensProfile profile;
+		const long half = static_cast<long>(std::ceil(halfLength / spacing));
+		profile.HalfLength = halfLength;
+		profile.Spacing = halfLength / static_cast<double>(half);
+		const size_t count = static_cast<size_t>(2 * half + 1);
+		profile.Radius.resize(count);
+		profile.W.resize(count);
+		for (size_t index = 0; index < count; ++index) {
+			const double along =
+				(centre - halfLength + static_cast<double>(index) * profile.Spacing) / spacing;
+			const size_t low = std::min(static_cast<size_t>(std::max(along, 0.0)), trace.size() - 2);
+			const double t = along - static_cast<double>(low);
+			profile.Radius[index] = trace[low].Radius + (trace[low + 1].Radius - trace[low].Radius) * t;
+			profile.W[index] = trace[low].W + (trace[low + 1].W - trace[low].W) * t;
+		}
+		profile.WaistRadius = *std::min_element(profile.Radius.begin(), profile.Radius.end());
+		// Flat beyond the rim blend: past radius + softness the sheet is a plane.
+		const double flatRadius =
+			std::max(shape.Size.X, MINIMUM_LENGTH) + EffectiveSoftness(shape) + 2.0 * profile.Spacing;
+		for (size_t index = 0; index < count; ++index) {
+			if (profile.Radius[index] <= flatRadius) {
+				const double l = -halfLength + static_cast<double>(index) * profile.Spacing;
+				profile.FlatLength = std::max(profile.FlatLength, std::abs(l));
+			}
+		}
+		return profile;
+	}
+
+	Double4 ProfilePoint(const LensProfile &profile, double l) {
+		const double u = (l + profile.HalfLength) / profile.Spacing;
+		const long index = static_cast<long>(std::floor(u));
+		const double t = u - static_cast<double>(index);
+		const ProfileValue p0 = At(profile, index - 1);
+		const ProfileValue p1 = At(profile, index);
+		const ProfileValue p2 = At(profile, index + 1);
+		const ProfileValue p3 = At(profile, index + 2);
+		const auto curve = [t](double a, double b, double c, double d) {
+			return 0.5 * (2.0 * b + (-a + c) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t * t +
+						  (-a + 3.0 * b - 3.0 * c + d) * t * t * t);
+		};
+		return {curve(p0.Radius, p1.Radius, p2.Radius, p3.Radius), 0.0, 0.0, curve(p0.W, p1.W, p2.W, p3.W)};
+	}
+
+	Double4 ProfileTangent(const LensProfile &profile, double l) {
+		const double u = (l + profile.HalfLength) / profile.Spacing;
+		const long index = static_cast<long>(std::floor(u));
+		const double t = u - static_cast<double>(index);
+		const ProfileValue p0 = At(profile, index - 1);
+		const ProfileValue p1 = At(profile, index);
+		const ProfileValue p2 = At(profile, index + 1);
+		const ProfileValue p3 = At(profile, index + 2);
+		const auto slope = [t, &profile](double a, double b, double c, double d) {
+			return 0.5 *
+				   ((-a + c) + 2.0 * (2.0 * a - 5.0 * b + 4.0 * c - d) * t +
+					3.0 * (-a + 3.0 * b - 3.0 * c + d) * t * t) /
+				   profile.Spacing;
+		};
+		return {slope(p0.Radius, p1.Radius, p2.Radius, p3.Radius), 0.0, 0.0, slope(p0.W, p1.W, p2.W, p3.W)};
+	}
+
+	double ProfileCoordinate(const LensProfile &profile, Double4 point) {
+		const double radius = point.Spatial().Length();
+		const size_t count = profile.Radius.size();
+		const auto distance = [&](size_t index) {
+			const double dr = radius - profile.Radius[index];
+			const double dw = point.W - profile.W[index];
+			return dr * dr + dw * dw;
+		};
+		size_t nearest = 0;
+		for (size_t index = 1; index < count; ++index) {
+			if (distance(index) < distance(nearest)) {
+				nearest = index;
+			}
+		}
+		// Past either lens boundary the profile runs straight out in rho.
+		if (nearest == 0 && radius > profile.Radius.front()) {
+			return -profile.HalfLength - (radius - profile.Radius.front());
+		}
+		if (nearest + 1 == count && radius > profile.Radius.back()) {
+			return profile.HalfLength + (radius - profile.Radius.back());
+		}
+		double best = static_cast<double>(nearest);
+		double bestDistance = distance(nearest);
+		for (size_t low : {nearest - 1, nearest}) {
+			// nearest - 1 wraps past count when nearest is 0.
+			if (low >= count - 1) {
+				continue;
+			}
+			const double ar = profile.Radius[low];
+			const double aw = profile.W[low];
+			const double br = profile.Radius[low + 1] - ar;
+			const double bw = profile.W[low + 1] - aw;
+			const double t =
+				std::clamp(((radius - ar) * br + (point.W - aw) * bw) / (br * br + bw * bw), 0.0, 1.0);
+			const double dr = radius - (ar + br * t);
+			const double dw = point.W - (aw + bw * t);
+			if (dr * dr + dw * dw < bestDistance) {
+				bestDistance = dr * dr + dw * dw;
+				best = static_cast<double>(low) + t;
+			}
+		}
+		return -profile.HalfLength + best * profile.Spacing;
+	}
+
+	double CriticalAngle(const LensProfile &profile, double l) {
+		return std::asin(std::clamp(profile.WaistRadius / ProfilePoint(profile, l).X, 0.0, 1.0));
+	}
+
+	double AngleFromCoordinate(const LensProfile &profile, double l, double v) {
+		const double critical = CriticalAngle(profile, l);
+		const double pi = std::numbers::pi;
+		v = std::clamp(v, 0.0, 1.0);
+		if (v <= 1.0 / 3.0) {
+			const double t = 1.0 - 3.0 * v;
+			return critical * (1.0 - t * t);
+		}
+		if (v <= 2.0 / 3.0) {
+			const double t = 3.0 * v - 1.0;
+			return critical + (pi - 2.0 * critical) * 0.5 * (1.0 - std::cos(pi * t));
+		}
+		const double t = 3.0 * v - 2.0;
+		return pi - critical * (1.0 - t * t);
+	}
+
+	double CoordinateFromAngle(const LensProfile &profile, double l, double theta) {
+		const double critical = CriticalAngle(profile, l);
+		const double pi = std::numbers::pi;
+		theta = std::clamp(theta, 0.0, pi);
+		if (theta <= critical) {
+			const double t = std::sqrt(std::max(1.0 - theta / critical, 0.0));
+			return (1.0 - t) / 3.0;
+		}
+		if (theta < pi - critical) {
+			const double t =
+				std::acos(std::clamp(1.0 - 2.0 * (theta - critical) / (pi - 2.0 * critical), -1.0, 1.0)) / pi;
+			return (1.0 + t) / 3.0;
+		}
+		const double t = std::sqrt(std::max((theta - (pi - critical)) / critical, 0.0));
+		return (2.0 + t) / 3.0;
+	}
+
+	LensSample TraceLens(const LensProfile &profile, double lensRadius, double l, double theta) {
+		const double impact = ProfilePoint(profile, l).X * std::sin(theta);
+		ReducedState state{l, std::cos(theta), 0.0};
+		const double halfLength = profile.HalfLength;
+		const double curvedStep = CURVED_STEP_SAMPLES * profile.Spacing;
+		double travelled = 0.0;
+		for (int iteration = 0; iteration < TRACE_STEP_LIMIT; ++iteration) {
+			if (std::abs(state.L) >= halfLength - 1e-12 * halfLength && state.L * state.Momentum > 0.0) {
+				// Out on a flat sheet. The direction angle is the Cartesian one and
+				// holds along the straight line; back the overshoot off to the lens.
+				const double sign = state.L > 0.0 ? 1.0 : -1.0;
+				const double radius = ProfilePoint(profile, state.L).X;
+				const double direction = state.Angle + std::atan2(impact / radius, sign * state.Momentum);
+				const double cosine = std::cos(direction - state.Angle);
+				const double along = radius * cosine;
+				const double back =
+					along -
+					std::sqrt(std::max(along * along - (radius * radius - lensRadius * lensRadius), 0.0));
+				const double px = radius - back * cosine;
+				const double py = -back * std::sin(direction - state.Angle);
+				return {sign, direction, state.Angle + std::atan2(py, px), travelled - back};
+			}
+			if (std::abs(state.Angle) > TURN_LIMIT * 2.0 * std::numbers::pi) {
+				break;
+			}
+			const double beyond = std::abs(state.L) - profile.FlatLength;
+			const double radius = ProfilePoint(profile, state.L).X;
+			const double length =
+				beyond > 0.0 ? std::clamp(0.25 * beyond, curvedStep, 0.05 * radius) : curvedStep;
+			const ReducedState k1 = Derivative(profile, state, impact);
+			const ReducedState k2 = Derivative(profile, Add(state, k1, 0.5 * length), impact);
+			const ReducedState k3 = Derivative(profile, Add(state, k2, 0.5 * length), impact);
+			const ReducedState k4 = Derivative(profile, Add(state, k3, length), impact);
+			state.L += length / 6.0 * (k1.L + 2.0 * k2.L + 2.0 * k3.L + k4.L);
+			state.Momentum +=
+				length / 6.0 * (k1.Momentum + 2.0 * k2.Momentum + 2.0 * k3.Momentum + k4.Momentum);
+			state.Angle += length / 6.0 * (k1.Angle + 2.0 * k2.Angle + 2.0 * k3.Angle + k4.Angle);
+			travelled += length;
+		}
+		return {0.0, 0.0, state.Angle, travelled};
+	}
+
+	std::optional<LensTable>
+	BakeLensTable(const WormholeShape &shape, double lensRadius, int lengthSamples, int angleSamples) {
+		if (lengthSamples < 2 || angleSamples < 2) {
+			return std::nullopt;
+		}
+		std::optional<LensProfile> profile = BakeLensProfile(shape, lensRadius);
+		if (!profile) {
+			return std::nullopt;
+		}
+		LensTable table;
+		table.Shape = shape;
+		table.LensRadius = lensRadius;
+		table.Profile = std::move(*profile);
+		table.LengthSamples = lengthSamples;
+		table.AngleSamples = angleSamples;
+		table.Samples.resize(static_cast<size_t>(lengthSamples) * static_cast<size_t>(angleSamples));
+		const double halfLength = table.Profile.FlatLength;
+		for (int angle = 0; angle < angleSamples; ++angle) {
+			const double v = static_cast<double>(angle) / (angleSamples - 1);
+			for (int length = 0; length < lengthSamples; ++length) {
+				const double l = -halfLength + 2.0 * halfLength * length / (lengthSamples - 1);
+				const double theta = AngleFromCoordinate(table.Profile, l, v);
+				table.Samples[static_cast<size_t>(angle) * lengthSamples + length] =
+					TraceLens(table.Profile, lensRadius, l, theta);
+			}
+		}
+		return table;
+	}
+
+	LensSample SampleLens(const LensTable &table, double l, double theta) {
+		const double halfLength = table.Profile.FlatLength;
+		const double u =
+			std::clamp((l + halfLength) / (2.0 * halfLength), 0.0, 1.0) * (table.LengthSamples - 1);
+		const double v = CoordinateFromAngle(table.Profile, l, theta) * (table.AngleSamples - 1);
+		const int i0 = std::min(static_cast<int>(u), table.LengthSamples - 2);
+		const int j0 = std::min(static_cast<int>(v), table.AngleSamples - 2);
+		const double fu = u - i0;
+		const double fv = v - j0;
+		const std::array<const LensSample *, 4> corners{
+			&table.Samples[static_cast<size_t>(j0) * table.LengthSamples + i0],
+			&table.Samples[static_cast<size_t>(j0) * table.LengthSamples + i0 + 1],
+			&table.Samples[static_cast<size_t>(j0 + 1) * table.LengthSamples + i0],
+			&table.Samples[static_cast<size_t>(j0 + 1) * table.LengthSamples + i0 + 1],
+		};
+		const std::array<double, 4> weights{(1 - fu) * (1 - fv), fu * (1 - fv), (1 - fu) * fv, fu * fv};
+		// Vote: the side carrying the most weight wins, and only its corners blend.
+		std::array<double, 3> votes{};
+		for (size_t corner = 0; corner < 4; ++corner) {
+			votes[static_cast<size_t>(corners[corner]->Side + 1.0)] += weights[corner];
+		}
+		const size_t winner =
+			static_cast<size_t>(std::max_element(votes.begin(), votes.end()) - votes.begin());
+		LensSample result;
+		result.Side = static_cast<double>(winner) - 1.0;
+		for (size_t corner = 0; corner < 4; ++corner) {
+			if (corners[corner]->Side != result.Side) {
+				continue;
+			}
+			const double weight = weights[corner] / votes[winner];
+			result.DirectionAngle += corners[corner]->DirectionAngle * weight;
+			result.PositionAngle += corners[corner]->PositionAngle * weight;
+			result.Distance += corners[corner]->Distance * weight;
+		}
+		return result;
+	}
+
+	MarchExit LookupLensFrom(const LensTable &table, const SurfaceState &eye) {
+		const Double3 spatial = eye.Position.Spatial();
+		const Double3 radial = spatial.Length() > 0.0 ? spatial.Unit() : Double3{1.0, 0.0, 0.0};
+		const double l = ProfileCoordinate(table.Profile, eye.Position);
+		const Double4 slope = ProfileTangent(table.Profile, l);
+		const Double4 along =
+			Double4{radial.X * slope.X, radial.Y * slope.X, radial.Z * slope.X, slope.W}.Unit();
+		const Double3 direction = eye.Direction.Spatial();
+		const Double3 sideways = direction - radial * direction.Dot(radial);
+		const double sine = sideways.Length();
+		const Double3 across = sine > 1e-14 ? sideways * (1.0 / sine) : Perpendicular(radial);
+		const double theta = std::atan2(sine, eye.Direction.Dot(along));
+		const LensSample sample = SampleLens(table, l, theta);
+
+		MarchExit exit;
+		exit.Lost = sample.Side == 0.0;
+		exit.Side = sample.Side < 0.0 ? MouthSide::A : MouthSide::B;
+		exit.Position = (radial * std::cos(sample.PositionAngle) + across * std::sin(sample.PositionAngle)) *
+						table.LensRadius;
+		exit.Direction = radial * std::cos(sample.DirectionAngle) + across * std::sin(sample.DirectionAngle);
+		exit.PathLength = sample.Distance;
+		return exit;
+	}
+
+	MarchExit LookupLens(const LensTable &table, const WormholeRay &ray) {
+		const Double3 direction = ray.Direction.Unit();
+		MarchExit straight;
+		straight.Side = ray.Side;
+		straight.Position = ray.Origin;
+		straight.Direction = direction;
+		const double lensRadius = table.LensRadius;
+		const Double3 origin = ray.Origin;
+		const double along = origin.Dot(direction);
+		const double outsideLens = origin.Dot(origin) - lensRadius * lensRadius;
+		if (outsideLens > 0.0 && (along >= 0.0 || along * along - outsideLens <= 0.0)) {
+			return straight;
+		}
+		// Flat space runs straight to the edge of the curved part, where the table
+		// starts. A line that misses it crosses the lens unbent.
+		const double flatRadius = ProfilePoint(table.Profile, table.Profile.FlatLength).X;
+		const double outsideFlat = origin.Dot(origin) - flatRadius * flatRadius;
+		double run = 0.0;
+		if (outsideFlat > 0.0) {
+			const double discriminant = along * along - outsideFlat;
+			if (along >= 0.0 || discriminant <= 0.0) {
+				const double inside = along * along - outsideLens;
+				const double exitRun = -along + std::sqrt(std::max(inside, 0.0));
+				straight.Position = origin + direction * exitRun;
+				straight.PathLength = exitRun;
+				return straight;
+			}
+			run = -along - std::sqrt(discriminant);
+		}
+		const std::optional<SurfaceState> eye =
+			PlaceOnSide(table.Shape, ray.Side, origin + direction * run, direction);
+		if (!eye) {
+			straight.Lost = true;
+			return straight;
+		}
+		MarchExit exit = LookupLensFrom(table, *eye);
+		exit.PathLength += run;
+		return exit;
+	}
+
+}

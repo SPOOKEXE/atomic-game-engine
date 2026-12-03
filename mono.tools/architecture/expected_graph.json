@@ -1000,6 +1000,13 @@
         "parallel"
       ]
     },
+    "wormhole": {
+      "tier": "shared",
+      "layer": 2,
+      "links": [
+        "core"
+      ]
+    },
     "audiocodec": {
       "tier": "shared",
       "layer": 8,
