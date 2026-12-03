@@ -5,14 +5,16 @@
 //
 // Drawn once per mouth as a fullscreen triangle scissored to the mouth's lens
 // bounds (the whole image when the eye is inside them), after a copy draw in
-// mode 0. A pixel whose ray misses the lens sphere, or meets scene geometry
-// before the sphere, is discarded so the copy shows through: objects in front
-// of the mouth occlude it, and scene depth is never written. Every other pixel
-// takes its exit direction from the sphere lens table (mode 1) or the 4D
-// march (mode 2), then samples the environment cube of the side it left on.
-// Both cubes are in their own mouth's local axes; side B's chart is mouth B's
-// frame reflected (through the centre for a sphere, across Z otherwise), so a
-// side B exit samples its cube at the reflected direction. A ray the step cap ran out on shows the side it was heading into.
+// mode 0 and the mouth's ambient draw (wormhole-ambient.frag). A pixel whose
+// ray misses the lens sphere, or meets scene geometry before the sphere, is
+// discarded so what is under it shows through: objects in front of the mouth
+// occlude it, and scene depth is never written. Every other pixel takes its
+// exit direction from the sphere lens table (mode 1) or the 4D march (mode 2),
+// then samples the environment cube of the side it left on. Both cubes are in
+// their own mouth's local axes; side B's chart is mouth B's frame reflected
+// (through the centre for a sphere, across Z otherwise), so a side B exit
+// samples its cube at the reflected direction. A ray the step cap ran out on
+// shows the side it was heading into.
 //
 // A pixel whose scene point lies in a throat rider's apparent sphere is
 // discarded too: the main pass drew the rider there, shrunk toward the mouth.
@@ -20,14 +22,22 @@
 // Mode 3 is the eye in a throat: one full-screen draw marching every pixel
 // from the eye's own surface point, so walking through has no switch to pop.
 //
+// Marched draws (modes 2 and 3) run twice. The exit pass (Mode.w 3) marches
+// every ray that meets the lens at half resolution and writes its encoded
+// exit. The full-resolution draw then blends the four exits around each pixel
+// where they agree (one side, within EXIT_AGREEMENT of their mean), shades
+// and blends all four where any is scattered (the pinched throat, where one
+// ray per pixel is noise), and marches its own ray only elsewhere: the rims.
+//
 // Sampler 0 scene colour, 1 linear depth, 2 the drawn mouth's cube strip,
-// 3 the other mouth's strip, 4 the lens table (RG32F: side, exit angle),
-// 5 the world environment (equirect, the sky pass's image), 6 and 7 the two
-// strips' hardware depth. A cube texel with alpha 0 saw nothing, so the
-// environment shows there in its world direction. Parallax and the mouth's
-// ambient light are described at ExitColour and MouthAmbient.
+// 3 the other mouth's strip, 4 the lens table (RG32F: side, exit angle) in
+// mode 1 or the half-resolution exits in modes 2 and 3, 5 the world
+// environment (equirect, the sky pass's image), 6 and 7 the two strips'
+// hardware depth. A cube texel with alpha 0 saw nothing, so the environment
+// shows there in its world direction. Parallax is described at ExitColour.
 
 #include "projection.glsl"
+#include "wormhole-pass.glsl"
 #include "wormhole-surface.glsl"
 
 layout(location = 0) in vec2 inUv;
@@ -42,99 +52,16 @@ layout(set = 2, binding = 5) uniform sampler2D environmentImage;
 layout(set = 2, binding = 6) uniform sampler2D ownDepth;
 layout(set = 2, binding = 7) uniform sampler2D otherDepth;
 
-// `WormholeUniforms` in render/src/portal/WormholeLens.hpp.
-layout(set = 3, binding = 0) uniform WormholePass {
-	mat4 InverseViewProjection;
-	vec4 Eye;
-	vec4 CameraDepth;
-	mat4 WorldToMouth;
-	vec4 Mode;
-	vec4 Size;
-	vec4 Throat;
-	vec4 Steps;
-	vec4 Bounds;
-	vec4 EyeLens;
-	vec4 Table;
-	vec4 EyeState;
-	mat4 RayToSurface;
-	vec4 Riders[8];
-	vec4 RiderCount;
-	mat4 OwnToWorld;
-	mat4 OtherToWorld;
-	vec4 Sky;
-	vec4 Parallax;
-	vec4 Ambient;
-	vec4 Texel;
-} pass;
 
-const float PI = 3.141592653589793;
-
-bool RayAt(vec2 uv, out vec3 origin, out vec3 ray) {
-	vec4 nearPoint = pass.InverseViewProjection * vec4(ClipCoordinates(uv), 0.0, 1.0);
-	if (!(abs(nearPoint.w) > 1e-6)) {
-		return false;
-	}
-	bool orthographic = abs(pass.InverseViewProjection[2].w) < 1e-6;
-	origin = orthographic ? nearPoint.xyz / nearPoint.w : pass.Eye.xyz;
-	float originDepth = dot(pass.CameraDepth, vec4(origin, 1.0));
-	vec3 target = WorldAtLinearDepth(pass.InverseViewProjection, pass.CameraDepth, uv, originDepth + 1.0);
-	vec3 direction = target - origin;
-	float size = length(direction);
-	if (!(size > 1e-6) || isnan(size) || isinf(size)) {
-		return false;
-	}
-	ray = direction / size;
-	return true;
-}
-
-// The face convention of `StripCoordinate` in WormholeLens.cpp: where a
-// cube-local direction lands in a strip of `size` texels, and the cosine
-// between it and its face's axis.
-vec2 CubeStripUv(vec3 direction, vec2 size, out float along) {
-	vec3 magnitude = abs(direction);
-	int face;
-	vec3 forward;
-	vec3 right;
-	vec3 up;
-	if (magnitude.x >= magnitude.y && magnitude.x >= magnitude.z) {
-		face = direction.x >= 0.0 ? 0 : 1;
-		forward = vec3(direction.x >= 0.0 ? 1.0 : -1.0, 0.0, 0.0);
-		right = vec3(0.0, 0.0, forward.x);
-		up = vec3(0.0, 1.0, 0.0);
-	} else if (magnitude.y >= magnitude.z) {
-		face = direction.y >= 0.0 ? 2 : 3;
-		forward = vec3(0.0, direction.y >= 0.0 ? 1.0 : -1.0, 0.0);
-		right = vec3(1.0, 0.0, 0.0);
-		up = vec3(0.0, 0.0, forward.y);
-	} else {
-		face = direction.z >= 0.0 ? 4 : 5;
-		forward = vec3(0.0, 0.0, direction.z >= 0.0 ? 1.0 : -1.0);
-		right = vec3(-forward.z, 0.0, 0.0);
-		up = vec3(0.0, 1.0, 0.0);
-	}
-	along = dot(direction, forward);
-	vec2 uv = vec2(0.5 + 0.5 * dot(direction, right) / along, 0.5 - 0.5 * dot(direction, up) / along);
-	float faceSize = size.y;
-	// Half a texel in from the face edge, so bilinear filtering never reads the
-	// neighbouring face in the strip.
-	vec2 texel = clamp(uv * faceSize, vec2(0.5), vec2(faceSize - 0.5));
-	along /= max(length(direction), 1e-6);
-	return vec2((float(face) * faceSize + texel.x) / size.x, texel.y / size.y);
-}
+// Cosine of the largest angle a half-resolution exit may lie from the mean
+// of the four around a pixel for the pixel to blend them: 0.25 degrees.
+const float EXIT_AGREEMENT = 0.99999048;
+// What a pixel whose ray misses the lens writes in the exit and step outputs.
+const vec4 NOT_LENSED = vec4(-16.0);
 
 vec4 CubeStripSample(sampler2D strip, vec3 direction) {
 	float along;
 	return textureLod(strip, CubeStripUv(direction, vec2(textureSize(strip, 0)), along), 0.0);
-}
-
-// The strip's colour at its lowest mips: one texel per face, then a pair.
-// This is the light a mouth lets through toward `direction`.
-vec3 CubeStripAmbient(sampler2D strip, vec3 direction) {
-	int levels = textureQueryLevels(strip);
-	int level = max(levels - 2, 0);
-	float along;
-	vec2 size = vec2(textureSize(strip, level));
-	return textureLod(strip, CubeStripUv(direction, size, along), float(level)).rgb;
 }
 
 // Distance from the mouth centre to what a cube saw toward `direction`,
@@ -264,6 +191,99 @@ vec4 EncodeExit(MarchResult exit) {
 	return vec4(coarse.x + 4.0 * code, fine.x, coarse.y, fine.y);
 }
 
+// A half-resolution exit: EncodeExit of where the ray left, or where a lost
+// ray was heading, with 4 added to z for a scattered ray (lost, or past a
+// third of the step cap): one deep in a pinched throat, where neighbouring
+// rays share nothing.
+vec4 EncodeTexel(MarchResult exit) {
+	bool lost = abs(exit.Side) < 0.5;
+	MarchResult shown = exit;
+	shown.Side = lost ? exit.LastSide : exit.Side;
+	shown.Direction = lost ? exit.LastDirection : exit.Direction;
+	vec4 encoded = EncodeExit(shown);
+	if (lost || exit.Steps * 3 > int(pass.Steps.w)) {
+		encoded.z += 4.0;
+	}
+	return encoded;
+}
+
+// The inverse of EncodeTexel: false for a ray that missed the lens.
+bool DecodeTexel(vec4 encoded, out float side, out vec3 direction, out bool scattered) {
+	side = -1.0;
+	direction = vec3(0.0, 0.0, 1.0);
+	scattered = encoded.z > 2.0;
+	if (encoded.x < -8.0) {
+		return false;
+	}
+	float code = round(encoded.x / 4.0);
+	side = code < 0.5 ? -1.0 : 1.0;
+	vec2 octahedral = vec2(encoded.x - 4.0 * code + encoded.y, encoded.z - (scattered ? 4.0 : 0.0) + encoded.w);
+	vec3 d = vec3(octahedral, 1.0 - abs(octahedral.x) - abs(octahedral.y));
+	if (d.z < 0.0) {
+		d.xy = (1.0 - abs(d.yx)) * vec2(d.x >= 0.0 ? 1.0 : -1.0, d.y >= 0.0 ? 1.0 : -1.0);
+	}
+	direction = normalize(d);
+	return true;
+}
+
+// How the full-resolution draw takes a pixel from the four half-resolution
+// exits around it.
+const int EXITS_MARCH = 0;
+const int EXITS_BLENDED = 1;
+const int EXITS_SCATTERED = 2;
+
+// The four exits ReadExits found, and their bilinear weights.
+MarchResult exitCorners[4];
+float exitWeights[4];
+
+// EXITS_BLENDED with the blend in `result` when all four left on one side
+// within EXIT_AGREEMENT of their mean; EXITS_SCATTERED when all are lensed
+// and any is scattered; EXITS_MARCH otherwise (the rims).
+int ReadExits(out MarchResult result) {
+	vec2 size = vec2(textureSize(lensTable, 0));
+	vec2 at = inUv * size - 0.5;
+	ivec2 base = ivec2(floor(at));
+	vec2 f = at - vec2(base);
+	ivec2 last = ivec2(size) - 1;
+	bool scattered = false;
+	for (int corner = 0; corner < 4; ++corner) {
+		ivec2 texel = clamp(base + ivec2(corner & 1, corner >> 1), ivec2(0), last);
+		bool cornerScattered;
+		MarchResult exit;
+		if (!DecodeTexel(texelFetch(lensTable, texel, 0), exit.Side, exit.Direction, cornerScattered)) {
+			return EXITS_MARCH;
+		}
+		exit.Steps = 0;
+		exit.LastSide = exit.Side;
+		exit.LastDirection = exit.Direction;
+		exitCorners[corner] = exit;
+		exitWeights[corner] = ((corner & 1) == 0 ? 1.0 - f.x : f.x) * ((corner >> 1) == 0 ? 1.0 - f.y : f.y);
+		scattered = scattered || cornerScattered;
+	}
+	if (scattered) {
+		return EXITS_SCATTERED;
+	}
+	vec3 mean = vec3(0.0);
+	vec3 blended = vec3(0.0);
+	for (int corner = 0; corner < 4; ++corner) {
+		if (exitCorners[corner].Side != exitCorners[0].Side) {
+			return EXITS_MARCH;
+		}
+		mean += exitCorners[corner].Direction;
+		blended += exitCorners[corner].Direction * exitWeights[corner];
+	}
+	mean = normalize(mean);
+	for (int corner = 0; corner < 4; ++corner) {
+		if (dot(exitCorners[corner].Direction, mean) < EXIT_AGREEMENT) {
+			return EXITS_MARCH;
+		}
+	}
+	result = exitCorners[0];
+	result.Direction = normalize(blended);
+	result.LastDirection = result.Direction;
+	return EXITS_BLENDED;
+}
+
 WormholeSurface SurfaceOf() {
 	WormholeSurface surface;
 	surface.Kind = int(pass.Mode.x + 0.5);
@@ -342,37 +362,6 @@ vec3 ExitColour(MarchResult result, vec3 momentum) {
 	return mix(sky, texel.rgb, clamp(texel.a * 2.0, 0.0, 1.0));
 }
 
-// Light the far world lets through a mouth onto scene geometry near it, from
-// the far cube's lowest mips toward the point (straight through the throat),
-// falling off as a sphere light of the mouth's bounding radius. Outside the
-// lens only; Ambient x is the gain, y the reach in lens radii.
-vec4 MouthAmbient(vec3 eye, vec3 ray) {
-	float rayForward = dot(pass.CameraDepth.xyz, ray);
-	if (pass.Ambient.x <= 0.0 || !(rayForward > 1e-6)) {
-		return vec4(-1.0);
-	}
-	float sceneDistance = texture(linearDepth, inUv).r;
-	float eyeDepth = dot(pass.CameraDepth, vec4(eye, 1.0));
-	vec3 point = eye + ray * ((sceneDistance - eyeDepth) / rayForward);
-	vec3 local = (pass.WorldToMouth * vec4(point, 1.0)).xyz;
-	float distanceToMouth = length(local);
-	float lens = pass.Throat.z;
-	if (distanceToMouth <= lens || distanceToMouth > pass.Ambient.y * lens) {
-		return vec4(-1.0);
-	}
-	// Straight through: the far side's chart direction, in its cube's axes.
-	vec3 heading = local / distanceToMouth;
-	float drawn = pass.Mode.y;
-	// The point sees the mouth along -heading, and that ray carries on into the far world.
-	vec3 far = drawn < 0.0 ? vec3(-heading.xy * pass.Texel.z, heading.z) : -heading;
-	vec3 light = CubeStripAmbient(otherCube, far);
-	float radius = pass.Bounds.x;
-	float falloff = (radius * radius) / (distanceToMouth * distanceToMouth);
-	falloff *= 1.0 - smoothstep(0.5 * pass.Ambient.y * lens, pass.Ambient.y * lens, distanceToMouth);
-	vec4 scene = texture(sceneColour, inUv);
-	return vec4(scene.rgb * (1.0 + pass.Ambient.x * light * falloff), scene.a);
-}
-
 // Whether the scene point this pixel shows is a throat rider, which the main
 // pass drew at its apparent place: it stays in front of the lens image.
 bool ShowsRider(vec3 eye, vec3 ray) {
@@ -399,12 +388,30 @@ bool ShowsRider(vec3 eye, vec3 ray) {
 void main() {
 	int mode = int(pass.Mode.z + 0.5);
 	if (mode == 0) {
-		outColour = pass.Mode.w > 1.5 ? vec4(-1.0) : (pass.Mode.w > 0.5 ? vec4(-16.0) : texture(sceneColour, inUv));
+		outColour = pass.Mode.w > 1.5 ? vec4(-1.0) : (pass.Mode.w > 0.5 ? NOT_LENSED : texture(sceneColour, inUv));
 		return;
 	}
 	vec3 eye;
 	vec3 ray;
-	if (!RayAt(inUv, eye, ray)) {
+	bool aimed = RayAt(inUv, eye, ray);
+
+	// The half-resolution exit pass: every ray that meets the lens, whatever
+	// the scene puts in front of it, so the full pass can blend any pixel.
+	if (pass.Mode.w > 2.5) {
+		vec4 encoded = NOT_LENSED;
+		if (aimed) {
+			float enter;
+			bool lensed = mode == 3 ||
+				MeetsLens((pass.WorldToMouth * vec4(eye, 1.0)).xyz, normalize(mat3(pass.WorldToMouth) * ray), enter);
+			if (lensed) {
+				encoded = EncodeTexel(Trace(mode, eye, ray));
+			}
+		}
+		outColour = encoded;
+		return;
+	}
+
+	if (!aimed) {
 		discard;
 	}
 	vec3 momentum = vec3(0.0);
@@ -412,56 +419,59 @@ void main() {
 		vec3 origin = (pass.WorldToMouth * vec4(eye, 1.0)).xyz;
 		vec3 direction = normalize(mat3(pass.WorldToMouth) * ray);
 		momentum = cross(origin, direction);
-		float lens = pass.Throat.z;
-		float along = dot(origin, direction);
-		float discriminant = along * along - dot(origin, origin) + lens * lens;
-		float exit = -along + sqrt(max(discriminant, 0.0));
-		float enter = max(-along - sqrt(max(discriminant, 0.0)), 0.0);
+		float enter;
+		bool meets = MeetsLens(origin, direction, enter);
 		// Geometry nearer than the lens sphere stays in front of the mouth.
 		float sceneDistance = texture(linearDepth, inUv).r;
 		float eyeDepth = dot(pass.CameraDepth, vec4(eye, 1.0));
 		float rayForward = dot(pass.CameraDepth.xyz, ray);
-		if (discriminant < 0.0 || exit < 0.0 || sceneDistance <= eyeDepth + rayForward * enter) {
-			vec4 lit = pass.Mode.w > 0.5 ? vec4(-1.0) : MouthAmbient(eye, ray);
-			if (lit.a < 0.0) {
-				discard;
-			}
-			outColour = lit;
-			return;
+		// wormhole-ambient.frag lights what the lens leaves.
+		if (!meets || sceneDistance <= eyeDepth + rayForward * enter) {
+			discard;
 		}
 	}
 
 	if (ShowsRider(eye, ray)) {
 		discard;
 	}
-	MarchResult result = Trace(mode, eye, ray);
+	MarchResult result;
+	int taken = pass.Table.z > 0.5 ? ReadExits(result) : EXITS_MARCH;
+	// The exit and step outputs report this pixel's own ray.
+	if (taken == EXITS_SCATTERED && pass.Mode.w > 0.5) {
+		taken = EXITS_MARCH;
+	}
+	if (taken == EXITS_MARCH) {
+		result = Trace(mode, eye, ray);
+	}
 	if (pass.Mode.w > 1.5) {
-		outColour = vec4(float(result.Steps));
+		// A blended pixel's cost is the half-resolution ray at its texel,
+		// counted once per 2x2 block.
+		float steps = float(result.Steps);
+		if (pass.Table.z > 0.5 && ((int(gl_FragCoord.x) | int(gl_FragCoord.y)) & 1) == 0) {
+			vec2 centre = (floor(gl_FragCoord.xy * 0.5) + 0.5) / vec2(textureSize(lensTable, 0));
+			vec3 texelEye;
+			vec3 texelRay;
+			if (RayAt(centre, texelEye, texelRay)) {
+				steps += float(Trace(mode, texelEye, texelRay).Steps);
+			}
+		}
+		outColour = vec4(steps);
 		return;
 	}
 	if (pass.Mode.w > 0.5) {
 		outColour = EncodeExit(result);
 		return;
 	}
-	vec3 colour = ExitColour(result, momentum);
-	// Where neighbouring rays scatter (deep in a pinched throat) one ray per
-	// pixel is noise. A ray that took most of the step budget is in that
-	// region, so it is averaged with three more at the pixel's other corners:
-	// a box filter only where the picture would otherwise speckle.
-	if (result.Steps * 3 > int(pass.Steps.w) && pass.Texel.x > 0.0) {
-		vec2 offsets[3] = vec2[3](vec2(0.5, 0.0), vec2(0.0, 0.5), vec2(0.5, 0.5));
-		for (int corner = 0; corner < 3; ++corner) {
-			vec3 cornerEye;
-			vec3 cornerRay;
-			if (RayAt(inUv + offsets[corner] * pass.Texel.xy, cornerEye, cornerRay)) {
-				vec3 cornerMomentum = mode == 3 ? vec3(0.0)
-					: cross((pass.WorldToMouth * vec4(cornerEye, 1.0)).xyz, normalize(mat3(pass.WorldToMouth) * cornerRay));
-				colour += ExitColour(Trace(mode, cornerEye, cornerRay), cornerMomentum);
-			} else {
-				colour += colour / float(corner + 1);
-			}
+	// Where neighbouring rays scatter one ray per pixel is noise, so the four
+	// exits around the pixel are shaded and blended: a filter only where the
+	// picture would otherwise speckle.
+	vec3 colour = vec3(0.0);
+	if (taken == EXITS_SCATTERED) {
+		for (int corner = 0; corner < 4; ++corner) {
+			colour += ExitColour(exitCorners[corner], momentum) * exitWeights[corner];
 		}
-		colour *= 0.25;
+	} else {
+		colour = ExitColour(result, momentum);
 	}
 	outColour = vec4(colour, 1.0);
 }

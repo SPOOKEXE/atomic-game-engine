@@ -1166,6 +1166,7 @@ namespace engine::render {
 			  State->WeatherFallbackPipeline,
 			  State->VolumePipeline,
 			  State->WormholePipeline,
+			  State->WormholeAmbientPipeline,
 			  State->BloomPipeline,
 			  State->DepthOfFieldPipeline,
 			  State->GodRaysPipeline,

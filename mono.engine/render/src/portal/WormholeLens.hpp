@@ -166,7 +166,7 @@ namespace engine::render {
 		glm::mat4 WorldToMouth{1.0f};
 		// x shape kind, y start side (-1 A, +1 B), z mode (0 copy, 1 table,
 		// 2 march), w 1 to write the encoded exit instead of colour, 2 the
-		// march step count.
+		// march step count, 3 the half-resolution exit pass.
 		glm::vec4 Mode{0.0f};
 		// xyz size (floored), w depth (floored).
 		glm::vec4 Size{1.0f};
@@ -178,7 +178,8 @@ namespace engine::render {
 		glm::vec4 Bounds{0.0f};
 		// x eye l, y eye rho, z eye along, w 1 when the eye is inside the flat radius.
 		glm::vec4 EyeLens{0.0f};
-		// x length samples, y angle samples.
+		// x length samples, y angle samples; z 1 when sampler 4 holds the
+		// half-resolution exits instead of the table.
 		glm::vec4 Table{0.0f};
 		// Mode 3: the eye's surface point in the pair's library coordinates.
 		glm::vec4 EyeState{0.0f};
@@ -203,7 +204,7 @@ namespace engine::render {
 		// x the mouth ambient gain (0 off), y its reach in lens radii, w the
 		// parallax reach in lens radii.
 		glm::vec4 Ambient{0.0f};
-		// xy one pixel in UV, for the corner rays where the throat speckles;
+		// xy one pixel in UV;
 		// z the sign side B's chart reflection puts on X and Y (Z is always
 		// reflected): -1 for a sphere, +1 otherwise.
 		glm::vec4 Texel{0.0f};

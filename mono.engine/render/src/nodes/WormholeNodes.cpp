@@ -4,8 +4,11 @@
 // that only this pass reads, like the surface slots the mirror pass reads.
 // Per frame it plans which pairs this view draws (`PlanWormholes`), uploads
 // any sphere lens table whose background bake finished, refreshes the cubes
-// that are due, then composes: a copy draw of the lit frame and one draw per
-// mouth, scissored to the mouth's lens bounds, nearest mouth last.
+// that are due, then composes: a copy draw of the lit frame, then per mouth,
+// nearest last, an ambient draw and a lens draw scissored to its lens bounds.
+// A marched mouth's lens draw first marches its rays at half resolution into
+// an exit texture (`EnsureExits`), closing the output pass around it, and the
+// full-resolution draw blends those exits wherever they agree.
 //
 // A cube is six 90 degree faces of the world in the mouth's local axes, in
 // one 2D strip texture, drawn with the surface-capture machinery (one scene
@@ -28,8 +31,9 @@
 // A cube captured here keeps its depth, which the lens reads for a one-step
 // parallax correction of what it saw within WORMHOLE_PARALLAX_REACH lens radii,
 // and its colour mips, whose lowest levels light scene geometry within
-// WORMHOLE_AMBIENT_REACH lens radii of the other mouth (each mouth's draw is
-// scissored to that sphere; where two overlap the nearer mouth's light wins).
+// WORMHOLE_AMBIENT_REACH lens radii of the other mouth (each mouth's ambient
+// draw is scissored to that sphere; where two overlap the nearer mouth's light
+// wins).
 //
 // Cube captures are timed as their own pass, `wormholes.cubes`, so a profile
 // separates cube updates from the lens pass.
@@ -138,8 +142,14 @@ namespace engine::render {
 		SDL_GPUSampler *Nearest = nullptr;
 		std::vector<WormholeCube> Cubes;
 		std::vector<WormholeTable> Tables;
+		// Half-resolution encoded exits of the marched mouth being drawn,
+		// rewritten by each marched draw's exit pass.
+		SDL_GPUTexture *Exits = nullptr;
+		uint32_t ExitWidth = 0;
+		uint32_t ExitHeight = 0;
 
 		~WormholeResources() {
+			if (Exits) gpu::ReleaseTexture(Device, Exits);
 			for (WormholeCube &cube : Cubes)
 				Release(cube);
 			for (WormholeTable &table : Tables) {
@@ -213,6 +223,29 @@ namespace engine::render {
 			}
 			cube.Face = face;
 			return true;
+		}
+
+		// The exit texture for an output of `width` by `height`, half each way.
+		SDL_GPUTexture *EnsureExits(WormholeResources &resources, uint32_t width, uint32_t height) {
+			const uint32_t halfWidth = (width + 1) / 2;
+			const uint32_t halfHeight = (height + 1) / 2;
+			if (resources.Exits && resources.ExitWidth == halfWidth && resources.ExitHeight == halfHeight)
+				return resources.Exits;
+			if (resources.Exits) gpu::ReleaseTexture(resources.Device, resources.Exits);
+			SDL_GPUTextureCreateInfo info{};
+			info.type = SDL_GPU_TEXTURETYPE_2D;
+			info.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+			info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+			info.width = halfWidth;
+			info.height = halfHeight;
+			info.layer_count_or_depth = 1;
+			info.num_levels = 1;
+			info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+			resources.Exits = gpu::CreateTexture(resources.Device, &info);
+			if (!resources.Exits) ENGINE_ERROR("wormhole exits {}x{}: {}", halfWidth, halfHeight, SDL_GetError());
+			resources.ExitWidth = resources.Exits ? halfWidth : 0;
+			resources.ExitHeight = resources.Exits ? halfHeight : 0;
+			return resources.Exits;
 		}
 
 		// Starts or finishes the bake for a sphere shape; the table once ready.
@@ -626,6 +659,7 @@ namespace engine::render {
 		SDL_SetGPUViewport(pass, &viewportRect);
 		const SDL_Rect whole{0, 0, int(output.Width), int(output.Height)};
 		SDL_SetGPUScissor(pass, &whole);
+		SDL_GPUTexture *exits = EnsureExits(resources, output.Width, output.Height);
 		SDL_GPUTexture *fallback = State->FallbackTexture;
 		std::array bindings{
 			SDL_GPUTextureSamplerBinding{input.Texture, State->SurfaceSampler},
@@ -644,6 +678,54 @@ namespace engine::render {
 		SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), uint32_t(bindings.size()));
 		SDL_PushGPUFragmentUniformData(Command, 0, &uniforms, sizeof(uniforms));
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+		// A marched draw: the exit pass over `lens` (the lens sphere's pixels)
+		// at half resolution, then the full-resolution draw over it reading
+		// the exits. The output pass closes around the exit pass and reopens
+		// keeping what is drawn. Without the exit texture every pixel marches.
+		const auto drawMarched = [&](const SDL_Rect &lens) {
+			uniforms.Table = glm::vec4(0.0f);
+			bindings[4].texture = fallback;
+			if (exits) {
+				SDL_EndGPURenderPass(pass);
+				SDL_GPUColorTargetInfo exitTarget{};
+				exitTarget.texture = exits;
+				exitTarget.load_op = SDL_GPU_LOADOP_DONT_CARE;
+				exitTarget.store_op = SDL_GPU_STOREOP_STORE;
+				pass = SDL_BeginGPURenderPass(Command, &exitTarget, 1, nullptr);
+				if (!pass) return false;
+				SDL_BindGPUGraphicsPipeline(pass, State->WormholePipeline);
+				const SDL_GPUViewport half{0, 0, float(resources.ExitWidth), float(resources.ExitHeight), 0, 1};
+				SDL_SetGPUViewport(pass, &half);
+				// Every texel a full-resolution pixel of `lens` blends from.
+				const int left = std::max(lens.x / 2 - 1, 0);
+				const int top = std::max(lens.y / 2 - 1, 0);
+				const int right = std::min((lens.x + lens.w + 1) / 2 + 1, int(resources.ExitWidth));
+				const int bottom = std::min((lens.y + lens.h + 1) / 2 + 1, int(resources.ExitHeight));
+				const SDL_Rect texels{left, top, std::max(right - left, 0), std::max(bottom - top, 0)};
+				SDL_SetGPUScissor(pass, &texels);
+				const float written = uniforms.Mode.w;
+				uniforms.Mode.w = 3.0f;
+				SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), uint32_t(bindings.size()));
+				SDL_PushGPUFragmentUniformData(Command, 0, &uniforms, sizeof(uniforms));
+				SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+				uniforms.Mode.w = written;
+				SDL_EndGPURenderPass(pass);
+
+				colour.load_op = SDL_GPU_LOADOP_LOAD;
+				colour.cycle = false;
+				pass = SDL_BeginGPURenderPass(Command, &colour, 1, nullptr);
+				if (!pass) return false;
+				SDL_BindGPUGraphicsPipeline(pass, State->WormholePipeline);
+				SDL_SetGPUViewport(pass, &viewportRect);
+				uniforms.Table.z = 1.0f;
+				bindings[4].texture = exits;
+			}
+			SDL_SetGPUScissor(pass, &lens);
+			SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), uint32_t(bindings.size()));
+			SDL_PushGPUFragmentUniformData(Command, 0, &uniforms, sizeof(uniforms));
+			SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+			return true;
+		};
 		uint64_t lensPixels = 0;
 		for (size_t index = 0; index < drawCount; ++index) {
 			const MouthDraw &draw = draws[index];
@@ -690,19 +772,33 @@ namespace engine::render {
 			uniforms.Parallax = glm::vec4(
 				own && own->HasDepth ? 1.0f : 0.0f, other && other->HasDepth ? 1.0f : 0.0f, CUBE_NEAR, farPlane
 			);
-			// The ambient light reaches past the lens, so the draw covers its sphere.
-			const MouthFootprint footprint = FootprintOf(
-				mouthFrame, float(lens) * WORMHOLE_AMBIENT_REACH, Matrices.ViewProjection, eye, output.Width,
-				output.Height
-			);
-			const SDL_Rect scissor{
-				footprint.Rect.X, footprint.Rect.Y, footprint.Rect.Width, footprint.Rect.Height
-			};
-			SDL_SetGPUScissor(pass, &scissor);
-			SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), uint32_t(bindings.size()));
-			SDL_PushGPUFragmentUniformData(Command, 0, &uniforms, sizeof(uniforms));
-			SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
-			lensPixels += uint64_t(footprint.Rect.Width) * uint64_t(footprint.Rect.Height);
+			// The ambient light reaches past the lens: its own draw covers its
+			// sphere, before the lens draw over the lens sphere's pixels.
+			const PixelRect &lensRect = draw.Plan->Mouths[draw.Mouth].Rect;
+			const SDL_Rect lensScissor{lensRect.X, lensRect.Y, lensRect.Width, lensRect.Height};
+			if (!exitOutput && !stepOutput && State->WormholeAmbientPipeline) {
+				const MouthFootprint reach = FootprintOf(
+					mouthFrame, float(lens) * WORMHOLE_AMBIENT_REACH, Matrices.ViewProjection, eye, output.Width,
+					output.Height
+				);
+				const SDL_Rect scissor{reach.Rect.X, reach.Rect.Y, reach.Rect.Width, reach.Rect.Height};
+				const std::array ambientBindings{bindings[0], bindings[1], bindings[3]};
+				SDL_BindGPUGraphicsPipeline(pass, State->WormholeAmbientPipeline);
+				SDL_SetGPUScissor(pass, &scissor);
+				SDL_BindGPUFragmentSamplers(pass, 0, ambientBindings.data(), uint32_t(ambientBindings.size()));
+				SDL_PushGPUFragmentUniformData(Command, 0, &uniforms, sizeof(uniforms));
+				SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+				SDL_BindGPUGraphicsPipeline(pass, State->WormholePipeline);
+			}
+			if (table) {
+				SDL_SetGPUScissor(pass, &lensScissor);
+				SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), uint32_t(bindings.size()));
+				SDL_PushGPUFragmentUniformData(Command, 0, &uniforms, sizeof(uniforms));
+				SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+			} else if (!drawMarched(lensScissor)) {
+				return false;
+			}
+			lensPixels += uint64_t(lensRect.Width) * uint64_t(lensRect.Height);
 		}
 		if (eyeRiding) {
 			for (size_t planIndex = 0; planIndex < live; ++planIndex) {
@@ -739,10 +835,7 @@ namespace engine::render {
 				uniforms.Parallax = glm::vec4(
 					cubeA && cubeA->HasDepth ? 1.0f : 0.0f, cubeB && cubeB->HasDepth ? 1.0f : 0.0f, CUBE_NEAR, farPlane
 				);
-				SDL_SetGPUScissor(pass, &whole);
-				SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), uint32_t(bindings.size()));
-				SDL_PushGPUFragmentUniformData(Command, 0, &uniforms, sizeof(uniforms));
-				SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+				if (!drawMarched(whole)) return false;
 				++drawCount;
 				lensPixels += uint64_t(output.Width) * uint64_t(output.Height);
 			}

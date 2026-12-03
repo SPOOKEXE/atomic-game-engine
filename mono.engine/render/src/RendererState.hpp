@@ -690,9 +690,11 @@ namespace engine::render {
 		SDL_GPUGraphicsPipeline *SkyPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *WeatherFallbackPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *VolumePipeline = nullptr;
-		// wormhole.frag into RGBA16F: one copy draw, then one scissored draw per
+		// wormhole.frag into RGBA16F: one copy draw, then scissored draws per
 		// mouth. Built with the PBR fullscreen set.
 		SDL_GPUGraphicsPipeline *WormholePipeline = nullptr;
+		// wormhole-ambient.frag: each mouth's light on the scene around it.
+		SDL_GPUGraphicsPipeline *WormholeAmbientPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *BloomPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *DepthOfFieldPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *GodRaysPipeline = nullptr;
