@@ -942,7 +942,7 @@ namespace studio {
 					{"output", "Output", BuiltinStudioTool::OutputPanel},
 					{"assets", "Assets", BuiltinStudioTool::AssetsPanel},
 					{"statistics", "Statistics", BuiltinStudioTool::StatisticsPanel},
-					{"frame-graph", "Frame Graph", BuiltinStudioTool::FrameGraphPanel},
+					{"frame-graph", "FrameGraph", BuiltinStudioTool::FrameGraphPanel},
 					{"heap", "Heap", BuiltinStudioTool::HeapPanel},
 					{"datasets", "DataStore", BuiltinStudioTool::DatasetEditorPanel},
 					{"camera", "Camera Speed", BuiltinStudioTool::CameraSpeed},

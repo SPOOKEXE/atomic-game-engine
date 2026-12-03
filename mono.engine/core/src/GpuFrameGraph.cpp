@@ -16,6 +16,10 @@ namespace engine::core {
 			std::set<std::string, std::less<>> Names;
 			uint32_t Frames = 0;
 			size_t Dropped = 0;
+			// Where the open device frame starts in `Pending`, and the newest
+			// closed one.
+			size_t FrameBegin = 0;
+			std::pair<size_t, size_t> LastClosed{0, 0};
 			// End of the last placed span in the open device frame.
 			float Cursor = 0.0f;
 		};
@@ -43,6 +47,8 @@ namespace engine::core {
 		state.Frames = 0;
 		state.Dropped = 0;
 		state.Cursor = 0.0f;
+		state.FrameBegin = 0;
+		state.LastClosed = {0, 0};
 	}
 
 	bool GpuFrameGraph::IsEnabled() {
@@ -78,6 +84,8 @@ namespace engine::core {
 		std::lock_guard lock(state.Lock);
 		state.Frames++;
 		state.Cursor = 0.0f;
+		state.LastClosed = {state.FrameBegin, state.Pending.size()};
+		state.FrameBegin = state.Pending.size();
 	}
 
 	void GpuFrameGraph::ReportDropped(size_t count) {
@@ -95,8 +103,13 @@ namespace engine::core {
 			into.Spans.swap(state.Pending);
 			into.Frames = state.Frames;
 			into.Dropped = state.Dropped;
+			into.LastFrame = state.Frames > 0 ? state.LastClosed : std::pair<size_t, size_t>{0, into.Spans.size()};
+			// Spans of a frame still open move with this drain; the next
+			// frame starts at the front of the emptied buffer.
 			state.Frames = 0;
 			state.Dropped = 0;
+			state.FrameBegin = 0;
+			state.LastClosed = {0, 0};
 		}
 		// A producer that never closes a frame still delivered one.
 		if (into.Frames == 0 && !into.Spans.empty()) into.Frames = 1;

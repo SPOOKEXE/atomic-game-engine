@@ -69,7 +69,9 @@ namespace studio {
 		// wants them - which is what the Keybinds page is for.
 		ShowStatistics,
 		ShowFrameGraph,
+		ShowGpuFrameGraph,
 		ShowHeap,
+		ShowGpuHeap,
 		ShowPreferences,
 
 		// The four manipulators.

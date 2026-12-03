@@ -727,11 +727,15 @@ namespace studio {
 		}
 		if (all || DrawingBuiltinTool == BuiltinStudioTool::FrameGraphPanel) {
 			if (all) ImGui::SameLine();
-			ImGui::Checkbox("Frame Graph", &ShowFrameGraph);
+			ImGui::Checkbox("CPU FrameGraph", &ShowFrameGraph);
+			ImGui::SameLine();
+			ImGui::Checkbox("GPU FrameGraph", &ShowGpuFrameGraph);
 		}
 		if (all || DrawingBuiltinTool == BuiltinStudioTool::HeapPanel) {
 			if (all) ImGui::SameLine();
-			ImGui::Checkbox("Heap", &ShowHeap);
+			ImGui::Checkbox("CPU Heap", &ShowHeap);
+			ImGui::SameLine();
+			ImGui::Checkbox("GPU Heap", &ShowGpuHeap);
 		}
 		if (all || DrawingBuiltinTool == BuiltinStudioTool::DatasetEditorPanel) {
 			if (all) ImGui::SameLine();

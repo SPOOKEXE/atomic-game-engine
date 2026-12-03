@@ -1426,22 +1426,7 @@ namespace studio {
 				// reading CPU and GPU memory still belongs to this cycle.
 				{
 					ENGINE_PROFILE_CAT("memory sample", engine::core::ProfileCategory::Engine);
-					if (engine::core::HeapProfile::SampleIfDue()) {
-						HeapState.Gpu = Renderer.MemoryStatistics();
-						HeapState.GpuPlot.push_back(
-							static_cast<float>(HeapState.Gpu.LiveBytes) / (1024.0f * 1024.0f)
-						);
-
-						// The CPU profiler owns the retention window. Mirroring its sample
-						// count keeps both plots aligned without a second timer or limit.
-						const size_t retained = engine::core::HeapProfile::History().size();
-						if (HeapState.GpuPlot.size() > retained) {
-							HeapState.GpuPlot.erase(
-								HeapState.GpuPlot.begin(),
-								HeapState.GpuPlot.begin() + (HeapState.GpuPlot.size() - retained)
-							);
-						}
-					}
+					SampleHeaps();
 				}
 
 				{
@@ -2332,8 +2317,23 @@ namespace studio {
 		// over, and the panel is the natural thing to close once you have seen
 		// the shape you were looking for.
 		engine::core::HeapProfile::SetSamplingEnabled(
-			ShowFrameGraph || ShowHeap || !Settings.HeapReport.empty()
+			(ShowHeap && HeapEnabled && HeapPrecise) || !Settings.HeapReport.empty()
 		);
+
+		// **The GPU frame graph records only while its panel is open, enabled
+		// and not paused.** Off, the renderer writes no timestamps at all. The
+		// pipeline profile panel's own timing choice wins while it is open, and
+		// the render pipeline editor keeps full timing for its pass times.
+		const bool gpuGraph = ShowGpuFrameGraph && GpuFrameGraphEnabled && !GpuFrameGraphState.Paused;
+		engine::core::GpuFrameGraph::SetEnabled(gpuGraph);
+		engine::core::GpuFrameGraph::SetPrecise(GpuFrameGraphPrecise);
+		if (!ShowPipelineProfile) {
+			Renderer.SetProfiling(
+				gpuGraph || ShowRenderPipeline			? engine::render::ProfilingTier::Full
+				: engine::core::FrameGraph::IsEnabled() ? engine::render::ProfilingTier::Cpu
+														: engine::render::ProfilingTier::Off
+			);
+		}
 	}
 
 	void Editor::PresentPortalDestinations(WorldId shown, float frameSeconds) {

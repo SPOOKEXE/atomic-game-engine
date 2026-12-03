@@ -33,6 +33,7 @@ TEST_CASE("gpu frame graph drains each reported range once, per device frame", "
 	CHECK(sample.Frames == 2);
 	CHECK(sample.Milliseconds == 6.0f);
 	CHECK(sample.Dropped == 3);
+	CHECK(sample.LastFrame == std::pair<size_t, size_t>{2, 3});
 	// A range with no start is placed after the one before it in its frame,
 	// and a new device frame starts at zero again.
 	CHECK(sample.Spans[1].StartMilliseconds == 2.5f);

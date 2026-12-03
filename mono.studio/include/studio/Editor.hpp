@@ -36,6 +36,7 @@
 #include <engine/control/Surface.hpp>
 #include <engine/core/Clock.hpp>
 #include <engine/core/FrameGraph.hpp>
+#include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Name.hpp>
@@ -1020,13 +1021,30 @@ namespace studio {
 		// out by imgui every frame. They read the same `core::FrameGraph` the
 		// client's overlay does; only the drawing differs.
 		void DrawStatistics();
+		// "CPU FrameGraph": CPU wall time per span.
 		void DrawFrameGraph();
+		// "GPU FrameGraph": device time per pass, from `core::GpuFrameGraph`.
+		void DrawGpuFrameGraph();
+		// The body both frame graph panels share; `gpu` picks the source.
+		void DrawFrameGraphPanel(bool gpu);
 
-		// Draws the heap panel: the totals, live bytes over time, and the tag
-		// tree. Returns immediately when the panel is closed.
+		// Draws the "CPU Heap" panel. Coarse: process resident bytes and each
+		// world's ECS storage, in any build. Precise: the allocator tag tree,
+		// which needs the allocator hooks of a dev build. Returns immediately
+		// when the panel is closed.
 		//
 		// @since v0.18
 		void DrawHeap();
+
+		// Draws the "GPU Heap" panel. Coarse: buffer, transfer and texture bytes
+		// and counts over time. Precise: live GPU bytes per CPU heap tag open at
+		// creation, which needs a dev build to name anything but the root.
+		//
+		// @since v0.26
+		void DrawGpuHeap();
+
+		// Takes the heap panels' one-second readings while they are enabled.
+		void SampleHeaps();
 
 		// Records the frame time and turns span collection on or off.
 		//
@@ -7115,6 +7133,7 @@ namespace studio {
 		//@{
 		bool ShowStatistics = false;
 		bool ShowFrameGraph = false;
+		bool ShowGpuFrameGraph = false;
 		// Viewer-only GUI controls share the View menu with the other viewport tools.
 		bool ShowGuiPreviewControls = false;
 		// How many more frames an explicit `--graph` should select the dock tab.
@@ -7131,6 +7150,8 @@ namespace studio {
 		//
 		// @since v0.18
 		bool ShowHeap = false;
+		// @since v0.26
+		bool ShowGpuHeap = false;
 
 		// Call stack and breakpoints watch panels.
 		// @since v0.20
@@ -7350,6 +7371,15 @@ namespace studio {
 		// what `DiagnosticSpan` exists for.
 		FrameGraphView FrameGraphState;
 
+		// The GPU FrameGraph panel's view, its last drain, and the newest
+		// device frame from it as spans. Its switches feed
+		// `core::GpuFrameGraph` and the renderer's timing tier each frame.
+		FrameGraphView GpuFrameGraphState;
+		engine::core::GpuFrameSample GpuSample;
+		std::vector<engine::core::FrameSpan> GpuFrameSpans;
+		bool GpuFrameGraphEnabled = true;
+		bool GpuFrameGraphPrecise = false;
+
 		// What the heap panel is showing, refreshed when a reading is taken
 		// rather than when the panel repaints.
 		//
@@ -7384,13 +7414,6 @@ namespace studio {
 			// The process totals, as of the reading `Plot` ends on.
 			engine::core::HeapTotals Totals;
 
-			// Logical GPU bytes sampled on the same one-second clock as `Plot`.
-			// Driver-private allocations are not portable through SDL, so this is
-			// the payload of the renderer's buffers and textures rather than VRAM.
-			std::vector<float> GpuPlot;
-			// Current logical GPU allocation statistics.
-			engine::render::GpuMemoryStatistics Gpu;
-
 			// Seconds the plot and the growth figures cover.
 			double HistorySeconds = 0.0;
 			// The retained sampler window and how it is selected. These are read only
@@ -7410,6 +7433,42 @@ namespace studio {
 
 		// What the heap panel is currently drawing.
 		HeapView HeapState;
+
+		// The CPU Heap panel's switches. `Enabled` off stops every reading;
+		// `Precise` reads the allocator tag tree instead of the coarse figures.
+		bool HeapEnabled = true;
+		bool HeapPrecise = true;
+
+		// The CPU Heap panel's coarse readings, one a second.
+		struct CoarseHeapView {
+			// One world's ECS storage at the newest reading.
+			struct World {
+				std::string Name;
+				size_t Entities = 0;
+				size_t ResidentBytes = 0;
+			};
+			std::vector<World> Worlds;
+			// Process resident MiB per reading, oldest first.
+			std::vector<float> ResidentPlot;
+			uint64_t ResidentBytes = 0;
+			uint64_t PeakResidentBytes = 0;
+			double NextSample = 0.0;
+		};
+		CoarseHeapView CoarseHeap;
+
+		// The GPU Heap panel: switches, the coarse totals over time, and the
+		// precise per-tag rows.
+		struct GpuHeapView {
+			bool Enabled = true;
+			bool Precise = false;
+			engine::render::GpuMemoryStatistics Totals;
+			std::vector<float> LivePlot;
+			std::vector<float> BufferPlot;
+			std::vector<float> TexturePlot;
+			std::vector<engine::render::GpuMemoryTag> Tags;
+			double NextSample = 0.0;
+		};
+		GpuHeapView GpuHeapState;
 
 		// Whether the next frame rebuilds the default arrangement. Set from the
 		// View menu and acted on at the top of the frame, because rearranging a

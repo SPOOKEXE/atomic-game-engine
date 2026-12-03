@@ -234,13 +234,27 @@ namespace studio {
 		);
 
 		Operators.Add(
-			{Action::ShowFrameGraph, "Frame Graph", "Show or hide where the frame went", always, [this] {
-				 ShowFrameGraph = !ShowFrameGraph;
-			 }}
+			{Action::ShowFrameGraph,
+			 "CPU FrameGraph",
+			 "Show or hide where the frame's CPU time went",
+			 always,
+			 [this] { ShowFrameGraph = !ShowFrameGraph; }}
 		);
-		Operators.Add({Action::ShowHeap, "Heap", "Show or hide where the memory went", always, [this] {
+		Operators.Add(
+			{Action::ShowGpuFrameGraph,
+			 "GPU FrameGraph",
+			 "Show or hide where the frame's GPU time went",
+			 always,
+			 [this] { ShowGpuFrameGraph = !ShowGpuFrameGraph; }}
+		);
+		Operators.Add({Action::ShowHeap, "CPU Heap", "Show or hide where the memory went", always, [this] {
 						   ShowHeap = !ShowHeap;
 					   }});
+		Operators.Add(
+			{Action::ShowGpuHeap, "GPU Heap", "Show or hide where the GPU memory went", always, [this] {
+				 ShowGpuHeap = !ShowGpuHeap;
+			 }}
+		);
 		Operators.Add(
 			{Action::ShowPreferences, "Preferences", "Show or hide Studio preferences", always, [this] {
 				 ShowSettings = !ShowSettings;

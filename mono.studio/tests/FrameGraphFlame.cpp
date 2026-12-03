@@ -116,7 +116,7 @@ namespace studio {
 			return editor.FrameGraphState.Spans[index].Depth;
 		}
 		static ImVec2 TableHeaderPosition(int column) {
-			ImGuiWindow *window = ImGui::FindWindowByName("Frame Graph");
+			ImGuiWindow *window = ImGui::FindWindowByName("CPU FrameGraph###Frame Graph");
 			REQUIRE(window != nullptr);
 			const ImGuiID tableId = window->GetID("##spans");
 			ImGuiTable *table = ImGui::GetCurrentContext()->Tables.GetByKey(tableId);
@@ -207,7 +207,7 @@ namespace studio {
 		}
 		static ImVec2
 		FlameBarCentre(engine::core::ProfileCategory category = engine::core::ProfileCategory::ECS) {
-			const auto *window = ImGui::FindWindowByName("Frame Graph");
+			const auto *window = ImGui::FindWindowByName("CPU FrameGraph###Frame Graph");
 			REQUIRE(window != nullptr);
 			const auto colour = frame_graph_detail::FlameCategoryPalette(
 				engine::ui::AccentColour()
@@ -257,7 +257,7 @@ namespace studio {
 				editor.ViewportPresentations[0].CacheProfile().Record({}, true, false, applicable);
 		}
 		static ImVec2 CacheHeaderPosition(bool host, int column) {
-			ImGuiWindow *window = ImGui::FindWindowByName("Frame Graph");
+			ImGuiWindow *window = ImGui::FindWindowByName("CPU FrameGraph###Frame Graph");
 			REQUIRE(window != nullptr);
 			const ImGuiID group = window->GetID(host ? "host" : "viewport");
 			const ImGuiID tableId = ImHashStr("cache activity", 0, group);

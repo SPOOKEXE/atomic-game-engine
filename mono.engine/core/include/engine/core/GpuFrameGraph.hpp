@@ -27,6 +27,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace engine::core {
@@ -38,6 +39,10 @@ namespace engine::core {
 		// `Gpu` category. Names point at interned copies that live for the
 		// process, so the sample may be held as long as the caller likes.
 		std::vector<FrameSpan> Spans;
+
+		// `Spans[first, last)`: the newest closed device frame, or every span
+		// when none closed. What a "latest frame" view draws.
+		std::pair<size_t, size_t> LastFrame{0, 0};
 
 		// Device frames that resolved into this sample. Zero means nothing new
 		// arrived and the caller should keep showing what it had.

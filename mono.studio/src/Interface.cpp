@@ -80,8 +80,10 @@ namespace studio {
 		// to survive a rename. See `mono.studio/AGENTS.md`.
 		constexpr const char *SETTINGS = "Preferences###Studio Settings";
 		constexpr const char *STATISTICS = "Statistics";
-		constexpr const char *FRAMEGRAPH = "Frame Graph";
-		constexpr const char *HEAP = "Heap";
+		constexpr const char *FRAMEGRAPH = "CPU FrameGraph###Frame Graph";
+		constexpr const char *GPU_FRAMEGRAPH = "GPU FrameGraph";
+		constexpr const char *HEAP = "CPU Heap###Heap";
+		constexpr const char *GPU_HEAP = "GPU Heap";
 		constexpr const char *ROJO_SYNC = "Sync Rojo";
 		constexpr const char *TOOLBAR_EDITOR = "Toolbar Editor";
 		constexpr const char *DOCK_WIDGET_EDITOR = "Dock Widgets";
@@ -105,7 +107,9 @@ namespace studio {
 			{SETTINGS, PluginDock::Right},
 			{STATISTICS, PluginDock::Right},
 			{FRAMEGRAPH, PluginDock::Bottom},
+			{GPU_FRAMEGRAPH, PluginDock::Bottom},
 			{HEAP, PluginDock::Bottom},
+			{GPU_HEAP, PluginDock::Bottom},
 			{ROJO_SYNC, PluginDock::Right},
 			{"History", PluginDock::Left},
 			{"Assets", PluginDock::Left},
@@ -477,6 +481,7 @@ namespace studio {
 		{
 			ENGINE_PROFILE_CAT("frame graph", engine::core::ProfileCategory::Render);
 			Skinned(FRAMEGRAPH, [&] { DrawFrameGraph(); });
+			Skinned(GPU_FRAMEGRAPH, [&] { DrawGpuFrameGraph(); });
 		}
 
 		// Beside it, and the same argument: a panel that walks the tag tree and
@@ -484,6 +489,7 @@ namespace studio {
 		{
 			ENGINE_PROFILE_CAT("heap panel", engine::core::ProfileCategory::Render);
 			Skinned(HEAP, [&] { DrawHeap(); });
+			Skinned(GPU_HEAP, [&] { DrawGpuHeap(); });
 		}
 
 		// v0.10's panels. Each returns immediately when closed, which is what
@@ -1498,7 +1504,9 @@ namespace studio {
 			{"debugger", &ShowDebugger},
 			{"statistics", &ShowStatistics},
 			{"frameGraph", &ShowFrameGraph},
+			{"gpuFrameGraph", &ShowGpuFrameGraph},
 			{"heap", &ShowHeap},
+			{"gpuHeap", &ShowGpuHeap},
 			{"guiPreviewControls", &ShowGuiPreviewControls},
 			{"callStack", &ShowCallStack},
 			{"breakpoints", &ShowBreakpointsWatch},
@@ -1659,8 +1667,10 @@ namespace studio {
 
 		ImGui::SeparatorText("Debug & Visual");
 		ImGui::MenuItem("Statistics", nullptr, &ShowStatistics);
-		ImGui::MenuItem("Frame Graph", nullptr, &ShowFrameGraph);
-		ImGui::MenuItem("Heap", nullptr, &ShowHeap);
+		ImGui::MenuItem("CPU FrameGraph", nullptr, &ShowFrameGraph);
+		ImGui::MenuItem("GPU FrameGraph", nullptr, &ShowGpuFrameGraph);
+		ImGui::MenuItem("CPU Heap", nullptr, &ShowHeap);
+		ImGui::MenuItem("GPU Heap", nullptr, &ShowGpuHeap);
 		ImGui::MenuItem("GUI Preview Controls", nullptr, &ShowGuiPreviewControls);
 		ImGui::MenuItem("Ground Grid", nullptr, &ShowGrid);
 		ImGui::MenuItem("Direction Gizmo", nullptr, &ShowDirectionGizmo);
@@ -2161,7 +2171,8 @@ namespace studio {
 				 Action::Rename,		 Action::SelectNone,	 Action::ToolSelect,
 				 Action::ToolMove,		 Action::ToolRotate,	 Action::ToolScale,
 				 Action::ClientSettings, Action::StopAll,		 Action::ShowStatistics,
-				 Action::ShowFrameGraph, Action::ShowHeap,		 Action::ShowPreferences,
+				 Action::ShowFrameGraph, Action::ShowGpuFrameGraph, Action::ShowHeap,
+				 Action::ShowGpuHeap,	 Action::ShowPreferences,
 				 Action::TakeScreenshot,
 			 }) {
 			if (Keybinds::Fired(id)) {
