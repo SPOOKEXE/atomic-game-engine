@@ -54,6 +54,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
+#include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/script/Clock.hpp>
 #include <engine/script/Codec.hpp>
 #include <engine/script/DataScriptPackageTransaction.hpp>
@@ -92,6 +93,11 @@
 namespace server {
 
 	namespace {
+		// How near a player's eye must be to a cross-world crossing for its
+		// destination to be approached early: from a portal pane's centre, or
+		// from the edge of a wormhole mouth's lens sphere.
+		constexpr float PORTAL_APPROACH_DISTANCE = 20.0f;
+
 		std::filesystem::path PortalJournalPath(const Options &settings, engine::core::Name world) {
 			const std::string_view name = world.Text();
 			const auto digest =
@@ -3095,33 +3101,66 @@ namespace server {
 		if (PortalSessionEndpoint.Generation == 0 || !Identity) return;
 
 		std::vector<scene::PortalSeam> seams;
-		Worlds().Enter(PrimaryWorld, [&](ecs::Store &store) { scene::GatherPortalSeams(store, seams); });
+		// Cross-world wormhole mouths, with their paths: interest is a sphere
+		// around each mouth, reachable from every side, not a pane's frustum.
+		struct Mouth {
+			scene::WormholeRoute Route;
+			std::string MouthPath;
+			std::string StandInPath;
+		};
+		std::vector<Mouth> mouths;
+		Worlds().Enter(PrimaryWorld, [&](ecs::Store &store) {
+			scene::GatherPortalSeams(store, seams);
+			std::vector<scene::WormholeRoute> routes;
+			scene::GatherWormholeRoutes(store, routes);
+			for (const auto &route : routes)
+				mouths.push_back({route, store.GetFullName(route.Mouth), store.GetFullName(route.StandIn)});
+		});
 		const std::string source(Worlds().NameOf(PrimaryWorld).Text());
 		for (const auto &[index, player] : Players) {
 			const replication::ClientId client{index, player.Generation};
 			core::Vector3 eye;
 			if (!ViewpointOf(client, eye)) continue;
-			const scene::PortalSeam *nearest = nullptr;
-			float nearestDistance = 20.0f;
+			// The nearest crossing within reach, planar or wormhole.
+			std::string route;
+			std::string destinationWorld;
+			scene::SeamTransform through;
+			float nearestDistance = PORTAL_APPROACH_DISTANCE;
 			for (const scene::PortalSeam &seam : seams) {
 				if (!seam.Crosses || !seam.DestinationWorld.IsValid() || seam.PanePath.empty() ||
 					seam.FarPath.empty())
 					continue;
 				const float distance = (seam.Centre - eye).Magnitude();
 				if (distance < nearestDistance) {
-					nearest = &seam;
 					nearestDistance = distance;
+					route = source + "/" + seam.PanePath + "|" + seam.FarPath;
+					destinationWorld = seam.DestinationWorld.Text();
+					through = scene::SeamMapping(seam);
 				}
 			}
-			if (!nearest) {
+			for (const Mouth &mouth : mouths) {
+				if (mouth.MouthPath.empty() || mouth.StandInPath.empty()) continue;
+				const float distance =
+					(mouth.Route.MouthFrame.Position - eye).Magnitude() - mouth.Route.Reach;
+				if (distance < nearestDistance) {
+					nearestDistance = distance;
+					route = source + "/wormhole:" + mouth.MouthPath + "|" + mouth.StandInPath;
+					destinationWorld = mouth.Route.DestinationWorld.Text();
+					// The stand-in is placed where the far mouth is.
+					through.Frame =
+						(mouth.Route.StandInFrame * mouth.Route.MouthFrame.Inverse()).Orthonormalize();
+					through.Origin = {};
+					through.Scale = 1.0f;
+				}
+			}
+			if (route.empty()) {
 				PortalApproaches.erase(index);
 				continue;
 			}
-			const std::string route = source + "/" + nearest->PanePath + "|" + nearest->FarPath;
 			auto current = PortalApproaches.find(index);
 			if (current != PortalApproaches.end() &&
 				(current->second.Client != client || current->second.Request.Seam != route ||
-				 current->second.Request.Destination != nearest->DestinationWorld.Text())) {
+				 current->second.Request.Destination != destinationWorld)) {
 				PortalApproaches.erase(current);
 				current = PortalApproaches.end();
 			}
@@ -3132,9 +3171,9 @@ namespace server {
 				approach.Request.Kind = game::PortalSessionKind::Approach;
 				approach.Request.Attempt = NextPortalAttempt++;
 				approach.Request.World = source;
-				approach.Request.Destination = nearest->DestinationWorld.Text();
+				approach.Request.Destination = destinationWorld;
 				approach.Request.Seam = route;
-				approach.Request.Through = scene::SeamMapping(*nearest);
+				approach.Request.Through = through;
 				approach.Request.Identity = Identity->Public();
 				current = PortalApproaches.emplace(index, std::move(approach)).first;
 			}

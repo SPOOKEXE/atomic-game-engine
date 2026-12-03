@@ -73,6 +73,7 @@ namespace {
 		world::WorldId Near;
 		world::WorldId Far;
 		Impairment Link;
+		script::PortalTransferDurability Durability;
 		double Seconds = 0.0;
 		double Step = 1.0 / 60.0;
 		uint64_t Sent = 0;
@@ -83,7 +84,13 @@ namespace {
 		// Taken from each world's outbox in its Replication phase.
 		std::vector<world::Envelope> Taken;
 
-		Worlds(int framesPerSecond, Impairment link, bool farStandInFirst) : Link(link) {
+		Worlds(
+			int framesPerSecond,
+			Impairment link,
+			bool farStandInFirst,
+			script::PortalTransferDurability durability = script::PortalTransferDurability::InMemoryOnly
+		)
+			: Link(link), Durability(durability) {
 			scene::RegisterSceneClasses();
 			script::RegisterPortalTransferComponents();
 			Step = 1.0 / framesPerSecond;
@@ -114,7 +121,7 @@ namespace {
 				scene::InstallServices(store);
 				store.SetResource(scene::Gravity{core::Vector3{}});
 				physics::PreparePhysicsWorld(store);
-				REQUIRE(script::ConfigurePortalTransfers(store, incarnation));
+				REQUIRE(script::ConfigurePortalTransfers(store, incarnation, false, Durability));
 				script::RegisterTeleportAdmission(scheduler);
 				scheduler.Add("test.previous", ecs::Phase::PreSimulation, scene::CapturePreviousTransforms);
 				physics::RegisterPhysicsSystems(scheduler);
@@ -481,4 +488,39 @@ TEST_CASE("a far world without a pair back refuses the handoff and the rider is 
 	CHECK(seen.Riding);
 	CHECK_FALSE(seen.Sealed);
 	CHECK(Count(worlds.Receipts(worlds.Near), script::PortalTransferStage::Refused) >= 1);
+}
+
+TEST_CASE("a sealed wormhole handoff is journalled with the rider's state before it commits", "[script][wormhole]") {
+	Worlds worlds(60, {}, false, script::PortalTransferDurability::RequirePrepareCommit);
+	const ecs::Entity ball = worlds.Ball({0.0f, 0.0f, -2.0f}, {0.0f, 0.0f, 4.0f});
+	const scene::BodyIdentity identity = worlds.IdentityOf(ball);
+	std::vector<script::PortalTransferDecision> pending;
+	for (int tick = 0; tick < 240 && pending.empty(); ++tick) {
+		worlds.Tick();
+		worlds.Universe.Enter(worlds.Near, [&](ecs::Store &store) {
+			pending = script::PortalTransferPendingDecisions(store);
+		});
+	}
+	REQUIRE(pending.size() == 1);
+	// The journalled baseline holds the sealed rider, so a restart replays it.
+	scene::PortalBodyCopy baseline;
+	core::ByteReader reader(pending.front().Baseline);
+	REQUIRE(scene::ReadPortalBody(reader, baseline));
+	REQUIRE(baseline.Wormhole);
+	CHECK(baseline.Wormhole->Position[3] > 0.0);
+	// Until the host acknowledges the write, nothing moves.
+	worlds.Tick(30);
+	auto copies = worlds.Copies(identity);
+	REQUIRE(copies.size() == 1);
+	CHECK(copies.front().World == worlds.Near);
+	CHECK(Look(worlds, copies.front()).Sealed);
+	worlds.Universe.Enter(worlds.Near, [&](ecs::Store &store) {
+		REQUIRE(script::MarkPortalTransferDurable(
+			store, pending.front().Receipt.Id, pending.front().Receipt.Fence.BaselineHash
+		));
+	});
+	worlds.Tick(30);
+	copies = worlds.Copies(identity);
+	REQUIRE(copies.size() == 1);
+	CHECK(copies.front().World == worlds.Far);
 }
