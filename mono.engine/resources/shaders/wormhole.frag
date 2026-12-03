@@ -18,7 +18,9 @@
 //
 // A pixel a later (nearer) sphere mouth's lens draw will cover is discarded
 // before it marches. A marched pixel whose ray left unbent on the drawn side is
-// discarded after it marches, so the scene shows there rather than the cube. A pixel whose scene point lies in a throat rider's apparent
+// discarded after it marches, so the scene shows there rather than the cube.
+// A sphere table exit fades to the scene the same way as its bend goes to
+// zero (see SPHERE_UNBENT). A pixel whose scene point lies in a throat rider's apparent
 // sphere is discarded too: the main pass drew the rider there, shrunk toward the mouth.
 //
 // Mode 3 is the eye in a throat: one full-screen draw marching every pixel
@@ -64,6 +66,11 @@ const int PARALLAX_STEPS = 10;
 // Cosine of the largest turn a marched ray may take and still count as
 // unbent: about 0.08 degrees, a little over the march's float error.
 const float UNBENT = 0.999999;
+// Cosines of the bend between which a sphere table exit on the drawn side
+// fades from the cube to the scene under the pixel: fully the scene under
+// 0.5 degrees, fully the cube past 4 degrees.
+const float SPHERE_UNBENT = 0.99996192;
+const float SPHERE_BENT = 0.99756405;
 // What a pixel whose ray misses the lens writes in the exit and step outputs.
 const vec4 NOT_LENSED = vec4(-16.0);
 
@@ -539,6 +546,24 @@ void main() {
 		dot(result.Direction, direction) > UNBENT) {
 		discard;
 	}
+	// A sphere's table exit the throat barely bent leaves on the drawn side
+	// almost the way it came, so the scene under the pixel is nearly right
+	// there and the cube, seen from the mouth centre, is not. It fades to the
+	// scene with the bend, so the lens sphere's edge (where the eye leaves it,
+	// or a ray grazes it) is no seam between the cube and the scene. With the
+	// eye inside the lens the fade also eases in from where a rider is
+	// released (the throat's capture radius, shape size plus softness) to the
+	// lens sphere, because the eye's own throat draw (mode 3) shows the cube
+	// for every ray and the table takes over from it there.
+	float sceneWeight = 0.0;
+	if (mode == 1 && abs(result.Side) > 0.5 && result.Side * pass.Mode.y > 0.0) {
+		float eyeRadius = length((pass.WorldToMouth * vec4(eye, 1.0)).xyz);
+		float eyeFade = smoothstep(pass.Size.x + pass.Throat.y, pass.Throat.z, eyeRadius);
+		sceneWeight = eyeFade * smoothstep(SPHERE_BENT, SPHERE_UNBENT, dot(result.Direction, direction));
+	}
+	if (sceneWeight >= 1.0) {
+		discard;
+	}
 	// Where neighbouring rays scatter one ray per pixel is noise, so the four
 	// exits around the pixel are shaded and blended: a filter only where the
 	// picture would otherwise speckle.
@@ -549,6 +574,9 @@ void main() {
 		}
 	} else {
 		colour = ExitColour(result, momentum);
+	}
+	if (sceneWeight > 0.0) {
+		colour = mix(colour, texture(sceneColour, inUv).rgb, sceneWeight);
 	}
 	outColour = vec4(colour, 1.0);
 }
