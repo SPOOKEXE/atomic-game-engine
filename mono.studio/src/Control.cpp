@@ -300,6 +300,7 @@ namespace studio {
 							 {"submitted_passes", frame.PortalPasses},
 							 {"surface_budget_exceeded", frame.SurfaceBudgetExceeded}
 						 }},
+						{"wormholes", json{{"drawn", editor->Renderer.ViewPassActivity(viewport).Wormholes}}},
 					};
 				},
 			}

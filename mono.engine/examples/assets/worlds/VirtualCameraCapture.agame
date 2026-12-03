@@ -60,25 +60,21 @@ particles.Size = NumberSequence.new(0.4, 1.2)
 particles.Color = ColorSequence.new(Color3.fromRGB(255, 210, 114))
 particles.Parent = particleHost
 
--- Both panes face the camera. Each portal names its peer so the renderer has a
--- visible portal request rather than an unpaired decorative surface.
-local leftPane = part("CapturePortalLeftPane", Vector3.new(8, 8, 1), Vector3.new(-15, 5, -12), Color3.fromRGB(35, 52, 84))
-local rightPane = part("CapturePortalRightPane", Vector3.new(8, 8, 1), Vector3.new(15, 5, -12), Color3.fromRGB(84, 52, 35))
-
-local function portal(name: string, host: Part, destination: Part): Portal
-
-	local value = Instance.new("Portal")
+-- One square wormhole doorway pair, both mouths facing the camera, so each
+-- shows the room through the other.
+local function doorway(name: string, position: Vector3): Wormhole
+	local value = Instance.new("Wormhole")
 	value.Name = name
-	value.SurfaceSize = Vector3.new(1024, 1024, 0)
-	value.Face = Enum.NormalId.Front
-	value.Destination = destination
-	value.ImageTransparency = 0
-	value.Parent = host
+	value.CFrame = CFrame.new(position)
+	value.Shape = Enum.WormholeShape.Box
+	value.Size = Vector3.new(4, 4, 0.05)
+	value.Parent = Workspace
 	return value
 end
 
-portal("CapturePortalLeft", leftPane, rightPane)
-portal("CapturePortalRight", rightPane, leftPane)
+local left = doorway("CaptureDoorwayLeft", Vector3.new(-15, 5, -12))
+local right = doorway("CaptureDoorwayRight", Vector3.new(15, 5, -12))
+left.Destination = right
 
 local camera = Instance.new("Camera")
 camera.Name = "CaptureCamera"
