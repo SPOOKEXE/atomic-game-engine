@@ -2291,7 +2291,7 @@ namespace studio {
 		// own to set.
 		engine::core::FrameGraph::SetEnabled(
 			frame_graph_detail::ShouldRecordFrameGraph(
-				ShowFrameGraph,
+				FrameGraphVisible,
 				FrameGraphState.Paused,
 				ShowScriptProfile || ShowScripting || ShowPhysicsSolver || ShowNetwork ||
 					ControlWantsProfile || !Settings.ProfileSnapshot.empty() ||
@@ -2317,14 +2317,14 @@ namespace studio {
 		// over, and the panel is the natural thing to close once you have seen
 		// the shape you were looking for.
 		engine::core::HeapProfile::SetSamplingEnabled(
-			(ShowHeap && HeapEnabled && HeapPrecise) || !Settings.HeapReport.empty()
+			(HeapVisible && HeapEnabled && HeapPrecise) || !Settings.HeapReport.empty()
 		);
 
-		// **The GPU frame graph records only while its panel is open, enabled
-		// and not paused.** Off, the renderer writes no timestamps at all. The
+		// **The GPU frame graph records only while its panel is drawn (open and
+		// not a hidden dock tab), enabled and not paused.** Off, the renderer writes no timestamps at all. The
 		// pipeline profile panel's own timing choice wins while it is open, and
 		// the render pipeline editor keeps full timing for its pass times.
-		const bool gpuGraph = ShowGpuFrameGraph && GpuFrameGraphEnabled && !GpuFrameGraphState.Paused;
+		const bool gpuGraph = GpuFrameGraphVisible && GpuFrameGraphEnabled && !GpuFrameGraphState.Paused;
 		engine::core::GpuFrameGraph::SetEnabled(gpuGraph);
 		engine::core::GpuFrameGraph::SetPrecise(GpuFrameGraphPrecise);
 		if (!ShowPipelineProfile) {

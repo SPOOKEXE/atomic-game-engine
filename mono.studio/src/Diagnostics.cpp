@@ -1038,6 +1038,8 @@ namespace studio {
 	// start offsets and are laid out on the timeline as ordinary spans.
 	void Editor::DrawFrameGraphPanel(bool gpu) {
 		bool &open = gpu ? ShowGpuFrameGraph : ShowFrameGraph;
+		bool &visible = gpu ? GpuFrameGraphVisible : FrameGraphVisible;
+		visible = false;
 		if (!open) {
 			return;
 		}
@@ -1050,6 +1052,7 @@ namespace studio {
 			ImGui::End();
 			return;
 		}
+		visible = true;
 
 		FrameGraphView &view = gpu ? GpuFrameGraphState : FrameGraphState;
 		frame_graph_detail::UpdateFrameGraphCounters(
@@ -2560,6 +2563,7 @@ namespace studio {
 	}
 
 	void Editor::DrawHeap() {
+		HeapVisible = false;
 		if (!ShowHeap) {
 			return;
 		}
@@ -2568,6 +2572,7 @@ namespace studio {
 			ImGui::End();
 			return;
 		}
+		HeapVisible = true;
 
 		ImGui::Checkbox("enabled", &HeapEnabled);
 		if (ImGui::IsItemHovered()) {
@@ -2908,7 +2913,7 @@ namespace studio {
 		constexpr float MIB = 1024.0f * 1024.0f;
 		const double now = engine::core::Clock::Seconds();
 
-		const bool coarseCpu = ShowHeap && HeapEnabled &&
+		const bool coarseCpu = HeapVisible && HeapEnabled &&
 							   !(HeapPrecise && engine::core::HeapProfile::IsCompiledIn());
 		if (coarseCpu && now >= CoarseHeap.NextSample) {
 			CoarseHeap.NextSample = now + 1.0;
@@ -2932,7 +2937,7 @@ namespace studio {
 		}
 
 		GpuHeapView &gpu = GpuHeapState;
-		if (ShowGpuHeap && gpu.Enabled && now >= gpu.NextSample) {
+		if (GpuHeapVisible && gpu.Enabled && now >= gpu.NextSample) {
 			gpu.NextSample = now + 1.0;
 			gpu.Totals = Renderer.MemoryStatistics();
 			gpu.LivePlot.push_back(static_cast<float>(gpu.Totals.LiveBytes) / MIB);
@@ -2950,6 +2955,7 @@ namespace studio {
 	}
 
 	void Editor::DrawGpuHeap() {
+		GpuHeapVisible = false;
 		if (!ShowGpuHeap) {
 			return;
 		}
@@ -2957,6 +2963,7 @@ namespace studio {
 			ImGui::End();
 			return;
 		}
+		GpuHeapVisible = true;
 		GpuHeapView &view = GpuHeapState;
 		ImGui::Checkbox("enabled", &view.Enabled);
 		if (ImGui::IsItemHovered()) {

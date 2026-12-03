@@ -70,7 +70,8 @@ namespace engine::core {
 		static void SetPrecise(bool precise);
 		static bool IsPrecise();
 
-		// Adds one resolved range. Ignored while disabled.
+		// Adds one resolved range. Ignored while disabled, and counted as
+		// dropped once 65536 ranges wait undrained.
 		//
 		// @param name                The pass or producer, copied and interned.
 		// @param milliseconds        Device duration.

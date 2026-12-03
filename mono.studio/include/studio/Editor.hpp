@@ -7384,6 +7384,14 @@ namespace studio {
 		bool GpuFrameGraphEnabled = true;
 		bool GpuFrameGraphPrecise = false;
 
+		// Whether each profiling panel drew its body last frame: open and not
+		// a hidden dock tab. Recording follows these, not the Show flags, so a
+		// panel tucked behind another tab costs nothing.
+		bool FrameGraphVisible = false;
+		bool GpuFrameGraphVisible = false;
+		bool HeapVisible = false;
+		bool GpuHeapVisible = false;
+
 		// What the heap panel is showing, refreshed when a reading is taken
 		// rather than when the panel repaints.
 		//

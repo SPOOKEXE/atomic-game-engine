@@ -29,6 +29,8 @@ namespace engine::core {
 			return state;
 		}
 
+		constexpr size_t MAXIMUM_PENDING = 65536;
+
 		std::atomic<bool> Enabled{false};
 		std::atomic<bool> Precise{false};
 
@@ -67,6 +69,11 @@ namespace engine::core {
 		if (!IsEnabled()) return;
 		State &state = Shared();
 		std::lock_guard lock(state.Lock);
+		// A reader that stopped draining must not let this grow without end.
+		if (state.Pending.size() >= MAXIMUM_PENDING) {
+			state.Dropped++;
+			return;
+		}
 		FrameSpan span;
 		span.Name = Intern(state, name);
 		span.StartMilliseconds = startMilliseconds >= 0.0f ? startMilliseconds : state.Cursor;
