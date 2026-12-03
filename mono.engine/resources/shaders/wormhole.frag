@@ -22,8 +22,10 @@
 //
 // Sampler 0 scene colour, 1 linear depth, 2 the drawn mouth's cube strip,
 // 3 the other mouth's strip, 4 the lens table (RG32F: side, exit angle),
-// 5 the world environment (equirect, the sky pass's image). A cube texel with
-// alpha 0 saw nothing, so the environment shows there in its world direction.
+// 5 the world environment (equirect, the sky pass's image), 6 and 7 the two
+// strips' hardware depth. A cube texel with alpha 0 saw nothing, so the
+// environment shows there in its world direction. Parallax and the mouth's
+// ambient light are described at ExitColour and MouthAmbient.
 
 #include "projection.glsl"
 #include "wormhole-surface.glsl"
@@ -37,6 +39,8 @@ layout(set = 2, binding = 2) uniform sampler2D ownCube;
 layout(set = 2, binding = 3) uniform sampler2D otherCube;
 layout(set = 2, binding = 4) uniform sampler2D lensTable;
 layout(set = 2, binding = 5) uniform sampler2D environmentImage;
+layout(set = 2, binding = 6) uniform sampler2D ownDepth;
+layout(set = 2, binding = 7) uniform sampler2D otherDepth;
 
 // `WormholeUniforms` in render/src/portal/WormholeLens.hpp.
 layout(set = 3, binding = 0) uniform WormholePass {
@@ -58,6 +62,8 @@ layout(set = 3, binding = 0) uniform WormholePass {
 	mat4 OwnToWorld;
 	mat4 OtherToWorld;
 	vec4 Sky;
+	vec4 Parallax;
+	vec4 Ambient;
 	vec4 Texel;
 } pass;
 
@@ -81,8 +87,10 @@ bool RayAt(vec2 uv, out vec3 origin, out vec3 ray) {
 	return true;
 }
 
-// The face convention of `StripCoordinate` in WormholeLens.cpp.
-vec4 CubeStripSample(sampler2D strip, vec3 direction) {
+// The face convention of `StripCoordinate` in WormholeLens.cpp: where a
+// cube-local direction lands in a strip of `size` texels, and the cosine
+// between it and its face's axis.
+vec2 CubeStripUv(vec3 direction, vec2 size, out float along) {
 	vec3 magnitude = abs(direction);
 	int face;
 	vec3 forward;
@@ -104,14 +112,44 @@ vec4 CubeStripSample(sampler2D strip, vec3 direction) {
 		right = vec3(-forward.z, 0.0, 0.0);
 		up = vec3(0.0, 1.0, 0.0);
 	}
-	float along = dot(direction, forward);
+	along = dot(direction, forward);
 	vec2 uv = vec2(0.5 + 0.5 * dot(direction, right) / along, 0.5 - 0.5 * dot(direction, up) / along);
-	vec2 size = vec2(textureSize(strip, 0));
 	float faceSize = size.y;
 	// Half a texel in from the face edge, so bilinear filtering never reads the
 	// neighbouring face in the strip.
 	vec2 texel = clamp(uv * faceSize, vec2(0.5), vec2(faceSize - 0.5));
-	return texture(strip, vec2((float(face) * faceSize + texel.x) / size.x, texel.y / size.y));
+	along /= max(length(direction), 1e-6);
+	return vec2((float(face) * faceSize + texel.x) / size.x, texel.y / size.y);
+}
+
+vec4 CubeStripSample(sampler2D strip, vec3 direction) {
+	float along;
+	return textureLod(strip, CubeStripUv(direction, vec2(textureSize(strip, 0)), along), 0.0);
+}
+
+// The strip's colour at its lowest mips: one texel per face, then a pair.
+// This is the light a mouth lets through toward `direction`.
+vec3 CubeStripAmbient(sampler2D strip, vec3 direction) {
+	int levels = textureQueryLevels(strip);
+	int level = max(levels - 2, 0);
+	float along;
+	vec2 size = vec2(textureSize(strip, level));
+	return textureLod(strip, CubeStripUv(direction, size, along), float(level)).rgb;
+}
+
+// Distance from the mouth centre to what a cube saw toward `direction`,
+// from its hardware depth (0 to 1, near CUBE_NEAR to far, `Parallax.zw`).
+float CubeStripDistance(sampler2D depthStrip, vec3 direction) {
+	float along;
+	vec2 uv = CubeStripUv(direction, vec2(textureSize(depthStrip, 0)), along);
+	float raw = textureLod(depthStrip, uv, 0.0).r;
+	float nearPlane = pass.Parallax.z;
+	float farPlane = pass.Parallax.w;
+	if (raw >= 0.999999) {
+		return farPlane;
+	}
+	float viewDistance = nearPlane * farPlane / (farPlane - raw * (farPlane - nearPlane));
+	return viewDistance / max(along, 1e-3);
 }
 
 // `CoordinateFromAngle` in LensTable.cpp, with the critical angle from rho.
@@ -267,12 +305,32 @@ MarchResult Trace(int mode, vec3 eye, vec3 ray) {
 // The colour a library exit shows. Side A is mouth A's chart; side B's chart
 // is mouth B's frame reflected (Texel.z on X and Y, always on Z), so its cube
 // is read at the reflected direction. Lost rays show where they were heading.
-vec3 ExitColour(MarchResult result) {
+vec3 ExitColour(MarchResult result, vec3 momentum) {
 	float side = abs(result.Side) < 0.5 ? result.LastSide : result.Side;
 	vec3 direction = abs(result.Side) < 0.5 ? result.LastDirection : result.Direction;
 	float drawn = pass.Mode.y;
 	vec3 local = side > 0.0 ? vec3(direction.xy * pass.Texel.z, -direction.z) : direction;
 	bool own = side * drawn > 0.0;
+	// One-step parallax: the cube is exact only for what is far from the
+	// mouth. The ray leaves the lens sphere where its exit line, which keeps
+	// the entry ray's angular momentum about the centre, crosses it; the cube's
+	// distance toward `local` says how far along that line the ray hits, and
+	// the cube is read toward that hit instead. Faded out by Parallax reach.
+	if ((own ? pass.Parallax.x : pass.Parallax.y) > 0.5 && abs(result.Side) > 0.5) {
+		float lens = pass.Throat.z;
+		vec3 closest = cross(direction, momentum);
+		vec3 leaving = closest + direction * sqrt(max(lens * lens - dot(closest, closest), 0.0));
+		vec3 start = side > 0.0 ? vec3(leaving.xy * pass.Texel.z, -leaving.z) : leaving;
+		float seen = own ? CubeStripDistance(ownDepth, local) : CubeStripDistance(otherDepth, local);
+		float reach = pass.Ambient.w * lens;
+		float weight = 1.0 - smoothstep(0.5 * reach, reach, seen);
+		float along = dot(start, local);
+		float discriminant = along * along - dot(start, start) + seen * seen;
+		if (weight > 0.0 && discriminant > 0.0) {
+			vec3 hit = start + local * (-along + sqrt(discriminant));
+			local = normalize(mix(local, normalize(hit), weight));
+		}
+	}
 	vec4 texel = own ? CubeStripSample(ownCube, local) : CubeStripSample(otherCube, local);
 	if (texel.a >= 0.5 || pass.Sky.x < 0.5) {
 		return texel.rgb;
@@ -282,6 +340,37 @@ vec3 ExitColour(MarchResult result) {
 	vec2 uv = vec2(atan(world.x, world.z) / (2.0 * PI) + 0.5, asin(clamp(world.y, -1.0, 1.0)) / -PI + 0.5);
 	vec3 sky = texture(environmentImage, uv).rgb;
 	return mix(sky, texel.rgb, clamp(texel.a * 2.0, 0.0, 1.0));
+}
+
+// Light the far world lets through a mouth onto scene geometry near it, from
+// the far cube's lowest mips toward the point (straight through the throat),
+// falling off as a sphere light of the mouth's bounding radius. Outside the
+// lens only; Ambient x is the gain, y the reach in lens radii.
+vec4 MouthAmbient(vec3 eye, vec3 ray) {
+	float rayForward = dot(pass.CameraDepth.xyz, ray);
+	if (pass.Ambient.x <= 0.0 || !(rayForward > 1e-6)) {
+		return vec4(-1.0);
+	}
+	float sceneDistance = texture(linearDepth, inUv).r;
+	float eyeDepth = dot(pass.CameraDepth, vec4(eye, 1.0));
+	vec3 point = eye + ray * ((sceneDistance - eyeDepth) / rayForward);
+	vec3 local = (pass.WorldToMouth * vec4(point, 1.0)).xyz;
+	float distanceToMouth = length(local);
+	float lens = pass.Throat.z;
+	if (distanceToMouth <= lens || distanceToMouth > pass.Ambient.y * lens) {
+		return vec4(-1.0);
+	}
+	// Straight through: the far side's chart direction, in its cube's axes.
+	vec3 heading = local / distanceToMouth;
+	float drawn = pass.Mode.y;
+	// The point sees the mouth along -heading, and that ray carries on into the far world.
+	vec3 far = drawn < 0.0 ? vec3(-heading.xy * pass.Texel.z, heading.z) : -heading;
+	vec3 light = CubeStripAmbient(otherCube, far);
+	float radius = pass.Bounds.x;
+	float falloff = (radius * radius) / (distanceToMouth * distanceToMouth);
+	falloff *= 1.0 - smoothstep(0.5 * pass.Ambient.y * lens, pass.Ambient.y * lens, distanceToMouth);
+	vec4 scene = texture(sceneColour, inUv);
+	return vec4(scene.rgb * (1.0 + pass.Ambient.x * light * falloff), scene.a);
 }
 
 // Whether the scene point this pixel shows is a throat rider, which the main
@@ -318,26 +407,27 @@ void main() {
 	if (!RayAt(inUv, eye, ray)) {
 		discard;
 	}
+	vec3 momentum = vec3(0.0);
 	if (mode != 3) {
 		vec3 origin = (pass.WorldToMouth * vec4(eye, 1.0)).xyz;
 		vec3 direction = normalize(mat3(pass.WorldToMouth) * ray);
+		momentum = cross(origin, direction);
 		float lens = pass.Throat.z;
 		float along = dot(origin, direction);
 		float discriminant = along * along - dot(origin, origin) + lens * lens;
-		if (discriminant < 0.0) {
-			discard;
-		}
-		float exit = -along + sqrt(discriminant);
-		if (exit < 0.0) {
-			discard;
-		}
-		float enter = max(-along - sqrt(discriminant), 0.0);
+		float exit = -along + sqrt(max(discriminant, 0.0));
+		float enter = max(-along - sqrt(max(discriminant, 0.0)), 0.0);
 		// Geometry nearer than the lens sphere stays in front of the mouth.
 		float sceneDistance = texture(linearDepth, inUv).r;
 		float eyeDepth = dot(pass.CameraDepth, vec4(eye, 1.0));
 		float rayForward = dot(pass.CameraDepth.xyz, ray);
-		if (sceneDistance <= eyeDepth + rayForward * enter) {
-			discard;
+		if (discriminant < 0.0 || exit < 0.0 || sceneDistance <= eyeDepth + rayForward * enter) {
+			vec4 lit = pass.Mode.w > 0.5 ? vec4(-1.0) : MouthAmbient(eye, ray);
+			if (lit.a < 0.0) {
+				discard;
+			}
+			outColour = lit;
+			return;
 		}
 	}
 
@@ -349,7 +439,7 @@ void main() {
 		outColour = EncodeExit(result);
 		return;
 	}
-	vec3 colour = ExitColour(result);
+	vec3 colour = ExitColour(result, momentum);
 	// Where neighbouring rays scatter (deep in a pinched throat) one ray per
 	// pixel is noise. A ray that took most of the step budget is in that
 	// region, so it is averaged with three more at the pixel's other corners:
@@ -360,7 +450,9 @@ void main() {
 			vec3 cornerEye;
 			vec3 cornerRay;
 			if (RayAt(inUv + offsets[corner] * pass.Texel.xy, cornerEye, cornerRay)) {
-				colour += ExitColour(Trace(mode, cornerEye, cornerRay));
+				vec3 cornerMomentum = mode == 3 ? vec3(0.0)
+					: cross((pass.WorldToMouth * vec4(cornerEye, 1.0)).xyz, normalize(mat3(pass.WorldToMouth) * cornerRay));
+				colour += ExitColour(Trace(mode, cornerEye, cornerRay), cornerMomentum);
 			} else {
 				colour += colour / float(corner + 1);
 			}

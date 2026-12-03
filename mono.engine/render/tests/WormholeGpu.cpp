@@ -33,6 +33,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <glm/gtc/packing.hpp>
+#include <glm/gtx/quaternion.hpp>
 
 #include <algorithm>
 #include <array>
@@ -642,6 +643,12 @@ namespace {
 	// Added to the neighbours, so frames that barely change (a far wall
 	// sliding a few texels) are not divisors that turn noise into a pop.
 	constexpr double FLIGHT_POP_FLOOR = 0.005;
+	// Past the ambient light's reach, in lens radii, with a margin for the floor
+	// point a pixel centre stands for.
+	constexpr double WORMHOLE_AMBIENT_REACH_TEST = 4.5;
+	// The share of a near object's on-screen shift (against the reference
+	// march) left after the parallax step; measured 0.46 at 64 px.
+	constexpr double PARALLAX_REMAINING = 0.6;
 
 	// One eye flown along +Z through mouth A of a pair whose mouth B has the
 	// same orientation, stepped the way `physics::TraverseWormholeCameras`
@@ -1116,4 +1123,268 @@ TEST_CASE("a mouth's cube shows the sky and transparent parts beyond it", "[rend
 	// opaque-only cube left it out entirely.
 	CHECK(glm::length(tinted - through) > 0.1f * glm::length(through));
 	CHECK(tinted.r / std::max(tinted.b, 1e-4f) > 1.15f * through.r / std::max(through.b, 1e-4f));
+}
+
+namespace {
+	// A unit card mesh facing +Z, for the phase 7 cases.
+	core::Name AddCard(FixtureDevice &fixture, const char *name) {
+		const core::Name card(name);
+		assets::MeshData mesh;
+		mesh.Vertices = {
+			{{-1.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 1.0f}},
+			{{1.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 1.0f}},
+			{{1.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f}},
+			{{-1.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f}},
+		};
+		mesh.Indices = {0, 1, 2, 0, 2, 3};
+		mesh.ComputeBounds();
+		REQUIRE(fixture.Render.AddMesh(card, mesh));
+		return card;
+	}
+
+	bool Green(const glm::vec4 &pixel) {
+		return pixel.g > 2.0f * pixel.r && pixel.g > 2.0f * pixel.b;
+	}
+}
+
+TEST_CASE("an object near the far mouth is seen through the lens where the reference march puts it", "[render][gpu][wormhole][.]") {
+	test_support::SetWormholeSynchronousBakeForTests(true);
+	struct Reset {
+		~Reset() { test_support::SetWormholeSynchronousBakeForTests(false); }
+	} reset;
+	FixtureDevice fixture;
+	fixture.Initialise();
+	const core::Name pipeline("wormhole.gpu.parallax");
+	InstallPipeline(fixture.Render, pipeline);
+	const core::Name card = AddCard(fixture, "wormhole.gpu.parallax.card");
+
+	// A green card, both faces, 2 studs behind mouth B and off its axis,
+	// and grey walls far behind both mouths.
+	const core::Vector3 mouthB{200.0f, 0.0f, 0.0f};
+	const core::Vector3 cardCentre = mouthB + core::Vector3{0.8f, 0.0f, -2.0f};
+	const float cardHalf = 0.6f;
+	std::array<scene::DrawInstance, 4> instances{};
+	for (size_t index = 0; index < 2; ++index) {
+		scene::DrawInstance &wall = instances[index];
+		wall.Source = 10 + index;
+		wall.Mesh = card;
+		wall.Frame.Position = {index == 0 ? 0.0f : 200.0f, 0.0f, -60.0f};
+		wall.HalfExtent = {120.0f, 120.0f, 0.01f};
+		wall.Tint = {0.5f, 0.5f, 0.5f};
+		wall.CastShadow = false;
+	}
+	for (size_t face = 0; face < 2; ++face) {
+		scene::DrawInstance &near = instances[2 + face];
+		near.Source = 20 + face;
+		near.Mesh = card;
+		near.Frame = core::CFrame(
+			cardCentre,
+			face == 0 ? glm::quat(1, 0, 0, 0) : glm::angleAxis(std::numbers::pi_v<float>, glm::vec3(0, 1, 0))
+		);
+		near.HalfExtent = {cardHalf, cardHalf, 0.01f};
+		near.Tint = {0.05f, 1.0f, 0.05f};
+		near.CastShadow = false;
+	}
+	constexpr uint32_t SIDE = 64;
+	SceneTarget target{SIDE, SIDE};
+	View view;
+	view.World = 436;
+	view.WorldName = core::Name("wormhole.gpu.parallax.world");
+	view.Pipeline = pipeline;
+	view.Target = &target;
+	view.Camera.FieldOfViewRadians = 0.5f;
+	view.Camera.NearPlane = 0.05f;
+	view.Camera.FarPlane = 400.0f;
+	view.Instances = std::span(instances);
+	view.OverrideLighting = true;
+	const core::Vector3 eye{1.5f, 0.1f, 3.0f};
+	view.CameraFrame = core::CFrame::LookAt(eye, {0.0f, 0.0f, 0.0f});
+	scene::WormholeState pair;
+	pair.FrameB = core::CFrame{mouthB};
+	pair.EntityA = 1;
+	pair.EntityB = 2;
+	pair.Size = {1.0f, 1.0f, 1.0f};
+	pair.Depth = 0.25f;
+	pair.Softness = 0.1f;
+	view.Lighting.Wormholes[0] = pair;
+	view.Lighting.WormholeCount = 1;
+	const auto render = [&](bool parallax) {
+		test_support::SetWormholeParallaxDisabledForTests(!parallax);
+		view.Damage.Scene = true;
+		OverlayImage overlay;
+		for (int frame = 0; frame < 3; ++frame)
+			(void)fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+		test_support::SetWormholeParallaxDisabledForTests(false);
+		return CaptureHalf(fixture.Render, OUTPUT, SIDE, SIDE);
+	};
+	const auto corrected = render(true);
+	const auto uncorrected = render(false);
+
+	// The reference: march each pixel's ray, carry it on from where it leaves
+	// on side B, and see whether it meets the card.
+	const wormhole::WormholeShape shape = wormhole::Sanitized({
+		.Kind = wormhole::ShapeKind::Sphere, .Size = {1.0, 1.0, 1.0}, .Depth = 0.25, .Softness = 0.1
+	});
+	const double lens = wormhole::DefaultLensRadius(shape);
+	const glm::mat4 inverse =
+		glm::inverse(scene::ResolveCamera(view.CameraFrame, view.Camera, 1.0f).ViewProjection);
+	std::vector<uint8_t> reference(SIDE * SIDE, 0);
+	size_t expected = 0;
+	for (uint32_t y = 0; y < SIDE; ++y) {
+		for (uint32_t x = 0; x < SIDE; ++x) {
+			const glm::vec2 uv{(float(x) + 0.5f) / SIDE, (float(y) + 0.5f) / SIDE};
+			const glm::vec4 far = inverse * glm::vec4(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f, 0.5f, 1.0f);
+			const glm::dvec3 origin{eye.X, eye.Y, eye.Z};
+			const glm::dvec3 direction = glm::normalize(glm::dvec3(far) / double(far.w) - origin);
+			const wormhole::MarchExit exit = wormhole::March(
+				shape, lens,
+				{wormhole::MouthSide::A, {origin.x, origin.y, origin.z}, {direction.x, direction.y, direction.z}},
+				wormhole::ReferenceSettings(shape)
+			);
+			if (exit.Lost || exit.Side != wormhole::MouthSide::B) continue;
+			// Side B's chart is mouth B's frame reflected through its centre.
+			const glm::dvec3 start = glm::dvec3(mouthB.X, mouthB.Y, mouthB.Z) -
+									 glm::dvec3(exit.Position.X, exit.Position.Y, exit.Position.Z);
+			const glm::dvec3 heading = -glm::dvec3(exit.Direction.X, exit.Direction.Y, exit.Direction.Z);
+			if (!(std::abs(heading.z) > 1e-6)) continue;
+			const double t = (double(cardCentre.Z) - start.z) / heading.z;
+			const glm::dvec3 at = start + heading * t;
+			const bool hit =
+				t > 0.0 && std::abs(at.x - cardCentre.X) <= cardHalf && std::abs(at.y - cardCentre.Y) <= cardHalf;
+			reference[y * SIDE + x] = hit ? 1 : 0;
+			expected += hit ? 1 : 0;
+		}
+	}
+	// Where the card is drawn: the centre of its pixels.
+	const auto centroid = [&](auto &&inside) {
+		glm::dvec2 sum{0.0};
+		size_t count = 0;
+		for (size_t index = 0; index < reference.size(); ++index) {
+			if (!inside(index)) continue;
+			sum += glm::dvec2(double(index % SIDE), double(index / SIDE));
+			++count;
+		}
+		return count ? sum / double(count) : glm::dvec2(-1000.0);
+	};
+	const glm::dvec2 expectedAt = centroid([&](size_t index) { return reference[index] != 0; });
+	const double correctedError =
+		glm::length(centroid([&](size_t index) { return Green(corrected[index]); }) - expectedAt);
+	const double uncorrectedError =
+		glm::length(centroid([&](size_t index) { return Green(uncorrected[index]); }) - expectedAt);
+	std::cout << "wormhole parallax: expected=" << expected << " centre error corrected=" << correctedError
+			  << " px, uncorrected=" << uncorrectedError << " px\n";
+	REQUIRE(expected > 20);
+	// One step corrects most of the shift a cube at the mouth centre makes
+	// for something two studs away; the rest is the step's own error.
+	CHECK(correctedError < PARALLAX_REMAINING * uncorrectedError);
+	CHECK(correctedError < 2.0);
+}
+
+TEST_CASE("geometry near a mouth is lit by the far world's light", "[render][gpu][wormhole][.]") {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	const core::Name pipeline("wormhole.gpu.ambient");
+	InstallPipeline(fixture.Render, pipeline);
+	const core::Name card = AddCard(fixture, "wormhole.gpu.ambient.card");
+	// A grey floor under mouth A; a red room around mouth B.
+	std::vector<scene::DrawInstance> instances;
+	scene::DrawInstance floor;
+	floor.Source = 30;
+	floor.Mesh = card;
+	floor.Frame = core::CFrame(core::Vector3{0.0f, -2.5f, 0.0f}, glm::angleAxis(-std::numbers::pi_v<float> / 2, glm::vec3(1, 0, 0)));
+	floor.HalfExtent = {30.0f, 30.0f, 0.01f};
+	floor.Tint = {0.6f, 0.6f, 0.6f};
+	floor.CastShadow = false;
+	instances.push_back(floor);
+	const std::array<core::Vector3, 6> normals{{{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}};
+	for (const core::Vector3 &normal : normals) {
+		scene::DrawInstance wall;
+		wall.Source = 40 + instances.size();
+		wall.Mesh = card;
+		const glm::vec3 inward(-normal.X, -normal.Y, -normal.Z);
+		const glm::quat facing = glm::rotation(glm::vec3(0, 0, 1), inward);
+		wall.Frame = core::CFrame(core::Vector3{200.0f, 0.0f, 0.0f} + normal * 8.0f, facing);
+		wall.HalfExtent = {8.0f, 8.0f, 0.01f};
+		wall.Tint = {1.0f, 0.05f, 0.05f};
+		wall.EmissiveTint = {1.0f, 0.05f, 0.05f};
+		wall.EmissiveStrength = 2.0f;
+		wall.CastShadow = false;
+		instances.push_back(wall);
+	}
+	constexpr uint32_t SIDE = 64;
+	SceneTarget target{SIDE, SIDE};
+	View view;
+	view.World = 437;
+	view.WorldName = core::Name("wormhole.gpu.ambient.world");
+	view.Pipeline = pipeline;
+	view.Target = &target;
+	view.Camera.FieldOfViewRadians = 1.0f;
+	view.Camera.NearPlane = 0.05f;
+	view.Camera.FarPlane = 400.0f;
+	view.Instances = std::span(instances);
+	view.OverrideLighting = true;
+	view.CameraFrame = core::CFrame::LookAt({0.0f, 3.0f, 8.0f}, {0.0f, -2.5f, 0.0f});
+	scene::WormholeState pair;
+	pair.FrameB = core::CFrame{core::Vector3{200.0f, 0.0f, 0.0f}};
+	pair.EntityA = 1;
+	pair.EntityB = 2;
+	pair.Size = {1.0f, 1.0f, 1.0f};
+	pair.Depth = 0.25f;
+	pair.Softness = 0.1f;
+	view.Lighting.Wormholes[0] = pair;
+
+	const auto render = [&](bool mouth) {
+		view.Lighting.WormholeCount = mouth ? 1 : 0;
+		view.Damage.Scene = true;
+		OverlayImage overlay;
+		for (int frame = 0; frame < 3; ++frame)
+			(void)fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+		return CaptureHalf(fixture.Render, OUTPUT, SIDE, SIDE);
+	};
+	const auto plain = render(false);
+	const auto lit = render(true);
+	// Floor pixels whose ray misses the lens, by how far their floor point is
+	// from the mouth in lens radii.
+	const wormhole::WormholeShape shape = wormhole::Sanitized(
+		{.Kind = wormhole::ShapeKind::Sphere, .Size = {1.0, 1.0, 1.0}, .Depth = 0.25, .Softness = 0.1}
+	);
+	const double lens = wormhole::DefaultLensRadius(shape);
+	const glm::mat4 inverse =
+		glm::inverse(scene::ResolveCamera(view.CameraFrame, view.Camera, 1.0f).ViewProjection);
+	const glm::dvec3 origin{0.0, 3.0, 8.0};
+	size_t near = 0;
+	size_t nearRedder = 0;
+	size_t far = 0;
+	size_t farSame = 0;
+	for (uint32_t y = 0; y < SIDE; ++y) {
+		for (uint32_t x = 0; x < SIDE; ++x) {
+			const glm::vec2 uv{(float(x) + 0.5f) / SIDE, (float(y) + 0.5f) / SIDE};
+			const glm::vec4 clip = inverse * glm::vec4(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f, 0.5f, 1.0f);
+			const glm::dvec3 ray = glm::normalize(glm::dvec3(clip) / double(clip.w) - origin);
+			const double along = -glm::dot(origin, ray);
+			if (glm::length(origin + ray * along) < lens * 1.05 && along > 0.0) continue;
+			if (!(ray.y < -1e-3)) continue;
+			const glm::dvec3 point = origin + ray * ((-2.5 - origin.y) / ray.y);
+			const double distance = glm::length(point) / lens;
+			const glm::vec3 before(plain[y * SIDE + x]);
+			const glm::vec3 after(lit[y * SIDE + x]);
+			if (distance < 2.0) {
+				++near;
+				nearRedder += after.r > before.r * 1.05f && after.r / std::max(after.g, 1e-4f) >
+															before.r / std::max(before.g, 1e-4f)
+								  ? 1
+								  : 0;
+			} else if (distance > WORMHOLE_AMBIENT_REACH_TEST) {
+				++far;
+				farSame += glm::length(after - before) <= 1e-3f + 0.01f * glm::length(before) ? 1 : 0;
+			}
+		}
+	}
+	std::cout << "wormhole ambient: near=" << near << " redder=" << nearRedder << " far=" << far
+			  << " unchanged=" << farSame << '\n';
+	REQUIRE(near > 10);
+	REQUIRE(far > 10);
+	// Red light from the far room reddens the floor near the mouth, and only there.
+	CHECK(nearRedder * 10 >= near * 9);
+	CHECK(farSame == far);
 }

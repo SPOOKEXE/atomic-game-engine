@@ -25,6 +25,12 @@
 // strip is black; after that, a face that has not been refreshed keeps its
 // last import.
 //
+// A cube captured here keeps its depth, which the lens reads for a one-step
+// parallax correction of what it saw within WORMHOLE_PARALLAX_REACH lens radii,
+// and its colour mips, whose lowest levels light scene geometry within
+// WORMHOLE_AMBIENT_REACH lens radii of the other mouth (each mouth's draw is
+// scissored to that sphere; where two overlap the nearer mouth's light wins).
+//
 // When the camera is itself a rider (`WorldLighting::WormholeEye`), its pair
 // is drawn as one full-screen march from the eye's surface point instead of
 // per mouth, so an eye walking through a throat never switches route.
@@ -46,6 +52,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cstring>
 #include <future>
@@ -62,6 +69,7 @@ namespace engine::render {
 
 		std::atomic_bool WormholeExitOutputForTests = false;
 		std::atomic_bool WormholeSynchronousBakeForTests = false;
+		std::atomic_bool WormholeParallaxDisabledForTests = false;
 
 		// The inputs a sphere's lens table depends on.
 		struct LensKey {
@@ -82,6 +90,10 @@ namespace engine::render {
 		WormholeExitOutputForTests.store(enabled, std::memory_order_relaxed);
 	}
 
+	void test_support::SetWormholeParallaxDisabledForTests(bool disabled) {
+		WormholeParallaxDisabledForTests.store(disabled, std::memory_order_relaxed);
+	}
+
 	void test_support::SetWormholeSynchronousBakeForTests(bool enabled) {
 		WormholeSynchronousBakeForTests.store(enabled, std::memory_order_relaxed);
 	}
@@ -96,6 +108,9 @@ namespace engine::render {
 		core::CFrame Frame;
 		uint64_t UsedFrame = 0;
 		bool Captured = false;
+		// Captured here, so Depth holds what each texel saw; a far world's
+		// faces arrive without it.
+		bool HasDepth = false;
 	};
 
 	// One sphere lens table: baked on a worker, uploaded once, then sampled.
@@ -171,12 +186,15 @@ namespace engine::render {
 			colour.width = face * uint32_t(CUBE_FACES);
 			colour.height = face;
 			colour.layer_count_or_depth = 1;
-			colour.num_levels = 1;
+			// Down to one texel per face, which the mouth's ambient light reads.
+			colour.num_levels = uint32_t(std::bit_width(face));
 			colour.sample_count = SDL_GPU_SAMPLECOUNT_1;
 			cube.Colour = gpu::CreateTexture(resources.Device, &colour);
 			SDL_GPUTextureCreateInfo depth = colour;
 			depth.format = depthFormat;
-			depth.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+			depth.num_levels = 1;
+			// Sampled by the lens pass for parallax.
+			depth.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
 			cube.Depth = gpu::CreateTexture(resources.Device, &depth);
 			if (!cube.Colour || !cube.Depth) {
 				ENGINE_ERROR("wormhole cube {}x{}: {}", colour.width, colour.height, SDL_GetError());
@@ -472,6 +490,8 @@ namespace engine::render {
 					}
 					cube->Frame = mouthFrame;
 					cube->Captured = cube->Captured || landed == CUBE_FACES;
+					cube->HasDepth = false;
+					if (landed != 0) SDL_GenerateMipmapsForGPUTexture(Command, cube->Colour);
 					core::Metrics::Count("render.wormhole.far_faces", landed);
 					continue;
 				}
@@ -493,7 +513,7 @@ namespace engine::render {
 				// Alpha 0 where nothing was drawn: the lens shows the sky there.
 				const SDL_FColor clear{State->FogColour.r, State->FogColour.g, State->FogColour.b, 0.0f};
 				SDL_GPURenderPass *pass = OpenScenePass(
-					cube->Colour, cube->Depth, false, &whole, SceneLights, &clear, WorldColourTarget::Hdr
+					cube->Colour, cube->Depth, false, &whole, SceneLights, &clear, WorldColourTarget::Hdr, true
 				);
 				if (!pass) return false;
 				const LightingUniforms lighting = LightingAt(mouthFrame.Position, 0, 1);
@@ -541,7 +561,9 @@ namespace engine::render {
 				}
 				SDL_EndGPURenderPass(pass);
 				State->ActivePipeline = nullptr;
+				SDL_GenerateMipmapsForGPUTexture(Command, cube->Colour);
 				cube->Captured = true;
+				cube->HasDepth = true;
 				capturedTexels += uint64_t(cube->Face) * cube->Face * CUBE_FACES;
 			}
 			cubes[index] = {resources.Find(viewport, pair.EntityA), resources.Find(viewport, pair.EntityB)};
@@ -601,8 +623,13 @@ namespace engine::render {
 			SDL_GPUTextureSamplerBinding{fallback, State->SurfaceSampler},
 			SDL_GPUTextureSamplerBinding{fallback, resources.Nearest},
 			SDL_GPUTextureSamplerBinding{environment.IsValid() ? environment.Texture : fallback, State->SurfaceSampler},
+			SDL_GPUTextureSamplerBinding{fallback, resources.Nearest},
+			SDL_GPUTextureSamplerBinding{fallback, resources.Nearest},
 		};
 		uniforms.Sky = glm::vec4(environment.IsValid() ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
+		const bool parallax = !WormholeParallaxDisabledForTests.load(std::memory_order_relaxed);
+		uniforms.Ambient =
+			glm::vec4(WORMHOLE_AMBIENT_GAIN, WORMHOLE_AMBIENT_REACH, 0.0f, parallax ? WORMHOLE_PARALLAX_REACH : 0.0f);
 		SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), uint32_t(bindings.size()));
 		SDL_PushGPUFragmentUniformData(Command, 0, &uniforms, sizeof(uniforms));
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
@@ -647,7 +674,16 @@ namespace engine::render {
 			bindings[2].texture = own ? own->Colour : fallback;
 			bindings[3].texture = other ? other->Colour : fallback;
 			bindings[4].texture = table ? table->Texture : fallback;
-			const MouthFootprint &footprint = draw.Plan->Mouths[draw.Mouth];
+			bindings[6].texture = own && own->HasDepth ? own->Depth : fallback;
+			bindings[7].texture = other && other->HasDepth ? other->Depth : fallback;
+			uniforms.Parallax = glm::vec4(
+				own && own->HasDepth ? 1.0f : 0.0f, other && other->HasDepth ? 1.0f : 0.0f, CUBE_NEAR, farPlane
+			);
+			// The ambient light reaches past the lens, so the draw covers its sphere.
+			const MouthFootprint footprint = FootprintOf(
+				mouthFrame, float(lens) * WORMHOLE_AMBIENT_REACH, Matrices.ViewProjection, eye, output.Width,
+				output.Height
+			);
 			const SDL_Rect scissor{
 				footprint.Rect.X, footprint.Rect.Y, footprint.Rect.Width, footprint.Rect.Height
 			};
@@ -687,6 +723,11 @@ namespace engine::render {
 				bindings[2].texture = cubeA ? cubeA->Colour : fallback;
 				bindings[3].texture = cubeB ? cubeB->Colour : fallback;
 				bindings[4].texture = fallback;
+				bindings[6].texture = cubeA && cubeA->HasDepth ? cubeA->Depth : fallback;
+				bindings[7].texture = cubeB && cubeB->HasDepth ? cubeB->Depth : fallback;
+				uniforms.Parallax = glm::vec4(
+					cubeA && cubeA->HasDepth ? 1.0f : 0.0f, cubeB && cubeB->HasDepth ? 1.0f : 0.0f, CUBE_NEAR, farPlane
+				);
 				SDL_SetGPUScissor(pass, &whole);
 				SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), uint32_t(bindings.size()));
 				SDL_PushGPUFragmentUniformData(Command, 0, &uniforms, sizeof(uniforms));

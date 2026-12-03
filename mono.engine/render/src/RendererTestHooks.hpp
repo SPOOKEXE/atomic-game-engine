@@ -31,5 +31,7 @@ namespace engine::render::test_support {
 	// Sphere lens tables bake on the recording thread instead of a worker, so
 	// the first frame already uses the table.
 	void SetWormholeSynchronousBakeForTests(bool enabled);
+	// Turns the wormhole cubes' parallax correction off, to measure what it buys.
+	void SetWormholeParallaxDisabledForTests(bool disabled);
 	bool ConsumeFrameBatchSubmissionFailureForTests();
 }

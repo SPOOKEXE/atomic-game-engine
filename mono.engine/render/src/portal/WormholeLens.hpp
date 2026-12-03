@@ -196,11 +196,24 @@ namespace engine::render {
 		glm::mat4 OtherToWorld{1.0f};
 		// x 1 when the environment image is bound.
 		glm::vec4 Sky{0.0f};
+		// x, y 1 when the drawn and the other mouth's cubes have depth; z, w
+		// the cube near and far planes.
+		glm::vec4 Parallax{0.0f};
+		// x the mouth ambient gain (0 off), y its reach in lens radii, w the
+		// parallax reach in lens radii.
+		glm::vec4 Ambient{0.0f};
 		// xy one pixel in UV, for the corner rays where the throat speckles;
 		// z the sign side B's chart reflection puts on X and Y (Z is always
 		// reflected): -1 for a sphere, +1 otherwise.
 		glm::vec4 Texel{0.0f};
 	};
+
+	// Light the far world lets through a mouth onto nearby geometry: the gain
+	// on the far cube's lowest mips, and how many lens radii it reaches.
+	inline constexpr float WORMHOLE_AMBIENT_GAIN = 1.0f;
+	inline constexpr float WORMHOLE_AMBIENT_REACH = 4.0f;
+	// Parallax correction applies to what a cube saw within this many lens radii.
+	inline constexpr float WORMHOLE_PARALLAX_REACH = 6.0f;
 
 	// Rider spheres the lens pass reads (`WormholeUniforms::Riders`).
 	inline constexpr size_t MAX_WORMHOLE_RIDER_SPHERES = 8;

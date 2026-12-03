@@ -12,6 +12,12 @@
 // once it is on a flat sheet outside the capture region, placed through the
 // mouth with mapped velocity and orientation.
 //
+// Moving mouths: a mouth's velocity over the tick comes from its
+// `PreviousTransform`. A body's velocity is taken relative to the entry mouth
+// and given the exit mouth's on release, vB = uB + R (vA - uA) and
+// wB = omegaB + R (wA - omegaA); a segment is captured against the mouth where it
+// was at the tick's start, so a moving mouth sweeps up what it passes.
+//
 // Charts: side A is mouth A's frame, side B is mouth B's frame reflected by
 // `wormhole::ChartReflection` (`scene::WormholeRider`). The w = 0 crossing is recorded in
 // `scene::WormholeCrossingLog` as Offer, Commit past a band of a quarter of the
