@@ -234,3 +234,132 @@ end
 	REQUIRE(ran);
 	CHECK(std::string(store.InstanceNameOf(engine::scene::WorkspaceOf(store)).Text()) == "true true true true true true true true true");
 }
+
+// `NearestOnTriangles` and `FacingTriangles` against the plugin's
+// `RestSurface.project` and `RestSurface.facing`, copied as they are, on a
+// bumpy grid split into two groups.
+TEST_CASE("the rest-surface kernels match RestSurface's Luau exactly", "[scripting][geometrykernels]") {
+	engine::scene::EnsureClassTree();
+	engine::scene::RegisterSceneComponents();
+	engine::ecs::Store store("restsurface");
+	const auto runtime = engine::script::MakeRuntime(store, engine::script::Language::Luau);
+	REQUIRE(runtime != nullptr);
+	const bool ran = runtime->Run(R"LUAU(
+		local FACING = 0.15
+		-- A 9 x 9 grid with a bump; vertices left of x = 4 are group 1, the rest group 2.
+		local n, positions, groups, values = 81, {}, {}, {}
+		for y = 0, 8 do
+			for x = 0, 8 do
+				table.insert(positions, { x * 1.1, math.sin(x * 0.7) * math.cos(y * 0.5) * 1.3, y * 0.9 })
+				table.insert(groups, if x < 4 then 1 else 2)
+				table.insert(values, (x * 7 + y * 3) % 11 / 10)
+			end
+		end
+		local tris = {}
+		for y = 0, 7 do
+			for x = 0, 7 do
+				local a = y * 9 + x
+				table.insert(tris, { a, a + 9, a + 1 })
+				table.insert(tris, { a + 1, a + 9, a + 10 })
+			end
+		end
+		local mesh = buffer.create(n * 12 + #tris * 12 + n)
+		for i, p in positions do for k = 1, 3 do buffer.writef32(mesh, (i - 1) * 12 + (k - 1) * 4, p[k]) end end
+		for i, t in tris do for k = 1, 3 do buffer.writeu32(mesh, n * 12 + (i - 1) * 12 + (k - 1) * 4, t[k]) end end
+		for i, g in groups do buffer.writeu8(mesh, n * 12 + #tris * 12 + i - 1, g) end
+		local function rest(v) return buffer.readf32(mesh, v * 12), buffer.readf32(mesh, v * 12 + 4), buffer.readf32(mesh, v * 12 + 8) end
+		local fats = buffer.create(n * 8)
+		for i, v in values do buffer.writef64(fats, (i - 1) * 8, v) end
+
+		local function closestOnTriangle(x, y, z, t)
+			local ax, ay, az = t[1], t[2], t[3]
+			local ux, uy, uz = t[4] - ax, t[5] - ay, t[6] - az
+			local vx, vy, vz = t[7] - ax, t[8] - ay, t[9] - az
+			local px, py, pz = x - ax, y - ay, z - az
+			local uu, uv, vv = ux * ux + uy * uy + uz * uz, ux * vx + uy * vy + uz * vz, vx * vx + vy * vy + vz * vz
+			local pu, pv = px * ux + py * uy + pz * uz, px * vx + py * vy + pz * vz
+			local det = uu * vv - uv * uv
+			if det > 1e-12 then
+				local a, b = (vv * pu - uv * pv) / det, (uu * pv - uv * pu) / det
+				if a >= 0 and b >= 0 and a + b <= 1 then
+					return ax + ux * a + vx * b, ay + uy * a + vy * b, az + uz * a + vz * b
+				end
+			end
+			local bestX, bestY, bestZ, best = ax, ay, az, math.huge
+			for e = 0, 2 do
+				local i, j = e * 3, ((e + 1) % 3) * 3
+				local ex, ey, ez = t[j + 1] - t[i + 1], t[j + 2] - t[i + 2], t[j + 3] - t[i + 3]
+				local ll = ex * ex + ey * ey + ez * ez
+				local s = if ll > 0 then math.clamp(((x - t[i + 1]) * ex + (y - t[i + 2]) * ey + (z - t[i + 3]) * ez) / ll, 0, 1) else 0
+				local qx, qy, qz = t[i + 1] + ex * s, t[i + 2] + ey * s, t[i + 3] + ez * s
+				local d = (x - qx) ^ 2 + (y - qy) ^ 2 + (z - qz) ^ 2
+				if d < best then
+					bestX, bestY, bestZ, best = qx, qy, qz, d
+				end
+			end
+			return bestX, bestY, bestZ
+		end
+		local function facing(ids, ox, oy, oz)
+			local list = {}
+			for _, tri in tris do
+				local a, b, c = tri[1], tri[2], tri[3]
+				if ids[groups[a + 1]] then
+					local ax, ay, az = rest(a)
+					local bx, by, bz = rest(b)
+					local cx, cy, cz = rest(c)
+					local nx = (by - ay) * (cz - az) - (bz - az) * (cy - ay)
+					local ny = (bz - az) * (cx - ax) - (bx - ax) * (cz - az)
+					local nz = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+					local l = math.sqrt(nx * nx + ny * ny + nz * nz)
+					if l > 0 and (nx * ox + ny * oy + nz * oz) / l > FACING then
+						table.insert(list, { ax, ay, az, bx, by, bz, cx, cy, cz, values[a + 1], l / 2 })
+					end
+				end
+			end
+			return list
+		end
+		local function project(triangles, x, y, z)
+			local bx, by, bz, fat, best = x, y, z, 0, math.huge
+			for _, t in triangles do
+				local corner = math.sqrt((t[1] - x) ^ 2 + (t[2] - y) ^ 2 + (t[3] - z) ^ 2) - 4
+				if corner < 0 or corner * corner < best then
+					local qx, qy, qz = closestOnTriangle(x, y, z, t)
+					local d = (qx - x) ^ 2 + (qy - y) ^ 2 + (qz - z) ^ 2
+					if d < best then
+						bx, by, bz, fat, best = qx, qy, qz, t[10], d
+					end
+				end
+			end
+			return bx, by, bz, fat
+		end
+
+		local results = {}
+		local streams = { positions = 0, triangles = n * 12, triangleCount = #tris, groups = n * 12 + #tris * 12 }
+		for _, case in { { { [1] = true }, 0, 1, 0.2 }, { { [2] = true }, 0.3, 1, -0.4 }, { { [1] = true, [2] = true }, 0.9, 1, 0.3 } } do
+			local list = facing(case[1], case[2], case[3], case[4])
+			local selected = buffer.create(256)
+			for id in case[1] do buffer.writeu8(selected, id, 1) end
+			local kept = GeometryKernels.FacingTriangles(mesh, streams, selected, fats, case[2], case[3], case[4], FACING)
+			local same = kept ~= nil and buffer.len(kept) == #list * 88
+			if same then
+				for i, t in list do for k = 1, 11 do same = same and buffer.readf64(kept, ((i - 1) * 11 + k - 1) * 8) == t[k] end end
+			end
+			-- Points above, below and beside the surface.
+			if same and #list > 0 then
+				for _, p in { { 2, 3, 2 }, { 7.4, -2, 5.1 }, { -3, 0.4, 9.9 }, { 4.4, 0.1, 3.3 } } do
+					local ax, ay, az, af = project(list, p[1], p[2], p[3])
+					local bx, by, bz, bf = GeometryKernels.NearestOnTriangles(kept, #list, 11, p[1], p[2], p[3], 4)
+					same = same and ax == bx and ay == by and az == bz and af == bf
+				end
+			end
+			table.insert(results, `{same}:{#list}`)
+		end
+		workspace.Name = table.concat(results, " ")
+	)LUAU");
+	INFO(runtime->LastError());
+	REQUIRE(ran);
+	const std::string answer(store.InstanceNameOf(engine::scene::WorkspaceOf(store)).Text());
+	INFO(answer);
+	CHECK(answer.find("false") == std::string::npos);
+	CHECK(answer.find(":0") == std::string::npos);
+}

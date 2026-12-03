@@ -302,4 +302,129 @@ namespace engine::script::geometry_kernels {
 			Write(positions, i, pts[i]);
 		return int64_t(pts.size());
 	}
+
+	namespace {
+		// Closest point to (x, y, z) on triangle t (nine f64), as
+		// `RestSurface`'s Luau does it: the interior by barycentrics, else the
+		// nearest of the three edges, first edge first on a tie.
+		void ClosestOnTriangle(double x, double y, double z, const double *t, double &ox, double &oy, double &oz) {
+			const double ax = t[0], ay = t[1], az = t[2];
+			const double ux = t[3] - ax, uy = t[4] - ay, uz = t[5] - az;
+			const double vx = t[6] - ax, vy = t[7] - ay, vz = t[8] - az;
+			const double px = x - ax, py = y - ay, pz = z - az;
+			const double uu = ux * ux + uy * uy + uz * uz, uv = ux * vx + uy * vy + uz * vz, vv = vx * vx + vy * vy + vz * vz;
+			const double pu = px * ux + py * uy + pz * uz, pv = px * vx + py * vy + pz * vz;
+			const double det = uu * vv - uv * uv;
+			if (det > 1e-12) {
+				const double a = (vv * pu - uv * pv) / det, b = (uu * pv - uv * pu) / det;
+				if (a >= 0 && b >= 0 && a + b <= 1) {
+					ox = ax + ux * a + vx * b;
+					oy = ay + uy * a + vy * b;
+					oz = az + uz * a + vz * b;
+					return;
+				}
+			}
+			double bestX = ax, bestY = ay, bestZ = az, best = HUGE_VAL;
+			for (int e = 0; e < 3; ++e) {
+				const int i = e * 3, j = ((e + 1) % 3) * 3;
+				const double ex = t[j] - t[i], ey = t[j + 1] - t[i + 1], ez = t[j + 2] - t[i + 2];
+				const double ll = ex * ex + ey * ey + ez * ez;
+				double s = 0;
+				if (ll > 0) {
+					s = ((x - t[i]) * ex + (y - t[i + 1]) * ey + (z - t[i + 2]) * ez) / ll;
+					s = s < 0 ? 0 : (s > 1 ? 1 : s);
+				}
+				const double qx = t[i] + ex * s, qy = t[i + 1] + ey * s, qz = t[i + 2] + ez * s;
+				const double d = (x - qx) * (x - qx) + (y - qy) * (y - qy) + (z - qz) * (z - qz);
+				if (d < best) {
+					bestX = qx;
+					bestY = qy;
+					bestZ = qz;
+					best = d;
+				}
+			}
+			ox = bestX;
+			oy = bestY;
+			oz = bestZ;
+		}
+	}
+
+	std::optional<std::array<double, 4>> NearestOnTriangles(
+		ConstBytes triangles, uint32_t count, uint32_t stride, double x, double y, double z, double reach
+	) {
+		if (stride < 10 || uint64_t(triangles.size()) < uint64_t(count) * stride * 8) return std::nullopt;
+		std::vector<double> scratch;
+		const double *list = nullptr;
+		if (reinterpret_cast<uintptr_t>(triangles.data()) % alignof(double) == 0) {
+			list = reinterpret_cast<const double *>(triangles.data());
+		} else {
+			scratch.resize(size_t(count) * stride);
+			std::memcpy(scratch.data(), triangles.data(), scratch.size() * 8);
+			list = scratch.data();
+		}
+		double bx = x, by = y, bz = z, value = 0, best = HUGE_VAL;
+		for (uint32_t k = 0; k < count; ++k) {
+			const double *t = list + size_t(k) * stride;
+			const double corner =
+				std::sqrt((t[0] - x) * (t[0] - x) + (t[1] - y) * (t[1] - y) + (t[2] - z) * (t[2] - z)) - reach;
+			if (!(corner < 0 || corner * corner < best)) continue;
+			double qx = 0, qy = 0, qz = 0;
+			ClosestOnTriangle(x, y, z, t, qx, qy, qz);
+			const double d = (qx - x) * (qx - x) + (qy - y) * (qy - y) + (qz - z) * (qz - z);
+			if (d < best) {
+				bx = qx;
+				by = qy;
+				bz = qz;
+				value = t[9];
+				best = d;
+			}
+		}
+		return std::array<double, 4>{bx, by, bz, value};
+	}
+
+	std::optional<std::vector<double>> FacingTriangles(
+		ConstBytes mesh, const GroupedMesh &streams, ConstBytes selected, ConstBytes values, double ox, double oy,
+		double oz, double threshold
+	) {
+		const uint64_t size = mesh.size();
+		if (uint64_t(streams.Triangles) + uint64_t(streams.TriangleCount) * 12 > size) return std::nullopt;
+		auto u32 = [&](uint64_t at) {
+			uint32_t v = 0;
+			std::memcpy(&v, mesh.data() + at, 4);
+			return v;
+		};
+		auto f32 = [&](uint64_t at) {
+			float v = 0;
+			std::memcpy(&v, mesh.data() + at, 4);
+			return double(v);
+		};
+		// Every corner checked before anything is read.
+		for (uint64_t i = 0; i < uint64_t(streams.TriangleCount) * 3; ++i) {
+			const uint64_t v = u32(streams.Triangles + i * 4);
+			if (uint64_t(streams.Positions) + v * 12 + 12 > size || uint64_t(streams.Groups) + v + 1 > size ||
+				(v + 1) * 8 > values.size())
+				return std::nullopt;
+		}
+		std::vector<double> out;
+		for (uint32_t t = 0; t < streams.TriangleCount; ++t) {
+			const uint64_t at = uint64_t(streams.Triangles) + uint64_t(t) * 12;
+			const uint32_t a = u32(at), b = u32(at + 4), c = u32(at + 8);
+			const uint8_t group = uint8_t(mesh[streams.Groups + a]);
+			if (group >= selected.size() || selected[group] == std::byte{0}) continue;
+			const uint64_t pa = streams.Positions + uint64_t(a) * 12, pb = streams.Positions + uint64_t(b) * 12,
+						   pc = streams.Positions + uint64_t(c) * 12;
+			const double ax = f32(pa), ay = f32(pa + 4), az = f32(pa + 8);
+			const double bx = f32(pb), by = f32(pb + 4), bz = f32(pb + 8);
+			const double cx = f32(pc), cy = f32(pc + 4), cz = f32(pc + 8);
+			const double nx = (by - ay) * (cz - az) - (bz - az) * (cy - ay);
+			const double ny = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
+			const double nz = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+			const double l = std::sqrt(nx * nx + ny * ny + nz * nz);
+			if (!(l > 0 && (nx * ox + ny * oy + nz * oz) / l > threshold)) continue;
+			double value = 0;
+			std::memcpy(&value, values.data() + uint64_t(a) * 8, 8);
+			out.insert(out.end(), {ax, ay, az, bx, by, bz, cx, cy, cz, value, l / 2});
+		}
+		return out;
+	}
 }

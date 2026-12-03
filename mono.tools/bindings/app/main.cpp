@@ -1536,6 +1536,14 @@ declare GeometryKernels: {
 	Merge: (positions: buffer, indices: buffer, a: buffer, aVertices: number, aIndices: buffer, aIndexCount: number, b: buffer, bVertices: number, bIndices: buffer, bIndexCount: number) -> boolean,
 	-- One level; the vertex count written, or false.
 	Subdivide: (positions: buffer, indices: buffer, source: buffer, vertices: number, sourceIndices: buffer, indexCount: number) -> number | false,
+	-- Nearest point on a list of triangles (stride f64 each: a, b, c, value)
+	-- and its value; a triangle whose first corner is reach farther than the
+	-- best so far is skipped. Nil when the buffer is short.
+	NearestOnTriangles: (triangles: buffer, count: number, stride: number, x: number, y: number, z: number, reach: number) -> (number, number, number, number),
+	-- The triangles of selected groups (u8 per vertex in mesh; selected[group]
+	-- nonzero) leaning toward (ox, oy, oz) past the threshold cosine, as a new
+	-- buffer of 11 f64 each: a, b, c, values[a] (f64 per vertex), area.
+	FacingTriangles: (mesh: buffer, streams: { positions: number, triangles: number, triangleCount: number, groups: number }, selected: buffer, values: buffer, ox: number, oy: number, oz: number, threshold: number) -> buffer?,
 }
 
 -- A hit on a triangle tree. Triangle counts from 0, like the index stream;
@@ -4681,6 +4689,19 @@ declare const GeometryKernels: {
 		bIndexCount: number,
 	) => boolean;
 	readonly Subdivide: (positions: MeshStream, indices: MeshStream, source: MeshStream, vertices: number, sourceIndices: MeshStream, indexCount: number) => number | false;
+	// [x, y, z, value], or null when the buffer is short.
+	readonly NearestOnTriangles: (triangles: MeshStream, count: number, stride: number, x: number, y: number, z: number, reach: number) => [number, number, number, number] | null;
+	// A new ArrayBuffer of 11 f64 per kept triangle, or null.
+	readonly FacingTriangles: (
+		mesh: MeshStream,
+		streams: { positions: number; triangles: number; triangleCount: number; groups: number },
+		selected: MeshStream,
+		values: MeshStream,
+		ox: number,
+		oy: number,
+		oz: number,
+		threshold: number,
+	) => ArrayBuffer | null;
 };
 
 // A hit on a triangle tree. Triangle counts from 0, like the index stream;

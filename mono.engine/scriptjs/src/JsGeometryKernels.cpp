@@ -149,6 +149,58 @@ namespace engine::script {
 			const int64_t written = gk::Subdivide(out, indices, source, vertices, sourceIndices, count);
 			return written < 0 ? JS_FALSE : JS_NewFloat64(c, double(written));
 		}
+		// [x, y, z, value], or null.
+		JSValue NearestOnTriangles(JSContext *c, JSValueConst, int n, JSValueConst *v) {
+			Reader r{c, n, v};
+			auto triangles = r.Bytes();
+			auto count = r.Count();
+			auto stride = r.Count();
+			auto x = r.Number();
+			auto y = r.Number();
+			auto z = r.Number();
+			auto reach = r.Number();
+			if (r.Failed) return JS_EXCEPTION;
+			const auto found = gk::NearestOnTriangles(triangles, count, stride, x, y, z, reach);
+			if (!found) return JS_NULL;
+			JSValue out = JS_NewArray(c);
+			for (uint32_t k = 0; k < 4; ++k)
+				JS_SetPropertyUint32(c, out, k, JS_NewFloat64(c, (*found)[k]));
+			return out;
+		}
+		// A new ArrayBuffer of 11 f64 per kept triangle, or null.
+		JSValue FacingTriangles(JSContext *c, JSValueConst, int n, JSValueConst *v) {
+			Reader r{c, n, v};
+			auto mesh = r.Bytes();
+			const JSValueConst table = n > 1 ? v[1] : JS_UNDEFINED;
+			if (r.Failed) return JS_EXCEPTION;
+			if (!JS_IsObject(table)) return JS_ThrowTypeError(c, "expected { positions, triangles, triangleCount, groups }");
+			gk::GroupedMesh streams;
+			const std::pair<const char *, uint32_t *> fields[] = {
+				{"positions", &streams.Positions}, {"triangles", &streams.Triangles},
+				{"triangleCount", &streams.TriangleCount}, {"groups", &streams.Groups},
+			};
+			for (const auto &[name, out] : fields) {
+				JSValue entry = JS_GetPropertyStr(c, table, name);
+				double number = 0;
+				const bool ok = JS_IsNumber(entry) && JS_ToFloat64(c, &number, entry) == 0 && number >= 0 &&
+								number <= 4294967295.0 && std::floor(number) == number;
+				JS_FreeValue(c, entry);
+				if (!ok) return JS_ThrowTypeError(c, "stream offsets must be whole numbers from 0");
+				*out = uint32_t(number);
+			}
+			Reader rest{c, n > 2 ? n - 2 : 0, n > 2 ? v + 2 : v};
+			auto selected = rest.Bytes();
+			auto values = rest.Bytes();
+			auto ox = rest.Number();
+			auto oy = rest.Number();
+			auto oz = rest.Number();
+			auto threshold = rest.Number();
+			if (rest.Failed) return JS_EXCEPTION;
+			const auto kept = gk::FacingTriangles(mesh, streams, selected, values, ox, oy, oz, threshold);
+			if (!kept) return JS_NULL;
+			return JS_NewArrayBufferCopy(c, reinterpret_cast<const uint8_t *>(kept->data()), kept->size() * 8);
+		}
+
 		JSValue Merge(JSContext *c, JSValueConst, int n, JSValueConst *v) {
 			Reader r{c, n, v};
 			auto out = r.Bytes();
@@ -168,6 +220,8 @@ namespace engine::script {
 			JS_CFUNC_DEF("Bands", 4, Bands),   JS_CFUNC_DEF("Tube", 7, Tube),	  JS_CFUNC_DEF("Lathe", 7, Lathe),
 			JS_CFUNC_DEF("Cap", 7, Cap),	   JS_CFUNC_DEF("Stitch", 6, Stitch), JS_CFUNC_DEF("Mirror", 6, Mirror),
 			JS_CFUNC_DEF("Merge", 10, Merge),	JS_CFUNC_DEF("Subdivide", 6, Subdivide),
+			JS_CFUNC_DEF("NearestOnTriangles", 7, NearestOnTriangles),
+			JS_CFUNC_DEF("FacingTriangles", 8, FacingTriangles),
 		};
 	}
 

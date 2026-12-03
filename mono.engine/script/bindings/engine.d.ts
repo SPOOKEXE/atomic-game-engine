@@ -1588,6 +1588,19 @@ declare const GeometryKernels: {
 		bIndexCount: number,
 	) => boolean;
 	readonly Subdivide: (positions: MeshStream, indices: MeshStream, source: MeshStream, vertices: number, sourceIndices: MeshStream, indexCount: number) => number | false;
+	// [x, y, z, value], or null when the buffer is short.
+	readonly NearestOnTriangles: (triangles: MeshStream, count: number, stride: number, x: number, y: number, z: number, reach: number) => [number, number, number, number] | null;
+	// A new ArrayBuffer of 11 f64 per kept triangle, or null.
+	readonly FacingTriangles: (
+		mesh: MeshStream,
+		streams: { positions: number; triangles: number; triangleCount: number; groups: number },
+		selected: MeshStream,
+		values: MeshStream,
+		ox: number,
+		oy: number,
+		oz: number,
+		threshold: number,
+	) => ArrayBuffer | null;
 };
 
 // A hit on a triangle tree. Triangle counts from 0, like the index stream;

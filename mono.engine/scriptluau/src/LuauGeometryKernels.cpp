@@ -9,6 +9,7 @@
 #include <engine/script/GeometryKernels.hpp>
 
 #include <cmath>
+#include <cstring>
 #include <iterator>
 #include <lua.h>
 #include <lualib.h>
@@ -47,6 +48,41 @@ namespace engine::script {
 		int Stitch(lua_State *s) { return Answer(s, gk::Stitch(B(s, 1), B(s, 2), U(s, 3), B(s, 4), U(s, 5), U(s, 6))); }
 		int Mirror(lua_State *s) { return Answer(s, gk::Mirror(B(s, 1), B(s, 2), B(s, 3), U(s, 4), B(s, 5), U(s, 6))); }
 		// The vertex count, or false.
+		// x, y, z and the value, or nil.
+		int NearestOnTriangles(lua_State *s) {
+			const auto found = gk::NearestOnTriangles(B(s, 1), U(s, 2), U(s, 3), N(s, 4), N(s, 5), N(s, 6), N(s, 7));
+			if (!found) {
+				lua_pushnil(s);
+				return 1;
+			}
+			for (const double v : *found)
+				lua_pushnumber(s, v);
+			return 4;
+		}
+
+		// A new buffer of 11 f64 per kept triangle, or nil.
+		int FacingTriangles(lua_State *s) {
+			luaL_checktype(s, 2, LUA_TTABLE);
+			gk::GroupedMesh streams;
+			const std::pair<const char *, uint32_t *> fields[] = {
+				{"positions", &streams.Positions}, {"triangles", &streams.Triangles},
+				{"triangleCount", &streams.TriangleCount}, {"groups", &streams.Groups},
+			};
+			for (const auto &[name, out] : fields) {
+				lua_getfield(s, 2, name);
+				*out = U(s, -1);
+				lua_pop(s, 1);
+			}
+			const auto kept = gk::FacingTriangles(B(s, 1), streams, B(s, 3), B(s, 4), N(s, 5), N(s, 6), N(s, 7), N(s, 8));
+			if (!kept) {
+				lua_pushnil(s);
+				return 1;
+			}
+			void *data = lua_newbuffer(s, kept->size() * 8);
+			if (!kept->empty()) std::memcpy(data, kept->data(), kept->size() * 8);
+			return 1;
+		}
+
 		int Subdivide(lua_State *s) {
 			const int64_t count = gk::Subdivide(B(s, 1), B(s, 2), B(s, 3), U(s, 4), B(s, 5), U(s, 6));
 			if (count < 0) return Answer(s, false);
@@ -62,6 +98,8 @@ namespace engine::script {
 		static const luaL_Reg kernels[] = {
 			{"Bands", Bands}, {"Tube", Tube},		{"Lathe", Lathe}, {"Cap", Cap},
 			{"Stitch", Stitch}, {"Mirror", Mirror}, {"Merge", Merge}, {"Subdivide", Subdivide},
+			{"NearestOnTriangles", NearestOnTriangles},
+			{"FacingTriangles", FacingTriangles},
 		};
 		lua_createtable(state, 0, int(std::size(kernels)));
 		for (const luaL_Reg &kernel : kernels) {
