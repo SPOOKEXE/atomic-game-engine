@@ -211,10 +211,11 @@ namespace engine::deform {
 			if (strength >= 1.0f) Previous[anchor.Particle] = p;
 		}
 
-		// Colliders, with friction on the sliding part of the motion.
+		// Colliders, with friction on the sliding part of the motion. A pinned
+		// particle stays where its pin put it.
 		for (const Collider &collider : colliders) {
 			for (size_t i = 0; i < n; ++i) {
-				if (InverseMasses[i] == 0.0f) continue;
+				if (InverseMasses[i] == 0.0f || Weights[i] == 0.0f) continue;
 				Vector3 surface, normal;
 				float depth = 0.0f;
 				ClosestOnCollider(collider, Positions[i], surface, normal, depth);
