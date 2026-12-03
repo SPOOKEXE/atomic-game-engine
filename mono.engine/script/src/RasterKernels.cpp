@@ -72,6 +72,35 @@ namespace engine::script::raster_kernels {
 			if (!Fits(values.size(), uint64_t(vertex) * 4, 4)) return std::nullopt;
 		}
 
+		// Each capsule's fields as doubles once, and its bounds grown by its
+		// radius: a point outside them is farther than the radius from the
+		// axis, so skipping it there cannot change a texel.
+		struct Capsule {
+			double Ax, Ay, Az, Sx, Sy, Sz, Radius, Strength, Kind;
+			double Low[3], High[3];
+		};
+		std::vector<Capsule> list(capsuleCount);
+		for (uint32_t i = 0; i < capsuleCount; ++i) {
+			const uint64_t fa = uint64_t(i) * FIELDS * 4;
+			Capsule &c = list[i];
+			c.Ax = F32(capsules, fa);
+			c.Ay = F32(capsules, fa + 4);
+			c.Az = F32(capsules, fa + 8);
+			c.Sx = F32(capsules, fa + 12) - c.Ax;
+			c.Sy = F32(capsules, fa + 16) - c.Ay;
+			c.Sz = F32(capsules, fa + 20) - c.Az;
+			c.Radius = F32(capsules, fa + 24);
+			c.Strength = F32(capsules, fa + 28);
+			c.Kind = F32(capsules, fa + 32);
+			const double pad = c.Radius * (1 + 1e-6) + 1e-9;
+			const double b[3] = {F32(capsules, fa + 12), F32(capsules, fa + 16), F32(capsules, fa + 20)};
+			const double a[3] = {c.Ax, c.Ay, c.Az};
+			for (int k = 0; k < 3; ++k) {
+				c.Low[k] = std::min(a[k], b[k]) - pad;
+				c.High[k] = std::max(a[k], b[k]) + pad;
+			}
+		}
+
 		// Capsules by the cubes their bounds touch, in capsule order.
 		std::unordered_map<int64_t, std::vector<uint32_t>> cells;
 		for (uint32_t i = 0; i < capsuleCount; ++i) {
@@ -150,19 +179,21 @@ namespace engine::script::raster_kernels {
 					const double qz = pz[0] * w1 + pz[1] * w2 + pz[2] * w3;
 					double h = 0, pigment = 0, tint = 0;
 					for (const uint32_t f : near) {
-						const uint64_t fa = uint64_t(f) * FIELDS * 4;
-						const double ax = F32(capsules, fa), ay = F32(capsules, fa + 4), az = F32(capsules, fa + 8);
-						const double sx = F32(capsules, fa + 12) - ax, sy = F32(capsules, fa + 16) - ay,
-									 sz = F32(capsules, fa + 20) - az;
+						const Capsule &cap = list[f];
+						if (qx < cap.Low[0] || qx > cap.High[0] || qy < cap.Low[1] || qy > cap.High[1] || qz < cap.Low[2] ||
+							qz > cap.High[2])
+							continue;
+						const double ax = cap.Ax, ay = cap.Ay, az = cap.Az;
+						const double sx = cap.Sx, sy = cap.Sy, sz = cap.Sz;
 						const double ll = sx * sx + sy * sy + sz * sz;
 						const double s = ll > 0 ? Clamp(((qx - ax) * sx + (qy - ay) * sy + (qz - az) * sz) / ll, 0, 1) : 0;
 						const double dx = qx - ax - sx * s, dy = qy - ay - sy * s, dz = qz - az - sz * s;
-						const double radius = F32(capsules, fa + 24);
+						const double radius = cap.Radius;
 						const double d2 = dx * dx + dy * dy + dz * dz;
 						if (!(d2 < radius * radius)) continue;
 						double k = 1 - std::sqrt(d2) / radius;
-						k = k * k * (3 - 2 * k) * F32(capsules, fa + 28);
-						const double kind = F32(capsules, fa + 32);
+						k = k * k * (3 - 2 * k) * cap.Strength;
+						const double kind = cap.Kind;
 						if (channels) {
 							const uint64_t channel = at + uint64_t(kind);
 							const double value = Clamp(std::floor(255 * k + 0.5), 0, 255);
