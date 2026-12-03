@@ -1,6 +1,7 @@
 // Soft bodies over a real world: a soft copy of a mesh settles near its Mesh
 // and holds its volume, a part pressed into it dents it, a softer layer gives
-// way more, poking moves it, a hard enough poke tears it open, and only a
+// way more, poking moves it, a hard enough poke tears it open and Mend closes
+// it, a vertex can be pinned and dragged, a reset puts it back, and only a
 // presenting step draws it and applies PreviewMode.
 
 #include <engine/deform/SoftBodySystem.hpp>
@@ -138,4 +139,34 @@ TEST_CASE("a poke past TearStretch tears edges and stops drawing their triangles
 	};
 	CHECK(drawn(0.0f) == 8);
 	CHECK(drawn(1.3f) < 8);
+}
+
+TEST_CASE("a torn soft body mends, a pinned vertex is dragged, and a reset rebuilds it", "[deform]") {
+	World world;
+	auto *body = world.Store.GetMutable<scene::SoftBody>(world.Body);
+	body->TearStretch = 1.3f;
+	body->Stiffness = 0.0f;
+	body->Pressure = 0.0f;
+	world.Run(1, true);
+	CHECK(deform::VolumeRatio(world.Store, world.Body).value() == Approx(1).margin(1e-3));
+
+	// The +X tip is vertex 0.
+	const auto nearest = deform::FindNearestVertex(world.Store, world.Body, Vector3(1.2f, 5, 0));
+	REQUIRE(nearest);
+	CHECK(nearest->Vertex == 0);
+	REQUIRE(deform::PinVertex(world.Store, world.Body, 0, true));
+	REQUIRE(deform::PlaceVertex(world.Store, world.Body, 0, Vector3(6, 5, 0)));
+	world.Run(10, true);
+	CHECK((*deform::DeformedVertices(world.Store, world.Body))[0].X == Approx(6).margin(1e-4));
+	CHECK(deform::TornEdges(world.Store, world.Body) > 0);
+	CHECK(deform::VolumeRatio(world.Store, world.Body).value() != Approx(1).margin(1e-2));
+
+	REQUIRE(deform::PinVertex(world.Store, world.Body, 0, false));
+	CHECK(deform::MendSoftBody(world.Store, world.Body) > 0);
+	CHECK(deform::TornEdges(world.Store, world.Body) == 0);
+
+	REQUIRE(deform::ResetSoftBody(world.Store, world.Body));
+	world.Run(1, true);
+	CHECK(world.MaxGive() < 1e-3f);
+	CHECK(world.Store.Get<scene::EditableMesh>(world.Body)->Indices.size() == 24);
 }

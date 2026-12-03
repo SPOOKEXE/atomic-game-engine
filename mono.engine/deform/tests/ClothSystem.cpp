@@ -1,7 +1,7 @@
 // The cloth system over a real world: a group with an anchored lattice hangs
 // from its anchor, follows a moving target part, draws as its own mesh when
-// presenting and writes nothing when not, and rebuilds when an authored row
-// changes.
+// presenting and writes nothing when not, rebuilds when an authored row
+// changes, and answers a script's grabs, pins, tears, mends and resets.
 
 #include <engine/deform/ClothSystem.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -121,4 +121,45 @@ TEST_CASE("an anchor on a tracked vertex follows the mesh", "[deform]") {
 	world.Run(1, false);
 	const auto particles = deform::ParticlesOf(store, world.Lattice);
 	CHECK(particles->Positions[5 * 6].X == Approx(2).margin(1e-3));
+}
+
+TEST_CASE("a pinned particle stays where it is placed, and a reset lets it go", "[deform]") {
+	Scene world;
+	world.Run(1, false);
+	// The bottom-left corner, pinned and dragged out to the side.
+	REQUIRE(deform::Pin(world.Store, world.Lattice, 0, 0, true));
+	REQUIRE(deform::Place(world.Store, world.Lattice, 0, 0, core::Vector3(-3, 9, 0)));
+	world.Run(60, false);
+	CHECK(deform::ParticlesOf(world.Store, world.Lattice)->Positions[0].X == Approx(-3).margin(1e-4));
+	const auto nearest = deform::FindNearestParticle(world.Store, world.Lattice, core::Vector3(-3.1f, 9, 0));
+	REQUIRE(nearest);
+	CHECK((nearest->Column == 0 && nearest->Row == 0));
+	CHECK(deform::ParticleVelocity(world.Store, world.Lattice, 0, 0)->MagnitudeSquared() < 1e-6f);
+
+	REQUIRE(deform::ResetCloth(world.Store, world.Group));
+	world.Run(60, false);
+	CHECK(deform::ParticlesOf(world.Store, world.Lattice)->Positions[0].X > -1.5f);
+}
+
+TEST_CASE("a lattice pulled past TearStretch tears, and Mend rejoins it", "[deform]") {
+	Scene world;
+	world.Store.GetMutable<scene::ClothLattice>(world.Lattice)->TearStretch = 1.5f;
+	world.Run(1, true);
+	CHECK(deform::TornLinks(world.Store, world.Lattice) == 0);
+	const core::Vector3 home = deform::ParticlesOf(world.Store, world.Lattice)->Positions[2];
+	REQUIRE(deform::Pin(world.Store, world.Lattice, 2, 0, true));
+	REQUIRE(deform::Place(world.Store, world.Lattice, 2, 0, core::Vector3(0, -10, 0)));
+	world.Run(2, true);
+	const size_t torn = deform::TornLinks(world.Store, world.Lattice);
+	CHECK(torn > 0);
+	CHECK(world.Store.Get<scene::EditableMesh>(world.Lattice)->Indices.size() < 5 * 5 * 2 * 3 * 2);
+	REQUIRE(deform::Place(world.Store, world.Lattice, 2, 0, home));
+	REQUIRE(deform::Pin(world.Store, world.Lattice, 2, 0, false));
+	CHECK(deform::Mend(world.Store, world.Lattice) == torn);
+	CHECK(deform::TornLinks(world.Store, world.Lattice) == 0);
+	// The neighbours it dragged are still far off, so stop tearing before
+	// stepping, and the whole sheet draws again.
+	world.Store.GetMutable<scene::ClothLattice>(world.Lattice)->TearStretch = 0.0f;
+	world.Run(1, true);
+	CHECK(world.Store.Get<scene::EditableMesh>(world.Lattice)->Indices.size() == 5 * 5 * 2 * 3 * 2);
 }

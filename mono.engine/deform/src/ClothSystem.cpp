@@ -29,6 +29,7 @@ namespace engine::deform {
 			std::vector<uint32_t> Drawn;
 			// Per triangle, the links along its three edges.
 			std::vector<std::array<uint32_t, 3>> TriangleLinks;
+			// SIZE_MAX makes the next draw recount the drawn triangles.
 			size_t TornSeen = 0;
 			bool MeshBuilt = false;
 		};
@@ -48,6 +49,8 @@ namespace engine::deform {
 			std::vector<LatticeSlot> Lattices;
 			std::vector<AnchorSlot> Anchors;
 			size_t Torn = 0;
+			// Inverse masses of particles a script pinned, to give back.
+			std::map<uint32_t, float> Pinned;
 			// The last step's substep length, which turns a velocity into the
 			// position-minus-previous the solver integrates.
 			float Substep = 1.0f / 240.0f;
@@ -100,7 +103,10 @@ namespace engine::deform {
 			hash = Mix(hash, &group.Id, sizeof(group.Id));
 			for (const ecs::Entity e : lattices) {
 				hash = Mix(hash, &e.Id, sizeof(e.Id));
-				hash = Mix(hash, store.Get<scene::ClothLattice>(e), sizeof(scene::ClothLattice));
+				// TearStretch is read each step, so changing it keeps the cloth.
+				scene::ClothLattice row = *store.Get<scene::ClothLattice>(e);
+				row.TearStretch = 0.0f;
+				hash = Mix(hash, &row, sizeof(row));
 			}
 			for (const ecs::Entity e : seams) {
 				hash = Mix(hash, &e.Id, sizeof(e.Id));
@@ -121,6 +127,7 @@ namespace engine::deform {
 			state.Lattices.clear();
 			state.Anchors.clear();
 			state.Torn = 0;
+			state.Pinned.clear();
 			for (const ecs::Entity e : lattices) {
 				const scene::ClothLattice &authored = *store.Get<scene::ClothLattice>(e);
 				LatticeShape shape;
@@ -449,6 +456,104 @@ namespace engine::deform {
 		if (group == nullptr) return false;
 		group->System.Positions[index] = group->System.Previous[index] = position;
 		return true;
+	}
+
+	namespace {
+		// The slot for `lattice` and its group, writable.
+		LatticeSlot *MutableSlot(const ecs::Store &store, ecs::Entity lattice, GroupState *&group) {
+			WorldState *world = WorldOf(store, false);
+			if (world == nullptr) return nullptr;
+			const GroupState *found = nullptr;
+			const LatticeSlot *slot = FindSlot(*world, lattice, found);
+			group = const_cast<GroupState *>(found);
+			return const_cast<LatticeSlot *>(slot);
+		}
+
+		bool Inside(const deform::Lattice &grid, const Link &link) {
+			const uint32_t end = grid.First + grid.Columns * grid.Rows;
+			return link.A >= grid.First && link.A < end && link.B >= grid.First && link.B < end;
+		}
+	}
+
+	std::optional<Vector3> ParticleVelocity(const ecs::Store &store, ecs::Entity lattice, uint32_t column, uint32_t row) {
+		GroupState *group = nullptr;
+		const LatticeSlot *slot = MutableSlot(store, lattice, group);
+		if (slot == nullptr || column >= slot->Grid.Columns || row >= slot->Grid.Rows) return std::nullopt;
+		const uint32_t index = slot->Grid.Particle(column, row);
+		return (group->System.Positions[index] - group->System.Previous[index]) / group->Substep;
+	}
+
+	std::optional<NearestParticle> FindNearestParticle(const ecs::Store &store, ecs::Entity lattice, const Vector3 &point) {
+		GroupState *group = nullptr;
+		const LatticeSlot *slot = MutableSlot(store, lattice, group);
+		if (slot == nullptr || slot->Grid.Columns * slot->Grid.Rows == 0) return std::nullopt;
+		NearestParticle best;
+		float bestSquared = INFINITY;
+		for (uint32_t r = 0; r < slot->Grid.Rows; ++r)
+			for (uint32_t c = 0; c < slot->Grid.Columns; ++c) {
+				const float d = (group->System.Positions[slot->Grid.Particle(c, r)] - point).MagnitudeSquared();
+				if (d < bestSquared) {
+					bestSquared = d;
+					best.Column = c;
+					best.Row = r;
+				}
+			}
+		best.Distance = std::sqrt(bestSquared);
+		return best;
+	}
+
+	bool Pin(ecs::Store &store, ecs::Entity lattice, uint32_t column, uint32_t row, bool pinned) {
+		uint32_t index = 0;
+		GroupState *group = Particle(store, lattice, column, row, index);
+		if (group == nullptr) return false;
+		auto &masses = group->System.InverseMasses;
+		const auto held = group->Pinned.find(index);
+		if (pinned && held == group->Pinned.end()) {
+			group->Pinned[index] = masses[index];
+			masses[index] = 0.0f;
+			group->System.Previous[index] = group->System.Positions[index];
+		} else if (!pinned && held != group->Pinned.end()) {
+			masses[index] = held->second;
+			group->Pinned.erase(held);
+		}
+		return true;
+	}
+
+	size_t TornLinks(const ecs::Store &store, ecs::Entity lattice) {
+		GroupState *group = nullptr;
+		const LatticeSlot *slot = MutableSlot(store, lattice, group);
+		if (slot == nullptr) return 0;
+		size_t torn = 0;
+		for (const Link &link : group->System.Links)
+			torn += link.Torn && Inside(slot->Grid, link) ? 1 : 0;
+		return torn;
+	}
+
+	size_t Mend(ecs::Store &store, ecs::Entity lattice) {
+		GroupState *group = nullptr;
+		LatticeSlot *slot = MutableSlot(store, lattice, group);
+		if (slot == nullptr) return 0;
+		size_t mended = 0;
+		for (Link &link : group->System.Links) {
+			if (!link.Torn || !Inside(slot->Grid, link)) continue;
+			link.Torn = false;
+			++mended;
+		}
+		if (mended > 0) slot->TornSeen = SIZE_MAX;
+		return mended;
+	}
+
+	bool ResetCloth(ecs::Store &store, ecs::Entity groupOrLattice) {
+		WorldState *world = WorldOf(store, false);
+		if (world == nullptr) return false;
+		if (store.Get<scene::ClothGroup>(groupOrLattice) != nullptr) return world->Groups.erase(groupOrLattice.Id) > 0;
+		for (auto it = world->Groups.begin(); it != world->Groups.end(); ++it)
+			for (const LatticeSlot &slot : it->second.Lattices)
+				if (slot.Entity == groupOrLattice) {
+					world->Groups.erase(it);
+					return true;
+				}
+		return false;
 	}
 
 	void ForgetCloth(const ecs::Store &store) {

@@ -1702,6 +1702,12 @@ declare interface Instance {
 	GetParticle(column: number, row: number): Vector3 | undefined;
 	PushParticle(column: number, row: number, velocity: Vector3): boolean;
 	PlaceParticle(column: number, row: number, position: Vector3): boolean;
+	GetParticleVelocity(column: number, row: number): Vector3 | undefined;
+	FindNearestParticle(point: Vector3): { Column: number; Row: number; Distance: number } | undefined;
+	PinParticle(column: number, row: number, pinned?: boolean): boolean;
+	GetTornCount(): number;
+	Mend(): number;
+	Reset(): boolean;
 	Solve(): boolean;
 	GetChain(): Instance[];
 	SetChain(bones: Instance[]): boolean;
@@ -1711,6 +1717,11 @@ declare interface Instance {
 	GetDeformedVertices(): Vector3[];
 	GetDisplacements(): number[];
 	Poke(point: Vector3, radius: number, velocity: Vector3): number;
+	FindNearestVertex(point: Vector3): { Vertex: number; Distance: number } | undefined;
+	GetVertexVelocity(vertex: number): Vector3 | undefined;
+	PlaceVertex(vertex: number, position: Vector3): boolean;
+	PinVertex(vertex: number, pinned?: boolean): boolean;
+	GetVolumeRatio(): number | undefined;
 	TrackVertex(vertex: number): Instance;
 	TrackTriangle(triangle: number, weights?: Vector3, normalOffset?: number): Instance;
 	TrackClosest(point: Vector3): Instance | undefined;

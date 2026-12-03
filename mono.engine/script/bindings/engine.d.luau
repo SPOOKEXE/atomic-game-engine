@@ -1891,6 +1891,12 @@ declare extern type Instance with
 	function GetParticle(self, column: number, row: number): Vector3?
 	function PushParticle(self, column: number, row: number, velocity: Vector3): boolean
 	function PlaceParticle(self, column: number, row: number, position: Vector3): boolean
+	function GetParticleVelocity(self, column: number, row: number): Vector3?
+	function FindNearestParticle(self, point: Vector3): { Column: number, Row: number, Distance: number }?
+	function PinParticle(self, column: number, row: number, pinned: boolean?): boolean
+	function GetTornCount(self): number
+	function Mend(self): number
+	function Reset(self): boolean
 	function Solve(self): boolean
 	function GetChain(self): { Instance }
 	function SetChain(self, bones: { Instance }): boolean
@@ -1900,6 +1906,11 @@ declare extern type Instance with
 	function GetDeformedVertices(self): { Vector3 }
 	function GetDisplacements(self): { number }
 	function Poke(self, point: Vector3, radius: number, velocity: Vector3): number
+	function FindNearestVertex(self, point: Vector3): { Vertex: number, Distance: number }?
+	function GetVertexVelocity(self, vertex: number): Vector3?
+	function PlaceVertex(self, vertex: number, position: Vector3): boolean
+	function PinVertex(self, vertex: number, pinned: boolean?): boolean
+	function GetVolumeRatio(self): number?
 	function TrackVertex(self, vertex: number): Instance
 	function TrackTriangle(self, triangle: number, weights: Vector3?, normalOffset: number?): Instance
 	function TrackClosest(self, point: Vector3): Instance?

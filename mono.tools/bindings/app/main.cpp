@@ -3278,6 +3278,13 @@ declare task: {
 				out << "\tfunction GetParticle(self, column: number, row: number): Vector3?\n";
 				out << "\tfunction PushParticle(self, column: number, row: number, velocity: Vector3): boolean\n";
 				out << "\tfunction PlaceParticle(self, column: number, row: number, position: Vector3): boolean\n";
+				out << "\tfunction GetParticleVelocity(self, column: number, row: number): Vector3?\n";
+				out << "\tfunction FindNearestParticle(self, point: Vector3): { Column: number, Row: number, Distance: number }?\n";
+				out << "\tfunction PinParticle(self, column: number, row: number, pinned: boolean?): boolean\n";
+				// ClothLattice and SoftBody; Reset also takes a ClothGroup.
+				out << "\tfunction GetTornCount(self): number\n";
+				out << "\tfunction Mend(self): number\n";
+				out << "\tfunction Reset(self): boolean\n";
 				// IK bone controllers. SetChain, AddBone and ClearChain are for the
 				// custom kind; interpolation rows name a bone by its GetChain index.
 				out << "\tfunction Solve(self): boolean\n";
@@ -3291,6 +3298,11 @@ declare task: {
 				out << "\tfunction GetDeformedVertices(self): { Vector3 }\n";
 				out << "\tfunction GetDisplacements(self): { number }\n";
 				out << "\tfunction Poke(self, point: Vector3, radius: number, velocity: Vector3): number\n";
+				out << "\tfunction FindNearestVertex(self, point: Vector3): { Vertex: number, Distance: number }?\n";
+				out << "\tfunction GetVertexVelocity(self, vertex: number): Vector3?\n";
+				out << "\tfunction PlaceVertex(self, vertex: number, position: Vector3): boolean\n";
+				out << "\tfunction PinVertex(self, vertex: number, pinned: boolean?): boolean\n";
+				out << "\tfunction GetVolumeRatio(self): number?\n";
 				// MeshTracker: indices count from 0; Track* creates the child.
 				out << "\tfunction TrackVertex(self, vertex: number): Instance\n";
 				out << "\tfunction TrackTriangle(self, triangle: number, weights: Vector3?, normalOffset: number?): Instance\n";
@@ -5913,6 +5925,12 @@ declare const task: {
 				out << "\tGetParticle(column: number, row: number): Vector3 | undefined;\n";
 				out << "\tPushParticle(column: number, row: number, velocity: Vector3): boolean;\n";
 				out << "\tPlaceParticle(column: number, row: number, position: Vector3): boolean;\n";
+				out << "\tGetParticleVelocity(column: number, row: number): Vector3 | undefined;\n";
+				out << "\tFindNearestParticle(point: Vector3): { Column: number; Row: number; Distance: number } | undefined;\n";
+				out << "\tPinParticle(column: number, row: number, pinned?: boolean): boolean;\n";
+				out << "\tGetTornCount(): number;\n";
+				out << "\tMend(): number;\n";
+				out << "\tReset(): boolean;\n";
 				// IK bone controllers, matching the Luau half.
 				out << "\tSolve(): boolean;\n";
 				out << "\tGetChain(): Instance[];\n";
@@ -5925,6 +5943,11 @@ declare const task: {
 				out << "\tGetDeformedVertices(): Vector3[];\n";
 				out << "\tGetDisplacements(): number[];\n";
 				out << "\tPoke(point: Vector3, radius: number, velocity: Vector3): number;\n";
+				out << "\tFindNearestVertex(point: Vector3): { Vertex: number; Distance: number } | undefined;\n";
+				out << "\tGetVertexVelocity(vertex: number): Vector3 | undefined;\n";
+				out << "\tPlaceVertex(vertex: number, position: Vector3): boolean;\n";
+				out << "\tPinVertex(vertex: number, pinned?: boolean): boolean;\n";
+				out << "\tGetVolumeRatio(): number | undefined;\n";
 				// MeshTracker, matching the Luau half.
 				out << "\tTrackVertex(vertex: number): Instance;\n";
 				out << "\tTrackTriangle(triangle: number, weights?: Vector3, normalOffset?: number): Instance;\n";

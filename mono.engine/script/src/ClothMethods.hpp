@@ -1,9 +1,10 @@
 #pragma once
 
-// The `ClothLattice` and `SoftBody` instance methods. Columns and rows count from 0, like
-// the `Column` and `Row` properties of a `ClothAnchor`. Pushing and placing
-// change only this side's simulation: cloth is simulated on each side and
-// never replicated.
+// The `ClothLattice`, `ClothGroup` and `SoftBody` instance methods. Columns,
+// rows and vertices count from 0, like the `Column` and `Row` properties of a
+// `ClothAnchor`. Pushing, placing, pinning, mending and resetting change only
+// this side's simulation: cloth and soft bodies are simulated on each side
+// and never replicated.
 namespace engine::script {
 	class ScriptCall;
 
@@ -30,4 +31,41 @@ namespace engine::script {
 
 	// `body:Poke(point, radius, velocity)` -> number of particles moved
 	void SoftBodyPoke(ScriptCall &call);
+
+	// `lattice:GetParticleVelocity(column, row)` -> Vector3?, units per second
+	void ClothGetParticleVelocity(ScriptCall &call);
+
+	// `lattice:FindNearestParticle(point)` -> { Column, Row, Distance }?
+	void ClothFindNearestParticle(ScriptCall &call);
+
+	// `lattice:PinParticle(column, row, pinned?)` -> boolean; pinned defaults
+	// to true. A pinned particle stays put until unpinned or the group
+	// rebuilds; PlaceParticle drags it.
+	void ClothPinParticle(ScriptCall &call);
+
+	// `body:FindNearestVertex(point)` -> { Vertex, Distance }?
+	void SoftBodyFindNearestVertex(ScriptCall &call);
+
+	// `body:GetVertexVelocity(vertex)` -> Vector3?, units per second
+	void SoftBodyGetVertexVelocity(ScriptCall &call);
+
+	// `body:PlaceVertex(vertex, position)` -> boolean
+	void SoftBodyPlaceVertex(ScriptCall &call);
+
+	// `body:PinVertex(vertex, pinned?)` -> boolean; pinned defaults to true
+	void SoftBodyPinVertex(ScriptCall &call);
+
+	// `body:GetVolumeRatio()` -> number?, volume now over volume at rest
+	void SoftBodyGetVolumeRatio(ScriptCall &call);
+
+	// `lattice:GetTornCount()` or `body:GetTornCount()` -> number of torn
+	// links or edges
+	void DeformGetTornCount(ScriptCall &call);
+
+	// `lattice:Mend()` or `body:Mend()` -> number rejoined
+	void DeformMend(ScriptCall &call);
+
+	// `group:Reset()`, `lattice:Reset()` (its whole group) or `body:Reset()`
+	// -> boolean: rebuilt from the authored shape on the next step.
+	void DeformReset(ScriptCall &call);
 }

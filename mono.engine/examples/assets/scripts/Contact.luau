@@ -11,9 +11,12 @@
 --   pile      six sheets dropped one above another onto a lying cylinder;
 --             they drape and stack in layers instead of merging
 --   tear      a sheet hung from a rail whose bottom corners are pulled apart
---             until the middle rips open
+--             until the middle rips open; every twelve seconds it is Reset
+--             and torn again
 --   spinner   two soft balls on a turntable arm that swing through posts,
---             squashing round them and springing back
+--             squashing round them and springing back; the red one has a
+--             TearStretch, so a hard hit splits it, and it Mends itself
+--             every six seconds
 --
 -- Run with `client --script examples/scripts/Contact.luau`.
 
@@ -175,6 +178,7 @@ local function SphereMesh(): EditableMesh
 	return mesh
 end
 local carriers: { MeshPart } = {}
+local spinners: { SoftBody } = {}
 for index, color in { Color3.fromRGB(240, 110, 90), Color3.fromRGB(110, 210, 160) } do
 	local part = Instance.new("MeshPart")
 	part.Name = `Spinner{index}`
@@ -193,8 +197,12 @@ for index, color in { Color3.fromRGB(240, 110, 90), Color3.fromRGB(110, 210, 160
 	body.Stiffness = 0.4
 	body.ShapeRetention = 0.06
 	body.Damping = 0.8
+	if index == 1 then
+		body.TearStretch = 1.8
+	end
 	body.Parent = workspace
 	table.insert(carriers, part)
+	table.insert(spinners, body)
 end
 for k = 0, 3 do
 	local a = k * math.pi / 2 + math.pi / 4
@@ -208,7 +216,7 @@ for k = 0, 3 do
 end
 local hub = Handle("Hub", CFrame.new(SPIN + Vector3.new(0, 2, 0)), Vector3.new(10, 0.3, 0.3))
 
-local elapsed = 0
+local elapsed, cycle, mended = 0, 0, 0
 RunService.Heartbeat:Connect(function(dt: number)
 	elapsed += dt
 
@@ -223,8 +231,14 @@ RunService.Heartbeat:Connect(function(dt: number)
 	ribbonLeft.CFrame = CFrame.new(RIBBON - Vector3.new(gap, 0, 0)) * CFrame.Angles(wind * 6 * math.pi, 0, 0)
 	ribbonRight.CFrame = CFrame.new(RIBBON + Vector3.new(gap, 0, 0)) * CFrame.Angles(wind * 6 * math.pi, 0, 0)
 
-	-- The tear: the corners part over eight seconds and stay apart.
-	local pull = math.min(elapsed / 8, 1) * 5
+	-- The tear: the corners part over eight seconds and hold, then the sheet
+	-- is put back whole and the corners close for the next pull.
+	if elapsed - cycle > 12 then
+		cycle = elapsed
+		print(`tear: {torn:GetTornCount()} links torn, reset`)
+		torn:Reset()
+	end
+	local pull = math.min((elapsed - cycle) / 8, 1) * 5
 	pullLeft.CFrame = CFrame.new(TEAR + Vector3.new(-2.5 - pull, -2.5 - pull * 0.4, 0))
 	pullRight.CFrame = CFrame.new(TEAR + Vector3.new(2.5 + pull, -2.5 - pull * 0.4, 0))
 
@@ -234,5 +248,12 @@ RunService.Heartbeat:Connect(function(dt: number)
 	for index, part in carriers do
 		local a = spin + (index - 1) * math.pi
 		part.Position = SPIN + Vector3.new(5 * math.cos(a), 2, 5 * math.sin(a))
+	end
+	if elapsed - mended > 6 then
+		mended = elapsed
+		local split = spinners[1]:Mend()
+		if split > 0 then
+			print(`spinner: mended {split} edges, volume {string.format("%.2f", spinners[1]:GetVolumeRatio() or 1)}`)
+		end
 	end
 end)

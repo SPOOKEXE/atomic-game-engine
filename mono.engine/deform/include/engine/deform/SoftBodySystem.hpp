@@ -47,4 +47,39 @@ namespace engine::deform {
 	// Adds `velocity` to every particle within `radius` of `point`, falling
 	// off to nothing at the edge. Returns how many moved.
 	size_t Poke(ecs::Store &store, ecs::Entity body, const Vector3 &point, float radius, const Vector3 &velocity);
+
+	struct NearestVertex {
+		// A Mesh vertex index, from 0.
+		uint32_t Vertex = 0;
+		float Distance = 0.0f;
+	};
+
+	// The Mesh vertex whose deformed position is closest to `point`.
+	std::optional<NearestVertex> FindNearestVertex(const ecs::Store &store, ecs::Entity body, const Vector3 &point);
+
+	// A Mesh vertex's velocity over the last substep, in units per second.
+	std::optional<Vector3> VertexVelocity(const ecs::Store &store, ecs::Entity body, uint32_t vertex);
+
+	// Moves a Mesh vertex (and every vertex welded to it) to `position` with
+	// no velocity.
+	bool PlaceVertex(ecs::Store &store, ecs::Entity body, uint32_t vertex, const Vector3 &position);
+
+	// Holds a Mesh vertex still (true) or lets it go (false) until the body
+	// rebuilds; with `PlaceVertex`, a pinned vertex is a grab handle.
+	bool PinVertex(ecs::Store &store, ecs::Entity body, uint32_t vertex, bool pinned);
+
+	// How many surface edges have torn.
+	size_t TornEdges(const ecs::Store &store, ecs::Entity body);
+
+	// Rejoins every torn edge and gives its ends their pull back to the Mesh
+	// again. Returns how many.
+	size_t MendSoftBody(ecs::Store &store, ecs::Entity body);
+
+	// Rebuilds the body on its next step: every vertex back on the Mesh, at
+	// rest, untorn and unpinned.
+	bool ResetSoftBody(ecs::Store &store, ecs::Entity body);
+
+	// The body's volume now over its volume at rest: below 1 squashed, above
+	// 1 swollen. Nullopt before the body has stepped.
+	std::optional<float> VolumeRatio(const ecs::Store &store, ecs::Entity body);
 }

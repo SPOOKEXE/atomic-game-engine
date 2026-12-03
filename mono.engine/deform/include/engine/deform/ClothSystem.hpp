@@ -54,6 +54,35 @@ namespace engine::deform {
 	// Moves one particle to `position` with no velocity.
 	bool Place(ecs::Store &store, ecs::Entity lattice, uint32_t column, uint32_t row, const Vector3 &position);
 
+	// One particle's velocity over the last substep, in units per second.
+	std::optional<Vector3> ParticleVelocity(const ecs::Store &store, ecs::Entity lattice, uint32_t column, uint32_t row);
+
+	struct NearestParticle {
+		uint32_t Column = 0;
+		uint32_t Row = 0;
+		float Distance = 0.0f;
+	};
+
+	// The lattice's particle closest to `point`.
+	std::optional<NearestParticle> FindNearestParticle(const ecs::Store &store, ecs::Entity lattice, const Vector3 &point);
+
+	// Holds one particle still (true) or lets it go (false) until the group
+	// rebuilds; with `Place`, a pinned particle is a grab handle. An anchored
+	// particle still follows its anchor.
+	bool Pin(ecs::Store &store, ecs::Entity lattice, uint32_t column, uint32_t row, bool pinned);
+
+	// How many of the links inside `lattice` have torn.
+	size_t TornLinks(const ecs::Store &store, ecs::Entity lattice);
+
+	// Rejoins every torn link inside `lattice`; each pulls its ends back to
+	// its rest length over the next steps. Returns how many.
+	size_t Mend(ecs::Store &store, ecs::Entity lattice);
+
+	// Rebuilds a group (named by the group or any lattice in it) from its
+	// lattices as authored on its next step: every particle back where it was
+	// built, at rest, untorn and unpinned.
+	bool ResetCloth(ecs::Store &store, ecs::Entity groupOrLattice);
+
 	// Forgets the runtime for a world, e.g. when it closes.
 	void ForgetCloth(const ecs::Store &store);
 }

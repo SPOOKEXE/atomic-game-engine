@@ -29,6 +29,10 @@ namespace engine::deform {
 			// Particle to the first Mesh vertex that made it.
 			std::vector<uint32_t> Source;
 			std::vector<float> Retention;
+			// Retention as built, for MendSoftBody to give back.
+			std::vector<float> BuiltRetention;
+			// Inverse masses of particles a script pinned, to give back.
+			std::map<uint32_t, float> Pinned;
 			uint32_t Centre = 0;
 			scene::MeshTopology Topology;
 			std::vector<Vector3> Rest;
@@ -126,6 +130,8 @@ namespace engine::deform {
 			state.Retention.assign(system.Count(), 0.0f);
 			for (uint32_t p = 0; p < system.Count(); ++p)
 				state.Retention[p] = std::clamp(row.ShapeRetention, 0.0f, 1.0f) * (1.0f - softness[p]);
+			state.BuiltRetention = state.Retention;
+			state.Pinned.clear();
 
 			// Edges, and the two corners opposite each shared edge.
 			const float stretch = StretchCompliance(1.0f - std::clamp(row.Stiffness, 0.0f, 1.0f));
@@ -338,7 +344,8 @@ namespace engine::deform {
 			for (uint32_t p = 0; p < state.Source.size(); ++p) {
 				const Vector3 target = rest[state.Source[p]];
 				centroid = centroid + target;
-				if (state.Retention[p] > 0.0f) system.Anchors.push_back({p, target, state.Retention[p]});
+				// A pinned particle stays where a script put it.
+				if (state.Retention[p] > 0.0f && !state.Pinned.contains(p)) system.Anchors.push_back({p, target, state.Retention[p]});
 			}
 			if (!state.Source.empty() && state.Retention[state.Centre] > 0.0f)
 				system.Anchors.push_back({state.Centre, centroid / float(state.Source.size()), state.Retention[state.Centre]});
@@ -417,5 +424,103 @@ namespace engine::deform {
 			++moved;
 		}
 		return moved;
+	}
+
+	namespace {
+		BodyState *MutableFind(const ecs::Store &store, ecs::Entity body) {
+			return const_cast<BodyState *>(Find(store, body));
+		}
+
+		float SignedVolume(const ParticleSystem &system, const Volume &volume) {
+			const Vector3 &a = system.Positions[volume.Particles[0]];
+			return (system.Positions[volume.Particles[1]] - a)
+					   .Cross(system.Positions[volume.Particles[2]] - a)
+					   .Dot(system.Positions[volume.Particles[3]] - a) /
+				   6.0f;
+		}
+	}
+
+	std::optional<NearestVertex> FindNearestVertex(const ecs::Store &store, ecs::Entity body, const Vector3 &point) {
+		const BodyState *state = Find(store, body);
+		if (state == nullptr || state->Weld.empty()) return std::nullopt;
+		NearestVertex best;
+		float bestSquared = INFINITY;
+		for (uint32_t v = 0; v < state->Weld.size(); ++v) {
+			const float d = (state->System.Positions[state->Weld[v]] - point).MagnitudeSquared();
+			if (d < bestSquared) {
+				bestSquared = d;
+				best.Vertex = v;
+			}
+		}
+		best.Distance = std::sqrt(bestSquared);
+		return best;
+	}
+
+	std::optional<Vector3> VertexVelocity(const ecs::Store &store, ecs::Entity body, uint32_t vertex) {
+		const BodyState *state = Find(store, body);
+		if (state == nullptr || vertex >= state->Weld.size()) return std::nullopt;
+		const uint32_t p = state->Weld[vertex];
+		return (state->System.Positions[p] - state->System.Previous[p]) / state->Substep;
+	}
+
+	bool PlaceVertex(ecs::Store &store, ecs::Entity body, uint32_t vertex, const Vector3 &position) {
+		BodyState *state = MutableFind(store, body);
+		if (state == nullptr || vertex >= state->Weld.size()) return false;
+		const uint32_t p = state->Weld[vertex];
+		state->System.Positions[p] = state->System.Previous[p] = position;
+		return true;
+	}
+
+	bool PinVertex(ecs::Store &store, ecs::Entity body, uint32_t vertex, bool pinned) {
+		BodyState *state = MutableFind(store, body);
+		if (state == nullptr || vertex >= state->Weld.size()) return false;
+		const uint32_t p = state->Weld[vertex];
+		auto &masses = state->System.InverseMasses;
+		const auto held = state->Pinned.find(p);
+		if (pinned && held == state->Pinned.end()) {
+			state->Pinned[p] = masses[p];
+			masses[p] = 0.0f;
+			state->System.Previous[p] = state->System.Positions[p];
+		} else if (!pinned && held != state->Pinned.end()) {
+			masses[p] = held->second;
+			state->Pinned.erase(held);
+		}
+		return true;
+	}
+
+	size_t TornEdges(const ecs::Store &store, ecs::Entity body) {
+		const BodyState *state = Find(store, body);
+		if (state == nullptr) return 0;
+		return size_t(std::count_if(state->System.Links.begin(), state->System.Links.end(), [](const Link &l) { return l.Torn; }));
+	}
+
+	size_t MendSoftBody(ecs::Store &store, ecs::Entity body) {
+		BodyState *state = MutableFind(store, body);
+		if (state == nullptr) return 0;
+		size_t mended = 0;
+		for (Link &link : state->System.Links) {
+			if (!link.Torn) continue;
+			link.Torn = false;
+			++mended;
+		}
+		if (mended > 0) state->Retention = state->BuiltRetention;
+		return mended;
+	}
+
+	bool ResetSoftBody(ecs::Store &store, ecs::Entity body) {
+		WorldState *world = WorldOf(store, false);
+		return world != nullptr && world->Bodies.erase(body.Id) > 0;
+	}
+
+	std::optional<float> VolumeRatio(const ecs::Store &store, ecs::Entity body) {
+		const BodyState *state = Find(store, body);
+		if (state == nullptr) return std::nullopt;
+		float now = 0.0f, rest = 0.0f;
+		for (const Volume &volume : state->System.Volumes) {
+			now += SignedVolume(state->System, volume);
+			rest += volume.Rest;
+		}
+		if (std::abs(rest) < 1e-12f) return std::nullopt;
+		return now / rest;
 	}
 }

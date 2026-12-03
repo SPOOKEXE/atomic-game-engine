@@ -10,6 +10,7 @@
 #include <engine/script/ScriptCall.hpp>
 
 #include <cmath>
+#include <optional>
 #include <string>
 
 namespace engine::script {
@@ -117,5 +118,121 @@ namespace engine::script {
 		const core::Vector3 point = VectorArgument(call, 0);
 		const float radius = float(call.AsNumber(1));
 		call.ReturnNumber(double(deform::Poke(call.World(), call.Subject(), point, radius, VectorArgument(call, 2))));
+	}
+
+	namespace {
+		ScriptValue Number(double value) {
+			ScriptValue out(ValueTag::Number);
+			out.Number = value;
+			return out;
+		}
+
+		void ReturnOptionalVector(ScriptCall &call, const std::optional<core::Vector3> &vector) {
+			if (vector)
+				ReturnVector(call, *vector);
+			else
+				call.ReturnNil();
+		}
+
+		uint32_t Vertex(ScriptCall &call, size_t argument) {
+			const double value = call.AsNumber(argument);
+			if (!(value >= 0.0) || value > 4294967295.0 || std::floor(value) != value)
+				call.Raise("vertex must be a whole number from 0");
+			return uint32_t(value);
+		}
+	}
+
+	void ClothGetParticleVelocity(ScriptCall &call) {
+		RequireLattice(call, "GetParticleVelocity");
+		const uint32_t column = Index(call, 0, "column"), row = Index(call, 1, "row");
+		ReturnOptionalVector(call, deform::ParticleVelocity(call.World(), call.Subject(), column, row));
+	}
+
+	void ClothFindNearestParticle(ScriptCall &call) {
+		RequireLattice(call, "FindNearestParticle");
+		const auto nearest = deform::FindNearestParticle(call.World(), call.Subject(), VectorArgument(call, 0));
+		if (!nearest) {
+			call.ReturnNil();
+			return;
+		}
+		ScriptValue out(ValueTag::Map);
+		out.Entries.emplace_back("Column", Number(nearest->Column));
+		out.Entries.emplace_back("Row", Number(nearest->Row));
+		out.Entries.emplace_back("Distance", Number(nearest->Distance));
+		call.ReturnValue(out);
+	}
+
+	void ClothPinParticle(ScriptCall &call) {
+		RequireLattice(call, "PinParticle");
+		const uint32_t column = Index(call, 0, "column"), row = Index(call, 1, "row");
+		call.ReturnBoolean(deform::Pin(call.World(), call.Subject(), column, row, call.OptionalBoolean(2, true)));
+	}
+
+	void SoftBodyFindNearestVertex(ScriptCall &call) {
+		RequireBody(call, "FindNearestVertex");
+		const auto nearest = deform::FindNearestVertex(call.World(), call.Subject(), VectorArgument(call, 0));
+		if (!nearest) {
+			call.ReturnNil();
+			return;
+		}
+		ScriptValue out(ValueTag::Map);
+		out.Entries.emplace_back("Vertex", Number(nearest->Vertex));
+		out.Entries.emplace_back("Distance", Number(nearest->Distance));
+		call.ReturnValue(out);
+	}
+
+	void SoftBodyGetVertexVelocity(ScriptCall &call) {
+		RequireBody(call, "GetVertexVelocity");
+		ReturnOptionalVector(call, deform::VertexVelocity(call.World(), call.Subject(), Vertex(call, 0)));
+	}
+
+	void SoftBodyPlaceVertex(ScriptCall &call) {
+		RequireBody(call, "PlaceVertex");
+		const uint32_t vertex = Vertex(call, 0);
+		call.ReturnBoolean(deform::PlaceVertex(call.World(), call.Subject(), vertex, VectorArgument(call, 1)));
+	}
+
+	void SoftBodyPinVertex(ScriptCall &call) {
+		RequireBody(call, "PinVertex");
+		const uint32_t vertex = Vertex(call, 0);
+		call.ReturnBoolean(deform::PinVertex(call.World(), call.Subject(), vertex, call.OptionalBoolean(1, true)));
+	}
+
+	void SoftBodyGetVolumeRatio(ScriptCall &call) {
+		RequireBody(call, "GetVolumeRatio");
+		if (const auto ratio = deform::VolumeRatio(call.World(), call.Subject()))
+			call.ReturnNumber(*ratio);
+		else
+			call.ReturnNil();
+	}
+
+	void DeformGetTornCount(ScriptCall &call) {
+		ecs::Store &world = call.World();
+		if (world.Get<scene::ClothLattice>(call.Subject()))
+			call.ReturnNumber(double(deform::TornLinks(world, call.Subject())));
+		else if (world.Get<scene::SoftBody>(call.Subject()))
+			call.ReturnNumber(double(deform::TornEdges(world, call.Subject())));
+		else
+			call.Raise("GetTornCount needs a ClothLattice or a SoftBody");
+	}
+
+	void DeformMend(ScriptCall &call) {
+		ecs::Store &world = call.World();
+		if (world.Get<scene::ClothLattice>(call.Subject()))
+			call.ReturnNumber(double(deform::Mend(world, call.Subject())));
+		else if (world.Get<scene::SoftBody>(call.Subject()))
+			call.ReturnNumber(double(deform::MendSoftBody(world, call.Subject())));
+		else
+			call.Raise("Mend needs a ClothLattice or a SoftBody");
+	}
+
+	void DeformReset(ScriptCall &call) {
+		ecs::Store &world = call.World();
+		if (world.Get<scene::ClothLattice>(call.Subject()) || world.Get<scene::ClothGroup>(call.Subject()))
+			call.ReturnBoolean(deform::ResetCloth(world, call.Subject()));
+		else if (world.Get<scene::SoftBody>(call.Subject()))
+			call.ReturnBoolean(deform::ResetSoftBody(world, call.Subject()));
+		else
+			call.Raise("Reset needs a ClothGroup, ClothLattice or SoftBody");
 	}
 }
