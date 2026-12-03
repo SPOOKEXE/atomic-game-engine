@@ -24,7 +24,8 @@
 // longer stepped) and the far world's server continues it from that state.
 //
 // Observers: the authority publishes each body rider as `scene::WormholeRiding`;
-// a replica adopts one for a body it simulates itself and has no rider for.
+// a replica adopts one for a body it predicts (simulates, owns through
+// `NetworkOwner`, or drives as its local character) and has no rider for.
 //
 // @tier L8 · shared
 

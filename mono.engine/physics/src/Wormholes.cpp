@@ -5,7 +5,10 @@
 #include <engine/core/Log.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Ownership.hpp>
+#include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
@@ -564,15 +567,33 @@ namespace engine::physics {
 				store.Set(entity, value);
 		}
 
-		// A body this replica simulates (its own predicted character) that the
-		// authority says is riding, and that is not riding here yet: it takes
-		// the authority's state and is parked, so prediction carries on through
-		// the throat, including after arriving from another world mid-throat.
+		// Whether this replica predicts `body`: it simulates it, or it is the
+		// local player's (by `NetworkOwner`, or as its character's root). The
+		// authority parks a rider, so the delta that brings its riding also
+		// takes its `Simulated` away; ownership is what survives that delta.
+		bool PredictedHere(ecs::Store &store, ecs::Entity body) {
+			if (store.Has<scene::Simulated>(body)) return true;
+			const auto *local = store.Resource<scene::LocalPlayer>();
+			if (local == nullptr || local->Instance == ecs::NULL_ENTITY) return false;
+			if (scene::NetworkOwnerOf(store, body) == local->Instance) return true;
+			const auto *character = store.Get<scene::PlayerCharacter>(local->Instance);
+			return character != nullptr && character->Model != ecs::NULL_ENTITY &&
+				   store.IsDescendantOf(body, character->Model) && HumanoidOf(store, body) != nullptr;
+		}
+
+		// A body this replica predicts that the authority says is riding, and
+		// that is not riding here yet: it takes the authority's state and is
+		// parked, so prediction carries on through the throat, including after
+		// arriving from another world mid-throat.
 		void AdoptRidings(ecs::Store &store, const std::vector<Pair> &pairs) {
 			std::vector<std::pair<ecs::Entity, scene::WormholeRiding>> adopt;
-			store.Each<const scene::WormholeRiding>([&](ecs::Entity entity, const scene::WormholeRiding &riding) {
-				if (!store.Has<scene::WormholeRider>(entity) && store.Has<scene::Simulated>(entity))
-					adopt.emplace_back(entity, riding);
+			store.Each<const scene::WormholeRiding>([&](ecs::Entity entity, const scene::WormholeRiding &) {
+				if (!store.Has<scene::WormholeRider>(entity)) adopt.emplace_back(entity, scene::WormholeRiding{});
+			});
+			std::erase_if(adopt, [&](auto &candidate) {
+				if (!PredictedHere(store, candidate.first)) return true;
+				candidate.second = *store.Get<scene::WormholeRiding>(candidate.first);
+				return false;
 			});
 			for (const auto &[entity, riding] : adopt) {
 				const Pair *pair = FindPair(pairs, riding.MouthA, riding.MouthB);
