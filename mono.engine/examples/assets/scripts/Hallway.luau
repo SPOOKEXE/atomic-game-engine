@@ -1,7 +1,7 @@
 --!strict
 -- Two corridors that are each other's insides.
 --
--- **CodeParade's first level, which is the smallest scene that proves a portal
+-- **CodeParade's first level, which is the smallest scene that proves a doorway
 -- is a hole and not a picture.** Two straight corridors stand side by side on an
 -- empty plain. One is thirty-two studs long and one is four. Each has a mouth at
 -- either end, and the four mouths are paired across: the long corridor's north
@@ -16,30 +16,27 @@
 --   * **Long outside, small inside.** Walk into the long corridor, which you can
 --     see stretching away, and come out of its far end after four studs.
 --
--- Nothing here is scripted, animated or faked. It is four `Portal` instances and
+-- Nothing here is scripted, animated or faked. It is two `Wormhole` pairs and
 -- some walls. `docs/retired/NON-EUCLIDEAN.md` is the investigation, the comparison against
 -- the demo this is a port of, and the design of what a hole still owes.
 --
 -- ## The one authoring rule, and it is the only thing to get right
 --
--- A pane's `Face` names its front, and the map through a hole carries **the
--- front hemisphere of one pane to the front hemisphere of the far one** - a
--- traveller who walks in from the side a pane faces arrives on the side the
--- destination faces. So the rule reads:
+-- Each mouth has a front, and the map through a doorway carries **the front
+-- hemisphere of one mouth to the front hemisphere of the far one** - a
+-- traveller who walks in from the side a mouth faces arrives on the side the
+-- destination faces (`link` turns mouth B half a lap to make it so). So the
+-- rule reads:
 --
---   > point each pane's face at the space a traveller comes from, and point the
---   > destination's face at the space they should arrive in.
+--   > point each mouth's face at the space a traveller comes from, and point
+--   > the destination's face at the space they should arrive in.
 --
 -- That is why the four mouths below are not all turned the same way. The long
 -- corridor's mouths face **out**, because that is where you walk in from; the
 -- short corridor's mouths face **in**, because inside it is where you arrive.
--- Turn one of them round and nothing complains - the pane renders, the camera is
--- placed, the frustum fits - and the hole shows the empty plain behind the far
--- mouth instead of the corridor. `PortalProbe.luau` records the same trap.
---
--- **`Face` is resolved on the destination too**, from the source portal's own
--- face id applied to the destination part's rotation. Every portal here uses
--- `Front`, so each mouth's rotation is the whole of its aim.
+-- Turn one of them round and nothing complains - the doorway draws and the
+-- throat carries - and the hole shows the empty plain behind the far mouth
+-- instead of the corridor.
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -60,14 +57,9 @@ local SHORT = 4
 local LONG_X = -20
 local SHORT_X = 20
 
-local PANE_THICKNESS = 0.25
-
-local SURFACE_SIZE = Vector3.new(1024, 1024)
-
 local DARK = Color3.new(0.05, 0.05, 0.06)
 local SHELL = Color3.new(0.16, 0.17, 0.2)
 local FLOOR = Color3.new(0.28, 0.29, 0.33)
-local PANE = Color3.new(0.5, 0.52, 0.58)
 local LONG_MARK = Color3.new(1.0, 0.42, 0.12)
 local SHORT_MARK = Color3.new(0.15, 0.75, 1.0)
 
@@ -94,9 +86,9 @@ end
 local GROUND_LIFT = 0.01
 
 -- **How high a corridor's own floor sits above the plain outside it, and the
--- reason the whole shell moves rather than only the floor.** The panes fill the
+-- reason the whole shell moves rather than only the floor.** The mouths fill the
 -- cross-section exactly - that is what the shell build is for - so a floor
--- lifted on its own opens a crack along the bottom of every pane, which is the
+-- lifted on its own opens a crack along the bottom of every mouth, which is the
 -- lip this scene is arranged not to have.
 local INSIDE = GROUND_LIFT * 2
 
@@ -107,8 +99,8 @@ block("Ground", Vector3.new(200, 1, 200), Vector3.new(0, -0.5 + GROUND_LIFT, 0),
 -- A corridor: floor, ceiling and two side walls, open at both ends along Z.
 --
 -- **Built as a shell rather than as a box with the ends removed**, because the
--- mouths are where the panes go and a mouth with a lip on it is a mouth whose
--- pane does not fill it.
+-- ends are where the mouths go and an end with a lip on it is an end its mouth
+-- does not fill.
 local function corridor(name: string, x: number, half: number)
 	local span = half * 2
 
@@ -147,59 +139,47 @@ corridor("Short", SHORT_X, SHORT / 2)
 
 -- --- the mouths -----------------------------------------------------------
 
--- A pane filling one end of a corridor.
---
--- **`CanCollide = false` authored here rather than left to `OpenPortals`.** A
--- pane is an ordinary part and an ordinary part is a wall, so anything that
--- loads this scene without running the portal systems - the studio's edit view,
--- a tool reading the world - would otherwise park a walker on the glass.
---
--- `turned` is the whole aim: `Front` is local -Z, so an unrotated mouth faces
--- -Z and a mouth turned half a lap faces +Z.
-local function mouth(name: string, x: number, z: number, turned: boolean): Part
-	local part = block(
-		name,
-		Vector3.new(WIDTH, HEIGHT, PANE_THICKNESS),
-		Vector3.new(x, HEIGHT / 2 + INSIDE, z),
-		PANE
-	)
-	part.CanCollide = false
-	if turned then
-		part.CFrame = CFrame.new(part.Position) * CFrame.Angles(0, math.pi, 0)
-	end
-	return part
+-- Where a mouth fills one end of a corridor. The opening runs from y = 0,
+-- under the plain a walker stands on, to the ceiling, so the frame below it is
+-- no step to trip on. `turned` is the whole aim: an
+-- unrotated mouth's front faces -Z and a mouth turned half a lap faces +Z.
+local function mouth(x: number, z: number, turned: boolean): CFrame
+	local frame = CFrame.new(x, (HEIGHT + INSIDE) / 2, z)
+	return if turned then frame * CFrame.Angles(0, math.pi, 0) else frame
 end
 
 -- **The long corridor's mouths face outwards**, at the plain a traveller walks
 -- in from.
-local longNorth = mouth("LongNorth", LONG_X, LONG / 2, true)
-local longSouth = mouth("LongSouth", LONG_X, -LONG / 2, false)
+local longNorth = mouth(LONG_X, LONG / 2, true)
+local longSouth = mouth(LONG_X, -LONG / 2, false)
 
 -- **And the short corridor's face inwards**, at the space a traveller arrives
 -- in. This is the asymmetry the header describes and the only subtle line in the
 -- file.
-local shortNorth = mouth("ShortNorth", SHORT_X, SHORT / 2, false)
-local shortSouth = mouth("ShortSouth", SHORT_X, -SHORT / 2, true)
+local shortNorth = mouth(SHORT_X, SHORT / 2, false)
+local shortSouth = mouth(SHORT_X, -SHORT / 2, true)
 
--- **A pair is two portals and not one**, because a hole you can only see through
--- from one side is a television. Each names the other, so deleting one leaves
--- the survivor a mirror rather than a blank pane.
-local function link(pane: Part, destination: Part, name: string)
-	local portal = Instance.new("Portal")
-	portal.Name = name
-	portal.SurfaceSize = SURFACE_SIZE
-	portal.Face = Enum.NormalId.Front
-	portal.Destination = destination
-
-	-- Solid: what a hole shows is not "some of the wall behind it".
-	portal.ImageTransparency = 0
-	portal.Parent = pane
+-- One square doorway filling the corridor's end, with a 1 mm throat. Mouth A
+-- stands at `from`, mouth B at `to` turned half a lap, so a traveller walking
+-- into `from`'s face leaves `to`'s face. Two-way: walking back returns.
+local function link(from: CFrame, to: CFrame, name: string)
+	local near = Instance.new("Wormhole")
+	near.Name = name .. "A"
+	near.CFrame = from
+	near.Shape = Enum.WormholeShape.Box
+	near.Size = Vector3.new(WIDTH / 2, (HEIGHT + INSIDE) / 2, 0.05)
+	near.Depth = 0.001
+	near.Softness = 0.001
+	near.Parent = WORLD
+	local far = Instance.new("Wormhole")
+	far.Name = name .. "B"
+	far.CFrame = to * CFrame.Angles(0, math.pi, 0)
+	far.Parent = WORLD
+	near.Destination = far
 end
 
-link(longNorth, shortNorth, "LongNorthToShort")
-link(shortNorth, longNorth, "ShortNorthToLong")
-link(longSouth, shortSouth, "LongSouthToShort")
-link(shortSouth, longSouth, "ShortSouthToLong")
+link(longNorth, shortNorth, "North")
+link(longSouth, shortSouth, "South")
 
 -- --- something to recognise -----------------------------------------------
 --
@@ -293,7 +273,7 @@ local WHICH = VIEW
 if WHICH == "fly" then
 	-- A moving eye, starting behind the character below. The camera advances
 	-- from its current frame rather than from an external path, so when the
-	-- portal pass carries it into the short corridor the next tick continues
+	-- wormhole carries it into the short corridor the next tick continues
 	-- from the destination instead of snapping back to the source coordinates.
 	viewpoint = CFrame.lookAt(
 		Vector3.new(LONG_X, 4, LONG / 2 + 12),
@@ -321,7 +301,7 @@ cameraScript:SetAttribute("LongLength", LONG)
 cameraScript:SetAttribute("CameraSpeed", 9)
 
 -- An actual controller-driven character takes the same route a few metres in
--- front of the camera. `CrossPortals` carries its root and movement intent;
+-- front of the camera. The wormhole carries its root and movement intent;
 -- the camera crosses independently, so this one scene exercises both paths.
 local walker = Instance.new("Player")
 walker.Name = "HallwayWalker"

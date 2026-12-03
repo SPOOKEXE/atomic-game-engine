@@ -1,8 +1,11 @@
 --!strict
 -- Load this scene in immersive-portals-demo-1 and immersive-portals-demo-2.
--- Both rooms share one coordinate frame. Crossing changes the world and its
--- colours while preserving the traveller's position, heading and momentum.
--- The engine owns swept crossing, transfer admission and camera continuation.
+-- Both rooms share one coordinate frame. A square wormhole doorway joins
+-- them: the first world's mouth stands at x = -3, the second's at x = +3,
+-- and each world places a stand-in where the other's mouth is. Crossing
+-- changes the world and its colours while carrying the traveller's heading
+-- and momentum through the throat, whose centre is where the server hands
+-- the traveller over.
 
 local workspace = game:GetService("Workspace")
 
@@ -34,38 +37,37 @@ spawn.Color = BRICK_COLOUR
 spawn.Anchored = true
 spawn.Parent = workspace
 
--- Leave the authored pane collidable so this demo exercises OpenPortals.
--- The engine makes a linked pane a trigger while preserving its aperture.
-local block = Instance.new("Part")
-block.Name = "PortalBlock"
-block.Size = BLOCK_SIZE
-block.Position = BLOCK_AT
-block.Color = Color3.new(0.85, 0.85, 0.9)
-block.Anchored = true
-block.Parent = workspace
+-- The wall the doorway is cut through: the mouth's own frame closes the gap
+-- round the opening.
+local HERE = BLOCK_AT + Vector3.new(if IS_SECOND then 3 else -3, 0, 0)
+local THERE = BLOCK_AT + Vector3.new(if IS_SECOND then -3 else 3, 0, 0)
+for _, side in {-1, 1} do
+	local wall = Instance.new("Part")
+	wall.Name = "Wall"
+	wall.Size = Vector3.new(6, BLOCK_SIZE.Y, BLOCK_SIZE.Z)
+	wall.Position = HERE + Vector3.new(side * (BLOCK_SIZE.X / 2 + 3), 0, 0)
+	wall.Color = Color3.new(0.85, 0.85, 0.9)
+	wall.Anchored = true
+	wall.Parent = workspace
+end
 
--- Destination is a local geometric stand-in; DestinationWorld selects the
--- remote room. Opposed front normals cancel the seam map's half-turn. Moving
--- the stand-in by one thickness makes both face centres coincide at z = -0.2.
--- The resulting identity map works through either side and on the return trip.
-local beyond = Instance.new("Part")
+-- This world's real mouth names a local stand-in, placed where the other
+-- world's mouth is, and that world.
+local beyond = Instance.new("Wormhole")
 beyond.Name = "Beyond"
-beyond.Size = BLOCK_SIZE
-beyond.CFrame = CFrame.new(BLOCK_AT + Vector3.new(0, 0, -BLOCK_SIZE.Z)) * CFrame.Angles(0, math.pi, 0)
-beyond.Color = block.Color
-beyond.Transparency = 1
-beyond.CanCollide = false
-beyond.Anchored = true
+beyond.CFrame = CFrame.new(THERE)
 beyond.Parent = workspace
 
-local portal = Instance.new("Portal")
-portal.Name = "Hole"
-portal.Face = Enum.NormalId.Front
-portal.SurfaceSize = Vector3.new(1024, 512)
-portal.ImageTransparency = 0
-portal.Destination = beyond
-portal.DestinationWorld = DESTINATION
-portal.Parent = block
+local mouth = Instance.new("Wormhole")
+mouth.Name = "Hole"
+mouth.CFrame = CFrame.new(HERE)
+mouth.Shape = Enum.WormholeShape.Box
+mouth.Size = Vector3.new(BLOCK_SIZE.X / 2, BLOCK_SIZE.Y / 2, 0.05)
+mouth.Depth = 0.001
+mouth.Softness = 0.001
+mouth.DestinationWorld = DESTINATION
+mouth.Destination = beyond
+mouth.Parent = workspace
 
 -- Matching markers on both sides identify the room from either approach.
 -- They sit above the walking route so the doorway remains clear.
@@ -85,4 +87,4 @@ far.Color = BRICK_COLOUR
 far.Anchored = true
 far.Parent = workspace
 
-workspace:KeepWorldAwake("immersive portals: the other end must be live")
+workspace:KeepWorldAwake("immersive doorway: the other end must be live")

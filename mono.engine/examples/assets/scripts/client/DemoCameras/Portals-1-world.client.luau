@@ -61,7 +61,7 @@ local function heading(route: Route, at: Vector3): Vector3
 	elseif route.Stage == 3 and at.Z >= HALF then
 		route.Stage = 4
 	elseif route.Stage == 4 and at.X < -HALF / 2 then
-		-- Only the portal can move the westbound traveller from the garden's
+		-- Only the wormhole can move the westbound traveller from the garden's
 		-- non-negative X coordinates to the hall at X = -HALF.
 		route.Stage = 5
 	elseif route.Stage == 5 and at.Z <= -HALF then

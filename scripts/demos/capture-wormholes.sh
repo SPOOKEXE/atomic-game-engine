@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
-# Fixed views of the wormhole demos, for golden image checks.
+# Fixed views of the wormhole demos and the doorway scenes built on them
+# (Tunnels, Hallway, Portals-1-world, NonEuclidean), for golden image checks.
 #
 #   scripts/demos/capture-wormholes.sh                    # every shot
 #   scripts/demos/capture-wormholes.sh doors-square lab   # shots whose name starts with these
@@ -66,6 +67,13 @@ shots=(
 	"balls-row|WormholeBalls|40|14, 13, -22|20, 4, 0|60"
 	"breath-side|WormholeBreath|40|9, 5, -9|0, 2.4, 0|60"
 	"flythrough-middle|WormholeFlythrough|330||||"
+	"light-near|WormholeLight|40|-6, 5, 9|0, 0, 2|70"
+	"light-through|WormholeLight|40|0, 2.5, 8|0, 2.5, 0|70"
+	"tunnels-long|Tunnels|40|-20, 4, 28|-20, 4, 16|70"
+	"tunnels-short|Tunnels|40|20, 4, 14|20, 4, 2|70"
+	"hallway-short|Hallway|40|20, 4, 14|20, 4, 2|70"
+	"portals-garden|Portals-1-world|40|30, 6, 20|0, 6, 20|70"
+	"noneuclidean-house|NonEuclidean|40|88, 5, 16|88, 4, 0|70"
 )
 
 selected() {

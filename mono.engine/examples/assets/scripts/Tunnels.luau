@@ -6,8 +6,8 @@
 -- come out of the other. A *tunnel* is the stricter case - you walk in one end
 -- of a building and out of the *same* building's far end - so the length has to
 -- be added or taken away somewhere in the middle of the walk rather than at the
--- mouths. That is the shape of a doorway in a wall, which is what a portal is
--- usually drawn as, and it is the one shape the hallway does not cover.
+-- mouths. That is the shape of a doorway in a wall, and it is the one shape
+-- the hallway does not cover.
 --
 -- So there are two tunnels on the plain, and two walks:
 --
@@ -22,11 +22,11 @@
 -- ## The trick lives in an isolated subspace
 --
 -- **The east tunnel's long inside is a separate room far outside the playable
--- plain.** Its portals own that room and the west tunnel's portals own only their
--- skip. A traveller can therefore stand inside either illusion without entering
+-- plain.** Its doorways own that room and the west tunnel's doorways own only
+-- their skip. A traveller can therefore stand inside either illusion without entering
 -- the other illusion's physical or rendered space.
 --
--- ## Six panes in three pairs
+-- ## Three doorways, six mouths
 --
 -- Along Z, at the west tunnel's `x`:
 --
@@ -35,7 +35,7 @@
 --      mouth  skip            middle          skip   mouth
 --
 -- The skip pair carries the west walk over the middle. The other two pairs sit
--- at the east box and at the isolated room's ends. No pane belongs to both
+-- at the east box and at the isolated room's ends. No mouth belongs to both
 -- demonstrations.
 --
 -- ## The one authoring rule
@@ -43,12 +43,12 @@
 -- `Hallway.luau` states it and this file obeys it without restating the
 -- argument:
 --
---   > point each pane's face at the space a traveller comes from, and point the
---   > destination's face at the space they should arrive in.
+--   > point each doorway's face at the space a traveller comes from, and point
+--   > the destination's face at the space they should arrive in.
 --
--- Every pair below is one pane facing +Z and its partner facing -Z, which is the
--- arrangement that carries a heading through unchanged. `Face` is `Front` on all
--- six, so a pane's rotation is the whole of its aim.
+-- Every pair below is one doorway facing +Z and its partner facing -Z, which is
+-- the arrangement that carries a heading through unchanged. Each pair is one
+-- `Wormhole` (`link` below): a square doorway with a 1 mm throat.
 
 local WORLD = workspace
 local Players = game:GetService("Players")
@@ -83,19 +83,17 @@ local SHORT_X = 20
 -- The isolated interior starts five studs beyond the playable plain. That is
 -- enough separation for its shell to have no physical contact with the plain,
 -- while keeping every authored position inside the 64-stud replicated world
--- range. Its floor stays at the world's ordinary ground level, so portal-local
+-- range. Its floor stays at the world's ordinary ground level, so mouth-local
 -- vertical measures agree at the entrance and destination.
 local SUBSPACE_X = 54
 
-local PANE_THICKNESS = 0.25
-local PANE_FACE = PANE_THICKNESS / 2
-
-local SURFACE_SIZE = Vector3.new(1024, 1024)
+-- How far short of a doorway a drifting block's leg ends, so its centre never
+-- enters the throat and its next leg's part takes over on the far side.
+local PANE_FACE = 0.125
 
 local DARK = Color3.new(0.05, 0.05, 0.06)
 local SHELL = Color3.new(0.16, 0.17, 0.2)
 local FLOOR = Color3.new(0.28, 0.29, 0.33)
-local PANE = Color3.new(0.5, 0.52, 0.58)
 local LONG_MARK = Color3.new(1.0, 0.42, 0.12)
 local SHORT_MARK = Color3.new(0.15, 0.75, 1.0)
 
@@ -122,9 +120,9 @@ end
 local GROUND_LIFT = 0.01
 
 -- **How high a corridor's own floor sits above the plain outside it, and the
--- reason the whole shell moves rather than only the floor.** The panes fill the
--- cross-section exactly - that is what the shell build is for - so a floor
--- lifted on its own opens a crack along the bottom of every pane, which is the
+-- reason the whole shell moves rather than only the floor.** The doorways fill
+-- the cross-section exactly - that is what the shell build is for - so a floor
+-- lifted on its own opens a crack along the bottom of every doorway, which is the
 -- lip this scene is arranged not to have.
 local INSIDE = GROUND_LIFT * 2
 
@@ -135,10 +133,10 @@ block("Ground", Vector3.new(90, 1, 90), Vector3.new(0, -0.5 + GROUND_LIFT, 0), D
 -- A tunnel: floor, ceiling and two side walls, open at both ends along Z.
 --
 -- **Built as a shell rather than as a box with the ends removed**, for
--- `Hallway.luau`'s reason: the mouths are where a pane could go and a mouth with
--- a lip on it is a mouth whose pane does not fill it. Here the mouths are left
+-- `Hallway.luau`'s reason: the mouths are where a doorway could go and a mouth
+-- with a lip on it is a mouth whose doorway does not fill it. Here the mouths are left
 -- open - both tunnels are walked *into*, not through a hole in a wall - but the
--- shell is still the right build, because the panes inside have to fill the
+-- shell is still the right build, because the doorways inside have to fill the
 -- cross-section exactly and a lipped section would leave a crack round each.
 local function tunnel(name: string, x: number, half: number, supportedByPlain: boolean)
 	local span = half * 2
@@ -178,73 +176,59 @@ tunnel("Long", LONG_X, LONG / 2, true)
 tunnel("Short", SHORT_X, SHORT / 2, true)
 tunnel("ShortInterior", SUBSPACE_X, SPLICE, false)
 
--- --- the panes ------------------------------------------------------------
+-- --- the doorways ---------------------------------------------------------
 
--- A pane filling a tunnel's cross-section at some point along it.
---
--- **`CanCollide = false` authored here rather than left to `OpenPortals`.** A
--- pane is an ordinary part and an ordinary part is a wall, so anything that
--- loads this scene without running the portal systems - the studio's edit view,
--- a tool reading the world - would otherwise park a walker on the glass, and
--- here that means bricking both tunnels rather than leaving a doorway shut.
---
--- `turned` is the whole aim: `Front` is local -Z, so an unrotated pane faces -Z
--- and a pane turned half a lap faces +Z.
-local function pane(name: string, x: number, z: number, turned: boolean): Part
-	local part = block(
-		name,
-		Vector3.new(WIDTH, HEIGHT, PANE_THICKNESS),
-		Vector3.new(x, HEIGHT / 2 + INSIDE, z),
-		PANE
-	)
-	part.CanCollide = false
-	if turned then
-		part.CFrame = CFrame.new(part.Position) * CFrame.Angles(0, math.pi, 0)
-	end
-	return part
+-- Where a doorway fills a tunnel's cross-section at some point along it. The
+-- opening runs from y = 0, under the plain a walker stands on, to the ceiling,
+-- so the frame below it is no step to trip on.
+-- `turned` is the whole aim: an unrotated doorway's front faces -Z and a
+-- doorway turned half a lap faces +Z.
+local function pane(x: number, z: number, turned: boolean): CFrame
+	local frame = CFrame.new(x, (HEIGHT + INSIDE) / 2, z)
+	return if turned then frame * CFrame.Angles(0, math.pi, 0) else frame
 end
 
 -- **The skip pair, which is the whole of "long outside, short inside".** The
 -- north one faces the north stub, because that is where a southbound traveller
 -- comes from; the south one faces the south stub, because that is where they
 -- should arrive. Twenty-eight studs of building pass underneath the step.
-local skipNorth = pane("LongSkipNorth", LONG_X, SKIP, true)
-local skipSouth = pane("LongSkipSouth", LONG_X, -SKIP, false)
+local skipNorth = pane(LONG_X, SKIP, true)
+local skipSouth = pane(LONG_X, -SKIP, false)
 
 -- **The isolated interior's own ends**, facing inwards because this room is
 -- where a traveller out of the east tunnel arrives.
-local interiorNorth = pane("ShortInteriorNorth", SUBSPACE_X, SPLICE, false)
-local interiorSouth = pane("ShortInteriorSouth", SUBSPACE_X, -SPLICE, true)
+local interiorNorth = pane(SUBSPACE_X, SPLICE, false)
+local interiorSouth = pane(SUBSPACE_X, -SPLICE, true)
 
 -- **And the east tunnel's pair**, facing outwards at its two mouths, because
 -- that is where its travellers come from. Between them is one stud of box and
 -- twenty-six studs of somewhere else.
-local entryNorth = pane("ShortNorth", SHORT_X, ENTRY, true)
-local entrySouth = pane("ShortSouth", SHORT_X, -ENTRY, false)
+local entryNorth = pane(SHORT_X, ENTRY, true)
+local entrySouth = pane(SHORT_X, -ENTRY, false)
 
--- **A pair is two portals and not one**, because a hole you can only see through
--- from one side is a television. Each names the other, so deleting one leaves
--- the survivor a mirror rather than a blank pane.
-local function link(surface: Part, destination: Part, name: string)
-	local portal = Instance.new("Portal")
-	portal.Name = name
-	portal.SurfaceSize = SURFACE_SIZE
-	portal.Face = Enum.NormalId.Front
-	portal.Destination = destination
-
-	-- Solid: what a hole shows is not "some of the wall behind it".
-	portal.ImageTransparency = 0
-	portal.Parent = surface
+-- One square wormhole doorway filling the cross-section, with a 1 mm throat.
+-- Mouth A stands at `from`; mouth B at `to` turned half a lap, so whatever
+-- walks into `from`'s face leaves through `to`'s face keeping its heading.
+-- The pair is two-way: walking back through `to` comes out of `from`.
+local function link(from: CFrame, to: CFrame, name: string)
+	local near = Instance.new("Wormhole")
+	near.Name = name .. "A"
+	near.CFrame = from
+	near.Shape = Enum.WormholeShape.Box
+	near.Size = Vector3.new(WIDTH / 2, (HEIGHT + INSIDE) / 2, 0.05)
+	near.Depth = 0.001
+	near.Softness = 0.001
+	near.Parent = WORLD
+	local far = Instance.new("Wormhole")
+	far.Name = name .. "B"
+	far.CFrame = to * CFrame.Angles(0, math.pi, 0)
+	far.Parent = WORLD
+	near.Destination = far
 end
 
-link(skipNorth, skipSouth, "SkipSouthward")
-link(skipSouth, skipNorth, "SkipNorthward")
-
-link(entryNorth, interiorNorth, "ShortNorthToInterior")
-link(interiorNorth, entryNorth, "InteriorToShortNorth")
-
-link(entrySouth, interiorSouth, "ShortSouthToInterior")
-link(interiorSouth, entrySouth, "InteriorToShortSouth")
+link(skipNorth, skipSouth, "Skip")
+link(entryNorth, interiorNorth, "ShortNorth")
+link(entrySouth, interiorSouth, "ShortSouth")
 
 -- --- something to recognise -----------------------------------------------
 --
@@ -322,20 +306,18 @@ lamp("PlainLampSouth", Vector3.new(0, 14, -22), 90)
 -- vanishes into a four-stud box and is gone for the better part of five seconds.
 --
 -- **Script-driven rather than thrown, and the reason is a gap rather than a
--- preference.** `CrossPortals` carries "anything with a velocity, not only a
--- character" through a hole, so the engine would do this itself given a moving
--- body - but a script cannot author one. `Motion` is engine-declared and
+-- preference.** A wormhole carries anything with a velocity through a doorway,
+-- so the engine would do this itself given a moving body - but a script cannot
+-- author one. `Motion` is engine-declared and
 -- therefore has no script-readable schema (`SetComponent` refuses it by design),
 -- and `BasePart` exposes no velocity property, so the only body a scene can make
 -- is an unanchored one, which falls. These blocks are anchored, `CanCollide`
 -- false, and walk a route this file spells out.
 --
 -- Each route leg keeps its own part. Reusing one part across the disconnected
--- legs makes presentation interpolate it across the space between portal mouths.
--- The active part changes at the pane face, where the renderer cuts a crossing
--- body, while each part's own motion stays local. The slab centre is behind one
--- face and ahead of the other, so handing off there leaves one fixed tick with
--- neither local part reaching the actual aperture.
+-- legs makes presentation interpolate it across the space between mouths. The
+-- active part changes PANE_FACE short of each doorway, so no part's centre
+-- enters a throat and becomes a rider the script would then fight.
 
 type Leg = {
 	From: Vector3,
@@ -375,20 +357,20 @@ local DRIFT_SIZE = Vector3.new(1.6, 1.6, 1.6)
 
 -- **How far off the middle the blocks run, and it is the whole of what a
 -- walker notices about them.** They used to travel the centre line at eye
--- height: down each tunnel's axis, through each pane's middle, at exactly the
+-- height: down each tunnel's axis, through each doorway's middle, at exactly the
 -- height a head is. That put a solid block in the doorway of both illusions -
 -- it fills the mouth on the approach, and it is the first thing in the picture
--- when the pane is looked through, so the one view this scene exists to show
+-- when the doorway is looked through, so the one view this scene exists to show
 -- was the one view it obstructed.
 --
 -- Two studs to the east leaves the block wholly inside the tunnel and wholly
 -- out of the walked channel: a tunnel is `WIDTH` across, so the block occupies
 -- `x + 1.2` to `x + 2.8` and the four studs west of it are clear floor. It
--- still crosses every pane, because a pane fills the cross-section, so the
+-- still crosses every doorway, because a doorway fills the cross-section, so the
 -- timing the blocks exist to show is unchanged.
 --
 -- **The offset survives every hop**, and that is a property of this scene
--- rather than luck: each pair here is one pane facing +Z and its partner facing
+-- rather than luck: each pair here is one doorway facing +Z and its partner facing
 -- -Z with no rotation between them, so a crossing is a pure translation and an
 -- offset across the tunnel comes out the far side where it went in.
 local DRIFT_SIDE = 2
@@ -404,7 +386,7 @@ local LANTERN_BRIGHTNESS = 45
 
 -- **Ping-pong rather than a loop.** A block that restarted at the north end
 -- would only ever show the southbound crossing, and half the point of a pair of
--- portals is that the walk works both ways.
+-- doorways is that the walk works both ways.
 local function drifter(name: string, colour: Color3, route: { Leg }, range: number?)
 	local bodies: { Part } = {}
 	local bulbs: { PointLight } = {}
@@ -501,11 +483,10 @@ drifter("ShortDrifter", SHORT_MARK, {
 -- other, so a still of either mouth shows one of the two rather than both in
 -- the doorway.
 --
--- **What they add over the fixed lamps is the only lighting case a fixed lamp
--- cannot make.** A pane's camera re-places the far side's lights every frame; a
--- lamp that does not move never says whether it re-placed them *correctly*.
--- Watch the far stub brighten through a skip pane before the lantern itself
--- arrives in it.
+-- **What they add over the fixed lamps is a light that moves through a
+-- doorway.** Lights do not cross a throat: what reaches the near side is the
+-- mouth's ambient term from the far cube, so the near stub around a skip
+-- doorway warms as the lantern nears its far mouth, before it arrives.
 drifter("LongLantern", LONG_MARK, {
 	leg(
 		Vector3.new(LONG_X + LANTERN_SIDE, DRIFT_Y, -(LONG / 2 + 6)),
@@ -541,7 +522,7 @@ drifter("ShortLantern", SHORT_MARK, {
 block("SpawnLocation", Vector3.new(8, 1, 8), Vector3.new(0, 0.5, 30), FLOOR)
 
 -- A controller-driven character repeatedly crosses the west tunnel's skip.
--- Its root and every limb are ordinary portal crossers, so watching it enter,
+-- Its root is an ordinary throat rider, so watching it enter,
 -- straddle and leave exercises the path an interactive player uses.
 local walker = Instance.new("Player")
 walker.Name = "TunnelWalker"
@@ -576,7 +557,7 @@ end
 -- **Off by default, because this scene is meant to be walked.** A
 -- `workspace.CurrentCamera` overrides the character's, so setting one
 -- unconditionally would make the demo a video. `VIEW` below names a
--- viewpoint for a headless capture - which is how a change to the portal pass
+-- viewpoint for a headless capture - which is how a change to the lens pass
 -- gets looked at without a display.
 -- **Unset means no camera at all**, which is the difference between this and
 -- `Hallway.luau`: that file names a default still because it is mostly read as a

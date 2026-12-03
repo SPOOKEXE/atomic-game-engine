@@ -1,12 +1,9 @@
 --!strict
 -- Six impossible spaces: shorter and longer tunnels, four doors to three
 -- rooms, a pillar with hidden rooms, an uphill shortcut and an expanded cell.
--- Each opening has an explicit return portal and a clear physical doorway.
--- Both ends use Back (+Z locally), with the far face aimed into its room.
--- The engine applies the same seam transform to views, bodies and cameras.
-
--- Twenty-six directed surfaces fit the default budget of thirty-two.
-local GATE_SIZE = Vector3.new(768, 768)
+-- Each opening is one square wormhole doorway with a 1 mm throat, two-way,
+-- in a clear physical doorway. A gate's +Z side faces the viewer, and the far
+-- gate is turned half a lap so its +Z side faces into its room.
 
 -- The exhibits stand in a row, and what each opens onto is built a long way off
 -- - the illusion is that they are adjacent, and building them adjacent would let
@@ -19,7 +16,7 @@ local STAGE_STEP = 44
 -- hidden spaces all built at one depth overlap: exhibit 3's third room stood
 -- inside exhibit 4's first chamber, and exhibit 4's second stood inside exhibit
 -- 6's first. A hole cannot show that as a mistake - it shows one room with
--- another room's wall standing through it, which reads as the *portal* being
+-- another room's wall standing through it, which reads as the *doorway* being
 -- wrong rather than the layout. `away(n)` hands exhibit `n` a depth nothing else
 -- uses, so an exhibit may be as wide as its trick needs.
 local AWAY = 500
@@ -52,16 +49,21 @@ local function block(name: string, cframe: CFrame, size: Vector3, colour: Color3
 	return part
 end
 
+-- Where a gate stands: an invisible, non-colliding marker the camera tour
+-- reads its size and place from. The doorway is the wormhole `link` makes.
 local function panel(name: string, cframe: CFrame, width: number, height: number): Part
-	return block(name, cframe, Vector3.new(width, height, 0.4), WHITE)
+	local marker = block(name, cframe, Vector3.new(width, height, 0.4), WHITE)
+	marker.Transparency = 1
+	marker.CanCollide = false
+	return marker
 end
 
--- The end you look in at: `Back` towards the viewer, who is down +Z.
+-- The end you look in at: +Z towards the viewer, who is down +Z.
 local function mouth(name: string, at: Vector3, width: number, height: number, yaw: number?): Part
 	return panel(name, CFrame.new(at) * CFrame.Angles(0, yaw or 0, 0), width, height)
 end
 
--- The end you come out of: `Back` into the space, which every hidden space here
+-- The end you come out of: +Z into the space, which every hidden space here
 -- occupies down -Z from its own gate.
 local function throat(name: string, at: Vector3, width: number, height: number): Part
 	return panel(name, CFrame.new(at) * HALF_TURN, width, height)
@@ -70,22 +72,31 @@ end
 local holes = 0
 local entrances: { Part } = {}
 
-local function surface(from: Part, to: Part, name: string)
-	local portal = Instance.new("Portal")
-	portal.Name = name
-	portal.SurfaceSize = GATE_SIZE
-	portal.Face = Enum.NormalId.Back
-	portal.Destination = to
-	portal.ImageTransparency = 0
-	portal.Parent = from
-	holes += 1
-	table.insert(entrances, from)
-	from:SetAttribute("DemoTourEntranceIndex", #entrances)
+local function entrance(gate: Part)
+	table.insert(entrances, gate)
+	gate:SetAttribute("DemoTourEntranceIndex", #entrances)
 end
 
+-- One two-way doorway from `from` to `to`: mouth A at `from`, mouth B at `to`
+-- turned half a lap, so a walker heading into `from`'s +Z face leaves `to`'s
+-- +Z face heading into its room, and walks back out the same way.
 local function link(from: Part, to: Part, name: string)
-	surface(from, to, name)
-	surface(to, from, name .. "Return")
+	local near = Instance.new("Wormhole")
+	near.Name = name
+	near.CFrame = from.CFrame
+	near.Shape = Enum.WormholeShape.Box
+	near.Size = Vector3.new(from.Size.X / 2, from.Size.Y / 2, 0.05)
+	near.Depth = 0.001
+	near.Softness = 0.001
+	near.Parent = workspace
+	local far = Instance.new("Wormhole")
+	far.Name = name .. "Return"
+	far.CFrame = to.CFrame * HALF_TURN
+	far.Parent = workspace
+	near.Destination = far
+	holes += 1
+	entrance(from)
+	entrance(to)
 end
 
 type DoorOpening = { Across: number, Width: number, Height: number }
@@ -284,7 +295,7 @@ do
 
 	for index = 1, 4 do
 		-- Doors one and four share a room but have distinct return entrances.
-		-- Coincident return panes would make the exit depend on iteration order.
+		-- Coincident return mouths would make the exit depend on iteration order.
 		local room = ((index - 1) % 3) + 1
 		local across = if index == 1 then -4.5 elseif index == 4 then 4.5 else 0
 		link(
@@ -407,9 +418,9 @@ do
 		)
 		part += 1
 
-		-- **Turned to face into the room.** `Back` is the side an image is drawn
-		-- on, so a panel in the left-hand wall needs a quarter turn to be seen
-		-- from inside at all.
+		-- **Turned to face into the room.** A gate's +Z side is the one walked
+		-- into, so a gate in the left-hand wall needs a quarter turn to face
+		-- the inside.
 		local looked = mouth("CellWay" .. side.Name, at + side.At, 18, 8, side.Yaw)
 
 		local origin = at + Vector3.new((part - 2) * 50, 0, -away(6))

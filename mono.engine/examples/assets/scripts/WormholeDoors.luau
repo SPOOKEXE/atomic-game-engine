@@ -30,6 +30,9 @@ local WALL_HEIGHT = 6
 local STRIP = 0.1
 local THROAT_DEPTH = 0.001
 local THROAT_SOFTNESS = 0.02
+-- Floors stand a centimetre above y = 0, where every opening starts, so the
+-- doorway frame below an opening is no step to trip on.
+local FLOOR_TOP = 0.01
 
 local function box(parent: Instance, name: string, cframe: CFrame, size: Vector3, colour: Color3): Part
 	local part = Instance.new("Part")
@@ -163,7 +166,7 @@ end
 -- A floor with a ring of pillars, so where you are and how far reads.
 local function garden(name: string, origin: Vector3, colour: Color3, pillar: Color3)
 	local parent = folder(name)
-	box(parent, "Floor", CFrame.new(origin + Vector3.new(0, -0.5, -20)), Vector3.new(60, 1, 60), colour)
+	box(parent, "Floor", CFrame.new(origin + Vector3.new(0, FLOOR_TOP - 0.5, -20)), Vector3.new(60, 1, 60), colour)
 	for index = 0, 7 do
 		local angle = index * math.pi / 4
 		local at = origin + Vector3.new(math.cos(angle) * 14, 3, -20 + math.sin(angle) * 14)
@@ -173,7 +176,7 @@ end
 
 -- The hub: a floor, and the wall of three doors along X at z = 0, faced from +Z.
 local HUB = folder("Hub")
-box(HUB, "Floor", CFrame.new(0, -0.5, 0), Vector3.new(120, 1, 120), Color3.fromRGB(150, 150, 150))
+box(HUB, "Floor", CFrame.new(0, FLOOR_TOP - 0.5, 0), Vector3.new(120, 1, 120), Color3.fromRGB(150, 150, 150))
 local GARDENS = Vector3.new(1000, 0, 0)
 local DOORS: {{Name: string, Door: Door, X: number, Colour: Color3, Pillar: Color3}} = {
 	{
@@ -227,7 +230,7 @@ local HALL_HALF = 20
 local HALL_HEIGHT = 12
 local hall = folder("Hall")
 local hallColour = Color3.fromRGB(235, 225, 200)
-box(hall, "Floor", CFrame.new(HALL + Vector3.new(0, -0.5, -HALL_HALF)), Vector3.new(2 * HALL_HALF, 1, 2 * HALL_HALF), Color3.fromRGB(90, 60, 40))
+box(hall, "Floor", CFrame.new(HALL + Vector3.new(0, FLOOR_TOP - 0.5, -HALL_HALF)), Vector3.new(2 * HALL_HALF, 1, 2 * HALL_HALF), Color3.fromRGB(90, 60, 40))
 box(hall, "Ceiling", CFrame.new(HALL + Vector3.new(0, HALL_HEIGHT + 0.5, -HALL_HALF)), Vector3.new(2 * HALL_HALF, 1, 2 * HALL_HALF), hallColour)
 box(hall, "Back", CFrame.new(HALL + Vector3.new(0, HALL_HEIGHT / 2, -2 * HALL_HALF)), Vector3.new(2 * HALL_HALF, HALL_HEIGHT, 0.4), hallColour)
 box(hall, "Left", CFrame.new(HALL + Vector3.new(-HALL_HALF, HALL_HEIGHT / 2, -HALL_HALF)), Vector3.new(0.4, HALL_HEIGHT, 2 * HALL_HALF), hallColour)
@@ -259,7 +262,7 @@ local function leg(parent: Instance, from: Vector3, to: Vector3, colour: Color3)
 	local across = Vector3.new(-along.Unit.Z, 0, along.Unit.X)
 	local size = if math.abs(along.X) > 0 then Vector3.new(length, 1, HALLWAY_WIDTH) else Vector3.new(HALLWAY_WIDTH, 1, length)
 	local wallSize = if math.abs(along.X) > 0 then Vector3.new(length, HALLWAY_HEIGHT, 0.4) else Vector3.new(0.4, HALLWAY_HEIGHT, length)
-	box(parent, "Floor", CFrame.new(middle + Vector3.new(0, -0.5, 0)), size, Color3.fromRGB(70, 70, 80))
+	box(parent, "Floor", CFrame.new(middle + Vector3.new(0, FLOOR_TOP - 0.5, 0)), size, Color3.fromRGB(70, 70, 80))
 	box(parent, "Ceiling", CFrame.new(middle + Vector3.new(0, HALLWAY_HEIGHT + 0.5, 0)), size, colour)
 	for _, sign in {-1, 1} do
 		box(parent, "Wall", CFrame.new(middle + across * sign * (HALLWAY_WIDTH / 2 + 0.2) + Vector3.new(0, HALLWAY_HEIGHT / 2, 0)), wallSize, colour)
@@ -269,7 +272,7 @@ end
 -- `outward`: a floor and ceiling square and the two walls on its outside.
 local function corner(parent: Instance, at: Vector3, inward: Vector3, outward: Vector3, colour: Color3)
 	local square = Vector3.new(HALLWAY_WIDTH + 0.8, 1, HALLWAY_WIDTH + 0.8)
-	box(parent, "Floor", CFrame.new(at + Vector3.new(0, -0.5, 0)), square, Color3.fromRGB(70, 70, 80))
+	box(parent, "Floor", CFrame.new(at + Vector3.new(0, FLOOR_TOP - 0.5, 0)), square, Color3.fromRGB(70, 70, 80))
 	box(parent, "Ceiling", CFrame.new(at + Vector3.new(0, HALLWAY_HEIGHT + 0.5, 0)), square, colour)
 	for _, facing in {inward, -outward} do
 		local size = if math.abs(facing.X) > 0 then Vector3.new(0.4, HALLWAY_HEIGHT, HALLWAY_WIDTH + 0.8) else Vector3.new(HALLWAY_WIDTH + 0.8, HALLWAY_HEIGHT, 0.4)

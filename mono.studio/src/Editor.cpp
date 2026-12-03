@@ -300,8 +300,7 @@ namespace studio {
 
 		// **The second pair, and it demonstrates the other kind of crossing.**
 		// The pads above move a player between worlds by standing on a tile;
-		// these move one by walking through a hole, which is the thing a portal
-		// is for and the thing a portal could not do while its pane collided.
+		// these move one by walking through a wormhole doorway.
 		//
 		// Two worlds rather than one scene with two panes, because what is being
 		// shown is a live destination: `ImmersivePortals.luau` holds both awake
@@ -386,17 +385,15 @@ namespace studio {
 			 std::string_view(PORTAL_WORLD),
 			 "Portals-1-world.luau",
 			 "",
-			 "Three rooms three hundred units apart with six holes between them. A "
-			 "`Portal` is "
-			 "invisible in a properties panel, so this is where the class is a thing "
-			 "you can "
-			 "see.",
+			 "Three rooms in a square building with a quarter missing, joined by one "
+			 "wall-sized `Wormhole` doorway. A lap of three right turns closes, "
+			 "which is where the class is a thing you can see.",
 			 false},
 			{"tunnels",
 			 std::string_view(TUNNELS_WORLD),
 			 "Tunnels.luau",
 			 "",
-			 "The portal world's claim made walkable: two tunnels whose insides are "
+			 "The doorway world's claim made walkable: two tunnels whose insides are "
 			 "not the "
 			 "length their outsides promise.",
 			 false},

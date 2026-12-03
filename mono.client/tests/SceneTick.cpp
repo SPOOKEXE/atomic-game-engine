@@ -11,7 +11,6 @@
 // the suite runnable everywhere.
 
 #include "ScenarioChecks.hpp"
-#include "TunnelsScenario.hpp"
 #include "WorldSystems.hpp"
 
 #include <engine/core/FrameGraph.hpp>
@@ -45,6 +44,8 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Wire.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
+#include <iostream>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/characters/Animation.hpp>
@@ -1028,15 +1029,58 @@ TEST_CASE("the animation demo advances a real track into a bone pose", "[demo][a
 	CHECK(animation->Buffer != engine::ecs::NULL_ENTITY);
 }
 
-TEST_CASE("a scripted NPC is integrated and crosses a portal in a standalone client", "[demo][portal]") {
-	client::tests::CheckScenario(client::tests::TunnelsScenario(), "npc");
+namespace {
+	// Ticks until `root` jumps more than `stride` metres along `axis` in one
+	// tick, which only a doorway does. Returns whether it did.
+	bool CrossesDoorway(Session &session, engine::ecs::Entity root, int axis, float stride, int ticks) {
+		const auto at = [&] {
+			const engine::core::Vector3 position = session.World.Get<Transform>(root)->Frame.Position;
+			return axis == 0 ? position.X : position.Z;
+		};
+		float before = at();
+		for (int tick = 0; tick < ticks; ++tick) {
+			session.Tick(1);
+			const float after = at();
+			if (std::abs(after - before) > stride) return true;
+			before = after;
+		}
+		return false;
+	}
 }
 
-TEST_CASE("the tunnels remote portal destination fits the replicated world", "[demo][portal]") {
-	client::tests::CheckScenario(client::tests::TunnelsScenario(), "wire");
+TEST_CASE("a scripted NPC is integrated and crosses a doorway in a standalone client", "[demo][wormhole]") {
+	Session session("Tunnels.luau");
+	const engine::ecs::Entity character = InWorkspace(session.World, "TunnelWalker");
+	REQUIRE(character != engine::ecs::NULL_ENTITY);
+	const engine::ecs::Entity root = session.World.FindFirstChild(character, "HumanoidRootPart");
+	REQUIRE(root != engine::ecs::NULL_ENTITY);
+	// The skip doorway carries it twenty-eight studs down the west tunnel.
+	CHECK(CrossesDoorway(session, root, 2, 20.0f, 240));
 }
 
-TEST_CASE("the hallway camera and NPC cross portals in a standalone client", "[demo][portal]") {
+TEST_CASE("the tunnels' isolated interior fits the replicated world", "[demo][wormhole]") {
+	Session session("Tunnels.luau");
+	session.Tick(1);
+	const float limit = engine::scene::WIRE_POSITION_HALF_EXTENT_METRES;
+	size_t mouths = 0;
+	session.World.Each<const engine::scene::Wormhole, const Transform>(
+		[&](engine::ecs::Entity, const engine::scene::Wormhole &, const Transform &placed) {
+			++mouths;
+			const engine::core::Vector3 position = placed.Frame.Position;
+			CHECK(std::abs(position.X) <= limit);
+			CHECK(std::abs(position.Y) <= limit);
+			CHECK(std::abs(position.Z) <= limit);
+		}
+	);
+	CHECK(mouths == 6);
+	session.World.Each<const Transform>([&](engine::ecs::Entity, const Transform &placed) {
+		const engine::core::Vector3 position = placed.Frame.Position;
+		CHECK(std::abs(position.X) <= limit);
+		CHECK(std::abs(position.Z) <= limit);
+	});
+}
+
+TEST_CASE("the hallway camera and NPC cross doorways in a standalone client", "[demo][wormhole]") {
 	Session session("Hallway.luau");
 	const engine::ecs::Entity character = InWorkspace(session.World, "HallwayWalker");
 	REQUIRE(character != engine::ecs::NULL_ENTITY);
@@ -1049,14 +1093,13 @@ TEST_CASE("the hallway camera and NPC cross portals in a standalone client", "[d
 	session.Tick(100);
 	CHECK(session.World.Get<Transform>(camera)->Frame.Position.X == Approx(20.0f).margin(0.1f));
 
-	session.Tick(140);
-	const auto *characterTransit = session.World.Get<engine::scene::PortalTransit>(root);
-	REQUIRE(characterTransit != nullptr);
-	CHECK(characterTransit->Serial >= 1u);
+	// The long corridor's north mouth at x = -20 opens out of the short one's
+	// at x = 20: forty studs sideways in one tick.
+	CHECK(CrossesDoorway(session, root, 0, 30.0f, 240));
 
 	// The demonstration is a shuttle rather than a one-way walk. Wait for the
 	// authored controller to reverse at the south end, then prove the same body
-	// is walking north and has crossed another mouth on its return leg.
+	// crosses another mouth on its return leg.
 	bool returning = false;
 	for (int tick = 0; tick < 240 && !returning; tick++) {
 		session.Tick(1);
@@ -1064,9 +1107,7 @@ TEST_CASE("the hallway camera and NPC cross portals in a standalone client", "[d
 		returning = intent != nullptr && intent->MoveDirection.Z > 0.5f;
 	}
 	CHECK(returning);
-	const auto *returnTransit = session.World.Get<engine::scene::PortalTransit>(root);
-	REQUIRE(returnTransit != nullptr);
-	CHECK(returnTransit->Serial >= 2u);
+	CHECK(CrossesDoorway(session, root, 0, 30.0f, 360));
 }
 
 TEST_CASE("the camera is a row the systems move, not a resource holding a value", "[demo]") {

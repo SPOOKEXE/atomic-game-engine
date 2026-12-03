@@ -1622,19 +1622,6 @@ replay-check entities="256" ticks="120": (build "server")
     @echo "replay ok - {{ticks}} barriers reproduced, byte-identical"
     @rm -f .cache/replay-source.rec .cache/replay-again.rec
 
-# Runs the portal product acceptance matrix and writes one reviewable report
-# under the release-tests build: product walks at every rate, the stall schedule,
-# the 24-cell impairment grid, matched seam captures and uncaptured timing. It
-# exits nonzero unless every row passed.
-[group('integration')]
-[doc("Run the portal product acceptance matrix into one report.")]
-portal-product-acceptance:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    cmake --preset release-tests > /dev/null
-    cmake --build --preset release-tests --target client server test_client test_script
-    python3 scripts/demos/portal-product-acceptance.py --build .cache/build/release-tests
-
 # Stress and soak.
 
 # Two hundred real clients against one server, and a flamegraph of what it cost.
