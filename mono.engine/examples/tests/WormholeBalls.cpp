@@ -14,6 +14,7 @@
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <filesystem>
 #include <iostream>
@@ -46,6 +47,8 @@ namespace {
 
 TEST_CASE("wormhole balls arrive through every shape and frame shots bounce", "[examples][wormhole]") {
 	using namespace engine;
+	const int rate = GENERATE(30, 60, 144, 240);
+	CAPTURE(rate);
 	const StagedAssets assets;
 	ecs::Store store("wormhole.balls");
 	ecs::Scheduler systems;
@@ -56,13 +59,13 @@ TEST_CASE("wormhole balls arrive through every shape and frame shots bounce", "[
 	const bool loaded = examples::LoadScene(store, systems, examples::ExamplePath("WormholeBalls.luau"), failure);
 	INFO(failure);
 	REQUIRE(loaded);
-	for (int tick = 0; tick < 60 * 14; ++tick)
-		systems.Tick(store, 1.0f / 60.0f);
+	for (int tick = 0; tick < rate * 14; ++tick)
+		systems.Tick(store, 1.0f / float(rate));
 	for (const char *shape : {"Sphere", "Disc", "Box", "Prism", "Torus", "Cylinder"}) {
 		const double arrived = Count(store, std::string("Arrived") + shape);
 		const double bounced = Count(store, std::string("Bounced") + shape);
 		const double leaked = Count(store, std::string("Leaked") + shape);
-		std::cout << "wormhole balls " << shape << ": arrived=" << arrived << " bounced=" << bounced << " leaked=" << leaked << '\n';
+		std::cout << "wormhole balls at " << rate << " " << shape << ": arrived=" << arrived << " bounced=" << bounced << " leaked=" << leaked << '\n';
 		INFO(shape);
 		CHECK(arrived >= 15.0);
 		CHECK(leaked == 0.0);
