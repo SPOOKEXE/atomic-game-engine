@@ -16,6 +16,14 @@
 // point, through the mouth of the side it is on), so no view shows it twice.
 // Inside a lens footprint the composite covers it until it leaves.
 //
+// A cross-world pair's stand-in mouth is not captured here: its surroundings
+// are another world's. Its six faces are requested from that world's renderer
+// through the portal image runtime (`View::WormholeFaces`, demanded by the
+// client like a portal pane, with the same readiness, budget and retention),
+// and copied into the strip as they land. Until all six have landed once the
+// strip is black; after that, a face that has not been refreshed keeps its
+// last import.
+//
 // When the camera is itself a rider (`WorldLighting::WormholeEye`), its pair
 // is drawn as one full-screen march from the eye's surface point instead of
 // per mouth, so an eye walking through a throat never switches route.
@@ -24,6 +32,7 @@
 #include "capture/ViewRecording.hpp"
 #include "portal/SurfaceCapturePlan.hpp"
 #include "portal/WormholeLens.hpp"
+#include "presentation/GpuCommandIdentity.hpp"
 #include "presentation/IdentityForwarding.hpp"
 #include "resources/GpuHeap.hpp"
 
@@ -269,6 +278,18 @@ namespace engine::render {
 			return true;
 		}
 
+		// Clears a strip that has never held a whole far cube, so the lens never
+		// samples undefined texels while the far world's faces are in flight.
+		void ClearCube(SDL_GPUCommandBuffer *command, const WormholeCube &cube) {
+			SDL_GPUColorTargetInfo target{};
+			target.texture = cube.Colour;
+			target.load_op = SDL_GPU_LOADOP_CLEAR;
+			target.store_op = SDL_GPU_STOREOP_STORE;
+			target.clear_color = {0.0f, 0.0f, 0.0f, 1.0f};
+			SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(command, &target, 1, nullptr);
+			if (pass) SDL_EndGPURenderPass(pass);
+		}
+
 		// A mouth drawn this frame, in compose order.
 		struct MouthDraw {
 			const WormholePairPlan *Plan = nullptr;
@@ -359,6 +380,13 @@ namespace engine::render {
 			tables[index] = table && table->Texture ? table : nullptr;
 		}
 
+		// Far cubes arrive as imported images; their uploads are copy passes too.
+		const View *source = Request.Source;
+		const bool remote = std::any_of(plans.begin(), plans.begin() + live, [&](const WormholePairPlan &plan) {
+			return pairs[plan.Pair].RemoteSide != scene::WORMHOLE_LOCAL_PAIR;
+		});
+		if (remote && source != nullptr) State->RecordPortalImports(Command, *source, viewport);
+
 		// Cubes: one scene pass per stale cube, a viewport per face.
 		static thread_local CaptureSlotBounds worldBounds;
 		static thread_local std::vector<uint8_t> worldMask;
@@ -409,6 +437,40 @@ namespace engine::render {
 				}
 				cube->UsedFrame = frame;
 				if (!EnsureCube(resources, *cube, plan.Face, State->DepthFormat)) return false;
+				if (pair.RemoteSide == mouth) {
+					// The far world's faces, copied in as they land.
+					if (!cube->Captured) ClearCube(Command, *cube);
+					size_t landed = 0;
+					const std::span<const WormholeImportedFace> faces =
+						source != nullptr ? source->WormholeFaces : std::span<const WormholeImportedFace>{};
+					for (const WormholeImportedFace &face : faces) {
+						if (face.Mouth != entity || face.Image == 0 || face.Face >= CUBE_FACES) continue;
+						for (const auto &image : State->ImportedPortals) {
+							const auto &owner = image.Binding;
+							if (image.Handle != face.Image || owner.Portal != face.Key || owner.ViewSlot != viewport ||
+								owner.World != source->World || image.Texture == nullptr ||
+								(!image.Ready && image.Recorded != GpuCommandIdentity(Command)))
+								continue;
+							SDL_GPUBlitInfo blit{};
+							blit.source.texture = image.Texture;
+							blit.source.w = image.Width;
+							blit.source.h = image.Height;
+							blit.destination.texture = cube->Colour;
+							blit.destination.x = face.Face * cube->Face;
+							blit.destination.w = cube->Face;
+							blit.destination.h = cube->Face;
+							blit.load_op = SDL_GPU_LOADOP_LOAD;
+							blit.filter = SDL_GPU_FILTER_LINEAR;
+							SDL_BlitGPUTexture(Command, &blit);
+							++landed;
+							break;
+						}
+					}
+					cube->Frame = mouthFrame;
+					cube->Captured = cube->Captured || landed == CUBE_FACES;
+					core::Metrics::Count("render.wormhole.far_faces", landed);
+					continue;
+				}
 				const bool moved = std::memcmp(&cube->Frame, &mouthFrame, sizeof(core::CFrame)) != 0;
 				const bool due = (frame + index) % plan.RefreshInterval == 0;
 				if (cube->Captured && !moved && !due) continue;

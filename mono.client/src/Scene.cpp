@@ -53,6 +53,7 @@
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/portals/CameraPortalView.hpp>
+#include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/script/NodeGraphService.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/Runtime.hpp>
@@ -67,6 +68,7 @@
 #include <cmath>
 #include <fstream>
 #include <iterator>
+#include <numbers>
 #include <span>
 #include <string>
 
@@ -576,6 +578,63 @@ namespace client {
 		return {};
 	}
 
+	namespace {
+		// Six face demands per cross-world mouth in view range, each a square
+		// 90 degree camera at the stand-in, which is where the far mouth is.
+		// The pixel budget is shared with portal panes: faces take at most
+		// half, split evenly, with each face between 32 and 256 texels.
+		void AppendWormholeFaceDemands(
+			engine::world::Universe &universe,
+			engine::world::WorldId world,
+			const engine::render::View &viewer,
+			const engine::render::PortalImageDemandSettings &settings,
+			std::span<const engine::scene::WormholeRoute> wormholes,
+			std::vector<engine::render::PortalImageDemand> &demands,
+			std::vector<engine::render::WormholeImportedFace> &faces
+		) {
+			constexpr uint32_t SMALLEST_FACE = 32;
+			constexpr uint32_t LARGEST_FACE = 256;
+			// Beyond this many lens radii a mouth is a few pixels and its cube is not asked for.
+			constexpr float REQUEST_REACH = 64.0f;
+			if (wormholes.empty()) return;
+			const uint64_t perFace =
+				std::max<uint64_t>(1, settings.PixelBudget / 2 / (engine::render::CUBE_FACE_COUNT * wormholes.size()));
+			const uint32_t extent = std::clamp<uint32_t>(
+				uint32_t(std::sqrt(double(perFace))), SMALLEST_FACE, std::min(LARGEST_FACE, settings.MaximumExtent)
+			);
+			const engine::core::Name sourceName = universe.NameOf(world);
+			for (const auto &route : wormholes) {
+				if ((route.StandInFrame.Position - viewer.CameraFrame.Position).Magnitude() >
+					REQUEST_REACH * std::max(route.Reach, 1.0f))
+					continue;
+				for (uint8_t face = 0; face < engine::render::CUBE_FACE_COUNT; ++face) {
+					engine::render::View camera;
+					camera.CameraFrame = engine::render::WormholeCubeFaceFrame(route.StandInFrame, face);
+					camera.Camera.FieldOfViewRadians = std::numbers::pi_v<float> * 0.5f;
+					camera.Camera.NearPlane = 0.05f;
+					camera.Camera.FarPlane = std::max(viewer.Camera.FarPlane, 1.0f);
+					engine::render::PortalImageDemandSettings fitted = settings;
+					fitted.Width = fitted.Height = fitted.MaximumExtent = extent;
+					fitted.RecursionDepth = 0;
+					const engine::core::Name key(
+						"wormhole-" + std::to_string(route.StandIn.Id) + "-" + std::to_string(face)
+					);
+					engine::render::PortalImageDemand demand;
+					if (engine::render::BuildPortalEyeDemand(key, camera, fitted, demand) !=
+						engine::render::PortalDemandStatus::Ready)
+						continue;
+					demand.DestinationWorld = route.DestinationWorld;
+					demand.Binding.World = world.Index;
+					demand.Binding.WorldName = sourceName;
+					demand.Binding.ViewSlot = viewer.Slot;
+					demand.Binding.Portal = key;
+					demands.push_back(std::move(demand));
+					faces.push_back({route.StandIn.Id, face, 0, key});
+				}
+			}
+		}
+	}
+
 	bool UpdatePortalImages(
 		engine::world::Universe &universe,
 		engine::render::PortalImageHost &images,
@@ -586,15 +645,20 @@ namespace client {
 		std::vector<engine::render::SurfaceView> &surfaces,
 		float alpha,
 		engine::render::PortalImageHost::Time now,
-		PortalImageWorldSelection selection
+		PortalImageWorldSelection selection,
+		std::vector<engine::render::WormholeImportedFace> *wormholeFaces
 	) {
 		ENGINE_PROFILE("product.portal images");
 		bool requested = false;
+		std::vector<engine::scene::WormholeRoute> wormholes;
 		universe.Enter(world, [&](engine::ecs::Store &store) {
 			store.Each<const engine::scene::Portal>([&](engine::ecs::Entity, const auto &portal) {
 				requested = requested || (portal.Enabled && portal.DestinationWorld.IsValid());
 			});
+			if (wormholeFaces != nullptr) engine::scene::GatherWormholeRoutes(store, wormholes);
 		});
+		if (wormholeFaces != nullptr) wormholeFaces->clear();
+		requested = requested || !wormholes.empty();
 		if (!requested) {
 			images.RemoveViewport(viewer.Slot);
 			return true;
@@ -620,6 +684,9 @@ namespace client {
 		universe.Enter(world, [&](engine::ecs::Store &store) {
 			engine::render::CollectPortalImageDemands(store, sourceView, captureSettings, demands, portals);
 		});
+		const size_t paneDemands = demands.size();
+		if (wormholeFaces != nullptr)
+			AppendWormholeFaceDemands(universe, world, viewer, settings, wormholes, demands, *wormholeFaces);
 		std::vector<engine::render::PortalImageDestination> routes;
 		for (const auto &demand : demands) {
 			if (std::any_of(routes.begin(), routes.end(), [&](const auto &route) {
@@ -647,6 +714,9 @@ namespace client {
 		}
 		const auto issued = images.Submit(world, viewer.Slot, demands, routes, now);
 		const auto progress = images.Pump(0, alpha, now, world, selection.PresentedDestination);
+		if (wormholeFaces != nullptr)
+			for (auto &face : *wormholeFaces)
+				face.Image = images.Image(viewer.Slot, face.Key);
 		engine::core::Metrics::Count("product.portal.requests", issued);
 		engine::core::Metrics::Count("product.portal.captures", progress.Rendered);
 		engine::core::Metrics::Count("product.portal.replies", progress.Sent);
@@ -697,7 +767,8 @@ namespace client {
 				return portal.ExternalImage && portal.Index == surface.Index;
 			});
 		});
-		return std::all_of(demands.begin(), demands.end(), [&](const auto &demand) {
+		// Wormhole faces are not panes: a missing one leaves its cube's last import.
+		return std::all_of(demands.begin(), demands.begin() + paneDemands, [&](const auto &demand) {
 			if (demand.SeamRadiance) return true;
 			return std::any_of(portals.begin(), portals.end(), [&](const auto &portal) {
 				return portal.ExternalImage && portal.ImagePortal == demand.Binding.Portal &&

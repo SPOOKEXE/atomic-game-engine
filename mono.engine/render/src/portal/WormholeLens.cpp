@@ -3,6 +3,7 @@
 #include "portal/SurfaceCapturePlan.hpp"
 
 #include <engine/graph/Frustum.hpp>
+#include <engine/render/View.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/wormhole/March.hpp>
 
@@ -74,12 +75,17 @@ namespace engine::render {
 		return {face, glm::vec2(0.5f + 0.5f * across, 0.5f - 0.5f * up)};
 	}
 
-	glm::mat4
-	CubeFaceViewProjection(const core::CFrame &mouth, CubeFace face, float nearPlane, float farPlane) {
-		const CubeFaceBasis basis = FaceBasis(face);
+	core::CFrame WormholeCubeFaceFrame(const core::CFrame &mouth, uint8_t face) {
+		const CubeFaceBasis basis = FaceBasis(static_cast<CubeFace>(std::min<uint8_t>(face, CUBE_FACES - 1)));
 		// Columns are the camera's right, up and back axes, so it looks down -Z.
 		const glm::mat3 local(basis.Right, basis.Up, -basis.Forward);
-		const glm::quat rotation = glm::normalize(mouth.Rotation() * glm::quat_cast(local));
+		return core::CFrame(mouth.Position, glm::normalize(mouth.Rotation() * glm::quat_cast(local)));
+	}
+
+	glm::mat4
+	CubeFaceViewProjection(const core::CFrame &mouth, CubeFace face, float nearPlane, float farPlane) {
+		const core::CFrame placed = WormholeCubeFaceFrame(mouth, static_cast<uint8_t>(face));
+		const glm::quat rotation = placed.Rotation();
 		scene::Camera camera;
 		camera.FieldOfViewRadians = std::numbers::pi_v<float> * 0.5f;
 		camera.NearPlane = nearPlane;

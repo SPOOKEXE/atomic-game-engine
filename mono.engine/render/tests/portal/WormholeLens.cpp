@@ -3,6 +3,8 @@
 
 #include "portal/WormholeLens.hpp"
 
+#include <engine/render/View.hpp>
+#include <engine/render/portal/PortalImageDemand.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -108,4 +110,32 @@ TEST_CASE("wormhole cubes refresh less often with distance", "[render][wormhole]
 	CHECK(RefreshIntervalFor(0.5f) == 1);
 	CHECK(RefreshIntervalFor(6.0f) == 2);
 	CHECK(RefreshIntervalFor(40.0f) == 4);
+}
+
+TEST_CASE("a far world is asked for exactly the cube faces a local capture would draw", "[render][wormhole]") {
+	const core::CFrame mouth(
+		core::Vector3{-4.0f, 1.0f, 9.0f}, glm::angleAxis(1.1f, glm::normalize(glm::vec3(-2, 1, 4)))
+	);
+	for (uint8_t face = 0; face < CUBE_FACE_COUNT; ++face) {
+		INFO("face " << int(face));
+		View camera;
+		camera.CameraFrame = WormholeCubeFaceFrame(mouth, face);
+		camera.Camera.FieldOfViewRadians = 3.14159265358979323846f * 0.5f;
+		camera.Camera.NearPlane = 0.05f;
+		camera.Camera.FarPlane = 100.0f;
+		const glm::mat4 requested =
+			scene::ResolveCamera(camera.CameraFrame, camera.Camera, 1.0f).ViewProjection;
+		const glm::mat4 captured = CubeFaceViewProjection(mouth, CubeFace(face), 0.05f, 100.0f);
+		for (int column = 0; column < 4; ++column)
+			for (int row = 0; row < 4; ++row)
+				CHECK(requested[column][row] == Catch::Approx(captured[column][row]).margin(1e-5f));
+		// The image runtime takes it as an ordinary eye demand.
+		PortalImageDemandSettings settings;
+		settings.Width = settings.Height = settings.MaximumExtent = 128;
+		settings.RecursionDepth = 0;
+		PortalImageDemand demand;
+		CHECK(BuildPortalEyeDemand(core::Name("wormhole-face"), camera, settings, demand) == PortalDemandStatus::Ready);
+		CHECK(demand.Request.Width == 128);
+		CHECK(demand.Request.Height == 128);
+	}
 }

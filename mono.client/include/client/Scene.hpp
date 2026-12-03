@@ -154,7 +154,8 @@ namespace client {
 		// Destination actually selected for this viewport.
 		engine::world::WorldId PresentedDestination;
 	};
-	// Updates retained portal images and appends their view claims for one viewport.
+	// Updates retained portal images and wormhole cube faces, and appends their
+	// view claims for one viewport.
 	// Caller spans must be refreshed after this function changes the portal lists.
 	bool UpdatePortalImages(
 		engine::world::Universe &universe,
@@ -166,7 +167,10 @@ namespace client {
 		std::vector<engine::render::SurfaceView> &surfaces,
 		float alpha,
 		engine::render::PortalImageHost::Time now,
-		PortalImageWorldSelection worlds = {}
+		PortalImageWorldSelection worlds = {},
+		// Filled with the cube faces of this world's cross-world wormhole
+		// mouths, requested from the far worlds in the same submission.
+		std::vector<engine::render::WormholeImportedFace> *wormholeFaces = nullptr
 	);
 
 	// Builds the scene by running a Luau file instead of a C++ loop.

@@ -5227,12 +5227,14 @@ namespace client {
 					std::chrono::steady_clock::now(),
 					{.TopologyOwner = Rendered,
 					 .AdmittedDestination = admittedPortalDestination,
-					 .PresentedDestination = ReportedJoin ? Rendered : engine::world::WorldId{}}
+					 .PresentedDestination = ReportedJoin ? Rendered : engine::world::WorldId{}},
+					&WormholeFaces
 				);
 			}
 			Renderer.SetAnimationTime(AnimationSeconds);
 			view.Portals = Portals;
 			view.Surfaces = Surfaces;
+			view.WormholeFaces = WormholeFaces;
 		} else if (!namedCaptureBound && PortalImages) {
 			PortalImages->RemoveViewport(view.Slot);
 		}

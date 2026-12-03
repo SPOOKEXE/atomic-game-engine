@@ -1287,6 +1287,10 @@ namespace client {
 		// viewpoints. See `render::PortalView`.
 		std::vector<engine::render::PortalView> Portals;
 
+		// Cube faces of this world's cross-world wormhole mouths, imported from
+		// the far worlds by `UpdatePortalImages` beside `Portals`.
+		std::vector<engine::render::WormholeImportedFace> WormholeFaces;
+
 		// This world's rows with the far side of anybody standing in one of its
 		// cross-world panes appended.
 		//
