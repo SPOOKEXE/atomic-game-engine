@@ -158,6 +158,8 @@ the far cube's low mip, which replaces the seam light and beam shadow work.
 
 ## What is deleted
 
+Deleted in phase 6. A saved `Portal` is skipped on load with a logged message.
+
 - `SeamCut`, seam-plane discard in opaque and shadow, oblique near clipping.
 - Body draw splitting (`PortalGeometryDraw.cpp` `FarHalfOfRow`).
 - Static contact proxies (`physics/src/Portals.cpp`), copied islands
@@ -166,7 +168,10 @@ the far cube's low mip, which replaces the seam light and beam shadow work.
 - `PortalEyeHandoff`, camera portal routing, beam shadows, seam light,
   particles and ribbons across a seam.
 - The four-condition contract and the sub-pixel seam acceptance in
-  `portals.md`.
+  `portals.md`, which now covers only the transfer protocol.
+- The `Portal` component and class, `GatherPortalSeams`, pane capture
+  (`PortalNodes`, `SurfaceCaptureKind::Portal`), the retained-body eye
+  composition and the cross-world shadow transport.
 
 ## Phases
 
@@ -184,7 +189,10 @@ Each phase ships with the system working.
 5. Cross-world: cubes over the image runtime, transfer protocol at `l = 0`,
    remote observers.
 6. Port demos (`PortalSeam.luau`, `ImmersivePortals.luau`, Tunnels) to
-   wormholes, then delete the planar portal path listed above.
+   wormholes, then delete the planar portal path listed above. Done:
+   `WormholeDoors.luau` and `WormholeLight.luau` added, Tunnels, Hallway,
+   Portals-1-world, NonEuclidean, CrossWorldSeam and ImmersivePortals ported,
+   the seam demos dropped.
 7. Parallax correction, mouth ambient light, moving mouths.
 
 ## Tests
@@ -211,7 +219,7 @@ Render (image checks, existing `ImageChecks` harness):
 |---|---|
 | Shader vs CPU | Read back exit direction per pixel for each shape; under 0.1 degree |
 | Golden views | Checker worlds A and B, one view per shape, outside, rim and inside |
-| No seam | Square doorway with `h` 1 mm vs flat reference: no gap row, no duplicate row |
+| No seam | Square doorway with `h` 1 mm vs flat reference: no gap row, no duplicate row. Passes: 1339 seam pixels, 0 gap, 0 duplicate; 96.6% of the opening matches the reference |
 | Occlusion | Object in front of the mouth stays in front |
 
 Traversal and network:
