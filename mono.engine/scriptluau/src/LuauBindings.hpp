@@ -1282,6 +1282,11 @@ namespace engine::script {
 
 	// Installs the read-only `GeometryKernels` table (`script/GeometryKernels.hpp`).
 	//
+
+	// Installs the read-only `RasterKernels` table (`script/RasterKernels.hpp`).
+	//
+	// @param state The VM.
+	void OpenRasterKernels(lua_State *state);
 	// @param state The VM.
 	void OpenGeometryKernels(lua_State *state);
 }

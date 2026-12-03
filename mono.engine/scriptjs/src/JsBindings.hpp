@@ -451,6 +451,9 @@ namespace engine::script {
 	// Installs the frozen `DeformKernels` object (`script/DeformKernels.hpp`).
 	void InstallJsDeformKernels(JSContext *context, JSValueConst global);
 
+	// Installs the frozen `RasterKernels` object (`script/RasterKernels.hpp`).
+	void InstallJsRasterKernels(JSContext *context, JSValueConst global);
+
 	// Installs the frozen `GeometryKernels` object (`script/GeometryKernels.hpp`).
 	void InstallJsGeometryKernels(JSContext *context, JSValueConst global);
 

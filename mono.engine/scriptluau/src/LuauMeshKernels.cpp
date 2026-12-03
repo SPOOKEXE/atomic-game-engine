@@ -12,6 +12,7 @@
 #include <engine/script/MeshKernels.hpp>
 
 #include <cmath>
+#include <string_view>
 #include <lua.h>
 #include <lualib.h>
 
@@ -125,6 +126,58 @@ namespace engine::script {
 			);
 		}
 
+		// `{ offset, stride, type }`, type one of "u8", "u16", "u32", "f32".
+		mk::Field FieldArgument(lua_State *state, int index) {
+			luaL_checktype(state, index, LUA_TTABLE);
+			mk::Field field;
+			auto whole = [&](const char *name, uint64_t &out) {
+				lua_getfield(state, index, name);
+				const double value = luaL_checknumber(state, -1);
+				if (!(value >= 0.0) || value > 9007199254740992.0 || std::floor(value) != value)
+					luaL_argerrorL(state, index, "offset and stride must be whole numbers from 0");
+				out = uint64_t(value);
+				lua_pop(state, 1);
+			};
+			whole("offset", field.Offset);
+			whole("stride", field.Stride);
+			lua_getfield(state, index, "type");
+			const std::string_view type = luaL_checkstring(state, -1);
+			if (type == "u8")
+				field.Type = mk::FieldType::U8;
+			else if (type == "u16")
+				field.Type = mk::FieldType::U16;
+			else if (type == "u32")
+				field.Type = mk::FieldType::U32;
+			else if (type == "f32")
+				field.Type = mk::FieldType::F32;
+			else
+				luaL_argerrorL(state, index, "type must be \"u8\", \"u16\", \"u32\" or \"f32\"");
+			lua_pop(state, 1);
+			return field;
+		}
+
+		int Interleave(lua_State *state) {
+			const mk::Bytes out = Stream(state, 1);
+			const mk::Field to = FieldArgument(state, 2);
+			const mk::Bytes input = Stream(state, 3);
+			const mk::Field from = FieldArgument(state, 4);
+			const uint32_t components = Count(state, 5), count = Count(state, 6);
+			const std::optional<mk::ConstBytes> indices = OptionalStream(state, 7);
+			const uint32_t indexOffset = lua_isnoneornil(state, 8) ? 0 : Count(state, 8);
+			const double multiply = luaL_optnumber(state, 9, 1.0), divide = luaL_optnumber(state, 10, 1.0);
+			return Answer(state, mk::Interleave(out, to, input, from, components, count, indices, indexOffset, multiply, divide));
+		}
+
+		int InnerDepth(lua_State *state) {
+			return Answer(
+				state,
+				mk::InnerDepth(
+					Stream(state, 1), Stream(state, 2), Stream(state, 3), Stream(state, 4), Count(state, 5), Count(state, 6),
+					Stream(state, 7), luaL_checknumber(state, 8), luaL_checknumber(state, 9), luaL_checknumber(state, 10)
+				)
+			);
+		}
+
 		int Scatter(lua_State *state) {
 			return Answer(
 				state, mk::Scatter(Stream(state, 1), Stream(state, 2), Stream(state, 3), Count(state, 4))
@@ -141,6 +194,8 @@ namespace engine::script {
 			{"Laplacian", Laplacian},
 			{"Gather", Gather},
 			{"Scatter", Scatter},
+			{"Interleave", Interleave},
+			{"InnerDepth", InnerDepth},
 		};
 		lua_createtable(state, 0, std::size(kernels));
 		for (const luaL_Reg &kernel : kernels) {

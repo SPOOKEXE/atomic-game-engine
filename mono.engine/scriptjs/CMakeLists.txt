@@ -35,4 +35,5 @@ mono_add_library(scriptjs
 		src/JsGeometryKernels.cpp
 		src/JsMeshKernels.cpp
 		src/JsDeformKernels.cpp
+		src/JsRasterKernels.cpp
 )

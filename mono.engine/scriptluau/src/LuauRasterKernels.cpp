@@ -1,0 +1,85 @@
+// The `RasterKernels` global, in Luau. Half of a pair with
+// `scriptjs/src/JsRasterKernels.cpp`; the kernels are `script/RasterKernels.hpp`.
+//
+// @tier L10 · shared
+
+#include "LuauBindings.hpp"
+
+#include <engine/script/RasterKernels.hpp>
+
+#include <cmath>
+#include <iterator>
+#include <lua.h>
+#include <lualib.h>
+
+namespace engine::script {
+
+	namespace {
+		namespace rk = raster_kernels;
+
+		rk::Bytes Stream(lua_State *state, int index) {
+			size_t length = 0;
+			void *data = luaL_checkbuffer(state, index, &length);
+			return {static_cast<std::byte *>(data), length};
+		}
+
+		uint32_t Whole(lua_State *state, double value, int index) {
+			if (!(value >= 0.0) || value > 4294967295.0 || std::floor(value) != value)
+				luaL_argerrorL(state, index, "expected a whole number from 0 to 2^32 - 1");
+			return uint32_t(value);
+		}
+
+		uint32_t Count(lua_State *state, int index) {
+			return Whole(state, luaL_checknumber(state, index), index);
+		}
+
+		// `{ triangles, triangleCount, cornerVertex, cornerUV, positions }`.
+		rk::SurfaceStreams Streams(lua_State *state, int index) {
+			luaL_checktype(state, index, LUA_TTABLE);
+			rk::SurfaceStreams streams;
+			const std::pair<const char *, uint32_t *> fields[] = {
+				{"triangles", &streams.Triangles},		 {"triangleCount", &streams.TriangleCount},
+				{"cornerVertex", &streams.CornerVertex}, {"cornerUV", &streams.CornerUV},
+				{"positions", &streams.Positions},
+			};
+			for (const auto &[name, out] : fields) {
+				lua_getfield(state, index, name);
+				*out = Whole(state, luaL_checknumber(state, -1), index);
+				lua_pop(state, 1);
+			}
+			return streams;
+		}
+
+		int Capsules(lua_State *state) {
+			const rk::Bytes pixels = Stream(state, 1);
+			const uint32_t width = Count(state, 2), height = Count(state, 3), tile = Count(state, 4);
+			const rk::Bytes mesh = Stream(state, 5);
+			const rk::SurfaceStreams streams = Streams(state, 6);
+			const rk::Bytes values = Stream(state, 7), capsules = Stream(state, 8);
+			const uint32_t count = Count(state, 9);
+			const rk::Bytes kinds = Stream(state, 10);
+			const double cell = luaL_checknumber(state, 11);
+			const bool channels = lua_toboolean(state, 12) != 0;
+			const std::optional<bool> touched =
+				rk::Capsules(pixels, width, height, tile, mesh, streams, values, capsules, count, kinds, cell, channels);
+			if (touched)
+				lua_pushboolean(state, *touched);
+			else
+				lua_pushnil(state);
+			return 1;
+		}
+	}
+
+	void OpenRasterKernels(lua_State *state) {
+		static const luaL_Reg kernels[] = {
+			{"Capsules", Capsules},
+		};
+		lua_createtable(state, 0, int(std::size(kernels)));
+		for (const luaL_Reg &kernel : kernels) {
+			lua_pushcfunction(state, kernel.func, kernel.name);
+			lua_setfield(state, -2, kernel.name);
+		}
+		lua_setreadonly(state, -1, 1);
+		lua_setglobal(state, "RasterKernels");
+	}
+}

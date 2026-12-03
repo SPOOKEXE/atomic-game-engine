@@ -167,6 +167,45 @@ TEST_CASE("Gather and Scatter remap elements and are inverses", "[script][meshke
 	CHECK_FALSE(mk::Gather(Span(display), Span(canonical), Span(indices), 0));
 }
 
+TEST_CASE("Interleave converts strided fields by index and refuses an out-of-range row", "[script][meshkernels]") {
+	// Two source rows of three bytes; rows taken in the order 1, 0, 1.
+	std::vector<uint8_t> source = {10, 20, 30, 40, 50, 60};
+	std::vector<uint32_t> indices = {1, 0, 1};
+	std::vector<float> out(3 * 4, -1.0f);
+	const mk::Field to{4, 16, mk::FieldType::F32}, from{1, 3, mk::FieldType::U8};
+	CHECK(mk::Interleave(Span(out), to, Span(source), from, 2, 3, Span(indices), 0, 1.0, 10.0));
+	CHECK(out == std::vector<float>{-1, 5, 6, -1, -1, 2, 3, -1, -1, 5, 6, -1});
+
+	// An f32 doubled into u16, rows in order.
+	std::vector<float> weights = {1.0f, 2.5f};
+	std::vector<uint16_t> packed(2);
+	CHECK(mk::Interleave(Span(packed), {0, 2, mk::FieldType::U16}, Span(weights), {0, 4, mk::FieldType::F32}, 1, 2, std::nullopt, 0, 2.0, 1.0));
+	CHECK(packed == std::vector<uint16_t>{2, 5});
+
+	indices[2] = 2;
+	const std::vector<float> before = out;
+	CHECK_FALSE(mk::Interleave(Span(out), to, Span(source), from, 2, 3, Span(indices), 0, 1.0, 10.0));
+	CHECK(out == before);
+}
+
+TEST_CASE("InnerDepth measures to the nearest other surface and skips started vertices", "[script][meshkernels]") {
+	// Two unit squares 0.5 apart: the top faces up, the bottom faces down.
+	std::vector<float> positions = {0, 1, 0, 1, 1, 0, 0, 1, 1, 1, 1, 1, 0, 0.5f, 0, 1, 0.5f, 0, 0, 0.5f, 1, 1, 0.5f, 1};
+	std::vector<float> normals = {0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0};
+	std::vector<uint32_t> triangles = {0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6};
+	std::vector<float> starts(8, 0.0f), depth(8);
+	starts[3] = 4.0f;
+	REQUIRE(mk::InnerDepth(Span(depth), Span(positions), Span(normals), Span(triangles), 4, 8, Span(starts), 4.0, 2.0, 0.02));
+	// A top corner: in 0.02, then 0.48 to the bottom square, plus the inset.
+	CHECK(std::abs(depth[0] - 0.5f) < 1e-5f);
+	// A bottom corner faces down, so its inward ray rises to the top square.
+	CHECK(std::abs(depth[4] - 0.5f) < 1e-5f);
+	// Started at the limit: no march.
+	CHECK(depth[3] == float(4.0 + 0.02));
+	triangles[11] = 8;
+	CHECK_FALSE(mk::InnerDepth(Span(depth), Span(positions), Span(normals), Span(triangles), 4, 8, Span(starts), 4.0, 2.0, 0.02));
+}
+
 TEST_CASE("every kernel writes the same bytes on every platform", "[script][meshkernels]") {
 	const Grid grid = MakeGrid(160);
 	std::vector<float> positions = grid.Positions;

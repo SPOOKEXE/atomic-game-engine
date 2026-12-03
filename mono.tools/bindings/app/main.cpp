@@ -1489,6 +1489,24 @@ declare MeshKernels: {
 	Gather: (out: buffer, input: buffer, indices: buffer, width: number) -> boolean,
 	-- out[indices[i]] = input[i]; a later entry wins a shared slot.
 	Scatter: (out: buffer, input: buffer, indices: buffer, width: number) -> boolean,
+	-- components values per row from input (row indices[indexOffset / 4 + r]
+	-- when given) to out row r, converted between "u8", "u16", "u32" and
+	-- "f32" as value * multiply / divide in doubles.
+	Interleave: (out: buffer, to: { offset: number, stride: number, type: string }, input: buffer, from: { offset: number, stride: number, type: string }, components: number, count: number, indices: buffer?, indexOffset: number?, multiply: number?, divide: number?) -> boolean,
+	-- f32 depth under each vertex along its inward normal, marched through a
+	-- cell hash from starts[v] (limit skips it), plus inset.
+	InnerDepth: (out: buffer, positions: buffer, normals: buffer, triangles: buffer, triangleCount: number, vertexCount: number, starts: buffer, limit: number, cell: number, inset: number) -> boolean,
+}
+
+-- Texture-space painting of a UV-mapped mesh from shapes on its surface, in
+-- the same arithmetic as plain Luau loops over the same numbers. Nil and
+-- nothing written when a buffer is too short or an index is out of range.
+-- `script/RasterKernels.hpp` gives every layout.
+declare RasterKernels: {
+	-- Capsules (9 f32: a, b, radius, strength, kind) rasterised into one UDIM
+	-- tile of RGBA8 pixels; mesh streams are byte offsets into `mesh`. Whether
+	-- any texel was written (or raised, with channels).
+	Capsules: (pixels: buffer, width: number, height: number, tile: number, mesh: buffer, streams: { triangles: number, triangleCount: number, cornerVertex: number, cornerUV: number, positions: number }, values: buffer, capsules: buffer, count: number, kinds: buffer, cell: number, channels: boolean?) -> boolean?,
 }
 
 -- The inner loops of a script's own cloth, soft tissue and soft bones, over
@@ -4571,6 +4589,50 @@ declare const MeshKernels: {
 	readonly Gather: (out: MeshStream, input: MeshStream, indices: MeshStream, width: number) => boolean;
 	// out[indices[i]] = input[i]; a later entry wins a shared slot.
 	readonly Scatter: (out: MeshStream, input: MeshStream, indices: MeshStream, width: number) => boolean;
+	// Strided, type-converting copy, as the Luau declaration describes.
+	readonly Interleave: (
+		out: MeshStream,
+		to: { offset: number; stride: number; type: "u8" | "u16" | "u32" | "f32" },
+		input: MeshStream,
+		from: { offset: number; stride: number; type: "u8" | "u16" | "u32" | "f32" },
+		components: number,
+		count: number,
+		indices?: MeshStream | null,
+		indexOffset?: number,
+		multiply?: number,
+		divide?: number,
+	) => boolean;
+	// Inward depth per vertex, as the Luau declaration describes.
+	readonly InnerDepth: (
+		out: MeshStream,
+		positions: MeshStream,
+		normals: MeshStream,
+		triangles: MeshStream,
+		triangleCount: number,
+		vertexCount: number,
+		starts: MeshStream,
+		limit: number,
+		cell: number,
+		inset: number,
+	) => boolean;
+};
+
+// Texture-space painting of a mesh, as the Luau declaration describes.
+declare const RasterKernels: {
+	readonly Capsules: (
+		pixels: MeshStream,
+		width: number,
+		height: number,
+		tile: number,
+		mesh: MeshStream,
+		streams: { triangles: number; triangleCount: number; cornerVertex: number; cornerUV: number; positions: number },
+		values: MeshStream,
+		capsules: MeshStream,
+		count: number,
+		kinds: MeshStream,
+		cell: number,
+		channels?: boolean,
+	) => boolean | null;
 };
 
 // The inner loops of a script's own cloth, soft tissue and soft bones, as the

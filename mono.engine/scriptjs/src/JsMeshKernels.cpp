@@ -12,6 +12,7 @@
 #include <engine/script/MeshKernels.hpp>
 
 #include <cmath>
+#include <string_view>
 #include <iterator>
 #include <optional>
 
@@ -168,6 +169,87 @@ namespace engine::script {
 			return JS_NewBool(context, mk::Scatter(*out, *input, *indices, width));
 		}
 
+		// `{ offset, stride, type }`, type one of "u8", "u16", "u32", "f32".
+		bool FieldArgument(JSContext *context, JSValueConst value, mk::Field &field) {
+			if (!JS_IsObject(value)) {
+				JS_ThrowTypeError(context, "expected { offset, stride, type }");
+				return false;
+			}
+			for (const char *name : {"offset", "stride"}) {
+				JSValue entry = JS_GetPropertyStr(context, value, name);
+				double number = 0;
+				const bool ok = JS_IsNumber(entry) && JS_ToFloat64(context, &number, entry) == 0 && number >= 0.0 &&
+								number <= 9007199254740992.0 && std::floor(number) == number;
+				JS_FreeValue(context, entry);
+				if (!ok) {
+					JS_ThrowTypeError(context, "offset and stride must be whole numbers from 0");
+					return false;
+				}
+				(name[0] == 'o' ? field.Offset : field.Stride) = uint64_t(number);
+			}
+			JSValue typeValue = JS_GetPropertyStr(context, value, "type");
+			const char *type = JS_ToCString(context, typeValue);
+			JS_FreeValue(context, typeValue);
+			const std::string_view text = type ? type : "";
+			bool known = true;
+			if (text == "u8")
+				field.Type = mk::FieldType::U8;
+			else if (text == "u16")
+				field.Type = mk::FieldType::U16;
+			else if (text == "u32")
+				field.Type = mk::FieldType::U32;
+			else if (text == "f32")
+				field.Type = mk::FieldType::F32;
+			else
+				known = false;
+			if (type) JS_FreeCString(context, type);
+			if (!known) JS_ThrowTypeError(context, "type must be \"u8\", \"u16\", \"u32\" or \"f32\"");
+			return known;
+		}
+
+		JSValue Interleave(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
+			STREAM(out, 0);
+			mk::Field to, from;
+			if (!FieldArgument(context, Arg(argc, argv, 1), to)) return JS_EXCEPTION;
+			STREAM(input, 2);
+			if (!FieldArgument(context, Arg(argc, argv, 3), from)) return JS_EXCEPTION;
+			COUNT(components, 4);
+			COUNT(count, 5);
+			OPTIONAL_STREAM(indices, 6);
+			uint32_t indexOffset = 0;
+			if (!JS_IsUndefined(Arg(argc, argv, 7)) && !Count(context, Arg(argc, argv, 7), indexOffset)) return JS_EXCEPTION;
+			double scale[2] = {1.0, 1.0};
+			for (int k = 0; k < 2; ++k) {
+				const JSValueConst value = Arg(argc, argv, 8 + k);
+				if (JS_IsUndefined(value)) continue;
+				if (!JS_IsNumber(value) || JS_ToFloat64(context, &scale[k], value) != 0)
+					return JS_ThrowTypeError(context, "expected a number");
+			}
+			return JS_NewBool(
+				context, mk::Interleave(*out, to, *input, from, components, count, indices, indexOffset, scale[0], scale[1])
+			);
+		}
+
+		JSValue InnerDepth(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
+			STREAM(out, 0);
+			STREAM(positions, 1);
+			STREAM(normals, 2);
+			STREAM(triangles, 3);
+			COUNT(triangleCount, 4);
+			COUNT(vertexCount, 5);
+			STREAM(starts, 6);
+			double numbers[3] = {};
+			for (int k = 0; k < 3; ++k) {
+				const JSValueConst value = Arg(argc, argv, 7 + k);
+				if (!JS_IsNumber(value) || JS_ToFloat64(context, &numbers[k], value) != 0)
+					return JS_ThrowTypeError(context, "expected a number");
+			}
+			return JS_NewBool(
+				context,
+				mk::InnerDepth(*out, *positions, *normals, *triangles, triangleCount, vertexCount, *starts, numbers[0], numbers[1], numbers[2])
+			);
+		}
+
 #undef STREAM
 #undef OPTIONAL_STREAM
 #undef COUNT
@@ -181,6 +263,8 @@ namespace engine::script {
 			JS_CFUNC_DEF("Laplacian", 6, Laplacian),
 			JS_CFUNC_DEF("Gather", 4, Gather),
 			JS_CFUNC_DEF("Scatter", 4, Scatter),
+			JS_CFUNC_DEF("Interleave", 10, Interleave),
+			JS_CFUNC_DEF("InnerDepth", 10, InnerDepth),
 		};
 	}
 

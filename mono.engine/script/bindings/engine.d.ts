@@ -1505,6 +1505,50 @@ declare const DeformKernels: {
 	readonly ShapeMatch: (
 		positions: MeshStream,
 		pinned: MeshStream,
+	// Strided, type-converting copy, as the Luau declaration describes.
+	readonly Interleave: (
+		out: MeshStream,
+		to: { offset: number; stride: number; type: "u8" | "u16" | "u32" | "f32" },
+		input: MeshStream,
+		from: { offset: number; stride: number; type: "u8" | "u16" | "u32" | "f32" },
+		components: number,
+		count: number,
+		indices?: MeshStream | null,
+		indexOffset?: number,
+		multiply?: number,
+		divide?: number,
+	) => boolean;
+	// Inward depth per vertex, as the Luau declaration describes.
+	readonly InnerDepth: (
+		out: MeshStream,
+		positions: MeshStream,
+		normals: MeshStream,
+		triangles: MeshStream,
+		triangleCount: number,
+		vertexCount: number,
+		starts: MeshStream,
+		limit: number,
+		cell: number,
+		inset: number,
+	) => boolean;
+};
+
+// Texture-space painting of a mesh, as the Luau declaration describes.
+declare const RasterKernels: {
+	readonly Capsules: (
+		pixels: MeshStream,
+		width: number,
+		height: number,
+		tile: number,
+		mesh: MeshStream,
+		streams: { triangles: number; triangleCount: number; cornerVertex: number; cornerUV: number; positions: number },
+		values: MeshStream,
+		capsules: MeshStream,
+		count: number,
+		kinds: MeshStream,
+		cell: number,
+		channels?: boolean,
+	) => boolean | null;
 		offsets: MeshStream,
 		members: MeshStream,
 		rest: MeshStream,

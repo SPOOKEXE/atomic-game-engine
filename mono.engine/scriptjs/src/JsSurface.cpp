@@ -1845,3 +1845,4 @@ namespace engine::script {
 		JS_FreeValue(context, global);
 	}
 }
+		InstallJsRasterKernels(context, global);

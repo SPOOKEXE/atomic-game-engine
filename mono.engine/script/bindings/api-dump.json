@@ -5013,6 +5013,8 @@
 			]
 		},
 		{
+				{"name":"InnerDepth","parameters":[{"name":"out","type":"buffer"},{"name":"positions","type":"buffer"},{"name":"normals","type":"buffer"},{"name":"triangles","type":"buffer"},{"name":"triangleCount","type":"number"},{"name":"vertexCount","type":"number"},{"name":"starts","type":"buffer"},{"name":"limit","type":"number"},{"name":"cell","type":"number"},{"name":"inset","type":"number"}],"returns":"boolean"},
+				{"name":"Interleave","parameters":[{"name":"out","type":"buffer"},{"name":"to","type":"{ offset: number, stride: number, type: string }"},{"name":"input","type":"buffer"},{"name":"from","type":"{ offset: number, stride: number, type: string }"},{"name":"components","type":"number"},{"name":"count","type":"number"},{"name":"indices","type":"buffer?"},{"name":"indexOffset","type":"number?"},{"name":"multiply","type":"number?"},{"name":"divide","type":"number?"}],"returns":"boolean"},
 			"name": "NodeGraphService",
 			"kind": "value",
 			"type": "NodeGraphService"
@@ -5087,6 +5089,14 @@
 		},
 		{
 			"name": "Scope",
+		{
+			"name": "RasterKernels",
+			"kind": "library",
+			"functions": [
+				{"name":"Capsules","parameters":[{"name":"pixels","type":"buffer"},{"name":"width","type":"number"},{"name":"height","type":"number"},{"name":"tile","type":"number"},{"name":"mesh","type":"buffer"},{"name":"streams","type":"{ cornerUV: number, cornerVertex: number, positions: number, triangleCount: number, triangles: number }"},{"name":"values","type":"buffer"},{"name":"capsules","type":"buffer"},{"name":"count","type":"number"},{"name":"kinds","type":"buffer"},{"name":"cell","type":"number"},{"name":"channels","type":"boolean?"}],"returns":"boolean?"}
+			],
+			"values": []
+		},
 			"kind": "library",
 			"datatype": "Scope"
 		},

@@ -88,11 +88,15 @@ mono_add_library(script
 		# nothing in `physics` knows a script exists.
 		Engine::physics
 		Engine::parallel
-	# Its own translation unit so the contraction flag below reaches only it.
+	# The kernels are their own translation units so the contraction flag below
+	# reaches only them.
 	# These keep private argument and `Number` helpers under shared names, so
 	# a unity batch holding two of them would define the helpers twice.
 	NO_UNITY
 		src/MeshKernels.cpp
+		src/DeformKernels.cpp
+		src/GeometryKernels.cpp
+		src/RasterKernels.cpp
 		src/MeshTrackerMethods.cpp
 		src/KinematicsService.cpp
 		src/GeometryService.cpp
@@ -101,13 +105,15 @@ mono_add_library(script
 		src/NodeGraphService.cpp
 )
 
-# **`MeshKernels` promises identical bytes on every platform**, and GCC fuses
+# **The kernels promise identical bytes on every platform** (`MeshKernels`
+# across platforms; `DeformKernels`, `GeometryKernels` and `RasterKernels`
+# also with the Luau loops they stand in for), and GCC fuses
 # `a * x + y` into an FMA by default (`-ffp-contract=fast`) on targets that have
 # one. A fused and an unfused sum round differently, so the kernels turn it off.
 if(MSVC)
-	set_source_files_properties(src/MeshKernels.cpp PROPERTIES COMPILE_OPTIONS "/fp:precise")
+	set_source_files_properties(src/MeshKernels.cpp src/DeformKernels.cpp src/GeometryKernels.cpp src/RasterKernels.cpp PROPERTIES COMPILE_OPTIONS "/fp:precise")
 else()
-	set_source_files_properties(src/MeshKernels.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+	set_source_files_properties(src/MeshKernels.cpp src/DeformKernels.cpp src/GeometryKernels.cpp src/RasterKernels.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
 
 option(MONO_FUZZ_PROCEDURAL_STATE "Build procedural snapshot readers with libFuzzer and sanitizers" OFF)

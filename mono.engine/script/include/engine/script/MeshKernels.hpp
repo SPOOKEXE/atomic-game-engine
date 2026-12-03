@@ -113,4 +113,42 @@ namespace engine::script::mesh_kernels {
 	// `out[indices[i]] = input[i]`, the inverse of `Gather`. When two entries
 	// name one slot the later one wins.
 	bool Scatter(Bytes out, ConstBytes input, ConstBytes indices, uint32_t width);
+
+	// A field's element type in `Interleave`.
+	enum class FieldType : uint8_t { U8, U16, U32, F32 };
+
+	// One field of a packed stream, by byte offset and stride.
+	struct Field {
+		uint64_t Offset = 0;
+		uint64_t Stride = 0;
+		FieldType Type = FieldType::F32;
+	};
+
+	// Copies `components` values per row from `input` into `out`, converting
+	// type: row r reads input element `indices[r]` (u32 at `indexOffset` +
+	// r * 4 in `indices`) or element r when there are no indices, and writes
+	// value * multiply / divide, in doubles, to out row r. An f32 output
+	// rounds; an integer output takes the value toward zero. Interleaves a
+	// vertex layout from separate streams (or sections of one blob) in one
+	// call per field.
+	bool Interleave(
+		Bytes out, const Field &to, ConstBytes input, const Field &from, uint32_t components, uint32_t count,
+		std::optional<ConstBytes> indices, uint64_t indexOffset, double multiply, double divide
+	);
+
+	// How deep the mesh is under each vertex: a ray from each vertex inward
+	// (against its normal), started `inset` inside, marched through a hash of
+	// `cell`-sized cubes in steps of half a cell, and stopped at the nearest
+	// Moller-Trumbore hit on a triangle that does not use the vertex. The
+	// march begins `starts[v]` along the ray; a start at `limit` (as f32)
+	// skips it.
+	// Writes f32 depth + inset per vertex, `limit` + inset where nothing is
+	// hit. Everything runs in doubles in the order of the equivalent Luau.
+	//   positions, normals  f32 x, y, z per vertex
+	//   triangles           u32 a, b, c per triangle
+	//   starts              f32 per vertex
+	bool InnerDepth(
+		Bytes out, ConstBytes positions, ConstBytes normals, ConstBytes triangles, uint32_t triangleCount,
+		uint32_t vertexCount, ConstBytes starts, double limit, double cell, double inset
+	);
 }
