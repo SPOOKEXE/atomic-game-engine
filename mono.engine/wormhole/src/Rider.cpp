@@ -1,4 +1,5 @@
 #include <engine/wormhole/Rider.hpp>
+#include "Common.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -6,8 +7,8 @@
 namespace engine::wormhole {
 
 	namespace {
-		constexpr int SETTLE_ITERATIONS = 64;
-		constexpr int STEP_HALVINGS = 8;
+		using detail::SETTLE_ITERATIONS;
+		using detail::STEP_HALVINGS;
 	}
 
 	std::optional<WormholeRider>

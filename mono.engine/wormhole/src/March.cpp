@@ -1,4 +1,5 @@
 #include <engine/wormhole/March.hpp>
+#include "Common.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -10,16 +11,13 @@ namespace engine::wormhole {
 
 		// Newton settles on the surface to this fraction of the feature length.
 		constexpr double SETTLE_TOLERANCE = 1e-13;
-		constexpr int SETTLE_ITERATIONS = 64;
 		constexpr int ROOT_ITERATIONS = 80;
 		// Each end of the chord bracket may halve this many times.
 		constexpr int BRACKET_HALVINGS = 40;
-		// A failed step is retried at half length this many times.
-		constexpr int STEP_HALVINGS = 8;
-
-		Double4 Tangent(Double4 direction, Double4 normal) {
-			return direction - normal * direction.Dot(normal);
-		}
+		using detail::OnFlatSheet;
+		using detail::SETTLE_ITERATIONS;
+		using detail::STEP_HALVINGS;
+		using detail::Tangent;
 
 		// The state at the end of a chord: velocity is the chord in the tangent
 		// space there, renormalised.
@@ -55,11 +53,6 @@ namespace engine::wormhole {
 		// progresses; std::clamp asserts on crossed bounds.
 		double Bounded(double step, const MarchSettings &settings) {
 			return std::max(std::min(step, settings.MaximumStep), settings.MinimumStep);
-		}
-
-		bool OnFlatSheet(const WormholeShape &shape, const SurfaceState &state) {
-			return ThroatDistance(shape, state.Position) >
-				   EffectiveSoftness(shape) + 1e-9 * FeatureLength(shape);
 		}
 
 	}

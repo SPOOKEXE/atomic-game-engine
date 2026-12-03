@@ -1,4 +1,5 @@
 #include <engine/wormhole/Shape.hpp>
+#include "Common.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -13,10 +14,7 @@ namespace engine::wormhole {
 
 		// Raises a length to MINIMUM_LENGTH and caps it at MAXIMUM_LENGTH. NaN,
 		// zero and negative lengths read as the floor, infinity as the cap.
-		double Floor(double length) {
-			if (!(length >= MINIMUM_LENGTH)) return MINIMUM_LENGTH;
-			return std::min(length, MAXIMUM_LENGTH);
-		}
+		using detail::Floor;
 
 		// Polynomial smooth minimum. Its gradient is the blend weight times each
 		// side's gradient, so a central difference of it stays well behaved.

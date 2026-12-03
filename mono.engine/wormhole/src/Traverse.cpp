@@ -1,4 +1,5 @@
 #include <engine/wormhole/Traverse.hpp>
+#include "Common.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -8,12 +9,10 @@ namespace engine::wormhole {
 
 	namespace {
 		constexpr int TRACE_ITERATIONS = 512;
-		constexpr int STEP_HALVINGS = 8;
-
-		double Floor(double length) {
-			if (!(length >= MINIMUM_LENGTH)) return MINIMUM_LENGTH;
-			return std::min(length, MAXIMUM_LENGTH);
-		}
+		using detail::Floor;
+		using detail::OnFlatSheet;
+		using detail::STEP_HALVINGS;
+		using detail::Tangent;
 
 		// The opening's half size in the plane: the radius of the largest circle in it.
 		double OpeningInradius(const WormholeShape &shape) {
@@ -32,14 +31,6 @@ namespace engine::wormhole {
 			return Floor(shape.Size.Z) + EffectiveSoftness(shape);
 		}
 
-		bool OnFlatSheet(const WormholeShape &shape, const SurfaceState &state) {
-			return ThroatDistance(shape, state.Position) >
-				   EffectiveSoftness(shape) + 1e-9 * FeatureLength(shape);
-		}
-
-		Double4 Tangent(Double4 vector, Double4 normal) {
-			return vector - normal * vector.Dot(normal);
-		}
 	}
 
 	Double3 ChartReflection(ShapeKind kind) {
