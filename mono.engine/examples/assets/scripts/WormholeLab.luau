@@ -4,13 +4,17 @@
 -- Room A (red) is at the origin and room B (blue) is far along X; mouth A
 -- floats in room A and mouth B in room B, so everything seen through the
 -- throat is blue and everything bent back is red. Both rooms are closed, so
--- the environment cubes (which hold no sky) see only tiles.
+-- the environment cubes see only tiles.
 --
 -- The scene cycles mouth A through every shape, one every SHAPE_SECONDS, unless
--- the workspace attribute `WormholeLabHold` is set. The client camera
--- (`client/DemoCameras/WormholeLab.client.luau`) cycles the view on E. The same
--- scene is the capture scene for `client.wormhole.render`, which drives the
--- shapes and the camera itself.
+-- the workspace attribute `WormholeLabHold` is set. The client half
+-- (`client/DemoCameras/WormholeLab.client.luau`) cycles the view on E, the
+-- shape on Q, and shows sliders for Depth, Squash, Softness and size. A client
+-- cannot write the mouth's properties, so its controls reach this script
+-- through the `WormholeLabControl` remote, which clamps each value, holds the
+-- cycle and publishes the values as `WormholeLab<Name>` workspace attributes.
+-- The same scene is the capture scene for `client.wormhole.render`, which
+-- drives the shapes and the camera itself.
 --
 --     client --script WormholeLab.luau
 
@@ -85,15 +89,87 @@ mouthB.Parent = workspace
 mouthA.Destination = mouthB
 
 -- Each shape with a size that keeps its lens inside room A.
-local SHAPES = {
-	{Enum.WormholeShape.Sphere, Vector3.new(2, 2, 2)},
-	{Enum.WormholeShape.Disc, Vector3.new(2, 2, 0.1)},
-	{Enum.WormholeShape.Box, Vector3.new(2, 1.6, 0.1)},
-	{Enum.WormholeShape.Prism, Vector3.new(2.4, 2, 0.1)},
-	{Enum.WormholeShape.Torus, Vector3.new(2, 0.7, 2)},
-	{Enum.WormholeShape.Cylinder, Vector3.new(1.6, 2, 1.2)},
+type ShapeRow = {Shape: Enum.WormholeShape, Size: Vector3}
+local SHAPES: {ShapeRow} = {
+	{Shape = Enum.WormholeShape.Sphere, Size = Vector3.new(2, 2, 2)},
+	{Shape = Enum.WormholeShape.Disc, Size = Vector3.new(2, 2, 0.1)},
+	{Shape = Enum.WormholeShape.Box, Size = Vector3.new(2, 1.6, 0.1)},
+	{Shape = Enum.WormholeShape.Prism, Size = Vector3.new(2.4, 2, 0.1)},
+	{Shape = Enum.WormholeShape.Torus, Size = Vector3.new(2, 0.7, 2)},
+	{Shape = Enum.WormholeShape.Cylinder, Size = Vector3.new(1.6, 2, 1.2)},
 }
 local SHAPE_SECONDS = 4
+
+-- The lab's controls: each slider's range and the step one press moves it.
+type Slider = {Minimum: number, Maximum: number, Step: number}
+local SLIDERS: {[string]: Slider} = {
+	Depth = {Minimum = 0.01, Maximum = 1.5, Step = 0.1},
+	Squash = {Minimum = 0.25, Maximum = 3, Step = 0.25},
+	Softness = {Minimum = 0.01, Maximum = 1, Step = 0.05},
+	Size = {Minimum = 0.5, Maximum = 2, Step = 0.25},
+}
+local shapeIndex = 1
+local sizeScale = 1
+
+local function applyShape()
+	local row = SHAPES[shapeIndex]
+	mouthA.Shape = row.Shape
+	mouthA.Size = row.Size * sizeScale
+end
+
+-- What the client panel reads: one attribute per value, and the shape's name.
+local function publish()
+	workspace:SetAttribute("WormholeLabShape", mouthA.Shape.Name)
+	workspace:SetAttribute("WormholeLabDepth", mouthA.Depth)
+	workspace:SetAttribute("WormholeLabSquash", mouthA.Squash)
+	workspace:SetAttribute("WormholeLabSoftness", mouthA.Softness)
+	workspace:SetAttribute("WormholeLabSize", sizeScale)
+end
+
+-- One control: "Shape" cycles the shape, "<Slider>+" and "<Slider>-" step a
+-- slider, "<Slider>=<number>" sets it. Values are clamped to the slider's range.
+local function control(payload: string)
+	if #payload > 32 then
+		return
+	end
+	workspace:SetAttribute("WormholeLabHold", true)
+	if payload == "Shape" then
+		shapeIndex = shapeIndex % #SHAPES + 1
+		applyShape()
+		publish()
+		return
+	end
+	local name, operator, number = string.match(payload, "^(%a+)([%+%-=])(.*)$")
+	local slider = if name ~= nil then SLIDERS[name] else nil
+	if slider == nil then
+		return
+	end
+	local current = if name == "Size" then sizeScale else (mouthA :: any)[name] :: number
+	local wanted = if operator == "+" then current + slider.Step
+		elseif operator == "-" then current - slider.Step
+		else tonumber(number)
+	if wanted == nil or wanted ~= wanted then
+		return
+	end
+	local value = math.clamp(wanted, slider.Minimum, slider.Maximum)
+	if name == "Size" then
+		sizeScale = value
+		applyShape()
+	elseif name == "Depth" then
+		mouthA.Depth = value
+	elseif name == "Squash" then
+		mouthA.Squash = value
+	else
+		mouthA.Softness = value
+	end
+	publish()
+end
+
+local remote = Instance.new("RemoteEvent")
+remote.Name = "WormholeLabControl"
+remote.Parent = game:GetService("ReplicatedStorage")
+remote.OnServerEvent:Connect(control)
+publish()
 
 local RunService = game:GetService("RunService")
 local elapsed = 0
@@ -102,9 +178,10 @@ RunService.Heartbeat:Connect(function(deltaTime: number)
 		return
 	end
 	elapsed += deltaTime
-	local shape = SHAPES[math.floor(elapsed / SHAPE_SECONDS) % #SHAPES + 1]
-	if mouthA.Shape ~= shape[1] then
-		mouthA.Shape = shape[1]
-		mouthA.Size = shape[2]
+	local index = math.floor(elapsed / SHAPE_SECONDS) % #SHAPES + 1
+	if index ~= shapeIndex then
+		shapeIndex = index
+		applyShape()
+		publish()
 	end
 end)
