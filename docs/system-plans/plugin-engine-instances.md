@@ -70,3 +70,21 @@ A `ClothLattice` is a grid. Garments are arbitrary meshes.
 - [x] 7. Mesh raycasts and surface points: `MeshTracker`'s posed-surface tree
 - [x] 8. Geometry nodes: `Registry:AddGeometryNodes()`, read-only service methods
 - [x] 9. Codecs: `EditableImage:ToEncodedBuffer`, `EditableMesh:ToGltf` and `FromGltf`
+
+## Plugin to studio native checklist
+
+The original request, item by item, with where each one landed. "Plugin" names what the character creator plugin now calls; items the plugin never computed are engine features with nothing to port.
+
+- [x] Cloth lattices: `ClothLattice`, `ClothGroup` (shared settings), `ClothSeam` (joins one lattice's edge to another's), `ClothAnchor` (holds a row, column, edge or region to a target), `ClothPin` (holds a garment's vertices to its part), Elasticity and Rigidity. Plugin: cloth links step through `DeformKernels.SolveLinks`, garments shown on `MeshCloth`.
+- [x] Soft bodies: `SoftBody` with soft and crease layers and Rest/Deformed/Both preview, `MeshSoftBody` for any part, `SoftTissue`. Plugin: shown bodies jiggle on `SoftTissue`, shape matching through `DeformKernels.ShapeMatch`.
+- [x] Demos: Contact (the spinning, tearing soft bodies), Cloth, SoftBodies, Rigging, MeshSoftBodies, MeshCloths, SoftTissues, SpringBones, each with a camera, loaded and stepped in `examples/tests/DeformDemos.cpp`. The plugin keeps only the character creator.
+- [x] MeshTracker: `MeshTracker`, `TrackedVertex`, `TrackedTriangle` (Position, Normal, Color, UV, Metalness, Roughness, Transparency, Valid), `MeshAlive`, `TrackNormals`, `TrackColors`.
+- [x] Raycast: `MeshTracker:RaycastMesh`, `Triangle.Raycast`, `CastTree`, `CastTreeAll`. Plugin: `body/Raycast.luau` casts through `Triangle.CastTree`.
+- [x] SurfacePoint: `TrackedTriangle` (triangle, weights, normal offset), `TrackClosest`, `ClosestOnMeshMany`. Plugin: `body/SurfacePoint.luau` finds points through the native triangle tree.
+- [x] Triangle: `Closest`, `ClosestBarycentric`, `Evaluate`, `Normal`, `Area`, trees. The plugin keeps its Luau `Triangle` for Lune.
+- [x] Splines: the `Spline` value type (sampling, arc length, frames, closest parameter).
+- [x] IK/FK: `KinematicsService` (`TwoBone`, `Fabrik`, `Ccd`, `Forward`, `Aim`, `ToLocal`).
+- [x] Bone graphs: `IKHierarchyBoneController`, `IKCustomBoneController`, AutoTick or `Solve`, `BoneInterpolations`; `SpringBoneController`. Plugin: soft bones on `SpringBoneController`.
+- [x] PNG: `Png.Encode`, `Decode`, `FromArray`, `FromArray2D`, `ToArray`, `ToArray2D`, `EditableImage:ToEncodedBuffer`. Plugin: `export/Png.luau`.
+- [x] glTF: `GltfService` (`Encode`, `Decode`, `ReadDocument`, `ReadAccessor`), `EditableMesh:ToGltf`, `FromGltf`. Plugin: `export/Gltf.luau`.
+- [x] Geometry nodes: `Registry:AddGeometryNodes()`, `GeometryKernels`, tracked surface points that follow a deforming mesh. Plugin: tube, lathe, cap, stitch, mirror, merge and subdivide through `GeometryKernels`.
