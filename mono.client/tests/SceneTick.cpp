@@ -122,6 +122,23 @@ namespace {
 	// The world loader puts each <Source> child in this cache.
 	constexpr size_t BLADEBORNE_SOURCE_COUNT = 14;
 
+	// Points `Paths::Assets` at the staged assets root for its lifetime and
+	// puts the previous root back after. A test binary sits in `tests/` while
+	// the examples stage into `assets/`, so the scene loaders have to be told;
+	// leaving the override behind would send a later test's client looking
+	// for its shaders there.
+	struct StagedAssets {
+		std::filesystem::path Previous = engine::core::Paths::Assets();
+		StagedAssets() {
+			engine::core::Paths::SetAssetsOverride(engine::core::Paths::Base().parent_path() / "assets");
+		}
+		~StagedAssets() {
+			engine::core::Paths::SetAssetsOverride(Previous);
+		}
+		StagedAssets(const StagedAssets &) = delete;
+		StagedAssets &operator=(const StagedAssets &) = delete;
+	};
+
 	// A world and the scheduler that ticks it. Nothing else - which is the
 	// point: after the scene loads, everything the tick reads and writes is
 	// inside the store.
@@ -131,6 +148,7 @@ namespace {
 	// table, and this suite exercising the C++ path while the client ran the
 	// scripted one would have been testing something nothing shipped.
 	struct Session {
+		StagedAssets Assets;
 		Store World{"integration"};
 		Scheduler Systems;
 		std::shared_ptr<engine::script::Runtime> Scripts;
@@ -138,12 +156,6 @@ namespace {
 		explicit Session(std::string_view scene = "Rings.luau", bool preparedPhysics = false) {
 			engine::parallel::Jobs::Start(2);
 
-			// **The staged assets root, not the test binary's own directory.**
-			// `Paths::Assets` defaults to where the running executable sits, and
-			// a test binary sits in `tests/` while the examples stage into
-			// `assets/`. A client finds them because a client stages beside
-			// them; this has to be told.
-			engine::core::Paths::SetAssetsOverride(engine::core::Paths::Base().parent_path() / "assets");
 			if (preparedPhysics) {
 				engine::physics::PreparePhysicsWorld(World, 8.0f);
 				engine::physics::SetPhysicsTickRate(World, 120.0);
@@ -307,7 +319,7 @@ TEST_CASE(
 TEST_CASE("bare scene loading keeps physics optional", "[client][scripting][startup]") {
 	Store store("bare-script-loader");
 	Scheduler systems;
-	engine::core::Paths::SetAssetsOverride(engine::core::Paths::Base().parent_path() / "assets");
+	const StagedAssets assets;
 	CHECK(engine::physics::PhysicsClockOf(store) == nullptr);
 	std::string failure;
 	std::shared_ptr<engine::script::Runtime> runtime;
@@ -1401,7 +1413,7 @@ TEST_CASE("a top-level pointer-mode write survives the install", "[demo]") {
 	// top-level write read back `Default` and the tick-three write read back
 	// `LockCenter`.
 	engine::parallel::Jobs::Start(2);
-	engine::core::Paths::SetAssetsOverride(engine::core::Paths::Base().parent_path() / "assets");
+	const StagedAssets assets;
 
 	const std::filesystem::path scene =
 		std::filesystem::temp_directory_path() / "client_scene_tick_pointer_mode.luau";
@@ -1429,7 +1441,7 @@ TEST_CASE("a top-level pointer-mode write survives the install", "[demo]") {
 
 TEST_CASE("a scripted client sees a local player and draws its completed PlayerGui", "[demo][gui]") {
 	engine::parallel::Jobs::Start(2);
-	engine::core::Paths::SetAssetsOverride(engine::core::Paths::Base().parent_path() / "assets");
+	const StagedAssets assets;
 
 	const std::filesystem::path scene =
 		std::filesystem::temp_directory_path() / "client_scene_tick_player_gui.luau";
