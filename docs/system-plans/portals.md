@@ -23,6 +23,8 @@ skipped and the log names it (`game/src/Game.cpp`, tested in
   around a cross-world mouth (`GatherWormholeRoutes`).
 - Client prewarm and prediction continuity across a handoff
   (`mono.client/src/ClientPortal.cpp`).
+- A product-server walk through a square cross-world doorway and back
+  (`mono.server/tests/WormholeWalk.cpp`).
 - Cross-world image transport: exchange, capture trees (one level), import,
   readiness (`render/src/portal/PortalImage*`, `PortalExchange`).
 
@@ -39,10 +41,6 @@ skipped and the log names it (`game/src/Game.cpp`, tested in
 3. **Exact-once input.** Bounded ordered per-tick input segments with a
    consumed-through acknowledgement and reject-through fence.
 4. **Render readiness per client**, never delaying server transfer.
-5. **A product-server cross-world walk test.** The planar one was deleted with
-   the seam physics; a port to a doorway stopped the character short of the
-   mouth (likely the doorway frame below the opening), so it needs the frame
-   fix before it can land.
 
 ## Acceptance
 
