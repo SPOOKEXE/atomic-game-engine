@@ -72,6 +72,18 @@ namespace assetc {
 			}
 		}
 	}
+	namespace {
+		bool CallImageGraph(
+			const fs::path &root,
+			const fs::path &graph,
+			const fs::path &caller,
+			std::string_view output,
+			const engine::imagegraph::Source &request,
+			const engine::assets::ContentPolicy &policy,
+			engine::imagegraph::Image &out,
+			std::string &failure
+		);
+	}
 	bool ReadImageGraphProject(
 		const fs::path &allowedRoot,
 		const fs::path &project,
@@ -113,7 +125,13 @@ namespace assetc {
 		engine::imagegraph::Image &out,
 		std::string &failure
 	) {
-		const std::string_view reference = graphSource.Path;
+		std::string_view reference = graphSource.Path;
+		// `graph.imagegraph#output` calls a saved graph; the part after `#` names its output.
+		std::string_view called;
+		if (const auto hash = reference.find('#'); hash != std::string_view::npos) {
+			called = reference.substr(hash + 1);
+			reference = reference.substr(0, hash);
+		}
 		if (reference.empty() || reference.size() > 4096 || reference.find('\0') != std::string_view::npos ||
 			reference.find('\\') != std::string_view::npos || reference.find(':') != std::string_view::npos) {
 			failure = "image graph source must be a portable relative path";
@@ -136,8 +154,14 @@ namespace assetc {
 		std::transform(extension.begin(), extension.end(), extension.begin(), [](char value) {
 			return value >= 'A' && value <= 'Z' ? char(value - 'A' + 'a') : value;
 		});
-		if (extension == ".imagegraph" || extension == ".aimagegraph") {
-			failure = "recursive image graph sources are not supported";
+		if (extension == ".aimagegraph") {
+			failure = "call the saved .imagegraph project, not its runtime asset";
+			return false;
+		}
+		if (extension == ".imagegraph")
+			return CallImageGraph(root, source, location, called, graphSource, policy, out, failure);
+		if (!called.empty()) {
+			failure = "only a graph call names an output after #";
 			return false;
 		}
 		if (!policy.Allows(engine::assets::FormOfName(reference))) {
@@ -174,6 +198,65 @@ namespace assetc {
 			return false;
 		}
 		return engine::bake::DecodeImageGraphSourceTyped(graphSource, bytes, out, failure);
+	}
+	namespace {
+		// Graphs being evaluated on this thread, outermost first: a call that is
+		// already open is a cycle. Evaluation is synchronous, so a thread-local
+		// stack sees exactly one call chain.
+		thread_local std::vector<fs::path> Calls;
+		constexpr size_t MAXIMUM_CALL_DEPTH = 8;
+
+		bool CallImageGraph(
+			const fs::path &root,
+			const fs::path &graph,
+			const fs::path &caller,
+			std::string_view output,
+			const engine::imagegraph::Source &request,
+			const engine::assets::ContentPolicy &policy,
+			engine::imagegraph::Image &out,
+			std::string &failure
+		) {
+			if (graph == caller || std::find(Calls.begin(), Calls.end(), graph) != Calls.end()) {
+				failure = "graph call is recursive: " + graph.filename().string() + " calls itself";
+				return false;
+			}
+			if (Calls.size() >= MAXIMUM_CALL_DEPTH) {
+				failure = "graph calls nest deeper than " + std::to_string(MAXIMUM_CALL_DEPTH);
+				return false;
+			}
+			engine::imagegraph::Document document, resolved;
+			if (!ReadImageGraphProject(root, graph, document, failure)) return false;
+			engine::imagegraph::Diagnostic diagnostic;
+			engine::imagegraph::Plan plan;
+			engine::imagegraph::Image image;
+			Calls.push_back(graph);
+			const auto resolver = [&](const engine::imagegraph::Source &source,
+									  engine::imagegraph::Image &decoded,
+									  std::string &reason) {
+				return ReadImageGraphSourceFileTyped(root, graph, source, policy, decoded, reason);
+			};
+			const bool evaluated =
+				engine::imagegraph::ResolveInputs(document, {}, resolved, diagnostic) &&
+				engine::imagegraph::Compile(resolved, plan, diagnostic) &&
+				engine::imagegraph::EvaluateTyped(resolved, plan, output, resolver, image, diagnostic);
+			Calls.pop_back();
+			if (!evaluated) {
+				failure = graph.filename().string() + ": " +
+						  (diagnostic.Node.empty() ? diagnostic.Message
+												   : diagnostic.Node + ": " + diagnostic.Message);
+				return false;
+			}
+			if (image.Format != engine::imagegraph::OutputFormat::RGBA8) {
+				failure = "a called graph output must be RGBA8";
+				return false;
+			}
+			// Bytes pass through unchanged; the calling node declares how to read them.
+			image.Space = request.Interpretation == engine::imagegraph::SourceInterpretation::Data
+							  ? engine::imagegraph::OutputSpace::Linear
+							  : engine::imagegraph::OutputSpace::SRGB;
+			out = std::move(image);
+			return true;
+		}
 	}
 	bool CookImageGraphProject(
 		const fs::path &allowedRoot,
