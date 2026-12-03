@@ -143,8 +143,6 @@ state until v0.19.
 
 | component | size | align | save | raw | pad | wire | what it is for |
 |---|---|---|---|---|---|---|---|
-| `physics.CopiedContactCache` | 32 | 8 | yes | . | . | . | Per-tick copied contact geometry and pre-step body poses used for portal collision correction. |
-| `physics.CopiedDynamicContactCache` | 32 | 8 | yes | . | . | . | Per-world per-tick cache of copied dynamic far-side bodies, keyed by local root for the portal seam barrier. |
 | `physics.PhysicsClock` | 56 | 8 | yes | . | yes | . | Per-world singleton physics clock: the step rate, simulated time owed but not yet spent, the running step's length, and which step of the tick it is. |
 | `physics.PhysicsWorkBudget` | 152 | 8 | yes | . | . | . | Per-world deterministic scheduled physics work limits, shared tick accounting and sticky overload status. |
 | `physics.PhysicsWorld` | 10800 | 8 | yes | . | . | . | Per-world singleton holding the broadphase grids, collider proxies, contact manifolds and solver arrays that one physics step builds and walks. |
@@ -365,7 +363,6 @@ state until v0.19.
 | `script.NpcBehaviour` | 12 | 4 | yes | . | . | . | One NPC's last committed movement, published with Humanoid movement and the behaviour cadence clock. |
 | `script.NpcCadencePending` | 208 | 8 | yes | . | yes | . | Two transient NPC work admissions tied to the exact runtime, store incarnation and source revision; snapshot restore clears pending tokens. |
 | `script.NpcPerception` | 16 | 4 | yes | . | yes | . | One NPC's last committed visibility and target position, refreshed by perception cadence before combat consumes it. |
-| `script.PortalContactRequests` | 32 | 8 | yes | . | . | . | Per-tick portal contact requests pairing local roots with seam transforms for applying copied destination contacts. |
 | `script.PortalObservationLog` | 65648 | 8 | yes | . | yes | . | Resource: bounded rings of portal crossing, arrival, input and handoff records, stamped with each subject's trace id. Hooks and the server observation sink read them; the oldest rows are overwritten and counted. |
 | `script.PortalPlayerInput` | 2136 | 8 | yes | . | yes | . | Per-player forwarded input clock and bounded native movement queue. Preserves control timing across route adoption and reports physics-applied input; character replacement invalidates the queue. |
 | `script.PortalTransfers` | 104 | 8 | yes | . | . | . | Snapshot state for bounded portal handoffs: host incarnation, pending source fences, destination reservations, authenticated peer receipts and retry ticks. The installed transfer admission system consumes owned simulation messages. |
@@ -410,4 +407,4 @@ state until v0.19.
 
 ---
 
-323 components registered by the engine, 0 without a purpose line.
+320 components registered by the engine, 0 without a purpose line.

@@ -43,8 +43,6 @@ effects.RibbonBuffer | Per-world singleton holding the vertices and per-ribbon r
 effects.Trail | A trail following two attachments: its authored colour, transparency, lifetime and texture, plus the ring of recorded edge points it is drawn from.
 effects.Texture | A tiled image projected onto one face of its parent BasePart, including tile size, offset, colour, transparency and draw order.
 graph.PipelineSet | Per-world singleton holding the named render pipeline documents a game file carried. A legacy load path: `game` reads it once and then removes it.
-physics.CopiedContactCache | Per-tick copied contact geometry and pre-step body poses used for portal collision correction.
-physics.CopiedDynamicContactCache | Per-world per-tick cache of copied dynamic far-side bodies, keyed by local root for the portal seam barrier.
 physics.PoppercamState | Per-world singleton holding the blocker the camera pass last faded, so the next call clears exactly that one and nothing else.
 physics.PhysicsClock | Per-world singleton physics clock: the step rate, simulated time owed but not yet spent, the running step's length, and which step of the tick it is.
 physics.PhysicsWorkBudget | Per-world deterministic scheduled physics work limits, shared tick accounting and sticky overload status.
