@@ -1199,8 +1199,8 @@ namespace engine::script {
 	// @param state The VM.
 	void OpenInstances(lua_State *state);
 
-	// The signals `LuauInstances.cpp`'s `InstanceIndex` answers from its branch
-	// chain.
+	// The signals `LuauInstances.cpp`'s `InstanceIndex` answers, read from the
+	// `SIGNAL_MEMBERS` table that lookup searches.
 	//
 	// **Here rather than in `script/Signals.hpp`, which is where it was declared
 	// until v0.19.** Nothing in the signature is Luau's, and that was the whole
@@ -1210,13 +1210,11 @@ namespace engine::script {
 	// and which neither check could see - the tier check reads link edges and
 	// this was a bare symbol. The caller is gone and the declaration follows it.
 	//
-	// **Written down because a branch cannot be walked.** Everything else the
-	// editor offers is read back out of a live VM, and a signal is the one member
-	// that exists only as a string comparison. `LuauRuntime::Surface` is the sole
-	// caller, and `engine.scripthost.vocabulary` is what stops the list going
-	// stale beside the chain.
+	// A signal is not a member of any Lua table, so the editor cannot read it out
+	// of a live VM the way it reads methods. `LuauRuntime::Surface` is the sole
+	// caller; because the list and the lookup are one table, they cannot drift.
 	//
-	// @return The signal names, in the order the chain tests them.
+	// @return `Changed` and then every row of `SIGNAL_MEMBERS`, sorted by name.
 	std::vector<std::string_view> LuauInstanceSignalNames();
 
 	// Adds every neutral instance method to the table `OpenInstances` built.

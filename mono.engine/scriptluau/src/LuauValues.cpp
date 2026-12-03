@@ -5,6 +5,7 @@
 #include <engine/core/types/Vector3.hpp>
 #include <engine/script/Datatypes.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -162,7 +163,8 @@ namespace engine::script {
 			// Roblox spells these upper case and a script author will type them
 			// that way. Lower case is accepted too rather than being a silent
 			// nil, because `v.x` is what every Lua habit reaches for first.
-			switch (field[0]) {
+			// Single-character names only, so `v.Xyz` is an error, not `v.X`.
+			switch (field[1] == '\0' ? field[0] : '\0') {
 			case 'X':
 			case 'x':
 				lua_pushnumber(state, value.X);
@@ -264,7 +266,8 @@ namespace engine::script {
 			const Color3 &value = CheckColor3(state, 1);
 			const char *field = luaL_checkstring(state, 2);
 
-			switch (field[0]) {
+			// Single-character names only, so `c.Red` is an error, not `c.R`.
+			switch (field[1] == '\0' ? field[0] : '\0') {
 			case 'R':
 			case 'r':
 				lua_pushnumber(state, value.R);
@@ -638,58 +641,87 @@ namespace engine::script {
 		// The registry key the table above is parked under.
 		constexpr const char *CFRAME_METHOD_TABLE = "engine.cframe.methods";
 
+		// The fields `CFrameIndex` answers before it looks for a method.
+		enum class CFrameField { Position, Rotation, X, Y, Z, RightVector, UpVector, LookVector, ZVector };
+
+		struct CFrameMember {
+			std::string_view Name;
+			CFrameField Field;
+		};
+
+		// Sorted by name for `std::ranges::lower_bound`. `p` beside `Position`
+		// and lower-case axes for the reason `Vector3` accepts `x`: they are the
+		// spellings a long-standing Roblox habit reaches for, and a silent nil
+		// is a worse answer than an alias.
+		//
+		// **Six names for three columns, because Roblox has six.**
+		// `RightVector`/`UpVector` and `XVector`/`YVector` are the same
+		// directions under two spellings; `LookVector` and `ZVector` are the
+		// pair that differ, one being the negation of the other.
+		constexpr CFrameMember CFRAME_FIELDS[] = {
+			{"LookVector", CFrameField::LookVector},
+			{"Position", CFrameField::Position},
+			{"RightVector", CFrameField::RightVector},
+			{"Rotation", CFrameField::Rotation},
+			{"UpVector", CFrameField::UpVector},
+			{"X", CFrameField::X},
+			{"XVector", CFrameField::RightVector},
+			{"Y", CFrameField::Y},
+			{"YVector", CFrameField::UpVector},
+			{"Z", CFrameField::Z},
+			{"ZVector", CFrameField::ZVector},
+			{"p", CFrameField::Position},
+			{"x", CFrameField::X},
+			{"y", CFrameField::Y},
+			{"z", CFrameField::Z},
+		};
+
+		static_assert(
+			std::ranges::is_sorted(CFRAME_FIELDS, {}, &CFrameMember::Name),
+			"CFRAME_FIELDS must stay sorted by name"
+		);
+
+		// Pushes one field of `value`.
+		void PushCFrameField(lua_State *state, const CFrame &value, CFrameField field) {
+			switch (field) {
+			case CFrameField::Position:
+				*PushVector3(state) = value.Position;
+				return;
+			case CFrameField::Rotation:
+				*PushCFrame(state) = value.RotationOnly();
+				return;
+			case CFrameField::X:
+				lua_pushnumber(state, value.Position.X);
+				return;
+			case CFrameField::Y:
+				lua_pushnumber(state, value.Position.Y);
+				return;
+			case CFrameField::Z:
+				lua_pushnumber(state, value.Position.Z);
+				return;
+			case CFrameField::RightVector:
+				*PushVector3(state) = value.RightVector();
+				return;
+			case CFrameField::UpVector:
+				*PushVector3(state) = value.UpVector();
+				return;
+			case CFrameField::LookVector:
+				*PushVector3(state) = value.LookVector();
+				return;
+			case CFrameField::ZVector:
+				*PushVector3(state) = value.ZVector();
+				return;
+			}
+		}
+
 		int CFrameIndex(lua_State *state) {
 			const CFrame &value = CheckCFrame(state, 1);
 			const char *field = luaL_checkstring(state, 2);
 			const std::string_view name(field);
 
-			// `p` alongside `Position` for the reason `Vector3` accepts `x`: it
-			// is the spelling a long-standing Roblox habit reaches for, and a
-			// silent nil is a worse answer than an alias.
-			if (name == "Position" || name == "p") {
-				*PushVector3(state) = value.Position;
-				return 1;
-			}
-
-			// The rotation alone, at the origin. Roblox's `CFrame.Rotation`.
-			if (name == "Rotation") {
-				*PushCFrame(state) = value.RotationOnly();
-				return 1;
-			}
-
-			if (name == "X" || name == "x") {
-				lua_pushnumber(state, value.Position.X);
-				return 1;
-			}
-			if (name == "Y" || name == "y") {
-				lua_pushnumber(state, value.Position.Y);
-				return 1;
-			}
-			if (name == "Z" || name == "z") {
-				lua_pushnumber(state, value.Position.Z);
-				return 1;
-			}
-
-			// **Six names for three columns, because Roblox has six.**
-			// `RightVector`/`UpVector` and `XVector`/`YVector` are the same
-			// directions under two spellings; `LookVector` and `ZVector` are the
-			// pair that differ, one being the negation of the other. A script
-			// reading all three columns wants the `*Vector` set and should not
-			// have to know which one to negate.
-			if (name == "RightVector" || name == "XVector") {
-				*PushVector3(state) = value.RightVector();
-				return 1;
-			}
-			if (name == "UpVector" || name == "YVector") {
-				*PushVector3(state) = value.UpVector();
-				return 1;
-			}
-			if (name == "LookVector") {
-				*PushVector3(state) = value.LookVector();
-				return 1;
-			}
-			if (name == "ZVector") {
-				*PushVector3(state) = value.ZVector();
+			const auto found = std::ranges::lower_bound(CFRAME_FIELDS, name, {}, &CFrameMember::Name);
+			if (found != std::end(CFRAME_FIELDS) && found->Name == name) {
+				PushCFrameField(state, value, found->Field);
 				return 1;
 			}
 

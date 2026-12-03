@@ -185,57 +185,76 @@ namespace engine::script {
 
 		// --- the metatable ---------------------------------------------------
 
-		// The signals `InstanceIndex` answers, in the order it tests them.
+		// The signals every instance answers, by name, sorted so `FindSignal`
+		// can binary search it. One row per spelling: `MouseButton1Click` and
+		// `Activated` are one signal under two names, and the `OnMouse*` rows
+		// are the older aliases the JavaScript surface also keeps.
 		//
-		// **A list beside a branch chain, which is the shape this file
-		// otherwise refuses.** It is here because the chain below is not
-		// enumerable: a signal is not a property and not a member of any table,
-		// so it exists only as a string comparison, and nothing can walk a
-		// comparison. An editor offering `part.Changed` has to be told.
+		// **Offered on every instance rather than gated by class.** Nothing
+		// fires a `PlayerAdded` at anything but `Players`, or a `DragStart` at
+		// anything but a `UIDragDetector`, so a connection elsewhere is inert by
+		// construction. A class test would run on every field access in the
+		// world to turn a signal that never fires into an error.
 		//
-		// The duplication is real and is why `engine.scripthost.vocabulary`
-		// checks every entry against a live VM rather than trusting this to stay
-		// in step. Add a branch below, add a name here, and the suite says so if
-		// you forget.
+		// **Not `InputChanged`.** `gui::Router` produces pointer motion only,
+		// and `MouseMoved` carries it with a position.
 		//
-		// **It stays in this module.** Until v0.19 `script/Signals.hpp` declared
-		// the accessor below so that `script/src/Vocabulary.cpp` could name the
-		// list one layer down, which made an L9 file reference a symbol an L10
-		// module defines. `LuauRuntime::Surface` is the only caller now and the
-		// declaration lives in `LuauBindings.hpp` beside it.
-		constexpr std::string_view SIGNALS[] = {
-			"Changed",
-			"ChildAdded",
-			"ChildRemoved",
-			"DescendantAdded",
-			"DescendantRemoving",
-			"AncestryChanged",
-			"PlayerAdded",
-			"PlayerRemoving",
-			"CharacterAdded",
-			"CharacterRemoving",
-			"OnParticleCollision",
-
-			// The 2D tree's input, and then the keyboard pair a `TextBox`
-			// carries. Grouped with blank lines and a comment so the list stays
-			// one name per line: without them the formatter packs nineteen
-			// short strings into a grid nobody can add to without reflowing it.
-			"Activated",
-			"MouseButton1Click",
-			"MouseButton1Down",
-			"MouseButton1Up",
-			"MouseButton2Click",
-			"MouseButton2Down",
-			"MouseButton2Up",
-			"InputBegan",
-			"InputEnded",
-			"MouseEnter",
-			"MouseLeave",
-			"MouseMoved",
-			"Focused",
-			"FocusLost",
-			"InsertRequested",
+		// This table is also what `LuauInstanceSignalNames` hands the editor,
+		// so the vocabulary and the lookup cannot drift apart.
+		struct SignalMember {
+			std::string_view Name;
+			SignalKind Kind;
 		};
+
+		constexpr SignalMember SIGNAL_MEMBERS[] = {
+			{"Activated", SignalKind::GuiActivated},
+			{"AncestryChanged", SignalKind::AncestryChanged},
+			{"CharacterAdded", SignalKind::CharacterAdded},
+			{"CharacterRemoving", SignalKind::CharacterRemoving},
+			{"ChildAdded", SignalKind::ChildAdded},
+			{"ChildRemoved", SignalKind::ChildRemoved},
+			{"DescendantAdded", SignalKind::DescendantAdded},
+			{"DescendantRemoving", SignalKind::DescendantRemoving},
+			{"DragContinue", SignalKind::GuiDragContinue},
+			{"DragEnd", SignalKind::GuiDragEnded},
+			{"DragStart", SignalKind::GuiDragBegan},
+			{"FocusLost", SignalKind::GuiFocusLost},
+			{"Focused", SignalKind::GuiFocused},
+			{"InputBegan", SignalKind::GuiInputBegan},
+			{"InputEnded", SignalKind::GuiInputEnded},
+			{"InsertRequested", SignalKind::GuiNodeInsertRequested},
+			{"MouseButton1Click", SignalKind::GuiActivated},
+			{"MouseButton1Down", SignalKind::GuiMouseButton1Down},
+			{"MouseButton1Up", SignalKind::GuiMouseButton1Up},
+			{"MouseButton2Click", SignalKind::GuiMouseButton2Click},
+			{"MouseButton2Down", SignalKind::GuiMouseButton2Down},
+			{"MouseButton2Up", SignalKind::GuiMouseButton2Up},
+			{"MouseEnter", SignalKind::GuiMouseEnter},
+			{"MouseLeave", SignalKind::GuiMouseLeave},
+			{"MouseMoved", SignalKind::GuiMouseMoved},
+			{"OnMouse1Changed", SignalKind::GuiMouseButton1Changed},
+			{"OnMouse1Down", SignalKind::GuiMouseButton1Down},
+			{"OnMouse1Up", SignalKind::GuiMouseButton1Up},
+			{"OnMouse2Changed", SignalKind::GuiMouseButton2Changed},
+			{"OnMouse2Down", SignalKind::GuiMouseButton2Down},
+			{"OnMouse2Up", SignalKind::GuiMouseButton2Up},
+			{"OnParticleCollision", SignalKind::ParticleCollision},
+			{"PlayerAdded", SignalKind::PlayerAdded},
+			{"PlayerRemoving", SignalKind::PlayerRemoving},
+		};
+
+		static_assert(
+			std::ranges::is_sorted(SIGNAL_MEMBERS, {}, &SignalMember::Name),
+			"SIGNAL_MEMBERS must stay sorted by name for FindSignal"
+		);
+
+		// The signal a member name means, or null when it names none. A binary
+		// search over `SIGNAL_MEMBERS`: about five comparisons on the path every
+		// property read takes, where a chain of ifs took one per signal.
+		const SignalMember *FindSignal(std::string_view name) {
+			const auto found = std::ranges::lower_bound(SIGNAL_MEMBERS, name, {}, &SignalMember::Name);
+			return found != std::end(SIGNAL_MEMBERS) && found->Name == name ? found : nullptr;
+		}
 
 		int InstanceIndex(lua_State *state) {
 			Store &store = InstanceStoreOf(state);
@@ -245,10 +264,10 @@ namespace engine::script {
 			const char *field = luaL_checkstring(state, 2);
 			const std::string_view name(field);
 
-			// **`.Changed` before the property lookup**, because it is not a
-			// property and never will be: it projects onto no component, and
+			// **Signals before the property lookup**, because none of them is a
+			// property and never will be: they project onto no component, and
 			// declaring one for scripts alone is the change `script/AGENTS.md`
-			// says to refuse.
+			// says to refuse. `Changed` first as the one every script reaches for.
 			if (name == "Changed") {
 				PushSignal(state, SignalKind::Changed, instance);
 				return 1;
@@ -262,177 +281,8 @@ namespace engine::script {
 				lua_pushcclosure(state, RemoteEventFireServer, "FireServer", 1);
 				return 1;
 			}
-
-			// The tree's own signals, for the same reason and in the same
-			// place: none of them projects onto a component either.
-			if (name == "ChildAdded") {
-				PushSignal(state, SignalKind::ChildAdded, instance);
-				return 1;
-			}
-			if (name == "ChildRemoved") {
-				PushSignal(state, SignalKind::ChildRemoved, instance);
-				return 1;
-			}
-			if (name == "DescendantAdded") {
-				PushSignal(state, SignalKind::DescendantAdded, instance);
-				return 1;
-			}
-			if (name == "DescendantRemoving") {
-				PushSignal(state, SignalKind::DescendantRemoving, instance);
-				return 1;
-			}
-			if (name == "AncestryChanged") {
-				PushSignal(state, SignalKind::AncestryChanged, instance);
-				return 1;
-			}
-
-			// **Offered on every instance rather than gated to `Players`**,
-			// matching every signal above it and for the reason the gui pair
-			// below gives: a connection on anything else is inert by
-			// construction, because nothing ever fires one at a subject that is
-			// not the service. A class test here would run on every field
-			// access on every instance to turn a signal that never fires into
-			// an error.
-			if (name == "PlayerAdded") {
-				PushSignal(state, SignalKind::PlayerAdded, instance);
-				return 1;
-			}
-			if (name == "PlayerRemoving") {
-				PushSignal(state, SignalKind::PlayerRemoving, instance);
-				return 1;
-			}
-
-			// **A player's own pair, offered on every instance for the reason
-			// the two above it are.** Nothing fires one at a subject that is not
-			// a `Player`, so a connection on a `Part` is inert by construction -
-			// which is the same answer a class gate would give, at none of the
-			// cost of testing a class on every field access in the world.
-			if (name == "CharacterAdded") {
-				PushSignal(state, SignalKind::CharacterAdded, instance);
-				return 1;
-			}
-			if (name == "CharacterRemoving") {
-				PushSignal(state, SignalKind::CharacterRemoving, instance);
-				return 1;
-			}
-
-			// A `PhysicalParticleField`'s hits. Offered on every instance for
-			// the reason above: nothing fires one at anything else.
-			if (name == "OnParticleCollision") {
-				PushSignal(state, SignalKind::ParticleCollision, instance);
-				return 1;
-			}
-
-			// The 2D tree's input, in the same place and for the same reason:
-			// none of these projects onto a component either.
-			//
-			// **Offered on every instance rather than only on a `GuiObject`.**
-			// Roblox does gate them by class, and matching that would mean a
-			// class test on a lookup that already runs for every field access on
-			// every instance - to produce, in the failing case, a connection
-			// that never fires instead of an error. `gui::Router` only ever
-			// names elements it found in a compiled draw list, so a connection
-			// on a `Part` is inert by construction, which is the same answer at
-			// none of the cost.
-			// **`MouseButton1Click` beside `Activated`, and they are one signal
-			// under two names rather than two lists.** The primary router and
-			// `VirtualLeftClick` both produce one activation, so either spelling
-			// must reach the same handlers.
-			//
-			// **Not `InputChanged`, which stays absent.** Roblox's fires for
-			// pointer motion *and* the wheel over an element; `gui::Router`
-			// produces motion only, and `MouseMoved` already carries it with the
-			// position an argument-less `InputChanged` could not. Half a member
-			// under a familiar name is the trade `SoundService.cpp` refuses a
-			// list of.
-			if (name == "Activated" || name == "MouseButton1Click") {
-				PushSignal(state, SignalKind::GuiActivated, instance);
-				return 1;
-			}
-			if (name == "MouseButton1Down" || name == "OnMouse1Down") {
-				PushSignal(state, SignalKind::GuiMouseButton1Down, instance);
-				return 1;
-			}
-			if (name == "MouseButton1Up" || name == "OnMouse1Up") {
-				PushSignal(state, SignalKind::GuiMouseButton1Up, instance);
-				return 1;
-			}
-			if (name == "MouseButton2Click") {
-				PushSignal(state, SignalKind::GuiMouseButton2Click, instance);
-				return 1;
-			}
-			if (name == "MouseButton2Down" || name == "OnMouse2Down") {
-				PushSignal(state, SignalKind::GuiMouseButton2Down, instance);
-				return 1;
-			}
-			if (name == "MouseButton2Up" || name == "OnMouse2Up") {
-				PushSignal(state, SignalKind::GuiMouseButton2Up, instance);
-				return 1;
-			}
-			if (name == "InputBegan") {
-				PushSignal(state, SignalKind::GuiInputBegan, instance);
-				return 1;
-			}
-			if (name == "InputEnded") {
-				PushSignal(state, SignalKind::GuiInputEnded, instance);
-				return 1;
-			}
-			if (name == "MouseEnter") {
-				PushSignal(state, SignalKind::GuiMouseEnter, instance);
-				return 1;
-			}
-			if (name == "MouseLeave") {
-				PushSignal(state, SignalKind::GuiMouseLeave, instance);
-				return 1;
-			}
-			if (name == "MouseMoved") {
-				PushSignal(state, SignalKind::GuiMouseMoved, instance);
-				return 1;
-			}
-			if (name == "OnMouse1Changed") {
-				PushSignal(state, SignalKind::GuiMouseButton1Changed, instance);
-				return 1;
-			}
-			if (name == "OnMouse2Changed") {
-				PushSignal(state, SignalKind::GuiMouseButton2Changed, instance);
-				return 1;
-			}
-
-			// A `UIDragDetector`'s three, offered on every instance for the
-			// reason the six above are: only a detector is ever the subject of
-			// one - `gui::Router` names the modifier it found - so a connection
-			// on anything else is inert by construction.
-			if (name == "DragStart") {
-				PushSignal(state, SignalKind::GuiDragBegan, instance);
-				return 1;
-			}
-			if (name == "DragContinue") {
-				PushSignal(state, SignalKind::GuiDragContinue, instance);
-				return 1;
-			}
-			if (name == "DragEnd") {
-				PushSignal(state, SignalKind::GuiDragEnded, instance);
-				return 1;
-			}
-
-			// A `NodeCanvas`'s request for an insert menu, offered on every
-			// instance for the same reason: only a canvas is ever its subject.
-			if (name == "InsertRequested") {
-				PushSignal(state, SignalKind::GuiNodeInsertRequested, instance);
-				return 1;
-			}
-
-			// **A `TextBox`'s pair, offered on every instance for the reason the
-			// six above it are.** Only a `TextBox` can take the keyboard -
-			// `gui::Focus` refuses anything with no `Entry` component - so a
-			// connection on a `Frame` is inert by construction rather than by a
-			// class test on every field access in the world.
-			if (name == "Focused") {
-				PushSignal(state, SignalKind::GuiFocused, instance);
-				return 1;
-			}
-			if (name == "FocusLost") {
-				PushSignal(state, SignalKind::GuiFocusLost, instance);
+			if (const SignalMember *signal = FindSignal(name)) {
+				PushSignal(state, signal->Kind, instance);
 				return 1;
 			}
 
@@ -910,7 +760,12 @@ namespace engine::script {
 	}
 
 	std::vector<std::string_view> LuauInstanceSignalNames() {
-		return {std::begin(SIGNALS), std::end(SIGNALS)};
+		std::vector<std::string_view> names{"Changed"};
+		names.reserve(std::size(SIGNAL_MEMBERS) + 1);
+		for (const SignalMember &signal : SIGNAL_MEMBERS) {
+			names.push_back(signal.Name);
+		}
+		return names;
 	}
 
 	void OpenInstances(lua_State *state) {

@@ -98,20 +98,24 @@ namespace engine::script {
 
 		// --- Vector2 ---------------------------------------------------------
 
+		// Which `Vector2` getter a `JS_CGETSET_MAGIC_DEF` row stands for.
+		enum class Vector2Field { X, Y, Magnitude };
+
 		JSValue Vector2Get(JSContext *context, JSValueConst self, int magic) {
 			const Vector2 *value = Unwrap<Vector2>(context, self, JsOf(context).Vector2Class);
 			if (value == nullptr) {
 				return JS_ThrowTypeError(context, "not a Vector2");
 			}
 
-			switch (magic) {
-			case 0:
+			switch (static_cast<Vector2Field>(magic)) {
+			case Vector2Field::X:
 				return JS_NewFloat64(context, value->X);
-			case 1:
+			case Vector2Field::Y:
 				return JS_NewFloat64(context, value->Y);
-			default:
+			case Vector2Field::Magnitude:
 				return JS_NewFloat64(context, value->Magnitude());
 			}
+			return JS_UNDEFINED;
 		}
 
 		JSValue Vector2Unit(JSContext *context, JSValueConst self) {
@@ -179,12 +183,17 @@ namespace engine::script {
 
 		// --- UDim and UDim2 --------------------------------------------------
 
+		// Which `UDimGet` row a `magic` value stands for.
+		enum class UDimField { Scale, Offset };
+
 		JSValue UDimGet(JSContext *context, JSValueConst self, int magic) {
 			const UDim *value = Unwrap<UDim>(context, self, JsOf(context).UDimClass);
 			if (value == nullptr) {
 				return JS_ThrowTypeError(context, "not a UDim");
 			}
-			return JS_NewFloat64(context, magic == 0 ? value->Scale : value->Offset);
+			return JS_NewFloat64(
+				context, static_cast<UDimField>(magic) == UDimField::Scale ? value->Scale : value->Offset
+			);
 		}
 
 		JSValue UDimNew(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
@@ -195,13 +204,20 @@ namespace engine::script {
 			);
 		}
 
+		// Which `UDim2Get` row a `magic` value stands for.
+		enum class UDim2Field { X, Y };
+
 		JSValue UDim2Get(JSContext *context, JSValueConst self, int magic) {
 			JsContext &bound = JsOf(context);
 			const UDim2 *value = Unwrap<UDim2>(context, self, bound.UDim2Class);
 			if (value == nullptr) {
 				return JS_ThrowTypeError(context, "not a UDim2");
 			}
-			return Wrap(context, bound.UDimClass, magic == 0 ? value->X : value->Y);
+			return Wrap(
+				context,
+				bound.UDimClass,
+				static_cast<UDim2Field>(magic) == UDim2Field::X ? value->X : value->Y
+			);
 		}
 
 		JSValue UDim2New(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
@@ -235,6 +251,9 @@ namespace engine::script {
 
 		// --- Rect ------------------------------------------------------------
 
+		// Which `Rect` getter a `JS_CGETSET_MAGIC_DEF` row stands for.
+		enum class RectField { Min, Max, Width, Height };
+
 		JSValue RectGet(JSContext *context, JSValueConst self, int magic) {
 			JsContext &bound = JsOf(context);
 			const Rect *value = Unwrap<Rect>(context, self, bound.RectClass);
@@ -242,16 +261,17 @@ namespace engine::script {
 				return JS_ThrowTypeError(context, "not a Rect");
 			}
 
-			switch (magic) {
-			case 0:
+			switch (static_cast<RectField>(magic)) {
+			case RectField::Min:
 				return Wrap(context, bound.Vector2Class, value->Min);
-			case 1:
+			case RectField::Max:
 				return Wrap(context, bound.Vector2Class, value->Max);
-			case 2:
+			case RectField::Width:
 				return JS_NewFloat64(context, value->Width());
-			default:
+			case RectField::Height:
 				return JS_NewFloat64(context, value->Height());
 			}
+			return JS_UNDEFINED;
 		}
 
 		JSValue RectNew(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
@@ -282,13 +302,16 @@ namespace engine::script {
 
 		// --- Region3 ---------------------------------------------------------
 
+		// Which `Region3Get` row a `magic` value stands for.
+		enum class Region3Field { CFrame, Size };
+
 		JSValue Region3Get(JSContext *context, JSValueConst self, int magic) {
 			const AABB *value = Unwrap<AABB>(context, self, JsOf(context).Region3Class);
 			if (value == nullptr) {
 				return JS_ThrowTypeError(context, "not a Region3");
 			}
 
-			if (magic == 0) {
+			if (static_cast<Region3Field>(magic) == Region3Field::CFrame) {
 				// The centre with no rotation. An axis-aligned box has none, and
 				// Roblox's `Region3.CFrame` is the same identity-rotation frame.
 				return MakeCFrame(context, core::CFrame{value->Centre()});
@@ -311,12 +334,19 @@ namespace engine::script {
 
 		// --- NumberRange -----------------------------------------------------
 
+		// Which `NumberRangeGet` row a `magic` value stands for.
+		enum class NumberRangeField { Min, Max };
+
 		JSValue NumberRangeGet(JSContext *context, JSValueConst self, int magic) {
 			const NumberRange *value = Unwrap<NumberRange>(context, self, JsOf(context).NumberRangeClass);
 			if (value == nullptr) {
 				return JS_ThrowTypeError(context, "not a NumberRange");
 			}
-			return JS_NewFloat64(context, magic == 0 ? value->Minimum : value->Maximum);
+			return JS_NewFloat64(
+				context,
+				static_cast<NumberRangeField>(magic) == NumberRangeField::Min ? value->Minimum
+																			  : value->Maximum
+			);
 		}
 
 		JSValue NumberRangeNew(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
@@ -408,22 +438,26 @@ namespace engine::script {
 
 		// --- TweenInfo -------------------------------------------------------
 
+		// Which `TweenInfo` getter a `JS_CGETSET_MAGIC_DEF` row stands for.
+		enum class TweenInfoField { Time, DelayTime, RepeatCount, Reverses };
+
 		JSValue TweenInfoGet(JSContext *context, JSValueConst self, int magic) {
 			const TweenInfo *value = Unwrap<TweenInfo>(context, self, JsOf(context).TweenInfoClass);
 			if (value == nullptr) {
 				return JS_ThrowTypeError(context, "not a TweenInfo");
 			}
 
-			switch (magic) {
-			case 0:
+			switch (static_cast<TweenInfoField>(magic)) {
+			case TweenInfoField::Time:
 				return JS_NewFloat64(context, value->Time);
-			case 1:
+			case TweenInfoField::DelayTime:
 				return JS_NewFloat64(context, value->DelayTime);
-			case 2:
+			case TweenInfoField::RepeatCount:
 				return JS_NewInt32(context, value->RepeatCount);
-			default:
+			case TweenInfoField::Reverses:
 				return JS_NewBool(context, value->Reverses);
 			}
+			return JS_UNDEFINED;
 		}
 
 		JSValue TweenInfoEvaluate(JSContext *context, JSValueConst self, int argc, JSValueConst *argv) {
@@ -457,12 +491,17 @@ namespace engine::script {
 
 		// --- Ray -------------------------------------------------------------
 
+		// Which `RayGet` row a `magic` value stands for.
+		enum class RayField { Origin, Direction };
+
 		JSValue RayGet(JSContext *context, JSValueConst self, int magic) {
 			const Ray *value = Unwrap<Ray>(context, self, JsOf(context).RayClass);
 			if (value == nullptr) {
 				return JS_ThrowTypeError(context, "not a Ray");
 			}
-			return MakeVector3(context, magic == 0 ? value->Origin : value->Direction);
+			return MakeVector3(
+				context, static_cast<RayField>(magic) == RayField::Origin ? value->Origin : value->Direction
+			);
 		}
 
 		JSValue RayPointAt(JSContext *context, JSValueConst self, int argc, JSValueConst *argv) {
@@ -991,9 +1030,11 @@ namespace engine::script {
 
 		{
 			static const JSCFunctionListEntry members[] = {
-				JS_CGETSET_MAGIC_DEF("X", Vector2Get, nullptr, 0),
-				JS_CGETSET_MAGIC_DEF("Y", Vector2Get, nullptr, 1),
-				JS_CGETSET_MAGIC_DEF("Magnitude", Vector2Get, nullptr, 2),
+				JS_CGETSET_MAGIC_DEF("X", Vector2Get, nullptr, static_cast<int>(Vector2Field::X)),
+				JS_CGETSET_MAGIC_DEF("Y", Vector2Get, nullptr, static_cast<int>(Vector2Field::Y)),
+				JS_CGETSET_MAGIC_DEF(
+					"Magnitude", Vector2Get, nullptr, static_cast<int>(Vector2Field::Magnitude)
+				),
 				JS_CGETSET_DEF("Unit", Vector2Unit, nullptr),
 				JS_CFUNC_DEF("add", 1, Vector2Add),
 				JS_CFUNC_DEF("sub", 1, Vector2Sub),
@@ -1005,16 +1046,16 @@ namespace engine::script {
 		}
 		{
 			static const JSCFunctionListEntry members[] = {
-				JS_CGETSET_MAGIC_DEF("Scale", UDimGet, nullptr, 0),
-				JS_CGETSET_MAGIC_DEF("Offset", UDimGet, nullptr, 1),
+				JS_CGETSET_MAGIC_DEF("Scale", UDimGet, nullptr, static_cast<int>(UDimField::Scale)),
+				JS_CGETSET_MAGIC_DEF("Offset", UDimGet, nullptr, static_cast<int>(UDimField::Offset)),
 			};
 			static const JSCFunctionListEntry constructors[] = {JS_CFUNC_DEF("new", 2, UDimNew)};
 			Install<UDim>(context, global, bound.UDimClass, "UDim", members, 2, constructors, 1);
 		}
 		{
 			static const JSCFunctionListEntry members[] = {
-				JS_CGETSET_MAGIC_DEF("X", UDim2Get, nullptr, 0),
-				JS_CGETSET_MAGIC_DEF("Y", UDim2Get, nullptr, 1),
+				JS_CGETSET_MAGIC_DEF("X", UDim2Get, nullptr, static_cast<int>(UDim2Field::X)),
+				JS_CGETSET_MAGIC_DEF("Y", UDim2Get, nullptr, static_cast<int>(UDim2Field::Y)),
 			};
 			static const JSCFunctionListEntry constructors[] = {
 				JS_CFUNC_DEF("new", 4, UDim2New),
@@ -1025,26 +1066,26 @@ namespace engine::script {
 		}
 		{
 			static const JSCFunctionListEntry members[] = {
-				JS_CGETSET_MAGIC_DEF("Min", RectGet, nullptr, 0),
-				JS_CGETSET_MAGIC_DEF("Max", RectGet, nullptr, 1),
-				JS_CGETSET_MAGIC_DEF("Width", RectGet, nullptr, 2),
-				JS_CGETSET_MAGIC_DEF("Height", RectGet, nullptr, 3),
+				JS_CGETSET_MAGIC_DEF("Min", RectGet, nullptr, static_cast<int>(RectField::Min)),
+				JS_CGETSET_MAGIC_DEF("Max", RectGet, nullptr, static_cast<int>(RectField::Max)),
+				JS_CGETSET_MAGIC_DEF("Width", RectGet, nullptr, static_cast<int>(RectField::Width)),
+				JS_CGETSET_MAGIC_DEF("Height", RectGet, nullptr, static_cast<int>(RectField::Height)),
 			};
 			static const JSCFunctionListEntry constructors[] = {JS_CFUNC_DEF("new", 4, RectNew)};
 			Install<Rect>(context, global, bound.RectClass, "Rect", members, 4, constructors, 1);
 		}
 		{
 			static const JSCFunctionListEntry members[] = {
-				JS_CGETSET_MAGIC_DEF("CFrame", Region3Get, nullptr, 0),
-				JS_CGETSET_MAGIC_DEF("Size", Region3Get, nullptr, 1),
+				JS_CGETSET_MAGIC_DEF("CFrame", Region3Get, nullptr, static_cast<int>(Region3Field::CFrame)),
+				JS_CGETSET_MAGIC_DEF("Size", Region3Get, nullptr, static_cast<int>(Region3Field::Size)),
 			};
 			static const JSCFunctionListEntry constructors[] = {JS_CFUNC_DEF("new", 2, Region3New)};
 			Install<AABB>(context, global, bound.Region3Class, "Region3", members, 2, constructors, 1);
 		}
 		{
 			static const JSCFunctionListEntry members[] = {
-				JS_CGETSET_MAGIC_DEF("Min", NumberRangeGet, nullptr, 0),
-				JS_CGETSET_MAGIC_DEF("Max", NumberRangeGet, nullptr, 1),
+				JS_CGETSET_MAGIC_DEF("Min", NumberRangeGet, nullptr, static_cast<int>(NumberRangeField::Min)),
+				JS_CGETSET_MAGIC_DEF("Max", NumberRangeGet, nullptr, static_cast<int>(NumberRangeField::Max)),
 			};
 			static const JSCFunctionListEntry constructors[] = {JS_CFUNC_DEF("new", 2, NumberRangeNew)};
 			Install<NumberRange>(
@@ -1071,10 +1112,16 @@ namespace engine::script {
 		}
 		{
 			static const JSCFunctionListEntry members[] = {
-				JS_CGETSET_MAGIC_DEF("Time", TweenInfoGet, nullptr, 0),
-				JS_CGETSET_MAGIC_DEF("DelayTime", TweenInfoGet, nullptr, 1),
-				JS_CGETSET_MAGIC_DEF("RepeatCount", TweenInfoGet, nullptr, 2),
-				JS_CGETSET_MAGIC_DEF("Reverses", TweenInfoGet, nullptr, 3),
+				JS_CGETSET_MAGIC_DEF("Time", TweenInfoGet, nullptr, static_cast<int>(TweenInfoField::Time)),
+				JS_CGETSET_MAGIC_DEF(
+					"DelayTime", TweenInfoGet, nullptr, static_cast<int>(TweenInfoField::DelayTime)
+				),
+				JS_CGETSET_MAGIC_DEF(
+					"RepeatCount", TweenInfoGet, nullptr, static_cast<int>(TweenInfoField::RepeatCount)
+				),
+				JS_CGETSET_MAGIC_DEF(
+					"Reverses", TweenInfoGet, nullptr, static_cast<int>(TweenInfoField::Reverses)
+				),
 				JS_CFUNC_DEF("Evaluate", 1, TweenInfoEvaluate),
 			};
 			static const JSCFunctionListEntry constructors[] = {JS_CFUNC_DEF("new", 6, TweenInfoNew)};
@@ -1084,8 +1131,8 @@ namespace engine::script {
 		}
 		{
 			static const JSCFunctionListEntry members[] = {
-				JS_CGETSET_MAGIC_DEF("Origin", RayGet, nullptr, 0),
-				JS_CGETSET_MAGIC_DEF("Direction", RayGet, nullptr, 1),
+				JS_CGETSET_MAGIC_DEF("Origin", RayGet, nullptr, static_cast<int>(RayField::Origin)),
+				JS_CGETSET_MAGIC_DEF("Direction", RayGet, nullptr, static_cast<int>(RayField::Direction)),
 				JS_CFUNC_DEF("PointAt", 1, RayPointAt),
 			};
 			static const JSCFunctionListEntry constructors[] = {JS_CFUNC_DEF("new", 2, RayNew)};

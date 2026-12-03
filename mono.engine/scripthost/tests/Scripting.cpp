@@ -6632,6 +6632,25 @@ TEST_CASE("Vector3 has the Magnitude and Unit the declarations promise", "[scrip
 	CHECK(runtime->LastError().find("zero vector") != std::string::npos);
 }
 
+TEST_CASE("value-type fields match whole names, not first letters", "[scripting]") {
+	// `Vector3Index` and `Color3Index` once switched on the first character
+	// alone, so `v.Xenon` read `v.X` and `c.Blue` read `c.B`.
+	RegisterClasses();
+	Store store("script_test");
+	const auto runtime = MakeRuntime(store, Language::Luau);
+
+	MustRun(*runtime, R"(
+		local v = Vector3.new(1, 2, 3)
+		assert(v.x == 1 and v.Y == 2 and v.z == 3, 'single-letter axes broke')
+		local frame = CFrame.new(4, 5, 6)
+		assert(frame.p.X == 4 and frame.y == 5 and frame.ZVector.Z == 1, 'CFrame fields broke')
+	)");
+
+	CHECK_FALSE(runtime->Run("return Vector3.new(1, 2, 3).Xenon"));
+	CHECK_FALSE(runtime->Run("return Color3.new(1, 0, 0).Blue"));
+	CHECK_FALSE(runtime->Run("return CFrame.new().Positions"));
+}
+
 // --- pivots -------------------------------------------------------------------
 
 TEST_CASE("a script pivots a part by its handle", "[scripting]") {

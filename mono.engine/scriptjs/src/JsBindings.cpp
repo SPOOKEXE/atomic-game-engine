@@ -684,13 +684,21 @@ namespace engine::script {
 			Name Member;
 		};
 
+		// Which `EnumItemGet` row a `magic` value stands for.
+		enum class EnumItemField { Name, EnumType };
+
 		JSValue EnumItemGet(JSContext *context, JSValueConst self, int magic) {
 			const auto *item =
 				static_cast<EnumItemPayload *>(JS_GetOpaque2(context, self, JsOf(context).EnumItemClass));
 			if (item == nullptr) {
 				return JS_ThrowTypeError(context, "not an EnumItem");
 			}
-			return JS_NewString(context, (magic == 0 ? item->Member : item->Enum).Text().data());
+			return JS_NewString(
+				context,
+				(static_cast<EnumItemField>(magic) == EnumItemField::Name ? item->Member : item->Enum)
+					.Text()
+					.data()
+			);
 		}
 
 		JSValue EnumItemToString(JSContext *context, JSValueConst self, int, JSValueConst *) {
@@ -1141,41 +1149,54 @@ namespace engine::script {
 		}
 
 		// The read-only members, told apart by the magic tag rather than by
-		// eleven near-identical getters.
+		// eleven near-identical getters. `XVector` and `YVector` reuse
+		// `RightVector` and `UpVector`.
+		enum class CFrameField { Position, X, Y, Z, Rotation, RightVector, UpVector, LookVector, ZVector };
+
 		JSValue CFrameGet(JSContext *context, JSValueConst self, int magic) {
 			const core::CFrame *value = AsCFrame(context, self);
 			if (value == nullptr) {
 				return JS_ThrowTypeError(context, "not a CFrame");
 			}
 
-			switch (magic) {
-			case 0:
+			switch (static_cast<CFrameField>(magic)) {
+			case CFrameField::Position:
 				return MakeVector3(context, value->Position);
-			case 1:
+			case CFrameField::X:
 				return JS_NewFloat64(context, value->Position.X);
-			case 2:
+			case CFrameField::Y:
 				return JS_NewFloat64(context, value->Position.Y);
-			case 3:
+			case CFrameField::Z:
 				return JS_NewFloat64(context, value->Position.Z);
-			case 4:
+			case CFrameField::Rotation:
 				return MakeCFrame(context, value->RotationOnly());
-			case 5:
+			case CFrameField::RightVector:
 				return MakeVector3(context, value->RightVector());
-			case 6:
+			case CFrameField::UpVector:
 				return MakeVector3(context, value->UpVector());
-			case 7:
+			case CFrameField::LookVector:
 				return MakeVector3(context, value->LookVector());
-			case 8:
+			case CFrameField::ZVector:
 				// Roblox's `ZVector` is +Z where `LookVector` is -Z. Both are
 				// offered so a script reading all three basis columns does not
 				// have to know which one to negate.
 				return MakeVector3(context, value->ZVector());
-			default:
-				return JS_UNDEFINED;
 			}
+			return JS_UNDEFINED;
 		}
 
-		// A frame-in, frame-out method, chosen by magic for the same reason.
+		// A frame-in, frame-out method, chosen by magic for the same reason. The
+		// first two take no second frame.
+		enum class CFrameFrameMethod {
+			Inverse,
+			Orthonormalize,
+			ToWorldSpace,
+			ToObjectSpace,
+			Lerp,
+			AngleBetween,
+			FuzzyEq,
+		};
+
 		JSValue
 		CFrameFrameOp(JSContext *context, JSValueConst self, int argc, JSValueConst *argv, int magic) {
 			const core::CFrame *frame = AsCFrame(context, self);
@@ -1183,13 +1204,10 @@ namespace engine::script {
 				return JS_ThrowTypeError(context, "not a CFrame");
 			}
 
-			switch (magic) {
-			case 0:
-				return MakeCFrame(context, frame->Inverse());
-			case 1:
+			const auto method = static_cast<CFrameFrameMethod>(magic);
+			if (method == CFrameFrameMethod::Inverse) return MakeCFrame(context, frame->Inverse());
+			if (method == CFrameFrameMethod::Orthonormalize) {
 				return MakeCFrame(context, frame->Orthonormalize());
-			default:
-				break;
 			}
 
 			const core::CFrame *other = argc > 0 ? AsCFrame(context, argv[0]) : nullptr;
@@ -1197,30 +1215,39 @@ namespace engine::script {
 				return JS_ThrowTypeError(context, "expected a CFrame");
 			}
 
-			switch (magic) {
-			case 2:
+			switch (method) {
+			case CFrameFrameMethod::ToWorldSpace:
 				return MakeCFrame(context, frame->ToWorldSpace(*other));
-			case 3:
+			case CFrameFrameMethod::ToObjectSpace:
 				return MakeCFrame(context, frame->ToObjectSpace(*other));
-			case 4:
+			case CFrameFrameMethod::Lerp:
 				// Roblox's `Lerp` is constant angular speed, so this is `Lerp`
 				// and not the cheaper `NLerp` the C++ interpolator uses.
 				return MakeCFrame(context, frame->Lerp(*other, NumberAt(context, argc, argv, 1)));
-			case 5:
+			case CFrameFrameMethod::AngleBetween:
 				return JS_NewFloat64(context, frame->AngleBetween(*other));
-			case 6: {
+			case CFrameFrameMethod::FuzzyEq: {
 				// Roblox's default epsilon, named on both sides so the two
 				// runtimes cannot drift apart on it.
 				constexpr double DEFAULT_EPSILON = 1.0e-5;
 				const float epsilon = NumberAt(context, argc, argv, 1, DEFAULT_EPSILON);
 				return JS_NewBool(context, frame->FuzzyEq(*other, epsilon) ? 1 : 0);
 			}
-			default:
-				return JS_UNDEFINED;
+			case CFrameFrameMethod::Inverse:
+			case CFrameFrameMethod::Orthonormalize:
+				break;
 			}
+			return JS_UNDEFINED;
 		}
 
 		// A point-or-vector conversion, chosen by magic.
+		enum class CFramePointMethod {
+			PointToWorldSpace,
+			PointToObjectSpace,
+			VectorToWorldSpace,
+			VectorToObjectSpace,
+		};
+
 		JSValue
 		CFramePointOp(JSContext *context, JSValueConst self, int argc, JSValueConst *argv, int magic) {
 			const core::CFrame *frame = AsCFrame(context, self);
@@ -1229,16 +1256,17 @@ namespace engine::script {
 				return JS_ThrowTypeError(context, "expected a Vector3");
 			}
 
-			switch (magic) {
-			case 0:
+			switch (static_cast<CFramePointMethod>(magic)) {
+			case CFramePointMethod::PointToWorldSpace:
 				return MakeVector3(context, frame->PointToWorldSpace(*point));
-			case 1:
+			case CFramePointMethod::PointToObjectSpace:
 				return MakeVector3(context, frame->PointToObjectSpace(*point));
-			case 2:
+			case CFramePointMethod::VectorToWorldSpace:
 				return MakeVector3(context, frame->VectorToWorldSpace(*point));
-			default:
+			case CFramePointMethod::VectorToObjectSpace:
 				return MakeVector3(context, frame->VectorToObjectSpace(*point));
 			}
+			return JS_UNDEFINED;
 		}
 
 		// **An array, where Luau returns twelve values.** JavaScript has no
@@ -1258,6 +1286,9 @@ namespace engine::script {
 			return array;
 		}
 
+		// Which `CFrameToAngles` row a `magic` value stands for.
+		enum class CFrameAngles { EulerXYZ, EulerYXZ };
+
 		// The three-angle decompositions, likewise as arrays.
 		JSValue CFrameToAngles(JSContext *context, JSValueConst self, int, JSValueConst *, int magic) {
 			const core::CFrame *frame = AsCFrame(context, self);
@@ -1265,7 +1296,9 @@ namespace engine::script {
 				return JS_ThrowTypeError(context, "not a CFrame");
 			}
 
-			const core::Vector3 angles = magic == 0 ? frame->ToEulerAnglesXYZ() : frame->ToAngles();
+			const core::Vector3 angles = static_cast<CFrameAngles>(magic) == CFrameAngles::EulerXYZ
+											 ? frame->ToEulerAnglesXYZ()
+											 : frame->ToAngles();
 			JSValue array = JS_NewArray(context);
 			JS_SetPropertyUint32(context, array, 0, JS_NewFloat64(context, angles.X));
 			JS_SetPropertyUint32(context, array, 1, JS_NewFloat64(context, angles.Y));
@@ -1406,13 +1439,19 @@ namespace engine::script {
 			return JS_UNDEFINED;
 		}
 
-		// Accessors for the value types, by field name.
+		// Accessors for the value types, by field name. `magic` is the
+		// component's `Axis`, which indexes the member table.
+		enum class Axis { X, Y, Z };
+
 		JSValue Vector3Get(JSContext *context, JSValueConst self, int magic) {
+			static constexpr float core::Vector3::*AXES[] = {
+				&core::Vector3::X, &core::Vector3::Y, &core::Vector3::Z
+			};
 			const core::Vector3 *value = AsVector3(context, self);
 			if (value == nullptr) {
 				return JS_ThrowTypeError(context, "not a Vector3");
 			}
-			return JS_NewFloat64(context, magic == 0 ? value->X : magic == 1 ? value->Y : value->Z);
+			return JS_NewFloat64(context, value->*AXES[magic]);
 		}
 
 		// **Arithmetic as methods, because JavaScript has no operator
@@ -1470,13 +1509,16 @@ namespace engine::script {
 			return JS_NewBool(context, left != nullptr && right != nullptr && *left == *right);
 		}
 
+		// Which `Vector3Derived` row a `magic` value stands for.
+		enum class Vector3Derivation { Magnitude, Unit };
+
 		JSValue Vector3Derived(JSContext *context, JSValueConst self, int magic) {
 			const core::Vector3 *value = AsVector3(context, self);
 			if (value == nullptr) {
 				return JS_ThrowTypeError(context, "not a Vector3");
 			}
 
-			if (magic == 0) {
+			if (static_cast<Vector3Derivation>(magic) == Vector3Derivation::Magnitude) {
 				return JS_NewFloat64(context, value->Magnitude());
 			}
 
@@ -1555,6 +1597,9 @@ namespace engine::script {
 			return MakeVector3(context, left->Min(*right));
 		}
 
+		// Which `Vector3Divide` row a `magic` value stands for.
+		enum class Vector3Division { Divide, FloorDivide };
+
 		// `div` and `idiv`, which Luau spells `/` and `//`.
 		//
 		// The vector is the receiver, so there is no `2 / v` to refuse the way
@@ -1564,7 +1609,9 @@ namespace engine::script {
 			const core::Vector3 *left = AsVector3(context, self);
 			if (left == nullptr || argc < 1) {
 				return JS_ThrowTypeError(
-					context, "%s needs a number or a Vector3", magic == 0 ? "div" : "idiv"
+					context,
+					"%s needs a number or a Vector3",
+					static_cast<Vector3Division>(magic) == Vector3Division::Divide ? "div" : "idiv"
 				);
 			}
 
@@ -1583,7 +1630,10 @@ namespace engine::script {
 				quotient = *left / static_cast<float>(scalar);
 			}
 
-			return MakeVector3(context, magic == 0 ? quotient : quotient.Floor());
+			return MakeVector3(
+				context,
+				static_cast<Vector3Division>(magic) == Vector3Division::Divide ? quotient : quotient.Floor()
+			);
 		}
 
 		JSValue Vector3Dot(JSContext *context, JSValueConst self, int argc, JSValueConst *argv) {
@@ -1663,12 +1713,16 @@ namespace engine::script {
 			);
 		}
 
+		// `magic` is the channel's `Axis`: R, G, B in that order.
 		JSValue Color3Get(JSContext *context, JSValueConst self, int magic) {
+			static constexpr float core::Color3::*CHANNELS[] = {
+				&core::Color3::R, &core::Color3::G, &core::Color3::B
+			};
 			const core::Color3 *value = AsColor3(context, self);
 			if (value == nullptr) {
 				return JS_ThrowTypeError(context, "not a Color3");
 			}
-			return JS_NewFloat64(context, magic == 0 ? value->R : magic == 1 ? value->G : value->B);
+			return JS_NewFloat64(context, value->*CHANNELS[magic]);
 		}
 
 	}
@@ -2085,16 +2139,20 @@ namespace engine::script {
 		{
 			JSValue proto = JS_NewObject(context);
 			static const JSCFunctionListEntry fields[] = {
-				JS_CGETSET_MAGIC_DEF("X", Vector3Get, nullptr, 0),
-				JS_CGETSET_MAGIC_DEF("Y", Vector3Get, nullptr, 1),
-				JS_CGETSET_MAGIC_DEF("Z", Vector3Get, nullptr, 2),
-				JS_CGETSET_MAGIC_DEF("Magnitude", Vector3Derived, nullptr, 0),
-				JS_CGETSET_MAGIC_DEF("Unit", Vector3Derived, nullptr, 1),
+				JS_CGETSET_MAGIC_DEF("X", Vector3Get, nullptr, static_cast<int>(Axis::X)),
+				JS_CGETSET_MAGIC_DEF("Y", Vector3Get, nullptr, static_cast<int>(Axis::Y)),
+				JS_CGETSET_MAGIC_DEF("Z", Vector3Get, nullptr, static_cast<int>(Axis::Z)),
+				JS_CGETSET_MAGIC_DEF(
+					"Magnitude", Vector3Derived, nullptr, static_cast<int>(Vector3Derivation::Magnitude)
+				),
+				JS_CGETSET_MAGIC_DEF(
+					"Unit", Vector3Derived, nullptr, static_cast<int>(Vector3Derivation::Unit)
+				),
 				JS_CFUNC_DEF("add", 1, Vector3Add),
 				JS_CFUNC_DEF("sub", 1, Vector3Sub),
 				JS_CFUNC_DEF("mul", 1, Vector3Mul),
-				JS_CFUNC_MAGIC_DEF("div", 1, Vector3Divide, 0),
-				JS_CFUNC_MAGIC_DEF("idiv", 1, Vector3Divide, 1),
+				JS_CFUNC_MAGIC_DEF("div", 1, Vector3Divide, static_cast<int>(Vector3Division::Divide)),
+				JS_CFUNC_MAGIC_DEF("idiv", 1, Vector3Divide, static_cast<int>(Vector3Division::FloorDivide)),
 				JS_CFUNC_MAGIC_DEF("neg", 0, Vector3Unary, static_cast<int>(VectorUnary::Negate)),
 				JS_CFUNC_DEF("Equals", 1, Vector3Equals),
 				JS_CFUNC_MAGIC_DEF("Abs", 0, Vector3Unary, static_cast<int>(VectorUnary::Abs)),
@@ -2149,9 +2207,9 @@ namespace engine::script {
 		{
 			JSValue proto = JS_NewObject(context);
 			static const JSCFunctionListEntry fields[] = {
-				JS_CGETSET_MAGIC_DEF("R", Color3Get, nullptr, 0),
-				JS_CGETSET_MAGIC_DEF("G", Color3Get, nullptr, 1),
-				JS_CGETSET_MAGIC_DEF("B", Color3Get, nullptr, 2),
+				JS_CGETSET_MAGIC_DEF("R", Color3Get, nullptr, static_cast<int>(Axis::X)),
+				JS_CGETSET_MAGIC_DEF("G", Color3Get, nullptr, static_cast<int>(Axis::Y)),
+				JS_CGETSET_MAGIC_DEF("B", Color3Get, nullptr, static_cast<int>(Axis::Z)),
 				JS_CFUNC_DEF("Equals", 1, Color3Equals),
 			};
 			JS_SetPropertyFunctionList(context, proto, fields, 4);
@@ -2170,40 +2228,78 @@ namespace engine::script {
 			JSValue proto = JS_NewObject(context);
 			JS_SetPropertyStr(context, proto, "mul", JS_NewCFunction(context, CFrameMul, "mul", 1));
 
-			// The magic numbers here are the switch labels in `CFrameGet`,
-			// `CFrameFrameOp` and `CFramePointOp`. Kept beside the names rather
-			// than in a table of their own, because the only thing that reads
-			// them is the switch and a second table would be a second thing to
-			// keep in step.
+			// Each row's magic is an enumerator of `CFrameField`,
+			// `CFrameFrameMethod` or `CFramePointMethod`, the selectors the
+			// switches in those getters read.
 			static const JSCFunctionListEntry fields[] = {
-				JS_CGETSET_MAGIC_DEF("Position", CFrameGet, nullptr, 0),
-				JS_CGETSET_MAGIC_DEF("X", CFrameGet, nullptr, 1),
-				JS_CGETSET_MAGIC_DEF("Y", CFrameGet, nullptr, 2),
-				JS_CGETSET_MAGIC_DEF("Z", CFrameGet, nullptr, 3),
-				JS_CGETSET_MAGIC_DEF("Rotation", CFrameGet, nullptr, 4),
-				JS_CGETSET_MAGIC_DEF("RightVector", CFrameGet, nullptr, 5),
-				JS_CGETSET_MAGIC_DEF("XVector", CFrameGet, nullptr, 5),
-				JS_CGETSET_MAGIC_DEF("UpVector", CFrameGet, nullptr, 6),
-				JS_CGETSET_MAGIC_DEF("YVector", CFrameGet, nullptr, 6),
-				JS_CGETSET_MAGIC_DEF("LookVector", CFrameGet, nullptr, 7),
-				JS_CGETSET_MAGIC_DEF("ZVector", CFrameGet, nullptr, 8),
+				JS_CGETSET_MAGIC_DEF("Position", CFrameGet, nullptr, static_cast<int>(CFrameField::Position)),
+				JS_CGETSET_MAGIC_DEF("X", CFrameGet, nullptr, static_cast<int>(CFrameField::X)),
+				JS_CGETSET_MAGIC_DEF("Y", CFrameGet, nullptr, static_cast<int>(CFrameField::Y)),
+				JS_CGETSET_MAGIC_DEF("Z", CFrameGet, nullptr, static_cast<int>(CFrameField::Z)),
+				JS_CGETSET_MAGIC_DEF("Rotation", CFrameGet, nullptr, static_cast<int>(CFrameField::Rotation)),
+				JS_CGETSET_MAGIC_DEF(
+					"RightVector", CFrameGet, nullptr, static_cast<int>(CFrameField::RightVector)
+				),
+				JS_CGETSET_MAGIC_DEF(
+					"XVector", CFrameGet, nullptr, static_cast<int>(CFrameField::RightVector)
+				),
+				JS_CGETSET_MAGIC_DEF("UpVector", CFrameGet, nullptr, static_cast<int>(CFrameField::UpVector)),
+				JS_CGETSET_MAGIC_DEF("YVector", CFrameGet, nullptr, static_cast<int>(CFrameField::UpVector)),
+				JS_CGETSET_MAGIC_DEF(
+					"LookVector", CFrameGet, nullptr, static_cast<int>(CFrameField::LookVector)
+				),
+				JS_CGETSET_MAGIC_DEF("ZVector", CFrameGet, nullptr, static_cast<int>(CFrameField::ZVector)),
 
-				JS_CFUNC_MAGIC_DEF("Inverse", 0, CFrameFrameOp, 0),
-				JS_CFUNC_MAGIC_DEF("Orthonormalize", 0, CFrameFrameOp, 1),
-				JS_CFUNC_MAGIC_DEF("ToWorldSpace", 1, CFrameFrameOp, 2),
-				JS_CFUNC_MAGIC_DEF("ToObjectSpace", 1, CFrameFrameOp, 3),
-				JS_CFUNC_MAGIC_DEF("Lerp", 2, CFrameFrameOp, 4),
-				JS_CFUNC_MAGIC_DEF("AngleBetween", 1, CFrameFrameOp, 5),
-				JS_CFUNC_MAGIC_DEF("FuzzyEq", 2, CFrameFrameOp, 6),
+				JS_CFUNC_MAGIC_DEF("Inverse", 0, CFrameFrameOp, static_cast<int>(CFrameFrameMethod::Inverse)),
+				JS_CFUNC_MAGIC_DEF(
+					"Orthonormalize", 0, CFrameFrameOp, static_cast<int>(CFrameFrameMethod::Orthonormalize)
+				),
+				JS_CFUNC_MAGIC_DEF(
+					"ToWorldSpace", 1, CFrameFrameOp, static_cast<int>(CFrameFrameMethod::ToWorldSpace)
+				),
+				JS_CFUNC_MAGIC_DEF(
+					"ToObjectSpace", 1, CFrameFrameOp, static_cast<int>(CFrameFrameMethod::ToObjectSpace)
+				),
+				JS_CFUNC_MAGIC_DEF("Lerp", 2, CFrameFrameOp, static_cast<int>(CFrameFrameMethod::Lerp)),
+				JS_CFUNC_MAGIC_DEF(
+					"AngleBetween", 1, CFrameFrameOp, static_cast<int>(CFrameFrameMethod::AngleBetween)
+				),
+				JS_CFUNC_MAGIC_DEF("FuzzyEq", 2, CFrameFrameOp, static_cast<int>(CFrameFrameMethod::FuzzyEq)),
 
-				JS_CFUNC_MAGIC_DEF("PointToWorldSpace", 1, CFramePointOp, 0),
-				JS_CFUNC_MAGIC_DEF("PointToObjectSpace", 1, CFramePointOp, 1),
-				JS_CFUNC_MAGIC_DEF("VectorToWorldSpace", 1, CFramePointOp, 2),
-				JS_CFUNC_MAGIC_DEF("VectorToObjectSpace", 1, CFramePointOp, 3),
+				JS_CFUNC_MAGIC_DEF(
+					"PointToWorldSpace",
+					1,
+					CFramePointOp,
+					static_cast<int>(CFramePointMethod::PointToWorldSpace)
+				),
+				JS_CFUNC_MAGIC_DEF(
+					"PointToObjectSpace",
+					1,
+					CFramePointOp,
+					static_cast<int>(CFramePointMethod::PointToObjectSpace)
+				),
+				JS_CFUNC_MAGIC_DEF(
+					"VectorToWorldSpace",
+					1,
+					CFramePointOp,
+					static_cast<int>(CFramePointMethod::VectorToWorldSpace)
+				),
+				JS_CFUNC_MAGIC_DEF(
+					"VectorToObjectSpace",
+					1,
+					CFramePointOp,
+					static_cast<int>(CFramePointMethod::VectorToObjectSpace)
+				),
 
-				JS_CFUNC_MAGIC_DEF("ToEulerAnglesXYZ", 0, CFrameToAngles, 0),
-				JS_CFUNC_MAGIC_DEF("ToEulerAnglesYXZ", 0, CFrameToAngles, 1),
-				JS_CFUNC_MAGIC_DEF("ToOrientation", 0, CFrameToAngles, 1),
+				JS_CFUNC_MAGIC_DEF(
+					"ToEulerAnglesXYZ", 0, CFrameToAngles, static_cast<int>(CFrameAngles::EulerXYZ)
+				),
+				JS_CFUNC_MAGIC_DEF(
+					"ToEulerAnglesYXZ", 0, CFrameToAngles, static_cast<int>(CFrameAngles::EulerYXZ)
+				),
+				JS_CFUNC_MAGIC_DEF(
+					"ToOrientation", 0, CFrameToAngles, static_cast<int>(CFrameAngles::EulerYXZ)
+				),
 
 				JS_CFUNC_DEF("GetComponents", 0, CFrameComponents),
 				JS_CFUNC_DEF("components", 0, CFrameComponents),
@@ -2295,8 +2391,10 @@ namespace engine::script {
 		{
 			JSValue proto = JS_NewObject(context);
 			static const JSCFunctionListEntry fields[] = {
-				JS_CGETSET_MAGIC_DEF("Name", EnumItemGet, nullptr, 0),
-				JS_CGETSET_MAGIC_DEF("EnumType", EnumItemGet, nullptr, 1),
+				JS_CGETSET_MAGIC_DEF("Name", EnumItemGet, nullptr, static_cast<int>(EnumItemField::Name)),
+				JS_CGETSET_MAGIC_DEF(
+					"EnumType", EnumItemGet, nullptr, static_cast<int>(EnumItemField::EnumType)
+				),
 			};
 			JS_SetPropertyFunctionList(context, proto, fields, 2);
 			JS_SetPropertyStr(

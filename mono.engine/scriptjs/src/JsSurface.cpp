@@ -649,25 +649,43 @@ namespace engine::script {
 			return object;
 		}
 
-		// One `DateTime` method, by `magic`: the getters and the methods share
-		// the receiver check.
+		// Which `DateTime` method a `JS_CFUNC_MAGIC_DEF` row stands for. QuickJS
+		// hands the row's `magic` back as an int, so the enum names it at both
+		// ends: the member table below and the switch in `DateTimeMember`.
+		enum class DateTimeMethod {
+			ToUniversal,
+			ToLocal,
+			ToIso,
+			FormatUniversal,
+			FormatLocal,
+			Equals,
+			ValueOf,
+		};
+
+		// Which `DateTime` getter a `JS_CGETSET_MAGIC_DEF` row stands for.
+		enum class DateTimeField {
+			UnixSeconds,
+			UnixMillis,
+		};
+
+		// One `DateTime` method, by `magic`: the methods share the receiver check.
 		JSValue
 		DateTimeMember(JSContext *context, JSValueConst self, int argc, JSValueConst *argv, int magic) {
 			const int64_t *held = DateTimeOf(context, self);
 			if (held == nullptr) return JS_ThrowTypeError(context, "not a DateTime");
 			const int64_t millis = *held;
-			switch (magic) {
-			case 0:
+			switch (static_cast<DateTimeMethod>(magic)) {
+			case DateTimeMethod::ToUniversal:
 				return PartsObject(context, millis);
-			case 1:
+			case DateTimeMethod::ToLocal:
 				return PartsObject(context, millis + LocalOffsetMillis(context));
-			case 2:
+			case DateTimeMethod::ToIso:
 				return JS_NewString(context, datetime::ToIso(millis).c_str());
-			case 3:
+			case DateTimeMethod::FormatUniversal:
 				return JS_NewString(
 					context, datetime::Format(millis, StringArgument(context, argc, argv, 0, "")).c_str()
 				);
-			case 4:
+			case DateTimeMethod::FormatLocal:
 				return JS_NewString(
 					context,
 					datetime::Format(
@@ -675,21 +693,27 @@ namespace engine::script {
 					)
 						.c_str()
 				);
-			case 5: {
+			case DateTimeMethod::Equals: {
 				const int64_t *other = argc > 0 ? DateTimeOf(context, argv[0]) : nullptr;
 				return JS_NewBool(context, other != nullptr && *other == millis);
 			}
-			default:
+			case DateTimeMethod::ValueOf:
 				// `valueOf`, so `<` and `>` compare two dates.
 				return JS_NewFloat64(context, static_cast<double>(millis));
 			}
+			return JS_ThrowInternalError(context, "unknown DateTime method %d", magic);
 		}
 
 		JSValue DateTimeGet(JSContext *context, JSValueConst self, int magic) {
 			const int64_t *held = DateTimeOf(context, self);
 			if (held == nullptr) return JS_ThrowTypeError(context, "not a DateTime");
 			return JS_NewFloat64(
-				context, static_cast<double>(magic == 0 ? datetime::FloorSeconds(*held) : *held)
+				context,
+				static_cast<double>(
+					static_cast<DateTimeField>(magic) == DateTimeField::UnixSeconds
+						? datetime::FloorSeconds(*held)
+						: *held
+				)
 			);
 		}
 
@@ -785,16 +809,31 @@ namespace engine::script {
 			JS_NewClass(runtime, bound.DateTimeClass, &definition);
 
 			static const JSCFunctionListEntry members[] = {
-				JS_CGETSET_MAGIC_DEF("UnixTimestamp", DateTimeGet, nullptr, 0),
-				JS_CGETSET_MAGIC_DEF("UnixTimestampMillis", DateTimeGet, nullptr, 1),
-				JS_CFUNC_MAGIC_DEF("ToUniversalTime", 0, DateTimeMember, 0),
-				JS_CFUNC_MAGIC_DEF("ToLocalTime", 0, DateTimeMember, 1),
-				JS_CFUNC_MAGIC_DEF("ToIsoDate", 0, DateTimeMember, 2),
-				JS_CFUNC_MAGIC_DEF("toString", 0, DateTimeMember, 2),
-				JS_CFUNC_MAGIC_DEF("FormatUniversalTime", 2, DateTimeMember, 3),
-				JS_CFUNC_MAGIC_DEF("FormatLocalTime", 2, DateTimeMember, 4),
-				JS_CFUNC_MAGIC_DEF("Equals", 1, DateTimeMember, 5),
-				JS_CFUNC_MAGIC_DEF("valueOf", 0, DateTimeMember, 6),
+				JS_CGETSET_MAGIC_DEF(
+					"UnixTimestamp", DateTimeGet, nullptr, static_cast<int>(DateTimeField::UnixSeconds)
+				),
+				JS_CGETSET_MAGIC_DEF(
+					"UnixTimestampMillis", DateTimeGet, nullptr, static_cast<int>(DateTimeField::UnixMillis)
+				),
+				JS_CFUNC_MAGIC_DEF(
+					"ToUniversalTime", 0, DateTimeMember, static_cast<int>(DateTimeMethod::ToUniversal)
+				),
+				JS_CFUNC_MAGIC_DEF(
+					"ToLocalTime", 0, DateTimeMember, static_cast<int>(DateTimeMethod::ToLocal)
+				),
+				JS_CFUNC_MAGIC_DEF("ToIsoDate", 0, DateTimeMember, static_cast<int>(DateTimeMethod::ToIso)),
+				JS_CFUNC_MAGIC_DEF("toString", 0, DateTimeMember, static_cast<int>(DateTimeMethod::ToIso)),
+				JS_CFUNC_MAGIC_DEF(
+					"FormatUniversalTime",
+					2,
+					DateTimeMember,
+					static_cast<int>(DateTimeMethod::FormatUniversal)
+				),
+				JS_CFUNC_MAGIC_DEF(
+					"FormatLocalTime", 2, DateTimeMember, static_cast<int>(DateTimeMethod::FormatLocal)
+				),
+				JS_CFUNC_MAGIC_DEF("Equals", 1, DateTimeMember, static_cast<int>(DateTimeMethod::Equals)),
+				JS_CFUNC_MAGIC_DEF("valueOf", 0, DateTimeMember, static_cast<int>(DateTimeMethod::ValueOf)),
 			};
 			JSValue proto = JS_NewObject(context);
 			JS_SetPropertyFunctionList(context, proto, members, static_cast<int>(std::size(members)));

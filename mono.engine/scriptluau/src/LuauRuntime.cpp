@@ -1805,9 +1805,9 @@ namespace engine::script {
 		surface.InstanceMembers = TableMembers(State, -1);
 		lua_pop(State, 1);
 
-		// The signals, which are a branch chain rather than a table. This is the
-		// one member list in the module that is written down; `LuauInstances.cpp`
-		// keeps it beside the chain and `engine.script.vocabulary` checks it.
+		// The signals, which no Lua table holds. `LuauInstances.cpp` hands over
+		// the table its `InstanceIndex` searches, and `engine.script.vocabulary`
+		// checks each entry resolves.
 		for (const std::string_view signal : LuauInstanceSignalNames()) {
 			surface.InstanceMembers.emplace_back(signal);
 		}
