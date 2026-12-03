@@ -82,7 +82,6 @@ CURRENT:
 STUDIO:
 - [_] Build out the script editor and polish the workflow around it
 - [_] Add preference options for external editors for the game - temporary two way sync in filesystem?
-- [_] Remake all the demos, prune non-required ones, make each demo meaningful and display many features at once for automated tests.
 
 IMAGECOMPOSER:
 - [_] PBR textures support subgraphs
@@ -90,6 +89,9 @@ IMAGECOMPOSER:
 - [_] Support rendering the static AND dynamic images
 - [_] Support loading textures into the graph
 - [_] Support calling other (saved) graphs into this graph (check for recursive)
+
+DEMOS:
+- [_] Remake all the demos, prune non-required ones, make each demo meaningful and display many features at once for automated tests.
 
 CHARACTER:
 - [_] ```const char *CameraModeName(scene::CameraMode mode) {
