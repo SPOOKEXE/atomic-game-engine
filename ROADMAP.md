@@ -89,6 +89,7 @@ STUDIO:
 - [_] Build out the script editor and polish the workflow around it
 - [_] Add preference options for external editors for the game - temporary two way sync in filesystem?
 - [_] Newly created ui instances on client-side do not show up in the user inteface (weather demo, appended a ImageButton under the frame / inner screengui and neither made it show up)
+- [_] Scan over all components and check the properties actually apply to compute (i.e. fixed now but half of clouds properties did not actually do anything to the clouds).
 
 IMAGECOMPOSER:
 - [_] PBR textures support subgraphs
