@@ -2662,6 +2662,27 @@ declare interface MeshCloth extends Instance {
 	WindDrag: number;
 }
 
+declare interface SoftTissue extends Instance {
+	CollideWithParts: boolean;
+	Damping: number;
+	Enabled: boolean;
+	Friction: number;
+	Gravity: Vector3;
+	Iterations: number;
+	Mass: number;
+	Recovery: number;
+	Stiffness: number;
+	Substeps: number;
+	Thickness: number;
+}
+
+declare interface SoftTissueRegion extends Instance {
+	Center: Vector3;
+	Jiggle: number;
+	Radius: number;
+	Softness: number;
+}
+
 declare interface ClothPin extends Instance {
 	Center: Vector3;
 	Radius: number;
@@ -4758,6 +4779,8 @@ declare const Instance: {
 		(className: "SoftBody", parent?: Instance): SoftBody;
 		(className: "MeshSoftBody", parent?: Instance): MeshSoftBody;
 		(className: "MeshCloth", parent?: Instance): MeshCloth;
+		(className: "SoftTissue", parent?: Instance): SoftTissue;
+		(className: "SoftTissueRegion", parent?: Instance): SoftTissueRegion;
 		(className: "ClothPin", parent?: Instance): ClothPin;
 		(className: "SoftBodyLayer", parent?: Instance): SoftBodyLayer;
 		(className: "IKHierarchyBoneController", parent?: Instance): IKHierarchyBoneController;

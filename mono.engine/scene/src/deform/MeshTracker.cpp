@@ -175,7 +175,9 @@ namespace engine::scene {
 				if (!out.Mesh.Source) out.Mesh.Editable = EditableNamed(store, visual->Mesh, editableOwner);
 			}
 			if (out.Mesh.Editable) {
-				key = editableOwner.Id;
+				// The world's incarnation too: entity ids repeat across worlds,
+				// and the extent cache is the process's.
+				key = editableOwner.Id ^ (store.Identity() * 0x9E3779B97F4A7C15ull);
 				revision = out.Mesh.Editable->Revision;
 			} else if (out.Mesh.Source) {
 				key = uint64_t(reinterpret_cast<uintptr_t>(out.Mesh.Source.get()));

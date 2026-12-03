@@ -135,6 +135,8 @@ scene.EditableImage | Script-drawable RGBA8 pixels with dimensions, presentation
 scene.MeshSoftBody | Makes its parent part soft: stiffness, rigidity, recovery (the memory foam pull back to shape), pressure, damping and collision; deforms an EditableMesh in place, or draws a split copy of any other mesh in the parent's look.
 scene.MeshCloth | Makes its parent part's mesh cloth of any shape: elasticity, rigidity, wind, damping, collision, self collision and tearing, free under gravity except where its ClothPin children hold it to the part.
 scene.ClothPin | A sphere in its MeshCloth's part frame whose vertices follow the part, at a strength from loose to exact.
+scene.SoftTissue | Soft tissue on its parent part: the surface follows the part's pose closely by Recovery, except in its SoftTissueRegion children, which lag and jiggle as lumps.
+scene.SoftTissueRegion | A sphere of its SoftTissue's part that follows loosely by Softness and keeps its own shape as one lump by Jiggle.
 scene.EditableMeshFit | A fixed box the renderer and mesh tracking fit an `EditableMesh` into its part with, instead of the box its positions span, so a mesh whose vertices move every frame (an in-place soft body) does not shift; local to the writing machine.
 scene.EditableMesh | Script-built geometry with presentation packing policy and a revision the client watches for upload changes; authored arrays remain canonical for editing and collision.
 scene.PortalBodyView | Local predicted-body presentation history that retains the crossed portal seam until the body returns or the mouth changes.

@@ -298,6 +298,8 @@ state until v0.19.
 | `scene.SkyboxTextures` | 28 | 4 | yes | . | . | . | Six CDN texture names on a `SkyboxTextures` instance, one per cube face. Only the first such instance below `Lighting` is selected and demanded. |
 | `scene.SoftBody` | 72 | 8 | yes | yes | . | . | Makes its Mesh soft: the stiffness, volume pressure, shape retention, damping, mass, collision and substeps the deform runtime steps it with, and which of the deformed and rest shapes a presenting side draws. |
 | `scene.SoftBodyLayer` | 24 | 4 | yes | yes | . | . | A sphere in its parent SoftBody's mesh frame whose vertices give way more or crease more than the rest of the body. |
+| `scene.SoftTissue` | 48 | 4 | yes | yes | . | . | Soft tissue on its parent part: the surface follows the part's pose closely by Recovery, except in its SoftTissueRegion children, which lag and jiggle as lumps. |
+| `scene.SoftTissueRegion` | 24 | 4 | yes | yes | . | . | A sphere of its SoftTissue's part that follows loosely by Softness and keeps its own shape as one lump by Jiggle. |
 | `scene.Sound` | 24 | 4 | yes | . | yes | . | What a sound is rather than a sound playing: asset name, volume, stereo pan, roll-off distances, looped and playing. The client's mixer walks these rows every frame. |
 | `scene.SpawnLocation` | 16 | 4 | yes | yes | . | . | On a spawn pad: which team colour it serves, whether it takes anyone regardless, and whether it is a spawn at all. `FindSpawn` reads all three. |
 | `scene.SplitCollisionCell` | 32 | 8 | yes | yes | . | . | One cell of a split mesh collider: the owning part, the `EditableMesh` it names and the revision it was cut from. Cells bake on their own, only when a body is near. |

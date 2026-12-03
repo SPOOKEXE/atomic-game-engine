@@ -34,6 +34,14 @@ namespace engine::scene {
 		return ecs::Classes::Find(core::Name("MeshCloth"));
 	}
 
+	ecs::ClassId SoftTissueClass() {
+		return ecs::Classes::Find(core::Name("SoftTissue"));
+	}
+
+	ecs::ClassId SoftTissueRegionClass() {
+		return ecs::Classes::Find(core::Name("SoftTissueRegion"));
+	}
+
 	ecs::ClassId ClothPinClass() {
 		return ecs::Classes::Find(core::Name("ClothPin"));
 	}
@@ -48,6 +56,8 @@ namespace engine::scene {
 		ecs::Components::Register<MeshSoftBody>("scene.MeshSoftBody");
 		ecs::Components::Register<MeshCloth>("scene.MeshCloth");
 		ecs::Components::Register<ClothPin>("scene.ClothPin");
+		ecs::Components::Register<SoftTissue>("scene.SoftTissue");
+		ecs::Components::Register<SoftTissueRegion>("scene.SoftTissueRegion");
 	}
 
 	void RegisterSoftBodyClasses(ecs::ClassId instance) {
@@ -157,6 +167,39 @@ namespace engine::scene {
 		ecs::Classes::Property<&MeshCloth::CollideWithParts>(cloth, "CollideWithParts");
 		ecs::Classes::Property<&MeshCloth::SelfCollision>(cloth, "SelfCollision");
 		TagDeclaredProperties(cloth, core::Name("Physics"));
+
+		const std::array tissueComponents{
+			ecs::Components::Of<SoftTissue>(),
+			ecs::Components::Of<Transform>(),
+			ecs::Components::Of<PreviousTransform>(),
+			ecs::Components::Of<Bounds>(),
+			ecs::Components::Of<Visual>(),
+			ecs::Components::Of<SurfaceAppearance>(),
+			ecs::Components::Of<Tags>(),
+			ecs::Components::Of<LocalTransparency>(),
+			ecs::Components::Of<EditableMesh>(),
+		};
+		const ecs::ClassId tissue = ecs::Classes::Register("SoftTissue", instance, tissueComponents);
+		ecs::Classes::Property<&SoftTissue::Gravity>(tissue, "Gravity");
+		ecs::Classes::ClampedProperty<&SoftTissue::Recovery, 0.0f, 1.0f>(tissue, "Recovery");
+		ecs::Classes::ClampedProperty<&SoftTissue::Stiffness, 0.0f, 1.0f>(tissue, "Stiffness");
+		ecs::Classes::ClampedProperty<&SoftTissue::Damping, 0.0f, 1.0f>(tissue, "Damping");
+		ecs::Classes::ClampedProperty<&SoftTissue::Mass, 0.001f, 100000.0f>(tissue, "Mass");
+		ecs::Classes::ClampedProperty<&SoftTissue::Thickness, 0.0f, 10.0f>(tissue, "Thickness");
+		ecs::Classes::ClampedProperty<&SoftTissue::Friction, 0.0f, 1.0f>(tissue, "Friction");
+		ecs::Classes::Property<&SoftTissue::Substeps>(tissue, "Substeps");
+		ecs::Classes::Property<&SoftTissue::Iterations>(tissue, "Iterations");
+		ecs::Classes::Property<&SoftTissue::Enabled>(tissue, "Enabled");
+		ecs::Classes::Property<&SoftTissue::CollideWithParts>(tissue, "CollideWithParts");
+		TagDeclaredProperties(tissue, core::Name("Physics"));
+
+		const ecs::ClassId region =
+			ecs::Classes::Register("SoftTissueRegion", instance, std::array{ecs::Components::Of<SoftTissueRegion>()});
+		ecs::Classes::Property<&SoftTissueRegion::Center>(region, "Center");
+		ecs::Classes::ClampedProperty<&SoftTissueRegion::Radius, 0.0f, 100000.0f>(region, "Radius");
+		ecs::Classes::ClampedProperty<&SoftTissueRegion::Softness, 0.0f, 1.0f>(region, "Softness");
+		ecs::Classes::ClampedProperty<&SoftTissueRegion::Jiggle, 0.0f, 1.0f>(region, "Jiggle");
+		TagDeclaredProperties(region, core::Name("Physics"));
 
 		const ecs::ClassId pin = ecs::Classes::Register("ClothPin", instance, std::array{ecs::Components::Of<ClothPin>()});
 		ecs::Classes::Property<&ClothPin::Center>(pin, "Center");

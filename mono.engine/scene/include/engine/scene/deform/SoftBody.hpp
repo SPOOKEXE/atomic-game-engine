@@ -146,6 +146,42 @@ namespace engine::scene {
 		float Strength = 1.0f;
 	};
 
+	// Soft tissue on its parent part (a skinned body most often): the surface
+	// follows the part, its pose and its bones closely, except in the regions
+	// its SoftTissueRegion children mark, which lag and jiggle as lumps that
+	// keep their own shape. Deforms an EditableMesh in place.
+	struct SoftTissue {
+		core::Vector3 Gravity{0.0f, -196.2f, 0.0f};
+		// How firmly the surface outside the regions follows the part, 0 to 1.
+		float Recovery = 0.8f;
+		// 0 lets edges stretch, 1 holds them.
+		float Stiffness = 0.4f;
+		// Velocity kept per second; lower settles the jiggle sooner.
+		float Damping = 0.85f;
+		float Mass = 1.0f;
+		float Thickness = 0.02f;
+		float Friction = 0.4f;
+		int32_t Substeps = 4;
+		int32_t Iterations = 2;
+		bool Enabled = true;
+		bool CollideWithParts = false;
+		uint8_t Reserved[2] = {};
+	};
+
+	// A jiggling region of its SoftTissue's part: a sphere in the part's
+	// frame whose vertices follow the part loosely and keep their shape as
+	// one lump.
+	struct SoftTissueRegion {
+		// In the part's frame.
+		core::Vector3 Center;
+		float Radius = 1.0f;
+		// How much looser than the surface around it the region follows the
+		// part, 0 to 1, fading to nothing at the edge.
+		float Softness = 0.8f;
+		// How strongly the region keeps its own shape as it lags, 0 to 1.
+		float Jiggle = 0.5f;
+	};
+
 	struct SoftBodyLayer {
 		// In the Mesh's frame.
 		core::Vector3 Center;
@@ -161,6 +197,8 @@ namespace engine::scene {
 	ecs::ClassId SoftBodyClass();
 	ecs::ClassId MeshSoftBodyClass();
 	ecs::ClassId MeshClothClass();
+	ecs::ClassId SoftTissueClass();
+	ecs::ClassId SoftTissueRegionClass();
 	ecs::ClassId ClothPinClass();
 	ecs::ClassId SoftBodyLayerClass();
 

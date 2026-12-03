@@ -13,6 +13,8 @@
 --              under each; a press dents them and Recovery brings them back
 --   a pillow   a block of memory foam: low Recovery and heavy Damping, so the
 --              dent a weight leaves fills back in slowly
+--   tissue     a ball bounced up and down with a SoftTissue whose region (its
+--              lower half) lags and jiggles as a lump while the rest follows
 --
 -- Each body is the soft copy of a MeshPart drawing an EditableMesh, built here
 -- with GeometryService: half a circle lathed into a sphere, welded at its poles.
@@ -159,6 +161,18 @@ hand.Position = Vector3.new(4, 4, -10)
 hand.Color = Color3.fromRGB(200, 150, 120)
 hand.Parent = workspace
 
+-- Soft tissue: the lower half of a bouncing ball jiggles.
+local bouncer = Primitive("Bouncer", Vector3.new(12, 3, -10), Vector3.new(3, 3, 3), true, Color3.fromRGB(240, 170, 160))
+local tissue = Instance.new("SoftTissue")
+tissue.Gravity = Vector3.zero
+tissue.Parent = bouncer
+local belly = Instance.new("SoftTissueRegion")
+belly.Center = Vector3.new(0, -0.3, 0)
+belly.Radius = 0.45
+belly.Softness = 0.9
+belly.Jiggle = 0.4
+belly.Parent = tissue
+
 local elapsed, poked = 0, 0
 RunService.Heartbeat:Connect(function(dt: number)
 	elapsed += dt
@@ -171,6 +185,8 @@ RunService.Heartbeat:Connect(function(dt: number)
 	for _, press in presses do
 		press.Position = Vector3.new(press.Position.X, 3.8 + 1.4 * math.cos(elapsed * 1.3), -10)
 	end
+	-- The ball bounces, its belly a beat behind.
+	bouncer.Position = Vector3.new(12, 3 + math.abs(math.sin(elapsed * 2.2)) * 2, -10)
 	-- The hand rests on the pillow for two seconds out of every six, then lifts.
 	local phase = elapsed % 6
 	hand.Position = Vector3.new(4, if phase < 2 then 1.9 else 4, -10)

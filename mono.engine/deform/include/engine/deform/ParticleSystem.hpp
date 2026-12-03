@@ -7,7 +7,8 @@
 // compliance (0 is rigid; larger gives more). Anchors pull a particle to a
 // target each substep; strength 1 pins it there. Colliders push particles out
 // to `Thickness` from their surface. Volumes keep a tetrahedron's volume, which
-// is what makes a soft body hold its shape.
+// is what makes a soft body hold its shape; clusters keep a lump's shape, which
+// is what makes soft tissue jiggle as one.
 //
 //     ParticleSystem system;
 //     const uint32_t a = system.AddParticle(p, 1.0f);
@@ -68,6 +69,16 @@ namespace engine::deform {
 		float Compliance = 0.0f;
 	};
 
+	// A lump of particles that keeps its own shape: each substep its free
+	// members are pulled toward the cluster's current centre plus their
+	// offset in `Shape`, by `Share` (translational shape matching).
+	struct Cluster {
+		std::vector<uint32_t> Members;
+		// Each member's place about the cluster's centre, in member order.
+		std::vector<Vector3> Shape;
+		float Share = 0.5f;
+	};
+
 	enum class ColliderShape : uint8_t {
 		Sphere,
 		Capsule,
@@ -114,6 +125,7 @@ namespace engine::deform {
 		std::vector<Link> Links;
 		std::vector<Anchor> Anchors;
 		std::vector<Volume> Volumes;
+		std::vector<Cluster> Clusters;
 
 		uint32_t AddParticle(const Vector3 &position, float inverseMass);
 

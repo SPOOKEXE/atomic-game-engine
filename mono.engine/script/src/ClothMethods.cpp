@@ -83,7 +83,7 @@ namespace engine::script {
 	namespace {
 		bool IsBody(const ecs::Store &world, ecs::Entity e) {
 			return world.Get<scene::SoftBody>(e) != nullptr || world.Get<scene::MeshSoftBody>(e) != nullptr ||
-				   world.Get<scene::MeshCloth>(e) != nullptr;
+				   world.Get<scene::MeshCloth>(e) != nullptr || world.Get<scene::SoftTissue>(e) != nullptr;
 		}
 
 		void RequireBody(ScriptCall &call, const char *method) {

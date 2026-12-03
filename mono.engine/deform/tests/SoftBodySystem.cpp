@@ -432,3 +432,51 @@ TEST_CASE("a MeshCloth with no pins falls, and on a primitive draws a split copy
 		highest = std::max(highest, p.Y);
 	CHECK(highest < 5.5f);
 }
+
+TEST_CASE("a SoftTissue region lags behind its bone and settles, the rest follows", "[deform]") {
+	ecs::Store store("tissue");
+	scene::EnsureClassTree();
+	scene::RegisterSceneClasses();
+	const ecs::Entity mesh = store.CreateInstance(ecs::Classes::Find(core::Name("EditableMesh")));
+	scene::EditableMeshGeometry geometry;
+	geometry.Positions = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+	geometry.Normals = geometry.Positions;
+	geometry.UVs.assign(6, core::Vector2());
+	geometry.Colours.assign(6, core::Color3(1, 1, 1));
+	geometry.Alphas.assign(6, 1.0f);
+	geometry.Indices = {0, 2, 4, 2, 1, 4, 1, 3, 4, 3, 0, 4, 2, 0, 5, 1, 2, 5, 3, 1, 5, 0, 3, 5};
+	geometry.Joints.assign(6, scene::EditableJoints{0, 0, 0, 0});
+	geometry.Weights.assign(6, scene::EditableWeights{1, 0, 0, 0});
+	REQUIRE(scene::ReplaceEditableMesh(store, mesh, geometry) == scene::EditableMeshCommit::Applied);
+	const ecs::Entity part = store.CreateInstance(ecs::Classes::Find(core::Name("MeshPart")));
+	store.GetMutable<scene::Visual>(part)->Mesh = scene::EditableMeshContentName(store, mesh);
+	store.GetMutable<scene::Bounds>(part)->HalfExtent = Vector3(1, 1, 1);
+	store.GetMutable<scene::Collider>(part)->Trigger = true;
+	store.Set<scene::Skeleton>(part, scene::Skeleton{core::Name("rig"), 1});
+	const ecs::Entity bone = store.CreateInstance(scene::BoneClass());
+	store.SetParent(bone, part);
+	const ecs::Entity tissue = store.CreateInstance(scene::SoftTissueClass());
+	store.SetParent(tissue, part);
+	store.GetMutable<scene::SoftTissue>(tissue)->Gravity = Vector3();
+	const ecs::Entity region = store.CreateInstance(scene::SoftTissueRegionClass());
+	store.SetParent(region, tissue);
+	auto *row = store.GetMutable<scene::SoftTissueRegion>(region);
+	row->Center = Vector3(1, 0, 0);
+	row->Radius = 0.6f;
+	row->Softness = 0.95f;
+	auto run = [&](int ticks) {
+		for (int i = 0; i < ticks; ++i)
+			deform::StepSoftBodies(store, 1.0f / 60.0f, true);
+	};
+	run(2);
+	// The bone jumps up by 2: the posed shape is there at once.
+	store.GetMutable<scene::Bone>(bone)->Transform = core::CFrame(Vector3(0, 2, 0));
+	run(1);
+	const auto give = deform::Displacements(store, tissue);
+	REQUIRE(give);
+	// The +X tip (in the region) lags far more than the -X tip (outside it).
+	CHECK((*give)[0] > (*give)[1] * 2.0f);
+	CHECK((*give)[0] > 0.3f);
+	run(300);
+	CHECK((*deform::Displacements(store, tissue))[0] < 0.05f);
+}

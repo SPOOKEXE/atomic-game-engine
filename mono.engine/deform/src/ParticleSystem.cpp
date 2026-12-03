@@ -186,6 +186,19 @@ namespace engine::deform {
 				for (int k = 0; k < 4; ++k)
 					*p[k] = *p[k] + g[k] * (lambda * w[k]);
 			}
+			for (const Cluster &cluster : Clusters) {
+				if (cluster.Members.empty() || cluster.Shape.size() != cluster.Members.size()) continue;
+				Vector3 centre;
+				for (const uint32_t m : cluster.Members)
+					centre = centre + Positions[m];
+				centre = centre / float(cluster.Members.size());
+				const float share = std::clamp(cluster.Share, 0.0f, 1.0f);
+				for (size_t k = 0; k < cluster.Members.size(); ++k) {
+					const uint32_t m = cluster.Members[k];
+					if (Weights[m] == 0.0f) continue;
+					Positions[m] = Positions[m] + (centre + cluster.Shape[k] - Positions[m]) * share;
+				}
+			}
 		}
 
 		// Anchors after links too: a partial pull acts on the solved position,

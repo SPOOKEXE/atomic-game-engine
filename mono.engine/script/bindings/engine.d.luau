@@ -2871,6 +2871,27 @@ declare extern type MeshCloth extends Instance with
 	WindDrag: number
 end
 
+declare extern type SoftTissue extends Instance with
+	CollideWithParts: boolean
+	Damping: number
+	Enabled: boolean
+	Friction: number
+	Gravity: Vector3
+	Iterations: number
+	Mass: number
+	Recovery: number
+	Stiffness: number
+	Substeps: number
+	Thickness: number
+end
+
+declare extern type SoftTissueRegion extends Instance with
+	Center: Vector3
+	Jiggle: number
+	Radius: number
+	Softness: number
+end
+
 declare extern type ClothPin extends Instance with
 	Center: Vector3
 	Radius: number
@@ -5189,6 +5210,8 @@ type CreatableInstances = {
 	SoftBody: SoftBody,
 	MeshSoftBody: MeshSoftBody,
 	MeshCloth: MeshCloth,
+	SoftTissue: SoftTissue,
+	SoftTissueRegion: SoftTissueRegion,
 	ClothPin: ClothPin,
 	SoftBodyLayer: SoftBodyLayer,
 	IKHierarchyBoneController: IKHierarchyBoneController,

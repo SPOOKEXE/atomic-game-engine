@@ -65,6 +65,9 @@ namespace engine::deform {
 			// strength at build) hold it.
 			bool Cloth = false;
 			std::vector<std::array<float, 5>> Pins;
+			// A SoftTissue's lumps: each region's member particles and the
+			// share its shape is matched by.
+			std::vector<std::pair<std::vector<uint32_t>, float>> Lumps;
 		};
 
 		// One body to step: a SoftBody as authored, or a MeshSoftBody read as
@@ -82,6 +85,8 @@ namespace engine::deform {
 			float WindDrag = 0.0f;
 			bool SelfCollision = false;
 			std::vector<scene::ClothPin> Pins;
+			// A SoftTissue's regions.
+			std::vector<scene::SoftTissueRegion> Regions;
 		};
 
 		// Each triangle split in four `levels` times, midpoints shared along
@@ -547,6 +552,37 @@ namespace engine::deform {
 				job.Pins.push_back(*store.Get<scene::ClothPin>(pin));
 			jobs.push_back(std::move(job));
 		});
+		store.Query<const scene::SoftTissue>().Each([&](ecs::Entity e, const scene::SoftTissue &tissue) {
+			const ecs::Entity parent = store.ParentOf(e);
+			if (parent == ecs::NULL_ENTITY || store.Get<scene::Visual>(parent) == nullptr) return;
+			EnsureBuiltin(store, parent);
+			Job job{e, scene::SoftBody{}};
+			scene::SoftBody &row = job.Row;
+			row.Mesh = parent;
+			row.Gravity = tissue.Gravity;
+			row.Stiffness = tissue.Stiffness;
+			row.Pressure = 0.0f;
+			row.ShapeRetention = tissue.Recovery;
+			row.Damping = tissue.Damping;
+			row.Mass = tissue.Mass;
+			row.Thickness = tissue.Thickness;
+			row.Friction = tissue.Friction;
+			row.Substeps = tissue.Substeps;
+			row.Iterations = tissue.Iterations;
+			row.Enabled = tissue.Enabled;
+			row.CollideWithParts = tissue.CollideWithParts;
+			row.KeepVolume = false;
+			row.DeformInPlace = scene::MeshIsEditable(store, parent);
+			job.Look = row.DeformInPlace ? ecs::NULL_ENTITY : parent;
+			std::vector<ecs::Entity> regions;
+			store.EachChild(e, [&](ecs::Entity c) {
+				if (store.Get<scene::SoftTissueRegion>(c)) regions.push_back(c);
+			});
+			std::sort(regions.begin(), regions.end(), [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; });
+			for (const ecs::Entity region : regions)
+				job.Regions.push_back(*store.Get<scene::SoftTissueRegion>(region));
+			jobs.push_back(std::move(job));
+		});
 		std::sort(jobs.begin(), jobs.end(), [](const Job &a, const Job &b) { return a.Body.Id < b.Body.Id; });
 		std::vector<ecs::Entity> bodies;
 		for (const Job &job : jobs)
@@ -603,6 +639,14 @@ namespace engine::deform {
 			for (const ecs::Entity e : layerEntities) {
 				layers.push_back({*store.Get<scene::SoftBodyLayer>(e), meshFrame});
 			}
+			// A tissue region loosens the surface like a layer does.
+			for (const scene::SoftTissueRegion &region : job.Regions) {
+				scene::SoftBodyLayer layer;
+				layer.Center = region.Center;
+				layer.Radius = region.Radius;
+				layer.Softness = region.Softness;
+				layers.push_back({layer, meshFrame});
+			}
 			// What the solver keeps across steps does not change these.
 			scene::SoftBody structural = row;
 			structural.Gravity = Vector3();
@@ -616,6 +660,8 @@ namespace engine::deform {
 			signature = Mix(signature, &job.Cloth, sizeof(job.Cloth));
 			for (const scene::ClothPin &pin : job.Pins)
 				signature = Mix(signature, &pin, sizeof(pin));
+			for (const scene::SoftTissueRegion &region : job.Regions)
+				signature = Mix(signature, &region, sizeof(region));
 			for (const auto &[layer, frame] : layers)
 				signature = Mix(signature, &layer, sizeof(layer));
 
@@ -632,6 +678,15 @@ namespace engine::deform {
 					state.Pins.push_back({centre.X, centre.Y, centre.Z, pin.Radius, std::clamp(pin.Strength, 0.0f, 1.0f)});
 				}
 				Build(state, row, layers);
+				// Each region's lump: the particles inside it at rest.
+				state.Lumps.clear();
+				for (const scene::SoftTissueRegion &region : job.Regions) {
+					const Vector3 centre = meshFrame.PointToWorldSpace(region.Center);
+					std::vector<uint32_t> members;
+					for (uint32_t p = 0; p < state.Source.size(); ++p)
+						if (Length(state.System.Positions[p] - centre) <= region.Radius) members.push_back(p);
+					if (members.size() >= 2) state.Lumps.push_back({std::move(members), std::clamp(region.Jiggle, 0.0f, 1.0f)});
+				}
 				state.Signature = signature;
 				state.MeshBuilt = false;
 			} else if (!state.Split.empty()) {
@@ -652,6 +707,21 @@ namespace engine::deform {
 			}
 			if (!state.Source.empty() && state.Retention[state.Centre] > 0.0f)
 				system.Anchors.push_back({state.Centre, centroid / float(state.Source.size()), state.Retention[state.Centre]});
+			// Each lump keeps the shape it has posed now, wherever it lags to.
+			system.Clusters.resize(state.Lumps.size());
+			for (size_t l = 0; l < state.Lumps.size(); ++l) {
+				const auto &[members, share] = state.Lumps[l];
+				Cluster &cluster = system.Clusters[l];
+				cluster.Members = members;
+				cluster.Share = share;
+				Vector3 middle;
+				for (const uint32_t p : members)
+					middle = middle + rest[state.Source[p]];
+				middle = middle / float(members.size());
+				cluster.Shape.resize(members.size());
+				for (size_t k = 0; k < members.size(); ++k)
+					cluster.Shape[k] = rest[state.Source[members[k]]] - middle;
+			}
 			state.Rest = rest;
 
 			Settings settings;

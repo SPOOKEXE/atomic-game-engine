@@ -29,9 +29,8 @@ A `ClothLattice` is a grid. Garments are arbitrary meshes.
 
 ## 3. Soft tissue
 
-- `SoftTissue` instance on a skinned MeshPart: shape-matched clusters (the `DeformKernels.ShapeMatch` loop) over vertex regions given as `SoftTissueRegion` children (a sphere, or a vertex group by attribute), each with Softness, Damping, Gravity scale.
-- Driven by its bones: cluster rest centres ride the posed rest shape, the clusters lag and jiggle.
-- Writes in place as above.
+- `SoftTissue` on a part (a skinned body most often): the surface follows the part's pose by Recovery; `SoftTissueRegion` children (a sphere in the part's frame) loosen it by Softness, fading to the edge, and make the region a lump that keeps its own shape by Jiggle: translational shape matching in `ParticleSystem` clusters, the shape taken from the posed rest each step so it turns with the bones.
+- Deforms an EditableMesh in place; any other mesh as a copy in the part's look.
 
 ## 4. Soft bones
 
@@ -62,7 +61,7 @@ A `ClothLattice` is a grid. Garments are arbitrary meshes.
 
 - [x] 1. In-place soft bodies: `SoftBody.DeformInPlace` and `KeepVolume`, `scene::EditableMeshFit`, `MeshTracker` rest poses, and `MeshSoftBody` for any part
 - [x] 2. Mesh cloth: `MeshCloth` and `ClothPin` (contact with a skinned body's surface still to do)
-- [ ] 3. Soft tissue
+- [x] 3. Soft tissue: `SoftTissue` and `SoftTissueRegion`, `ParticleSystem` clusters
 - [ ] 4. Soft bones
 - [ ] 5. Skin detail painting
 - [ ] 6. Display geometry
