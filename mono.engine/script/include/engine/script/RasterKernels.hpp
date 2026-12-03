@@ -4,12 +4,15 @@
 // a UV-mapped mesh's texels from shapes placed on its surface in 3D, natively,
 // for a script that bakes its own maps.
 //
-// Every kernel follows the operation order a straightforward Luau loop over
+// The algorithm lives in `core/Raster.hpp`, shared with ImageGraph's
+// `mesh.capsules` node. Every kernel follows the operation order a straightforward Luau loop over
 // the same numbers would, in doubles, so a script that keeps a Luau fallback
 // gets the same bytes from either. Each returns nullopt and writes nothing
 // when a buffer is too short for its counts or an index is out of range.
 //
 // @tier L9 · shared
+
+#include <engine/core/Raster.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -21,18 +24,8 @@ namespace engine::script::raster_kernels {
 	using Bytes = std::span<std::byte>;
 	using ConstBytes = std::span<const std::byte>;
 
-	// Where a mesh's streams sit inside one buffer, by byte offset.
-	struct SurfaceStreams {
-		// u32 corner index per triangle corner, three per triangle
-		uint32_t Triangles = 0;
-		uint32_t TriangleCount = 0;
-		// u32 vertex per corner: the vertex whose position and value it takes
-		uint32_t CornerVertex = 0;
-		// f32 u, v per corner; u's whole part names the UDIM tile
-		uint32_t CornerUV = 0;
-		// f32 x, y, z per vertex
-		uint32_t Positions = 0;
-	};
+	// Where a mesh's streams sit inside one buffer; see `core/Raster.hpp`.
+	using SurfaceStreams = core::raster::SurfaceStreams;
 
 	// Capsules (a segment and a radius) on a mesh, rasterised into one UDIM
 	// tile of an RGBA8 image. Each texel inside a triangle of the tile (with
@@ -55,7 +48,17 @@ namespace engine::script::raster_kernels {
 	// capsule near. Returns whether any texel was written (plain) or raised
 	// (channels).
 	std::optional<bool> Capsules(
-		Bytes pixels, uint32_t width, uint32_t height, uint32_t tile, ConstBytes meshBytes, const SurfaceStreams &mesh,
-		ConstBytes values, ConstBytes capsules, uint32_t capsuleCount, ConstBytes kinds, double cell, bool channels
+		Bytes pixels,
+		uint32_t width,
+		uint32_t height,
+		uint32_t tile,
+		ConstBytes meshBytes,
+		const SurfaceStreams &mesh,
+		ConstBytes values,
+		ConstBytes capsules,
+		uint32_t capsuleCount,
+		ConstBytes kinds,
+		double cell,
+		bool channels
 	);
 }

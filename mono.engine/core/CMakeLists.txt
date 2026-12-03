@@ -59,6 +59,10 @@ mono_add_library(core
 		GLM_FORCE_RADIANS
 		GLM_FORCE_DEPTH_ZERO_TO_ONE   # Vulkan clip space, not OpenGL's -1..1
 		GLM_ENABLE_EXPERIMENTAL       # gtx/quaternion: quatLookAt, toMat4, slerp
+
+	# Its own translation unit so the contraction flag below reaches only it.
+	NO_UNITY
+		src/Raster.cpp
 )
 
 if(UNIX AND NOT APPLE)
@@ -74,3 +78,12 @@ endif()
 # it reach this at all; the root CMakeLists.txt sets that.
 set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/Version.cpp"
 	PROPERTIES COMPILE_DEFINITIONS "MONO_VERSION=\"${PROJECT_VERSION}\"")
+
+# `Raster.cpp` promises the same bytes as the Luau loops its callers stand in
+# for, and GCC fuses `a * x + y` into an FMA by default on targets that have
+# one, so contraction is off for it.
+if(MSVC)
+	set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/Raster.cpp" PROPERTIES COMPILE_OPTIONS "/fp:precise")
+else()
+	set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/Raster.cpp" PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()

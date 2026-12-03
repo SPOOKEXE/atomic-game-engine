@@ -106,14 +106,14 @@ mono_add_library(script
 )
 
 # **The kernels promise identical bytes on every platform** (`MeshKernels`
-# across platforms; `DeformKernels`, `GeometryKernels` and `RasterKernels`
+# across platforms; `DeformKernels` and `GeometryKernels`
 # also with the Luau loops they stand in for), and GCC fuses
 # `a * x + y` into an FMA by default (`-ffp-contract=fast`) on targets that have
 # one. A fused and an unfused sum round differently, so the kernels turn it off.
 if(MSVC)
-	set_source_files_properties(src/MeshKernels.cpp src/DeformKernels.cpp src/GeometryKernels.cpp src/RasterKernels.cpp PROPERTIES COMPILE_OPTIONS "/fp:precise")
+	set_source_files_properties(src/MeshKernels.cpp src/DeformKernels.cpp src/GeometryKernels.cpp PROPERTIES COMPILE_OPTIONS "/fp:precise")
 else()
-	set_source_files_properties(src/MeshKernels.cpp src/DeformKernels.cpp src/GeometryKernels.cpp src/RasterKernels.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+	set_source_files_properties(src/MeshKernels.cpp src/DeformKernels.cpp src/GeometryKernels.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
 
 option(MONO_FUZZ_PROCEDURAL_STATE "Build procedural snapshot readers with libFuzzer and sanitizers" OFF)
