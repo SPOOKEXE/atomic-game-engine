@@ -485,14 +485,19 @@ void main() {
 	allowedDensityError = max(0.0, uintBitsToFloat(pass.Quality.y)) /
 		max(pass.ColourExtinction.w * (exit - enter), .000001);
 	uint steps = clamp(pass.Quality.x, 1u, 256u);
-	// Steps are spaced on a square curve, short beside the eye and long far
-	// away. Even spacing over a ray that crosses kilometres of layer took
-	// hundreds of metres per step, so a camera inside a cloud sampled the fog
-	// around it at most once per pixel and the view read as clear until
-	// temporal history filled it in. Each step still integrates its own
-	// length, so the total extinction along the ray is unchanged.
+	// Samples sit between world-fixed planes across the ray's dominant axis,
+	// so moving the camera never slides them through the field: only the
+	// plane spacing, a power of two of metres, changes with distance (LOD).
+	// The spacing follows a square curve over the ray's span, short beside
+	// the eye and long far away, so a camera inside a cloud still samples the
+	// fog around it finely. Each step integrates its own length, so the
+	// total extinction along the ray is unchanged.
 	float span = exit - enter;
 	float invSteps = 1.0 / float(steps);
+	vec3 axisRay = abs(canonicalRay);
+	int axis = axisRay.x >= axisRay.y && axisRay.x >= axisRay.z ? 0 : axisRay.y >= axisRay.z ? 1 : 2;
+	float axisDirection = canonicalRay[axis];
+	float axisEye = canonicalEye[axis];
 	float transmittance = 1.0;
 	vec3 scattered = vec3(0.0);
 	float weightedDistance = 0.0;
@@ -507,16 +512,20 @@ void main() {
 	// a thick cloud white: roughly a diffuse reflector's share of the sun,
 	// reaching deeper than the direct beam does.
 	vec3 multipleLight = pass.ColourExtinction.rgb * pass.SunColour.rgb * 0.25;
-	// View jitter only changes integration samples, never canonical weather cells.
-	float jitter = (float(WeatherHash(uint(pixel.x) ^ WeatherHash(uint(pixel.y)) ^
-		WeatherHash(effectiveField.Phase.x) ^ WeatherHash(effectiveField.Phase.y) ^
-		(pass.Frame.x != 0u ? WeatherHash(pass.Frame.x) : 0u))) + .5) / 4294967296.0;
-	for (uint index = 0u; index < steps; ++index) {
-		float near = float(index) * invSteps;
-		float far = float(index + 1u) * invSteps;
-		float segmentStart = enter + span * near * near;
-		float stepLength = span * (far * far - near * near);
-		float distance = segmentStart + jitter * stepLength;
+	float segmentStart = enter;
+	for (uint index = 0u; index < steps + 8u && segmentStart < exit; ++index) {
+		// The square curve's step length here, rounded up to a power of two
+		// along the axis, ends at the next plane of that spacing.
+		float fraction = sqrt(max(segmentStart - enter, 0.0) / span);
+		float nominal = span * ((fraction + invSteps) * (fraction + invSteps) - fraction * fraction);
+		float quantum = exp2(ceil(log2(max(nominal * abs(axisDirection), 1e-3))));
+		float axisAt = axisEye + axisDirection * segmentStart;
+		float plane = axisDirection > 0.0 ? (floor(axisAt / quantum) + 1.0) * quantum
+										  : (ceil(axisAt / quantum) - 1.0) * quantum;
+		float segmentEnd = min(max((plane - axisEye) / axisDirection, segmentStart + 1e-3), exit);
+		float stepLength = segmentEnd - segmentStart;
+		float distance = segmentStart + 0.5 * stepLength;
+		segmentStart = segmentEnd;
 		vec3 world = canonicalEye + canonicalRay * distance;
 		// The finest level that holds the sample, blended into the next one
 		// out, and the coarse path past the last.
