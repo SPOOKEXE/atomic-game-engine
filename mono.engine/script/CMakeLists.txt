@@ -89,8 +89,16 @@ mono_add_library(script
 		Engine::physics
 		Engine::parallel
 	# Its own translation unit so the contraction flag below reaches only it.
+	# These keep private argument and `Number` helpers under shared names, so
+	# a unity batch holding two of them would define the helpers twice.
 	NO_UNITY
 		src/MeshKernels.cpp
+		src/MeshTrackerMethods.cpp
+		src/KinematicsService.cpp
+		src/GeometryService.cpp
+		src/RigExport.cpp
+		src/ParticleEvents.cpp
+		src/NodeGraphService.cpp
 )
 
 # **`MeshKernels` promises identical bytes on every platform**, and GCC fuses
