@@ -4218,6 +4218,51 @@ TEST_CASE(
 	editor.Shutdown();
 }
 
+TEST_CASE(
+	"Insert Object under the server's weather panel in Play shows on the client",
+	"[studio][viewports][playergui][gpu]"
+) {
+	using namespace engine;
+	studio::Editor editor;
+	REQUIRE(studio::ViewportCameraProbe::Initialise(editor, 1));
+	const auto demo = examples::DemosLoader().Find(examples::DemoKind::Script, "Weather.luau");
+	REQUIRE(demo.has_value());
+	REQUIRE(studio::ViewportCameraProbe::AddDemo(editor, *demo));
+	const WorldId replica = studio::ViewportCameraProbe::StartPlay(editor);
+	studio::ViewportCameraProbe::TickPlay(editor);
+	// The explorer lists the server's panel beside the client's copy; the
+	// author selects the server's Frame, as a person reproducing the bug did.
+	ecs::Entity sourceFrame;
+	editor.Universe->Enter(replica, [&](const ecs::Store &store) {
+		const auto *local = store.Resource<scene::LocalPlayer>();
+		REQUIRE(local != nullptr);
+		const auto playerGui = store.FindFirstChild(local->Instance, "PlayerGui");
+		store.EachChild(playerGui, [&](ecs::Entity child) {
+			if (!ecs::IsClientLocalInstance(store, child) &&
+				store.InstanceNameOf(child) == core::Name("Weather Controls"))
+				sourceFrame = store.FindFirstChild(child, "Weather Panel");
+		});
+	});
+	REQUIRE(sourceFrame != ecs::NULL_ENTITY);
+	const auto button = studio::ViewportCameraProbe::Insert(editor, replica, gui::GuiClass("ImageButton"), sourceFrame);
+	REQUIRE(button != ecs::NULL_ENTITY);
+	studio::ViewportCameraProbe::TickPlay(editor);
+	editor.Universe->Enter(replica, [&](ecs::Store &store) {
+		REQUIRE(store.Alive(button));
+		CHECK(store.ParentOf(button) == gui::FindPlayerGuiCopy(store, sourceFrame));
+		gui::CompileRequest request;
+		request.Display.Width = 1280.0f;
+		request.Display.Height = 720.0f;
+		gui::Compiled compiled;
+		REQUIRE(compiled.Rebuild(store, request));
+		CHECK(std::ranges::any_of(compiled.Commands().Commands, [&](const gui::DrawCommand &command) {
+			return command.Source == button;
+		}));
+	});
+	studio::ViewportCameraProbe::Stop(editor);
+	editor.Shutdown();
+}
+
 TEST_CASE("stopping the last Play run refocuses Worlds", "[studio][viewports][worlds][gpu]") {
 	studio::Editor editor;
 	REQUIRE(studio::ViewportCameraProbe::Initialise(editor, 1));
