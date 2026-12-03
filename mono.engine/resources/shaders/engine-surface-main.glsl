@@ -44,7 +44,7 @@ vec3 ShadeAuthored(SurfaceOutput s) {
 	LightSample sun;
 	sun.Direction = -normalize(lighting.Direction.xyz);
 	sun.Colour = lighting.Direct.rgb * WeatherShadowFactor(inWorldPosition);
-	sun.Shadow = min(ShadowFactor(normalize(inNormal), sun.Direction), PortalBeamFactor(inWorldPosition));
+	sun.Shadow = ShadowFactor(normalize(inNormal), sun.Direction);
 	sun.IsSun = true;
 	lit += Light(s, sun);
 	for (int index = 0; index < MAX_LIGHTS; index++) {

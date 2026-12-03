@@ -985,7 +985,7 @@ namespace engine::render {
 		lightViewProjection = graph::FitDirectionalLight(DirectionalShadowBounds, sun, SHADOW_RESOLUTION);
 		FarLightViewProjection = lightViewProjection;
 		SunCascade = false;
-		static_assert(SUN_CASCADE_TILES * PORTAL_BEAM_RESOLUTION == SHADOW_RESOLUTION);
+		static_assert(SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION == SHADOW_RESOLUTION);
 
 		// A view that owns its shadow fit focuses it on the eye in a large world.
 		// Views sharing or exporting a raster keep the whole-world fit that the

@@ -144,7 +144,7 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 	vec3 ambient = AmbientRadiance(albedo.rgb, metalness, normal, pass.Ambient.rgb,
 		pass.OutdoorAmbient.rgb, occlusion);
 	vec3 unshadowedDirect = (diffuse * lambert + specular) * pass.Direct.rgb;
-	float shadowVisibility = min(ShadowFactor(world, normal, toLight), PortalBeamFactor(world));
+	float shadowVisibility = ShadowFactor(world, normal, toLight);
 	vec3 transmittedDirect = unshadowedDirect * WeatherShadowFactor(world);
 	vec3 direct = transmittedDirect * shadowVisibility;
 	vec3 lit = ambient + direct + LocalLight(world, normal, diffuse) + emissive;

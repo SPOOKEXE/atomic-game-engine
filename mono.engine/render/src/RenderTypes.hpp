@@ -370,45 +370,22 @@ namespace engine::render {
 		glm::vec4 Parameters[3]{};
 	};
 
-	// Six Tunnels mouths fit in one 2x3 atlas. Every fragment tests every live
-	// beam, so this remains a hard per-pixel budget; larger scenes choose the
-	// beams whose volumes reach visible receivers.
+	// The authored `Beams` block's array length. The arrays are unused and stay zero.
 	constexpr uint32_t MAX_PORTAL_BEAMS = 6;
-	constexpr uint32_t PORTAL_BEAM_COLUMNS = 2;
-	constexpr uint32_t PORTAL_BEAM_ROWS = 3;
-	constexpr uint32_t PORTAL_BEAM_RESOLUTION = 1024;
 
-	// The far sun cascade shares the beam atlas, as a two-by-two tile block below
-	// the beams, so every pass that reads beams reads it with no new sampler.
+	// The far sun cascade atlas, bound at the authored `beamMap` slot: a square
+	// of `SUN_CASCADE_TILES` tiles of `SUN_CASCADE_RESOLUTION` texels a side.
 	constexpr uint32_t SUN_CASCADE_TILES = 2;
-	constexpr uint32_t BEAM_ATLAS_ROWS = PORTAL_BEAM_ROWS + SUN_CASCADE_TILES;
-	static_assert(SUN_CASCADE_TILES == PORTAL_BEAM_COLUMNS);
+	constexpr uint32_t SUN_CASCADE_RESOLUTION = 1024;
 
-	// What `opaque.frag` needs to look a fragment up in one hole's beam.
-	//
-	// **Two matrices and a plane per beam, and the second matrix is the
-	// surprising one.** The casters are left in the near room and the
-	// *receiver* is mapped back to it - see `docs/retired/NON-EUCLIDEAN.md` Part V.3 -
-	// so a far-side fragment goes through `Back` before it goes through
-	// `Light`, and the plane is what says it was on the far side to begin
-	// with.
+	// The shadow atlas block every lit pass binds. Authored shaders declare this
+	// layout, so the portal fields remain: `Light`, `Back`, `Plane`, `Region`
+	// and `Count` are unused and always zero. Only the far sun cascade is live.
 	struct BeamUniforms {
-		// The beam's own view-projection, in the near room's coordinates.
 		glm::mat4 Light[MAX_PORTAL_BEAMS];
-
-		// The far side back to the near one: the partner pane's own warp,
-		// which is this pane's exact inverse.
 		glm::mat4 Back[MAX_PORTAL_BEAMS];
-
-		// The near pane's plane, as xyz normal and w offset. A mapped
-		// fragment on the wrong side of it is in the near room already and
-		// is shadowed by the world map rather than by this.
 		glm::vec4 Plane[MAX_PORTAL_BEAMS];
-
-		// Where this beam sits in the atlas: xy the scale, zw the offset.
 		glm::vec4 Region[MAX_PORTAL_BEAMS];
-
-		// x: how many beam slots are in use.
 		glm::vec4 Count{0.0f, 0.0f, 0.0f, 0.0f};
 
 		// The far sun cascade's view-projection. See `SunCascade`.

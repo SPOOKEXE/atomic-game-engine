@@ -6,44 +6,15 @@
 #include <cmath>
 
 namespace engine::render {
-	namespace {
-		// A texel rectangle of the beam atlas as a 0..1 lookup window. Derived
-		// from the rectangle so a viewport and its window cannot disagree.
-		glm::vec4 AtlasWindow(const AtlasQuadrant &quadrant, uint32_t resolution) {
-			const float width = static_cast<float>(PORTAL_BEAM_COLUMNS * resolution);
-			const float height = static_cast<float>(BEAM_ATLAS_ROWS * resolution);
-			return glm::vec4{
-				quadrant.Width / width, quadrant.Height / height, quadrant.X / width, quadrant.Y / height
-			};
-		}
-	}
-
-	AtlasQuadrant BeamQuadrant(uint32_t index, uint32_t resolution) {
-		const uint32_t slot = index % 6u;
-		const auto tile = static_cast<float>(resolution);
-
-		AtlasQuadrant quadrant;
-		quadrant.X = static_cast<float>(slot % 2u) * tile;
-		quadrant.Y = static_cast<float>(slot / 2u) * tile;
-		quadrant.Width = tile;
-		quadrant.Height = tile;
-
-		// The lookup window is the same rectangle in 0..1, and it is derived from
-		// the texel one rather than written out again - a beam whose viewport and
-		// whose window disagreed would draw into one quadrant and sample another.
-		quadrant.Window = AtlasWindow(quadrant, resolution);
-		return quadrant;
-	}
-
 	AtlasQuadrant SunCascadeQuadrant(uint32_t resolution) {
 		const auto tile = static_cast<float>(resolution);
 
 		AtlasQuadrant quadrant;
 		quadrant.X = 0.0f;
-		quadrant.Y = static_cast<float>(PORTAL_BEAM_ROWS) * tile;
+		quadrant.Y = 0.0f;
 		quadrant.Width = static_cast<float>(SUN_CASCADE_TILES) * tile;
 		quadrant.Height = static_cast<float>(SUN_CASCADE_TILES) * tile;
-		quadrant.Window = AtlasWindow(quadrant, resolution);
+		quadrant.Window = glm::vec4{1.0f, 1.0f, 0.0f, 0.0f};
 		return quadrant;
 	}
 

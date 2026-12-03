@@ -842,8 +842,6 @@ namespace engine::render {
 	bool ViewRecording::RecordNodeDeferredLighting(const graph::RunContext &context) {
 		ViewRecording &recording = *this;
 		Impl *const State = recording.State;
-		const core::Vector3 &behaviourEye = recording.Request.VisibilityCameraFrame.Position;
-		Impl::SurfaceBank &bank = *recording.Bank;
 		const LightUniforms &lightUniforms = recording.SceneLights;
 		const Impl::PbrDimensions &pbrDimensions = recording.PbrDimensions;
 		Impl::PbrSlot &pbr = *recording.Pbr;

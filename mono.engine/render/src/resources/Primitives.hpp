@@ -35,15 +35,8 @@
 
 namespace engine::render {
 
-	// One slot's share of the 2x3 beam atlas, in texels and in the 0..1 window a
-	// shader looks the atlas up through.
-	//
-	// **Both, from one function, because the two used to be written out
-	// separately three lines apart.** The portal beam pass set a viewport, a
-	// scissor and a `Beams.Region` uniform from the same tile index, so a change
-	// to the packing had to be made in three places and
-	// a beam that disagreed with its own lookup samples a neighbour's depth -
-	// which reads as a shadow crossing the wrong doorway.
+	// A rectangle of a shadow atlas, in texels and as the 0..1 window a shader
+	// looks the atlas up through, so a viewport and its lookup cannot disagree.
 	struct AtlasQuadrant {
 		// The rectangle in texels, for the viewport and the scissor.
 		float X = 0.0f;
@@ -56,22 +49,9 @@ namespace engine::render {
 		glm::vec4 Window{0.0f, 0.0f, 0.0f, 0.0f};
 	};
 
-	// Which tile of the portal beam atlas one slot occupies.
+	// Where the far sun cascade sits in its atlas: the whole of it.
 	//
-	// Two by three in reading order, above the far sun cascade's two-by-two
-	// block (`SunCascadeQuadrant`). An index past the sixth wraps, because the
-	// caller has already clamped its count and a tile is better than a viewport
-	// off the edge of the texture.
-	//
-	// @param index      Which slot, 0..5.
-	// @param resolution One tile's side in texels.
-	// @return The quadrant, in texels and as a lookup window.
-	AtlasQuadrant BeamQuadrant(uint32_t index, uint32_t resolution);
-
-	// Where the far sun cascade sits in the beam atlas: the two-by-two tile
-	// block under the six beams.
-	//
-	// @param resolution One beam tile's side in texels.
+	// @param resolution One cascade tile's side in texels.
 	// @return The quadrant, in texels and as a lookup window.
 	AtlasQuadrant SunCascadeQuadrant(uint32_t resolution);
 

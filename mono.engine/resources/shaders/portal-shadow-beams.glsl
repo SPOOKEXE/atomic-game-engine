@@ -1,8 +1,9 @@
-// Directional shadow occlusion carried through local portal seams.
+// The far sun cascade, read from the shared shadow atlas.
 //
 // The caller selects its sampler slot because forward materials and deferred
-// lighting use different material layouts. The projection itself stays here so
-// both paths map receivers back through a seam in exactly the same way.
+// lighting use different material layouts. The `Beams` block keeps its layout
+// because authored shaders declare it: the `Light`, `Back`, `Plane` and
+// `Region` arrays and `Count` are unused and always zero.
 
 #ifndef PORTAL_BEAM_SAMPLER_BINDING
 	#error "PORTAL_BEAM_SAMPLER_BINDING must name the portal beam sampler slot"
@@ -58,7 +59,7 @@ float SunCascade(float nearVisibility, vec3 nearProjected, vec3 world, float slo
 	if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0 && projected.z <= 1.0) {
 		float bias = 0.0015 + 0.0045 * slope;
 		float texel = beams.SunCascade.y;
-		// Taps stay inside the cascade's own block so none reads a beam tile.
+		// Taps stay inside the cascade's own block.
 		vec2 lowest = vec2(texel);
 		vec2 highest = vec2(1.0 - texel);
 		float lit = 0.0;
@@ -71,40 +72,4 @@ float SunCascade(float nearVisibility, vec3 nearProjected, vec3 world, float slo
 		far = lit * 0.25;
 	}
 	return mix(far, nearVisibility, coverage);
-}
-
-// Returns the directional visibility carried through every portal that reaches
-// this receiver. A receiver already in the source room stays with the native
-// shadow map, so only its mapped point beyond a source pane can lower the term.
-float PortalBeamFactor(vec3 world) {
-	float lit = 1.0;
-	int count = int(beams.Count.x);
-	for (int index = 0; index < MAX_BEAMS; index++) {
-		if (index >= count) {
-			break;
-		}
-
-		vec4 back = beams.Back[index] * vec4(world, 1.0);
-		vec3 near = back.xyz / max(back.w, 1e-6);
-		// A mapped receiver beyond the source pane is in the destination room.
-		// A point on its source side stays with the native directional map.
-		if (dot(near, beams.Plane[index].xyz) <= beams.Plane[index].w) {
-			continue;
-		}
-
-		vec4 lightPosition = beams.Light[index] * vec4(near, 1.0);
-		vec3 projected = lightPosition.xyz / max(lightPosition.w, 1e-6);
-		if (projected.z > 1.0 || projected.z < 0.0) {
-			continue;
-		}
-
-		vec2 uv = vec2(projected.x * 0.5 + 0.5, 0.5 - projected.y * 0.5);
-		if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
-			continue;
-		}
-		vec2 atlas = uv * beams.Region[index].xy + beams.Region[index].zw;
-		float closest = texture(beamMap, atlas).r;
-		lit = min(lit, (projected.z - 0.0025) <= closest ? 1.0 : 0.0);
-	}
-	return lit;
 }

@@ -2949,24 +2949,13 @@ namespace engine::render {
 		SDL_GPUTextureSamplerBinding LocalShadowAtlasBinding() const;
 		SDL_GPUSampler *ShadowSampler = nullptr;
 
-		// The beams: up to six holes' worth of shadow, in one 2x3 atlas.
-		//
-		// **One texture rather than six, because a fragment binds samplers and
-		// not maps.** Every fragment tests every live beam, so six textures
-		// would be six more samplers on every draw in the frame to serve a
-		// handful of pixels near a doorway. The atlas costs one sub-rectangle per
-		// beam in the uniform and one viewport per beam in the pass. The far sun
-		// cascade lives in the same atlas, below the beams.
+		// The shadow atlas the far sun cascade is drawn into, bound at the
+		// authored `beamMap` slot. Its upper 2x3 tile block is unused.
 		SDL_GPUTexture *BeamTexture = nullptr;
 
-		// What every pass pushes, whether or not anything crossed. A count of
-		// zero is the ordinary case and the shader's loop ends immediately.
+		// What every pass pushes. Only the sun cascade fields are written; the
+		// portal fields stay zero so the authored `Beams` layout keeps its shape.
 		BeamUniforms Beams;
-
-		// The largest overflow already reported. Portal counts are stable for
-		// most scenes, so logging the same capacity decision every frame only
-		// hides later rendering diagnostics in thousands of duplicate lines.
-		size_t MaximumBeamCandidatesWarned = MAX_PORTAL_BEAMS;
 
 		// --- the surface target ----------------------------------------------
 		//

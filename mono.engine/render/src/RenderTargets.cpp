@@ -1155,18 +1155,15 @@ namespace engine::render {
 		info.format = DepthFormat;
 		info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
 
-		// Six fixed 1024px tiles: Tunnels has six mouths, and a rectangular atlas
-		// keeps each one independent without spending a sampler per doorway. The
-		// far sun cascade takes the two-by-two block below them for the same reason.
-		info.width = PORTAL_BEAM_COLUMNS * PORTAL_BEAM_RESOLUTION;
-		info.height = BEAM_ATLAS_ROWS * PORTAL_BEAM_RESOLUTION;
+		info.width = SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION;
+		info.height = SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION;
 		info.layer_count_or_depth = 1;
 		info.num_levels = 1;
 		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
 
 		BeamTexture = gpu::CreateTexture(Device, &info);
 		if (!BeamTexture) {
-			ENGINE_ERROR("portal beam texture: {}", SDL_GetError());
+			ENGINE_ERROR("sun cascade texture: {}", SDL_GetError());
 			return false;
 		}
 		return true;

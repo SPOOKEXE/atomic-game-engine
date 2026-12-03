@@ -582,7 +582,7 @@ void shadeSurface() {
 	// **The darker of the two, never the sum.** The world's map says what this
 	// room's own geometry blocks and a beam says what the room through a hole
 	// blocks; light that fails either test does not arrive.
-	float shadow = min(ShadowFactor(normal, toLight), PortalBeamFactor(inWorldPosition));
+	float shadow = ShadowFactor(normal, toLight);
 	vec3 viewDirection = normalize(lighting.Eye.xyz - inWorldPosition);
 	vec3 halfway = normalize(viewDirection + toLight);
 	vec3 baseReflectance = mix(vec3(0.04), albedo, metalness) * clamp(lighting.MaterialExtra.z, 0.0, 1.0);
