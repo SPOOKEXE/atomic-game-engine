@@ -243,6 +243,7 @@ pass under 4 ms.
 |---|---|---|---|
 | Full-resolution march, 3 corner rays where the throat speckles | 7.79 | 43.6 ms | 0.43 ms |
 | Half-resolution march with blended exits | 5.64 | 3.6 to 3.8 ms | 0.16 to 0.24 ms |
+| With parallax cube-depth reads and the smooth mouth light (2026-12-04) | 5.64 | 3.2 ms | 0.14 ms |
 
 Where the 43.6 ms went: the corner rays 35 ms, the march 8.6 ms, the ambient
 light under 0.5 ms (but its sphere-sized scissor ran the march shader over
@@ -273,8 +274,9 @@ scene for the render tests.
 - `WormholeBreath.luau`: a mouth that opens from a point, a throat that
   stretches and pinches while a player stands inside.
 
-`scripts/demos/capture-wormholes.sh` captures fixed views from these scenes for
-the golden image checks.
+`scripts/demos/capture-wormholes.sh` captures fixed views from these scenes and
+compares them with the PNG goldens in `scripts/demos/goldens/wormholes`
+(`SEED=1` writes new ones).
 
 ## Acceptance
 
