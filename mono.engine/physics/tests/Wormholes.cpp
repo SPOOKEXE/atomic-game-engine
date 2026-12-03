@@ -372,3 +372,34 @@ TEST_CASE("An observer draws a rider once, from its riding, and a predicting rep
 	(void)engine::physics::StepWormholeRiders(throat.World);
 	CHECK_FALSE(throat.World.Has<engine::scene::WormholeRiding>(ball));
 }
+
+TEST_CASE("Fast balls aimed at a doorway's frame bounce off it at every speed", "[physics][wormhole]") {
+	// The WormholeBalls demo's doorways and frame shots.
+	struct Door {
+		Shaped Shape;
+		float FrameX;
+	};
+	const std::array<Door, 3> doors{{
+		{{"disc", WormholeShape::Disc, {1.5f, 1.5f, 0.05f}}, 1.75f},
+		{{"box", WormholeShape::Box, {1.5f, 1.2f, 0.05f}}, 1.75f},
+		{{"prism", WormholeShape::Prism, {1.8f, 1.8f, 0.05f}}, 1.4f},
+	}};
+	for (const Door &door : doors) {
+		for (const float speed : {2.0f, 10.0f, 40.0f, 120.0f}) {
+			INFO(door.Shape.Name << " at " << speed);
+			Throat throat(door.Shape, 0.2f, 0.08f);
+			throat.Tick();
+			const Entity ball = throat.Ball({door.FrameX, 0.0f, -3.0f}, {0.0f, 0.0f, speed}, 0.15f);
+			float furthest = -3.0f;
+			bool rode = false;
+			for (int tick = 0; tick < 120; ++tick) {
+				throat.Tick();
+				rode = rode || throat.World.Has<WormholeRider>(ball);
+				furthest = std::max(furthest, throat.At(ball).Z);
+			}
+			CHECK_FALSE(rode);
+			CHECK(furthest < 0.0f);
+			CHECK(throat.At(ball).Z < 0.0f);
+		}
+	}
+}
