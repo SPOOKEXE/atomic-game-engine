@@ -115,13 +115,19 @@ cube A or cube B, the 4D velocity maps back to a 3D direction.
    off when the eye is inside `R`. The fragment shader builds the eye ray,
    reads the lens table, rotates the exit direction back into 3D, and samples
    cube A or cube B. Far field (`theta` small enough to miss the lens) is
-   identity, so the proxy edge blends to nothing.
+   identity, so the proxy edge blends to nothing. A sphere exit on the drawn
+   side fades to the scene under the pixel between 4 and 0.5 degrees of
+   bend, eased in from the rider release radius to `R`, so neither the lens
+   edge nor the eye leaving `R` shows a step from cube to scene.
 3. Depth: write the proxy depth only where the ray exits on the far side; the
    near side keeps scene depth so objects in front of the mouth still occlude.
 4. Parallax: a cube is exact only for things far from the mouth. A depth cube
    and a search along each exit line (Illinois regula falsi, up to ten depth
    reads) find what the line meets within a few `R`. A wall seen edge-on from
-   the mouth centre needs about ten; four left it bent into arcs.
+   the mouth centre needs about ten; four left it bent into arcs. Where the
+   cube's depth steps around the result (a silhouette, behind which the cube
+   saw nothing), the sample moves to the side that saw farthest, so the
+   hidden background is not filled with the object's smeared edge.
 5. Budget: cube face size from the view's angular resolution (a doorway shows
    its cube at one screen pixel per pixel angle), capped at 512 and by the
    mouth's screen extent; update rate by distance; a cap on live mouths. Past
@@ -250,6 +256,7 @@ pass under 4 ms.
 | Half-resolution march with blended exits | 5.64 | 3.6 to 3.8 ms | 0.16 to 0.24 ms |
 | With parallax cube-depth reads and the smooth mouth light (2026-12-04) | 5.64 | 3.2 ms | 0.14 ms |
 | Ten-read parallax search, faces up to 512 (2026-12-04) | 5.64 | 3.2 ms | 0.18 ms |
+| Sphere scene fade and parallax depth edge reads (2026-12-04) | 5.64 | 3.2 to 3.7 ms | 0.18 to 0.20 ms |
 
 Where the 43.6 ms went: the corner rays 35 ms, the march 8.6 ms, the ambient
 light under 0.5 ms (but its sphere-sized scissor ran the march shader over
@@ -300,16 +307,19 @@ its durations in seconds. Results on 2026-12-04 (dev build, RTX 4090):
 | Row | Tests | 30 | 60 | 144 | 240 |
 |---|---|---|---|---|---|
 | Walk through each shape | `physics` straight pass, free camera, character demo doorways; `examples` WormholeDoors and doorway demo rolls; `server` WormholeWalk (Datagram and QUIC) | Pass | Pass | Pass | Pass |
-| Eye no pop (GPU, worst change over neighbours, bound 4) | `render` eye flight, per shape | 0.73 to 1.05 | 0.76 to 1.54 | 0.96 to 1.89 | 1.11 to 3.65 |
+| Eye no pop (GPU, worst change over neighbours, bound 4) | `render` eye flight, per shape | 0.73 to 1.05 | 0.76 to 1.54 | 0.84 to 1.71 | 0.90 to 2.06 |
+| Eye no pop, sphere | same, sphere only | 0.83 | 0.76 | 0.84 | 0.90 |
 | Stop at `w = 0`, turn around | `physics` character and free camera; `script` turn back, plain and impaired | Pass | Pass | Pass | Pass |
 | Fast body through a 1 mm throat | `physics` 100 m/s ball; `wormhole` rider ridden a frame at a time | Pass | Pass | Pass | Pass |
-| Hit the thin frame | `physics` frame hit, frame shots at 2 to 120 m/s, three balls in a line against the frame | Pass | Pass | Pass | Pass |
+| Hit the thin frame | `physics` frame hit, frame shots at 2 to 120 m/s, three balls in a line against the disc, square and triangle frames, every ball in front of the frame face | Pass | Pass | Pass | Pass |
+| Ball into resting balls (no overlap past 1 cm, never passed) | `physics` behaviour, 20 and 40 m/s into one and two balls at rest | Pass | Pass | Pass | Pass |
 | Hit the thin frame, WormholeBalls demo | frame shots bounced per framed lane (needs 2) | 2 | 2 | 2 | 2 |
 | Observer watches a rider | `physics` and `client` replica, one drawn copy | Pass | Pass | Pass | Pass |
 | Rider shrink (GPU, green pixels, one blob) | `render` rider sinking over half a second | 144 to 4 | 144 to 4 | 144 to 4 | 144 to 4 |
 | Cross-world, 0 to 300 ms RTT, loss and reorder | `script` matrix | Pass | Pass | Pass | Pass |
 | No seam, 512 by 512 (seam, gap, duplicate, opening matching) | `render` gate after a half-second walk | 1339, 0, 0, 97.6% | same | same | same |
 | No seam, 1920 by 1080 | same | 5983, 0, 0, 98.1% | same | same | same |
+| No streaks behind a near object (GPU, pixels not matching the room) | `render` pillar in front of a far wall through a doorway | 1502 of 33536 (3196 before the depth edge test) | same | same | same |
 
 No frame rate: the Geometry table (CPU library, no time step), and Shader vs
 CPU, Golden views and Occlusion, which render fixed poses. The no-seam numbers
@@ -317,13 +327,32 @@ are the same at every rate because cubes are captured from the mouth centre,
 not the eye.
 
 The eye no-pop ratio grows with the rate because a fixed-size image step sits
-among smaller per-frame changes: about 0.0046 mean per pixel for the sphere
-where the eye leaves the lens sphere on side B (1.8 from mouth B), and 0.0027
-for the cylinder on the frame the eye leaves its throat. Inside the lens
-sphere every pixel comes from the far cube through the lens table, outside it
-the scene is drawn directly, so the step is the cube image against the scene.
-Both stay under the bound. Removing it means sending near-identity sphere rays
-to the scene, as marched mouths already do, a lens shader change.
+among smaller per-frame changes. The sphere's step where the eye left the lens
+sphere on side B (3.65 at 240 FPS) is gone: table exits the throat barely bent
+fade to the scene, and the fade eases in from the rider release radius, where
+the eye's own throat draw hands over to the table. What is left is where a
+marched shape's eye leaves its throat: the throat draw shows the cube for every
+ray and the marched draw then sends unbent rays to the scene at once (box 2.06
+and cylinder 2.04 at 240 FPS, about 0.003 mean per pixel against neighbours
+near 0.0001). The same eased fade for marched mouths would remove it.
+
+A fast ball against balls at rest: a pair already touching at the start of a
+step had no closing speed in the sweep, so it was let through, and a ball
+driven into the ball it rested against went through it at 30 Hz. Continuous
+collision now stops a touching pair 2 cm deeper along its contact normal and
+sweeps a dynamic pair once it closes by more than 1 cm in a step (see
+`physics/AGENTS.md`). The 4000 fast-body tick bench rises about 5%, from 2.86
+to 3.01 ms; contact, pile and stack ticks are unchanged within noise.
+
+Known limits:
+
+- Behind a near object in the far world the cube saw nothing, so the depth edge
+  test shows the background beside the silhouette there instead of the edge
+  smeared across it. That band is still not what the eye would see: 4.5% of the
+  pillar check's pixels, and thin slivers beside the pillar in the
+  WormholeDoors square door.
+- The 4K lens pass measures 3.2 to 3.7 ms run to run with the sphere fade and
+  the depth edge reads (3.26 ms before them in the same session).
 
 Doorway frame boxes reach along the mouth normal as far as the frame band is
 wide, at most half a stud. At a 30 Hz step a frame shot driven into two settled
