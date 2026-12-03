@@ -63,6 +63,11 @@ const float EXIT_AGREEMENT = 0.99999048;
 // Parallax refinements per exit (cube depth reads after the first two). A
 // wall seen edge-on from the mouth centre takes about ten.
 const int PARALLAX_STEPS = 10;
+// The depth edge test around a parallax sample: texels to either side, and
+// the relative depth step over which the sample moves to the farthest side.
+const float EDGE_TEXELS = 1.5;
+const float EDGE_LOW = 0.15;
+const float EDGE_HIGH = 0.4;
 // Cosine of the largest turn a marched ray may take and still count as
 // unbent: about 0.08 degrees, a little over the march's float error.
 const float UNBENT = 0.999999;
@@ -121,6 +126,32 @@ float CoordinateFromAngle(float radius, float theta) {
 vec3 Perpendicular(vec3 axis) {
 	vec3 helper = abs(axis.x) < 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
 	return normalize(helper - axis * dot(helper, axis));
+}
+
+// How sharply the cube's depth steps around `direction`: the largest
+// difference between what the cube saw there and EDGE_TEXELS texels to either
+// side on two axes, over the nearer of the two. Near zero on a surface, about
+// one or more across a silhouette. `farthest` is the probe that saw farthest.
+float CubeDepthEdge(bool own, vec3 direction, out vec3 farthest) {
+	float size = float(own ? textureSize(ownDepth, 0).y : textureSize(otherDepth, 0).y);
+	float offset = EDGE_TEXELS * 2.0 / size;
+	vec3 across = Perpendicular(direction);
+	vec3 up = cross(direction, across);
+	float centre = own ? CubeStripDistance(ownDepth, direction) : CubeStripDistance(otherDepth, direction);
+	float edge = 0.0;
+	float deepest = centre;
+	farthest = direction;
+	for (int index = 0; index < 4; ++index) {
+		vec3 axis = index < 2 ? across : up;
+		vec3 toward = normalize(direction + axis * (index % 2 == 0 ? offset : -offset));
+		float seen = own ? CubeStripDistance(ownDepth, toward) : CubeStripDistance(otherDepth, toward);
+		edge = max(edge, abs(seen - centre) / max(min(seen, centre), 1e-3));
+		if (seen > deepest) {
+			deepest = seen;
+			farthest = toward;
+		}
+	}
+	return edge;
 }
 
 // `LookupLens` in LensTable.cpp for a mouth-local ray from `side`.
@@ -422,7 +453,19 @@ vec3 ExitColour(MarchResult result, vec3 momentum) {
 			}
 			float along = low == high ? low
 				: (lowGap > 0.0 && highGap < 0.0 ? low + (high - low) * lowGap / (lowGap - highGap) : high);
-			local = normalize(mix(line, normalize(start + line * along), weight));
+			// A line that passes behind a near object meets no surface the cube
+			// saw. The search then ends on the object's silhouette, where the
+			// filtered depth ramps from the object to what is behind it, and
+			// every such eye ray lands on the same few edge texels: the edge
+			// smeared across the hidden background in streaks. Where the
+			// cube's depth steps around the sample, it moves to the side that
+			// saw farthest, so the hidden part shows the background beside
+			// the silhouette instead.
+			vec3 corrected = normalize(start + line * along);
+			vec3 farthest;
+			float edge = smoothstep(EDGE_LOW, EDGE_HIGH, CubeDepthEdge(own, corrected, farthest));
+			corrected = normalize(mix(corrected, farthest, edge));
+			local = normalize(mix(line, corrected, weight));
 		}
 	}
 	vec4 texel = own ? CubeStripSample(ownCube, local) : CubeStripSample(otherCube, local);

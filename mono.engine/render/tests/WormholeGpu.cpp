@@ -1836,6 +1836,121 @@ TEST_CASE("a side wall running out from a wide doorway's edge keeps straight str
 	CHECK(same * 100 >= wall * 95);
 }
 
+// Parallax at a depth edge: a pillar stands in front of a far wall behind a
+// wide doorway, and the eye looks through from off to one side, so it sees
+// wall the mouth centre's cube saw only as pillar. The parallax search finds
+// no wall there and lands on the pillar's silhouette, which smeared the
+// pillar's edge across the wall in streaks (Portals-1-world's garden). The
+// streak pixels are those inside the opening, clear of every colour edge of
+// the unbroken room, that do not show what the room shows there.
+TEST_CASE(
+	"a pillar in front of a far wall leaves no streaks through a doorway", "[render][gpu][wormhole][.]"
+) {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	const core::Name pipeline("wormhole.gpu.pillar");
+	InstallPipeline(fixture.Render, pipeline);
+	const core::Name block = AddBox(fixture, "wormhole.gpu.pillar.box");
+	constexpr float HALF_WIDTH = 3.0f;
+	constexpr float HALF_HEIGHT = 3.0f;
+	const core::Vector3 far{200.0f, 0.0f, 0.0f};
+	const auto room = [&](std::vector<scene::DrawInstance> &out, core::Vector3 offset) {
+		const auto add = [&](core::Vector3 at, core::Vector3 half, core::Color3 colour) {
+			scene::DrawInstance part;
+			part.Source = 100 + out.size();
+			part.Mesh = block;
+			part.Frame = core::CFrame(offset + at);
+			part.HalfExtent = half;
+			part.Tint = colour;
+			part.EmissiveTint = colour;
+			part.EmissiveStrength = 1.0f;
+			part.CastShadow = false;
+			out.push_back(part);
+		};
+		add({0.0f, HALF_HEIGHT, -10.0f}, {12.0f, 8.0f, 0.1f}, {0.1f, 0.8f, 0.1f});
+		add({-0.8f, HALF_HEIGHT, -3.0f}, {0.4f, 6.0f, 0.4f}, {0.9f, 0.1f, 0.1f});
+	};
+	std::vector<scene::DrawInstance> reference;
+	room(reference, {});
+	std::vector<scene::DrawInstance> doorway;
+	room(doorway, far);
+
+	constexpr uint32_t SIDE = 256;
+	SceneTarget target{SIDE, SIDE};
+	View view;
+	view.World = 444;
+	view.WorldName = core::Name("wormhole.gpu.pillar.world");
+	view.Pipeline = pipeline;
+	view.Target = &target;
+	view.Camera.FieldOfViewRadians = 0.9f;
+	view.Camera.NearPlane = 0.05f;
+	view.Camera.FarPlane = 400.0f;
+	view.OverrideLighting = true;
+	const glm::dvec3 eye{2.5, HALF_HEIGHT, 7.0};
+	view.CameraFrame = core::CFrame::LookAt({2.5f, HALF_HEIGHT, 7.0f}, {0.0f, HALF_HEIGHT, -3.0f});
+	scene::WormholeState pair;
+	pair.FrameA = core::CFrame{core::Vector3{0.0f, HALF_HEIGHT, 0.0f}};
+	pair.FrameB = core::CFrame{far + core::Vector3{0.0f, HALF_HEIGHT, 0.0f}};
+	pair.EntityA = 1;
+	pair.EntityB = 2;
+	pair.Shape = scene::WormholeShape::Box;
+	pair.Size = {HALF_WIDTH, HALF_HEIGHT, 0.05f};
+	pair.Depth = 0.001f;
+	pair.Softness = 0.0f;
+	view.Lighting.Wormholes[0] = pair;
+
+	const auto render = [&](std::vector<scene::DrawInstance> &instances, size_t mouths) {
+		view.Instances = std::span(instances);
+		view.Lighting.WormholeCount = mouths;
+		view.Damage.Scene = true;
+		OverlayImage overlay;
+		for (int frame = 0; frame < 4; ++frame)
+			(void)fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+		return CaptureHalf(fixture.Render, OUTPUT, SIDE, SIDE);
+	};
+	const auto flat = render(reference, 0);
+	const auto through = render(doorway, 1);
+
+	// 1 pillar, 2 wall, 0 anything else.
+	const auto kind = [](const glm::vec4 &pixel) {
+		if (pixel.r > 2.0f * pixel.g && pixel.r > 0.2f) return 1;
+		if (pixel.g > 2.0f * pixel.r && pixel.g > 0.2f) return 2;
+		return 0;
+	};
+	const glm::mat4 inverse =
+		glm::inverse(scene::ResolveCamera(view.CameraFrame, view.Camera, 1.0f).ViewProjection);
+	constexpr int CLEAR = 3;
+	size_t inside = 0;
+	size_t streaks = 0;
+	for (uint32_t y = CLEAR; y + CLEAR < SIDE; ++y) {
+		for (uint32_t x = CLEAR; x + CLEAR < SIDE; ++x) {
+			const glm::vec2 uv{(float(x) + 0.5f) / SIDE, (float(y) + 0.5f) / SIDE};
+			const glm::vec4 clip = inverse * glm::vec4(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f, 0.5f, 1.0f);
+			const glm::dvec3 ray = glm::normalize(glm::dvec3(clip) / double(clip.w) - eye);
+			if (!(ray.z < -1e-6)) continue;
+			const glm::dvec3 planeAt = eye + ray * (-eye.z / ray.z);
+			if (!(std::abs(planeAt.x) < 0.9 * HALF_WIDTH &&
+				  std::abs(planeAt.y - HALF_HEIGHT) < 0.9 * HALF_HEIGHT))
+				continue;
+			const int expected = kind(flat[y * SIDE + x]);
+			if (expected == 0) continue;
+			bool edge = false;
+			for (int dy = -CLEAR; dy <= CLEAR && !edge; ++dy)
+				for (int dx = -CLEAR; dx <= CLEAR && !edge; ++dx)
+					edge = kind(flat[(y + dy) * SIDE + (x + dx)]) != expected;
+			if (edge) continue;
+			++inside;
+			const int seen = kind(through[y * SIDE + x]);
+			streaks += seen != expected ? 1 : 0;
+		}
+	}
+	std::cout << "wormhole pillar: pixels=" << inside << " streaks=" << streaks << '\n';
+	REQUIRE(inside > 5000);
+	// 3196 of 33536 before the depth edge test, 1502 after: what is left is a
+	// band beside the silhouette that the cube never saw.
+	CHECK(streaks * 100 <= inside * 6);
+}
+
 // Parallax through a doorway seen from above: the WormholeDoors hub's view of
 // its triangle door, onto a garden floor 60 m across. Every ray through the
 // opening falls to that floor, farther along its line than the cube saw
