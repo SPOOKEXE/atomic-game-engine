@@ -3,6 +3,7 @@
 #include "PipelineInternals.hpp"
 #include "ShapeRay.hpp"
 #include "ShapeSupport.hpp"
+#include "SolidShapes.hpp"
 #include "WorldResource.hpp"
 
 #include <engine/core/Log.hpp>
@@ -946,6 +947,39 @@ namespace engine::physics {
 			}
 		}
 		return answer;
+	}
+
+	SolidGather GatherSolidShapes(
+		const ecs::Store &store,
+		const core::AABB &box,
+		const scene::Collider &self,
+		ecs::Entity ignore,
+		std::span<SolidShape> out
+	) {
+		SolidGather gathered;
+		const Indexes indexes = IndexesOf(store);
+		if (!indexes.Valid) return gathered;
+		gathered.Complete = true;
+		uint64_t candidates[QUERY_CANDIDATE_LIMIT];
+		for (const Index &index : indexes.Entry) {
+			const spatial::QueryResult found = QueryOverlap(index, box, self.Mask, candidates);
+			if (found.Overflowed) gathered.Complete = false;
+			for (size_t at = 0; at < found.Written; ++at) {
+				const QueryCandidate candidate = ResolveCandidate(store, index, candidates[at], false);
+				if (!candidate.Present || candidate.Trigger || candidate.Owner == ignore) continue;
+				const scene::Collider *other = store.Get<scene::Collider>(candidate.Owner);
+				if (other == nullptr || !other->Mask.Overlaps(self.Layer)) continue;
+				if (gathered.Count == out.size()) {
+					gathered.Complete = false;
+					break;
+				}
+				out[gathered.Count++] = SolidShape{candidate.Owner, candidate.Shape};
+			}
+		}
+		std::sort(out.begin(), out.begin() + gathered.Count, [](const SolidShape &a, const SolidShape &b) {
+			return a.Owner.Id < b.Owner.Id;
+		});
+		return gathered;
 	}
 
 	AuthoredNavmeshPath FindAuthoredNavmeshPath(

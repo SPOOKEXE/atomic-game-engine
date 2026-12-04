@@ -495,7 +495,26 @@ namespace engine::physics {
 				}
 			} else {
 				bool outside[4] = {};
-				if (OutsideFaces(simplex, outside) == 0) {
+				// **A flat tetrahedron contains nothing.** A segment-backed
+				// shape (a capsule's core) against a box face gives four
+				// coplanar support points, and the side tests on a flat
+				// simplex can all say "inside" for an origin off its plane -
+				// which read as two shapes a metre apart overlapping. Every
+				// face is a candidate for the nearest point instead.
+				const core::Vector3 &origin = simplex[0].Difference;
+				const float volume = std::abs(
+					(simplex[1].Difference - origin)
+						.Dot((simplex[2].Difference - origin).Cross(simplex[3].Difference - origin))
+				);
+				const float span = std::max(
+					{(simplex[1].Difference - origin).MagnitudeSquared(),
+					 (simplex[2].Difference - origin).MagnitudeSquared(),
+					 (simplex[3].Difference - origin).MagnitudeSquared(),
+					 CONVEX_EPSILON}
+				);
+				if (volume <= CONVEX_EPSILON * span * std::sqrt(span)) {
+					outside[0] = outside[1] = outside[2] = outside[3] = true;
+				} else if (OutsideFaces(simplex, outside) == 0) {
 					answer.Overlapping = true;
 					return answer;
 				}
@@ -1112,7 +1131,7 @@ namespace engine::physics {
 		// says so and calls the case unreachable - which means a sweep against
 		// mesh terrain separated from everything and reported no hit at all.
 		// What that cost is everything built on sweeping: `SweepFastBodies`
-		// could not stop a bullet at a terrain wall and `ClipCharacterVelocity`
+		// could not stop a bullet at a terrain wall and the character sweep
 		// could not stop a walk at a mountainside, on any world whose ground is
 		// a mesh.
 		//
@@ -1229,8 +1248,8 @@ namespace engine::physics {
 		//
 		// A *moving* mesh is not routed here and is not an oversight: nothing in
 		// this engine sweeps one. `SweepFastBodies` sweeps bodies that move fast
-		// and `ClipCharacterVelocity` sweeps a character, and both of those are
-		// boxes - a triangle soup is the shape of a world rather than of a thing
+		// and `MoveCharacter` sweeps a character's capsule, and neither is a
+		// mesh - a triangle soup is the shape of a world rather than of a thing
 		// in it. Should one ever move, it arrives here as its own bound, which
 		// `ShapeInstance` states as the behaviour for a kind with nothing to
 		// answer with.

@@ -1,0 +1,343 @@
+// `physics::MoveCharacter`: an upright capsule swept through a world of boxes.
+//
+// Every case builds its own small world, indexes it, and moves a capsule the
+// size of the R6 root (radius 1, half segment 1.5) the way a motor would: a
+// constant walk, gravity while airborne, and the previous move's ground as the
+// next move's support.
+
+#include <engine/ecs/Store.hpp>
+#include <engine/physics/Broadphase.hpp>
+#include <engine/physics/MoveCharacter.hpp>
+#include <engine/physics/PhysicsWorld.hpp>
+#include <engine/physics/Pipeline.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/Part.hpp>
+#include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/testing/Suite.hpp>
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+
+#include <cmath>
+#include <cstring>
+#include <numbers>
+
+TEST_SUITE_ID("engine.physics.movecharacter")
+TEST_TIER("fast")
+TEST_DEPENDS("engine.physics.query")
+
+using Catch::Approx;
+using engine::core::CFrame;
+using engine::core::Vector3;
+using engine::ecs::Entity;
+using engine::ecs::NULL_ENTITY;
+using engine::ecs::Store;
+using engine::physics::CharacterMoveParams;
+using engine::physics::CharacterMoveResult;
+using engine::physics::MoveCharacter;
+using engine::scene::Collider;
+using engine::scene::PartDesc;
+using engine::scene::ShapeKind;
+
+namespace {
+	constexpr float RADIUS = 1.0f;
+	constexpr float HALF_SEGMENT = 1.5f;
+	constexpr float FEET = RADIUS + HALF_SEGMENT;
+	constexpr float TICK = 1.0f / 60.0f;
+	constexpr float GRAVITY = 9.81f;
+
+	struct World {
+		Store Rows{"physics.movecharacter"};
+		Entity Body;
+		Collider Capsule;
+
+		World() {
+			engine::scene::RegisterSceneClasses();
+			engine::scene::InstallServices(Rows);
+			engine::physics::PreparePhysicsWorld(Rows);
+			Body = Rows.Create();
+			Capsule.Shape = ShapeKind::Capsule;
+			Capsule.Extent = Vector3{RADIUS, HALF_SEGMENT, RADIUS};
+		}
+
+		// A static box of `size` centred at `centre`, turned by `frame`'s rotation.
+		Entity Box(const Vector3 &size, const CFrame &frame) {
+			PartDesc desc;
+			desc.Size = size;
+			desc.Frame = frame;
+			const Entity part = engine::scene::MakePart(Rows, desc);
+			Rows.SetParent(part, engine::scene::WorkspaceOf(Rows));
+			return part;
+		}
+
+		Entity Box(const Vector3 &size, const Vector3 &centre) {
+			return Box(size, CFrame(centre));
+		}
+
+		// A level floor whose top is at `top`.
+		Entity Floor(float top = 0.0f) {
+			return Box(Vector3{200.0f, 2.0f, 200.0f}, Vector3{0.0f, top - 1.0f, 0.0f});
+		}
+
+		void Index() {
+			engine::physics::SyncBroadphase(Rows);
+			engine::physics::BroadPhase(Rows);
+		}
+
+		// The capsule's centre for feet at `feet`.
+		static CFrame Standing(const Vector3 &feet) {
+			return CFrame(feet + Vector3{0.0f, FEET, 0.0f});
+		}
+	};
+
+	// A motor in miniature: walk at `walk`, fall when airborne, ride the last
+	// ground. Returns the last move.
+	CharacterMoveResult
+	Walk(World &world, CFrame &frame, const Vector3 &walk, int ticks, CharacterMoveParams params = {}) {
+		CharacterMoveResult last;
+		last.Frame = frame;
+		Vector3 vertical;
+		for (int tick = 0; tick < ticks; ++tick) {
+			Vector3 velocity = walk;
+			velocity.Y = last.Grounded ? 0.0f : vertical.Y - GRAVITY * TICK;
+			params.GroundEntity = last.GroundEntity;
+			last = MoveCharacter(world.Rows, world.Body, world.Capsule, frame, velocity, TICK, params);
+			frame = last.Frame;
+			vertical = last.Velocity;
+		}
+		return last;
+	}
+
+	float FeetOf(const CFrame &frame) {
+		return frame.Position.Y - FEET;
+	}
+}
+
+TEST_CASE("a capsule walks across a level floor and stays on it", "[physics][characters]") {
+	World world;
+	const Entity floor = world.Floor();
+	world.Index();
+
+	CFrame frame = World::Standing(Vector3{0.0f, 0.0f, 0.0f});
+	const CharacterMoveResult result = Walk(world, frame, Vector3{12.0f, 0.0f, 0.0f}, 60);
+
+	CHECK(result.Grounded);
+	CHECK(result.GroundEntity == floor);
+	CHECK(result.GroundNormal.Y == Approx(1.0f));
+	CHECK(frame.Position.X == Approx(12.0f).margin(0.25f));
+	CHECK(FeetOf(frame) == Approx(0.0f).margin(0.02f));
+	CHECK(result.Velocity.Y == 0.0f);
+	CHECK(result.HitCount == 0);
+}
+
+TEST_CASE("a wall stops the part of a walk that drives into it and keeps the rest", "[physics][characters]") {
+	World world;
+	world.Floor();
+	const Entity wall = world.Box(Vector3{2.0f, 10.0f, 100.0f}, Vector3{5.0f, 5.0f, 0.0f});
+	world.Index();
+
+	CFrame frame = World::Standing(Vector3{0.0f, 0.0f, 0.0f});
+	const CharacterMoveResult result = Walk(world, frame, Vector3{8.0f, 0.0f, 8.0f}, 60);
+
+	// The wall's face is at x 4; the capsule stops a radius and at most a skin
+	// short.
+	CHECK(frame.Position.X <= 4.0f - RADIUS + 1e-3f);
+	CHECK(frame.Position.X >= 4.0f - RADIUS - 0.1f - 1e-3f);
+	CHECK(frame.Position.Z == Approx(8.0f).margin(0.2f));
+	CHECK(result.Grounded);
+	REQUIRE(result.HitCount >= 1);
+	CHECK(result.Hits[0].Entity == wall);
+	CHECK(result.Hits[0].Normal.X == Approx(-1.0f).margin(1e-3f));
+	CHECK_FALSE(result.Hits[0].Climbable);
+	CHECK(result.Velocity.X == Approx(0.0f).margin(1e-3f));
+	CHECK(result.Velocity.Z == Approx(8.0f));
+}
+
+TEST_CASE("a corner holds a capsule driven into it", "[physics][characters]") {
+	World world;
+	world.Floor();
+	world.Box(Vector3{2.0f, 10.0f, 40.0f}, Vector3{5.0f, 5.0f, 0.0f});
+	world.Box(Vector3{40.0f, 10.0f, 2.0f}, Vector3{0.0f, 5.0f, 5.0f});
+	world.Index();
+
+	CFrame frame = World::Standing(Vector3{0.0f, 0.0f, 0.0f});
+	const CharacterMoveResult result = Walk(world, frame, Vector3{10.0f, 0.0f, 10.0f}, 90);
+
+	CHECK(frame.Position.X <= 4.0f - RADIUS + 1e-3f);
+	CHECK(frame.Position.Z <= 4.0f - RADIUS + 1e-3f);
+	CHECK(frame.Position.X > 2.5f);
+	CHECK(frame.Position.Z > 2.5f);
+	CHECK(result.Grounded);
+	CHECK(result.Velocity.Magnitude() == Approx(0.0f).margin(1e-3f));
+}
+
+TEST_CASE("a ledge one StepHeight tall is climbed and a taller one is not", "[physics][characters]") {
+	const float height = GENERATE(1.0f, 1.5f);
+	World world;
+	world.Floor();
+	world.Box(Vector3{20.0f, height, 20.0f}, Vector3{14.0f, height * 0.5f, 0.0f});
+	world.Index();
+
+	CFrame frame = World::Standing(Vector3{0.0f, 0.0f, 0.0f});
+	const CharacterMoveResult result = Walk(world, frame, Vector3{8.0f, 0.0f, 0.0f}, 90);
+
+	if (height <= 1.0f) {
+		CHECK(FeetOf(frame) == Approx(height).margin(0.02f));
+		CHECK(frame.Position.X > 6.0f);
+		CHECK(result.Grounded);
+	} else {
+		CHECK(FeetOf(frame) == Approx(0.0f).margin(0.02f));
+		CHECK(frame.Position.X <= 4.0f - RADIUS + 1e-3f);
+	}
+}
+
+TEST_CASE("a slope below MaxSlopeAngle is walked up and one above it is not", "[physics][characters]") {
+	const float degrees = GENERATE(30.0f, 65.0f);
+	const float radians = degrees * std::numbers::pi_v<float> / 180.0f;
+	World world;
+	world.Floor();
+	// A ramp rising toward +X from x 4: a long box turned about Z, its top face
+	// passing through (4, 0, 0).
+	const float length = 40.0f;
+	const Vector3 up{-std::sin(radians), std::cos(radians), 0.0f};
+	const Vector3 along{std::cos(radians), std::sin(radians), 0.0f};
+	const Vector3 centre = Vector3{4.0f, 0.0f, 0.0f} + along * (length * 0.5f) - up * 1.0f;
+	world.Box(
+		Vector3{length, 2.0f, 20.0f},
+		CFrame(centre) * CFrame::FromAxisAngle(Vector3{0.0f, 0.0f, 1.0f}, radians)
+	);
+	world.Index();
+
+	CFrame frame = World::Standing(Vector3{0.0f, 0.0f, 0.0f});
+	const CharacterMoveResult result = Walk(world, frame, Vector3{6.0f, 0.0f, 0.0f}, 120);
+
+	if (degrees < 53.0f) {
+		CHECK(FeetOf(frame) > 2.0f);
+		CHECK(result.Grounded);
+		CHECK(result.GroundNormal.Y == Approx(std::cos(radians)).margin(1e-2f));
+	} else {
+		CHECK(FeetOf(frame) < 1.0f);
+		CHECK(frame.Position.X < 5.0f);
+	}
+}
+
+TEST_CASE("a ceiling takes a rise away and the capsule falls back", "[physics][characters]") {
+	World world;
+	world.Floor();
+	world.Box(Vector3{40.0f, 1.0f, 40.0f}, Vector3{0.0f, 6.5f, 0.0f});
+	world.Index();
+
+	const CFrame frame = World::Standing(Vector3{0.0f, 0.0f, 0.0f});
+	CharacterMoveParams params;
+	const CharacterMoveResult result = MoveCharacter(
+		world.Rows, world.Body, world.Capsule, frame, Vector3{0.0f, 120.0f, 0.0f}, TICK, params
+	);
+
+	// The ceiling's underside is at 6; the head stops a skin below it.
+	CHECK(result.Frame.Position.Y + FEET <= 6.0f);
+	CHECK(result.Frame.Position.Y + FEET == Approx(5.9f).margin(0.02f));
+	CHECK(result.Velocity.Y <= 1e-3f);
+	CHECK_FALSE(result.Grounded);
+	REQUIRE(result.HitCount == 1);
+	CHECK(result.Hits[0].Normal.Y == Approx(-1.0f).margin(1e-3f));
+}
+
+TEST_CASE("walking down stairs keeps the feet on every tread", "[physics][characters]") {
+	World world;
+	// Treads 0.4 m apart, 1.5 m deep, descending toward +X.
+	for (int step = 0; step < 6; ++step) {
+		const float top = -0.4f * static_cast<float>(step);
+		world.Box(
+			Vector3{1.5f, 4.0f, 10.0f}, Vector3{0.75f + 1.5f * static_cast<float>(step), top - 2.0f, 0.0f}
+		);
+	}
+	world.Index();
+
+	CFrame frame = World::Standing(Vector3{0.5f, 0.0f, 0.0f});
+	CharacterMoveResult last;
+	last.Frame = frame;
+	bool alwaysGrounded = true;
+	const CharacterMoveResult first = Walk(world, frame, Vector3{}, 1);
+	REQUIRE(first.Grounded);
+	last = first;
+	for (int tick = 0; tick < 120; ++tick) {
+		CharacterMoveParams params;
+		params.GroundEntity = last.GroundEntity;
+		last = MoveCharacter(
+			world.Rows, world.Body, world.Capsule, frame, Vector3{3.0f, 0.0f, 0.0f}, TICK, params
+		);
+		frame = last.Frame;
+		alwaysGrounded = alwaysGrounded && last.Grounded;
+	}
+	// The rounded base rolls over each edge rather than dropping off it.
+	CHECK(alwaysGrounded);
+	CHECK(FeetOf(frame) < -1.1f);
+}
+
+TEST_CASE("a moving platform carries what stands on it", "[physics][characters]") {
+	World world;
+	PartDesc desc;
+	desc.Size = Vector3{20.0f, 1.0f, 20.0f};
+	desc.Frame = CFrame(Vector3{0.0f, -0.5f, 0.0f});
+	desc.Simulated = true;
+	const Entity platform = engine::scene::MakePart(world.Rows, desc);
+	world.Rows.SetParent(platform, engine::scene::WorkspaceOf(world.Rows));
+	world.Rows.GetMutable<engine::scene::RigidBody>(platform)->Kind = engine::scene::BodyKind::Kinematic;
+	world.Rows.Set(platform, engine::scene::Motion{Vector3{3.0f, 0.0f, 0.0f}, Vector3{}});
+	world.Index();
+
+	const CFrame frame = World::Standing(Vector3{0.0f, 0.0f, 0.0f});
+	CharacterMoveParams params;
+	params.GroundEntity = platform;
+	const CharacterMoveResult result =
+		MoveCharacter(world.Rows, world.Body, world.Capsule, frame, Vector3{}, TICK, params);
+
+	CHECK(result.SupportVelocity.X == Approx(3.0f));
+	CHECK(result.Frame.Position.X == Approx(3.0f * TICK).margin(1e-4f));
+	CHECK(result.Grounded);
+	CHECK(result.GroundEntity == platform);
+	CHECK(result.Velocity.X == 0.0f);
+}
+
+TEST_CASE("a support that disappears leaves the capsule falling", "[physics][characters]") {
+	World world;
+	const Entity floor = world.Floor();
+	world.Index();
+
+	CFrame frame = World::Standing(Vector3{0.0f, 0.0f, 0.0f});
+	const CharacterMoveResult standing = Walk(world, frame, Vector3{}, 2);
+	REQUIRE(standing.GroundEntity == floor);
+
+	world.Rows.DestroyInstance(floor);
+	world.Index();
+	CharacterMoveParams params;
+	params.GroundEntity = standing.GroundEntity;
+	const CharacterMoveResult result = MoveCharacter(
+		world.Rows, world.Body, world.Capsule, frame, Vector3{0.0f, -GRAVITY * TICK, 0.0f}, TICK, params
+	);
+
+	CHECK_FALSE(result.Grounded);
+	CHECK(result.GroundEntity == NULL_ENTITY);
+	CHECK(result.SupportVelocity.Magnitude() == 0.0f);
+	CHECK(result.Frame.Position.Y < frame.Position.Y);
+}
+
+TEST_CASE("the same move twice gives the same bytes", "[physics][characters]") {
+	World world;
+	world.Floor();
+	world.Box(Vector3{2.0f, 10.0f, 40.0f}, Vector3{5.0f, 5.0f, 0.0f});
+	world.Box(Vector3{20.0f, 1.0f, 20.0f}, Vector3{-14.0f, 0.5f, 0.0f});
+	world.Index();
+
+	CFrame first = World::Standing(Vector3{0.0f, 0.0f, 0.0f});
+	CFrame second = first;
+	const CharacterMoveResult a = Walk(world, first, Vector3{7.0f, 0.0f, 3.0f}, 40);
+	const CharacterMoveResult b = Walk(world, second, Vector3{7.0f, 0.0f, 3.0f}, 40);
+
+	CHECK(std::memcmp(&first, &second, sizeof(CFrame)) == 0);
+	CHECK(std::memcmp(&a.Velocity, &b.Velocity, sizeof(Vector3)) == 0);
+	CHECK(a.GroundEntity == b.GroundEntity);
+	CHECK(a.HitCount == b.HitCount);
+}
