@@ -1,8 +1,9 @@
 // The default `AnimationGraph` library, `Animations` clips and `Animate`
 // controller, run as Luau against a headless world with one default character:
-// state transitions, one transition per tick, blend weights, track reuse and
-// the clip set the default graph plays. Track playback itself is asserted in
-// `engine.scene.animation`.
+// state transitions, one transition per tick, 1D and 2D blend weights, select
+// and fallback, track reuse and actions in slots. Track playback itself is
+// asserted in `engine.scene.animation`; the slice through the real track
+// clock is `engine.game.animate`.
 
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Registration.hpp>
@@ -161,20 +162,100 @@ assert(trackCount() == 3, 'no tracks created after binding')
 for index, track in runtime.Tracks do
 	assert(track == tracks[index], 'the same tracks are reused')
 end
-assert(#G.ConnectMarker(runtime, 'Footstep', function() end) == 3)
+local connection = G.ConnectMarker(runtime, 'Footstep', function() end)
+assert(connection.Connected and #runtime.Markers == 1)
+connection:Disconnect()
+assert(not connection.Connected and #runtime.Markers == 0)
+)");
+}
+
+TEST_CASE(
+	"a 2D blend space weighs its points by radius and angle and sums to one", "[scripting][animationgraph]"
+) {
+	RunCase(R"(
+local function stride(name, reference)
+	return G.Clip(name, { Looped = true, SpeedParameter = 'Speed', ReferenceSpeed = reference })
+end
+local plan = G.Compile(G.BlendSpace2D('X', 'Z', {
+	{ X = 0, Y = 6, Node = stride('Walk', 8) },
+	{ X = 0, Y = 14, Node = stride('Run', 16) },
+	{ X = 0, Y = -6, Node = stride('WalkBackward', 8) },
+	{ X = -6, Y = 0, Node = stride('StrafeLeft', 8) },
+	{ X = 6, Y = 0, Node = stride('StrafeRight', 8) },
+}, { SyncGroup = 'Locomotion', Fallback = G.Clip('Idle', { Looped = true }) }), clips)
+local runtime = G.New(plan, animator)
+local function weights(x, z)
+	G.Update(runtime, { X = x, Z = z, Speed = math.sqrt(x * x + z * z) }, 1 / 60)
+	return G.Describe(runtime).Weights
+end
+for angle = 0, 345, 15 do
+	for _, radius in { 1, 3, 6, 10, 14, 20 } do
+		local w = weights(radius * math.cos(math.rad(angle)), radius * math.sin(math.rad(angle)))
+		local sum = w.Walk + w.Run + w.WalkBackward + w.StrafeLeft + w.StrafeRight
+		assert(near(sum, 1) and w.Idle == 0, `weights sum to one at {angle} degrees, radius {radius}: {sum}`)
+	end
+end
+local w = weights(6, 0)
+assert(near(w.StrafeRight, 1), 'a sample on a point plays that point alone')
+w = weights(0, 10)
+assert(near(w.Walk, 0.5) and near(w.Run, 0.5), 'forward between walk and run blends like one dimension')
+w = weights(0, 3)
+assert(near(w.Walk, 1), `slow forward stays on the walk: {w.Walk}`)
+w = weights(0, -16)
+assert(w.WalkBackward > 0.9 and w.Walk == 0 and w.StrafeLeft == 0, 'beyond the backward point mostly holds it')
+w = weights(16 * math.cos(math.rad(45)), 16 * math.sin(math.rad(45)))
+assert(w.StrafeRight > 0.3 and w.Run > 0.3 and w.Walk == 0 and w.StrafeLeft == 0 and w.WalkBackward == 0,
+	'a diagonal blends the two neighbouring directions only')
+w = weights(0 / 0, 4)
+assert(near(w.Idle, 1) and w.Walk == 0, 'a non-finite parameter plays the fallback')
+assert(runtime.Tracks[1].SyncGroup == 'Locomotion' and runtime.Tracks[6].SyncGroup == 'Locomotion',
+	'the fallback joins the sync group')
+assert(not pcall(G.Compile, G.BlendSpace2D('X', 'Z', {
+	{ X = 1, Y = 1, Node = G.Clip('Walk') }, { X = 1, Y = 1, Node = G.Clip('Run') },
+}), clips), 'two points in one place do not compile')
+
+local one = G.New(G.Compile(G.BlendSpace1D('Speed', {
+	{ Value = 0, Node = G.Clip('Walk') }, { Value = 8, Node = G.Clip('Run') },
+}, { Fallback = G.Empty() }), clips), animator)
+G.Update(one, { Speed = 4 }, 1 / 60)
+assert(near(G.Describe(one).Weights.Walk, 0.5))
+G.Update(one, { Speed = 'fast' }, 1 / 60)
+local described = G.Describe(one).Weights
+assert(described.Walk == 0 and described.Run == 0, 'an Empty fallback silences the blend on purpose')
+)");
+}
+
+TEST_CASE("a select plays the matching case or its required fallback", "[scripting][animationgraph]") {
+	RunCase(R"(
+assert(not pcall(G.Compile, G.Select('Pose', { { Value = 'Sit', Node = G.Clip('Idle') } }, {} :: any), clips),
+	'a Select without a Fallback does not compile')
+local plan = G.Compile(G.Select('Pose', {
+	{ Value = 'Sit', Node = G.Clip('Idle') },
+	{ Value = 'Hang', Node = G.Clip('Climb') },
+}, { Fallback = G.Clip('Fall'), Duration = 0.4 }), clips)
+local runtime = G.New(plan, animator)
+G.Update(runtime, { Pose = 'Sit' }, 1 / 60)
+assert(near(G.Describe(runtime).Weights.Idle, 1))
+G.Update(runtime, { Pose = 'Hang' }, 1 / 60)
+local w = G.Describe(runtime).Weights
+assert(near(w.Climb, 1) and w.Idle == 0)
+assert(near(runtime.Tracks[2].FadeTime, 0.4), 'the select fades by its duration')
+G.Update(runtime, { Pose = 'Swim' }, 1 / 60)
+assert(near(G.Describe(runtime).Weights.Fall, 1), 'an unmatched value plays the fallback')
 )");
 }
 
 TEST_CASE("the default Animate drives locomotion from a plain context", "[scripting][animationgraph]") {
 	RunCase(R"(
-local ctx = { Character = character, State = 'Idle', Velocity = Vector3.zero, DeltaTime = 1 / 60, Grounded = true }
+local ctx = { Character = character, State = 'Idle', Velocity = Vector3.zero, DeltaTime = 1 / 60, Grounded = true,
+	CFrame = CFrame.new() }
 Animate.Step(ctx)
 local runtime = Animate.GetRuntime(character)
 assert(runtime ~= nil)
 local made = trackCount()
 assert(G.Describe(runtime).States[1] == 'Idle' and near(G.Describe(runtime).Weights.Idle, 1))
 ctx.State = 'Running'
-ctx.Velocity = Vector3.new(10, 0, 0)
+ctx.Velocity = Vector3.new(0, 0, -10)
 Animate.Step(ctx)
 local described = G.Describe(runtime)
 assert(described.States[1] == 'Move')
@@ -193,7 +274,63 @@ for clip, weight in G.Describe(runtime).Weights do
 end
 assert(trackCount() == made, 'state changes reuse the tracks')
 assert(Animate.GetRuntime(character) == runtime)
-local action = G.PlayAction(runtime, 'Action', clips.Jump, 0.1)
+local action = G.PlayAction(runtime, 'Action', clips.Jump, { FadeTime = 0.1 })
 assert(action.IsPlaying and #action:GetMask() == 4, 'the action slot plays on the upper-body mask')
+)");
+}
+
+TEST_CASE(
+	"Animate strafes by facing and plays an upper-body action under a full-body stun",
+	"[scripting][animationgraph]"
+) {
+	RunCase(R"(
+local ctx = { Character = character, State = 'Running', Velocity = Vector3.new(0, 0, -16), DeltaTime = 1 / 60,
+	Grounded = true, CFrame = CFrame.new() }
+local function step(velocity, look)
+	ctx.Velocity = velocity
+	if look then ctx.CFrame = CFrame.lookAt(Vector3.zero, look) end
+	Animate.Step(ctx)
+	return G.Describe(Animate.GetRuntime(character)).Weights
+end
+local w = step(Vector3.new(0, 0, -16))
+assert(near(w.Run, 1), 'full speed forward runs')
+w = step(Vector3.new(16, 0, 0))
+assert(w.StrafeRight > 0.9, 'moving right while facing forward strafes right')
+w = step(Vector3.new(-16, 0, 0))
+assert(w.StrafeLeft > 0.9, 'and left')
+w = step(Vector3.new(0, 0, 16))
+assert(w.WalkBackward > 0.9, 'moving against the facing backpedals')
+w = step(Vector3.new(16, 0, 0), Vector3.new(1, 0, 0))
+assert(near(w.Run, 1), 'turning to face the movement runs forward again')
+ctx.CFrame = nil
+ctx.Intent = { MoveDirection = Vector3.new(0, 0, 1), FacingDirection = Vector3.new(-1, 0, 0) }
+w = step(Vector3.new(0, 0, 16))
+assert(w.StrafeLeft > 0.9, 'without a CFrame the intended facing decides (first person, shift lock)')
+local runtime = Animate.GetRuntime(character)
+local before = trackCount()
+
+assert(Animate.PlayAction(workspace, 'Reload') == nil, 'no runtime, no action')
+local reload = Animate.PlayAction(character, 'Reload', { FadeTime = 0.1 })
+assert(reload ~= nil and reload.IsPlaying)
+assert(reload.Priority == Enum.AnimationPriority.Action and #reload:GetMask() == 4, 'reload is an upper-body action')
+local moving = G.Describe(runtime).Weights.StrafeLeft
+w = step(Vector3.new(0, 0, 16))
+assert(near(w.StrafeLeft, moving), 'locomotion keeps its weights under the action')
+assert(G.Describe(runtime).Actions.Action == 'Reload')
+
+local stun = Animate.PlayAction(character, 'Stun', { Slot = 'FullBody', FadeTime = 0.05 })
+assert(stun ~= nil and stun.Priority == Enum.AnimationPriority.Override and #stun:GetMask() == 0,
+	'the stun covers the whole body above the action')
+local actions = G.Describe(runtime).Actions
+assert(actions.FullBody == 'Stun' and actions.Action == nil, 'a full-body action cancels the upper-body one')
+assert(reload.WeightTarget == 0 or not reload.IsPlaying, 'the reload fades out')
+
+Animate.StopAction(character, 'FullBody', 0.1)
+assert(G.Describe(runtime).Actions.FullBody == nil)
+Animate.PlayAction(character, 'Reload')
+local again = Animate.PlayAction(character, 'Stun', { Slot = 'FullBody', Cancel = false })
+assert(again == stun, 'actions reuse their tracks')
+assert(G.Describe(runtime).Actions.Action == 'Reload', 'Cancel = false keeps the other slots playing')
+assert(trackCount() == before + 2, 'one track per slot and clip')
 )");
 }

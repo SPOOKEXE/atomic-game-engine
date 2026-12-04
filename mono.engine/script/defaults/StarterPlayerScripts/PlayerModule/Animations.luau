@@ -6,12 +6,15 @@
 --   local clips = Animations.Get()      -- { [name]: Animation }
 --   Animations.Set("Walk", myAnimation) -- swap one clip for this world
 --
--- Clips: Idle (breathing and arm sway, looped), Walk and Run (looped, one
--- stride per cycle, "Footstep" markers at a quarter and three quarters),
--- Jump (arms up, held), Fall (arms up and out, looped), Land (an impact dip,
--- "Footstep" at the start), Climb (alternating reach, looped, "Footstep" at
--- a quarter and three quarters). Walk and Run share one phase layout, so a
--- sync group keeps their feet together.
+-- Clips: Idle (breathing and arm sway, looped), Walk, Run, WalkBackward,
+-- StrafeLeft and StrafeRight (looped, one stride per cycle, "Footstep"
+-- markers at a quarter and three quarters), Jump (arms up, held), Fall (arms
+-- up and out, looped), Land (an impact dip, "Footstep" at the start), Climb
+-- (alternating reach, looped, "Footstep" at a quarter and three quarters).
+-- The locomotion clips share one phase layout, so a sync group keeps their
+-- feet together. Two action examples: Reload (upper body, both hands down to
+-- the hip and back, "Grab" and "Release" markers) and Stun (full body, a
+-- recoil and slow recovery).
 --
 -- Each clip is an AnimationBuffer under an Animation with RigId "R6", kept in
 -- ReplicatedStorage.DefaultAnimations so clients that sample the tracks can
@@ -58,6 +61,24 @@ local function smooth(t: number): number
 end
 
 local ZERO: Angles = { 0, 0, 0 }
+
+-- One sidestep cycle toward `side` (1 right, -1 left): the leading leg opens
+-- on the first half and the trailing leg closes on the second, the body
+-- leaning into the step. Footfalls at a quarter and three quarters.
+local function sidestep(phase: number, side: number): Pose
+	local open = math.sin(phase)
+	local lead = 0.35 * math.max(open, 0)
+	local trail = 0.25 * math.max(-open, 0)
+	local leading, trailing = if side > 0 then RIGHT_HIP else LEFT_HIP, if side > 0 then LEFT_HIP else RIGHT_HIP
+	return {
+		[TORSO] = { 0, 0, -0.06 * side },
+		[HEAD] = { 0.02 * math.cos(phase * 2), 0, 0.04 * side },
+		[LEFT_SHOULDER] = { 0.1 * open, 0, -0.1 - 0.08 * open * side },
+		[RIGHT_SHOULDER] = { -0.1 * open, 0, 0.1 - 0.08 * open * side },
+		[leading] = { 0.1 * open, 0, side * lead },
+		[trailing] = { -0.1 * open, 0, side * trail },
+	}
+end
 
 local DEFINITIONS: { ClipDefinition } = {
 	{
@@ -108,6 +129,42 @@ local DEFINITIONS: { ClipDefinition } = {
 				[LEFT_HIP] = { -0.9 * stride, 0, 0 },
 				[RIGHT_HIP] = { 0.9 * stride, 0, 0 },
 			}
+		end,
+	},
+	{
+		Name = "WalkBackward",
+		Duration = 1,
+		Keys = 17,
+		Markers = { { Name = "Footstep", Time = 0.25 }, { Name = "Footstep", Time = 0.75 } },
+		Pose = function(phase)
+			-- Walk run in reverse, leaning back with a shorter arm swing.
+			local stride = -math.sin(phase)
+			return {
+				[TORSO] = { 0.08, 0.04 * stride, 0 },
+				[HEAD] = { -0.05 + 0.02 * math.cos(phase * 2), -0.04 * stride, 0 },
+				[LEFT_SHOULDER] = { 0.25 * stride, 0, -0.06 },
+				[RIGHT_SHOULDER] = { -0.25 * stride, 0, 0.06 },
+				[LEFT_HIP] = { -0.45 * stride, 0, 0 },
+				[RIGHT_HIP] = { 0.45 * stride, 0, 0 },
+			}
+		end,
+	},
+	{
+		Name = "StrafeLeft",
+		Duration = 1,
+		Keys = 17,
+		Markers = { { Name = "Footstep", Time = 0.25 }, { Name = "Footstep", Time = 0.75 } },
+		Pose = function(phase)
+			return sidestep(phase, -1)
+		end,
+	},
+	{
+		Name = "StrafeRight",
+		Duration = 1,
+		Keys = 17,
+		Markers = { { Name = "Footstep", Time = 0.25 }, { Name = "Footstep", Time = 0.75 } },
+		Pose = function(phase)
+			return sidestep(phase, 1)
 		end,
 	},
 	{
@@ -174,6 +231,42 @@ local DEFINITIONS: { ClipDefinition } = {
 				[RIGHT_SHOULDER] = { 2.4 + 0.6 * reach, 0, 0 },
 				[LEFT_HIP] = { 0.5 * math.max(reach, 0), 0, 0 },
 				[RIGHT_HIP] = { 0.5 * math.max(-reach, 0), 0, 0 },
+			}
+		end,
+	},
+	{
+		Name = "Reload",
+		Duration = 1.4,
+		Keys = 15,
+		Markers = { { Name = "Grab", Time = 0.5 }, { Name = "Release", Time = 1.05 } },
+		Pose = function(_, progress)
+			-- Arms raised to hold, the left hand dropping to the hip and back.
+			local hold = smooth(progress / 0.15) * (1 - smooth((progress - 0.85) / 0.15))
+			local reach = math.sin(math.pi * math.clamp((progress - 0.2) / 0.55, 0, 1))
+			return {
+				[TORSO] = { -0.05 * hold, 0.1 * hold, 0 },
+				[HEAD] = { -0.25 * hold - 0.15 * reach, 0, 0 },
+				[LEFT_SHOULDER] = { 1.2 * hold - 1.1 * reach, 0, 0.3 * hold },
+				[RIGHT_SHOULDER] = { 1.4 * hold, 0, -0.25 * hold },
+			}
+		end,
+	},
+	{
+		Name = "Stun",
+		Duration = 1.2,
+		Keys = 13,
+		Markers = {},
+		Pose = function(_, progress)
+			-- A sharp recoil, then a slow recovery to rest.
+			local hit = smooth(progress / 0.12) * (1 - smooth((progress - 0.35) / 0.65))
+			local wobble = 0.08 * math.sin(progress * 6 * math.pi) * hit
+			return {
+				[TORSO] = { 0.3 * hit, 0, wobble },
+				[HEAD] = { 0.35 * hit, 0.1 * wobble, 0 },
+				[LEFT_SHOULDER] = { 0.6 * hit, 0, -0.9 * hit },
+				[RIGHT_SHOULDER] = { 0.6 * hit, 0, 0.9 * hit },
+				[LEFT_HIP] = { 0.25 * hit, 0, -0.1 * hit },
+				[RIGHT_HIP] = { -0.15 * hit, 0, 0.1 * hit },
 			}
 		end,
 	},

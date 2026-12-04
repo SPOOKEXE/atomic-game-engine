@@ -7,22 +7,30 @@
 -- ctx fields read: Character (the model), Animator (optional; found under the
 -- character's Humanoid otherwise), Graph (optional per-character table the
 -- engine keeps; a weak table keyed by animator stands in without it), State,
--- StateElapsed, Velocity, Grounded, DeltaTime, Tier. A plain table with these
--- fields works, which is how tests drive it.
+-- StateElapsed, Velocity, Grounded, DeltaTime, Tier, and for facing CFrame
+-- (the committed root), else Intent.FacingDirection, else the Humanoid's
+-- RootPart. A plain table with these fields works, which is how tests drive it.
 --
 -- Default graph: a StateMachine over ctx.State with states Idle, Move
--- (BlendSpace1D of Walk and Run by horizontal speed, speed-matched, sync group
+-- (BlendSpace2D over the velocity in the character's frame: Walk and Run
+-- forward, WalkBackward, StrafeLeft, StrafeRight; speed-matched, sync group
 -- "Locomotion"), Jump, Fall, Land, Climb and Dead (no clip, every track fades
--- out), plus an "UpperBody" layer holding the empty "Action" slot.
+-- out); an "UpperBody" layer at Action priority holding the "Action" slot,
+-- masked to `Animate.UpperBody`; and a "FullBody" layer at Override priority
+-- holding the "FullBody" slot. Facing comes from ctx, so a character facing
+-- one way and moving another (shift lock, first person) strafes or backpedals.
 --
 -- Customising, from any server script:
 --   local Animate = require(PlayerModule.CharacterController.Animate)
 --   Animate.SetGraph(myGraph)                -- an AnimationGraph node tree; nil restores the default
 --   Animate.SetClip("Run", myAnimation)      -- swap one clip, keep the graph
+--   Animate.PlayAction(character, "Reload")  -- upper body over locomotion
+--   Animate.PlayAction(character, "Stun", { Slot = "FullBody" })  -- full body; cancels other slots
+--   Animate.StopAction(character)            -- slot "Action" unless named
 --   local runtime = Animate.GetRuntime(character)
---   AnimationGraph.PlayAction(runtime, "Action", reload, 0.1)
 --   AnimationGraph.ConnectMarker(runtime, "Footstep", function(clip) ... end)
--- Characters pick a change up on their next Step; their tracks are rebuilt once.
+-- Characters pick a graph or clip change up on their next Step; their tracks
+-- are rebuilt once, which drops marker connections and playing actions.
 local AnimationGraph = require(script.Parent.Parent.AnimationGraph)
 local Animations = require(script.Parent.Parent.Animations)
 
@@ -36,6 +44,14 @@ local MOVING_SPEED = 0.5
 -- Bones the upper-body layer is masked to.
 Animate.UpperBody = { "Torso", "Head", "LeftShoulder", "RightShoulder" }
 
+-- Points of the Move blend space, in studs per second in the character's
+-- frame (X right, Z forward), and the speed each clip's stride was made for.
+local WALK, RUN, REFERENCE_WALK, REFERENCE_RUN = 6, 14, 8, 16
+
+local function stride(name: string, reference: number): AnimationGraph.Node
+	return G.Clip(name, { Looped = true, SpeedParameter = "Speed", ReferenceSpeed = reference })
+end
+
 local function onState(name: string): AnimationGraph.Condition
 	return { Parameter = "State", Equals = name }
 end
@@ -48,15 +64,12 @@ function Animate.DefaultGraph(): AnimationGraph.Node
 			Initial = "Idle",
 			States = {
 				Idle = G.Clip("Idle", { Looped = true }),
-				Move = G.BlendSpace1D("Speed", {
-					{
-						Value = 6,
-						Node = G.Clip("Walk", { Looped = true, SpeedParameter = "Speed", ReferenceSpeed = 8 }),
-					},
-					{
-						Value = 14,
-						Node = G.Clip("Run", { Looped = true, SpeedParameter = "Speed", ReferenceSpeed = 16 }),
-					},
+				Move = G.BlendSpace2D("MoveX", "MoveZ", {
+					{ X = 0, Y = WALK, Node = stride("Walk", REFERENCE_WALK) },
+					{ X = 0, Y = RUN, Node = stride("Run", REFERENCE_RUN) },
+					{ X = 0, Y = -WALK, Node = stride("WalkBackward", REFERENCE_WALK) },
+					{ X = -WALK, Y = 0, Node = stride("StrafeLeft", REFERENCE_WALK) },
+					{ X = WALK, Y = 0, Node = stride("StrafeRight", REFERENCE_WALK) },
 				}, { SyncGroup = "Locomotion" }),
 				Jump = G.Clip("Jump"),
 				Fall = G.Clip("Fall", { Looped = true }),
@@ -93,6 +106,10 @@ function Animate.DefaultGraph(): AnimationGraph.Node
 			Mask = Animate.UpperBody,
 			Priority = "Action",
 		}),
+		G.Layer({
+			Child = G.Slot("FullBody"),
+			Priority = "Override",
+		}),
 	})
 end
 
@@ -121,13 +138,15 @@ function Animate.SetClip(name: string, animation: Instance)
 	planRevision += 1
 end
 
+local clips: { [string]: Instance } = {}
+
 local function currentPlan(): AnimationGraph.Plan
 	local revision = planRevision + Animations.Revision * 65536
 	local compiled = plan
 	if compiled ~= nil and compiledAt == revision then
 		return compiled
 	end
-	local clips = table.clone(Animations.Get())
+	clips = table.clone(Animations.Get())
 	for name, animation in overrides do
 		clips[name] = animation
 	end
@@ -157,12 +176,88 @@ function Animate.GetRuntime(character: Instance): AnimationGraph.Runtime?
 	return if holder ~= nil then holder.Runtime else nil
 end
 
+export type ActionOptions = {
+	Slot: string?,
+	FadeTime: number?,
+	Looped: boolean?,
+	Speed: number?,
+	Weight: number?,
+	Cancel: boolean?,
+}
+
+-- Plays a clip (by name among the default clips and `SetClip` overrides, or
+-- an Animation) in a slot of a character's graph: "Action" (upper body) by
+-- default, or "FullBody", which also stops every other slot's action unless
+-- options.Cancel is false. Returns the track, or nil before the character's
+-- first Step.
+function Animate.PlayAction(character: Instance, clip: string | Instance, options: ActionOptions?): AnimationTrack?
+	local runtime = Animate.GetRuntime(character)
+	if runtime == nil then
+		return nil
+	end
+	local given: ActionOptions = options or {}
+	local slot = given.Slot or "Action"
+	local cancel = given.Cancel
+	if cancel == nil then
+		cancel = slot == "FullBody"
+	end
+	local animation = if type(clip) == "string" then clips[clip] else clip
+	assert(animation ~= nil, `Animate: no clip named '{clip}'`)
+	return AnimationGraph.PlayAction(runtime, slot, animation, {
+		FadeTime = given.FadeTime,
+		Looped = given.Looped,
+		Speed = given.Speed,
+		Weight = given.Weight,
+		Cancel = cancel,
+	})
+end
+
+-- Stops a character's action in `slot` ("Action" by default).
+function Animate.StopAction(character: Instance, slot: string?, fade: number?)
+	local runtime = Animate.GetRuntime(character)
+	if runtime ~= nil then
+		AnimationGraph.StopAction(runtime, slot or "Action", fade)
+	end
+end
+
+-- The way the character faces, flat: ctx.CFrame's look direction, else
+-- ctx.Intent.FacingDirection, else the Humanoid's RootPart, else nil
+-- (movement counts as forward).
+local function facing(ctx: any): Vector3?
+	local look: Vector3? = nil
+	if ctx.CFrame ~= nil then
+		look = ctx.CFrame.LookVector
+	elseif ctx.Intent ~= nil and ctx.Intent.FacingDirection ~= nil then
+		look = ctx.Intent.FacingDirection
+	elseif ctx.Character ~= nil then
+		local humanoid = (ctx.Character :: Instance):FindFirstChildWhichIsA("Humanoid") :: Humanoid?
+		local root = if humanoid ~= nil then humanoid.RootPart else nil
+		if root ~= nil and root:IsA("BasePart") then
+			look = (root :: BasePart).CFrame.LookVector
+		end
+	end
+	if look == nil then
+		return nil
+	end
+	local flat = Vector3.new(look.X, 0, look.Z)
+	return if flat.Magnitude > 1e-3 then flat.Unit else nil
+end
+
 -- The parameters the default graph reads, from one Animate context.
 function Animate.Parameters(ctx: any, into: AnimationGraph.Parameters?): AnimationGraph.Parameters
 	local parameters = into or {}
 	local velocity: Vector3 = ctx.Velocity or Vector3.zero
+	local flat = Vector3.new(velocity.X, 0, velocity.Z)
+	local forward = facing(ctx)
 	parameters.State = ctx.State or "Idle"
-	parameters.Speed = Vector3.new(velocity.X, 0, velocity.Z).Magnitude
+	parameters.Speed = flat.Magnitude
+	if forward ~= nil then
+		parameters.MoveX = flat:Dot(forward:Cross(Vector3.yAxis))
+		parameters.MoveZ = flat:Dot(forward)
+	else
+		parameters.MoveX = 0
+		parameters.MoveZ = flat.Magnitude
+	end
 	parameters.ClimbSpeed = math.abs(velocity.Y)
 	parameters.VerticalSpeed = velocity.Y
 	parameters.Grounded = ctx.Grounded == true

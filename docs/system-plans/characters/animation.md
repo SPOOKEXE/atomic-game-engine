@@ -121,7 +121,8 @@ including each bone's descendants. Masks validate when assigned: an unknown
 bone name is refused with a named error rather than silently covering the
 whole rig. Compiled masks are cached by rig revision. The default `Animate`
 uses `{ "Torso", "Head", "LeftShoulder", "RightShoulder" }` for its upper-body
-layer (`Animate.UpperBody`); named rig masks are not built.
+layer (`Animate.UpperBody`) and no mask for its full-body layer; named rig
+masks are not built.
 
 ### Additive layers
 
@@ -134,10 +135,11 @@ separate clip; reference poses compile once per clip revision.
 
 Tracks with the same `SyncGroup` on one `Animator` share a normalised phase.
 The leader is the playing track with the highest weight (ties by stable track
-id); followers set their phase from the leader's each tick without rewriting
-their clips. Changing leader keeps phase continuous. Walk and run therefore
-blend with feet aligned, and markers on followers fire at their phase-matched
-times.
+id); each tick a follower is placed at the leader's phase silently and then
+travels the leader's step in its own clip, so it reports only the occurrences
+the group's phase crossed, at their matched times. Joining a group, a phase
+correction and a change of leader report nothing. Walk and run therefore blend
+with feet aligned.
 
 ### Root motion
 
@@ -178,9 +180,10 @@ local plan = G.Compile(G.Output({
         Initial = "Idle",
         States = {
             Idle = G.Clip("Idle", { Looped = true }),
-            Move = G.BlendSpace1D("Speed", {
-                { Value = 6,  Node = G.Clip("Walk", { Looped = true, SpeedParameter = "Speed", ReferenceSpeed = 8 }) },
-                { Value = 14, Node = G.Clip("Run",  { Looped = true, SpeedParameter = "Speed", ReferenceSpeed = 16 }) },
+            Move = G.BlendSpace2D("MoveX", "MoveZ", {
+                { X = 0, Y = 6,  Node = G.Clip("Walk", { Looped = true, SpeedParameter = "Speed", ReferenceSpeed = 8 }) },
+                { X = 0, Y = 14, Node = G.Clip("Run",  { Looped = true, SpeedParameter = "Speed", ReferenceSpeed = 16 }) },
+                { X = 6, Y = 0,  Node = G.Clip("StrafeRight", { Looped = true, SpeedParameter = "Speed", ReferenceSpeed = 8 }) },
             }, { SyncGroup = "Locomotion" }),
             Fall = G.Clip("Fall", { Looped = true }),
         },
@@ -193,21 +196,29 @@ local plan = G.Compile(G.Output({
 }), clips)                                   -- once; clips: { [name]: Animation }
 
 local runtime = G.New(plan, animator)        -- once per character: loads every track
-G.Update(runtime, { Speed = 12, State = "Running" }, dt)   -- per tick; returns the number of track calls
-G.PlayAction(runtime, "Action", reload, 0.1)
-G.ConnectMarker(runtime, "Footstep", function(clip) end)
-G.Describe(runtime)                          -- { States, Weights, Tracks }
+G.Update(runtime, { Speed = 12, MoveX = 0, MoveZ = 12, State = "Running" }, dt)   -- per tick; returns the number of track calls
+G.PlayAction(runtime, "Action", reload, { FadeTime = 0.1 })   -- also Looped, Speed, Weight, Cancel
+G.StopAction(runtime, "Action", 0.1)
+local connection = G.ConnectMarker(runtime, "Footstep", function(clip) end)   -- connection:Disconnect()
+G.Describe(runtime)                          -- { States, Weights, Actions, Tracks }
 ```
 
 | Node | Output |
 |---|---|
 | `Clip(name, options)` | One track: `Looped`, `Speed`, `SpeedParameter` with `ReferenceSpeed` (rate = parameter / reference, clamped), `SyncGroup`, `Priority` |
-| `BlendSpace1D(param, points, options)` | Linear weights between the two points around the parameter, clamped at the ends, summing to 1; `SyncGroup` applies to every clip under it |
+| `BlendSpace1D(param, points, options)` | Linear weights between the two points around the parameter, clamped at the ends, summing to 1; `SyncGroup` applies to every clip under it; optional `Fallback` |
+| `BlendSpace2D(px, py, points, options)` | Points at `(X, Y)`; polar gradient-band weights (each point's influence falls off toward every other point by relative radius and by angle, one radian weighing as a doubling of speed), normalised to 1; outside the points the nearest directions hold. Distinct points only. `SyncGroup`, optional `Fallback` |
+| `Select(param, cases, options)` | The case whose `Value` equals the parameter, else `options.Fallback` (required); `options.Duration` fades every weight change under it |
 | `StateMachine{ Initial, States, Transitions }` | One active state; transitions are ordered, first match wins, `"*"` matches any source, at most one per machine per tick; `Duration` is the crossfade; `Interruptible = false` blocks other transitions until its duration passes |
 | `Layer{ Child, Mask, MaskDescendants, Additive, Priority, Weight, WeightParameter }` | Child output on a bone mask at a priority, override or additive |
-| `Slot(name)` | Where game code plays one-shot actions with `PlayAction`, on the enclosing layer's mask and priority |
+| `Slot(name)` | Where game code plays actions with `PlayAction`, on the enclosing layer's mask and priority; one action per slot, `Cancel` stops every other slot's action |
 | `Empty()` | Nothing; every track under a state that becomes empty fades out |
 | `Output(layers)` | The root: the first layer is the base; a `Tier` parameter of `"Coarse"` evaluates the base only |
+
+Zero weight: a blend space whose parameter is missing or not finite, or whose
+weights sum to zero, plays its `Fallback` when given and its first point
+otherwise; a `Select` without `Fallback` does not compile. `Empty()` as a
+fallback silences a blend on purpose.
 
 Conditions are tables whose present fields must all hold: `Parameter` with
 `Equals`, `NotEquals`, `Above` or `Below`; `AfterTime` (seconds in the source
@@ -225,11 +236,15 @@ Behaviour:
   composite weight, so an interrupted crossfade starts where it is.
 - Weight and speed changes below a small threshold are not sent; a steady
   character makes no calls.
-- Marker-driven gameplay connects to track signals through `ConnectMarker`;
-  they fire from the authoritative clock regardless of graph tier.
+- Marker-driven gameplay connects through `ConnectMarker`, which covers graph
+  tracks and every action track, including ones loaded later. Markers fire from
+  the authoritative clock regardless of graph tier. One occurrence is forwarded
+  per sync group, from its heaviest playing track (ties to the lower binding);
+  none from graph tracks while a playing full-body action sits in a slot above
+  their priority; none from an action after it was stopped, replaced or
+  cancelled, even while it fades out.
 
-`BlendSpace2D`, `Select`, a zero-weight fallback child and `graph:Describe()`
-in Studio's character inspector are not built.
+`graph:Describe()` in Studio's character inspector is not built.
 
 Games build their own graphs with the same library, for NPCs with no
 `Humanoid` or for doors and props.
@@ -240,26 +255,49 @@ Games build their own graphs with the same library, for NPCs with no
 compiles one plan per world and keeps one runtime per character, in `ctx.Graph`
 when the engine provides it and otherwise in a weak table keyed by animator.
 Parameters: `State` (`ctx.State`), `Speed` (horizontal speed of
-`ctx.Velocity`), `ClimbSpeed`, `VerticalSpeed`, `Grounded`, `Tier`.
+`ctx.Velocity`), `MoveX` and `MoveZ` (that velocity in the character's frame,
+right and forward), `ClimbSpeed`, `VerticalSpeed`, `Grounded`, `Tier`. Facing
+is `ctx.CFrame`, else `ctx.Intent.FacingDirection`, else the `Humanoid`'s
+`RootPart`; a character facing away from its movement (shift lock, first
+person) strafes or backpedals.
 
 | `CharacterState` | Graph state | Clip |
 |---|---|---|
 | `Idle`, or `Running` below 0.5 studs/s | `Idle` | `Idle` (looped) |
-| `Running` | `Move` | `Walk` and `Run` blended by speed (6 to 14), speed-matched, sync group `Locomotion` |
+| `Running` | `Move` | `BlendSpace2D` over `MoveX`, `MoveZ`: `Walk` (0, 6), `Run` (0, 14), `WalkBackward` (0, -6), `StrafeLeft` (-6, 0), `StrafeRight` (6, 0); speed-matched, sync group `Locomotion` |
 | `Jumping` | `Jump` | `Jump` |
 | `Freefall` | `Fall` | `Fall` (looped) |
 | `Landed` | `Land` | `Land`, then `Move` or `Idle` |
 | `Climbing` | `Climb` | `Climb`, rate from vertical speed |
 | `Dead` | `Dead` | none; every track fades out |
 
-Plus an `UpperBody` layer at `Action` priority holding the empty `Action` slot.
+Plus an `UpperBody` layer at `Action` priority holding the `Action` slot
+(masked to `Animate.UpperBody`) and a `FullBody` layer at `Override` priority
+holding the `FullBody` slot (no mask).
+
+```lua
+Animate.PlayAction(character, "Reload")                        -- upper body over locomotion
+Animate.PlayAction(character, "Stun", { Slot = "FullBody" })   -- whole body; cancels other slots
+Animate.StopAction(character, "Action", 0.1)
+```
+
+`PlayAction(character, clip, options)` takes a clip name (default clips and
+`SetClip` overrides) or an `Animation`, and `Slot`, `FadeTime`, `Looped`,
+`Speed`, `Weight`, `Cancel` (default true for `FullBody` only); it returns the
+track, or nil before the character's first step. A stun-like override is a
+`FullBody` action: it hides locomotion and its markers until it ends, and the
+cancelled upper-body action never resumes or fires a later marker.
 `Animate.SetGraph(node)` replaces the graph and `Animate.SetClip(name,
-animation)` one clip for every character; `Animate.GetRuntime(character)`
-hands game code the runtime for `PlayAction` and `ConnectMarker`.
+animation)` one clip for every character; either rebuilds each runtime once,
+dropping its marker connections and actions. `Animate.GetRuntime(character)`
+hands game code the runtime for `ConnectMarker` and `Describe`.
 
 `PlayerModule.Animations` builds the clips procedurally in Luau on first use
-(`Idle`, `Walk`, `Run`, `Jump`, `Fall`, `Land`, `Climb`; `Footstep` markers on
-walk, run and climb contacts and at the start of `Land`) and keeps them in
+(`Idle`, `Walk`, `Run`, `WalkBackward`, `StrafeLeft`, `StrafeRight`, `Jump`,
+`Fall`, `Land`, `Climb`, and the action examples `Reload` (upper body, `Grab`
+and `Release` markers) and `Stun` (full body); `Footstep` markers at a quarter
+and three quarters of every locomotion and climb cycle and at the start of
+`Land`) and keeps them in
 `ReplicatedStorage.DefaultAnimations`, one `AnimationBuffer` per clip shared by
 every character; a world that already holds that folder uses what is there.
 `Animations.Set(name, animation)` swaps one. An `Idle2` variant, `Sit`, the
@@ -311,9 +349,13 @@ palette upload.
 ## Tests and profiling
 
 Suites: `engine.scene.animation` (tracks, markers, masks, sync, buffer
-authoring), `engine.render.animation` (sampling, additive, palettes), Luau
-suites for `AnimationGraph` (blend weights, transitions, fallback, slot
-actions, track reuse). Error cases: invalid mask, empty mask, unknown marker
+authoring), `engine.render.animation` (sampling, additive, palettes),
+`engine.scripthost.animationgraph` (Luau: blend weights in 1D and 2D, select,
+fallback, transitions, slot actions, facing, track reuse) and
+`engine.game.animate` (the run, strafe, reload and stun slice through
+`RefreshClipTimelines`, `AdvanceAnimationTracks` and the signal barrier:
+footsteps never closer than a stride or further than one apart, none under the
+stun, a cancelled reload's later marker never fires). Error cases: invalid mask, empty mask, unknown marker
 name, clip with bad joint names, sync group with mismatched loop flags.
 
 Profile: tracks sampled per frame and per tier, `Animate` time per character,

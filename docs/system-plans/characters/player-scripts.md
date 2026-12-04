@@ -301,8 +301,11 @@ fresh table: `Character`, `Animator` (under the `Humanoid`), `Graph` (a
 per-character table the runtime keeps until the humanoid is gone), `State`,
 `StateElapsed`, `Velocity`, `Grounded`, `DeltaTime` and `Tier`. The default
 builds one `AnimationGraph` runtime per character on first call from
-`PlayerModule.Animations` and drives it from `State`, horizontal speed and
-`Tier`. Details in [animation.md](animation.md#default-controllers).
+`PlayerModule.Animations` and drives it from `State`, the velocity in the
+character's frame (facing from `CFrame`, `Intent.FacingDirection` or the root
+part) and `Tier`. Game code plays actions with `Animate.PlayAction(character,
+clip, options)` and `Animate.StopAction`. Details in
+[animation.md](animation.md#default-controllers).
 
 ## `StarterCharacterScripts`
 

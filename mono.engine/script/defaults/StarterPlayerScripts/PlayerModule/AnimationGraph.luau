@@ -16,9 +16,9 @@
 --           Initial = "Idle",
 --           States = {
 --               Idle = G.Clip("Idle", { Looped = true }),
---               Move = G.BlendSpace1D("Speed", {
---                   { Value = 6, Node = G.Clip("Walk", { Looped = true, SpeedParameter = "Speed", ReferenceSpeed = 8 }) },
---                   { Value = 14, Node = G.Clip("Run", { Looped = true, SpeedParameter = "Speed", ReferenceSpeed = 16 }) },
+--               Move = G.BlendSpace2D("MoveX", "MoveZ", {
+--                   { X = 0, Y = 6, Node = G.Clip("Walk", { Looped = true, SpeedParameter = "Speed", ReferenceSpeed = 8 }) },
+--                   { X = 6, Y = 0, Node = G.Clip("StrafeRight", { Looped = true, SpeedParameter = "Speed", ReferenceSpeed = 8 }) },
 --               }, { SyncGroup = "Locomotion" }),
 --           },
 --           Transitions = {
@@ -29,13 +29,20 @@
 --       G.Layer({ Child = G.Slot("Action"), Mask = { "Torso", "Head", "LeftShoulder", "RightShoulder" }, Priority = "Action" }),
 --   }), clips)                                  -- clips: { [string]: Animation }
 --   local runtime = G.New(plan, animator)       -- per character
---   G.Update(runtime, { Speed = 12 }, dt)       -- per tick
+--   G.Update(runtime, { Speed = 12, MoveX = 0, MoveZ = 12 }, dt)   -- per tick
 --
 -- Nodes:
 --   Clip(name, options)            one track: Looped, Speed, SpeedParameter / ReferenceSpeed
 --                                  (rate = parameter / reference), SyncGroup, Priority
 --   BlendSpace1D(param, points)    linear weights between the two points around the
 --                                  parameter, clamped at the ends; weights sum to 1
+--   BlendSpace2D(px, py, points)   polar gradient-band weights over points at (X, Y):
+--                                  each point's influence falls off toward every other
+--                                  point by radius and by angle, then weights normalise
+--                                  to 1; outside the points the nearest ones hold
+--   Select(param, cases, options)  the case whose Value equals the parameter, else
+--                                  options.Fallback (required); options.Duration fades
+--                                  every weight change under it
 --   StateMachine(definition)       one active state; ordered transitions, first match
 --                                  wins, "*" matches any source, at most one transition
 --                                  per machine per tick, Duration is the crossfade, a
@@ -47,13 +54,20 @@
 --   Empty()                        contributes nothing; every track under it fades out
 --   Output(layers)                 the root: the first layer is the base, the rest stack
 --
+-- Zero weight: a blend space whose parameter is missing or not finite, or whose
+-- weights sum to zero, plays options.Fallback when given and its first point
+-- otherwise; a Select without a Fallback does not compile. No blend outputs
+-- nothing by accident; Empty() as a fallback says so on purpose.
+--
 -- Conditions are tables whose present fields must all hold: Parameter with Equals,
 -- NotEquals, Above or Below; AfterTime (seconds in the source state); And (more
 -- conditions); Test (a function of parameters and time in state).
 --
 -- Per-character state (`Runtime`) is a few small arrays; the plan is frozen and
--- shared. Marker events reach game code through `ConnectMarker`, which connects a
--- handler to every loaded track's GetMarkerReachedSignal.
+-- shared. Marker events reach game code through `ConnectMarker`, which forwards
+-- one occurrence per sync group (from its heaviest playing track), none from
+-- graph tracks hidden by a playing full-body action at a higher priority, and
+-- none from an action after it was stopped or replaced.
 local AnimationGraph = {}
 
 -- Track changes smaller than this are not sent.
@@ -64,6 +78,14 @@ local BLEND_FADE = 0.1
 -- Clip rate limits for speed-matched clips.
 local MINIMUM_RATE = 0.25
 local MAXIMUM_RATE = 2.5
+-- How strongly angle counts against radius in BlendSpace2D (one radian of
+-- turn weighs as much as doubling the speed).
+local ANGLE_SCALE = 2
+local PI = math.pi
+local TAU = 2 * math.pi
+
+-- Priority order, for deciding which full-body action hides which track.
+local RANK: { [string]: number } = { Core = 0, Idle = 1, Movement = 2, Action = 3, Override = 4 }
 
 export type Parameters = { [string]: any }
 
@@ -91,6 +113,27 @@ export type BlendPoint = {
 	Node: Node,
 }
 
+export type BlendPoint2D = {
+	X: number,
+	Y: number,
+	Node: Node,
+}
+
+export type Case = {
+	Value: any,
+	Node: Node,
+}
+
+export type BlendOptions = {
+	SyncGroup: string?,
+	Fallback: Node?,
+}
+
+export type SelectOptions = {
+	Fallback: Node,
+	Duration: number?,
+}
+
 export type ClipOptions = {
 	Looped: boolean?,
 	Speed: number?,
@@ -116,12 +159,26 @@ export type LayerDefinition = {
 	WeightParameter: string?,
 }
 
+export type ActionOptions = {
+	FadeTime: number?,
+	Looped: boolean?,
+	Speed: number?,
+	Weight: number?,
+	-- Stops the actions playing in every other slot first.
+	Cancel: boolean?,
+}
+
 export type Node = {
-	Kind: "Clip" | "BlendSpace1D" | "StateMachine" | "Layer" | "Slot" | "Empty" | "Output",
+	Kind: "Clip" | "BlendSpace1D" | "BlendSpace2D" | "Select" | "StateMachine" | "Layer" | "Slot" | "Empty" | "Output",
 	Name: string?,
 	Options: ClipOptions?,
 	Parameter: string?,
+	ParameterY: string?,
 	Points: { BlendPoint }?,
+	Points2D: { BlendPoint2D }?,
+	Cases: { Case }?,
+	Fallback: Node?,
+	Duration: number?,
 	SyncGroup: string?,
 	Machine: StateMachineDefinition?,
 	Layer: LayerDefinition?,
@@ -148,7 +205,15 @@ type Compiled = {
 	SpeedParameter: string?,
 	ReferenceSpeed: number,
 	Parameter: string?,
+	ParameterY: string?,
 	Values: { number },
+	ValuesY: { number },
+	Magnitudes: { number },
+	Angles: { number },
+	Cases: { any },
+	Fallback: Compiled?,
+	Duration: number,
+	Owned: { number },
 	Children: { Compiled },
 	Machine: number,
 	Initial: string,
@@ -165,6 +230,8 @@ export type Plan = {
 	Root: Compiled,
 	Machines: { Compiled },
 	Slots: { [string]: LayerDefinition },
+	-- Binding indices per sync group, ascending.
+	Groups: { [string]: { number } },
 }
 
 type MachineState = {
@@ -176,6 +243,19 @@ type MachineState = {
 type Action = {
 	Animation: Instance,
 	Track: AnimationTrack,
+	Slot: string,
+}
+
+-- One `ConnectMarker` registration; action tracks loaded later join it.
+type MarkerHandler = {
+	Name: string,
+	Handler: (clip: string) -> (),
+	Connections: { RBXScriptConnection },
+}
+
+export type MarkerConnection = {
+	Disconnect: (self: MarkerConnection) -> (),
+	Connected: boolean,
 }
 
 export type Runtime = {
@@ -189,6 +269,9 @@ export type Runtime = {
 	Speeds: { number },
 	Machines: { MachineState },
 	Actions: { [string]: { Action } },
+	-- The action each slot last played and has not stopped.
+	Current: { [string]: Action },
+	Markers: { MarkerHandler },
 	Calls: number,
 }
 
@@ -198,8 +281,40 @@ function AnimationGraph.Clip(name: string, options: ClipOptions?): Node
 	return { Kind = "Clip", Name = name, Options = options or {} }
 end
 
-function AnimationGraph.BlendSpace1D(parameter: string, points: { BlendPoint }, options: { SyncGroup: string? }?): Node
-	return { Kind = "BlendSpace1D", Parameter = parameter, Points = points, SyncGroup = options and options.SyncGroup }
+function AnimationGraph.BlendSpace1D(parameter: string, points: { BlendPoint }, options: BlendOptions?): Node
+	return {
+		Kind = "BlendSpace1D",
+		Parameter = parameter,
+		Points = points,
+		SyncGroup = options and options.SyncGroup,
+		Fallback = options and options.Fallback,
+	}
+end
+
+function AnimationGraph.BlendSpace2D(
+	parameterX: string,
+	parameterY: string,
+	points: { BlendPoint2D },
+	options: BlendOptions?
+): Node
+	return {
+		Kind = "BlendSpace2D",
+		Parameter = parameterX,
+		ParameterY = parameterY,
+		Points2D = points,
+		SyncGroup = options and options.SyncGroup,
+		Fallback = options and options.Fallback,
+	}
+end
+
+function AnimationGraph.Select(parameter: string, cases: { Case }, options: SelectOptions): Node
+	return {
+		Kind = "Select",
+		Parameter = parameter,
+		Cases = cases,
+		Fallback = options and options.Fallback,
+		Duration = options and options.Duration,
+	}
 end
 
 function AnimationGraph.StateMachine(definition: StateMachineDefinition): Node
@@ -239,7 +354,15 @@ local function blank(kind: string): Compiled
 		SpeedParameter = nil,
 		ReferenceSpeed = 1,
 		Parameter = nil,
+		ParameterY = nil,
 		Values = {},
+		ValuesY = {},
+		Magnitudes = {},
+		Angles = {},
+		Cases = {},
+		Fallback = nil,
+		Duration = 0,
+		Owned = {},
 		Children = {},
 		Machine = 0,
 		Initial = "",
@@ -252,7 +375,31 @@ local function blank(kind: string): Compiled
 	}
 end
 
-local function compileNode(node: Node, context: Context): Compiled
+local function finite(value: any): boolean
+	return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
+end
+
+local compileNode: (Node, Context) -> Compiled
+
+-- The binding indices compiled while `body` runs.
+local function owned(context: Context, body: () -> ()): { number }
+	local first = #context.Plan.Bindings + 1
+	body()
+	local indices = {}
+	for index = first, #context.Plan.Bindings do
+		table.insert(indices, index)
+	end
+	return indices
+end
+
+-- Compiles a blend's optional fallback under the blend's sync group.
+local function compileFallback(node: Node, out: Compiled, context: Context)
+	if node.Fallback ~= nil then
+		out.Fallback = compileNode(node.Fallback, context)
+	end
+end
+
+function compileNode(node: Node, context: Context): Compiled
 	local kind = node.Kind
 	local out = blank(kind)
 	if kind == "Clip" then
@@ -271,8 +418,14 @@ local function compileNode(node: Node, context: Context): Compiled
 			Additive = layer ~= nil and layer.Additive == true,
 			SyncGroup = options.SyncGroup or context.SyncGroup,
 		}
+		assert(RANK[binding.Priority] ~= nil, `AnimationGraph: unknown priority '{binding.Priority}'`)
 		table.insert(context.Plan.Bindings, binding)
 		out.Binding = #context.Plan.Bindings
+		if binding.SyncGroup ~= nil then
+			local group = context.Plan.Groups[binding.SyncGroup] or {}
+			context.Plan.Groups[binding.SyncGroup] = group
+			table.insert(group, out.Binding)
+		end
 		out.Speed = options.Speed or 1
 		out.SpeedParameter = options.SpeedParameter
 		out.ReferenceSpeed = options.ReferenceSpeed or 1
@@ -285,12 +438,51 @@ local function compileNode(node: Node, context: Context): Compiled
 		context.SyncGroup = node.SyncGroup or outer
 		local previous = -math.huge
 		for _, point in points do
-			assert(point.Value > previous, "AnimationGraph: BlendSpace1D points must ascend")
+			assert(finite(point.Value) and point.Value > previous, "AnimationGraph: BlendSpace1D points must ascend")
 			previous = point.Value
 			table.insert(out.Values, point.Value)
 			table.insert(out.Children, compileNode(point.Node, context))
 		end
+		compileFallback(node, out, context)
 		context.SyncGroup = outer
+	elseif kind == "BlendSpace2D" then
+		local points = node.Points2D :: { BlendPoint2D }
+		assert(#points > 0, "AnimationGraph: a BlendSpace2D needs at least one point")
+		out.Parameter = node.Parameter
+		out.ParameterY = node.ParameterY
+		local outer = context.SyncGroup
+		context.SyncGroup = node.SyncGroup or outer
+		for index, point in points do
+			assert(finite(point.X) and finite(point.Y), "AnimationGraph: BlendSpace2D points must be finite")
+			for other = 1, index - 1 do
+				assert(
+					points[other].X ~= point.X or points[other].Y ~= point.Y,
+					`AnimationGraph: BlendSpace2D has two points at ({point.X}, {point.Y})`
+				)
+			end
+			table.insert(out.Values, point.X)
+			table.insert(out.ValuesY, point.Y)
+			table.insert(out.Magnitudes, math.sqrt(point.X * point.X + point.Y * point.Y))
+			table.insert(out.Angles, math.atan2(point.Y, point.X))
+			table.insert(out.Children, compileNode(point.Node, context))
+		end
+		compileFallback(node, out, context)
+		context.SyncGroup = outer
+	elseif kind == "Select" then
+		local cases = node.Cases :: { Case }
+		assert(node.Fallback ~= nil, "AnimationGraph: a Select needs a Fallback for values no case matches")
+		out.Parameter = node.Parameter
+		out.Duration = node.Duration or 0
+		out.Owned = owned(context, function()
+			for index, case in cases do
+				for other = 1, index - 1 do
+					assert(cases[other].Value ~= case.Value, `AnimationGraph: Select has two cases for '{case.Value}'`)
+				end
+				table.insert(out.Cases, case.Value)
+				table.insert(out.Children, compileNode(case.Node, context))
+			end
+			compileFallback(node, out, context)
+		end)
 	elseif kind == "StateMachine" then
 		local machine = node.Machine :: StateMachineDefinition
 		assert(machine.States[machine.Initial] ~= nil, "AnimationGraph: the Initial state is not a state")
@@ -304,13 +496,9 @@ local function compileNode(node: Node, context: Context): Compiled
 		end
 		table.sort(names)
 		for _, name in names do
-			local first = #context.Plan.Bindings + 1
-			out.States[name] = compileNode(machine.States[name], context)
-			local owned = {}
-			for index = first, #context.Plan.Bindings do
-				table.insert(owned, index)
-			end
-			out.StateBindings[name] = owned
+			out.StateBindings[name] = owned(context, function()
+				out.States[name] = compileNode(machine.States[name], context)
+			end)
 		end
 		for _, transition in machine.Transitions or {} do
 			assert(
@@ -355,6 +543,9 @@ local function freeze(node: Compiled)
 	for _, child in node.States do
 		freeze(child)
 	end
+	if node.Fallback ~= nil then
+		freeze(node.Fallback)
+	end
 	seal(node)
 end
 
@@ -362,15 +553,19 @@ end
 -- Animation instances. The plan is frozen and may be shared by any number of
 -- characters.
 function AnimationGraph.Compile(root: Node, clips: { [string]: Instance }): Plan
-	local plan: Plan = { Bindings = {}, Root = blank("Empty"), Machines = {}, Slots = {} }
+	local plan: Plan = { Bindings = {}, Root = blank("Empty"), Machines = {}, Slots = {}, Groups = {} }
 	plan.Root = compileNode(root, { Plan = plan, Clips = clips, Layer = nil, SyncGroup = nil })
 	freeze(plan.Root)
 	for _, binding in plan.Bindings do
 		seal(binding)
 	end
+	for _, group in plan.Groups do
+		seal(group)
+	end
 	seal(plan.Bindings)
 	seal(plan.Machines)
 	seal(plan.Slots)
+	seal(plan.Groups)
 	seal(plan)
 	return plan
 end
@@ -407,6 +602,8 @@ function AnimationGraph.New(plan: Plan, animator: Instance): Runtime
 		Speeds = {},
 		Machines = {},
 		Actions = {},
+		Current = {},
+		Markers = {},
 		Calls = 0,
 	}
 	for index, binding in plan.Bindings do
@@ -488,14 +685,55 @@ local function stepMachine(node: Compiled, state: MachineState, parameters: Para
 	return nil
 end
 
-local function evaluate(
-	runtime: Runtime,
-	node: Compiled,
-	weight: number,
-	fade: number,
-	parameters: Parameters,
-	deltaTime: number
-)
+-- An angle in [-pi, pi).
+local function wrap(angle: number): number
+	return (angle + PI) % TAU - PI
+end
+
+-- Point `index`'s unnormalised polar gradient-band weight at a sample of
+-- `magnitude` and `angle`: the smallest, over every other point, of how far
+-- the sample still is from that point's side, by radius (relative to the pair's
+-- mean radius) and by angle. A point at the origin has no angle.
+local function bandWeight(node: Compiled, index: number, magnitude: number, angle: number): number
+	local magnitudes, angles = node.Magnitudes, node.Angles
+	local mi, ai = magnitudes[index], angles[index]
+	local weight = 1
+	for other = 1, #magnitudes do
+		if other ~= index then
+			local mj = magnitudes[other]
+			local mean = (mi + mj) * 0.5
+			local radialIJ = if mean > 0 then (mj - mi) / mean else 0
+			local radialIP = if mean > 0 then (magnitude - mi) / mean else 0
+			local angleIJ, angleIP = 0, 0
+			if mi > 0 and mj > 0 then
+				angleIJ = wrap(angles[other] - ai)
+				if magnitude > 0 then
+					angleIP = wrap(angle - ai)
+				end
+				-- Opposite points: turn toward the sample.
+				if math.abs(angleIJ) > PI - 1e-6 then
+					angleIJ = if angleIP < 0 then -PI else PI
+				end
+			end
+			angleIJ *= ANGLE_SCALE
+			angleIP *= ANGLE_SCALE
+			local lengthSquared = radialIJ * radialIJ + angleIJ * angleIJ
+			if lengthSquared > 0 then
+				weight = math.min(weight, 1 - (radialIP * radialIJ + angleIP * angleIJ) / lengthSquared)
+			end
+		end
+	end
+	return math.max(weight, 0)
+end
+
+local evaluate: (Runtime, Compiled, number, number, Parameters, number) -> ()
+
+-- A blend with nothing to show plays its fallback, or its first point.
+local function fallBack(runtime: Runtime, node: Compiled, weight: number, fade: number, parameters: Parameters, deltaTime: number)
+	evaluate(runtime, node.Fallback or node.Children[1], weight, fade, parameters, deltaTime)
+end
+
+function evaluate(runtime: Runtime, node: Compiled, weight: number, fade: number, parameters: Parameters, deltaTime: number)
 	if weight <= 0 then
 		return
 	end
@@ -507,16 +745,17 @@ local function evaluate(
 		local speed = node.Speed
 		if node.SpeedParameter ~= nil then
 			local value = parameters[node.SpeedParameter]
-			local rate = if type(value) == "number" then value / node.ReferenceSpeed else 1
+			local rate = if finite(value) then value / node.ReferenceSpeed else 1
 			speed = math.clamp(rate, MINIMUM_RATE, MAXIMUM_RATE) * node.Speed
 		end
 		runtime.Speeds[index] = speed
 	elseif kind == "BlendSpace1D" then
 		local values = node.Values
-		local raw = parameters[node.Parameter :: string]
-		local value = if type(raw) == "number" then raw else values[1]
+		local value = parameters[node.Parameter :: string]
 		local count = #values
-		if count == 1 or value <= values[1] then
+		if not finite(value) then
+			fallBack(runtime, node, weight, fade, parameters, deltaTime)
+		elseif count == 1 or value <= values[1] then
 			evaluate(runtime, node.Children[1], weight, fade, parameters, deltaTime)
 		elseif value >= values[count] then
 			evaluate(runtime, node.Children[count], weight, fade, parameters, deltaTime)
@@ -531,6 +770,45 @@ local function evaluate(
 				end
 			end
 		end
+	elseif kind == "BlendSpace2D" then
+		local x = parameters[node.Parameter :: string]
+		local y = parameters[node.ParameterY :: string]
+		if not finite(x) or not finite(y) then
+			fallBack(runtime, node, weight, fade, parameters, deltaTime)
+			return
+		end
+		local magnitude = math.sqrt(x * x + y * y)
+		local angle = math.atan2(y, x)
+		local total = 0
+		for index = 1, #node.Children do
+			total += bandWeight(node, index, magnitude, angle)
+		end
+		if total <= 0 then
+			fallBack(runtime, node, weight, fade, parameters, deltaTime)
+			return
+		end
+		for index, child in node.Children do
+			local share = bandWeight(node, index, magnitude, angle)
+			if share > 0 then
+				evaluate(runtime, child, weight * share / total, fade, parameters, deltaTime)
+			end
+		end
+	elseif kind == "Select" then
+		local value = parameters[node.Parameter :: string]
+		local chosen = node.Fallback :: Compiled
+		for index, case in node.Cases do
+			if case == value then
+				chosen = node.Children[index]
+				break
+			end
+		end
+		local selectFade = math.max(fade, node.Duration)
+		if node.Duration > 0 then
+			for _, index in node.Owned do
+				runtime.Fades[index] = math.max(runtime.Fades[index], selectFade)
+			end
+		end
+		evaluate(runtime, chosen, weight, selectFade, parameters, deltaTime)
 	elseif kind == "StateMachine" then
 		local state = runtime.Machines[node.Machine]
 		local previous = state.Current
@@ -547,7 +825,7 @@ local function evaluate(
 		local scale = node.Weight
 		if node.WeightParameter ~= nil then
 			local value = parameters[node.WeightParameter]
-			scale = if type(value) == "number" then math.clamp(value, 0, 1) else 0
+			scale = if finite(value) then math.clamp(value, 0, 1) else 0
 		end
 		evaluate(runtime, node.Children[1], weight * scale, fade, parameters, deltaTime)
 	elseif kind == "Output" then
@@ -610,38 +888,93 @@ function AnimationGraph.Update(runtime: Runtime, parameters: Parameters, deltaTi
 	return runtime.Calls - before
 end
 
--- Plays `animation` in a slot, on a track loaded once per slot and animation
--- and configured with the slot's layer (mask, priority, blend mode).
-function AnimationGraph.PlayAction(runtime: Runtime, slot: string, animation: Instance, fade: number?, looped: boolean?): AnimationTrack
-	local layer = runtime.Plan.Slots[slot]
-	assert(layer ~= nil, `AnimationGraph: no slot named '{slot}'`)
-	local actions = runtime.Actions[slot]
-	if actions == nil then
-		actions = {}
-		runtime.Actions[slot] = actions
-	end
-	local track: AnimationTrack? = nil
-	for _, action in actions do
-		if action.Animation == animation then
-			track = action.Track
-		elseif action.Track.IsPlaying then
-			action.Track:Stop(fade)
+-- Marker forwarding.
+
+-- Whether a playing full-body action in a slot above `priority` hides a
+-- graph track.
+local function hidden(runtime: Runtime, priority: string): boolean
+	local rank = RANK[priority] or 0
+	for slot, action in runtime.Current do
+		local layer = runtime.Plan.Slots[slot]
+		if layer.Mask == nil and (RANK[layer.Priority or "Action"] or 0) > rank and action.Track.IsPlaying then
+			return true
 		end
 	end
-	if track == nil then
-		local loaded = (runtime.Animator:LoadAnimation(animation) :: any) :: AnimationTrack
-		configure(loaded, looped == true, layer.Priority or "Action", layer, nil)
-		table.insert(actions, { Animation = animation, Track = loaded })
-		track = loaded
-	end
-	local playing = track :: AnimationTrack
-	playing.Looped = looped == true
-	playing:Play(fade)
-	return playing
+	return false
 end
+
+-- Whether graph track `index` speaks for its sync group: the playing track
+-- with the highest current weight, ties to the lower binding.
+local function leads(runtime: Runtime, index: number): boolean
+	local group = runtime.Plan.Bindings[index].SyncGroup
+	if group == nil then
+		return true
+	end
+	local best, heaviest = 0, -1
+	for _, other in runtime.Plan.Groups[group] do
+		local track = runtime.Tracks[other]
+		if track.IsPlaying and track.WeightCurrent > heaviest then
+			best, heaviest = other, track.WeightCurrent
+		end
+	end
+	return best == index
+end
+
+local function connectAction(runtime: Runtime, entry: MarkerHandler, action: Action)
+	local clip = action.Animation.Name
+	table.insert(
+		entry.Connections,
+		action.Track:GetMarkerReachedSignal(entry.Name):Connect(function()
+			if runtime.Current[action.Slot] == action then
+				entry.Handler(clip)
+			end
+		end)
+	)
+end
+
+-- Connects `handler(clip)` to the named marker on every track the graph
+-- loaded and every action track, now or later. Markers fire from the
+-- authoritative track clock; see the header for which occurrences forward.
+function AnimationGraph.ConnectMarker(runtime: Runtime, name: string, handler: (clip: string) -> ()): MarkerConnection
+	local entry: MarkerHandler = { Name = name, Handler = handler, Connections = {} }
+	for index, track in runtime.Tracks do
+		local binding = runtime.Plan.Bindings[index]
+		local clip = binding.Clip
+		table.insert(
+			entry.Connections,
+			track:GetMarkerReachedSignal(name):Connect(function()
+				if leads(runtime, index) and not hidden(runtime, binding.Priority) then
+					handler(clip)
+				end
+			end)
+		)
+	end
+	for _, actions in runtime.Actions do
+		for _, action in actions do
+			connectAction(runtime, entry, action)
+		end
+	end
+	table.insert(runtime.Markers, entry)
+	local connection = { Connected = true } :: MarkerConnection
+	function connection.Disconnect(self: MarkerConnection)
+		self.Connected = false
+		for _, each in entry.Connections do
+			each:Disconnect()
+		end
+		table.clear(entry.Connections)
+		local at = table.find(runtime.Markers, entry)
+		if at ~= nil then
+			table.remove(runtime.Markers, at)
+		end
+	end
+	return connection
+end
+
+-- Actions.
 
 -- Stops whatever plays in a slot.
 function AnimationGraph.StopAction(runtime: Runtime, slot: string, fade: number?)
+	runtime.Current[slot] = nil
 	for _, action in runtime.Actions[slot] or {} do
 		if action.Track.IsPlaying then
 			action.Track:Stop(fade)
@@ -649,25 +982,57 @@ function AnimationGraph.StopAction(runtime: Runtime, slot: string, fade: number?
 	end
 end
 
--- Connects `handler(clip)` to the named marker on every track the graph
--- loaded. Markers fire from the authoritative track clock.
-function AnimationGraph.ConnectMarker(runtime: Runtime, name: string, handler: (clip: string) -> ()): { RBXScriptConnection }
-	local connections = {}
-	for index, track in runtime.Tracks do
-		local clip = runtime.Plan.Bindings[index].Clip
-		table.insert(
-			connections,
-			track:GetMarkerReachedSignal(name):Connect(function()
-				handler(clip)
-			end)
-		)
+-- Plays `animation` in a slot, on a track loaded once per slot and animation
+-- and configured with the slot's layer (mask, priority, blend mode). Whatever
+-- else played in the slot stops; with `Cancel`, so does every other slot.
+function AnimationGraph.PlayAction(runtime: Runtime, slot: string, animation: Instance, options: ActionOptions?): AnimationTrack
+	local layer = runtime.Plan.Slots[slot]
+	assert(layer ~= nil, `AnimationGraph: no slot named '{slot}'`)
+	local settings: ActionOptions = options or {}
+	local fade = settings.FadeTime
+	if settings.Cancel then
+		for other in runtime.Actions do
+			if other ~= slot then
+				AnimationGraph.StopAction(runtime, other, fade)
+			end
+		end
 	end
-	return connections
+	local actions = runtime.Actions[slot]
+	if actions == nil then
+		actions = {}
+		runtime.Actions[slot] = actions
+	end
+	local chosen: Action? = nil
+	for _, action in actions do
+		if action.Animation == animation then
+			chosen = action
+		elseif action.Track.IsPlaying then
+			action.Track:Stop(fade)
+		end
+	end
+	if chosen == nil then
+		local loaded = (runtime.Animator:LoadAnimation(animation) :: any) :: AnimationTrack
+		configure(loaded, settings.Looped == true, layer.Priority or "Action", layer, nil)
+		local made: Action = { Animation = animation, Track = loaded, Slot = slot }
+		table.insert(actions, made)
+		for _, entry in runtime.Markers do
+			connectAction(runtime, entry, made)
+		end
+		chosen = made
+	end
+	local action = chosen :: Action
+	action.Track.Looped = settings.Looped == true
+	action.Track:Play(fade, settings.Weight, settings.Speed)
+	runtime.Current[slot] = action
+	return action.Track
 end
 
 -- The active state of every machine (in compile order), the weight each clip
--- was given this tick, and how many tracks the graph holds.
-function AnimationGraph.Describe(runtime: Runtime): { States: { string }, Weights: { [string]: number }, Tracks: number }
+-- was given this tick, the action playing in each slot, and how many tracks
+-- the graph holds.
+function AnimationGraph.Describe(
+	runtime: Runtime
+): { States: { string }, Weights: { [string]: number }, Actions: { [string]: string }, Tracks: number }
 	local states = {}
 	for _, state in runtime.Machines do
 		table.insert(states, state.Current)
@@ -676,11 +1041,23 @@ function AnimationGraph.Describe(runtime: Runtime): { States: { string }, Weight
 	for index, binding in runtime.Plan.Bindings do
 		weights[binding.Clip] = (weights[binding.Clip] or 0) + runtime.Applied[index]
 	end
-	return { States = states, Weights = weights, Tracks = #runtime.Tracks }
+	local actions: { [string]: string } = {}
+	for slot, action in runtime.Current do
+		if action.Track.IsPlaying then
+			actions[slot] = action.Animation.Name
+		end
+	end
+	return { States = states, Weights = weights, Actions = actions, Tracks = #runtime.Tracks }
 end
 
--- Stops and removes every track the graph loaded.
+-- Stops and removes every track the graph loaded and every marker handler.
 function AnimationGraph.Destroy(runtime: Runtime)
+	for _, entry in runtime.Markers do
+		for _, connection in entry.Connections do
+			connection:Disconnect()
+		end
+	end
+	table.clear(runtime.Markers)
 	for _, track in runtime.Tracks do
 		track:Stop(0)
 		track:Destroy()
@@ -692,6 +1069,7 @@ function AnimationGraph.Destroy(runtime: Runtime)
 	end
 	table.clear(runtime.Tracks)
 	table.clear(runtime.Actions)
+	table.clear(runtime.Current)
 end
 
 return AnimationGraph
