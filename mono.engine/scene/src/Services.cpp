@@ -1259,6 +1259,37 @@ namespace engine::scene {
 
 	size_t SyncReplicate(Store &store) {
 		ENGINE_PROFILE_CAT("scene.SyncReplicate", core::ProfileCategory::ECS);
+
+		// The walk reads parents (a reparent writes `Hierarchy`), which rows
+		// carry `Hierarchy`, `InstanceClass`, `ClientLocal` and
+		// `WithholdDescendants`, the values of `Replicate` and `ServiceComponent`,
+		// and the class table's locality flags. A store where none of those moved
+		// since its last walk has nothing to sync. Physics moving bodies between
+		// tables (sleep, contact tags) does not count. Remembered per thread and
+		// per store; a miss only costs a walk.
+		static thread_local std::unordered_map<uint64_t, std::array<uint64_t, 7>> walked;
+		const std::array<ecs::ComponentId, 6> read{
+			ecs::Components::Of<ecs::Hierarchy>(),
+			ecs::Components::Of<ecs::InstanceClass>(),
+			ecs::Components::Of<ecs::ClientLocal>(),
+			ecs::Components::Of<ecs::WithholdDescendants>(),
+			ecs::Components::Of<ecs::Replicate>(),
+			ecs::Components::Of<ServiceComponent>(),
+		};
+		bool trusted = true;
+		for (const ecs::ComponentId id : read)
+			trusted = trusted && !store.ComponentMutationEscaped(id);
+		const auto current = [&] {
+			std::array<uint64_t, 7> key{Classes::Revision()};
+			for (size_t at = 0; at < read.size(); at++)
+				key[at + 1] = store.ComponentMutationVersion(read[at]);
+			return key;
+		};
+		if (trusted) {
+			const auto found = walked.find(store.Identity());
+			if (found != walked.end() && found->second == current()) return 0;
+		}
+
 		const auto allowed = ClientVisibleServiceClasses();
 
 		// One walk down from every root. Each instance's answer is its own
@@ -1298,6 +1329,12 @@ namespace engine::scene {
 			store.Set(entity, ecs::Replicate{});
 		for (const Entity entity : detach)
 			store.Remove<ecs::Replicate>(entity);
+		if (trusted) {
+			// A store seen once and gone is a few bytes; the table is cleared
+			// rather than allowed to grow without bound.
+			if (walked.size() > 256) walked.clear();
+			walked[store.Identity()] = current();
+		}
 		return attach.size() + detach.size();
 	}
 
