@@ -1054,21 +1054,15 @@ namespace client {
 			return;
 		}
 		if (!next.ProceedSent) {
-			if (!next.Connection->Admitted() || !next.Connection->Joined() || !next.Camera) {
-				next.ProceedBlocker = "destination-connection-or-camera";
+			if (!next.Connection->Admitted() || !next.Connection->Joined()) {
+				next.ProceedBlocker = "destination-connection";
 				return;
 			}
-			if (!presentationReady) {
-				next.ProceedBlocker = "presentation";
-				return;
-			}
-			if (!PortalSuccessorDrawable()) {
-				next.ProceedBlocker = "successor-eye-image";
-				return;
-			}
-			// Proceed starts authority preparation. It is not permission to replace
-			// the retained image, which remains selected until the destination sends
-			// a sealed, observed readiness fence in its later Ready response.
+			// Render readiness is this client's and never holds the server's
+			// transfer: the source's body waits sealed for Proceed. The successor
+			// eye starts here and the retained image stays selected until the
+			// destination's sealed readiness fence in its later Ready response.
+			(void)PortalSuccessorDrawable();
 			game::PortalSessionMessage proceed;
 			proceed.Kind = game::PortalSessionKind::Proceed;
 			proceed.Attempt = next.Offer.Attempt;
