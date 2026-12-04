@@ -3,6 +3,7 @@
 
 #include "fixtures/ReplicationRemote.hpp"
 
+#include <engine/script/SourceCache.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -227,8 +228,21 @@ TEST_CASE(
 	auto runtime = engine::script::MakeRuntime(viewer.World, engine::script::Language::Luau, limits);
 	REQUIRE(runtime != nullptr);
 	const Entity playerScripts = viewer.World.FindFirstChild(viewer.Mine, "PlayerScripts");
-	REQUIRE(viewer.World.FindFirstChild(playerScripts, "DemoCamera") != engine::ecs::NULL_ENTITY);
-	REQUIRE(runtime->RunNewScripts(engine::script::ClientScriptsIn(viewer.World)) >= 1);
+	const Entity companion = viewer.World.FindFirstChild(playerScripts, "DemoCamera");
+	REQUIRE(companion != engine::ecs::NULL_ENTITY);
+	// The companion's program row can land after its instance (the join also
+	// carries the default PlayerModule's sources), and a replica skips a script
+	// without one until it arrives, so wait for it before starting scripts.
+	REQUIRE(viewer.Wait(
+		[&] {
+			engine::core::Name path;
+			std::string text, error;
+			return engine::script::ReadProgram(viewer.World, companion, path, text, error);
+		},
+		3000
+	));
+	// The companion and the engine's PlayerScriptsLoader.
+	REQUIRE(runtime->RunNewScripts(engine::script::ClientScriptsIn(viewer.World)) == 2);
 	INFO(runtime->LastError());
 
 	auto *input = viewer.World.ResourceMutable<engine::scene::InputState>();
