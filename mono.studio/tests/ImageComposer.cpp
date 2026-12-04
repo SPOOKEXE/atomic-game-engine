@@ -3,6 +3,7 @@
 #include "AssetPublication.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Paths.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -11,6 +12,7 @@
 #include <fstream>
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <iterator>
 
 TEST_SUITE_ID("studio.imagecomposer")
 TEST_DEPENDS("engine.imagegraph.document")
@@ -703,4 +705,33 @@ TEST_CASE("a PBR set bakes each output named after a slot into that slot", "[stu
 	// Dynamic mode needs a current live publication.
 	state.StaticApply = false;
 	CHECK_FALSE(studio::ApplyImageComposerSet(state, host));
+}
+
+TEST_CASE("the galaxy triangle demo's graph opens and evaluates in the composer", "[studio][imagecomposer]") {
+	const auto script =
+		engine::core::Paths::Base().parent_path() / "assets/examples/scripts/PBRGalaxyTriangle.luau";
+	std::ifstream file(script);
+	REQUIRE(file.good());
+	const std::string text{std::istreambuf_iterator<char>(file), {}};
+	const auto begin = text.find("[==[");
+	const auto end = text.find("]==]", begin);
+	REQUIRE(begin != std::string::npos);
+	REQUIRE(end != std::string::npos);
+	Document document;
+	engine::imagegraph::Diagnostic diagnostic;
+	REQUIRE(engine::imagegraph::Read(text.substr(begin + 4, end - begin - 4), document, diagnostic));
+	studio::ImageComposerState state;
+	studio::InitialiseImageComposer(state);
+	INFO(diagnostic.Message);
+	REQUIRE(studio::LoadImageComposerDocument(state, document, diagnostic));
+	CHECK(state.Outputs.size() == 4);
+	CHECK(state.Parameters.size() == 4);
+	studio::ImageComposerHost host;
+	for (const char *output : {"TextureID", "NormalMap"}) {
+		state.SelectedOutput = output;
+		INFO(output << ": " << state.Error);
+		REQUIRE(studio::RefreshImageComposer(state, host));
+		CHECK(state.Preview.Width == 512);
+		CHECK(state.Preview.Height == 512);
+	}
 }

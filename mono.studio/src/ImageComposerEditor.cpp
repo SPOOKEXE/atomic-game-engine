@@ -57,14 +57,31 @@ namespace studio {
 		}
 		state.StaticApply = false;
 		std::string graph = reference.Name;
+		std::string document;
 		if (reference.Kind == engine::imagegraph::ReferenceKind::Instance && Universe &&
 			SelectionWorld.IsValid())
 			Universe->Enter(SelectionWorld, [&](engine::ecs::Store &store) {
 				store.Each<const engine::scene::ImageGraph>([&](engine::ecs::Entity,
 																const engine::scene::ImageGraph &item) {
-					if (item.InstanceKey.Text() == reference.Name) graph = std::string(item.Graph.Text());
+					if (item.InstanceKey.Text() != reference.Name) return;
+					graph = std::string(item.Graph.Text());
+					document = item.Document;
 				});
 			});
+		// A script-authored graph carries its own document; edits stay in the
+		// Composer until saved as a project or published.
+		if (!document.empty()) {
+			engine::imagegraph::Document parsed;
+			engine::imagegraph::Diagnostic diagnostic;
+			if (!engine::imagegraph::Read(document, parsed, diagnostic) ||
+				!LoadImageComposerDocument(state, parsed, diagnostic)) {
+				state.Error = diagnostic.Message;
+				return;
+			}
+			state.SelectedOutput = reference.Output;
+			state.Notice = "Editing script graph " + reference.Name + " for " + property;
+			return;
+		}
 		if (!graph.ends_with(".aimagegraph")) {
 			state.Error = "no saved graph behind " + value;
 			return;

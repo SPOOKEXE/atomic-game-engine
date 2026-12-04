@@ -6901,7 +6901,7 @@ namespace studio {
 		void ReleaseImageComposerPreview();
 		void ApplyImageComposerPending();
 		// Shows the composer aimed at one image slot of the selection. A slot
-		// holding a graph opens that graph's saved project; one holding a texture
+		// holding a graph opens its script document or its saved project; one holding a texture
 		// is set up to bake back into that texture.
 		void OpenImageComposerFor(std::string_view property, std::string_view value);
 		// The slot and value OpenImageComposerFor recorded, taken by the next DrawImageComposer.
