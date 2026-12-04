@@ -137,7 +137,7 @@ Use a project-relative source such as `effects/fire.imagegraph`. Runtime graph a
 
 `--live-imagegraphs` keeps the graph live as `.aimagegraph`; `--only SOURCE` selects one source and its live graph texture closure. `--input` and `--output` are required. Publish the cooked graph and source textures through the existing signed content flow. The ordinary static bake remains the path when a single `.atex` image is wanted.
 
-Live graph sources resolve to exact `.atex` assets after cooking. The graph asset is opaque signed content. The runtime admits verified graph content before parsing it. Graphs cannot recursively use another graph as a source.
+Live graph sources resolve to exact `.atex` assets after cooking. The graph asset is opaque signed content. The runtime admits verified graph content before parsing it. A source can call a saved `.imagegraph#output`; cooking bakes that call into an ordinary `.atex` dependency. Cyclic calls are refused.
 
 ## use a graph in a world
 

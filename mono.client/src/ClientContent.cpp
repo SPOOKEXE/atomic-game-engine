@@ -382,7 +382,8 @@ namespace client {
 				ENGINE_PROFILE_CAT("content.demand.references", engine::core::ProfileCategory::Assets);
 				RequestWantedContent(content, worlds);
 			}
-		}
+		} else
+			RecordGraphReferences(content, worlds);
 
 		{
 			// Apply completions between frames, outside render passes.
@@ -851,6 +852,30 @@ namespace client {
 			CollectWantedContent(store, content.Wanted);
 			content.GraphReferences[owner.Id()].clear();
 		});
+	}
+
+	void
+	Client::RecordGraphReferences(ContentSession &content, std::span<const engine::world::WorldId> worlds) {
+		std::vector<engine::core::Name> wanted;
+		for (const engine::world::WorldId world : worlds) {
+			if (!world.IsValid()) continue;
+			const auto owner = Universe_->NameOf(world);
+			bool changed = false;
+			Universe_->Enter(world, [&](engine::ecs::Store &store) {
+				const uint64_t revision = WantedContentRevision(store);
+				auto &scanned = content.GraphScannedAtRevision[world.Index];
+				if (scanned == revision) return;
+				scanned = revision;
+				changed = true;
+				wanted.clear();
+				CollectWantedContent(store, wanted);
+			});
+			if (!changed) continue;
+			content.GraphReferences[owner.Id()].clear();
+			// Only references: a plain asset name waits for the catalogue.
+			for (const engine::core::Name &name : wanted)
+				if (engine::imagegraph::IsReference(name.Text())) RequestAsset(content, name, owner);
+		}
 	}
 
 	void

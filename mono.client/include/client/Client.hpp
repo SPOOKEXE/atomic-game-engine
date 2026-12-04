@@ -356,6 +356,11 @@ namespace client {
 		// @param world The world to scan. A world with no valid id is skipped.
 		void ScanWantedContent(ContentSession &content, engine::world::WorldId world);
 
+		// Records which image slots name image graphs before the catalogue is
+		// ready. A script-authored graph needs no catalogue, so it should draw
+		// even when the content origin never answers.
+		void RecordGraphReferences(ContentSession &content, std::span<const engine::world::WorldId> worlds);
+
 		// Asks for one asset, once.
 		//
 		// @param texture The name. An invalid one, or one already asked for, is
@@ -1083,6 +1088,10 @@ namespace client {
 			};
 			std::unordered_map<uint64_t, AppliedGraph> AppliedGraphs;
 			std::unordered_map<uint32_t, uint64_t> ScannedAtRevision;
+			// Revision each world's image graph references were recorded at while
+			// the catalogue was not ready yet. Kept apart from ScannedAtRevision so
+			// the full demand scan still runs once the catalogue is ready.
+			std::unordered_map<uint32_t, uint64_t> GraphScannedAtRevision;
 			std::vector<engine::core::Name> Wanted;
 			std::vector<engine::core::Name> Owners;
 			std::vector<PackagedTexture> PackagedTextures;
