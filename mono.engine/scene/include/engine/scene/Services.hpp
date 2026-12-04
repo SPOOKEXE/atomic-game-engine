@@ -586,9 +586,11 @@ namespace engine::scene {
 		static void Observe(ecs::Store &store);
 
 		// `SelectVisibleToPlayer`, reusing the last answer when it still holds.
-		// When the tree changed, only new candidates and rows written since the
-		// last call are selected again, unless a written row has children or a
-		// `Replicate` row changed, which redoes the whole list.
+		// When the tree changed, only new candidates, rows written since the
+		// last call and rows whose own `Replicate` changed are selected again,
+		// with the whole subtree of any such row with children whose parent,
+		// name, class or `Replicate` changed. A clear that dropped a write
+		// redoes the whole list.
 		void Select(
 			const ecs::Store &store,
 			ecs::Entity player,
@@ -608,9 +610,11 @@ namespace engine::scene {
 		// per-row inputs, and both versions of the whole-list `Replicate` input.
 		std::array<uint64_t, 3> RowVersions{};
 		std::array<uint64_t, 2> ListVersions{};
-		// Each answered row's parent and name, beside `Instances`.
+		// Each answered row's parent, name and own `Replicate` (none, yes or
+		// no), beside `Instances`.
 		std::vector<ecs::Entity> Parents;
 		std::vector<core::Name> Names;
+		std::vector<uint8_t> Rows;
 		std::vector<ecs::Entity> Recompute;
 		std::vector<uint8_t> Recomputed;
 		ecs::Entity Player;

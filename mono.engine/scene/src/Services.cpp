@@ -1384,6 +1384,12 @@ namespace engine::scene {
 				store.ComponentChangeVersion<ecs::InstanceName>(),
 			};
 		}
+		// An instance's own `Replicate` as one byte: none, replicates, or withheld.
+		uint8_t ReplicateRow(const Store &store, Entity instance) {
+			const ecs::Replicate *row = store.Get<ecs::Replicate>(instance);
+			return row == nullptr ? 0 : (row->Replicates ? 1 : 2);
+		}
+
 		std::array<uint64_t, 2> VisibilityListVersions(const Store &store) {
 			return {
 				store.ComponentChangeVersion<ecs::Replicate>(),
@@ -1409,46 +1415,72 @@ namespace engine::scene {
 		const auto listVersions = VisibilityListVersions(store);
 		const auto byId = [](Entity left, Entity right) { return left.Id < right.Id; };
 		// In place only when every write since the last answer is still in the
-		// change lists (no clear dropped one) and no whole-list input moved.
-		bool incremental = same && listVersions == ListVersions &&
+		// change lists (no clear dropped one).
+		bool incremental = same &&
 						   store.ComponentClearedChangeVersion<ecs::Hierarchy>() <= RowVersions[0] &&
 						   store.ComponentClearedChangeVersion<ecs::InstanceClass>() <= RowVersions[1] &&
-						   store.ComponentClearedChangeVersion<ecs::InstanceName>() <= RowVersions[2];
+						   store.ComponentClearedChangeVersion<ecs::InstanceName>() <= RowVersions[2] &&
+						   store.ComponentClearedChangeVersion<ecs::Replicate>() <= ListVersions[0];
 		static thread_local std::vector<Entity> written;
+		static thread_local std::vector<Entity> roots;
 		if (incremental) {
 			written.clear();
+			roots.clear();
 			for (const auto changed :
 				 {store.ChangedEntitiesOf<ecs::Hierarchy>(),
 				  store.ChangedEntitiesOf<ecs::InstanceClass>(),
-				  store.ChangedEntitiesOf<ecs::InstanceName>()})
+				  store.ChangedEntitiesOf<ecs::InstanceName>(),
+				  store.ChangedEntitiesOf<ecs::Replicate>()})
 				written.insert(written.end(), changed.begin(), changed.end());
+			// A row gained or lost a `Replicate` without a write: compare each
+			// answered row's own `Replicate` with the one it was answered with.
+			if (listVersions[1] != ListVersions[1]) {
+				for (size_t at = 0; at < Instances.size(); at++)
+					if (store.Alive(Instances[at]) && ReplicateRow(store, Instances[at]) != Rows[at])
+						written.push_back(Instances[at]);
+			}
 			std::sort(written.begin(), written.end(), byId);
 			written.erase(std::unique(written.begin(), written.end()), written.end());
-			// A written row with children that changed its own parent or name
-			// may have moved a whole subtree, whose rows were not written
-			// themselves. Adding a child writes the parent too, so the write
-			// alone is not enough to say the subtree moved.
+			// A written row with children that changed its own parent, name,
+			// class or `Replicate` may have changed the answer for its whole
+			// subtree, whose rows were not written themselves. Adding a child
+			// writes the parent too, so the write alone is not enough to say
+			// the subtree moved. A row this cache never answered is a root
+			// whenever it has children.
+			const auto classes = store.ChangedEntitiesOf<ecs::InstanceClass>();
 			for (const Entity entity : written) {
 				if (!store.Alive(entity) || !store.HasChildren(entity)) continue;
 				const auto found = std::lower_bound(Instances.begin(), Instances.end(), entity, byId);
-				if (found == Instances.end() || *found != entity) continue;
-				const size_t at = static_cast<size_t>(found - Instances.begin());
-				if (store.ParentOf(entity) != Parents[at] || store.InstanceNameOf(entity) != Names[at]) {
-					incremental = false;
-					break;
+				if (found == Instances.end() || *found != entity) {
+					roots.push_back(entity);
+					continue;
 				}
+				const size_t at = static_cast<size_t>(found - Instances.begin());
+				if (store.ParentOf(entity) != Parents[at] || store.InstanceNameOf(entity) != Names[at] ||
+					ReplicateRow(store, entity) != Rows[at] ||
+					std::find(classes.begin(), classes.end(), entity) != classes.end())
+					roots.push_back(entity);
+			}
+			for (const Entity root : roots)
+				store.EachDescendant(root, [](Entity below) { written.push_back(below); });
+			if (!roots.empty()) {
+				std::sort(written.begin(), written.end(), byId);
+				written.erase(std::unique(written.begin(), written.end()), written.end());
 			}
 		}
 
 		static thread_local std::vector<Entity> parents;
 		static thread_local std::vector<core::Name> names;
+		static thread_local std::vector<uint8_t> rows;
 		parents.resize(instances.size());
 		names.resize(instances.size());
+		rows.resize(instances.size());
 		const auto record = [&](size_t index) {
 			const Entity instance = instances[index];
 			const bool alive = store.Alive(instance);
 			parents[index] = alive ? store.ParentOf(instance) : NULL_ENTITY;
 			names[index] = alive ? store.InstanceNameOf(instance) : core::Name{};
+			rows[index] = alive ? ReplicateRow(store, instance) : uint8_t{0};
 		};
 		if (incremental) {
 			Recompute.clear();
@@ -1462,6 +1494,7 @@ namespace engine::scene {
 					accepted[index] = Accepted[previous];
 					parents[index] = Parents[previous];
 					names[index] = Names[previous];
+					rows[index] = Rows[previous];
 				} else {
 					Recompute.push_back(instance);
 					record(index);
@@ -1489,6 +1522,7 @@ namespace engine::scene {
 		Accepted.assign(accepted.begin(), accepted.end());
 		Parents.assign(parents.begin(), parents.end());
 		Names.assign(names.begin(), names.end());
+		Rows.assign(rows.begin(), rows.end());
 	}
 
 	Entity PlayerOwning(const Store &store, Entity instance) {

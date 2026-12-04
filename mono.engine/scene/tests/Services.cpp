@@ -922,6 +922,23 @@ TEST_CASE("the client visibility cache updates a changed tree in place", "[scene
 	store.ClearChanges();
 	REQUIRE(store.SetParent(group, workspace));
 	check();
+
+	// A subtree withheld and shown again: only its root's `Replicate` changed.
+	const auto set = [&](const char *property, bool value) {
+		for (const auto &described : Classes::Describe(store.ClassOf(group)).Properties)
+			if (described.Name == Name(property)) REQUIRE(described.Set(store, group, &value));
+	};
+	store.ClearChanges();
+	set("ReplicateDescendants", false);
+	check();
+	store.ClearChanges();
+	set("ReplicateDescendants", true);
+	check();
+	store.ClearChanges();
+	set("Replicates", false);
+	check();
+	set("Replicates", true);
+	check();
 }
 
 TEST_CASE(
