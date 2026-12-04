@@ -31,6 +31,10 @@ namespace engine::script {
 			const Entity plate = store.CreateInstance(gui::GuiClass("BillboardGui"), NAMEPLATE_NAME);
 			const Entity label = store.CreateInstance(gui::GuiClass("TextLabel"), "DisplayName");
 			if (plate == ecs::NULL_ENTITY || label == ecs::NULL_ENTITY) return ecs::NULL_ENTITY;
+			// Derived every tick from the player, so a clone, a save or a portal
+			// transfer of the character leaves it behind and the host that owns
+			// the copy makes its own.
+			store.Set(plate, ecs::NotArchivable{});
 			auto *billboard = store.GetMutable<gui::Billboard>(plate);
 			billboard->Adornee = anchor;
 			billboard->PlayerToHideFrom = player;

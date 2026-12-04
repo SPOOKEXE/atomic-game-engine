@@ -571,8 +571,11 @@ namespace engine::scene {
 				const std::string held = body.Nodes.back().Key;
 				bool valid = true;
 				size_t childIndex = 0;
+				// A non-archivable child is runtime-made (a nameplate) and stays
+				// behind, as it does in a clone; the destination makes its own.
 				store.EachChild(entity, [&](Entity child) {
-					if (valid) valid = self(self, child, held + "/" + std::to_string(childIndex++), held);
+					if (!valid || store.Has<ecs::NotArchivable>(child)) return;
+					valid = self(self, child, held + "/" + std::to_string(childIndex++), held);
 				});
 				return valid;
 			};
