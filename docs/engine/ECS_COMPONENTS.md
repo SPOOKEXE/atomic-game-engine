@@ -252,6 +252,7 @@ state until v0.19.
 | `scene.ImageGraph` | 80 | 8 | yes | . | . | . | On an `ImageGraph` instance: the signed graph asset, world-unique key, selected output, typed input overrides and local revision the client watches to resolve ordinary image outputs. |
 | `scene.InputState` | 96 | 8 | yes | yes | . | . | Resource: this host's keyboard, mouse and focus state for the current frame, with last-frame copies and sticky press edges. It is a machine's own input, never another's. |
 | `scene.IntValue` | 8 | 8 | yes | yes | . | . | The signed 64-bit integer stored by an `IntValue` instance. |
+| `scene.JointAdmission` | 24 | 8 | yes | . | . | . | Resource: the joint row count, the rows left out past the physics joint cap and the highest entity id solved, recounted by physics every scheduled tick and read by each joint's `Active`. |
 | `scene.JointInstance` | 80 | 8 | yes | yes | . | . | The two parts, local C0 and C1 frames, and enabled state shared by legacy rigid joints such as Weld. |
 | `scene.LODAuto` | 36 | 4 | yes | . | . | . | Automatically produced coarse mesh artifacts, their triangle ratios, generation strategy, level count, projected quad-area target, and optional final billboard texture. On a container its policy reaches every drawable descendant without a nearer row. |
 | `scene.LODCustom` | 36 | 4 | yes | . | . | . | Per-level authored mesh overrides and an optional final billboard texture. Nil fields inherit the matching `scene.LODAuto` field and valid fields take precedence. |
@@ -430,4 +431,4 @@ state until v0.19.
 
 ---
 
-337 components registered by the engine, 0 without a purpose line.
+344 components registered by the engine, 0 without a purpose line.
