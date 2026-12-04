@@ -557,6 +557,55 @@ TEST_CASE("weather GPU generated words agree with canonical CPU samples", "[rend
 			}
 		}
 	}
+
+	// Each shaping control changes the generated words and still matches the CPU sample.
+	const auto generate = [&](const scene::WeatherCompute &edited) {
+		const auto editedCompiled = weather::Compile(edited);
+		REQUIRE(editedCompiled);
+		const auto time = weather::ResolveTime(weather::InitialAnchor(editedCompiled->Definition), 0);
+		REQUIRE(time);
+		auto *command = SDL_AcquireGPUCommandBuffer(device);
+		REQUIRE(command);
+		REQUIRE(RecordWeatherField(
+			command,
+			pipeline.get(),
+			cells.get(),
+			pages.get(),
+			WeatherUniformsOf(editedCompiled->Definition, *time, *grid)
+		));
+		REQUIRE(SDL_SubmitGPUCommandBuffer(command));
+		const auto words = Download(device, cells.get(), grid->CellCount);
+		for (uint32_t index = 0; index < grid->CellCount; ++index) {
+			const weather::CellCoordinate coordinate{
+				grid->Origin.X + int32_t(index % grid->Dimensions.x) * int32_t(grid->Stride),
+				grid->Origin.Y +
+					int32_t((index / grid->Dimensions.x) % grid->Dimensions.y) * int32_t(grid->Stride),
+				grid->Origin.Z +
+					int32_t(index / (grid->Dimensions.x * grid->Dimensions.y)) * int32_t(grid->Stride)
+			};
+			const auto expected = weather::Evaluate(editedCompiled->Definition, *time, coordinate);
+			for (uint32_t lane = 0; lane < 8; ++lane)
+				REQUIRE(((words[index][lane / 4] >> (8 * (lane % 4))) & 255u) == expected.Codes[lane]);
+		}
+		return words;
+	};
+	const auto reference = generate(controls);
+	const std::array<void (*)(scene::WeatherCompute &), 8> edits{
+		[](scene::WeatherCompute &edited) { edited.VapourMixingRatio = .005f; },
+		[](scene::WeatherCompute &edited) { edited.TemperatureVariationCelsius = 24; },
+		[](scene::WeatherCompute &edited) { edited.PressureVariationHectopascals = 30; },
+		[](scene::WeatherCompute &edited) { edited.TurbulenceMetresPerSecond = 14; },
+		[](scene::WeatherCompute &edited) { edited.ShearMetresPerSecond = -20; },
+		[](scene::WeatherCompute &edited) { edited.LiftMetresPerSecond = 12; },
+		[](scene::WeatherCompute &edited) { edited.FeatureCells = 8; },
+		[](scene::WeatherCompute &edited) { edited.GrowthRate = 1; }
+	};
+	for (size_t edit = 0; edit < edits.size(); ++edit) {
+		INFO("edit=" << edit);
+		auto edited = controls;
+		edits[edit](edited);
+		CHECK(generate(edited) != reference);
+	}
 }
 
 TEST_CASE("a stale cloud shadow map waits one frame before it rebuilds", "[render][gpu][weather][.]") {
