@@ -36,6 +36,34 @@ It also fixes two live defects that the shared view will own afterwards:
 
 Those fixes ship first (phase 0) and do not wait for the library.
 
+## NodeCanvas look and the node manager, against node-graph-template
+
+The built-in classes and `NodeGraph.Manager` were built to the reference in
+`node-graph-template` (its `index.html`, README and PLAN). Each template feature
+and where it lives here:
+
+| Template feature | Here |
+|---|---|
+| Node card: icon chip, title, state glyph, subtitle, progress, meta line | `NodeCanvasNodeStyle` and `NodeCanvasNodeStatus`, drawn by `NodeCanvasChrome` |
+| Selected or running glow, drop shadow, rounded body | Node backdrop and overlay, `CornerRadius` |
+| Typed ports, colour per type, refused drop shown in red | `NodeCanvasPort`, `NodeCanvasPortStyle`, the pull overlay |
+| On-node slider, number, text, toggle, select, colour | `NodeCanvasWidget` (number also drags) |
+| Per-step sub-state rows | `NodeWidgetKind::Step`, `Manager:SetSteps` |
+| Badges (resolution, `cached`, timing) | `NodeCanvasNodeStyle::Badge` |
+| `+` on every wire to insert inline | `NodeCanvasLinkStyle::ShowInsertButton`, `InsertRequested` with the link, `Manager:Splice` |
+| Port dragged to empty space opens a filtered palette | `InsertRequested` with the port, the manager and view palettes |
+| Groups that move their members | `NodeCanvasGroup`, `Manager:Group` and `Ungroup` |
+| Compress a selection into a custom node, expand it, save as a type | `Manager:Compress`, `Expand`, `SaveAsTemplate` |
+| Undo, redo, copy, paste, duplicate, delete, fit | The canvas editor; wires keep their look and waypoints |
+| Save and load | `Manager:Serialize` and `Load`, `Graph:Save` and `Load` |
+| Dot grid, zoom to cursor, pan, marquee select | `NodeCanvasStyle`, the canvas router |
+
+Beyond the template: waypoints on wires (`NodeCanvasWaypoint`), value tags at
+waypoints or mid-wire (`ValueText`, filled by `NodeGraph.Runner` for a view),
+wire routes and dashes, and a `Rows` layout so a node made by hand needs no
+positions. The template's inspector panels, Types tab and terrain evaluator are
+editor and domain pieces, not canvas elements.
+
 ## Goals
 
 1. One model for typed ports, node definitions, links and type compatibility.
