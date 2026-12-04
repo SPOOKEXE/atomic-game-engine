@@ -6,12 +6,14 @@
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/StoreFwd.hpp>
 #include <engine/replication/Audit.hpp>
+#include <engine/replication/Poses.hpp>
 #include <engine/replication/Protocol.hpp>
 #include <engine/replication/Submission.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <optional>
 #include <span>
@@ -183,6 +185,13 @@ namespace engine::replication {
 		//
 		// @since v0.19
 		size_t ParallelClientThreshold = 8;
+
+		// The component sent by the pose lane to receivers that decode it. Its
+		// wire form must be `POSE_CODE_BYTES` long, as `Poses.hpp` describes;
+		// an invalid name or any other component keeps every row generic.
+		//
+		// @since v0.26
+		core::Name PoseComponent = core::Name("scene.Transform");
 	};
 
 	// How the authority notices that a component's value moved.
@@ -776,6 +785,13 @@ namespace engine::replication {
 
 	  private:
 		static constexpr size_t NOWHERE = static_cast<size_t>(-1);
+		static constexpr uint32_t NO_POSE = UINT32_MAX;
+
+		// One changed pose and its wire code.
+		struct PoseRow {
+			uint64_t Entity = 0;
+			PoseCode Code{};
+		};
 
 		// One entity's value for one component, from the sender's side.
 		//
@@ -837,6 +853,10 @@ namespace engine::replication {
 			// The same for a whole span, in one sort rather than one per entity.
 			void EmplaceAll(std::span<const uint64_t> entities);
 
+			// Adds every entity of an ascending list that is not already here,
+			// in one merge. An existing row is left as it is, as `Emplace` does.
+			void EmplaceSorted(std::span<const uint64_t> entities);
+
 			void Erase(uint64_t entity);
 
 			// Erases every entity in an **ascending** span, in one pass.
@@ -896,6 +916,9 @@ namespace engine::replication {
 
 		  private:
 			std::vector<Row> Rows;
+
+			// `EmplaceSorted`'s output, kept for its capacity.
+			std::vector<Row> Merged;
 
 			// Where `SelectRecovering` resumes, as an entity handle rather than
 			// a position - `Client::AuditCursor`'s rule, and for its reason:
@@ -1070,6 +1093,33 @@ namespace engine::replication {
 			// `SIZE_MAX` for a caller that has never said. See `SetAllowance`.
 			size_t AllowanceBytes = SIZE_MAX;
 
+			// The pose lane for this client: whether it decodes poses, its slots
+			// and the codes carried by publications it has not acknowledged.
+			// See `Poses.hpp`.
+			//
+			// A slot is bound once a publication carrying its `Bind` entry is
+			// acknowledged, and its baseline is the code carried by the newest
+			// acknowledged publication that sent it.
+			struct PoseSlot {
+				uint64_t Entity = 0;
+				bool Bound = false;
+				bool HasBase = false;
+				uint64_t BaseRevision = 0;
+				PoseCode Base{};
+			};
+			struct PoseSent {
+				uint64_t Revision = 0;
+				uint64_t Entity = 0;
+				uint32_t Slot = 0;
+				bool Bind = false;
+				PoseCode Code{};
+			};
+			bool PosesAccepted = false;
+			std::vector<PoseSlot> PoseSlots;
+			std::unordered_map<uint64_t, uint32_t> PoseSlotOf;
+			std::vector<uint32_t> FreePoseSlots;
+			std::deque<PoseSent> PosesSent;
+
 			// Entities owed an overlay because one of their rows is larger than
 			// any delta message.
 			//
@@ -1113,6 +1163,10 @@ namespace engine::replication {
 			float Hint = 0.0f;
 			bool Initial = false;
 			bool Removed = false;
+
+			// Index into `Lane::Poses` for a pose-lane row, whose bytes are a
+			// whole entry and carry no entity handle.
+			uint32_t Pose = NO_POSE;
 		};
 
 		// How much of a delta a packing pass got onto the wire.
@@ -1192,6 +1246,18 @@ namespace engine::replication {
 			bool Sendable = false;
 
 			bool Resource = false;
+
+			// Whether this slot is `AuthoritySettings::PoseComponent` with a
+			// wire form the pose lane can carry.
+			bool Pose = false;
+
+			// The pose slot's changed rows this tick, ascending by entity, with
+			// rows the slot's suppressor covers left out and every code encoded
+			// once for all clients. The store and change version they were
+			// built at let another authority over the same store copy them.
+			std::vector<PoseRow> Poses;
+			uint64_t PosesIdentity = 0;
+			uint64_t PosesVersion = 0;
 
 			// This tick's changed rows, for a slot whose detection reads the
 			// store's dirty bits. Empty for a signed slot, which carries its
@@ -1300,6 +1366,9 @@ namespace engine::replication {
 			std::vector<Candidate> Candidates;
 			std::vector<uint32_t> Order;
 			//@}
+
+			// What each pose-lane candidate sends, recorded once it is placed.
+			std::vector<Client::PoseSent> Poses;
 
 			// One score per *entity* per client, indexed against `Bearing`.
 			//
@@ -1581,6 +1650,35 @@ namespace engine::replication {
 		void Prioritise(Lane &lane, ClientId client, uint64_t tick);
 		Placement Pack(Lane &lane, Client &client, const Delta &delta, size_t messageLimit);
 		void Record(Lane &lane, Client &client, const Placement &placed, uint64_t tick);
+
+		// Writes one pose-lane entry for `entity` into `into`, binding a slot
+		// when the entity has none. Called from a worker; touches only the
+		// client and the lane.
+		//
+		// @return An index into `Lane::Poses`, or `NO_POSE` when the row must
+		//         go the generic way.
+		uint32_t OfferPose(
+			Lane &lane, Client &client, ecs::Entity entity, const PoseCode &code, core::ByteWriter &into
+		) const;
+
+		// One value's pose code through its wire form.
+		//
+		// @return `false` when the wire form is not `POSE_CODE_BYTES` long.
+		static bool EncodePose(const ecs::TypeDescriptor &descriptor, const void *value, PoseCode &code);
+
+		// Builds `Crossing::Poses` for the pose slot from this tick's changed
+		// runs, or copies it from a `shared` authority that already did.
+		void GatherPoses(ecs::Store &store, std::span<Authority *const> shared);
+
+		// Frees the slots of entities the client no longer holds.
+		static void ReleasePoses(Client &client, std::span<const ecs::Entity> entities);
+
+		// Takes the codes publication `revision` carried as the client's
+		// baselines, and its bindings as held.
+		static void AcknowledgePoses(Client &client, uint64_t revision);
+
+		// Forgets every slot, so each pose binds again.
+		static void ResetPoses(Client &client);
 		void EmitStructure(Client &client, const Structure &structure);
 
 		// Asks `Refinement` about the rows near enough to the front to contend,

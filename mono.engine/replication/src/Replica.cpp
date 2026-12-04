@@ -268,7 +268,30 @@ namespace engine::replication {
 		return ApplyStatus::Ok;
 	}
 
-	ApplyStatus Replica::Apply(ecs::Store &store, const replication::Delta &delta) {
+	bool Replica::ExpandPoses(replication::Delta &delta, uint64_t revision, bool &whole) {
+		for (ComponentDelta &component : delta.Components) {
+			if (component.PoseCount == 0) continue;
+			const ecs::ComponentId id = ecs::Components::Find(component.Component);
+			if (!id.IsValid()) return false;
+			const ecs::TypeDescriptor &descriptor = ecs::Components::Describe(id);
+			if (!descriptor.Wire.Present() || descriptor.Wire.Size != POSE_CODE_BYTES) return false;
+
+			size_t missed = 0;
+			const size_t before = component.Entities.size();
+			if (!Poses_.Read(
+					component.Poses, component.PoseCount, revision, component.Entities, component.Values, missed
+				))
+				return false;
+			Stats_.Poses += component.Entities.size() - before;
+			Stats_.PoseMisses += missed;
+			if (missed > 0) whole = false;
+			component.Poses.clear();
+			component.PoseCount = 0;
+		}
+		return true;
+	}
+
+	ApplyStatus Replica::Apply(ecs::Store &store, replication::Delta &delta) {
 		ENGINE_PROFILE_CAT("replica.delta", core::ProfileCategory::Network);
 
 		if (!Joined_) {
@@ -292,6 +315,12 @@ namespace engine::replication {
 		// bytes as one coming down, and the only difference is whether the
 		// sender was allowed to say it. Authority entity values are accepted;
 		// resource values must also respect the reliable channel's accepted tick.
+		bool posesWhole = true;
+		if (!ExpandPoses(delta, revision, posesWhole)) {
+			Stats_.Malformed++;
+			return ApplyStatus::Malformed;
+		}
+
 		std::vector<core::Name> resources;
 		const WriteOutcome outcome = WriteComponents(store, delta, {}, [&](core::Name component) {
 			if (ResourceTick(component) > revision) return false;
@@ -305,7 +334,7 @@ namespace engine::replication {
 		if (outcome.Status != ApplyStatus::Ok) {
 			return outcome.Status;
 		}
-		const bool whole = outcome.Whole;
+		const bool whole = outcome.Whole && posesWhole;
 
 		// **A parent that could not be linked joins the queue that already
 		// exists for exactly this.** `Arriving_` holds an entity out of the tree
@@ -654,7 +683,10 @@ namespace engine::replication {
 		}
 
 		core::ByteWriter writer;
-		WriteMessage(writer, replication::Applied{Applied_, ConsumedInput_, AppliedRevision_});
+		WriteMessage(
+			writer,
+			replication::Applied{Applied_, ConsumedInput_, AppliedRevision_, AcceptPoses_ ? LANE_POSES : uint8_t{0}}
+		);
 		return {writer.Bytes().begin(), writer.Bytes().end()};
 	}
 

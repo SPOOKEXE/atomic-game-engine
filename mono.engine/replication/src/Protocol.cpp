@@ -138,6 +138,8 @@ namespace engine::replication {
 			WriteEntities(writer, component.Entities);
 			WriteBytes(writer, component.Values);
 			WriteEntities(writer, component.Removed);
+			writer.WriteUInt32(component.PoseCount);
+			WriteBytes(writer, component.Poses);
 		}
 	}
 
@@ -220,6 +222,7 @@ namespace engine::replication {
 		writer.WriteUInt64(applied.Tick);
 		writer.WriteUInt64(applied.Revision);
 		writer.WriteUInt64(applied.ConsumedInput);
+		writer.WriteUInt8(applied.Lanes);
 	}
 
 	bool ReadMessage(core::ByteReader &reader, Message &message) {
@@ -309,6 +312,13 @@ namespace engine::replication {
 					!ReadEntities(reader, component.Removed)) {
 					return false;
 				}
+				// Every entry is at least a slot byte and a header byte.
+				component.PoseCount = reader.ReadUInt32();
+				if (reader.Failed() || component.PoseCount > MAXIMUM_ENTRIES ||
+					!ReadBytes(reader, component.Poses) ||
+					component.Poses.size() < static_cast<size_t>(component.PoseCount) * 2) {
+					return false;
+				}
 				read.Delta.Components.push_back(std::move(component));
 			}
 			break;
@@ -334,6 +344,8 @@ namespace engine::replication {
 			read.Applied.Tick = reader.ReadUInt64();
 			read.Applied.Revision = reader.ReadUInt64();
 			read.Applied.ConsumedInput = reader.ReadUInt64();
+			read.Applied.Lanes = reader.ReadUInt8();
+			if (reader.Failed()) return false;
 			break;
 
 		case MessageKind::Identify:

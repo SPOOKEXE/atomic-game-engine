@@ -85,6 +85,9 @@ namespace engine::replication {
 
 		constexpr size_t ENTRY_OVERHEAD = 100;
 
+		// Pose-lane sends kept for one client while it has not acknowledged them.
+		constexpr size_t MAXIMUM_POSES_SENT = 1u << 20;
+
 		size_t WireBytes(const ecs::TypeDescriptor &descriptor) {
 			return descriptor.Wire.Present() ? descriptor.Wire.Size : descriptor.Size;
 		}
@@ -154,6 +157,21 @@ namespace engine::replication {
 			),
 			Rows.end()
 		);
+	}
+
+	void Authority::OutstandingSet::EmplaceSorted(std::span<const uint64_t> entities) {
+		if (entities.empty()) return;
+		Merged.clear();
+		Merged.reserve(Rows.size() + entities.size());
+		size_t at = 0;
+		for (const uint64_t entity : entities) {
+			while (at < Rows.size() && Rows[at].Entity < entity)
+				Merged.push_back(Rows[at++]);
+			if (at < Rows.size() && Rows[at].Entity == entity) continue;
+			Merged.push_back(Row{entity, Outstanding{}});
+		}
+		Merged.insert(Merged.end(), Rows.begin() + static_cast<ptrdiff_t>(at), Rows.end());
+		Rows.swap(Merged);
 	}
 
 	void Authority::OutstandingSet::Erase(uint64_t entity) {
@@ -534,6 +552,7 @@ namespace engine::replication {
 				crossing.Descriptor = nullptr;
 				crossing.Sendable = false;
 				crossing.Resource = false;
+				crossing.Pose = false;
 				crossing.Changed.clear();
 				crossing.ObservedFull = false;
 
@@ -582,6 +601,8 @@ namespace engine::replication {
 					);
 				} else {
 					crossing.Sendable = true;
+					crossing.Pose = !crossing.Resource && name == Settings_.PoseComponent &&
+									descriptor.Wire.Present() && descriptor.Wire.Size == POSE_CODE_BYTES;
 				}
 
 				Resolved.push_back(id);
@@ -890,6 +911,53 @@ namespace engine::replication {
 				crossing.ObservedStoreIdentity = store.Identity();
 				crossing.ObservedVersion = store.ComponentChangeVersion(crossing.Id);
 			}
+		}
+		GatherPoses(store, shared);
+	}
+
+	void Authority::GatherPoses(ecs::Store &store, std::span<Authority *const> shared) {
+		ENGINE_PROFILE_CAT("Authority::GatherPoses", core::ProfileCategory::Network);
+		for (size_t slot = 0; slot < Crossings.size(); slot++) {
+			Crossing &crossing = Crossings[slot];
+			crossing.Poses.clear();
+			if (!crossing.Pose || Detection[slot] != ChangeDetection::Observed) continue;
+			const ecs::ComponentId suppressor =
+				slot < ResolvedSuppressors.size() ? ResolvedSuppressors[slot] : ecs::ComponentId{};
+
+			// Another authority over this store has already encoded the same rows.
+			bool copied = false;
+			for (Authority *source : shared) {
+				if (source == this) continue;
+				for (size_t other = 0; other < source->Crossings.size() && !copied; ++other) {
+					const Crossing &candidate = source->Crossings[other];
+					const ecs::ComponentId theirs = other < source->ResolvedSuppressors.size()
+														? source->ResolvedSuppressors[other]
+														: ecs::ComponentId{};
+					if (!candidate.Pose || candidate.Id != crossing.Id || theirs != suppressor ||
+						candidate.PosesIdentity != store.Identity() ||
+						candidate.PosesVersion != crossing.ObservedVersion)
+						continue;
+					crossing.Poses = candidate.Poses;
+					copied = true;
+				}
+				if (copied) break;
+			}
+			crossing.PosesIdentity = store.Identity();
+			crossing.PosesVersion = crossing.ObservedVersion;
+			if (copied) continue;
+
+			for (const ColumnRun &run : crossing.Changed) {
+				for (size_t row = 0; row < run.Rows; row++) {
+					const ecs::Entity entity = run.Entities[row];
+					if (suppressor.IsValid() && store.HasComponent(entity, suppressor)) continue;
+					PoseRow pose{entity.Id, {}};
+					if (EncodePose(*crossing.Descriptor, run.Values + row * crossing.Descriptor->Size, pose.Code))
+						crossing.Poses.push_back(pose);
+				}
+			}
+			std::sort(crossing.Poses.begin(), crossing.Poses.end(), [](const PoseRow &left, const PoseRow &right) {
+				return left.Entity < right.Entity;
+			});
 		}
 	}
 
@@ -1401,6 +1469,9 @@ namespace engine::replication {
 		for (OutstandingSet &unconfirmed : client.Unconfirmed) {
 			unconfirmed.Clear();
 		}
+		// Every slot is bound again after a snapshot; a binding replaces
+		// whatever the receiver held in that slot.
+		ResetPoses(client);
 
 		// Cleared here rather than where it is read: a world blob carries every
 		// value at any size, so whatever the oversized list was asking for is
@@ -1704,12 +1775,14 @@ namespace engine::replication {
 		// exactly one index per candidate. Both answer the same question; only
 		// one of them reads memory in the order it is laid out, and this runs
 		// per client per tick over every row in the world.
+		// A pose-lane row carries no entity handle; any other row does.
 		size_t shortest = SIZE_MAX;
 		for (const Candidate &candidate : lane.Candidates) {
-			shortest = std::min(shortest, static_cast<size_t>(candidate.Bytes));
+			const size_t handle = candidate.Pose == NO_POSE ? sizeof(uint64_t) : 0;
+			shortest = std::min(shortest, handle + candidate.Bytes);
 		}
 
-		const size_t leastRow = sizeof(uint64_t) + (shortest == SIZE_MAX ? 0 : shortest);
+		const size_t leastRow = std::max<size_t>(1, shortest == SIZE_MAX ? sizeof(uint64_t) : shortest);
 		const size_t reachable = spend / leastRow + 1;
 
 		{
@@ -1759,7 +1832,8 @@ namespace engine::replication {
 		size_t carried = 0;
 		size_t spent = 0;
 		while (carried < ordered && spent < spend) {
-			spent += sizeof(uint64_t) + lane.Candidates[lane.Order[carried]].Bytes;
+			const Candidate &row = lane.Candidates[lane.Order[carried]];
+			spent += (row.Pose == NO_POSE ? sizeof(uint64_t) : 0) + row.Bytes;
 			carried++;
 		}
 
@@ -1906,7 +1980,8 @@ namespace engine::replication {
 		bool room = true;
 		for (size_t position = 0; room && position < lane.Order.size(); position++) {
 			const Candidate &candidate = lane.Candidates[lane.Order[position]];
-			const size_t perEntity = sizeof(uint64_t) + candidate.Bytes;
+			// A pose entry names its slot inside its own bytes.
+			const size_t perEntity = (candidate.Pose == NO_POSE ? sizeof(uint64_t) : 0) + candidate.Bytes;
 
 			size_t entry = lane.OpenEntry[candidate.Entry];
 			size_t needs = perEntity + (entry == NOWHERE ? ENTRY_OVERHEAD : 0);
@@ -1931,12 +2006,15 @@ namespace engine::replication {
 			}
 
 			ComponentDelta &into = piece.Components[entry];
-			if (candidate.Removed)
+			std::vector<std::byte> &bytes = candidate.Pose == NO_POSE ? into.Values : into.Poses;
+			if (candidate.Pose != NO_POSE)
+				into.PoseCount++;
+			else if (candidate.Removed)
 				into.Removed.push_back(candidate.Entity);
 			else
 				into.Entities.push_back(candidate.Entity);
-			into.Values.insert(
-				into.Values.end(),
+			bytes.insert(
+				bytes.end(),
 				source.Values.begin() + static_cast<ptrdiff_t>(candidate.Offset),
 				source.Values.begin() + static_cast<ptrdiff_t>(candidate.Offset + candidate.Bytes)
 			);
@@ -2250,6 +2328,7 @@ namespace engine::replication {
 		client.OversizeResourceHashes.resize(Components.size());
 
 		lane.Candidates.clear();
+		lane.Poses.clear();
 		lane.SourceSlot.clear();
 
 		for (size_t slot = 0; slot < Components.size(); slot++) {
@@ -2321,9 +2400,14 @@ namespace engine::replication {
 
 			const uint32_t entry = static_cast<uint32_t>(delta.Components.size());
 			const size_t before = lane.Candidates.size();
+			const bool poses = crossing.Pose && client.PosesAccepted;
 
 			core::ByteWriter values;
-			const auto offer = [&](ecs::Entity entity, const void *value, bool removed = false) {
+			// `code` is the row's pose code when the survey already encoded it.
+			const auto offer = [&](ecs::Entity entity,
+								   const void *value,
+								   bool removed = false,
+								   const PoseCode *code = nullptr) {
 				Outstanding &pending = unconfirmed[entity.Id];
 				if (pending.WaitingSince == 0) {
 					pending.WaitingSince = tick;
@@ -2332,6 +2416,32 @@ namespace engine::replication {
 				pending.Removal = removed;
 
 				const size_t at = values.Bytes().size();
+				uint32_t pose = NO_POSE;
+				if (poses && !removed) {
+					PoseCode encoded{};
+					if (code != nullptr)
+						pose = OfferPose(lane, client, entity, *code, values);
+					else if (EncodePose(descriptor, value, encoded))
+						pose = OfferPose(lane, client, entity, encoded, values);
+				}
+				if (pose != NO_POSE) {
+					lane.Candidates.push_back(
+						Candidate{
+							entry,
+							static_cast<uint32_t>(at),
+							static_cast<uint32_t>(values.Bytes().size() - at),
+							entity,
+							pending.WaitingSince,
+							NOWHERE,
+							0.0f,
+							pending.Initial,
+							false,
+							pose
+						}
+					);
+					component.PoseCount++;
+					return;
+				}
 				if (!removed && descriptor.Size > 0) {
 					if (crossing.Resource && id != ecs::Components::Assigned<ecs::AttributeTable>())
 						values.WriteRaw(crossing.ResourceBytes.data(), crossing.ResourceBytes.size());
@@ -2413,7 +2523,7 @@ namespace engine::replication {
 					} else if (crossing.ResourceChanged || unconfirmed.Size() != 0)
 						offer(ecs::NULL_ENTITY, nullptr, true);
 				}
-				if (component.Entities.empty() && component.Removed.empty()) {
+				if (component.Entities.empty() && component.Removed.empty() && component.PoseCount == 0) {
 					lane.Candidates.resize(before);
 					continue;
 				}
@@ -2460,6 +2570,17 @@ namespace engine::replication {
 
 						offer(entity, value);
 					}
+				} else if (poses) {
+					// The survey's dense rows: ascending, suppressed rows left out
+					// and codes already encoded. The known ones go into the
+					// unconfirmed set in one merge rather than one insert each.
+					lane.Recovering.clear();
+					for (const PoseRow &row : crossing.Poses)
+						if (client.Known.contains(row.Entity)) lane.Recovering.push_back(row.Entity);
+					unconfirmed.EmplaceSorted(lane.Recovering);
+					for (const PoseRow &row : crossing.Poses)
+						if (client.Known.contains(row.Entity))
+							offer(ecs::Entity{row.Entity}, nullptr, false, &row.Code);
 				} else {
 					// **The runs `Survey` gathered, not a walk of the store per
 					// client.** What moved is a fact about the world, so it is
@@ -2535,7 +2656,7 @@ namespace engine::replication {
 
 			{
 				const Lane::Timed timed(lane, Lane::Phase::CommitRows);
-				if (component.Entities.empty() && component.Removed.empty()) {
+				if (component.Entities.empty() && component.Removed.empty() && component.PoseCount == 0) {
 					lane.Candidates.resize(before);
 					continue;
 				}
@@ -2546,6 +2667,84 @@ namespace engine::replication {
 				delta.Components.push_back(std::move(component));
 			}
 		}
+	}
+
+	bool Authority::EncodePose(const ecs::TypeDescriptor &descriptor, const void *value, PoseCode &code) {
+		static thread_local core::ByteWriter encoded;
+		encoded.Clear();
+		descriptor.Wire.Write(encoded, value, 1);
+		if (encoded.Bytes().size() != POSE_CODE_BYTES) return false;
+		std::memcpy(code.data(), encoded.Bytes().data(), POSE_CODE_BYTES);
+		return true;
+	}
+
+	uint32_t Authority::OfferPose(
+		Lane &lane, Client &client, ecs::Entity entity, const PoseCode &code, core::ByteWriter &into
+	) const {
+		Client::PoseSent sent;
+		sent.Code = code;
+
+		const auto found = client.PoseSlotOf.find(entity.Id);
+		if (found != client.PoseSlotOf.end()) {
+			sent.Slot = found->second;
+		} else if (!client.FreePoseSlots.empty()) {
+			sent.Slot = client.FreePoseSlots.back();
+			client.FreePoseSlots.pop_back();
+		} else if (client.PoseSlots.size() < MAXIMUM_POSE_SLOTS) {
+			sent.Slot = static_cast<uint32_t>(client.PoseSlots.size());
+			client.PoseSlots.emplace_back();
+		} else {
+			return NO_POSE;
+		}
+		if (found == client.PoseSlotOf.end()) {
+			client.PoseSlotOf.emplace(entity.Id, sent.Slot);
+			client.PoseSlots[sent.Slot] = Client::PoseSlot{.Entity = entity.Id};
+		}
+
+		const Client::PoseSlot &slot = client.PoseSlots[sent.Slot];
+		const uint64_t age = slot.HasBase ? ObservationRound - slot.BaseRevision : UINT64_MAX;
+		sent.Revision = ObservationRound;
+		sent.Entity = entity.Id;
+		sent.Bind = !slot.Bound;
+		WritePose(
+			into, sent.Slot, sent.Code, slot.HasBase ? &slot.Base : nullptr, age, sent.Bind ? entity : ecs::Entity{}
+		);
+		lane.Poses.push_back(sent);
+		return static_cast<uint32_t>(lane.Poses.size() - 1);
+	}
+
+	void Authority::ReleasePoses(Client &client, std::span<const ecs::Entity> entities) {
+		for (const ecs::Entity entity : entities) {
+			const auto found = client.PoseSlotOf.find(entity.Id);
+			if (found == client.PoseSlotOf.end()) continue;
+			client.PoseSlots[found->second] = Client::PoseSlot{};
+			client.FreePoseSlots.push_back(found->second);
+			client.PoseSlotOf.erase(found);
+		}
+	}
+
+	void Authority::AcknowledgePoses(Client &client, uint64_t revision) {
+		// Publications older than the acknowledged one were either lost or
+		// superseded, and the receiver acknowledges only forwards.
+		while (!client.PosesSent.empty() && client.PosesSent.front().Revision <= revision) {
+			const Client::PoseSent &sent = client.PosesSent.front();
+			if (sent.Revision == revision && sent.Slot < client.PoseSlots.size() &&
+				client.PoseSlots[sent.Slot].Entity == sent.Entity) {
+				Client::PoseSlot &slot = client.PoseSlots[sent.Slot];
+				slot.Bound = slot.Bound || sent.Bind;
+				slot.HasBase = true;
+				slot.BaseRevision = revision;
+				slot.Base = sent.Code;
+			}
+			client.PosesSent.pop_front();
+		}
+	}
+
+	void Authority::ResetPoses(Client &client) {
+		client.PoseSlots.clear();
+		client.PoseSlotOf.clear();
+		client.FreePoseSlots.clear();
+		client.PosesSent.clear();
 	}
 
 	void Authority::Record(Lane &lane, Client &client, const Placement &placed, uint64_t tick) {
@@ -2581,6 +2780,11 @@ namespace engine::replication {
 				pending.SentAt = tick;
 				pending.SentRevision = ObservationRound;
 				pending.WaitingSince = 0;
+				if (candidate.Pose != NO_POSE) {
+					client.PosesSent.push_back(lane.Poses[candidate.Pose]);
+					// A receiver that never acknowledges cannot grow this for ever.
+					if (client.PosesSent.size() > MAXIMUM_POSES_SENT) client.PosesSent.pop_front();
+				}
 				continue;
 			}
 
@@ -2687,6 +2891,8 @@ namespace engine::replication {
 				for (const ecs::Entity entity : structure.Forgotten) {
 					client.Known.erase(entity.Id);
 				}
+				ReleasePoses(client, structure.Destroyed);
+				ReleasePoses(client, structure.Forgotten);
 
 				if (!structure.Created.empty() || !structure.Destroyed.empty() ||
 					!structure.Forgotten.empty())
@@ -3491,10 +3697,15 @@ namespace engine::replication {
 				read.Applied.Revision > found->IssuedRevision)
 				return finish(false);
 			found->AcknowledgedInput = std::max(found->AcknowledgedInput, read.Applied.ConsumedInput);
+			if (const bool poses = (read.Applied.Lanes & LANE_POSES) != 0; poses != found->PosesAccepted) {
+				found->PosesAccepted = poses;
+				ResetPoses(*found);
+			}
 			if (read.Applied.Revision > found->AppliedRevision) {
 				if (read.Applied.Tick < found->Applied) return finish(false);
 				found->AppliedRevision = read.Applied.Revision;
 				found->Applied = read.Applied.Tick;
+				AcknowledgePoses(*found, found->AppliedRevision);
 
 				// A later publication may omit rows under the recovery budget.
 				// Only retire rows carried by the publication actually acknowledged.
@@ -3579,6 +3790,15 @@ namespace engine::replication {
 		if (!Ownership) {
 			Stats_.Refused++;
 			return false;
+		}
+
+		// Pose slots are the server's numbering for one client, so a client
+		// has none to name.
+		for (const ComponentDelta &component : delta.Components) {
+			if (component.PoseCount != 0 || !component.Poses.empty()) {
+				Stats_.Refused++;
+				return false;
+			}
 		}
 
 		// **Older than what this client has already said is refused.** A
