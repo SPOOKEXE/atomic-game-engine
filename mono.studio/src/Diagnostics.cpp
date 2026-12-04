@@ -1395,12 +1395,24 @@ namespace studio {
 				}
 				// One root over the device frame, the passes beneath it, so the
 				// flame lays them out on a timeline the way the CPU tree is.
+				// Passes that ran at the same time (async compute) each take
+				// the first row down whose last pass has ended, so none hides
+				// another.
 				if (GpuFrameSpans.size() > 1) {
+					std::stable_sort(GpuFrameSpans.begin(), GpuFrameSpans.end(), [](const FrameSpan &a, const FrameSpan &b) {
+						return a.StartMilliseconds < b.StartMilliseconds;
+					});
+					std::vector<float> rowEnds;
 					for (FrameSpan &span : GpuFrameSpans) {
-						span.Depth = 1;
+						size_t row = 0;
+						while (row < rowEnds.size() && rowEnds[row] > span.StartMilliseconds + 1.0e-4f) row++;
+						if (row == rowEnds.size()) rowEnds.push_back(0.0f);
+						rowEnds[row] = span.StartMilliseconds + span.Milliseconds;
+						span.Depth = static_cast<uint32_t>(row) + 1;
 						span.Parent = 0;
 					}
 					FrameSpan root;
+					root.Parent = engine::core::FrameGraph::NO_PARENT;
 					root.Name = "gpu frame";
 					root.Milliseconds = end;
 					root.SelfMilliseconds = std::max(end - sum, 0.0f);
