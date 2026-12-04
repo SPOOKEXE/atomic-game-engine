@@ -9,7 +9,9 @@
 -- speeds, and is stopped there. Arrivals in
 -- room B are counted per shape in the workspace attributes `Arrived<Shape>`,
 -- frame hits in `Bounced<Shape>`, and frame shots that got through anyway in
--- `Leaked<Shape>`; arrivals and bounces are printed every five seconds.
+-- `Leaked<Shape>`; arrivals and bounces are printed every five seconds. The
+-- client script shows room A full screen with room B's arrival row in an
+-- inset, so a ball is seen going in and coming out at once.
 --
 --     client --script WormholeBalls.luau
 
@@ -21,7 +23,11 @@ local ROOM_B_OFFSET = Vector3.new(400, 0, 0)
 local MOUTH_HEIGHT = 4
 local SPACING = 8
 local LAUNCH_SECONDS = 0.6
-local LIFETIME = 8
+-- Long enough that the slowest ball (2 studs a second from 12 studs out)
+-- is seen rolling a few studs on in room B before it goes.
+local LIFETIME = 12
+-- When a ball still in front of its mouth is counted as stopped by the frame.
+local BOUNCE_SECONDS = 7.9
 local SPEEDS = {2, 5, 10, 20, 40}
 
 -- A flat checker floor so the ball paths read.
@@ -123,7 +129,7 @@ RunService.Heartbeat:Connect(function(deltaTime: number)
 			ball.Counted = true
 			local key = if ball.Framed then `Leaked{ball.Lane.Name}` else `Arrived{ball.Lane.Name}`
 			workspace:SetAttribute(key, (workspace:GetAttribute(key) :: number) + 1)
-		elseif not ball.Counted and ball.Age > LIFETIME - 0.1 and position.Z < 0 then
+		elseif not ball.Counted and ball.Age > BOUNCE_SECONDS and position.Z < 0 then
 			-- Still in front of the mouth at the end: it hit the frame.
 			ball.Counted = true
 			local key = `Bounced{ball.Lane.Name}`

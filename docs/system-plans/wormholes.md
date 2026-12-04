@@ -284,7 +284,11 @@ scene for the render tests.
   throats; a room bigger on the inside; a hallway that turns five right angles.
   Replaces `PortalSeam.luau` and `ImmersivePortals.luau`.
 - `WormholeBalls.luau`: physics balls rolled through every shape at many
-  speeds, some hitting frames, counted on arrival.
+  speeds, some hitting frames, counted on arrival. Its client script shows room
+  A full screen and room B's arrival row in an inset (a `ViewportFrame` holding
+  a copy of room B and the balls in it), so a ball is seen going in and coming
+  out at once. Balls live 12 seconds, so the slowest is seen rolling on past
+  mouth B.
 - `WormholeWorlds.luau`: cross-world mouth between two servers, remote player
   walks through while another watches.
 - `WormholeBreath.luau`: a mouth that opens from a point, a throat that
