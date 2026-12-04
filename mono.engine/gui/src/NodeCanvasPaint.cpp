@@ -58,7 +58,7 @@ namespace engine::gui::detail {
 			return length > 0.0f ? vector * (1.0f / length) : Vector2{};
 		}
 
-		Rect BoundsOf(const Resolved &resolved) {
+		Rect PaintBoundsOf(const Resolved &resolved) {
 			return Rect{resolved.AbsolutePosition, resolved.AbsolutePosition + resolved.AbsoluteSize};
 		}
 
@@ -114,7 +114,7 @@ namespace engine::gui::detail {
 				return fallback;
 			}
 			const Vector2 centre = where->AbsolutePosition + where->AbsoluteSize * 0.5f;
-			const Rect bounds = BoundsOf(*node);
+			const Rect bounds = PaintBoundsOf(*node);
 			const std::array<std::pair<float, Vector2>, 4> edges{{
 				{centre.X - bounds.Min.X, Vector2{-1.0f, 0.0f}},
 				{bounds.Max.X - centre.X, Vector2{1.0f, 0.0f}},
@@ -343,7 +343,7 @@ namespace engine::gui::detail {
 			!(canvas.Zoom > 0.0f)) {
 			return false;
 		}
-		out.Bounds = BoundsOf(resolved);
+		out.Bounds = PaintBoundsOf(resolved);
 		out.Clip = resolved.Clip.Intersection(out.Bounds);
 		out.Pan = canvas.Pan;
 		out.Zoom = canvas.Zoom;
@@ -830,7 +830,7 @@ namespace engine::gui::detail {
 		ring.Transparency = 0.35f;
 		for (const Entity port : wire.Compatible) {
 			if (const Resolved *where = store.Get<Resolved>(port); where != nullptr && where->Rendered) {
-				ring.Bounds = NodeCanvasInflate(BoundsOf(*where), 3.0f * pixel);
+				ring.Bounds = NodeCanvasInflate(PaintBoundsOf(*where), 3.0f * pixel);
 				ring.CornerRadius = ring.Bounds.Width() * 0.5f;
 				out.Commands.push_back(ring);
 			}
@@ -838,7 +838,7 @@ namespace engine::gui::detail {
 
 		const Color3 colour = !wire.OverPort ? Color3{1.0f, 1.0f, 1.0f} : wire.Accepts ? ACCEPTS : REFUSES;
 		if (const Resolved *target = store.Get<Resolved>(wire.Target); target != nullptr && wire.OverPort) {
-			ring.Bounds = NodeCanvasInflate(BoundsOf(*target), 3.0f * pixel);
+			ring.Bounds = NodeCanvasInflate(PaintBoundsOf(*target), 3.0f * pixel);
 			ring.CornerRadius = ring.Bounds.Width() * 0.5f;
 			ring.Thickness = SELECTION_WIDTH * pixel;
 			ring.Tint = colour;
@@ -880,7 +880,7 @@ namespace engine::gui::detail {
 	) {
 		const bool spatial = store.Get<SpatialCanvas>(collector) != nullptr;
 		const float pixel = 1.0f / std::max(zoom, 0.01f);
-		const Rect bounds = BoundsOf(resolved);
+		const Rect bounds = PaintBoundsOf(resolved);
 		const Rect clip = resolved.Clip;
 		const NodeCanvasNodeStatus *status = store.Get<NodeCanvasNodeStatus>(node);
 		const NodeState state = status != nullptr ? status->State : NodeState::Idle;
