@@ -691,6 +691,11 @@ namespace engine::gui::detail {
 					NodeCanvasSegment(out, piece, a, b, thickness);
 					continue;
 				}
+				// An unseen solid stroke under the dashes, so a press in a gap
+				// still lands on the wire.
+				DrawCommand under = piece;
+				under.Transparency = 1.0f;
+				NodeCanvasSegment(out, under, a, b, thickness);
 				// Dashes run on along the whole wire, not restarting per piece.
 				const float span = lengths[at] - lengths[at - 1];
 				const float period = DASH + DASH_GAP;

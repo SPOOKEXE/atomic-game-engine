@@ -312,3 +312,49 @@ TEST_CASE("every built-in icon draws and an unknown name does not", "[gui][nodec
 	DrawList none;
 	CHECK_FALSE(EmitNodeCanvasIcon(none, DrawCommand{}, "no such icon", engine::core::Rect{}, 1.5f));
 }
+
+TEST_CASE("waypoint edits undo, and undo brings a wire back with its look", "[gui][nodecanvas][chrome]") {
+	Scene scene;
+	scene.Link();
+	const auto linkOf = [&]() {
+		Entity found;
+		scene.Data.EachChild(scene.Canvas, [&](Entity child) {
+			if (scene.Data.Get<NodeCanvasLink>(child) != nullptr) found = child;
+		});
+		return found;
+	};
+	const auto waypoints = [&]() {
+		std::vector<Vector2> points;
+		scene.Data.EachChild(linkOf(), [&](Entity child) {
+			if (const NodeCanvasWaypoint *point = scene.Data.Get<NodeCanvasWaypoint>(child)) {
+				points.push_back(point->Position);
+			}
+		});
+		return points;
+	};
+	NodeCanvasLinkStyle look = *scene.Data.Get<NodeCanvasLinkStyle>(linkOf());
+	look.ShowInsertButton = false;
+	look.Dashed = true;
+	scene.Data.Set(linkOf(), look);
+
+	scene.Click(180.0f, 75.0f, Keys{.Alt = true});
+	REQUIRE(waypoints().size() == 1);
+	scene.Drag({180.0f, 75.0f}, {200.0f, 250.0f});
+	REQUIRE(waypoints().front().Y == Approx(250.0f));
+	scene.Command(NodeCanvasAction::Undo);
+	CHECK(waypoints().front().Y == Approx(75.0f).margin(1.0f));
+	scene.Command(NodeCanvasAction::Undo);
+	CHECK(waypoints().empty());
+	scene.Command(NodeCanvasAction::Redo);
+	CHECK(waypoints().size() == 1);
+	CHECK(scene.Data.Get<NodeCanvasLinkStyle>(linkOf())->Dashed);
+
+	// Deleting the sink takes its wire; undo brings back the dashed wire and its waypoint.
+	scene.Click(350.0f, 100.0f);
+	scene.Command(NodeCanvasAction::Delete);
+	CHECK(scene.Links() == 0);
+	scene.Command(NodeCanvasAction::Undo);
+	REQUIRE(scene.Links() == 1);
+	CHECK(scene.Data.Get<NodeCanvasLinkStyle>(linkOf())->Dashed);
+	CHECK(waypoints().size() == 1);
+}

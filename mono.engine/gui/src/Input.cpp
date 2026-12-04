@@ -2889,7 +2889,7 @@ namespace engine::gui {
 			if (const Entity hit = detail::PointerPick(access, pointer);
 				hit != NULL_ENTITY && store.Get<NodeCanvasWaypoint>(hit) != nullptr &&
 				store.IsDescendantOf(hit, graph.Target)) {
-				store.DestroyInstance(hit);
+				Editor().RemoveWaypoint(store, graph.Target, hit);
 				return true;
 			}
 			Editor().CloseMenu();

@@ -24,6 +24,16 @@
 
 namespace engine::gui::detail {
 
+	// A wire as an edit keeps it: its link row, its look and its waypoints,
+	// so one brought back by undo or a paste is the same wire.
+	// arch-waiver ecs-copy: an undo record and the clipboard hold wires
+	// detached from every canvas until they are written back as new rows.
+	struct EditedWire {
+		NodeCanvasLink Link;
+		NodeCanvasLinkStyle Style;
+		std::vector<NodeCanvasWaypoint> Waypoints;
+	};
+
 	class NodeCanvasEditor {
 	  public:
 		NodeCanvasEditor();
@@ -101,6 +111,8 @@ namespace engine::gui::detail {
 		// A new waypoint on `link`, put in route order where the route passes
 		// nearest `point`. Null when `link` is not a wire of `canvas`.
 		ecs::Entity AddWaypoint(ecs::Store &store, ecs::Entity canvas, ecs::Entity link, core::Vector2 point);
+		// Takes a waypoint off its wire as an undoable edit.
+		bool RemoveWaypoint(ecs::Store &store, ecs::Entity canvas, ecs::Entity waypoint);
 		// The open dropdown, for `CompileRequest::Menu`.
 		NodeCanvasMenu Menu() const {
 			return OpenMenu;
@@ -152,8 +164,8 @@ namespace engine::gui::detail {
 		// One undoable edit.
 		struct Record {
 			std::vector<Change> Nodes;
-			std::vector<NodeCanvasLink> Removed;
-			std::vector<NodeCanvasLink> Added;
+			std::vector<EditedWire> Removed;
+			std::vector<EditedWire> Added;
 			std::vector<core::Name> SelectedBefore;
 			std::vector<core::Name> SelectedAfter;
 		};
@@ -161,7 +173,7 @@ namespace engine::gui::detail {
 		struct Snapshot {
 			std::unordered_map<core::Name, std::pair<ecs::Entity, Shape>> Nodes;
 			std::unordered_map<core::Name, std::pair<ecs::Entity, Shape>> Groups;
-			std::vector<NodeCanvasLink> Links;
+			std::vector<EditedWire> Links;
 		};
 
 		struct Session {
@@ -241,9 +253,8 @@ namespace engine::gui::detail {
 
 		// Detached client-local copies, their store and the canvas they came from.
 		std::vector<ecs::Entity> Clipboard;
-		// arch-waiver ecs-copy: the copied links are clipboard content, detached
-		// from every canvas until a paste writes them back as new rows.
-		std::vector<NodeCanvasLink> ClipboardLinks;
+		// The copied wires among the copied nodes.
+		std::vector<EditedWire> ClipboardLinks;
 		uint64_t ClipboardStore = 0;
 		int32_t PasteCount = 0;
 	};

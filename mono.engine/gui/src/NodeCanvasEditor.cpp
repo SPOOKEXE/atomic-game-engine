@@ -49,6 +49,36 @@ namespace engine::gui::detail {
 		// Room left around the nodes Frame fits, in screen pixels.
 		constexpr float FRAME_MARGIN = 40.0f;
 
+		// A wire as the edit history keeps it.
+		EditedWire CaptureWire(const ecs::Store &store, Entity link) {
+			EditedWire wire;
+			wire.Link = *store.Get<NodeCanvasLink>(link);
+			if (const NodeCanvasLinkStyle *style = store.Get<NodeCanvasLinkStyle>(link)) {
+				wire.Style = *style;
+			}
+			store.EachChild(link, [&](Entity child) {
+				if (const NodeCanvasWaypoint *point = store.Get<NodeCanvasWaypoint>(child)) {
+					wire.Waypoints.push_back(*point);
+				}
+			});
+			return wire;
+		}
+
+		// The same wire through the same points: what makes an edit history
+		// see a moved, added or removed waypoint as a change to the wire.
+		bool SameRoute(const EditedWire &left, const EditedWire &right) {
+			if (left.Waypoints.size() != right.Waypoints.size()) {
+				return false;
+			}
+			for (size_t index = 0; index < left.Waypoints.size(); index++) {
+				if (!(left.Waypoints[index].Position == right.Waypoints[index].Position) ||
+					left.Waypoints[index].ShowValue != right.Waypoints[index].ShowValue) {
+					return false;
+				}
+			}
+			return true;
+		}
+
 		bool SameLink(const NodeCanvasLink &left, const NodeCanvasLink &right) {
 			return left.FromNode == right.FromNode && left.FromPort == right.FromPort &&
 				   left.FromDirection == right.FromDirection && left.ToNode == right.ToNode &&
@@ -75,8 +105,9 @@ namespace engine::gui::detail {
 		}
 
 		// A link instance under `canvas` carrying `wire`, made the way
-		// `ConnectNodePorts` makes one.
-		Entity MakeLink(ecs::Store &store, Entity canvas, const NodeCanvasLink &wire) {
+		// `ConnectNodePorts` makes one, with its look and waypoints.
+		Entity MakeLink(ecs::Store &store, Entity canvas, const NodeCanvasLink &wire,
+						const NodeCanvasLinkStyle &style, const std::vector<NodeCanvasWaypoint> &waypoints) {
 			RegisterGuiClasses();
 			const bool local = Local(store, canvas);
 			const Entity link = local ? store.CreatePredictedInstance(GuiClass("NodeCanvasLink"), "Link")
@@ -88,9 +119,24 @@ namespace engine::gui::detail {
 				store.Set(link, ecs::ClientLocal{});
 			}
 			store.Set(link, wire);
+			store.Set(link, style);
 			if (!store.SetParent(link, canvas)) {
 				store.DestroyInstance(link);
 				return ecs::NULL_ENTITY;
+			}
+			for (const NodeCanvasWaypoint &point : waypoints) {
+				const Entity made = local ? store.CreatePredictedInstance(GuiClass("NodeCanvasWaypoint"), "Waypoint")
+										  : store.CreateInstance(GuiClass("NodeCanvasWaypoint"), "Waypoint");
+				if (made == ecs::NULL_ENTITY) {
+					continue;
+				}
+				if (local) {
+					store.Set(made, ecs::ClientLocal{});
+				}
+				store.Set(made, point);
+				if (!store.SetParent(made, link)) {
+					store.DestroyInstance(made);
+				}
 			}
 			return link;
 		}
@@ -307,9 +353,9 @@ namespace engine::gui::detail {
 					}
 					return;
 				}
-				if (const NodeCanvasLink *link = store.Get<NodeCanvasLink>(child)) {
+				if (store.Get<NodeCanvasLink>(child) != nullptr) {
 					if (current == canvas) {
-						snapshot.Links.push_back(*link);
+						snapshot.Links.push_back(CaptureWire(store, child));
 					}
 					return;
 				}
@@ -384,11 +430,11 @@ namespace engine::gui::detail {
 			}
 		}
 		// Wires by value, as a multiset difference both ways.
-		std::vector<NodeCanvasLink> remaining = after.Links;
-		for (const NodeCanvasLink &wire : before.Links) {
+		std::vector<EditedWire> remaining = after.Links;
+		for (const EditedWire &wire : before.Links) {
 			const auto match =
-				std::find_if(remaining.begin(), remaining.end(), [&](const NodeCanvasLink &other) {
-					return SameLink(wire, other);
+				std::find_if(remaining.begin(), remaining.end(), [&](const EditedWire &other) {
+					return SameLink(wire.Link, other.Link) && SameRoute(wire, other);
 				});
 			if (match != remaining.end()) {
 				remaining.erase(match);
@@ -456,11 +502,11 @@ namespace engine::gui::detail {
 		// Wires last, so the nodes they name are back.
 		const auto &gone = forward ? record.Removed : record.Added;
 		const auto &back = forward ? record.Added : record.Removed;
-		for (const NodeCanvasLink &wire : gone) {
+		for (const EditedWire &wire : gone) {
 			Entity match = ecs::NULL_ENTITY;
 			store.EachChild(session.Canvas, [&](Entity child) {
 				const NodeCanvasLink *link = store.Get<NodeCanvasLink>(child);
-				if (match == ecs::NULL_ENTITY && link != nullptr && SameLink(*link, wire)) {
+				if (match == ecs::NULL_ENTITY && link != nullptr && SameLink(*link, wire.Link)) {
 					match = child;
 				}
 			});
@@ -468,8 +514,8 @@ namespace engine::gui::detail {
 				store.DestroyInstance(match);
 			}
 		}
-		for (const NodeCanvasLink &wire : back) {
-			MakeLink(store, session.Canvas, wire);
+		for (const EditedWire &wire : back) {
+			MakeLink(store, session.Canvas, wire.Link, wire.Style, wire.Waypoints);
 		}
 		const Snapshot restored = Capture(store, session.Canvas);
 		session.Selected.clear();
@@ -717,6 +763,9 @@ namespace engine::gui::detail {
 			return true;
 		};
 		if (store.Get<NodeCanvasWaypoint>(found) != nullptr) {
+			// A drag of it is one undoable edit.
+			PressSnapshot = Capture(store, canvas);
+			PressSelection = SelectedIds(store, SessionOf(canvas));
 			return take(ItemKind::Waypoint, false);
 		}
 		if (store.Get<NodeCanvasLink>(found) != nullptr && key == NODE_CANVAS_INSERT_KEY) {
@@ -802,6 +851,10 @@ namespace engine::gui::detail {
 	) {
 		const ItemPress press = *Item;
 		Item.reset();
+		if (press.Kind == ItemKind::Waypoint && press.Travelled && PressSnapshot && store.Alive(press.Canvas)) {
+			Commit(store, SessionOf(press.Canvas), *PressSnapshot, PressSelection);
+		}
+		PressSnapshot.reset();
 		if (!store.Alive(press.Canvas) || !store.Alive(press.Item) || press.Travelled) {
 			return;
 		}
@@ -894,6 +947,7 @@ namespace engine::gui::detail {
 			}
 		}
 
+		const Snapshot before = Capture(store, canvas);
 		RegisterGuiClasses();
 		const bool local = Local(store, canvas);
 		const Entity made = local ? store.CreatePredictedInstance(GuiClass("NodeCanvasWaypoint"), "Waypoint")
@@ -917,7 +971,20 @@ namespace engine::gui::detail {
 		}
 		store.GetMutable<NodeCanvasWaypoint>(waypoints[nearest])->Position = Snapped(store, canvas, nodes);
 		Keyboard = canvas;
+		Session &session = SessionOf(canvas);
+		Commit(store, session, before, SelectedIds(store, session));
 		return waypoints[nearest];
+	}
+
+	bool NodeCanvasEditor::RemoveWaypoint(ecs::Store &store, Entity canvas, Entity waypoint) {
+		if (store.Get<NodeCanvasWaypoint>(waypoint) == nullptr || !store.IsDescendantOf(waypoint, canvas)) {
+			return false;
+		}
+		Session &session = SessionOf(canvas);
+		const Snapshot before = Capture(store, canvas);
+		store.DestroyInstance(waypoint);
+		Commit(store, session, before, SelectedIds(store, session));
+		return true;
 	}
 
 	void NodeCanvasEditor::Track(const ecs::Store &store, Entity canvas, Vector2 point, Vector2) {
@@ -1014,24 +1081,29 @@ namespace engine::gui::detail {
 			store.SetParent(copy, sameCanvas ? parent : session.Canvas);
 			copies.push_back(copy);
 		}
-		const auto rewire = [&](const NodeCanvasLink &wire) {
-			const auto from = renamed.find(wire.FromNode);
-			const auto to = renamed.find(wire.ToNode);
+		// The wires among the copies come too, waypoints shifted with them.
+		const auto rewire = [&](const EditedWire &wire) {
+			const auto from = renamed.find(wire.Link.FromNode);
+			const auto to = renamed.find(wire.Link.ToNode);
 			if (from == renamed.end() || to == renamed.end()) {
 				return;
 			}
-			NodeCanvasLink copied = wire;
+			NodeCanvasLink copied = wire.Link;
 			copied.FromNode = from->second;
 			copied.ToNode = to->second;
-			MakeLink(store, session.Canvas, copied);
+			std::vector<NodeCanvasWaypoint> waypoints = wire.Waypoints;
+			for (NodeCanvasWaypoint &point : waypoints) {
+				point.Position = point.Position + offset;
+			}
+			MakeLink(store, session.Canvas, copied, wire.Style, waypoints);
 		};
 		const bool pasting = !nodes.empty() && !store.IsDescendantOf(nodes.front(), session.Canvas);
 		if (pasting) {
-			for (const NodeCanvasLink &wire : ClipboardLinks) {
+			for (const EditedWire &wire : ClipboardLinks) {
 				rewire(wire);
 			}
 		} else {
-			for (const NodeCanvasLink &wire : before.Links) {
+			for (const EditedWire &wire : before.Links) {
 				rewire(wire);
 			}
 		}
@@ -1062,7 +1134,7 @@ namespace engine::gui::detail {
 		store.EachChild(session.Canvas, [&](Entity child) {
 			const NodeCanvasLink *link = store.Get<NodeCanvasLink>(child);
 			if (link != nullptr && copied.contains(link->FromNode) && copied.contains(link->ToNode)) {
-				ClipboardLinks.push_back(*link);
+				ClipboardLinks.push_back(CaptureWire(store, child));
 			}
 		});
 		ClipboardStore = store.Identity();
