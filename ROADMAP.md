@@ -90,6 +90,8 @@ STUDIO:
 - [_] Build out the script editor and polish the workflow around it
 - [_] Add preference options for external editors for the game - temporary two way sync in filesystem?
 - [_] Scan over all components and check the properties actually apply to compute (i.e. fixed now but half of clouds properties did not actually do anything to the clouds).
+- [_] Check what shaders should be applying too. Clouds, particle emitter (including physical), surface appearances, etc. Basically they change how the image is rendered (e.g. thermal can be applied to all these, also custom shaderscripts can as well).
+- [_] Image Composer should work as an input in any location for any image inputs (small graph icon to make a composer graph). Maybe it'd be worth having the "identifier" for the image asset to be the id of the graph itself, then the graph itself is visible in the image composer dock widget as a saved graph?
 
 FRAME GRAPH:
 - [x] Rename "Frame Graph" to "CPU FrameGraph"
@@ -129,6 +131,24 @@ PLUGIN ENGINE INSTANCES (built-in, per-item engine features for what the charact
 
 DEMOS:
 - [_] Remaster all the demos, prune non-required ones, make each demo meaningful and display many features at once for automated tests.
+
+COMPONENTS:
+- [_] Constraint classes (BallSocket, Hinge, Prismatic, Cylindrical, Rope, Spring) are never solved by physics, so solve them with all their properties or remove them.
+- [_] Terrain is read by no runtime generator, so build the generator or remove the component.
+- [_] replication::SnapshotBuffer is registered as a component but never stored, so remove the registration.
+- [_] RigidBody.LinearDamping and AngularDamping are never read by physics, so apply them as drag.
+- [_] Animator.RootMotion and RootMotionWeight never move the rig, so apply root motion scaled by the weight.
+- [_] Humanoid.MaxHealth is only enforced by the script Health setter, so clamp every health write to it.
+- [_] PlayerIdentity.DisplayName is read only by scripts, so show it on nameplates and in chat or remove it.
+- [_] Button.Modal and Button.Selected are never read, so build modal routing and selection or remove them.
+- [_] NodeCanvasNode.Enabled and the Bypass fields are never used at runtime, so make execution and paint use them or remove them.
+- [_] GuiServiceState.MenuIsOpen is never written by the engine, so set it when the menu opens and closes.
+- [_] VirtualFocusState.Index is written but never read, so use it as a focus restore fallback or remove it.
+- [_] NpcBehaviour.MoveDirection duplicates Humanoid.MoveDirection without steering, so make it steer or remove it.
+- [_] ProceduralSceneRegion.Scope, ArtifactDigest and Objects are never read back, so use them or make the component a tag.
+- [_] GpuParticleField Layers, Seed, HalfExtent, VelocityResponse and SpawnSamples are ignored when linked to weather precipitation, so apply them there too.
+- [_] AuthoredAffordance only drives Walkable, so build Climbable, Interactable, Cover and Id or remove them.
+- [_] WeatherCompute VapourMixingRatio, TemperatureVariation, PressureVariation, Turbulence, Shear, Lift, FeatureCells and GrowthRate each have one read, so trace them to the shader and prove they change the output.
 
 CHARACTER:
 - [_] ```const char *CameraModeName(scene::CameraMode mode) {
