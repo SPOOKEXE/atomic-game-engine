@@ -45,7 +45,7 @@ if (!RunService.IsReplica()) {
   const sharedTarget = crowded ? null : practiceTarget('Practice Target', 'town.practice-target',
     Vector3.new(0, 2, -8));
 
-  // Animation.luau's SwingRig clip layout, written through JS's byte view.
+  // SoftBodies.luau's SwingRig clip layout, written through JS's byte view.
   const clip = Instance.new('AnimationBuffer');
   clip.Name = 'Town Walk';
   if (clip.KeyframeBytes !== 36) throw new Error('unexpected keyframe layout');
