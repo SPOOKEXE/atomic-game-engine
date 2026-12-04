@@ -3638,12 +3638,20 @@ namespace studio {
 		// `ChangedOutside`. Runs once a frame, outside `Universe::Enter`.
 		void FollowScriptSources();
 
-		// Stages and opens a tab in the configured desktop editor.
-		void OpenScriptExternally(OpenScript &tab);
+		// Stages and opens a tab in the configured desktop editor, at 1-based
+		// `line`, or at the tab's caret when `line` is 0.
+		void OpenScriptExternally(OpenScript &tab, int line = 0);
 
-		// Pulls a non-conflicting external write into a tab. Force checks disk at
-		// save and discard boundaries, even when the normal poll is throttled.
-		// Returns false when an active external document cannot be read.
+		// Where staged external documents live: the preference, or
+		// `external-editor` under the config folder.
+		std::filesystem::path ExternalStagingRoot() const;
+
+		// Keeps a tab and its staged file in step. A non-conflicting external
+		// write is pulled into the tab, and saved into the world when the
+		// preference asks; Studio edits are written out to the file. Force
+		// checks disk at save and discard boundaries, even when the normal poll
+		// is throttled. Returns false when an active external document cannot
+		// be read.
 		bool RefreshExternalScript(OpenScript &tab, bool force = false);
 
 		// Closes a tab, discarding nothing - the text is already in the

@@ -7518,6 +7518,7 @@ namespace studio {
 		ActiveScript = static_cast<int>(Scripts.size() - 1);
 		FocusScripts = 4;
 		DockFirstScript = first ? 4 : 0;
+		if (Prefs.SourceEditor.OpenOnOpen) OpenScriptExternally(Scripts.back(), std::max(line, 1));
 	}
 
 	bool Editor::SaveScriptTab(OpenScript &tab) {
@@ -7608,7 +7609,12 @@ namespace studio {
 		}
 	}
 
-	void Editor::OpenScriptExternally(OpenScript &tab) {
+	std::filesystem::path Editor::ExternalStagingRoot() const {
+		return Prefs.SourceEditor.StagingFolder.empty() ? ConfigPath("external-editor")
+														: std::filesystem::path(Prefs.SourceEditor.StagingFolder);
+	}
+
+	void Editor::OpenScriptExternally(OpenScript &tab, int line) {
 		std::string error;
 		if (!tab.External.Active()) {
 			std::string documentName = "Source";
@@ -7631,7 +7637,7 @@ namespace studio {
 												   ? std::string_view("js")
 												   : std::string_view("luau");
 			const std::filesystem::path staged = ExternalDocumentPath(
-				ConfigPath("external-editor"),
+				ExternalStagingRoot(),
 				worldName.IsValid() ? worldName.Text() : std::string_view("World"),
 				tab.Instance.Id,
 				documentName,
@@ -7643,7 +7649,16 @@ namespace studio {
 			}
 		}
 
-		if (!LaunchExternalEditor(Prefs.SourceEditor, tab.External.Path, error)) {
+		// Without a requested line the editor opens where the Studio caret is.
+		int column = 1;
+		if (line <= 0) {
+			const int caret = std::clamp(tab.Edit.Caret, 0, static_cast<int>(tab.Text.size()));
+			const std::string_view before(tab.Text.data(), static_cast<size_t>(caret));
+			const size_t lineStart = before.rfind('\n');
+			line = 1 + static_cast<int>(std::count(before.begin(), before.end(), '\n'));
+			column = 1 + caret - (lineStart == std::string_view::npos ? 0 : static_cast<int>(lineStart) + 1);
+		}
+		if (!LaunchExternalEditor(Prefs.SourceEditor, tab.External.Path, error, line, column)) {
 			Say("external editor: " + error, LogLevel::Warning);
 			return;
 		}
@@ -7666,7 +7681,8 @@ namespace studio {
 		switch (RefreshExternalDocument(tab.External, tab.Text, reloaded, error, force)) {
 		case ExternalRefresh::Reloaded:
 			tab.Text = std::move(reloaded);
-			tab.Modified = true;
+			tab.Modified = !tab.SourceBaselineReadable || tab.Text != tab.SourceBaseline;
+			if (tab.Modified && Prefs.SourceEditor.SaveOnChange && !force) SaveScriptTab(tab);
 			break;
 		case ExternalRefresh::Conflict:
 			if (!wasConflict) {
@@ -7678,12 +7694,18 @@ namespace studio {
 			if (!force) tab.ExternalCheckAt = now + 5.0;
 			return false;
 		case ExternalRefresh::Unchanged:
+			// The other direction: text typed in Studio goes to the staged file,
+			// so an editor that reloads unmodified files follows along.
+			if (tab.Text != tab.External.Baseline && !KeepStudioDocument(tab.External, tab.Text, error)) {
+				Say("external editor: " + error, LogLevel::Warning);
+			}
 			break;
 		}
 		return true;
 	}
 
 	void Editor::ClearScriptTabs() {
+		for (OpenScript &tab : Scripts) ReleaseExternalDocument(tab.External);
 		Scripts.clear();
 		ActiveScript = -1;
 		ScriptPopupOpen = false;
@@ -7769,6 +7791,7 @@ namespace studio {
 			ScriptHoverInstance = {};
 		}
 
+		ReleaseExternalDocument(Scripts[index].External);
 		Scripts.erase(Scripts.begin() + static_cast<long>(index));
 
 		if (Scripts.empty()) {

@@ -264,6 +264,10 @@ TEST_CASE("preferences round trip and are read forward", "[studio][config]") {
 	written.DataStoreHttpAuthorization = "Bearer test";
 	written.SourceEditor.Kind = studio::ExternalEditorKind::VisualStudioCode;
 	written.SourceEditor.Executable = "/opt/code/bin/code";
+	written.SourceEditor.Arguments = "--wait {file}";
+	written.SourceEditor.StagingFolder = "/tmp/atomic-staged";
+	written.SourceEditor.OpenOnOpen = true;
+	written.SourceEditor.SaveOnChange = true;
 	written.ScriptBackground = IM_COL32(0x12, 0x23, 0x34, 0xE0);
 	written.ScriptMinimap = false;
 	written.SnapEnabled = true;
@@ -299,6 +303,10 @@ TEST_CASE("preferences round trip and are read forward", "[studio][config]") {
 	CHECK(read.DataStoreHttpAuthorization == "Bearer test");
 	CHECK(read.SourceEditor.Kind == studio::ExternalEditorKind::VisualStudioCode);
 	CHECK(read.SourceEditor.Executable == "/opt/code/bin/code");
+	CHECK(read.SourceEditor.Arguments == "--wait {file}");
+	CHECK(read.SourceEditor.StagingFolder == "/tmp/atomic-staged");
+	CHECK(read.SourceEditor.OpenOnOpen);
+	CHECK(read.SourceEditor.SaveOnChange);
 	CHECK(read.ScriptBackground == IM_COL32(0x12, 0x23, 0x34, 0xE0));
 	CHECK_FALSE(read.ScriptMinimap);
 	CHECK(read.SnapEnabled);

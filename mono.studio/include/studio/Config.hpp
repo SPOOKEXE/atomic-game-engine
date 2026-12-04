@@ -79,19 +79,39 @@ namespace studio {
 		VisualStudioCode,
 		// The platform Notepad executable.
 		Notepad,
-		// A user-selected executable receiving the document path.
+		// A user-selected executable and argument template.
 		Custom,
+		// Zed's command-line launcher, opened at the caret's line.
+		Zed,
+		// Sublime Text's `subl` launcher, opened at the caret's line.
+		SublimeText,
 	};
 
 	// How many external editor choices the settings page presents.
-	inline constexpr size_t EXTERNAL_EDITOR_KIND_COUNT = 4;
+	inline constexpr size_t EXTERNAL_EDITOR_KIND_COUNT = 6;
 
-	// The selected editor and an optional executable override.
+	// The selected editor, how it is launched, and how its edits come back.
+	//
+	// Every source tab opened externally is staged as a file under
+	// `StagingFolder`. Studio watches that file and writes its own edits back
+	// into it, so both editors stay on the same text until one of them
+	// changes it differently, which is a conflict the tab asks about.
 	struct ExternalEditorSettings {
 		// Which launch convention to use.
 		ExternalEditorKind Kind = ExternalEditorKind::System;
 		// An executable path or command. Empty uses the selected preset's default.
 		std::string Executable;
+		// The Custom editor's arguments. `{file}`, `{line}` and `{column}` are
+		// replaced, and double quotes keep a word with spaces together.
+		std::string Arguments = "{file}";
+		// Where staged documents live. Empty uses `external-editor` under the
+		// config folder.
+		std::string StagingFolder;
+		// Whether opening a script tab also opens it in the external editor.
+		bool OpenOnOpen = false;
+		// Whether a change made in the external editor is saved into the world
+		// at once, rather than left as an unsaved edit in the tab.
+		bool SaveOnChange = false;
 	};
 
 	// The folder every document below lives in.

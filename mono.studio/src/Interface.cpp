@@ -724,6 +724,9 @@ namespace studio {
 			ENGINE_PROFILE_CAT("actions", engine::core::ProfileCategory::Render);
 			ApplyPendingActions();
 			FollowScriptSources();
+			// Every tab, not just the one in front, so a file saved in the
+			// external editor reaches a hidden tab too.
+			for (OpenScript &tab : Scripts) RefreshExternalScript(tab);
 			TrackScenePanels();
 		}
 	}

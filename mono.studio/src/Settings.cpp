@@ -414,15 +414,60 @@ namespace studio {
 			ImGui::EndCombo();
 		}
 
-		ImGui::BeginDisabled(Prefs.SourceEditor.Kind == ExternalEditorKind::System);
+		const ExternalEditorKind kind = Prefs.SourceEditor.Kind;
+		ImGui::BeginDisabled(kind == ExternalEditorKind::System);
 		TextField(
 			"Executable",
 			Prefs.SourceEditor.Executable,
-			Prefs.SourceEditor.Kind == ExternalEditorKind::VisualStudioCode ? "code (or an absolute path)"
-			: Prefs.SourceEditor.Kind == ExternalEditorKind::Notepad		? "notepad (or an absolute path)"
-																			: "absolute path or command"
+			kind == ExternalEditorKind::VisualStudioCode ? "code (or an absolute path)"
+			: kind == ExternalEditorKind::Notepad		 ? "notepad (or an absolute path)"
+			: kind == ExternalEditorKind::Zed			 ? "zed (or an absolute path)"
+			: kind == ExternalEditorKind::SublimeText	 ? "subl (or an absolute path)"
+														 : "absolute path or command"
 		);
 		ImGui::EndDisabled();
+
+		if (kind == ExternalEditorKind::Custom) {
+			TextField("Arguments", Prefs.SourceEditor.Arguments, "{file} {line} {column}");
+		}
+
+		// The command a launch would run, so a template can be checked
+		// without opening a script.
+		const std::vector<std::string> preview =
+			ExternalEditorCommand(Prefs.SourceEditor, std::filesystem::path("Script.luau"), 12, 5);
+		std::string command;
+		for (const std::string &word : preview) {
+			if (!command.empty()) command.push_back(' ');
+			command += word.find(' ') == std::string::npos ? word : "\"" + word + "\"";
+		}
+		ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
+		ImGui::TextWrapped(
+			"%s",
+			kind == ExternalEditorKind::System ? "runs: the platform's handler for the file type"
+			: command.empty()					? "runs: nothing, set an executable"
+												: ("runs: " + command).c_str()
+		);
+		ImGui::PopStyleColor();
+
+		ImGui::Checkbox("Open scripts in the external editor", &Prefs.SourceEditor.OpenOnOpen);
+		ImGui::Checkbox("Save external changes into the game", &Prefs.SourceEditor.SaveOnChange);
+
+		TextField("Staging folder", Prefs.SourceEditor.StagingFolder, ExternalStagingRoot().string().c_str());
+		if (ImGui::SmallButton("Clear staged files")) {
+			// Files open in a tab stay; everything else under the root goes.
+			std::error_code failure;
+			size_t removed = 0;
+			for (const auto &world : std::filesystem::directory_iterator(ExternalStagingRoot(), failure)) {
+				std::error_code ignored;
+				for (const auto &slot : std::filesystem::directory_iterator(world.path(), ignored)) {
+					const bool open = std::any_of(Scripts.begin(), Scripts.end(), [&](const OpenScript &tab) {
+						return tab.External.Active() && tab.External.Path.parent_path() == slot.path();
+					});
+					if (!open) removed += std::filesystem::remove_all(slot.path(), ignored) > 0 ? 1 : 0;
+				}
+			}
+			Say("removed " + std::to_string(removed) + " staged document(s)");
+		}
 	}
 
 	void Editor::DrawThemeColours() {

@@ -150,7 +150,6 @@ namespace studio {
 						}
 					}
 				} else {
-					RefreshExternalScript(tab);
 					ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
 					ImGui::Text(
 						"%s   in %s",

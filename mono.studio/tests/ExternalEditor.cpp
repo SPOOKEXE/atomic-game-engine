@@ -391,3 +391,55 @@ TEST_CASE(
 		CHECK(document.Baseline == "new external edit");
 	}
 }
+
+TEST_CASE("external editor commands open at the caret", "[studio][external-editor]") {
+	studio::ExternalEditorSettings settings;
+	const std::filesystem::path file = "dir/My Script.luau";
+	const std::string at = file.string() + ":12:5";
+
+	settings.Kind = studio::ExternalEditorKind::System;
+	CHECK(studio::ExternalEditorCommand(settings, file, 12, 5).empty());
+
+	settings.Kind = studio::ExternalEditorKind::VisualStudioCode;
+	CHECK(
+		studio::ExternalEditorCommand(settings, file, 12, 5) ==
+		std::vector<std::string>{"code", "--reuse-window", "--goto", at}
+	);
+
+	settings.Kind = studio::ExternalEditorKind::Zed;
+	settings.Executable = "/opt/zed";
+	CHECK(studio::ExternalEditorCommand(settings, file, 12, 5) == std::vector<std::string>{"/opt/zed", at});
+
+	settings.Kind = studio::ExternalEditorKind::Custom;
+	settings.Executable = "nvim-qt";
+	settings.Arguments = "-- \"+call cursor({line}, {column})\" {file}";
+	CHECK(
+		studio::ExternalEditorCommand(settings, file, 12, 5) ==
+		std::vector<std::string>{"nvim-qt", "--", "+call cursor(12, 5)", file.string()}
+	);
+
+	// Lines below one are clamped rather than handed to the editor.
+	settings.Arguments = "{file}:{line}";
+	CHECK(
+		studio::ExternalEditorCommand(settings, file, 0, 0) ==
+		std::vector<std::string>{"nvim-qt", file.string() + ":1"}
+	);
+
+	settings.Executable.clear();
+	CHECK(studio::ExternalEditorCommand(settings, file, 1, 1).empty());
+}
+
+TEST_CASE("releasing an external document removes its slot", "[studio][external-editor]") {
+	Scratch scratch;
+	studio::ExternalDocument document;
+	std::string error;
+	const auto path = studio::ExternalDocumentPath(scratch.Root, "World", 7, "Script", "luau");
+	REQUIRE(studio::StageExternalDocument(path, "print(1)", document, error));
+	const std::filesystem::path slot = document.Path.parent_path();
+	REQUIRE(std::filesystem::exists(document.Path));
+
+	studio::ReleaseExternalDocument(document);
+	CHECK_FALSE(document.Active());
+	CHECK_FALSE(std::filesystem::exists(slot));
+	CHECK(std::filesystem::exists(slot.parent_path()));
+}

@@ -424,6 +424,10 @@ namespace studio {
 				SourceEditor.Kind = *kind;
 			}
 			SourceEditor.Executable = Words(*sourceEditor, "executable", SourceEditor.Executable);
+			SourceEditor.Arguments = Words(*sourceEditor, "arguments", SourceEditor.Arguments);
+			SourceEditor.StagingFolder = Words(*sourceEditor, "stagingFolder", SourceEditor.StagingFolder);
+			SourceEditor.OpenOnOpen = Flag(*sourceEditor, "openExternally", SourceEditor.OpenOnOpen);
+			SourceEditor.SaveOnChange = Flag(*sourceEditor, "saveExternalChanges", SourceEditor.SaveOnChange);
 			ScriptMinimap = Flag(*sourceEditor, "minimap", ScriptMinimap);
 			if (const auto background = sourceEditor->find("background");
 				background != sourceEditor->end() && background->is_string()) {
@@ -714,6 +718,10 @@ namespace studio {
 			 json{
 				 {"externalEditor", Describe(SourceEditor.Kind)},
 				 {"executable", SourceEditor.Executable},
+				 {"arguments", SourceEditor.Arguments},
+				 {"stagingFolder", SourceEditor.StagingFolder},
+				 {"openExternally", SourceEditor.OpenOnOpen},
+				 {"saveExternalChanges", SourceEditor.SaveOnChange},
 				 {"minimap", ScriptMinimap},
 			 }},
 			{"snap", SnapEnabled},

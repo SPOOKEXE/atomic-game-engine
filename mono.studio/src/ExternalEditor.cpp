@@ -119,6 +119,10 @@ namespace studio {
 			return "Notepad";
 		case ExternalEditorKind::Custom:
 			return "Custom";
+		case ExternalEditorKind::Zed:
+			return "Zed";
+		case ExternalEditorKind::SublimeText:
+			return "Sublime Text";
 		}
 		return "System default";
 	}
@@ -287,8 +291,86 @@ namespace studio {
 		return document.Active() && StageExternalDocument(document.Path, text, document, error);
 	}
 
+	namespace {
+		// Splits an argument template on spaces, keeping double-quoted runs
+		// together, and fills in the placeholders word by word so a path with
+		// spaces stays one argument.
+		std::vector<std::string> ExpandArguments(
+			const std::string_view pattern, const std::string &file, const int line, const int column
+		) {
+			std::vector<std::string> words;
+			std::string word;
+			bool quoted = false;
+			bool started = false;
+			for (const char character : pattern) {
+				if (character == '"') {
+					quoted = !quoted;
+					started = true;
+					continue;
+				}
+				if (character == ' ' && !quoted) {
+					if (started) words.push_back(std::move(word));
+					word.clear();
+					started = false;
+					continue;
+				}
+				word.push_back(character);
+				started = true;
+			}
+			if (started) words.push_back(std::move(word));
+
+			const auto replace = [](std::string &text, const std::string_view key, const std::string &value) {
+				for (size_t at = text.find(key); at != std::string::npos; at = text.find(key, at + value.size())) {
+					text.replace(at, key.size(), value);
+				}
+			};
+			for (std::string &argument : words) {
+				replace(argument, "{file}", file);
+				replace(argument, "{line}", std::to_string(line));
+				replace(argument, "{column}", std::to_string(column));
+			}
+			return words;
+		}
+	}
+
+	std::vector<std::string> ExternalEditorCommand(
+		const ExternalEditorSettings &settings, const std::filesystem::path &path, int line, int column
+	) {
+		line = std::max(line, 1);
+		column = std::max(column, 1);
+		const std::string file = path.string();
+		const std::string at = file + ":" + std::to_string(line) + ":" + std::to_string(column);
+
+		std::string executable = settings.Executable;
+		switch (settings.Kind) {
+		case ExternalEditorKind::System:
+			return {};
+		case ExternalEditorKind::VisualStudioCode:
+			return {executable.empty() ? "code" : executable, "--reuse-window", "--goto", at};
+		case ExternalEditorKind::Notepad:
+			return {executable.empty() ? "notepad" : executable, file};
+		case ExternalEditorKind::Zed:
+			return {executable.empty() ? "zed" : executable, at};
+		case ExternalEditorKind::SublimeText:
+			return {executable.empty() ? "subl" : executable, at};
+		case ExternalEditorKind::Custom:
+			break;
+		}
+		if (executable.empty()) return {};
+		std::vector<std::string> command{executable};
+		const std::string_view pattern = settings.Arguments.empty() ? "{file}" : settings.Arguments;
+		for (std::string &argument : ExpandArguments(pattern, file, line, column)) {
+			command.push_back(std::move(argument));
+		}
+		return command;
+	}
+
 	bool LaunchExternalEditor(
-		const ExternalEditorSettings &settings, const std::filesystem::path &path, std::string &error
+		const ExternalEditorSettings &settings,
+		const std::filesystem::path &path,
+		std::string &error,
+		const int line,
+		const int column
 	) {
 		error.clear();
 		if (settings.Kind == ExternalEditorKind::System) {
@@ -299,19 +381,11 @@ namespace studio {
 			return false;
 		}
 
-		std::string executable = settings.Executable;
-		if (executable.empty()) {
-			if (settings.Kind == ExternalEditorKind::Custom) {
-				error = "the custom external editor has no executable";
-				return false;
-			}
-			executable = settings.Kind == ExternalEditorKind::VisualStudioCode ? "code" : "notepad";
+		const std::vector<std::string> owned = ExternalEditorCommand(settings, path, line, column);
+		if (owned.empty()) {
+			error = "the custom external editor has no executable";
+			return false;
 		}
-		std::vector<std::string> owned{executable};
-		if (settings.Kind == ExternalEditorKind::VisualStudioCode) {
-			owned.emplace_back("--reuse-window");
-		}
-		owned.push_back(path.string());
 
 		std::vector<const char *> arguments;
 		arguments.reserve(owned.size() + 1);
@@ -329,5 +403,17 @@ namespace studio {
 		// watches the staged file and does not own the application's lifetime.
 		SDL_DestroyProcess(process);
 		return true;
+	}
+
+	void ReleaseExternalDocument(ExternalDocument &document) {
+		if (document.Active()) {
+			std::error_code ignored;
+			const std::filesystem::path slot = document.Path.parent_path();
+			std::filesystem::remove(document.Path, ignored);
+			// Only the reserved slot goes, and only once it is empty, so an
+			// editor's own backup files beside the document survive.
+			if (slot.filename().string().starts_with("document-")) std::filesystem::remove(slot, ignored);
+		}
+		document = {};
 	}
 }
