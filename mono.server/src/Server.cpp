@@ -1454,6 +1454,38 @@ namespace server {
 					store, decision.Receipt.Id, decision.Receipt.Fence.BaselineHash
 				);
 		});
+		// A decision whose destination acknowledged the commit is final: record
+		// that, so a restart does not replay it and compaction can drop it.
+		std::vector<engine::script::PortalTransferReceipt> receipts;
+		Worlds().Enter(PrimaryWorld, [&](engine::ecs::Store &store) {
+			receipts = engine::script::PortalTransferReceipts(store);
+		});
+		std::vector<PortalJournalRecord> completed;
+		for (const auto &record : DurablePortalTransferDecisions) {
+			if (record.Outcome != PortalJournalOutcome::Commit) continue;
+			const bool done = std::any_of(receipts.begin(), receipts.end(), [&](const auto &receipt) {
+				return receipt.Id == record.Decision.Receipt.Id &&
+					   receipt.Fence == record.Decision.Receipt.Fence &&
+					   receipt.Stage == engine::script::PortalTransferStage::Committed;
+			});
+			if (done) completed.push_back({record.Decision, PortalJournalOutcome::Completed});
+		}
+		if (completed.empty()) return true;
+		const auto path = PortalJournalPath(Settings, Worlds().NameOf(PrimaryWorld));
+		if (!AppendPortalJournal(path, completed)) return false;
+		for (auto &record : DurablePortalTransferDecisions)
+			for (const auto &done : completed)
+				if (PortalJournalContains(std::span{&done, size_t{1}}, record.Decision))
+					record.Outcome = PortalJournalOutcome::Completed;
+		// Keep the file well under the load cap.
+		constexpr size_t COMPACT_AFTER = 256;
+		const auto finished = std::count_if(
+			DurablePortalTransferDecisions.begin(),
+			DurablePortalTransferDecisions.end(),
+			[](const auto &record) { return record.Outcome == PortalJournalOutcome::Completed; }
+		);
+		if (static_cast<size_t>(finished) >= COMPACT_AFTER)
+			return CompactPortalJournal(path, DurablePortalTransferDecisions);
 		return true;
 	}
 
@@ -2511,6 +2543,13 @@ namespace server {
 					"could not recover portal transfer journal '{}'",
 					PortalJournalPath(Settings, Worlds().NameOf(PrimaryWorld)).string()
 				);
+				return false;
+			}
+			if (durability == engine::script::PortalTransferDurability::RequirePrepareCommit &&
+				!CompactPortalJournal(
+					PortalJournalPath(Settings, Worlds().NameOf(PrimaryWorld)), DurablePortalTransferDecisions
+				)) {
+				ENGINE_ERROR("could not compact portal transfer journal");
 				return false;
 			}
 			if (durability == engine::script::PortalTransferDurability::Disabled)

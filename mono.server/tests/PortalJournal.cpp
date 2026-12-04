@@ -126,3 +126,44 @@ TEST_CASE("portal journal refuses a corrupt record before later durable history"
 	std::vector<server::PortalJournalRecord> restored;
 	CHECK_FALSE(server::LoadPortalJournal(journal.Path, restored));
 }
+
+TEST_CASE("portal journal compaction keeps pending decisions and a restart loads them", "[server][portal]") {
+	JournalFile journal;
+	// A full load cap of finished handoffs and one still pending.
+	std::vector<server::PortalJournalRecord> written;
+	for (uint64_t sequence = 1; sequence <= 4096; ++sequence) {
+		written.push_back(Decision(sequence));
+		written.push_back(Decision(sequence));
+		written.back().Outcome = server::PortalJournalOutcome::Completed;
+	}
+	REQUIRE(server::AppendPortalJournal(journal.Path, written));
+	std::vector<server::PortalJournalRecord> records;
+	REQUIRE(server::LoadPortalJournal(journal.Path, records));
+	REQUIRE(records.size() == 4096);
+	REQUIRE(server::CompactPortalJournal(journal.Path, records));
+	CHECK(records.empty());
+
+	// After compaction the server keeps journalling past the old cap.
+	const server::PortalJournalRecord pending = Decision(5000);
+	REQUIRE(server::AppendPortalJournal(journal.Path, std::span{&pending, size_t{1}}));
+	std::vector<server::PortalJournalRecord> more;
+	for (uint64_t sequence = 5001; sequence <= 5100; ++sequence) {
+		more.push_back(Decision(sequence));
+		more.push_back(Decision(sequence));
+		more.back().Outcome = server::PortalJournalOutcome::Completed;
+	}
+	REQUIRE(server::AppendPortalJournal(journal.Path, more));
+	records.clear();
+	REQUIRE(server::LoadPortalJournal(journal.Path, records));
+	REQUIRE(records.size() == 101);
+	REQUIRE(server::CompactPortalJournal(journal.Path, records));
+	REQUIRE(records.size() == 1);
+
+	// A restart reads exactly the pending decision back.
+	std::vector<server::PortalJournalRecord> restarted;
+	REQUIRE(server::LoadPortalJournal(journal.Path, restarted));
+	REQUIRE(restarted.size() == 1);
+	CHECK(restarted.front().Outcome == server::PortalJournalOutcome::Commit);
+	CHECK(server::PortalJournalPending(restarted, pending.Decision));
+	CHECK_FALSE(std::filesystem::exists(journal.Path.string() + ".compact"));
+}
