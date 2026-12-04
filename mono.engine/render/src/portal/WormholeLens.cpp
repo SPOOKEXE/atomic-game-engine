@@ -349,9 +349,7 @@ namespace engine::render {
 			const Placement *found = nullptr;
 			for (size_t index = 0; index < placed && !found; ++index) {
 				const Placement &placement = placements[index];
-				if (instance.Source == placement.Entity ||
-					(placement.Rig != 0 && instance.Rig == placement.Rig))
-					found = &placement;
+				if (InRiderBody(instance, placement.Entity, placement.Rig)) found = &placement;
 			}
 			if (!found) continue;
 			const glm::vec3 position{

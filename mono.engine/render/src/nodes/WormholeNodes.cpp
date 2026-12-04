@@ -464,24 +464,22 @@ namespace engine::render {
 		const size_t riderCount =
 			std::min(CurrentLighting.WormholeRiderCount, CurrentLighting.WormholeRiders.size());
 		if (riderCount != 0) {
-			const auto riding = [&](uint64_t id) {
-				for (size_t index = 0; index < riderCount; ++index)
-					if (id != 0 && CurrentLighting.WormholeRiders[index].Entity == id) return true;
-				return false;
-			};
-			// A character's limbs share its root's rig, so a rider's rig takes them too.
-			static thread_local std::vector<uint64_t> rigs;
-			rigs.clear();
+			// Each rider's own row's rig, zero when it has no row (a character's
+			// invisible root): its limbs name the root itself (`InRiderBody`).
+			std::array<uint64_t, scene::MAX_SCENE_WORMHOLE_RIDERS> rigs{};
 			for (const scene::DrawInstance &instance : State->SceneInstances)
-				if (riding(instance.Source) && instance.Rig != 0) rigs.push_back(instance.Rig);
+				for (size_t index = 0; index < riderCount; ++index)
+					if (instance.Source != 0 &&
+						instance.Source == CurrentLighting.WormholeRiders[index].Entity)
+						rigs[index] = instance.Rig;
 			riderFree.assign(SceneReflected, 1);
 			for (uint32_t slot = 0; slot < SceneReflected && slot < State->SceneOrder.size(); ++slot) {
 				const uint32_t row = State->SceneOrder[slot];
 				if (row >= State->SceneInstances.size()) continue;
 				const scene::DrawInstance &instance = State->SceneInstances[row];
-				if (riding(instance.Source) ||
-					std::find(rigs.begin(), rigs.end(), instance.Rig) != rigs.end())
-					riderFree[slot] = 0;
+				for (size_t index = 0; index < riderCount; ++index)
+					if (InRiderBody(instance, CurrentLighting.WormholeRiders[index].Entity, rigs[index]))
+						riderFree[slot] = 0;
 			}
 		}
 		static thread_local std::vector<CaptureBlendSlot> blendOrder;

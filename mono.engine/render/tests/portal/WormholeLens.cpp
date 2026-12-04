@@ -227,3 +227,29 @@ TEST_CASE(
 	(void)PlaceWormholeRiders(std::span(rows).first(1), std::span(&pair, 1), riders, spheres);
 	CHECK(rows[0].Frame.Position.X == Catch::Approx(-49.75f));
 }
+
+TEST_CASE("a rider whose root has no row still takes the limbs that name it", "[render][wormhole]") {
+	// A character's root part is invisible, so only its limbs are drawn, and
+	// each limb's rig is the root entity that rides the throat.
+	scene::WormholeState pair;
+	pair.FrameA = core::CFrame{core::Vector3{10.0f, 0.0f, 0.0f}};
+	pair.FrameB = core::CFrame{core::Vector3{-50.0f, 0.0f, 0.0f}};
+	pair.Size = {1.0f, 1.0f, 1.0f};
+	pair.Depth = 0.25f;
+	std::array<scene::DrawInstance, 2> rows{};
+	rows[0].Source = 8;
+	rows[0].Rig = 7;
+	rows[0].Frame.Position = {10.5f, 0.0f, 0.0f};
+	rows[0].HalfExtent = {0.2f, 0.2f, 0.2f};
+	rows[1] = rows[0];
+	rows[1].Source = 9;
+	std::array<scene::WormholeRiderState, 1> riders{};
+	riders[0].Entity = 7;
+	riders[0].Position[3] = -0.125f;
+	std::array<glm::vec4, MAX_WORMHOLE_RIDER_SPHERES> spheres{};
+	REQUIRE(PlaceWormholeRiders(rows, std::span(&pair, 1), riders, spheres) == 2);
+	CHECK(rows[0].Frame.Position.X == Catch::Approx(10.25f));
+	CHECK(rows[1].HalfExtent.X == Catch::Approx(0.1f));
+	CHECK(InRiderBody(rows[0], 7, 0));
+	CHECK_FALSE(InRiderBody(rows[0], 0, 0));
+}

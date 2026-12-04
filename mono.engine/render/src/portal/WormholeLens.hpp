@@ -231,8 +231,17 @@ namespace engine::render {
 	// Rider spheres the lens pass reads (`WormholeUniforms::Riders`).
 	inline constexpr size_t MAX_WORMHOLE_RIDER_SPHERES = 8;
 
-	// Moves each throat rider's rows (and the rows sharing its rig, a
-	// character's limbs) to their apparent place: scaled by
+	// Whether a draw row is part of the body of the throat rider `rider`: the
+	// rider's own row, a limb whose rig root is the rider (a character's root
+	// part is invisible and has no row of its own), or a limb sharing `riderRig`,
+	// the rig of the rider's own row (zero when it has none).
+	inline bool InRiderBody(const scene::DrawInstance &row, uint64_t rider, uint64_t riderRig) {
+		if (rider == 0) return false;
+		return row.Source == rider || (row.Rig != 0 && (row.Rig == rider || row.Rig == riderRig));
+	}
+
+	// Moves each throat rider's rows (and the rows of its body, a character's
+	// limbs, by `InRiderBody`) to their apparent place: scaled by
 	// `wormhole::ApparentScale` about the centre of the mouth on the rider's
 	// side, position and half extent both. Writes each moved row's bounding
 	// sphere to `spheres`, so the lens pass can leave the rider in front.
