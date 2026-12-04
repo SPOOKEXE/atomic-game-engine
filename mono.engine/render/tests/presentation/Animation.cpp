@@ -164,18 +164,12 @@ TEST_CASE(
 	const auto player = scene::AddPlayer(source, "animated");
 	const auto model = scene::LoadCharacter(source, player);
 	const auto root = source.Get<scene::Character>(model)->Root;
-	source.Set(root, scene::Skeleton{Name("portal.rig"), 1, {}});
-	const auto bone = source.CreateInstance(scene::BoneClass(), "joint");
-	source.SetParent(bone, root);
-	scene::Bone joint;
-	joint.Rest.Position = {0, 1, 0};
-	joint.InverseBind.Position = {0, -1, 0};
-	source.Set(bone, joint);
-	const auto animator = source.CreateInstance(scene::AnimatorClass(), "animator");
-	source.SetParent(animator, root);
-	scene::Animator driver;
-	driver.Rig = root;
-	source.Set(animator, driver);
+	// The character's own R6 skeleton and animator, under a rig name of its own.
+	scene::Skeleton renamed = *source.Get<scene::Skeleton>(root);
+	renamed.Rig = Name("portal.rig");
+	source.Set(root, renamed);
+	const auto animator = scene::AnimatorFor(source, root);
+	REQUIRE(animator != ecs::NULL_ENTITY);
 	const auto clip = source.CreateInstance(ecs::Classes::Find(Name("Animation")), "shared clip");
 	const auto buffer = source.CreateInstance(ecs::Classes::Find(Name("AnimationBuffer")), "shared buffer");
 	assets::AnimationData animation;
@@ -203,7 +197,7 @@ TEST_CASE(
 		instance.HalfExtent = store.Get<scene::Bounds>(root)->HalfExtent;
 		draw.Instances.push_back(instance);
 		render::CollectSkinPalettes(store, draw);
-		REQUIRE(draw.JointFrames.size() == 1);
+		REQUIRE(draw.JointFrames.size() == store.Get<scene::Skeleton>(root)->JointCount);
 		const auto local = draw.JointFrames[0].PointToWorldSpace(mesh);
 		const auto size = instance.HalfExtent * 2;
 		return instance.Frame.PointToWorldSpace({local.X * size.X, local.Y * size.Y, local.Z * size.Z});

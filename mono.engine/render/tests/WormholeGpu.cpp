@@ -1313,7 +1313,8 @@ TEST_CASE(
 			const glm::dvec3 flip{reflection.X, reflection.Y, reflection.Z};
 			const glm::dvec3 start = glm::dvec3(mouthB.X, mouthB.Y, mouthB.Z) +
 									 flip * glm::dvec3(exit.Position.X, exit.Position.Y, exit.Position.Z);
-			const glm::dvec3 heading = flip * glm::dvec3(exit.Direction.X, exit.Direction.Y, exit.Direction.Z);
+			const glm::dvec3 heading =
+				flip * glm::dvec3(exit.Direction.X, exit.Direction.Y, exit.Direction.Z);
 			if (!(std::abs(heading.z) > 1e-6)) continue;
 			const double t = (double(cardCentre.Z) - start.z) / heading.z;
 			const glm::dvec3 at = start + heading * t;
