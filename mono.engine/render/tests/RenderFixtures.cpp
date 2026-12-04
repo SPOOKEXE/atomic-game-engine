@@ -1634,6 +1634,9 @@ namespace {
 				std::to_integer<int>(image.Bytes[offset + 2])
 			};
 		}
+		int AlphaAt(const CapturedImage &image, uint32_t x, uint32_t y) const {
+			return std::to_integer<int>(image.Bytes[size_t(y) * image.RowStrideBytes + size_t(x) * 4 + 3]);
+		}
 	};
 }
 
@@ -1830,10 +1833,14 @@ TEST_CASE(
 
 	// Surface and Light: the author lights it, and the G-buffer keeps the surface.
 	plane.Surface.Shader = core::Name("surface.flat");
-	const auto lit = plane.At(plane.Capture(), x, y);
+	const auto litImage = plane.Capture();
+	const auto lit = plane.At(litImage, x, y);
 	CHECK(lit[1] > 60);
 	CHECK(lit[0] < 10);
 	CHECK(lit[2] < 10);
+	// User rides in the G-buffer's emissive alpha for passes; the image stays opaque,
+	// or anything composing it by alpha washes the surface toward what is behind.
+	CHECK(plane.AlphaAt(litImage, x, y) == 255);
 	// Its G-buffer normal is the author's, and the marker tells deferred lighting
 	// to leave the pixel alone.
 	const auto normal = CaptureResource(
