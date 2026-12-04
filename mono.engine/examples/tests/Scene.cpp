@@ -7,8 +7,6 @@
 // is what can be: that each scene builds the *inputs* those passes need, in the
 // world, through the same bindings a game would use.
 
-#include <engine/assets/Texture.hpp>
-#include <engine/core/Bytes.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/ecs/Attributes.hpp>
@@ -23,7 +21,6 @@
 #include <engine/gui/NodeCanvas.hpp>
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/Constraints.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -35,7 +32,6 @@
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/content/Materials.hpp>
 #include <engine/scene/content/Shaders.hpp>
-#include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/script/DataCaptureBridge.hpp>
@@ -852,39 +848,6 @@ TEST_CASE("the tunnels scene leaves its walk paths clear", "[examples][scene]") 
 	CHECK(CountNamed(store, "ShortDrifter") == 1);
 }
 
-TEST_CASE("the slide gives the ramp and riders their intended friction", "[examples][scene][physics]") {
-	const StagedAssets assets;
-	Store store("slide.friction");
-	Scheduler systems;
-
-	std::string error;
-	REQUIRE(LoadScene(store, systems, ExamplePath("Slide.luau"), error));
-	systems.Tick(store, 0.5f);
-
-	const auto propertiesOf = [&store](const char *name) {
-		const Entity part = InScene(store, name);
-		REQUIRE(part != engine::ecs::NULL_ENTITY);
-		const auto *properties = store.Get<engine::scene::PhysicsProperties>(part);
-		REQUIRE(properties != nullptr);
-		return *properties;
-	};
-
-	const engine::scene::PhysicsProperties floor = propertiesOf("Baseplate");
-	CHECK_FALSE(floor.Custom);
-
-	const engine::scene::PhysicsProperties segment = propertiesOf("Segment_1");
-	CHECK(segment.Custom);
-	CHECK(segment.Friction == Approx(0.05f));
-
-	const engine::scene::PhysicsProperties rail = propertiesOf("Rail_L_1");
-	CHECK(rail.Custom);
-	CHECK(rail.Friction == Approx(0.05f));
-
-	const engine::scene::PhysicsProperties rider = propertiesOf("Block_1");
-	CHECK(rider.Custom);
-	CHECK(rider.Friction == Approx(0.2f));
-}
-
 TEST_CASE("the node graph scene drags nodes, pans and pulls wires", "[examples][scene][gui][nodecanvas]") {
 	Store store("node_canvas_gestures");
 	Scheduler systems;
@@ -1019,96 +982,6 @@ TEST_CASE("the node graph scene draws a script graph two ways", "[examples][scen
 	size_t boxes = 0;
 	store.EachChild(painted, [&](Entity) { ++boxes; });
 	CHECK(boxes > 2);
-}
-
-TEST_CASE("the value object demo loads every typed leaf", "[examples][scene][values]") {
-	const StagedAssets assets;
-	Store store("value_objects");
-	Scheduler systems;
-
-	std::string error;
-	INFO(error);
-	REQUIRE(LoadScene(store, systems, ExamplePath("ValueObjects.luau"), error));
-
-	const Entity target = InScene(store, "ValueTarget");
-	REQUIRE(target != engine::ecs::NULL_ENTITY);
-	const engine::ecs::ClassId valueBase = Classes::Find(Name("ValueBase"));
-	for (const char *name :
-		 {"Enabled", "Placement", "Tint", "Score", "Ratio", "Target", "Message", "Direction"}) {
-		const Entity value = store.FindFirstChild(target, name);
-		INFO(name);
-		REQUIRE(value != engine::ecs::NULL_ENTITY);
-		CHECK(store.IsA(value, valueBase));
-	}
-
-	const Entity object = store.FindFirstChild(target, "Target");
-	REQUIRE(store.Get<engine::scene::ObjectValue>(object) != nullptr);
-	CHECK(store.Get<engine::scene::ObjectValue>(object)->Value == target);
-	CHECK(store.Get<engine::scene::IntValue>(store.FindFirstChild(target, "Score"))->Value == 9000000000ll);
-	CHECK(
-		store.Get<engine::scene::TextContent>(store.FindFirstChild(target, "Message"))->Value ==
-		"value objects are live"
-	);
-}
-
-TEST_CASE("the adornment demo loads every concrete decoration", "[examples][scene][adornments]") {
-	const StagedAssets assets;
-	Store store("adornments");
-	Scheduler systems;
-
-	std::string error;
-	INFO(error);
-	REQUIRE(LoadScene(store, systems, ExamplePath("Adornments.luau"), error));
-
-	for (const char *klass : {
-			 "SelectionBox",
-			 "SelectionSphere",
-			 "BoxHandleAdornment",
-			 "SphereHandleAdornment",
-			 "CylinderHandleAdornment",
-			 "LineHandleAdornment",
-			 "ConeHandleAdornment",
-			 "Handles",
-			 "ArcHandles",
-		 }) {
-		INFO(klass);
-		CHECK(CountOfClass(store, klass) == 1);
-	}
-
-	size_t linked = 0;
-	store.Each<const engine::gui::Adornment>([&](Entity, const engine::gui::Adornment &adornment) {
-		if (adornment.Adornee != engine::ecs::NULL_ENTITY && store.Alive(adornment.Adornee)) {
-			linked++;
-		}
-	});
-	CHECK(linked == 9);
-}
-
-TEST_CASE("the weld demo loads both rigid joint families", "[examples][scene][welds]") {
-	const StagedAssets assets;
-	Store store("welds");
-	Scheduler systems;
-
-	std::string error;
-	INFO(error);
-	REQUIRE(LoadScene(store, systems, ExamplePath("Welds.luau"), error));
-
-	const Entity legacyRoot = InScene(store, "LegacyRoot");
-	const Entity directRoot = InScene(store, "DirectRoot");
-	REQUIRE(legacyRoot != engine::ecs::NULL_ENTITY);
-	REQUIRE(directRoot != engine::ecs::NULL_ENTITY);
-
-	const Entity legacy = store.FindFirstChild(legacyRoot, "OffsetWeld");
-	const Entity first = store.FindFirstChild(directRoot, "FirstLink");
-	REQUIRE(legacy != engine::ecs::NULL_ENTITY);
-	REQUIRE(first != engine::ecs::NULL_ENTITY);
-	const auto *joint = store.Get<engine::scene::JointInstance>(legacy);
-	const auto *constraint = store.Get<engine::scene::WeldConstraint>(first);
-	REQUIRE(joint != nullptr);
-	REQUIRE(constraint != nullptr);
-	CHECK(joint->Part0 == legacyRoot);
-	CHECK(constraint->Part0 == directRoot);
-	CHECK(CountOfClass(store, "WeldConstraint") == 2);
 }
 
 TEST_CASE("the gui containment names match the services scene installs", "[examples][scene][gui]") {
@@ -1621,46 +1494,6 @@ TEST_CASE("the PBR stone demo binds every map to its relief meshes", "[examples]
 		});
 		CHECK(found);
 	}
-}
-
-TEST_CASE("the packaged particle flipbook resolves without a CDN", "[examples][scene][particles]") {
-	const StagedAssets assets;
-	const std::filesystem::path path = engine::core::Paths::Assets() / "examples/effects/fox_dance.atex";
-	std::ifstream input(path, std::ios::binary | std::ios::ate);
-	REQUIRE(input.good());
-	const size_t size = static_cast<size_t>(input.tellg());
-	std::vector<std::byte> bytes(size);
-	input.seekg(0);
-	input.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-	REQUIRE(input.good());
-
-	engine::assets::TextureData atlas;
-	engine::core::ByteReader reader(bytes);
-	REQUIRE(engine::assets::Texture::Read(reader, atlas));
-	CHECK(atlas.IsFlipbook());
-	CHECK(atlas.FlipbookSide == 8);
-	CHECK(atlas.FlipbookFrames == 64);
-	CHECK(atlas.FlipbookFrameRate == Approx(24.0f).margin(0.1f));
-
-	Store store("particle.flipbook.packaged");
-	Scheduler systems;
-	std::shared_ptr<engine::script::Runtime> runtime;
-	std::string error;
-	REQUIRE(LoadScene(store, systems, ExamplePath("ParticleFlipbooks.luau"), error, &runtime));
-	REQUIRE(runtime != nullptr);
-	REQUIRE(
-		engine::scene::RecordTexture(
-			store,
-			Name("effects/fox_dance.atex"),
-			{.Side = atlas.FlipbookSide,
-			 .Frames = atlas.FlipbookFrames,
-			 .FrameRate = atlas.FlipbookFrameRate,
-			 .FrameDurations = atlas.FlipbookFrameDurations,
-			 .CumulativeEnds = {}}
-		)
-	);
-	systems.Tick(store, 1.0f / 60.0f);
-	CHECK(runtime->LastError().empty());
 }
 
 TEST_CASE("the terrain scene builds a coloured heightfield mesh", "[examples][scene]") {

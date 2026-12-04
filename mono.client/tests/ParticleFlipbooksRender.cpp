@@ -1,6 +1,8 @@
-// The particle flipbook demo ships its atlas with the examples rather than
+// The particle demo's fox stage ships its atlas with the examples rather than
 // relying on a developer-local content store. Exercise that normal client path
-// on a device and inspect the captured sprite colours in every playback bay.
+// on a device and inspect the captured sprite colours in every playback bay:
+// the four bays each fill a quarter of the demo camera's width, and nothing else
+// in the scene uses the fox's orange or the magenta of a missing texture.
 
 #include <engine/core/Paths.hpp>
 #include <engine/testing/Suite.hpp>
@@ -61,7 +63,7 @@ TEST_CASE(
 	options.MaximumFrameRate = 60;
 	options.Uncapped = true;
 	options.ScriptPath =
-		(core::Paths::Base().parent_path() / "assets/examples/scripts/ParticleFlipbooks.luau").string();
+		(core::Paths::Base().parent_path() / "assets/examples/scripts/Particles.luau").string();
 	options.CaptureSequence = root;
 	// The atlas must resolve from the staged example tree. No local or remote
 	// content source participates in this capture.
