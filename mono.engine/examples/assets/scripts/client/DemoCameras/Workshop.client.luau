@@ -1,5 +1,8 @@
 --!strict
--- Switching views is local; the authority keeps both mesh sources shared.
+-- The workshop's two views: the close main camera, and every other four
+-- seconds a far observer camera that makes the auto-LOD sources draw their
+-- generated coarse levels. Switching views is local; the authority keeps both
+-- mesh sources shared.
 local RunService = game:GetService("RunService")
 local function numberAttribute(name: string): number
 	local value = script:GetAttribute(name)
@@ -26,9 +29,9 @@ local function makeCamera(name: string, frame: CFrame, fieldOfView: number): Cam
 	return camera
 end
 
-local mainCamera = makeCamera("LodMainCamera", frameAttribute("MainFrame"), numberAttribute("MainFieldOfView"))
+local mainCamera = makeCamera("WorkshopMainCamera", frameAttribute("MainFrame"), numberAttribute("MainFieldOfView"))
 local observerCamera =
-	makeCamera("LodObserverCamera", frameAttribute("ObserverFrame"), numberAttribute("ObserverFieldOfView"))
+	makeCamera("WorkshopObserverCamera", frameAttribute("ObserverFrame"), numberAttribute("ObserverFieldOfView"))
 workspace.CurrentCamera = mainCamera
 mainCamera.CameraType = Enum.CameraType.Scriptable
 
@@ -47,5 +50,5 @@ RunService.Heartbeat:Connect(function(deltaTime: number)
 	local active = if observing then observerCamera else mainCamera
 	workspace.CurrentCamera = active
 	active.CameraType = Enum.CameraType.Scriptable
-	print(if observing then "lod decimation: observer camera" else "lod decimation: main camera")
+	print(if observing then "workshop: observer camera" else "workshop: main camera")
 end)

@@ -3150,7 +3150,7 @@ namespace studio {
 				// What that looked like was not a degraded picture but no
 				// picture: `MeshPart.MeshId` was `editable-mesh://N`, nothing
 				// had ever registered that name, and the part drew nothing at
-				// all. So `EditableMesh.luau` and `EditableImage.luau` were
+				// all. So the live mesh and painted target in `Workshop.luau` were
 				// blank in the one program they are authored in while being
 				// correct under `client --script`, and `StressMirrors.luau` -
 				// whose solid core is an `EditableMesh` - was a shell of
