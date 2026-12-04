@@ -1244,6 +1244,7 @@ declare Enum: {
 		Text: Enum_NodeWidgetKind,
 		Color: Enum_NodeWidgetKind,
 		Step: Enum_NodeWidgetKind,
+		Image: Enum_NodeWidgetKind,
 	},
 	NormalId: {
 		Right: Enum_NormalId,

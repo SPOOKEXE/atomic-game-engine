@@ -4449,7 +4449,8 @@
 				{"name":"Dropdown","value":3},
 				{"name":"Text","value":4},
 				{"name":"Color","value":5},
-				{"name":"Step","value":6}
+				{"name":"Step","value":6},
+				{"name":"Image","value":7}
 			]
 		},
 		{

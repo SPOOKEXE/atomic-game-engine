@@ -986,6 +986,7 @@ declare namespace Enum {
 		readonly Text: NodeWidgetKind;
 		readonly Color: NodeWidgetKind;
 		readonly Step: NodeWidgetKind;
+		readonly Image: NodeWidgetKind;
 	};
 	const NormalId: {
 		readonly Right: NormalId;
