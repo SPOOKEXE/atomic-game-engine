@@ -2668,6 +2668,9 @@ namespace engine::scene {
 		// form; both cross so a client lists its chat channels.
 		ecs::Components::Register<ChatChannel>("scene.ChatChannel");
 		ecs::Components::Register<ChatMember>("scene.ChatMember");
+		// `StarterPlayer`'s defaults switch and character controller. Appended,
+		// for this list's standing reason.
+		ecs::Components::Register<StarterPlayerComponent>("scene.StarterPlayer");
 		// Appended for the same reason: a track's mask and sync group, and the
 		// clock's per-tick reports, which are rebuilt every tick and never saved.
 		ecs::Components::Register<AnimationTrackLayer>(

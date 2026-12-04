@@ -4101,6 +4101,8 @@ declare extern type StarterPack extends Service with
 end
 
 declare extern type StarterPlayer extends Service with
+	CharacterController: Instance
+	LoadDefaultPlayerScripts: boolean
 end
 
 declare extern type StarterPlayerScripts extends Service with

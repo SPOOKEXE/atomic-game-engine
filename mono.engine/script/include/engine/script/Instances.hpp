@@ -175,9 +175,13 @@ namespace engine::script {
 
 	// Every script instance a host of this role should run, in a stable order.
 	//
-	// A `LocalScript` inside a player's own containers (`scene::PlayerOwning`)
-	// is selected only when that player is the world's `scene::LocalPlayer`,
-	// so an authority with the client role does not run its guests' scripts.
+	// Nothing under `StarterGui`, `StarterPlayer` or `StarterPack` runs: those
+	// are templates the engine copies elsewhere first. A `LocalScript` inside a
+	// player's own containers (`scene::PlayerOwning`) or inside the character
+	// model that player drives (`scene::PlayerOf`) is selected only when that
+	// player is the world's `scene::LocalPlayer`, so an authority with the
+	// client role does not run its guests' scripts. A `Script` under a player's
+	// `PlayerScripts` does not run, because that container is the client's.
 	//
 	// **Ordered by entity id, which is creation order**, so a world loaded the
 	// same way twice runs its scripts in the same sequence. That matters more
@@ -210,11 +214,11 @@ namespace engine::script {
 	//
 	// **Roblox's containers, and no new vocabulary was needed for them.** A
 	// `LocalScript` runs when it is under the local player's own subtree -
-	// `scene::PlayerOwning` against `scene::LocalPlayer` - or under
+	// `scene::PlayerOwning` against `scene::LocalPlayer` - or inside the
+	// character model the local player drives (`scene::PlayerOf`), or under
 	// `ReplicatedFirst`, which is `scene::InReplicatedFirst`. `scene::AddPlayer`
-	// is what copies `StarterPlayerScripts` into a player's `PlayerScripts`, so
-	// the template's own children are excluded by being where they are rather
-	// than by being named here.
+	// is what copies `StarterPlayerScripts` into a player's `PlayerScripts`, and
+	// `ScriptsIn` already leaves the template containers out.
 	//
 	// **This is not `ScriptsIn` with an extra argument, and that is deliberate.**
 	// A single-player host is a server *and* a client and owns the world it is

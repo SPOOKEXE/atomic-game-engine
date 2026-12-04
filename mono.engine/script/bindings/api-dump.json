@@ -2762,7 +2762,10 @@
 			"name": "StarterPlayer",
 			"superclass": "Service",
 			"tags": ["NotCreatable","Service"],
-			"members": []
+			"members": [
+				{"kind":"property","name":"CharacterController","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
+				{"kind":"property","name":"LoadDefaultPlayerScripts","type":"boolean","writable":true,"valueType":"bool","storage":"field"}
+			]
 		},
 		{
 			"name": "StarterPlayerScripts",

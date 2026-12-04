@@ -105,6 +105,32 @@ mono_add_library(script
 		src/NodeGraphService.cpp
 )
 
+# The engine's default player scripts, embedded from the `.luau` files the
+# typecheck reads. See `DefaultPlayerScripts.hpp`.
+set(default_player_scripts_dir "${CMAKE_CURRENT_SOURCE_DIR}/defaults/StarterPlayerScripts")
+set(default_player_scripts "${CMAKE_CURRENT_BINARY_DIR}/DefaultPlayerScriptFiles.cpp")
+file(GLOB_RECURSE default_player_script_files RELATIVE "${default_player_scripts_dir}" CONFIGURE_DEPENDS
+	"${default_player_scripts_dir}/*.luau")
+list(SORT default_player_script_files)
+list(JOIN default_player_script_files "|" default_player_script_entries)
+list(TRANSFORM default_player_script_files PREPEND "${default_player_scripts_dir}/"
+	OUTPUT_VARIABLE default_player_script_inputs)
+add_custom_command(
+	OUTPUT "${default_player_scripts}"
+	COMMAND "${CMAKE_COMMAND}"
+		"-DSOURCE_DIR=${default_player_scripts_dir}"
+		"-DOUTPUT=${default_player_scripts}"
+		"-DHEADER=engine/script/DefaultPlayerScripts.hpp"
+		"-DNAMESPACE=engine::script"
+		"-DFUNCTION=DefaultPlayerScriptFiles"
+		"-DFILES=${default_player_script_entries}"
+		-P "${CMAKE_SOURCE_DIR}/mono.build/EmbedScripts.cmake"
+	DEPENDS ${default_player_script_inputs} "${CMAKE_SOURCE_DIR}/mono.build/EmbedScripts.cmake"
+	COMMENT "Embedding default player scripts"
+	VERBATIM
+)
+target_sources(engine_script PRIVATE "${default_player_scripts}")
+
 # **The kernels promise identical bytes on every platform** (`MeshKernels`
 # across platforms; `DeformKernels` and `GeometryKernels`
 # also with the Luau loops they stand in for), and GCC fuses

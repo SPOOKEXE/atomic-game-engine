@@ -178,6 +178,27 @@ namespace engine::scene {
 		uint8_t Reserved[7] = {};
 	};
 
+	// What `StarterPlayer` holds: whether the engine installs its default
+	// player scripts, and which module drives characters.
+	//
+	// `script::InstallDefaultPlayerScripts` reads `LoadDefaultPlayerScripts`
+	// and fills `CharacterController` with the installed
+	// `PlayerModule.CharacterController` when it is empty. Saved and
+	// replicated like any authored property.
+	//
+	// @since v0.26
+	struct StarterPlayerComponent {
+		// The `ModuleScript` whose `Step` and `Animate` the engine calls for
+		// every character, or null for characters with no controller.
+		ecs::Entity CharacterController;
+
+		// Whether a world without a `PlayerModule` gets the engine's defaults.
+		bool LoadDefaultPlayerScripts = true;
+
+		// Explicit padding, so a save and a delta carry no unwritten bytes.
+		uint8_t Reserved[7] = {};
+	};
+
 	// Who one occupant is, held on the `Player`.
 	//
 	// **Separate from `PlayerCharacter` because the two have different
@@ -305,6 +326,12 @@ namespace engine::scene {
 	// @param store The world.
 	// @return The service instance.
 	ecs::Entity PlayersOf(const ecs::Store &store);
+
+	// The world's `StarterPlayer` service, or a null entity when it has none.
+	//
+	// @param store The world.
+	// @return The service instance.
+	ecs::Entity StarterPlayerOf(const ecs::Store &store);
 
 	// Whether a client should be sent this instance ahead of the rest of the
 	// world.

@@ -7,6 +7,7 @@
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Characters.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
@@ -396,18 +397,54 @@ namespace engine::script {
 		return ecs::Classes::Find(core::Name("LocalScript"));
 	}
 
+	namespace {
+		// The player whose script `instance` is: the owner of the `Player`
+		// subtree it sits in, else the player driving a character model it sits
+		// in, else null. `scene::PlayerOf` answers the character half, so an
+		// NPC model has no owner and its scripts behave as any other in
+		// `Workspace`.
+		ecs::Entity ScriptOwner(const ecs::Store &store, ecs::Entity instance) {
+			const ecs::Entity player = scene::PlayerOwning(store, instance);
+			if (player != ecs::NULL_ENTITY) return player;
+			for (ecs::Entity at = store.ParentOf(instance); at != ecs::NULL_ENTITY; at = store.ParentOf(at)) {
+				const ecs::Entity driver = scene::PlayerOf(store, at);
+				if (driver != ecs::NULL_ENTITY) return driver;
+			}
+			return ecs::NULL_ENTITY;
+		}
+
+		// Whether `instance` sits in a player's `PlayerScripts`, the client
+		// container a server never runs a `Script` from.
+		bool InPlayerScripts(const ecs::Store &store, ecs::Entity instance, ecs::ClassId player) {
+			for (ecs::Entity at = instance; at != ecs::NULL_ENTITY; at = store.ParentOf(at)) {
+				const ecs::Entity parent = store.ParentOf(at);
+				if (parent != ecs::NULL_ENTITY && store.IsA(parent, player) &&
+					store.InstanceNameOf(at) == core::Name(scene::PLAYER_SCRIPTS_NAME))
+					return true;
+			}
+			return false;
+		}
+	}
+
 	std::vector<ecs::Entity> ScriptsIn(ecs::Store &store, bool server, bool client) {
 		ScriptClass();
 
 		const ecs::ClassId scriptId = ecs::Classes::Find(core::Name("Script"));
 		const ecs::ClassId localId = ecs::Classes::Find(core::Name("LocalScript"));
-		const ecs::Entity starterGui = store.FindFirstRoot("StarterGui");
-		const ecs::Entity starterPlayer = store.FindFirstRoot("StarterPlayer");
+		const ecs::ClassId playerId = ecs::Classes::Find(core::Name("Player"));
+		// The template containers. What is in them is copied somewhere else
+		// before it runs, so nothing runs where it stands.
+		const std::array templates{
+			store.FindFirstRoot("StarterGui"),
+			store.FindFirstRoot("StarterPlayer"),
+			store.FindFirstRoot("StarterPack"),
+		};
 		// Studio's plugin host runs these itself, in the plugin's own runtime.
 		const ecs::Entity plugins = store.FindFirstRoot("PluginGuiService");
-		// A LocalScript under a player's own containers is that player's, so a
-		// host runs it only when it is that player: an authority with the
-		// client role and no `LocalPlayer` (Studio Play) runs none of them.
+		// A LocalScript under a player's own containers or character is that
+		// player's, so a host runs it only when it is that player: an authority
+		// with the client role and no `LocalPlayer` (Studio Play) runs none of
+		// them.
 		const scene::LocalPlayer *viewer = store.Resource<scene::LocalPlayer>();
 		const ecs::Entity self = viewer != nullptr ? viewer->Instance : ecs::NULL_ENTITY;
 
@@ -428,24 +465,27 @@ namespace engine::script {
 			const ecs::ClassId owner = store.ClassOf(entity);
 			const bool isServerScript = ecs::Classes::IsA(owner, scriptId);
 			const bool isLocalScript = ecs::Classes::IsA(owner, localId);
+			if (!isServerScript && !isLocalScript) return;
+			const bool plugin = plugins != ecs::NULL_ENTITY && store.IsDescendantOf(entity, plugins);
+			if (plugin) return;
+			for (const ecs::Entity container : templates)
+				if (container != ecs::NULL_ENTITY && store.IsDescendantOf(entity, container)) return;
 
 			// **Roblox's rule.** A `Script` runs where `IsServer()` is true and
 			// a `LocalScript` where `IsClient()` is; a single-player host is
 			// both and runs both, which is exactly right rather than a special
-			// case.
-			const bool serverProgram =
-				isServerScript && server && InstanceVisibleToScript(store, entity, false);
+			// case. `PlayerScripts` is the client's container, so a `Script`
+			// there does not run.
+			const bool serverProgram = isServerScript && server &&
+									   InstanceVisibleToScript(store, entity, false) &&
+									   !InPlayerScripts(store, entity, playerId);
 			const auto ownedElsewhere = [&] {
-				const ecs::Entity owner = scene::PlayerOwning(store, entity);
-				return owner != ecs::NULL_ENTITY && owner != self;
+				const ecs::Entity player = ScriptOwner(store, entity);
+				return player != ecs::NULL_ENTITY && player != self;
 			};
 			const bool clientProgram =
-				isLocalScript && client && !gui::IsPlayerGuiSource(store, entity) &&
-				(starterGui == ecs::NULL_ENTITY || !store.IsDescendantOf(entity, starterGui)) &&
-				(starterPlayer == ecs::NULL_ENTITY || !store.IsDescendantOf(entity, starterPlayer)) &&
-				!ownedElsewhere();
-			const bool plugin = plugins != ecs::NULL_ENTITY && store.IsDescendantOf(entity, plugins);
-			if ((serverProgram || clientProgram) && !plugin) found.push_back(entity);
+				isLocalScript && client && !gui::IsPlayerGuiSource(store, entity) && !ownedElsewhere();
+			if (serverProgram || clientProgram) found.push_back(entity);
 		});
 
 		// Creation order, so a world loaded the same way twice runs its scripts
@@ -475,15 +515,16 @@ namespace engine::script {
 
 		std::vector<ecs::Entity> found;
 		for (const ecs::Entity instance : ScriptsIn(store, false, true)) {
-			// Roblox's two containers. `ReplicatedFirst` is everybody's and runs
-			// ahead of the world; a player's own subtree is theirs alone.
+			// Roblox's containers. `ReplicatedFirst` is everybody's and runs
+			// ahead of the world; a player's own subtree and character are
+			// theirs alone.
 			if (scene::InReplicatedFirst(store, instance)) {
 				found.push_back(instance);
 				continue;
 			}
 			if (joining) continue;
 
-			if (self != ecs::NULL_ENTITY && scene::PlayerOwning(store, instance) == self) {
+			if (self != ecs::NULL_ENTITY && ScriptOwner(store, instance) == self) {
 				found.push_back(instance);
 			}
 		}

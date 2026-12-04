@@ -887,6 +887,11 @@ namespace engine::scene {
 				ecs::Components::Of<PlayersServiceComponent>(),
 			};
 
+			const std::array starterPlayerSet{
+				ecs::Components::Of<ServiceComponent>(),
+				ecs::Components::Of<StarterPlayerComponent>(),
+			};
+
 			for (const ServiceDesc &desc : SERVICES) {
 				ClassId registered;
 				if (desc.Name == "Workspace") {
@@ -898,6 +903,8 @@ namespace engine::scene {
 					registered = Classes::Register(desc.Name, service, lightingSet);
 				} else if (desc.Name == "Players") {
 					registered = Classes::Register(desc.Name, service, playersSet);
+				} else if (desc.Name == "StarterPlayer") {
+					registered = Classes::Register(desc.Name, service, starterPlayerSet);
 				} else {
 					registered = Classes::Register(desc.Name, service, {});
 				}
@@ -1026,6 +1033,14 @@ namespace engine::scene {
 			Classes::Property<&PlayersServiceComponent::CharacterAutoLoads>(players, "CharacterAutoLoads");
 			Classes::Computed(service, FixtureProperty());
 
+			const ClassId starterPlayer = Classes::Find(core::Name("StarterPlayer"));
+			Classes::Property<&StarterPlayerComponent::LoadDefaultPlayerScripts>(
+				starterPlayer, "LoadDefaultPlayerScripts"
+			);
+			Classes::Property<&StarterPlayerComponent::CharacterController>(
+				starterPlayer, "CharacterController"
+			);
+
 			const ClassId lighting = Classes::Find(core::Name("Lighting"));
 			Classes::Property<&LightingServiceComponent::Ambient>(lighting, "Ambient");
 			Classes::Property<&LightingServiceComponent::OutdoorAmbient>(lighting, "OutdoorAmbient");
@@ -1058,6 +1073,7 @@ namespace engine::scene {
 			TagDeclaredProperties(chatMember, core::Name("Player"));
 			TagDeclaredProperties(terrain, core::Name("Terrain"));
 			TagDeclaredProperties(players, core::Name("Player"));
+			TagDeclaredProperties(starterPlayer, core::Name("Player"));
 			TagDeclaredProperties(lighting, core::Name("Lighting"));
 			TagProperty(player, "Character", "Character");
 			for (const std::string_view property : {"PlayerGui", "PlayerScripts", "Backpack", "StarterGear"})
@@ -1130,6 +1146,10 @@ namespace engine::scene {
 
 	Entity PlayersOf(const Store &store) {
 		return ServiceOf(store, Classes::Find(core::Name("Players")));
+	}
+
+	Entity StarterPlayerOf(const Store &store) {
+		return ServiceOf(store, Classes::Find(core::Name("StarterPlayer")));
 	}
 
 	bool InReplicatedFirst(const Store &store, Entity instance) {

@@ -3802,6 +3802,8 @@ declare interface StarterPack extends Service {
 }
 
 declare interface StarterPlayer extends Service {
+	CharacterController: Instance;
+	LoadDefaultPlayerScripts: boolean;
 }
 
 declare interface StarterPlayerScripts extends Service {
