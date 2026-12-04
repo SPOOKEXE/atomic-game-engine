@@ -100,7 +100,7 @@ namespace {
 		result.BehaviourGeneration =
 			state->Domains[static_cast<size_t>(engine::scene::UpdateDomain::Behaviour)].Generation;
 		result.Visible = perception->Visible;
-		result.MoveDirection = behaviour->MoveDirection;
+		result.MoveDirection = engine::script::NpcMoveDirection(store, guard).value();
 		result.TargetHealth = health->Health;
 		return result;
 	}
@@ -344,11 +344,8 @@ namespace {
 						const auto expected = observed->Visible && previous.Difference.Magnitude() > 5
 												  ? previous.Difference.Unit()
 												  : core::Vector3{};
-						CHECK(CrowdNear(decision->MoveDirection, expected));
+						CHECK(CrowdNear(script::NpcMoveDirection(store, citizen.Model).value(), expected));
 					}
-					CHECK(CrowdNear(
-						store.Get<scene::Humanoid>(citizen.Humanoid)->MoveDirection, decision->MoveDirection
-					));
 					if (previous.Fighting) CHECK(script::NpcCombatReady(store, citizen.Model, 1));
 					const bool attack = previous.Fighting && tick >= previous.Deadline;
 					sample.TargetHealth = store.Get<scene::Humanoid>(citizen.TargetHumanoid)->Health;
@@ -361,7 +358,7 @@ namespace {
 					CHECK(std::isfinite(sample.Position.Y));
 					CHECK(sample.Position.Y > 0);
 					sample.TargetPosition = observed->TargetPosition;
-					sample.MoveDirection = decision->MoveDirection;
+					sample.MoveDirection = script::NpcMoveDirection(store, citizen.Model).value();
 					sample.Visible = observed->Visible;
 					sample.AnimationSeconds = store.Get<scene::AnimationTrack>(citizen.Track)->TimePosition;
 					CHECK(

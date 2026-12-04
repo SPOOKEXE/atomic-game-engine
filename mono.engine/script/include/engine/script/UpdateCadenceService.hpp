@@ -27,10 +27,9 @@ namespace engine::script {
 		bool Visible = false;		  // Whether that target was visible at the observation.
 	};
 
-	// Saved movement decision produced by the NPC behaviour domain.
-	struct NpcBehaviour {
-		core::Vector3 MoveDirection; // Last committed movement direction.
-	};
+	// Marks an actor whose movement the NPC behaviour domain owns. The committed
+	// direction lives only on the actor's Humanoid; read it with NpcMoveDirection.
+	struct NpcBehaviour {};
 
 	// Result of requesting the current actor/domain cadence decision.
 	struct NpcCadenceAdmission {
@@ -104,6 +103,10 @@ namespace engine::script {
 		const core::Vector3 &moveDirection,
 		bool completed
 	);
+
+	// The actor's committed movement, read from its Humanoid's MoveDirection.
+	// Empty when the actor has no behaviour row or no humanoid.
+	std::optional<core::Vector3> NpcMoveDirection(const ecs::Store &store, ecs::Entity actor);
 
 	// Combat may consume NPC perception and behaviour only after both refreshed
 	// against the current policy and source revision in this fixed tick.
