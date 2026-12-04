@@ -228,6 +228,15 @@ namespace studio {
 		// that alone would still admit the camera's instance, transform and lens
 		// into a joining client's snapshot. Filter the entity before structure and
 		// component replication so each replica keeps only its predicted viewer.
+		// A large world arrives around the player first: the nearest parts go
+		// in the preface ahead of the world blob. See `Authority::SetJoinNearness`.
+		Server.SetJoinNearness(
+			[this](engine::replication::ClientId, engine::ecs::Entity entity, const Store &store) {
+				return engine::scene::DistanceFromPlayer(store, Player_, entity);
+			},
+			engine::scene::JOIN_NEARBY_ENTITIES
+		);
+
 		Server.SetInterestBatch([this](
 									engine::replication::ClientId,
 									const Store &store,

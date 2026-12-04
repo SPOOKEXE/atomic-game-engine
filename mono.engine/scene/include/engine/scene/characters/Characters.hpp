@@ -465,6 +465,16 @@ namespace engine::scene {
 	// @return The `Model`, or `ecs::NULL_ENTITY`.
 	ecs::Entity CharacterOf(const ecs::Store &store, ecs::Entity player);
 
+	// How far `entity` is from `player`'s character root, for ordering what a
+	// joining client receives first. Measured from the origin while the player
+	// has no character. Infinity for an entity with no `Transform`.
+	float DistanceFromPlayer(const ecs::Store &store, ecs::Entity player, ecs::Entity entity);
+
+	// How many of the nearest entities a host puts in front of a joining
+	// client's world snapshot. About 2 MB of parts: a few seconds at the
+	// default chunk rate, where a 100,000 part world takes about 90.
+	inline constexpr size_t JOIN_NEARBY_ENTITIES = 4096;
+
 	// The player driving a model, or a null entity.
 	//
 	// **`CharacterOf`'s inverse, and it is a read rather than a search.**

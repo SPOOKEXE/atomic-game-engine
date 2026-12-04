@@ -350,6 +350,13 @@ namespace engine::replication {
 		Preface = std::move(predicate);
 	}
 
+	void Authority::SetJoinNearness(
+		std::function<float(ClientId, ecs::Entity, const ecs::Store &)> nearness, size_t count
+	) {
+		JoinNearness = std::move(nearness);
+		JoinNearbyCount = count;
+	}
+
 	ClientId Authority::Admit() {
 		for (size_t index = 0; index < Clients.size(); index++) {
 			if (Clients[index].Live) {
@@ -1434,7 +1441,7 @@ namespace engine::replication {
 		return {writer.Bytes().begin(), writer.Bytes().end()};
 	}
 
-	void Authority::BeginSnapshot(Lane &lane, Client &client, ecs::Store &store, uint64_t tick) {
+	void Authority::BeginSnapshot(Lane &lane, ClientId handle, Client &client, ecs::Store &store, uint64_t tick) {
 		StageSchemas(client, store, lane.Visible);
 		client.SchemaRevision = SchemaRevision;
 		// **Both blobs are taken at one tick, from one world, in one call.** The
@@ -1448,6 +1455,36 @@ namespace engine::replication {
 				if (Preface(entity, store)) {
 					Preceding.push_back(entity);
 				}
+			}
+		}
+		// The nearest visible entities join the preface, nearest first by
+		// distance then id. Kept in `Visible` order inside the blob, which is
+		// the order the rest of the preface already uses. A world no bigger
+		// than the count arrives whole in its one blob, so it gets no preface.
+		if (JoinNearness && JoinNearbyCount != 0 && lane.Visible.size() > JoinNearbyCount) {
+			std::vector<std::pair<float, uint64_t>> near;
+			near.reserve(lane.Visible.size());
+			for (const ecs::Entity entity : lane.Visible) {
+				const float distance = JoinNearness(handle, entity, store);
+				if (std::isfinite(distance)) near.emplace_back(distance, entity.Id);
+			}
+			const size_t keep = std::min(JoinNearbyCount, near.size());
+			std::partial_sort(near.begin(), near.begin() + static_cast<std::ptrdiff_t>(keep), near.end());
+			near.resize(keep);
+			std::vector<uint64_t> chosen;
+			chosen.reserve(keep);
+			for (const auto &[distance, id] : near)
+				chosen.push_back(id);
+			std::sort(chosen.begin(), chosen.end());
+			std::vector<uint64_t> already;
+			already.reserve(Preceding.size());
+			for (const ecs::Entity entity : Preceding)
+				already.push_back(entity.Id);
+			std::sort(already.begin(), already.end());
+			for (const ecs::Entity entity : lane.Visible) {
+				if (std::binary_search(chosen.begin(), chosen.end(), entity.Id) &&
+					!std::binary_search(already.begin(), already.end(), entity.Id))
+					Preceding.push_back(entity);
 			}
 		}
 
@@ -3340,7 +3377,7 @@ namespace engine::replication {
 					// used to run for every client on every tick of every join.
 					SelectVisible(owner, handle, store);
 					Stats_.Visible += owner.Visible.size();
-					BeginSnapshot(owner, client, store, tick);
+					BeginSnapshot(owner, handle, client, store, tick);
 				} else if (Owed(client) == 0 && !client.Oversize.empty()) {
 					// **After the two above and never beside them.** A join or a
 					// re-snapshot carries these entities in the world blob, so

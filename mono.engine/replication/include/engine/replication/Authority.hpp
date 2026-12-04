@@ -420,6 +420,18 @@ namespace engine::replication {
 		// @since v0.15
 		void SetPreface(std::function<bool(ecs::Entity, const ecs::Store &)> predicate);
 
+		// Puts the `count` visible entities nearest a joining client into its
+		// preface as well, so a large world arrives around the player first
+		// instead of in storage order. `nearness(client, entity, store)` is a
+		// distance, smaller is nearer; an entity it gives infinity or NaN is
+		// never chosen. Ties go to the lower entity id, so a join is the same
+		// every time. Zero `count` or an empty function turns it off, and a
+		// client that can see no more than `count` entities gets no preface.
+		//
+		// The world blob still follows with everything, exactly as with
+		// `SetPreface`; the preface only decides what arrives first.
+		void SetJoinNearness(std::function<float(ClientId, ecs::Entity, const ecs::Store &)> nearness, size_t count);
+
 		// Decides what to do with a client's identity claim.
 		//
 		// @param check Called as `check(ClientId, const Identify &)`.
@@ -1605,7 +1617,7 @@ namespace engine::replication {
 			std::span<std::optional<uint64_t>> resourceHashes = {}
 		) const;
 
-		void BeginSnapshot(Lane &lane, Client &client, ecs::Store &store, uint64_t tick);
+		void BeginSnapshot(Lane &lane, ClientId handle, Client &client, ecs::Store &store, uint64_t tick);
 
 		// Keeps changes newer than a streaming snapshot eligible for recovery.
 		void RetainStreamingChanges(const ecs::Store &store, Client &client, uint64_t tick);
@@ -1716,6 +1728,8 @@ namespace engine::replication {
 		// contention. See `SetPriorityRefinement`.
 		std::function<float(ClientId, ecs::Entity, float)> Refinement;
 		std::function<bool(ecs::Entity, const ecs::Store &)> Preface;
+		std::function<float(ClientId, ecs::Entity, const ecs::Store &)> JoinNearness;
+		size_t JoinNearbyCount = 0;
 		std::function<bool(ClientId, const Identify &)> IdentityCheck;
 
 		// Empty refuses everything, which is the safe half of the default. See

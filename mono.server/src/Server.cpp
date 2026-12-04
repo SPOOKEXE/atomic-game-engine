@@ -2149,6 +2149,19 @@ namespace server {
 												   const engine::ecs::Store &store) {
 				return engine::scene::InReplicatedFirst(store, entity);
 			});
+			// And the parts nearest the joining player, so a large world arrives
+			// around them first. See `Authority::SetJoinNearness`.
+			Replication->Authority().SetJoinNearness(
+				[this](engine::replication::ClientId client, engine::ecs::Entity entity,
+					   const engine::ecs::Store &store) {
+					engine::ecs::Entity player = engine::ecs::NULL_ENTITY;
+					if (const auto found = Players.find(client.Index);
+						found != Players.end() && found->second.Generation == client.Generation)
+						player = found->second.Instance;
+					return engine::scene::DistanceFromPlayer(store, player, entity);
+				},
+				engine::scene::JOIN_NEARBY_ENTITIES
+			);
 		}
 
 		// Transport admission alone creates no player. Repeated fresh requests

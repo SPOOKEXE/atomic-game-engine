@@ -22,7 +22,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <span>
 #include <string>
@@ -549,6 +551,56 @@ TEST_CASE("what a host puts in front of the world arrives in front of it", "[rep
 	CHECK(pair.Client.Get<Marked>(screen) != nullptr);
 	CHECK(pair.Replica_.Stats().Prefaces == 1);
 	CHECK(pair.Replica_.Stats().Snapshots == 1);
+}
+
+TEST_CASE("a joining client sees the entities nearest it before the whole world lands", "[replication]") {
+	AuthoritySettings settings;
+	settings.ChunkBytes = 256;
+	settings.ChunksPerTick = 1;
+
+	Pair pair;
+	pair.Authority_ = Authority(settings);
+	pair.Handle = pair.Authority_.Admit();
+	pair.Authority_.Replicate(Name("replication_test.Spot"));
+	// Distance from the origin along X stands in for distance from the player.
+	pair.Authority_.SetJoinNearness(
+		[](ClientId, Entity entity, const Store &store) {
+			const auto *spot = store.Get<Spot>(entity);
+			return spot != nullptr ? std::abs(spot->X) : std::numeric_limits<float>::infinity();
+		},
+		8
+	);
+
+	// Created far to near, so storage order is the opposite of what should
+	// arrive first.
+	std::vector<Entity> spots;
+	for (int index = 399; index >= 0; index--) {
+		const Entity entity = pair.Server.Create();
+		pair.Server.Set<Spot>(entity, Spot{static_cast<float>(index), 0.0f});
+		spots.push_back(entity);
+	}
+
+	bool joinedThen = true;
+	size_t rowsThen = 0;
+	bool nearThen = false;
+	bool farThen = true;
+	for (int tick = 0; tick < 2048 && !pair.Replica_.Joined(); tick++) {
+		pair.Tick();
+		if (!pair.Replica_.Prefaced() || rowsThen != 0) continue;
+		joinedThen = pair.Replica_.Joined();
+		rowsThen = pair.Client.CountMatching<Spot>();
+		nearThen = true;
+		for (size_t at = spots.size() - 8; at < spots.size(); at++)
+			nearThen = nearThen && pair.Client.Get<Spot>(spots[at]) != nullptr;
+		farThen = pair.Client.Get<Spot>(spots.front()) != nullptr;
+	}
+
+	CHECK_FALSE(joinedThen);
+	CHECK(rowsThen == 8);
+	CHECK(nearThen);
+	CHECK_FALSE(farThen);
+	REQUIRE(pair.Replica_.Joined());
+	CHECK(pair.Client.CountMatching<Spot>() == 400);
 }
 
 TEST_CASE("the preface is observable when a poll drains both blobs at once", "[replication]") {

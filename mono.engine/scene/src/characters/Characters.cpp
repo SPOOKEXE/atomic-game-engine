@@ -14,6 +14,7 @@
 #include <engine/scene/portals/BodyIdentity.hpp>
 
 #include <algorithm>
+#include <limits>
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -724,6 +725,15 @@ namespace engine::scene {
 			return ecs::NULL_ENTITY;
 		}
 		return held->Model;
+	}
+
+	float DistanceFromPlayer(const ecs::Store &store, ecs::Entity player, ecs::Entity entity) {
+		const auto *transform = store.Get<Transform>(entity);
+		if (transform == nullptr) return std::numeric_limits<float>::infinity();
+		core::Vector3 focus = core::Vector3::Zero;
+		if (const auto *rig = store.Get<Character>(CharacterOf(store, player)))
+			if (const auto *root = store.Get<Transform>(rig->Root)) focus = root->Frame.Position;
+		return (transform->Frame.Position - focus).Magnitude();
 	}
 
 	ecs::Entity PlayerOf(const ecs::Store &store, ecs::Entity character) {
