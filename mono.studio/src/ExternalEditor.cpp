@@ -3,6 +3,7 @@
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_misc.h>
 #include <SDL3/SDL_process.h>
+#include <SDL3/SDL_properties.h>
 
 #include <algorithm>
 #include <array>
@@ -320,7 +321,8 @@ namespace studio {
 			if (started) words.push_back(std::move(word));
 
 			const auto replace = [](std::string &text, const std::string_view key, const std::string &value) {
-				for (size_t at = text.find(key); at != std::string::npos; at = text.find(key, at + value.size())) {
+				for (size_t at = text.find(key); at != std::string::npos;
+					 at = text.find(key, at + value.size())) {
 					text.replace(at, key.size(), value);
 				}
 			};
@@ -358,7 +360,10 @@ namespace studio {
 		}
 		if (executable.empty()) return {};
 		std::vector<std::string> command{executable};
-		const std::string_view pattern = settings.Arguments.empty() ? "{file}" : settings.Arguments;
+		// Both arms are views: a `"{file}" : Arguments` conditional would make a
+		// temporary string and leave the view pointing at freed memory.
+		const std::string_view pattern =
+			settings.Arguments.empty() ? std::string_view("{file}") : std::string_view(settings.Arguments);
 		for (std::string &argument : ExpandArguments(pattern, file, line, column)) {
 			command.push_back(std::move(argument));
 		}
@@ -394,13 +399,18 @@ namespace studio {
 		}
 		arguments.push_back(nullptr);
 
-		SDL_Process *process = SDL_CreateProcess(arguments.data(), false);
+		// In the background, so the editor outlives this handle and its exit is
+		// reaped rather than left as a zombie of Studio. Studio watches the
+		// staged file and does not own the application's lifetime.
+		const SDL_PropertiesID properties = SDL_CreateProperties();
+		SDL_SetPointerProperty(properties, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, arguments.data());
+		SDL_SetBooleanProperty(properties, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
+		SDL_Process *process = SDL_CreateProcessWithProperties(properties);
+		SDL_DestroyProperties(properties);
 		if (process == nullptr) {
 			error = SDL_GetError();
 			return false;
 		}
-		// Destroying the SDL handle does not stop the external editor. Studio
-		// watches the staged file and does not own the application's lifetime.
 		SDL_DestroyProcess(process);
 		return true;
 	}

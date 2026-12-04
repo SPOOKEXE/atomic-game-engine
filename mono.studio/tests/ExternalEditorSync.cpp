@@ -14,6 +14,7 @@
 #include <memory>
 #include <sstream>
 #include <studio/Editor.hpp>
+#include <thread>
 
 TEST_SUITE_ID("studio.external-editor-sync")
 
@@ -111,3 +112,56 @@ TEST_CASE("a script tab and its staged file follow each other", "[studio][extern
 
 	std::filesystem::remove_all(root, ignored);
 }
+
+#if !defined(_WIN32)
+TEST_CASE("a launched editor's save reaches the script", "[studio][external-editor]") {
+	const std::filesystem::path root =
+		std::filesystem::temp_directory_path() / "atomic-studio-external-launch-test";
+	std::error_code ignored;
+	std::filesystem::remove_all(root, ignored);
+
+	engine::scene::EnsureClassTree();
+	engine::script::ScriptClass();
+
+	studio::Editor editor;
+	editor.Universe = std::make_unique<engine::world::Universe>();
+	engine::world::WorldSettings settings;
+	settings.Name = engine::core::Name("Launch");
+	editor.Active = editor.Universe->Create(settings);
+
+	// A real process given the argument template, standing in for a desktop
+	// editor that writes the file it was handed and exits. The template is
+	// long enough to live on the heap, so a launch reading it after it was
+	// freed sends the program garbage rather than this.
+	editor.Prefs.SourceEditor.Kind = studio::ExternalEditorKind::Custom;
+	editor.Prefs.SourceEditor.Executable = "sh";
+	editor.Prefs.SourceEditor.Arguments = "-c \"printf 'print(42)' > $0\" {file}";
+	editor.Prefs.SourceEditor.StagingFolder = root.string();
+	editor.Prefs.SourceEditor.SaveOnChange = true;
+
+	engine::ecs::Entity script = engine::ecs::NULL_ENTITY;
+	editor.Universe->Enter(editor.Active, [&](engine::ecs::Store &store) {
+		script = store.CreateInstance(engine::script::ScriptClass(), "Launched");
+	});
+	editor.OpenScriptTab(editor.Active, script);
+	REQUIRE(editor.Scripts.size() == 1);
+	studio::OpenScript &tab = editor.Scripts.back();
+	tab.Text = "print(1)";
+	tab.Modified = true;
+
+	editor.OpenScriptExternally(tab);
+	REQUIRE(tab.External.Active());
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	while (tab.Text != "print(42)" && std::chrono::steady_clock::now() < deadline) {
+		std::this_thread::sleep_for(std::chrono::milliseconds(20));
+		tab.ExternalCheckAt = 0.0;
+		REQUIRE(editor.RefreshExternalScript(tab));
+	}
+	CHECK(tab.Text == "print(42)");
+	CHECK_FALSE(tab.Modified);
+	CHECK(tab.SourceBaseline == "print(42)");
+
+	editor.CloseScriptTab(0);
+	std::filesystem::remove_all(root, ignored);
+}
+#endif
