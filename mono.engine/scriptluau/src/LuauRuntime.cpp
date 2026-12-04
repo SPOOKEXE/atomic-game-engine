@@ -1406,6 +1406,7 @@ namespace engine::script {
 		// it can arrange to be called.
 		BoundsOf(State).StepsBase = BoundsOf(State).StepsTaken;
 		ContextOf(State).Clock.Beat(delta);
+		ContextOf(State).LoggedFailures.clear();
 
 		// **The order is the tick's own, and every step of it is a rule.**
 		//
@@ -1708,6 +1709,8 @@ namespace engine::script {
 		}
 
 		Error = firstError;
+		ErrorLogged = !Error.empty() && ContextOf(State).LoggedFailures.contains(Error);
+		ContextOf(State).LoggedFailures.clear();
 		return Error.empty();
 	}
 

@@ -337,6 +337,12 @@ namespace engine::script {
 	// a set of names told apart at fire time. Invalid fires every connection.
 	//
 	// @return An error message when a handler threw, or empty.
+	// The one report for a script failure the engine caught outside a start:
+	// a handler that threw or a rejection nothing handled. Logs the value's
+	// message and stack under the script its first frame names, with `prefix`
+	// in front, and returns the text for the beat's first error.
+	std::string ReportJsFailure(JSContext *context, JSValueConst thrown, std::string_view prefix = {});
+
 	std::string FireJsSignal(
 		JSContext *context,
 		SignalKind kind,

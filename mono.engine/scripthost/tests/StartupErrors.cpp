@@ -1,4 +1,5 @@
 #include <engine/core/Log.hpp>
+#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -138,5 +139,68 @@ TEST_CASE(
 			REQUIRE_FALSE(line.empty());
 			CHECK(line.find("explode") != std::string::npos);
 		}
+	}
+}
+
+TEST_CASE("every resumed wait and handler that fails is logged once, named", "[scripting][startup]") {
+	scene::RegisterSceneClasses();
+	for (const auto language : {script::Language::Luau, script::Language::JavaScript}) {
+		CAPTURE(static_cast<int>(language));
+		const bool luau = language == script::Language::Luau;
+		const std::string path = luau ? "waits.luau" : "waits.js";
+
+		ecs::Store store("script.wait.errors");
+		scene::InstallServices(store);
+		script::SourceCache sources;
+		// One failure after WaitForChild, one in a deferred task, one in a
+		// connection handler.
+		sources.Set(
+			core::Name(path),
+			luau ? "local function afterChild()\n\terror('boom after child')\nend\n"
+				   "local function deferred()\n\terror('boom deferred')\nend\n"
+				   "local function handler()\n\terror('boom in handler')\nend\n"
+				   "task.spawn(function() workspace:WaitForChild('Wake', 5); afterChild() end)\n"
+				   "task.defer(deferred)\n"
+				   "workspace.ChildAdded:Connect(handler)\n"
+				 : "function afterChild() {\n\tthrow new Error('boom after child');\n}\n"
+				   "function deferred() {\n\tthrow new Error('boom deferred');\n}\n"
+				   "function handler() {\n\tthrow new Error('boom in handler');\n}\n"
+				   "task.spawn(async () => { await workspace.WaitForChild('Wake', 5); afterChild(); });\n"
+				   "task.defer(async () => deferred());\n"
+				   "workspace.ChildAdded.Connect(() => handler());\n"
+		);
+		store.SetResource(sources);
+		const ecs::Entity waits = script::MakeScript(store, path, "Waits", false);
+		REQUIRE(store.SetParent(waits, store.FindFirstRoot("ServerScriptService")));
+
+		script::RuntimeLimits limits;
+		limits.Role = script::HostRole{.Server = true};
+		limits.EmptyLanguage = language;
+		const auto runtime = script::MakeRuntime(store, language, limits);
+		LogLines log;
+		(void)runtime->UpdateScripts();
+		const auto beat = [&] {
+			store.AdvanceTick(1.0f / 60.0f);
+			(void)runtime->Heartbeat(1.0f / 60.0f);
+		};
+		beat();
+		const ecs::Entity wake =
+			store.CreateInstance(ecs::Classes::Find(core::Name("Part")), std::string("Wake"));
+		REQUIRE(store.SetParent(wake, scene::WorkspaceOf(store)));
+		store.FlushSignals();
+		for (int index = 0; index < 4; ++index)
+			beat();
+
+		for (const auto &[text, function] :
+			 {std::pair{"boom after child", "afterChild"},
+			  std::pair{"boom deferred", "deferred"},
+			  std::pair{"boom in handler", "handler"}}) {
+			const std::string line = log.Find({"script 'Waits'", text});
+			INFO(text);
+			REQUIRE_FALSE(line.empty());
+			CHECK(line.find(function) != std::string::npos);
+		}
+		// The host's own heartbeat line does not repeat a failure already named.
+		CHECK(runtime->LastErrorLogged() == !runtime->LastError().empty());
 	}
 }

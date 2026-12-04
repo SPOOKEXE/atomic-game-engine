@@ -1264,13 +1264,9 @@ namespace engine::script {
 								  completion.Result == scene::EditableMeshCommit::Unchanged;
 			lua_pushboolean(thread, accepted ? 1 : 0);
 			const int status = lua_resume(thread, nullptr, 1);
-			if (status != LUA_OK && status != LUA_YIELD && firstError.empty()) {
-				const char *message = lua_tostring(thread, -1);
-				firstError = message != nullptr ? message : "a resumed EditableMesh:SetGeometry failed";
-				if (const char *trace = lua_debugtrace(thread); trace != nullptr) {
-					firstError += "\n";
-					firstError += trace;
-				}
+			if (status != LUA_OK && status != LUA_YIELD) {
+				std::string failure = ReportFailedThread(thread, "a resumed EditableMesh:SetGeometry failed");
+				if (firstError.empty()) firstError = std::move(failure);
 			}
 			ReleaseLuauValue(state, reference);
 		}
@@ -1309,9 +1305,9 @@ namespace engine::script {
 				firstError = completion.Error;
 			}
 			const int status = lua_resume(thread, nullptr, 1);
-			if (status != LUA_OK && status != LUA_YIELD && firstError.empty()) {
-				const char *message = lua_tostring(thread, -1);
-				firstError = message != nullptr ? message : "a resumed compute job failed";
+			if (status != LUA_OK && status != LUA_YIELD) {
+				std::string failure = ReportFailedThread(thread, "a resumed compute job failed");
+				if (firstError.empty()) firstError = std::move(failure);
 			}
 			ReleaseLuauValue(state, reference);
 		}

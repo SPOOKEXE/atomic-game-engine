@@ -1255,9 +1255,11 @@ namespace engine::script {
 			// the symptom - half a scene animating - points nowhere near the
 			// cause.
 			if (JS_IsException(result)) {
-				const std::string message = ExceptionOf(context, "a connection failed");
+				JSValue thrown = JS_GetException(context);
+				std::string message = ReportJsFailure(context, thrown);
+				JS_FreeValue(context, thrown);
 				if (firstError.empty()) {
-					firstError = message;
+					firstError = std::move(message);
 				}
 			}
 			JS_FreeValue(context, result);

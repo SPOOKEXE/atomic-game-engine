@@ -86,6 +86,9 @@ namespace engine::script {
 			ecs::Entity Source;
 		};
 		std::unordered_map<JSAtom, SourceOrigin> SourceOrigins;
+		// Failures `ReportJsFailure` logged this beat, so the host does not log
+		// the one it is handed a second time.
+		std::unordered_set<std::string> LoggedFailures;
 		// The world layout the last dead-source reap saw; see `ReapJsScripts`.
 		uint64_t ReapedIdentity = 0;
 		uint64_t ReapedLayout = 0;

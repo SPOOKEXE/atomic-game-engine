@@ -2033,7 +2033,7 @@ namespace engine::game {
 				if (!runtime->Heartbeat(*delta)) {
 					// Logged per tick rather than swallowed. A world that silently
 					// stopped animating is a bug report with nothing in it.
-					ENGINE_ERROR("heartbeat: {}", runtime->LastError());
+					if (!runtime->LastErrorLogged()) ENGINE_ERROR("heartbeat: {}", runtime->LastError());
 					return;
 				}
 

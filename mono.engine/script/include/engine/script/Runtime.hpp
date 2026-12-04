@@ -787,6 +787,12 @@ namespace engine::script {
 			return Error;
 		}
 
+		// Whether `LastError` was already logged under its script's name, so a
+		// host reporting a failed beat need not log it again.
+		bool LastErrorLogged() const {
+			return ErrorLogged;
+		}
+
 		// Stack guard to prevent infinite recursion across the host/script boundary.
 		//
 		// A script may call a host function which calls back into the runtime via
@@ -1133,6 +1139,8 @@ namespace engine::script {
 
 		// The last failure, or empty. Read through `LastError`.
 		std::string Error;
+		// See `LastErrorLogged`. Set by a runtime that names its failures.
+		bool ErrorLogged = false;
 
 		// What each script cost, rebuilt by every `RunWorldScripts`. Read
 		// through `Costs`.

@@ -15,6 +15,25 @@ namespace engine::script {
 		return found != sources.end() ? found->second : ecs::NULL_ENTITY;
 	}
 
+	std::string ReportFailedThread(lua_State *thread, std::string_view fallback) {
+		LuauContext &context = ContextOf(thread);
+		const char *message = lua_tostring(thread, -1);
+		std::string failure = message != nullptr ? message : std::string(fallback);
+		if (const char *trace = lua_debugtrace(thread); trace != nullptr) {
+			failure += "\n";
+			failure += trace;
+		}
+		const ecs::Entity source = ExecutionSource(thread);
+		const bool named = source != ecs::NULL_ENTITY && context.World->Alive(source);
+		ENGINE_ERROR(
+			"script '{}': {}",
+			named ? context.World->InstanceNameOf(source).Text() : std::string_view("?"),
+			failure
+		);
+		context.LoggedFailures.insert(failure);
+		return failure;
+	}
+
 	void TrackLuauThread(lua_State *parent, lua_State *thread) {
 		LuauContext &context = ContextOf(parent != nullptr ? parent : thread);
 		if (parent == nullptr) {
@@ -397,21 +416,7 @@ namespace engine::script {
 			}
 
 			if (status != LUA_OK) {
-				const char *message = lua_tostring(thread, -1);
-				std::string failure = message != nullptr ? message : "a resumed task failed";
-				if (const char *trace = lua_debugtrace(thread); trace != nullptr) {
-					failure += "\n";
-					failure += trace;
-				}
-				// Every failure after a wait is logged with its script, as a
-				// failure while starting is; the first also fails the beat.
-				const ecs::Entity source = ExecutionSource(thread);
-				const bool named = source != ecs::NULL_ENTITY && context.World->Alive(source);
-				ENGINE_ERROR(
-					"script '{}': {}",
-					named ? context.World->InstanceNameOf(source).Text() : std::string_view("?"),
-					failure
-				);
+				std::string failure = ReportFailedThread(thread, "a resumed task failed");
 				if (firstError.empty()) firstError = std::move(failure);
 			}
 

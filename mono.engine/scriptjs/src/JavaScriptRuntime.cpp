@@ -606,24 +606,31 @@ namespace engine::script {
 		}
 	}
 
+	std::string ReportJsFailure(JSContext *context, JSValueConst thrown, std::string_view prefix) {
+		JsContext &bound = JsOf(context);
+		const std::string failure = ThrownText(context, thrown);
+		// The script is the one whose source the first stack frame names.
+		std::string name = "?";
+		if (const size_t open = failure.find('('); open != std::string::npos && bound.World != nullptr) {
+			const size_t colon = failure.find(':', open);
+			if (colon != std::string::npos) {
+				const core::Name file(failure.substr(open + 1, colon - open - 1));
+				ecs::Store &store = *bound.World;
+				store.Each<const ecs::InstanceClass>([&](ecs::Entity instance, const ecs::InstanceClass &) {
+					if (name == "?" && IsSourceContainer(store, instance) &&
+						ActiveSourceOf(store, instance) == file)
+						name = std::string(store.InstanceNameOf(instance).Text());
+				});
+			}
+		}
+		ENGINE_ERROR("script '{}': {}{}", name, prefix, failure);
+		bound.LoggedFailures.insert(failure);
+		return failure;
+	}
+
 	void JavaScriptRuntime::ReportRejections() {
 		for (auto &[promise, reason] : Rejections) {
-			const std::string failure = ThrownText(Context, reason);
-			// The script is the one whose source the first stack frame names.
-			std::string name = "?";
-			if (const size_t open = failure.find('('); open != std::string::npos) {
-				const size_t colon = failure.find(':', open);
-				if (colon != std::string::npos) {
-					const core::Name file(failure.substr(open + 1, colon - open - 1));
-					Store.Each<const ecs::InstanceClass>([&](ecs::Entity instance,
-															 const ecs::InstanceClass &) {
-						if (name == "?" && IsSourceContainer(Store, instance) &&
-							ActiveSourceOf(Store, instance) == file)
-							name = std::string(Store.InstanceNameOf(instance).Text());
-					});
-				}
-			}
-			ENGINE_ERROR("script '{}': unhandled rejection: {}", name, failure);
+			(void)ReportJsFailure(Context, reason, "unhandled rejection: ");
 			JS_FreeValue(Context, promise);
 			JS_FreeValue(Context, reason);
 		}
@@ -877,6 +884,8 @@ namespace engine::script {
 		// every save.
 		MirrorSourcePrograms(Store, Mirrored);
 		ReapJsScripts(Context);
+		JsOf(Context).LoggedFailures.clear();
+		ErrorLogged = false;
 
 		Error = PumpJsComputeJobs(Context);
 		const std::string editableMeshError = PumpJsEditableMeshJobs(Context);
@@ -1039,6 +1048,7 @@ namespace engine::script {
 		if (!DrainJobs()) {
 			return false;
 		}
+		ErrorLogged = !Error.empty() && JsOf(Context).LoggedFailures.contains(Error);
 		return Error.empty();
 	}
 

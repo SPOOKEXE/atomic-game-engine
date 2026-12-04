@@ -996,14 +996,9 @@ namespace engine::script {
 			// whatever the yield left on its stack. The old reference goes either
 			// way, because whatever it suspended on has registered a fresh one.
 			const int status = lua_resume(thread, nullptr, 1);
-			if (status != LUA_OK && status != LUA_YIELD && firstError.empty()) {
-				const char *message = lua_tostring(thread, -1);
-				firstError = message != nullptr ? message : "a resumed WaitForChild failed";
-
-				if (const char *trace = lua_debugtrace(thread); trace != nullptr) {
-					firstError += "\n";
-					firstError += trace;
-				}
+			if (status != LUA_OK && status != LUA_YIELD) {
+				std::string failure = ReportFailedThread(thread, "a resumed WaitForChild failed");
+				if (firstError.empty()) firstError = std::move(failure);
 			}
 
 			ReleaseLuauValue(state, reference);

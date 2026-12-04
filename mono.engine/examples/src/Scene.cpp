@@ -400,7 +400,7 @@ namespace engine::examples {
 					// Logged once per tick rather than swallowed. A scene that
 					// silently stopped animating is a bug report with nothing
 					// in it.
-					ENGINE_ERROR("heartbeat: {}", runtime->LastError());
+					if (!runtime->LastErrorLogged()) ENGINE_ERROR("heartbeat: {}", runtime->LastError());
 				}
 				// After the beat, so the PlayerGui copies StartDemoCamera made
 				// show what the scene wrote to their sources on this same tick.

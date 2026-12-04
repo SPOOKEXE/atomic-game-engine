@@ -421,14 +421,8 @@ namespace engine::script {
 					firstError = "a connection yielded without a deterministic resume source";
 				}
 			} else if (status != LUA_OK && status != LUA_YIELD) {
-				if (firstError.empty()) {
-					const char *message = lua_tostring(thread, -1);
-					firstError = message != nullptr ? message : "a connection failed";
-					if (const char *trace = lua_debugtrace(thread); trace != nullptr) {
-						firstError += "\n";
-						firstError += trace;
-					}
-				}
+				std::string failure = ReportFailedThread(thread, "a connection failed");
+				if (firstError.empty()) firstError = std::move(failure);
 			}
 			lua_pop(state, 1);
 

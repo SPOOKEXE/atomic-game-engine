@@ -233,6 +233,9 @@ namespace engine::script {
 		std::unordered_map<CallbackRef, RetainedValue> RetainedValues;
 		CallbackRef NextRetainedValue = 0;
 		std::unordered_map<lua_State *, ecs::Entity> ThreadSources;
+		// Failures `ReportFailedThread` logged this beat, so the host does not
+		// log the one it is handed a second time.
+		std::unordered_set<std::string> LoggedFailures;
 		std::unordered_map<lua_State *, ecs::Entity> InvocationSources;
 		// The world layout the last dead-source reap saw. Destroying an
 		// instance moves the layout, so a reap at the same layout finds nothing
@@ -401,6 +404,12 @@ namespace engine::script {
 	LuauContext &ContextOf(lua_State *state);
 	HostRole ExecutionRole(lua_State *state);
 	ecs::Entity ExecutionSource(lua_State *state);
+
+	// The one report for a thread that failed when the engine resumed it (a
+	// task wait, WaitForChild, a bus or host reply, a job, a connection): its
+	// message and traceback, logged under the script the thread belongs to.
+	// Returns the text for the beat's first error.
+	std::string ReportFailedThread(lua_State *thread, std::string_view fallback);
 	CallbackRef RetainLuauValue(lua_State *state, int index);
 	bool PushLuauValue(lua_State *state, CallbackRef reference);
 	void ReleaseLuauValue(lua_State *state, CallbackRef reference);
