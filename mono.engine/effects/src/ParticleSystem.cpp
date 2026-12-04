@@ -874,10 +874,16 @@ namespace engine::effects {
 	}
 
 	namespace {
+		// The emitter's grade and hook shader, or neither without a row.
+		scene::ContentEffect ContentOf(const ecs::Store &store, ecs::Entity entity) {
+			const scene::ContentEffect *content = store.Get<scene::ContentEffect>(entity);
+			return content == nullptr ? scene::ContentEffect{} : *content;
+		}
+
 		// Folds the authored fields `render::CollectParticleBatches` copies into
-		// a batch, the emitter's `scene::ContentEffect` grade among them. Keep the
+		// a batch, the emitter's `scene::ContentEffect` grade and shader among them. Keep the
 		// two lists the same.
-		uint64_t BatchKeyOf(const ParticleEmitter &emitter, scene::SurfaceEffect effect) {
+		uint64_t BatchKeyOf(const ParticleEmitter &emitter, const scene::ContentEffect &content) {
 			uint64_t key = 0xcbf29ce484222325ull;
 			const auto fold = [&key](uint64_t value) {
 				key ^= value;
@@ -891,7 +897,8 @@ namespace engine::effects {
 			fold(static_cast<uint64_t>(emitter.Orientation));
 			fold(emitter.Additive ? 1u : 0u);
 			fold(emitter.SoftParticles ? 1u : 0u);
-			fold(static_cast<uint64_t>(effect));
+			fold(static_cast<uint64_t>(content.Effect));
+			fold(std::hash<core::Name>{}(content.Shader));
 			return key;
 		}
 	}
@@ -1090,7 +1097,7 @@ namespace engine::effects {
 						if (slot->Index == NO_SLOT || slot->Index >= system->Blocks.size()) {
 							return;
 						}
-						const uint64_t batchKey = BatchKeyOf(emitter, scene::ContentEffectOf(store, entity));
+						const uint64_t batchKey = BatchKeyOf(emitter, ContentOf(store, entity));
 						if (system->BatchKeys[slot->Index] != batchKey) {
 							system->BatchKeys[slot->Index] = batchKey;
 							layoutChanged = true;
@@ -1143,7 +1150,7 @@ namespace engine::effects {
 				const ParticleEmitter *emitter = store.Get<ParticleEmitter>(entity);
 				const EmitterSlot *slot = store.Get<EmitterSlot>(entity);
 				if (emitter == nullptr || slot == nullptr || slot->Index >= system->BatchKeys.size()) return;
-				const uint64_t batchKey = BatchKeyOf(*emitter, effect.Effect);
+				const uint64_t batchKey = BatchKeyOf(*emitter, effect);
 				if (system->BatchKeys[slot->Index] != batchKey) {
 					system->BatchKeys[slot->Index] = batchKey;
 					layoutChanged = true;
@@ -1474,14 +1481,14 @@ namespace engine::effects {
 					system->SpawnStates[reused] = spawnState;
 					system->RuntimeStates[reused] = runtime;
 					system->FrameParents[reused] = parent;
-					system->BatchKeys[reused] = BatchKeyOf(*emitter, scene::ContentEffectOf(store, entity));
+					system->BatchKeys[reused] = BatchKeyOf(*emitter, ContentOf(store, entity));
 				} else {
 					slot.Index = static_cast<uint32_t>(system->Blocks.size());
 					system->Blocks.push_back(block);
 					system->SpawnStates.push_back(spawnState);
 					system->RuntimeStates.push_back(runtime);
 					system->FrameParents.push_back(parent);
-					system->BatchKeys.push_back(BatchKeyOf(*emitter, scene::ContentEffectOf(store, entity)));
+					system->BatchKeys.push_back(BatchKeyOf(*emitter, ContentOf(store, entity)));
 				}
 				if (system->DeviceStepped && !runtime.Enabled) {
 					system->RuntimeStates[slot.Index].DeviceRetiring = true;

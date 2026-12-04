@@ -998,8 +998,8 @@ TEST_CASE("entities actually move", "[demo]") {
 	client::tests::CheckScenario(RingsScenario(), "movement");
 }
 
-TEST_CASE("the soft body demo's swing rigs advance a real track into a bone pose", "[demo][animation]") {
-	Session session("SoftBodies.luau");
+TEST_CASE("the animation demo advances a real track into a bone pose", "[demo][animation]") {
+	Session session("Animation.luau");
 	const engine::ecs::Entity rig = InWorkspace(session.World, "AnimatedRig");
 	REQUIRE(rig != engine::ecs::NULL_ENTITY);
 	REQUIRE(session.World.Get<engine::scene::Skeleton>(rig) != nullptr);

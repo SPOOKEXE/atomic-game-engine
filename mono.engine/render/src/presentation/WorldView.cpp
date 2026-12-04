@@ -429,6 +429,7 @@ namespace engine::render {
 					packet.ForceField = scene::ResolveVectorField(store, instance);
 					packet.Source = instance;
 					packet.Effect = scene::ContentEffectOf(store, instance);
+					packet.Shader = scene::ContentShaderOf(store, instance);
 					packet.DefinitionRevision = fieldDefinitionRevision;
 					packet.Seconds = time.Elapsed;
 					fieldCollected = true;

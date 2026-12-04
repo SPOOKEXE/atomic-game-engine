@@ -8,6 +8,7 @@
 #include <engine/effects/Ribbon.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/content/ContentEffect.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -243,6 +244,7 @@ namespace engine::effects {
 			run.ZOffset = beam.ZOffset;
 			run.Additive = beam.Additive;
 			run.FaceCamera = beam.FaceCamera;
+			run.Effect = scene::ContentEffectOf(store, entity);
 			if (run.Count >= 4) {
 				buffer->Runs.push_back(run);
 			} else {
@@ -253,7 +255,7 @@ namespace engine::effects {
 			}
 		});
 
-		store.Each<const Trail>([&](ecs::Entity, const Trail &trail) {
+		store.Each<const Trail>([&](ecs::Entity entity, const Trail &trail) {
 			const auto first = static_cast<uint32_t>(buffer->Vertices.size());
 			BuildTrail(trail, eye, buffer->Vertices);
 
@@ -262,6 +264,7 @@ namespace engine::effects {
 			run.Count = static_cast<uint32_t>(buffer->Vertices.size()) - first;
 			run.Texture = trail.Texture;
 			run.Additive = trail.Additive;
+			run.Effect = scene::ContentEffectOf(store, entity);
 			if (run.Count >= 4) {
 				buffer->Runs.push_back(run);
 			} else {

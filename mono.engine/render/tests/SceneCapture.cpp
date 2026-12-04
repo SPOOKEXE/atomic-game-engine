@@ -29,6 +29,8 @@
 #include <engine/render/interface/SpatialCanvas.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/render/presentation/WorldView.hpp>
+#include <engine/render/resources/ShaderAssembly.hpp>
+#include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/Part.hpp>
@@ -1304,4 +1306,108 @@ TEST_CASE("walls shadow a shadow-casting local light on particles", "[render][gp
 	INFO("unshadowed=" << unsigned(lit) << " shadowed=" << unsigned(shadowed));
 	CHECK(lit > 64);
 	CHECK(shadowed + 48 < lit);
+}
+
+TEST_CASE("a particle's content hook and grade change what it draws", "[render][gpu][particle-content]") {
+	using namespace engine;
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	auto &renderer = fixture.Render;
+	graph::RenderGraph pipeline;
+	core::Name offender;
+	REQUIRE(
+		graph::Build(graph::DefaultPbrDocument(), pipeline, offender) == graph::PipelineDocumentStatus::Ok
+	);
+	const core::Name pipelineName("particle-content-pipeline");
+	REQUIRE(renderer.SetPipeline(pipelineName, pipeline));
+
+	// A hook that paints every fragment it sees blue, compiled as the library would.
+	const auto assembled = render::AssembleShader(
+		"blue", "vec4 Content(ContentInput i) { return vec4(0.0, 0.0, 1.0, i.Colour.a); }\n", {}
+	);
+	REQUIRE(assembled.Error.empty());
+	render::ShaderCompiler compiler;
+	std::vector<std::vector<uint32_t>> words;
+	for (size_t index = 0; index < assembled.ContentPrograms.size(); ++index) {
+		const auto compiled = compiler.Compile(
+			assembled.ContentPrograms[index],
+			index >= 2 ? render::ShaderStage::Compute : render::ShaderStage::Fragment,
+			"blue"
+		);
+		INFO(compiled.Error);
+		REQUIRE_FALSE(compiled.Failed);
+		words.push_back(compiled.SpirV);
+	}
+	const std::array<std::span<const uint32_t>, render::CONTENT_PROGRAM_COUNT> programs{
+		words[0], words[1], words[2], words[3]
+	};
+
+	// One white unlit particle in front of the camera.
+	effects::EmitterBlock block;
+	block.Frame.Position = {0, 0, -4};
+	block.Capacity = 1;
+	block.ParticleLimit = 1;
+	for (size_t index = 0; index < effects::CURVE_SAMPLES; index++) {
+		block.Curves.Size[index] = 2;
+		block.Curves.Alpha[index] = 1;
+		block.Curves.Colour[index] = 0x00FFFFFFu;
+	}
+	effects::EmitterSpawnState spawn;
+	spawn.Speed = core::NumberRange{0};
+	spawn.Lifetime = core::NumberRange{10};
+	effects::EmitterRuntime runtime;
+	runtime.Requested = 1;
+	render::ParticleBatch particle;
+	particle.Block = &block;
+	particle.Spawn = &spawn;
+	particle.Runtime = &runtime;
+	std::array particles{particle};
+
+	const render::SceneTarget target{64, 64};
+	render::View view;
+	view.Target = &target;
+	view.World = 799;
+	view.WorldName = core::Name("particle-content-world");
+	view.Pipeline = pipelineName;
+	view.Particles = particles;
+	view.ParticleBlocks = 1;
+	view.ParticlePool = 1;
+	view.ParticleRevision = view.ParticleLayoutRevision = view.ParticleResidentRevision = 1;
+	view.ParticleDelta = 1.0f / 60;
+	REQUIRE(renderer.AddContentShader(core::Name("blue"), programs));
+	render::OverlayImage overlay;
+	// Blue, green and red at the centre, from a BGRA capture.
+	const auto centre = [&] {
+		++view.ParticleRevision;
+		++view.ParticleLayoutRevision;
+		view.Particles = particles;
+		const auto frame = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
+		REQUIRE(frame.ParticlesDrawn > 0);
+		const auto captured = render::test::CaptureResource(
+			renderer, core::Name("composed-image"), 0, 64, 64, render::test::ImageFormat::Bgra8Unorm
+		);
+		const size_t at = 32 * captured.RowStrideBytes + 32 * 4;
+		return std::array<int, 3>{
+			std::to_integer<int>(captured.Bytes[at]),
+			std::to_integer<int>(captured.Bytes[at + 1]),
+			std::to_integer<int>(captured.Bytes[at + 2])
+		};
+	};
+	const auto plain = centre();
+	INFO("plain " << plain[0] << " " << plain[1] << " " << plain[2]);
+	CHECK(plain[2] > 128);
+
+	particles[0].Shader = core::Name("blue");
+	const auto hooked = centre();
+	INFO("hooked " << hooked[0] << " " << hooked[1] << " " << hooked[2]);
+	CHECK(hooked[0] > 128);
+	CHECK(hooked[2] + 64 < plain[2]);
+
+	// Night vision on the plain white particle reads green.
+	particles[0].Shader = {};
+	particles[0].Effect = scene::SurfaceEffect::NightVision;
+	const auto graded = centre();
+	INFO("graded " << graded[0] << " " << graded[1] << " " << graded[2]);
+	CHECK(graded[1] > graded[0] + 40);
+	CHECK(graded[1] > graded[2] + 40);
 }

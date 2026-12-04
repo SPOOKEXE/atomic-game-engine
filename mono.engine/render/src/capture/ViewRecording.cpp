@@ -145,6 +145,7 @@ namespace engine::render {
 		const size_t targetSlot = Request.TargetSlot;
 		const View &source = *Request.Source;
 		State->ActiveContentOwner = source.ContentOwner;
+		State->ActiveShaderOwner = State->ShaderOwnerOf(source, {});
 		State->ActiveImageGraphWorld = source.WorldName;
 		State->ActiveLocalImageGraphWorld =
 			source.ImageGraphWorldName.IsValid() ? source.ImageGraphWorldName : source.WorldName;

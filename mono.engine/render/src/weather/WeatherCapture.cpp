@@ -244,7 +244,7 @@ namespace engine::render {
 			if (!RecordWeatherReconstruction(
 					Command,
 					State->WeatherTemporalCompute,
-					State->WeatherReconstructCompute,
+					State->WeatherReconstructFor(environment.CloudShader),
 					colour,
 					depth,
 					scratch.Clouds,

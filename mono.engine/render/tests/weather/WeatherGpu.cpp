@@ -8,6 +8,7 @@
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/msl/Translate.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
+#include <engine/render/resources/ShaderAssembly.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/resources/Shaders.hpp>
 #include <engine/testing/Suite.hpp>
@@ -809,7 +810,29 @@ TEST_CASE("each cloud preset draws its own body profile", "[render][gpu][weather
 	CHECK(test::CompareImages(images[0].View(), unshadowed.View()).MismatchedPixels > EXTENT * EXTENT / 20);
 	environment.Weather.ShadowsEnabled = true;
 
-	// Every control of the drawing cloud reshapes or regrades the drawn body.
+	// A content hook that paints the cloud blue, as the shader library builds it.
+	const auto hook = AssembleShader(
+		"weather.blue", "vec4 Content(ContentInput i) { return vec4(0.0, 0.0, 1.0, i.Colour.a); }\n", {}
+	);
+	REQUIRE(hook.Error.empty());
+	ShaderCompiler compiler;
+	std::vector<std::vector<uint32_t>> words;
+	for (size_t index = 0; index < hook.ContentPrograms.size(); ++index) {
+		const auto compiled = compiler.Compile(
+			hook.ContentPrograms[index],
+			index >= 2 ? ShaderStage::Compute : ShaderStage::Fragment,
+			"weather.blue"
+		);
+		INFO(compiled.Error);
+		REQUIRE_FALSE(compiled.Failed);
+		words.push_back(compiled.SpirV);
+	}
+	const std::array<std::span<const uint32_t>, CONTENT_PROGRAM_COUNT> programs{
+		words[0], words[1], words[2], words[3]
+	};
+	REQUIRE(fixture.Render.AddContentShader(core::Name("weather.blue"), programs));
+
+	// Every control of the drawing cloud reshapes, regrades or reshades the drawn body.
 	const scene::CloudCompute volume = environment.CloudVolume;
 	const scene::Clouds layer = environment.CloudLayer;
 	const std::pair<const char *, std::function<void()>> controls[]{
@@ -824,6 +847,7 @@ TEST_CASE("each cloud preset draws its own body profile", "[render][gpu][weather
 			 environment.CloudTime = 1;
 		 }},
 		{"Effect", [&] { environment.CloudEffect = scene::SurfaceEffect::NightVision; }},
+		{"Shader", [&] { environment.CloudShader = core::Name("weather.blue"); }},
 	};
 	for (const auto &[name, apply] : controls) {
 		INFO("control " << name);
@@ -831,6 +855,7 @@ TEST_CASE("each cloud preset draws its own body profile", "[render][gpu][weather
 		environment.CloudLayer = layer;
 		environment.CloudTime = 0;
 		environment.CloudEffect = scene::SurfaceEffect::None;
+		environment.CloudShader = {};
 		apply();
 		// A preset round trip resets temporal history, so only this look draws.
 		environment.CloudVolume.Shader = scene::CloudComputeShader::Stratus;

@@ -47,9 +47,9 @@ namespace engine::scene {
 		return property;
 	}
 
-	ecs::PropertyDescriptor ContentShaderProperty() {
+	ecs::PropertyDescriptor ContentShaderProperty(std::string_view name) {
 		ecs::PropertyDescriptor property;
-		property.Name = core::Name("Shader");
+		property.Name = core::Name(name);
 		property.Type = ecs::PropertyType::Name;
 		property.Size = sizeof(core::Name);
 		property.Kind = ecs::PropertyKind::Structural;

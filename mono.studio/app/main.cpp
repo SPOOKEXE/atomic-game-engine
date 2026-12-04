@@ -65,7 +65,7 @@ int main(int argc, char **argv) {
 
 	arguments.Value("game", "PATH", "Game file to open at startup (.agame or .auniverse)");
 	arguments.Value(
-		"demo", "NAME", "Add a world from this bundled demo at startup (for example SoftBodies.luau)"
+		"demo", "NAME", "Add a world from this bundled demo at startup (for example Animation.luau)"
 	);
 	arguments.Value("rojo", "PATH", "Sync this Rojo project or universe at startup ($ATOMIC_ROJO_PROJECT)");
 	arguments.Value("import-roblox", "PATH", "Convert one Roblox place without opening Studio");

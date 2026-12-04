@@ -136,6 +136,9 @@ TEST_CASE(
 
 	REQUIRE(SetEffect(store, cloud, "Swirl"));
 	CHECK(engine::scene::EnvironmentOf(store).CloudEffect == SurfaceEffect::Swirl);
+	const Name hook("CloudHook");
+	REQUIRE(store.SetProperty(cloud, Name("ContentShader"), &hook, sizeof(hook)));
+	CHECK(engine::scene::EnvironmentOf(store).CloudShader == hook);
 
 	engine::core::ByteWriter saved;
 	REQUIRE(store.Save(saved));
@@ -143,4 +146,5 @@ TEST_CASE(
 	engine::core::ByteReader reader(saved.Bytes());
 	REQUIRE(loaded.Load(reader));
 	CHECK(engine::scene::EnvironmentOf(loaded).CloudEffect == SurfaceEffect::Swirl);
+	CHECK(engine::scene::EnvironmentOf(loaded).CloudShader == hook);
 }

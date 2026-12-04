@@ -1039,11 +1039,28 @@ namespace engine::render {
 				ENGINE_ERROR("additive particle pipeline: {}", SDL_GetError());
 			}
 
+			// Kept for content hook variants, which swap the fragment stage.
+			std::copy_n(particleBuffers, 1, ContentParticleBuffers);
+			std::copy_n(particleAttributes, 5, ContentParticleAttributes);
+			ContentParticleTargets[0] = particleTarget;
+			ContentParticleTargets[1] = additiveTarget;
+			ContentParticleInfo = particle;
+			ContentParticleInfo.vertex_input_state.vertex_buffer_descriptions = ContentParticleBuffers;
+			ContentParticleInfo.vertex_input_state.vertex_attributes = ContentParticleAttributes;
+			ContentParticleInfo.target_info.color_target_descriptions = ContentParticleTargets;
+			ParticleVertexShader = particleVertex;
+			if (std::find(PipelineShaders.begin(), PipelineShaders.end(), particleVertex) ==
+				PipelineShaders.end())
+				PipelineShaders.push_back(particleVertex);
+			std::erase(temporaryShaders, particleVertex);
+
 			particleTarget.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 			additiveTarget.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 			HdrParticlePipeline = graphics("HdrParticlePipeline", &particle);
 			HdrAdditiveParticlePipeline = graphics("HdrAdditiveParticlePipeline", &additive);
 
+			releaseShader(Device, particleFragment);
+		} else {
 			releaseShader(Device, particleVertex);
 			releaseShader(Device, particleFragment);
 		}
@@ -1089,6 +1106,20 @@ namespace engine::render {
 			field.target_info.depth_stencil_format = DepthFormat;
 			field.target_info.has_depth_stencil_target = true;
 			GpuParticleFieldPipeline = graphics("GpuParticleFieldPipeline", &field);
+			// Kept for content hook variants, as the particle description is.
+			std::copy_n(buffers, 1, ContentFieldBuffers);
+			std::copy_n(attributes, 2, ContentFieldAttributes);
+			ContentFieldTarget = colour;
+			ContentFieldInfo = field;
+			ContentFieldInfo.vertex_input_state.vertex_buffer_descriptions = ContentFieldBuffers;
+			ContentFieldInfo.vertex_input_state.vertex_attributes = ContentFieldAttributes;
+			ContentFieldInfo.target_info.color_target_descriptions = &ContentFieldTarget;
+			FieldVertexShader = fieldVertex;
+			if (std::find(PipelineShaders.begin(), PipelineShaders.end(), fieldVertex) ==
+				PipelineShaders.end())
+				PipelineShaders.push_back(fieldVertex);
+			std::erase(temporaryShaders, fieldVertex);
+			fieldVertex = nullptr;
 			colour.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 			HdrGpuParticleFieldPipeline = graphics("HdrGpuParticleFieldPipeline", &field);
 			if (GpuParticleFieldPipeline == nullptr || HdrGpuParticleFieldPipeline == nullptr) {
@@ -2077,6 +2108,11 @@ namespace engine::render {
 			SDL_ReleaseGPUShader(Device, entry.second.Fragment);
 		}
 		ShaderVariants.clear();
+		for (auto &[key, variant] : ContentVariants)
+			ReleaseContentVariant(variant);
+		ContentVariants.clear();
+		ParticleVertexShader = nullptr;
+		FieldVertexShader = nullptr;
 
 		OpaqueVertexShader = nullptr;
 		PackedOpaqueVertexShader = nullptr;

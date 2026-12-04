@@ -906,6 +906,23 @@ namespace engine::render {
 		// Whether a graph shader is registered under this name.
 		bool HasGraphShader(const core::Name &name) const;
 
+		// Registers a `Content` hook shader: its particle and GPU particle field
+		// fragment programs and its two cloud compute programs, in
+		// `ContentProgram` order. Emitters, fields and clouds whose
+		// `ContentEffect::Shader` names it draw through these. A cloud program
+		// that cannot be built (an MSL device) leaves clouds on the engine's.
+		//
+		// @return `false` when the particle or field pipelines cannot be built.
+		bool AddContentShader(
+			const core::Name &name, std::span<const std::span<const uint32_t>> spirv, core::Name owner = {}
+		);
+
+		// Removes a `Content` hook shader. @return `false` when none was held.
+		bool DropContentShader(const core::Name &name, core::Name owner = {});
+
+		// Whether a `Content` hook shader is held under this name.
+		bool HasContentShader(const core::Name &name, core::Name owner = {}) const;
+
 		// Registers one `LensShader` fragment module. Lens programs have exactly
 		// two sampler slots, HDR scene colour then linear depth, and one pushed
 		// `LensPassUniforms` block. They cannot choose targets or graph order.

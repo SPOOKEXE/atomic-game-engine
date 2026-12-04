@@ -547,8 +547,8 @@ namespace engine::scene::part_detail {
 		TagProperty(materialClass, "MaterialId", "Identity");
 		TagProperty(materialClass, "Shader", "Rendering");
 
-		// The grade every piece of non-camera content can carry, and the
-		// surface shader physical particles are drawn with.
+		// The grade every piece of non-camera content can carry, and the shader
+		// content other than a material's parts is drawn with.
 		for (const ecs::ClassId graded :
 			 {materialClass, cloudComputeClass, physicalParticleClass, gpuParticleFieldClass}) {
 			ecs::Classes::Computed(graded, ContentEffectProperty());
@@ -556,6 +556,10 @@ namespace engine::scene::part_detail {
 		}
 		ecs::Classes::Computed(physicalParticleClass, ContentShaderProperty());
 		TagProperty(physicalParticleClass, "Shader", "Rendering");
+		for (const ecs::ClassId hooked : {cloudComputeClass, gpuParticleFieldClass}) {
+			ecs::Classes::Computed(hooked, ContentShaderProperty("ContentShader"));
+			TagProperty(hooked, "ContentShader", "Rendering");
+		}
 		for (const std::string_view property : {"Enabled", "Shadows"})
 			TagProperty(lightClass, property, "Behavior");
 		for (const std::string_view property : {"Angle", "Face"}) {

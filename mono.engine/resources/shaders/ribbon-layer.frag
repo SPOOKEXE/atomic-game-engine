@@ -1,5 +1,6 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
+#include "surface-effect.glsl"
 #include "transparent-layer-filter.glsl"
 
 // A ribbon's fragment: the texture along its length, tinted by the sequence.
@@ -40,6 +41,8 @@ void main() {
 
 	vec4 texel = material.Flags.x > 0.5 ? texture(ribbonTexture, uv) : vec4(1.0);
 	vec4 result = texel * inColour;
+	// Flags z is the beam or trail grade and w its clock.
+	result.rgb = ContentGrade(result.rgb, gl_FragCoord.xy, material.Flags.z, material.Flags.w);
 
 	// Below what an 8-bit target can represent at all. See the particle pass:
 	// the tail of every fading effect is fragments that cost a blend and show

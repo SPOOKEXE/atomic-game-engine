@@ -64,6 +64,34 @@ TEST_CASE("a surface compiles for both passes with and without a Light", "[rende
 	Compiles(lit);
 }
 
+TEST_CASE("a content hook compiles into every particle, field and cloud program", "[render][shader]") {
+	const auto hooked = AssembleShader(
+		"tint",
+		"vec4 Content(ContentInput i) { return vec4(i.Colour.rgb * vec3(i.UV, 1.0), i.Colour.a); }\n",
+		{}
+	);
+	REQUIRE(hooked.Error.empty());
+	CHECK(hooked.Content);
+	CHECK_FALSE(hooked.Surface);
+	CHECK(hooked.Forward == hooked.ContentPrograms[0]);
+	ShaderCompiler compiler;
+	for (size_t index = 0; index < hooked.ContentPrograms.size(); ++index) {
+		INFO("program " << index);
+		const auto compiled = compiler.Compile(
+			hooked.ContentPrograms[index], index >= 2 ? ShaderStage::Compute : ShaderStage::Fragment, "tint"
+		);
+		INFO(compiled.Error);
+		CHECK_FALSE(compiled.Failed);
+	}
+	// The engine program owns every binding, so a hook declares none.
+	const auto valued = AssembleShader(
+		"valued",
+		"#pragma parameter float gain = 1\nvec4 Content(ContentInput i) { return i.Colour * gain; }\n",
+		{}
+	);
+	CHECK_FALSE(valued.Error.empty());
+}
+
 TEST_CASE("every engine lobe is callable from a Light", "[render][shader]") {
 	Compiles(AssembleShader(
 		"lobes",

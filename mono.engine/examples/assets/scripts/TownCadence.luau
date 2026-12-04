@@ -59,7 +59,7 @@ if not crowded then
 end
 
 -- The one-bone authored clip uses the same 36-byte layout and SwingRig as
--- SoftBodies.luau's swing rigs. Cadence never pauses the track's semantic time.
+-- Animation.luau. Cadence never pauses the track's semantic time.
 local clip = Instance.new("AnimationBuffer")
 clip.Name = "Town Walk"
 assert(clip.KeyframeBytes == 36)

@@ -6,6 +6,7 @@
 
 #extension GL_GOOGLE_include_directive : require
 #include "surface-effect.glsl"
+#include "content-hook.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -103,6 +104,12 @@ vec3 ApplyClouds(vec3 colour, vec3 direction) {
 		cloudColour *= vec3(0.32, 0.36, 0.45);
 		alpha = min(alpha * 1.45, 1.0);
 	}
+	// An authored `Content` hook sees the cloud before its grade.
+	vec4 hooked = ApplyContentHook(
+		vec4(cloudColour, clamp(alpha, 0.0, 1.0)), direction.xz, vec3(0.0), direction, source.CloudMotion.y
+	);
+	cloudColour = hooked.rgb;
+	alpha = hooked.a;
 	// Shaders.w is the cloud's grade. The image is cached between changes, so
 	// its grain holds still rather than following the clock.
 	cloudColour = ContentGrade(cloudColour, vec2(gl_GlobalInvocationID.xy), float(source.Shaders.w), 0.0);

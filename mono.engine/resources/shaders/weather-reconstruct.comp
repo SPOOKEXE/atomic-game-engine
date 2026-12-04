@@ -1,6 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "surface-effect.glsl"
+#include "content-hook.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 0) uniform sampler2D sourceImage;
@@ -67,6 +68,16 @@ void main() {
 	// over coverage) so thin edges grade like the core. Grain holds still,
 	// since temporal history would smear a moving one.
 	float coverage = 1.0 - transmittance;
+#ifdef CONTENT_HOOK
+	// An authored `Content` hook sees the cloud's own colour and coverage.
+	if (coverage > 0.0001) {
+		vec3 direction = normalize(WorldAt(uv, 1.0) - pass.Eye.xyz);
+		vec4 hooked = ApplyContentHook(vec4(cloud.rgb / coverage, coverage), direction.xz, pass.Eye.xyz, direction, 0.0);
+		coverage = clamp(hooked.a, 0.0, 1.0);
+		transmittance = 1.0 - coverage;
+		cloud.rgb = hooked.rgb * coverage;
+	}
+#endif
 	if (pass.CloudDisplacement.w > 0.5 && coverage > 0.0001)
 		cloud.rgb = ContentGrade(cloud.rgb / coverage, vec2(pixel), pass.CloudDisplacement.w, 0.0) * coverage;
 	imageStore(outputImage, pixel, vec4(cloud.rgb + scene.rgb * transmittance,

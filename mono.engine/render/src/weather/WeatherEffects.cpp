@@ -356,9 +356,12 @@ namespace engine::render {
 		}
 		if (frame.Fog && frame.Lighting.VolumeCount < scene::MAX_SCENE_VOLUMES)
 			frame.Lighting.Volumes[frame.Lighting.VolumeCount++] = *frame.Fog;
-		if (frame.Precipitation)
+		if (frame.Precipitation) {
 			frame.Precipitation->Seconds =
 				clock.TickRate == 0 ? 0 : (double(clock.Tick) + clock.Fraction) / clock.TickRate;
+			// Rain and snow take the grade of the cloud that drops them.
+			frame.Precipitation->Effect = environment.CloudEffect;
+		}
 		if (events) {
 			for (const auto &event : events->Events)
 				AppendLightning(event, clock, eye, ribbons, lights);

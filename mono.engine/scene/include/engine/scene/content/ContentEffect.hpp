@@ -1,7 +1,6 @@
 #pragma once
 
-// An image grade, and for physical particles a shader, on render content that
-// is not a surface camera.
+// An image grade and a shader on render content that is not a surface camera.
 //
 // `SurfaceCamera::Effect` grades the image a pane shows. `ContentEffect` puts
 // the same closed list (`SurfaceEffect`: night vision, thermal, CCTV, swirl)
@@ -10,14 +9,21 @@
 //
 //   Material                 parts wearing it (through `SurfaceAppearance`)
 //   ParticleEmitter          its billboards
-//   PhysicalParticleField    its spheres, which also take `Shader`
+//   PhysicalParticleField    its spheres
 //   GpuParticleField         its field particles
-//   CloudCompute and below   the cloud layer, `WeatherCompute` included
+//   CloudCompute and below   the cloud layer, `WeatherCompute` included, and
+//                            the precipitation it drops
+//   Beam, Trail              their ribbons
 //
-// `Shader` names a `ShaderScript` or a built-in surface shader, resolved like
-// `MaterialRef::Shader`. Only `PhysicalParticleField` exposes it: its particles
-// are drawn as part rows, so an authored surface reaches them with no new
-// binding contract. The other content keeps its own fragment programs.
+// `Shader` (a physical field's) and `ContentShader` (the rest) name a
+// `ShaderScript` or built-in, resolved like
+// `MaterialRef::Shader`, on everything above but `Material`, beams and trails:
+//
+//   PhysicalParticleField    a surface shader: its spheres are part rows
+//   ParticleEmitter, GpuParticleField, clouds
+//                            a `Content` hook, `vec4 Content(ContentInput i)`,
+//                            compiled into the engine's own particle, field
+//                            and cloud programs (see `content-hook.glsl`)
 //
 // An optional column: content with no row draws ungraded.
 //
@@ -27,6 +33,8 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/scene/Enums.hpp>
+
+#include <string_view>
 
 namespace engine::ecs {
 	class Store;
@@ -38,7 +46,8 @@ namespace engine::scene {
 	//
 	// @since v0.26
 	struct ContentEffect {
-		// Surface shader for content drawn as part rows; invalid for the engine's.
+		// A surface shader for physical particles, a `Content` hook for other
+		// content; invalid for the engine's.
 		core::Name Shader = {};
 		// The grade applied to this content's final colour.
 		SurfaceEffect Effect = SurfaceEffect::None;
@@ -56,6 +65,8 @@ namespace engine::scene {
 	// gives `None`; writing adds the row.
 	ecs::PropertyDescriptor ContentEffectProperty();
 
-	// The `Shader` property over `ContentEffect`, with the same absent-row rule.
-	ecs::PropertyDescriptor ContentShaderProperty();
+	// A shader property over `ContentEffect`, with the same absent-row rule:
+	// `Shader` on a physical particle field, `ContentShader` on emitters,
+	// fields and clouds, where `CloudCompute.Shader` is already the preset.
+	ecs::PropertyDescriptor ContentShaderProperty(std::string_view name = "Shader");
 }

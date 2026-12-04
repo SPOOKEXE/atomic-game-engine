@@ -236,6 +236,33 @@ namespace engine::render {
 		// A Light can live in a module the script includes.
 		if (result.Surface && !result.Lit)
 			result.Lit = Declares(WithoutComments(expansion.Out), "vec3", "Light");
+		result.Content = !main && !result.Surface && !result.Pass && Declares(code, "vec4", "Content");
+		if (result.Content) {
+			// The hook is the script's only text; the engine program around it
+			// owns its bindings, so a content shader declares no values of its own.
+			const scene::MaterialLayout layout = scene::ParseMaterialLayout(source);
+			if (!layout.Error.empty() || !layout.Parameters.empty() || !layout.Textures.empty() ||
+				!layout.Images.empty()) {
+				result.Error = label + ": a content shader declares no parameters, textures or images";
+				return result;
+			}
+			const std::array<std::string_view, CONTENT_PROGRAM_COUNT> programs{
+				PARTICLE_FRAG, GPU_PARTICLE_FIELD_FRAG, ENVIRONMENT_CLOUDS_COMP, WEATHER_RECONSTRUCT_COMP
+			};
+			for (size_t index = 0; index < programs.size(); ++index) {
+				// The engine program after its `#version` line, then the hook.
+				const std::string_view program = programs[index];
+				const size_t after = program.find('\n') + 1;
+				std::string text = "#version 450\n#extension GL_GOOGLE_cpp_style_line_directive : require\n"
+								   "#define CONTENT_HOOK\n";
+				text += program.substr(after);
+				text += "\n#line 1 \"" + label + "\"\n";
+				text += expansion.Out;
+				result.ContentPrograms[index] = std::move(text);
+			}
+			result.Forward = result.ContentPrograms[0];
+			return result;
+		}
 		if (!result.Surface && !result.Pass) {
 			if (expansion.Seen.empty()) {
 				result.Forward = std::string(source);

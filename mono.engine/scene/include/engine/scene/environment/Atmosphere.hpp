@@ -361,8 +361,10 @@ namespace engine::scene {
 		// The cloud instance that is drawn: the first under `Lighting`. Studio
 		// uses it to tell an author when a cloud they selected is not drawn.
 		ecs::Entity CloudInstance = ecs::NULL_ENTITY;
-		// The drawn cloud's `ContentEffect` grade, read off `CloudInstance`.
+		// The drawn cloud's `ContentEffect` grade and `Content` hook shader,
+		// read off `CloudInstance`.
 		SurfaceEffect CloudEffect = SurfaceEffect::None;
+		core::Name CloudShader;
 
 		// Explicit padding, for the reason `Components.hpp` opens with.
 		uint8_t Reserved[2] = {};

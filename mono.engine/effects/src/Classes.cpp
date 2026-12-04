@@ -454,15 +454,19 @@ namespace engine::effects {
 			ecs::Classes::Computed(texture, EnumProperty<Texture, &Texture::Face, NormalIdEnum>("Face"));
 
 			ecs::Classes::Computed(emitter, scene::ContentEffectProperty());
+			ecs::Classes::Computed(emitter, scene::ContentShaderProperty("ContentShader"));
 			TagDeclaredProperties(emitter, core::Name("Particles"));
 			TagProperty(emitter, "Effect", "Rendering");
+			TagProperty(emitter, "ContentShader", "Rendering");
 			for (const std::string_view property : {"Color", "Transparency", "Texture"})
 				TagProperty(emitter, property, "Appearance");
 			TagProperty(emitter, "Enabled", "Behavior");
 			TagProperty(emitter, "LockedToPart", "Behavior");
 
 			for (const ecs::ClassId owner : {beam, trail}) {
+				ecs::Classes::Computed(owner, scene::ContentEffectProperty());
 				TagDeclaredProperties(owner, core::Name("Effects"));
+				TagProperty(owner, "Effect", "Rendering");
 				for (const std::string_view property : {"Color", "Transparency", "Texture"})
 					TagProperty(owner, property, "Appearance");
 				for (const std::string_view property : {"Attachment0", "Attachment1"})

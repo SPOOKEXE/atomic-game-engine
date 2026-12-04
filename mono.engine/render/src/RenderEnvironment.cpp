@@ -14,6 +14,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstring>
 #include <span>
 #include <type_traits>
 
@@ -321,6 +322,13 @@ namespace engine::render {
 			signature = Fold(signature, environment.CloudLayer);
 			signature = Fold(signature, cloudCompute);
 			signature = scene::MixSignature(signature, static_cast<uint64_t>(environment.CloudEffect));
+			// A hook shader, and each compile of it, draws a different cloud.
+			if (const ContentVariant *content = ContentVariantFor(environment.CloudShader, ActiveShaderOwner))
+				for (size_t at = 0; at < content->CodeHash.Digest.size(); at += 8) {
+					uint64_t word = 0;
+					std::memcpy(&word, content->CodeHash.Digest.data() + at, 8);
+					signature = scene::MixSignature(signature, word);
+				}
 			if (environment.HasWeatherCompute) {
 				signature = Fold(signature, environment.Weather.Coverage);
 				signature = Fold(signature, environment.Weather.WindMetresPerSecond);
@@ -425,7 +433,10 @@ namespace engine::render {
 			ENGINE_ERROR("cloud environment compute pass: {}", SDL_GetError());
 			return false;
 		}
-		SDL_BindGPUComputePipeline(pass, EnvironmentCloudCompute);
+		const ContentVariant *content = ContentVariantFor(environment.CloudShader, ActiveShaderOwner);
+		SDL_BindGPUComputePipeline(
+			pass, content != nullptr && content->Clouds != nullptr ? content->Clouds : EnvironmentCloudCompute
+		);
 		const SDL_GPUTextureSamplerBinding binding{source, Textures.Sampler()};
 		SDL_BindGPUComputeSamplers(pass, 0, &binding, 1);
 		SDL_PushGPUComputeUniformData(command, 0, &uniforms, sizeof(uniforms));

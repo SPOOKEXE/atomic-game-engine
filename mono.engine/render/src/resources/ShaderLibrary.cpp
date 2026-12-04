@@ -285,6 +285,7 @@ namespace engine::render {
 
 				ShaderCompilation result, gbuffer;
 				std::array<std::vector<uint32_t>, 4> vertex;
+				std::array<std::vector<uint32_t>, 3> content;
 				std::vector<uint32_t> bake;
 				if (!assembled.Error.empty()) {
 					result.Failed = true;
@@ -301,6 +302,22 @@ namespace engine::render {
 						if (gbuffer.Failed) {
 							result.Failed = true;
 							result.Error = std::move(gbuffer.Error);
+						}
+					}
+					// A content hook is compiled into every program it reaches.
+					for (size_t index = 1;
+						 !result.Failed && assembled.Content && index < assembled.ContentPrograms.size();
+						 ++index) {
+						auto compiled = State->Compiler.Compile(
+							assembled.ContentPrograms[index],
+							index >= 2 ? ShaderStage::Compute : ShaderStage::Fragment,
+							name.Text()
+						);
+						if (compiled.Failed) {
+							result.Failed = true;
+							result.Error = std::move(compiled.Error);
+						} else {
+							content[index - 1] = std::move(compiled.SpirV);
 						}
 					}
 					// Only a generated layer prefix is ever baked.
@@ -341,7 +358,11 @@ namespace engine::render {
 					hasher.Update(std::as_bytes(std::span(module.SpirV)));
 					for (const auto &stage : module.VertexSpirV)
 						hasher.Update(std::as_bytes(std::span(stage)));
+					module.ContentSpirV = std::move(content);
+					for (const auto &program : module.ContentSpirV)
+						hasher.Update(std::as_bytes(std::span(program)));
 					module.CodeHash = hasher.Finish();
+					module.Content = assembled.Content;
 					module.Pass = assembled.Pass;
 					module.Compute = assembled.Compute;
 					module.Images.clear();

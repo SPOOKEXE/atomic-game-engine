@@ -336,7 +336,7 @@ TEST_CASE("an empty world publishes an empty reusable particle snapshot", "[rend
 	CHECK(frame.Revision == 2);
 }
 
-TEST_CASE("an emitter's grade reaches its particle batch", "[render][presentation][effects]") {
+TEST_CASE("an emitter's grade and hook shader reach its particle batch", "[render][presentation][effects]") {
 	engine::effects::RegisterEffectClasses();
 	engine::ecs::Store store("graded-particles");
 	engine::effects::InstallParticles(store, 4096);
@@ -346,6 +346,8 @@ TEST_CASE("an emitter's grade reaches its particle batch", "[render][presentatio
 	REQUIRE(store.SetParent(emitter, part));
 	const Name thermal("Thermal");
 	REQUIRE(store.SetProperty(emitter, Name("Effect"), &thermal, sizeof(thermal)));
+	const Name hook("SparkHook");
+	REQUIRE(store.SetProperty(emitter, Name("ContentShader"), &hook, sizeof(hook)));
 
 	engine::scene::ResolveAttachments(store);
 	engine::effects::RefreshEmitters(store);
@@ -353,6 +355,7 @@ TEST_CASE("an emitter's grade reaches its particle batch", "[render][presentatio
 	engine::render::ParticleFrame frame;
 	REQUIRE(engine::render::CollectParticleBatches(store, frame) == 1);
 	CHECK(frame.Batches.front().Effect == engine::scene::SurfaceEffect::Thermal);
+	CHECK(frame.Batches.front().Shader == hook);
 }
 
 TEST_CASE("fully transparent parts never enter the resident draw list", "[render][presentation]") {

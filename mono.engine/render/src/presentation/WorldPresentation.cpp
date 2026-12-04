@@ -1633,6 +1633,7 @@ namespace engine::render {
 				batch.WorldUp = emitter.Orientation == effects::ParticleOrientation::FacingCameraWorldUp;
 				batch.SoftParticles = emitter.SoftParticles;
 				batch.Effect = scene::ContentEffectOf(store, entity);
+				batch.Shader = scene::ContentShaderOf(store, entity);
 				frame.Batches.push_back(batch);
 			}
 		);

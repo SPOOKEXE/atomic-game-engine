@@ -247,3 +247,15 @@ TEST_CASE("beam cache is derived and invalid inputs never commit sampled state",
 	CHECK(beamScene.World.Resource<effects::BeamCadenceCache>()->InvalidSources == 1);
 	CHECK(beamScene.World.Resource<effects::BeamCadenceCache>()->Beams.empty());
 }
+
+TEST_CASE("a beam's grade rides on its ribbon run", "[effects][beam-cadence]") {
+	using namespace engine;
+	BeamScene scene(false);
+	effects::RibbonBuffer output;
+	REQUIRE(effects::BuildRibbons(scene.World, {0, 100, -3}, 0.25f, output) == 1);
+	CHECK(output.Runs.front().Effect == scene::SurfaceEffect::None);
+	const core::Name thermal("Thermal");
+	REQUIRE(scene.World.SetProperty(scene.Beam, core::Name("Effect"), &thermal, sizeof(thermal)));
+	REQUIRE(effects::BuildRibbons(scene.World, {0, 100, -3}, 0.25f, output) == 1);
+	CHECK(output.Runs.front().Effect == scene::SurfaceEffect::Thermal);
+}

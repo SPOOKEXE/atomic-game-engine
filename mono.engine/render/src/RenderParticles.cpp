@@ -1132,7 +1132,8 @@ namespace engine::render {
 				   left.SourceWorld == right.SourceWorld && left.SoftParticles == right.SoftParticles &&
 				   left.Texture == right.Texture && left.FlipbookSide == right.FlipbookSide &&
 				   left.ZOffset == right.ZOffset && left.LightEmission == right.LightEmission &&
-				   left.LightInfluence == right.LightInfluence && left.Effect == right.Effect;
+				   left.LightInfluence == right.LightInfluence && left.Effect == right.Effect &&
+				   left.Shader == right.Shader;
 		}
 	}
 
@@ -1325,6 +1326,9 @@ namespace engine::render {
 						}
 						if (a.Effect != b.Effect) {
 							return a.Effect < b.Effect;
+						}
+						if (a.Shader != b.Shader) {
+							return a.Shader.Id() < b.Shader.Id();
 						}
 						return static_cast<int>(a.WorldUp) < static_cast<int>(b.WorldUp);
 					}
@@ -1682,8 +1686,7 @@ namespace engine::render {
 		SDL_BindGPUVertexBuffers(pass, 0, &vertexBinding, 1);
 
 		uint32_t draws = 0;
-		bool additiveBound = false;
-		bool blendedBound = false;
+		SDL_GPUGraphicsPipeline *boundParticlePipeline = nullptr;
 		ParticleWorld &particleWorld = *ActiveParticleWorld;
 		if (particleWorld.DrawGroups.size() != ParticleGroups.size() ||
 			!particleWorld.DrawPlanStamp.Reusable(
@@ -1774,17 +1777,24 @@ namespace engine::render {
 			// sort is what makes possible: every blended group precedes every
 			// additive one, so each pipeline is bound the first time it is
 			// reached and never again.
-			if (state.Additive) {
-				if (selectedAdditive == nullptr) {
-					continue;
+			// A group with a `Content` hook draws through that shader's own
+			// pipeline outside the transparent layer passes, which keep the
+			// engine's program. Groups sort by shader, so a rebind happens only
+			// where the shader or the blend changes.
+			SDL_GPUGraphicsPipeline *wanted = state.Additive ? selectedAdditive : selectedPipeline;
+			if (layer == TransparentLayerPhase::None) {
+				if (const ContentVariant *content = ContentVariantFor(state.Shader, ActiveShaderOwner)) {
+					wanted =
+						content
+							->Particle[(target == WorldColourTarget::Hdr ? 2 : 0) + (state.Additive ? 1 : 0)];
 				}
-				if (!additiveBound) {
-					BindPipeline(pass, selectedAdditive, PipelineFamily::Other);
-					additiveBound = true;
-				}
-			} else if (!blendedBound) {
-				BindPipeline(pass, selectedPipeline, PipelineFamily::Other);
-				blendedBound = true;
+			}
+			if (wanted == nullptr) {
+				continue;
+			}
+			if (wanted != boundParticlePipeline) {
+				BindPipeline(pass, wanted, PipelineFamily::Other);
+				boundParticlePipeline = wanted;
 			}
 
 			uniforms.Options = glm::vec4{
@@ -1982,6 +1992,7 @@ namespace engine::render {
 		}
 		state.Lighting = view.Lighting;
 		state.Effect = source.Effect;
+		state.Shader = source.Shader;
 		// Cameras in one world consume its shared field snapshot. Validate
 		// manual or changed packets first, then apply the world's delta once.
 		if (state.PreparedFrame == FrameCounter) return {};
@@ -2182,6 +2193,9 @@ namespace engine::render {
 		auto &state = *ActiveGpuParticleFieldWorld;
 		auto *pipeline =
 			target == WorldColourTarget::Hdr ? HdrGpuParticleFieldPipeline : GpuParticleFieldPipeline;
+		// A field with a `Content` hook draws through that shader's program.
+		if (const ContentVariant *content = ContentVariantFor(state.Shader, ActiveShaderOwner))
+			pipeline = content->Field[target == WorldColourTarget::Hdr ? 1 : 0];
 		if (pipeline == nullptr) return 0;
 		BindPipeline(pass, pipeline, PipelineFamily::Other);
 		const SDL_GPUBufferBinding states{state.States, 0};
@@ -2427,8 +2441,13 @@ namespace engine::render {
 				);
 
 				RibbonMaterial material{};
-				material.Flags =
-					glm::vec4{texture != nullptr ? 1.0f : 0.0f, run.RepeatV ? 1.0f : 0.0f, 0.0f, 0.0f};
+				// z: the run's grade. w: the clock its grain moves on.
+				material.Flags = glm::vec4{
+					texture != nullptr ? 1.0f : 0.0f,
+					run.RepeatV ? 1.0f : 0.0f,
+					static_cast<float>(run.Effect),
+					static_cast<float>(std::fmod(AnimationSeconds, 1000.0))
+				};
 				SDL_PushGPUFragmentUniformData(command, 0, &material, sizeof(material));
 
 				// The fallback is bound rather than the sampler left unbound, for

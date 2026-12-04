@@ -1345,6 +1345,45 @@ namespace engine::render {
 		bool VariantsReady = false;
 		//@}
 
+		// What a `Content` hook shader is drawn with: its own particle, field
+		// and cloud programs, built from the engine pipelines' descriptions
+		// below. Particles index blended, additive, HDR blended, HDR additive;
+		// fields SDR then HDR.
+		struct ContentVariant {
+			assets::ContentHash CodeHash;
+			std::array<SDL_GPUGraphicsPipeline *, 4> Particle{};
+			std::array<SDL_GPUGraphicsPipeline *, 2> Field{};
+			SDL_GPUComputePipeline *Clouds = nullptr;
+			SDL_GPUComputePipeline *WeatherClouds = nullptr;
+		};
+		std::unordered_map<uint64_t, ContentVariant> ContentVariants;
+		// The hook variant for `shader` in `owner`'s namespace, or null.
+		const ContentVariant *ContentVariantFor(core::Name shader, core::Name owner) const;
+		// The shader namespace of the view being recorded, for content hooks.
+		core::Name ActiveShaderOwner;
+		void ReleaseContentVariant(ContentVariant &variant);
+		// The weather reconstruction a cloud with hook `shader` composites with.
+		SDL_GPUComputePipeline *WeatherReconstructFor(core::Name shader) const {
+			const ContentVariant *content = ContentVariantFor(shader, ActiveShaderOwner);
+			return content != nullptr && content->WeatherClouds != nullptr ? content->WeatherClouds
+																		   : WeatherReconstructCompute;
+		}
+
+		// The engine particle and field descriptions a content variant copies,
+		// with the arrays they point into, for `VariantOpaqueInfo`'s reason.
+		//@{
+		SDL_GPUShader *ParticleVertexShader = nullptr;
+		SDL_GPUShader *FieldVertexShader = nullptr;
+		SDL_GPUVertexBufferDescription ContentParticleBuffers[1]{};
+		SDL_GPUVertexAttribute ContentParticleAttributes[5]{};
+		SDL_GPUColorTargetDescription ContentParticleTargets[2]{};
+		SDL_GPUGraphicsPipelineCreateInfo ContentParticleInfo{};
+		SDL_GPUVertexBufferDescription ContentFieldBuffers[1]{};
+		SDL_GPUVertexAttribute ContentFieldAttributes[2]{};
+		SDL_GPUColorTargetDescription ContentFieldTarget{};
+		SDL_GPUGraphicsPipelineCreateInfo ContentFieldInfo{};
+		//@}
+
 		// Which family the open pass last bound, so `DrawSlots` knows which
 		// variant a slot's shader means and what to put back afterwards.
 		enum class PipelineFamily : uint8_t {
@@ -1899,6 +1938,8 @@ namespace engine::render {
 			scene::WorldLighting Lighting;
 			// The source's `scene::ContentEffect` grade, refreshed every prepare.
 			scene::SurfaceEffect Effect = scene::SurfaceEffect::None;
+			// The source's `Content` hook shader, refreshed with the grade.
+			core::Name Shader;
 			bool ResetPending = true;
 			bool SubmissionPending = false;
 			uint64_t PreparedFrame = std::numeric_limits<uint64_t>::max();

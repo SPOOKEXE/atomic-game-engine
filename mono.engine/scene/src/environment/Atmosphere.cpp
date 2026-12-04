@@ -205,6 +205,7 @@ namespace engine::scene {
 					environment.CloudProvider = descendant;
 					environment.CloudInstance = descendant;
 					environment.CloudEffect = ContentEffectOf(store, descendant);
+					environment.CloudShader = ContentShaderOf(store, descendant);
 					if (const CloudCompute *compute = store.Get<CloudCompute>(descendant))
 						environment.CloudVolume = Clamped(*compute);
 					// The weather drawn: this cloud's own, or the one it names.

@@ -121,6 +121,9 @@ namespace engine::render {
 
 		// The emitter's `scene::ContentEffect` grade.
 		scene::SurfaceEffect Effect = scene::SurfaceEffect::None;
+
+		// The emitter's `Content` hook shader, or invalid for the engine's.
+		core::Name Shader;
 	};
 
 	// An offscreen colour target the world is drawn into instead of the window.
@@ -185,6 +188,8 @@ namespace engine::render {
 		double Seconds = 0;
 		// The source's `scene::ContentEffect` grade.
 		scene::SurfaceEffect Effect = scene::SurfaceEffect::None;
+		// The source's `Content` hook shader, or invalid for the engine's.
+		core::Name Shader;
 	};
 
 	// One camera invocation in a graph-owned frame.

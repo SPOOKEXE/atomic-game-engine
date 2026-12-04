@@ -17,4 +17,9 @@ namespace engine::render {
 	extern const std::string_view PACKED_OPAQUE_VERTEX_GLSL;
 	extern const std::string_view SHADOW_VERTEX_GLSL;
 	extern const std::string_view PACKED_SHADOW_VERTEX_GLSL;
+	// The programs a `Content` hook is compiled into, in `ContentProgram` order.
+	extern const std::string_view PARTICLE_FRAG;
+	extern const std::string_view GPU_PARTICLE_FIELD_FRAG;
+	extern const std::string_view ENVIRONMENT_CLOUDS_COMP;
+	extern const std::string_view WEATHER_RECONSTRUCT_COMP;
 }

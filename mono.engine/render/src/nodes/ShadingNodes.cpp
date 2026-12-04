@@ -2006,7 +2006,7 @@ namespace engine::render {
 		if (!RecordWeatherReconstruction(
 				Command,
 				State->WeatherTemporalCompute,
-				State->WeatherReconstructCompute,
+				State->WeatherReconstructFor(CurrentLighting.EnvironmentState.CloudShader),
 				source.Texture,
 				depth.Texture,
 				clouds.Texture,
