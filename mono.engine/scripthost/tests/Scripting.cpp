@@ -1310,6 +1310,111 @@ TEST_CASE("both script languages bake and copy animation buffers", "[scripting][
 	}
 }
 
+TEST_CASE("both script languages play tracks and hear their markers once", "[scripting][animation]") {
+	RegisterClasses();
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		Store store(language == Language::Luau ? "animation_track_luau" : "animation_track_js");
+		const auto runtime = MakeRuntime(store, language);
+		engine::scene::RecordClipTimeline(
+			store, engine::core::Name("script_test.Swing"), {1.0f, {{engine::core::Name("Hit"), 0.25f}}}
+		);
+		const bool luau = language == Language::Luau;
+		MustRun(
+			*runtime,
+			luau ? R"(
+			local animator = Instance.new("Animator")
+			animator.Name = "Animator"
+			animator.Parent = workspace
+			local animation = Instance.new("Animation")
+			animation.Name = "Swing"
+			animation.AnimationId = "script_test.Swing"
+			local track = animator:LoadAnimation(animation)
+			assert(track.Parent == animator and track.Name == "Swing", "LoadAnimation did not parent a track")
+			assert(animator:LoadAnimation(animation) ~= track, "LoadAnimation reused a track")
+			assert(track.Length == 1, "Length was " .. tostring(track.Length))
+			workspace:SetAttribute("Hits", 0)
+			workspace:SetAttribute("Stops", 0)
+			track:GetMarkerReachedSignal("Hit"):Connect(function(name)
+				assert(name == "Hit", "marker handler got " .. tostring(name))
+				workspace:SetAttribute("Hits", workspace:GetAttribute("Hits") + 1)
+			end)
+			track:GetMarkerReachedSignal("Miss"):Connect(function()
+				error("a marker fired for another name")
+			end)
+			track.Stopped:Connect(function()
+				workspace:SetAttribute("Stops", workspace:GetAttribute("Stops") + 1)
+			end)
+			track:Play(0, 0.5, 2)
+			assert(track.IsPlaying and track.Speed == 2 and track.WeightTarget == 0.5, "Play set the wrong fields")
+		)"
+				 : R"(
+			const animator = Instance.new('Animator');
+			animator.Name = 'Animator';
+			animator.Parent = workspace;
+			const animation = Instance.new('Animation');
+			animation.Name = 'Swing';
+			animation.AnimationId = 'script_test.Swing';
+			const track = animator.LoadAnimation(animation);
+			if (!track.Parent.Equals(animator) || track.Name !== 'Swing') throw new Error('LoadAnimation did not parent a track');
+			if (animator.LoadAnimation(animation).Equals(track)) throw new Error('LoadAnimation reused a track');
+			if (track.Length !== 1) throw new Error('Length was ' + track.Length);
+			workspace.SetAttribute('Hits', 0);
+			workspace.SetAttribute('Stops', 0);
+			track.GetMarkerReachedSignal('Hit').Connect((name) => {
+				if (name !== 'Hit') throw new Error('marker handler got ' + name);
+				workspace.SetAttribute('Hits', workspace.GetAttribute('Hits') + 1);
+			});
+			track.GetMarkerReachedSignal('Miss').Connect(() => { throw new Error('a marker fired for another name'); });
+			track.Stopped.Connect(() => workspace.SetAttribute('Stops', workspace.GetAttribute('Stops') + 1));
+			track.Play(0, 0.5, 2);
+			if (!track.IsPlaying || track.Speed !== 2 || track.WeightTarget !== 0.5) throw new Error('Play set the wrong fields');
+		)"
+		);
+
+		// One clock tick crosses the marker; two barriers deliver it once.
+		const auto tick = [&](float seconds, bool clock) {
+			store.AdvanceTick(seconds);
+			if (clock) (void)engine::scene::AdvanceAnimationTracks(store);
+			REQUIRE(runtime->Heartbeat(seconds));
+			store.FlushSignals();
+		};
+		tick(0.25f, true);
+		tick(0.25f, false);
+		MustRun(
+			*runtime,
+			luau ? R"(
+			assert(workspace:GetAttribute("Hits") == 1, "Hit fired " .. workspace:GetAttribute("Hits") .. " times")
+			local track = workspace.Animator.Swing
+			track:AdjustSpeed(0.5)
+			track:AdjustWeight(0.25, 0)
+			assert(track.Speed == 0.5 and track.WeightTarget == 0.25 and track.FadeTime == 0, "Adjust did not apply")
+			track:Stop(0)
+		)"
+				 : R"(
+			if (workspace.GetAttribute('Hits') !== 1) throw new Error('Hit fired ' + workspace.GetAttribute('Hits') + ' times');
+			const swing = workspace.FindFirstChild('Animator').FindFirstChild('Swing');
+			swing.AdjustSpeed(0.5);
+			swing.AdjustWeight(0.25, 0);
+			if (swing.Speed !== 0.5 || swing.WeightTarget !== 0.25 || swing.FadeTime !== 0) throw new Error('Adjust did not apply');
+			swing.Stop(0);
+		)"
+		);
+		tick(0.1f, true);
+		tick(0.1f, false);
+		MustRun(
+			*runtime,
+			luau ? R"(
+			assert(workspace:GetAttribute("Stops") == 1, "Stopped fired " .. workspace:GetAttribute("Stops") .. " times")
+			assert(not workspace.Animator.Swing.IsPlaying, "a stopped track kept playing")
+		)"
+				 : R"(
+			if (workspace.GetAttribute('Stops') !== 1) throw new Error('Stopped fired ' + workspace.GetAttribute('Stops') + ' times');
+			if (workspace.FindFirstChild('Animator').FindFirstChild('Swing').IsPlaying) throw new Error('a stopped track kept playing');
+		)"
+		);
+	}
+}
+
 // --- EditableMesh ------------------------------------------------------------
 
 TEST_CASE("a script builds a triangle mesh and reads it back", "[scripting]") {

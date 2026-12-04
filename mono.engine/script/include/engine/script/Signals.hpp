@@ -369,6 +369,25 @@ namespace engine::script {
 		//
 		// @since v0.26
 		TextChatSendingMessage,
+
+		// `track:GetMarkerReachedSignal(name)` - the track clock crossed a
+		// marker. The subject is the track, the connection carries the marker
+		// name, and the handler is called with that name. Fired at the barrier
+		// from `scene::AnimationEvents`.
+		//
+		// @since v0.26
+		AnimationMarkerReached,
+
+		// `track.DidLoop` - the track's play head wrapped. No arguments.
+		//
+		// @since v0.26
+		AnimationDidLoop,
+
+		// `track.Stopped` - the track finished, or faded to zero after `Stop`.
+		// No arguments.
+		//
+		// @since v0.26
+		AnimationStopped,
 	};
 
 	// Whether a tree change is a player arriving in or leaving the `Players`

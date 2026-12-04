@@ -2,6 +2,7 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/RemoteEvent.hpp>
@@ -215,6 +216,7 @@ namespace engine::script {
 			{"ChildRemoved", SignalKind::ChildRemoved},
 			{"DescendantAdded", SignalKind::DescendantAdded},
 			{"DescendantRemoving", SignalKind::DescendantRemoving},
+			{"DidLoop", SignalKind::AnimationDidLoop},
 			{"DragContinue", SignalKind::GuiDragContinue},
 			{"DragEnd", SignalKind::GuiDragEnded},
 			{"DragStart", SignalKind::GuiDragBegan},
@@ -244,6 +246,7 @@ namespace engine::script {
 			{"PlayerAdded", SignalKind::PlayerAdded},
 			{"PlayerRemoving", SignalKind::PlayerRemoving},
 			{"SendingMessage", SignalKind::TextChatSendingMessage},
+			{"Stopped", SignalKind::AnimationStopped},
 		};
 
 		static_assert(
@@ -1038,6 +1041,38 @@ namespace engine::script {
 			);
 			if (firstError.empty() && !failed.empty()) {
 				firstError = failed;
+			}
+		}
+		return firstError;
+	}
+
+	std::string PumpAnimationEvents(lua_State *state, uint64_t &cursor) {
+		LuauContext &context = ContextOf(state);
+		const std::vector<scene::AnimationEvent> events = scene::TakeAnimationEvents(*context.World, cursor);
+
+		std::string firstError;
+		for (const scene::AnimationEvent &event : events) {
+			// A handler earlier in this loop may have destroyed the track.
+			if (!InstanceAlive(*context.World, event.Track)) {
+				continue;
+			}
+			std::string failed;
+			switch (event.Kind) {
+			case scene::AnimationEventKind::MarkerReached: {
+				const std::string_view name = event.Marker.Text();
+				lua_pushlstring(state, name.data(), name.size());
+				failed = FireSignal(state, SignalKind::AnimationMarkerReached, event.Track, 1, event.Marker);
+				break;
+			}
+			case scene::AnimationEventKind::DidLoop:
+				failed = FireSignal(state, SignalKind::AnimationDidLoop, event.Track, 0);
+				break;
+			case scene::AnimationEventKind::Stopped:
+				failed = FireSignal(state, SignalKind::AnimationStopped, event.Track, 0);
+				break;
+			}
+			if (firstError.empty() && !failed.empty()) {
+				firstError = std::move(failed);
 			}
 		}
 		return firstError;

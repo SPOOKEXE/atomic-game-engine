@@ -505,6 +505,7 @@ declare interface EnumItem { readonly Name: string; readonly EnumType: string; E
 declare namespace Enum {
 	interface AlphaMode extends EnumItem { readonly __enum: "AlphaMode"; }
 	interface AmbientOcclusionQuality extends EnumItem { readonly __enum: "AmbientOcclusionQuality"; }
+	interface AnimationBlendMode extends EnumItem { readonly __enum: "AnimationBlendMode"; }
 	interface AnimationPriority extends EnumItem { readonly __enum: "AnimationPriority"; }
 	interface ApplyStrokeMode extends EnumItem { readonly __enum: "ApplyStrokeMode"; }
 	interface AspectType extends EnumItem { readonly __enum: "AspectType"; }
@@ -610,6 +611,10 @@ declare namespace Enum {
 	const AmbientOcclusionQuality: {
 		readonly Full: AmbientOcclusionQuality;
 		readonly Half: AmbientOcclusionQuality;
+	};
+	const AnimationBlendMode: {
+		readonly Override: AnimationBlendMode;
+		readonly Additive: AnimationBlendMode;
 	};
 	const AnimationPriority: {
 		readonly Core: AnimationPriority;
@@ -1855,6 +1860,18 @@ declare interface Instance {
 	SetAnimationData(data: ArrayBuffer): boolean;
 	GetAnimationData(): ArrayBuffer;
 	ClearAnimationData(): boolean;
+	SetMarkers(markers: { Name: string; Time: number }[]): boolean;
+	GetMarkers(): { Name: string; Time: number }[];
+	LoadAnimation(animation: Instance): Instance;
+	Play(fadeTime?: number, weight?: number, speed?: number): void;
+	Stop(fadeTime?: number): void;
+	AdjustSpeed(speed: number): void;
+	AdjustWeight(weight: number, fadeTime?: number): void;
+	GetMarkerReachedSignal(name: string): MarkerReachedSignal;
+	SetMask(bones?: string[] | null, includeDescendants?: boolean): void;
+	GetMask(): string[];
+	readonly DidLoop: AnimationTrackSignal;
+	readonly Stopped: AnimationTrackSignal;
 	GetParticles(): Vector3[];
 	GetParticle(column: number, row: number): Vector3 | undefined;
 	PushParticle(column: number, row: number, velocity: Vector3): boolean;
@@ -2318,11 +2335,14 @@ declare interface Animator extends Instance {
 
 declare interface AnimationTrack extends Instance {
 	Animation: Instance;
+	BlendMode: Enum.AnimationBlendMode;
 	FadeTime: number;
 	IsPlaying: boolean;
+	readonly Length: number;
 	Looped: boolean;
 	Priority: Enum.AnimationPriority;
 	Speed: number;
+	SyncGroup: string;
 	TimePosition: number;
 	WeightCurrent: number;
 	WeightTarget: number;
@@ -4719,6 +4739,18 @@ declare interface TweenCompletedSignal {
 	Connect(handler: () => void): RBXScriptConnection;
 	Once(handler: () => void): RBXScriptConnection;
 	Equals(other: TweenCompletedSignal): boolean;
+}
+
+// A track's `DidLoop` and `Stopped`, matching the Luau half.
+declare interface AnimationTrackSignal {
+	Connect(handler: () => void): RBXScriptConnection;
+	Once(handler: () => void): RBXScriptConnection;
+}
+
+// `track.GetMarkerReachedSignal(name)`, called with the marker's name.
+declare interface MarkerReachedSignal {
+	Connect(handler: (name: string) => void): RBXScriptConnection;
+	Once(handler: (name: string) => void): RBXScriptConnection;
 }
 
 // Interpolating a property from wherever it is to wherever it should end up.

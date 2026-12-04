@@ -1652,6 +1652,12 @@ namespace engine::script {
 			note(PumpCharacters(State));
 		}
 		{
+			// The track clock's markers, loops and stops from the last tick,
+			// after the tree so a handler finds the world those signals agreed on.
+			ENGINE_PROFILE_CAT("script animation", core::ProfileCategory::Script);
+			note(PumpAnimationEvents(State, AnimationEventCursor));
+		}
+		{
 			// **Still inside step 2 - "what the previous barrier recorded" -
 			// and last within it.** A pointer event is about an element whose
 			// rectangle came from the last frame's layout, so it belongs with

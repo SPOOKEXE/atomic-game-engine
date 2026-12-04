@@ -305,6 +305,9 @@ namespace engine::script {
 	// @since v0.17
 	std::string PumpJsCharacters(JSContext *context);
 
+	// The JavaScript half of `PumpAnimationEvents`.
+	std::string PumpJsAnimationEvents(JSContext *context, uint64_t &cursor);
+
 	// The JavaScript half of `PumpGuiEvents`, with the same argument rule:
 	// `MouseEnter`, `MouseLeave` and `MouseMoved` get `(x, y)`, and the three
 	// input signals get nothing until there is an `InputObject` to hand them.

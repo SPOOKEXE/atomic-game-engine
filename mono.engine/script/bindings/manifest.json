@@ -1174,8 +1174,10 @@
 			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.AnimationTrack"],
 			"properties": [
 				{"name": "Animation", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.AnimationTrack"], "writes": ["scene.AnimationTrack"]},
+				{"name": "BlendMode", "type": "enum", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "enum": "AnimationBlendMode", "reads": ["scene.AnimationTrack"], "writes": ["scene.AnimationTrack"]},
 				{"name": "FadeTime", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.AnimationTrack"], "writes": ["scene.AnimationTrack"]},
 				{"name": "IsPlaying", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.AnimationTrack"], "writes": ["scene.AnimationTrack"]},
+				{"name": "Length", "type": "float", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["scene.AnimationTrack"], "writes": []},
 				{"name": "Looped", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.AnimationTrack"], "writes": ["scene.AnimationTrack"]},
 				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
 				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
@@ -1183,6 +1185,7 @@
 				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
 				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
 				{"name": "Speed", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.AnimationTrack"], "writes": ["scene.AnimationTrack"]},
+				{"name": "SyncGroup", "type": "Name", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.AnimationTrackLayer"], "writes": ["scene.AnimationTrackLayer"]},
 				{"name": "TimePosition", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.AnimationTrack"], "writes": ["scene.AnimationTrack"]},
 				{"name": "WeightCurrent", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.AnimationTrack"], "writes": ["scene.AnimationTrack"]},
 				{"name": "WeightTarget", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.AnimationTrack"], "writes": ["scene.AnimationTrack"]}
@@ -4920,6 +4923,7 @@
 	"enums": [
 		{"name": "AlphaMode", "members": ["Overlay", "Transparency", "TintMask", "Opaque"]},
 		{"name": "AmbientOcclusionQuality", "members": ["Full", "Half"]},
+		{"name": "AnimationBlendMode", "members": ["Override", "Additive"]},
 		{"name": "AnimationPriority", "members": ["Core", "Idle", "Movement", "Action", "Override"]},
 		{"name": "ApplyStrokeMode", "members": ["Contextual", "Border"]},
 		{"name": "AspectType", "members": ["FitWithinMaxSize", "ScaleWithParentSize"]},

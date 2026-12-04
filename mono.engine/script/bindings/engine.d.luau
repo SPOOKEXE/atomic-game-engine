@@ -489,6 +489,18 @@ declare extern type TweenCompletedSignal with
 	function Once(self, handler: () -> ()): RBXScriptConnection
 end
 
+-- A track's `DidLoop` and `Stopped`, which take no arguments.
+declare extern type AnimationTrackSignal with
+	function Connect(self, handler: () -> ()): RBXScriptConnection
+	function Once(self, handler: () -> ()): RBXScriptConnection
+end
+
+-- `track:GetMarkerReachedSignal(name)`, called with the marker's name.
+declare extern type MarkerReachedSignal with
+	function Connect(self, handler: (name: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (name: string) -> ()): RBXScriptConnection
+end
+
 -- `(x, y)` in canvas pixels, which is Roblox's signature for the three pointer
 -- signals exactly.
 declare extern type PointerSignal with
@@ -571,6 +583,9 @@ declare extern type Enum_AlphaMode extends EnumItem with
 end
 
 declare extern type Enum_AmbientOcclusionQuality extends EnumItem with
+end
+
+declare extern type Enum_AnimationBlendMode extends EnumItem with
 end
 
 declare extern type Enum_AnimationPriority extends EnumItem with
@@ -868,6 +883,10 @@ declare Enum: {
 	AmbientOcclusionQuality: {
 		Full: Enum_AmbientOcclusionQuality,
 		Half: Enum_AmbientOcclusionQuality,
+	},
+	AnimationBlendMode: {
+		Override: Enum_AnimationBlendMode,
+		Additive: Enum_AnimationBlendMode,
 	},
 	AnimationPriority: {
 		Core: Enum_AnimationPriority,
@@ -2028,6 +2047,18 @@ declare extern type Instance with
 	function SetAnimationData(self, data: buffer): boolean
 	function GetAnimationData(self): buffer
 	function ClearAnimationData(self): boolean
+	function SetMarkers(self, markers: { { Name: string, Time: number } }): boolean
+	function GetMarkers(self): { { Name: string, Time: number } }
+	function LoadAnimation(self, animation: Instance): Instance
+	function Play(self, fadeTime: number?, weight: number?, speed: number?): ()
+	function Stop(self, fadeTime: number?): ()
+	function AdjustSpeed(self, speed: number): ()
+	function AdjustWeight(self, weight: number, fadeTime: number?): ()
+	function GetMarkerReachedSignal(self, name: string): MarkerReachedSignal
+	function SetMask(self, bones: { string }?, includeDescendants: boolean?): ()
+	function GetMask(self): { string }
+	DidLoop: AnimationTrackSignal
+	Stopped: AnimationTrackSignal
 	function GetParticles(self): { Vector3 }
 	function GetParticle(self, column: number, row: number): Vector3?
 	function PushParticle(self, column: number, row: number, velocity: Vector3): boolean
@@ -2532,11 +2563,15 @@ end
 
 declare extern type AnimationTrack extends Instance with
 	Animation: Instance
+	BlendMode: Enum_AnimationBlendMode
 	FadeTime: number
 	IsPlaying: boolean
+	read Length: number
 	Looped: boolean
 	Priority: Enum_AnimationPriority
 	Speed: number
+	read SyncGroup: string
+	write SyncGroup: string?
 	TimePosition: number
 	WeightCurrent: number
 	WeightTarget: number

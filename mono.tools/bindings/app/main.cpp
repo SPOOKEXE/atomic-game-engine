@@ -1107,6 +1107,18 @@ declare extern type TweenCompletedSignal with
 	function Once(self, handler: () -> ()): RBXScriptConnection
 end
 
+-- A track's `DidLoop` and `Stopped`, which take no arguments.
+declare extern type AnimationTrackSignal with
+	function Connect(self, handler: () -> ()): RBXScriptConnection
+	function Once(self, handler: () -> ()): RBXScriptConnection
+end
+
+-- `track:GetMarkerReachedSignal(name)`, called with the marker's name.
+declare extern type MarkerReachedSignal with
+	function Connect(self, handler: (name: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (name: string) -> ()): RBXScriptConnection
+end
+
 -- `(x, y)` in canvas pixels, which is Roblox's signature for the three pointer
 -- signals exactly.
 declare extern type PointerSignal with
@@ -3463,6 +3475,21 @@ declare task: {
 				out << "\tfunction SetAnimationData(self, data: buffer): boolean\n";
 				out << "\tfunction GetAnimationData(self): buffer\n";
 				out << "\tfunction ClearAnimationData(self): boolean\n";
+				out << "\tfunction SetMarkers(self, markers: { { Name: string, Time: number } }): boolean\n";
+				out << "\tfunction GetMarkers(self): { { Name: string, Time: number } }\n";
+
+				// Animator and AnimationTrack playback over the stored track rows.
+				// Fade, weight and speed default to 0.1, 1 and 1 as in Roblox.
+				out << "\tfunction LoadAnimation(self, animation: Instance): Instance\n";
+				out << "\tfunction Play(self, fadeTime: number?, weight: number?, speed: number?): ()\n";
+				out << "\tfunction Stop(self, fadeTime: number?): ()\n";
+				out << "\tfunction AdjustSpeed(self, speed: number): ()\n";
+				out << "\tfunction AdjustWeight(self, weight: number, fadeTime: number?): ()\n";
+				out << "\tfunction GetMarkerReachedSignal(self, name: string): MarkerReachedSignal\n";
+				out << "\tfunction SetMask(self, bones: { string }?, includeDescendants: boolean?): ()\n";
+				out << "\tfunction GetMask(self): { string }\n";
+				out << "\tDidLoop: AnimationTrackSignal\n";
+				out << "\tStopped: AnimationTrackSignal\n";
 
 				// ClothLattice: particles counted from column 0, row 0; push and
 				// place change this side's simulation only.
@@ -5831,6 +5858,18 @@ declare interface TweenCompletedSignal {
 	Equals(other: TweenCompletedSignal): boolean;
 }
 
+// A track's `DidLoop` and `Stopped`, matching the Luau half.
+declare interface AnimationTrackSignal {
+	Connect(handler: () => void): RBXScriptConnection;
+	Once(handler: () => void): RBXScriptConnection;
+}
+
+// `track.GetMarkerReachedSignal(name)`, called with the marker's name.
+declare interface MarkerReachedSignal {
+	Connect(handler: (name: string) => void): RBXScriptConnection;
+	Once(handler: (name: string) => void): RBXScriptConnection;
+}
+
 // Interpolating a property from wherever it is to wherever it should end up.
 // See the Luau half for what a tween is, what it may drive, and why dropping
 // the handle does not stop one that is playing.
@@ -6364,6 +6403,20 @@ declare const task: {
 				out << "\tSetAnimationData(data: ArrayBuffer): boolean;\n";
 				out << "\tGetAnimationData(): ArrayBuffer;\n";
 				out << "\tClearAnimationData(): boolean;\n";
+				out << "\tSetMarkers(markers: { Name: string; Time: number }[]): boolean;\n";
+				out << "\tGetMarkers(): { Name: string; Time: number }[];\n";
+
+				// Animator and AnimationTrack playback, matching the Luau half.
+				out << "\tLoadAnimation(animation: Instance): Instance;\n";
+				out << "\tPlay(fadeTime?: number, weight?: number, speed?: number): void;\n";
+				out << "\tStop(fadeTime?: number): void;\n";
+				out << "\tAdjustSpeed(speed: number): void;\n";
+				out << "\tAdjustWeight(weight: number, fadeTime?: number): void;\n";
+				out << "\tGetMarkerReachedSignal(name: string): MarkerReachedSignal;\n";
+				out << "\tSetMask(bones?: string[] | null, includeDescendants?: boolean): void;\n";
+				out << "\tGetMask(): string[];\n";
+				out << "\treadonly DidLoop: AnimationTrackSignal;\n";
+				out << "\treadonly Stopped: AnimationTrackSignal;\n";
 
 				// ClothLattice, matching the Luau half.
 				out << "\tGetParticles(): Vector3[];\n";

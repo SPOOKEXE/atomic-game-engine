@@ -13,6 +13,8 @@
 				{"kind":"method","name":"AddTag","parameters":[{"name":"tag","type":"string"}],"returns":"boolean"},
 				{"kind":"method","name":"AddTriangle","parameters":[{"name":"a","type":"number"},{"name":"b","type":"number"},{"name":"c","type":"number"}],"returns":"number?"},
 				{"kind":"method","name":"AddVertex","parameters":[{"name":"position","type":"Vector3"},{"name":"normal","type":"Vector3?"},{"name":"uv","type":"Vector2?"}],"returns":"number"},
+				{"kind":"method","name":"AdjustSpeed","parameters":[{"name":"speed","type":"number"}],"returns":"()"},
+				{"kind":"method","name":"AdjustWeight","parameters":[{"name":"weight","type":"number"},{"name":"fadeTime","type":"number?"}],"returns":"()"},
 				{"kind":"event","name":"AncestryChanged","type":"AncestrySignal","parameters":[{"name":"instance","type":"Instance"},{"name":"parent","type":"Instance"}]},
 				{"kind":"method","name":"ApplyImpulse","parameters":[{"name":"impulse","type":"Vector3"}],"returns":"()"},
 				{"kind":"method","name":"BakeAnimation","parameters":[{"name":"duration","type":"number"},{"name":"keyframes","type":"buffer"}],"returns":"boolean"},
@@ -34,6 +36,7 @@
 				{"kind":"event","name":"DescendantAdded","type":"InstanceSignal","parameters":[{"name":"instance","type":"Instance"}]},
 				{"kind":"event","name":"DescendantRemoving","type":"InstanceSignal","parameters":[{"name":"instance","type":"Instance"}]},
 				{"kind":"method","name":"Destroy","parameters":[],"returns":"()"},
+				{"kind":"event","name":"DidLoop","type":"AnimationTrackSignal","parameters":[]},
 				{"kind":"event","name":"DragContinue","type":"DragSignal","parameters":[{"name":"x","type":"number"},{"name":"y","type":"number"},{"name":"dx","type":"number"},{"name":"dy","type":"number"}]},
 				{"kind":"event","name":"DragEnd","type":"DragSignal","parameters":[{"name":"x","type":"number"},{"name":"y","type":"number"},{"name":"dx","type":"number"},{"name":"dy","type":"number"}]},
 				{"kind":"event","name":"DragStart","type":"DragSignal","parameters":[{"name":"x","type":"number"},{"name":"y","type":"number"},{"name":"dx","type":"number"},{"name":"dy","type":"number"}]},
@@ -79,6 +82,9 @@
 				{"kind":"method","name":"GetImage","parameters":[{"name":"output","type":"string?"}],"returns":"string"},
 				{"kind":"method","name":"GetInput","parameters":[{"name":"name","type":"string"}],"returns":"(Color3 | boolean | number | string)?"},
 				{"kind":"method","name":"GetLinearVelocity","parameters":[],"returns":"Vector3"},
+				{"kind":"method","name":"GetMarkerReachedSignal","parameters":[{"name":"name","type":"string"}],"returns":"MarkerReachedSignal"},
+				{"kind":"method","name":"GetMarkers","parameters":[],"returns":"{{ Name: string, Time: number }}"},
+				{"kind":"method","name":"GetMask","parameters":[],"returns":"{string}"},
 				{"kind":"method","name":"GetNetworkOwner","parameters":[],"returns":"Instance?"},
 				{"kind":"method","name":"GetParticle","parameters":[{"name":"column","type":"number"},{"name":"row","type":"number"}],"returns":"Vector3?"},
 				{"kind":"method","name":"GetParticleVelocity","parameters":[{"name":"column","type":"number"},{"name":"row","type":"number"}],"returns":"Vector3?"},
@@ -107,6 +113,7 @@
 				{"kind":"method","name":"IsKeepingWorldAwake","parameters":[],"returns":"boolean"},
 				{"kind":"method","name":"KeepWorldAwake","parameters":[{"name":"reason","type":"string"}],"returns":"()"},
 				{"kind":"method","name":"LetWorldSleep","parameters":[],"returns":"()"},
+				{"kind":"method","name":"LoadAnimation","parameters":[{"name":"animation","type":"Instance"}],"returns":"Instance"},
 				{"kind":"method","name":"LoadCharacter","parameters":[],"returns":"Instance?"},
 				{"kind":"method","name":"Mend","parameters":[],"returns":"number"},
 				{"kind":"event","name":"MouseButton1Click","type":"GuiSignal","parameters":[]},
@@ -131,6 +138,7 @@
 				{"kind":"method","name":"PivotTo","parameters":[{"name":"target","type":"CFrame"}],"returns":"()"},
 				{"kind":"method","name":"PlaceParticle","parameters":[{"name":"column","type":"number"},{"name":"row","type":"number"},{"name":"position","type":"Vector3"}],"returns":"boolean"},
 				{"kind":"method","name":"PlaceVertex","parameters":[{"name":"vertex","type":"number"},{"name":"position","type":"Vector3"}],"returns":"boolean"},
+				{"kind":"method","name":"Play","parameters":[{"name":"fadeTime","type":"number?"},{"name":"weight","type":"number?"},{"name":"speed","type":"number?"}],"returns":"()"},
 				{"kind":"event","name":"PlayerAdded","type":"InstanceSignal","parameters":[{"name":"instance","type":"Instance"}]},
 				{"kind":"event","name":"PlayerRemoving","type":"InstanceSignal","parameters":[{"name":"instance","type":"Instance"}]},
 				{"kind":"method","name":"Poke","parameters":[{"name":"point","type":"Vector3"},{"name":"radius","type":"number"},{"name":"velocity","type":"Vector3"}],"returns":"number"},
@@ -162,6 +170,8 @@
 				{"kind":"method","name":"SetLayer","parameters":[{"name":"index","type":"number"},{"name":"colour","type":"Color3"},{"name":"alpha","type":"number"},{"name":"size","type":"number"},{"name":"acceleration","type":"Vector3"}],"returns":"boolean"},
 				{"kind":"method","name":"SetLinearVelocity","parameters":[{"name":"velocity","type":"Vector3"}],"returns":"()"},
 				{"kind":"method","name":"SetLocalTransparency","parameters":[{"name":"value","type":"number"}],"returns":"()"},
+				{"kind":"method","name":"SetMarkers","parameters":[{"name":"markers","type":"{{ Name: string, Time: number }}"}],"returns":"boolean"},
+				{"kind":"method","name":"SetMask","parameters":[{"name":"bones","type":"{string}?"},{"name":"includeDescendants","type":"boolean?"}],"returns":"()"},
 				{"kind":"method","name":"SetMaterialParameter","parameters":[{"name":"name","type":"string"},{"name":"value","type":"(Color3 | Rect | Vector2 | Vector3 | number)?"}],"returns":"()"},
 				{"kind":"method","name":"SetMaterialTexture","parameters":[{"name":"name","type":"string"},{"name":"content","type":"(string | {string})?"}],"returns":"()"},
 				{"kind":"method","name":"SetNetworkOwner","parameters":[{"name":"player","type":"Instance?"}],"returns":"()"},
@@ -175,6 +185,8 @@
 				{"kind":"method","name":"SetVertexStreamFromBuffer","parameters":[{"name":"field","type":"\"Attribute0\" | \"Attribute1\" | \"Attribute2\" | \"Attribute3\" | \"Color\" | \"Normal\" | \"Position\" | \"UV\" | \"Weld\""},{"name":"buffer","type":"buffer"},{"name":"first","type":"number?"},{"name":"count","type":"number?"}],"returns":"boolean"},
 				{"kind":"method","name":"SetVertexUV","parameters":[{"name":"vertex","type":"number"},{"name":"uv","type":"Vector2"}],"returns":"boolean"},
 				{"kind":"method","name":"Solve","parameters":[],"returns":"boolean"},
+				{"kind":"method","name":"Stop","parameters":[{"name":"fadeTime","type":"number?"}],"returns":"()"},
+				{"kind":"event","name":"Stopped","type":"AnimationTrackSignal","parameters":[]},
 				{"kind":"method","name":"ToBase64","parameters":[],"returns":"string"},
 				{"kind":"method","name":"ToBuffer","parameters":[],"returns":"buffer"},
 				{"kind":"method","name":"ToEncodedBuffer","parameters":[{"name":"format","type":"\"png\"?"}],"returns":"buffer?"},
@@ -715,11 +727,14 @@
 			"tags": [],
 			"members": [
 				{"kind":"property","name":"Animation","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
+				{"kind":"property","name":"BlendMode","type":"Enum.AnimationBlendMode","writable":true,"valueType":"Enum.AnimationBlendMode","storage":"field"},
 				{"kind":"property","name":"FadeTime","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"IsPlaying","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Length","type":"number","writable":false,"valueType":"float","storage":"computed"},
 				{"kind":"property","name":"Looped","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Priority","type":"Enum.AnimationPriority","writable":true,"valueType":"Enum.AnimationPriority","storage":"field"},
 				{"kind":"property","name":"Speed","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"SyncGroup","type":"string","writable":true,"valueType":"Name","storage":"structural"},
 				{"kind":"property","name":"TimePosition","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"WeightCurrent","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"WeightTarget","type":"number","writable":true,"valueType":"float","storage":"field"}
@@ -2877,6 +2892,14 @@
 			]
 		},
 		{
+			"name": "AnimationTrackSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"() -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"() -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
 			"name": "BoundActionInfo",
 			"members": [
 				{"kind":"property","name":"createTouchButton","type":"boolean","writable":false},
@@ -3294,6 +3317,14 @@
 			"members": [
 				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(lastInputType: Enum.UserInputType) -> ()"}],"returns":"RBXScriptConnection"},
 				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(lastInputType: Enum.UserInputType) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "MarkerReachedSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(name: string) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(name: string) -> ()"}],"returns":"RBXScriptConnection"}
 			]
 		},
 		{
@@ -3972,6 +4003,13 @@
 			"items": [
 				{"name":"Full","value":0},
 				{"name":"Half","value":1}
+			]
+		},
+		{
+			"name": "AnimationBlendMode",
+			"items": [
+				{"name":"Override","value":0},
+				{"name":"Additive","value":1}
 			]
 		},
 		{

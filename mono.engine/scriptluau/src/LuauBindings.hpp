@@ -1108,6 +1108,15 @@ namespace engine::script {
 	// @since v0.17
 	std::string PumpCharacters(lua_State *state);
 
+	// Fires `track:GetMarkerReachedSignal(name)`, `track.DidLoop` and
+	// `track.Stopped` for the track clock's reports this runtime has not seen,
+	// read from `scene::AnimationEvents` through `cursor`.
+	//
+	// @param state  The VM to deliver into.
+	// @param cursor The runtime's position in the event sequence.
+	// @return The first error a handler raised, or empty.
+	std::string PumpAnimationEvents(lua_State *state, uint64_t &cursor);
+
 	// Delivers what a pointer did to the 2D tree since the last beat.
 	//
 	// **Beside `PumpTree` and for the same reason one door along**: the events

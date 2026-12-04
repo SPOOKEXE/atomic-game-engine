@@ -1191,6 +1191,9 @@ namespace engine::script {
 		// The next `TextChatState::Log` sequence this runtime has not
 		// delivered. Starts at the log's end when the runtime is made.
 		uint64_t TextChatCursor = 1;
+		// The next `scene::AnimationEvents` sequence this runtime has not
+		// delivered. The log holds one tick, so a new runtime sees at most that.
+		uint64_t AnimationEventCursor = 0;
 		// True until a world swap makes this runtime's state non-discardable.
 		bool WorldSwapDiscardable = true;
 

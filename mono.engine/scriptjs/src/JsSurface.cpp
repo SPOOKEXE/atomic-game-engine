@@ -40,6 +40,7 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/script/Capabilities.hpp>
 #include <engine/script/Datatypes.hpp>
@@ -1482,6 +1483,41 @@ namespace engine::script {
 		return firstError;
 	}
 
+	std::string PumpJsAnimationEvents(JSContext *context, uint64_t &cursor) {
+		JsContext &bound = JsOf(context);
+		const std::vector<scene::AnimationEvent> events = scene::TakeAnimationEvents(*bound.World, cursor);
+
+		std::string firstError;
+		for (const scene::AnimationEvent &event : events) {
+			// The Luau pump's rule: a handler may have destroyed the track.
+			if (!InstanceAlive(*bound.World, event.Track)) {
+				continue;
+			}
+			std::string failed;
+			switch (event.Kind) {
+			case scene::AnimationEventKind::MarkerReached: {
+				const std::string_view name = event.Marker.Text();
+				JSValue argument = JS_NewStringLen(context, name.data(), name.size());
+				failed = FireJsSignal(
+					context, SignalKind::AnimationMarkerReached, event.Track, 1, &argument, event.Marker
+				);
+				JS_FreeValue(context, argument);
+				break;
+			}
+			case scene::AnimationEventKind::DidLoop:
+				failed = FireJsSignal(context, SignalKind::AnimationDidLoop, event.Track, 0, nullptr);
+				break;
+			case scene::AnimationEventKind::Stopped:
+				failed = FireJsSignal(context, SignalKind::AnimationStopped, event.Track, 0, nullptr);
+				break;
+			}
+			if (firstError.empty() && !failed.empty()) {
+				firstError = std::move(failed);
+			}
+		}
+		return firstError;
+	}
+
 	std::string PumpJsGuiEvents(JSContext *context, std::span<const gui::GuiEvent> events) {
 		if (events.empty()) {
 			return {};
@@ -1719,6 +1755,9 @@ namespace engine::script {
 			JS_CGETSET_DEF("CharacterRemoving", InstanceTreeSignal<SignalKind::CharacterRemoving>, nullptr),
 			JS_CGETSET_DEF("OnParticleCollision", InstanceTreeSignal<SignalKind::ParticleCollision>, nullptr),
 			JS_CGETSET_DEF("Interacted", InstanceTreeSignal<SignalKind::AffordanceInteracted>, nullptr),
+			// A track's two, fired on the track by the animation pump.
+			JS_CGETSET_DEF("DidLoop", InstanceTreeSignal<SignalKind::AnimationDidLoop>, nullptr),
+			JS_CGETSET_DEF("Stopped", InstanceTreeSignal<SignalKind::AnimationStopped>, nullptr),
 			// `ChatService`'s two, fired on that instance.
 			JS_CGETSET_DEF(
 				"MessageReceived", InstanceTreeSignal<SignalKind::TextChatMessageReceived>, nullptr
