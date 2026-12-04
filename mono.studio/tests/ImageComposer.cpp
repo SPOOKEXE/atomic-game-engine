@@ -891,3 +891,61 @@ TEST_CASE(
 		}
 	}
 }
+
+TEST_CASE(
+	"the rune tablet demo uses every node kind and evaluates in the composer", "[studio][imagecomposer]"
+) {
+	const auto script = engine::core::Paths::Base().parent_path() / "assets/examples/scripts/RuneTablet.luau";
+	std::ifstream file(script);
+	REQUIRE(file.good());
+	std::string text{std::istreambuf_iterator<char>(file), {}};
+	const auto begin = text.find("[==[");
+	const auto end = text.find("]==]", begin);
+	REQUIRE(begin != std::string::npos);
+	REQUIRE(end != std::string::npos);
+	// The script fills in its world's rune image and tablet mesh; here a file
+	// and the quad resolver stand in for them.
+	std::string encoded = text.substr(begin + 4, end - begin - 4);
+	for (const auto &[placeholder, value] :
+		 {std::pair<std::string, std::string>{"@RUNE@", "rune.atex"}, {"@MESH@", "editable-mesh://1"}})
+		for (auto at = encoded.find(placeholder); at != std::string::npos; at = encoded.find(placeholder))
+			encoded.replace(at, placeholder.size(), value);
+	Document document;
+	Diagnostic diagnostic;
+	INFO(diagnostic.Message);
+	REQUIRE(Read(encoded, document, diagnostic));
+	for (const auto kind : EVERY_KIND) {
+		INFO(kind);
+		CHECK(std::any_of(document.Nodes.begin(), document.Nodes.end(), [&](const Node &node) {
+			return Kind(node.Value) == kind;
+		}));
+	}
+
+	Directory directory;
+	WriteSource(directory.Path / "rune.atex");
+	studio::ImageComposerState state;
+	studio::InitialiseImageComposer(state);
+	state.SourceRoot = directory.Path;
+	REQUIRE(studio::LoadImageComposerDocument(state, document, diagnostic));
+	studio::ImageComposerHost host;
+	host.Meshes = QuadMesh;
+	for (const char *output : {"TextureID", "EmissiveMap", "NormalMap", "RoughnessMap"}) {
+		INFO(output);
+		state.SelectedOutput = output;
+		if (!studio::RefreshImageComposer(state, host)) FAIL(state.Error);
+		CHECK(state.Preview.Width == 256);
+		CHECK(state.Preview.Height == 256);
+	}
+	// The spin input turns the rune's centre, so the colour output changes.
+	state.SelectedOutput = "TextureID";
+	REQUIRE(studio::RefreshImageComposer(state, host));
+	const auto still = state.Preview.Pixels;
+	auto spin = std::find_if(state.Parameters.begin(), state.Parameters.end(), [](const auto &parameter) {
+		return parameter.Name == "spin";
+	});
+	REQUIRE(spin != state.Parameters.end());
+	spin->Default = 45.0;
+	studio::CommitImageComposer(state);
+	REQUIRE(studio::RefreshImageComposer(state, host));
+	CHECK(state.Preview.Pixels != still);
+}
