@@ -107,6 +107,11 @@ IMAGECOMPOSER:
 - [x] Support rendering the static AND dynamic images
 - [x] Support loading textures into the graph
 - [x] Support calling other (saved) graphs into this graph (check for recursive)
+- [_] Script image graphs from scratch: `NodeGraph.Graph.newImage`, `fromImageDocument`, `ToImageDocument`, `CommitTo` (docs/future-work/IMAGEGRAPH_SCRIPTING_PLAN.md)
+- [_] Script outputs, named inputs, bindings and precision: `SetOutput`, `SetParameter`, `Bind`, `SetPrecision`
+- [_] Script node catalogue: `NodeGraph.ImageKinds()`
+- [_] Script typings for ImageGraph `GraphDocument` and the new calls, Luau and JS
+- [_] Runtime graph chaining: a source reads `imagegraph-instance://key#output`, cycles refused
 
 PLUGIN ENGINE INSTANCES (built-in, per-item engine features for what the character creator plugin computes through native kernels; plan each first):
 - [x] Mesh cloth: a cloth instance over any EditableMesh or MeshPart (garments), not only grid lattices: per-vertex pin weights, anchoring to a skinned mesh's surface, body contact, tearing that drops faces, grabs.
