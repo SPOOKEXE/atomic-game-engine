@@ -97,6 +97,7 @@
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/Subtree.hpp>
 #include <engine/script/Tasks.hpp>
+#include <engine/script/TextChatService.hpp>
 
 #include <algorithm>
 #include <array>
@@ -2782,6 +2783,8 @@ namespace engine::script {
 			std::vector<InstanceMethod> rows(SCRIPT_METHODS.begin(), SCRIPT_METHODS.end());
 			const std::span<const InstanceMethod> gui = GuiInstanceMethods();
 			rows.insert(rows.end(), gui.begin(), gui.end());
+			const std::span<const InstanceMethod> chat = ChatInstanceMethods();
+			rows.insert(rows.end(), chat.begin(), chat.end());
 			return rows;
 		}();
 		return ALL;

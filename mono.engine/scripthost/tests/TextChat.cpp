@@ -33,27 +33,42 @@ TEST_CASE("a server script hears chat and posts system messages in both language
 		const auto runtime = script::MakeRuntime(store, language);
 		const bool ran = runtime->Run(
 			language == script::Language::Luau ? R"(
-local chat = game:GetService('TextChatService')
+local chat = game:GetService('ChatService')
 chat.MessageReceived:Connect(function(message)
 	workspace:SetAttribute('Heard', message.SenderName .. ': ' .. message.Text .. ' ' .. message.Status .. ' ' .. message.Channel)
 end)
-assert(chat:DisplaySystemMessage('   ') == 'Empty')
-assert(chat:CreateChannel('Red') == true)
-local channels = chat:GetChannels()
-assert(#channels == 3 and channels[1] == 'General' and channels[3] == 'Red')
-assert(not pcall(function() chat:SendAsync('hi') end))
+local system = chat:FindFirstChild('System')
+assert(system.ReadOnly and system.AutoJoin)
+assert(system:DisplaySystemMessage('   ') == 'Empty')
+local red = Instance.new('ChatChannel')
+red.Name = 'Red'
+red.Parent = chat
+local member = Instance.new('ChatMember')
+member.Player = game:GetService('Players'):FindFirstChild('alice')
+member.Muted = true
+member.Parent = red
+assert(chat.General:FindFirstChildOfClass('ChatMember').Player.Name == 'alice')
+assert(not pcall(function() chat.General:SendAsync('hi') end))
+assert(not pcall(function() workspace:SendAsync('hi') end))
 )"
 											   : R"(
-const chat = game.GetService('TextChatService');
+const chat = game.GetService('ChatService');
 chat.MessageReceived.Connect((message) => {
 	workspace.SetAttribute('Heard', `${message.SenderName}: ${message.Text} ${message.Status} ${message.Channel}`);
 });
-if (chat.DisplaySystemMessage('   ') !== 'Empty') throw new Error('empty');
-if (chat.CreateChannel('Red') !== true) throw new Error('create');
-const channels = chat.GetChannels();
-if (channels.length !== 3 || channels[0] !== 'General' || channels[2] !== 'Red') throw new Error('channels');
+const system = chat.FindFirstChild('System');
+if (!system.ReadOnly || !system.AutoJoin) throw new Error('system');
+if (system.DisplaySystemMessage('   ') !== 'Empty') throw new Error('empty');
+const red = Instance.new('ChatChannel');
+red.Name = 'Red';
+red.Parent = chat;
+const member = Instance.new('ChatMember');
+member.Player = game.GetService('Players').FindFirstChild('alice');
+member.Muted = true;
+member.Parent = red;
+if (chat.FindFirstChild('General').FindFirstChildOfClass('ChatMember').Player.Name !== 'alice') throw new Error('member');
 let refused = false;
-try { chat.SendAsync('hi'); } catch (error) { refused = true; }
+try { chat.FindFirstChild('General').SendAsync('hi'); } catch (error) { refused = true; }
 if (!refused) throw new Error('server SendAsync');
 )",
 			"textchat"
@@ -69,12 +84,18 @@ if (!refused) throw new Error('server SendAsync');
 		INFO(runtime->LastError());
 		CHECK(AttributeText(store, workspace, "Heard") == "Alice: hello there Success General");
 
+		// The script's ChatMember mutes alice in Red. With no fan-out the refusal
+		// is logged here, so the script hears it.
+		CHECK(script::SubmitTextChat(store, alice, "Red", "hi") == script::TextChatStatus::Muted);
+		REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
+		CHECK(AttributeText(store, workspace, "Heard") == "Alice: hi Muted Red");
+
 		REQUIRE(runtime->Run(
 			language == script::Language::Luau
-				? "assert(game:GetService('TextChatService'):DisplaySystemMessage('restart soon') == "
+				? "assert(game:GetService('ChatService').System:DisplaySystemMessage('restart soon') == "
 				  "'Success')"
-				: "if (game.GetService('TextChatService').DisplaySystemMessage('restart soon') !== "
-				  "'Success') throw new Error('system');",
+				: "if (game.GetService('ChatService').FindFirstChild('System').DisplaySystemMessage('restart "
+				  "soon') !== 'Success') throw new Error('system');",
 			"system"
 		));
 		REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
@@ -98,29 +119,31 @@ TEST_CASE(
 		const auto runtime = script::MakeRuntime(store, language, limits);
 		const bool ran = runtime->Run(
 			language == script::Language::Luau ? R"(
-local chat = game:GetService('TextChatService')
+local chat = game:GetService('ChatService')
+local general = chat:FindFirstChild('General')
 local sending = ''
 chat.SendingMessage:Connect(function(message)
 	sending = message.Text .. ' ' .. message.Status .. ' ' .. message.SenderName
 end)
 -- A client may not write shared instances, so the handler reports by sending.
 chat.MessageReceived:Connect(function(message)
-	chat:SendAsync(sending .. ' / ' .. message.Text .. ' ' .. message.Status)
+	general:SendAsync(sending .. ' / ' .. message.Text .. ' ' .. message.Status)
 end)
-assert(chat:SendAsync('  hi  ') == 'Sending')
-assert(chat:SendAsync('\t') == 'Empty')
-assert(not pcall(function() chat:DisplaySystemMessage('nope') end))
+assert(general:SendAsync('  hi  ') == 'Sending')
+assert(general:SendAsync('\t') == 'Empty')
+assert(not pcall(function() general:DisplaySystemMessage('nope') end))
 )"
 											   : R"(
-const chat = game.GetService('TextChatService');
+const chat = game.GetService('ChatService');
+const general = chat.FindFirstChild('General');
 let sending = '';
 chat.SendingMessage.Connect((message) => { sending = `${message.Text} ${message.Status} ${message.SenderName}`; });
 // A client may not write shared instances, so the handler reports by sending.
-chat.MessageReceived.Connect((message) => { chat.SendAsync(`${sending} / ${message.Text} ${message.Status}`); });
-if (chat.SendAsync('  hi  ') !== 'Sending') throw new Error('send');
-if (chat.SendAsync('\t') !== 'Empty') throw new Error('empty');
+chat.MessageReceived.Connect((message) => { general.SendAsync(`${sending} / ${message.Text} ${message.Status}`); });
+if (general.SendAsync('  hi  ') !== 'Sending') throw new Error('send');
+if (general.SendAsync('\t') !== 'Empty') throw new Error('empty');
 let refused = false;
-try { chat.DisplaySystemMessage('nope'); } catch (error) { refused = true; }
+try { general.DisplaySystemMessage('nope'); } catch (error) { refused = true; }
 if (!refused) throw new Error('client DisplaySystemMessage');
 )",
 			"textchat"

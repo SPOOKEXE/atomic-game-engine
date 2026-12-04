@@ -115,6 +115,8 @@ namespace engine::scene {
 		F10,
 		F11,
 		F12,
+		// "/", which opens the default chat entry.
+		Slash,
 
 		// The keyboard bitset ends here. Controller buttons live in
 		// `ControllerState`, so adding them does not move `InputState`'s saved

@@ -1,9 +1,10 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/Chat.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/script/Runtime.hpp>
-#include <engine/script/ServiceSurface.hpp>
+#include <engine/script/ScriptCall.hpp>
 #include <engine/script/TextChatService.hpp>
 
 #include <algorithm>
@@ -21,23 +22,6 @@ namespace engine::script {
 			for (size_t index = 0; index < count; index++) {
 				states[index] = {};
 			}
-		}
-
-		void SeedChannels(TextChatState &state) {
-			if (!state.Channels.empty()) return;
-			state.Channels.push_back({std::string(TEXT_CHAT_GENERAL), true, false, {}});
-			state.Channels.push_back({std::string(TEXT_CHAT_SYSTEM), true, true, {}});
-		}
-
-		TextChatChannel *FindChannel(TextChatState &state, std::string_view name) {
-			for (TextChatChannel &channel : state.Channels) {
-				if (channel.Name == name) return &channel;
-			}
-			return nullptr;
-		}
-
-		bool IsBuiltIn(std::string_view name) {
-			return name == TEXT_CHAT_GENERAL || name == TEXT_CHAT_SYSTEM;
 		}
 
 		bool IsPlayer(const ecs::Store &store, ecs::Entity player) {
@@ -64,10 +48,11 @@ namespace engine::script {
 			return std::string(text.substr(0, end));
 		}
 
-		// `DisplayName`, or `Name` when it is empty, read when the message is
-		// accepted so a rename applies from the next message on.
-		std::string SenderNameOf(const ecs::Store &store, ecs::Entity player) {
-			if (const auto *identity = store.Get<scene::PlayerIdentity>(player)) {
+		// `DisplayName`, or `Name` when it is empty or `byDisplayName` is
+		// false, read when the message is accepted so a rename applies from the
+		// next message on.
+		std::string SenderNameOf(const ecs::Store &store, ecs::Entity player, bool byDisplayName = true) {
+			if (const auto *identity = store.Get<scene::PlayerIdentity>(player); byDisplayName && identity) {
 				if (identity->DisplayName.IsValid() && !identity->DisplayName.Text().empty()) {
 					return Clipped(identity->DisplayName.Text(), MAXIMUM_TEXT_CHAT_SENDER_BYTES);
 				}
@@ -80,18 +65,14 @@ namespace engine::script {
 			return identity == nullptr ? 0 : identity->UserId;
 		}
 
-		bool IsMember(const ecs::Store &store, const TextChatChannel &channel, ecs::Entity player) {
-			if (!IsPlayer(store, player)) return false;
-			return channel.AllPlayers ||
-				   std::ranges::find(channel.Members, player.Id) != channel.Members.end();
-		}
-
-		std::vector<ecs::Entity> RecipientsOf(const ecs::Store &store, const TextChatChannel &channel) {
+		// The players a channel's `ChatMember` rows admit, each once.
+		std::vector<ecs::Entity> RecipientsOf(const ecs::Store &store, ecs::Entity channel) {
 			std::vector<ecs::Entity> out;
-			const ecs::Entity players = scene::PlayersOf(store);
-			if (players == ecs::NULL_ENTITY) return out;
-			store.EachChild(players, [&](ecs::Entity child) {
-				if (IsMember(store, channel, child)) out.push_back(child);
+			store.EachChild(channel, [&](ecs::Entity child) {
+				const scene::ChatMember *member = store.Get<scene::ChatMember>(child);
+				if (member != nullptr && IsPlayer(store, member->Player) &&
+					std::ranges::find(out, member->Player) == out.end())
+					out.push_back(member->Player);
 			});
 			return out;
 		}
@@ -112,9 +93,8 @@ namespace engine::script {
 		}
 
 		// Logs and queues one accepted message for everybody on its channel.
-		TextChatStatus Deliver(
-			ecs::Store &store, TextChatState &state, const TextChatChannel &channel, TextChatMessage message
-		) {
+		TextChatStatus
+		Deliver(ecs::Store &store, TextChatState &state, ecs::Entity channel, TextChatMessage message) {
 			message.Id = state.NextId++;
 			message.Timestamp = store.Time().Elapsed;
 			message.Status = TextChatStatus::Success;
@@ -213,40 +193,32 @@ namespace engine::script {
 			return out;
 		}
 
-		std::string ChannelArgument(ScriptCall &call, size_t index) {
-			if (call.Arguments() <= index || call.IsNil(index)) return std::string(TEXT_CHAT_GENERAL);
-			std::string channel = call.AsBoundedString(index, MAXIMUM_TEXT_CHAT_CHANNEL_BYTES);
-			if (channel.empty()) call.Raise("TextChatService: a channel name must not be empty");
-			return channel;
-		}
-
 		// Text is read with room for whitespace the checks will trim; anything
 		// longer is too long whatever it holds.
 		std::string MessageArgument(ScriptCall &call, size_t index) {
 			return call.AsBoundedString(index, MAXIMUM_TEXT_CHAT_BYTES * 2);
 		}
 
-		void RequireServer(ScriptCall &call, const char *method) {
-			if (!call.Role().Server) {
-				call.Raise(
-					(std::string("TextChatService:") + method + " is only available on the server").c_str()
-				);
-			}
+		// The channel a method was called on, or a raise naming the method.
+		std::string ChannelSubject(ScriptCall &call, const char *method) {
+			const ecs::Store &store = call.World();
+			const ecs::Entity subject = call.Subject();
+			if (subject == ecs::NULL_ENTITY || !store.Has<scene::ChatChannel>(subject))
+				call.Raise((std::string(method) + " is a ChatChannel method").c_str());
+			return std::string(store.InstanceNameOf(subject).Text());
 		}
 
-		// `SendAsync(text, channel?): string`, the `TextChatStatus` name.
+		// `channel:SendAsync(text): string`, the `TextChatStatus` name.
 		//
 		// A client queues the send and answers "Sending"; the result arrives as
 		// a `MessageReceived` with the final status. A host that is both client
 		// and server submits for its local player at once.
-		void SendAsyncService(ScriptCall &call) {
+		void SendAsyncMethod(ScriptCall &call) {
+			const std::string channel = ChannelSubject(call, "SendAsync");
 			const std::string text = MessageArgument(call, 0);
-			const std::string channel = ChannelArgument(call, 1);
 			ecs::Store &store = call.World();
 			const HostRole &role = call.Role();
-			if (!role.Client) {
-				call.Raise("TextChatService:SendAsync is for a client; a server uses DisplaySystemMessage");
-			}
+			if (!role.Client) call.Raise("SendAsync is for a client; a server uses DisplaySystemMessage");
 			if (!role.Server) {
 				call.ReturnString(TextChatStatusName(QueueTextChat(store, channel, text)));
 				return;
@@ -260,46 +232,20 @@ namespace engine::script {
 			call.ReturnString(TextChatStatusName(SubmitTextChat(store, player, channel, text)));
 		}
 
-		// `DisplaySystemMessage(text, channel?): string`, server only.
-		void DisplaySystemMessageService(ScriptCall &call) {
-			RequireServer(call, "DisplaySystemMessage");
+		// `channel:DisplaySystemMessage(text): string`, server only.
+		void DisplaySystemMessageMethod(ScriptCall &call) {
+			const std::string channel = ChannelSubject(call, "DisplaySystemMessage");
+			if (!call.Role().Server) call.Raise("DisplaySystemMessage is only available on the server");
 			const std::string text = MessageArgument(call, 0);
-			const std::string channel = call.Arguments() > 1 && !call.IsNil(1)
-											? ChannelArgument(call, 1)
-											: std::string(TEXT_CHAT_SYSTEM);
 			call.ReturnString(TextChatStatusName(PostSystemMessage(call.World(), channel, text)));
 		}
 
-		// `CreateChannel(name): boolean`, server only.
-		void CreateChannelService(ScriptCall &call) {
-			RequireServer(call, "CreateChannel");
-			call.ReturnBoolean(CreateTextChatChannel(call.World(), ChannelArgument(call, 0)));
-		}
-
-		// `AddMember(channel, player): boolean`, server only.
-		void AddMemberService(ScriptCall &call) {
-			RequireServer(call, "AddMember");
-			const std::string channel = ChannelArgument(call, 0);
-			call.ReturnBoolean(AddTextChatMember(call.World(), channel, call.AsInstance(1)));
-		}
-
-		// `RemoveMember(channel, player): boolean`, server only.
-		void RemoveMemberService(ScriptCall &call) {
-			RequireServer(call, "RemoveMember");
-			const std::string channel = ChannelArgument(call, 0);
-			call.ReturnBoolean(RemoveTextChatMember(call.World(), channel, call.AsInstance(1)));
-		}
-
-		// `GetChannels(): { string }`
-		void GetChannelsService(ScriptCall &call) {
-			const std::vector<std::string> names = TextChatChannelNames(call.World());
-			std::vector<std::string_view> views(names.begin(), names.end());
-			call.ReturnStrings(views);
-		}
-
-		// `GetRecentMessages(): { message }`, oldest first, without `Sending`
-		// entries.
-		void GetRecentMessagesService(ScriptCall &call) {
+		// `ChatService:GetRecentMessages(): { message }`, oldest first, without
+		// `Sending` entries.
+		void GetRecentMessagesMethod(ScriptCall &call) {
+			const ecs::Entity subject = call.Subject();
+			if (subject == ecs::NULL_ENTITY || subject != scene::ChatServiceOf(call.World()))
+				call.Raise("GetRecentMessages is a ChatService method");
 			ScriptValue out(ValueTag::Array);
 			for (const TextChatMessage &message : TextChatLogOf(call.World())) {
 				if (message.Status != TextChatStatus::Sending)
@@ -308,19 +254,10 @@ namespace engine::script {
 			call.ReturnValue(out);
 		}
 
-		constexpr std::array<ServiceMethod, 7> TEXT_CHAT_METHODS{{
-			{"SendAsync", SendAsyncService},
-			{"DisplaySystemMessage", DisplaySystemMessageService},
-			{"CreateChannel", CreateChannelService},
-			{"AddMember", AddMemberService},
-			{"RemoveMember", RemoveMemberService},
-			{"GetChannels", GetChannelsService},
-			{"GetRecentMessages", GetRecentMessagesService},
-		}};
-
-		constexpr std::array<ServiceSignal, 2> TEXT_CHAT_SIGNALS{{
-			{"MessageReceived", SignalKind::TextChatMessageReceived},
-			{"SendingMessage", SignalKind::TextChatSendingMessage},
+		constexpr std::array<InstanceMethod, 3> CHAT_METHODS{{
+			{"SendAsync", SendAsyncMethod},
+			{"DisplaySystemMessage", DisplaySystemMessageMethod},
+			{"GetRecentMessages", GetRecentMessagesMethod},
 		}};
 	}
 
@@ -334,9 +271,7 @@ namespace engine::script {
 		if (!store.HasResource<TextChatState>()) {
 			store.SetResource(TextChatState{});
 		}
-		TextChatState &state = *store.ResourceMutable<TextChatState>();
-		SeedChannels(state);
-		return state;
+		return *store.ResourceMutable<TextChatState>();
 	}
 
 	std::string_view TextChatStatusName(TextChatStatus status) {
@@ -359,6 +294,8 @@ namespace engine::script {
 			return "NotMember";
 		case TextChatStatus::NoSender:
 			return "NoSender";
+		case TextChatStatus::Muted:
+			return "Muted";
 		}
 		return "InvalidText";
 	}
@@ -409,12 +346,17 @@ namespace engine::script {
 			status != TextChatStatus::Success) {
 			return Refuse(store, state, player, channel, text, status);
 		}
-		const TextChatChannel *found = FindChannel(state, channel);
-		if (found == nullptr)
+		const ecs::Entity found = scene::FindChatChannel(store, channel);
+		if (found == ecs::NULL_ENTITY)
 			return Refuse(store, state, player, channel, normalized, TextChatStatus::UnknownChannel);
-		if (found->SystemOnly || !IsMember(store, *found, player)) {
+		// An `AutoJoin` channel made after this player arrived admits them now.
+		scene::JoinChatChannels(store, player);
+		const scene::ChatMember *member =
+			store.Get<scene::ChatMember>(scene::FindChatMember(store, found, player));
+		if (store.Get<scene::ChatChannel>(found)->ReadOnly || member == nullptr || !member->CanSend) {
 			return Refuse(store, state, player, channel, normalized, TextChatStatus::NotMember);
 		}
+		if (member->Muted) return Refuse(store, state, player, channel, normalized, TextChatStatus::Muted);
 		const double now = store.Time().Elapsed;
 		if (!WithinRate(state, player, now)) {
 			return Refuse(store, state, player, channel, normalized, TextChatStatus::Throttled);
@@ -422,11 +364,11 @@ namespace engine::script {
 		state.RecentSends[player.Id].push_back(now);
 
 		TextChatMessage message;
-		message.Channel = found->Name;
+		message.Channel = std::string(channel);
 		message.SenderUserId = UserIdOf(store, player);
-		message.SenderName = SenderNameOf(store, player);
+		message.SenderName = SenderNameOf(store, player, member->UseDisplayName);
 		message.Text = std::move(normalized);
-		return Deliver(store, state, *found, std::move(message));
+		return Deliver(store, state, found, std::move(message));
 	}
 
 	TextChatStatus PostSystemMessage(ecs::Store &store, std::string_view channel, std::string_view text) {
@@ -436,14 +378,14 @@ namespace engine::script {
 			status != TextChatStatus::Success) {
 			return status;
 		}
-		const TextChatChannel *found = FindChannel(state, channel);
-		if (found == nullptr) return TextChatStatus::UnknownChannel;
+		const ecs::Entity found = scene::FindChatChannel(store, channel);
+		if (found == ecs::NULL_ENTITY) return TextChatStatus::UnknownChannel;
 
 		TextChatMessage message;
-		message.Channel = found->Name;
+		message.Channel = std::string(channel);
 		message.SenderName = "System";
 		message.Text = std::move(normalized);
-		return Deliver(store, state, *found, std::move(message));
+		return Deliver(store, state, found, std::move(message));
 	}
 
 	TextChatStatus QueueTextChat(ecs::Store &store, std::string_view channel, std::string_view text) {
@@ -477,6 +419,9 @@ namespace engine::script {
 	void DeliverTextChat(
 		ecs::Store &store, ecs::Entity player, const std::function<bool(const TextChatMessage &)> &send
 	) {
+		// Run per connected player every tick, which is also when an
+		// `AutoJoin` channel made after they arrived admits them.
+		scene::JoinChatChannels(store, player);
 		auto *state = store.ResourceMutable<TextChatState>();
 		if (state == nullptr) return;
 		for (TextChatDelivery &delivery : state->Outgoing) {
@@ -485,54 +430,22 @@ namespace engine::script {
 			if (!send(delivery.Message)) break;
 			delivery.Recipients.erase(found);
 		}
-		std::erase_if(state->Outgoing, [](const TextChatDelivery &delivery) { return delivery.Recipients.empty(); });
+		std::erase_if(state->Outgoing, [](const TextChatDelivery &delivery) {
+			return delivery.Recipients.empty();
+		});
 	}
 
 	void AcceptTextChatMessage(ecs::Store &store, TextChatMessage message) {
-		TextChatState &state = ReachTextChat(store);
-		if (message.Status == TextChatStatus::Success && FindChannel(state, message.Channel) == nullptr &&
-			state.Channels.size() < MAXIMUM_TEXT_CHAT_CHANNELS) {
-			state.Channels.push_back({message.Channel, false, false, {}});
-		}
-		Log(state, std::move(message));
-	}
-
-	bool CreateTextChatChannel(ecs::Store &store, std::string_view name) {
-		TextChatState &state = ReachTextChat(store);
-		if (name.empty() || name.size() > MAXIMUM_TEXT_CHAT_CHANNEL_BYTES ||
-			FindChannel(state, name) != nullptr || state.Channels.size() >= MAXIMUM_TEXT_CHAT_CHANNELS)
-			return false;
-		state.Channels.push_back({std::string(name), false, false, {}});
-		return true;
-	}
-
-	bool AddTextChatMember(ecs::Store &store, std::string_view channel, ecs::Entity player) {
-		TextChatState &state = ReachTextChat(store);
-		TextChatChannel *found = FindChannel(state, channel);
-		if (found == nullptr || IsBuiltIn(channel) || !IsPlayer(store, player)) return false;
-		if (std::ranges::find(found->Members, player.Id) != found->Members.end()) return false;
-		found->Members.push_back(player.Id);
-		return true;
-	}
-
-	bool RemoveTextChatMember(ecs::Store &store, std::string_view channel, ecs::Entity player) {
-		TextChatState &state = ReachTextChat(store);
-		TextChatChannel *found = FindChannel(state, channel);
-		if (found == nullptr || IsBuiltIn(channel)) return false;
-		return std::erase(found->Members, player.Id) > 0;
+		Log(ReachTextChat(store), std::move(message));
 	}
 
 	std::vector<std::string> TextChatChannelNames(const ecs::Store &store) {
 		std::vector<std::string> out;
-		const auto *state = store.Resource<TextChatState>();
-		if (state == nullptr || state->Channels.empty()) {
-			out.emplace_back(TEXT_CHAT_GENERAL);
-			out.emplace_back(TEXT_CHAT_SYSTEM);
-			return out;
-		}
-		for (const TextChatChannel &channel : state->Channels) {
-			out.push_back(channel.Name);
-		}
+		const ecs::Entity service = scene::ChatServiceOf(store);
+		if (service == ecs::NULL_ENTITY) return out;
+		store.EachChild(service, [&](ecs::Entity child) {
+			if (store.Has<scene::ChatChannel>(child)) out.emplace_back(store.InstanceNameOf(child).Text());
+		});
 		return out;
 	}
 
@@ -571,14 +484,7 @@ namespace engine::script {
 		return result;
 	}
 
-	const ServiceSurface &TextChatServiceSurface() {
-		static const ServiceSurface SURFACE = [] {
-			ServiceSurface surface;
-			surface.Name = "TextChatService";
-			surface.Methods = TEXT_CHAT_METHODS;
-			surface.Signals = TEXT_CHAT_SIGNALS;
-			return surface;
-		}();
-		return SURFACE;
+	std::span<const InstanceMethod> ChatInstanceMethods() {
+		return CHAT_METHODS;
 	}
 }

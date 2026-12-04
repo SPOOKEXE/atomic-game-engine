@@ -743,7 +743,7 @@ namespace engine::script {
 		// nothing. What closing it needs is a topbar: a non-zero `TopInset` that
 		// something paints, and then this pair is the transparency of that paint.
 
-		constexpr std::array<InstanceMethod, 30> GUI_METHODS{{
+		constexpr std::array<InstanceMethod, 32> GUI_METHODS{{
 			{"GetGuiObjectsAtPosition", GetGuiObjectsAtPosition},
 			{"Connect", ConnectNodePorts},
 			{"Disconnect", DisconnectNodeInput},
@@ -754,6 +754,10 @@ namespace engine::script {
 			{"VirtualMove", VirtualMove},
 			{"VirtualFocus", VirtualFocus},
 			{"VirtualUnfocus", VirtualUnfocus},
+			// Roblox's names for the same two: a script giving a box the
+			// keyboard, as the default chat window does on "/".
+			{"CaptureFocus", VirtualFocus},
+			{"ReleaseFocus", VirtualUnfocus},
 			{"VirtualText", VirtualText},
 			{"VirtualSubmit", VirtualSubmit},
 			{"VirtualScroll", VirtualScroll},

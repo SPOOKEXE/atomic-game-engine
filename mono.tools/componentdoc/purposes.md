@@ -67,6 +67,7 @@ script.Program | The mirrored text of the source a client-runnable script points
 script.ScriptClock | Per-world singleton script clock: the update rate, simulated time owed but not yet spent, and which world tick was last observed.
 script.SourceCache | Per-world singleton table of script text keyed by asset path, in the order programs were first set, with a write counter that makes noticing a change cheap.
 script.SourceRoot | Per-world singleton folder that relative script source paths are read from on a cache miss, set from a Rojo project file's folder.
+script.TextChatState | Per-world singleton chat message state: the recent log, the client's queued sends, the authority's fan-out queue and its rate-limit record. A restored world starts with none.
 script.TeleportRequestHandler | Per-world singleton holding the `TeleportService.TeleportRequested` callback that decides whether the server processes a requested teleport. Transient, because a restored world must not revive a host callback.
 script.TeleportHandoffs | Per-world singleton a listening server sets to hand teleported players between server processes: the places other servers hold, each player's client key, departures awaiting an answer, players with a teleport in flight, arrivals awaiting a claim, and answers collected from the handoff channel. Transient, because a handoff belongs to live connections.
 script.TeleportRequestOutbox | Per-world singleton FIFO of local teleport requests waiting for the client to send, with the next monotonic request id. Transient, because an old request must not send after a world is restored.
@@ -209,6 +210,8 @@ scene.SkyboxCompute | Procedural sky controls on a `SkyboxCompute` instance: zen
 scene.SkyboxTextures | Six CDN texture names on a `SkyboxTextures` instance, one per cube face. Only the first such instance below `Lighting` is selected and demanded.
 scene.Skeleton | On a skinned drawable: what the file called the rig, and how many palette slots the mesh's vertex joint indices may name. `Bone` rows under it are the joints.
 scene.Sound | What a sound is rather than a sound playing: asset name, volume, stereo pan, roll-off distances, looped and playing. The client's mixer walks these rows every frame.
+scene.ChatChannel | On a `ChatChannel` under `ChatService`: whether every player joins it and whether only the server may post. Its instance name is the channel name.
+scene.ChatMember | On a `ChatMember` under a channel: the `Player` it admits, whether they may send, whether they are muted, and whether the sender is named by `DisplayName`.
 scene.SpawnLocation | On a spawn pad: which team colour it serves, whether it takes anyone regardless, and whether it is a spawn at all. `FindSpawn` reads all three.
 scene.Surface | The physical material name a part feels like, resolved against the world's `SurfaceTable` once per contact. Separate, on purpose, from what the part looks like.
 scene.Sun | Per-world singleton directional light: the direction it shines and the ambient standing in for sky on the faces it misses.

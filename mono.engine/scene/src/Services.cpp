@@ -10,6 +10,7 @@
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/Chat.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/Part.hpp>
@@ -416,7 +417,7 @@ namespace engine::scene {
 			std::string_view Parent;
 		};
 
-		constexpr std::array<ServiceDesc, 14> SERVICES{{
+		constexpr std::array<ServiceDesc, 15> SERVICES{{
 			// **Workspace first, and the order matters.** These are created in
 			// this order and the explorer draws roots in creation order, so
 			// this is the order an author sees - Workspace at the top, exactly
@@ -473,6 +474,12 @@ namespace engine::scene {
 			// order, so appending here is the same rule
 			// `RegisterSceneComponents` keeps one file over.
 			{"Teams", ServiceScope::Shared, {}},
+
+			// **`Shared`, for `Teams`' reason.** The authority reads a send's
+			// membership from its `ChatChannel` and `ChatMember` rows, and a
+			// client lists the channels it may switch between from the same
+			// rows. See `Chat.hpp`.
+			{"ChatService", ServiceScope::Shared, {}},
 		}};
 
 		// `workspace.CurrentCamera`: a reference over the `ActiveCamera` resource.
@@ -923,6 +930,19 @@ namespace engine::scene {
 			const std::array teamSet{ecs::Components::Of<Team>()};
 			const ClassId team = Classes::Register("Team", instance, teamSet);
 
+			// Chat channels and their members, instances for `Team`'s reason: a
+			// game makes, mutes and removes them through the tree. See `Chat.hpp`.
+			const ClassId chatChannel =
+				Classes::Register("ChatChannel", instance, std::array{ecs::Components::Of<ChatChannel>()});
+			Classes::Property<&ChatChannel::AutoJoin>(chatChannel, "AutoJoin");
+			Classes::Property<&ChatChannel::ReadOnly>(chatChannel, "ReadOnly");
+			const ClassId chatMember =
+				Classes::Register("ChatMember", instance, std::array{ecs::Components::Of<ChatMember>()});
+			Classes::Property<&ChatMember::Player>(chatMember, "Player");
+			Classes::Property<&ChatMember::CanSend>(chatMember, "CanSend");
+			Classes::Property<&ChatMember::Muted>(chatMember, "Muted");
+			Classes::Property<&ChatMember::UseDisplayName>(chatMember, "UseDisplayName");
+
 			// **The one hook a game needs to make a character walk.** Setting it
 			// is what links a model to a player, and every consumer downstream -
 			// the client's move submission, the host's move application, the
@@ -1034,6 +1054,8 @@ namespace engine::scene {
 			TagDeclaredProperties(workspace, core::Name("World"));
 			TagDeclaredProperties(player, core::Name("Player"));
 			TagDeclaredProperties(team, core::Name("Player"));
+			TagDeclaredProperties(chatChannel, core::Name("Player"));
+			TagDeclaredProperties(chatMember, core::Name("Player"));
 			TagDeclaredProperties(terrain, core::Name("Terrain"));
 			TagDeclaredProperties(players, core::Name("Player"));
 			TagDeclaredProperties(lighting, core::Name("Lighting"));
@@ -1167,7 +1189,7 @@ namespace engine::scene {
 	}
 
 	namespace {
-		std::array<ClassId, 11> ClientVisibleServiceClasses() {
+		std::array<ClassId, 12> ClientVisibleServiceClasses() {
 			return {
 				Classes::Find(core::Name("Workspace")),
 				Classes::Find(core::Name("Lighting")),
@@ -1177,6 +1199,7 @@ namespace engine::scene {
 				Classes::Find(core::Name("StarterPack")),
 				Classes::Find(core::Name("Players")),
 				Classes::Find(core::Name("Teams")),
+				Classes::Find(core::Name("ChatService")),
 				Classes::Find(core::Name("StarterPlayerScripts")),
 				Classes::Find(core::Name("StarterCharacterScripts")),
 				Classes::Find(core::Name("GuiService")),
@@ -1184,7 +1207,7 @@ namespace engine::scene {
 		}
 
 		bool
-		ServiceVisibleToClients(const Store &store, Entity service, const std::array<ClassId, 11> &allowed) {
+		ServiceVisibleToClients(const Store &store, Entity service, const std::array<ClassId, 12> &allowed) {
 			if (std::find(allowed.begin(), allowed.end(), store.ClassOf(service)) == allowed.end())
 				return false;
 
@@ -1222,7 +1245,7 @@ namespace engine::scene {
 			Entity instance,
 			Entity parent,
 			bool parentReplicated,
-			const std::array<ClassId, 11> &allowed
+			const std::array<ClassId, 12> &allowed
 		) {
 			const ClassId klass = store.ClassOf(instance);
 			const ecs::ClassInfo &described = Classes::Describe(klass);
@@ -1469,8 +1492,7 @@ namespace engine::scene {
 		const auto byId = [](Entity left, Entity right) { return left.Id < right.Id; };
 		// In place only when every write since the last answer is still in the
 		// change lists (no clear dropped one).
-		bool incremental = same &&
-						   store.ComponentClearedChangeVersion<ecs::Hierarchy>() <= RowVersions[0] &&
+		bool incremental = same && store.ComponentClearedChangeVersion<ecs::Hierarchy>() <= RowVersions[0] &&
 						   store.ComponentClearedChangeVersion<ecs::InstanceClass>() <= RowVersions[1] &&
 						   store.ComponentClearedChangeVersion<ecs::InstanceName>() <= RowVersions[2] &&
 						   store.ComponentClearedChangeVersion<ecs::Replicate>() <= ListVersions[0];
@@ -1846,6 +1868,7 @@ namespace engine::scene {
 			// because "who am I" is a question with one answer.
 			store.SetResource(LocalPlayer{player});
 		}
+		JoinChatChannels(store, player);
 		return player;
 	}
 
@@ -1992,6 +2015,7 @@ namespace engine::scene {
 		}
 
 		(void)EnsureWorldCamera(store);
+		InstallChatChannels(store);
 
 		return workspace;
 	}

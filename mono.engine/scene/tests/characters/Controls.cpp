@@ -821,7 +821,7 @@ TEST_CASE("the button latch keeps InputState the size a save file expects", "[sc
 	// appended would grow the object and rewrite the layout `Column::Write`
 	// sends - `SIZE_IS_PINNED` in `Input.cpp` is the check, and this is the
 	// statement of why it matters that a *reader* can find.
-	CHECK(sizeof(InputState) == 56);
+	CHECK(sizeof(InputState) == 80);
 
 	// And `ConsumeTaps` is still the whole question, so the one caller that
 	// asks it whole is not a caller that clears half.

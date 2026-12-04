@@ -152,6 +152,8 @@ namespace engine::input {
 			return KeyCode::F11;
 		case SDLK_F12:
 			return KeyCode::F12;
+		case SDLK_SLASH:
+			return KeyCode::Slash;
 
 		default:
 			break;

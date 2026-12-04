@@ -130,12 +130,21 @@ TEST_CASE("the rate limit throttles a burst and recovers after the window", "[sc
 	CHECK(SubmitTextChat(room.World, room.Alice, TEXT_CHAT_GENERAL, "back") == TextChatStatus::Success);
 }
 
-TEST_CASE("custom channels deliver to their members only", "[script][textchat]") {
+TEST_CASE("channels and members are instances the checks read", "[script][textchat]") {
 	Room room;
-	REQUIRE(CreateTextChatChannel(room.World, "Red"));
-	CHECK_FALSE(CreateTextChatChannel(room.World, "Red"));
-	REQUIRE(AddTextChatMember(room.World, "Red", room.Alice));
-	CHECK_FALSE(AddTextChatMember(room.World, TEXT_CHAT_GENERAL, room.Bob));
+	using namespace engine::scene;
+	// Both players joined General and System when they were added.
+	const Entity general = FindChatChannel(room.World, TEXT_CHAT_GENERAL);
+	REQUIRE(general != Entity{});
+	CHECK(FindChatMember(room.World, general, room.Alice) != Entity{});
+	CHECK(FindChatMember(room.World, FindChatChannel(room.World, TEXT_CHAT_SYSTEM), room.Bob) != Entity{});
+
+	const Entity red = AddChatChannel(room.World, "Red");
+	REQUIRE(red != Entity{});
+	CHECK(AddChatChannel(room.World, "Red") == Entity{});
+	const Entity aliceInRed = AddChatMember(room.World, red, room.Alice);
+	REQUIRE(aliceInRed != Entity{});
+	CHECK(room.World.ParentOf(aliceInRed) == red);
 
 	CHECK(SubmitTextChat(room.World, room.Bob, "Red", "let me in") == TextChatStatus::NotMember);
 	CHECK(SubmitTextChat(room.World, room.Alice, "Red", "secret") == TextChatStatus::Success);
@@ -143,9 +152,25 @@ TEST_CASE("custom channels deliver to their members only", "[script][textchat]")
 	REQUIRE(outgoing.size() == 2);
 	CHECK(outgoing[1].Recipients == std::vector<Entity>{room.Alice});
 
-	REQUIRE(RemoveTextChatMember(room.World, "Red", room.Alice));
+	room.World.GetMutable<ChatMember>(aliceInRed)->Muted = true;
+	CHECK(SubmitTextChat(room.World, room.Alice, "Red", "muted") == TextChatStatus::Muted);
+	room.World.GetMutable<ChatMember>(aliceInRed)->Muted = false;
+	room.World.GetMutable<ChatMember>(aliceInRed)->CanSend = false;
+	CHECK(SubmitTextChat(room.World, room.Alice, "Red", "quiet") == TextChatStatus::NotMember);
+	room.World.GetMutable<ChatMember>(aliceInRed)->CanSend = true;
+	room.World.GetMutable<ChatMember>(aliceInRed)->UseDisplayName = false;
+	room.World.GetMutable<PlayerIdentity>(room.Alice)->DisplayName = engine::core::Name("Alice A");
+	REQUIRE(SubmitTextChat(room.World, room.Alice, "Red", "named") == TextChatStatus::Success);
+	CHECK(TextChatLogOf(room.World).back().SenderName == "alice");
+
+	room.World.DestroyInstance(aliceInRed);
 	CHECK(SubmitTextChat(room.World, room.Alice, "Red", "gone") == TextChatStatus::NotMember);
-	CHECK(TextChatChannelNames(room.World) == std::vector<std::string>{"General", "System", "Red"});
+
+	// An AutoJoin channel made later admits a player on their next send.
+	const Entity blue = AddChatChannel(room.World, "Blue", true);
+	CHECK(SubmitTextChat(room.World, room.Bob, "Blue", "joined") == TextChatStatus::Success);
+	CHECK(FindChatMember(room.World, blue, room.Bob) != Entity{});
+	CHECK(TextChatChannelNames(room.World) == std::vector<std::string>{"General", "System", "Red", "Blue"});
 }
 
 TEST_CASE("system messages reach everybody and a client queues its sends", "[script][textchat]") {
@@ -189,7 +214,9 @@ TEST_CASE("the log keeps the most recent messages", "[script][textchat]") {
 	CHECK(log.front().Text == "5");
 }
 
-TEST_CASE("a host fans out per player, keeps order on a refusal and expires leftovers", "[script][textchat]") {
+TEST_CASE(
+	"a host fans out per player, keeps order on a refusal and expires leftovers", "[script][textchat]"
+) {
 	Room room;
 	REQUIRE(SubmitTextChat(room.World, room.Alice, TEXT_CHAT_GENERAL, "one") == TextChatStatus::Success);
 	REQUIRE(SubmitTextChat(room.World, room.Alice, TEXT_CHAT_GENERAL, "two") == TextChatStatus::Success);
@@ -218,7 +245,8 @@ TEST_CASE("a host fans out per player, keeps order on a refusal and expires left
 
 	// Nobody collects this one, and a later send drops it once it is stale.
 	REQUIRE(SubmitTextChat(room.World, room.Alice, TEXT_CHAT_GENERAL, "stale") == TextChatStatus::Success);
-	for (double elapsed = 0.0; elapsed <= TEXT_CHAT_DELIVERY_SECONDS + 1.0; elapsed += 0.5) room.World.AdvanceTick(0.5f);
+	for (double elapsed = 0.0; elapsed <= TEXT_CHAT_DELIVERY_SECONDS + 1.0; elapsed += 0.5)
+		room.World.AdvanceTick(0.5f);
 	REQUIRE(SubmitTextChat(room.World, room.Bob, TEXT_CHAT_GENERAL, "fresh") == TextChatStatus::Success);
 	REQUIRE(ReachTextChat(room.World).Outgoing.size() == 1);
 	CHECK(ReachTextChat(room.World).Outgoing[0].Message.Text == "fresh");

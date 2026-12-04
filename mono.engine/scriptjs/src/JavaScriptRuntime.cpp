@@ -8,12 +8,12 @@
 #include <engine/scene/AuthoredAffordance.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/script/AffordanceService.hpp>
-#include <engine/script/TextChatService.hpp>
 #include <engine/script/DataScriptExecutor.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/ParticleEvents.hpp>
 #include <engine/script/RequirePath.hpp>
 #include <engine/script/SourceCache.hpp>
+#include <engine/script/TextChatService.hpp>
 #include <engine/scriptjs/Runtime.hpp>
 
 #include <cstdint>
@@ -893,17 +893,22 @@ namespace engine::script {
 			 TakeAffordanceInteractions(Store, AffordanceInteractionCursor)) {
 			JSValue payload = FromScriptValue(Context, AffordanceInteractionPayload(interaction));
 			if (Store.Alive(interaction.Character))
-				JS_SetPropertyStr(Context, payload, "Character", MakeJsInstance(Context, interaction.Character));
+				JS_SetPropertyStr(
+					Context, payload, "Character", MakeJsInstance(Context, interaction.Character)
+				);
 			note(FireJsSignal(Context, SignalKind::AffordanceInteracted, interaction.Part, 1, &payload));
 			JS_FreeValue(Context, payload);
 		}
 
 		// Chat entries, beside the interactions, as the Luau side delivers them.
+		const ecs::Entity chat = scene::ChatServiceOf(Store);
 		for (const TextChatMessage &message : TakeTextChatRecords(Store, TextChatCursor)) {
+			if (chat == ecs::NULL_ENTITY) continue;
 			JSValue payload = FromScriptValue(Context, TextChatMessagePayload(message));
-			const SignalKind kind = message.Status == TextChatStatus::Sending ? SignalKind::TextChatSendingMessage
-																			 : SignalKind::TextChatMessageReceived;
-			note(FireJsSignal(Context, kind, ecs::NULL_ENTITY, 1, &payload));
+			const SignalKind kind = message.Status == TextChatStatus::Sending
+										? SignalKind::TextChatSendingMessage
+										: SignalKind::TextChatMessageReceived;
+			note(FireJsSignal(Context, kind, chat, 1, &payload));
 			JS_FreeValue(Context, payload);
 		}
 

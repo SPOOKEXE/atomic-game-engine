@@ -10,7 +10,6 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/script/AffordanceService.hpp>
-#include <engine/script/TextChatService.hpp>
 #include <engine/script/DataScriptExecutor.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/Instances.hpp>
@@ -21,6 +20,7 @@
 #include <engine/script/ServiceCatalogue.hpp>
 #include <engine/script/ServiceSurface.hpp>
 #include <engine/script/SourceCache.hpp>
+#include <engine/script/TextChatService.hpp>
 #include <engine/scriptluau/Runtime.hpp>
 
 #include <Luau/CodeGen.h>
@@ -1606,12 +1606,14 @@ namespace engine::script {
 			// Chat entries logged since the last barrier: this host's own sends
 			// as `SendingMessage`, everything else as `MessageReceived`.
 			ENGINE_PROFILE_CAT("script text chat", core::ProfileCategory::Script);
+			const ecs::Entity chat = scene::ChatServiceOf(Store);
 			for (const TextChatMessage &message : TakeTextChatRecords(Store, TextChatCursor)) {
+				if (chat == ecs::NULL_ENTITY) continue;
 				PushScriptValue(State, TextChatMessagePayload(message));
 				const SignalKind kind = message.Status == TextChatStatus::Sending
 											? SignalKind::TextChatSendingMessage
 											: SignalKind::TextChatMessageReceived;
-				note(FireSignal(State, kind, ecs::NULL_ENTITY, 1));
+				note(FireSignal(State, kind, chat, 1));
 			}
 		}
 		{

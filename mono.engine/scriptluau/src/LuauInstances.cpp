@@ -224,6 +224,7 @@ namespace engine::script {
 			{"InputEnded", SignalKind::GuiInputEnded},
 			{"InsertRequested", SignalKind::GuiNodeInsertRequested},
 			{"Interacted", SignalKind::AffordanceInteracted},
+			{"MessageReceived", SignalKind::TextChatMessageReceived},
 			{"MouseButton1Click", SignalKind::GuiActivated},
 			{"MouseButton1Down", SignalKind::GuiMouseButton1Down},
 			{"MouseButton1Up", SignalKind::GuiMouseButton1Up},
@@ -242,6 +243,7 @@ namespace engine::script {
 			{"OnParticleCollision", SignalKind::ParticleCollision},
 			{"PlayerAdded", SignalKind::PlayerAdded},
 			{"PlayerRemoving", SignalKind::PlayerRemoving},
+			{"SendingMessage", SignalKind::TextChatSendingMessage},
 		};
 
 		static_assert(

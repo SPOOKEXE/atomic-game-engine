@@ -5,6 +5,7 @@
 #include <engine/ecs/Instance.hpp>
 #include <engine/scene/Audio.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
+#include <engine/scene/Chat.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Constraints.hpp>
@@ -2621,11 +2622,17 @@ namespace engine::scene {
 		);
 		// Appended for the same reason. Runtime affordance state, never saved.
 		ecs::Components::Register<ClimbingAffordance>("scene.ClimbingAffordance", nullptr, nullptr);
-		ecs::Components::Register<AffordanceInteractionLog>("scene.AffordanceInteractionLog", nullptr, nullptr);
+		ecs::Components::Register<AffordanceInteractionLog>(
+			"scene.AffordanceInteractionLog", nullptr, nullptr
+		);
 		// Appended for the same reason. A written pair because it holds a name.
 		ecs::Components::Register<ContentEffect>(
 			"scene.ContentEffect", WriteContentEffects, ReadContentEffects
 		);
+		// Appended for the same reason. Flags and an `Entity`, so the generated
+		// form; both cross so a client lists its chat channels.
+		ecs::Components::Register<ChatChannel>("scene.ChatChannel");
+		ecs::Components::Register<ChatMember>("scene.ChatMember");
 	}
 
 	void RegisterSceneClasses() {

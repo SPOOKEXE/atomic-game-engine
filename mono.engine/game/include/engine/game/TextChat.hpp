@@ -1,6 +1,6 @@
 #pragma once
 
-// The two user-lane messages `TextChatService` travels on: a client's send up
+// The two user-lane messages `ChatService` chat travels on: a client's send up
 // to its host, and one chat message down to a client.
 //
 // Beside `Play.hpp` and tagged from its `PlayMessage` list, for that file's

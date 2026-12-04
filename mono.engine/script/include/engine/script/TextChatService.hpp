@@ -1,28 +1,31 @@
 #pragma once
 
-// `TextChatService`: player text chat channels, the authority's send checks,
-// and the message log that both script languages and a client's chat window
-// read.
+// Player text chat's message path: the authority's send checks, the message
+// log, and `ChatService`'s script methods and signals.
 //
-// One send travels like this. A client script calls `SendAsync`, which checks
-// the text, records a `Sending` entry and queues a `TextChatSendRequest` in
-// `TextChatState::Outbox`. The client host carries it over the user lane
-// (`game/TextChat.hpp`) and the server calls `SubmitTextChat` with the player
-// that client owns. The server checks the text again, the channel, membership
-// and the rate, then names the sender from `PlayerIdentity::DisplayName` (or
-// `Name` when that is empty). An accepted message lands in the server's log
-// and, when the host fans out, in `TextChatState::Outgoing` addressed to every
-// member; a refusal goes back to the sender alone. A client host hands each
-// delivered message to `AcceptTextChatMessage`.
+// Channels and membership are instances, not state here: `ChatService` holds
+// `ChatChannel`s and each holds `ChatMember`s (`scene/Chat.hpp`). One send
+// travels like this. A client script calls `channel:SendAsync(text)`, which
+// checks the text, records a `Sending` entry and queues a
+// `TextChatSendRequest` in `TextChatState::Outbox`. The client host carries it
+// over the user lane (`game/TextChat.hpp`) and the server calls
+// `SubmitTextChat` with the player that client owns. The server checks the
+// text again, then the channel's `ReadOnly`, the sender's `ChatMember` row
+// (`CanSend`, `Muted`) and the rate, and names the sender as that row says. An
+// accepted message lands in the server's log and, when the host fans out, in
+// `TextChatState::Outgoing` addressed to every member; a refusal goes back to
+// the sender alone. A client host hands each delivered message to
+// `AcceptTextChatMessage`.
 //
-// What it deliberately is not: hosted moderation, mute, block, report and
-// direct conversations from phase 6 of `docs/system-plans/session-and-social.md`.
+// What it deliberately is not: hosted moderation, block, report and direct
+// conversations from phase 6 of `docs/system-plans/session-and-social.md`.
 // A refusal never reaches anyone but its sender, and raw text is never
 // forwarded before the authority accepts it.
 //
 // @tier L9 · shared
 
 #include <engine/ecs/Entity.hpp>
+#include <engine/scene/Chat.hpp>
 #include <engine/script/Codec.hpp>
 
 #include <cstddef>
@@ -39,7 +42,7 @@ namespace engine::ecs {
 }
 
 namespace engine::script {
-	struct ServiceSurface;
+	struct InstanceMethod;
 
 	// What happened to one send. The spelling scripts see is `TextChatStatusName`.
 	// Stored on the wire as a byte, so add members at the end.
@@ -58,19 +61,22 @@ namespace engine::script {
 		Throttled,
 		// The channel does not exist on the authority.
 		UnknownChannel,
-		// The sender is not a member, or the channel is for system output only.
+		// The sender has no `ChatMember` in the channel, its `CanSend` is
+		// false, or the channel is `ReadOnly`.
 		NotMember,
 		// No player could be named as the sender.
 		NoSender,
+		// The sender's `ChatMember` is muted.
+		Muted,
 	};
 
 	// The last status member, for range checks on decoded bytes.
-	inline constexpr TextChatStatus LAST_TEXT_CHAT_STATUS = TextChatStatus::NoSender;
+	inline constexpr TextChatStatus LAST_TEXT_CHAT_STATUS = TextChatStatus::Muted;
 
 	// The channel every player is in and may write to.
-	inline constexpr std::string_view TEXT_CHAT_GENERAL = "General";
+	inline constexpr std::string_view TEXT_CHAT_GENERAL = scene::CHAT_GENERAL;
 	// The channel every player hears and only the server writes.
-	inline constexpr std::string_view TEXT_CHAT_SYSTEM = "System";
+	inline constexpr std::string_view TEXT_CHAT_SYSTEM = scene::CHAT_SYSTEM;
 
 	// Most Unicode scalars one message may hold after trimming.
 	inline constexpr size_t MAXIMUM_TEXT_CHAT_SCALARS = 200;
@@ -86,8 +92,6 @@ namespace engine::script {
 	inline constexpr size_t TEXT_CHAT_LOG_CAPACITY = 100;
 	// Sends a client may have queued for its host at once.
 	inline constexpr size_t MAXIMUM_TEXT_CHAT_OUTBOX = 16;
-	// Channels one authority may hold, General and System included.
-	inline constexpr size_t MAXIMUM_TEXT_CHAT_CHANNELS = 32;
 	// World seconds an undelivered fan-out entry is kept. A recipient with no
 	// connection to send through, such as a player a script added, would
 	// otherwise hold it for ever.
@@ -114,17 +118,6 @@ namespace engine::script {
 		TextChatStatus Status = TextChatStatus::Success;
 	};
 
-	// One named channel on the authority.
-	struct TextChatChannel {
-		std::string Name;
-		// Every player is a member, which General and System are.
-		bool AllPlayers = false;
-		// Only server code may write. Players still receive it.
-		bool SystemOnly = false;
-		// Member `Player` entity ids when `AllPlayers` is false.
-		std::vector<uint64_t> Members;
-	};
-
 	// One message the host must send, and to which players.
 	struct TextChatDelivery {
 		TextChatMessage Message;
@@ -140,8 +133,6 @@ namespace engine::script {
 	// The world's chat state. Transient: a restored snapshot starts empty, for
 	// the reason a teleport outbox does - it belongs to live connections.
 	struct TextChatState {
-		// Authority channels. Seeded with General and System on first reach.
-		std::vector<TextChatChannel> Channels;
 		// Recent messages, oldest first, at most `TEXT_CHAT_LOG_CAPACITY`.
 		std::vector<TextChatMessage> Log;
 		// Sequence the next logged entry takes.
@@ -166,7 +157,7 @@ namespace engine::script {
 	// Registers `TextChatState` before the component table is sealed.
 	void RegisterTextChatComponents();
 
-	// The world's chat state, installed with General and System when absent.
+	// The world's chat state, installed when absent.
 	TextChatState &ReachTextChat(ecs::Store &store);
 
 	// The stable script-visible spelling of a status, such as "Throttled".
@@ -208,14 +199,8 @@ namespace engine::script {
 	// Logs one message the authority delivered to this client.
 	void AcceptTextChatMessage(ecs::Store &store, TextChatMessage message);
 
-	// Server channel management. Names are bounded and unique; General and
-	// System cannot be removed or have their membership changed.
-	bool CreateTextChatChannel(ecs::Store &store, std::string_view name);
-	bool AddTextChatMember(ecs::Store &store, std::string_view channel, ecs::Entity player);
-	bool RemoveTextChatMember(ecs::Store &store, std::string_view channel, ecs::Entity player);
-
-	// Channel names this world knows: the authority's list, or on a client the
-	// two built-in channels plus any a delivered message named.
+	// The `ChatChannel` names under this world's `ChatService`, in tree order.
+	// A client sees the replicated rows.
 	std::vector<std::string> TextChatChannelNames(const ecs::Store &store);
 
 	// The recent log, oldest first. Empty when the world has no chat state.
@@ -233,6 +218,9 @@ namespace engine::script {
 	// Timestamp, SenderUserId, SenderName }`.
 	[[nodiscard]] ScriptValue TextChatMessagePayload(const TextChatMessage &message);
 
-	// The service both VMs install.
-	const ServiceSurface &TextChatServiceSurface();
+	// `ChatChannel:SendAsync`, `ChatChannel:DisplaySystemMessage` and
+	// `ChatService:GetRecentMessages`, as instance methods both VMs install.
+	// `ChatService.MessageReceived` and `.SendingMessage` fire on the
+	// `ChatService` instance.
+	std::span<const InstanceMethod> ChatInstanceMethods();
 }

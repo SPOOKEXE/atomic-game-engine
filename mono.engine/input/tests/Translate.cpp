@@ -146,6 +146,7 @@ TEST_CASE("the keycode table round-trips every named key", "[input]") {
 		{SDLK_RIGHT, KeyCode::Right},
 		{SDLK_F1, KeyCode::F1},
 		{SDLK_F12, KeyCode::F12},
+		{SDLK_SLASH, KeyCode::Slash},
 	};
 
 	for (const Mapping &mapping : MAPPINGS) {
