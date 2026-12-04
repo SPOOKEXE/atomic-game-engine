@@ -2,10 +2,10 @@
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Play.hpp>
-#include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Intent.hpp>
+#include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/script/PortalObservation.hpp>
 #include <engine/script/PortalTransfer.hpp>
 
@@ -75,16 +75,25 @@ namespace engine::game {
 		return true;
 	}
 
-	core::Vector3 ShiftLockFacingOf(const ecs::Store &store, ecs::Entity player) {
-		const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, player));
-		const auto *camera = store.Resource<scene::CameraController>();
-		const auto *active = store.Resource<scene::ActiveCamera>();
-		if (rig == nullptr || camera == nullptr || active == nullptr) {
-			return {};
+	MoveInput ReadLocalMove(const ecs::Store &store, ecs::Entity player) {
+		MoveInput move;
+		move.StepSeconds = store.Time().Delta;
+		move.PossessionRevision = scene::PossessionRevisionOf(store, player);
+		move.Jump = scene::LocalJumpWanted(store);
+		const auto *intent = store.Resource<scene::LocalMoveIntent>();
+		if (intent == nullptr) return move;
+		move.Direction = intent->Direction;
+		move.FacingDirection = intent->Facing;
+		if (intent->HasTransit) {
+			const glm::quat seen = intent->TransitFrame.Rotation();
+			move.HasTransit = true;
+			move.TransitSerial = intent->TransitSerial;
+			move.TransitRotation[0] = seen.x;
+			move.TransitRotation[1] = seen.y;
+			move.TransitRotation[2] = seen.z;
+			move.TransitRotation[3] = seen.w;
 		}
-		const auto facing =
-			scene::ShiftLockFacing(camera, scene::CameraSubjectRoot(store, active->Entity), rig->Root);
-		return facing.value_or(core::Vector3{});
+		return move;
 	}
 
 	std::vector<std::byte> EncodeMoveInput(const MoveInput &input) {
@@ -254,8 +263,8 @@ namespace engine::game {
 		core::Vector3 direction = move.Direction;
 		core::Vector3 facing = move.FacingDirection;
 		// Turn a direction read before the sender's view followed the latest
-		// crossing by the crossings it has not seen, as `scene::
-		// FollowPortalTransit` turns that view when they arrive.
+		// crossing by the crossings it has not seen, as the camera script turns
+		// that view when they arrive.
 		if (move.HasTransit && (move.Direction != core::Vector3{} || move.FacingDirection != core::Vector3{}))
 			if (const auto *went = store.Get<scene::PortalTransit>(rig->Root);
 				went != nullptr && went->Serial > move.TransitSerial) {

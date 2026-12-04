@@ -13,6 +13,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
@@ -636,24 +637,11 @@ namespace studio {
 						const uint64_t tick = store.Time().Tick;
 						if (tick == link->MoveReadTick_) return;
 						link->MoveReadTick_ = tick;
-						const engine::scene::MoveIntent intent = engine::scene::ReadMoveIntent(store);
-						wanted.Direction = intent.Direction;
-						wanted.Jump = intent.Jump;
-						wanted.StepSeconds = store.Time().Delta;
-						wanted.FacingDirection = engine::game::ShiftLockFacingOf(store, link->Player_);
-						// The possession this replica holds, as a client stamps it.
-						wanted.PossessionRevision = engine::scene::PossessionRevisionOf(store, link->Player_);
-						// The crossing this view has followed, so the authority can
-						// turn a direction read before the view learned of a newer one.
-						if (const auto *view = store.Resource<engine::scene::CameraController>()) {
-							const glm::quat seen = view->TransitFrame.Rotation();
-							wanted.HasTransit = true;
-							wanted.TransitSerial = view->SeenTransit;
-							wanted.TransitRotation[0] = seen.x;
-							wanted.TransitRotation[1] = seen.y;
-							wanted.TransitRotation[2] = seen.z;
-							wanted.TransitRotation[3] = seen.w;
-						}
+						// What the control script asked for this tick, stamped as a
+						// client stamps it: the possession this replica holds and
+						// the crossing it read the direction against.
+						wanted = engine::game::ReadLocalMove(store, link->Player_);
+						engine::scene::ConsumeLocalJump(store);
 						if (auto *input = store.ResourceMutable<engine::scene::InputState>();
 							input != nullptr) {
 							input->ConsumeTaps();
@@ -815,10 +803,18 @@ namespace studio {
 					// The snapshot is the authority's correction: the local
 					// character restarts from it and replays what it has not seen.
 					// A move applied on an authority tick older than this
-					// snapshot's has been simulated into it.
+					// snapshot's has been simulated into it. A publish that had
+					// nothing to send and deferred nothing answers for its tick
+					// too: nothing this client holds changed, so the moves before
+					// it are settled. Without that, a quiet world (nobody moving,
+					// no camera churning on the authority) leaves every move
+					// pending and the client stops predicting the first step.
+					const bool quiet = messages.empty() && step.Report.Deferred == 0;
+					const uint64_t answered =
+						quiet ? std::max(step.Report.Applied, step.Report.Tick) : step.Report.Applied;
 					auto &applied = link.MovesApplied_;
 					auto simulated = applied.begin();
-					while (simulated != applied.end() && simulated->second < step.Report.Applied) {
+					while (simulated != applied.end() && simulated->second < answered) {
 						(void)link.Moves_.Reconcile(simulated->first);
 						++simulated;
 					}

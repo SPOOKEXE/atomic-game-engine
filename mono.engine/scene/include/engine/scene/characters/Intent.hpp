@@ -150,13 +150,6 @@ namespace engine::scene {
 		const core::Vector3 &facing = {}
 	);
 
-	// Writes intent into a humanoid no driver holds, without taking a lease.
-	// The keyboard in a world with no `LocalPlayer` steers this way, so it never
-	// keeps a character from a bot or script that asks for it.
-	//
-	// @return `false` when a driver holds it, for bad numbers or on a replica.
-	bool WriteUndrivenIntent(ecs::Store &store, ecs::Entity humanoid, const core::Vector3 &move, bool jump);
-
 	// The lease a script's `Humanoid:Move` or `Humanoid.Jump` writes through: the
 	// held `Script` lease, or a new one when nobody holds the humanoid.
 	//

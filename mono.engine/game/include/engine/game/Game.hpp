@@ -535,8 +535,14 @@ namespace engine::game {
 
 	// The "script-render-stepped" system `StartWorldScripts` installs on a
 	// client world: `script::Runtime::RenderStepped` each presented frame with
-	// the frame's wall seconds. A host replacing the runtime replaces this too.
+	// the frame's wall seconds, then clears `InputState::FrameMouseDelta`. A host
+	// replacing the runtime replaces this too.
 	ecs::Scheduler::System WorldScriptRenderStepped(std::shared_ptr<script::Runtime> runtime);
+
+	// Where "script-render-stepped" sits in `PreRender`: after the client's own
+	// prediction has been published (`replica-camera`), and before anything aims
+	// from or draws through the eye the camera script places there.
+	ecs::SystemOrder ScriptRenderSteppedOrder();
 
 	// --- the whole game ----------------------------------------------------
 

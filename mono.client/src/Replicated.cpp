@@ -31,6 +31,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/content/Materials.hpp>
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/environment/Gravity.hpp>
@@ -137,11 +138,6 @@ namespace client {
 			const auto *collider =
 				store != nullptr ? store->Get<engine::scene::Collider>(prediction.Root) : nullptr;
 			if (collider != nullptr) {
-				const auto *camera = store->Resource<engine::scene::CameraController>();
-				const auto *active = store->Resource<engine::scene::ActiveCamera>();
-				const Entity followed = active != nullptr
-											? engine::scene::CameraSubjectRoot(*store, active->Entity)
-											: engine::ecs::NULL_ENTITY;
 				engine::scene::Motion motion{prediction.Linear, prediction.Angular};
 				engine::physics::StepCharacterAlone(
 					*store,
@@ -149,9 +145,7 @@ namespace client {
 					*collider,
 					prediction.Humanoid,
 					command,
-					engine::scene::FacingFor(
-						command, engine::scene::ShiftLockFacing(camera, followed, prediction.Root)
-					),
+					engine::scene::FacingOf(command),
 					delta,
 					prediction.Frame,
 					motion
@@ -297,23 +291,18 @@ namespace client {
 			return std::nullopt;
 		}
 
-		// Places the replica's camera around where its own character is drawn,
-		// which is the prediction rather than the authority's row, so the eye
-		// and the body move together and a portal arm is mapped from the drawn
-		// pose. Any other subject is placed from its row.
-		void PlaceReplicaCamera(Store &store) {
-			const auto *prediction = store.Resource<LocalPlayerPrediction>();
-			const auto *active = store.Resource<engine::scene::ActiveCamera>();
-			if (prediction != nullptr && prediction->Active && active != nullptr) {
-				const Entity subject = engine::scene::CameraSubjectRoot(store, active->Entity);
-				const auto presented =
-					PredictedFrame(store, subject, PredictionPresentationFrame(store, *prediction));
-				if (presented.has_value()) {
-					(void)engine::scene::PlaceCamera(store, &*presented);
-					return;
-				}
+		// Publishes where the replica's own character is drawn this frame, which
+		// is the prediction rather than the authority's row, so the camera script
+		// (through `BasePart:GetRenderCFrame`) keeps the eye on the body it sees
+		// and a portal arm is mapped from the drawn pose.
+		void PublishRenderPose(Store &store) {
+			engine::scene::RenderPose drawn;
+			if (const auto *prediction = store.Resource<LocalPlayerPrediction>();
+				prediction != nullptr && prediction->Active) {
+				drawn.Root = prediction->Root;
+				drawn.Frame = PredictionPresentationFrame(store, *prediction);
 			}
-			(void)engine::scene::PlaceCamera(store);
+			store.SetResource(drawn);
 		}
 
 		// Derives render poses from received ticks; interpolated poses never enter ECS.
@@ -671,7 +660,6 @@ namespace client {
 		// whose every other row is somebody else's answer.
 		store.SetResource(engine::scene::InputState{});
 		store.SetResource(engine::scene::ControllerState{});
-		store.SetResource(engine::scene::CameraController{});
 
 		// Scripts create local emitters and trails here. Use the same device
 		// requests and attachment/ribbon passes as other displayed worlds.
@@ -679,18 +667,13 @@ namespace client {
 
 		// PreRender derives draw data and mirror aim; the replica does not simulate.
 		//
-		// **The camera is the one thing here that is driven and not derived**,
-		// and it is not a simulation: turning the view moves no row the server
-		// owns. `FollowOwnCharacter` between the two halves is what points it at
-		// the body that arrived over the wire - a client never calls
-		// `LoadCharacter`, so there is no spawn moment for it to hook.
+		// **The camera itself is the client's camera script**, which runs in
+		// `script-render-stepped` after this has published the predicted root it
+		// follows. Turning the view moves no row the server owns.
 		scheduler.Add("replica-camera", Phase::PreRender, [](Store &store) {
 			ParentReplicaCamera(store);
 			AdvancePositionCorrection(store);
-			(void)engine::scene::UpdateCameraControl(store);
-			(void)engine::scene::FollowOwnCharacter(store);
-			(void)engine::physics::UpdatePoppercam(store);
-			PlaceReplicaCamera(store);
+			PublishRenderPose(store);
 		});
 
 		// **Posed here and never stepped here.** A character's limbs hang off a
@@ -901,9 +884,9 @@ namespace client {
 		// The local world's pose is only a fallback while automatic follow waits
 		// for a subject. Explicit selections and scripted cameras own their pose.
 		const auto *selection = store.Get<engine::scene::CameraSubject>(camera);
-		const auto *control = store.Resource<engine::scene::CameraController>();
+		const auto *shown = store.Get<engine::scene::Camera>(camera);
 		if ((selection && !selection->Automatic) ||
-			(control && control->Mode == engine::scene::CameraMode::Scriptable) ||
+			(shown && shown->Type == engine::scene::CameraType::Scriptable) ||
 			engine::scene::CameraSubjectRoot(store, camera) != engine::ecs::NULL_ENTITY)
 			return camera;
 

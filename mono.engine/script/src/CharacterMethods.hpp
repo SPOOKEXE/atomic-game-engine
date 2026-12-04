@@ -1,22 +1,31 @@
 #pragma once
 
-// The character methods: `Humanoid:Move`, the `Player` roster, and the
+// The character methods: `Move`, the `Player` roster and facing, and the
 // `CharacterService` factory, outfits and driver leases. Each is a thin door
 // onto `scene/characters/` (`Characters.hpp` for the roster and factory,
-// `Intent.hpp` for leases), so Luau and JavaScript share one body per method
-// through the `ScriptMethods.cpp` table.
+// `Intent.hpp` for leases, `LocalIntent.hpp` for the local player's own
+// requests), so Luau and JavaScript share one body per method through the
+// `ScriptMethods.cpp` table.
 //
-// Every method that writes refuses on a client with an error naming the
-// authority; the readers answer anywhere.
+// Every method that writes authority state refuses on a client with an error
+// naming the authority; the local player's own requests are the client's, and
+// the readers answer anywhere.
 namespace engine::script {
 	class ScriptCall;
 
-	// `humanoid:Move(direction: Vector3, relativeToCamera: boolean?)`. Writes the
-	// humanoid's intent through the implicit script lease, taken when nobody
-	// drives it; does nothing while another driver holds it. `relativeToCamera`
-	// turns the direction by the world's camera heading when the world has a
-	// camera controller, and is ignored on a dedicated server, which has none.
-	void HumanoidMove(ScriptCall &call);
+	// `Move(direction: Vector3, relativeToCamera: boolean?)`, one row for two
+	// classes. On a `Humanoid` it writes the humanoid's intent through the
+	// implicit script lease, taken when nobody drives it, and is the
+	// authority's. On the client's own `Player` it records the local move the
+	// host sends; on another `Player` (the authority) it steers the active
+	// character through the player's lease when the player possesses it, and
+	// as `Humanoid:Move` otherwise. `relativeToCamera` turns the direction by the
+	// active camera's yaw, and does nothing where there is no camera.
+	void Move(ScriptCall &call);
+
+	// `player:SetFacingDirection(direction: Vector3)`. The local player's facing
+	// request, sent with its moves; zero faces the walk. Client only.
+	void PlayerSetFacingDirection(ScriptCall &call);
 
 	// `player:GetCharacters()` -> { Model }, the roster oldest first.
 	void PlayerGetCharacters(ScriptCall &call);

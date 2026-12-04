@@ -975,7 +975,8 @@ namespace engine::ecs {
 		// Refused loudly rather than quietly, because a script author cannot
 		// see the difference between a write that was rejected and one that
 		// was applied and then replaced.
-		const bool localWrite = descriptor.PredictedWritable && IsPredicted(instance) && Alive(instance);
+		const bool localWrite = (descriptor.PredictedWritable && IsPredicted(instance) && Alive(instance)) ||
+								(descriptor.ReplicaLocalWrite && Alive(instance));
 		if (AdoptOnly() && !authored && !localWrite) {
 			ENGINE_ERROR(
 				"store '{}': refusing to set '{}' in a replica. Runtime writes require a live "

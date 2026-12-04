@@ -1566,13 +1566,13 @@ namespace studio {
 		// flies.
 		//
 		// Writes `scene::InputState` into that world, which is where every
-		// consumer already reads from: `scene::UpdateCameraControl` turns the
-		// view, `scene::ReadMoveIntent` walks the character, and a `LocalScript`
-		// polling `UserInputService` sees the same keys a real client's would.
+		// consumer already reads from: the default `CameraController` and
+		// `ControlModule` turn the view and walk the character through
+		// `UserInputService`, seeing the same keys a real client's would.
 		//
 		// **Public, alone among the viewport drivers, because it is the one seam
 		// in "press W and the character walks" that a test can reach.** Every
-		// other step has one - the codec, `ReadMoveIntent`, `ApplyMoveInput`, the
+		// other step has one - the codec, `ReadLocalMove`, `ApplyMoveInput`, the
 		// physics - and this step had none, so "I click the client viewport and
 		// nothing happens" was reproducible only by hand. It needs an imgui
 		// context and no window, no device and no frame loop, which is exactly

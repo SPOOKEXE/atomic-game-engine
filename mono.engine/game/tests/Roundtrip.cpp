@@ -332,10 +332,6 @@ TEST_CASE("instance document preflight preserves reader exceptions", "[game][rou
 		document = "<Instance format=\"3\"><Item id=\"1\" class=\"Part\" name=\"Part\">"
 				   "<Property name=\"RemovedProperty\" type=\"bool\">invalid</Property></Item></Instance>";
 	}
-	SECTION("viewer camera mode is ignored") {
-		document = "<Instance format=\"3\"><Item id=\"1\" class=\"WorldCamera\" name=\"Camera\">"
-				   "<Property name=\"CameraType\" type=\"bool\">invalid</Property></Item></Instance>";
-	}
 	SECTION("explicit terrain overrides legacy fields") {
 		document = "<Instance format=\"3\"><Item id=\"1\" class=\"Workspace\" name=\"Workspace\">"
 				   "<Property name=\"TerrainSeed\">invalid</Property>"
@@ -1213,9 +1209,7 @@ TEST_CASE("a world's services are in the file like anything else", "[game][round
 		const Entity camera = engine::scene::WorldCameraOf(store);
 		REQUIRE(camera != NULL_ENTITY);
 		store.GetMutable<engine::scene::Camera>(camera)->FieldOfViewRadians = 0.8f;
-		engine::scene::CameraController control;
-		control.Mode = engine::scene::CameraMode::Scriptable;
-		store.SetResource(control);
+		store.GetMutable<engine::scene::Camera>(camera)->Type = engine::scene::CameraType::Scriptable;
 		store.SetParent(store.CreateInstance(engine::scene::PartClass(), "Baseplate"), workspace);
 
 		const Entity storage = store.FindFirstRoot("ServerStorage");
@@ -1244,7 +1238,7 @@ TEST_CASE("a world's services are in the file like anything else", "[game][round
 		engine::scene::InstallServices(store);
 		CHECK(engine::scene::WorldCameraOf(store) == camera);
 		CHECK(store.Resource<engine::scene::ActiveCamera>()->Entity == camera);
-		CHECK(store.Resource<engine::scene::CameraController>() == nullptr);
+		CHECK(store.Get<engine::scene::Camera>(camera)->Type == engine::scene::CameraType::Scriptable);
 
 		const Entity starter = store.FindFirstRoot("StarterPlayer");
 		REQUIRE(starter != NULL_ENTITY);
@@ -1419,7 +1413,6 @@ TEST_CASE("legacy viewer camera modes do not prevent loading", "[game][roundtrip
 	universe.Enter(world, [](Store &store) {
 		engine::scene::InstallServices(store);
 		CHECK(engine::scene::WorldCameraOf(store) != NULL_ENTITY);
-		CHECK(store.Resource<engine::scene::CameraController>() == nullptr);
 	});
 }
 

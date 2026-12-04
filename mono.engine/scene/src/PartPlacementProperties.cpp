@@ -683,46 +683,64 @@ namespace engine::scene::part_detail {
 		return property;
 	}
 
-	constexpr std::array<std::string_view, 4> CAMERA_TYPE_NAMES{
-		"Custom", "LockFirstPerson", "ShiftLock", "Scriptable"
-	};
+	// `Camera.CameraSubjectAutomatic`: whether the local player's character
+	// supplies `CameraSubject`. The camera script sets the subject and then
+	// sets this back, so it is writable on a client's own camera.
+	PropertyDescriptor CameraSubjectAutomaticProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("CameraSubjectAutomatic");
+		property.PredictedWritable = true;
+		property.Type = PropertyType::Bool;
+		property.Kind = PropertyKind::Computed;
+		property.Size = sizeof(bool);
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<CameraSubject>()});
+		property.Writes = property.Reads;
+		property.Get = [](const ecs::Store &store, ecs::Entity camera, void *out) -> bool {
+			const CameraSubject *selection = store.Get<CameraSubject>(camera);
+			if (selection == nullptr) return false;
+			*static_cast<bool *>(out) = selection->Automatic;
+			return true;
+		};
+		property.Set = [](ecs::Store &store, ecs::Entity camera, const void *value) -> bool {
+			if (!store.Has<CameraSubject>(camera)) return false;
+			const bool automatic = *static_cast<const bool *>(value);
+			if (store.Get<CameraSubject>(camera)->Automatic != automatic)
+				store.GetMutable<CameraSubject>(camera)->Automatic = automatic;
+			return true;
+		};
+		return property;
+	}
 
-	// Only the current eye controls the keyboard camera's world-local mode.
+	// `Camera.CameraType`: a plain stored mode on the camera's lens, read by the
+	// camera script and by hosts that leave a `Scriptable` pose alone.
 	PropertyDescriptor CameraTypeProperty() {
 		PropertyDescriptor property;
 		property.Name = core::Name("CameraType");
 		property.PredictedWritable = true;
 		property.Type = PropertyType::Enum;
 		property.EnumName = core::Name("CameraType");
-		property.Kind = PropertyKind::Resource;
+		property.Kind = PropertyKind::Computed;
 		property.Size = sizeof(core::Name);
-		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<CameraController>()});
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Camera>()});
 		property.Writes = property.Reads;
 		property.Get = [](const ecs::Store &store, ecs::Entity camera, void *out) -> bool {
-			const auto *active = store.Resource<ActiveCamera>();
-			const auto *controller = store.Resource<CameraController>();
-			*static_cast<core::Name *>(out) = core::Name("Custom");
-			if (active == nullptr || active->Entity != camera || controller == nullptr) return true;
-			const size_t index = static_cast<size_t>(controller->Mode);
-			if (index >= CAMERA_TYPE_NAMES.size()) return false;
-			*static_cast<core::Name *>(out) = core::Name(CAMERA_TYPE_NAMES[index]);
+			const Camera *lens = store.Get<Camera>(camera);
+			if (lens == nullptr) return false;
+			const core::Name member =
+				ecs::EnumTable::MemberAt(core::Name("CameraType"), static_cast<size_t>(lens->Type));
+			if (!member.IsValid()) return false;
+			*static_cast<core::Name *>(out) = member;
 			return true;
 		};
 		property.Set = [](ecs::Store &store, ecs::Entity camera, const void *value) -> bool {
-			const auto *active = store.Resource<ActiveCamera>();
-			const auto *controller = store.Resource<CameraController>();
-			if (active == nullptr || active->Entity != camera || controller == nullptr) return false;
-			const core::Name named = *static_cast<const core::Name *>(value);
-			size_t index = 0;
-			if (named != core::Name("Classic")) {
-				for (; index < CAMERA_TYPE_NAMES.size(); ++index) {
-					if (named == core::Name(CAMERA_TYPE_NAMES[index])) break;
-				}
-			}
-			if (index >= CAMERA_TYPE_NAMES.size()) return false;
-			const auto mode = static_cast<CameraMode>(index);
-			if (controller->Mode == mode) return true;
-			store.ResourceMutable<CameraController>()->Mode = mode;
+			size_t ordinal = 0;
+			if (!store.Has<Camera>(camera) ||
+				!ecs::EnumTable::OrdinalOf(
+					core::Name("CameraType"), *static_cast<const core::Name *>(value), ordinal
+				))
+				return false;
+			const auto type = static_cast<CameraType>(ordinal);
+			if (store.Get<Camera>(camera)->Type != type) store.GetMutable<Camera>(camera)->Type = type;
 			return true;
 		};
 		return property;

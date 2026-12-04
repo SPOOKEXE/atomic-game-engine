@@ -2087,10 +2087,6 @@ end
 				);
 			};
 			checkActiveCamera("active camera after companion");
-			engine::scene::UpdateCameraControl(store);
-			engine::scene::FollowOwnCharacter(store);
-			engine::scene::PlaceCamera(store);
-			checkActiveCamera("active camera after camera systems");
 			const auto cameraCount = [&] {
 				size_t count = 0;
 				store.Each<const engine::scene::Camera>([&](Entity entity, const engine::scene::Camera &) {

@@ -13,6 +13,7 @@
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
@@ -57,6 +58,10 @@ namespace {
 			Worlds.Enter(Authority, [&](Store &store, engine::ecs::Scheduler &systems) {
 				store.Observe<engine::scene::Transform>();
 				client::InstallPresentation(store, systems);
+				// As `Editor::BuildWorld` does, so the joining client runs the
+				// default camera.
+				(void)engine::scene::InstallServices(store);
+				(void)engine::script::InstallDefaultPlayerScripts(store);
 				const Entity runtimeCamera =
 					studio::CreateRuntimeCamera(store, studio::DefaultViewportCamera());
 				REQUIRE(runtimeCamera != engine::ecs::NULL_ENTITY);

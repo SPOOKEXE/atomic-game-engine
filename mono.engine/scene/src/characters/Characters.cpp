@@ -10,7 +10,6 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Teams.hpp>
-#include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Accessories.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/CharacterOutfits.hpp>
@@ -553,9 +552,9 @@ namespace engine::scene {
 		(void)ClearChildren(store, backpack);
 		(void)CloneChildrenInto(store, store.FindFirstChild(player, STARTER_GEAR_NAME), backpack);
 
-		// **The camera is not aimed here.** `FollowOwnCharacter` is the one rule
-		// and it runs every frame - see its header for why the moment of
-		// spawning is the wrong place to decide what a viewer is looking at.
+		// **The camera is not aimed here.** The client's `CameraController`
+		// follows the local player's active character every frame, which also
+		// covers a character arriving over the wire, where nothing spawns it.
 		return model;
 	}
 
@@ -1101,42 +1100,6 @@ namespace engine::scene {
 		const Bounds *bounds = store.Get<Bounds>(spawn);
 		const float lift = bounds == nullptr ? 0.0f : bounds->HalfExtent.Y;
 		return placement->Frame * CFrame(Vector3{0.0f, lift, 0.0f});
-	}
-
-	bool FollowOwnCharacter(ecs::Store &store) {
-		const LocalPlayer *local = store.Resource<LocalPlayer>();
-		if (local == nullptr) {
-			return false;
-		}
-
-		const Character *character = store.Get<Character>(CharacterOf(store, local->Instance));
-		ecs::Entity wanted = ecs::NULL_ENTITY;
-		if (character != nullptr) {
-			const Humanoid *humanoid = store.Get<Humanoid>(character->Humanoid);
-			wanted = humanoid != nullptr && store.Has<Transform>(humanoid->RootPart) ? character->Humanoid
-																					 : character->Root;
-		}
-
-		const auto *camera = store.Resource<CameraController>();
-		const ActiveCamera *active = store.Resource<ActiveCamera>();
-		const CameraSubject *selection =
-			active == nullptr ? nullptr : store.Get<CameraSubject>(active->Entity);
-		if (camera == nullptr || selection == nullptr || !selection->Automatic ||
-			selection->Target == wanted) {
-			return false;
-		}
-
-		// **A `Scriptable` camera is left alone**, because a cutscene that took
-		// the camera must keep it across a respawn - the same refusal
-		// `UpdateCameraControl` and `PlaceCamera` already make, and for the same
-		// reason: two writers and the last one wins.
-		if (camera->Mode == CameraMode::Scriptable) {
-			return false;
-		}
-
-		store.GetMutable<CameraSubject>(active->Entity)->Target = wanted;
-		(void)FollowPortalTransit(store);
-		return true;
 	}
 
 	namespace {

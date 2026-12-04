@@ -230,8 +230,8 @@ namespace engine::game {
 		//@}
 
 		// Which way the sender wants the body to face, zero for "face the walk".
-		// A shift-locked camera sends its heading here, so the authority turns
-		// the body the way the sender's view does.
+		// The camera script's shift lock and first person send its heading here,
+		// so the authority turns the body the way the sender's view does.
 		core::Vector3 FacingDirection;
 
 		// The sender's `scene::PlayerCharacters::Revision` when it read this
@@ -288,13 +288,16 @@ namespace engine::game {
 	// @return Whether applied locally or queued for the player's portal transfer.
 	bool ApplyMoveInput(ecs::Store &store, ecs::Entity player, const MoveInput &move, uint64_t inputTick = 0);
 
-	// The facing a sender puts in `MoveInput::FacingDirection`: the camera's
-	// heading when this world's camera is shift-locked on `player`'s active
-	// character, zero otherwise. The client and the studio both read it, so the
-	// authority turns a shift-locked body the way the sender's view does.
+	// The move a sender submits for `player` this tick, from the world's
+	// `scene::LocalMoveIntent` (what `Player:Move`, `Player:SetFacingDirection`
+	// and `Humanoid.Jump` wrote): direction, facing, the portal crossing the
+	// direction was read against, the possession revision and the step. The
+	// pending jump stays latched: the caller clears it with
+	// `scene::ConsumeLocalJump` once the move is actually sent, so a failed
+	// send does not drop a tap. The client and the studio both read it.
 	//
 	// @since v0.26
-	core::Vector3 ShiftLockFacingOf(const ecs::Store &store, ecs::Entity player);
+	MoveInput ReadLocalMove(const ecs::Store &store, ecs::Entity player);
 
 	// Packs a move input.
 	//

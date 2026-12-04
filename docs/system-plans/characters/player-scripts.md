@@ -30,7 +30,7 @@ StarterPlayer
 | `CharacterController` | `PlayerModule.CharacterController` | `ModuleScript` reference the engine binds for `Step` and `Animate` |
 | `LoadDefaultPlayerScripts` | true | Install `PlayerModule` into a world that lacks one |
 | `DefaultOutfit` | `"Default"` | Outfit preset for `LoadCharacter` |
-| `CameraMaxZoomDistance`, `CameraMinZoomDistance`, `CameraMode` | 400, 0.5, `Classic` | Read by `CameraController` |
+| `CameraMaxZoomDistance`, `CameraMinZoomDistance`, `CameraMode`, `DevEnableMouseLock` | 400, 0.5, `Classic`, true | Copied to each `Player` on join; the player's copy is read by `CameraController` |
 | `DevComputerMovementMode`, `DevTouchMovementMode` | `UserChoice` | Read by `ControlModule` |
 
 `PlayerScriptsLoader` is three lines: `require(script.Parent.PlayerModule)`.
@@ -52,41 +52,110 @@ state; they are required by the engine binding and by `Animate`.
 
 ## `CameraController`
 
-Runs on the local client, bound with `RunService:BindToRenderStep("Camera",
-Enum.RenderPriority.Camera.Value, step)`. It reads
-`workspace.CurrentCamera.CameraType`, `CameraSubject` and the local player's
-active character (`Player.Character`, which on a predicting client is the
-predicted root), and writes `CurrentCamera.CFrame` and `Focus`.
+Runs on the local client, bound with
+`RunService:BindToRenderStep("CameraController", Enum.RenderPriority.Camera, step)`.
+Each frame it reads `workspace.CurrentCamera` (`CameraType`, `CameraSubject`,
+`CameraSubjectAutomatic`) and the local player's camera settings, and writes
+`CurrentCamera.CFrame`.
 
-| Mode | Behaviour |
+| `CameraType` | Behaviour |
 |---|---|
-| Classic (`Custom`) | Orbit at a zoom distance turned by right-drag or the mouse when locked; wheel and `I`/`O` zoom between the `StarterPlayer` limits |
-| First person | Reached by zooming to the minimum or by `CameraMode = LockFirstPerson`; body turns with the camera |
-| Shift lock | Over-the-shoulder offset; writes `FacingDirection` to intent so the authority turns the body |
-| Scriptable | Does nothing; a script owns `CFrame` |
-| `Follow`, `Attach`, `Fixed`, `Track`, `Watch` | Roblox camera types, implemented in the same module |
+| `Custom`, `Follow` | Orbit the subject's head (1.5 m above the root, times portal scale). Right-drag or a locked pointer turns it (`GetMouseDelta`, 0.0035 rad per pixel), the right stick turns it, the wheel and held `I`/`O` zoom between `Player.CameraMinZoomDistance` and `CameraMaxZoomDistance`. Pitch stops just short of straight up and down |
+| `Scriptable`, `Fixed`, `Attach`, `Watch`, `Track` | Hands off: the pose is a script's. The module releases the pointer and the facing it set |
 
-Occlusion uses `workspace:Raycast` from subject to camera with the character
-excluded and pulls the camera in. Portal transit reads the engine's
-`CameraSubject` transit facts (basis and scale) so the orbit survives a portal
-crossing. Gamepad and touch thumbsticks feed the same orbit.
+Inside the orbit:
 
-The C++ `scene::CameraController` resource and `CameraMode` enum are deleted.
-The engine keeps the `Camera` row, `CameraSubject`, `CutCamera` and the portal
-transit facts.
+- **First person** is the zoom at its minimum, or `Player.CameraMode =
+  LockFirstPerson`. The eye sits on the head. The renderer hides the body when
+  the eye is within a metre of the drawn head (`render::SelectFirstPersonBody`).
+- **Shift lock** toggles on `LeftShift` or `RightShift` while
+  `Player.DevEnableMouseLock` is true. The eye moves 1.75 m to the camera's
+  right.
+- First person and shift lock set `UserInputService.MouseBehavior =
+  LockCenter` and call `Player:SetFacingDirection` with the camera's level
+  heading every frame, so the authority turns the body. Leaving them restores
+  `Default` and sends a zero facing.
+- **Occlusion** casts `workspace:Raycast` from the head toward the eye. It
+  looks through the character, parts tagged `IgnorePoppercam` and parts with
+  `CanCollide` off (stepping out of each part's box, at most 16 casts). A wall
+  pulls the eye in front of it at once and is faded with
+  `SetLocalTransparency(0.6)`; when it clears, the eye eases back out. The arm
+  is not carried through a wormhole mouth (the C++ poppercam's `MarchArm` is
+  deleted with it).
+- **Subject.** While `CameraSubjectAutomatic` is true the module sets
+  `CameraSubject` to the local player's active character's `Humanoid` (and puts
+  the flag back), so respawns, possession swaps and characters that arrive over
+  the wire are followed. A `Humanoid` subject is followed at its `RootPart`.
+  The root is read with `BasePart:GetRenderCFrame()`, which on a predicting
+  client is the prediction (`scene::RenderPose`).
+- **A new subject** adopts the camera's current pose: yaw and pitch from its
+  look, zoom from its distance to the head (when within 60 m). A camera carried
+  in from another world by a `CameraContinuation`, or a respawn, continues
+  rather than jumps.
+- **Portal transit.** `BasePart:GetPortalTransit()` returns the root's
+  `(serial, transform, scale)`. When the serial moves, the orbit's basis turns
+  by the change in rotation and lengths take the new scale.
+
+Module API: `Enable`, `Disable`, `SetEnabled(on)`, `IsEnabled()`, `GetMode()`
+and `SetMode("Classic" | "FirstPerson" | "ShiftLock")`, `GetZoomLimits()`.
+
+The C++ `scene::CameraController` resource, `CameraMode`, `PlaceCamera`,
+`UpdateCameraControl`, `FollowPortalTransit`, `FollowOwnCharacter` and
+`physics::UpdatePoppercam` are deleted. The engine keeps the `Camera` row
+(`CameraType` is a stored property on it), `CameraSubject`, `CutCamera`,
+`CameraContinuation` (pose, lens and subject only) and the portal transit facts.
 
 ## `ControlModule`
 
-Runs on the local client at `Enum.RenderPriority.Input`. It reads
-`UserInputService` (WASD and arrows, gamepad left stick, touch thumbstick and
-jump button, by `Dev*MovementMode` and the user's choice), converts the 2D
-input to a world direction relative to `CurrentCamera.CFrame` yaw, and calls
-`Player:Move(direction)` and sets `Humanoid.Jump` on press. The engine turns
-those into the `MoveInput` message with facing, sequence and possession
-revision. `ControlModule` never moves anything itself.
+Runs on the local client, bound at `Enum.RenderPriority.Input`, so it reads the
+camera the previous frame placed. Each frame it sums:
 
-Click-to-move and other schemes are alternative controller submodules selected
-by `DevComputerMovementMode`; they still end in `Player:Move`.
+- `W`/`S`/`A`/`D` and the arrows as a camera-space move (X right, Z back),
+- the left stick of the active gamepad (the last one used, else the first
+  connected; dead zone 0.2),
+- every source added with `AddSource(name, fn)`, where `fn()` returns a
+  camera-space move and whether to jump,
+
+clamps it to unit length and calls `Player:Move(move, true)`. Space or the A
+button sets `Humanoid.Jump = true` while held and `false` on release.
+`WindowFocusReleased` stops all input until `WindowFocused`, under the hosts'
+own key clearing. `Disable()` sends a zero move and releases the jump once;
+`RemoveSource(name)` drops a source.
+
+`ControlModule` never moves anything itself. What it writes is the local
+request (`scene::LocalMoveIntent`):
+
+- `Player:Move(direction, relativeToCamera)` on the local player records the
+  move, turned by the active camera's yaw about the character's up axis when
+  `relativeToCamera`, and stamps the portal crossing it was read against. On the
+  authority, on another player, it steers that player's active character
+  through the player's lease (or as `Humanoid:Move` when the player does not
+  possess it).
+- `Humanoid.Jump` on the local active character holds the jump and latches one
+  tap until a tick takes it, so a tap between two ticks is not lost. A replica
+  accepts that write (and refuses it on anyone else's humanoid).
+- `Player:SetFacingDirection(direction)` records the facing; zero clears it.
+
+A networked client and Studio Play send the request each tick as
+`game::MoveInput` (`game::ReadLocalMove`, with the possession revision), and
+clear the jump latch once it is on the wire. An authority-hosted client with a
+`LocalPlayer` writes it into `CharacterIntent` through the player's lease each
+tick (`scene::ApplyLocalIntent`, the `character-control` system). A world with
+`LoadDefaultPlayerScripts = false` has no `PlayerModule`, so nothing writes the
+request and nothing places the camera.
+
+Touch and click-to-move are not built: there is no touch input in the engine
+yet, and `DevComputerMovementMode` is not read.
+
+### `RunService:BindToRenderStep`
+
+`BindToRenderStep(name, priority, fn)` and `UnbindFromRenderStep(name)` exist in
+Luau and JavaScript. `priority` is a number or an `Enum.RenderPriority` member
+(`First` 0, `Input` 100, `Camera` 200, `Character` 300, `Last` 2000); this
+engine's `EnumItem` has no `.Value`, so the member itself is passed. Bound
+functions run lowest priority first, equal priorities in bind order, inside the
+client's `script-render-stepped` system; `RenderStepped` connections fire after
+all of them. Rebinding a name replaces it.
 
 ## `CharacterController`
 
@@ -268,10 +337,11 @@ a Luau default is present.
   write.
 - Prediction: an edited `Motor` (doubled `WalkSpeed` multiplier) changes
   server and predicted client alike, with no correction beyond tolerance.
-- Camera: classic orbit and zoom, first-person transition at minimum zoom,
-  shift lock turns the body through intent, `Scriptable` leaves `CFrame` alone,
-  portal crossing keeps orbit, subject follows a possession swap.
-- Controls: keyboard, gamepad and touch produce the same intent;
-  `Disable()` yields neutral intent.
+- Camera (`engine.game.playermodule`): orbit and pitch clamp, zoom to first
+  person, shift lock facing reaches intent, `Scriptable` left alone, occlusion
+  pulls the eye in and eases back out.
+- Controls (`engine.game.playermodule`): WASD relative to the camera reaches
+  the authority's intent through the move-input codec, focus loss stops
+  movement, `Player:Move` on the server steers the active character.
 - JavaScript world: defaults run in the companion runtime; a JavaScript
   controller module replaces them.

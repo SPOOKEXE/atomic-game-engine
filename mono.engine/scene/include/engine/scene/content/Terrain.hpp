@@ -95,8 +95,7 @@ namespace engine::scene {
 		//
 		// **A flag rather than an invalid `Generator`**, because switching terrain
 		// off for a cutscene and back on must not lose which graph the game was
-		// using. `CameraController::Enabled` is the same split for the same
-		// reason.
+		// using.
 		bool Enabled = false;
 
 		// Explicit padding, for the reason `Components.hpp` opens with.

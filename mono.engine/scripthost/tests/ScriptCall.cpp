@@ -661,17 +661,13 @@ namespace {
 	}
 
 	// A world with a window, which is what a client's holds and a headless
-	// server's does not.
-	//
-	// **Both resources, because `UserInputService` reads two.** The pointer and
-	// the device flags come off `scene::InputState`; `MouseDeltaSensitivity` is
-	// the camera controller's own number under Roblox's name, so a world without
-	// one answers the default and drops a write.
+	// server's does not. The pointer, the device flags and
+	// `MouseDeltaSensitivity` all live on `scene::InputState`, so a world
+	// without one answers the defaults and drops a write.
 	void Windowed(Store &store) {
 		engine::scene::InputState input;
 		input.MousePosition = engine::core::Vector2{12.0f, 34.0f};
 		store.SetResource(input);
-		store.SetResource(engine::scene::CameraController{});
 	}
 
 	// One key down, one button down and a pointer that moved, so the first beat
@@ -682,6 +678,7 @@ namespace {
 		input.Buttons = 1u << static_cast<uint8_t>(engine::scene::MouseButton::Left);
 		input.MousePosition = engine::core::Vector2{12.0f, 34.0f};
 		input.MouseDelta = engine::core::Vector2{3.0f, 4.0f};
+		input.LatchPresses();
 		store.SetResource(input);
 	}
 

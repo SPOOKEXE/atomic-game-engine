@@ -33,6 +33,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/characters/Tools.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/RemoteEvent.hpp>
@@ -295,70 +296,53 @@ namespace server_replication_test {
 			Link->Submit(Link->Applied(), engine::game::EncodeMoveInput(move), Now);
 		}
 
-		// Holds a set of keys down on this client, and releases everything else.
-		//
-		// **`Previous` is kept, because a jump is an edge.** `ReadMoveIntent`
-		// asks for the space bar's edge, which is the difference between the two
-		// masks - so a harness that cleared both would make every frame look
-		// like the first and every held key look like a fresh press.
-		//
-		// **And `LatchPresses` is called, because that is what a writer does.**
-		// The edge a tick acts on lives in `InputState::Pressed`, and a frame
-		// that only set bits in `Down` is a frame no writer ever recorded. This
-		// is `Client::PumpInput`'s last line, and leaving it out here would make
-		// the harness the one place in the engine where jump worked differently.
+		// Holds a set of keys down on this client, as the default `ControlModule`
+		// reads them: WASD into `Player:Move(direction, true)` and Space into
+		// `Humanoid.Jump`. Everything not named is released.
 		void Press(std::initializer_list<engine::scene::KeyCode> keys) {
-			auto *input = World.ResourceMutable<engine::scene::InputState>();
-			if (input == nullptr) {
-				World.SetResource(engine::scene::InputState{});
-				input = World.ResourceMutable<engine::scene::InputState>();
+			using engine::scene::KeyCode;
+			engine::core::Vector3 move;
+			bool jump = false;
+			for (const KeyCode key : keys) {
+				if (key == KeyCode::W) move = move + engine::core::Vector3{0.0f, 0.0f, -1.0f};
+				if (key == KeyCode::S) move = move + engine::core::Vector3{0.0f, 0.0f, 1.0f};
+				if (key == KeyCode::A) move = move + engine::core::Vector3{-1.0f, 0.0f, 0.0f};
+				if (key == KeyCode::D) move = move + engine::core::Vector3{1.0f, 0.0f, 0.0f};
+				jump = jump || key == KeyCode::Space;
 			}
-
-			input->Previous = input->Down;
-			input->Down = {};
-			input->Focused = true;
-			for (const engine::scene::KeyCode key : keys) {
-				input->Down.Set(key, true);
-			}
-			input->LatchPresses();
+			REQUIRE(engine::scene::SetLocalMove(World, move, true));
+			REQUIRE(engine::scene::SetLocalJump(World, jump));
 		}
 
-		// Where the camera is pointing, which is what W is measured against.
+		// Where the camera is pointing, which is what W is measured against: the
+		// active camera turned `yawRadians` about +Y from looking down -Z.
 		void LookAlong(float yawRadians) {
-			auto *camera = World.ResourceMutable<engine::scene::CameraController>();
-			if (camera == nullptr) {
-				World.SetResource(engine::scene::CameraController{});
-				camera = World.ResourceMutable<engine::scene::CameraController>();
+			const auto *active = World.Resource<engine::scene::ActiveCamera>();
+			engine::ecs::Entity camera = active == nullptr ? engine::ecs::NULL_ENTITY : active->Entity;
+			if (camera == engine::ecs::NULL_ENTITY || !World.Alive(camera)) {
+				camera = World.CreatePredictedInstance(engine::scene::CameraClass(), "Camera");
+				World.SetResource(engine::scene::ActiveCamera{camera});
 			}
-			camera->Angles.Y = yawRadians;
+			World.Set(camera, Transform{engine::core::CFrame::Angles(0.0f, yawRadians, 0.0f)});
 		}
 
 		// **`Client::SubmitMove`'s body, and deliberately not a paraphrase of
-		// it.** `Walk` above takes a direction already decided, which leaves the
-		// interesting arithmetic - which world direction a key means, and what
-		// the camera has to do with it - on the far side of the assertion. This
-		// is the client half of "press W and the character walks": the same
-		// guard, the same `ReadMoveIntent`, the same codec, the same channel.
+		// it.** `Walk` above takes a direction already decided; this sends what
+		// the control script asked for: the same guard, the same
+		// `game::ReadLocalMove`, the same codec, the same channel.
 		void SubmitMove() {
 			if (Mine == engine::ecs::NULL_ENTITY ||
 				engine::scene::CharacterOf(World, Mine) == engine::ecs::NULL_ENTITY) {
 				return;
 			}
 
-			const engine::scene::MoveIntent intent = engine::scene::ReadMoveIntent(World);
-
-			engine::game::MoveInput move;
-			move.Direction = intent.Direction;
-			move.Jump = intent.Jump;
-			move.PossessionRevision = engine::scene::PossessionRevisionOf(World, Mine);
+			const engine::game::MoveInput move = engine::game::ReadLocalMove(World, Mine);
 			if (Link->Submit(Link->Applied(), engine::game::EncodeMoveInput(move), Now)) {
 				// Once it is on the wire, and not before - the same rule
 				// `Client::SubmitMove` follows, for the same reason: a tap
 				// forgotten after a failed send is a jump the server never
 				// heard about.
-				if (auto *input = World.ResourceMutable<engine::scene::InputState>(); input != nullptr) {
-					input->ConsumeTaps();
-				}
+				engine::scene::ConsumeLocalJump(World);
 			}
 		}
 

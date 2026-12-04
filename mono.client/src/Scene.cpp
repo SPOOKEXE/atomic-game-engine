@@ -47,6 +47,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/content/Materials.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
@@ -132,8 +133,8 @@ namespace client {
 				return;
 			}
 
-			const auto *control = store.Resource<engine::scene::CameraController>();
-			if (control != nullptr && control->Mode == engine::scene::CameraMode::Scriptable) {
+			const auto *lens = store.Get<engine::scene::Camera>(active->Entity);
+			if (lens != nullptr && lens->Type == engine::scene::CameraType::Scriptable) {
 				return;
 			}
 			if (engine::scene::CameraSubjectRoot(store, active->Entity) != engine::ecs::NULL_ENTITY) {
@@ -659,46 +660,27 @@ namespace client {
 			if (!store.HasResource<engine::scene::ControllerState>()) {
 				store.SetResource(engine::scene::ControllerState{});
 			}
-			if (!store.HasResource<engine::scene::CameraController>()) {
-				store.SetResource(engine::scene::CameraController{});
-			}
 		}
 
-		// The camera and character systems, installed together.
+		// The character systems and the local player's input.
 		//
 		// **The ground check is the client's rather than `scene`'s**, and that is
 		// the tier doing its job: `scene` may not link `physics`, so
 		// `StepCharacters` reads `Humanoid::Grounded` and this is what writes it.
 		// The same split `replication::DistancePriority::Blocked` already has -
 		// the arithmetic there, the query here.
+		//
+		// **No camera here.** The default `PlayerModule`'s `CameraController`
+		// places the camera from `RunService:BindToRenderStep`, and a world with
+		// `LoadDefaultPlayerScripts` off has no camera control at all.
 		void InstallControls(Store &store, Scheduler &scheduler) {
 			InstallInputResources(store);
 
-			// **Camera control in `PreRender` and character control in
-			// `Simulation`**, which is not an inconsistency. A camera is
-			// presentation - it should turn at frame rate, because a mouse moves
-			// at frame rate and a camera locked to the tick judders. A character
-			// moves a body the physics step integrates, so it has to be on the
-			// tick or two players at different frame rates would move at different
-			// speeds.
-			scheduler.Add("camera-control", Phase::PreRender, [](Store &world) {
-				(void)engine::scene::UpdateCameraControl(world);
-				(void)engine::scene::FollowOwnCharacter(world);
-
-				// **Between the two, and that is the whole reason it is not a
-				// separate scheduler entry.** It has to run after
-				// `UpdateCameraControl` has settled the player's own distance
-				// for this frame and before `PlaceCamera` reads
-				// `CameraController::OccludedDistance` - two scheduler
-				// entries in one phase have no ordering promise, and a lambda
-				// does.
-				(void)engine::physics::UpdatePoppercam(world);
-
-				(void)engine::scene::PlaceCamera(world);
-			});
-
+			// What the control script asked for, written as the local player's
+			// intent on the tick, so two players at different frame rates move
+			// at the same speed.
 			scheduler.Add("character-control", Phase::PreSimulation, [](Store &world) {
-				(void)engine::scene::UpdateCharacterControl(world);
+				(void)engine::scene::ApplyLocalIntent(world);
 				if (auto *input = world.ResourceMutable<engine::scene::InputState>(); input != nullptr) {
 					input->ConsumeKeyTaps();
 				}
@@ -908,19 +890,14 @@ namespace client {
 		// **Before the collection, and it was not.** Everything these two
 		// install in `PreRender` produces what the draw list is built *from*:
 		// `character.pose` puts a rig's limbs on its root, `resolve-attachments`
-		// puts an emitter where its part is, `camera-control` settles the eye
-		// the surfaces were just aimed at. A phase runs its systems in the order
-		// they were added, so with these registered after `collect-instances`
-		// every one of them was published a frame late - a character's limbs
-		// drawn where the root was last frame, which is the judder that reads as
-		// a rig lagging its own body. The collection dependencies below now
-		// state that ordering directly.
-		//
-		// Three comments already asserted this order and none of them was true:
-		// the `PreRender` half of `resolve-attachments` says "first in this
-		// phase", `physics::RegisterCharacterSystems` says the pose runs before
-		// the draw list is built, and `camera-control` says `PlaceCamera` sees
-		// this frame's distance.
+		// puts an emitter where its part is. A phase runs its systems in the
+		// order they were added, so with these registered after
+		// `collect-instances` every one of them was published a frame late - a
+		// character's limbs drawn where the root was last frame, which is the
+		// judder that reads as a rig lagging its own body. The collection
+		// dependencies below now state that ordering directly. The camera script
+		// places the eye in `script-render-stepped`, which orders itself before
+		// `aim-surface-cameras`.
 		InstallEffectsPresentation(store, scheduler);
 		InstallControls(store, scheduler);
 		engine::scene::RegisterAnimationClockSystem(scheduler);

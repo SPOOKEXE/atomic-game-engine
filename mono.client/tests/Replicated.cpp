@@ -27,6 +27,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/content/Materials.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/testing/Suite.hpp>
@@ -248,7 +249,8 @@ TEST_CASE(
 }
 
 TEST_CASE(
-	"predicted body and humanoid camera share fractional tick movement", "[client][prediction][camera]"
+	"predicted body and its published drawn root share fractional tick movement",
+	"[client][prediction][camera]"
 ) {
 	Replica replica;
 	auto &store = replica.World;
@@ -272,21 +274,26 @@ TEST_CASE(
 	const auto authority = store.Get<Transform>(root)->Frame;
 	store.SetFrame(tickSeconds / 4, .25f);
 	replica.Systems.RunPhases(store, Phase::PreRender, Phase::PreRender);
+	// What the camera script follows through `GetRenderCFrame`, for every
+	// way of naming the body.
+	const auto drawnSubject = [&] {
+		engine::core::CFrame frame;
+		REQUIRE(engine::scene::RenderFrameOf(store, engine::scene::CameraSubjectRoot(store, camera), frame));
+		return frame.Position;
+	};
 	const float bodyQuarter = replica.Drawn();
-	const auto eyeQuarter = store.Get<Transform>(camera)->Frame.Position;
+	const auto eyeQuarter = drawnSubject();
 	store.SetFrame(tickSeconds / 2, .75f);
 	replica.Systems.RunPhases(store, Phase::PreRender, Phase::PreRender);
 	const float expectedStep = prediction->Linear.X * tickSeconds * .5f;
 	CHECK(replica.Drawn() - bodyQuarter == Approx(expectedStep).margin(.00001));
-	CHECK(
-		store.Get<Transform>(camera)->Frame.Position.X - eyeQuarter.X == Approx(expectedStep).margin(.00001)
-	);
+	CHECK(drawnSubject().X - eyeQuarter.X == Approx(expectedStep).margin(.00001));
 	CHECK(prediction->Frame.Position == baseline.Position);
 	CHECK(prediction->AuthorityTick == 1);
 	CHECK(store.Get<Transform>(root)->Frame.Position == authority.Position);
 }
 
-TEST_CASE("prediction correction shares one bounded body and camera pose", "[client][prediction][camera]") {
+TEST_CASE("prediction correction shares one bounded body and drawn root", "[client][prediction][camera]") {
 	Replica replica;
 	auto &store = replica.World;
 	CHECK_FALSE(client::PresentedPlayerPrediction(store));
@@ -303,7 +310,13 @@ TEST_CASE("prediction correction shares one bounded body and camera pose", "[cli
 	store.SetFrame(step, 0);
 	replica.Systems.RunPhases(store, Phase::PreRender, Phase::PreRender);
 	const float before = replica.Drawn();
-	const float eye = store.Get<Transform>(camera)->Frame.Position.X;
+	// The drawn root the camera script follows.
+	const auto drawnX = [&] {
+		engine::core::CFrame frame;
+		REQUIRE(engine::scene::RenderFrameOf(store, engine::scene::CameraSubjectRoot(store, camera), frame));
+		return frame.Position.X;
+	};
+	const float eye = drawnX();
 	client::ReconcileLocalPlayerPrediction(store, 2, {});
 	CHECK(store.Resource<client::LocalPlayerPrediction>()->Frame.Position.X == Approx(0));
 	CHECK(client::PresentedPlayerPrediction(store)->Position.X == Approx(before));
@@ -311,7 +324,7 @@ TEST_CASE("prediction correction shares one bounded body and camera pose", "[cli
 	replica.Systems.RunPhases(store, Phase::PreRender, Phase::PreRender);
 	const float movement = replica.Drawn() - before;
 	CHECK(movement >= 16 * step * .49f);
-	CHECK(store.Get<Transform>(camera)->Frame.Position.X - eye == Approx(movement));
+	CHECK(drawnX() - eye == Approx(movement));
 	CHECK(replica.Drawn() == Approx(client::PresentedPlayerPrediction(store)->Position.X));
 	CHECK(store.Get<Transform>(root)->Frame.Position.X == Approx(0));
 
@@ -382,7 +395,8 @@ TEST_CASE("replica presentation preserves a cleared current camera", "[client][c
 }
 
 TEST_CASE(
-	"local prediction respects scripted and unrelated camera subjects", "[client][prediction][camera]"
+	"local prediction publishes the drawn root and leaves the camera to its script",
+	"[client][prediction][camera]"
 ) {
 	Replica replica;
 	auto &store = replica.World;
@@ -392,13 +406,10 @@ TEST_CASE(
 	const auto other = replica.Spawn();
 	store.Set(other, Transform{CFrame(Vector3{20, 0, 0})});
 	const auto camera = client::AimReplicaViewer(store, CFrame(Vector3{10, 15, 25}), engine::scene::Camera{});
-	const int selection = GENERATE(0, 1, 2, 3);
+	const int selection = GENERATE(0, 1, 2);
 	INFO("camera selection " << selection);
 	const auto target = selection == 0 ? rig.Humanoid : selection == 2 ? other : engine::ecs::NULL_ENTITY;
 	store.Set(camera, engine::scene::CameraSubject{.Target = target, .Automatic = selection == 3});
-	if (selection == 0 || selection == 3)
-		store.ResourceMutable<engine::scene::CameraController>()->Mode =
-			engine::scene::CameraMode::Scriptable;
 	client::ReconcileLocalPlayerPrediction(store, 1, {});
 	auto *prediction = store.ResourceMutable<client::LocalPlayerPrediction>();
 	prediction->Frame = CFrame(Vector3{4, 0, 0});
@@ -416,6 +427,11 @@ TEST_CASE(
 		replica.Systems.RunPhases(store, Phase::PreRender, Phase::PreRender);
 		CHECK(store.Get<Transform>(camera)->Frame.Position == expected.Position);
 		CHECK(store.Get<engine::scene::CameraSubject>(camera)->Target == target);
+		// What the camera script reads through `GetRenderCFrame`.
+		const auto *drawn = store.Resource<engine::scene::RenderPose>();
+		REQUIRE(drawn != nullptr);
+		CHECK(drawn->Root == root);
+		CHECK(drawn->Frame.Position.X > 4.0f);
 	}
 	CHECK(store.Get<Transform>(root)->Frame.Position.X == 0);
 }
@@ -505,50 +521,6 @@ TEST_CASE(
 	CHECK(drawnPosition(remoteRoot) == Approx(30.0f));
 	CHECK(store.Get<Transform>(localRoot)->Frame.Position == Vector3::Zero);
 	CHECK(store.Get<Transform>(remoteRoot)->Frame.Position.X == 30.0f);
-}
-
-TEST_CASE("a replica keeps its third-person camera inside received walls", "[client][replication][camera]") {
-	// The authority sends the wall and the character, but camera placement is
-	// local presentation. A replica therefore needs a query index of its own for
-	// poppercam even though it never advances physics. Without that index and
-	// pass, a small orbit inside a corridor puts the eye through its wall while
-	// the character continues to render correctly.
-	Replica replica;
-
-	const Entity subject = replica.Spawn();
-	replica.World.GetMutable<Transform>(subject)->Frame = CFrame(Vector3{0.0f, 0.0f, 0.0f});
-
-	const Entity wall = replica.Spawn();
-	replica.World.GetMutable<Transform>(wall)->Frame = CFrame(Vector3{0.0f, 1.5f, 6.0f});
-	replica.World.GetMutable<Bounds>(wall)->HalfExtent = Vector3{5.0f, 5.0f, 0.25f};
-	engine::scene::Collider wallCollider;
-	wallCollider.Extent = Vector3{5.0f, 5.0f, 0.25f};
-	replica.World.Set(wall, wallCollider);
-
-	const Entity camera = client::AimReplicaViewer(replica.World, CFrame{}, engine::scene::Camera{});
-	REQUIRE(camera != engine::ecs::NULL_ENTITY);
-	CHECK(replica.World.ClassOf(camera) == engine::ecs::Classes::Find(engine::core::Name("Camera")));
-	CHECK(Store::IsPredicted(camera));
-	CHECK(replica.World.InstanceNameOf(camera) == engine::core::Name("Camera"));
-	CHECK(replica.World.Has<engine::ecs::ClientLocal>(camera));
-	CHECK(replica.World.Has<engine::scene::TransientComponent>(camera));
-
-	auto *controller = replica.World.ResourceMutable<engine::scene::CameraController>();
-	REQUIRE(controller != nullptr);
-	replica.World.Set(camera, engine::scene::CameraSubject{.Target = subject, .Automatic = false});
-	controller->Angles = engine::core::Vector2{0.0f, 0.0f};
-	controller->Distance = 12.0f;
-
-	client::RecordReplicatedTick(replica.World, 1);
-	replica.Draw();
-
-	controller = replica.World.ResourceMutable<engine::scene::CameraController>();
-	REQUIRE(controller != nullptr);
-	REQUIRE(controller->OccludedDistance >= 0.0f);
-	const auto *placed = replica.World.Get<Transform>(camera);
-	REQUIRE(placed != nullptr);
-	CHECK(placed->Frame.Position.Z < 5.75f);
-	CHECK(placed->Frame.Position.Z > 0.0f);
 }
 
 TEST_CASE("what is drawn is interpolated between two received ticks", "[client][replication]") {

@@ -43,7 +43,6 @@ effects.RibbonBuffer | Per-world singleton holding the vertices and per-ribbon r
 effects.Trail | A trail following two attachments: its authored colour, transparency, lifetime and texture, plus the ring of recorded edge points it is drawn from.
 effects.Texture | A tiled image projected onto one face of its parent BasePart, including tile size, offset, colour, transparency and draw order.
 graph.PipelineSet | Per-world singleton holding the named render pipeline documents a game file carried. A legacy load path: `game` reads it once and then removes it.
-physics.PoppercamState | Per-world singleton holding the blocker the camera pass last faded, so the next call clears exactly that one and nothing else.
 physics.PhysicsClock | Per-world singleton physics clock: the step rate, simulated time owed but not yet spent, the running step's length, and which step of the tick it is.
 physics.JointState | Per-world joint solver state: the world frame each joint with no `Attachment1` is pinned to, captured on the first step it is seen. Only these anchors outlive a step.
 physics.PhysicsWorkBudget | Per-world deterministic scheduled physics work limits, shared tick accounting and sticky overload status.
@@ -124,7 +123,6 @@ scene.CloudSource | On a `CloudCompute`: the `WeatherCompute` whose field it dra
 scene.Constraint | A generic six-degree-of-freedom joint between two attachments: a motion mode and a limit per axis, plus the drive target, stiffness, damping and force caps. Each Roblox constraint class is a prototype of this one row.
 scene.JointInstance | The two parts, local C0 and C1 frames, and enabled state shared by legacy rigid joints such as Weld.
 scene.WeldConstraint | A direct rigid link between two parts whose initial relative frame is captured by the physics world.
-scene.CameraController | Resource: how this viewer's own eye is driven - orbit angles and distance, zoom and sensitivity limits, camera mode, the poppercam distance override, and the resolved subject's observed portal transit.
 scene.Character | On a character `Model`: handles to its root part and its `Humanoid`. Controls, tools and camera code all start here; which player keeps it is the `Player`'s roster.
 scene.CharacterChanges | Resource: the ordered queue of possession and roster changes since the last drain, emptied into the `CharacterAdded`, `CharacterRemoving` and `CharacterRosterChanged` script signals.
 scene.CharacterIntent | On a `Humanoid`: what its driver asks for (move, facing, latched jump) and the driver lease (kind, holder, generation). The step consumes it; runtime only and never replicated.
@@ -181,6 +179,9 @@ scene.RosterMember | Tag on a character `Model` some player's roster holds, so `
 scene.PlayerTeam | On a `Player`: which `Team` instance it belongs to. A player on no team simply has no row.
 scene.PlayersService | On the single `Players` service instance: the admission cap, the next auto-assigned user id, the default respawn delay, and whether characters load automatically.
 scene.StarterPlayer | On the `StarterPlayer` service: whether a world without a `PlayerModule` gets the engine defaults, and the `ModuleScript` that drives characters.
+scene.PlayerCameraSettings | On `StarterPlayer` and every `Player` (copied on join): camera zoom limits, `CameraMode` and whether shift lock is allowed. Stored only; the default camera script reads them.
+scene.LocalMoveIntent | Resource on a client: the local player's move, facing and jump request from `Player:Move`, `Player:SetFacingDirection` and `Humanoid.Jump`, with the portal crossing the move was read against. Sent as a move input or applied through the player's lease; never replicated.
+scene.RenderPose | Resource on a predicting client: where its own character's root is drawn this frame, read by `BasePart:GetRenderCFrame`. Never replicated.
 scene.PortalTransit | How many times a body has been through a wormhole and the cumulative map the crossings applied. The wormhole ride writes it and it travels with the body.
 scene.PortalTransitSeen | Which `PortalTransit::Serial` this viewer has already snapped its interpolation for, so one crossing is corrected once and never twice.
 scene.Wormhole | One wormhole mouth: the other mouth it pairs with (this one is side A), the far world's name (which makes the other mouth a stand-in for that world's), the mouth shape and size, and the throat's depth, squash, rim softness and lens radius. Resolved into a bounded pair snapshot the renderer lenses and captures from.

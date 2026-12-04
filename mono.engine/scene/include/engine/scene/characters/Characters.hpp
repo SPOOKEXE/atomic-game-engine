@@ -631,26 +631,6 @@ namespace engine::scene {
 	// @since v0.15
 	core::CFrame FindSpawn(const ecs::Store &store, ecs::Entity player);
 
-	// Points the camera at the local player's own body.
-	//
-	// **One rule, run every frame, rather than a line in `LoadCharacter`.** The
-	// character a viewer follows may appear three different ways: spawned in
-	// this process, arriving over the wire into a replica, or replaced by a
-	// respawn. A camera aimed at the moment of spawning gets the first and
-	// misses the other two - a connected client would follow nothing at all,
-	// because nothing on a client ever calls `LoadCharacter`.
-	//
-	// **The subject is the root and not the model**, because the root is what
-	// the solver moves; `PoseCharacters` puts the model there a phase later, and
-	// a camera a phase behind its own character is visible judder.
-	//
-	// Does nothing where there is no `LocalPlayer`, which is every world an
-	// editor and every test has.
-	//
-	// @param store The world.
-	// @return `true` when the subject changed.
-	bool FollowOwnCharacter(ecs::Store &store);
-
 	// Where a limb sits in its root's frame: the bone's current frame in the
 	// root (`Rest * Transform` up the bone chain) times `Offset`, or `Offset`
 	// alone when the row names no live bone.

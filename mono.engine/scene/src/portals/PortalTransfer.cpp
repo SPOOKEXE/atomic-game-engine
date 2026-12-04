@@ -100,6 +100,7 @@ namespace engine::scene {
 			NetworkOwner,
 			PlayerIdentity,
 			PlayerNetworkComponent,
+			PlayerCameraSettings,
 			ServiceComponent,
 			PortalTransit,
 			BodyIdentity,
@@ -183,6 +184,11 @@ namespace engine::scene {
 				return Finite(value.RespawnTime);
 			else if constexpr (std::is_same_v<T, PlayerNetworkComponent>)
 				return Finite(value.LocalSimulatedNetworkLatency);
+			else if constexpr (std::is_same_v<T, PlayerCameraSettings>)
+				return Finite(value.CameraMinZoomDistance) && Finite(value.CameraMaxZoomDistance) &&
+					   value.CameraMinZoomDistance >= 0 &&
+					   value.CameraMaxZoomDistance >= value.CameraMinZoomDistance &&
+					   value.CameraMode <= PlayerCameraMode::LockFirstPerson;
 			else if constexpr (std::is_same_v<T, Skeleton>)
 				return value.JointCount <= MAX_JOINTS && Finite(value.PoseScale) && value.PoseScale > 0;
 			else if constexpr (std::is_same_v<T, Bone>)

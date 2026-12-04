@@ -182,6 +182,10 @@ namespace engine::script {
 				return JsOf(Context).Actions;
 			}
 
+			RenderStepBindings &RenderSteps() override {
+				return JsOf(Context).RenderSteps;
+			}
+
 			uint64_t NextGuid() override {
 				return JsOf(Context).NextGuid++;
 			}

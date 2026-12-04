@@ -463,6 +463,18 @@ namespace engine::scene {
 		// How far the wheel has turned since the last frame, in notches.
 		float WheelDelta = 0.0f;
 
+		// `UserInputService.MouseDeltaSensitivity`: the scale
+		// `GetMouseDelta` applies. Written by scripts and kept across the
+		// host's per-frame overwrite, like `Behaviour`.
+		float MouseDeltaSensitivity = 1.0f;
+
+		// Pointer motion since the client's scripts last rendered a frame, in
+		// pixels. `LatchPresses` adds each input write's `MouseDelta`, and the
+		// render-stepped barrier clears it, so a camera script that runs once per
+		// presented frame sees every input write's motion even when input is
+		// written more often than frames are presented.
+		core::Vector2 FrameMouseDelta;
+
 		// Which mouse buttons are down, one bit each.
 		uint8_t Buttons = 0;
 
@@ -554,21 +566,19 @@ namespace engine::scene {
 		// no uninitialised bytes.
 		//
 		// **It has to reach the end or it is not doing the job it is here for.**
-		// The members above end at 52 and the type aligns to 8, so four declared
-		// bytes are what stops the compiler inserting four nobody named - and
+		// The members above end at 89 and the type aligns to 8, so seven declared
+		// bytes are what stops the compiler inserting seven nobody named - and
 		// those would be written to a save file by `Column::Write`, which sends
 		// `sizeof(T)` bytes and does not know which of them a member claimed.
 		// This is the only component in the module where that was got wrong
 		// once, and the rest are the reason the rule is worth keeping.
 		//
-		// **Three since `MouseIconEnabled`, the two source fields and
-		// `PressedButtons` took four of the seven**, so `sizeof` has not moved
-		// and no save format has either. That is the whole reason a padding
-		// member is declared rather than left to the compiler: a field added at
-		// the *end* would grow the object and rewrite the layout
-		// `Column::Write` sends, where a field taken out of here costs nothing.
-		// `SIZE_IS_PINNED` in `Input.cpp` is what checks it.
-		uint8_t Reserved[3] = {};
+		// **Seven, because `MouseDeltaSensitivity` and `FrameMouseDelta` grew
+		// the object to 96 on purpose.** Twelve bytes did not fit in the three
+		// that were left. A field taken out of here costs nothing; one added at
+		// the end rewrites the layout `Column::Write` sends. `SIZE_IS_PINNED` in
+		// `Input.cpp` is what checks it.
+		uint8_t Reserved[7] = {};
 
 		// Whether a key is down now.
 		//
@@ -594,7 +604,8 @@ namespace engine::scene {
 			return !Down.Has(key) && Previous.Has(key);
 		}
 
-		// Records this frame's press edges, so a tick can still see them.
+		// Records this frame's press edges, so a tick can still see them, and
+		// adds this write's pointer motion to `FrameMouseDelta`.
 		//
 		// **Called by whoever writes `Down`, once per frame, after it is
 		// filled.** It is the writer's job rather than the reader's because
@@ -611,6 +622,7 @@ namespace engine::scene {
 			// second input path - which is precisely how `PlayLink::PendingJump`
 			// and the client's own latch came to exist side by side.
 			PressedButtons |= static_cast<uint8_t>(Buttons & ~PreviousButtons);
+			FrameMouseDelta = FrameMouseDelta + MouseDelta;
 		}
 
 		// Whether a key went down since a tick last consumed the edges.

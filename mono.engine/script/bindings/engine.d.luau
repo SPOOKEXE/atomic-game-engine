@@ -622,6 +622,9 @@ end
 declare extern type Enum_BorderMode extends EnumItem with
 end
 
+declare extern type Enum_CameraMode extends EnumItem with
+end
+
 declare extern type Enum_CameraType extends EnumItem with
 end
 
@@ -764,6 +767,9 @@ declare extern type Enum_ParticleResponse extends EnumItem with
 end
 
 declare extern type Enum_PassStage extends EnumItem with
+end
+
+declare extern type Enum_RenderPriority extends EnumItem with
 end
 
 declare extern type Enum_ResamplerMode extends EnumItem with
@@ -943,12 +949,18 @@ declare Enum: {
 		Middle: Enum_BorderMode,
 		Inset: Enum_BorderMode,
 	},
+	CameraMode: {
+		Classic: Enum_CameraMode,
+		LockFirstPerson: Enum_CameraMode,
+	},
 	CameraType: {
-		Classic: Enum_CameraType,
-		LockFirstPerson: Enum_CameraType,
-		ShiftLock: Enum_CameraType,
-		Scriptable: Enum_CameraType,
+		Fixed: Enum_CameraType,
+		Attach: Enum_CameraType,
+		Watch: Enum_CameraType,
+		Track: Enum_CameraType,
+		Follow: Enum_CameraType,
 		Custom: Enum_CameraType,
+		Scriptable: Enum_CameraType,
 	},
 	ClothAnchorRegion: {
 		Point: Enum_ClothAnchorRegion,
@@ -1338,6 +1350,13 @@ declare Enum: {
 	PassStage: {
 		Lighting: Enum_PassStage,
 		Transparent: Enum_PassStage,
+	},
+	RenderPriority: {
+		First: Enum_RenderPriority,
+		Input: Enum_RenderPriority,
+		Camera: Enum_RenderPriority,
+		Character: Enum_RenderPriority,
+		Last: Enum_RenderPriority,
 	},
 	ResamplerMode: {
 		Default: Enum_ResamplerMode,
@@ -2032,6 +2051,8 @@ declare extern type Instance with
 	function SetLayer(self, index: number, colour: Color3, alpha: number, size: number, acceleration: Vector3): boolean
 	function Break(self): number
 	function SetLocalTransparency(self, value: number): ()
+	function GetPortalTransit(self): (number, CFrame, number)
+	function GetRenderCFrame(self): CFrame
 	function AddVertex(self, position: Vector3, normal: Vector3?, uv: Vector2?): number
 	function AddTriangle(self, a: number, b: number, c: number): number?
 	function RemoveTriangle(self, triangle: number): boolean
@@ -4111,9 +4132,13 @@ declare extern type StarterPack extends Service with
 end
 
 declare extern type StarterPlayer extends Service with
+	CameraMaxZoomDistance: number
+	CameraMinZoomDistance: number
+	CameraMode: Enum_CameraMode
 	CharacterController: Instance
 	read CharacterOutfit: string
 	write CharacterOutfit: string?
+	DevEnableMouseLock: boolean
 	LoadDefaultPlayerScripts: boolean
 end
 
@@ -4164,7 +4189,11 @@ end
 -- this player on the wire.
 declare extern type Player extends Instance with
 	read Backpack: Instance
+	CameraMaxZoomDistance: number
+	CameraMinZoomDistance: number
+	CameraMode: Enum_CameraMode
 	Character: Instance
+	DevEnableMouseLock: boolean
 	read DisplayName: string
 	write DisplayName: string?
 	LocalSimulatedNetworkLatency: number
@@ -4179,6 +4208,10 @@ declare extern type Player extends Instance with
 	function AddCharacter(self, character: Model): boolean
 	function RemoveCharacter(self, character: Model): boolean
 	function SetActiveCharacter(self, character: Model?): boolean
+	-- The local player's move request on its own client; on the authority, it steers the active character.
+	function Move(self, direction: Vector3, relativeToCamera: boolean?): ()
+	-- The local player's facing request, sent with its moves. Zero faces the walk.
+	function SetFacingDirection(self, direction: Vector3): ()
 end
 
 declare extern type Team extends Instance with
@@ -5174,6 +5207,11 @@ declare extern type RunService with
 	-- belong to somebody else. A single-player process is a server whose
 	-- client-side world is still a replica.
 	function IsReplica(self): boolean
+	-- Runs fn(delta) once per presented frame on a client, lowest priority first
+	-- (Enum.RenderPriority: First 0, Input 100, Camera 200, Character 300, Last
+	-- 2000), before RenderStepped fires. Rebinding a name replaces it.
+	function BindToRenderStep(self, name: string, priority: number | Enum_RenderPriority, fn: (delta: number) -> ()): ()
+	function UnbindFromRenderStep(self, name: string): ()
 end
 
 -- Copied accepted weather values in the named physical units. Tick and Epoch are exact decimal

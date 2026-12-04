@@ -30,6 +30,7 @@
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/characters/Tools.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
@@ -222,6 +223,7 @@ namespace engine::scene::part_detail {
 	PropertyDescriptor HumanoidRootPartProperty();
 	PropertyDescriptor CameraSubjectProperty();
 	PropertyDescriptor CameraTypeProperty();
+	PropertyDescriptor CameraSubjectAutomaticProperty();
 	PropertyDescriptor FieldOfViewProperty();
 	PropertyDescriptor GpuParticleLayersProperty();
 	PropertyDescriptor SurfaceEffectProperty();

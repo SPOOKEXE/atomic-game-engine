@@ -59,6 +59,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/content/Materials.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
@@ -2449,6 +2450,11 @@ namespace client {
 		// resource and nowhere else.
 		const uint8_t buttonTaps = state->PressedButtons;
 
+		// A script's sensitivity, and the motion the frame's scripts have not
+		// read yet, survive for the pointer mode's reason.
+		const float sensitivity = state->MouseDeltaSensitivity;
+		const engine::core::Vector2 unread = state->FrameMouseDelta;
+
 		*state = Input.State();
 		// While a TextBox has the keyboard, keys are typing: nobody moves and
 		// no `InputBegan` fires for them. Escape and Return still reach the
@@ -2458,6 +2464,8 @@ namespace client {
 		state->MouseIconEnabled = wantedIcon;
 		state->Pressed = taps;
 		state->PressedButtons = buttonTaps;
+		state->MouseDeltaSensitivity = sensitivity;
+		state->FrameMouseDelta = unread;
 
 		// Latched here, where every frame is seen. This used to set a private
 		// `PendingJump` on the client, which `SubmitMove` then had to merge back
@@ -2465,7 +2473,6 @@ namespace client {
 		// `scene::InputState`. `LatchPresses` is that latch for every key, in
 		// the state both the client and the studio already share.
 		state->LatchPresses();
-		engine::scene::LatchCameraInput(store);
 
 		if (auto *controllers = store.ResourceMutable<engine::scene::ControllerState>();
 			controllers != nullptr) {
@@ -2531,29 +2538,11 @@ namespace client {
 				engine::scene::CharacterOf(store, local->Instance) == engine::ecs::NULL_ENTITY)
 				return;
 
-			// The same arithmetic a single-player character uses, which is what
-			// `scene::ReadMoveIntent` was split out for: W has to mean "away
-			// from the camera" on a client exactly as it does everywhere else,
-			// and the camera it is relative to is this world's.
-			const engine::scene::MoveIntent intent = engine::scene::ReadMoveIntent(store);
-			move.Direction = intent.Direction;
-			move.Jump = intent.Jump;
-			move.StepSeconds = store.Time().Delta;
-			move.FacingDirection = engine::game::ShiftLockFacingOf(store, local->Instance);
-			// Stamped with the possession this view holds, so the host drops
-			// what was read against a body the player has since left.
-			move.PossessionRevision = engine::scene::PossessionRevisionOf(store, local->Instance);
-			// The crossing this view has followed, so the host can turn a
-			// direction read before the view learned of a newer one.
-			if (const auto *view = store.Resource<engine::scene::CameraController>()) {
-				const glm::quat seen = view->TransitFrame.Rotation();
-				move.HasTransit = true;
-				move.TransitSerial = view->SeenTransit;
-				move.TransitRotation[0] = seen.x;
-				move.TransitRotation[1] = seen.y;
-				move.TransitRotation[2] = seen.z;
-				move.TransitRotation[3] = seen.w;
-			}
+			// What the control script asked for this tick (`Player:Move`,
+			// `Player:SetFacingDirection`, `Humanoid.Jump`), stamped with the
+			// possession this view holds and the crossing it read the direction
+			// against.
+			move = engine::game::ReadLocalMove(store, local->Instance);
 
 			tick = store.Time().Tick;
 		});
@@ -2583,6 +2572,7 @@ namespace client {
 			// anything, and forgetting the jump there is the dropped press this
 			// latch exists to prevent.
 			Universe_->Enter(Replicated, [](engine::ecs::Store &store) {
+				engine::scene::ConsumeLocalJump(store);
 				if (auto *input = store.ResourceMutable<engine::scene::InputState>(); input != nullptr) {
 					input->ConsumeKeyTaps();
 				}

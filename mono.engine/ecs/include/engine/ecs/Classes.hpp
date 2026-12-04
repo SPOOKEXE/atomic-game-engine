@@ -244,6 +244,13 @@ namespace engine::ecs {
 		// Store::SetProperty enforces both this opt-in and the predicted index range.
 		bool PredictedWritable = false;
 
+		// Allows runtime writes on any live instance in a replica, because the
+		// setter writes only client-local state and never the instance's
+		// replicated rows. `Humanoid.Jump` is the one: on the local player's
+		// active character it latches the client's own jump request. The setter
+		// refuses what it cannot keep local.
+		bool ReplicaLocalWrite = false;
+
 		// False for a property a *script* may not touch, in either direction.
 		//
 		// **A different question from `Writable`, and the difference is who is

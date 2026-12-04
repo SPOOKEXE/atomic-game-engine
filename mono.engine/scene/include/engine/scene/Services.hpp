@@ -199,6 +199,38 @@ namespace engine::scene {
 		uint8_t Reserved[7] = {};
 	};
 
+	// `Player.CameraMode`: `Classic` lets the camera script zoom between third
+	// and first person, `LockFirstPerson` keeps it in first person.
+	//
+	// @since v0.26
+	enum class PlayerCameraMode : uint8_t {
+		Classic = 0,
+		LockFirstPerson = 1,
+	};
+
+	// The camera settings a game authors on `StarterPlayer` and every `Player`
+	// receives a copy of on join, as Roblox does. The engine only stores them;
+	// the default `CameraController` script reads the local player's copy.
+	//
+	// @since v0.26
+	struct PlayerCameraSettings {
+		// The closest the camera may zoom, in metres. At this distance the
+		// default camera is in first person.
+		float CameraMinZoomDistance = 0.5f;
+
+		// The furthest the camera may zoom, in metres.
+		float CameraMaxZoomDistance = 400.0f;
+
+		// Whether the camera may leave first person.
+		PlayerCameraMode CameraMode = PlayerCameraMode::Classic;
+
+		// Whether the player may toggle shift lock.
+		bool DevEnableMouseLock = true;
+
+		// Explicit padding, so a save and a delta carry no unwritten bytes.
+		uint8_t Reserved[2] = {};
+	};
+
 	// Who one occupant is, held on the `Player`.
 	//
 	// **Separate from `PlayerCharacters` because the two have different

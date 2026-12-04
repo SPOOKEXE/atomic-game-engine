@@ -29,6 +29,7 @@
 #include <engine/script/EditableMeshJobs.hpp>
 #include <engine/script/InputEdges.hpp>
 #include <engine/script/NodeGraphService.hpp>
+#include <engine/script/RenderSteps.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/Scope.hpp>
 #include <engine/script/ScriptCall.hpp>
@@ -161,6 +162,9 @@ namespace engine::script {
 		// not bind the service at all until the rule had one implementation -
 		// see `Actions.hpp`.
 		ActionStack Actions;
+
+		// `RunService:BindToRenderStep`'s functions. See `RenderSteps.hpp`.
+		RenderStepBindings RenderSteps;
 
 		// How many GUIDs `HttpService.GenerateGUID` has handed out.
 		//

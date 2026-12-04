@@ -180,7 +180,7 @@ TEST_CASE("standalone startup source controls the native local camera", "[client
 	CHECK_FALSE(store.Has<engine::ecs::ClientLocal>(camera));
 	CHECK_FALSE(store.Has<engine::scene::TransientComponent>(camera));
 	CHECK(store.ParentOf(camera) == engine::scene::WorkspaceOf(store));
-	CHECK(store.Resource<engine::scene::CameraController>()->Mode == engine::scene::CameraMode::Scriptable);
+	CHECK(store.Get<engine::scene::Camera>(camera)->Type == engine::scene::CameraType::Scriptable);
 
 	for (int tick = 0; tick < 30; ++tick) {
 		systems.Tick(store, 1.0f / 60);

@@ -521,6 +521,7 @@ declare namespace Enum {
 	interface AutomaticSize extends EnumItem { readonly __enum: "AutomaticSize"; }
 	interface Axis extends EnumItem { readonly __enum: "Axis"; }
 	interface BorderMode extends EnumItem { readonly __enum: "BorderMode"; }
+	interface CameraMode extends EnumItem { readonly __enum: "CameraMode"; }
 	interface CameraType extends EnumItem { readonly __enum: "CameraType"; }
 	interface ClothAnchorRegion extends EnumItem { readonly __enum: "ClothAnchorRegion"; }
 	interface ClothEdge extends EnumItem { readonly __enum: "ClothEdge"; }
@@ -569,6 +570,7 @@ declare namespace Enum {
 	interface ParticleOrientation extends EnumItem { readonly __enum: "ParticleOrientation"; }
 	interface ParticleResponse extends EnumItem { readonly __enum: "ParticleResponse"; }
 	interface PassStage extends EnumItem { readonly __enum: "PassStage"; }
+	interface RenderPriority extends EnumItem { readonly __enum: "RenderPriority"; }
 	interface ResamplerMode extends EnumItem { readonly __enum: "ResamplerMode"; }
 	interface RibbonTool extends EnumItem { readonly __enum: "RibbonTool"; }
 	interface ScaleType extends EnumItem { readonly __enum: "ScaleType"; }
@@ -670,12 +672,18 @@ declare namespace Enum {
 		readonly Middle: BorderMode;
 		readonly Inset: BorderMode;
 	};
+	const CameraMode: {
+		readonly Classic: CameraMode;
+		readonly LockFirstPerson: CameraMode;
+	};
 	const CameraType: {
-		readonly Classic: CameraType;
-		readonly LockFirstPerson: CameraType;
-		readonly ShiftLock: CameraType;
-		readonly Scriptable: CameraType;
+		readonly Fixed: CameraType;
+		readonly Attach: CameraType;
+		readonly Watch: CameraType;
+		readonly Track: CameraType;
+		readonly Follow: CameraType;
 		readonly Custom: CameraType;
+		readonly Scriptable: CameraType;
 	};
 	const ClothAnchorRegion: {
 		readonly Point: ClothAnchorRegion;
@@ -1065,6 +1073,13 @@ declare namespace Enum {
 	const PassStage: {
 		readonly Lighting: PassStage;
 		readonly Transparent: PassStage;
+	};
+	const RenderPriority: {
+		readonly First: RenderPriority;
+		readonly Input: RenderPriority;
+		readonly Camera: RenderPriority;
+		readonly Character: RenderPriority;
+		readonly Last: RenderPriority;
 	};
 	const ResamplerMode: {
 		readonly Default: ResamplerMode;
@@ -1844,6 +1859,8 @@ declare interface Instance {
 	SetLayer(index: number, colour: Color3, alpha: number, size: number, acceleration: Vector3): boolean;
 	Break(): number;
 	SetLocalTransparency(value: number): void;
+	GetPortalTransit(): [number, CFrame, number];
+	GetRenderCFrame(): CFrame;
 	AddVertex(position: Vector3, normal?: Vector3, uv?: Vector2): number;
 	AddTriangle(a: number, b: number, c: number): number | undefined;
 	RemoveTriangle(triangle: number): boolean;
@@ -3810,8 +3827,12 @@ declare interface StarterPack extends Service {
 }
 
 declare interface StarterPlayer extends Service {
+	CameraMaxZoomDistance: number;
+	CameraMinZoomDistance: number;
+	CameraMode: Enum.CameraMode;
 	CharacterController: Instance;
 	CharacterOutfit: string;
+	DevEnableMouseLock: boolean;
 	LoadDefaultPlayerScripts: boolean;
 }
 
@@ -3849,7 +3870,11 @@ declare interface CharacterService extends Service {
 
 declare interface Player extends Instance {
 	readonly Backpack: Instance;
+	CameraMaxZoomDistance: number;
+	CameraMinZoomDistance: number;
+	CameraMode: Enum.CameraMode;
 	Character: Instance;
+	DevEnableMouseLock: boolean;
 	DisplayName: string;
 	LocalSimulatedNetworkLatency: number;
 	readonly PlayerGui: Instance;
@@ -3863,6 +3888,8 @@ declare interface Player extends Instance {
 	AddCharacter(character: Model): boolean;
 	RemoveCharacter(character: Model): boolean;
 	SetActiveCharacter(character?: Model | null): boolean;
+	Move(direction: Vector3, relativeToCamera?: boolean): void;
+	SetFacingDirection(direction: Vector3): void;
 }
 
 declare interface Team extends Instance {
@@ -4014,6 +4041,9 @@ declare interface RunService {
 	IsClient(): boolean;
 	IsStudio(): boolean;
 	IsReplica(): boolean;
+	/** Runs `fn(delta)` once per presented frame on a client, lowest priority first, before `RenderStepped`. */
+	BindToRenderStep(name: string, priority: number | Enum.RenderPriority, fn: (delta: number) => void): void;
+	UnbindFromRenderStep(name: string): void;
 }
 
 // One channel's arrivals, handed back by `OpenChannel`. `(message,

@@ -29,6 +29,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -61,6 +62,8 @@ namespace {
 		ecs::Store World{"character.fixture"};
 		ecs::Scheduler Scheduler;
 		ecs::Entity Eye, Root, Humanoid, Entrance, Exit;
+		// How far behind the head `PlaceEye` puts the eye; zero is first person.
+		float Distance = 6;
 		Vector3 NearCentre{0, 4, 0}, FarCentre{100, 4, 0};
 		CFrame Rotation;
 		float Scale;
@@ -143,34 +146,41 @@ namespace {
 			lens.NearPlane = .05f;
 			lens.FarPlane = 64;
 			World.SetResource(scene::ActiveCamera{Eye, static_cast<float>(WIDTH) / HEIGHT});
-			scene::CameraController control;
-			control.Mode = firstPerson ? scene::CameraMode::LockFirstPerson : scene::CameraMode::Classic;
-			control.Distance = firstPerson ? 0 : 6;
-			control.HeadHeight = 1.5f;
-			control.Basis = CFrame::Angles(0, 0, .17f);
-			World.SetResource(control);
+			Distance = firstPerson ? 0 : 6;
 			World.SetResource(scene::InputState{});
-			REQUIRE(scene::FollowOwnCharacter(World));
-			REQUIRE(scene::PlaceCamera(World));
+			// What the camera script's automatic subject does for a local player.
+			REQUIRE(World.SetProperty(Eye, core::Name("CameraSubject"), &Humanoid, sizeof(Humanoid)));
+			PlaceEye();
 			ecs::Entity selected;
 			REQUIRE(World.GetProperty(Eye, core::Name("CameraSubject"), &selected, sizeof(selected)));
 			REQUIRE(selected == Humanoid);
 			REQUIRE_FALSE(World.Has<scene::Transform>(Humanoid));
 			REQUIRE(scene::CameraSubjectRoot(World, Eye) == Root);
 		}
+		// The eye the default camera script places: on the head in first person,
+		// `Distance` behind it otherwise, turned with the body so it follows the
+		// root through a portal, rolled slightly so a mapped basis shows.
+		void PlaceEye() {
+			const CFrame root = World.Get<scene::Transform>(Root)->Frame;
+			const CFrame orientation = CFrame(Vector3{}, root.Rotation()) * CFrame::Angles(0, 0, .17f);
+			const Vector3 head = root.Position + root.UpVector() * 1.5f;
+			World.Set(
+				Eye,
+				scene::Transform{CFrame(head - orientation.LookVector() * Distance, orientation.Rotation())}
+			);
+		}
 		void Present() {
 			World.SetFrame(STEP, 1);
-			(void)scene::UpdateCameraControl(World);
-			(void)physics::UpdatePoppercam(World);
-			REQUIRE(scene::PlaceCamera(World));
+			PlaceEye();
 			(void)scene::PoseCharacters(World);
 			(void)scene::AimSurfaceCameras(World);
 			(void)scene::SyncRendered(World);
 			render::CollectInstances(World);
 		}
 		void Tick(bool moving) {
-			World.ResourceMutable<scene::InputState>()->Down.Set(scene::KeyCode::W, moving);
-			(void)scene::UpdateCharacterControl(World);
+			// What `Player:Move(forward, true)` records for the local player.
+			REQUIRE(scene::SetLocalMove(World, Vector3{0, 0, moving ? -1.0f : 0.0f}, true));
+			(void)scene::ApplyLocalIntent(World);
 			Scheduler.Tick(World, STEP);
 			Present();
 		}

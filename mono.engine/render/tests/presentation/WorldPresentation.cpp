@@ -25,6 +25,7 @@
 #include <engine/scene/cameras/Visibility.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -65,11 +66,25 @@ TEST_CASE(
 	replica.Set(camera, scene::CameraSubject{.Target = rig.Humanoid, .Automatic = false});
 	replica.SetResource(scene::ActiveCamera{camera});
 	replica.SetResource(scene::LocalPlayer{player});
-	scene::CameraController controller;
-	controller.Mode = scene::CameraMode::LockFirstPerson;
-	replica.SetResource(controller);
+	// First person is an eye at the followed head, wherever a camera script
+	// put it; `back` metres behind it is third person.
+	const auto placeEye = [&](float back) {
+		core::CFrame drawn;
+		const auto root = scene::CameraSubjectRoot(replica, camera);
+		if (root == ecs::NULL_ENTITY || !scene::RenderFrameOf(replica, root, drawn)) return;
+		replica.Set(
+			camera,
+			scene::Transform{
+				core::CFrame(drawn.Position + drawn.UpVector() * 1.5f + core::Vector3{0, 0, back})
+			}
+		);
+	};
+	const auto select = [&](render::View &into) {
+		placeEye(0.0f);
+		render::SelectFirstPersonBody(replica, into);
+	};
 	render::View view;
-	render::SelectFirstPersonBody(replica, view);
+	select(view);
 	CHECK(view.EyeRig == rig.Root.Id);
 	REQUIRE(view.EyePlayer == 91);
 	REQUIRE(scene::PrepareCameraCharacterHold(replica, player, core::CFrame{}));
@@ -79,7 +94,7 @@ TEST_CASE(
 	REQUIRE(scene::ActivateCameraCharacterHold(replica));
 	const auto held = *replica.Resource<scene::CameraCharacterHold>();
 	CHECK(replica.GetFullName(held.Root) != replica.GetFullName(rig.Root));
-	render::SelectFirstPersonBody(replica, view);
+	select(view);
 	CHECK(view.EyeRig == rig.Root.Id);
 	CHECK(view.EyePlayer == 91);
 	render::ResolveEyeBody(authority, view);
@@ -87,13 +102,13 @@ TEST_CASE(
 
 	SECTION("retired source root preserves identity") {
 		replica.DestroyInstance(rig.Root);
-		render::SelectFirstPersonBody(replica, view);
+		select(view);
 		CHECK(view.EyeRig == held.Root.Id);
 		CHECK(view.EyePlayer == 91);
 		scene::CameraBodyPose retainedPose;
 		retainedPose.SourceRoot = held.SourceRoot;
 		replica.SetResource(std::move(retainedPose));
-		render::SelectFirstPersonBody(replica, view);
+		select(view);
 		CHECK(view.EyeRig == held.SourceRoot.Id);
 		CHECK(view.EyePlayer == 91);
 		render::ResolveEyeBody(authority, view);
@@ -107,17 +122,15 @@ TEST_CASE(
 	}
 	SECTION("changed subject clears the player identity") {
 		replica.Set(camera, scene::CameraSubject{});
-		render::SelectFirstPersonBody(replica, view);
+		select(view);
 		CHECK(view.EyeRig == 0);
 		CHECK_FALSE(view.EyePlayer);
 	}
-	SECTION("third-person and scriptable cameras show the body") {
-		for (const auto mode : {scene::CameraMode::Classic, scene::CameraMode::Scriptable}) {
-			replica.ResourceMutable<scene::CameraController>()->Mode = mode;
-			render::SelectFirstPersonBody(replica, view);
-			CHECK(view.EyeRig == 0);
-			CHECK_FALSE(view.EyePlayer);
-		}
+	SECTION("an eye away from the head shows the body") {
+		placeEye(5.0f);
+		render::SelectFirstPersonBody(replica, view);
+		CHECK(view.EyeRig == 0);
+		CHECK_FALSE(view.EyePlayer);
 	}
 	SECTION("unavailable player clears a previous resolution") {
 		view.EyePlayer = 92;

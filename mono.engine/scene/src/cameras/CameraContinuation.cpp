@@ -7,6 +7,7 @@
 #include <engine/scene/cameras/CameraContinuation.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Controls.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -22,52 +23,24 @@ namespace engine::scene {
 		}
 
 		bool Valid(const CameraContinuation &value) {
-			const auto &c = value.Control;
-			const float lengths[] = {
-				c.Distance,
-				c.MinimumDistance,
-				c.FirstPersonTolerance,
-				c.MaximumDistance,
-				c.ZoomStep,
-				c.KeyZoomSpeed,
-				c.HeadHeight,
-				c.ShoulderOffset
-			};
-			for (const float length : lengths) {
-				if (!std::isfinite(length) || length < 0.0f) return false;
-			}
 			return (!value.SubjectCleared || !value.Automatic) && FiniteFrame(value.Frame) &&
-				   FiniteFrame(c.Basis) && c.Basis.Position == core::Vector3::Zero &&
-				   std::isfinite(c.Angles.X) && std::isfinite(c.Angles.Y) && std::isfinite(c.Sensitivity) &&
-				   c.Sensitivity >= 0.0f && std::isfinite(c.OccludedDistance) &&
-				   c.MinimumDistance <= c.MaximumDistance &&
-				   static_cast<unsigned>(c.Mode) <= static_cast<unsigned>(CameraMode::Scriptable) &&
 				   std::isfinite(value.Lens.FieldOfViewRadians) && value.Lens.FieldOfViewRadians > 0 &&
 				   value.Lens.FieldOfViewRadians < std::numbers::pi_v<float> &&
 				   std::isfinite(value.Lens.NearPlane) && value.Lens.NearPlane > 0 &&
-				   std::isfinite(value.Lens.FarPlane) && value.Lens.FarPlane > value.Lens.NearPlane;
-		}
-
-		void ClearTransit(CameraController &control) {
-			control.TransitSubject = ecs::NULL_ENTITY;
-			control.SeenTransit = 0;
-			control.TransitFrame = {};
-			control.TransitScale = 1.0f;
-			std::fill(std::begin(control.Reserved), std::end(control.Reserved), uint8_t{0});
+				   std::isfinite(value.Lens.FarPlane) && value.Lens.FarPlane > value.Lens.NearPlane &&
+				   static_cast<unsigned>(value.Lens.Type) <= static_cast<unsigned>(CameraType::Scriptable);
 		}
 	}
 
 	std::optional<CameraContinuation> CaptureCameraContinuation(const ecs::Store &store) {
 		const auto *active = store.Resource<ActiveCamera>();
-		const auto *control = store.Resource<CameraController>();
-		if (active == nullptr || control == nullptr) return std::nullopt;
+		if (active == nullptr) return std::nullopt;
 		const auto *frame = store.Get<Transform>(active->Entity);
 		const auto *lens = store.Get<Camera>(active->Entity);
 		const auto *subject = store.Get<CameraSubject>(active->Entity);
 		if (frame == nullptr || lens == nullptr || subject == nullptr) return std::nullopt;
-		CameraContinuation value{*lens, frame->Frame, *control, subject->Automatic, {}};
+		CameraContinuation value{*lens, frame->Frame, subject->Automatic, {}};
 		value.SubjectCleared = !subject->Automatic && subject->Target == ecs::NULL_ENTITY;
-		ClearTransit(value.Control);
 		return Valid(value) ? std::optional{value} : std::nullopt;
 	}
 
@@ -78,21 +51,8 @@ namespace engine::scene {
 			return false;
 		CameraContinuation mapped = camera;
 		mapped.Frame = through.Place(camera.Frame).Orthonormalize();
-		auto &c = mapped.Control;
-		c.Basis =
-			core::CFrame(core::Vector3::Zero, glm::normalize(through.Frame.Rotation() * c.Basis.Rotation()));
-		c.Distance *= through.Scale;
-		c.MinimumDistance *= through.Scale;
-		c.FirstPersonTolerance *= through.Scale;
-		c.MaximumDistance *= through.Scale;
-		c.ZoomStep *= through.Scale;
-		c.KeyZoomSpeed *= through.Scale;
-		c.HeadHeight *= through.Scale;
-		c.ShoulderOffset *= through.Scale;
-		if (c.OccludedDistance >= 0) c.OccludedDistance *= through.Scale;
 		mapped.Lens.NearPlane *= through.Scale;
 		mapped.Lens.FarPlane *= through.Scale;
-		ClearTransit(c);
 		if (!Valid(mapped)) return false;
 		camera = mapped;
 		return true;
@@ -109,18 +69,9 @@ namespace engine::scene {
 				root = humanoid->RootPart;
 		}
 		if (!continuation.SubjectCleared && !store.Has<Transform>(root)) return false;
-		CameraController control = continuation.Control;
-		ClearTransit(control);
-		control.TransitSubject = root;
-		if (const auto *transit = store.Get<PortalTransit>(root)) {
-			control.SeenTransit = transit->Serial;
-			control.TransitFrame = transit->Frame;
-			control.TransitScale = transit->Scale;
-		}
 		store.Set(camera, continuation.Lens);
 		store.Set(camera, Transform{continuation.Frame});
 		store.Set(camera, CameraSubject{.Target = subject, .Automatic = continuation.Automatic});
-		store.SetResource(control);
 		store.SetResource(ActiveCamera{camera});
 		return true;
 	}

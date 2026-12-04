@@ -182,7 +182,7 @@ namespace engine::script {
 							   active->Entity == instance;
 		}
 		if ((clientExecution || store.AdoptOnly()) && !owned && !standaloneCamera &&
-			!(property.PredictedWritable && ecs::Store::IsPredicted(instance)))
+			!(property.PredictedWritable && ecs::Store::IsPredicted(instance)) && !property.ReplicaLocalWrite)
 			return false;
 		if (!owned) return store.SetProperty(instance, property, value, bytes);
 		return store.SetPropertyAuthored(instance, property, value, bytes);

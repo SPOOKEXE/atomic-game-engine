@@ -31,6 +31,7 @@
 #include <engine/script/Codec.hpp>
 #include <engine/script/ComputeJobs.hpp>
 #include <engine/script/Debris.hpp>
+#include <engine/script/RenderSteps.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/Signals.hpp>
 #include <engine/script/Tasks.hpp>
@@ -109,6 +110,10 @@ namespace engine::script {
 		// state whose ordering rules a recording depends on, with the callables
 		// left opaque. See `Actions.hpp`.
 		virtual ActionStack &Actions() = 0;
+
+		// What `RunService:BindToRenderStep` has bound in this VM, for
+		// `Actions`' reason. See `RenderSteps.hpp`.
+		virtual RenderStepBindings &RenderSteps() = 0;
 
 		// The next draw number for `HttpService:GenerateGUID`.
 		//

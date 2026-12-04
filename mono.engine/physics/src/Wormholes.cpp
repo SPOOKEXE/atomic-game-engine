@@ -1012,6 +1012,17 @@ namespace engine::physics {
 		return bodies.size() + owned.size() + captured;
 	}
 
+	namespace {
+		// Where above its root a followed subject's camera arm starts, in metres
+		// before portal scale: the default `CameraController` script's focus.
+		constexpr float CAMERA_HEAD_HEIGHT = 1.5f;
+
+		float CameraHeadHeight(const ecs::Store &store, ecs::Entity subject) {
+			const auto *went = store.Get<scene::PortalTransit>(subject);
+			return CAMERA_HEAD_HEIGHT * (went != nullptr && went->Scale > 0.0f ? went->Scale : 1.0f);
+		}
+	}
+
 	bool TraverseWormholeCameras(ecs::Store &store) {
 		const auto *active = store.Resource<scene::ActiveCamera>();
 		if (active == nullptr || !store.Alive(active->Entity)) return false;
@@ -1024,31 +1035,24 @@ namespace engine::physics {
 			return false;
 		}
 
-		const auto *controller = store.Resource<scene::CameraController>();
+		const auto *lens = store.Get<scene::Camera>(camera);
+		const bool scripted = lens != nullptr && lens->Type == scene::CameraType::Scriptable;
 		const ecs::Entity subject = scene::CameraSubjectRoot(store, camera);
 		const scene::Transform *subjectPlaced = store.Get<scene::Transform>(subject);
-		const bool following = controller != nullptr && controller->Mode != scene::CameraMode::Scriptable &&
-							   subjectPlaced != nullptr;
+		const bool following = !scripted && subjectPlaced != nullptr;
 		if (!following)
-			return MoveTraveller(
-				store,
-				camera,
-				pairs,
-				scene::WormholeRiderKind::Camera,
-				controller != nullptr && controller->Mode == scene::CameraMode::Scriptable
-			);
+			return MoveTraveller(store, camera, pairs, scene::WormholeRiderKind::Camera, scripted);
 
-		// A following eye: the arm from the subject's head to the placed eye,
-		// the same arm poppercam casts (`MarchArm`), so a wall it finds past a
-		// mouth is where this march ends. A subject riding a throat itself
+		// A following eye: the arm from the subject's head to the placed eye.
+		// A subject riding a throat itself
 		// marches from its own throat point. Stateless, so it cannot drift from
 		// the body.
 		store.Remove<scene::WormholeTraveller>(camera);
 		const CFrame intended = placed->Frame;
-		const Vector3 root =
-			store.Has<scene::WormholeRider>(subject)
-				? subjectPlaced->Frame.Position
-				: subjectPlaced->Frame.Position + controller->Basis.UpVector() * controller->HeadHeight;
+		const Vector3 root = store.Has<scene::WormholeRider>(subject)
+								 ? subjectPlaced->Frame.Position
+								 : subjectPlaced->Frame.Position +
+									   subjectPlaced->Frame.UpVector() * CameraHeadHeight(store, subject);
 		const Vector3 arm = intended.Position - root;
 		const double length = arm.Magnitude();
 		std::optional<wormhole::WormholeRider> rider;
@@ -1212,39 +1216,6 @@ namespace engine::physics {
 		return ride.Written;
 	}
 
-	std::optional<ArmThroughMouth> MarchArm(const ecs::Store &store, core::Vector3 from, core::Vector3 to) {
-		const std::vector<Pair> pairs = ResolvePairs(store);
-		if (pairs.empty()) return std::nullopt;
-		const Capture capture = FirstCaptureOf(pairs, from, to);
-		if (capture.Into == nullptr) return std::nullopt;
-		const Vector3 arm = to - from;
-		const double length = arm.Magnitude();
-		ArmThroughMouth result;
-		result.Before = length * capture.Fraction;
-		const double rest = length - result.Before;
-		auto started = StartRider(capture, Along(from, to, capture.Fraction), arm, 1.0);
-		if (!started || !(rest > 0.0)) {
-			result.Throat = rest;
-			return result;
-		}
-		wormhole::WormholeRider rider = started->first;
-		wormhole::RiderAxes axes = started->second;
-		rider.Speed = rest;
-		const wormhole::RiderStep step = wormhole::AdvanceOrientedRider(
-			capture.Into->Shape, rider, axes, 1.0, wormhole::RiderSettings(capture.Into->Shape)
-		);
-		if (!step.Left) {
-			result.Throat = rest;
-			return result;
-		}
-		result.Out = true;
-		result.Beyond = rest * step.RemainingSeconds;
-		result.Throat = rest - result.Beyond;
-		result.ExitAt = PointFromChart(*capture.Into, step.LeftSide, step.Position);
-		result.ExitDirection = VectorFromChart(*capture.Into, step.LeftSide, step.Velocity).Unit();
-		return result;
-	}
-
 	void RegisterWormholeSystems(ecs::Scheduler &scheduler) {
 		scheduler.Add("wormhole.frames", ecs::Phase::PreSimulation, [](ecs::Store &store) {
 			(void)PlaceWormholeFrames(store);
@@ -1263,7 +1234,7 @@ namespace engine::physics {
 			"wormhole.camera",
 			ecs::Phase::PreRender,
 			[](ecs::Store &store) { (void)TraverseWormholeCameras(store); },
-			ecs::SystemOrder{{}, {}, {}, {"camera-control", "character.pose"}}
+			ecs::SystemOrder{{}, {}, {}, {"script-render-stepped", "character.pose"}}
 		);
 	}
 }

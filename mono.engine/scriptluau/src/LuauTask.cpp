@@ -116,6 +116,7 @@ namespace engine::script {
 		for (const CallbackRef reference : dead) {
 			context.Signals.DropCallback(reference);
 			context.Actions.DropCallback(reference);
+			context.RenderSteps.DropCallback(reference);
 			context.Subscriptions.DropCallback(reference);
 			context.Scopes.DropCallback(reference, true);
 			context.Tasks.Cancel(reference);

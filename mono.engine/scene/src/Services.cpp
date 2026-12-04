@@ -822,6 +822,40 @@ namespace engine::scene {
 			return property;
 		}
 
+		// `Player.CameraMode` and `StarterPlayer.CameraMode`, by member name.
+		PropertyDescriptor PlayerCameraModeProperty() {
+			PropertyDescriptor property;
+			property.Name = core::Name("CameraMode");
+			property.Type = PropertyType::Enum;
+			property.EnumName = core::Name("CameraMode");
+			property.Size = sizeof(core::Name);
+			property.Kind = PropertyKind::Computed;
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<PlayerCameraSettings>()});
+			property.Writes = property.Reads;
+			property.Get = [](const Store &store, Entity instance, void *out) -> bool {
+				const auto *settings = store.Get<PlayerCameraSettings>(instance);
+				if (settings == nullptr) return false;
+				const core::Name member = ecs::EnumTable::MemberAt(
+					core::Name("CameraMode"), static_cast<size_t>(settings->CameraMode)
+				);
+				if (!member.IsValid()) return false;
+				*static_cast<core::Name *>(out) = member;
+				return true;
+			};
+			property.Set = [](Store &store, Entity instance, const void *value) -> bool {
+				size_t ordinal = 0;
+				if (!store.Has<PlayerCameraSettings>(instance) ||
+					!ecs::EnumTable::OrdinalOf(
+						core::Name("CameraMode"), *static_cast<const core::Name *>(value), ordinal
+					))
+					return false;
+				store.GetMutable<PlayerCameraSettings>(instance)->CameraMode =
+					static_cast<PlayerCameraMode>(ordinal);
+				return true;
+			};
+			return property;
+		}
+
 		constexpr std::array<std::string_view, 2> AMBIENT_OCCLUSION_QUALITIES{"Full", "Half"};
 
 		// `Lighting.AmbientOcclusionQuality`, by member name. Reads `Full` for a
@@ -927,6 +961,7 @@ namespace engine::scene {
 			const std::array starterPlayerSet{
 				ecs::Components::Of<ServiceComponent>(),
 				ecs::Components::Of<StarterPlayerComponent>(),
+				ecs::Components::Of<PlayerCameraSettings>(),
 			};
 
 			for (const ServiceDesc &desc : SERVICES) {
@@ -964,6 +999,7 @@ namespace engine::scene {
 			const std::array playerSet{
 				ecs::Components::Of<PlayerIdentity>(),
 				ecs::Components::Of<PlayerNetworkComponent>(),
+				ecs::Components::Of<PlayerCameraSettings>(),
 			};
 			const ClassId player = Classes::Register("Player", instance, playerSet);
 
@@ -1080,6 +1116,18 @@ namespace engine::scene {
 			Classes::Property<&StarterPlayerComponent::CharacterController>(
 				starterPlayer, "CharacterController"
 			);
+			// The camera settings, authored on `StarterPlayer` and copied to each
+			// `Player` on join.
+			for (const ClassId owner : {starterPlayer, player}) {
+				Classes::Property<&PlayerCameraSettings::CameraMinZoomDistance>(
+					owner, "CameraMinZoomDistance"
+				);
+				Classes::Property<&PlayerCameraSettings::CameraMaxZoomDistance>(
+					owner, "CameraMaxZoomDistance"
+				);
+				Classes::Computed(owner, PlayerCameraModeProperty());
+				Classes::Property<&PlayerCameraSettings::DevEnableMouseLock>(owner, "DevEnableMouseLock");
+			}
 
 			const ClassId lighting = Classes::Find(core::Name("Lighting"));
 			Classes::Property<&LightingServiceComponent::Ambient>(lighting, "Ambient");
@@ -1911,6 +1959,9 @@ namespace engine::scene {
 		// run time survives a death and one dropped straight into `Backpack`
 		// does not. `Services.hpp` carries the whole sequence.
 		const Entity starterPlayer = ServiceOf(store, Classes::Find(core::Name("StarterPlayer")));
+		if (const auto *camera = store.Get<PlayerCameraSettings>(starterPlayer)) {
+			store.Set(player, *camera);
+		}
 		CloneChildrenInto(
 			store,
 			ServiceUnder(store, starterPlayer, Classes::Find(core::Name("StarterPlayerScripts"))),

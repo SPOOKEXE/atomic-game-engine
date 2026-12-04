@@ -739,24 +739,35 @@ namespace engine::scene::part_detail {
 
 	// `Humanoid.Jump`: whether a jump is latched for the next step.
 	//
-	// Writing `true` latches one through the script lease `Humanoid:Move`
-	// uses, taken implicitly when no other driver holds the humanoid, and
-	// keeps the move already asked for. Writing `false` drops a latched jump
-	// under that lease. A write while another driver holds it changes nothing,
-	// which is not an error: the driver decides. Structural, because the first
-	// write adds the intent row.
+	// On the local player's active character in a world with a `LocalPlayer`
+	// (a client), it is the client's own jump request: `true` holds and latches
+	// one in `LocalMoveIntent`, `false` releases the hold, and the host sends or
+	// applies it. A replica accepts that write and refuses any other.
+	//
+	// Anywhere else, writing `true` latches one through the script lease
+	// `Humanoid:Move` uses, taken implicitly when no other driver holds the
+	// humanoid, and keeps the move already asked for. Writing `false` drops a
+	// latched jump under that lease. A write while another driver holds it
+	// changes nothing, which is not an error: the driver decides. Structural,
+	// because the first write adds the intent row.
 	PropertyDescriptor JumpProperty() {
 		PropertyDescriptor property;
 		property.Name = core::Name("Jump");
 		property.Type = PropertyType::Bool;
 		property.Size = sizeof(bool);
 		property.Kind = PropertyKind::Structural;
+		property.ReplicaLocalWrite = true;
 		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<CharacterIntent>()});
 		property.Writes = property.Reads;
 
 		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
 			if (!store.Has<Humanoid>(instance)) {
 				return false;
+			}
+			if (instance == LocalActiveHumanoid(store)) {
+				const auto *local = store.Resource<LocalMoveIntent>();
+				*static_cast<bool *>(out) = local != nullptr && (local->JumpHeld || local->JumpPending);
+				return true;
 			}
 			*static_cast<bool *>(out) = CommandOf(store, instance).Jump;
 			return true;
@@ -766,12 +777,19 @@ namespace engine::scene::part_detail {
 			if (!store.Has<Humanoid>(instance)) {
 				return false;
 			}
+			const bool jump = *static_cast<const bool *>(value);
+			if (instance == LocalActiveHumanoid(store)) {
+				return SetLocalJump(store, jump);
+			}
+			if (store.AdoptOnly()) {
+				return false;
+			}
 			const uint32_t lease = ImplicitScriptDriver(store, instance);
 			if (lease == 0) {
 				return true;
 			}
 			CharacterIntent *intent = store.GetMutable<CharacterIntent>(instance);
-			if (*static_cast<const bool *>(value)) {
+			if (jump) {
 				return WriteIntent(
 					store, instance, lease, intent->MoveDirection, true, intent->FacingDirection
 				);

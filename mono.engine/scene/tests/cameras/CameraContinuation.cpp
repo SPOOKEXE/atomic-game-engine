@@ -9,6 +9,7 @@
 #include <engine/scene/cameras/CameraContinuation.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -40,7 +41,6 @@ namespace {
 			Eye = World.CreateInstance(scene::CameraClass(), "Eye");
 			World.Set(Eye, scene::CameraSubject{.Target = Humanoid, .Automatic = false});
 			World.SetResource(scene::ActiveCamera{Eye});
-			World.SetResource(scene::CameraController{});
 			World.SetResource(scene::InputState{});
 			World.Set(Root, scene::Transform{CFrame(Vector3{2, 3, -4})});
 		}
@@ -55,35 +55,20 @@ namespace {
 }
 
 TEST_CASE(
-	"a humanoid camera retains roll scale and input through a copied continuation",
+	"a humanoid camera retains its pose, lens and type through a copied continuation",
 	"[scene][camera-continuation]"
 ) {
-	for (const auto mode :
-		 {scene::CameraMode::Classic,
-		  scene::CameraMode::ShiftLock,
-		  scene::CameraMode::LockFirstPerson,
-		  scene::CameraMode::Scriptable}) {
+	for (const auto type : {scene::CameraType::Custom, scene::CameraType::Scriptable}) {
 		for (float scale : {0.25f, 1.0f, 3.0f}) {
-			INFO("mode=" << static_cast<int>(mode) << " scale=" << scale);
+			INFO("type=" << static_cast<int>(type) << " scale=" << scale);
 			Viewer source, destination;
 			source.World.GetMutable<scene::CameraSubject>(source.Eye)->Automatic =
-				mode != scene::CameraMode::ShiftLock;
+				type == scene::CameraType::Custom;
 			REQUIRE_FALSE(source.World.Has<scene::Transform>(source.Humanoid));
-			auto &control = *source.World.ResourceMutable<scene::CameraController>();
-			control.Mode = mode;
-			control.Angles = {0.37f, -0.62f};
-			control.Basis = CFrame::Angles(-0.14f, 0.21f, 0.48f);
-			control.Distance = mode == scene::CameraMode::LockFirstPerson ? 0.0f : 7.0f;
-			control.OccludedDistance = mode == scene::CameraMode::LockFirstPerson ? -1.0f : 5.0f;
-			control.HeadHeight = 1.7f;
-			control.ShoulderOffset = 0.8f;
-			if (mode == scene::CameraMode::Scriptable)
-				source.World.Set(
-					source.Eye,
-					scene::Transform{CFrame(Vector3{11, 12, 13}) * CFrame::Angles(0.7f, -1.2f, 0.9f)}
-				);
-			else
-				REQUIRE(scene::PlaceCamera(source.World));
+			source.World.GetMutable<scene::Camera>(source.Eye)->Type = type;
+			source.World.Set(
+				source.Eye, scene::Transform{CFrame(Vector3{11, 12, 13}) * CFrame::Angles(0.7f, -1.2f, 0.9f)}
+			);
 			const CFrame before = source.World.Get<scene::Transform>(source.Eye)->Frame;
 			const Vector3 sourceRoot = source.World.Get<scene::Transform>(source.Root)->Frame.Position;
 			scene::PortalTransform seam{
@@ -91,14 +76,8 @@ TEST_CASE(
 			};
 			auto captured = scene::CaptureCameraContinuation(source.World);
 			REQUIRE(captured);
-			CHECK(captured->Control.TransitSubject == ecs::NULL_ENTITY);
 			REQUIRE(scene::MapCameraContinuation(*captured, seam));
 			destination.World.Set(destination.Root, scene::Transform{seam.Place(CFrame(sourceRoot))});
-			// An arrived transit row is already part of the copied placement, so apply
-			// must establish its baseline rather than consuming that crossing twice.
-			destination.World.Set(
-				destination.Root, scene::PortalTransit{.Frame = seam.Frame, .Scale = scale, .Serial = 8}
-			);
 			REQUIRE(
 				scene::ApplyCameraContinuation(
 					destination.World, destination.Eye, destination.Humanoid, *captured
@@ -108,32 +87,11 @@ TEST_CASE(
 				destination.World.Get<scene::CameraSubject>(destination.Eye)->Automatic == captured->Automatic
 			);
 			CHECK(scene::CameraSubjectRoot(destination.World, destination.Eye) == destination.Root);
-			const CFrame expected = seam.Place(before);
-			CheckPose(destination.World.Get<scene::Transform>(destination.Eye)->Frame, expected);
-			CHECK_FALSE(scene::UpdateCameraControl(destination.World));
-			CHECK(scene::PlaceCamera(destination.World) == (mode != scene::CameraMode::Scriptable));
-			CheckPose(destination.World.Get<scene::Transform>(destination.Eye)->Frame, expected);
-			const auto &after = *destination.World.Resource<scene::CameraController>();
-			CHECK(after.Distance == Catch::Approx(control.Distance * scale));
-			CHECK(
-				after.OccludedDistance ==
-				Catch::Approx(control.OccludedDistance < 0 ? -1.0f : control.OccludedDistance * scale)
-			);
-			CHECK(after.HeadHeight == Catch::Approx(control.HeadHeight * scale));
-			CHECK(after.ShoulderOffset == Catch::Approx(control.ShoulderOffset * scale));
-			CHECK(after.MaximumDistance == Catch::Approx(control.MaximumDistance * scale));
-			CHECK(after.ZoomStep == Catch::Approx(control.ZoomStep * scale));
-			CHECK(after.KeyZoomSpeed == Catch::Approx(control.KeyZoomSpeed * scale));
+			CheckPose(destination.World.Get<scene::Transform>(destination.Eye)->Frame, seam.Place(before));
+			CHECK(destination.World.Get<scene::Camera>(destination.Eye)->Type == type);
 			CHECK(
 				captured->Lens.NearPlane ==
 				Catch::Approx(source.World.Get<scene::Camera>(source.Eye)->NearPlane * scale)
-			);
-			source.World.ResourceMutable<scene::InputState>()->Down.Set(scene::KeyCode::W, true);
-			destination.World.ResourceMutable<scene::InputState>()->Down.Set(scene::KeyCode::W, true);
-			const auto wanted = scene::ReadMoveIntent(source.World).Direction;
-			CHECK(
-				(scene::ReadMoveIntent(destination.World).Direction - seam.Rotate(wanted)).Magnitude() <
-				0.00002f
 			);
 		}
 	}
@@ -170,7 +128,6 @@ TEST_CASE(
 	"an explicitly cleared camera subject survives a copied continuation", "[scene][camera-continuation]"
 ) {
 	Viewer source, destination;
-	REQUIRE(scene::PlaceCamera(source.World));
 	source.World.Set(source.Eye, scene::CameraSubject{.Target = ecs::NULL_ENTITY, .Automatic = false});
 	auto captured = scene::CaptureCameraContinuation(source.World);
 	REQUIRE(captured);
@@ -181,23 +138,7 @@ TEST_CASE(
 	);
 	CHECK(destination.World.Get<scene::CameraSubject>(destination.Eye)->Target == ecs::NULL_ENTITY);
 	CHECK_FALSE(destination.World.Get<scene::CameraSubject>(destination.Eye)->Automatic);
-	for (size_t update = 0; update < 3; ++update) {
-		CHECK_FALSE(scene::UpdateCameraControl(destination.World));
-		CHECK_FALSE(scene::PlaceCamera(destination.World));
-		CheckPose(destination.World.Get<scene::Transform>(destination.Eye)->Frame, captured->Frame);
-	}
-	REQUIRE(destination.World.SetProperty(
-		destination.Eye, core::Name("CameraSubject"), &destination.Humanoid, sizeof(destination.Humanoid)
-	));
-	CHECK_FALSE(scene::UpdateCameraControl(destination.World));
-	const auto &restoredControl = *destination.World.Resource<scene::CameraController>();
-	const auto nativeEye = scene::CameraOrbit(
-		restoredControl,
-		destination.World.Get<scene::Transform>(destination.Root)->Frame.Position,
-		restoredControl.Distance
-	);
-	REQUIRE(scene::PlaceCamera(destination.World));
-	CheckPose(destination.World.Get<scene::Transform>(destination.Eye)->Frame, nativeEye);
+	CheckPose(destination.World.Get<scene::Transform>(destination.Eye)->Frame, captured->Frame);
 	REQUIRE(
 		scene::ApplyCameraContinuation(destination.World, destination.Eye, destination.Humanoid, *captured)
 	);
@@ -218,7 +159,6 @@ TEST_CASE(
 	"[scene][camera-continuation]"
 ) {
 	Viewer source, destination;
-	REQUIRE(scene::PlaceCamera(source.World));
 	const auto captured = scene::CaptureCameraContinuation(source.World);
 	REQUIRE(captured);
 	for (float scale : {0.0f, -1.0f, std::numeric_limits<float>::infinity()}) {
@@ -227,7 +167,6 @@ TEST_CASE(
 		seam.Scale = scale;
 		CHECK_FALSE(scene::MapCameraContinuation(value, seam));
 		CheckPose(value.Frame, captured->Frame);
-		CHECK(value.Control.Distance == captured->Control.Distance);
 	}
 	const CFrame previous = destination.World.Get<scene::Transform>(destination.Eye)->Frame;
 	destination.World.GetMutable<scene::Humanoid>(destination.Humanoid)->RootPart = ecs::NULL_ENTITY;
@@ -235,106 +174,6 @@ TEST_CASE(
 		scene::ApplyCameraContinuation(destination.World, destination.Eye, destination.Humanoid, *captured)
 	);
 	CheckPose(destination.World.Get<scene::Transform>(destination.Eye)->Frame, previous);
-}
-
-TEST_CASE(
-	"a camera consumes several cumulative portal crossings once after snapshot roundtrip",
-	"[scene][camera-continuation]"
-) {
-	Viewer viewer;
-	auto &control = *viewer.World.ResourceMutable<scene::CameraController>();
-	control.Angles = {0.31f, -0.43f};
-	control.Mode = scene::CameraMode::ShiftLock;
-	REQUIRE(scene::PlaceCamera(viewer.World));
-	CHECK_FALSE(scene::FollowPortalTransit(viewer.World));
-	const CFrame startEye = viewer.World.Get<scene::Transform>(viewer.Eye)->Frame;
-	const CFrame startRoot = viewer.World.Get<scene::Transform>(viewer.Root)->Frame;
-	scene::PortalTransform first{
-		CFrame(Vector3{7, 13, -21}) * CFrame::Angles(0.8f, 0.4f, -0.6f), {3, 5, -2}, 0.5f
-	};
-	scene::PortalTransform second{
-		CFrame(Vector3{-4, 23, 9}) * CFrame::Angles(-0.7f, 1.2f, 0.9f), {-1, 2, 4}, 3.0f
-	};
-	scene::PortalTransit transit;
-	for (const auto &seam : {first, second}) {
-		transit.Frame = seam.Place(transit.Frame).Orthonormalize();
-		transit.Scale *= seam.Scale;
-		++transit.Serial;
-	}
-	const auto &type = ecs::Components::Describe(ecs::Components::Of<scene::PortalTransit>());
-	core::ByteWriter writer;
-	type.Write(writer, &transit, 1);
-	core::ByteReader reader(writer.Bytes());
-	scene::PortalTransit restored;
-	type.Read(reader, &restored, 1);
-	CHECK(std::memcmp(&restored, &transit, sizeof(transit)) == 0);
-	viewer.World.Set(viewer.Root, restored);
-	viewer.World.Set(viewer.Root, scene::Transform{second.Place(first.Place(startRoot))});
-	REQUIRE(scene::FollowPortalTransit(viewer.World));
-	CHECK_FALSE(scene::FollowPortalTransit(viewer.World));
-	REQUIRE(scene::PlaceCamera(viewer.World));
-	CheckPose(viewer.World.Get<scene::Transform>(viewer.Eye)->Frame, second.Place(first.Place(startEye)));
-	const auto &after = *viewer.World.Resource<scene::CameraController>();
-	CHECK(after.SeenTransit == 2);
-	CHECK(after.Distance == Catch::Approx(18));
-	CHECK(after.Angles.X == Catch::Approx(0.31f));
-	// Restore the viewer's resource too, so its cumulative baseline must survive
-	// a snapshot before the following relative map can be computed correctly.
-	const auto &controlType = ecs::Components::Describe(ecs::Components::Of<scene::CameraController>());
-	core::ByteWriter controlWriter;
-	controlType.Write(controlWriter, &after, 1);
-	core::ByteReader controlReader(controlWriter.Bytes());
-	scene::CameraController restoredControl;
-	controlType.Read(controlReader, &restoredControl, 1);
-	viewer.World.SetResource(restoredControl);
-	// A later crossing is relative to the nonidentity consumed baseline, not
-	// relative to the world where this character was originally created.
-	const scene::PortalTransform third{
-		CFrame(Vector3{19, -5, 8}) * CFrame::Angles(0.4f, -0.9f, 0.6f), {2, 1, -3}, 2.0f
-	};
-	transit.Frame = third.Place(transit.Frame).Orthonormalize();
-	transit.Scale *= third.Scale;
-	++transit.Serial;
-	viewer.World.Set(viewer.Root, transit);
-	viewer.World.Set(viewer.Root, scene::Transform{third.Place(second.Place(first.Place(startRoot)))});
-	REQUIRE(scene::FollowPortalTransit(viewer.World));
-	CHECK_FALSE(scene::FollowPortalTransit(viewer.World));
-	REQUIRE(scene::PlaceCamera(viewer.World));
-	CheckPose(
-		viewer.World.Get<scene::Transform>(viewer.Eye)->Frame,
-		third.Place(second.Place(first.Place(startEye)))
-	);
-	CHECK(viewer.World.Resource<scene::CameraController>()->Distance == Catch::Approx(36));
-	INFO(
-		"CameraController bytes=" << sizeof(scene::CameraController)
-								  << " PortalTransit bytes=" << sizeof(scene::PortalTransit)
-	);
-	CHECK(sizeof(scene::CameraController) == 144);
-	CHECK(sizeof(scene::PortalTransit) == 36);
-}
-
-TEST_CASE(
-	"shrinking a near zoom camera preserves its first person transition distance",
-	"[scene][camera-continuation][camera-scale]"
-) {
-	Viewer source, destination;
-	source.World.ResourceMutable<scene::CameraController>()->Distance = 0.02f;
-	CHECK_FALSE(scene::UpdateCameraControl(source.World));
-	REQUIRE(scene::PlaceCamera(source.World));
-	auto camera = scene::CaptureCameraContinuation(source.World);
-	REQUIRE(camera);
-	const scene::PortalTransform seam{CFrame{}, {}, 0.25f};
-	REQUIRE(scene::MapCameraContinuation(*camera, seam));
-	destination.World.Set(
-		destination.Root, scene::Transform{seam.Place(source.World.Get<scene::Transform>(source.Root)->Frame)}
-	);
-	REQUIRE(
-		scene::ApplyCameraContinuation(destination.World, destination.Eye, destination.Humanoid, *camera)
-	);
-	CHECK_FALSE(scene::UpdateCameraControl(destination.World));
-	CHECK(destination.World.Resource<scene::CameraController>()->Mode == scene::CameraMode::Classic);
-	REQUIRE(scene::PlaceCamera(destination.World));
-	CheckPose(destination.World.Get<scene::Transform>(destination.Eye)->Frame, camera->Frame);
 }
 
 TEST_CASE(
@@ -359,9 +198,7 @@ TEST_CASE(
 		replica.Set(camera, scene::CameraSubject{.Target = source.Humanoid, .Automatic = false});
 		replica.SetResource(scene::ActiveCamera{camera});
 		replica.SetResource(scene::LocalPlayer{player});
-		replica.SetResource(scene::CameraController{});
-		CHECK_FALSE(scene::UpdateCameraControl(replica));
-		CHECK(replica.Resource<scene::CameraController>()->TransitSubject == source.Root);
+		CHECK(scene::CameraSubjectRoot(replica, camera) == source.Root);
 		const auto visuals = replica.CountMatching<scene::Visual>();
 		const auto colliders = replica.CountMatching<scene::Collider>();
 		const CFrame presented{Vector3{2, 2.5f, -4}};
@@ -412,8 +249,7 @@ TEST_CASE(
 			));
 		}
 		REQUIRE(scene::ActivateCameraCharacterHold(replica));
-		CHECK_FALSE(scene::UpdateCameraControl(replica));
-		CHECK(replica.Resource<scene::CameraController>()->TransitSubject == held.Root);
+		CHECK(scene::CameraSubjectRoot(replica, camera) == held.Root);
 		const auto moved = CFrame(Vector3{5, 3, -8}) * CFrame::Angles(0, .5f, 0);
 		rows.clear();
 		joints.assign(2, CFrame{});
@@ -438,14 +274,6 @@ TEST_CASE(
 		CHECK(replica.Get<scene::Humanoid>(held.Humanoid)->RootPart == held.Root);
 		CHECK(replica.Get<scene::CameraSubject>(camera)->Target == held.Humanoid);
 		CHECK_FALSE(replica.Get<scene::CameraSubject>(camera)->Automatic);
-		REQUIRE(scene::PlaceCamera(replica));
-		const auto before = replica.Get<scene::Transform>(camera)->Frame;
-		replica.ResourceMutable<scene::CameraController>()->Angles.Y += .2f;
-		REQUIRE(scene::PlaceCamera(replica));
-		CHECK(
-			(replica.Get<scene::Transform>(camera)->Frame.LookVector() - before.LookVector()).Magnitude() >
-			.1f
-		);
 		scene::ReleaseCameraCharacterHold(replica);
 		CHECK_FALSE(replica.Alive(held.Player));
 		CHECK_FALSE(replica.Alive(held.Model));
@@ -477,7 +305,7 @@ TEST_CASE(
 		viewer.World.Set(camera, scene::CameraSubject{.Target = target, .Automatic = false});
 		if (selection % 3 == 2) {
 			viewer.World.SetResource(scene::ActiveCamera{viewer.Eye});
-			viewer.World.ResourceMutable<scene::CameraController>()->Mode = scene::CameraMode::Scriptable;
+			viewer.World.GetMutable<scene::Camera>(viewer.Eye)->Type = scene::CameraType::Scriptable;
 		}
 		viewer.World.DestroyInstance(rig.Root);
 		REQUIRE(scene::ActivateCameraCharacterHold(viewer.World));
@@ -488,6 +316,6 @@ TEST_CASE(
 			viewer.World.Resource<scene::ActiveCamera>()->Entity == (selection % 3 == 2 ? viewer.Eye : camera)
 		);
 		if (selection % 3 == 2)
-			CHECK(viewer.World.Resource<scene::CameraController>()->Mode == scene::CameraMode::Scriptable);
+			CHECK(viewer.World.Get<scene::Camera>(viewer.Eye)->Type == scene::CameraType::Scriptable);
 	}
 }

@@ -30,6 +30,7 @@
 #include <engine/scene/cameras/Visibility.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/content/ContentEffect.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
@@ -52,16 +53,32 @@
 #include <unordered_map>
 
 namespace engine::render {
+	namespace {
+		// How close to the followed head the eye must be to count as first
+		// person, in metres before portal scale. The default camera script puts
+		// a first-person eye on the head, 1.5 above the root; any third-person
+		// zoom is further out than this.
+		constexpr float FIRST_PERSON_EYE_RADIUS = 1.0f;
+		constexpr float FIRST_PERSON_HEAD_HEIGHT = 1.5f;
+	}
+
 	void SelectFirstPersonBody(const ecs::Store &store, View &view) {
 		view.EyeRig = 0;
 		view.EyePlayer.reset();
 		const auto *active = store.Resource<scene::ActiveCamera>();
-		const auto *controller = store.Resource<scene::CameraController>();
-		if (!active || !controller || controller->Mode != scene::CameraMode::LockFirstPerson) return;
+		if (!active) return;
 		const auto *subject = store.Get<scene::CameraSubject>(active->Entity);
 		if (!subject || !store.Has<scene::Humanoid>(subject->Target)) return;
 		const auto root = scene::CameraSubjectRoot(store, active->Entity);
 		if (root == ecs::NULL_ENTITY) return;
+		// First person is an eye at the head, wherever the camera script put it.
+		core::CFrame drawn;
+		const auto *eye = store.Get<scene::Transform>(active->Entity);
+		if (!eye || !scene::RenderFrameOf(store, root, drawn)) return;
+		const auto *went = store.Get<scene::PortalTransit>(root);
+		const float scale = went != nullptr && went->Scale > 0.0f ? went->Scale : 1.0f;
+		const core::Vector3 head = drawn.Position + drawn.UpVector() * (FIRST_PERSON_HEAD_HEIGHT * scale);
+		if ((eye->Frame.Position - head).Magnitude() > FIRST_PERSON_EYE_RADIUS * scale) return;
 		view.EyeRig = root.Id;
 		const auto player = scene::PlayerOf(store, store.ParentOf(root));
 		if (const auto *identity = store.Get<scene::PlayerIdentity>(player))

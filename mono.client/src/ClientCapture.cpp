@@ -264,14 +264,6 @@ namespace client {
 				frame["tick"] = store.Time().Tick;
 				frame["alpha"] = store.Time().Alpha;
 				const auto *active = store.Resource<scene::ActiveCamera>();
-				const auto *control = store.Resource<scene::CameraController>();
-				if (control) {
-					frame["control_angles"] = json::array({control->Angles.X, control->Angles.Y});
-					frame["control_basis"] = pose(control->Basis);
-					frame["first_person"] = control->Mode == scene::CameraMode::LockFirstPerson;
-					frame["zoom"] = control->Distance;
-					frame["head_offset"] = vector(control->Basis.UpVector() * control->HeadHeight);
-				}
 				if (active) {
 					auto &attributes = frame["camera_attributes"] = json::object();
 					for (const auto name : ecs::AttributeNames(store, active->Entity)) {

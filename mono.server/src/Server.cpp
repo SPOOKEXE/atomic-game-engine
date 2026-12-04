@@ -2764,8 +2764,8 @@ namespace server {
 
 				// **The root's origin and not the eye.** Where a client's
 				// *camera* is depends on its zoom and its pitch, and neither
-				// crosses the wire - `CameraController` is a resource on
-				// whichever host is looking. The body is what the server knows,
+				// crosses the wire - the camera script runs on whichever host
+				// is looking. The body is what the server knows,
 				// it is within a couple of metres of the eye in every camera
 				// mode, and the score it feeds is a falloff over tens of metres.
 				SetClientViewpoint(

@@ -45,6 +45,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
@@ -53,6 +54,7 @@
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
+#include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/PortalTransfer.hpp>
 #include <engine/script/Runtime.hpp>
@@ -192,6 +194,28 @@ namespace {
 		}
 	};
 
+	// Places the replica's eye as the default camera script would for the local
+	// player: `distance` behind the drawn head, turned by `yaw` then `pitch`,
+	// with the subject on the active character. Zero distance is first person.
+	void
+	PlaceFollowingEye(Store &store, Entity player, float distance, float yaw = 0.0f, float pitch = 0.0f) {
+		const auto *active = store.Resource<engine::scene::ActiveCamera>();
+		REQUIRE(active != nullptr);
+		const auto *rig = store.Get<engine::scene::Character>(engine::scene::CharacterOf(store, player));
+		REQUIRE(rig != nullptr);
+		auto *subject = store.GetMutable<engine::scene::CameraSubject>(active->Entity);
+		REQUIRE(subject != nullptr);
+		subject->Target = rig->Humanoid;
+		CFrame root;
+		REQUIRE(engine::scene::RenderFrameOf(store, rig->Root, root));
+		const CFrame orientation = CFrame::Angles(0.0f, yaw, 0.0f) * CFrame::Angles(pitch, 0.0f, 0.0f);
+		const Vector3 head = root.Position + Vector3::YAxis * 1.5f;
+		store.Set(
+			active->Entity,
+			Transform{CFrame(head - orientation.LookVector() * distance, orientation.Rotation())}
+		);
+	}
+
 	// Looks through the same two script-visible homes as the example tests. A
 	// procedural asset may be deliberately detached while it only supplies a
 	// ContentId, so restricting this to Workspace would make the test miss the
@@ -220,6 +244,9 @@ namespace {
 		fixture.Worlds.Enter(fixture.Authority, [&script](Store &store, engine::ecs::Scheduler &systems) {
 			client::InstallPresentation(store, systems, 256);
 			engine::scene::InstallServices(store);
+			// As `Editor::BuildWorld` does, so each joining client runs the
+			// default camera and controls.
+			(void)engine::script::InstallDefaultPlayerScripts(store);
 			engine::physics::PreparePhysicsWorld(store);
 			engine::physics::RegisterPhysicsSystems(systems);
 			engine::scene::PrepareGravity(store);
@@ -430,7 +457,8 @@ TEST_CASE(
 		root = character->Root;
 		initialRoot = store.Get<Transform>(root)->Frame;
 		initialCamera = store.Get<Transform>(active->Entity)->Frame;
-		CHECK((initialCamera.Position - initialRoot.Position).Magnitude() <= 12.1f);
+		// The camera script's default zoom, behind a head 1.5 above the root.
+		CHECK((initialCamera.Position - initialRoot.Position).Magnitude() <= 13.6f);
 	});
 	fixture.Worlds.Enter(fixture.Authority, [&](Store &store) {
 		authorityInitialRoot = store.Get<Transform>(root)->Frame;
@@ -476,7 +504,7 @@ TEST_CASE(
 		const Vector3 cameraMovement = movedCamera.Position - initialCamera.Position;
 		CHECK(rootMovement.Magnitude() > 5.0f);
 		CHECK((cameraMovement - rootMovement).Magnitude() <= WIRE_POSITION_TOLERANCE_METRES * 3.0f);
-		CHECK((movedCamera.Position - replicatedRoot.Position).Magnitude() <= 12.1f);
+		CHECK((movedCamera.Position - replicatedRoot.Position).Magnitude() <= 13.6f);
 	});
 
 	link.Stop(fixture.Worlds);
@@ -1101,19 +1129,12 @@ TEST_CASE(
 	fixture.Worlds.Enter(departing.ReplicaWorld(), [&](Store &store) {
 		const Entity eye = client::AimReplicaViewer(store, {}, Camera{});
 		REQUIRE(eye != engine::ecs::NULL_ENTITY);
-		FollowOwnCharacter(store);
-		auto *controller = store.ResourceMutable<CameraController>();
-		REQUIRE(controller != nullptr);
-		controller->Angles = {0.15f, 0.7f};
-		controller->Distance = 5.0f;
+		float distance = 5.0f;
 		SECTION("first person") {
-			controller->Mode = CameraMode::LockFirstPerson;
-			controller->Distance = 0.0f;
+			distance = 0.0f;
 		}
-		SECTION("third person") {
-			controller->Mode = CameraMode::Classic;
-		}
-		REQUIRE(PlaceCamera(store));
+		SECTION("third person") {}
+		PlaceFollowingEye(store, departing.Player(), distance, 0.7f, 0.15f);
 		original = CaptureCameraContinuation(store);
 		REQUIRE(original.has_value());
 	});
@@ -1230,16 +1251,6 @@ TEST_CASE(
 			CHECK((actual.UpVector() - expected.UpVector()).Magnitude() < 0.0001f);
 		};
 		checkFrame();
-		FollowOwnCharacter(store);
-		(void)UpdateCameraControl(store);
-		REQUIRE(PlaceCamera(store));
-		checkFrame();
-		const auto *control = store.Resource<CameraController>();
-		REQUIRE(control != nullptr);
-		CHECK_THAT(
-			control->Distance, Catch::Matchers::WithinAbs(original->Control.Distance * through.Scale, 0.0001f)
-		);
-		CHECK(control->Mode == original->Control.Mode);
 	});
 	departing.Stop(fixture.Worlds);
 	fixture.Step(arriving, 32);
@@ -1284,12 +1295,6 @@ TEST_CASE(
 			const auto *subject = store.Get<CameraSubject>(active->Entity);
 			REQUIRE(subject != nullptr);
 			CHECK(subject->Target == rig->Humanoid);
-			const auto *control = store.Resource<CameraController>();
-			REQUIRE(control != nullptr);
-			CHECK_THAT(control->Distance, Catch::Matchers::WithinAbs(original->Control.Distance, 0.0001f));
-			FollowOwnCharacter(store);
-			(void)UpdateCameraControl(store);
-			REQUIRE(PlaceCamera(store));
 			const auto actual = store.Get<Transform>(active->Entity)->Frame;
 			CHECK(
 				(actual.Position - returningCamera->Frame.Position).Magnitude() <
@@ -1578,17 +1583,14 @@ TEST_CASE("a play link admits a player and gives it a body", "[studio][playlink]
 		CHECK(store.Alive(store.Get<engine::scene::Character>(model)->Root));
 	});
 
-	// --- and the keyboard reaches it -------------------------------------
+	// --- and the control script's request reaches it ----------------------
 	//
-	// `Editor::DrivePlayer` writes the replica's `InputState` and needs a
-	// window; what it writes is an ordinary resource, so a test writes the same
-	// thing and the rest of the path is the real one - `ReadMoveIntent` in the
+	// The replica's `ControlModule` turns W into `Player:Move(forward, true)`;
+	// what that writes is an ordinary resource, so a test writes the same thing
+	// and the rest of the path is the real one - `game::ReadLocalMove` in the
 	// replica, the codec, `ApplyMoveInput` on the authority.
 	fixture.Worlds.Enter(link.ReplicaWorld(), [](Store &store) {
-		auto *input = store.ResourceMutable<engine::scene::InputState>();
-		REQUIRE(input != nullptr);
-		input->Focused = true;
-		input->Down.Set(engine::scene::KeyCode::W, true);
+		REQUIRE(engine::scene::SetLocalMove(store, Vector3{0.0f, 0.0f, -1.0f}, true));
 	});
 
 	fixture.Step(link);
@@ -1636,9 +1638,8 @@ TEST_CASE("a played character walks where the keyboard points it", "[studio][pla
 		// **`InstallPresentation` first, exactly as `Editor::BuildWorld` calls
 		// it, and leaving it out is what made this case pass through the bug it
 		// was written to catch.** It brings `client::InstallControls` with it,
-		// and that installs `character-control` - `scene::UpdateCharacterControl`
-		// running on the *authority*, against a keyboard the authority does not
-		// have.
+		// and that installs `character-control` on the *authority*, which has no
+		// local player and must write nothing over what `PlayLink` applies.
 		//
 		// A fixture that listed only the calls below had no second writer, so
 		// the humanoid's `MoveDirection` was whatever `PlayLink` last applied
@@ -1709,12 +1710,9 @@ TEST_CASE("a played character walks where the keyboard points it", "[studio][pla
 		CHECK(body->Grounded);
 	});
 
-	// The keyboard, written where `Editor::DrivePlayer` writes it.
+	// W, as the replica's `ControlModule` turns it into `Player:Move`.
 	fixture.Worlds.Enter(link.ReplicaWorld(), [](Store &store) {
-		auto *input = store.ResourceMutable<engine::scene::InputState>();
-		REQUIRE(input != nullptr);
-		input->Focused = true;
-		input->Down.Set(engine::scene::KeyCode::W, true);
+		REQUIRE(engine::scene::SetLocalMove(store, Vector3{0.0f, 0.0f, -1.0f}, true));
 	});
 
 	fixture.Step(link, 30);
@@ -1763,10 +1761,7 @@ TEST_CASE("a played character walks where the keyboard points it", "[studio][pla
 	// they press space. Jumping is the only input that has to wake a body it did
 	// not already move.
 	fixture.Worlds.Enter(link.ReplicaWorld(), [](Store &store) {
-		auto *input = store.ResourceMutable<engine::scene::InputState>();
-		REQUIRE(input != nullptr);
-		input->Previous = {};
-		input->Down = {};
+		REQUIRE(engine::scene::SetLocalMove(store, Vector3{}, false));
 	});
 
 	fixture.Step(link, 180);
@@ -1778,20 +1773,9 @@ TEST_CASE("a played character walks where the keyboard points it", "[studio][pla
 	INFO("the body never came to rest, so this case is not testing what it says");
 	CHECK(slept);
 
+	// Space, as the `ControlModule` turns it into `Humanoid.Jump = true`.
 	fixture.Worlds.Enter(link.ReplicaWorld(), [](Store &store) {
-		auto *input = store.ResourceMutable<engine::scene::InputState>();
-		REQUIRE(input != nullptr);
-		input->Down = {};
-
-		// **An edge, so the previous frame has to not hold it.**
-		// `scene::ReadMoveIntent` asks for the space bar's *tap*, and a tap is
-		// an edge the writer recorded - a key held since the last frame is not
-		// a jump, and a bit set in `Down` that no `LatchPresses` ever saw is not
-		// a press at all. `Editor::DrivePlayer` ends its frame with that call,
-		// so the harness does too.
-		input->Previous = {};
-		input->Down.Set(engine::scene::KeyCode::Space, true);
-		input->LatchPresses();
+		REQUIRE(engine::scene::SetLocalJump(store, true));
 	});
 
 	// **The whole arc, not the first half.** A jump is up *and* down, and the
@@ -1805,17 +1789,13 @@ TEST_CASE("a played character walks where the keyboard points it", "[studio][pla
 	// half - a jump that has not landed by now is one whose speed and gravity
 	// disagree about what units they are in, which is exactly the state that
 	// reads as a character frozen in the air.
-	// **Released after one frame, and forgetting to was worth catching.** The
-	// replica's `InputState` is written by `Editor::DrivePlayer` every frame in
-	// a real editor; a test that sets it once and walks away leaves `Down`
-	// holding space and `Previous` not, so `WasKeyPressed` answers yes for ever
-	// and the character jumps again the tick it lands. Which looks a great deal
+	// **Released after one frame, and forgetting to was worth catching.** A
+	// held jump is wanted every tick, so a test that sets it once and walks away
+	// has the character jump again the tick it lands. Which looks a great deal
 	// like a bug in the jump and is a bug in the harness.
 	fixture.Step(link);
 	fixture.Worlds.Enter(link.ReplicaWorld(), [](Store &store) {
-		auto *input = store.ResourceMutable<engine::scene::InputState>();
-		input->Previous = input->Down;
-		input->Down = {};
+		REQUIRE(engine::scene::SetLocalJump(store, false));
 	});
 
 	float apex = before.Y;
@@ -2014,14 +1994,11 @@ TEST_CASE("a client viewport hands its keyboard to the character", "[studio][pla
 		const auto *input = store.Resource<engine::scene::InputState>();
 		REQUIRE(input != nullptr);
 
-		// **The three facts a character needs and the editor is the only source
-		// of.** Focus, because `ReadMoveIntent` refuses an unfocused world; the
-		// key, because that is the whole message; and an intent that is not
-		// zero, because the first two can both be right and still produce a
-		// direction of nothing if the key table names the wrong code.
+		// **The two facts the control script needs and the editor is the only
+		// source of.** Focus, because `ControlModule` stops on an unfocused
+		// window; and the key, because that is the whole message.
 		CHECK(input->Focused);
 		CHECK(input->IsKeyDown(engine::scene::KeyCode::W));
-		CHECK(engine::scene::ReadMoveIntent(store).Direction.Magnitude() > 0.5f);
 	});
 
 	// A selected viewport keeps the keyboard while the pointer moves elsewhere,
@@ -2150,8 +2127,10 @@ TEST_CASE("only the selected client viewport receives input", "[studio][playlink
 		float magnitude = 0.0f;
 		bool focused = false;
 		editor.Universe->Enter(world, [&](Store &store) {
-			magnitude = engine::scene::ReadMoveIntent(store).Direction.Magnitude();
-			focused = store.Resource<engine::scene::InputState>()->Focused;
+			// What the control script would walk: W held in a focused window.
+			const auto *input = store.Resource<engine::scene::InputState>();
+			focused = input->Focused;
+			magnitude = focused && input->IsKeyDown(engine::scene::KeyCode::W) ? 1.0f : 0.0f;
 		});
 		return std::pair<float, bool>{magnitude, focused};
 	};
@@ -2912,40 +2891,25 @@ WalkTunnelsPortal(bool gpu, bool authorityVisual = false, bool diagonal = true, 
 	});
 	fixture.Step(link, 8);
 
-	fixture.Worlds.Enter(link.ReplicaWorld(), [diagonal, shortTunnel](Store &store) {
+	// The route from the spawn at (0, 30) to the east mouth approaches from the
+	// north west. The aligned variant keeps the player in the centre of the
+	// remote corridor after the crossing.
+	const float yaw = shortTunnel && diagonal ? -0.60375f : 0.0f;
+	const Entity player = link.Player();
+	fixture.Worlds.Enter(link.ReplicaWorld(), [&](Store &store) {
 		REQUIRE(client::AimReplicaViewer(store, {}, engine::scene::Camera{}) != engine::ecs::NULL_ENTITY);
-		REQUIRE(engine::scene::FollowOwnCharacter(store));
-		auto *control = store.ResourceMutable<engine::scene::CameraController>();
-		REQUIRE(control != nullptr);
-		control->Mode = engine::scene::CameraMode::Classic;
-		// The route from the spawn at (0, 30) to the east mouth approaches from
-		// the north west. The aligned variant keeps the player in the centre of
-		// the remote corridor after the crossing.
-		control->Angles.Y = shortTunnel && diagonal ? -0.60375f : 0.0f;
-		control->Distance = 12.0f;
-		auto *input = store.ResourceMutable<engine::scene::InputState>();
-		REQUIRE(input != nullptr);
-		input->Focused = true;
-		input->Down.Set(engine::scene::KeyCode::W, true);
+		PlaceFollowingEye(store, player, 12.0f, yaw);
+		// W held, as the `ControlModule` turns it into `Player:Move`.
+		REQUIRE(engine::scene::SetLocalMove(store, Vector3{0.0f, 0.0f, -1.0f}, true));
 	});
 	{
-		fixture.Worlds.Enter(link.ReplicaWorld(), [](Store &store) {
-			auto *control = store.ResourceMutable<engine::scene::CameraController>();
-			REQUIRE(control != nullptr);
-			control->Mode = engine::scene::CameraMode::LockFirstPerson;
-			control->Distance = 0.0f;
-			control->OccludedDistance = -1.0f;
-			REQUIRE(engine::scene::PlaceCamera(store));
+		fixture.Worlds.Enter(link.ReplicaWorld(), [&](Store &store) {
+			PlaceFollowingEye(store, player, 0.0f, yaw);
 		});
 		fixture.Worlds.Present(link.ReplicaWorld(), FRAME_SECONDS, 1.0f);
 		if (images) images->Draw(fixture.Worlds, link, false, false, true);
-		fixture.Worlds.Enter(link.ReplicaWorld(), [diagonal, shortTunnel](Store &store) {
-			auto *control = store.ResourceMutable<engine::scene::CameraController>();
-			REQUIRE(control != nullptr);
-			control->Mode = engine::scene::CameraMode::Classic;
-			control->Angles.Y = shortTunnel && diagonal ? -0.60375f : 0.0f;
-			control->Distance = 12.0f;
-			control->OccludedDistance = -1.0f;
+		fixture.Worlds.Enter(link.ReplicaWorld(), [&](Store &store) {
+			PlaceFollowingEye(store, player, 12.0f, yaw);
 		});
 	}
 
@@ -2956,6 +2920,11 @@ WalkTunnelsPortal(bool gpu, bool authorityVisual = false, bool diagonal = true, 
 	for (int tick = 0; tick < 240 && (!crossed || tick < crossedTick + 60); ++tick) {
 		INFO("walk tick " << tick);
 		fixture.Step(link);
+		// The eye the camera script keeps behind the walking body.
+		if (images)
+			fixture.Worlds.Enter(link.ReplicaWorld(), [&](Store &store) {
+				PlaceFollowingEye(store, player, 12.0f, yaw);
+			});
 		fixture.Worlds.Present(link.ReplicaWorld(), FRAME_SECONDS, 1.0f);
 		if (images) images->Draw(fixture.Worlds, link, false, false, !crossed);
 		fixture.Worlds.Enter(fixture.Authority, [&](Store &store) {

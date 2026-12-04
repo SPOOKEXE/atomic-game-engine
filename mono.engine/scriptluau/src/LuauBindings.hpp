@@ -40,6 +40,7 @@
 #include <engine/script/InputEdges.hpp>
 #include <engine/script/LuauTags.hpp>
 #include <engine/script/NodeGraphService.hpp>
+#include <engine/script/RenderSteps.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/Scope.hpp>
 #include <engine/script/ScriptCall.hpp>
@@ -147,6 +148,9 @@ namespace engine::script {
 		// two copies of that would agree until one was fixed. See `Actions.hpp`;
 		// the callables stay this VM's, as registry refs inside a `CallbackRef`.
 		ActionStack Actions;
+
+		// `RunService:BindToRenderStep`'s functions. See `RenderSteps.hpp`.
+		RenderStepBindings RenderSteps;
 
 		// Who is listening to which bus topic.
 		//

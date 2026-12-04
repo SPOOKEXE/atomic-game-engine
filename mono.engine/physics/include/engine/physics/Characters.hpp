@@ -55,45 +55,6 @@ namespace engine::physics {
 	// @return How many humanoids were tested.
 	size_t GroundCharacters(ecs::Store &store);
 
-	// Pulls the camera in front of whatever stands between it and its subject,
-	// and fades that one thing so the player can still see past it.
-	//
-	// **Roblox's poppercam, and the same reason it lives here as
-	// `GroundCharacters` does.** `scene::PlaceCamera` cannot ask a query
-	// whether the eye it just computed is inside a wall - `scene` may not
-	// link this module - so the query and the placement it corrects have to
-	// meet somewhere both are visible, which is `physics`.
-	//
-	// **Writes `scene::CameraController::OccludedDistance`, never `Distance`
-	// itself.** The player's own zoom setting must survive being pushed in
-	// by a wall and pulled back out the moment it clears - see that field's
-	// own header for why a second one exists rather than a temporary
-	// overwrite.
-	//
-	// **Fades the blocker rather than hiding it**, through
-	// `scene::SetLocalTransparency` - client-only and never sent, so a wall
-	// thinned out for one viewer's camera is not thinned out for anyone
-	// standing on the other side of it. Exactly one blocker is faded at a
-	// time; the previous frame's is cleared first if a new tick names a
-	// different one or none at all, so nothing stays translucent after the
-	// camera has moved past it.
-	//
-	// **A part tagged `IgnorePoppercam` is looked straight through**, so an
-	// author can mark a canopy or a low ceiling nobody wants the camera
-	// fighting. The tag is a `RaycastFilter::Accept` rule, so the arm is one
-	// cast however many tagged parts are in the way.
-	//
-	// A no-op wherever there is nothing to place a camera *for*: no
-	// `CameraController`, no `ActiveCamera`, no subject, `Scriptable`, or
-	// disabled. `LockFirstPerson` is also left alone - the eye already sits
-	// at the head, and there is nothing between a point and itself to be
-	// occluded by.
-	//
-	// @param store The world.
-	// @return `true` when a blocker's fade or the occluded distance changed.
-	// @since v0.18
-	bool UpdatePoppercam(ecs::Store &store);
-
 	// Gives a body back to the simulation when its humanoid wants to move.
 	//
 	// **The half of a character controller that a sleeping body breaks.**
@@ -122,27 +83,12 @@ namespace engine::physics {
 	// portal and stop against it. The grouping is what stops a host getting four
 	// of five right.
 	//
-	// **What is deliberately not here is the input.** `scene::
-	// UpdateCharacterControl` turns a keyboard into a move direction, and a
-	// dedicated server has no keyboard - so it is installed by whoever has one.
+	// **What is deliberately not here is the input.** A client's control script
+	// writes the local player's intent and a host with a keyboard installs the
+	// system that applies it; a dedicated server has no keyboard.
 	//
 	// @param scheduler The world's scheduler.
 	void RegisterCharacterSystems(ecs::Scheduler &scheduler);
-
-	// Registers the components this module owns.
-	//
-	// **One, and it self-installed until v0.19.** `UpdatePoppercam` keeps a
-	// resource holding the blocker it last faded, and it created that resource
-	// on first use - which meant the component was registered mid-tick, under
-	// the compiler's spelling of a type declared in an anonymous namespace in
-	// `Characters.cpp`. Registration order fixes component ids and ids fix
-	// archetype iteration order, so a type first seen during a tick takes an id
-	// decided by whichever world happened to reach that pass first.
-	//
-	// Nothing caught it because nothing could: `Components::Seal` is what
-	// catches a late registration and it had no caller outside a test. The
-	// programs seal now, and this is the registration that lets them.
-	void RegisterCharacterComponents();
 
 	// Removes the part of a character's commanded velocity that points into
 	// something solid. Pushing into a part with an enabled Climbable affordance
@@ -178,7 +124,7 @@ namespace engine::physics {
 	// @param collider The body's collider.
 	// @param humanoid The humanoid driving it; `Grounded` and `MoveDirection` are written.
 	// @param command  The intent this tick acts on, as `scene::CommandOf` gives the authority.
-	// @param facing   What `scene::FacingFor` answered for this body.
+	// @param facing   What `scene::FacingOf` answered for this body.
 	// @param delta    The tick's length, in seconds.
 	// @param frame    The body's pose, advanced.
 	// @param motion   The body's velocity, advanced.

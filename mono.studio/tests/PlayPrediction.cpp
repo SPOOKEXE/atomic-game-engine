@@ -19,6 +19,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
@@ -145,24 +146,24 @@ namespace {
 			return down;
 		}
 
-		// Presses the space bar for one frame, as `Editor::DrivePlayer` does.
+		// Taps jump, as the replica's `ControlModule` does for one frame of the
+		// space bar: `Humanoid.Jump` set and released, which latches one jump.
 		void Jump() {
 			Worlds.Enter(Link.ReplicaWorld(), [](Store &store) {
-				auto *input = store.ResourceMutable<engine::scene::InputState>();
-				REQUIRE(input != nullptr);
-				input->Focused = true;
-				input->Previous = {};
-				input->Down.Set(engine::scene::KeyCode::Space, true);
-				input->LatchPresses();
+				REQUIRE(engine::scene::SetLocalJump(store, true));
+				REQUIRE(engine::scene::SetLocalJump(store, false));
 			});
 		}
 
+		// Holds W or lets it go, as the `ControlModule` turns it into
+		// `Player:Move(forward, true)`.
 		void Hold(bool forward) {
 			Worlds.Enter(Link.ReplicaWorld(), [forward](Store &store) {
-				auto *input = store.ResourceMutable<engine::scene::InputState>();
-				REQUIRE(input != nullptr);
-				input->Focused = true;
-				input->Down.Set(engine::scene::KeyCode::W, forward);
+				REQUIRE(
+					engine::scene::SetLocalMove(
+						store, engine::core::Vector3{0.0f, 0.0f, forward ? -1.0f : 0.0f}, true
+					)
+				);
 			});
 		}
 

@@ -20,7 +20,6 @@
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Services.hpp>
-#include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/script/Actions.hpp>
 #include <engine/script/LuauTags.hpp>
@@ -29,6 +28,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <vector>
 
@@ -124,14 +124,19 @@ namespace engine::script {
 			call.ReturnVector2(input == nullptr ? core::Vector2{} : input->MousePosition);
 		}
 
-		// `UserInputService:GetMouseDelta()` - how far it moved this frame.
+		// `UserInputService:GetMouseDelta()` - how far it moved since the last
+		// rendered frame, scaled by `MouseDeltaSensitivity`.
 		//
 		// **Roblox's spelling, and the value a locked pointer needs.** See
 		// `InputState::MouseDelta`: under `LockCenter` the position does not
-		// change and only this does.
+		// change and only this does. `FrameMouseDelta` rather than the last
+		// write's delta, so a camera turning once per frame loses no motion when
+		// input is written more often than frames are drawn.
 		void GetMouseDelta(ScriptCall &call) {
 			const InputState *input = InputOf(call);
-			call.ReturnVector2(input == nullptr ? core::Vector2{} : input->MouseDelta);
+			call.ReturnVector2(
+				input == nullptr ? core::Vector2{} : input->FrameMouseDelta * input->MouseDeltaSensitivity
+			);
 		}
 
 		// `UserInputService:GetLastInputType()` - which device spoke last.
@@ -378,38 +383,17 @@ namespace engine::script {
 			ReportDroppedWindowWrite("MouseIconEnabled");
 		}
 
-		// What a `MouseDeltaSensitivity` of one means, in radians per pixel.
-		//
-		// **The same literal `scene::CameraController::Sensitivity` defaults to**,
-		// which is what makes a world nobody has configured answer exactly 1 -
-		// and it is a named constant because the getter and the setter both need
-		// it and a property whose two halves disagree by a digit is a round trip
-		// that does not close.
-		constexpr float RADIANS_PER_PIXEL = 0.0035f;
-
-		// `UserInputService.MouseDeltaSensitivity`, read and written.
-		//
-		// Read off the camera controller rather than kept twice. Roblox puts it on
-		// `UserInputService` and the value it scales is the camera's, so one
-		// number in one place with two names beats two numbers that agree until
-		// somebody sets one.
+		// `UserInputService.MouseDeltaSensitivity`, read and written. Stored on
+		// `InputState` beside the pointer mode, and applied by `GetMouseDelta`.
 		void GetMouseDeltaSensitivity(ScriptCall &call) {
-			const auto *controller = call.World().Resource<scene::CameraController>();
-
-			// **Divided in `float` and widened after**, which is not a style
-			// choice: 0.0035 has no exact binary form, so promoting the stored
-			// `float` to `double` first and dividing by the `double` literal
-			// answers 1.000000030866691 for a controller nobody has touched. In
-			// `float` the two are the same bits and the quotient is exactly one.
-			call.ReturnNumber(
-				controller == nullptr ? 1.0 : static_cast<double>(controller->Sensitivity / RADIANS_PER_PIXEL)
-			);
+			const InputState *input = InputOf(call);
+			call.ReturnNumber(input == nullptr ? 1.0 : static_cast<double>(input->MouseDeltaSensitivity));
 		}
 
 		void SetMouseDeltaSensitivity(ScriptCall &call) {
 			const auto scale = static_cast<float>(call.AsNumber(0));
-			if (auto *controller = call.World().ResourceMutable<scene::CameraController>()) {
-				controller->Sensitivity = RADIANS_PER_PIXEL * std::max(scale, 0.0f);
+			if (auto *input = call.World().ResourceMutable<InputState>()) {
+				input->MouseDeltaSensitivity = std::isfinite(scale) ? std::max(scale, 0.0f) : 1.0f;
 				return;
 			}
 			ReportDroppedWindowWrite("MouseDeltaSensitivity");

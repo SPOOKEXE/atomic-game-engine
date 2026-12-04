@@ -227,7 +227,7 @@ TEST_CASE("key names are distinct", "[scene][input]") {
 }
 
 TEST_CASE("controller buttons have key names without growing InputState", "[scene][input][gamepad]") {
-	CHECK(sizeof(InputState) == 80);
+	CHECK(sizeof(InputState) == 96);
 	CHECK(engine::scene::KeyOf(engine::scene::ControllerButton::A) == KeyCode::ButtonA);
 	CHECK(engine::scene::KeyOf(engine::scene::ControllerButton::RightTrigger) == KeyCode::ButtonR2);
 

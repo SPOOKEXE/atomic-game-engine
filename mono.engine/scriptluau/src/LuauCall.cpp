@@ -258,6 +258,10 @@ namespace engine::script {
 				return Context.Actions;
 			}
 
+			RenderStepBindings &RenderSteps() override {
+				return Context.RenderSteps;
+			}
+
 			uint64_t NextGuid() override {
 				return Context.NextGuid++;
 			}

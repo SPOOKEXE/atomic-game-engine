@@ -283,7 +283,8 @@ namespace engine::replication {
 		// camera and points it there - a replica may not mint an authoritative
 		// entity - so a replicated `ActiveCamera` would be a second answer to
 		// which eye the world is seen through, and the two would fight every
-		// frame. `CameraController` is how a machine drives its own.
+		// frame. `LocalMoveIntent` and `RenderPose` are this machine's own
+		// request and drawn root.
 		//
 		// **`scene.Camera` itself must cross, and that is not a hedge.** It is a
 		// *lens*, not a viewpoint: a `SurfaceCamera` carries one, so a mirror
@@ -293,7 +294,8 @@ namespace engine::replication {
 		// hypothetical: excluding it broke `studio.playlink`'s "a mirror arrives
 		// on the client whole", which is the case that exists to catch exactly
 		// this. An authored `Camera` instance is scene content like any other.
-		if (component == "scene.ActiveCamera" || component == "scene.CameraController") {
+		if (component == "scene.ActiveCamera" || component == "scene.LocalMoveIntent" ||
+			component == "scene.RenderPose") {
 			return true;
 		}
 

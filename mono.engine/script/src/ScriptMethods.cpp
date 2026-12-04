@@ -83,6 +83,7 @@
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/content/MaterialLayout.hpp>
 #include <engine/scene/content/RenderPasses.hpp>
@@ -2513,6 +2514,33 @@ namespace engine::script {
 			}
 		}
 
+		// `part:GetPortalTransit()` -> (serial, transform, scale): the
+		// cumulative portal map the part has crossed, as `scene::PortalTransit`
+		// holds it. Zero, identity and one for a part that never crossed. A camera
+		// script compares the serial with the last it saw and turns its angles by
+		// the change in `transform`'s rotation.
+		void GetPortalTransit(ScriptCall &call) {
+			if (!call.World().Has<scene::Transform>(call.Subject())) {
+				call.Raise("GetPortalTransit needs a BasePart");
+			}
+			const auto *went = call.World().Get<scene::PortalTransit>(call.Subject());
+			call.ReturnNumber(went == nullptr ? 0.0 : static_cast<double>(went->Serial));
+			call.ReturnCFrame(went == nullptr ? core::CFrame{} : went->Frame);
+			call.ReturnNumber(went == nullptr ? 1.0 : static_cast<double>(went->Scale));
+		}
+
+		// `part:GetRenderCFrame()` -> CFrame: where the part is drawn this frame.
+		// A predicting client's own character is drawn from its prediction
+		// rather than its row, and anything else is blended between ticks; a
+		// camera script reads this to stay on the body it follows.
+		void GetRenderCFrame(ScriptCall &call) {
+			core::CFrame frame;
+			if (!scene::RenderFrameOf(call.World(), call.Subject(), frame)) {
+				call.Raise("GetRenderCFrame needs a BasePart");
+			}
+			call.ReturnCFrame(frame);
+		}
+
 		// A body that is sleeping has no `Motion` row. The physics accessors answer
 		// zero in that state, which gives scripts a stable velocity type without
 		// exposing solver storage.
@@ -2624,7 +2652,7 @@ namespace engine::script {
 		// catalogue: a method table is a map from a name to a callable and no
 		// entry can be reached before another. Grouped by what they do, so a
 		// reader can see that the four attribute calls arrived together.
-		constexpr std::array<InstanceMethod, 155> SCRIPT_METHODS{{
+		constexpr std::array<InstanceMethod, 158> SCRIPT_METHODS{{
 			{"TrackSurface", TrackerTrackSurface},
 			{"Solve", BoneControllerSolve},
 			{"GetChain", BoneControllerGetChain},
@@ -2676,6 +2704,8 @@ namespace engine::script {
 			{"BulkMoveTo", BulkMoveTo},
 			{"BulkPivotTo", BulkPivotTo},
 			{"SetLocalTransparency", SetLocalTransparency},
+			{"GetPortalTransit", GetPortalTransit},
+			{"GetRenderCFrame", GetRenderCFrame},
 			{"GetLinearVelocity", GetLinearVelocity},
 			{"GetAngularVelocity", GetAngularVelocity},
 			{"GetAppliedForce", GetAppliedForce},
@@ -2754,7 +2784,8 @@ namespace engine::script {
 			{"AddCharacter", PlayerAddCharacter},
 			{"RemoveCharacter", PlayerRemoveCharacter},
 			{"SetActiveCharacter", PlayerSetActiveCharacter},
-			{"Move", HumanoidMove},
+			{"Move", Move},
+			{"SetFacingDirection", PlayerSetFacingDirection},
 			{"CreateCharacter", CharacterServiceCreateCharacter},
 			{"GetOutfits", CharacterServiceGetOutfits},
 			{"AcquireDriver", CharacterServiceAcquireDriver},

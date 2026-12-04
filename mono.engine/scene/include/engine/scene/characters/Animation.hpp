@@ -171,9 +171,9 @@ namespace engine::scene {
 
 		// Whether the root channel moves the rig at all.
 		//
-		// Separate from the weight for `CameraController::Enabled`'s reason: a
-		// game that switches root motion off and back on keeps whatever blend it
-		// had chosen, where a weight driven to zero has lost it.
+		// Separate from the weight so a game that switches root motion off and
+		// back on keeps whatever blend it had chosen, where a weight driven to
+		// zero has lost it.
 		bool RootMotion = false;
 
 		// Whether the pose may be evaluated less often than once a tick when

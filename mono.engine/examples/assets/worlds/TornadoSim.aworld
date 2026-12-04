@@ -1793,13 +1793,10 @@ RunService.Heartbeat:Connect(function(delta: number)
 		if UserInputService:IsKeyDown(Enum.KeyCode.E) then move += Vector3.new(0, 1, 0) end
 		if move.Magnitude > 0 then
 			local direction = move.Unit
-			observerHumanoid.MoveDirection = direction
 			observerPosition += direction * observerHumanoid.WalkSpeed * delta
 			if direction.X ~= 0 or direction.Z ~= 0 then
 				observerHeading = Vector3.new(direction.X, 0, direction.Z).Unit
 			end
-		else
-			observerHumanoid.MoveDirection = Vector3.zero
 		end
 	end
 	updateObserverVisual()

@@ -20,6 +20,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Input.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
@@ -2028,14 +2029,16 @@ namespace engine::game {
 			{},
 			ecs::SystemLifetime::WorldBound
 		);
-		// A client world's frame: `RunService.RenderStepped` with the frame's
-		// wall seconds, before the camera is placed.
+		// A client world's frame: `BindToRenderStep` functions and
+		// `RunService.RenderStepped` with the frame's wall seconds. The camera
+		// script places the eye here, so everything aimed from or drawn through
+		// it comes after.
 		if (limits.Role.Client)
 			scheduler.Add(
 				"script-render-stepped",
 				ecs::Phase::PreRender,
 				WorldScriptRenderStepped(runtime),
-				ecs::SystemOrder{{}, {}, {"camera-control"}},
+				ScriptRenderSteppedOrder(),
 				ecs::SystemLifetime::WorldBound
 			);
 
@@ -2089,6 +2092,18 @@ namespace engine::game {
 				ENGINE_ERROR("render stepped: {}", companion->LastError());
 			if (!runtime->RenderStepped(world.Time().FrameDelta))
 				ENGINE_ERROR("render stepped: {}", runtime->LastError());
+			// The frame's scripts have read the pointer motion.
+			if (auto *input = world.ResourceMutable<scene::InputState>(); input != nullptr)
+				input->FrameMouseDelta = {};
+		};
+	}
+
+	ecs::SystemOrder ScriptRenderSteppedOrder() {
+		return ecs::SystemOrder{
+			{},
+			{},
+			{"aim-surface-cameras", "wormhole.camera", "collect-instances", "collect-replicated"},
+			{"replica-camera"}
 		};
 	}
 

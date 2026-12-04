@@ -156,7 +156,8 @@ input otherwise.
 | Player-free factory, `CharacterService`, outfits | planned for v0.26.2 |
 | Capsule sweep with step height and slope limit | planned for v0.26.2 |
 | `PlayerModule` defaults, install on new worlds | planned for v0.26.2 |
-| Luau camera, controls, motor, states | planned for v0.26.2 |
+| Luau camera and controls, `BindToRenderStep`, local move request | built in v0.26.2 |
+| Luau motor, states | planned for v0.26.2 |
 | R6 bones, track API, markers, masks, additive, sync | planned for v0.26.2 |
 | Luau animation graphs and default controllers | planned for v0.26.2 |
 | Simulation and animation LOD tiers | planned for v0.26.2 |

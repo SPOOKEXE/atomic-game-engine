@@ -1,11 +1,11 @@
-// The camera and character controllers, which had no suite at all.
+// The humanoid row and the step that drives a body from its intent, and the
+// camera primitives the hosts share.
 //
-// **Every line of `Controls.cpp` was reachable only by running the client**, so
-// the arithmetic that decides where a player's camera points and how fast their
-// character walks was checked by looking at it. The cases below are the ones a
-// player would find first: the pitch clamp that stops the view flipping over,
-// the zoom that becomes first person, the diagonal that must not be faster, and
-// the jump that must not fire twice.
+// The cases a player would find first: the jump that must not fire twice, the
+// turn that settles rather than jitters, a dead or disabled body left alone, and
+// a facing request that turns the body instead of its stride. The camera and the
+// keyboard are Luau policy now; their cases run the default scripts in
+// `engine.game.playermodule`.
 
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -14,7 +14,6 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
-#include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/testing/Suite.hpp>
@@ -36,21 +35,13 @@ using engine::core::Vector3;
 using engine::ecs::Entity;
 using engine::ecs::Store;
 using engine::scene::ActiveCamera;
-using engine::scene::CameraController;
-using engine::scene::CameraMode;
-using engine::scene::ControllerButton;
-using engine::scene::ControllerState;
 using engine::scene::Humanoid;
 using engine::scene::InputState;
 using engine::scene::KeyCode;
 using engine::scene::Motion;
-using engine::scene::MouseBehavior;
 using engine::scene::MouseButton;
-using engine::scene::PlaceCamera;
 using engine::scene::StepCharacters;
 using engine::scene::Transform;
-using engine::scene::UpdateCameraControl;
-using engine::scene::UpdateCharacterControl;
 
 namespace {
 	// Writes intent the way a script does: through a `Script` lease.
@@ -60,266 +51,14 @@ namespace {
 		REQUIRE(engine::scene::WriteIntent(store, humanoid, lease, move, jump));
 	}
 
-	// A world with the scene classes registered and the control resources
-	// present, which is the state `client::InstallControls` leaves behind.
+	// A world with the scene classes registered.
 	struct World {
 		Store Store_{"controls-test"};
 
 		World() {
 			engine::scene::RegisterSceneClasses();
-			Store_.SetResource(InputState{});
-			Store_.SetResource(ControllerState{});
-			Store_.SetResource(CameraController{});
-		}
-
-		InputState &Input() {
-			return *Store_.ResourceMutable<InputState>();
-		}
-
-		CameraController &Camera() {
-			return *Store_.ResourceMutable<CameraController>();
 		}
 	};
-
-	// Turning needs the right button held unless the pointer is locked, so a
-	// case that only set a delta would be testing nothing.
-	void HoldTurn(InputState &input) {
-		input.Buttons = static_cast<uint8_t>(1u << static_cast<uint8_t>(MouseButton::Right));
-	}
-
-	constexpr float PITCH_LIMIT = std::numbers::pi_v<float> * 0.5f - 0.01f;
-}
-
-TEST_CASE("camera retains pointer work between presentations", "[scene][controls][camera-input-clock]") {
-	World world;
-	auto &input = world.Input();
-	auto &camera = world.Camera();
-	input.Focused = true;
-	HoldTurn(input);
-	input.MouseDelta = {4, 2};
-	input.WheelDelta = 1;
-	engine::scene::LatchCameraInput(world.Store_);
-	input.MouseDelta = {6, -1};
-	input.WheelDelta = 2;
-	engine::scene::LatchCameraInput(world.Store_);
-	// Releasing the button before presentation must retain the earlier drag.
-	input.Buttons = 0;
-	input.MouseDelta = {100, 100};
-	input.WheelDelta = 0;
-	engine::scene::LatchCameraInput(world.Store_);
-	const float distance = camera.Distance;
-	CHECK(UpdateCameraControl(world.Store_));
-	CHECK(camera.Angles.Y == Catch::Approx(-10 * camera.Sensitivity));
-	CHECK(camera.Angles.X == Catch::Approx(-camera.Sensitivity));
-	CHECK(camera.Distance == Catch::Approx(distance - 3 * camera.ZoomStep));
-	CHECK(input.MouseDelta.X == 100);
-	CHECK_FALSE(UpdateCameraControl(world.Store_));
-	CHECK(camera.Angles.Y == Catch::Approx(-10 * camera.Sensitivity));
-	CHECK(camera.Distance == Catch::Approx(distance - 3 * camera.ZoomStep));
-}
-
-TEST_CASE("camera drops pending pointer work when control is lost", "[scene][controls][camera-input-clock]") {
-	World world;
-	auto &input = world.Input();
-	input.Focused = true;
-	HoldTurn(input);
-	input.MouseDelta = {4, 2};
-	input.WheelDelta = 1;
-	engine::scene::LatchCameraInput(world.Store_);
-	SECTION("focus lost before presentation") {
-		input.Focused = false;
-		engine::scene::LatchCameraInput(world.Store_);
-		input.Focused = true;
-	}
-	SECTION("script takes the camera before presentation") {
-		world.Camera().Mode = engine::scene::CameraMode::Scriptable;
-		CHECK_FALSE(UpdateCameraControl(world.Store_));
-		world.Camera().Mode = engine::scene::CameraMode::Classic;
-	}
-	SECTION("disabled while collecting input") {
-		world.Camera().Enabled = false;
-		engine::scene::LatchCameraInput(world.Store_);
-		world.Camera().Enabled = true;
-	}
-	CHECK_FALSE(UpdateCameraControl(world.Store_));
-	CHECK(world.Camera().Angles.X == 0);
-	CHECK(world.Camera().Angles.Y == 0);
-}
-
-TEST_CASE("the mouse turns the camera only while the button is held", "[scene][controls]") {
-	World world;
-	world.Input().MouseDelta = {100.0f, 0.0f};
-
-	// **No button, no turn.** A camera that turned on every pixel of motion
-	// makes clicking anything impossible.
-	CHECK_FALSE(UpdateCameraControl(world.Store_));
-	CHECK(world.Camera().Angles.Y == Approx(0.0f));
-
-	HoldTurn(world.Input());
-	CHECK(UpdateCameraControl(world.Store_));
-	CHECK(world.Camera().Angles.Y != Approx(0.0f));
-}
-
-TEST_CASE("a locked pointer turns without a button", "[scene][controls]") {
-	// The locked case is the one that matters: under `LockCenter` the pointer
-	// does not move, so requiring a button would make the camera unturnable in
-	// exactly the mode built for turning it.
-	World world;
-	world.Input().Behaviour = MouseBehavior::LockCenter;
-	world.Input().MouseDelta = {0.0f, 25.0f};
-
-	CHECK(UpdateCameraControl(world.Store_));
-	CHECK(world.Camera().Angles.X != Approx(0.0f));
-}
-
-TEST_CASE("pitch clamps short of straight up and straight down", "[scene][controls]") {
-	// **The gimbal-lock guard.** At exactly a right angle the look direction is
-	// parallel to world up and `LookAt` cannot choose a roll, so the view spins
-	// about its own axis - which reads as the camera flipping over.
-	World world;
-	HoldTurn(world.Input());
-
-	world.Input().MouseDelta = {0.0f, -100000.0f};
-	UpdateCameraControl(world.Store_);
-	CHECK(world.Camera().Angles.X <= PITCH_LIMIT);
-	CHECK(world.Camera().Angles.X == Approx(PITCH_LIMIT));
-
-	world.Input().MouseDelta = {0.0f, 200000.0f};
-	UpdateCameraControl(world.Store_);
-	CHECK(world.Camera().Angles.X >= -PITCH_LIMIT);
-	CHECK(world.Camera().Angles.X == Approx(-PITCH_LIMIT));
-}
-
-TEST_CASE("yaw is not clamped, because turning around is not an error", "[scene][controls]") {
-	World world;
-	HoldTurn(world.Input());
-	world.Input().MouseDelta = {100000.0f, 0.0f};
-
-	UpdateCameraControl(world.Store_);
-	CHECK(std::abs(world.Camera().Angles.Y) > PITCH_LIMIT);
-}
-
-TEST_CASE("the wheel zooms between the two distances", "[scene][controls]") {
-	World world;
-	world.Camera().Distance = 12.0f;
-	world.Camera().MaximumDistance = 40.0f;
-
-	world.Input().WheelDelta = -1000.0f;
-	UpdateCameraControl(world.Store_);
-	CHECK(world.Camera().Distance == Approx(40.0f));
-
-	world.Input().WheelDelta = 1000.0f;
-	UpdateCameraControl(world.Store_);
-	CHECK(world.Camera().Distance == Approx(world.Camera().MinimumDistance));
-}
-
-TEST_CASE("I and O zoom the same way the wheel does, but as a held rate", "[scene][controls]") {
-	World world;
-	world.Camera().Distance = 12.0f;
-	world.Camera().KeyZoomSpeed = 8.0f;
-
-	world.Input().Down.Set(KeyCode::I, true);
-	UpdateCameraControl(world.Store_);
-	CHECK(world.Camera().Distance == Approx(12.0f - 8.0f * (1.0f / 60.0f)));
-
-	world.Input().Down.Set(KeyCode::I, false);
-	world.Input().Down.Set(KeyCode::O, true);
-	UpdateCameraControl(world.Store_);
-	CHECK(world.Camera().Distance == Approx(12.0f));
-
-	// Unfocused holds neither, for `ReadMoveIntent`'s own reason: a key
-	// latched before alt-tabbing away must not keep moving the camera for as
-	// long as the window stays unfocused.
-	world.Input().Focused = false;
-	const float before = world.Camera().Distance;
-	UpdateCameraControl(world.Store_);
-	CHECK(world.Camera().Distance == Approx(before));
-}
-
-TEST_CASE("zooming all the way in is first person, and back out is not", "[scene][controls]") {
-	// Roblox's behaviour, and the reason it is a mode rather than a key: the
-	// transition is continuous, so a player scrolls in until the character
-	// disappears.
-	World world;
-	world.Input().WheelDelta = 1000.0f;
-	UpdateCameraControl(world.Store_);
-	CHECK(world.Camera().Mode == CameraMode::LockFirstPerson);
-
-	world.Input().WheelDelta = -1000.0f;
-	UpdateCameraControl(world.Store_);
-	CHECK(world.Camera().Mode == CameraMode::Classic);
-}
-
-TEST_CASE("shift-lock survives the wheel", "[scene][controls]") {
-	// A mode a script or a keybinding chose, and letting the wheel drop out of
-	// it would make the shoulder camera impossible to zoom.
-	World world;
-	world.Camera().Mode = CameraMode::ShiftLock;
-	world.Input().WheelDelta = 1000.0f;
-
-	UpdateCameraControl(world.Store_);
-	CHECK(world.Camera().Mode == CameraMode::ShiftLock);
-}
-
-TEST_CASE("a scriptable camera is left alone even when enabled", "[scene][controls]") {
-	// **`Scriptable` is checked before `Enabled`**, because a script that took
-	// the camera should keep it even if something re-enables player control.
-	World world;
-	world.Camera().Mode = CameraMode::Scriptable;
-	world.Camera().Enabled = true;
-	HoldTurn(world.Input());
-	world.Input().MouseDelta = {100.0f, 100.0f};
-
-	CHECK_FALSE(UpdateCameraControl(world.Store_));
-	CHECK(world.Camera().Angles.X == Approx(0.0f));
-	CHECK(world.Camera().Angles.Y == Approx(0.0f));
-}
-
-TEST_CASE("a disabled camera keeps its angles for when it comes back", "[scene][controls]") {
-	World world;
-	world.Camera().Angles = {0.25f, 0.5f};
-	world.Camera().Enabled = false;
-	HoldTurn(world.Input());
-	world.Input().MouseDelta = {100.0f, 100.0f};
-
-	CHECK_FALSE(UpdateCameraControl(world.Store_));
-	CHECK(world.Camera().Angles.X == Approx(0.25f));
-	CHECK(world.Camera().Angles.Y == Approx(0.5f));
-}
-
-TEST_CASE("a world with no controller reports nothing rather than crashing", "[scene][controls]") {
-	// The empty case: a world nobody installed controls into still ticks.
-	Store bare{"bare"};
-	engine::scene::RegisterSceneClasses();
-	CHECK_FALSE(UpdateCameraControl(bare));
-	CHECK_FALSE(PlaceCamera(bare));
-	CHECK(UpdateCharacterControl(bare) == 0);
-	CHECK(StepCharacters(bare, 1.0f / 60.0f) == 0);
-}
-
-TEST_CASE("first person puts the eye at the head and third person behind it", "[scene][controls]") {
-	World world;
-	const Entity subject = world.Store_.CreateInstance(engine::scene::PartClass(), "Character");
-	world.Store_.Set(subject, Transform{CFrame{Vector3{0.0f, 0.0f, 0.0f}}});
-
-	const Entity eye = world.Store_.CreateInstance(engine::scene::CameraClass(), "Eye");
-	world.Store_.Set(eye, Transform{});
-	world.Store_.SetResource(ActiveCamera{eye});
-
-	world.Store_.Set(eye, engine::scene::CameraSubject{.Target = subject});
-	world.Camera().Mode = CameraMode::LockFirstPerson;
-	world.Camera().HeadHeight = 1.5f;
-
-	REQUIRE(PlaceCamera(world.Store_));
-	const Vector3 first = world.Store_.Get<Transform>(eye)->Frame.Position;
-	CHECK(first.Y == Approx(1.5f));
-
-	// Third person sits back along the look direction by exactly the distance.
-	world.Camera().Mode = CameraMode::Classic;
-	world.Camera().Distance = 10.0f;
-	REQUIRE(PlaceCamera(world.Store_));
-	const Vector3 third = world.Store_.Get<Transform>(eye)->Frame.Position;
-	CHECK((third - Vector3{0.0f, 1.5f, 0.0f}).Magnitude() == Approx(10.0f));
 }
 
 TEST_CASE(
@@ -337,9 +76,7 @@ TEST_CASE(
 	REQUIRE(world.Store_.GetProperty(eye, engine::core::Name("CameraSubject"), &selected, sizeof(selected)));
 	CHECK(selected == humanoid);
 	world.Store_.SetResource(ActiveCamera{eye});
-	world.Camera().Mode = CameraMode::LockFirstPerson;
-	REQUIRE(PlaceCamera(world.Store_));
-	CHECK(world.Store_.Get<Transform>(eye)->Frame.Position.Y == Approx(3.5f));
+	CHECK(engine::scene::CameraSubjectRoot(world.Store_, eye) == root);
 
 	// Selecting another camera keeps both authored targets intact.
 	const Entity alternate = world.Store_.CreateInstance(engine::scene::CameraClass(), "Alternate");
@@ -383,9 +120,6 @@ TEST_CASE(
 	CHECK(missingRoot == engine::ecs::NULL_ENTITY);
 
 	CHECK(engine::scene::CameraSubjectRoot(world.Store_, eye) == engine::ecs::NULL_ENTITY);
-	const CFrame previous = world.Store_.Get<Transform>(alternate)->Frame;
-	CHECK_FALSE(PlaceCamera(world.Store_));
-	CHECK(world.Store_.Get<Transform>(alternate)->Frame.Position == previous.Position);
 	const Entity cleared;
 	REQUIRE(world.Store_.SetProperty(eye, engine::core::Name("CameraSubject"), &cleared, sizeof(cleared)));
 	REQUIRE(world.Store_.GetProperty(eye, engine::core::Name("CameraSubject"), &selected, sizeof(selected)));
@@ -451,99 +185,6 @@ TEST_CASE(
 	CHECK(value == replacement);
 }
 
-TEST_CASE("a poppercam's occluded distance wins without touching the setting", "[scene][controls]") {
-	World world;
-	const Entity subject = world.Store_.CreateInstance(engine::scene::PartClass(), "Character");
-	world.Store_.Set(subject, Transform{CFrame{Vector3{0.0f, 0.0f, 0.0f}}});
-
-	const Entity eye = world.Store_.CreateInstance(engine::scene::CameraClass(), "Eye");
-	world.Store_.Set(eye, Transform{});
-	world.Store_.SetResource(ActiveCamera{eye});
-
-	world.Store_.Set(eye, engine::scene::CameraSubject{.Target = subject});
-	world.Camera().Distance = 10.0f;
-	world.Camera().OccludedDistance = 3.0f;
-	world.Camera().HeadHeight = 0.0f;
-
-	REQUIRE(PlaceCamera(world.Store_));
-	const Vector3 pulledIn = world.Store_.Get<Transform>(eye)->Frame.Position;
-	CHECK(pulledIn.Magnitude() == Approx(3.0f));
-
-	// Clearing it goes straight back to the player's own setting, with
-	// nothing to restore - `Distance` was never touched.
-	world.Camera().OccludedDistance = -1.0f;
-	REQUIRE(PlaceCamera(world.Store_));
-	const Vector3 restored = world.Store_.Get<Transform>(eye)->Frame.Position;
-	CHECK(restored.Magnitude() == Approx(10.0f));
-}
-
-TEST_CASE("a camera with no subject is left where it is", "[scene][controls]") {
-	// No subject is a free camera, which is what an editor has - moving it to
-	// the origin would yank an author's viewpoint away.
-	World world;
-	const Entity eye = world.Store_.CreateInstance(engine::scene::CameraClass(), "Eye");
-	world.Store_.Set(eye, Transform{CFrame{Vector3{5.0f, 6.0f, 7.0f}}});
-	world.Store_.SetResource(ActiveCamera{eye});
-
-	CHECK_FALSE(PlaceCamera(world.Store_));
-	CHECK(world.Store_.Get<Transform>(eye)->Frame.Position.X == Approx(5.0f));
-}
-
-TEST_CASE("a diagonal is not faster than a straight line", "[scene][controls]") {
-	// The oldest movement bug there is: two keys held gives a vector of length
-	// root two, and using it directly makes running diagonally 40% quicker.
-	World world;
-	const Entity character = world.Store_.CreateInstance(engine::scene::PartClass(), "Character");
-	world.Store_.Set(character, Humanoid{});
-
-	world.Input().Down.Set(KeyCode::W, true);
-	REQUIRE(UpdateCharacterControl(world.Store_) == 1);
-	const float straight = engine::scene::CommandOf(world.Store_, character).Move.Magnitude();
-
-	world.Input().Down.Set(KeyCode::D, true);
-	REQUIRE(UpdateCharacterControl(world.Store_) == 1);
-	const float diagonal = engine::scene::CommandOf(world.Store_, character).Move.Magnitude();
-
-	CHECK(straight == Approx(1.0f));
-	CHECK(diagonal == Approx(1.0f));
-}
-
-TEST_CASE("opposed keys cancel to a standstill rather than a NaN", "[scene][controls]") {
-	// The guarded normalise: W and S together is a zero vector, and dividing it
-	// by its own magnitude is the NaN that reaches physics three calls later.
-	World world;
-	const Entity character = world.Store_.CreateInstance(engine::scene::PartClass(), "Character");
-	world.Store_.Set(character, Humanoid{});
-
-	world.Input().Down.Set(KeyCode::W, true);
-	world.Input().Down.Set(KeyCode::S, true);
-	REQUIRE(UpdateCharacterControl(world.Store_) == 1);
-
-	const Vector3 direction = engine::scene::CommandOf(world.Store_, character).Move;
-	CHECK(direction.X == Approx(0.0f));
-	CHECK(direction.Y == Approx(0.0f));
-	CHECK(direction.Z == Approx(0.0f));
-	CHECK_FALSE(std::isnan(direction.X));
-}
-
-TEST_CASE("an unfocused window walks nobody", "[scene][controls]") {
-	// Alt-tabbing away while holding W must not leave a character walking for
-	// ever, and this is the second belt - the client also clears the keys, and
-	// a recording replayed into an unfocused world should behave the same way.
-	World world;
-	const Entity character = world.Store_.CreateInstance(engine::scene::PartClass(), "Character");
-	world.Store_.Set(character, Humanoid{});
-
-	world.Input().Down.Set(KeyCode::W, true);
-	world.Input().Focused = false;
-	REQUIRE(UpdateCharacterControl(world.Store_) == 1);
-	CHECK(engine::scene::CommandOf(world.Store_, character).Move.Magnitude() == Approx(0.0f));
-
-	world.Input().Down.Set(KeyCode::Space, true);
-	UpdateCharacterControl(world.Store_);
-	CHECK_FALSE(engine::scene::CommandOf(world.Store_, character).Jump);
-}
-
 TEST_CASE("a disabled humanoid is not driven", "[scene][controls]") {
 	World world;
 	const Entity character = world.Store_.CreateInstance(engine::scene::PartClass(), "Character");
@@ -551,9 +192,10 @@ TEST_CASE("a disabled humanoid is not driven", "[scene][controls]") {
 	off.Enabled = false;
 	world.Store_.Set(character, off);
 
-	world.Input().Down.Set(KeyCode::W, true);
-	CHECK(UpdateCharacterControl(world.Store_) == 0);
-	CHECK(engine::scene::CommandOf(world.Store_, character).Move.Magnitude() == Approx(0.0f));
+	world.Store_.Set(character, Motion{});
+	Steer(world.Store_, character, Vector3{0.0f, 0.0f, -1.0f});
+	CHECK(StepCharacters(world.Store_, 1.0f / 60.0f) == 0);
+	CHECK(world.Store_.Get<Motion>(character)->Linear.Magnitude() == Approx(0.0f));
 }
 
 TEST_CASE("a dead humanoid keeps its momentum and is driven no further", "[scene][controls]") {
@@ -661,27 +303,21 @@ TEST_CASE("a character with AutoRotate off never turns", "[scene][controls]") {
 	CHECK(world.Store_.Get<Motion>(character)->Angular.Y == Approx(0.0f));
 }
 
-TEST_CASE("a shift-locked viewer's own body faces the camera, not its stride", "[scene][controls]") {
+TEST_CASE("an intent's facing turns the body, not its stride", "[scene][controls]") {
 	World world;
 	const Entity character = world.Store_.CreateInstance(engine::scene::PartClass(), "Character");
 
-	// Strafing sideways relative to the camera - if this turned the body to
-	// face its own velocity, a shift-locked strafe would spin the character
-	// to face the direction it is sliding rather than the direction the
-	// camera - and therefore the player - is looking.
-	Humanoid humanoid;
-	world.Store_.Set(character, humanoid);
-	Steer(world.Store_, character, Vector3{1.0f, 0.0f, 0.0f});
+	// Strafing along +X while asked to face +Z, which is what shift lock and
+	// first person send: turning to the velocity instead would spin the body to
+	// face the direction it is sliding rather than where the player looks.
+	world.Store_.Set(character, Humanoid{});
 	world.Store_.Set(character, Motion{});
-
-	CameraController camera;
-	camera.Mode = CameraMode::ShiftLock;
-	const Entity eye = world.Store_.CreateInstance(engine::scene::CameraClass(), "Eye");
-	world.Store_.SetResource(ActiveCamera{eye});
-	world.Store_.Set(eye, engine::scene::CameraSubject{.Target = character});
-	REQUIRE(engine::scene::CameraSubjectRoot(world.Store_, eye) == character);
-	camera.Angles.Y = std::numbers::pi_v<float>; // Facing +Z, not +X.
-	world.Store_.SetResource(camera);
+	const uint32_t lease = engine::scene::ImplicitScriptDriver(world.Store_, character);
+	REQUIRE(
+		engine::scene::WriteIntent(
+			world.Store_, character, lease, Vector3{1.0f, 0.0f, 0.0f}, false, Vector3{0.0f, 0.0f, 1.0f}
+		)
+	);
 
 	constexpr float delta = 1.0f / 60.0f;
 	float yaw = 0.0f;
@@ -724,111 +360,12 @@ TEST_CASE("a jump needs the ground and is spent once", "[scene][controls]") {
 	CHECK_FALSE(engine::scene::CommandOf(world.Store_, character).Jump);
 }
 
-TEST_CASE("a jump pressed between two ticks is latched, not lost", "[scene][controls]") {
-	// The control pass runs in `PreSimulation` and the step in `Simulation`, so
-	// a press that lands between them has to survive the gap.
-	World world;
-	const Entity character = world.Store_.CreateInstance(engine::scene::PartClass(), "Character");
-	world.Store_.Set(character, Humanoid{});
-
-	// **Through `LatchPresses`, which is what a writer does.** A press only
-	// becomes a tap once the thing filling `Down` has recorded the edge - see
-	// `InputState::Pressed`. Setting the bit alone is a frame nobody wrote.
-	world.Input().Down.Set(KeyCode::Space, true);
-	world.Input().LatchPresses();
-	REQUIRE(UpdateCharacterControl(world.Store_) == 1);
-	CHECK(engine::scene::CommandOf(world.Store_, character).Jump);
-
-	// The key goes up before the step runs, and the latch still holds.
-	world.Input().Previous = world.Input().Down;
-	world.Input().Down.Set(KeyCode::Space, false);
-	world.Input().LatchPresses();
-	UpdateCharacterControl(world.Store_);
-	CHECK(engine::scene::CommandOf(world.Store_, character).Jump);
-}
-
-TEST_CASE("an aim is the live camera's ray and the click is a latched edge", "[scene][controls][aim]") {
-	// **What a client sends and never what it hit.** `Server::ApplyInputs`
-	// states that division and this is the half that produces the ray: a client
-	// says where it was looking, the host decides what that struck.
-	World world;
-
-	// No camera, no aim - and `Aimed` is separate from `Fired` because the two
-	// fail differently. "No live camera" is a bug; "the player did not click" is
-	// a Tuesday.
-	CHECK_FALSE(engine::scene::ReadAimIntent(world.Store_).Aimed);
-
-	const Entity camera = world.Store_.CreateInstance(engine::scene::CameraClass(), "Camera");
-	world.Store_.Set(
-		camera, Transform{CFrame::LookAt(Vector3{0.0f, 5.0f, 10.0f}, Vector3{0.0f, 5.0f, 0.0f})}
-	);
-
-	ActiveCamera live;
-	live.Entity = camera;
-	world.Store_.SetResource(live);
-
-	const engine::scene::AimIntent aimed = engine::scene::ReadAimIntent(world.Store_);
-	REQUIRE(aimed.Aimed);
-	CHECK_FALSE(aimed.Fired);
-
-	// The ray starts at the eye and points where the eye points. Its direction
-	// stays unit length even when the camera's frame changes.
-	CHECK(aimed.Ray.Origin.Z == Approx(10.0f));
-	CHECK(aimed.Ray.Direction.Z == Approx(-1.0f));
-	CHECK(aimed.Ray.Direction.Magnitude() == Approx(1.0f));
-
-	// **The camera's own frame and not the controller's angles**, which is what
-	// makes a `Scriptable` camera aim where the cutscene points rather than
-	// wherever the player last left the mouse.
-	world.Camera().Angles.Y = std::numbers::pi_v<float>;
-	CHECK(engine::scene::ReadAimIntent(world.Store_).Ray.Direction.Z == Approx(-1.0f));
-
-	// A click that begins and ends between two ticks. **The whole point of the
-	// latch**: `WasButtonPressed` is a frame-shaped question and this is read on
-	// a tick, so the press has to survive the release.
-	world.Input().PreviousButtons = 0;
-	world.Input().Buttons = static_cast<uint8_t>(1u << static_cast<uint8_t>(MouseButton::Left));
-	world.Input().LatchPresses();
-	world.Input().PreviousButtons = world.Input().Buttons;
-	world.Input().Buttons = 0;
-
-	CHECK_FALSE(world.Input().WasButtonPressed(MouseButton::Left));
-	CHECK(engine::scene::ReadAimIntent(world.Store_).Fired);
-
-	// **Read twice is fired twice until a tick consumes it**, and consuming is
-	// the caller's - exactly as it is for a jump. One click must not become two
-	// shots when a host catching up runs two ticks between two frames.
-	CHECK(engine::scene::ReadAimIntent(world.Store_).Fired);
-	world.Input().ConsumeButtonTaps();
-	CHECK_FALSE(engine::scene::ReadAimIntent(world.Store_).Fired);
-
-	auto &gamepad = world.Store_.ResourceMutable<ControllerState>()->Slots[0];
-	gamepad.Connected = true;
-	gamepad.PressedButtons = 1u << static_cast<uint8_t>(ControllerButton::RightTrigger);
-	CHECK(engine::scene::ReadAimIntent(world.Store_).Fired);
-	world.Store_.ResourceMutable<ControllerState>()->ConsumeTaps();
-	CHECK_FALSE(engine::scene::ReadAimIntent(world.Store_).Fired);
-
-	// An unfocused window fires nothing. Alt-tabbing away mid-click must not
-	// shoot, which is the same belt `ReadMoveIntent` wears.
-	// `PreviousButtons` cleared first, because `LatchPresses` records an *edge*
-	// and the button was left down by the case above - a latch against a button
-	// that was already held records nothing, which is the rule working.
-	world.Input().PreviousButtons = 0;
-	world.Input().Buttons = static_cast<uint8_t>(1u << static_cast<uint8_t>(MouseButton::Left));
-	world.Input().LatchPresses();
-	world.Input().Focused = false;
-	CHECK_FALSE(engine::scene::ReadAimIntent(world.Store_).Fired);
-	world.Input().Focused = true;
-	CHECK(engine::scene::ReadAimIntent(world.Store_).Fired);
-}
-
 TEST_CASE("the button latch keeps InputState the size a save file expects", "[scene][controls][aim]") {
-	// **`PressedButtons` came out of `Reserved`, not off the end.** A field
-	// appended would grow the object and rewrite the layout `Column::Write`
-	// sends - `SIZE_IS_PINNED` in `Input.cpp` is the check, and this is the
-	// statement of why it matters that a *reader* can find.
-	CHECK(sizeof(InputState) == 80);
+	// **The layout is pinned.** A field appended grows the object and rewrites
+	// the layout `Column::Write` sends - `SIZE_IS_PINNED` in `Input.cpp` is the
+	// check, and this is the statement of why it matters that a *reader* can
+	// find. 96 since `MouseDeltaSensitivity` and `FrameMouseDelta`.
+	CHECK(sizeof(InputState) == 96);
 
 	// And `ConsumeTaps` is still the whole question, so the one caller that
 	// asks it whole is not a caller that clears half.

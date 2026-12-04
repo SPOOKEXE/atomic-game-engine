@@ -142,21 +142,6 @@ namespace engine::scene {
 		return true;
 	}
 
-	bool WriteUndrivenIntent(ecs::Store &store, ecs::Entity humanoid, const Vector3 &move, bool jump) {
-		if (!Finite(move)) {
-			return false;
-		}
-		CharacterIntent *intent = WritableIntent(store, humanoid);
-		if (intent == nullptr || intent->Kind != DriverKind::None) {
-			return false;
-		}
-		intent->MoveDirection = AtMostUnit(move);
-		intent->FacingDirection = Vector3{};
-		intent->Jump = intent->Jump || jump;
-		intent->WrittenTick = store.Time().Tick;
-		return true;
-	}
-
 	uint32_t ImplicitScriptDriver(ecs::Store &store, ecs::Entity humanoid) {
 		if (store.AdoptOnly()) {
 			return 0;

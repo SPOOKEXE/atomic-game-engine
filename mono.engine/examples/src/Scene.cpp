@@ -18,6 +18,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Input.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/PlayerGui.hpp>
@@ -127,7 +128,6 @@ namespace engine::examples {
 			store.Set(camera, ecs::ClientLocal{});
 			store.EachDescendant(camera, [&](ecs::Entity child) { store.Set(child, ecs::ClientLocal{}); });
 			store.SetParent(camera, scripts);
-			if (!store.HasResource<scene::CameraController>()) store.SetResource(scene::CameraController{});
 			if (runtime.RunNewScripts(std::array{camera}) != 1) {
 				error = runtime.LastError();
 				return false;
@@ -423,11 +423,21 @@ namespace engine::examples {
 				"script-render-stepped",
 				Phase::PreRender,
 				[runtime](Store &world) {
-					// The frame's wall seconds, as `game::WorldScriptRenderStepped` passes.
+					// The frame's wall seconds, as `game::WorldScriptRenderStepped`
+					// passes, and the pointer motion it clears.
 					if (!runtime->RenderStepped(world.Time().FrameDelta))
 						ENGINE_ERROR("render stepped: {}", runtime->LastError());
+					if (auto *input = world.ResourceMutable<scene::InputState>(); input != nullptr)
+						input->FrameMouseDelta = {};
 				},
-				ecs::SystemOrder{{}, {}, {"camera-control"}},
+				// `game::ScriptRenderSteppedOrder`'s edges; `game` is beside this
+				// module rather than below it.
+				ecs::SystemOrder{
+					{},
+					{},
+					{"aim-surface-cameras", "wormhole.camera", "collect-instances", "collect-replicated"},
+					{"replica-camera"}
+				},
 				ecs::SystemLifetime::WorldBound
 			);
 

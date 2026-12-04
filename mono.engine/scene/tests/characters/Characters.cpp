@@ -23,6 +23,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -64,7 +65,6 @@ using engine::scene::RemoveCharacter;
 using engine::scene::SetPlayerCharacter;
 using engine::scene::TakeDamage;
 using engine::scene::Transform;
-using engine::scene::UpdateCharacterControl;
 
 namespace {
 	// The possession changes since the last drain, without the roster records
@@ -88,7 +88,6 @@ namespace {
 			engine::scene::RegisterSceneClasses();
 			engine::scene::InstallServices(Store_);
 			Store_.SetResource(InputState{});
-			Store_.SetResource(engine::scene::CameraController{});
 			Eye = Store_.CreateInstance(engine::scene::CameraClass(), "Eye");
 			Store_.SetResource(engine::scene::ActiveCamera{Eye});
 		}
@@ -272,7 +271,7 @@ TEST_CASE("a spawn part puts a character on top of itself", "[scene][characters]
 	CHECK(where.Position.X == Approx(5.0f));
 }
 
-TEST_CASE("a keyboard drives one character and never somebody else's", "[scene][characters]") {
+TEST_CASE("the local player's input drives one character and never somebody else's", "[scene][characters]") {
 	World world;
 	Store &store = world.Store_;
 
@@ -295,20 +294,13 @@ TEST_CASE("a keyboard drives one character and never somebody else's", "[scene][
 	CHECK(NetworkOwnerOf(store, store.Get<Character>(myModel)->Root) == mine);
 	CHECK(NetworkOwnerOf(store, store.Get<Character>(theirModel)->Root) == theirs);
 
-	// **The camera is aimed by a rule and not by the spawn**, so it follows the
-	// local player's body and is not stolen by the second character to load.
-	CHECK(engine::scene::FollowOwnCharacter(store));
-	CHECK(
-		store.Get<engine::scene::CameraSubject>(world.Eye)->Target == store.Get<Character>(myModel)->Humanoid
-	);
-	CHECK(!engine::scene::FollowOwnCharacter(store));
-
-	world.Input().Down.Set(KeyCode::W, true);
+	// What `Player:Move` records on this machine.
+	REQUIRE(engine::scene::SetLocalMove(store, Vector3{0.0f, 0.0f, -1.0f}, false));
 
 	// **One, and this is the case the whole scoping rule exists for.** Two
-	// clients in one world with an unscoped `Each` means each machine walks
+	// clients in one world writing every humanoid means each machine walks
 	// both characters, and the two fight over one body every tick.
-	CHECK(UpdateCharacterControl(store) == 1);
+	CHECK(engine::scene::ApplyLocalIntent(store));
 	CHECK(engine::scene::CommandOf(store, store.Get<Character>(myModel)->Humanoid).Move.Magnitude() > 0.5f);
 	CHECK(
 		engine::scene::CommandOf(store, store.Get<Character>(theirModel)->Humanoid).Move.Magnitude() ==
@@ -319,7 +311,7 @@ TEST_CASE("a keyboard drives one character and never somebody else's", "[scene][
 	// that gap must not reach anybody else's.
 	CHECK(RemoveCharacter(store, mine));
 	CHECK(CharacterOf(store, mine) == NULL_ENTITY);
-	CHECK(UpdateCharacterControl(store) == 0);
+	CHECK_FALSE(engine::scene::ApplyLocalIntent(store));
 }
 
 TEST_CASE("loading a character twice leaves one", "[scene][characters]") {
@@ -371,7 +363,7 @@ TEST_CASE("Player.Character is the one hook a game needs", "[scene][characters]"
 
 	// Nothing is linked yet, so the two gates every mover reads are shut.
 	CHECK(CharacterOf(store, player) == NULL_ENTITY);
-	CHECK(UpdateCharacterControl(store) == 0);
+	CHECK_FALSE(engine::scene::ApplyLocalIntent(store));
 
 	// **The assignment, and it resolves the rig by itself.** `Humanoid::
 	// RootPart` was never set by the script; without it `StepCharacters` would
@@ -388,13 +380,10 @@ TEST_CASE("Player.Character is the one hook a game needs", "[scene][characters]"
 	// client that owns it move it and no one else.
 	CHECK(NetworkOwnerOf(store, root) == player);
 
-	// The camera and the keyboard both find it now, and neither was told
-	// anything beyond the assignment above.
-	CHECK(engine::scene::FollowOwnCharacter(store));
-	CHECK(store.Get<engine::scene::CameraSubject>(world.Eye)->Target == humanoid);
-
-	world.Input().Down.Set(KeyCode::W, true);
-	CHECK(UpdateCharacterControl(store) == 1);
+	// The local player's input finds it now, and nothing was told anything
+	// beyond the assignment above.
+	REQUIRE(engine::scene::SetLocalMove(store, Vector3{0.0f, 0.0f, -1.0f}, false));
+	CHECK(engine::scene::ApplyLocalIntent(store));
 	CHECK(engine::scene::CommandOf(store, humanoid).Move.Magnitude() > 0.5f);
 
 	// **Released mid-stride, and the body stops.** Revoking the lease writes
@@ -406,11 +395,7 @@ TEST_CASE("Player.Character is the one hook a game needs", "[scene][characters]"
 	CHECK(engine::scene::CommandOf(store, humanoid).Move.Magnitude() == Approx(0.0f));
 	CHECK(engine::scene::PossessorOf(store, model) == NULL_ENTITY);
 	CHECK(engine::scene::PlayerOf(store, model) == player);
-	CHECK(UpdateCharacterControl(store) == 0);
-
-	// The camera lets go of a body nobody drives rather than staying on it.
-	CHECK(engine::scene::FollowOwnCharacter(store));
-	CHECK(store.Get<engine::scene::CameraSubject>(world.Eye)->Target == NULL_ENTITY);
+	CHECK_FALSE(engine::scene::ApplyLocalIntent(store));
 
 	// **A model with no humanoid is refused where the mistake is made.** The
 	// alternative is a player pointing at furniture and a W key that silently
@@ -435,7 +420,8 @@ TEST_CASE("a replicated assignment builds the same rig", "[scene][characters]") 
 	// separate component streams and the frame between them is real - and a
 	// client whose `SubmitMove` refuses on that frame sends no keys at all.
 	store.Remove<Character>(model);
-	CHECK(UpdateCharacterControl(store) == 0);
+	REQUIRE(engine::scene::SetLocalMove(store, Vector3{0.0f, 0.0f, -1.0f}, false));
+	CHECK_FALSE(engine::scene::ApplyLocalIntent(store));
 
 	CHECK(LinkPlayerCharacters(store) == 1);
 	CHECK(store.Get<Character>(model)->Humanoid == humanoid);
@@ -443,8 +429,7 @@ TEST_CASE("a replicated assignment builds the same rig", "[scene][characters]") 
 	// Settled, it costs two reads and reports nothing.
 	CHECK(LinkPlayerCharacters(store) == 0);
 
-	world.Input().Down.Set(KeyCode::W, true);
-	CHECK(UpdateCharacterControl(store) == 1);
+	CHECK(engine::scene::ApplyLocalIntent(store));
 
 	// **A model destroyed under its player releases the player.** Left alone
 	// the reference dangles and the pass retries the same dead entity every

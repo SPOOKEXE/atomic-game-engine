@@ -32,6 +32,7 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/Intent.hpp>
+#include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/characters/RootMotion.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/characters/Tools.hpp>
@@ -2178,28 +2179,23 @@ namespace engine::scene {
 			}
 		);
 
-		// **`InputState` crosses and `CameraController` crosses**, which is worth
-		// a sentence because one of them looks like it should not. Input is
-		// per-frame state and writing it into a save file sounds like storing an
-		// answer that is recomputed - and it is, except that a *recording* is the
-		// case that matters: `just replay-check` replays a world from a snapshot
-		// and its input stream, and a snapshot whose input state was cleared would
-		// replay a character that never moved.
-		//
-		// The camera controller is authored state - a mode, a zoom, a sensitivity
-		// - and crosses for the ordinary reason.
+		// **`InputState` crosses**, which is worth a sentence because it looks
+		// like it should not. Input is per-frame state and writing it into a save
+		// file sounds like storing an answer that is recomputed - and it is,
+		// except that a *recording* is the case that matters: `just replay-check`
+		// replays a world from a snapshot and its input stream, and a snapshot
+		// whose input state was cleared would replay a character that never moved.
 		ecs::Components::Register<InputState>("scene.InputState");
 		ecs::Components::Register<ControllerState>("scene.ControllerState");
 
-		// **`AudioState` crosses for `CameraController`'s reason and not
-		// `InputState`'s.** It is authored state - a master gain and where the ear
+		// **`AudioState` crosses for a different reason from `InputState`.** It
+		// is authored state - a master gain and where the ear
 		// is - rather than a per-frame report, so a world reopened from a file is
 		// as loud as it was left. The plain object representation is enough: an
 		// `ecs::Entity` is an index and a generation, which is exactly what
 		// `LocalPlayer` writes, and a snapshot that carries the row carries the
 		// instance it names.
 		ecs::Components::Register<AudioState>("scene.AudioState");
-		ecs::Components::Register<CameraController>("scene.CameraController");
 		ecs::Components::Register<WorldBounds>("scene.WorldBounds");
 		ecs::Components::Register<MeshCatalogue>(
 			"scene.MeshCatalogue", WriteMeshCatalogues, ReadMeshCatalogues
@@ -2697,6 +2693,12 @@ namespace engine::scene {
 		// `StarterPlayer`'s defaults switch and character controller. Appended,
 		// for this list's standing reason.
 		ecs::Components::Register<StarterPlayerComponent>("scene.StarterPlayer");
+		// The camera settings `StarterPlayer` authors and each `Player` copies,
+		// and the client's own move request and drawn root, which never cross.
+		// Appended, for this list's standing reason.
+		ecs::Components::Register<PlayerCameraSettings>("scene.PlayerCameraSettings");
+		ecs::Components::Register<LocalMoveIntent>("scene.LocalMoveIntent");
+		ecs::Components::Register<RenderPose>("scene.RenderPose");
 		// Appended for the same reason: a track's mask and sync group, and the
 		// clock's per-tick reports, which are rebuilt every tick and never saved.
 		ecs::Components::Register<AnimationTrackLayer>(

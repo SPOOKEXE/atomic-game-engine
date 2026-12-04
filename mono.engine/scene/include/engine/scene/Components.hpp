@@ -106,8 +106,8 @@ namespace engine::scene {
 	// **A record rather than a movement, and the difference is which machine
 	// needs it.** The wormhole crossing maps a body's placement and its
 	// velocity, and that is the whole of the simulation - but a player's view
-	// direction is not in either. Its basis and angles live in `CameraController`, which
-	// is a *resource on whichever host is looking*: a client's own, never the
+	// direction is not in either. Its basis and angles live in the camera
+	// script on *whichever host is looking*: a client's own, never the
 	// authority's. So the host that moves the body cannot turn the camera, and
 	// the host that owns the camera never sees the crossing - it receives a
 	// transform that has already arrived somewhere else.
@@ -949,6 +949,25 @@ namespace engine::scene {
 		uint32_t Mask = 0;
 	};
 
+	// How a camera's pose is driven, as `Camera.CameraType` names it. Stored by
+	// ordinal in Roblox's `Enum.CameraType` order.
+	//
+	// The engine reads only `Scriptable` (hosts and wormhole travel leave such a
+	// camera's pose to scripts); the default `CameraController` script owns what
+	// the rest mean: `Custom` and `Follow` orbit the subject, `Fixed`, `Attach`,
+	// `Watch` and `Track` are left to the game.
+	//
+	// @since v0.26
+	enum class CameraType : uint8_t {
+		Fixed = 0,
+		Attach = 1,
+		Watch = 2,
+		Track = 3,
+		Follow = 4,
+		Custom = 5,
+		Scriptable = 6,
+	};
+
 	// A point of view on a world.
 	//
 	// **A component, and there may be several** - a spectator, a cutscene, a
@@ -986,6 +1005,13 @@ namespace engine::scene {
 		// Per-view feature overrides, resolved after world lighting and before an
 		// instance's own policy. These are uploaded once for the view.
 		RenderFeaturePolicy RenderFeatures;
+
+		// How the pose is driven. Travels with the lens, so a scripted camera
+		// stays scripted when a portal carries it into another world.
+		CameraType Type = CameraType::Custom;
+
+		// Explicit padding, so a snapshot carries no unwritten bytes.
+		uint8_t Reserved[3] = {};
 	};
 
 	// A camera's authored follow target. Automatic cameras follow the local

@@ -1008,7 +1008,7 @@ namespace engine::scene::part_detail {
 		}
 		ecs::Classes::Computed(cameraClass, CameraSubjectProperty());
 		ecs::Classes::Computed(cameraClass, CameraTypeProperty());
-		ecs::Classes::Property<&CameraSubject::Automatic>(cameraClass, "CameraSubjectAutomatic");
+		ecs::Classes::Computed(cameraClass, CameraSubjectAutomaticProperty());
 		ecs::Classes::Property<&Camera::NearPlane>(cameraClass, "NearPlaneZ");
 		ecs::Classes::Property<&Camera::FarPlane>(cameraClass, "FarPlaneZ");
 		ecs::Classes::Property<&Camera::MaxImageWidth>(cameraClass, "MaxImageWidth");

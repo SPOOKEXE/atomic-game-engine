@@ -2,7 +2,8 @@
 //
 // **The four predicates a script opens with, and they are a description rather
 // than a binding.** Each reads `HostRole` or the world, so each is a
-// `ScriptMethod` and both VMs install the same rows.
+// `ScriptMethod` and both VMs install the same rows. `BindToRenderStep` and
+// `UnbindFromRenderStep` keep their functions in `RenderSteps.hpp`'s table.
 //
 // **The `game` locator moved to `LuauGame.cpp` at v0.18.** It lived here on the
 // argument that "how a script reaches a service" is one subject, which is true
@@ -14,10 +15,15 @@
 // @tier L9 · shared
 
 #include <engine/ecs/Store.hpp>
+#include <engine/script/RenderSteps.hpp>
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/ServiceSurface.hpp>
 
 #include <array>
+#include <cmath>
+#include <optional>
+#include <string>
+#include <utility>
 
 namespace engine::script {
 
@@ -54,6 +60,41 @@ namespace engine::script {
 			call.ReturnBoolean(call.World().AdoptOnly());
 		}
 
+		// `RunService:BindToRenderStep(name, priority, fn)` - runs `fn(delta)`
+		// once per presented frame on a client, lowest priority first and before
+		// `RenderStepped` fires. See `RenderSteps.hpp` for the order.
+		//
+		// **The priority is a number or an `Enum.RenderPriority` member**, where
+		// Roblox's idiom is `Enum.RenderPriority.Camera.Value`: this engine's
+		// `EnumItem` carries no number on purpose, so the member is accepted
+		// itself and `RenderPriorityValue` holds what it stands for.
+		void BindToRenderStep(ScriptCall &call) {
+			const std::string name = call.AsString(0);
+			int priority = 0;
+			core::Name member;
+			if (call.ReadEnum(1, core::Name("RenderPriority"), member)) {
+				const std::optional<int> value = RenderPriorityValue(member);
+				if (!value) call.Raise("BindToRenderStep: unknown RenderPriority");
+				priority = *value;
+			} else {
+				const double number = call.AsNumber(1);
+				if (!std::isfinite(number) || std::abs(number) > 1.0e9) {
+					call.Raise("BindToRenderStep expects a finite priority");
+				}
+				priority = static_cast<int>(number);
+			}
+			RenderStepBinding binding{name, priority, call.RetainCallback(2)};
+			CallbackRef released = 0;
+			if (call.RenderSteps().Bind(std::move(binding), released)) call.ReleaseCallback(released);
+		}
+
+		// `RunService:UnbindFromRenderStep(name)`. Unbinding a name nothing holds
+		// does nothing, as Roblox's does.
+		void UnbindFromRenderStep(ScriptCall &call) {
+			CallbackRef released = 0;
+			if (call.RenderSteps().Unbind(call.AsString(0), released)) call.ReleaseCallback(released);
+		}
+
 		// **No `IsRunning` and no `IsEdit`, which Roblox has.** Both answer
 		// whether the *editor* is simulating, and this engine has no such state
 		// to read: a runtime exists because something is running it, so
@@ -62,11 +103,13 @@ namespace engine::script {
 		// which is the surface `HttpService`'s absent three are refused for
 		// being. `mono.studio` growing a paused mode is what would make them
 		// mean something.
-		constexpr std::array<ServiceMethod, 4> RUN_METHODS{{
+		constexpr std::array<ServiceMethod, 6> RUN_METHODS{{
 			{"IsServer", IsServer},
 			{"IsClient", IsClient},
 			{"IsStudio", IsStudio},
 			{"IsReplica", IsReplica},
+			{"BindToRenderStep", BindToRenderStep},
+			{"UnbindFromRenderStep", UnbindFromRenderStep},
 		}};
 
 		// `Heartbeat` is a real signal rather than a list of its own, so
@@ -76,8 +119,9 @@ namespace engine::script {
 		// `ServiceSurface` carries two lists.
 		//
 		// `RenderStepped` fires once per presented frame on a client world, with
-		// the frame's wall seconds (`Runtime::RenderStepped`). A server world
-		// presents nothing, so a connection there never fires.
+		// the frame's wall seconds (`Runtime::RenderStepped`), after every
+		// function bound with `BindToRenderStep`. A server world presents
+		// nothing, so a connection there never fires.
 		//
 		// **No `PreSimulation` or `PostSimulation`.** Each is a different point
 		// in a tick, this engine's barrier has one, and a signal that exists and

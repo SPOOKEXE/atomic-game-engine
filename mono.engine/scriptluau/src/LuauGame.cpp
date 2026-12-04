@@ -21,9 +21,12 @@
 
 #include "LuauBindings.hpp"
 
+#include <engine/core/Log.hpp>
+
 #include <lualib.h>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace engine::script {
 
@@ -197,7 +200,26 @@ namespace engine::script {
 	}
 
 	std::string PumpRenderStepped(lua_State *state, float delta) {
+		std::string firstError;
+		// Copied first: a bound function may bind or unbind. One that raised is
+		// reported and the frame goes on, as a failed connection does.
+		const std::vector<RenderStepBinding> bound(
+			ContextOf(state).RenderSteps.Entries().begin(), ContextOf(state).RenderSteps.Entries().end()
+		);
+		for (const RenderStepBinding &binding : bound) {
+			if (!PushLuauValue(state, binding.Callback)) continue;
+			lua_pushnumber(state, delta);
+			if (CallLuauValue(state, 1, 0, 0) != LUA_OK) {
+				const char *message = lua_tostring(state, -1);
+				const std::string failure =
+					"render step '" + binding.Name + "': " + (message != nullptr ? message : "failed");
+				ENGINE_ERROR("{}", failure);
+				if (firstError.empty()) firstError = failure;
+				lua_pop(state, 1);
+			}
+		}
 		lua_pushnumber(state, delta);
-		return FireSignal(state, SignalKind::RenderStepped, ecs::NULL_ENTITY, 1);
+		std::string signal = FireSignal(state, SignalKind::RenderStepped, ecs::NULL_ENTITY, 1);
+		return firstError.empty() ? signal : firstError;
 	}
 }

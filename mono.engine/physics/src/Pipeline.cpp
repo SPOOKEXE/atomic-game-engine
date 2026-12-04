@@ -142,11 +142,6 @@ namespace engine::physics {
 			PHYSICS_WORLD_COMPONENT, WritePhysicsWorlds, ReadPhysicsWorlds
 		);
 
-		// **The character pass's own resource, which used to install itself.**
-		// It is declared in `Characters.cpp` and cannot be named from here, so
-		// it registers itself through an entry point rather than on first touch.
-		// See `RegisterCharacterComponents`.
-		RegisterCharacterComponents();
 		RegisterJointComponents();
 		RegisterPhysicsObservations();
 		RegisterPhysicsWorkBudget();

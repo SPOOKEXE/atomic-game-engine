@@ -55,6 +55,7 @@
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
+#include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
@@ -116,11 +117,13 @@ using engine::scene::WorldBounds;
 namespace {
 	constexpr uint32_t ENTITIES = 512;
 	constexpr float STEP = 1.0f / 60.0f;
-	// The authored world has one server script, one StarterPlayerScript, and
-	// its local-player copy in a combined host.
-	constexpr size_t BLADEBORNE_STARTUP_SCRIPT_COUNT = 2;
-	// The world loader puts each <Source> child in this cache.
-	constexpr size_t BLADEBORNE_SOURCE_COUNT = 14;
+	// The authored world's one server script, and in a combined host the local
+	// player's copies of its StarterPlayerScript and of the default
+	// `PlayerScriptsLoader`.
+	constexpr size_t BLADEBORNE_STARTUP_SCRIPT_COUNT = 3;
+	// The world loader puts each <Source> child in this cache, beside the ten
+	// default player script sources.
+	constexpr size_t BLADEBORNE_SOURCE_COUNT = 24;
 
 	// Points `Paths::Assets` at the staged assets root for its lifetime and
 	// puts the previous root back after. A test binary sits in `tests/` while
@@ -1362,10 +1365,10 @@ TEST_CASE("the panels render a real tick's data", "[demo]") {
 	// of the tick and once before collection. World membership syncs before
 	// physics and again at the end of the tick. Wormhole frames precede
 	// simulation, riders follow physics and the eye follows the camera; cloth
-	// and soft bodies step with simulation. Scripts get RenderStepped before
-	// the camera is placed. Clip timelines, root motion and terrain streaming
-	// precede simulation.
-	REQUIRE(timings.size() == 47);
+	// and soft bodies step with simulation. Scripts get RenderStepped, where
+	// the camera script places the eye. Clip timelines, root motion and terrain
+	// streaming precede simulation.
+	REQUIRE(timings.size() == 46);
 	const auto hasTiming = [&timings](const std::string_view name) {
 		return std::ranges::any_of(timings, [name](const auto &timing) { return timing.Name == name; });
 	};
@@ -1507,6 +1510,10 @@ TEST_CASE("the shipped Bladeborne world runs both single-player roles", "[client
 		client::InstallClientWorldSystems(store, systems, settings.PhysicsTickRate);
 		REQUIRE(store.Resource<engine::physics::PhysicsWorld>());
 		(void)client::InstallDefaultCamera(store, systems);
+		// As the client does: the default player scripts before the join, so
+		// the camera script follows the character this test loads.
+		(void)engine::scene::InstallServices(store);
+		(void)engine::script::InstallDefaultPlayerScripts(store);
 		const engine::ecs::Entity localPlayer = client::EnsureLocalPlayer(store);
 		REQUIRE(localPlayer != engine::ecs::NULL_ENTITY);
 

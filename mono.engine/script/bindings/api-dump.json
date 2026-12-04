@@ -93,7 +93,9 @@
 				{"kind":"method","name":"GetPlayerByUserId","parameters":[{"name":"userId","type":"number"}],"returns":"Instance?"},
 				{"kind":"method","name":"GetPlayerFromCharacter","parameters":[{"name":"character","type":"Instance"}],"returns":"Instance?"},
 				{"kind":"method","name":"GetPlayers","parameters":[],"returns":"{Instance}"},
+				{"kind":"method","name":"GetPortalTransit","parameters":[],"returns":"(number, CFrame, number)"},
 				{"kind":"method","name":"GetPropertyChangedSignal","parameters":[{"name":"property","type":"string"}],"returns":"PropertyChangedSignal"},
+				{"kind":"method","name":"GetRenderCFrame","parameters":[],"returns":"CFrame"},
 				{"kind":"method","name":"GetTags","parameters":[],"returns":"{string}"},
 				{"kind":"method","name":"GetTargetError","parameters":[],"returns":"number?"},
 				{"kind":"method","name":"GetTornCount","parameters":[],"returns":"number"},
@@ -461,8 +463,8 @@
 			"tags": ["RuntimeLocal"],
 			"members": [
 				{"kind":"property","name":"CameraSubject","type":"Instance?","writable":true,"valueType":"Instance","storage":"computed"},
-				{"kind":"property","name":"CameraSubjectAutomatic","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
-				{"kind":"property","name":"CameraType","type":"Enum.CameraType","writable":true,"valueType":"Enum.CameraType","storage":"resource"},
+				{"kind":"property","name":"CameraSubjectAutomatic","type":"boolean","writable":true,"valueType":"bool","storage":"computed"},
+				{"kind":"property","name":"CameraType","type":"Enum.CameraType","writable":true,"valueType":"Enum.CameraType","storage":"computed"},
 				{"kind":"property","name":"FarPlaneZ","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"FieldOfView","type":"number","writable":true,"valueType":"float","storage":"computed"},
 				{"kind":"property","name":"ImageHeight","type":"number","writable":true,"valueType":"int32","storage":"field"},
@@ -2765,8 +2767,12 @@
 			"superclass": "Service",
 			"tags": ["NotCreatable","Service"],
 			"members": [
+				{"kind":"property","name":"CameraMaxZoomDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"CameraMinZoomDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"CameraMode","type":"Enum.CameraMode","writable":true,"valueType":"Enum.CameraMode","storage":"computed"},
 				{"kind":"property","name":"CharacterController","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
 				{"kind":"property","name":"CharacterOutfit","type":"string","writable":true,"valueType":"Name","storage":"structural"},
+				{"kind":"property","name":"DevEnableMouseLock","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"LoadDefaultPlayerScripts","type":"boolean","writable":true,"valueType":"bool","storage":"field"}
 			]
 		},
@@ -2830,16 +2836,22 @@
 			"members": [
 				{"kind":"method","name":"AddCharacter","parameters":[{"name":"character","type":"Model"}],"returns":"boolean"},
 				{"kind":"property","name":"Backpack","type":"Instance","writable":false,"valueType":"Instance","storage":"computed"},
+				{"kind":"property","name":"CameraMaxZoomDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"CameraMinZoomDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"CameraMode","type":"Enum.CameraMode","writable":true,"valueType":"Enum.CameraMode","storage":"computed"},
 				{"kind":"property","name":"Character","type":"Instance","writable":true,"valueType":"Instance","storage":"computed"},
 				{"kind":"event","name":"CharacterRosterChanged","type":"RosterSignal","parameters":[]},
+				{"kind":"property","name":"DevEnableMouseLock","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"DisplayName","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"method","name":"GetCharacters","parameters":[],"returns":"{Model}"},
 				{"kind":"property","name":"LocalSimulatedNetworkLatency","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"method","name":"Move","parameters":[{"name":"direction","type":"Vector3"},{"name":"relativeToCamera","type":"boolean?"}],"returns":"()"},
 				{"kind":"property","name":"PlayerGui","type":"Instance","writable":false,"valueType":"Instance","storage":"computed"},
 				{"kind":"property","name":"PlayerScripts","type":"Instance","writable":false,"valueType":"Instance","storage":"computed"},
 				{"kind":"method","name":"RemoveCharacter","parameters":[{"name":"character","type":"Model"}],"returns":"boolean"},
 				{"kind":"property","name":"RespawnTime","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"method","name":"SetActiveCharacter","parameters":[{"name":"character","type":"Model?"}],"returns":"boolean"},
+				{"kind":"method","name":"SetFacingDirection","parameters":[{"name":"direction","type":"Vector3"}],"returns":"()"},
 				{"kind":"property","name":"StarterGear","type":"Instance","writable":false,"valueType":"Instance","storage":"computed"},
 				{"kind":"property","name":"Team","type":"Instance","writable":true,"valueType":"Instance","storage":"computed"},
 				{"kind":"property","name":"UserId","type":"number","writable":false,"valueType":"int64","storage":"computed"}
@@ -3643,12 +3655,14 @@
 		{
 			"name": "RunService",
 			"members": [
+				{"kind":"method","name":"BindToRenderStep","parameters":[{"name":"name","type":"string"},{"name":"priority","type":"Enum.RenderPriority | number"},{"name":"fn","type":"(delta: number) -> ()"}],"returns":"()"},
 				{"kind":"event","name":"Heartbeat","type":"HeartbeatSignal","parameters":[{"name":"deltaTime","type":"number"}]},
 				{"kind":"method","name":"IsClient","parameters":[],"returns":"boolean"},
 				{"kind":"method","name":"IsReplica","parameters":[],"returns":"boolean"},
 				{"kind":"method","name":"IsServer","parameters":[],"returns":"boolean"},
 				{"kind":"method","name":"IsStudio","parameters":[],"returns":"boolean"},
-				{"kind":"event","name":"RenderStepped","type":"HeartbeatSignal","parameters":[{"name":"deltaTime","type":"number"}]}
+				{"kind":"event","name":"RenderStepped","type":"HeartbeatSignal","parameters":[{"name":"deltaTime","type":"number"}]},
+				{"kind":"method","name":"UnbindFromRenderStep","parameters":[{"name":"name","type":"string"}],"returns":"()"}
 			],
 			"tags": ["Service"]
 		},
@@ -4120,13 +4134,22 @@
 			]
 		},
 		{
-			"name": "CameraType",
+			"name": "CameraMode",
 			"items": [
 				{"name":"Classic","value":0},
-				{"name":"LockFirstPerson","value":1},
-				{"name":"ShiftLock","value":2},
-				{"name":"Scriptable","value":3},
-				{"name":"Custom","value":4}
+				{"name":"LockFirstPerson","value":1}
+			]
+		},
+		{
+			"name": "CameraType",
+			"items": [
+				{"name":"Fixed","value":0},
+				{"name":"Attach","value":1},
+				{"name":"Watch","value":2},
+				{"name":"Track","value":3},
+				{"name":"Follow","value":4},
+				{"name":"Custom","value":5},
+				{"name":"Scriptable","value":6}
 			]
 		},
 		{
@@ -4657,6 +4680,16 @@
 			"items": [
 				{"name":"Lighting","value":0},
 				{"name":"Transparent","value":1}
+			]
+		},
+		{
+			"name": "RenderPriority",
+			"items": [
+				{"name":"First","value":0},
+				{"name":"Input","value":1},
+				{"name":"Camera","value":2},
+				{"name":"Character","value":3},
+				{"name":"Last","value":4}
 			]
 		},
 		{

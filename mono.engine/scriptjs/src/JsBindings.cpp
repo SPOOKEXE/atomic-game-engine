@@ -2531,11 +2531,29 @@ namespace engine::script {
 	}
 
 	std::string PumpJsRenderStepped(JSContext *context, float delta) {
+		std::string firstError;
+		// Copied first: a bound function may bind or unbind. One that threw is
+		// reported and the frame goes on, as `PumpRenderStepped` does.
+		const std::span<const RenderStepBinding> entries = JsOf(context).RenderSteps.Entries();
+		const std::vector<RenderStepBinding> bound(entries.begin(), entries.end());
+		for (const RenderStepBinding &binding : bound) {
+			if (!JsCallbackAlive(context, binding.Callback)) continue;
+			JSValue step = JS_NewFloat64(context, delta);
+			JSValue result = InvokeJsCallback(context, binding.Callback, 1, &step);
+			if (JS_IsException(result)) {
+				JSValue thrown = JS_GetException(context);
+				std::string failure = ReportJsFailure(context, thrown);
+				JS_FreeValue(context, thrown);
+				if (firstError.empty()) firstError = std::move(failure);
+			}
+			JS_FreeValue(context, result);
+			JS_FreeValue(context, step);
+		}
 		JSValue argument = JS_NewFloat64(context, delta);
 		const std::string failure =
 			FireJsSignal(context, SignalKind::RenderStepped, ecs::NULL_ENTITY, 1, &argument);
 		JS_FreeValue(context, argument);
-		return failure;
+		return firstError.empty() ? failure : firstError;
 	}
 
 	std::string PumpJsDeliveries(JSContext *context, ecs::Store &store) {

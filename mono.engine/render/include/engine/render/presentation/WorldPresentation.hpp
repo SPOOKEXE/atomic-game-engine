@@ -44,7 +44,8 @@ namespace engine::render {
 	class Renderer;
 
 	// Selects the active first-person Humanoid body, including a held camera's
-	// original rig. Clears both selections for other camera modes or subjects.
+	// original rig: the followed humanoid when the eye sits at its drawn head.
+	// Clears both selections for an eye further out or other subjects.
 	void SelectFirstPersonBody(const ecs::Store &store, View &view);
 
 	// Resolves EyePlayer against this world's current player-character links.

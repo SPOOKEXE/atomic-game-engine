@@ -455,11 +455,24 @@ namespace engine::scene {
 				listeners[index] = Describe(static_cast<ListenerMode>(index));
 			}
 			ecs::EnumTable::Register("ListenerType", listeners);
+			// In `scene::CameraType`'s order, which is Roblox's, because the
+			// property stores the ordinal.
 			ecs::EnumTable::Register(
 				"CameraType",
-				std::array<std::string_view, 5>{
-					"Classic", "LockFirstPerson", "ShiftLock", "Scriptable", "Custom"
+				std::array<std::string_view, 7>{
+					"Fixed", "Attach", "Watch", "Track", "Follow", "Custom", "Scriptable"
 				}
+			);
+			// `Player.CameraMode` and `StarterPlayer.CameraMode`, in
+			// `scene::PlayerCameraMode`'s order.
+			ecs::EnumTable::Register(
+				"CameraMode", std::array<std::string_view, 2>{"Classic", "LockFirstPerson"}
+			);
+			// The `RunService:BindToRenderStep` priorities, in ascending order.
+			// Each member's number is `script::RenderPriorityValue`'s.
+			ecs::EnumTable::Register(
+				"RenderPriority",
+				std::array<std::string_view, 5>{"First", "Input", "Camera", "Character", "Last"}
 			);
 
 			const std::array bulb{ecs::Components::Of<Light>()};

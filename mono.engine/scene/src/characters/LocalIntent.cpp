@@ -1,0 +1,151 @@
+#include <engine/ecs/Store.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Intent.hpp>
+#include <engine/scene/characters/LocalIntent.hpp>
+
+#include <cmath>
+
+namespace engine::scene {
+
+	namespace {
+		using core::CFrame;
+		using core::Vector3;
+
+		bool Finite(const Vector3 &value) {
+			return std::isfinite(value.X) && std::isfinite(value.Y) && std::isfinite(value.Z);
+		}
+
+		// The resource, made on first write. Null where there is no local player
+		// to write it for.
+		LocalMoveIntent *LocalIntentOf(ecs::Store &store) {
+			if (store.Resource<LocalPlayer>() == nullptr) return nullptr;
+			if (!store.HasResource<LocalMoveIntent>()) store.SetResource(LocalMoveIntent{});
+			return store.ResourceMutable<LocalMoveIntent>();
+		}
+
+		// The local active character's root, or null.
+		ecs::Entity LocalActiveRoot(const ecs::Store &store) {
+			const auto *local = store.Resource<LocalPlayer>();
+			if (local == nullptr) return ecs::NULL_ENTITY;
+			const auto *rig = store.Get<Character>(CharacterOf(store, local->Instance));
+			return rig == nullptr ? ecs::NULL_ENTITY : rig->Root;
+		}
+
+		// The part of `vector` across `up`, unit length, or zero when it lies
+		// along `up`.
+		Vector3 Across(const Vector3 &vector, const Vector3 &up) {
+			const Vector3 flat = vector - up * vector.Dot(up);
+			return flat.Magnitude() > 1e-4f ? flat.Unit() : Vector3{};
+		}
+	}
+
+	ecs::Entity LocalActiveHumanoid(const ecs::Store &store) {
+		const auto *local = store.Resource<LocalPlayer>();
+		if (local == nullptr) return ecs::NULL_ENTITY;
+		const auto *rig = store.Get<Character>(CharacterOf(store, local->Instance));
+		return rig == nullptr ? ecs::NULL_ENTITY : rig->Humanoid;
+	}
+
+	bool SetLocalMove(ecs::Store &store, const Vector3 &direction, bool relativeToCamera) {
+		if (!Finite(direction)) return false;
+		LocalMoveIntent *intent = LocalIntentOf(store);
+		if (intent == nullptr) return false;
+		Vector3 world = relativeToCamera ? CameraRelative(store, direction) : direction;
+		const float length = world.Magnitude();
+		if (length > 1.0f) world = world * (1.0f / length);
+		intent->Direction = world;
+
+		// Stamped with the crossing this direction was read against, which the
+		// host uses to turn it if the body has crossed again since.
+		const auto *went = store.Get<PortalTransit>(LocalActiveRoot(store));
+		intent->HasTransit = went != nullptr;
+		intent->TransitSerial = went == nullptr ? 0 : went->Serial;
+		intent->TransitFrame = went == nullptr ? CFrame{} : went->Frame;
+		return true;
+	}
+
+	bool SetLocalFacing(ecs::Store &store, const Vector3 &direction) {
+		if (!Finite(direction)) return false;
+		LocalMoveIntent *intent = LocalIntentOf(store);
+		if (intent == nullptr) return false;
+		const float length = direction.Magnitude();
+		intent->Facing = length > 0.0f ? direction * (1.0f / length) : Vector3{};
+		return true;
+	}
+
+	bool SetLocalJump(ecs::Store &store, bool held) {
+		LocalMoveIntent *intent = LocalIntentOf(store);
+		if (intent == nullptr) return false;
+		intent->JumpHeld = held;
+		intent->JumpPending = intent->JumpPending || held;
+		return true;
+	}
+
+	bool LocalJumpWanted(const ecs::Store &store) {
+		const auto *intent = store.Resource<LocalMoveIntent>();
+		return intent != nullptr && (intent->JumpHeld || intent->JumpPending);
+	}
+
+	void ConsumeLocalJump(ecs::Store &store) {
+		if (auto *intent = store.ResourceMutable<LocalMoveIntent>(); intent != nullptr && intent->JumpPending)
+			intent->JumpPending = false;
+	}
+
+	Vector3 CameraRelative(const ecs::Store &store, const Vector3 &direction) {
+		const auto *active = store.Resource<ActiveCamera>();
+		const auto *placed = active == nullptr ? nullptr : store.Get<Transform>(active->Entity);
+		if (placed == nullptr) return direction;
+
+		const auto *root = store.Get<Transform>(LocalActiveRoot(store));
+		const Vector3 up = root == nullptr ? Vector3::YAxis : root->Frame.UpVector();
+		const CFrame &eye = placed->Frame;
+		Vector3 forward = Across(eye.LookVector(), up);
+		if (forward == Vector3{}) {
+			// Looking straight along the up axis: the screen's top is forward
+			// when looking down and backward when looking up.
+			const float sign = eye.LookVector().Dot(up) < 0.0f ? 1.0f : -1.0f;
+			forward = Across(eye.UpVector() * sign, up);
+		}
+		const Vector3 right = forward.Cross(up);
+		return right * direction.X + up * direction.Y - forward * direction.Z;
+	}
+
+	bool ApplyLocalIntent(ecs::Store &store) {
+		const auto *local = store.Resource<LocalPlayer>();
+		const auto *intent = store.Resource<LocalMoveIntent>();
+		if (local == nullptr || intent == nullptr) return false;
+		const ecs::Entity humanoid = LocalActiveHumanoid(store);
+		const uint32_t lease = PlayerDriverOf(store, humanoid, local->Instance);
+		if (lease == 0) return false;
+		const Vector3 direction = intent->Direction;
+		const Vector3 facing = intent->Facing;
+		const bool written = WriteIntent(store, humanoid, lease, direction, LocalJumpWanted(store), facing);
+		if (written) ConsumeLocalJump(store);
+		return written;
+	}
+
+	bool RenderFrameOf(const ecs::Store &store, ecs::Entity part, CFrame &frame) {
+		const auto *row = store.Get<Transform>(part);
+		if (row == nullptr) return false;
+		if (const auto *drawn = store.Resource<RenderPose>();
+			drawn != nullptr && drawn->Root != ecs::NULL_ENTITY) {
+			if (part == drawn->Root) {
+				frame = drawn->Frame;
+				return true;
+			}
+			const auto *limb = store.Get<CharacterLimb>(part);
+			const auto *root = store.Get<Transform>(drawn->Root);
+			if (limb != nullptr && limb->Root == drawn->Root && root != nullptr) {
+				frame = drawn->Frame * root->Frame.ToObjectSpace(row->Frame);
+				return true;
+			}
+		}
+		const auto *previous = store.Get<PreviousTransform>(part);
+		frame = previous == nullptr ? row->Frame : previous->Frame.NLerp(row->Frame, store.Time().Alpha);
+		return true;
+	}
+}

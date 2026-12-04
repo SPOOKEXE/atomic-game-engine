@@ -43,6 +43,7 @@
 #include <engine/scene/cameras/ViewEye.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/script/Instances.hpp>
@@ -3722,26 +3723,33 @@ TEST_CASE(
 	studio::ViewportCameraProbe::Show(editor, replica);
 	std::vector<uint64_t> body;
 	std::vector<uint64_t> otherBody;
-	const auto setMode = [&](scene::CameraMode mode) {
+	// Places the eye where the default camera script would: on the drawn head in
+	// first person (zero), `distance` behind it otherwise, looking down a little.
+	const auto setDistance = [&](float distance) {
 		editor.Universe->Enter(replica, [&](ecs::Store &store) {
-			(void)scene::FollowOwnCharacter(store);
 			const auto *local = store.Resource<scene::LocalPlayer>();
 			REQUIRE(local != nullptr);
 			const auto *character = store.Get<scene::Character>(scene::CharacterOf(store, local->Instance));
 			REQUIRE(character != nullptr);
 			const auto *active = store.Resource<scene::ActiveCamera>();
 			REQUIRE(active != nullptr);
+			store.GetMutable<scene::CameraSubject>(active->Entity)->Target = character->Humanoid;
+			// Scriptable, so a running camera script leaves this placement alone.
+			store.GetMutable<scene::Camera>(active->Entity)->Type = scene::CameraType::Scriptable;
 			REQUIRE(scene::CameraSubjectRoot(store, active->Entity) == character->Root);
-			auto *control = store.ResourceMutable<scene::CameraController>();
-			REQUIRE(control != nullptr);
-			control->Angles = {-.8f, 0};
-			control->Mode = mode;
-			control->Distance = mode == scene::CameraMode::LockFirstPerson ? 0 : 5;
-			control->OccludedDistance = -1;
-			REQUIRE(scene::PlaceCamera(store));
+			core::CFrame root;
+			REQUIRE(scene::RenderFrameOf(store, character->Root, root));
+			const core::CFrame orientation = core::CFrame::Angles(-.8f, 0, 0);
+			const core::Vector3 head = root.Position + root.UpVector() * 1.5f;
+			store.Set(
+				active->Entity,
+				scene::Transform{
+					core::CFrame(head - orientation.LookVector() * distance, orientation.Rotation())
+				}
+			);
 		});
 	};
-	setMode(scene::CameraMode::Classic);
+	setDistance(5);
 	const auto classic = studio::ViewportCameraProbe::BodyVisibility(editor);
 	REQUIRE(classic.Valid);
 	editor.Universe->Enter(replica, [&](const ecs::Store &store) {
@@ -3775,12 +3783,12 @@ TEST_CASE(
 		return count;
 	};
 	CHECK(submittedBody(classic, body) > 0);
-	setMode(scene::CameraMode::LockFirstPerson);
+	setDistance(0);
 	const auto first = studio::ViewportCameraProbe::BodyVisibility(editor);
 	REQUIRE(first.Valid);
 	CHECK(submittedBody(first, body) == 0);
 	CHECK(submittedBody(first, otherBody) > 0);
-	setMode(scene::CameraMode::Classic);
+	setDistance(5);
 	const auto restored = studio::ViewportCameraProbe::BodyVisibility(editor);
 	REQUIRE(restored.Valid);
 	CHECK(submittedBody(restored, body) > 0);

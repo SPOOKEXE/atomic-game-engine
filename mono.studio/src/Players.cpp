@@ -113,9 +113,9 @@ namespace studio {
 			// **`Focused` means "this panel has the input", not "the window
 			// does".** A studio with two client views must have at most one of
 			// them walking, and the selected panel is the one somebody means -
-			// `scene::UpdateCharacterControl` reads this flag and stops
-			// the character dead when it is false, which is exactly the wanted
-			// behaviour for the other panel.
+			// the default `ControlModule` hears `WindowFocusReleased` and stops
+			// the character dead, which is exactly the wanted behaviour for the
+			// other panel.
 			input->Focused = driving;
 
 			if (!driving) {
@@ -142,21 +142,22 @@ namespace studio {
 			if (engine::gui::FocusedTextBox(store) != engine::ecs::NULL_ENTITY) input->Down = {};
 			if (input->Down.Any()) input->LastSource = engine::scene::InputSource::Keyboard;
 
-			// Turning needs the right button held, which is `scene::
-			// UpdateCameraControl`'s rule and not this file's - it is repeated
-			// here only in the sense that the button state is forwarded.
+			// The pointer moves the camera while the right button is held or a
+			// script has locked it, which is the camera script's rule; this
+			// forwards the motion in both cases and the button state.
 			if (ownsPointer && ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
 				input->Buttons = static_cast<uint8_t>(1u << static_cast<uint8_t>(MouseButton::Right));
-				input->MouseDelta = {io.MouseDelta.x, io.MouseDelta.y};
 				input->LastSource = engine::scene::InputSource::MouseButton2;
 			}
+			if (ownsPointer && (ImGui::IsMouseDown(ImGuiMouseButton_Right) ||
+								input->Behaviour != engine::scene::MouseBehavior::Default))
+				input->MouseDelta = {io.MouseDelta.x, io.MouseDelta.y};
 
 			// **The left button as well, as of v0.15**, because a played world
-			// is a game and `scene::ReadAimIntent` reads this to decide whether
-			// the player fired. Forwarding only the right one made a studio Play
-			// a place where aiming worked and shooting silently did not - which
-			// is the class of divergence `just client-smoke` exists to catch, one
-			// input along.
+			// is a game and its scripts read clicks. Forwarding only the right
+			// one made a studio Play a place where aiming worked and shooting
+			// silently did not - which is the class of divergence `just
+			// client-smoke` exists to catch, one input along.
 			if (ownsPointer && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
 				input->Buttons |= static_cast<uint8_t>(1u << static_cast<uint8_t>(MouseButton::Left));
 				input->LastSource = engine::scene::InputSource::MouseButton1;
@@ -176,8 +177,8 @@ namespace studio {
 			// that only jump travelled, wired by hand to one key.
 			//
 			// `InputState::Pressed` is that latch in the one place both hosts
-			// share, so jump is now an ordinary key: it goes into `Down` with W,
-			// A, S and D above and leaves through `ReadMoveIntent` with them.
+			// share, so jump is an ordinary key: it goes into `Down` with W, A,
+			// S and D above and the control script reads them together.
 			input->LatchPresses();
 
 			if (auto *controllers = store.ResourceMutable<engine::scene::ControllerState>();

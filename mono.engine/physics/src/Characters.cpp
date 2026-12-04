@@ -21,8 +21,6 @@
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
-#include <engine/scene/Tagging.hpp>
-#include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
@@ -37,14 +35,6 @@
 namespace engine::physics {
 
 	namespace {
-		// A blocker wearing this tag is walked straight through.
-		// `UpdatePoppercam`'s own header carries the reason a tag rather than a
-		// query argument.
-		const core::Name &PoppercamIgnoreTag() {
-			static const core::Name tag("IgnorePoppercam");
-			return tag;
-		}
-
 		// A ray filter that passes through the caster's own body. The span
 		// names `body` itself, so the filter must not outlive it.
 		RaycastFilter CasterFilter(const ecs::Entity &body) {
@@ -53,34 +43,6 @@ namespace engine::physics {
 			return filter;
 		}
 
-		// How far short of the blocker the eye stops, in metres.
-		//
-		// **Not zero**, because a raycast hit is a surface and an eye placed
-		// exactly on one clips into it the moment the camera's own near plane
-		// - which has real thickness - crosses the same point. A hair of
-		// clearance is cheaper than a per-frame fight with the near plane.
-		constexpr float POPPERCAM_MARGIN = 0.15f;
-
-		// How see-through a blocker becomes. **Partial rather than
-		// invisible**, which is what the goal this closes asks for by name:
-		// a wall thinned enough to steer by and still readable as a wall,
-		// rather than a hole in the world with a floor plan behind it.
-		constexpr float POPPERCAM_FADE = 0.6f;
-	}
-
-	// What the previous call faded, so the next one can clear exactly that
-	// and nothing else.
-	//
-	// **A resource rather than a field on `CameraController`**, because it is
-	// this pass's own bookkeeping and nothing else has a reason to read it -
-	// `scene` may not even know this module exists. Self-installing the same
-	// way `scene::MaterialCatalogue` is, because there is exactly one of it
-	// and nothing needs to have set it up in advance.
-	struct PoppercamState {
-		ecs::Entity FadedBlocker = ecs::NULL_ENTITY;
-	};
-
-	namespace {
 		// How level a face has to be for a character to walk up it, as the Y of
 		// its unit normal.
 		//
@@ -219,109 +181,6 @@ namespace engine::physics {
 		});
 
 		return tested;
-	}
-
-	bool UpdatePoppercam(ecs::Store &store) {
-		PoppercamState *state = store.ResourceMutable<PoppercamState>();
-		if (state == nullptr) {
-			store.SetResource(PoppercamState{});
-			state = store.ResourceMutable<PoppercamState>();
-		}
-
-		// Clears whatever the previous frame faded and drops the occlusion,
-		// so every early return below leaves the world in the state a caller
-		// with nothing to occlude expects: the player's own distance, and
-		// nothing translucent that should not be.
-		const auto clear = [&]() -> bool {
-			bool changed = false;
-			auto *controller = store.ResourceMutable<scene::CameraController>();
-			if (controller != nullptr && controller->OccludedDistance >= 0.0f) {
-				controller->OccludedDistance = -1.0f;
-				changed = true;
-			}
-			if (state->FadedBlocker != ecs::NULL_ENTITY) {
-				scene::SetLocalTransparency(store, state->FadedBlocker, 0.0f);
-				state->FadedBlocker = ecs::NULL_ENTITY;
-				changed = true;
-			}
-			return changed;
-		};
-
-		auto *controller = store.ResourceMutable<scene::CameraController>();
-		const auto *active = store.Resource<scene::ActiveCamera>();
-		if (controller == nullptr || active == nullptr || !controller->Enabled ||
-			controller->Mode == scene::CameraMode::Scriptable ||
-			controller->Mode == scene::CameraMode::LockFirstPerson) {
-			// **First person is not "zero distance", it is nothing to occlude
-			// at all.** The eye sits at the head with no arm reaching back
-			// from it, so there is no point between the two for anything to
-			// stand in.
-			return clear();
-		}
-
-		const ecs::Entity subjectRoot = scene::CameraSubjectRoot(store, active->Entity);
-		const scene::Transform *subject = store.Get<scene::Transform>(subjectRoot);
-		if (subject == nullptr) {
-			return clear();
-		}
-
-		// Share the unoccluded orbit with placement, including wormhole-carried roll.
-		const core::Vector3 head =
-			subject->Frame.Position + controller->Basis.UpVector() * controller->HeadHeight;
-		const core::Vector3 desired =
-			scene::CameraOrbit(*controller, subject->Frame.Position, controller->Distance).Position;
-
-		const core::Vector3 toEye = desired - head;
-		const float wanted = toEye.Magnitude();
-		if (wanted <= POPPERCAM_MARGIN) {
-			// Already closer than the margin allows - nothing to pull in to.
-			return clear();
-		}
-		const core::Vector3 direction = toEye / wanted;
-		// Non-colliding stand-ins and parts tagged to be ignored cannot shorten
-		// the camera arm. Both are filtered inside the query, so a solid wall
-		// behind them is still found in one cast.
-		RaycastFilter filter;
-		filter.Ignore = std::span<const ecs::Entity>{&subjectRoot, 1};
-		filter.IncludeTriggers = false;
-		filter.Accept = [](const ecs::Store &reader, ecs::Entity collider) {
-			return !scene::HasTag(reader, collider, PoppercamIgnoreTag());
-		};
-		// An arm that enters a wormhole mouth goes on through its throat, so it
-		// is cast straight up to the mouth and again on the far side from where
-		// the throat lets it out. A wall there stops the arm short of it, which
-		// can leave the eye inside the throat until the wall goes away.
-		const std::optional<ArmThroughMouth> through = MarchArm(store, head, desired);
-		float reach = wanted;
-		if (through) reach = float(through->Before);
-		std::optional<ColliderHit> blocking = Raycast(store, core::Ray{head, direction}, reach, filter);
-		if (!blocking && through && through->Out && through->Beyond > 0.0) {
-			blocking = Raycast(
-				store, core::Ray{through->ExitAt, through->ExitDirection}, float(through->Beyond), filter
-			);
-			if (blocking) blocking->Distance += float(through->Before + through->Throat);
-		}
-		if (!blocking.has_value()) {
-			return clear();
-		}
-
-		bool changed = false;
-		const float occluded = std::max(0.0f, blocking->Distance - POPPERCAM_MARGIN);
-		if (controller->OccludedDistance != occluded) {
-			controller->OccludedDistance = occluded;
-			changed = true;
-		}
-
-		if (state->FadedBlocker != blocking->Owner) {
-			if (state->FadedBlocker != ecs::NULL_ENTITY) {
-				scene::SetLocalTransparency(store, state->FadedBlocker, 0.0f);
-			}
-			scene::SetLocalTransparency(store, blocking->Owner, POPPERCAM_FADE);
-			state->FadedBlocker = blocking->Owner;
-			changed = true;
-		}
-
-		return changed;
 	}
 
 	size_t WakeMovingCharacters(ecs::Store &store) {
@@ -1169,14 +1028,6 @@ namespace engine::physics {
 		}
 
 		return clipped;
-	}
-
-	void RegisterCharacterComponents() {
-		// Named `physics.` rather than left to `TypeNameOf`, for rule 4's
-		// reason: the automatic name is the compiler's spelling and this type
-		// lives in an anonymous namespace, so the spelling is neither stable
-		// across compilers nor meaningful to a reader of a snapshot.
-		ecs::Components::Register<PoppercamState>("physics.PoppercamState");
 	}
 
 	void RegisterCharacterSystems(ecs::Scheduler &scheduler) {

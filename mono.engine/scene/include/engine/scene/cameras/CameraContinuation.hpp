@@ -6,7 +6,6 @@
 
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
-#include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/portals/PortalTransform.hpp>
 
 #include <optional>
@@ -17,10 +16,9 @@ namespace engine::scene {
 	struct CameraContinuation {
 		// Authored lens settings copied into the destination camera.
 		Camera Lens;
-		// Eye pose mapped through the portal seam.
+		// Eye pose mapped through the portal seam. The destination's camera
+		// script adopts its angles and distance from this pose.
 		core::CFrame Frame;
-		// TransitSubject is null and the transit baseline is empty in captured values.
-		CameraController Control;
 		// Whether the destination camera resumes automatic subject following.
 		bool Automatic = true;
 		// Explicit null differs from automatic follow awaiting a subject.

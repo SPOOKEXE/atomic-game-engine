@@ -834,19 +834,16 @@ and the client's own private latch came to exist side by side.
 appended to the end grows the object and rewrites the layout `Column::Write`
 sends, silently. `SIZE_IS_PINNED` in `Input.cpp` is what refuses it.
 
-## `ReadMoveIntent` and `ReadAimIntent` are read by two hosts, so they live here
+## Input policy is Luau; the local request it produces lives here
 
-A client sends *intent* and never result - `game/Play.hpp` carries the whole
-argument - and the studio applies the same intent from a `PlayLink` with no
-socket in the middle. Both functions are `const` and write nothing at all, so
-the arithmetic that turns W into "away from the camera", and a camera into a
-ray, is reachable without the thing that acts on it. A copy of either in
-`mono.client` is a copy that drifts, and drifts first in the editor.
-
-**An aim is the live camera's `Transform` and not the controller's angles.** The
-two agree after `PlaceCamera` has run and disagree before it, and a `Scriptable`
-camera has no angles at all - so deriving the ray from yaw and pitch would aim a
-cutscene's shot wherever the player last left the mouse.
+Which key walks and how the camera turns are the default `PlayerModule`'s Luau
+(`ControlModule`, `CameraController`); there is no C++ camera or keyboard
+policy. What they produce is `LocalMoveIntent` (`characters/LocalIntent.hpp`),
+written by `Player:Move`, `Player:SetFacingDirection` and `Humanoid.Jump` on the
+local character. Two hosts read it - the client's `SubmitMove` and the studio's
+`PlayLink` through `game::ReadLocalMove`, and the authority-hosted client through
+`ApplyLocalIntent` - so it lives here rather than in either. It is client-local
+and never replicated (`replication::Defaults`).
 
 ## A fixture is protected by `InstallServices` and by nothing else
 
@@ -985,9 +982,9 @@ between two places instead of arriving. The fix is one entry in
 
 Two things follow, and both are conventions rather than mechanisms:
 
-- **`CameraController::SeenTransit` is the same latch in another place**, and it
-  is safe only because the whole `scene.CameraController` resource is local.
-  Replicating any field of it brings the defeat back.
+- **The camera script's last seen `GetPortalTransit` serial is the same latch
+  in another place**, and it is safe only because it lives in the client's own
+  script state. Replicating it brings the defeat back.
 - **`physics` writes `PortalTransitSeen` inline when a rider leaves a throat**,
   so the snap is a no-op on the machine that simulated the crossing. That is a
   simulation pass writing a presentation latch, and it is correct only while

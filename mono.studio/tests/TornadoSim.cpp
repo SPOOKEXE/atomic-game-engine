@@ -179,9 +179,7 @@ TEST_CASE("Tornado Studio Play runs replicated state and local visual layers", "
 		REQUIRE(store.Alive(camera));
 		CHECK(Store::IsPredicted(camera));
 		CHECK(store.InstanceNameOf(camera).Text() == "Camera");
-		CHECK(
-			store.Resource<engine::scene::CameraController>()->Mode == engine::scene::CameraMode::Scriptable
-		);
+		CHECK(store.Get<engine::scene::Camera>(camera)->Type == engine::scene::CameraType::Scriptable);
 		const auto *placed = store.Get<engine::scene::Transform>(camera);
 		REQUIRE(placed != nullptr);
 		const auto stormOffset = StormPosition(store) - engine::core::Vector3{0, 0, 95};

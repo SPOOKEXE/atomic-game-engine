@@ -10,6 +10,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Intent.hpp>
+#include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/script/ScriptCall.hpp>
 
 #include <cmath>
@@ -75,26 +76,65 @@ namespace engine::script {
 		}
 	}
 
-	void HumanoidMove(ScriptCall &call) {
-		ecs::Store &store = call.World();
-		if (!store.Has<scene::Humanoid>(call.Subject())) {
-			call.Raise("Move is a Humanoid method");
+	namespace {
+		// `humanoid:Move(direction, relativeToCamera?)`: through the implicit
+		// script lease, on the authority only.
+		void HumanoidMove(ScriptCall &call) {
+			ecs::Store &store = call.World();
+			RequireAuthority(call, "Humanoid:Move");
+			core::Vector3 direction = ReadVector3(call, 0, "Humanoid:Move");
+			// Roblox turns the direction by the camera's heading. A world with
+			// no active camera (a dedicated server) leaves it as given.
+			if (call.OptionalBoolean(1, false)) direction = scene::CameraRelative(store, direction);
+			const uint32_t lease = scene::ImplicitScriptDriver(store, call.Subject());
+			(void)scene::WriteIntent(store, call.Subject(), lease, direction, false);
 		}
-		RequireAuthority(call, "Humanoid:Move");
-		core::Vector3 direction = ReadVector3(call, 0, "Humanoid:Move");
 
-		// Roblox turns the direction by the camera's heading. Only a world with
-		// a camera controller has one; a dedicated server ignores the flag.
-		if (call.OptionalBoolean(1, false)) {
-			if (const auto *camera = store.Resource<scene::CameraController>()) {
-				const core::Vector3 forward = scene::CameraHeading(*camera);
-				const core::Vector3 right{-forward.Z, 0.0f, forward.X};
-				direction = right * direction.X + forward * -direction.Z;
+		// `player:Move(direction, relativeToCamera?)`: the local player's request
+		// on a client. On the authority it steers the active character through
+		// the player's own lease when the player possesses it (a move that, like
+		// a client's, lapses unless repeated), otherwise as `Humanoid:Move`.
+		void PlayerMove(ScriptCall &call) {
+			ecs::Store &store = call.World();
+			const auto *local = store.Resource<scene::LocalPlayer>();
+			const bool relative = call.OptionalBoolean(1, false);
+			if (local != nullptr && local->Instance == call.Subject()) {
+				if (!scene::SetLocalMove(store, ReadVector3(call, 0, "Player:Move"), relative)) {
+					call.Raise("Player:Move needs a finite Vector3");
+				}
+				return;
 			}
+			RequireAuthority(call, "Player:Move on another player");
+			core::Vector3 direction = ReadVector3(call, 0, "Player:Move");
+			const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, call.Subject()));
+			if (rig == nullptr) return;
+			if (relative) direction = scene::CameraRelative(store, direction);
+			uint32_t lease = scene::PlayerDriverOf(store, rig->Humanoid, call.Subject());
+			if (lease == 0) lease = scene::ImplicitScriptDriver(store, rig->Humanoid);
+			(void)scene::WriteIntent(store, rig->Humanoid, lease, direction, false);
 		}
+	}
 
-		const uint32_t lease = scene::ImplicitScriptDriver(store, call.Subject());
-		(void)scene::WriteIntent(store, call.Subject(), lease, direction, false);
+	void Move(ScriptCall &call) {
+		ecs::Store &store = call.World();
+		if (store.Has<scene::Humanoid>(call.Subject())) {
+			HumanoidMove(call);
+			return;
+		}
+		if (store.IsA(call.Subject(), ecs::Classes::Find(core::Name("Player")))) {
+			PlayerMove(call);
+			return;
+		}
+		call.Raise("Move is a Humanoid or Player method");
+	}
+
+	void PlayerSetFacingDirection(ScriptCall &call) {
+		RequireClass(call, "Player", "SetFacingDirection");
+		const auto *local = call.World().Resource<scene::LocalPlayer>();
+		if (local == nullptr || local->Instance != call.Subject()) {
+			call.Raise("Player:SetFacingDirection is the local player's, on its own client");
+		}
+		(void)scene::SetLocalFacing(call.World(), ReadVector3(call, 0, "Player:SetFacingDirection"));
 	}
 
 	void PlayerGetCharacters(ScriptCall &call) {

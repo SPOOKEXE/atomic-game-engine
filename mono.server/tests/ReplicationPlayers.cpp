@@ -159,8 +159,10 @@ TEST_CASE("WASD on a client walks its character on the server", "[server][replic
 	// whole client half untested: which world direction W means, that the camera
 	// is what it is measured against, that an unfocused window walks nobody, and
 	// that the space bar leaves the ground. Every one of those is arithmetic in
-	// `scene::ReadMoveIntent` that a hand-built vector steps straight over -
-	// `Remote::SubmitMove` runs `Client::SubmitMove`'s body instead.
+	// `scene::CameraRelative` and `game::ReadLocalMove` that a hand-built vector
+	// steps straight over - `Remote::Press` writes what the default
+	// `ControlModule` would and `Remote::SubmitMove` runs `Client::SubmitMove`'s
+	// body.
 	//
 	// **One case and not five, because the five share a server.** Standing a
 	// process up and joining it costs about a second; the keys do not interact,
@@ -198,9 +200,8 @@ TEST_CASE("WASD on a client walks its character on the server", "[server][replic
 	REQUIRE(client.Mine != engine::ecs::NULL_ENTITY);
 	REQUIRE(engine::scene::CharacterOf(client.World, client.Mine) != engine::ecs::NULL_ENTITY);
 
-	// Looking down -Z, which is the camera's rest heading and the one
-	// `ReadMoveIntent` builds its basis from. Stated rather than assumed: every
-	// expectation below is a direction in *this* frame.
+	// Looking down -Z, the camera's rest heading. Stated rather than assumed:
+	// every expectation below is a direction in *this* frame.
 	client.LookAlong(0.0f);
 
 	using engine::scene::KeyCode;
@@ -240,15 +241,15 @@ TEST_CASE("WASD on a client walks its character on the server", "[server][replic
 	// **Nothing held is nothing moved**, and this is not a tautology about the
 	// keyboard: `Humanoid::MoveDirection` is a field the server keeps, so a
 	// client that stopped sending - or one whose released keys still read as
-	// held - leaves a character walking for ever. `ReadMoveIntent` returning a
-	// zero every tick is what stops it.
+	// held - leaves a character walking for ever. A zero move sent every tick
+	// is what stops it.
 	const engine::core::Vector3 released = client.Hold({}, HELD);
 	const engine::core::Vector3 stillThere = client.Hold({}, HELD);
 	CHECK(std::abs(stillThere.X - released.X) < WALKED);
 	CHECK(std::abs(stillThere.Z - released.Z) < WALKED);
 
 	// **A quarter turn, and W now means what the camera means.** This is the
-	// whole reason `ReadMoveIntent` reads the `CameraController` at all - a game
+	// whole reason `Player:Move` takes `relativeToCamera` - a game
 	// whose forward key stopped meaning forward when the camera turned is the
 	// one thing every player notices immediately. Yaw is measured about +Y, so a
 	// positive quarter turn puts "away from the camera" along -X.
@@ -268,13 +269,11 @@ TEST_CASE("WASD on a client walks its character on the server", "[server][replic
 
 	const float ground = client.MyPosition().Y;
 
-	// **Tapped rather than held, and the alternation is the whole of it.** A
-	// jump is an edge - `ReadMoveIntent` asks `WasKeyPressed` - so space held
-	// down is one edge and therefore one submission, and the input channel is
-	// unreliable by design: a single datagram that does not arrive is a jump
-	// that silently did not happen. Releasing between presses is what a player
-	// does with a jump key anyway, and it makes the test measure the behaviour
-	// instead of the loss rate.
+	// **Tapped rather than held.** A tap latches one jump until a submission
+	// carries it, and the input channel is unreliable by design: a single
+	// datagram that does not arrive is a jump that silently did not happen.
+	// Releasing between presses is what a player does with a jump key anyway,
+	// and it makes the test measure the behaviour instead of the loss rate.
 	float apex = ground;
 	for (int tick = 0; tick < HELD; tick++) {
 		client.Press(

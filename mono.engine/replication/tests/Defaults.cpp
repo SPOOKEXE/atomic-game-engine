@@ -180,7 +180,8 @@ TEST_CASE("the client chooses its own eye, and lenses still cross", "[replicatio
 	// answer to which eye the world is seen through, and the two would fight
 	// every frame.
 	CHECK(LocalToTheClient("scene.ActiveCamera"));
-	CHECK(LocalToTheClient("scene.CameraController"));
+	CHECK(LocalToTheClient("scene.LocalMoveIntent"));
+	CHECK(LocalToTheClient("scene.RenderPose"));
 
 	// **`Camera` itself is a lens and must cross.** A `SurfaceCamera` carries
 	// one, so a mirror with no replicated `Camera` cannot be aimed at all -

@@ -442,20 +442,6 @@ namespace engine::script {
 			return "unknown";
 		}
 
-		const char *CameraModeName(scene::CameraMode mode) {
-			switch (mode) {
-			case scene::CameraMode::Classic:
-				return "classic";
-			case scene::CameraMode::LockFirstPerson:
-				return "lock_first_person";
-			case scene::CameraMode::ShiftLock:
-				return "shift_lock";
-			case scene::CameraMode::Scriptable:
-				return "scriptable";
-			}
-			return "unknown";
-		}
-
 		const char *ConstraintMotionName(scene::ConstraintMotion motion) {
 			switch (motion) {
 			case scene::ConstraintMotion::Locked:
@@ -3004,27 +2990,6 @@ namespace engine::script {
 				 })},
 			})
 		);
-		if (const auto *controller = store.Resource<scene::CameraController>(); controller != nullptr) {
-			result.emplace_back(
-				"camera_controller",
-				Map({
-					{"mode", String(CameraModeName(controller->Mode))},
-					{"enabled", Boolean(controller->Enabled)},
-					{"angles_radians", Array({Number(controller->Angles.X), Number(controller->Angles.Y)})},
-					{"distance_metres", Number(controller->Distance)},
-					{"minimum_distance_metres", Number(controller->MinimumDistance)},
-					{"maximum_distance_metres", Number(controller->MaximumDistance)},
-					{"occluded_distance_metres", Number(controller->OccludedDistance)},
-					{"head_height_metres", Number(controller->HeadHeight)},
-					{"shoulder_offset_metres", Number(controller->ShoulderOffset)},
-					{"units",
-					 Map({
-						 {"distance", String("m")},
-						 {"angle", String("rad")},
-					 })},
-				})
-			);
-		}
 		if (const auto *controllers = store.Resource<scene::ControllerState>(); controllers != nullptr) {
 			std::vector<ScriptValue> slots;
 			for (size_t index = 0; index < scene::MAX_CONTROLLERS; index++) {

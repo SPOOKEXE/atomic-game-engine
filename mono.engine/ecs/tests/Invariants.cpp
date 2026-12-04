@@ -45,8 +45,8 @@ using engine::ecs::PropertyType;
 using engine::ecs::Store;
 
 namespace invariants_test {
-	// Trailing padding under a raw writer: the shape `scene::CameraController`
-	// had, and the shape `scene::CharacterLimb` carried into every save.
+	// Trailing padding under a raw writer: the shape `scene::CharacterLimb`
+	// carried into every save.
 	struct Gappy {
 		uint64_t Wide = 0;
 		uint8_t Narrow = 0;

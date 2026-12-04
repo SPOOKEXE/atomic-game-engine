@@ -946,9 +946,9 @@ TEST_CASE(
 		const auto eye = store.CreateInstance(scene::CameraClass(), "FirstPerson");
 		store.Set(eye, scene::CameraSubject{characterHumanoid});
 		store.SetResource(scene::ActiveCamera{eye});
-		scene::CameraController controller;
-		controller.Mode = scene::CameraMode::LockFirstPerson;
-		store.SetResource(controller);
+		// First person: the eye at the followed head, as the camera script puts it.
+		const auto &root = store.Get<scene::Transform>(characterRoot)->Frame;
+		store.Set(eye, scene::Transform{core::CFrame(root.Position + root.UpVector() * 1.5f)});
 		render::SelectFirstPersonBody(store, view);
 		REQUIRE(view.EyeRig == characterRoot.Id);
 		REQUIRE(view.EyePlayer == 91);

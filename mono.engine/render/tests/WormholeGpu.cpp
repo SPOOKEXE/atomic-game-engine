@@ -1458,6 +1458,128 @@ TEST_CASE("geometry near a mouth is lit by the far world's light", "[render][gpu
 }
 
 TEST_CASE(
+	"the light a mouth lets onto the ground beside it is seen through another mouth",
+	"[render][gpu][wormhole][.]"
+) {
+	// A green floor under mouth A at the origin, and mouth C beside it. The
+	// eye stands in a lit room around mouth B and looks through it at A's
+	// floor. That floor takes A's light from B's room, and C's from the room
+	// around D, though C is nowhere on screen. Two renders differ only in one
+	// room's colour, red or blue; the floor seen through B must follow it.
+	FixtureDevice fixture;
+	fixture.Initialise();
+	const core::Name pipeline("wormhole.gpu.glow");
+	InstallPipeline(fixture.Render, pipeline);
+	const core::Name card = AddCard(fixture, "wormhole.gpu.glow.card");
+	const core::Vector3 roomB{200.0f, 0.0f, 0.0f};
+	const core::Vector3 roomD{400.0f, 0.0f, 0.0f};
+	std::vector<scene::DrawInstance> instances;
+	scene::DrawInstance floor;
+	floor.Source = 30;
+	floor.Mesh = card;
+	floor.Frame = core::CFrame(
+		core::Vector3{0.0f, -2.5f, 0.0f}, glm::angleAxis(-std::numbers::pi_v<float> / 2, glm::vec3(1, 0, 0))
+	);
+	floor.HalfExtent = {30.0f, 30.0f, 0.01f};
+	floor.Tint = {0.1f, 0.6f, 0.1f};
+	floor.CastShadow = false;
+	instances.push_back(floor);
+	// Six emissive walls facing in around `centre`; returns the first row.
+	const auto addRoom = [&](core::Vector3 centre) {
+		const size_t first = instances.size();
+		const std::array<core::Vector3, 6> normals{
+			{{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}
+		};
+		for (const core::Vector3 &normal : normals) {
+			scene::DrawInstance wall;
+			wall.Source = 40 + instances.size();
+			wall.Mesh = card;
+			const glm::quat facing =
+				glm::rotation(glm::vec3(0, 0, 1), glm::vec3(-normal.X, -normal.Y, -normal.Z));
+			wall.Frame = core::CFrame(centre + normal * 8.0f, facing);
+			wall.HalfExtent = {8.0f, 8.0f, 0.01f};
+			wall.EmissiveStrength = 2.0f;
+			wall.CastShadow = false;
+			instances.push_back(wall);
+		}
+		return first;
+	};
+	const size_t wallsB = addRoom(roomB);
+	const size_t wallsD = addRoom(roomD);
+	const auto paint = [&](size_t first, core::Color3 colour) {
+		for (size_t row = first; row < first + 6; ++row) {
+			instances[row].Tint = colour;
+			instances[row].EmissiveTint = colour;
+		}
+	};
+
+	constexpr uint32_t SIDE = 96;
+	SceneTarget target{SIDE, SIDE};
+	View view;
+	view.World = 438;
+	view.WorldName = core::Name("wormhole.gpu.glow.world");
+	view.Pipeline = pipeline;
+	view.Target = &target;
+	view.Camera.FieldOfViewRadians = 1.0f;
+	view.Camera.NearPlane = 0.05f;
+	view.Camera.FarPlane = 400.0f;
+	view.Instances = std::span(instances);
+	view.OverrideLighting = true;
+	view.CameraFrame = core::CFrame::LookAt(roomB + core::Vector3{0.0f, 1.0f, 5.0f}, roomB);
+	scene::WormholeState pair;
+	pair.FrameB = core::CFrame{roomB};
+	pair.EntityA = 1;
+	pair.EntityB = 2;
+	pair.Size = {1.0f, 1.0f, 1.0f};
+	pair.Depth = 0.25f;
+	pair.Softness = 0.1f;
+	scene::WormholeState second = pair;
+	second.FrameA = core::CFrame{core::Vector3{0.0f, -1.0f, -5.0f}};
+	second.FrameB = core::CFrame{roomD};
+	second.EntityA = 3;
+	second.EntityB = 4;
+	view.Lighting.Wormholes[0] = pair;
+	view.Lighting.Wormholes[1] = second;
+
+	const core::Color3 red{1.0f, 0.05f, 0.05f};
+	const core::Color3 blue{0.05f, 0.05f, 1.0f};
+	const core::Color3 white{1.0f, 1.0f, 1.0f};
+	const auto render = [&](core::Color3 colourB, core::Color3 colourD, size_t pairs) {
+		paint(wallsB, colourB);
+		paint(wallsD, colourD);
+		view.Lighting.WormholeCount = pairs;
+		view.Damage.Scene = true;
+		OverlayImage overlay;
+		for (int frame = 0; frame < 6; ++frame)
+			(void)fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+		return CaptureHalf(fixture.Render, OUTPUT, SIDE, SIDE);
+	};
+	// Floor pixels, green in both renders, whose red over blue ratio is at
+	// least a fifth higher in the first: where the room's light falls.
+	const auto tinted = [](const std::vector<glm::vec4> &redder, const std::vector<glm::vec4> &bluer) {
+		std::pair<size_t, size_t> counts{0, 0};
+		for (size_t index = 0; index < redder.size(); ++index) {
+			const glm::vec4 &red = redder[index];
+			const glm::vec4 &blue = bluer[index];
+			if (!Green(red) || !Green(blue)) continue;
+			++counts.first;
+			if (red.r * blue.b > 1.2f * blue.r * red.b) ++counts.second;
+		}
+		return counts;
+	};
+
+	const auto [ownFloor, own] = tinted(render(red, white, 1), render(blue, white, 1));
+	const auto [otherFloor, other] = tinted(render(white, red, 2), render(white, blue, 2));
+	std::cout << "wormhole light through a mouth: own floor=" << ownFloor << " tinted=" << own
+			  << ", other floor=" << otherFloor << " tinted=" << other << '\n';
+	REQUIRE(ownFloor > 100);
+	REQUIRE(otherFloor > 100);
+	// Without the light the floor seen through B is the same in both renders.
+	CHECK(own * 4 > ownFloor);
+	CHECK(other >= 20);
+}
+
+TEST_CASE(
 	"a nearer mouth's ambient light leaves a farther mouth's lens alone", "[render][gpu][wormhole][.]"
 ) {
 	FixtureDevice fixture;
@@ -2371,12 +2493,13 @@ TEST_CASE(
 }
 
 namespace {
-	// A following camera on a subject part: the controller's arm along +Z,
-	// cast by poppercam, placed, then carried by `TraverseWormholeCameras`.
+	// A following camera on a subject part: the arm along +Z, as the camera
+	// script places it, then carried by `TraverseWormholeCameras`.
 	struct Follow {
 		CarriedFlight &Place;
 		ecs::Entity Subject;
 		ecs::Entity Eye;
+		float Distance = 0.0f;
 
 		Follow(CarriedFlight &place, core::Vector3 at, float distance) : Place(place) {
 			scene::PartDesc desc;
@@ -2388,10 +2511,7 @@ namespace {
 			place.World.Set(Eye, scene::Transform{});
 			place.World.Set(Eye, scene::CameraSubject{.Target = Subject});
 			place.World.SetResource(scene::ActiveCamera{Eye});
-			scene::CameraController controller;
-			controller.Distance = distance;
-			controller.HeadHeight = 0.0f;
-			place.World.SetResource(controller);
+			Distance = distance;
 			place.Reindex();
 		}
 
@@ -2399,8 +2519,8 @@ namespace {
 		core::CFrame Frame(core::Vector3 at) {
 			Place.World.Set(Subject, scene::Transform{core::CFrame{at}});
 			Place.Reindex();
-			(void)physics::UpdatePoppercam(Place.World);
-			REQUIRE(scene::PlaceCamera(Place.World));
+			// Behind the head the wormhole march starts from.
+			Place.World.Set(Eye, scene::Transform{core::CFrame{at + core::Vector3{0.0f, 1.5f, Distance}}});
 			(void)physics::TraverseWormholeCameras(Place.World);
 			return Place.World.Get<scene::Transform>(Eye)->Frame;
 		}
@@ -2449,58 +2569,247 @@ TEST_CASE(
 	CHECK(pop <= FLIGHT_POP_RATIO);
 }
 
-// The follow camera's arm runs through the doorway into a wall at mouth B's
-// face, so poppercam parks the eye inside the throat, looking back through it
-// at the subject. Parked, every frame draws and the picture holds still; then
-// the wall slides away at 4 m/s and the eye follows it out with no pop.
+// The WormholeFlythrough demo's camera: a scripted (absolute) eye flown along
+// a straight line into a pinched sphere throat, stopped near its middle and
+// turned a quarter turn in place, carried by `TraverseWormholeCameras`. Its
+// checker tiles are flat colours, so one view of them is those four colours
+// except along tile edges, while two views blended (the lit frame under a
+// cube seen from the mouth centre) fill whole areas with colours between.
 TEST_CASE(
-	"a follow camera parked in the throat behind a wall at mouth B draws it and comes out",
-	"[render][gpu][wormhole][.]"
+	"a scripted eye flown into a pinched throat and turned draws one view", "[render][gpu][wormhole][.]"
 ) {
-	const int rate = GENERATE(30, 60, 144, 240);
-	CAPTURE(rate);
-	const double floor = FLIGHT_POP_FLOOR * 60.0 / rate;
-	ShapeCase deep = CASES[2];
-	deep.Depth = 0.5f;
-	CarriedFlight flight(deep);
-	Follow follow(flight, {0.0f, 0.05f, -1.0f}, 4.0f);
-	size_t drawn = 0;
-	const ecs::Entity wall =
-		flight.Wall(core::CFrame{core::Vector3{200.0f, 0.05f, 0.25f}}, {6.0f, 6.0f, 0.2f}, drawn);
+	const ShapeCase shape{"flythrough", scene::WormholeShape::Sphere, {3.0f, 3.0f, 3.0f}, 0.75f, 0.6f, 0.3f};
+	CarriedFlight flight(shape);
+	// The demo's closed checker rooms, mouth 8 m above each floor: room A
+	// red, room B blue, 40 m across in 5 m tiles, flat (emissive) colours.
+	const core::Name block = AddBox(flight.Fixture, "wormhole.gpu.flythrough.box");
+	flight.Instances.clear();
+	for (int world = 0; world < 2; ++world) {
+		const glm::vec3 dark = world == 0 ? glm::vec3(0.85f, 0.08f, 0.06f) : glm::vec3(0.06f, 0.12f, 0.85f);
+		const glm::vec3 light = world == 0 ? glm::vec3(1.0f, 0.55f, 0.5f) : glm::vec3(0.5f, 0.6f, 1.0f);
+		const glm::vec3 origin{float(world * 200), -8.0f, 0.0f};
+		const auto tile = [&](glm::vec3 at, glm::vec3 half, bool useDark) {
+			scene::DrawInstance part;
+			part.Source = 100 + flight.Instances.size();
+			part.Mesh = block;
+			const glm::vec3 placed = origin + at;
+			part.Frame = core::CFrame(core::Vector3{placed.x, placed.y, placed.z});
+			part.HalfExtent = {half.x, half.y, half.z};
+			const glm::vec3 colour = useDark ? dark : light;
+			part.Tint = {0.0f, 0.0f, 0.0f};
+			part.EmissiveTint = {colour.r, colour.g, colour.b};
+			part.EmissiveStrength = 1.0f;
+			part.CastShadow = false;
+			flight.Instances.push_back(part);
+		};
+		for (int row = 0; row < 8; ++row) {
+			for (int column = 0; column < 8; ++column) {
+				const float a = -20.0f + (float(row) + 0.5f) * 5.0f;
+				const float b = -20.0f + (float(column) + 0.5f) * 5.0f;
+				const bool up = (row + column) % 2 == 0;
+				tile({a, -0.5f, b}, {2.5f, 0.5f, 2.5f}, up);
+				tile({a, 20.5f, b}, {2.5f, 0.5f, 2.5f}, !up);
+			}
+		}
+		for (int row = 0; row < 4; ++row) {
+			for (int column = 0; column < 8; ++column) {
+				const float height = (float(row) + 0.5f) * 5.0f;
+				const float along = -20.0f + (float(column) + 0.5f) * 5.0f;
+				const bool up = (row + column) % 2 == 0;
+				tile({along, height, -20.5f}, {2.5f, 2.5f, 0.5f}, up);
+				tile({along, height, 20.5f}, {2.5f, 2.5f, 0.5f}, !up);
+				tile({-20.5f, height, along}, {0.5f, 2.5f, 2.5f}, up);
+				tile({20.5f, height, along}, {0.5f, 2.5f, 2.5f}, !up);
+			}
+		}
+	}
+	constexpr uint32_t WIDE = 192;
+	constexpr uint32_t HIGH = 112;
+	SceneTarget wide{WIDE, HIGH};
+	flight.Frame.Target = &wide;
+	const ecs::Entity eye = flight.World.CreateInstance(scene::CameraClass(), "Flythrough");
+	flight.World.GetMutable<scene::Camera>(eye)->Type = scene::CameraType::Scriptable;
+	flight.World.SetResource(scene::ActiveCamera{eye});
+	// The demo client's pose: in along -Z at 4 m/s to the throat's middle,
+	// then a quarter turn about up over 2.5 s, eased.
+	const core::Vector3 start{0.0f, 0.0f, 18.0f};
+	const float capture = 3.0f + 0.3f;
+	const float stop = 18.0f - capture + (capture - 3.0f * 0.6f) + 0.3f * 0.75f;
+	float travelled = 0.0f;
+	float turned = 0.0f;
+	const auto pose = [&] {
+		const float eased = turned * turned * (3.0f - 2.0f * turned);
+		const core::Vector3 at = start + core::Vector3{0.0f, 0.0f, -travelled};
+		return core::CFrame::LookAt(at, at + core::Vector3{0.0f, 0.0f, -1.0f}) *
+			   core::CFrame::Angles(0.0f, eased * std::numbers::pi_v<float> * 0.5f, 0.0f);
+	};
+	flight.World.Set(eye, scene::Transform{pose()});
+	(void)physics::TraverseWormholeCameras(flight.World);
+
+	const std::array<glm::vec3, 4> palette{
+		glm::vec3(0.85f, 0.08f, 0.06f),
+		glm::vec3(1.0f, 0.55f, 0.5f),
+		glm::vec3(0.06f, 0.12f, 0.85f),
+		glm::vec3(0.5f, 0.6f, 1.0f),
+	};
+	// The share of pixels that are no tile colour and have no tile colour
+	// beside them: an edge between tiles is a pixel or two wide, a blend of
+	// two views is not.
+	const auto blended = [&](const std::vector<glm::vec4> &pixels) {
+		std::vector<uint8_t> off(pixels.size());
+		for (size_t index = 0; index < pixels.size(); ++index) {
+			float nearest = std::numeric_limits<float>::max();
+			for (const glm::vec3 &colour : palette)
+				nearest = std::min(nearest, glm::distance(glm::vec3(pixels[index]), colour));
+			off[index] = nearest > 0.12f ? 1 : 0;
+		}
+		size_t count = 0;
+		for (uint32_t y = 1; y + 1 < HIGH; ++y) {
+			for (uint32_t x = 1; x + 1 < WIDE; ++x) {
+				bool core = true;
+				for (int dy = -1; dy <= 1 && core; ++dy)
+					for (int dx = -1; dx <= 1 && core; ++dx)
+						core = off[(y + dy) * WIDE + (x + dx)] != 0;
+				count += core ? 1 : 0;
+			}
+		}
+		return double(count) / double(pixels.size());
+	};
+
+	constexpr int RATE = 60;
 	std::vector<glm::vec4> previous;
 	std::vector<double> changes;
-	Defects worst;
-	double still = 0.0;
-	for (int frame = 0; frame < rate / 2; ++frame) {
-		const core::CFrame eye = follow.Frame({0.0f, 0.05f, -1.0f});
-		REQUIRE(follow.Riding());
-		std::vector<glm::vec4> pixels = flight.Render(eye, nullptr);
-		const Defects found = DefectsOf(pixels);
-		worst.Garbage = std::max(worst.Garbage, found.Garbage);
-		worst.Black = std::max(worst.Black, found.Black);
-		if (!previous.empty()) still = std::max(still, MeanChange(pixels, previous));
+	double worst = 0.0;
+	int worstFrame = 0;
+	bool rode = false;
+	for (int frame = 0; frame < RATE * 9; ++frame) {
+		const float seconds = 1.0f / float(RATE);
+		if (travelled < stop)
+			travelled = std::min(travelled + 4.0f * seconds, stop);
+		else if (turned < 1.0f)
+			turned = std::min(turned + seconds / 2.5f, 1.0f);
+		flight.World.Set(eye, scene::Transform{pose()});
+		rode = physics::TraverseWormholeCameras(flight.World) || rode;
+		const scene::WorldLighting lighting = scene::LightingOf(flight.World);
+		flight.Frame.Lighting.Wormholes = lighting.Wormholes;
+		flight.Frame.Lighting.WormholeCount = lighting.WormholeCount;
+		flight.Frame.Lighting.WormholeEye = lighting.WormholeEye;
+		flight.Frame.CameraFrame = flight.World.Get<scene::Transform>(eye)->Frame;
+		flight.Frame.Instances = std::span(flight.Instances);
+		flight.Frame.Damage.Scene = true;
+		OverlayImage overlay;
+		(void)flight.Fixture.Render.Render(std::span(&flight.Frame, 1), overlay, nullptr, false);
+		std::vector<glm::vec4> pixels = CaptureHalf(flight.Fixture.Render, OUTPUT, WIDE, HIGH);
+		const double share = blended(pixels);
+		if (share > worst) {
+			worst = share;
+			worstFrame = frame;
+		}
+		if (!previous.empty()) changes.push_back(MeanChange(pixels, previous));
 		previous = std::move(pixels);
 	}
-	for (int frame = 1; frame <= 2 * rate; ++frame) {
-		const float at = 0.25f + 4.0f * float(frame) / float(rate);
-		flight.World.Set(wall, scene::Transform{core::CFrame{core::Vector3{200.0f, 0.05f, at}}});
-		flight.Instances[drawn].Frame = core::CFrame(
-			core::Vector3{200.0f, 0.05f, at}, glm::angleAxis(std::numbers::pi_v<float>, glm::vec3(0, 1, 0))
-		);
-		const core::CFrame eye = follow.Frame({0.0f, 0.05f, -1.0f});
-		std::vector<glm::vec4> pixels = flight.Render(eye, nullptr);
-		const Defects found = DefectsOf(pixels);
-		worst.Garbage = std::max(worst.Garbage, found.Garbage);
-		worst.Black = std::max(worst.Black, found.Black);
-		changes.push_back(MeanChange(pixels, previous));
-		previous = std::move(pixels);
-	}
-	const double pop = WorstPop(changes, floor);
-	std::cout << "wormhole parked eye at " << rate << " FPS: still=" << still << " pop=" << pop
-			  << " garbage=" << worst.Garbage << " black=" << worst.Black << '\n';
-	CHECK_FALSE(follow.Riding());
-	CHECK(still < 1e-3);
-	CHECK(worst.Garbage == 0);
-	CHECK(worst.Black == 0);
+	REQUIRE(rode);
+	REQUIRE(flight.World.Has<scene::WormholeRider>(eye));
+	const double pop = WorstPop(changes, FLIGHT_POP_FLOOR);
+	std::cout << "wormhole flythrough: worst blended share=" << worst << " at frame " << worstFrame
+			  << " pop=" << pop << '\n';
+	// 0.14 when the lens blended the frame under the pixel with the cube's
+	// view of another point; 0.03 at the blurred capture frame since.
+	CHECK(worst < 0.06);
 	CHECK(pop <= FLIGHT_POP_RATIO);
+}
+
+TEST_CASE(
+	"a body standing in a doorway's far mouth shows through it at its own size", "[render][gpu][wormhole][.]"
+) {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	const core::Name pipeline("wormhole.gpu.doorway-body");
+	InstallPipeline(fixture.Render, pipeline);
+	const core::Name card("wormhole.gpu.doorway-body.card");
+	assets::MeshData mesh;
+	mesh.Vertices = {
+		{{-1.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 1.0f}},
+		{{1.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 1.0f}},
+		{{1.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f}},
+		{{-1.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f}},
+	};
+	mesh.Indices = {0, 1, 2, 0, 2, 3};
+	mesh.ComputeBounds();
+	REQUIRE(fixture.Render.AddMesh(card, mesh));
+
+	// A green body a third of a stud past mouth B, nearly on the cube's
+	// centre, in front of a grey wall. Through mouth A the eye should see
+	// exactly what it sees with the same scene moved to A and no doorway.
+	const auto scene = [&](float x) {
+		std::array<scene::DrawInstance, 2> rows{};
+		rows[0].Source = 10;
+		rows[0].Mesh = card;
+		rows[0].Frame = core::CFrame(core::Vector3{x, 0.0f, -20.0f});
+		rows[0].HalfExtent = {40.0f, 40.0f, 0.01f};
+		rows[0].Tint = {0.5f, 0.5f, 0.5f};
+		rows[0].EmissiveTint = {0.5f, 0.5f, 0.5f};
+		rows[0].EmissiveStrength = 1.0f;
+		rows[0].CastShadow = false;
+		rows[1].Source = 11;
+		rows[1].Mesh = card;
+		rows[1].Frame = core::CFrame(core::Vector3{x, 0.0f, -0.3f});
+		rows[1].HalfExtent = {0.8f, 1.0f, 0.01f};
+		rows[1].Tint = {0.05f, 1.0f, 0.05f};
+		rows[1].EmissiveTint = {0.05f, 1.0f, 0.05f};
+		rows[1].EmissiveStrength = 1.0f;
+		rows[1].CastShadow = false;
+		return rows;
+	};
+	constexpr uint32_t SIDE = 128;
+	SceneTarget target{SIDE, SIDE};
+	View view;
+	view.World = 444;
+	view.WorldName = core::Name("wormhole.gpu.doorway-body.world");
+	view.Pipeline = pipeline;
+	view.Target = &target;
+	view.Camera.FieldOfViewRadians = 0.5f;
+	view.Camera.NearPlane = 0.05f;
+	view.Camera.FarPlane = 1000.0f;
+	view.OverrideLighting = true;
+	view.CameraFrame = core::CFrame::LookAt({0.3f, 0.2f, 8.0f}, {0.0f, 0.0f, 0.0f});
+	scene::WormholeState pair;
+	pair.FrameB = core::CFrame{core::Vector3{1000.0f, 0.0f, 0.0f}};
+	pair.EntityA = 1;
+	pair.EntityB = 2;
+	pair.Shape = scene::WormholeShape::Box;
+	pair.Size = {1.5f, 2.0f, 0.05f};
+	pair.Depth = 0.001f;
+	pair.Softness = 0.02f;
+
+	const auto greenOf = [&](float x, size_t pairs) {
+		const auto rows = scene(x);
+		view.Instances = std::span(rows);
+		view.Lighting.Wormholes[0] = pair;
+		view.Lighting.WormholeCount = pairs;
+		view.Damage.Scene = true;
+		OverlayImage overlay;
+		for (int frame = 0; frame < 4; ++frame)
+			(void)fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+		const auto pixels = CaptureHalf(fixture.Render, OUTPUT, SIDE, SIDE);
+		std::vector<uint8_t> green(pixels.size());
+		for (size_t index = 0; index < pixels.size(); ++index)
+			green[index] =
+				pixels[index].g > 2.0f * pixels[index].r && pixels[index].g > 2.0f * pixels[index].b;
+		return green;
+	};
+	const std::vector<uint8_t> direct = greenOf(0.0f, 0);
+	const std::vector<uint8_t> through = greenOf(1000.0f, 1);
+	size_t seen = 0;
+	size_t differ = 0;
+	for (size_t index = 0; index < direct.size(); ++index) {
+		seen += direct[index];
+		differ += direct[index] != through[index] ? 1 : 0;
+	}
+	std::cout << "wormhole doorway body: direct=" << seen << " differ=" << differ << '\n';
+	REQUIRE(seen > 500);
+	// The cube alone sees the body from a third of a stud and spreads it over
+	// most of the opening; drawn through the doorway it lines up but for its
+	// edge pixels.
+	CHECK(differ * 10 <= seen);
 }

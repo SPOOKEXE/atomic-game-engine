@@ -2625,6 +2625,11 @@ declare extern type RunService with
 	-- belong to somebody else. A single-player process is a server whose
 	-- client-side world is still a replica.
 	function IsReplica(self): boolean
+	-- Runs fn(delta) once per presented frame on a client, lowest priority first
+	-- (Enum.RenderPriority: First 0, Input 100, Camera 200, Character 300, Last
+	-- 2000), before RenderStepped fires. Rebinding a name replaces it.
+	function BindToRenderStep(self, name: string, priority: number | Enum_RenderPriority, fn: (delta: number) -> ()): ()
+	function UnbindFromRenderStep(self, name: string): ()
 end
 
 -- Copied accepted weather values in the named physical units. Tick and Epoch are exact decimal
@@ -3410,6 +3415,11 @@ declare task: {
 				// `BasePart` gets the runtime's refusal rather than a
 				// type-checked one.
 				out << "\tfunction SetLocalTransparency(self, value: number): ()\n";
+				// The portal map a part has crossed and where it is drawn, for
+				// the camera script. Declared on `Instance` for the reason the
+				// method above is.
+				out << "\tfunction GetPortalTransit(self): (number, CFrame, number)\n";
+				out << "\tfunction GetRenderCFrame(self): CFrame\n";
 
 				// **The `EditableMesh` core, declared on `Instance` for the
 				// reason every method above it is.**
@@ -3776,6 +3786,11 @@ declare task: {
 				out << "\tfunction AddCharacter(self, character: Model): boolean\n";
 				out << "\tfunction RemoveCharacter(self, character: Model): boolean\n";
 				out << "\tfunction SetActiveCharacter(self, character: Model?): boolean\n";
+				out << "\t-- The local player's move request on its own client; on the authority, it "
+					   "steers the active character.\n";
+				out << "\tfunction Move(self, direction: Vector3, relativeToCamera: boolean?): ()\n";
+				out << "\t-- The local player's facing request, sent with its moves. Zero faces the walk.\n";
+				out << "\tfunction SetFacingDirection(self, direction: Vector3): ()\n";
 			}
 			if (name == "CharacterService") {
 				out << "\tfunction CreateCharacter(self, options: { Name: string?, CFrame: CFrame?, Outfit: "
@@ -5141,6 +5156,9 @@ declare interface RunService {
 	IsClient(): boolean;
 	IsStudio(): boolean;
 	IsReplica(): boolean;
+	/** Runs `fn(delta)` once per presented frame on a client, lowest priority first, before `RenderStepped`. */
+	BindToRenderStep(name: string, priority: number | Enum.RenderPriority, fn: (delta: number) => void): void;
+	UnbindFromRenderStep(name: string): void;
 }
 
 // One channel's arrivals, handed back by `OpenChannel`. `(message,
@@ -6401,6 +6419,8 @@ declare const task: {
 				// The one door onto `LocalTransparency`, matching the Luau half
 				// and for the same reason declared there.
 				out << "\tSetLocalTransparency(value: number): void;\n";
+				out << "\tGetPortalTransit(): [number, CFrame, number];\n";
+				out << "\tGetRenderCFrame(): CFrame;\n";
 
 				// The `EditableMesh` core, matching the Luau half and for
 				// the same reason declared there.
@@ -6673,6 +6693,8 @@ declare const task: {
 				out << "\tAddCharacter(character: Model): boolean;\n";
 				out << "\tRemoveCharacter(character: Model): boolean;\n";
 				out << "\tSetActiveCharacter(character?: Model | null): boolean;\n";
+				out << "\tMove(direction: Vector3, relativeToCamera?: boolean): void;\n";
+				out << "\tSetFacingDirection(direction: Vector3): void;\n";
 			}
 			if (name == "CharacterService") {
 				out << "\tCreateCharacter(options?: { Name?: string; CFrame?: CFrame; Outfit?: string; "

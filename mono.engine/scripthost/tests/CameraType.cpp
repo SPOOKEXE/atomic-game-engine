@@ -1,4 +1,4 @@
-// Both adapters project camera control onto the same world-local resource.
+// Both adapters read and write `Camera.CameraType` as a plain property of each camera.
 
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -26,13 +26,10 @@
 TEST_SUITE_ID("engine.scripthost.camera-type")
 TEST_DEPENDS("engine.scene.part")
 
-TEST_CASE(
-	"the current camera's Scriptable mode survives controller updates in both VMs", "[script][camera]"
-) {
+TEST_CASE("a camera's type is its own stored property in both VMs", "[script][camera]") {
 	using engine::core::Name;
 	using engine::ecs::Store;
-	using engine::scene::CameraController;
-	using engine::scene::CameraMode;
+	using engine::scene::CameraType;
 	using engine::script::Language;
 	const Language language = GENERATE(Language::Luau, Language::JavaScript);
 	const bool replica = GENERATE(false, true);
@@ -50,14 +47,13 @@ TEST_CASE(
 	REQUIRE(camera != engine::ecs::NULL_ENTITY);
 	store.Set(camera, engine::ecs::ClientLocal{});
 	store.SetResource(engine::scene::ActiveCamera{camera});
-	store.SetResource(CameraController{});
 	store.SetResource(engine::scene::InputState{});
 	store.SetAdoptOnly(replica);
 	const auto properties = engine::ecs::Classes::Describe(engine::scene::CameraClass()).Properties;
 	const auto property =
 		std::ranges::find(properties, Name("CameraType"), &engine::ecs::PropertyDescriptor::Name);
 	REQUIRE(property != properties.end());
-	CHECK(property->Kind == engine::ecs::PropertyKind::Resource);
+	CHECK(property->Kind == engine::ecs::PropertyKind::Computed);
 	CHECK(property->Type == engine::ecs::PropertyType::Enum);
 	CHECK(property->PredictedWritable);
 
@@ -98,40 +94,30 @@ if (Math.abs(camera.FieldOfView - 55) > .0001) throw new Error('scripted field o
 	const bool scriptedStarted = runLocal(scripted);
 	INFO(runtime->LastError());
 	REQUIRE(scriptedStarted);
-	CHECK(store.Resource<CameraController>()->Mode == CameraMode::Scriptable);
-	CHECK_FALSE(engine::scene::UpdateCameraControl(store));
-	CHECK_FALSE(engine::scene::FollowOwnCharacter(store));
-	CHECK_FALSE(engine::scene::PlaceCamera(store));
+	const auto typeOf = [&](engine::ecs::Entity entity) {
+		return store.Get<engine::scene::Camera>(entity)->Type;
+	};
+	CHECK(typeOf(camera) == CameraType::Scriptable);
 	CHECK(store.Get<engine::scene::Transform>(camera)->Frame.Position == engine::core::Vector3{80, 90, 100});
 
-	const Name scriptedMode("Scriptable");
-	CHECK_FALSE(store.SetProperty(inactive, Name("CameraType"), &scriptedMode, sizeof(scriptedMode)));
+	// Each camera keeps its own type: the inactive one is untouched.
 	Name inactiveMode;
 	REQUIRE(store.GetProperty(inactive, Name("CameraType"), &inactiveMode, sizeof(inactiveMode)));
 	CHECK(inactiveMode == Name("Custom"));
-	CHECK(store.Resource<CameraController>()->Mode == CameraMode::Scriptable);
+	const Name scriptedMode("Scriptable");
+	if (replica)
+		CHECK_FALSE(store.SetProperty(authored, Name("CameraType"), &scriptedMode, sizeof(scriptedMode)));
 	const std::string_view wrongEnum =
 		language == Language::Luau ? "workspace.CurrentCamera.CameraType = Enum.MouseBehavior.Default"
 								   : "workspace.CurrentCamera.CameraType = Enum.MouseBehavior.Default;";
 	CHECK_FALSE(runLocal(wrongEnum));
-	CHECK(store.Resource<CameraController>()->Mode == CameraMode::Scriptable);
+	CHECK(typeOf(camera) == CameraType::Scriptable);
 
 	const std::string_view resumed = language == Language::Luau
 										 ? "workspace.CurrentCamera.CameraType = Enum.CameraType.Custom"
 										 : "workspace.CurrentCamera.CameraType = Enum.CameraType.Custom;";
 	REQUIRE(runLocal(resumed));
-	CHECK(store.Resource<CameraController>()->Mode == CameraMode::Classic);
-	CHECK(engine::scene::FollowOwnCharacter(store));
-	CHECK(engine::scene::CameraSubjectRoot(store, camera) != engine::ecs::NULL_ENTITY);
-	CHECK(engine::scene::PlaceCamera(store));
-	CHECK(store.Get<engine::scene::Transform>(camera)->Frame.Position != engine::core::Vector3{80, 90, 100});
-	if (replica) {
-		store.SetResource(engine::scene::ActiveCamera{authored});
-		CHECK_FALSE(store.SetProperty(authored, Name("CameraType"), &scriptedMode, sizeof(scriptedMode)));
-		const engine::core::CFrame placement(engine::core::Vector3{80, 90, 100});
-		CHECK_FALSE(store.SetProperty(authored, Name("CFrame"), &placement, sizeof(placement)));
-		CHECK(store.Resource<CameraController>()->Mode == CameraMode::Classic);
-	}
+	CHECK(typeOf(camera) == CameraType::Custom);
 }
 
 TEST_CASE("server and local scripts keep CurrentCamera viewer ownership", "[script][camera][client-local]") {
