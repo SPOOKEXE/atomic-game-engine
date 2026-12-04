@@ -694,6 +694,146 @@ namespace engine::gui {
 		std::string Text;
 	};
 
+	// The canvas-wide look of a node canvas: the grid and the selection.
+	//
+	// Its own component so a canvas saved before it existed still reads; such
+	// a canvas reads its grid as `Lines` because that is all it ever drew.
+	//
+	// @since v0.26
+	struct NodeCanvasStyle {
+		// Dots at every grid point, or lines.
+		NodeGridStyle GridStyle = NodeGridStyle::Dots;
+		// Explicit padding before `GridColor`.
+		uint8_t Reserved[3] = {};
+		// Grid mark colour and its transparency. Every fourth mark is drawn
+		// stronger than the others.
+		core::Color3 GridColor{1.0f, 1.0f, 1.0f};
+		float GridTransparency = 0.88f;
+		// Colour a selected node's outline and glow take when the node has no
+		// accent of its own.
+		core::Color3 SelectionColor{1.0f, 1.0f, 1.0f};
+	};
+
+	// How a node draws itself: the header, its icon and title, an optional
+	// subtitle, badge and footer, and the accent its outline and glow take.
+	//
+	// The body is the node's own `BackgroundColor3`, `BackgroundTransparency`,
+	// `BorderColor3` and `BorderSizePixel`, rounded by `CornerRadius` unless a
+	// `UICorner` child says otherwise.
+	//
+	// @since v0.26
+	struct NodeCanvasNodeStyle {
+		// The node's colour: its icon, its progress fill, and its outline when
+		// selected or running.
+		core::Color3 Accent{0.29f, 0.87f, 0.50f};
+		// The title colour.
+		core::Color3 TitleColor{0.93f, 0.95f, 0.97f};
+		// A built-in icon name (`NodeCanvasIconNames`) or an image content id.
+		// Empty draws no icon chip.
+		std::string Icon;
+		// One line under the header, in code type.
+		std::string Subtitle;
+		// One line along the bottom, dim.
+		std::string Footer;
+		// A short tag beside the title, such as "cached" or "21 ms".
+		std::string Badge;
+		// Body corner radius in canvas pixels.
+		float CornerRadius = 10.0f;
+		// Whether the header row draws: icon, title, badge and state glyph.
+		bool ShowHeader = true;
+		// A collapsed node draws only its header, with every port on its
+		// header row. `Rows` layout shrinks it to that height.
+		bool Collapsed = false;
+		// Explicit padding after the flags.
+		uint8_t Reserved[2] = {};
+	};
+
+	// How a port draws: its dot's shape and the label beside it, inside the
+	// node. The dot's colour is the port's own `BackgroundColor3`.
+	//
+	// @since v0.26
+	struct NodeCanvasPortStyle {
+		// The label. Empty shows the port id.
+		std::string Label;
+		NodePortShape Shape = NodePortShape::Circle;
+		// Whether the label draws at all.
+		bool ShowLabel = true;
+		// Explicit padding after the flags.
+		uint8_t Reserved[2] = {};
+	};
+
+	// How a wire draws beyond its colour and width: its route, dashes, the
+	// insert button at its middle and the value it carries.
+	//
+	// @since v0.26
+	struct NodeCanvasLinkStyle {
+		NodeLinkRoute Route = NodeLinkRoute::Bezier;
+		// Dashed rather than solid.
+		bool Dashed = false;
+		// Whether a `+` sits on the wire. Pressing it fires the canvas's
+		// `InsertRequested` with this link, so a script can splice a node in.
+		bool ShowInsertButton = true;
+		// Whether the wire fades from its output port's colour to its input
+		// port's rather than taking `LineColor3` alone.
+		bool BlendPortColors = false;
+		// The value travelling the wire as text, shown as a tag at each
+		// waypoint that asks for it, or at the wire's middle when none does.
+		// A runner writes it; empty shows nothing.
+		std::string ValueText;
+		// Whether `ValueText` draws at all.
+		bool ShowValue = true;
+		// Explicit padding after the flag.
+		uint8_t Reserved[3] = {};
+	};
+
+	// A point a wire is routed through, in the canvas's node coordinates.
+	// A child instance of its `NodeCanvasLink`, in route order.
+	//
+	// @since v0.26
+	struct NodeCanvasWaypoint {
+		core::Vector2 Position;
+		// Whether the wire's `ValueText` shows at this point.
+		bool ShowValue = false;
+		// Explicit padding after the flag.
+		uint8_t Reserved[3] = {};
+	};
+
+	// One editable control on a node: a slider, number, toggle, dropdown,
+	// text field or colour. A child of its node; `Rows` layout gives it a row.
+	//
+	// The class also carries `Label` and `Entry`: the label is what the
+	// widget shows as its value and is the edit buffer while a person types
+	// into it. Leaving the field commits the text into the typed value.
+	//
+	// @since v0.26
+	struct NodeCanvasWidget {
+		NodeWidgetKind Kind = NodeWidgetKind::Slider;
+		// A toggle's state.
+		bool Checked = false;
+		// Whether the label buffer holds an edit in progress. Runtime state,
+		// not saved: a commit happens when focus leaves.
+		bool Editing = false;
+		// Explicit padding before `Precision`.
+		uint8_t Reserved[1] = {};
+		// Decimal places a number shows, 0 to 6.
+		int32_t Precision = 2;
+		// Stable key a script reads the value by, such as a parameter name.
+		core::Name Key;
+		// The name drawn on the left of the row.
+		std::string Caption;
+		// Slider and number value with its range. `Step` above zero snaps.
+		double Value = 0.0;
+		double Minimum = 0.0;
+		double Maximum = 1.0;
+		double Step = 0.0;
+		// Text field value and the chosen dropdown option.
+		std::string Text;
+		// Colour value.
+		core::Color3 Color{1.0f, 1.0f, 1.0f};
+		// Dropdown options, one per line.
+		std::string Options;
+	};
+
 	// What the layout worked out about a scrolling frame.
 	//
 	// **Derived, like `Resolved`, and written by the same pass.** Three

@@ -87,10 +87,14 @@ TEST_CASE("the collector sets keep Roblox's order", "[gui][enums]") {
 	CHECK(static_cast<int>(ScrollingDirection::X) == 1);
 	Expect<NodePortDirection, 2>({"Input", "Output"});
 	Expect<NodeBypassMode, 2>({"None", "Bypass"});
-	Expect<NodePortEdge, 3>({"Top", "Bottom", "Corner"});
-	Expect<InputPortLayout, 3>({"Manual", "Separate", "Squash"});
+	Expect<NodePortEdge, 5>({"Top", "Bottom", "Corner", "Left", "Right"});
+	Expect<InputPortLayout, 4>({"Manual", "Separate", "Squash", "Rows"});
 	Expect<NodeGroupLayout, 3>({"Manual", "AroundEdge", "SmallestSpace"});
 	Expect<NodeState, 6>({"Idle", "Running", "Succeeded", "Warning", "Failed", "Bypassed"});
+	Expect<NodePortShape, 3>({"Circle", "Square", "Diamond"});
+	Expect<NodeLinkRoute, 3>({"Bezier", "Straight", "Orthogonal"});
+	Expect<NodeWidgetKind, 6>({"Slider", "Number", "Toggle", "Dropdown", "Text", "Color"});
+	Expect<NodeGridStyle, 2>({"Lines", "Dots"});
 }
 
 TEST_CASE("gui::Face agrees with scene::NormalId", "[gui][enums]") {

@@ -4647,6 +4647,7 @@ namespace client {
 			request.Pressed = InterfaceRouter.Pressed();
 			request.Wire = InterfaceRouter.NodeWire();
 			request.Drag = InterfaceRouter.NodeDrag();
+			request.Menu = InterfaceRouter.NodeMenu();
 			{
 				const auto selection = InterfaceRouter.NodeSelection();
 				request.NodeSelection.assign(selection.begin(), selection.end());

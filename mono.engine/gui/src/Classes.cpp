@@ -93,6 +93,10 @@ namespace engine::gui {
 		GUI_ENUM_NAME(InputPortLayout, "InputPortLayout")
 		GUI_ENUM_NAME(NodeGroupLayout, "NodeGroupLayout")
 		GUI_ENUM_NAME(NodeState, "NodeState")
+		GUI_ENUM_NAME(NodePortShape, "NodePortShape")
+		GUI_ENUM_NAME(NodeLinkRoute, "NodeLinkRoute")
+		GUI_ENUM_NAME(NodeWidgetKind, "NodeWidgetKind")
+		GUI_ENUM_NAME(NodeGridStyle, "NodeGridStyle")
 		GUI_ENUM_NAME(StrokeMode, "ApplyStrokeMode")
 		GUI_ENUM_NAME(LineJoin, "LineJoinMode")
 		GUI_ENUM_NAME(StrokeSizing, "StrokeSizingMode")
@@ -159,10 +163,14 @@ namespace engine::gui {
 		GUI_ENUM_COUNT(ScrollingDirection, 3)
 		GUI_ENUM_COUNT(NodePortDirection, 2)
 		GUI_ENUM_COUNT(NodeBypassMode, 2)
-		GUI_ENUM_COUNT(NodePortEdge, 3)
-		GUI_ENUM_COUNT(InputPortLayout, 3)
+		GUI_ENUM_COUNT(NodePortEdge, 5)
+		GUI_ENUM_COUNT(InputPortLayout, 4)
 		GUI_ENUM_COUNT(NodeGroupLayout, 3)
 		GUI_ENUM_COUNT(NodeState, 6)
+		GUI_ENUM_COUNT(NodePortShape, 3)
+		GUI_ENUM_COUNT(NodeLinkRoute, 3)
+		GUI_ENUM_COUNT(NodeWidgetKind, 6)
+		GUI_ENUM_COUNT(NodeGridStyle, 2)
 		GUI_ENUM_COUNT(StrokeMode, 2)
 		GUI_ENUM_COUNT(LineJoin, 3)
 		GUI_ENUM_COUNT(StrokeSizing, 2)
@@ -596,6 +604,8 @@ namespace engine::gui {
 			"NodeCanvasGroup",
 			"NodeCanvasPort",
 			"NodeCanvasLink",
+			"NodeCanvasWaypoint",
+			"NodeCanvasWidget",
 			"GuiButton",
 			"TextButton",
 			"ImageButton",
@@ -657,6 +667,58 @@ namespace engine::gui {
 		//
 		// A function-local static in `RegisterGuiClasses`, exactly as
 		// `scene::RegisterTree` is: the tree exists before the first caller
+		// The node canvas classes start dark, rounded and laid out, so one made
+		// by hand in Studio or by `Instance.new` looks like a node editor
+		// without a script styling it. Saved instances keep what they saved.
+		void RegisterNodeCanvasDefaults(ClassId canvas, ClassId node, ClassId port, ClassId widget) {
+			Background canvasBackground;
+			canvasBackground.Color = core::Color3{0.0f, 0.0f, 0.0f};
+			canvasBackground.BorderSizePixel = 0;
+			Classes::Default<Background>(canvas, canvasBackground);
+
+			Background body;
+			body.Color = core::Color3{0.075f, 0.078f, 0.090f};
+			body.Transparency = 0.0f;
+			body.BorderColor = core::Color3{0.19f, 0.20f, 0.22f};
+			body.BorderSizePixel = 1;
+			body.Border = BorderMode::Inset;
+			Classes::Default<Background>(node, body);
+			Element nodeElement;
+			nodeElement.Size = core::UDim2{0.0f, 240.0f, 0.0f, 96.0f};
+			Classes::Default<Element>(node, nodeElement);
+			NodeCanvasNode rows;
+			rows.InputLayout = InputPortLayout::Rows;
+			Classes::Default<NodeCanvasNode>(node, rows);
+
+			Background dot;
+			dot.Color = core::Color3{0.55f, 0.58f, 0.62f};
+			dot.BorderSizePixel = 0;
+			Classes::Default<Background>(port, dot);
+			Element portElement;
+			portElement.Size = core::UDim2{0.0f, 10.0f, 0.0f, 10.0f};
+			portElement.Active = true;
+			Classes::Default<Element>(port, portElement);
+
+			Background clear;
+			clear.Transparency = 1.0f;
+			clear.BorderSizePixel = 0;
+			Classes::Default<Background>(widget, clear);
+			Element widgetElement;
+			widgetElement.Size = core::UDim2{0.0f, 200.0f, 0.0f, 24.0f};
+			widgetElement.Active = true;
+			Classes::Default<Element>(widget, widgetElement);
+			Label value;
+			value.Color = core::Color3{0.91f, 0.93f, 0.95f};
+			value.Size = 12;
+			value.XAlignment = TextXAlignment::Right;
+			value.Truncate = TextTruncate::AtEnd;
+			Classes::Default<Label>(widget, value);
+			Entry field;
+			field.ClearTextOnFocus = false;
+			field.TextEditable = false;
+			Classes::Default<Entry>(widget, field);
+		}
+
 		// reads an id from it and cannot be registered twice.
 		ClassId BuildTree() {
 			RegisterGuiComponents();
@@ -685,6 +747,10 @@ namespace engine::gui {
 			RegisterEnum<InputPortLayout>();
 			RegisterEnum<NodeGroupLayout>();
 			RegisterEnum<NodeState>();
+			RegisterEnum<NodePortShape>();
+			RegisterEnum<NodeLinkRoute>();
+			RegisterEnum<NodeWidgetKind>();
+			RegisterEnum<NodeGridStyle>();
 			RegisterEnum<StrokeMode>();
 			RegisterEnum<LineJoin>();
 			RegisterEnum<StrokeSizing>();
@@ -836,16 +902,33 @@ namespace engine::gui {
 			const std::array scrolling{Components::Of<Scrolling>()};
 			const ClassId scrollingFrame = Classes::Register("ScrollingFrame", frame, scrolling);
 
-			const std::array nodeCanvas{Components::Of<NodeCanvas>()};
+			const std::array nodeCanvas{Components::Of<NodeCanvas>(), Components::Of<NodeCanvasStyle>()};
 			const ClassId nodeCanvasClass = Classes::Register("NodeCanvas", frame, nodeCanvas);
-			const std::array node{Components::Of<NodeCanvasNode>(), Components::Of<NodeCanvasNodeStatus>()};
+			const std::array node{
+				Components::Of<NodeCanvasNode>(),
+				Components::Of<NodeCanvasNodeStatus>(),
+				Components::Of<NodeCanvasNodeStyle>()
+			};
 			const ClassId nodeCanvasNode = Classes::Register("NodeCanvasNode", frame, node);
 			const std::array nodeGroup{Components::Of<NodeCanvasGroup>()};
 			const ClassId nodeCanvasGroup = Classes::Register("NodeCanvasGroup", frame, nodeGroup);
-			const std::array port{Components::Of<NodeCanvasPort>()};
+			const std::array port{Components::Of<NodeCanvasPort>(), Components::Of<NodeCanvasPortStyle>()};
 			const ClassId nodeCanvasPort = Classes::Register("NodeCanvasPort", guiObject, port);
-			const std::array link{Components::Of<NodeCanvasLink>()};
+			const std::array link{Components::Of<NodeCanvasLink>(), Components::Of<NodeCanvasLinkStyle>()};
 			const ClassId nodeCanvasLink = Classes::Register("NodeCanvasLink", instance, link);
+			const std::array waypoint{Components::Of<NodeCanvasWaypoint>()};
+			const ClassId nodeCanvasWaypoint = Classes::Register("NodeCanvasWaypoint", instance, waypoint);
+			// A widget is a text box whose label shows its value: typing into
+			// a number, text or colour field reuses the ordinary editing path.
+			const std::array widget{
+				Components::Of<Label>(),
+				Components::Of<LabelPresentation>(),
+				Components::Of<LabelLocalizationArguments>(),
+				Components::Of<Entry>(),
+				Components::Of<NodeCanvasWidget>()
+			};
+			const ClassId nodeCanvasWidget = Classes::Register("NodeCanvasWidget", guiObject, widget);
+			RegisterNodeCanvasDefaults(nodeCanvasClass, nodeCanvasNode, nodeCanvasPort, nodeCanvasWidget);
 
 			const std::array button{Components::Of<Button>()};
 			const ClassId guiButton = Classes::Register("GuiButton", guiObject, button);
@@ -1170,6 +1253,10 @@ namespace engine::gui {
 			Classes::Property<&NodeCanvas::GridSize>(nodeCanvasClass, "GridSize");
 			Classes::Property<&NodeCanvas::GridVisible>(nodeCanvasClass, "GridVisible");
 			Classes::Property<&NodeCanvas::SnapToGrid>(nodeCanvasClass, "SnapToGrid");
+			Classes::Computed(nodeCanvasClass, EnumField<&NodeCanvasStyle::GridStyle>("GridStyle"));
+			Classes::Property<&NodeCanvasStyle::GridColor>(nodeCanvasClass, "GridColor3");
+			Classes::Property<&NodeCanvasStyle::GridTransparency>(nodeCanvasClass, "GridTransparency");
+			Classes::Property<&NodeCanvasStyle::SelectionColor>(nodeCanvasClass, "SelectionColor3");
 
 			Classes::Property<&NodeCanvasNode::Id>(nodeCanvasNode, "NodeId");
 			Classes::Property<&NodeCanvasNode::Type>(nodeCanvasNode, "NodeType");
@@ -1184,6 +1271,15 @@ namespace engine::gui {
 			Classes::Computed(nodeCanvasNode, EnumField<&NodeCanvasNodeStatus::State>("State"));
 			Classes::Property<&NodeCanvasNodeStatus::Progress>(nodeCanvasNode, "Progress");
 			Classes::Property<&NodeCanvasNodeStatus::Text>(nodeCanvasNode, "StatusText");
+			Classes::Property<&NodeCanvasNodeStyle::Accent>(nodeCanvasNode, "AccentColor3");
+			Classes::Property<&NodeCanvasNodeStyle::TitleColor>(nodeCanvasNode, "TitleColor3");
+			Classes::Property<&NodeCanvasNodeStyle::Icon>(nodeCanvasNode, "Icon");
+			Classes::Property<&NodeCanvasNodeStyle::Subtitle>(nodeCanvasNode, "Subtitle");
+			Classes::Property<&NodeCanvasNodeStyle::Footer>(nodeCanvasNode, "Footer");
+			Classes::Property<&NodeCanvasNodeStyle::Badge>(nodeCanvasNode, "Badge");
+			Classes::Property<&NodeCanvasNodeStyle::CornerRadius>(nodeCanvasNode, "CornerRadius");
+			Classes::Property<&NodeCanvasNodeStyle::ShowHeader>(nodeCanvasNode, "ShowHeader");
+			Classes::Property<&NodeCanvasNodeStyle::Collapsed>(nodeCanvasNode, "Collapsed");
 
 			Classes::Property<&NodeCanvasGroup::Id>(nodeCanvasGroup, "GroupId");
 			Classes::Property<&NodeCanvasGroup::Title>(nodeCanvasGroup, "Title");
@@ -1195,6 +1291,9 @@ namespace engine::gui {
 			Classes::Computed(nodeCanvasPort, EnumField<&NodeCanvasPort::Direction>("Direction"));
 			Classes::Computed(nodeCanvasPort, EnumField<&NodeCanvasPort::Edge>("Edge"));
 			Classes::Property<&NodeCanvasPort::MaxConnections>(nodeCanvasPort, "MaxConnections");
+			Classes::Property<&NodeCanvasPortStyle::Label>(nodeCanvasPort, "Label");
+			Classes::Computed(nodeCanvasPort, EnumField<&NodeCanvasPortStyle::Shape>("Shape"));
+			Classes::Property<&NodeCanvasPortStyle::ShowLabel>(nodeCanvasPort, "ShowLabel");
 
 			Classes::Property<&NodeCanvasLink::FromNode>(nodeCanvasLink, "FromNode");
 			Classes::Property<&NodeCanvasLink::FromPort>(nodeCanvasLink, "FromPort");
@@ -1205,6 +1304,30 @@ namespace engine::gui {
 			Classes::Property<&NodeCanvasLink::LineColor>(nodeCanvasLink, "LineColor3");
 			Classes::Property<&NodeCanvasLink::LineTransparency>(nodeCanvasLink, "LineTransparency");
 			Classes::Property<&NodeCanvasLink::LineThickness>(nodeCanvasLink, "LineThickness");
+			Classes::Computed(nodeCanvasLink, EnumField<&NodeCanvasLinkStyle::Route>("Route"));
+			Classes::Property<&NodeCanvasLinkStyle::Dashed>(nodeCanvasLink, "Dashed");
+			Classes::Property<&NodeCanvasLinkStyle::ShowInsertButton>(nodeCanvasLink, "ShowInsertButton");
+			Classes::Property<&NodeCanvasLinkStyle::BlendPortColors>(nodeCanvasLink, "BlendPortColors");
+			Classes::Property<&NodeCanvasLinkStyle::ValueText>(nodeCanvasLink, "ValueText");
+			Classes::Property<&NodeCanvasLinkStyle::ShowValue>(nodeCanvasLink, "ShowValue");
+
+			Classes::Property<&NodeCanvasWaypoint::Position>(nodeCanvasWaypoint, "Position");
+			Classes::Property<&NodeCanvasWaypoint::ShowValue>(nodeCanvasWaypoint, "ShowValue");
+
+			Classes::Computed(nodeCanvasWidget, EnumField<&NodeCanvasWidget::Kind>("Kind"));
+			Classes::Property<&NodeCanvasWidget::Key>(nodeCanvasWidget, "Key");
+			Classes::Property<&NodeCanvasWidget::Caption>(nodeCanvasWidget, "Caption");
+			Classes::Property<&NodeCanvasWidget::Value>(nodeCanvasWidget, "Value");
+			Classes::Property<&NodeCanvasWidget::Minimum>(nodeCanvasWidget, "Minimum");
+			Classes::Property<&NodeCanvasWidget::Maximum>(nodeCanvasWidget, "Maximum");
+			Classes::Property<&NodeCanvasWidget::Step>(nodeCanvasWidget, "Step");
+			Classes::Property<&NodeCanvasWidget::Precision>(nodeCanvasWidget, "Precision");
+			Classes::Property<&NodeCanvasWidget::Checked>(nodeCanvasWidget, "Checked");
+			Classes::Property<&NodeCanvasWidget::Text>(nodeCanvasWidget, "Text");
+			Classes::Property<&NodeCanvasWidget::Color>(nodeCanvasWidget, "Color");
+			Classes::Property<&NodeCanvasWidget::Options>(nodeCanvasWidget, "Options");
+			Classes::Property<&Label::Color>(nodeCanvasWidget, "TextColor3");
+			Classes::Property<&Label::Size>(nodeCanvasWidget, "TextSize");
 
 			Classes::Property<&Entry::PlaceholderText>(textBox, "PlaceholderText");
 			Classes::Property<&Entry::PlaceholderColor>(textBox, "PlaceholderColor3");
@@ -1488,9 +1611,24 @@ namespace engine::gui {
 				  nodeCanvasGroup,
 				  nodeCanvasPort,
 				  nodeCanvasLink,
+				  nodeCanvasWaypoint,
+				  nodeCanvasWidget,
 				  uiBinding,
 				  uiVirtualCollection})
 				TagDeclaredProperties(owner, core::Name("Data"));
+			// What a node canvas looks like reads as appearance, apart from its graph.
+			for (const std::string_view property : {"GridStyle", "GridColor3", "GridTransparency", "SelectionColor3"})
+				TagProperty(nodeCanvasClass, property, "Appearance");
+			for (const std::string_view property :
+				 {"AccentColor3", "TitleColor3", "Icon", "Subtitle", "Footer", "Badge", "CornerRadius", "ShowHeader", "Collapsed"})
+				TagProperty(nodeCanvasNode, property, "Appearance");
+			for (const std::string_view property : {"Label", "Shape", "ShowLabel"})
+				TagProperty(nodeCanvasPort, property, "Appearance");
+			for (const std::string_view property :
+				 {"Route", "Dashed", "ShowInsertButton", "BlendPortColors", "ValueText", "ShowValue"})
+				TagProperty(nodeCanvasLink, property, "Appearance");
+			for (const std::string_view property : {"TextColor3", "TextSize"})
+				TagProperty(nodeCanvasWidget, property, "Appearance");
 			for (const ClassId owner : {uiScale, uiFlexItem})
 				TagDeclaredProperties(owner, core::Name("Layout"));
 			TagDeclaredProperties(uiAnimation, core::Name("Animation"));

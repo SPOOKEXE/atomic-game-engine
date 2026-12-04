@@ -1,3 +1,4 @@
+#include "NodeCanvasChrome.hpp"
 #include "NodeCanvasPaint.hpp"
 #include "TextShapeCache.hpp"
 #include "Utf8.hpp"
@@ -589,6 +590,61 @@ namespace engine::gui {
 			return Fold(running, value.LineThickness);
 		}
 
+		uint64_t Fold(uint64_t running, const NodeCanvasStyle &value) {
+			running = Fold(running, value.GridStyle);
+			running = Fold(running, value.GridColor);
+			running = Fold(running, value.GridTransparency);
+			return Fold(running, value.SelectionColor);
+		}
+
+		uint64_t Fold(uint64_t running, const NodeCanvasNodeStyle &value) {
+			running = Fold(running, value.Accent);
+			running = Fold(running, value.TitleColor);
+			running = Fold(running, value.Icon);
+			running = Fold(running, value.Subtitle);
+			running = Fold(running, value.Footer);
+			running = Fold(running, value.Badge);
+			running = Fold(running, value.CornerRadius);
+			running = Fold(running, value.ShowHeader);
+			return Fold(running, value.Collapsed);
+		}
+
+		uint64_t Fold(uint64_t running, const NodeCanvasPortStyle &value) {
+			running = Fold(running, value.Label);
+			running = Fold(running, value.Shape);
+			return Fold(running, value.ShowLabel);
+		}
+
+		uint64_t Fold(uint64_t running, const NodeCanvasLinkStyle &value) {
+			running = Fold(running, value.Route);
+			running = Fold(running, value.Dashed);
+			running = Fold(running, value.ShowInsertButton);
+			running = Fold(running, value.BlendPortColors);
+			running = Fold(running, value.ValueText);
+			return Fold(running, value.ShowValue);
+		}
+
+		uint64_t Fold(uint64_t running, const NodeCanvasWaypoint &value) {
+			running = Fold(running, value.Position);
+			return Fold(running, value.ShowValue);
+		}
+
+		uint64_t Fold(uint64_t running, const NodeCanvasWidget &value) {
+			running = Fold(running, value.Kind);
+			running = Fold(running, value.Checked);
+			running = Fold(running, value.Editing);
+			running = Fold(running, value.Precision);
+			running = Fold(running, value.Key);
+			running = Fold(running, value.Caption);
+			running = Fold(running, value.Value);
+			running = Fold(running, value.Minimum);
+			running = Fold(running, value.Maximum);
+			running = Fold(running, value.Step);
+			running = Fold(running, value.Text);
+			running = Fold(running, value.Color);
+			return Fold(running, value.Options);
+		}
+
 		uint64_t Fold(uint64_t running, const Entry &value) {
 			running = Fold(running, value.PlaceholderText);
 			running = Fold(running, value.PlaceholderColor);
@@ -1174,6 +1230,8 @@ namespace engine::gui {
 			// What a drag is moving and how far; drawn there until release.
 			std::unordered_set<Entity> Moving;
 			Vector2 Offset;
+			// Ports a drawn wire reaches, so their dots fill.
+			std::unordered_set<Entity> Linked;
 		};
 		thread_local const NodeCanvasScope *ActiveNodeCanvas = nullptr;
 
@@ -1228,6 +1286,7 @@ namespace engine::gui {
 			out.Elements++;
 
 			float radius = 0.0f;
+			bool cornered = false;
 			const Stroke *stroke = nullptr;
 			Entity strokeInstance;
 			const Gradient *gradient = nullptr;
@@ -1238,6 +1297,7 @@ namespace engine::gui {
 					// of 0.5 turning a wide element into an ellipse.
 					radius =
 						corner->Radius.Resolve(std::min(resolved.AbsoluteSize.X, resolved.AbsoluteSize.Y));
+					cornered = true;
 				}
 				if (stroke == nullptr) {
 					if (const Stroke *found = store.Get<Stroke>(child)) {
@@ -1252,6 +1312,21 @@ namespace engine::gui {
 					presentation = store.Get<PresentationState>(child);
 				}
 			});
+
+			// A node canvas node and port round themselves unless a `UICorner`
+			// says otherwise: the node by its style, the port by its shape.
+			bool turnedPort = false;
+			if (!cornered) {
+				if (store.Get<NodeCanvasNode>(instance) != nullptr) {
+					radius = detail::NodeCanvasNodeRadius(store, instance, resolved.AbsoluteSize);
+				} else if (store.Get<NodeCanvasPort>(instance) != nullptr) {
+					const NodeCanvasPortStyle *shape = store.Get<NodeCanvasPortStyle>(instance);
+					const float half = std::min(resolved.AbsoluteSize.X, resolved.AbsoluteSize.Y) * 0.5f;
+					const NodePortShape kind = shape != nullptr ? shape->Shape : NodePortShape::Circle;
+					radius = kind == NodePortShape::Circle ? half : kind == NodePortShape::Square ? 2.0f : 1.5f;
+					turnedPort = kind == NodePortShape::Diamond;
+				}
+			}
 
 			const auto presentationValue = [&](PresentationProperty property) -> const PresentationValue * {
 				const PresentationOverride *override = presentation != nullptr && presentation->Active
@@ -1289,6 +1364,12 @@ namespace engine::gui {
 				base.Rotation += rotation->Number;
 			}
 			base.CornerRadius = radius;
+			if (turnedPort) {
+				const Vector2 middle = bounds.Center();
+				const Vector2 half = (bounds.Max - bounds.Min) * (0.5f * 0.78f);
+				base.Bounds = Rect{middle - half, middle + half};
+				base.Rotation += 45.0f;
+			}
 
 			const auto tintByGroup = [&](const Color3 &colour) {
 				return Color3{
@@ -1378,6 +1459,20 @@ namespace engine::gui {
 					border.Transparency = fadeByGroup(transparency);
 					out.Commands.push_back(border);
 				}
+			}
+
+			// A node widget draws its track, box or switch over its background
+			// and under the label that shows its value.
+			if (store.Get<NodeCanvasWidget>(instance) != nullptr) {
+				detail::EmitNodeCanvasWidgetChrome(
+					store,
+					request,
+					instance,
+					collector,
+					resolved,
+					ActiveNodeCanvas != nullptr ? ActiveNodeCanvas->Zoom : 1.0f,
+					out
+				);
 			}
 
 			if (const Picture *picture = store.Get<Picture>(instance);
@@ -1565,8 +1660,13 @@ namespace engine::gui {
 				const bool legible =
 					ActiveNodeCanvas == nullptr ||
 					static_cast<float>(resolved.TextSize) * ActiveNodeCanvas->Zoom >= SMALLEST_CANVAS_TEXT;
-				if (!shown.empty() && transparency < 1.0f && legible) {
+				// A node widget's value sits in its own part of the row.
+				const NodeCanvasWidget *widgetValue = store.Get<NodeCanvasWidget>(instance);
+				const Rect textBounds =
+					widgetValue != nullptr ? detail::NodeCanvasWidgetValueRect(*widgetValue, bounds) : bounds;
+				if (!shown.empty() && transparency < 1.0f && legible && textBounds.Width() > 0.0f) {
 					DrawCommand run = base;
+					run.Bounds = textBounds;
 					run.Kind = DrawKind::Text;
 					run.Text = std::string(shown);
 					run.Tint = tintByGroup(colour);
@@ -1599,7 +1699,7 @@ namespace engine::gui {
 						run.Shaping = shapeStyles.empty() ? detail::LayoutTextCached(
 																*request.Fonts,
 																shape,
-																bounds.Width(),
+																textBounds.Width(),
 																label->Wrapped,
 																label->Truncate,
 																label->LineHeight
@@ -1607,7 +1707,7 @@ namespace engine::gui {
 														  : LayoutText(
 																*request.Fonts,
 																shape,
-																bounds.Width(),
+																textBounds.Width(),
 																label->Wrapped,
 																label->Truncate,
 																label->LineHeight,
@@ -2085,6 +2185,11 @@ namespace engine::gui {
 				beginOperation(
 					DrawOperationKind::BeginGroup, 0.0f, std::clamp(group->Transparency, 0.0f, 1.0f)
 				);
+			if (ActiveNodeCanvas != nullptr && store.Get<NodeCanvasNode>(instance) != nullptr) {
+				detail::EmitNodeCanvasNodeBackdrop(
+					store, ActiveNodeCanvas->Selected, instance, collector, facetResolved, ActiveNodeCanvas->Zoom, out
+				);
+			}
 			Emit(
 				store,
 				instance,
@@ -2110,6 +2215,7 @@ namespace engine::gui {
 			if (transformsNodeCanvasContent) {
 				detail::EmitNodeCanvasGrid(
 					*nodeCanvas,
+					store.Get<NodeCanvasStyle>(instance),
 					nodeCanvasView,
 					instance,
 					collector,
@@ -2132,6 +2238,7 @@ namespace engine::gui {
 				const detail::NodeCanvasIndex index(store, instance);
 				detail::EmitNodeCanvasLinks(
 					store,
+					request,
 					instance,
 					index,
 					collector,
@@ -2140,6 +2247,7 @@ namespace engine::gui {
 					canvasScope->Offset,
 					tint,
 					opacity,
+					canvasScope->Linked,
 					out
 				);
 				ActiveNodeCanvas = &*canvasScope;
@@ -2150,6 +2258,29 @@ namespace engine::gui {
 					store, request, instance, collector, *resolved, ActiveNodeCanvas->Zoom, out
 				);
 			}
+
+			// A node's own chrome goes over its body and under its children; a
+			// port's ring and label go over its dot.
+			const bool canvasNode = ActiveNodeCanvas != nullptr && store.Get<NodeCanvasNode>(instance) != nullptr;
+			if (canvasNode) {
+				detail::EmitNodeCanvasNodeChrome(
+					store, request, instance, collector, facetResolved, ActiveNodeCanvas->Zoom, out
+				);
+			}
+			if (ActiveNodeCanvas != nullptr && store.Get<NodeCanvasPort>(instance) != nullptr) {
+				detail::EmitNodeCanvasPortChrome(
+					store,
+					request,
+					ActiveNodeCanvas->Linked,
+					instance,
+					collector,
+					facetResolved,
+					ActiveNodeCanvas->Zoom,
+					out
+				);
+			}
+			const NodeCanvasNodeStyle *nodeStyle = canvasNode ? store.Get<NodeCanvasNodeStyle>(instance) : nullptr;
+			const bool collapsedNode = nodeStyle != nullptr && nodeStyle->Collapsed;
 
 			// Zoomed out past reading, a node is its own rectangle and overlay:
 			// its labels and ports are too small to see or press, and skipping
@@ -2165,6 +2296,10 @@ namespace engine::gui {
 				}
 				const Resolved *below = store.Get<Resolved>(child);
 				if (below == nullptr || !below->Rendered) {
+					return;
+				}
+				// A collapsed node shows its header and ports, not its widgets.
+				if (collapsedNode && store.Get<NodeCanvasWidget>(child) != nullptr) {
 					return;
 				}
 				// A node wholly off the canvas is not walked at all, which is what
@@ -2429,6 +2564,9 @@ namespace engine::gui {
 			for (const Entity port : request.Wire.Compatible) {
 				stamp = Fold(stamp, port);
 			}
+			stamp = Fold(stamp, localInteraction(request.Menu.Canvas));
+			stamp = Fold(stamp, request.Menu.Widget);
+			stamp = Fold(stamp, request.Menu.Hovered);
 			stamp = Fold(stamp, localInteraction(request.Drag.Canvas));
 			stamp = Fold(stamp, request.Drag.Offset);
 			stamp = Fold(stamp, request.Drag.Boxing);
@@ -2473,6 +2611,12 @@ namespace engine::gui {
 			stamp = FoldRows<NodeCanvasGroup>(store, stamp, collector);
 			stamp = FoldRows<NodeCanvasPort>(store, stamp, collector);
 			stamp = FoldRows<NodeCanvasLink>(store, stamp, collector);
+			stamp = FoldRows<NodeCanvasStyle>(store, stamp, collector);
+			stamp = FoldRows<NodeCanvasNodeStyle>(store, stamp, collector);
+			stamp = FoldRows<NodeCanvasPortStyle>(store, stamp, collector);
+			stamp = FoldRows<NodeCanvasLinkStyle>(store, stamp, collector);
+			stamp = FoldRows<NodeCanvasWaypoint>(store, stamp, collector);
+			stamp = FoldRows<NodeCanvasWidget>(store, stamp, collector);
 			stamp = FoldRows<Entry>(store, stamp, collector);
 			stamp = FoldRows<BindingOutput>(store, stamp, collector);
 			stamp = FoldRows<VirtualCollection>(store, stamp, collector);
@@ -2621,6 +2765,9 @@ namespace engine::gui {
 
 		Asked++;
 		SyncButtonSelection(store);
+		// Node canvas rows and widget labels are settled before the signature
+		// is read, so a widget value or a new port reaches this very compile.
+		detail::ArrangeNodeCanvases(store);
 		if (!ValidCompileRequest(request)) {
 			// A rejected request must not leave a list built for a different
 			// locale or style table visible. Clearing it is bounded and lets the
@@ -2940,6 +3087,7 @@ namespace engine::gui {
 
 	bool Compiled::RebuildCollector(Store &store, Entity collector, const CompileRequest &request) {
 		ENGINE_PROFILE_CAT("gui collector compile", engine::core::ProfileCategory::ECS);
+		detail::ArrangeNodeCanvases(store);
 		const auto commitDamage = [&] {
 			std::vector<DamageBaseline> next;
 			std::vector<DamageRegion> regions;

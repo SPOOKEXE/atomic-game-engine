@@ -18,6 +18,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -57,13 +58,13 @@ namespace engine::gui::detail {
 		void Track(const ecs::Store &store, ecs::Entity canvas, core::Vector2 point, core::Vector2 screen);
 
 		bool Pressing() const {
-			return Gesture != nullptr;
+			return Gesture != nullptr || Item.has_value();
 		}
 		bool Holding() const {
-			return Gesture != nullptr && Gesture->Active();
+			return (Gesture != nullptr && Gesture->Active()) || (Item.has_value() && Item->Claimed);
 		}
 		ecs::Entity GestureCanvas() const {
-			return Gesture != nullptr ? Gesture->Canvas() : ecs::NULL_ENTITY;
+			return Gesture != nullptr ? Gesture->Canvas() : Item.has_value() ? Item->Canvas : ecs::NULL_ENTITY;
 		}
 		bool SecondaryPress() const {
 			return Gesture != nullptr && Gesture->Secondary();
@@ -75,7 +76,39 @@ namespace engine::gui::detail {
 			return Gesture != nullptr ? Gesture->Drag() : NodeCanvasDrag{};
 		}
 		uint64_t Digest() const {
-			return Gesture != nullptr ? Gesture->Digest() : 0;
+			uint64_t digest = Gesture != nullptr ? Gesture->Digest() : 0;
+			if (Item.has_value()) {
+				digest = digest * 1099511628211ull + Item->Item.Id + static_cast<uint64_t>(Item->Kind) + 1;
+			}
+			return digest;
+		}
+
+		// --- items: waypoints, insert buttons, widgets and menus -------------
+
+		// A press inside `canvas` on something that is not the graph itself: a
+		// waypoint to drag, a wire's `+`, a slider, toggle or dropdown, or a row
+		// of an open dropdown. True when the press was taken; a typed widget is
+		// left to the text box path. Any press closes an open dropdown it does
+		// not land in.
+		bool PressItem(
+			ecs::Store &store,
+			ecs::Entity canvas,
+			ecs::Entity found,
+			std::string_view key,
+			core::Vector2 point,
+			const Pointer &pointer
+		);
+		// A new waypoint on `link`, put in route order where the route passes
+		// nearest `point`. Null when `link` is not a wire of `canvas`.
+		ecs::Entity AddWaypoint(ecs::Store &store, ecs::Entity canvas, ecs::Entity link, core::Vector2 point);
+		// The open dropdown, for `CompileRequest::Menu`.
+		NodeCanvasMenu Menu() const {
+			return OpenMenu;
+		}
+		// Follows the pointer over an open dropdown's rows.
+		void TrackMenu(const ecs::Store &store, core::Vector2 point);
+		void CloseMenu() {
+			OpenMenu = {};
 		}
 
 		// --- keyboard --------------------------------------------------------
@@ -170,7 +203,25 @@ namespace engine::gui::detail {
 		void Frame(ecs::Store &store, Session &session);
 		void CopySelection(ecs::Store &store, Session &session);
 
+		// A press on a waypoint, a wire's `+` or a widget, from press to release.
+		enum class ItemKind : uint8_t { Waypoint, Insert, Slider, Toggle, Dropdown };
+		struct ItemPress {
+			ItemKind Kind = ItemKind::Waypoint;
+			ecs::Entity Canvas;
+			ecs::Entity Item;
+			core::Vector2 Start;
+			// Whether it owns the pointer: a dragged waypoint or a slider.
+			bool Claimed = false;
+			// Whether the pointer left the press, which makes it not a click.
+			bool Travelled = false;
+		};
+		bool MoveItem(ecs::Store &store, core::Vector2 point);
+		void ReleaseItem(ecs::Store &store, core::Vector2 point, core::Vector2 screen, std::vector<GuiEvent> &events);
+		void SetSlider(ecs::Store &store, ecs::Entity widget, core::Vector2 layout);
+
 		std::unique_ptr<NodeCanvasGesture> Gesture;
+		std::optional<ItemPress> Item;
+		NodeCanvasMenu OpenMenu;
 		// What the canvas looked like at the press, for the drag's undo record.
 		std::optional<Snapshot> PressSnapshot;
 		std::vector<core::Name> PressSelection;

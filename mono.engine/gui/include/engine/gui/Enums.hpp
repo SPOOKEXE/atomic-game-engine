@@ -244,22 +244,74 @@ namespace engine::gui {
 	// remains `NodePortDirection`; an edge is presentation only and must never
 	// change whether a port may be linked.
 	//
+	// `Rows` layout reads only `Bottom`: every other edge puts the port on its
+	// direction's side, inputs left and outputs right.
+	//
 	// @since v0.23
 	enum class NodePortEdge : uint8_t {
 		Top = 0,
 		Bottom = 1,
 		Corner = 2,
+		Left = 3,
+		Right = 4,
 	};
 
-	// How a node places its input ports that do not have manually-authored
-	// positions. `Separate` spreads ports across their requested edge, while
-	// `Squash` packs them from that edge's first corner.
+	// How a node places its ports that do not have manually-authored
+	// positions. `Separate` spreads input ports across their requested edge,
+	// and `Squash` packs them from that edge's first corner.
+	//
+	// `Rows` is the node editor arrangement: header, subtitle, one row per
+	// port pair with inputs on the left and outputs on the right, one row per
+	// widget, progress and footer. It places every port and widget each layout
+	// and grows the node to fit, so a node made by hand needs no positions.
 	//
 	// @since v0.23
 	enum class InputPortLayout : uint8_t {
 		Manual = 0,
 		Separate = 1,
 		Squash = 2,
+		Rows = 3,
+	};
+
+	// The dot a node port draws.
+	//
+	// @since v0.26
+	enum class NodePortShape : uint8_t {
+		Circle = 0,
+		Square = 1,
+		Diamond = 2,
+	};
+
+	// How a wire travels between its ends and through its waypoints.
+	//
+	// @since v0.26
+	enum class NodeLinkRoute : uint8_t {
+		Bezier = 0,
+		Straight = 1,
+		Orthogonal = 2,
+	};
+
+	// What a `NodeCanvasWidget` edits and how it draws.
+	//
+	// `Number`, `Text` and `Color` are typed into; `Slider` and `Number` are
+	// also dragged; `Toggle` flips on a click; `Dropdown` opens its options.
+	//
+	// @since v0.26
+	enum class NodeWidgetKind : uint8_t {
+		Slider = 0,
+		Number = 1,
+		Toggle = 2,
+		Dropdown = 3,
+		Text = 4,
+		Color = 5,
+	};
+
+	// What a node canvas draws as its background grid.
+	//
+	// @since v0.26
+	enum class NodeGridStyle : uint8_t {
+		Lines = 0,
+		Dots = 1,
 	};
 
 	// How a group derives its rectangle from the nodes it directly contains.
@@ -552,6 +604,10 @@ namespace engine::gui {
 	const char *Describe(InputPortLayout value);
 	const char *Describe(NodeGroupLayout value);
 	const char *Describe(NodeState value);
+	const char *Describe(NodePortShape value);
+	const char *Describe(NodeLinkRoute value);
+	const char *Describe(NodeWidgetKind value);
+	const char *Describe(NodeGridStyle value);
 	const char *Describe(StrokeMode value);
 
 	// **No nested `//@{` here, and that is not a style choice.** Doxygen's member

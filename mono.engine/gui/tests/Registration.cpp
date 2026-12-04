@@ -19,6 +19,7 @@
 #include <limits>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -117,6 +118,13 @@ namespace {
 		"gui.ThemeBinding",
 		"gui.ResolvedStyle",
 		"gui.Mask",
+		"gui.NodeCanvasNodeStatus",
+		"gui.NodeCanvasStyle",
+		"gui.NodeCanvasNodeStyle",
+		"gui.NodeCanvasPortStyle",
+		"gui.NodeCanvasLinkStyle",
+		"gui.NodeCanvasWaypoint",
+		"gui.NodeCanvasWidget",
 	};
 
 	struct ExpectedProperty {
@@ -333,7 +341,7 @@ TEST_CASE("the class tree registers every promised class", "[gui][registration]"
 	// `scene`'s because it is a `gui` class - the two modules may not link each
 	// other - and it is registered at all because it owns the selection, which
 	// is what finally gave `GuiObject::Selectable` a reader.
-	CHECK(GuiClassNames().size() == 63);
+	CHECK(GuiClassNames().size() == 65);
 }
 
 TEST_CASE("the 2D tree descends the way a script expects", "[gui][registration]") {
@@ -963,6 +971,70 @@ TEST_CASE("node canvas execution settings and port limits survive a save", "[gui
 	CHECK(readLink.ToNode == writtenLink.ToNode);
 	CHECK(readLink.ToPort == writtenLink.ToPort);
 	CHECK(readLink.ToDirection == writtenLink.ToDirection);
+}
+
+TEST_CASE("node canvas styles, waypoints and widgets survive a save", "[gui][registration]") {
+	RegisterGuiComponents();
+	const auto roundTrip = [](const auto &written) {
+		using Row = std::decay_t<decltype(written)>;
+		const TypeDescriptor &type = Components::Describe(Components::Of<Row>());
+		ByteWriter writer;
+		type.Write(writer, &written, 1);
+		Row read;
+		ByteReader reader(writer.Bytes());
+		type.Read(reader, &read, 1);
+		return read;
+	};
+
+	NodeCanvasNodeStyle node;
+	node.Accent = {0.9f, 0.2f, 0.1f};
+	node.Icon = "robot";
+	node.Subtitle = "read_file rules.md";
+	node.Footer = "500 tok";
+	node.Badge = "cached";
+	node.CornerRadius = 6.0f;
+	node.ShowHeader = false;
+	node.Collapsed = true;
+	const NodeCanvasNodeStyle nodeRead = roundTrip(node);
+	CHECK(nodeRead.Accent == node.Accent);
+	CHECK(nodeRead.Icon == node.Icon);
+	CHECK(nodeRead.Subtitle == node.Subtitle);
+	CHECK(nodeRead.Footer == node.Footer);
+	CHECK(nodeRead.Badge == node.Badge);
+	CHECK(nodeRead.CornerRadius == node.CornerRadius);
+	CHECK(nodeRead.ShowHeader == node.ShowHeader);
+	CHECK(nodeRead.Collapsed == node.Collapsed);
+
+	NodeCanvasLinkStyle link;
+	link.Route = NodeLinkRoute::Orthogonal;
+	link.Dashed = true;
+	link.ShowInsertButton = false;
+	link.ValueText = "42";
+	const NodeCanvasLinkStyle linkRead = roundTrip(link);
+	CHECK(linkRead.Route == link.Route);
+	CHECK(linkRead.Dashed == link.Dashed);
+	CHECK(linkRead.ShowInsertButton == link.ShowInsertButton);
+	CHECK(linkRead.ValueText == link.ValueText);
+
+	NodeCanvasWidget widget;
+	widget.Kind = NodeWidgetKind::Dropdown;
+	widget.Key = Name("mode");
+	widget.Caption = "Mode";
+	widget.Value = 0.75;
+	widget.Precision = 3;
+	widget.Text = "hard";
+	widget.Options = "soft\nhard";
+	widget.Editing = true;
+	const NodeCanvasWidget widgetRead = roundTrip(widget);
+	CHECK(widgetRead.Kind == widget.Kind);
+	CHECK(widgetRead.Key == widget.Key);
+	CHECK(widgetRead.Caption == widget.Caption);
+	CHECK(widgetRead.Value == widget.Value);
+	CHECK(widgetRead.Precision == widget.Precision);
+	CHECK(widgetRead.Text == widget.Text);
+	CHECK(widgetRead.Options == widget.Options);
+	// An edit in progress belongs to whoever is typing it.
+	CHECK_FALSE(widgetRead.Editing);
 }
 
 TEST_CASE("a text box's caret does not cross a save", "[gui][registration]") {

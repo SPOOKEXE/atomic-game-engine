@@ -338,6 +338,10 @@ TEST_CASE("a serialiser is not enough to cross, and the two that say so", "[repl
 	CHECK(engine::replication::CannotBeSigned("gui.NodeCanvasNode"));
 	CHECK(engine::replication::CannotBeSigned("gui.NodeCanvasNodeStatus"));
 	CHECK(engine::replication::CannotBeSigned("gui.NodeCanvasGroup"));
+	CHECK(engine::replication::CannotBeSigned("gui.NodeCanvasNodeStyle"));
+	CHECK(engine::replication::CannotBeSigned("gui.NodeCanvasPortStyle"));
+	CHECK(engine::replication::CannotBeSigned("gui.NodeCanvasLinkStyle"));
+	CHECK(engine::replication::CannotBeSigned("gui.NodeCanvasWidget"));
 	CHECK(engine::replication::CannotBeSigned("gui.VirtualCollection"));
 
 	// And the ordinary case, so this is a rule rather than a list: a component
@@ -607,6 +611,8 @@ TEST_CASE("only what a system writes or a hash cannot cover is observed", "[repl
 			 component.Name == "world.ServerClock" || component.Name == "gui.Label" ||
 			 component.Name == "gui.Entry" || component.Name == "gui.NodeCanvasNode" ||
 			 component.Name == "gui.NodeCanvasNodeStatus" || component.Name == "gui.NodeCanvasGroup" ||
+			 component.Name == "gui.NodeCanvasNodeStyle" || component.Name == "gui.NodeCanvasPortStyle" ||
+			 component.Name == "gui.NodeCanvasLinkStyle" || component.Name == "gui.NodeCanvasWidget" ||
 			 component.Name == "script.Program" || component.Name == "ecs.AttributeTable")
 		);
 	}

@@ -1,5 +1,8 @@
 #include "NodeCanvasEditor.hpp"
 
+#include "NodeCanvasChrome.hpp"
+#include "NodeCanvasPaint.hpp"
+
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
@@ -18,6 +21,7 @@ namespace engine::gui::detail {
 
 	namespace {
 		using core::Name;
+		using core::Rect;
 		using core::Vector2;
 		using ecs::Entity;
 
@@ -499,6 +503,7 @@ namespace engine::gui::detail {
 
 	void NodeCanvasEditor::PressedElsewhere() {
 		Keyboard = ecs::NULL_ENTITY;
+		OpenMenu = {};
 	}
 
 	void NodeCanvasEditor::CutLink(ecs::Store &store, Entity canvas, Entity link) {
@@ -510,6 +515,9 @@ namespace engine::gui::detail {
 	}
 
 	bool NodeCanvasEditor::Move(ecs::Store &store, Vector2 point) {
+		if (Item.has_value()) {
+			return MoveItem(store, point);
+		}
 		if (Gesture == nullptr) {
 			return false;
 		}
@@ -523,6 +531,10 @@ namespace engine::gui::detail {
 	void NodeCanvasEditor::Release(
 		ecs::Store &store, Vector2 point, Vector2 screen, std::vector<GuiEvent> &events
 	) {
+		if (Item.has_value()) {
+			ReleaseItem(store, point, screen, events);
+			return;
+		}
 		if (Gesture == nullptr) {
 			return;
 		}
@@ -619,7 +631,293 @@ namespace engine::gui::detail {
 
 	void NodeCanvasEditor::Drop() {
 		Gesture.reset();
+		Item.reset();
 		PressSnapshot.reset();
+	}
+
+	// --- items -----------------------------------------------------------------------------------
+
+	namespace {
+		// A logical point as the canvas's node coordinates and as the layout
+		// space its children resolve in.
+		bool CanvasPoints(const ecs::Store &store, Entity canvas, Vector2 point, Vector2 &nodes, Vector2 &layout) {
+			const NodeCanvas *view = store.Get<NodeCanvas>(canvas);
+			const Resolved *frame = store.Get<Resolved>(canvas);
+			if (view == nullptr || frame == nullptr || !(view->Zoom > 0.0f)) {
+				return false;
+			}
+			nodes = (point - frame->AbsolutePosition) / view->Zoom + view->Pan;
+			layout = frame->AbsolutePosition + nodes;
+			return true;
+		}
+
+		// `at` on the canvas's grid when the canvas snaps.
+		Vector2 Snapped(const ecs::Store &store, Entity canvas, Vector2 at) {
+			const NodeCanvas *view = store.Get<NodeCanvas>(canvas);
+			if (view == nullptr || !view->SnapToGrid || !(view->GridSize > 0.0f)) {
+				return at;
+			}
+			const float half = view->GridSize * 0.5f;
+			return Vector2{std::round(at.X / half) * half, std::round(at.Y / half) * half};
+		}
+
+		float DistanceToSegment(Vector2 point, Vector2 a, Vector2 b) {
+			const Vector2 along = b - a;
+			const float length = along.X * along.X + along.Y * along.Y;
+			float t = 0.0f;
+			if (length > 0.0f) {
+				t = std::clamp(((point.X - a.X) * along.X + (point.Y - a.Y) * along.Y) / length, 0.0f, 1.0f);
+			}
+			const Vector2 closest = a + along * t;
+			const Vector2 gap = point - closest;
+			return std::sqrt(gap.X * gap.X + gap.Y * gap.Y);
+		}
+
+		float Travel(Vector2 from, Vector2 to) {
+			const Vector2 gap = to - from;
+			return std::sqrt(gap.X * gap.X + gap.Y * gap.Y);
+		}
+
+		constexpr float CLICK_SLOP = 4.0f;
+	}
+
+	bool NodeCanvasEditor::PressItem(
+		ecs::Store &store, Entity canvas, Entity found, std::string_view key, Vector2 point, const Pointer &
+	) {
+		Vector2 nodes;
+		Vector2 layout;
+		if (!CanvasPoints(store, canvas, point, nodes, layout)) {
+			return false;
+		}
+		if (OpenMenu.Canvas != ecs::NULL_ENTITY) {
+			const NodeCanvasMenu menu = OpenMenu;
+			OpenMenu = {};
+			const Resolved *where = store.Get<Resolved>(menu.Widget);
+			if (menu.Canvas == canvas && where != nullptr && store.Get<NodeCanvasWidget>(menu.Widget) != nullptr) {
+				const Rect bounds{where->AbsolutePosition, where->AbsolutePosition + where->AbsoluteSize};
+				const std::vector<std::string_view> options =
+					NodeCanvasWidgetOptions(*store.Get<NodeCanvasWidget>(menu.Widget));
+				for (size_t index = 0; index < options.size(); index++) {
+					if (NodeCanvasMenuRow(bounds, index).Contains(layout)) {
+						const std::string chosen(options[index]);
+						NodeCanvasWidget *widget = store.GetMutable<NodeCanvasWidget>(menu.Widget);
+						widget->Text = chosen;
+						Keyboard = canvas;
+						return true;
+					}
+				}
+			}
+		}
+		if (found == ecs::NULL_ENTITY || !store.Alive(found) || !store.IsDescendantOf(found, canvas)) {
+			return false;
+		}
+		const auto take = [&](ItemKind kind, bool claimed) {
+			Keyboard = canvas;
+			Item = ItemPress{kind, canvas, found, point, claimed, false};
+			return true;
+		};
+		if (store.Get<NodeCanvasWaypoint>(found) != nullptr) {
+			return take(ItemKind::Waypoint, false);
+		}
+		if (store.Get<NodeCanvasLink>(found) != nullptr && key == NODE_CANVAS_INSERT_KEY) {
+			return take(ItemKind::Insert, false);
+		}
+		if (const NodeCanvasWidget *widget = store.Get<NodeCanvasWidget>(found)) {
+			switch (widget->Kind) {
+			case NodeWidgetKind::Slider:
+				take(ItemKind::Slider, true);
+				SetSlider(store, found, layout);
+				return true;
+			case NodeWidgetKind::Toggle:
+				return take(ItemKind::Toggle, false);
+			case NodeWidgetKind::Dropdown:
+				return take(ItemKind::Dropdown, false);
+			case NodeWidgetKind::Number:
+			case NodeWidgetKind::Text:
+			case NodeWidgetKind::Color:
+				return false;
+			}
+		}
+		return false;
+	}
+
+	void NodeCanvasEditor::SetSlider(ecs::Store &store, Entity entity, Vector2 layout) {
+		const NodeCanvasWidget *widget = store.Get<NodeCanvasWidget>(entity);
+		const Resolved *where = store.Get<Resolved>(entity);
+		if (widget == nullptr || where == nullptr || !(widget->Maximum > widget->Minimum)) {
+			return;
+		}
+		const Rect track = NodeCanvasSliderTrack(Rect{where->AbsolutePosition, where->AbsolutePosition + where->AbsoluteSize});
+		if (!(track.Width() > 0.0f)) {
+			return;
+		}
+		const double amount = std::clamp(static_cast<double>((layout.X - track.Min.X) / track.Width()), 0.0, 1.0);
+		const double value =
+			FitNodeCanvasWidgetValue(*widget, widget->Minimum + amount * (widget->Maximum - widget->Minimum));
+		if (value != widget->Value) {
+			store.GetMutable<NodeCanvasWidget>(entity)->Value = value;
+		}
+	}
+
+	bool NodeCanvasEditor::MoveItem(ecs::Store &store, Vector2 point) {
+		ItemPress &press = *Item;
+		if (!store.Alive(press.Canvas) || !store.Alive(press.Item)) {
+			Item.reset();
+			return false;
+		}
+		if (Travel(press.Start, point) > CLICK_SLOP) {
+			press.Travelled = true;
+		}
+		Vector2 nodes;
+		Vector2 layout;
+		if (!CanvasPoints(store, press.Canvas, point, nodes, layout)) {
+			return press.Claimed;
+		}
+		switch (press.Kind) {
+		case ItemKind::Waypoint: {
+			if (!press.Travelled) {
+				return false;
+			}
+			press.Claimed = true;
+			const Vector2 at = Snapped(store, press.Canvas, nodes);
+			if (const NodeCanvasWaypoint *waypoint = store.Get<NodeCanvasWaypoint>(press.Item);
+				waypoint != nullptr && !(waypoint->Position == at)) {
+				store.GetMutable<NodeCanvasWaypoint>(press.Item)->Position = at;
+			}
+			return true;
+		}
+		case ItemKind::Slider:
+			SetSlider(store, press.Item, layout);
+			return true;
+		case ItemKind::Insert:
+		case ItemKind::Toggle:
+		case ItemKind::Dropdown:
+			return false;
+		}
+		return false;
+	}
+
+	void NodeCanvasEditor::ReleaseItem(
+		ecs::Store &store, Vector2 point, Vector2 screen, std::vector<GuiEvent> &events
+	) {
+		const ItemPress press = *Item;
+		Item.reset();
+		if (!store.Alive(press.Canvas) || !store.Alive(press.Item) || press.Travelled) {
+			return;
+		}
+		switch (press.Kind) {
+		case ItemKind::Insert: {
+			Vector2 nodes;
+			Vector2 layout;
+			if (!CanvasPoints(store, press.Canvas, point, nodes, layout)) {
+				return;
+			}
+			GuiEvent event;
+			event.Kind = EventKind::NodeInsertRequested;
+			event.Instance = press.Canvas;
+			event.Position = screen;
+			event.Local = nodes;
+			event.Link = press.Item;
+			events.push_back(std::move(event));
+			return;
+		}
+		case ItemKind::Toggle: {
+			NodeCanvasWidget *widget = store.GetMutable<NodeCanvasWidget>(press.Item);
+			widget->Checked = !widget->Checked;
+			return;
+		}
+		case ItemKind::Dropdown:
+			OpenMenu = NodeCanvasMenu{press.Canvas, press.Item, -1};
+			return;
+		case ItemKind::Waypoint:
+		case ItemKind::Slider:
+			return;
+		}
+	}
+
+	void NodeCanvasEditor::TrackMenu(const ecs::Store &store, Vector2 point) {
+		if (OpenMenu.Canvas == ecs::NULL_ENTITY) {
+			return;
+		}
+		const NodeCanvasWidget *widget = store.Get<NodeCanvasWidget>(OpenMenu.Widget);
+		const Resolved *where = store.Get<Resolved>(OpenMenu.Widget);
+		Vector2 nodes;
+		Vector2 layout;
+		if (widget == nullptr || where == nullptr || !store.Alive(OpenMenu.Canvas) ||
+			!CanvasPoints(store, OpenMenu.Canvas, point, nodes, layout)) {
+			OpenMenu = {};
+			return;
+		}
+		const Rect bounds{where->AbsolutePosition, where->AbsolutePosition + where->AbsoluteSize};
+		const size_t count = NodeCanvasWidgetOptions(*widget).size();
+		OpenMenu.Hovered = -1;
+		for (size_t index = 0; index < count; index++) {
+			if (NodeCanvasMenuRow(bounds, index).Contains(layout)) {
+				OpenMenu.Hovered = static_cast<int32_t>(index);
+			}
+		}
+	}
+
+	Entity NodeCanvasEditor::AddWaypoint(ecs::Store &store, Entity canvas, Entity link, Vector2 point) {
+		const NodeCanvasLink *wire = store.Get<NodeCanvasLink>(link);
+		const Resolved *frame = store.Get<Resolved>(canvas);
+		Vector2 nodes;
+		Vector2 layout;
+		if (wire == nullptr || frame == nullptr || store.ParentOf(link) != canvas ||
+			!CanvasPoints(store, canvas, point, nodes, layout)) {
+			return ecs::NULL_ENTITY;
+		}
+		const NodeCanvasIndex index(store, canvas);
+		const Resolved *from = store.Get<Resolved>(index.Port(wire->FromNode, wire->FromPort, wire->FromDirection));
+		const Resolved *to = store.Get<Resolved>(index.Port(wire->ToNode, wire->ToPort, wire->ToDirection));
+		if (from == nullptr || to == nullptr) {
+			return ecs::NULL_ENTITY;
+		}
+		// The stops the route passes, in node coordinates, and the stretch
+		// between two of them the press is nearest.
+		std::vector<Entity> waypoints;
+		std::vector<Vector2> stops{from->AbsolutePosition + from->AbsoluteSize * 0.5f - frame->AbsolutePosition};
+		store.EachChild(link, [&](Entity child) {
+			if (const NodeCanvasWaypoint *waypoint = store.Get<NodeCanvasWaypoint>(child)) {
+				waypoints.push_back(child);
+				stops.push_back(waypoint->Position);
+			}
+		});
+		stops.push_back(to->AbsolutePosition + to->AbsoluteSize * 0.5f - frame->AbsolutePosition);
+		size_t nearest = 0;
+		float best = std::numeric_limits<float>::max();
+		for (size_t stretch = 0; stretch + 1 < stops.size(); stretch++) {
+			const float distance = DistanceToSegment(nodes, stops[stretch], stops[stretch + 1]);
+			if (distance < best) {
+				best = distance;
+				nearest = stretch;
+			}
+		}
+
+		RegisterGuiClasses();
+		const bool local = Local(store, canvas);
+		const Entity made = local ? store.CreatePredictedInstance(GuiClass("NodeCanvasWaypoint"), "Waypoint")
+								  : store.CreateInstance(GuiClass("NodeCanvasWaypoint"), "Waypoint");
+		if (made == ecs::NULL_ENTITY) {
+			return ecs::NULL_ENTITY;
+		}
+		if (local) {
+			store.Set(made, ecs::ClientLocal{});
+		}
+		if (!store.SetParent(made, link)) {
+			store.DestroyInstance(made);
+			return ecs::NULL_ENTITY;
+		}
+		// Children keep the order they were added in, so the new one is last;
+		// the points after its place shift along one to put it in route order.
+		waypoints.push_back(made);
+		for (size_t at = waypoints.size() - 1; at > nearest; at--) {
+			store.GetMutable<NodeCanvasWaypoint>(waypoints[at])->Position =
+				store.Get<NodeCanvasWaypoint>(waypoints[at - 1])->Position;
+		}
+		store.GetMutable<NodeCanvasWaypoint>(waypoints[nearest])->Position = Snapped(store, canvas, nodes);
+		Keyboard = canvas;
+		return waypoints[nearest];
 	}
 
 	void NodeCanvasEditor::Track(const ecs::Store &store, Entity canvas, Vector2 point, Vector2) {
@@ -902,6 +1200,7 @@ namespace engine::gui::detail {
 			return true;
 		}
 		case NodeCanvasAction::Cancel:
+			OpenMenu = {};
 			if (Gesture != nullptr) {
 				Cancel(store);
 			} else {

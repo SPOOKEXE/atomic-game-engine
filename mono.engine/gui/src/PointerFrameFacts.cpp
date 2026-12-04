@@ -352,7 +352,9 @@ namespace engine::gui::detail {
 					}
 				}
 				node.GuiButton = store.IsA(entity, buttonClass);
-				node.NodeLink = store.Get<NodeCanvasLink>(entity) != nullptr;
+				// A wire's waypoint is pressed like the wire it shapes.
+				node.NodeLink =
+					store.Get<NodeCanvasLink>(entity) != nullptr || store.Get<NodeCanvasWaypoint>(entity) != nullptr;
 				if (const auto *value = store.Get<Element>(entity)) node.ElementValue = *value;
 				if (const auto *value = store.Get<Selection>(entity)) node.SelectionValue = *value;
 				if (const auto *value = store.Get<Scrolling>(entity)) node.ScrollingValue = *value;

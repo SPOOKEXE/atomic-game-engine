@@ -689,6 +689,137 @@ namespace engine::gui {
 			}
 		}
 
+		void WriteColour(core::ByteWriter &writer, const core::Color3 &colour) {
+			writer.WriteFloat(colour.R);
+			writer.WriteFloat(colour.G);
+			writer.WriteFloat(colour.B);
+		}
+
+		core::Color3 ReadColour(core::ByteReader &reader) {
+			core::Color3 colour;
+			colour.R = reader.ReadFloat();
+			colour.G = reader.ReadFloat();
+			colour.B = reader.ReadFloat();
+			return colour;
+		}
+
+		void WriteNodeCanvasNodeStyles(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *styles = static_cast<const NodeCanvasNodeStyle *>(source);
+			for (size_t index = 0; index < count; index++) {
+				const NodeCanvasNodeStyle &style = styles[index];
+				WriteColour(writer, style.Accent);
+				WriteColour(writer, style.TitleColor);
+				writer.WriteString(style.Icon);
+				writer.WriteString(style.Subtitle);
+				writer.WriteString(style.Footer);
+				writer.WriteString(style.Badge);
+				writer.WriteFloat(style.CornerRadius);
+				writer.WriteBool(style.ShowHeader);
+				writer.WriteBool(style.Collapsed);
+			}
+		}
+
+		void ReadNodeCanvasNodeStyles(core::ByteReader &reader, void *destination, size_t count) {
+			auto *styles = static_cast<NodeCanvasNodeStyle *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				NodeCanvasNodeStyle &style = styles[index];
+				style.Accent = ReadColour(reader);
+				style.TitleColor = ReadColour(reader);
+				style.Icon = std::string(reader.ReadString());
+				style.Subtitle = std::string(reader.ReadString());
+				style.Footer = std::string(reader.ReadString());
+				style.Badge = std::string(reader.ReadString());
+				style.CornerRadius = reader.ReadFloat();
+				style.ShowHeader = reader.ReadBool();
+				style.Collapsed = reader.ReadBool();
+			}
+		}
+
+		void WriteNodeCanvasPortStyles(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *styles = static_cast<const NodeCanvasPortStyle *>(source);
+			for (size_t index = 0; index < count; index++) {
+				writer.WriteString(styles[index].Label);
+				writer.WriteInt8(static_cast<int8_t>(styles[index].Shape));
+				writer.WriteBool(styles[index].ShowLabel);
+			}
+		}
+
+		void ReadNodeCanvasPortStyles(core::ByteReader &reader, void *destination, size_t count) {
+			auto *styles = static_cast<NodeCanvasPortStyle *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				styles[index].Label = std::string(reader.ReadString());
+				styles[index].Shape = static_cast<NodePortShape>(reader.ReadInt8());
+				styles[index].ShowLabel = reader.ReadBool();
+			}
+		}
+
+		void WriteNodeCanvasLinkStyles(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *styles = static_cast<const NodeCanvasLinkStyle *>(source);
+			for (size_t index = 0; index < count; index++) {
+				const NodeCanvasLinkStyle &style = styles[index];
+				writer.WriteInt8(static_cast<int8_t>(style.Route));
+				writer.WriteBool(style.Dashed);
+				writer.WriteBool(style.ShowInsertButton);
+				writer.WriteBool(style.BlendPortColors);
+				writer.WriteString(style.ValueText);
+				writer.WriteBool(style.ShowValue);
+			}
+		}
+
+		void ReadNodeCanvasLinkStyles(core::ByteReader &reader, void *destination, size_t count) {
+			auto *styles = static_cast<NodeCanvasLinkStyle *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				NodeCanvasLinkStyle &style = styles[index];
+				style.Route = static_cast<NodeLinkRoute>(reader.ReadInt8());
+				style.Dashed = reader.ReadBool();
+				style.ShowInsertButton = reader.ReadBool();
+				style.BlendPortColors = reader.ReadBool();
+				style.ValueText = std::string(reader.ReadString());
+				style.ShowValue = reader.ReadBool();
+			}
+		}
+
+		// `Editing` is not written: an edit in progress belongs to the viewer
+		// typing it, and a loaded widget starts showing its committed value.
+		void WriteNodeCanvasWidgets(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *widgets = static_cast<const NodeCanvasWidget *>(source);
+			for (size_t index = 0; index < count; index++) {
+				const NodeCanvasWidget &widget = widgets[index];
+				writer.WriteInt8(static_cast<int8_t>(widget.Kind));
+				writer.WriteBool(widget.Checked);
+				writer.WriteInt32(widget.Precision);
+				writer.WriteName(widget.Key);
+				writer.WriteString(widget.Caption);
+				writer.WriteDouble(widget.Value);
+				writer.WriteDouble(widget.Minimum);
+				writer.WriteDouble(widget.Maximum);
+				writer.WriteDouble(widget.Step);
+				writer.WriteString(widget.Text);
+				WriteColour(writer, widget.Color);
+				writer.WriteString(widget.Options);
+			}
+		}
+
+		void ReadNodeCanvasWidgets(core::ByteReader &reader, void *destination, size_t count) {
+			auto *widgets = static_cast<NodeCanvasWidget *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				NodeCanvasWidget &widget = widgets[index];
+				widget.Kind = static_cast<NodeWidgetKind>(reader.ReadInt8());
+				widget.Checked = reader.ReadBool();
+				widget.Precision = reader.ReadInt32();
+				widget.Editing = false;
+				widget.Key = reader.ReadName();
+				widget.Caption = std::string(reader.ReadString());
+				widget.Value = reader.ReadDouble();
+				widget.Minimum = reader.ReadDouble();
+				widget.Maximum = reader.ReadDouble();
+				widget.Step = reader.ReadDouble();
+				widget.Text = std::string(reader.ReadString());
+				widget.Color = ReadColour(reader);
+				widget.Options = std::string(reader.ReadString());
+			}
+		}
+
 		void WriteNodeCanvasGroups(core::ByteWriter &writer, const void *source, size_t count) {
 			const auto *groups = static_cast<const NodeCanvasGroup *>(source);
 			for (size_t index = 0; index < count; index++) {
@@ -983,6 +1114,23 @@ namespace engine::gui {
 		// written as text.
 		ecs::Components::Register<NodeCanvasNodeStatus>(
 			"gui.NodeCanvasNodeStatus", WriteNodeCanvasNodeStatuses, ReadNodeCanvasNodeStatuses
+		);
+
+		// Appended for the same reason. The node canvas presentation rows are
+		// authored like the graph rows and carry their strings as text.
+		ecs::Components::Register<NodeCanvasStyle>("gui.NodeCanvasStyle");
+		ecs::Components::Register<NodeCanvasNodeStyle>(
+			"gui.NodeCanvasNodeStyle", WriteNodeCanvasNodeStyles, ReadNodeCanvasNodeStyles
+		);
+		ecs::Components::Register<NodeCanvasPortStyle>(
+			"gui.NodeCanvasPortStyle", WriteNodeCanvasPortStyles, ReadNodeCanvasPortStyles
+		);
+		ecs::Components::Register<NodeCanvasLinkStyle>(
+			"gui.NodeCanvasLinkStyle", WriteNodeCanvasLinkStyles, ReadNodeCanvasLinkStyles
+		);
+		ecs::Components::Register<NodeCanvasWaypoint>("gui.NodeCanvasWaypoint");
+		ecs::Components::Register<NodeCanvasWidget>(
+			"gui.NodeCanvasWidget", WriteNodeCanvasWidgets, ReadNodeCanvasWidgets
 		);
 	}
 }

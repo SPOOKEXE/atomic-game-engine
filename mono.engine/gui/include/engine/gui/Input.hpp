@@ -595,6 +595,9 @@ namespace engine::gui {
 		// @since v0.26
 		NodeCanvasDrag NodeDrag() const;
 
+		// The dropdown open on a NodeCanvas, for `CompileRequest::Menu`.
+		NodeCanvasMenu NodeMenu() const;
+
 		// Whether this pointer has a target or capture in its permitted collectors.
 		// This read-only query uses the current draw list and does not dispatch events.
 		// @param store   The world containing the controls.

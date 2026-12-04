@@ -2364,6 +2364,7 @@ namespace studio {
 							request.Pressed = current.GuiRouter.Pressed();
 							request.Wire = current.GuiRouter.NodeWire();
 							request.Drag = current.GuiRouter.NodeDrag();
+							request.Menu = current.GuiRouter.NodeMenu();
 							{
 								const auto selection = current.GuiRouter.NodeSelection();
 								request.NodeSelection.assign(selection.begin(), selection.end());

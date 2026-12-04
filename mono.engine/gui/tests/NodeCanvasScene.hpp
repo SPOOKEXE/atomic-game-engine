@@ -22,6 +22,7 @@ namespace engine::gui::testing {
 	struct Keys {
 		bool Shift = false;
 		bool Control = false;
+		bool Alt = false;
 		bool Secondary = false;
 	};
 
@@ -95,6 +96,7 @@ namespace engine::gui::testing {
 			Request.Pressed = Route.Pressed();
 			Request.Wire = Route.NodeWire();
 			Request.Drag = Route.NodeDrag();
+			Request.Menu = Route.NodeMenu();
 			const auto selection = Route.NodeSelection();
 			Request.NodeSelection.assign(selection.begin(), selection.end());
 			List.Rebuild(Data, Request);
@@ -107,6 +109,7 @@ namespace engine::gui::testing {
 			pointer.Down = down;
 			pointer.Shift = keys.Shift;
 			pointer.Control = keys.Control;
+			pointer.Alt = keys.Alt;
 			pointer.SecondaryDown = keys.Secondary && down;
 			if (keys.Secondary) {
 				pointer.Down = false;

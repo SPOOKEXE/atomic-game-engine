@@ -2807,6 +2807,7 @@ namespace studio {
 		request.Pressed = GuiRouters[index].Pressed();
 		request.Wire = GuiRouters[index].NodeWire();
 		request.Drag = GuiRouters[index].NodeDrag();
+		request.Menu = GuiRouters[index].NodeMenu();
 		{
 			const auto selection = GuiRouters[index].NodeSelection();
 			request.NodeSelection.assign(selection.begin(), selection.end());

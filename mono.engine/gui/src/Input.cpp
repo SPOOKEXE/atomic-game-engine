@@ -126,6 +126,7 @@ namespace engine::gui {
 
 			const bool takes = store.IsA(instance, ButtonClass()) || store.Get<Entry>(instance) != nullptr ||
 							   store.Get<NodeCanvasLink>(instance) != nullptr ||
+							   store.Get<NodeCanvasWaypoint>(instance) != nullptr ||
 							   (element != nullptr && element->Active);
 			if (!takes) {
 				return Reach::Through;
@@ -1965,6 +1966,7 @@ namespace engine::gui {
 				LivePointerAccess access{store, list, allows, collectorOf};
 				if (const auto graph = detail::PointerGraph(access, pointer); graph.Target != NULL_ENTITY) {
 					Graph->Track(store, graph.Target, graph.Point, pointer.Position);
+					Graph->TrackMenu(store, graph.Point);
 				}
 			}
 		}
@@ -2186,10 +2188,21 @@ namespace engine::gui {
 				LivePointerAccess access{store, list, allows, collectorOf};
 				const auto graph = detail::PointerGraph(access, pointer);
 				if (graph.Target != NULL_ENTITY) {
-					// Control on a wire cuts it, and is still an ordinary press.
-					if (pointer.Control && store.Get<NodeCanvasLink>(found) != nullptr &&
-						store.ParentOf(found) == graph.Target) {
+					const DrawCommand *pressedCommand = found != NULL_ENTITY ? commandAt(found) : nullptr;
+					const std::string_view pressedKey =
+						pressedCommand != nullptr ? std::string_view(pressedCommand->Key) : std::string_view{};
+					const bool onWire =
+						store.Get<NodeCanvasLink>(found) != nullptr && store.ParentOf(found) == graph.Target;
+					// Control on a wire cuts it and Alt puts a waypoint on it; both
+					// are still ordinary presses. Then a waypoint, a wire's `+`, a
+					// widget or an open dropdown takes the press.
+					if (pointer.Control && onWire) {
+						Editor().CloseMenu();
 						Editor().CutLink(store, graph.Target, found);
+					} else if (pointer.Alt && onWire) {
+						Editor().CloseMenu();
+						Editor().AddWaypoint(store, graph.Target, found, graph.Point);
+					} else if (Editor().PressItem(store, graph.Target, found, pressedKey, graph.Point, pointer)) {
 					} else {
 						Editor().Press(store, graph.Target, graph.Point, pointer, false);
 					}
@@ -2233,7 +2246,11 @@ namespace engine::gui {
 			// `MouseLeave` precedes `MouseEnter`: a handler putting state back
 			// runs before the one reacting to the arrival.
 			const Entity had = FocusedTextBox(store);
-			const Entity wanted = store.Get<Entry>(found) != nullptr ? found : NULL_ENTITY;
+			// A node widget is a text box only for the kinds a person types into.
+			const Entry *pressedEntry = store.Get<Entry>(found);
+			const bool typable = pressedEntry != nullptr &&
+								 (store.Get<NodeCanvasWidget>(found) == nullptr || pressedEntry->TextEditable);
+			const Entity wanted = typable ? found : NULL_ENTITY;
 			if (wanted != had && Focus(store, wanted)) {
 				emit(EventKind::FocusReleased, had);
 				emit(EventKind::Focused, wanted);
@@ -2823,6 +2840,10 @@ namespace engine::gui {
 		return Graph != nullptr ? Graph->Drag() : NodeCanvasDrag{};
 	}
 
+	NodeCanvasMenu Router::NodeMenu() const {
+		return Graph != nullptr ? Graph->Menu() : NodeCanvasMenu{};
+	}
+
 	detail::NodeCanvasEditor &Router::Editor() {
 		if (Graph == nullptr) {
 			Graph = std::make_shared<detail::NodeCanvasEditor>();
@@ -2864,6 +2885,14 @@ namespace engine::gui {
 			if (graph.Target == NULL_ENTITY) {
 				return false;
 			}
+			// A secondary press on a waypoint takes it off its wire.
+			if (const Entity hit = detail::PointerPick(access, pointer);
+				hit != NULL_ENTITY && store.Get<NodeCanvasWaypoint>(hit) != nullptr &&
+				store.IsDescendantOf(hit, graph.Target)) {
+				store.DestroyInstance(hit);
+				return true;
+			}
+			Editor().CloseMenu();
 			Editor().Press(store, graph.Target, graph.Point, pointer, true);
 			return true;
 		}

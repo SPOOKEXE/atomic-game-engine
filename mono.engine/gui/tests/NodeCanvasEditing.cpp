@@ -69,7 +69,7 @@ TEST_CASE("a selected node draws an outline and paints over its siblings", "[gui
 	scene.Rebuild();
 	CHECK(CountWhere(scene, [&](const DrawCommand &command) {
 			  return command.Kind == DrawKind::Outline && command.Source == scene.Source &&
-					 command.Tint == Color3{1.0f, 1.0f, 1.0f};
+					 command.Tint == NodeCanvasNodeStyle{}.Accent;
 		  }) == 1);
 	const auto &commands = scene.List.Commands().Commands;
 	const auto last = [&](Entity source) {
@@ -401,7 +401,7 @@ TEST_CASE("a node's state, progress and status text draw over it", "[gui][nodeca
 		  }) == 1);
 	CHECK(CountWhere(scene, [&](const DrawCommand &command) {
 			  return command.Kind == DrawKind::Rectangle && command.Source == scene.Source &&
-					 command.Bounds.Height() == Approx(3.0f) && command.Bounds.Width() == Approx(49.0f);
+					 command.Bounds.Height() == Approx(3.0f) && command.Bounds.Width() == Approx(44.0f);
 		  }) == 1);
 	CHECK(CountWhere(scene, [&](const DrawCommand &command) {
 			  return command.Kind == DrawKind::Text && command.Source == scene.Source &&
@@ -412,7 +412,8 @@ TEST_CASE("a node's state, progress and status text draw over it", "[gui][nodeca
 	scene.Rebuild();
 	CHECK(CountWhere(scene, [&](const DrawCommand &command) {
 			  return command.Source == scene.Source &&
-					 (command.Kind == DrawKind::Text || command.Bounds.Height() == Approx(3.0f));
+					 ((command.Kind == DrawKind::Text && command.Text == "boom") ||
+					  command.Bounds.Height() == Approx(3.0f));
 		  }) == 0);
 }
 
@@ -425,7 +426,9 @@ TEST_CASE("a dragged node and its wires draw at the drag until it is let go", "[
 	scene.Rebuild();
 	const auto &commands = scene.List.Commands().Commands;
 	const auto fill = std::find_if(commands.begin(), commands.end(), [&](const DrawCommand &command) {
-		return command.Source == scene.Source && command.Kind == DrawKind::Rectangle;
+		// The body, not the shadow under it.
+		return command.Source == scene.Source && command.Kind == DrawKind::Rectangle &&
+			   command.Bounds.Width() == Approx(100.0f);
 	});
 	REQUIRE(fill != commands.end());
 	CHECK(fill->Bounds.Min.X == Approx(90.0f));
@@ -505,7 +508,8 @@ TEST_CASE(
 	scene.Rebuild();
 	const auto &commands = scene.List.Commands().Commands;
 	const auto fill = std::find_if(commands.begin(), commands.end(), [&](const DrawCommand &command) {
-		return command.Source == scene.Sink && command.Kind == DrawKind::Rectangle;
+		return command.Source == scene.Sink && command.Kind == DrawKind::Rectangle &&
+			   command.Bounds.Width() == Approx(100.0f);
 	});
 	REQUIRE(fill != commands.end());
 	CHECK(fill->Bounds.Min.X == Approx(300.0f));

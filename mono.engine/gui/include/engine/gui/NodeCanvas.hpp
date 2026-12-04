@@ -14,7 +14,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace engine::ecs {
@@ -80,6 +82,23 @@ namespace engine::gui {
 		core::Rect Box;
 
 		friend bool operator==(const NodeCanvasDrag &, const NodeCanvasDrag &) = default;
+	};
+
+	// A widget's dropdown open on a NodeCanvas: its options drawn under it
+	// until one is picked or a press lands elsewhere.
+	//
+	// Router state like the wire, so it travels in the request.
+	//
+	// @since v0.26
+	struct NodeCanvasMenu {
+		// The canvas, or null when no menu is open.
+		ecs::Entity Canvas;
+		// The dropdown widget the options belong to.
+		ecs::Entity Widget;
+		// The option under the pointer, or -1.
+		int32_t Hovered = -1;
+
+		friend bool operator==(const NodeCanvasMenu &, const NodeCanvasMenu &) = default;
 	};
 
 	// Why a request to make a wire was refused.
@@ -152,6 +171,10 @@ namespace engine::gui {
 	// The operation preserves each node's absolute location while moving it into
 	// the group's local space. It returns how many groups changed.
 	size_t LayoutNodeCanvasGroups(ecs::Store &store, ecs::Entity canvas);
+
+	// The built-in icons a `NodeCanvasNode.Icon` may name. Any other text is
+	// read as an image content id.
+	std::span<const std::string_view> NodeCanvasIconNames();
 
 	// Updates the non-manual input-port layout on every node below `canvas`.
 	// Nodes and ports must use offset-only sizes and top-left anchors.

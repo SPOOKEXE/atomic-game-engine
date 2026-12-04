@@ -15,10 +15,54 @@
 #include <engine/gui/Components.hpp>
 #include <engine/gui/DrawList.hpp>
 
+#include <span>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace engine::gui::detail {
+
+	// --- drawing pieces shared by the canvas paint and the node chrome -----
+
+	// A command with its source, collector, spatial flag and clip filled in.
+	DrawCommand NodeCanvasCommand(DrawKind kind, ecs::Entity source, ecs::Entity collector, bool spatial,
+								  const core::Rect &clip);
+
+	// One straight stroke: a rotated rectangle, lengthened by its own
+	// thickness so neighbouring strokes overlap at a bend.
+	void NodeCanvasSegment(DrawList &out, DrawCommand piece, core::Vector2 from, core::Vector2 to,
+						   float thickness);
+
+	// A polyline of strokes.
+	void NodeCanvasPolyline(DrawList &out, const DrawCommand &piece, std::span<const core::Vector2> points,
+							float thickness);
+
+	// A circle outline as a ring of strokes, or part of one from `start` for
+	// `sweep` radians.
+	void NodeCanvasArc(DrawList &out, const DrawCommand &piece, core::Vector2 centre, float radius,
+					   float start, float sweep, float thickness);
+
+	// One line of text inside `box`, shaped when the request has fonts. Not
+	// drawn when the canvas zoom makes it too small to read.
+	void NodeCanvasText(
+		DrawList &out,
+		const CompileRequest &request,
+		DrawCommand run,
+		const core::Rect &box,
+		std::string_view text,
+		const core::Color3 &colour,
+		float size,
+		FontFace font,
+		TextXAlignment alignment,
+		float zoom,
+		float transparency = 0.0f
+	);
+
+	// How wide one line of text is, in the same units as `size`.
+	float NodeCanvasTextWidth(const CompileRequest &request, std::string_view text, float size, FontFace font);
+
+	core::Rect NodeCanvasInflate(const core::Rect &rect, float by);
 
 	// A canvas's pan and zoom, with its on-screen rectangle and clip.
 	struct NodeCanvasViewport {
@@ -62,9 +106,11 @@ namespace engine::gui::detail {
 		std::unordered_map<core::Name, NodeEntry> Nodes;
 	};
 
-	// Background grid lines, minor and every fourth one stronger, clipped to the canvas.
+	// Background grid, dots or lines, every fourth mark stronger, clipped to
+	// the canvas. `style` may be null, which is a canvas saved before styles.
 	void EmitNodeCanvasGrid(
 		const NodeCanvas &canvas,
+		const NodeCanvasStyle *style,
 		const NodeCanvasViewport &view,
 		ecs::Entity source,
 		ecs::Entity collector,
@@ -72,11 +118,30 @@ namespace engine::gui::detail {
 		DrawList &out
 	);
 
-	// Every wire of the canvas as a cubic curve leaving each port away from its
-	// node. Wires wholly off screen emit nothing. An end on a node or group a
-	// drag is moving is drawn at the drag's offset.
+	// The points a wire is drawn along, in canvas layout space: from its
+	// output port, through its waypoints, to its input port, following its
+	// route. False when either end is missing or not drawn. An end on a node
+	// or group a drag is moving is taken at the drag's offset.
+	bool NodeCanvasLinkPath(
+		const ecs::Store &store,
+		const NodeCanvasIndex &index,
+		ecs::Entity link,
+		const std::unordered_set<ecs::Entity> &moving,
+		core::Vector2 offset,
+		std::vector<core::Vector2> &points
+	);
+
+	// The key on the draw commands of a wire's `+` button, so a press can be
+	// told from a press on the wire.
+	inline constexpr std::string_view NODE_CANVAS_INSERT_KEY = "NodeCanvasInsert";
+
+	// Every wire of the canvas along its route, coloured from port to port,
+	// with its waypoints, value tags and insert button. Wires wholly off
+	// screen emit nothing. Ports at either end of a drawn wire are added to
+	// `linked`, which the port chrome reads to fill a connected dot.
 	void EmitNodeCanvasLinks(
 		const ecs::Store &store,
+		const CompileRequest &request,
 		ecs::Entity canvas,
 		const NodeCanvasIndex &index,
 		ecs::Entity collector,
@@ -85,12 +150,13 @@ namespace engine::gui::detail {
 		core::Vector2 offset,
 		const core::Color3 &groupTint,
 		float groupOpacity,
+		std::unordered_set<ecs::Entity> &linked,
 		DrawList &out
 	);
 
-	// The selection box being swept, the wire being pulled, the
-	// compatible-port hints and, over a refusing port, the reason. Drawn after
-	// the nodes so it is on top of them.
+	// The selection box being swept, an open dropdown, the wire being pulled,
+	// the compatible-port hints and, over a refusing port, the reason. Drawn
+	// after the nodes so it is on top of them.
 	void EmitNodeCanvasPullOverlay(
 		const ecs::Store &store,
 		const CompileRequest &request,

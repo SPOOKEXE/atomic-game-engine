@@ -251,9 +251,13 @@ namespace engine::replication {
 		// the dirty bit is set on the tick somebody wrote and never again.
 		// `gui.NodeCanvasNodeStatus` carries a node's status line and is written
 		// when a graph run changes it, so its dirty bit is set per change too.
+		// The node canvas style rows and widgets are authored text in the same
+		// way; a link's value text changes once per run that changes it.
 		return component == "gui.Label" || component == "gui.LabelLocalizationArguments" ||
 			   component == "gui.Entry" || component == "gui.Binding" || component == "gui.NodeCanvasNode" ||
 			   component == "gui.NodeCanvasNodeStatus" || component == "gui.NodeCanvasGroup" ||
+			   component == "gui.NodeCanvasNodeStyle" || component == "gui.NodeCanvasPortStyle" ||
+			   component == "gui.NodeCanvasLinkStyle" || component == "gui.NodeCanvasWidget" ||
 			   component == "gui.VirtualCollection" || component == "script.Program" ||
 			   component == "scene.EditableMesh" || component == "scene.EditableImage" ||
 			   component == "scene.TextContent" || component == "scene.ShaderSource" ||

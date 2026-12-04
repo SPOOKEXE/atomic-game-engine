@@ -1,4 +1,5 @@
 #include "LayoutScratch.hpp"
+#include "NodeCanvasChrome.hpp"
 #include "TextShapeCache.hpp"
 #include "Utf8.hpp"
 
@@ -2559,6 +2560,9 @@ namespace engine::gui {
 		// Forces the class table up before the first `IsA` below, which is
 		// what makes a store that has never seen this module still lay out.
 		LayoutClasses();
+		// Node canvases place their `Rows` ports and widgets before anything
+		// resolves. A compile has already done so; a host laying out alone has not.
+		detail::ArrangeNodeCanvases(store);
 		TextResolutionRequest scaledText = text;
 		if (ValidDisplay(screen)) {
 			scaledText.LayoutScale *= screen.TextScale;
@@ -2668,6 +2672,7 @@ namespace engine::gui {
 			return 0;
 		}
 
+		detail::ArrangeNodeCanvases(store);
 		ReconcileVirtualCollectionAnchors(store, collector);
 		AdvancePages(store, seconds, collector);
 		AdvanceScrolling(store, seconds, collector);
