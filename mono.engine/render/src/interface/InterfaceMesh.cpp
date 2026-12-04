@@ -27,6 +27,11 @@ namespace engine::render {
 	}
 
 	namespace {
+		// The most vertices one interface mesh holds. Indices are 32-bit: a
+		// 16-bit index silently dropped every primitive past 65,535 vertices,
+		// which a large node canvas reached. This ceiling only refuses a mesh
+		// no interface could mean to build.
+		constexpr size_t MAXIMUM_INTERFACE_VERTICES = size_t{1} << 26;
 		using core::Rect;
 		using core::Vector2;
 
@@ -428,18 +433,18 @@ namespace engine::render {
 				clip(ClipFront, RampStops[stop + 1], true);
 			}
 
-			if (ClipFront.size() < 3 || VertexData.size() + ClipFront.size() > 0xFFFFu) {
+			if (ClipFront.size() < 3 || VertexData.size() + ClipFront.size() > MAXIMUM_INTERFACE_VERTICES) {
 				continue;
 			}
 
-			const auto base = static_cast<uint16_t>(VertexData.size());
+			const auto base = static_cast<uint32_t>(VertexData.size());
 			for (const Vector2 &point : ClipFront) {
 				PushVertex(point, bounds, uv, colour, turn);
 			}
 			for (size_t index = 1; index + 1 < ClipFront.size(); index++) {
 				IndexData.push_back(base);
-				IndexData.push_back(static_cast<uint16_t>(base + index));
-				IndexData.push_back(static_cast<uint16_t>(base + index + 1));
+				IndexData.push_back(static_cast<uint32_t>(base + index));
+				IndexData.push_back(static_cast<uint32_t>(base + index + 1));
 			}
 		}
 	}
@@ -456,11 +461,11 @@ namespace engine::render {
 			return;
 		}
 
-		if (VertexData.size() + 4 > 0xFFFFu) {
+		if (VertexData.size() + 4 > MAXIMUM_INTERFACE_VERTICES) {
 			return;
 		}
 
-		const auto base = static_cast<uint16_t>(VertexData.size());
+		const auto base = static_cast<uint32_t>(VertexData.size());
 		const auto vertex = [&](float x, float y, float u, float v) {
 			if (turn.Sine != 0.0f || turn.Cosine != 1.0f) {
 				const float localX = x - turn.Pivot.X;
@@ -486,9 +491,9 @@ namespace engine::render {
 		vertex(bounds.Max.X, bounds.Max.Y, uv.Max.X, uv.Max.Y);
 		vertex(bounds.Min.X, bounds.Max.Y, uv.Min.X, uv.Max.Y);
 
-		constexpr uint16_t order[6] = {0, 1, 2, 0, 2, 3};
-		for (const uint16_t offset : order) {
-			IndexData.push_back(static_cast<uint16_t>(base + offset));
+		constexpr uint32_t order[6] = {0, 1, 2, 0, 2, 3};
+		for (const uint32_t offset : order) {
+			IndexData.push_back(static_cast<uint32_t>(base + offset));
 		}
 	}
 
@@ -502,7 +507,7 @@ namespace engine::render {
 		}
 
 		constexpr size_t boundaryCount = CORNER_STEPS * 4 + 4;
-		if (VertexData.size() + boundaryCount + 1 > 0xFFFFu) {
+		if (VertexData.size() + boundaryCount + 1 > MAXIMUM_INTERFACE_VERTICES) {
 			return;
 		}
 
@@ -537,7 +542,7 @@ namespace engine::render {
 			return;
 		}
 
-		const auto base = static_cast<uint16_t>(VertexData.size());
+		const auto base = static_cast<uint32_t>(VertexData.size());
 		const auto put = [&](const Vector2 &point) { PushVertex(point, bounds, uv, colour, turn); };
 
 		put(Vector2{(bounds.Min.X + bounds.Max.X) * 0.5f, (bounds.Min.Y + bounds.Max.Y) * 0.5f});
@@ -547,8 +552,8 @@ namespace engine::render {
 
 		for (size_t index = 0; index < boundaryCount; index++) {
 			IndexData.push_back(base);
-			IndexData.push_back(static_cast<uint16_t>(base + 1 + index));
-			IndexData.push_back(static_cast<uint16_t>(base + 1 + (index + 1) % boundaryCount));
+			IndexData.push_back(static_cast<uint32_t>(base + 1 + index));
+			IndexData.push_back(static_cast<uint32_t>(base + 1 + (index + 1) % boundaryCount));
 		}
 	}
 
@@ -607,7 +612,7 @@ namespace engine::render {
 		const float innerRadius = std::max(outerRadius - thickness, 0.0f);
 
 		constexpr size_t count = CORNER_STEPS * 4 + 4;
-		if (VertexData.size() + count * 2 > 0xFFFFu) {
+		if (VertexData.size() + count * 2 > MAXIMUM_INTERFACE_VERTICES) {
 			return;
 		}
 
@@ -682,7 +687,7 @@ namespace engine::render {
 		ring(bounds, outerRadius, outer);
 		ring(inner, innerRadius, inside);
 
-		const auto base = static_cast<uint16_t>(VertexData.size());
+		const auto base = static_cast<uint32_t>(VertexData.size());
 
 		// **A ring is not convex, so a ramp on one is shaded per vertex rather
 		// than clipped.** Every other shape here goes through `PushShaded`,
@@ -701,11 +706,11 @@ namespace engine::render {
 		}
 
 		for (size_t index = 0; index < count; index++) {
-			const uint16_t outerA = static_cast<uint16_t>(base + index * 2);
-			const uint16_t innerA = static_cast<uint16_t>(outerA + 1);
-			const uint16_t outerB = static_cast<uint16_t>(base + ((index + 1) % count) * 2);
-			const uint16_t innerB = static_cast<uint16_t>(outerB + 1);
-			const uint16_t order[6]{outerA, outerB, innerB, outerA, innerB, innerA};
+			const uint32_t outerA = static_cast<uint32_t>(base + index * 2);
+			const uint32_t innerA = static_cast<uint32_t>(outerA + 1);
+			const uint32_t outerB = static_cast<uint32_t>(base + ((index + 1) % count) * 2);
+			const uint32_t innerB = static_cast<uint32_t>(outerB + 1);
+			const uint32_t order[6]{outerA, outerB, innerB, outerA, innerB, innerA};
 			IndexData.insert(IndexData.end(), std::begin(order), std::end(order));
 		}
 	}

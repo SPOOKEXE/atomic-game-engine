@@ -1074,7 +1074,7 @@ namespace engine::render {
 		}
 
 		const uint32_t vertexBytes = vertices * sizeof(InterfaceVertex);
-		const uint32_t indexBytes = indices * sizeof(uint16_t);
+		const uint32_t indexBytes = indices * sizeof(uint32_t);
 
 		// **Grown and never shrunk.** An interface that opened a large panel
 		// once and closed it would otherwise reallocate on the frame it opened
@@ -1228,7 +1228,7 @@ namespace engine::render {
 
 		SDL_GPUBufferBinding index{};
 		index.buffer = static_cast<SDL_GPUBuffer *>(IndexBuffer);
-		SDL_BindGPUIndexBuffer(pass, &index, SDL_GPU_INDEXELEMENTSIZE_16BIT);
+		SDL_BindGPUIndexBuffer(pass, &index, SDL_GPU_INDEXELEMENTSIZE_32BIT);
 
 		auto *atlas = static_cast<SDL_GPUTexture *>(AtlasTexture);
 		const auto targetFormat = static_cast<SDL_GPUTextureFormat>(SwapchainFormat);
@@ -1416,7 +1416,7 @@ namespace engine::render {
 		SDL_BindGPUVertexBuffers(pass, 0, &vertex, 1);
 		SDL_GPUBufferBinding index{};
 		index.buffer = static_cast<SDL_GPUBuffer *>(CompositeIndexBuffer);
-		SDL_BindGPUIndexBuffer(pass, &index, SDL_GPU_INDEXELEMENTSIZE_16BIT);
+		SDL_BindGPUIndexBuffer(pass, &index, SDL_GPU_INDEXELEMENTSIZE_32BIT);
 		const core::Vector2 extent = bounds.Max - bounds.Min;
 		if (extent.X <= 0.0f || extent.Y <= 0.0f) return;
 		const core::Rect destination = targetBounds != nullptr ? *targetBounds : core::Rect{};
@@ -1884,7 +1884,7 @@ namespace engine::render {
 
 		SDL_GPUBufferBinding index{};
 		index.buffer = static_cast<SDL_GPUBuffer *>(IndexBuffer);
-		SDL_BindGPUIndexBuffer(pass, &index, SDL_GPU_INDEXELEMENTSIZE_16BIT);
+		SDL_BindGPUIndexBuffer(pass, &index, SDL_GPU_INDEXELEMENTSIZE_32BIT);
 
 		const SDL_Rect whole{0, 0, static_cast<int>(width), static_cast<int>(height)};
 		SDL_SetGPUScissor(pass, &whole);

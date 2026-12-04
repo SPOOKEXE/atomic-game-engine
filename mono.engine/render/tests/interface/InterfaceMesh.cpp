@@ -66,6 +66,24 @@ namespace {
 	}
 }
 
+TEST_CASE("an interface past 65,535 vertices keeps every quad", "[render][interfacemesh]") {
+	// 20,000 quads is 80,000 vertices: past what a 16-bit index reaches, which
+	// a large node canvas's grid and wires were. Every quad must still draw.
+	GlyphAtlas atlas;
+	engine::gui::DrawList list;
+	constexpr size_t QUADS = 20000;
+	for (size_t index = 0; index < QUADS; index++) {
+		list.Commands.push_back(
+			Rectangle(static_cast<float>(index % 400) * 2.0f, static_cast<float>(index / 400) * 2.0f, 1.0f, 1.0f)
+		);
+	}
+	InterfaceMesh mesh;
+	mesh.Build(list, atlas);
+	REQUIRE(mesh.Vertices().size() == QUADS * 4);
+	REQUIRE(mesh.Indices().size() == QUADS * 6);
+	CHECK(mesh.Indices().back() == QUADS * 4 - 1);
+}
+
 TEST_CASE("a rectangle becomes one quad", "[render][interfacemesh]") {
 	GlyphAtlas atlas;
 	engine::gui::DrawList list;

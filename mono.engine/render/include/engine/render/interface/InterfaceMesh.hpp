@@ -269,7 +269,7 @@ namespace engine::render {
 		}
 
 		// The indices, valid until the next `Build`.
-		const std::vector<uint16_t> &Indices() const {
+		const std::vector<uint32_t> &Indices() const {
 			return IndexData;
 		}
 
@@ -377,7 +377,7 @@ namespace engine::render {
 		);
 
 		std::vector<InterfaceVertex> VertexData;
-		std::vector<uint16_t> IndexData;
+		std::vector<uint32_t> IndexData;
 		std::vector<InterfaceBatch> BatchData;
 
 		// Scratch for `PushShaded`'s clipping, kept so a frame of gradients does
