@@ -940,10 +940,37 @@ namespace engine::gui::detail {
 		}
 	}
 
-	Rect NodeCanvasMenuRow(const Rect &widgetBounds, size_t index) {
+	Rect NodeCanvasMenuRow(const ecs::Store &store, Entity widget, size_t index) {
 		constexpr float ROW = 22.0f;
-		const Rect box = ValueBox(widgetBounds);
-		const float top = widgetBounds.Max.Y + 2.0f + static_cast<float>(index) * ROW;
+		const NodeCanvasWidget *state = store.Get<NodeCanvasWidget>(widget);
+		const Resolved *where = store.Get<Resolved>(widget);
+		if (state == nullptr || where == nullptr) {
+			return Rect{};
+		}
+		const Rect bounds = ChromeBounds(*where);
+		const Rect box = ValueBox(bounds);
+		const float rows = static_cast<float>(NodeCanvasWidgetOptions(*state).size()) * ROW;
+		// Below the widget, unless that runs past the bottom of what the canvas
+		// shows and above fits better: then above it.
+		float start = bounds.Max.Y + 2.0f;
+		Entity canvas = store.ParentOf(widget);
+		while (canvas != ecs::NULL_ENTITY && store.Get<NodeCanvas>(canvas) == nullptr) {
+			canvas = store.ParentOf(canvas);
+		}
+		const NodeCanvas *view = store.Get<NodeCanvas>(canvas);
+		const Resolved *frame = store.Get<Resolved>(canvas);
+		if (view != nullptr && frame != nullptr && view->Zoom > 0.0f) {
+			// The layout-space rectangle the canvas shows.
+			const float top = frame->AbsolutePosition.Y + view->Pan.Y;
+			const float bottom = top + frame->AbsoluteSize.Y / view->Zoom;
+			const float above = bounds.Min.Y - 2.0f - rows;
+			if (start + rows > bottom && above >= top) {
+				start = above;
+			} else if (start + rows > bottom && bottom - rows - top > 0.0f) {
+				start = std::max(top, bottom - rows);
+			}
+		}
+		const float top = start + static_cast<float>(index) * ROW;
 		return Rect{Vector2{box.Min.X, top}, Vector2{box.Max.X, top + ROW}};
 	}
 
@@ -961,10 +988,10 @@ namespace engine::gui::detail {
 		}
 		const bool spatial = store.Get<SpatialCanvas>(collector) != nullptr;
 		const Rect bounds = ChromeBounds(*where);
-		const Rect first = NodeCanvasMenuRow(bounds, 0);
-		const Rect last = NodeCanvasMenuRow(bounds, options.size() - 1);
+		const Rect first = NodeCanvasMenuRow(store, request.Menu.Widget, 0);
+		const Rect last = NodeCanvasMenuRow(store, request.Menu.Widget, options.size() - 1);
 		const Rect panel{first.Min - Vector2{0.0f, 3.0f}, last.Max + Vector2{0.0f, 3.0f}};
-		// Unclipped by the node: a menu hangs below whatever it opened from.
+		// Unclipped by the node: a menu hangs off whatever it opened from.
 		constexpr float REACH = 1.0e6f;
 		const Rect open{panel.Center() - Vector2{REACH, REACH}, panel.Center() + Vector2{REACH, REACH}};
 		DrawCommand base = NodeCanvasCommand(DrawKind::Rectangle, request.Menu.Widget, collector, spatial, open);
@@ -989,7 +1016,7 @@ namespace engine::gui::detail {
 		const Color3 accent = NodeCanvasAccentOf(store, store.ParentOf(request.Menu.Widget));
 		const std::string chosen = FormatNodeCanvasWidget(*widget);
 		for (size_t index = 0; index < options.size(); index++) {
-			const Rect row = NodeCanvasMenuRow(bounds, index);
+			const Rect row = NodeCanvasMenuRow(store, request.Menu.Widget, index);
 			if (static_cast<int32_t>(index) == request.Menu.Hovered) {
 				DrawCommand hover = base;
 				hover.Bounds = Rect{row.Min + Vector2{3.0f, 1.0f}, row.Max - Vector2{3.0f, 1.0f}};

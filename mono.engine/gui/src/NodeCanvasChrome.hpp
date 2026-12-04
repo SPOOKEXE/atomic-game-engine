@@ -105,8 +105,9 @@ namespace engine::gui::detail {
 	// Where a widget's value text goes inside its bounds. Empty for a toggle.
 	core::Rect NodeCanvasWidgetValueRect(const NodeCanvasWidget &widget, const core::Rect &bounds);
 
-	// One option row of a dropdown's open menu, under the widget's box.
-	core::Rect NodeCanvasMenuRow(const core::Rect &widgetBounds, size_t index);
+	// One option row of a dropdown's open menu: under the widget's box, or
+	// over it when the rows would run past the bottom of what the canvas shows.
+	core::Rect NodeCanvasMenuRow(const ecs::Store &store, ecs::Entity widget, size_t index);
 
 	// An open dropdown's options, drawn over everything else on the canvas.
 	void EmitNodeCanvasMenu(

@@ -740,11 +740,10 @@ namespace engine::gui::detail {
 			OpenMenu = {};
 			const Resolved *where = store.Get<Resolved>(menu.Widget);
 			if (menu.Canvas == canvas && where != nullptr && store.Get<NodeCanvasWidget>(menu.Widget) != nullptr) {
-				const Rect bounds{where->AbsolutePosition, where->AbsolutePosition + where->AbsoluteSize};
 				const std::vector<std::string_view> options =
 					NodeCanvasWidgetOptions(*store.Get<NodeCanvasWidget>(menu.Widget));
 				for (size_t index = 0; index < options.size(); index++) {
-					if (NodeCanvasMenuRow(bounds, index).Contains(layout)) {
+					if (NodeCanvasMenuRow(store, menu.Widget, index).Contains(layout)) {
 						const std::string chosen(options[index]);
 						NodeCanvasWidget *widget = store.GetMutable<NodeCanvasWidget>(menu.Widget);
 						widget->Text = chosen;
@@ -759,7 +758,7 @@ namespace engine::gui::detail {
 		}
 		const auto take = [&](ItemKind kind, bool claimed) {
 			Keyboard = canvas;
-			Item = ItemPress{kind, canvas, found, point, claimed, false};
+			Item = ItemPress{kind, canvas, found, point, claimed, false, 0.0};
 			return true;
 		};
 		if (store.Get<NodeCanvasWaypoint>(found) != nullptr) {
@@ -782,6 +781,9 @@ namespace engine::gui::detail {
 			case NodeWidgetKind::Dropdown:
 				return take(ItemKind::Dropdown, false);
 			case NodeWidgetKind::Number:
+				take(ItemKind::Number, false);
+				Item->StartValue = widget->Value;
+				return true;
 			case NodeWidgetKind::Text:
 			case NodeWidgetKind::Color:
 				return false;
@@ -838,6 +840,33 @@ namespace engine::gui::detail {
 		case ItemKind::Slider:
 			SetSlider(store, press.Item, layout);
 			return true;
+		case ItemKind::Number: {
+			// Sideways travel scrubs: a step a pixel, or a two-hundredth of the
+			// range, or a tenth. The label follows, so a commit when the field
+			// lets go of the keyboard reads the scrubbed value.
+			if (!press.Travelled) {
+				return false;
+			}
+			press.Claimed = true;
+			const NodeCanvasWidget *widget = store.Get<NodeCanvasWidget>(press.Item);
+			const NodeCanvas *view = store.Get<NodeCanvas>(press.Canvas);
+			if (widget == nullptr || view == nullptr || !(view->Zoom > 0.0f)) {
+				return true;
+			}
+			const double each = widget->Step > 0.0				  ? widget->Step
+								: widget->Maximum > widget->Minimum ? (widget->Maximum - widget->Minimum) / 200.0
+																	: 0.1;
+			const double travel = static_cast<double>((point.X - press.Start.X) / view->Zoom);
+			const double value = FitNodeCanvasWidgetValue(*widget, press.StartValue + std::round(travel) * each);
+			if (value != widget->Value) {
+				NodeCanvasWidget *scrubbed = store.GetMutable<NodeCanvasWidget>(press.Item);
+				scrubbed->Value = value;
+				if (Label *label = store.GetMutable<Label>(press.Item)) {
+					label->Text = FormatNodeCanvasWidget(*scrubbed);
+				}
+			}
+			return true;
+		}
 		case ItemKind::Insert:
 		case ItemKind::Toggle:
 		case ItemKind::Dropdown:
@@ -884,6 +913,7 @@ namespace engine::gui::detail {
 			return;
 		case ItemKind::Waypoint:
 		case ItemKind::Slider:
+		case ItemKind::Number:
 			return;
 		}
 	}
@@ -901,11 +931,10 @@ namespace engine::gui::detail {
 			OpenMenu = {};
 			return;
 		}
-		const Rect bounds{where->AbsolutePosition, where->AbsolutePosition + where->AbsoluteSize};
 		const size_t count = NodeCanvasWidgetOptions(*widget).size();
 		OpenMenu.Hovered = -1;
 		for (size_t index = 0; index < count; index++) {
-			if (NodeCanvasMenuRow(bounds, index).Contains(layout)) {
+			if (NodeCanvasMenuRow(store, OpenMenu.Widget, index).Contains(layout)) {
 				OpenMenu.Hovered = static_cast<int32_t>(index);
 			}
 		}

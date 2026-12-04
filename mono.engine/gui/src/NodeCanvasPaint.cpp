@@ -616,11 +616,13 @@ namespace engine::gui::detail {
 		const Color3 &groupTint,
 		float groupOpacity,
 		std::unordered_set<Entity> &linked,
+		NodeCanvasLinkPass pass,
 		DrawList &out
 	) {
 		const bool spatial = store.Get<SpatialCanvas>(collector) != nullptr;
 		const Rect open = Unclipped(view);
 		const float pixel = 1.0f / view.Zoom;
+		const bool wires = pass == NodeCanvasLinkPass::Wires;
 		const bool furnished = view.Zoom >= 0.45f;
 		std::vector<Vector2> points;
 		std::vector<float> lengths;
@@ -680,7 +682,7 @@ namespace engine::gui::detail {
 			if (!blended) {
 				piece.Tint = tinted(fromColour);
 			}
-			for (size_t at = 1; at < points.size(); at++) {
+			for (size_t at = 1; wires && at < points.size(); at++) {
 				const Vector2 a = points[at - 1];
 				const Vector2 b = points[at];
 				if (blended) {
@@ -713,7 +715,7 @@ namespace engine::gui::detail {
 				}
 			}
 
-			if (!furnished) {
+			if (wires || !furnished) {
 				return;
 			}
 
@@ -745,10 +747,15 @@ namespace engine::gui::detail {
 				}
 			});
 
-			const bool insertable =
-				style != nullptr && style->ShowInsertButton && total >= INSERT_ROOM;
+			// A wire too short for its `+` and its value tag both keeps the tag.
+			const bool tagged = showValue && valueAt.empty();
+			const bool insertable = style != nullptr && style->ShowInsertButton &&
+									total >= (tagged ? INSERT_ROOM * 2.0f : INSERT_ROOM);
 			if (showValue && valueAt.empty()) {
-				valueAt.push_back(AlongWire(points, lengths, insertable ? 0.72f : 0.5f));
+				// Just past the `+` when there is one, clear of the input it runs into.
+				const float tag = insertable ? std::min(total * 0.5f + INSERT_RADIUS + VALUE_HEIGHT, total - 28.0f)
+											 : total * 0.5f;
+				valueAt.push_back(AlongWire(points, lengths, total > 0.0f ? std::max(tag, 0.0f) / total : 0.5f));
 			}
 			DrawCommand base = NodeCanvasCommand(DrawKind::Rectangle, linkEntity, collector, spatial, open);
 			for (const Vector2 &at : valueAt) {

@@ -2211,6 +2211,7 @@ namespace engine::gui {
 			size_t nodeCanvasGradientStart = out.Gradients.size();
 			// The canvas's selection and zoom, for the nodes walked below it.
 			std::optional<NodeCanvasScope> canvasScope;
+			std::optional<detail::NodeCanvasIndex> canvasIndex;
 			const NodeCanvasScope *outerScope = ActiveNodeCanvas;
 			if (transformsNodeCanvasContent) {
 				detail::EmitNodeCanvasGrid(
@@ -2235,12 +2236,12 @@ namespace engine::gui {
 					canvasScope->Moving.insert(request.Drag.Moving.begin(), request.Drag.Moving.end());
 					canvasScope->Offset = request.Drag.Offset;
 				}
-				const detail::NodeCanvasIndex index(store, instance);
+				canvasIndex.emplace(store, instance);
 				detail::EmitNodeCanvasLinks(
 					store,
 					request,
 					instance,
-					index,
+					*canvasIndex,
 					collector,
 					nodeCanvasView,
 					canvasScope->Moving,
@@ -2248,6 +2249,7 @@ namespace engine::gui {
 					tint,
 					opacity,
 					canvasScope->Linked,
+					detail::NodeCanvasLinkPass::Wires,
 					out
 				);
 				ActiveNodeCanvas = &*canvasScope;
@@ -2494,6 +2496,24 @@ namespace engine::gui {
 			// the subtree keeps that paint order without a renderer special case.
 			EmitScrollbars(store, instance, collector, *resolved, tint, opacity, out);
 			if (transformsNodeCanvasContent) {
+				// Wire tags, waypoints and `+` buttons sit over the nodes, so a
+				// tag near a port is not hidden by the node it runs into.
+				std::unordered_set<Entity> furnished;
+				detail::EmitNodeCanvasLinks(
+					store,
+					request,
+					instance,
+					*canvasIndex,
+					collector,
+					nodeCanvasView,
+					canvasScope->Moving,
+					canvasScope->Offset,
+					tint,
+					opacity,
+					furnished,
+					detail::NodeCanvasLinkPass::Furniture,
+					out
+				);
 				detail::EmitNodeCanvasPullOverlay(store, request, instance, collector, nodeCanvasView, out);
 				detail::TransformNodeCanvasContent(
 					out, nodeCanvasCommandStart, nodeCanvasGradientStart, nodeCanvasView

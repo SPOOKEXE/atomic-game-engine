@@ -115,8 +115,8 @@ local b = graph:AddNode("value.number", { value = 4 }, Vector2.new(24, 190), "b"
 local add = graph:AddNode("math.add", nil, Vector2.new(320, 110), "add")
 local scale = graph:AddNode("math.scale", nil, Vector2.new(620, 24), "scale")
 local divide = graph:AddNode("math.divide", nil, Vector2.new(620, 190), "divide")
-local format = graph:AddNode("text.format", nil, Vector2.new(920, 24), "format")
-local bake = graph:AddNode("work.bake", nil, Vector2.new(920, 230), "bake")
+local format = graph:AddNode("text.format", nil, Vector2.new(960, 24), "format")
+local bake = graph:AddNode("work.bake", nil, Vector2.new(620, 350), "bake")
 graph:Link(a, "value", add, "a")
 graph:Link(b, "value", add, "b")
 graph:Link(add, "sum", scale, "value")
@@ -273,7 +273,7 @@ local function step(stepped: NodeGraphManager, cycle: number)
 					State = "Succeeded",
 					Progress = -1,
 					Subtitle = steps[#steps],
-					Footer = `{#steps}/{#steps}  ·  {index * 2.1}k tok  ·  {index * 1.7}s`,
+					Footer = string.format("%d/%d  ·  %.1fk tok  ·  %.1fs", #steps, #steps, index * 2.1, index * 1.7),
 				})
 			elseif index == stage then
 				local at = math.clamp(cycle % 6 + 1, 1, #steps)
@@ -281,7 +281,7 @@ local function step(stepped: NodeGraphManager, cycle: number)
 					State = "Running",
 					Progress = at / #steps,
 					Subtitle = steps[at],
-					Footer = `{at}/{#steps}  ·  {at * 0.9}k tok`,
+					Footer = string.format("%d/%d  ·  %.1fk tok", at, #steps, at * 0.9),
 				})
 			else
 				stepped:SetStatus(id, { State = "Idle", Progress = -1, Subtitle = "", Footer = "" })

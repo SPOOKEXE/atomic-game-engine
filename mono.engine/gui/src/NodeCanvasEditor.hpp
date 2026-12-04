@@ -97,9 +97,9 @@ namespace engine::gui::detail {
 
 		// A press inside `canvas` on something that is not the graph itself: a
 		// waypoint to drag, a wire's `+`, a slider, toggle or dropdown, or a row
-		// of an open dropdown. True when the press was taken; a typed widget is
-		// left to the text box path. Any press closes an open dropdown it does
-		// not land in.
+		// of an open dropdown. True when the press was taken. A number widget
+		// is taken too, so a drag scrubs it, and still takes the keyboard as a
+		// text box. Any press closes an open dropdown it does not land in.
 		bool PressItem(
 			ecs::Store &store,
 			ecs::Entity canvas,
@@ -216,7 +216,7 @@ namespace engine::gui::detail {
 		void CopySelection(ecs::Store &store, Session &session);
 
 		// A press on a waypoint, a wire's `+` or a widget, from press to release.
-		enum class ItemKind : uint8_t { Waypoint, Insert, Slider, Toggle, Dropdown };
+		enum class ItemKind : uint8_t { Waypoint, Insert, Slider, Toggle, Dropdown, Number };
 		struct ItemPress {
 			ItemKind Kind = ItemKind::Waypoint;
 			ecs::Entity Canvas;
@@ -226,6 +226,8 @@ namespace engine::gui::detail {
 			bool Claimed = false;
 			// Whether the pointer left the press, which makes it not a click.
 			bool Travelled = false;
+			// A number's value at the press, which a drag scrubs from.
+			double StartValue = 0.0;
 		};
 		bool MoveItem(ecs::Store &store, core::Vector2 point);
 		void ReleaseItem(ecs::Store &store, core::Vector2 point, core::Vector2 screen, std::vector<GuiEvent> &events);

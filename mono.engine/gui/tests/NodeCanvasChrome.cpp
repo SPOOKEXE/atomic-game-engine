@@ -264,10 +264,7 @@ TEST_CASE("a slider drags, a toggle flips and a dropdown picks", "[gui][nodecanv
 	REQUIRE(scene.Route.NodeMenu().Widget == choice);
 	scene.Rebuild();
 	CHECK(HasText(scene, "sharp"));
-	const engine::core::Rect bounds{
-		Where(scene, choice).AbsolutePosition, Where(scene, choice).AbsolutePosition + Where(scene, choice).AbsoluteSize
-	};
-	const Vector2 third = NodeCanvasMenuRow(bounds, 2).Center();
+	const Vector2 third = NodeCanvasMenuRow(scene.Data, choice, 2).Center();
 	scene.Click(third.X, third.Y);
 	CHECK(scene.Data.Get<NodeCanvasWidget>(choice)->Text == "sharp");
 	CHECK(scene.Route.NodeMenu().Canvas == NULL_ENTITY);
@@ -357,4 +354,38 @@ TEST_CASE("waypoint edits undo, and undo brings a wire back with its look", "[gu
 	REQUIRE(scene.Links() == 1);
 	CHECK(scene.Data.Get<NodeCanvasLinkStyle>(linkOf())->Dashed);
 	CHECK(waypoints().size() == 1);
+}
+
+TEST_CASE("a number scrubs with a drag and still types", "[gui][nodecanvas][chrome]") {
+	Scene scene;
+	const Entity node = HandMadeNode(scene, "made", 50.0f, 20.0f);
+	const Entity number = Widget(scene, node, NodeWidgetKind::Number, "count");
+	scene.Rebuild();
+	const Vector2 at = Centre(scene, number) + Vector2{40.0f, 0.0f};
+	// Range 0 to 1: a two-hundredth a pixel.
+	scene.Drag(at, at + Vector2{40.0f, 0.0f});
+	CHECK(scene.Data.Get<NodeCanvasWidget>(number)->Value == Approx(0.2));
+	CHECK(scene.Data.Get<Element>(node)->Position.X.Offset == Approx(50.0f));
+	// The field kept the keyboard; letting go of it keeps the scrubbed value.
+	scene.Click(500.0f, 380.0f);
+	scene.Rebuild();
+	CHECK(scene.Data.Get<NodeCanvasWidget>(number)->Value == Approx(0.2));
+	CHECK(scene.Data.Get<Label>(number)->Text == "0.20");
+}
+
+TEST_CASE("a dropdown near the canvas bottom opens upward", "[gui][nodecanvas][chrome]") {
+	Scene scene;
+	const Entity node = HandMadeNode(scene, "low", 50.0f, 300.0f);
+	const Entity choice = Widget(scene, node, NodeWidgetKind::Dropdown, "mode");
+	NodeCanvasWidget options = *scene.Data.Get<NodeCanvasWidget>(choice);
+	options.Options = "a\nb\nc";
+	scene.Data.Set(choice, options);
+	scene.Rebuild();
+	const float top = Where(scene, choice).AbsolutePosition.Y;
+	CHECK(NodeCanvasMenuRow(scene.Data, choice, 2).Max.Y <= top);
+	scene.Click(Centre(scene, choice).X + 60.0f, Centre(scene, choice).Y);
+	REQUIRE(scene.Route.NodeMenu().Widget == choice);
+	const Vector2 last = NodeCanvasMenuRow(scene.Data, choice, 2).Center();
+	scene.Click(last.X, last.Y);
+	CHECK(scene.Data.Get<NodeCanvasWidget>(choice)->Text == "c");
 }

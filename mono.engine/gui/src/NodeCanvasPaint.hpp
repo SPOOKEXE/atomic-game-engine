@@ -135,10 +135,14 @@ namespace engine::gui::detail {
 	// told from a press on the wire.
 	inline constexpr std::string_view NODE_CANVAS_INSERT_KEY = "NodeCanvasInsert";
 
+	// Which half of the wires a pass draws: the strokes, under the nodes, or
+	// their waypoints, value tags and insert buttons, over them.
+	enum class NodeCanvasLinkPass : uint8_t { Wires, Furniture };
+
 	// Every wire of the canvas along its route, coloured from port to port,
-	// with its waypoints, value tags and insert button. Wires wholly off
-	// screen emit nothing. Ports at either end of a drawn wire are added to
-	// `linked`, which the port chrome reads to fill a connected dot.
+	// or its waypoints, value tags and insert button, by `pass`. Wires wholly
+	// off screen emit nothing. Ports at either end of a drawn wire are added
+	// to `linked`, which the port chrome reads to fill a connected dot.
 	void EmitNodeCanvasLinks(
 		const ecs::Store &store,
 		const CompileRequest &request,
@@ -151,6 +155,7 @@ namespace engine::gui::detail {
 		const core::Color3 &groupTint,
 		float groupOpacity,
 		std::unordered_set<ecs::Entity> &linked,
+		NodeCanvasLinkPass pass,
 		DrawList &out
 	);
 
