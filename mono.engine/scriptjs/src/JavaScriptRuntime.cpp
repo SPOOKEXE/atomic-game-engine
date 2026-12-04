@@ -110,10 +110,18 @@ namespace engine::script {
 			return names;
 		}
 
+		std::string ThrownText(JSContext *context, JSValueConst thrown);
+
 		// The exception, with its stack when it has one.
 		std::string ExceptionText(JSContext *context) {
 			JSValue thrown = JS_GetException(context);
+			std::string message = ThrownText(context, thrown);
+			JS_FreeValue(context, thrown);
+			return message;
+		}
 
+		// A thrown value as text, with its stack when it has one.
+		std::string ThrownText(JSContext *context, JSValueConst thrown) {
 			std::string message;
 			if (const char *text = JS_ToCString(context, thrown); text != nullptr) {
 				message = text;
@@ -130,7 +138,6 @@ namespace engine::script {
 			}
 
 			JS_FreeValue(context, stack);
-			JS_FreeValue(context, thrown);
 			if (message.empty()) {
 				return "the script failed";
 			}
@@ -299,6 +306,26 @@ namespace engine::script {
 		JS_AddIntrinsicMapSet(Context);
 		JS_AddIntrinsicTypedArrays(Context);
 		JS_AddIntrinsicPromise(Context);
+		// A rejection nothing handles is reported after the jobs drain; see
+		// `ReportRejections`.
+		JS_SetHostPromiseRejectionTracker(
+			Vm,
+			[](JSContext *context, JSValueConst promise, JSValueConst reason, bool handled, void *opaque) {
+				auto &pending = static_cast<JavaScriptRuntime *>(opaque)->Rejections;
+				if (handled) {
+					for (auto entry = pending.begin(); entry != pending.end(); ++entry) {
+						if (JS_VALUE_GET_PTR(entry->first) != JS_VALUE_GET_PTR(promise)) continue;
+						JS_FreeValue(context, entry->first);
+						JS_FreeValue(context, entry->second);
+						pending.erase(entry);
+						break;
+					}
+					return;
+				}
+				pending.emplace_back(JS_DupValue(context, promise), JS_DupValue(context, reason));
+			},
+			this
+		);
 
 		// **`BigInt` is absent because it does not free cleanly on a raw
 		// context**, not because it was unwanted. `JS_AddIntrinsicBigInt` over
@@ -506,6 +533,11 @@ namespace engine::script {
 		Store.ClearDescendantRemoving();
 
 		if (Context != nullptr) {
+			for (auto &[promise, reason] : Rejections) {
+				JS_FreeValue(Context, promise);
+				JS_FreeValue(Context, reason);
+			}
+			Rejections.clear();
 			// Node graph objects hold retained values in this context.
 			JsOf(Context).NodeGraphs.reset();
 			CloseJsBindings(Context);
@@ -563,13 +595,39 @@ namespace engine::script {
 			JSContext *pending = nullptr;
 			const int status = JS_ExecutePendingJob(JS_GetRuntime(Context), &pending);
 			if (status == 0) {
+				ReportRejections();
 				return true;
 			}
 			if (status < 0) {
 				Error = ExceptionText(pending != nullptr ? pending : Context);
+				ReportRejections();
 				return false;
 			}
 		}
+	}
+
+	void JavaScriptRuntime::ReportRejections() {
+		for (auto &[promise, reason] : Rejections) {
+			const std::string failure = ThrownText(Context, reason);
+			// The script is the one whose source the first stack frame names.
+			std::string name = "?";
+			if (const size_t open = failure.find('('); open != std::string::npos) {
+				const size_t colon = failure.find(':', open);
+				if (colon != std::string::npos) {
+					const core::Name file(failure.substr(open + 1, colon - open - 1));
+					Store.Each<const ecs::InstanceClass>([&](ecs::Entity instance,
+															 const ecs::InstanceClass &) {
+						if (name == "?" && IsSourceContainer(Store, instance) &&
+							ActiveSourceOf(Store, instance) == file)
+							name = std::string(Store.InstanceNameOf(instance).Text());
+					});
+				}
+			}
+			ENGINE_ERROR("script '{}': unhandled rejection: {}", name, failure);
+			JS_FreeValue(Context, promise);
+			JS_FreeValue(Context, reason);
+		}
+		Rejections.clear();
 	}
 
 	uint64_t JavaScriptRuntime::StepsTaken() const {

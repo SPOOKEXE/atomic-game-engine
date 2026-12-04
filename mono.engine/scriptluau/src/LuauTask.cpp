@@ -1,5 +1,7 @@
 #include "LuauBindings.hpp"
 
+#include <engine/core/Log.hpp>
+
 #include <cmath>
 #include <limits>
 #include <lualib.h>
@@ -394,14 +396,23 @@ namespace engine::script {
 				return;
 			}
 
-			if (status != LUA_OK && firstError.empty()) {
+			if (status != LUA_OK) {
 				const char *message = lua_tostring(thread, -1);
-				firstError = message != nullptr ? message : "a resumed task failed";
-
+				std::string failure = message != nullptr ? message : "a resumed task failed";
 				if (const char *trace = lua_debugtrace(thread); trace != nullptr) {
-					firstError += "\n";
-					firstError += trace;
+					failure += "\n";
+					failure += trace;
 				}
+				// Every failure after a wait is logged with its script, as a
+				// failure while starting is; the first also fails the beat.
+				const ecs::Entity source = ExecutionSource(thread);
+				const bool named = source != ecs::NULL_ENTITY && context.World->Alive(source);
+				ENGINE_ERROR(
+					"script '{}': {}",
+					named ? context.World->InstanceNameOf(source).Text() : std::string_view("?"),
+					failure
+				);
+				if (firstError.empty()) firstError = std::move(failure);
 			}
 
 			ReleaseThread(context, thread, reference);

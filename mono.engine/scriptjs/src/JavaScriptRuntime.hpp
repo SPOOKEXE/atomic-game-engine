@@ -8,8 +8,9 @@
 
 #include <engine/script/Runtime.hpp>
 
-struct JSRuntime;
-struct JSContext;
+#include <quickjs.h>
+#include <utility>
+#include <vector>
 
 namespace engine::script {
 
@@ -85,6 +86,13 @@ namespace engine::script {
 		// @return `false` when a job threw or the queue outlasted its budget,
 		//         with `Error` filled in.
 		bool DrainJobs();
+
+		// Logs each promise rejection still unhandled once the jobs drained,
+		// named by the script its stack starts in, and forgets them.
+		void ReportRejections();
+
+		// Rejected promises with no handler yet, and their reasons.
+		std::vector<std::pair<JSValue, JSValue>> Rejections;
 
 		JSRuntime *Vm = nullptr;
 		JSContext *Context = nullptr;
