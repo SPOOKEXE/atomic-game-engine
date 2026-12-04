@@ -89,14 +89,18 @@ namespace engine::weather {
 	);
 	// Pure adapter to the existing generic GPU field. Groups are liquid, snow and hail.
 	// Ninety-six weighted spawn samples preserve rate ratios; occlusion is already applied by caller.
-	// `styles`, when given, replaces the built-in look of the three groups (an
-	// authored `GpuParticleSource` field); their alpha is still scaled down for
-	// precipitation below a population preset.
+	// `authored`, when given, is the field a `GpuParticleSource` links to this
+	// weather. Its styles replace the built-in look (alpha is still scaled down
+	// for precipitation below a population preset), its `Layers` mask the three
+	// groups and non-empty `SpawnSamples` replace the generated ones, with the
+	// wind added to their velocity. `Seed`, `HalfExtent` and `VelocityResponse`
+	// apply when they differ from the component defaults; at the default the
+	// weather keeps its own spawn seed, `halfExtentMetres` and no following.
 	[[nodiscard]] std::optional<scene::GpuParticleField> BuildPrecipitationParticles(
 		const ConsumerSample &sample,
 		core::Vector3 halfExtentMetres,
 		uint32_t maximumParticles = 1048576,
-		const std::array<scene::GpuParticleStyle, 3> *styles = nullptr
+		const scene::GpuParticleField *authored = nullptr
 	);
 
 }

@@ -267,3 +267,51 @@ TEST_CASE("cosmetic precipitation packets preserve rate ratios and stable spawn 
 	CHECK_FALSE(weather::BuildPrecipitationParticles(sample, {-1, 64, 32}));
 	CHECK_FALSE(weather::BuildPrecipitationParticles(sample, {32, 64, 32}, 100));
 }
+
+TEST_CASE(
+	"an authored precipitation field applies its layers, seed, bounds, following and samples", "[weather]"
+) {
+	weather::ConsumerSample sample;
+	sample.Precipitation.LiquidMillimetresPerHour = 6;
+	sample.Precipitation.SnowMillimetresPerHour = 3;
+	sample.Precipitation.HailMillimetresPerHour = 3;
+	sample.Precipitation.SpawnSeed = 912;
+	sample.Air.WindMetresPerSecond = {4, 0, -2};
+	const auto weatherOnly = weather::BuildPrecipitationParticles(sample, {32, 64, 32});
+	REQUIRE(weatherOnly);
+
+	// Defaults count as unset: the weather keeps its own seed, bounds and samples.
+	scene::GpuParticleField authored;
+	const auto defaults = weather::BuildPrecipitationParticles(sample, {32, 64, 32}, 1048576, &authored);
+	REQUIRE(defaults);
+	CHECK(defaults->SpawnSamples == weatherOnly->SpawnSamples);
+	CHECK(defaults->HalfExtent == core::Vector3{32, 64, 32});
+	CHECK(defaults->VelocityResponse == 0);
+
+	authored.Layers = static_cast<uint8_t>(scene::GpuParticleLayer::First);
+	authored.Seed = 77;
+	authored.HalfExtent = {8, 16, 8};
+	authored.VelocityResponse = 1;
+	const auto shaped = weather::BuildPrecipitationParticles(sample, {32, 64, 32}, 1048576, &authored);
+	REQUIRE(shaped);
+	CHECK(shaped->Layers == 1);
+	CHECK(shaped->Seed != weatherOnly->Seed);
+	CHECK(shaped->HalfExtent == core::Vector3{8, 16, 8});
+	CHECK(shaped->VelocityResponse == 1);
+	REQUIRE_FALSE(shaped->SpawnSamples.empty());
+	for (const auto &spawn : shaped->SpawnSamples) {
+		CHECK(spawn.Layer == 0);
+		CHECK(std::abs(spawn.Position.X) <= 8);
+		CHECK(std::abs(spawn.Position.Y) <= 16);
+	}
+
+	authored.Layers = scene::GPU_PARTICLE_ALL_LAYERS;
+	authored.SpawnSamples = {{{1, 2, 3}, 4, {0, -5, 0}, 1}, {{0, 0, 0}, 2, {0, -1, 0}, 2}};
+	const auto sampled = weather::BuildPrecipitationParticles(sample, {32, 64, 32}, 1048576, &authored);
+	REQUIRE(sampled);
+	REQUIRE(sampled->SpawnSamples.size() == 2);
+	CHECK(sampled->Layers == 6);
+	CHECK(sampled->SpawnSamples[0].Position == core::Vector3{1, 2, 3});
+	CHECK(sampled->SpawnSamples[0].Velocity == core::Vector3{4, -5, -2});
+	CHECK(sampled->SpawnSamples[1].Lifetime == 2);
+}

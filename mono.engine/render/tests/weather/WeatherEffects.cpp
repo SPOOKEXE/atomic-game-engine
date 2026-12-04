@@ -111,6 +111,16 @@ TEST_CASE("an authored particle field gives a weather's precipitation its look",
 	CHECK(frame.Precipitation->Field.Styles[0].Colour == core::Color3{1.0f, 0.2f, 0.2f});
 	CHECK(frame.Precipitation->Field.Styles[0].Size == Approx(0.5f));
 
+	// Authored bounds and following reach the weather-driven field.
+	field.HalfExtent = {16, 24, 16};
+	field.VelocityResponse = 1.5f;
+	store.Set(look, field);
+	view.Lighting.EnvironmentState.Clock.Tick = 50;
+	render::CollectWeatherEffects(store, view, frame, ribbons, lights);
+	REQUIRE(frame.Precipitation);
+	CHECK(frame.Precipitation->Field.HalfExtent == core::Vector3{16, 24, 16});
+	CHECK(frame.Precipitation->Field.VelocityResponse == Approx(1.5f));
+
 	// Disabling the authored field stops that weather's precipitation.
 	field.Enabled = false;
 	store.Set(look, field);
