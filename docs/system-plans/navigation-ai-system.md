@@ -1502,7 +1502,7 @@ code. A dynamic log level may trace one agent without logging every crowd.
 The migration keeps the engine working after each phase.
 
 1. Land the neutral character intent and control lease cuts described in
-   [characters/runtime.md](characters/runtime.md#migration). Existing player input writes the new intent.
+   [characters/runtime.md](characters/runtime.md#character-intent). Existing player input writes the new intent.
 2. Add generic scene world-query request and result rows. Physics resolves them
    while existing direct query APIs remain for local callers.
 3. Add navigation scene classes and registration with no active runtime.
