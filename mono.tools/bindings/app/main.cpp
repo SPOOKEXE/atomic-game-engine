@@ -1947,6 +1947,9 @@ export type NpcCadenceReason = "current" | "first_update" | "scheduled" | "maxim
 	| "revision_changed" | "critical" | "demotion_hold" | "invalid_policy" | "clock_reset"
 export type NpcCadenceAdmission = { due: boolean, reason: NpcCadenceReason, token: number }
 export type NpcPerception = { visible: boolean, target_position: Vector3 }
+export type NpcCoverPoint = { id: string, position: Vector3, distance: number, shields: boolean }
+export type AffordancePoint = { id: string, position: Vector3, distance: number }
+export type AffordanceInteractionResult = "interacted" | "unknown_affordance" | "no_character" | "out_of_range"
 
 -- Node graphs a script builds, runs and draws. The service works on handles;
 -- the NodeGraph global wraps them in objects. See NodeGraphService.hpp.
@@ -2147,6 +2150,17 @@ declare extern type UpdateCadenceService with
 	function Perception(self, actor: Instance): NpcPerception?
 	function Behaviour(self, actor: Instance): Vector3?
 	function CombatReady(self, actor: Instance, sourceRevision: number): boolean
+	function Cover(self, actor: Instance, radius: number): { NpcCoverPoint }
+end
+
+-- Authored affordances by id: find a part, the nearest Interactable for a
+-- prompt, an interaction that fires the part's Interacted signal, and the
+-- Climbable a character is on.
+declare extern type AffordanceService with
+	function FindAffordance(self, id: string): Instance?
+	function GetNearestInteractable(self, character: Instance): AffordancePoint?
+	function Interact(self, character: Instance, id: string): AffordanceInteractionResult
+	function GetClimbing(self, character: Instance): string?
 end
 
 export type ProceduralTicket = string
@@ -2593,6 +2607,7 @@ declare RunService: RunService
 declare Storm: StormService
 declare ComputeService: ComputeService
 declare UpdateCadenceService: UpdateCadenceService
+declare AffordanceService: AffordanceService
 declare NodeGraphService: NodeGraphService
 declare ProceduralService: ProceduralService
 -- One collision group's properties, as `PhysicsService` hands them back. A
@@ -3773,6 +3788,7 @@ declare task: {
 		out << "\tContentService: ContentService,\n";
 		out << "\tComputeService: ComputeService,\n";
 		out << "\tUpdateCadenceService: UpdateCadenceService,\n";
+		out << "\tAffordanceService: AffordanceService,\n";
 		out << "\tNodeGraphService: NodeGraphService,\n";
 		out << "\tProceduralService: ProceduralService,\n";
 		out << "\tDataSceneService: DataSceneService,\n";
@@ -5143,6 +5159,9 @@ type NpcCadenceReason = "current" | "first_update" | "scheduled" | "maximum_stal
 	| "revision_changed" | "critical" | "demotion_hold" | "invalid_policy" | "clock_reset";
 interface NpcCadenceAdmission { due: boolean; reason: NpcCadenceReason; token: number; }
 interface NpcPerception { visible: boolean; target_position: Vector3; }
+interface NpcCoverPoint { id: string; position: Vector3; distance: number; shields: boolean; }
+interface AffordancePoint { id: string; position: Vector3; distance: number; }
+type AffordanceInteractionResult = "interacted" | "unknown_affordance" | "no_character" | "out_of_range";
 )TS"
 		R"TS(
 // Node graphs a script builds, runs and draws. See NodeGraphService.hpp.
@@ -5333,6 +5352,17 @@ declare interface UpdateCadenceService {
 	Perception(actor: Instance): NpcPerception | null;
 	Behaviour(actor: Instance): Vector3 | null;
 	CombatReady(actor: Instance, sourceRevision: number): boolean;
+	Cover(actor: Instance, radius: number): NpcCoverPoint[];
+}
+
+// Authored affordances by id: find a part, the nearest Interactable for a
+// prompt, an interaction that fires the part's Interacted signal, and the
+// Climbable a character is on.
+declare interface AffordanceService {
+	FindAffordance(id: string): Instance | null;
+	GetNearestInteractable(character: Instance): AffordancePoint | null;
+	Interact(character: Instance, id: string): AffordanceInteractionResult;
+	GetClimbing(character: Instance): string | null;
 }
 
 declare const proceduralTicketBrand: unique symbol;
@@ -5682,6 +5712,7 @@ declare const DataStoreService: DataStoreService;
 declare const RunService: RunService;
 declare const ComputeService: ComputeService;
 declare const UpdateCadenceService: UpdateCadenceService;
+declare const AffordanceService: AffordanceService;
 declare const NodeGraphService: NodeGraphService;
 declare const ProceduralService: ProceduralService;
 declare const DataSceneService: DataSceneService;
@@ -6555,6 +6586,7 @@ declare const task: {
 		out << "\t\t(service: \"RunService\"): RunService;\n";
 		out << "\t\t(service: \"ComputeService\"): ComputeService;\n";
 		out << "\t\t(service: \"UpdateCadenceService\"): UpdateCadenceService;\n";
+		out << "\t\t(service: \"AffordanceService\"): AffordanceService;\n";
 		out << "\t\t(service: \"ProceduralService\"): ProceduralService;\n";
 		out << "\t\t(service: \"DataSceneService\"): DataSceneService;\n";
 		out << "\t\t(service: \"MessagingService\"): MessagingService;\n";

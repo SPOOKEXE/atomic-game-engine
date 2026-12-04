@@ -6,8 +6,10 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/scene/AuthoredAffordance.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
+#include <engine/script/AffordanceService.hpp>
 #include <engine/script/DataScriptExecutor.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/Instances.hpp>
@@ -1584,6 +1586,19 @@ namespace engine::script {
 				PushInstanceValue(State, collision.Field);
 				lua_setfield(State, -2, "Field");
 				note(FireSignal(State, SignalKind::ParticleCollision, collision.Field, 1));
+			}
+		}
+		{
+			// Interactions `AffordanceService:Interact` accepted since the last barrier.
+			ENGINE_PROFILE_CAT("script affordance interactions", core::ProfileCategory::Script);
+			for (const scene::AffordanceInteraction &interaction :
+				 TakeAffordanceInteractions(Store, AffordanceInteractionCursor)) {
+				PushScriptValue(State, AffordanceInteractionPayload(interaction));
+				if (Store.Alive(interaction.Character)) {
+					PushInstanceValue(State, interaction.Character);
+					lua_setfield(State, -2, "Character");
+				}
+				note(FireSignal(State, SignalKind::AffordanceInteracted, interaction.Part, 1));
 			}
 		}
 		{

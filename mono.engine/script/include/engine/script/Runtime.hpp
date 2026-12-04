@@ -1177,6 +1177,9 @@ namespace engine::script {
 		// delivered. Zero until the first pump, which starts at the log's end
 		// so a runtime never replays collisions from before it existed.
 		uint64_t ParticleCollisionCursor = 0;
+		// The next `scene::AffordanceInteractionLog` sequence this runtime has
+		// not delivered. Starts at the log's end when the runtime is made.
+		uint64_t AffordanceInteractionCursor = 1;
 		// True until a world swap makes this runtime's state non-discardable.
 		bool WorldSwapDiscardable = true;
 

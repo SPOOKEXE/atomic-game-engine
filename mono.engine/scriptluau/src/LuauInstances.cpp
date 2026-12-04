@@ -223,6 +223,7 @@ namespace engine::script {
 			{"InputBegan", SignalKind::GuiInputBegan},
 			{"InputEnded", SignalKind::GuiInputEnded},
 			{"InsertRequested", SignalKind::GuiNodeInsertRequested},
+			{"Interacted", SignalKind::AffordanceInteracted},
 			{"MouseButton1Click", SignalKind::GuiActivated},
 			{"MouseButton1Down", SignalKind::GuiMouseButton1Down},
 			{"MouseButton1Up", SignalKind::GuiMouseButton1Up},

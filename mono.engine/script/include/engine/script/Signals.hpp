@@ -347,6 +347,14 @@ namespace engine::script {
 		//
 		// @since v0.26
 		RenderStepped,
+
+		// `part.Interacted` - `AffordanceService:Interact` accepted an
+		// interaction with the part's Interactable affordance. The subject is
+		// the part, and the handler is called with `{ Id, Character }`
+		// (`AffordanceService.hpp`). Fired at the barrier after the call.
+		//
+		// @since v0.26
+		AffordanceInteracted,
 	};
 
 	// Whether a tree change is a player arriving in or leaving the `Players`

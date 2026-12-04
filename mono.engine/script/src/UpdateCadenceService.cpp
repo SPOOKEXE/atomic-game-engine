@@ -591,7 +591,7 @@ namespace engine::script {
 			call.ReturnBoolean(NpcCombatReady(call.World(), actor, sourceRevision));
 		}
 
-		constexpr std::array<ServiceMethod, 8> NPC_CADENCE_METHODS{{
+		constexpr std::array<ServiceMethod, 9> NPC_CADENCE_METHODS{{
 			{"Configure", ConfigureNpcService},
 			{"SetCombat", SetNpcServiceCombat},
 			{"BeginUpdate", BeginNpcServiceUpdate},
@@ -600,6 +600,7 @@ namespace engine::script {
 			{"Perception", ReadNpcServicePerception},
 			{"Behaviour", ReadNpcServiceBehaviour},
 			{"CombatReady", ReadNpcServiceCombatReady},
+			{"Cover", NpcCoverServiceMethod},
 		}};
 	}
 

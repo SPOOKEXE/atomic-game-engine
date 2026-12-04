@@ -5,7 +5,9 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
+#include <engine/scene/AuthoredAffordance.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
+#include <engine/script/AffordanceService.hpp>
 #include <engine/script/DataScriptExecutor.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/ParticleEvents.hpp>
@@ -882,6 +884,16 @@ namespace engine::script {
 				JS_SetPropertyStr(Context, payload, "Instance", MakeJsInstance(Context, collision.Hit));
 			JS_SetPropertyStr(Context, payload, "Field", MakeJsInstance(Context, collision.Field));
 			note(FireJsSignal(Context, SignalKind::ParticleCollision, collision.Field, 1, &payload));
+			JS_FreeValue(Context, payload);
+		}
+
+		// Accepted affordance interactions, beside the particle collisions.
+		for (const scene::AffordanceInteraction &interaction :
+			 TakeAffordanceInteractions(Store, AffordanceInteractionCursor)) {
+			JSValue payload = FromScriptValue(Context, AffordanceInteractionPayload(interaction));
+			if (Store.Alive(interaction.Character))
+				JS_SetPropertyStr(Context, payload, "Character", MakeJsInstance(Context, interaction.Character));
+			note(FireJsSignal(Context, SignalKind::AffordanceInteracted, interaction.Part, 1, &payload));
 			JS_FreeValue(Context, payload);
 		}
 

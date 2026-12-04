@@ -4030,6 +4030,9 @@ type NpcCadenceReason = "current" | "first_update" | "scheduled" | "maximum_stal
 	| "revision_changed" | "critical" | "demotion_hold" | "invalid_policy" | "clock_reset";
 interface NpcCadenceAdmission { due: boolean; reason: NpcCadenceReason; token: number; }
 interface NpcPerception { visible: boolean; target_position: Vector3; }
+interface NpcCoverPoint { id: string; position: Vector3; distance: number; shields: boolean; }
+interface AffordancePoint { id: string; position: Vector3; distance: number; }
+type AffordanceInteractionResult = "interacted" | "unknown_affordance" | "no_character" | "out_of_range";
 
 // Node graphs a script builds, runs and draws. See NodeGraphService.hpp.
 type NodeGraphHandle = number;
@@ -4218,6 +4221,17 @@ declare interface UpdateCadenceService {
 	Perception(actor: Instance): NpcPerception | null;
 	Behaviour(actor: Instance): Vector3 | null;
 	CombatReady(actor: Instance, sourceRevision: number): boolean;
+	Cover(actor: Instance, radius: number): NpcCoverPoint[];
+}
+
+// Authored affordances by id: find a part, the nearest Interactable for a
+// prompt, an interaction that fires the part's Interacted signal, and the
+// Climbable a character is on.
+declare interface AffordanceService {
+	FindAffordance(id: string): Instance | null;
+	GetNearestInteractable(character: Instance): AffordancePoint | null;
+	Interact(character: Instance, id: string): AffordanceInteractionResult;
+	GetClimbing(character: Instance): string | null;
 }
 
 declare const proceduralTicketBrand: unique symbol;
@@ -4565,6 +4579,7 @@ declare const DataStoreService: DataStoreService;
 declare const RunService: RunService;
 declare const ComputeService: ComputeService;
 declare const UpdateCadenceService: UpdateCadenceService;
+declare const AffordanceService: AffordanceService;
 declare const NodeGraphService: NodeGraphService;
 declare const ProceduralService: ProceduralService;
 declare const DataSceneService: DataSceneService;
@@ -4812,6 +4827,7 @@ declare const game: {
 		(service: "RunService"): RunService;
 		(service: "ComputeService"): ComputeService;
 		(service: "UpdateCadenceService"): UpdateCadenceService;
+		(service: "AffordanceService"): AffordanceService;
 		(service: "ProceduralService"): ProceduralService;
 		(service: "DataSceneService"): DataSceneService;
 		(service: "MessagingService"): MessagingService;

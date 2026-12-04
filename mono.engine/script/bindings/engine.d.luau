@@ -4329,6 +4329,9 @@ export type NpcCadenceReason = "current" | "first_update" | "scheduled" | "maxim
 	| "revision_changed" | "critical" | "demotion_hold" | "invalid_policy" | "clock_reset"
 export type NpcCadenceAdmission = { due: boolean, reason: NpcCadenceReason, token: number }
 export type NpcPerception = { visible: boolean, target_position: Vector3 }
+export type NpcCoverPoint = { id: string, position: Vector3, distance: number, shields: boolean }
+export type AffordancePoint = { id: string, position: Vector3, distance: number }
+export type AffordanceInteractionResult = "interacted" | "unknown_affordance" | "no_character" | "out_of_range"
 
 -- Node graphs a script builds, runs and draws. The service works on handles;
 -- the NodeGraph global wraps them in objects. See NodeGraphService.hpp.
@@ -4528,6 +4531,17 @@ declare extern type UpdateCadenceService with
 	function Perception(self, actor: Instance): NpcPerception?
 	function Behaviour(self, actor: Instance): Vector3?
 	function CombatReady(self, actor: Instance, sourceRevision: number): boolean
+	function Cover(self, actor: Instance, radius: number): { NpcCoverPoint }
+end
+
+-- Authored affordances by id: find a part, the nearest Interactable for a
+-- prompt, an interaction that fires the part's Interacted signal, and the
+-- Climbable a character is on.
+declare extern type AffordanceService with
+	function FindAffordance(self, id: string): Instance?
+	function GetNearestInteractable(self, character: Instance): AffordancePoint?
+	function Interact(self, character: Instance, id: string): AffordanceInteractionResult
+	function GetClimbing(self, character: Instance): string?
 end
 
 export type ProceduralTicket = string
@@ -4972,6 +4986,7 @@ declare RunService: RunService
 declare Storm: StormService
 declare ComputeService: ComputeService
 declare UpdateCadenceService: UpdateCadenceService
+declare AffordanceService: AffordanceService
 declare NodeGraphService: NodeGraphService
 declare ProceduralService: ProceduralService
 -- One collision group's properties, as `PhysicsService` hands them back. A
@@ -5250,6 +5265,7 @@ type Services = {
 	ContentService: ContentService,
 	ComputeService: ComputeService,
 	UpdateCadenceService: UpdateCadenceService,
+	AffordanceService: AffordanceService,
 	NodeGraphService: NodeGraphService,
 	ProceduralService: ProceduralService,
 	DataSceneService: DataSceneService,

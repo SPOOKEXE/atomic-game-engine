@@ -2756,6 +2756,16 @@
 	],
 	"datatypes": [
 		{
+			"name": "AffordanceService",
+			"members": [
+				{"kind":"method","name":"FindAffordance","parameters":[{"name":"id","type":"string"}],"returns":"Instance?"},
+				{"kind":"method","name":"GetClimbing","parameters":[{"name":"character","type":"Instance"}],"returns":"string?"},
+				{"kind":"method","name":"GetNearestInteractable","parameters":[{"name":"character","type":"Instance"}],"returns":"AffordancePoint?"},
+				{"kind":"method","name":"Interact","parameters":[{"name":"character","type":"Instance"},{"name":"id","type":"string"}],"returns":"\"interacted\" | \"no_character\" | \"out_of_range\" | \"unknown_affordance\""}
+			],
+			"tags": ["Service"]
+		},
+		{
 			"name": "AncestrySignal",
 			"tags": ["Signal"],
 			"members": [
@@ -3708,6 +3718,7 @@
 				{"kind":"method","name":"CommitBehaviour","parameters":[{"name":"actor","type":"Instance"},{"name":"token","type":"number"},{"name":"sourceRevision","type":"number"},{"name":"moveDirection","type":"Vector3"},{"name":"completed","type":"boolean"}],"returns":"boolean"},
 				{"kind":"method","name":"CommitPerception","parameters":[{"name":"actor","type":"Instance"},{"name":"token","type":"number"},{"name":"sourceRevision","type":"number"},{"name":"visible","type":"boolean"},{"name":"targetPosition","type":"Vector3"},{"name":"completed","type":"boolean"}],"returns":"boolean"},
 				{"kind":"method","name":"Configure","parameters":[{"name":"actor","type":"Instance"},{"name":"identity","type":"string"},{"name":"perceptionIntervalTicks","type":"number"},{"name":"perceptionMaximumStalenessTicks","type":"number"},{"name":"behaviourIntervalTicks","type":"number"},{"name":"behaviourMaximumStalenessTicks","type":"number"},{"name":"demotionDelayTicks","type":"number"},{"name":"visualPoseIntervalTicks","type":"number?"},{"name":"visualPoseMaximumStalenessTicks","type":"number?"},{"name":"cosmeticEffectsIntervalTicks","type":"number?"},{"name":"cosmeticEffectsMaximumStalenessTicks","type":"number?"}],"returns":"boolean"},
+				{"kind":"method","name":"Cover","parameters":[{"name":"actor","type":"Instance"},{"name":"radius","type":"number"}],"returns":"{NpcCoverPoint}"},
 				{"kind":"method","name":"Perception","parameters":[{"name":"actor","type":"Instance"}],"returns":"NpcPerception?"},
 				{"kind":"method","name":"SetCombat","parameters":[{"name":"actor","type":"Instance"},{"name":"active","type":"boolean"}],"returns":"boolean"}
 			],
@@ -4762,6 +4773,13 @@
 	],
 	"services": [
 		{
+			"name": "AffordanceService",
+			"type": "AffordanceService",
+			"capabilities": ["world"],
+			"availability": "always",
+			"languages": ["luau","javascript"]
+		},
+		{
 			"name": "ChangeHistoryService",
 			"type": "ChangeHistoryService",
 			"capabilities": [],
@@ -5057,6 +5075,11 @@
 		}
 	],
 	"globals": [
+		{
+			"name": "AffordanceService",
+			"kind": "value",
+			"type": "AffordanceService"
+		},
 		{
 			"name": "CFrame",
 			"kind": "library",
@@ -5502,6 +5525,18 @@
 	],
 	"types": [
 		{
+			"name": "AffordanceInteractionResult",
+			"type": "\"interacted\" | \"no_character\" | \"out_of_range\" | \"unknown_affordance\""
+		},
+		{
+			"name": "AffordancePoint",
+			"fields": [
+				{"name":"distance","type":"number"},
+				{"name":"id","type":"string"},
+				{"name":"position","type":"Vector3"}
+			]
+		},
+		{
 			"name": "BusStatus",
 			"type": "\"Conflict\" | \"NoSuchChannel\" | \"NoSuchWorld\" | \"NotFound\" | \"Ok\" | \"OverBudget\" | \"Overflow\" | \"TooManyChannels\" | \"Unknown\" | \"Unsupported\" | \"WorldNotReady\""
 		},
@@ -5784,7 +5819,7 @@
 		{
 			"name": "DataModel",
 			"fields": [
-				{"name":"GetService","type":"<T>(self: DataModel, service: (\"ChangeHistoryService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"GeometryService\" | \"GltfService\" | \"HttpService\" | \"KinematicsService\" | \"Lighting\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"Workspace\") & T) -> index<Services, T>"},
+				{"name":"GetService","type":"<T>(self: DataModel, service: (\"AffordanceService\" | \"ChangeHistoryService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"GeometryService\" | \"GltfService\" | \"HttpService\" | \"KinematicsService\" | \"Lighting\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"Workspace\") & T) -> index<Services, T>"},
 				{"name":"JobId","type":"string"},
 				{"name":"Workspace","type":"Workspace"}
 			]
@@ -6135,6 +6170,15 @@
 			"type": "\"clock_reset\" | \"critical\" | \"current\" | \"demotion_hold\" | \"first_update\" | \"invalid_policy\" | \"maximum_staleness\" | \"revision_changed\" | \"scheduled\""
 		},
 		{
+			"name": "NpcCoverPoint",
+			"fields": [
+				{"name":"distance","type":"number"},
+				{"name":"id","type":"string"},
+				{"name":"position","type":"Vector3"},
+				{"name":"shields","type":"boolean"}
+			]
+		},
+		{
 			"name": "NpcPerception",
 			"fields": [
 				{"name":"target_position","type":"Vector3"},
@@ -6252,6 +6296,7 @@
 		{
 			"name": "Services",
 			"fields": [
+				{"name":"AffordanceService","type":"AffordanceService"},
 				{"name":"ChangeHistoryService","type":"ChangeHistoryService"},
 				{"name":"CollectionService","type":"CollectionService"},
 				{"name":"ComputeService","type":"ComputeService"},

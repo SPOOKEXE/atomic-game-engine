@@ -6,6 +6,7 @@
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/script/AffordanceService.hpp>
 #include <engine/script/ComputeBridge.hpp>
 #include <engine/script/DataScriptExecutor.hpp>
 #include <engine/script/Instances.hpp>
@@ -49,7 +50,7 @@ namespace engine::script {
 		  ScriptOriginValue(limits.Origin), ScriptCapabilitiesValue(limits.EffectiveCapabilities()),
 		  DataCapture(limits.DataCapture), DataLifecycle(limits.DataLifecycle),
 		  Compute(limits.Compute ? limits.Compute(IdentityValue, store.Identity()) : nullptr),
-		  PackageOnly(limits.PackageOnly) {}
+		  PackageOnly(limits.PackageOnly), AffordanceInteractionCursor(FirstAffordanceInteraction(store)) {}
 
 	Runtime::~Runtime() {
 		if (Compute) Compute->Detach();
