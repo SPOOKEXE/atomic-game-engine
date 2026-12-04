@@ -17,7 +17,7 @@ if(CMAKE_ARGC LESS 4)
 	message(FATAL_ERROR "CompilerCacheGuard.cmake expects: <ccache>")
 endif()
 
-set(MAX_AGE "8h")
+set(MAX_AGE "48h")
 set(stamp "${CMAKE_BINARY_DIR}/ccache-evicted.stamp")
 string(TIMESTAMP now "%s" UTC)
 set(last 0)
