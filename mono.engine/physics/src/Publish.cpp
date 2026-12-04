@@ -303,16 +303,17 @@ namespace engine::physics {
 			const auto merge = [&](MergeChunk &chunk, bool final) {
 				chunk.Events.clear();
 				chunk.Now.clear();
-				size_t previous = chunk.Begin == 0 || chunk.Begin >= manifolds.size()
-									  ? 0
-									  : static_cast<size_t>(
-											std::lower_bound(
-												last.begin(),
-												last.end(),
-												CandidatePair{manifolds[chunk.Begin].A, manifolds[chunk.Begin].B}
-											) -
-											last.begin()
-										);
+				size_t previous =
+					chunk.Begin == 0 || chunk.Begin >= manifolds.size()
+						? 0
+						: static_cast<size_t>(
+							  std::lower_bound(
+								  last.begin(),
+								  last.end(),
+								  CandidatePair{manifolds[chunk.Begin].A, manifolds[chunk.Begin].B}
+							  ) -
+							  last.begin()
+						  );
 				const auto retire = [&](const CandidatePair &limit, bool all) {
 					while (previous < last.size() && (all || last[previous] < limit)) {
 						const CandidatePair gone = last[previous];

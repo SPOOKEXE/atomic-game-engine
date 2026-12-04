@@ -279,7 +279,12 @@ namespace engine::replication {
 			size_t missed = 0;
 			const size_t before = component.Entities.size();
 			if (!Poses_.Read(
-					component.Poses, component.PoseCount, revision, component.Entities, component.Values, missed
+					component.Poses,
+					component.PoseCount,
+					revision,
+					component.Entities,
+					component.Values,
+					missed
 				))
 				return false;
 			Stats_.Poses += component.Entities.size() - before;
@@ -685,7 +690,9 @@ namespace engine::replication {
 		core::ByteWriter writer;
 		WriteMessage(
 			writer,
-			replication::Applied{Applied_, ConsumedInput_, AppliedRevision_, AcceptPoses_ ? LANE_POSES : uint8_t{0}}
+			replication::Applied{
+				Applied_, ConsumedInput_, AppliedRevision_, AcceptPoses_ ? LANE_POSES : uint8_t{0}
+			}
 		);
 		return {writer.Bytes().begin(), writer.Bytes().end()};
 	}

@@ -14,7 +14,7 @@
 //
 // | Kind | Body |
 // |---|---|
-// | `Delta` | three axis differences, one byte each or two each when `wide`, then the rotation when it changed |
+// | `Delta` | three axis differences, one or two bytes each (`wide`), then the rotation if changed |
 // | `Same` | nothing: the code equals the baseline |
 // | `Full` | the whole code |
 // | `Bind` | the entity handle, then the whole code; ties the slot to that entity |

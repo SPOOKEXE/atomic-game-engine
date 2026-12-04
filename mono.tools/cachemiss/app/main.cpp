@@ -34,7 +34,8 @@ namespace {
 	// `<object>.d`; a plain `-MF` usually swaps the extension.
 	std::vector<std::string> Depfile(const std::string &relativeObject) {
 		const fs::path object = fs::path("/") / fs::path(relativeObject);
-		for (const fs::path &candidate : {fs::path(object.string() + ".d"), fs::path(object).replace_extension(".d")}) {
+		for (const fs::path &candidate :
+			 {fs::path(object.string() + ".d"), fs::path(object).replace_extension(".d")}) {
 			std::string text;
 			if (ReadFile(candidate, text)) {
 				return cachemiss::ReadDepfile(text);

@@ -637,6 +637,8 @@ TEST_CASE("walking into a Climbable wall climbs it and names the affordance", "[
 	CHECK(velocity.Y == Catch::Approx(16.0f));
 	CHECK(velocity.Z == Catch::Approx(0.0f).margin(1e-4));
 
-	CHECK_FALSE(walk(AuthoredAffordance{ladder, AuthoredAffordanceKind::Climbable, false}, velocity).IsValid());
+	CHECK_FALSE(
+		walk(AuthoredAffordance{ladder, AuthoredAffordanceKind::Climbable, false}, velocity).IsValid()
+	);
 	CHECK(velocity.Y <= 0.0f);
 }

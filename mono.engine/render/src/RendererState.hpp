@@ -1358,7 +1358,7 @@ namespace engine::render {
 			// Transparent-layer particles: nearest, blended, additive. Built from
 			// `LayerSpirV` on first use.
 			std::array<SDL_GPUGraphicsPipeline *, 3> Layer{};
-			std::vector<uint32_t> LayerSpirV;
+			std::vector<uint32_t> LayerSpirV{};
 			// The weather fallback's full-screen pass.
 			SDL_GPUGraphicsPipeline *WeatherFallback = nullptr;
 		};

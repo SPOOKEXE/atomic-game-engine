@@ -107,8 +107,9 @@ namespace engine::scene {
 	// Enabled affordances of `kind` whose nearest collider point lies within
 	// `radiusStuds` of `position`, nearest first, ties by id text then entity.
 	// Parts outside the world are skipped.
-	std::vector<AffordancePoint>
-	AffordancesNear(ecs::Store &, AuthoredAffordanceKind kind, const core::Vector3 &position, float radiusStuds);
+	std::vector<AffordancePoint> AffordancesNear(
+		ecs::Store &, AuthoredAffordanceKind kind, const core::Vector3 &position, float radiusStuds
+	);
 
 	// Where a character is measured from: a humanoid's root part, a part
 	// itself, or the root of the first humanoid under a model. Null when none

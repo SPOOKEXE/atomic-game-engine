@@ -52,8 +52,10 @@ namespace engine::script {
 		// `FindAffordance(id): Instance?`
 		void FindAffordanceService(ScriptCall &call) {
 			const ecs::Entity part = scene::FindAffordance(call.World(), AffordanceId(call, 0));
-			if (part == ecs::NULL_ENTITY) call.ReturnNil();
-			else call.ReturnInstance(part);
+			if (part == ecs::NULL_ENTITY)
+				call.ReturnNil();
+			else
+				call.ReturnInstance(part);
 		}
 
 		// `GetNearestInteractable(character): { id, position, distance }?`
@@ -85,8 +87,10 @@ namespace engine::script {
 			const ecs::Entity body = scene::CharacterBody(store, call.AsInstance(0));
 			const auto *climbing =
 				body == ecs::NULL_ENTITY ? nullptr : store.Get<scene::ClimbingAffordance>(body);
-			if (climbing == nullptr) call.ReturnNil();
-			else call.ReturnString(climbing->Id.Text());
+			if (climbing == nullptr)
+				call.ReturnNil();
+			else
+				call.ReturnString(climbing->Id.Text());
 		}
 
 		constexpr std::array<ServiceMethod, 4> AFFORDANCE_METHODS{{

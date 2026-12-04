@@ -124,7 +124,9 @@ namespace {
 	}
 }
 
-TEST_CASE("the workshop imports raw, PNG and JPEG images onto every texture consumer", "[examples][workshop]") {
+TEST_CASE(
+	"the workshop imports raw, PNG and JPEG images onto every texture consumer", "[examples][workshop]"
+) {
 	Workshop workshop;
 
 	const auto &raw = workshop.Required<engine::scene::EditableImage>("RawBuffer");
@@ -178,7 +180,9 @@ TEST_CASE("the workshop builds, edits and paints its editables every heartbeat",
 	const auto pyramid = [&] { return workshop.Required<engine::scene::EditableMesh>("PyramidMesh"); };
 	const auto vase = [&] { return workshop.Required<engine::scene::EditableMesh>("VaseMesh"); };
 	const auto target = [&] { return workshop.Required<engine::scene::EditableImage>("TargetImage"); };
-	const auto vaseYaw = [&] { return workshop.Required<engine::scene::Transform>("Vase").Frame.QuaternionY; };
+	const auto vaseYaw = [&] {
+		return workshop.Required<engine::scene::Transform>("Vase").Frame.QuaternionY;
+	};
 
 	// Every editable is drawn by a part under its own content id.
 	CHECK(workshop.Required<engine::scene::Visual>("Pyramid").Mesh.Text().starts_with("editable-mesh://"));

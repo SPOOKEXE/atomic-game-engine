@@ -601,9 +601,7 @@ TEST_CASE("a still mover returns to the static grid", "[physics][broadphase]") {
 	CHECK_FALSE(ray(0.3f).has_value());
 }
 
-TEST_CASE(
-	"anchored parts moving within their cells are patched, not rebuilt", "[physics][broadphase]"
-) {
+TEST_CASE("anchored parts moving within their cells are patched, not rebuilt", "[physics][broadphase]") {
 	// A door in a large map: one anchored part moving must not re-measure every
 	// static collider. Within the cells it already covers it is patched in
 	// place; crossing into new cells still rebuilds.
@@ -902,7 +900,9 @@ TEST_CASE("the kinematic grid finds the pairs a full static rebuild finds", "[ph
 			for (size_t index = 0; index < walls.size(); index++) {
 				if (index % 3 != 0 && tick % 40 != 0) continue;
 				const float swing = static_cast<float>((tick + index) % 7) * 0.4f;
-				store->Set<Transform>(walls[index], Transform{CFrame{Vector3{index * 1.5f + swing, 0.0f, 0.0f}}});
+				store->Set<Transform>(
+					walls[index], Transform{CFrame{Vector3{index * 1.5f + swing, 0.0f, 0.0f}}}
+				);
 			}
 		}
 		PipelineInternals::StaticStale(const_cast<PhysicsWorld &>(WorldOf(rebuilt))) = true;

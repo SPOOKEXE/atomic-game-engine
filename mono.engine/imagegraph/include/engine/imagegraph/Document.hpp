@@ -673,7 +673,7 @@ namespace engine::imagegraph {
 		// Decodes image sources.
 		TypedSourceResolver Sources;
 		// Copies mesh attributes.
-		MeshResolver Meshes;
+		MeshResolver Meshes{};
 	};
 	// Rasterizes one attribute into straight RGBA float pixels in [0, 1], alpha one where
 	// covered, Width * Height * 4 values. GPU hosts upload this as a data source.

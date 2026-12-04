@@ -347,7 +347,7 @@ task.spawn(function()
 			local copy = if playerGui ~= nil then playerGui:FindFirstChild("NodeGraphExample") else nil
 			local canvasCopy = if copy ~= nil then copy:FindFirstChild("AgentGraph") else nil
 			if canvasCopy ~= nil and canvasCopy:IsA("NodeCanvas") and managers[canvasCopy] == nil then
-				managers[canvasCopy] = NG.Manager.new(canvasCopy, { Palette = false })
+				managers[canvasCopy] = NG.Manager.new(canvasCopy :: NodeCanvas, { Palette = false })
 			end
 		end
 		step(manager, tick % 24)

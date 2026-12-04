@@ -3,9 +3,9 @@
 // through waypoints and carry their value and `+`, and widgets edit their
 // values through the router like a real frame.
 
-#include "NodeCanvasScene.hpp"
-
 #include "../src/NodeCanvasChrome.hpp"
+
+#include "NodeCanvasScene.hpp"
 
 #include <engine/testing/Suite.hpp>
 
@@ -110,7 +110,10 @@ TEST_CASE("a node made by hand lays itself out in rows and draws its own text", 
 	const float before = body.AbsoluteSize.Y;
 	const Entity slider = Widget(scene, node, NodeWidgetKind::Slider, "amount");
 	scene.Rebuild();
-	CHECK(Where(scene, node).AbsoluteSize.Y == Approx(before + NodeCanvasWidgetHeight(NodeWidgetKind::Slider) + 8.0f));
+	CHECK(
+		Where(scene, node).AbsoluteSize.Y ==
+		Approx(before + NodeCanvasWidgetHeight(NodeWidgetKind::Slider) + 8.0f)
+	);
 	CHECK(Where(scene, slider).AbsolutePosition.Y > Centre(scene, second).Y);
 
 	// Collapsed: the header only, every port on its row.
@@ -140,7 +143,8 @@ TEST_CASE("a node's header shows its icon, badge, subtitle and footer", "[gui][n
 	CHECK(HasText(scene, "500 tok"));
 	// The icon is strokes in the accent.
 	CHECK(CountWhere(scene, [&](const DrawCommand &command) {
-			  return command.Source == scene.Source && command.Tint == style.Accent && command.Rotation != 0.0f;
+			  return command.Source == scene.Source && command.Tint == style.Accent &&
+					 command.Rotation != 0.0f;
 		  }) > 3);
 
 	// An unknown icon name is an image.
@@ -246,7 +250,8 @@ TEST_CASE("a slider drags, a toggle flips and a dropdown picks", "[gui][nodecanv
 	scene.Rebuild();
 
 	const engine::core::Rect sliderBounds{
-		Where(scene, slider).AbsolutePosition, Where(scene, slider).AbsolutePosition + Where(scene, slider).AbsoluteSize
+		Where(scene, slider).AbsolutePosition,
+		Where(scene, slider).AbsolutePosition + Where(scene, slider).AbsoluteSize
 	};
 	const engine::core::Rect track = NodeCanvasSliderTrack(sliderBounds);
 	scene.Drag(Vector2{track.Min.X + 2.0f, track.Center().Y}, Vector2{track.Max.X + 40.0f, track.Center().Y});
@@ -303,7 +308,9 @@ TEST_CASE("every built-in icon draws and an unknown name does not", "[gui][nodec
 	for (const std::string_view name : NodeCanvasIconNames()) {
 		INFO(name);
 		DrawList out;
-		CHECK(EmitNodeCanvasIcon(out, DrawCommand{}, name, engine::core::Rect{{0.0f, 0.0f}, {16.0f, 16.0f}}, 1.5f));
+		CHECK(EmitNodeCanvasIcon(
+			out, DrawCommand{}, name, engine::core::Rect{{0.0f, 0.0f}, {16.0f, 16.0f}}, 1.5f
+		));
 		CHECK_FALSE(out.Commands.empty());
 	}
 	DrawList none;
@@ -390,7 +397,9 @@ TEST_CASE("a dropdown near the canvas bottom opens upward", "[gui][nodecanvas][c
 	CHECK(scene.Data.Get<NodeCanvasWidget>(choice)->Text == "c");
 }
 
-TEST_CASE("an image row shows its picture and badge, and a swatch opens a palette", "[gui][nodecanvas][chrome]") {
+TEST_CASE(
+	"an image row shows its picture and badge, and a swatch opens a palette", "[gui][nodecanvas][chrome]"
+) {
 	Scene scene;
 	const Entity node = HandMadeNode(scene, "pics", 50.0f, 20.0f);
 	const Entity image = Widget(scene, node, NodeWidgetKind::Image, "preview");
@@ -409,7 +418,8 @@ TEST_CASE("an image row shows its picture and badge, and a swatch opens a palett
 
 	// The swatch opens the palette and a press on a cell takes its colour.
 	const engine::core::Rect bounds{
-		Where(scene, colour).AbsolutePosition, Where(scene, colour).AbsolutePosition + Where(scene, colour).AbsoluteSize
+		Where(scene, colour).AbsolutePosition,
+		Where(scene, colour).AbsolutePosition + Where(scene, colour).AbsoluteSize
 	};
 	const Vector2 swatch = NodeCanvasSwatchRect(bounds).Center();
 	scene.Click(swatch.X, swatch.Y);
@@ -419,7 +429,8 @@ TEST_CASE("an image row shows its picture and badge, and a swatch opens a palett
 	scene.Click(cell.X, cell.Y);
 	CHECK(scene.Data.Get<NodeCanvasWidget>(colour)->Color == NodeCanvasSwatch(2));
 	// The hex beside it is still typed.
-	const engine::core::Rect value = NodeCanvasWidgetValueRect(*scene.Data.Get<NodeCanvasWidget>(colour), bounds);
+	const engine::core::Rect value =
+		NodeCanvasWidgetValueRect(*scene.Data.Get<NodeCanvasWidget>(colour), bounds);
 	scene.Click(value.Center().X, value.Center().Y);
 	CHECK(FocusedTextBox(scene.Data) == colour);
 }

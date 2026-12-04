@@ -142,9 +142,7 @@ namespace engine::gui::detail {
 		}
 
 		// A pulled wire: a single cubic from one end to the other.
-		void PullCurve(
-			DrawList &out, const DrawCommand &style, Vector2 from, Vector2 to, float thickness
-		) {
+		void PullCurve(DrawList &out, const DrawCommand &style, Vector2 from, Vector2 to, float thickness) {
 			const auto [b, c] = EndControls(from, Vector2{1.0f, 0.0f}, to, Vector2{-1.0f, 0.0f});
 			std::vector<Vector2> points{from};
 			SampleCubic(points, from, b, c, to);
@@ -152,7 +150,8 @@ namespace engine::gui::detail {
 		}
 
 		// The point `fraction` of the way along a polyline, by length.
-		Vector2 AlongWire(const std::vector<Vector2> &points, const std::vector<float> &lengths, float fraction) {
+		Vector2
+		AlongWire(const std::vector<Vector2> &points, const std::vector<float> &lengths, float fraction) {
 			const float target = lengths.back() * std::clamp(fraction, 0.0f, 1.0f);
 			const auto upper = std::lower_bound(lengths.begin(), lengths.end(), target);
 			const size_t index = static_cast<size_t>(std::max<ptrdiff_t>(upper - lengths.begin(), 1));
@@ -174,7 +173,8 @@ namespace engine::gui::detail {
 			const float width =
 				std::min(NodeCanvasTextWidth(request, text, VALUE_TEXT_SIZE, FontFace::Code) + 14.0f, 180.0f);
 			const Rect box{
-				at - Vector2{width * 0.5f, VALUE_HEIGHT * 0.5f}, at + Vector2{width * 0.5f, VALUE_HEIGHT * 0.5f}
+				at - Vector2{width * 0.5f, VALUE_HEIGHT * 0.5f},
+				at + Vector2{width * 0.5f, VALUE_HEIGHT * 0.5f}
 			};
 			base.Kind = DrawKind::Rectangle;
 			base.Bounds = box;
@@ -205,7 +205,8 @@ namespace engine::gui::detail {
 		void InsertButton(DrawList &out, DrawCommand base, Vector2 at, float zoom) {
 			base.Key = std::string(NODE_CANVAS_INSERT_KEY);
 			base.Kind = DrawKind::Rectangle;
-			base.Bounds = Rect{at - Vector2{INSERT_RADIUS, INSERT_RADIUS}, at + Vector2{INSERT_RADIUS, INSERT_RADIUS}};
+			base.Bounds =
+				Rect{at - Vector2{INSERT_RADIUS, INSERT_RADIUS}, at + Vector2{INSERT_RADIUS, INSERT_RADIUS}};
 			base.CornerRadius = INSERT_RADIUS;
 			base.Tint = Color3{0.035f, 0.038f, 0.045f};
 			base.Transparency = 0.0f;
@@ -227,7 +228,8 @@ namespace engine::gui::detail {
 
 	// --- shared drawing pieces ----------------------------------------------
 
-	DrawCommand NodeCanvasCommand(DrawKind kind, Entity source, Entity collector, bool spatial, const Rect &clip) {
+	DrawCommand
+	NodeCanvasCommand(DrawKind kind, Entity source, Entity collector, bool spatial, const Rect &clip) {
 		DrawCommand command;
 		command.Kind = kind;
 		command.Source = source;
@@ -255,14 +257,22 @@ namespace engine::gui::detail {
 		out.Commands.push_back(std::move(piece));
 	}
 
-	void NodeCanvasPolyline(DrawList &out, const DrawCommand &piece, std::span<const Vector2> points, float thickness) {
+	void NodeCanvasPolyline(
+		DrawList &out, const DrawCommand &piece, std::span<const Vector2> points, float thickness
+	) {
 		for (size_t index = 1; index < points.size(); index++) {
 			NodeCanvasSegment(out, piece, points[index - 1], points[index], thickness);
 		}
 	}
 
 	void NodeCanvasArc(
-		DrawList &out, const DrawCommand &piece, Vector2 centre, float radius, float start, float sweep, float thickness
+		DrawList &out,
+		const DrawCommand &piece,
+		Vector2 centre,
+		float radius,
+		float start,
+		float sweep,
+		float thickness
 	) {
 		const int pieces = std::clamp(static_cast<int>(std::ceil(std::abs(sweep) / (PI / 8.0f))), 2, 24);
 		Vector2 previous = centre + Vector2{std::cos(start), std::sin(start)} * radius;
@@ -316,7 +326,8 @@ namespace engine::gui::detail {
 		out.Commands.push_back(std::move(run));
 	}
 
-	float NodeCanvasTextWidth(const CompileRequest &request, std::string_view text, float size, FontFace font) {
+	float
+	NodeCanvasTextWidth(const CompileRequest &request, std::string_view text, float size, FontFace font) {
 		if (text.empty()) {
 			return 0.0f;
 		}
@@ -496,9 +507,9 @@ namespace engine::gui::detail {
 					continue;
 				}
 				mark.Transparency = major ? majorClear : clear;
-				mark.Bounds = vertical
-								  ? Rect{Vector2{line, view.Clip.Min.Y}, Vector2{line + 1.0f, view.Clip.Max.Y}}
-								  : Rect{Vector2{view.Clip.Min.X, line}, Vector2{view.Clip.Max.X, line + 1.0f}};
+				mark.Bounds =
+					vertical ? Rect{Vector2{line, view.Clip.Min.Y}, Vector2{line + 1.0f, view.Clip.Max.Y}}
+							 : Rect{Vector2{view.Clip.Min.X, line}, Vector2{view.Clip.Max.X, line + 1.0f}};
 				out.Commands.push_back(mark);
 			}
 		};
@@ -652,8 +663,9 @@ namespace engine::gui::detail {
 			}
 
 			const NodeCanvasLinkStyle *style = store.Get<NodeCanvasLinkStyle>(linkEntity);
-			const bool hovered = request.Hovered == linkEntity ||
-								 (request.Hovered != ecs::NULL_ENTITY && store.ParentOf(request.Hovered) == linkEntity);
+			const bool hovered =
+				request.Hovered == linkEntity ||
+				(request.Hovered != ecs::NULL_ENTITY && store.ParentOf(request.Hovered) == linkEntity);
 			// Colours at each end: the ports' own dots when the wire blends,
 			// otherwise its line colour throughout.
 			Color3 fromColour = link->LineColor;
@@ -734,7 +746,9 @@ namespace engine::gui::detail {
 				waypointsAt.push_back(at);
 				const float radius = WAYPOINT_RADIUS * (request.Hovered == child ? 1.35f : 1.0f);
 				DrawCommand dot = NodeCanvasCommand(DrawKind::Rectangle, child, collector, spatial, open);
-				dot.Bounds = Rect{at - Vector2{radius + 1.5f, radius + 1.5f}, at + Vector2{radius + 1.5f, radius + 1.5f}};
+				dot.Bounds = Rect{
+					at - Vector2{radius + 1.5f, radius + 1.5f}, at + Vector2{radius + 1.5f, radius + 1.5f}
+				};
 				dot.CornerRadius = radius + 1.5f;
 				dot.Tint = Color3{0.0f, 0.0f, 0.0f};
 				out.Commands.push_back(dot);
@@ -753,9 +767,12 @@ namespace engine::gui::detail {
 									total >= (tagged ? INSERT_ROOM * 2.0f : INSERT_ROOM);
 			if (showValue && valueAt.empty()) {
 				// Just past the `+` when there is one, clear of the input it runs into.
-				const float tag = insertable ? std::min(total * 0.5f + INSERT_RADIUS + VALUE_HEIGHT, total - 28.0f)
-											 : total * 0.5f;
-				valueAt.push_back(AlongWire(points, lengths, total > 0.0f ? std::max(tag, 0.0f) / total : 0.5f));
+				const float tag = insertable
+									  ? std::min(total * 0.5f + INSERT_RADIUS + VALUE_HEIGHT, total - 28.0f)
+									  : total * 0.5f;
+				valueAt.push_back(
+					AlongWire(points, lengths, total > 0.0f ? std::max(tag, 0.0f) / total : 0.5f)
+				);
 			}
 			DrawCommand base = NodeCanvasCommand(DrawKind::Rectangle, linkEntity, collector, spatial, open);
 			for (const Vector2 &at : valueAt) {
@@ -787,7 +804,9 @@ namespace engine::gui::detail {
 						middle = (stops[index] + stops[index - 1]) * 0.5f;
 					}
 				}
-				InsertButton(out, base, AlongWire(points, lengths, total > 0.0f ? middle / total : 0.5f), view.Zoom);
+				InsertButton(
+					out, base, AlongWire(points, lengths, total > 0.0f ? middle / total : 0.5f), view.Zoom
+				);
 			}
 		});
 	}
@@ -886,9 +905,8 @@ namespace engine::gui::detail {
 		const NodeState state = status != nullptr ? status->State : NodeState::Idle;
 		const NodeCanvasNode *policy = store.Get<NodeCanvasNode>(node);
 		const Color3 accent = NodeCanvasAccentOf(store, node);
-		const Color3 stateColour = state == NodeState::Running || state == NodeState::Succeeded
-									   ? accent
-									   : NodeStateColour(state);
+		const Color3 stateColour =
+			state == NodeState::Running || state == NodeState::Succeeded ? accent : NodeStateColour(state);
 		const float radius = NodeCanvasNodeRadius(store, node, resolved.AbsoluteSize);
 		const bool rows = policy != nullptr && policy->InputLayout == InputPortLayout::Rows;
 
@@ -917,7 +935,8 @@ namespace engine::gui::detail {
 						to = store.Get<Resolved>(child);
 				});
 				if (from != nullptr && to != nullptr) {
-					DrawCommand route = NodeCanvasCommand(DrawKind::Rectangle, node, collector, spatial, clip);
+					DrawCommand route =
+						NodeCanvasCommand(DrawKind::Rectangle, node, collector, spatial, clip);
 					route.Tint = NodeStateColour(NodeState::Bypassed);
 					NodeCanvasSegment(out, route, PaintCentre(*from), PaintCentre(*to), STATE_WIDTH * pixel);
 				}

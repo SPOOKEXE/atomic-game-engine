@@ -275,7 +275,7 @@ namespace engine::script {
 		// its `DefineNode` spec. Empty text leaves what a script set alone.
 		struct NodeLook {
 			std::string Icon;
-			std::optional<core::Color3> Accent;
+			std::optional<core::Color3> Accent{};
 			std::string Subtitle;
 			std::string Footer;
 			float Width = 0.0f;
@@ -1937,7 +1937,8 @@ namespace engine::script {
 
 		// The dot a port of `type` draws: the registry's choice for the type,
 		// then the theme's.
-		gui::NodePortShape PortShapeOf(const RegistryObject &types, const angview::Theme &theme, const ang::TypeId &type) {
+		gui::NodePortShape
+		PortShapeOf(const RegistryObject &types, const angview::Theme &theme, const ang::TypeId &type) {
 			if (const auto found = types.Shapes.find(type); found != types.Shapes.end()) {
 				return found->second;
 			}
@@ -1960,8 +1961,9 @@ namespace engine::script {
 			const std::string_view type = param.Type;
 			if (type == "number" || type == "int" || type == "float") {
 				const bool ranged = param.Maximum > param.Minimum;
-				out.Kind = param.Widget == "slider" || (ranged && param.Widget.empty()) ? gui::NodeWidgetKind::Slider
-																						: gui::NodeWidgetKind::Number;
+				out.Kind = param.Widget == "slider" || (ranged && param.Widget.empty())
+							   ? gui::NodeWidgetKind::Slider
+							   : gui::NodeWidgetKind::Number;
 				out.Minimum = param.Minimum;
 				out.Maximum = param.Maximum;
 				out.Step = type == "int" ? 1.0 : 0.0;
@@ -1977,7 +1979,9 @@ namespace engine::script {
 			if (type == "string" || type == "name") {
 				const std::string *text = value.Get<std::string>();
 				const core::Name *name = value.Get<core::Name>();
-				out.Text = text != nullptr ? *text : name != nullptr ? std::string(name->Text()) : std::string{};
+				out.Text = text != nullptr	 ? *text
+						   : name != nullptr ? std::string(name->Text())
+											 : std::string{};
 				if (!param.Choices.empty() || param.Widget == "select") {
 					out.Kind = gui::NodeWidgetKind::Dropdown;
 					for (const std::string &choice : param.Choices) {
@@ -2001,7 +2005,10 @@ namespace engine::script {
 		// Whether a person changed what `before` showed, and the param value
 		// the widget now holds.
 		bool ChangedParam(
-			const gui::NodeCanvasWidget &before, const gui::NodeCanvasWidget &now, const ang::ParamDef &param, ang::Value &out
+			const gui::NodeCanvasWidget &before,
+			const gui::NodeCanvasWidget &now,
+			const ang::ParamDef &param,
+			ang::Value &out
 		) {
 			switch (now.Kind) {
 			case gui::NodeWidgetKind::Slider:
@@ -2283,13 +2290,15 @@ namespace engine::script {
 					look = found != view.Source->Types->Looks.end() ? &found->second : nullptr;
 				}
 				if (gui::Element *element = store.GetMutable<gui::Element>(entity)) {
-					element->Size.X.Offset = look != nullptr && look->Width > 0.0f ? look->Width : theme.CanvasNodeWidth;
+					element->Size.X.Offset =
+						look != nullptr && look->Width > 0.0f ? look->Width : theme.CanvasNodeWidth;
 				}
 				gui::NodeCanvasNodeStyle style = store.Get<gui::NodeCanvasNodeStyle>(entity) != nullptr
 													 ? *store.Get<gui::NodeCanvasNodeStyle>(entity)
 													 : gui::NodeCanvasNodeStyle{};
-				style.Accent = look != nullptr && look->Accent ? *look->Accent
-															   : core::Color3{theme.Accent.R, theme.Accent.G, theme.Accent.B};
+				style.Accent = look != nullptr && look->Accent
+								   ? *look->Accent
+								   : core::Color3{theme.Accent.R, theme.Accent.G, theme.Accent.B};
 				style.TitleColor = core::Color3{theme.Text.R, theme.Text.G, theme.Text.B};
 				style.CornerRadius = theme.CanvasCornerRadius;
 				style.ShowHeader = theme.ShowHeaders;
@@ -2374,7 +2383,8 @@ namespace engine::script {
 															: gui::NodeCanvasPort{};
 						described.Id = core::Name(port.Name);
 						described.ValueType = core::Name(port.Type);
-						described.Direction = input ? gui::NodePortDirection::Input : gui::NodePortDirection::Output;
+						described.Direction =
+							input ? gui::NodePortDirection::Input : gui::NodePortDirection::Output;
 						store.Set(portEntity, described);
 						gui::NodeCanvasPortStyle portStyle;
 						portStyle.Label = port.Name;
@@ -2389,7 +2399,11 @@ namespace engine::script {
 						for (const ang::ParamDef &param : definition->Params) {
 							gui::NodeCanvasWidget shown;
 							const auto held = instance->Params.find(param.Name);
-							if (!ParamWidget(param, held != instance->Params.end() ? held->second : param.Default, shown)) {
+							if (!ParamWidget(
+									param,
+									held != instance->Params.end() ? held->second : param.Default,
+									shown
+								)) {
 								continue;
 							}
 							const std::string name = "param:" + param.Name;
@@ -2481,7 +2495,7 @@ namespace engine::script {
 				gui::NodeCanvasLinkStyle look = store.Get<gui::NodeCanvasLinkStyle>(entity) != nullptr
 													? *store.Get<gui::NodeCanvasLinkStyle>(entity)
 													: gui::NodeCanvasLinkStyle{};
-				look.Route = theme.Wires == angview::WireStyle::Straight	   ? gui::NodeLinkRoute::Straight
+				look.Route = theme.Wires == angview::WireStyle::Straight	 ? gui::NodeLinkRoute::Straight
 							 : theme.Wires == angview::WireStyle::Orthogonal ? gui::NodeLinkRoute::Orthogonal
 																			 : gui::NodeLinkRoute::Bezier;
 				if (const std::shared_ptr<RunnerObject> runner = view.Run.lock()) {
@@ -2693,8 +2707,9 @@ namespace engine::script {
 			}
 			graph.Document.Apply(ang::edit::RemoveLink{old});
 			const auto first = [&](ang::Direction direction, auto make) -> std::optional<ang::Link> {
-				for (const ang::PortDef &port :
-					 angview::PortsOf(graph.Document, graph.Types->Types, *graph.Document.FindNode(node), direction)) {
+				for (const ang::PortDef &port : angview::PortsOf(
+						 graph.Document, graph.Types->Types, *graph.Document.FindNode(node), direction
+					 )) {
 					const ang::Link candidate = make(port.Name);
 					if (ang::CheckNewLink(graph.Document, graph.Types->Types, candidate).Ok) {
 						return candidate;

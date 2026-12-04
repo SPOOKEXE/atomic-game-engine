@@ -32,7 +32,8 @@ namespace engine::script {
 	// Scope fences the mesh to one region: a mesh showing one region refuses
 	// another region's publication. Scope, ArtifactDigest and MeshRevision
 	// together let a republication of the same canonical artifact skip decoding
-	// and the mesh edit; baked installs always restage. Objects is the identity table the next publication diffs against.
+	// and the mesh edit; baked installs always restage. Objects is the identity table the next publication
+	// diffs against.
 	struct ProceduralSceneRegion {
 		procedural::RegionScope Scope{};			  // Region owned by this materialization.
 		procedural::Digest ArtifactDigest{};		  // Exact canonical artifact backing this view.

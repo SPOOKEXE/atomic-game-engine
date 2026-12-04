@@ -1522,7 +1522,8 @@ namespace studio {
 							ImGui::SameLine();
 							if (DrawGraphIconButton(graphButton) && !locked)
 								OpenImageComposerFor(descriptor->Spelling, text);
-							if (ImGui::IsItemHovered()) ImGui::SetTooltip("compose this image with a saved graph");
+							if (ImGui::IsItemHovered())
+								ImGui::SetTooltip("compose this image with a saved graph");
 						}
 						break;
 					}

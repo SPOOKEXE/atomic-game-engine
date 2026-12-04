@@ -709,7 +709,9 @@ namespace engine::physics {
 				record.clear();
 				shape.clear();
 				spatial::Proxy proxy;
-				(void)WriteEntry(proxy, at, record, shape, baked, entity, *transform, *collider, nullptr, 0.0f);
+				(void)WriteEntry(
+					proxy, at, record, shape, baked, entity, *transform, *collider, nullptr, 0.0f
+				);
 				staticRecords[at] = record.front();
 				staticShapes[at] = shape.front();
 				movedAt[at] = sync;
@@ -728,7 +730,8 @@ namespace engine::physics {
 			if (patched) {
 				if (kinematicChanged && !kinematicRefits) {
 					ENGINE_PROFILE_CAT("physics.index-kinematic", core::ProfileCategory::Physics);
-					if (world->CellSizeMeasured()) kinematicIndex.SetCellSize(spatial::SuggestCellSize(kinematic));
+					if (world->CellSizeMeasured())
+						kinematicIndex.SetCellSize(spatial::SuggestCellSize(kinematic));
 					RebuildPhysicsGrid(store, kinematicIndex, std::span<const spatial::Proxy>(kinematic));
 					PipelineInternals::KinematicRebuildCount(*world)++;
 				}

@@ -344,7 +344,6 @@ namespace engine::scene {
 		}
 		const Vector3 root = subjectOverride != nullptr ? subjectOverride->Position : subject->Frame.Position;
 
-		const Vector3 head = root + controller->Basis.UpVector() * controller->HeadHeight;
 		const float distance =
 			controller->OccludedDistance >= 0.0f ? controller->OccludedDistance : controller->Distance;
 		CFrame pose = CameraOrbit(*controller, root, distance);

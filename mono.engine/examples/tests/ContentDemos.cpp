@@ -118,7 +118,12 @@ TEST_CASE("the asset bays stand on a lit terrace in one framed row", "[examples]
 
 	// Every bay, outer two included, is inside the frame.
 	for (const char *pedestal :
-		 {"MeshPartPedestal", "TexturePedestal", "GIFPedestal", "ImagePedestal", "AudioPedestal", "VideoPedestal"}) {
+		 {"MeshPartPedestal",
+		  "TexturePedestal",
+		  "GIFPedestal",
+		  "ImagePedestal",
+		  "AudioPedestal",
+		  "VideoPedestal"}) {
 		INFO(pedestal);
 		CHECK(scene.Facing("AssetsCamera", pedestal) > 0.75f);
 	}

@@ -370,7 +370,7 @@ namespace studio {
 			struct Applied {
 				engine::core::Name Property;
 				engine::ecs::Entity Created = engine::ecs::NULL_ENTITY;
-				std::vector<ImageComposerWrite> Writes;
+				std::vector<ImageComposerWrite> Writes{};
 			};
 			std::vector<Applied> applied;
 			for (const auto &assignment : request.Assignments) {

@@ -1323,7 +1323,9 @@ namespace engine::gui {
 					const NodeCanvasPortStyle *shape = store.Get<NodeCanvasPortStyle>(instance);
 					const float half = std::min(resolved.AbsoluteSize.X, resolved.AbsoluteSize.Y) * 0.5f;
 					const NodePortShape kind = shape != nullptr ? shape->Shape : NodePortShape::Circle;
-					radius = kind == NodePortShape::Circle ? half : kind == NodePortShape::Square ? 2.0f : 1.5f;
+					radius = kind == NodePortShape::Circle	 ? half
+							 : kind == NodePortShape::Square ? 2.0f
+															 : 1.5f;
 					turnedPort = kind == NodePortShape::Diamond;
 				}
 			}
@@ -2187,7 +2189,13 @@ namespace engine::gui {
 				);
 			if (ActiveNodeCanvas != nullptr && store.Get<NodeCanvasNode>(instance) != nullptr) {
 				detail::EmitNodeCanvasNodeBackdrop(
-					store, ActiveNodeCanvas->Selected, instance, collector, facetResolved, ActiveNodeCanvas->Zoom, out
+					store,
+					ActiveNodeCanvas->Selected,
+					instance,
+					collector,
+					facetResolved,
+					ActiveNodeCanvas->Zoom,
+					out
 				);
 			}
 			Emit(
@@ -2263,7 +2271,8 @@ namespace engine::gui {
 
 			// A node's own chrome goes over its body and under its children; a
 			// port's ring and label go over its dot.
-			const bool canvasNode = ActiveNodeCanvas != nullptr && store.Get<NodeCanvasNode>(instance) != nullptr;
+			const bool canvasNode =
+				ActiveNodeCanvas != nullptr && store.Get<NodeCanvasNode>(instance) != nullptr;
 			if (canvasNode) {
 				detail::EmitNodeCanvasNodeChrome(
 					store, request, instance, collector, facetResolved, ActiveNodeCanvas->Zoom, out
@@ -2281,7 +2290,8 @@ namespace engine::gui {
 					out
 				);
 			}
-			const NodeCanvasNodeStyle *nodeStyle = canvasNode ? store.Get<NodeCanvasNodeStyle>(instance) : nullptr;
+			const NodeCanvasNodeStyle *nodeStyle =
+				canvasNode ? store.Get<NodeCanvasNodeStyle>(instance) : nullptr;
 			const bool collapsedNode = nodeStyle != nullptr && nodeStyle->Collapsed;
 
 			// Zoomed out past reading, a node is its own rectangle and overlay:

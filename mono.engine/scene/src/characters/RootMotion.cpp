@@ -67,10 +67,9 @@ namespace engine::scene {
 			return {};
 		}
 		const auto after = std::upper_bound(
-			curve.Keys.begin(),
-			curve.Keys.end(),
-			time,
-			[](float wanted, const RootMotionKey &key) { return wanted < key.Time; }
+			curve.Keys.begin(), curve.Keys.end(), time, [](float wanted, const RootMotionKey &key) {
+				return wanted < key.Time;
+			}
 		);
 		if (after == curve.Keys.begin()) {
 			return after->Transform;

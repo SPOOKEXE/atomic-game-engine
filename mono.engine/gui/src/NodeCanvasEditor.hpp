@@ -74,7 +74,9 @@ namespace engine::gui::detail {
 			return (Gesture != nullptr && Gesture->Active()) || (Item.has_value() && Item->Claimed);
 		}
 		ecs::Entity GestureCanvas() const {
-			return Gesture != nullptr ? Gesture->Canvas() : Item.has_value() ? Item->Canvas : ecs::NULL_ENTITY;
+			return Gesture != nullptr ? Gesture->Canvas()
+				   : Item.has_value() ? Item->Canvas
+									  : ecs::NULL_ENTITY;
 		}
 		bool SecondaryPress() const {
 			return Gesture != nullptr && Gesture->Secondary();
@@ -235,7 +237,9 @@ namespace engine::gui::detail {
 			double StartValue = 0.0;
 		};
 		bool MoveItem(ecs::Store &store, core::Vector2 point);
-		void ReleaseItem(ecs::Store &store, core::Vector2 point, core::Vector2 screen, std::vector<GuiEvent> &events);
+		void ReleaseItem(
+			ecs::Store &store, core::Vector2 point, core::Vector2 screen, std::vector<GuiEvent> &events
+		);
 		void SetSlider(ecs::Store &store, ecs::Entity widget, core::Vector2 layout);
 
 		std::unique_ptr<NodeCanvasGesture> Gesture;

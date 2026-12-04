@@ -726,7 +726,8 @@ namespace studio {
 			FollowScriptSources();
 			// Every tab, not just the one in front, so a file saved in the
 			// external editor reaches a hidden tab too.
-			for (OpenScript &tab : Scripts) RefreshExternalScript(tab);
+			for (OpenScript &tab : Scripts)
+				RefreshExternalScript(tab);
 			TrackScenePanels();
 		}
 	}

@@ -715,12 +715,16 @@ TEST_CASE("MarkChangedWhere marks what MarkChanged on each kept row marks", "[ec
 	batched.MarkChangedWhere<Position, Velocity, Tag>(keep);
 
 	for (size_t index = 0; index < singleEntities.size(); index++)
-		CHECK(single.Changed<Position>(singleEntities[index]) ==
-			  batched.Changed<Position>(batchedEntities[index]));
+		CHECK(
+			single.Changed<Position>(singleEntities[index]) ==
+			batched.Changed<Position>(batchedEntities[index])
+		);
 	const auto singleChanged = single.ChangedEntitiesOf<Position>();
 	const auto batchedChanged = batched.ChangedEntitiesOf<Position>();
-	CHECK(std::vector<Entity>(singleChanged.begin(), singleChanged.end()) ==
-		  std::vector<Entity>(batchedChanged.begin(), batchedChanged.end()));
+	CHECK(
+		std::vector<Entity>(singleChanged.begin(), singleChanged.end()) ==
+		std::vector<Entity>(batchedChanged.begin(), batchedChanged.end())
+	);
 	CHECK(
 		single.ComponentMutationVersion(positionId) - singleBefore ==
 		batched.ComponentMutationVersion(positionId) - batchedBefore

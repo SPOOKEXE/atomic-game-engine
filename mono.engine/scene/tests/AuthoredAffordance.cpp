@@ -83,7 +83,8 @@ namespace {
 		engine::ecs::Entity FarDoor;
 		engine::ecs::Entity Crate;
 
-		engine::ecs::Entity Place(engine::core::Vector3 centre, engine::scene::AuthoredAffordance affordance) {
+		engine::ecs::Entity
+		Place(engine::core::Vector3 centre, engine::scene::AuthoredAffordance affordance) {
 			engine::scene::PartDesc desc;
 			desc.Frame = engine::core::CFrame(centre);
 			desc.Size = engine::core::Vector3{2.0f, 2.0f, 2.0f};
@@ -100,8 +101,10 @@ namespace {
 			engine::scene::RegisterSceneClasses();
 			engine::scene::InstallServices(World);
 			Model = engine::scene::MakeCharacter(World, engine::scene::CharacterDesc{});
-			Door = Place({0.0f, 3.0f, 6.0f}, {Name("door/front"), AuthoredAffordanceKind::Interactable, true});
-			FarDoor = Place({0.0f, 3.0f, 40.0f}, {Name("door/far"), AuthoredAffordanceKind::Interactable, true});
+			Door =
+				Place({0.0f, 3.0f, 6.0f}, {Name("door/front"), AuthoredAffordanceKind::Interactable, true});
+			FarDoor =
+				Place({0.0f, 3.0f, 40.0f}, {Name("door/far"), AuthoredAffordanceKind::Interactable, true});
 			Crate = Place({4.0f, 1.0f, 0.0f}, {Name("cover/crate"), AuthoredAffordanceKind::Cover, true});
 		}
 	};
@@ -129,7 +132,10 @@ TEST_CASE("an interaction is accepted only within reach and is logged by id", "[
 	using namespace engine;
 	Neighbourhood world;
 	CHECK(scene::NearestInteractable(world.World, world.Model).Id == core::Name("door/front"));
-	CHECK(scene::Interact(world.World, world.Model, core::Name("door/far")) == scene::InteractionResult::OutOfRange);
+	CHECK(
+		scene::Interact(world.World, world.Model, core::Name("door/far")) ==
+		scene::InteractionResult::OutOfRange
+	);
 	CHECK(
 		scene::Interact(world.World, world.Model, core::Name("cover/crate")) ==
 		scene::InteractionResult::UnknownAffordance
@@ -137,7 +143,8 @@ TEST_CASE("an interaction is accepted only within reach and is logged by id", "[
 	CHECK_FALSE(world.World.Resource<scene::AffordanceInteractionLog>());
 
 	REQUIRE(
-		scene::Interact(world.World, world.Model, core::Name("door/front")) == scene::InteractionResult::Interacted
+		scene::Interact(world.World, world.Model, core::Name("door/front")) ==
+		scene::InteractionResult::Interacted
 	);
 	const auto *log = world.World.Resource<scene::AffordanceInteractionLog>();
 	REQUIRE(log);

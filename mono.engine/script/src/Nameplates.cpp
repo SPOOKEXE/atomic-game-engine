@@ -66,7 +66,8 @@ namespace engine::script {
 		std::vector<Pending> pending;
 		store.Each<const scene::PlayerIdentity>([&](Entity player, const scene::PlayerIdentity &identity) {
 			const Entity model = scene::CharacterOf(store, player);
-			if (model != ecs::NULL_ENTITY) pending.push_back({player, model, NameplateText(store, player, identity)});
+			if (model != ecs::NULL_ENTITY)
+				pending.push_back({player, model, NameplateText(store, player, identity)});
 		});
 		size_t touched = 0;
 		for (auto &row : pending) {
@@ -74,7 +75,8 @@ namespace engine::script {
 			if (plate == ecs::NULL_ENTITY) {
 				const Entity anchor = NameplateAnchor(store, row.Model);
 				if (anchor == ecs::NULL_ENTITY) continue;
-				if (MakeNameplate(store, row.Player, row.Model, anchor, std::move(row.Text)) != ecs::NULL_ENTITY)
+				if (MakeNameplate(store, row.Player, row.Model, anchor, std::move(row.Text)) !=
+					ecs::NULL_ENTITY)
 					++touched;
 				continue;
 			}

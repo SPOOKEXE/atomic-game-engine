@@ -55,11 +55,14 @@ namespace {
 
 	// Loads the scene as a host that also draws the screen, so the companion
 	// runs and owns the handlers on the player's copy of the HUD.
-	std::shared_ptr<engine::script::Runtime> LoadWithClient(Store &store, Scheduler &systems, std::string &error) {
+	std::shared_ptr<engine::script::Runtime>
+	LoadWithClient(Store &store, Scheduler &systems, std::string &error) {
 		std::shared_ptr<engine::script::Runtime> runtime;
 		engine::script::RuntimeLimits limits;
 		limits.Role = engine::script::HostRole::OfBoth();
-		if (!engine::examples::LoadScene(store, systems, ExamplePath("Interface.luau"), error, &runtime, &limits))
+		if (!engine::examples::LoadScene(
+				store, systems, ExamplePath("Interface.luau"), error, &runtime, &limits
+			))
 			return nullptr;
 		return runtime;
 	}
@@ -99,7 +102,10 @@ namespace {
 	}
 }
 
-TEST_CASE("the interface HUD card builds, connects its buttons and closes alone", "[examples][scene][gui][interface]") {
+TEST_CASE(
+	"the interface HUD card builds, connects its buttons and closes alone",
+	"[examples][scene][gui][interface]"
+) {
 	const StagedAssets assets;
 	Store store("interface");
 	Scheduler systems;
@@ -169,7 +175,10 @@ TEST_CASE("the interface HUD card builds, connects its buttons and closes alone"
 	CHECK(store.Get<engine::gui::Resolved>(panel)->Rendered);
 }
 
-TEST_CASE("the interface controls panel mounts labels, images and emulated buttons", "[examples][scene][gui][interface]") {
+TEST_CASE(
+	"the interface controls panel mounts labels, images and emulated buttons",
+	"[examples][scene][gui][interface]"
+) {
 	const StagedAssets assets;
 	Store store("interface_controls");
 	Scheduler systems;
@@ -218,7 +227,10 @@ TEST_CASE("the interface controls panel mounts labels, images and emulated butto
 	CHECK(placed->AbsolutePosition.Y == Approx(720.0f - 16.0f - 340.0f));
 }
 
-TEST_CASE("the interface world carries surface, billboard and nested viewport collectors", "[examples][scene][gui][interface]") {
+TEST_CASE(
+	"the interface world carries surface, billboard and nested viewport collectors",
+	"[examples][scene][gui][interface]"
+) {
 	const StagedAssets assets;
 	Store store("interface_world");
 	Scheduler systems;
@@ -280,7 +292,10 @@ TEST_CASE("the interface world carries surface, billboard and nested viewport co
 	CHECK(placed->AbsoluteSize.Y == Approx(360.0f));
 }
 
-TEST_CASE("the interface player list names everybody in each player's own PlayerGui", "[examples][scene][players][interface]") {
+TEST_CASE(
+	"the interface player list names everybody in each player's own PlayerGui",
+	"[examples][scene][players][interface]"
+) {
 	// The panel is built into each player's own `PlayerGui` rather than into
 	// `StarterGui`, because `gui::ResetPlayerGui` clones the template at spawn
 	// and a list built there is stale for ever after.
@@ -312,7 +327,8 @@ TEST_CASE("the interface player list names everybody in each player's own Player
 	REQUIRE(active != nullptr);
 	REQUIRE(active->Entity != NULL_ENTITY);
 	store.Set<engine::scene::Transform>(
-		active->Entity, engine::scene::Transform{engine::core::CFrame(engine::core::Vector3{18.0f, 9.0f, -24.0f})}
+		active->Entity,
+		engine::scene::Transform{engine::core::CFrame(engine::core::Vector3{18.0f, 9.0f, -24.0f})}
 	);
 	systems.Tick(store, 1.0f / 60.0f);
 

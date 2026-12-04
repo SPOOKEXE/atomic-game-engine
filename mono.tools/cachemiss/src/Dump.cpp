@@ -115,7 +115,13 @@ namespace cachemiss {
 			const auto &a = before[label];
 			const auto &b = after[label];
 			if (a.size() != b.size()) {
-				changes.push_back({label, 0, "", std::to_string(a.size()) + " entries", std::to_string(b.size()) + " entries"});
+				changes.push_back(
+					{label,
+					 0,
+					 "",
+					 std::to_string(a.size()) + " entries",
+					 std::to_string(b.size()) + " entries"}
+				);
 				continue;
 			}
 			for (size_t i = 0; i < a.size(); ++i) {
@@ -199,8 +205,9 @@ namespace cachemiss {
 		}
 		const std::string_view tail = name.substr(dot + 1);
 		// 20261204_153500_546579
-		if (tail.size() < 15 || tail[8] != '_' ||
-			!std::all_of(tail.begin(), tail.end(), [](unsigned char c) { return std::isdigit(c) || c == '_'; })) {
+		if (tail.size() < 15 || tail[8] != '_' || !std::all_of(tail.begin(), tail.end(), [](unsigned char c) {
+				return std::isdigit(c) || c == '_';
+			})) {
 			return false;
 		}
 		object = std::string(name.substr(0, dot));
@@ -217,7 +224,8 @@ namespace cachemiss {
 			return label + " (precompiled header bytes differ)";
 		}
 		if (label.ends_with("include")) {
-			return label + " " + (change.Subject.empty() ? "#" + std::to_string(change.Index) : change.Subject);
+			return label + " " +
+				   (change.Subject.empty() ? "#" + std::to_string(change.Index) : change.Subject);
 		}
 		if (label.ends_with("/arg") || label.ends_with("/object file") || label.ends_with("/cc_mtime") ||
 			label.ends_with("/path exists")) {
@@ -256,8 +264,8 @@ namespace cachemiss {
 		});
 
 		std::ostringstream out;
-		out << m_Pairs << " compile pair(s), " << m_Stable << " with identical inputs, " << (m_Pairs - m_Stable)
-			<< " with a changed key\n";
+		out << m_Pairs << " compile pair(s), " << m_Stable << " with identical inputs, "
+			<< (m_Pairs - m_Stable) << " with a changed key\n";
 		for (const auto &[cause, tally] : ranked) {
 			out << "\n" << tally->Objects << "  " << cause << "\n";
 			for (const std::string &example : tally->Examples) {

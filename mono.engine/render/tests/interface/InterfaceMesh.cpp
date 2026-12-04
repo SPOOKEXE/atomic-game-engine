@@ -73,9 +73,9 @@ TEST_CASE("an interface past 65,535 vertices keeps every quad", "[render][interf
 	engine::gui::DrawList list;
 	constexpr size_t QUADS = 20000;
 	for (size_t index = 0; index < QUADS; index++) {
-		list.Commands.push_back(
-			Rectangle(static_cast<float>(index % 400) * 2.0f, static_cast<float>(index / 400) * 2.0f, 1.0f, 1.0f)
-		);
+		list.Commands.push_back(Rectangle(
+			static_cast<float>(index % 400) * 2.0f, static_cast<float>(index / 400) * 2.0f, 1.0f, 1.0f
+		));
 	}
 	InterfaceMesh mesh;
 	mesh.Build(list, atlas);

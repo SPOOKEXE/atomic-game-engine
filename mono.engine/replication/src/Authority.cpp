@@ -776,9 +776,9 @@ namespace engine::replication {
 			// mutation epoch, which also moves on writes, is the safe key. The top
 			// bit keeps the two counters from ever comparing equal.
 			const uint64_t membershipEpoch = store.ComponentMembershipVersion(crossing.Id);
-			const uint64_t membership = membershipEpoch != 0
-											? (membershipEpoch | (uint64_t{1} << 63))
-											: (store.ComponentMutationVersion(crossing.Id) & ~(uint64_t{1} << 63));
+			const uint64_t membership =
+				membershipEpoch != 0 ? (membershipEpoch | (uint64_t{1} << 63))
+									 : (store.ComponentMutationVersion(crossing.Id) & ~(uint64_t{1} << 63));
 			if (crossing.CarrierStoreIdentity != store.Identity() || crossing.CarrierVersion != membership) {
 				std::vector<uint64_t> carriers;
 				if (current)
@@ -882,7 +882,8 @@ namespace engine::replication {
 								} else {
 									for (int step = 0; step < 8 && cursor != end && *cursor < id; ++step)
 										++cursor;
-									if (cursor != end && *cursor < id) cursor = std::lower_bound(cursor, end, id);
+									if (cursor != end && *cursor < id)
+										cursor = std::lower_bound(cursor, end, id);
 								}
 								return cursor != end && *cursor == id;
 							};
@@ -979,13 +980,17 @@ namespace engine::replication {
 					const ecs::Entity entity = run.Entities[row];
 					if (suppressor.IsValid() && store.HasComponent(entity, suppressor)) continue;
 					PoseRow pose{entity.Id, {}};
-					if (EncodePose(*crossing.Descriptor, run.Values + row * crossing.Descriptor->Size, pose.Code))
+					if (EncodePose(
+							*crossing.Descriptor, run.Values + row * crossing.Descriptor->Size, pose.Code
+						))
 						crossing.Poses.push_back(pose);
 				}
 			}
-			std::sort(crossing.Poses.begin(), crossing.Poses.end(), [](const PoseRow &left, const PoseRow &right) {
-				return left.Entity < right.Entity;
-			});
+			std::sort(
+				crossing.Poses.begin(), crossing.Poses.end(), [](const PoseRow &left, const PoseRow &right) {
+					return left.Entity < right.Entity;
+				}
+			);
 		}
 	}
 
@@ -1441,7 +1446,8 @@ namespace engine::replication {
 		return {writer.Bytes().begin(), writer.Bytes().end()};
 	}
 
-	void Authority::BeginSnapshot(Lane &lane, ClientId handle, Client &client, ecs::Store &store, uint64_t tick) {
+	void
+	Authority::BeginSnapshot(Lane &lane, ClientId handle, Client &client, ecs::Store &store, uint64_t tick) {
 		StageSchemas(client, store, lane.Visible);
 		client.SchemaRevision = SchemaRevision;
 		// **Both blobs are taken at one tick, from one world, in one call.** The
@@ -2776,7 +2782,12 @@ namespace engine::replication {
 		sent.Entity = entity.Id;
 		sent.Bind = !slot.Bound;
 		WritePose(
-			into, sent.Slot, sent.Code, slot.HasBase ? &slot.Base : nullptr, age, sent.Bind ? entity : ecs::Entity{}
+			into,
+			sent.Slot,
+			sent.Code,
+			slot.HasBase ? &slot.Base : nullptr,
+			age,
+			sent.Bind ? entity : ecs::Entity{}
 		);
 		lane.Poses.push_back(sent);
 		return static_cast<uint32_t>(lane.Poses.size() - 1);

@@ -430,7 +430,9 @@ namespace engine::replication {
 		//
 		// The world blob still follows with everything, exactly as with
 		// `SetPreface`; the preface only decides what arrives first.
-		void SetJoinNearness(std::function<float(ClientId, ecs::Entity, const ecs::Store &)> nearness, size_t count);
+		void SetJoinNearness(
+			std::function<float(ClientId, ecs::Entity, const ecs::Store &)> nearness, size_t count
+		);
 
 		// Decides what to do with a client's identity claim.
 		//

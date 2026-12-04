@@ -79,7 +79,8 @@ TEST_CASE("a changed flag keeps both values in its cause", "[cachemiss]") {
 TEST_CASE("a changed header is named from the depfile, in depend-mode order", "[cachemiss]") {
 	auto older = ParseInputText(Dump(A, A, "-O0"));
 	auto newer = ParseInputText(Dump(A, B, "-O0"));
-	const std::vector<std::string> prerequisites = ReadDepfile("o.o: src/A.cpp \\\n /usr/include/x.h gen/Version.hpp\n");
+	const std::vector<std::string> prerequisites =
+		ReadDepfile("o.o: src/A.cpp \\\n /usr/include/x.h gen/Version.hpp\n");
 	NameIncludes(older, prerequisites);
 	NameIncludes(newer, prerequisites);
 

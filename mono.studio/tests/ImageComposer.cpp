@@ -713,7 +713,9 @@ TEST_CASE("a PBR set bakes each output named after a slot into that slot", "[stu
 	CHECK_FALSE(studio::ApplyImageComposerSet(state, host));
 }
 
-TEST_CASE("the materials hall's galaxy graph opens and evaluates in the composer", "[studio][imagecomposer]") {
+TEST_CASE(
+	"the materials hall's galaxy graph opens and evaluates in the composer", "[studio][imagecomposer]"
+) {
 	const auto script = engine::core::Paths::Base().parent_path() / "assets/examples/scripts/Materials.luau";
 	std::ifstream file(script);
 	REQUIRE(file.good());
@@ -725,9 +727,11 @@ TEST_CASE("the materials hall's galaxy graph opens and evaluates in the composer
 	REQUIRE(end != std::string::npos);
 	Document document;
 	engine::imagegraph::Diagnostic diagnostic;
-	REQUIRE(engine::imagegraph::Read(
-		text.substr(begin + opening.size(), end - begin - opening.size()), document, diagnostic
-	));
+	REQUIRE(
+		engine::imagegraph::Read(
+			text.substr(begin + opening.size(), end - begin - opening.size()), document, diagnostic
+		)
+	);
 	studio::ImageComposerState state;
 	studio::InitialiseImageComposer(state);
 	INFO(diagnostic.Message);

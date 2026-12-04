@@ -380,7 +380,9 @@ TEST_CASE("a mesh edited after publication is rebuilt from the same artifact", "
 	const std::array<uint64_t, 1> tickets{Ready(jobs, fixture.Store, target.Scope)};
 	REQUIRE(jobs.PublishBatch(fixture.Store, tickets, fixture.Store.Time().Tick));
 	REQUIRE(
-		script::MaterializePublishedProceduralRegions(fixture.Store, std::span(&target, 1), fixture.Diagnostic)
+		script::MaterializePublishedProceduralRegions(
+			fixture.Store, std::span(&target, 1), fixture.Diagnostic
+		)
 	);
 	const auto positions = fixture.Store.Get<scene::EditableMesh>(target.Mesh)->Positions;
 	scene::EditableMeshUpdate wipe;
@@ -393,7 +395,9 @@ TEST_CASE("a mesh edited after publication is rebuilt from the same artifact", "
 	REQUIRE(fixture.Store.Get<scene::EditableMesh>(target.Mesh)->Positions.empty());
 	fixture.Rebind(target);
 	REQUIRE(
-		script::MaterializePublishedProceduralRegions(fixture.Store, std::span(&target, 1), fixture.Diagnostic)
+		script::MaterializePublishedProceduralRegions(
+			fixture.Store, std::span(&target, 1), fixture.Diagnostic
+		)
 	);
 	CHECK(fixture.Store.Get<scene::EditableMesh>(target.Mesh)->Positions == positions);
 }
@@ -407,11 +411,15 @@ TEST_CASE("a mesh showing one region refuses another region's publication", "[pr
 	const auto digest = fixture.Store.Get<script::ProceduralSceneRegion>(target.Mesh)->ArtifactDigest;
 	jobs.ClearCompletions();
 	script::ProceduralSceneTarget other;
-	REQUIRE(script::BindProceduralSceneTarget(
-		fixture.Store, SCOPES[1], target.Mesh, target.Part, other, fixture.Diagnostic
-	));
+	REQUIRE(
+		script::BindProceduralSceneTarget(
+			fixture.Store, SCOPES[1], target.Mesh, target.Part, other, fixture.Diagnostic
+		)
+	);
 	const std::array<uint64_t, 1> second{Ready(jobs, fixture.Store, SCOPES[1])};
-	CHECK_FALSE(jobs.PublishSceneBatch(fixture.Store, second, std::span(&other, 1), fixture.Store.Time().Tick));
+	CHECK_FALSE(
+		jobs.PublishSceneBatch(fixture.Store, second, std::span(&other, 1), fixture.Store.Time().Tick)
+	);
 	CHECK(jobs.LastDiagnostic().Field == "scene.region_owner");
 	CHECK(fixture.Store.Get<script::ProceduralSceneRegion>(target.Mesh)->ArtifactDigest == digest);
 }

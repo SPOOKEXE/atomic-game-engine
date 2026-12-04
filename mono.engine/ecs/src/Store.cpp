@@ -1700,7 +1700,11 @@ namespace engine::ecs {
 	}
 
 	void Store::MarkChangedWhereRaw(
-		ComponentId component, ComponentId with, ComponentId without, bool (*keep)(void *, Entity), void *context
+		ComponentId component,
+		ComponentId with,
+		ComponentId without,
+		bool (*keep)(void *, Entity),
+		void *context
 	) {
 		RequireOwningThread("MarkChangedWhere");
 		if (!component.IsValid()) return;

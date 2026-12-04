@@ -106,8 +106,13 @@ namespace engine::gui::detail {
 
 		// A link instance under `canvas` carrying `wire`, made the way
 		// `ConnectNodePorts` makes one, with its look and waypoints.
-		Entity MakeLink(ecs::Store &store, Entity canvas, const NodeCanvasLink &wire,
-						const NodeCanvasLinkStyle &style, const std::vector<NodeCanvasWaypoint> &waypoints) {
+		Entity MakeLink(
+			ecs::Store &store,
+			Entity canvas,
+			const NodeCanvasLink &wire,
+			const NodeCanvasLinkStyle &style,
+			const std::vector<NodeCanvasWaypoint> &waypoints
+		) {
 			RegisterGuiClasses();
 			const bool local = Local(store, canvas);
 			const Entity link = local ? store.CreatePredictedInstance(GuiClass("NodeCanvasLink"), "Link")
@@ -125,8 +130,9 @@ namespace engine::gui::detail {
 				return ecs::NULL_ENTITY;
 			}
 			for (const NodeCanvasWaypoint &point : waypoints) {
-				const Entity made = local ? store.CreatePredictedInstance(GuiClass("NodeCanvasWaypoint"), "Waypoint")
-										  : store.CreateInstance(GuiClass("NodeCanvasWaypoint"), "Waypoint");
+				const Entity made =
+					local ? store.CreatePredictedInstance(GuiClass("NodeCanvasWaypoint"), "Waypoint")
+						  : store.CreateInstance(GuiClass("NodeCanvasWaypoint"), "Waypoint");
 				if (made == ecs::NULL_ENTITY) {
 					continue;
 				}
@@ -432,10 +438,9 @@ namespace engine::gui::detail {
 		// Wires by value, as a multiset difference both ways.
 		std::vector<EditedWire> remaining = after.Links;
 		for (const EditedWire &wire : before.Links) {
-			const auto match =
-				std::find_if(remaining.begin(), remaining.end(), [&](const EditedWire &other) {
-					return SameLink(wire.Link, other.Link) && SameRoute(wire, other);
-				});
+			const auto match = std::find_if(remaining.begin(), remaining.end(), [&](const EditedWire &other) {
+				return SameLink(wire.Link, other.Link) && SameRoute(wire, other);
+			});
 			if (match != remaining.end()) {
 				remaining.erase(match);
 			} else {
@@ -686,7 +691,8 @@ namespace engine::gui::detail {
 	namespace {
 		// A logical point as the canvas's node coordinates and as the layout
 		// space its children resolve in.
-		bool CanvasPoints(const ecs::Store &store, Entity canvas, Vector2 point, Vector2 &nodes, Vector2 &layout) {
+		bool
+		CanvasPoints(const ecs::Store &store, Entity canvas, Vector2 point, Vector2 &nodes, Vector2 &layout) {
 			const NodeCanvas *view = store.Get<NodeCanvas>(canvas);
 			const Resolved *frame = store.Get<Resolved>(canvas);
 			if (view == nullptr || frame == nullptr || !(view->Zoom > 0.0f)) {
@@ -739,7 +745,8 @@ namespace engine::gui::detail {
 			const NodeCanvasMenu menu = OpenMenu;
 			OpenMenu = {};
 			const Resolved *where = store.Get<Resolved>(menu.Widget);
-			if (menu.Canvas == canvas && where != nullptr && store.Get<NodeCanvasWidget>(menu.Widget) != nullptr) {
+			if (menu.Canvas == canvas && where != nullptr &&
+				store.Get<NodeCanvasWidget>(menu.Widget) != nullptr) {
 				const NodeCanvasWidget &open = *store.Get<NodeCanvasWidget>(menu.Widget);
 				const std::vector<std::string_view> options = NodeCanvasWidgetOptions(open);
 				const size_t count = NodeCanvasMenuCount(open);
@@ -794,7 +801,9 @@ namespace engine::gui::detail {
 				// The swatch opens the palette; the hex beside it is typed.
 				const Resolved *where = store.Get<Resolved>(found);
 				if (where != nullptr &&
-					NodeCanvasSwatchRect(Rect{where->AbsolutePosition, where->AbsolutePosition + where->AbsoluteSize})
+					NodeCanvasSwatchRect(
+						Rect{where->AbsolutePosition, where->AbsolutePosition + where->AbsoluteSize}
+					)
 						.Contains(layout)) {
 					return take(ItemKind::Dropdown, false);
 				}
@@ -815,11 +824,14 @@ namespace engine::gui::detail {
 		if (widget == nullptr || where == nullptr || !(widget->Maximum > widget->Minimum)) {
 			return;
 		}
-		const Rect track = NodeCanvasSliderTrack(Rect{where->AbsolutePosition, where->AbsolutePosition + where->AbsoluteSize});
+		const Rect track = NodeCanvasSliderTrack(
+			Rect{where->AbsolutePosition, where->AbsolutePosition + where->AbsoluteSize}
+		);
 		if (!(track.Width() > 0.0f)) {
 			return;
 		}
-		const double amount = std::clamp(static_cast<double>((layout.X - track.Min.X) / track.Width()), 0.0, 1.0);
+		const double amount =
+			std::clamp(static_cast<double>((layout.X - track.Min.X) / track.Width()), 0.0, 1.0);
 		const double value =
 			FitNodeCanvasWidgetValue(*widget, widget->Minimum + amount * (widget->Maximum - widget->Minimum));
 		if (value != widget->Value) {
@@ -870,11 +882,13 @@ namespace engine::gui::detail {
 			if (widget == nullptr || view == nullptr || !(view->Zoom > 0.0f)) {
 				return true;
 			}
-			const double each = widget->Step > 0.0				  ? widget->Step
-								: widget->Maximum > widget->Minimum ? (widget->Maximum - widget->Minimum) / 200.0
-																	: 0.1;
+			const double each = widget->Step > 0.0 ? widget->Step
+								: widget->Maximum > widget->Minimum
+									? (widget->Maximum - widget->Minimum) / 200.0
+									: 0.1;
 			const double travel = static_cast<double>((point.X - press.Start.X) / view->Zoom);
-			const double value = FitNodeCanvasWidgetValue(*widget, press.StartValue + std::round(travel) * each);
+			const double value =
+				FitNodeCanvasWidgetValue(*widget, press.StartValue + std::round(travel) * each);
 			if (value != widget->Value) {
 				NodeCanvasWidget *scrubbed = store.GetMutable<NodeCanvasWidget>(press.Item);
 				scrubbed->Value = value;
@@ -897,7 +911,8 @@ namespace engine::gui::detail {
 	) {
 		const ItemPress press = *Item;
 		Item.reset();
-		if (press.Kind == ItemKind::Waypoint && press.Travelled && PressSnapshot && store.Alive(press.Canvas)) {
+		if (press.Kind == ItemKind::Waypoint && press.Travelled && PressSnapshot &&
+			store.Alive(press.Canvas)) {
 			Commit(store, SessionOf(press.Canvas), *PressSnapshot, PressSelection);
 		}
 		PressSnapshot.reset();
@@ -967,7 +982,8 @@ namespace engine::gui::detail {
 			return ecs::NULL_ENTITY;
 		}
 		const NodeCanvasIndex index(store, canvas);
-		const Resolved *from = store.Get<Resolved>(index.Port(wire->FromNode, wire->FromPort, wire->FromDirection));
+		const Resolved *from =
+			store.Get<Resolved>(index.Port(wire->FromNode, wire->FromPort, wire->FromDirection));
 		const Resolved *to = store.Get<Resolved>(index.Port(wire->ToNode, wire->ToPort, wire->ToDirection));
 		if (from == nullptr || to == nullptr) {
 			return ecs::NULL_ENTITY;
@@ -975,7 +991,9 @@ namespace engine::gui::detail {
 		// The stops the route passes, in node coordinates, and the stretch
 		// between two of them the press is nearest.
 		std::vector<Entity> waypoints;
-		std::vector<Vector2> stops{from->AbsolutePosition + from->AbsoluteSize * 0.5f - frame->AbsolutePosition};
+		std::vector<Vector2> stops{
+			from->AbsolutePosition + from->AbsoluteSize * 0.5f - frame->AbsolutePosition
+		};
 		store.EachChild(link, [&](Entity child) {
 			if (const NodeCanvasWaypoint *waypoint = store.Get<NodeCanvasWaypoint>(child)) {
 				waypoints.push_back(child);

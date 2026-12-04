@@ -79,9 +79,15 @@ namespace engine::physics {
 				spatial::CastRay(*index.Tree, ray, maxDistance, mask, visit);
 			} else if (index.Statics != nullptr) {
 				const PhysicsWorld &world = *index.Statics;
-				spatial::CastRay(*index.Grid, ray, maxDistance, mask, [&](const spatial::Proxy &proxy, float entry, float reach) {
-					return StaleStatic(world, proxy.Id) ? reach : visit(proxy, entry, reach);
-				});
+				spatial::CastRay(
+					*index.Grid,
+					ray,
+					maxDistance,
+					mask,
+					[&](const spatial::Proxy &proxy, float entry, float reach) {
+						return StaleStatic(world, proxy.Id) ? reach : visit(proxy, entry, reach);
+					}
+				);
 				spatial::CastRay(PipelineInternals::KinematicIndex(world), ray, maxDistance, mask, visit);
 			} else {
 				spatial::CastRay(*index.Grid, ray, maxDistance, mask, visit);

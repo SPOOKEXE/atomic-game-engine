@@ -49,8 +49,8 @@ namespace cachemiss {
 	// A Makefile depfile's prerequisites, in order, without the target.
 	std::vector<std::string> ReadDepfile(std::string_view text);
 
-	// `<object>.<YYYYMMDD_HHMMSS_micro>.ccache-input-text` into the object path
-	// and its stamp. False for any other name.
+	// Splits a dump name (object, timestamp, then .ccache-input-text) into the
+	// object path and its stamp. False for any other name.
 	bool SplitDumpName(std::string_view name, std::string &object, std::string &stamp);
 
 	// The grouping key for a report: what to fix, not the object it hit.
@@ -64,17 +64,21 @@ namespace cachemiss {
 	};
 
 	class Report {
-	public:
+	  public:
 		explicit Report(size_t examples = 3) : m_Examples(examples) {}
 
 		// One object's consecutive pair of dumps. Identical dumps count as stable.
 		void Add(const std::string &object, const std::vector<Change> &changes);
 
-		size_t Pairs() const { return m_Pairs; }
-		size_t Stable() const { return m_Stable; }
+		size_t Pairs() const {
+			return m_Pairs;
+		}
+		size_t Stable() const {
+			return m_Stable;
+		}
 		std::string Text() const;
 
-	private:
+	  private:
 		size_t m_Examples;
 		size_t m_Pairs = 0;
 		size_t m_Stable = 0;

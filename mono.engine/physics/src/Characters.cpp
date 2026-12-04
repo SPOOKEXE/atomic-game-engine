@@ -512,12 +512,7 @@ namespace engine::physics {
 			// box, which the zero-fraction skip below then throws away: so a
 			// script-built heightfield clipped nothing at all, and a walk into a
 			// mountainside went into the mountainside.
-			return WalkIndex{
-				world,
-				&records,
-				&candidates,
-				scene::CollisionShapesOf(store)
-			};
+			return WalkIndex{world, &records, &candidates, scene::CollisionShapesOf(store)};
 		}
 
 		// What one clipped walk did.
@@ -804,8 +799,9 @@ namespace engine::physics {
 						// Rising faster already (a jump) is left alone.
 						const float pressing = -walk.Dot(ahead->Normal);
 						if (pressing > 1e-4f &&
-							scene::ActiveAffordance(reader, ahead->Owner, scene::AuthoredAffordanceKind::Climbable) !=
-								nullptr) {
+							scene::ActiveAffordance(
+								reader, ahead->Owner, scene::AuthoredAffordanceKind::Climbable
+							) != nullptr) {
 							linear.Y = std::max(linear.Y, pressing);
 							climbed = ahead->Owner;
 						}

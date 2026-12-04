@@ -132,8 +132,8 @@ namespace pose_lane_test {
 				peer->Late.clear();
 				for (const std::vector<std::byte> &message : Authority_.Outgoing(peer->Handle)) {
 					peer->Bytes += message.size();
-					const bool delta =
-						engine::replication::PeekMessageKind(message) == engine::replication::MessageKind::Delta;
+					const bool delta = engine::replication::PeekMessageKind(message) ==
+									   engine::replication::MessageKind::Delta;
 					if (peer.get() == Lane && delta && Random() % 100 < static_cast<uint32_t>(drop)) continue;
 					if (peer.get() == Lane && delta && Random() % 100 < static_cast<uint32_t>(delay)) {
 						peer->Late.push_back(message);
@@ -355,9 +355,7 @@ TEST_CASE("pose slots refuse malformed entries and skip unresolved ones", "[repl
 		engine::replication::WritePose(bind, 0, high, nullptr, 0, Entity{42});
 		REQUIRE(slots.Read(bind.Bytes(), 1, 10, entities, codes, missed));
 		// Header: delta, age 1, narrow; then +100 on the first axis.
-		const std::byte entry[] = {
-			std::byte{0}, std::byte{0x10}, std::byte{100}, std::byte{0}, std::byte{0}
-		};
+		const std::byte entry[] = {std::byte{0}, std::byte{0x10}, std::byte{100}, std::byte{0}, std::byte{0}};
 		CHECK_FALSE(slots.Read(entry, 1, 11, entities, codes, missed));
 	}
 

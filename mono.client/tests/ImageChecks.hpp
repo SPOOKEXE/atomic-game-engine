@@ -285,7 +285,6 @@ namespace client::tests {
 					leave = std::min(leave, std::max(first, second));
 				}
 				if (!intersects || enter > leave || enter <= 0 || enter > 1) continue;
-				const auto localHit = origin + enter * direction;
 				if (route && route->Aperture) {
 					const auto &aperture = *route->Aperture;
 					const auto eyeDirection = glm::vec3(farPoint - nearPoint);

@@ -170,9 +170,7 @@ namespace engine::script {
 		ecs::Components::Register<NpcPerception>(
 			"script.NpcPerception", WriteNpcPerceptions, ReadNpcPerceptions, 13
 		);
-		ecs::Components::Register<NpcBehaviour>(
-			"script.NpcBehaviour", WriteNpcBehaviours, ReadNpcBehaviours
-		);
+		ecs::Components::Register<NpcBehaviour>("script.NpcBehaviour", WriteNpcBehaviours, ReadNpcBehaviours);
 		ecs::Components::Register<NpcCadencePending>(
 			"script.NpcCadencePending", WriteNpcPending, ReadNpcPending
 		);

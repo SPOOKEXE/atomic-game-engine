@@ -17,8 +17,8 @@ namespace engine::gui {
 
 	std::span<const std::string_view> NodeCanvasIconNames() {
 		static constexpr std::array<std::string_view, 20> NAMES{
-			"dot",	 "robot", "eye",   "wave",   "math", "number", "text",	"image", "gear",   "play",
-			"clock", "bolt",  "box",   "code",   "check", "filter", "branch", "globe", "layers", "flag",
+			"dot",	 "robot", "eye", "wave", "math",  "number", "text",	  "image", "gear",	 "play",
+			"clock", "bolt",  "box", "code", "check", "filter", "branch", "globe", "layers", "flag",
 		};
 		return NAMES;
 	}
@@ -91,7 +91,8 @@ namespace engine::gui::detail {
 		}};
 
 		bool Typed(NodeWidgetKind kind) {
-			return kind == NodeWidgetKind::Number || kind == NodeWidgetKind::Text || kind == NodeWidgetKind::Color;
+			return kind == NodeWidgetKind::Number || kind == NodeWidgetKind::Text ||
+				   kind == NodeWidgetKind::Color;
 		}
 
 		const NodeCanvasNodeStyle &StyleOf(const ecs::Store &store, Entity node) {
@@ -135,7 +136,9 @@ namespace engine::gui::detail {
 				return static_cast<int>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f));
 			};
 			char text[16];
-			std::snprintf(text, sizeof(text), "#%02X%02X%02X", channel(colour.R), channel(colour.G), channel(colour.B));
+			std::snprintf(
+				text, sizeof(text), "#%02X%02X%02X", channel(colour.R), channel(colour.G), channel(colour.B)
+			);
 			return text;
 		}
 
@@ -269,7 +272,9 @@ namespace engine::gui::detail {
 				)};
 			}
 			if (name == "math") {
-				return {IconLine({{0.78f, 0.15f}, {0.22f, 0.15f}, {0.55f, 0.5f}, {0.22f, 0.85f}, {0.78f, 0.85f}})};
+				return {
+					IconLine({{0.78f, 0.15f}, {0.22f, 0.15f}, {0.55f, 0.5f}, {0.22f, 0.85f}, {0.78f, 0.85f}})
+				};
 			}
 			if (name == "number") {
 				return {
@@ -284,7 +289,9 @@ namespace engine::gui::detail {
 			}
 			if (name == "image") {
 				return {
-					IconLine({{0.12f, 0.18f}, {0.88f, 0.18f}, {0.88f, 0.82f}, {0.12f, 0.82f}, {0.12f, 0.18f}}),
+					IconLine(
+						{{0.12f, 0.18f}, {0.88f, 0.18f}, {0.88f, 0.82f}, {0.12f, 0.82f}, {0.12f, 0.18f}}
+					),
 					IconLine({{0.12f, 0.72f}, {0.38f, 0.45f}, {0.58f, 0.65f}, {0.7f, 0.54f}, {0.88f, 0.72f}}),
 					IconSpot({0.66f, 0.36f}, 0.07f),
 				};
@@ -296,7 +303,9 @@ namespace engine::gui::detail {
 					for (size_t index = 0; index < made.size(); index++) {
 						const float angle = static_cast<float>(index) * CHROME_PI / 3.0f;
 						const Vector2 direction{std::cos(angle), std::sin(angle)};
-						made[index] = {Vector2{0.5f, 0.5f} + direction * 0.3f, Vector2{0.5f, 0.5f} + direction * 0.44f};
+						made[index] = {
+							Vector2{0.5f, 0.5f} + direction * 0.3f, Vector2{0.5f, 0.5f} + direction * 0.44f
+						};
 					}
 					return made;
 				}();
@@ -309,14 +318,32 @@ namespace engine::gui::detail {
 				return {IconLine({{0.28f, 0.16f}, {0.82f, 0.5f}, {0.28f, 0.84f}, {0.28f, 0.16f}})};
 			}
 			if (name == "clock") {
-				return {IconRing({0.5f, 0.5f}, 0.38f), IconLine({{0.5f, 0.24f}, {0.5f, 0.5f}, {0.68f, 0.62f}})};
+				return {
+					IconRing({0.5f, 0.5f}, 0.38f), IconLine({{0.5f, 0.24f}, {0.5f, 0.5f}, {0.68f, 0.62f}})
+				};
 			}
 			if (name == "bolt") {
-				return {IconLine({{0.6f, 0.08f}, {0.25f, 0.55f}, {0.5f, 0.55f}, {0.4f, 0.92f}, {0.75f, 0.42f}, {0.5f, 0.42f}, {0.6f, 0.08f}})};
+				return {IconLine(
+					{{0.6f, 0.08f},
+					 {0.25f, 0.55f},
+					 {0.5f, 0.55f},
+					 {0.4f, 0.92f},
+					 {0.75f, 0.42f},
+					 {0.5f, 0.42f},
+					 {0.6f, 0.08f}}
+				)};
 			}
 			if (name == "box") {
 				return {
-					IconLine({{0.5f, 0.1f}, {0.88f, 0.3f}, {0.88f, 0.72f}, {0.5f, 0.92f}, {0.12f, 0.72f}, {0.12f, 0.3f}, {0.5f, 0.1f}}),
+					IconLine(
+						{{0.5f, 0.1f},
+						 {0.88f, 0.3f},
+						 {0.88f, 0.72f},
+						 {0.5f, 0.92f},
+						 {0.12f, 0.72f},
+						 {0.12f, 0.3f},
+						 {0.5f, 0.1f}}
+					),
 					IconLine({{0.12f, 0.3f}, {0.5f, 0.5f}, {0.88f, 0.3f}}),
 					IconLine({{0.5f, 0.5f}, {0.5f, 0.92f}}),
 				};
@@ -332,7 +359,15 @@ namespace engine::gui::detail {
 				return {IconLine({{0.15f, 0.52f}, {0.4f, 0.76f}, {0.86f, 0.26f}})};
 			}
 			if (name == "filter") {
-				return {IconLine({{0.1f, 0.18f}, {0.9f, 0.18f}, {0.58f, 0.55f}, {0.58f, 0.86f}, {0.42f, 0.78f}, {0.42f, 0.55f}, {0.1f, 0.18f}})};
+				return {IconLine(
+					{{0.1f, 0.18f},
+					 {0.9f, 0.18f},
+					 {0.58f, 0.55f},
+					 {0.58f, 0.86f},
+					 {0.42f, 0.78f},
+					 {0.42f, 0.55f},
+					 {0.1f, 0.18f}}
+				)};
 			}
 			if (name == "branch") {
 				return {
@@ -361,14 +396,17 @@ namespace engine::gui::detail {
 			if (name == "flag") {
 				return {
 					IconLine({{0.22f, 0.9f}, {0.22f, 0.1f}}),
-					IconLine({{0.22f, 0.14f}, {0.82f, 0.14f}, {0.68f, 0.33f}, {0.82f, 0.52f}, {0.22f, 0.52f}}),
+					IconLine(
+						{{0.22f, 0.14f}, {0.82f, 0.14f}, {0.68f, 0.33f}, {0.82f, 0.52f}, {0.22f, 0.52f}}
+					),
 				};
 			}
 			return {};
 		}
 
 		// The glyph at the right of the header that says what the work did.
-		void StateGlyph(DrawList &out, DrawCommand style, NodeState state, Vector2 centre, const Color3 &accent) {
+		void
+		StateGlyph(DrawList &out, DrawCommand style, NodeState state, Vector2 centre, const Color3 &accent) {
 			const float thick = 1.6f;
 			switch (state) {
 			case NodeState::Idle:
@@ -380,24 +418,36 @@ namespace engine::gui::detail {
 			case NodeState::Succeeded: {
 				style.Tint = accent;
 				const std::array<Vector2, 3> tick{
-					centre + Vector2{-5.5f, 0.0f}, centre + Vector2{-1.5f, 4.0f}, centre + Vector2{6.0f, -4.5f}
+					centre + Vector2{-5.5f, 0.0f},
+					centre + Vector2{-1.5f, 4.0f},
+					centre + Vector2{6.0f, -4.5f}
 				};
 				NodeCanvasPolyline(out, style, tick, thick);
 				return;
 			}
 			case NodeState::Warning:
 				style.Tint = WARNING;
-				NodeCanvasSegment(out, style, centre + Vector2{0.0f, -6.0f}, centre + Vector2{0.0f, 1.5f}, thick + 0.4f);
-				NodeCanvasSegment(out, style, centre + Vector2{0.0f, 4.5f}, centre + Vector2{0.0f, 5.5f}, thick + 0.6f);
+				NodeCanvasSegment(
+					out, style, centre + Vector2{0.0f, -6.0f}, centre + Vector2{0.0f, 1.5f}, thick + 0.4f
+				);
+				NodeCanvasSegment(
+					out, style, centre + Vector2{0.0f, 4.5f}, centre + Vector2{0.0f, 5.5f}, thick + 0.6f
+				);
 				return;
 			case NodeState::Failed:
 				style.Tint = FAILED;
-				NodeCanvasSegment(out, style, centre + Vector2{-5.0f, -5.0f}, centre + Vector2{5.0f, 5.0f}, thick);
-				NodeCanvasSegment(out, style, centre + Vector2{-5.0f, 5.0f}, centre + Vector2{5.0f, -5.0f}, thick);
+				NodeCanvasSegment(
+					out, style, centre + Vector2{-5.0f, -5.0f}, centre + Vector2{5.0f, 5.0f}, thick
+				);
+				NodeCanvasSegment(
+					out, style, centre + Vector2{-5.0f, 5.0f}, centre + Vector2{5.0f, -5.0f}, thick
+				);
 				return;
 			case NodeState::Bypassed: {
 				style.Tint = MUTED;
-				NodeCanvasSegment(out, style, centre + Vector2{-6.0f, 0.0f}, centre + Vector2{6.0f, 0.0f}, thick);
+				NodeCanvasSegment(
+					out, style, centre + Vector2{-6.0f, 0.0f}, centre + Vector2{6.0f, 0.0f}, thick
+				);
 				const std::array<Vector2, 3> head{
 					centre + Vector2{2.0f, -3.5f}, centre + Vector2{6.0f, 0.0f}, centre + Vector2{2.0f, 3.5f}
 				};
@@ -505,7 +555,8 @@ namespace engine::gui::detail {
 			side(left, 0.0f);
 			side(right, width);
 			for (size_t index = 0; index < bottom.size(); index++) {
-				const float x = width * (static_cast<float>(index) + 1.0f) / (static_cast<float>(bottom.size()) + 1.0f);
+				const float x =
+					width * (static_cast<float>(index) + 1.0f) / (static_cast<float>(bottom.size()) + 1.0f);
 				PlaceCentred(store, bottom[index], Vector2{x, height}, sizeOf(bottom[index]));
 			}
 			float y = rows.WidgetsTop;
@@ -525,10 +576,10 @@ namespace engine::gui::detail {
 	// --- layout -------------------------------------------------------------
 
 	float NodeCanvasWidgetHeight(NodeWidgetKind kind) {
-		return kind == NodeWidgetKind::Slider ? 36.0f
-			   : kind == NodeWidgetKind::Step ? 20.0f
+		return kind == NodeWidgetKind::Slider  ? 36.0f
+			   : kind == NodeWidgetKind::Step  ? 20.0f
 			   : kind == NodeWidgetKind::Image ? 120.0f
-											  : 26.0f;
+											   : 26.0f;
 	}
 
 	NodeRows MeasureNodeRows(const ecs::Store &store, Entity node, Vector2 size) {
@@ -572,7 +623,8 @@ namespace engine::gui::detail {
 		measured.WidgetsTop = y + (widgets > 0.0f ? WIDGET_GAP : 0.0f);
 		y = measured.WidgetsTop + widgets;
 
-		const bool progress = status != nullptr && status->Progress >= 0.0f && std::isfinite(status->Progress);
+		const bool progress =
+			status != nullptr && status->Progress >= 0.0f && std::isfinite(status->Progress);
 		const bool footer = !style.Footer.empty() || (status != nullptr && !status->Text.empty());
 		if (rows) {
 			if (progress) {
@@ -598,7 +650,9 @@ namespace engine::gui::detail {
 
 	void ArrangeNodeCanvases(ecs::Store &store) {
 		std::vector<Entity> widgets;
-		store.Each<NodeCanvasWidget>([&](Entity entity, const NodeCanvasWidget &) { widgets.push_back(entity); });
+		store.Each<NodeCanvasWidget>([&](Entity entity, const NodeCanvasWidget &) {
+			widgets.push_back(entity);
+		});
 		if (!widgets.empty()) {
 			const Entity focused = FocusedTextBox(store);
 			for (const Entity widget : widgets) {
@@ -656,7 +710,9 @@ namespace engine::gui::detail {
 		layer.Tint = Color3{0.0f, 0.0f, 0.0f};
 		// A soft drop shadow: three widening layers, lower than the node.
 		if (zoom >= 0.35f) {
-			constexpr std::array<std::pair<float, float>, 3> SHADOW{{{1.0f, 0.78f}, {3.5f, 0.87f}, {7.0f, 0.94f}}};
+			constexpr std::array<std::pair<float, float>, 3> SHADOW{
+				{{1.0f, 0.78f}, {3.5f, 0.87f}, {7.0f, 0.94f}}
+			};
 			for (const auto &[spread, clear] : SHADOW) {
 				layer.Bounds = NodeCanvasInflate(bounds, spread);
 				layer.Bounds.Min.Y += 4.0f;
@@ -672,7 +728,9 @@ namespace engine::gui::detail {
 		if (selected.contains(node) || running) {
 			const Color3 accent = NodeCanvasAccentOf(store, node);
 			const float strength = selected.contains(node) ? 1.0f : 0.7f;
-			constexpr std::array<std::pair<float, float>, 3> GLOW{{{2.0f, 0.72f}, {5.0f, 0.86f}, {9.0f, 0.94f}}};
+			constexpr std::array<std::pair<float, float>, 3> GLOW{
+				{{2.0f, 0.72f}, {5.0f, 0.86f}, {9.0f, 0.94f}}
+			};
 			layer.Tint = accent;
 			for (const auto &[spread, clear] : GLOW) {
 				layer.Bounds = NodeCanvasInflate(bounds, spread);
@@ -711,7 +769,8 @@ namespace engine::gui::detail {
 
 			if (!style.Icon.empty()) {
 				const Rect chip{
-					Vector2{left, centre - ICON_CHIP * 0.5f}, Vector2{left + ICON_CHIP, centre + ICON_CHIP * 0.5f}
+					Vector2{left, centre - ICON_CHIP * 0.5f},
+					Vector2{left + ICON_CHIP, centre + ICON_CHIP * 0.5f}
 				};
 				DrawCommand fill = base;
 				fill.Bounds = chip;
@@ -744,8 +803,10 @@ namespace engine::gui::detail {
 			}
 
 			if (!style.Badge.empty()) {
-				const float badgeWidth =
-					std::min(NodeCanvasTextWidth(request, style.Badge, BADGE_SIZE, FontFace::Code) + 12.0f, width * 0.4f);
+				const float badgeWidth = std::min(
+					NodeCanvasTextWidth(request, style.Badge, BADGE_SIZE, FontFace::Code) + 12.0f,
+					width * 0.4f
+				);
 				const Rect pill{Vector2{right - badgeWidth, centre - 8.5f}, Vector2{right, centre + 8.5f}};
 				DrawCommand fill = base;
 				fill.Bounds = pill;
@@ -754,7 +815,16 @@ namespace engine::gui::detail {
 				fill.Transparency = 0.87f;
 				out.Commands.push_back(fill);
 				NodeCanvasText(
-					out, request, base, pill, style.Badge, accent, BADGE_SIZE, FontFace::Code, TextXAlignment::Center, zoom
+					out,
+					request,
+					base,
+					pill,
+					style.Badge,
+					accent,
+					BADGE_SIZE,
+					FontFace::Code,
+					TextXAlignment::Center,
+					zoom
 				);
 				right = pill.Min.X - 8.0f;
 			}
@@ -783,7 +853,9 @@ namespace engine::gui::detail {
 				out,
 				request,
 				base,
-				Rect{Vector2{bounds.Min.X + SIDE, centre - 10.0f}, Vector2{bounds.Max.X - SIDE, centre + 10.0f}},
+				Rect{
+					Vector2{bounds.Min.X + SIDE, centre - 10.0f}, Vector2{bounds.Max.X - SIDE, centre + 10.0f}
+				},
 				style.Subtitle,
 				INK,
 				BODY_SIZE,
@@ -797,7 +869,9 @@ namespace engine::gui::detail {
 		if (rows.ProgressCentre >= 0.0f && status != nullptr) {
 			const float centre = bounds.Min.Y + rows.ProgressCentre;
 			DrawCommand track = base;
-			track.Bounds = Rect{Vector2{bounds.Min.X + SIDE, centre - 2.0f}, Vector2{bounds.Max.X - SIDE, centre + 2.0f}};
+			track.Bounds = Rect{
+				Vector2{bounds.Min.X + SIDE, centre - 2.0f}, Vector2{bounds.Max.X - SIDE, centre + 2.0f}
+			};
 			track.CornerRadius = 2.0f;
 			track.Tint = TRACK;
 			track.Transparency = 0.91f;
@@ -806,7 +880,9 @@ namespace engine::gui::detail {
 			if (amount > 0.0f) {
 				DrawCommand fill = track;
 				fill.Bounds.Max.X = track.Bounds.Min.X + std::max(track.Bounds.Width() * amount, 4.0f);
-				fill.Tint = work == NodeState::Failed ? FAILED : work == NodeState::Warning ? WARNING : accent;
+				fill.Tint = work == NodeState::Failed	 ? FAILED
+							: work == NodeState::Warning ? WARNING
+														 : accent;
 				fill.Transparency = 0.0f;
 				out.Commands.push_back(fill);
 			}
@@ -892,7 +968,9 @@ namespace engine::gui::detail {
 		const float diamond = shape == NodePortShape::Diamond ? 0.78f : 1.0f;
 
 		// A ring in the node's colour cuts the dot out of the border it sits on.
-		ring.Bounds = NodeCanvasInflate(Rect{centre - Vector2{half, half} * diamond, centre + Vector2{half, half} * diamond}, 1.5f);
+		ring.Bounds = NodeCanvasInflate(
+			Rect{centre - Vector2{half, half} * diamond, centre + Vector2{half, half} * diamond}, 1.5f
+		);
 		ring.CornerRadius = rounding(half * diamond + 1.5f);
 		ring.Thickness = 2.0f;
 		ring.Tint = body;
@@ -910,7 +988,9 @@ namespace engine::gui::detail {
 
 		if (request.Hovered == port && request.Wire.Canvas == ecs::NULL_ENTITY) {
 			DrawCommand hover = ring;
-			hover.Bounds = NodeCanvasInflate(Rect{centre - Vector2{half, half}, centre + Vector2{half, half}}, 3.0f * pixel);
+			hover.Bounds = NodeCanvasInflate(
+				Rect{centre - Vector2{half, half}, centre + Vector2{half, half}}, 3.0f * pixel
+			);
 			hover.CornerRadius = rounding(half + 3.0f * pixel);
 			hover.Thickness = 1.5f * pixel;
 			hover.Tint = Color3{1.0f, 1.0f, 1.0f};
@@ -920,8 +1000,8 @@ namespace engine::gui::detail {
 		if (style != nullptr && !style->ShowLabel) {
 			return;
 		}
-		const std::string_view label = style != nullptr && !style->Label.empty() ? std::string_view(style->Label)
-																				  : state->Id.Text();
+		const std::string_view label =
+			style != nullptr && !style->Label.empty() ? std::string_view(style->Label) : state->Id.Text();
 		const NodeCanvasNodeStyle &nodeStyle = StyleOf(store, node);
 		if (label.empty() || nodeStyle.Collapsed) {
 			return;
@@ -933,9 +1013,15 @@ namespace engine::gui::detail {
 		if (!onLeft && !onRight) {
 			return;
 		}
-		DrawCommand text = NodeCanvasCommand(DrawKind::Text, port, collector, spatial, owner->Clip.Intersection(nodeBounds));
-		const Rect box = onLeft ? Rect{Vector2{centre.X + half + 8.0f, centre.Y - 10.0f}, Vector2{middle - 2.0f, centre.Y + 10.0f}}
-								: Rect{Vector2{middle + 2.0f, centre.Y - 10.0f}, Vector2{centre.X - half - 8.0f, centre.Y + 10.0f}};
+		DrawCommand text =
+			NodeCanvasCommand(DrawKind::Text, port, collector, spatial, owner->Clip.Intersection(nodeBounds));
+		const Rect box =
+			onLeft
+				? Rect{Vector2{centre.X + half + 8.0f, centre.Y - 10.0f}, Vector2{middle - 2.0f, centre.Y + 10.0f}}
+				: Rect{
+					  Vector2{middle + 2.0f, centre.Y - 10.0f},
+					  Vector2{centre.X - half - 8.0f, centre.Y + 10.0f}
+				  };
 		NodeCanvasText(
 			out,
 			request,
@@ -954,7 +1040,10 @@ namespace engine::gui::detail {
 	// --- widgets ------------------------------------------------------------
 
 	Rect NodeCanvasSliderTrack(const Rect &bounds) {
-		return Rect{Vector2{bounds.Min.X + 2.0f, bounds.Max.Y - 10.0f}, Vector2{bounds.Max.X - 2.0f, bounds.Max.Y - 6.0f}};
+		return Rect{
+			Vector2{bounds.Min.X + 2.0f, bounds.Max.Y - 10.0f},
+			Vector2{bounds.Max.X - 2.0f, bounds.Max.Y - 6.0f}
+		};
 	}
 
 	namespace {
@@ -979,8 +1068,9 @@ namespace engine::gui::detail {
 		const bool palette = state->Kind == NodeWidgetKind::Color;
 		constexpr float CELL = 22.0f;
 		constexpr size_t COLUMNS = 6;
-		const float rows = palette ? static_cast<float>((SWATCHES.size() + COLUMNS - 1) / COLUMNS) * (CELL + 4.0f) + 4.0f
-								   : static_cast<float>(NodeCanvasWidgetOptions(*state).size()) * ROW;
+		const float rows =
+			palette ? static_cast<float>((SWATCHES.size() + COLUMNS - 1) / COLUMNS) * (CELL + 4.0f) + 4.0f
+					: static_cast<float>(NodeCanvasWidgetOptions(*state).size()) * ROW;
 		// Below the widget, unless that runs past the bottom of what the canvas
 		// shows and above fits better: then above it.
 		float start = bounds.Max.Y + 2.0f;
@@ -1014,7 +1104,8 @@ namespace engine::gui::detail {
 	}
 
 	size_t NodeCanvasMenuCount(const NodeCanvasWidget &widget) {
-		return widget.Kind == NodeWidgetKind::Color ? SWATCHES.size() : NodeCanvasWidgetOptions(widget).size();
+		return widget.Kind == NodeWidgetKind::Color ? SWATCHES.size()
+													: NodeCanvasWidgetOptions(widget).size();
 	}
 
 	Color3 NodeCanvasSwatch(size_t index) {
@@ -1051,7 +1142,8 @@ namespace engine::gui::detail {
 		// Unclipped by the node: a menu hangs off whatever it opened from.
 		constexpr float REACH = 1.0e6f;
 		const Rect open{panel.Center() - Vector2{REACH, REACH}, panel.Center() + Vector2{REACH, REACH}};
-		DrawCommand base = NodeCanvasCommand(DrawKind::Rectangle, request.Menu.Widget, collector, spatial, open);
+		DrawCommand base =
+			NodeCanvasCommand(DrawKind::Rectangle, request.Menu.Widget, collector, spatial, open);
 		DrawCommand layer = base;
 		layer.Bounds = NodeCanvasInflate(panel, 3.0f);
 		layer.Bounds.Min.Y += 3.0f;
@@ -1121,7 +1213,9 @@ namespace engine::gui::detail {
 				tick.Tint = accent;
 				const Vector2 centre{row.Max.X - 12.0f, row.Center().Y};
 				const std::array<Vector2, 3> points{
-					centre + Vector2{-4.0f, 0.0f}, centre + Vector2{-1.0f, 3.0f}, centre + Vector2{4.5f, -3.5f}
+					centre + Vector2{-4.0f, 0.0f},
+					centre + Vector2{-1.0f, 3.0f},
+					centre + Vector2{4.5f, -3.5f}
 				};
 				NodeCanvasPolyline(out, tick, points, 1.4f);
 			}
@@ -1131,7 +1225,10 @@ namespace engine::gui::detail {
 	Rect NodeCanvasWidgetValueRect(const NodeCanvasWidget &widget, const Rect &bounds) {
 		switch (widget.Kind) {
 		case NodeWidgetKind::Slider:
-			return Rect{Vector2{bounds.Min.X + bounds.Width() * 0.5f, bounds.Min.Y}, Vector2{bounds.Max.X, bounds.Min.Y + 18.0f}};
+			return Rect{
+				Vector2{bounds.Min.X + bounds.Width() * 0.5f, bounds.Min.Y},
+				Vector2{bounds.Max.X, bounds.Min.Y + 18.0f}
+			};
 		case NodeWidgetKind::Toggle:
 		case NodeWidgetKind::Step:
 		case NodeWidgetKind::Image:
@@ -1194,7 +1291,8 @@ namespace engine::gui::detail {
 			frame.Transparency = 0.9f;
 			out.Commands.push_back(frame);
 			if (!widget->Caption.empty()) {
-				const float width = NodeCanvasTextWidth(request, widget->Caption, BADGE_SIZE, FontFace::Code) + 10.0f;
+				const float width =
+					NodeCanvasTextWidth(request, widget->Caption, BADGE_SIZE, FontFace::Code) + 10.0f;
 				const Rect pill{bounds.Max - Vector2{width + 6.0f, 21.0f}, bounds.Max - Vector2{6.0f, 6.0f}};
 				DrawCommand tag = base;
 				tag.Bounds = pill;
@@ -1203,7 +1301,17 @@ namespace engine::gui::detail {
 				tag.Transparency = 0.28f;
 				out.Commands.push_back(tag);
 				NodeCanvasText(
-					out, request, base, pill, widget->Caption, INK, BADGE_SIZE, FontFace::Code, TextXAlignment::Center, zoom, 0.25f
+					out,
+					request,
+					base,
+					pill,
+					widget->Caption,
+					INK,
+					BADGE_SIZE,
+					FontFace::Code,
+					TextXAlignment::Center,
+					zoom,
+					0.25f
 				);
 			}
 			return;
@@ -1215,7 +1323,10 @@ namespace engine::gui::detail {
 			const float centre = bounds.Center().Y;
 			DrawCommand dot = base;
 			const float radius = 3.2f;
-			dot.Bounds = Rect{Vector2{bounds.Min.X + 4.0f - radius, centre - radius}, Vector2{bounds.Min.X + 4.0f + radius, centre + radius}};
+			dot.Bounds = Rect{
+				Vector2{bounds.Min.X + 4.0f - radius, centre - radius},
+				Vector2{bounds.Min.X + 4.0f + radius, centre + radius}
+			};
 			dot.CornerRadius = radius;
 			dot.Tint = state == 3 ? FAILED : state == 0 ? INK : accent;
 			dot.Transparency = state == 0 ? 0.7f : 0.0f;
@@ -1223,13 +1334,24 @@ namespace engine::gui::detail {
 			if (state == 1) {
 				DrawCommand ring = base;
 				ring.Tint = accent;
-				NodeCanvasArc(out, ring, Vector2{bounds.Min.X + 4.0f, centre}, radius + 2.5f, -CHROME_PI * 0.5f, CHROME_PI * 1.4f, 1.2f);
+				NodeCanvasArc(
+					out,
+					ring,
+					Vector2{bounds.Min.X + 4.0f, centre},
+					radius + 2.5f,
+					-CHROME_PI * 0.5f,
+					CHROME_PI * 1.4f,
+					1.2f
+				);
 			}
 			NodeCanvasText(
 				out,
 				request,
 				base,
-				Rect{Vector2{bounds.Min.X + 16.0f, bounds.Min.Y}, Vector2{bounds.Max.X - bounds.Width() * 0.3f, bounds.Max.Y}},
+				Rect{
+					Vector2{bounds.Min.X + 16.0f, bounds.Min.Y},
+					Vector2{bounds.Max.X - bounds.Width() * 0.3f, bounds.Max.Y}
+				},
 				widget->Caption,
 				INK,
 				BODY_SIZE,
@@ -1255,11 +1377,22 @@ namespace engine::gui::detail {
 		}
 
 		// The caption: the top row of a slider, the left of anything else.
-		const Rect caption = widget->Kind == NodeWidgetKind::Slider
-								 ? Rect{bounds.Min, Vector2{bounds.Min.X + bounds.Width() * 0.6f, bounds.Min.Y + 18.0f}}
-								 : Rect{bounds.Min, Vector2{bounds.Min.X + bounds.Width() * 0.4f, bounds.Max.Y}};
+		const Rect caption =
+			widget->Kind == NodeWidgetKind::Slider
+				? Rect{bounds.Min, Vector2{bounds.Min.X + bounds.Width() * 0.6f, bounds.Min.Y + 18.0f}}
+				: Rect{bounds.Min, Vector2{bounds.Min.X + bounds.Width() * 0.4f, bounds.Max.Y}};
 		NodeCanvasText(
-			out, request, base, caption, widget->Caption, INK, BODY_SIZE, FontFace::Regular, TextXAlignment::Left, zoom, 0.38f
+			out,
+			request,
+			base,
+			caption,
+			widget->Caption,
+			INK,
+			BODY_SIZE,
+			FontFace::Regular,
+			TextXAlignment::Left,
+			zoom,
+			0.38f
 		);
 
 		switch (widget->Kind) {
@@ -1273,7 +1406,9 @@ namespace engine::gui::detail {
 			out.Commands.push_back(bar);
 			const double span = widget->Maximum - widget->Minimum;
 			const float amount =
-				span > 0.0 ? static_cast<float>(std::clamp((widget->Value - widget->Minimum) / span, 0.0, 1.0)) : 0.0f;
+				span > 0.0
+					? static_cast<float>(std::clamp((widget->Value - widget->Minimum) / span, 0.0, 1.0))
+					: 0.0f;
 			const float x = track.Min.X + track.Width() * amount;
 			if (amount > 0.0f) {
 				bar.Bounds.Max.X = x;
@@ -1295,7 +1430,9 @@ namespace engine::gui::detail {
 		}
 		case NodeWidgetKind::Toggle: {
 			const float centre = bounds.Center().Y;
-			const Rect track{Vector2{bounds.Max.X - 30.0f, centre - 8.0f}, Vector2{bounds.Max.X, centre + 8.0f}};
+			const Rect track{
+				Vector2{bounds.Max.X - 30.0f, centre - 8.0f}, Vector2{bounds.Max.X, centre + 8.0f}
+			};
 			DrawCommand fill = base;
 			fill.Bounds = track;
 			fill.CornerRadius = 8.0f;
@@ -1329,7 +1466,8 @@ namespace engine::gui::detail {
 			if (widget->Kind == NodeWidgetKind::Color) {
 				const float centre = box.Center().Y;
 				DrawCommand swatch = base;
-				swatch.Bounds = Rect{Vector2{box.Min.X + 6.0f, centre - 7.0f}, Vector2{box.Min.X + 20.0f, centre + 7.0f}};
+				swatch.Bounds =
+					Rect{Vector2{box.Min.X + 6.0f, centre - 7.0f}, Vector2{box.Min.X + 20.0f, centre + 7.0f}};
 				swatch.CornerRadius = 4.0f;
 				swatch.Tint = widget->Color;
 				out.Commands.push_back(swatch);
@@ -1344,7 +1482,9 @@ namespace engine::gui::detail {
 				DrawCommand chevron = base;
 				chevron.Tint = INK;
 				chevron.Transparency = 0.35f;
-				const std::array<Vector2, 3> points{tip + Vector2{-4.0f, -4.0f}, tip, tip + Vector2{4.0f, -4.0f}};
+				const std::array<Vector2, 3> points{
+					tip + Vector2{-4.0f, -4.0f}, tip, tip + Vector2{4.0f, -4.0f}
+				};
 				NodeCanvasPolyline(out, chevron, points, 1.4f);
 			}
 			break;
@@ -1466,7 +1606,9 @@ namespace engine::gui::detail {
 				continue;
 			}
 			if (stroke.Ring) {
-				NodeCanvasArc(out, style, place(stroke.Centre), stroke.Radius * side, 0.0f, CHROME_PI * 2.0f, thickness);
+				NodeCanvasArc(
+					out, style, place(stroke.Centre), stroke.Radius * side, 0.0f, CHROME_PI * 2.0f, thickness
+				);
 				continue;
 			}
 			points.clear();

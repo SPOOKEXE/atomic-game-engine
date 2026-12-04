@@ -83,8 +83,7 @@ namespace engine::scene {
 
 	// Builds a curve from any key range whose elements have `Time` and
 	// `Transform`, such as an `assets::AnimationChannel`'s keys.
-	template <class Keys>
-	RootMotionCurve RootMotionCurveOf(float duration, const Keys &keys) {
+	template <class Keys> RootMotionCurve RootMotionCurveOf(float duration, const Keys &keys) {
 		RootMotionCurve curve;
 		curve.Duration = duration;
 		curve.Keys.reserve(keys.size());
@@ -118,6 +117,5 @@ namespace engine::scene {
 
 	// A root joint sample with `weight` of its planar movement since `start`
 	// taken out, so at weight 1 its planar part stays at `start`'s.
-	core::CFrame
-	RemoveRootMotion(const core::CFrame &sample, const core::CFrame &start, float weight);
+	core::CFrame RemoveRootMotion(const core::CFrame &sample, const core::CFrame &start, float weight);
 }

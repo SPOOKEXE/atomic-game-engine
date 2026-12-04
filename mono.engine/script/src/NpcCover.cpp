@@ -30,8 +30,10 @@ namespace engine::script {
 			const auto *collider = store.Get<scene::Collider>(part);
 			if (transform == nullptr || collider == nullptr) return false;
 			core::Vector3 extent = collider->Extent;
-			if (collider->Shape == scene::ShapeKind::Sphere) extent = {extent.X, extent.X, extent.X};
-			else if (collider->Shape == scene::ShapeKind::Cylinder) extent = {extent.X, extent.Y, extent.X};
+			if (collider->Shape == scene::ShapeKind::Sphere)
+				extent = {extent.X, extent.X, extent.X};
+			else if (collider->Shape == scene::ShapeKind::Cylinder)
+				extent = {extent.X, extent.Y, extent.X};
 			const core::Vector3 start = transform->Frame.PointToObjectSpace(from);
 			const core::Vector3 delta = transform->Frame.PointToObjectSpace(to) - start;
 			float enter = 0.0f;
@@ -71,16 +73,21 @@ namespace engine::script {
 				const float length = away.Magnitude();
 				away = length > 1e-4f ? away / length : core::Vector3{};
 				shields = SegmentCrosses(
-					store, point.Part, point.Position + away * COVER_STANDOFF_STUDS, perception->TargetPosition
+					store,
+					point.Part,
+					point.Position + away * COVER_STANDOFF_STUDS,
+					perception->TargetPosition
 				);
 			}
 			cover.push_back({point.Part, point.Id, point.Position, point.DistanceStuds, shields});
 		}
 		// `AffordancesNear` already ordered by distance then id; a stable sort
 		// keeps that order inside each half.
-		std::stable_sort(cover.begin(), cover.end(), [](const NpcCoverPoint &left, const NpcCoverPoint &right) {
-			return left.Shields && !right.Shields;
-		});
+		std::stable_sort(
+			cover.begin(), cover.end(), [](const NpcCoverPoint &left, const NpcCoverPoint &right) {
+				return left.Shields && !right.Shields;
+			}
+		);
 		return cover;
 	}
 

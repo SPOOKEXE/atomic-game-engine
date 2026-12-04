@@ -16,13 +16,12 @@
 // @since v0.19
 
 #include <engine/script/Runtime.hpp>
-
 #include <engine/script/SourceDiagnostic.hpp>
 
 #include <memory>
-#include <vector>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace engine::ecs {
 	class Store;

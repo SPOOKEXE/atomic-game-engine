@@ -202,7 +202,8 @@ namespace engine::script {
 			const auto *region = store.Get<ProceduralSceneRegion>(target.Mesh);
 			const auto *mesh = store.Get<scene::EditableMesh>(target.Mesh);
 			return region && mesh && region->ArtifactDigest != procedural::Digest{} &&
-				   region->ArtifactDigest == digest && procedural_detail::SameScope(region->Scope, target.Scope) &&
+				   region->ArtifactDigest == digest &&
+				   procedural_detail::SameScope(region->Scope, target.Scope) &&
 				   region->MeshRevision == mesh->Revision && target.MeshRevision == mesh->Revision;
 		}
 
@@ -331,16 +332,19 @@ namespace engine::script {
 					};
 				}
 				for (size_t index = 0; index < targets.size(); ++index)
-					changes[index] =
-						staged[index].Unchanged
-							? ProceduralObjectChanges{static_cast<uint32_t>(destinations[index].Region->Objects.size())}
-							: CompareProceduralObjects(destinations[index].Region->Objects, staged[index].Region.Objects);
+					changes[index] = staged[index].Unchanged ? ProceduralObjectChanges{static_cast<uint32_t>(
+																   destinations[index].Region->Objects.size()
+															   )}
+															 : CompareProceduralObjects(
+																   destinations[index].Region->Objects,
+																   staged[index].Region.Objects
+															   );
 				auto *canonical = canonicalCandidate ? store.ResourceMutable<ProceduralPublished>() : nullptr;
 
 				// Scene obtains all mesh destinations before its first write and performs
 				// no structural operation, so the owner-local pointers above stay valid.
 				const auto committed = updates.empty() ? scene::EditableMeshCommit::Unchanged
-														: scene::CommitEditableMeshBatch(store, updates);
+													   : scene::CommitEditableMeshBatch(store, updates);
 				if (committed != scene::EditableMeshCommit::Applied &&
 					committed != scene::EditableMeshCommit::Unchanged)
 					return Refuse(diagnostic, procedural::Status::StaleArtifact, "scene.commit");
@@ -361,7 +365,8 @@ namespace engine::script {
 					destination.Region->Scope = row.Region.Scope;
 					destination.Region->ArtifactDigest = row.Region.ArtifactDigest;
 					destination.Region->Objects.swap(row.Region.Objects);
-					destination.Region->MeshRevision = store.Get<scene::EditableMesh>(targets[index].Mesh)->Revision;
+					destination.Region->MeshRevision =
+						store.Get<scene::EditableMesh>(targets[index].Mesh)->Revision;
 				}
 				static_assert(std::is_nothrow_swappable_v<decltype(canonicalCandidate->Regions)>);
 				if (canonical) canonical->Regions.swap(canonicalCandidate->Regions);

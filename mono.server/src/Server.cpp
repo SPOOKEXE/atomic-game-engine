@@ -2152,8 +2152,11 @@ namespace server {
 			// And the parts nearest the joining player, so a large world arrives
 			// around them first. See `Authority::SetJoinNearness`.
 			Replication->Authority().SetJoinNearness(
-				[this](engine::replication::ClientId client, engine::ecs::Entity entity,
-					   const engine::ecs::Store &store) {
+				[this](
+					engine::replication::ClientId client,
+					engine::ecs::Entity entity,
+					const engine::ecs::Store &store
+				) {
 					engine::ecs::Entity player = engine::ecs::NULL_ENTITY;
 					if (const auto found = Players.find(client.Index);
 						found != Players.end() && found->second.Generation == client.Generation)

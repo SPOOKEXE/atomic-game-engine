@@ -333,7 +333,9 @@ TEST_CASE("bare scene loading keeps physics optional", "[client][scripting][star
 	CHECK(store.Time().Tick == 0);
 }
 
-TEST_CASE("the interface controls panel routes client input into visible scripted state", "[client][gui][scripting]") {
+TEST_CASE(
+	"the interface controls panel routes client input into visible scripted state", "[client][gui][scripting]"
+) {
 	Session session("Interface.luau");
 	Store &store = session.World;
 

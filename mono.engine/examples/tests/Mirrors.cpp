@@ -615,9 +615,8 @@ TEST_CASE("the four-world mirrors scene varies by world", "[examples][scene][wor
 		};
 
 	CHECK(
-		casterCount(
-			"client.world", SkyboxComputeShader::Sunset, AtmosphereProceduralShader::Earth, false
-		) == 6
+		casterCount("client.world", SkyboxComputeShader::Sunset, AtmosphereProceduralShader::Earth, false) ==
+		6
 	);
 	CHECK(
 		casterCount(

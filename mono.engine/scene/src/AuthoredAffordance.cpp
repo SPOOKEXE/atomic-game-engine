@@ -17,8 +17,10 @@ namespace engine::scene {
 			const Collider *collider = store.Get<Collider>(part);
 			if (collider == nullptr) return transform->Frame.Position;
 			core::Vector3 extent = collider->Extent;
-			if (collider->Shape == ShapeKind::Sphere) extent = {extent.X, extent.X, extent.X};
-			else if (collider->Shape == ShapeKind::Cylinder) extent = {extent.X, extent.Y, extent.X};
+			if (collider->Shape == ShapeKind::Sphere)
+				extent = {extent.X, extent.X, extent.X};
+			else if (collider->Shape == ShapeKind::Cylinder)
+				extent = {extent.X, extent.Y, extent.X};
 			const core::Vector3 local = transform->Frame.PointToObjectSpace(probe);
 			const core::Vector3 clamped{
 				std::clamp(local.X, -extent.X, extent.X),
@@ -35,7 +37,8 @@ namespace engine::scene {
 
 	const AuthoredAffordance *
 	ActiveAffordance(const ecs::Store &store, ecs::Entity part, AuthoredAffordanceKind kind) {
-		const AuthoredAffordance *affordance = store.Alive(part) ? store.Get<AuthoredAffordance>(part) : nullptr;
+		const AuthoredAffordance *affordance =
+			store.Alive(part) ? store.Get<AuthoredAffordance>(part) : nullptr;
 		if (affordance == nullptr || !affordance->Enabled || affordance->Kind != kind) return nullptr;
 		return affordance;
 	}
@@ -67,11 +70,14 @@ namespace engine::scene {
 				if (distance <= radiusStuds) points.push_back({entity, affordance.Id, nearest, distance});
 			}
 		);
-		std::sort(points.begin(), points.end(), [](const AffordancePoint &left, const AffordancePoint &right) {
-			if (left.DistanceStuds != right.DistanceStuds) return left.DistanceStuds < right.DistanceStuds;
-			if (left.Id.Text() != right.Id.Text()) return left.Id.Text() < right.Id.Text();
-			return left.Part.Id < right.Part.Id;
-		});
+		std::sort(
+			points.begin(), points.end(), [](const AffordancePoint &left, const AffordancePoint &right) {
+				if (left.DistanceStuds != right.DistanceStuds)
+					return left.DistanceStuds < right.DistanceStuds;
+				if (left.Id.Text() != right.Id.Text()) return left.Id.Text() < right.Id.Text();
+				return left.Part.Id < right.Part.Id;
+			}
+		);
 		return points;
 	}
 
@@ -93,8 +99,9 @@ namespace engine::scene {
 		const ecs::Entity body = CharacterBody(store, character);
 		if (body == ecs::NULL_ENTITY) return {};
 		const core::Vector3 position = store.Get<Transform>(body)->Frame.Position;
-		for (const AffordancePoint &point :
-			 AffordancesNear(store, AuthoredAffordanceKind::Interactable, position, INTERACTION_DISTANCE_STUDS))
+		for (const AffordancePoint &point : AffordancesNear(
+				 store, AuthoredAffordanceKind::Interactable, position, INTERACTION_DISTANCE_STUDS
+			 ))
 			if (point.Part != body) return point;
 		return {};
 	}

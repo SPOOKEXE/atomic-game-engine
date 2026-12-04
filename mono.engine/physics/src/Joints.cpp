@@ -81,12 +81,12 @@ namespace engine::physics {
 		// list is the immovable world.
 		struct JointBody {
 			Entity Part;
-			Vector3 Centre;
+			Vector3 Centre{};
 			std::array<Vector3, 3> Axes{Vector3::XAxis, Vector3::YAxis, Vector3::ZAxis};
-			Vector3 InverseInertia;
+			Vector3 InverseInertia{};
 			float InverseMass = 0.0f;
-			Vector3 Linear;
-			Vector3 Angular;
+			Vector3 Linear{};
+			Vector3 Angular{};
 			bool Movable = false;
 			bool Awake = false;
 		};

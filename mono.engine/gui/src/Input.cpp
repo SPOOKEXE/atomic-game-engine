@@ -2189,8 +2189,9 @@ namespace engine::gui {
 				const auto graph = detail::PointerGraph(access, pointer);
 				if (graph.Target != NULL_ENTITY) {
 					const DrawCommand *pressedCommand = found != NULL_ENTITY ? commandAt(found) : nullptr;
-					const std::string_view pressedKey =
-						pressedCommand != nullptr ? std::string_view(pressedCommand->Key) : std::string_view{};
+					const std::string_view pressedKey = pressedCommand != nullptr
+															? std::string_view(pressedCommand->Key)
+															: std::string_view{};
 					const bool onWire =
 						store.Get<NodeCanvasLink>(found) != nullptr && store.ParentOf(found) == graph.Target;
 					// Control on a wire cuts it and Alt puts a waypoint on it; both
@@ -2202,7 +2203,9 @@ namespace engine::gui {
 					} else if (pointer.Alt && onWire) {
 						Editor().CloseMenu();
 						Editor().AddWaypoint(store, graph.Target, found, graph.Point);
-					} else if (Editor().PressItem(store, graph.Target, found, pressedKey, graph.Point, pointer)) {
+					} else if (Editor().PressItem(
+								   store, graph.Target, found, pressedKey, graph.Point, pointer
+							   )) {
 					} else {
 						Editor().Press(store, graph.Target, graph.Point, pointer, false);
 					}
@@ -2248,9 +2251,10 @@ namespace engine::gui {
 			const Entity had = FocusedTextBox(store);
 			// A node widget is a text box only for the kinds a person types into.
 			const Entry *pressedEntry = store.Get<Entry>(found);
-			const bool typable = pressedEntry != nullptr &&
-								 (store.Get<NodeCanvasWidget>(found) == nullptr ||
-								  (pressedEntry->TextEditable && (Graph == nullptr || !Graph->TookWidget(found))));
+			const bool typable =
+				pressedEntry != nullptr &&
+				(store.Get<NodeCanvasWidget>(found) == nullptr ||
+				 (pressedEntry->TextEditable && (Graph == nullptr || !Graph->TookWidget(found))));
 			const Entity wanted = typable ? found : NULL_ENTITY;
 			if (wanted != had && Focus(store, wanted)) {
 				emit(EventKind::FocusReleased, had);

@@ -26,22 +26,32 @@ namespace engine::gui::detail {
 	// --- drawing pieces shared by the canvas paint and the node chrome -----
 
 	// A command with its source, collector, spatial flag and clip filled in.
-	DrawCommand NodeCanvasCommand(DrawKind kind, ecs::Entity source, ecs::Entity collector, bool spatial,
-								  const core::Rect &clip);
+	DrawCommand NodeCanvasCommand(
+		DrawKind kind, ecs::Entity source, ecs::Entity collector, bool spatial, const core::Rect &clip
+	);
 
 	// One straight stroke: a rotated rectangle, lengthened by its own
 	// thickness so neighbouring strokes overlap at a bend.
-	void NodeCanvasSegment(DrawList &out, DrawCommand piece, core::Vector2 from, core::Vector2 to,
-						   float thickness);
+	void NodeCanvasSegment(
+		DrawList &out, DrawCommand piece, core::Vector2 from, core::Vector2 to, float thickness
+	);
 
 	// A polyline of strokes.
-	void NodeCanvasPolyline(DrawList &out, const DrawCommand &piece, std::span<const core::Vector2> points,
-							float thickness);
+	void NodeCanvasPolyline(
+		DrawList &out, const DrawCommand &piece, std::span<const core::Vector2> points, float thickness
+	);
 
 	// A circle outline as a ring of strokes, or part of one from `start` for
 	// `sweep` radians.
-	void NodeCanvasArc(DrawList &out, const DrawCommand &piece, core::Vector2 centre, float radius,
-					   float start, float sweep, float thickness);
+	void NodeCanvasArc(
+		DrawList &out,
+		const DrawCommand &piece,
+		core::Vector2 centre,
+		float radius,
+		float start,
+		float sweep,
+		float thickness
+	);
 
 	// One line of text inside `box`, shaped when the request has fonts. Not
 	// drawn when the canvas zoom makes it too small to read.
@@ -60,7 +70,8 @@ namespace engine::gui::detail {
 	);
 
 	// How wide one line of text is, in the same units as `size`.
-	float NodeCanvasTextWidth(const CompileRequest &request, std::string_view text, float size, FontFace font);
+	float
+	NodeCanvasTextWidth(const CompileRequest &request, std::string_view text, float size, FontFace font);
 
 	core::Rect NodeCanvasInflate(const core::Rect &rect, float by);
 

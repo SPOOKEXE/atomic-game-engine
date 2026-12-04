@@ -4136,8 +4136,8 @@ TEST_CASE(
 		bool published = false;
 		editor.Universe->Enter(replica, [&](const ecs::Store &store) {
 			const auto camera = studio::RuntimeCameraOf(store);
-			published = camera != ecs::NULL_ENTITY &&
-						store.InstanceNameOf(camera) == core::Name("MaterialsCamera");
+			published =
+				camera != ecs::NULL_ENTITY && store.InstanceNameOf(camera) == core::Name("MaterialsCamera");
 		});
 		if (published) break;
 	}

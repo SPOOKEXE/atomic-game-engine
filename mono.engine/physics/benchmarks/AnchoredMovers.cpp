@@ -67,7 +67,9 @@ namespace anchored_movers_bench {
 			}
 			for (size_t index = 0; index < BODIES; index++) {
 				const Entity body = World.Create();
-				World.Set<engine::scene::Transform>(body, {CFrame(Home(index * 40, 0.0f) + Vector3{0, 0.6f, 0})});
+				World.Set<engine::scene::Transform>(
+					body, {CFrame(Home(index * 40, 0.0f) + Vector3{0, 0.6f, 0})}
+				);
 				World.Set<engine::scene::Collider>(body, collider);
 				World.Set<engine::scene::Motion>(body, engine::scene::Motion{});
 			}

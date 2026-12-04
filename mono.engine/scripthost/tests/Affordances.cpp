@@ -37,8 +37,12 @@ TEST_CASE("scripts interact, find cover and hear Interacted by affordance id", "
 		const ecs::Entity workspace = scene::WorkspaceOf(store);
 		const ecs::Entity model = scene::MakeCharacter(store, scene::CharacterDesc{});
 		REQUIRE(store.SetParent(model, workspace));
-		Tagged(store, {0, 2, 6}, {core::Name("door/front"), scene::AuthoredAffordanceKind::Interactable, true});
-		Tagged(store, {0, 2, 60}, {core::Name("door/far"), scene::AuthoredAffordanceKind::Interactable, true});
+		Tagged(
+			store, {0, 2, 6}, {core::Name("door/front"), scene::AuthoredAffordanceKind::Interactable, true}
+		);
+		Tagged(
+			store, {0, 2, 60}, {core::Name("door/far"), scene::AuthoredAffordanceKind::Interactable, true}
+		);
 		Tagged(store, {5, 2, 0}, {core::Name("cover/crate"), scene::AuthoredAffordanceKind::Cover, true});
 
 		const auto runtime = script::MakeRuntime(store, language);

@@ -867,7 +867,6 @@ namespace engine::scene {
 		if (!ResolveViewEye(store, active->Entity, eyeFrame)) {
 			return 0;
 		}
-		const Vector3 eye = eyeFrame.Position;
 
 		// **The viewer's own frustum, as four directions.** What a surface has
 		// to cover is not the pane, it is the part of the pane the viewer can

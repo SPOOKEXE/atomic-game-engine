@@ -189,7 +189,7 @@ namespace engine::render {
 		// The source's `scene::ContentEffect` grade.
 		scene::SurfaceEffect Effect = scene::SurfaceEffect::None;
 		// The source's `Content` hook shader, or invalid for the engine's.
-		core::Name Shader;
+		core::Name Shader{};
 	};
 
 	// One camera invocation in a graph-owned frame.

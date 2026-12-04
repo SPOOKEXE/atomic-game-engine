@@ -465,7 +465,8 @@ namespace engine::gui {
 		static const core::Name playerGui(PLAYER_GUI);
 		for (Entity current = instance; current != ecs::NULL_ENTITY; current = store.ParentOf(current)) {
 			if (store.Has<ecs::ClientLocal>(current)) return false;
-			if (const auto *copy = store.Get<PlayerGuiCopy>(current); copy != nullptr && copy->Active) return false;
+			if (const auto *copy = store.Get<PlayerGuiCopy>(current); copy != nullptr && copy->Active)
+				return false;
 			const Entity parent = store.ParentOf(current);
 			if (parent != ecs::NULL_ENTITY && store.InstanceNameOf(parent) == playerGui) return true;
 		}

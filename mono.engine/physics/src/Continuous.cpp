@@ -21,12 +21,12 @@
 #include <engine/spatial/Query.hpp>
 
 #include <algorithm>
-#include <tuple>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <span>
+#include <tuple>
 #include <vector>
 
 namespace engine::physics {
@@ -304,11 +304,6 @@ namespace engine::physics {
 					}
 					return true;
 				};
-				const auto overlap =
-					[&](const spatial::HashGrid &index, const core::AABB &box, spatial::LayerMask mask) {
-						return limited ? spatial::OverlapBox(index, box, mask, found, budget)
-									   : spatial::OverlapBox(index, box, mask, found);
-					};
 				const auto cast = [&](const spatial::HashGrid &index,
 									  const core::AABB &box,
 									  const core::Vector3 &motion,
@@ -346,8 +341,16 @@ namespace engine::physics {
 					if (staticSweep && reaches[first] > thresholds[first]) {
 						const spatial::QueryResult hits = QueryStatic(
 							*world, found, [&](const spatial::HashGrid &grid, std::span<uint64_t> into) {
-								return limited ? spatial::OverlapBox(grid, proxies[first].Bounds, records[first].Mask, into, budget)
-											   : spatial::OverlapBox(grid, proxies[first].Bounds, records[first].Mask, into);
+								return limited ? spatial::OverlapBox(
+													 grid,
+													 proxies[first].Bounds,
+													 records[first].Mask,
+													 into,
+													 budget
+												 )
+											   : spatial::OverlapBox(
+													 grid, proxies[first].Bounds, records[first].Mask, into
+												 );
 							}
 						);
 						if (hits.BudgetExhausted) {
@@ -475,7 +478,9 @@ namespace engine::physics {
 			// A total order, so an island's own heap pops its events in the
 			// order one heap over every event would.
 			return std::tuple{first.BiteFraction, first.Dynamic, first.Reswept, first.First, first.Second} <
-				   std::tuple{second.BiteFraction, second.Dynamic, second.Reswept, second.First, second.Second};
+				   std::tuple{
+					   second.BiteFraction, second.Dynamic, second.Reswept, second.First, second.Second
+				   };
 		};
 		const auto laterEvent = [&](const ContinuousImpactEvent &first, const ContinuousImpactEvent &second) {
 			return beforeEvent(second, first);
@@ -511,8 +516,10 @@ namespace engine::physics {
 			const uint32_t firstRoot = rootOf(first);
 			const uint32_t secondRoot = rootOf(second);
 			// The lower root wins, so the partition never depends on order.
-			if (firstRoot < secondRoot) parents[secondRoot] = firstRoot;
-			else if (secondRoot < firstRoot) parents[firstRoot] = secondRoot;
+			if (firstRoot < secondRoot)
+				parents[secondRoot] = firstRoot;
+			else if (secondRoot < firstRoot)
+				parents[firstRoot] = secondRoot;
 		};
 		if (dynamicSweep && !events.empty()) {
 			ENGINE_PROFILE_CAT("physics.continuous.islands", core::ProfileCategory::Physics);
@@ -551,7 +558,9 @@ namespace engine::physics {
 								const size_t other = static_cast<size_t>(found[at]);
 								if (other == body || (other < body && reaches[other] > 0.0f)) continue;
 								if (reaches[other] > 0.0f || named[other] != 0)
-									pairs.emplace_back(static_cast<uint32_t>(body), static_cast<uint32_t>(other));
+									pairs.emplace_back(
+										static_cast<uint32_t>(body), static_cast<uint32_t>(other)
+									);
 							}
 						}
 					}
@@ -613,7 +622,9 @@ namespace engine::physics {
 			};
 			const size_t candidateWidth = candidates.size();
 
-			const auto runIsland = [&](Island &island, std::span<uint64_t> found, spatial::TraversalBudget &budget) {
+			const auto runIsland = [&](Island &island,
+									   std::span<uint64_t> found,
+									   spatial::TraversalBudget &budget) {
 				island.Fallbacks = 0;
 				island.Resweeps = 0;
 				island.Exhausted = false;
@@ -632,7 +643,11 @@ namespace engine::physics {
 					if (!dynamicSweep || fractions[fixedIndex] >= 1.0f) return true;
 					const spatial::QueryResult hits =
 						limited ? spatial::OverlapBox(
-									  movingIndex, proxies[fixedIndex].Bounds, records[fixedIndex].Mask, found, budget
+									  movingIndex,
+									  proxies[fixedIndex].Bounds,
+									  records[fixedIndex].Mask,
+									  found,
+									  budget
 								  )
 								: spatial::OverlapBox(
 									  movingIndex, proxies[fixedIndex].Bounds, records[fixedIndex].Mask, found
@@ -648,7 +663,9 @@ namespace engine::physics {
 						if (movingIndexValue == fixedIndex || !(reaches[movingIndexValue] > 0.0f) ||
 							fractions[movingIndexValue] < 1.0f || shapes[movingIndexValue].Trigger ||
 							!PairAdmitted(records[movingIndexValue], records[fixedIndex]) ||
-							world->RigidlyConnected(records[movingIndexValue].Owner, records[fixedIndex].Owner)) {
+							world->RigidlyConnected(
+								records[movingIndexValue].Owner, records[fixedIndex].Owner
+							)) {
 							continue;
 						}
 
@@ -657,7 +674,10 @@ namespace engine::physics {
 						const PlacedCollider &fixed = shapes[fixedIndex];
 						const ShapeInstance movingAt{
 							Advanced(
-								moving.Shape.Frame, moving.LinearVelocity, moving.AngularVelocity, delta * start
+								moving.Shape.Frame,
+								moving.LinearVelocity,
+								moving.AngularVelocity,
+								delta * start
 							),
 							moving.Shape.Extent,
 							moving.Shape.Shape,
@@ -665,7 +685,9 @@ namespace engine::physics {
 							moving.Shape.Mesh,
 						};
 						const ShapeInstance fixedAt{
-							Advanced(fixed.Shape.Frame, fixed.LinearVelocity, fixed.AngularVelocity, delta * start),
+							Advanced(
+								fixed.Shape.Frame, fixed.LinearVelocity, fixed.AngularVelocity, delta * start
+							),
 							fixed.Shape.Extent,
 							fixed.Shape.Shape,
 							fixed.Shape.Hull,

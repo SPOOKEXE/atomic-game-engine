@@ -1617,10 +1617,19 @@ namespace engine::gui {
 				  uiVirtualCollection})
 				TagDeclaredProperties(owner, core::Name("Data"));
 			// What a node canvas looks like reads as appearance, apart from its graph.
-			for (const std::string_view property : {"GridStyle", "GridColor3", "GridTransparency", "SelectionColor3"})
+			for (const std::string_view property :
+				 {"GridStyle", "GridColor3", "GridTransparency", "SelectionColor3"})
 				TagProperty(nodeCanvasClass, property, "Appearance");
 			for (const std::string_view property :
-				 {"AccentColor3", "TitleColor3", "Icon", "Subtitle", "Footer", "Badge", "CornerRadius", "ShowHeader", "Collapsed"})
+				 {"AccentColor3",
+				  "TitleColor3",
+				  "Icon",
+				  "Subtitle",
+				  "Footer",
+				  "Badge",
+				  "CornerRadius",
+				  "ShowHeader",
+				  "Collapsed"})
 				TagProperty(nodeCanvasNode, property, "Appearance");
 			for (const std::string_view property : {"Label", "Shape", "ShowLabel"})
 				TagProperty(nodeCanvasPort, property, "Appearance");

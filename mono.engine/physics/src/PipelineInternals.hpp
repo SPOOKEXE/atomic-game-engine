@@ -569,12 +569,14 @@ namespace engine::physics {
 	template <class Query>
 	spatial::QueryResult QueryStatic(const PhysicsWorld &world, std::span<uint64_t> found, Query &&query) {
 		spatial::QueryResult result = query(PipelineInternals::StaticIndex(world), found);
-		if (PipelineInternals::KinematicIndex(world).ProxyCount() == 0 || result.BudgetExhausted) return result;
+		if (PipelineInternals::KinematicIndex(world).ProxyCount() == 0 || result.BudgetExhausted)
+			return result;
 		const std::vector<uint8_t> &moving = PipelineInternals::StaticMoving(world);
 		size_t kept = 0;
 		for (size_t at = 0; at < result.Written; at++)
 			if (found[at] >= moving.size() || moving[found[at]] == 0) found[kept++] = found[at];
-		const spatial::QueryResult more = query(PipelineInternals::KinematicIndex(world), found.subspan(kept));
+		const spatial::QueryResult more =
+			query(PipelineInternals::KinematicIndex(world), found.subspan(kept));
 		result.Written = kept + more.Written;
 		result.Overflowed = result.Overflowed || more.Overflowed;
 		result.BudgetExhausted = more.BudgetExhausted;

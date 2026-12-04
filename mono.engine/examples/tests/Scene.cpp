@@ -882,7 +882,9 @@ TEST_CASE("the node graph scene drags nodes, pans and pulls wires", "[examples][
 	REQUIRE(engine::gui::NodeCanvasLinks(store, canvas, links) == 6);
 }
 
-TEST_CASE("the node graph scene draws a script graph with the built-in look", "[examples][scene][gui][nodecanvas]") {
+TEST_CASE(
+	"the node graph scene draws a script graph with the built-in look", "[examples][scene][gui][nodecanvas]"
+) {
 	Store store("node_graph_scene");
 	Scheduler systems;
 	std::string error;

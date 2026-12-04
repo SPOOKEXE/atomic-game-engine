@@ -151,11 +151,12 @@ namespace engine::physics {
 					}
 				}
 
-				const spatial::QueryResult anchored =
-					QueryStatic(world, candidates, [&](const spatial::HashGrid &grid, std::span<uint64_t> into) {
+				const spatial::QueryResult anchored = QueryStatic(
+					world, candidates, [&](const spatial::HashGrid &grid, std::span<uint64_t> into) {
 						return budget ? spatial::OverlapBox(grid, box, a.Mask, into, *budget)
 									  : spatial::OverlapBox(grid, box, a.Mask, into);
-					});
+					}
+				);
 				if (anchored.BudgetExhausted) return Collection::Aborted;
 				if (anchored.Overflowed) {
 					output.clear();

@@ -9,10 +9,10 @@
 // `play links` span.
 
 #include <engine/core/FrameGraph.hpp>
-#include <engine/ecs/Classes.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
+#include <engine/ecs/Classes.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
@@ -40,7 +40,11 @@ namespace {
 	// The spans each fixture totals, in the order the detail line prints them.
 	// One client publishes through `Authority::Publish`, several through `PublishMany`.
 	constexpr std::array<std::string_view, 5> SPANS = {
-		"Authority::Publish", "Authority::PublishMany", "play links.deliver", "replica.delta", "replica.structure"
+		"Authority::Publish",
+		"Authority::PublishMany",
+		"play links.deliver",
+		"replica.delta",
+		"replica.structure"
 	};
 
 	// The job system and scene classes, once for every fixture in the process.
@@ -121,8 +125,9 @@ namespace {
 			const double ticks = Measured == 0 ? 1.0 : static_cast<double>(Measured);
 			const double perClient = ticks * static_cast<double>(Links.size());
 			std::cout << "detail\tstudio.bench.replicationstress\t" << Label << "\tclients\t" << Links.size()
-					  << "\tmoving\t" << Moving << "\tbytes_per_tick\t" << static_cast<double>(Bytes) / perClient
-					  << "\tdeferred_per_tick\t" << static_cast<double>(Deferred) / perClient;
+					  << "\tmoving\t" << Moving << "\tbytes_per_tick\t"
+					  << static_cast<double>(Bytes) / perClient << "\tdeferred_per_tick\t"
+					  << static_cast<double>(Deferred) / perClient;
 			for (size_t span = 0; span < SPANS.size(); ++span)
 				std::cout << "\t" << SPANS[span] << "_ms\t" << Spent[span] / ticks;
 			std::cout << "\tserver_poses\t" << Links.front()->Report().ServerEntities << "\tclient_poses\t"
