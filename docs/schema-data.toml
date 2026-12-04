@@ -9,16 +9,16 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 288
-classes = 183
-properties = 2810
-enums = 83
-functions = 129
+components = 305
+classes = 200
+properties = 3043
+enums = 91
+functions = 169
 
-services = 22
-service_methods = 161
+services = 25
+service_methods = 200
 service_properties = 13
-service_signals = 12
+service_signals = 13
 
 ["components"."ecs.AttributeTable"]
 name = "ecs.AttributeTable"
@@ -740,6 +740,18 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."gui.NodeCanvasNodeStatus"]
+name = "gui.NodeCanvasNodeStatus"
+kind = "Data"
+size = 40
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
 ["components"."gui.NodeCanvasPort"]
 name = "gui.NodeCanvasPort"
 kind = "Data"
@@ -1136,30 +1148,6 @@ padded = false
 wire_size = 0
 described = false
 
-["components"."physics.CopiedContactCache"]
-name = "physics.CopiedContactCache"
-kind = "Data"
-size = 32
-alignment = 8
-trivial = false
-serialisable = true
-raw_serialisation = false
-padded = false
-wire_size = 0
-described = false
-
-["components"."physics.CopiedDynamicContactCache"]
-name = "physics.CopiedDynamicContactCache"
-kind = "Data"
-size = 32
-alignment = 8
-trivial = false
-serialisable = true
-raw_serialisation = false
-padded = false
-wire_size = 0
-described = false
-
 ["components"."physics.PhysicsClock"]
 name = "physics.PhysicsClock"
 kind = "Data"
@@ -1187,7 +1175,7 @@ described = false
 ["components"."physics.PhysicsWorld"]
 name = "physics.PhysicsWorld"
 kind = "Data"
-size = 10728
+size = 10800
 alignment = 8
 trivial = false
 serialisable = true
@@ -1616,6 +1604,66 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."scene.ClothAnchor"]
+name = "scene.ClothAnchor"
+kind = "Data"
+size = 32
+alignment = 8
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.ClothGroup"]
+name = "scene.ClothGroup"
+kind = "Data"
+size = 52
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.ClothLattice"]
+name = "scene.ClothLattice"
+kind = "Data"
+size = 60
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.ClothPin"]
+name = "scene.ClothPin"
+kind = "Data"
+size = 20
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.ClothSeam"]
+name = "scene.ClothSeam"
+kind = "Data"
+size = 24
+alignment = 8
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
 ["components"."scene.CloudCompute"]
 name = "scene.CloudCompute"
 kind = "Data"
@@ -1784,6 +1832,18 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."scene.EditableMeshFit"]
+name = "scene.EditableMeshFit"
+kind = "Data"
+size = 24
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
 ["components"."scene.FogEffect"]
 name = "scene.FogEffect"
 kind = "Data"
@@ -1848,6 +1908,42 @@ described = false
 name = "scene.Humanoid"
 kind = "Data"
 size = 48
+alignment = 8
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.IKBoneController"]
+name = "scene.IKBoneController"
+kind = "Data"
+size = 32
+alignment = 8
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.IKCustomChain"]
+name = "scene.IKCustomChain"
+kind = "Data"
+size = 264
+alignment = 8
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.IKHierarchyChain"]
+name = "scene.IKHierarchyChain"
+kind = "Data"
+size = 16
 alignment = 8
 trivial = true
 serialisable = true
@@ -2068,6 +2164,42 @@ alignment = 8
 trivial = false
 serialisable = true
 raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.MeshCloth"]
+name = "scene.MeshCloth"
+kind = "Data"
+size = 88
+alignment = 8
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.MeshSoftBody"]
+name = "scene.MeshSoftBody"
+kind = "Data"
+size = 64
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.MeshTracker"]
+name = "scene.MeshTracker"
+kind = "Data"
+size = 16
+alignment = 8
+trivial = true
+serialisable = true
+raw_serialisation = true
 padded = false
 wire_size = 0
 described = false
@@ -2516,6 +2648,54 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."scene.SoftBody"]
+name = "scene.SoftBody"
+kind = "Data"
+size = 72
+alignment = 8
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.SoftBodyLayer"]
+name = "scene.SoftBodyLayer"
+kind = "Data"
+size = 24
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.SoftTissue"]
+name = "scene.SoftTissue"
+kind = "Data"
+size = 48
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.SoftTissueRegion"]
+name = "scene.SoftTissueRegion"
+kind = "Data"
+size = 24
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
 ["components"."scene.Sound"]
 name = "scene.Sound"
 kind = "Data"
@@ -2544,6 +2724,18 @@ described = false
 name = "scene.SplitCollisionCell"
 kind = "Data"
 size = 32
+alignment = 8
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.SpringBoneChain"]
+name = "scene.SpringBoneChain"
+kind = "Data"
+size = 48
 alignment = 8
 trivial = true
 serialisable = true
@@ -2615,7 +2807,7 @@ described = false
 ["components"."scene.SurfaceCamera"]
 name = "scene.SurfaceCamera"
 kind = "Data"
-size = 20
+size = 24
 alignment = 4
 trivial = true
 serialisable = true
@@ -2736,6 +2928,30 @@ described = false
 name = "scene.Tool"
 kind = "Data"
 size = 28
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.TrackedTriangle"]
+name = "scene.TrackedTriangle"
+kind = "Data"
+size = 20
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.TrackedVertex"]
+name = "scene.TrackedVertex"
+kind = "Data"
+size = 4
 alignment = 4
 trivial = true
 serialisable = true
@@ -3008,6 +3224,78 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."scene.Wormhole"]
+name = "scene.Wormhole"
+kind = "Data"
+size = 48
+alignment = 8
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = true
+wire_size = 0
+described = false
+
+["components"."scene.WormholeCrossingLog"]
+name = "scene.WormholeCrossingLog"
+kind = "Data"
+size = 32
+alignment = 8
+trivial = false
+serialisable = false
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.WormholeFramePiece"]
+name = "scene.WormholeFramePiece"
+kind = "Data"
+size = 16
+alignment = 8
+trivial = true
+serialisable = false
+raw_serialisation = false
+padded = true
+wire_size = 0
+described = false
+
+["components"."scene.WormholeRider"]
+name = "scene.WormholeRider"
+kind = "Data"
+size = 288
+alignment = 8
+trivial = true
+serialisable = false
+raw_serialisation = false
+padded = true
+wire_size = 0
+described = false
+
+["components"."scene.WormholeRiding"]
+name = "scene.WormholeRiding"
+kind = "Data"
+size = 192
+alignment = 8
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = true
+wire_size = 0
+described = false
+
+["components"."scene.WormholeTraveller"]
+name = "scene.WormholeTraveller"
+kind = "Data"
+size = 88
+alignment = 4
+trivial = true
+serialisable = false
+raw_serialisation = false
+padded = true
+wire_size = 0
+described = false
+
 ["components"."script.BakedProceduralReference"]
 name = "script.BakedProceduralReference"
 kind = "Data"
@@ -3131,7 +3419,7 @@ described = false
 ["components"."script.PortalObservationLog"]
 name = "script.PortalObservationLog"
 kind = "Data"
-size = 65648
+size = 49752
 alignment = 8
 trivial = true
 serialisable = true
@@ -4989,7 +5277,7 @@ name = "BasePart"
 creatable = false
 inherits = "PVInstance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.RigidBody", "scene.Collider", "scene.Surface", "scene.PhysicsProperties", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.Pivot"]
-property_count = 54
+property_count = 55
 
 ["classes"."BasePart"."properties"."Parent"]
 name = "Parent"
@@ -5280,6 +5568,19 @@ nullable = false
 reads = ["scene.Collider"]
 writes = ["scene.Collider"]
 enum = "ShapeKind"
+
+["classes"."BasePart"."properties"."Material"]
+name = "Material"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Surface"]
+writes = ["scene.Surface"]
+enum = "Material"
 
 ["classes"."BasePart"."properties"."CollisionGeometry"]
 name = "CollisionGeometry"
@@ -7799,6 +8100,753 @@ scriptable = true
 nullable = false
 reads = ["scene.Service"]
 writes = []
+
+["classes"."ClothAnchor"]
+name = "ClothAnchor"
+creatable = true
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.ClothAnchor"]
+property_count = 11
+
+["classes"."ClothAnchor"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."ClothAnchor"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."ClothAnchor"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."ClothAnchor"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."ClothAnchor"."properties"."Target"]
+name = "Target"
+type = "Reference"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothAnchor"]
+writes = ["scene.ClothAnchor"]
+
+["classes"."ClothAnchor"."properties"."Region"]
+name = "Region"
+type = "Enum"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothAnchor"]
+writes = ["scene.ClothAnchor"]
+enum = "ClothAnchorRegion"
+
+["classes"."ClothAnchor"."properties"."Edge"]
+name = "Edge"
+type = "Enum"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothAnchor"]
+writes = ["scene.ClothAnchor"]
+enum = "ClothEdge"
+
+["classes"."ClothAnchor"."properties"."Column"]
+name = "Column"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothAnchor"]
+writes = ["scene.ClothAnchor"]
+
+["classes"."ClothAnchor"."properties"."Row"]
+name = "Row"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothAnchor"]
+writes = ["scene.ClothAnchor"]
+
+["classes"."ClothAnchor"."properties"."Strength"]
+name = "Strength"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothAnchor"]
+writes = ["scene.ClothAnchor"]
+
+["classes"."ClothAnchor"."properties"."Enabled"]
+name = "Enabled"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothAnchor"]
+writes = ["scene.ClothAnchor"]
+
+["classes"."ClothGroup"]
+name = "ClothGroup"
+creatable = true
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.ClothGroup"]
+property_count = 15
+
+["classes"."ClothGroup"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."ClothGroup"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."ClothGroup"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."ClothGroup"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."ClothGroup"."properties"."Gravity"]
+name = "Gravity"
+type = "Vector3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothGroup"]
+writes = ["scene.ClothGroup"]
+
+["classes"."ClothGroup"."properties"."Wind"]
+name = "Wind"
+type = "Vector3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothGroup"]
+writes = ["scene.ClothGroup"]
+
+["classes"."ClothGroup"."properties"."WindDrag"]
+name = "WindDrag"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothGroup"]
+writes = ["scene.ClothGroup"]
+
+["classes"."ClothGroup"."properties"."Damping"]
+name = "Damping"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothGroup"]
+writes = ["scene.ClothGroup"]
+
+["classes"."ClothGroup"."properties"."Thickness"]
+name = "Thickness"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothGroup"]
+writes = ["scene.ClothGroup"]
+
+["classes"."ClothGroup"."properties"."Friction"]
+name = "Friction"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothGroup"]
+writes = ["scene.ClothGroup"]
+
+["classes"."ClothGroup"."properties"."Substeps"]
+name = "Substeps"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothGroup"]
+writes = ["scene.ClothGroup"]
+
+["classes"."ClothGroup"."properties"."Iterations"]
+name = "Iterations"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothGroup"]
+writes = ["scene.ClothGroup"]
+
+["classes"."ClothGroup"."properties"."Enabled"]
+name = "Enabled"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothGroup"]
+writes = ["scene.ClothGroup"]
+
+["classes"."ClothGroup"."properties"."SelfCollision"]
+name = "SelfCollision"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothGroup"]
+writes = ["scene.ClothGroup"]
+
+["classes"."ClothGroup"."properties"."CollideWithParts"]
+name = "CollideWithParts"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothGroup"]
+writes = ["scene.ClothGroup"]
+
+["classes"."ClothLattice"]
+name = "ClothLattice"
+creatable = true
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.EditableMesh", "scene.ClothLattice"]
+property_count = 15
+
+["classes"."ClothLattice"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."ClothLattice"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."ClothLattice"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."ClothLattice"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."ClothLattice"."properties"."CFrame"]
+name = "CFrame"
+type = "CFrame"
+value_size = 28
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothLattice"]
+writes = ["scene.ClothLattice"]
+
+["classes"."ClothLattice"."properties"."Width"]
+name = "Width"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothLattice"]
+writes = ["scene.ClothLattice"]
+
+["classes"."ClothLattice"."properties"."Height"]
+name = "Height"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothLattice"]
+writes = ["scene.ClothLattice"]
+
+["classes"."ClothLattice"."properties"."Columns"]
+name = "Columns"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothLattice"]
+writes = ["scene.ClothLattice"]
+
+["classes"."ClothLattice"."properties"."Rows"]
+name = "Rows"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothLattice"]
+writes = ["scene.ClothLattice"]
+
+["classes"."ClothLattice"."properties"."Mass"]
+name = "Mass"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothLattice"]
+writes = ["scene.ClothLattice"]
+
+["classes"."ClothLattice"."properties"."Elasticity"]
+name = "Elasticity"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothLattice"]
+writes = ["scene.ClothLattice"]
+
+["classes"."ClothLattice"."properties"."Rigidity"]
+name = "Rigidity"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothLattice"]
+writes = ["scene.ClothLattice"]
+
+["classes"."ClothLattice"."properties"."TearStretch"]
+name = "TearStretch"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothLattice"]
+writes = ["scene.ClothLattice"]
+
+["classes"."ClothLattice"."properties"."Color"]
+name = "Color"
+type = "Color3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Visual"]
+writes = ["scene.Visual"]
+
+["classes"."ClothLattice"."properties"."Transparency"]
+name = "Transparency"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Visual"]
+writes = ["scene.Visual"]
+
+["classes"."ClothPin"]
+name = "ClothPin"
+creatable = true
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.ClothPin"]
+property_count = 7
+
+["classes"."ClothPin"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."ClothPin"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."ClothPin"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."ClothPin"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."ClothPin"."properties"."Center"]
+name = "Center"
+type = "Vector3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothPin"]
+writes = ["scene.ClothPin"]
+
+["classes"."ClothPin"."properties"."Radius"]
+name = "Radius"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothPin"]
+writes = ["scene.ClothPin"]
+
+["classes"."ClothPin"."properties"."Strength"]
+name = "Strength"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothPin"]
+writes = ["scene.ClothPin"]
+
+["classes"."ClothSeam"]
+name = "ClothSeam"
+creatable = true
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.ClothSeam"]
+property_count = 11
+
+["classes"."ClothSeam"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."ClothSeam"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."ClothSeam"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."ClothSeam"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."ClothSeam"."properties"."LatticeA"]
+name = "LatticeA"
+type = "Reference"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothSeam"]
+writes = ["scene.ClothSeam"]
+
+["classes"."ClothSeam"."properties"."LatticeB"]
+name = "LatticeB"
+type = "Reference"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothSeam"]
+writes = ["scene.ClothSeam"]
+
+["classes"."ClothSeam"."properties"."EdgeA"]
+name = "EdgeA"
+type = "Enum"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothSeam"]
+writes = ["scene.ClothSeam"]
+enum = "ClothEdge"
+
+["classes"."ClothSeam"."properties"."EdgeB"]
+name = "EdgeB"
+type = "Enum"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothSeam"]
+writes = ["scene.ClothSeam"]
+enum = "ClothEdge"
+
+["classes"."ClothSeam"."properties"."Reversed"]
+name = "Reversed"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothSeam"]
+writes = ["scene.ClothSeam"]
+
+["classes"."ClothSeam"."properties"."CloseGap"]
+name = "CloseGap"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothSeam"]
+writes = ["scene.ClothSeam"]
+
+["classes"."ClothSeam"."properties"."Elasticity"]
+name = "Elasticity"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothSeam"]
+writes = ["scene.ClothSeam"]
 
 ["classes"."CloudCompute"]
 name = "CloudCompute"
@@ -13152,6 +14200,334 @@ nullable = false
 reads = ["scene.Humanoid"]
 writes = []
 
+["classes"."IKCustomBoneController"]
+name = "IKCustomBoneController"
+creatable = true
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.IKBoneController", "scene.IKCustomChain"]
+property_count = 12
+
+["classes"."IKCustomBoneController"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."IKCustomBoneController"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."IKCustomBoneController"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."IKCustomBoneController"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."IKCustomBoneController"."properties"."Target"]
+name = "Target"
+type = "Reference"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.IKBoneController"]
+writes = ["scene.IKBoneController"]
+
+["classes"."IKCustomBoneController"."properties"."Pole"]
+name = "Pole"
+type = "Reference"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.IKBoneController"]
+writes = ["scene.IKBoneController"]
+
+["classes"."IKCustomBoneController"."properties"."Weight"]
+name = "Weight"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.IKBoneController"]
+writes = ["scene.IKBoneController"]
+
+["classes"."IKCustomBoneController"."properties"."Tolerance"]
+name = "Tolerance"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.IKBoneController"]
+writes = ["scene.IKBoneController"]
+
+["classes"."IKCustomBoneController"."properties"."Iterations"]
+name = "Iterations"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.IKBoneController"]
+writes = ["scene.IKBoneController"]
+
+["classes"."IKCustomBoneController"."properties"."Solver"]
+name = "Solver"
+type = "Enum"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.IKBoneController"]
+writes = ["scene.IKBoneController"]
+enum = "IKSolver"
+
+["classes"."IKCustomBoneController"."properties"."AutoTick"]
+name = "AutoTick"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.IKBoneController"]
+writes = ["scene.IKBoneController"]
+
+["classes"."IKCustomBoneController"."properties"."Enabled"]
+name = "Enabled"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.IKBoneController"]
+writes = ["scene.IKBoneController"]
+
+["classes"."IKHierarchyBoneController"]
+name = "IKHierarchyBoneController"
+creatable = true
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.IKBoneController", "scene.IKHierarchyChain"]
+property_count = 14
+
+["classes"."IKHierarchyBoneController"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."IKHierarchyBoneController"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."IKHierarchyBoneController"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."IKHierarchyBoneController"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."IKHierarchyBoneController"."properties"."Target"]
+name = "Target"
+type = "Reference"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.IKBoneController"]
+writes = ["scene.IKBoneController"]
+
+["classes"."IKHierarchyBoneController"."properties"."Pole"]
+name = "Pole"
+type = "Reference"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.IKBoneController"]
+writes = ["scene.IKBoneController"]
+
+["classes"."IKHierarchyBoneController"."properties"."Weight"]
+name = "Weight"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.IKBoneController"]
+writes = ["scene.IKBoneController"]
+
+["classes"."IKHierarchyBoneController"."properties"."Tolerance"]
+name = "Tolerance"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.IKBoneController"]
+writes = ["scene.IKBoneController"]
+
+["classes"."IKHierarchyBoneController"."properties"."Iterations"]
+name = "Iterations"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.IKBoneController"]
+writes = ["scene.IKBoneController"]
+
+["classes"."IKHierarchyBoneController"."properties"."Solver"]
+name = "Solver"
+type = "Enum"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.IKBoneController"]
+writes = ["scene.IKBoneController"]
+enum = "IKSolver"
+
+["classes"."IKHierarchyBoneController"."properties"."AutoTick"]
+name = "AutoTick"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.IKBoneController"]
+writes = ["scene.IKBoneController"]
+
+["classes"."IKHierarchyBoneController"."properties"."Enabled"]
+name = "Enabled"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.IKBoneController"]
+writes = ["scene.IKBoneController"]
+
+["classes"."IKHierarchyBoneController"."properties"."RootBone"]
+name = "RootBone"
+type = "Reference"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.IKHierarchyChain"]
+writes = ["scene.IKHierarchyChain"]
+
+["classes"."IKHierarchyBoneController"."properties"."ChainLength"]
+name = "ChainLength"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.IKHierarchyChain"]
+writes = ["scene.IKHierarchyChain"]
+
 ["classes"."ImageButton"]
 name = "ImageButton"
 creatable = true
@@ -16103,12 +17479,271 @@ nullable = false
 reads = ["scene.MaterialLayer"]
 writes = ["scene.MaterialLayer"]
 
+["classes"."MeshCloth"]
+name = "MeshCloth"
+creatable = true
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.EditableMesh", "scene.MeshCloth"]
+property_count = 21
+
+["classes"."MeshCloth"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."MeshCloth"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."MeshCloth"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."MeshCloth"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."MeshCloth"."properties"."Body"]
+name = "Body"
+type = "Reference"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshCloth"]
+writes = ["scene.MeshCloth"]
+
+["classes"."MeshCloth"."properties"."Gravity"]
+name = "Gravity"
+type = "Vector3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshCloth"]
+writes = ["scene.MeshCloth"]
+
+["classes"."MeshCloth"."properties"."Wind"]
+name = "Wind"
+type = "Vector3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshCloth"]
+writes = ["scene.MeshCloth"]
+
+["classes"."MeshCloth"."properties"."WindDrag"]
+name = "WindDrag"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshCloth"]
+writes = ["scene.MeshCloth"]
+
+["classes"."MeshCloth"."properties"."Elasticity"]
+name = "Elasticity"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshCloth"]
+writes = ["scene.MeshCloth"]
+
+["classes"."MeshCloth"."properties"."Rigidity"]
+name = "Rigidity"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshCloth"]
+writes = ["scene.MeshCloth"]
+
+["classes"."MeshCloth"."properties"."Damping"]
+name = "Damping"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshCloth"]
+writes = ["scene.MeshCloth"]
+
+["classes"."MeshCloth"."properties"."Mass"]
+name = "Mass"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshCloth"]
+writes = ["scene.MeshCloth"]
+
+["classes"."MeshCloth"."properties"."Thickness"]
+name = "Thickness"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshCloth"]
+writes = ["scene.MeshCloth"]
+
+["classes"."MeshCloth"."properties"."Friction"]
+name = "Friction"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshCloth"]
+writes = ["scene.MeshCloth"]
+
+["classes"."MeshCloth"."properties"."TearStretch"]
+name = "TearStretch"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshCloth"]
+writes = ["scene.MeshCloth"]
+
+["classes"."MeshCloth"."properties"."Substeps"]
+name = "Substeps"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshCloth"]
+writes = ["scene.MeshCloth"]
+
+["classes"."MeshCloth"."properties"."Iterations"]
+name = "Iterations"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshCloth"]
+writes = ["scene.MeshCloth"]
+
+["classes"."MeshCloth"."properties"."Resolution"]
+name = "Resolution"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshCloth"]
+writes = ["scene.MeshCloth"]
+
+["classes"."MeshCloth"."properties"."Enabled"]
+name = "Enabled"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshCloth"]
+writes = ["scene.MeshCloth"]
+
+["classes"."MeshCloth"."properties"."CollideWithParts"]
+name = "CollideWithParts"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshCloth"]
+writes = ["scene.MeshCloth"]
+
+["classes"."MeshCloth"."properties"."SelfCollision"]
+name = "SelfCollision"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshCloth"]
+writes = ["scene.MeshCloth"]
+
 ["classes"."MeshPart"]
 name = "MeshPart"
 creatable = true
 inherits = "BasePart"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.RigidBody", "scene.Collider", "scene.Surface", "scene.PhysicsProperties", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.Pivot"]
-property_count = 96
+property_count = 97
 
 ["classes"."MeshPart"."properties"."Parent"]
 name = "Parent"
@@ -16399,6 +18034,19 @@ nullable = false
 reads = ["scene.Collider"]
 writes = ["scene.Collider"]
 enum = "ShapeKind"
+
+["classes"."MeshPart"."properties"."Material"]
+name = "Material"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Surface"]
+writes = ["scene.Surface"]
+enum = "Material"
 
 ["classes"."MeshPart"."properties"."CollisionGeometry"]
 name = "CollisionGeometry"
@@ -17267,6 +18915,393 @@ nullable = false
 reads = ["scene.Visual"]
 writes = []
 
+["classes"."MeshSoftBody"]
+name = "MeshSoftBody"
+creatable = true
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.EditableMesh", "scene.MeshSoftBody"]
+property_count = 21
+
+["classes"."MeshSoftBody"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."MeshSoftBody"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."MeshSoftBody"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."MeshSoftBody"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."MeshSoftBody"."properties"."Gravity"]
+name = "Gravity"
+type = "Vector3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshSoftBody"]
+writes = ["scene.MeshSoftBody"]
+
+["classes"."MeshSoftBody"."properties"."Stiffness"]
+name = "Stiffness"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshSoftBody"]
+writes = ["scene.MeshSoftBody"]
+
+["classes"."MeshSoftBody"."properties"."Rigidity"]
+name = "Rigidity"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshSoftBody"]
+writes = ["scene.MeshSoftBody"]
+
+["classes"."MeshSoftBody"."properties"."Recovery"]
+name = "Recovery"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshSoftBody"]
+writes = ["scene.MeshSoftBody"]
+
+["classes"."MeshSoftBody"."properties"."Pressure"]
+name = "Pressure"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshSoftBody"]
+writes = ["scene.MeshSoftBody"]
+
+["classes"."MeshSoftBody"."properties"."Damping"]
+name = "Damping"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshSoftBody"]
+writes = ["scene.MeshSoftBody"]
+
+["classes"."MeshSoftBody"."properties"."Mass"]
+name = "Mass"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshSoftBody"]
+writes = ["scene.MeshSoftBody"]
+
+["classes"."MeshSoftBody"."properties"."Thickness"]
+name = "Thickness"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshSoftBody"]
+writes = ["scene.MeshSoftBody"]
+
+["classes"."MeshSoftBody"."properties"."Friction"]
+name = "Friction"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshSoftBody"]
+writes = ["scene.MeshSoftBody"]
+
+["classes"."MeshSoftBody"."properties"."TearStretch"]
+name = "TearStretch"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshSoftBody"]
+writes = ["scene.MeshSoftBody"]
+
+["classes"."MeshSoftBody"."properties"."Substeps"]
+name = "Substeps"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshSoftBody"]
+writes = ["scene.MeshSoftBody"]
+
+["classes"."MeshSoftBody"."properties"."Iterations"]
+name = "Iterations"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshSoftBody"]
+writes = ["scene.MeshSoftBody"]
+
+["classes"."MeshSoftBody"."properties"."Resolution"]
+name = "Resolution"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshSoftBody"]
+writes = ["scene.MeshSoftBody"]
+
+["classes"."MeshSoftBody"."properties"."PreviewMode"]
+name = "PreviewMode"
+type = "Enum"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshSoftBody"]
+writes = ["scene.MeshSoftBody"]
+enum = "SoftBodyPreview"
+
+["classes"."MeshSoftBody"."properties"."Enabled"]
+name = "Enabled"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshSoftBody"]
+writes = ["scene.MeshSoftBody"]
+
+["classes"."MeshSoftBody"."properties"."CollideWithParts"]
+name = "CollideWithParts"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshSoftBody"]
+writes = ["scene.MeshSoftBody"]
+
+["classes"."MeshSoftBody"."properties"."KeepVolume"]
+name = "KeepVolume"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshSoftBody"]
+writes = ["scene.MeshSoftBody"]
+
+["classes"."MeshTracker"]
+name = "MeshTracker"
+creatable = true
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.MeshTracker"]
+property_count = 10
+
+["classes"."MeshTracker"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."MeshTracker"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."MeshTracker"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."MeshTracker"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."MeshTracker"."properties"."Mesh"]
+name = "Mesh"
+type = "Reference"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshTracker"]
+writes = ["scene.MeshTracker"]
+
+["classes"."MeshTracker"."properties"."TrackNormals"]
+name = "TrackNormals"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshTracker"]
+writes = ["scene.MeshTracker"]
+
+["classes"."MeshTracker"."properties"."TrackColors"]
+name = "TrackColors"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshTracker"]
+writes = ["scene.MeshTracker"]
+
+["classes"."MeshTracker"."properties"."MeshAlive"]
+name = "MeshAlive"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshTracker"]
+writes = []
+
+["classes"."MeshTracker"."properties"."VertexCount"]
+name = "VertexCount"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshTracker"]
+writes = []
+
+["classes"."MeshTracker"."properties"."TriangleCount"]
+name = "TriangleCount"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MeshTracker"]
+writes = []
+
 ["classes"."Model"]
 name = "Model"
 creatable = true
@@ -17624,7 +19659,7 @@ name = "NodeCanvas"
 creatable = true
 inherits = "Frame"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "gui.Element", "gui.Background", "gui.Resolved", "gui.Selection", "gui.NodeCanvas", "gui.StyleClass", "gui.StyleDirect"]
-property_count = 37
+property_count = 38
 
 ["classes"."NodeCanvas"."properties"."Parent"]
 name = "Parent"
@@ -18063,6 +20098,18 @@ writes = ["gui.NodeCanvas"]
 
 ["classes"."NodeCanvas"."properties"."GridVisible"]
 name = "GridVisible"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.NodeCanvas"]
+writes = ["gui.NodeCanvas"]
+
+["classes"."NodeCanvas"."properties"."SnapToGrid"]
+name = "SnapToGrid"
 type = "Bool"
 value_size = 1
 kind = "Field"
@@ -18673,8 +20720,8 @@ writes = ["gui.NodeCanvasLink"]
 name = "NodeCanvasNode"
 creatable = true
 inherits = "Frame"
-components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "gui.Element", "gui.Background", "gui.Resolved", "gui.Selection", "gui.NodeCanvasNode", "gui.StyleClass", "gui.StyleDirect"]
-property_count = 41
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "gui.Element", "gui.Background", "gui.Resolved", "gui.Selection", "gui.NodeCanvasNode", "gui.StyleClass", "gui.StyleDirect", "gui.NodeCanvasNodeStatus"]
+property_count = 44
 
 ["classes"."NodeCanvasNode"."properties"."Parent"]
 name = "Parent"
@@ -19172,6 +21219,43 @@ nullable = false
 reads = ["gui.NodeCanvasNode"]
 writes = ["gui.NodeCanvasNode"]
 enum = "InputPortLayout"
+
+["classes"."NodeCanvasNode"."properties"."State"]
+name = "State"
+type = "Enum"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.NodeCanvasNodeStatus"]
+writes = ["gui.NodeCanvasNodeStatus"]
+enum = "NodeState"
+
+["classes"."NodeCanvasNode"."properties"."Progress"]
+name = "Progress"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.NodeCanvasNodeStatus"]
+writes = ["gui.NodeCanvasNodeStatus"]
+
+["classes"."NodeCanvasNode"."properties"."StatusText"]
+name = "StatusText"
+type = "String"
+value_size = 32
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.NodeCanvasNodeStatus"]
+writes = ["gui.NodeCanvasNodeStatus"]
 
 ["classes"."NodeCanvasPort"]
 name = "NodeCanvasPort"
@@ -19998,7 +22082,7 @@ name = "Part"
 creatable = true
 inherits = "BasePart"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.RigidBody", "scene.Collider", "scene.Surface", "scene.PhysicsProperties", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.Pivot"]
-property_count = 54
+property_count = 56
 
 ["classes"."Part"."properties"."Parent"]
 name = "Parent"
@@ -20289,6 +22373,19 @@ nullable = false
 reads = ["scene.Collider"]
 writes = ["scene.Collider"]
 enum = "ShapeKind"
+
+["classes"."Part"."properties"."Material"]
+name = "Material"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Surface"]
+writes = ["scene.Surface"]
+enum = "Material"
 
 ["classes"."Part"."properties"."CollisionGeometry"]
 name = "CollisionGeometry"
@@ -20652,6 +22749,19 @@ scriptable = true
 nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
+
+["classes"."Part"."properties"."Shape"]
+name = "Shape"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Collider", "scene.Visual"]
+writes = ["scene.Collider", "scene.Visual"]
+enum = "PartType"
 
 ["classes"."ParticleEmitter"]
 name = "ParticleEmitter"
@@ -25262,7 +27372,7 @@ name = "SkinnedMeshPart"
 creatable = true
 inherits = "MeshPart"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.RigidBody", "scene.Collider", "scene.Surface", "scene.PhysicsProperties", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.Pivot", "scene.Skeleton"]
-property_count = 98
+property_count = 99
 
 ["classes"."SkinnedMeshPart"."properties"."Parent"]
 name = "Parent"
@@ -25553,6 +27663,19 @@ nullable = false
 reads = ["scene.Collider"]
 writes = ["scene.Collider"]
 enum = "ShapeKind"
+
+["classes"."SkinnedMeshPart"."properties"."Material"]
+name = "Material"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Surface"]
+writes = ["scene.Surface"]
+enum = "Material"
 
 ["classes"."SkinnedMeshPart"."properties"."CollisionGeometry"]
 name = "CollisionGeometry"
@@ -26724,6 +28847,683 @@ nullable = false
 reads = ["scene.SkyboxTextures"]
 writes = ["scene.SkyboxTextures"]
 
+["classes"."SoftBody"]
+name = "SoftBody"
+creatable = true
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.EditableMesh", "scene.SoftBody"]
+property_count = 23
+
+["classes"."SoftBody"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."SoftBody"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."SoftBody"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."SoftBody"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."SoftBody"."properties"."Mesh"]
+name = "Mesh"
+type = "Reference"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftBody"]
+writes = ["scene.SoftBody"]
+
+["classes"."SoftBody"."properties"."Gravity"]
+name = "Gravity"
+type = "Vector3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftBody"]
+writes = ["scene.SoftBody"]
+
+["classes"."SoftBody"."properties"."Stiffness"]
+name = "Stiffness"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftBody"]
+writes = ["scene.SoftBody"]
+
+["classes"."SoftBody"."properties"."Pressure"]
+name = "Pressure"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftBody"]
+writes = ["scene.SoftBody"]
+
+["classes"."SoftBody"."properties"."ShapeRetention"]
+name = "ShapeRetention"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftBody"]
+writes = ["scene.SoftBody"]
+
+["classes"."SoftBody"."properties"."Damping"]
+name = "Damping"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftBody"]
+writes = ["scene.SoftBody"]
+
+["classes"."SoftBody"."properties"."Mass"]
+name = "Mass"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftBody"]
+writes = ["scene.SoftBody"]
+
+["classes"."SoftBody"."properties"."Thickness"]
+name = "Thickness"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftBody"]
+writes = ["scene.SoftBody"]
+
+["classes"."SoftBody"."properties"."Friction"]
+name = "Friction"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftBody"]
+writes = ["scene.SoftBody"]
+
+["classes"."SoftBody"."properties"."TearStretch"]
+name = "TearStretch"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftBody"]
+writes = ["scene.SoftBody"]
+
+["classes"."SoftBody"."properties"."Substeps"]
+name = "Substeps"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftBody"]
+writes = ["scene.SoftBody"]
+
+["classes"."SoftBody"."properties"."Iterations"]
+name = "Iterations"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftBody"]
+writes = ["scene.SoftBody"]
+
+["classes"."SoftBody"."properties"."PreviewMode"]
+name = "PreviewMode"
+type = "Enum"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftBody"]
+writes = ["scene.SoftBody"]
+enum = "SoftBodyPreview"
+
+["classes"."SoftBody"."properties"."Enabled"]
+name = "Enabled"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftBody"]
+writes = ["scene.SoftBody"]
+
+["classes"."SoftBody"."properties"."CollideWithParts"]
+name = "CollideWithParts"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftBody"]
+writes = ["scene.SoftBody"]
+
+["classes"."SoftBody"."properties"."DeformInPlace"]
+name = "DeformInPlace"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftBody"]
+writes = ["scene.SoftBody"]
+
+["classes"."SoftBody"."properties"."KeepVolume"]
+name = "KeepVolume"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftBody"]
+writes = ["scene.SoftBody"]
+
+["classes"."SoftBody"."properties"."Color"]
+name = "Color"
+type = "Color3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Visual"]
+writes = ["scene.Visual"]
+
+["classes"."SoftBody"."properties"."Transparency"]
+name = "Transparency"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Visual"]
+writes = ["scene.Visual"]
+
+["classes"."SoftBodyLayer"]
+name = "SoftBodyLayer"
+creatable = true
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.SoftBodyLayer"]
+property_count = 8
+
+["classes"."SoftBodyLayer"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."SoftBodyLayer"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."SoftBodyLayer"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."SoftBodyLayer"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."SoftBodyLayer"."properties"."Center"]
+name = "Center"
+type = "Vector3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftBodyLayer"]
+writes = ["scene.SoftBodyLayer"]
+
+["classes"."SoftBodyLayer"."properties"."Radius"]
+name = "Radius"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftBodyLayer"]
+writes = ["scene.SoftBodyLayer"]
+
+["classes"."SoftBodyLayer"."properties"."Softness"]
+name = "Softness"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftBodyLayer"]
+writes = ["scene.SoftBodyLayer"]
+
+["classes"."SoftBodyLayer"."properties"."Crease"]
+name = "Crease"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftBodyLayer"]
+writes = ["scene.SoftBodyLayer"]
+
+["classes"."SoftTissue"]
+name = "SoftTissue"
+creatable = true
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.EditableMesh", "scene.SoftTissue"]
+property_count = 15
+
+["classes"."SoftTissue"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."SoftTissue"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."SoftTissue"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."SoftTissue"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."SoftTissue"."properties"."Gravity"]
+name = "Gravity"
+type = "Vector3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftTissue"]
+writes = ["scene.SoftTissue"]
+
+["classes"."SoftTissue"."properties"."Recovery"]
+name = "Recovery"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftTissue"]
+writes = ["scene.SoftTissue"]
+
+["classes"."SoftTissue"."properties"."Stiffness"]
+name = "Stiffness"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftTissue"]
+writes = ["scene.SoftTissue"]
+
+["classes"."SoftTissue"."properties"."Damping"]
+name = "Damping"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftTissue"]
+writes = ["scene.SoftTissue"]
+
+["classes"."SoftTissue"."properties"."Mass"]
+name = "Mass"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftTissue"]
+writes = ["scene.SoftTissue"]
+
+["classes"."SoftTissue"."properties"."Thickness"]
+name = "Thickness"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftTissue"]
+writes = ["scene.SoftTissue"]
+
+["classes"."SoftTissue"."properties"."Friction"]
+name = "Friction"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftTissue"]
+writes = ["scene.SoftTissue"]
+
+["classes"."SoftTissue"."properties"."Substeps"]
+name = "Substeps"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftTissue"]
+writes = ["scene.SoftTissue"]
+
+["classes"."SoftTissue"."properties"."Iterations"]
+name = "Iterations"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftTissue"]
+writes = ["scene.SoftTissue"]
+
+["classes"."SoftTissue"."properties"."Enabled"]
+name = "Enabled"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftTissue"]
+writes = ["scene.SoftTissue"]
+
+["classes"."SoftTissue"."properties"."CollideWithParts"]
+name = "CollideWithParts"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftTissue"]
+writes = ["scene.SoftTissue"]
+
+["classes"."SoftTissueRegion"]
+name = "SoftTissueRegion"
+creatable = true
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.SoftTissueRegion"]
+property_count = 8
+
+["classes"."SoftTissueRegion"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."SoftTissueRegion"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."SoftTissueRegion"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."SoftTissueRegion"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."SoftTissueRegion"."properties"."Center"]
+name = "Center"
+type = "Vector3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftTissueRegion"]
+writes = ["scene.SoftTissueRegion"]
+
+["classes"."SoftTissueRegion"."properties"."Radius"]
+name = "Radius"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftTissueRegion"]
+writes = ["scene.SoftTissueRegion"]
+
+["classes"."SoftTissueRegion"."properties"."Softness"]
+name = "Softness"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftTissueRegion"]
+writes = ["scene.SoftTissueRegion"]
+
+["classes"."SoftTissueRegion"."properties"."Jiggle"]
+name = "Jiggle"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoftTissueRegion"]
+writes = ["scene.SoftTissueRegion"]
+
 ["classes"."Sound"]
 name = "Sound"
 creatable = true
@@ -26923,7 +29723,7 @@ name = "SpawnLocation"
 creatable = true
 inherits = "Part"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.RigidBody", "scene.Collider", "scene.Surface", "scene.PhysicsProperties", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.Pivot", "scene.SpawnLocation"]
-property_count = 58
+property_count = 60
 
 ["classes"."SpawnLocation"."properties"."Parent"]
 name = "Parent"
@@ -27214,6 +30014,19 @@ nullable = false
 reads = ["scene.Collider"]
 writes = ["scene.Collider"]
 enum = "ShapeKind"
+
+["classes"."SpawnLocation"."properties"."Material"]
+name = "Material"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Surface"]
+writes = ["scene.Surface"]
+enum = "Material"
 
 ["classes"."SpawnLocation"."properties"."CollisionGeometry"]
 name = "CollisionGeometry"
@@ -27578,6 +30391,19 @@ nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
 
+["classes"."SpawnLocation"."properties"."Shape"]
+name = "Shape"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Collider", "scene.Visual"]
+writes = ["scene.Collider", "scene.Visual"]
+enum = "PartType"
+
 ["classes"."SpawnLocation"."properties"."TeamColor"]
 name = "TeamColor"
 type = "Color3"
@@ -27940,6 +30766,169 @@ nullable = false
 reads = ["scene.Light"]
 writes = ["scene.Light"]
 enum = "NormalId"
+
+["classes"."SpringBoneController"]
+name = "SpringBoneController"
+creatable = true
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.IKHierarchyChain", "scene.SpringBoneChain"]
+property_count = 13
+
+["classes"."SpringBoneController"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."SpringBoneController"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."SpringBoneController"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."SpringBoneController"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."SpringBoneController"."properties"."RootBone"]
+name = "RootBone"
+type = "Reference"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.IKHierarchyChain"]
+writes = ["scene.IKHierarchyChain"]
+
+["classes"."SpringBoneController"."properties"."ChainLength"]
+name = "ChainLength"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.IKHierarchyChain"]
+writes = ["scene.IKHierarchyChain"]
+
+["classes"."SpringBoneController"."properties"."Gravity"]
+name = "Gravity"
+type = "Vector3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SpringBoneChain"]
+writes = ["scene.SpringBoneChain"]
+
+["classes"."SpringBoneController"."properties"."Stiffness"]
+name = "Stiffness"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SpringBoneChain"]
+writes = ["scene.SpringBoneChain"]
+
+["classes"."SpringBoneController"."properties"."Damping"]
+name = "Damping"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SpringBoneChain"]
+writes = ["scene.SpringBoneChain"]
+
+["classes"."SpringBoneController"."properties"."AngleLimit"]
+name = "AngleLimit"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SpringBoneChain"]
+writes = ["scene.SpringBoneChain"]
+
+["classes"."SpringBoneController"."properties"."Weight"]
+name = "Weight"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SpringBoneChain"]
+writes = ["scene.SpringBoneChain"]
+
+["classes"."SpringBoneController"."properties"."Enabled"]
+name = "Enabled"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SpringBoneChain"]
+writes = ["scene.SpringBoneChain"]
+
+["classes"."SpringBoneController"."properties"."SkinMesh"]
+name = "SkinMesh"
+type = "Reference"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SpringBoneChain"]
+writes = ["scene.SpringBoneChain"]
 
 ["classes"."SpringConstraint"]
 name = "SpringConstraint"
@@ -28775,7 +31764,7 @@ name = "SurfaceCamera"
 creatable = true
 inherits = "Camera"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.SurfaceCamera", "scene.Camera", "scene.CameraSubject", "scene.Pivot"]
-property_count = 26
+property_count = 27
 
 ["classes"."SurfaceCamera"."properties"."Parent"]
 name = "Parent"
@@ -29046,6 +32035,18 @@ writes = ["scene.SurfaceCamera"]
 name = "FPS"
 type = "Float"
 value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SurfaceCamera"]
+writes = ["scene.SurfaceCamera"]
+
+["classes"."SurfaceCamera"."properties"."DoubleSided"]
+name = "DoubleSided"
+type = "Bool"
+value_size = 1
 kind = "Field"
 writable = true
 predicted_writable = false
@@ -32238,6 +35239,380 @@ scriptable = true
 nullable = false
 reads = ["scene.Tool"]
 writes = ["scene.Tool"]
+
+["classes"."TrackedTriangle"]
+name = "TrackedTriangle"
+creatable = true
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.TrackedTriangle"]
+property_count = 16
+
+["classes"."TrackedTriangle"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."TrackedTriangle"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."TrackedTriangle"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."TrackedTriangle"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."TrackedTriangle"."properties"."Triangle"]
+name = "Triangle"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TrackedTriangle"]
+writes = ["scene.TrackedTriangle"]
+
+["classes"."TrackedTriangle"."properties"."Weights"]
+name = "Weights"
+type = "Vector3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TrackedTriangle"]
+writes = ["scene.TrackedTriangle"]
+
+["classes"."TrackedTriangle"."properties"."NormalOffset"]
+name = "NormalOffset"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TrackedTriangle"]
+writes = ["scene.TrackedTriangle"]
+
+["classes"."TrackedTriangle"."properties"."Position"]
+name = "Position"
+type = "Vector3"
+value_size = 12
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy", "scene.TrackedTriangle"]
+writes = []
+
+["classes"."TrackedTriangle"."properties"."Normal"]
+name = "Normal"
+type = "Vector3"
+value_size = 12
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy", "scene.TrackedTriangle"]
+writes = []
+
+["classes"."TrackedTriangle"."properties"."Frame"]
+name = "Frame"
+type = "CFrame"
+value_size = 28
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy", "scene.TrackedTriangle"]
+writes = []
+
+["classes"."TrackedTriangle"."properties"."UV"]
+name = "UV"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy", "scene.TrackedTriangle"]
+writes = []
+
+["classes"."TrackedTriangle"."properties"."Color"]
+name = "Color"
+type = "Color3"
+value_size = 12
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy", "scene.TrackedTriangle"]
+writes = []
+
+["classes"."TrackedTriangle"."properties"."Transparency"]
+name = "Transparency"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy", "scene.TrackedTriangle"]
+writes = []
+
+["classes"."TrackedTriangle"."properties"."Roughness"]
+name = "Roughness"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy", "scene.TrackedTriangle"]
+writes = []
+
+["classes"."TrackedTriangle"."properties"."Metalness"]
+name = "Metalness"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy", "scene.TrackedTriangle"]
+writes = []
+
+["classes"."TrackedTriangle"."properties"."Valid"]
+name = "Valid"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy", "scene.TrackedTriangle"]
+writes = []
+
+["classes"."TrackedVertex"]
+name = "TrackedVertex"
+creatable = true
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.TrackedVertex"]
+property_count = 14
+
+["classes"."TrackedVertex"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."TrackedVertex"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."TrackedVertex"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."TrackedVertex"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."TrackedVertex"."properties"."Vertex"]
+name = "Vertex"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TrackedVertex"]
+writes = ["scene.TrackedVertex"]
+
+["classes"."TrackedVertex"."properties"."Position"]
+name = "Position"
+type = "Vector3"
+value_size = 12
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy", "scene.TrackedVertex"]
+writes = []
+
+["classes"."TrackedVertex"."properties"."Normal"]
+name = "Normal"
+type = "Vector3"
+value_size = 12
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy", "scene.TrackedVertex"]
+writes = []
+
+["classes"."TrackedVertex"."properties"."Frame"]
+name = "Frame"
+type = "CFrame"
+value_size = 28
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy", "scene.TrackedVertex"]
+writes = []
+
+["classes"."TrackedVertex"."properties"."UV"]
+name = "UV"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy", "scene.TrackedVertex"]
+writes = []
+
+["classes"."TrackedVertex"."properties"."Color"]
+name = "Color"
+type = "Color3"
+value_size = 12
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy", "scene.TrackedVertex"]
+writes = []
+
+["classes"."TrackedVertex"."properties"."Transparency"]
+name = "Transparency"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy", "scene.TrackedVertex"]
+writes = []
+
+["classes"."TrackedVertex"."properties"."Roughness"]
+name = "Roughness"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy", "scene.TrackedVertex"]
+writes = []
+
+["classes"."TrackedVertex"."properties"."Metalness"]
+name = "Metalness"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy", "scene.TrackedVertex"]
+writes = []
+
+["classes"."TrackedVertex"."properties"."Valid"]
+name = "Valid"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy", "scene.TrackedVertex"]
+writes = []
 
 ["classes"."Trail"]
 name = "Trail"
@@ -38233,8 +41608,227 @@ nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
 
+["classes"."Wormhole"]
+name = "Wormhole"
+creatable = true
+inherits = "PVInstance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.Pivot", "scene.Wormhole"]
+property_count = 17
+
+["classes"."Wormhole"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."Wormhole"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."Wormhole"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."Wormhole"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."Wormhole"."properties"."CFrame"]
+name = "CFrame"
+type = "CFrame"
+value_size = 28
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Transform"]
+writes = ["scene.Transform"]
+
+["classes"."Wormhole"."properties"."Position"]
+name = "Position"
+type = "Vector3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Transform"]
+writes = ["scene.Transform"]
+
+["classes"."Wormhole"."properties"."Orientation"]
+name = "Orientation"
+type = "Vector3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Transform"]
+writes = ["scene.Transform"]
+
+["classes"."Wormhole"."properties"."PivotOffset"]
+name = "PivotOffset"
+type = "CFrame"
+value_size = 28
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Pivot"]
+writes = ["scene.Pivot"]
+
+["classes"."Wormhole"."properties"."Destination"]
+name = "Destination"
+type = "Reference"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Wormhole"]
+writes = ["scene.Wormhole"]
+
+["classes"."Wormhole"."properties"."DestinationWorld"]
+name = "DestinationWorld"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Wormhole"]
+writes = ["scene.Wormhole"]
+
+["classes"."Wormhole"."properties"."Shape"]
+name = "Shape"
+type = "Enum"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Wormhole"]
+writes = ["scene.Wormhole"]
+enum = "WormholeShape"
+
+["classes"."Wormhole"."properties"."Size"]
+name = "Size"
+type = "Vector3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Wormhole"]
+writes = ["scene.Wormhole"]
+
+["classes"."Wormhole"."properties"."Depth"]
+name = "Depth"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Wormhole"]
+writes = ["scene.Wormhole"]
+
+["classes"."Wormhole"."properties"."Squash"]
+name = "Squash"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Wormhole"]
+writes = ["scene.Wormhole"]
+
+["classes"."Wormhole"."properties"."Softness"]
+name = "Softness"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Wormhole"]
+writes = ["scene.Wormhole"]
+
+["classes"."Wormhole"."properties"."LensRadius"]
+name = "LensRadius"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Wormhole"]
+writes = ["scene.Wormhole"]
+
+["classes"."Wormhole"."properties"."Enabled"]
+name = "Enabled"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Wormhole"]
+writes = ["scene.Wormhole"]
+
 ["classes"."Instance"."functions"."AddAccessory"]
 name = "AddAccessory"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."AddBone"]
+name = "AddBone"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -38312,6 +41906,20 @@ scriptable = true
 
 ["classes"."Instance"."functions"."ClearAnimationData"]
 name = "ClearAnimationData"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."ClearCache"]
+name = "ClearCache"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."ClearChain"]
+name = "ClearChain"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -38436,8 +42044,36 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
+["classes"."Instance"."functions"."FindFirstChildWhichHasComponent"]
+name = "FindFirstChildWhichHasComponent"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."FindFirstChildWhichHasComponents"]
+name = "FindFirstChildWhichHasComponents"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."FindFirstChildWhichIsA"]
 name = "FindFirstChildWhichIsA"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."FindNearestParticle"]
+name = "FindNearestParticle"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."FindNearestVertex"]
+name = "FindNearestVertex"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -38459,6 +42095,13 @@ scriptable = true
 
 ["classes"."Instance"."functions"."FromEncodedBuffer"]
 name = "FromEncodedBuffer"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."FromGltf"]
+name = "FromGltf"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -38513,6 +42156,20 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
+["classes"."Instance"."functions"."GetBoneInterpolations"]
+name = "GetBoneInterpolations"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."GetChain"]
+name = "GetChain"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."GetChildren"]
 name = "GetChildren"
 owner = "Instance"
@@ -38534,8 +42191,22 @@ kind = "Method"
 source = "ecs"
 scriptable = true
 
+["classes"."Instance"."functions"."GetDeformedVertices"]
+name = "GetDeformedVertices"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."GetDescendants"]
 name = "GetDescendants"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."GetDisplacements"]
+name = "GetDisplacements"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -38590,6 +42261,27 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
+["classes"."Instance"."functions"."GetParticle"]
+name = "GetParticle"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."GetParticleVelocity"]
+name = "GetParticleVelocity"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."GetParticles"]
+name = "GetParticles"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."GetPivot"]
 name = "GetPivot"
 owner = "Instance"
@@ -38632,8 +42324,57 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
+["classes"."Instance"."functions"."GetTargetError"]
+name = "GetTargetError"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."GetTornCount"]
+name = "GetTornCount"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."GetTriangleVertices"]
+name = "GetTriangleVertices"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."GetVertexPosition"]
+name = "GetVertexPosition"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."GetVertexPositions"]
+name = "GetVertexPositions"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."GetVertexSkin"]
 name = "GetVertexSkin"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."GetVertexVelocity"]
+name = "GetVertexVelocity"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."GetVolumeRatio"]
+name = "GetVolumeRatio"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -38702,8 +42443,64 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
+["classes"."Instance"."functions"."Mend"]
+name = "Mend"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."PinParticle"]
+name = "PinParticle"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."PinVertex"]
+name = "PinVertex"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."PivotTo"]
 name = "PivotTo"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."PlaceParticle"]
+name = "PlaceParticle"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."PlaceVertex"]
+name = "PlaceVertex"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."Poke"]
+name = "Poke"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."PushParticle"]
+name = "PushParticle"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."RaycastMesh"]
+name = "RaycastMesh"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -38746,6 +42543,13 @@ scriptable = true
 
 ["classes"."Instance"."functions"."RemoveTriangle"]
 name = "RemoveTriangle"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."Reset"]
+name = "Reset"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -38807,6 +42611,13 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
+["classes"."Instance"."functions"."SetChain"]
+name = "SetChain"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."SetComponent"]
 name = "SetComponent"
 owner = "Instance"
@@ -38823,6 +42634,13 @@ scriptable = true
 
 ["classes"."Instance"."functions"."SetGeometryFromBuffer"]
 name = "SetGeometryFromBuffer"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."SetGeometryFromFields"]
+name = "SetGeometryFromFields"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -38975,6 +42793,13 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
+["classes"."Instance"."functions"."Solve"]
+name = "Solve"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."ToBase64"]
 name = "ToBase64"
 owner = "Instance"
@@ -38984,6 +42809,48 @@ scriptable = true
 
 ["classes"."Instance"."functions"."ToBuffer"]
 name = "ToBuffer"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."ToEncodedBuffer"]
+name = "ToEncodedBuffer"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."ToGltf"]
+name = "ToGltf"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."TrackClosest"]
+name = "TrackClosest"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."TrackSurface"]
+name = "TrackSurface"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."TrackTriangle"]
+name = "TrackTriangle"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."TrackVertex"]
+name = "TrackVertex"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -39548,6 +43415,96 @@ name = "AddItem"
 kind = "Method"
 languages = ["Luau", "JavaScript"]
 
+["services"."GeometryService"]
+name = "GeometryService"
+availability = "Always"
+languages = ["Luau", "JavaScript"]
+required_capabilities = ["world"]
+surface = true
+method_count = 10
+property_count = 0
+signal_count = 0
+
+["services"."GeometryService"."methods"."Tube"]
+name = "Tube"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."GeometryService"."methods"."Lathe"]
+name = "Lathe"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."GeometryService"."methods"."Cap"]
+name = "Cap"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."GeometryService"."methods"."Stitch"]
+name = "Stitch"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."GeometryService"."methods"."Merge"]
+name = "Merge"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."GeometryService"."methods"."Subdivide"]
+name = "Subdivide"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."GeometryService"."methods"."Mirror"]
+name = "Mirror"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."GeometryService"."methods"."Weld"]
+name = "Weld"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."GeometryService"."methods"."Scatter"]
+name = "Scatter"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."GeometryService"."methods"."ApplyTo"]
+name = "ApplyTo"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."GltfService"]
+name = "GltfService"
+availability = "Always"
+languages = ["Luau", "JavaScript"]
+required_capabilities = ["world"]
+surface = true
+method_count = 4
+property_count = 0
+signal_count = 0
+
+["services"."GltfService"."methods"."Encode"]
+name = "Encode"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."GltfService"."methods"."Decode"]
+name = "Decode"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."GltfService"."methods"."ReadDocument"]
+name = "ReadDocument"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."GltfService"."methods"."ReadAccessor"]
+name = "ReadAccessor"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
 ["services"."HttpService"]
 name = "HttpService"
 availability = "Always"
@@ -39575,6 +43532,46 @@ languages = ["Luau", "JavaScript"]
 
 ["services"."HttpService"."methods"."UrlEncode"]
 name = "UrlEncode"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."KinematicsService"]
+name = "KinematicsService"
+availability = "Always"
+languages = ["Luau", "JavaScript"]
+required_capabilities = ["world"]
+surface = true
+method_count = 6
+property_count = 0
+signal_count = 0
+
+["services"."KinematicsService"."methods"."Forward"]
+name = "Forward"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."KinematicsService"."methods"."ToLocal"]
+name = "ToLocal"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."KinematicsService"."methods"."TwoBone"]
+name = "TwoBone"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."KinematicsService"."methods"."Fabrik"]
+name = "Fabrik"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."KinematicsService"."methods"."Ccd"]
+name = "Ccd"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."KinematicsService"."methods"."Aim"]
+name = "Aim"
 kind = "Method"
 languages = ["Luau", "JavaScript"]
 
@@ -39634,7 +43631,7 @@ availability = "Always"
 languages = ["Luau", "JavaScript"]
 required_capabilities = ["world"]
 surface = true
-method_count = 37
+method_count = 56
 property_count = 0
 signal_count = 0
 
@@ -39718,6 +43715,91 @@ name = "WriteImageGraph"
 kind = "Method"
 languages = ["Luau", "JavaScript"]
 
+["services"."NodeGraphService"."methods"."NewImageGraph"]
+name = "NewImageGraph"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."NodeGraphService"."methods"."ImageOutputs"]
+name = "ImageOutputs"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."NodeGraphService"."methods"."SetImageOutput"]
+name = "SetImageOutput"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."NodeGraphService"."methods"."RemoveImageOutput"]
+name = "RemoveImageOutput"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."NodeGraphService"."methods"."ImageParameters"]
+name = "ImageParameters"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."NodeGraphService"."methods"."SetImageParameter"]
+name = "SetImageParameter"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."NodeGraphService"."methods"."RemoveImageParameter"]
+name = "RemoveImageParameter"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."NodeGraphService"."methods"."ImageBindings"]
+name = "ImageBindings"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."NodeGraphService"."methods"."BindImage"]
+name = "BindImage"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."NodeGraphService"."methods"."UnbindImage"]
+name = "UnbindImage"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."NodeGraphService"."methods"."SetImagePrecision"]
+name = "SetImagePrecision"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."NodeGraphService"."methods"."ImagePrecision"]
+name = "ImagePrecision"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."NodeGraphService"."methods"."ImageKinds"]
+name = "ImageKinds"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."NodeGraphService"."methods"."BeginImageRun"]
+name = "BeginImageRun"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."NodeGraphService"."methods"."StepImageRun"]
+name = "StepImageRun"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."NodeGraphService"."methods"."ImageRunProgress"]
+name = "ImageRunProgress"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."NodeGraphService"."methods"."ReadImageRun"]
+name = "ReadImageRun"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
 ["services"."NodeGraphService"."methods"."OpenProcedural"]
 name = "OpenProcedural"
 kind = "Method"
@@ -39790,6 +43872,16 @@ languages = ["Luau", "JavaScript"]
 
 ["services"."NodeGraphService"."methods"."RenderView"]
 name = "RenderView"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."NodeGraphService"."methods"."InsertMatches"]
+name = "InsertMatches"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."NodeGraphService"."methods"."LinkInserted"]
+name = "LinkInserted"
 kind = "Method"
 languages = ["Luau", "JavaScript"]
 
@@ -39932,7 +44024,7 @@ required_capabilities = ["world"]
 surface = true
 method_count = 4
 property_count = 0
-signal_count = 1
+signal_count = 2
 
 ["services"."RunService"."methods"."IsServer"]
 name = "IsServer"
@@ -39956,6 +44048,11 @@ languages = ["Luau", "JavaScript"]
 
 ["services"."RunService"."signals"."Heartbeat"]
 name = "Heartbeat"
+kind = "Signal"
+languages = ["Luau", "JavaScript"]
+
+["services"."RunService"."signals"."RenderStepped"]
+name = "RenderStepped"
 kind = "Signal"
 languages = ["Luau", "JavaScript"]
 
@@ -40348,6 +44445,14 @@ items = ["Outline", "Middle", "Inset"]
 name = "CameraType"
 items = ["Classic", "LockFirstPerson", "ShiftLock", "Scriptable", "Custom"]
 
+["enums"."ClothAnchorRegion"]
+name = "ClothAnchorRegion"
+items = ["Point", "Edge", "Corner", "All"]
+
+["enums"."ClothEdge"]
+name = "ClothEdge"
+items = ["Bottom", "Top", "Left", "Right"]
+
 ["enums"."CloudComputeShader"]
 name = "CloudComputeShader"
 items = ["Cumulus", "Stratus", "Storm", "Voxel"]
@@ -40396,6 +44501,10 @@ items = ["Regular", "Bold", "Italic", "Code"]
 name = "HorizontalAlignment"
 items = ["Left", "Center", "Right"]
 
+["enums"."IKSolver"]
+name = "IKSolver"
+items = ["TwoBone", "Fabrik", "Ccd"]
+
 ["enums"."InitialDockState"]
 name = "InitialDockState"
 items = ["Top", "Bottom", "Left", "Right", "Float"]
@@ -40436,6 +44545,10 @@ items = ["Camera", "ObjectPosition"]
 name = "LocalizedArgumentType"
 items = ["String", "Number", "Date"]
 
+["enums"."Material"]
+name = "Material"
+items = ["Plastic", "SmoothPlastic", "Neon", "Wood", "WoodPlanks", "Marble", "Slate", "Concrete", "Granite", "Brick", "Pebble", "Cobblestone", "CorrodedMetal", "DiamondPlate", "Foil", "Metal", "Grass", "LeafyGrass", "Sand", "Fabric", "Snow", "Mud", "Ground", "Asphalt", "Salt", "Ice", "Glacier", "Glass", "ForceField", "Air", "Water", "Rock", "Sandstone", "Basalt", "CrackedLava", "Limestone", "Pavement", "Plaster", "Leather", "Cardboard", "Carpet", "CeramicTiles", "ClayRoofTiles", "RoofShingles", "Rubber"]
+
 ["enums"."MouseBehavior"]
 name = "MouseBehavior"
 items = ["Default", "LockCenter", "LockCurrentPosition"]
@@ -40456,9 +44569,17 @@ items = ["Input", "Output"]
 name = "NodePortEdge"
 items = ["Top", "Bottom", "Corner"]
 
+["enums"."NodeState"]
+name = "NodeState"
+items = ["Idle", "Running", "Succeeded", "Warning", "Failed", "Bypassed"]
+
 ["enums"."NormalId"]
 name = "NormalId"
 items = ["Right", "Top", "Back", "Left", "Bottom", "Front"]
+
+["enums"."PartType"]
+name = "PartType"
+items = ["Ball", "Block", "Cylinder", "Wedge", "CornerWedge"]
 
 ["enums"."ParticleChannel"]
 name = "ParticleChannel"
@@ -40535,6 +44656,10 @@ items = ["RelativeXY", "RelativeXX", "RelativeYY"]
 ["enums"."SkyboxComputeShader"]
 name = "SkyboxComputeShader"
 items = ["Gradient", "Sunset", "Night", "Nebula", "Voxel"]
+
+["enums"."SoftBodyPreview"]
+name = "SoftBodyPreview"
+items = ["Deformed", "Rest", "Both"]
 
 ["enums"."SortOrder"]
 name = "SortOrder"
@@ -40631,6 +44756,10 @@ items = ["Procedural", "Stateful"]
 ["enums"."WeatherTopBoundary"]
 name = "WeatherTopBoundary"
 items = ["Closed", "Escape"]
+
+["enums"."WormholeShape"]
+name = "WormholeShape"
+items = ["Sphere", "Disc", "Box", "Prism", "Torus", "Cylinder"]
 
 ["enums"."ZIndexBehavior"]
 name = "ZIndexBehavior"
