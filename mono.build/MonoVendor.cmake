@@ -1274,3 +1274,25 @@ mono_vendor_system(ngtcp2_static)
 # Vendor:: to match the rest. `ngtcp2_static` is upstream's own target name and
 # keeps working; this is the spelling the rest of the tree should use.
 add_library(Vendor::ngtcp2 ALIAS ngtcp2_static)
+
+# --- vendor sources compile without warnings --------------------------------
+# SYSTEM includes keep vendored headers quiet in our code; this keeps vendored
+# sources quiet in their own. GCC false positives in glslang (-Warray-bounds)
+# and Luau CodeGen (-Wnonnull) are upstream's to fix, and printing them on every
+# clean build only buries the first-party warnings that are ours. Runs last, so
+# every directory and target this file adds is covered, and before the root adds
+# any first-party directory, so none of those are.
+function(mono_vendor_quiet directory)
+	get_property(targets DIRECTORY "${directory}" PROPERTY BUILDSYSTEM_TARGETS)
+	foreach(target IN LISTS targets)
+		get_target_property(type ${target} TYPE)
+		if(type MATCHES "^(STATIC|SHARED|MODULE|OBJECT)_LIBRARY$|^EXECUTABLE$")
+			target_compile_options(${target} PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/w,-w>)
+		endif()
+	endforeach()
+	get_property(children DIRECTORY "${directory}" PROPERTY SUBDIRECTORIES)
+	foreach(child IN LISTS children)
+		mono_vendor_quiet("${child}")
+	endforeach()
+endfunction()
+mono_vendor_quiet("${CMAKE_SOURCE_DIR}")
