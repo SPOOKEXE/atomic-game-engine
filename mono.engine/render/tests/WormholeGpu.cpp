@@ -41,6 +41,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_adapters.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 #include <glm/gtc/packing.hpp>
 #include <glm/gtx/quaternion.hpp>
 
@@ -1306,10 +1308,12 @@ TEST_CASE(
 				wormhole::ReferenceSettings(shape)
 			);
 			if (exit.Lost || exit.Side != wormhole::MouthSide::B) continue;
-			// Side B's chart is mouth B's frame reflected through its centre.
-			const glm::dvec3 start = glm::dvec3(mouthB.X, mouthB.Y, mouthB.Z) -
-									 glm::dvec3(exit.Position.X, exit.Position.Y, exit.Position.Z);
-			const glm::dvec3 heading = -glm::dvec3(exit.Direction.X, exit.Direction.Y, exit.Direction.Z);
+			// Side B's chart is mouth B's frame reflected by `ChartReflection`.
+			const wormhole::Double3 reflection = wormhole::ChartReflection(shape.Kind);
+			const glm::dvec3 flip{reflection.X, reflection.Y, reflection.Z};
+			const glm::dvec3 start = glm::dvec3(mouthB.X, mouthB.Y, mouthB.Z) +
+									 flip * glm::dvec3(exit.Position.X, exit.Position.Y, exit.Position.Z);
+			const glm::dvec3 heading = flip * glm::dvec3(exit.Direction.X, exit.Direction.Y, exit.Direction.Z);
 			if (!(std::abs(heading.z) > 1e-6)) continue;
 			const double t = (double(cardCentre.Z) - start.z) / heading.z;
 			const glm::dvec3 at = start + heading * t;
@@ -1577,6 +1581,89 @@ TEST_CASE(
 	// Without the light the floor seen through B is the same in both renders.
 	CHECK(own * 4 > ownFloor);
 	CHECK(other >= 20);
+}
+
+TEST_CASE("the view through a mouth along its axis is upright", "[render][gpu][wormhole][.]") {
+	// Mouths A and B face +Z the same way. Beyond B, a green card above the
+	// axis and a blue one below it; the eye looks through A along the axis,
+	// so the green card must be drawn above the blue one.
+	// A torus is crossed through its tube, so its axis sees no far side.
+	const ShapeCase shapeCase = GENERATE(filter(
+		[](const ShapeCase &shape) { return shape.Shape != scene::WormholeShape::Torus; }, from_range(CASES)
+	));
+	CAPTURE(shapeCase.Name);
+	FixtureDevice fixture;
+	fixture.Initialise();
+	const core::Name pipeline("wormhole.gpu.upright");
+	InstallPipeline(fixture.Render, pipeline);
+	const core::Name card = AddCard(fixture, "wormhole.gpu.upright.card");
+	const core::Vector3 mouthB{200.0f, 0.0f, 0.0f};
+	std::vector<scene::DrawInstance> instances;
+	for (const auto &[height, colour] :
+		 {std::pair{3.0f, core::Color3{0.05f, 1.0f, 0.05f}},
+		  std::pair{-3.0f, core::Color3{0.05f, 0.05f, 1.0f}}}) {
+		scene::DrawInstance row;
+		row.Source = 60 + instances.size();
+		row.Mesh = card;
+		row.Frame = core::CFrame(
+			mouthB + core::Vector3{0.0f, height, 12.0f},
+			glm::angleAxis(std::numbers::pi_v<float>, glm::vec3(0, 1, 0))
+		);
+		row.HalfExtent = {2.5f, 2.5f, 0.01f};
+		row.Tint = colour;
+		row.EmissiveTint = colour;
+		row.EmissiveStrength = 2.0f;
+		row.CastShadow = false;
+		instances.push_back(row);
+	}
+	constexpr uint32_t SIDE = 96;
+	SceneTarget target{SIDE, SIDE};
+	View view;
+	view.World = 439;
+	view.WorldName = core::Name("wormhole.gpu.upright.world");
+	view.Pipeline = pipeline;
+	view.Target = &target;
+	view.Camera.FieldOfViewRadians = 1.0f;
+	view.Camera.NearPlane = 0.05f;
+	view.Camera.FarPlane = 400.0f;
+	view.Instances = std::span(instances);
+	view.OverrideLighting = true;
+	view.CameraFrame = core::CFrame::LookAt({0.0f, 0.0f, -4.0f}, {0.0f, 0.0f, 0.0f});
+	scene::WormholeState pair;
+	pair.FrameB = core::CFrame{mouthB};
+	pair.EntityA = 1;
+	pair.EntityB = 2;
+	pair.Shape = shapeCase.Shape;
+	pair.Size = shapeCase.Size;
+	pair.Depth = shapeCase.Depth;
+	pair.Squash = shapeCase.Squash;
+	pair.Softness = shapeCase.Softness;
+	view.Lighting.Wormholes[0] = pair;
+	view.Lighting.WormholeCount = 1;
+	OverlayImage overlay;
+	for (int frame = 0; frame < 4; ++frame)
+		(void)fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+	const auto image = CaptureHalf(fixture.Render, OUTPUT, SIDE, SIDE);
+
+	// Mean row of each card's pixels, 0 at the top.
+	const auto meanRow = [&](auto &&inside) {
+		double sum = 0.0;
+		size_t count = 0;
+		for (size_t index = 0; index < image.size(); ++index) {
+			if (!inside(image[index])) continue;
+			sum += double(index / SIDE);
+			++count;
+		}
+		return std::pair{count, count != 0 ? sum / double(count) : 0.0};
+	};
+	const auto [greenCount, greenRow] = meanRow(Green);
+	const auto [blueCount, blueRow] =
+		meanRow([](const glm::vec4 &pixel) { return pixel.b > 2.0f * pixel.r && pixel.b > 2.0f * pixel.g; });
+	std::cout << "wormhole upright " << shapeCase.Name << ": green=" << greenCount << " at row " << greenRow
+			  << ", blue=" << blueCount << " at row " << blueRow << '\n';
+	REQUIRE(greenCount > 10);
+	REQUIRE(blueCount > 10);
+	CHECK(greenRow < blueRow);
 }
 
 TEST_CASE(

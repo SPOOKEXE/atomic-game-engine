@@ -12,7 +12,7 @@
 // exit direction from the sphere lens table (mode 1) or the 4D march (mode 2),
 // then samples the environment cube of the side it left on. Both cubes are in
 // their own mouth's local axes; side B's chart is mouth B's frame reflected
-// (through the centre for a sphere, across Z otherwise), so a side B exit
+// (across Z), so a side B exit
 // samples its cube at the reflected direction. A ray the step cap ran out on
 // shows the side it was heading into.
 //
@@ -440,11 +440,11 @@ vec3 ExitColour(MarchResult result, vec3 momentum, out vec3 hit, out float found
 			float highGap = CubeGap(own, start + line * high);
 			// Through a doorway the estimate can land short of the hit (a
 			// floor seen from above, farther along the line than the cube saw
-			// straight down it), and the bracket then moves out once. Texel.z
-			// is +1 for every shape but the sphere, whose estimate in front of
-			// what the cube saw is a silhouette edge, where the estimate itself
-			// is the better answer.
-			if (lowGap > 0.0 && highGap >= 0.0 && pass.Texel.z > 0.0) {
+			// straight down it), and the bracket then moves out once. Not for
+			// a sphere (shape kind 0), whose estimate in front of what the
+			// cube saw is a silhouette edge, where the estimate itself is the
+			// better answer.
+			if (lowGap > 0.0 && highGap >= 0.0 && pass.Mode.x > 0.5) {
 				low = high;
 				lowGap = highGap;
 				high = 2.0 * high + lens;

@@ -20,15 +20,16 @@ checked against it, so a test failure points at one layer.
 
 ## Side B's chart is reflected, and a side swap flips both ways
 
-Side B's chart is mouth B's frame reflected by `ChartReflection`: through the
-centre for a sphere, across the mouth plane (Z) otherwise. That keeps a trip a
-proper rotation. Swapping a state's sides (a cross-world carry lands on the
-other world's opposite side) flips positions and directions in XYZ by the
-chart reflection and negates w. Each tangent axis is an image of the entry
-mouth's local axis, and the entry chart flips with the swap, so each axis is
-also scaled by its own reflection sign. Skip that and the trip rotation and
-steering map change across the swap. `scene`'s `SwapSides` is the one
-implementation.
+Side B's chart is mouth B's frame reflected by `ChartReflection`: across the
+mouth plane (Z), for every shape. That keeps a trip a proper rotation that
+keeps up up. A sphere reflected through its centre passes every direction
+straight but turns the view through it upside down. Swapping a state's sides
+(a cross-world carry lands on the other world's opposite side) flips
+positions and directions in XYZ by the chart reflection and negates w. Each
+tangent axis is an image of the entry mouth's local axis, and the entry chart
+flips with the swap, so each axis is also scaled by its own reflection sign.
+Skip that and the trip rotation and steering map change across the swap.
+`scene`'s `SwapSides` is the one implementation.
 
 ## Shared helpers live in `src/Common.hpp`, and the module is one unity source
 

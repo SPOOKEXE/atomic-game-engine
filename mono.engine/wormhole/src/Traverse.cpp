@@ -34,8 +34,8 @@ namespace engine::wormhole {
 
 	}
 
-	Double3 ChartReflection(ShapeKind kind) {
-		return kind == ShapeKind::Sphere ? Double3{-1.0, -1.0, -1.0} : Double3{1.0, 1.0, -1.0};
+	Double3 ChartReflection(ShapeKind) {
+		return {1.0, 1.0, -1.0};
 	}
 
 	bool IsThinShape(const WormholeShape &shape) {

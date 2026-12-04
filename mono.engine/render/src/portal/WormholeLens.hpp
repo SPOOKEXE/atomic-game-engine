@@ -214,8 +214,8 @@ namespace engine::render {
 		// (0 for the view), w the parallax reach in lens radii.
 		glm::vec4 Ambient{0.0f};
 		// xy one pixel in UV;
-		// z the sign side B's chart reflection puts on X and Y (Z is always
-		// reflected): -1 for a sphere, +1 otherwise.
+		// z the sign side B's chart reflection (`wormhole::ChartReflection`)
+		// puts on X and Y; Z is always reflected.
 		glm::vec4 Texel{0.0f};
 		// Spheres (xyz world centre, w radius) around other mouths' pixels
 		// this draw skips: the sphere mouths drawn after it for the lens draw,

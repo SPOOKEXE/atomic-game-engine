@@ -41,9 +41,11 @@ namespace engine::wormhole {
 	// The reflection side B's chart applies to mouth B's frame: world on side B
 	// is `FrameB * (ChartReflection * p)`. Crossing the surface reverses the
 	// tangent space's orientation, and this reflection undoes it, so a trip is
-	// a proper rotation. A sphere reflects through its centre, so every
-	// direction passes straight; every other shape reflects across its mouth
-	// plane (Z), so a doorway with two equal frames is a straight pass.
+	// a proper rotation. Every shape reflects across its mouth plane (Z), so a
+	// pair with two equal frames is a straight pass along Z and keeps up up.
+	// A sphere entered from the side (X or Y) sends the rider back out of the
+	// same side of B: reflecting through the centre instead would pass every
+	// direction straight, but turns the view through it upside down.
 	Double3 ChartReflection(ShapeKind kind);
 
 	// Boxes in a disc frame.

@@ -43,7 +43,7 @@ namespace engine::scene {
 	// local axes. Doubles, because a 1 mm throat is crossed in sub-millimetre
 	// steps. Side B's chart is mouth B's frame reflected: a library point p on
 	// side B is world `FrameB * (R * p)` with R `wormhole::ChartReflection`
-	// (through the centre for a sphere, across the mouth plane otherwise).
+	// (across the mouth plane, for every shape).
 	// That reflection is what makes passing through orientation-preserving
 	// and a doorway with two equal frames a straight pass.
 	//
