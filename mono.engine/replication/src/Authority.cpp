@@ -780,7 +780,9 @@ namespace engine::replication {
 								carriers.push_back(entities[row].Id);
 						}
 					);
-					std::sort(carriers.begin(), carriers.end());
+					// Tables hand rows back in id order unless the world churned.
+					if (!std::is_sorted(carriers.begin(), carriers.end()))
+						std::sort(carriers.begin(), carriers.end());
 				}
 				std::set_difference(
 					crossing.Carriers.begin(),
@@ -850,13 +852,24 @@ namespace engine::replication {
 				if (!crossing.Resource && store.ComponentMutationEscaped(crossing.Id) &&
 					crossing.Descriptor->Size > 0) {
 					const Signature &signature = Signatures[slot];
+					// `Changed` is sorted and rows usually arrive in id order, so
+					// a forward cursor answers most rows in a step or two; a row
+					// below the cursor searches the whole list again.
+					auto cursor = signature.Changed.begin();
 					for (const ColumnRun &run : signature.Runs) {
 						size_t row = 0;
 						while (row < run.Rows) {
 							const auto changed = [&](size_t at) {
-								return std::binary_search(
-									signature.Changed.begin(), signature.Changed.end(), run.Entities[at].Id
-								);
+								const uint64_t id = run.Entities[at].Id;
+								const auto end = signature.Changed.end();
+								if (cursor != signature.Changed.begin() && *std::prev(cursor) >= id) {
+									cursor = std::lower_bound(signature.Changed.begin(), end, id);
+								} else {
+									for (int step = 0; step < 8 && cursor != end && *cursor < id; ++step)
+										++cursor;
+									if (cursor != end && *cursor < id) cursor = std::lower_bound(cursor, end, id);
+								}
+								return cursor != end && *cursor == id;
 							};
 							while (row < run.Rows && !changed(row))
 								++row;
