@@ -80,6 +80,7 @@
 #include <engine/script/Debugger.hpp>
 #include <engine/script/Host.hpp>
 #include <engine/script/Language.hpp>
+#include <engine/script/SourceDiagnostic.hpp>
 #include <engine/ui/Interface.hpp>
 #include <engine/ui/Theme.hpp>
 #include <engine/world/DataStore.hpp>
@@ -789,6 +790,15 @@ namespace studio {
 		//
 		// @since v0.14
 		CodeEdit Edit;
+
+		// What the live check found in `LintedText`, which the code field
+		// underlines and the gutter marks. Rechecked a moment after typing
+		// stops rather than on every keystroke.
+		std::vector<engine::script::SourceDiagnostic> Lint;
+		// The text `Lint` describes.
+		std::string LintedText;
+		// When the next live check may run, on the editor clock.
+		double LintDue = 0.0;
 
 		// The last non-executing Luau check for this document. It remains with the
 		// tab while another document is in front, rather than becoming output for

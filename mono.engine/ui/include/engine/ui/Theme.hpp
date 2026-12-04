@@ -171,10 +171,11 @@ namespace engine::ui {
 		ScriptComment,
 		ScriptNumber,
 		ScriptType,
+		ScriptFunction,
 	};
 
 	// How many there are, for a settings panel and a loop that iterates them.
-	inline constexpr size_t THEME_COLOUR_COUNT = 12;
+	inline constexpr size_t THEME_COLOUR_COUNT = 13;
 
 	// A colour's name, as a settings panel shows it and as a file spells it.
 	//

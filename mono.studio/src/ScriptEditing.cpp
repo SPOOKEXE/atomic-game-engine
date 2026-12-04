@@ -216,6 +216,47 @@ namespace studio {
 		return result;
 	}
 
+	TextSpan DedentForClosingWord(const std::string_view text, size_t caret, const bool luau) {
+		caret = std::min(caret, text.size());
+		const size_t found = caret == 0 ? std::string_view::npos : text.rfind('\n', caret - 1);
+		const size_t lineStart = found == std::string_view::npos ? 0 : found + 1;
+		const size_t lineEnd = std::min(text.find('\n', caret), text.size());
+		if (caret != lineEnd) return {};
+		const std::string_view line = text.substr(lineStart, lineEnd - lineStart);
+		const size_t indent = IndentOf(line);
+		if (indent == 0) return {};
+		const std::string_view word = line.substr(indent);
+		const bool closes =
+			word == "}" || (luau && (word == "end" || word == "else" || word == "elseif" || word == "until"));
+		if (!closes) return {};
+
+		// The nearest line above with code on it. A closing word already one
+		// level out from it is where it belongs.
+		size_t above = lineStart;
+		std::string_view previous;
+		while (above > 0) {
+			const size_t end = above - 1;
+			const size_t begin = end == 0 ? 0
+										  : (text.rfind('\n', end - 1) == std::string_view::npos
+												 ? 0
+												 : text.rfind('\n', end - 1) + 1);
+			previous = text.substr(begin, end - begin);
+			above = begin;
+			if (!IsBlank(previous)) break;
+			previous = {};
+		}
+		if (previous.empty() || IndentOf(previous) < indent) return {};
+
+		// One level: a tab, or up to four spaces.
+		size_t remove = 1;
+		if (line[indent - 1] == ' ') {
+			remove = 0;
+			while (remove < 4 && remove < indent && line[indent - 1 - remove] == ' ')
+				remove++;
+		}
+		return {lineStart + indent - remove, lineStart + indent};
+	}
+
 	std::string IndentForNewLine(const std::string_view text, size_t caret, const bool luau) {
 		caret = std::min(caret, text.size());
 		const size_t found = caret == 0 ? std::string_view::npos : text.rfind('\n', caret - 1);

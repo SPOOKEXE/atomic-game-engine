@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <imgui.h>
 #include <memory>
+#include <string_view>
 #include <studio/Config.hpp>
 #include <studio/Editor.hpp>
 
@@ -98,11 +99,34 @@ TEST_CASE("script editor keys act on a drawn script tab", "[studio][script-editi
 		Draw(editor);
 
 	SECTION("Enter keeps indentation and opens a block") {
-		PlaceCaret(editor, tab, 13);
+		tab.Text.clear();
+		PlaceCaret(editor, tab, 0);
+		// Typed rather than placed, which is what leaves imgui's selection
+		// ends behind at the start while the caret moves on.
+		for (const char character : std::string_view("if ready then")) {
+			ImGui::GetIO().AddInputCharacter(static_cast<unsigned int>(character));
+			Draw(editor);
+		}
+		REQUIRE(tab.Text == "if ready then");
+		REQUIRE(tab.Edit.Caret == 13);
 		Press(editor, ImGuiKey_Enter);
 		CHECK(tab.Text == "if ready then\n\t");
 		CHECK(tab.Edit.Caret == 15);
 		CHECK(tab.Modified);
+
+		// The block's body, then `end` steps back out of it as it is typed.
+		const auto type = [&](const std::string_view keys) {
+			for (const char character : keys) {
+				ImGui::GetIO().AddInputCharacter(static_cast<unsigned int>(character));
+				Draw(editor);
+			}
+		};
+		type("print(1)");
+		Press(editor, ImGuiKey_Enter);
+		type("end");
+		Draw(editor);
+		Draw(editor);
+		CHECK(tab.Text == "if ready then\n\tprint(1)\nend");
 	}
 
 	SECTION("Enter still accepts a completion that adds something") {
@@ -115,6 +139,22 @@ TEST_CASE("script editor keys act on a drawn script tab", "[studio][script-editi
 		Press(editor, ImGuiKey_Enter);
 		CHECK(tab.Text.starts_with("local"));
 		CHECK(tab.Text.find('\n') == std::string::npos);
+	}
+
+	SECTION("the live check underlines a typo and a missing end") {
+		tab.Text = "pirnt(1)\n";
+		Draw(editor);
+		REQUIRE(tab.Lint.size() == 1);
+		CHECK(tab.Lint.front().Message == "unknown name 'pirnt', did you mean 'print'?");
+
+		tab.Text = "if ready then\n\tprint(1)\n";
+		Draw(editor);
+		REQUIRE_FALSE(tab.Lint.empty());
+		CHECK(tab.Lint.front().Syntax);
+
+		tab.Text = "print(1)\n";
+		Draw(editor);
+		CHECK(tab.Lint.empty());
 	}
 
 	SECTION("Ctrl+/ comments the line and again uncomments it") {
@@ -134,6 +174,8 @@ TEST_CASE("script editor keys act on a drawn script tab", "[studio][script-editi
 			Draw(editor);
 		CHECK(tab.Edit.SelectionStart == 0);
 		CHECK(tab.Edit.SelectionEnd == 5);
+		// A search jump is not typing, so it opens no completion list.
+		CHECK_FALSE(editor.ScriptPopupOpen);
 		Press(editor, ImGuiKey_F3);
 		for (int frame = 0; frame < 4; frame++)
 			Draw(editor);

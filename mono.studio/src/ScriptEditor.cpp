@@ -4,6 +4,7 @@
 #include "ScriptFieldWindow.hpp"
 
 #include <engine/control/Surface.hpp>
+#include <engine/core/Clock.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/script/Instances.hpp>
@@ -257,13 +258,18 @@ namespace studio {
 					ImGui::Separator();
 
 					// The selection as an ordered range, from the last frame
-					// the field reported it.
-					const size_t selectionLow = static_cast<size_t>(
-						std::max(std::min(tab.Edit.SelectionStart, tab.Edit.SelectionEnd), 0)
-					);
-					const size_t selectionHigh = static_cast<size_t>(
-						std::max(std::max(tab.Edit.SelectionStart, tab.Edit.SelectionEnd), 0)
-					);
+					// the field reported it. An empty selection is the caret:
+					// imgui leaves both ends wherever the last selection was
+					// while somebody types, so they say nothing on their own.
+					const bool selecting = tab.Edit.SelectionStart != tab.Edit.SelectionEnd;
+					const size_t selectionLow = static_cast<size_t>(std::max(
+						selecting ? std::min(tab.Edit.SelectionStart, tab.Edit.SelectionEnd) : tab.Edit.Caret,
+						0
+					));
+					const size_t selectionHigh = static_cast<size_t>(std::max(
+						selecting ? std::max(tab.Edit.SelectionStart, tab.Edit.SelectionEnd) : tab.Edit.Caret,
+						0
+					));
 
 					// Selects the next or previous match. Focus moves to the code,
 					// because imgui only draws a selection in the active field.
@@ -408,6 +414,34 @@ namespace studio {
 						}
 						ImGui::SameLine();
 						if (ImGui::SmallButton("Close##goto")) ShowGoToLine = false;
+						ImGui::Separator();
+					}
+
+					// What the live check found, nearest first. Each row puts the
+					// caret on the problem; the rest of the list is a count, so a
+					// file with forty mistakes does not push the code off screen.
+					if (!tab.Lint.empty()) {
+						constexpr size_t SHOWN = 3;
+						ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::ErrorColour());
+						for (size_t index = 0; index < std::min(SHOWN, tab.Lint.size()); index++) {
+							const engine::script::SourceDiagnostic &diagnostic = tab.Lint[index];
+							const std::string row = std::to_string(diagnostic.Line) + ":" +
+													std::to_string(diagnostic.Column) + "  " +
+													diagnostic.Message + "##lint" + std::to_string(index);
+							if (ImGui::Selectable(row.c_str())) {
+								tab.Edit.MoveCaretTo = static_cast<int>(std::min(
+									LineStartOf(tab.Text, diagnostic.Line) +
+										static_cast<size_t>(std::max(diagnostic.Column - 1, 0)),
+									tab.Text.size()
+								));
+							}
+						}
+						ImGui::PopStyleColor();
+						if (tab.Lint.size() > SHOWN) {
+							ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
+							ImGui::Text("%zu more", tab.Lint.size() - SHOWN);
+							ImGui::PopStyleColor();
+						}
 						ImGui::Separator();
 					}
 
@@ -602,6 +636,7 @@ namespace studio {
 						ImGui::PushStyleColor(ImGuiCol_FrameBg, *Prefs.ScriptBackground);
 					}
 					ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 255, 255, 0));
+					const bool jumpPending = tab.Edit.MoveCaretTo >= 0;
 					if (focusReplacedField || tab.Edit.MoveCaretTo >= 0) ImGui::SetKeyboardFocusHere();
 					const bool changed = CodeField(
 						"##text", tab.Text, &tab.Edit, minimapFits ? available - minimapWidth : -1.0f, -1.0f
@@ -611,7 +646,46 @@ namespace studio {
 					if (Prefs.ScriptBackground.has_value()) {
 						ImGui::PopStyleColor();
 					}
-					DrawScriptSource(tab.Text, tab.Edit, fieldMin, ImGui::GetItemRectSize(), fieldId);
+					// The live check: once on opening, then a moment after typing
+					// stops. A warm check of a few hundred lines is well under a
+					// millisecond, but checking every keystroke would underline
+					// the half-typed word somebody is still in the middle of.
+					if (!tab.Shader) {
+						const double now = engine::core::Clock::Seconds();
+						if (changed) tab.LintDue = now + 0.4;
+						// A closing word typed inside its block steps back out.
+						// Queued for the field's next callback, with the text as
+						// it stands now as the witness.
+						if (changed && !jumpPending && tab.Edit.ReplaceFrom < 0 &&
+							tab.Edit.SelectionStart == tab.Edit.SelectionEnd) {
+							const TextSpan dedent = DedentForClosingWord(
+								tab.Text, static_cast<size_t>(std::max(tab.Edit.Caret, 0)), !tab.JavaScript
+							);
+							if (dedent.Found()) {
+								tab.Edit.Insert.clear();
+								tab.Edit.ReplaceFrom = static_cast<int>(dedent.Start);
+								tab.Edit.ReplaceTo = static_cast<int>(dedent.End);
+								tab.Edit.ReplaceExpected = tab.Text;
+							}
+						}
+						if (tab.Text != tab.LintedText && now >= tab.LintDue) {
+							tab.Lint = engine::script::LintSource(
+								tab.JavaScript ? engine::script::Language::JavaScript
+											   : engine::script::Language::Luau,
+								tab.Text
+							);
+							tab.LintedText = tab.Text;
+							std::stable_sort(
+								tab.Lint.begin(), tab.Lint.end(), [](const auto &left, const auto &right) {
+									return left.Line != right.Line ? left.Line < right.Line
+																   : left.Column < right.Column;
+								}
+							);
+						}
+					}
+					DrawScriptSource(
+						tab.Text, tab.Edit, fieldMin, ImGui::GetItemRectSize(), fieldId, tab.Lint
+					);
 
 					// Read here, while the field is still the last item,
 					// so imgui's own rest delay decides when a tooltip is
@@ -636,7 +710,17 @@ namespace studio {
 					const bool asked =
 						tab.Edit.Active && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Space);
 
-					UpdateScriptCompletion(tab, changed, asked);
+					// A jump the editor made (find, go to line, a comment
+					// toggle) is not typing, so landing after a word does not
+					// open the completion list over the code.
+					if (jumpPending && tab.Edit.MoveCaretTo < 0 && tab.Edit.Active) {
+						ScriptPopupWorld = tab.World;
+						ScriptPopupInstance = tab.Instance;
+						ScriptPopupCaret = tab.Edit.Caret;
+						ScriptPopupOpen = false;
+						ScriptCompletions.clear();
+					}
+					UpdateScriptCompletion(tab, changed && !jumpPending, asked);
 
 					if (ScriptPopupOpen && tab.Edit.Active) {
 						DrawScriptCompletion(tab, fieldMin, popupId, fieldId);
@@ -738,6 +822,7 @@ namespace studio {
 			Comment,
 			Number,
 			Type,
+			Function,
 		};
 
 		bool IsScriptKeyword(const std::string_view word) {
@@ -779,6 +864,8 @@ namespace studio {
 				return engine::ui::ColourOf(engine::ui::ThemeColour::ScriptNumber);
 			case ScriptToken::Type:
 				return engine::ui::ColourOf(engine::ui::ThemeColour::ScriptType);
+			case ScriptToken::Function:
+				return engine::ui::ColourOf(engine::ui::ThemeColour::ScriptFunction);
 			case ScriptToken::Plain:
 				return engine::ui::ColourOf(engine::ui::ThemeColour::Text);
 			}
@@ -792,7 +879,8 @@ namespace studio {
 		const CodeEdit &edit,
 		const ImVec2 fieldMin,
 		const ImVec2 fieldSize,
-		const ImGuiID fieldId
+		const ImGuiID fieldId,
+		const std::span<const engine::script::SourceDiagnostic> diagnostics
 	) {
 		ImGuiWindow *code = FindCodeField(fieldId);
 		if (code == nullptr) {
@@ -877,6 +965,14 @@ namespace studio {
 						tokenEnd++;
 					}
 					token = TokenFor(text.substr(at, tokenEnd - at));
+					// A name called on the spot is a function, whether it is
+					// `print(`, `part:Destroy(` or the name being declared.
+					if (token == ScriptToken::Plain) {
+						size_t next = tokenEnd;
+						while (next < end && (text[next] == ' ' || text[next] == '\t'))
+							next++;
+						if (next < end && text[next] == '(') token = ScriptToken::Function;
+					}
 				}
 
 				const size_t column = ColumnAt(text, at);
@@ -900,6 +996,32 @@ namespace studio {
 			}
 			lineStart = lineEnd + 1;
 			line++;
+		}
+
+		// A wavy line would repaint nothing more than a straight one does, so
+		// each problem is a plain underline in the error colour, at least one
+		// character wide so a missing token still shows where it was wanted.
+		for (const engine::script::SourceDiagnostic &diagnostic : diagnostics) {
+			const size_t start = std::min(
+				LineStartOf(text, diagnostic.Line) + static_cast<size_t>(std::max(diagnostic.Column - 1, 0)),
+				text.size()
+			);
+			size_t finish = diagnostic.EndLine == diagnostic.Line
+								? LineStartOf(text, diagnostic.EndLine) +
+									  static_cast<size_t>(std::max(diagnostic.EndColumn - 1, 0))
+								: text.find('\n', start);
+			finish = std::min(finish == std::string_view::npos ? text.size() : finish, text.size());
+			const float row = static_cast<float>(diagnostic.Line - 1);
+			const float from = static_cast<float>(ColumnAt(text, start));
+			const float to =
+				std::max(static_cast<float>(ColumnAt(text, std::max(finish, start))), from + 1.0f);
+			const float y = origin.y + (row + 1.0f) * rowHeight - 1.5f;
+			draw->AddLine(
+				ImVec2(origin.x + from * glyph, y),
+				ImVec2(origin.x + to * glyph, y),
+				engine::ui::ErrorColour(),
+				1.5f
+			);
 		}
 
 		if (edit.Active && edit.SelectionStart == edit.SelectionEnd) {
@@ -1467,9 +1589,14 @@ namespace studio {
 
 			const std::string label = std::to_string(line);
 			const float text = ImGui::CalcTextSize(label.c_str()).x;
+			const bool flagged = std::any_of(tab.Lint.begin(), tab.Lint.end(), [&](const auto &diagnostic) {
+				return diagnostic.Line == line;
+			});
 
 			draw->AddText(
-				ImVec2(origin.x + width - text - 4.0f, y), engine::ui::MutedColour(), label.c_str()
+				ImVec2(origin.x + width - text - 4.0f, y),
+				flagged ? engine::ui::ErrorColour() : engine::ui::MutedColour(),
+				label.c_str()
 			);
 		}
 

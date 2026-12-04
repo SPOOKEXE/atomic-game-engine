@@ -73,6 +73,27 @@ TEST_CASE("line comments toggle at the shallowest indentation", "[studio][script
 	CHECK(studio::ToggleLineComment("\n  \n", 0, 4, "--").Text == "\n  \n");
 }
 
+TEST_CASE("a closing word steps back out of its block", "[studio][script-editing]") {
+	std::string text = "if a then\n\tprint(1)\n\tend";
+	auto span = studio::DedentForClosingWord(text, text.size(), true);
+	REQUIRE(span.Found());
+	CHECK((span.Start == text.size() - 4 && span.End == text.size() - 3));
+
+	// Already lined up with the block it closes, or not alone on its line.
+	CHECK_FALSE(
+		studio::DedentForClosingWord("if a then\n\tif b then\n\t\tx()\n\tend\nend", 37, true).Found()
+	);
+	text = "\tprint(1)\n\tendpoint";
+	CHECK_FALSE(studio::DedentForClosingWord(text, text.size(), true).Found());
+	text = "function f()\n    x()\n    else";
+	span = studio::DedentForClosingWord(text, text.size(), true);
+	REQUIRE(span.Found());
+	CHECK(span.End - span.Start == 4);
+	text = "f(function()\n\tx()\n\t}";
+	CHECK(studio::DedentForClosingWord(text, text.size(), false).Found());
+	CHECK_FALSE(studio::DedentForClosingWord("a\n\tend", 6, false).Found());
+}
+
 TEST_CASE("a new line keeps indentation and opens blocks", "[studio][script-editing]") {
 	CHECK(studio::IndentForNewLine("\tprint(1)", 9, true) == "\t");
 	CHECK(studio::IndentForNewLine("if ready then", 13, true) == "\t");

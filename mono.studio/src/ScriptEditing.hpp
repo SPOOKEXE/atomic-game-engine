@@ -71,4 +71,10 @@ namespace studio {
 	// @param luau Whether `then`, `do`, `function` and `repeat` open blocks, as
 	//        well as the brackets every language shares.
 	std::string IndentForNewLine(std::string_view text, size_t caret, bool luau);
+
+	// The indentation to remove when the caret has just finished a word that
+	// closes a block (`end`, `else`, `elseif`, `until`, or `}`) alone on its
+	// line, so it lines up with the line that opened the block. Empty when the
+	// line should stay where it is.
+	TextSpan DedentForClosingWord(std::string_view text, size_t caret, bool luau);
 }

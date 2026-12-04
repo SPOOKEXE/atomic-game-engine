@@ -7,7 +7,10 @@
 // beside the field is the stable seam used by syntax drawing, the gutter, the
 // completion popup, hover lookup and the minimap.
 
+#include <engine/script/SourceDiagnostic.hpp>
+
 #include <imgui.h>
+#include <span>
 #include <string_view>
 
 struct ImGuiWindow;
@@ -18,9 +21,15 @@ namespace studio {
 
 	ImGuiWindow *FindCodeField(ImGuiID fieldId);
 
-	// Paints syntax and the caret into the multiline field child.
+	// Paints syntax, the caret and an underline under each diagnostic into the
+	// multiline field child.
 	void DrawScriptSource(
-		std::string_view text, const CodeEdit &edit, ImVec2 fieldMin, ImVec2 fieldSize, ImGuiID fieldId
+		std::string_view text,
+		const CodeEdit &edit,
+		ImVec2 fieldMin,
+		ImVec2 fieldSize,
+		ImGuiID fieldId,
+		std::span<const engine::script::SourceDiagnostic> diagnostics = {}
 	);
 
 }
