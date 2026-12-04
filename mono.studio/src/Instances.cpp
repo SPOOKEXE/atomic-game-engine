@@ -112,7 +112,7 @@ namespace studio {
 			ImGui::SetNextWindowFocus();
 		}
 
-		if (!ImGui::Begin("Live Instances", &ShowLiveInstances)) {
+		if (!BeginPanel("Live Instances", &ShowLiveInstances)) {
 			ImGui::End();
 			return;
 		}

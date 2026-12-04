@@ -62,7 +62,7 @@ namespace studio {
 		if (!ShowMaterialPreview) {
 			return;
 		}
-		if (!ImGui::Begin("Material Preview", &ShowMaterialPreview)) {
+		if (!BeginPanel("Material Preview", &ShowMaterialPreview)) {
 			ImGui::End();
 			return;
 		}

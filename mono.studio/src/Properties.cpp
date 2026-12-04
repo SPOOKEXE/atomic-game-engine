@@ -959,7 +959,7 @@ namespace studio {
 			return;
 		}
 
-		if (!ImGui::Begin("Properties", &ShowProperties)) {
+		if (!BeginPanel("Properties", &ShowProperties)) {
 			ImGui::End();
 			return;
 		}
@@ -1858,7 +1858,7 @@ namespace studio {
 			return;
 		}
 
-		if (!ImGui::Begin("Components", &ShowComponents)) {
+		if (!BeginPanel("Components", &ShowComponents)) {
 			ImGui::End();
 			return;
 		}

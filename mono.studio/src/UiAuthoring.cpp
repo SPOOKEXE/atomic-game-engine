@@ -247,7 +247,7 @@ namespace studio {
 			discardChangedHiddenSelection();
 			return;
 		}
-		if (!ImGui::Begin("UI Authoring", &ShowUiAuthoring)) {
+		if (!BeginPanel("UI Authoring", &ShowUiAuthoring)) {
 			discardChangedHiddenSelection();
 			ImGui::End();
 			return;

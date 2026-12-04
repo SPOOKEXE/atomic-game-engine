@@ -54,7 +54,7 @@ namespace studio {
 			return;
 		}
 
-		if (!ImGui::Begin("Script Profiler", &ShowScriptProfile)) {
+		if (!BeginPanel("Script Profiler", &ShowScriptProfile)) {
 			ImGui::End();
 			return;
 		}
@@ -552,7 +552,7 @@ namespace studio {
 			return;
 		}
 
-		if (!ImGui::Begin("Script Folds Profiler", &ShowScriptFolds)) {
+		if (!BeginPanel("Script Folds Profiler", &ShowScriptFolds)) {
 			ImGui::End();
 			return;
 		}
@@ -739,7 +739,7 @@ namespace studio {
 			return;
 		}
 
-		if (!ImGui::Begin("Scripting", &ShowScripting)) {
+		if (!BeginPanel("Scripting", &ShowScripting)) {
 			ImGui::End();
 			return;
 		}

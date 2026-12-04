@@ -142,7 +142,7 @@ namespace studio {
 		if (!ShowAssetProfiler) {
 			return;
 		}
-		if (!ImGui::Begin("Asset Profiler", &ShowAssetProfiler)) {
+		if (!BeginPanel("Asset Profiler", &ShowAssetProfiler)) {
 			ImGui::End();
 			return;
 		}

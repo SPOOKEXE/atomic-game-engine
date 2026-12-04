@@ -96,6 +96,7 @@ namespace studio {
 		if ((ProceduralReleasePending || ProceduralWorld != world) && !ReleaseProceduralPreview()) return;
 		ProceduralWorld = world;
 		if (!ProceduralPanel) ProceduralPanel = std::make_unique<ProceduralPanelState>();
+		if (TakePanelClose("Procedural Generation")) ShowProcedural = false;
 		bool drawn = false;
 		if (Universe && world.IsValid())
 			Universe->Enter(world, [&](engine::ecs::Store &store) {

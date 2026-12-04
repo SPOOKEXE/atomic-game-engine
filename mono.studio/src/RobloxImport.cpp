@@ -2627,7 +2627,7 @@ namespace studio {
 		if (!ShowRobloxImport) {
 			return;
 		}
-		if (!ImGui::Begin("Roblox Import", &ShowRobloxImport)) {
+		if (!BeginPanel("Roblox Import", &ShowRobloxImport)) {
 			ImGui::End();
 			return;
 		}

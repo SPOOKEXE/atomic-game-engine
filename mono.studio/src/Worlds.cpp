@@ -120,7 +120,7 @@ namespace studio {
 			ImGui::SetNextWindowFocus();
 		}
 
-		if (!ImGui::Begin("Worlds", &ShowWorlds)) {
+		if (!BeginPanel("Worlds", &ShowWorlds)) {
 			ImGui::End();
 			return;
 		}

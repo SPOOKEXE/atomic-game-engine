@@ -1119,6 +1119,22 @@ namespace studio {
 		void DrawWorldProperties(WorldId world);
 		void DrawScripts();
 
+		// Opens a closable Studio panel. Every panel with a close button opens
+		// through this so the dock tab menu can close it by window name.
+		//
+		// @param name The ImGui window name, `###` identity included.
+		// @param open The panel's shown flag, cleared when the menu closed it.
+		// @param flags ImGuiWindowFlags for the window.
+		// @return What ImGui::Begin returned; ImGui::End is still owed either way.
+		bool BeginPanel(const char *name, bool *open, int flags = 0);
+
+		// True once for a window the dock tab menu asked to close.
+		bool TakePanelClose(const char *name);
+
+		// The right-click menu on a docked tab: close the tabs left or right of
+		// it, every tab, or every script, all within that one dock node.
+		void DrawDockTabMenu();
+
 		// Edits copied MemoryStore and DataStore values through the universe's
 		// driver-side administration surface.
 		void DrawDatasets();
@@ -6280,6 +6296,14 @@ namespace studio {
 		uint32_t UiAuthoringDraftEpoch = 0;
 		bool ShowComponents = true;
 		bool ShowScripts = false;
+		// Window IDs the dock tab menu asked to close, consumed by BeginPanel
+		// and DrawScripts. Script windows close one per frame.
+		std::vector<uint32_t> PanelCloses;
+		// Script document window IDs drawn this frame, for "Close All Scripts".
+		std::vector<uint32_t> ScriptWindows;
+		// The dock node and tab window the open tab menu was raised on.
+		uint32_t DockMenuNode = 0;
+		uint32_t DockMenuWindow = 0;
 		bool ShowDatasets = false;
 		bool ShowDataStores = false;
 		bool ShowCdn = false;

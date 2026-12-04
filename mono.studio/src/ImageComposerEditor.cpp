@@ -361,6 +361,7 @@ namespace studio {
 				ImGui::SetWindowFocus("Assets");
 			}
 		};
+		if (ShowImageComposer && TakePanelClose("Image Composer")) ShowImageComposer = false;
 		studio::DrawImageComposer(*ImageComposer, ShowImageComposer, host);
 	}
 }

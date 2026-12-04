@@ -78,7 +78,7 @@ namespace studio {
 		}
 		// A hidden dock tab makes Begin return false. Keep every preview evaluation,
 		// graph build, texture lookup, and GPU refresh below this gate.
-		if (!ImGui::Begin("Render Pipeline", &ShowRenderPipeline, ImGuiWindowFlags_MenuBar)) {
+		if (!BeginPanel("Render Pipeline", &ShowRenderPipeline, ImGuiWindowFlags_MenuBar)) {
 			ImGui::End();
 			return;
 		}

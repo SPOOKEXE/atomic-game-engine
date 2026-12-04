@@ -1007,7 +1007,7 @@ namespace studio {
 		if (!ShowCdn) {
 			return;
 		}
-		if (!ImGui::Begin("CDN", &ShowCdn)) {
+		if (!BeginPanel("CDN", &ShowCdn)) {
 			ImGui::End();
 			return;
 		}
@@ -1274,7 +1274,7 @@ namespace studio {
 			FocusSettings = false;
 			ImGui::SetNextWindowFocus();
 		}
-		if (!ImGui::Begin(PREFERENCES, &ShowSettings)) {
+		if (!BeginPanel(PREFERENCES, &ShowSettings)) {
 			RebindingAction = -1;
 			ImGui::End();
 			return;

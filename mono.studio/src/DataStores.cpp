@@ -132,7 +132,7 @@ namespace studio {
 		if (!ShowDataStores) {
 			return;
 		}
-		if (!ImGui::Begin("DataStores", &ShowDataStores)) {
+		if (!BeginPanel("DataStores", &ShowDataStores)) {
 			ImGui::End();
 			return;
 		}

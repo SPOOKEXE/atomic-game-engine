@@ -275,6 +275,94 @@ namespace studio {
 		return found == Prefs.PanelColours.end() ? NONE : found->second;
 	}
 
+	bool Editor::TakePanelClose(const char *name) {
+		const auto found = std::find(PanelCloses.begin(), PanelCloses.end(), ImHashStr(name));
+		if (found == PanelCloses.end()) return false;
+		PanelCloses.erase(found);
+		return true;
+	}
+
+	bool Editor::BeginPanel(const char *name, bool *open, int flags) {
+		if (open != nullptr && TakePanelClose(name)) *open = false;
+		return ImGui::Begin(name, open, flags);
+	}
+
+	void Editor::DrawDockTabMenu() {
+		ImGuiContext &g = *GImGui;
+		const ImGuiID popup = ImHashStr("##studio-dock-tab-menu");
+
+		// A close asked of a window that did not draw this frame has no one to take it.
+		std::erase_if(PanelCloses, [&](ImGuiID id) {
+			const ImGuiWindow *window = ImGui::FindWindowByID(id);
+			return window == nullptr || window->LastFrameActive != g.FrameCount;
+		});
+
+		if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && g.HoveredWindow != nullptr) {
+			for (ImGuiWindow *window : g.Windows) {
+				const ImGuiDockNode *node = window->DockNode;
+				if (!window->DockIsActive || node == nullptr || node->TabBar == nullptr || node->IsHiddenTabBar() ||
+					node->IsNoTabBar() || window->LastFrameActive != g.FrameCount ||
+					g.HoveredWindow->RootWindowDockTree != window->RootWindowDockTree ||
+					!window->DC.DockTabItemRect.Contains(g.IO.MousePos)) {
+					continue;
+				}
+				DockMenuNode = node->ID;
+				DockMenuWindow = window->ID;
+				ImGui::OpenPopupEx(popup);
+				break;
+			}
+		}
+
+		if (!ImGui::BeginPopupEx(
+				popup,
+				ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings
+			)) {
+			return;
+		}
+
+		// Tabs in strip order; only those with a close button can be closed.
+		std::vector<ImGuiWindow *> tabs;
+		size_t clicked = SIZE_MAX;
+		if (const ImGuiDockNode *node = ImGui::DockContextFindNodeByID(&g, DockMenuNode);
+			node != nullptr && node->TabBar != nullptr) {
+			for (const ImGuiTabItem &tab : node->TabBar->Tabs) {
+				if (tab.Window == nullptr) continue;
+				if (tab.Window->ID == DockMenuWindow) clicked = tabs.size();
+				tabs.push_back(tab.Window);
+			}
+		}
+		if (clicked == SIZE_MAX) {
+			ImGui::CloseCurrentPopup();
+			ImGui::EndPopup();
+			return;
+		}
+
+		const auto isScript = [this](const ImGuiWindow *window) {
+			return std::find(ScriptWindows.begin(), ScriptWindows.end(), window->ID) != ScriptWindows.end();
+		};
+		const auto closable = [&](size_t from, size_t to, bool scriptsOnly) {
+			std::vector<ImGuiID> ids;
+			for (size_t index = from; index < to; index++) {
+				if (tabs[index]->HasCloseButton && (!scriptsOnly || isScript(tabs[index])))
+					ids.push_back(tabs[index]->ID);
+			}
+			return ids;
+		};
+		const auto item = [&](const char *label, std::vector<ImGuiID> ids) {
+			if (ImGui::MenuItem(label, nullptr, false, !ids.empty())) {
+				for (ImGuiID id : ids) {
+					if (std::find(PanelCloses.begin(), PanelCloses.end(), id) == PanelCloses.end())
+						PanelCloses.push_back(id);
+				}
+			}
+		};
+		item("Close All Left Tabs", closable(0, clicked, false));
+		item("Close All Right Tabs", closable(clicked + 1, tabs.size(), false));
+		item("Close All Tabs", closable(0, tabs.size(), false));
+		item("Close All Scripts", closable(0, tabs.size(), true));
+		ImGui::EndPopup();
+	}
+
 	void Editor::DrawInterface() {
 		const bool modalAtFrameStart = ImGui::GetTopMostPopupModal() != nullptr;
 		const ImGuiViewport *viewport = ImGui::GetMainViewport();
@@ -571,6 +659,9 @@ namespace studio {
 			Skinned("Call Stack", [&] { DrawCallStack(); });
 			Skinned("Breakpoints", [&] { DrawBreakpointsWatch(); });
 		}
+
+		// After every panel, so each tab rect and script window is current.
+		DrawDockTabMenu();
 
 		// **After every panel, because any of them may be the one under the
 		// cursor.** `EndHoverPreview` settles the delay for the whole frame and
@@ -1089,7 +1180,7 @@ namespace studio {
 			// No padding, so the image is the panel rather than a picture inside it.
 			ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
 			shown =
-				ImGui::Begin(title, open, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+				BeginPanel(title, open, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 			ImGui::PopStyleVar();
 
 			// **A `+` at the end of the tabs this panel is docked in.** Another view
@@ -2631,7 +2722,7 @@ namespace studio {
 			ImGui::SetNextWindowFocus();
 		}
 
-		if (!ImGui::Begin(OUTPUT, &ShowOutput)) {
+		if (!BeginPanel(OUTPUT, &ShowOutput)) {
 			ImGui::End();
 			return;
 		}
@@ -3074,7 +3165,7 @@ namespace studio {
 		if (!ShowRojoSync) {
 			return;
 		}
-		if (!ImGui::Begin(ROJO_SYNC, &ShowRojoSync)) {
+		if (!BeginPanel(ROJO_SYNC, &ShowRojoSync)) {
 			ImGui::End();
 			return;
 		}
@@ -3142,7 +3233,7 @@ namespace studio {
 		const ImGuiViewport *viewport = ImGui::GetMainViewport();
 		ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Always, ImVec2{0.5f, 0.5f});
 		ImGui::SetNextWindowSize(ImVec2{390.0f, 0.0f}, ImGuiCond_Always);
-		if (!ImGui::Begin(
+		if (!BeginPanel(
 				"Client Settings",
 				&ShowClientSettings,
 				ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize |

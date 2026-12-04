@@ -1292,7 +1292,7 @@ namespace studio {
 			return;
 		}
 
-		if (!ImGui::Begin("Network", &ShowNetwork)) {
+		if (!BeginPanel("Network", &ShowNetwork)) {
 			ImGui::End();
 			return;
 		}

@@ -2302,7 +2302,7 @@ namespace studio {
 
 				const engine::ui::ScopedColours skin(widget.Colours);
 				bool open = widget.Open;
-				const bool visible = ImGui::Begin(label.c_str(), &open);
+				const bool visible = BeginPanel(label.c_str(), &open);
 				if (!open && widget.Open && widget.OnClose.Valid() && script != nullptr &&
 					Universe != nullptr && script->World.IsValid()) {
 					// `BindToClose`: the plugin decides. It closes the window
@@ -3150,7 +3150,7 @@ namespace studio {
 		if (!ShowToolbarEditor) {
 			return;
 		}
-		if (!ImGui::Begin("Toolbar Editor", &ShowToolbarEditor)) {
+		if (!BeginPanel("Toolbar Editor", &ShowToolbarEditor)) {
 			ImGui::End();
 			return;
 		}
@@ -3380,7 +3380,7 @@ namespace studio {
 		if (!ShowDockWidgetEditor) {
 			return;
 		}
-		if (!ImGui::Begin("Dock Widgets", &ShowDockWidgetEditor)) {
+		if (!BeginPanel("Dock Widgets", &ShowDockWidgetEditor)) {
 			ImGui::End();
 			return;
 		}
@@ -3445,7 +3445,7 @@ namespace studio {
 			return;
 		}
 
-		if (!ImGui::Begin("Plugins", &ShowPlugins)) {
+		if (!BeginPanel("Plugins", &ShowPlugins)) {
 			ImGui::End();
 			return;
 		}

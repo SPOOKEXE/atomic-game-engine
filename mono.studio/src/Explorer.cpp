@@ -837,7 +837,7 @@ namespace studio {
 			return;
 		}
 
-		if (!ImGui::Begin("Explorer", &ShowExplorer)) {
+		if (!BeginPanel("Explorer", &ShowExplorer)) {
 			ImGui::End();
 			return;
 		}

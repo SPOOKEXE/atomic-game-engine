@@ -925,7 +925,7 @@ namespace studio {
 
 	void Editor::DrawTeamChat() {
 		if (!ShowTeamChat) return;
-		if (!ImGui::Begin("Team Chat", &ShowTeamChat)) {
+		if (!BeginPanel("Team Chat", &ShowTeamChat)) {
 			ImGui::End();
 			return;
 		}
@@ -1057,7 +1057,7 @@ namespace studio {
 		if (!ShowTeamCreate) {
 			return;
 		}
-		if (!ImGui::Begin("Team Create", &ShowTeamCreate)) {
+		if (!BeginPanel("Team Create", &ShowTeamCreate)) {
 			ImGui::End();
 			return;
 		}

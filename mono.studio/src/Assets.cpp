@@ -112,7 +112,7 @@ namespace studio {
 			return;
 		}
 
-		if (!ImGui::Begin("Assets", &ShowAssets)) {
+		if (!BeginPanel("Assets", &ShowAssets)) {
 			ImGui::End();
 			return;
 		}

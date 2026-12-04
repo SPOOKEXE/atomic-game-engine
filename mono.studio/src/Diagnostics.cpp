@@ -905,7 +905,7 @@ namespace studio {
 			return;
 		}
 
-		if (!ImGui::Begin("Statistics", &ShowStatistics)) {
+		if (!BeginPanel("Statistics", &ShowStatistics)) {
 			ImGui::End();
 			return;
 		}
@@ -1048,7 +1048,7 @@ namespace studio {
 			FocusFrameGraphFrames--;
 			ImGui::SetNextWindowFocus();
 		}
-		if (!ImGui::Begin(gpu ? "GPU FrameGraph" : "CPU FrameGraph###Frame Graph", &open)) {
+		if (!BeginPanel(gpu ? "GPU FrameGraph" : "CPU FrameGraph###Frame Graph", &open)) {
 			ImGui::End();
 			return;
 		}
@@ -2594,7 +2594,7 @@ namespace studio {
 			return;
 		}
 
-		if (!ImGui::Begin("CPU Heap###Heap", &ShowHeap)) {
+		if (!BeginPanel("CPU Heap###Heap", &ShowHeap)) {
 			ImGui::End();
 			return;
 		}
@@ -2985,7 +2985,7 @@ namespace studio {
 		if (!ShowGpuHeap) {
 			return;
 		}
-		if (!ImGui::Begin("GPU Heap", &ShowGpuHeap)) {
+		if (!BeginPanel("GPU Heap", &ShowGpuHeap)) {
 			ImGui::End();
 			return;
 		}

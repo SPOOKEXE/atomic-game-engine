@@ -39,6 +39,7 @@ namespace studio {
 	}
 
 	void Editor::DrawScripts() {
+		ScriptWindows.clear();
 		if (!ShowScripts) {
 			return;
 		}
@@ -117,6 +118,11 @@ namespace studio {
 			}
 			if (focus && static_cast<int>(index) == ActiveScript) {
 				ImGui::SetNextWindowFocus();
+			}
+			ScriptWindows.push_back(ImHashStr(label.c_str()));
+			// One close per frame: `closing` holds a single tab.
+			if (closing >= Scripts.size() && TakePanelClose(label.c_str())) {
+				open = false;
 			}
 			if (ImGui::Begin(label.c_str(), &open)) {
 				if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) {

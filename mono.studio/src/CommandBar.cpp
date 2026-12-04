@@ -195,7 +195,7 @@ namespace studio {
 			return;
 		}
 
-		if (!ImGui::Begin(COMMAND_BAR, &ShowCommandBar)) {
+		if (!BeginPanel(COMMAND_BAR, &ShowCommandBar)) {
 			ImGui::End();
 			return;
 		}

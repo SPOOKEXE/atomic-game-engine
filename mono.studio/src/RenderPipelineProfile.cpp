@@ -52,7 +52,7 @@ namespace studio {
 		if (RenderPipelineNeedsLoad(RenderPipelineTriedWorld, Active.Index)) {
 			LoadRenderPipeline(Active, {});
 		}
-		if (!ImGui::Begin("Pipeline Profile", &ShowPipelineProfile)) {
+		if (!BeginPanel("Pipeline Profile", &ShowPipelineProfile)) {
 			ImGui::End();
 			return;
 		}

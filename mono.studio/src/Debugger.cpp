@@ -47,7 +47,7 @@ namespace studio {
 			return;
 		}
 
-		if (!ImGui::Begin("Debugger", &ShowDebugger)) {
+		if (!BeginPanel("Debugger", &ShowDebugger)) {
 			ImGui::End();
 			return;
 		}
@@ -414,7 +414,7 @@ void studio::Editor::DrawCallStack() {
 		return;
 	}
 
-	if (!ImGui::Begin("Call Stack", &ShowCallStack)) {
+	if (!BeginPanel("Call Stack", &ShowCallStack)) {
 		ImGui::End();
 		return;
 	}
@@ -515,7 +515,7 @@ void studio::Editor::DrawBreakpointsWatch() {
 		return;
 	}
 
-	if (!ImGui::Begin("Breakpoints", &ShowBreakpointsWatch)) {
+	if (!BeginPanel("Breakpoints", &ShowBreakpointsWatch)) {
 		ImGui::End();
 		return;
 	}

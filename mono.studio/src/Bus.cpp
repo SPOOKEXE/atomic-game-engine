@@ -79,7 +79,7 @@ namespace studio {
 			return;
 		}
 
-		if (!ImGui::Begin("Bus", &ShowBus)) {
+		if (!BeginPanel("Bus", &ShowBus)) {
 			ImGui::End();
 			return;
 		}
