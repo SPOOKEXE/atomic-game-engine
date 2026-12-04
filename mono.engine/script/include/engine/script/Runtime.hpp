@@ -744,6 +744,34 @@ namespace engine::script {
 		// @return The language.
 		virtual Language Which() const = 0;
 
+		// Restricts this runtime to the engine's default scripts
+		// (`IsEngineDefaultScript`) in its own language. A companion runtime is
+		// one: `game::StartWorldScripts` opens a Luau one beside a JavaScript
+		// world's runtime so the Luau defaults still run there. Call before
+		// `RunWorldScripts`.
+		void SelectEngineDefaultsOnly() {
+			EngineDefaultsOnly = true;
+		}
+
+		// The runtime that runs this world's Luau engine defaults beside this
+		// one, or null. Owned here, so it lives as long as this runtime.
+		Runtime *Companion() const {
+			return CompanionRuntime.get();
+		}
+
+		// Attaches `companion`; see `Companion`.
+		void SetCompanion(std::shared_ptr<Runtime> companion) {
+			CompanionRuntime = std::move(companion);
+		}
+
+		// The world's Luau runtime: this one when it is Luau, else its
+		// companion, else null. What engine code binding a Luau module from C++
+		// (`StarterPlayer.CharacterController`) calls on the runtime a host's
+		// `game::StartWorldScripts` returned.
+		Runtime *Luau() {
+			return Which() == Language::Luau ? this : CompanionRuntime.get();
+		}
+
 		// Whether this runtime runs opted-in chunks as native code.
 		//
 		// True only for a Luau plugin runtime on a machine the native backend
@@ -1220,7 +1248,9 @@ namespace engine::script {
 		bool RememberStarted(ecs::Entity instance);
 
 		// The scripts this host should be running in its world right now:
-		// `ClientScriptsIn` for a replica, `ScriptsIn` by role otherwise.
+		// `ClientScriptsIn` for a replica, `ScriptsIn` by role otherwise. An
+		// engine default in another language is left to the companion; a
+		// companion keeps only engine defaults in its own language.
 		std::vector<ecs::Entity> WantedScripts();
 
 		// What `UpdateScripts` last walked against. A repeat means nothing it
@@ -1238,6 +1268,12 @@ namespace engine::script {
 			bool operator==(const DiscoveryKey &) const = default;
 		};
 		std::optional<DiscoveryKey> LastDiscovery;
+
+		// Set by `SelectEngineDefaultsOnly`.
+		bool EngineDefaultsOnly = false;
+
+		// Set by `SetCompanion`.
+		std::shared_ptr<Runtime> CompanionRuntime;
 
 		// Which script instances this runtime has already run, by entity id.
 		//

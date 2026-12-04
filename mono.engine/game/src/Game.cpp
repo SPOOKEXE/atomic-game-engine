@@ -25,6 +25,7 @@
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/script/BakedProceduralReference.hpp>
 #include <engine/script/Clock.hpp>
+#include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/ProceduralJobs.hpp>
 #include <engine/script/Runtime.hpp>
@@ -1937,6 +1938,19 @@ namespace engine::game {
 		return ReadWorldBodyWithIdentities(document, element, store, error, nullptr);
 	}
 
+	namespace {
+		// Whether the world holds a Luau engine default script or module.
+		bool HasLuauEngineDefaults(Store &store) {
+			bool found = false;
+			store.Each<const script::LuaSourceContainer>([&](Entity instance,
+															 const script::LuaSourceContainer &) {
+				found = found || (script::IsEngineDefaultScript(store, instance) &&
+								  script::ActiveLanguageOf(store, instance) == script::Language::Luau);
+			});
+			return found;
+		}
+	}
+
 	std::shared_ptr<script::Runtime> StartWorldScripts(
 		Store &store,
 		ecs::Scheduler &scheduler,
@@ -1948,8 +1962,11 @@ namespace engine::game {
 	) {
 		error.clear();
 		std::vector<Entity> scripts = script::ScriptsIn(store, limits.Role.Server, limits.Role.Client);
+		// Engine defaults are not the game's code, so they do not decide or
+		// break its language; see `script::IsEngineDefaultScript`.
 		std::erase_if(scripts, [&](Entity instance) {
-			return !script::ActiveSourceOf(store, instance).IsValid();
+			return !script::ActiveSourceOf(store, instance).IsValid() ||
+				   script::IsEngineDefaultScript(store, instance);
 		});
 		script::Language language =
 			scripts.empty() ? limits.EmptyLanguage : script::ActiveLanguageOf(store, scripts.front());
@@ -1980,6 +1997,19 @@ namespace engine::game {
 			script::SetScriptTickRate(store, scriptTickRate);
 		}
 		const size_t ran = runtime->RunWorldScripts();
+		// A JavaScript world still runs the Luau engine defaults, in a Luau
+		// companion the main runtime owns and the systems below step. A replica
+		// receives them later, so it always gets one.
+		if (language == script::Language::JavaScript && (store.AdoptOnly() || HasLuauEngineDefaults(store))) {
+			std::shared_ptr<script::Runtime> companion =
+				script::MakeRuntime(store, script::Language::Luau, limits);
+			companion->SelectEngineDefaultsOnly();
+			if (breakpoints != nullptr) companion->Debug().Adopt(*breakpoints);
+			(void)companion->RunWorldScripts();
+			if (!companion->LastError().empty() && runtime->LastError().empty())
+				error = companion->LastError();
+			runtime->SetCompanion(std::move(companion));
+		}
 		if (clockStart == ScriptClockStart::Reset) {
 			script::SetScriptTickRate(store, scriptTickRate);
 		}
@@ -2028,8 +2058,13 @@ namespace engine::game {
 			// Every role: a server `Script` cloned in at runtime starts here
 			// exactly as a `LocalScript` arriving in a replica does.
 			(void)runtime->UpdateScripts();
+			// The Luau companion, when there is one, beats on the same deltas.
+			script::Runtime *companion = runtime->Companion();
+			if (companion != nullptr) (void)companion->UpdateScripts();
 			std::optional<float> delta = script::TakeScriptUpdate(world);
 			while (delta) {
+				if (companion != nullptr && !companion->Heartbeat(*delta) && !companion->LastErrorLogged())
+					ENGINE_ERROR("heartbeat: {}", companion->LastError());
 				if (!runtime->Heartbeat(*delta)) {
 					// Logged per tick rather than swallowed. A world that silently
 					// stopped animating is a bug report with nothing in it.
@@ -2049,6 +2084,9 @@ namespace engine::game {
 
 	ecs::Scheduler::System WorldScriptRenderStepped(std::shared_ptr<script::Runtime> runtime) {
 		return [runtime = std::move(runtime)](Store &world) {
+			if (script::Runtime *companion = runtime->Companion();
+				companion != nullptr && !companion->RenderStepped(world.Time().FrameDelta))
+				ENGINE_ERROR("render stepped: {}", companion->LastError());
 			if (!runtime->RenderStepped(world.Time().FrameDelta))
 				ENGINE_ERROR("render stepped: {}", runtime->LastError());
 		};

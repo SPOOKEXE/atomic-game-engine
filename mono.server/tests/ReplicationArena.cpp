@@ -402,7 +402,8 @@ end)
 		);
 		const auto started = runtimes[index]->RunNewScripts(script::ClientScriptsIn(client.World));
 		INFO(runtimes[index]->LastError());
-		REQUIRE(started == 2);
+		// The two authored LocalScripts and the engine's PlayerScriptsLoader.
+		REQUIRE(started == 3);
 		const auto target = client.World.FindFirstChild(client.Mine, "PlayerGui");
 		persistent[index] =
 			gui::FindPlayerGuiCopy(client.World, client.World.FindFirstChild(target, "Persistent"));

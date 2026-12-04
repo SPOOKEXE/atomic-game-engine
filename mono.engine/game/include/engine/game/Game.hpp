@@ -494,7 +494,12 @@ namespace engine::game {
 	// **One VM per world, with the language selected by its scripts.** Every
 	// role-selected script with source must use the same language. An empty
 	// world uses `limits.EmptyLanguage`; mixed languages are refused before
-	// runtime creation.
+	// runtime creation. Engine default scripts (`script::IsEngineDefaultScript`)
+	// are left out of that check. In a JavaScript world that holds Luau
+	// defaults, and in every JavaScript replica, a Luau companion runtime
+	// (`script::Runtime::Companion`) runs them and the two systems below step it
+	// beside the main one. `script::Runtime::Luau` on the result finds the
+	// world's Luau runtime either way.
 	//
 	// @param store     The world.
 	// @param scheduler The systems to install the heartbeat into.
@@ -523,8 +528,9 @@ namespace engine::game {
 	// The "script-heartbeat" system `StartWorldScripts` installs, for a host
 	// that replaces a world's runtime and must point the heartbeat at the new
 	// one. Each tick it starts and stops scripts through
-	// `script::Runtime::UpdateScripts` before the beat; `client` also refreshes
-	// the local player's PlayerGui projection first.
+	// `script::Runtime::UpdateScripts` before the beat, for the runtime and its
+	// companion; `client` also refreshes the local player's PlayerGui
+	// projection first.
 	ecs::Scheduler::System WorldScriptHeartbeat(std::shared_ptr<script::Runtime> runtime, bool client);
 
 	// The "script-render-stepped" system `StartWorldScripts` installs on a

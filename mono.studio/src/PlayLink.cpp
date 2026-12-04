@@ -14,6 +14,7 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
+#include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Nameplates.hpp>
 #include <engine/script/PlayerGui.hpp>
@@ -129,8 +130,12 @@ namespace studio {
 		// authority's scripts will arrive in.
 		universe.Enter(authority, [&](Store &store) {
 			bool found = false;
+			// Engine defaults run in whatever the game's language is, so they
+			// do not name it.
 			for (const engine::ecs::Entity script : engine::script::ScriptsIn(store, true, true)) {
-				if (!engine::script::ActiveSourceOf(store, script).IsValid()) continue;
+				if (!engine::script::ActiveSourceOf(store, script).IsValid() ||
+					engine::script::IsEngineDefaultScript(store, script))
+					continue;
 				limits.EmptyLanguage = engine::script::ActiveLanguageOf(store, script);
 				found = true;
 				break;
@@ -141,7 +146,8 @@ namespace studio {
 				store.Each<const engine::ecs::InstanceClass>([&](engine::ecs::Entity instance,
 																 const engine::ecs::InstanceClass &) {
 					if (found || !engine::script::IsSourceContainer(store, instance) ||
-						!engine::script::ActiveSourceOf(store, instance).IsValid())
+						!engine::script::ActiveSourceOf(store, instance).IsValid() ||
+						engine::script::IsEngineDefaultScript(store, instance))
 						return;
 					limits.EmptyLanguage = engine::script::ActiveLanguageOf(store, instance);
 					found = true;

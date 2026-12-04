@@ -65,6 +65,7 @@
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/script/DataSceneService.hpp>
+#include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/TeleportRequest.hpp>
@@ -1164,6 +1165,10 @@ namespace client {
 			Universe_->Enter(id, [&](engine::ecs::Store &store, engine::ecs::Scheduler &systems) {
 				InstallPresentation(store, systems, Settings.Entities);
 				InstallClientWorldSystems(store, systems, worldSettings.PhysicsTickRate);
+				// The engine's default player scripts first, so the join copies
+				// them into `PlayerScripts`.
+				(void)engine::scene::InstallServices(store);
+				(void)engine::script::InstallDefaultPlayerScripts(store);
 				const engine::ecs::Entity localPlayer = EnsureLocalPlayer(store);
 				if (localPlayer == engine::ecs::NULL_ENTITY) {
 					failure = "could not establish the single-player client";

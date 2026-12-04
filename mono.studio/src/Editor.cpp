@@ -62,6 +62,7 @@
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/script/Clock.hpp>
+#include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/PortalTransfer.hpp>
 #include <engine/script/Runtime.hpp>
@@ -3915,6 +3916,10 @@ namespace studio {
 		// press, and clicking a `TextBox` in a viewport took no focus - the same
 		// symptom `examples::LoadScene` closed for every `--script` world.
 		engine::gui::InstallGuiServices(store);
+
+		// The engine's default player scripts, into a world that has no
+		// `PlayerModule` of its own. Idempotent and a no-op in a replica.
+		(void)engine::script::InstallDefaultPlayerScripts(store);
 
 		// **Physics, which nothing in this repository was running.** `D00039`:
 		// the module was complete, tested, benchmarked and connected to nothing

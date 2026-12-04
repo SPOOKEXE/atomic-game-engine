@@ -18,6 +18,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/Runtime.hpp>
@@ -266,6 +267,10 @@ namespace engine::examples {
 		//
 		// Idempotent, for the reason the call above it is.
 		gui::InstallGuiServices(store);
+
+		// The engine's default player scripts, which a player joining this
+		// world copies into its `PlayerScripts`. Idempotent.
+		(void)script::InstallDefaultPlayerScripts(store);
 
 		// **The shipped Luau libraries, mounted before anything runs.**
 		//

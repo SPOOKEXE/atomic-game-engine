@@ -58,6 +58,7 @@
 #include <engine/script/Clock.hpp>
 #include <engine/script/Codec.hpp>
 #include <engine/script/DataScriptPackageTransaction.hpp>
+#include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/PortalObservation.hpp>
@@ -1762,6 +1763,7 @@ namespace server {
 					// idempotent for saved projects that already carry them.
 					(void)engine::scene::InstallServices(store);
 					(void)engine::gui::InstallGuiServices(store);
+					(void)engine::script::InstallDefaultPlayerScripts(store);
 
 					// **Before the scripts, because a script may create a
 					// part.** `PreparePhysicsWorld` calls `Store::Observe`,
@@ -1827,6 +1829,7 @@ namespace server {
 			// only passes the requested count through a serialized world attribute.
 			engine::scene::RegisterSceneClasses();
 			const engine::ecs::Entity workspace = engine::scene::InstallServices(store);
+			(void)engine::script::InstallDefaultPlayerScripts(store);
 			engine::ecs::AttributeValue count;
 			count.Type = engine::ecs::PropertyType::Double;
 			count.Double = Settings.Entities;

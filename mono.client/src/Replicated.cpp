@@ -35,6 +35,7 @@
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
+#include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/weather/Clock.hpp>
@@ -809,7 +810,8 @@ namespace client {
 	) {
 		std::vector<Entity> arrived = engine::script::ClientScriptsIn(store);
 		std::erase_if(arrived, [&](Entity script) {
-			return !engine::script::ActiveSourceOf(store, script).IsValid() || IsDefaultChat(store, script);
+			return !engine::script::ActiveSourceOf(store, script).IsValid() || IsDefaultChat(store, script) ||
+				   engine::script::IsEngineDefaultScript(store, script);
 		});
 		if (arrived.empty()) return nullptr;
 		settled = true;

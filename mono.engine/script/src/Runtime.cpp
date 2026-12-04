@@ -9,6 +9,7 @@
 #include <engine/script/AffordanceService.hpp>
 #include <engine/script/ComputeBridge.hpp>
 #include <engine/script/DataScriptExecutor.hpp>
+#include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/ProceduralService.hpp>
 #include <engine/script/Runtime.hpp>
@@ -459,8 +460,15 @@ namespace engine::script {
 	}
 
 	std::vector<ecs::Entity> Runtime::WantedScripts() {
-		return Store.AdoptOnly() ? ClientScriptsIn(Store)
-								 : ScriptsIn(Store, HostRoleValue.Server, HostRoleValue.Client);
+		std::vector<ecs::Entity> wanted = Store.AdoptOnly()
+											  ? ClientScriptsIn(Store)
+											  : ScriptsIn(Store, HostRoleValue.Server, HostRoleValue.Client);
+		std::erase_if(wanted, [&](ecs::Entity instance) {
+			const bool engineDefault = IsEngineDefaultScript(Store, instance);
+			const bool ownLanguage = ActiveLanguageOf(Store, instance) == Which();
+			return EngineDefaultsOnly ? !engineDefault || !ownLanguage : engineDefault && !ownLanguage;
+		});
+		return wanted;
 	}
 
 	size_t Runtime::UpdateScripts() {

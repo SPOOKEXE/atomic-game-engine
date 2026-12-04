@@ -9,6 +9,7 @@
 #include <engine/game/Project.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/testing/Suite.hpp>
@@ -34,8 +35,9 @@ TEST_TIER("fast")
 namespace {
 	namespace fs = std::filesystem;
 
-	// The world loader puts each <Source> child in this cache.
-	constexpr size_t BLADEBORNE_SOURCE_COUNT = 14;
+	// The world loader puts each <Source> child in this cache, and the server
+	// adds the engine's default player scripts beside them.
+	const size_t BLADEBORNE_SOURCE_COUNT = 14 + engine::script::DefaultPlayerScriptFiles().size();
 
 	struct Tree {
 		fs::path Root;

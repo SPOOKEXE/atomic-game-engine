@@ -55,6 +55,7 @@
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
+#include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/NodeGraphService.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/Runtime.hpp>
@@ -766,6 +767,11 @@ namespace client {
 		// render every player's interface together. The example loader installs
 		// these same registries and services idempotently, but it also starts the
 		// script, which is too late for a top-level `Players.LocalPlayer` read.
+		// The engine's default player scripts first, so the join copies them
+		// into `PlayerScripts`.
+		engine::scene::RegisterSceneClasses();
+		(void)engine::scene::InstallServices(store);
+		(void)engine::script::InstallDefaultPlayerScripts(store);
 		const Entity localPlayer = EnsureLocalPlayer(store);
 		if (localPlayer == engine::ecs::NULL_ENTITY) {
 			ENGINE_ERROR("could not establish the single-player client");
