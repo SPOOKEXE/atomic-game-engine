@@ -136,22 +136,22 @@ DEMOS:
 - [x] Four-world wormhole hub (WormholeHub.luau): four worlds, each with three gates into the other three that show them live, runnable as one client, four server hosts or four Studio worlds.
 
 COMPONENTS:
-- [_] Constraint classes (BallSocket, Hinge, Prismatic, Cylindrical, Rope, Spring) are never solved by physics, so solve them with all their properties or remove them.
-- [_] Terrain is read by no runtime generator, so build the generator or remove the component.
-- [_] replication::SnapshotBuffer is registered as a component but never stored, so remove the registration.
-- [_] RigidBody.LinearDamping and AngularDamping are never read by physics, so apply them as drag.
-- [_] Animator.RootMotion and RootMotionWeight never move the rig, so apply root motion scaled by the weight.
-- [_] Humanoid.MaxHealth is only enforced by the script Health setter, so clamp every health write to it.
-- [_] PlayerIdentity.DisplayName is read only by scripts, so show it on nameplates and in chat or remove it.
-- [_] Button.Modal and Button.Selected are never read, so build modal routing and selection or remove them.
-- [_] NodeCanvasNode.Enabled and the Bypass fields are never used at runtime, so make execution and paint use them or remove them.
-- [_] GuiServiceState.MenuIsOpen is never written by the engine, so set it when the menu opens and closes.
-- [_] VirtualFocusState.Index is written but never read, so use it as a focus restore fallback or remove it.
-- [_] NpcBehaviour.MoveDirection duplicates Humanoid.MoveDirection without steering, so make it steer or remove it.
-- [_] ProceduralSceneRegion.Scope, ArtifactDigest and Objects are never read back, so use them or make the component a tag.
-- [_] GpuParticleField Layers, Seed, HalfExtent, VelocityResponse and SpawnSamples are ignored when linked to weather precipitation, so apply them there too.
-- [_] AuthoredAffordance only drives Walkable, so build Climbable, Interactable, Cover and Id or remove them.
-- [_] WeatherCompute VapourMixingRatio, TemperatureVariation, PressureVariation, Turbulence, Shear, Lift, FeatureCells and GrowthRate each have one read, so trace them to the shader and prove they change the output.
+- [x] Constraint classes (BallSocket, Hinge, Prismatic, Cylindrical, Rope, Spring) are never solved by physics, so solve them with all their properties or remove them.
+- [x] Terrain is read by no runtime generator, so build the generator or remove the component.
+- [x] replication::SnapshotBuffer is in use as a client Store resource, so its registration stays.
+- [x] RigidBody.LinearDamping and AngularDamping are never read by physics, so apply them as drag.
+- [x] Animator.RootMotion and RootMotionWeight never move the rig, so apply root motion scaled by the weight.
+- [x] Humanoid.MaxHealth is only enforced by the script Health setter, so clamp every health write to it.
+- [x] PlayerIdentity.DisplayName is read only by scripts, so show it on nameplates and in chat or remove it.
+- [x] Button.Modal and Button.Selected are never read, so build modal routing and selection or remove them.
+- [x] NodeCanvasNode.Enabled and the Bypass fields are never used at runtime, so make execution and paint use them or remove them.
+- [x] GuiServiceState.MenuIsOpen is never written by the engine, so set it when the menu opens and closes.
+- [x] VirtualFocusState.Index is written but never read, so use it as a focus restore fallback or remove it.
+- [x] NpcBehaviour.MoveDirection duplicates Humanoid.MoveDirection without steering, so make it steer or remove it.
+- [x] ProceduralSceneRegion.Scope, ArtifactDigest and Objects are never read back, so use them or make the component a tag.
+- [x] GpuParticleField Layers, Seed, HalfExtent, VelocityResponse and SpawnSamples are ignored when linked to weather precipitation, so apply them there too.
+- [x] AuthoredAffordance only drives Walkable, so build Climbable, Interactable, Cover and Id or remove them.
+- [x] WeatherCompute VapourMixingRatio, TemperatureVariation, PressureVariation, Turbulence, Shear, Lift, FeatureCells and GrowthRate each have one read, so trace them to the shader and prove they change the output.
 
 CHARACTER:
 - [_] ```const char *CameraModeName(scene::CameraMode mode) {
