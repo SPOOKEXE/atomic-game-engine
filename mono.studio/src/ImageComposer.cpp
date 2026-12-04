@@ -901,6 +901,109 @@ namespace studio {
 		return true;
 	}
 
+	std::string ImageComposerGraphReference(std::string_view asset, std::string_view output) {
+		return "imagegraph://" + std::string(asset) + "#" + std::string(output);
+	}
+	std::vector<std::string> ListImageComposerGraphs(const std::filesystem::path &root) {
+		std::vector<std::string> graphs;
+		std::error_code error;
+		for (std::filesystem::directory_iterator walk(root, error), end; !error && walk != end;
+			 walk.increment(error))
+			if (walk->path().extension() == ".imagegraph" && walk->is_regular_file(error) &&
+				!walk->path().filename().string().starts_with("."))
+				graphs.push_back(walk->path().filename().string());
+		std::sort(graphs.begin(), graphs.end());
+		return graphs;
+	}
+	bool CreateImageComposerSlotGraph(
+		ImageComposerState &state,
+		const std::filesystem::path &root,
+		std::string_view property,
+		std::string_view seed
+	) {
+		std::string slot;
+		for (const char c : property)
+			if (std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-') slot += c;
+		if (slot.empty()) slot = "Image";
+		std::error_code error;
+		std::filesystem::create_directories(root, error);
+		std::string stem;
+		for (size_t index = 1; stem.empty() && index < 10000; ++index) {
+			const auto candidate = slot + "-" + std::to_string(index);
+			if (!std::filesystem::exists(root / (candidate + ".imagegraph"), error)) stem = candidate;
+		}
+		if (stem.empty()) {
+			state.Error = "no free graph name for " + slot;
+			return false;
+		}
+		const bool numeric = ImageComposerNumericSlot(property);
+		Document document;
+		std::string extension = std::filesystem::path(seed).extension().string();
+		std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) {
+			return static_cast<char>(std::tolower(c));
+		});
+		const bool image = extension == ".png" || extension == ".jpg" || extension == ".jpeg" ||
+						   extension == ".bmp" || extension == ".gif" || extension == ".atex";
+		if (!seed.empty() && image && std::filesystem::is_regular_file(root / seed, error))
+			document.Nodes.push_back(
+				{"source",
+				 Source{
+					 std::string(seed), numeric ? SourceInterpretation::Data : SourceInterpretation::Colour
+				 },
+				 {},
+				 {40, 40}}
+			);
+		else
+			document.Nodes.push_back({"solid", Solid{256, 256, {255, 255, 255, 255}}, {}, {40, 40}});
+		document.Outputs.push_back(
+			{"image", document.Nodes.front().Id, numeric ? OutputSpace::Linear : OutputSpace::SRGB}
+		);
+		Diagnostic diagnostic;
+		if (!LoadImageComposerDocument(state, document, diagnostic)) {
+			state.Error = ImageComposerDiagnosticMessage(diagnostic);
+			return false;
+		}
+		ReloadImageComposerSources(state);
+		state.SourceRoot = root;
+		if (!SaveImageComposerProject(state, root / (stem + ".imagegraph"))) return false;
+		state.LinkedGraph = stem + ".aimagegraph";
+		state.LinkedProperty = std::string(property);
+		state.LinkPending = true;
+		state.TargetProperty = std::string(property);
+		state.StaticApply = false;
+		std::snprintf(
+			state.LiveAssetName.data(), state.LiveAssetName.size(), "%s", state.LinkedGraph.c_str()
+		);
+		state.Notice = "Created " + stem + ".imagegraph for " + std::string(property);
+		return true;
+	}
+	bool SaveLinkedImageComposer(ImageComposerState &state, const ImageComposerHost &host) {
+		if (!SaveImageComposerProject(state, state.ProjectPath.data())) return false;
+		if (state.LinkedGraph.empty()) return true;
+		if (!PublishLiveImageComposer(state, host, state.LinkedGraph)) return false;
+		if (!state.LinkPending) return true;
+		const auto output = std::find_if(state.Outputs.begin(), state.Outputs.end(), [&](const auto &item) {
+			return item.Name == state.SelectedOutput;
+		});
+		if (output == state.Outputs.end()) {
+			state.Error = "select a graph output";
+			return false;
+		}
+		if (!CheckSlotSpace(state, *output, state.LinkedProperty)) return false;
+		if (!host.Apply) {
+			state.Error = "select the instance to link " + state.LinkedGraph + " to";
+			return false;
+		}
+		host.Apply(
+			{{engine::core::Name(state.LinkedProperty),
+			  engine::core::Name(ImageComposerGraphReference(state.PublishedGraph, output->Name)),
+			  {},
+			  true}}
+		);
+		state.LinkPending = false;
+		return true;
+	}
+
 	bool ImportImageComposerSelection(ImageComposerState &state, const ImageComposerHost &host) {
 		std::string encoded, failure;
 		if (!host.ImportSelection || !host.ImportSelection(encoded, failure)) {
@@ -947,12 +1050,36 @@ namespace studio {
 			ImGui::PopStyleColor(3);
 			return;
 		}
-		ImGui::SetNextItemWidth(std::max(140.f, ImGui::GetContentRegionAvail().x - 420));
+		ImGui::SetNextItemWidth(std::max(140.f, ImGui::GetContentRegionAvail().x - 470));
 		ImGui::InputText("##project", state.ProjectPath.data(), state.ProjectPath.size());
 		ImGui::SameLine();
 		if (ImGui::Button("Open")) OpenImageComposerProject(state, state.ProjectPath.data());
 		ImGui::SameLine();
-		if (ImGui::Button("Save")) SaveImageComposerProject(state, state.ProjectPath.data());
+		if (ImGui::Button("Save")) SaveLinkedImageComposer(state, host);
+		if (ImGui::IsItemHovered() && !state.LinkedGraph.empty())
+			ImGui::SetTooltip("save and republish %s", state.LinkedGraph.c_str());
+		ImGui::SameLine();
+		// Saved graphs, including the ones image slots read by `imagegraph://` reference.
+		if (!state.ProjectRoot.empty() &&
+			ImGui::BeginCombo("##graphs", "Graphs", ImGuiComboFlags_NoPreview)) {
+			const auto open = std::filesystem::path(state.ProjectPath.data()).filename().string();
+			for (const auto &graph : ListImageComposerGraphs(state.ProjectRoot)) {
+				if (!ImGui::Selectable(graph.c_str(), graph == open)) continue;
+				if (!OpenImageComposerProject(state, state.ProjectRoot / graph)) continue;
+				const auto asset = graph.substr(0, graph.size() - 11) + ".aimagegraph";
+				std::error_code error;
+				const bool published =
+					!host.BakedRoot.empty() && std::filesystem::exists(host.BakedRoot / asset, error);
+				state.LinkedGraph = published ? asset : std::string{};
+				state.LinkedProperty.clear();
+				state.LinkPending = false;
+				if (published)
+					std::snprintf(
+						state.LiveAssetName.data(), state.LiveAssetName.size(), "%s", asset.c_str()
+					);
+			}
+			ImGui::EndCombo();
+		}
 		ImGui::SameLine();
 		if (ImGui::Button("Undo")) UndoImageComposer(state);
 		ImGui::SameLine();

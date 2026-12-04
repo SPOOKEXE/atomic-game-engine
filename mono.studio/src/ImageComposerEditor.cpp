@@ -39,21 +39,20 @@ namespace studio {
 		ComposerOpen.emplace(std::string(property), std::string(value));
 		ImGui::SetWindowFocus("Image Composer");
 	}
-	void Editor::TakeImageComposerOpen() {
-		if (!ComposerOpen || ImageComposer == nullptr) return;
+	bool Editor::TakeImageComposerOpen() {
+		if (!ComposerOpen || ImageComposer == nullptr) return false;
 		const auto [property, value] = std::move(*ComposerOpen);
 		ComposerOpen.reset();
 		auto &state = *ImageComposer;
 		InitialiseImageComposer(state);
 		state.TargetProperty = property;
+		state.LinkedGraph.clear();
+		state.LinkedProperty.clear();
+		state.LinkPending = false;
 		engine::imagegraph::Reference reference;
 		if (!engine::imagegraph::ParseReference(value, reference)) {
-			// A texture (or nothing): bake back over the same asset name.
-			state.StaticApply = true;
-			if (!value.empty() && value.size() < state.AssetName.size())
-				std::snprintf(state.AssetName.data(), state.AssetName.size(), "%s", value.c_str());
-			state.Notice = "Applying to " + property;
-			return;
+			// A texture (or nothing): a new saved graph that reads it, linked to the slot.
+			return CreateImageComposerSlotGraph(state, state.ProjectRoot, property, value);
 		}
 		state.StaticApply = false;
 		std::string graph = reference.Name;
@@ -76,30 +75,36 @@ namespace studio {
 			if (!engine::imagegraph::Read(document, parsed, diagnostic) ||
 				!LoadImageComposerDocument(state, parsed, diagnostic)) {
 				state.Error = diagnostic.Message;
-				return;
+				return false;
 			}
 			state.SelectedOutput = reference.Output;
 			state.Notice = "Editing script graph " + reference.Name + " for " + property;
-			return;
+			return false;
 		}
 		if (!graph.ends_with(".aimagegraph")) {
 			state.Error = "no saved graph behind " + value;
-			return;
+			return false;
 		}
 		// Published `a/b.aimagegraph` was cooked from the raw project `a/b.imagegraph`.
 		const auto project =
-			state.SourceRoot /
+			state.ProjectRoot /
 			(graph.substr(0, graph.size() - std::string_view(".aimagegraph").size()) + ".imagegraph");
 		std::error_code error;
 		if (!std::filesystem::is_regular_file(project, error)) {
 			state.Error = "no saved project " + project.filename().string() + " for " + graph;
-			return;
+			return false;
 		}
 		std::snprintf(state.ProjectPath.data(), state.ProjectPath.size(), "%s", project.string().c_str());
 		std::snprintf(state.LiveAssetName.data(), state.LiveAssetName.size(), "%s", graph.c_str());
-		if (!OpenImageComposerProject(state, project)) return;
+		if (!OpenImageComposerProject(state, project)) return false;
 		state.SelectedOutput = reference.Output;
+		// An asset reference reads the graph itself, so Save republishes it in place.
+		if (reference.Kind == engine::imagegraph::ReferenceKind::Asset) {
+			state.LinkedGraph = graph;
+			state.LinkedProperty = property;
+		}
 		state.Notice = "Editing " + project.filename().string() + " for " + property;
+		return false;
 	}
 	void Editor::DrawImageComposer() {
 		if (!ShowImageComposer) return;
@@ -107,6 +112,7 @@ namespace studio {
 		if (ImageComposer == nullptr) {
 			ImageComposer = std::make_unique<ImageComposerState>();
 			ImageComposer->SourceRoot = paths.Raw;
+			ImageComposer->ProjectRoot = paths.Raw;
 			ImageComposer->StoreRoot = paths.Baked;
 			std::snprintf(
 				ImageComposer->ProjectPath.data(),
@@ -121,7 +127,7 @@ namespace studio {
 				engine::core::Name("studio.composer/graph"), engine::core::Name("studio.composer/output")
 			};
 		}
-		TakeImageComposerOpen();
+		const bool linkNew = TakeImageComposerOpen();
 		const WorldId sourceWorld = SelectionWorld.IsValid() ? static_cast<WorldId>(SelectionWorld) : Active;
 		const auto sourceOwner =
 			Universe && sourceWorld.IsValid() ? Universe->NameOf(sourceWorld) : engine::core::Name{};
@@ -407,6 +413,8 @@ namespace studio {
 				ImGui::SetWindowFocus("Assets");
 			}
 		};
+		// A new slot graph publishes once and links; a refusal (no signing key) leaves Save to retry.
+		if (linkNew) (void)SaveLinkedImageComposer(*ImageComposer, host);
 		if (ShowImageComposer && TakePanelClose("Image Composer")) ShowImageComposer = false;
 		studio::DrawImageComposer(*ImageComposer, ShowImageComposer, host);
 	}

@@ -476,8 +476,17 @@ the inspectors draw params from those hints (`src/GraphParams.cpp`).
 The Image Composer applies a result to image slots in two ways: a baked
 `.atex` written straight into the slot (static) or a live graph output behind
 an ImageGraph controller (dynamic). Outputs named after a slot (`NormalMap`)
-apply as one PBR set; numeric PBR slots refuse an sRGB output. The graph button
-on a texture field in Properties opens the composer on that slot.
+apply as one PBR set; numeric PBR slots refuse an sRGB output.
+
+The graph button on every texture field in Properties (any class whose property
+`ContentKindOfProperty` reports as a texture) links that slot to a saved graph.
+A slot without a graph gets a new project `<Slot>-<n>.imagegraph` in the raw
+content root, seeded from the slot's image file when there is one; it is
+published as `<Slot>-<n>.aimagegraph` and the slot's value becomes
+`imagegraph://<Slot>-<n>.aimagegraph#image`, which the renderer resolves with
+no controller instance. A slot already holding that reference reopens the
+project, and Save republishes it in place. The composer's Graphs list shows
+every saved project in the raw root.
 
 Editor undo stores the `ang::EditRecord`s the graph returns
 (`studio/GraphHistory.hpp`): a canvas gesture is one record from

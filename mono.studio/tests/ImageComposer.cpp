@@ -7,6 +7,7 @@
 #include <engine/bake/ImageGraph.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Paths.hpp>
+#include <engine/imagegraph/Reference.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -986,4 +987,61 @@ TEST_CASE("the composer imports from and exports to a selected ImageGraph", "[st
 	};
 	CHECK_FALSE(studio::ImportImageComposerSelection(state, host));
 	CHECK(state.Outputs.front().Name == "plain");
+}
+
+TEST_CASE(
+	"an image slot's graph icon makes a saved graph whose reference becomes the slot value",
+	"[studio][imagecomposer]"
+) {
+	Directory directory;
+	std::ofstream(directory.Path / "brick.png") << "seed fixture";
+	studio::ImageComposerState state;
+	studio::InitialiseImageComposer(state);
+	REQUIRE(studio::CreateImageComposerSlotGraph(state, directory.Path, "NormalMap", "brick.png"));
+	CHECK(std::filesystem::is_regular_file(directory.Path / "NormalMap-1.imagegraph"));
+	CHECK(state.LinkedGraph == "NormalMap-1.aimagegraph");
+	CHECK(state.LinkPending);
+	// A numeric slot reads its seed as data and outputs linear values.
+	Document document;
+	Diagnostic diagnostic;
+	REQUIRE(studio::SaveImageComposerDocument(state, document, diagnostic));
+	const auto *source = std::get_if<Source>(&document.Nodes.front().Value);
+	REQUIRE(source != nullptr);
+	CHECK(source->Path == "brick.png");
+	CHECK(source->Interpretation == SourceInterpretation::Data);
+	CHECK(document.Outputs.front().Space == OutputSpace::Linear);
+
+	std::vector<std::string> published;
+	std::vector<studio::ImageComposerAssignment> applied;
+	studio::ImageComposerHost host;
+	host.LivePublish = [&](const Document &, std::string_view name, std::string &accepted, std::string &) {
+		published.emplace_back(name);
+		accepted = name;
+		return true;
+	};
+	host.Apply = [&](std::vector<studio::ImageComposerAssignment> assignments) {
+		applied.insert(applied.end(), assignments.begin(), assignments.end());
+	};
+	REQUIRE(studio::SaveLinkedImageComposer(state, host));
+	REQUIRE(applied.size() == 1);
+	CHECK(applied[0].Static);
+	CHECK(applied[0].Property.Text() == "NormalMap");
+	CHECK(applied[0].Graph.Text() == "imagegraph://NormalMap-1.aimagegraph#image");
+	Reference reference;
+	REQUIRE(ParseReference(applied[0].Graph.Text(), reference));
+	CHECK(reference.Kind == ReferenceKind::Asset);
+	// Later saves republish in place and leave the slot alone.
+	REQUIRE(studio::SaveLinkedImageComposer(state, host));
+	CHECK(published == std::vector<std::string>{"NormalMap-1.aimagegraph", "NormalMap-1.aimagegraph"});
+	CHECK(applied.size() == 1);
+
+	// No seed file: a solid graph under the next free name, listed beside the first.
+	REQUIRE(studio::CreateImageComposerSlotGraph(state, directory.Path, "Image", ""));
+	CHECK(state.LinkedGraph == "Image-1.aimagegraph");
+	REQUIRE(studio::CreateImageComposerSlotGraph(state, directory.Path, "NormalMap", ""));
+	CHECK(state.LinkedGraph == "NormalMap-2.aimagegraph");
+	CHECK(
+		studio::ListImageComposerGraphs(directory.Path) ==
+		std::vector<std::string>{"Image-1.imagegraph", "NormalMap-1.imagegraph", "NormalMap-2.imagegraph"}
+	);
 }

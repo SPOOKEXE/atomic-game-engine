@@ -9,11 +9,12 @@ namespace studio {
 	struct ImageComposerAssignment {
 		// Image property on every selected instance, such as `NormalMap`.
 		engine::core::Name Property;
-		// Texture asset name (static) or `.aimagegraph` asset name (dynamic).
+		// Value written as is (static: a texture or an `imagegraph://` reference),
+		// or the `.aimagegraph` asset name a new controller serves (dynamic).
 		engine::core::Name Graph;
 		// Graph output; unused for a static texture.
 		engine::core::Name Output;
-		// True for a baked texture, false for a live graph.
+		// True to write Graph straight into the slot, false for a live graph controller.
 		bool Static = false;
 	};
 }

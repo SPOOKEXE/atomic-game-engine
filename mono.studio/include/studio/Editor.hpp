@@ -6921,12 +6921,13 @@ namespace studio {
 		void ReleaseImageComposerPreview();
 		void ApplyImageComposerPending();
 		// Shows the composer aimed at one image slot of the selection. A slot
-		// holding a graph opens its script document or its saved project; one holding a texture
-		// is set up to bake back into that texture.
+		// holding a graph opens its script document or its saved project; any other
+		// slot gets a new saved graph whose `imagegraph://` reference becomes its value.
 		void OpenImageComposerFor(std::string_view property, std::string_view value);
 		// The slot and value OpenImageComposerFor recorded, taken by the next DrawImageComposer.
 		std::optional<std::pair<std::string, std::string>> ComposerOpen;
-		void TakeImageComposerOpen();
+		// Acts on ComposerOpen; true when a new slot graph waits for its first publish and link.
+		bool TakeImageComposerOpen();
 
 		// The Asset Pipeline panel (`AssetPipeline.cpp`): a node canvas over the
 		// selected world's bake pipelines. Save, Delete and Bake queue here and

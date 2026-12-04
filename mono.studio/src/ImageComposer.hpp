@@ -151,6 +151,14 @@ namespace studio {
 		std::string TargetProperty;
 		// Apply writes a baked texture when true, a live graph output when false.
 		bool StaticApply = false;
+		// Directory holding saved graph projects; the dock lists the ones in it.
+		std::filesystem::path ProjectRoot;
+		// Live asset (`name.aimagegraph`) the open project publishes to on Save, when linked.
+		std::string LinkedGraph;
+		// Image slot that reads LinkedGraph by reference.
+		std::string LinkedProperty;
+		// The slot still needs its `imagegraph://` reference written on the next linked save.
+		bool LinkPending = false;
 		// Most recent undo snapshot.
 		ImageComposerSnapshot Last;
 		// Snapshots available for undo.
@@ -246,7 +254,7 @@ namespace studio {
 		// Property value written by the assignment.
 		engine::game::PropertyValue After{};
 	};
-	// Writes a baked texture name into one image slot on every instance, all or none.
+	// Writes a texture name or `imagegraph://` reference into one image slot on every instance, all or none.
 	bool ApplyImageComposerStatic(
 		engine::ecs::Store &,
 		std::span<const engine::ecs::Entity>,
@@ -321,6 +329,23 @@ namespace studio {
 	bool ImportImageComposerSelection(ImageComposerState &, const ImageComposerHost &);
 	// Writes the composer graph into the selected ImageGraph, which then draws it live.
 	bool ExportImageComposerSelection(ImageComposerState &, const ImageComposerHost &);
+	// `imagegraph://asset#output`: an image slot value the renderer resolves to that graph output.
+	std::string ImageComposerGraphReference(std::string_view asset, std::string_view output);
+	// Saved graph projects (`*.imagegraph`) directly under root, sorted by file name.
+	std::vector<std::string> ListImageComposerGraphs(const std::filesystem::path &root);
+	// Starts a new saved graph for one image slot and links the state to it. The
+	// graph reads `seed` when it names an image file under root, else a white
+	// solid; numeric slots get a linear output. It is saved as root/<Slot>-<n>.imagegraph
+	// and published as <Slot>-<n>.aimagegraph by the next SaveLinkedImageComposer.
+	bool CreateImageComposerSlotGraph(
+		ImageComposerState &,
+		const std::filesystem::path &root,
+		std::string_view property,
+		std::string_view seed
+	);
+	// Saves the project; when linked, republishes LinkedGraph and writes its
+	// reference into a pending slot on the selection.
+	bool SaveLinkedImageComposer(ImageComposerState &, const ImageComposerHost &);
 	// Bakes the selected output to a texture asset and registers it with the host.
 	bool ExportImageComposer(ImageComposerState &state, const ImageComposerHost &host, std::string_view name);
 	// Draws the image graph editor and updates its open state.
