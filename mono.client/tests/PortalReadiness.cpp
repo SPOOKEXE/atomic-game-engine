@@ -413,3 +413,13 @@ TEST_CASE("Portal readiness keeps a 4K crossing image-only when its configured b
 	CHECK_FALSE(readiness.Reserve(*reservation));
 	CHECK(readiness.Evaluate(ReadyEvidence()).ImageOnly == client::PortalImageOnlyReason::Capacity);
 }
+
+TEST_CASE("Portal proceed waits for the destination connection, not this client's rendering") {
+	using client::PortalProceedBlocker;
+	CHECK(std::string(PortalProceedBlocker({false, false, true, true})) == "destination-connection");
+	CHECK(std::string(PortalProceedBlocker({true, false, true, true})) == "destination-connection");
+	// Joined with no frame presented and no successor eye image yet: proceed.
+	CHECK(PortalProceedBlocker({true, true, false, false}) == nullptr);
+	CHECK(PortalProceedBlocker({true, true, true, false}) == nullptr);
+	CHECK(PortalProceedBlocker({true, true, false, true}) == nullptr);
+}

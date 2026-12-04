@@ -1054,15 +1054,17 @@ namespace client {
 			return;
 		}
 		if (!next.ProceedSent) {
-			if (!next.Connection->Admitted() || !next.Connection->Joined()) {
-				next.ProceedBlocker = "destination-connection";
-				return;
-			}
-			// Render readiness is this client's and never holds the server's
-			// transfer: the source's body waits sealed for Proceed. The successor
-			// eye starts here and the retained image stays selected until the
-			// destination's sealed readiness fence in its later Ready response.
-			(void)PortalSuccessorDrawable();
+			// The successor eye starts here, and the retained image stays selected
+			// until the destination's sealed readiness fence in its later Ready
+			// response; neither holds Proceed (`PortalProceedBlocker`).
+			const PortalProceedEvidence evidence{
+				next.Connection->Admitted(),
+				next.Connection->Joined(),
+				presentationReady,
+				next.Connection->Joined() && PortalSuccessorDrawable()
+			};
+			next.ProceedBlocker = PortalProceedBlocker(evidence);
+			if (next.ProceedBlocker != nullptr) return;
 			game::PortalSessionMessage proceed;
 			proceed.Kind = game::PortalSessionKind::Proceed;
 			proceed.Attempt = next.Offer.Attempt;

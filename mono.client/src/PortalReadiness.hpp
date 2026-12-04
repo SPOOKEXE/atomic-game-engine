@@ -290,4 +290,20 @@ namespace client {
 			return PortalImageOnlyReason::None;
 		}
 	};
+	// What a client knows when deciding to send Proceed for a portal successor.
+	struct PortalProceedEvidence {
+		bool Admitted = false;
+		bool Joined = false;
+		// This client's own frame and successor eye image.
+		bool PresentationReady = false;
+		bool SuccessorDrawable = false;
+	};
+
+	// Why the client may not send Proceed yet, or nullptr when it may. Only the
+	// destination connection counts: the source keeps the body sealed until
+	// Proceed, so this client's render readiness must never hold it.
+	inline const char *PortalProceedBlocker(const PortalProceedEvidence &evidence) {
+		if (!evidence.Admitted || !evidence.Joined) return "destination-connection";
+		return nullptr;
+	}
 }
