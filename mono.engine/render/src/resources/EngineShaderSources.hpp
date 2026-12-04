@@ -22,4 +22,6 @@ namespace engine::render {
 	extern const std::string_view GPU_PARTICLE_FIELD_FRAG;
 	extern const std::string_view ENVIRONMENT_CLOUDS_COMP;
 	extern const std::string_view WEATHER_RECONSTRUCT_COMP;
+	extern const std::string_view PARTICLE_LAYER_FRAG;
+	extern const std::string_view WEATHER_FALLBACK_FRAG;
 }

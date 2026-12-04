@@ -52,8 +52,22 @@ namespace engine::render {
 
 	// The engine programs a `Content` hook is compiled into, in
 	// `ShaderAssembly::ContentPrograms` order.
-	enum class ContentProgram : uint8_t { Particle, ParticleField, Clouds, WeatherClouds };
-	inline constexpr size_t CONTENT_PROGRAM_COUNT = 4;
+	enum class ContentProgram : uint8_t {
+		Particle,
+		ParticleField,
+		Clouds,
+		WeatherClouds,
+		// The transparent layer's particle program.
+		ParticleLayer,
+		// The weather fallback, drawn when the weather volume cannot be integrated.
+		WeatherFallback,
+	};
+	inline constexpr size_t CONTENT_PROGRAM_COUNT = 6;
+
+	// Whether a content program is a compute stage.
+	constexpr bool IsContentCompute(size_t program) {
+		return program == size_t(ContentProgram::Clouds) || program == size_t(ContentProgram::WeatherClouds);
+	}
 
 	// The engine vertex stages a surface's `Vertex` hook is placed in.
 	enum class VertexStage : uint8_t { Opaque, PackedOpaque, Shadow, PackedShadow };
@@ -80,7 +94,7 @@ namespace engine::render {
 		// Whether the source declared a `Content` hook rather than a program.
 		bool Content = false;
 		// A `Content` hook inside each engine program, in `ContentProgram` order;
-		// the clouds' two are compute stages. `Forward` holds the first.
+		// `IsContentCompute` says which are compute stages. `Forward` holds the first.
 		std::array<std::string, CONTENT_PROGRAM_COUNT> ContentPrograms;
 		// Whether it declared a Light as well.
 		bool Lit = false;

@@ -78,7 +78,9 @@ TEST_CASE("a content hook compiles into every particle, field and cloud program"
 	for (size_t index = 0; index < hooked.ContentPrograms.size(); ++index) {
 		INFO("program " << index);
 		const auto compiled = compiler.Compile(
-			hooked.ContentPrograms[index], index >= 2 ? ShaderStage::Compute : ShaderStage::Fragment, "tint"
+			hooked.ContentPrograms[index],
+			IsContentCompute(index) ? ShaderStage::Compute : ShaderStage::Fragment,
+			"tint"
 		);
 		INFO(compiled.Error);
 		CHECK_FALSE(compiled.Failed);

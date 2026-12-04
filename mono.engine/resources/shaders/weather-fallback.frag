@@ -1,6 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "surface-effect.glsl"
+#include "content-hook.glsl"
 
 // Four cosmetic volume samples preserve a visible sky and cloud layer when
 // compute products are unavailable. This approximation never produces physics.
@@ -169,6 +170,10 @@ void main() {
 		float sunlight = max(-fallback.Sun.y, 0);
 		vec3 litCloud = fallback.CloudColourExtinction.rgb * (fallback.Ambient.rgb + fallback.Direct.rgb * sunlight * .35);
 		if (style == 2u) litCloud *= .55;
+		// An authored `Content` hook sees the cloud's colour and opacity.
+		vec4 hooked = ApplyContentHook(vec4(litCloud, clamp(opacity, 0, 1)), direction.xz, pass.Eye.xyz, direction, 0.0);
+		litCloud = hooked.rgb;
+		opacity = hooked.a;
 		// Modes.w bits 24 to 26: the cloud's grade.
 		litCloud = ContentGrade(litCloud, gl_FragCoord.xy, float((fallback.Modes.w >> 24u) & 7u), 0.0);
 		colour.rgb = mix(colour.rgb, litCloud, clamp(opacity, 0, 1));

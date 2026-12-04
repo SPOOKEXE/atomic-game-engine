@@ -187,7 +187,14 @@ namespace engine::render {
 		colour.cycle = true;
 		auto *pass = SDL_BeginGPURenderPass(Command, &colour, 1, nullptr);
 		if (!pass) return false;
-		SDL_BindGPUGraphicsPipeline(pass, State->WeatherFallbackPipeline);
+		// A cloud with a `Content` hook draws its fallback through that shader.
+		const auto *content =
+			State->ContentVariantFor(lighting.EnvironmentState.CloudShader, State->ActiveShaderOwner);
+		SDL_BindGPUGraphicsPipeline(
+			pass,
+			content != nullptr && content->WeatherFallback != nullptr ? content->WeatherFallback
+																	  : State->WeatherFallbackPipeline
+		);
 		SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));
 		const auto &passUniforms = captureUniforms ? *captureUniforms : Uniforms;
 		SDL_PushGPUFragmentUniformData(Command, 0, &passUniforms, sizeof(passUniforms));

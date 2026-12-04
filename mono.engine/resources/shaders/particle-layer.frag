@@ -32,6 +32,7 @@ layout(set = 3, binding = 0) uniform Material {
 #define MEDIUM_SHADOW_SAMPLER 3
 #include "medium-lighting.glsl"
 #include "surface-effect.glsl"
+#include "content-hook.glsl"
 
 layout(location = 0) out vec4 outColour;
 
@@ -47,6 +48,9 @@ void main() {
 		result.a *= 1.0 - smoothstep(0.42, 1.0, radius);
 	}
 	result.rgb *= mix(vec3(1.0), material.Illumination.rgb + MediumLocalLight(inWorldPosition), material.Flags.z);
+	result = ApplyContentHook(
+		result, inTexCoord, inWorldPosition, normalize(inWorldPosition - material.Eye.xyz), material.Fog.w
+	);
 
 	float fogInterval = max(material.Fog.y - material.Fog.x, 0.0001);
 	float fog = clamp((distance(inWorldPosition, material.Eye.xyz) - material.Fog.x) / fogInterval, 0.0, 1.0);

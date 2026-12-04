@@ -97,10 +97,10 @@ namespace engine::render {
 		bool Compute = false;
 
 		// Whether this is a `Content` hook, which `Renderer::AddContentShader`
-		// takes. `SpirV` is the particle program; the rest are the field and
-		// the two cloud programs, in `ContentProgram` order from the second.
+		// takes. `SpirV` is the particle program; the rest follow in
+		// `ContentProgram` order from the second.
 		bool Content = false;
-		std::array<std::vector<uint32_t>, 3> ContentSpirV;
+		std::array<std::vector<uint32_t>, 5> ContentSpirV;
 
 		// The named images a pass reads, in binding order.
 		std::vector<core::Name> Images;

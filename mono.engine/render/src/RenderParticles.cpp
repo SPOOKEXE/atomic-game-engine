@@ -1778,9 +1778,8 @@ namespace engine::render {
 			// additive one, so each pipeline is bound the first time it is
 			// reached and never again.
 			// A group with a `Content` hook draws through that shader's own
-			// pipeline outside the transparent layer passes, which keep the
-			// engine's program. Groups sort by shader, so a rebind happens only
-			// where the shader or the blend changes.
+			// pipeline, in the transparent layer passes too. Groups sort by
+			// shader, so a rebind happens only where the shader or blend changes.
 			SDL_GPUGraphicsPipeline *wanted = state.Additive ? selectedAdditive : selectedPipeline;
 			if (layer == TransparentLayerPhase::None) {
 				if (const ContentVariant *content = ContentVariantFor(state.Shader, ActiveShaderOwner)) {
@@ -1788,6 +1787,12 @@ namespace engine::render {
 						content
 							->Particle[(target == WorldColourTarget::Hdr ? 2 : 0) + (state.Additive ? 1 : 0)];
 				}
+			} else if (const ContentVariant *content = ContentLayerFor(state.Shader)) {
+				SDL_GPUGraphicsPipeline *const layered = content->Layer
+															 [layer == TransparentLayerPhase::Nearest ? 0
+															  : state.Additive						  ? 2
+																									  : 1];
+				if (layered != nullptr) wanted = layered;
 			}
 			if (wanted == nullptr) {
 				continue;

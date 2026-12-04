@@ -1331,16 +1331,16 @@ TEST_CASE("a particle's content hook and grade change what it draws", "[render][
 	for (size_t index = 0; index < assembled.ContentPrograms.size(); ++index) {
 		const auto compiled = compiler.Compile(
 			assembled.ContentPrograms[index],
-			index >= 2 ? render::ShaderStage::Compute : render::ShaderStage::Fragment,
+			render::IsContentCompute(index) ? render::ShaderStage::Compute : render::ShaderStage::Fragment,
 			"blue"
 		);
 		INFO(compiled.Error);
 		REQUIRE_FALSE(compiled.Failed);
 		words.push_back(compiled.SpirV);
 	}
-	const std::array<std::span<const uint32_t>, render::CONTENT_PROGRAM_COUNT> programs{
-		words[0], words[1], words[2], words[3]
-	};
+	std::array<std::span<const uint32_t>, render::CONTENT_PROGRAM_COUNT> programs{};
+	for (size_t index = 0; index < programs.size(); ++index)
+		programs[index] = words[index];
 
 	// One white unlit particle in front of the camera.
 	effects::EmitterBlock block;

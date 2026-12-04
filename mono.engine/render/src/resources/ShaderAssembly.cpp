@@ -247,7 +247,12 @@ namespace engine::render {
 				return result;
 			}
 			const std::array<std::string_view, CONTENT_PROGRAM_COUNT> programs{
-				PARTICLE_FRAG, GPU_PARTICLE_FIELD_FRAG, ENVIRONMENT_CLOUDS_COMP, WEATHER_RECONSTRUCT_COMP
+				PARTICLE_FRAG,
+				GPU_PARTICLE_FIELD_FRAG,
+				ENVIRONMENT_CLOUDS_COMP,
+				WEATHER_RECONSTRUCT_COMP,
+				PARTICLE_LAYER_FRAG,
+				WEATHER_FALLBACK_FRAG
 			};
 			for (size_t index = 0; index < programs.size(); ++index) {
 				// The engine program after its `#version` line, then the hook.

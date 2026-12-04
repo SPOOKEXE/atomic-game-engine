@@ -4,6 +4,8 @@
 
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/render/resources/ShaderAssembly.hpp>
+#include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -134,6 +136,27 @@ TEST_CASE(
 	spec.Inputs.push_back({.Name = core::Name("tonemapped"), .Kind = graph::ResourceKind::Texture});
 	REQUIRE(graph::RegisterNodeKind(std::move(spec)));
 	REQUIRE(fixture.Render.InstallNodeHandler(boundary, [](const graph::RunContext &) { return true; }));
+	// A content hook that paints the cloud blue, which the fallback must draw too.
+	const auto hook = AssembleShader(
+		"fallback.blue", "vec4 Content(ContentInput i) { return vec4(0.0, 0.0, 1.0, i.Colour.a); }\n", {}
+	);
+	REQUIRE(hook.Error.empty());
+	ShaderCompiler compiler;
+	std::vector<std::vector<uint32_t>> words;
+	for (size_t index = 0; index < hook.ContentPrograms.size(); ++index) {
+		const auto compiled = compiler.Compile(
+			hook.ContentPrograms[index],
+			IsContentCompute(index) ? ShaderStage::Compute : ShaderStage::Fragment,
+			"fallback.blue"
+		);
+		INFO(compiled.Error);
+		REQUIRE_FALSE(compiled.Failed);
+		words.push_back(compiled.SpirV);
+	}
+	std::array<std::span<const uint32_t>, CONTENT_PROGRAM_COUNT> programs{};
+	for (size_t index = 0; index < programs.size(); ++index)
+		programs[index] = words[index];
+	REQUIRE(fixture.Render.AddContentShader(core::Name("fallback.blue"), programs));
 	const std::array pipelines{
 		core::Name("weather.fallback.tier-b"),
 		core::Name("weather.fallback.custom"),
@@ -241,6 +264,14 @@ TEST_CASE(
 			fixture.Render, core::Name("tonemapped"), view.Slot, EXTENT, EXTENT, test::ImageFormat::Rgba8Unorm
 		);
 		CHECK(test::CompareImages(clear.View(), cloudy.View()).MismatchedPixels > 0);
+		// The hook repaints the fallback's cloud.
+		environment.CloudShader = core::Name("fallback.blue");
+		REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
+		const auto hooked = test::CaptureResource(
+			fixture.Render, core::Name("tonemapped"), view.Slot, EXTENT, EXTENT, test::ImageFormat::Rgba8Unorm
+		);
+		CHECK(test::CompareImages(cloudy.View(), hooked.View()).MismatchedPixels > 0);
+		environment.CloudShader = {};
 		if (scenario == 0) {
 			view.CameraFrame.Position = {0, 0, -20};
 			view.Camera.FarPlane = 8;

@@ -925,7 +925,9 @@ namespace engine::render {
 			SDL_GPUDevice *device,
 			const ShaderBinary &binary,
 			core::Name name,
-			std::span<const uint32_t> spirv
+			std::span<const uint32_t> spirv,
+			uint32_t samplers,
+			uint32_t uniforms
 		) {
 			std::string translated;
 			const bool toMsl = binary.Form == resources::ShaderForm::Msl;
@@ -946,26 +948,41 @@ namespace engine::render {
 			info.entrypoint = binary.EntryPoint;
 			info.format = binary.Format;
 			info.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-			// Both particle programs bind a texture and the shadow atlas, and
-			// push the material, lights and local shadows.
-			info.num_samplers = 2;
-			info.num_uniform_buffers = 3;
+			info.num_samplers = samplers;
+			info.num_uniform_buffers = uniforms;
 			SDL_GPUShader *shader = SDL_CreateGPUShader(device, &info);
 			if (shader == nullptr) ENGINE_ERROR("content shader '{}': {}", name.Text(), SDL_GetError());
 			return shader;
 		}
 
 		// A cloud compute stage from SPIR-V, shaped like the engine's own.
+		//
+		// A Metal device takes the same `msl::Translate` output the build stages
+		// for the engine's own `.comp` files, so a hook reaches Metal clouds too.
 		SDL_GPUComputePipeline *ContentCompute(
 			SDL_GPUDevice *device,
 			const ShaderBinary &binary,
+			core::Name name,
 			std::span<const uint32_t> spirv,
 			uint32_t samplers
 		) {
-			if (binary.Form == resources::ShaderForm::Msl || spirv.empty()) return nullptr;
+			if (spirv.empty()) return nullptr;
+			std::string translated;
+			const bool toMsl = binary.Form == resources::ShaderForm::Msl;
+			if (toMsl) {
+				msl::Translation result = msl::Translate(spirv);
+				if (result.Failed) {
+					ENGINE_ERROR(
+						"content shader '{}' cannot be translated to MSL: {}", name.Text(), result.Error
+					);
+					return nullptr;
+				}
+				translated = std::move(result.Source);
+			}
 			SDL_GPUComputePipelineCreateInfo info{};
-			info.code = reinterpret_cast<const Uint8 *>(spirv.data());
-			info.code_size = spirv.size() * sizeof(uint32_t);
+			info.code = toMsl ? reinterpret_cast<const Uint8 *>(translated.data())
+							  : reinterpret_cast<const Uint8 *>(spirv.data());
+			info.code_size = toMsl ? translated.size() : spirv.size() * sizeof(uint32_t);
 			info.entrypoint = binary.EntryPoint;
 			info.format = binary.Format;
 			info.num_samplers = samplers;
@@ -985,6 +1002,10 @@ namespace engine::render {
 			if (pipeline != nullptr) SDL_ReleaseGPUGraphicsPipeline(Device, pipeline);
 		if (variant.Clouds != nullptr) SDL_ReleaseGPUComputePipeline(Device, variant.Clouds);
 		if (variant.WeatherClouds != nullptr) SDL_ReleaseGPUComputePipeline(Device, variant.WeatherClouds);
+		for (auto *pipeline : variant.Layer)
+			if (pipeline != nullptr) SDL_ReleaseGPUGraphicsPipeline(Device, pipeline);
+		if (variant.WeatherFallback != nullptr)
+			SDL_ReleaseGPUGraphicsPipeline(Device, variant.WeatherFallback);
 		variant = {};
 	}
 
@@ -993,6 +1014,25 @@ namespace engine::render {
 		if (!shader.IsValid() || ContentVariants.empty()) return nullptr;
 		const auto found = ContentVariants.find(ShaderVariantKey(shader, owner));
 		return found == ContentVariants.end() ? nullptr : &found->second;
+	}
+
+	const Renderer::Impl::ContentVariant *Renderer::Impl::ContentLayerFor(core::Name shader) {
+		if (!shader.IsValid() || ContentVariants.empty()) return nullptr;
+		const auto found = ContentVariants.find(ShaderVariantKey(shader, ActiveShaderOwner));
+		if (found == ContentVariants.end()) return nullptr;
+		ContentVariant &variant = found->second;
+		if (variant.Layer[0] == nullptr && !variant.LayerSpirV.empty() && ParticleVertexShader != nullptr) {
+			// The layer program binds the particle texture, the shadow atlas and
+			// the layer's two depth images, and pushes four blocks.
+			SDL_GPUShader *fragment = ContentFragment(Device, Binary, shader, variant.LayerSpirV, 4, 4);
+			if (fragment != nullptr) {
+				variant.Layer = ParticleLayerPipelines(ParticleVertexShader, fragment);
+				SDL_ReleaseGPUShader(Device, fragment);
+			}
+			// Tried once: a failed build keeps drawing the engine's program.
+			variant.LayerSpirV.clear();
+		}
+		return &variant;
 	}
 
 	bool Renderer::AddContentShader(
@@ -1011,8 +1051,10 @@ namespace engine::render {
 		if (held != State->ContentVariants.end() && held->second.CodeHash == hash) return true;
 
 		Impl::ContentVariant variant{.CodeHash = hash};
-		SDL_GPUShader *particle = ContentFragment(State->Device, State->Binary, name, spirv[0]);
-		SDL_GPUShader *field = ContentFragment(State->Device, State->Binary, name, spirv[1]);
+		// Both particle programs bind a texture and the shadow atlas, and push
+		// the material, lights and local shadows.
+		SDL_GPUShader *particle = ContentFragment(State->Device, State->Binary, name, spirv[0], 2, 3);
+		SDL_GPUShader *field = ContentFragment(State->Device, State->Binary, name, spirv[1], 2, 3);
 		if (particle != nullptr && field != nullptr) {
 			// Blended and additive, each for the display target and then HDR.
 			for (size_t index = 0; index < variant.Particle.size(); ++index) {
@@ -1038,8 +1080,27 @@ namespace engine::render {
 		if (field != nullptr) SDL_ReleaseGPUShader(State->Device, field);
 		// The same binding shapes `environment-clouds.comp` and
 		// `weather-reconstruct.comp` are loaded with.
-		variant.Clouds = ContentCompute(State->Device, State->Binary, spirv[2], 1);
-		variant.WeatherClouds = ContentCompute(State->Device, State->Binary, spirv[3], 4);
+		variant.Clouds = ContentCompute(State->Device, State->Binary, name, spirv[2], 1);
+		variant.WeatherClouds = ContentCompute(State->Device, State->Binary, name, spirv[3], 4);
+		variant.LayerSpirV.assign(spirv[4].begin(), spirv[4].end());
+		// The fallback is a full-screen pass over `overlay.vert`, like a lens.
+		if (SDL_GPUShader *fallback = ContentFragment(State->Device, State->Binary, name, spirv[5], 9, 2)) {
+			if (SDL_GPUShader *vertex = State->LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0)) {
+				SDL_GPUColorTargetDescription target{};
+				target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+				SDL_GPUGraphicsPipelineCreateInfo info{};
+				info.vertex_shader = vertex;
+				info.fragment_shader = fallback;
+				info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+				info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+				info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+				info.target_info.color_target_descriptions = &target;
+				info.target_info.num_color_targets = 1;
+				variant.WeatherFallback = SDL_CreateGPUGraphicsPipeline(State->Device, &info);
+				SDL_ReleaseGPUShader(State->Device, vertex);
+			}
+			SDL_ReleaseGPUShader(State->Device, fallback);
+		}
 		const bool built = std::ranges::all_of(variant.Particle, [](auto *pipeline) { return pipeline; }) &&
 						   std::ranges::all_of(variant.Field, [](auto *pipeline) { return pipeline; });
 		if (!built) {
@@ -1174,9 +1235,9 @@ namespace engine::render {
 				}
 				const auto refused = refusals.find(key);
 				if (refused != refusals.end() && refused->second == module->CodeHash) continue;
-				const std::array<std::span<const uint32_t>, CONTENT_PROGRAM_COUNT> content{
-					module->SpirV, module->ContentSpirV[0], module->ContentSpirV[1], module->ContentSpirV[2]
-				};
+				std::array<std::span<const uint32_t>, CONTENT_PROGRAM_COUNT> content{module->SpirV};
+				for (size_t index = 1; index < content.size(); ++index)
+					content[index] = module->ContentSpirV[index - 1];
 				const bool installed = family == 0 && module->Content ? AddContentShader(name, content, owner)
 									   : family == 0				  ? AddMaterialShader(
 															name,

@@ -5,6 +5,8 @@
 
 #include <engine/core/Metrics.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/render/resources/ShaderAssembly.hpp>
+#include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -14,6 +16,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
+#include <vector>
 
 TEST_SUITE_ID("engine.render.gpuparticlefieldgpu")
 TEST_DEPENDS("engine.render.fixtures")
@@ -420,4 +424,87 @@ TEST_CASE(
 	CHECK(combined.ComputeDispatches == 1);
 	CHECK(combined.ParticlesDrawn == resident.ParticlesDrawn);
 	CHECK(ChangedBytes(baseline, capture(together[1].Slot)) == 0);
+}
+
+TEST_CASE(
+	"a GPU particle field draws through its content hook", "[render][gpu][particles][particle-content]"
+) {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	if (!fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+
+	// A hook that paints every field fragment blue, compiled as the library would.
+	const auto assembled = render::AssembleShader(
+		"field.blue", "vec4 Content(ContentInput i) { return vec4(0.0, 0.0, 1.0, i.Colour.a); }\n", {}
+	);
+	REQUIRE(assembled.Error.empty());
+	render::ShaderCompiler compiler;
+	std::vector<std::vector<uint32_t>> words;
+	for (size_t index = 0; index < assembled.ContentPrograms.size(); ++index) {
+		const auto compiled = compiler.Compile(
+			assembled.ContentPrograms[index],
+			render::IsContentCompute(index) ? render::ShaderStage::Compute : render::ShaderStage::Fragment,
+			"field.blue"
+		);
+		INFO(compiled.Error);
+		REQUIRE_FALSE(compiled.Failed);
+		words.push_back(compiled.SpirV);
+	}
+	std::array<std::span<const uint32_t>, render::CONTENT_PROGRAM_COUNT> programs{};
+	for (size_t index = 0; index < programs.size(); ++index)
+		programs[index] = words[index];
+	REQUIRE(fixture.Render.AddContentShader(core::Name("field.blue"), programs));
+
+	render::SceneTarget target{320, 180};
+	render::OverlayImage overlay;
+	auto empty = FieldView(target, 65'536, 23);
+	empty.GpuParticles.reset();
+	fixture.Render.Render(std::span(&empty, 1), overlay, nullptr, false);
+	const CapturedImage background = CaptureResource(
+		fixture.Render,
+		core::Name("composed-image"),
+		empty.Slot,
+		target.Width,
+		target.Height,
+		ImageFormat::Bgra8Unorm
+	);
+	// Pixels the field changed whose blue (byte 0) or red (byte 2) leads.
+	const auto leading = [&](const CapturedImage &image, size_t channel) {
+		size_t pixels = 0;
+		for (uint32_t y = 0; y < image.Height; ++y)
+			for (uint32_t x = 0; x < image.Width; ++x) {
+				const size_t offset = y * image.RowStrideBytes + x * 4;
+				if (std::equal(&image.Bytes[offset], &image.Bytes[offset] + 3, &background.Bytes[offset]))
+					continue;
+				const auto value = [&](size_t index) {
+					return std::to_integer<int>(image.Bytes[offset + index]);
+				};
+				pixels += value(channel) > value(1) && value(channel) > value(2 - channel);
+			}
+		return pixels;
+	};
+	const auto draw = [&](core::Name shader) {
+		auto view = FieldView(target, 65'536, 23);
+		view.GpuParticles->Field.Styles[0].Colour = {1, 0, 0};
+		view.GpuParticles->Field.Styles[0].Alpha = 0.8f;
+		view.GpuParticles->Shader = shader;
+		fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+		return CaptureResource(
+			fixture.Render,
+			core::Name("composed-image"),
+			view.Slot,
+			target.Width,
+			target.Height,
+			ImageFormat::Bgra8Unorm
+		);
+	};
+	const CapturedImage plain = draw({});
+	const CapturedImage hooked = draw(core::Name("field.blue"));
+	INFO(
+		"plain red " << leading(plain, 2) << " hooked blue " << leading(hooked, 0) << " hooked red "
+					 << leading(hooked, 2)
+	);
+	CHECK(leading(plain, 2) > 32);
+	CHECK(leading(hooked, 0) > 32);
+	CHECK(leading(hooked, 2) < leading(plain, 2) / 8);
 }

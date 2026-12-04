@@ -1355,6 +1355,12 @@ namespace engine::render {
 			std::array<SDL_GPUGraphicsPipeline *, 2> Field{};
 			SDL_GPUComputePipeline *Clouds = nullptr;
 			SDL_GPUComputePipeline *WeatherClouds = nullptr;
+			// Transparent-layer particles: nearest, blended, additive. Built from
+			// `LayerSpirV` on first use.
+			std::array<SDL_GPUGraphicsPipeline *, 3> Layer{};
+			std::vector<uint32_t> LayerSpirV;
+			// The weather fallback's full-screen pass.
+			SDL_GPUGraphicsPipeline *WeatherFallback = nullptr;
 		};
 		std::unordered_map<uint64_t, ContentVariant> ContentVariants;
 		// The hook variant for `shader` in `owner`'s namespace, or null.
@@ -1362,6 +1368,11 @@ namespace engine::render {
 		// The shader namespace of the view being recorded, for content hooks.
 		core::Name ActiveShaderOwner;
 		void ReleaseContentVariant(ContentVariant &variant);
+		std::array<SDL_GPUGraphicsPipeline *, 3>
+		ParticleLayerPipelines(SDL_GPUShader *vertex, SDL_GPUShader *fragment) const;
+		// The transparent-layer particle pipelines of hook `shader`, built on
+		// first use since the layer itself is; null when it has none.
+		const ContentVariant *ContentLayerFor(core::Name shader);
 		// The weather reconstruction a cloud with hook `shader` composites with.
 		SDL_GPUComputePipeline *WeatherReconstructFor(core::Name shader) const {
 			const ContentVariant *content = ContentVariantFor(shader, ActiveShaderOwner);

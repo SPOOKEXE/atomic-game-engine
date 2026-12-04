@@ -820,16 +820,16 @@ TEST_CASE("each cloud preset draws its own body profile", "[render][gpu][weather
 	for (size_t index = 0; index < hook.ContentPrograms.size(); ++index) {
 		const auto compiled = compiler.Compile(
 			hook.ContentPrograms[index],
-			index >= 2 ? ShaderStage::Compute : ShaderStage::Fragment,
+			IsContentCompute(index) ? ShaderStage::Compute : ShaderStage::Fragment,
 			"weather.blue"
 		);
 		INFO(compiled.Error);
 		REQUIRE_FALSE(compiled.Failed);
 		words.push_back(compiled.SpirV);
 	}
-	const std::array<std::span<const uint32_t>, CONTENT_PROGRAM_COUNT> programs{
-		words[0], words[1], words[2], words[3]
-	};
+	std::array<std::span<const uint32_t>, CONTENT_PROGRAM_COUNT> programs{};
+	for (size_t index = 0; index < programs.size(); ++index)
+		programs[index] = words[index];
 	REQUIRE(fixture.Render.AddContentShader(core::Name("weather.blue"), programs));
 
 	// Every control of the drawing cloud reshapes, regrades or reshades the drawn body.

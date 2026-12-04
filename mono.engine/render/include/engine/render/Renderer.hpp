@@ -906,11 +906,11 @@ namespace engine::render {
 		// Whether a graph shader is registered under this name.
 		bool HasGraphShader(const core::Name &name) const;
 
-		// Registers a `Content` hook shader: its particle and GPU particle field
-		// fragment programs and its two cloud compute programs, in
+		// Registers a `Content` hook shader: its particle, GPU particle field,
+		// cloud, transparent-layer particle and weather fallback programs, in
 		// `ContentProgram` order. Emitters, fields and clouds whose
-		// `ContentEffect::Shader` names it draw through these. A cloud program
-		// that cannot be built (an MSL device) leaves clouds on the engine's.
+		// `ContentEffect::Shader` names it draw through these. A cloud or
+		// fallback program that cannot be built leaves that path on the engine's.
 		//
 		// @return `false` when the particle or field pipelines cannot be built.
 		bool AddContentShader(

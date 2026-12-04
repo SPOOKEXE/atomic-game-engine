@@ -285,7 +285,7 @@ namespace engine::render {
 
 				ShaderCompilation result, gbuffer;
 				std::array<std::vector<uint32_t>, 4> vertex;
-				std::array<std::vector<uint32_t>, 3> content;
+				std::array<std::vector<uint32_t>, 5> content;
 				std::vector<uint32_t> bake;
 				if (!assembled.Error.empty()) {
 					result.Failed = true;
@@ -310,7 +310,7 @@ namespace engine::render {
 						 ++index) {
 						auto compiled = State->Compiler.Compile(
 							assembled.ContentPrograms[index],
-							index >= 2 ? ShaderStage::Compute : ShaderStage::Fragment,
+							IsContentCompute(index) ? ShaderStage::Compute : ShaderStage::Fragment,
 							name.Text()
 						);
 						if (compiled.Failed) {

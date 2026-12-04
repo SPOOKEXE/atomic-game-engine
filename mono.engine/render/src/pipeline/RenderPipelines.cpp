@@ -1338,6 +1338,60 @@ namespace engine::render {
 		return ready;
 	}
 
+	// The transparent layer's three particle pipelines over one fragment
+	// stage: nearest depth, blended colour and additive colour. The engine's
+	// program and every `Content` hook's share these descriptions.
+	std::array<SDL_GPUGraphicsPipeline *, 3>
+	Renderer::Impl::ParticleLayerPipelines(SDL_GPUShader *vertex, SDL_GPUShader *fragment) const {
+		const SDL_GPUVertexBufferDescription particleBuffers[] = {
+			{0, sizeof(effects::ParticleInstance), SDL_GPU_VERTEXINPUTRATE_INSTANCE, 0},
+		};
+		const SDL_GPUVertexAttribute particleAttributes[] = {
+			{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(effects::ParticleInstance, Position)},
+			{1, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(effects::ParticleInstance, Size)},
+			{2, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(effects::ParticleInstance, RotationAndCell)},
+			{3, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(effects::ParticleInstance, Colour)},
+			{4, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(effects::ParticleInstance, Slot)},
+		};
+		SDL_GPUColorTargetDescription particleTarget{};
+		particleTarget.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+		SDL_GPUGraphicsPipelineCreateInfo particle{};
+		particle.vertex_shader = vertex;
+		particle.fragment_shader = fragment;
+		particle.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLESTRIP;
+		particle.vertex_input_state.vertex_buffer_descriptions = particleBuffers;
+		particle.vertex_input_state.num_vertex_buffers = 1;
+		particle.vertex_input_state.vertex_attributes = particleAttributes;
+		particle.vertex_input_state.num_vertex_attributes = 5;
+		particle.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+		particle.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+		particle.depth_stencil_state.enable_depth_test = true;
+		particle.depth_stencil_state.enable_depth_write = true;
+		particle.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+		particle.target_info.color_target_descriptions = &particleTarget;
+		particle.target_info.num_color_targets = 1;
+		particle.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+		particle.target_info.has_depth_stencil_target = true;
+		auto *particleNearest = SDL_CreateGPUGraphicsPipeline(Device, &particle);
+
+		particleTarget.blend_state.enable_blend = true;
+		particleTarget.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+		particleTarget.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+		particleTarget.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+		particleTarget.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+		particleTarget.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+		particleTarget.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+		particle.target_info.has_depth_stencil_target = false;
+		particle.depth_stencil_state.enable_depth_test = false;
+		particle.depth_stencil_state.enable_depth_write = false;
+		auto *particleColour = particleNearest ? SDL_CreateGPUGraphicsPipeline(Device, &particle) : nullptr;
+		particleTarget.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+		particleTarget.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+		auto *particleAdditive = particleColour ? SDL_CreateGPUGraphicsPipeline(Device, &particle) : nullptr;
+
+		return {particleNearest, particleColour, particleAdditive};
+	}
+
 	bool Renderer::Impl::EnsureTransparentLayer() {
 		if (TransparentLayerPipeline && TransparentLayerColourPipeline && PackedTransparentLayerPipeline &&
 			PackedTransparentLayerColourPipeline && ParticleLayerPipeline && ParticleLayerColourPipeline &&
@@ -1380,51 +1434,11 @@ namespace engine::render {
 		info.depth_stencil_state.enable_depth_write = true;
 		auto *packedNearest = packedColour ? SDL_CreateGPUGraphicsPipeline(Device, &info) : nullptr;
 
-		const SDL_GPUVertexBufferDescription particleBuffers[] = {
-			{0, sizeof(effects::ParticleInstance), SDL_GPU_VERTEXINPUTRATE_INSTANCE, 0},
-		};
-		const SDL_GPUVertexAttribute particleAttributes[] = {
-			{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(effects::ParticleInstance, Position)},
-			{1, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(effects::ParticleInstance, Size)},
-			{2, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(effects::ParticleInstance, RotationAndCell)},
-			{3, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(effects::ParticleInstance, Colour)},
-			{4, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(effects::ParticleInstance, Slot)},
-		};
-		SDL_GPUColorTargetDescription particleTarget{};
-		particleTarget.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-		SDL_GPUGraphicsPipelineCreateInfo particle{};
-		particle.vertex_shader = particleVertex;
-		particle.fragment_shader = particleFragment;
-		particle.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLESTRIP;
-		particle.vertex_input_state.vertex_buffer_descriptions = particleBuffers;
-		particle.vertex_input_state.num_vertex_buffers = 1;
-		particle.vertex_input_state.vertex_attributes = particleAttributes;
-		particle.vertex_input_state.num_vertex_attributes = 5;
-		particle.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-		particle.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-		particle.depth_stencil_state.enable_depth_test = true;
-		particle.depth_stencil_state.enable_depth_write = true;
-		particle.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
-		particle.target_info.color_target_descriptions = &particleTarget;
-		particle.target_info.num_color_targets = 1;
-		particle.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-		particle.target_info.has_depth_stencil_target = true;
-		auto *particleNearest = packedNearest ? SDL_CreateGPUGraphicsPipeline(Device, &particle) : nullptr;
-
-		particleTarget.blend_state.enable_blend = true;
-		particleTarget.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-		particleTarget.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-		particleTarget.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-		particleTarget.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-		particleTarget.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-		particleTarget.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-		particle.target_info.has_depth_stencil_target = false;
-		particle.depth_stencil_state.enable_depth_test = false;
-		particle.depth_stencil_state.enable_depth_write = false;
-		auto *particleColour = particleNearest ? SDL_CreateGPUGraphicsPipeline(Device, &particle) : nullptr;
-		particleTarget.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-		particleTarget.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-		auto *particleAdditive = particleColour ? SDL_CreateGPUGraphicsPipeline(Device, &particle) : nullptr;
+		const auto particleLayers = packedNearest ? ParticleLayerPipelines(particleVertex, particleFragment)
+												  : std::array<SDL_GPUGraphicsPipeline *, 3>{};
+		auto *particleNearest = particleLayers[0];
+		auto *particleColour = particleLayers[1];
+		auto *particleAdditive = particleLayers[2];
 
 		const SDL_GPUVertexBufferDescription ribbonBuffers[] = {
 			{0, sizeof(effects::RibbonVertex), SDL_GPU_VERTEXINPUTRATE_VERTEX, 0},
