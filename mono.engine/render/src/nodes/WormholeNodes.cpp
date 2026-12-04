@@ -2,7 +2,8 @@
 //
 // One node does both halves, because the cubes are renderer-owned storage
 // that only this pass reads, like the surface slots the mirror pass reads.
-// Per frame it plans which pairs this view draws (`PlanWormholes`), uploads
+// Per frame it plans which pairs this view draws (`PlanWormholes`), adds
+// pairs off screen whose light may fall in a drawn mouth's cube, uploads
 // any sphere lens table whose background bake finished, refreshes the cubes
 // that are due, then composes: a copy draw of the lit frame, then per mouth,
 // nearest last, an ambient draw and a lens draw scissored to its lens bounds.
@@ -34,6 +35,10 @@
 // WORMHOLE_AMBIENT_REACH lens radii of the other mouth (each mouth's ambient
 // draw is scissored to that sphere; where two overlap the nearer mouth's light
 // wins).
+// Level 0 of each cube captured here then takes the same mouth light, face
+// by face (`LightCube`), so the ground beside a mouth, seen through another
+// mouth or its own partner, is lit as the view lights it. The mips keep the
+// raw capture, so no cube's light feeds back into itself.
 //
 // Cube captures are timed as their own pass, `wormholes.cubes`, so a profile
 // separates cube updates from the lens pass.
@@ -71,6 +76,8 @@
 #include <cstring>
 #include <future>
 #include <optional>
+#include <span>
+#include <utility>
 #include <vector>
 
 namespace engine::render {
@@ -164,11 +171,16 @@ namespace engine::render {
 		uint32_t ExitHeight = 0;
 		// Body layers by compose order, redrawn each frame they are used.
 		std::vector<WormholeBodies> Bodies;
+		// Copies of a cube strip's level 0, by face side, which the mouth
+		// light draws read while they write the strip.
+		std::vector<std::pair<uint32_t, SDL_GPUTexture *>> LightSources;
 
 		~WormholeResources() {
 			if (Exits) gpu::ReleaseTexture(Device, Exits);
 			for (WormholeBodies &layer : Bodies)
 				Release(layer);
+			for (auto &[face, texture] : LightSources)
+				gpu::ReleaseTexture(Device, texture);
 			for (WormholeCube &cube : Cubes)
 				Release(cube);
 			for (WormholeTable &table : Tables) {
@@ -412,6 +424,125 @@ namespace engine::render {
 			if (pass) SDL_EndGPURenderPass(pass);
 		}
 
+		// A mouth whose light reaches the scene beside it: its frame and
+		// shape, and the other mouth's cube, whose lowest mips are the light.
+		struct MouthLight {
+			core::CFrame Frame;
+			wormhole::WormholeShape Shape;
+			double Lens = 0.0;
+			bool SideB = false;
+			const WormholeCube *Other = nullptr;
+		};
+
+		// The level 0 copy of a strip of `face` texel faces.
+		SDL_GPUTexture *LightSourceFor(WormholeResources &resources, uint32_t face) {
+			for (const auto &[side, texture] : resources.LightSources)
+				if (side == face) return texture;
+			SDL_GPUTextureCreateInfo info{};
+			info.type = SDL_GPU_TEXTURETYPE_2D;
+			info.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+			info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+			info.width = face * uint32_t(CUBE_FACES);
+			info.height = face;
+			info.layer_count_or_depth = 1;
+			info.num_levels = 1;
+			info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+			SDL_GPUTexture *texture = gpu::CreateTexture(resources.Device, &info);
+			if (!texture) {
+				ENGINE_ERROR("wormhole light source {}x{}: {}", info.width, info.height, SDL_GetError());
+				return nullptr;
+			}
+			resources.LightSources.emplace_back(face, texture);
+			return texture;
+		}
+
+		// Lights level 0 of a cube captured this frame with every mouth light
+		// whose reach a face sees: the view's ambient draw, run per face with
+		// the face camera, so a view through one mouth shows the light another
+		// mouth (or this one) lets onto the ground beside it. The mips keep the
+		// raw capture, so a cube's light never feeds back into the cube it
+		// came from. A light whose source is this cube is left out.
+		bool LightCube(
+			SDL_GPUCommandBuffer *command,
+			SDL_GPUGraphicsPipeline *pipeline,
+			WormholeResources &resources,
+			SDL_GPUSampler *linear,
+			const WormholeCube &cube,
+			std::span<const MouthLight> lights,
+			float farPlane
+		) {
+			SDL_GPUTexture *source = LightSourceFor(resources, cube.Face);
+			if (!source) return false;
+			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
+			if (!copy) return false;
+			SDL_GPUTextureLocation from{};
+			from.texture = cube.Colour;
+			SDL_GPUTextureLocation to{};
+			to.texture = source;
+			SDL_CopyGPUTextureToTexture(
+				copy, &from, &to, cube.Face * uint32_t(CUBE_FACES), cube.Face, 1, false
+			);
+			SDL_EndGPUCopyPass(copy);
+
+			SDL_GPUColorTargetInfo target{};
+			target.texture = cube.Colour;
+			target.load_op = SDL_GPU_LOADOP_LOAD;
+			target.store_op = SDL_GPU_STOREOP_STORE;
+			SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(command, &target, 1, nullptr);
+			if (!pass) return false;
+			SDL_BindGPUGraphicsPipeline(pass, pipeline);
+			const core::Vector3 &eye = cube.Frame.Position;
+			const glm::mat3 axes = glm::mat3_cast(cube.Frame.Rotation());
+			WormholeUniforms uniforms;
+			for (size_t face = 0; face < CUBE_FACES; ++face) {
+				const glm::mat4 viewProjection =
+					CubeFaceViewProjection(cube.Frame, CubeFace(face), CUBE_NEAR, farPlane);
+				const glm::vec3 forward = axes * FaceBasis(CubeFace(face)).Forward;
+				uniforms.InverseViewProjection = glm::inverse(viewProjection);
+				uniforms.Eye = glm::vec4(eye.X, eye.Y, eye.Z, 1.0f);
+				uniforms.CameraDepth = glm::vec4(forward, -glm::dot(forward, glm::vec3(eye.X, eye.Y, eye.Z)));
+				const SDL_GPUViewport viewport{
+					float(face * cube.Face), 0, float(cube.Face), float(cube.Face), 0, 1
+				};
+				SDL_SetGPUViewport(pass, &viewport);
+				for (const MouthLight &light : lights) {
+					if (!light.Other || !light.Other->Captured || light.Other == &cube) continue;
+					const MouthFootprint reach = FootprintOf(
+						light.Frame,
+						float(light.Lens) * WORMHOLE_AMBIENT_REACH,
+						viewProjection,
+						eye,
+						cube.Face,
+						cube.Face
+					);
+					if (!reach.Visible) continue;
+					const SDL_Rect scissor{
+						int(face * cube.Face) + reach.Rect.X,
+						reach.Rect.Y,
+						reach.Rect.Width,
+						reach.Rect.Height
+					};
+					SDL_SetGPUScissor(pass, &scissor);
+					FillShapeUniforms(uniforms, light.Shape, light.Lens, light.SideB);
+					uniforms.WorldToMouth = WorldToChart(light.Frame, light.SideB, light.Shape.Kind);
+					uniforms.Texel =
+						glm::vec4(0.0f, 0.0f, float(wormhole::ChartReflection(light.Shape.Kind).X), 0.0f);
+					uniforms.Ambient =
+						glm::vec4(WORMHOLE_AMBIENT_GAIN, WORMHOLE_AMBIENT_REACH, float(face + 1), 0.0f);
+					const std::array bindings{
+						SDL_GPUTextureSamplerBinding{source, resources.Nearest},
+						SDL_GPUTextureSamplerBinding{cube.Depth, resources.Nearest},
+						SDL_GPUTextureSamplerBinding{light.Other->Colour, linear},
+					};
+					SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), uint32_t(bindings.size()));
+					SDL_PushGPUFragmentUniformData(command, 0, &uniforms, sizeof(uniforms));
+					SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+				}
+			}
+			SDL_EndGPURenderPass(pass);
+			return true;
+		}
+
 		// A mouth drawn this frame, in compose order.
 		struct MouthDraw {
 			const WormholePairPlan *Plan = nullptr;
@@ -491,6 +622,25 @@ namespace engine::render {
 		resources.Evict(frame);
 		Activity.Wormholes = live != 0;
 		if (live == 0) return PublishIdentity(context, sourceId, targetId);
+		// Pairs with no mouth on screen whose light may still fall where a drawn
+		// mouth's cube looks, in the free plan slots at the smallest face. They
+		// are never drawn; their cubes only light the ground beside their mouths
+		// in the drawn cubes, so a view through one mouth shows that light too.
+		size_t planned = live;
+		for (size_t candidate = 0; candidate < pairCount && planned < plans.size(); ++candidate) {
+			const auto planOf = [&](const WormholePairPlan &plan) { return plan.Pair == candidate; };
+			if (std::any_of(plans.begin(), plans.begin() + planned, planOf)) continue;
+			const scene::WormholeState &pair = pairs[candidate];
+			const float reach = float(EffectiveLensRadius(pair, LibraryShape(pair))) * WORMHOLE_LIGHT_REACH;
+			bool near = false;
+			for (size_t index = 0; index < live && !near; ++index) {
+				const scene::WormholeState &drawn = pairs[plans[index].Pair];
+				for (const core::Vector3 &seen : {drawn.FrameA.Position, drawn.FrameB.Position})
+					for (const core::Vector3 &lit : {pair.FrameA.Position, pair.FrameB.Position})
+						near = near || (seen - lit).Magnitude() <= reach;
+			}
+			if (near) plans[planned++] = {.Pair = candidate, .Face = MIN_WORMHOLE_FACE, .RefreshInterval = 4};
+		}
 
 		// Sphere tables first: the upload is a copy pass, so it has to land
 		// before any render pass opens.
@@ -507,7 +657,7 @@ namespace engine::render {
 		// Far cubes arrive as imported images; their uploads are copy passes too.
 		const View *source = Request.Source;
 		const bool remote =
-			std::any_of(plans.begin(), plans.begin() + live, [&](const WormholePairPlan &plan) {
+			std::any_of(plans.begin(), plans.begin() + planned, [&](const WormholePairPlan &plan) {
 				return pairs[plan.Pair].RemoteSide != scene::WORMHOLE_LOCAL_PAIR;
 			});
 		if (remote && source != nullptr) State->RecordPortalImports(Command, *source, viewport);
@@ -564,9 +714,11 @@ namespace engine::render {
 		const float farPlane = std::max(DrawCamera.FarPlane, 1.0f);
 		uint64_t capturedTexels = 0;
 		std::array<std::array<WormholeCube *, 2>, MAX_LIVE_WORMHOLE_PAIRS> cubes{};
+		std::array<WormholeCube *, MAX_LIVE_WORMHOLE_PAIRS * 2> captured{};
+		size_t capturedCount = 0;
 		// Reserved, so the pointers kept in `cubes` survive the appends below.
-		resources.Cubes.reserve(resources.Cubes.size() + 2 * live);
-		for (size_t index = 0; index < live; ++index) {
+		resources.Cubes.reserve(resources.Cubes.size() + 2 * planned);
+		for (size_t index = 0; index < planned; ++index) {
 			const WormholePairPlan &plan = plans[index];
 			const scene::WormholeState &pair = pairs[plan.Pair];
 			for (size_t mouth = 0; mouth < 2; ++mouth) {
@@ -720,11 +872,43 @@ namespace engine::render {
 				SDL_GenerateMipmapsForGPUTexture(Command, cube->Colour);
 				cube->Captured = true;
 				cube->HasDepth = true;
+				captured[capturedCount++] = cube;
 				capturedTexels += uint64_t(cube->Face) * cube->Face * CUBE_FACES;
 			}
 			cubes[index] = {resources.Find(viewport, pair.EntityA), resources.Find(viewport, pair.EntityB)};
 		}
 		core::Metrics::Count("render.wormhole.cube_texels", capturedTexels);
+
+		// Mouth light on the cubes captured this frame, once every cube is in.
+		if (capturedCount != 0 && State->WormholeAmbientPipeline) {
+			std::array<MouthLight, MAX_LIVE_WORMHOLE_PAIRS * 2> lights{};
+			size_t lightCount = 0;
+			for (size_t index = 0; index < planned; ++index) {
+				const scene::WormholeState &pair = pairs[plans[index].Pair];
+				const wormhole::WormholeShape shape = LibraryShape(pair);
+				const double lens = EffectiveLensRadius(pair, shape);
+				for (size_t mouth = 0; mouth < 2; ++mouth)
+					lights[lightCount++] = {
+						mouth == 0 ? pair.FrameA : pair.FrameB,
+						shape,
+						lens,
+						mouth == 1,
+						cubes[index][1 - mouth]
+					};
+			}
+			EnterNamedPass(CUBE_PASS);
+			for (size_t index = 0; index < capturedCount; ++index)
+				if (!LightCube(
+						Command,
+						State->WormholeAmbientPipeline,
+						resources,
+						State->SurfaceSampler,
+						*captured[index],
+						std::span<const MouthLight>(lights.data(), lightCount),
+						farPlane
+					))
+					return false;
+		}
 
 		// Farthest mouth first, so a nearer mouth's draw lands on top.
 		std::array<MouthDraw, MAX_LIVE_WORMHOLE_PAIRS * 2> draws{};

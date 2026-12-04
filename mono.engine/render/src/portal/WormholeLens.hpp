@@ -208,8 +208,9 @@ namespace engine::render {
 		// x, y 1 when the drawn and the other mouth's cubes have depth; z, w
 		// the cube near and far planes.
 		glm::vec4 Parallax{0.0f};
-		// x the mouth ambient gain (0 off), y its reach in lens radii, w the
-		// parallax reach in lens radii.
+		// x the mouth ambient gain (0 off), y its reach in lens radii, z the
+		// cube face index plus one when the ambient draw lights a cube face
+		// (0 for the view), w the parallax reach in lens radii.
 		glm::vec4 Ambient{0.0f};
 		// xy one pixel in UV;
 		// z the sign side B's chart reflection puts on X and Y (Z is always
@@ -227,6 +228,9 @@ namespace engine::render {
 	// on the far cube's lowest mips, and how many lens radii it reaches.
 	inline constexpr float WORMHOLE_AMBIENT_GAIN = 1.0f;
 	inline constexpr float WORMHOLE_AMBIENT_REACH = 4.0f;
+	// A pair with no mouth on screen keeps small cubes for its light while one
+	// of its mouths is within this many of its lens radii of a drawn mouth.
+	inline constexpr float WORMHOLE_LIGHT_REACH = 64.0f;
 	// Parallax correction applies to what a cube saw within this many lens radii.
 	inline constexpr float WORMHOLE_PARALLAX_REACH = 6.0f;
 
