@@ -403,3 +403,88 @@ TEST_CASE("selected blend preserves an input already consumed by another branch"
 	REQUIRE(Evaluate(document, plan, "original", resolver, actual, diagnostic));
 	Same(actual, source);
 }
+
+namespace {
+	// source -> blur -> invert, plus a noise branch the output does not need.
+	Document SteppedFixture() {
+		return Document{
+			.Nodes =
+				{{"source", Source{"source.png"}, {}, {}},
+				 {"blur", Blur{1}, {"source"}, {}},
+				 {"invert", Invert{}, {"blur"}, {}},
+				 {"unused", Noise{8, 8}, {}, {}}},
+			.Outputs = {{"main", "invert"}, {"side", "unused"}}
+		};
+	}
+	Resolvers SteppedSources() {
+		return {[](const Source &, Image &out, std::string &) {
+			out = Pixels(2, 2, {RED, GREEN, BLUE, WHITE});
+			return true;
+		}};
+	}
+}
+
+TEST_CASE("a stepped evaluation runs one node at a time and matches a whole run", "[imagegraph][step]") {
+	const Document document = SteppedFixture();
+	const Resolvers resolvers = SteppedSources();
+	Diagnostic diagnostic;
+	Plan plan;
+	REQUIRE(Compile(document, plan, diagnostic));
+	Image whole;
+	REQUIRE(EvaluateWith(document, plan, "main", resolvers, whole, diagnostic));
+
+	Stepper stepper;
+	REQUIRE(stepper.Begin(document, "main", false, resolvers, diagnostic));
+	// Only the output's cone runs; the source is decoded by Begin.
+	REQUIRE(stepper.Total() == 3);
+	CHECK(stepper.Done() == 1);
+	CHECK(stepper.Nodes()[0].Id == "source");
+	CHECK(stepper.Nodes()[1].Kind == "image.blur");
+	Image image;
+	CHECK_FALSE(stepper.NodeImage("blur", image, diagnostic));
+	CHECK_FALSE(stepper.Result(image, diagnostic));
+	CHECK_FALSE(stepper.NodeImage("unused", image, diagnostic));
+
+	REQUIRE(stepper.Step(1, diagnostic));
+	CHECK(stepper.Done() == 2);
+	CHECK_FALSE(stepper.Finished());
+	REQUIRE(stepper.NodeImage("blur", image, diagnostic));
+	CHECK(image.Width == 2);
+	REQUIRE(stepper.Step(5, diagnostic));
+	CHECK(stepper.Finished());
+	CHECK(stepper.Done() == 3);
+	REQUIRE(stepper.Result(image, diagnostic));
+	CHECK(image.Pixels == whole.Pixels);
+
+	// Any finished node reads back; it matches evaluating that node on its own.
+	Image blurred, direct;
+	REQUIRE(stepper.NodeImage("blur", blurred, diagnostic));
+	REQUIRE(EvaluateNode(document, "blur", resolvers, direct, diagnostic));
+	CHECK(blurred.Pixels == direct.Pixels);
+	REQUIRE(EvaluateNode(document, "source", resolvers, direct, diagnostic));
+	CHECK(direct.Pixels == Asymmetric().Pixels);
+}
+
+TEST_CASE("a stepped evaluation refuses unknown targets and bad sources", "[imagegraph][step]") {
+	const Document document = SteppedFixture();
+	Diagnostic diagnostic;
+	Stepper stepper;
+	CHECK_FALSE(stepper.Begin(document, "absent", false, SteppedSources(), diagnostic));
+	CHECK_FALSE(stepper.Begin(document, "absent", true, SteppedSources(), diagnostic));
+	CHECK(diagnostic.Node == "absent");
+	CHECK_FALSE(stepper.Step(1, diagnostic));
+	const Resolvers missing{[](const Source &, Image &, std::string &failure) {
+		failure = "gone";
+		return false;
+	}};
+	CHECK_FALSE(stepper.Begin(document, "main", false, missing, diagnostic));
+	CHECK(diagnostic.Node == "source");
+	CHECK(diagnostic.Message == "gone");
+	CHECK(stepper.Total() == 0);
+	// A target without sources needs no resolver.
+	REQUIRE(stepper.Begin(document, "side", false, {}, diagnostic));
+	REQUIRE(stepper.Finish(diagnostic));
+	Image image;
+	REQUIRE(stepper.Result(image, diagnostic));
+	CHECK(image.Width == 8);
+}

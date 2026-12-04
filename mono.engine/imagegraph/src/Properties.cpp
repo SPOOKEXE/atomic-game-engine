@@ -944,6 +944,9 @@ namespace engine::imagegraph {
 
 	bool detail::SourceValid(std::string_view path) {
 		if (IsEditableImageReference(path)) return true;
+		// Another graph instance's output in the same world, `imagegraph-instance://key#output`.
+		Reference reference;
+		if (ParseReference(path, reference)) return reference.Kind == ReferenceKind::Instance;
 		if (path.empty() || path.size() > 4096 || path.front() == '/' ||
 			path.find('\\') != std::string_view::npos || path.find(':') != std::string_view::npos)
 			return false;

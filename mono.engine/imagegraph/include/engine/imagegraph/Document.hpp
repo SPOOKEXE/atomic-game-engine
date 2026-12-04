@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -776,6 +777,64 @@ namespace engine::imagegraph {
 	bool EvaluateWith(
 		const Document &, const Plan &, std::string_view output, const Resolvers &, Image &out, Diagnostic &
 	);
+	// One node of a stepped evaluation, in run order.
+	struct StepNode {
+		// Document node id.
+		std::string Id;
+		// Stable kind spelling, such as `image.blur`.
+		std::string Kind;
+		// True once the node's image exists.
+		bool Done = false;
+		// Wall time the node's kernel took; zero for sources, decoded at Begin.
+		double Milliseconds = 0;
+		// Planned image size.
+		uint32_t Width = 0;
+		uint32_t Height = 0;
+	};
+	// Evaluates one dependency cone a node at a time and keeps every node's image, so a
+	// host can show progress, pause between nodes and read any finished node. Uses the
+	// same kernels as EvaluateWith, so a finished run gives the same bytes. Keeping every
+	// image costs more memory than EvaluateWith; Begin refuses a cone whose images
+	// together exceed Limits::MaximumRetainedBytes. The resolvers must outlive Begin only:
+	// sources and meshes are read there, not while stepping.
+	class Stepper {
+	  public:
+		// Targets a named output, or a node id when node is true (its image is RGBA8 sRGB).
+		// Resolves inputs and parameters, compiles, checks budgets and decodes sources.
+		// Refusal leaves the stepper empty.
+		bool Begin(
+			const Document &,
+			std::string_view target,
+			bool node,
+			const Resolvers &,
+			Diagnostic &,
+			std::span<const InputOverride> inputs = {}
+		);
+		// Runs up to count more nodes. A kernel refusal stops the run and names the node.
+		bool Step(size_t count, Diagnostic &);
+		// Runs every remaining node.
+		bool Finish(Diagnostic &diagnostic) {
+			return Step(Total(), diagnostic);
+		}
+		// True once the target's image exists.
+		bool Finished() const noexcept;
+		// Nodes done, sources included.
+		size_t Done() const noexcept;
+		// Nodes in the cone.
+		size_t Total() const noexcept;
+		// The cone in run order with each node's state.
+		std::span<const StepNode> Nodes() const noexcept;
+		// A finished node's image as straight-alpha RGBA8, declared sRGB.
+		bool NodeImage(std::string_view id, Image &out, Diagnostic &) const;
+		// The target's image, in the selected output's format and space once finished.
+		bool Result(Image &out, Diagnostic &) const;
+
+	  private:
+		struct State;
+		std::shared_ptr<State> Run;
+	};
+	// Evaluates one node's dependency cone and returns that node's image as RGBA8.
+	bool EvaluateNode(const Document &, std::string_view node, const Resolvers &, Image &out, Diagnostic &);
 	// Evaluates one selected output while passing source interpretation to its resolver.
 	// Refusal preserves out.
 	bool EvaluateTyped(

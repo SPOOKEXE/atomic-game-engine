@@ -4,6 +4,11 @@
 #include <algorithm>
 
 namespace engine::imagegraph {
+	bool IsInstanceSource(std::string_view path) {
+		Reference reference;
+		return ParseReference(path, reference) && reference.Kind == ReferenceKind::Instance &&
+			   !reference.Output.empty();
+	}
 	bool RuntimeSources(
 		const Document &document,
 		std::vector<std::string> &out,
@@ -51,9 +56,12 @@ namespace engine::imagegraph {
 			}
 			const auto *source = std::get_if<Source>(&node.Value);
 			if (!source) continue;
-			if (!IsRuntimeTexture(source->Path) && !IsEditableImageReference(source->Path)) {
+			if (!IsRuntimeTexture(source->Path) && !IsEditableImageReference(source->Path) &&
+				!IsInstanceSource(source->Path)) {
 				diagnostic = {
-					node.Id, "runtime source must name an exact .atex asset or local editable image"
+					node.Id,
+					"runtime source must name an exact .atex asset, a local editable image or a graph "
+					"instance output"
 				};
 				return false;
 			}
@@ -90,9 +98,9 @@ namespace engine::imagegraph {
 			return false;
 		for (const auto &node : authored.Nodes) {
 			const auto *source = std::get_if<Source>(&node.Value);
-			if (source && IsEditableImageReference(source->Path)) {
+			if (source && (IsEditableImageReference(source->Path) || IsInstanceSource(source->Path))) {
 				diagnostic = {
-					node.Id, "published graph sources cannot reference world-local editable images"
+					node.Id, "published graph sources cannot reference world-local images or graph instances"
 				};
 				return false;
 			}
@@ -107,8 +115,10 @@ namespace engine::imagegraph {
 			}
 		}
 		for (const auto &source : sources) {
-			if (IsEditableImageReference(source)) {
-				diagnostic = {{}, "published graph defaults cannot reference world-local editable images"};
+			if (IsEditableImageReference(source) || IsInstanceSource(source)) {
+				diagnostic = {
+					{}, "published graph defaults cannot reference world-local images or graph instances"
+				};
 				return false;
 			}
 		}
