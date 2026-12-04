@@ -132,7 +132,8 @@ PLUGIN ENGINE INSTANCES (built-in, per-item engine features for what the charact
 - [x] Codecs: PNG and glTF reachable from content (an EditableImage or EditableMesh from bytes, and back) as well as from `Png` and `GltfService`.
 
 DEMOS:
-- [_] Remaster all the demos, prune non-required ones, make each demo meaningful and display many features at once for automated tests.
+- [x] Remaster all the demos, prune non-required ones, make each demo meaningful and display many features at once for automated tests.
+- [x] Four-world wormhole hub (WormholeHub.luau): four worlds, each with three gates into the other three that show them live, runnable as one client, four server hosts or four Studio worlds.
 
 COMPONENTS:
 - [_] Constraint classes (BallSocket, Hinge, Prismatic, Cylindrical, Rope, Spring) are never solved by physics, so solve them with all their properties or remove them.
