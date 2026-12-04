@@ -260,24 +260,8 @@ namespace engine::physics {
 				const auto *collider = store.Get<scene::Collider>(entity);
 				return collider != nullptr && collider->TouchDisabled;
 			};
-			size_t previous = 0;
-			const auto retire = [&](const CandidatePair &limit, bool all) {
-				while (previous < last.size() && (all || last[previous] < limit)) {
-					const CandidatePair gone = last[previous];
-					previous++;
-
-					if (!touchDisabled(gone.A) && !touchDisabled(gone.B) &&
-						StillRestingTogether(store, *world, gone)) {
-						now.push_back(gone);
-						events.push_back(ContactEvent{gone.A, gone.B, ContactPhase::Persisted});
-						continue;
-					}
-					events.push_back(ContactEvent{gone.A, gone.B, ContactPhase::Ended});
-				}
-			};
-
 			// Search, then merge. Whether each manifold's touch is off is two
-			// component reads, done on workers; the ordered merge stays serial.
+			// component reads, done on workers.
 			const std::span<const ContactManifold> manifolds = world->Manifolds();
 			static thread_local std::vector<uint8_t> ownerMuted;
 			std::vector<uint8_t> &muted = ownerMuted;
@@ -286,35 +270,104 @@ namespace engine::physics {
 				for (size_t at = begin; at < end; at++)
 					muted[at] = touchDisabled(manifolds[at].A) || touchDisabled(manifolds[at].B) ? 1 : 0;
 			});
-			// `events` is appended to, not rebuilt: NarrowPhase clears it, and a
-			// Publish that runs without one keeps adding. An exact reserve here
-			// would reallocate and copy the whole list on every call, so it
-			// grows geometrically through push_back instead.
-			now.reserve(manifolds.size() + last.size());
 
-			for (size_t at = 0; at < manifolds.size(); at++) {
-				const ContactManifold &manifold = manifolds[at];
-				const CandidatePair pair{manifold.A, manifold.B};
-				retire(pair, false);
-				if (muted[at] != 0) {
-					// A pair that was touching when its touch was switched
-					// off ends, so no listener is left waiting on it.
-					if (previous < last.size() && last[previous] == pair) {
-						previous++;
-						events.push_back(ContactEvent{pair.A, pair.B, ContactPhase::Ended});
-					}
-					continue;
+			// The merge runs in chunks of manifolds. A chunk starts its cursor
+			// into `last` where the serial merge would stand at its first pair
+			// and retires up to the next chunk's first pair, so concatenating
+			// the chunks in order gives the serial events and touching set.
+			// Chunk edges never split a run of equal pairs.
+			struct MergeChunk {
+				size_t Begin = 0;
+				size_t End = 0;
+				std::vector<ContactEvent> Events;
+				std::vector<CandidatePair> Now;
+			};
+			static thread_local std::vector<MergeChunk> ownerChunks;
+			std::vector<MergeChunk> &chunks = ownerChunks;
+			const size_t wanted = std::max<size_t>(1, manifolds.size() / PUBLISH_EVENT_GRAIN);
+			size_t chunkCount = 0;
+			for (size_t begin = 0; chunkCount == 0 || begin < manifolds.size(); chunkCount++) {
+				size_t end = std::min(manifolds.size(), begin + (manifolds.size() + wanted - 1) / wanted);
+				while (end < manifolds.size() && end > begin &&
+					   CandidatePair{manifolds[end].A, manifolds[end].B} ==
+						   CandidatePair{manifolds[end - 1].A, manifolds[end - 1].B})
+					end++;
+				if (chunks.size() <= chunkCount) chunks.emplace_back();
+				chunks[chunkCount].Begin = begin;
+				chunks[chunkCount].End = end;
+				begin = end;
+				if (begin >= manifolds.size()) {
+					chunkCount++;
+					break;
 				}
-
-				ContactPhase phase = ContactPhase::Began;
-				if (previous < last.size() && last[previous] == pair) {
-					phase = ContactPhase::Persisted;
-					previous++;
-				}
-				events.push_back(ContactEvent{pair.A, pair.B, phase});
-				now.push_back(pair);
 			}
-			retire(CandidatePair{}, true);
+
+			const auto merge = [&](MergeChunk &chunk, bool final) {
+				chunk.Events.clear();
+				chunk.Now.clear();
+				size_t previous = chunk.Begin == 0 || chunk.Begin >= manifolds.size()
+									  ? 0
+									  : static_cast<size_t>(
+											std::lower_bound(
+												last.begin(),
+												last.end(),
+												CandidatePair{manifolds[chunk.Begin].A, manifolds[chunk.Begin].B}
+											) -
+											last.begin()
+										);
+				const auto retire = [&](const CandidatePair &limit, bool all) {
+					while (previous < last.size() && (all || last[previous] < limit)) {
+						const CandidatePair gone = last[previous];
+						previous++;
+
+						if (!touchDisabled(gone.A) && !touchDisabled(gone.B) &&
+							StillRestingTogether(store, *world, gone)) {
+							chunk.Now.push_back(gone);
+							chunk.Events.push_back(ContactEvent{gone.A, gone.B, ContactPhase::Persisted});
+							continue;
+						}
+						chunk.Events.push_back(ContactEvent{gone.A, gone.B, ContactPhase::Ended});
+					}
+				};
+				for (size_t at = chunk.Begin; at < chunk.End; at++) {
+					const ContactManifold &manifold = manifolds[at];
+					const CandidatePair pair{manifold.A, manifold.B};
+					retire(pair, false);
+					if (muted[at] != 0) {
+						// A pair that was touching when its touch was switched
+						// off ends, so no listener is left waiting on it.
+						if (previous < last.size() && last[previous] == pair) {
+							previous++;
+							chunk.Events.push_back(ContactEvent{pair.A, pair.B, ContactPhase::Ended});
+						}
+						continue;
+					}
+
+					ContactPhase phase = ContactPhase::Began;
+					if (previous < last.size() && last[previous] == pair) {
+						phase = ContactPhase::Persisted;
+						previous++;
+					}
+					chunk.Events.push_back(ContactEvent{pair.A, pair.B, phase});
+					chunk.Now.push_back(pair);
+				}
+				if (final)
+					retire(CandidatePair{}, true);
+				else
+					retire(CandidatePair{manifolds[chunk.End].A, manifolds[chunk.End].B}, false);
+			};
+			parallel::Jobs::For(chunkCount, 1, [&](size_t begin, size_t end) {
+				for (size_t index = begin; index < end; index++)
+					merge(chunks[index], index + 1 == chunkCount);
+			});
+
+			// `events` is appended to, not rebuilt: NarrowPhase clears it, and a
+			// Publish that runs without one keeps adding.
+			now.reserve(manifolds.size() + last.size());
+			for (size_t index = 0; index < chunkCount; index++) {
+				events.insert(events.end(), chunks[index].Events.begin(), chunks[index].Events.end());
+				now.insert(now.end(), chunks[index].Now.begin(), chunks[index].Now.end());
+			}
 
 			std::swap(last, now);
 		}
