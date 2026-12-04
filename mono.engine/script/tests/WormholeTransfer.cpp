@@ -802,9 +802,11 @@ TEST_CASE(
 	"a restarted source learns the outcome of its journalled wormhole handoff and the body arrives once",
 	"[script][wormhole]"
 ) {
-	// Whether far committed the handoff before near's process went down.
+	// Whether far committed the handoff before near's process went down, and
+	// whether the restarted near reaches far with a new crossing before its replay.
 	const bool committedBeforeRestart = GENERATE(false, true);
-	CAPTURE(committedBeforeRestart);
+	const bool newerFirst = !committedBeforeRestart && GENERATE(false, true);
+	CAPTURE(committedBeforeRestart, newerFirst);
 	Worlds worlds(60, {}, false, script::PortalTransferDurability::RequirePrepareCommit);
 	const core::CFrame start{{0.0f, 0.0f, -2.0f}};
 	const ecs::Entity ball = worlds.Ball(start.Position, {0.0f, 0.0f, 4.0f});
@@ -835,8 +837,29 @@ TEST_CASE(
 	}
 
 	// Near comes back from its authored scene, the ball where it was placed,
-	// and replays the journal before its first tick.
+	// and replays the journal.
 	worlds.RestartNear(303);
+	if (newerFirst) {
+		// Another ball rolls through first, so far retires near's old incarnation.
+		worlds.Universe.Enter(worlds.Near, [&](ecs::Store &store) {
+			scene::PartDesc desc;
+			desc.Frame = core::CFrame{{0.0f, 0.0f, -2.0f}};
+			desc.Size = core::Vector3{0.2f, 0.2f, 0.2f};
+			desc.Shape = scene::ShapeKind::Sphere;
+			desc.Simulated = true;
+			const ecs::Entity other = scene::MakePart(store, desc);
+			store.SetParent(other, scene::WorkspaceOf(store));
+			store.Set(other, scene::Motion{{0.0f, 0.0f, 4.0f}, {}});
+			REQUIRE(scene::AssignBodyIdentity(store, other, {{303, 1}, 1}));
+		});
+		const auto answered = [&] {
+			const auto receipts = worlds.Receipts(worlds.Near);
+			return !receipts.empty() && receipts.front().Stage != script::PortalTransferStage::Preparing;
+		};
+		for (int tick = 0; tick < 120 && !answered(); ++tick)
+			worlds.Tick();
+		REQUIRE(answered());
+	}
 	worlds.Universe.Enter(worlds.Near, [&](ecs::Store &store) {
 		scene::PartDesc desc;
 		desc.Frame = start;
@@ -856,6 +879,15 @@ TEST_CASE(
 	});
 	for (int tick = 0; tick < 240; ++tick) {
 		worlds.Tick();
+		// The host journals every later decision at once, as a server does.
+		worlds.Universe.Enter(worlds.Near, [&](ecs::Store &store) {
+			for (const auto &decision : script::PortalTransferPendingDecisions(store))
+				REQUIRE(
+					script::MarkPortalTransferDurable(
+						store, decision.Receipt.Id, decision.Receipt.Fence.BaselineHash
+					)
+				);
+		});
 		// Never two bodies that move: near's copy stays frozen until it is retired.
 		size_t moving = 0;
 		for (const auto &copy : worlds.Copies(identity))
@@ -869,13 +901,19 @@ TEST_CASE(
 	REQUIRE(copies.size() == 1);
 	CHECK(copies.front().World == worlds.Far);
 	worlds.Universe.Enter(worlds.Far, [&](ecs::Store &store) {
-		// One admission, and the arrival is a new incarnation of the body.
-		CHECK(script::CopyPortalObservations(store).Arrivals.size() == 1);
+		// One admission of this body, and the arrival is a new incarnation of it.
+		CHECK(script::CopyPortalObservations(store).Arrivals.size() == (newerFirst ? 2 : 1));
 		CHECK(store.Get<scene::BodyIdentity>(copies.front().Entity)->Generation == identity.Generation + 1);
 	});
 	const auto receipts = worlds.Receipts(worlds.Near);
-	REQUIRE(receipts.size() == 1);
-	CHECK(receipts.front().Stage == script::PortalTransferStage::Committed);
+	if (newerFirst) {
+		// The replay was refused, so the ball rolled on and crossed afresh.
+		CHECK(Count(receipts, script::PortalTransferStage::Refused) == 1);
+		CHECK(Count(receipts, script::PortalTransferStage::Committed) == 2);
+	} else {
+		REQUIRE(receipts.size() == 1);
+		CHECK(receipts.front().Stage == script::PortalTransferStage::Committed);
+	}
 }
 
 namespace {
