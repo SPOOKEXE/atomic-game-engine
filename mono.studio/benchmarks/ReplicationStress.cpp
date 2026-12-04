@@ -1,11 +1,15 @@
 // A furnished Studio authority with the moving population of ReplicationStress.
 // The measured step uses the real link, including replica delivery and ACKs.
 //
-// Each fixture prints one `detail` line when it closes: bytes and deferred rows
-// a tick per client, and the mean milliseconds of `Authority::Publish` (one client) or
-// `Authority::PublishMany` (several), `play links.deliver` and `replica.delta` read off the frame graph.
+// Each fixture prints two `detail` lines when it closes. The first has bytes
+// and deferred rows a tick per client and the mean milliseconds of
+// `Authority::Publish` (one client) or `Authority::PublishMany` (several),
+// `play links.deliver`, `replica.delta` and `replica.structure`, read off the
+// frame graph. The second has every `Authority::`, `replica`, `physics.` and
+// `play links` span.
 
 #include <engine/core/FrameGraph.hpp>
+#include <engine/ecs/Classes.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
@@ -19,6 +23,7 @@
 
 #include <array>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -34,8 +39,8 @@ namespace {
 
 	// The spans each fixture totals, in the order the detail line prints them.
 	// One client publishes through `Authority::Publish`, several through `PublishMany`.
-	constexpr std::array<std::string_view, 4> SPANS = {
-		"Authority::Publish", "Authority::PublishMany", "play links.deliver", "replica.delta"
+	constexpr std::array<std::string_view, 5> SPANS = {
+		"Authority::Publish", "Authority::PublishMany", "play links.deliver", "replica.delta", "replica.structure"
 	};
 
 	// The job system and scene classes, once for every fixture in the process.
@@ -52,6 +57,8 @@ namespace {
 	struct Fixture {
 		std::string Label;
 		size_t Moving = 0;
+		size_t Churn = 0;
+		size_t ChurnAt = 0;
 		engine::world::Universe Worlds;
 		engine::world::WorldId Authority;
 		std::vector<std::unique_ptr<studio::PlayLink>> Links;
@@ -63,9 +70,14 @@ namespace {
 		uint64_t Bytes = 0;
 		uint64_t Deferred = 0;
 		std::array<double, SPANS.size()> Spent{};
+		// Every span the phase breakdown line prints.
+		std::map<std::string, double> Phases;
 
-		// `moving` of the 20,000 parts move every tick, seen by `clients` Play clients.
-		Fixture(std::string label, size_t moving, size_t clients) : Label(std::move(label)), Moving(moving) {
+		// `moving` of the 20,000 parts move every tick, seen by `clients` Play
+		// clients. `churn` of them are destroyed and replaced every tick instead,
+		// one in eight by a model with six parts under it, as StressChurn does.
+		Fixture(std::string label, size_t moving, size_t clients, size_t churn = 0)
+			: Label(std::move(label)), Moving(moving), Churn(churn) {
 			static Engine started;
 			Authority = Worlds.Create({.Name = engine::core::Name("studio-replication-stress-bench")});
 			Worlds.Enter(Authority, [](engine::ecs::Store &store) {
@@ -115,6 +127,10 @@ namespace {
 				std::cout << "\t" << SPANS[span] << "_ms\t" << Spent[span] / ticks;
 			std::cout << "\tserver_poses\t" << Links.front()->Report().ServerEntities << "\tclient_poses\t"
 					  << Links.front()->Report().ClientEntities << "\n";
+			std::cout << "detail\tstudio.bench.replicationstress\t" << Label << "\tphases_ms";
+			for (const auto &[name, spent] : Phases)
+				std::cout << "\t" << name << "\t" << spent / ticks;
+			std::cout << "\n";
 			for (auto &link : Links)
 				link->Stop(Worlds);
 		}
@@ -126,11 +142,42 @@ namespace {
 			return engine::core::CFrame(engine::core::Vector3{x + offset, 2.0f, z});
 		}
 
+		// Destroys the next `Churn` instances in the ring and puts new ones in their place.
+		void Replace(engine::ecs::Store &store) {
+			const auto workspace = engine::scene::WorkspaceOf(store);
+			const auto model = engine::ecs::Classes::Find(engine::core::Name("Model"));
+			for (size_t count = 0; count < Churn; ++count) {
+				const size_t index = ChurnAt;
+				ChurnAt = (ChurnAt + 1) % PARTS;
+				store.DestroyInstance(Parts[index]);
+				if (index % 8 == 0 && model.IsValid()) {
+					const auto parent = store.CreateInstance(model, "Group");
+					for (int child = 0; child < 6; ++child) {
+						const auto part = store.CreateInstance(engine::scene::PartClass(), "Piece");
+						store.Set<engine::scene::Transform>(part, {Home(index, static_cast<float>(child))});
+						(void)store.SetParent(part, parent);
+					}
+					(void)store.SetParent(parent, workspace);
+					Parts[index] = parent;
+					continue;
+				}
+				const auto part = store.CreateInstance(engine::scene::PartClass(), "Churned");
+				store.Set<engine::scene::Transform>(part, {Home(index, 0.0f)});
+				(void)store.SetParent(part, workspace);
+				Parts[index] = part;
+			}
+		}
+
 		void Step() {
 			++Tick;
 			engine::core::FrameGraph::SetEnabled(Measuring);
 			if (Measuring) engine::core::FrameGraph::BeginFrame();
 			Worlds.Enter(Authority, [&](engine::ecs::Store &store) {
+				if (Churn > 0 && Measuring) {
+					Replace(store);
+					return;
+				}
+				if (Moving == 0) return;
 				const float offset = (Tick % 2 == 0 ? 1.0f : -1.0f) * 0.25f;
 				// Spread the movers across the grid so a few movers are not one corner.
 				const size_t stride = PARTS / Moving;
@@ -149,6 +196,10 @@ namespace {
 			for (const engine::core::FrameSpan &span : engine::core::FrameGraph::Spans())
 				for (size_t index = 0; index < SPANS.size(); ++index)
 					if (span.Name == SPANS[index]) Spent[index] += span.Milliseconds;
+			for (const engine::core::FrameSpan &span : engine::core::FrameGraph::Spans())
+				if (span.Name.starts_with("Authority::") || span.Name.starts_with("replica") ||
+					span.Name.starts_with("physics.") || span.Name.starts_with("play links"))
+					Phases[std::string(span.Name)] += span.Milliseconds;
 			engine::testing::Consume(Links.front()->Report().Bytes);
 		}
 	};
@@ -169,5 +220,11 @@ BENCH("PlayLink · 200 of 20k Parts moving · actual Studio interest and replica
 BENCH("PlayLink · 20k moving Parts · 4 Play clients", 4) {
 	static Fixture fixture("all-moving-4-clients", PARTS, 4);
 	for (int iteration = 0; iteration < 4; ++iteration)
+		fixture.Step();
+}
+
+BENCH("PlayLink · 20k Parts, 60 replaced a tick · actual Studio interest and replica", 8) {
+	static Fixture fixture("churn", 0, 1, 60);
+	for (int iteration = 0; iteration < 8; ++iteration)
 		fixture.Step();
 }

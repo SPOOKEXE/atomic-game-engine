@@ -898,6 +898,7 @@ namespace client {
 	}
 
 	void RecordReplicatedTick(Store &store, uint64_t tick, uint64_t publication) {
+		ENGINE_PROFILE_CAT("replica.record-tick", engine::core::ProfileCategory::Network);
 		auto *buffer = store.ResourceMutable<SnapshotBuffer>();
 		if (buffer == nullptr || tick == 0 || buffer->Holds(tick, publication)) {
 			return;
