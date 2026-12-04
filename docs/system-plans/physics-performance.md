@@ -99,6 +99,65 @@ Determinism (`512` entities, 200 ticks) and replay (`256`, 120) stay
 byte-identical; `test_physics`, `test_world`, `test_scene`,
 `test_replication` pass.
 
+4. **Retained changes for a joining client in parallel**
+   (`replication/src/Authority.cpp`, `RetainStreamingChanges`). A client
+   joining StressPhysics is sent a 46 MB snapshot at the chunk rate, about
+   900 ticks. Every one of those ticks it walked each slot's changed rows
+   into that slot's `Unconfirmed` map, 7.3 ms on one thread. Slots now run
+   as one parallel batch, each filling its own map in serial order:
+   `Authority::Streaming` 7.3 to 0.1 ms.
+5. **Change gathering without a search per row** (same file).
+   `GatherChanged` walks an escaped column's runs with a forward cursor
+   over the sorted changed ids, and carrier ids that come back in order are
+   not sorted again. `GatherChanged` 3.7 to 3.3 ms, `FinishMany` 7.4 to
+   6.9 ms.
+6. **Contact events merged in parallel chunks** (`physics/src/Publish.cpp`).
+   A chunk starts its cursor into last tick's touching set where the serial
+   merge would stand at its first pair, retires up to the next chunk's first
+   pair and never splits equal pairs, so the joined output is the serial
+   one. `physics.publish-events` 2.95 to 2.19 ms.
+7. **Continuous events per island** (`physics/src/Continuous.cpp`). An event
+   only reads and writes the fractions of bodies it can reach, so bodies are
+   joined when their swept envelopes overlap and one moves, or when an
+   initial event names a still one. Measured on StressPhysics: 8,000 to
+   10,000 islands a tick, the largest about 3,000 of 22,000 moving bodies.
+   Each island pops its own heap on a worker. The event order gained a full
+   tie-break, so an island pops in the order one heap over all events would:
+   200 recorded ticks are byte-identical with islands and with every event
+   forced into one island. Unspent budget leases go back to the pool, so the
+   charge is what was used (the first version charged whole leases and
+   exhausted the budget on tick 62). `physics.continuous.events` 8.8 to
+   4.4 ms, plus 0.65 ms to build the islands.
+8. **Nameplates stay out of portal transfers** (`script/src/Nameplates.cpp`,
+   `scene/src/portals/PortalTransfer.cpp`). Not performance: the
+   `test_studio` portal handoff failure. The BillboardGui nameplate added in
+   f3b694c28 put `gui.Layer` under every character, a portal body cannot
+   copy it, and every player transfer was refused. The nameplate is now
+   `NotArchivable` and a transfer leaves non-archivable children behind, as
+   a clone does; the destination makes its own.
+
+## Second round, same machine, A/B (ms per tick, ticks 20 to 300)
+
+Old binary is the tree after change 2; new is after change 7. Two
+interleaved runs each, load average 6 to 8.
+
+| Span | old avg | new avg | old p99 | new p99 |
+|---|---|---|---|---|
+| tick | 61.3 / 61.6 | 61.6 / 58.6 | 103.7 / 94.0 | 136.5 / 93.4 |
+| physics.simulation | 25.2 / 25.2 | 23.3 / 22.3 | 45.1 / 46.0 | 51.8 / 40.9 |
+| physics.continuous.events | 8.8 / 9.0 | 4.8 / 4.7 | 19.4 / 20.1 | 15.2 / 14.1 |
+| physics.publish-events | 3.4 / 3.4 | 2.9 / 2.7 | 5.7 / 6.8 | 7.8 / 6.1 |
+
+The 136 ms p99 of the first new run is one `jobs.join` stall (tick 56,
+`physics.contacts` 155 ms), the worker-descheduling spike described above.
+
+Studio Play, headless, after all changes: 89.1 ms mean, 135.9 ms max with
+the default demo worlds (Rings, MeshGrid, Hallway, which a saved
+preferences file without `defaultWorlds` also opens), and a single Play
+world (preferences with `"defaultWorlds": []`) measured 86.7 ms mean,
+128.9 ms max after change 4, 11.5 fps. Single-world figures vary 87 to
+112 ms between runs with the machine load.
+
 ## Tried and rejected
 
 - **Parallel bounded grid rebuild.** With a work budget active (always, in a
@@ -108,33 +167,30 @@ byte-identical; `test_physics`, `test_world`, `test_scene`,
   charges, and the parallel build ran (495 of 898 rebuilds), but an A/B over
   two runs each showed `physics.index-dynamic` 8.2/6.8 ms serial against
   8.2/8.0 ms parallel. The parallel radix build of 100,000 proxies took
-  4 ms p50, no better than the serial one. Reverted.
+  4 ms p50, no better than the serial one. Reverted. Retested on a quieter
+  machine (load 3): 4.63/4.41 ms serial against 4.76/5.25 ms parallel.
 
 ## Remaining work, largest first
 
-- **`physics.continuous.events`, 9.5 ms, serial.** About 5,400 initial
-  events and 6,500 resweeps a tick, processed in time-of-impact order on one
-  thread. In a dense pile the candidate graph is one component, so islands do
-  not split it. The cost comes from `CONTINUOUS_PAIR_REACH` (1 cm): any pair
-  closing faster than 0.3 studs a second at 30 Hz is swept. A cheaper filter
-  for pairs already in contact (speculative contacts cover them) is the
-  candidate, but it changes behaviour and needs its own tests.
-- **`Authority::PublishMany`, 19 ms in Studio Play.** `FinishMany` diffs every
-  replicated column (`scene.Transform`, `Collider`, `Bounds`, `Visual`,
-  `Motion`, 2 to 3.5 ms each) serially over 100,000 changed rows, plus
-  `Authority::Streaming` at 6 to 7 ms. The column diffs are independent and
-  can run as one parallel batch.
-- **`physics.index-dynamic`, 6.8 ms.** About 4.8 ms is the serial bounded
-  grid build of 100,000 proxies (cache misses on the bucket arrays); 2.3 ms
-  is the parallel fill. See the rejected change above.
-- **`physics.publish-events` (3.8 ms) and `publish-structural` (2.1 ms),
-  serial.** The first is the ordered merge of every manifold against the
-  last tick; the second is one `MarkChanged<Transform>` per moving body. A
-  batched mark in `ecs::Store` would remove most of the second.
-- **Parallel efficiency.** The server uses about 3.3 cores on average over a
-  run. The serial self time on the main thread (continuous events,
-  index-dynamic, publish, solve-wake, solve-partition, solve-gather-index)
-  adds up to about 30 ms of the 66 ms tick.
-- **`PhysicsTickRate`.** The scene header already shows that solving at a
-  lower rate than the tick halves mean cost; it does not lower the solving
-  tick itself.
+- **`physics.solve`, about 20 ms.** Already parallel by colour batches; its
+  serial parts (`solve-wake`, `solve-partition`, `solve-gather-index`, 1 to
+  2 ms each) and the `jobs.join` waits are what is left.
+- **`physics.index-dynamic`, about 7 ms.** About 4.8 ms is the bounded grid
+  build of 100,000 proxies; the parallel radix build measured no faster (see
+  above). An incremental update for bodies that stayed in their cells is the
+  next thing to try.
+- **`physics.continuous`, about 10 ms.** Events are now per island; `gather`
+  (3.5 to 5 ms, parallel) and the 1 cm pair reach that sweeps nearly every
+  pair in a moving pile remain. Changing the reach changes behaviour and
+  needs its own tests.
+- **`publish-structural`, 2.1 ms, serial.** One `MarkChanged<Transform>` per
+  moving body. A batched mark in `ecs::Store` (per table, not per entity)
+  would remove most of it; not done because it changes `Store.hpp`.
+- **`Authority::FinishMany`, about 7 ms in Play.** Carrier recompute for
+  `scene.Motion` (sleep moves bodies between tables every tick) and
+  `GatherChanged` 3.3 ms.
+- **Joining a 100,000 part world takes about 90 s** at the chunk rate (46 MB
+  snapshot). Not a frame cost now, but the client sees nothing until it
+  lands.
+- **`PhysicsTickRate`.** Solving below the tick rate lowers the mean, not
+  the cost of a solving tick.
