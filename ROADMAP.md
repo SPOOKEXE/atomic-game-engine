@@ -89,10 +89,10 @@ STUDIO:
 - [x] Newly created ui instances on client-side do not show up in the user inteface (weather demo, appended a ImageButton under the frame / inner screengui and neither made it show up)
 - [x] Build out the script editor and polish the workflow around it
 - [x] Add preference options for external editors for the game - temporary two way sync in filesystem?
-- [_] Scan over all components and check the properties actually apply to compute (i.e. fixed now but half of clouds properties did not actually do anything to the clouds).
+- [x] Scan over all components and check the properties actually apply to compute (i.e. fixed now but half of clouds properties did not actually do anything to the clouds).
 - [x] Check what shaders should be applying too. Clouds, particle emitter (including physical), surface appearances, etc. Basically they change how the image is rendered (e.g. thermal can be applied to all these, also custom shaderscripts can as well).
 - [x] Image Composer should work as an input in any location for any image inputs (small graph icon to make a composer graph). Maybe it'd be worth having the "identifier" for the image asset to be the id of the graph itself, then the graph itself is visible in the image composer dock widget as a saved graph?
-- [_] Revamp the built-in node editor ui elements and properly build them out.
+- [x] Revamp the built-in node editor ui elements and properly build them out.
 
 FRAME GRAPH:
 - [x] Rename "Frame Graph" to "CPU FrameGraph"
