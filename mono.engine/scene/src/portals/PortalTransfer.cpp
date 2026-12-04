@@ -563,6 +563,10 @@ namespace engine::scene {
 			PortalBodyCopy body;
 			body.Kind = kind;
 			std::vector<Entity> entities;
+			// `PlayerScripts` crosses empty: it holds the source world's client
+			// code, and admission fills it from the destination's own.
+			const Entity playerScripts =
+				object ? NULL_ENTITY : store.FindFirstChild(player, PLAYER_SCRIPTS_NAME);
 			const auto gather = [&](auto &&self, Entity entity, std::string key, std::string parent) -> bool {
 				if (entities.size() >= MAXIMUM_PORTAL_NODES || !store.Alive(entity)) return false;
 				if (std::find(entities.begin(), entities.end(), entity) != entities.end()) return false;
@@ -577,6 +581,7 @@ namespace engine::scene {
 				entities.push_back(entity);
 				const std::string held = body.Nodes.back().Key;
 				bool valid = true;
+				if (entity == playerScripts) return valid;
 				size_t childIndex = 0;
 				// A non-archivable child is runtime-made (a nameplate) and stays
 				// behind, as it does in a clone; the destination makes its own.
@@ -1081,6 +1086,12 @@ namespace engine::scene {
 				moving.FacingDirection
 			);
 		}
+		// This world's client code, as a join copies it.
+		(void)CloneChildrenInto(
+			store,
+			ServiceUnder(store, StarterPlayerOf(store), FindClass("StarterPlayerScripts")),
+			store.FindFirstChild(arrival.Player, PLAYER_SCRIPTS_NAME)
+		);
 		store.SetParent(arrival.Player, PlayersOf(store));
 		out = arrival;
 		return true;

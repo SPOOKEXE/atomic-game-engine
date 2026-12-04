@@ -105,7 +105,9 @@ namespace engine::scene {
 		ecs::Entity Humanoid;
 	};
 
-	// The host may explicitly retain components that belong only to this world's control state.
+	// Captures a player and its active character. `PlayerScripts` is copied
+	// empty. The host may explicitly retain components that belong only to
+	// this world's control state.
 	bool CapturePortalBody(
 		const ecs::Store &store,
 		ecs::Entity player,
@@ -126,7 +128,9 @@ namespace engine::scene {
 	bool ReadPortalBody(core::ByteReader &reader, PortalBodyCopy &out);
 	// Transforms copied poses and motion through a portal seam.
 	bool MapPortalBody(PortalBodyCopy &body, const PortalTransform &through, std::string &failure);
-	// Creates a destination subtree and returns its local entity handles.
+	// Creates a destination subtree and returns its local entity handles. An
+	// arriving player's `PlayerScripts` is filled from this world's
+	// `StarterPlayerScripts`, as a join fills it.
 	bool AdmitPortalBody(
 		ecs::Store &store, const PortalBodyCopy &body, PortalBodyArrival &out, std::string &failure
 	);
