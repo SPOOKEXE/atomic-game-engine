@@ -755,8 +755,8 @@ the change that gives it one.** A mirror seen inside another mirror is looked at
 from *that* mirror's camera rather than from the eye, so the rule has to compose
 - and it can only compose if it is a function. While it lived inside
 `AimSurfaceCameras`' walk over `ActiveCamera` there was exactly one viewer it
-could ever answer for, which is what drew the inner panes of
-`examples/MirrorDepth.luau` as flat tint.
+could ever answer for, which is what drew the inner panes of the three-pane
+chain in `examples/Mirrors-1-world.luau` as flat tint.
 
 Two shapes to refuse, and the reason is the same each time:
 
@@ -877,7 +877,8 @@ Three things hold it up, and two of them are only obvious once broken:
 
 - **The depth is part of a surface's signature.** A surface whose signature has not moved is not
   redrawn - so without this the measurement says "one deeper", nothing refreshes, the deeper level is
-  never drawn, and the next frame measures the same shallow answer. `MirrorCorridor.luau` sat at one
+  never drawn, and the next frame measures the same shallow answer. The facing-pane corridor in
+  `Mirrors-1-world.luau` sat at one
   level for ever. Found by running it.
 - **The probe is written back only where the pass actually ran.** Writing on a skipped frame says
   "nothing resolved" and throws away what the drawing frames worked out.

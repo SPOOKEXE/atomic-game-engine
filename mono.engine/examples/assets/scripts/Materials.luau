@@ -152,7 +152,8 @@ Lighting.PostProcessShader = postShader.Name
 -- The hall --------------------------------------------------------------
 
 -- Clear of a baseplate's top face at y = 0: coplanar surfaces resolve to
--- whichever one the draw order favours. See the note in Lighting.luau.
+-- whichever one the draw order favours. `scripts/demos/zfight-scan.sh` holds
+-- the control for that.
 local GROUND_LIFT = 0.01
 local STONE = Color3.fromRGB(74, 68, 62)
 local DARK_STONE = Color3.fromRGB(40, 37, 36)
