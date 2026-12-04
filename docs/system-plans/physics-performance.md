@@ -136,6 +136,19 @@ byte-identical; `test_physics`, `test_world`, `test_scene`,
    `NotArchivable` and a transfer leaves non-archivable children behind, as
    a clone does; the destination makes its own.
 
+9. **Sleep flags by merge** (`physics/src/Solve.cpp`, `solve-wake`). Bodies
+   and the resting list are both sorted by owner, so one merge replaces a
+   binary search per body. `physics.solve-wake` 2.0 to 1.3 ms.
+10. **`Store::MarkChangedWhere`** (`ecs`, used by `physics/src/Publish.cpp`).
+    Marks `T` on every kept row of the matching tables with one table lookup
+    per table; the marks, counters and changed-entity order equal
+    `MarkChanged` per row (`test_ecs` checks it). `publish-structural` 2.1 to
+    1.4 ms.
+11. **Carriers follow membership** (`replication/src/Authority.cpp`). For an
+    observed component the carrier list is rebuilt when its membership epoch
+    moves, not on every value write, so a Transform column written every tick
+    is not walked again. `Authority::FinishMany` 6.9 to 6.0 ms.
+
 ## Second round, same machine, A/B (ms per tick, ticks 20 to 300)
 
 Old binary is the tree after change 2; new is after change 7. Two
@@ -172,25 +185,23 @@ world (preferences with `"defaultWorlds": []`) measured 86.7 ms mean,
 
 ## Remaining work, largest first
 
-- **`physics.solve`, about 20 ms.** Already parallel by colour batches; its
-  serial parts (`solve-wake`, `solve-partition`, `solve-gather-index`, 1 to
-  2 ms each) and the `jobs.join` waits are what is left.
-- **`physics.index-dynamic`, about 7 ms.** About 4.8 ms is the bounded grid
-  build of 100,000 proxies; the parallel radix build measured no faster (see
-  above). An incremental update for bodies that stayed in their cells is the
-  next thing to try.
-- **`physics.continuous`, about 10 ms.** Events are now per island; `gather`
-  (3.5 to 5 ms, parallel) and the 1 cm pair reach that sweeps nearly every
-  pair in a moving pile remain. Changing the reach changes behaviour and
-  needs its own tests.
-- **`publish-structural`, 2.1 ms, serial.** One `MarkChanged<Transform>` per
-  moving body. A batched mark in `ecs::Store` (per table, not per entity)
-  would remove most of it; not done because it changes `Store.hpp`.
-- **`Authority::FinishMany`, about 7 ms in Play.** Carrier recompute for
-  `scene.Motion` (sleep moves bodies between tables every tick) and
-  `GatherChanged` 3.3 ms.
-- **Joining a 100,000 part world takes about 90 s** at the chunk rate (46 MB
-  snapshot). Not a frame cost now, but the client sees nothing until it
-  lands.
+- **`physics.solve`, about 18 ms.** The sweeps already run by island, by
+  colour or by spatial group with a serial border, eight dispatches a tick.
+  A struct-of-arrays, SIMD row layout is the next step and a rewrite of
+  `SweepRows`, not attempted here. Serial parts left: `solve-partition`
+  1.4 ms, `solve-gather-index` 1.2 ms (an `unordered_map` rebuilt per tick),
+  the wake pass 1.3 ms.
+- **`physics.index-dynamic`, about 7 ms.** `HashGrid::Refit` moves a proxy
+  only while it stays in the same cells and refuses otherwise, so an
+  incremental tick needs every one of 22,000 to 40,000 moving bodies to stay
+  in its cells, or the grid needs single-proxy insert and remove. The
+  parallel radix build measured no faster (see above).
+- **`physics.continuous.gather`, 3.5 to 5 ms**, already parallel; the cost
+  is the sweeps the 1 cm pair reach asks for, a behaviour change.
+- **Progressive join.** A joining client of StressPhysics waits about 90 s
+  for a 46 MB world blob, which `Replica` applies only once complete. Sending
+  nearby entities first needs the blob split into overlay slices ordered by
+  distance from the player (the `Preface` overlay path already applies a
+  partial slice) and the join to count as done per slice. Not started.
 - **`PhysicsTickRate`.** Solving below the tick rate lowers the mean, not
   the cost of a solving tick.
