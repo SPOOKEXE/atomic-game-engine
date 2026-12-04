@@ -2176,6 +2176,9 @@ end
 
 declare extern type GpuParticleField extends PVInstance with
 	Bounds: Vector3
+	read ContentShader: string
+	write ContentShader: string?
+	Effect: Enum_SurfaceEffect
 	Enabled: boolean
 	Layers: number
 	RequestedCount: number
@@ -2406,6 +2409,7 @@ declare extern type Attachment extends Instance with
 end
 
 declare extern type Material extends Instance with
+	Effect: Enum_SurfaceEffect
 	read Keywords: string
 	write Keywords: string?
 	read MaterialId: string
@@ -2563,9 +2567,12 @@ end
 declare extern type CloudCompute extends Instance with
 	CellSize: number
 	Color: Color3
+	read ContentShader: string
+	write ContentShader: string?
 	Cover: number
 	Density: number
 	Detail: number
+	Effect: Enum_SurfaceEffect
 	Enabled: boolean
 	Height: number
 	Seed: number
@@ -2608,6 +2615,7 @@ declare extern type PhysicalParticleField extends PVInstance with
 	Acceleration: Vector3
 	Bounds: Vector3
 	Color: Color3
+	Effect: Enum_SurfaceEffect
 	Enabled: boolean
 	Jitter: number
 	Lifetime: number
@@ -2618,6 +2626,8 @@ declare extern type PhysicalParticleField extends PVInstance with
 	Response: Enum_ParticleResponse
 	Restitution: number
 	Seed: number
+	read Shader: string
+	write Shader: string?
 	Source: Instance
 	SourceChannel: Enum_ParticleChannel
 	SourceScale: number
@@ -3243,7 +3253,10 @@ declare extern type ParticleEmitter extends Instance with
 	Additive: boolean
 	Brightness: number
 	Color: ColorSequence
+	read ContentShader: string
+	write ContentShader: string?
 	Drag: number
+	Effect: Enum_SurfaceEffect
 	EmissionDirection: Enum_NormalId
 	Enabled: boolean
 	FlipbookFramerate: NumberRange
@@ -3291,6 +3304,7 @@ declare extern type Beam extends Instance with
 	Color: ColorSequence
 	CurveSize0: number
 	CurveSize1: number
+	Effect: Enum_SurfaceEffect
 	Enabled: boolean
 	FaceCamera: boolean
 	read Texture: string
@@ -3308,6 +3322,7 @@ declare extern type Trail extends Instance with
 	Attachment0: Instance
 	Attachment1: Instance
 	Color: ColorSequence
+	Effect: Enum_SurfaceEffect
 	Enabled: boolean
 	Lifetime: number
 	MinLength: number
@@ -3601,6 +3616,8 @@ end
 
 declare extern type GuiButton extends GuiObject with
 	AutoButtonColor: boolean
+	Modal: boolean
+	Selected: boolean
 	function EmulateClick(self): ()
 	function VirtualLeftClick(self): ()
 	function VirtualLeftHold(self): ()
@@ -3690,8 +3707,6 @@ declare extern type ImageLabel extends GuiLabel with
 	ImageTransparency: number
 	ResampleMode: Enum_ResamplerMode
 	ScaleType: Enum_ScaleType
-	Modal: boolean
-	Selected: boolean
 	read Shader: string
 	write Shader: string?
 	SliceCenter: Rect
@@ -4131,6 +4146,7 @@ declare extern type Terrain extends Instance with
 	ViewDistance: number
 end
 
+declare extern type TerrainChunk extends MeshPart with
 end
 
 -- --- the bus services ------------------------------------------------------
@@ -4478,6 +4494,7 @@ export type NodeGraphGraph = {
 	MoveNode: (self: NodeGraphGraph, node: string, position: Vector2) -> (),
 	SetBypass: (self: NodeGraphGraph, node: string, bypassed: boolean) -> (),
 	SetCollapsed: (self: NodeGraphGraph, node: string, collapsed: boolean) -> (),
+	SetDisabled: (self: NodeGraphGraph, node: string, disabled: boolean) -> (),
 	Save: (self: NodeGraphGraph) -> string,
 	Load: (self: NodeGraphGraph, text: string) -> (),
 	PublishTo: (self: NodeGraphGraph, instance: Instance) -> (),
@@ -4628,11 +4645,11 @@ declare extern type NodeGraphService with
 	function RemoveNode(self, graph: NodeGraphHandle, node: string): boolean
 	function Link(self, graph: NodeGraphHandle, from: string, fromPort: string, to: string, toPort: string): ()
 	function Unlink(self, graph: NodeGraphHandle, from: string, fromPort: string, to: string, toPort: string): boolean
-	SetDisabled: (self: NodeGraphGraph, node: string, disabled: boolean) -> (),
 	function SetParam(self, graph: NodeGraphHandle, node: string, name: string, value: any): ()
 	function MoveNode(self, graph: NodeGraphHandle, node: string, x: number, y: number): ()
 	function SetBypass(self, graph: NodeGraphHandle, node: string, bypassed: boolean?): ()
 	function SetCollapsed(self, graph: NodeGraphHandle, node: string, collapsed: boolean?): ()
+	function SetDisabled(self, graph: NodeGraphHandle, node: string, disabled: boolean?): ()
 	function Save(self, graph: NodeGraphHandle): string
 	function Load(self, graph: NodeGraphHandle, text: string): ()
 	function OpenImageGraph(self, document: string): { Graph: NodeGraphHandle, Registry: NodeGraphHandle }
@@ -4759,7 +4776,6 @@ export type ProceduralOverride = { TargetId: string, Action: "Delete" } | {
 	Material: number,
 	SourceName: string,
 }
-	function SetDisabled(self, graph: NodeGraphHandle, node: string, disabled: boolean?): ()
 export type ProceduralProgress = {
 	Status: "Pending" | "Ready" | "Canceled" | "Failed" | "Published",
 	CandidateCells: number,

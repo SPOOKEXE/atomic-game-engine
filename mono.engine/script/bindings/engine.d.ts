@@ -2002,6 +2002,8 @@ declare interface VectorField3D extends PVInstance {
 
 declare interface GpuParticleField extends PVInstance {
 	Bounds: Vector3;
+	ContentShader: string;
+	Effect: Enum.SurfaceEffect;
 	Enabled: boolean;
 	Layers: number;
 	RequestedCount: number;
@@ -2201,6 +2203,7 @@ declare interface Attachment extends Instance {
 }
 
 declare interface Material extends Instance {
+	Effect: Enum.SurfaceEffect;
 	Keywords: string;
 	MaterialId: string;
 	MaterialTexture0: string;
@@ -2350,9 +2353,11 @@ declare interface AtmosphereProcedural extends AtmosphereComponent {
 declare interface CloudCompute extends Instance {
 	CellSize: number;
 	Color: Color3;
+	ContentShader: string;
 	Cover: number;
 	Density: number;
 	Detail: number;
+	Effect: Enum.SurfaceEffect;
 	Enabled: boolean;
 	Height: number;
 	Seed: number;
@@ -2395,6 +2400,7 @@ declare interface PhysicalParticleField extends PVInstance {
 	Acceleration: Vector3;
 	Bounds: Vector3;
 	Color: Color3;
+	Effect: Enum.SurfaceEffect;
 	Enabled: boolean;
 	Jitter: number;
 	Lifetime: number;
@@ -2405,6 +2411,7 @@ declare interface PhysicalParticleField extends PVInstance {
 	Response: Enum.ParticleResponse;
 	Restitution: number;
 	Seed: number;
+	Shader: string;
 	Source: Instance;
 	SourceChannel: Enum.ParticleChannel;
 	SourceScale: number;
@@ -3010,7 +3017,9 @@ declare interface ParticleEmitter extends Instance {
 	Additive: boolean;
 	Brightness: number;
 	Color: ColorSequence;
+	ContentShader: string;
 	Drag: number;
+	Effect: Enum.SurfaceEffect;
 	EmissionDirection: Enum.NormalId;
 	Enabled: boolean;
 	FlipbookFramerate: NumberRange;
@@ -3057,6 +3066,7 @@ declare interface Beam extends Instance {
 	Color: ColorSequence;
 	CurveSize0: number;
 	CurveSize1: number;
+	Effect: Enum.SurfaceEffect;
 	Enabled: boolean;
 	FaceCamera: boolean;
 	Texture: string;
@@ -3073,6 +3083,7 @@ declare interface Trail extends Instance {
 	Attachment0: Instance;
 	Attachment1: Instance;
 	Color: ColorSequence;
+	Effect: Enum.SurfaceEffect;
 	Enabled: boolean;
 	Lifetime: number;
 	MinLength: number;
@@ -3345,6 +3356,8 @@ declare interface NodeCanvasWidget extends GuiObject {
 
 declare interface GuiButton extends GuiObject {
 	AutoButtonColor: boolean;
+	Modal: boolean;
+	Selected: boolean;
 	EmulateClick(): void;
 	VirtualLeftClick(): void;
 	VirtualLeftHold(): void;
@@ -3424,8 +3437,6 @@ declare interface ImageLabel extends GuiLabel {
 	ImageColor3: Color3;
 	ImageRectOffset: Vector2;
 	ImageRectSize: Vector2;
-	Modal: boolean;
-	Selected: boolean;
 	ImageTransparency: number;
 	ResampleMode: Enum.ResamplerMode;
 	ScaleType: Enum.ScaleType;
@@ -3837,6 +3848,7 @@ declare interface Terrain extends Instance {
 	ViewDistance: number;
 }
 
+declare interface TerrainChunk extends MeshPart {
 }
 
 // --- the bus services ------------------------------------------------------
@@ -4163,6 +4175,7 @@ declare class NodeGraphGraph {
 	MoveNode(node: string, position: { X: number; Y: number }): void;
 	SetBypass(node: string, bypassed: boolean): void;
 	SetCollapsed(node: string, collapsed: boolean): void;
+	SetDisabled(node: string, disabled: boolean): void;
 	Save(): string;
 	Load(text: string): void;
 	PublishTo(instance: Instance): void;
@@ -4302,7 +4315,6 @@ declare interface NodeGraphService {
 	CreateRegistry(): NodeGraphHandle;
 	DefineType(registry: NodeGraphHandle, id: string, spec?: any): void;
 	DefineNode(registry: NodeGraphHandle, spec: any, evaluate?: any): void;
-	SetDisabled(node: string, disabled: boolean): void;
 	CreateGraph(registry: NodeGraphHandle): NodeGraphHandle;
 	AddNode(graph: NodeGraphHandle, def: string, params?: any, x?: number, y?: number, id?: string): string;
 	RemoveNode(graph: NodeGraphHandle, node: string): boolean;
@@ -4312,6 +4324,7 @@ declare interface NodeGraphService {
 	MoveNode(graph: NodeGraphHandle, node: string, x: number, y: number): void;
 	SetBypass(graph: NodeGraphHandle, node: string, bypassed?: boolean): void;
 	SetCollapsed(graph: NodeGraphHandle, node: string, collapsed?: boolean): void;
+	SetDisabled(graph: NodeGraphHandle, node: string, disabled?: boolean): void;
 	Save(graph: NodeGraphHandle): string;
 	Load(graph: NodeGraphHandle, text: string): void;
 	OpenImageGraph(document: string): { Graph: NodeGraphHandle; Registry: NodeGraphHandle };
@@ -4428,7 +4441,6 @@ interface ForestVillageConfiguration {
 }
 interface ProceduralSpline { Name: string; EntranceName: string; ControlX: number; ControlZ: number; }
 type ProceduralOverride = { TargetId: string; Action: "Delete" } | {
-	SetDisabled(graph: NodeGraphHandle, node: string, disabled?: boolean): void;
 	TargetId: string;
 	Action: "Replace";
 	X: number;

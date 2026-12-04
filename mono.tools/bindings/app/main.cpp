@@ -1987,10 +1987,10 @@ export type NodeGraphGraph = {
 	MoveNode: (self: NodeGraphGraph, node: string, position: Vector2) -> (),
 	SetBypass: (self: NodeGraphGraph, node: string, bypassed: boolean) -> (),
 	SetCollapsed: (self: NodeGraphGraph, node: string, collapsed: boolean) -> (),
+	SetDisabled: (self: NodeGraphGraph, node: string, disabled: boolean) -> (),
 	Save: (self: NodeGraphGraph) -> string,
 	Load: (self: NodeGraphGraph, text: string) -> (),
 	PublishTo: (self: NodeGraphGraph, instance: Instance) -> (),
-	SetDisabled: (self: NodeGraphGraph, node: string, disabled: boolean) -> (),
 	Commit: (self: NodeGraphGraph) -> (),
 	-- Image graphs: export, commit, outputs, named inputs, bindings, precision.
 	ToImageDocument: (self: NodeGraphGraph) -> string,
@@ -2142,10 +2142,10 @@ declare extern type NodeGraphService with
 	function MoveNode(self, graph: NodeGraphHandle, node: string, x: number, y: number): ()
 	function SetBypass(self, graph: NodeGraphHandle, node: string, bypassed: boolean?): ()
 	function SetCollapsed(self, graph: NodeGraphHandle, node: string, collapsed: boolean?): ()
+	function SetDisabled(self, graph: NodeGraphHandle, node: string, disabled: boolean?): ()
 	function Save(self, graph: NodeGraphHandle): string
 	function Load(self, graph: NodeGraphHandle, text: string): ()
 	function OpenImageGraph(self, document: string): { Graph: NodeGraphHandle, Registry: NodeGraphHandle }
-	function SetDisabled(self, graph: NodeGraphHandle, node: string, disabled: boolean?): ()
 	function WriteImageGraph(self, graph: NodeGraphHandle): string
 	function NewImageGraph(self): { Graph: NodeGraphHandle, Registry: NodeGraphHandle }
 	function ImageOutputs(self, graph: NodeGraphHandle): any
@@ -5282,6 +5282,7 @@ declare class NodeGraphGraph {
 	MoveNode(node: string, position: { X: number; Y: number }): void;
 	SetBypass(node: string, bypassed: boolean): void;
 	SetCollapsed(node: string, collapsed: boolean): void;
+	SetDisabled(node: string, disabled: boolean): void;
 	Save(): string;
 	Load(text: string): void;
 	PublishTo(instance: Instance): void;
@@ -5301,7 +5302,6 @@ declare class NodeGraphGraph {
 	GetPrecision(): string;
 	BeginImage(output?: string): NodeGraphImageRun;
 	BeginImageNode(node: string): NodeGraphImageRun;
-	SetDisabled(node: string, disabled: boolean): void;
 	ReadImage(output?: string): NodeGraphImage;
 	ReadNode(node: string): NodeGraphImage;
 	ClearCache(): void;
@@ -5431,6 +5431,7 @@ declare interface NodeGraphService {
 	MoveNode(graph: NodeGraphHandle, node: string, x: number, y: number): void;
 	SetBypass(graph: NodeGraphHandle, node: string, bypassed?: boolean): void;
 	SetCollapsed(graph: NodeGraphHandle, node: string, collapsed?: boolean): void;
+	SetDisabled(graph: NodeGraphHandle, node: string, disabled?: boolean): void;
 	Save(graph: NodeGraphHandle): string;
 	Load(graph: NodeGraphHandle, text: string): void;
 	OpenImageGraph(document: string): { Graph: NodeGraphHandle; Registry: NodeGraphHandle };
@@ -5450,7 +5451,6 @@ declare interface NodeGraphService {
 	ImageKinds(): any[];
 	BeginImageRun(graph: NodeGraphHandle, target?: string, node?: boolean): NodeGraphHandle;
 	StepImageRun(run: NodeGraphHandle, count?: number): any;
-	SetDisabled(graph: NodeGraphHandle, node: string, disabled?: boolean): void;
 	ImageRunProgress(run: NodeGraphHandle): any;
 	ReadImageRun(run: NodeGraphHandle, node?: string): ArrayBuffer;
 	OpenProcedural(): { Graph: NodeGraphHandle; Registry: NodeGraphHandle };

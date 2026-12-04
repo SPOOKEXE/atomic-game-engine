@@ -251,6 +251,8 @@
 			"tags": [],
 			"members": [
 				{"kind":"property","name":"Bounds","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"},
+				{"kind":"property","name":"ContentShader","type":"string","writable":true,"valueType":"Name","storage":"structural"},
+				{"kind":"property","name":"Effect","type":"Enum.SurfaceEffect","writable":true,"valueType":"Enum.SurfaceEffect","storage":"structural"},
 				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Layers","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"RequestedCount","type":"number","writable":true,"valueType":"int32","storage":"field"},
@@ -516,6 +518,7 @@
 			"superclass": "Instance",
 			"tags": [],
 			"members": [
+				{"kind":"property","name":"Effect","type":"Enum.SurfaceEffect","writable":true,"valueType":"Enum.SurfaceEffect","storage":"structural"},
 				{"kind":"property","name":"Keywords","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"MaterialId","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"MaterialTexture0","type":"string","writable":true,"valueType":"Name","storage":"field"},
@@ -762,9 +765,11 @@
 			"members": [
 				{"kind":"property","name":"CellSize","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Color","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"ContentShader","type":"string","writable":true,"valueType":"Name","storage":"structural"},
 				{"kind":"property","name":"Cover","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Density","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Detail","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Effect","type":"Enum.SurfaceEffect","writable":true,"valueType":"Enum.SurfaceEffect","storage":"structural"},
 				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Height","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Seed","type":"number","writable":true,"valueType":"int32","storage":"field"},
@@ -819,6 +824,7 @@
 				{"kind":"property","name":"Acceleration","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"},
 				{"kind":"property","name":"Bounds","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"},
 				{"kind":"property","name":"Color","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"Effect","type":"Enum.SurfaceEffect","writable":true,"valueType":"Enum.SurfaceEffect","storage":"structural"},
 				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Jitter","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Lifetime","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -829,6 +835,7 @@
 				{"kind":"property","name":"Response","type":"Enum.ParticleResponse","writable":true,"valueType":"Enum.ParticleResponse","storage":"field"},
 				{"kind":"property","name":"Restitution","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Seed","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"Shader","type":"string","writable":true,"valueType":"Name","storage":"structural"},
 				{"kind":"property","name":"Source","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
 				{"kind":"property","name":"SourceChannel","type":"Enum.ParticleChannel","writable":true,"valueType":"Enum.ParticleChannel","storage":"field"},
 				{"kind":"property","name":"SourceScale","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -1670,7 +1677,9 @@
 				{"kind":"property","name":"Additive","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Brightness","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Color","type":"ColorSequence","writable":true,"valueType":"ColorSequence","storage":"field"},
+				{"kind":"property","name":"ContentShader","type":"string","writable":true,"valueType":"Name","storage":"structural"},
 				{"kind":"property","name":"Drag","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Effect","type":"Enum.SurfaceEffect","writable":true,"valueType":"Enum.SurfaceEffect","storage":"structural"},
 				{"kind":"property","name":"EmissionDirection","type":"Enum.NormalId","writable":true,"valueType":"Enum.NormalId","storage":"field"},
 				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"FlipbookFramerate","type":"NumberRange","writable":true,"valueType":"NumberRange","storage":"field"},
@@ -1721,6 +1730,7 @@
 				{"kind":"property","name":"Color","type":"ColorSequence","writable":true,"valueType":"ColorSequence","storage":"field"},
 				{"kind":"property","name":"CurveSize0","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"CurveSize1","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Effect","type":"Enum.SurfaceEffect","writable":true,"valueType":"Enum.SurfaceEffect","storage":"structural"},
 				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"FaceCamera","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Texture","type":"string","writable":true,"valueType":"Name","storage":"field"},
@@ -1741,6 +1751,7 @@
 				{"kind":"property","name":"Attachment0","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
 				{"kind":"property","name":"Attachment1","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
 				{"kind":"property","name":"Color","type":"ColorSequence","writable":true,"valueType":"ColorSequence","storage":"field"},
+				{"kind":"property","name":"Effect","type":"Enum.SurfaceEffect","writable":true,"valueType":"Enum.SurfaceEffect","storage":"structural"},
 				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Lifetime","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"MinLength","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -2130,6 +2141,8 @@
 			"members": [
 				{"kind":"property","name":"AutoButtonColor","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"method","name":"EmulateClick","parameters":[],"returns":"()"},
+				{"kind":"property","name":"Modal","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Selected","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"method","name":"VirtualLeftClick","parameters":[],"returns":"()"},
 				{"kind":"method","name":"VirtualLeftHold","parameters":[],"returns":"()"},
 				{"kind":"method","name":"VirtualLeftRelease","parameters":[],"returns":"()"},
@@ -2188,8 +2201,6 @@
 		{
 			"name": "GuiLabel",
 			"superclass": "GuiObject",
-				{"kind":"property","name":"Modal","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
-				{"kind":"property","name":"Selected","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 			"tags": ["NotCreatable","Abstract","NotBrowsable"],
 			"members": []
 		},
@@ -2838,6 +2849,12 @@
 				{"kind":"property","name":"VerticalExtent","type":"number","writable":true,"valueType":"float","storage":"computed"},
 				{"kind":"property","name":"ViewDistance","type":"number","writable":true,"valueType":"float","storage":"computed"}
 			]
+		},
+		{
+			"name": "TerrainChunk",
+			"superclass": "MeshPart",
+			"tags": ["NotCreatable","NotBrowsable","RuntimeLocal"],
+			"members": []
 		}
 	],
 	"datatypes": [
@@ -3343,6 +3360,7 @@
 				{"kind":"method","name":"Save","parameters":[{"name":"graph","type":"number"}],"returns":"string"},
 				{"kind":"method","name":"SetBypass","parameters":[{"name":"graph","type":"number"},{"name":"node","type":"string"},{"name":"bypassed","type":"boolean?"}],"returns":"()"},
 				{"kind":"method","name":"SetCollapsed","parameters":[{"name":"graph","type":"number"},{"name":"node","type":"string"},{"name":"collapsed","type":"boolean?"}],"returns":"()"},
+				{"kind":"method","name":"SetDisabled","parameters":[{"name":"graph","type":"number"},{"name":"node","type":"string"},{"name":"disabled","type":"boolean?"}],"returns":"()"},
 				{"kind":"method","name":"SetHook","parameters":[{"name":"runner","type":"number"},{"name":"name","type":"string"},{"name":"hook","type":"any?"}],"returns":"()"},
 				{"kind":"method","name":"SetImageOutput","parameters":[{"name":"graph","type":"number"},{"name":"name","type":"string"},{"name":"node","type":"string"},{"name":"options","type":"any?"}],"returns":"()"},
 				{"kind":"method","name":"SetImageParameter","parameters":[{"name":"graph","type":"number"},{"name":"name","type":"string"},{"name":"value","type":"any"}],"returns":"()"},
@@ -3418,7 +3436,6 @@
 		{
 			"name": "PointerSignal",
 			"tags": ["Signal"],
-				{"kind":"method","name":"SetDisabled","parameters":[{"name":"graph","type":"number"},{"name":"node","type":"string"},{"name":"disabled","type":"boolean?"}],"returns":"()"},
 			"members": [
 				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(x: number, y: number) -> ()"}],"returns":"RBXScriptConnection"},
 				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(x: number, y: number) -> ()"}],"returns":"RBXScriptConnection"}
@@ -6152,6 +6169,7 @@
 				{"name":"Save","type":"(self: NodeGraphGraph) -> string"},
 				{"name":"SetBypass","type":"(self: NodeGraphGraph, node: string, bypassed: boolean) -> ()"},
 				{"name":"SetCollapsed","type":"(self: NodeGraphGraph, node: string, collapsed: boolean) -> ()"},
+				{"name":"SetDisabled","type":"(self: NodeGraphGraph, node: string, disabled: boolean) -> ()"},
 				{"name":"SetOutput","type":"(self: NodeGraphGraph, name: string, node: string, options: { Format: (\"r16f\" | \"rgba16f\" | \"rgba8\")?, Space: (\"linear\" | \"srgb\")? }?) -> ()"},
 				{"name":"SetParam","type":"(self: NodeGraphGraph, node: string, name: string, value: any) -> ()"},
 				{"name":"SetParameter","type":"(self: NodeGraphGraph, name: string, default: Color3 | boolean | number | string) -> ()"},
@@ -6339,7 +6357,6 @@
 				{"name":"Domain","type":"string"},
 				{"name":"Graph","type":"NodeGraphGraph"},
 				{"name":"Output","type":"(self: NodeGraphRunner, node: string, port: string) -> any"},
-				{"name":"SetDisabled","type":"(self: NodeGraphGraph, node: string, disabled: boolean) -> ()"},
 				{"name":"PostCompute","type":"NodeGraphSignal"},
 				{"name":"PostNode","type":"NodeGraphSignal"},
 				{"name":"PostRun","type":"NodeGraphSignal"},
