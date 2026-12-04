@@ -6,6 +6,7 @@
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/content/ContentEffect.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/scene/environment/VectorField.hpp>
 
@@ -759,6 +760,7 @@ namespace engine::effects {
 		store.Observe<scene::VectorField2D>();
 		store.Observe<scene::VectorField3D>();
 		store.Observe<ecs::Hierarchy>();
+		store.Observe<scene::ContentEffect>();
 	}
 
 	namespace {
@@ -873,8 +875,9 @@ namespace engine::effects {
 
 	namespace {
 		// Folds the authored fields `render::CollectParticleBatches` copies into
-		// a batch. Keep the two lists the same.
-		uint64_t BatchKeyOf(const ParticleEmitter &emitter) {
+		// a batch, the emitter's `scene::ContentEffect` grade among them. Keep the
+		// two lists the same.
+		uint64_t BatchKeyOf(const ParticleEmitter &emitter, scene::SurfaceEffect effect) {
 			uint64_t key = 0xcbf29ce484222325ull;
 			const auto fold = [&key](uint64_t value) {
 				key ^= value;
@@ -888,6 +891,7 @@ namespace engine::effects {
 			fold(static_cast<uint64_t>(emitter.Orientation));
 			fold(emitter.Additive ? 1u : 0u);
 			fold(emitter.SoftParticles ? 1u : 0u);
+			fold(static_cast<uint64_t>(effect));
 			return key;
 		}
 	}
@@ -923,6 +927,7 @@ namespace engine::effects {
 			system->VectorField3DChangeVersion = store.ComponentChangeVersion<scene::VectorField3D>();
 			system->HierarchyChangeVersion = store.ComponentChangeVersion<ecs::Hierarchy>();
 			system->EmitterChangeVersion = store.ComponentChangeVersion<ParticleEmitter>();
+			system->ContentEffectChangeVersion = store.ComponentChangeVersion<scene::ContentEffect>();
 			system->EmitterSlotChangeVersion = store.ComponentChangeVersion<EmitterSlot>();
 			system->Statistics.EmitterClaimAttempts = 0;
 			system->EmitterRows = 0;
@@ -1085,7 +1090,7 @@ namespace engine::effects {
 						if (slot->Index == NO_SLOT || slot->Index >= system->Blocks.size()) {
 							return;
 						}
-						const uint64_t batchKey = BatchKeyOf(emitter);
+						const uint64_t batchKey = BatchKeyOf(emitter, scene::ContentEffectOf(store, entity));
 						if (system->BatchKeys[slot->Index] != batchKey) {
 							system->BatchKeys[slot->Index] = batchKey;
 							layoutChanged = true;
@@ -1129,6 +1134,24 @@ namespace engine::effects {
 				);
 			}
 		}
+		bool gradesChanged = false;
+		// A grade written on an emitter changes its batch and nothing it simulates.
+		VisitWrittenSince<const scene::ContentEffect>(
+			store,
+			system->ContentEffectChangeVersion,
+			[&](ecs::Entity entity, const scene::ContentEffect &effect) {
+				const ParticleEmitter *emitter = store.Get<ParticleEmitter>(entity);
+				const EmitterSlot *slot = store.Get<EmitterSlot>(entity);
+				if (emitter == nullptr || slot == nullptr || slot->Index >= system->BatchKeys.size()) return;
+				const uint64_t batchKey = BatchKeyOf(*emitter, effect.Effect);
+				if (system->BatchKeys[slot->Index] != batchKey) {
+					system->BatchKeys[slot->Index] = batchKey;
+					layoutChanged = true;
+					gradesChanged = true;
+				}
+			}
+		);
+
 		const uint64_t slotChangeVersion = store.ComponentChangeVersion<EmitterSlot>();
 		const bool queuedOperations = system->EmitterSlotChangeVersion != slotChangeVersion;
 
@@ -1138,7 +1161,7 @@ namespace engine::effects {
 			emitterRows = store.CountMatching<EmitterSlot>();
 		}
 		const bool explicitlyRequested = std::exchange(system->RefreshRequested, false);
-		if (changedEmitters == 0 && !emitterHierarchyChanged && movedParents.empty() &&
+		if (changedEmitters == 0 && !gradesChanged && !emitterHierarchyChanged && movedParents.empty() &&
 			changedFields.empty() && !catalogueChanged && !activationChanged && !retryRefused &&
 			!queuedOperations && !explicitlyRequested && emitterRows == system->EmitterRows) {
 			return system->Statistics.Blocks;
@@ -1451,14 +1474,14 @@ namespace engine::effects {
 					system->SpawnStates[reused] = spawnState;
 					system->RuntimeStates[reused] = runtime;
 					system->FrameParents[reused] = parent;
-					system->BatchKeys[reused] = BatchKeyOf(*emitter);
+					system->BatchKeys[reused] = BatchKeyOf(*emitter, scene::ContentEffectOf(store, entity));
 				} else {
 					slot.Index = static_cast<uint32_t>(system->Blocks.size());
 					system->Blocks.push_back(block);
 					system->SpawnStates.push_back(spawnState);
 					system->RuntimeStates.push_back(runtime);
 					system->FrameParents.push_back(parent);
-					system->BatchKeys.push_back(BatchKeyOf(*emitter));
+					system->BatchKeys.push_back(BatchKeyOf(*emitter, scene::ContentEffectOf(store, entity)));
 				}
 				if (system->DeviceStepped && !runtime.Enabled) {
 					system->RuntimeStates[slot.Index].DeviceRetiring = true;

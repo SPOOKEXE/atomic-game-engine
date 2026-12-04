@@ -1,4 +1,6 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "surface-effect.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 0) uniform sampler2D sourceImage;
@@ -61,6 +63,12 @@ void main() {
 	}
 	cloud = total > .000001 ? cloud / total : vec4(0.0, 0.0, 0.0, 1.0);
 	float transmittance = clamp(cloud.a, 0.0, 1.0);
+	// CloudDisplacement.w is the cloud's grade, over its own colour (radiance
+	// over coverage) so thin edges grade like the core. Grain holds still,
+	// since temporal history would smear a moving one.
+	float coverage = 1.0 - transmittance;
+	if (pass.CloudDisplacement.w > 0.5 && coverage > 0.0001)
+		cloud.rgb = ContentGrade(cloud.rgb / coverage, vec2(pixel), pass.CloudDisplacement.w, 0.0) * coverage;
 	imageStore(outputImage, pixel, vec4(cloud.rgb + scene.rgb * transmittance,
 		1.0 - (1.0 - scene.a) * transmittance));
 }

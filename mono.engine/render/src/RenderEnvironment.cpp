@@ -320,6 +320,7 @@ namespace engine::render {
 		if (modes.Clouds != 0) {
 			signature = Fold(signature, environment.CloudLayer);
 			signature = Fold(signature, cloudCompute);
+			signature = scene::MixSignature(signature, static_cast<uint64_t>(environment.CloudEffect));
 			if (environment.HasWeatherCompute) {
 				signature = Fold(signature, environment.Weather.Coverage);
 				signature = Fold(signature, environment.Weather.WindMetresPerSecond);
@@ -405,7 +406,13 @@ namespace engine::render {
 					std::clamp(airCompute.Samples, 1u, 64u),
 					std::clamp(cloudCompute.Steps, 1u, 64u),
 				},
-			.Shaders = glm::uvec4{shaders.Skybox, shaders.Atmosphere, shaders.Clouds, 0u},
+			// w: the cloud's `scene::SurfaceEffect` grade.
+			.Shaders = glm::uvec4{
+				shaders.Skybox,
+				shaders.Atmosphere,
+				shaders.Clouds,
+				static_cast<uint32_t>(environment.CloudEffect)
+			},
 		};
 
 		SDL_GPUStorageTextureReadWriteBinding destination{};

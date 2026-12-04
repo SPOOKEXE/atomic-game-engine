@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 
 #include "udim.glsl"
+#include "surface-effect.glsl"
 
 // The engine's cel shader: the same light, quantised into bands.
 //
@@ -129,5 +130,6 @@ void main() {
 	vec3 lit = albedo *
 		(lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * sky + lighting.Direct.rgb * banded);
 	vec3 colour = mix(lit, albedo, edge);
-	outColour = vec4(mix(colour, lighting.FogColour.rgb, FogFactor()), alpha);
+	vec3 fogged = mix(colour, lighting.FogColour.rgb, FogFactor());
+	outColour = vec4(ContentGrade(fogged, gl_FragCoord.xy, ContentEffectOf(inAppearance), lighting.Mirror.y), alpha);
 }

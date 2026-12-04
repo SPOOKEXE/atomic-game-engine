@@ -121,6 +121,7 @@ namespace engine::scene {
 			instance.Alpha = appearance->Mode;
 			instance.AlphaCutoff = appearance->AlphaCutoff;
 			instance.Resample = appearance->Resample;
+			instance.Effect = appearance->Effect;
 		}
 
 		instance.TagMask = tags != nullptr ? tags->Mask : 0u;

@@ -8,11 +8,13 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/effects/ParticleSystem.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
+#include <engine/scene/Attachments.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -332,6 +334,25 @@ TEST_CASE("an empty world publishes an empty reusable particle snapshot", "[rend
 	CHECK_FALSE(frame.SourceWorld.IsValid());
 	CHECK(engine::render::CollectParticleBatches(store, frame) == 0);
 	CHECK(frame.Revision == 2);
+}
+
+TEST_CASE("an emitter's grade reaches its particle batch", "[render][presentation][effects]") {
+	engine::effects::RegisterEffectClasses();
+	engine::ecs::Store store("graded-particles");
+	engine::effects::InstallParticles(store, 4096);
+	const engine::ecs::Entity part = engine::scene::MakePart(store, engine::scene::PartDesc{});
+	const engine::ecs::Entity emitter =
+		store.CreateInstance(engine::ecs::Classes::Find(Name("ParticleEmitter")));
+	REQUIRE(store.SetParent(emitter, part));
+	const Name thermal("Thermal");
+	REQUIRE(store.SetProperty(emitter, Name("Effect"), &thermal, sizeof(thermal)));
+
+	engine::scene::ResolveAttachments(store);
+	engine::effects::RefreshEmitters(store);
+	engine::effects::StepParticles(store, 1.0f / 60.0f);
+	engine::render::ParticleFrame frame;
+	REQUIRE(engine::render::CollectParticleBatches(store, frame) == 1);
+	CHECK(frame.Batches.front().Effect == engine::scene::SurfaceEffect::Thermal);
 }
 
 TEST_CASE("fully transparent parts never enter the resident draw list", "[render][presentation]") {

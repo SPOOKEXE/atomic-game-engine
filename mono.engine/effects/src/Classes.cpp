@@ -8,6 +8,7 @@
 #include <engine/effects/Registration.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/scene/Part.hpp>
+#include <engine/scene/content/ContentEffect.hpp>
 
 #include <algorithm>
 #include <array>
@@ -452,7 +453,9 @@ namespace engine::effects {
 			);
 			ecs::Classes::Computed(texture, EnumProperty<Texture, &Texture::Face, NormalIdEnum>("Face"));
 
+			ecs::Classes::Computed(emitter, scene::ContentEffectProperty());
 			TagDeclaredProperties(emitter, core::Name("Particles"));
+			TagProperty(emitter, "Effect", "Rendering");
 			for (const std::string_view property : {"Color", "Transparency", "Texture"})
 				TagProperty(emitter, property, "Appearance");
 			TagProperty(emitter, "Enabled", "Behavior");

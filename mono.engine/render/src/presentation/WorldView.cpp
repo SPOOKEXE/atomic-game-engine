@@ -13,6 +13,7 @@
 #include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/content/ContentEffect.hpp>
 #include <engine/scene/content/MaterialLayers.hpp>
 #include <engine/scene/content/Materials.hpp>
 #include <engine/scene/content/RenderPasses.hpp>
@@ -427,6 +428,7 @@ namespace engine::render {
 					packet.Frame = transform.Frame;
 					packet.ForceField = scene::ResolveVectorField(store, instance);
 					packet.Source = instance;
+					packet.Effect = scene::ContentEffectOf(store, instance);
 					packet.DefinitionRevision = fieldDefinitionRevision;
 					packet.Seconds = time.Elapsed;
 					fieldCollected = true;

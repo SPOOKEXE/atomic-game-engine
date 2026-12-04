@@ -3,6 +3,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/content/ContentEffect.hpp>
 #include <engine/scene/content/MaterialLayers.hpp>
 #include <engine/scene/content/Materials.hpp>
 
@@ -127,6 +128,7 @@ namespace engine::scene {
 					// nowhere to put an answer that differs per world.
 					const MaterialMaps asset = ColourMapOf(store, material.Asset);
 					appearance->Shader = material.Shader.IsValid() ? material.Shader : asset.Shader;
+					appearance->Effect = ContentEffectOf(store, entity);
 					// The asset's values, then the instance's over them.
 					appearance->SharedTexture0 =
 						material.MaterialTexture0.IsValid() ? material.MaterialTexture0 : asset.Texture0;
@@ -211,6 +213,7 @@ namespace engine::scene {
 					// by that material's shader, which is the one thing about it
 					// still visible after the textures had gone.
 					appearance->Shader = core::Name{};
+					appearance->Effect = SurfaceEffect::None;
 					appearance->SharedTexture0 = core::Name{};
 					appearance->SharedTexture1 = core::Name{};
 					std::fill(

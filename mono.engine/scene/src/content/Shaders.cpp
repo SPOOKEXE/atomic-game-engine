@@ -5,6 +5,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/content/ContentEffect.hpp>
 #include <engine/scene/content/MaterialGraphs.hpp>
 #include <engine/scene/content/MaterialLayers.hpp>
 #include <engine/scene/content/RenderPasses.hpp>
@@ -405,6 +406,9 @@ namespace engine::scene {
 		// than what it holds - the header carries the argument.
 		store.Each<const MaterialRef>([&out](ecs::Entity, const MaterialRef &material) {
 			if (material.Shader.IsValid()) out.push_back(material.Shader);
+		});
+		store.Each<const ContentEffect>([&out](ecs::Entity, const ContentEffect &effect) {
+			if (effect.Shader.IsValid()) out.push_back(effect.Shader);
 		});
 		if (const LayeredShaders *layered = store.Resource<LayeredShaders>())
 			for (const auto &[id, surface] : layered->Surfaces)

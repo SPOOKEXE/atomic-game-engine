@@ -607,6 +607,7 @@ namespace engine::effects {
 		// independent of the number of quiet entities carrying those components.
 		//@{
 		uint64_t EmitterChangeVersion = 0;
+		uint64_t ContentEffectChangeVersion = 0;
 		uint64_t EmitterSlotChangeVersion = 0;
 		uint64_t TransformChangeVersion = 0;
 		uint64_t AttachmentChangeVersion = 0;

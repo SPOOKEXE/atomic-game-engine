@@ -164,6 +164,7 @@ namespace engine::render {
 			uint64_t Seen = 0;
 			scene::AlphaMode Alpha = scene::AlphaMode::Opaque;
 			scene::SurfaceResampleMode Resample = scene::SurfaceResampleMode::Default;
+			scene::SurfaceEffect Effect = scene::SurfaceEffect::None;
 			bool Occupied = false;
 			bool Dirty = false;
 			bool SourceKnown = false;

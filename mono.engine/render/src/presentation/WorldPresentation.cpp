@@ -31,6 +31,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/content/ContentEffect.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
 #include <engine/scene/environment/LightEmitter.hpp>
 #include <engine/scene/environment/LocalLight.hpp>
@@ -1631,6 +1632,7 @@ namespace engine::render {
 				batch.Additive = emitter.Additive;
 				batch.WorldUp = emitter.Orientation == effects::ParticleOrientation::FacingCameraWorldUp;
 				batch.SoftParticles = emitter.SoftParticles;
+				batch.Effect = scene::ContentEffectOf(store, entity);
 				frame.Batches.push_back(batch);
 			}
 		);

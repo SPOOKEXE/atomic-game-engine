@@ -325,6 +325,7 @@ TEST_CASE("alpha mode and cutoff share one pinned resident word", "[render][inst
 	instance.Alpha = engine::scene::AlphaMode::Transparency;
 	instance.AlphaCutoff = 0.25f;
 	instance.Resample = engine::scene::SurfaceResampleMode::Pixelated;
+	instance.Effect = engine::scene::SurfaceEffect::Swirl;
 	instance.SurfaceColour = {0.2f, 0.4f, 0.8f};
 	instance.EmissiveTint = {1.0f, 0.25f, 0.1f};
 	instance.EmissiveStrength = 4.0f;
@@ -332,6 +333,8 @@ TEST_CASE("alpha mode and cutoff share one pinned resident word", "[render][inst
 	CHECK(UnpackAlphaMode(row.Appearance) == instance.Alpha);
 	CHECK(UnpackAlphaCutoff(row.Appearance) == Approx(instance.AlphaCutoff).margin(1.0f / 255.0f));
 	CHECK(UnpackResampleMode(row.Appearance) == instance.Resample);
+	// The grade rides above the other three, where the shaders read it.
+	CHECK(engine::render::UnpackSurfaceEffect(row.Appearance) == instance.Effect);
 	const glm::vec4 surface = UnpackColour(row.SurfaceColour);
 	CHECK(surface.r == Approx(instance.SurfaceColour.R).margin(1.0f / 255.0f));
 	CHECK(surface.g == Approx(instance.SurfaceColour.G).margin(1.0f / 255.0f));

@@ -193,6 +193,10 @@ namespace engine::scene {
 		AlphaMode Alpha = AlphaMode::Opaque;
 		// Texture filtering override copied from the surface appearance.
 		SurfaceResampleMode Resample = SurfaceResampleMode::Default;
+		// The grade applied to this instance's final colour, from
+		// `SurfaceAppearance::Effect` or a physical particle field's
+		// `ContentEffect`.
+		SurfaceEffect Effect = SurfaceEffect::None;
 
 		// First transform in the view's flat skinning palette. Meaningful only
 		// when `SkinCount` is non-zero.

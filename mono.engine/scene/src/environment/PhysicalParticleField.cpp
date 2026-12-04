@@ -3,6 +3,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/content/ContentEffect.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 
 #include <algorithm>
@@ -67,6 +68,9 @@ namespace engine::scene {
 		for (const PhysicalParticleRecord &record : world->Records) {
 			const float alpha = std::clamp(record.Alpha, 0.0f, 1.0f);
 			const float half = record.Settings.Radius;
+			// One lookup per field: every particle of it wears the same shader and grade.
+			const core::Name shader = ContentShaderOf(store, record.Field);
+			const SurfaceEffect effect = ContentEffectOf(store, record.Field);
 			for (const PhysicalParticle &particle : record.Particles) {
 				const auto lerp = [&](int axis) {
 					const double from = static_cast<double>(particle.Previous[axis]) / Q16;
@@ -85,6 +89,8 @@ namespace engine::scene {
 				row.SurfaceColour = record.Settings.Colour;
 				row.Mesh = SPHERE;
 				row.CastShadow = false;
+				row.Shader = shader;
+				row.Effect = effect;
 				// The field names the slot and the particle its form, so each
 				// particle keeps one resident row while it lives.
 				row.Source = record.Field.Id;

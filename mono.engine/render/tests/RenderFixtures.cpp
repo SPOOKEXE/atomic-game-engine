@@ -1908,6 +1908,33 @@ TEST_CASE("an authored surface keeps the part's ids and mesh coordinates", "[ren
 	}
 }
 
+TEST_CASE("a part's grade reaches the engine and authored surface paths", "[render][gpu][material][.]") {
+	PlaneScene plane(core::Name("fixture.white"));
+	const auto assembled = render::AssembleShader(
+		"plain", "void Surface(SurfaceInput i, inout SurfaceOutput o) { o.Albedo = vec3(0.8); }\n", {}
+	);
+	REQUIRE(assembled.Error.empty());
+	render::ShaderCompiler compiler;
+	const auto forward = compiler.Compile(assembled.Forward, render::ShaderStage::Fragment, "plain");
+	const auto gbuffer = compiler.Compile(assembled.GBuffer, render::ShaderStage::Fragment, "plain");
+	REQUIRE_FALSE(forward.Failed);
+	REQUIRE_FALSE(gbuffer.Failed);
+	REQUIRE(plane.Fixture.Render.AddMaterialShader(core::Name("plain"), forward.SpirV, {}, gbuffer.SpirV));
+	const uint32_t x = plane.Target.Width / 2, y = plane.Target.Height / 2;
+	for (const core::Name shader : {core::Name{}, core::Name("plain")}) {
+		INFO("shader " << shader.Text());
+		plane.Surface.Shader = shader;
+		plane.Surface.Effect = scene::SurfaceEffect::None;
+		const auto ungraded = plane.At(plane.Capture(), x, y);
+		CHECK(std::abs(ungraded[0] - ungraded[1]) < 24);
+		// Night vision is the unambiguous grade: green well above the others.
+		plane.Surface.Effect = scene::SurfaceEffect::NightVision;
+		const auto graded = plane.At(plane.Capture(), x, y);
+		CHECK(graded[1] > graded[0] + 40);
+		CHECK(graded[1] > graded[2] + 40);
+	}
+}
+
 TEST_CASE("authored parameters and textures come from the part", "[render][gpu][material][.]") {
 	PlaneScene plane(core::Name("fixture.white"));
 	const std::string source =

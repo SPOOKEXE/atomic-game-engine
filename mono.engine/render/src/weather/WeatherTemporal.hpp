@@ -58,6 +58,8 @@ namespace engine::render {
 		glm::mat4 PreviousViewProjection{1.0f};
 		glm::vec4 Eye{};
 		glm::vec4 PreviousEye{};
+		// xyz: cloud travel since the accepted history. w: the drawn cloud's
+		// `scene::SurfaceEffect` grade, applied by `weather-reconstruct.comp`.
 		glm::vec4 CloudDisplacement{};
 		glm::vec4 Limits{.85f, .02f, 2.0f, .1f};
 		glm::uvec4 Extents{};

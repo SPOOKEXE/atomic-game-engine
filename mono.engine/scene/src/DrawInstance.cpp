@@ -136,7 +136,8 @@ namespace engine::scene {
 			c = MixSignature(
 				c,
 				Pair(
-					static_cast<uint32_t>(instance.Alpha) | (static_cast<uint32_t>(instance.Resample) << 8u),
+					static_cast<uint32_t>(instance.Alpha) | (static_cast<uint32_t>(instance.Resample) << 8u) |
+						(static_cast<uint32_t>(instance.Effect) << 16u),
 					BitsOf(instance.AlphaCutoff)
 				)
 			);

@@ -290,6 +290,13 @@ TEST_CASE("an emitter edit moves the layout only when a batch field changes", "[
 	Settings(store, emitter).Additive = true;
 	Frame(store, 0.0f);
 	CHECK(store.Resource<ParticleSystem>()->LayoutRevision == layout + 1);
+
+	// The grade lives in its own row and is a batch field all the same.
+	store.ClearChanges();
+	const engine::core::Name thermal("Thermal");
+	REQUIRE(store.SetProperty(emitter, engine::core::Name("Effect"), &thermal, sizeof(thermal)));
+	Frame(store, 0.0f);
+	CHECK(store.Resource<ParticleSystem>()->LayoutRevision == layout + 2);
 }
 
 TEST_CASE("a pool that is full refuses blocks rather than overlapping them", "[effects]") {

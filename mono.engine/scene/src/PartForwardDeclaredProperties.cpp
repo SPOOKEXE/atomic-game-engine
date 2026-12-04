@@ -3,6 +3,8 @@
 
 #include "PartInternal.hpp"
 
+#include <engine/scene/content/ContentEffect.hpp>
+
 namespace engine::scene::part_detail {
 
 	template <class Component, auto Member, const core::Name &(*EnumName)()>
@@ -544,6 +546,16 @@ namespace engine::scene::part_detail {
 		TagProperty(surfaceCameraClass, "TagFilter", "Behavior");
 		TagProperty(materialClass, "MaterialId", "Identity");
 		TagProperty(materialClass, "Shader", "Rendering");
+
+		// The grade every piece of non-camera content can carry, and the
+		// surface shader physical particles are drawn with.
+		for (const ecs::ClassId graded :
+			 {materialClass, cloudComputeClass, physicalParticleClass, gpuParticleFieldClass}) {
+			ecs::Classes::Computed(graded, ContentEffectProperty());
+			TagProperty(graded, "Effect", "Rendering");
+		}
+		ecs::Classes::Computed(physicalParticleClass, ContentShaderProperty());
+		TagProperty(physicalParticleClass, "Shader", "Rendering");
 		for (const std::string_view property : {"Enabled", "Shadows"})
 			TagProperty(lightClass, property, "Behavior");
 		for (const std::string_view property : {"Angle", "Face"}) {

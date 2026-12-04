@@ -31,6 +31,7 @@
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/characters/Tools.hpp>
+#include <engine/scene/content/ContentEffect.hpp>
 #include <engine/scene/content/MaterialGraphs.hpp>
 #include <engine/scene/content/MaterialLayers.hpp>
 #include <engine/scene/content/Materials.hpp>
@@ -1246,6 +1247,27 @@ namespace engine::scene {
 			}
 		}
 
+		// A name, so a hand-written pair. The grade crosses as its ordinal,
+		// which `SurfaceEffect` keeps append-only.
+		void WriteContentEffects(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *effects = static_cast<const ContentEffect *>(source);
+			for (size_t index = 0; index < count; index++) {
+				writer.WriteName(effects[index].Shader);
+				writer.WriteUInt8(static_cast<uint8_t>(effects[index].Effect));
+			}
+		}
+
+		void ReadContentEffects(core::ByteReader &reader, void *destination, size_t count) {
+			auto *effects = static_cast<ContentEffect *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				effects[index] = {};
+				effects[index].Shader = reader.ReadName();
+				const uint8_t effect = reader.ReadUInt8();
+				effects[index].Effect =
+					effect < SURFACE_EFFECT_COUNT ? static_cast<SurfaceEffect>(effect) : SurfaceEffect::None;
+			}
+		}
+
 		// A name, so a hand-written pair. The rule this file opens with.
 		void WriteMaterialRefs(core::ByteWriter &writer, const void *source, size_t count) {
 			const auto *refs = static_cast<const MaterialRef *>(source);
@@ -1626,6 +1648,7 @@ namespace engine::scene {
 				writer.WriteUInt16(appearances[index].MaterialParameterMask);
 				for (const float value : appearances[index].MaterialParameters)
 					writer.WriteFloat(value);
+				writer.WriteUInt8(static_cast<uint8_t>(appearances[index].Effect));
 			}
 		}
 
@@ -1715,6 +1738,9 @@ namespace engine::scene {
 				appearances[index].MaterialParameterMask = reader.ReadUInt16();
 				for (float &value : appearances[index].MaterialParameters)
 					value = reader.ReadFloat();
+				const uint8_t effect = reader.ReadUInt8();
+				appearances[index].Effect =
+					effect < SURFACE_EFFECT_COUNT ? static_cast<SurfaceEffect>(effect) : SurfaceEffect::None;
 			}
 		}
 
@@ -2571,6 +2597,10 @@ namespace engine::scene {
 		// Appended for the same reason. Runtime affordance state, never saved.
 		ecs::Components::Register<ClimbingAffordance>("scene.ClimbingAffordance", nullptr, nullptr);
 		ecs::Components::Register<AffordanceInteractionLog>("scene.AffordanceInteractionLog", nullptr, nullptr);
+		// Appended for the same reason. A written pair because it holds a name.
+		ecs::Components::Register<ContentEffect>(
+			"scene.ContentEffect", WriteContentEffects, ReadContentEffects
+		);
 	}
 
 	void RegisterSceneClasses() {

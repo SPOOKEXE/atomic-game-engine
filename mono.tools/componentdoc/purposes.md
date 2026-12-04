@@ -160,6 +160,7 @@ scene.RenderEffects | A bounded list of compute and post-processing graph nodes 
 scene.LocalPlayer | Resource: the `Player` this host is looking through, or null on a server. It backs the `Players.LocalPlayer` property.
 scene.LocalTransparency | A per-viewer override of `Visual::Transparency`, written only through `SetLocalTransparency`, that fades a part standing between the camera and what it is watching.
 scene.MaterialCatalogue | Resource: the derived table of texture sets per material name, filled by the content pump and read by `ResolveMaterials`. It is not authored and not saved.
+scene.ContentEffect | Optional row on a `Material`, `ParticleEmitter`, `PhysicalParticleField`, `GpuParticleField` or cloud: the `SurfaceEffect` grade (thermal, night vision, CCTV, swirl) its own final colour goes through, and for a physical particle field the surface shader its spheres are drawn with. Written by the `Effect` and `Shader` properties.
 scene.MaterialRef | On a `Material` instance: which material asset it names and which shader draws the parts wearing it. `ResolveMaterials` reads it onto every such part.
 scene.MeshCatalogue | Resource: what the content pump learned about each loaded mesh - triangle count and the texture sheets its submeshes name. It backs `MeshPart.TrianglesCount`.
 scene.Motion | Linear and angular velocity in world space. Physics integrates it every tick for every body carrying `Simulated`; gravity and the control pass write it.

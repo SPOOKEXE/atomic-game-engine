@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 
 #include "udim.glsl"
+#include "surface-effect.glsl"
 
 // The engine's flat shader: albedo, and nothing done to it.
 //
@@ -101,5 +102,6 @@ void main() {
 	} else if (alphaMode == 2u) {
 		colour = inColour.rgb * mappedColour * mix(vec3(1.0), inSurfaceColour, materialAlpha);
 	}
-	outColour = vec4(mix(colour, lighting.FogColour.rgb, FogFactor()), alpha);
+	vec3 fogged = mix(colour, lighting.FogColour.rgb, FogFactor());
+	outColour = vec4(ContentGrade(fogged, gl_FragCoord.xy, ContentEffectOf(inAppearance), lighting.Mirror.y), alpha);
 }

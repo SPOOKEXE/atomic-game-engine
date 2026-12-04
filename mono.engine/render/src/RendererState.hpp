@@ -1897,6 +1897,8 @@ namespace engine::render {
 
 			scene::GpuParticleField Field;
 			scene::WorldLighting Lighting;
+			// The source's `scene::ContentEffect` grade, refreshed every prepare.
+			scene::SurfaceEffect Effect = scene::SurfaceEffect::None;
 			bool ResetPending = true;
 			bool SubmissionPending = false;
 			uint64_t PreparedFrame = std::numeric_limits<uint64_t>::max();

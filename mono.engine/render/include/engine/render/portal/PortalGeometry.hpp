@@ -71,6 +71,8 @@ namespace engine::render {
 		std::string Resample = "default";
 		// Whether this row contributes to portal shadow maps.
 		bool CastShadow = true;
+		// The source's `scene::SurfaceEffect` grade, as its ordinal.
+		uint8_t Effect = 0;
 		// Graph work attached to this visual. Names travel as content identities;
 		// the destination resolves them against its own graph library.
 		std::array<PortalGeometryEffect, MAX_PORTAL_GEOMETRY_EFFECTS> Effects{};

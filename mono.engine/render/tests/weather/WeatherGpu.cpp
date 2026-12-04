@@ -809,7 +809,7 @@ TEST_CASE("each cloud preset draws its own body profile", "[render][gpu][weather
 	CHECK(test::CompareImages(images[0].View(), unshadowed.View()).MismatchedPixels > EXTENT * EXTENT / 20);
 	environment.Weather.ShadowsEnabled = true;
 
-	// Every control of the drawing cloud reshapes the drawn weather body.
+	// Every control of the drawing cloud reshapes or regrades the drawn body.
 	const scene::CloudCompute volume = environment.CloudVolume;
 	const scene::Clouds layer = environment.CloudLayer;
 	const std::pair<const char *, std::function<void()>> controls[]{
@@ -818,16 +818,19 @@ TEST_CASE("each cloud preset draws its own body profile", "[render][gpu][weather
 		{"Height", [&] { environment.CloudVolume.Height = volume.Height * 2; }},
 		{"Thickness", [&] { environment.CloudVolume.Thickness = volume.Thickness * 2; }},
 		{"Seed", [&] { environment.CloudVolume.Seed = volume.Seed + 41; }},
-		{"Wind", [&] {
+		{"Wind",
+		 [&] {
 			 environment.CloudLayer.WindSpeed = 3;
 			 environment.CloudTime = 1;
 		 }},
+		{"Effect", [&] { environment.CloudEffect = scene::SurfaceEffect::NightVision; }},
 	};
 	for (const auto &[name, apply] : controls) {
 		INFO("control " << name);
 		environment.CloudVolume = volume;
 		environment.CloudLayer = layer;
 		environment.CloudTime = 0;
+		environment.CloudEffect = scene::SurfaceEffect::None;
 		apply();
 		// A preset round trip resets temporal history, so only this look draws.
 		environment.CloudVolume.Shader = scene::CloudComputeShader::Stratus;

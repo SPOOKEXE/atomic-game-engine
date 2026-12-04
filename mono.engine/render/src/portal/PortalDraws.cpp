@@ -111,6 +111,7 @@ namespace engine::render {
 			row.Alpha = ALPHA[static_cast<size_t>(draw.Alpha)];
 			row.Resample = RESAMPLE[static_cast<size_t>(draw.Resample)];
 			row.CastShadow = draw.CastShadow;
+			row.Effect = static_cast<uint8_t>(draw.Effect);
 			row.EffectCount = draw.Effects.Count;
 			for (size_t index = 0; index < row.EffectCount; ++index) {
 				const auto &sourceEffect = draw.Effects.Attachments[index];
@@ -250,6 +251,9 @@ namespace engine::render {
 			}
 			draw.Resample = row.Resample == "pixelated" ? scene::SurfaceResampleMode::Pixelated
 														: scene::SurfaceResampleMode::Default;
+			draw.Effect = row.Effect < scene::SURFACE_EFFECT_COUNT
+							  ? static_cast<scene::SurfaceEffect>(row.Effect)
+							  : scene::SurfaceEffect::None;
 			draw.Effects.Count = row.EffectCount;
 			for (size_t index = 0; index < row.EffectCount; ++index) {
 				const auto &sourceEffect = row.Effects[index];

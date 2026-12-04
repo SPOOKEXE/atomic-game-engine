@@ -9,6 +9,7 @@ layout(set = 3, binding = 0) uniform Material { vec4 Flags, Illumination, FogCol
 #define MEDIUM_SHADOW_BINDING 2
 #define MEDIUM_SHADOW_SAMPLER 1
 #include "medium-lighting.glsl"
+#include "surface-effect.glsl"
 
 layout(location = 0) out vec4 outColour;
 void main() {
@@ -18,6 +19,8 @@ void main() {
 	float interval = max(material.Fog.y - material.Fog.x, 0.0001);
 	float fog = clamp((distance(inWorldPosition, material.Eye.xyz) - material.Fog.x) / interval, 0.0, 1.0);
 	result.rgb = mix(result.rgb, material.FogColour.rgb, fog);
+	// Fog z is the field's grade and w its clock.
+	result.rgb = ContentGrade(result.rgb, gl_FragCoord.xy, material.Fog.z, material.Fog.w);
 	if (result.a < 0.00001) discard;
 	result.rgb *= result.a; result.a *= 1.0 - material.Flags.y; outColour = result;
 }

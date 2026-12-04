@@ -125,7 +125,7 @@ namespace engine::render {
 			   entry.FeatureDisable == (source.RenderFeatures.Disable & scene::ALL_RENDER_FEATURES) &&
 			   entry.ObjectLabel == source.ObjectLabel && entry.SemanticLabel == source.SemanticLabel &&
 			   entry.PartLabel == source.PartLabel && entry.Alpha == source.Alpha &&
-			   entry.Resample == source.Resample &&
+			   entry.Resample == source.Resample && entry.Effect == source.Effect &&
 			   std::memcmp(&entry.MeshCentre, &mesh.Centre, sizeof(core::Vector3)) == 0 &&
 			   std::memcmp(&entry.MeshExtent, &mesh.Extent, sizeof(core::Vector3)) == 0;
 	}
@@ -191,6 +191,7 @@ namespace engine::render {
 			entry.PartLabel = source->PartLabel;
 			entry.Alpha = source->Alpha;
 			entry.Resample = source->Resample;
+			entry.Effect = source->Effect;
 			entry.MeshCentre = mesh->Centre;
 			entry.MeshExtent = mesh->Extent;
 		}
@@ -250,6 +251,7 @@ namespace engine::render {
 			entry.PartLabel = source->PartLabel;
 			entry.Alpha = source->Alpha;
 			entry.Resample = source->Resample;
+			entry.Effect = source->Effect;
 			entry.MeshCentre = mesh->Centre;
 			entry.MeshExtent = mesh->Extent;
 		}

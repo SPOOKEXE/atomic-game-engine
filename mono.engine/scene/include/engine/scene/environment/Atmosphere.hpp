@@ -27,6 +27,7 @@
 #include <engine/core/types/Vector2.hpp>
 #include <engine/ecs/ClassId.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/scene/Enums.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
 
@@ -360,9 +361,11 @@ namespace engine::scene {
 		// The cloud instance that is drawn: the first under `Lighting`. Studio
 		// uses it to tell an author when a cloud they selected is not drawn.
 		ecs::Entity CloudInstance = ecs::NULL_ENTITY;
+		// The drawn cloud's `ContentEffect` grade, read off `CloudInstance`.
+		SurfaceEffect CloudEffect = SurfaceEffect::None;
 
 		// Explicit padding, for the reason `Components.hpp` opens with.
-		uint8_t Reserved[3] = {};
+		uint8_t Reserved[2] = {};
 	};
 
 	// The world's atmosphere, or the defaults when it has none.

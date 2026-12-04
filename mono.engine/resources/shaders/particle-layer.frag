@@ -31,12 +31,16 @@ layout(set = 3, binding = 0) uniform Material {
 #define MEDIUM_SHADOW_BINDING 3
 #define MEDIUM_SHADOW_SAMPLER 3
 #include "medium-lighting.glsl"
+#include "surface-effect.glsl"
 
 layout(location = 0) out vec4 outColour;
 
 void main() {
 	if (!transparentLayerAllows(inWorldPosition)) discard;
-	vec4 texel = material.Flags.x > 0.5 ? texture(particleTexture, inTexCoord) : vec4(1.0);
+	// Fog z is the emitter's grade and w its clock. Swirl warps the lookup,
+	// about the middle of the whole sheet for a flipbook.
+	vec2 lookup = MirrorLookup(inTexCoord, material.Fog.z, material.Fog.w);
+	vec4 texel = material.Flags.x > 0.5 ? texture(particleTexture, lookup) : vec4(1.0);
 	vec4 result = texel * inColour;
 	if (material.Flags.x < 0.5 && material.Flags.w > 0.5) {
 		float radius = length(inTexCoord - vec2(0.5)) * 2.0;
@@ -47,6 +51,7 @@ void main() {
 	float fogInterval = max(material.Fog.y - material.Fog.x, 0.0001);
 	float fog = clamp((distance(inWorldPosition, material.Eye.xyz) - material.Fog.x) / fogInterval, 0.0, 1.0);
 	result.rgb = mix(result.rgb, material.FogColour.rgb, fog);
+	result.rgb = ContentGrade(result.rgb, gl_FragCoord.xy, material.Fog.z, material.Fog.w);
 
 	// **Discarded below a thousandth rather than blended.** A fully transparent
 	// particle still costs a blend and a depth test, and the tail of every fading

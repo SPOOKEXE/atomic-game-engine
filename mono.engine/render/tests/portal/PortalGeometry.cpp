@@ -28,6 +28,7 @@ namespace {
 		row.Alpha = "transparency";
 		row.Resample = "pixelated";
 		row.CastShadow = false;
+		row.Effect = 2;
 		row.EffectCount = 1;
 		row.Effects[0] = {
 			.Node = "portal.effect",
@@ -122,6 +123,9 @@ TEST_CASE(
 	}
 	SECTION("unknown sampler") {
 		geometry.Rows[0].Resample = "unknown";
+	}
+	SECTION("unknown grade") {
+		geometry.Rows[0].Effect = 9;
 	}
 	SECTION("zero quaternion") {
 		geometry.Rows[0].Pose = {};

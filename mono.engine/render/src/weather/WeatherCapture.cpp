@@ -239,6 +239,7 @@ namespace engine::render {
 			reconstruction.Eye = rays.Eye;
 			reconstruction.Limits.x = 0;
 			reconstruction.Extents = {width, height, marched.x, marched.y};
+			reconstruction.CloudDisplacement.w = static_cast<float>(environment.CloudEffect);
 			WeatherTemporalHistory noHistory;
 			if (!RecordWeatherReconstruction(
 					Command,

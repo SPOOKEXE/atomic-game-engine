@@ -1987,12 +1987,14 @@ namespace engine::render {
 		uniforms.Eye = Uniforms.Eye;
 		uniforms.PreviousEye = glm::vec4(history.Accepted.Eye, 0);
 		uniforms.Extents = {target.Width, target.Height, rays.x, rays.y};
+		uniforms.CloudDisplacement.w = static_cast<float>(CurrentLighting.EnvironmentState.CloudEffect);
 		const bool compatible = history.Ready && !history.PendingCommand &&
 								inputs->Uniforms.Phase.z != UINT32_MAX &&
 								WeatherTemporalCompatible(history.Accepted, current);
 		if (compatible) {
-			uniforms.CloudDisplacement =
-				glm::vec4(WeatherCloudDisplacement(history.Accepted.Key, current.Key), 0);
+			uniforms.CloudDisplacement = glm::vec4(
+				WeatherCloudDisplacement(history.Accepted.Key, current.Key), uniforms.CloudDisplacement.w
+			);
 			history.JitterFrame = history.JitterFrame + 1 == 0 ? 1 : history.JitterFrame + 1;
 		} else {
 			uniforms.Limits.x = 0;

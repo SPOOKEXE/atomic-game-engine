@@ -134,7 +134,8 @@ namespace engine::render {
 			 faceMask,
 			 controls.Seed ^ weather::WeatherLayerKey(controls.LayerName.Text()) ^ look.SeedKey,
 			 static_cast<uint32_t>(sky.Shader) | (look.Profile << 8) |
-				 (static_cast<uint32_t>(environment.AirCompute.Shader) << 16)}
+				 (static_cast<uint32_t>(environment.AirCompute.Shader) << 16) |
+				 (static_cast<uint32_t>(environment.CloudEffect) << 24)}
 		};
 	}
 

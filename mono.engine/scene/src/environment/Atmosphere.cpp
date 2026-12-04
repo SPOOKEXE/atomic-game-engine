@@ -2,6 +2,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/content/ContentEffect.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
 
 #include <algorithm>
@@ -203,6 +204,7 @@ namespace engine::scene {
 					environment.HasClouds = true;
 					environment.CloudProvider = descendant;
 					environment.CloudInstance = descendant;
+					environment.CloudEffect = ContentEffectOf(store, descendant);
 					if (const CloudCompute *compute = store.Get<CloudCompute>(descendant))
 						environment.CloudVolume = Clamped(*compute);
 					// The weather drawn: this cloud's own, or the one it names.

@@ -1101,6 +1101,8 @@ namespace engine::render {
 			glm::vec4 Flags;
 
 			// The orientation-free light approximation, followed by fog state.
+			// Fog z: the group's `scene::SurfaceEffect` grade. w: the animation
+			// clock the grade's grain and scanlines move on.
 			glm::vec4 Illumination;
 			glm::vec4 FogColour;
 			glm::vec4 Fog;
@@ -1130,7 +1132,7 @@ namespace engine::render {
 				   left.SourceWorld == right.SourceWorld && left.SoftParticles == right.SoftParticles &&
 				   left.Texture == right.Texture && left.FlipbookSide == right.FlipbookSide &&
 				   left.ZOffset == right.ZOffset && left.LightEmission == right.LightEmission &&
-				   left.LightInfluence == right.LightInfluence;
+				   left.LightInfluence == right.LightInfluence && left.Effect == right.Effect;
 		}
 	}
 
@@ -1320,6 +1322,9 @@ namespace engine::render {
 						}
 						if (a.LightInfluence != b.LightInfluence) {
 							return a.LightInfluence < b.LightInfluence;
+						}
+						if (a.Effect != b.Effect) {
+							return a.Effect < b.Effect;
 						}
 						return static_cast<int>(a.WorldUp) < static_cast<int>(b.WorldUp);
 					}
@@ -1820,7 +1825,12 @@ namespace engine::render {
 					1.0f
 				};
 			}
-			material.Fog = glm::vec4{FogStart, FogEnd, 0.0f, 0.0f};
+			material.Fog = glm::vec4{
+				FogStart,
+				FogEnd,
+				static_cast<float>(state.Effect),
+				static_cast<float>(std::fmod(AnimationSeconds, 1000.0))
+			};
 			material.Eye = glm::vec4{eye.Position.X, eye.Position.Y, eye.Position.Z, 0.0f};
 			SDL_PushGPUFragmentUniformData(command, 0, &material, sizeof(material));
 			// Local lights and their shadow atlas sit after the transparent
@@ -1971,6 +1981,7 @@ namespace engine::render {
 			return {};
 		}
 		state.Lighting = view.Lighting;
+		state.Effect = source.Effect;
 		// Cameras in one world consume its shared field snapshot. Validate
 		// manual or changed packets first, then apply the world's delta once.
 		if (state.PreparedFrame == FrameCounter) return {};
@@ -2215,7 +2226,11 @@ namespace engine::render {
 							WorkingFromDisplay(lighting.FogColor.B),
 							1}
 				: glm::vec4{lighting.FogColor.R, lighting.FogColor.G, lighting.FogColor.B, 1},
-			{lighting.FogStart, lighting.FogEnd, 0, 0},
+			// z: the field's grade. w: the clock its grain moves on.
+			{lighting.FogStart,
+			 lighting.FogEnd,
+			 static_cast<float>(state.Effect),
+			 static_cast<float>(std::fmod(AnimationSeconds, 1000.0))},
 			vector(eye.Position, 0)
 		};
 		SDL_PushGPUFragmentUniformData(command, 0, &material, sizeof(material));
