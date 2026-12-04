@@ -114,6 +114,7 @@ namespace engine::scene {
 			RigKeypoint,
 			Animator,
 			AnimationTrack,
+			AnimationTrackLayer,
 			AnimationClip,
 			AnimationBuffer,
 			Tool,
@@ -210,6 +211,8 @@ namespace engine::scene {
 					   Finite(value.WeightTarget) && Finite(value.FadeTime) && value.FadeTime >= 0 &&
 					   value.Weight >= 0 && value.Weight <= 1 && value.WeightTarget >= 0 &&
 					   value.WeightTarget <= 1 && value.Priority <= AnimationPriority::Override;
+			else if constexpr (std::is_same_v<T, AnimationTrackLayer>)
+				return value.Mask.size() <= AnimationTrackLayer::MAXIMUM_MASK_BONES;
 			else if constexpr (std::is_same_v<T, AnimationBuffer>)
 				return value.Data.size() <= MAXIMUM_PORTAL_ANIMATION_BYTES;
 			else if constexpr (std::is_same_v<T, Tool>)
