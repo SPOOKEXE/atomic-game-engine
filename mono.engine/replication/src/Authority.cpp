@@ -1479,19 +1479,26 @@ namespace engine::replication {
 		client.Oversize.clear();
 	}
 
+	// Slots are independent: each writes only its own `Unconfirmed` map and
+	// reads `Known`, the crossings and the store through const calls, so they
+	// run as one parallel batch. Every map is filled in the same order as a
+	// serial pass. A joining client of a world that changes every row pays
+	// this each tick until its snapshot lands.
 	void Authority::RetainStreamingChanges(const ecs::Store &store, Client &client, uint64_t tick) {
+		ENGINE_PROFILE_CAT("Authority::RetainStreaming", core::ProfileCategory::Network);
 		client.Unconfirmed.resize(Components.size());
-		for (size_t slot = 0; slot < Components.size(); ++slot) {
+		const auto retainSlot = [&](size_t slot) {
 			const Crossing &crossing = Crossings[slot];
-			if (!crossing.Sendable) continue;
+			if (!crossing.Sendable) return;
 			const ecs::ComponentId suppressor =
 				slot < ResolvedSuppressors.size() ? ResolvedSuppressors[slot] : ecs::ComponentId{};
+			auto &unconfirmed = client.Unconfirmed[slot];
 			const auto retain = [&](ecs::Entity entity, bool removed = false) {
 				if (entity != ecs::NULL_ENTITY && (!client.Known.contains(entity.Id) ||
 												   (!removed && !store.HasComponent(entity, crossing.Id))))
 					return;
 				if (suppressor.IsValid() && store.HasComponent(entity, suppressor)) return;
-				auto &pending = client.Unconfirmed[slot][entity.Id];
+				auto &pending = unconfirmed[entity.Id];
 				// An acknowledgement for the superseded value cannot cover this change.
 				pending.SentAt = 0;
 				pending.SentRevision = 0;
@@ -1509,7 +1516,11 @@ namespace engine::replication {
 					for (size_t row = 0; row < run.Rows; ++row)
 						retain(run.Entities[row]);
 			}
-		}
+		};
+		parallel::Jobs::For(Components.size(), 1, [&](size_t begin, size_t end) {
+			for (size_t slot = begin; slot < end; ++slot)
+				retainSlot(slot);
+		});
 	}
 
 	void
