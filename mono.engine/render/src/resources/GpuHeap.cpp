@@ -94,7 +94,8 @@ namespace engine::render::gpu {
 			Registry &resources = Resources();
 			std::lock_guard lock(resources.Mutex);
 			const bool inserted =
-				resources.Allocations.emplace(ResourceKey{handle, kind}, Allocation{device, bytes, tag}).second;
+				resources.Allocations.emplace(ResourceKey{handle, kind}, Allocation{device, bytes, tag})
+					.second;
 			if (!inserted) {
 				return;
 			}
@@ -137,8 +138,10 @@ namespace engine::render::gpu {
 			}
 
 			const uint64_t bytes = allocation->second.Bytes;
-			if (const auto tags = resources.Tags.find(allocation->second.Device); tags != resources.Tags.end()) {
-				if (const auto tagged = tags->second.find(allocation->second.Tag); tagged != tags->second.end()) {
+			if (const auto tags = resources.Tags.find(allocation->second.Device);
+				tags != resources.Tags.end()) {
+				if (const auto tagged = tags->second.find(allocation->second.Tag);
+					tagged != tags->second.end()) {
 					tagged->second.Bytes -= std::min(tagged->second.Bytes, bytes);
 					tagged->second.Resources -= std::min(tagged->second.Resources, uint64_t{1});
 					if (tagged->second.Resources == 0) tags->second.erase(tagged);
@@ -222,7 +225,8 @@ namespace engine::render::gpu {
 		const auto found = resources.Tags.find(device);
 		if (found == resources.Tags.end()) return rows;
 		rows.reserve(found->second.size());
-		for (const auto &[tag, totals] : found->second) rows.push_back({tag, totals.Bytes, totals.Resources});
+		for (const auto &[tag, totals] : found->second)
+			rows.push_back({tag, totals.Bytes, totals.Resources});
 		std::sort(rows.begin(), rows.end(), [](const GpuMemoryTag &a, const GpuMemoryTag &b) {
 			return a.Bytes > b.Bytes;
 		});

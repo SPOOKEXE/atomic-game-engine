@@ -55,7 +55,8 @@ namespace engine::script {
 
 		bool Count(JSContext *context, JSValueConst value, uint32_t &out) {
 			double number = 0;
-			if (!Number(context, value, number) || !(number >= 0.0) || number > 4294967295.0 || std::floor(number) != number) {
+			if (!Number(context, value, number) || !(number >= 0.0) || number > 4294967295.0 ||
+				std::floor(number) != number) {
 				JS_ThrowTypeError(context, "expected a whole number from 0 to 2^32 - 1");
 				return false;
 			}
@@ -90,7 +91,9 @@ namespace engine::script {
 			STREAM(rest, 4);
 			COUNT(clusters, 5);
 			NUMBER(share, 6);
-			return JS_NewBool(context, dk::ShapeMatch(*positions, *pinned, *offsets, *members, *rest, clusters, share));
+			return JS_NewBool(
+				context, dk::ShapeMatch(*positions, *pinned, *offsets, *members, *rest, clusters, share)
+			);
 		}
 
 		JSValue DualQuaternionSkin(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
@@ -102,7 +105,10 @@ namespace engine::script {
 			STREAM(influences, 5);
 			COUNT(vertices, 6);
 			NUMBER(girth, 7);
-			return JS_NewBool(context, dk::DualQuaternionSkin(*out, *rest, *bones, boneCount, *offsets, *influences, vertices, girth));
+			return JS_NewBool(
+				context,
+				dk::DualQuaternionSkin(*out, *rest, *bones, boneCount, *offsets, *influences, vertices, girth)
+			);
 		}
 
 #undef STREAM

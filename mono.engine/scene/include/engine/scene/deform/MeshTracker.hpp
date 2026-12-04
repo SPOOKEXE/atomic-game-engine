@@ -85,8 +85,9 @@ namespace engine::scene {
 	uint32_t MeshVertexCount(const ecs::Store &store, ecs::Entity mesh);
 	uint32_t MeshTriangleCount(const ecs::Store &store, ecs::Entity mesh);
 
-	std::optional<MeshPoint>
-	EvaluateMeshVertex(const ecs::Store &store, ecs::Entity mesh, uint32_t vertex, bool normals = true, bool colors = true);
+	std::optional<MeshPoint> EvaluateMeshVertex(
+		const ecs::Store &store, ecs::Entity mesh, uint32_t vertex, bool normals = true, bool colors = true
+	);
 
 	std::optional<MeshPoint> EvaluateMeshTriangle(
 		const ecs::Store &store,
@@ -100,11 +101,16 @@ namespace engine::scene {
 
 	// The nearest triangle the ray meets on the mesh as it stands.
 	std::optional<MeshHit> RaycastMesh(
-		const ecs::Store &store, ecs::Entity mesh, const core::Vector3 &origin, const core::Vector3 &direction, float limit
+		const ecs::Store &store,
+		ecs::Entity mesh,
+		const core::Vector3 &origin,
+		const core::Vector3 &direction,
+		float limit
 	);
 
 	// The surface point of the mesh as it stands nearest `point`.
-	std::optional<MeshHit> ClosestOnMesh(const ecs::Store &store, ecs::Entity mesh, const core::Vector3 &point);
+	std::optional<MeshHit>
+	ClosestOnMesh(const ecs::Store &store, ecs::Entity mesh, const core::Vector3 &point);
 
 	// A surface point and the face normal there, turned outward by the
 	// mesh's own vertex normals.
@@ -164,7 +170,10 @@ namespace engine::scene {
 	// `rest`'s positions posed with the mesh's current transform and bones,
 	// in world space, and (when `linear` is given) each vertex's linear map.
 	bool PoseRest(
-		const ecs::Store &store, ecs::Entity mesh, const RestPose &rest, std::vector<core::Vector3> &world,
+		const ecs::Store &store,
+		ecs::Entity mesh,
+		const RestPose &rest,
+		std::vector<core::Vector3> &world,
 		std::vector<VertexLinear> *linear
 	);
 

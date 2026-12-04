@@ -61,6 +61,11 @@ TEST_CASE("both languages build geometry and apply it", "[scripting][geometryser
 }
 
 TEST_CASE("a mesh naming a missing vertex raises", "[scripting][geometryservice]") {
-	CHECK(Answer(Language::Luau, "GeometryService:Subdivide({ Positions = { Vector3.new() }, Indices = { 0, 1, 2 } })")
-			  .find("Indices") != std::string::npos);
+	CHECK(
+		Answer(
+			Language::Luau,
+			"GeometryService:Subdivide({ Positions = { Vector3.new() }, Indices = { 0, 1, 2 } })"
+		)
+			.find("Indices") != std::string::npos
+	);
 }

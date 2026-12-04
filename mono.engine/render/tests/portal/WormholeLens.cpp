@@ -128,7 +128,12 @@ TEST_CASE("doorways side by side share the cube budget and stay as sharp as the 
 	}
 	std::array<WormholePairPlan, MAX_LIVE_WORMHOLE_PAIRS> plans{};
 	const size_t live = PlanWormholes(
-		{.Pairs = pairs, .ViewProjection = viewProjection, .Eye = {0, 5, 16}, .Width = 960, .Height = 540, .Held = {}},
+		{.Pairs = pairs,
+		 .ViewProjection = viewProjection,
+		 .Eye = {0, 5, 16},
+		 .Width = 960,
+		 .Height = 540,
+		 .Held = {}},
 		plans
 	);
 	REQUIRE(live == 4);
@@ -151,7 +156,9 @@ TEST_CASE("wormhole cubes refresh less often with distance", "[render][wormhole]
 	CHECK(RefreshIntervalFor(40.0f) == 4);
 }
 
-TEST_CASE("a far world is asked for exactly the cube faces a local capture would draw", "[render][wormhole]") {
+TEST_CASE(
+	"a far world is asked for exactly the cube faces a local capture would draw", "[render][wormhole]"
+) {
 	const core::CFrame mouth(
 		core::Vector3{-4.0f, 1.0f, 9.0f}, glm::angleAxis(1.1f, glm::normalize(glm::vec3(-2, 1, 4)))
 	);
@@ -173,13 +180,18 @@ TEST_CASE("a far world is asked for exactly the cube faces a local capture would
 		settings.Width = settings.Height = settings.MaximumExtent = 128;
 		settings.RecursionDepth = 0;
 		PortalImageDemand demand;
-		CHECK(BuildPortalEyeDemand(core::Name("wormhole-face"), camera, settings, demand) == PortalDemandStatus::Ready);
+		CHECK(
+			BuildPortalEyeDemand(core::Name("wormhole-face"), camera, settings, demand) ==
+			PortalDemandStatus::Ready
+		);
 		CHECK(demand.Request.Width == 128);
 		CHECK(demand.Request.Height == 128);
 	}
 }
 
-TEST_CASE("a throat rider is drawn shrunk toward the mouth on its side, limbs with it", "[render][wormhole]") {
+TEST_CASE(
+	"a throat rider is drawn shrunk toward the mouth on its side, limbs with it", "[render][wormhole]"
+) {
 	scene::WormholeState pair;
 	pair.FrameA = core::CFrame{core::Vector3{10.0f, 0.0f, 0.0f}};
 	pair.FrameB = core::CFrame{core::Vector3{-50.0f, 0.0f, 0.0f}};

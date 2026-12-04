@@ -872,15 +872,14 @@ namespace engine::render {
 
 		ENGINE_PROFILE_CAT("particles.step", core::ProfileCategory::Render);
 		static const core::Name PARTICLE_STEP_NAME("particle-step");
-		const uint32_t openedMark =
-			timingSlot < VulkanTimestamps::SLOTS && PassMarksWanted() ? Timestamps.Mark(command)
-																	   : VulkanTimestamps::MARKS;
+		const uint32_t openedMark = timingSlot < VulkanTimestamps::SLOTS && PassMarksWanted()
+										? Timestamps.Mark(command)
+										: VulkanTimestamps::MARKS;
 		uint32_t dispatches = 0;
 
 		const uint32_t word = static_cast<uint32_t>(sizeof(uint32_t));
 		const bool upload = Particles.WorkUpdates > 0 || Particles.EmitWorkUpdates > 0 ||
-							Particles.ParamUpdates > 0 ||
-							Particles.CurveUpdates > 0;
+							Particles.ParamUpdates > 0 || Particles.CurveUpdates > 0;
 
 		// Changed uploads share one copy pass. All are cycled: this is each
 		// buffer's first touch of the command, so the previous frame's dispatch
@@ -1560,7 +1559,6 @@ namespace engine::render {
 		Particles.CurveUpdates = curves;
 		Particles.Delta = ParticleStepDelta(view.ParticleDelta, ActiveParticleWorld->CarriedDelta);
 
-
 		// **Stepped in the frame command after staging**, because the destinations
 		// this walk decided are what the step writes to. Queue order makes the
 		// transparent draw see them without a second host submission.
@@ -1704,11 +1702,10 @@ namespace engine::render {
 				if (group.Cullable && simulatedSeconds < group.CullableAfter) {
 					rebuildAfter = std::min(rebuildAfter, group.CullableAfter);
 				}
-				if (group.HasBounds && !ParticleDrawVisible(
-										   group.Bounds,
-										   group.Cullable && simulatedSeconds >= group.CullableAfter,
-										   frustum
-									   )) {
+				if (group.HasBounds &&
+					!ParticleDrawVisible(
+						group.Bounds, group.Cullable && simulatedSeconds >= group.CullableAfter, frustum
+					)) {
 					plan.Culled = group.Count;
 					continue;
 				}
@@ -1729,9 +1726,7 @@ namespace engine::render {
 						rebuildAfter = std::min(rebuildAfter, span.CullableAfter);
 					}
 					if (!ParticleDrawVisible(
-							span.Bounds,
-							span.Cullable && simulatedSeconds >= span.CullableAfter,
-							frustum
+							span.Bounds, span.Cullable && simulatedSeconds >= span.CullableAfter, frustum
 						)) {
 						flushRun();
 						plan.Culled += span.Count;
@@ -1866,8 +1861,9 @@ namespace engine::render {
 		}
 
 		if (layer == TransparentLayerPhase::None) {
-			draws +=
-				DrawGpuParticleField(command, pass, viewProjection, eye, triangles, particlesDrawn, lights, target);
+			draws += DrawGpuParticleField(
+				command, pass, viewProjection, eye, triangles, particlesDrawn, lights, target
+			);
 		}
 		return draws;
 	}
@@ -2118,9 +2114,9 @@ namespace engine::render {
 		SDL_GPUStorageBufferReadWriteBinding output{};
 		output.buffer = state.States;
 		static const core::Name name("gpu-particle-field");
-		const uint32_t opened =
-			timingSlot < VulkanTimestamps::SLOTS && PassMarksWanted() ? Timestamps.Mark(command)
-																	   : VulkanTimestamps::MARKS;
+		const uint32_t opened = timingSlot < VulkanTimestamps::SLOTS && PassMarksWanted()
+									? Timestamps.Mark(command)
+									: VulkanTimestamps::MARKS;
 		auto *pass = SDL_BeginGPUComputePass(command, nullptr, 0, &output, 1);
 		if (pass == nullptr) return {};
 		SDL_BindGPUComputePipeline(pass, GpuParticleFieldStep);

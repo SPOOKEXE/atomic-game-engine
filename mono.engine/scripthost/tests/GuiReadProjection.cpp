@@ -140,7 +140,7 @@ local added = Instance.new('ImageButton')
 added.Name = 'Added'
 added.Parent = gui:FindFirstChild('Hud'):FindFirstChild('Panel')
 )"
-																	: R"(
+																: R"(
 const gui = game.GetService('Players').LocalPlayer.FindFirstChild('PlayerGui');
 const screen = Instance.new('ScreenGui');
 screen.Name = 'Mine';

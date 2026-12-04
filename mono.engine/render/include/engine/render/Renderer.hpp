@@ -672,9 +672,9 @@ namespace engine::render {
 		// Which way the world's one directional light shines, and what reaches
 		// what it does not.
 		//
-		// **A knob rather than an argument to `Render`**: it is a property of the world being drawn rather than of one
-		// frame, and threading it through would put it in a signature every host
-		// calls to repeat the same two values every frame.
+		// **A knob rather than an argument to `Render`**: it is a property of the world being drawn rather
+		// than of one frame, and threading it through would put it in a signature every host calls to repeat
+		// the same two values every frame.
 		//
 		// A renderer that is never told draws with `scene::SUN_DIRECTION` and
 		// `scene::SUN_AMBIENT`, which are the numbers this engine has always

@@ -156,7 +156,8 @@ TEST_CASE("wormhole properties refuse NaN and clamp infinity at the boundary", "
 	CHECK(mouth.Depth == 100000.0f);
 	CHECK(mouth.Squash == 3.0f);
 	CHECK(mouth.LensRadius == 1000000.0f);
-	for (const Vector3 size : {Vector3{nan, 1, 1}, Vector3{1, infinite, 1}, Vector3{1, 1, 1e9f}, Vector3{-1, 1, 1}})
+	for (const Vector3 size :
+		 {Vector3{nan, 1, 1}, Vector3{1, infinite, 1}, Vector3{1, 1, 1e9f}, Vector3{-1, 1, 1}})
 		CHECK_FALSE(store.SetProperty(a, Name("Size"), &size, sizeof(size)));
 	const float negative = -5.0f;
 	CHECK(store.SetProperty(a, Name("Depth"), &negative, sizeof(negative)));
@@ -212,7 +213,10 @@ TEST_CASE("wormhole rows round trip and invalid rows are refused", "[scene][worm
 	}
 }
 
-TEST_CASE("a cross-world pair marks its stand-in remote and takes its throat from the real mouth", "[scene][wormhole]") {
+TEST_CASE(
+	"a cross-world pair marks its stand-in remote and takes its throat from the real mouth",
+	"[scene][wormhole]"
+) {
 	engine::scene::RegisterSceneClasses();
 	Store store("wormhole.remote");
 	const Entity standIn = Mouth(store, {50, 0, 0});
@@ -243,7 +247,9 @@ TEST_CASE("a cross-world pair marks its stand-in remote and takes its throat fro
 	CHECK(engine::scene::ResolveWormholes(store, resolved) == 0);
 }
 
-TEST_CASE("a carried rider continues on the far pair at the same place, either side order", "[scene][wormhole]") {
+TEST_CASE(
+	"a carried rider continues on the far pair at the same place, either side order", "[scene][wormhole]"
+) {
 	using engine::scene::WormholeCarry;
 	using engine::scene::WormholeRider;
 	engine::scene::RegisterSceneClasses();
@@ -304,13 +310,17 @@ TEST_CASE("a carried rider continues on the far pair at the same place, either s
 		CHECK(landed->AuthoritySide == farRealSide);
 		CHECK(far.Has<engine::scene::WormholeRiding>(arrived));
 		// Shared frame: the body is drawn where near drew it through the stand-in.
-		CHECK((far.Get<Transform>(arrived)->Frame.Position - Vector3{100.1f, 0.05f, -0.02f}).Magnitude() < 1e-4f);
+		CHECK(
+			(far.Get<Transform>(arrived)->Frame.Position - Vector3{100.1f, 0.05f, -0.02f}).Magnitude() < 1e-4f
+		);
 
 		// Carried back, side 0 is far's real mouth: the disc's side swap
 		// (z and w negated) of what near sent, whichever order far used.
 		WormholeCarry again;
 		REQUIRE(engine::scene::CaptureWormholeCarry(far, arrived, again));
-		const double swapped[4] = {decoded.Position[0], decoded.Position[1], -decoded.Position[2], -decoded.Position[3]};
+		const double swapped[4] = {
+			decoded.Position[0], decoded.Position[1], -decoded.Position[2], -decoded.Position[3]
+		};
 		for (size_t index = 0; index < 4; ++index)
 			CHECK(again.Position[index] == swapped[index]);
 	}

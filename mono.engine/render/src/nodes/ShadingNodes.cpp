@@ -906,7 +906,8 @@ namespace engine::render {
 		// argument for 'std::array', expected compile-time constant
 		// expression`. `tuple_size_v` asks the type and never mentions the
 		// object at all.
-		constexpr size_t SPILL_BINDINGS = std::tuple_size_v<std::remove_cvref_t<decltype(lightingBindings)>> + 2;
+		constexpr size_t SPILL_BINDINGS =
+			std::tuple_size_v<std::remove_cvref_t<decltype(lightingBindings)>> + 2;
 		std::array<SDL_GPUTextureSamplerBinding, SPILL_BINDINGS> spillBindings{};
 		std::copy(lightingBindings.begin(), lightingBindings.end(), spillBindings.begin());
 

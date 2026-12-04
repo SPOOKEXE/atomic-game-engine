@@ -179,7 +179,8 @@ namespace engine::script {
 		int ToString(lua_State *state) {
 			const Spline &spline = CheckSpline(state, 1);
 			const std::string text = "Spline(" + std::string(core::Describe(spline.Kind)) + ", " +
-									 std::to_string(spline.Count) + " points" + (spline.Closed ? ", closed)" : ")");
+									 std::to_string(spline.Count) + " points" +
+									 (spline.Closed ? ", closed)" : ")");
 			lua_pushlstring(state, text.data(), text.size());
 			return 1;
 		}

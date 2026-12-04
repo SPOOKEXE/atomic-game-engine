@@ -18,10 +18,10 @@
 #include <engine/game/Values.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
 #include <engine/script/ProceduralJobs.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
@@ -1249,7 +1249,8 @@ TEST_CASE("per-call replay callbacks precede listeners and do not persist", "[st
 }
 
 TEST_CASE(
-	"world rename moves wormhole destination worlds and refuses failed undo without moving history", "[studio][commands]"
+	"world rename moves wormhole destination worlds and refuses failed undo without moving history",
+	"[studio][commands]"
 ) {
 	Fixture fixture;
 	const WorldId other = fixture.Worlds.Create({.Name = Name("Other")});

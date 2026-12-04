@@ -300,8 +300,8 @@ namespace studio {
 		if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && g.HoveredWindow != nullptr) {
 			for (ImGuiWindow *window : g.Windows) {
 				const ImGuiDockNode *node = window->DockNode;
-				if (!window->DockIsActive || node == nullptr || node->TabBar == nullptr || node->IsHiddenTabBar() ||
-					node->IsNoTabBar() || window->LastFrameActive != g.FrameCount ||
+				if (!window->DockIsActive || node == nullptr || node->TabBar == nullptr ||
+					node->IsHiddenTabBar() || node->IsNoTabBar() || window->LastFrameActive != g.FrameCount ||
 					g.HoveredWindow->RootWindowDockTree != window->RootWindowDockTree ||
 					!window->DC.DockTabItemRect.Contains(g.IO.MousePos)) {
 					continue;
@@ -315,7 +315,8 @@ namespace studio {
 
 		if (!ImGui::BeginPopupEx(
 				popup,
-				ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings
+				ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar |
+					ImGuiWindowFlags_NoSavedSettings
 			)) {
 			return;
 		}
@@ -2256,15 +2257,14 @@ namespace studio {
 		// order says which is meant to win if somebody binds them to the same
 		// chord anyway.
 		for (const Action id : {
-				 Action::SaveAs,		 Action::NewGame,		 Action::OpenGame,
-				 Action::NewWorld,		 Action::CommandPalette, Action::Undo,
-				 Action::Redo,			 Action::Duplicate,		 Action::Delete,
-				 Action::Rename,		 Action::SelectNone,	 Action::ToolSelect,
-				 Action::ToolMove,		 Action::ToolRotate,	 Action::ToolScale,
-				 Action::ClientSettings, Action::StopAll,		 Action::ShowStatistics,
+				 Action::SaveAs,		 Action::NewGame,			Action::OpenGame,
+				 Action::NewWorld,		 Action::CommandPalette,	Action::Undo,
+				 Action::Redo,			 Action::Duplicate,			Action::Delete,
+				 Action::Rename,		 Action::SelectNone,		Action::ToolSelect,
+				 Action::ToolMove,		 Action::ToolRotate,		Action::ToolScale,
+				 Action::ClientSettings, Action::StopAll,			Action::ShowStatistics,
 				 Action::ShowFrameGraph, Action::ShowGpuFrameGraph, Action::ShowHeap,
-				 Action::ShowGpuHeap,	 Action::ShowPreferences,
-				 Action::TakeScreenshot,
+				 Action::ShowGpuHeap,	 Action::ShowPreferences,	Action::TakeScreenshot,
 			 }) {
 			if (Keybinds::Fired(id)) {
 				Operators.Run(id);

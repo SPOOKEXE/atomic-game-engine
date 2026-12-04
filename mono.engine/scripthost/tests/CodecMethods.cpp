@@ -73,7 +73,10 @@ TEST_CASE("an EditableMesh round-trips through glTF", "[scripting][codecs]") {
 	CHECK(answer == "true true");
 }
 
-TEST_CASE("SetGeometryFromFields builds the mesh SetGeometryFromBuffer does from the packed bytes", "[scripting][codecs]") {
+TEST_CASE(
+	"SetGeometryFromFields builds the mesh SetGeometryFromBuffer does from the packed bytes",
+	"[scripting][codecs]"
+) {
 	const std::string answer = Answer(R"(
 		-- Positions as f32 in one buffer, UVs as u8 in a blob at offset 3, the
 		-- vertices taken in the order 2, 0, 1 through a row buffer.

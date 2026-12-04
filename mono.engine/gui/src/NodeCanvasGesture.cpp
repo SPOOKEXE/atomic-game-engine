@@ -140,7 +140,6 @@ namespace engine::gui::detail {
 		return mirror;
 	}
 
-
 	namespace {
 		// The key a port entity is found by from an angview hit.
 		std::string PortKey(std::string_view node, std::string_view port, ang::Direction direction) {
@@ -271,13 +270,16 @@ namespace engine::gui::detail {
 				if (store.Get<NodeCanvasGroup>(entity) == nullptr || placed == nullptr || !placed->Rendered) {
 					return;
 				}
-				const core::Rect bounds{placed->AbsolutePosition, placed->AbsolutePosition + placed->AbsoluteSize};
+				const core::Rect bounds{
+					placed->AbsolutePosition, placed->AbsolutePosition + placed->AbsoluteSize
+				};
 				if (bounds.Contains(layoutPoint) && (group == ecs::NULL_ENTITY || placed->Order >= order)) {
 					group = entity;
 					order = placed->Order;
 				}
 			});
-			if (const Element *element = store.Get<Element>(group); element != nullptr && !Keys.Shift && !Keys.Control) {
+			if (const Element *element = store.Get<Element>(group);
+				element != nullptr && !Keys.Shift && !Keys.Control) {
 				Kind = Mode::Group;
 				Held = group;
 				HeldPosition = element->Position;
@@ -338,7 +340,9 @@ namespace engine::gui::detail {
 			return 0.0f;
 		};
 		const core::Vector2 local = point - Origin;
-		const core::Vector2 step{push(local.X, CanvasSize.X - local.X), push(local.Y, CanvasSize.Y - local.Y)};
+		const core::Vector2 step{
+			push(local.X, CanvasSize.X - local.X), push(local.Y, CanvasSize.Y - local.Y)
+		};
 		if (step.X == 0.0f && step.Y == 0.0f) {
 			return;
 		}
@@ -348,7 +352,8 @@ namespace engine::gui::detail {
 		Interaction->SetPanZoom({-state->Pan.X * state->Zoom, -state->Pan.Y * state->Zoom}, state->Zoom);
 	}
 
-	core::Vector2 NodeCanvasGesture::SnapOffset(const ecs::Store &store, core::UDim2 start, core::Vector2 raw) const {
+	core::Vector2
+	NodeCanvasGesture::SnapOffset(const ecs::Store &store, core::UDim2 start, core::Vector2 raw) const {
 		const core::Vector2 from{start.X.Offset, start.Y.Offset};
 		return Snap(store, from + raw) - from;
 	}
@@ -356,10 +361,11 @@ namespace engine::gui::detail {
 	void NodeCanvasGesture::Place(ecs::Store &store) {
 		for (const Entity entity : Moving) {
 			const NodeCanvasNode *node = store.Get<NodeCanvasNode>(entity);
-			const auto start = node != nullptr ? StartPositions.find(std::string(node->Id.Text())) : StartPositions.end();
+			const auto start =
+				node != nullptr ? StartPositions.find(std::string(node->Id.Text())) : StartPositions.end();
 			const core::UDim2 from = start != StartPositions.end() ? start->second
 									 : entity == Held			   ? HeldPosition
-																	   : core::UDim2{};
+																   : core::UDim2{};
 			if (Element *element = store.GetMutable<Element>(entity)) {
 				element->Position.X.Offset = from.X.Offset + Offset.X;
 				element->Position.Y.Offset = from.Y.Offset + Offset.Y;
@@ -370,7 +376,8 @@ namespace engine::gui::detail {
 
 	core::Vector2 NodeCanvasGesture::Snap(const ecs::Store &store, core::Vector2 offset) const {
 		const NodeCanvas *state = store.Get<NodeCanvas>(Target);
-		if (state == nullptr || !state->SnapToGrid || !(state->GridSize > 0.0f) || !std::isfinite(state->GridSize)) {
+		if (state == nullptr || !state->SnapToGrid || !(state->GridSize > 0.0f) ||
+			!std::isfinite(state->GridSize)) {
 			return offset;
 		}
 		return {
@@ -389,10 +396,8 @@ namespace engine::gui::detail {
 			return;
 		case Mode::Resize:
 			if (Element *element = store.GetMutable<Element>(Held)) {
-				const core::Vector2 size = Snap(
-					store,
-					{HeldSize.X.Offset + travel.X, HeldSize.Y.Offset + travel.Y}
-				);
+				const core::Vector2 size =
+					Snap(store, {HeldSize.X.Offset + travel.X, HeldSize.Y.Offset + travel.Y});
 				element->Size.X.Offset = std::max(size.X, HeldMinimum.X);
 				element->Size.Y.Offset = std::max(size.Y, HeldMinimum.Y);
 			}
@@ -463,13 +468,16 @@ namespace engine::gui::detail {
 			const std::string type = TypeText(port->ValueType);
 			const auto [found, fresh] = verdicts.try_emplace(type, false);
 			if (fresh) {
-				found->second = fromOutput ? PortTypesConnect(pulled->Type, type) : PortTypesConnect(type, pulled->Type);
+				found->second =
+					fromOutput ? PortTypesConnect(pulled->Type, type) : PortTypesConnect(type, pulled->Type);
 			}
 			if (found->second) {
 				Compatible.push_back(entity);
 			}
 		}
-		std::sort(Compatible.begin(), Compatible.end(), [](Entity left, Entity right) { return left.Id < right.Id; });
+		std::sort(Compatible.begin(), Compatible.end(), [](Entity left, Entity right) {
+			return left.Id < right.Id;
+		});
 	}
 
 	std::optional<NodeInsertRequest> NodeCanvasGesture::Release(ecs::Store &store, core::Vector2 point) {
@@ -504,8 +512,9 @@ namespace engine::gui::detail {
 					const auto from = PortEntities.find(
 						PortKey(added->Wire.FromNode, added->Wire.FromPort, ang::Direction::Output)
 					);
-					const auto to =
-						PortEntities.find(PortKey(added->Wire.ToNode, added->Wire.ToPort, ang::Direction::Input));
+					const auto to = PortEntities.find(
+						PortKey(added->Wire.ToNode, added->Wire.ToPort, ang::Direction::Input)
+					);
 					if (from == PortEntities.end() || to == PortEntities.end()) {
 						continue;
 					}
@@ -521,7 +530,8 @@ namespace engine::gui::detail {
 		if (palette.Open && palette.Wire) {
 			// Graph space is the canvas's node coordinates: both are offsets from
 			// the canvas's top-left corner.
-			const auto port = PortEntities.find(PortKey(palette.Wire->Node, palette.Wire->Port, palette.Wire->Dir));
+			const auto port =
+				PortEntities.find(PortKey(palette.Wire->Node, palette.Wire->Port, palette.Wire->Dir));
 			return NodeInsertRequest{
 				palette.Position,
 				port != PortEntities.end() ? port->second : ecs::NULL_ENTITY,
@@ -576,7 +586,8 @@ namespace engine::gui::detail {
 		wire.OverPort = pulled->Target.has_value();
 		wire.Accepts = pulled->TargetAccepts;
 		if (pulled->Target) {
-			const auto target = PortEntities.find(PortKey(pulled->Target->Node, pulled->Target->Port, pulled->Target->Dir));
+			const auto target =
+				PortEntities.find(PortKey(pulled->Target->Node, pulled->Target->Port, pulled->Target->Dir));
 			wire.Target = target != PortEntities.end() ? target->second : ecs::NULL_ENTITY;
 			if (!pulled->TargetAccepts) {
 				wire.Reason = pulled->Reason;
@@ -599,7 +610,8 @@ namespace engine::gui::detail {
 		if (const auto box = Interaction->BoxSelection()) {
 			drag.Canvas = Target;
 			drag.Boxing = true;
-			drag.Box = core::Rect{Origin + Interaction->ToGraph(box->Min), Origin + Interaction->ToGraph(box->Max)};
+			drag.Box =
+				core::Rect{Origin + Interaction->ToGraph(box->Min), Origin + Interaction->ToGraph(box->Max)};
 			return drag;
 		}
 		if (!Moving.empty()) {

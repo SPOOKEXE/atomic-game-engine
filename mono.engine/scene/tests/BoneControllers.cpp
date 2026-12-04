@@ -18,8 +18,8 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
-#include <cstring>
 #include <cmath>
+#include <cstring>
 
 TEST_SUITE_ID("engine.scene.bonecontrollers")
 TEST_DEPENDS("engine.core.kinematics")
@@ -67,22 +67,32 @@ namespace {
 			return controller;
 		}
 
-		Vector3 Tip() { return scene::ResolveBone(Store, Bones[2]).Position; }
+		Vector3 Tip() {
+			return scene::ResolveBone(Store, Bones[2]).Position;
+		}
 	};
 }
 
 TEST_CASE("every solver brings the tip to a target in reach", "[ik]") {
-	for (const scene::IKSolver solver : {scene::IKSolver::Fabrik, scene::IKSolver::TwoBone, scene::IKSolver::Ccd}) {
+	for (const scene::IKSolver solver :
+		 {scene::IKSolver::Fabrik, scene::IKSolver::TwoBone, scene::IKSolver::Ccd}) {
 		Arm arm;
 		const ecs::Entity controller = arm.Hierarchy(solver);
 		REQUIRE(scene::BoneChainOf(arm.Store, controller).size() == 3);
 		for (int i = 0; i < (solver == scene::IKSolver::Ccd ? 4 : 1); ++i)
 			REQUIRE(scene::SolveBoneController(arm.Store, controller));
 		CHECK(Distance(arm.Tip(), Vector3(1.2f, 1.2f, 0)) < 0.02f);
-		CHECK(scene::BoneControllerError(arm.Store, controller).value() == Approx(Distance(arm.Tip(), Vector3(1.2f, 1.2f, 0))).margin(1e-4));
+		CHECK(
+			scene::BoneControllerError(arm.Store, controller).value() ==
+			Approx(Distance(arm.Tip(), Vector3(1.2f, 1.2f, 0))).margin(1e-4)
+		);
 		// The bones keep their lengths.
-		CHECK(Distance(scene::ResolveBone(arm.Store, arm.Bones[1]).Position, scene::ResolveBone(arm.Store, arm.Bones[0]).Position) ==
-			  Approx(1).margin(1e-3));
+		CHECK(
+			Distance(
+				scene::ResolveBone(arm.Store, arm.Bones[1]).Position,
+				scene::ResolveBone(arm.Store, arm.Bones[0]).Position
+			) == Approx(1).margin(1e-3)
+		);
 	}
 }
 
@@ -125,8 +135,12 @@ TEST_CASE("a spring chain trails its moving root, keeps its lengths and settles"
 	arm.Store.GetMutable<scene::Transform>(arm.Rig)->Frame = CFrame(Vector3(1, 0, 0));
 	scene::StepSpringBones(arm.Store, 1.0f / 60.0f);
 	CHECK(arm.Tip().X < 0.95f);
-	CHECK(Distance(scene::ResolveBone(arm.Store, arm.Bones[2]).Position, scene::ResolveBone(arm.Store, arm.Bones[1]).Position) ==
-		  Approx(1).margin(1e-3));
+	CHECK(
+		Distance(
+			scene::ResolveBone(arm.Store, arm.Bones[2]).Position,
+			scene::ResolveBone(arm.Store, arm.Bones[1]).Position
+		) == Approx(1).margin(1e-3)
+	);
 	for (int i = 0; i < 400; ++i)
 		scene::StepSpringBones(arm.Store, 1.0f / 60.0f);
 	CHECK(Distance(arm.Tip(), Vector3(1, 2, 0)) < 0.02f);
@@ -156,7 +170,9 @@ namespace {
 	// rig's frame, with each bone's InverseBind its rest world frame inverted.
 	struct SkinnedArm : Arm {
 		ecs::Entity Mesh, Part, Spring;
-		std::vector<Vector3> Rest{{-0.1f, 0, 0}, {0.1f, 0, 0}, {-0.1f, 1, 0}, {0.1f, 1, 0}, {-0.1f, 2, 0}, {0.1f, 2, 0}};
+		std::vector<Vector3> Rest{
+			{-0.1f, 0, 0}, {0.1f, 0, 0}, {-0.1f, 1, 0}, {0.1f, 1, 0}, {-0.1f, 2, 0}, {0.1f, 2, 0}
+		};
 
 		SkinnedArm() {
 			scene::RegisterSceneClasses();
@@ -170,8 +186,12 @@ namespace {
 			geometry.Colours.assign(6, core::Color3(1, 1, 1));
 			geometry.Alphas.assign(6, 1.0f);
 			geometry.Indices = {0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4};
-			geometry.Joints = {{0, 0, 0, 0}, {0, 0, 0, 0}, {0, 1, 0, 0}, {0, 1, 0, 0}, {2, 0, 0, 0}, {2, 0, 0, 0}};
-			geometry.Weights = {{1, 0, 0, 0}, {1, 0, 0, 0}, {0.5f, 0.5f, 0, 0}, {0.5f, 0.5f, 0, 0}, {1, 0, 0, 0}, {1, 0, 0, 0}};
+			geometry.Joints = {
+				{0, 0, 0, 0}, {0, 0, 0, 0}, {0, 1, 0, 0}, {0, 1, 0, 0}, {2, 0, 0, 0}, {2, 0, 0, 0}
+			};
+			geometry.Weights = {
+				{1, 0, 0, 0}, {1, 0, 0, 0}, {0.5f, 0.5f, 0, 0}, {0.5f, 0.5f, 0, 0}, {1, 0, 0, 0}, {1, 0, 0, 0}
+			};
 			REQUIRE(scene::ReplaceEditableMesh(Store, Mesh, geometry) == scene::EditableMeshCommit::Applied);
 			Part = Store.CreateInstance(ecs::Classes::Find(core::Name("MeshPart")));
 			Store.GetMutable<scene::Visual>(Part)->Mesh = scene::EditableMeshContentName(Store, Mesh);
@@ -184,7 +204,9 @@ namespace {
 			row->SkinMesh = Part;
 		}
 
-		const std::vector<Vector3> &Positions() { return Store.Get<scene::EditableMesh>(Mesh)->Positions; }
+		const std::vector<Vector3> &Positions() {
+			return Store.Get<scene::EditableMesh>(Mesh)->Positions;
+		}
 	};
 }
 
@@ -203,7 +225,8 @@ TEST_CASE("a spring chain dual-quaternion skins its SkinMesh and keeps a bent jo
 		CFrame(Vector3(), glm::angleAxis(3.14159265f / 2.0f, glm::vec3(0, 0, 1)));
 	scene::StepSpringBones(arm.Store, 1.0f / 60.0f);
 	const auto *tip = arm.Store.Get<scene::Bone>(arm.Bones[2]);
-	const Vector3 expected = (scene::ResolveBone(arm.Store, arm.Bones[2]) * tip->InverseBind).PointToWorldSpace(arm.Rest[5]);
+	const Vector3 expected =
+		(scene::ResolveBone(arm.Store, arm.Bones[2]) * tip->InverseBind).PointToWorldSpace(arm.Rest[5]);
 	CHECK(Distance(arm.Positions()[5], expected) < 1e-4f);
 	CHECK(Distance(arm.Positions()[5], Vector3(-1, 1.1f, 0)) < 1e-3f);
 	// Half on the turned bone: the blend keeps its distance from the joint,

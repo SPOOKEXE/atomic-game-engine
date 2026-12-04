@@ -33,26 +33,66 @@ namespace engine::script::geometry_kernels {
 	// Quads between consecutive rings of `sides` vertices.
 	bool Bands(Bytes indices, uint32_t rings, uint32_t sides, bool closed);
 
-	bool Tube(Bytes positions, ConstBytes points, uint32_t count, double radius, double taper, uint32_t sides, bool closed);
+	bool Tube(
+		Bytes positions,
+		ConstBytes points,
+		uint32_t count,
+		double radius,
+		double taper,
+		uint32_t sides,
+		bool closed
+	);
 
 	// `profile` is f64 radius, height per row.
-	bool Lathe(Bytes positions, ConstBytes profile, uint32_t rows, uint32_t sides, double ox, double oy, double oz);
+	bool Lathe(
+		Bytes positions, ConstBytes profile, uint32_t rows, uint32_t sides, double ox, double oy, double oz
+	);
 
-	bool Cap(Bytes positions, Bytes indices, ConstBytes points, uint32_t count, double height, uint32_t rings, bool flip);
+	bool
+	Cap(Bytes positions,
+		Bytes indices,
+		ConstBytes points,
+		uint32_t count,
+		double height,
+		uint32_t rings,
+		bool flip);
 
-	bool Stitch(Bytes positions, ConstBytes a, uint32_t aCount, ConstBytes b, uint32_t bCount, uint32_t count);
+	bool
+	Stitch(Bytes positions, ConstBytes a, uint32_t aCount, ConstBytes b, uint32_t bCount, uint32_t count);
 
 	// Reflected across x = 0 and joined, the reflection's winding reversed.
-	bool Mirror(Bytes positions, Bytes indices, ConstBytes source, uint32_t vertices, ConstBytes sourceIndices, uint32_t indexCount);
+	bool Mirror(
+		Bytes positions,
+		Bytes indices,
+		ConstBytes source,
+		uint32_t vertices,
+		ConstBytes sourceIndices,
+		uint32_t indexCount
+	);
 
 	// One level of four-way splitting, midpoints numbered in the order edges
 	// are first met. `positions` holds at least vertices + 3 * triangles and
 	// `indices` 12 * triangles. Returns the vertex count written, or -1.
-	int64_t Subdivide(Bytes positions, Bytes indices, ConstBytes source, uint32_t vertices, ConstBytes sourceIndices, uint32_t indexCount);
+	int64_t Subdivide(
+		Bytes positions,
+		Bytes indices,
+		ConstBytes source,
+		uint32_t vertices,
+		ConstBytes sourceIndices,
+		uint32_t indexCount
+	);
 
 	bool Merge(
-		Bytes positions, Bytes indices, ConstBytes a, uint32_t aVertices, ConstBytes aIndices, uint32_t aIndexCount,
-		ConstBytes b, uint32_t bVertices, ConstBytes bIndices, uint32_t bIndexCount
+		Bytes positions,
+		Bytes indices,
+		ConstBytes a,
+		uint32_t aVertices,
+		ConstBytes aIndices,
+		uint32_t aIndexCount,
+		ConstBytes b,
+		uint32_t bVertices,
+		ConstBytes bIndices,
+		uint32_t bIndexCount
 	);
 
 	// The point nearest (x, y, z) on a list of triangles and the value the
@@ -82,7 +122,13 @@ namespace engine::script::geometry_kernels {
 	// corners a, b, c, `values[a]` (f64 per vertex) and half the normal's
 	// length (the area). Nullopt when a stream is short.
 	std::optional<std::vector<double>> FacingTriangles(
-		ConstBytes mesh, const GroupedMesh &streams, ConstBytes selected, ConstBytes values, double ox, double oy,
-		double oz, double threshold
+		ConstBytes mesh,
+		const GroupedMesh &streams,
+		ConstBytes selected,
+		ConstBytes values,
+		double ox,
+		double oy,
+		double oz,
+		double threshold
 	);
 }

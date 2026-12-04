@@ -30,11 +30,12 @@ namespace engine::render {
 		uint32_t Profile = 0;
 
 		// The canonical height a drawn height reads the field at.
-		[[nodiscard]] float Canonical(float presented) const { return presented * Vertical.x + Vertical.y; }
+		[[nodiscard]] float Canonical(float presented) const {
+			return presented * Vertical.x + Vertical.y;
+		}
 	};
 
 	// The look `environment`'s cloud lays over the weather layer `controls`.
-	[[nodiscard]] WeatherLook WeatherLookOf(
-		const scene::Environment &environment, const scene::WeatherCompute &controls
-	);
+	[[nodiscard]] WeatherLook
+	WeatherLookOf(const scene::Environment &environment, const scene::WeatherCompute &controls);
 }

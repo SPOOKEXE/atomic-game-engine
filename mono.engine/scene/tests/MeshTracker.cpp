@@ -95,7 +95,8 @@ TEST_CASE("a tracked triangle lifts along its face and casts find it", "[meshtra
 	const auto lifted = scene::EvaluateMeshTriangle(world.Store, world.Part, 0, Vector3(1, 1, 1), 0.5f);
 	REQUIRE(lifted);
 	CHECK(lifted->Position.Z == Approx(0.5f));
-	const auto hit = scene::RaycastMesh(world.Store, world.Part, Vector3(9.5f, -0.5f, 5), Vector3(0, 0, -1), INFINITY);
+	const auto hit =
+		scene::RaycastMesh(world.Store, world.Part, Vector3(9.5f, -0.5f, 5), Vector3(0, 0, -1), INFINITY);
 	REQUIRE(hit);
 	CHECK(hit->Distance == Approx(5));
 	CHECK(hit->Point.Position.X == Approx(9.5f));

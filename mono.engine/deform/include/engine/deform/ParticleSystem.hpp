@@ -115,7 +115,7 @@ namespace engine::deform {
 	};
 
 	class ParticleSystem {
-	public:
+	  public:
 		std::vector<Vector3> Positions;
 		std::vector<Vector3> Previous;
 		std::vector<float> InverseMasses;
@@ -139,9 +139,11 @@ namespace engine::deform {
 		// Moves every particle by `offset` without giving it velocity.
 		void Translate(const Vector3 &offset);
 
-		size_t Count() const { return Positions.size(); }
+		size_t Count() const {
+			return Positions.size();
+		}
 
-	private:
+	  private:
 		void Substep(float h, const Settings &settings, std::span<const Collider> colliders);
 		void CollideSelf(float thickness);
 		// Inverse masses with pinned particles zeroed, for one substep.
@@ -153,5 +155,7 @@ namespace engine::deform {
 
 	// The surface point nearest `point` on `collider` and the outward normal
 	// there, with `depth` > 0 when `point` is inside it.
-	void ClosestOnCollider(const Collider &collider, const Vector3 &point, Vector3 &surface, Vector3 &normal, float &depth);
+	void ClosestOnCollider(
+		const Collider &collider, const Vector3 &point, Vector3 &surface, Vector3 &normal, float &depth
+	);
 }

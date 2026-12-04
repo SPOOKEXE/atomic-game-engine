@@ -13,11 +13,11 @@
 #include <engine/script/PortalTransfer.hpp>
 #include <engine/world/Postbox.hpp>
 
+#include <algorithm>
 #include <client/Client.hpp>
 #include <client/ContentDemand.hpp>
 #include <client/Replicated.hpp>
 #include <client/Scene.hpp>
-#include <algorithm>
 #include <limits>
 
 namespace client {

@@ -49,7 +49,9 @@ namespace engine::deform {
 		// frame's +Z.
 		std::vector<uint32_t> Triangles;
 
-		uint32_t Particle(uint32_t column, uint32_t row) const { return First + row * Columns + column; }
+		uint32_t Particle(uint32_t column, uint32_t row) const {
+			return First + row * Columns + column;
+		}
 
 		// The particles along `edge`, in increasing column or row.
 		std::vector<uint32_t> Edge(LatticeEdge edge) const;

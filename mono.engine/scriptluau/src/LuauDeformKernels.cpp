@@ -31,15 +31,27 @@ namespace engine::script {
 		}
 
 		int SolveLinks(lua_State *state) {
-			lua_pushboolean(state, dk::SolveLinks(Stream(state, 1), Stream(state, 2), Stream(state, 3), Count(state, 4), Count(state, 5)));
+			lua_pushboolean(
+				state,
+				dk::SolveLinks(
+					Stream(state, 1), Stream(state, 2), Stream(state, 3), Count(state, 4), Count(state, 5)
+				)
+			);
 			return 1;
 		}
 
 		int ShapeMatch(lua_State *state) {
 			lua_pushboolean(
 				state,
-				dk::ShapeMatch(Stream(state, 1), Stream(state, 2), Stream(state, 3), Stream(state, 4), Stream(state, 5), Count(state, 6),
-							   luaL_checknumber(state, 7))
+				dk::ShapeMatch(
+					Stream(state, 1),
+					Stream(state, 2),
+					Stream(state, 3),
+					Stream(state, 4),
+					Stream(state, 5),
+					Count(state, 6),
+					luaL_checknumber(state, 7)
+				)
 			);
 			return 1;
 		}
@@ -47,8 +59,16 @@ namespace engine::script {
 		int DualQuaternionSkin(lua_State *state) {
 			lua_pushboolean(
 				state,
-				dk::DualQuaternionSkin(Stream(state, 1), Stream(state, 2), Stream(state, 3), Count(state, 4), Stream(state, 5),
-									   Stream(state, 6), Count(state, 7), luaL_checknumber(state, 8))
+				dk::DualQuaternionSkin(
+					Stream(state, 1),
+					Stream(state, 2),
+					Stream(state, 3),
+					Count(state, 4),
+					Stream(state, 5),
+					Stream(state, 6),
+					Count(state, 7),
+					luaL_checknumber(state, 8)
+				)
 			);
 			return 1;
 		}

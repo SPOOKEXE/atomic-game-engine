@@ -139,7 +139,9 @@ TEST_CASE(
 	CHECK(content.Find("panel.aimagegraph")->Root == "signed-root");
 }
 
-TEST_CASE("script documents may read another graph instance; signed content may not", "[imagegraph][content]") {
+TEST_CASE(
+	"script documents may read another graph instance; signed content may not", "[imagegraph][content]"
+) {
 	const std::string chained =
 		R"({"version":2,"nodes":[{"id":"s","kind":"image.source","inputs":[],"position":[0,0],)"
 		R"("properties":{"path":"imagegraph-instance://sky#image","interpretation":"colour"}}],)"

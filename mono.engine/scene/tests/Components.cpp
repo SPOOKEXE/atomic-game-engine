@@ -128,8 +128,8 @@ TEST_CASE("no component carries unnamed padding", "[scene][components]") {
 	// row is a whole word longer and still has no hole.
 	CHECK(
 		sizeof(SurfaceCamera) == 2 * sizeof(uint16_t) + 2 * sizeof(float) + sizeof(uint32_t) +
-									 sizeof(int16_t) + sizeof(NormalId) + sizeof(SurfaceEffect) + sizeof(bool) +
-									 3 * sizeof(uint8_t)
+									 sizeof(int16_t) + sizeof(NormalId) + sizeof(SurfaceEffect) +
+									 sizeof(bool) + 3 * sizeof(uint8_t)
 	);
 
 	// **Fourteen floats and a `CFrame`, and not one byte more.** A fitted

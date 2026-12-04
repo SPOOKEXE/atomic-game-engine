@@ -22,7 +22,10 @@ using engine::ecs::Store;
 using engine::script::Language;
 using engine::script::MakeRuntime;
 
-TEST_CASE("Part.Shape and Material take Roblox's enums and drive the mesh, collider and surface", "[scripting][part]") {
+TEST_CASE(
+	"Part.Shape and Material take Roblox's enums and drive the mesh, collider and surface",
+	"[scripting][part]"
+) {
 	for (const Language language : {Language::Luau, Language::JavaScript}) {
 		INFO((language == Language::Luau ? "luau" : "javascript"));
 		engine::scene::EnsureClassTree();
@@ -46,7 +49,8 @@ TEST_CASE("Part.Shape and Material take Roblox's enums and drive the mesh, colli
 		const engine::ecs::Entity workspace = engine::scene::WorkspaceOf(store);
 		CHECK(std::string(store.InstanceNameOf(workspace).Text()) == "Block Plastic");
 
-		const std::string set = find + std::string("ball.Shape = Enum.PartType.Ball") + end + "ball.Material = Enum.Material.Neon" + end;
+		const std::string set = find + std::string("ball.Shape = Enum.PartType.Ball") + end +
+								"ball.Material = Enum.Material.Neon" + end;
 		const bool applied = runtime->Run(set.c_str());
 		INFO(runtime->LastError());
 		REQUIRE(applied);
@@ -55,8 +59,10 @@ TEST_CASE("Part.Shape and Material take Roblox's enums and drive the mesh, colli
 		CHECK(store.Get<engine::scene::Visual>(ball)->Mesh == Name("engine.Sphere"));
 		CHECK(store.Get<engine::scene::Collider>(ball)->Shape == engine::scene::ShapeKind::Sphere);
 		CHECK(store.Get<engine::scene::Surface>(ball)->Material == Name("Neon"));
-		const std::string check = luau ? "assert(ball.Shape == Enum.PartType.Ball and ball.Material == Enum.Material.Neon)\n"
-									   : "if (ball.Shape.Name !== 'Ball' || ball.Material.Name !== 'Neon') throw new Error('read back');\n";
+		const std::string check =
+			luau ? "assert(ball.Shape == Enum.PartType.Ball and ball.Material == Enum.Material.Neon)\n"
+				 : "if (ball.Shape.Name !== 'Ball' || ball.Material.Name !== 'Neon') throw new Error('read "
+				   "back');\n";
 		CHECK(runtime->Run((find + check).c_str()));
 
 		// Back to a block: the default cube and a box collider again.

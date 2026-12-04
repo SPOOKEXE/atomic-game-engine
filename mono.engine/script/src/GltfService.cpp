@@ -27,7 +27,8 @@ namespace engine::script {
 			const std::vector<std::byte> bytes = call.AsBytes(0, MAXIMUM_GLB_BYTES);
 			gltf::Parts parts;
 			std::string failure;
-			if (!gltf::Split(bytes, parts, failure)) call.Raise((std::string(method) + ": " + failure).c_str());
+			if (!gltf::Split(bytes, parts, failure))
+				call.Raise((std::string(method) + ": " + failure).c_str());
 			return parts;
 		}
 
@@ -61,10 +62,12 @@ namespace engine::script {
 		void ReadAccessor(ScriptCall &call) {
 			const gltf::Parts parts = SplitArgument(call, "ReadAccessor");
 			const double index = call.AsNumber(1);
-			if (!(index >= 0) || index != std::floor(index)) call.Raise("ReadAccessor: the accessor is a whole number from 0");
+			if (!(index >= 0) || index != std::floor(index))
+				call.Raise("ReadAccessor: the accessor is a whole number from 0");
 			std::vector<double> values;
 			std::string failure;
-			if (!gltf::ReadAccessor(parts, size_t(index), values, failure)) call.Raise(("ReadAccessor: " + failure).c_str());
+			if (!gltf::ReadAccessor(parts, size_t(index), values, failure))
+				call.Raise(("ReadAccessor: " + failure).c_str());
 			ScriptValue out(ValueTag::Array);
 			out.Items.reserve(values.size());
 			for (double value : values) {

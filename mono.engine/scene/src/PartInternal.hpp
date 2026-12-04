@@ -26,10 +26,6 @@
 #include <engine/scene/Teams.hpp>
 #include <engine/scene/Volume.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
-#include <engine/scene/deform/BoneControllers.hpp>
-#include <engine/scene/deform/Cloth.hpp>
-#include <engine/scene/deform/MeshTracker.hpp>
-#include <engine/scene/deform/SoftBody.hpp>
 #include <engine/scene/characters/Accessories.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Controls.hpp>
@@ -38,9 +34,13 @@
 #include <engine/scene/characters/Tools.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
-#include <engine/scene/environment/LightEmitter.hpp>
+#include <engine/scene/deform/BoneControllers.hpp>
+#include <engine/scene/deform/Cloth.hpp>
+#include <engine/scene/deform/MeshTracker.hpp>
+#include <engine/scene/deform/SoftBody.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
+#include <engine/scene/environment/LightEmitter.hpp>
 #include <engine/scene/environment/LightingEffects.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/scene/environment/VectorField.hpp>
@@ -111,16 +111,20 @@ namespace engine::scene::part_detail {
 	// Roblox's material names in Roblox's order. The first is a part's
 	// material when its surface names none.
 	inline constexpr std::array<std::string_view, 45> ROBLOX_MATERIALS{
-		"Plastic", "SmoothPlastic", "Neon", "Wood", "WoodPlanks", "Marble", "Slate", "Concrete", "Granite",
-		"Brick", "Pebble", "Cobblestone", "CorrodedMetal", "DiamondPlate", "Foil", "Metal", "Grass",
-		"LeafyGrass", "Sand", "Fabric", "Snow", "Mud", "Ground", "Asphalt", "Salt", "Ice", "Glacier",
-		"Glass", "ForceField", "Air", "Water", "Rock", "Sandstone", "Basalt", "CrackedLava", "Limestone",
-		"Pavement", "Plaster", "Leather", "Cardboard", "Carpet", "CeramicTiles", "ClayRoofTiles",
-		"RoofShingles", "Rubber",
+		"Plastic",		 "SmoothPlastic", "Neon",	   "Wood",		"WoodPlanks",  "Marble",
+		"Slate",		 "Concrete",	  "Granite",   "Brick",		"Pebble",	   "Cobblestone",
+		"CorrodedMetal", "DiamondPlate",  "Foil",	   "Metal",		"Grass",	   "LeafyGrass",
+		"Sand",			 "Fabric",		  "Snow",	   "Mud",		"Ground",	   "Asphalt",
+		"Salt",			 "Ice",			  "Glacier",   "Glass",		"ForceField",  "Air",
+		"Water",		 "Rock",		  "Sandstone", "Basalt",	"CrackedLava", "Limestone",
+		"Pavement",		 "Plaster",		  "Leather",   "Cardboard", "Carpet",	   "CeramicTiles",
+		"ClayRoofTiles", "RoofShingles",  "Rubber",
 	};
 
 	// Roblox's part shapes in Roblox's order.
-	inline constexpr std::array<std::string_view, 5> PART_TYPES{"Ball", "Block", "Cylinder", "Wedge", "CornerWedge"};
+	inline constexpr std::array<std::string_view, 5> PART_TYPES{
+		"Ball", "Block", "Cylinder", "Wedge", "CornerWedge"
+	};
 
 	// The surface effect's enum name, interned for `NormalIdEnum`'s reason.
 	inline const core::Name &SurfaceEffectEnum() {

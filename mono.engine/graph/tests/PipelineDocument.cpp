@@ -1367,60 +1367,54 @@ TEST_CASE(
 				}
 }
 
-TEST_CASE(
-	"retained ambient graph merges room geometry before SSAO", "[graph][portal-body][ambient]"
-) {
+TEST_CASE("retained ambient graph merges room geometry before SSAO", "[graph][portal-body][ambient]") {
 	for (const bool seam : {false, true}) {
-			const auto document = engine::graph::DefaultPortalBodyDocument(seam, true, true, true, 2, true);
-			RenderGraph graph;
-			Name offender;
-			const auto status = Build(document, graph, offender);
-			INFO(offender.Text());
-			REQUIRE(status == PipelineDocumentStatus::Ok);
-			CompiledGraph compiled;
-			const auto compiledStatus = graph.Compile(compiled, offender);
-			INFO(offender.Text());
-			REQUIRE(compiledStatus == GraphStatus::Ok);
-			const auto position = [&](const char *name) {
-				for (size_t index = 0; index < compiled.PerView.size(); ++index)
-					if (graph.Find(compiled.PerView[index])->Name == Name(name)) return index;
-				return compiled.PerView.size();
-			};
-			const auto find = [&](const char *name) {
-				const auto at = position(name);
-				REQUIRE(at < compiled.PerView.size());
-				return graph.Find(compiled.PerView[at]);
-			};
-			CHECK(position("room-image") < position("ambient-merge"));
-			CHECK(position("depth-linearise") < position("ambient-merge"));
-			CHECK(position("ambient-merge") < position("ssao"));
-			CHECK(position("ssao") < position("deferred-lighting"));
-			CHECK(position("ssao") < position("ambient-correct"));
-			CHECK(position("ambient-correct") < position("body-compose"));
-			CHECK(position("body-compose") < position("transparent-1-compose"));
-			CHECK(position("spatial-overlay-compose") < position("shader-lenses"));
-			const auto *merged = find("ambient-merge");
-			const auto *ssao = find("ssao");
-			REQUIRE(merged->Writes.size() == 2);
-			CHECK(ssao->Reads == merged->Writes);
-			CHECK(graph.FindResourceDesc(merged->Writes[0])->Format == engine::graph::ResourceFormat::R32F);
-			CHECK(
-				graph.FindResourceDesc(merged->Writes[1])->Format == engine::graph::ResourceFormat::RGB10A2
-			);
-			const auto *room = find("room-image");
-			REQUIRE(room->Writes.size() == 5);
-			CHECK(
-				graph.FindResourceDesc(room->Writes.back())->Format == engine::graph::ResourceFormat::RGBA32F
-			);
-			const auto *body = find("body-compose");
-			CHECK(body->Reads[2] == find("ambient-correct")->Writes[0]);
-			const auto *correction = find("ambient-correct");
-			CHECK(correction->ReadPorts.front() == Name("lighting-baseline"));
-			CHECK(correction->Reads.front() == room->Writes.back());
-			PipelineDocument restored;
-			REQUIRE(Read(Write(document), restored, offender) == PipelineDocumentStatus::Ok);
-			CHECK(Write(restored) == Write(document));
-		}
+		const auto document = engine::graph::DefaultPortalBodyDocument(seam, true, true, true, 2, true);
+		RenderGraph graph;
+		Name offender;
+		const auto status = Build(document, graph, offender);
+		INFO(offender.Text());
+		REQUIRE(status == PipelineDocumentStatus::Ok);
+		CompiledGraph compiled;
+		const auto compiledStatus = graph.Compile(compiled, offender);
+		INFO(offender.Text());
+		REQUIRE(compiledStatus == GraphStatus::Ok);
+		const auto position = [&](const char *name) {
+			for (size_t index = 0; index < compiled.PerView.size(); ++index)
+				if (graph.Find(compiled.PerView[index])->Name == Name(name)) return index;
+			return compiled.PerView.size();
+		};
+		const auto find = [&](const char *name) {
+			const auto at = position(name);
+			REQUIRE(at < compiled.PerView.size());
+			return graph.Find(compiled.PerView[at]);
+		};
+		CHECK(position("room-image") < position("ambient-merge"));
+		CHECK(position("depth-linearise") < position("ambient-merge"));
+		CHECK(position("ambient-merge") < position("ssao"));
+		CHECK(position("ssao") < position("deferred-lighting"));
+		CHECK(position("ssao") < position("ambient-correct"));
+		CHECK(position("ambient-correct") < position("body-compose"));
+		CHECK(position("body-compose") < position("transparent-1-compose"));
+		CHECK(position("spatial-overlay-compose") < position("shader-lenses"));
+		const auto *merged = find("ambient-merge");
+		const auto *ssao = find("ssao");
+		REQUIRE(merged->Writes.size() == 2);
+		CHECK(ssao->Reads == merged->Writes);
+		CHECK(graph.FindResourceDesc(merged->Writes[0])->Format == engine::graph::ResourceFormat::R32F);
+		CHECK(graph.FindResourceDesc(merged->Writes[1])->Format == engine::graph::ResourceFormat::RGB10A2);
+		const auto *room = find("room-image");
+		REQUIRE(room->Writes.size() == 5);
+		CHECK(graph.FindResourceDesc(room->Writes.back())->Format == engine::graph::ResourceFormat::RGBA32F);
+		const auto *body = find("body-compose");
+		CHECK(body->Reads[2] == find("ambient-correct")->Writes[0]);
+		const auto *correction = find("ambient-correct");
+		CHECK(correction->ReadPorts.front() == Name("lighting-baseline"));
+		CHECK(correction->Reads.front() == room->Writes.back());
+		PipelineDocument restored;
+		REQUIRE(Read(Write(document), restored, offender) == PipelineDocumentStatus::Ok);
+		CHECK(Write(restored) == Write(document));
+	}
 }
 
 TEST_CASE(
@@ -1493,9 +1487,8 @@ TEST_CASE(
 	for (const bool seam : {false, true})
 		for (const bool ambientRequested : {false, true}) {
 			CAPTURE(seam, ambientRequested);
-			const auto document = engine::graph::DefaultPortalBodyDocument(
-				seam, true, true, true, 2, ambientRequested, true
-			);
+			const auto document =
+				engine::graph::DefaultPortalBodyDocument(seam, true, true, true, 2, ambientRequested, true);
 			RenderGraph graph;
 			Name offender;
 			REQUIRE(Build(document, graph, offender) == PipelineDocumentStatus::Ok);

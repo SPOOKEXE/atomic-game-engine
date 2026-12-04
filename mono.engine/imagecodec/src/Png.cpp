@@ -477,7 +477,8 @@ namespace engine::imagecodec {
 		}
 
 		// grug length, type, payload, then CRC over type and payload.
-		void PutChunk(std::vector<std::byte> &out, const char (&type)[5], std::span<const std::byte> payload) {
+		void
+		PutChunk(std::vector<std::byte> &out, const char (&type)[5], std::span<const std::byte> payload) {
 			PutBigEndian32(out, static_cast<uint32_t>(payload.size()));
 			const size_t typeAt = out.size();
 			for (int i = 0; i < 4; ++i)
@@ -489,7 +490,9 @@ namespace engine::imagecodec {
 			crc.Final(digest);
 			// grug CryptoPP CRC32 digest is little-endian; PNG wants big-endian.
 			PutBigEndian32(
-				out, uint32_t(digest[0]) | (uint32_t(digest[1]) << 8) | (uint32_t(digest[2]) << 16) | (uint32_t(digest[3]) << 24)
+				out,
+				uint32_t(digest[0]) | (uint32_t(digest[1]) << 8) | (uint32_t(digest[2]) << 16) |
+					(uint32_t(digest[3]) << 24)
 			);
 		}
 	}
@@ -526,11 +529,11 @@ namespace engine::imagecodec {
 				for (size_t i = 0; i < stride; ++i) {
 					const int a = i >= 4 ? row[i - 4] : 0, b = above ? above[i] : 0;
 					const int c = (i >= 4 && above) ? above[i - 4] : 0;
-					const int predicted = filter == 0 ? 0
-										: filter == 1 ? a
-										: filter == 2 ? b
-										: filter == 3 ? (a + b) / 2
-													  : Paeth(a, b, c);
+					const int predicted = filter == 0	? 0
+										  : filter == 1 ? a
+										  : filter == 2 ? b
+										  : filter == 3 ? (a + b) / 2
+														: Paeth(a, b, c);
 					candidate[i] = uint8_t(row[i] - predicted);
 					score += uint64_t(std::abs(int(int8_t(candidate[i]))));
 				}
@@ -570,4 +573,3 @@ namespace engine::imagecodec {
 		return true;
 	}
 }
-

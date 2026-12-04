@@ -1556,9 +1556,9 @@ namespace engine::gui {
 					}
 				}
 
-				const bool legible = ActiveNodeCanvas == nullptr ||
-									 static_cast<float>(resolved.TextSize) * ActiveNodeCanvas->Zoom >=
-										 SMALLEST_CANVAS_TEXT;
+				const bool legible =
+					ActiveNodeCanvas == nullptr ||
+					static_cast<float>(resolved.TextSize) * ActiveNodeCanvas->Zoom >= SMALLEST_CANVAS_TEXT;
 				if (!shown.empty() && transparency < 1.0f && legible) {
 					DrawCommand run = base;
 					run.Kind = DrawKind::Text;
@@ -1590,24 +1590,23 @@ namespace engine::gui {
 						};
 						// Unstyled runs come from the shaping cache, so a pan or a
 						// colour change does not reshape text whose words did not move.
-						run.Shaping = shapeStyles.empty()
-										  ? detail::LayoutTextCached(
-												*request.Fonts,
-												shape,
-												bounds.Width(),
-												label->Wrapped,
-												label->Truncate,
-												label->LineHeight
-											)
-										  : LayoutText(
-												*request.Fonts,
-												shape,
-												bounds.Width(),
-												label->Wrapped,
-												label->Truncate,
-												label->LineHeight,
-												shapeStyles
-											);
+						run.Shaping = shapeStyles.empty() ? detail::LayoutTextCached(
+																*request.Fonts,
+																shape,
+																bounds.Width(),
+																label->Wrapped,
+																label->Truncate,
+																label->LineHeight
+															)
+														  : LayoutText(
+																*request.Fonts,
+																shape,
+																bounds.Width(),
+																label->Wrapped,
+																label->Truncate,
+																label->LineHeight,
+																shapeStyles
+															);
 						ApplyTextStyles(
 							run.Shaping,
 							shapeStyles,
@@ -1970,7 +1969,6 @@ namespace engine::gui {
 			return result;
 		}
 
-
 		void Walk(
 			Store &store,
 			Entity instance,
@@ -2127,7 +2125,16 @@ namespace engine::gui {
 				}
 				const detail::NodeCanvasIndex index(store, instance);
 				detail::EmitNodeCanvasLinks(
-					store, instance, index, collector, nodeCanvasView, canvasScope->Moving, canvasScope->Offset, tint, opacity, out
+					store,
+					instance,
+					index,
+					collector,
+					nodeCanvasView,
+					canvasScope->Moving,
+					canvasScope->Offset,
+					tint,
+					opacity,
+					out
 				);
 				ActiveNodeCanvas = &*canvasScope;
 			}
@@ -2141,7 +2148,8 @@ namespace engine::gui {
 			// Zoomed out past reading, a node is its own rectangle and overlay:
 			// its labels and ports are too small to see or press, and skipping
 			// them is what keeps a whole large graph on screen cheap.
-			const bool detailed = ActiveNodeCanvas == nullptr || store.Get<NodeCanvasNode>(instance) == nullptr ||
+			const bool detailed = ActiveNodeCanvas == nullptr ||
+								  store.Get<NodeCanvasNode>(instance) == nullptr ||
 								  ActiveNodeCanvas->Zoom >= NODE_DETAIL_ZOOM;
 
 			std::vector<Entity> children;
@@ -2157,8 +2165,9 @@ namespace engine::gui {
 				// keeps a large graph's compile proportional to what is on screen.
 				// The margin keeps its ports and status line.
 				if (transformsNodeCanvasContent && store.Get<NodeCanvasNode>(child) != nullptr) {
-					const Vector2 at = below->AbsolutePosition +
-									   (canvasScope->Moving.contains(child) ? canvasScope->Offset : Vector2{});
+					const Vector2 at =
+						below->AbsolutePosition +
+						(canvasScope->Moving.contains(child) ? canvasScope->Offset : Vector2{});
 					if (!detail::NodeCanvasShows(
 							nodeCanvasView,
 							Rect{at - Vector2{24.0f, 24.0f}, at + below->AbsoluteSize + Vector2{24.0f, 32.0f}}
@@ -2175,7 +2184,8 @@ namespace engine::gui {
 			// paints over the unselected siblings at its `ZIndex`, so the node a
 			// person picked up is the one they see and the one a press finds.
 			const NodeCanvasScope *siblingScope =
-				ActiveNodeCanvas != nullptr && !ActiveNodeCanvas->Selected.empty() ? ActiveNodeCanvas : nullptr;
+				ActiveNodeCanvas != nullptr && !ActiveNodeCanvas->Selected.empty() ? ActiveNodeCanvas
+																				   : nullptr;
 			std::stable_sort(children.begin(), children.end(), [&](Entity left, Entity right) {
 				const Element *a = store.Get<Element>(left);
 				const Element *b = store.Get<Element>(right);

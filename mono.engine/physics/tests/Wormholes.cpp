@@ -195,7 +195,9 @@ TEST_CASE("A body passes straight through every shape with one authority change"
 	}
 }
 
-TEST_CASE("A fast body through a 1 mm throat arrives on side B with its velocity mapped", "[physics][wormhole]") {
+TEST_CASE(
+	"A fast body through a 1 mm throat arrives on side B with its velocity mapped", "[physics][wormhole]"
+) {
 	const int rate = FrameRate();
 	CAPTURE(rate);
 	Throat throat(SHAPES[1], rate, 0.001f, 0.0f);
@@ -248,7 +250,8 @@ TEST_CASE("A character stopped at w = 0 turns round, and walks through after", "
 	// the whole 0.075 band, so only a creep stops inside it at every rate.
 	for (int tick = 0; tick < throat.TicksIn(4.0); ++tick) {
 		throat.Tick();
-		if (throat.World.Has<WormholeRider>(body)) throat.World.GetMutable<engine::scene::Humanoid>(body)->WalkSpeed = 0.5f;
+		if (throat.World.Has<WormholeRider>(body))
+			throat.World.GetMutable<engine::scene::Humanoid>(body)->WalkSpeed = 0.5f;
 		if (throat.Count(WormholeCrossingKind::Offer) != 0) break;
 	}
 	REQUIRE(throat.World.Has<WormholeRider>(body));
@@ -269,7 +272,8 @@ TEST_CASE("A character stopped at w = 0 turns round, and walks through after", "
 	CHECK(throat.Count(WormholeCrossingKind::Offer) == throat.Count(WormholeCrossingKind::Cancel));
 	// And forward again: a new crossing, committed once.
 	throat.World.GetMutable<engine::scene::Humanoid>(body)->MoveDirection = {0.0f, 0.0f, 1.0f};
-	if (auto *motion = throat.World.GetMutable<engine::scene::Motion>(body)) motion->Linear = {0.0f, 0.0f, 4.0f};
+	if (auto *motion = throat.World.GetMutable<engine::scene::Motion>(body))
+		motion->Linear = {0.0f, 0.0f, 4.0f};
 	throat.Run(2.0);
 	CHECK(throat.At(body).X > 50.0f);
 	CHECK(throat.Count(WormholeCrossingKind::Commit) == 1);
@@ -288,7 +292,9 @@ TEST_CASE("A part a script moves passes through and keeps moving smoothly", "[ph
 	const float stride = 3.0f * throat.Step;
 	Vector3 previous = throat.At(part);
 	for (int tick = 1; tick <= throat.TicksIn(2.0); ++tick) {
-		throat.World.Set(part, engine::scene::Transform{CFrame{Vector3{0.0f, 0.0f, -2.0f + stride * float(tick)}}});
+		throat.World.Set(
+			part, engine::scene::Transform{CFrame{Vector3{0.0f, 0.0f, -2.0f + stride * float(tick)}}}
+		);
 		throat.Tick();
 		const Vector3 now = throat.At(part);
 		const bool riding = throat.World.Has<WormholeRider>(part);
@@ -312,7 +318,9 @@ namespace {
 
 		explicit Flight(Throat &place, Vector3 start) : Place(place) {
 			Camera = place.World.Create();
-			place.World.Set(Camera, engine::scene::Transform{CFrame::LookAt(start, start + Vector3{0, 0, 1})});
+			place.World.Set(
+				Camera, engine::scene::Transform{CFrame::LookAt(start, start + Vector3{0, 0, 1})}
+			);
 			place.World.Set(Camera, engine::scene::Camera{});
 			place.World.SetResource(engine::scene::ActiveCamera{Camera});
 			(void)engine::physics::TraverseWormholeCameras(place.World);
@@ -325,7 +333,10 @@ namespace {
 			const WormholeRider was = before != nullptr ? *before : WormholeRider{};
 			const bool rodeBefore = before != nullptr;
 			const CFrame frame = Place.World.Get<engine::scene::Transform>(Camera)->Frame;
-			Place.World.Set(Camera, engine::scene::Transform{CFrame(frame.Position + frame.LookVector() * step, frame.Rotation())});
+			Place.World.Set(
+				Camera,
+				engine::scene::Transform{CFrame(frame.Position + frame.LookVector() * step, frame.Rotation())}
+			);
 			(void)engine::physics::TraverseWormholeCameras(Place.World);
 			const auto *after = Place.World.Get<WormholeRider>(Camera);
 			if (rodeBefore && after != nullptr) {
@@ -335,7 +346,8 @@ namespace {
 				return std::sqrt(squared);
 			}
 			if (rodeBefore || after != nullptr) return std::abs(step);
-			return (Place.World.Get<engine::scene::Transform>(Camera)->Frame.Position - frame.Position).Magnitude();
+			return (Place.World.Get<engine::scene::Transform>(Camera)->Frame.Position - frame.Position)
+				.Magnitude();
 		}
 
 		CFrame Frame() const {
@@ -395,8 +407,10 @@ TEST_CASE("A free camera that turns round at w = 0 returns to side A", "[physics
 	CHECK((flight.Frame().LookVector() - look).Magnitude() < 1e-3f);
 }
 
-
-TEST_CASE("An observer draws a rider once, from its riding, and a predicting replica adopts it", "[physics][wormhole]") {
+TEST_CASE(
+	"An observer draws a rider once, from its riding, and a predicting replica adopts it",
+	"[physics][wormhole]"
+) {
 	const int rate = FrameRate();
 	CAPTURE(rate);
 	Throat throat(SHAPES[0], rate);
@@ -411,7 +425,9 @@ TEST_CASE("An observer draws a rider once, from its riding, and a predicting rep
 	std::array<engine::scene::WormholeRiderState, engine::scene::MAX_SCENE_WORMHOLE_RIDERS> riders;
 	engine::scene::WormholeEyeState eye;
 	const auto drawn = [&] {
-		return engine::scene::ResolveWormholeRiders(throat.World, std::span(pairs.data(), count), riders, eye);
+		return engine::scene::ResolveWormholeRiders(
+			throat.World, std::span(pairs.data(), count), riders, eye
+		);
 	};
 	// The authority holds both a rider and its riding: still one drawn copy.
 	CHECK(drawn() == 1);
@@ -478,7 +494,9 @@ TEST_CASE("Fast balls aimed at a doorway's frame bounce off it at every speed", 
 // each framed shape and frame shot offset of the demo. Every ball ends in front
 // of the frame's face: continuous collision stops the second ball at the first
 // and the first at the frame instead of driving either through.
-TEST_CASE("Three balls in a line against a doorway's frame stay in front of the doorway", "[physics][wormhole]") {
+TEST_CASE(
+	"Three balls in a line against a doorway's frame stay in front of the doorway", "[physics][wormhole]"
+) {
 	const int rate = FrameRate();
 	CAPTURE(rate);
 	struct Framed {
@@ -540,11 +558,20 @@ namespace {
 	// about Y) every tick, during the simulation, the way a script would.
 	void Drive(Throat &throat, Entity mouth, Vector3 velocity, float spin = 0.0f) {
 		const float step = throat.Step;
-		throat.Ticks.Add("test.drive." + std::to_string(mouth.Id), Phase::Simulation, [mouth, velocity, spin, step](Store &world) {
-			const CFrame frame = world.Get<engine::scene::Transform>(mouth)->Frame;
-			const glm::quat turn = glm::angleAxis(spin * step, glm::vec3(0.0f, 1.0f, 0.0f));
-			world.Set(mouth, engine::scene::Transform{CFrame(frame.Position + velocity * step, glm::normalize(turn * frame.Rotation()))});
-		});
+		throat.Ticks.Add(
+			"test.drive." + std::to_string(mouth.Id),
+			Phase::Simulation,
+			[mouth, velocity, spin, step](Store &world) {
+				const CFrame frame = world.Get<engine::scene::Transform>(mouth)->Frame;
+				const glm::quat turn = glm::angleAxis(spin * step, glm::vec3(0.0f, 1.0f, 0.0f));
+				world.Set(
+					mouth,
+					engine::scene::Transform{
+						CFrame(frame.Position + velocity * step, glm::normalize(turn * frame.Rotation()))
+					}
+				);
+			}
+		);
 	}
 }
 
@@ -569,7 +596,10 @@ TEST_CASE("A moving exit mouth adds its velocity to a body leaving it", "[physic
 	CHECK((motion->Linear - Vector3{0.0f, 2.0f, 4.0f}).Magnitude() < 0.05f);
 }
 
-TEST_CASE("A mouth moving onto a body at rest sweeps it up and it leaves with the relative speed", "[physics][wormhole]") {
+TEST_CASE(
+	"A mouth moving onto a body at rest sweeps it up and it leaves with the relative speed",
+	"[physics][wormhole]"
+) {
 	const int rate = FrameRate();
 	CAPTURE(rate);
 	Throat throat(SHAPES[1], rate);
@@ -577,7 +607,8 @@ TEST_CASE("A mouth moving onto a body at rest sweeps it up and it leaves with th
 	Drive(throat, throat.A, {0.0f, 0.0f, -3.0f});
 	const Entity ball = throat.Ball({0.0f, 0.0f, -2.0f}, {0.0f, 0.0f, 0.0f});
 	bool rode = false;
-	for (int tick = 0; tick < throat.TicksIn(2.0) && !(rode && !throat.World.Has<WormholeRider>(ball)); ++tick) {
+	for (int tick = 0; tick < throat.TicksIn(2.0) && !(rode && !throat.World.Has<WormholeRider>(ball));
+		 ++tick) {
 		throat.Tick();
 		rode = rode || throat.World.Has<WormholeRider>(ball);
 	}
@@ -665,7 +696,9 @@ TEST_CASE("A character walks through each demo doorway on a flush floor", "[phys
 			const Entity steering = rig->Humanoid;
 			float furthest = -10.0f;
 			for (int tick = 0; tick < throat.TicksIn(4.0) && throat.At(root).X < 50.0f; ++tick) {
-				throat.World.GetMutable<engine::scene::Humanoid>(steering)->MoveDirection = {0.0f, 0.0f, 1.0f};
+				throat.World.GetMutable<engine::scene::Humanoid>(steering)->MoveDirection = {
+					0.0f, 0.0f, 1.0f
+				};
 				throat.Tick();
 				furthest = std::max(furthest, throat.At(root).Z);
 			}
@@ -701,14 +734,18 @@ namespace {
 		engine::scene::PartDesc floor;
 		floor.Size = size;
 		floor.Frame = CFrame{centre};
-		throat.World.SetParent(engine::scene::MakePart(throat.World, floor), engine::scene::WorkspaceOf(throat.World));
+		throat.World.SetParent(
+			engine::scene::MakePart(throat.World, floor), engine::scene::WorkspaceOf(throat.World)
+		);
 	}
 }
 
 // A wall doorway 8 tall on a flush floor: the character runs at it and jumps
 // a stud or two before the plane, so its root crosses the opening airborne.
 // The floors run 40 studs on, past where the jump lands.
-TEST_CASE("A character jumping through a wall doorway rides it and lands beyond mouth B", "[physics][wormhole]") {
+TEST_CASE(
+	"A character jumping through a wall doorway rides it and lands beyond mouth B", "[physics][wormhole]"
+) {
 	const int rate = FrameRate();
 	CAPTURE(rate);
 	const Shaped door{"tall door", WormholeShape::Box, {3.0f, 4.0f, 0.05f}};
@@ -747,7 +784,9 @@ TEST_CASE("A character jumping through a wall doorway rides it and lands beyond 
 // A floor-facing disc floating 3 studs up with nothing under it: a character
 // dropped from above falls in. Mouth B faces the same way 10 studs over a
 // floor, so it falls out of B's underside and lands there.
-TEST_CASE("A character falling into a floor-facing mouth comes out of mouth B and lands", "[physics][wormhole]") {
+TEST_CASE(
+	"A character falling into a floor-facing mouth comes out of mouth B and lands", "[physics][wormhole]"
+) {
 	const int rate = FrameRate();
 	CAPTURE(rate);
 	const Shaped hole{"floor disc", WormholeShape::Disc, {3.75f, 3.75f, 0.05f}};
@@ -760,7 +799,8 @@ TEST_CASE("A character falling into a floor-facing mouth comes out of mouth B an
 	const float drift = GENERATE(0.0f, 1.0f);
 	CAPTURE(drift);
 	const Walker walker = PlaceWalker(throat, {0.0f, 9.0f, 0.0f});
-	if (auto *motion = throat.World.GetMutable<engine::scene::Motion>(walker.Root)) motion->Linear = {0.0f, 0.0f, drift};
+	if (auto *motion = throat.World.GetMutable<engine::scene::Motion>(walker.Root))
+		motion->Linear = {0.0f, 0.0f, drift};
 	for (int tick = 0; tick < throat.TicksIn(3.0) && throat.At(walker.Root).X < 50.0f; ++tick)
 		throat.Tick();
 	CHECK(throat.At(walker.Root).X > 50.0f);
@@ -772,7 +812,10 @@ TEST_CASE("A character falling into a floor-facing mouth comes out of mouth B an
 
 // Studio's free camera: no entity, the owner stores what `RideFreeEye`
 // hands back and moves relative to it, three studs a second along its look.
-TEST_CASE("An editor eye flown into each shape rides the throat and leaves mouth B with no pop", "[physics][wormhole]") {
+TEST_CASE(
+	"An editor eye flown into each shape rides the throat and leaves mouth B with no pop",
+	"[physics][wormhole]"
+) {
 	const int rate = FrameRate();
 	CAPTURE(rate);
 	for (const Shaped &shape : SHAPES) {
@@ -780,7 +823,8 @@ TEST_CASE("An editor eye flown into each shape rides the throat and leaves mouth
 		Throat throat(shape, rate);
 		engine::scene::FreeEyeRide ride;
 		const Vector3 start{shape.AimX, 0.0f, -2.0f};
-		CFrame eye = engine::physics::RideFreeEye(throat.World, ride, CFrame::LookAt(start, start + Vector3{0, 0, 1}));
+		CFrame eye =
+			engine::physics::RideFreeEye(throat.World, ride, CFrame::LookAt(start, start + Vector3{0, 0, 1}));
 		const Vector3 look = eye.LookVector();
 		const float step = 3.0f * throat.Step;
 		double worst = 0.0;
@@ -788,7 +832,9 @@ TEST_CASE("An editor eye flown into each shape rides the throat and leaves mouth
 		for (int frame = 0; frame < throat.TicksIn(5.0 / 3.0); ++frame) {
 			const std::optional<WormholeRider> before = ride.Rider;
 			const Vector3 was = eye.Position;
-			eye = engine::physics::RideFreeEye(throat.World, ride, CFrame(eye.Position + eye.LookVector() * step, eye.Rotation()));
+			eye = engine::physics::RideFreeEye(
+				throat.World, ride, CFrame(eye.Position + eye.LookVector() * step, eye.Rotation())
+			);
 			rode = rode || ride.Rider.has_value();
 			// 4D distance while riding, world distance outside.
 			double moved = std::abs(step);

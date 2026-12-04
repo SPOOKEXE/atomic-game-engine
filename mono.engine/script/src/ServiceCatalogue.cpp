@@ -176,7 +176,8 @@ namespace engine::script {
 			{{"KinematicsService", ServiceAvailability::Always, ServiceLanguages::Both},
 			 KinematicsServiceSurface},
 
-			{{"GeometryService", ServiceAvailability::Always, ServiceLanguages::Both}, GeometryServiceSurface},
+			{{"GeometryService", ServiceAvailability::Always, ServiceLanguages::Both},
+			 GeometryServiceSurface},
 
 			// --- the two that step on the tick ---------------------------------
 			//

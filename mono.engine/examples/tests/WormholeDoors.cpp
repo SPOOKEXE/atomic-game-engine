@@ -46,7 +46,9 @@ namespace {
 	};
 }
 
-TEST_CASE("wormhole doors lead to their gardens, the hall and the hallway's far half", "[examples][wormhole]") {
+TEST_CASE(
+	"wormhole doors lead to their gardens, the hall and the hallway's far half", "[examples][wormhole]"
+) {
 	using namespace engine;
 	const int rate = GENERATE(30, 60, 144, 240);
 	CAPTURE(rate);
@@ -61,7 +63,11 @@ TEST_CASE("wormhole doors lead to their gardens, the hall and the hallway's far 
 	std::shared_ptr<script::Runtime> runtime;
 	std::string error;
 	INFO(error);
-	REQUIRE(examples::LoadScene(store, systems, examples::ExamplePath("WormholeDoors.luau"), error, &runtime, &limits));
+	REQUIRE(
+		examples::LoadScene(
+			store, systems, examples::ExamplePath("WormholeDoors.luau"), error, &runtime, &limits
+		)
+	);
 	REQUIRE(runtime);
 	std::array<scene::WormholeState, scene::MAX_SCENE_WORMHOLES> pairs{};
 	CHECK(scene::ResolveWormholes(store, pairs) == 5);
@@ -77,11 +83,14 @@ TEST_CASE("wormhole doors lead to their gardens, the hall and the hallway's far 
 	std::string spawn = "workspace.Gravity = 0\n";
 	for (const Shot &shot : shots) {
 		spawn += std::string("do local ball = Instance.new('MeshPart') ball.Name = '") + shot.Name +
-				 "' ball.MeshId = 'engine.Sphere' ball.CollisionShape = Enum.ShapeKind.Sphere ball.Anchored = false"
+				 "' ball.MeshId = 'engine.Sphere' ball.CollisionShape = Enum.ShapeKind.Sphere ball.Anchored "
+				 "= false"
 				 " ball.Size = Vector3.new(0.3, 0.3, 0.3) ball.Position = Vector3.new(" +
-				 std::to_string(shot.Start.X) + "," + std::to_string(shot.Start.Y) + "," + std::to_string(shot.Start.Z) +
-				 ") ball.Parent = workspace ball:SetLinearVelocity(Vector3.new(" + std::to_string(shot.Velocity.X) +
-				 "," + std::to_string(shot.Velocity.Y) + "," + std::to_string(shot.Velocity.Z) + ")) end\n";
+				 std::to_string(shot.Start.X) + "," + std::to_string(shot.Start.Y) + "," +
+				 std::to_string(shot.Start.Z) +
+				 ") ball.Parent = workspace ball:SetLinearVelocity(Vector3.new(" +
+				 std::to_string(shot.Velocity.X) + "," + std::to_string(shot.Velocity.Y) + "," +
+				 std::to_string(shot.Velocity.Z) + ")) end\n";
 	}
 	INFO(runtime->LastError());
 	REQUIRE(runtime->Run(spawn));

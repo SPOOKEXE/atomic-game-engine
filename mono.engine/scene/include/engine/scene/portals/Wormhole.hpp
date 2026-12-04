@@ -151,7 +151,8 @@ namespace engine::scene {
 	// Fills `eye` from a camera rider of one of `pairs`, for an eye with no
 	// entity behind it (Studio's free camera). False, with `eye` untouched,
 	// when its pair is not in `pairs`.
-	bool WormholeEyeOf(const WormholeRider &rider, std::span<const WormholeState> pairs, WormholeEyeState &eye);
+	bool
+	WormholeEyeOf(const WormholeRider &rider, std::span<const WormholeState> pairs, WormholeEyeState &eye);
 
 	// Copies parked riders and the active camera's throat state for the pairs
 	// already resolved into `pairs`, then an observer's published ridings for

@@ -25,7 +25,9 @@ namespace engine::script {
 			int At = 0;
 			bool Failed = false;
 
-			JSValueConst Next() { return At < Argc ? Argv[At++] : (At++, JS_UNDEFINED); }
+			JSValueConst Next() {
+				return At < Argc ? Argv[At++] : (At++, JS_UNDEFINED);
+			}
 
 			gk::Bytes Bytes() {
 				if (Failed) return {};
@@ -79,7 +81,9 @@ namespace engine::script {
 				return JS_IsBool(arg) && JS_VALUE_GET_BOOL(arg);
 			}
 
-			JSValue Answer(bool ok) const { return Failed ? JS_EXCEPTION : JS_NewBool(Context, ok); }
+			JSValue Answer(bool ok) const {
+				return Failed ? JS_EXCEPTION : JS_NewBool(Context, ok);
+			}
 		};
 
 		JSValue Bands(JSContext *c, JSValueConst, int n, JSValueConst *v) {
@@ -97,7 +101,8 @@ namespace engine::script {
 			auto radius = r.Number(), taper = r.Number();
 			auto sides = r.Count();
 			auto closed = r.Flag();
-			return r.Failed ? JS_EXCEPTION : r.Answer(gk::Tube(out, points, count, radius, taper, sides, closed));
+			return r.Failed ? JS_EXCEPTION
+							: r.Answer(gk::Tube(out, points, count, radius, taper, sides, closed));
 		}
 		JSValue Lathe(JSContext *c, JSValueConst, int n, JSValueConst *v) {
 			Reader r{c, n, v};
@@ -116,7 +121,8 @@ namespace engine::script {
 			auto height = r.Number();
 			auto rings = r.Count();
 			auto flip = r.Flag();
-			return r.Failed ? JS_EXCEPTION : r.Answer(gk::Cap(out, indices, points, count, height, rings, flip));
+			return r.Failed ? JS_EXCEPTION
+							: r.Answer(gk::Cap(out, indices, points, count, height, rings, flip));
 		}
 		JSValue Stitch(JSContext *c, JSValueConst, int n, JSValueConst *v) {
 			Reader r{c, n, v};
@@ -135,7 +141,8 @@ namespace engine::script {
 			auto vertices = r.Count();
 			auto sourceIndices = r.Bytes();
 			auto count = r.Count();
-			return r.Failed ? JS_EXCEPTION : r.Answer(gk::Mirror(out, indices, source, vertices, sourceIndices, count));
+			return r.Failed ? JS_EXCEPTION
+							: r.Answer(gk::Mirror(out, indices, source, vertices, sourceIndices, count));
 		}
 		JSValue Subdivide(JSContext *c, JSValueConst, int n, JSValueConst *v) {
 			Reader r{c, n, v};
@@ -173,11 +180,14 @@ namespace engine::script {
 			auto mesh = r.Bytes();
 			const JSValueConst table = n > 1 ? v[1] : JS_UNDEFINED;
 			if (r.Failed) return JS_EXCEPTION;
-			if (!JS_IsObject(table)) return JS_ThrowTypeError(c, "expected { positions, triangles, triangleCount, groups }");
+			if (!JS_IsObject(table))
+				return JS_ThrowTypeError(c, "expected { positions, triangles, triangleCount, groups }");
 			gk::GroupedMesh streams;
 			const std::pair<const char *, uint32_t *> fields[] = {
-				{"positions", &streams.Positions}, {"triangles", &streams.Triangles},
-				{"triangleCount", &streams.TriangleCount}, {"groups", &streams.Groups},
+				{"positions", &streams.Positions},
+				{"triangles", &streams.Triangles},
+				{"triangleCount", &streams.TriangleCount},
+				{"groups", &streams.Groups},
 			};
 			for (const auto &[name, out] : fields) {
 				JSValue entry = JS_GetPropertyStr(c, table, name);
@@ -198,7 +208,9 @@ namespace engine::script {
 			if (rest.Failed) return JS_EXCEPTION;
 			const auto kept = gk::FacingTriangles(mesh, streams, selected, values, ox, oy, oz, threshold);
 			if (!kept) return JS_NULL;
-			return JS_NewArrayBufferCopy(c, reinterpret_cast<const uint8_t *>(kept->data()), kept->size() * 8);
+			return JS_NewArrayBufferCopy(
+				c, reinterpret_cast<const uint8_t *>(kept->data()), kept->size() * 8
+			);
 		}
 
 		JSValue Merge(JSContext *c, JSValueConst, int n, JSValueConst *v) {
@@ -217,9 +229,14 @@ namespace engine::script {
 		}
 
 		const JSCFunctionListEntry KERNELS[] = {
-			JS_CFUNC_DEF("Bands", 4, Bands),   JS_CFUNC_DEF("Tube", 7, Tube),	  JS_CFUNC_DEF("Lathe", 7, Lathe),
-			JS_CFUNC_DEF("Cap", 7, Cap),	   JS_CFUNC_DEF("Stitch", 6, Stitch), JS_CFUNC_DEF("Mirror", 6, Mirror),
-			JS_CFUNC_DEF("Merge", 10, Merge),	JS_CFUNC_DEF("Subdivide", 6, Subdivide),
+			JS_CFUNC_DEF("Bands", 4, Bands),
+			JS_CFUNC_DEF("Tube", 7, Tube),
+			JS_CFUNC_DEF("Lathe", 7, Lathe),
+			JS_CFUNC_DEF("Cap", 7, Cap),
+			JS_CFUNC_DEF("Stitch", 6, Stitch),
+			JS_CFUNC_DEF("Mirror", 6, Mirror),
+			JS_CFUNC_DEF("Merge", 10, Merge),
+			JS_CFUNC_DEF("Subdivide", 6, Subdivide),
 			JS_CFUNC_DEF("NearestOnTriangles", 7, NearestOnTriangles),
 			JS_CFUNC_DEF("FacingTriangles", 8, FacingTriangles),
 		};

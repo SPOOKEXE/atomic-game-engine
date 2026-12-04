@@ -64,7 +64,12 @@ namespace engine::deform {
 				if (r + 1 < R) system.Connect(p, lattice.Particle(c, r + 1), stretch, LinkKind::Stretch);
 				if (c + 1 < C && r + 1 < R) {
 					system.Connect(p, lattice.Particle(c + 1, r + 1), stretch * 2.0f, LinkKind::Shear);
-					system.Connect(lattice.Particle(c + 1, r), lattice.Particle(c, r + 1), stretch * 2.0f, LinkKind::Shear);
+					system.Connect(
+						lattice.Particle(c + 1, r),
+						lattice.Particle(c, r + 1),
+						stretch * 2.0f,
+						LinkKind::Shear
+					);
 					const uint32_t a = p, b = lattice.Particle(c + 1, r), d = lattice.Particle(c, r + 1),
 								   e = lattice.Particle(c + 1, r + 1);
 					lattice.Triangles.insert(lattice.Triangles.end(), {a, b, e, a, e, d});

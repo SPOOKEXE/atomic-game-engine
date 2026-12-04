@@ -148,14 +148,16 @@ namespace {
 		}
 
 		static ecs::Entity Mouth(ecs::Store &store, core::Vector3 position) {
-			const ecs::Entity mouth = store.CreateInstance(ecs::Classes::Find(core::Name("Wormhole")), "Mouth");
+			const ecs::Entity mouth =
+				store.CreateInstance(ecs::Classes::Find(core::Name("Wormhole")), "Mouth");
 			store.Set(mouth, scene::Transform{core::CFrame{position}});
 			return mouth;
 		}
 
 		// The real mouth names the stand-in and the world; with `mutual` the
 		// stand-in names the real mouth too, so the lower id becomes side A.
-		static void Pair(ecs::Store &store, ecs::Entity real, ecs::Entity standIn, const char *world, bool mutual) {
+		static void
+		Pair(ecs::Store &store, ecs::Entity real, ecs::Entity standIn, const char *world, bool mutual) {
 			REQUIRE(store.SetProperty(real, core::Name("Destination"), &standIn, sizeof(standIn)));
 			if (mutual) REQUIRE(store.SetProperty(standIn, core::Name("Destination"), &real, sizeof(real)));
 			auto &mouth = *store.GetMutable<scene::Wormhole>(real);
@@ -174,7 +176,8 @@ namespace {
 		}
 
 		bool Lost(uint64_t sequence) const {
-			return Link.LossPercent > 0 && (sequence * 37 + 11) % 100 < static_cast<uint64_t>(Link.LossPercent);
+			return Link.LossPercent > 0 &&
+				   (sequence * 37 + 11) % 100 < static_cast<uint64_t>(Link.LossPercent);
 		}
 
 		void Carry() {
@@ -246,7 +249,8 @@ namespace {
 			std::vector<Copy> copies;
 			for (const world::WorldId world : {Near, Far})
 				Universe.Enter(world, [&](ecs::Store &store) {
-					store.Each<const scene::BodyIdentity>([&](ecs::Entity entity, const scene::BodyIdentity &found) {
+					store.Each<const scene::BodyIdentity>([&](ecs::Entity entity,
+															  const scene::BodyIdentity &found) {
 						if (found.Key == identity.Key) copies.push_back({world, entity});
 					});
 				});
@@ -255,13 +259,17 @@ namespace {
 
 		scene::BodyIdentity IdentityOf(ecs::Entity ball) {
 			scene::BodyIdentity identity;
-			Universe.Enter(Near, [&](ecs::Store &store) { identity = *store.Get<scene::BodyIdentity>(ball); });
+			Universe.Enter(Near, [&](ecs::Store &store) {
+				identity = *store.Get<scene::BodyIdentity>(ball);
+			});
 			return identity;
 		}
 
 		std::vector<script::PortalTransferReceipt> Receipts(world::WorldId world) {
 			std::vector<script::PortalTransferReceipt> receipts;
-			Universe.Enter(world, [&](ecs::Store &store) { receipts = script::PortalTransferReceipts(store); });
+			Universe.Enter(world, [&](ecs::Store &store) {
+				receipts = script::PortalTransferReceipts(store);
+			});
 			return receipts;
 		}
 
@@ -299,7 +307,8 @@ namespace {
 		return seen;
 	}
 
-	size_t Count(const std::vector<script::PortalTransferReceipt> &receipts, script::PortalTransferStage stage) {
+	size_t
+	Count(const std::vector<script::PortalTransferReceipt> &receipts, script::PortalTransferStage stage) {
 		return static_cast<size_t>(std::count_if(receipts.begin(), receipts.end(), [&](const auto &receipt) {
 			return receipt.Stage == stage;
 		}));
@@ -316,8 +325,8 @@ TEST_CASE(
 	Impairment link{roundTrip, 0, 0, false, false};
 	if (impaired) link = {roundTrip, 30, 5, true, true};
 	INFO(
-		"fps " << framesPerSecond << " rtt " << roundTrip << " impaired " << impaired << " far stand-in first "
-			   << farStandInFirst
+		"fps " << framesPerSecond << " rtt " << roundTrip << " impaired " << impaired
+			   << " far stand-in first " << farStandInFirst
 	);
 	Worlds worlds(framesPerSecond, link, farStandInFirst);
 	const core::Vector3 velocity{0.0f, 0.0f, 4.0f};
@@ -371,20 +380,26 @@ TEST_CASE(
 	CHECK(worlds.Crossings(worlds.Near, scene::WormholeCrossingKind::Commit) == 1);
 	CHECK(worlds.Crossings(worlds.Near, scene::WormholeCrossingKind::Cancel) == 0);
 	const auto receipts = worlds.Receipts(worlds.Near);
-	CHECK(Count(receipts, script::PortalTransferStage::Committing) +
-			  Count(receipts, script::PortalTransferStage::Committed) ==
-		  1);
+	CHECK(
+		Count(receipts, script::PortalTransferStage::Committing) +
+			Count(receipts, script::PortalTransferStage::Committed) ==
+		1
+	);
 	CHECK(Count(receipts, script::PortalTransferStage::Refused) == 0);
 	for (const auto &receipt : receipts)
-		if (receipt.Stage == script::PortalTransferStage::Refused) std::cout << "refused: " << receipt.Diagnostic << '\n';
+		if (receipt.Stage == script::PortalTransferStage::Refused)
+			std::cout << "refused: " << receipt.Diagnostic << '\n';
 	std::cout << "wormhole cross-world fps=" << framesPerSecond << " rtt_ms=" << roundTrip
 			  << " impaired=" << impaired << " far_stand_in_first=" << farStandInFirst
-			  << " offer_to_arrival_ms=" << int(1000.0 * (*arrivedAt - *offeredAt)) << " sealed_w=" << *sealedW
-			  << " dropped=" << worlds.Dropped << " duplicated=" << worlds.Duplicated
-			  << " reordered=" << worlds.Reordered << " most_copies=" << mostCopies << '\n';
+			  << " offer_to_arrival_ms=" << int(1000.0 * (*arrivedAt - *offeredAt))
+			  << " sealed_w=" << *sealedW << " dropped=" << worlds.Dropped
+			  << " duplicated=" << worlds.Duplicated << " reordered=" << worlds.Reordered
+			  << " most_copies=" << mostCopies << '\n';
 }
 
-TEST_CASE("turning back before the band cancels the handoff, after it is a new crossing back", "[script][wormhole]") {
+TEST_CASE(
+	"turning back before the band cancels the handoff, after it is a new crossing back", "[script][wormhole]"
+) {
 	const int framesPerSecond = GENERATE(30, 60, 144, 240);
 	const bool impaired = GENERATE(false, true);
 	CAPTURE(framesPerSecond, impaired);
@@ -471,9 +486,11 @@ TEST_CASE("turning back before the band cancels the handoff, after it is a new c
 	receipts = worlds.Receipts(worlds.Near);
 	CHECK(Count(receipts, script::PortalTransferStage::Committed) == 1);
 	const auto returned = worlds.Receipts(worlds.Far);
-	CHECK(Count(returned, script::PortalTransferStage::Committing) +
-			  Count(returned, script::PortalTransferStage::Committed) ==
-		  1);
+	CHECK(
+		Count(returned, script::PortalTransferStage::Committing) +
+			Count(returned, script::PortalTransferStage::Committed) ==
+		1
+	);
 }
 
 TEST_CASE("a far world without a pair back refuses the handoff and the rider is held", "[script][wormhole]") {
@@ -494,7 +511,9 @@ TEST_CASE("a far world without a pair back refuses the handoff and the rider is 
 	CHECK(Count(worlds.Receipts(worlds.Near), script::PortalTransferStage::Refused) >= 1);
 }
 
-TEST_CASE("a sealed wormhole handoff is journalled with the rider's state before it commits", "[script][wormhole]") {
+TEST_CASE(
+	"a sealed wormhole handoff is journalled with the rider's state before it commits", "[script][wormhole]"
+) {
 	Worlds worlds(60, {}, false, script::PortalTransferDurability::RequirePrepareCommit);
 	const ecs::Entity ball = worlds.Ball({0.0f, 0.0f, -2.0f}, {0.0f, 0.0f, 4.0f});
 	const scene::BodyIdentity identity = worlds.IdentityOf(ball);
@@ -519,9 +538,11 @@ TEST_CASE("a sealed wormhole handoff is journalled with the rider's state before
 	CHECK(copies.front().World == worlds.Near);
 	CHECK(Look(worlds, copies.front()).Sealed);
 	worlds.Universe.Enter(worlds.Near, [&](ecs::Store &store) {
-		REQUIRE(script::MarkPortalTransferDurable(
-			store, pending.front().Receipt.Id, pending.front().Receipt.Fence.BaselineHash
-		));
+		REQUIRE(
+			script::MarkPortalTransferDurable(
+				store, pending.front().Receipt.Id, pending.front().Receipt.Fence.BaselineHash
+			)
+		);
 	});
 	worlds.Tick(30);
 	copies = worlds.Copies(identity);

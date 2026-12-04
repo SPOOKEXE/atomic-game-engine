@@ -173,9 +173,8 @@ namespace engine::render {
 					const bool consumesInstanceUploads =
 						node->Kind == core::Name("select-lod") ||
 						node->Kind == core::Name("surface-capture") ||
-						node->Kind == core::Name("mirror-capture") ||
-						node->Kind == core::Name("gbuffer") || node->Kind == core::Name("depth-peel") ||
-						node->Kind == core::Name("forward") ||
+						node->Kind == core::Name("mirror-capture") || node->Kind == core::Name("gbuffer") ||
+						node->Kind == core::Name("depth-peel") || node->Kind == core::Name("forward") ||
 						node->Kind == core::Name("mirror-overlay") ||
 						node->Kind == core::Name("transparent") ||
 						node->Kind == core::Name("transparent-layer");

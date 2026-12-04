@@ -52,10 +52,12 @@ namespace engine::deform {
 	bool Push(ecs::Store &store, ecs::Entity lattice, uint32_t column, uint32_t row, const Vector3 &velocity);
 
 	// Moves one particle to `position` with no velocity.
-	bool Place(ecs::Store &store, ecs::Entity lattice, uint32_t column, uint32_t row, const Vector3 &position);
+	bool
+	Place(ecs::Store &store, ecs::Entity lattice, uint32_t column, uint32_t row, const Vector3 &position);
 
 	// One particle's velocity over the last substep, in units per second.
-	std::optional<Vector3> ParticleVelocity(const ecs::Store &store, ecs::Entity lattice, uint32_t column, uint32_t row);
+	std::optional<Vector3>
+	ParticleVelocity(const ecs::Store &store, ecs::Entity lattice, uint32_t column, uint32_t row);
 
 	struct NearestParticle {
 		uint32_t Column = 0;
@@ -64,7 +66,8 @@ namespace engine::deform {
 	};
 
 	// The lattice's particle closest to `point`.
-	std::optional<NearestParticle> FindNearestParticle(const ecs::Store &store, ecs::Entity lattice, const Vector3 &point);
+	std::optional<NearestParticle>
+	FindNearestParticle(const ecs::Store &store, ecs::Entity lattice, const Vector3 &point);
 
 	// Holds one particle still (true) or lets it go (false) until the group
 	// rebuilds; with `Place`, a pinned particle is a grab handle. An anchored

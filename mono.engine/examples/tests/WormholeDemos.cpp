@@ -66,7 +66,8 @@ namespace {
 			script::RuntimeLimits limits;
 			limits.Role = script::HostRole::OfBoth();
 			std::string error;
-			const bool loaded = examples::LoadScene(Store, Systems, examples::ExamplePath(scene), error, &Runtime, &limits);
+			const bool loaded =
+				examples::LoadScene(Store, Systems, examples::ExamplePath(scene), error, &Runtime, &limits);
 			INFO(error);
 			REQUIRE(loaded);
 			REQUIRE(Runtime);
@@ -86,8 +87,8 @@ namespace {
 				"ball.CollisionShape = Enum.ShapeKind.Sphere ball.Anchored = false ball.CanCollide = false "
 				"ball.Size = Vector3.new(0.3, 0.3, 0.3) ball.Position = Vector3.new(" +
 				number(roll.Start.X) + "," + number(roll.Start.Y) + "," + number(roll.Start.Z) +
-				") ball.Parent = workspace ball:SetLinearVelocity(Vector3.new(" + number(roll.Velocity.X) + "," +
-				number(roll.Velocity.Y) + "," + number(roll.Velocity.Z) + "))";
+				") ball.Parent = workspace ball:SetLinearVelocity(Vector3.new(" + number(roll.Velocity.X) +
+				"," + number(roll.Velocity.Y) + "," + number(roll.Velocity.Z) + "))";
 			INFO(Runtime->LastError());
 			REQUIRE(Runtime->Run(spawn));
 			for (int tick = 0; tick < int(roll.Seconds * float(Rate)); ++tick)
@@ -142,7 +143,9 @@ TEST_CASE("walking west out of the garden comes out walking north into the hall"
 	demo.Check({{10, 3, 20}, {-8, 0, 0}, 2.0f, {-21, 0, -8}, {-19, 0, -4}});
 }
 
-TEST_CASE("the non-euclidean exhibits are thirteen doorways and the first is short inside", "[examples][wormhole]") {
+TEST_CASE(
+	"the non-euclidean exhibits are thirteen doorways and the first is short inside", "[examples][wormhole]"
+) {
 	const StagedAssets assets;
 	Demo demo("NonEuclidean.luau");
 	CHECK(demo.Pairs() == 13);
@@ -150,7 +153,9 @@ TEST_CASE("the non-euclidean exhibits are thirteen doorways and the first is sho
 	demo.Check({{0, 3, 4}, {0, 0, -8}, 1.0f, {-1, 0, -506}, {1, 0, -502}});
 }
 
-TEST_CASE("the cross-world doorway scenes pair each real mouth with a stand-in on the other", "[examples][wormhole]") {
+TEST_CASE(
+	"the cross-world doorway scenes pair each real mouth with a stand-in on the other", "[examples][wormhole]"
+) {
 	const StagedAssets assets;
 	struct Case {
 		const char *Scene;
@@ -158,7 +163,10 @@ TEST_CASE("the cross-world doorway scenes pair each real mouth with a stand-in o
 	};
 	for (const Case &row : {
 			 Case{"CrossWorldSeam.luau", {core::Name("client.world"), core::Name("client.world.1")}},
-			 Case{"ImmersivePortals.luau", {core::Name("immersive-portals-demo-1"), core::Name("immersive-portals-demo-2")}},
+			 Case{
+				 "ImmersivePortals.luau",
+				 {core::Name("immersive-portals-demo-1"), core::Name("immersive-portals-demo-2")}
+			 },
 		 }) {
 		CAPTURE(row.Scene);
 		world::Universe worlds;
@@ -168,7 +176,8 @@ TEST_CASE("the cross-world doorway scenes pair each real mouth with a stand-in o
 			REQUIRE(id.IsValid());
 			worlds.Enter(id, [&](ecs::Store &store, ecs::Scheduler &systems) {
 				std::string failure;
-				const bool loaded = examples::LoadScene(store, systems, examples::ExamplePath(row.Scene), failure);
+				const bool loaded =
+					examples::LoadScene(store, systems, examples::ExamplePath(row.Scene), failure);
 				INFO(failure);
 				REQUIRE(loaded);
 				std::vector<scene::WormholeRoute> found;
@@ -180,7 +189,10 @@ TEST_CASE("the cross-world doorway scenes pair each real mouth with a stand-in o
 		for (size_t index = 0; index < routes.size(); ++index) {
 			CAPTURE(index);
 			CHECK(routes[index].DestinationWorld == row.Worlds[1 - index]);
-			CHECK((routes[index].StandInFrame.Position - routes[1 - index].MouthFrame.Position).Magnitude() < 1e-4f);
+			CHECK(
+				(routes[index].StandInFrame.Position - routes[1 - index].MouthFrame.Position).Magnitude() <
+				1e-4f
+			);
 			CHECK(routes[index].Reach > 0.0f);
 		}
 	}

@@ -242,7 +242,8 @@ namespace engine::render {
 			info.num_levels = 1;
 			info.sample_count = SDL_GPU_SAMPLECOUNT_1;
 			resources.Exits = gpu::CreateTexture(resources.Device, &info);
-			if (!resources.Exits) ENGINE_ERROR("wormhole exits {}x{}: {}", halfWidth, halfHeight, SDL_GetError());
+			if (!resources.Exits)
+				ENGINE_ERROR("wormhole exits {}x{}: {}", halfWidth, halfHeight, SDL_GetError());
 			resources.ExitWidth = resources.Exits ? halfWidth : 0;
 			resources.ExitHeight = resources.Exits ? halfHeight : 0;
 			return resources.Exits;
@@ -446,9 +447,10 @@ namespace engine::render {
 
 		// Far cubes arrive as imported images; their uploads are copy passes too.
 		const View *source = Request.Source;
-		const bool remote = std::any_of(plans.begin(), plans.begin() + live, [&](const WormholePairPlan &plan) {
-			return pairs[plan.Pair].RemoteSide != scene::WORMHOLE_LOCAL_PAIR;
-		});
+		const bool remote =
+			std::any_of(plans.begin(), plans.begin() + live, [&](const WormholePairPlan &plan) {
+				return pairs[plan.Pair].RemoteSide != scene::WORMHOLE_LOCAL_PAIR;
+			});
 		if (remote && source != nullptr) State->RecordPortalImports(Command, *source, viewport);
 
 		// Cubes: one scene pass per stale cube, a viewport per face.
@@ -459,7 +461,8 @@ namespace engine::render {
 		// where a body parked at the mouth centre would fill the whole capture.
 		static thread_local std::vector<uint8_t> riderFree;
 		riderFree.clear();
-		const size_t riderCount = std::min(CurrentLighting.WormholeRiderCount, CurrentLighting.WormholeRiders.size());
+		const size_t riderCount =
+			std::min(CurrentLighting.WormholeRiderCount, CurrentLighting.WormholeRiders.size());
 		if (riderCount != 0) {
 			const auto riding = [&](uint64_t id) {
 				for (size_t index = 0; index < riderCount; ++index)
@@ -476,7 +479,8 @@ namespace engine::render {
 				const uint32_t row = State->SceneOrder[slot];
 				if (row >= State->SceneInstances.size()) continue;
 				const scene::DrawInstance &instance = State->SceneInstances[row];
-				if (riding(instance.Source) || std::find(rigs.begin(), rigs.end(), instance.Rig) != rigs.end())
+				if (riding(instance.Source) ||
+					std::find(rigs.begin(), rigs.end(), instance.Rig) != rigs.end())
 					riderFree[slot] = 0;
 			}
 		}
@@ -512,8 +516,9 @@ namespace engine::render {
 						if (face.Mouth != entity || face.Image == 0 || face.Face >= CUBE_FACES) continue;
 						for (const auto &image : State->ImportedPortals) {
 							const auto &owner = image.Binding;
-							if (image.Handle != face.Image || owner.Portal != face.Key || owner.ViewSlot != viewport ||
-								owner.World != source->World || image.Texture == nullptr ||
+							if (image.Handle != face.Image || owner.Portal != face.Key ||
+								owner.ViewSlot != viewport || owner.World != source->World ||
+								image.Texture == nullptr ||
 								(!image.Ready && image.Recorded != GpuCommandIdentity(Command)))
 								continue;
 							SDL_GPUBlitInfo blit{};
@@ -544,8 +549,12 @@ namespace engine::render {
 				cube->Frame = mouthFrame;
 				// Transparent rows, far to near from the mouth centre, riders left out.
 				if (!OrderCaptureTransparency(
-						State->SceneInstances, State->SceneOrder, uint32_t(SceneOpaque), SceneTransparent,
-						mouthFrame.Position, blendOrder
+						State->SceneInstances,
+						State->SceneOrder,
+						uint32_t(SceneOpaque),
+						SceneTransparent,
+						mouthFrame.Position,
+						blendOrder
 					))
 					return false;
 				std::erase_if(blendOrder, [&](const CaptureBlendSlot &slot) {
@@ -556,7 +565,14 @@ namespace engine::render {
 				// Alpha 0 where nothing was drawn: the lens shows the sky there.
 				const SDL_FColor clear{State->FogColour.r, State->FogColour.g, State->FogColour.b, 0.0f};
 				SDL_GPURenderPass *pass = OpenScenePass(
-					cube->Colour, cube->Depth, false, &whole, SceneLights, &clear, WorldColourTarget::Hdr, true
+					cube->Colour,
+					cube->Depth,
+					false,
+					&whole,
+					SceneLights,
+					&clear,
+					WorldColourTarget::Hdr,
+					true
 				);
 				if (!pass) return false;
 				const LightingUniforms lighting = LightingAt(mouthFrame.Position, 0, 1);
@@ -585,7 +601,9 @@ namespace engine::render {
 					DrawWorldInto(pass, lighting, 0);
 					State->SecondarySlotMask = {};
 					if (blendOrder.empty()) continue;
-					State->BindPipeline(pass, State->HdrTransparentPipeline, Impl::PipelineFamily::HdrTransparent);
+					State->BindPipeline(
+						pass, State->HdrTransparentPipeline, Impl::PipelineFamily::HdrTransparent
+					);
 					for (size_t order = 0; order < blendOrder.size();) {
 						uint32_t count = 1;
 						while (order + count < blendOrder.size() &&
@@ -593,9 +611,21 @@ namespace engine::render {
 							++count;
 						SDL_PushGPUVertexUniformData(Command, 0, &faceFrame, sizeof(faceFrame));
 						Result.DrawCalls += State->DrawSlots(
-							Command, pass, blendOrder[order].Slot, count, &lighting, shadow.Texture, shadow.Sampler,
-							nullptr, State->SurfaceSampler, 0, Result.Triangles, nullptr, Impl::SlotSelection::All,
-							Impl::VisibilityPass::Secondary, Pipeline->Name
+							Command,
+							pass,
+							blendOrder[order].Slot,
+							count,
+							&lighting,
+							shadow.Texture,
+							shadow.Sampler,
+							nullptr,
+							State->SurfaceSampler,
+							0,
+							Result.Triangles,
+							nullptr,
+							Impl::SlotSelection::All,
+							Impl::VisibilityPass::Secondary,
+							Pipeline->Name
 						);
 						order += count;
 					}
@@ -667,14 +697,17 @@ namespace engine::render {
 			SDL_GPUTextureSamplerBinding{fallback, State->SurfaceSampler},
 			SDL_GPUTextureSamplerBinding{fallback, State->SurfaceSampler},
 			SDL_GPUTextureSamplerBinding{fallback, resources.Nearest},
-			SDL_GPUTextureSamplerBinding{environment.IsValid() ? environment.Texture : fallback, State->SurfaceSampler},
+			SDL_GPUTextureSamplerBinding{
+				environment.IsValid() ? environment.Texture : fallback, State->SurfaceSampler
+			},
 			SDL_GPUTextureSamplerBinding{fallback, resources.Nearest},
 			SDL_GPUTextureSamplerBinding{fallback, resources.Nearest},
 		};
 		uniforms.Sky = glm::vec4(environment.IsValid() ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
 		const bool parallax = !WormholeParallaxDisabledForTests.load(std::memory_order_relaxed);
-		uniforms.Ambient =
-			glm::vec4(WORMHOLE_AMBIENT_GAIN, WORMHOLE_AMBIENT_REACH, 0.0f, parallax ? WORMHOLE_PARALLAX_REACH : 0.0f);
+		uniforms.Ambient = glm::vec4(
+			WORMHOLE_AMBIENT_GAIN, WORMHOLE_AMBIENT_REACH, 0.0f, parallax ? WORMHOLE_PARALLAX_REACH : 0.0f
+		);
 		SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), uint32_t(bindings.size()));
 		SDL_PushGPUFragmentUniformData(Command, 0, &uniforms, sizeof(uniforms));
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
@@ -694,7 +727,9 @@ namespace engine::render {
 				pass = SDL_BeginGPURenderPass(Command, &exitTarget, 1, nullptr);
 				if (!pass) return false;
 				SDL_BindGPUGraphicsPipeline(pass, State->WormholePipeline);
-				const SDL_GPUViewport half{0, 0, float(resources.ExitWidth), float(resources.ExitHeight), 0, 1};
+				const SDL_GPUViewport half{
+					0, 0, float(resources.ExitWidth), float(resources.ExitHeight), 0, 1
+				};
 				SDL_SetGPUViewport(pass, &half);
 				// Every texel a full-resolution pixel of `lens` blends from.
 				const int left = std::max(lens.x / 2 - 1, 0);
@@ -740,9 +775,10 @@ namespace engine::render {
 				const wormhole::WormholeShape otherShape = LibraryShape(otherPair);
 				const bool sphere = otherPair.Shape == scene::WormholeShape::Sphere;
 				if (!sphere && !lensed) continue;
-				const double radius =
-					sphere ? EffectiveLensRadius(otherPair, otherShape) : wormhole::BoundingRadius(otherShape);
-				const core::Vector3 &centre = (draws[other].Mouth == 1 ? otherPair.FrameB : otherPair.FrameA).Position;
+				const double radius = sphere ? EffectiveLensRadius(otherPair, otherShape)
+											 : wormhole::BoundingRadius(otherShape);
+				const core::Vector3 &centre =
+					(draws[other].Mouth == 1 ? otherPair.FrameB : otherPair.FrameA).Position;
 				uniforms.Covers[covers++] = glm::vec4(centre.X, centre.Y, centre.Z, float(radius));
 			}
 			uniforms.CoverCount = glm::vec4(float(covers), 0.0f, 0.0f, 0.0f);
@@ -792,7 +828,10 @@ namespace engine::render {
 			bindings[6].texture = own && own->HasDepth ? own->Depth : fallback;
 			bindings[7].texture = other && other->HasDepth ? other->Depth : fallback;
 			uniforms.Parallax = glm::vec4(
-				own && own->HasDepth ? 1.0f : 0.0f, other && other->HasDepth ? 1.0f : 0.0f, CUBE_NEAR, farPlane
+				own && own->HasDepth ? 1.0f : 0.0f,
+				other && other->HasDepth ? 1.0f : 0.0f,
+				CUBE_NEAR,
+				farPlane
 			);
 			// The ambient light reaches past the lens: its own draw covers its
 			// sphere, before the lens draw over the lens sphere's pixels.
@@ -800,7 +839,11 @@ namespace engine::render {
 			const SDL_Rect lensScissor{lensRect.X, lensRect.Y, lensRect.Width, lensRect.Height};
 			if (!exitOutput && !stepOutput && State->WormholeAmbientPipeline) {
 				const MouthFootprint reach = FootprintOf(
-					mouthFrame, float(lens) * WORMHOLE_AMBIENT_REACH, Matrices.ViewProjection, eye, output.Width,
+					mouthFrame,
+					float(lens) * WORMHOLE_AMBIENT_REACH,
+					Matrices.ViewProjection,
+					eye,
+					output.Width,
 					output.Height
 				);
 				const SDL_Rect scissor{reach.Rect.X, reach.Rect.Y, reach.Rect.Width, reach.Rect.Height};
@@ -810,7 +853,9 @@ namespace engine::render {
 				setCovers(0, index, true);
 				SDL_BindGPUGraphicsPipeline(pass, State->WormholeAmbientPipeline);
 				SDL_SetGPUScissor(pass, &scissor);
-				SDL_BindGPUFragmentSamplers(pass, 0, ambientBindings.data(), uint32_t(ambientBindings.size()));
+				SDL_BindGPUFragmentSamplers(
+					pass, 0, ambientBindings.data(), uint32_t(ambientBindings.size())
+				);
 				SDL_PushGPUFragmentUniformData(Command, 0, &uniforms, sizeof(uniforms));
 				SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 				SDL_BindGPUGraphicsPipeline(pass, State->WormholePipeline);
@@ -841,13 +886,17 @@ namespace engine::render {
 				);
 				// World ray -> entry chart -> the rider axes on the surface.
 				const bool entryB = eyeState.EntrySide == 1;
-				glm::mat4 toChart(glm::mat3(WorldToChart(entryB ? pair.FrameB : pair.FrameA, entryB, shape.Kind)));
+				glm::mat4 toChart(
+					glm::mat3(WorldToChart(entryB ? pair.FrameB : pair.FrameA, entryB, shape.Kind))
+				);
 				uniforms.Texel.z = float(wormhole::ChartReflection(shape.Kind).X);
 				toChart[3][3] = 0.0f;
 				glm::mat4 axes(0.0f);
 				for (int axis = 0; axis < 3; ++axis)
 					axes[axis] = glm::vec4(
-						eyeState.Axes[4 * axis], eyeState.Axes[4 * axis + 1], eyeState.Axes[4 * axis + 2],
+						eyeState.Axes[4 * axis],
+						eyeState.Axes[4 * axis + 1],
+						eyeState.Axes[4 * axis + 2],
 						eyeState.Axes[4 * axis + 3]
 					);
 				uniforms.RayToSurface = axes * toChart;
@@ -861,7 +910,10 @@ namespace engine::render {
 				bindings[6].texture = cubeA && cubeA->HasDepth ? cubeA->Depth : fallback;
 				bindings[7].texture = cubeB && cubeB->HasDepth ? cubeB->Depth : fallback;
 				uniforms.Parallax = glm::vec4(
-					cubeA && cubeA->HasDepth ? 1.0f : 0.0f, cubeB && cubeB->HasDepth ? 1.0f : 0.0f, CUBE_NEAR, farPlane
+					cubeA && cubeA->HasDepth ? 1.0f : 0.0f,
+					cubeB && cubeB->HasDepth ? 1.0f : 0.0f,
+					CUBE_NEAR,
+					farPlane
 				);
 				if (!drawMarched(whole)) return false;
 				++drawCount;

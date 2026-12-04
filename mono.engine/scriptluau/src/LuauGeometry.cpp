@@ -66,7 +66,8 @@ namespace engine::script {
 		}
 
 		int ClosestBarycentric(lua_State *state) {
-			const geo::Barycentric w = geo::ClosestBarycentric(Vec(state, 1), Vec(state, 2), Vec(state, 3), Vec(state, 4));
+			const geo::Barycentric w =
+				geo::ClosestBarycentric(Vec(state, 1), Vec(state, 2), Vec(state, 3), Vec(state, 4));
 			lua_pushnumber(state, w.A);
 			lua_pushnumber(state, w.B);
 			lua_pushnumber(state, w.C);
@@ -87,7 +88,9 @@ namespace engine::script {
 
 		int Evaluate(lua_State *state) {
 			const geo::Barycentric w{
-				float(luaL_checknumber(state, 4)), float(luaL_checknumber(state, 5)), float(luaL_checknumber(state, 6))
+				float(luaL_checknumber(state, 4)),
+				float(luaL_checknumber(state, 5)),
+				float(luaL_checknumber(state, 6))
 			};
 			PushVector(state, geo::Evaluate(Vec(state, 1), Vec(state, 2), Vec(state, 3), w));
 			return 1;
@@ -105,7 +108,12 @@ namespace engine::script {
 
 		int Raycast(lua_State *state) {
 			const auto hit = geo::Raycast(
-				Vec(state, 1), Vec(state, 2), Vec(state, 3), Vec(state, 4), Vec(state, 5), Limit(state, 6),
+				Vec(state, 1),
+				Vec(state, 2),
+				Vec(state, 3),
+				Vec(state, 4),
+				Vec(state, 5),
+				Limit(state, 6),
 				luaL_optboolean(state, 7, true)
 			);
 			if (!hit) return 0;

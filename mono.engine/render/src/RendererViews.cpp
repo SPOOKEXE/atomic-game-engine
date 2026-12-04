@@ -55,7 +55,6 @@
 #include <glm/vec4.hpp>
 
 #include <algorithm>
-#include <memory>
 #include <array>
 #include <atomic>
 #include <bit>
@@ -67,6 +66,7 @@
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <spirv-tools/libspirv.hpp>
 #include <spirv_cross.hpp>

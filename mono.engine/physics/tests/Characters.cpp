@@ -370,7 +370,8 @@ namespace {
 		}
 
 		Entity Mouth(Vector3 at, float depth) {
-			const Entity made = World.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Wormhole")), "Mouth");
+			const Entity made =
+				World.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Wormhole")), "Mouth");
 			World.Set(made, Transform{CFrame{at}});
 			auto &shape = *World.GetMutable<engine::scene::Wormhole>(made);
 			shape.Shape = engine::scene::WormholeShape::Box;
@@ -391,7 +392,10 @@ namespace {
 
 // Past mouth A the arm is in the throat, so a wall straight behind the mouth
 // does not shorten it and one in front of the mouth does.
-TEST_CASE("an arm into a wormhole mouth is not blocked by what stands behind the mouth", "[physics][characters][wormhole]") {
+TEST_CASE(
+	"an arm into a wormhole mouth is not blocked by what stands behind the mouth",
+	"[physics][characters][wormhole]"
+) {
 	ArmThroughDoor world;
 	const Entity behind = world.Wall(5.0f);
 	CHECK_FALSE(UpdatePoppercam(world.World));
@@ -404,7 +408,9 @@ TEST_CASE("an arm into a wormhole mouth is not blocked by what stands behind the
 
 // A wall 1 m past mouth B stops the arm the same margin short of its face,
 // measured along the arm through the throat.
-TEST_CASE("an arm through a wormhole is pulled in by a wall past the far mouth", "[physics][characters][wormhole]") {
+TEST_CASE(
+	"an arm through a wormhole is pulled in by a wall past the far mouth", "[physics][characters][wormhole]"
+) {
 	ArmThroughDoor world;
 	const auto through = engine::physics::MarchArm(world.World, Vector3{}, Vector3{0.0f, 0.0f, 10.0f});
 	REQUIRE(through);
@@ -424,7 +430,10 @@ TEST_CASE("an arm through a wormhole is pulled in by a wall past the far mouth",
 // It runs with the eye's arm from the subject's root and from a head 1.5 m
 // up, with the subject and doorway lowered to match, so the throat march and
 // the poppercam cast must start from the same point.
-TEST_CASE("an eye parks in the throat behind a far wall and comes out as the wall leaves", "[physics][characters][wormhole]") {
+TEST_CASE(
+	"an eye parks in the throat behind a far wall and comes out as the wall leaves",
+	"[physics][characters][wormhole]"
+) {
 	const int rate = GENERATE(30, 60, 144, 240);
 	const float head = GENERATE(0.0f, 1.5f);
 	CAPTURE(rate, head);
@@ -450,7 +459,8 @@ TEST_CASE("an eye parks in the throat behind a far wall and comes out as the wal
 		world.World.GetMutable<Transform>(wall)->Frame = CFrame(Vector3{100.0f, 0.0f, at});
 		frame();
 		const Vector3 eye = world.World.Get<Transform>(world.Eye)->Frame.Position;
-		if (!world.World.Has<engine::scene::WormholeRider>(world.Eye) && eye.X > 50.0f) CHECK(eye.Z < at - 0.1f);
+		if (!world.World.Has<engine::scene::WormholeRider>(world.Eye) && eye.X > 50.0f)
+			CHECK(eye.Z < at - 0.1f);
 	}
 	CHECK(world.Controller().OccludedDistance < 0.0f);
 	CHECK_FALSE(world.World.Has<engine::scene::WormholeRider>(world.Eye));

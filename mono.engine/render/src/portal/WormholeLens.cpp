@@ -172,7 +172,9 @@ namespace engine::render {
 		if (out.empty() || request.Width == 0 || request.Height == 0) return 0;
 		// Pixels per radian at the view's centre: the projection's vertical
 		// scale is the length of the view-projection's second row.
-		const glm::vec3 vertical{request.ViewProjection[0][1], request.ViewProjection[1][1], request.ViewProjection[2][1]};
+		const glm::vec3 vertical{
+			request.ViewProjection[0][1], request.ViewProjection[1][1], request.ViewProjection[2][1]
+		};
 		const uint32_t sharp = uint32_t(std::ceil(glm::length(vertical) * float(request.Height)));
 		std::array<WormholePairPlan, scene::MAX_SCENE_WORMHOLES> candidates{};
 		std::array<float, scene::MAX_SCENE_WORMHOLES> nearest{};
@@ -198,7 +200,9 @@ namespace engine::render {
 			}
 			const uint32_t held = index < request.Held.size() ? request.Held[index] : 0;
 			plan.Face = std::clamp(
-				MirrorCaptureExtent(MAX_WORMHOLE_FACE, std::min(sharp, extent), held), MIN_WORMHOLE_FACE, MAX_WORMHOLE_FACE
+				MirrorCaptureExtent(MAX_WORMHOLE_FACE, std::min(sharp, extent), held),
+				MIN_WORMHOLE_FACE,
+				MAX_WORMHOLE_FACE
 			);
 			plan.RefreshInterval = RefreshIntervalFor(nearest[count]);
 			candidates[count++] = plan;
@@ -227,7 +231,8 @@ namespace engine::render {
 		while (live != 0 && texels() > WORMHOLE_PIXEL_BUDGET) {
 			size_t shrink = live;
 			for (size_t index = live; index-- > 0;) {
-				if (out[index].Face > MIN_WORMHOLE_FACE && (shrink == live || out[index].Face > out[shrink].Face))
+				if (out[index].Face > MIN_WORMHOLE_FACE &&
+					(shrink == live || out[index].Face > out[shrink].Face))
 					shrink = index;
 			}
 			if (shrink == live) {
@@ -273,7 +278,9 @@ namespace engine::render {
 		const glm::mat4 inverse = glm::inverse(mouth.ToMatrix());
 		if (!sideB) return inverse;
 		const wormhole::Double3 reflection = wormhole::ChartReflection(kind);
-		return glm::scale(glm::mat4(1.0f), glm::vec3(float(reflection.X), float(reflection.Y), float(reflection.Z))) *
+		return glm::scale(
+				   glm::mat4(1.0f), glm::vec3(float(reflection.X), float(reflection.Y), float(reflection.Z))
+			   ) *
 			   inverse;
 	}
 
@@ -324,7 +331,8 @@ namespace engine::render {
 			const wormhole::Double4 point{
 				rider.Position[0], rider.Position[1], rider.Position[2], rider.Position[3]
 			};
-			const core::CFrame &mouth = wormhole::SideOf(point) == wormhole::MouthSide::A ? pair.FrameA : pair.FrameB;
+			const core::CFrame &mouth =
+				wormhole::SideOf(point) == wormhole::MouthSide::A ? pair.FrameA : pair.FrameB;
 			placements[placed++] = {
 				.Entity = rider.Entity,
 				.Centre = {mouth.Position.X, mouth.Position.Y, mouth.Position.Z},
@@ -341,11 +349,14 @@ namespace engine::render {
 			const Placement *found = nullptr;
 			for (size_t index = 0; index < placed && !found; ++index) {
 				const Placement &placement = placements[index];
-				if (instance.Source == placement.Entity || (placement.Rig != 0 && instance.Rig == placement.Rig))
+				if (instance.Source == placement.Entity ||
+					(placement.Rig != 0 && instance.Rig == placement.Rig))
 					found = &placement;
 			}
 			if (!found) continue;
-			const glm::vec3 position{instance.Frame.Position.X, instance.Frame.Position.Y, instance.Frame.Position.Z};
+			const glm::vec3 position{
+				instance.Frame.Position.X, instance.Frame.Position.Y, instance.Frame.Position.Z
+			};
 			const glm::vec3 apparent = found->Centre + (position - found->Centre) * found->Scale;
 			instance.Frame.Position = {apparent.x, apparent.y, apparent.z};
 			instance.HalfExtent = instance.HalfExtent * found->Scale;

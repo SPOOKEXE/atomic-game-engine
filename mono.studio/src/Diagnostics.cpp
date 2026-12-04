@@ -20,10 +20,10 @@
 #include "FrameGraphTable.hpp"
 #include "ProfilerFlame.hpp"
 
+#include <engine/core/Clock.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/HeapProfile.hpp>
-#include <engine/core/Clock.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Process.hpp>
 #include <engine/render/compute/ImageGraph.hpp>
@@ -1399,13 +1399,18 @@ namespace studio {
 				// the first row down whose last pass has ended, so none hides
 				// another.
 				if (GpuFrameSpans.size() > 1) {
-					std::stable_sort(GpuFrameSpans.begin(), GpuFrameSpans.end(), [](const FrameSpan &a, const FrameSpan &b) {
-						return a.StartMilliseconds < b.StartMilliseconds;
-					});
+					std::stable_sort(
+						GpuFrameSpans.begin(),
+						GpuFrameSpans.end(),
+						[](const FrameSpan &a, const FrameSpan &b) {
+							return a.StartMilliseconds < b.StartMilliseconds;
+						}
+					);
 					std::vector<float> rowEnds;
 					for (FrameSpan &span : GpuFrameSpans) {
 						size_t row = 0;
-						while (row < rowEnds.size() && rowEnds[row] > span.StartMilliseconds + 1.0e-4f) row++;
+						while (row < rowEnds.size() && rowEnds[row] > span.StartMilliseconds + 1.0e-4f)
+							row++;
 						if (row == rowEnds.size()) rowEnds.push_back(0.0f);
 						rowEnds[row] = span.StartMilliseconds + span.Milliseconds;
 						span.Depth = static_cast<uint32_t>(row) + 1;
@@ -1631,9 +1636,7 @@ namespace studio {
 		// The GPU panel's frame is the device's: from its first timestamp to its
 		// last, with `unmarked` the gaps no range covered.
 		const char *frameLabel = gpu ? "device" : "update";
-		ImGui::Text(
-			frameMs < 1.0f ? "%s %.3f ms" : "%s %.2f ms", frameLabel, static_cast<double>(frameMs)
-		);
+		ImGui::Text(frameMs < 1.0f ? "%s %.3f ms" : "%s %.2f ms", frameLabel, static_cast<double>(frameMs));
 		ImGui::SameLine();
 		ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
 		if (frameMs < 1.0f) {
@@ -2939,8 +2942,8 @@ namespace studio {
 		constexpr float MIB = 1024.0f * 1024.0f;
 		const double now = engine::core::Clock::Seconds();
 
-		const bool coarseCpu = HeapVisible && HeapEnabled &&
-							   !(HeapPrecise && engine::core::HeapProfile::IsCompiledIn());
+		const bool coarseCpu =
+			HeapVisible && HeapEnabled && !(HeapPrecise && engine::core::HeapProfile::IsCompiledIn());
 		if (coarseCpu && now >= CoarseHeap.NextSample) {
 			CoarseHeap.NextSample = now + 1.0;
 			CoarseHeap.ResidentBytes = engine::parallel::ResidentBytes();
@@ -3094,9 +3097,9 @@ namespace studio {
 				for (const engine::render::GpuMemoryTag &tag : view.Tags) {
 					ImGui::TableNextRow();
 					ImGui::TableNextColumn();
-					const std::string path =
-						tag.Tag == engine::core::HeapProfile::ROOT ? std::string("(untagged)")
-																	: engine::core::HeapProfile::Path(tag.Tag);
+					const std::string path = tag.Tag == engine::core::HeapProfile::ROOT
+												 ? std::string("(untagged)")
+												 : engine::core::HeapProfile::Path(tag.Tag);
 					ImGui::TextUnformatted(path.c_str());
 					ImGui::TableNextColumn();
 					ImGui::Text("%" PRIu64, tag.Resources);

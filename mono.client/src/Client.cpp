@@ -4488,8 +4488,8 @@ namespace client {
 		engine::core::GpuFrameGraph::SetPrecise(Debug.GpuPrecise());
 		Renderer.SetProfiling(
 			Debug.RecordsGpu() || !Settings.FrameTimings.empty() ? engine::render::ProfilingTier::Full
-			: FrameGraph::IsEnabled()							  ? engine::render::ProfilingTier::Cpu
-																  : engine::render::ProfilingTier::Off
+			: FrameGraph::IsEnabled()							 ? engine::render::ProfilingTier::Cpu
+																 : engine::render::ProfilingTier::Off
 		);
 
 		engine::render::FrameOverlayHook *hook = nullptr;
@@ -5019,9 +5019,9 @@ namespace client {
 		std::vector<engine::core::CFrame> drawnJoints(Views.JointFrames().begin(), Views.JointFrames().end());
 
 		// **The world's lighting, pushed before the frame that shades with it.** It
-		// is a knob rather than an argument, so this is where the Lighting service reaches the renderer every frame. A
-		// property a script may write is one it may write at any time, and resolving
-		// this small value is cheaper than maintaining a second dirty-state system.
+		// is a knob rather than an argument, so this is where the Lighting service reaches the renderer every
+		// frame. A property a script may write is one it may write at any time, and resolving this small
+		// value is cheaper than maintaining a second dirty-state system.
 		//
 		// **`LightingOf` rather than the component**, so the legacy `Sun` resource
 		// remains an explicit override and a world without either still receives
@@ -5537,10 +5537,7 @@ namespace client {
 		Presentations.Consume(engine::render::PresentationSchedule::Clock::now());
 		if ((LastFrame.Presented || Settings.Headless) && visualChanged) {
 			PresentationDamage.CacheProfile().Record(
-				damage,
-				false,
-				LastFrame.SurfaceCapturePlanWrite,
-				cacheApplicability
+				damage, false, LastFrame.SurfaceCapturePlanWrite, cacheApplicability
 			);
 			PresentationDamage.Commit(presentationSignatures);
 			if (damage.Scene) {

@@ -907,7 +907,8 @@ namespace engine::graph {
 			 S::View,
 			 {{"depth", K::Texture, D24, true, "Visible opaque hardware depth."}},
 			 {{"velocity", K::Colour, RG16, true, "Current to preceding camera pixel displacement."}},
-			 "Reprojects visible static opaque or masked geometry through the preceding completed camera. "
+			 "Reprojects visible static opaque or masked geometry through the preceding completed "
+			 "camera. "
 			 "The first frame and a changed viewport extent have no temporal sample.",
 			 false,
 			 "camera-motion.frag"},
@@ -1150,7 +1151,8 @@ namespace engine::graph {
 			   false,
 			   "Directional radiance after fog/cloud transmission and before solid/portal visibility. "
 			   "Requires lighting-baseline."}},
-			 "Shades the G-buffer. Cloud transmission attenuates directional radiance before solid/portal "
+			 "Shades the G-buffer. Cloud transmission attenuates directional radiance before "
+			 "solid/portal "
 			 "visibility. "
 			 "One pass over the screen, however much geometry "
 			 "went into it.",
@@ -1263,7 +1265,8 @@ namespace engine::graph {
 			  {"indirect", K::Texture, RGBA16, false, "Optional one-bounce guide."},
 			  {"history", K::Texture, RGBA16, true, "Previous completed accumulation generation."}},
 			 {{"radiance", K::Storage, RGBA16, true, "One-sample screen-space transport estimate."}},
-			 "Builds a bounded, stochastic one-bounce estimate and blends the previous history generation. "
+			 "Builds a bounded, stochastic one-bounce estimate and blends the previous history "
+			 "generation. "
 			 "It has no acceleration structure or off-screen hits.",
 			 false,
 			 "pathtrace.comp"},
@@ -1284,10 +1287,15 @@ namespace engine::graph {
 			 S::View,
 			 {{"colour", K::Texture, RGBA16, true, "The HDR scene around every mouth."},
 			  {"depth", K::Texture, R32, true, "Linear depth, so geometry in front of a mouth occludes it."},
-			  {"environment", K::Texture, RGBA16, false, "The world environment, shown where a cube saw only sky."}},
+			  {"environment",
+			   K::Texture,
+			   RGBA16,
+			   false,
+			   "The world environment, shown where a cube saw only sky."}},
 			 {{"colour", K::Colour, RGBA16, true, "The scene with each mouth's lensed far side."}},
 			 "Captures an environment cube at each live mouth, opaque and transparent rows with the sky "
-			 "behind them, then lenses each mouth's screen bounds through the 4D throat. Scene depth is kept."},
+			 "behind them, then lenses each mouth's screen bounds through the 4D throat. Scene depth is "
+			 "kept."},
 
 			{"shader-lenses",
 			 "Shader lenses",
@@ -1334,7 +1342,8 @@ namespace engine::graph {
 			 S::View,
 			 {{"source", K::Texture, RGBA16, true, "Linear colour to grade."}},
 			 {{"colour", K::Colour, RGBA16, true, "Exposure, contrast and gamma adjusted colour."}},
-			 "Applies exposure in stops, contrast around an authored pivot, and display-independent gamma.",
+			 "Applies exposure in stops, contrast around an authored pivot, and display-independent "
+			 "gamma.",
 			 false,
 			 "exposure-grade.frag"},
 
@@ -1463,7 +1472,8 @@ namespace engine::graph {
 			 {{"foreground", K::Colour, RGBA16, true, "Premultiplied overlay."},
 			  {"background", K::Colour, RGBA16, true, "Background radiance."}},
 			 {{"colour", K::Colour, RGBA16, true, "Premultiplied source-over result."}},
-			 "Blends a depth-free overlay over background radiance. Depth remains a separate graph resource.",
+			 "Blends a depth-free overlay over background radiance. Depth remains a separate graph "
+			 "resource.",
 			 false,
 			 "colour-compose.frag"},
 
@@ -1494,7 +1504,8 @@ namespace engine::graph {
 			  {"room-normal", K::Texture, LDR, true, "Retained room normal and validity."}},
 			 {{"depth", K::Colour, R32, true, "Merged native AO depth, far for background."},
 			  {"normal", K::Colour, LDR, true, "Visible surface normal and validity."}},
-			 "Selects room or body geometry in one room's depth domain before SSAO and aperture composition.",
+			 "Selects room or body geometry in one room's depth domain before SSAO and aperture "
+			 "composition.",
 			 false,
 			 "ambient-merge.frag"},
 			{"ambient-correct",
@@ -1540,9 +1551,11 @@ namespace engine::graph {
 			  {"background-depth", K::Colour, R32, true, "Distance in the same camera and world units."}},
 			 {{"colour", K::Colour, RGBA16, true, "Composed radiance; premultiplied in transparent mode."},
 			  {"depth", K::Colour, R32, true, "Opaque surface camera-forward distance."}},
-			 "Composes opaque layers sharing one capture projection, with matched extents within each pair. "
+			 "Composes opaque layers sharing one capture projection, with matched extents within each "
+			 "pair. "
 			 "Equal depths retain the background. "
-			 "Transparent mode blends straight-alpha foreground in front of opaque depth and preserves that "
+			 "Transparent mode blends straight-alpha foreground in front of opaque depth and preserves "
+			 "that "
 			 "depth. "
 			 "Apply transparent layers back to front, then spatial lenses.",
 			 false,
@@ -1924,7 +1937,8 @@ namespace engine::graph {
 			 {},
 			 {{"meshes", K::Buffer, F::R8, true, "The resident mesh vertex and index ranges."}},
 			 "Admits pending mesh ranges and records their delta into this frame's command buffer. "
-			 "The graph owns the transfer, so a draw cannot observe a newly-resolved range before its bytes.",
+			 "The graph owns the transfer, so a draw cannot observe a newly-resolved range before its "
+			 "bytes.",
 			 true},
 
 			{"delta-upload",

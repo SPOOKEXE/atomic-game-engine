@@ -329,9 +329,11 @@ TEST_CASE(
 	CHECK(order.empty());
 }
 
-TEST_CASE("mirror captures shrink to their screen footprint in power-of-two steps", "[render][surface-capture-plan]") {
-	using engine::render::MirrorCaptureExtent;
+TEST_CASE(
+	"mirror captures shrink to their screen footprint in power-of-two steps", "[render][surface-capture-plan]"
+) {
 	using engine::render::MIN_MIRROR_CAPTURE_EXTENT;
+	using engine::render::MirrorCaptureExtent;
 	CHECK(MirrorCaptureExtent(512, 41, 0) == 64);
 	CHECK(MirrorCaptureExtent(512, 64, 0) == 64);
 	CHECK(MirrorCaptureExtent(512, 65, 0) == 128);
@@ -372,7 +374,10 @@ TEST_CASE("a root mirror capture follows the pane's projected size", "[render][s
 			scene.Request.Width,
 			scene.Request.Height
 		);
-		INFO("distance " << distance << " needs " << needed << " and got " << entry.Width << "x" << entry.Height);
+		INFO(
+			"distance " << distance << " needs " << needed << " and got " << entry.Width << "x"
+						<< entry.Height
+		);
 		// Never coarser than the screen, and the authored aspect is kept.
 		CHECK(std::max(entry.Width, entry.Height) >= std::min(needed, 512u));
 		CHECK(entry.Width == entry.Height * 2);
@@ -479,7 +484,9 @@ TEST_CASE("a mirror outside every shown frustum gets no capture", "[render][surf
 	CHECK(plan.Roots[0] == NO_SURFACE_CAPTURE);
 }
 
-TEST_CASE("a mirror seen only through another mirror is captured inside it", "[render][surface-capture-plan]") {
+TEST_CASE(
+	"a mirror seen only through another mirror is captured inside it", "[render][surface-capture-plan]"
+) {
 	MirrorCaptures scene;
 	scene.Request.PixelBudget = UINT64_MAX;
 	scene.Request.MirrorDepth = 2;

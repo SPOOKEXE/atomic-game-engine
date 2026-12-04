@@ -85,7 +85,10 @@ namespace {
 				mesh.Indices.push_back(base + index);
 		}
 		mesh.Submeshes.push_back(
-			{.FirstIndex = 0, .IndexCount = static_cast<uint32_t>(mesh.Indices.size()), .Material = {}, .Texture = {}}
+			{.FirstIndex = 0,
+			 .IndexCount = static_cast<uint32_t>(mesh.Indices.size()),
+			 .Material = {},
+			 .Texture = {}}
 		);
 		mesh.ComputeBounds();
 		return mesh;

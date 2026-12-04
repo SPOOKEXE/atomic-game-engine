@@ -1,5 +1,6 @@
-#include <engine/wormhole/Rider.hpp>
 #include "Common.hpp"
+
+#include <engine/wormhole/Rider.hpp>
 
 #include <algorithm>
 #include <cmath>

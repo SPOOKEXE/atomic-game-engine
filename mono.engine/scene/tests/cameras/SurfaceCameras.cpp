@@ -1025,7 +1025,9 @@ TEST_CASE("orbiting the eye does not step the fitted frustum", "[scene][surfacec
 // a fragment lies on through the capture's view-projection, so for any point P
 // on the plane, the ray the capture rendered at P's coordinate must be the eye's
 // ray to P reflected by I - 2 n n^T.
-TEST_CASE("coplanar panes reflect one world ray whatever their in-plane rotation", "[scene][surfacecameras]") {
+TEST_CASE(
+	"coplanar panes reflect one world ray whatever their in-plane rotation", "[scene][surfacecameras]"
+) {
 	engine::scene::RegisterSceneClasses();
 	Store world{"coplanar"};
 	const auto partClass = engine::ecs::Classes::Find(engine::core::Name("Part"));
@@ -1034,8 +1036,7 @@ TEST_CASE("coplanar panes reflect one world ray whatever their in-plane rotation
 	// One plane through (1, 2, -3) facing along a tilted normal. The first pane
 	// is a block; the second is a wedge, turned 0.7 rad about the normal, offset
 	// along the plane and sized differently.
-	const CFrame plane =
-		CFrame(Vector3{1.0f, 2.0f, -3.0f}) * CFrame::Angles(0.3f, -0.5f, 0.2f);
+	const CFrame plane = CFrame(Vector3{1.0f, 2.0f, -3.0f}) * CFrame::Angles(0.3f, -0.5f, 0.2f);
 	const std::array<CFrame, 2> frames{
 		plane * CFrame(Vector3{0.0f, 0.0f, 0.1f}),
 		plane * CFrame(Vector3{0.8f, -0.4f, 0.25f}) * CFrame::Angles(0.0f, 0.0f, 0.7f),

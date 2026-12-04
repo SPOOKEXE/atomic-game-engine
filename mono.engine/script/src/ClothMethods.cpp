@@ -122,7 +122,9 @@ namespace engine::script {
 		RequireBody(call, "Poke");
 		const core::Vector3 point = VectorArgument(call, 0);
 		const float radius = float(call.AsNumber(1));
-		call.ReturnNumber(double(deform::Poke(call.World(), call.Subject(), point, radius, VectorArgument(call, 2))));
+		call.ReturnNumber(
+			double(deform::Poke(call.World(), call.Subject(), point, radius, VectorArgument(call, 2)))
+		);
 	}
 
 	namespace {
@@ -155,7 +157,8 @@ namespace engine::script {
 
 	void ClothFindNearestParticle(ScriptCall &call) {
 		RequireLattice(call, "FindNearestParticle");
-		const auto nearest = deform::FindNearestParticle(call.World(), call.Subject(), VectorArgument(call, 0));
+		const auto nearest =
+			deform::FindNearestParticle(call.World(), call.Subject(), VectorArgument(call, 0));
 		if (!nearest) {
 			call.ReturnNil();
 			return;
@@ -170,7 +173,9 @@ namespace engine::script {
 	void ClothPinParticle(ScriptCall &call) {
 		RequireLattice(call, "PinParticle");
 		const uint32_t column = Index(call, 0, "column"), row = Index(call, 1, "row");
-		call.ReturnBoolean(deform::Pin(call.World(), call.Subject(), column, row, call.OptionalBoolean(2, true)));
+		call.ReturnBoolean(
+			deform::Pin(call.World(), call.Subject(), column, row, call.OptionalBoolean(2, true))
+		);
 	}
 
 	void SoftBodyFindNearestVertex(ScriptCall &call) {
@@ -194,13 +199,17 @@ namespace engine::script {
 	void SoftBodyPlaceVertex(ScriptCall &call) {
 		RequireBody(call, "PlaceVertex");
 		const uint32_t vertex = Vertex(call, 0);
-		call.ReturnBoolean(deform::PlaceVertex(call.World(), call.Subject(), vertex, VectorArgument(call, 1)));
+		call.ReturnBoolean(
+			deform::PlaceVertex(call.World(), call.Subject(), vertex, VectorArgument(call, 1))
+		);
 	}
 
 	void SoftBodyPinVertex(ScriptCall &call) {
 		RequireBody(call, "PinVertex");
 		const uint32_t vertex = Vertex(call, 0);
-		call.ReturnBoolean(deform::PinVertex(call.World(), call.Subject(), vertex, call.OptionalBoolean(1, true)));
+		call.ReturnBoolean(
+			deform::PinVertex(call.World(), call.Subject(), vertex, call.OptionalBoolean(1, true))
+		);
 	}
 
 	void SoftBodyGetVolumeRatio(ScriptCall &call) {

@@ -20,7 +20,10 @@ using engine::ecs::Store;
 using engine::script::Language;
 using engine::script::MakeRuntime;
 
-TEST_CASE("RenderStepped fires once per frame with the frame's seconds, and not on a heartbeat", "[scripting][runservice]") {
+TEST_CASE(
+	"RenderStepped fires once per frame with the frame's seconds, and not on a heartbeat",
+	"[scripting][runservice]"
+) {
 	for (const Language language : {Language::Luau, Language::JavaScript}) {
 		INFO((language == Language::Luau ? "luau" : "javascript"));
 		engine::scene::EnsureClassTree();

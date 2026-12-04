@@ -413,10 +413,13 @@ namespace client {
 			// Beyond this many lens radii a mouth is a few pixels and its cube is not asked for.
 			constexpr float REQUEST_REACH = 64.0f;
 			if (wormholes.empty()) return;
-			const uint64_t perFace =
-				std::max<uint64_t>(1, settings.PixelBudget / 2 / (engine::render::CUBE_FACE_COUNT * wormholes.size()));
+			const uint64_t perFace = std::max<uint64_t>(
+				1, settings.PixelBudget / 2 / (engine::render::CUBE_FACE_COUNT * wormholes.size())
+			);
 			const uint32_t extent = std::clamp<uint32_t>(
-				uint32_t(std::sqrt(double(perFace))), SMALLEST_FACE, std::min(LARGEST_FACE, settings.MaximumExtent)
+				uint32_t(std::sqrt(double(perFace))),
+				SMALLEST_FACE,
+				std::min(LARGEST_FACE, settings.MaximumExtent)
 			);
 			const engine::core::Name sourceName = universe.NameOf(world);
 			for (const auto &route : wormholes) {

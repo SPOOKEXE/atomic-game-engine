@@ -86,7 +86,10 @@ namespace engine::render {
 		// Brackets one pane's draws, inside the render pass, and returns the
 		// query to `Close`, or QUERIES when nothing is being measured.
 		uint32_t Open(
-			SDL_GPUCommandBuffer *command, int16_t surface, const core::Vector3 &centre, const core::Vector3 &normal
+			SDL_GPUCommandBuffer *command,
+			int16_t surface,
+			const core::Vector3 &centre,
+			const core::Vector3 &normal
 		);
 		void Close(SDL_GPUCommandBuffer *command, uint32_t query);
 

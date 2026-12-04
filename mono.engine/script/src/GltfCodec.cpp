@@ -34,7 +34,8 @@ namespace engine::script::gltf {
 		}
 
 		const ScriptValue *Item(const ScriptValue *array, size_t index) {
-			if (array == nullptr || array->Tag != ValueTag::Array || index >= array->Items.size()) return nullptr;
+			if (array == nullptr || array->Tag != ValueTag::Array || index >= array->Items.size())
+				return nullptr;
 			return &array->Items[index];
 		}
 
@@ -95,14 +96,13 @@ namespace engine::script::gltf {
 			ScriptValue Accessors{ValueTag::Array};
 
 			// Adds `values` as one buffer view and accessor; returns its index.
-			size_t Add(
-				std::span<const double> values,
+			size_t
+			Add(std::span<const double> values,
 				int componentType,
 				std::string_view type,
 				size_t count,
 				int target,
-				bool bounds
-			) {
+				bool bounds) {
 				const size_t width = componentType == USHORT ? 2 : 4;
 				const size_t offset = Binary.size();
 				Binary.resize(offset + ((values.size() * width + 3) / 4) * 4);
@@ -229,7 +229,8 @@ namespace engine::script::gltf {
 			std::vector<int> parents(jointCount);
 			for (size_t j = 0; j < jointCount; ++j) {
 				const double parent = NumberOf(Find(skeleton->Items[j], "Parent")).value_or(-1);
-				if (parent != std::floor(parent) || parent < -1 || parent >= double(jointCount) || parent == double(j)) {
+				if (parent != std::floor(parent) || parent < -1 || parent >= double(jointCount) ||
+					parent == double(j)) {
 					failure = "Skeleton[" + std::to_string(j + 1) + "].Parent is not -1 or another joint";
 					return false;
 				}
@@ -267,7 +268,9 @@ namespace engine::script::gltf {
 			for (size_t j = 0; j < jointCount; ++j)
 				joints[j] = double(j);
 			ScriptValue skin(ValueTag::Map);
-			Set(skin, "inverseBindMatrices", Num(double(writer.Add(inverse, FLOAT, "MAT4", jointCount, 0, false))));
+			Set(skin,
+				"inverseBindMatrices",
+				Num(double(writer.Add(inverse, FLOAT, "MAT4", jointCount, 0, false))));
 			Set(skin, "joints", Array(joints));
 			for (size_t j = 0; j < jointCount; ++j) {
 				if (parents[j] < 0) {
@@ -288,7 +291,8 @@ namespace engine::script::gltf {
 		for (size_t m = 0; m < meshList->Items.size(); ++m) {
 			const ScriptValue &mesh = meshList->Items[m];
 			const std::string where = "Meshes[" + std::to_string(m + 1) + "]";
-			if (!Numbers(Find(mesh, "Positions"), positions) || positions.empty() || positions.size() % 3 != 0) {
+			if (!Numbers(Find(mesh, "Positions"), positions) || positions.empty() ||
+				positions.size() % 3 != 0) {
 				failure = where + ".Positions must be three numbers per vertex";
 				return false;
 			}
@@ -329,20 +333,35 @@ namespace engine::script::gltf {
 			}
 
 			ScriptValue attributes(ValueTag::Map);
-			Set(attributes, "POSITION", Num(double(writer.Add(Scaled(positions, scale), FLOAT, "VEC3", n, ARRAY_BUFFER, true))));
+			Set(attributes,
+				"POSITION",
+				Num(double(writer.Add(Scaled(positions, scale), FLOAT, "VEC3", n, ARRAY_BUFFER, true))));
 			if (!normals.empty())
-				Set(attributes, "NORMAL", Num(double(writer.Add(normals, FLOAT, "VEC3", n, ARRAY_BUFFER, false))));
+				Set(attributes,
+					"NORMAL",
+					Num(double(writer.Add(normals, FLOAT, "VEC3", n, ARRAY_BUFFER, false))));
 			if (!uvs.empty())
-				Set(attributes, "TEXCOORD_0", Num(double(writer.Add(uvs, FLOAT, "VEC2", n, ARRAY_BUFFER, false))));
+				Set(attributes,
+					"TEXCOORD_0",
+					Num(double(writer.Add(uvs, FLOAT, "VEC2", n, ARRAY_BUFFER, false))));
 			if (skinned) {
-				Set(attributes, "JOINTS_0", Num(double(writer.Add(joints, USHORT, "VEC4", n, ARRAY_BUFFER, false))));
-				Set(attributes, "WEIGHTS_0", Num(double(writer.Add(weights, FLOAT, "VEC4", n, ARRAY_BUFFER, false))));
+				Set(attributes,
+					"JOINTS_0",
+					Num(double(writer.Add(joints, USHORT, "VEC4", n, ARRAY_BUFFER, false))));
+				Set(attributes,
+					"WEIGHTS_0",
+					Num(double(writer.Add(weights, FLOAT, "VEC4", n, ARRAY_BUFFER, false))));
 			}
 			ScriptValue primitive(ValueTag::Map);
 			Set(primitive, "attributes", std::move(attributes));
-			Set(primitive, "indices", Num(double(writer.Add(indices, UINT, "SCALAR", indices.size(), ELEMENT_ARRAY_BUFFER, false))));
+			Set(
+				primitive,
+				"indices",
+				Num(double(writer.Add(indices, UINT, "SCALAR", indices.size(), ELEMENT_ARRAY_BUFFER, false)))
+			);
 			Set(primitive, "mode", Num(4));
-			if (const auto material = NumberOf(Find(mesh, "Material"))) Set(primitive, "material", Num(*material));
+			if (const auto material = NumberOf(Find(mesh, "Material")))
+				Set(primitive, "material", Num(*material));
 
 			ScriptValue entry(ValueTag::Map);
 			const ScriptValue *targetList = Find(mesh, "Targets");
@@ -351,11 +370,14 @@ namespace engine::script::gltf {
 				for (size_t t = 0; t < targetList->Items.size(); ++t) {
 					const ScriptValue &target = targetList->Items[t];
 					if (!Numbers(Find(target, "Positions"), deltas) || deltas.size() != n * 3) {
-						failure = where + ".Targets[" + std::to_string(t + 1) + "].Positions must be three numbers per vertex";
+						failure = where + ".Targets[" + std::to_string(t + 1) +
+								  "].Positions must be three numbers per vertex";
 						return false;
 					}
 					ScriptValue morph(ValueTag::Map);
-					Set(morph, "POSITION", Num(double(writer.Add(Scaled(deltas, scale), FLOAT, "VEC3", n, ARRAY_BUFFER, true))));
+					Set(morph,
+						"POSITION",
+						Num(double(writer.Add(Scaled(deltas, scale), FLOAT, "VEC3", n, ARRAY_BUFFER, true))));
 					targets.Items.push_back(std::move(morph));
 					names.Items.push_back(Text(TextOf(Find(target, "Name"))));
 				}
@@ -400,7 +422,8 @@ namespace engine::script::gltf {
 				ScriptValue pbr(ValueTag::Map);
 				Set(pbr, "metallicFactor", Num(NumberOf(Find(material, "Metalness")).value_or(0.0)));
 				Set(pbr, "roughnessFactor", Num(NumberOf(Find(material, "Roughness")).value_or(1.0)));
-				if (const ScriptValue *factor = Find(material, "BaseColorFactor"); factor && factor->Tag == ValueTag::Color3) {
+				if (const ScriptValue *factor = Find(material, "BaseColorFactor");
+					factor && factor->Tag == ValueTag::Color3) {
 					const double rgba[4] = {factor->Colour.R, factor->Colour.G, factor->Colour.B, 1.0};
 					Set(pbr, "baseColorFactor", Array(rgba));
 				}
@@ -546,8 +569,8 @@ namespace engine::script::gltf {
 			const size_t offset = size_t(NumberOf(Find(*accessor, "byteOffset")).value_or(0));
 			const size_t element = width * components;
 			const size_t stride = size_t(NumberOf(Find(*view, "byteStride")).value_or(double(element)));
-			if (size_t(count) > 0 &&
-				(viewOffset + viewLength > parts.Binary.size() || offset + stride * (size_t(count) - 1) + element > viewLength)) {
+			if (size_t(count) > 0 && (viewOffset + viewLength > parts.Binary.size() ||
+									  offset + stride * (size_t(count) - 1) + element > viewLength)) {
 				failure = "accessor " + std::to_string(index) + " runs past its buffer view";
 				return false;
 			}
@@ -638,7 +661,8 @@ namespace engine::script::gltf {
 				std::vector<double> children;
 				if (Numbers(Find(nodes->Items[n], "children"), children))
 					for (double child : children)
-						if (child >= 0 && size_t(child) < parentNode.size()) parentNode[size_t(child)] = int(n);
+						if (child >= 0 && size_t(child) < parentNode.size())
+							parentNode[size_t(child)] = int(n);
 			}
 			std::vector<double> inverse;
 			if (!read(Find(*skin, "inverseBindMatrices"), inverse)) return false;
@@ -655,15 +679,21 @@ namespace engine::script::gltf {
 				Set(joint, "Name", Text(TextOf(Find(*node, "name"))));
 				double parent = -1;
 				for (size_t k = 0; k < nodeIndices.size(); ++k)
-					if (parentNode[nodeIndex] >= 0 && size_t(nodeIndices[k]) == size_t(parentNode[nodeIndex])) parent = double(k);
+					if (parentNode[nodeIndex] >= 0 && size_t(nodeIndices[k]) == size_t(parentNode[nodeIndex]))
+						parent = double(k);
 				Set(joint, "Parent", Num(parent));
 
 				std::vector<double> t, r;
 				Numbers(Find(*node, "translation"), t);
 				Numbers(Find(*node, "rotation"), r);
 				core::CFrame rest;
-				if (t.size() == 3) rest.Position = core::Vector3(float(t[0] / scale), float(t[1] / scale), float(t[2] / scale));
-				if (r.size() == 4) rest = core::CFrame(rest.Position, glm::quat(float(r[3]), float(r[0]), float(r[1]), float(r[2])));
+				if (t.size() == 3)
+					rest.Position =
+						core::Vector3(float(t[0] / scale), float(t[1] / scale), float(t[2] / scale));
+				if (r.size() == 4)
+					rest = core::CFrame(
+						rest.Position, glm::quat(float(r[3]), float(r[0]), float(r[1]), float(r[2]))
+					);
 				ScriptValue restValue(ValueTag::CFrame);
 				restValue.Frame = rest;
 				Set(joint, "Rest", std::move(restValue));
@@ -693,10 +723,12 @@ namespace engine::script::gltf {
 		if (const ScriptValue *list = Find(document, "meshes"); list && list->Tag == ValueTag::Array) {
 			for (const ScriptValue &mesh : list->Items) {
 				const ScriptValue *primitives = Find(mesh, "primitives");
-				const size_t primitiveCount = primitives && primitives->Tag == ValueTag::Array ? primitives->Items.size() : 0;
+				const size_t primitiveCount =
+					primitives && primitives->Tag == ValueTag::Array ? primitives->Items.size() : 0;
 				std::vector<std::string> targetNames;
 				if (const ScriptValue *extras = Find(mesh, "extras"))
-					if (const ScriptValue *names = Find(*extras, "targetNames"); names && names->Tag == ValueTag::Array)
+					if (const ScriptValue *names = Find(*extras, "targetNames");
+						names && names->Tag == ValueTag::Array)
 						for (const ScriptValue &name : names->Items)
 							targetNames.push_back(TextOf(&name));
 				for (size_t p = 0; p < primitiveCount; ++p) {
@@ -728,15 +760,19 @@ namespace engine::script::gltf {
 							values[i] = double(i);
 					}
 					Set(entry, "Indices", Array(values));
-					if (const auto material = NumberOf(Find(primitive, "material"))) Set(entry, "Material", Num(*material));
-					if (const ScriptValue *targets = Find(primitive, "targets"); targets && targets->Tag == ValueTag::Array) {
+					if (const auto material = NumberOf(Find(primitive, "material")))
+						Set(entry, "Material", Num(*material));
+					if (const ScriptValue *targets = Find(primitive, "targets");
+						targets && targets->Tag == ValueTag::Array) {
 						ScriptValue morphs(ValueTag::Array);
 						for (size_t t = 0; t < targets->Items.size(); ++t) {
 							if (!read(Find(targets->Items[t], "POSITION"), values)) return false;
 							unscaled(values);
 							if (values.empty()) values.assign(n * 3, 0.0);
 							ScriptValue morph(ValueTag::Map);
-							Set(morph, "Name", Text(t < targetNames.size() ? targetNames[t] : "target" + std::to_string(t)));
+							Set(morph,
+								"Name",
+								Text(t < targetNames.size() ? targetNames[t] : "target" + std::to_string(t)));
 							Set(morph, "Positions", Array(values));
 							morphs.Items.push_back(std::move(morph));
 						}
@@ -763,17 +799,23 @@ namespace engine::script::gltf {
 				ScriptValue entry(ValueTag::Map);
 				Set(entry, "Name", Text(TextOf(Find(material, "name"))));
 				const ScriptValue *pbr = Find(material, "pbrMetallicRoughness");
-				Set(entry, "Metalness", Num(pbr ? NumberOf(Find(*pbr, "metallicFactor")).value_or(1.0) : 1.0));
-				Set(entry, "Roughness", Num(pbr ? NumberOf(Find(*pbr, "roughnessFactor")).value_or(1.0) : 1.0));
+				Set(entry,
+					"Metalness",
+					Num(pbr ? NumberOf(Find(*pbr, "metallicFactor")).value_or(1.0) : 1.0));
+				Set(entry,
+					"Roughness",
+					Num(pbr ? NumberOf(Find(*pbr, "roughnessFactor")).value_or(1.0) : 1.0));
 				std::vector<double> factor;
 				if (pbr && Numbers(Find(*pbr, "baseColorFactor"), factor) && factor.size() >= 3) {
 					ScriptValue colour(ValueTag::Color3);
 					colour.Colour = core::Color3(float(factor[0]), float(factor[1]), float(factor[2]));
 					Set(entry, "BaseColorFactor", std::move(colour));
 				}
-				if (const std::string uri = uriOf(pbr ? Find(*pbr, "baseColorTexture") : nullptr); !uri.empty())
+				if (const std::string uri = uriOf(pbr ? Find(*pbr, "baseColorTexture") : nullptr);
+					!uri.empty())
 					Set(entry, "BaseColor", Text(uri));
-				if (const std::string uri = uriOf(Find(material, "normalTexture")); !uri.empty()) Set(entry, "Normal", Text(uri));
+				if (const std::string uri = uriOf(Find(material, "normalTexture")); !uri.empty())
+					Set(entry, "Normal", Text(uri));
 				materials.Items.push_back(std::move(entry));
 			}
 			Set(result, "Materials", std::move(materials));

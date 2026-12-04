@@ -3,8 +3,8 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/render/portal/PortalGeometry.hpp>
 #include <engine/render/portal/PortalImageHost.hpp>
-#include <engine/scene/portals/PortalTransform.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/portals/PortalTransform.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
 
@@ -1034,8 +1034,9 @@ TEST_CASE(
 		view.EyeImage = host.Image(0, imageKey);
 		OverlayImage overlay;
 		fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-		const auto displayed =
-			render::test::CapturePresentationResource(fixture.Render, core::Name("composed-image"), 0, 65, 65);
+		const auto displayed = render::test::CapturePresentationResource(
+			fixture.Render, core::Name("composed-image"), 0, 65, 65
+		);
 		CAPTURE(iteration);
 		CAPTURE(wholeEye, view.Pipeline.Text(), view.EyeImage);
 		const double radiance = .5;

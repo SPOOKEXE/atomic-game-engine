@@ -7,7 +7,6 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
-
 #include <glm/gtc/quaternion.hpp>
 
 #include <cstring>
@@ -83,14 +82,28 @@ namespace {
 				 {"Weights", Numbers({1, 0, 0, 0, 0.5, 0.5, 0, 0, 1, 0, 0, 0})},
 				 {"Indices", Numbers({0, 1, 2})},
 				 {"Material", Num(0)},
-				 {"Targets", List({Map({{"Name", Text("Smile")}, {"Positions", Numbers({0, 10, 0, 0, 0, 0, 0, 0, 0})}})})},
+				 {"Targets",
+				  List(
+					  {Map({{"Name", Text("Smile")}, {"Positions", Numbers({0, 10, 0, 0, 0, 0, 0, 0, 0})}})}
+				  )},
 			 })})},
 			{"Skeleton",
 			 List({
-				 Map({{"Name", Text("Root")}, {"Parent", Num(-1)}, {"Rest", Frame(CFrame())}, {"World", Frame(CFrame())}}),
-				 Map({{"Name", Text("Spine")}, {"Parent", Num(0)}, {"Rest", Frame(turned)}, {"World", Frame(turned)}}),
+				 Map(
+					 {{"Name", Text("Root")},
+					  {"Parent", Num(-1)},
+					  {"Rest", Frame(CFrame())},
+					  {"World", Frame(CFrame())}}
+				 ),
+				 Map(
+					 {{"Name", Text("Spine")},
+					  {"Parent", Num(0)},
+					  {"Rest", Frame(turned)},
+					  {"World", Frame(turned)}}
+				 ),
 			 })},
-			{"Materials", List({Map({{"Name", Text("Skin")}, {"BaseColor", Text("skin.png")}, {"Roughness", Num(0.4)}})})},
+			{"Materials",
+			 List({Map({{"Name", Text("Skin")}, {"BaseColor", Text("skin.png")}, {"Roughness", Num(0.4)}})})},
 		});
 	}
 }
@@ -123,7 +136,10 @@ TEST_CASE("a scene round-trips through a .glb", "[gltf]") {
 	CHECK(Get(spine, "Parent").Number == 0);
 	const CFrame &world = Get(spine, "World").Frame;
 	CHECK(world.Position.Y == Approx(100).margin(1e-3));
-	CHECK(std::abs(glm::dot(world.Rotation(), glm::angleAxis(0.5f, glm::vec3(0, 0, 1)))) == Approx(1).margin(1e-5));
+	CHECK(
+		std::abs(glm::dot(world.Rotation(), glm::angleAxis(0.5f, glm::vec3(0, 0, 1)))) ==
+		Approx(1).margin(1e-5)
+	);
 	CHECK(Get(spine, "Rest").Frame.Position.Y == Approx(100).margin(1e-3));
 
 	const ScriptValue &material = Get(scene, "Materials").Items.at(0);
@@ -151,7 +167,8 @@ TEST_CASE("malformed scenes and bytes are refused by name", "[gltf]") {
 	ScriptValue scene = Map({{"Meshes", List({Map({{"Positions", Numbers({0, 0})}})})}});
 	CHECK_FALSE(gltf::Encode(scene, glb, failure));
 	CHECK(failure.find("Positions") != std::string::npos);
-	scene = Map({{"Meshes", List({Map({{"Positions", Numbers({0, 0, 0})}, {"Indices", Numbers({0, 0, 5})}})})}});
+	scene =
+		Map({{"Meshes", List({Map({{"Positions", Numbers({0, 0, 0})}, {"Indices", Numbers({0, 0, 5})}})})}});
 	CHECK_FALSE(gltf::Encode(scene, glb, failure));
 	CHECK(glb.empty());
 	gltf::Parts parts;

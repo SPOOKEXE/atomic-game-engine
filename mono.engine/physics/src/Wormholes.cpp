@@ -1,9 +1,8 @@
 // See `engine/physics/Wormholes.hpp`.
 
-#include <engine/physics/Wormholes.hpp>
-
 #include <engine/core/Log.hpp>
 #include <engine/physics/Clock.hpp>
+#include <engine/physics/Wormholes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Ownership.hpp>
 #include <engine/scene/Services.hpp>
@@ -75,7 +74,9 @@ namespace engine::physics {
 			pairs.reserve(count);
 			for (size_t index = 0; index < count; ++index)
 				pairs.push_back(
-					{states[index], LibraryShape(states[index]), ecs::Entity{states[index].EntityA},
+					{states[index],
+					 LibraryShape(states[index]),
+					 ecs::Entity{states[index].EntityA},
 					 ecs::Entity{states[index].EntityB},
 					 {MouthMotion{states[index].FrameA, {}, {}}, MouthMotion{states[index].FrameB, {}, {}}}}
 				);
@@ -178,7 +179,8 @@ namespace engine::physics {
 		// The world rotation a rider's trip applied: exit chart * axes rotation *
 		// entry chart inverse. Proper, because each chart reflection undoes the
 		// surface's parity at its sheet.
-		glm::quat TripRotation(const Pair &pair, MouthSide entry, MouthSide exit, const wormhole::RiderAxes &axes) {
+		glm::quat
+		TripRotation(const Pair &pair, MouthSide entry, MouthSide exit, const wormhole::RiderAxes &axes) {
 			const std::array<Double3, 3> columns = wormhole::AxesRotation(axes);
 			const Double3 into = ChartSign(pair, entry);
 			const Double3 out = ChartSign(pair, exit);
@@ -206,7 +208,9 @@ namespace engine::physics {
 		// The rider's state in library types, and back.
 		wormhole::WormholeRider LoadRider(const scene::WormholeRider &stored) {
 			wormhole::WormholeRider rider;
-			rider.State.Position = {stored.Position[0], stored.Position[1], stored.Position[2], stored.Position[3]};
+			rider.State.Position = {
+				stored.Position[0], stored.Position[1], stored.Position[2], stored.Position[3]
+			};
 			rider.State.Direction = {
 				stored.Direction[0], stored.Direction[1], stored.Direction[2], stored.Direction[3]
 			};
@@ -218,14 +222,18 @@ namespace engine::physics {
 			wormhole::RiderAxes axes;
 			for (size_t axis = 0; axis < 3; ++axis)
 				axes.Axes[axis] = {
-					stored.Axes[4 * axis], stored.Axes[4 * axis + 1], stored.Axes[4 * axis + 2],
+					stored.Axes[4 * axis],
+					stored.Axes[4 * axis + 1],
+					stored.Axes[4 * axis + 2],
 					stored.Axes[4 * axis + 3]
 				};
 			return axes;
 		}
 
 		void StoreRider(
-			scene::WormholeRider &stored, const wormhole::WormholeRider &rider, const wormhole::RiderAxes &axes
+			scene::WormholeRider &stored,
+			const wormhole::WormholeRider &rider,
+			const wormhole::RiderAxes &axes
 		) {
 			const Double4 &position = rider.State.Position;
 			const Double4 &direction = rider.State.Direction;
@@ -270,7 +278,9 @@ namespace engine::physics {
 		// Where a rider is drawn and found while parked: its surface point's XYZ
 		// in the chart of the side its w is on.
 		Vector3 Projection(const Pair &pair, const wormhole::WormholeRider &rider) {
-			return PointFromChart(pair, wormhole::SideOf(rider.State.Position), rider.State.Position.Spatial());
+			return PointFromChart(
+				pair, wormhole::SideOf(rider.State.Position), rider.State.Position.Spatial()
+			);
 		}
 
 		void Record(ecs::Store &store, ecs::Entity rider, scene::WormholeCrossingKind kind, uint8_t side) {
@@ -289,7 +299,9 @@ namespace engine::physics {
 		// once past the band on the offered side, a Cancel when it comes back
 		// across w = 0 first. The band scales with the depth, so a 1 mm throat
 		// commits within a fraction of a millimetre.
-		void UpdateAuthority(ecs::Store &store, ecs::Entity entity, scene::WormholeRider &stored, const Pair &pair) {
+		void UpdateAuthority(
+			ecs::Store &store, ecs::Entity entity, scene::WormholeRider &stored, const Pair &pair
+		) {
 			const double w = stored.Position[3];
 			const double band = AUTHORITY_BAND * wormhole::EffectiveDepth(pair.Shape);
 			const uint8_t onSide = w < 0.0 ? 0 : 1;
@@ -347,7 +359,8 @@ namespace engine::physics {
 			const wormhole::WormholeRider before = rider;
 			const wormhole::RiderAxes axesBefore = axes;
 			const wormhole::MarchSettings settings = wormhole::RiderSettings(pair.Shape);
-			const wormhole::RiderStep step = wormhole::AdvanceOrientedRider(pair.Shape, rider, axes, seconds, settings);
+			const wormhole::RiderStep step =
+				wormhole::AdvanceOrientedRider(pair.Shape, rider, axes, seconds, settings);
 			if (!step.Left || !Remote(pair, step.LeftSide)) return step;
 			rider = before;
 			axes = axesBefore;
@@ -384,7 +397,12 @@ namespace engine::physics {
 					const Double3 end = PointToChart(pair, side, to);
 					const std::optional<double> fraction = wormhole::FirstCapture(pair.Shape, start, end);
 					if (fraction && *fraction < best.Fraction)
-						best = {&pair, side, *fraction, PointFromChart(pair, side, start + (end - start) * *fraction)};
+						best = {
+							&pair,
+							side,
+							*fraction,
+							PointFromChart(pair, side, start + (end - start) * *fraction)
+						};
 				}
 			}
 			return best;
@@ -396,7 +414,9 @@ namespace engine::physics {
 			Double3 local = VectorToChart(*capture.Into, capture.Side, heading);
 			if (!(local.Length() > 0.0)) local = {0.0, 0.0, 1.0};
 			std::optional<wormhole::WormholeRider> rider = wormhole::EnterRider(
-				capture.Into->Shape, capture.Side, PointToChart(*capture.Into, capture.Side, at),
+				capture.Into->Shape,
+				capture.Side,
+				PointToChart(*capture.Into, capture.Side, at),
 				local.Unit() * speed
 			);
 			if (!rider) return std::nullopt;
@@ -411,7 +431,13 @@ namespace engine::physics {
 		}
 
 		// Restores what parking removed and gives the body its mapped motion.
-		void Unpark(ecs::Store &store, ecs::Entity entity, const scene::WormholeRider &stored, const Vector3 &linear, const Vector3 &angular) {
+		void Unpark(
+			ecs::Store &store,
+			ecs::Entity entity,
+			const scene::WormholeRider &stored,
+			const Vector3 &linear,
+			const Vector3 &angular
+		) {
 			if (stored.HadCollider) store.Set(entity, stored.Parked);
 			if (stored.WasSimulated) store.Set(entity, scene::Simulated{});
 			if (stored.HadMotion || stored.WasSimulated) store.Set(entity, scene::Motion{linear, angular});
@@ -437,7 +463,13 @@ namespace engine::physics {
 		// Tells the presenting host the body went through, the way a planar
 		// crossing does, so a following camera turns with it and the drawn pose
 		// does not streak from the entry mouth.
-		void MarkTransit(ecs::Store &store, ecs::Entity entity, const glm::quat &rotation, const Vector3 &from, const Vector3 &to) {
+		void MarkTransit(
+			ecs::Store &store,
+			ecs::Entity entity,
+			const glm::quat &rotation,
+			const Vector3 &from,
+			const Vector3 &to
+		) {
 			scene::PortalTransit went;
 			if (const auto *previous = store.Get<scene::PortalTransit>(entity)) went = *previous;
 			const Vector3 offset = to - Rotate(rotation, from);
@@ -482,7 +514,8 @@ namespace engine::physics {
 			ENGINE_LOG(core::LogLevel::Debug, "physics", "wormhole rider {} ejected", entity.Id);
 			const scene::WormholeRider copy = stored;
 			store.Remove<scene::WormholeRider>(entity);
-			if (copy.Kind == scene::WormholeRiderKind::Body || copy.Kind == scene::WormholeRiderKind::Character)
+			if (copy.Kind == scene::WormholeRiderKind::Body ||
+				copy.Kind == scene::WormholeRiderKind::Character)
 				Unpark(store, entity, copy, Vector3::Zero, Vector3::Zero);
 			else if (copy.HadCollider)
 				store.Set(entity, copy.Parked);
@@ -563,7 +596,8 @@ namespace engine::physics {
 			if (SameFrame(intended, traveller.Written)) return store.Has<scene::WormholeRider>(entity);
 			const OwnerStep step = StepOf(traveller, intended);
 			if (step.Cut) {
-				if (const auto *stored = store.Get<scene::WormholeRider>(entity)) Eject(store, entity, *stored);
+				if (const auto *stored = store.Get<scene::WormholeRider>(entity))
+					Eject(store, entity, *stored);
 				store.Set(entity, scene::WormholeTraveller{intended, intended, CFrame{}, absolute});
 				return false;
 			}
@@ -639,7 +673,8 @@ namespace engine::physics {
 							   VectorFromChart(*pair, advanced.LeftSide, advanced.Velocity) *
 								   float(advanced.RemainingSeconds);
 					rotation = glm::normalize(turn * rotation);
-					traveller.Chart = CFrame(Vector3::Zero, glm::normalize(turn * traveller.Chart.Rotation()));
+					traveller.Chart =
+						CFrame(Vector3::Zero, glm::normalize(turn * traveller.Chart.Rotation()));
 					store.Remove<scene::WormholeRider>(entity);
 					if (stored->HadCollider) store.Set(entity, stored->Parked);
 				} else {
@@ -664,15 +699,17 @@ namespace engine::physics {
 		void SyncRidings(ecs::Store &store) {
 			if (store.AdoptOnly()) return;
 			std::vector<std::pair<ecs::Entity, scene::WormholeRiding>> riding;
-			store.Each<const scene::WormholeRider>([&](ecs::Entity entity, const scene::WormholeRider &rider) {
-				if (rider.Kind == scene::WormholeRiderKind::Body || rider.Kind == scene::WormholeRiderKind::Character)
+			store.Each<const scene::WormholeRider>([&](ecs::Entity entity,
+													   const scene::WormholeRider &rider) {
+				if (rider.Kind == scene::WormholeRiderKind::Body ||
+					rider.Kind == scene::WormholeRiderKind::Character)
 					riding.emplace_back(entity, scene::RidingOf(rider));
 			});
 			std::vector<ecs::Entity> stale;
 			store.Each<const scene::WormholeRiding>([&](ecs::Entity entity, const scene::WormholeRiding &) {
 				const auto *rider = store.Get<scene::WormholeRider>(entity);
-				if (rider == nullptr ||
-					(rider->Kind != scene::WormholeRiderKind::Body && rider->Kind != scene::WormholeRiderKind::Character))
+				if (rider == nullptr || (rider->Kind != scene::WormholeRiderKind::Body &&
+										 rider->Kind != scene::WormholeRiderKind::Character))
 					stale.push_back(entity);
 			});
 			for (const ecs::Entity entity : stale)
@@ -702,7 +739,8 @@ namespace engine::physics {
 		void AdoptRidings(ecs::Store &store, const std::vector<Pair> &pairs) {
 			std::vector<std::pair<ecs::Entity, scene::WormholeRiding>> adopt;
 			store.Each<const scene::WormholeRiding>([&](ecs::Entity entity, const scene::WormholeRiding &) {
-				if (!store.Has<scene::WormholeRider>(entity)) adopt.emplace_back(entity, scene::WormholeRiding{});
+				if (!store.Has<scene::WormholeRider>(entity))
+					adopt.emplace_back(entity, scene::WormholeRiding{});
 			});
 			std::erase_if(adopt, [&](auto &candidate) {
 				if (!PredictedHere(store, candidate.first)) return true;
@@ -754,12 +792,15 @@ namespace engine::physics {
 					// symmetric frame onto itself, so the mouth frame alone places it.
 					const glm::quat turn = glm::angleAxis(float(piece.TurnZ), glm::vec3(0, 0, 1));
 					const CFrame local(ToFloat(piece.Centre), turn);
-					wanted.push_back({mouth, uint32_t(index), FrameOf(pair, side) * local, ToFloat(piece.HalfExtent)});
+					wanted.push_back(
+						{mouth, uint32_t(index), FrameOf(pair, side) * local, ToFloat(piece.HalfExtent)}
+					);
 				}
 			}
 		}
 		std::vector<ecs::Entity> stale;
-		store.Each<const scene::WormholeFramePiece>([&](ecs::Entity entity, const scene::WormholeFramePiece &piece) {
+		store.Each<const scene::WormholeFramePiece>([&](ecs::Entity entity,
+														const scene::WormholeFramePiece &piece) {
 			const auto match = std::find_if(wanted.begin(), wanted.end(), [&](const Wanted &want) {
 				return want.Mouth == piece.Mouth && want.Index == piece.Index;
 			});
@@ -809,7 +850,8 @@ namespace engine::physics {
 		std::vector<ecs::Entity> bodies;
 		std::vector<ecs::Entity> owned;
 		store.Each<const scene::WormholeRider>([&](ecs::Entity entity, const scene::WormholeRider &rider) {
-			if (rider.Kind == scene::WormholeRiderKind::Body || rider.Kind == scene::WormholeRiderKind::Character)
+			if (rider.Kind == scene::WormholeRiderKind::Body ||
+				rider.Kind == scene::WormholeRiderKind::Character)
 				bodies.push_back(entity);
 		});
 		for (const ecs::Entity entity : bodies) {
@@ -950,7 +992,9 @@ namespace engine::physics {
 				continue;
 			}
 			store.Set(entity, stored);
-			store.Set(entity, scene::Transform{CFrame(Projection(*capture.Into, rider), candidate.To.Rotation())});
+			store.Set(
+				entity, scene::Transform{CFrame(Projection(*capture.Into, rider), candidate.To.Rotation())}
+			);
 		}
 		SyncRidings(store);
 		return bodies.size() + owned.size() + captured;
@@ -975,7 +1019,10 @@ namespace engine::physics {
 							   subjectPlaced != nullptr;
 		if (!following)
 			return MoveTraveller(
-				store, camera, pairs, scene::WormholeRiderKind::Camera,
+				store,
+				camera,
+				pairs,
+				scene::WormholeRiderKind::Camera,
 				controller != nullptr && controller->Mode == scene::CameraMode::Scriptable
 			);
 
@@ -986,9 +1033,10 @@ namespace engine::physics {
 		// the body.
 		store.Remove<scene::WormholeTraveller>(camera);
 		const CFrame intended = placed->Frame;
-		const Vector3 root = store.Has<scene::WormholeRider>(subject)
-								 ? subjectPlaced->Frame.Position
-								 : subjectPlaced->Frame.Position + controller->Basis.UpVector() * controller->HeadHeight;
+		const Vector3 root =
+			store.Has<scene::WormholeRider>(subject)
+				? subjectPlaced->Frame.Position
+				: subjectPlaced->Frame.Position + controller->Basis.UpVector() * controller->HeadHeight;
 		const Vector3 arm = intended.Position - root;
 		const double length = arm.Magnitude();
 		std::optional<wormhole::WormholeRider> rider;
@@ -1004,13 +1052,16 @@ namespace engine::physics {
 				entry = SideFromIndex(carrier->EntrySide);
 				stored = *carrier;
 				if (length > 0.0 &&
-					!wormhole::SteerRider(pair->Shape, *rider, wormhole::AlongAxes(axes, VectorToChart(*pair, entry, arm))))
+					!wormhole::SteerRider(
+						pair->Shape, *rider, wormhole::AlongAxes(axes, VectorToChart(*pair, entry, arm))
+					))
 					rider.reset();
 			}
 		} else {
 			const Capture capture = FirstCaptureOf(pairs, root, intended.Position);
 			if (capture.Into != nullptr) {
-				auto started = StartRider(capture, Along(root, intended.Position, capture.Fraction), arm, 1.0);
+				auto started =
+					StartRider(capture, Along(root, intended.Position, capture.Fraction), arm, 1.0);
 				if (started) {
 					pair = capture.Into;
 					entry = capture.Side;
@@ -1032,7 +1083,9 @@ namespace engine::physics {
 		if (store.Has<scene::WormholeRider>(subject)) rider->Speed = length;
 		wormhole::RiderStep step;
 		if (rider->Speed > 0.0)
-			step = wormhole::AdvanceOrientedRider(pair->Shape, *rider, axes, 1.0, wormhole::RiderSettings(pair->Shape));
+			step = wormhole::AdvanceOrientedRider(
+				pair->Shape, *rider, axes, 1.0, wormhole::RiderSettings(pair->Shape)
+			);
 		if (step.Left) {
 			const glm::quat turn = TripRotation(*pair, entry, step.LeftSide, axes);
 			const Vector3 position = PointFromChart(*pair, step.LeftSide, step.Position) +
@@ -1083,7 +1136,9 @@ namespace engine::physics {
 				rider = LoadRider(*ride.Rider);
 				axes = LoadAxes(*ride.Rider);
 				const MouthSide entry = SideFromIndex(ride.Rider->EntrySide);
-				if (!wormhole::SteerRider(pair->Shape, rider, wormhole::AlongAxes(axes, VectorToChart(*pair, entry, move))))
+				if (!wormhole::SteerRider(
+						pair->Shape, rider, wormhole::AlongAxes(axes, VectorToChart(*pair, entry, move))
+					))
 					distance = 0.0;
 			}
 		} else if (distance > 0.0) {
@@ -1115,7 +1170,9 @@ namespace engine::physics {
 			wormhole::RiderStep advanced;
 			if (distance > 0.0) {
 				rider.Speed = distance;
-				advanced = wormhole::AdvanceOrientedRider(pair->Shape, rider, axes, 1.0, wormhole::RiderSettings(pair->Shape));
+				advanced = wormhole::AdvanceOrientedRider(
+					pair->Shape, rider, axes, 1.0, wormhole::RiderSettings(pair->Shape)
+				);
 			}
 			StoreRider(*ride.Rider, rider, axes);
 			if (advanced.Lost) {
@@ -1124,7 +1181,8 @@ namespace engine::physics {
 			} else if (advanced.Left) {
 				const glm::quat trip = TripRotation(*pair, entry, advanced.LeftSide, axes);
 				position = PointFromChart(*pair, advanced.LeftSide, advanced.Position) +
-						   VectorFromChart(*pair, advanced.LeftSide, advanced.Velocity) * float(advanced.RemainingSeconds);
+						   VectorFromChart(*pair, advanced.LeftSide, advanced.Velocity) *
+							   float(advanced.RemainingSeconds);
 				rotation = glm::normalize(trip * rotation);
 				ride.Rider.reset();
 			} else {
@@ -1153,8 +1211,9 @@ namespace engine::physics {
 		wormhole::WormholeRider rider = started->first;
 		wormhole::RiderAxes axes = started->second;
 		rider.Speed = rest;
-		const wormhole::RiderStep step =
-			wormhole::AdvanceOrientedRider(capture.Into->Shape, rider, axes, 1.0, wormhole::RiderSettings(capture.Into->Shape));
+		const wormhole::RiderStep step = wormhole::AdvanceOrientedRider(
+			capture.Into->Shape, rider, axes, 1.0, wormhole::RiderSettings(capture.Into->Shape)
+		);
 		if (!step.Left) {
 			result.Throat = rest;
 			return result;

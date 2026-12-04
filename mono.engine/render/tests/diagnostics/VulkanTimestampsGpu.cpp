@@ -94,7 +94,9 @@ TEST_CASE(
 	CHECK(count == 1);
 
 	// The slot that overflowed comes back with twice the marks.
-	std::unique_ptr<SDL_GPUCommandBuffer, decltype(cancel)> grown(SDL_AcquireGPUCommandBuffer(device), cancel);
+	std::unique_ptr<SDL_GPUCommandBuffer, decltype(cancel)> grown(
+		SDL_AcquireGPUCommandBuffer(device), cancel
+	);
 	REQUIRE(grown != nullptr);
 	// The first free slot, which is the first one this test began.
 	REQUIRE(timestamps.Begin(grown.get()) == slot);

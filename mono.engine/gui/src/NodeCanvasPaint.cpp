@@ -1,4 +1,5 @@
 #include "NodeCanvasPaint.hpp"
+
 #include "TextShapeCache.hpp"
 
 #include <engine/gui/ShapedText.hpp>
@@ -57,9 +58,7 @@ namespace engine::gui::detail {
 
 		// One straight piece of a wire: a rotated rectangle, lengthened by its
 		// own thickness so neighbouring pieces overlap at a bend.
-		void Segment(
-			DrawList &out, DrawCommand piece, Vector2 from, Vector2 to, float thickness
-		) {
+		void Segment(DrawList &out, DrawCommand piece, Vector2 from, Vector2 to, float thickness) {
 			const Vector2 delta = to - from;
 			const float length = Length(delta);
 			if (!(length > 0.0f)) {
@@ -120,7 +119,8 @@ namespace engine::gui::detail {
 			const int pieces = std::clamp(static_cast<int>(std::ceil(screen / 12.0f)), 2, 32);
 			Vector2 previous = a;
 			for (int index = 1; index <= pieces; index++) {
-				const Vector2 next = Bezier(a, b, c, d, static_cast<float>(index) / static_cast<float>(pieces));
+				const Vector2 next =
+					Bezier(a, b, c, d, static_cast<float>(index) / static_cast<float>(pieces));
 				Segment(out, style, previous, next, thickness);
 				previous = next;
 			}
@@ -129,8 +129,8 @@ namespace engine::gui::detail {
 		// The outward normal of the node edge nearest a port's centre. A port in
 		// the middle of its node falls back to the side its direction implies.
 		Vector2 PortNormal(const ecs::Store &store, Entity port, NodePortDirection direction) {
-			const Vector2 fallback = direction == NodePortDirection::Output ? Vector2{1.0f, 0.0f}
-																			: Vector2{-1.0f, 0.0f};
+			const Vector2 fallback =
+				direction == NodePortDirection::Output ? Vector2{1.0f, 0.0f} : Vector2{-1.0f, 0.0f};
 			const Resolved *where = store.Get<Resolved>(port);
 			const Resolved *node = store.Get<Resolved>(store.ParentOf(port));
 			if (where == nullptr || node == nullptr) {
@@ -144,9 +144,10 @@ namespace engine::gui::detail {
 				{centre.Y - bounds.Min.Y, Vector2{0.0f, -1.0f}},
 				{bounds.Max.Y - centre.Y, Vector2{0.0f, 1.0f}},
 			}};
-			const auto nearest = std::min_element(edges.begin(), edges.end(), [](const auto &l, const auto &r) {
-				return std::abs(l.first) < std::abs(r.first);
-			});
+			const auto nearest =
+				std::min_element(edges.begin(), edges.end(), [](const auto &l, const auto &r) {
+					return std::abs(l.first) < std::abs(r.first);
+				});
 			const float inset = std::min(bounds.Width(), bounds.Height()) * 0.25f;
 			return std::abs(nearest->first) <= inset ? nearest->second : fallback;
 		}
@@ -196,7 +197,9 @@ namespace engine::gui::detail {
 					TextTruncate::AtEnd,
 					1.0f
 				);
-				ApplyTextStyles(run.Shaping, {}, colour, 0.0f, FontFace::Regular, static_cast<float>(run.TextSize));
+				ApplyTextStyles(
+					run.Shaping, {}, colour, 0.0f, FontFace::Regular, static_cast<float>(run.TextSize)
+				);
 			}
 			out.Commands.push_back(std::move(run));
 		}
@@ -204,7 +207,8 @@ namespace engine::gui::detail {
 
 	bool NodeCanvasViewportOf(const NodeCanvas &canvas, const Resolved &resolved, NodeCanvasViewport &out) {
 		if (!std::isfinite(canvas.Pan.X) || !std::isfinite(canvas.Pan.Y) || !std::isfinite(canvas.Zoom) ||
-			!std::isfinite(canvas.MinimumZoom) || !std::isfinite(canvas.MaximumZoom) || !(canvas.Zoom > 0.0f)) {
+			!std::isfinite(canvas.MinimumZoom) || !std::isfinite(canvas.MaximumZoom) ||
+			!(canvas.Zoom > 0.0f)) {
 			return false;
 		}
 		out.Bounds = BoundsOf(resolved);
@@ -310,8 +314,9 @@ namespace engine::gui::detail {
 				}
 				line.Tint = major ? Color3{0.24f, 0.24f, 0.24f} : Color3{0.15f, 0.15f, 0.15f};
 				line.Transparency = 0.45f;
-				line.Bounds = vertical ? Rect{Vector2{at, view.Clip.Min.Y}, Vector2{at + 1.0f, view.Clip.Max.Y}}
-									   : Rect{Vector2{view.Clip.Min.X, at}, Vector2{view.Clip.Max.X, at + 1.0f}};
+				line.Bounds = vertical
+								  ? Rect{Vector2{at, view.Clip.Min.Y}, Vector2{at + 1.0f, view.Clip.Max.Y}}
+								  : Rect{Vector2{view.Clip.Min.X, at}, Vector2{view.Clip.Max.X, at + 1.0f}};
 				out.Commands.push_back(line);
 			}
 		};
@@ -351,7 +356,8 @@ namespace engine::gui::detail {
 				link->LineColor.G * groupTint.G,
 				link->LineColor.B * groupTint.B,
 			};
-			style.Transparency = 1.0f - (1.0f - std::clamp(link->LineTransparency, 0.0f, 1.0f)) * groupOpacity;
+			style.Transparency =
+				1.0f - (1.0f - std::clamp(link->LineTransparency, 0.0f, 1.0f)) * groupOpacity;
 			const auto shift = [&](Entity port) {
 				if (moving.empty()) {
 					return Vector2{};
@@ -422,7 +428,14 @@ namespace engine::gui::detail {
 		DrawCommand style = Command(DrawKind::Rectangle, canvas, collector, spatial, open);
 		style.Tint = colour;
 		Curve(
-			out, style, view, wire.From, Vector2{1.0f, 0.0f}, wire.To, Vector2{-1.0f, 0.0f}, PULL_WIDTH * pixel
+			out,
+			style,
+			view,
+			wire.From,
+			Vector2{1.0f, 0.0f},
+			wire.To,
+			Vector2{-1.0f, 0.0f},
+			PULL_WIDTH * pixel
 		);
 
 		if (wire.OverPort && !wire.Accepts && !wire.Reason.empty()) {
@@ -528,8 +541,10 @@ namespace engine::gui::detail {
 
 		// The hovered port gets a ring, unless a pulled wire is already ringing it.
 		if (request.Hovered != ecs::NULL_ENTITY && request.Wire.Canvas == ecs::NULL_ENTITY &&
-			store.ParentOf(request.Hovered) == node && store.Get<NodeCanvasPort>(request.Hovered) != nullptr) {
-			if (const Resolved *port = store.Get<Resolved>(request.Hovered); port != nullptr && port->Rendered) {
+			store.ParentOf(request.Hovered) == node &&
+			store.Get<NodeCanvasPort>(request.Hovered) != nullptr) {
+			if (const Resolved *port = store.Get<Resolved>(request.Hovered);
+				port != nullptr && port->Rendered) {
 				DrawCommand ring = Command(DrawKind::Outline, request.Hovered, collector, spatial, clip);
 				ring.Bounds = Inflate(BoundsOf(*port), 2.0f * pixel);
 				ring.Thickness = HINT_WIDTH * pixel;
@@ -597,23 +612,28 @@ namespace engine::gui::detail {
 	) {
 		for (size_t index = commandStart; index < out.Commands.size(); index++) {
 			DrawCommand &command = out.Commands[index];
-			command.Bounds = Rect{NodeCanvasPoint(view, command.Bounds.Min), NodeCanvasPoint(view, command.Bounds.Max)};
+			command.Bounds =
+				Rect{NodeCanvasPoint(view, command.Bounds.Min), NodeCanvasPoint(view, command.Bounds.Max)};
 			// Canvas content is laid out unclipped by anything outside the
 			// canvas, so every clip here is one of its own, in its own space:
 			// moved by the pan and zoom, then cut to the canvas on screen.
-			command.Clip = Rect{NodeCanvasPoint(view, command.Clip.Min), NodeCanvasPoint(view, command.Clip.Max)}
-							   .Intersection(view.Clip);
+			command.Clip =
+				Rect{NodeCanvasPoint(view, command.Clip.Min), NodeCanvasPoint(view, command.Clip.Max)}
+					.Intersection(view.Clip);
 			command.Thickness *= view.Zoom;
 			command.CornerRadius *= view.Zoom;
 			command.Tile = command.Tile * view.Zoom;
 			if (command.TextSize > 0) {
-				command.TextSize = std::max(1, static_cast<int32_t>(std::lround(command.TextSize * view.Zoom)));
+				command.TextSize =
+					std::max(1, static_cast<int32_t>(std::lround(command.TextSize * view.Zoom)));
 				ScaleShaping(command.Shaping, view.Zoom);
 			}
 		}
 		const auto first = out.Commands.begin() + static_cast<ptrdiff_t>(commandStart);
 		out.Commands.erase(
-			std::remove_if(first, out.Commands.end(), [](const DrawCommand &command) { return command.Clip.Empty(); }),
+			std::remove_if(
+				first, out.Commands.end(), [](const DrawCommand &command) { return command.Clip.Empty(); }
+			),
 			out.Commands.end()
 		);
 

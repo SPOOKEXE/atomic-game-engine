@@ -20,7 +20,9 @@ namespace engine::render {
 		// The look's drawn band, or the weather's own when the look has none.
 		glm::vec4 DrawnVertical(const WeatherLook &look, const scene::WeatherCompute &controls) {
 			if (look.Vertical.w > look.Vertical.z) return look.Vertical;
-			return {1.0f, 0.0f, controls.BaseHeightMetres, controls.BaseHeightMetres + controls.ThicknessMetres};
+			return {
+				1.0f, 0.0f, controls.BaseHeightMetres, controls.BaseHeightMetres + controls.ThicknessMetres
+			};
 		}
 
 		uint64_t Mix(uint64_t signature, float value) {

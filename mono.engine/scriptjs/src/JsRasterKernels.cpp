@@ -55,7 +55,8 @@ namespace engine::script {
 
 		bool Count(JSContext *context, JSValueConst value, uint32_t &out) {
 			double number = 0;
-			if (!Number(context, value, number) || !(number >= 0.0) || number > 4294967295.0 || std::floor(number) != number) {
+			if (!Number(context, value, number) || !(number >= 0.0) || number > 4294967295.0 ||
+				std::floor(number) != number) {
 				JS_ThrowTypeError(context, "expected a whole number from 0 to 2^32 - 1");
 				return false;
 			}
@@ -66,12 +67,16 @@ namespace engine::script {
 		// `{ triangles, triangleCount, cornerVertex, cornerUV, positions }`.
 		bool Streams(JSContext *context, JSValueConst value, rk::SurfaceStreams &streams) {
 			if (!JS_IsObject(value)) {
-				JS_ThrowTypeError(context, "expected { triangles, triangleCount, cornerVertex, cornerUV, positions }");
+				JS_ThrowTypeError(
+					context, "expected { triangles, triangleCount, cornerVertex, cornerUV, positions }"
+				);
 				return false;
 			}
 			const std::pair<const char *, uint32_t *> fields[] = {
-				{"triangles", &streams.Triangles},		 {"triangleCount", &streams.TriangleCount},
-				{"cornerVertex", &streams.CornerVertex}, {"cornerUV", &streams.CornerUV},
+				{"triangles", &streams.Triangles},
+				{"triangleCount", &streams.TriangleCount},
+				{"cornerVertex", &streams.CornerVertex},
+				{"cornerUV", &streams.CornerUV},
 				{"positions", &streams.Positions},
 			};
 			for (const auto &[name, out] : fields) {
@@ -105,8 +110,20 @@ namespace engine::script {
 			double cell = 0;
 			if (!Number(context, Arg(argc, argv, 10), cell)) return JS_EXCEPTION;
 			const bool channels = JS_ToBool(context, Arg(argc, argv, 11)) == 1;
-			const std::optional<bool> touched =
-				rk::Capsules(*pixels, width, height, tile, *mesh, streams, *values, *capsules, count, *kinds, cell, channels);
+			const std::optional<bool> touched = rk::Capsules(
+				*pixels,
+				width,
+				height,
+				tile,
+				*mesh,
+				streams,
+				*values,
+				*capsules,
+				count,
+				*kinds,
+				cell,
+				channels
+			);
 			return touched ? JS_NewBool(context, *touched) : JS_NULL;
 		}
 

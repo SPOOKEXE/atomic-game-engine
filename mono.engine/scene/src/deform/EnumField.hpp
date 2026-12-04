@@ -26,14 +26,16 @@ namespace engine::scene::deform_detail {
 		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
 			const Component *component = store.Get<Component>(instance);
 			if (component == nullptr) return false;
-			*static_cast<core::Name *>(out) = ecs::EnumTable::MemberAt(EnumName(), size_t(component->*Member));
+			*static_cast<core::Name *>(out) =
+				ecs::EnumTable::MemberAt(EnumName(), size_t(component->*Member));
 			return true;
 		};
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
 			Component *component = store.GetMutable<Component>(instance);
 			if (component == nullptr) return false;
 			size_t ordinal = 0;
-			if (!ecs::EnumTable::OrdinalOf(EnumName(), *static_cast<const core::Name *>(value), ordinal)) return false;
+			if (!ecs::EnumTable::OrdinalOf(EnumName(), *static_cast<const core::Name *>(value), ordinal))
+				return false;
 			using Field = std::remove_cvref_t<decltype(component->*Member)>;
 			component->*Member = static_cast<Field>(ordinal);
 			return true;

@@ -256,8 +256,8 @@ namespace engine::scene {
 	// presentation only: colour, density, cover, steps and shader as usual;
 	// `CloudCompute` height and thickness scale the drawn layer's base and
 	// depth, cell size and detail scale the sub-cell texture, seed reseeds it
-	// and the cloud's wind drifts it, each relative to the default cloud. Unset, a `WeatherCompute` draws its own field and any
-	// other cloud draws its own procedural volume.
+	// and the cloud's wind drifts it, each relative to the default cloud. Unset, a `WeatherCompute` draws its
+	// own field and any other cloud draws its own procedural volume.
 	//
 	// @since v0.26
 	struct CloudSource {

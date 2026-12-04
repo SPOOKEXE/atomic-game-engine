@@ -232,7 +232,10 @@ end
 )LUAU");
 	INFO(runtime->LastError());
 	REQUIRE(ran);
-	CHECK(std::string(store.InstanceNameOf(engine::scene::WorkspaceOf(store)).Text()) == "true true true true true true true true true");
+	CHECK(
+		std::string(store.InstanceNameOf(engine::scene::WorkspaceOf(store)).Text()) ==
+		"true true true true true true true true true"
+	);
 }
 
 // `NearestOnTriangles` and `FacingTriangles` against the plugin's

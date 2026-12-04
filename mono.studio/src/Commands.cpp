@@ -1216,7 +1216,7 @@ namespace studio {
 				if (Universe->IsRemote(candidate)) return false;
 				Universe->Enter(candidate, [&](Store &store) {
 					store.Each<const engine::scene::Wormhole>([&](Entity entity,
-																const engine::scene::Wormhole &mouth) {
+																  const engine::scene::Wormhole &mouth) {
 						if (mouth.DestinationWorld == current) mouths.push_back({candidate, entity});
 					});
 				});
@@ -1290,13 +1290,16 @@ namespace studio {
 						return;
 					}
 					++count;
-					writes.push_back({world, [entity, to](Store &target, engine::ecs::Scheduler &) {
-										  target.GetMutable<engine::scene::Wormhole>(entity)->DestinationWorld =
-											  to;
-									  }});
+					writes.push_back(
+						{world, [entity, to](Store &target, engine::ecs::Scheduler &) {
+							 target.GetMutable<engine::scene::Wormhole>(entity)->DestinationWorld = to;
+						 }}
+					);
 				}
 				if (count != 0)
-					store.ReserveChangedEntities(engine::ecs::Components::Of<engine::scene::Wormhole>(), count);
+					store.ReserveChangedEntities(
+						engine::ecs::Components::Of<engine::scene::Wormhole>(), count
+					);
 			});
 			if (!valid) return false;
 		}
@@ -1873,13 +1876,12 @@ namespace studio {
 			return;
 		}
 		const auto affects = [world](const Command &command) {
-			return command.World == world ||
-				   (command.Kind == CommandKind::RenameWorld &&
-					std::any_of(
-						command.WorldRenameMouths.begin(),
-						command.WorldRenameMouths.end(),
-						[world](const auto &mouth) { return mouth.World == world; }
-					));
+			return command.World == world || (command.Kind == CommandKind::RenameWorld &&
+											  std::any_of(
+												  command.WorldRenameMouths.begin(),
+												  command.WorldRenameMouths.end(),
+												  [world](const auto &mouth) { return mouth.World == world; }
+											  ));
 		};
 		size_t cutThrough = 0;
 		for (size_t index = 0; index < Done.size(); ++index) {

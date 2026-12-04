@@ -54,7 +54,10 @@ namespace engine::scene {
 
 		CFrame Blend(const CFrame &from, const CFrame &to, float weight) {
 			const float w = std::clamp(weight, 0.0f, 1.0f);
-			return CFrame(from.Position + (to.Position - from.Position) * w, glm::slerp(from.Rotation(), to.Rotation(), w));
+			return CFrame(
+				from.Position + (to.Position - from.Position) * w,
+				glm::slerp(from.Rotation(), to.Rotation(), w)
+			);
 		}
 	}
 
@@ -93,7 +96,8 @@ namespace engine::scene {
 		if (const IKHierarchyChain *hierarchy = store.Get<IKHierarchyChain>(controller)) {
 			ecs::Entity bone = hierarchy->RootBone;
 			const size_t limit = hierarchy->ChainLength > 0 ? size_t(hierarchy->ChainLength) : 256;
-			while (bone != ecs::NULL_ENTITY && store.Alive(bone) && store.Get<Bone>(bone) && chain.size() < limit) {
+			while (bone != ecs::NULL_ENTITY && store.Alive(bone) && store.Get<Bone>(bone) &&
+				   chain.size() < limit) {
 				chain.push_back(bone);
 				ecs::Entity next = ecs::NULL_ENTITY;
 				store.EachChild(bone, [&](ecs::Entity child) {
@@ -103,7 +107,8 @@ namespace engine::scene {
 			}
 		} else if (const IKCustomChain *custom = store.Get<IKCustomChain>(controller)) {
 			for (uint32_t i = 0; i < std::min<uint32_t>(custom->Count, IK_CUSTOM_CAPACITY); ++i)
-				if (store.Alive(custom->Bones[i]) && store.Get<Bone>(custom->Bones[i])) chain.push_back(custom->Bones[i]);
+				if (store.Alive(custom->Bones[i]) && store.Get<Bone>(custom->Bones[i]))
+					chain.push_back(custom->Bones[i]);
 		}
 		return chain;
 	}
@@ -145,7 +150,11 @@ namespace engine::scene {
 			solved = kin::Forward(CFrame(), result.Locals);
 		} else if (settings->Solver == IKSolver::TwoBone && joints.size() == 3) {
 			const kin::TwoBoneResult result = kin::TwoBone(
-				joints[0], joints[1], joints[2], target->Position, pole ? std::optional(pole->Position) : std::nullopt
+				joints[0],
+				joints[1],
+				joints[2],
+				target->Position,
+				pole ? std::optional(pole->Position) : std::nullopt
 			);
 			solved = kin::Aim(worlds, std::vector<Vector3>{joints[0], result.Mid, result.Tip});
 		} else {
@@ -164,7 +173,8 @@ namespace engine::scene {
 			bone->Transform = Blend(before, wanted, settings->Weight);
 			record.push_back({chain[i], before, bone->Transform});
 		}
-		const float error = std::sqrt((ResolveBone(store, chain.back()).Position - target->Position).MagnitudeSquared());
+		const float error =
+			std::sqrt((ResolveBone(store, chain.back()).Position - target->Position).MagnitudeSquared());
 		std::lock_guard guard(Lock());
 		Solves()[{store.Identity(), controller.Id}] = std::move(record);
 		Errors()[{store.Identity(), controller.Id}] = error;
@@ -190,8 +200,9 @@ namespace engine::scene {
 		}
 
 		bool Same(const CFrame &a, const CFrame &b) {
-			return a.Position == b.Position && a.QuaternionW == b.QuaternionW && a.QuaternionX == b.QuaternionX &&
-				   a.QuaternionY == b.QuaternionY && a.QuaternionZ == b.QuaternionZ;
+			return a.Position == b.Position && a.QuaternionW == b.QuaternionW &&
+				   a.QuaternionX == b.QuaternionX && a.QuaternionY == b.QuaternionY &&
+				   a.QuaternionZ == b.QuaternionZ;
 		}
 
 		Vector3 Unit(const Vector3 &v) {
@@ -207,7 +218,10 @@ namespace engine::scene {
 				const EditableMesh *mesh = store.Get<EditableMesh>(editable);
 				if (mesh && mesh->Positions.size() == state.Captured.Local.size())
 					(void)SetEditableVertexStream(
-						store, editable, EditableVertexStream::Position, std::as_bytes(std::span(state.Captured.Local))
+						store,
+						editable,
+						EditableVertexStream::Position,
+						std::as_bytes(std::span(state.Captured.Local))
 					);
 				if (state.AddedFit) store.Remove<EditableMeshFit>(editable);
 			}
@@ -232,7 +246,9 @@ namespace engine::scene {
 		// the palette entry the renderer would build: the part's frame
 		// inverted, times the bone's world frame and InverseBind, its
 		// position divided by the skeleton's PoseScale.
-		void SkinOnChain(ecs::Store &store, ecs::Entity skin, const std::vector<ecs::Entity> &chain, SpringState &state) {
+		void SkinOnChain(
+			ecs::Store &store, ecs::Entity skin, const std::vector<ecs::Entity> &chain, SpringState &state
+		) {
 			if (state.Skin != skin) RestoreSkin(store, state);
 			const bool live = skin != ecs::NULL_ENTITY && store.Alive(skin) && MeshIsEditable(store, skin);
 			if (!live) {
@@ -240,13 +256,16 @@ namespace engine::scene {
 				return;
 			}
 			const ecs::Entity known = state.Captured.Editable;
-			const EditableMesh *mesh = known != ecs::NULL_ENTITY && store.Alive(known) ? store.Get<EditableMesh>(known) : nullptr;
-			if (state.Skin != skin || mesh == nullptr || mesh->Positions.size() != state.Captured.Local.size()) {
+			const EditableMesh *mesh =
+				known != ecs::NULL_ENTITY && store.Alive(known) ? store.Get<EditableMesh>(known) : nullptr;
+			if (state.Skin != skin || mesh == nullptr ||
+				mesh->Positions.size() != state.Captured.Local.size()) {
 				// A new vertex count is a new shape: nothing to write back, but
 				// the fit box goes so the new rest box replaces it.
 				if (state.AddedFit && store.Alive(known)) store.Remove<EditableMeshFit>(known);
 				state.SkinWritten = state.AddedFit = false;
-				if (!CaptureRestPose(store, skin, state.Captured) || state.Captured.Editable == ecs::NULL_ENTITY) {
+				if (!CaptureRestPose(store, skin, state.Captured) ||
+					state.Captured.Editable == ecs::NULL_ENTITY) {
 					state.Captured = RestPose{};
 					return;
 				}
@@ -343,7 +362,9 @@ namespace engine::scene {
 				const glm::vec3 turned = real * glm::vec3(p.X, p.Y, p.Z);
 				posed[v] = Vector3(turned.x + t.x, turned.y + t.y, turned.z + t.z);
 			}
-			(void)SetEditableVertexStream(store, editable, EditableVertexStream::Position, std::as_bytes(std::span(posed)));
+			(void)SetEditableVertexStream(
+				store, editable, EditableVertexStream::Position, std::as_bytes(std::span(posed))
+			);
 			state.SkinWritten = true;
 		}
 	}
@@ -355,7 +376,9 @@ namespace engine::scene {
 			present[e.Id] = row.Enabled && row.SkinMesh != ecs::NULL_ENTITY;
 			if (row.Enabled) controllers.push_back(e);
 		});
-		std::sort(controllers.begin(), controllers.end(), [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; });
+		std::sort(controllers.begin(), controllers.end(), [](ecs::Entity a, ecs::Entity b) {
+			return a.Id < b.Id;
+		});
 		{
 			// A destroyed controller's state goes, and a destroyed, disabled or
 			// unskinned one gives its SkinMesh back its shape.
@@ -456,7 +479,9 @@ namespace engine::scene {
 		store.Query<const IKBoneController>().Each([&](ecs::Entity e, const IKBoneController &settings) {
 			if (settings.AutoTick && settings.Enabled) controllers.push_back(e);
 		});
-		std::sort(controllers.begin(), controllers.end(), [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; });
+		std::sort(controllers.begin(), controllers.end(), [](ecs::Entity a, ecs::Entity b) {
+			return a.Id < b.Id;
+		});
 		size_t solved = 0;
 		for (const ecs::Entity controller : controllers)
 			solved += SolveBoneController(store, controller) ? 1 : 0;
@@ -490,7 +515,9 @@ namespace engine::scene {
 	}
 
 	void RegisterBoneControllerClasses(ecs::ClassId instance) {
-		ecs::EnumTable::Register(IKSolverEnum().Text(), std::array<std::string_view, 3>{"TwoBone", "Fabrik", "Ccd"});
+		ecs::EnumTable::Register(
+			IKSolverEnum().Text(), std::array<std::string_view, 3>{"TwoBone", "Fabrik", "Ccd"}
+		);
 
 		auto settings = [](ecs::ClassId owner) {
 			ecs::Classes::Property<&IKBoneController::Target>(owner, "Target");
@@ -499,7 +526,8 @@ namespace engine::scene {
 			ecs::Classes::ClampedProperty<&IKBoneController::Tolerance, 0.0f, 1000.0f>(owner, "Tolerance");
 			ecs::Classes::Property<&IKBoneController::Iterations>(owner, "Iterations");
 			ecs::Classes::Computed(
-				owner, deform_detail::EnumField<IKBoneController, &IKBoneController::Solver, IKSolverEnum>("Solver")
+				owner,
+				deform_detail::EnumField<IKBoneController, &IKBoneController::Solver, IKSolverEnum>("Solver")
 			);
 			ecs::Classes::Property<&IKBoneController::AutoTick>(owner, "AutoTick");
 			ecs::Classes::Property<&IKBoneController::Enabled>(owner, "Enabled");

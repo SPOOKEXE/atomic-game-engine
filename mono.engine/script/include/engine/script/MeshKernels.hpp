@@ -132,8 +132,16 @@ namespace engine::script::mesh_kernels {
 	// vertex layout from separate streams (or sections of one blob) in one
 	// call per field.
 	bool Interleave(
-		Bytes out, const Field &to, ConstBytes input, const Field &from, uint32_t components, uint32_t count,
-		std::optional<ConstBytes> indices, uint64_t indexOffset, double multiply, double divide
+		Bytes out,
+		const Field &to,
+		ConstBytes input,
+		const Field &from,
+		uint32_t components,
+		uint32_t count,
+		std::optional<ConstBytes> indices,
+		uint64_t indexOffset,
+		double multiply,
+		double divide
 	);
 
 	// How deep the mesh is under each vertex: a ray from each vertex inward
@@ -148,7 +156,15 @@ namespace engine::script::mesh_kernels {
 	//   triangles           u32 a, b, c per triangle
 	//   starts              f32 per vertex
 	bool InnerDepth(
-		Bytes out, ConstBytes positions, ConstBytes normals, ConstBytes triangles, uint32_t triangleCount,
-		uint32_t vertexCount, ConstBytes starts, double limit, double cell, double inset
+		Bytes out,
+		ConstBytes positions,
+		ConstBytes normals,
+		ConstBytes triangles,
+		uint32_t triangleCount,
+		uint32_t vertexCount,
+		ConstBytes starts,
+		double limit,
+		double cell,
+		double inset
 	);
 }

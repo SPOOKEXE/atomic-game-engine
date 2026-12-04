@@ -322,12 +322,10 @@ namespace engine::render {
 				}
 				if (entry.Width > width || entry.Height > height) {
 					if (uint64_t(entry.Width) * height > uint64_t(entry.Height) * width) {
-						entry.Height =
-							std::max(1u, uint32_t(uint64_t(entry.Height) * width / entry.Width));
+						entry.Height = std::max(1u, uint32_t(uint64_t(entry.Height) * width / entry.Width));
 						entry.Width = width;
 					} else {
-						entry.Width =
-							std::max(1u, uint32_t(uint64_t(entry.Width) * height / entry.Height));
+						entry.Width = std::max(1u, uint32_t(uint64_t(entry.Width) * height / entry.Height));
 						entry.Height = height;
 					}
 				}

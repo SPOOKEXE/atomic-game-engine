@@ -677,7 +677,8 @@ namespace engine::render {
 				.Depth = budget.Depth,
 				// An explicit capture budget owns the whole path. Otherwise the
 				// authored mirror count must not inherit the default capture depth.
-				.MirrorDepth = source.SurfaceBudget || State->SurfaceBounces == 0 ? 32 : State->SurfaceBounces,
+				.MirrorDepth =
+					source.SurfaceBudget || State->SurfaceBounces == 0 ? 32 : State->SurfaceBounces,
 				.Held = heldExtents
 			};
 			const uint64_t captureSignature = SurfaceCaptureSignature(keyedCaptureRequest);
@@ -875,8 +876,10 @@ namespace engine::render {
 
 		// Focuses the fit on the eye in a large world: a near cascade around the
 		// eye, with the whole-world fit as the far one.
-		const core::AABB focus = graph::DirectionalShadowDomain(DirectionalShadowBounds, cameraFrame.Position);
-		if (focus.Minimum != DirectionalShadowBounds.Minimum || focus.Maximum != DirectionalShadowBounds.Maximum) {
+		const core::AABB focus =
+			graph::DirectionalShadowDomain(DirectionalShadowBounds, cameraFrame.Position);
+		if (focus.Minimum != DirectionalShadowBounds.Minimum ||
+			focus.Maximum != DirectionalShadowBounds.Maximum) {
 			lightViewProjection = graph::FitDirectionalLight(focus, sun, SHADOW_RESOLUTION);
 			SunCascade = true;
 		}

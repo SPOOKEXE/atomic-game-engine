@@ -54,5 +54,8 @@ TEST_CASE("both languages build and read a spline the same way", "[scripting][sp
 
 TEST_CASE("a spline that cannot be made raises in both languages", "[scripting][spline]") {
 	CHECK(Answer(Language::Luau, "Spline.new({Vector3.new()})").find("at least 2") != std::string::npos);
-	CHECK(Answer(Language::JavaScript, "Spline.new([Vector3.new(0, 0, 0)]);").find("at least 2") != std::string::npos);
+	CHECK(
+		Answer(Language::JavaScript, "Spline.new([Vector3.new(0, 0, 0)]);").find("at least 2") !=
+		std::string::npos
+	);
 }

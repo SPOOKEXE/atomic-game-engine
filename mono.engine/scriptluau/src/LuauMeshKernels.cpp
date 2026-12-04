@@ -12,9 +12,9 @@
 #include <engine/script/MeshKernels.hpp>
 
 #include <cmath>
-#include <string_view>
 #include <lua.h>
 #include <lualib.h>
+#include <string_view>
 
 namespace engine::script {
 
@@ -165,15 +165,28 @@ namespace engine::script {
 			const std::optional<mk::ConstBytes> indices = OptionalStream(state, 7);
 			const uint32_t indexOffset = lua_isnoneornil(state, 8) ? 0 : Count(state, 8);
 			const double multiply = luaL_optnumber(state, 9, 1.0), divide = luaL_optnumber(state, 10, 1.0);
-			return Answer(state, mk::Interleave(out, to, input, from, components, count, indices, indexOffset, multiply, divide));
+			return Answer(
+				state,
+				mk::Interleave(
+					out, to, input, from, components, count, indices, indexOffset, multiply, divide
+				)
+			);
 		}
 
 		int InnerDepth(lua_State *state) {
 			return Answer(
 				state,
 				mk::InnerDepth(
-					Stream(state, 1), Stream(state, 2), Stream(state, 3), Stream(state, 4), Count(state, 5), Count(state, 6),
-					Stream(state, 7), luaL_checknumber(state, 8), luaL_checknumber(state, 9), luaL_checknumber(state, 10)
+					Stream(state, 1),
+					Stream(state, 2),
+					Stream(state, 3),
+					Stream(state, 4),
+					Count(state, 5),
+					Count(state, 6),
+					Stream(state, 7),
+					luaL_checknumber(state, 8),
+					luaL_checknumber(state, 9),
+					luaL_checknumber(state, 10)
 				)
 			);
 		}

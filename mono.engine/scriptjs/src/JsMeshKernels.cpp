@@ -12,9 +12,9 @@
 #include <engine/script/MeshKernels.hpp>
 
 #include <cmath>
-#include <string_view>
 #include <iterator>
 #include <optional>
+#include <string_view>
 
 namespace engine::script {
 
@@ -178,8 +178,8 @@ namespace engine::script {
 			for (const char *name : {"offset", "stride"}) {
 				JSValue entry = JS_GetPropertyStr(context, value, name);
 				double number = 0;
-				const bool ok = JS_IsNumber(entry) && JS_ToFloat64(context, &number, entry) == 0 && number >= 0.0 &&
-								number <= 9007199254740992.0 && std::floor(number) == number;
+				const bool ok = JS_IsNumber(entry) && JS_ToFloat64(context, &number, entry) == 0 &&
+								number >= 0.0 && number <= 9007199254740992.0 && std::floor(number) == number;
 				JS_FreeValue(context, entry);
 				if (!ok) {
 					JS_ThrowTypeError(context, "offset and stride must be whole numbers from 0");
@@ -217,7 +217,8 @@ namespace engine::script {
 			COUNT(count, 5);
 			OPTIONAL_STREAM(indices, 6);
 			uint32_t indexOffset = 0;
-			if (!JS_IsUndefined(Arg(argc, argv, 7)) && !Count(context, Arg(argc, argv, 7), indexOffset)) return JS_EXCEPTION;
+			if (!JS_IsUndefined(Arg(argc, argv, 7)) && !Count(context, Arg(argc, argv, 7), indexOffset))
+				return JS_EXCEPTION;
 			double scale[2] = {1.0, 1.0};
 			for (int k = 0; k < 2; ++k) {
 				const JSValueConst value = Arg(argc, argv, 8 + k);
@@ -226,7 +227,10 @@ namespace engine::script {
 					return JS_ThrowTypeError(context, "expected a number");
 			}
 			return JS_NewBool(
-				context, mk::Interleave(*out, to, *input, from, components, count, indices, indexOffset, scale[0], scale[1])
+				context,
+				mk::Interleave(
+					*out, to, *input, from, components, count, indices, indexOffset, scale[0], scale[1]
+				)
 			);
 		}
 
@@ -246,7 +250,18 @@ namespace engine::script {
 			}
 			return JS_NewBool(
 				context,
-				mk::InnerDepth(*out, *positions, *normals, *triangles, triangleCount, vertexCount, *starts, numbers[0], numbers[1], numbers[2])
+				mk::InnerDepth(
+					*out,
+					*positions,
+					*normals,
+					*triangles,
+					triangleCount,
+					vertexCount,
+					*starts,
+					numbers[0],
+					numbers[1],
+					numbers[2]
+				)
 			);
 		}
 

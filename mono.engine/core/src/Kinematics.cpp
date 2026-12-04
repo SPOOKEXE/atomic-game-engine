@@ -49,7 +49,8 @@ namespace engine::core::kinematics {
 			const float angle = reference.Angle(direction);
 			if (angle <= maxAngle) return direction;
 			const glm::vec3 axis = glm::cross(G(reference), G(direction));
-			const glm::vec3 turnAxis = glm::length(axis) > EPSILON ? glm::normalize(axis) : G(Perpendicular(reference));
+			const glm::vec3 turnAxis =
+				glm::length(axis) > EPSILON ? glm::normalize(axis) : G(Perpendicular(reference));
 			return V(glm::angleAxis(maxAngle, turnAxis) * G(reference));
 		}
 
@@ -144,7 +145,9 @@ namespace engine::core::kinematics {
 		for (int iteration = 0; iteration < std::max(1, options.Iterations); ++iteration) {
 			result.Iterations = iteration + 1;
 			// Backward: tip on the target, each joint pulled after it.
-			p[n - 1] = Length(target - root) > total ? root + Normalised(target - root, Vector3(0, 1, 0)) * total : target;
+			p[n - 1] = Length(target - root) > total
+						   ? root + Normalised(target - root, Vector3(0, 1, 0)) * total
+						   : target;
 			for (size_t i = n - 1; i-- > 0;)
 				p[i] = p[i + 1] + Normalised(p[i] - p[i + 1], Vector3(0, -1, 0)) * lengths[i];
 			// Forward: root back in place, each joint pushed after it, inside
@@ -167,7 +170,9 @@ namespace engine::core::kinematics {
 		return result;
 	}
 
-	CcdResult Ccd(const CFrame &base, std::span<const CFrame> locals, const Vector3 &target, const ChainOptions &options) {
+	CcdResult Ccd(
+		const CFrame &base, std::span<const CFrame> locals, const Vector3 &target, const ChainOptions &options
+	) {
 		CcdResult result;
 		result.Locals.assign(locals.begin(), locals.end());
 		const size_t n = result.Locals.size();
@@ -209,7 +214,8 @@ namespace engine::core::kinematics {
 			if (i + 1 < n) {
 				const Vector3 before = worlds[i + 1].Position - worlds[i].Position;
 				const Vector3 after = positions[i + 1] - positions[i];
-				turn = Length(before) > EPSILON && Length(after) > EPSILON ? Between(before, after) : glm::quat(1, 0, 0, 0);
+				turn = Length(before) > EPSILON && Length(after) > EPSILON ? Between(before, after)
+																		   : glm::quat(1, 0, 0, 0);
 			}
 			out[i] = CFrame(positions[i], glm::normalize(turn * worlds[i].Rotation()));
 		}

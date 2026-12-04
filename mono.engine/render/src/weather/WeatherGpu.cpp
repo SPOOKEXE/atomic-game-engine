@@ -32,7 +32,8 @@ namespace engine::render {
 		WeatherLook look;
 		look.Profile = static_cast<uint32_t>(cloud.Shader);
 		const float base = controls.BaseHeightMetres * cloud.Height / defaults.Height;
-		const float thickness = controls.ThicknessMetres * std::max(cloud.Thickness, 0.001f) / defaults.Thickness;
+		const float thickness =
+			controls.ThicknessMetres * std::max(cloud.Thickness, 0.001f) / defaults.Thickness;
 		const float scale = controls.ThicknessMetres / thickness;
 		look.Vertical = {scale, controls.BaseHeightMetres - base * scale, base, base + thickness};
 		const float period = std::max(cloud.CellSize, 0.001f) / defaults.CellSize;

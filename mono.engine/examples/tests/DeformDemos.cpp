@@ -39,8 +39,12 @@ using namespace engine;
 namespace {
 	struct StagedAssets {
 		std::filesystem::path Previous = core::Paths::Assets();
-		StagedAssets() { core::Paths::SetAssetsOverride(core::Paths::Base().parent_path() / "assets"); }
-		~StagedAssets() { core::Paths::SetAssetsOverride(Previous); }
+		StagedAssets() {
+			core::Paths::SetAssetsOverride(core::Paths::Base().parent_path() / "assets");
+		}
+		~StagedAssets() {
+			core::Paths::SetAssetsOverride(Previous);
+		}
 	};
 
 	// Loads `name`, then runs `ticks` heartbeats with cloth and soft bodies
@@ -145,7 +149,8 @@ TEST_CASE("the cloth lab's five sheets hold together under their stresses", "[ex
 		const float rest = 4.0f / 23.0f;
 		for (uint32_t r = 0; r < particles->Rows; ++r) {
 			for (uint32_t c = 0; c + 1 < particles->Columns; ++c) {
-				const core::Vector3 d = particles->Positions[r * particles->Columns + c + 1] - particles->Positions[r * particles->Columns + c];
+				const core::Vector3 d = particles->Positions[r * particles->Columns + c + 1] -
+										particles->Positions[r * particles->Columns + c];
 				REQUIRE(std::isfinite(d.X + d.Y + d.Z));
 				REQUIRE(std::sqrt(d.MagnitudeSquared()) < rest * 2.5f);
 			}
@@ -200,7 +205,9 @@ TEST_CASE("the rigging demo's arm, track and tracker run", "[examples][deform]")
 	CHECK(valid == 24);
 }
 
-TEST_CASE("the contact demo twists, piles and spins without blowing up, and its sheet tears", "[examples][deform]") {
+TEST_CASE(
+	"the contact demo twists, piles and spins without blowing up, and its sheet tears", "[examples][deform]"
+) {
 	const StagedAssets assets;
 	ecs::Store store("contact.demo");
 	ecs::Scheduler systems;
@@ -223,7 +230,8 @@ TEST_CASE("the contact demo twists, piles and spins without blowing up, and its 
 			const float rest = lattice->Width / float(particles->Columns - 1);
 			for (uint32_t r = 0; r < particles->Rows; ++r)
 				for (uint32_t c = 0; c + 1 < particles->Columns; ++c) {
-					const core::Vector3 d = particles->Positions[r * particles->Columns + c + 1] - particles->Positions[r * particles->Columns + c];
+					const core::Vector3 d = particles->Positions[r * particles->Columns + c + 1] -
+											particles->Positions[r * particles->Columns + c];
 					tornOpen = tornOpen || std::sqrt(d.MagnitudeSquared()) > rest * 3.0f;
 				}
 		}
@@ -263,7 +271,8 @@ TEST_CASE("the mesh cloth demo's cloth hangs and its pinned vertices stay put", 
 			if (pin == nullptr) return;
 			const core::Vector3 centre = frame.PointToWorldSpace(pin->Center);
 			for (size_t v = 0; v < vertices->size(); ++v)
-				if (std::sqrt(((*vertices)[v] - centre).MagnitudeSquared()) <= pin->Radius) inside.push_back({v, (*vertices)[v]});
+				if (std::sqrt(((*vertices)[v] - centre).MagnitudeSquared()) <= pin->Radius)
+					inside.push_back({v, (*vertices)[v]});
 		});
 		if (!inside.empty()) held.push_back({e, std::move(inside)});
 	});

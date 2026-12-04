@@ -9,7 +9,8 @@ namespace server {
 		std::optional<ApproachCrossing> nearest;
 		float nearestDistance = PORTAL_APPROACH_DISTANCE;
 		for (const ApproachMouth &mouth : mouths) {
-			if (mouth.MouthPath.empty() || mouth.StandInPath.empty() || !mouth.Route.DestinationWorld.IsValid())
+			if (mouth.MouthPath.empty() || mouth.StandInPath.empty() ||
+				!mouth.Route.DestinationWorld.IsValid())
 				continue;
 			const float distance = (mouth.Route.MouthFrame.Position - eye).Magnitude() - mouth.Route.Reach;
 			if (distance >= nearestDistance) continue;
@@ -18,7 +19,8 @@ namespace server {
 			crossing.Route = std::string(source) + "/wormhole:" + mouth.MouthPath + "|" + mouth.StandInPath;
 			crossing.Destination = std::string(mouth.Route.DestinationWorld.Text());
 			// The stand-in is placed where the far mouth is.
-			crossing.Through.Frame = (mouth.Route.StandInFrame * mouth.Route.MouthFrame.Inverse()).Orthonormalize();
+			crossing.Through.Frame =
+				(mouth.Route.StandInFrame * mouth.Route.MouthFrame.Inverse()).Orthonormalize();
 			crossing.Through.Origin = {};
 			crossing.Through.Scale = 1.0f;
 			nearest = std::move(crossing);

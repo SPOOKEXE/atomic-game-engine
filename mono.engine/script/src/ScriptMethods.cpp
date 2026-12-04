@@ -68,8 +68,6 @@
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/imagecodec/Image.hpp>
-#include <engine/script/GltfCodec.hpp>
-#include <engine/script/MeshKernels.hpp>
 #include <engine/imagegraph/Content.hpp>
 #include <engine/physics/BodyMotion.hpp>
 #include <engine/scene/Awake.hpp>
@@ -92,7 +90,9 @@
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
+#include <engine/script/GltfCodec.hpp>
 #include <engine/script/InstanceShim.hpp>
+#include <engine/script/MeshKernels.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/Subtree.hpp>
@@ -1680,12 +1680,14 @@ namespace engine::script {
 		// `.glb`: positions, normals, UVs and indices.
 		void EditableMeshFromGltf(ScriptCall &call) {
 			RequireOwnedMutation(call, call.Subject());
-			if (call.World().Get<scene::EditableMesh>(call.Subject()) == nullptr) call.Raise("FromGltf needs an EditableMesh");
+			if (call.World().Get<scene::EditableMesh>(call.Subject()) == nullptr)
+				call.Raise("FromGltf needs an EditableMesh");
 			const auto bytes = call.AsBytes(0, size_t(256) << 20);
 			size_t which = 0;
 			if (call.Arguments() > 1 && !call.IsNil(1)) {
 				const double value = call.AsNumber(1);
-				if (!(value >= 0) || value > 1e6 || std::floor(value) != value) call.Raise("mesh must be a whole number from 0");
+				if (!(value >= 0) || value > 1e6 || std::floor(value) != value)
+					call.Raise("mesh must be a whole number from 0");
 				which = size_t(value);
 			}
 			gltf::Parts parts;
@@ -1713,8 +1715,8 @@ namespace engine::script {
 						out.push_back(item.Number);
 				return out;
 			};
-			const std::vector<double> positions = numbers("Positions"), normals = numbers("Normals"), uvs = numbers("Uvs"),
-									  indices = numbers("Indices");
+			const std::vector<double> positions = numbers("Positions"), normals = numbers("Normals"),
+									  uvs = numbers("Uvs"), indices = numbers("Indices");
 			const size_t count = positions.size() / 3;
 			if (count == 0) {
 				call.ReturnBoolean(false);
@@ -1722,13 +1724,22 @@ namespace engine::script {
 			}
 			scene::EditableMeshGeometry geometry;
 			for (size_t v = 0; v < count; ++v) {
-				geometry.Positions.push_back(core::Vector3(float(positions[v * 3]), float(positions[v * 3 + 1]), float(positions[v * 3 + 2])));
+				geometry.Positions.push_back(
+					core::Vector3(
+						float(positions[v * 3]), float(positions[v * 3 + 1]), float(positions[v * 3 + 2])
+					)
+				);
 				geometry.Normals.push_back(
 					normals.size() == count * 3
-						? core::Vector3(float(normals[v * 3]), float(normals[v * 3 + 1]), float(normals[v * 3 + 2]))
+						? core::Vector3(
+							  float(normals[v * 3]), float(normals[v * 3 + 1]), float(normals[v * 3 + 2])
+						  )
 						: core::Vector3(0, 1, 0)
 				);
-				geometry.UVs.push_back(uvs.size() == count * 2 ? core::Vector2(float(uvs[v * 2]), float(uvs[v * 2 + 1])) : core::Vector2());
+				geometry.UVs.push_back(
+					uvs.size() == count * 2 ? core::Vector2(float(uvs[v * 2]), float(uvs[v * 2 + 1]))
+											: core::Vector2()
+				);
 			}
 			geometry.Colours.assign(count, core::Color3(1, 1, 1));
 			geometry.Alphas.assign(count, 1.0f);
@@ -1742,7 +1753,10 @@ namespace engine::script {
 				}
 				geometry.Indices.push_back(uint32_t(i));
 			}
-			call.ReturnBoolean(scene::ReplaceEditableMesh(call.World(), call.Subject(), geometry) != scene::EditableMeshCommit::Invalid);
+			call.ReturnBoolean(
+				scene::ReplaceEditableMesh(call.World(), call.Subject(), geometry) !=
+				scene::EditableMeshCommit::Invalid
+			);
 		}
 
 		// A whole-number argument inside `[0, maximum]`, or a raise naming the method.
@@ -1976,7 +1990,8 @@ namespace engine::script {
 				call.Raise("SetGeometryFromFields needs an EditableMesh");
 			ScriptValue layoutValue, fieldsValue;
 			CodecStatus why = CodecStatus::Ok;
-			if (!call.ReadValue(0, layoutValue, why)) call.Raise("SetGeometryFromFields needs a layout record");
+			if (!call.ReadValue(0, layoutValue, why))
+				call.Raise("SetGeometryFromFields needs a layout record");
 			scene::EditableBufferLayout layout;
 			if (const std::string refused = ReadBufferLayout(layoutValue, layout); !refused.empty())
 				call.Raise(("SetGeometryFromFields: " + refused).c_str());
@@ -1989,27 +2004,42 @@ namespace engine::script {
 
 			const uint64_t stride = layout.Position.Stride, count = layout.VertexCount;
 			if (stride == 0 || stride * count > MAXIMUM_VERTEX_BUFFER_BYTES)
-				call.Raise("SetGeometryFromFields: the Position Stride and VertexCount give no vertex buffer");
+				call.Raise(
+					"SetGeometryFromFields: the Position Stride and VertexCount give no vertex buffer"
+				);
 			std::vector<std::byte> vertices(size_t(stride * count));
 			auto typeOf = [&](const ScriptValue &v, const char *what) {
-				const std::string_view t = v.Tag == ValueTag::String ? std::string_view(v.Text) : std::string_view();
+				const std::string_view t =
+					v.Tag == ValueTag::String ? std::string_view(v.Text) : std::string_view();
 				if (t == "u8") return mesh_kernels::FieldType::U8;
 				if (t == "u16") return mesh_kernels::FieldType::U16;
 				if (t == "u32") return mesh_kernels::FieldType::U32;
 				if (t == "f32") return mesh_kernels::FieldType::F32;
-				call.Raise((std::string("SetGeometryFromFields: ") + what + " must be \"u8\", \"u16\", \"u32\" or \"f32\"").c_str());
+				call.Raise((std::string("SetGeometryFromFields: ") + what +
+							" must be \"u8\", \"u16\", \"u32\" or \"f32\"")
+							   .c_str());
 				return mesh_kernels::FieldType::F32;
 			};
 			for (const ScriptValue &field : fieldsValue.Items) {
-				if (field.Tag != ValueTag::Map) call.Raise("SetGeometryFromFields: each field must be a record");
-				const ScriptValue *at = nullptr, *type = nullptr, *components = nullptr, *source = nullptr, *offset = nullptr,
-								  *sourceStride = nullptr, *from = nullptr, *rows = nullptr, *rowOffset = nullptr,
-								  *multiply = nullptr, *divide = nullptr;
+				if (field.Tag != ValueTag::Map)
+					call.Raise("SetGeometryFromFields: each field must be a record");
+				const ScriptValue *at = nullptr, *type = nullptr, *components = nullptr, *source = nullptr,
+								  *offset = nullptr, *sourceStride = nullptr, *from = nullptr,
+								  *rows = nullptr, *rowOffset = nullptr, *multiply = nullptr,
+								  *divide = nullptr;
 				for (const auto &[key, value] : field.Entries) {
 					const std::pair<const char *, const ScriptValue **> names[] = {
-						{"at", &at}, {"type", &type}, {"components", &components}, {"source", &source},
-						{"offset", &offset}, {"stride", &sourceStride}, {"from", &from}, {"rows", &rows},
-						{"rowOffset", &rowOffset}, {"multiply", &multiply}, {"divide", &divide},
+						{"at", &at},
+						{"type", &type},
+						{"components", &components},
+						{"source", &source},
+						{"offset", &offset},
+						{"stride", &sourceStride},
+						{"from", &from},
+						{"rows", &rows},
+						{"rowOffset", &rowOffset},
+						{"multiply", &multiply},
+						{"divide", &divide},
 					};
 					for (const auto &[name, slot] : names)
 						if (key == name) *slot = &value;
@@ -2017,34 +2047,54 @@ namespace engine::script {
 				auto whole = [&](const ScriptValue *v, double fallback, const char *what) {
 					if (v == nullptr) return fallback;
 					if (v->Tag != ValueTag::Number || !(v->Number >= 0) || std::floor(v->Number) != v->Number)
-						call.Raise((std::string("SetGeometryFromFields: ") + what + " must be a whole number from 0").c_str());
+						call.Raise((std::string("SetGeometryFromFields: ") + what +
+									" must be a whole number from 0")
+									   .c_str());
 					return v->Number;
 				};
 				auto number = [&](const ScriptValue *v, double fallback) {
 					if (v == nullptr) return fallback;
-					if (v->Tag != ValueTag::Number) call.Raise("SetGeometryFromFields: multiply and divide must be numbers");
+					if (v->Tag != ValueTag::Number)
+						call.Raise("SetGeometryFromFields: multiply and divide must be numbers");
 					return v->Number;
 				};
-				if (at == nullptr || type == nullptr || components == nullptr || source == nullptr || from == nullptr)
+				if (at == nullptr || type == nullptr || components == nullptr || source == nullptr ||
+					from == nullptr)
 					call.Raise("SetGeometryFromFields: a field needs at, type, components, source and from");
 				const size_t which = size_t(whole(source, 0, "source"));
-				if (which < 1 || which > sources.size()) call.Raise("SetGeometryFromFields: source names no trailing buffer");
+				if (which < 1 || which > sources.size())
+					call.Raise("SetGeometryFromFields: source names no trailing buffer");
 				std::optional<mesh_kernels::ConstBytes> rowBytes;
 				if (rows != nullptr) {
 					const size_t r = size_t(whole(rows, 0, "rows"));
-					if (r < 1 || r > sources.size()) call.Raise("SetGeometryFromFields: rows names no trailing buffer");
+					if (r < 1 || r > sources.size())
+						call.Raise("SetGeometryFromFields: rows names no trailing buffer");
 					rowBytes = mesh_kernels::ConstBytes(sources[r - 1]);
 				}
 				const mesh_kernels::Field to{uint64_t(whole(at, 0, "at")), stride, typeOf(*type, "type")};
-				const mesh_kernels::Field read{uint64_t(whole(offset, 0, "offset")), uint64_t(whole(sourceStride, 0, "stride")), typeOf(*from, "from")};
+				const mesh_kernels::Field read{
+					uint64_t(whole(offset, 0, "offset")),
+					uint64_t(whole(sourceStride, 0, "stride")),
+					typeOf(*from, "from")
+				};
 				if (!mesh_kernels::Interleave(
-						vertices, to, sources[which - 1], read, uint32_t(whole(components, 0, "components")), uint32_t(count),
-						rowBytes, uint64_t(whole(rowOffset, 0, "rowOffset")), number(multiply, 1.0), number(divide, 1.0)
+						vertices,
+						to,
+						sources[which - 1],
+						read,
+						uint32_t(whole(components, 0, "components")),
+						uint32_t(count),
+						rowBytes,
+						uint64_t(whole(rowOffset, 0, "rowOffset")),
+						number(multiply, 1.0),
+						number(divide, 1.0)
 					))
 					call.Raise("SetGeometryFromFields: a field reads or writes past its buffer");
 			}
 			scene::EditableMeshGeometry geometry;
-			if (const std::string refused = scene::DecodeEditableMeshBuffers(layout, vertices, indices, geometry); !refused.empty())
+			if (const std::string refused =
+					scene::DecodeEditableMeshBuffers(layout, vertices, indices, geometry);
+				!refused.empty())
 				call.Raise(("SetGeometryFromFields: " + refused).c_str());
 			call.AwaitEditableMesh(std::move(geometry));
 		}
@@ -2371,13 +2421,20 @@ namespace engine::script {
 		// the image is empty or too large to encode.
 		void EditableImageToEncodedBuffer(ScriptCall &call) {
 			RequireEditableImage(call, "ToEncodedBuffer");
-			const std::string format = call.Arguments() > 0 && !call.IsNil(0) ? std::string(call.AsBoundedString(0, 16)) : "png";
+			const std::string format =
+				call.Arguments() > 0 && !call.IsNil(0) ? std::string(call.AsBoundedString(0, 16)) : "png";
 			if (format != "png") call.Raise("ToEncodedBuffer writes \"png\" only");
 			const auto *held = call.World().Get<scene::EditableImage>(call.Subject());
 			std::vector<std::byte> encoded;
 			std::string failure;
 			if (held->Width == 0 || held->Height == 0 ||
-				!imagecodec::EncodePng(held->Width, held->Height, scene::EditableImageToBuffer(call.World(), call.Subject()), encoded, failure)) {
+				!imagecodec::EncodePng(
+					held->Width,
+					held->Height,
+					scene::EditableImageToBuffer(call.World(), call.Subject()),
+					encoded,
+					failure
+				)) {
 				call.ReturnNil();
 				return;
 			}

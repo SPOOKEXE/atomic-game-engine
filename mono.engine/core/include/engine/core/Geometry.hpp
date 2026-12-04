@@ -45,9 +45,8 @@ namespace engine::core::geometry {
 	);
 
 	// The point at weights w on triangle abc.
-	core::Vector3 Evaluate(
-		const core::Vector3 &a, const core::Vector3 &b, const core::Vector3 &c, const Barycentric &w
-	);
+	core::Vector3
+	Evaluate(const core::Vector3 &a, const core::Vector3 &b, const core::Vector3 &c, const Barycentric &w);
 
 	// The unit normal of abc by the right-hand rule (counter-clockwise faces
 	// the viewer), or zero for a degenerate triangle.
@@ -76,9 +75,8 @@ namespace engine::core::geometry {
 
 	// A tree over `triangleCount` triangles, or nullopt when a stream is too
 	// short or an index names no vertex.
-	std::optional<std::vector<std::byte>> BuildTree(
-		ConstBytes positions, ConstBytes triangles, uint32_t triangleCount
-	);
+	std::optional<std::vector<std::byte>>
+	BuildTree(ConstBytes positions, ConstBytes triangles, uint32_t triangleCount);
 
 	// Whether `tree` has the shape `BuildTree` writes. Every query checks.
 	bool IsTree(ConstBytes tree);
@@ -94,12 +92,20 @@ namespace engine::core::geometry {
 
 	// The nearest triangle the ray meets in `tree`, see `Raycast`.
 	std::optional<TreeHit> CastTree(
-		ConstBytes tree, const core::Vector3 &origin, const core::Vector3 &direction, float limit, bool twoSided
+		ConstBytes tree,
+		const core::Vector3 &origin,
+		const core::Vector3 &direction,
+		float limit,
+		bool twoSided
 	);
 
 	// Every triangle the ray meets in `tree`, nearest first.
 	std::vector<TreeHit> CastTreeAll(
-		ConstBytes tree, const core::Vector3 &origin, const core::Vector3 &direction, float limit, bool twoSided
+		ConstBytes tree,
+		const core::Vector3 &origin,
+		const core::Vector3 &direction,
+		float limit,
+		bool twoSided
 	);
 
 	// The point on the surface in `tree` closest to `point`, no further than

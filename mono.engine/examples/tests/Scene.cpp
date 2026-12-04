@@ -49,9 +49,9 @@
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
 #include <glm/mat4x4.hpp>
 #include <glm/vec4.hpp>
-#include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <array>
@@ -2841,7 +2841,8 @@ struct MirrorFacet {
 // triangle's corners in world space.
 std::vector<MirrorFacet> MirrorFacetsOf(Store &store, std::string_view prefix, float epsilon) {
 	std::vector<std::pair<Name, const engine::scene::EditableMesh *>> meshes;
-	store.Each<const engine::scene::EditableMesh>([&](Entity entity, const engine::scene::EditableMesh &mesh) {
+	store.Each<const engine::scene::EditableMesh>([&](Entity entity,
+													  const engine::scene::EditableMesh &mesh) {
 		meshes.emplace_back(engine::scene::EditableMeshContentName(store, entity), &mesh);
 	});
 	std::vector<MirrorFacet> facets;
@@ -2900,7 +2901,9 @@ std::vector<MirrorFacet> MirrorFacetsOf(Store &store, std::string_view prefix, f
 // on its pane samples, for a viewer at `eye`. A planar mirror must render the
 // viewer's ray to the point reflected through the pane's world plane.
 engine::core::Vector3 CapturedRay(
-	const engine::scene::SurfacePane &pane, const engine::core::Vector3 &eye, const engine::core::Vector3 &point
+	const engine::scene::SurfacePane &pane,
+	const engine::core::Vector3 &eye,
+	const engine::core::Vector3 &point
 ) {
 	const auto reflected = engine::scene::ReflectCamera(pane, engine::core::CFrame(eye), {});
 	REQUIRE(reflected.Renders);
@@ -2926,9 +2929,7 @@ engine::core::Vector3 CapturedRay(
 // The bounce depth is pinned at one. Every pane of a ball can see most of the
 // others, so the automatic depth would climb every level and the passes would
 // multiply.
-TEST_CASE(
-	"the mirror ball is a closed sphere of outward triangle mirrors", "[examples][scene][mirrors]"
-) {
+TEST_CASE("the mirror ball is a closed sphere of outward triangle mirrors", "[examples][scene][mirrors]") {
 	const StagedAssets assets;
 
 	Store store("mirrorball");
@@ -3029,10 +3030,11 @@ TEST_CASE(
 			continue;
 		}
 		const auto middle = (facet->Corners[0] + facet->Corners[1] + facet->Corners[2]) * (1.0f / 3.0f);
-		for (const auto &point : {middle,
-								  middle + (facet->Corners[0] - middle) * 0.9f,
-								  middle + (facet->Corners[1] - middle) * 0.9f,
-								  middle + (facet->Corners[2] - middle) * 0.9f}) {
+		for (const auto &point :
+			 {middle,
+			  middle + (facet->Corners[0] - middle) * 0.9f,
+			  middle + (facet->Corners[1] - middle) * 0.9f,
+			  middle + (facet->Corners[2] - middle) * 0.9f}) {
 			const auto incoming = (point - camera).Unit();
 			const auto expected = incoming - pane.Normal * (2.0f * incoming.Dot(pane.Normal));
 			misdirected += (CapturedRay(pane, camera, point) - expected).Magnitude() < 1.0e-3f ? 0 : 1;
@@ -3104,13 +3106,14 @@ TEST_CASE("the mirror ball's facets laid flat reflect like one mirror", "[exampl
 		});
 		REQUIRE(facet != facets.end());
 		const auto centre = (facet->Corners[0] + facet->Corners[1] + facet->Corners[2]) * (1.0f / 3.0f);
-		for (const auto &point : {centre,
-								  centre + (facet->Corners[0] - centre) * 0.95f,
-								  centre + (facet->Corners[1] - centre) * 0.95f,
-								  centre + (facet->Corners[2] - centre) * 0.95f}) {
-			different += (CapturedRay(pane, eye, point) - CapturedRay(whole, eye, point)).Magnitude() < 1.0e-3f
-							 ? 0
-							 : 1;
+		for (const auto &point :
+			 {centre,
+			  centre + (facet->Corners[0] - centre) * 0.95f,
+			  centre + (facet->Corners[1] - centre) * 0.95f,
+			  centre + (facet->Corners[2] - centre) * 0.95f}) {
+			different +=
+				(CapturedRay(pane, eye, point) - CapturedRay(whole, eye, point)).Magnitude() < 1.0e-3f ? 0
+																									   : 1;
 		}
 	}
 	CHECK(different == 0);

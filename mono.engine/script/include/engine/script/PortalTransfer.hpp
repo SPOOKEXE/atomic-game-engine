@@ -202,9 +202,8 @@ namespace engine::script {
 	// band, then seals that state, and the destination continues it as a rider
 	// of its own pair. The map is identity: the stand-in mouth is placed where
 	// the far mouth is.
-	bool BeginWormholeTransfer(
-		ecs::Store &store, ecs::Entity rider, PortalTransferId &out, std::string &failure
-	);
+	bool
+	BeginWormholeTransfer(ecs::Store &store, ecs::Entity rider, PortalTransferId &out, std::string &failure);
 	// Drives wormhole handoffs from each rider's authority state, which is
 	// what `scene::WormholeCrossingLog` records: Offer (w past 0 toward a
 	// stand-in) begins a transfer, Commit (past the band) lets it seal, and

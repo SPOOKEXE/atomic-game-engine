@@ -147,7 +147,9 @@ TEST_CASE("each kernel matches the Luau loop it replaces exactly", "[scripting][
 	CHECK(answer == "true true true true");
 }
 
-TEST_CASE("JavaScript solves links over a Float64Array as Luau does over a buffer", "[scripting][deformkernels]") {
+TEST_CASE(
+	"JavaScript solves links over a Float64Array as Luau does over a buffer", "[scripting][deformkernels]"
+) {
 	const std::string luau = Answer(Language::Luau, R"(
 		local p = buffer.create(48)
 		buffer.writef64(p, 24, 3)

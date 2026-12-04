@@ -86,10 +86,9 @@ namespace engine::scene {
 	// SkinMesh, when set, names a part (a MeshPart, so the GPU does not skin
 	// it again) drawing an EditableMesh whose Joints name the chain's
 	// `Bone::Joint` slots, or any other bone of the same skeleton (a seam
-	// weighted to the body bone the chain hangs from follows the body). Each step rewrites its positions by dual-quaternion
-	// skinning from the shape captured when it was first set, so a folded soft
-	// part keeps its volume; clearing it, disabling or destroying the
-	// controller writes that shape back.
+	// weighted to the body bone the chain hangs from follows the body). Each step rewrites its positions by
+	// dual-quaternion skinning from the shape captured when it was first set, so a folded soft part keeps its
+	// volume; clearing it, disabling or destroying the controller writes that shape back.
 	struct SpringBoneChain {
 		ecs::Entity SkinMesh = ecs::NULL_ENTITY;
 		// Per second squared, in the world.

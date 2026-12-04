@@ -36,7 +36,9 @@ namespace engine::gui::detail {
 		// --- pointer ---------------------------------------------------------
 
 		// A press landed on `canvas` at logical `point`. The canvas takes the keyboard.
-		void Press(ecs::Store &store, ecs::Entity canvas, core::Vector2 point, const Pointer &pointer, bool secondary);
+		void Press(
+			ecs::Store &store, ecs::Entity canvas, core::Vector2 point, const Pointer &pointer, bool secondary
+		);
 		// A primary press landed outside every canvas: none keeps the keyboard.
 		void PressedElsewhere();
 		// Removes one wire as an undoable edit, for Control and a press on it.
@@ -45,7 +47,8 @@ namespace engine::gui::detail {
 		bool Move(ecs::Store &store, core::Vector2 point);
 		// Finishes the press. A click selects, a drag commits one undo record,
 		// and an insert request becomes a `NodeInsertRequested` event.
-		void Release(ecs::Store &store, core::Vector2 point, core::Vector2 screen, std::vector<GuiEvent> &events);
+		void
+		Release(ecs::Store &store, core::Vector2 point, core::Vector2 screen, std::vector<GuiEvent> &events);
 		// Puts back what the press moved and ends it.
 		void Cancel(ecs::Store &store);
 		// Ends the press without touching the store, for `Router::Forget`.
@@ -162,7 +165,8 @@ namespace engine::gui::detail {
 		void Delete(ecs::Store &store, Session &session);
 		// Clones `nodes` under the canvas with fresh ids, shifted by `offset`, with
 		// the wires among them, and selects the copies.
-		void Place(ecs::Store &store, Session &session, std::span<const ecs::Entity> nodes, core::Vector2 offset);
+		void
+		Place(ecs::Store &store, Session &session, std::span<const ecs::Entity> nodes, core::Vector2 offset);
 		void Frame(ecs::Store &store, Session &session);
 		void CopySelection(ecs::Store &store, Session &session);
 

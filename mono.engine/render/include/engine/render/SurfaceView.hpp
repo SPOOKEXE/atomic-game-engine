@@ -18,7 +18,6 @@ namespace engine::render {
 	// Planner outcome of a cross-world capture demand.
 	enum class PortalDemandStatus { Ready, Hidden, Invalid, Unsupported };
 
-
 	// A second view, rendered into a texture instead of the swapchain.
 	//
 	// Surface textures are double-buffered, so what a pane shows the screen is

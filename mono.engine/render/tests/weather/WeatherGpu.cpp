@@ -769,8 +769,7 @@ TEST_CASE("each cloud preset draws its own body profile", "[render][gpu][weather
 		{"Height", [&] { environment.CloudVolume.Height = volume.Height * 2; }},
 		{"Thickness", [&] { environment.CloudVolume.Thickness = volume.Thickness * 2; }},
 		{"Seed", [&] { environment.CloudVolume.Seed = volume.Seed + 41; }},
-		{"Wind",
-		 [&] {
+		{"Wind", [&] {
 			 environment.CloudLayer.WindSpeed = 3;
 			 environment.CloudTime = 1;
 		 }},

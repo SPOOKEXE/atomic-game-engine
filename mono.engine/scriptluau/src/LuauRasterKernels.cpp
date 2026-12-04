@@ -38,8 +38,10 @@ namespace engine::script {
 			luaL_checktype(state, index, LUA_TTABLE);
 			rk::SurfaceStreams streams;
 			const std::pair<const char *, uint32_t *> fields[] = {
-				{"triangles", &streams.Triangles},		 {"triangleCount", &streams.TriangleCount},
-				{"cornerVertex", &streams.CornerVertex}, {"cornerUV", &streams.CornerUV},
+				{"triangles", &streams.Triangles},
+				{"triangleCount", &streams.TriangleCount},
+				{"cornerVertex", &streams.CornerVertex},
+				{"cornerUV", &streams.CornerUV},
 				{"positions", &streams.Positions},
 			};
 			for (const auto &[name, out] : fields) {
@@ -52,7 +54,8 @@ namespace engine::script {
 
 		int Capsules(lua_State *state) {
 			const rk::Bytes pixels = RasterStream(state, 1);
-			const uint32_t width = RasterCount(state, 2), height = RasterCount(state, 3), tile = RasterCount(state, 4);
+			const uint32_t width = RasterCount(state, 2), height = RasterCount(state, 3),
+						   tile = RasterCount(state, 4);
 			const rk::Bytes mesh = RasterStream(state, 5);
 			const rk::SurfaceStreams streams = Streams(state, 6);
 			const rk::Bytes values = RasterStream(state, 7), capsules = RasterStream(state, 8);
@@ -60,8 +63,9 @@ namespace engine::script {
 			const rk::Bytes kinds = RasterStream(state, 10);
 			const double cell = luaL_checknumber(state, 11);
 			const bool channels = lua_toboolean(state, 12) != 0;
-			const std::optional<bool> touched =
-				rk::Capsules(pixels, width, height, tile, mesh, streams, values, capsules, count, kinds, cell, channels);
+			const std::optional<bool> touched = rk::Capsules(
+				pixels, width, height, tile, mesh, streams, values, capsules, count, kinds, cell, channels
+			);
 			if (touched)
 				lua_pushboolean(state, *touched);
 			else

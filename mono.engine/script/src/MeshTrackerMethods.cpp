@@ -44,8 +44,10 @@ namespace engine::script {
 		// A child of the tracker, made as `Instance.new` would make it here.
 		ecs::Entity Child(ScriptCall &call, const char *className) {
 			const bool client = call.Role().Client && !call.Role().Server;
-			const InstanceCreateResult made = CreateScriptInstance(call.World(), className, call.Subject(), client);
-			if (made.Instance == ecs::NULL_ENTITY) call.Raise((std::string("could not create a ") + className).c_str());
+			const InstanceCreateResult made =
+				CreateScriptInstance(call.World(), className, call.Subject(), client);
+			if (made.Instance == ecs::NULL_ENTITY)
+				call.Raise((std::string("could not create a ") + className).c_str());
 			return made.Instance;
 		}
 
@@ -95,14 +97,17 @@ namespace engine::script {
 	void TrackerTrackSurface(ScriptCall &call) {
 		const scene::MeshTracker &tracker = RequireTracker(call, "TrackSurface");
 		const double count = call.AsNumber(0);
-		if (!(count >= 0) || count > 10000 || std::floor(count) != count) call.Raise("TrackSurface's count is 0 to 10000");
+		if (!(count >= 0) || count > 10000 || std::floor(count) != count)
+			call.Raise("TrackSurface's count is 0 to 10000");
 		const uint32_t seed = call.IsNil(1) ? 0u : uint32_t(call.AsNumber(1));
 		const ecs::Entity mesh = tracker.Mesh;
 		scene::MeshTopology topology;
-		if (!scene::TopologyOf(call.World(), mesh, topology)) call.Raise("TrackSurface: the mesh has no geometry here");
+		if (!scene::TopologyOf(call.World(), mesh, topology))
+			call.Raise("TrackSurface: the mesh has no geometry here");
 		const core::mesh_ops::Mesh shape{topology.Positions, topology.Indices};
 		std::vector<ecs::Entity> made;
-		for (const core::mesh_ops::SurfacePoint &point : core::mesh_ops::Scatter(shape, uint32_t(count), seed)) {
+		for (const core::mesh_ops::SurfacePoint &point :
+			 core::mesh_ops::Scatter(shape, uint32_t(count), seed)) {
 			const ecs::Entity tracked = Child(call, "TrackedTriangle");
 			auto *row = call.World().GetMutable<scene::TrackedTriangle>(tracked);
 			row->Triangle = int32_t(point.Triangle);
@@ -115,7 +120,9 @@ namespace engine::script {
 	void TrackerRaycastMesh(ScriptCall &call) {
 		const scene::MeshTracker &tracker = RequireTracker(call, "RaycastMesh");
 		const float limit = call.IsNil(2) ? INFINITY : float(call.AsNumber(2));
-		const auto hit = scene::RaycastMesh(call.World(), tracker.Mesh, VectorArgument(call, 0), VectorArgument(call, 1), limit);
+		const auto hit = scene::RaycastMesh(
+			call.World(), tracker.Mesh, VectorArgument(call, 0), VectorArgument(call, 1), limit
+		);
 		if (!hit) {
 			call.ReturnNil();
 			return;
@@ -168,7 +175,8 @@ namespace engine::script {
 		const scene::MeshTracker &tracker = RequireTracker(call, "GetTriangleVertices");
 		const int32_t triangle = Index(call, 0, "triangle");
 		scene::MeshTopology topology;
-		if (!scene::TopologyOf(call.World(), tracker.Mesh, topology) || size_t(triangle) * 3 + 2 >= topology.Indices.size()) {
+		if (!scene::TopologyOf(call.World(), tracker.Mesh, topology) ||
+			size_t(triangle) * 3 + 2 >= topology.Indices.size()) {
 			call.ReturnNil();
 			return;
 		}

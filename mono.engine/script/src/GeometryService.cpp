@@ -49,7 +49,8 @@ namespace engine::script {
 			if (value.Tag != ValueTag::Array || value.Items.size() > MAXIMUM_VERTICES)
 				call.Raise((std::string(what) + " must be an array of Vector3").c_str());
 			for (const ScriptValue &item : value.Items) {
-				if (item.Tag != ValueTag::Vector3) call.Raise((std::string(what) + " must be an array of Vector3").c_str());
+				if (item.Tag != ValueTag::Vector3)
+					call.Raise((std::string(what) + " must be an array of Vector3").c_str());
 				out.push_back(item.Vector);
 			}
 			return out;
@@ -65,7 +66,8 @@ namespace engine::script {
 			mesh.Positions = Points(call, *positions, "Positions");
 			if (indices->Tag == ValueTag::Array) {
 				for (const ScriptValue &item : indices->Items) {
-					if (item.Tag != ValueTag::Number || item.Number < 0 || std::floor(item.Number) != item.Number)
+					if (item.Tag != ValueTag::Number || item.Number < 0 ||
+						std::floor(item.Number) != item.Number)
 						call.Raise("Indices must be whole numbers from 0");
 					mesh.Indices.push_back(uint32_t(item.Number));
 				}
@@ -115,7 +117,10 @@ namespace engine::script {
 		}
 
 		void Stitch(ScriptCall &call) {
-			ReturnMesh(call, ops::Stitch(Points(call, Argument(call, 0), "loop"), Points(call, Argument(call, 1), "loop")));
+			ReturnMesh(
+				call,
+				ops::Stitch(Points(call, Argument(call, 0), "loop"), Points(call, Argument(call, 1), "loop"))
+			);
 		}
 
 		void Merge(ScriptCall &call) {
@@ -130,10 +135,14 @@ namespace engine::script {
 			int axis = 0;
 			if (!call.IsNil(1)) {
 				const std::string name = call.AsString(1);
-				if (name == "X") axis = 0;
-				else if (name == "Y") axis = 1;
-				else if (name == "Z") axis = 2;
-				else call.Raise("Mirror's axis is \"X\", \"Y\" or \"Z\"");
+				if (name == "X")
+					axis = 0;
+				else if (name == "Y")
+					axis = 1;
+				else if (name == "Z")
+					axis = 2;
+				else
+					call.Raise("Mirror's axis is \"X\", \"Y\" or \"Z\"");
 			}
 			ReturnMesh(call, ops::Mirror(MeshArgument(call, 0), axis));
 		}
@@ -151,8 +160,10 @@ namespace engine::script {
 			ScriptValue out(ValueTag::Array);
 			for (const ops::SurfacePoint &p : ops::Scatter(mesh, uint32_t(count), seed)) {
 				const Vector3 position = core::geometry::Evaluate(
-					mesh.Positions[mesh.Indices[p.Triangle * 3]], mesh.Positions[mesh.Indices[p.Triangle * 3 + 1]],
-					mesh.Positions[mesh.Indices[p.Triangle * 3 + 2]], p.Weights
+					mesh.Positions[mesh.Indices[p.Triangle * 3]],
+					mesh.Positions[mesh.Indices[p.Triangle * 3 + 1]],
+					mesh.Positions[mesh.Indices[p.Triangle * 3 + 2]],
+					p.Weights
 				);
 				ScriptValue row(ValueTag::Map), at(ValueTag::Vector3);
 				at.Vector = position;
@@ -169,7 +180,8 @@ namespace engine::script {
 		void ApplyTo(ScriptCall &call) {
 			const ops::Mesh mesh = MeshArgument(call, 0);
 			const ecs::Entity target = call.AsInstance(1);
-			if (call.World().Get<scene::EditableMesh>(target) == nullptr) call.Raise("ApplyTo needs an EditableMesh");
+			if (call.World().Get<scene::EditableMesh>(target) == nullptr)
+				call.Raise("ApplyTo needs an EditableMesh");
 			scene::EditableMeshGeometry geometry;
 			geometry.Positions = mesh.Positions;
 			geometry.Normals.assign(mesh.Positions.size(), Vector3(0, 1, 0));
@@ -178,7 +190,8 @@ namespace engine::script {
 			geometry.Alphas.assign(mesh.Positions.size(), 1.0f);
 			geometry.Indices = mesh.Indices;
 			const auto result = scene::ReplaceEditableMesh(call.World(), target, std::move(geometry));
-			const bool ok = result == scene::EditableMeshCommit::Applied || result == scene::EditableMeshCommit::Unchanged;
+			const bool ok = result == scene::EditableMeshCommit::Applied ||
+							result == scene::EditableMeshCommit::Unchanged;
 			if (ok) (void)scene::RecalculateEditableMeshNormals(call.World(), target);
 			call.ReturnBoolean(ok);
 		}

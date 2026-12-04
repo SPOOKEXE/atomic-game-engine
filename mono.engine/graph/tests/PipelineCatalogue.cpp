@@ -164,30 +164,11 @@ TEST_CASE("every output can land somewhere", "[graph][catalogue]") {
 TEST_CASE("the default PBR frame's kinds and material ports are registered", "[graph][catalogue]") {
 	Kinds();
 	for (const char *name :
-		 {"world",
-		  "shadow",
-		  "camera",
-		  "last-frame",
-		  "entities",
-		  "cull-frustum",
-		  "order-draw",
-		  "mesh-residency",
-		  "delta-upload",
-		  "select-lod",
-		  "mirror-capture",
-		  "gbuffer",
-		  "depth-linearise",
-		  "ssao",
-		  "deferred-lighting",
-		  "shader-lenses",
-		  "bloom",
-		  "tonemap",
-		  "mirror-overlay",
-		  "transparent",
-		  "present",
-		  "overlay",
-		  "interface",
-		  "output-image"}) {
+		 {"world",			"shadow",	  "camera",			 "last-frame",	   "entities",
+		  "cull-frustum",	"order-draw", "mesh-residency",	 "delta-upload",   "select-lod",
+		  "mirror-capture", "gbuffer",	  "depth-linearise", "ssao",		   "deferred-lighting",
+		  "shader-lenses",	"bloom",	  "tonemap",		 "mirror-overlay", "transparent",
+		  "present",		"overlay",	  "interface",		 "output-image"}) {
 		INFO("kind: " << name);
 		CHECK(NodeCatalogue::Find(Name(name)) != nullptr);
 	}

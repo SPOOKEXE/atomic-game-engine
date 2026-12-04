@@ -194,7 +194,8 @@ namespace engine::scene {
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
 				const auto size = *static_cast<const core::Vector3 *>(value);
 				for (const float component : {size.X, size.Y, size.Z})
-					if (!std::isfinite(component) || component <= 0.0f || component > MAXIMUM_SIZE) return false;
+					if (!std::isfinite(component) || component <= 0.0f || component > MAXIMUM_SIZE)
+						return false;
 				Wormhole *mouth = store.GetMutable<Wormhole>(instance);
 				if (mouth == nullptr) return false;
 				mouth->Size = size;
@@ -269,14 +270,17 @@ namespace engine::scene {
 				.Softness = float(shape.Softness),
 				.LensRadius = float(wormhole::LensBound(shape, shaper.LensRadius)),
 				.Shape = shaper.Shape,
-				.RemoteSide = nearNames ? uint8_t(1) : farNames ? uint8_t(0) : WORMHOLE_LOCAL_PAIR,
+				.RemoteSide = nearNames	 ? uint8_t(1)
+							  : farNames ? uint8_t(0)
+										 : WORMHOLE_LOCAL_PAIR,
 				.RemoteWorld = nearNames ? mouth->DestinationWorld : far->DestinationWorld,
 			};
 		}
 		return count;
 	}
 
-	bool WormholeEyeOf(const WormholeRider &rider, std::span<const WormholeState> pairs, WormholeEyeState &eye) {
+	bool
+	WormholeEyeOf(const WormholeRider &rider, std::span<const WormholeState> pairs, WormholeEyeState &eye) {
 		for (size_t index = 0; index < pairs.size(); ++index) {
 			if (pairs[index].EntityA != rider.MouthA.Id || pairs[index].EntityB != rider.MouthB.Id) continue;
 			eye.Inside = true;
@@ -326,7 +330,8 @@ namespace engine::scene {
 		mutableStore.Each<const WormholeRiding>([&](ecs::Entity entity, const WormholeRiding &riding) {
 			if (count == riders.size() || store.Has<WormholeRider>(entity)) return;
 			for (size_t index = 0; index < pairs.size(); ++index) {
-				if (pairs[index].EntityA != riding.MouthA.Id || pairs[index].EntityB != riding.MouthB.Id) continue;
+				if (pairs[index].EntityA != riding.MouthA.Id || pairs[index].EntityB != riding.MouthB.Id)
+					continue;
 				WormholeRiderState &state = riders[count++];
 				state.Entity = entity.Id;
 				state.Pair = static_cast<uint32_t>(index);
@@ -348,7 +353,8 @@ namespace engine::scene {
 		// also scaled by its own reflection sign; that keeps the trip rotation
 		// and the steering map unchanged.
 		void SwapSides(double position[4], double direction[4], double axes[12], WormholeShape shape) {
-			const wormhole::Double3 reflect = wormhole::ChartReflection(static_cast<wormhole::ShapeKind>(shape));
+			const wormhole::Double3 reflect =
+				wormhole::ChartReflection(static_cast<wormhole::ShapeKind>(shape));
 			const double signs[3] = {reflect.X, reflect.Y, reflect.Z};
 			const auto flip = [&](double *vector, double scale) {
 				for (size_t index = 0; index < 3; ++index)
@@ -362,13 +368,20 @@ namespace engine::scene {
 		}
 
 		bool FiniteAll(std::span<const double> values) {
-			return std::all_of(values.begin(), values.end(), [](double value) { return std::isfinite(value); });
+			return std::all_of(values.begin(), values.end(), [](double value) {
+				return std::isfinite(value);
+			});
 		}
 
 		void WriteCFrame(core::ByteWriter &writer, const core::CFrame &frame) {
 			for (const float value :
-				 {frame.Position.X, frame.Position.Y, frame.Position.Z, frame.QuaternionX, frame.QuaternionY,
-				  frame.QuaternionZ, frame.QuaternionW})
+				 {frame.Position.X,
+				  frame.Position.Y,
+				  frame.Position.Z,
+				  frame.QuaternionX,
+				  frame.QuaternionY,
+				  frame.QuaternionZ,
+				  frame.QuaternionW})
 				writer.WriteFloat(value);
 		}
 
@@ -528,16 +541,21 @@ namespace engine::scene {
 		carry.Offered = reader.ReadBool();
 		carry.WasSimulated = reader.ReadBool();
 		carry.HadMotion = reader.ReadBool();
-		const float lengths[] = {carry.Size.X, carry.Size.Y, carry.Size.Z, carry.Depth, carry.Squash, carry.Softness};
+		const float lengths[] = {
+			carry.Size.X, carry.Size.Y, carry.Size.Z, carry.Depth, carry.Squash, carry.Softness
+		};
 		if (reader.Failed() || shape >= SHAPE_NAMES.size() ||
 			kind > static_cast<uint8_t>(WormholeRiderKind::Character) || carry.EntrySide > 1 ||
 			carry.AuthoritySide > 1 || !FiniteAll(carry.Position) || !FiniteAll(carry.Direction) ||
 			!FiniteAll(carry.Axes) || !std::isfinite(carry.Speed) || carry.Speed < 0.0 ||
 			!FiniteFrame(carry.Entry) || !FiniteFrame(carry.SourceMouth) ||
-			std::any_of(std::begin(lengths), std::end(lengths), [](float value) {
-				return !std::isfinite(value) || value < 0.0f;
-			}) ||
-			!std::isfinite(carry.Angular.X) || !std::isfinite(carry.Angular.Y) || !std::isfinite(carry.Angular.Z))
+			std::any_of(
+				std::begin(lengths),
+				std::end(lengths),
+				[](float value) { return !std::isfinite(value) || value < 0.0f; }
+			) ||
+			!std::isfinite(carry.Angular.X) || !std::isfinite(carry.Angular.Y) ||
+			!std::isfinite(carry.Angular.Z))
 			return false;
 		carry.Shape = static_cast<WormholeShape>(shape);
 		carry.Kind = static_cast<WormholeRiderKind>(kind);
@@ -660,7 +678,8 @@ namespace engine::scene {
 			store.Remove<Simulated>(entity);
 		}
 		const uint8_t side = rider.Position[3] < 0.0 ? 0 : 1;
-		const core::CFrame *placed = store.Get<Transform>(entity) ? &store.Get<Transform>(entity)->Frame : nullptr;
+		const core::CFrame *placed =
+			store.Get<Transform>(entity) ? &store.Get<Transform>(entity)->Frame : nullptr;
 		const core::CFrame frame(
 			ChartToWorld(*pair, side, rider.Position), placed ? placed->Rotation() : glm::quat{1, 0, 0, 0}
 		);

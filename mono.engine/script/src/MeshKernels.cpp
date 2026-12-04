@@ -411,8 +411,16 @@ namespace engine::script::mesh_kernels {
 	}
 
 	bool Interleave(
-		Bytes out, const Field &to, ConstBytes input, const Field &from, uint32_t components, uint32_t count,
-		std::optional<ConstBytes> indices, uint64_t indexOffset, double multiply, double divide
+		Bytes out,
+		const Field &to,
+		ConstBytes input,
+		const Field &from,
+		uint32_t components,
+		uint32_t count,
+		std::optional<ConstBytes> indices,
+		uint64_t indexOffset,
+		double multiply,
+		double divide
 	) {
 		if (count == 0 || components == 0) return true;
 		const uint64_t toWidth = Width(to.Type), fromWidth = Width(from.Type);
@@ -440,14 +448,24 @@ namespace engine::script::mesh_kernels {
 			const std::byte *source = input.data() + from.Offset + row * from.Stride;
 			std::byte *target = out.data() + to.Offset + r * to.Stride;
 			for (uint64_t k = 0; k < components; ++k)
-				Write(target + k * toWidth, to.Type, Read(source + k * fromWidth, from.Type) * multiply / divide);
+				Write(
+					target + k * toWidth, to.Type, Read(source + k * fromWidth, from.Type) * multiply / divide
+				);
 		}
 		return true;
 	}
 
 	bool InnerDepth(
-		Bytes out, ConstBytes positions, ConstBytes normals, ConstBytes triangles, uint32_t triangleCount,
-		uint32_t vertexCount, ConstBytes starts, double limit, double cell, double inset
+		Bytes out,
+		ConstBytes positions,
+		ConstBytes normals,
+		ConstBytes triangles,
+		uint32_t triangleCount,
+		uint32_t vertexCount,
+		ConstBytes starts,
+		double limit,
+		double cell,
+		double inset
 	) {
 		if (!(cell > 0.0)) return false;
 		const uint64_t n = vertexCount;
@@ -463,7 +481,9 @@ namespace engine::script::mesh_kernels {
 		for (uint64_t i = 0; i < uint64_t(triangleCount) * 3; ++i)
 			if (tri[i] >= n) return false;
 
-		auto key = [](int64_t ix, int64_t iy, int64_t iz) { return (ix + 512) + (iy + 512) * 1024 + (iz + 512) * 1048576; };
+		auto key = [](int64_t ix, int64_t iy, int64_t iz) {
+			return (ix + 512) + (iy + 512) * 1024 + (iz + 512) * 1048576;
+		};
 		std::unordered_map<int64_t, std::vector<uint32_t>> grid;
 		for (uint32_t t = 0; t < triangleCount; ++t) {
 			const uint32_t a = tri[t * 3], b = tri[t * 3 + 1], c = tri[t * 3 + 2];
@@ -473,9 +493,13 @@ namespace engine::script::mesh_kernels {
 				lo[k] = std::min({va, vb, vc});
 				hi[k] = std::max({va, vb, vc});
 			}
-			for (int64_t ix = int64_t(std::floor(lo[0] / cell)); ix <= int64_t(std::floor(hi[0] / cell)); ++ix)
-				for (int64_t iy = int64_t(std::floor(lo[1] / cell)); iy <= int64_t(std::floor(hi[1] / cell)); ++iy)
-					for (int64_t iz = int64_t(std::floor(lo[2] / cell)); iz <= int64_t(std::floor(hi[2] / cell)); ++iz)
+			for (int64_t ix = int64_t(std::floor(lo[0] / cell)); ix <= int64_t(std::floor(hi[0] / cell));
+				 ++ix)
+				for (int64_t iy = int64_t(std::floor(lo[1] / cell)); iy <= int64_t(std::floor(hi[1] / cell));
+					 ++iy)
+					for (int64_t iz = int64_t(std::floor(lo[2] / cell));
+						 iz <= int64_t(std::floor(hi[2] / cell));
+						 ++iz)
 						grid[key(ix, iy, iz)].push_back(t);
 		}
 
@@ -483,7 +507,8 @@ namespace engine::script::mesh_kernels {
 		std::vector<uint8_t> seen(triangleCount, 0);
 		std::vector<uint32_t> marked;
 		for (uint32_t v = 0; v < vertexCount; ++v) {
-			const double dx = -double(normal[v * 3]), dy = -double(normal[v * 3 + 1]), dz = -double(normal[v * 3 + 2]);
+			const double dx = -double(normal[v * 3]), dy = -double(normal[v * 3 + 1]),
+						 dz = -double(normal[v * 3 + 2]);
 			// Start just inside so the vertex's own triangles are not hit.
 			const double ox = double(p[v * 3]) + dx * inset, oy = double(p[v * 3 + 1]) + dy * inset,
 						 oz = double(p[v * 3 + 2]) + dz * inset;
@@ -495,7 +520,11 @@ namespace engine::script::mesh_kernels {
 			const double from = start[v] >= float(limit) ? best : double(start[v]);
 			for (double s = from; s < best; s += cell * 0.5) {
 				const double px = ox + dx * s, py = oy + dy * s, pz = oz + dz * s;
-				const auto found = grid.find(key(int64_t(std::floor(px / cell)), int64_t(std::floor(py / cell)), int64_t(std::floor(pz / cell))));
+				const auto found = grid.find(
+					key(int64_t(std::floor(px / cell)),
+						int64_t(std::floor(py / cell)),
+						int64_t(std::floor(pz / cell)))
+				);
 				if (found == grid.end()) continue;
 				for (const uint32_t t : found->second) {
 					if (seen[t]) continue;

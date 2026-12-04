@@ -7,7 +7,6 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
-
 #include <glm/gtc/quaternion.hpp>
 
 #include <cmath>
@@ -79,7 +78,8 @@ TEST_CASE("a FABRIK bend limit holds every joint inside its cone", "[kinematics]
 	options.MaxBend = {-1, 0.2f, 0.2f};
 	const kin::FabrikResult result = kin::Fabrik(joints, Vector3(0, 0.5f, 0), options);
 	for (size_t i = 1; i + 1 < result.Joints.size(); ++i) {
-		const Vector3 in = result.Joints[i] - result.Joints[i - 1], out = result.Joints[i + 1] - result.Joints[i];
+		const Vector3 in = result.Joints[i] - result.Joints[i - 1],
+					  out = result.Joints[i + 1] - result.Joints[i];
 		CHECK(in.Angle(out) <= 0.2f + 1e-3f);
 	}
 }

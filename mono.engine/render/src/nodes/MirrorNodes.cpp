@@ -1100,9 +1100,10 @@ namespace engine::render {
 					}
 
 					const SurfaceView *view = viewOf[index];
-					const uint32_t query = measure && view != nullptr
-											   ? visibility.Open(command, int16_t(index), view->PaneCentre, view->PaneNormal)
-											   : SurfaceOcclusion::QUERIES;
+					const uint32_t query =
+						measure && view != nullptr
+							? visibility.Open(command, int16_t(index), view->PaneCentre, view->PaneNormal)
+							: SurfaceOcclusion::QUERIES;
 					result.DrawCalls += State->DrawSlots(
 						command,
 						pass,

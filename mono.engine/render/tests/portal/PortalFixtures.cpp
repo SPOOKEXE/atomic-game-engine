@@ -1391,9 +1391,7 @@ TEST_CASE("device particles reach mirror captures", "[render][gpu][surface-parti
 	// pane pixels.
 	for (uint32_t sample = 0; sample < 64; ++sample) {
 		const core::Vector3 position{
-			static_cast<float>(sample % 8) * .16f - .56f,
-			.44f + static_cast<float>(sample / 8) * .16f,
-			6.0f
+			static_cast<float>(sample % 8) * .16f - .56f, .44f + static_cast<float>(sample / 8) * .16f, 6.0f
 		};
 		field.SpawnSamples.push_back({position, 15, {}, 0});
 	}

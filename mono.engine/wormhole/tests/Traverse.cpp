@@ -24,7 +24,9 @@ namespace {
 	}
 }
 
-TEST_CASE("A doorway captures only through its opening, and its frame covers every bent point past its clearance") {
+TEST_CASE(
+	"A doorway captures only through its opening, and its frame covers every bent point past its clearance"
+) {
 	const std::array<WormholeShape, 3> doors{
 		WormholeShape{.Kind = ShapeKind::Disc, .Size = {0.6, 0.6, 0.03}, .Depth = 0.15, .Softness = 0.05},
 		WormholeShape{.Kind = ShapeKind::Box, .Size = {0.6, 0.4, 0.03}, .Depth = 0.15, .Softness = 0.05},
@@ -50,7 +52,8 @@ TEST_CASE("A doorway captures only through its opening, and its frame covers eve
 				Double3 point{std::cos(angle), std::sin(angle), 0.0};
 				// March outward from the centre to the outline, then past it.
 				double reach = 0.0;
-				while (OpeningDistance(door, point.X * reach, point.Y * reach) < 0.0) reach += 1e-3;
+				while (OpeningDistance(door, point.X * reach, point.Y * reach) < 0.0)
+					reach += 1e-3;
 				point = point * (reach + out);
 				if (out < clearance + 2e-3) continue;
 				const bool bent = ShapeDistance(door, point) <= EffectiveSoftness(door);
@@ -69,7 +72,9 @@ TEST_CASE("A doorway captures only through its opening, and its frame covers eve
 }
 
 TEST_CASE("Carried axes stay orthonormal and come out reflected on the far sheet") {
-	const WormholeShape shape{.Kind = ShapeKind::Sphere, .Size = {0.6, 0.6, 0.6}, .Depth = 0.15, .Softness = 0.05};
+	const WormholeShape shape{
+		.Kind = ShapeKind::Sphere, .Size = {0.6, 0.6, 0.6}, .Depth = 0.15, .Softness = 0.05
+	};
 	std::optional<WormholeRider> rider = EnterRider(shape, MouthSide::A, {0.0, 0.0, -0.7}, {0.0, 0.0, 2.0});
 	REQUIRE(rider);
 	RiderAxes axes;
@@ -90,7 +95,9 @@ TEST_CASE("Carried axes stay orthonormal and come out reflected on the far sheet
 }
 
 TEST_CASE("A rider looks smaller the deeper it is in the throat, and real size on a flat sheet") {
-	const WormholeShape shape{.Kind = ShapeKind::Sphere, .Size = {1.0, 1.0, 1.0}, .Depth = 0.25, .Softness = 0.1};
+	const WormholeShape shape{
+		.Kind = ShapeKind::Sphere, .Size = {1.0, 1.0, 1.0}, .Depth = 0.25, .Softness = 0.1
+	};
 	const double depth = EffectiveDepth(shape);
 	CHECK(ApparentScale(shape, {2.0, 0.0, 0.0, -depth}) == 1.0);
 	CHECK(ApparentScale(shape, {2.0, 0.0, 0.0, depth * 1.5}) == 1.0);

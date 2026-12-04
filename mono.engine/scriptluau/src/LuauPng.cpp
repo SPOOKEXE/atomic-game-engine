@@ -52,10 +52,13 @@ namespace engine::script {
 			return 2;
 		}
 
-		int PushEncoded(lua_State *state, uint32_t width, uint32_t height, std::span<const std::byte> pixels, int level) {
+		int PushEncoded(
+			lua_State *state, uint32_t width, uint32_t height, std::span<const std::byte> pixels, int level
+		) {
 			std::vector<std::byte> encoded;
 			std::string failure;
-			if (!ic::EncodePng(width, height, pixels, encoded, failure, level, LIMITS)) return Refuse(state, failure);
+			if (!ic::EncodePng(width, height, pixels, encoded, failure, level, LIMITS))
+				return Refuse(state, failure);
 			std::memcpy(lua_newbuffer(state, encoded.size()), encoded.data(), encoded.size());
 			return 1;
 		}
@@ -65,7 +68,9 @@ namespace engine::script {
 			size_t length = 0;
 			const void *data = luaL_checkbuffer(state, 1, &length);
 			std::string failure;
-			if (ic::Decode({static_cast<const std::byte *>(data), length}, ic::Format::Png, image, failure, LIMITS))
+			if (ic::Decode(
+					{static_cast<const std::byte *>(data), length}, ic::Format::Png, image, failure, LIMITS
+				))
 				return true;
 			Refuse(state, failure);
 			return false;
@@ -75,7 +80,11 @@ namespace engine::script {
 			size_t length = 0;
 			const void *data = luaL_checkbuffer(state, 1, &length);
 			return PushEncoded(
-				state, Extent(state, 2), Extent(state, 3), {static_cast<const std::byte *>(data), length}, Level(state, 4)
+				state,
+				Extent(state, 2),
+				Extent(state, 3),
+				{static_cast<const std::byte *>(data), length},
+				Level(state, 4)
 			);
 		}
 
@@ -92,7 +101,8 @@ namespace engine::script {
 			luaL_checktype(state, 1, LUA_TTABLE);
 			const uint32_t width = Extent(state, 2), height = Extent(state, 3);
 			const size_t count = size_t(width) * height * 4;
-			if (size_t(lua_objlen(state, 1)) != count) luaL_argerrorL(state, 1, "expected width * height * 4 values");
+			if (size_t(lua_objlen(state, 1)) != count)
+				luaL_argerrorL(state, 1, "expected width * height * 4 values");
 			std::vector<std::byte> pixels(count);
 			for (size_t i = 0; i < count; ++i) {
 				lua_rawgeti(state, 1, int(i + 1));
@@ -132,11 +142,13 @@ namespace engine::script {
 					luaL_argerrorL(state, 1, "expected every row as long as the first");
 				for (size_t x = 0; x < width; ++x) {
 					lua_rawgeti(state, -1, int(x + 1));
-					if (!lua_istable(state, -1)) luaL_argerrorL(state, 1, "expected each pixel as {r, g, b, a?}");
+					if (!lua_istable(state, -1))
+						luaL_argerrorL(state, 1, "expected each pixel as {r, g, b, a?}");
 					for (int k = 0; k < 4; ++k) {
 						lua_rawgeti(state, -1, k + 1);
 						const size_t at = (y * width + x) * 4 + k;
-						pixels[at] = std::byte(k == 3 && lua_isnil(state, -1) ? uint8_t(255) : Byte(state, -1));
+						pixels[at] =
+							std::byte(k == 3 && lua_isnil(state, -1) ? uint8_t(255) : Byte(state, -1));
 						lua_pop(state, 1);
 					}
 					lua_pop(state, 1);

@@ -2,10 +2,10 @@
 // router's pointer and command input like a real frame, and the overlay the
 // compile draws for it.
 
+#include "NodeCanvasScene.hpp"
+
 #include <engine/core/Paths.hpp>
 #include <engine/testing/Suite.hpp>
-
-#include "NodeCanvasScene.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -86,7 +86,10 @@ TEST_CASE("a selected node draws an outline and paints over its siblings", "[gui
 	CHECK(X(scene, scene.Sink) == Approx(120.0f));
 }
 
-TEST_CASE("a Shift drag on empty canvas selects a box, and the selection moves together", "[gui][nodecanvas][editing]") {
+TEST_CASE(
+	"a Shift drag on empty canvas selects a box, and the selection moves together",
+	"[gui][nodecanvas][editing]"
+) {
 	Scene scene;
 	// The box is drawn while it is swept.
 	scene.Send(20.0f, 20.0f, false, Keys{.Shift = true});
@@ -111,7 +114,9 @@ TEST_CASE("a Shift drag on empty canvas selects a box, and the selection moves t
 	CHECK(Y(scene, scene.Sink) == Approx(70.0f));
 }
 
-TEST_CASE("Delete removes the selection and its wires, and undo and redo replay it", "[gui][nodecanvas][editing]") {
+TEST_CASE(
+	"Delete removes the selection and its wires, and undo and redo replay it", "[gui][nodecanvas][editing]"
+) {
 	Scene scene;
 	scene.Link();
 	scene.Drag({100.0f, 95.0f}, {120.0f, 95.0f});
@@ -186,7 +191,9 @@ TEST_CASE("Copy and Paste place the copies at the pointer", "[gui][nodecanvas][e
 	CHECK(scene.Nodes() == 4);
 }
 
-TEST_CASE("Escape puts a drag back and the keyboard leaves with a press elsewhere", "[gui][nodecanvas][editing]") {
+TEST_CASE(
+	"Escape puts a drag back and the keyboard leaves with a press elsewhere", "[gui][nodecanvas][editing]"
+) {
 	Scene scene;
 	scene.Send(100.0f, 95.0f, false);
 	scene.Send(100.0f, 95.0f, true);
@@ -225,7 +232,9 @@ TEST_CASE("a wire dropped on empty canvas asks for the insert menu", "[gui][node
 	CHECK(scene.Links() == 0);
 }
 
-TEST_CASE("the secondary button pans by dragging and asks for the menu by clicking", "[gui][nodecanvas][editing]") {
+TEST_CASE(
+	"the secondary button pans by dragging and asks for the menu by clicking", "[gui][nodecanvas][editing]"
+) {
 	Scene scene("number", 2.0f);
 	scene.Drag({500.0f, 300.0f}, {450.0f, 280.0f}, Keys{.Secondary = true});
 	CHECK(scene.Data.Get<NodeCanvas>(scene.Canvas)->Pan.X == Approx(25.0f));
@@ -346,7 +355,10 @@ TEST_CASE("nodes land on the grid when the canvas snaps", "[gui][nodecanvas][edi
 	CHECK(Y(scene, scene.Source) == Approx(64.0f));
 }
 
-TEST_CASE("a drag held at the canvas edge scrolls the canvas and keeps the node under the pointer", "[gui][nodecanvas][editing]") {
+TEST_CASE(
+	"a drag held at the canvas edge scrolls the canvas and keeps the node under the pointer",
+	"[gui][nodecanvas][editing]"
+) {
 	Scene scene;
 	scene.Send(100.0f, 95.0f, false);
 	scene.Send(100.0f, 95.0f, true);
@@ -392,7 +404,8 @@ TEST_CASE("a node's state, progress and status text draw over it", "[gui][nodeca
 					 command.Bounds.Height() == Approx(3.0f) && command.Bounds.Width() == Approx(49.0f);
 		  }) == 1);
 	CHECK(CountWhere(scene, [&](const DrawCommand &command) {
-			  return command.Kind == DrawKind::Text && command.Source == scene.Source && command.Text == "boom";
+			  return command.Kind == DrawKind::Text && command.Source == scene.Source &&
+					 command.Text == "boom";
 		  }) == 1);
 	// Idle with no progress or text draws no bar and no line.
 	scene.Data.Set(scene.Source, NodeCanvasNodeStatus{});
@@ -481,7 +494,9 @@ TEST_CASE("text inside a zoomed canvas is shaped at the zoomed size", "[gui][nod
 	CHECK(shrunkSize > 0);
 }
 
-TEST_CASE("a node laid out past the canvas edge draws once it is panned into view", "[gui][nodecanvas][editing]") {
+TEST_CASE(
+	"a node laid out past the canvas edge draws once it is panned into view", "[gui][nodecanvas][editing]"
+) {
 	Scene scene;
 	scene.Box(scene.Sink, 900.0f, 50.0f, 100.0f, 60.0f);
 	NodeCanvas view = *scene.Data.Get<NodeCanvas>(scene.Canvas);
@@ -500,7 +515,9 @@ TEST_CASE("a node laid out past the canvas edge draws once it is panned into vie
 	CHECK(scene.Selection() == std::vector<Entity>{scene.Sink});
 }
 
-TEST_CASE("an interface scale changes where nodes show, not how far they move", "[gui][nodecanvas][editing]") {
+TEST_CASE(
+	"an interface scale changes where nodes show, not how far they move", "[gui][nodecanvas][editing]"
+) {
 	Scene scene;
 	scene.Request.Display.Width = 1600.0f;
 	scene.Request.Display.Height = 1200.0f;
@@ -541,7 +558,9 @@ namespace {
 	}
 }
 
-TEST_CASE("undo copies are bounded and released with their canvas or their router", "[gui][nodecanvas][editing]") {
+TEST_CASE(
+	"undo copies are bounded and released with their canvas or their router", "[gui][nodecanvas][editing]"
+) {
 	Scene scene;
 	scene.Click(100.0f, 95.0f);
 	// Each duplicate keeps a copy to redo it with; the oldest edits go past the budget.

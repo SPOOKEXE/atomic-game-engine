@@ -44,8 +44,6 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Wire.hpp>
-#include <engine/scene/portals/Wormhole.hpp>
-#include <iostream>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/characters/Animation.hpp>
@@ -56,6 +54,7 @@
 #include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
@@ -76,6 +75,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <string_view>
 #include <vector>
 
@@ -1368,7 +1368,8 @@ TEST_CASE("the panels render a real tick's data", "[demo]") {
 	CHECK(hasTiming("sync-rendered-tick"));
 	CHECK(hasTiming("scene.world-membership"));
 	CHECK(hasTiming("scene.world-membership.late"));
-	for (const auto name : {"wormhole.frames", "wormhole.ride", "wormhole.camera", "deform.cloth", "deform.softbody"}) {
+	for (const auto name :
+		 {"wormhole.frames", "wormhole.ride", "wormhole.camera", "deform.cloth", "deform.softbody"}) {
 		CAPTURE(name);
 		CHECK(hasTiming(name));
 	}

@@ -55,6 +55,11 @@ TEST_CASE("both languages solve chains with the same answers", "[scripting][kine
 }
 
 TEST_CASE("an unknown option raises", "[scripting][kinematics]") {
-	CHECK(Answer(Language::Luau, "KinematicsService:Fabrik({Vector3.new(), Vector3.new(0, 1, 0)}, Vector3.new(), {Wobble = 1})")
-			  .find("Wobble") != std::string::npos);
+	CHECK(
+		Answer(
+			Language::Luau,
+			"KinematicsService:Fabrik({Vector3.new(), Vector3.new(0, 1, 0)}, Vector3.new(), {Wobble = 1})"
+		)
+			.find("Wobble") != std::string::npos
+	);
 }

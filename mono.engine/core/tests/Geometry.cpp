@@ -33,7 +33,9 @@ namespace {
 	struct Grid {
 		std::vector<float> Positions;
 		std::vector<uint32_t> Triangles;
-		uint32_t Count() const { return uint32_t(Triangles.size() / 3); }
+		uint32_t Count() const {
+			return uint32_t(Triangles.size() / 3);
+		}
 		Vector3 Corner(uint32_t t, uint32_t k) const {
 			const uint32_t v = Triangles[t * 3 + k];
 			return {Positions[v * 3], Positions[v * 3 + 1], Positions[v * 3 + 2]};
@@ -44,7 +46,9 @@ namespace {
 		Grid grid;
 		for (uint32_t z = 0; z < side; ++z)
 			for (uint32_t x = 0; x < side; ++x)
-				grid.Positions.insert(grid.Positions.end(), {float(x), float((x * 7 + z * 13) % 5) * 0.1f, float(z)});
+				grid.Positions.insert(
+					grid.Positions.end(), {float(x), float((x * 7 + z * 13) % 5) * 0.1f, float(z)}
+				);
 		for (uint32_t z = 0; z + 1 < side; ++z) {
 			for (uint32_t x = 0; x + 1 < side; ++x) {
 				const uint32_t a = z * side + x, b = a + 1, c = a + side, d = c + 1;
@@ -98,7 +102,9 @@ TEST_CASE("a tree answers what a pass over every triangle answers", "[geometry]"
 		const Vector3 direction{0.05f * float(i % 3), -1.0f, 0.03f};
 		std::optional<float> best;
 		for (uint32_t t = 0; t < grid.Count(); ++t) {
-			const auto hit = geo::Raycast(origin, direction, grid.Corner(t, 0), grid.Corner(t, 1), grid.Corner(t, 2), INFINITY, true);
+			const auto hit = geo::Raycast(
+				origin, direction, grid.Corner(t, 0), grid.Corner(t, 1), grid.Corner(t, 2), INFINITY, true
+			);
 			if (hit && (!best || hit->Distance < *best)) best = hit->Distance;
 		}
 		const auto hit = geo::CastTree(bytes, origin, direction, INFINITY, true);

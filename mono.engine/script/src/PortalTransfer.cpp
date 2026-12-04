@@ -1301,7 +1301,8 @@ namespace engine::script {
 					if (auto *steering = store.GetMutable<scene::Humanoid>(record.Humanoid))
 						steering->Enabled = false;
 					// The rider is H too: it stops where the baseline says it is.
-					if (auto *rider = store.GetMutable<scene::WormholeRider>(record.Root)) rider->Sealed = true;
+					if (auto *rider = store.GetMutable<scene::WormholeRider>(record.Root))
+						rider->Sealed = true;
 					// The final baseline is H even when the bus is full. Stop the source
 					// before attempting delivery so a retry cannot describe an older body.
 					const auto ticket = Send(store, from, seal);
@@ -1494,7 +1495,7 @@ namespace engine::script {
 						return;
 					}
 				} else if (body.RootSleeping && store.HasResource<physics::PhysicsWorld>() &&
-					!physics::SetSleeping(store, arrival.Root, true)) {
+						   !physics::SetSleeping(store, arrival.Root, true)) {
 					if (body.Kind == scene::PortalBodyKind::Player) {
 						(void)scene::RemoveCharacter(store, arrival.Player);
 						store.DestroyInstance(arrival.Player);
@@ -1910,7 +1911,8 @@ namespace engine::script {
 					record.WormholeCommitted = StrictBool(reader);
 					if (StrictBool(reader)) {
 						Message held;
-						if (!Decode(ReadBytes(reader), held) || held.Kind != MessageKind::Prepared) reader.Fail();
+						if (!Decode(ReadBytes(reader), held) || held.Kind != MessageKind::Prepared)
+							reader.Fail();
 						record.HeldPrepared = std::move(held);
 					}
 					state.Out.push_back(std::move(record));
@@ -2407,7 +2409,8 @@ namespace engine::script {
 	namespace {
 		// The transfer subject of a rider body: its player for a player's
 		// character root, the body itself for a free object, nothing otherwise.
-		std::optional<std::pair<Entity, scene::PortalBodyKind>> WormholeSubject(const ecs::Store &store, Entity body) {
+		std::optional<std::pair<Entity, scene::PortalBodyKind>>
+		WormholeSubject(const ecs::Store &store, Entity body) {
 			std::optional<std::pair<Entity, scene::PortalBodyKind>> subject;
 			auto &mutableStore = const_cast<ecs::Store &>(store);
 			mutableStore.Each<const scene::Character>([&](Entity, const scene::Character &rig) {
@@ -2465,10 +2468,12 @@ namespace engine::script {
 
 	void PumpWormholeTransfers(ecs::Store &store) {
 		auto *state = State(store);
-		if (state == nullptr || !state->Open || store.AdoptOnly() || world::Postbox(store).IsReplica()) return;
+		if (state == nullptr || !state->Open || store.AdoptOnly() || world::Postbox(store).IsReplica())
+			return;
 		std::vector<Entity> riders;
 		store.Each<const scene::WormholeRider>([&](Entity entity, const scene::WormholeRider &rider) {
-			if (rider.Kind == scene::WormholeRiderKind::Body || rider.Kind == scene::WormholeRiderKind::Character)
+			if (rider.Kind == scene::WormholeRiderKind::Body ||
+				rider.Kind == scene::WormholeRiderKind::Character)
 				riders.push_back(entity);
 		});
 		for (const Entity entity : riders) {
@@ -2479,18 +2484,20 @@ namespace engine::script {
 			// Offer: w is past 0 toward the stand-in. Commit: past the band.
 			const bool committed = rider.AuthoritySide == remote;
 			const bool wanted = committed || rider.Offered;
-			const auto record = std::find_if(state->Out.begin(), state->Out.end(), [&](const Outgoing &candidate) {
-				return candidate.Root == entity && candidate.Wormhole && Active(candidate);
-			});
+			const auto record =
+				std::find_if(state->Out.begin(), state->Out.end(), [&](const Outgoing &candidate) {
+					return candidate.Root == entity && candidate.Wormhole && Active(candidate);
+				});
 			if (record == state->Out.end()) {
 				if (!wanted) continue;
 				// A refusal is retried at the protocol's own retry rate, not every tick.
-				const bool backingOff = std::any_of(state->Out.begin(), state->Out.end(), [&](const Outgoing &old) {
-					return old.Root == entity && old.Wormhole &&
-						   old.Receipt.Stage == PortalTransferStage::Refused &&
-						   old.Receipt.Diagnostic != WORMHOLE_TURNED_BACK &&
-						   store.Time().Tick < old.RetryAt + RETRY_TICKS;
-				});
+				const bool backingOff =
+					std::any_of(state->Out.begin(), state->Out.end(), [&](const Outgoing &old) {
+						return old.Root == entity && old.Wormhole &&
+							   old.Receipt.Stage == PortalTransferStage::Refused &&
+							   old.Receipt.Diagnostic != WORMHOLE_TURNED_BACK &&
+							   store.Time().Tick < old.RetryAt + RETRY_TICKS;
+					});
 				if (backingOff) continue;
 				PortalTransferId id;
 				std::string failure;

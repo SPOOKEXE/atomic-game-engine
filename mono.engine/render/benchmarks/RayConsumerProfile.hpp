@@ -441,8 +441,7 @@ namespace ray_consumer_bench {
 			<< " compute=" << caps.HasCompute << " storage_textures=" << caps.HasStorageTextures
 			<< " timestamps=" << device.Renderer.Timed() << " unified_queue=" << caps.UnifiedQueue
 			<< " dispatches=" << report.Dispatches << " draws=" << report.Draws
-			<< " upload_bytes=" << report.UploadBytes
-			<< " mirror_passes=" << report.SurfacePasses;
+			<< " upload_bytes=" << report.UploadBytes << " mirror_passes=" << report.SurfacePasses;
 		if (!workload.empty()) {
 			out << " workload=" << workload;
 		}

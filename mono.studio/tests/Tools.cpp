@@ -24,11 +24,11 @@
 #include <engine/gui/Registration.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
 #include <engine/script/Clock.hpp>
 #include <engine/script/Host.hpp>
 #include <engine/script/Instances.hpp>
@@ -2478,7 +2478,10 @@ TEST_CASE("removing a world refuses to discard an unsaved script", "[studio][too
 	CHECK_FALSE(studio::ToolsProbe::HasUnsavedScript(editor));
 }
 
-TEST_CASE("renaming a world updates wormhole destination worlds and remains undoable", "[studio][tools][world_rebuild]") {
+TEST_CASE(
+	"renaming a world updates wormhole destination worlds and remains undoable",
+	"[studio][tools][world_rebuild]"
+) {
 	Context context;
 	TemporaryConfig config;
 	engine::scene::RegisterSceneClasses();

@@ -604,9 +604,9 @@ TEST_CASE("only what a system writes or a hash cannot cover is observed", "[repl
 			 component.Name == "weather.Events" || component.Name == "weather.RuntimeState" ||
 			 component.Name == "weather.StatefulCheckpoint" || component.Name == "scene.SurfaceBounces" ||
 			 component.Name == "scene.SurfaceLimit" || component.Name == "scene.Gravity" ||
-			 component.Name == "world.ServerClock" || component.Name == "gui.Label" || component.Name == "gui.Entry" ||
-			 component.Name == "gui.NodeCanvasNode" || component.Name == "gui.NodeCanvasNodeStatus" ||
-			 component.Name == "gui.NodeCanvasGroup" ||
+			 component.Name == "world.ServerClock" || component.Name == "gui.Label" ||
+			 component.Name == "gui.Entry" || component.Name == "gui.NodeCanvasNode" ||
+			 component.Name == "gui.NodeCanvasNodeStatus" || component.Name == "gui.NodeCanvasGroup" ||
 			 component.Name == "script.Program" || component.Name == "ecs.AttributeTable")
 		);
 	}

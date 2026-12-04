@@ -4,10 +4,9 @@
 
 #include <engine/core/Log.hpp>
 
-#include <vulkan/vulkan.h>
-
 #include <algorithm>
 #include <array>
+#include <vulkan/vulkan.h>
 
 namespace engine::render {
 
@@ -26,7 +25,8 @@ namespace engine::render {
 		const core::Vector3 &normal
 	) {
 		if (seen.Frame == 0 || seen.Pixels != 0 || frame < seen.Frame ||
-			frame - seen.Frame > OCCLUSION_MAX_AGE_FRAMES || !(secondsSinceCapture < OCCLUSION_REFRESH_SECONDS)) {
+			frame - seen.Frame > OCCLUSION_MAX_AGE_FRAMES ||
+			!(secondsSinceCapture < OCCLUSION_REFRESH_SECONDS)) {
 			return false;
 		}
 		if ((eye.Position - seen.Eye.Position).Magnitude() > OCCLUSION_MOVE_STUDS ||
@@ -190,7 +190,10 @@ namespace engine::render {
 	}
 
 	uint32_t SurfaceOcclusion::Open(
-		SDL_GPUCommandBuffer *command, int16_t surface, const core::Vector3 &centre, const core::Vector3 &normal
+		SDL_GPUCommandBuffer *command,
+		int16_t surface,
+		const core::Vector3 &centre,
+		const core::Vector3 &normal
 	) {
 		if (Active >= POOLS || State[Active].Surfaces.size() >= QUERIES) {
 			return QUERIES;

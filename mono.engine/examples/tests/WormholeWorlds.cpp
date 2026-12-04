@@ -26,7 +26,9 @@ namespace {
 	};
 }
 
-TEST_CASE("wormhole worlds demo pairs each real mouth with a stand-in where the other is", "[examples][wormhole]") {
+TEST_CASE(
+	"wormhole worlds demo pairs each real mouth with a stand-in where the other is", "[examples][wormhole]"
+) {
 	using namespace engine;
 	const StagedAssets assets;
 	world::Universe worlds;
@@ -51,7 +53,9 @@ TEST_CASE("wormhole worlds demo pairs each real mouth with a stand-in where the 
 		CAPTURE(index);
 		CHECK(routes[index].DestinationWorld == names[1 - index]);
 		// Shared frame: each stand-in sits exactly on the other world's real mouth.
-		CHECK((routes[index].StandInFrame.Position - routes[1 - index].MouthFrame.Position).Magnitude() < 1e-4f);
+		CHECK(
+			(routes[index].StandInFrame.Position - routes[1 - index].MouthFrame.Position).Magnitude() < 1e-4f
+		);
 		CHECK(routes[index].Reach > 0.0f);
 	}
 }

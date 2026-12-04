@@ -115,9 +115,11 @@ namespace engine::render {
 		std::array<std::array<QueryBank, ATOMIC_GPU_QUEUE_COUNT>, 3> QueryBanks;
 		// Resolved times per recorder and queue, reused by `Collect`. Too large
 		// for the stack once pools can grow to `VulkanTimestamps::MARKS`.
-		std::vector<std::array<std::array<std::array<double, VulkanTimestamps::MARKS>, ATOMIC_GPU_QUEUE_COUNT>, 3>>
-			CollectTimes = std::vector<
-				std::array<std::array<std::array<double, VulkanTimestamps::MARKS>, ATOMIC_GPU_QUEUE_COUNT>, 3>>(1);
+		std::vector<
+			std::array<std::array<std::array<double, VulkanTimestamps::MARKS>, ATOMIC_GPU_QUEUE_COUNT>, 3>>
+			CollectTimes = std::vector<std::array<
+				std::array<std::array<double, VulkanTimestamps::MARKS>, ATOMIC_GPU_QUEUE_COUNT>,
+				3>>(1);
 		std::array<std::array<uint32_t, ATOMIC_GPU_QUEUE_COUNT>, 3> FailedQuerySlots{};
 		PFN_vkCreateSemaphore CreateSemaphore = nullptr;
 		PFN_vkDestroySemaphore DestroySemaphore = nullptr;

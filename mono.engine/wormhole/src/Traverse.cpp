@@ -1,5 +1,6 @@
-#include <engine/wormhole/Traverse.hpp>
 #include "Common.hpp"
+
+#include <engine/wormhole/Traverse.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -116,7 +117,9 @@ namespace engine::wormhole {
 			for (size_t edge = 0; edge < 3; ++edge) {
 				const double angle = -0.5 * std::numbers::pi + double(edge) * 2.0 * std::numbers::pi / 3.0;
 				const double reach = inradius + half;
-				out[edge] = {{reach * std::cos(angle), reach * std::sin(angle), 0.0}, {half, along, depth}, angle};
+				out[edge] = {
+					{reach * std::cos(angle), reach * std::sin(angle), 0.0}, {half, along, depth}, angle
+				};
 			}
 			return 3;
 		}

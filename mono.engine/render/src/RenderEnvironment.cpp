@@ -291,7 +291,8 @@ namespace engine::render {
 			// Suppression follows the graph that will actually consume the volume.
 			// A later product refusal is handled by the view's fragment fallback.
 			modes.Clouds = weatherIntegrationEnabled ? 0u : 2u;
-			cloudCompute.Seed = environment.Weather.Seed ^ WeatherLookOf(environment, environment.Weather).SeedKey;
+			cloudCompute.Seed =
+				environment.Weather.Seed ^ WeatherLookOf(environment, environment.Weather).SeedKey;
 		}
 		auto shaders = EnvironmentShadersOf(environment);
 		if (environment.HasWeatherCompute && modes.Clouds != 0)
@@ -362,12 +363,18 @@ namespace engine::render {
 			cloudColour *= Ambient + OutdoorAmbient * .5f + Direct * sunlight * .35f;
 			// The weather's wind carries the field; the cloud's own wind adds
 			// to it, as it drifts the volume's texture.
-			glm::vec2 wind{environment.Weather.WindMetresPerSecond.X, environment.Weather.WindMetresPerSecond.Z};
+			glm::vec2 wind{
+				environment.Weather.WindMetresPerSecond.X, environment.Weather.WindMetresPerSecond.Z
+			};
 			const float direction = std::hypot(clouds.WindDirection.X, clouds.WindDirection.Y);
 			if (direction > 0 && std::isfinite(direction))
-				wind += glm::vec2{clouds.WindDirection.X, clouds.WindDirection.Y} * (clouds.WindSpeed / direction);
+				wind += glm::vec2{clouds.WindDirection.X, clouds.WindDirection.Y} *
+						(clouds.WindSpeed / direction);
 			cloudCoverage = {
-				environment.Weather.Coverage, clouds.Density * std::clamp(clouds.Cover, 0.0f, 1.0f), wind.x, wind.y
+				environment.Weather.Coverage,
+				clouds.Density * std::clamp(clouds.Cover, 0.0f, 1.0f),
+				wind.x,
+				wind.y
 			};
 			motion.x = std::hypot(wind.x, wind.y);
 			motion.y = float(environment.Clock.ElapsedSeconds % 4096) +

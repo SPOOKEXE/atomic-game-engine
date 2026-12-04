@@ -99,7 +99,8 @@ namespace engine::gui::detail {
 				return std::string(id);
 			}
 			const std::string_view digits = id.substr(underscore + 1);
-			const bool numeric = std::all_of(digits.begin(), digits.end(), [](char c) { return c >= '0' && c <= '9'; });
+			const bool numeric =
+				std::all_of(digits.begin(), digits.end(), [](char c) { return c >= '0' && c <= '9'; });
 			return std::string(numeric ? id.substr(0, underscore) : id);
 		}
 
@@ -163,9 +164,11 @@ namespace engine::gui::detail {
 
 	void NodeCanvasEditor::Bound(ecs::Store &store, Session &session) {
 		const auto held = [](const Record &record) {
-			return static_cast<size_t>(std::count_if(record.Nodes.begin(), record.Nodes.end(), [](const Change &change) {
-				return change.Backup != ecs::NULL_ENTITY;
-			}));
+			return static_cast<size_t>(
+				std::count_if(record.Nodes.begin(), record.Nodes.end(), [](const Change &change) {
+					return change.Backup != ecs::NULL_ENTITY;
+				})
+			);
 		};
 		size_t total = 0;
 		for (const Record &record : session.Undo) {
@@ -221,7 +224,8 @@ namespace engine::gui::detail {
 		// Backups an editor left in this store when it went away. Only looked
 		// for when an editor has gone since this one last looked here.
 		const uint64_t generation = DeadGeneration.load();
-		if (auto [swept, fresh] = Swept.try_emplace(store.Identity(), generation); fresh || swept->second != generation) {
+		if (auto [swept, fresh] = Swept.try_emplace(store.Identity(), generation);
+			fresh || swept->second != generation) {
 			swept->second = generation;
 			std::vector<Entity> orphans;
 			{
@@ -231,7 +235,8 @@ namespace engine::gui::detail {
 					if (!name.starts_with(HOLDER)) {
 						return;
 					}
-					const uint64_t owner = std::strtoull(std::string(name.substr(HOLDER.size())).c_str(), nullptr, 10);
+					const uint64_t owner =
+						std::strtoull(std::string(name.substr(HOLDER.size())).c_str(), nullptr, 10);
 					if (!LiveEditors().contains(owner)) {
 						orphans.push_back(root);
 					}
@@ -304,7 +309,8 @@ namespace engine::gui::detail {
 					}
 					return;
 				}
-				if (const NodeCanvasGroup *group = store.Get<NodeCanvasGroup>(child); group != nullptr && group->Id.IsValid()) {
+				if (const NodeCanvasGroup *group = store.Get<NodeCanvasGroup>(child);
+					group != nullptr && group->Id.IsValid()) {
 					snapshot.Groups.try_emplace(group->Id, child, shape);
 				}
 				pending.push_back(child);
@@ -316,7 +322,8 @@ namespace engine::gui::detail {
 	std::vector<Name> NodeCanvasEditor::SelectedIds(const ecs::Store &store, const Session &session) const {
 		std::vector<Name> ids;
 		for (const Entity node : session.Selected) {
-			if (const NodeCanvasNode *state = store.Get<NodeCanvasNode>(node); state != nullptr && state->Id.IsValid()) {
+			if (const NodeCanvasNode *state = store.Get<NodeCanvasNode>(node);
+				state != nullptr && state->Id.IsValid()) {
 				ids.push_back(state->Id);
 			}
 		}
@@ -375,9 +382,10 @@ namespace engine::gui::detail {
 		// Wires by value, as a multiset difference both ways.
 		std::vector<NodeCanvasLink> remaining = after.Links;
 		for (const NodeCanvasLink &wire : before.Links) {
-			const auto match = std::find_if(remaining.begin(), remaining.end(), [&](const NodeCanvasLink &other) {
-				return SameLink(wire, other);
-			});
+			const auto match =
+				std::find_if(remaining.begin(), remaining.end(), [&](const NodeCanvasLink &other) {
+					return SameLink(wire, other);
+				});
 			if (match != remaining.end()) {
 				remaining.erase(match);
 			} else {
@@ -432,7 +440,8 @@ namespace engine::gui::detail {
 				}
 			} else if (found != existing.end()) {
 				place(found->second.first, *want);
-			} else if (change.Backup != ecs::NULL_ENTITY && store.Alive(change.Backup) && store.Alive(want->Parent)) {
+			} else if (change.Backup != ecs::NULL_ENTITY && store.Alive(change.Backup) &&
+					   store.Alive(want->Parent)) {
 				const Entity revived = CloneFor(store, change.Backup, session.Canvas);
 				if (revived != ecs::NULL_ENTITY) {
 					store.SetParent(revived, want->Parent);
@@ -478,7 +487,8 @@ namespace engine::gui::detail {
 		PressKeys = KeysOf(pointer);
 		std::vector<std::string> selection;
 		for (const Entity node : session.Selected) {
-			if (const NodeCanvasNode *state = store.Get<NodeCanvasNode>(node); state != nullptr && state->Id.IsValid()) {
+			if (const NodeCanvasNode *state = store.Get<NodeCanvasNode>(node);
+				state != nullptr && state->Id.IsValid()) {
 				selection.emplace_back(state->Id.Text());
 			}
 		}
@@ -510,7 +520,9 @@ namespace engine::gui::detail {
 		return Gesture->Move(store, point);
 	}
 
-	void NodeCanvasEditor::Release(ecs::Store &store, Vector2 point, Vector2 screen, std::vector<GuiEvent> &events) {
+	void NodeCanvasEditor::Release(
+		ecs::Store &store, Vector2 point, Vector2 screen, std::vector<GuiEvent> &events
+	) {
 		if (Gesture == nullptr) {
 			return;
 		}
@@ -537,7 +549,8 @@ namespace engine::gui::detail {
 				// A box select or a press on an unselected node changed the selection.
 				std::vector<Entity> chosen;
 				for (const std::string &id : gesture->Selection()) {
-					if (const Entity node = gesture->NodeEntity(id); node != ecs::NULL_ENTITY && store.Alive(node)) {
+					if (const Entity node = gesture->NodeEntity(id);
+						node != ecs::NULL_ENTITY && store.Alive(node)) {
 						chosen.push_back(node);
 					}
 				}
@@ -559,7 +572,8 @@ namespace engine::gui::detail {
 		const NodeCanvas *view = store.Get<NodeCanvas>(canvas);
 		const Resolved *frame = store.Get<Resolved>(canvas);
 		if (gesture->Secondary()) {
-			if (hit.Kind == angview::HitKind::None && view != nullptr && frame != nullptr && view->Zoom > 0.0f) {
+			if (hit.Kind == angview::HitKind::None && view != nullptr && frame != nullptr &&
+				view->Zoom > 0.0f) {
 				request((point - frame->AbsolutePosition) / view->Zoom + view->Pan, ecs::NULL_ENTITY);
 			}
 			PressSnapshot.reset();
@@ -696,8 +710,9 @@ namespace engine::gui::detail {
 			}
 			// A copy of a live node joins its source's group; a pasted one joins the canvas.
 			const Entity parent = store.ParentOf(source);
-			const bool sameCanvas = parent != ecs::NULL_ENTITY &&
-									(parent == session.Canvas || store.IsDescendantOf(parent, session.Canvas));
+			const bool sameCanvas =
+				parent != ecs::NULL_ENTITY &&
+				(parent == session.Canvas || store.IsDescendantOf(parent, session.Canvas));
 			store.SetParent(copy, sameCanvas ? parent : session.Canvas);
 			copies.push_back(copy);
 		}
@@ -806,7 +821,8 @@ namespace engine::gui::detail {
 	}
 
 	bool NodeCanvasEditor::Apply(ecs::Store &store, NodeCanvasAction action, std::vector<GuiEvent> &events) {
-		if (Keyboard == ecs::NULL_ENTITY || !store.Alive(Keyboard) || store.Get<NodeCanvas>(Keyboard) == nullptr) {
+		if (Keyboard == ecs::NULL_ENTITY || !store.Alive(Keyboard) ||
+			store.Get<NodeCanvas>(Keyboard) == nullptr) {
 			Keyboard = ecs::NULL_ENTITY;
 			return false;
 		}
@@ -866,7 +882,10 @@ namespace engine::gui::detail {
 				return true;
 			}
 			// At the pointer when it is over the canvas, else a step from the originals.
-			Vector2 offset{COPY_OFFSET * static_cast<float>(PasteCount + 1), COPY_OFFSET * static_cast<float>(PasteCount + 1)};
+			Vector2 offset{
+				COPY_OFFSET * static_cast<float>(PasteCount + 1),
+				COPY_OFFSET * static_cast<float>(PasteCount + 1)
+			};
 			if (session.PointerKnown) {
 				Vector2 corner{std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
 				for (const Entity held : Clipboard) {

@@ -70,6 +70,9 @@ TEST_CASE("both languages find the closest point and cast into a tree", "[script
 TEST_CASE("a buffer that is not a tree raises in both languages", "[scripting][geometry]") {
 	CHECK(Answer(Language::Luau, "Triangle.CastTree(buffer.create(16), Vector3.new(), Vector3.new(0, 0, 1))")
 			  .starts_with("error:"));
-	CHECK(Answer(Language::JavaScript, "Triangle.CastTree(new ArrayBuffer(16), Vector3.new(0, 0, 0), Vector3.new(0, 0, 1));")
+	CHECK(Answer(
+			  Language::JavaScript,
+			  "Triangle.CastTree(new ArrayBuffer(16), Vector3.new(0, 0, 0), Vector3.new(0, 0, 1));"
+	)
 			  .starts_with("error:"));
 }

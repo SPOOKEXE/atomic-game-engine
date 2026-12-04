@@ -18,8 +18,8 @@ TEST_DEPENDS("engine.delivery.relay")
 
 using client::AcceptOfferedContent;
 using client::ChooseContentTrust;
-using client::ContentTrust;
 using client::ContentLink;
+using client::ContentTrust;
 using client::MAXIMUM_RELAYED_ROUTE_BYTES;
 using client::MergeContentSources;
 using client::OfferedContent;

@@ -251,7 +251,8 @@ namespace client {
 					ImGui::Checkbox("enabled", &GpuEnabled);
 					ImGui::SameLine();
 					ImGui::Checkbox("precise breakdown", &GpuPreciseBreakdown);
-					if (ImGui::IsItemHovered()) ImGui::SetTooltip("A range per shader pass. Off, one range per frame.");
+					if (ImGui::IsItemHovered())
+						ImGui::SetTooltip("A range per shader pass. Off, one range per frame.");
 					if (!GpuEnabled) {
 						ImGui::TextUnformatted("disabled - nothing is recorded");
 					} else {
@@ -261,8 +262,8 @@ namespace client {
 							ImGui::Text("  %zu marks dropped; the pool grows", shown.GpuDropped);
 						}
 						if (shown.GpuSpans.empty()) ImGui::TextUnformatted("no device frame resolved yet");
-						const ImGuiTableFlags flags =
-							ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp;
+						const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
+													  ImGuiTableFlags_SizingStretchProp;
 						if (ImGui::BeginTable("gpu spans", 3, flags)) {
 							ImGui::TableSetupScrollFreeze(0, 1);
 							ImGui::TableSetupColumn("pass", ImGuiTableColumnFlags_WidthStretch, 2.5f);
@@ -279,7 +280,9 @@ namespace client {
 								ImGui::TableNextColumn();
 								ImGui::Text(
 									"%.0f%%",
-									shown.GpuMilliseconds > 0.0f ? 100.0f * span.Milliseconds / shown.GpuMilliseconds : 0.0f
+									shown.GpuMilliseconds > 0.0f
+										? 100.0f * span.Milliseconds / shown.GpuMilliseconds
+										: 0.0f
 								);
 							}
 							ImGui::EndTable();
@@ -419,14 +422,19 @@ namespace client {
 					GpuHeapTabShown = true;
 					ImGui::Checkbox("precise", &GpuHeapPreciseRows);
 					if (ImGui::IsItemHovered())
-						ImGui::SetTooltip("Bytes per CPU heap tag open when each resource was made (dev build).");
+						ImGui::SetTooltip(
+							"Bytes per CPU heap tag open when each resource was made (dev build)."
+						);
 					if (ImGui::BeginTable("gpu heap", 2, ImGuiTableFlags_SizingStretchProp)) {
 						Row("gpu live", FormatBytes(shown.Gpu.LiveBytes));
 						Row("gpu peak", FormatBytes(shown.Gpu.PeakBytes));
-						Row("gpu textures", Number(shown.Gpu.Textures) + " / " + FormatBytes(shown.Gpu.TextureBytes));
-						Row("gpu buffers", Number(shown.Gpu.Buffers) + " / " + FormatBytes(shown.Gpu.BufferBytes));
+						Row("gpu textures",
+							Number(shown.Gpu.Textures) + " / " + FormatBytes(shown.Gpu.TextureBytes));
+						Row("gpu buffers",
+							Number(shown.Gpu.Buffers) + " / " + FormatBytes(shown.Gpu.BufferBytes));
 						Row("gpu transfers",
-							Number(shown.Gpu.TransferBuffers) + " / " + FormatBytes(shown.Gpu.TransferBufferBytes));
+							Number(shown.Gpu.TransferBuffers) + " / " +
+								FormatBytes(shown.Gpu.TransferBufferBytes));
 						ImGui::EndTable();
 					}
 					if (GpuHeapPreciseRows && ImGui::BeginTable("gpu tags", 3, ImGuiTableFlags_RowBg)) {

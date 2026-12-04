@@ -55,12 +55,15 @@ namespace engine::scene {
 	}
 
 	void RegisterClothClasses(ecs::ClassId instance) {
-		ecs::EnumTable::Register(ClothEdgeEnum().Text(), std::array<std::string_view, 4>{"Bottom", "Top", "Left", "Right"});
+		ecs::EnumTable::Register(
+			ClothEdgeEnum().Text(), std::array<std::string_view, 4>{"Bottom", "Top", "Left", "Right"}
+		);
 		ecs::EnumTable::Register(
 			ClothAnchorRegionEnum().Text(), std::array<std::string_view, 4>{"Point", "Edge", "Corner", "All"}
 		);
 
-		const ecs::ClassId group = ecs::Classes::Register("ClothGroup", instance, std::array{ecs::Components::Of<ClothGroup>()});
+		const ecs::ClassId group =
+			ecs::Classes::Register("ClothGroup", instance, std::array{ecs::Components::Of<ClothGroup>()});
 		ecs::Classes::Property<&ClothGroup::Gravity>(group, "Gravity");
 		ecs::Classes::Property<&ClothGroup::Wind>(group, "Wind");
 		ecs::Classes::ClampedProperty<&ClothGroup::WindDrag, 0.0f, 100.0f>(group, "WindDrag");
@@ -103,22 +106,31 @@ namespace engine::scene {
 		TagProperty(lattice, "Color", "Appearance");
 		TagProperty(lattice, "Transparency", "Appearance");
 
-		const ecs::ClassId seam = ecs::Classes::Register("ClothSeam", instance, std::array{ecs::Components::Of<ClothSeam>()});
+		const ecs::ClassId seam =
+			ecs::Classes::Register("ClothSeam", instance, std::array{ecs::Components::Of<ClothSeam>()});
 		ecs::Classes::Property<&ClothSeam::LatticeA>(seam, "LatticeA");
 		ecs::Classes::Property<&ClothSeam::LatticeB>(seam, "LatticeB");
-		ecs::Classes::Computed(seam, deform_detail::EnumField<ClothSeam, &ClothSeam::EdgeA, ClothEdgeEnum>("EdgeA"));
-		ecs::Classes::Computed(seam, deform_detail::EnumField<ClothSeam, &ClothSeam::EdgeB, ClothEdgeEnum>("EdgeB"));
+		ecs::Classes::Computed(
+			seam, deform_detail::EnumField<ClothSeam, &ClothSeam::EdgeA, ClothEdgeEnum>("EdgeA")
+		);
+		ecs::Classes::Computed(
+			seam, deform_detail::EnumField<ClothSeam, &ClothSeam::EdgeB, ClothEdgeEnum>("EdgeB")
+		);
 		ecs::Classes::Property<&ClothSeam::Reversed>(seam, "Reversed");
 		ecs::Classes::Property<&ClothSeam::CloseGap>(seam, "CloseGap");
 		ecs::Classes::ClampedProperty<&ClothSeam::Elasticity, 0.0f, 1.0f>(seam, "Elasticity");
 		TagDeclaredProperties(seam, core::Name("Physics"));
 
-		const ecs::ClassId anchor = ecs::Classes::Register("ClothAnchor", instance, std::array{ecs::Components::Of<ClothAnchor>()});
+		const ecs::ClassId anchor =
+			ecs::Classes::Register("ClothAnchor", instance, std::array{ecs::Components::Of<ClothAnchor>()});
 		ecs::Classes::Property<&ClothAnchor::Target>(anchor, "Target");
 		ecs::Classes::Computed(
-			anchor, deform_detail::EnumField<ClothAnchor, &ClothAnchor::Region, ClothAnchorRegionEnum>("Region")
+			anchor,
+			deform_detail::EnumField<ClothAnchor, &ClothAnchor::Region, ClothAnchorRegionEnum>("Region")
 		);
-		ecs::Classes::Computed(anchor, deform_detail::EnumField<ClothAnchor, &ClothAnchor::Edge, ClothEdgeEnum>("Edge"));
+		ecs::Classes::Computed(
+			anchor, deform_detail::EnumField<ClothAnchor, &ClothAnchor::Edge, ClothEdgeEnum>("Edge")
+		);
 		ecs::Classes::Property<&ClothAnchor::Column>(anchor, "Column");
 		ecs::Classes::Property<&ClothAnchor::Row>(anchor, "Row");
 		ecs::Classes::ClampedProperty<&ClothAnchor::Strength, 0.0f, 1.0f>(anchor, "Strength");

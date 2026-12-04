@@ -61,7 +61,9 @@ namespace engine::scene {
 	}
 
 	void RegisterSoftBodyClasses(ecs::ClassId instance) {
-		ecs::EnumTable::Register(SoftBodyPreviewEnum().Text(), std::array<std::string_view, 3>{"Deformed", "Rest", "Both"});
+		ecs::EnumTable::Register(
+			SoftBodyPreviewEnum().Text(), std::array<std::string_view, 3>{"Deformed", "Rest", "Both"}
+		);
 
 		// Drawn like a ClothLattice: the drawable rows and its own EditableMesh,
 		// never a RigidBody or Collider.
@@ -94,7 +96,8 @@ namespace engine::scene {
 		ecs::Classes::Property<&SoftBody::Substeps>(body, "Substeps");
 		ecs::Classes::Property<&SoftBody::Iterations>(body, "Iterations");
 		ecs::Classes::Computed(
-			body, deform_detail::EnumField<SoftBody, &SoftBody::PreviewMode, SoftBodyPreviewEnum>("PreviewMode")
+			body,
+			deform_detail::EnumField<SoftBody, &SoftBody::PreviewMode, SoftBodyPreviewEnum>("PreviewMode")
 		);
 		ecs::Classes::Property<&SoftBody::Enabled>(body, "Enabled");
 		ecs::Classes::Property<&SoftBody::CollideWithParts>(body, "CollideWithParts");
@@ -140,7 +143,10 @@ namespace engine::scene {
 		ecs::Classes::Property<&MeshSoftBody::Iterations>(mesh, "Iterations");
 		ecs::Classes::Property<&MeshSoftBody::Resolution>(mesh, "Resolution");
 		ecs::Classes::Computed(
-			mesh, deform_detail::EnumField<MeshSoftBody, &MeshSoftBody::PreviewMode, SoftBodyPreviewEnum>("PreviewMode")
+			mesh,
+			deform_detail::EnumField<MeshSoftBody, &MeshSoftBody::PreviewMode, SoftBodyPreviewEnum>(
+				"PreviewMode"
+			)
 		);
 		ecs::Classes::Property<&MeshSoftBody::Enabled>(mesh, "Enabled");
 		ecs::Classes::Property<&MeshSoftBody::CollideWithParts>(mesh, "CollideWithParts");
@@ -206,22 +212,25 @@ namespace engine::scene {
 		ecs::Classes::Property<&SoftTissue::CollideWithParts>(tissue, "CollideWithParts");
 		TagDeclaredProperties(tissue, core::Name("Physics"));
 
-		const ecs::ClassId region =
-			ecs::Classes::Register("SoftTissueRegion", instance, std::array{ecs::Components::Of<SoftTissueRegion>()});
+		const ecs::ClassId region = ecs::Classes::Register(
+			"SoftTissueRegion", instance, std::array{ecs::Components::Of<SoftTissueRegion>()}
+		);
 		ecs::Classes::Property<&SoftTissueRegion::Center>(region, "Center");
 		ecs::Classes::ClampedProperty<&SoftTissueRegion::Radius, 0.0f, 100000.0f>(region, "Radius");
 		ecs::Classes::ClampedProperty<&SoftTissueRegion::Softness, 0.0f, 1.0f>(region, "Softness");
 		ecs::Classes::ClampedProperty<&SoftTissueRegion::Jiggle, 0.0f, 1.0f>(region, "Jiggle");
 		TagDeclaredProperties(region, core::Name("Physics"));
 
-		const ecs::ClassId pin = ecs::Classes::Register("ClothPin", instance, std::array{ecs::Components::Of<ClothPin>()});
+		const ecs::ClassId pin =
+			ecs::Classes::Register("ClothPin", instance, std::array{ecs::Components::Of<ClothPin>()});
 		ecs::Classes::Property<&ClothPin::Center>(pin, "Center");
 		ecs::Classes::ClampedProperty<&ClothPin::Radius, 0.0f, 100000.0f>(pin, "Radius");
 		ecs::Classes::ClampedProperty<&ClothPin::Strength, 0.0f, 1.0f>(pin, "Strength");
 		TagDeclaredProperties(pin, core::Name("Physics"));
 
-		const ecs::ClassId layer =
-			ecs::Classes::Register("SoftBodyLayer", instance, std::array{ecs::Components::Of<SoftBodyLayer>()});
+		const ecs::ClassId layer = ecs::Classes::Register(
+			"SoftBodyLayer", instance, std::array{ecs::Components::Of<SoftBodyLayer>()}
+		);
 		ecs::Classes::Property<&SoftBodyLayer::Center>(layer, "Center");
 		ecs::Classes::ClampedProperty<&SoftBodyLayer::Radius, 0.0f, 100000.0f>(layer, "Radius");
 		ecs::Classes::ClampedProperty<&SoftBodyLayer::Softness, 0.0f, 1.0f>(layer, "Softness");

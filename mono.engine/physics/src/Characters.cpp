@@ -11,12 +11,12 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/Broadphase.hpp>
 #include <engine/physics/Characters.hpp>
-#include <engine/physics/Wormholes.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/Integrate.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Query.hpp>
 #include <engine/physics/Shapes.hpp>
+#include <engine/physics/Wormholes.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
@@ -294,7 +294,9 @@ namespace engine::physics {
 		if (through) reach = float(through->Before);
 		std::optional<ColliderHit> blocking = Raycast(store, core::Ray{head, direction}, reach, filter);
 		if (!blocking && through && through->Out && through->Beyond > 0.0) {
-			blocking = Raycast(store, core::Ray{through->ExitAt, through->ExitDirection}, float(through->Beyond), filter);
+			blocking = Raycast(
+				store, core::Ray{through->ExitAt, through->ExitDirection}, float(through->Beyond), filter
+			);
 			if (blocking) blocking->Distance += float(through->Before + through->Throat);
 		}
 		if (!blocking.has_value()) {

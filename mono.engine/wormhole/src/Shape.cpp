@@ -1,5 +1,6 @@
-#include <engine/wormhole/Shape.hpp>
 #include "Common.hpp"
+
+#include <engine/wormhole/Shape.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -91,7 +92,9 @@ namespace engine::wormhole {
 	}
 
 	double EffectiveDepth(const WormholeShape &shape) {
-		return std::min(Floor(shape.Depth), std::max(MAXIMUM_DEPTH_RATIO * ShapeBound(shape), MINIMUM_LENGTH));
+		return std::min(
+			Floor(shape.Depth), std::max(MAXIMUM_DEPTH_RATIO * ShapeBound(shape), MINIMUM_LENGTH)
+		);
 	}
 
 	double EffectiveSoftness(const WormholeShape &shape) {
@@ -107,7 +110,8 @@ namespace engine::wormhole {
 
 	WormholeShape Sanitized(const WormholeShape &shape) {
 		WormholeShape out = shape;
-		if (static_cast<uint8_t>(out.Kind) > static_cast<uint8_t>(ShapeKind::Cylinder)) out.Kind = ShapeKind::Sphere;
+		if (static_cast<uint8_t>(out.Kind) > static_cast<uint8_t>(ShapeKind::Cylinder))
+			out.Kind = ShapeKind::Sphere;
 		out.Size = {Floor(shape.Size.X), Floor(shape.Size.Y), Floor(shape.Size.Z)};
 		out.Depth = EffectiveDepth(shape);
 		out.Squash = EffectiveSquash(shape);

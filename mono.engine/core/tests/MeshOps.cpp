@@ -47,7 +47,10 @@ TEST_CASE("a tube and a lathe build rings and bands", "[meshops]") {
 	CHECK(tube.Positions.size() == 24);
 	CHECK(tube.Indices.size() == 2 * 8 * 6);
 	CHECK(ops::Valid(tube));
-	CHECK(std::sqrt(tube.Positions[3].X * tube.Positions[3].X + tube.Positions[3].Z * tube.Positions[3].Z) == Approx(0.5f));
+	CHECK(
+		std::sqrt(tube.Positions[3].X * tube.Positions[3].X + tube.Positions[3].Z * tube.Positions[3].Z) ==
+		Approx(0.5f)
+	);
 	const ops::Mesh lathe = ops::Lathe(std::vector<Vector3>{{1, 0, 0}, {1, 1, 0}}, 12);
 	CHECK(lathe.Positions.size() == 24);
 	CHECK(ops::Valid(lathe));
@@ -57,7 +60,8 @@ TEST_CASE("caps close a lathed cylinder into an outward-facing solid", "[meshops
 	const ops::Mesh side = ops::Lathe(std::vector<Vector3>{{1, 0, 0}, {1, 1, 0}}, 32);
 	std::vector<Vector3> bottom = Circle(32, 1, 0), top = Circle(32, 1, 1);
 	std::reverse(bottom.begin(), bottom.end());
-	const ops::Mesh solid = ops::Weld(ops::Merge(ops::Merge(side, ops::Cap(top, 0)), ops::Cap(bottom, 0)), 1e-4f);
+	const ops::Mesh solid =
+		ops::Weld(ops::Merge(ops::Merge(side, ops::Cap(top, 0)), ops::Cap(bottom, 0)), 1e-4f);
 	// pi * r^2 * h, less a little for the 32-gon.
 	CHECK(std::abs(Volume(solid)) == Approx(3.14159f).epsilon(0.02));
 	CHECK(Volume(solid) > 0.0f);
@@ -78,7 +82,9 @@ TEST_CASE("stitch resamples, subdivide quadruples, mirror welds the seam", "[mes
 
 TEST_CASE("scattered points follow area and repeat for a seed", "[meshops]") {
 	// A big triangle and a small one, nine times the area apart.
-	const ops::Mesh mesh{{{0, 0, 0}, {3, 0, 0}, {0, 3, 0}, {10, 0, 0}, {11, 0, 0}, {10, 1, 0}}, {0, 1, 2, 3, 4, 5}};
+	const ops::Mesh mesh{
+		{{0, 0, 0}, {3, 0, 0}, {0, 3, 0}, {10, 0, 0}, {11, 0, 0}, {10, 1, 0}}, {0, 1, 2, 3, 4, 5}
+	};
 	const auto points = ops::Scatter(mesh, 1000, 7);
 	REQUIRE(points.size() == 1000);
 	size_t big = 0;

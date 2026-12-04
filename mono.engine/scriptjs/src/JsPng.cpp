@@ -56,8 +56,8 @@ namespace engine::script {
 		}
 
 		bool Whole(JSContext *context, JSValueConst value, double low, double high, double &out) {
-			if (!JS_IsNumber(value) || JS_ToFloat64(context, &out, value) != 0 || !(out >= low) || out > high ||
-				std::floor(out) != out) {
+			if (!JS_IsNumber(value) || JS_ToFloat64(context, &out, value) != 0 || !(out >= low) ||
+				out > high || std::floor(out) != out) {
 				JS_ThrowTypeError(context, "expected a whole number from %g to %g", low, high);
 				return false;
 			}
@@ -72,7 +72,8 @@ namespace engine::script {
 
 		bool Byte(JSContext *context, JSValueConst value, std::byte &out) {
 			double number = 0;
-			if (!JS_IsNumber(value) || JS_ToFloat64(context, &number, value) != 0 || !(number >= 0.0) || number > 255.0) {
+			if (!JS_IsNumber(value) || JS_ToFloat64(context, &number, value) != 0 || !(number >= 0.0) ||
+				number > 255.0) {
 				JS_ThrowTypeError(context, "expected pixel values from 0 to 255");
 				return false;
 			}
@@ -88,12 +89,16 @@ namespace engine::script {
 			return out;
 		}
 
-		JSValue Encoded(JSContext *context, uint32_t width, uint32_t height, std::span<const std::byte> pixels, int level) {
+		JSValue Encoded(
+			JSContext *context, uint32_t width, uint32_t height, std::span<const std::byte> pixels, int level
+		) {
 			std::vector<std::byte> encoded;
 			std::string failure;
 			if (!ic::EncodePng(width, height, pixels, encoded, failure, level, LIMITS))
 				return JS_ThrowInternalError(context, "%s", failure.c_str());
-			return JS_NewArrayBufferCopy(context, reinterpret_cast<const uint8_t *>(encoded.data()), encoded.size());
+			return JS_NewArrayBufferCopy(
+				context, reinterpret_cast<const uint8_t *>(encoded.data()), encoded.size()
+			);
 		}
 
 		bool Decoded(JSContext *context, JSValueConst value, ic::Image &image) {
@@ -109,9 +114,12 @@ namespace engine::script {
 			const auto pixels = Bytes(context, Arg(argc, argv, 0));
 			if (!pixels) return JS_EXCEPTION;
 			double width = 0, height = 0;
-			if (!Whole(context, Arg(argc, argv, 1), 1, 8192, width) || !Whole(context, Arg(argc, argv, 2), 1, 8192, height))
+			if (!Whole(context, Arg(argc, argv, 1), 1, 8192, width) ||
+				!Whole(context, Arg(argc, argv, 2), 1, 8192, height))
 				return JS_EXCEPTION;
-			return Encoded(context, uint32_t(width), uint32_t(height), *pixels, Level(context, Arg(argc, argv, 3)));
+			return Encoded(
+				context, uint32_t(width), uint32_t(height), *pixels, Level(context, Arg(argc, argv, 3))
+			);
 		}
 
 		JSValue Image(JSContext *context, const ic::Image &image, JSValue pixels) {
@@ -128,7 +136,9 @@ namespace engine::script {
 			return Image(
 				context,
 				image,
-				JS_NewArrayBufferCopy(context, reinterpret_cast<const uint8_t *>(image.Pixels.data()), image.Pixels.size())
+				JS_NewArrayBufferCopy(
+					context, reinterpret_cast<const uint8_t *>(image.Pixels.data()), image.Pixels.size()
+				)
 			);
 		}
 
@@ -136,10 +146,12 @@ namespace engine::script {
 			const JSValueConst values = Arg(argc, argv, 0);
 			if (!JS_IsArray(values)) return JS_ThrowTypeError(context, "expected an array of pixel values");
 			double width = 0, height = 0;
-			if (!Whole(context, Arg(argc, argv, 1), 1, 8192, width) || !Whole(context, Arg(argc, argv, 2), 1, 8192, height))
+			if (!Whole(context, Arg(argc, argv, 1), 1, 8192, width) ||
+				!Whole(context, Arg(argc, argv, 2), 1, 8192, height))
 				return JS_EXCEPTION;
 			const size_t count = size_t(width) * size_t(height) * 4;
-			if (Length(context, values) != count) return JS_ThrowTypeError(context, "expected width * height * 4 values");
+			if (Length(context, values) != count)
+				return JS_ThrowTypeError(context, "expected width * height * 4 values");
 			std::vector<std::byte> pixels(count);
 			for (size_t i = 0; i < count; ++i) {
 				JSValue value = JS_GetPropertyUint32(context, values, uint32_t(i));
@@ -147,7 +159,9 @@ namespace engine::script {
 				JS_FreeValue(context, value);
 				if (!ok) return JS_EXCEPTION;
 			}
-			return Encoded(context, uint32_t(width), uint32_t(height), pixels, Level(context, Arg(argc, argv, 3)));
+			return Encoded(
+				context, uint32_t(width), uint32_t(height), pixels, Level(context, Arg(argc, argv, 3))
+			);
 		}
 
 		JSValue ToArray(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
@@ -155,7 +169,12 @@ namespace engine::script {
 			if (!Decoded(context, Arg(argc, argv, 0), image)) return JS_EXCEPTION;
 			JSValue values = JS_NewArray(context);
 			for (size_t i = 0; i < image.Pixels.size(); ++i)
-				JS_SetPropertyUint32(context, values, uint32_t(i), JS_NewUint32(context, std::to_integer<uint8_t>(image.Pixels[i])));
+				JS_SetPropertyUint32(
+					context,
+					values,
+					uint32_t(i),
+					JS_NewUint32(context, std::to_integer<uint8_t>(image.Pixels[i]))
+				);
 			return Image(context, image, values);
 		}
 
@@ -215,7 +234,12 @@ namespace engine::script {
 					JSValue pixel = JS_NewArray(context);
 					for (uint32_t k = 0; k < 4; ++k) {
 						const size_t at = (size_t(y) * image.Width + x) * 4 + k;
-						JS_SetPropertyUint32(context, pixel, k, JS_NewUint32(context, std::to_integer<uint8_t>(image.Pixels[at])));
+						JS_SetPropertyUint32(
+							context,
+							pixel,
+							k,
+							JS_NewUint32(context, std::to_integer<uint8_t>(image.Pixels[at]))
+						);
 					}
 					JS_SetPropertyUint32(context, row, x, pixel);
 				}

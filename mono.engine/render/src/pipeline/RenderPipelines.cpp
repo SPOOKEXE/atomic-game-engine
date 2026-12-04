@@ -659,7 +659,9 @@ namespace engine::render {
 			if (WormholePipeline == nullptr) ENGINE_ERROR("wormhole pipeline: {}", SDL_GetError());
 			if (wormholeAmbientFragment) {
 				WormholeAmbientPipeline = fullscreen(
-					"WormholeAmbientPipeline", wormholeAmbientFragment, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+					"WormholeAmbientPipeline",
+					wormholeAmbientFragment,
+					SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
 				);
 			}
 			if (WormholeAmbientPipeline == nullptr)
@@ -1540,8 +1542,7 @@ namespace engine::render {
 	bool Renderer::Impl::EnsureDeferredLightingDirectional() {
 		if (DeferredLightingDirectionalPipeline) return true;
 		auto *vertex = LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-		auto *fragment =
-			LoadShader("deferred-lighting-directional.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 9, 4);
+		auto *fragment = LoadShader("deferred-lighting-directional.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 9, 4);
 		if (vertex && fragment) {
 			SDL_GPUColorTargetDescription targets[3]{};
 			targets[0].format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;

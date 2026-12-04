@@ -64,7 +64,8 @@ namespace engine::imagegraph {
 		ENGINE_PROFILE("imagegraph mesh capsules rasterize");
 		const std::string failure = detail::Validate(node);
 		if (!failure.empty()) return RefuseCapsules(diagnostic, failure);
-		if (mesh.Indices.size() % 3 != 0) return RefuseCapsules(diagnostic, "mesh triangle list is incomplete");
+		if (mesh.Indices.size() % 3 != 0)
+			return RefuseCapsules(diagnostic, "mesh triangle list is incomplete");
 		const bool valued = node.ValueAttribute >= 0;
 		if (valued && mesh.Values.empty())
 			return RefuseCapsules(diagnostic, "mesh has no values in the selected attribute channel");

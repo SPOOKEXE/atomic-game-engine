@@ -663,7 +663,8 @@ namespace engine::scene {
 					PortalComponentCopy copy;
 					copy.Type = "scene.Collider";
 					ByteWriter writer;
-					ecs::Components::Describe(ecs::Components::Of<Collider>()).Write(writer, &rider->Parked, 1);
+					ecs::Components::Describe(ecs::Components::Of<Collider>())
+						.Write(writer, &rider->Parked, 1);
 					copy.Bytes.assign(writer.Bytes().begin(), writer.Bytes().end());
 					body.Nodes[index].Components.push_back(std::move(copy));
 				}

@@ -59,11 +59,14 @@ namespace engine::script {
 
 		// An array of one tag; an empty table reads as an empty array.
 		template <typename T>
-		std::vector<T> ListArgument(ScriptCall &call, size_t index, ValueTag tag, T ScriptValue::*field, const char *expected) {
+		std::vector<T> ListArgument(
+			ScriptCall &call, size_t index, ValueTag tag, T ScriptValue::*field, const char *expected
+		) {
 			const ScriptValue value = Argument(call, index);
 			std::vector<T> out;
 			if (value.Tag == ValueTag::Map && value.Entries.empty()) return out;
-			if (value.Tag != ValueTag::Array || value.Items.size() > MAXIMUM_JOINTS) Wrong(call, index, expected);
+			if (value.Tag != ValueTag::Array || value.Items.size() > MAXIMUM_JOINTS)
+				Wrong(call, index, expected);
 			out.reserve(value.Items.size());
 			for (const ScriptValue &item : value.Items) {
 				if (item.Tag != tag) Wrong(call, index, expected);
@@ -94,7 +97,9 @@ namespace engine::script {
 					options.Pole = entry.Vector;
 				else if (key == "MaxBend" && entry.Tag == ValueTag::Array) {
 					for (const ScriptValue &angle : entry.Items)
-						options.MaxBend.push_back(angle.Tag == ValueTag::Number ? float(angle.Number) : -1.0f);
+						options.MaxBend.push_back(
+							angle.Tag == ValueTag::Number ? float(angle.Number) : -1.0f
+						);
 				} else
 					call.Raise(("options." + key + " is not an option or has the wrong type").c_str());
 			}
@@ -139,7 +144,11 @@ namespace engine::script {
 			std::optional<Vector3> pole;
 			if (!call.IsNil(4)) pole = VectorArgument(call, 4);
 			const kin::TwoBoneResult result = kin::TwoBone(
-				VectorArgument(call, 0), VectorArgument(call, 1), VectorArgument(call, 2), VectorArgument(call, 3), pole
+				VectorArgument(call, 0),
+				VectorArgument(call, 1),
+				VectorArgument(call, 2),
+				VectorArgument(call, 3),
+				pole
 			);
 			ScriptValue out(ValueTag::Map);
 			ScriptValue mid(ValueTag::Vector3), tip(ValueTag::Vector3);
@@ -154,7 +163,8 @@ namespace engine::script {
 		}
 
 		void Fabrik(ScriptCall &call) {
-			const kin::FabrikResult result = kin::Fabrik(Vectors(call, 0), VectorArgument(call, 1), Options(call, 2));
+			const kin::FabrikResult result =
+				kin::Fabrik(Vectors(call, 0), VectorArgument(call, 1), Options(call, 2));
 			ScriptValue out(ValueTag::Map);
 			out.Entries.emplace_back("Joints", OfVectors(result.Joints));
 			out.Entries.emplace_back("Error", Number(result.Error));

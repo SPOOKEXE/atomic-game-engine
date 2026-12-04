@@ -28,11 +28,14 @@ namespace {
 	}
 }
 
-TEST_CASE("a wormhole mouth is approached from any side within a sphere around its lens", "[server][wormhole]") {
+TEST_CASE(
+	"a wormhole mouth is approached from any side within a sphere around its lens", "[server][wormhole]"
+) {
 	const float reach = 6.0f;
 	const std::vector<server::ApproachMouth> mouths{Mouth({10.0f, 0.0f, 0.0f}, reach)};
 	const float edge = reach + server::PORTAL_APPROACH_DISTANCE;
-	for (const Vector3 direction : {Vector3{1, 0, 0}, Vector3{-1, 0, 0}, Vector3{0, 1, 0}, Vector3{0, 0, -1}}) {
+	for (const Vector3 direction :
+		 {Vector3{1, 0, 0}, Vector3{-1, 0, 0}, Vector3{0, 1, 0}, Vector3{0, 0, -1}}) {
 		INFO(direction.X << "," << direction.Y << "," << direction.Z);
 		const auto inside = server::NearestApproach(
 			Vector3{10.0f, 0.0f, 0.0f} + direction * (edge - 0.5f), "approach.near", mouths

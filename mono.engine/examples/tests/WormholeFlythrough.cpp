@@ -36,7 +36,9 @@ namespace {
 	};
 }
 
-TEST_CASE("the wormhole flythrough camera stops in the throat's middle and looks sideways", "[examples][wormhole]") {
+TEST_CASE(
+	"the wormhole flythrough camera stops in the throat's middle and looks sideways", "[examples][wormhole]"
+) {
 	using namespace engine;
 	const StagedAssets assets;
 	ecs::Store store("wormhole.flythrough");
@@ -49,9 +51,11 @@ TEST_CASE("the wormhole flythrough camera stops in the throat's middle and looks
 	std::shared_ptr<script::Runtime> runtime;
 	std::string error;
 	INFO(error);
-	REQUIRE(examples::LoadScene(
-		store, systems, examples::ExamplePath("WormholeFlythrough.luau"), error, &runtime, &limits
-	));
+	REQUIRE(
+		examples::LoadScene(
+			store, systems, examples::ExamplePath("WormholeFlythrough.luau"), error, &runtime, &limits
+		)
+	);
 	const auto camera = [&] {
 		const auto *active = store.Resource<scene::ActiveCamera>();
 		REQUIRE(active != nullptr);

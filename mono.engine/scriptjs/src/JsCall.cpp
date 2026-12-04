@@ -1229,7 +1229,8 @@ namespace engine::script {
 		NeutralJsServiceMethod(JSContext *context, JSValueConst, int argc, JSValueConst *argv, int magic) {
 			const char *name = JsOf(context).ServiceMethodNames[static_cast<size_t>(magic)];
 			const bool readsOnly = JsOf(context).ServiceMethodReadsOnly[static_cast<size_t>(magic)];
-			if (!readsOnly && !ReadOnlyMethodName(name) && !JsWorldWritable(context, name)) return JS_EXCEPTION;
+			if (!readsOnly && !ReadOnlyMethodName(name) && !JsWorldWritable(context, name))
+				return JS_EXCEPTION;
 			JsCall call(context, JsCall::OnService{}, argc, argv);
 
 			try {

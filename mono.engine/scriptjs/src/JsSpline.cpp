@@ -63,7 +63,8 @@ namespace engine::script {
 
 		JSValue New(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
 			const JSValueConst list = Arg(argc, argv, 0);
-			if (!JS_IsArray(list)) return JS_ThrowTypeError(context, "Spline.new: expected an array of Vector3");
+			if (!JS_IsArray(list))
+				return JS_ThrowTypeError(context, "Spline.new: expected an array of Vector3");
 			JSValue lengthValue = JS_GetPropertyStr(context, list, "length");
 			uint32_t length = 0;
 			JS_ToUint32(context, &length, lengthValue);
@@ -96,7 +97,9 @@ namespace engine::script {
 
 		JSValue Kind(JSContext *context, JSValueConst self) {
 			SELF;
-			return MakeJsEnumItem(context, core::Name("SplineKind"), core::Name(core::Describe(spline->Kind)));
+			return MakeJsEnumItem(
+				context, core::Name("SplineKind"), core::Name(core::Describe(spline->Kind))
+			);
 		}
 
 		JSValue Closed(JSContext *context, JSValueConst self) {
@@ -180,21 +183,28 @@ namespace engine::script {
 			JSValue out = JS_NewArray(context);
 			for (uint32_t i = 0; i < uint32_t(count); ++i) {
 				const float distance = spline->Length() * float(i) / (count - 1);
-				JS_SetPropertyUint32(context, out, i, MakeVector3(context, spline->Position(spline->ParameterAtDistance(distance))));
+				JS_SetPropertyUint32(
+					context,
+					out,
+					i,
+					MakeVector3(context, spline->Position(spline->ParameterAtDistance(distance)))
+				);
 			}
 			return out;
 		}
 
 		JSValue Equals(JSContext *context, JSValueConst self, int argc, JSValueConst *argv) {
 			SELF;
-			const Spline *other = static_cast<Spline *>(JS_GetOpaque(Arg(argc, argv, 0), JsOf(context).SplineClass));
+			const Spline *other =
+				static_cast<Spline *>(JS_GetOpaque(Arg(argc, argv, 0), JsOf(context).SplineClass));
 			return JS_NewBool(context, other != nullptr && *spline == *other);
 		}
 
 		JSValue ToString(JSContext *context, JSValueConst self, int, JSValueConst *) {
 			SELF;
 			const std::string text = "Spline(" + std::string(core::Describe(spline->Kind)) + ", " +
-									 std::to_string(spline->Count) + " points" + (spline->Closed ? ", closed)" : ")");
+									 std::to_string(spline->Count) + " points" +
+									 (spline->Closed ? ", closed)" : ")");
 			return JS_NewStringLen(context, text.data(), text.size());
 		}
 

@@ -560,11 +560,7 @@ namespace engine::render {
 		// @param pass          The open pass.
 		// @param plainLighting Its per-draw lighting.
 		// @param filter        The tag filter this view draws through.
-		void DrawWorldInto(
-			SDL_GPURenderPass *pass,
-			const LightingUniforms &plainLighting,
-			uint32_t filter
-		);
+		void DrawWorldInto(SDL_GPURenderPass *pass, const LightingUniforms &plainLighting, uint32_t filter);
 
 		// The blended tail, minus the panes in it.
 		//

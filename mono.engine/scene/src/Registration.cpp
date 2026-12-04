@@ -1973,7 +1973,9 @@ namespace engine::scene {
 		ecs::Components::Register<EditableMesh>(
 			"scene.EditableMesh", WriteEditableMeshes, ReadEditableMeshes, 0, EditableMeshContentRevision
 		);
-		ecs::Components::Register<EditableMeshFit>("scene.EditableMeshFit", WriteEditableMeshFits, ReadEditableMeshFits);
+		ecs::Components::Register<EditableMeshFit>(
+			"scene.EditableMeshFit", WriteEditableMeshFits, ReadEditableMeshFits
+		);
 
 		// **What an `EditableImage` instance holds, beside its mesh
 		// counterpart for the identical reason.** A written pair because it

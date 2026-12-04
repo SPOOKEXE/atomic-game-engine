@@ -3,8 +3,8 @@
 #include <engine/core/MeshOps.hpp>
 
 #include <algorithm>
-#include <cmath>
 #include <array>
+#include <cmath>
 #include <map>
 
 namespace engine::core::mesh_ops {
@@ -29,7 +29,8 @@ namespace engine::core::mesh_ops {
 			Vector3 n;
 			for (size_t i = 0; i < loop.size(); ++i) {
 				const Vector3 &a = loop[i], &b = loop[(i + 1) % loop.size()];
-				n = n + Vector3((a.Y - b.Y) * (a.Z + b.Z), (a.Z - b.Z) * (a.X + b.X), (a.X - b.X) * (a.Y + b.Y));
+				n = n +
+					Vector3((a.Y - b.Y) * (a.Z + b.Z), (a.Z - b.Z) * (a.X + b.X), (a.X - b.X) * (a.Y + b.Y));
 			}
 			return Unit(n, Vector3(0, 0, 1));
 		}
@@ -37,7 +38,8 @@ namespace engine::core::mesh_ops {
 		// A ring-to-ring band: `rings` rings of `sides` vertices from `first`.
 		// Faces point outward when each ring runs counter-clockwise about the
 		// direction the rings advance in.
-		void Band(std::vector<uint32_t> &out, uint32_t first, uint32_t rings, uint32_t sides, bool closedAlong) {
+		void
+		Band(std::vector<uint32_t> &out, uint32_t first, uint32_t rings, uint32_t sides, bool closedAlong) {
 			const uint32_t spans = closedAlong ? rings : rings - 1;
 			for (uint32_t r = 0; r < spans; ++r) {
 				const uint32_t a = first + r * sides, b = first + ((r + 1) % rings) * sides;
@@ -62,7 +64,9 @@ namespace engine::core::mesh_ops {
 
 	bool Valid(const Mesh &mesh) {
 		if (mesh.Indices.size() % 3 != 0) return false;
-		return std::all_of(mesh.Indices.begin(), mesh.Indices.end(), [&](uint32_t i) { return i < mesh.Positions.size(); });
+		return std::all_of(mesh.Indices.begin(), mesh.Indices.end(), [&](uint32_t i) {
+			return i < mesh.Positions.size();
+		});
 	}
 
 	std::vector<Vector3> Resample(std::span<const Vector3> loop, uint32_t count) {
@@ -97,14 +101,20 @@ namespace engine::core::mesh_ops {
 		Vector3 previousTangent = Unit(path[1] - path[0], Vector3(0, 1, 0));
 		Vector3 normal = Perpendicular(previousTangent);
 		for (size_t i = 0; i < path.size(); ++i) {
-			const Vector3 forward = i + 1 < path.size() ? path[i + 1] - path[i] : (closed ? path[0] - path[i] : path[i] - path[i - 1]);
-			const Vector3 back = i > 0 ? path[i] - path[i - 1] : (closed ? path[i] - path[path.size() - 1] : forward);
-			const Vector3 tangent = Unit(Unit(forward, previousTangent) + Unit(back, previousTangent), previousTangent);
+			const Vector3 forward = i + 1 < path.size()
+										? path[i + 1] - path[i]
+										: (closed ? path[0] - path[i] : path[i] - path[i - 1]);
+			const Vector3 back =
+				i > 0 ? path[i] - path[i - 1] : (closed ? path[i] - path[path.size() - 1] : forward);
+			const Vector3 tangent =
+				Unit(Unit(forward, previousTangent) + Unit(back, previousTangent), previousTangent);
 			normal = Unit(normal - tangent * normal.Dot(tangent), Perpendicular(tangent));
 			const Vector3 binormal = tangent.Cross(normal);
 			for (uint32_t s = 0; s < sides; ++s) {
 				const float angle = 2.0f * 3.14159265f * float(s) / float(sides);
-				mesh.Positions.push_back(path[i] + (normal * std::cos(angle) + binormal * std::sin(angle)) * radius);
+				mesh.Positions.push_back(
+					path[i] + (normal * std::cos(angle) + binormal * std::sin(angle)) * radius
+				);
 			}
 			previousTangent = tangent;
 		}
@@ -186,9 +196,12 @@ namespace engine::core::mesh_ops {
 	Mesh Mirror(const Mesh &mesh, int axis) {
 		Mesh reflected = mesh;
 		for (Vector3 &p : reflected.Positions) {
-			if (axis == 0) p.X = -p.X;
-			else if (axis == 1) p.Y = -p.Y;
-			else p.Z = -p.Z;
+			if (axis == 0)
+				p.X = -p.X;
+			else if (axis == 1)
+				p.Y = -p.Y;
+			else
+				p.Z = -p.Z;
 		}
 		// A reflection turns faces inside out; swap two corners to undo it.
 		for (size_t t = 0; t + 2 < reflected.Indices.size(); t += 3)
@@ -204,7 +217,9 @@ namespace engine::core::mesh_ops {
 		for (size_t i = 0; i < mesh.Positions.size(); ++i) {
 			const Vector3 &p = mesh.Positions[i];
 			const std::array<int64_t, 3> key{
-				int64_t(std::llround(p.X / cell)), int64_t(std::llround(p.Y / cell)), int64_t(std::llround(p.Z / cell))
+				int64_t(std::llround(p.X / cell)),
+				int64_t(std::llround(p.Y / cell)),
+				int64_t(std::llround(p.Z / cell))
 			};
 			const auto found = seen.find(key);
 			if (found != seen.end()) {
@@ -216,7 +231,8 @@ namespace engine::core::mesh_ops {
 			out.Positions.push_back(p);
 		}
 		for (size_t t = 0; t + 2 < mesh.Indices.size(); t += 3) {
-			const uint32_t a = remap[mesh.Indices[t]], b = remap[mesh.Indices[t + 1]], c = remap[mesh.Indices[t + 2]];
+			const uint32_t a = remap[mesh.Indices[t]], b = remap[mesh.Indices[t + 1]],
+						   c = remap[mesh.Indices[t + 2]];
 			if (a == b || b == c || a == c) continue;
 			out.Indices.insert(out.Indices.end(), {a, b, c});
 		}
@@ -231,7 +247,9 @@ namespace engine::core::mesh_ops {
 		float total = 0.0f;
 		for (size_t t = 0; t < triangles; ++t) {
 			total += geometry::Area(
-				mesh.Positions[mesh.Indices[t * 3]], mesh.Positions[mesh.Indices[t * 3 + 1]], mesh.Positions[mesh.Indices[t * 3 + 2]]
+				mesh.Positions[mesh.Indices[t * 3]],
+				mesh.Positions[mesh.Indices[t * 3 + 1]],
+				mesh.Positions[mesh.Indices[t * 3 + 2]]
 			);
 			cumulative[t] = total;
 		}
@@ -239,7 +257,8 @@ namespace engine::core::mesh_ops {
 		for (uint32_t k = 0; k < count; ++k) {
 			const float pick = Draw(seed, k * 3) * total;
 			const size_t t = std::min<size_t>(
-				size_t(std::upper_bound(cumulative.begin(), cumulative.end(), pick) - cumulative.begin()), triangles - 1
+				size_t(std::upper_bound(cumulative.begin(), cumulative.end(), pick) - cumulative.begin()),
+				triangles - 1
 			);
 			// Uniform over the triangle: fold the unit square's upper half back.
 			float u = Draw(seed, k * 3 + 1), v = Draw(seed, k * 3 + 2);

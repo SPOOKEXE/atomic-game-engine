@@ -30,7 +30,6 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <array>
-#include <cmath>
 #include <client/Replicated.hpp>
 #include <cmath>
 #include <memory>
@@ -114,7 +113,9 @@ namespace {
 
 			Transports = engine::net::MakeLoopbackTransport(2);
 			REQUIRE(Transports.size() == 2);
-			Server = std::make_unique<engine::replication::Listener>(*Transports[0], engine::replication::ListenerSettings{});
+			Server = std::make_unique<engine::replication::Listener>(
+				*Transports[0], engine::replication::ListenerSettings{}
+			);
 			for (const auto &component : engine::replication::DefaultReplicatedComponents()) {
 				Server->Authority().Replicate(Name(component.Name), component.Detection, component.Resource);
 				if (!component.Suppressor.empty())
@@ -127,7 +128,8 @@ namespace {
 			engine::physics::RegisterPhysicsSystems(ReplicaSystems);
 			engine::physics::RegisterCharacterSystems(ReplicaSystems);
 			Replica.SetAdoptOnly(true);
-			Client = std::make_unique<engine::replication::Connector>(*Transports[1], Transports[0]->Local(), Now);
+			Client =
+				std::make_unique<engine::replication::Connector>(*Transports[1], Transports[0]->Local(), Now);
 		}
 
 		~Link() {
@@ -167,7 +169,8 @@ namespace {
 			REQUIRE(Client->Joined());
 			for (int tick = 0; tick < FramesIn(1.0 / 6.0); ++tick)
 				Tick();
-			const Entity players = engine::scene::ServiceOf(Replica, engine::ecs::Classes::Find(Name("Players")));
+			const Entity players =
+				engine::scene::ServiceOf(Replica, engine::ecs::Classes::Find(Name("Players")));
 			REQUIRE(players != NULL_ENTITY);
 			const Entity mine = Replica.FindFirstChild(players, "Ada");
 			REQUIRE(mine != NULL_ENTITY);
@@ -185,14 +188,17 @@ namespace {
 			const size_t count = engine::scene::ResolveWormholes(Replica, pairs);
 			std::array<engine::scene::WormholeRiderState, engine::scene::MAX_SCENE_WORMHOLE_RIDERS> riders;
 			engine::scene::WormholeEyeState eye;
-			const size_t drawn = engine::scene::ResolveWormholeRiders(Replica, std::span(pairs.data(), count), riders, eye);
+			const size_t drawn =
+				engine::scene::ResolveWormholeRiders(Replica, std::span(pairs.data(), count), riders, eye);
 			if (drawn != 0) first = riders[0];
 			return drawn;
 		}
 	};
 }
 
-TEST_CASE("an observer draws a remote throat rider once, from its riding", "[client][replication][wormhole]") {
+TEST_CASE(
+	"an observer draws a remote throat rider once, from its riding", "[client][replication][wormhole]"
+) {
 	const int rate = GENERATE(30, 60, 144, 240);
 	CAPTURE(rate);
 	Link link(rate);
@@ -224,7 +230,10 @@ TEST_CASE("an observer draws a remote throat rider once, from its riding", "[cli
 	CHECK(link.Replica.Get<engine::scene::Transform>(ball)->Frame.Position.X > 50.0f);
 }
 
-TEST_CASE("a replica predicting a body adopts its riding and carries it out of mouth B", "[client][replication][wormhole]") {
+TEST_CASE(
+	"a replica predicting a body adopts its riding and carries it out of mouth B",
+	"[client][replication][wormhole]"
+) {
 	const int rate = GENERATE(30, 60, 144, 240);
 	CAPTURE(rate);
 	Link link(rate);

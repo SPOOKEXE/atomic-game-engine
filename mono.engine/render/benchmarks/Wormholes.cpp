@@ -42,7 +42,8 @@ namespace {
 		const std::string_view text(configured);
 		uint32_t value = 0;
 		const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value, 10);
-		if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || value == 0 || value > maximum)
+		if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || value == 0 ||
+			value > maximum)
 			throw std::runtime_error(std::string(name) + " is out of range");
 		return value;
 	}
@@ -73,7 +74,8 @@ namespace {
 		SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
 		SDL_WaitForGPUFences(device, true, &fence, 1);
 		SDL_ReleaseGPUFence(device, fence);
-		const auto *mapped = static_cast<const std::byte *>(SDL_MapGPUTransferBuffer(device, transfer, false));
+		const auto *mapped =
+			static_cast<const std::byte *>(SDL_MapGPUTransferBuffer(device, transfer, false));
 		double sum = 0.0;
 		uint64_t lensed = 0;
 		for (uint32_t y = 0; y < height; ++y) {
@@ -130,7 +132,8 @@ BENCH("wormhole lens and cubes | 4 mixed mouths", 1) {
 				scene::DrawInstance tile;
 				tile.Source = 100 + instances.size();
 				tile.Mesh = card;
-				tile.Frame = core::CFrame(core::Vector3{float(world * 500 + column * 3), float(row * 3), -20.0f});
+				tile.Frame =
+					core::CFrame(core::Vector3{float(world * 500 + column * 3), float(row * 3), -20.0f});
 				tile.HalfExtent = {1.5f, 1.5f, 0.05f};
 				const bool dark = (row + column) % 2 == 0;
 				tile.Tint = world == 0 ? core::Color3{dark ? 0.8f : 1.0f, dark ? 0.1f : 0.5f, 0.1f}
@@ -195,9 +198,8 @@ BENCH("wormhole lens and cubes | 4 mixed mouths", 1) {
 	auto next = std::chrono::steady_clock::now();
 	for (uint32_t frame = 0; frame < frames; ++frame) {
 		// The eye drifts so the far cubes refresh on their distance schedule.
-		view.CameraFrame = core::CFrame::LookAt(
-			{0.4f * std::sin(float(frame) * 0.05f), 0.5f, 9.0f}, {0.0f, 0.0f, 0.0f}
-		);
+		view.CameraFrame =
+			core::CFrame::LookAt({0.4f * std::sin(float(frame) * 0.05f), 0.5f, 9.0f}, {0.0f, 0.0f, 0.0f});
 		view.Damage.Scene = true;
 		(void)renderer.Render(std::span(&view, 1), overlay, nullptr, false);
 		const uint64_t sequence = renderer.PassTimingSequence();
@@ -230,8 +232,8 @@ BENCH("wormhole lens and cubes | 4 mixed mouths", 1) {
 	std::cout << std::fixed << std::setprecision(3) << "wormhole bench " << width << "x" << height << ", "
 			  << mouths.size() << " mouths, " << frames << " frames at <= " << cap << " fps\n"
 			  << "  march steps per lensed pixel: " << steps << " (the sphere reads its table: 0 steps)\n"
-			  << "  lens pass GPU ms: " << (lensSamples ? lensMicroseconds / lensSamples / 1000.0 : -1.0) << " ("
-			  << lensSamples << " frames)\n"
-			  << "  cube update GPU ms: " << (cubeSamples ? cubeMicroseconds / cubeSamples / 1000.0 : -1.0) << " ("
-			  << cubeSamples << " frames with a refresh)\n";
+			  << "  lens pass GPU ms: " << (lensSamples ? lensMicroseconds / lensSamples / 1000.0 : -1.0)
+			  << " (" << lensSamples << " frames)\n"
+			  << "  cube update GPU ms: " << (cubeSamples ? cubeMicroseconds / cubeSamples / 1000.0 : -1.0)
+			  << " (" << cubeSamples << " frames with a refresh)\n";
 }

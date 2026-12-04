@@ -108,7 +108,6 @@
 #include <studio/CodeMetrics.hpp>
 #include <studio/Commands.hpp>
 #include <studio/Complete.hpp>
-#include <studio/ImageComposerAssignment.hpp>
 #include <studio/Config.hpp>
 #include <studio/ContentResidency.hpp>
 #include <studio/ContentSources.hpp>
@@ -116,6 +115,7 @@
 #include <studio/Export.hpp>
 #include <studio/GraphHistory.hpp>
 #include <studio/Hierarchy.hpp>
+#include <studio/ImageComposerAssignment.hpp>
 #include <studio/Operators.hpp>
 #include <studio/PlayLink.hpp>
 #include <studio/PluginReload.hpp>

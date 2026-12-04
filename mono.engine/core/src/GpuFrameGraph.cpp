@@ -110,7 +110,8 @@ namespace engine::core {
 			into.Spans.swap(state.Pending);
 			into.Frames = state.Frames;
 			into.Dropped = state.Dropped;
-			into.LastFrame = state.Frames > 0 ? state.LastClosed : std::pair<size_t, size_t>{0, into.Spans.size()};
+			into.LastFrame =
+				state.Frames > 0 ? state.LastClosed : std::pair<size_t, size_t>{0, into.Spans.size()};
 			// Spans of a frame still open move with this drain; the next
 			// frame starts at the front of the emptied buffer.
 			state.Frames = 0;
@@ -121,7 +122,8 @@ namespace engine::core {
 		// A producer that never closes a frame still delivered one.
 		if (into.Frames == 0 && !into.Spans.empty()) into.Frames = 1;
 		float total = 0.0f;
-		for (const FrameSpan &span : into.Spans) total += span.Milliseconds;
+		for (const FrameSpan &span : into.Spans)
+			total += span.Milliseconds;
 		into.Milliseconds = into.Frames > 0 ? total / static_cast<float>(into.Frames) : 0.0f;
 	}
 }

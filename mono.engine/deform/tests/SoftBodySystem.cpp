@@ -259,7 +259,8 @@ TEST_CASE("in place on a skinned mesh, a turned bone leaves the rest positions a
 	run(2);
 	// A quarter turn and a lift: every vertex is pinned to its posed rest
 	// place, so the written local positions must come back to the rest ones.
-	store.GetMutable<scene::Bone>(bone)->Transform = core::CFrame(Vector3(0, 1, 0)) * core::CFrame::Angles(0, 0, 1.5707963f);
+	store.GetMutable<scene::Bone>(bone)->Transform =
+		core::CFrame(Vector3(0, 1, 0)) * core::CFrame::Angles(0, 0, 1.5707963f);
 	run(3);
 	const auto &written = store.Get<scene::EditableMesh>(mesh)->Positions;
 	for (size_t v = 0; v < written.size(); ++v) {
@@ -344,7 +345,9 @@ TEST_CASE("a MeshSoftBody under an EditableMesh part deforms it in place and spr
 	// Nothing drawn by the soft body itself.
 	CHECK(world.Store.Get<scene::EditableMesh>(soft)->Positions.empty());
 	run(240);
-	CHECK(world.Store.Get<scene::EditableMesh>(editable)->Positions[0].X == Approx(original[0].X).margin(0.02f));
+	CHECK(
+		world.Store.Get<scene::EditableMesh>(editable)->Positions[0].X == Approx(original[0].X).margin(0.02f)
+	);
 }
 
 namespace {
@@ -506,7 +509,9 @@ TEST_CASE("a MeshCloth with a Body drapes over that body's surface instead of fa
 	CHECK((*draped)[0].Y < 8.0f);
 }
 
-TEST_CASE("an in-place body takes a mesh rewritten elsewhere as its new rest, and leaves it on removal", "[deform]") {
+TEST_CASE(
+	"an in-place body takes a mesh rewritten elsewhere as its new rest, and leaves it on removal", "[deform]"
+) {
 	World world;
 	world.Store.GetMutable<scene::SoftBody>(world.Body)->DeformInPlace = true;
 	ecs::Entity editable = ecs::NULL_ENTITY;
@@ -518,14 +523,22 @@ TEST_CASE("an in-place body takes a mesh rewritten elsewhere as its new rest, an
 	std::vector<Vector3> wide = world.Store.Get<scene::EditableMesh>(editable)->Positions;
 	for (Vector3 &p : wide)
 		p.X *= 2.0f;
-	REQUIRE(scene::SetEditableVertexStream(world.Store, editable, scene::EditableVertexStream::Position, std::as_bytes(std::span(wide))));
+	REQUIRE(
+		scene::SetEditableVertexStream(
+			world.Store, editable, scene::EditableVertexStream::Position, std::as_bytes(std::span(wide))
+		)
+	);
 	world.Run(30, true);
 	// The body settles on the new shape rather than writing the old one back.
 	CHECK(world.Store.Get<scene::EditableMesh>(editable)->Positions[0].X == Approx(2.0f).margin(0.05f));
 	// And removing it leaves a mesh someone else just rewrote alone.
 	for (Vector3 &p : wide)
 		p.Y += 0.5f;
-	REQUIRE(scene::SetEditableVertexStream(world.Store, editable, scene::EditableVertexStream::Position, std::as_bytes(std::span(wide))));
+	REQUIRE(
+		scene::SetEditableVertexStream(
+			world.Store, editable, scene::EditableVertexStream::Position, std::as_bytes(std::span(wide))
+		)
+	);
 	world.Store.Destroy(world.Body);
 	world.Run(1, true);
 	CHECK(world.Store.Get<scene::EditableMesh>(editable)->Positions == wide);

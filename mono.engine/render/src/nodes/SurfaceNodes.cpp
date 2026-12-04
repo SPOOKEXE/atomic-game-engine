@@ -105,7 +105,8 @@ namespace engine::render {
 			const auto first = uint32_t(paneHull.size());
 			for (uint32_t slot = run.OpaqueFirst; slot < run.OpaqueFirst + run.OpaqueCount; ++slot) {
 				if (slot >= State->SlotMesh.size() || slot >= State->SceneOrder.size() ||
-					State->SceneOrder[slot] >= State->SceneInstances.size() || State->SlotMesh[slot] == nullptr ||
+					State->SceneOrder[slot] >= State->SceneInstances.size() ||
+					State->SlotMesh[slot] == nullptr ||
 					(slot < State->SlotLod.size() && State->SlotLod[slot] != NO_LOD_DRAW)) {
 					return {first, UNBOUNDED_HULL};
 				}
@@ -144,7 +145,8 @@ namespace engine::render {
 				core::AABB box;
 				bool bounded = true;
 				for (uint32_t at = run.OpaqueFirst; at < run.OpaqueFirst + run.OpaqueCount; ++at) {
-					if (at >= State->SceneOrder.size() || State->SceneOrder[at] >= State->SceneInstances.size()) {
+					if (at >= State->SceneOrder.size() ||
+						State->SceneOrder[at] >= State->SceneInstances.size()) {
 						bounded = false;
 						break;
 					}
@@ -225,10 +227,7 @@ namespace engine::render {
 			}
 			if (RibbonCount > 0) {
 				if (!effects::FaceRibbonVertices(
-						Request.RibbonVertices,
-						Request.RibbonRuns,
-						entry.Frame.Position,
-						bank.CaptureRibbons
+						Request.RibbonVertices, Request.RibbonRuns, entry.Frame.Position, bank.CaptureRibbons
 					) ||
 					!uploadRibbons(bank.CaptureRibbons)) {
 					return false;
@@ -246,14 +245,7 @@ namespace engine::render {
 			}
 			const SDL_GPUViewport viewport{0, 0, float(entry.Width), float(entry.Height), 0, 1};
 			auto *pass = OpenScenePass(
-				colour,
-				depth,
-				false,
-				&viewport,
-				SceneLights,
-				nullptr,
-				WorldColourTarget::Hdr,
-				true
+				colour, depth, false, &viewport, SceneLights, nullptr, WorldColourTarget::Hdr, true
 			);
 			if (pass == nullptr) {
 				return false;
@@ -384,14 +376,18 @@ namespace engine::render {
 						}
 					}
 				}
-				std::sort(terminalPanes.begin(), terminalPanes.end(), [](const auto &left, const auto &right) {
-					if (left.Plain != right.Plain) return left.Plain;
-					return left.Effect != right.Effect ? left.Effect < right.Effect : left.First < right.First;
-				});
+				std::sort(
+					terminalPanes.begin(), terminalPanes.end(), [](const auto &left, const auto &right) {
+						if (left.Plain != right.Plain) return left.Plain;
+						return left.Effect != right.Effect ? left.Effect < right.Effect
+														   : left.First < right.First;
+					}
+				);
 				for (size_t begin = 0; begin < terminalPanes.size();) {
 					size_t end = begin;
 					uint32_t last = 0;
-					while (end < terminalPanes.size() && terminalPanes[end].Plain == terminalPanes[begin].Plain &&
+					while (end < terminalPanes.size() &&
+						   terminalPanes[end].Plain == terminalPanes[begin].Plain &&
 						   terminalPanes[end].Effect == terminalPanes[begin].Effect) {
 						last = std::max(last, terminalPanes[end].First + terminalPanes[end].Count);
 						++end;
@@ -400,7 +396,9 @@ namespace engine::render {
 						paneMask.resize(last, 0u);
 					}
 					for (size_t at = begin; at < end; ++at) {
-						std::fill_n(paneMask.begin() + terminalPanes[at].First, terminalPanes[at].Count, uint8_t{1});
+						std::fill_n(
+							paneMask.begin() + terminalPanes[at].First, terminalPanes[at].Count, uint8_t{1}
+						);
 					}
 					auto paneLighting = lighting;
 					if (!terminalPanes[begin].Plain) {
@@ -430,7 +428,9 @@ namespace engine::render {
 					);
 					State->SecondarySlotMask = {};
 					for (size_t at = begin; at < end; ++at) {
-						std::fill_n(paneMask.begin() + terminalPanes[at].First, terminalPanes[at].Count, uint8_t{0});
+						std::fill_n(
+							paneMask.begin() + terminalPanes[at].First, terminalPanes[at].Count, uint8_t{0}
+						);
 					}
 					begin = end;
 				}

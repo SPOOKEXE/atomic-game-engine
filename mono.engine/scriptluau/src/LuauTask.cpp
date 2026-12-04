@@ -82,7 +82,8 @@ namespace engine::script {
 		LuauContext &context = ContextOf(state);
 		const uint64_t identity = context.World->Identity();
 		const uint64_t layout = context.World->LayoutRevision();
-		if (stopped == ecs::NULL_ENTITY && context.ReapedIdentity == identity && context.ReapedLayout == layout)
+		if (stopped == ecs::NULL_ENTITY && context.ReapedIdentity == identity &&
+			context.ReapedLayout == layout)
 			return;
 		context.ReapedIdentity = identity;
 		context.ReapedLayout = layout;

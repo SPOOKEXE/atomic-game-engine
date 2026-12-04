@@ -2,7 +2,6 @@
 
 #include <engine/deform/ParticleSystem.hpp>
 
-
 #include <algorithm>
 #include <cmath>
 
@@ -38,7 +37,9 @@ namespace engine::deform {
 		}
 	}
 
-	void ClosestOnCollider(const Collider &collider, const Vector3 &point, Vector3 &surface, Vector3 &normal, float &depth) {
+	void ClosestOnCollider(
+		const Collider &collider, const Vector3 &point, Vector3 &surface, Vector3 &normal, float &depth
+	) {
 		const CFrame &frame = collider.Frame;
 		switch (collider.Shape) {
 		case ColliderShape::Sphere:
@@ -46,7 +47,8 @@ namespace engine::deform {
 			Vector3 centre = frame.Position;
 			if (collider.Shape == ColliderShape::Capsule) {
 				const Vector3 axis = frame.UpVector();
-				const float t = std::clamp((point - frame.Position).Dot(axis), -collider.Size.Y, collider.Size.Y);
+				const float t =
+					std::clamp((point - frame.Position).Dot(axis), -collider.Size.Y, collider.Size.Y);
 				centre = frame.Position + axis * t;
 			}
 			const Vector3 offset = point - centre;
@@ -71,8 +73,11 @@ namespace engine::deform {
 			);
 			if (clamped == local) {
 				// Inside: out through the nearest face.
-				const float faces[3] = {h.X - std::abs(local.X), h.Y - std::abs(local.Y), h.Z - std::abs(local.Z)};
-				const int axis = faces[0] <= faces[1] && faces[0] <= faces[2] ? 0 : (faces[1] <= faces[2] ? 1 : 2);
+				const float faces[3] = {
+					h.X - std::abs(local.X), h.Y - std::abs(local.Y), h.Z - std::abs(local.Z)
+				};
+				const int axis =
+					faces[0] <= faces[1] && faces[0] <= faces[2] ? 0 : (faces[1] <= faces[2] ? 1 : 2);
 				Vector3 n, s = local;
 				if (axis == 0) {
 					n = Vector3(local.X < 0 ? -1.0f : 1.0f, 0, 0);
@@ -251,13 +256,16 @@ namespace engine::deform {
 			NeighbourLinks = Links.size();
 		}
 		auto linked = [&](uint32_t a, uint32_t b) {
-			return std::binary_search(Neighbours.begin() + NeighbourStart[a], Neighbours.begin() + NeighbourStart[a + 1], b);
+			return std::binary_search(
+				Neighbours.begin() + NeighbourStart[a], Neighbours.begin() + NeighbourStart[a + 1], b
+			);
 		};
 
 		// A sorted cell list, so the visiting order does not depend on hashing.
 		const float cell = thickness * 2.0f;
 		auto key = [&](const Vector3 &p) {
-			const int64_t x = int64_t(std::floor(p.X / cell)), y = int64_t(std::floor(p.Y / cell)), z = int64_t(std::floor(p.Z / cell));
+			const int64_t x = int64_t(std::floor(p.X / cell)), y = int64_t(std::floor(p.Y / cell)),
+						  z = int64_t(std::floor(p.Z / cell));
 			return (uint64_t(x & 0x1FFFFF) << 42) | (uint64_t(y & 0x1FFFFF) << 21) | uint64_t(z & 0x1FFFFF);
 		};
 		std::vector<std::pair<uint64_t, uint32_t>> cells(n);
@@ -267,13 +275,16 @@ namespace engine::deform {
 		const float minimum = thickness * 2.0f;
 		for (uint32_t i = 0; i < n; ++i) {
 			const Vector3 p = Positions[i];
-			const int64_t cx = int64_t(std::floor(p.X / cell)), cy = int64_t(std::floor(p.Y / cell)), cz = int64_t(std::floor(p.Z / cell));
+			const int64_t cx = int64_t(std::floor(p.X / cell)), cy = int64_t(std::floor(p.Y / cell)),
+						  cz = int64_t(std::floor(p.Z / cell));
 			for (int64_t dx = -1; dx <= 1; ++dx) {
 				for (int64_t dy = -1; dy <= 1; ++dy) {
 					for (int64_t dz = -1; dz <= 1; ++dz) {
-						const uint64_t k = (uint64_t((cx + dx) & 0x1FFFFF) << 42) | (uint64_t((cy + dy) & 0x1FFFFF) << 21) |
+						const uint64_t k = (uint64_t((cx + dx) & 0x1FFFFF) << 42) |
+										   (uint64_t((cy + dy) & 0x1FFFFF) << 21) |
 										   uint64_t((cz + dz) & 0x1FFFFF);
-						auto it = std::lower_bound(cells.begin(), cells.end(), std::pair<uint64_t, uint32_t>{k, 0});
+						auto it =
+							std::lower_bound(cells.begin(), cells.end(), std::pair<uint64_t, uint32_t>{k, 0});
 						for (; it != cells.end() && it->first == k; ++it) {
 							const uint32_t j = it->second;
 							if (j <= i || linked(i, j)) continue;

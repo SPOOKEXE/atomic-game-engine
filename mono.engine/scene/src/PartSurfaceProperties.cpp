@@ -524,7 +524,8 @@ namespace engine::scene::part_detail {
 		property.EnumName = PartTypeEnum();
 		property.Size = sizeof(core::Name);
 		property.Kind = PropertyKind::Computed;
-		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Visual>(), ecs::Components::Of<Collider>()});
+		property.Reads =
+			&ecs::ComponentSet::Intern({ecs::Components::Of<Visual>(), ecs::Components::Of<Collider>()});
 		property.Writes = property.Reads;
 
 		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {

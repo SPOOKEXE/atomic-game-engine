@@ -127,7 +127,9 @@ namespace engine::script {
 			JS_SetPropertyStr(context, out, "A", JS_NewFloat64(context, w.A));
 			JS_SetPropertyStr(context, out, "B", JS_NewFloat64(context, w.B));
 			JS_SetPropertyStr(context, out, "C", JS_NewFloat64(context, w.C));
-			JS_SetPropertyStr(context, out, "DistanceSquared", JS_NewFloat64(context, (q - p).MagnitudeSquared()));
+			JS_SetPropertyStr(
+				context, out, "DistanceSquared", JS_NewFloat64(context, (q - p).MagnitudeSquared())
+			);
 			return out;
 		}
 
@@ -179,13 +181,15 @@ namespace engine::script {
 			if (!triangles) return JS_EXCEPTION;
 			double count = 0;
 			const JSValueConst countValue = Arg(argc, argv, 2);
-			if (!JS_IsNumber(countValue) || JS_ToFloat64(context, &count, countValue) != 0 || !(count >= 0.0) ||
-				count > 4294967295.0 || std::floor(count) != count) {
+			if (!JS_IsNumber(countValue) || JS_ToFloat64(context, &count, countValue) != 0 ||
+				!(count >= 0.0) || count > 4294967295.0 || std::floor(count) != count) {
 				return JS_ThrowTypeError(context, "expected a whole number from 0 to 2^32 - 1");
 			}
 			const auto tree = geo::BuildTree(*positions, *triangles, uint32_t(count));
 			if (!tree) return JS_NULL;
-			return JS_NewArrayBufferCopy(context, reinterpret_cast<const uint8_t *>(tree->data()), tree->size());
+			return JS_NewArrayBufferCopy(
+				context, reinterpret_cast<const uint8_t *>(tree->data()), tree->size()
+			);
 		}
 
 		JSValue TreeTriangleCount(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
@@ -207,7 +211,8 @@ namespace engine::script {
 			VEC(origin, 1);
 			VEC(direction, 2);
 			NUMBER(limit, 3, HUGE_LIMIT);
-			const auto hits = geo::CastTreeAll(*tree, origin, direction, limit, Flag(Arg(argc, argv, 4), true));
+			const auto hits =
+				geo::CastTreeAll(*tree, origin, direction, limit, Flag(Arg(argc, argv, 4), true));
 			JSValue out = JS_NewArray(context);
 			for (size_t i = 0; i < hits.size(); ++i)
 				JS_SetPropertyUint32(context, out, uint32_t(i), Hit(context, hits[i]));

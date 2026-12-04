@@ -77,7 +77,9 @@ namespace node_canvas_bench {
 	// The shipped interface face, so labels are shaped rather than skipped. The
 	// bench directory stages no fonts, so the client's staged copy is read.
 	void LoadFonts(FontPackage &fonts) {
-		std::ifstream file(engine::core::Paths::Base() / ".." / "client" / "fonts" / "Inter.ttf", std::ios::binary);
+		std::ifstream file(
+			engine::core::Paths::Base() / ".." / "client" / "fonts" / "Inter.ttf", std::ios::binary
+		);
 		std::vector<std::byte> bytes;
 		for (char byte; file.get(byte);) {
 			bytes.push_back(static_cast<std::byte>(byte));
@@ -140,10 +142,15 @@ namespace node_canvas_bench {
 					const std::string suffix = std::to_string(port);
 					const Entity input = Make(store, "NodeCanvasPort", node, "in" + suffix);
 					Box(store, input, 0.0f, 30.0f + 20.0f * static_cast<float>(port), 10.0f, 10.0f, true);
-					store.Set(input, NodeCanvasPort{Name("in" + suffix), Name("number"), NodePortDirection::Input});
+					store.Set(
+						input, NodeCanvasPort{Name("in" + suffix), Name("number"), NodePortDirection::Input}
+					);
 					const Entity output = Make(store, "NodeCanvasPort", node, "out" + suffix);
 					Box(store, output, 150.0f, 30.0f + 20.0f * static_cast<float>(port), 10.0f, 10.0f, true);
-					store.Set(output, NodeCanvasPort{Name("out" + suffix), Name("number"), NodePortDirection::Output});
+					store.Set(
+						output,
+						NodeCanvasPort{Name("out" + suffix), Name("number"), NodePortDirection::Output}
+					);
 					const float row = 26.0f + 20.0f * static_cast<float>(port);
 					Caption(store, node, "label:in" + suffix, "input " + suffix, 14.0f, row);
 					Caption(store, node, "label:out" + suffix, "output " + suffix, 76.0f, row);

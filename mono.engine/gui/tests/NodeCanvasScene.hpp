@@ -81,8 +81,9 @@ namespace engine::gui::testing {
 			return node;
 		}
 
-		ecs::Entity
-		Port(ecs::Entity node, NodePortDirection direction, const char *type, float x, const char *id = "value") {
+		ecs::Entity Port(
+			ecs::Entity node, NodePortDirection direction, const char *type, float x, const char *id = "value"
+		) {
 			const ecs::Entity port = Make("NodeCanvasPort", node);
 			Box(port, x, 20.0f, 10.0f, 10.0f, true);
 			Data.Set(port, NodeCanvasPort{core::Name(id), core::Name(type), direction});
@@ -131,7 +132,8 @@ namespace engine::gui::testing {
 		// A press and release in place.
 		std::vector<GuiEvent> Click(float x, float y, Keys keys = {}) {
 			std::vector<GuiEvent> all;
-			for (const auto &step : {Send(x, y, false, keys), Send(x, y, true, keys), Send(x, y, false, keys)}) {
+			for (const auto &step :
+				 {Send(x, y, false, keys), Send(x, y, true, keys), Send(x, y, false, keys)}) {
 				all.insert(all.end(), step.begin(), step.end());
 			}
 			return all;

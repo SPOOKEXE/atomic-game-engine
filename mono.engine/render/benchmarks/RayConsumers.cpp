@@ -977,8 +977,7 @@ namespace {
 		const auto repeat = Output(device, scene);
 		// The native depth buffer is hardware depth; this input is the dedicated
 		// R32F axial distance produced by depth-linearise for these screen consumers.
-		if (variant != "complex" && family != "mirror" &&
-			!(family == "trace" && empty)) {
+		if (variant != "complex" && family != "mirror" && !(family == "trace" && empty)) {
 			auto depth = Read(
 				device,
 				core::Name("linear-depth"),

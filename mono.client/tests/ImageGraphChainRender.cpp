@@ -84,7 +84,9 @@ end)
 	}
 }
 
-TEST_CASE("a script graph reading another graph's output draws in the client", "[client][gpu][imagegraph][.]") {
+TEST_CASE(
+	"a script graph reading another graph's output draws in the client", "[client][gpu][imagegraph][.]"
+) {
 	const std::filesystem::path root = core::Paths::Base() / "imagegraph-chain-render";
 	std::filesystem::remove_all(root);
 	std::filesystem::create_directories(root);

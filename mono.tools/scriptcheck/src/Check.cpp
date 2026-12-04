@@ -240,7 +240,8 @@ namespace scriptcheck {
 			// check takes more than Luau's default 20000 steps once the class
 			// table is as large as it is now: a plain `Instance.new("Model")`
 			// was reported as too complex to typecheck.
-			FInt::LuauSubtypingIterationLimit.value = std::max(FInt::LuauSubtypingIterationLimit.value, 200000);
+			FInt::LuauSubtypingIterationLimit.value =
+				std::max(FInt::LuauSubtypingIterationLimit.value, 200000);
 
 			// Lints are style, and this gates correctness. Full type graphs are
 			// kept so hover and completion can read the checked module.

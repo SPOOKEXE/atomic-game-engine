@@ -76,7 +76,10 @@ TEST_CASE("only a presenting step writes the lattice's mesh and bounds", "[defor
 	const auto *mesh = world.Store.Get<scene::EditableMesh>(world.Lattice);
 	CHECK(mesh->Positions.size() == 72);
 	CHECK(mesh->Indices.size() == 5 * 5 * 2 * 3 * 2);
-	CHECK(world.Store.Get<scene::Visual>(world.Lattice)->Mesh == scene::EditableMeshContentName(world.Store, world.Lattice));
+	CHECK(
+		world.Store.Get<scene::Visual>(world.Lattice)->Mesh ==
+		scene::EditableMeshContentName(world.Store, world.Lattice)
+	);
 	CHECK(world.Store.Get<scene::Transform>(world.Lattice)->Frame.Position.Y < 11.0f);
 }
 

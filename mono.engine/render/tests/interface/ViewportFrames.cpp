@@ -282,10 +282,12 @@ TEST_CASE("a part added to a ViewportFrame after it first drew is drawn", "[rend
 				break;
 			SDL_Delay(1);
 		}
-		const auto image = render::test::CapturePresentationResource(fixture.Render, Name("composed-image"), 1, 64, 64);
+		const auto image =
+			render::test::CapturePresentationResource(fixture.Render, Name("composed-image"), 1, 64, 64);
 		const size_t at = 32 * image.RowStrideBytes + 32 * 4;
 		return std::array<int, 3>{
-			std::to_integer<int>(image.Bytes[at]), std::to_integer<int>(image.Bytes[at + 1]),
+			std::to_integer<int>(image.Bytes[at]),
+			std::to_integer<int>(image.Bytes[at + 1]),
 			std::to_integer<int>(image.Bytes[at + 2])
 		};
 	};

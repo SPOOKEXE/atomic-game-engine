@@ -353,7 +353,10 @@ namespace engine::render {
 		// Sends the streams `mesh.StreamChanges` names, over its vertex range,
 		// to the resident copy.
 		bool PatchResident(
-			Renderer &renderer, core::Name name, const engine::scene::EditableMesh &mesh, core::Name owner,
+			Renderer &renderer,
+			core::Name name,
+			const engine::scene::EditableMesh &mesh,
+			core::Name owner,
 			const engine::scene::EditableMeshFit *fit
 		) {
 			using engine::scene::EditableStreamBit;
@@ -487,8 +490,9 @@ namespace engine::render {
 					packed.Maximum = fit->Maximum;
 				}
 			}
-			const bool accepted = mesh.Packing.Enabled() && !extras ? renderer.AddPackedMesh(name, packed, owner)
-																	: renderer.AddMesh(name, built, owner);
+			const bool accepted = mesh.Packing.Enabled() && !extras
+									  ? renderer.AddPackedMesh(name, packed, owner)
+									  : renderer.AddMesh(name, built, owner);
 			if (accepted) {
 				UploadScope::Revision stored = revision;
 				stored.Patchable = !mesh.Packing.Enabled();

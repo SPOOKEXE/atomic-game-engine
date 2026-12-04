@@ -126,18 +126,14 @@ namespace engine::render {
 				weather::ExtinctionPerMetre(controls.CondensateScale) * std::max(0.0f, appearance.Density) *
 					std::clamp(appearance.Cover, 0.0f, 1.0f)
 			),
-			{controls.Coverage,
-			 feature,
-			 displacement.x,
-			 displacement.y},
+			{controls.Coverage, feature, displacement.x, displacement.y},
 			light.Direction,
 			light.Direct,
 			light.Ambient,
 			{flags,
 			 faceMask,
 			 controls.Seed ^ weather::WeatherLayerKey(controls.LayerName.Text()) ^ look.SeedKey,
-			 static_cast<uint32_t>(sky.Shader) |
-				 (look.Profile << 8) |
+			 static_cast<uint32_t>(sky.Shader) | (look.Profile << 8) |
 				 (static_cast<uint32_t>(environment.AirCompute.Shader) << 16)}
 		};
 	}

@@ -17,7 +17,8 @@ namespace engine::core {
 		}
 
 		// Barry and Goldman's pyramid for a centripetal Catmull-Rom segment.
-		Vector3 CatmullRom(const Vector3 &p0, const Vector3 &p1, const Vector3 &p2, const Vector3 &p3, float u) {
+		Vector3
+		CatmullRom(const Vector3 &p0, const Vector3 &p1, const Vector3 &p2, const Vector3 &p3, float u) {
 			auto knot = [](float t, const Vector3 &a, const Vector3 &b) {
 				return t + std::max(std::sqrt(std::sqrt((b - a).MagnitudeSquared())), 1e-4f);
 			};
@@ -26,7 +27,8 @@ namespace engine::core {
 			auto lerp = [](const Vector3 &a, const Vector3 &b, float ta, float tb, float x) {
 				return a * ((tb - x) / (tb - ta)) + b * ((x - ta) / (tb - ta));
 			};
-			const Vector3 a1 = lerp(p0, p1, t0, t1, t), a2 = lerp(p1, p2, t1, t2, t), a3 = lerp(p2, p3, t2, t3, t);
+			const Vector3 a1 = lerp(p0, p1, t0, t1, t), a2 = lerp(p1, p2, t1, t2, t),
+						  a3 = lerp(p2, p3, t2, t3, t);
 			const Vector3 b1 = lerp(a1, a2, t0, t2, t), b2 = lerp(a2, a3, t1, t3, t);
 			return lerp(b1, b2, t1, t2, t);
 		}
@@ -38,8 +40,8 @@ namespace engine::core {
 
 		Vector3 BSpline(const Vector3 &p0, const Vector3 &p1, const Vector3 &p2, const Vector3 &p3, float u) {
 			const float u2 = u * u, u3 = u2 * u;
-			return (p0 * ((1 - u) * (1 - u) * (1 - u)) + p1 * (3 * u3 - 6 * u2 + 4) + p2 * (-3 * u3 + 3 * u2 + 3 * u + 1) +
-					p3 * u3) /
+			return (p0 * ((1 - u) * (1 - u) * (1 - u)) + p1 * (3 * u3 - 6 * u2 + 4) +
+					p2 * (-3 * u3 + 3 * u2 + 3 * u + 1) + p3 * u3) /
 				   6.0f;
 		}
 
@@ -71,8 +73,9 @@ namespace engine::core {
 		}
 		if (kind == SplineKind::Bezier) {
 			if (closed ? (n < 3 || n % 3 != 0) : (n < 4 || (n - 1) % 3 != 0)) {
-				failure = closed ? "a closed Bezier spline needs 3k points: anchor, handle, handle"
-								 : "an open Bezier spline needs 3k + 1 points: anchors with two handles between";
+				failure = closed
+							  ? "a closed Bezier spline needs 3k points: anchor, handle, handle"
+							  : "an open Bezier spline needs 3k + 1 points: anchors with two handles between";
 				return std::nullopt;
 			}
 		} else if (n < 2) {
@@ -132,7 +135,8 @@ namespace engine::core {
 			return Bezier(at(3 * i), at(3 * i + 1), at(3 * i + 2), at(3 * i + 3), u);
 		case SplineKind::BSpline: {
 			auto clamped = [&](long index) {
-				return Closed ? Points[Wrap(index, Count)] : Points[size_t(std::clamp(index, 0L, long(Count) - 1))];
+				return Closed ? Points[Wrap(index, Count)]
+							  : Points[size_t(std::clamp(index, 0L, long(Count) - 1))];
 			};
 			return BSpline(clamped(i - 1), clamped(i), clamped(i + 1), clamped(i + 2), u);
 		}
@@ -160,7 +164,9 @@ namespace engine::core {
 		const size_t segments = SegmentCount();
 		if (segments == 0 || Length() <= 0.0f) return 0.0f;
 		distance = std::clamp(distance, 0.0f, Length());
-		const size_t s = size_t(std::lower_bound(Lengths.begin(), Lengths.begin() + long(segments), distance) - Lengths.begin());
+		const size_t s = size_t(
+			std::lower_bound(Lengths.begin(), Lengths.begin() + long(segments), distance) - Lengths.begin()
+		);
 		const size_t segment = std::min(s, segments - 1);
 		float walked = segment == 0 ? 0.0f : Lengths[segment - 1];
 		Vector3 previous = Position(float(segment) / float(segments));
@@ -210,7 +216,8 @@ namespace engine::core {
 			}
 		}
 		// Golden-section refinement inside the neighbouring samples.
-		float low = float(std::max(0, best - 1)) / float(samples), high = float(std::min(samples, best + 1)) / float(samples);
+		float low = float(std::max(0, best - 1)) / float(samples),
+			  high = float(std::min(samples, best + 1)) / float(samples);
 		const float ratio = 0.618033988f;
 		for (int iteration = 0; iteration < 30; ++iteration) {
 			const float a = high - (high - low) * ratio, b = low + (high - low) * ratio;
@@ -225,7 +232,8 @@ namespace engine::core {
 	CFrame Spline::FrameAt(float t, const Vector3 &up) const {
 		const Vector3 look = Tangent(t);
 		Vector3 right = look.Cross(up);
-		if (right.MagnitudeSquared() < 1e-10f) right = look.Cross(std::abs(look.Y) < 0.9f ? Vector3(0, 1, 0) : Vector3(1, 0, 0));
+		if (right.MagnitudeSquared() < 1e-10f)
+			right = look.Cross(std::abs(look.Y) < 0.9f ? Vector3(0, 1, 0) : Vector3(1, 0, 0));
 		right = right / std::sqrt(right.MagnitudeSquared());
 		return CFrame::FromMatrix(Position(t), right, right.Cross(look));
 	}

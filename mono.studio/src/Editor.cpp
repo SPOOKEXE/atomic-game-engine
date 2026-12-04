@@ -38,7 +38,6 @@
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Ownership.hpp>
 #include <engine/scene/Part.hpp>
@@ -60,6 +59,7 @@
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/VectorField.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
 #include <engine/script/Clock.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/PortalTransfer.hpp>
@@ -2322,9 +2322,9 @@ namespace studio {
 		);
 
 		// **The GPU frame graph records only while its panel is drawn (open and
-		// not a hidden dock tab), enabled and not paused.** Off, the renderer writes no timestamps at all. The
-		// pipeline profile panel's own timing choice wins while it is open, and
-		// the render pipeline editor keeps full timing for its pass times.
+		// not a hidden dock tab), enabled and not paused.** Off, the renderer writes no timestamps at all.
+		// The pipeline profile panel's own timing choice wins while it is open, and the render pipeline
+		// editor keeps full timing for its pass times.
 		const bool gpuGraph = GpuFrameGraphVisible && GpuFrameGraphEnabled && !GpuFrameGraphState.Paused;
 		engine::core::GpuFrameGraph::SetEnabled(gpuGraph);
 		engine::core::GpuFrameGraph::SetPrecise(GpuFrameGraphPrecise);
@@ -2360,7 +2360,9 @@ namespace studio {
 		Universe->Enter(shown, [&want](Store &store) {
 			// A cross-world wormhole mouth's far cube comes from the world it names.
 			store.Each<const engine::scene::Wormhole>(
-				[&want](engine::ecs::Entity, const engine::scene::Wormhole &mouth) { want(mouth.DestinationWorld); }
+				[&want](engine::ecs::Entity, const engine::scene::Wormhole &mouth) {
+					want(mouth.DestinationWorld);
+				}
 			);
 		});
 
@@ -3657,10 +3659,7 @@ namespace studio {
 		}
 		if ((LastFrame.Presented || Settings.Headless) && visualChanged) {
 			ViewportPresentations[viewport].CacheProfile().Record(
-				damage,
-				true,
-				LastFrame.SurfaceCapturePlanWrite,
-				cacheApplicability
+				damage, true, LastFrame.SurfaceCapturePlanWrite, cacheApplicability
 			);
 			ViewportPresentations[viewport].Commit(presentationSignatures);
 			if (damage.Scene) {

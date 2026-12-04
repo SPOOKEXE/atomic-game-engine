@@ -4197,7 +4197,8 @@ TEST_CASE(
 		});
 	});
 	REQUIRE(sourceFrame != ecs::NULL_ENTITY);
-	const auto button = studio::ViewportCameraProbe::Insert(editor, replica, gui::GuiClass("ImageButton"), sourceFrame);
+	const auto button =
+		studio::ViewportCameraProbe::Insert(editor, replica, gui::GuiClass("ImageButton"), sourceFrame);
 	REQUIRE(button != ecs::NULL_ENTITY);
 	studio::ViewportCameraProbe::TickPlay(editor);
 	editor.Universe->Enter(replica, [&](ecs::Store &store) {

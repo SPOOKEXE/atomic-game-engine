@@ -3337,9 +3337,12 @@ declare task: {
 					   "buffer, indices: buffer): boolean\n";
 				// The vertex buffer packed in C++ from fields read out of the
 				// trailing source buffers (sources counted from 1).
-				out << "\tfunction SetGeometryFromFields(self, layout: EditableMeshBufferLayout, fields: { { at: number, "
-					   "type: string, components: number, source: number, offset: number?, stride: number?, from: string, "
-					   "rows: number?, rowOffset: number?, multiply: number?, divide: number? } }, indices: buffer, "
+				out << "\tfunction SetGeometryFromFields(self, layout: EditableMeshBufferLayout, fields: { { "
+					   "at: number, "
+					   "type: string, components: number, source: number, offset: number?, stride: number?, "
+					   "from: string, "
+					   "rows: number?, rowOffset: number?, multiply: number?, divide: number? } }, indices: "
+					   "buffer, "
 					   "...: buffer): boolean\n";
 				out << "\tfunction SetVertexSkin(self, vertex: number, joints: { number }, weights: { number "
 					   "}): boolean\n";
@@ -3372,11 +3375,15 @@ declare task: {
 				// place change this side's simulation only.
 				out << "\tfunction GetParticles(self): { Vector3 }\n";
 				out << "\tfunction GetParticle(self, column: number, row: number): Vector3?\n";
-				out << "\tfunction PushParticle(self, column: number, row: number, velocity: Vector3): boolean\n";
-				out << "\tfunction PlaceParticle(self, column: number, row: number, position: Vector3): boolean\n";
+				out << "\tfunction PushParticle(self, column: number, row: number, velocity: Vector3): "
+					   "boolean\n";
+				out << "\tfunction PlaceParticle(self, column: number, row: number, position: Vector3): "
+					   "boolean\n";
 				out << "\tfunction GetParticleVelocity(self, column: number, row: number): Vector3?\n";
-				out << "\tfunction FindNearestParticle(self, point: Vector3): { Column: number, Row: number, Distance: number }?\n";
-				out << "\tfunction PinParticle(self, column: number, row: number, pinned: boolean?): boolean\n";
+				out << "\tfunction FindNearestParticle(self, point: Vector3): { Column: number, Row: number, "
+					   "Distance: number }?\n";
+				out << "\tfunction PinParticle(self, column: number, row: number, pinned: boolean?): "
+					   "boolean\n";
 				// ClothLattice and SoftBody; Reset also takes a ClothGroup.
 				out << "\tfunction GetTornCount(self): number\n";
 				out << "\tfunction Mend(self): number\n";
@@ -3388,25 +3395,30 @@ declare task: {
 				out << "\tfunction SetChain(self, bones: { Instance }): boolean\n";
 				out << "\tfunction AddBone(self, bone: Instance): boolean\n";
 				out << "\tfunction ClearChain(self): ()\n";
-				out << "\tfunction GetBoneInterpolations(self, alpha: number?): { { Index: number, Previous: CFrame, "
+				out << "\tfunction GetBoneInterpolations(self, alpha: number?): { { Index: number, Previous: "
+					   "CFrame, "
 					   "Current: CFrame, Interpolated: CFrame? } }\n";
 				out << "\tfunction GetTargetError(self): number?\n";
 				// SoftBody: one entry per Mesh vertex, in the Mesh's order.
 				out << "\tfunction GetDeformedVertices(self): { Vector3 }\n";
 				out << "\tfunction GetDisplacements(self): { number }\n";
 				out << "\tfunction Poke(self, point: Vector3, radius: number, velocity: Vector3): number\n";
-				out << "\tfunction FindNearestVertex(self, point: Vector3): { Vertex: number, Distance: number }?\n";
+				out << "\tfunction FindNearestVertex(self, point: Vector3): { Vertex: number, Distance: "
+					   "number }?\n";
 				out << "\tfunction GetVertexVelocity(self, vertex: number): Vector3?\n";
 				out << "\tfunction PlaceVertex(self, vertex: number, position: Vector3): boolean\n";
 				out << "\tfunction PinVertex(self, vertex: number, pinned: boolean?): boolean\n";
 				out << "\tfunction GetVolumeRatio(self): number?\n";
 				// MeshTracker: indices count from 0; Track* creates the child.
 				out << "\tfunction TrackVertex(self, vertex: number): Instance\n";
-				out << "\tfunction TrackTriangle(self, triangle: number, weights: Vector3?, normalOffset: number?): Instance\n";
+				out << "\tfunction TrackTriangle(self, triangle: number, weights: Vector3?, normalOffset: "
+					   "number?): Instance\n";
 				out << "\tfunction TrackClosest(self, point: Vector3): Instance?\n";
 				out << "\tfunction TrackSurface(self, count: number, seed: number?): { Instance }\n";
-				out << "\tfunction RaycastMesh(self, origin: Vector3, direction: Vector3, limit: number?): { Triangle: number, "
-					   "A: number, B: number, C: number, Distance: number, Position: Vector3, Normal: Vector3, U: number, "
+				out << "\tfunction RaycastMesh(self, origin: Vector3, direction: Vector3, limit: number?): { "
+					   "Triangle: number, "
+					   "A: number, B: number, C: number, Distance: number, Position: Vector3, Normal: "
+					   "Vector3, U: number, "
 					   "V: number, Color: Color3 }?\n";
 				out << "\tfunction GetVertexPosition(self, vertex: number): Vector3?\n";
 				out << "\tfunction GetVertexPositions(self): { Vector3 }\n";
@@ -6128,9 +6140,12 @@ declare const task: {
 					   "number[]): Promise<boolean>;\n";
 				out << "\tSetGeometryFromBuffer(layout: EditableMeshBufferLayout, vertices: ArrayBuffer | "
 					   "ArrayBufferView, indices: ArrayBuffer | ArrayBufferView): Promise<boolean>;\n";
-				out << "\tSetGeometryFromFields(layout: EditableMeshBufferLayout, fields: { at: number; type: string; "
-					   "components: number; source: number; offset?: number; stride?: number; from: string; rows?: number; "
-					   "rowOffset?: number; multiply?: number; divide?: number }[], indices: ArrayBuffer | ArrayBufferView, "
+				out << "\tSetGeometryFromFields(layout: EditableMeshBufferLayout, fields: { at: number; "
+					   "type: string; "
+					   "components: number; source: number; offset?: number; stride?: number; from: string; "
+					   "rows?: number; "
+					   "rowOffset?: number; multiply?: number; divide?: number }[], indices: ArrayBuffer | "
+					   "ArrayBufferView, "
 					   "...sources: (ArrayBuffer | ArrayBufferView)[]): Promise<boolean>;\n";
 				out << "\tSetVertexSkin(vertex: number, joints: number[], weights: number[]): boolean;\n";
 				out << "\tGetVertexSkin(vertex: number): { Joints: number[]; Weights: number[] } | null;\n";
@@ -6158,7 +6173,8 @@ declare const task: {
 				out << "\tPushParticle(column: number, row: number, velocity: Vector3): boolean;\n";
 				out << "\tPlaceParticle(column: number, row: number, position: Vector3): boolean;\n";
 				out << "\tGetParticleVelocity(column: number, row: number): Vector3 | undefined;\n";
-				out << "\tFindNearestParticle(point: Vector3): { Column: number; Row: number; Distance: number } | undefined;\n";
+				out << "\tFindNearestParticle(point: Vector3): { Column: number; Row: number; Distance: "
+					   "number } | undefined;\n";
 				out << "\tPinParticle(column: number, row: number, pinned?: boolean): boolean;\n";
 				out << "\tGetTornCount(): number;\n";
 				out << "\tMend(): number;\n";
@@ -6169,25 +6185,30 @@ declare const task: {
 				out << "\tSetChain(bones: Instance[]): boolean;\n";
 				out << "\tAddBone(bone: Instance): boolean;\n";
 				out << "\tClearChain(): void;\n";
-				out << "\tGetBoneInterpolations(alpha?: number): { Index: number; Previous: CFrame; Current: CFrame; "
+				out << "\tGetBoneInterpolations(alpha?: number): { Index: number; Previous: CFrame; Current: "
+					   "CFrame; "
 					   "Interpolated?: CFrame }[];\n";
 				out << "\tGetTargetError(): number | undefined;\n";
 				// SoftBody, matching the Luau half.
 				out << "\tGetDeformedVertices(): Vector3[];\n";
 				out << "\tGetDisplacements(): number[];\n";
 				out << "\tPoke(point: Vector3, radius: number, velocity: Vector3): number;\n";
-				out << "\tFindNearestVertex(point: Vector3): { Vertex: number; Distance: number } | undefined;\n";
+				out << "\tFindNearestVertex(point: Vector3): { Vertex: number; Distance: number } | "
+					   "undefined;\n";
 				out << "\tGetVertexVelocity(vertex: number): Vector3 | undefined;\n";
 				out << "\tPlaceVertex(vertex: number, position: Vector3): boolean;\n";
 				out << "\tPinVertex(vertex: number, pinned?: boolean): boolean;\n";
 				out << "\tGetVolumeRatio(): number | undefined;\n";
 				// MeshTracker, matching the Luau half.
 				out << "\tTrackVertex(vertex: number): Instance;\n";
-				out << "\tTrackTriangle(triangle: number, weights?: Vector3, normalOffset?: number): Instance;\n";
+				out << "\tTrackTriangle(triangle: number, weights?: Vector3, normalOffset?: number): "
+					   "Instance;\n";
 				out << "\tTrackClosest(point: Vector3): Instance | undefined;\n";
 				out << "\tTrackSurface(count: number, seed?: number): Instance[];\n";
-				out << "\tRaycastMesh(origin: Vector3, direction: Vector3, limit?: number): { Triangle: number; A: number; "
-					   "B: number; C: number; Distance: number; Position: Vector3; Normal: Vector3; U: number; V: number; "
+				out << "\tRaycastMesh(origin: Vector3, direction: Vector3, limit?: number): { Triangle: "
+					   "number; A: number; "
+					   "B: number; C: number; Distance: number; Position: Vector3; Normal: Vector3; U: "
+					   "number; V: number; "
 					   "Color: Color3 } | undefined;\n";
 				out << "\tGetVertexPosition(vertex: number): Vector3 | undefined;\n";
 				out << "\tGetVertexPositions(): Vector3[];\n";
@@ -6229,7 +6250,8 @@ declare const task: {
 					   "clears. */\n";
 				out << "\tSetGraphDocument(document: string | null): void;\n";
 				out << "\tGetGraphDocument(): string;\n";
-				out << "\t/** Drops an ImageGraph's cached images; hosts evaluate it again from scratch. */\n";
+				out << "\t/** Drops an ImageGraph's cached images; hosts evaluate it again from scratch. "
+					   "*/\n";
 				out << "\tClearCache(): void;\n";
 				out << "\t/** CPU-evaluated texels of an ImageGraph output in its format, or an "
 					   "EditableImage's "

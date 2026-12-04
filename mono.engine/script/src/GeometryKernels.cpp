@@ -18,7 +18,9 @@ namespace engine::script::geometry_kernels {
 			double X, Y, Z;
 		};
 
-		bool Fits(ConstBytes bytes, size_t need) { return bytes.size() >= need; }
+		bool Fits(ConstBytes bytes, size_t need) {
+			return bytes.size() >= need;
+		}
 
 		std::vector<P> Points(ConstBytes bytes, uint32_t count) {
 			std::vector<P> out(count);
@@ -26,16 +28,22 @@ namespace engine::script::geometry_kernels {
 			return out;
 		}
 
-		void Write(Bytes bytes, size_t index, const P &p) { std::memcpy(bytes.data() + index * 24, &p, 24); }
+		void Write(Bytes bytes, size_t index, const P &p) {
+			std::memcpy(bytes.data() + index * 24, &p, 24);
+		}
 
-		void WriteIndex(Bytes bytes, size_t at, uint32_t value) { std::memcpy(bytes.data() + at * 4, &value, 4); }
+		void WriteIndex(Bytes bytes, size_t at, uint32_t value) {
+			std::memcpy(bytes.data() + at * 4, &value, 4);
+		}
 
 		size_t BandCount(uint32_t rings, uint32_t sides, bool closed) {
 			const uint32_t spans = closed ? rings : (rings == 0 ? 0 : rings - 1);
 			return size_t(spans) * sides * 6;
 		}
 
-		void Ring(const P &p, double tx, double ty, double tz, double radius, uint32_t sides, Bytes out, size_t &at) {
+		void Ring(
+			const P &p, double tx, double ty, double tz, double radius, uint32_t sides, Bytes out, size_t &at
+		) {
 			double ux = 0, uy = 1, uz = 0;
 			if (std::abs(ty) > 0.9) {
 				ux = 1;
@@ -76,8 +84,17 @@ namespace engine::script::geometry_kernels {
 		return true;
 	}
 
-	bool Tube(Bytes positions, ConstBytes points, uint32_t count, double radius, double taper, uint32_t sides, bool closed) {
-		if (count < 2 || sides == 0 || !Fits(points, size_t(count) * 24) || positions.size() < size_t(count) * sides * 24)
+	bool Tube(
+		Bytes positions,
+		ConstBytes points,
+		uint32_t count,
+		double radius,
+		double taper,
+		uint32_t sides,
+		bool closed
+	) {
+		if (count < 2 || sides == 0 || !Fits(points, size_t(count) * 24) ||
+			positions.size() < size_t(count) * sides * 24)
 			return false;
 		const std::vector<P> pts = Points(points, count);
 		size_t at = 0;
@@ -103,7 +120,9 @@ namespace engine::script::geometry_kernels {
 		return true;
 	}
 
-	bool Lathe(Bytes positions, ConstBytes profile, uint32_t rows, uint32_t sides, double ox, double oy, double oz) {
+	bool Lathe(
+		Bytes positions, ConstBytes profile, uint32_t rows, uint32_t sides, double ox, double oy, double oz
+	) {
 		if (!Fits(profile, size_t(rows) * 16) || positions.size() < size_t(rows) * sides * 24) return false;
 		size_t at = 0;
 		for (uint32_t r = 0; r < rows; ++r) {
@@ -118,7 +137,14 @@ namespace engine::script::geometry_kernels {
 		return true;
 	}
 
-	bool Cap(Bytes positions, Bytes indices, ConstBytes points, uint32_t count, double height, uint32_t rings, bool flip) {
+	bool
+	Cap(Bytes positions,
+		Bytes indices,
+		ConstBytes points,
+		uint32_t count,
+		double height,
+		uint32_t rings,
+		bool flip) {
 		if (count < 3 || rings == 0 || !Fits(points, size_t(count) * 24) ||
 			positions.size() < (size_t(rings) * count + 1) * 24 ||
 			indices.size() < (size_t(rings - 1) * count * 6 + size_t(count) * 3) * 4)
@@ -160,14 +186,21 @@ namespace engine::script::geometry_kernels {
 			const double s = 1 - double(r) / double(rings);
 			const double lift = height * std::sqrt(std::max(0.0, 1 - s * s));
 			for (const P &p : pts)
-				Write(positions, at++, {cx + (p.X - cx) * s + nx * lift, cy + (p.Y - cy) * s + ny * lift, cz + (p.Z - cz) * s + nz * lift});
+				Write(
+					positions,
+					at++,
+					{cx + (p.X - cx) * s + nx * lift,
+					 cy + (p.Y - cy) * s + ny * lift,
+					 cz + (p.Z - cz) * s + nz * lift}
+				);
 		}
 		const uint32_t tip = rings * count;
 		Write(positions, at, {cx + nx * height, cy + ny * height, cz + nz * height});
 		size_t index = 0;
 		for (uint32_t r = 0; r + 1 < rings; ++r) {
 			for (uint32_t i = 0; i < count; ++i) {
-				const uint32_t a = r * count + i, b = r * count + (i + 1) % count, c = a + count, d = b + count;
+				const uint32_t a = r * count + i, b = r * count + (i + 1) % count, c = a + count,
+							   d = b + count;
 				const uint32_t flipped[6] = {a, c, b, b, c, d}, plain[6] = {a, b, c, b, d, c};
 				for (const uint32_t v : flip ? flipped : plain)
 					WriteIndex(indices, index++, v);
@@ -189,7 +222,8 @@ namespace engine::script::geometry_kernels {
 			double total = 0;
 			for (size_t i = 0; i < n; ++i) {
 				const P &a = points[i], &b = points[(i + 1) % n];
-				lengths[i] = std::sqrt(std::pow(b.X - a.X, 2) + std::pow(b.Y - a.Y, 2) + std::pow(b.Z - a.Z, 2));
+				lengths[i] =
+					std::sqrt(std::pow(b.X - a.X, 2) + std::pow(b.Y - a.Y, 2) + std::pow(b.Z - a.Z, 2));
 				total += lengths[i];
 			}
 			std::vector<P> out;
@@ -209,15 +243,17 @@ namespace engine::script::geometry_kernels {
 		}
 	}
 
-	bool Stitch(Bytes positions, ConstBytes a, uint32_t aCount, ConstBytes b, uint32_t bCount, uint32_t count) {
-		if (aCount == 0 || bCount == 0 || count == 0 || !Fits(a, size_t(aCount) * 24) || !Fits(b, size_t(bCount) * 24) ||
-			positions.size() < size_t(count) * 48)
+	bool
+	Stitch(Bytes positions, ConstBytes a, uint32_t aCount, ConstBytes b, uint32_t bCount, uint32_t count) {
+		if (aCount == 0 || bCount == 0 || count == 0 || !Fits(a, size_t(aCount) * 24) ||
+			!Fits(b, size_t(bCount) * 24) || positions.size() < size_t(count) * 48)
 			return false;
 		const std::vector<P> ra = Resample(Points(a, aCount), count), rb = Resample(Points(b, bCount), count);
 		double best = std::numeric_limits<double>::infinity();
 		uint32_t shift = 0;
 		for (uint32_t k = 0; k < count; ++k) {
-			const double d = std::pow(ra[0].X - rb[k].X, 2) + std::pow(ra[0].Y - rb[k].Y, 2) + std::pow(ra[0].Z - rb[k].Z, 2);
+			const double d = std::pow(ra[0].X - rb[k].X, 2) + std::pow(ra[0].Y - rb[k].Y, 2) +
+							 std::pow(ra[0].Z - rb[k].Z, 2);
 			if (d < best) {
 				best = d;
 				shift = k;
@@ -231,9 +267,17 @@ namespace engine::script::geometry_kernels {
 		return true;
 	}
 
-	bool Mirror(Bytes positions, Bytes indices, ConstBytes source, uint32_t vertices, ConstBytes sourceIndices, uint32_t indexCount) {
-		if (indexCount % 3 != 0 || !Fits(source, size_t(vertices) * 24) || !Fits(sourceIndices, size_t(indexCount) * 4) ||
-			positions.size() < size_t(vertices) * 48 || indices.size() < size_t(indexCount) * 8)
+	bool Mirror(
+		Bytes positions,
+		Bytes indices,
+		ConstBytes source,
+		uint32_t vertices,
+		ConstBytes sourceIndices,
+		uint32_t indexCount
+	) {
+		if (indexCount % 3 != 0 || !Fits(source, size_t(vertices) * 24) ||
+			!Fits(sourceIndices, size_t(indexCount) * 4) || positions.size() < size_t(vertices) * 48 ||
+			indices.size() < size_t(indexCount) * 8)
 			return false;
 		const std::vector<P> pts = Points(source, vertices);
 		for (uint32_t i = 0; i < vertices; ++i) {
@@ -253,11 +297,20 @@ namespace engine::script::geometry_kernels {
 	}
 
 	bool Merge(
-		Bytes positions, Bytes indices, ConstBytes a, uint32_t aVertices, ConstBytes aIndices, uint32_t aIndexCount,
-		ConstBytes b, uint32_t bVertices, ConstBytes bIndices, uint32_t bIndexCount
+		Bytes positions,
+		Bytes indices,
+		ConstBytes a,
+		uint32_t aVertices,
+		ConstBytes aIndices,
+		uint32_t aIndexCount,
+		ConstBytes b,
+		uint32_t bVertices,
+		ConstBytes bIndices,
+		uint32_t bIndexCount
 	) {
-		if (!Fits(a, size_t(aVertices) * 24) || !Fits(b, size_t(bVertices) * 24) || !Fits(aIndices, size_t(aIndexCount) * 4) ||
-			!Fits(bIndices, size_t(bIndexCount) * 4) || positions.size() < size_t(aVertices + bVertices) * 24 ||
+		if (!Fits(a, size_t(aVertices) * 24) || !Fits(b, size_t(bVertices) * 24) ||
+			!Fits(aIndices, size_t(aIndexCount) * 4) || !Fits(bIndices, size_t(bIndexCount) * 4) ||
+			positions.size() < size_t(aVertices + bVertices) * 24 ||
 			indices.size() < size_t(aIndexCount + bIndexCount) * 4)
 			return false;
 		std::memcpy(positions.data(), a.data(), size_t(aVertices) * 24);
@@ -271,9 +324,17 @@ namespace engine::script::geometry_kernels {
 		return true;
 	}
 
-	int64_t Subdivide(Bytes positions, Bytes indices, ConstBytes source, uint32_t vertices, ConstBytes sourceIndices, uint32_t indexCount) {
+	int64_t Subdivide(
+		Bytes positions,
+		Bytes indices,
+		ConstBytes source,
+		uint32_t vertices,
+		ConstBytes sourceIndices,
+		uint32_t indexCount
+	) {
 		const size_t triangles = indexCount / 3;
-		if (indexCount % 3 != 0 || !Fits(source, size_t(vertices) * 24) || !Fits(sourceIndices, size_t(indexCount) * 4) ||
+		if (indexCount % 3 != 0 || !Fits(source, size_t(vertices) * 24) ||
+			!Fits(sourceIndices, size_t(indexCount) * 4) ||
 			positions.size() < (size_t(vertices) + triangles * 3) * 24 || indices.size() < triangles * 48)
 			return -1;
 		std::vector<P> pts = Points(source, vertices);
@@ -307,12 +368,14 @@ namespace engine::script::geometry_kernels {
 		// Closest point to (x, y, z) on triangle t (nine f64), as
 		// `RestSurface`'s Luau does it: the interior by barycentrics, else the
 		// nearest of the three edges, first edge first on a tie.
-		void ClosestOnTriangle(double x, double y, double z, const double *t, double &ox, double &oy, double &oz) {
+		void
+		ClosestOnTriangle(double x, double y, double z, const double *t, double &ox, double &oy, double &oz) {
 			const double ax = t[0], ay = t[1], az = t[2];
 			const double ux = t[3] - ax, uy = t[4] - ay, uz = t[5] - az;
 			const double vx = t[6] - ax, vy = t[7] - ay, vz = t[8] - az;
 			const double px = x - ax, py = y - ay, pz = z - az;
-			const double uu = ux * ux + uy * uy + uz * uz, uv = ux * vx + uy * vy + uz * vz, vv = vx * vx + vy * vy + vz * vz;
+			const double uu = ux * ux + uy * uy + uz * uz, uv = ux * vx + uy * vy + uz * vz,
+						 vv = vx * vx + vy * vy + vz * vz;
 			const double pu = px * ux + py * uy + pz * uz, pv = px * vx + py * vy + pz * vz;
 			const double det = uu * vv - uv * uv;
 			if (det > 1e-12) {
@@ -366,7 +429,8 @@ namespace engine::script::geometry_kernels {
 		for (uint32_t k = 0; k < count; ++k) {
 			const double *t = list + size_t(k) * stride;
 			const double corner =
-				std::sqrt((t[0] - x) * (t[0] - x) + (t[1] - y) * (t[1] - y) + (t[2] - z) * (t[2] - z)) - reach;
+				std::sqrt((t[0] - x) * (t[0] - x) + (t[1] - y) * (t[1] - y) + (t[2] - z) * (t[2] - z)) -
+				reach;
 			if (!(corner < 0 || corner * corner < best)) continue;
 			double qx = 0, qy = 0, qz = 0;
 			ClosestOnTriangle(x, y, z, t, qx, qy, qz);
@@ -383,8 +447,14 @@ namespace engine::script::geometry_kernels {
 	}
 
 	std::optional<std::vector<double>> FacingTriangles(
-		ConstBytes mesh, const GroupedMesh &streams, ConstBytes selected, ConstBytes values, double ox, double oy,
-		double oz, double threshold
+		ConstBytes mesh,
+		const GroupedMesh &streams,
+		ConstBytes selected,
+		ConstBytes values,
+		double ox,
+		double oy,
+		double oz,
+		double threshold
 	) {
 		const uint64_t size = mesh.size();
 		if (uint64_t(streams.Triangles) + uint64_t(streams.TriangleCount) * 12 > size) return std::nullopt;
@@ -411,7 +481,8 @@ namespace engine::script::geometry_kernels {
 			const uint32_t a = u32(at), b = u32(at + 4), c = u32(at + 8);
 			const uint8_t group = uint8_t(mesh[streams.Groups + a]);
 			if (group >= selected.size() || selected[group] == std::byte{0}) continue;
-			const uint64_t pa = streams.Positions + uint64_t(a) * 12, pb = streams.Positions + uint64_t(b) * 12,
+			const uint64_t pa = streams.Positions + uint64_t(a) * 12,
+						   pb = streams.Positions + uint64_t(b) * 12,
 						   pc = streams.Positions + uint64_t(c) * 12;
 			const double ax = f32(pa), ay = f32(pa + 4), az = f32(pa + 8);
 			const double bx = f32(pb), by = f32(pb + 4), bz = f32(pb + 8);

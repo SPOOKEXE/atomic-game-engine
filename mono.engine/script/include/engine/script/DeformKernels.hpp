@@ -27,7 +27,9 @@ namespace engine::script::deform_kernels {
 	//              f64 squashCompliance (used while shorter than rest);
 	//              both compliances already divided by the substep squared
 	// Passes over the links `iterations` times.
-	bool SolveLinks(Bytes positions, ConstBytes weights, ConstBytes links, uint32_t linkCount, uint32_t iterations);
+	bool SolveLinks(
+		Bytes positions, ConstBytes weights, ConstBytes links, uint32_t linkCount, uint32_t iterations
+	);
 
 	// Translational shape matching: each cluster's free members pulled toward
 	// the cluster's current centre plus their rest offset, by `share`.
@@ -38,8 +40,13 @@ namespace engine::script::deform_kernels {
 	//   rest       f64 x, y, z per member: its rest place about the cluster's
 	//              rest centre
 	bool ShapeMatch(
-		Bytes positions, ConstBytes pinned, ConstBytes offsets, ConstBytes members, ConstBytes rest,
-		uint32_t clusterCount, double share
+		Bytes positions,
+		ConstBytes pinned,
+		ConstBytes offsets,
+		ConstBytes members,
+		ConstBytes rest,
+		uint32_t clusterCount,
+		double share
 	);
 
 	// Dual-quaternion skinning of a bone chain with stretch and girth.
@@ -51,7 +58,13 @@ namespace engine::script::deform_kernels {
 	//   influences per influence: u32 bone, f64 weight
 	// A vertex keeps the identity's share (1 - total weight) of itself.
 	bool DualQuaternionSkin(
-		Bytes out, ConstBytes rest, ConstBytes bones, uint32_t boneCount, ConstBytes offsets, ConstBytes influences,
-		uint32_t vertexCount, double girth
+		Bytes out,
+		ConstBytes rest,
+		ConstBytes bones,
+		uint32_t boneCount,
+		ConstBytes offsets,
+		ConstBytes influences,
+		uint32_t vertexCount,
+		double girth
 	);
 }

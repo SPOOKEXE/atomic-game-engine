@@ -2834,7 +2834,8 @@ namespace engine::gui {
 		return Graph != nullptr ? Graph->Selection() : std::span<const ecs::Entity>{};
 	}
 
-	void Router::SelectNodes(const ecs::Store &store, ecs::Entity canvas, std::span<const ecs::Entity> nodes) {
+	void
+	Router::SelectNodes(const ecs::Store &store, ecs::Entity canvas, std::span<const ecs::Entity> nodes) {
 		Editor().Select(store, canvas, {nodes.begin(), nodes.end()});
 	}
 

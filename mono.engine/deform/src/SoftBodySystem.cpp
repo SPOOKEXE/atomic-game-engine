@@ -1,10 +1,8 @@
 // See `engine/deform/SoftBodySystem.hpp`.
 
+#include <engine/assets/Builtin.hpp>
 #include <engine/deform/Lattice.hpp>
 #include <engine/deform/SoftBodySystem.hpp>
-
-#include <engine/assets/Builtin.hpp>
-
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
@@ -96,7 +94,9 @@ namespace engine::deform {
 
 		// Each triangle split in four `levels` times, midpoints shared along
 		// edges; `split` gets each added vertex's two ends.
-		void SplitTopology(scene::MeshTopology &topology, int32_t levels, std::vector<std::array<uint32_t, 2>> &split) {
+		void SplitTopology(
+			scene::MeshTopology &topology, int32_t levels, std::vector<std::array<uint32_t, 2>> &split
+		) {
 			split.clear();
 			for (int32_t level = 0; level < levels; ++level) {
 				std::map<std::pair<uint32_t, uint32_t>, uint32_t> middles;
@@ -116,7 +116,8 @@ namespace engine::deform {
 					return made;
 				};
 				for (size_t t = 0; t + 2 < topology.Indices.size(); t += 3) {
-					const uint32_t a = topology.Indices[t], b = topology.Indices[t + 1], c = topology.Indices[t + 2];
+					const uint32_t a = topology.Indices[t], b = topology.Indices[t + 1],
+								   c = topology.Indices[t + 2];
 					const uint32_t ab = middle(a, b), bc = middle(b, c), ca = middle(c, a);
 					indices.insert(indices.end(), {a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca});
 				}
@@ -146,7 +147,9 @@ namespace engine::deform {
 			auto source = std::make_shared<scene::MeshSource>();
 			source->VertexCount = uint32_t(data.Vertices.size());
 			for (const assets::MeshVertex &v : data.Vertices) {
-				source->Positions.insert(source->Positions.end(), {v.Position[0], v.Position[1], v.Position[2]});
+				source->Positions.insert(
+					source->Positions.end(), {v.Position[0], v.Position[1], v.Position[2]}
+				);
 				source->Normals.insert(source->Normals.end(), {v.Normal[0], v.Normal[1], v.Normal[2]});
 				source->UVs.insert(source->UVs.end(), {v.TexCoord[0], v.TexCoord[1]});
 			}
@@ -185,8 +188,12 @@ namespace engine::deform {
 
 		// How strongly each layer reaches a rest point: 1 at its centre, 0 at
 		// its radius.
-		void LayerEffect(const std::vector<std::pair<scene::SoftBodyLayer, CFrame>> &layers, const Vector3 &p,
-						 float &softness, float &crease) {
+		void LayerEffect(
+			const std::vector<std::pair<scene::SoftBodyLayer, CFrame>> &layers,
+			const Vector3 &p,
+			float &softness,
+			float &crease
+		) {
 			softness = crease = 0.0f;
 			for (const auto &[layer, frame] : layers) {
 				if (layer.Radius <= 0.0f) continue;
@@ -197,8 +204,11 @@ namespace engine::deform {
 			}
 		}
 
-		void Build(BodyState &state, const scene::SoftBody &row,
-				   const std::vector<std::pair<scene::SoftBodyLayer, CFrame>> &layers) {
+		void Build(
+			BodyState &state,
+			const scene::SoftBody &row,
+			const std::vector<std::pair<scene::SoftBodyLayer, CFrame>> &layers
+		) {
 			ParticleSystem &system = state.System;
 			system = ParticleSystem();
 			const size_t vertices = state.Rest.size();
@@ -213,8 +223,11 @@ namespace engine::deform {
 			state.Source.clear();
 			for (size_t v = 0; v < vertices; ++v) {
 				const Vector3 &p = state.Rest[v];
-				const std::array<int64_t, 3> key{int64_t(std::llround(p.X / cell)), int64_t(std::llround(p.Y / cell)),
-												 int64_t(std::llround(p.Z / cell))};
+				const std::array<int64_t, 3> key{
+					int64_t(std::llround(p.X / cell)),
+					int64_t(std::llround(p.Y / cell)),
+					int64_t(std::llround(p.Z / cell))
+				};
 				const auto found = welded.find(key);
 				if (found != welded.end()) {
 					state.Weld[v] = found->second;
@@ -263,18 +276,19 @@ namespace engine::deform {
 			state.TriangleLinks.assign(indices.size() / 3 * 3, UINT32_MAX);
 			state.DrawnTorn = 0;
 			for (size_t t = 0; t + 2 < indices.size(); t += 3) {
-				const uint32_t c[3] = {state.Weld[indices[t]], state.Weld[indices[t + 1]], state.Weld[indices[t + 2]]};
+				const uint32_t c[3] = {
+					state.Weld[indices[t]], state.Weld[indices[t + 1]], state.Weld[indices[t + 2]]
+				};
 				if (c[0] == c[1] || c[1] == c[2] || c[0] == c[2]) continue;
 				for (int k = 0; k < 3; ++k) {
 					const uint32_t a = c[k], b = c[(k + 1) % 3], opposite = c[(k + 2) % 3];
 					edges[{std::min(a, b), std::max(a, b)}].push_back(opposite);
 				}
 				// The tetrahedron this triangle closes with the centre.
-				const float rest =
-					(system.Positions[c[1]] - system.Positions[c[0]])
-						.Cross(system.Positions[c[2]] - system.Positions[c[0]])
-						.Dot(system.Positions[state.Centre] - system.Positions[c[0]]) /
-					6.0f;
+				const float rest = (system.Positions[c[1]] - system.Positions[c[0]])
+									   .Cross(system.Positions[c[2]] - system.Positions[c[0]])
+									   .Dot(system.Positions[state.Centre] - system.Positions[c[0]]) /
+								   6.0f;
 				const float give = 1.0f - std::clamp(row.Pressure, 0.0f, 1.0f);
 				if (row.KeepVolume)
 					system.Volumes.push_back({{c[0], c[1], c[2], state.Centre}, rest, give * give * 1e-1f});
@@ -287,14 +301,22 @@ namespace engine::deform {
 				if (opposites.size() == 2) {
 					const float fold = std::max(crease[opposites[0]], crease[opposites[1]]);
 					const float rigidity = state.Rigidity >= 0.0f ? state.Rigidity : row.Stiffness;
-					system.Connect(opposites[0], opposites[1], BendCompliance(std::clamp(rigidity, 0.0f, 1.0f) * (1.0f - fold)), LinkKind::Bend);
+					system.Connect(
+						opposites[0],
+						opposites[1],
+						BendCompliance(std::clamp(rigidity, 0.0f, 1.0f) * (1.0f - fold)),
+						LinkKind::Bend
+					);
 				}
 			}
 			for (size_t t = 0; t + 2 < indices.size(); t += 3) {
-				const uint32_t c[3] = {state.Weld[indices[t]], state.Weld[indices[t + 1]], state.Weld[indices[t + 2]]};
+				const uint32_t c[3] = {
+					state.Weld[indices[t]], state.Weld[indices[t + 1]], state.Weld[indices[t + 2]]
+				};
 				if (c[0] == c[1] || c[1] == c[2] || c[0] == c[2]) continue;
 				for (int k = 0; k < 3; ++k)
-					state.TriangleLinks[t + k] = edgeLinks[{std::min(c[k], c[(k + 1) % 3]), std::max(c[k], c[(k + 1) % 3])}];
+					state.TriangleLinks[t + k] =
+						edgeLinks[{std::min(c[k], c[(k + 1) % 3]), std::max(c[k], c[(k + 1) % 3])}];
 			}
 			// A cloth vertex no edge holds (a bounds marker, a stray point)
 			// rides the part instead of falling on its own.
@@ -337,12 +359,15 @@ namespace engine::deform {
 				high = Vector3(std::max(high.X, p.X), std::max(high.Y, p.Y), std::max(high.Z, p.Z));
 			}
 			store.Query<const scene::Transform, const scene::Collider, const scene::Bounds>().Each(
-				[&](ecs::Entity, const scene::Transform &transform, const scene::Collider &collider, const scene::Bounds &bounds) {
+				[&](ecs::Entity,
+					const scene::Transform &transform,
+					const scene::Collider &collider,
+					const scene::Bounds &bounds) {
 					if (collider.Trigger) return;
 					const Vector3 &c = transform.Frame.Position;
 					const float r = Length(bounds.HalfExtent) + margin;
-					if (c.X + r < low.X || c.X - r > high.X || c.Y + r < low.Y || c.Y - r > high.Y || c.Z + r < low.Z ||
-						c.Z - r > high.Z)
+					if (c.X + r < low.X || c.X - r > high.X || c.Y + r < low.Y || c.Y - r > high.Y ||
+						c.Z + r < low.Z || c.Z - r > high.Z)
 						return;
 					Collider shape;
 					shape.Frame = transform.Frame;
@@ -351,7 +376,9 @@ namespace engine::deform {
 						shape.Size = Vector3(collider.Extent.X, 0, 0);
 					} else if (collider.Shape == scene::ShapeKind::Cylinder) {
 						shape.Shape = ColliderShape::Capsule;
-						shape.Size = Vector3(collider.Extent.X, std::max(0.0f, collider.Extent.Y - collider.Extent.X), 0);
+						shape.Size = Vector3(
+							collider.Extent.X, std::max(0.0f, collider.Extent.Y - collider.Extent.X), 0
+						);
 					} else {
 						shape.Shape = ColliderShape::Box;
 						shape.Size = collider.Extent;
@@ -367,18 +394,23 @@ namespace engine::deform {
 		// Whether something other than this body has written its Mesh since
 		// this body last did.
 		bool EditedElsewhere(const ecs::Store &store, const BodyState &state) {
-			const scene::EditableMesh *mesh =
-				store.Alive(state.Captured.Editable) ? store.Get<scene::EditableMesh>(state.Captured.Editable) : nullptr;
+			const scene::EditableMesh *mesh = store.Alive(state.Captured.Editable)
+												  ? store.Get<scene::EditableMesh>(state.Captured.Editable)
+												  : nullptr;
 			return state.Written && mesh != nullptr && mesh->Revision != state.WrittenRevision;
 		}
 
 		void Restore(ecs::Store &store, BodyState &state) {
 			const ecs::Entity editable = state.Captured.Editable;
 			// A mesh someone else has rewritten keeps what they wrote.
-			if (state.Written && !EditedElsewhere(store, state) && store.Alive(editable) && store.Get<scene::EditableMesh>(editable) &&
+			if (state.Written && !EditedElsewhere(store, state) && store.Alive(editable) &&
+				store.Get<scene::EditableMesh>(editable) &&
 				store.Get<scene::EditableMesh>(editable)->Positions.size() == state.Captured.Local.size()) {
 				(void)scene::SetEditableVertexStream(
-					store, editable, scene::EditableVertexStream::Position, std::as_bytes(std::span(state.Captured.Local))
+					store,
+					editable,
+					scene::EditableVertexStream::Position,
+					std::as_bytes(std::span(state.Captured.Local))
 				);
 				if (state.AddedFit) store.Remove<scene::EditableMeshFit>(editable);
 			}
@@ -394,18 +426,25 @@ namespace engine::deform {
 			const float inv = 1.0f / det;
 			// Rows of the inverse are r0, r1, r2 over det; return its columns.
 			return scene::VertexLinear{
-				Vector3(r0.X, r1.X, r2.X) * inv, Vector3(r0.Y, r1.Y, r2.Y) * inv, Vector3(r0.Z, r1.Z, r2.Z) * inv
+				Vector3(r0.X, r1.X, r2.X) * inv,
+				Vector3(r0.Y, r1.Y, r2.Y) * inv,
+				Vector3(r0.Z, r1.Z, r2.Z) * inv
 			};
 		}
 
 		// Writes the deformed shape (or, previewing Rest, the captured one)
 		// into the Mesh: each vertex's world offset from its posed rest place,
 		// taken back through its own local-to-world map.
-		void PublishInPlace(ecs::Store &store, ecs::Entity body, BodyState &state, scene::SoftBodyPreview preview) {
+		void PublishInPlace(
+			ecs::Store &store, ecs::Entity body, BodyState &state, scene::SoftBodyPreview preview
+		) {
 			const ecs::Entity editable = state.Captured.Editable;
-			const scene::EditableMesh *mesh = store.Alive(editable) ? store.Get<scene::EditableMesh>(editable) : nullptr;
+			const scene::EditableMesh *mesh =
+				store.Alive(editable) ? store.Get<scene::EditableMesh>(editable) : nullptr;
 			const size_t n = state.Captured.Local.size();
-			if (mesh == nullptr || mesh->Positions.size() != n || state.Linear.size() != n || state.Rest.size() != n) return;
+			if (mesh == nullptr || mesh->Positions.size() != n || state.Linear.size() != n ||
+				state.Rest.size() != n)
+				return;
 			if (!state.Written && store.Get<scene::EditableMeshFit>(editable) == nullptr) {
 				// Fit by the rest box from now on, so moving vertices do not
 				// move the whole mesh.
@@ -423,10 +462,13 @@ namespace engine::deform {
 					const Vector3 offset = state.System.Positions[state.Weld[v]] - state.Rest[v];
 					const std::optional<scene::VertexLinear> inverse = Inverse(state.Linear[v]);
 					if (!inverse) continue;
-					local[v] = local[v] + inverse->X * offset.X + inverse->Y * offset.Y + inverse->Z * offset.Z;
+					local[v] =
+						local[v] + inverse->X * offset.X + inverse->Y * offset.Y + inverse->Z * offset.Z;
 				}
 			}
-			(void)scene::SetEditableVertexStream(store, editable, scene::EditableVertexStream::Position, std::as_bytes(std::span(local)));
+			(void)scene::SetEditableVertexStream(
+				store, editable, scene::EditableVertexStream::Position, std::as_bytes(std::span(local))
+			);
 			state.Written = true;
 			state.WrittenRevision = store.Get<scene::EditableMesh>(editable)->Revision;
 			// The Mesh is what is seen; the body draws nothing of its own.
@@ -434,7 +476,13 @@ namespace engine::deform {
 			(void)scene::SetLocalTransparency(store, body, 1.0f);
 		}
 
-		void Publish(ecs::Store &store, ecs::Entity body, BodyState &state, scene::SoftBodyPreview preview, ecs::Entity look) {
+		void Publish(
+			ecs::Store &store,
+			ecs::Entity body,
+			BodyState &state,
+			scene::SoftBodyPreview preview,
+			ecs::Entity look
+		) {
 			// A MeshSoftBody's copy wears its parent's look.
 			if (look != ecs::NULL_ENTITY && store.Alive(look)) {
 				if (const scene::Visual *from = store.Get<scene::Visual>(look))
@@ -445,7 +493,8 @@ namespace engine::deform {
 						to->Fitted = fitted;
 					}
 				if (const scene::SurfaceAppearance *from = store.Get<scene::SurfaceAppearance>(look))
-					if (scene::SurfaceAppearance *to = store.GetMutable<scene::SurfaceAppearance>(body)) *to = *from;
+					if (scene::SurfaceAppearance *to = store.GetMutable<scene::SurfaceAppearance>(body))
+						*to = *from;
 			}
 			const auto &topology = state.Topology;
 			std::vector<Vector3> positions(topology.Positions.size());
@@ -462,7 +511,8 @@ namespace engine::deform {
 				geometry.Colours.assign(positions.size(), core::Color3(1, 1, 1));
 				geometry.Alphas.assign(positions.size(), 1.0f);
 				geometry.Indices = std::move(indices);
-				state.MeshBuilt = scene::ReplaceEditableMesh(store, body, std::move(geometry)) != scene::EditableMeshCommit::Invalid;
+				state.MeshBuilt = scene::ReplaceEditableMesh(store, body, std::move(geometry)) !=
+								  scene::EditableMeshCommit::Invalid;
 			} else {
 				(void)scene::SetEditableVertexStream(
 					store, body, scene::EditableVertexStream::Position, std::as_bytes(std::span(positions))
@@ -477,11 +527,13 @@ namespace engine::deform {
 			}
 			const Vector3 half = (high - low) * 0.5f;
 			if (auto *transform = store.GetMutable<scene::Transform>(body)) {
-				if (auto *previous = store.GetMutable<scene::PreviousTransform>(body)) previous->Frame = transform->Frame;
+				if (auto *previous = store.GetMutable<scene::PreviousTransform>(body))
+					previous->Frame = transform->Frame;
 				transform->Frame = CFrame((low + high) * 0.5f);
 			}
 			if (auto *bounds = store.GetMutable<scene::Bounds>(body))
-				bounds->HalfExtent = Vector3(std::max(half.X, 1e-3f), std::max(half.Y, 1e-3f), std::max(half.Z, 1e-3f));
+				bounds->HalfExtent =
+					Vector3(std::max(half.X, 1e-3f), std::max(half.Y, 1e-3f), std::max(half.Z, 1e-3f));
 			if (auto *visual = store.GetMutable<scene::Visual>(body)) {
 				const core::Name name = scene::EditableMeshContentName(store, body);
 				if (visual->Mesh != name) visual->Mesh = name;
@@ -489,7 +541,9 @@ namespace engine::deform {
 
 			// Which of the two shapes this viewer sees.
 			const float soft = preview == scene::SoftBodyPreview::Rest ? 1.0f : 0.0f;
-			const float rest = preview == scene::SoftBodyPreview::Deformed ? 1.0f : (preview == scene::SoftBodyPreview::Both ? 0.75f : 0.0f);
+			const float rest = preview == scene::SoftBodyPreview::Deformed
+								   ? 1.0f
+								   : (preview == scene::SoftBodyPreview::Both ? 0.75f : 0.0f);
 			(void)scene::SetLocalTransparency(store, body, soft);
 			(void)scene::SetLocalTransparency(store, state.Mesh, rest);
 		}
@@ -499,7 +553,11 @@ namespace engine::deform {
 		// than `thickness`, out along the face normal; drops its inward motion
 		// and slows its sliding by `friction`. Held particles are left alone.
 		void SurfaceContact(
-			const ecs::Store &store, ecs::Entity body, ParticleSystem &system, std::span<const float> retention, float thickness,
+			const ecs::Store &store,
+			ecs::Entity body,
+			ParticleSystem &system,
+			std::span<const float> retention,
+			float thickness,
 			float friction
 		) {
 			// Far enough to find a particle that crossed the surface this
@@ -511,7 +569,9 @@ namespace engine::deform {
 			const auto contacts = scene::ClosestOnMeshMany(store, body, system.Positions, reach);
 			for (size_t p = 0; p < contacts.size() && p < system.Count(); ++p) {
 				// Held particles go where their pins put them, inside or not.
-				if (!contacts[p] || system.InverseMasses[p] == 0.0f || (p < retention.size() && retention[p] >= 1.0f)) continue;
+				if (!contacts[p] || system.InverseMasses[p] == 0.0f ||
+					(p < retention.size() && retention[p] >= 1.0f))
+					continue;
 				const Vector3 normal = contacts[p]->Normal;
 				const float depth = (system.Positions[p] - contacts[p]->Position).Dot(normal);
 				if (depth >= thickness) continue;
@@ -533,7 +593,8 @@ namespace engine::deform {
 			WorldState *world = WorldOf(store, false);
 			if (world == nullptr) return nullptr;
 			const auto found = world->Bodies.find(body.Id);
-			return found == world->Bodies.end() || found->second.System.Positions.empty() ? nullptr : &found->second;
+			return found == world->Bodies.end() || found->second.System.Positions.empty() ? nullptr
+																						  : &found->second;
 		}
 	}
 
@@ -645,7 +706,9 @@ namespace engine::deform {
 			store.EachChild(e, [&](ecs::Entity c) {
 				if (store.Get<scene::SoftTissueRegion>(c)) regions.push_back(c);
 			});
-			std::sort(regions.begin(), regions.end(), [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; });
+			std::sort(regions.begin(), regions.end(), [](ecs::Entity a, ecs::Entity b) {
+				return a.Id < b.Id;
+			});
 			for (const ecs::Entity region : regions)
 				job.Regions.push_back(*store.Get<scene::SoftTissueRegion>(region));
 			jobs.push_back(std::move(job));
@@ -657,7 +720,8 @@ namespace engine::deform {
 
 		// A body that is gone gives its Mesh back to the viewer.
 		for (auto it = world.Bodies.begin(); it != world.Bodies.end();) {
-			const bool alive = std::any_of(bodies.begin(), bodies.end(), [&](ecs::Entity b) { return b.Id == it->first; });
+			const bool alive =
+				std::any_of(bodies.begin(), bodies.end(), [&](ecs::Entity b) { return b.Id == it->first; });
 			if (!alive && present && store.Alive(it->second.Mesh)) {
 				(void)scene::SetLocalTransparency(store, it->second.Mesh, 0.0f);
 				Restore(store, it->second);
@@ -672,8 +736,8 @@ namespace engine::deform {
 			BodyState &state = world.Bodies[body.Id];
 			state.Rigidity = job.Rigidity;
 			// Leaving in place, or switched off: the Mesh gets its shape back.
-			if (state.Written && (!row.DeformInPlace || !row.Enabled || state.Captured.Editable == ecs::NULL_ENTITY ||
-								  row.Mesh != state.Mesh)) {
+			if (state.Written && (!row.DeformInPlace || !row.Enabled ||
+								  state.Captured.Editable == ecs::NULL_ENTITY || row.Mesh != state.Mesh)) {
 				if (present) Restore(store, state);
 				state.Written = false;
 			}
@@ -708,7 +772,9 @@ namespace engine::deform {
 			store.EachChild(body, [&](ecs::Entity e) {
 				if (store.Get<scene::SoftBodyLayer>(e)) layerEntities.push_back(e);
 			});
-			std::sort(layerEntities.begin(), layerEntities.end(), [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; });
+			std::sort(layerEntities.begin(), layerEntities.end(), [](ecs::Entity a, ecs::Entity b) {
+				return a.Id < b.Id;
+			});
 			for (const ecs::Entity e : layerEntities) {
 				layers.push_back({*store.Get<scene::SoftBodyLayer>(e), meshFrame});
 			}
@@ -727,7 +793,8 @@ namespace engine::deform {
 			structural.Substeps = structural.Iterations = 0;
 			structural.PreviewMode = scene::SoftBodyPreview::Deformed;
 			structural.Enabled = structural.CollideWithParts = false;
-			uint64_t signature = Mix(Mix(1469598103934665603ull, &structural, sizeof(structural)), &count, sizeof(count));
+			uint64_t signature =
+				Mix(Mix(1469598103934665603ull, &structural, sizeof(structural)), &count, sizeof(count));
 			signature = Mix(signature, &job.Rigidity, sizeof(job.Rigidity));
 			signature = Mix(signature, &job.Resolution, sizeof(job.Resolution));
 			signature = Mix(signature, &job.Cloth, sizeof(job.Cloth));
@@ -748,7 +815,9 @@ namespace engine::deform {
 				state.Pins.clear();
 				for (const scene::ClothPin &pin : job.Pins) {
 					const Vector3 centre = meshFrame.PointToWorldSpace(pin.Center);
-					state.Pins.push_back({centre.X, centre.Y, centre.Z, pin.Radius, std::clamp(pin.Strength, 0.0f, 1.0f)});
+					state.Pins.push_back(
+						{centre.X, centre.Y, centre.Z, pin.Radius, std::clamp(pin.Strength, 0.0f, 1.0f)}
+					);
 				}
 				Build(state, row, layers);
 				// Each region's lump: the particles inside it at rest.
@@ -758,7 +827,8 @@ namespace engine::deform {
 					std::vector<uint32_t> members;
 					for (uint32_t p = 0; p < state.Source.size(); ++p)
 						if (Length(state.System.Positions[p] - centre) <= region.Radius) members.push_back(p);
-					if (members.size() >= 2) state.Lumps.push_back({std::move(members), std::clamp(region.Jiggle, 0.0f, 1.0f)});
+					if (members.size() >= 2)
+						state.Lumps.push_back({std::move(members), std::clamp(region.Jiggle, 0.0f, 1.0f)});
 				}
 				state.Signature = signature;
 				state.MeshBuilt = false;
@@ -776,10 +846,13 @@ namespace engine::deform {
 				const Vector3 target = rest[state.Source[p]];
 				centroid = centroid + target;
 				// A pinned particle stays where a script put it.
-				if (state.Retention[p] > 0.0f && !state.Pinned.contains(p)) system.Anchors.push_back({p, target, state.Retention[p]});
+				if (state.Retention[p] > 0.0f && !state.Pinned.contains(p))
+					system.Anchors.push_back({p, target, state.Retention[p]});
 			}
 			if (!state.Source.empty() && state.Retention[state.Centre] > 0.0f)
-				system.Anchors.push_back({state.Centre, centroid / float(state.Source.size()), state.Retention[state.Centre]});
+				system.Anchors.push_back(
+					{state.Centre, centroid / float(state.Source.size()), state.Retention[state.Centre]}
+				);
 			// Each lump keeps the shape it has posed now, wherever it lags to.
 			system.Clusters.resize(state.Lumps.size());
 			for (size_t l = 0; l < state.Lumps.size(); ++l) {
@@ -816,9 +889,13 @@ namespace engine::deform {
 					(void)own;
 					const scene::Transform *transform = store.Get<scene::Transform>(row.Mesh);
 					colliders.erase(
-						std::remove_if(colliders.begin(), colliders.end(), [&](const Collider &c) {
-							return transform && c.Frame.Position == transform->Frame.Position;
-						}),
+						std::remove_if(
+							colliders.begin(),
+							colliders.end(),
+							[&](const Collider &c) {
+								return transform && c.Frame.Position == transform->Frame.Position;
+							}
+						),
 						colliders.end()
 					);
 				}
@@ -879,7 +956,8 @@ namespace engine::deform {
 		return out;
 	}
 
-	size_t Poke(ecs::Store &store, ecs::Entity body, const Vector3 &point, float radius, const Vector3 &velocity) {
+	size_t
+	Poke(ecs::Store &store, ecs::Entity body, const Vector3 &point, float radius, const Vector3 &velocity) {
 		BodyState *state = Find(store, body);
 		if (state == nullptr || !(radius > 0.0f)) return 0;
 		size_t moved = 0;
@@ -907,7 +985,8 @@ namespace engine::deform {
 		}
 	}
 
-	std::optional<NearestVertex> FindNearestVertex(const ecs::Store &store, ecs::Entity body, const Vector3 &point) {
+	std::optional<NearestVertex>
+	FindNearestVertex(const ecs::Store &store, ecs::Entity body, const Vector3 &point) {
 		const BodyState *state = Find(store, body);
 		if (state == nullptr || state->Weld.empty()) return std::nullopt;
 		NearestVertex best;
@@ -958,7 +1037,11 @@ namespace engine::deform {
 	size_t TornEdges(const ecs::Store &store, ecs::Entity body) {
 		const BodyState *state = Find(store, body);
 		if (state == nullptr) return 0;
-		return size_t(std::count_if(state->System.Links.begin(), state->System.Links.end(), [](const Link &l) { return l.Torn; }));
+		return size_t(
+			std::count_if(state->System.Links.begin(), state->System.Links.end(), [](const Link &l) {
+				return l.Torn;
+			})
+		);
 	}
 
 	size_t MendSoftBody(ecs::Store &store, ecs::Entity body) {

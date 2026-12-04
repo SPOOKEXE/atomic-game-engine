@@ -68,7 +68,10 @@ TEST_CASE("A mouth smaller than its own step floor still marches") {
 	// Found by the sweep: a 1 mm sphere whose softness reads as its depth made
 	// the step's minimum exceed its maximum, and std::clamp aborted.
 	const WormholeShape shape{
-		.Kind = ShapeKind::Sphere, .Size = {NOT_A_NUMBER, -1.0, -1.0}, .Depth = 0.0, .Squash = -1.0,
+		.Kind = ShapeKind::Sphere,
+		.Size = {NOT_A_NUMBER, -1.0, -1.0},
+		.Depth = 0.0,
+		.Squash = -1.0,
 		.Softness = INFINITE
 	};
 	Exercise(shape, 0.0);
@@ -77,8 +80,11 @@ TEST_CASE("A mouth smaller than its own step floor still marches") {
 
 TEST_CASE("Non-finite authored numbers read as the floor, the cap or the neutral value") {
 	const WormholeShape shape{
-		.Kind = ShapeKind::Box, .Size = {NOT_A_NUMBER, INFINITE, -2.0}, .Depth = NOT_A_NUMBER,
-		.Squash = NOT_A_NUMBER, .Softness = NOT_A_NUMBER
+		.Kind = ShapeKind::Box,
+		.Size = {NOT_A_NUMBER, INFINITE, -2.0},
+		.Depth = NOT_A_NUMBER,
+		.Squash = NOT_A_NUMBER,
+		.Softness = NOT_A_NUMBER
 	};
 	CHECK(EffectiveDepth(shape) == MINIMUM_LENGTH);
 	CHECK(EffectiveSquash(shape) == 1.0);
@@ -119,14 +125,20 @@ TEST_CASE("At the ends of every valid range the render march loses no more than 
 		return lost / 225.0;
 	};
 	for (int kind = 0; kind < 6; ++kind) {
-		WormholeShape base{.Kind = ShapeKind(kind), .Size = {1.0, 1.0, 1.0}, .Depth = 0.5, .Squash = 1.0, .Softness = 0.1};
+		WormholeShape base{
+			.Kind = ShapeKind(kind), .Size = {1.0, 1.0, 1.0}, .Depth = 0.5, .Squash = 1.0, .Softness = 0.1
+		};
 		if (kind == 1) base.Size = {1.0, 0.3, 0.05};
 		if (kind == 4) base.Size = {1.0, 0.3, 0.3};
 		for (const WormholeShape &shape :
-			 {WormholeShape{base.Kind, base.Size, 1e9, 1.0, 0.1}, WormholeShape{base.Kind, base.Size, 0.5, 0.0, 0.1},
-			  WormholeShape{base.Kind, base.Size, 0.5, 1e9, 0.1}, WormholeShape{base.Kind, base.Size, 0.5, 1.0, 0.0}}) {
+			 {WormholeShape{base.Kind, base.Size, 1e9, 1.0, 0.1},
+			  WormholeShape{base.Kind, base.Size, 0.5, 0.0, 0.1},
+			  WormholeShape{base.Kind, base.Size, 0.5, 1e9, 0.1},
+			  WormholeShape{base.Kind, base.Size, 0.5, 1.0, 0.0}}) {
 			CAPTURE(kind, EffectiveDepth(shape), EffectiveSquash(shape), EffectiveSoftness(shape));
-			CHECK(lostShare(shape, RenderSettings(shape)) <= lostShare(shape, ReferenceSettings(shape)) + 0.04);
+			CHECK(
+				lostShare(shape, RenderSettings(shape)) <= lostShare(shape, ReferenceSettings(shape)) + 0.04
+			);
 		}
 	}
 }

@@ -36,8 +36,8 @@ namespace {
 
 	// Sends one control the way the client panel does, then lets it land.
 	void Control(engine::script::Runtime &runtime, std::string_view payload) {
-		const std::string forward =
-			"game:GetService('ReplicatedStorage').WormholeLabControl:FireServer('" + std::string(payload) + "')";
+		const std::string forward = "game:GetService('ReplicatedStorage').WormholeLabControl:FireServer('" +
+									std::string(payload) + "')";
 		INFO(runtime.LastError());
 		REQUIRE(runtime.Run(forward));
 		REQUIRE(runtime.Heartbeat(0.0f));
@@ -55,7 +55,11 @@ TEST_CASE("wormhole lab controls step, set and clamp the mouth and cycle its sha
 	std::shared_ptr<script::Runtime> runtime;
 	std::string error;
 	INFO(error);
-	REQUIRE(examples::LoadScene(store, systems, examples::ExamplePath("WormholeLab.luau"), error, &runtime, &limits));
+	REQUIRE(
+		examples::LoadScene(
+			store, systems, examples::ExamplePath("WormholeLab.luau"), error, &runtime, &limits
+		)
+	);
 	REQUIRE(runtime);
 	const ecs::Entity mouth = store.FindFirstChild(scene::WorkspaceOf(store), "MouthA");
 	REQUIRE(mouth != ecs::NULL_ENTITY);

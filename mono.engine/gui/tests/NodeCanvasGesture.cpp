@@ -1,5 +1,7 @@
 // Pointer gestures on a NodeCanvas, driven through the Router like a real frame.
 
+#include "NodeCanvasScene.hpp"
+
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -9,8 +11,6 @@
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/testing/Suite.hpp>
-
-#include "NodeCanvasScene.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>

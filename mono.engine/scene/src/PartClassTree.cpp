@@ -2,9 +2,9 @@
 // effect classes appended after the properties, and the class id accessors.
 
 #include "PartInternal.hpp"
-#include <engine/scene/portals/Wormhole.hpp>
 
 #include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
 
 namespace engine::scene {
 

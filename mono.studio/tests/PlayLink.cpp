@@ -1450,7 +1450,9 @@ TEST_CASE("ReplicateDescendants withholds a subtree from every client", "[studio
 		});
 	};
 	const auto reparent = [&](Entity entity, Entity parent) {
-		fixture.Worlds.Enter(fixture.Authority, [&](Store &store) { REQUIRE(store.SetParent(entity, parent)); });
+		fixture.Worlds.Enter(fixture.Authority, [&](Store &store) {
+			REQUIRE(store.SetParent(entity, parent));
+		});
 	};
 	const auto holds = [&](const PlayLink &link, Entity entity) {
 		bool alive = false;

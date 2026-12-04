@@ -82,7 +82,9 @@ namespace engine::core::kinematics {
 	// to point the chain's last bone origin at `target`. Positions in `locals`
 	// are kept; only rotations change. `MaxBend` limits each local turn away
 	// from its starting rotation.
-	CcdResult Ccd(const CFrame &base, std::span<const CFrame> locals, const Vector3 &target, const ChainOptions &options);
+	CcdResult Ccd(
+		const CFrame &base, std::span<const CFrame> locals, const Vector3 &target, const ChainOptions &options
+	);
 
 	// Bones' world frames moved onto solved joint `positions`, each turned by
 	// the least rotation that points it at the next joint. The last bone takes

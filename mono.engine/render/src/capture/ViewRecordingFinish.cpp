@@ -151,8 +151,7 @@ namespace engine::render {
 			for (size_t index = 0; index < scene::MAX_SURFACES; ++index) {
 				const auto &run = CameraRuns[index];
 				if (!HaveInstances || (run.OpaqueCount == 0 && run.BlendedCount == 0)) continue;
-				if (GraphEnabled(core::Name("mirror-overlay")))
-					Activity.MirrorOverlay = true;
+				if (GraphEnabled(core::Name("mirror-overlay"))) Activity.MirrorOverlay = true;
 			}
 			Activity.Grid = Request.Source->Grid.Enabled && Request.Source->Grid.Strength != 0.0f;
 			Activity.Particles = ParticleCount != 0;
@@ -377,9 +376,9 @@ namespace engine::render {
 								snapshotScreenFailed = (first & 8) != 0;
 							}
 							SDL_GPUTexture *written = SnapshotNodeOutput;
-							if (!written && (kind == core::Name("shader-lenses") ||
-											 kind == core::Name("wormholes") || kind == core::Name("dof") ||
-											 kind == core::Name("god-rays"))) {
+							if (!written &&
+								(kind == core::Name("shader-lenses") || kind == core::Name("wormholes") ||
+								 kind == core::Name("dof") || kind == core::Name("god-rays"))) {
 								for (size_t w = 0; w < context.Writes.size(); ++w) {
 									if (kind == core::Name("shader-lenses") &&
 										(!node || w >= node->WritePorts.size() ||

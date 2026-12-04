@@ -500,7 +500,13 @@ namespace engine::render {
 			signature = FoldPresentation(signature, pair.EntityA);
 			signature = FoldPresentation(signature, pair.EntityB);
 			for (const float value :
-				 {pair.Size.X, pair.Size.Y, pair.Size.Z, pair.Depth, pair.Squash, pair.Softness, pair.LensRadius})
+				 {pair.Size.X,
+				  pair.Size.Y,
+				  pair.Size.Z,
+				  pair.Depth,
+				  pair.Squash,
+				  pair.Softness,
+				  pair.LensRadius})
 				signature = FoldPresentationObject(signature, value == 0 ? 0.0f : value);
 			return FoldPresentation(signature, static_cast<uint8_t>(pair.Shape));
 		}
@@ -779,8 +785,8 @@ namespace engine::render {
 		const size_t lensCount = std::min<size_t>(lighting.ShaderLensCount, std::size(lighting.ShaderLenses));
 		const size_t wormholeCount = std::min<size_t>(lighting.WormholeCount, std::size(lighting.Wormholes));
 		uint64_t &objects = signatures.Objects;
-		const bool objectLayer = !view.Instances.empty() || view.Grid.Enabled || state.PostProcess.IsValid() ||
-								 lensCount != 0 || wormholeCount != 0;
+		const bool objectLayer = !view.Instances.empty() || view.Grid.Enabled ||
+								 state.PostProcess.IsValid() || lensCount != 0 || wormholeCount != 0;
 		if (objectLayer) {
 			objects = InstanceRowsSignature(view);
 			objects = FoldPresentationSpan(objects, view.JointFrames);
@@ -951,8 +957,7 @@ namespace engine::render {
 					return image != 0;
 				}
 			);
-		const bool portalLayer =
-			eyeLayer || !view.Surfaces.empty() || !view.Foreign.empty();
+		const bool portalLayer = eyeLayer || !view.Surfaces.empty() || !view.Foreign.empty();
 		if (portalLayer) {
 			portals = FoldPresentation(portals, contentOwners);
 			if (eyeLayer) {
@@ -1164,7 +1169,9 @@ namespace engine::render {
 					CollectSkinPalettes(store, *drawList);
 				}
 				{
-					ENGINE_PROFILE_CAT("update draw frames.derived", engine::core::ProfileCategory::Simulation);
+					ENGINE_PROFILE_CAT(
+						"update draw frames.derived", engine::core::ProfileCategory::Simulation
+					);
 					AppendPresentationDerivedRows(store, *drawList);
 				}
 				bool labelsChanged = false;
@@ -1669,7 +1676,9 @@ namespace engine::render {
 			light.Position = field.Frame.Position;
 			light.Range = field.Radius;
 			light.Colour = core::Color3{
-				field.Colour.R * field.Strength, field.Colour.G * field.Strength, field.Colour.B * field.Strength
+				field.Colour.R * field.Strength,
+				field.Colour.G * field.Strength,
+				field.Colour.B * field.Strength
 			};
 			light.Shadows = true;
 			if (const auto *bounds = store.Get<scene::Bounds>(store.ParentOf(entity)))

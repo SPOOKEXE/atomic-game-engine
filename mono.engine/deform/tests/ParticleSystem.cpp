@@ -53,7 +53,8 @@ TEST_CASE("a full-strength anchor holds its particle on the target", "[deform]")
 }
 
 TEST_CASE("colliders push particles out to the thickness", "[deform]") {
-	for (const ColliderShape shape : {ColliderShape::Sphere, ColliderShape::Capsule, ColliderShape::Box, ColliderShape::Plane}) {
+	for (const ColliderShape shape :
+		 {ColliderShape::Sphere, ColliderShape::Capsule, ColliderShape::Box, ColliderShape::Plane}) {
 		ParticleSystem system;
 		system.AddParticle(Vector3(0, 2, 0), 1.0f);
 		Collider collider;
@@ -68,7 +69,11 @@ TEST_CASE("colliders push particles out to the thickness", "[deform]") {
 		ClosestOnCollider(collider, system.Positions[0], surface, normal, depth);
 		CHECK(depth <= -0.1f + 1e-3f);
 		// Resting on top: at the thickness above the shape's highest point.
-		CHECK(system.Positions[0].Y == Approx(shape == ColliderShape::Plane ? 0.1f : (shape == ColliderShape::Capsule ? 2.1f : 1.1f)).margin(1e-3));
+		CHECK(
+			system.Positions[0].Y ==
+			Approx(shape == ColliderShape::Plane ? 0.1f : (shape == ColliderShape::Capsule ? 2.1f : 1.1f))
+				.margin(1e-3)
+		);
 	}
 }
 

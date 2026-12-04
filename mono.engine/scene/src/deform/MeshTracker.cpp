@@ -44,9 +44,15 @@ namespace engine::scene {
 			// arch-waiver ecs-copy: a view of the store's mesh for one query, never kept past it.
 			const EditableMesh *Editable = nullptr;
 
-			size_t Vertices() const { return Editable ? Editable->Positions.size() : (Source ? Source->VertexCount : 0); }
-			size_t Indices() const { return Editable ? Editable->Indices.size() : (Source ? Source->Indices.size() : 0); }
-			uint32_t Index(size_t i) const { return Editable ? Editable->Indices[i] : Source->Indices[i]; }
+			size_t Vertices() const {
+				return Editable ? Editable->Positions.size() : (Source ? Source->VertexCount : 0);
+			}
+			size_t Indices() const {
+				return Editable ? Editable->Indices.size() : (Source ? Source->Indices.size() : 0);
+			}
+			uint32_t Index(size_t i) const {
+				return Editable ? Editable->Indices[i] : Source->Indices[i];
+			}
 
 			Vector3 Position(size_t v) const {
 				if (Editable) return Editable->Positions[v];
@@ -69,7 +75,9 @@ namespace engine::scene {
 				return Editable && v < Editable->Colours.size() ? Editable->Colours[v] : Color3(1, 1, 1);
 			}
 
-			float Alpha(size_t v) const { return Editable && v < Editable->Alphas.size() ? Editable->Alphas[v] : 1.0f; }
+			float Alpha(size_t v) const {
+				return Editable && v < Editable->Alphas.size() ? Editable->Alphas[v] : 1.0f;
+			}
 
 			// The four joint slots and weights of a vertex, or false when unskinned.
 			bool Skin(size_t v, std::array<uint16_t, 4> &joints, std::array<float, 4> &weights) const {
@@ -121,9 +129,11 @@ namespace engine::scene {
 			return extent;
 		}
 
-		const EditableMesh *EditableNamed(const ecs::Store &store, const core::Name &name, ecs::Entity &owner) {
+		const EditableMesh *
+		EditableNamed(const ecs::Store &store, const core::Name &name, ecs::Entity &owner) {
 			const EditableMesh *found = nullptr;
-			const_cast<ecs::Store &>(store).Query<const EditableMesh>().Each([&](ecs::Entity e, const EditableMesh &mesh) {
+			const_cast<ecs::Store &>(store).Query<const EditableMesh>().Each([&](ecs::Entity e,
+																				 const EditableMesh &mesh) {
 				if (found == nullptr && EditableMeshContentName(store, e) == name) {
 					found = &mesh;
 					owner = e;
@@ -211,7 +221,8 @@ namespace engine::scene {
 				out.Bones.assign(std::max<size_t>(skeleton->JointCount, 1), ecs::NULL_ENTITY);
 				store.EachDescendant(mesh, [&](ecs::Entity e) {
 					if (const Bone *bone = store.Get<Bone>(e)) {
-						if (bone->Joint >= out.Bones.size()) out.Bones.resize(size_t(bone->Joint) + 1, ecs::NULL_ENTITY);
+						if (bone->Joint >= out.Bones.size())
+							out.Bones.resize(size_t(bone->Joint) + 1, ecs::NULL_ENTITY);
 						out.Bones[bone->Joint] = e;
 					}
 				});
@@ -220,7 +231,14 @@ namespace engine::scene {
 		}
 
 		// A vertex's position and normal in world space.
-		void Place(const ecs::Store &store, const Resolved &r, size_t v, bool normals, Vector3 &position, Vector3 &normal) {
+		void Place(
+			const ecs::Store &store,
+			const Resolved &r,
+			size_t v,
+			bool normals,
+			Vector3 &position,
+			Vector3 &normal
+		) {
 			Vector3 local = r.Mesh.Position(v);
 			Vector3 localNormal = normals ? r.Mesh.Normal(v) : Vector3(0, 1, 0);
 			std::array<uint16_t, 4> joints{};
@@ -254,21 +272,28 @@ namespace engine::scene {
 		}
 
 		// The texel of an EditableImage-backed map at `uv`, or nullopt.
-		std::optional<std::array<float, 4>> Texel(const ecs::Store &store, const core::Name &map, const Vector2 &uv) {
+		std::optional<std::array<float, 4>>
+		Texel(const ecs::Store &store, const core::Name &map, const Vector2 &uv) {
 			if (!map.IsValid()) return std::nullopt;
 			std::optional<std::array<float, 4>> out;
-			const_cast<ecs::Store &>(store).Query<const EditableImage>().Each([&](ecs::Entity e, const EditableImage &image) {
-				if (out || EditableImageContentName(store, e) != map || image.Width == 0 || image.Height == 0) return;
-				const float u = uv.X - std::floor(uv.X), v = uv.Y - std::floor(uv.Y);
-				const uint32_t x = std::min(image.Width - 1, uint32_t(u * float(image.Width)));
-				const uint32_t y = std::min(image.Height - 1, uint32_t(v * float(image.Height)));
-				const size_t at = (size_t(y) * image.Width + x) * 4;
-				if (at + 3 >= image.Pixels.size()) return;
-				out = std::array<float, 4>{
-					image.Pixels[at] / 255.0f, image.Pixels[at + 1] / 255.0f, image.Pixels[at + 2] / 255.0f,
-					image.Pixels[at + 3] / 255.0f
-				};
-			});
+			const_cast<ecs::Store &>(store).Query<const EditableImage>().Each(
+				[&](ecs::Entity e, const EditableImage &image) {
+					if (out || EditableImageContentName(store, e) != map || image.Width == 0 ||
+						image.Height == 0)
+						return;
+					const float u = uv.X - std::floor(uv.X), v = uv.Y - std::floor(uv.Y);
+					const uint32_t x = std::min(image.Width - 1, uint32_t(u * float(image.Width)));
+					const uint32_t y = std::min(image.Height - 1, uint32_t(v * float(image.Height)));
+					const size_t at = (size_t(y) * image.Width + x) * 4;
+					if (at + 3 >= image.Pixels.size()) return;
+					out = std::array<float, 4>{
+						image.Pixels[at] / 255.0f,
+						image.Pixels[at + 1] / 255.0f,
+						image.Pixels[at + 2] / 255.0f,
+						image.Pixels[at + 3] / 255.0f
+					};
+				}
+			);
 			return out;
 		}
 
@@ -278,7 +303,9 @@ namespace engine::scene {
 
 		// Colour and PBR values at a point with vertex colour `colour`, alpha
 		// `alpha` and texture coordinate `uv`.
-		void Shade(const ecs::Store &store, const Resolved &r, MeshPoint &point, const Color3 &colour, float alpha) {
+		void Shade(
+			const ecs::Store &store, const Resolved &r, MeshPoint &point, const Color3 &colour, float alpha
+		) {
 			Color3 c = colour;
 			float shown = alpha;
 			if (const Visual *visual = store.Get<Visual>(r.Part)) {
@@ -310,7 +337,12 @@ namespace engine::scene {
 		}
 
 		std::optional<MeshPoint> AtTriangle(
-			const ecs::Store &store, const Resolved &r, uint32_t triangle, const Vector3 &weights, float offset, bool normals,
+			const ecs::Store &store,
+			const Resolved &r,
+			uint32_t triangle,
+			const Vector3 &weights,
+			float offset,
+			bool normals,
 			bool colors
 		) {
 			if (size_t(triangle) * 3 + 2 >= r.Mesh.Indices()) return std::nullopt;
@@ -361,7 +393,9 @@ namespace engine::scene {
 		return r ? uint32_t(r->Mesh.Indices() / 3) : 0;
 	}
 
-	std::optional<MeshPoint> EvaluateMeshVertex(const ecs::Store &store, ecs::Entity mesh, uint32_t vertex, bool normals, bool colors) {
+	std::optional<MeshPoint> EvaluateMeshVertex(
+		const ecs::Store &store, ecs::Entity mesh, uint32_t vertex, bool normals, bool colors
+	) {
 		const auto r = Resolve(store, mesh);
 		if (!r || vertex >= r->Mesh.Vertices()) return std::nullopt;
 		MeshPoint point;
@@ -372,7 +406,12 @@ namespace engine::scene {
 	}
 
 	std::optional<MeshPoint> EvaluateMeshTriangle(
-		const ecs::Store &store, ecs::Entity mesh, uint32_t triangle, const Vector3 &weights, float normalOffset, bool normals,
+		const ecs::Store &store,
+		ecs::Entity mesh,
+		uint32_t triangle,
+		const Vector3 &weights,
+		float normalOffset,
+		bool normals,
 		bool colors
 	) {
 		const auto r = Resolve(store, mesh);
@@ -401,11 +440,14 @@ namespace engine::scene {
 
 		// The tree over `posed` and `r`'s triangles (bad triangles dropped),
 		// copied out of the cache, or empty when there are none.
-		std::vector<std::byte> TreeOf(const ecs::Store &store, ecs::Entity mesh, const Resolved &r, const std::vector<Vector3> &posed) {
+		std::vector<std::byte> TreeOf(
+			const ecs::Store &store, ecs::Entity mesh, const Resolved &r, const std::vector<Vector3> &posed
+		) {
 			std::vector<uint32_t> triangles;
 			triangles.reserve(r.Mesh.Indices());
 			for (size_t t = 0; t * 3 + 2 < r.Mesh.Indices(); ++t) {
-				const uint32_t a = r.Mesh.Index(t * 3), b = r.Mesh.Index(t * 3 + 1), c = r.Mesh.Index(t * 3 + 2);
+				const uint32_t a = r.Mesh.Index(t * 3), b = r.Mesh.Index(t * 3 + 1),
+							   c = r.Mesh.Index(t * 3 + 2);
 				// A bad corner keeps the triangle's slot as a point on vertex 0.
 				const bool good = a < posed.size() && b < posed.size() && c < posed.size();
 				triangles.insert(triangles.end(), {good ? a : 0, good ? b : 0, good ? c : 0});
@@ -426,7 +468,9 @@ namespace engine::scene {
 				if (found != Trees().end() && found->second.Hash == hash) return found->second.Tree;
 			}
 			auto built = core::geometry::BuildTree(
-				std::as_bytes(std::span(posed)), std::as_bytes(std::span(triangles)), uint32_t(triangles.size() / 3)
+				std::as_bytes(std::span(posed)),
+				std::as_bytes(std::span(triangles)),
+				uint32_t(triangles.size() / 3)
 			);
 			if (!built) return {};
 			std::lock_guard guard(TreesLock());
@@ -436,8 +480,13 @@ namespace engine::scene {
 		}
 	}
 
-	std::optional<MeshHit>
-	RaycastMesh(const ecs::Store &store, ecs::Entity mesh, const Vector3 &origin, const Vector3 &direction, float limit) {
+	std::optional<MeshHit> RaycastMesh(
+		const ecs::Store &store,
+		ecs::Entity mesh,
+		const Vector3 &origin,
+		const Vector3 &direction,
+		float limit
+	) {
 		const auto r = Resolve(store, mesh);
 		if (!r) return std::nullopt;
 		const std::vector<Vector3> posed = Posed(store, *r);
@@ -447,7 +496,13 @@ namespace engine::scene {
 			best = MeshHit{hit->Triangle, hit->Weights, hit->Distance, {}};
 		if (best) {
 			const auto point = AtTriangle(
-				store, *r, best->Triangle, Vector3(best->Weights.A, best->Weights.B, best->Weights.C), 0.0f, true, true
+				store,
+				*r,
+				best->Triangle,
+				Vector3(best->Weights.A, best->Weights.B, best->Weights.C),
+				0.0f,
+				true,
+				true
 			);
 			if (point) best->Point = *point;
 		}
@@ -463,7 +518,15 @@ namespace engine::scene {
 		if (const auto hit = core::geometry::NearestInTree(tree, point, INFINITY))
 			best = MeshHit{hit->Triangle, hit->Weights, hit->Distance, {}};
 		if (best) {
-			const auto at = AtTriangle(store, *r, best->Triangle, Vector3(best->Weights.A, best->Weights.B, best->Weights.C), 0.0f, true, true);
+			const auto at = AtTriangle(
+				store,
+				*r,
+				best->Triangle,
+				Vector3(best->Weights.A, best->Weights.B, best->Weights.C),
+				0.0f,
+				true,
+				true
+			);
 			if (at) best->Point = *at;
 		}
 		return best;
@@ -544,7 +607,10 @@ namespace engine::scene {
 	}
 
 	bool PoseRest(
-		const ecs::Store &store, ecs::Entity mesh, const RestPose &rest, std::vector<Vector3> &world,
+		const ecs::Store &store,
+		ecs::Entity mesh,
+		const RestPose &rest,
+		std::vector<Vector3> &world,
 		std::vector<VertexLinear> *linear
 	) {
 		const auto r = Resolve(store, mesh);
@@ -595,13 +661,20 @@ namespace engine::scene {
 		if (tracker == nullptr) return std::nullopt;
 		if (const TrackedVertex *vertex = store.Get<TrackedVertex>(tracked)) {
 			if (vertex->Vertex < 0) return std::nullopt;
-			return EvaluateMeshVertex(store, tracker->Mesh, uint32_t(vertex->Vertex), tracker->TrackNormals, tracker->TrackColors);
+			return EvaluateMeshVertex(
+				store, tracker->Mesh, uint32_t(vertex->Vertex), tracker->TrackNormals, tracker->TrackColors
+			);
 		}
 		if (const TrackedTriangle *triangle = store.Get<TrackedTriangle>(tracked)) {
 			if (triangle->Triangle < 0) return std::nullopt;
 			return EvaluateMeshTriangle(
-				store, tracker->Mesh, uint32_t(triangle->Triangle), triangle->Weights, triangle->NormalOffset,
-				tracker->TrackNormals, tracker->TrackColors
+				store,
+				tracker->Mesh,
+				uint32_t(triangle->Triangle),
+				triangle->Weights,
+				triangle->NormalOffset,
+				tracker->TrackNormals,
+				tracker->TrackColors
 			);
 		}
 		return std::nullopt;
@@ -636,7 +709,9 @@ namespace engine::scene {
 			property.Type = Type;
 			property.Size = sizeof(Value);
 			property.Kind = ecs::PropertyKind::Computed;
-			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Row>(), ecs::Components::Of<ecs::Hierarchy>()});
+			property.Reads = &ecs::ComponentSet::Intern(
+				{ecs::Components::Of<Row>(), ecs::Components::Of<ecs::Hierarchy>()}
+			);
 			property.Writes = &ecs::ComponentSet::Intern({});
 			property.Writable = false;
 			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
@@ -647,14 +722,30 @@ namespace engine::scene {
 			return property;
 		}
 
-		Vector3 PositionOf(const MeshPoint &p) { return p.Position; }
-		Vector3 NormalOf(const MeshPoint &p) { return p.Normal; }
-		CFrame FrameOf(const MeshPoint &p) { return p.Frame(); }
-		Vector2 UVOf(const MeshPoint &p) { return p.UV; }
-		Color3 ColorOf(const MeshPoint &p) { return p.Color; }
-		float TransparencyOf(const MeshPoint &p) { return p.Transparency; }
-		float RoughnessOf(const MeshPoint &p) { return p.Roughness; }
-		float MetalnessOf(const MeshPoint &p) { return p.Metalness; }
+		Vector3 PositionOf(const MeshPoint &p) {
+			return p.Position;
+		}
+		Vector3 NormalOf(const MeshPoint &p) {
+			return p.Normal;
+		}
+		CFrame FrameOf(const MeshPoint &p) {
+			return p.Frame();
+		}
+		Vector2 UVOf(const MeshPoint &p) {
+			return p.UV;
+		}
+		Color3 ColorOf(const MeshPoint &p) {
+			return p.Color;
+		}
+		float TransparencyOf(const MeshPoint &p) {
+			return p.Transparency;
+		}
+		float RoughnessOf(const MeshPoint &p) {
+			return p.Roughness;
+		}
+		float MetalnessOf(const MeshPoint &p) {
+			return p.Metalness;
+		}
 
 		template <class Row> ecs::PropertyDescriptor ValidProperty() {
 			ecs::PropertyDescriptor property;
@@ -662,7 +753,9 @@ namespace engine::scene {
 			property.Type = ecs::PropertyType::Bool;
 			property.Size = sizeof(bool);
 			property.Kind = ecs::PropertyKind::Computed;
-			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Row>(), ecs::Components::Of<ecs::Hierarchy>()});
+			property.Reads = &ecs::ComponentSet::Intern(
+				{ecs::Components::Of<Row>(), ecs::Components::Of<ecs::Hierarchy>()}
+			);
 			property.Writes = &ecs::ComponentSet::Intern({});
 			property.Writable = false;
 			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
@@ -702,7 +795,8 @@ namespace engine::scene {
 			return property;
 		}
 
-		template <uint32_t (*Count)(const ecs::Store &, ecs::Entity)> ecs::PropertyDescriptor CountProperty(const char *name) {
+		template <uint32_t (*Count)(const ecs::Store &, ecs::Entity)>
+		ecs::PropertyDescriptor CountProperty(const char *name) {
 			ecs::PropertyDescriptor property;
 			property.Name = core::Name(name);
 			property.Type = ecs::PropertyType::Int32;
@@ -731,14 +825,16 @@ namespace engine::scene {
 		ecs::Classes::Computed(tracker, CountProperty<MeshTriangleCount>("TriangleCount"));
 		TagDeclaredProperties(tracker, core::Name("Geometry"));
 
-		const ecs::ClassId vertex =
-			ecs::Classes::Register("TrackedVertex", instance, std::array{ecs::Components::Of<TrackedVertex>()});
+		const ecs::ClassId vertex = ecs::Classes::Register(
+			"TrackedVertex", instance, std::array{ecs::Components::Of<TrackedVertex>()}
+		);
 		ecs::Classes::Property<&TrackedVertex::Vertex>(vertex, "Vertex");
 		DeclarePointProperties<TrackedVertex>(vertex);
 		TagDeclaredProperties(vertex, core::Name("Geometry"));
 
-		const ecs::ClassId triangle =
-			ecs::Classes::Register("TrackedTriangle", instance, std::array{ecs::Components::Of<TrackedTriangle>()});
+		const ecs::ClassId triangle = ecs::Classes::Register(
+			"TrackedTriangle", instance, std::array{ecs::Components::Of<TrackedTriangle>()}
+		);
 		ecs::Classes::Property<&TrackedTriangle::Triangle>(triangle, "Triangle");
 		ecs::Classes::Property<&TrackedTriangle::Weights>(triangle, "Weights");
 		ecs::Classes::Property<&TrackedTriangle::NormalOffset>(triangle, "NormalOffset");

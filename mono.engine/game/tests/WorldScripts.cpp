@@ -484,7 +484,9 @@ TEST_CASE("disabling a running Script stops it and enabling it starts it again",
 	}
 }
 
-TEST_CASE("a Script moved where it does not run stops, and destroying one stops it", "[game][world-scripts]") {
+TEST_CASE(
+	"a Script moved where it does not run stops, and destroying one stops it", "[game][world-scripts]"
+) {
 	using namespace world_scripts_test;
 	for (const auto language : {script::Language::Luau, script::Language::JavaScript}) {
 		INFO(static_cast<int>(language));
@@ -552,7 +554,8 @@ TEST_CASE("an authority with the client role leaves a guest's LocalScripts alone
 	REQUIRE(guest != ecs::NULL_ENTITY);
 	const auto scripts = fixture.Store.FindFirstChild(guest, scene::PLAYER_SCRIPTS_NAME);
 	REQUIRE(scripts != ecs::NULL_ENTITY);
-	const auto hud = fixture.AddScript(script::Language::Luau, "GuestHud", "error('ran on the authority')", true);
+	const auto hud =
+		fixture.AddScript(script::Language::Luau, "GuestHud", "error('ran on the authority')", true);
 	REQUIRE(fixture.Store.SetParent(hud, scripts));
 	fixture.Tick(2);
 	CHECK(runtime->LastError().empty());

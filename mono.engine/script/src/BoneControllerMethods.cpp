@@ -69,7 +69,8 @@ namespace engine::script {
 		const bool blend = !call.IsNil(0);
 		const float alpha = blend ? std::clamp(float(call.AsNumber(0)), 0.0f, 1.0f) : 0.0f;
 		ScriptValue out(ValueTag::Array);
-		const std::vector<scene::BoneInterpolation> record = scene::BoneInterpolations(call.World(), call.Subject());
+		const std::vector<scene::BoneInterpolation> record =
+			scene::BoneInterpolations(call.World(), call.Subject());
 		for (size_t i = 0; i < record.size(); ++i) {
 			const scene::BoneInterpolation &entry = record[i];
 			ScriptValue row(ValueTag::Map);

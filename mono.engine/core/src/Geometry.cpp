@@ -59,7 +59,8 @@ namespace engine::core::geometry {
 
 		// Entry distance of the ray into node `node`'s box, or a negative value
 		// when it misses or enters past `limit`.
-		float EnterBox(ConstBytes tree, uint32_t node, const Vector3 &origin, const Vector3 &inverse, float limit) {
+		float
+		EnterBox(ConstBytes tree, uint32_t node, const Vector3 &origin, const Vector3 &inverse, float limit) {
 			const size_t at = HEADER + size_t(node) * NODE;
 			float entry = 0.0f, exit = limit;
 			const float o[3] = {origin.X, origin.Y, origin.Z};
@@ -94,7 +95,9 @@ namespace engine::core::geometry {
 
 		// Visits every leaf triangle whose box the ray reaches before `limit()`.
 		template <typename Visit>
-		void WalkRay(ConstBytes tree, const Vector3 &origin, const Vector3 &direction, float limit, Visit &&visit) {
+		void WalkRay(
+			ConstBytes tree, const Vector3 &origin, const Vector3 &direction, float limit, Visit &&visit
+		) {
 			const Layout layout = LayoutOf(Read<uint32_t>(tree, 4), Read<uint32_t>(tree, 8));
 			if (layout.Nodes == 0) return;
 			const Vector3 inverse = Inverse(direction);
@@ -195,9 +198,8 @@ namespace engine::core::geometry {
 		return RayHit{t, {1 - u - v, u, v}};
 	}
 
-	std::optional<std::vector<std::byte>> BuildTree(
-		ConstBytes positions, ConstBytes triangles, uint32_t triangleCount
-	) {
+	std::optional<std::vector<std::byte>>
+	BuildTree(ConstBytes positions, ConstBytes triangles, uint32_t triangleCount) {
 		if (triangles.size() / 12 < triangleCount) return std::nullopt;
 		const size_t vertices = positions.size() / 12;
 		std::vector<Vector3> corners(size_t(triangleCount) * 3);
@@ -206,7 +208,9 @@ namespace engine::core::geometry {
 				const uint32_t index = Read<uint32_t>(triangles, size_t(t) * 12 + k * 4);
 				if (index >= vertices) return std::nullopt;
 				const size_t at = size_t(index) * 12;
-				corners[t * 3 + k] = {Read<float>(positions, at), Read<float>(positions, at + 4), Read<float>(positions, at + 8)};
+				corners[t * 3 + k] = {
+					Read<float>(positions, at), Read<float>(positions, at + 4), Read<float>(positions, at + 8)
+				};
 			}
 		}
 
@@ -274,7 +278,14 @@ namespace engine::core::geometry {
 		Write(tree, 8, layout.Nodes);
 		for (size_t i = 0; i < nodes.size(); ++i) {
 			const size_t at = HEADER + i * NODE;
-			const float box[6] = {nodes[i].Low.X, nodes[i].Low.Y, nodes[i].Low.Z, nodes[i].High.X, nodes[i].High.Y, nodes[i].High.Z};
+			const float box[6] = {
+				nodes[i].Low.X,
+				nodes[i].Low.Y,
+				nodes[i].Low.Z,
+				nodes[i].High.X,
+				nodes[i].High.Y,
+				nodes[i].High.Z
+			};
 			for (int k = 0; k < 6; ++k)
 				Write(tree, at + k * 4, box[k]);
 			Write(tree, at + 24, nodes[i].First);
@@ -300,7 +311,8 @@ namespace engine::core::geometry {
 		for (uint32_t node = 0; node < nodes; ++node) {
 			const size_t at = HEADER + size_t(node) * NODE;
 			const uint32_t first = Read<uint32_t>(tree, at + 24), count = Read<uint32_t>(tree, at + 28);
-			if (count == 0 ? (first <= node || uint64_t(first) + 1 >= nodes) : uint64_t(first) + count > triangles)
+			if (count == 0 ? (first <= node || uint64_t(first) + 1 >= nodes)
+						   : uint64_t(first) + count > triangles)
 				return false;
 		}
 		const size_t orderAt = HEADER + size_t(nodes) * NODE;
@@ -313,15 +325,16 @@ namespace engine::core::geometry {
 		return Read<uint32_t>(tree, 4);
 	}
 
-	std::optional<TreeHit> CastTree(
-		ConstBytes tree, const Vector3 &origin, const Vector3 &direction, float limit, bool twoSided
-	) {
+	std::optional<TreeHit>
+	CastTree(ConstBytes tree, const Vector3 &origin, const Vector3 &direction, float limit, bool twoSided) {
 		struct Nearest {
 			std::optional<TreeHit> Best;
 			float Bound;
 			const Vector3 &Origin, &Direction;
 			bool TwoSided;
-			float Limit(float) const { return Bound; }
+			float Limit(float) const {
+				return Bound;
+			}
 			void operator()(uint32_t t, const Vector3 &a, const Vector3 &b, const Vector3 &c) {
 				const auto hit = Raycast(Origin, Direction, a, b, c, Bound, TwoSided);
 				if (!hit) return;
@@ -341,7 +354,9 @@ namespace engine::core::geometry {
 			const Vector3 &Origin, &Direction;
 			bool TwoSided;
 			float Bound;
-			float Limit(float) const { return Bound; }
+			float Limit(float) const {
+				return Bound;
+			}
 			void operator()(uint32_t t, const Vector3 &a, const Vector3 &b, const Vector3 &c) {
 				const auto hit = Raycast(Origin, Direction, a, b, c, Bound, TwoSided);
 				if (hit) Hits.push_back({t, hit->Distance, hit->Weights, Evaluate(a, b, c, hit->Weights)});
@@ -376,7 +391,8 @@ namespace engine::core::geometry {
 			}
 			for (uint32_t slot = first; slot < first + count; ++slot) {
 				const uint32_t t = Read<uint32_t>(tree, layout.OrderAt + size_t(slot) * 4);
-				const Vector3 a = Corner(tree, layout, t, 0), b = Corner(tree, layout, t, 1), c = Corner(tree, layout, t, 2);
+				const Vector3 a = Corner(tree, layout, t, 0), b = Corner(tree, layout, t, 1),
+							  c = Corner(tree, layout, t, 2);
 				const Barycentric w = ClosestBarycentric(point, a, b, c);
 				const Vector3 q = Evaluate(a, b, c, w);
 				const float d = (q - point).MagnitudeSquared();

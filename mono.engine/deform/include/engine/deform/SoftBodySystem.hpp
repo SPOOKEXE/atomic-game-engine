@@ -53,7 +53,8 @@ namespace engine::deform {
 
 	// Adds `velocity` to every particle within `radius` of `point`, falling
 	// off to nothing at the edge. Returns how many moved.
-	size_t Poke(ecs::Store &store, ecs::Entity body, const Vector3 &point, float radius, const Vector3 &velocity);
+	size_t
+	Poke(ecs::Store &store, ecs::Entity body, const Vector3 &point, float radius, const Vector3 &velocity);
 
 	struct NearestVertex {
 		// A Mesh vertex index, from 0.
@@ -62,7 +63,8 @@ namespace engine::deform {
 	};
 
 	// The Mesh vertex whose deformed position is closest to `point`.
-	std::optional<NearestVertex> FindNearestVertex(const ecs::Store &store, ecs::Entity body, const Vector3 &point);
+	std::optional<NearestVertex>
+	FindNearestVertex(const ecs::Store &store, ecs::Entity body, const Vector3 &point);
 
 	// A Mesh vertex's velocity over the last substep, in units per second.
 	std::optional<Vector3> VertexVelocity(const ecs::Store &store, ecs::Entity body, uint32_t vertex);

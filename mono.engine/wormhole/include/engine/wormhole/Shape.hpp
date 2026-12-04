@@ -127,8 +127,9 @@ namespace engine::wormhole {
 	// (96) and loses rays the reference keeps.
 	inline constexpr double MAXIMUM_DEPTH_RATIO = 0.25;
 	// Squash: [MINIMUM_SQUASH, MAXIMUM_SQUASH]. Above 3 the bulge makes the
-	// bounding radius, and so the lens, over 3x the mouth and the render march starts losing rays the reference keeps; below 0.25 the waist
-	// is the feature length, and every step and tolerance shrinks with it.
+	// bounding radius, and so the lens, over 3x the mouth and the render march starts losing rays the
+	// reference keeps; below 0.25 the waist is the feature length, and every step and tolerance shrinks with
+	// it.
 	inline constexpr double MINIMUM_SQUASH = 0.25;
 	inline constexpr double MAXIMUM_SQUASH = 3.0;
 	// Softness: [MINIMUM_SOFTNESS_RATIO x FeatureLength, Depth]. Zero means the

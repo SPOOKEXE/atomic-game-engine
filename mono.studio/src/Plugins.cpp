@@ -2034,7 +2034,8 @@ namespace studio {
 		// The ImGui keys a plugin widget's NodeCanvas edits with, under the
 		// modifiers held this frame. `client::NodeCanvasActionFor` is the same
 		// table for the game's keyboard.
-		std::vector<std::pair<ImGuiKey, engine::gui::NodeCanvasAction>> PluginNodeCanvasKeys(const ImGuiIO &io) {
+		std::vector<std::pair<ImGuiKey, engine::gui::NodeCanvasAction>>
+		PluginNodeCanvasKeys(const ImGuiIO &io) {
 			using engine::gui::NodeCanvasAction;
 			if (io.KeyCtrl) {
 				return {
@@ -2518,8 +2519,8 @@ namespace studio {
 							const Entity focused = engine::gui::FocusedTextBox(store);
 							// A node graph in the widget takes its editing keys while the
 							// widget has focus and no text box is being typed into.
-							if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !io.WantTextInput &&
-								focused == engine::ecs::NULL_ENTITY) {
+							if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+								!io.WantTextInput && focused == engine::ecs::NULL_ENTITY) {
 								for (const auto &[key, action] : PluginNodeCanvasKeys(io)) {
 									if (ImGui::IsKeyPressed(key, false)) {
 										current.GuiRouter.UpdateNodeCanvas(store, action, events);

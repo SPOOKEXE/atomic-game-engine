@@ -253,12 +253,13 @@ namespace engine::replication {
 		// when a graph run changes it, so its dirty bit is set per change too.
 		return component == "gui.Label" || component == "gui.LabelLocalizationArguments" ||
 			   component == "gui.Entry" || component == "gui.Binding" || component == "gui.NodeCanvasNode" ||
-			   component == "gui.NodeCanvasNodeStatus" || component == "gui.NodeCanvasGroup" || component == "gui.VirtualCollection" ||
-			   component == "script.Program" || component == "scene.EditableMesh" ||
-			   component == "scene.EditableImage" || component == "scene.TextContent" ||
-			   component == "scene.ShaderSource" || component == "scene.ImageGraph" ||
-			   component == "scene.GpuParticleField" || component == "scene.WeatherAcceptedDefinition" ||
-			   component == "weather.Events" || component == "weather.StatefulCheckpoint";
+			   component == "gui.NodeCanvasNodeStatus" || component == "gui.NodeCanvasGroup" ||
+			   component == "gui.VirtualCollection" || component == "script.Program" ||
+			   component == "scene.EditableMesh" || component == "scene.EditableImage" ||
+			   component == "scene.TextContent" || component == "scene.ShaderSource" ||
+			   component == "scene.ImageGraph" || component == "scene.GpuParticleField" ||
+			   component == "scene.WeatherAcceptedDefinition" || component == "weather.Events" ||
+			   component == "weather.StatefulCheckpoint";
 	}
 
 	bool LocalToTheClient(std::string_view component) {
