@@ -194,7 +194,7 @@ namespace {
 			engine::script::RuntimeLimits limits;
 			limits.Role = engine::script::HostRole::OfClient();
 			Controller = engine::script::MakeRuntime(World, engine::script::Language::Luau, limits);
-			Binding = engine::script::PublishCharacterController(World, Controller);
+			(void)engine::script::PublishCharacterController(World, Controller);
 		}
 
 		Entity SpawnLocalCharacter() {
@@ -226,7 +226,6 @@ namespace {
 		Store World{"client.replica.test"};
 		Scheduler Systems;
 		std::shared_ptr<engine::script::Runtime> Controller;
-		std::shared_ptr<engine::script::CharacterControllerBinding> Binding;
 	};
 }
 
@@ -1405,8 +1404,11 @@ TEST_CASE(
 	arrived.Set(arrivedRig.Root, Transform{authorityFrame});
 	CHECK(client::ReconcileNativePlayerPrediction(arrived, pending, 2) == 3);
 	native.Motion.DestinationTick++;
+	// Airborne, so the controller keeps the rising speed and the replay
+	// overflows; a grounded body's vertical speed is the controller's to drop.
 	native.Motion.Frame.Position.Y = std::numeric_limits<float>::max();
 	native.Motion.Linear.Y = std::numeric_limits<float>::max();
+	native.Motion.Grounded = false;
 	REQUIRE(client::AcceptNativePlayerMotion(arrived, native, 4));
 	const std::array<engine::replication::Input, 1> overflowInput{
 		{{4, engine::game::EncodeMoveInput({{1, 0, 0}, false})}}
@@ -1521,7 +1523,9 @@ TEST_CASE(
 	REQUIRE(continuation);
 	Replica destination;
 	auto &arrived = destination.World;
-	scene::InstallServices(arrived);
+	// The adopted world binds its own controller: the replay after adoption
+	// is the destination's `Step` over its floor.
+	destination.BindController();
 	const auto arrivedPlayer = scene::AddPlayer(arrived, "arrived", false, 92);
 	const auto arrivedModel = scene::LoadCharacter(arrived, arrivedPlayer);
 	const auto arrivedRig = *arrived.Get<scene::Character>(arrivedModel);
@@ -1561,7 +1565,14 @@ TEST_CASE(
 		}
 		REQUIRE(client::ReconcileNativePlayerPrediction(arrived, inputs, 105) == 105);
 		CHECK_FALSE(arrived.Resource<client::LocalPlayerPrediction>()->Humanoid.Grounded);
-		CHECK(arrived.Resource<client::LocalPlayerPrediction>()->Frame.Position.Y == Approx(7 * inputStep));
+		// The jump's edge lands in skipped time; the one step of flight after
+		// it already falls, so it rises by the jump speed less a tick of
+		// gravity.
+		const float gravity = engine::scene::Gravity{}.Acceleration.Y;
+		CHECK(
+			arrived.Resource<client::LocalPlayerPrediction>()->Frame.Position.Y ==
+			Approx((7 + gravity * inputStep) * inputStep)
+		);
 		CHECK(
 			arrived.Resource<client::LocalPlayerPrediction>()->Frame.Position.X == Approx(16 * inputStep * 9)
 		);

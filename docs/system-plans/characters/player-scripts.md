@@ -191,7 +191,12 @@ return {
 every world's runtime. The binding requires the module named by
 `StarterPlayer.CharacterController` in the world's Luau runtime
 (`Runtime::Luau()`: the main runtime, or the Luau companion of a JavaScript
-world) and caches its `Step` and `Animate`:
+world) and caches its `Step` and `Animate`. The binding belongs to the runtime
+(`Runtime::CharacterController()`), so it lives exactly as long as the
+functions it holds; the world names that runtime in the
+`script.CharacterControllerHost` resource, which `character.step` sets each
+tick and a snapshot restores empty, and prediction finds the binding through
+it:
 
 - **Authority** (server, Studio play, offline host): `character.step`
   (PreSimulation, after `character.link`, `character-control` and
@@ -208,9 +213,12 @@ both. The binding fingerprints the controller and every `ModuleScript` under
 its parent (`PlayerModule`, which holds `AnimationGraph` and `Animations`) by
 source key each tick; when the property or any of those sources changes, it
 drops those modules from the require cache and binds again, taking effect on
-that tick. If the property is nil nothing moves. If the module errors on
-require or returns no `Step`, nothing moves and the error is logged once per
-binding revision (`CharacterControllerBinding::LastError` keeps it). A
+that tick. If the property is nil, or the module errors on require or
+returns no `Step`, characters only fall: level velocity is dropped, gravity
+carries them down through `MoveCharacter`, ground facts commit and the state
+never changes. A load error is logged once per binding revision
+(`CharacterControllerBinding::LastError` keeps it); prediction falls the same
+way. A
 runtime error in `Step` (including a write to the read-only `ctx`, or a
 yield) leaves that character's rows unchanged for the tick and is logged once
 per revision.
@@ -353,7 +361,10 @@ the binding calls its `Step` and `Animate`. A JavaScript controller module is
 not bound yet: the binding runs Luau only, so a JavaScript world replaces the
 controller with another Luau module, or sets the camera to `Scriptable` and
 disables controls. The companion runtime starts only when
-a Luau default is present.
+a Luau default is present. An example scene loaded by `examples::LoadScene`
+gets a companion that runs no scripts and only holds the controller binding.
+With `LoadDefaultPlayerScripts = false` the characters only fall (see
+[Binding](#binding)).
 
 ## Tests
 

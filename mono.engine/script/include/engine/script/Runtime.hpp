@@ -65,6 +65,7 @@ namespace engine::script {
 	struct DataScriptPackageRunResult;
 	struct CharacterStepFrame;
 	struct CharacterAnimateFrame;
+	class CharacterControllerBinding;
 
 	// Where a script is standing.
 	//
@@ -774,6 +775,11 @@ namespace engine::script {
 			return Which() == Language::Luau ? this : CompanionRuntime.get();
 		}
 
+		// The `StarterPlayer.CharacterController` binding over `Luau()`, made
+		// on first use. Kept here so it lives exactly as long as the functions
+		// it binds; `InstallCharacterController` steps a world through it.
+		CharacterControllerBinding &CharacterController();
+
 		// Whether this runtime runs opted-in chunks as native code.
 		//
 		// True only for a Luau plugin runtime on a machine the native backend
@@ -1319,6 +1325,9 @@ namespace engine::script {
 
 		// Set by `SetCompanion`.
 		std::shared_ptr<Runtime> CompanionRuntime;
+
+		// Made by `CharacterController`.
+		std::unique_ptr<CharacterControllerBinding> ControllerBinding;
 
 		// Which script instances this runtime has already run, by entity id.
 		//

@@ -120,14 +120,16 @@ namespace engine::script {
 		float DeltaTime = 0.0f;
 	};
 
-	// One world's binding state: which module is bound, against which
-	// sources, and which errors were already reported. Shared by the step
-	// systems and the client's prediction through `CharacterControllerOf`.
+	// One runtime's binding state: which module is bound, against which
+	// sources, and which errors were already reported. Owned by the runtime
+	// whose `Luau()` holds the bound functions (`Runtime::CharacterController`),
+	// so it lives and dies with them; the step systems and the client's
+	// prediction reach it through that runtime.
 	class CharacterControllerBinding {
 	  public:
-		explicit CharacterControllerBinding(std::shared_ptr<Runtime> runtime);
+		explicit CharacterControllerBinding(Runtime &runtime);
 
-		// The world's Luau runtime, or null once it is gone.
+		// The owning runtime's Luau runtime, or null when it has none.
 		Runtime *Luau() const;
 
 		// Binds the module `StarterPlayer.CharacterController` names when it,
@@ -167,7 +169,7 @@ namespace engine::script {
 	  private:
 		void Report(const std::string &message);
 
-		std::weak_ptr<Runtime> Owner;
+		Runtime &Owner;
 		ecs::Entity Module;
 		uint64_t Fingerprint = 0;
 		uint64_t CheckedChangeVersion = 0;
@@ -182,23 +184,29 @@ namespace engine::script {
 		std::vector<ecs::Entity> Animated;
 	};
 
-	// Makes a binding over `runtime` and publishes it for `store`, which is all
-	// `PredictCharacter` needs, and returns it. The caller keeps it alive; a
-	// host that predicts but never steps (a client's replica in a test) holds
-	// it itself.
-	//
-	// **Published beside the world, not in it.** The binding holds a VM, which
-	// no snapshot can carry or restore, so it is a process-local table keyed by
-	// the store rather than a resource: a replica that restores a joining
-	// snapshot keeps predicting.
-	std::shared_ptr<CharacterControllerBinding>
+	// Which runtime steps a world's characters, so the client's prediction
+	// finds the binding the world's own systems use. A world resource holding
+	// no pointer that outlives the runtime; snapshots restore it empty and
+	// `character.step` sets it again on its next tick.
+	struct CharacterControllerHost {
+		std::weak_ptr<Runtime> Owner;
+	};
+
+	// Registers `script.CharacterControllerHost`. Called by
+	// `RegisterScriptComponents`.
+	void RegisterCharacterControllerComponents();
+
+	// Names `runtime` as `store`'s character controller and returns its
+	// binding. `InstallCharacterController` does this every tick; a host that
+	// predicts but never steps (a client's replica in a test) calls it itself.
+	CharacterControllerBinding &
 	PublishCharacterController(ecs::Store &store, const std::shared_ptr<Runtime> &runtime);
 
-	// The binding published for `store`, or null.
-	std::shared_ptr<CharacterControllerBinding> CharacterControllerOf(const ecs::Store &store);
+	// The runtime `store` names as its character controller, or null.
+	std::shared_ptr<Runtime> CharacterControllerOf(const ecs::Store &store);
 
 	// Installs `character.step` and `character.animate` for `runtime`'s world
-	// and publishes the binding they share.
+	// over `runtime`'s binding.
 	//
 	// `character.step` (PreSimulation, after intent is applied and before the
 	// physics step) runs on a world that owns its rows; a replica leaves
@@ -214,7 +222,11 @@ namespace engine::script {
 	);
 
 	// One authority step for every character: build, `Step`, commit. What
-	// `character.step` runs.
+	// `character.step` runs. With no `Step` bound (no module named, or one
+	// that does not load) a character still falls: its level velocity is
+	// dropped and gravity carries it down through the same sweep and commit,
+	// so a world without the default player scripts does not leave bodies
+	// hanging in the air.
 	//
 	// @return How many characters stepped.
 	size_t StepCharacters(ecs::Store &store, CharacterControllerBinding &binding);

@@ -453,7 +453,7 @@ TEST_CASE("every interface and script component is classified", "[client][replic
 			name == "script.ProceduralAuthority" || name == "script.ProceduralPublished" ||
 			name == "script.ProceduralSceneRegion" || name == "script.ProceduralQueueOwner" ||
 			name == "script.BakedProceduralReference" || name == "script.SourceRoot" ||
-			name == "script.TextChatState";
+			name == "script.TextChatState" || name == "script.CharacterControllerHost";
 
 		CHECK((excluded == (Row(name) == nullptr)));
 	}

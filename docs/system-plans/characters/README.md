@@ -33,9 +33,10 @@ replication, track playback, pose blending, skinning) stays in the engine.
 | Fidelity | `SimulationTier` per character, tick-multiple scheduling | Motor and graph read the tier and skip optional work |
 
 There is no C++ fallback for any policy row. A world whose `StarterPlayer`
-names no character controller module has characters that do not move at all,
-not even under gravity, which is a visible and explainable state rather than a
-second, hidden controller.
+names no character controller module (or one that does not load) has
+characters that fall under gravity through the same capsule sweep and stand
+where they land: they never walk, jump, turn or change state. Bodies do not
+hang in the air, and there is still no second, hidden controller.
 
 ## How the pieces connect
 

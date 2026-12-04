@@ -270,9 +270,12 @@ them contributes three `Persisted` rows. That is the honest reading - each step
 did have that contact - and a consumer that wants one row per pair per tick has
 to say so. There is no consumer outside this module's suites yet.
 
-`character.control` and `character.pose` stay on the world's tick and are not
-stepped by this clock. A character controller is input-driven kinematic
-movement rather than a solved body, and the input arrives once per tick.
+`character.step` (in `script`, running the Luau `StarterPlayer.CharacterController`)
+and `character.pose` stay on the world's tick and are not stepped by this clock.
+A character is input-driven kinematic movement rather than a solved body, and
+the input arrives once per tick. Its root carries `scene::CharacterRoot`, which
+`IntegrateMotion` and the continuous sweep skip; `MoveCharacter` is the only
+thing here that moves it, and it writes nothing itself.
 
 ## The grain is measured and the default is wrong for this body
 

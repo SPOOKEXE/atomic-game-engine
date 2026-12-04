@@ -23,7 +23,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -158,6 +157,13 @@ namespace engine::script {
 		size_t HandedRequests(const CharacterStepFrame &frame) {
 			return frame.State.RequestCount;
 		}
+
+		// The step a character takes with no `Step` bound: level velocity
+		// dropped, gravity kept, no state change.
+		void Fall(CharacterStepFrame &frame) {
+			const float rising = frame.Grounded ? 0.0f : frame.Velocity.Y;
+			(void)frame.Move(Vector3{0.0f, rising, 0.0f} + frame.Gravity * frame.DeltaTime);
+		}
 	}
 
 	const physics::CharacterMoveResult &CharacterStepFrame::Move(const Vector3 &velocity) {
@@ -190,12 +196,10 @@ namespace engine::script {
 		StagedFacing = level.Unit();
 	}
 
-	CharacterControllerBinding::CharacterControllerBinding(std::shared_ptr<Runtime> runtime)
-		: Owner(std::move(runtime)) {}
+	CharacterControllerBinding::CharacterControllerBinding(Runtime &runtime) : Owner(runtime) {}
 
 	Runtime *CharacterControllerBinding::Luau() const {
-		const std::shared_ptr<Runtime> runtime = Owner.lock();
-		return runtime != nullptr ? runtime->Luau() : nullptr;
+		return Owner.Luau();
 	}
 
 	void CharacterControllerBinding::Report(const std::string &message) {
@@ -320,7 +324,7 @@ namespace engine::script {
 		if (store.AdoptOnly()) return 0;
 		ENGINE_PROFILE_CAT("character.step", core::ProfileCategory::Script);
 		scene::BeginCharacterStateTick(store);
-		if (!binding.Refresh(store)) return 0;
+		const bool bound = binding.Refresh(store);
 
 		struct Due {
 			ecs::Entity Humanoid;
@@ -346,7 +350,11 @@ namespace engine::script {
 			frame.DeltaTime = delta;
 			frame.ExternalVelocity = Decayed(frame.Tuning.ExternalVelocity, delta);
 			const CFrame before = frame.Frame;
-			if (!binding.Step(frame)) continue;
+			if (bound) {
+				if (!binding.Step(frame)) continue;
+			} else {
+				Fall(frame);
+			}
 			stepped++;
 
 			// The commit: pose, velocity, ground facts, facing and state together.
@@ -417,56 +425,58 @@ namespace engine::script {
 		return frames.size();
 	}
 
-	namespace {
-		// Every published binding, by the store it serves. Looked up, never
-		// walked for anything but pruning, so the order is no one's business.
-		struct PublishedBindings {
-			std::mutex Lock;
-			std::vector<std::pair<const ecs::Store *, std::weak_ptr<CharacterControllerBinding>>> Entries;
-		};
-
-		PublishedBindings &Published() {
-			static PublishedBindings published;
-			return published;
-		}
+	void RegisterCharacterControllerComponents() {
+		// Restored empty: a runtime is no snapshot's to carry.
+		ecs::Components::Register<CharacterControllerHost>(
+			"script.CharacterControllerHost",
+			[](core::ByteWriter &, const void *, size_t) {},
+			[](core::ByteReader &, void *destination, size_t count) {
+				auto *hosts = static_cast<CharacterControllerHost *>(destination);
+				for (size_t index = 0; index < count; ++index)
+					hosts[index].Owner.reset();
+			},
+			0
+		);
 	}
 
-	std::shared_ptr<CharacterControllerBinding>
+	CharacterControllerBinding &
 	PublishCharacterController(ecs::Store &store, const std::shared_ptr<Runtime> &runtime) {
-		auto binding = std::make_shared<CharacterControllerBinding>(runtime);
-		PublishedBindings &published = Published();
-		const std::lock_guard lock(published.Lock);
-		std::erase_if(published.Entries, [&](const auto &entry) {
-			return entry.first == &store || entry.second.expired();
-		});
-		published.Entries.emplace_back(&store, binding);
-		return binding;
+		const CharacterControllerHost *host = store.Resource<CharacterControllerHost>();
+		if (host == nullptr || host->Owner.lock() != runtime)
+			store.SetResource(CharacterControllerHost{runtime});
+		return runtime->CharacterController();
 	}
 
-	std::shared_ptr<CharacterControllerBinding> CharacterControllerOf(const ecs::Store &store) {
-		PublishedBindings &published = Published();
-		const std::lock_guard lock(published.Lock);
-		for (const auto &[owner, binding] : published.Entries)
-			if (owner == &store) return binding.lock();
-		return nullptr;
+	std::shared_ptr<Runtime> CharacterControllerOf(const ecs::Store &store) {
+		const CharacterControllerHost *host = store.Resource<CharacterControllerHost>();
+		return host != nullptr ? host->Owner.lock() : nullptr;
 	}
 
 	void InstallCharacterController(
 		ecs::Store &store, ecs::Scheduler &scheduler, const std::shared_ptr<Runtime> &runtime
 	) {
-		const std::shared_ptr<CharacterControllerBinding> binding =
-			PublishCharacterController(store, runtime);
+		(void)PublishCharacterController(store, runtime);
+		// The systems hold the runtime weakly: a world outliving its runtime
+		// stops stepping rather than keeping a VM alive.
+		const std::weak_ptr<Runtime> owner = runtime;
 		scheduler.Add(
 			"character.step",
 			ecs::Phase::PreSimulation,
-			[binding](ecs::Store &world) { (void)StepCharacters(world, *binding); },
+			[owner](ecs::Store &world) {
+				const std::shared_ptr<Runtime> held = owner.lock();
+				if (held == nullptr) return;
+				(void)StepCharacters(world, PublishCharacterController(world, held));
+			},
 			ecs::SystemOrder{{}, {}, {}, {"character.link", "character-control", "animation.root-motion"}},
 			ecs::SystemLifetime::WorldBound
 		);
 		scheduler.Add(
 			"character.animate",
 			ecs::Phase::PreSimulation,
-			[binding](ecs::Store &world) { (void)AnimateCharacters(world, *binding); },
+			[owner](ecs::Store &world) {
+				if (const std::shared_ptr<Runtime> held = owner.lock())
+					(void)AnimateCharacters(world, held->CharacterController());
+			},
 			ecs::SystemOrder{{}, {}, {}, {"character.step"}},
 			ecs::SystemLifetime::WorldBound
 		);
@@ -479,8 +489,10 @@ namespace engine::script {
 		const scene::IntentCommand &intent,
 		float seconds
 	) {
-		const std::shared_ptr<CharacterControllerBinding> binding = CharacterControllerOf(store);
-		if (binding == nullptr || !binding->Refresh(store)) return false;
+		const std::shared_ptr<Runtime> owner = CharacterControllerOf(store);
+		if (owner == nullptr) return false;
+		CharacterControllerBinding &binding = owner->CharacterController();
+		const bool bound = binding.Refresh(store);
 		// A root held for the camera across a crossing has no collider of its
 		// own; the predicted copy is still an R6 capsule.
 		static const scene::Collider R6_CAPSULE = [] {
@@ -511,7 +523,11 @@ namespace engine::script {
 		if (const scene::Gravity *gravity = store.Resource<scene::Gravity>())
 			frame.Gravity = gravity->Acceleration;
 		const CFrame before = frame.Frame;
-		if (!binding->Step(frame)) return false;
+		if (bound) {
+			if (!binding.Step(frame)) return false;
+		} else {
+			Fall(frame);
+		}
 
 		const CFrame ended = EndPose(frame);
 		character.Frame = ended;

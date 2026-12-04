@@ -373,6 +373,7 @@ state until v0.19.
 | component | size | align | save | raw | pad | wire | what it is for |
 |---|---|---|---|---|---|---|---|
 | `script.BakedProceduralReference` | 32 | 8 | yes | . | yes | . | A local world's signed-content demand for one ordinary procedural placement description, its region scope and its same-world MeshPart target. |
+| `script.CharacterControllerHost` | 16 | 8 | yes | . | . | . | Per-world singleton naming the script runtime whose binding steps and predicts characters, held weakly; snapshots restore it empty and character.step sets it again. |
 | `script.CodeSourceContainerSelector` | 1 | 1 | yes | yes | . | . | Which language container the script actually runs, and the one part of the script trio a game may set at run time. Absent means Luau. |
 | `script.DataCaptureDriver` | 8 | 8 | yes | . | . | . | Per-world singleton holding the scene's retained data-capture callback. The client invokes it only at a paused capture barrier, and snapshot restore clears the VM-local handle. |
 | `script.Disabled` | 0 | 1 | . | . | . | . | A tag: the host must not run this script. Presence moves it to a different archetype so the run loop never visits the row at all. |

@@ -4,6 +4,7 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/script/CharacterController.hpp>
 #include <engine/script/Clock.hpp>
 #include <engine/script/DataCaptureDriver.hpp>
 #include <engine/script/DataSceneService.hpp>
@@ -291,6 +292,7 @@ namespace engine::script {
 		RegisterProceduralComponents();
 		ecs::Components::Register<SourceRoot>("script.SourceRoot");
 		RegisterTextChatComponents();
+		RegisterCharacterControllerComponents();
 	}
 
 	void MirrorSourcePrograms(ecs::Store &store, SourceMirror &mirror) {

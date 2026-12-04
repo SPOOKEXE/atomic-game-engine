@@ -61,6 +61,7 @@ script.NpcCadencePending | Two transient NPC work admissions tied to the exact r
 script.ProceduralAuthority | Per-world authored recipe, named source facts and registered regions, with local revisions fencing asynchronous generation.
 script.ProceduralPublished | Per-world accepted canonical regional artifacts and activation receipts, replaced atomically after source and digest checks.
 script.ProceduralQueueOwner | Transient per-store procedural job host shared by runtime leases; teardown cancels and joins copied work, and snapshots restore an empty owner.
+script.CharacterControllerHost | Per-world singleton naming the script runtime whose binding steps and predicts characters, held weakly; snapshots restore it empty and character.step sets it again.
 script.BakedProceduralReference | A local world's signed-content demand for one ordinary procedural placement description, its region scope and its same-world MeshPart target.
 script.ProceduralSceneRegion | Derived aggregate mesh ranges and canonical content digest for one procedural region; snapshot restore clears the local geometry index.
 script.Program | The mirrored text of the source a client-runnable script points at, with the path it was read for as the freshness key. Written only by the mirror pass.

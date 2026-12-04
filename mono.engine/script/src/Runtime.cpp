@@ -7,6 +7,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/script/AffordanceService.hpp>
+#include <engine/script/CharacterController.hpp>
 #include <engine/script/ComputeBridge.hpp>
 #include <engine/script/DataScriptExecutor.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
@@ -58,6 +59,12 @@ namespace engine::script {
 	Runtime::~Runtime() {
 		if (Compute) Compute->Detach();
 		if (Procedural) Procedural->Detach();
+	}
+
+	CharacterControllerBinding &Runtime::CharacterController() {
+		if (ControllerBinding == nullptr)
+			ControllerBinding = std::make_unique<CharacterControllerBinding>(*this);
+		return *ControllerBinding;
 	}
 
 	void Runtime::BindProceduralEndpoint() {

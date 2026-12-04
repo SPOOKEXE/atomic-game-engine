@@ -94,7 +94,7 @@ namespace game_character_controller_test {
 		}
 
 		script::CharacterControllerBinding &Binding() {
-			return *script::CharacterControllerOf(Store);
+			return Runtime->CharacterController();
 		}
 
 		// Runs a Luau chunk in the world's runtime; false with the error on a raise.
@@ -294,7 +294,7 @@ TEST_CASE("requests and disabled states reach the policy", "[game][charactercont
 	CHECK(walker.Pose(world).Position.X > 2.0f);
 }
 
-TEST_CASE("a nil controller leaves characters where they are", "[game][charactercontroller]") {
+TEST_CASE("a nil controller lets characters fall but not walk", "[game][charactercontroller]") {
 	using namespace game_character_controller_test;
 	World world;
 	scene::StarterPlayerComponent settings =
@@ -303,9 +303,10 @@ TEST_CASE("a nil controller leaves characters where they are", "[game][character
 	world.Store.Set(scene::StarterPlayerOf(world.Store), settings);
 	const Walker walker(world, Vector3{0.0f, 3.0f, 0.0f});
 	walker.Steer(world, Vector3{1.0f, 0.0f, 0.0f});
-	world.Tick(30);
+	world.Tick(60);
 	CHECK(walker.Pose(world).Position.X == 0.0f);
-	CHECK(Feet(walker.Pose(world)) == Approx(3.0f));
+	CHECK(Feet(walker.Pose(world)) == Approx(0.0f).margin(0.02f));
+	CHECK(walker.Row(world).Grounded);
 	CHECK(walker.State(world) == "Idle");
 }
 
