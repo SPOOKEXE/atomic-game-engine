@@ -76,7 +76,7 @@ state until v0.19.
 | `gui.BindingDependency` | 24 | 8 | yes | . | . | . | Local resolved source and revision used to invalidate one binding when its input changes. |
 | `gui.BindingOutput` | 56 | 8 | yes | . | . | . | The local derived string and validity result of evaluating a `gui.Binding`. |
 | `gui.BoxHandleShape` | 12 | 4 | yes | yes | . | . | The three-dimensional size of a `BoxHandleAdornment`. |
-| `gui.Button` | 3 | 1 | yes | yes | . | . | What makes a `GuiButton` a button: whether the fill shifts under the pointer and further on press, plus two reserved flags. |
+| `gui.Button` | 4 | 1 | yes | yes | . | . | What makes a `GuiButton` a button: whether the fill shifts under the pointer and further on press, plus two reserved flags. |
 | `gui.Canvas` | 16 | 4 | yes | . | . | . | The screen-sized rectangle a `ScreenGui` collects onto, in pixels. Derived, because a screen gui authors no canvas: its canvas is the viewport. |
 | `gui.CanvasTransform` | 16 | 4 | yes | . | . | . | The derived scale and origin mapping a collector's logical canvas into presentation pixels. |
 | `gui.ConeHandleShape` | 12 | 4 | yes | yes | . | . | The height, radius and hollow-base choice of a `ConeHandleAdornment`. |
@@ -149,9 +149,10 @@ state until v0.19.
 
 | component | size | align | save | raw | pad | wire | what it is for |
 |---|---|---|---|---|---|---|---|
+| `physics.JointState` | 48 | 8 | yes | . | . | . | Per-world joint solver state: the world frame each joint with no `Attachment1` is pinned to, captured on the first step it is seen. Only these anchors outlive a step. |
 | `physics.PhysicsClock` | 56 | 8 | yes | . | yes | . | Per-world singleton physics clock: the step rate, simulated time owed but not yet spent, the running step's length, and which step of the tick it is. |
 | `physics.PhysicsWorkBudget` | 152 | 8 | yes | . | . | . | Per-world deterministic scheduled physics work limits, shared tick accounting and sticky overload status. |
-| `physics.PhysicsWorld` | 10800 | 8 | yes | . | . | . | Per-world singleton holding the broadphase grids, collider proxies, contact manifolds and solver arrays that one physics step builds and walks. |
+| `physics.PhysicsWorld` | 13688 | 8 | yes | . | . | . | Per-world singleton holding the broadphase grids, collider proxies, contact manifolds and solver arrays that one physics step builds and walks. |
 | `physics.PoppercamState` | 8 | 8 | yes | yes | . | . | Per-world singleton holding the blocker the camera pass last faded, so the next call clears exactly that one and nothing else. |
 | `physics.observation-log` | 17688 | 8 | yes | . | yes | . | Per-world bounded log of completed physics-step summaries at the post-integration, pre-solve, and completed-solver boundaries. |
 
@@ -180,6 +181,7 @@ state until v0.19.
 |---|---|---|---|---|---|---|---|
 | `scene.Accessory` | 16 | 8 | yes | yes | . | . | On an accessory: the matching handle and character attachment references. The hierarchy determines equip state; the pose pass carries its handle as one CharacterLimb. |
 | `scene.ActiveCamera` | 16 | 8 | yes | yes | . | . | Resource: which entity the world is currently looked through, and the aspect ratio of whatever is drawing it. The matrices are not here: every consumer builds them against its own target with `ResolveCamera`. |
+| `scene.AffordanceInteractionLog` | 88 | 8 | . | . | . | . | Resource: a bounded log of accepted Interactable interactions (part, character, affordance Id) that each script runtime reads past its own cursor. Never saved. |
 | `scene.AmbientOcclusionSettings` | 1 | 1 | yes | yes | . | . | The SSAO quality `Lighting.AmbientOcclusionQuality` selects, Full or Half resolution with depth-aware upsampling, on the Lighting service entity so it reaches Play clients. Presentation only. |
 | `scene.AnimationBuffer` | 32 | 8 | yes | . | . | . | World-owned canonical animation bytes and the revision presentation uses to decode a procedural clip once per edit. |
 | `scene.AnimationClip` | 16 | 8 | yes | . | . | . | On an `Animation` instance: which asset or `AnimationBuffer` supplies the clip and which `Skeleton::Rig` its channels were authored against, so playing a fox's walk on a dragon is refusable. |
@@ -209,6 +211,7 @@ state until v0.19.
 | `scene.CharacterLimb` | 40 | 8 | yes | yes | . | . | On a rig limb or an equipped tool's handle: which root part it hangs off and its rest pose in that root's own frame, posed every tick. |
 | `scene.ChatChannel` | 2 | 1 | yes | yes | . | . | On a `ChatChannel` under `ChatService`: whether every player joins it and whether only the server may post. Its instance name is the channel name. |
 | `scene.ChatMember` | 16 | 8 | yes | yes | . | . | On a `ChatMember` under a channel: the `Player` it admits, whether they may send, whether they are muted, and whether the sender is named by `DisplayName`. |
+| `scene.ClimbingAffordance` | 16 | 8 | . | . | yes | . | On a body climbing a Climbable part: the part it climbs. Set by the character walk, removed the tick climbing stops, never saved. |
 | `scene.ClothAnchor` | 32 | 8 | yes | yes | . | . | Holds a point, edge, corner or the whole of its parent ClothLattice to a target instance, or to where it was built, with a strength from a pull to a pin. |
 | `scene.ClothGroup` | 52 | 4 | yes | yes | . | . | One cloth simulation: the gravity, wind, damping, thickness, friction, substeps and collision settings every ClothLattice under it steps with. |
 | `scene.ClothLattice` | 60 | 4 | yes | yes | . | . | One authored cloth grid: where it is built, its size, particle columns and rows, mass, elasticity, rigidity and tear stretch. Its particles live in the deform runtime, not in this row. |
@@ -222,8 +225,8 @@ state until v0.19.
 | `scene.CollisionShapes` | 48 | 8 | yes | . | . | . | Resource: the world's table of baked convex hulls and triangle meshes, looked up by the name a `Collider::Geometry` field carries. |
 | `scene.Color3Value` | 12 | 4 | yes | yes | . | . | The colour stored by a `Color3Value` instance. |
 | `scene.CompiledGraphs` | 56 | 8 | yes | . | . | . | Per-world singleton cache of each `MaterialGraph` compiled to shader code, keyed by entity and rebuilt when the graph's revision moves. Derived and never saved. |
-| `scene.ContentEffect` | 8 | 4 | yes | . | . | . | Optional row on a `Material`, `ParticleEmitter`, `Beam`, `Trail`, `PhysicalParticleField`, `GpuParticleField` or cloud: the `SurfaceEffect` grade (thermal, night vision, CCTV, swirl) its own final colour goes through, and a shader: a physical particle field's surface shader (`Shader`) or an emitter's, field's or cloud's `Content` hook (`ContentShader`). |
 | `scene.Constraint` | 120 | 8 | yes | yes | . | . | A generic six-degree-of-freedom joint between two attachments: a motion mode and a limit per axis, plus the drive target, stiffness, damping and force caps. Each Roblox constraint class is a prototype of this one row. |
+| `scene.ContentEffect` | 8 | 4 | yes | . | . | . | Optional row on a `Material`, `ParticleEmitter`, `Beam`, `Trail`, `PhysicalParticleField`, `GpuParticleField` or cloud: the `SurfaceEffect` grade (thermal, night vision, CCTV, swirl) its own final colour goes through, and a shader: a physical particle field's surface shader (`Shader`) or an emitter's, field's or cloud's `Content` hook (`ContentShader`). |
 | `scene.ControllerState` | 512 | 4 | yes | yes | . | . | Resource: this host's mapped gamepad and raw joystick state for up to eight local devices, including connection changes and sticky button edges consumed by gameplay and scripts. |
 | `scene.DepthOfFieldEffect` | 20 | 4 | yes | yes | . | . | On a child of `Lighting`: whether depth of field contributes and its blur intensity, focus distance, focus range and radius. |
 | `scene.EditableImage` | 64 | 8 | yes | . | . | . | Script-drawable RGBA8 pixels with dimensions, presentation packing policy and a revision the client watches for upload changes. |
@@ -289,6 +292,8 @@ state until v0.19.
 | `scene.RenderedSignature` | 136 | 8 | yes | . | . | . | Resource: a rolling hash of the instance tree `SyncRendered` last ran against, so the walk can early-out on a frame where nothing structural moved. |
 | `scene.RigKeypoint` | 36 | 4 | yes | . | . | . | One authored named semantic point under a skeleton: its joint slot and joint-local frame. The data-rig export derives its current world frame from the named joint pose. |
 | `scene.RigidBody` | 40 | 4 | yes | yes | . | . | Mass, linear and angular damping, and body kind for a physics body. Gravity queries it every tick and the contact solver reads it per contact. |
+| `scene.RootMotionClips` | 112 | 8 | yes | . | . | . | Per-world root-joint curves the simulation samples for root motion. Not saved: hosts record them again from the content they hold. |
+| `scene.RootMotionDrives` | 56 | 8 | yes | . | . | . | This tick's root-motion velocity and turn rate by body, rebuilt each tick by `ApplyRootMotion` and read by `StepCharacters`. |
 | `scene.Service` | 4 | 1 | yes | yes | . | . | On each service instance: who may see its children, and whether an author is allowed to delete or reparent it. Checked at install and at lookup. |
 | `scene.ShaderDiagnostics` | 56 | 8 | yes | . | . | . | Per-world singleton of why each shader script's latest text did not compile, by entity id. Process-local, so its saved form is empty. |
 | `scene.ShaderLens` | 32 | 4 | yes | . | . | . | A placed spherical HDR image-warp region. It only bends what is behind it and adds no colour. Its lens shader name and numeric controls are authored world data; the renderer resolves a bounded value snapshot before presentation. |
@@ -318,6 +323,7 @@ state until v0.19.
 | `scene.Tags` | 4 | 4 | yes | yes | . | . | One bit per registered tag, named by the world's `TagTable`. Read by tag-filtered surface cameras and by every `CollectionService:GetTagged` call. |
 | `scene.Team` | 12 | 4 | yes | yes | . | . | On a `Team` instance: the side's colour, which is the thing spawn pads are matched against. Deliberately nothing else. |
 | `scene.Terrain` | 32 | 8 | yes | . | . | . | Component: the authored recipe on the generated Terrain instance under Workspace. It stores the graph, seed, chunk extent and resolution, vertical extent and view distance, while generated ground remains derived. |
+| `scene.TerrainChunk` | 16 | 8 | yes | . | . | . | Which chunk a generated `TerrainChunk` part is and which recipe built it. Local derived state: never saved or replicated, and a stale row is rebuilt. |
 | `scene.TextContent` | 32 | 8 | yes | . | . | . | The text a `StringValue` or `LocalizationTable` holds, verbatim and not interned. Written through the `Value` property and by Rojo `.txt`/`.csv` sync. |
 | `scene.TextureCatalogue` | 64 | 8 | yes | . | . | . | Resource: the flipbook facts - grid, frame count and rate - the content pump learned about each loaded texture. |
 | `scene.Tool` | 28 | 4 | yes | yes | . | . | On a `Tool` instance: where its handle sits relative to the grip point. `EquipTool` and the grip pose read it, and it decides where a held handle is drawn. |
@@ -363,16 +369,16 @@ state until v0.19.
 | `script.EventNarratives` | 152 | 8 | yes | . | . | . | Per-world canonical bundle of validated script-declared narrative records, retained for data-scene reads and checkpoint serialization. |
 | `script.JavaScriptSourceContainer` | 4 | 4 | yes | . | . | . | Where a script's JavaScript program is read from, as an asset-relative path. A separate component, so a world of Luau scripts pays nothing for the column. |
 | `script.LuaSourceContainer` | 4 | 4 | yes | . | . | . | Where a script's Luau program is read from, as an asset-relative path. Deliberately not scriptable, which is the sandbox boundary rather than a preference. |
-| `script.NpcBehaviour` | 1 | 1 | yes | . | . | . | Marks an NPC whose movement the behaviour cadence owns; the committed direction is its Humanoid MoveDirection. |
+| `script.NpcBehaviour` | 0 | 1 | yes | . | . | . | A tag: the behaviour cadence owns this NPC's movement. The committed direction lives on its Humanoid MoveDirection. |
 | `script.NpcCadencePending` | 208 | 8 | yes | . | yes | . | Two transient NPC work admissions tied to the exact runtime, store incarnation and source revision; snapshot restore clears pending tokens. |
 | `script.NpcPerception` | 16 | 4 | yes | . | yes | . | One NPC's last committed visibility and target position, refreshed by perception cadence before combat consumes it. |
 | `script.PortalObservationLog` | 49752 | 8 | yes | . | yes | . | Resource: bounded rings of portal arrival, input and handoff records, stamped with each subject's trace id. Hooks and the server observation sink read them; the oldest rows are overwritten and counted. |
-| `script.PortalPlayerInput` | 2136 | 8 | yes | . | yes | . | Per-player forwarded input clock and bounded native movement queue. Preserves control timing across route adoption and reports physics-applied input; character replacement invalidates the queue. |
+| `script.PortalPlayerInput` | 8280 | 8 | yes | . | yes | . | Per-player forwarded input clock and bounded native movement queue. Preserves control timing across route adoption and reports physics-applied input; character replacement invalidates the queue. |
 | `script.PortalTransfers` | 104 | 8 | yes | . | . | . | Snapshot state for bounded portal handoffs: host incarnation, pending source fences, destination reservations, authenticated peer receipts and retry ticks. The installed transfer admission system consumes owned simulation messages. |
 | `script.ProceduralAuthority` | 160 | 8 | yes | . | . | . | Per-world authored recipe, named source facts and registered regions, with local revisions fencing asynchronous generation. |
 | `script.ProceduralPublished` | 24 | 8 | yes | . | . | . | Per-world accepted canonical regional artifacts and activation receipts, replaced atomically after source and digest checks. |
 | `script.ProceduralQueueOwner` | 16 | 8 | yes | . | . | . | Transient per-store procedural job host shared by runtime leases; teardown cancels and joins copied work, and snapshots restore an empty owner. |
-| `script.ProceduralSceneRegion` | 72 | 8 | yes | . | . | . | Derived aggregate mesh ranges and canonical content digest for one procedural region; snapshot restore clears the local geometry index. |
+| `script.ProceduralSceneRegion` | 96 | 8 | yes | . | . | . | Derived aggregate mesh ranges and canonical content digest for one procedural region; snapshot restore clears the local geometry index. |
 | `script.Program` | 40 | 8 | yes | . | . | . | The mirrored text of the source a client-runnable script points at, with the path it was read for as the freshness key. Written only by the mirror pass. |
 | `script.ScriptClock` | 24 | 8 | yes | yes | . | . | Per-world singleton script clock: the update rate, simulated time owed but not yet spent, and which world tick was last observed. |
 | `script.SourceCache` | 40 | 8 | yes | . | . | . | Per-world singleton table of script text keyed by asset path, in the order programs were first set, with a write counter that makes noticing a change cheap. |
@@ -411,4 +417,4 @@ state until v0.19.
 
 ---
 
-320 components registered by the engine, 0 without a purpose line.
+330 components registered by the engine, 0 without a purpose line.

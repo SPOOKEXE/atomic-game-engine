@@ -45,6 +45,7 @@ effects.Texture | A tiled image projected onto one face of its parent BasePart, 
 graph.PipelineSet | Per-world singleton holding the named render pipeline documents a game file carried. A legacy load path: `game` reads it once and then removes it.
 physics.PoppercamState | Per-world singleton holding the blocker the camera pass last faded, so the next call clears exactly that one and nothing else.
 physics.PhysicsClock | Per-world singleton physics clock: the step rate, simulated time owed but not yet spent, the running step's length, and which step of the tick it is.
+physics.JointState | Per-world joint solver state: the world frame each joint with no `Attachment1` is pinned to, captured on the first step it is seen. Only these anchors outlive a step.
 physics.PhysicsWorkBudget | Per-world deterministic scheduled physics work limits, shared tick accounting and sticky overload status.
 physics.PhysicsWorld | Per-world singleton holding the broadphase grids, collider proxies, contact manifolds and solver arrays that one physics step builds and walks.
 physics.observation-log | Per-world bounded log of completed physics-step summaries at the post-integration, pre-solve, and completed-solver boundaries.
@@ -56,7 +57,7 @@ script.Disabled | A tag: the host must not run this script. Presence moves it to
 script.JavaScriptSourceContainer | Where a script's JavaScript program is read from, as an asset-relative path. A separate component, so a world of Luau scripts pays nothing for the column.
 script.LuaSourceContainer | Where a script's Luau program is read from, as an asset-relative path. Deliberately not scriptable, which is the sandbox boundary rather than a preference.
 script.NpcPerception | One NPC's last committed visibility and target position, refreshed by perception cadence before combat consumes it.
-script.NpcBehaviour | One NPC's last committed movement, published with Humanoid movement and the behaviour cadence clock.
+script.NpcBehaviour | A tag: the behaviour cadence owns this NPC's movement. The committed direction lives on its Humanoid MoveDirection.
 script.NpcCadencePending | Two transient NPC work admissions tied to the exact runtime, store incarnation and source revision; snapshot restore clears pending tokens.
 script.ProceduralAuthority | Per-world authored recipe, named source facts and registered regions, with local revisions fencing asynchronous generation.
 script.ProceduralPublished | Per-world accepted canonical regional artifacts and activation receipts, replaced atomically after source and digest checks.
@@ -233,6 +234,11 @@ scene.NumberValue | The double-precision number stored by a `NumberValue` instan
 scene.ObjectValue | The entity reference stored by an `ObjectValue` instance.
 scene.Vector3Value | The vector stored by a `Vector3Value` instance.
 scene.Terrain | Component: the authored recipe on the generated Terrain instance under Workspace. It stores the graph, seed, chunk extent and resolution, vertical extent and view distance, while generated ground remains derived.
+scene.TerrainChunk | Which chunk a generated `TerrainChunk` part is and which recipe built it. Local derived state: never saved or replicated, and a stale row is rebuilt.
+scene.RootMotionClips | Per-world root-joint curves the simulation samples for root motion. Not saved: hosts record them again from the content they hold.
+scene.RootMotionDrives | This tick's root-motion velocity and turn rate by body, rebuilt each tick by `ApplyRootMotion` and read by `StepCharacters`.
+scene.ClimbingAffordance | On a body climbing a Climbable part: the part it climbs. Set by the character walk, removed the tick climbing stops, never saved.
+scene.AffordanceInteractionLog | Resource: a bounded log of accepted Interactable interactions (part, character, affordance Id) that each script runtime reads past its own cursor. Never saved.
 scene.TextureCatalogue | Resource: the flipbook facts - grid, frame count and rate - the content pump learned about each loaded texture.
 scene.Tool | On a `Tool` instance: where its handle sits relative to the grip point. `EquipTool` and the grip pose read it, and it decides where a held handle is drawn.
 scene.Accessory | On an accessory: the matching handle and character attachment references. The hierarchy determines equip state; the pose pass carries its handle as one CharacterLimb.
