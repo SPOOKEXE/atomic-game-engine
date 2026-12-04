@@ -467,8 +467,8 @@ declare interface FocusLostSignal {
 
 // `nodeCanvas.InsertRequested`. See the Luau half for the arguments.
 declare interface NodeInsertSignal {
-	Connect(handler: (x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort | undefined) => void): RBXScriptConnection;
-	Once(handler: (x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort | undefined) => void): RBXScriptConnection;
+	Connect(handler: (x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort | undefined, link: NodeCanvasLink | undefined) => void): RBXScriptConnection;
+	Once(handler: (x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort | undefined, link: NodeCanvasLink | undefined) => void): RBXScriptConnection;
 	Equals(other: NodeInsertSignal): boolean;
 }
 
@@ -543,10 +543,14 @@ declare namespace Enum {
 	interface Material extends EnumItem { readonly __enum: "Material"; }
 	interface MouseBehavior extends EnumItem { readonly __enum: "MouseBehavior"; }
 	interface NodeBypassMode extends EnumItem { readonly __enum: "NodeBypassMode"; }
+	interface NodeGridStyle extends EnumItem { readonly __enum: "NodeGridStyle"; }
 	interface NodeGroupLayout extends EnumItem { readonly __enum: "NodeGroupLayout"; }
+	interface NodeLinkRoute extends EnumItem { readonly __enum: "NodeLinkRoute"; }
 	interface NodePortDirection extends EnumItem { readonly __enum: "NodePortDirection"; }
 	interface NodePortEdge extends EnumItem { readonly __enum: "NodePortEdge"; }
+	interface NodePortShape extends EnumItem { readonly __enum: "NodePortShape"; }
 	interface NodeState extends EnumItem { readonly __enum: "NodeState"; }
+	interface NodeWidgetKind extends EnumItem { readonly __enum: "NodeWidgetKind"; }
 	interface NormalId extends EnumItem { readonly __enum: "NormalId"; }
 	interface PartType extends EnumItem { readonly __enum: "PartType"; }
 	interface ParticleChannel extends EnumItem { readonly __enum: "ParticleChannel"; }
@@ -759,6 +763,7 @@ declare namespace Enum {
 		readonly Manual: InputPortLayout;
 		readonly Separate: InputPortLayout;
 		readonly Squash: InputPortLayout;
+		readonly Rows: InputPortLayout;
 	};
 	const ItemLineAlignment: {
 		readonly Automatic: ItemLineAlignment;
@@ -935,10 +940,19 @@ declare namespace Enum {
 		readonly None: NodeBypassMode;
 		readonly Bypass: NodeBypassMode;
 	};
+	const NodeGridStyle: {
+		readonly Lines: NodeGridStyle;
+		readonly Dots: NodeGridStyle;
+	};
 	const NodeGroupLayout: {
 		readonly Manual: NodeGroupLayout;
 		readonly AroundEdge: NodeGroupLayout;
 		readonly SmallestSpace: NodeGroupLayout;
+	};
+	const NodeLinkRoute: {
+		readonly Bezier: NodeLinkRoute;
+		readonly Straight: NodeLinkRoute;
+		readonly Orthogonal: NodeLinkRoute;
 	};
 	const NodePortDirection: {
 		readonly Input: NodePortDirection;
@@ -948,6 +962,13 @@ declare namespace Enum {
 		readonly Top: NodePortEdge;
 		readonly Bottom: NodePortEdge;
 		readonly Corner: NodePortEdge;
+		readonly Left: NodePortEdge;
+		readonly Right: NodePortEdge;
+	};
+	const NodePortShape: {
+		readonly Circle: NodePortShape;
+		readonly Square: NodePortShape;
+		readonly Diamond: NodePortShape;
 	};
 	const NodeState: {
 		readonly Idle: NodeState;
@@ -956,6 +977,14 @@ declare namespace Enum {
 		readonly Warning: NodeState;
 		readonly Failed: NodeState;
 		readonly Bypassed: NodeState;
+	};
+	const NodeWidgetKind: {
+		readonly Slider: NodeWidgetKind;
+		readonly Number: NodeWidgetKind;
+		readonly Toggle: NodeWidgetKind;
+		readonly Dropdown: NodeWidgetKind;
+		readonly Text: NodeWidgetKind;
+		readonly Color: NodeWidgetKind;
 	};
 	const NormalId: {
 		readonly Right: NormalId;
@@ -3212,10 +3241,14 @@ declare interface ScrollingFrame extends Frame {
 
 declare interface NodeCanvas extends Frame {
 	CanvasPosition: Vector2;
+	GridColor3: Color3;
 	GridSize: number;
+	GridStyle: Enum.NodeGridStyle;
+	GridTransparency: number;
 	GridVisible: boolean;
 	MaximumZoom: number;
 	MinimumZoom: number;
+	SelectionColor3: Color3;
 	SnapToGrid: boolean;
 	Zoom: number;
 	Connect(output: NodeCanvasPort, input: NodeCanvasPort): NodeCanvasLink;
@@ -3225,19 +3258,28 @@ declare interface NodeCanvas extends Frame {
 }
 
 declare interface NodeCanvasNode extends Frame {
+	AccentColor3: Color3;
+	Badge: string;
 	BypassInput: string;
 	BypassMode: Enum.NodeBypassMode;
 	BypassOutput: string;
+	Collapsed: boolean;
+	CornerRadius: number;
 	Enabled: boolean;
+	Footer: string;
+	Icon: string;
 	InputPortLayout: Enum.InputPortLayout;
 	MinimumSize: Vector2;
 	NodeId: string;
 	NodeType: string;
 	Progress: number;
 	Resizable: boolean;
+	ShowHeader: boolean;
 	State: Enum.NodeState;
 	StatusText: string;
+	Subtitle: string;
 	Title: string;
+	TitleColor3: Color3;
 }
 
 declare interface NodeCanvasGroup extends Frame {
@@ -3250,21 +3292,52 @@ declare interface NodeCanvasGroup extends Frame {
 declare interface NodeCanvasPort extends GuiObject {
 	Direction: Enum.NodePortDirection;
 	Edge: Enum.NodePortEdge;
+	Label: string;
 	MaxConnections: number;
 	PortId: string;
+	Shape: Enum.NodePortShape;
+	ShowLabel: boolean;
 	ValueType: string;
 }
 
 declare interface NodeCanvasLink extends Instance {
+	BlendPortColors: boolean;
+	Dashed: boolean;
 	FromDirection: Enum.NodePortDirection;
 	FromNode: string;
 	FromPort: string;
 	LineColor3: Color3;
 	LineThickness: number;
 	LineTransparency: number;
+	Route: Enum.NodeLinkRoute;
+	ShowInsertButton: boolean;
+	ShowValue: boolean;
 	ToDirection: Enum.NodePortDirection;
 	ToNode: string;
 	ToPort: string;
+	ValueText: string;
+}
+
+declare interface NodeCanvasWaypoint extends Instance {
+	Position: Vector2;
+	ShowValue: boolean;
+}
+
+declare interface NodeCanvasWidget extends GuiObject {
+	Caption: string;
+	Checked: boolean;
+	Color: Color3;
+	Key: string;
+	Kind: Enum.NodeWidgetKind;
+	Maximum: number;
+	Minimum: number;
+	Options: string;
+	Precision: number;
+	Step: number;
+	Text: string;
+	TextColor3: Color3;
+	TextSize: number;
+	Value: number;
 }
 
 declare interface GuiButton extends GuiObject {
@@ -3739,6 +3812,8 @@ declare interface Terrain extends Instance {
 	ViewDistance: number;
 }
 
+}
+
 // --- the bus services ------------------------------------------------------
 
 // Every word `script::DescribeStatus` can hand back, generated from that
@@ -4135,11 +4210,57 @@ declare class NodeGraphView {
 	Refresh(): void;
 	Destroy(): void;
 }
+declare interface NodeGraphEvent<T extends any[]> {
+	Connect(handler: (...args: T) => void): { Connected: boolean; Disconnect(): void };
+	Once(handler: (...args: T) => void): { Connected: boolean; Disconnect(): void };
+}
+// Templates and a live graph of built-in NodeCanvas instances on one canvas.
+declare class NodeGraphManager {
+	constructor(canvas: NodeCanvas, options?: { Palette?: boolean });
+	readonly Canvas: NodeCanvas;
+	readonly NodeAdded: NodeGraphEvent<[NodeCanvasNode]>;
+	readonly NodeRemoved: NodeGraphEvent<[string]>;
+	readonly Linked: NodeGraphEvent<[NodeCanvasLink]>;
+	readonly Unlinked: NodeGraphEvent<[string, string, string, string]>;
+	readonly ValueChanged: NodeGraphEvent<[NodeCanvasNode, string, any]>;
+	readonly InsertRequested: NodeGraphEvent<[Vector2, NodeCanvasPort | undefined, NodeCanvasLink | undefined]>;
+	DefineType(id: string, spec?: Record<string, any>): void;
+	DefineNode(spec: Record<string, any>): void;
+	GetTemplates(): Record<string, any>[];
+	AddNode(template: string, position?: Vector2, id?: string): NodeCanvasNode;
+	GetNode(id: string): NodeCanvasNode | undefined;
+	GetNodes(): NodeCanvasNode[];
+	RemoveNode(node: string | NodeCanvasNode): void;
+	Connect(from: string | NodeCanvasNode, fromPort: string, to: string | NodeCanvasNode, toPort: string): NodeCanvasLink;
+	Disconnect(link: NodeCanvasLink): void;
+	GetLinks(): NodeCanvasLink[];
+	GetLinksOf(node: string | NodeCanvasNode): NodeCanvasLink[];
+	GetPort(node: string | NodeCanvasNode, name: string, direction?: string | EnumItem): NodeCanvasPort | undefined;
+	GetValue(node: string | NodeCanvasNode, key: string): any;
+	SetValue(node: string | NodeCanvasNode, key: string, value: any): void;
+	GetValues(node: string | NodeCanvasNode): Record<string, any>;
+	SetStatus(node: string | NodeCanvasNode, status: Record<string, any>): void;
+	StyleNode(node: string | NodeCanvasNode, style: Record<string, any>): void;
+	StyleLink(link: NodeCanvasLink, style: Record<string, any>): void;
+	SetLinkValue(link: NodeCanvasLink, value: any): void;
+	SetOutputValue(node: string | NodeCanvasNode, port: string, value: any): void;
+	AddWaypoint(link: NodeCanvasLink, position: Vector2, showValue?: boolean): NodeCanvasWaypoint;
+	GetWaypoints(link: NodeCanvasLink): NodeCanvasWaypoint[];
+	OpenPalette(at: Vector2, screen: Vector2, port?: NodeCanvasPort, link?: NodeCanvasLink): void;
+	ClosePalette(): void;
+	Splice(node: string | NodeCanvasNode, link: NodeCanvasLink): boolean;
+	Serialize(): Record<string, any>;
+	Load(data: Record<string, any>): void;
+	Clear(): void;
+	Destroy(): void;
+}
 declare const NodeGraph: {
 	Registry: typeof NodeGraphRegistry;
 	Graph: typeof NodeGraphGraph;
 	Runner: typeof NodeGraphRunner;
 	View: typeof NodeGraphView;
+	Manager: typeof NodeGraphManager;
+	Icons: string[];
 	Themes: string[];
 	Domains: string[];
 	ImageKinds(): NodeGraphImageKind[];
@@ -4198,7 +4319,9 @@ declare interface NodeGraphService {
 	ResetView(view: NodeGraphHandle): void;
 	InsertMatches(view: NodeGraphHandle, filter?: string, port?: Instance): { Id: string; Label: string }[];
 	LinkInserted(view: NodeGraphHandle, node: string, port?: Instance): boolean;
+	SpliceInserted(view: NodeGraphHandle, node: string, link: Instance): boolean;
 	Destroy(handle: NodeGraphHandle): void;
+	IconNames(): string[];
 	ObjectCount(): number;
 	ThemeNames(): string[];
 	Domains(): string[];
@@ -4974,6 +5097,8 @@ declare const Instance: {
 		(className: "NodeCanvasGroup", parent?: Instance): NodeCanvasGroup;
 		(className: "NodeCanvasPort", parent?: Instance): NodeCanvasPort;
 		(className: "NodeCanvasLink", parent?: Instance): NodeCanvasLink;
+		(className: "NodeCanvasWaypoint", parent?: Instance): NodeCanvasWaypoint;
+		(className: "NodeCanvasWidget", parent?: Instance): NodeCanvasWidget;
 		(className: "TextButton", parent?: Instance): TextButton;
 		(className: "ImageButton", parent?: Instance): ImageButton;
 		(className: "TextLabel", parent?: Instance): TextLabel;

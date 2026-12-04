@@ -103,9 +103,15 @@ state until v0.19.
 | `gui.NodeCanvas` | 28 | 4 | yes | yes | . | . | The view state of a typed graph editor: its pan, zoom and background grid policy, while graph nodes and links remain ordinary instances beneath it. |
 | `gui.NodeCanvasGroup` | 56 | 8 | yes | . | . | . | A named visual grouping of direct graph-node children, with optional edge-fitting or tight-fitting layout and ordinary Frame background colour. |
 | `gui.NodeCanvasLink` | 44 | 4 | yes | . | . | . | A persistent, colourable wire between named node ports in one graph, stored with endpoint names rather than entity handles. |
+| `gui.NodeCanvasLinkStyle` | 48 | 8 | yes | . | . | . | How a graph wire draws beyond colour and width: its route, dashes, port colour blending, the insert button and the value text it carries. |
 | `gui.NodeCanvasNode` | 64 | 8 | yes | . | . | . | The stable id, node kind, bypass state, title, resize policy and input-port layout of one graph node; links refer to its id rather than its local entity handle. |
 | `gui.NodeCanvasNodeStatus` | 40 | 8 | yes | . | . | . | What a graph node's work is doing, drawn over the node by its canvas: the state outline colour, a progress bar and one status line. |
+| `gui.NodeCanvasNodeStyle` | 160 | 8 | yes | . | . | . | How a graph node draws itself: accent, title colour, icon, subtitle, footer, badge, corner radius, whether its header shows and whether it is collapsed. |
 | `gui.NodeCanvasPort` | 16 | 4 | yes | . | yes | . | A stable typed input or output terminal beneath a graph node, with a connection limit, checked before a wire is made and positioned on a requested graph-node edge. |
+| `gui.NodeCanvasPortStyle` | 40 | 8 | yes | . | . | . | How a graph port draws: the shape of its dot and the label beside it inside the node. |
+| `gui.NodeCanvasStyle` | 32 | 4 | yes | yes | . | . | A node canvas's own look: dot or line grid, its colour and transparency, and the selection colour for nodes with no accent. |
+| `gui.NodeCanvasWaypoint` | 12 | 4 | yes | yes | . | . | A point a graph wire is routed through, in the canvas's node coordinates, optionally carrying the wire's value tag. |
+| `gui.NodeCanvasWidget` | 160 | 8 | yes | . | . | . | One editable control on a graph node (slider, number, toggle, dropdown, text or colour) with its key, caption, range and value. |
 | `gui.Padding` | 32 | 4 | yes | yes | . | . | `UIPadding`: space held back inside the parent element on each of its four edges before its children are placed. |
 | `gui.PageLayout` | 32 | 8 | yes | yes | . | . | `UIPageLayout`: shows one of the parent's children at a time and slides the rest aside, with a tween time, easing curve and circular wrap. |
 | `gui.PageMotion` | 32 | 8 | yes | . | . | . | Engine state for a sliding `UIPageLayout`: which pages it is between, when the slide began, and how far along the eased curve it is. |
@@ -402,4 +408,4 @@ state until v0.19.
 
 ---
 
-314 components registered by the engine, 0 without a purpose line.
+320 components registered by the engine, 0 without a purpose line.

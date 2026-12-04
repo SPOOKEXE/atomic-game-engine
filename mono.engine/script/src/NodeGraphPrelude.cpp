@@ -499,23 +499,35 @@ end
 
 local View = {}
 
--- The insert menu a canvas asks for: a search box over the node types that
--- fit, at the pointer. Choosing one adds it where the canvas asked and wires a
--- dropped wire to it. Built from ordinary gui instances on the canvas's screen.
-local MENU_WIDTH = 220
-local MENU_ROW = 22
-local MENU_ROWS = 12
+-- The insert palette a canvas asks for: a search box over the node types
+-- that fit, at the pointer. `matches(filter)` lists `{ Id, Label, Detail }`
+-- rows and `choose(id)` takes one. Built from ordinary gui instances on the
+-- canvas's screen; `holder[key]` keeps the one open palette.
+local PALETTE_WIDTH = 240
+local PALETTE_ROW = 26
+local PALETTE_ROWS = 12
+local PALETTE_BACK = Color3.fromRGB(14, 15, 18)
+local PALETTE_LINE = Color3.fromRGB(40, 42, 48)
+local PALETTE_HOT = Color3.fromRGB(34, 38, 44)
+local PALETTE_INK = Color3.fromRGB(232, 236, 242)
+local PALETTE_DIM = Color3.fromRGB(120, 126, 136)
 
-local function closeMenu(view)
-	local open = rawget(view, "_menu")
+local function closePalette(holder, key)
+	local open = rawget(holder, key)
 	if open ~= nil then
-		rawset(view, "_menu", nil)
+		rawset(holder, key, nil)
 		open:Destroy()
 	end
 end
 
-local function openMenu(view, canvas, x, y, screenX, screenY, port)
-	closeMenu(view)
+local function rounded(instance, radius)
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, radius)
+	corner.Parent = instance
+end
+
+local function openPalette(holder, key, canvas, screenX, screenY, matches, choose)
+	closePalette(holder, key)
 	local screen = canvas:FindFirstAncestorWhichIsA("LayerCollector")
 	if screen == nil then
 		return
@@ -523,84 +535,123 @@ local function openMenu(view, canvas, x, y, screenX, screenY, port)
 	local frame = Instance.new("Frame")
 	frame.Name = "NodeGraphInsert"
 	frame.Position = UDim2.fromOffset(screenX, screenY)
-	frame.BackgroundColor3 = Color3.new(0.04, 0.04, 0.04)
-	frame.BorderColor3 = Color3.new(0.3, 0.3, 0.3)
+	frame.BackgroundColor3 = PALETTE_BACK
+	frame.BorderColor3 = PALETTE_LINE
+	frame.BorderSizePixel = 1
 	frame.ZIndex = 1000
+	rounded(frame, 10)
 	local box = Instance.new("TextBox")
 	box.Name = "Search"
-	box.Size = UDim2.fromOffset(MENU_WIDTH, MENU_ROW + 2)
-	box.BackgroundColor3 = Color3.new(0.1, 0.1, 0.1)
+	box.Position = UDim2.fromOffset(6, 6)
+	box.Size = UDim2.fromOffset(PALETTE_WIDTH - 12, PALETTE_ROW)
+	box.BackgroundColor3 = Color3.fromRGB(24, 26, 30)
 	box.BorderSizePixel = 0
-	box.TextColor3 = Color3.new(1, 1, 1)
-	box.PlaceholderText = "Add node"
-	box.PlaceholderColor3 = Color3.new(0.5, 0.5, 0.5)
+	box.TextColor3 = PALETTE_INK
+	box.TextSize = 13
+	box.PlaceholderText = "  Search nodes"
+	box.PlaceholderColor3 = PALETTE_DIM
 	box.Text = ""
 	box.TextXAlignment = Enum.TextXAlignment.Left
 	box.ClearTextOnFocus = false
 	box.ZIndex = 1001
+	rounded(box, 6)
 	box.Parent = frame
 	local rows = {}
 	local chosen = false
-	local function choose(def)
+	local function take(id)
 		if chosen then
 			return
 		end
 		chosen = true
-		closeMenu(view)
-		local graph = view.Graph
-		local made = graph:AddNode(def, nil, Vector2.new(x, y))
-		if port ~= nil and Service:LinkInserted(view._handle, made, port) then
-			changed(graph)
-		end
+		closePalette(holder, key)
+		choose(id)
 	end
 	local function fill()
 		for _, row in rows do
 			row:Destroy()
 		end
 		table.clear(rows)
-		for index, match in Service:InsertMatches(view._handle, box.Text, port) do
-			if index > MENU_ROWS then
+		for index, match in matches(box.Text) do
+			if index > PALETTE_ROWS then
 				break
 			end
 			local row = Instance.new("TextButton")
 			row.Name = match.Id
-			row.Position = UDim2.fromOffset(0, MENU_ROW + 2 + (index - 1) * MENU_ROW)
-			row.Size = UDim2.fromOffset(MENU_WIDTH, MENU_ROW)
-			row.BackgroundColor3 = if index == 1 then Color3.new(0.16, 0.16, 0.16) else Color3.new(0.04, 0.04, 0.04)
+			row.Position = UDim2.fromOffset(6, 10 + PALETTE_ROW + (index - 1) * PALETTE_ROW)
+			row.Size = UDim2.fromOffset(PALETTE_WIDTH - 12, PALETTE_ROW - 2)
+			row.BackgroundColor3 = if index == 1 then PALETTE_HOT else PALETTE_BACK
 			row.BorderSizePixel = 0
-			row.TextColor3 = Color3.new(1, 1, 1)
+			row.AutoButtonColor = true
+			row.TextColor3 = PALETTE_INK
+			row.TextSize = 13
 			row.TextXAlignment = Enum.TextXAlignment.Left
 			row.Text = "  " .. match.Label
 			row.ZIndex = 1001
+			rounded(row, 5)
+			if match.Detail ~= nil and match.Detail ~= "" then
+				local detail = Instance.new("TextLabel")
+				detail.Name = "Detail"
+				detail.BackgroundTransparency = 1
+				detail.Size = UDim2.new(1, -10, 1, 0)
+				detail.TextColor3 = PALETTE_DIM
+				detail.TextSize = 11
+				detail.TextXAlignment = Enum.TextXAlignment.Right
+				detail.Text = match.Detail
+				detail.ZIndex = 1002
+				detail.Parent = row
+			end
 			-- On the press: the release would come after the search box lost
-			-- the keyboard and closed the menu.
+			-- the keyboard and closed the palette.
 			row.InputBegan:Connect(function()
-				choose(match.Id)
+				take(match.Id)
 			end)
 			row.Parent = frame
 			table.insert(rows, row)
 		end
-		frame.Size = UDim2.fromOffset(MENU_WIDTH, MENU_ROW + 2 + #rows * MENU_ROW)
+		frame.Size = UDim2.fromOffset(PALETTE_WIDTH, 16 + PALETTE_ROW + #rows * PALETTE_ROW)
 	end
 	box:GetPropertyChangedSignal("Text"):Connect(fill)
 	box.FocusLost:Connect(function(enterPressed)
 		if enterPressed then
-			local first = Service:InsertMatches(view._handle, box.Text, port)[1]
+			local first = matches(box.Text)[1]
 			if first ~= nil then
-				choose(first.Id)
+				take(first.Id)
 				return
 			end
 		end
 		task.defer(function()
-			if not chosen and rawget(view, "_menu") == frame then
-				closeMenu(view)
+			if not chosen and rawget(holder, key) == frame then
+				closePalette(holder, key)
 			end
 		end)
 	end)
 	fill()
 	frame.Parent = screen
-	rawset(view, "_menu", frame)
+	rawset(holder, key, frame)
 	box:VirtualFocus()
+end
+
+local function closeMenu(view)
+	closePalette(view, "_menu")
+end
+
+-- The view's palette: the graph's node types that fit. A dropped wire is
+-- wired to the new node, and a wire's `+` splices the node into that wire.
+local function openMenu(view, canvas, x, y, screenX, screenY, port, link)
+	local graph = view.Graph
+	local function matches(filter)
+		return Service:InsertMatches(view._handle, filter, port)
+	end
+	openPalette(view, "_menu", canvas, screenX, screenY, matches, function(def)
+		local made = graph:AddNode(def, nil, Vector2.new(x, y))
+		if port ~= nil and Service:LinkInserted(view._handle, made, port) then
+			changed(graph)
+		end
+		if link ~= nil and link.Parent ~= nil then
+			Service:SpliceInserted(view._handle, made, link)
+			changed(graph)
+		end
+	end)
 end
 
 -- Listens to the canvas the view last drew on for insert requests.
@@ -616,8 +667,8 @@ local function watch(view, canvas)
 	rawset(view, "_watched", canvas)
 	-- Only a client hears pointer input, so only a client listens.
 	if canvas ~= nil and game:GetService("RunService"):IsClient() then
-		rawset(view, "_watch", canvas.InsertRequested:Connect(function(x, y, screenX, screenY, port)
-			openMenu(view, canvas, x, y, screenX, screenY, port)
+		rawset(view, "_watch", canvas.InsertRequested:Connect(function(x, y, screenX, screenY, port, link)
+			openMenu(view, canvas, x, y, screenX, screenY, port, link)
 		end))
 	end
 end
@@ -689,8 +740,758 @@ function View:Destroy()
 	Service:Destroy(self._handle)
 end
 
+-- A node manager: node templates and a live graph of built-in NodeCanvas
+-- instances on one canvas, with no ang graph behind it. It builds nodes,
+-- ports and widgets from templates, wires and styles them, reads and writes
+-- widget values, keeps status and wire values, saves and loads the canvas, and
+-- tells scripts what a person did on it through its events.
+local Manager = {}
+Manager.__index = Manager
+
+local function newEvent()
+	local handlers = {}
+	local event = {}
+	function event:Connect(handler)
+		if type(handler) ~= "function" then
+			error("Connect expects a function", 2)
+		end
+		table.insert(handlers, handler)
+		local connection = { Connected = true }
+		function connection:Disconnect()
+			if connection.Connected then
+				connection.Connected = false
+				local at = table.find(handlers, handler)
+				if at then
+					table.remove(handlers, at)
+				end
+			end
+		end
+		return connection
+	end
+	function event:Once(handler)
+		local connection
+		connection = event:Connect(function(...)
+			connection:Disconnect()
+			handler(...)
+		end)
+		return connection
+	end
+	local function fire(...)
+		for _, handler in table.clone(handlers) do
+			handler(...)
+		end
+	end
+	return table.freeze(event), fire
+end
+
+local EVENTS = { "NodeAdded", "NodeRemoved", "Linked", "Unlinked", "ValueChanged", "InsertRequested" }
+local WIDGET_FIELDS = { "Value", "Checked", "Text", "Color" }
+
+local function enumOf(set, value, fallback)
+	if value == nil then
+		return fallback
+	end
+	if type(value) == "string" then
+		return (Enum :: any)[set][value]
+	end
+	return value
+end
+
+local function connects(output, input)
+	return output == input or output == "any" or input == "any"
+end
+
+-- The node instance a node id or instance names on this manager's canvas.
+local function nodeOf(manager, node)
+	if type(node) == "string" then
+		local found = manager._nodes[node]
+		if found == nil then
+			error("NodeGraph.Manager: no node " .. node, 3)
+		end
+		return found
+	end
+	return node
+end
+
+local function portOf(node, name, direction)
+	for _, child in node:GetChildren() do
+		if child:IsA("NodeCanvasPort") and child.PortId == name and child.Direction == direction then
+			return child
+		end
+	end
+	return nil
+end
+
+local function widgetOf(node, key)
+	for _, child in node:GetChildren() do
+		if child:IsA("NodeCanvasWidget") and child.Key == key then
+			return child
+		end
+	end
+	return nil
+end
+
+local function widgetValue(widget)
+	local kind = widget.Kind.Name
+	if kind == "Toggle" then
+		return widget.Checked
+	elseif kind == "Text" or kind == "Dropdown" then
+		return widget.Text
+	elseif kind == "Color" then
+		return widget.Color
+	end
+	return widget.Value
+end
+
+local function setWidgetValue(widget, value)
+	local kind = widget.Kind.Name
+	if kind == "Toggle" then
+		widget.Checked = value == true
+	elseif kind == "Text" or kind == "Dropdown" then
+		widget.Text = tostring(value)
+	elseif kind == "Color" then
+		widget.Color = value
+	else
+		widget.Value = value
+	end
+end
+
+local function linkKey(link)
+	return link.FromNode .. "\0" .. link.FromPort .. "\0" .. link.ToNode .. "\0" .. link.ToPort
+end
+
+-- Hears a node's widgets, so a person's edit fires ValueChanged.
+local function hearWidgets(manager, node)
+	local held = {}
+	for _, child in node:GetChildren() do
+		if child:IsA("NodeCanvasWidget") then
+			for _, field in WIDGET_FIELDS do
+				table.insert(held, child:GetPropertyChangedSignal(field):Connect(function()
+					manager._fire.ValueChanged(node, child.Key, widgetValue(child))
+				end))
+			end
+		end
+	end
+	manager._heard[node] = held
+end
+
+local function forget(manager, node)
+	local held = manager._heard[node]
+	if held ~= nil then
+		for _, connection in held do
+			connection:Disconnect()
+		end
+		manager._heard[node] = nil
+	end
+end
+
+-- Drops a node or wire from the manager's books and says so, before it is
+-- destroyed: the canvas's removal signals may arrive later.
+local function dropNode(manager, node)
+	if manager._nodes[node.NodeId] == node then
+		manager._nodes[node.NodeId] = nil
+		forget(manager, node)
+		manager._fire.NodeRemoved(node.NodeId)
+	end
+end
+
+local function dropLink(manager, link)
+	if manager._links[link] ~= nil then
+		manager._links[link] = nil
+		manager._fire.Unlinked(link.FromNode, link.FromPort, link.ToNode, link.ToPort)
+	end
+end
+
+local function adopt(manager, node)
+	if node.NodeId == "" or manager._nodes[node.NodeId] == node then
+		return
+	end
+	manager._nodes[node.NodeId] = node
+	hearWidgets(manager, node)
+	manager._fire.NodeAdded(node)
+end
+
+local function adoptLink(manager, link)
+	if manager._links[link] ~= nil or link.Parent == nil then
+		return
+	end
+	manager._links[link] = linkKey(link)
+	manager._fire.Linked(link)
+end
+
+-- `Manager.new(canvas, options)`. Options: `Palette` (default true) shows the
+-- insert palette when the canvas asks for one; false leaves InsertRequested
+-- to scripts.
+function Manager.new(canvas, options)
+	if typeof(canvas) ~= "Instance" or not canvas:IsA("NodeCanvas") then
+		error("NodeGraph.Manager.new takes a NodeCanvas", 2)
+	end
+	local manager = setmetatable({
+		Canvas = canvas,
+		_types = {},
+		_templates = {},
+		_order = {},
+		_nodes = {},
+		_links = {},
+		_heard = {},
+		_fire = {},
+		_connections = {},
+		_palette = not (options ~= nil and options.Palette == false),
+		_counter = 0,
+	}, Manager)
+	for _, name in EVENTS do
+		manager[name], manager._fire[name] = newEvent()
+	end
+	for _, child in canvas:GetDescendants() do
+		if child:IsA("NodeCanvasNode") then
+			adopt(manager, child)
+		elseif child:IsA("NodeCanvasLink") then
+			manager._links[child] = linkKey(child)
+		end
+	end
+	-- A descendant this script may not read, such as another side's
+	-- client-local copy, is not the manager's to track.
+	table.insert(manager._connections, canvas.DescendantAdded:Connect(function(child)
+		local readable, isNode = pcall(child.IsA, child, "NodeCanvasNode")
+		if not readable then
+			return
+		end
+		if isNode then
+			-- A pasted or undone node arrives before its children; adopt it
+			-- once they are in.
+			task.defer(adopt, manager, child)
+		elseif child:IsA("NodeCanvasLink") then
+			task.defer(adoptLink, manager, child)
+		end
+	end))
+	table.insert(manager._connections, canvas.DescendantRemoving:Connect(function(child)
+		local readable, isNode = pcall(child.IsA, child, "NodeCanvasNode")
+		if not readable then
+			return
+		end
+		if isNode and manager._nodes[child.NodeId] == child then
+			manager._nodes[child.NodeId] = nil
+			forget(manager, child)
+			manager._fire.NodeRemoved(child.NodeId)
+		elseif child:IsA("NodeCanvasLink") and manager._links[child] ~= nil then
+			manager._links[child] = nil
+			manager._fire.Unlinked(child.FromNode, child.FromPort, child.ToNode, child.ToPort)
+		end
+	end))
+	if game:GetService("RunService"):IsClient() then
+		table.insert(manager._connections, canvas.InsertRequested:Connect(function(x, y, screenX, screenY, port, link)
+			local at = Vector2.new(x, y)
+			manager._fire.InsertRequested(at, port, link)
+			if manager._palette then
+				manager:OpenPalette(at, Vector2.new(screenX, screenY), port, link)
+			end
+		end))
+	end
+	return manager
+end
+
+-- `DefineType(id, { Color = Color3, Shape = "Circle" | "Square" | "Diamond", Label })`:
+-- how ports of a value type draw.
+function Manager:DefineType(id, spec)
+	self._types[id] = table.clone(spec or {})
+end
+
+-- `DefineNode(spec)`: a node template. `Id`, `Title`, `Category`, `Icon`,
+-- `Color` (accent), `Width`, `Subtitle`, `Footer`, `Collapsed`, then `Inputs` and
+-- `Outputs` as `{ Name, Type, Label, Shape, Edge, MaxConnections }` and
+-- `Widgets` as `{ Kind, Key, Caption, Value, Min, Max, Step, Precision,
+-- Options, Checked, Text, Color }`.
+function Manager:DefineNode(spec)
+	if type(spec) ~= "table" or type(spec.Id) ~= "string" then
+		error("NodeGraph.Manager:DefineNode takes a table with an Id", 2)
+	end
+	if self._templates[spec.Id] == nil then
+		table.insert(self._order, spec.Id)
+	end
+	self._templates[spec.Id] = table.clone(spec)
+end
+
+function Manager:GetTemplates()
+	local list = {}
+	for _, id in self._order do
+		table.insert(list, self._templates[id])
+	end
+	return list
+end
+
+local function freshId(manager, stem)
+	local id = stem
+	while manager._nodes[id] ~= nil or manager.Canvas:FindFirstChild(id) ~= nil do
+		manager._counter += 1
+		id = stem .. "_" .. manager._counter
+	end
+	return id
+end
+
+local function makePort(manager, node, spec, direction)
+	local port = Instance.new("NodeCanvasPort")
+	local kind = spec.Type or "any"
+	local look = manager._types[kind] or {}
+	port.Name = (if direction == Enum.NodePortDirection.Input then "in:" else "out:") .. spec.Name
+	port.PortId = spec.Name
+	port.ValueType = kind
+	port.Direction = direction
+	port.Label = spec.Label or spec.Name
+	port.Shape = enumOf("NodePortShape", spec.Shape or look.Shape, Enum.NodePortShape.Circle)
+	port.BackgroundColor3 = spec.Color or look.Color or Color3.fromRGB(140, 148, 158)
+	if spec.Edge ~= nil then
+		port.Edge = enumOf("NodePortEdge", spec.Edge, Enum.NodePortEdge.Top)
+	end
+	if spec.MaxConnections ~= nil then
+		port.MaxConnections = spec.MaxConnections
+	end
+	port.Parent = node
+	return port
+end
+
+local function makeWidget(node, spec)
+	local widget = Instance.new("NodeCanvasWidget")
+	widget.Name = "widget:" .. spec.Key
+	widget.Kind = enumOf("NodeWidgetKind", spec.Kind, Enum.NodeWidgetKind.Slider)
+	widget.Key = spec.Key
+	widget.Caption = spec.Caption or spec.Key
+	widget.Minimum = spec.Min or 0
+	widget.Maximum = spec.Max or (if spec.Min ~= nil then spec.Min else 1)
+	if spec.Min == nil and spec.Max == nil then
+		widget.Maximum = 1
+	end
+	widget.Step = spec.Step or 0
+	widget.Precision = spec.Precision or 2
+	if spec.Options ~= nil then
+		widget.Options = table.concat(spec.Options, "\n")
+	end
+	if spec.Value ~= nil then
+		setWidgetValue(widget, spec.Value)
+	end
+	if spec.Checked ~= nil then
+		widget.Checked = spec.Checked
+	end
+	if spec.Text ~= nil then
+		widget.Text = spec.Text
+	end
+	if spec.Color ~= nil then
+		widget.Color = spec.Color
+	end
+	widget.Parent = node
+	return widget
+end
+
+-- `AddNode(template, position, id)`: a node built from a template, placed in
+-- the canvas's node coordinates. Returns the NodeCanvasNode.
+function Manager:AddNode(template, position, id)
+	local spec = self._templates[template]
+	if spec == nil then
+		error("NodeGraph.Manager: no node template " .. tostring(template), 2)
+	end
+	local nodeId = id or freshId(self, (string.gsub(template, "%W", "_")))
+	if self._nodes[nodeId] ~= nil then
+		error("NodeGraph.Manager: a node " .. nodeId .. " already exists", 2)
+	end
+	local at = position or Vector2.zero
+	local node = Instance.new("NodeCanvasNode")
+	node.Name = nodeId
+	node.NodeId = nodeId
+	node.NodeType = template
+	node.Title = spec.Title or template
+	node.Position = UDim2.fromOffset(at.X, at.Y)
+	node.Size = UDim2.fromOffset(spec.Width or 240, 96)
+	if spec.Color ~= nil then
+		node.AccentColor3 = spec.Color
+	end
+	node.Icon = spec.Icon or ""
+	node.Subtitle = spec.Subtitle or ""
+	node.Footer = spec.Footer or ""
+	node.Collapsed = spec.Collapsed == true
+	for _, input in spec.Inputs or {} do
+		makePort(self, node, input, Enum.NodePortDirection.Input)
+	end
+	for _, output in spec.Outputs or {} do
+		makePort(self, node, output, Enum.NodePortDirection.Output)
+	end
+	for _, widget in spec.Widgets or {} do
+		makeWidget(node, widget)
+	end
+	node.Parent = self.Canvas
+	adopt(self, node)
+	return node
+end
+
+function Manager:GetNode(id)
+	return self._nodes[id]
+end
+
+function Manager:GetNodes()
+	local list = {}
+	for _, node in self._nodes do
+		table.insert(list, node)
+	end
+	table.sort(list, function(a, b)
+		return a.NodeId < b.NodeId
+	end)
+	return list
+end
+
+-- Removes a node and every wire that reaches it.
+function Manager:RemoveNode(node)
+	node = nodeOf(self, node)
+	local id = node.NodeId
+	for _, link in self:GetLinks() do
+		if link.FromNode == id or link.ToNode == id then
+			dropLink(self, link)
+			link:Destroy()
+		end
+	end
+	dropNode(self, node)
+	node:Destroy()
+end
+
+-- `Connect(from, fromPort, to, toPort)`: a wire from an output to an input,
+-- by node id or instance. Raises with the canvas's reason when refused.
+function Manager:Connect(from, fromPort, to, toPort)
+	local output = portOf(nodeOf(self, from), fromPort, Enum.NodePortDirection.Output)
+	local input = portOf(nodeOf(self, to), toPort, Enum.NodePortDirection.Input)
+	if output == nil or input == nil then
+		error("NodeGraph.Manager: no such ports to connect", 2)
+	end
+	local link = self.Canvas:Connect(output, input)
+	-- A wire takes its output's colour.
+	link.LineColor3 = output.BackgroundColor3
+	if self._links[link] == nil then
+		self._links[link] = linkKey(link)
+		self._fire.Linked(link)
+	end
+	return link
+end
+
+function Manager:Disconnect(link)
+	dropLink(self, link)
+	link:Destroy()
+end
+
+function Manager:GetLinks()
+	local list = {}
+	for _, child in self.Canvas:GetChildren() do
+		if child:IsA("NodeCanvasLink") then
+			table.insert(list, child)
+		end
+	end
+	return list
+end
+
+-- The wires leaving or reaching a node.
+function Manager:GetLinksOf(node)
+	local id = nodeOf(self, node).NodeId
+	local list = {}
+	for _, link in self:GetLinks() do
+		if link.FromNode == id or link.ToNode == id then
+			table.insert(list, link)
+		end
+	end
+	return list
+end
+
+function Manager:GetPort(node, name, direction)
+	return portOf(nodeOf(self, node), name, enumOf("NodePortDirection", direction, Enum.NodePortDirection.Input))
+end
+
+function Manager:GetValue(node, key)
+	local widget = widgetOf(nodeOf(self, node), key)
+	return if widget ~= nil then widgetValue(widget) else nil
+end
+
+function Manager:SetValue(node, key, value)
+	local widget = widgetOf(nodeOf(self, node), key)
+	if widget == nil then
+		error("NodeGraph.Manager: no widget " .. tostring(key), 2)
+	end
+	setWidgetValue(widget, value)
+end
+
+-- Every widget value of a node by key.
+function Manager:GetValues(node)
+	local values = {}
+	for _, child in nodeOf(self, node):GetChildren() do
+		if child:IsA("NodeCanvasWidget") then
+			values[child.Key] = widgetValue(child)
+		end
+	end
+	return values
+end
+
+-- `SetStatus(node, { State, Progress, Text, Subtitle, Footer, Badge, Title })`:
+-- what a node's work is doing. Fields left out keep their value.
+function Manager:SetStatus(node, status)
+	node = nodeOf(self, node)
+	if status.State ~= nil then
+		node.State = enumOf("NodeState", status.State, Enum.NodeState.Idle)
+	end
+	for _, field in { "Progress", "Subtitle", "Footer", "Badge", "Title" } do
+		if status[field] ~= nil then
+			node[field] = status[field]
+		end
+	end
+	if status.Text ~= nil then
+		node.StatusText = status.Text
+	end
+end
+
+-- `StyleNode(node, { Color, Icon, TitleColor, CornerRadius, ShowHeader, Collapsed, Width })`.
+function Manager:StyleNode(node, style)
+	node = nodeOf(self, node)
+	if style.Color ~= nil then
+		node.AccentColor3 = style.Color
+	end
+	if style.TitleColor ~= nil then
+		node.TitleColor3 = style.TitleColor
+	end
+	if style.Width ~= nil then
+		node.Size = UDim2.fromOffset(style.Width, node.Size.Y.Offset)
+	end
+	for _, field in { "Icon", "CornerRadius", "ShowHeader", "Collapsed" } do
+		if style[field] ~= nil then
+			node[field] = style[field]
+		end
+	end
+end
+
+-- `StyleLink(link, { Color, Thickness, Transparency, Route, Dashed, ShowInsertButton, BlendPortColors, ShowValue })`.
+function Manager:StyleLink(link, style)
+	if style.Color ~= nil then
+		link.LineColor3 = style.Color
+	end
+	if style.Thickness ~= nil then
+		link.LineThickness = style.Thickness
+	end
+	if style.Transparency ~= nil then
+		link.LineTransparency = style.Transparency
+	end
+	if style.Route ~= nil then
+		link.Route = enumOf("NodeLinkRoute", style.Route, Enum.NodeLinkRoute.Bezier)
+	end
+	for _, field in { "Dashed", "ShowInsertButton", "BlendPortColors", "ShowValue" } do
+		if style[field] ~= nil then
+			link[field] = style[field]
+		end
+	end
+end
+
+-- The value a wire carries, shown as its tag. Any value becomes text.
+function Manager:SetLinkValue(link, value)
+	link.ValueText = if value == nil then "" else tostring(value)
+end
+
+-- Puts every wire leaving `node`'s `port` on `value`.
+function Manager:SetOutputValue(node, port, value)
+	local id = nodeOf(self, node).NodeId
+	for _, link in self:GetLinks() do
+		if link.FromNode == id and link.FromPort == port then
+			self:SetLinkValue(link, value)
+		end
+	end
+end
+
+-- A waypoint the wire passes through, in the canvas's node coordinates, last
+-- in route order. `showValue` puts the wire's value tag on it.
+function Manager:AddWaypoint(link, position, showValue)
+	local waypoint = Instance.new("NodeCanvasWaypoint")
+	waypoint.Name = "Waypoint"
+	waypoint.Position = position
+	waypoint.ShowValue = showValue == true
+	waypoint.Parent = link
+	return waypoint
+end
+
+function Manager:GetWaypoints(link)
+	local list = {}
+	for _, child in link:GetChildren() do
+		if child:IsA("NodeCanvasWaypoint") then
+			table.insert(list, child)
+		end
+	end
+	return list
+end
+
+-- Shows the insert palette: templates whose ports fit a dropped wire or the
+-- wire whose `+` was pressed. The chosen node is placed at `at` and wired.
+function Manager:OpenPalette(at, screen, port, link)
+	local manager = self
+	local function fits(spec)
+		if port ~= nil then
+			local wanted = if port.Direction == Enum.NodePortDirection.Output then spec.Inputs else spec.Outputs
+			for _, candidate in wanted or {} do
+				if
+					(port.Direction == Enum.NodePortDirection.Output and connects(port.ValueType, candidate.Type or "any"))
+					or (port.Direction == Enum.NodePortDirection.Input and connects(candidate.Type or "any", port.ValueType))
+				then
+					return true
+				end
+			end
+			return false
+		end
+		return true
+	end
+	local function matches(filter)
+		local rows = {}
+		local needle = string.lower(filter or "")
+		for _, id in manager._order do
+			local spec = manager._templates[id]
+			local label = spec.Title or id
+			if fits(spec) and (needle == "" or string.find(string.lower(label), needle, 1, true) ~= nil) then
+				table.insert(rows, { Id = id, Label = label, Detail = spec.Category or "" })
+			end
+		end
+		return rows
+	end
+	openPalette(self, "_paletteFrame", self.Canvas, screen.X, screen.Y, matches, function(template)
+		local node = manager:AddNode(template, at)
+		if port ~= nil then
+			manager:_wireFirst(node, port)
+		end
+		if link ~= nil and link.Parent ~= nil then
+			manager:Splice(node, link)
+		end
+	end)
+end
+
+function Manager:ClosePalette()
+	closePalette(self, "_paletteFrame")
+end
+
+-- Wires a new node to a port a wire was pulled from: its first port that fits.
+function Manager:_wireFirst(node, port)
+	local fromOutput = port.Direction == Enum.NodePortDirection.Output
+	for _, child in node:GetChildren() do
+		if child:IsA("NodeCanvasPort") and child.Direction ~= port.Direction then
+			local fits = if fromOutput
+				then connects(port.ValueType, child.ValueType)
+				else connects(child.ValueType, port.ValueType)
+			if fits then
+				local ok = pcall(function()
+					if fromOutput then
+						self.Canvas:Connect(port, child)
+					else
+						self.Canvas:Connect(child, port)
+					end
+				end)
+				if ok then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+-- Puts `node` into the middle of `link`: the wire's source into the node's
+-- first input that fits, its first output that fits into the wire's
+-- destination. The old wire goes once a half is made.
+function Manager:Splice(node, link)
+	node = nodeOf(self, node)
+	local from = self._nodes[link.FromNode]
+	local to = self._nodes[link.ToNode]
+	if from == nil or to == nil then
+		return false
+	end
+	local output = portOf(from, link.FromPort, Enum.NodePortDirection.Output)
+	local input = portOf(to, link.ToPort, Enum.NodePortDirection.Input)
+	dropLink(self, link)
+	link:Destroy()
+	local made = false
+	if output ~= nil then
+		made = self:_wireFirst(node, output) or made
+	end
+	if input ~= nil then
+		made = self:_wireFirst(node, input) or made
+	end
+	if not made and output ~= nil and input ~= nil then
+		self.Canvas:Connect(output, input)
+	end
+	return made
+end
+
+-- The canvas as plain data: every node with its template, place, values and
+-- status, and every wire with its waypoints. `Load` takes it back.
+function Manager:Serialize()
+	local nodes = {}
+	for _, node in self:GetNodes() do
+		table.insert(nodes, {
+			Id = node.NodeId,
+			Template = node.NodeType,
+			X = node.Position.X.Offset,
+			Y = node.Position.Y.Offset,
+			Collapsed = node.Collapsed,
+			Values = self:GetValues(node),
+		})
+	end
+	local links = {}
+	for _, link in self:GetLinks() do
+		local waypoints = {}
+		for _, waypoint in self:GetWaypoints(link) do
+			table.insert(waypoints, { X = waypoint.Position.X, Y = waypoint.Position.Y, ShowValue = waypoint.ShowValue })
+		end
+		table.insert(links, {
+			From = link.FromNode,
+			FromPort = link.FromPort,
+			To = link.ToNode,
+			ToPort = link.ToPort,
+			Waypoints = waypoints,
+		})
+	end
+	return { Nodes = nodes, Links = links }
+end
+
+function Manager:Clear()
+	for _, link in self:GetLinks() do
+		dropLink(self, link)
+		link:Destroy()
+	end
+	for _, node in self:GetNodes() do
+		dropNode(self, node)
+		node:Destroy()
+	end
+end
+
+function Manager:Load(data)
+	self:Clear()
+	for _, entry in data.Nodes or {} do
+		local node = self:AddNode(entry.Template, Vector2.new(entry.X or 0, entry.Y or 0), entry.Id)
+		node.Collapsed = entry.Collapsed == true
+		for key, value in entry.Values or {} do
+			local widget = widgetOf(node, key)
+			if widget ~= nil then
+				setWidgetValue(widget, value)
+			end
+		end
+	end
+	for _, entry in data.Links or {} do
+		local link = self:Connect(entry.From, entry.FromPort, entry.To, entry.ToPort)
+		for _, waypoint in entry.Waypoints or {} do
+			self:AddWaypoint(link, Vector2.new(waypoint.X, waypoint.Y), waypoint.ShowValue)
+		end
+	end
+end
+
+function Manager:Destroy()
+	self:ClosePalette()
+	for _, connection in self._connections do
+		connection:Disconnect()
+	end
+	table.clear(self._connections)
+	for node in self._heard do
+		forget(self, node)
+	end
+end
+
 return table.freeze({
 	Registry = table.freeze(Registry),
+	Manager = table.freeze(Manager),
+	-- The built-in icons a node's Icon may name.
+	Icons = Service:IconNames(),
 	Graph = table.freeze(Graph),
 	Runner = table.freeze(Runner),
 	View = table.freeze(View),
@@ -1062,10 +1863,116 @@ return table.freeze({
 		}
 	}
 
-	// The insert menu a canvas asks for; the Luau half says how it behaves.
-	const MENU_WIDTH = 220;
-	const MENU_ROW = 22;
-	const MENU_ROWS = 12;
+	// The insert palette a canvas asks for; the Luau half says how it behaves.
+	const PALETTE_WIDTH = 240;
+	const PALETTE_ROW = 26;
+	const PALETTE_ROWS = 12;
+	const PALETTE_BACK = Color3.fromRGB(14, 15, 18);
+	const PALETTE_LINE = Color3.fromRGB(40, 42, 48);
+	const PALETTE_HOT = Color3.fromRGB(34, 38, 44);
+	const PALETTE_INK = Color3.fromRGB(232, 236, 242);
+	const PALETTE_DIM = Color3.fromRGB(120, 126, 136);
+
+	function closePalette(holder, key) {
+		const open = holder[key];
+		holder[key] = undefined;
+		if (open) open.Destroy();
+	}
+
+	function rounded(instance, radius) {
+		const corner = Instance.new("UICorner");
+		corner.CornerRadius = UDim.new(0, radius);
+		corner.Parent = instance;
+	}
+
+	function openPalette(holder, key, canvas, screenX, screenY, matches, choose) {
+		closePalette(holder, key);
+		const screen = canvas.FindFirstAncestorWhichIsA("LayerCollector");
+		if (!screen) return;
+		const frame = Instance.new("Frame");
+		frame.Name = "NodeGraphInsert";
+		frame.Position = UDim2.fromOffset(screenX, screenY);
+		frame.BackgroundColor3 = PALETTE_BACK;
+		frame.BorderColor3 = PALETTE_LINE;
+		frame.BorderSizePixel = 1;
+		frame.ZIndex = 1000;
+		rounded(frame, 10);
+		const box = Instance.new("TextBox");
+		box.Name = "Search";
+		box.Position = UDim2.fromOffset(6, 6);
+		box.Size = UDim2.fromOffset(PALETTE_WIDTH - 12, PALETTE_ROW);
+		box.BackgroundColor3 = Color3.fromRGB(24, 26, 30);
+		box.BorderSizePixel = 0;
+		box.TextColor3 = PALETTE_INK;
+		box.TextSize = 13;
+		box.PlaceholderText = "  Search nodes";
+		box.PlaceholderColor3 = PALETTE_DIM;
+		box.Text = "";
+		box.TextXAlignment = Enum.TextXAlignment.Left;
+		box.ClearTextOnFocus = false;
+		box.ZIndex = 1001;
+		rounded(box, 6);
+		box.Parent = frame;
+		const rows = [];
+		let chosen = false;
+		const take = (id) => {
+			if (chosen) return;
+			chosen = true;
+			closePalette(holder, key);
+			choose(id);
+		};
+		const fill = () => {
+			for (const row of rows) row.Destroy();
+			rows.length = 0;
+			matches(box.Text).slice(0, PALETTE_ROWS).forEach((match, index) => {
+				const row = Instance.new("TextButton");
+				row.Name = match.Id;
+				row.Position = UDim2.fromOffset(6, 10 + PALETTE_ROW + index * PALETTE_ROW);
+				row.Size = UDim2.fromOffset(PALETTE_WIDTH - 12, PALETTE_ROW - 2);
+				row.BackgroundColor3 = index === 0 ? PALETTE_HOT : PALETTE_BACK;
+				row.BorderSizePixel = 0;
+				row.TextColor3 = PALETTE_INK;
+				row.TextSize = 13;
+				row.TextXAlignment = Enum.TextXAlignment.Left;
+				row.Text = "  " + match.Label;
+				row.ZIndex = 1001;
+				rounded(row, 5);
+				if (match.Detail) {
+					const detail = Instance.new("TextLabel");
+					detail.Name = "Detail";
+					detail.BackgroundTransparency = 1;
+					detail.Size = UDim2.new(1, -10, 1, 0);
+					detail.TextColor3 = PALETTE_DIM;
+					detail.TextSize = 11;
+					detail.TextXAlignment = Enum.TextXAlignment.Right;
+					detail.Text = match.Detail;
+					detail.ZIndex = 1002;
+					detail.Parent = row;
+				}
+				row.InputBegan.Connect(() => take(match.Id));
+				row.Parent = frame;
+				rows.push(row);
+			});
+			frame.Size = UDim2.fromOffset(PALETTE_WIDTH, 16 + PALETTE_ROW + rows.length * PALETTE_ROW);
+		};
+		box.GetPropertyChangedSignal("Text").Connect(fill);
+		box.FocusLost.Connect((enterPressed) => {
+			if (enterPressed) {
+				const first = matches(box.Text)[0];
+				if (first) {
+					take(first.Id);
+					return;
+				}
+			}
+			task.defer(() => {
+				if (!chosen && holder[key] === frame) closePalette(holder, key);
+			});
+		});
+		fill();
+		frame.Parent = screen;
+		holder[key] = frame;
+		box.VirtualFocus();
+	}
 
 	class View {
 		constructor(graph, options) {
@@ -1119,87 +2026,34 @@ return table.freeze({
 			this._watched = canvas;
 			// Only a client hears pointer input, so only a client listens.
 			if (canvas && game.GetService("RunService").IsClient()) {
-				this._watching = canvas.InsertRequested.Connect((x, y, screenX, screenY, port) =>
-					this._openMenu(canvas, x, y, screenX, screenY, port)
+				this._watching = canvas.InsertRequested.Connect((x, y, screenX, screenY, port, link) =>
+					this._openMenu(canvas, x, y, screenX, screenY, port, link)
 				);
 			}
 		}
 		_closeMenu() {
-			const open = this._menu;
-			this._menu = undefined;
-			if (open) open.Destroy();
+			closePalette(this, "_menu");
 		}
-		_openMenu(canvas, x, y, screenX, screenY, port) {
-			this._closeMenu();
-			const screen = canvas.FindFirstAncestorWhichIsA("LayerCollector");
-			if (!screen) return;
-			const frame = Instance.new("Frame");
-			frame.Name = "NodeGraphInsert";
-			frame.Position = UDim2.fromOffset(screenX, screenY);
-			frame.BackgroundColor3 = Color3.new(0.04, 0.04, 0.04);
-			frame.BorderColor3 = Color3.new(0.3, 0.3, 0.3);
-			frame.ZIndex = 1000;
-			const box = Instance.new("TextBox");
-			box.Name = "Search";
-			box.Size = UDim2.fromOffset(MENU_WIDTH, MENU_ROW + 2);
-			box.BackgroundColor3 = Color3.new(0.1, 0.1, 0.1);
-			box.BorderSizePixel = 0;
-			box.TextColor3 = Color3.new(1, 1, 1);
-			box.PlaceholderText = "Add node";
-			box.PlaceholderColor3 = Color3.new(0.5, 0.5, 0.5);
-			box.Text = "";
-			box.TextXAlignment = Enum.TextXAlignment.Left;
-			box.ClearTextOnFocus = false;
-			box.ZIndex = 1001;
-			box.Parent = frame;
-			const rows = [];
-			let chosen = false;
-			const choose = (def) => {
-				if (chosen) return;
-				chosen = true;
-				this._closeMenu();
-				const graph = this.Graph;
-				const made = graph.AddNode(def, undefined, Vector2.new(x, y));
-				if (port && Service.LinkInserted(this._handle, made, port)) graph._changed();
-			};
-			const fill = () => {
-				for (const row of rows) row.Destroy();
-				rows.length = 0;
-				const matches = Service.InsertMatches(this._handle, box.Text, port);
-				matches.slice(0, MENU_ROWS).forEach((match, index) => {
-					const row = Instance.new("TextButton");
-					row.Name = match.Id;
-					row.Position = UDim2.fromOffset(0, MENU_ROW + 2 + index * MENU_ROW);
-					row.Size = UDim2.fromOffset(MENU_WIDTH, MENU_ROW);
-					row.BackgroundColor3 = index === 0 ? Color3.new(0.16, 0.16, 0.16) : Color3.new(0.04, 0.04, 0.04);
-					row.BorderSizePixel = 0;
-					row.TextColor3 = Color3.new(1, 1, 1);
-					row.TextXAlignment = Enum.TextXAlignment.Left;
-					row.Text = "  " + match.Label;
-					row.ZIndex = 1001;
-					row.InputBegan.Connect(() => choose(match.Id));
-					row.Parent = frame;
-					rows.push(row);
-				});
-				frame.Size = UDim2.fromOffset(MENU_WIDTH, MENU_ROW + 2 + rows.length * MENU_ROW);
-			};
-			box.GetPropertyChangedSignal("Text").Connect(fill);
-			box.FocusLost.Connect((enterPressed) => {
-				if (enterPressed) {
-					const first = Service.InsertMatches(this._handle, box.Text, port)[0];
-					if (first) {
-						choose(first.Id);
-						return;
+		// The view's palette: a dropped wire is wired to the new node, and a
+		// wire's `+` splices the node into that wire.
+		_openMenu(canvas, x, y, screenX, screenY, port, link) {
+			const graph = this.Graph;
+			openPalette(
+				this,
+				"_menu",
+				canvas,
+				screenX,
+				screenY,
+				(filter) => Service.InsertMatches(this._handle, filter, port),
+				(def) => {
+					const made = graph.AddNode(def, undefined, Vector2.new(x, y));
+					if (port && Service.LinkInserted(this._handle, made, port)) graph._changed();
+					if (link && link.Parent) {
+						Service.SpliceInserted(this._handle, made, link);
+						graph._changed();
 					}
 				}
-				task.defer(() => {
-					if (!chosen && this._menu === frame) this._closeMenu();
-				});
-			});
-			fill();
-			frame.Parent = screen;
-			this._menu = frame;
-			box.VirtualFocus();
+			);
 		}
 		Destroy() {
 			this._closeMenu();
@@ -1209,11 +2063,509 @@ return table.freeze({
 		}
 	}
 
+	// A node manager over built-in NodeCanvas instances; the Luau half says
+	// what each member does.
+	function newEvent() {
+		const handlers = [];
+		const event = Object.freeze({
+			Connect(handler) {
+				if (typeof handler !== "function") throw new TypeError("Connect expects a function");
+				handlers.push(handler);
+				const connection = {
+					Connected: true,
+					Disconnect() {
+						if (!connection.Connected) return;
+						connection.Connected = false;
+						const at = handlers.indexOf(handler);
+						if (at >= 0) handlers.splice(at, 1);
+					},
+				};
+				return connection;
+			},
+			Once(handler) {
+				const connection = event.Connect((...args) => {
+					connection.Disconnect();
+					handler(...args);
+				});
+				return connection;
+			},
+		});
+		const fire = (...args) => {
+			for (const handler of handlers.slice()) handler(...args);
+		};
+		return [event, fire];
+	}
+
+	const MANAGER_EVENTS = ["NodeAdded", "NodeRemoved", "Linked", "Unlinked", "ValueChanged", "InsertRequested"];
+	const WIDGET_FIELDS = ["Value", "Checked", "Text", "Color"];
+
+	function enumOf(set, value, fallback) {
+		if (value === undefined || value === null) return fallback;
+		return typeof value === "string" ? Enum[set][value] : value;
+	}
+
+	// Enum items are compared by name: each read makes a new object.
+	function same(left, right) {
+		return !!left && !!right && left.Name === right.Name;
+	}
+
+	function connects(output, input) {
+		return output === input || output === "any" || input === "any";
+	}
+
+	function portOf(node, name, direction) {
+		for (const child of node.GetChildren()) {
+			if (child.IsA("NodeCanvasPort") && child.PortId === name && same(child.Direction, direction)) return child;
+		}
+		return undefined;
+	}
+
+	function widgetOf(node, key) {
+		for (const child of node.GetChildren()) {
+			if (child.IsA("NodeCanvasWidget") && child.Key === key) return child;
+		}
+		return undefined;
+	}
+
+	function widgetValue(widget) {
+		const kind = widget.Kind.Name;
+		if (kind === "Toggle") return widget.Checked;
+		if (kind === "Text" || kind === "Dropdown") return widget.Text;
+		if (kind === "Color") return widget.Color;
+		return widget.Value;
+	}
+
+	function setWidgetValue(widget, value) {
+		const kind = widget.Kind.Name;
+		if (kind === "Toggle") widget.Checked = value === true;
+		else if (kind === "Text" || kind === "Dropdown") widget.Text = String(value);
+		else if (kind === "Color") widget.Color = value;
+		else widget.Value = value;
+	}
+
+	class Manager {
+		constructor(canvas, options) {
+			if (!canvas || !canvas.IsA || !canvas.IsA("NodeCanvas")) {
+				throw new TypeError("NodeGraph.Manager takes a NodeCanvas");
+			}
+			this.Canvas = canvas;
+			this._types = new Map();
+			this._templates = new Map();
+			this._nodes = new Map();
+			this._links = new Set();
+			this._heard = new Map();
+			this._fire = {};
+			this._connections = [];
+			this._palette = !(options && options.Palette === false);
+			this._counter = 0;
+			for (const name of MANAGER_EVENTS) {
+				const [event, fire] = newEvent();
+				this[name] = event;
+				this._fire[name] = fire;
+			}
+			for (const child of canvas.GetDescendants()) {
+				if (child.IsA("NodeCanvasNode")) this._adopt(child);
+				else if (child.IsA("NodeCanvasLink")) this._links.add(child);
+			}
+			this._connections.push(
+				canvas.DescendantAdded.Connect((child) => {
+					let isNode;
+					try {
+						isNode = child.IsA("NodeCanvasNode");
+					} catch (error) {
+						return; // Not this script's to read.
+					}
+					if (isNode) task.defer(() => this._adopt(child));
+					else if (child.IsA("NodeCanvasLink")) task.defer(() => this._adoptLink(child));
+				})
+			);
+			this._connections.push(
+				canvas.DescendantRemoving.Connect((child) => {
+					let isNode;
+					try {
+						isNode = child.IsA("NodeCanvasNode");
+					} catch (error) {
+						return; // Not this script's to read.
+					}
+					if (isNode && this._nodes.get(child.NodeId) === child) {
+						this._nodes.delete(child.NodeId);
+						this._forget(child);
+						this._fire.NodeRemoved(child.NodeId);
+					} else if (child.IsA("NodeCanvasLink") && this._links.has(child)) {
+						this._links.delete(child);
+						this._fire.Unlinked(child.FromNode, child.FromPort, child.ToNode, child.ToPort);
+					}
+				})
+			);
+			if (game.GetService("RunService").IsClient()) {
+				this._connections.push(
+					canvas.InsertRequested.Connect((x, y, screenX, screenY, port, link) => {
+						const at = Vector2.new(x, y);
+						this._fire.InsertRequested(at, port, link);
+						if (this._palette) this.OpenPalette(at, Vector2.new(screenX, screenY), port, link);
+					})
+				);
+			}
+		}
+		_nodeOf(node) {
+			if (typeof node === "string") {
+				const found = this._nodes.get(node);
+				if (!found) throw new Error("NodeGraph.Manager: no node " + node);
+				return found;
+			}
+			return node;
+		}
+		_adopt(node) {
+			if (node.NodeId === "" || this._nodes.get(node.NodeId) === node) return;
+			this._nodes.set(node.NodeId, node);
+			const held = [];
+			for (const child of node.GetChildren()) {
+				if (!child.IsA("NodeCanvasWidget")) continue;
+				for (const field of WIDGET_FIELDS) {
+					held.push(
+						child.GetPropertyChangedSignal(field).Connect(() =>
+							this._fire.ValueChanged(node, child.Key, widgetValue(child))
+						)
+					);
+				}
+			}
+			this._heard.set(node, held);
+			this._fire.NodeAdded(node);
+		}
+		_adoptLink(link) {
+			if (this._links.has(link) || !link.Parent) return;
+			this._links.add(link);
+			this._fire.Linked(link);
+		}
+		_dropNode(node) {
+			if (this._nodes.get(node.NodeId) !== node) return;
+			this._nodes.delete(node.NodeId);
+			this._forget(node);
+			this._fire.NodeRemoved(node.NodeId);
+		}
+		_dropLink(link) {
+			if (!this._links.has(link)) return;
+			this._links.delete(link);
+			this._fire.Unlinked(link.FromNode, link.FromPort, link.ToNode, link.ToPort);
+		}
+		_forget(node) {
+			for (const connection of this._heard.get(node) || []) connection.Disconnect();
+			this._heard.delete(node);
+		}
+		DefineType(id, spec) {
+			this._types.set(id, Object.assign({}, spec || {}));
+		}
+		DefineNode(spec) {
+			if (!spec || typeof spec.Id !== "string") {
+				throw new TypeError("NodeGraph.Manager.DefineNode takes an object with an Id");
+			}
+			this._templates.set(spec.Id, Object.assign({}, spec));
+		}
+		GetTemplates() {
+			return [...this._templates.values()];
+		}
+		_freshId(stem) {
+			let id = stem;
+			while (this._nodes.has(id) || this.Canvas.FindFirstChild(id)) {
+				this._counter += 1;
+				id = stem + "_" + this._counter;
+			}
+			return id;
+		}
+		_makePort(node, spec, direction) {
+			const port = Instance.new("NodeCanvasPort");
+			const kind = spec.Type || "any";
+			const look = this._types.get(kind) || {};
+			port.Name = (same(direction, Enum.NodePortDirection.Input) ? "in:" : "out:") + spec.Name;
+			port.PortId = spec.Name;
+			port.ValueType = kind;
+			port.Direction = direction;
+			port.Label = spec.Label || spec.Name;
+			port.Shape = enumOf("NodePortShape", spec.Shape || look.Shape, Enum.NodePortShape.Circle);
+			port.BackgroundColor3 = spec.Color || look.Color || Color3.fromRGB(140, 148, 158);
+			if (spec.Edge !== undefined) port.Edge = enumOf("NodePortEdge", spec.Edge, Enum.NodePortEdge.Top);
+			if (spec.MaxConnections !== undefined) port.MaxConnections = spec.MaxConnections;
+			port.Parent = node;
+			return port;
+		}
+		_makeWidget(node, spec) {
+			const widget = Instance.new("NodeCanvasWidget");
+			widget.Name = "widget:" + spec.Key;
+			widget.Kind = enumOf("NodeWidgetKind", spec.Kind, Enum.NodeWidgetKind.Slider);
+			widget.Key = spec.Key;
+			widget.Caption = spec.Caption || spec.Key;
+			widget.Minimum = spec.Min !== undefined ? spec.Min : 0;
+			widget.Maximum = spec.Max !== undefined ? spec.Max : spec.Min !== undefined ? spec.Min : 1;
+			widget.Step = spec.Step || 0;
+			widget.Precision = spec.Precision !== undefined ? spec.Precision : 2;
+			if (spec.Options) widget.Options = spec.Options.join("\n");
+			if (spec.Value !== undefined) setWidgetValue(widget, spec.Value);
+			if (spec.Checked !== undefined) widget.Checked = spec.Checked;
+			if (spec.Text !== undefined) widget.Text = spec.Text;
+			if (spec.Color !== undefined) widget.Color = spec.Color;
+			widget.Parent = node;
+			return widget;
+		}
+		AddNode(template, position, id) {
+			const spec = this._templates.get(template);
+			if (!spec) throw new Error("NodeGraph.Manager: no node template " + template);
+			const nodeId = id || this._freshId(template.replace(/\W/g, "_"));
+			if (this._nodes.has(nodeId)) throw new Error("NodeGraph.Manager: a node " + nodeId + " already exists");
+			const at = position || Vector2.new(0, 0);
+			const node = Instance.new("NodeCanvasNode");
+			node.Name = nodeId;
+			node.NodeId = nodeId;
+			node.NodeType = template;
+			node.Title = spec.Title || template;
+			node.Position = UDim2.fromOffset(at.X, at.Y);
+			node.Size = UDim2.fromOffset(spec.Width || 240, 96);
+			if (spec.Color) node.AccentColor3 = spec.Color;
+			node.Icon = spec.Icon || "";
+			node.Subtitle = spec.Subtitle || "";
+			node.Footer = spec.Footer || "";
+			node.Collapsed = spec.Collapsed === true;
+			for (const input of spec.Inputs || []) this._makePort(node, input, Enum.NodePortDirection.Input);
+			for (const output of spec.Outputs || []) this._makePort(node, output, Enum.NodePortDirection.Output);
+			for (const widget of spec.Widgets || []) this._makeWidget(node, widget);
+			node.Parent = this.Canvas;
+			this._adopt(node);
+			return node;
+		}
+		GetNode(id) {
+			return this._nodes.get(id);
+		}
+		GetNodes() {
+			return [...this._nodes.values()].sort((a, b) => (a.NodeId < b.NodeId ? -1 : 1));
+		}
+		RemoveNode(node) {
+			node = this._nodeOf(node);
+			const id = node.NodeId;
+			for (const link of this.GetLinks()) {
+				if (link.FromNode === id || link.ToNode === id) {
+					this._dropLink(link);
+					link.Destroy();
+				}
+			}
+			this._dropNode(node);
+			node.Destroy();
+		}
+		Connect(from, fromPort, to, toPort) {
+			const output = portOf(this._nodeOf(from), fromPort, Enum.NodePortDirection.Output);
+			const input = portOf(this._nodeOf(to), toPort, Enum.NodePortDirection.Input);
+			if (!output || !input) throw new Error("NodeGraph.Manager: no such ports to connect");
+			const link = this.Canvas.Connect(output, input);
+			// A wire takes its output's colour.
+			link.LineColor3 = output.BackgroundColor3;
+			if (!this._links.has(link)) {
+				this._links.add(link);
+				this._fire.Linked(link);
+			}
+			return link;
+		}
+		Disconnect(link) {
+			this._dropLink(link);
+			link.Destroy();
+		}
+		GetLinks() {
+			return this.Canvas.GetChildren().filter((child) => child.IsA("NodeCanvasLink"));
+		}
+		GetLinksOf(node) {
+			const id = this._nodeOf(node).NodeId;
+			return this.GetLinks().filter((link) => link.FromNode === id || link.ToNode === id);
+		}
+		GetPort(node, name, direction) {
+			return portOf(this._nodeOf(node), name, enumOf("NodePortDirection", direction, Enum.NodePortDirection.Input));
+		}
+		GetValue(node, key) {
+			const widget = widgetOf(this._nodeOf(node), key);
+			return widget ? widgetValue(widget) : undefined;
+		}
+		SetValue(node, key, value) {
+			const widget = widgetOf(this._nodeOf(node), key);
+			if (!widget) throw new Error("NodeGraph.Manager: no widget " + key);
+			setWidgetValue(widget, value);
+		}
+		GetValues(node) {
+			const values = {};
+			for (const child of this._nodeOf(node).GetChildren()) {
+				if (child.IsA("NodeCanvasWidget")) values[child.Key] = widgetValue(child);
+			}
+			return values;
+		}
+		SetStatus(node, status) {
+			node = this._nodeOf(node);
+			if (status.State !== undefined) node.State = enumOf("NodeState", status.State, Enum.NodeState.Idle);
+			for (const field of ["Progress", "Subtitle", "Footer", "Badge", "Title"]) {
+				if (status[field] !== undefined) node[field] = status[field];
+			}
+			if (status.Text !== undefined) node.StatusText = status.Text;
+		}
+		StyleNode(node, style) {
+			node = this._nodeOf(node);
+			if (style.Color !== undefined) node.AccentColor3 = style.Color;
+			if (style.TitleColor !== undefined) node.TitleColor3 = style.TitleColor;
+			if (style.Width !== undefined) node.Size = UDim2.fromOffset(style.Width, node.Size.Y.Offset);
+			for (const field of ["Icon", "CornerRadius", "ShowHeader", "Collapsed"]) {
+				if (style[field] !== undefined) node[field] = style[field];
+			}
+		}
+		StyleLink(link, style) {
+			if (style.Color !== undefined) link.LineColor3 = style.Color;
+			if (style.Thickness !== undefined) link.LineThickness = style.Thickness;
+			if (style.Transparency !== undefined) link.LineTransparency = style.Transparency;
+			if (style.Route !== undefined) link.Route = enumOf("NodeLinkRoute", style.Route, Enum.NodeLinkRoute.Bezier);
+			for (const field of ["Dashed", "ShowInsertButton", "BlendPortColors", "ShowValue"]) {
+				if (style[field] !== undefined) link[field] = style[field];
+			}
+		}
+		SetLinkValue(link, value) {
+			link.ValueText = value === undefined || value === null ? "" : String(value);
+		}
+		SetOutputValue(node, port, value) {
+			const id = this._nodeOf(node).NodeId;
+			for (const link of this.GetLinks()) {
+				if (link.FromNode === id && link.FromPort === port) this.SetLinkValue(link, value);
+			}
+		}
+		AddWaypoint(link, position, showValue) {
+			const waypoint = Instance.new("NodeCanvasWaypoint");
+			waypoint.Name = "Waypoint";
+			waypoint.Position = position;
+			waypoint.ShowValue = showValue === true;
+			waypoint.Parent = link;
+			return waypoint;
+		}
+		GetWaypoints(link) {
+			return link.GetChildren().filter((child) => child.IsA("NodeCanvasWaypoint"));
+		}
+		OpenPalette(at, screen, port, link) {
+			const fits = (spec) => {
+				if (!port) return true;
+				const fromOutput = same(port.Direction, Enum.NodePortDirection.Output);
+				const wanted = (fromOutput ? spec.Inputs : spec.Outputs) || [];
+				return wanted.some((candidate) =>
+					fromOutput
+						? connects(port.ValueType, candidate.Type || "any")
+						: connects(candidate.Type || "any", port.ValueType)
+				);
+			};
+			const matches = (filter) => {
+				const needle = (filter || "").toLowerCase();
+				const rows = [];
+				for (const [id, spec] of this._templates) {
+					const label = spec.Title || id;
+					if (fits(spec) && (needle === "" || label.toLowerCase().includes(needle))) {
+						rows.push({ Id: id, Label: label, Detail: spec.Category || "" });
+					}
+				}
+				return rows;
+			};
+			openPalette(this, "_paletteFrame", this.Canvas, screen.X, screen.Y, matches, (template) => {
+				const node = this.AddNode(template, at);
+				if (port) this._wireFirst(node, port);
+				if (link && link.Parent) this.Splice(node, link);
+			});
+		}
+		ClosePalette() {
+			closePalette(this, "_paletteFrame");
+		}
+		_wireFirst(node, port) {
+			const fromOutput = same(port.Direction, Enum.NodePortDirection.Output);
+			for (const child of node.GetChildren()) {
+				if (!child.IsA("NodeCanvasPort") || same(child.Direction, port.Direction)) continue;
+				const fits = fromOutput
+					? connects(port.ValueType, child.ValueType)
+					: connects(child.ValueType, port.ValueType);
+				if (!fits) continue;
+				try {
+					if (fromOutput) this.Canvas.Connect(port, child);
+					else this.Canvas.Connect(child, port);
+					return true;
+				} catch (error) {
+					// The next port that fits may still take it.
+				}
+			}
+			return false;
+		}
+		Splice(node, link) {
+			node = this._nodeOf(node);
+			const from = this._nodes.get(link.FromNode);
+			const to = this._nodes.get(link.ToNode);
+			if (!from || !to) return false;
+			const output = portOf(from, link.FromPort, Enum.NodePortDirection.Output);
+			const input = portOf(to, link.ToPort, Enum.NodePortDirection.Input);
+			this._dropLink(link);
+			link.Destroy();
+			let made = false;
+			if (output) made = this._wireFirst(node, output) || made;
+			if (input) made = this._wireFirst(node, input) || made;
+			if (!made && output && input) this.Canvas.Connect(output, input);
+			return made;
+		}
+		Serialize() {
+			const nodes = this.GetNodes().map((node) => ({
+				Id: node.NodeId,
+				Template: node.NodeType,
+				X: node.Position.X.Offset,
+				Y: node.Position.Y.Offset,
+				Collapsed: node.Collapsed,
+				Values: this.GetValues(node),
+			}));
+			const links = this.GetLinks().map((link) => ({
+				From: link.FromNode,
+				FromPort: link.FromPort,
+				To: link.ToNode,
+				ToPort: link.ToPort,
+				Waypoints: this.GetWaypoints(link).map((waypoint) => ({
+					X: waypoint.Position.X,
+					Y: waypoint.Position.Y,
+					ShowValue: waypoint.ShowValue,
+				})),
+			}));
+			return { Nodes: nodes, Links: links };
+		}
+		Clear() {
+			for (const link of this.GetLinks()) {
+				this._dropLink(link);
+				link.Destroy();
+			}
+			for (const node of this.GetNodes()) {
+				this._dropNode(node);
+				node.Destroy();
+			}
+		}
+		Load(data) {
+			this.Clear();
+			for (const entry of data.Nodes || []) {
+				const node = this.AddNode(entry.Template, Vector2.new(entry.X || 0, entry.Y || 0), entry.Id);
+				node.Collapsed = entry.Collapsed === true;
+				for (const key of Object.keys(entry.Values || {})) {
+					const widget = widgetOf(node, key);
+					if (widget) setWidgetValue(widget, entry.Values[key]);
+				}
+			}
+			for (const entry of data.Links || []) {
+				const link = this.Connect(entry.From, entry.FromPort, entry.To, entry.ToPort);
+				for (const waypoint of entry.Waypoints || []) {
+					this.AddWaypoint(link, Vector2.new(waypoint.X, waypoint.Y), waypoint.ShowValue);
+				}
+			}
+		}
+		Destroy() {
+			this.ClosePalette();
+			for (const connection of this._connections) connection.Disconnect();
+			this._connections.length = 0;
+			for (const node of [...this._heard.keys()]) this._forget(node);
+		}
+	}
+
 	return Object.freeze({
 		Registry,
 		Graph,
 		Runner,
 		View,
+		Manager,
+		Icons: Service.IconNames(),
 		Themes: Service.ThemeNames(),
 		Domains: Service.Domains(),
 		ImageKinds: () => Service.ImageKinds(),

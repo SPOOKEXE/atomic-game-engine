@@ -65,6 +65,12 @@ namespace engine::angview {
 		float BorderWidth = 1.0f;
 		float SelectedBorderWidth = 2.0f;
 
+		// What a view drawn onto a NodeCanvas gives its nodes: their width,
+		// corner rounding and the accent their icon, progress and outline take.
+		float CanvasNodeWidth = 220.0f;
+		float CanvasCornerRadius = 10.0f;
+		Rgba Accent{0.29f, 0.87f, 0.50f, 1.0f};
+
 		float PortRadius = 5.0f;
 		PortShape DefaultPortShape = PortShape::Circle;
 		// Per data type, e.g. {"image", Square}.

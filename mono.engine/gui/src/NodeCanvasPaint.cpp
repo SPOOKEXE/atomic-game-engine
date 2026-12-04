@@ -11,7 +11,6 @@
 #include <array>
 #include <cmath>
 #include <limits>
-#include <optional>
 
 namespace engine::gui::detail {
 
@@ -138,7 +137,7 @@ namespace engine::gui::detail {
 			return Rect{middle - Vector2{REACH, REACH}, middle + Vector2{REACH, REACH}};
 		}
 
-		Vector2 Centre(const Resolved &resolved) {
+		Vector2 PaintCentre(const Resolved &resolved) {
 			return resolved.AbsolutePosition + resolved.AbsoluteSize * 0.5f;
 		}
 
@@ -425,11 +424,12 @@ namespace engine::gui::detail {
 		// closer than a few pixels; majors stay until they would too.
 		constexpr int MAJOR_EVERY = 4;
 		const float minor = canvas.GridSize * view.Zoom;
-		const bool showMinor = minor >= 8.0f;
+		const bool dotsWanted = style != nullptr && style->GridStyle == NodeGridStyle::Dots;
+		const bool showMinor = minor >= (dotsWanted ? 14.0f : 8.0f);
 		if (!std::isfinite(minor) || minor * MAJOR_EVERY < 8.0f) {
 			return;
 		}
-		const bool dots = style == nullptr ? false : style->GridStyle == NodeGridStyle::Dots;
+		const bool dots = dotsWanted;
 		const Color3 colour = style != nullptr ? style->GridColor : Color3{1.0f, 1.0f, 1.0f};
 		const float clear = style != nullptr ? std::clamp(style->GridTransparency, 0.0f, 1.0f) : 0.88f;
 		if (clear >= 1.0f) {
@@ -472,9 +472,11 @@ namespace engine::gui::detail {
 					if (!major && !showMinor) {
 						continue;
 					}
-					const float radius = major ? 1.4f : 1.0f;
+					// Square, not rounded: at two pixels nobody sees the corners,
+					// and a square is four vertices of the interface mesh's
+					// 16-bit budget where a rounded one is dozens.
+					const float radius = major ? 1.3f : 0.9f;
 					mark.Bounds = Rect{Vector2{x - radius, y - radius}, Vector2{x + radius, y + radius}};
-					mark.CornerRadius = radius;
 					mark.Transparency = major ? majorClear : clear;
 					out.Commands.push_back(mark);
 				}
@@ -533,8 +535,8 @@ namespace engine::gui::detail {
 			const Entity node = store.ParentOf(port);
 			return moving.contains(node) || moving.contains(store.ParentOf(node)) ? offset : Vector2{};
 		};
-		const Vector2 start = Centre(*from) + shift(output);
-		const Vector2 end = Centre(*to) + shift(input);
+		const Vector2 start = PaintCentre(*from) + shift(output);
+		const Vector2 end = PaintCentre(*to) + shift(input);
 		const Vector2 startNormal = PortNormal(store, output, link->FromDirection);
 		const Vector2 endNormal = PortNormal(store, input, link->ToDirection);
 
@@ -714,7 +716,7 @@ namespace engine::gui::detail {
 			const Resolved *canvasResolved = store.Get<Resolved>(canvas);
 			const Vector2 origin = canvasResolved != nullptr ? canvasResolved->AbsolutePosition : Vector2{};
 			std::vector<Vector2> valueAt;
-			std::optional<Vector2> firstWaypoint;
+			std::vector<Vector2> waypointsAt;
 			const bool showValue = style != nullptr && style->ShowValue && !style->ValueText.empty();
 			store.EachChild(linkEntity, [&](Entity child) {
 				const NodeCanvasWaypoint *waypoint = store.Get<NodeCanvasWaypoint>(child);
@@ -722,9 +724,7 @@ namespace engine::gui::detail {
 					return;
 				}
 				const Vector2 at = origin + waypoint->Position;
-				if (!firstWaypoint) {
-					firstWaypoint = at;
-				}
+				waypointsAt.push_back(at);
 				const float radius = WAYPOINT_RADIUS * (request.Hovered == child ? 1.35f : 1.0f);
 				DrawCommand dot = NodeCanvasCommand(DrawKind::Rectangle, child, collector, spatial, open);
 				dot.Bounds = Rect{at - Vector2{radius + 1.5f, radius + 1.5f}, at + Vector2{radius + 1.5f, radius + 1.5f}};
@@ -750,20 +750,32 @@ namespace engine::gui::detail {
 				ValueTag(out, request, base, at, style->ValueText, tinted(link->LineColor), view.Zoom);
 			}
 			if (insertable) {
-				// Halfway along the stretch before the first waypoint, so it never
-				// sits on a waypoint; halfway along the wire without one.
-				float until = total;
-				if (firstWaypoint) {
+				// Halfway along the longest stretch between waypoints, so it never
+				// sits on a waypoint or crowds a port; halfway along a wire without.
+				std::vector<float> stops{0.0f};
+				for (const Vector2 &waypoint : waypointsAt) {
 					float nearest = std::numeric_limits<float>::max();
-					for (size_t at = 0; at < points.size(); at++) {
-						const float gap = Length(points[at] - *firstWaypoint);
+					float at = 0.0f;
+					for (size_t index = 0; index < points.size(); index++) {
+						const float gap = Length(points[index] - waypoint);
 						if (gap < nearest) {
 							nearest = gap;
-							until = lengths[at];
+							at = lengths[index];
 						}
 					}
+					stops.push_back(at);
 				}
-				InsertButton(out, base, Along(points, lengths, total > 0.0f ? until * 0.5f / total : 0.5f), view.Zoom);
+				stops.push_back(total);
+				std::sort(stops.begin(), stops.end());
+				float middle = total * 0.5f;
+				float longest = -1.0f;
+				for (size_t index = 1; index < stops.size(); index++) {
+					if (stops[index] - stops[index - 1] > longest) {
+						longest = stops[index] - stops[index - 1];
+						middle = (stops[index] + stops[index - 1]) * 0.5f;
+					}
+				}
+				InsertButton(out, base, Along(points, lengths, total > 0.0f ? middle / total : 0.5f), view.Zoom);
 			}
 		});
 	}
@@ -895,7 +907,7 @@ namespace engine::gui::detail {
 				if (from != nullptr && to != nullptr) {
 					DrawCommand route = NodeCanvasCommand(DrawKind::Rectangle, node, collector, spatial, clip);
 					route.Tint = NodeStateColour(NodeState::Bypassed);
-					NodeCanvasSegment(out, route, Centre(*from), Centre(*to), STATE_WIDTH * pixel);
+					NodeCanvasSegment(out, route, PaintCentre(*from), PaintCentre(*to), STATE_WIDTH * pixel);
 				}
 			} else {
 				DrawCommand invalid = NodeCanvasCommand(DrawKind::Outline, node, collector, spatial, clip);

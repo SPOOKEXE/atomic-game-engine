@@ -255,6 +255,136 @@ assert(report.Nodes[a].Status == "ran", report.Nodes[a].Status)
 )");
 }
 
+TEST_CASE("a view gives params widgets and labels wires with what ran", "[scripthost][nodegraph]") {
+	Store store("nodegraph_luau_view_widgets");
+	const auto runtime = Make(store, Language::Luau);
+	MustRun(*runtime, std::string(LUAU_SETUP) + R"(
+reg:DefineNode({
+	Id = "value.number",
+	Icon = "number",
+	Color = Color3.new(0, 0, 1),
+	Params = {
+		{ Name = "value", Type = "number", Default = 2, Minimum = 0, Maximum = 10 },
+		{ Name = "mode", Type = "string", Default = "a", Choices = { "a", "b" } },
+	},
+	Outputs = { { Name = "value", Type = "number" } },
+	Evaluate = function(ctx) return { value = ctx.Params.value } end,
+})
+local g = NG.Graph.new(reg)
+local n = g:AddNode("value.number", nil, Vector2.new(0, 0))
+local s = g:AddNode("math.add", nil, Vector2.new(300, 0))
+g:Link(n, "value", s, "a")
+local view = NG.View.new(g)
+local canvas = Instance.new("NodeCanvas")
+view.Parent = canvas
+local node = canvas:FindFirstChild(n)
+assert(node.InputPortLayout == Enum.InputPortLayout.Rows, "rows")
+assert(node.Icon == "number" and node.AccentColor3 == Color3.new(0, 0, 1), "the type's look")
+assert(node:FindFirstChild("Header") == nil and node:FindFirstChild("Title") == nil, "no generated labels")
+local slider = node:FindFirstChild("param:value")
+assert(slider and slider.Kind == Enum.NodeWidgetKind.Slider and slider.Value == 2, "a slider for a ranged number")
+assert(slider.Maximum == 10, "its range")
+local mode = node:FindFirstChild("param:mode")
+assert(mode and mode.Kind == Enum.NodeWidgetKind.Dropdown and mode.Options == "a\nb", "a dropdown for choices")
+assert(canvas:FindFirstChild(s):FindFirstChild("in:a").Label == "a", "ports are labelled")
+-- A person moving the slider reaches the graph's next run, and the wire shows it.
+slider.Value = 6
+local runner = NG.Runner.new(g)
+runner:Run()
+assert(runner:Output(s, "sum") == 6, "the widget's value ran")
+local link
+for _, child in canvas:GetChildren() do
+	if child:IsA("NodeCanvasLink") then link = child end
+end
+assert(link.ValueText == "6", "the wire's value: " .. link.ValueText)
+-- A script's own edit wins over what the canvas last showed.
+g:SetParam(n, "value", 1)
+assert(node:FindFirstChild("param:value").Value == 1, "pushed to the widget")
+)");
+}
+
+TEST_CASE("a manager builds, wires, edits, saves and loads canvas nodes", "[scripthost][nodegraph]") {
+	Store store("nodegraph_luau_manager");
+	const auto runtime = Make(store, Language::Luau);
+	MustRun(*runtime, R"(
+local NG = NodeGraph
+assert(table.find(NG.Icons, "robot"), "icons")
+local canvas = Instance.new("NodeCanvas")
+local manager = NG.Manager.new(canvas)
+manager:DefineType("number", { Color = Color3.new(0, 1, 0), Shape = "Diamond" })
+manager:DefineNode({
+	Id = "num", Title = "Number", Icon = "number", Color = Color3.new(1, 0, 0),
+	Outputs = { { Name = "out", Type = "number" } },
+	Widgets = { { Kind = "Slider", Key = "v", Min = 0, Max = 5, Value = 2 } },
+})
+manager:DefineNode({
+	Id = "sink", Title = "Sink",
+	Inputs = { { Name = "in", Type = "number", Label = "value" } },
+	Widgets = {
+		{ Kind = "Toggle", Key = "on", Checked = true },
+		{ Kind = "Dropdown", Key = "mode", Options = { "x", "y" }, Value = "y" },
+		{ Kind = "Color", Key = "tint", Color = Color3.new(1, 1, 0) },
+	},
+})
+local added = 0
+manager.NodeAdded:Connect(function() added += 1 end)
+local a = manager:AddNode("num", Vector2.new(10, 20))
+local b = manager:AddNode("sink", Vector2.new(300, 20), "sink")
+assert(added == 2, "NodeAdded")
+assert(a.Title == "Number" and a.Icon == "number" and a.AccentColor3 == Color3.new(1, 0, 0), "template look")
+local out = manager:GetPort(a, "out", "Output")
+assert(out.Shape == Enum.NodePortShape.Diamond and out.BackgroundColor3 == Color3.new(0, 1, 0), "type look")
+assert(manager:GetPort(b, "in").Label == "value", "port label")
+assert(manager:GetValue(a, "v") == 2 and manager:GetValue(b, "mode") == "y" and manager:GetValue(b, "on") == true, "values")
+local link = manager:Connect(a, "out", "sink", "in")
+assert(#manager:GetLinks() == 1 and #manager:GetLinksOf(b) == 1, "linked")
+manager:SetValue(a, "v", 4)
+assert(manager:GetValues(a).v == 4, "set")
+manager:SetStatus("sink", { State = "Running", Progress = 0.5, Subtitle = "busy", Badge = "2ms", Text = "half" })
+assert(b.State == Enum.NodeState.Running and b.Progress == 0.5 and b.Subtitle == "busy" and b.Badge == "2ms", "status")
+manager:StyleLink(link, { Dashed = true, Route = "Orthogonal", Thickness = 3 })
+assert(link.Dashed and link.Route == Enum.NodeLinkRoute.Orthogonal and link.LineThickness == 3, "link style")
+manager:SetOutputValue(a, "out", 4)
+assert(link.ValueText == "4", "wire value")
+local waypoint = manager:AddWaypoint(link, Vector2.new(150, 200), true)
+assert(waypoint.ShowValue and #manager:GetWaypoints(link) == 1, "waypoint")
+local saved = manager:Serialize()
+assert(#saved.Nodes == 2 and #saved.Links == 1 and #saved.Links[1].Waypoints == 1, "serialized")
+manager:Load(saved)
+assert(#manager:GetNodes() == 2 and #manager:GetLinks() == 1, "loaded")
+assert(manager:GetValue(manager:GetNodes()[1], "v") == 4, "values reloaded")
+manager:RemoveNode("sink")
+assert(#manager:GetLinks() == 0 and manager:GetNode("sink") == nil, "removed with its wires")
+manager:Destroy()
+)");
+}
+
+TEST_CASE("a JavaScript manager builds and wires canvas nodes like Luau", "[scripthost][nodegraph]") {
+	Store store("nodegraph_js_manager");
+	const auto runtime = Make(store, Language::JavaScript);
+	MustRun(*runtime, R"(
+const canvas = Instance.new("NodeCanvas");
+const manager = new NodeGraph.Manager(canvas);
+manager.DefineNode({ Id: "num", Title: "Number", Outputs: [{ Name: "out", Type: "number" }],
+	Widgets: [{ Kind: "Number", Key: "v", Value: 3 }] });
+manager.DefineNode({ Id: "sink", Inputs: [{ Name: "in", Type: "number" }] });
+const a = manager.AddNode("num", Vector2.new(0, 0));
+const b = manager.AddNode("sink", Vector2.new(300, 0), "sink");
+if (a.Title !== "Number") throw new Error("title");
+const link = manager.Connect(a, "out", "sink", "in");
+if (manager.GetLinks().length !== 1) throw new Error("linked");
+if (manager.GetValue(a, "v") !== 3) throw new Error("value");
+manager.SetOutputValue(a, "out", "three");
+if (link.ValueText !== "three") throw new Error("wire value");
+manager.AddWaypoint(link, Vector2.new(100, 100), true);
+const saved = manager.Serialize();
+manager.Load(saved);
+if (manager.GetNodes().length !== 2 || manager.GetLinks().length !== 1) throw new Error("reload");
+if (NodeGraph.Icons.indexOf("eye") < 0) throw new Error("icons");
+manager.Destroy();
+)");
+}
+
 TEST_CASE("JavaScript builds, runs, hooks and refuses", "[scripthost][nodegraph]") {
 	Store store("nodegraph_js");
 	const auto runtime = Make(store, Language::JavaScript);

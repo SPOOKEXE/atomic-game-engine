@@ -1,24 +1,36 @@
 --!strict
--- A node graph built, run and drawn entirely from script with NodeGraph.
+-- Node graphs drawn with the built-in NodeCanvas classes, from script.
 -- In Studio, add it through World > New Scene from Example > NodeGraph.luau.
 --
--- The left canvas is a NodeGraph.View on a NodeCanvas: drag nodes, pull and
--- drop wires, select, delete, copy and undo. The right panel is the same graph
--- painted by the script itself from the view's draw commands.
+-- The top canvas is a NodeGraph.View of a graph that runs: each node draws its
+-- own header, icon and ports, its params are widgets on the node, and each wire
+-- shows the value the last run sent down it. Drag nodes, pull and drop wires,
+-- press a wire's + to splice a node in, Alt and a press on a wire to add a
+-- waypoint, right-click a waypoint to remove it.
+--
+-- The bottom canvas is built by client/DemoCameras/NodeGraph.client.luau with
+-- NodeGraph.Manager: node templates, plain NodeCanvas instances and no graph
+-- runtime, animated like an agent pipeline.
 --
 -- The server publishes the graph on a Folder. Each player edits their own copy
--- of the canvas; client/DemoCameras/NodeGraph.client.luau follows the published
--- graph there and runs it again as it is edited, showing each node's state.
+-- of the canvas; the client half follows the published graph and runs it again
+-- as it is edited.
 
 local NG = NodeGraph
 
+local NUMBER = Color3.fromRGB(96, 165, 250)
+local TEXT = Color3.fromRGB(240, 180, 70)
+
 local registry = NG.Registry.new()
-registry:DefineType("text", { Wire = Color3.fromRGB(230, 170, 60) })
+registry:DefineType("number", { Wire = NUMBER, Shape = "Circle" })
+registry:DefineType("text", { Wire = TEXT, Shape = "Diamond" })
 registry:DefineNode({
 	Id = "value.number",
 	Label = "Number",
 	Category = "Value",
-	Params = { { Name = "value", Type = "number", Default = 1 } },
+	Icon = "number",
+	Color = NUMBER,
+	Params = { { Name = "value", Type = "number", Default = 1, Minimum = 0, Maximum = 10 } },
 	Outputs = { { Name = "value", Type = "number" } },
 	Evaluate = function(ctx, _)
 		return { value = ctx.Params.value }
@@ -28,6 +40,7 @@ registry:DefineNode({
 	Id = "math.add",
 	Label = "Add",
 	Category = "Math",
+	Icon = "math",
 	Inputs = { { Name = "a", Type = "number", Default = 0 }, { Name = "b", Type = "number", Default = 0 } },
 	Outputs = { { Name = "sum", Type = "number" } },
 	Evaluate = function(_, inputs)
@@ -38,16 +51,19 @@ registry:DefineNode({
 	Id = "math.scale",
 	Label = "Scale",
 	Category = "Math",
-	Inputs = { { Name = "value", Type = "number", Default = 0 }, { Name = "factor", Type = "number", Default = 2 } },
+	Icon = "wave",
+	Inputs = { { Name = "value", Type = "number", Default = 0 } },
+	Params = { { Name = "factor", Type = "number", Default = 2, Minimum = 0, Maximum = 4 } },
 	Outputs = { { Name = "value", Type = "number" } },
-	Evaluate = function(_, inputs)
-		return { value = inputs.value * inputs.factor }
+	Evaluate = function(ctx, inputs)
+		return { value = inputs.value * ctx.Params.factor }
 	end,
 })
 registry:DefineNode({
 	Id = "math.divide",
 	Label = "Divide",
 	Category = "Math",
+	Icon = "filter",
 	Inputs = { { Name = "a", Type = "number", Default = 0 }, { Name = "b", Type = "number", Default = 0 } },
 	Outputs = { { Name = "quotient", Type = "number" } },
 	Evaluate = function(_, inputs)
@@ -61,17 +77,31 @@ registry:DefineNode({
 	Id = "text.format",
 	Label = "Format",
 	Category = "Text",
+	Icon = "text",
+	Color = TEXT,
 	Inputs = { { Name = "value", Type = "number", Default = 0 } },
+	Params = {
+		{ Name = "prefix", Type = "string", Default = "= " },
+		{ Name = "style", Type = "string", Default = "plain", Choices = { "plain", "brackets", "shout" } },
+	},
 	Outputs = { { Name = "text", Type = "text" } },
-	Evaluate = function(_, inputs)
-		return { text = `= {inputs.value}` }
+	Evaluate = function(ctx, inputs)
+		local text = `{ctx.Params.prefix}{inputs.value}`
+		if ctx.Params.style == "brackets" then
+			text = `[{text}]`
+		elseif ctx.Params.style == "shout" then
+			text = string.upper(text) .. "!"
+		end
+		return { text = text }
 	end,
 })
-
 registry:DefineNode({
 	Id = "work.bake",
 	Label = "Bake",
 	Category = "Work",
+	Icon = "clock",
+	Color = Color3.fromRGB(250, 140, 90),
+	Subtitle = "a job over several runs",
 	Inputs = { { Name = "value", Type = "number", Default = 0 } },
 	Outputs = { { Name = "value", Type = "number" } },
 	Evaluate = function(_, inputs)
@@ -80,13 +110,13 @@ registry:DefineNode({
 })
 
 local graph = NG.Graph.new(registry)
-local a = graph:AddNode("value.number", { value = 3 }, Vector2.new(24, 32), "a")
-local b = graph:AddNode("value.number", { value = 4 }, Vector2.new(24, 152), "b")
-local add = graph:AddNode("math.add", nil, Vector2.new(214, 80), "add")
-local scale = graph:AddNode("math.scale", nil, Vector2.new(404, 32), "scale")
-local divide = graph:AddNode("math.divide", nil, Vector2.new(404, 168), "divide")
-local format = graph:AddNode("text.format", nil, Vector2.new(594, 32), "format")
-local bake = graph:AddNode("work.bake", nil, Vector2.new(214, 272), "bake")
+local a = graph:AddNode("value.number", { value = 3 }, Vector2.new(24, 24), "a")
+local b = graph:AddNode("value.number", { value = 4 }, Vector2.new(24, 190), "b")
+local add = graph:AddNode("math.add", nil, Vector2.new(320, 110), "add")
+local scale = graph:AddNode("math.scale", nil, Vector2.new(620, 24), "scale")
+local divide = graph:AddNode("math.divide", nil, Vector2.new(620, 190), "divide")
+local format = graph:AddNode("text.format", nil, Vector2.new(920, 24), "format")
+local bake = graph:AddNode("work.bake", nil, Vector2.new(920, 230), "bake")
 graph:Link(a, "value", add, "a")
 graph:Link(b, "value", add, "b")
 graph:Link(add, "sum", scale, "value")
@@ -107,61 +137,189 @@ screen.Parent = game:GetService("StarterGui")
 
 local canvas = Instance.new("NodeCanvas")
 canvas.Name = "ScriptGraph"
-canvas.Position = UDim2.new(0, 24, 0, 24)
-canvas.Size = UDim2.new(0, 780, 0, 420)
+canvas.Position = UDim2.new(0, 16, 0, 16)
+canvas.Size = UDim2.new(1, -32, 0.5, -24)
+canvas.Zoom = 0.8
 canvas.Parent = screen
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 12)
+corner.Parent = canvas
 
 local view = NG.View.new(graph, { Theme = "Dark" })
 view.Parent = canvas
 
+-- The client half builds the agent pipeline on this one.
+local agents = Instance.new("NodeCanvas")
+agents.Name = "AgentGraph"
+agents.Position = UDim2.new(0, 16, 0.5, 0)
+agents.Size = UDim2.new(1, -32, 0.5, -40)
+agents.Zoom = 0.8
+agents.Parent = screen
+local agentCorner = Instance.new("UICorner")
+agentCorner.CornerRadius = UDim.new(0, 12)
+agentCorner.Parent = agents
+
+-- The agent pipeline, built from templates by a node manager: plain canvas
+-- instances with no graph runtime. Each player's copy is animated by the
+-- client half.
+local GREEN = Color3.fromRGB(74, 222, 128)
+local manager = NG.Manager.new(agents)
+manager:DefineType("task", { Color = Color3.fromRGB(150, 156, 166) })
+manager:DefineType("diff", { Color = GREEN })
+manager:DefineType("note", { Color = Color3.fromRGB(242, 120, 100), Shape = "Diamond" })
+manager:DefineNode({
+	Id = "agent.implement",
+	Title = "Implement UI",
+	Category = "Agent",
+	Icon = "robot",
+	Color = GREEN,
+	Width = 260,
+	Inputs = { { Name = "task", Type = "task" } },
+	Outputs = { { Name = "diff", Type = "diff" }, { Name = "notes", Type = "note", Edge = "Bottom" } },
+	Widgets = {
+		{ Kind = "Dropdown", Key = "model", Caption = "Model", Options = { "fast", "balanced", "deep" }, Value = "balanced" },
+		{ Kind = "Slider", Key = "effort", Caption = "Effort", Min = 0, Max = 1, Value = 0.6 },
+	},
+})
+manager:DefineNode({
+	Id = "agent.review",
+	Title = "Code Review",
+	Category = "Agent",
+	Icon = "robot",
+	Color = GREEN,
+	Width = 260,
+	Inputs = { { Name = "diff", Type = "diff" } },
+	Outputs = { { Name = "diff", Type = "diff" } },
+	Widgets = { { Kind = "Toggle", Key = "strict", Caption = "Strict", Checked = true } },
+})
+manager:DefineNode({
+	Id = "agent.judge",
+	Title = "Visual Judge",
+	Category = "Agent",
+	Icon = "eye",
+	Color = GREEN,
+	Width = 260,
+	Inputs = { { Name = "diff", Type = "diff" } },
+	Outputs = { { Name = "diff", Type = "diff" } },
+})
+manager:DefineNode({
+	Id = "agent.merge",
+	Title = "Merge",
+	Category = "Agent",
+	Icon = "branch",
+	Color = GREEN,
+	Width = 220,
+	Inputs = { { Name = "a", Type = "diff", Label = "review" }, { Name = "b", Type = "diff", Label = "visual" } },
+	Outputs = { { Name = "done", Type = "diff" } },
+})
+manager:DefineNode({
+	Id = "agent.notes",
+	Title = "Notes",
+	Category = "Log",
+	Icon = "flag",
+	Color = Color3.fromRGB(242, 120, 100),
+	Width = 220,
+	Inputs = { { Name = "notes", Type = "note" } },
+	Widgets = { { Kind = "Text", Key = "file", Caption = "File", Text = "notes.md" } },
+})
+
+local implement = manager:AddNode("agent.implement", Vector2.new(30, 80), "implement")
+local review = manager:AddNode("agent.review", Vector2.new(420, 20), "review")
+local judge = manager:AddNode("agent.judge", Vector2.new(420, 200), "judge")
+local merge = manager:AddNode("agent.merge", Vector2.new(780, 100), "merge")
+local notes = manager:AddNode("agent.notes", Vector2.new(780, 300), "notes")
+manager:Connect(implement, "diff", review, "diff")
+manager:Connect(implement, "diff", judge, "diff")
+manager:Connect(review, "diff", merge, "a")
+manager:Connect(judge, "diff", merge, "b")
+local log = manager:Connect(implement, "notes", notes, "notes")
+manager:StyleLink(log, { Dashed = true, Color = Color3.fromRGB(242, 120, 100), Route = "Orthogonal" })
+manager:AddWaypoint(log, Vector2.new(160, 340), false)
+manager:AddWaypoint(log, Vector2.new(600, 380), true)
+
+
 local controls = Instance.new("TextLabel")
 controls.Name = "Controls"
-controls.Position = UDim2.new(0, 24, 0, 452)
-controls.Size = UDim2.new(0, 780, 0, 18)
+controls.Position = UDim2.new(0, 16, 1, -32)
+controls.Size = UDim2.new(1, -32, 0, 18)
 controls.BackgroundTransparency = 1
 controls.TextColor3 = Color3.new(0.6, 0.6, 0.6)
 controls.TextSize = 12
 controls.TextXAlignment = Enum.TextXAlignment.Left
 controls.Text =
-	"drag: move / pan   shift-drag: select   right-drag: pan   wheel: zoom   tab, right-click, drop a wire: add   ctrl+z/y, ctrl+c/v/d, backspace, f"
+	"drag: move / pan   shift-drag: select   wheel: zoom   tab, right-click, drop a wire or press +: add   alt-click a wire: waypoint   right-click a waypoint: remove   ctrl+z/y, ctrl+c/v/d, backspace, f"
 controls.Parent = screen
-
--- The same graph painted by hand: one Frame per rectangle and a TextLabel per
--- text command.
-local painted = Instance.new("Frame")
-painted.Name = "PaintedGraph"
-painted.Position = UDim2.new(0, 828, 0, 24)
-painted.Size = UDim2.new(0, 428, 0, 420)
-painted.BackgroundColor3 = Color3.new(0, 0, 0)
-painted.ClipsDescendants = true
-painted.Parent = screen
-
-local custom = NG.View.new(graph, { Theme = "Minimal", ShowTimings = false })
-custom.Size = Vector2.new(428, 420)
-custom.Paint = function(commands: { NodeGraphDrawCommand }, _)
-	painted:ClearAllChildren()
-	for _, command in commands do
-		if command.Kind == "Rect" and command.FillAlpha > 0 then
-			local box = Instance.new("Frame")
-			box.Position = UDim2.new(0, command.Ax * 0.55, 0, command.Ay * 0.55)
-			box.Size = UDim2.new(0, (command.Bx - command.Ax) * 0.55, 0, (command.By - command.Ay) * 0.55)
-			box.BackgroundColor3 = command.Fill
-			box.BackgroundTransparency = 1 - command.FillAlpha
-			box.BorderSizePixel = 0
-			box.Parent = painted
-		elseif command.Kind == "Text" then
-			local label = Instance.new("TextLabel")
-			label.Position = UDim2.new(0, command.Ax * 0.55, 0, command.Ay * 0.55)
-			label.Size = UDim2.new(0, 120, 0, 10)
-			label.BackgroundTransparency = 1
-			label.TextColor3 = Color3.new(1, 1, 1)
-			label.TextSize = 9
-			label.TextXAlignment = Enum.TextXAlignment.Left
-			label.Text = command.Text
-			label.Parent = painted
-		end
-	end
-end
 
 local report = runner:Run()
 print(`NodeGraph example: {report.Ran} nodes ran, {report.Failed} failed, scale = {runner:Output(scale, "value")}`)
+
+-- Each agent steps through its work; the wires carry what it produced.
+local STEPS = {
+	implement = { "read_file  src/App.tsx", "patch  src/theme.css -> tokens", "run  npm test", "diff ready" },
+	review = { "read_file  engineering-rules.md", "check  naming", "2 nits (non-blocking)" },
+	judge = { "browser_navigate  localhost:5173", "screenshot  1280x720", "layout ok" },
+	merge = { "rebase  main", "merged" },
+}
+local ORDER = { { "implement" }, { "review", "judge" }, { "merge" } }
+
+-- One stage's work at a time; `cycle` counts quarter seconds.
+local function step(stepped: NodeGraphManager, cycle: number)
+	local stage = math.min(math.floor(cycle / 6) + 1, #ORDER + 1)
+	for index, ids in ORDER do
+		for _, id in ids do
+			local steps = STEPS[id]
+			if index < stage then
+				stepped:SetStatus(id, {
+					State = "Succeeded",
+					Progress = -1,
+					Subtitle = steps[#steps],
+					Footer = `{#steps}/{#steps}  ·  {index * 2.1}k tok  ·  {index * 1.7}s`,
+				})
+			elseif index == stage then
+				local at = math.clamp(cycle % 6 + 1, 1, #steps)
+				stepped:SetStatus(id, {
+					State = "Running",
+					Progress = at / #steps,
+					Subtitle = steps[at],
+					Footer = `{at}/{#steps}  ·  {at * 0.9}k tok`,
+				})
+			else
+				stepped:SetStatus(id, { State = "Idle", Progress = -1, Subtitle = "", Footer = "" })
+			end
+		end
+	end
+	stepped:SetOutputValue("implement", "diff", if stage > 1 then "diff +468 -0" else nil)
+	stepped:SetOutputValue("implement", "notes", if stage > 1 then "8 files" else nil)
+	stepped:SetOutputValue("review", "diff", if stage > 2 then "2 nits" else nil)
+	stepped:SetOutputValue("judge", "diff", if stage > 2 then "ok" else nil)
+end
+
+-- The template seeds each player's PlayerGui when they spawn, so the server
+-- steps every player's own copy of the canvas as well as the template, with a
+-- manager adopting each one.
+local Players = game:GetService("Players")
+local managers: { [Instance]: NodeGraphManager } = {}
+task.spawn(function()
+	local tick = 0
+	while agents.Parent ~= nil do
+		tick += 1
+		for _, player in Players:GetPlayers() do
+			local playerGui = player:FindFirstChild("PlayerGui")
+			local copy = if playerGui ~= nil then playerGui:FindFirstChild("NodeGraphExample") else nil
+			local canvasCopy = if copy ~= nil then copy:FindFirstChild("AgentGraph") else nil
+			if canvasCopy ~= nil and canvasCopy:IsA("NodeCanvas") and managers[canvasCopy] == nil then
+				managers[canvasCopy] = NG.Manager.new(canvasCopy, { Palette = false })
+			end
+		end
+		step(manager, tick % 24)
+		for canvasCopy, stepped in managers do
+			if canvasCopy.Parent == nil then
+				stepped:Destroy()
+				managers[canvasCopy] = nil
+			elseif stepped:GetNode("merge") ~= nil then
+				step(stepped, tick % 24)
+			end
+		end
+		task.wait(0.25)
+	end
+end)

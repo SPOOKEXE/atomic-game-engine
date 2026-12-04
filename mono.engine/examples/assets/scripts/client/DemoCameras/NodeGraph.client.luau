@@ -1,8 +1,13 @@
 --!strict
--- Client half of the node graph scene. It follows the graph the server
--- published, draws it on this player's own canvas and runs it as it is edited.
--- Each run colours every node by how it went; the Bake node shows a job that
--- takes several runs as a progress bar.
+-- Client half of the node graph scene.
+--
+-- The top canvas follows the graph the server published, draws it on this
+-- player's own canvas and runs it as it is edited: each run colours every node
+-- by how it went and labels every wire with its value.
+--
+-- The bottom canvas is the agent pipeline the server built and steps. This
+-- half adopts the player's copy with a NodeGraph.Manager, which gives it the
+-- insert palette and reports the widgets a player changes.
 
 local Players = game:GetService("Players")
 local player = Players.LocalPlayer
@@ -21,17 +26,23 @@ end
 
 local screen = waitFor(waitFor(player, "PlayerGui"), "NodeGraphExample")
 local canvas = waitFor(screen, "ScriptGraph")
+local agentCanvas = waitFor(screen, "AgentGraph") :: NodeCanvas
 local published = waitFor(workspace, "PublishedGraph")
 
 -- Both sides define the same node types; only the document travels.
 local NG = NodeGraph
+local NUMBER = Color3.fromRGB(96, 165, 250)
+local TEXT = Color3.fromRGB(240, 180, 70)
 local registry = NG.Registry.new()
-registry:DefineType("text", { Wire = Color3.fromRGB(230, 170, 60) })
+registry:DefineType("number", { Wire = NUMBER, Shape = "Circle" })
+registry:DefineType("text", { Wire = TEXT, Shape = "Diamond" })
 registry:DefineNode({
 	Id = "value.number",
 	Label = "Number",
 	Category = "Value",
-	Params = { { Name = "value", Type = "number", Default = 1 } },
+	Icon = "number",
+	Color = NUMBER,
+	Params = { { Name = "value", Type = "number", Default = 1, Minimum = 0, Maximum = 10 } },
 	Outputs = { { Name = "value", Type = "number" } },
 	Evaluate = function(ctx, _)
 		return { value = ctx.Params.value }
@@ -41,6 +52,7 @@ registry:DefineNode({
 	Id = "math.add",
 	Label = "Add",
 	Category = "Math",
+	Icon = "math",
 	Inputs = { { Name = "a", Type = "number", Default = 0 }, { Name = "b", Type = "number", Default = 0 } },
 	Outputs = { { Name = "sum", Type = "number" } },
 	Evaluate = function(_, inputs)
@@ -51,16 +63,19 @@ registry:DefineNode({
 	Id = "math.scale",
 	Label = "Scale",
 	Category = "Math",
-	Inputs = { { Name = "value", Type = "number", Default = 0 }, { Name = "factor", Type = "number", Default = 2 } },
+	Icon = "wave",
+	Inputs = { { Name = "value", Type = "number", Default = 0 } },
+	Params = { { Name = "factor", Type = "number", Default = 2, Minimum = 0, Maximum = 4 } },
 	Outputs = { { Name = "value", Type = "number" } },
-	Evaluate = function(_, inputs)
-		return { value = inputs.value * inputs.factor }
+	Evaluate = function(ctx, inputs)
+		return { value = inputs.value * ctx.Params.factor }
 	end,
 })
 registry:DefineNode({
 	Id = "math.divide",
 	Label = "Divide",
 	Category = "Math",
+	Icon = "filter",
 	Inputs = { { Name = "a", Type = "number", Default = 0 }, { Name = "b", Type = "number", Default = 0 } },
 	Outputs = { { Name = "quotient", Type = "number" } },
 	Evaluate = function(_, inputs)
@@ -74,16 +89,31 @@ registry:DefineNode({
 	Id = "text.format",
 	Label = "Format",
 	Category = "Text",
+	Icon = "text",
+	Color = TEXT,
 	Inputs = { { Name = "value", Type = "number", Default = 0 } },
+	Params = {
+		{ Name = "prefix", Type = "string", Default = "= " },
+		{ Name = "style", Type = "string", Default = "plain", Choices = { "plain", "brackets", "shout" } },
+	},
 	Outputs = { { Name = "text", Type = "text" } },
-	Evaluate = function(_, inputs)
-		return { text = `= {inputs.value}` }
+	Evaluate = function(ctx, inputs)
+		local text = `{ctx.Params.prefix}{inputs.value}`
+		if ctx.Params.style == "brackets" then
+			text = `[{text}]`
+		elseif ctx.Params.style == "shout" then
+			text = string.upper(text) .. "!"
+		end
+		return { text = text }
 	end,
 })
 registry:DefineNode({
 	Id = "work.bake",
 	Label = "Bake",
 	Category = "Work",
+	Icon = "clock",
+	Color = Color3.fromRGB(250, 140, 90),
+	Subtitle = "a job over several runs",
 	Inputs = { { Name = "value", Type = "number", Default = 0 } },
 	Outputs = { { Name = "value", Type = "number" } },
 	Evaluate = function(_, inputs)
@@ -95,22 +125,96 @@ local graph = NG.Graph.subscribe(registry, published)
 local view = NG.View.new(graph, { Theme = "Dark" })
 view.Parent = canvas
 
+-- --- the agent pipeline: the same templates, for this player's insert palette ---
+
+local GREEN = Color3.fromRGB(74, 222, 128)
+local manager = NG.Manager.new(agentCanvas)
+manager:DefineType("task", { Color = Color3.fromRGB(150, 156, 166) })
+manager:DefineType("diff", { Color = GREEN })
+manager:DefineType("note", { Color = Color3.fromRGB(242, 120, 100), Shape = "Diamond" })
+manager:DefineNode({
+	Id = "agent.implement",
+	Title = "Implement UI",
+	Category = "Agent",
+	Icon = "robot",
+	Color = GREEN,
+	Width = 260,
+	Inputs = { { Name = "task", Type = "task" } },
+	Outputs = { { Name = "diff", Type = "diff" }, { Name = "notes", Type = "note", Edge = "Bottom" } },
+	Widgets = {
+		{ Kind = "Dropdown", Key = "model", Caption = "Model", Options = { "fast", "balanced", "deep" }, Value = "balanced" },
+		{ Kind = "Slider", Key = "effort", Caption = "Effort", Min = 0, Max = 1, Value = 0.6 },
+	},
+})
+manager:DefineNode({
+	Id = "agent.review",
+	Title = "Code Review",
+	Category = "Agent",
+	Icon = "robot",
+	Color = GREEN,
+	Width = 260,
+	Inputs = { { Name = "diff", Type = "diff" } },
+	Outputs = { { Name = "diff", Type = "diff" } },
+	Widgets = { { Kind = "Toggle", Key = "strict", Caption = "Strict", Checked = true } },
+})
+manager:DefineNode({
+	Id = "agent.judge",
+	Title = "Visual Judge",
+	Category = "Agent",
+	Icon = "eye",
+	Color = GREEN,
+	Width = 260,
+	Inputs = { { Name = "diff", Type = "diff" } },
+	Outputs = { { Name = "diff", Type = "diff" } },
+})
+manager:DefineNode({
+	Id = "agent.merge",
+	Title = "Merge",
+	Category = "Agent",
+	Icon = "branch",
+	Color = GREEN,
+	Width = 220,
+	Inputs = { { Name = "a", Type = "diff", Label = "review" }, { Name = "b", Type = "diff", Label = "visual" } },
+	Outputs = { { Name = "done", Type = "diff" } },
+})
+manager:DefineNode({
+	Id = "agent.notes",
+	Title = "Notes",
+	Category = "Log",
+	Icon = "flag",
+	Color = Color3.fromRGB(242, 120, 100),
+	Width = 220,
+	Inputs = { { Name = "notes", Type = "note" } },
+	Widgets = { { Kind = "Text", Key = "file", Caption = "File", Text = "notes.md" } },
+})
+
+-- The server built the pipeline on the template canvas; this manager adopts
+-- the player's copy of it, nodes and wires included.
+-- The copy's nodes arrive over a few frames.
+while manager:GetNode("merge") == nil do
+	task.wait()
+end
+
+manager.ValueChanged:Connect(function(node, key, value)
+	print(`NodeGraph example: {node.NodeId}.{key} = {value}`)
+end)
+
+-- --- the graph, run as it is edited ---------------------------------------------
+
 local result = Instance.new("TextLabel")
 result.Name = "Result"
-result.Position = UDim2.new(0, 24, 0, 474)
-result.Size = UDim2.new(0, 780, 0, 18)
+result.Position = UDim2.new(0, 16, 1, -50)
+result.Size = UDim2.new(1, -32, 0, 18)
 result.BackgroundTransparency = 1
 result.TextColor3 = Color3.new(1, 1, 1)
 result.TextSize = 12
 result.TextXAlignment = Enum.TextXAlignment.Left
 result.Parent = screen
 
--- A run reads the canvas edits made since the last one. The Bake node's job
--- advances one step of ten per run, so its bar fills over a few seconds and
--- repaints only when the value changes.
 local runner = NG.Runner.new(graph, "Tick")
 local baked = 0
 while canvas.Parent ~= nil do
+	-- The graph: a run reads the canvas edits made since the last one.
 	runner:Run()
 	local shown = {}
 	for _, node in graph:GetNodes() do
@@ -131,5 +235,6 @@ while canvas.Parent ~= nil do
 		bake.State = if baked < 10 then Enum.NodeState.Running else Enum.NodeState.Succeeded
 		bake.StatusText = if baked < 10 then `baking {baked * 10}%` else "baked"
 	end
+
 	task.wait(0.25)
 end

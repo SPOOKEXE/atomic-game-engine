@@ -271,11 +271,27 @@ namespace engine::script {
 			}
 		};
 
+		// How a node type draws on a canvas, from the presentation fields of
+		// its `DefineNode` spec. Empty text leaves what a script set alone.
+		struct NodeLook {
+			std::string Icon;
+			std::optional<core::Color3> Accent;
+			std::string Subtitle;
+			std::string Footer;
+			float Width = 0.0f;
+		};
+
 		struct RegistryObject {
 			ang::Registry Types = ang::Registry::WithScalars();
 			std::shared_ptr<Callbacks> Retained = std::make_shared<Callbacks>();
 			// The engine's own node types, which scripts read and do not extend.
 			bool Locked = false;
+			// Presentation by node type id, and port shape by value type.
+			std::unordered_map<std::string, NodeLook> Looks;
+			std::unordered_map<std::string, gui::NodePortShape> Shapes;
+			// Wire colours given to types that were already defined, such as
+			// the built-in scalars.
+			std::unordered_map<std::string, core::Color3> Wires;
 		};
 
 		struct GraphObject {
@@ -314,6 +330,11 @@ namespace engine::script {
 		struct ViewObject {
 			std::shared_ptr<GraphObject> Source;
 			std::unique_ptr<angview::View> Interaction;
+			// The runner whose outputs label the wires, once one has run.
+			std::weak_ptr<RunnerObject> Run;
+			// Each param widget as the last render wrote it, by "node\nparam",
+			// so a person's edit can be told from a graph edit.
+			std::unordered_map<std::string, gui::NodeCanvasWidget> RenderedParams;
 			// What the last render wrote, so canvas edits can be told from graph edits.
 			ecs::Entity Canvas;
 			std::unordered_map<std::string, core::Vector2> RenderedPositions;
@@ -618,6 +639,27 @@ namespace engine::script {
 				wire && wire->Tag == ValueTag::Color3) {
 				type.Wire = wire->Colour;
 			}
+			// The dot a port of this type draws on a canvas.
+			if (IsRecord(spec)) {
+				const std::string shape = FieldText(call, spec, "Shape");
+				if (shape == "Square") {
+					registry->Shapes[id] = gui::NodePortShape::Square;
+				} else if (shape == "Diamond") {
+					registry->Shapes[id] = gui::NodePortShape::Diamond;
+				} else if (shape == "Circle") {
+					registry->Shapes[id] = gui::NodePortShape::Circle;
+				} else if (!shape.empty()) {
+					call.Raise("NodeGraph: a type's Shape is Circle, Square or Diamond");
+				}
+			}
+			// A type that already exists, such as `number`, keeps its
+			// definition and takes the new look.
+			if (registry->Types.FindType(id) != nullptr) {
+				if (IsRecord(spec) && Field(spec, "Wire") != nullptr) {
+					registry->Wires[id] = type.Wire;
+				}
+				return;
+			}
 			const ang::RegistryResult result = registry->Types.DefineType(std::move(type));
 			if (!result.Ok) {
 				call.Raise(("NodeGraph: " + result.Error).c_str());
@@ -657,6 +699,11 @@ namespace engine::script {
 				if (const ScriptValue *fallback = Field(param, "Default")) {
 					entry.Default = ToGraphValue(*fallback, entry.Type);
 				}
+				for (const ScriptValue &choice : FieldList(call, param, "Choices")) {
+					if (choice.Tag == ValueTag::String) {
+						entry.Choices.push_back(choice.Text);
+					}
+				}
 				def.Params.push_back(std::move(entry));
 			}
 			for (const ScriptValue &route : FieldList(call, spec, "Bypass")) {
@@ -664,6 +711,17 @@ namespace engine::script {
 					def.Bypass.push_back({FieldText(call, route, "Input"), FieldText(call, route, "Output")});
 				}
 			}
+			// How the type draws on a canvas: icon, accent, subtitle, footer, width.
+			NodeLook look{
+				.Icon = FieldText(call, spec, "Icon"),
+				.Subtitle = FieldText(call, spec, "Subtitle"),
+				.Footer = FieldText(call, spec, "Footer"),
+				.Width = static_cast<float>(std::clamp(FieldNumber(spec, "Width", 0.0), 0.0, 2048.0)),
+			};
+			if (const ScriptValue *accent = Field(spec, "Color"); accent && accent->Tag == ValueTag::Color3) {
+				look.Accent = accent->Colour;
+			}
+			const std::string lookId = def.Id;
 			if (!call.IsNil(2)) {
 				const CallbackRef evaluate = call.RetainCallback(2);
 				registry->Retained->Held.push_back(evaluate);
@@ -728,6 +786,7 @@ namespace engine::script {
 			if (!result.Ok) {
 				call.Raise(("NodeGraph: " + result.Error).c_str());
 			}
+			registry->Looks[lookId] = std::move(look);
 		}
 
 		// --- graph ------------------------------------------------------------------------------
@@ -1700,6 +1759,7 @@ namespace engine::script {
 		void SetViewRun(ScriptCall &call) {
 			auto view = Find<ViewObject>(call, 0, "view");
 			auto runner = Find<RunnerObject>(call, 1, "runner");
+			view->Run = runner;
 			const ang::RunTimeline &timeline = runner->Run->Timeline();
 			view->Interaction->SetTimeline(timeline);
 			// The last run's own report carries failure notes; without one, the
@@ -1875,6 +1935,149 @@ namespace engine::script {
 			return {};
 		}
 
+		// The dot a port of `type` draws: the registry's choice for the type,
+		// then the theme's.
+		gui::NodePortShape PortShapeOf(const RegistryObject &types, const angview::Theme &theme, const ang::TypeId &type) {
+			if (const auto found = types.Shapes.find(type); found != types.Shapes.end()) {
+				return found->second;
+			}
+			switch (theme.ShapeFor(type)) {
+			case angview::PortShape::Circle:
+				return gui::NodePortShape::Circle;
+			case angview::PortShape::Square:
+				return gui::NodePortShape::Square;
+			case angview::PortShape::Diamond:
+				return gui::NodePortShape::Diamond;
+			}
+			return gui::NodePortShape::Circle;
+		}
+
+		// The widget that edits `param`, showing `value`. False for a param
+		// type no widget edits, such as a table.
+		bool ParamWidget(const ang::ParamDef &param, const ang::Value &value, gui::NodeCanvasWidget &out) {
+			out.Key = core::Name(param.Name);
+			out.Caption = param.Label.empty() ? param.Name : param.Label;
+			const std::string_view type = param.Type;
+			if (type == "number" || type == "int" || type == "float") {
+				const bool ranged = param.Maximum > param.Minimum;
+				out.Kind = param.Widget == "slider" || (ranged && param.Widget.empty()) ? gui::NodeWidgetKind::Slider
+																						: gui::NodeWidgetKind::Number;
+				out.Minimum = param.Minimum;
+				out.Maximum = param.Maximum;
+				out.Step = type == "int" ? 1.0 : 0.0;
+				out.Precision = type == "int" ? 0 : 2;
+				out.Value = value.AsNumber(0.0);
+				return true;
+			}
+			if (type == "bool") {
+				out.Kind = gui::NodeWidgetKind::Toggle;
+				out.Checked = value.AsNumber(0.0) != 0.0;
+				return true;
+			}
+			if (type == "string" || type == "name") {
+				const std::string *text = value.Get<std::string>();
+				const core::Name *name = value.Get<core::Name>();
+				out.Text = text != nullptr ? *text : name != nullptr ? std::string(name->Text()) : std::string{};
+				if (!param.Choices.empty() || param.Widget == "select") {
+					out.Kind = gui::NodeWidgetKind::Dropdown;
+					for (const std::string &choice : param.Choices) {
+						out.Options += (out.Options.empty() ? "" : "\n") + choice;
+					}
+				} else {
+					out.Kind = gui::NodeWidgetKind::Text;
+				}
+				return true;
+			}
+			if (type == "color3") {
+				out.Kind = gui::NodeWidgetKind::Color;
+				if (const core::Color3 *colour = value.Get<core::Color3>()) {
+					out.Color = *colour;
+				}
+				return true;
+			}
+			return false;
+		}
+
+		// Whether a person changed what `before` showed, and the param value
+		// the widget now holds.
+		bool ChangedParam(
+			const gui::NodeCanvasWidget &before, const gui::NodeCanvasWidget &now, const ang::ParamDef &param, ang::Value &out
+		) {
+			switch (now.Kind) {
+			case gui::NodeWidgetKind::Slider:
+			case gui::NodeWidgetKind::Number:
+				if (now.Value == before.Value) {
+					return false;
+				}
+				out = param.Type == "int" ? ang::Value(static_cast<int64_t>(std::llround(now.Value)))
+										  : ang::Value(now.Value).WithType(param.Type);
+				return true;
+			case gui::NodeWidgetKind::Toggle:
+				if (now.Checked == before.Checked) {
+					return false;
+				}
+				out = ang::Value(now.Checked);
+				return true;
+			case gui::NodeWidgetKind::Text:
+			case gui::NodeWidgetKind::Dropdown:
+				if (now.Text == before.Text) {
+					return false;
+				}
+				out = param.Type == "name" ? ang::Value(core::Name(now.Text)) : ang::Value(now.Text);
+				return true;
+			case gui::NodeWidgetKind::Color:
+				if (now.Color == before.Color) {
+					return false;
+				}
+				out = ang::Value(now.Color);
+				return true;
+			}
+			return false;
+		}
+
+		// A value as the short text a wire's tag shows.
+		std::string ShortValue(const ang::Value &value) {
+			constexpr size_t MOST = 24;
+			char text[96];
+			const auto number = [&](double number) {
+				std::snprintf(text, sizeof(text), "%.4g", number);
+				return std::string(text);
+			};
+			return std::visit(
+				[&](const auto &held) -> std::string {
+					using Held = std::decay_t<decltype(held)>;
+					if constexpr (std::is_same_v<Held, std::monostate>) {
+						return {};
+					} else if constexpr (std::is_same_v<Held, bool>) {
+						return held ? "true" : "false";
+					} else if constexpr (std::is_same_v<Held, int64_t> || std::is_same_v<Held, double>) {
+						return number(static_cast<double>(held));
+					} else if constexpr (std::is_same_v<Held, std::string>) {
+						return held.size() > MOST ? held.substr(0, MOST - 3) + "..." : held;
+					} else if constexpr (std::is_same_v<Held, core::Name>) {
+						return std::string(held.Text());
+					} else if constexpr (std::is_same_v<Held, core::Vector2>) {
+						return "(" + number(held.X) + ", " + number(held.Y) + ")";
+					} else if constexpr (std::is_same_v<Held, core::Vector3>) {
+						return "(" + number(held.X) + ", " + number(held.Y) + ", " + number(held.Z) + ")";
+					} else if constexpr (std::is_same_v<Held, core::Color3>) {
+						std::snprintf(
+							text,
+							sizeof(text),
+							"#%02X%02X%02X",
+							static_cast<int>(std::lround(std::clamp(held.R, 0.0f, 1.0f) * 255.0f)),
+							static_cast<int>(std::lround(std::clamp(held.G, 0.0f, 1.0f) * 255.0f)),
+							static_cast<int>(std::lround(std::clamp(held.B, 0.0f, 1.0f) * 255.0f))
+						);
+						return text;
+					} else {
+						return std::string(value.TypeName());
+					}
+				},
+				value.Raw()
+			);
+		}
+
 		// Takes the canvas edits made since the last render into the graph:
 		// moved nodes, nodes a player removed or copied, wires a player made
 		// and wires a player removed.
@@ -1932,6 +2135,23 @@ namespace engine::script {
 					 gui::ValidateNodeCanvasBypass(store, child) == gui::NodeBypassResult::Valid)) {
 					document.Apply(ang::edit::SetBypass{id, bypass});
 				}
+				// A param a person set on one of the node's widgets.
+				const auto definition =
+					held != nullptr ? view.Source->Types->Types.FindNode(held->Def) : nullptr;
+				store.EachChild(child, [&](ecs::Entity part) {
+					const gui::NodeCanvasWidget *widget = store.Get<gui::NodeCanvasWidget>(part);
+					if (widget == nullptr || widget->Editing || definition == nullptr) {
+						return;
+					}
+					const std::string param(widget->Key.Text());
+					const ang::ParamDef *declared = definition->FindParam(param);
+					const auto before = view.RenderedParams.find(id + "\n" + param);
+					ang::Value value;
+					if (declared != nullptr && before != view.RenderedParams.end() &&
+						ChangedParam(before->second, *widget, *declared, value)) {
+						document.Apply(ang::edit::SetParam{id, param, std::move(value)});
+					}
+				});
 			});
 			for (const auto &[id, position] : view.RenderedPositions) {
 				if (!onCanvasNodes.contains(id) && document.FindNode(id) != nullptr) {
@@ -2003,31 +2223,6 @@ namespace engine::script {
 			return gui::NodeState::Idle;
 		}
 
-		// A small label inside a node, transparent, in the theme's dim text.
-		void Caption(
-			ecs::Store &store,
-			ecs::Entity label,
-			core::Vector2 position,
-			core::Vector2 size,
-			const std::string &text,
-			const angview::Theme &theme,
-			gui::TextXAlignment alignment,
-			bool dim
-		) {
-			Box(store, label, position, size);
-			Fill(store, label, angview::Rgba{0, 0, 0, 0}, angview::Rgba{0, 0, 0, 0}, 0);
-			gui::Label state =
-				store.Get<gui::Label>(label) != nullptr ? *store.Get<gui::Label>(label) : gui::Label{};
-			state.Text = text;
-			const angview::Rgba &colour = dim ? theme.TextDim : theme.Text;
-			state.Color = {colour.R, colour.G, colour.B};
-			state.Size =
-				static_cast<int32_t>(std::lround(theme.FontSize * theme.FontScale * (dim ? 0.85f : 1.0f)));
-			state.XAlignment = alignment;
-			state.Truncate = gui::TextTruncate::AtEnd;
-			store.Set(label, state);
-		}
-
 		// Writes the graph onto a NodeCanvas as its nodes, ports and links,
 		// coloured by the view's theme; stale children are removed. A node
 		// carries its def as its `NodeType`, a header with its title, a label
@@ -2073,9 +2268,39 @@ namespace engine::script {
 					state.BypassOutput =
 						routed ? core::Name(definition->Bypass.front().Output) : core::Name{};
 				}
-				state.MinimumSize = size;
+				// The node lays itself out in rows: header, ports, a widget per
+				// param, progress and footer. Its height comes from those.
+				state.MinimumSize = core::Vector2{80.0f, 48.0f};
 				state.Resizable = false;
+				state.InputLayout = gui::InputPortLayout::Rows;
 				store.Set(entity, state);
+				const NodeLook *look = nullptr;
+				if (instance != nullptr) {
+					const auto found = view.Source->Types->Looks.find(instance->Def);
+					look = found != view.Source->Types->Looks.end() ? &found->second : nullptr;
+				}
+				if (gui::Element *element = store.GetMutable<gui::Element>(entity)) {
+					element->Size.X.Offset = look != nullptr && look->Width > 0.0f ? look->Width : theme.CanvasNodeWidth;
+				}
+				gui::NodeCanvasNodeStyle style = store.Get<gui::NodeCanvasNodeStyle>(entity) != nullptr
+													 ? *store.Get<gui::NodeCanvasNodeStyle>(entity)
+													 : gui::NodeCanvasNodeStyle{};
+				style.Accent = look != nullptr && look->Accent ? *look->Accent
+															   : core::Color3{theme.Accent.R, theme.Accent.G, theme.Accent.B};
+				style.TitleColor = core::Color3{theme.Text.R, theme.Text.G, theme.Text.B};
+				style.CornerRadius = theme.CanvasCornerRadius;
+				style.ShowHeader = theme.ShowHeaders;
+				style.Collapsed = instance != nullptr && instance->Collapsed;
+				if (look != nullptr && !look->Icon.empty()) {
+					style.Icon = look->Icon;
+				}
+				if (look != nullptr && !look->Subtitle.empty()) {
+					style.Subtitle = look->Subtitle;
+				}
+				if (look != nullptr && !look->Footer.empty()) {
+					style.Footer = look->Footer;
+				}
+				store.Set(entity, style);
 				if (instance != nullptr) {
 					const std::string params = ParamsText(*instance);
 					ecs::AttributeValue held;
@@ -2112,28 +2337,12 @@ namespace engine::script {
 					store.Set(entity, shown);
 				}
 
-				const ecs::Entity header = ChildNamed(store, entity, "Header", "Frame");
-				Box(store, header, {0.0f, 0.0f}, {size.X, theme.HeaderHeight});
-				const angview::Rgba headerColour =
-					theme.ShowHeaders ? theme.NodeHeader : angview::Rgba{0, 0, 0, 0};
-				Fill(store, header, headerColour, headerColour, 0);
-				Caption(
-					store,
-					ChildNamed(store, entity, "Title", "TextLabel"),
-					{theme.NodePadding, 0.0f},
-					{size.X - theme.NodePadding * 2.0f, theme.HeaderHeight},
-					node.Title,
-					theme,
-					gui::TextXAlignment::Left,
-					false
-				);
-
-				std::unordered_set<std::string> ports;
+				std::unordered_set<std::string> generated;
 				for (const auto *list : {&node.Inputs, &node.Outputs}) {
 					for (const angview::PortLayout &port : *list) {
 						const bool input = port.Dir == ang::Direction::Input;
 						const std::string name = (input ? "in:" : "out:") + port.Name;
-						ports.insert(name);
+						generated.insert(name);
 						const ecs::Entity portEntity = ChildNamed(store, entity, name, "NodeCanvasPort");
 						const float radius = theme.PortRadius;
 						const core::Vector2 centre = port.Centre - node.Bounds.Min;
@@ -2142,52 +2351,63 @@ namespace engine::script {
 							centre - core::Vector2{radius, radius},
 							{radius * 2.0f, radius * 2.0f});
 						const ang::DataType *type = view.Source->Types->Types.FindType(port.Type);
-						const angview::Rgba colour = type != nullptr && port.Type != ang::ANY_TYPE
+						const auto restyled = view.Source->Types->Wires.find(port.Type);
+						const angview::Rgba colour = restyled != view.Source->Types->Wires.end()
+														 ? angview::FromColor3(restyled->second)
+													 : type != nullptr && port.Type != ang::ANY_TYPE
 														 ? angview::FromColor3(type->Wire)
 														 : theme.WireFallback;
 						Fill(store, portEntity, colour, colour, 0);
 						if (gui::Element *element = store.GetMutable<gui::Element>(portEntity)) {
 							element->Active = true;
 						}
-						if (theme.DefaultPortShape == angview::PortShape::Circle) {
-							const ecs::Entity round = ChildNamed(store, portEntity, "Round", "UICorner");
-							store.Set(round, gui::Corner{core::UDim{0.5f, 0.0f}});
-						}
-						store.Set(
-							portEntity,
-							gui::NodeCanvasPort{
-								core::Name(port.Name),
-								core::Name(port.Type),
-								input ? gui::NodePortDirection::Input : gui::NodePortDirection::Output
-							}
-						);
-						// The port's name beside it, inside the node.
-						const float labelWidth = size.X * 0.5f - radius - theme.NodePadding;
-						const core::Vector2 labelAt =
-							input
-								? core::Vector2{centre.X + radius + 4.0f, centre.Y - theme.RowHeight * 0.5f}
-								: core::Vector2{
-									  centre.X - radius - 4.0f - labelWidth, centre.Y - theme.RowHeight * 0.5f
-								  };
-						ports.insert("label:" + name);
-						Caption(
-							store,
-							ChildNamed(store, entity, "label:" + name, "TextLabel"),
-							labelAt,
-							{labelWidth, theme.RowHeight},
-							port.Name,
-							theme,
-							input ? gui::TextXAlignment::Left : gui::TextXAlignment::Right,
-							true
-						);
+						gui::NodeCanvasPort described = store.Get<gui::NodeCanvasPort>(portEntity) != nullptr
+															? *store.Get<gui::NodeCanvasPort>(portEntity)
+															: gui::NodeCanvasPort{};
+						described.Id = core::Name(port.Name);
+						described.ValueType = core::Name(port.Type);
+						described.Direction = input ? gui::NodePortDirection::Input : gui::NodePortDirection::Output;
+						store.Set(portEntity, described);
+						gui::NodeCanvasPortStyle portStyle;
+						portStyle.Label = port.Name;
+						portStyle.Shape = PortShapeOf(*view.Source->Types, theme, port.Type);
+						store.Set(portEntity, portStyle);
 					}
 				}
+
+				// A widget per param the canvas can edit, in declaration order.
+				if (instance != nullptr) {
+					if (const auto definition = view.Source->Types->Types.FindNode(instance->Def)) {
+						for (const ang::ParamDef &param : definition->Params) {
+							gui::NodeCanvasWidget shown;
+							const auto held = instance->Params.find(param.Name);
+							if (!ParamWidget(param, held != instance->Params.end() ? held->second : param.Default, shown)) {
+								continue;
+							}
+							const std::string name = "param:" + param.Name;
+							generated.insert(name);
+							const ecs::Entity widget = ChildNamed(store, entity, name, "NodeCanvasWidget");
+							const gui::NodeCanvasWidget *current = store.Get<gui::NodeCanvasWidget>(widget);
+							// An edit in progress keeps its field until it commits.
+							if (current != nullptr && current->Editing) {
+								continue;
+							}
+							store.Set(widget, shown);
+							view.RenderedParams[node.Id + "\n" + param.Name] = shown;
+						}
+					}
+				}
+
+				// What earlier renders made and the graph no longer has goes,
+				// with the header and labels views drew before nodes drew their own.
 				std::vector<ecs::Entity> stale;
 				store.EachChild(entity, [&](ecs::Entity child) {
 					const auto *name = store.Get<ecs::InstanceName>(child);
-					const bool generated = store.Get<gui::NodeCanvasPort>(child) != nullptr ||
-										   (name != nullptr && name->Value.Text().starts_with("label:"));
-					if (generated && (name == nullptr || !ports.contains(std::string(name->Value.Text())))) {
+					const std::string_view text = name != nullptr ? name->Value.Text() : std::string_view{};
+					const bool made = store.Get<gui::NodeCanvasPort>(child) != nullptr ||
+									  store.Get<gui::NodeCanvasWidget>(child) != nullptr;
+					const bool legacy = text == "Header" || text == "Title" || text.starts_with("label:");
+					if (legacy || (made && !generated.contains(std::string(text)))) {
 						stale.push_back(child);
 					}
 				});
@@ -2240,12 +2460,27 @@ namespace engine::script {
 					document, view.Source->Types->Types, wire.FromNode, wire.FromPort, ang::Direction::Output
 				);
 				const ang::DataType *data = view.Source->Types->Types.FindType(type);
+				const auto restyled = view.Source->Types->Wires.find(type);
 				state.LineColor =
-					data != nullptr && type != ang::ANY_TYPE
+					restyled != view.Source->Types->Wires.end() ? restyled->second
+					: data != nullptr && type != ang::ANY_TYPE
 						? data->Wire
 						: core::Color3{theme.WireFallback.R, theme.WireFallback.G, theme.WireFallback.B};
 				state.LineThickness = theme.WireWidth;
 				store.Set(entity, state);
+				// The route the theme draws, and the value the last run sent
+				// down the wire as its tag.
+				gui::NodeCanvasLinkStyle look = store.Get<gui::NodeCanvasLinkStyle>(entity) != nullptr
+													? *store.Get<gui::NodeCanvasLinkStyle>(entity)
+													: gui::NodeCanvasLinkStyle{};
+				look.Route = theme.Wires == angview::WireStyle::Straight	   ? gui::NodeLinkRoute::Straight
+							 : theme.Wires == angview::WireStyle::Orthogonal ? gui::NodeLinkRoute::Orthogonal
+																			 : gui::NodeLinkRoute::Bezier;
+				if (const std::shared_ptr<RunnerObject> runner = view.Run.lock()) {
+					const ang::Value *sent = runner->Run->Output(wire.FromNode, wire.FromPort);
+					look.ValueText = sent != nullptr ? ShortValue(*sent) : std::string{};
+				}
+				store.Set(entity, look);
 			};
 			const auto links = document.Links();
 			for (const auto &[entity, index] : kept) {
@@ -2422,6 +2657,61 @@ namespace engine::script {
 			call.ReturnBoolean(false);
 		}
 
+		// `Service:SpliceInserted(view, node, link)`: puts `node` into the wire
+		// a canvas link instance names, from the wire's source into the node's
+		// first input that takes it and from its first output that fits into
+		// the wire's destination. The wire goes; if neither half can be made it
+		// stays. Returns whether anything changed.
+		void SpliceInserted(ScriptCall &call) {
+			auto view = Find<ViewObject>(call, 0, "view");
+			GraphObject &graph = *view->Source;
+			const std::string node = call.AsBoundedString(1, 128);
+			const gui::NodeCanvasLink *wire = call.World().Get<gui::NodeCanvasLink>(call.AsInstance(2));
+			const ang::NodeInstance *instance = graph.Document.FindNode(node);
+			if (wire == nullptr || instance == nullptr || graph.ReadOnly) {
+				call.ReturnBoolean(false);
+				return;
+			}
+			const ang::Link old{
+				std::string(wire->FromNode.Text()),
+				std::string(wire->FromPort.Text()),
+				std::string(wire->ToNode.Text()),
+				std::string(wire->ToPort.Text())
+			};
+			const auto links = graph.Document.Links();
+			if (std::find(links.begin(), links.end(), old) == links.end()) {
+				call.ReturnBoolean(false);
+				return;
+			}
+			graph.Document.Apply(ang::edit::RemoveLink{old});
+			const auto first = [&](ang::Direction direction, auto make) -> std::optional<ang::Link> {
+				for (const ang::PortDef &port :
+					 angview::PortsOf(graph.Document, graph.Types->Types, *graph.Document.FindNode(node), direction)) {
+					const ang::Link candidate = make(port.Name);
+					if (ang::CheckNewLink(graph.Document, graph.Types->Types, candidate).Ok) {
+						return candidate;
+					}
+				}
+				return std::nullopt;
+			};
+			const auto in = first(ang::Direction::Input, [&](const std::string &port) {
+				return ang::Link{old.FromNode, old.FromPort, node, port};
+			});
+			if (in) {
+				graph.Document.Apply(ang::edit::AddLink{*in});
+			}
+			const auto out = first(ang::Direction::Output, [&](const std::string &port) {
+				return ang::Link{node, port, old.ToNode, old.ToPort};
+			});
+			if (out) {
+				graph.Document.Apply(ang::edit::AddLink{*out});
+			}
+			if (!in && !out) {
+				graph.Document.Apply(ang::edit::AddLink{old});
+			}
+			call.ReturnBoolean(in || out);
+		}
+
 		void SyncView(ScriptCall &call) {
 			auto view = Find<ViewObject>(call, 0, "view");
 			Pull(*view, call.World());
@@ -2437,11 +2727,20 @@ namespace engine::script {
 			StateOf(call).Objects.erase(static_cast<uint32_t>(call.AsNumber(0)));
 		}
 
+		// `Service:IconNames()`: the built-in icons a canvas node's Icon may name.
+		void IconNames(ScriptCall &call) {
+			ScriptValue names(ValueTag::Array);
+			for (const std::string_view name : gui::NodeCanvasIconNames()) {
+				names.Items.push_back(Text(name));
+			}
+			call.ReturnValue(names);
+		}
+
 		void Count(ScriptCall &call) {
 			call.ReturnNumber(static_cast<double>(StateOf(call).Objects.size()));
 		}
 
-		constexpr std::array<ServiceMethod, 57> METHODS{{
+		constexpr std::array<ServiceMethod, 59> METHODS{{
 			{"CreateRegistry", CreateRegistry},
 			{"DefineType", DefineType},
 			{"DefineNode", DefineNode},
@@ -2493,6 +2792,8 @@ namespace engine::script {
 			{"RenderView", RenderView},
 			{"InsertMatches", InsertMatches},
 			{"LinkInserted", LinkInserted},
+			{"IconNames", IconNames},
+			{"SpliceInserted", SpliceInserted},
 			{"SyncView", SyncView},
 			{"ResetView", ResetView},
 			{"Destroy", Destroy},

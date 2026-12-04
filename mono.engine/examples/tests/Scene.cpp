@@ -813,14 +813,17 @@ TEST_CASE("the node graph scene drags nodes, pans and pulls wires", "[examples][
 
 	const float before = store.Get<engine::gui::Element>(add)->Position.X.Offset;
 	const Vector2 grab = centre(add) + Vector2{0.0f, 30.0f};
+	// The scene's canvas is zoomed, so screen travel is divided by its zoom.
+	const float zoom = store.Get<engine::gui::NodeCanvas>(canvas)->Zoom;
 	drag(grab, grab + Vector2{60.0f, 0.0f});
-	CHECK(store.Get<engine::gui::Element>(add)->Position.X.Offset == Approx(before + 60.0f));
+	CHECK(store.Get<engine::gui::Element>(add)->Position.X.Offset == Approx(before + 60.0f / zoom));
 
 	const auto *frame = store.Get<engine::gui::Resolved>(canvas);
 	const Vector2 empty = frame->AbsolutePosition + frame->AbsoluteSize - Vector2{20.0f, 20.0f};
+	const Vector2 panned = store.Get<engine::gui::NodeCanvas>(canvas)->Pan;
 	drag(empty, empty - Vector2{50.0f, 30.0f});
-	CHECK(store.Get<engine::gui::NodeCanvas>(canvas)->Pan.X == Approx(50.0f));
-	CHECK(store.Get<engine::gui::NodeCanvas>(canvas)->Pan.Y == Approx(30.0f));
+	CHECK(store.Get<engine::gui::NodeCanvas>(canvas)->Pan.X == Approx(panned.X + 50.0f / zoom));
+	CHECK(store.Get<engine::gui::NodeCanvas>(canvas)->Pan.Y == Approx(panned.Y + 30.0f / zoom));
 
 	// Cut the wire from Add to Scale, then pull it again from port to port.
 	std::vector<Entity> links;
@@ -851,7 +854,7 @@ TEST_CASE("the node graph scene drags nodes, pans and pulls wires", "[examples][
 	REQUIRE(engine::gui::NodeCanvasLinks(store, canvas, links) == 6);
 }
 
-TEST_CASE("the node graph scene draws a script graph two ways", "[examples][scene][gui][nodecanvas]") {
+TEST_CASE("the node graph scene draws a script graph with the built-in look", "[examples][scene][gui][nodecanvas]") {
 	Store store("node_graph_scene");
 	Scheduler systems;
 	std::string error;
@@ -867,15 +870,25 @@ TEST_CASE("the node graph scene draws a script graph two ways", "[examples][scen
 	});
 	CHECK(nodes == 7);
 	CHECK(links == 6);
-	// The Dark theme paints the canvas true black, and the view names each
-	// node's def and draws a label per port.
+	// The Dark theme paints the canvas true black. The view names each node's
+	// def, lays it out in rows with its type's icon, labels each port, and
+	// gives each param a widget.
 	const auto *background = store.Get<engine::gui::Background>(canvas);
 	REQUIRE(background != nullptr);
 	CHECK(background->Color == engine::core::Color3{0.0f, 0.0f, 0.0f});
 	const Entity add = store.FindFirstChild(canvas, "add");
 	REQUIRE(add != engine::ecs::NULL_ENTITY);
 	CHECK(store.Get<engine::gui::NodeCanvasNode>(add)->Type == engine::core::Name("math.add"));
-	CHECK(store.FindFirstChild(add, "label:in:a") != engine::ecs::NULL_ENTITY);
+	CHECK(store.Get<engine::gui::NodeCanvasNode>(add)->InputLayout == engine::gui::InputPortLayout::Rows);
+	CHECK(store.Get<engine::gui::NodeCanvasNodeStyle>(add)->Icon == "math");
+	const Entity portA = store.FindFirstChild(add, "in:a");
+	REQUIRE(portA != engine::ecs::NULL_ENTITY);
+	CHECK(store.Get<engine::gui::NodeCanvasPortStyle>(portA)->Label == "a");
+	const Entity format = store.FindFirstChild(canvas, "format");
+	REQUIRE(format != engine::ecs::NULL_ENTITY);
+	const Entity style = store.FindFirstChild(format, "param:style");
+	REQUIRE(style != engine::ecs::NULL_ENTITY);
+	CHECK(store.Get<engine::gui::NodeCanvasWidget>(style)->Kind == engine::gui::NodeWidgetKind::Dropdown);
 	// The Divide node divides by zero, so its run failed and says why.
 	const Entity divide = store.FindFirstChild(canvas, "divide");
 	REQUIRE(divide != engine::ecs::NULL_ENTITY);
@@ -883,11 +896,8 @@ TEST_CASE("the node graph scene draws a script graph two ways", "[examples][scen
 	REQUIRE(status != nullptr);
 	CHECK(status->State == engine::gui::NodeState::Failed);
 	CHECK(status->Text.find("divide by zero") != std::string::npos);
-	const Entity painted = FirstElement(store, "PaintedGraph");
-	REQUIRE(painted != engine::ecs::NULL_ENTITY);
-	size_t boxes = 0;
-	store.EachChild(painted, [&](Entity) { ++boxes; });
-	CHECK(boxes > 2);
+	// The canvas the client half builds its agent pipeline on.
+	CHECK(FirstElement(store, "AgentGraph") != engine::ecs::NULL_ENTITY);
 }
 
 TEST_CASE("the gui containment names match the services scene installs", "[examples][scene][gui]") {

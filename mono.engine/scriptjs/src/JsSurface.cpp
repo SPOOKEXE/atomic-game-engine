@@ -1580,8 +1580,9 @@ namespace engine::script {
 			}
 
 			case gui::EventKind::NodeInsertRequested: {
-				// The Luau pump's five: node position, pointer, then the port or null.
-				JSValue arguments[5]{
+				// The Luau pump's six: node position, pointer, the port or null,
+				// then the wire whose `+` was pressed or null.
+				JSValue arguments[6]{
 					JS_NewFloat64(context, event.Local.X),
 					JS_NewFloat64(context, event.Local.Y),
 					JS_NewFloat64(context, event.Position.X),
@@ -1589,9 +1590,13 @@ namespace engine::script {
 					event.Port != ecs::NULL_ENTITY && InstanceAlive(*bound.World, event.Port)
 						? MakeJsInstance(context, event.Port)
 						: JS_NULL,
+					event.Link != ecs::NULL_ENTITY && InstanceAlive(*bound.World, event.Link)
+						? MakeJsInstance(context, event.Link)
+						: JS_NULL,
 				};
-				note(FireJsSignal(context, SignalKind::GuiNodeInsertRequested, event.Instance, 5, arguments));
+				note(FireJsSignal(context, SignalKind::GuiNodeInsertRequested, event.Instance, 6, arguments));
 				JS_FreeValue(context, arguments[4]);
+				JS_FreeValue(context, arguments[5]);
 				break;
 			}
 

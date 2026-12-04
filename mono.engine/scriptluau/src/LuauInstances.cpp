@@ -1145,7 +1145,8 @@ namespace engine::script {
 
 			case gui::EventKind::NodeInsertRequested: {
 				// Where the node goes in the canvas's node coordinates, the
-				// pointer, then the port a dropped wire came from or nil.
+				// pointer, the port a dropped wire came from or nil, then the
+				// wire whose `+` was pressed or nil.
 				lua_pushnumber(state, event.Local.X);
 				lua_pushnumber(state, event.Local.Y);
 				lua_pushnumber(state, event.Position.X);
@@ -1155,7 +1156,12 @@ namespace engine::script {
 				} else {
 					lua_pushnil(state);
 				}
-				note(FireSignal(state, SignalKind::GuiNodeInsertRequested, event.Instance, 5));
+				if (event.Link != ecs::NULL_ENTITY && InstanceAlive(*context.World, event.Link)) {
+					PushInstance(state, event.Link);
+				} else {
+					lua_pushnil(state);
+				}
+				note(FireSignal(state, SignalKind::GuiNodeInsertRequested, event.Instance, 6));
 				break;
 			}
 

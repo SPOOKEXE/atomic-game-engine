@@ -123,13 +123,13 @@ TEST_CASE("the pending wire is drawn while it is pulled", "[gui][nodecanvas][ges
 	scene.Request.Wire = scene.Route.NodeWire();
 	scene.List.Rebuild(scene.Data, scene.Request);
 	// White curve pieces sourced from the canvas, ending at the pointer. The
-	// grid's dots are white too, and round.
+	// grid's dots are white too, and faint.
 	size_t pieces = 0;
 	float reach = 0.0f;
 	for (const DrawCommand &command : scene.List.Commands().Commands) {
 		if (command.Source == scene.Canvas && command.Kind == DrawKind::Rectangle &&
 			command.Tint == engine::core::Color3{1.0f, 1.0f, 1.0f} && command.Bounds.Height() < 4.0f &&
-			command.CornerRadius == 0.0f) {
+			command.Transparency < 0.5f) {
 			pieces++;
 			reach = std::max(reach, command.Bounds.Max.X);
 		}

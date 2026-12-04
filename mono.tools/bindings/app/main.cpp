@@ -1153,11 +1153,12 @@ declare extern type FocusLostSignal with
 end
 
 -- `nodeCanvas.InsertRequested`: where a new node goes in the canvas's node
--- coordinates, where the pointer is, and the port a dropped wire came from or
--- nil. The canvas asks; the script decides what to insert.
+-- coordinates, where the pointer is, the port a dropped wire came from or nil,
+-- and the wire whose `+` was pressed or nil. The canvas asks; the script
+-- decides what to insert.
 declare extern type NodeInsertSignal with
-	function Connect(self, handler: (x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort?) -> ()): RBXScriptConnection
-	function Once(self, handler: (x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort?) -> ()): RBXScriptConnection
+	function Connect(self, handler: (x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort?, link: NodeCanvasLink?) -> ()): RBXScriptConnection
+	function Once(self, handler: (x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort?, link: NodeCanvasLink?) -> ()): RBXScriptConnection
 end
 
 -- --- queries ---------------------------------------------------------------
@@ -2053,6 +2054,51 @@ export type NodeGraphView = {
 	Refresh: (self: NodeGraphView) -> (),
 	Destroy: (self: NodeGraphView) -> (),
 }
+export type NodeGraphEvent<T...> = {
+	Connect: (self: NodeGraphEvent<T...>, handler: (T...) -> ()) -> { Connected: boolean, Disconnect: (self: any) -> () },
+	Once: (self: NodeGraphEvent<T...>, handler: (T...) -> ()) -> { Connected: boolean, Disconnect: (self: any) -> () },
+}
+-- Templates and a live graph of built-in NodeCanvas instances on one canvas.
+-- Template specs and status, style and link tables are documented in
+-- NodeGraphPrelude.cpp beside each member.
+export type NodeGraphManager = {
+	read Canvas: NodeCanvas,
+	NodeAdded: NodeGraphEvent<NodeCanvasNode>,
+	NodeRemoved: NodeGraphEvent<string>,
+	Linked: NodeGraphEvent<NodeCanvasLink>,
+	Unlinked: NodeGraphEvent<string, string, string, string>,
+	ValueChanged: NodeGraphEvent<NodeCanvasNode, string, any>,
+	InsertRequested: NodeGraphEvent<Vector2, NodeCanvasPort?, NodeCanvasLink?>,
+	DefineType: (self: NodeGraphManager, id: string, spec: { [string]: any }?) -> (),
+	DefineNode: (self: NodeGraphManager, spec: { [string]: any }) -> (),
+	GetTemplates: (self: NodeGraphManager) -> { { [string]: any } },
+	AddNode: (self: NodeGraphManager, template: string, position: Vector2?, id: string?) -> NodeCanvasNode,
+	GetNode: (self: NodeGraphManager, id: string) -> NodeCanvasNode?,
+	GetNodes: (self: NodeGraphManager) -> { NodeCanvasNode },
+	RemoveNode: (self: NodeGraphManager, node: string | NodeCanvasNode) -> (),
+	Connect: (self: NodeGraphManager, from: string | NodeCanvasNode, fromPort: string, to: string | NodeCanvasNode, toPort: string) -> NodeCanvasLink,
+	Disconnect: (self: NodeGraphManager, link: NodeCanvasLink) -> (),
+	GetLinks: (self: NodeGraphManager) -> { NodeCanvasLink },
+	GetLinksOf: (self: NodeGraphManager, node: string | NodeCanvasNode) -> { NodeCanvasLink },
+	GetPort: (self: NodeGraphManager, node: string | NodeCanvasNode, name: string, direction: (string | Enum_NodePortDirection)?) -> NodeCanvasPort?,
+	GetValue: (self: NodeGraphManager, node: string | NodeCanvasNode, key: string) -> any,
+	SetValue: (self: NodeGraphManager, node: string | NodeCanvasNode, key: string, value: any) -> (),
+	GetValues: (self: NodeGraphManager, node: string | NodeCanvasNode) -> { [string]: any },
+	SetStatus: (self: NodeGraphManager, node: string | NodeCanvasNode, status: { [string]: any }) -> (),
+	StyleNode: (self: NodeGraphManager, node: string | NodeCanvasNode, style: { [string]: any }) -> (),
+	StyleLink: (self: NodeGraphManager, link: NodeCanvasLink, style: { [string]: any }) -> (),
+	SetLinkValue: (self: NodeGraphManager, link: NodeCanvasLink, value: any) -> (),
+	SetOutputValue: (self: NodeGraphManager, node: string | NodeCanvasNode, port: string, value: any) -> (),
+	AddWaypoint: (self: NodeGraphManager, link: NodeCanvasLink, position: Vector2, showValue: boolean?) -> NodeCanvasWaypoint,
+	GetWaypoints: (self: NodeGraphManager, link: NodeCanvasLink) -> { NodeCanvasWaypoint },
+	OpenPalette: (self: NodeGraphManager, at: Vector2, screen: Vector2, port: NodeCanvasPort?, link: NodeCanvasLink?) -> (),
+	ClosePalette: (self: NodeGraphManager) -> (),
+	Splice: (self: NodeGraphManager, node: string | NodeCanvasNode, link: NodeCanvasLink) -> boolean,
+	Serialize: (self: NodeGraphManager) -> { [string]: any },
+	Load: (self: NodeGraphManager, data: { [string]: any }) -> (),
+	Clear: (self: NodeGraphManager) -> (),
+	Destroy: (self: NodeGraphManager) -> (),
+}
 declare NodeGraph: {
 	Registry: { new: () -> NodeGraphRegistry },
 	Graph: {
@@ -2068,6 +2114,8 @@ declare NodeGraph: {
 	},
 	Runner: { new: (graph: NodeGraphGraph, domain: string?) -> NodeGraphRunner },
 	View: { new: (graph: NodeGraphGraph, options: { [string]: any }?) -> NodeGraphView },
+	Manager: { new: (canvas: NodeCanvas, options: { Palette: boolean? }?) -> NodeGraphManager },
+	Icons: { string },
 	Themes: { string },
 	Domains: { string },
 	ImageKinds: () -> { NodeGraphImageKind },
@@ -2127,7 +2175,9 @@ declare extern type NodeGraphService with
 	function ResetView(self, view: NodeGraphHandle): ()
 	function InsertMatches(self, view: NodeGraphHandle, filter: string?, port: Instance?): { { Id: string, Label: string } }
 	function LinkInserted(self, view: NodeGraphHandle, node: string, port: Instance?): boolean
+	function SpliceInserted(self, view: NodeGraphHandle, node: string, link: Instance): boolean
 	function Destroy(self, handle: NodeGraphHandle): ()
+	function IconNames(self): { string }
 	function ObjectCount(self): number
 	function ThemeNames(self): { string }
 	function Domains(self): { string }
@@ -4338,8 +4388,8 @@ declare interface FocusLostSignal {
 
 // `nodeCanvas.InsertRequested`. See the Luau half for the arguments.
 declare interface NodeInsertSignal {
-	Connect(handler: (x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort | undefined) => void): RBXScriptConnection;
-	Once(handler: (x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort | undefined) => void): RBXScriptConnection;
+	Connect(handler: (x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort | undefined, link: NodeCanvasLink | undefined) => void): RBXScriptConnection;
+	Once(handler: (x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort | undefined, link: NodeCanvasLink | undefined) => void): RBXScriptConnection;
 	Equals(other: NodeInsertSignal): boolean;
 }
 
@@ -5266,11 +5316,57 @@ declare class NodeGraphView {
 	Refresh(): void;
 	Destroy(): void;
 }
+declare interface NodeGraphEvent<T extends any[]> {
+	Connect(handler: (...args: T) => void): { Connected: boolean; Disconnect(): void };
+	Once(handler: (...args: T) => void): { Connected: boolean; Disconnect(): void };
+}
+// Templates and a live graph of built-in NodeCanvas instances on one canvas.
+declare class NodeGraphManager {
+	constructor(canvas: NodeCanvas, options?: { Palette?: boolean });
+	readonly Canvas: NodeCanvas;
+	readonly NodeAdded: NodeGraphEvent<[NodeCanvasNode]>;
+	readonly NodeRemoved: NodeGraphEvent<[string]>;
+	readonly Linked: NodeGraphEvent<[NodeCanvasLink]>;
+	readonly Unlinked: NodeGraphEvent<[string, string, string, string]>;
+	readonly ValueChanged: NodeGraphEvent<[NodeCanvasNode, string, any]>;
+	readonly InsertRequested: NodeGraphEvent<[Vector2, NodeCanvasPort | undefined, NodeCanvasLink | undefined]>;
+	DefineType(id: string, spec?: Record<string, any>): void;
+	DefineNode(spec: Record<string, any>): void;
+	GetTemplates(): Record<string, any>[];
+	AddNode(template: string, position?: Vector2, id?: string): NodeCanvasNode;
+	GetNode(id: string): NodeCanvasNode | undefined;
+	GetNodes(): NodeCanvasNode[];
+	RemoveNode(node: string | NodeCanvasNode): void;
+	Connect(from: string | NodeCanvasNode, fromPort: string, to: string | NodeCanvasNode, toPort: string): NodeCanvasLink;
+	Disconnect(link: NodeCanvasLink): void;
+	GetLinks(): NodeCanvasLink[];
+	GetLinksOf(node: string | NodeCanvasNode): NodeCanvasLink[];
+	GetPort(node: string | NodeCanvasNode, name: string, direction?: string | EnumItem): NodeCanvasPort | undefined;
+	GetValue(node: string | NodeCanvasNode, key: string): any;
+	SetValue(node: string | NodeCanvasNode, key: string, value: any): void;
+	GetValues(node: string | NodeCanvasNode): Record<string, any>;
+	SetStatus(node: string | NodeCanvasNode, status: Record<string, any>): void;
+	StyleNode(node: string | NodeCanvasNode, style: Record<string, any>): void;
+	StyleLink(link: NodeCanvasLink, style: Record<string, any>): void;
+	SetLinkValue(link: NodeCanvasLink, value: any): void;
+	SetOutputValue(node: string | NodeCanvasNode, port: string, value: any): void;
+	AddWaypoint(link: NodeCanvasLink, position: Vector2, showValue?: boolean): NodeCanvasWaypoint;
+	GetWaypoints(link: NodeCanvasLink): NodeCanvasWaypoint[];
+	OpenPalette(at: Vector2, screen: Vector2, port?: NodeCanvasPort, link?: NodeCanvasLink): void;
+	ClosePalette(): void;
+	Splice(node: string | NodeCanvasNode, link: NodeCanvasLink): boolean;
+	Serialize(): Record<string, any>;
+	Load(data: Record<string, any>): void;
+	Clear(): void;
+	Destroy(): void;
+}
 declare const NodeGraph: {
 	Registry: typeof NodeGraphRegistry;
 	Graph: typeof NodeGraphGraph;
 	Runner: typeof NodeGraphRunner;
 	View: typeof NodeGraphView;
+	Manager: typeof NodeGraphManager;
+	Icons: string[];
 	Themes: string[];
 	Domains: string[];
 	ImageKinds(): NodeGraphImageKind[];
@@ -5329,7 +5425,9 @@ declare interface NodeGraphService {
 	ResetView(view: NodeGraphHandle): void;
 	InsertMatches(view: NodeGraphHandle, filter?: string, port?: Instance): { Id: string; Label: string }[];
 	LinkInserted(view: NodeGraphHandle, node: string, port?: Instance): boolean;
+	SpliceInserted(view: NodeGraphHandle, node: string, link: Instance): boolean;
 	Destroy(handle: NodeGraphHandle): void;
+	IconNames(): string[];
 	ObjectCount(): number;
 	ThemeNames(): string[];
 	Domains(): string[];

@@ -2002,12 +2002,16 @@
 				{"kind":"property","name":"CanvasPosition","type":"Vector2","writable":true,"valueType":"Vector2","storage":"field"},
 				{"kind":"method","name":"Connect","parameters":[{"name":"output","type":"NodeCanvasPort"},{"name":"input","type":"NodeCanvasPort"}],"returns":"NodeCanvasLink"},
 				{"kind":"method","name":"Disconnect","parameters":[{"name":"input","type":"NodeCanvasPort"}],"returns":"boolean"},
+				{"kind":"property","name":"GridColor3","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
 				{"kind":"property","name":"GridSize","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"GridStyle","type":"Enum.NodeGridStyle","writable":true,"valueType":"Enum.NodeGridStyle","storage":"field"},
+				{"kind":"property","name":"GridTransparency","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"GridVisible","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
-				{"kind":"event","name":"InsertRequested","type":"NodeInsertSignal","parameters":[{"name":"x","type":"number"},{"name":"y","type":"number"},{"name":"screenX","type":"number"},{"name":"screenY","type":"number"},{"name":"port","type":"NodeCanvasPort?"}]},
+				{"kind":"event","name":"InsertRequested","type":"NodeInsertSignal","parameters":[{"name":"x","type":"number"},{"name":"y","type":"number"},{"name":"screenX","type":"number"},{"name":"screenY","type":"number"},{"name":"port","type":"NodeCanvasPort?"},{"name":"link","type":"NodeCanvasLink?"}]},
 				{"kind":"property","name":"MaximumZoom","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"MinimumZoom","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"method","name":"RefreshGroups","parameters":[],"returns":"number"},
+				{"kind":"property","name":"SelectionColor3","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
 				{"kind":"property","name":"SnapToGrid","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Zoom","type":"number","writable":true,"valueType":"float","storage":"field"}
 			]
@@ -2017,19 +2021,28 @@
 			"superclass": "Frame",
 			"tags": [],
 			"members": [
+				{"kind":"property","name":"AccentColor3","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"Badge","type":"string","writable":true,"valueType":"String","storage":"field"},
 				{"kind":"property","name":"BypassInput","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"BypassMode","type":"Enum.NodeBypassMode","writable":true,"valueType":"Enum.NodeBypassMode","storage":"field"},
 				{"kind":"property","name":"BypassOutput","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"Collapsed","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"CornerRadius","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Footer","type":"string","writable":true,"valueType":"String","storage":"field"},
+				{"kind":"property","name":"Icon","type":"string","writable":true,"valueType":"String","storage":"field"},
 				{"kind":"property","name":"InputPortLayout","type":"Enum.InputPortLayout","writable":true,"valueType":"Enum.InputPortLayout","storage":"field"},
 				{"kind":"property","name":"MinimumSize","type":"Vector2","writable":true,"valueType":"Vector2","storage":"field"},
 				{"kind":"property","name":"NodeId","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"NodeType","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"Progress","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Resizable","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"ShowHeader","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"State","type":"Enum.NodeState","writable":true,"valueType":"Enum.NodeState","storage":"field"},
 				{"kind":"property","name":"StatusText","type":"string","writable":true,"valueType":"String","storage":"field"},
-				{"kind":"property","name":"Title","type":"string","writable":true,"valueType":"String","storage":"field"}
+				{"kind":"property","name":"Subtitle","type":"string","writable":true,"valueType":"String","storage":"field"},
+				{"kind":"property","name":"Title","type":"string","writable":true,"valueType":"String","storage":"field"},
+				{"kind":"property","name":"TitleColor3","type":"Color3","writable":true,"valueType":"Color3","storage":"field"}
 			]
 		},
 		{
@@ -2050,8 +2063,11 @@
 			"members": [
 				{"kind":"property","name":"Direction","type":"Enum.NodePortDirection","writable":true,"valueType":"Enum.NodePortDirection","storage":"field"},
 				{"kind":"property","name":"Edge","type":"Enum.NodePortEdge","writable":true,"valueType":"Enum.NodePortEdge","storage":"field"},
+				{"kind":"property","name":"Label","type":"string","writable":true,"valueType":"String","storage":"field"},
 				{"kind":"property","name":"MaxConnections","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"PortId","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"Shape","type":"Enum.NodePortShape","writable":true,"valueType":"Enum.NodePortShape","storage":"field"},
+				{"kind":"property","name":"ShowLabel","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"ValueType","type":"string","writable":true,"valueType":"Name","storage":"field"}
 			]
 		},
@@ -2060,15 +2076,51 @@
 			"superclass": "Instance",
 			"tags": [],
 			"members": [
+				{"kind":"property","name":"BlendPortColors","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Dashed","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"FromDirection","type":"Enum.NodePortDirection","writable":true,"valueType":"Enum.NodePortDirection","storage":"field"},
 				{"kind":"property","name":"FromNode","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"FromPort","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"LineColor3","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
 				{"kind":"property","name":"LineThickness","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"LineTransparency","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Route","type":"Enum.NodeLinkRoute","writable":true,"valueType":"Enum.NodeLinkRoute","storage":"field"},
+				{"kind":"property","name":"ShowInsertButton","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"ShowValue","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"ToDirection","type":"Enum.NodePortDirection","writable":true,"valueType":"Enum.NodePortDirection","storage":"field"},
 				{"kind":"property","name":"ToNode","type":"string","writable":true,"valueType":"Name","storage":"field"},
-				{"kind":"property","name":"ToPort","type":"string","writable":true,"valueType":"Name","storage":"field"}
+				{"kind":"property","name":"ToPort","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"ValueText","type":"string","writable":true,"valueType":"String","storage":"field"}
+			]
+		},
+		{
+			"name": "NodeCanvasWaypoint",
+			"superclass": "Instance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"Position","type":"Vector2","writable":true,"valueType":"Vector2","storage":"field"},
+				{"kind":"property","name":"ShowValue","type":"boolean","writable":true,"valueType":"bool","storage":"field"}
+			]
+		},
+		{
+			"name": "NodeCanvasWidget",
+			"superclass": "GuiObject",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"Caption","type":"string","writable":true,"valueType":"String","storage":"field"},
+				{"kind":"property","name":"Checked","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Color","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"Key","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"Kind","type":"Enum.NodeWidgetKind","writable":true,"valueType":"Enum.NodeWidgetKind","storage":"field"},
+				{"kind":"property","name":"Maximum","type":"number","writable":true,"valueType":"double","storage":"field"},
+				{"kind":"property","name":"Minimum","type":"number","writable":true,"valueType":"double","storage":"field"},
+				{"kind":"property","name":"Options","type":"string","writable":true,"valueType":"String","storage":"field"},
+				{"kind":"property","name":"Precision","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"Step","type":"number","writable":true,"valueType":"double","storage":"field"},
+				{"kind":"property","name":"Text","type":"string","writable":true,"valueType":"String","storage":"field"},
+				{"kind":"property","name":"TextColor3","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"TextSize","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"Value","type":"number","writable":true,"valueType":"double","storage":"field"}
 			]
 		},
 		{
@@ -3221,6 +3273,7 @@
 				{"kind":"method","name":"GetLinks","parameters":[{"name":"graph","type":"number"}],"returns":"any"},
 				{"kind":"method","name":"GetNodes","parameters":[{"name":"graph","type":"number"}],"returns":"any"},
 				{"kind":"method","name":"HostGraphNames","parameters":[],"returns":"{string}"},
+				{"kind":"method","name":"IconNames","parameters":[],"returns":"{string}"},
 				{"kind":"method","name":"ImageBindings","parameters":[{"name":"graph","type":"number"}],"returns":"any"},
 				{"kind":"method","name":"ImageKinds","parameters":[],"returns":"any"},
 				{"kind":"method","name":"ImageOutputs","parameters":[{"name":"graph","type":"number"}],"returns":"any"},
@@ -3255,6 +3308,7 @@
 				{"kind":"method","name":"SetParam","parameters":[{"name":"graph","type":"number"},{"name":"node","type":"string"},{"name":"name","type":"string"},{"name":"value","type":"any"}],"returns":"()"},
 				{"kind":"method","name":"SetViewRun","parameters":[{"name":"view","type":"number"},{"name":"runner","type":"number"}],"returns":"()"},
 				{"kind":"method","name":"SetViewTheme","parameters":[{"name":"view","type":"number"},{"name":"options","type":"any"}],"returns":"()"},
+				{"kind":"method","name":"SpliceInserted","parameters":[{"name":"view","type":"number"},{"name":"node","type":"string"},{"name":"link","type":"Instance"}],"returns":"boolean"},
 				{"kind":"method","name":"StepImageRun","parameters":[{"name":"run","type":"number"},{"name":"count","type":"number?"}],"returns":"any"},
 				{"kind":"method","name":"SyncView","parameters":[{"name":"view","type":"number"}],"returns":"()"},
 				{"kind":"method","name":"ThemeNames","parameters":[],"returns":"{string}"},
@@ -3269,8 +3323,8 @@
 			"name": "NodeInsertSignal",
 			"tags": ["Signal"],
 			"members": [
-				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort?) -> ()"}],"returns":"RBXScriptConnection"},
-				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort?) -> ()"}],"returns":"RBXScriptConnection"}
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort?, link: NodeCanvasLink?) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort?, link: NodeCanvasLink?) -> ()"}],"returns":"RBXScriptConnection"}
 			]
 		},
 		{
@@ -4092,7 +4146,8 @@
 			"items": [
 				{"name":"Manual","value":0},
 				{"name":"Separate","value":1},
-				{"name":"Squash","value":2}
+				{"name":"Squash","value":2},
+				{"name":"Rows","value":3}
 			]
 		},
 		{
@@ -4304,11 +4359,26 @@
 			]
 		},
 		{
+			"name": "NodeGridStyle",
+			"items": [
+				{"name":"Lines","value":0},
+				{"name":"Dots","value":1}
+			]
+		},
+		{
 			"name": "NodeGroupLayout",
 			"items": [
 				{"name":"Manual","value":0},
 				{"name":"AroundEdge","value":1},
 				{"name":"SmallestSpace","value":2}
+			]
+		},
+		{
+			"name": "NodeLinkRoute",
+			"items": [
+				{"name":"Bezier","value":0},
+				{"name":"Straight","value":1},
+				{"name":"Orthogonal","value":2}
 			]
 		},
 		{
@@ -4323,7 +4393,17 @@
 			"items": [
 				{"name":"Top","value":0},
 				{"name":"Bottom","value":1},
-				{"name":"Corner","value":2}
+				{"name":"Corner","value":2},
+				{"name":"Left","value":3},
+				{"name":"Right","value":4}
+			]
+		},
+		{
+			"name": "NodePortShape",
+			"items": [
+				{"name":"Circle","value":0},
+				{"name":"Square","value":1},
+				{"name":"Diamond","value":2}
 			]
 		},
 		{
@@ -4335,6 +4415,17 @@
 				{"name":"Warning","value":3},
 				{"name":"Failed","value":4},
 				{"name":"Bypassed","value":5}
+			]
+		},
+		{
+			"name": "NodeWidgetKind",
+			"items": [
+				{"name":"Slider","value":0},
+				{"name":"Number","value":1},
+				{"name":"Toggle","value":2},
+				{"name":"Dropdown","value":3},
+				{"name":"Text","value":4},
+				{"name":"Color","value":5}
 			]
 		},
 		{
@@ -5209,7 +5300,7 @@
 			"name": "Instance",
 			"kind": "library",
 			"functions": [
-				{"name":"new","parameters":[{"name":"className","type":"(\"Accessory\" | \"Animation\" | \"AnimationBuffer\" | \"AnimationTrack\" | \"Animator\" | \"ArcHandles\" | \"Atmosphere\" | \"AtmosphereComponent\" | \"AtmosphereProcedural\" | \"Attachment\" | \"BallSocketConstraint\" | \"Beam\" | \"BillboardGui\" | \"BindableEvent\" | \"BloomEffect\" | \"Bone\" | \"BoolValue\" | \"BoxHandleAdornment\" | \"BreakGroup\" | \"CFrameValue\" | \"Camera\" | \"CanvasGroup\" | \"ClothAnchor\" | \"ClothGroup\" | \"ClothLattice\" | \"ClothPin\" | \"ClothSeam\" | \"CloudCompute\" | \"CloudShadows\" | \"Color3Value\" | \"ConeHandleAdornment\" | \"CylinderHandleAdornment\" | \"CylindricalConstraint\" | \"Decal\" | \"DepthOfFieldEffect\" | \"DockWidgetPluginGui\" | \"EditableImage\" | \"EditableMesh\" | \"FaceInstance\" | \"FogEffect\" | \"Folder\" | \"Frame\" | \"GodRaysEffect\" | \"GpuParticleField\" | \"GravitationalLens\" | \"Handles\" | \"HingeConstraint\" | \"Humanoid\" | \"IKCustomBoneController\" | \"IKHierarchyBoneController\" | \"ImageButton\" | \"ImageGraph\" | \"ImageLabel\" | \"IntValue\" | \"LensShader\" | \"Light\" | \"LightEmitter\" | \"LineHandleAdornment\" | \"LocalScript\" | \"LocalizationTable\" | \"Material\" | \"MaterialGraph\" | \"MaterialLayer\" | \"MeshCloth\" | \"MeshPart\" | \"MeshSoftBody\" | \"MeshTracker\" | \"Model\" | \"ModuleScript\" | \"NodeCanvas\" | \"NodeCanvasGroup\" | \"NodeCanvasLink\" | \"NodeCanvasNode\" | \"NodeCanvasPort\" | \"NumberValue\" | \"ObjectValue\" | \"Part\" | \"ParticleEmitter\" | \"PhysicalParticleField\" | \"Player\" | \"PointLight\" | \"PrismaticConstraint\" | \"RemoteEvent\" | \"RenderPass\" | \"RigKeypoint\" | \"RopeConstraint\" | \"ScreenGui\" | \"Script\" | \"ScrollingFrame\" | \"SelectionBox\" | \"SelectionSphere\" | \"ShaderLens\" | \"ShaderModule\" | \"ShaderScript\" | \"SkinnedMeshPart\" | \"SkyboxCompute\" | \"SkyboxTextures\" | \"SoftBody\" | \"SoftBodyLayer\" | \"SoftTissue\" | \"SoftTissueRegion\" | \"Sound\" | \"SoundGroup\" | \"SpawnLocation\" | \"SphereHandleAdornment\" | \"SpotLight\" | \"SpringBoneController\" | \"SpringConstraint\" | \"StarsEffect\" | \"StringValue\" | \"SurfaceCamera\" | \"SurfaceGui\" | \"SurfaceLight\" | \"Team\" | \"TextBox\" | \"TextButton\" | \"TextLabel\" | \"Texture\" | \"Tool\" | \"TrackedTriangle\" | \"TrackedVertex\" | \"Trail\" | \"UIAnimation\" | \"UIAspectRatioConstraint\" | \"UIBinding\" | \"UICorner\" | \"UIDragDetector\" | \"UIFlexItem\" | \"UIGradient\" | \"UIGridLayout\" | \"UIListLayout\" | \"UIMask\" | \"UIModalScope\" | \"UIPadding\" | \"UIPageLayout\" | \"UIScale\" | \"UISizeConstraint\" | \"UIStroke\" | \"UIStyle\" | \"UITableLayout\" | \"UITextSizeConstraint\" | \"UITheme\" | \"UIVirtualCollection\" | \"Vector3Value\" | \"VectorField2D\" | \"VectorField3D\" | \"ViewportFrame\" | \"Volume\" | \"WeatherCompute\" | \"Weld\" | \"WeldConstraint\" | \"WorldModel\" | \"Wormhole\") & T"},{"name":"parent","type":"Instance?"}],"returns":"index<CreatableInstances, T>"}
+				{"name":"new","parameters":[{"name":"className","type":"(\"Accessory\" | \"Animation\" | \"AnimationBuffer\" | \"AnimationTrack\" | \"Animator\" | \"ArcHandles\" | \"Atmosphere\" | \"AtmosphereComponent\" | \"AtmosphereProcedural\" | \"Attachment\" | \"BallSocketConstraint\" | \"Beam\" | \"BillboardGui\" | \"BindableEvent\" | \"BloomEffect\" | \"Bone\" | \"BoolValue\" | \"BoxHandleAdornment\" | \"BreakGroup\" | \"CFrameValue\" | \"Camera\" | \"CanvasGroup\" | \"ClothAnchor\" | \"ClothGroup\" | \"ClothLattice\" | \"ClothPin\" | \"ClothSeam\" | \"CloudCompute\" | \"CloudShadows\" | \"Color3Value\" | \"ConeHandleAdornment\" | \"CylinderHandleAdornment\" | \"CylindricalConstraint\" | \"Decal\" | \"DepthOfFieldEffect\" | \"DockWidgetPluginGui\" | \"EditableImage\" | \"EditableMesh\" | \"FaceInstance\" | \"FogEffect\" | \"Folder\" | \"Frame\" | \"GodRaysEffect\" | \"GpuParticleField\" | \"GravitationalLens\" | \"Handles\" | \"HingeConstraint\" | \"Humanoid\" | \"IKCustomBoneController\" | \"IKHierarchyBoneController\" | \"ImageButton\" | \"ImageGraph\" | \"ImageLabel\" | \"IntValue\" | \"LensShader\" | \"Light\" | \"LightEmitter\" | \"LineHandleAdornment\" | \"LocalScript\" | \"LocalizationTable\" | \"Material\" | \"MaterialGraph\" | \"MaterialLayer\" | \"MeshCloth\" | \"MeshPart\" | \"MeshSoftBody\" | \"MeshTracker\" | \"Model\" | \"ModuleScript\" | \"NodeCanvas\" | \"NodeCanvasGroup\" | \"NodeCanvasLink\" | \"NodeCanvasNode\" | \"NodeCanvasPort\" | \"NodeCanvasWaypoint\" | \"NodeCanvasWidget\" | \"NumberValue\" | \"ObjectValue\" | \"Part\" | \"ParticleEmitter\" | \"PhysicalParticleField\" | \"Player\" | \"PointLight\" | \"PrismaticConstraint\" | \"RemoteEvent\" | \"RenderPass\" | \"RigKeypoint\" | \"RopeConstraint\" | \"ScreenGui\" | \"Script\" | \"ScrollingFrame\" | \"SelectionBox\" | \"SelectionSphere\" | \"ShaderLens\" | \"ShaderModule\" | \"ShaderScript\" | \"SkinnedMeshPart\" | \"SkyboxCompute\" | \"SkyboxTextures\" | \"SoftBody\" | \"SoftBodyLayer\" | \"SoftTissue\" | \"SoftTissueRegion\" | \"Sound\" | \"SoundGroup\" | \"SpawnLocation\" | \"SphereHandleAdornment\" | \"SpotLight\" | \"SpringBoneController\" | \"SpringConstraint\" | \"StarsEffect\" | \"StringValue\" | \"SurfaceCamera\" | \"SurfaceGui\" | \"SurfaceLight\" | \"Team\" | \"TextBox\" | \"TextButton\" | \"TextLabel\" | \"Texture\" | \"Tool\" | \"TrackedTriangle\" | \"TrackedVertex\" | \"Trail\" | \"UIAnimation\" | \"UIAspectRatioConstraint\" | \"UIBinding\" | \"UICorner\" | \"UIDragDetector\" | \"UIFlexItem\" | \"UIGradient\" | \"UIGridLayout\" | \"UIListLayout\" | \"UIMask\" | \"UIModalScope\" | \"UIPadding\" | \"UIPageLayout\" | \"UIScale\" | \"UISizeConstraint\" | \"UIStroke\" | \"UIStyle\" | \"UITableLayout\" | \"UITextSizeConstraint\" | \"UITheme\" | \"UIVirtualCollection\" | \"Vector3Value\" | \"VectorField2D\" | \"VectorField3D\" | \"ViewportFrame\" | \"Volume\" | \"WeatherCompute\" | \"Weld\" | \"WeldConstraint\" | \"WorldModel\" | \"Wormhole\") & T"},{"name":"parent","type":"Instance?"}],"returns":"index<CreatableInstances, T>"}
 			],
 			"values": []
 		},
@@ -5253,6 +5344,8 @@
 			"values": [
 				{"name":"Domains","type":"{string}"},
 				{"name":"Graph","type":"{ fromHost: (name: string) -> NodeGraphGraph, fromImageDocument: (document: string) -> NodeGraphGraph, fromImageGraph: (instance: ImageGraph) -> NodeGraphGraph, fromProcedural: () -> NodeGraphGraph, hostNames: () -> {string}, load: (registry: NodeGraphRegistry, text: string) -> NodeGraphGraph, new: (registry: NodeGraphRegistry) -> NodeGraphGraph, newImage: () -> NodeGraphGraph, subscribe: (registry: NodeGraphRegistry, instance: Instance) -> NodeGraphGraph }"},
+				{"name":"Icons","type":"{string}"},
+				{"name":"Manager","type":"{ new: (canvas: NodeCanvas, options: { Palette: boolean? }?) -> NodeGraphManager }"},
 				{"name":"Registry","type":"{ new: () -> NodeGraphRegistry }"},
 				{"name":"Runner","type":"{ new: (graph: NodeGraphGraph, domain: string?) -> NodeGraphRunner }"},
 				{"name":"Themes","type":"{string}"},
@@ -5735,6 +5828,8 @@
 				{"name":"NodeCanvasLink","type":"NodeCanvasLink"},
 				{"name":"NodeCanvasNode","type":"NodeCanvasNode"},
 				{"name":"NodeCanvasPort","type":"NodeCanvasPort"},
+				{"name":"NodeCanvasWaypoint","type":"NodeCanvasWaypoint"},
+				{"name":"NodeCanvasWidget","type":"NodeCanvasWidget"},
 				{"name":"NumberValue","type":"NumberValue"},
 				{"name":"ObjectValue","type":"ObjectValue"},
 				{"name":"Part","type":"Part"},
@@ -5955,6 +6050,13 @@
 			]
 		},
 		{
+			"name": "NodeGraphEvent",
+			"fields": [
+				{"name":"Connect","type":"(self: NodeGraphEvent<T...>, handler: (T...) -> ()) -> { Connected: boolean, Disconnect: (self: any) -> () }"},
+				{"name":"Once","type":"(self: NodeGraphEvent<T...>, handler: (T...) -> ()) -> { Connected: boolean, Disconnect: (self: any) -> () }"}
+			]
+		},
+		{
 			"name": "NodeGraphGraph",
 			"fields": [
 				{"name":"AddNode","type":"(self: NodeGraphGraph, def: string, params: { [string]: any }?, position: Vector2?, id: string?) -> string"},
@@ -6038,6 +6140,47 @@
 				{"name":"ReadNode","type":"(self: NodeGraphImageRun, node: string) -> (buffer, number, number)"},
 				{"name":"Result","type":"(self: NodeGraphImageRun) -> (buffer, number, number)"},
 				{"name":"Step","type":"(self: NodeGraphImageRun, count: number?) -> NodeGraphImageProgress"}
+			]
+		},
+		{
+			"name": "NodeGraphManager",
+			"fields": [
+				{"name":"AddNode","type":"(self: NodeGraphManager, template: string, position: Vector2?, id: string?) -> NodeCanvasNode"},
+				{"name":"AddWaypoint","type":"(self: NodeGraphManager, link: NodeCanvasLink, position: Vector2, showValue: boolean?) -> NodeCanvasWaypoint"},
+				{"name":"Canvas","type":"NodeCanvas"},
+				{"name":"Clear","type":"(self: NodeGraphManager) -> ()"},
+				{"name":"ClosePalette","type":"(self: NodeGraphManager) -> ()"},
+				{"name":"Connect","type":"(self: NodeGraphManager, from: NodeCanvasNode | string, fromPort: string, to: NodeCanvasNode | string, toPort: string) -> NodeCanvasLink"},
+				{"name":"DefineNode","type":"(self: NodeGraphManager, spec: { [string]: any }) -> ()"},
+				{"name":"DefineType","type":"(self: NodeGraphManager, id: string, spec: { [string]: any }?) -> ()"},
+				{"name":"Destroy","type":"(self: NodeGraphManager) -> ()"},
+				{"name":"Disconnect","type":"(self: NodeGraphManager, link: NodeCanvasLink) -> ()"},
+				{"name":"GetLinks","type":"(self: NodeGraphManager) -> {NodeCanvasLink}"},
+				{"name":"GetLinksOf","type":"(self: NodeGraphManager, node: NodeCanvasNode | string) -> {NodeCanvasLink}"},
+				{"name":"GetNode","type":"(self: NodeGraphManager, id: string) -> NodeCanvasNode?"},
+				{"name":"GetNodes","type":"(self: NodeGraphManager) -> {NodeCanvasNode}"},
+				{"name":"GetPort","type":"(self: NodeGraphManager, node: NodeCanvasNode | string, name: string, direction: (Enum.NodePortDirection | string)?) -> NodeCanvasPort?"},
+				{"name":"GetTemplates","type":"(self: NodeGraphManager) -> {{ [string]: any }}"},
+				{"name":"GetValue","type":"(self: NodeGraphManager, node: NodeCanvasNode | string, key: string) -> any"},
+				{"name":"GetValues","type":"(self: NodeGraphManager, node: NodeCanvasNode | string) -> { [string]: any }"},
+				{"name":"GetWaypoints","type":"(self: NodeGraphManager, link: NodeCanvasLink) -> {NodeCanvasWaypoint}"},
+				{"name":"InsertRequested","type":"NodeGraphEvent<Vector2, NodeCanvasPort?, NodeCanvasLink?>"},
+				{"name":"Linked","type":"NodeGraphEvent<NodeCanvasLink>"},
+				{"name":"Load","type":"(self: NodeGraphManager, data: { [string]: any }) -> ()"},
+				{"name":"NodeAdded","type":"NodeGraphEvent<NodeCanvasNode>"},
+				{"name":"NodeRemoved","type":"NodeGraphEvent<string>"},
+				{"name":"OpenPalette","type":"(self: NodeGraphManager, at: Vector2, screen: Vector2, port: NodeCanvasPort?, link: NodeCanvasLink?) -> ()"},
+				{"name":"RemoveNode","type":"(self: NodeGraphManager, node: NodeCanvasNode | string) -> ()"},
+				{"name":"Serialize","type":"(self: NodeGraphManager) -> { [string]: any }"},
+				{"name":"SetLinkValue","type":"(self: NodeGraphManager, link: NodeCanvasLink, value: any) -> ()"},
+				{"name":"SetOutputValue","type":"(self: NodeGraphManager, node: NodeCanvasNode | string, port: string, value: any) -> ()"},
+				{"name":"SetStatus","type":"(self: NodeGraphManager, node: NodeCanvasNode | string, status: { [string]: any }) -> ()"},
+				{"name":"SetValue","type":"(self: NodeGraphManager, node: NodeCanvasNode | string, key: string, value: any) -> ()"},
+				{"name":"Splice","type":"(self: NodeGraphManager, node: NodeCanvasNode | string, link: NodeCanvasLink) -> boolean"},
+				{"name":"StyleLink","type":"(self: NodeGraphManager, link: NodeCanvasLink, style: { [string]: any }) -> ()"},
+				{"name":"StyleNode","type":"(self: NodeGraphManager, node: NodeCanvasNode | string, style: { [string]: any }) -> ()"},
+				{"name":"Unlinked","type":"NodeGraphEvent<string, string, string, string>"},
+				{"name":"ValueChanged","type":"NodeGraphEvent<NodeCanvasNode, string, any>"}
 			]
 		},
 		{

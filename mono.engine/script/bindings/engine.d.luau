@@ -535,11 +535,12 @@ declare extern type FocusLostSignal with
 end
 
 -- `nodeCanvas.InsertRequested`: where a new node goes in the canvas's node
--- coordinates, where the pointer is, and the port a dropped wire came from or
--- nil. The canvas asks; the script decides what to insert.
+-- coordinates, where the pointer is, the port a dropped wire came from or nil,
+-- and the wire whose `+` was pressed or nil. The canvas asks; the script
+-- decides what to insert.
 declare extern type NodeInsertSignal with
-	function Connect(self, handler: (x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort?) -> ()): RBXScriptConnection
-	function Once(self, handler: (x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort?) -> ()): RBXScriptConnection
+	function Connect(self, handler: (x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort?, link: NodeCanvasLink?) -> ()): RBXScriptConnection
+	function Once(self, handler: (x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort?, link: NodeCanvasLink?) -> ()): RBXScriptConnection
 end
 
 -- --- queries ---------------------------------------------------------------
@@ -686,7 +687,13 @@ end
 declare extern type Enum_NodeBypassMode extends EnumItem with
 end
 
+declare extern type Enum_NodeGridStyle extends EnumItem with
+end
+
 declare extern type Enum_NodeGroupLayout extends EnumItem with
+end
+
+declare extern type Enum_NodeLinkRoute extends EnumItem with
 end
 
 declare extern type Enum_NodePortDirection extends EnumItem with
@@ -695,7 +702,13 @@ end
 declare extern type Enum_NodePortEdge extends EnumItem with
 end
 
+declare extern type Enum_NodePortShape extends EnumItem with
+end
+
 declare extern type Enum_NodeState extends EnumItem with
+end
+
+declare extern type Enum_NodeWidgetKind extends EnumItem with
 end
 
 declare extern type Enum_NormalId extends EnumItem with
@@ -1008,6 +1021,7 @@ declare Enum: {
 		Manual: Enum_InputPortLayout,
 		Separate: Enum_InputPortLayout,
 		Squash: Enum_InputPortLayout,
+		Rows: Enum_InputPortLayout,
 	},
 	ItemLineAlignment: {
 		Automatic: Enum_ItemLineAlignment,
@@ -1184,10 +1198,19 @@ declare Enum: {
 		None: Enum_NodeBypassMode,
 		Bypass: Enum_NodeBypassMode,
 	},
+	NodeGridStyle: {
+		Lines: Enum_NodeGridStyle,
+		Dots: Enum_NodeGridStyle,
+	},
 	NodeGroupLayout: {
 		Manual: Enum_NodeGroupLayout,
 		AroundEdge: Enum_NodeGroupLayout,
 		SmallestSpace: Enum_NodeGroupLayout,
+	},
+	NodeLinkRoute: {
+		Bezier: Enum_NodeLinkRoute,
+		Straight: Enum_NodeLinkRoute,
+		Orthogonal: Enum_NodeLinkRoute,
 	},
 	NodePortDirection: {
 		Input: Enum_NodePortDirection,
@@ -1197,6 +1220,13 @@ declare Enum: {
 		Top: Enum_NodePortEdge,
 		Bottom: Enum_NodePortEdge,
 		Corner: Enum_NodePortEdge,
+		Left: Enum_NodePortEdge,
+		Right: Enum_NodePortEdge,
+	},
+	NodePortShape: {
+		Circle: Enum_NodePortShape,
+		Square: Enum_NodePortShape,
+		Diamond: Enum_NodePortShape,
 	},
 	NodeState: {
 		Idle: Enum_NodeState,
@@ -1205,6 +1235,14 @@ declare Enum: {
 		Warning: Enum_NodeState,
 		Failed: Enum_NodeState,
 		Bypassed: Enum_NodeState,
+	},
+	NodeWidgetKind: {
+		Slider: Enum_NodeWidgetKind,
+		Number: Enum_NodeWidgetKind,
+		Toggle: Enum_NodeWidgetKind,
+		Dropdown: Enum_NodeWidgetKind,
+		Text: Enum_NodeWidgetKind,
+		Color: Enum_NodeWidgetKind,
 	},
 	NormalId: {
 		Right: Enum_NormalId,
@@ -3447,10 +3485,14 @@ end
 -- RefreshGroups applies group fitting and each node's InputPortLayout.
 declare extern type NodeCanvas extends Frame with
 	CanvasPosition: Vector2
+	GridColor3: Color3
 	GridSize: number
+	GridStyle: Enum_NodeGridStyle
+	GridTransparency: number
 	GridVisible: boolean
 	MaximumZoom: number
 	MinimumZoom: number
+	SelectionColor3: Color3
 	SnapToGrid: boolean
 	Zoom: number
 	function Connect(self, output: NodeCanvasPort, input: NodeCanvasPort): NodeCanvasLink
@@ -3460,12 +3502,18 @@ declare extern type NodeCanvas extends Frame with
 end
 
 declare extern type NodeCanvasNode extends Frame with
+	AccentColor3: Color3
+	Badge: string
 	read BypassInput: string
 	write BypassInput: string?
 	BypassMode: Enum_NodeBypassMode
 	read BypassOutput: string
 	write BypassOutput: string?
+	Collapsed: boolean
+	CornerRadius: number
 	Enabled: boolean
+	Footer: string
+	Icon: string
 	InputPortLayout: Enum_InputPortLayout
 	MinimumSize: Vector2
 	read NodeId: string
@@ -3474,9 +3522,12 @@ declare extern type NodeCanvasNode extends Frame with
 	write NodeType: string?
 	Progress: number
 	Resizable: boolean
+	ShowHeader: boolean
 	State: Enum_NodeState
 	StatusText: string
+	Subtitle: string
 	Title: string
+	TitleColor3: Color3
 end
 
 declare extern type NodeCanvasGroup extends Frame with
@@ -3490,14 +3541,19 @@ end
 declare extern type NodeCanvasPort extends GuiObject with
 	Direction: Enum_NodePortDirection
 	Edge: Enum_NodePortEdge
+	Label: string
 	MaxConnections: number
 	read PortId: string
 	write PortId: string?
+	Shape: Enum_NodePortShape
+	ShowLabel: boolean
 	read ValueType: string
 	write ValueType: string?
 end
 
 declare extern type NodeCanvasLink extends Instance with
+	BlendPortColors: boolean
+	Dashed: boolean
 	FromDirection: Enum_NodePortDirection
 	read FromNode: string
 	write FromNode: string?
@@ -3506,11 +3562,38 @@ declare extern type NodeCanvasLink extends Instance with
 	LineColor3: Color3
 	LineThickness: number
 	LineTransparency: number
+	Route: Enum_NodeLinkRoute
+	ShowInsertButton: boolean
+	ShowValue: boolean
 	ToDirection: Enum_NodePortDirection
 	read ToNode: string
 	write ToNode: string?
 	read ToPort: string
 	write ToPort: string?
+	ValueText: string
+end
+
+declare extern type NodeCanvasWaypoint extends Instance with
+	Position: Vector2
+	ShowValue: boolean
+end
+
+declare extern type NodeCanvasWidget extends GuiObject with
+	Caption: string
+	Checked: boolean
+	Color: Color3
+	read Key: string
+	write Key: string?
+	Kind: Enum_NodeWidgetKind
+	Maximum: number
+	Minimum: number
+	Options: string
+	Precision: number
+	Step: number
+	Text: string
+	TextColor3: Color3
+	TextSize: number
+	Value: number
 end
 
 declare extern type GuiButton extends GuiObject with
@@ -4023,6 +4106,8 @@ declare extern type Terrain extends Instance with
 	ViewDistance: number
 end
 
+end
+
 -- --- the bus services ------------------------------------------------------
 
 -- Every word `script::DescribeStatus` can hand back, generated from that
@@ -4434,6 +4519,51 @@ export type NodeGraphView = {
 	Refresh: (self: NodeGraphView) -> (),
 	Destroy: (self: NodeGraphView) -> (),
 }
+export type NodeGraphEvent<T...> = {
+	Connect: (self: NodeGraphEvent<T...>, handler: (T...) -> ()) -> { Connected: boolean, Disconnect: (self: any) -> () },
+	Once: (self: NodeGraphEvent<T...>, handler: (T...) -> ()) -> { Connected: boolean, Disconnect: (self: any) -> () },
+}
+-- Templates and a live graph of built-in NodeCanvas instances on one canvas.
+-- Template specs and status, style and link tables are documented in
+-- NodeGraphPrelude.cpp beside each member.
+export type NodeGraphManager = {
+	read Canvas: NodeCanvas,
+	NodeAdded: NodeGraphEvent<NodeCanvasNode>,
+	NodeRemoved: NodeGraphEvent<string>,
+	Linked: NodeGraphEvent<NodeCanvasLink>,
+	Unlinked: NodeGraphEvent<string, string, string, string>,
+	ValueChanged: NodeGraphEvent<NodeCanvasNode, string, any>,
+	InsertRequested: NodeGraphEvent<Vector2, NodeCanvasPort?, NodeCanvasLink?>,
+	DefineType: (self: NodeGraphManager, id: string, spec: { [string]: any }?) -> (),
+	DefineNode: (self: NodeGraphManager, spec: { [string]: any }) -> (),
+	GetTemplates: (self: NodeGraphManager) -> { { [string]: any } },
+	AddNode: (self: NodeGraphManager, template: string, position: Vector2?, id: string?) -> NodeCanvasNode,
+	GetNode: (self: NodeGraphManager, id: string) -> NodeCanvasNode?,
+	GetNodes: (self: NodeGraphManager) -> { NodeCanvasNode },
+	RemoveNode: (self: NodeGraphManager, node: string | NodeCanvasNode) -> (),
+	Connect: (self: NodeGraphManager, from: string | NodeCanvasNode, fromPort: string, to: string | NodeCanvasNode, toPort: string) -> NodeCanvasLink,
+	Disconnect: (self: NodeGraphManager, link: NodeCanvasLink) -> (),
+	GetLinks: (self: NodeGraphManager) -> { NodeCanvasLink },
+	GetLinksOf: (self: NodeGraphManager, node: string | NodeCanvasNode) -> { NodeCanvasLink },
+	GetPort: (self: NodeGraphManager, node: string | NodeCanvasNode, name: string, direction: (string | Enum_NodePortDirection)?) -> NodeCanvasPort?,
+	GetValue: (self: NodeGraphManager, node: string | NodeCanvasNode, key: string) -> any,
+	SetValue: (self: NodeGraphManager, node: string | NodeCanvasNode, key: string, value: any) -> (),
+	GetValues: (self: NodeGraphManager, node: string | NodeCanvasNode) -> { [string]: any },
+	SetStatus: (self: NodeGraphManager, node: string | NodeCanvasNode, status: { [string]: any }) -> (),
+	StyleNode: (self: NodeGraphManager, node: string | NodeCanvasNode, style: { [string]: any }) -> (),
+	StyleLink: (self: NodeGraphManager, link: NodeCanvasLink, style: { [string]: any }) -> (),
+	SetLinkValue: (self: NodeGraphManager, link: NodeCanvasLink, value: any) -> (),
+	SetOutputValue: (self: NodeGraphManager, node: string | NodeCanvasNode, port: string, value: any) -> (),
+	AddWaypoint: (self: NodeGraphManager, link: NodeCanvasLink, position: Vector2, showValue: boolean?) -> NodeCanvasWaypoint,
+	GetWaypoints: (self: NodeGraphManager, link: NodeCanvasLink) -> { NodeCanvasWaypoint },
+	OpenPalette: (self: NodeGraphManager, at: Vector2, screen: Vector2, port: NodeCanvasPort?, link: NodeCanvasLink?) -> (),
+	ClosePalette: (self: NodeGraphManager) -> (),
+	Splice: (self: NodeGraphManager, node: string | NodeCanvasNode, link: NodeCanvasLink) -> boolean,
+	Serialize: (self: NodeGraphManager) -> { [string]: any },
+	Load: (self: NodeGraphManager, data: { [string]: any }) -> (),
+	Clear: (self: NodeGraphManager) -> (),
+	Destroy: (self: NodeGraphManager) -> (),
+}
 declare NodeGraph: {
 	Registry: { new: () -> NodeGraphRegistry },
 	Graph: {
@@ -4449,6 +4579,8 @@ declare NodeGraph: {
 	},
 	Runner: { new: (graph: NodeGraphGraph, domain: string?) -> NodeGraphRunner },
 	View: { new: (graph: NodeGraphGraph, options: { [string]: any }?) -> NodeGraphView },
+	Manager: { new: (canvas: NodeCanvas, options: { Palette: boolean? }?) -> NodeGraphManager },
+	Icons: { string },
 	Themes: { string },
 	Domains: { string },
 	ImageKinds: () -> { NodeGraphImageKind },
@@ -4508,7 +4640,9 @@ declare extern type NodeGraphService with
 	function ResetView(self, view: NodeGraphHandle): ()
 	function InsertMatches(self, view: NodeGraphHandle, filter: string?, port: Instance?): { { Id: string, Label: string } }
 	function LinkInserted(self, view: NodeGraphHandle, node: string, port: Instance?): boolean
+	function SpliceInserted(self, view: NodeGraphHandle, node: string, link: Instance): boolean
 	function Destroy(self, handle: NodeGraphHandle): ()
+	function IconNames(self): { string }
 	function ObjectCount(self): number
 	function ThemeNames(self): { string }
 	function Domains(self): { string }
@@ -5409,6 +5543,8 @@ type CreatableInstances = {
 	NodeCanvasGroup: NodeCanvasGroup,
 	NodeCanvasPort: NodeCanvasPort,
 	NodeCanvasLink: NodeCanvasLink,
+	NodeCanvasWaypoint: NodeCanvasWaypoint,
+	NodeCanvasWidget: NodeCanvasWidget,
 	TextButton: TextButton,
 	ImageButton: ImageButton,
 	TextLabel: TextLabel,

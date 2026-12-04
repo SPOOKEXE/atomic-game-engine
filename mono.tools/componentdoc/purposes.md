@@ -288,6 +288,12 @@ gui.NodeCanvasNodeStatus | What a graph node's work is doing, drawn over the nod
 gui.NodeCanvasGroup | A named visual grouping of direct graph-node children, with optional edge-fitting or tight-fitting layout and ordinary Frame background colour.
 gui.NodeCanvasPort | A stable typed input or output terminal beneath a graph node, with a connection limit, checked before a wire is made and positioned on a requested graph-node edge.
 gui.NodeCanvasLink | A persistent, colourable wire between named node ports in one graph, stored with endpoint names rather than entity handles.
+gui.NodeCanvasStyle | A node canvas's own look: dot or line grid, its colour and transparency, and the selection colour for nodes with no accent.
+gui.NodeCanvasNodeStyle | How a graph node draws itself: accent, title colour, icon, subtitle, footer, badge, corner radius, whether its header shows and whether it is collapsed.
+gui.NodeCanvasPortStyle | How a graph port draws: the shape of its dot and the label beside it inside the node.
+gui.NodeCanvasLinkStyle | How a graph wire draws beyond colour and width: its route, dashes, port colour blending, the insert button and the value text it carries.
+gui.NodeCanvasWaypoint | A point a graph wire is routed through, in the canvas's node coordinates, optionally carrying the wire's value tag.
+gui.NodeCanvasWidget | One editable control on a graph node (slider, number, toggle, dropdown, text or colour) with its key, caption, range and value.
 gui.Padding | `UIPadding`: space held back inside the parent element on each of its four edges before its children are placed.
 gui.PageLayout | `UIPageLayout`: shows one of the parent's children at a time and slides the rest aside, with a tween time, easing curve and circular wrap.
 gui.PageMotion | Engine state for a sliding `UIPageLayout`: which pages it is between, when the slide began, and how far along the eased curve it is.

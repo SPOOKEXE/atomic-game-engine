@@ -210,12 +210,13 @@ namespace engine::script {
 		GuiDragContinue,
 		GuiDragEnded,
 
-		// `nodeCanvas.InsertRequested(x, y, screenX, screenY, port)` - the canvas
-		// asks for an insert menu: a wire was dropped on empty canvas, the
-		// secondary button clicked there, or the insert command was given.
-		// `(x, y)` is where the new node goes in the canvas's node coordinates,
-		// `(screenX, screenY)` is the pointer, and `port` is the port a dropped
-		// wire came from, or nil.
+		// `nodeCanvas.InsertRequested(x, y, screenX, screenY, port, link)` - the
+		// canvas asks for an insert menu: a wire was dropped on empty canvas,
+		// the secondary button clicked there, the insert command was given, or a
+		// wire's `+` was pressed. `(x, y)` is where the new node goes in the
+		// canvas's node coordinates, `(screenX, screenY)` is the pointer, `port`
+		// is the port a dropped wire came from or nil, and `link` the wire whose
+		// `+` was pressed or nil.
 		//
 		// @since v0.26
 		GuiNodeInsertRequested,
