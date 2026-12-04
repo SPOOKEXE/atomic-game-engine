@@ -208,6 +208,15 @@ namespace unified {
 				)) {
 				throw std::runtime_error("the default scene could not receive its entity count");
 			}
+			// The default scene is a field of parts with no player in it, and
+			// what the checks measure is that field. The engine's player scripts
+			// would add their sources to every join, so it opts out of them.
+			const Entity starterPlayer = engine::scene::StarterPlayerOf(Server);
+			if (const auto *starter = Server.Get<engine::scene::StarterPlayerComponent>(starterPlayer)) {
+				engine::scene::StarterPlayerComponent withoutDefaults = *starter;
+				withoutDefaults.LoadDefaultPlayerScripts = false;
+				Server.Set(starterPlayer, withoutDefaults);
+			}
 			std::string error;
 			const std::string path = engine::examples::ExamplePath("ServerDefault.luau");
 			if (!engine::examples::LoadScene(Server, ServerSystems, path, error)) {
