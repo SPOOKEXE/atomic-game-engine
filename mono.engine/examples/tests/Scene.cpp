@@ -33,6 +33,8 @@
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/environment/Atmosphere.hpp>
+#include <engine/scene/environment/Sunlight.hpp>
 #include <engine/script/DataCaptureBridge.hpp>
 #include <engine/script/DataCaptureDriver.hpp>
 #include <engine/script/EventNarratives.hpp>
@@ -420,6 +422,32 @@ TEST_CASE("the arena client preview keeps its targets and host guidance", "[exam
 	REQUIRE(storage != engine::ecs::NULL_ENTITY);
 	const Entity fire = store.FindFirstChild(storage, "ArenaFire");
 	REQUIRE(fire != engine::ecs::NULL_ENTITY);
+
+	// Dusk: a sunset sky through dusty Mars air, the first stars, and a lit
+	// torch on every wall top.
+	const engine::scene::WorldLighting lighting = engine::scene::LightingOf(store);
+	CHECK(lighting.EnvironmentState.Skybox == engine::scene::SkyboxSource::Compute);
+	CHECK(lighting.EnvironmentState.SkyCompute.Shader == engine::scene::SkyboxComputeShader::Sunset);
+	CHECK(lighting.EnvironmentState.HasAtmosphereCompute);
+	CHECK(lighting.EnvironmentState.AirCompute.Shader == engine::scene::AtmosphereProceduralShader::Mars);
+	CHECK(lighting.Stars.Enabled);
+	CHECK(CountOfClass(store, "PointLight") == 16);
+
+	// The preview camera looks down the arena at the three targets.
+	const auto *view = store.Resource<ActiveCamera>();
+	REQUIRE(view != nullptr);
+	CHECK(store.InstanceNameOf(view->Entity) == Name("ArenaPreviewCamera"));
+	const auto *viewAt = store.Get<engine::scene::Transform>(view->Entity);
+	REQUIRE(viewAt != nullptr);
+	for (const char *name : {"TargetCenter", "TargetLeft", "TargetRight"}) {
+		INFO(name);
+		const auto *core = store.Get<engine::scene::Transform>(
+			store.FindFirstChild(store.FindFirstChild(workspace, name), "Core")
+		);
+		REQUIRE(core != nullptr);
+		const engine::core::Vector3 toward = (core->Frame.Position - viewAt->Frame.Position).Unit();
+		CHECK(toward.Dot(viewAt->Frame.LookVector()) > 0.9f);
+	}
 
 	// Re-run the mounted companion as a receiving client without its remote.
 	// Its bounded wait must finish without disabling the script.
@@ -1717,6 +1745,37 @@ TEST_CASE("the magic scene fires spells that crater terrain", "[examples][scene]
 	const bool loaded = LoadScene(store, systems, ExamplePath("Magic.luau"), error);
 	INFO(error);
 	REQUIRE(loaded);
+
+	// The highland's sky, air, haze and the bloom the spell glow needs.
+	const engine::scene::WorldLighting lighting = engine::scene::LightingOf(store);
+	CHECK(lighting.EnvironmentState.Skybox == engine::scene::SkyboxSource::Compute);
+	CHECK(lighting.EnvironmentState.SkyCompute.Shader == engine::scene::SkyboxComputeShader::Sunset);
+	CHECK(lighting.EnvironmentState.HasAtmosphereCompute);
+	CHECK(lighting.EnvironmentState.HasClouds);
+	CHECK(lighting.FogStart == Approx(120.0f));
+	CHECK(lighting.FogEnd == Approx(400.0f));
+	CHECK(lighting.BloomIntensity > 0.0f);
+
+	// The orbit frames the lanes: it circles the arena's centre further out
+	// than every casting post, so all five stay in shot as it turns.
+	const Entity starter = store.FindFirstChild(store.FindFirstRoot("StarterPlayer"), "StarterPlayerScripts");
+	const Entity eye = store.FindFirstChild(starter, "DemoCamera");
+	REQUIRE(eye != engine::ecs::NULL_ENTITY);
+	engine::ecs::AttributeValue centre;
+	engine::ecs::AttributeValue radius;
+	REQUIRE(engine::ecs::GetAttribute(store, eye, Name("OrbitCentre"), centre));
+	REQUIRE(engine::ecs::GetAttribute(store, eye, Name("OrbitRadius"), radius));
+	REQUIRE(radius.Type == engine::ecs::PropertyType::Double);
+	size_t posts = 0;
+	store.Each<const engine::scene::Transform>([&](Entity entity, const engine::scene::Transform &at) {
+		if (store.InstanceNameOf(entity) != Name("Muzzle")) return;
+		posts++;
+		const engine::core::Vector3 offset = at.Frame.Position - centre.Vector3;
+		const float across = std::sqrt(offset.X * offset.X + offset.Z * offset.Z);
+		CHECK(across > 20.0f);
+		CHECK(across < radius.Double * 0.75);
+	});
+	CHECK(posts == 5);
 
 	// The arena exists before the first beat.
 	const size_t terrainBefore = CountNamed(store, "Voxels");

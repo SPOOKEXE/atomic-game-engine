@@ -8,6 +8,20 @@
 --
 --     just run --script assets/examples/scripts/Mirrors-4-worlds.luau --worlds 4
 --
+-- Each world is a small mirrored courtyard on its own field under its own sky,
+-- and the four run warm to cool, left to right, through a day:
+--
+-- - Ember: sunset, SkyboxCompute (Sunset) over Earth air and warm cumulus
+-- - Amber: afternoon, a dusty Mars atmosphere under stratus
+-- - Moss: noon, a clear Gradient sky over Earth air and cumulus
+-- - Slate: blue hour, the Night sky over thin air with StarsEffect
+--
+-- Every world also carries a `SurfaceCamera` mirror, bobbing casters and
+-- FogEffect tinted to its sky. One composited frame has one environment, so
+-- the row is drawn under the first world's sky and sun; the other skies show
+-- when their world is viewed on its own. The fields under the rooms keep each
+-- world's colour in the row either way.
+--
 -- ## One file, four worlds, and how it knows which it is
 --
 -- `--worlds N` creates N worlds and runs the *same* script in every one of
@@ -73,11 +87,47 @@ local INDEX = worldIndex()
 -- reading the frame left to right should read this table top to bottom. Any
 -- other order on screen is a placement bug, and that is the whole reason the
 -- four differ at all.
-local PALETTES = {
-	{ Name = "Ember", Wall = Color3.fromRGB(196, 84, 72), Casters = 6 },
-	{ Name = "Amber", Wall = Color3.fromRGB(214, 158, 74), Casters = 9 },
-	{ Name = "Moss", Wall = Color3.fromRGB(126, 178, 96), Casters = 12 },
-	{ Name = "Slate", Wall = Color3.fromRGB(96, 152, 196), Casters = 15 },
+--
+-- The sky columns give each world its own time of day and air, so the
+-- identity reads from the background as well as from the walls.
+type Palette = {
+	Name: string,
+	Wall: Color3,
+	Casters: number,
+	Clock: number,
+	Sky: Enum.SkyboxComputeShader,
+	Air: Enum.AtmosphereProceduralShader,
+	Clouds: Enum.CloudComputeShader?,
+	Stars: boolean,
+	Haze: Color3,
+	Field: Color3,
+}
+
+local PALETTES: { Palette } = {
+	{
+		Name = "Ember", Wall = Color3.fromRGB(196, 84, 72), Casters = 6,
+		Clock = 17.4, Sky = Enum.SkyboxComputeShader.Sunset, Air = Enum.AtmosphereProceduralShader.Earth,
+		Clouds = Enum.CloudComputeShader.Cumulus, Stars = false,
+		Haze = Color3.fromRGB(222, 150, 112), Field = Color3.fromRGB(70, 50, 36),
+	},
+	{
+		Name = "Amber", Wall = Color3.fromRGB(214, 158, 74), Casters = 9,
+		Clock = 15, Sky = Enum.SkyboxComputeShader.Gradient, Air = Enum.AtmosphereProceduralShader.Mars,
+		Clouds = Enum.CloudComputeShader.Stratus, Stars = false,
+		Haze = Color3.fromRGB(206, 168, 118), Field = Color3.fromRGB(104, 80, 50),
+	},
+	{
+		Name = "Moss", Wall = Color3.fromRGB(126, 178, 96), Casters = 12,
+		Clock = 12, Sky = Enum.SkyboxComputeShader.Gradient, Air = Enum.AtmosphereProceduralShader.Earth,
+		Clouds = Enum.CloudComputeShader.Cumulus, Stars = false,
+		Haze = Color3.fromRGB(172, 200, 224), Field = Color3.fromRGB(46, 76, 36),
+	},
+	{
+		Name = "Slate", Wall = Color3.fromRGB(96, 152, 196), Casters = 15,
+		Clock = 19.2, Sky = Enum.SkyboxComputeShader.Night, Air = Enum.AtmosphereProceduralShader.Thin,
+		Clouds = nil, Stars = true,
+		Haze = Color3.fromRGB(52, 66, 96), Field = Color3.fromRGB(34, 42, 58),
+	},
 }
 
 -- Wraps rather than clamps, so `--worlds 6` still builds six distinguishable
@@ -103,7 +153,11 @@ local CASTER_SPREAD = 9
 -- Where the viewer stands in *this* world's coordinates. Every world uses the
 -- same eye, and the compositor is what moves the views apart - which is the
 -- property under test: a world does not know where its image will be drawn.
-local EYE = Vector3.new(0, 6, 16)
+--
+-- Tipped a few degrees down so the floor and the casters on it show, with the
+-- sky above the mirror's top edge.
+local EYE = Vector3.new(0, 9, 16)
+local EYE_TARGET = Vector3.new(0, 5, -30)
 local EYE_FOV = 60
 
 -- --- the light ---------------------------------------------------------------
@@ -122,13 +176,61 @@ local EYE_FOV = 60
 -- directly drawn floor differ by three counts out of 255. Turning up the sun
 -- fixes both halves at once, because there was only ever one.
 --
--- Noon rather than the afternoon default, so the sun is overhead and the four
--- rooms are lit the same whichever way round the compositor puts them.
+-- Each world keeps its own clock from the palette, and the ambient terms stay
+-- high enough that even the Slate world's blue hour shows its palette.
 local Lighting = game:GetService("Lighting")
 Lighting.Brightness = 2.2
-Lighting.ClockTime = 12
+Lighting.ClockTime = PALETTE.Clock
 Lighting.Ambient = Color3.fromRGB(46, 46, 52)
 Lighting.OutdoorAmbient = Color3.fromRGB(64, 66, 74)
+if PALETTE.Stars then
+	Lighting.Ambient = Color3.fromRGB(70, 76, 96)
+	Lighting.OutdoorAmbient = Color3.fromRGB(96, 108, 140)
+end
+
+-- This world's sky. The first provider of each kind under Lighting is drawn.
+local sky = Instance.new("SkyboxCompute")
+sky.Name = `{PALETTE.Name}Sky`
+sky.Shader = PALETTE.Sky
+sky.SunSize = 0.04
+sky.Seed = 101 + INDEX
+sky.Parent = Lighting
+
+local air = Instance.new("AtmosphereProcedural")
+air.Name = `{PALETTE.Name}Air`
+air.Shader = PALETTE.Air
+air.Density = 0.2
+air.Haze = 0.5
+air.Samples = 12
+air.Parent = Lighting
+
+local cloudShader = PALETTE.Clouds
+if cloudShader ~= nil then
+	local clouds = Instance.new("CloudCompute")
+	clouds.Name = `{PALETTE.Name}Clouds`
+	clouds.Shader = cloudShader
+	clouds.Cover = 0.45
+	clouds.Density = 0.6
+	clouds.WindSpeed = 4 + INDEX * 2
+	clouds.Seed = 51 + INDEX
+	clouds.Parent = Lighting
+end
+
+if PALETTE.Stars then
+	local stars = Instance.new("StarsEffect")
+	stars.Name = `{PALETTE.Name}Stars`
+	stars.Density = 0.2
+	stars.Brightness = 0.8
+	stars.Seed = 7
+	stars.Parent = Lighting
+end
+
+local fog = Instance.new("FogEffect")
+fog.Name = `{PALETTE.Name}Haze`
+fog.Color = PALETTE.Haze
+fog.Start = 150
+fog.End = 800
+fog.Parent = Lighting
 
 -- Clear of a baseplate's top face at y = 0: coplanar surfaces do not flicker in
 -- this engine, they resolve stably to whichever one the draw order happens to
@@ -149,6 +251,22 @@ floor.Color = Color3.new(
 	0.15 + PALETTE.Wall.B * 0.15
 )
 floor.Parent = workspace
+
+-- The field the courtyard stands in. The compositor lays the worlds out along
+-- +X one plate apart, so each field runs from its own plate's left edge out to
+-- the right, a tenth of a stud above the world before it: in the composited
+-- row every world's colour starts at its own plate and covers the field of the
+-- world to its left. The first world's field also runs out to the left.
+local FIELD_REACH = 600
+local fieldLeft = if INDEX == 0 then -FIELD_REACH else -PLATE_HALF
+local fieldTop = -1.5 + math.min(INDEX, 9) * 0.1
+local field = Instance.new("Part")
+field.Name = "Field"
+field.Anchored = true
+field.Size = Vector3.new(FIELD_REACH - fieldLeft, 1, FIELD_REACH * 2)
+field.Position = Vector3.new((FIELD_REACH + fieldLeft) / 2, fieldTop - 0.5, 0)
+field.Color = PALETTE.Field
+field.Parent = workspace
 
 -- **One mirrored wall rather than four.** Four walls each reflecting the other
 -- three is `Mirrors-1-world.luau`'s subject and costs four surface targets per
@@ -253,7 +371,8 @@ assert(starterPlayerScripts ~= nil, 'StarterPlayerScripts is missing')
 local demoCamera = starterPlayerScripts:FindFirstChild('DemoCamera')
 assert(demoCamera ~= nil, 'DemoCamera is missing')
 demoCamera:SetAttribute('Name', 'Viewer')
-demoCamera:SetAttribute('CFrame', CFrame.new(EYE))
+demoCamera:SetAttribute('CFrame', CFrame.lookAt(EYE, EYE_TARGET))
+demoCamera:SetAttribute('FarPlaneZ', 1200)
 demoCamera:SetAttribute('FieldOfView', EYE_FOV)
 
 -- --- what moves ---------------------------------------------------------------

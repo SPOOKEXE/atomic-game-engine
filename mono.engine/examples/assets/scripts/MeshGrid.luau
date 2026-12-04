@@ -111,9 +111,9 @@ local RunService = game:GetService("RunService")
 local Lighting = game:GetService("Lighting")
 Lighting.ClockTime = 13
 Lighting.GeographicLatitude = 40
-Lighting.Brightness = 2
+Lighting.Brightness = 1.2
 Lighting.Ambient = Color3.fromRGB(44, 46, 52)
-Lighting.OutdoorAmbient = Color3.fromRGB(96, 100, 112)
+Lighting.OutdoorAmbient = Color3.fromRGB(70, 74, 84)
 
 local sky = Instance.new("SkyboxCompute")
 sky.Name = "GallerySky"
@@ -150,7 +150,7 @@ local function ground(name: string, size: Vector3, top: number, colour: Color3)
 	part.Color = colour
 	part.Parent = workspace
 end
-ground("Terrace", Vector3.new(80, 1, 80), -0.3, Color3.fromRGB(150, 144, 134))
+ground("Terrace", Vector3.new(80, 1, 80), -0.3, Color3.fromRGB(104, 98, 90))
 ground("Lawn", Vector3.new(800, 1, 800), -0.7, Color3.fromRGB(66, 98, 52))
 
 -- The ids that need no store.
@@ -487,6 +487,7 @@ view:SetAttribute("CFrame", CFrame.lookAt(
 	Vector3.new(0, MODEL_SIZE * 0.35, -SPACING * 0.5)
 ))
 view:SetAttribute("FieldOfView", 60)
+view:SetAttribute("FarPlaneZ", 1000)
 
 -- **The grid grows here, and this is the whole change.** Content is fetched
 -- across frames, so the catalogue is empty when this chunk runs and fills as

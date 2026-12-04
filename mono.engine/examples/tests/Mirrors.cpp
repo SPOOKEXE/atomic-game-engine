@@ -18,6 +18,8 @@
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/environment/Atmosphere.hpp>
+#include <engine/scene/environment/Sunlight.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -569,29 +571,74 @@ TEST_CASE("the hall's facet net reflects like one mirror", "[examples][scene][mi
 
 TEST_CASE("the four-world mirrors scene varies by world", "[examples][scene][worlds]") {
 	const StagedAssets assets;
+	using engine::scene::AtmosphereProceduralShader;
+	using engine::scene::SkyboxComputeShader;
 
-	const auto casterCount = [&](const char *worldName) {
-		Store store(worldName);
-		Scheduler systems;
+	// Each world's casters, and its own sky and air: the palette decides both.
+	const auto casterCount =
+		[&](const char *worldName, SkyboxComputeShader sky, AtmosphereProceduralShader air, bool stars) {
+			INFO(worldName);
+			Store store(worldName);
+			Scheduler systems;
+			engine::script::RuntimeLimits limits;
+			limits.Role = engine::script::HostRole::OfBoth();
 
-		std::string error;
-		const bool loaded = LoadScene(store, systems, ExamplePath("Mirrors-4-worlds.luau"), error);
-		INFO(error);
-		REQUIRE(loaded);
+			std::string error;
+			const bool loaded =
+				LoadScene(store, systems, ExamplePath("Mirrors-4-worlds.luau"), error, nullptr, &limits);
+			INFO(error);
+			REQUIRE(loaded);
 
-		CHECK(CountNamed(store, "Baseplate") == 1);
-		CHECK(CountNamed(store, "Mirror") == 1);
-		CHECK(CountSurfaceCameras(store) == 1);
+			CHECK(CountNamed(store, "Baseplate") == 1);
+			CHECK(CountNamed(store, "Field") == 1);
+			CHECK(CountNamed(store, "Mirror") == 1);
+			CHECK(CountSurfaceCameras(store) == 1);
 
-		return CountNamed(store, "Caster");
-	};
+			const engine::scene::WorldLighting lighting = engine::scene::LightingOf(store);
+			CHECK(lighting.EnvironmentState.Skybox == engine::scene::SkyboxSource::Compute);
+			CHECK(lighting.EnvironmentState.SkyCompute.Shader == sky);
+			CHECK(lighting.EnvironmentState.HasAtmosphereCompute);
+			CHECK(lighting.EnvironmentState.AirCompute.Shader == air);
+			CHECK(lighting.EnvironmentState.HasClouds != stars);
+			CHECK(lighting.Stars.Enabled == stars);
 
-	CHECK(casterCount("client.world") == 6);
-	CHECK(casterCount("client.world.1") == 9);
-	CHECK(casterCount("client.world.2") == 12);
-	CHECK(casterCount("client.world.3") == 15);
+			// The viewer stands in front of the room, tipped down at its middle.
+			const auto *active = store.Resource<engine::scene::ActiveCamera>();
+			REQUIRE(active != nullptr);
+			CHECK(store.InstanceNameOf(active->Entity) == Name("Viewer"));
+			const auto *eye = store.Get<engine::scene::Transform>(active->Entity);
+			REQUIRE(eye != nullptr);
+			CHECK(eye->Frame.LookVector().Y < 0.0f);
+			CHECK(eye->Frame.LookVector().Z < -0.9f);
 
-	CHECK(casterCount("client.world.4") == 6);
+			return CountNamed(store, "Caster");
+		};
+
+	CHECK(
+		casterCount(
+			"client.world", SkyboxComputeShader::Sunset, AtmosphereProceduralShader::Earth, false
+		) == 6
+	);
+	CHECK(
+		casterCount(
+			"client.world.1", SkyboxComputeShader::Gradient, AtmosphereProceduralShader::Mars, false
+		) == 9
+	);
+	CHECK(
+		casterCount(
+			"client.world.2", SkyboxComputeShader::Gradient, AtmosphereProceduralShader::Earth, false
+		) == 12
+	);
+	CHECK(
+		casterCount("client.world.3", SkyboxComputeShader::Night, AtmosphereProceduralShader::Thin, true) ==
+		15
+	);
+
+	CHECK(
+		casterCount(
+			"client.world.4", SkyboxComputeShader::Sunset, AtmosphereProceduralShader::Earth, false
+		) == 6
+	);
 }
 
 // The mirror ball is a closed geodesic shell of triangle mirrors over a disco floor.

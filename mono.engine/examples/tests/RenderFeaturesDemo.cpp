@@ -7,11 +7,14 @@
 #include <engine/examples/Scene.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/scene/Components.hpp>
 #include <engine/scene/LevelOfDetail.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/content/RenderFeatures.hpp>
+#include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
@@ -269,4 +272,26 @@ TEST_CASE("the render features scene authors policies attachments and LOD fallba
 		(camera->RenderFeatures.Disable &
 		 engine::scene::FeatureBit(engine::scene::RenderFeature::Reflections)) != 0
 	);
+
+	// The courtyard's sky, and a camera that frames the LOD block.
+	CHECK(lighting.EnvironmentState.Skybox == engine::scene::SkyboxSource::Compute);
+	CHECK(lighting.EnvironmentState.SkyCompute.Shader == engine::scene::SkyboxComputeShader::Gradient);
+	CHECK(lighting.EnvironmentState.HasAtmosphereCompute);
+	CHECK(lighting.EnvironmentState.HasClouds);
+	CHECK(store.InstanceNameOf(active->Entity) == Name("RenderFeaturesCamera"));
+	const auto *eye = store.Get<engine::scene::Transform>(active->Entity);
+	const auto *block = store.Get<engine::scene::Transform>(part);
+	REQUIRE(eye != nullptr);
+	REQUIRE(block != nullptr);
+	CHECK((block->Frame.Position - eye->Frame.Position).Unit().Dot(eye->Frame.LookVector()) > 0.95f);
+
+	// The lanterns' glow moves on Heartbeat.
+	const Entity lantern = Child(store, "Lantern1");
+	REQUIRE(lantern != engine::ecs::NULL_ENTITY);
+	REQUIRE(store.Get<engine::scene::SurfaceAppearance>(lantern) != nullptr);
+	const float before = store.Get<engine::scene::SurfaceAppearance>(lantern)->EmissiveStrength;
+	CHECK(before > 1.0f);
+	for (int tick = 0; tick < 30; tick++)
+		systems.Tick(store, 1.0f / 60.0f);
+	CHECK(store.Get<engine::scene::SurfaceAppearance>(lantern)->EmissiveStrength != before);
 }

@@ -45,6 +45,56 @@
 
 local RunService = game:GetService("RunService")
 
+-- Sky and light ---------------------------------------------------------------
+
+-- Neutral early-afternoon daylight on a stone terrace. The sun is high and
+-- nearly white and the sky is a plain gradient, so a texture reads as its own
+-- colours and a fallback cube or a purple sheet stays obvious against it.
+local Lighting = game:GetService("Lighting")
+Lighting.ClockTime = 13
+Lighting.GeographicLatitude = 40
+Lighting.Brightness = 1.2
+Lighting.Ambient = Color3.fromRGB(44, 46, 52)
+Lighting.OutdoorAmbient = Color3.fromRGB(70, 74, 84)
+
+local sky = Instance.new("SkyboxCompute")
+sky.Name = "BaysSky"
+sky.Shader = Enum.SkyboxComputeShader.Gradient
+sky.SunSize = 0.03
+sky.Seed = 22
+sky.Parent = Lighting
+
+local atmosphere = Instance.new("AtmosphereProcedural")
+atmosphere.Name = "BaysAir"
+atmosphere.Shader = Enum.AtmosphereProceduralShader.Earth
+atmosphere.Density = 0.14
+atmosphere.Haze = 0.35
+atmosphere.Samples = 12
+atmosphere.Parent = Lighting
+
+local clouds = Instance.new("CloudCompute")
+clouds.Name = "BaysClouds"
+clouds.Shader = Enum.CloudComputeShader.Cumulus
+clouds.Cover = 0.3
+clouds.Density = 0.5
+clouds.WindSpeed = 4
+clouds.Seed = 22
+clouds.Parent = Lighting
+
+-- The terrace and the lawn past it, each below the one above so no two tops
+-- share a plane.
+local function ground(name: string, size: Vector3, top: number, colour: Color3)
+	local part = Instance.new("Part")
+	part.Name = name
+	part.Anchored = true
+	part.Size = size
+	part.Position = Vector3.new(0, top - size.Y / 2, 0)
+	part.Color = colour
+	part.Parent = workspace
+end
+ground("Terrace", Vector3.new(90, 1, 90), -0.3, Color3.fromRGB(104, 98, 90))
+ground("Lawn", Vector3.new(800, 1, 800), -0.7, Color3.fromRGB(66, 98, 52))
+
 -- Bays are two and a half metres apart on X, which fits six across a 70 degree
 -- frame from the camera below without the outer two going off the edge.
 local BAY_SPACING = 9
@@ -237,8 +287,11 @@ view:SetAttribute("Name", "AssetsCamera")
 
 -- Back far enough for six bays and high enough to see the floor they stand on,
 -- looking at the middle of the row rather than at the origin - the row is
--- centred on X but its interesting half is above the pedestals.
-view:SetAttribute("CFrame", CFrame.lookAt(Vector3.new(0, 9, 34), Vector3.new(0, 4, 0)))
+-- centred on X but its interesting half is above the pedestals. The narrower
+-- field of view fills the frame with the row, sky above it.
+view:SetAttribute("CFrame", CFrame.lookAt(Vector3.new(0, 9, 32), Vector3.new(0, 3.5, 0)))
+view:SetAttribute("FieldOfView", 52)
+view:SetAttribute("FarPlaneZ", 1000)
 
 
 -- --- content, as it arrives ----------------------------------------------------
