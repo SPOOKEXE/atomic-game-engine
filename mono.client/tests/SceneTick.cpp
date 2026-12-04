@@ -333,8 +333,8 @@ TEST_CASE("bare scene loading keeps physics optional", "[client][scripting][star
 	CHECK(store.Time().Tick == 0);
 }
 
-TEST_CASE("GuiInteraction routes client controls into visible scripted state", "[client][gui][scripting]") {
-	Session session("GuiInteraction.luau");
+TEST_CASE("the interface controls panel routes client input into visible scripted state", "[client][gui][scripting]") {
+	Session session("Interface.luau");
 	Store &store = session.World;
 
 	const engine::ecs::Entity textButton = FirstGuiElement(store, "TextButton");
@@ -429,12 +429,16 @@ TEST_CASE("GuiInteraction routes client controls into visible scripted state", "
 	REQUIRE(text != nullptr);
 	CHECK(text->Text == "TextBox component checked");
 
-	// `Type` owns the string write and has no artificial GUI event. Moving the
-	// pointer outside the canvas proves the router, rather than a direct focus
-	// mutation, releases the keyboard and delivers the script's focus-lost signal.
+	// `Type` owns the string write and has no artificial GUI event. A press on
+	// open ground proves the router, rather than a direct focus mutation,
+	// releases the keyboard and delivers the script's focus-lost signal. The
+	// point is clear of every HUD panel and also of the world collectors'
+	// canvas rectangles: with no renderer here they are never placed in the
+	// world, so their commands stay in canvas pixels near the origin.
+	const engine::core::Vector2 open{700.0f, 100.0f};
 	frame(centre(textBox), false);
-	frame({0.0f, 0.0f}, false);
-	frame({0.0f, 0.0f}, true);
+	frame(open, false);
+	frame(open, true);
 	CHECK(engine::gui::FocusedTextBox(store) == engine::ecs::NULL_ENTITY);
 	CHECK(store.Get<engine::gui::Label>(eventStatus)->Text == "TextBox focus lost");
 }

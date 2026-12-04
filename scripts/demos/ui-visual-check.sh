@@ -20,7 +20,7 @@ cmake -S "$root" --preset "$preset" > /dev/null
 cmake --build "$build" --target client
 
 client="$build/client/client"
-scene="$build/assets/examples/scripts/GuiInteraction.luau"
+scene="$build/assets/examples/scripts/Interface.luau"
 text_scene="$build/assets/examples/scripts/UiTextVisual.luau"
 if [ ! -x "$client" ]; then
 	echo "no client at $client" >&2
@@ -72,14 +72,13 @@ capture() {
 	fi
 }
 
-# Baselines prove the composition at both responsive placements. The pair at
-# 1280x720 differ by one real synthetic input event, so their status-line delta
-# is a visible event result rather than a log-only claim.
+# Baselines prove Interface.luau's controls panel at both responsive placements.
+# The pair at 1280x720 differ by one real synthetic input event, so their
+# status-line delta is a visible event result rather than a log-only claim.
 capture baseline-960 960 540
 capture baseline-1280 1280 720
 capture text-button-1280 1280 720 TextButton
 capture image-button-1280 1280 720 ImageButton
-capture interface-1280 1280 720 "" "$build/assets/examples/scripts/Interface.luau"
 capture text-960 960 540 "" "$text_scene"
 capture text-1280 1280 720 "" "$text_scene"
 

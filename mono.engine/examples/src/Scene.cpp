@@ -210,13 +210,13 @@ namespace engine::examples {
 		scene::RegisterSceneClasses();
 
 		// **Both trees, because there are two and a scene may use either.**
-		// `Interface.luau` is built entirely out of `ScreenGui` and `Frame` and
-		// touches no `Part` at all - so registering only the 3D tree made a
-		// shipped example unloadable through the one entry point every program
-		// shares, with "'ScreenGui' is not a registered class" as the whole
-		// diagnosis. It loaded in the editor because `Editor::NewGame`
-		// registers the gui classes on its own path, which is exactly the shape
-		// of gap that survives: it works everywhere somebody looked.
+		// `Interface.luau` builds most of itself out of `ScreenGui` and `Frame`,
+		// so registering only the 3D tree made a shipped example unloadable
+		// through the one entry point every program shares, with "'ScreenGui'
+		// is not a registered class" as the whole diagnosis. It loaded in the
+		// editor because `Editor::NewGame` registers the gui classes on its own
+		// path, which is exactly the shape of gap that survives: it works
+		// everywhere somebody looked.
 		//
 		// Idempotent, and the cost of a scene that uses neither is one
 		// already-registered check.
